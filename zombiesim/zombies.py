@@ -254,6 +254,49 @@ def _update_pursuers(sim, pu) -> None:
         Z.interest[gone] = 0.3
 
 
+def _boxr(g: np.ndarray, r: int) -> np.ndarray:
+    """Sum over a (2r+1)^2 window for every cell (summed-area table)."""
+    ny, nx = g.shape
+    S = np.zeros((ny + 1, nx + 1), np.float32)
+    S[1:, 1:] = g.cumsum(0).cumsum(1)
+    y0 = np.clip(np.arange(ny) - r, 0, ny)
+    y1 = np.clip(np.arange(ny) + r + 1, 0, ny)
+    x0 = np.clip(np.arange(nx) - r, 0, nx)
+    x1 = np.clip(np.arange(nx) + r + 1, 0, nx)
+    return S[y1][:, x1] - S[y0][:, x1] - S[y1][:, x0] + S[y0][:, x0]
+
+
+def _cohere(sim, io, st, cells, cnt) -> np.ndarray:
+    """Idle dead now and then start drifting toward where more of the dead are.
+
+    Over days this pulls stragglers into crowds and crowds into hordes. It only
+    runs every few ticks; the chance per check is scaled to match."""
+    cfg = sim.cfg.zombies
+    every = 6
+    if sim.tick % every or cfg.cohesion_prob <= 0:
+        return np.zeros(len(io), bool)
+    f = sim.sound
+    r = int(cfg.cohesion_radius_cells)
+    D = _boxr(cnt, r)
+    cx, cy = cells % f.nx, cells // f.nx
+    xp, xm = np.minimum(f.nx - 1, cx + r), np.maximum(0, cx - r)
+    yp, ym = np.minimum(f.ny - 1, cy + r), np.maximum(0, cy - r)
+    gx = D[cy, xp] - D[cy, xm]
+    gy = D[yp, cx] - D[ym, cx]
+    mag = np.hypot(gx, gy)
+    local = D[cy, cx]
+    go = (st == Z_IDLE) & (mag >= cfg.cohesion_min_gradient) & (mag > 0.15 * local) & \
+        (sim.rng.random(len(io)) < cfg.cohesion_prob * every)
+    gi = io[go]
+    if len(gi):
+        ang = np.arctan2(gy[go], gx[go]) + sim.rng.normal(0.0, cfg.drift_noise_rad, len(gi))
+        sim.Z.hx[gi] = np.cos(ang)
+        sim.Z.hy[gi] = np.sin(ang)
+        sim.Z.state[gi] = Z_DRIFT
+        sim.Z.drift_ticks[gi] = 0
+    return go
+
+
 def _flock(sim) -> None:
     Z = sim.Z
     n = Z.n
@@ -282,8 +325,10 @@ def _flock(sim) -> None:
     # idle zombies fall in with moving neighbors
     idle = st == Z_IDLE
     join = idle & (cmv3[cells] >= 2) & (frac > 0.12) & (rng.random(len(io)) < cfg.follow_prob * np.minimum(1.0, frac * 2.5))
+    # the scattered drift toward the crowd
+    cohere = _cohere(sim, io, st, cells, cnt)
     # spontaneous wander (the edge of a quiet crowd starts to move)
-    wander = idle & ~join & (rng.random(len(io)) < cfg.spontaneous_wander_prob)
+    wander = idle & ~join & ~cohere & (rng.random(len(io)) < cfg.spontaneous_wander_prob)
     noise = rng.normal(0.0, cfg.drift_noise_rad, len(io))
     ang = np.arctan2(hy3[cells], hx3[cells]) + noise
     ji = io[join]

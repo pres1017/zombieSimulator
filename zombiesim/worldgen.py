@@ -178,10 +178,11 @@ def generate(cfg, rng: np.random.Generator) -> World:
     towns[0]["r"] = town_radius(towns[0]["pop"], 1050)
     lake_ang = math.radians(-40 + rng.uniform(-15, 15))
     town_angles = [math.radians(a + rng.uniform(-18, 18)) for a in (95, 185, 265)]
-    town_dists = [rng.uniform(13000, 17000), rng.uniform(15000, 19000), rng.uniform(10500, 14000)]
+    k = min(W, H) / 52000.0          # distances below were tuned for a 52 km county
+    town_dists = [rng.uniform(13000, 17000) * k, rng.uniform(15000, 19000) * k, rng.uniform(10500, 14000) * k]
     for name, share, ang, dist in zip(cc.towns, cc.town_shares, town_angles, town_dists):
-        tx = float(np.clip(seat_x + math.cos(ang) * dist, 4000, W - 4000))
-        ty = float(np.clip(seat_y + math.sin(ang) * dist, 4000, H - 4000))
+        tx = float(np.clip(seat_x + math.cos(ang) * dist, 4000 * k, W - 4000 * k))
+        ty = float(np.clip(seat_y + math.sin(ang) * dist, 4000 * k, H - 4000 * k))
         p = int(pop * share)
         towns.append({"name": name, "x": tx, "y": ty, "pop": p, "seat": False, "r": town_radius(p, 1500)})
 
@@ -196,10 +197,10 @@ def generate(cfg, rng: np.random.Generator) -> World:
     water.polyline(river_pts, 32)
 
     # Reservoir to the southeast with an island.
-    lake_cx = seat_x + math.cos(lake_ang) * rng.uniform(11500, 13500)
-    lake_cy = seat_y + math.sin(lake_ang) * rng.uniform(11500, 13500)
-    lake_cx, lake_cy = float(np.clip(lake_cx, 7000, W - 7000)), float(np.clip(lake_cy, 6000, H - 6000))
-    a, bax = rng.uniform(4500, 5500), rng.uniform(1900, 2400)
+    lake_cx = seat_x + math.cos(lake_ang) * rng.uniform(11500, 13500) * k
+    lake_cy = seat_y + math.sin(lake_ang) * rng.uniform(11500, 13500) * k
+    lake_cx, lake_cy = float(np.clip(lake_cx, 7000 * k, W - 7000 * k)), float(np.clip(lake_cy, 6000 * k, H - 6000 * k))
+    a, bax = rng.uniform(4500, 5500) * max(k, 0.6), rng.uniform(1900, 2400) * max(k, 0.75)
     rot = rng.uniform(0, math.pi)
     u = (water.cx - lake_cx) * math.cos(rot) + (water.cy - lake_cy) * math.sin(rot)
     v = -(water.cx - lake_cx) * math.sin(rot) + (water.cy - lake_cy) * math.cos(rot)
@@ -380,7 +381,7 @@ def generate(cfg, rng: np.random.Generator) -> World:
         for _ in range(200):
             cn = county_nodes[rng.integers(len(county_nodes))]
             x, y = rx_all[cn], ry_all[cn]
-            if all(math.hypot(x - t["x"], y - t["y"]) > t["r"] + 6000 for t in towns + hamlets) \
+            if all(math.hypot(x - t["x"], y - t["y"]) > t["r"] + 6000 * k for t in towns + hamlets) \
                     and 3000 < x < W - 3000 and 3000 < y < H - 3000:
                 p = int(pop * cc.hamlet_share / len(cc.hamlets))
                 hamlets.append({"name": name, "x": float(x), "y": float(y), "pop": p, "seat": False,

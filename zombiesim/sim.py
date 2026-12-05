@@ -115,6 +115,7 @@ class Sim:
         self.counters = {k: 0 for k in ("crashes", "zombies_destroyed", "drowned", "bites", "turned", "raids",
                                         "turned_away", "escaped", "shots", "breaches", "near_misses")}
         self.forage_total = 0.0
+        self.perf = {"quiet": 0, "sticky": 0, "full": 0, "full_now": 0}
         self.pending_lures: list = []
         self.help_calls: list[dict] = []
         self.cordon_heard = np.zeros(H.n, bool)
@@ -1629,7 +1630,9 @@ class Sim:
                 self.log.ev("learn_rule", a=int(p), via="experience")
         # stats drift: repeated success raises nerve; fear takes it back down a little
         surv = live[(self.threats_today[live] > 0) & H.aware[live]]
-        H.nerve[surv] = np.minimum(10.0, H.nerve[surv] + 0.045 * np.minimum(3.0, self.threats_today[surv]))
+        # (a few points over a hundred days, slower the higher it already is: 3 -> 5 by day 48, ~7 by day 100)
+        gain = 0.03 * np.minimum(2.0, self.threats_today[surv]) * (1.0 - H.nerve[surv] / 12.0)
+        H.nerve[surv] = np.minimum(10.0, H.nerve[surv] + gain)
         trauma = live[(H.fear[live] > 8)]
         H.nerve[trauma] = np.maximum(0.5, H.nerve[trauma] - 0.03)
         H.recent_kills *= 0.6

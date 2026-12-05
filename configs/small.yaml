@@ -1,0 +1,9 @@
+# A small test county for fast iteration (~10k people, 24 km square).
+# Dynamics won't match the full county exactly; use it to iterate, then
+# confirm on the default (full) county.
+county:
+  name: Little Tallis County
+  width_km: 24
+  height_km: 24
+  population: 10000
+  hamlets: [Cotton Gin, Purdon Cross]

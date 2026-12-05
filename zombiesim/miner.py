@@ -36,7 +36,8 @@ MOMENT_WEIGHTS = {
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
-        "abandon_car": 2, "learn_rule": 2, "turned_back_cordon": 4, "offroad": 10, "enclave": 12}
+        "abandon_car": 2, "learn_rule": 2, "turned_back_cordon": 4, "offroad": 10, "enclave": 10,
+        "gate_policy": 6, "rules": 3, "raid": 12, "walked_out": 5, "help": 16, "led_out": 12}
 
 
 class Gazetteer:
@@ -179,6 +180,8 @@ def mine_run(run_dir: Path, top: int = 10) -> dict:
         score = days * 0.35 * (1 + low)
         if r["alive"] and days > 20:
             score += 6 * (1 + low)
+            if low >= 0.5:
+                score += 8          # nobody would have bet on them
         dn = s1["nerve"] - s0["nerve"]
         score += abs(dn) * 4 + sum(abs(s1[k] - s0[k]) for k in s0 if k != "nerve") * 1.2
         score += r["max_trust_drop"] * 1.6
@@ -201,7 +204,17 @@ def mine_run(run_dir: Path, top: int = 10) -> dict:
         ps = partners.get(i, {})
         cross = sorted((base[p][0] for p in ps if p in base), reverse=True)[:4]
         final[i] = s + 0.12 * sum(cross)
-    ranked = sorted(final, key=lambda i: -final[i])[:top]
+    # pick greedily, and once someone is in, the people tied up in their story count for less:
+    # the list should be several stories, not one enclave seen from eight sides
+    pool = dict(final)
+    ranked = []
+    while pool and len(ranked) < top:
+        i = max(pool, key=pool.get)
+        ranked.append(i)
+        del pool[i]
+        for p in partners.get(i, {}):
+            if p in pool:
+                pool[p] *= 0.7
     out = []
     for i in ranked:
         r = lives[i]

@@ -29,6 +29,9 @@ class Ctx:
 class AI:
     def __init__(self, sim):
         self.sim = sim
+        n = sim.H.n
+        self.last_b = np.full(n, -2, np.int32)        # where they were at their last full decision
+        self.last_bucket = np.full(n, -1, np.int8)    # how close the dead were then
 
     # ------------------------------------------------------------ context
     def context(self, i: int) -> Ctx:
@@ -100,8 +103,9 @@ class AI:
         opts: list[tuple[int, float, float, int]] = []   # (action, score, nerve required, target)
 
         def add(a, s, req=0.0, tgt=-1):
+            # tgt may be a function: the target is only looked up if this option wins
             if s > 0.01:
-                opts.append((a, float(s), float(req), int(tgt)))
+                opts.append((a, float(s), float(req), tgt if callable(tgt) else int(tgt)))
 
         req_out = 2.0 + c.danger * 0.9
         if c.night and not H.knows_sound_rule[i]:
@@ -230,14 +234,12 @@ class AI:
         chronic_need = 1.0 if (H.chronic[i] and H.chronic_days[i] < 3 and not (c.inside and wb["chronic"][c.b] > 1)) else 0.0
         need = max(food_need, water_need, chronic_need * 0.8)
         if need > 0.05:
-            tgt = sim.find_supplies(i, water=water_need > food_need, meds=chronic_need > max(food_need, water_need))
-            if tgt >= 0:
-                add(A_SCAVENGE, 7.0 * need, max(0.5, req_out * 0.85 - need * 2.0), tgt)
+            want_w, want_m = water_need > food_need, chronic_need > max(food_need, water_need)
+            add(A_SCAVENGE, 7.0 * need, max(0.5, req_out * 0.85 - need * 2.0),
+                lambda: sim.find_supplies(i, water=want_w, meds=want_m))
         med_need = float(H.injury[i]) / 6 + (2.0 if H.wound_inf[i] else 0.0) + chronic_need * 1.2
         if med_need > 0.4 and not (c.inside and sim.medic_present(c.b, exclude=i)):
-            tgt = sim.find_medical(i)
-            if tgt >= 0:
-                add(A_SEEK_MEDICAL, 4.5 * med_need, max(0.5, req_out - 1.0 - med_need), tgt)
+            add(A_SEEK_MEDICAL, 4.5 * med_need, max(0.5, req_out - 1.0 - med_need), lambda: sim.find_medical(i))
 
         # my own stronghold: the shop with a bunker under it, the prepper's farm
         sh = sim.stronghold_of(i)
@@ -258,15 +260,12 @@ class AI:
             s = 2.2 * (1 + (float(H.survival[i]) + float(H.farming[i])) / 10) * (1 + c.danger * 0.35)
             s *= 1.4 if (c.night and H.knows_sound_rule[i]) else 1.0
             s *= 1.5 if need > 0.3 else 1.0
-            tgt = sim.rural_target(i)
-            if tgt >= 0:
-                add(A_GO_RURAL, s, req_out + 0.5, tgt)
+            add(A_GO_RURAL, s, req_out + 0.5, lambda: sim.rural_target(i))
 
         # loneliness
         if c.gsize <= 1 and c.people_here <= 1 and c.days >= 2 and not H.dependent[i]:
-            tgt = sim.find_people(i)
-            if tgt >= 0:
-                add(A_JOIN, 1.4 * float(H.sociability[i]) / 5 * (1 + min(3.0, c.days / 6)) * (1 - float(H.independence[i]) / 14), req_out, tgt)
+            add(A_JOIN, 1.4 * float(H.sociability[i]) / 5 * (1 + min(3.0, c.days / 6)) * (1 - float(H.independence[i]) / 14),
+                req_out, lambda: sim.find_people(i))
 
         # food production
         if c.inside and c.food_days < 40 and (c.btype in (B_FARMHOUSE, B_CABIN, B_DOCK) or wb["lakeside"][c.b] or wb["island"][c.b]):
@@ -295,6 +294,46 @@ class AI:
 
         return opts
 
+    def _bucket(self, i: int) -> int:
+        sim = self.sim
+        if sim.threat[i] > 0:
+            return 3
+        cell = sim.cell_of(float(sim.H.x[i]), float(sim.H.y[i]))
+        return 2 if sim.z_near[cell] > 0 else 1 if sim.z_far[cell] > 0 else 0
+
+    def _sticky(self, i: int, bucket: int) -> bool:
+        sim = self.sim
+        H = sim.H
+        if H.decide_now[i] or H.mode[i] != M_INSIDE or bucket >= 3:
+            return False
+        if self.last_b[i] != H.b[i] or self.last_bucket[i] != bucket:
+            return False
+        if H.action[i] not in (A_STAY, A_HIDE, A_FOLLOW, A_FORAGE, A_FORTIFY, A_ISOLATE, A_CONCEAL, A_BUNKER):
+            return False
+        if H.hunger[i] > 0.5 or H.thirst[i] > 0.5 or H.injury[i] > 1.5 or H.wound_inf[i]:
+            return False
+        if H.infected[i] and H.knows_bitten[i] and H.action[i] not in (A_ISOLATE, A_CONCEAL):
+            return False
+        return sim.rng.random() < 0.6
+
+    def _quiet(self, i: int) -> bool:
+        sim = self.sim
+        H = sim.H
+        if H.decide_now[i] or H.mode[i] != M_INSIDE or sim.days_elapsed < 2.5 or sim.threat[i] > 0:
+            return False
+        if H.hunger[i] > 0.5 or H.thirst[i] > 0.5 or H.injury[i] > 1.5 or H.wound_inf[i] or (H.infected[i] and H.knows_bitten[i]):
+            return False
+        if H.action[i] not in (A_STAY, A_FOLLOW, A_FORAGE):
+            return False
+        b = int(H.b[i])
+        wb = sim.world.b
+        if sim.z_far[sim.cell_of(float(H.x[i]), float(H.y[i]))] > 0 or sim.b_pressure[b] > 0:
+            return False
+        if (float(wb["food"][b]) / max(1, int(sim.b_occ[b])) + float(H.food[i])) < 5 or not (sim.has_water(b) or wb["water"][b] > 3):
+            return False
+        # every third time, think it through anyway (loneliness, rumors, the urge to move on)
+        return sim.rng.random() < 0.67
+
     # ------------------------------------------------------------ choose
     def decide(self, i: int) -> None:
         sim = self.sim
@@ -319,6 +358,20 @@ class AI:
                 H.decide_now[i] = False
                 H.next_decide[i] = sim.tick + 96 + int(sim.rng.integers(0, 24))
                 return
+        # nothing near, nothing needed: no need to think it all through again
+        if self._quiet(i):
+            H.next_decide[i] = sim.tick + 2 * int(sim.cfg.humans.decide_interval_calm_ticks) + int(sim.rng.integers(0, 12))
+            sim.perf["quiet"] += 1
+            return
+        # same place, same danger as last time: carry on (most of the time)
+        bucket = self._bucket(i)
+        if self._sticky(i, bucket):
+            H.next_decide[i] = sim.tick + (12 if bucket >= 2 else 24) + int(sim.rng.integers(0, 6))
+            sim.perf["sticky"] += 1
+            return
+        sim.perf["full_now" if H.decide_now[i] else "full"] += 1
+        self.last_b[i] = H.b[i]
+        self.last_bucket[i] = bucket
         # arm yourself from what's in the house
         b = int(H.b[i])
         if b >= 0 and H.gun[i] == 0 and sim.world.b["guns"][b] > 0 and H.firearm[i] >= 2 and H.age[i] >= 16                 and (b == H.home[i] or sim.world.b["type"][b] in (B_GUNSHOP, B_SHERIFF) or H.group[i] >= 0):
@@ -334,12 +387,26 @@ class AI:
         avail = [o for o in opts if o[2] <= ne + 1e-6]
         if not avail:
             avail = [min(opts, key=lambda o: o[2])]
-        scores = np.array([o[1] for o in avail])
         T = float(sim.cfg.humans.choice_temperature)
-        w = np.power(scores / scores.max(), 1.0 / T)
-        k = int(sim.rng.choice(len(avail), p=w / w.sum()))
-        a, s, req, tgt = avail[k]
         top = max(avail, key=lambda o: o[1])
+        while True:
+            scores = np.array([o[1] for o in avail])
+            w = np.power(scores / scores.max(), 1.0 / T)
+            k = int(sim.rng.choice(len(avail), p=w / w.sum()))
+            a, s, req, tgt = avail[k]
+            if callable(tgt):
+                tgt = int(tgt())
+                if tgt < 0:            # nowhere to go: this option was never really there
+                    gone = avail[k]
+                    opts = [o for o in opts if o is not gone]
+                    avail = avail[:k] + avail[k + 1:]
+                    if not avail:
+                        H.next_decide[i] = sim.tick + 12
+                        return
+                    top = max(avail, key=lambda o: o[1])
+                    continue
+                avail[k] = (a, s, req, tgt)
+            break
         H.decisions[i] += 1
         odd = s < 0.5 * top[1]
         if odd:

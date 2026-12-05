@@ -75,6 +75,9 @@ zombies:
   spontaneous_wander_prob: 0.0006
   drift_stop_prob: 0.02
   drift_noise_rad: 0.35
+  cohesion_prob: 0.0            # per tick, an idle zombie may start toward denser crowds nearby
+  cohesion_radius_cells: 5      # how far (in 100 m cells) it senses the crowd
+  cohesion_min_gradient: 4      # ignore tiny differences in density
   climb_floor_prob: 0.35
   enter_rate_per_tick: 25       # how many can squeeze through a breach per tick
   breach_damage_rate: 0.04      # barricade HP lost per zombie above holding capacity per tick
@@ -126,7 +129,7 @@ social:
   family_trust: 8.0
   coworker_trust: 5.0
   gossip_prob_per_hour: 0.15
-  enclave_min_size: 12
+  enclave_min_size: 14
   enclave_min_households: 3
   enclave_settle_days: 1.5
   raid_food_days_threshold: 45
