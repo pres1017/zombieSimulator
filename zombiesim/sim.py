@@ -918,6 +918,9 @@ class Sim:
         cand = cand[(cand != H.b[i]) & ~self.b_breached[cand] & (self.z_in_b[cand] == 0) &
                     (wb["type"][cand] != B_BUNKER) & ~wb["island"][cand] & (self.b_pressure[cand] == 0) &
                     (self.b_occ[cand] < 2 * wb["cap"][cand])]
+        refused = getattr(self, "_refused", {}).get(i)
+        if refused and len(cand):
+            cand = cand[~np.isin(cand, np.fromiter(refused, np.int64))]
         if len(cand) == 0:
             return -1
         bx, by = wb["x"][cand], wb["y"][cand]

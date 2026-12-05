@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from ..constants import A_NAMES, B_NAMES
-from ..miner import Gazetteer, _sentence, _who, mine_run
+from ..miner import Gazetteer, _sentence, _who, collapse_doors, mine_run
 
 STATIC = Path(__file__).with_name("static")
 DB_VERSION = 2
@@ -392,7 +392,8 @@ class Run:
             s = _sentence(e, pid, self.gz, self.names)
             if s:
                 xy = self.xy_of(e)
-                timeline.append({"t": e["t"], "k": k, "text": s, "x": xy[0] if xy else None, "y": xy[1] if xy else None})
+                timeline.append({"t": e["t"], "k": k, "text": s, "x": xy[0] if xy else None, "y": xy[1] if xy else None, "e": e})
+        timeline = [{k: v for k, v in it.items() if k != "e"} for it in collapse_doors(timeline, pid, self.names, self.gz)]
         return {"id": pid, "name": p["name"], "age": p["age"], "job": p["job"], "male": p.get("male"),
                 "stats": p["stats"], "traits": p["traits"], "home": self.gz.building(p["home"]),
                 "home_xy": [float(self.bx[p["home"]]), float(self.by[p["home"]])] if p["home"] >= 0 else None,

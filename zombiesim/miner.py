@@ -378,6 +378,45 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     return None
 
 
+def collapse_doors(items: list, pid: int, names: dict, gz) -> list:
+    """Fold runs of 'X takes in / turns away Y' by the same host into one line.
+
+    items: dicts with t, k, text and the raw event e (for a, b, bld). Returns a new list."""
+    out, run = [], []
+
+    def flush():
+        if not run:
+            return
+        if len(run) < 3:
+            out.extend(run)
+        else:
+            e0 = run[0]["e"]
+            took = [names.get(r["e"].get("b"), "?") for r in run if r["k"] == "took_in"]
+            away = [names.get(r["e"].get("b"), "?") for r in run if r["k"] == "refused"]
+            host = names.get(e0.get("a"), "?")
+            parts = []
+            if took:
+                parts.append(f"takes in {len(took)} ({', '.join(dict.fromkeys(took))})")
+            if away:
+                parts.append(f"turns {len(set(away))} away ({', '.join(list(dict.fromkeys(away))[:8])}{'...' if len(set(away)) > 8 else ''})")
+            text = f"People keep coming to {gz.building(e0.get('bld'))}: {host} {' and '.join(parts)}, until {gz.clock(run[-1]['t']).strip()}."
+            out.append({**run[0], "k": "doors", "text": text})
+        run.clear()
+
+    for it in items:
+        e = it["e"]
+        door = it["k"] in ("took_in", "refused") and e.get("a") == pid
+        if door and run and it["t"] - run[-1]["t"] > 72:
+            flush()
+        if door:
+            run.append(it)
+        else:
+            flush()
+            out.append(it)
+    flush()
+    return out
+
+
 def print_life(run_dir: Path, pid: int) -> None:
     run_dir = Path(run_dir)
     gz = Gazetteer(run_dir)
@@ -399,6 +438,7 @@ def print_life(run_dir: Path, pid: int) -> None:
     print(f"  home: {gz.building(me['home'])}" + (f"; works at {gz.building(me['work'])}" if me["work"] >= 0 else ""))
     last_pick = None
     kills_day = defaultdict(int)
+    items = []
     for e in _events(run_dir):
         if pid not in _who(e):
             continue
@@ -411,7 +451,9 @@ def print_life(run_dir: Path, pid: int) -> None:
             last_pick = e["pick"]
         s = _sentence(e, pid, gz, names)
         if s:
-            print(f"  {gz.clock(e['t'])}  {s}")
+            items.append({"t": e["t"], "k": e["k"], "text": s, "e": e})
+    for it in collapse_doors(items, pid, names, gz):
+        print(f"  {gz.clock(it['t'])}  {it['text']}")
     if kills_day:
         print("  kills by day: " + ", ".join(f"day {d}: {n}" for d, n in sorted(kills_day.items())))
     r = lives.get(pid)

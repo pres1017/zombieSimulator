@@ -389,7 +389,7 @@ class Social:
                     killed.append(d)
                     sim.kill(d, D_HUMAN)
                     sim.gunshot(float(wb["x"][b]), float(wb["y"][b]), b)
-        took_food = float(wb["food"][b]) * 0.85
+        took_food = min(float(wb["food"][b]) * 0.85, 60.0 * len(party))   # what they can carry
         hens = int(wb["hens"][b])
         took_meds = float(wb["meds"][b])
         took_chronic = float(wb["chronic"][b])

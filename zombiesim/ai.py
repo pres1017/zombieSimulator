@@ -171,7 +171,7 @@ class AI:
             # help others get out
             if c.inside:
                 vuln = sim.vulnerable_nearby(i)
-                if len(vuln) >= 2:
+                if len(vuln) >= 2 and sim.tick - sim.actions.last_help[i] > 72:
                     knows = H.work[i] == c.b or H.home[i] == c.b
                     add(A_HELP, 3.0 * float(H.compassion[i]) / 5 * (float(H.leadership[i]) + float(H.medical[i]) / 2) / 6
                         * (1.5 if knows else 1.0), 6.0)

@@ -17,6 +17,7 @@ class Actions:
         self.isolated = np.zeros(H.n, bool)
         self.concealed = np.zeros(H.n, bool)       # hiding a bite (a secret, not an activity)
         self.commute = np.zeros(H.n, bool)         # an ordinary drive to work or home (not yet aware)
+        self.last_help = np.full(H.n, -10**6, np.int32)
         self.until = np.zeros(H.n, np.int32)       # end tick for timed actions
         self.boat_leg: dict[int, int] = {}         # walker -> waypoint index that is a boat crossing
 
@@ -392,6 +393,7 @@ class Actions:
         sim = self.sim
         H = sim.H
         vuln = sim.vulnerable_nearby(i)[:14]
+        self.last_help[i] = sim.tick
         if not vuln:
             self._flee(i)
             return
