@@ -64,6 +64,8 @@ class Sim:
         w = self.world
         self.sound = Field(w.width, w.height, cfg.world.sound_cell_m)
         self.light = Field(w.width, w.height, cfg.world.sound_cell_m)
+        # moans barely fade within their range, so each place hears the *biggest* crowd in earshot
+        self.moan = Field(w.width, w.height, cfg.world.sound_cell_m, falloff=0.1)
         self.SND = {k: n for n, k in enumerate(cfg.sound.keys())}
         self.scratch_cells = np.zeros(self.sound.nx * self.sound.ny, bool)
         self.scratch_used = np.zeros(self.Z.cap, bool)
@@ -231,6 +233,7 @@ class Sim:
         else:
             self.light.clear_emitters()
             self.light.build()
+        zombies.build_moans(self)
         zombies.step(self)                        # 3
         self._recount_zombies()
         zombies.buildings_step(self)
@@ -726,7 +729,8 @@ class Sim:
             for i in np.flatnonzero(told):
                 self._make_aware(int(i), "told")
         # fear
-        target = np.minimum(10.0, threat * 1.4 + H.infected * H.knows_bitten * 3.0)
+        moan = self.moan.level[cells]
+        target = np.minimum(10.0, threat * 1.4 + H.infected * H.knows_bitten * 3.0 + np.where(awake, moan * 4.0, 0.0))
         H.fear = np.where(alive, np.maximum(H.fear * 0.985, target), H.fear).astype(np.float32)
         H.fear[alive & H.aware] = np.maximum(H.fear[alive & H.aware], 0.8)
         # react to rising threat

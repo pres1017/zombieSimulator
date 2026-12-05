@@ -99,6 +99,47 @@ def test_sound_gathers_a_crowd():
     assert np.median(d1[a]) < np.median(d0) * 0.35
 
 
+def test_crowd_moan_pulls_stragglers_but_real_sound_wins():
+    from zombiesim import zombies
+    s = small_sim()
+    Z = s.Z
+    rng = np.random.default_rng(5)
+    w = s.world
+    cx, cy = w.width * 0.2, w.height * 0.85          # a quiet corner of the county
+    ok = lambda x, y: not w.deep_at(x, y)            # noqa: E731
+    for _ in range(300):                             # the crowd
+        x, y = cx + rng.normal(0, 60), cy + rng.normal(0, 60)
+        if ok(x, y):
+            Z.spawn(x, y, -1, 0, -1, 0)
+    crowd_n = Z.n
+    for _ in range(40):                              # stragglers 350-600 m out, on the east side
+        a, r = rng.uniform(-0.6, 0.6), rng.uniform(350, 600)
+        x, y = cx + r * np.cos(a), cy + r * np.sin(a)
+        if ok(x, y):
+            Z.spawn(x, y, -1, 0, -1, 0)
+    strag = np.arange(crowd_n, Z.n)
+    d0 = np.hypot(Z.x[strag] - cx, Z.y[strag] - cy)
+    for t in range(48):
+        s.tick = t * 3                               # moans rebuild every 3 ticks
+        s.sound.build()
+        zombies.build_moans(s)
+        zombies.step(s)
+    d1 = np.hypot(Z.x[strag] - cx, Z.y[strag] - cy)
+    assert np.median(d1) < np.median(d0) * 0.6, (np.median(d0), np.median(d1))
+    # the crowd itself does not chase its own moan around
+    assert (Z.state[:crowd_n] == Z_SEEK).mean() < 0.1
+    # a real sound beats the moan: a generator west of the crowd draws them off
+    gx, gy = cx - 700, cy
+    for t in range(36):
+        s.tick = 200 + t * 3
+        s.sound.emit(gx, gy, 1200, 0.8, s.SND["generator"])
+        s.sound.build()
+        zombies.build_moans(s)
+        zombies.step(s)
+    dg = np.hypot(Z.x[:Z.n] - gx, Z.y[:Z.n] - gy)
+    assert np.median(dg) < 300
+
+
 def test_deep_water_drowns_but_creek_does_not():
     s = small_sim()
     lk = s.world.lake

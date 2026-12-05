@@ -116,6 +116,24 @@ def step(sim) -> None:
                     Z.tb[jj] = lb[see]
                     Z.interest[jj] = ll[see] * 0.5
                     Z.state[jj] = Z_SEEK
+        # last of all, the moan of a crowd somewhere else: the lowest-priority sound there is
+        st2 = Z.state[io]
+        calm = (~hear) & ((st2 == Z_IDLE) | (st2 == Z_DRIFT)) & (lev < cfg.hear_threshold)
+        im = io[calm]
+        if len(im):
+            ml, mx, my, _, mk = sim.moan.sample(Z.x[im], Z.y[im])
+            # not my own crowd: the bigger the crowd, the farther out its own members can wander
+            # without being called back, so a big crowd can still drift off as one mass
+            ignore = np.maximum(cfg.moan_ignore_m, cfg.moan_ignore_frac * mk.astype(np.float32) * 10.0)
+            far = np.hypot(mx - Z.x[im], my - Z.y[im]) > ignore
+            go = (ml > cfg.hear_threshold) & far
+            jj = im[go]
+            if len(jj):
+                Z.tx[jj] = mx[go] + rng.normal(0, 40, len(jj)).astype(np.float32)
+                Z.ty[jj] = my[go] + rng.normal(0, 40, len(jj)).astype(np.float32)
+                Z.tb[jj] = -1
+                Z.interest[jj] = ml[go] * cfg.moan_interest
+                Z.state[jj] = Z_SEEK
 
     # ------------------------------------------------------------ sight
     _sight(sim, io)
@@ -252,6 +270,51 @@ def _update_pursuers(sim, pu) -> None:
         Z.th[gone] = -1
         Z.tb[gone] = -1
         Z.interest[gone] = 0.3
+
+
+def build_moans(sim) -> None:
+    """Crowds moan. The bigger the crowd, the louder and farther it carries.
+
+    Each 500 m block holding enough of the dead outdoors emits one moan from
+    the crowd's center. Moans live in their own field, which zombies only
+    listen to when they hear nothing else (see step), so they never compete
+    with an engine, a gunshot or a generator."""
+    cfg = sim.cfg.zombies
+    if sim.tick % 3:
+        return                          # the field from the last build stands
+    f = sim.moan
+    Z = sim.Z
+    n = Z.n
+    out = Z.alive[:n] & (Z.b[:n] < 0) & (Z.state[:n] != Z_CONTAINED)
+    if cfg.moan_min_crowd <= 0 or not out.any():
+        f.build()
+        return
+    x, y = Z.x[:n][out], Z.y[:n][out]
+    blk = 500.0
+    nbx = int(math.ceil(sim.world.width / blk))
+    nby = int(math.ceil(sim.world.height / blk))
+    key = np.clip((y // blk).astype(np.int64), 0, nby - 1) * nbx + np.clip((x // blk).astype(np.int64), 0, nbx - 1)
+    cnt = np.bincount(key, minlength=nbx * nby)
+    # a crowd straddling block edges is still one crowd: size it over the neighboring blocks
+    grid = cnt.reshape(nby, nbx).astype(np.float32)
+    crowd = _box3(grid).ravel()
+    # one moan per crowd, from its densest block (a local peak), sized by the blocks around it
+    from scipy.ndimage import maximum_filter
+    peak = (grid >= maximum_filter(grid, size=3, mode="constant")).ravel()
+    big = np.flatnonzero((cnt >= cfg.moan_min_crowd) & peak)
+    if len(big):
+        own = cnt[big].astype(np.float32)
+        c = crowd[big]
+        cx = np.bincount(key, weights=x, minlength=nbx * nby)[big] / own
+        cy = np.bincount(key, weights=y, minlength=nbx * nby)[big] / own
+        rng_m = np.minimum(cfg.moan_max_m, cfg.moan_base_m + cfg.moan_per_sqrt_m * np.sqrt(c))
+        rng_m = np.round(rng_m / 100.0) * 100.0         # few distinct ranges keeps stamping cheap
+        loud = np.minimum(0.6, 0.12 + 0.07 * np.log(c))
+        for r in np.unique(rng_m):
+            m = rng_m == r
+            # the field's "kind" slot carries the moan's range (in tens of meters) to the listener
+            f.emit_many(cx[m], cy[m], float(r), loud[m], int(r // 10))
+    f.build()
 
 
 def _boxr(g: np.ndarray, r: int) -> np.ndarray:

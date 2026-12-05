@@ -17,8 +17,9 @@ import numpy as np
 
 
 class Field:
-    def __init__(self, width: float, height: float, cell: float):
+    def __init__(self, width: float, height: float, cell: float, falloff: float = 0.8):
         self.cell = cell
+        self.falloff = falloff       # how fast loudness fades toward the edge of the range
         self.nx = int(math.ceil(width / cell))
         self.ny = int(math.ceil(height / cell))
         n = self.nx * self.ny
@@ -108,7 +109,7 @@ class Field:
                 fall = np.array([max(0.15, 1.0 - self.cell * 0.5 / max(r, 1.0))], np.float32)
             else:
                 dx, dy, dd = self._disk(r)
-                fall = np.clip(1.0 - dd / r, 0.0, 1.0) ** 0.8
+                fall = np.clip(1.0 - dd / r, 0.0, 1.0) ** self.falloff
             cx = (xs / self.cell).astype(np.int32)
             cy = (ys / self.cell).astype(np.int32)
             gx = cx[:, None] + dx[None, :]

@@ -59,7 +59,8 @@ sound:                          # range in meters, loudness 0-1
   breach: [200, 0.7]
   tin_cans: [350, 0.7]
   hammering: [250, 0.6]
-  floodlight: [900, 0.5]        # light, only at night, weaker than any sound
+  floodlight: [900, 0.5]
+  moan: [0, 0]                  # crowds moan; range and loudness come from crowd size (zombies.moan_*)        # light, only at night, weaker than any sound
   house_light: [250, 0.3]
 
 zombies:
@@ -75,6 +76,13 @@ zombies:
   spontaneous_wander_prob: 0.0006
   drift_stop_prob: 0.02
   drift_noise_rad: 0.35
+  moan_min_crowd: 20            # crowds this big (per 500 m block) moan
+  moan_base_m: 150              # moan range = base + per_sqrt * sqrt(crowd), capped
+  moan_per_sqrt_m: 25
+  moan_max_m: 2000
+  moan_ignore_m: 250            # a zombie ignores the moan of its own crowd...
+  moan_ignore_frac: 0.5         # ...out to this fraction of that moan's range
+  moan_interest: 0.3            # moans are the weakest pull: any real sound wins
   cohesion_prob: 0.0            # per tick, an idle zombie may start toward denser crowds nearby
   cohesion_radius_cells: 5      # how far (in 100 m cells) it senses the crowd
   cohesion_min_gradient: 4      # ignore tiny differences in density

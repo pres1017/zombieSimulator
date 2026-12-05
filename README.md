@@ -4,7 +4,7 @@ A headless simulation of a zombie outbreak in one county, from a single bite,
 over 100 days, that produces stories nobody scripted. Built from the
 *Navarro County Zombie Outbreak Sim Plan*.
 
-The core writes a log; a story miner (and later a map viewer) only read it.
+The core writes a log; a story miner and a map viewer only read it.
 
 ```
                  config + seed
@@ -17,7 +17,7 @@ The core writes a log; a story miner (and later a map viewer) only read it.
                        | events.jsonl.gz, lives.jsonl.gz, frames/
            +-----------+-----------+
            v                       v
-      story miner              map viewer (next)
+      story miner              map viewer
 ```
 
 ## Quick start
@@ -27,6 +27,7 @@ uv venv .venv --python 3.12
 uv pip install --python .venv -e . matplotlib pytest
 .venv\Scripts\python -m zombiesim run --seed 1            # full 100 days
 .venv\Scripts\python -m zombiesim run --seed 1 --days 10  # shorter
+.venv\Scripts\python -m zombiesim run -c configs\small.yaml # small test county, ~7 min
 .venv\Scripts\python -m zombiesim mine runs\seed_0001      # lives worth watching
 .venv\Scripts\python -m zombiesim mine runs\seed_0001 --person 1234   # one life, in full
 .venv\Scripts\python -m zombiesim sweep --seeds 20 --days 30 --workers 4
@@ -48,6 +49,11 @@ bunker (generator on a timer), a wholesale food depot beside the
 interstate (fenced, floodlights), pharmacies, a radio station, a marina,
 the island cabin, and a handful of prepper bunkers on farms.
 
+**Small test county.** `configs/small.yaml` is a 24 km, 10,000-person
+version for iterating fast (about 7 minutes for 100 days). The generator
+scales its distances to the map size. Dynamics don't transfer exactly, so
+confirm changes on the full county.
+
 `county.world_seed` fixes the map; `run.seed` varies the people and the
 outbreak. So sweeps run many stories in the same place.
 
@@ -65,7 +71,17 @@ they hear, remember it with fading interest, chase people they can see at
 short range (35 m by day, 12 m at night), go toward lights at night only if
 they hear nothing, stand still in silence, and fall in with neighbors that
 are moving (Vicsek-style flocking), which is what makes a quiet crowd drift
-as one mass. Deep water (lake, ponds) drowns them; the creek does not. At a
+as one mass.
+
+**Crowds moan.** Every crowd of 20+ moans from its center; range and
+loudness grow with its size (about 400 m for 100 of the dead, up to 2 km).
+Moans live in their own field and are the lowest-priority sound: a zombie
+only follows one when it hears nothing else and sees no light, a moan target
+carries low interest so any real sound takes over, and a zombie ignores its
+own crowd's moan (out to half its range) so a big crowd can still wander off
+together. Each place hears the biggest crowd in earshot, so stragglers and
+small crowds drift into big ones: that is how hordes grow. The living hear
+a horde coming, and it frightens them. Deep water (lake, ponds) drowns them; the creek does not. At a
 building they have heard noise from, they press; above the walls' holding
 capacity the barricade breaks and they pour in, floor by floor.
 
@@ -169,13 +185,18 @@ whole life as a timeline, including each decision's option list.
 `pytest` checks the plan's "done when" lines on a small county: same seed
 gives the same log; every home can route to the hospital and every exit;
 the island is offshore; a generator gathers a crowd; deep water drowns;
-nerve 2 and nerve 9 in the same spot under siege choose differently.
+nerve 2 and nerve 9 in the same spot under siege choose differently; a
+crowd's moan pulls stragglers in but not its own members, and a real sound
+beats a moan; a full run can be mined, mapped and served to the viewer.
 
 ## Performance
 
-A full 100-day run of 57,200 people takes about an hour on one core
-(~70 s per sim day during the first two weeks, ~20 s per day late on, when
-few are left). Sweeps run seeds in parallel processes. Turn off frames
+People don't re-think everything every time. A routine re-think is skipped
+when nothing has changed since the last one (same place, same danger, no new
+needs); people far from danger with nothing they need re-think every 12
+hours; and destinations (supplies, a doctor, a farm, company) are only
+searched for when that option wins. The first five days of a full run take
+about 200 s; the small county runs at ~2-8 s per sim day. Sweeps run seeds in parallel processes. Turn off frames
 (`-s run.snapshot_every_ticks=0`) and decision logging
 (`-s run.log_decisions=none`) for faster, smaller sweep runs.
 
@@ -188,12 +209,10 @@ walking at the end.
 
 ## Known gaps / tuning knobs
 
-- **Hordes**: crowds of 500-1,000 form in town and at the cordoned county
-  line, but the video's single 6,000-strong horde needs a sound that persists
-  for weeks plus stronger flocking (`zombies.follow_prob`,
-  `zombies.drift_stop_prob`, `sound.generator`).
-- **Enclaves** are common (a hundred or more small ones early on). The
-  threshold is `social.enclave_min_size`.
+- **Hordes** grow through moans (`zombies.moan_*`); how far and how often a
+  quiet horde drifts depends on `zombies.spontaneous_wander_prob`,
+  `zombies.follow_prob` and `zombies.drift_stop_prob`.
+- **Enclaves** need 14 people (`social.enclave_min_size`).
 - **Combat** is one dice roll per tick per person; no ammunition types, no
   injuries from falls, no vehicles as weapons.
 - No weather, seasons, or crop growth: it is always early December.
