@@ -136,7 +136,8 @@ class AI:
                 add(A_ABANDON_CAR, 0.4 + stuck / 30.0 + c.close * 3 + c.near * 0.15 + thirst * 4, max(0.0, 2.0 - thirst))
             else:
                 add(A_WAIT_CAR, 3.0, 0)
-            if c.close:
+            # a car that is moving just drives on; bailing out is for a car going nowhere
+            if c.close and (stuck >= 1 or sim.V.speed[v] < 2.0):
                 add(A_FLEE, 3.0 + c.close, 1.5)
             return opts
 

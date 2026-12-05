@@ -196,16 +196,19 @@ when nothing has changed since the last one (same place, same danger, no new
 needs); people far from danger with nothing they need re-think every 12
 hours; and destinations (supplies, a doctor, a farm, company) are only
 searched for when that option wins. The first five days of a full run take
-about 200 s; the small county runs at ~2-8 s per sim day. Sweeps run seeds in parallel processes. Turn off frames
+about 200 s; the small county runs at ~2-8 s per sim day (about 7 minutes for
+100 days). A sweep of 12 full-county seeds, all running at once on 12 cores,
+took about 56 minutes; each run is slower in parallel than it would be alone. Sweeps run seeds in parallel processes. Turn off frames
 (`-s run.snapshot_every_ticks=0`) and decision logging
 (`-s run.log_decisions=none`) for faster, smaller sweep runs.
 
-## What a run looks like (seed 1)
+## What a run looks like
 
-Living, not infected: day 1 52,909 · day 3 42,107 · day 7 31,457 ·
-day 14 22,618 · day 25 11,648 · day 50 6,349 · day 100 2,807. About 1,600
-people get out before (and after) the cordon; ~20,000 dead are still
-walking at the end.
+Living, not infected, in an early run (seed 1): day 1 52,909 · day 3 42,107 ·
+day 7 31,457 · day 14 22,618 · day 25 11,648 · day 50 6,349 · day 100 2,807.
+Across a 12-seed sweep of the current build, 1,950-2,700 people (3-5%) are
+still alive in the county at day 100. About 1,000-2,000 get out before or
+after the cordon.
 
 ## Known gaps / tuning knobs
 
