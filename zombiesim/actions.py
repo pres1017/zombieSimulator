@@ -15,6 +15,7 @@ class Actions:
         H = sim.H
         self.tow = np.full(H.n, -1, np.int32)      # walking with this leader
         self.isolated = np.zeros(H.n, bool)
+        self.concealed = np.zeros(H.n, bool)       # hiding a bite (a secret, not an activity)
         self.until = np.zeros(H.n, np.int32)       # end tick for timed actions
         self.boat_leg: dict[int, int] = {}         # walker -> waypoint index that is a boat crossing
 
@@ -86,9 +87,12 @@ class Actions:
                 if p != i:
                     sim.social.adjust(p, i, 1.0, "honest about the bite")
         elif a == A_CONCEAL:
-            if prev == A_CONCEAL:
-                return
-            sim.log.ev("conceal", a=i)
+            if not self.concealed[i]:
+                self.concealed[i] = True
+                sim.log.ev("conceal", a=i)
+            # ...and carry on as before: with the group, or wherever they were
+            g = sim.social.groups.get(int(H.group[i]))
+            H.action[i] = A_FOLLOW if (g is not None and g.leader != i) else (prev if prev != A_CONCEAL else A_STAY)
         elif a == A_CONFESS:
             self._confess(i)
         elif a == A_LEAVE_GROUP:

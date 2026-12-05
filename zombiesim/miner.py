@@ -279,7 +279,9 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     if k == "escaped":
         return f"Crosses the county line ({e.get('exit')}) and is gone." if e["a"] == me else None
     if k == "drive":
-        return f"Drives{(' to ' + gz.building(e['to'])) if e.get('to') is not None else ' for the county line'} with {e.get('n', 1) - 1} others."
+        others = e.get("n", 1) - 1
+        company = "alone" if others <= 0 else "with 1 other" if others == 1 else f"with {others} others"
+        return f"Drives{(' to ' + gz.building(e['to'])) if e.get('to') is not None else ' for the county line'} {company}."
     if k == "offroad":
         return "Turns off the jammed road and drives across the fields."
     if k == "abandon_car":

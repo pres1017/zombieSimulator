@@ -32,6 +32,7 @@ class AI:
         n = sim.H.n
         self.last_b = np.full(n, -2, np.int32)        # where they were at their last full decision
         self.last_bucket = np.full(n, -1, np.int8)    # how close the dead were then
+        self.last_log = np.full(n, -10**6, np.int32)  # when their last decision was logged
 
     # ------------------------------------------------------------ context
     def context(self, i: int) -> Ctx:
@@ -119,7 +120,8 @@ class AI:
             # facing it takes nerve; most people tell themselves it's just a bite
             seen = 1.0 + min(2.0, (sim.tick - sim.alert_tick) / sim.ticks_per_day) if sim.alert_tick >= 0 else 1.0
             add(A_ISOLATE, 1.4 * comp / 5 * (1 + float(H.medical[i]) / 5) * seen, 4.5)
-            add(A_CONCEAL, 2.4 * (11 - comp) / 5 * (1 + float(H.fear[i]) / 10), 0)
+            if not sim.actions.concealed[i]:
+                add(A_CONCEAL, 2.4 * (11 - comp) / 5 * (1 + float(H.fear[i]) / 10), 0)
             if c.group is not None and c.gsize > 1:
                 tl = sim.social.get(i, c.group.leader) if not c.leader else 6.0
                 add(A_CONFESS, 1.4 * tl / 5, 0)
@@ -230,8 +232,9 @@ class AI:
             add(A_EVACUATE, s, req_out)
 
         # needs
-        food_need = float(np.clip((4.0 - c.food_days) / 4.0, 0, 1)) + (0.5 if H.hunger[i] > 1.0 else 0.0)
-        water_need = 0.0 if c.water_ok else float(np.clip((2.0 - c.water_days) / 2.0, 0, 1)) + (0.8 if H.thirst[i] > 0.8 else 0.0)
+        food_need = float(np.clip((4.0 - c.food_days) / 4.0, 0, 1)) + (0.5 if (H.hunger[i] > 1.0 and c.food_days < 2) else 0.0)
+        water_need = 0.0 if c.water_ok else float(np.clip((2.0 - c.water_days) / 2.0, 0, 1)) + \
+            (0.8 if (H.thirst[i] > 0.8 and c.water_days < 1) else 0.0)
         chronic_need = 1.0 if (H.chronic[i] and H.chronic_days[i] < 3 and not (c.inside and wb["chronic"][c.b] > 1)) else 0.0
         need = max(food_need, water_need, chronic_need * 0.8)
         if need > 0.05:
@@ -295,6 +298,23 @@ class AI:
 
         return opts
 
+    # what fed the decision, as one compact list (see WHY_FIELDS); the viewer turns it into words
+    WHY_FIELDS = ("close", "near", "far", "pressure", "dead_inside", "food_days", "water_days", "hunger",
+                  "thirst", "injury", "family", "group", "people_here", "night", "knows_sound", "bitten", "car")
+
+    def why(self, i: int, c: Ctx) -> list:
+        sim = self.sim
+        H = sim.H
+        fam = 2 if c.child_apart else 1 if c.family_apart else 0
+        g = c.group
+        role = 0 if g is None else (4 if c.leader else 3) if g.kind == "enclave" else (2 if c.leader else 1)
+        return [c.close, c.near, c.far, c.pressure, c.z_bld,
+                round(min(c.food_days, 99.0), 1), round(min(c.water_days, 99.0), 1),
+                round(float(H.hunger[i]), 1), round(float(H.thirst[i]), 1), round(float(H.injury[i]), 1),
+                fam, role, c.people_here, int(c.night), int(H.knows_sound_rule[i]),
+                int(bool(H.infected[i] and H.knows_bitten[i])),
+                int(c.vehicle is not None or H.mode[i] == M_VEHICLE)]
+
     def _bucket(self, i: int) -> int:
         sim = self.sim
         if sim.threat[i] > 0:
@@ -313,7 +333,7 @@ class AI:
             return False
         if H.hunger[i] > 0.5 or H.thirst[i] > 0.5 or H.injury[i] > 1.5 or H.wound_inf[i]:
             return False
-        if H.infected[i] and H.knows_bitten[i] and H.action[i] not in (A_ISOLATE, A_CONCEAL):
+        if H.infected[i] and H.knows_bitten[i] and not (H.action[i] == A_ISOLATE or sim.actions.concealed[i]):
             return False
         return sim.rng.random() < 0.6
 
@@ -385,6 +405,10 @@ class AI:
             H.next_decide[i] = sim.tick + 6
             return
         ne = c.ne
+        cur, cur_t = int(H.action[i]), int(H.target_b[i])
+        bonus = float(sim.cfg.humans.commitment)
+        opts = [(o[0], o[1] * bonus, o[2], o[3]) if (o[0] == cur and (callable(o[3]) or o[3] < 0 or o[3] == cur_t))
+                else o for o in opts]
         avail = [o for o in opts if o[2] <= ne + 1e-6]
         if not avail:
             avail = [min(opts, key=lambda o: o[2])]
@@ -416,11 +440,15 @@ class AI:
         dropped = [o for o in opts if o not in avail and o[1] > top[1]]
         changed = a != int(H.action[i]) or tgt != int(H.target_b[i])
         mode = sim.cfg.run.log_decisions
-        if mode == "all" or (mode == "notable" and (changed or odd or (dropped and c.close > 0))):
+        noteworthy = (odd or (dropped and c.close > 0)) and sim.tick - self.last_log[i] >= 12
+        if mode == "all" or (mode == "notable" and (changed or noteworthy)):
+            self.last_log[i] = sim.tick
             sim.log.ev("decide", a=i, pick=A_NAMES[a], tgt=tgt if tgt >= 0 else None,
                        opts=[[A_NAMES[o[0]], round(o[1], 2)] for o in sorted(avail, key=lambda o: -o[1])[:5]],
                        cut=[A_NAMES[o[0]] for o in dropped][:3] or None,
-                       ne=round(ne, 1), fear=round(float(H.fear[i]), 1), danger=round(c.danger, 1), odd=odd or None)
+                       need=[round(o[2], 1) for o in dropped][:3] or None,
+                       ne=round(ne, 1), fear=round(float(H.fear[i]), 1), danger=round(c.danger, 1), odd=odd or None,
+                       w=self.why(i, c) if sim.cfg.run.log_why else None)
         sim.actions.start(i, a, tgt)
         # when to think again
         if c.close > 0 or c.pressure > 0 or c.z_bld > 0 or a in (A_FIGHT, A_FLEE, A_FREEZE):

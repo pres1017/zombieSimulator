@@ -582,11 +582,14 @@ function updatePersonNow() {
       html += `<div class="opt ${name === dec.pick ? "pick" : ""}"><span class="lbl">${name.replace(/_/g, " ")}</span>
         <div class="bar"><i style="width:${(sc / max) * 100}%"></i></div><span class="s">${sc.toFixed(1)}</span></div>`;
     }
-    for (const name of dec.cut) {
-      html += `<div class="opt cut"><span class="lbl">${name.replace(/_/g, " ")}</span><div class="bar"><i style="width:0"></i></div><span class="s">cut</span></div>`;
-    }
-    if (dec.cut.length) html += `<div class="why">Struck through: options that scored well but needed more nerve than fear left them.</div>`;
+    dec.cut.forEach((name, k) => {
+      const need = dec.need && dec.need[k] != null ? `needs ${dec.need[k]}` : "cut";
+      html += `<div class="opt cut"><span class="lbl">${name.replace(/_/g, " ")}</span><div class="bar"><i style="width:0"></i></div><span class="s">${need}</span></div>`;
+    });
+    if (dec.cut.length) html += `<div class="why">Struck through: options that scored well but needed more nerve than fear left them (nerve ${dec.ne}).</div>`;
     if (dec.tgt) html += `<div class="why">Heading for ${esc(dec.tgt)}.</div>`;
+    const why = whyLines(dec.w);
+    if (why.length) html += `<h3 style="margin-top:10px">Why</h3><ul class="whylist">${why.map((l) => `<li>${l}</li>`).join("")}</ul>`;
   } else {
     html += `<div class="muted">No decisions yet: still living their ordinary evening.</div>`;
   }
@@ -620,6 +623,36 @@ function updatePersonNow() {
     nowEl.classList.add("now");
     if (S.playing) nowEl.scrollIntoView({ block: "nearest" });
   }
+}
+
+// What fed a decision, in words. Field order matches AI.WHY_FIELDS in ai.py.
+function whyLines(w) {
+  if (!w || w.length < 17) return [];
+  const [close, near, far, pressure, deadIn, foodDays, waterDays, hunger, thirst, injury, family, group, here, night, knowsSound, bitten, car] = w;
+  const out = [];
+  const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+  if (close) out.push(`<b>${n(close, "of the dead", "of the dead")}</b> right here`);
+  if (deadIn && !close) out.push(`${n(deadIn, "of the dead", "of the dead")} inside the building`);
+  if (pressure) out.push(`${n(pressure, "of the dead", "of the dead")} pushing on the walls`);
+  if (near) out.push(`${near} within about 350 m`);
+  else if (far) out.push(`${far} within about a kilometer`);
+  if (!close && !near && !far && !pressure && !deadIn) out.push("none of the dead nearby");
+  const food = foodDays < 0.5 ? "no food" : `food for ${foodDays} days`;
+  if (waterDays >= 99) out.push(`${food} at hand; water from a tap, well or the lake`);
+  else if (foodDays < 0.5 && waterDays < 0.5) out.push("<b>no food or water at hand</b>");
+  else out.push(`${food} and ${waterDays < 0.5 ? "no water" : `water for ${waterDays} days`} at hand`);
+  if (hunger >= 0.5) out.push(`hungry (${hunger} days short)`);
+  if (thirst >= 0.5) out.push(`<b>thirsty</b> (${thirst} days short)`);
+  if (injury >= 1) out.push(`injured (${injury}/10)`);
+  if (family === 2) out.push("<b>a child of theirs is somewhere else</b>");
+  else if (family === 1) out.push("family somewhere else");
+  out.push(["on their own", "following someone", "leading a group", "living in an enclave", "running an enclave"][group] || "");
+  if (here > 1) out.push(`${here} people in the building`);
+  if (night) out.push("night");
+  if (knowsSound) out.push("knows the dead follow sound");
+  if (bitten) out.push("<b>knows they have been bitten</b>");
+  if (car) out.push("has a car at hand");
+  return out.filter(Boolean);
 }
 
 // ------------------------------------------------------------------ events tab

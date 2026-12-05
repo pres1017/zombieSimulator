@@ -131,3 +131,5 @@ select { background: var(--panel2); border: 1px solid var(--line); border-radius
 .ev { display: grid; grid-template-columns: 82px 1fr; gap: 8px; padding: 6px 14px; border-bottom: 1px solid #22272c; cursor: pointer; line-height: 1.4; }
 .ev:hover { background: var(--panel2); }
 .ev .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.whylist { margin: 2px 0 0; padding-left: 18px; color: #c3c9cf; line-height: 1.45; }
+.whylist b { color: var(--accent); font-weight: 600; }

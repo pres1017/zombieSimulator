@@ -343,7 +343,7 @@ class Run:
             if k == "decide":
                 decisions.append({"t": e["t"], "pick": e["pick"], "opts": e.get("opts", []), "cut": e.get("cut") or [],
                                   "ne": e.get("ne"), "fear": e.get("fear"), "danger": e.get("danger"),
-                                  "odd": bool(e.get("odd")), "tgt": self.gz.building(e["tgt"]) if e.get("tgt") is not None else None})
+                                  "odd": bool(e.get("odd")), "w": e.get("w"), "need": e.get("need") or [], "tgt": self.gz.building(e["tgt"]) if e.get("tgt") is not None else None})
                 continue
             if k == "trust":
                 trust.append({"t": e["t"], "a": e["a"], "b": e["b"], "v": e["v"], "d": e.get("d"), "why": e.get("why"),

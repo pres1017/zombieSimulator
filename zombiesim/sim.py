@@ -363,7 +363,7 @@ class Sim:
         H = self.H
         occ = self.V.occ.get(v, [])
         for p in occ:
-            if H.infected[p] and self.rng.random() < (0.25 if H.action[p] == A_CONCEAL else 0.45):
+            if H.infected[p] and self.rng.random() < (0.25 if self.actions.concealed[p] else 0.45):
                 self.log.ev("turned_back", a=int(p), v=int(v), note="a deputy finds the bite at the roadblock")
                 # pulled over to the side: everyone gets out
                 q = self.traffic.q.get(e)
@@ -1328,6 +1328,14 @@ class Sim:
             took["chronic"] = round(c)
         if took:
             self.log.ev("scavenged", a=p, bld=b, **took)
+            if H.hunger[p] > 0.25 and H.food[p] >= 0.5:
+                eat = min(float(H.hunger[p]), float(H.food[p]))
+                H.food[p] -= eat
+                H.hunger[p] -= eat
+            if H.thirst[p] > 0.25 and H.water[p] >= 0.5:
+                drink = min(float(H.thirst[p]), float(H.water[p]))
+                H.water[p] -= drink
+                H.thirst[p] -= drink
 
     def _treat_here(self, p: int, b: int) -> None:
         H = self.H

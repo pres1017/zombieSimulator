@@ -9,6 +9,7 @@ run:
   start_hour: 20.0           # outbreak starts at 20:00 on day 0
   out_dir: runs
   log_decisions: notable     # all | notable | none
+  log_why: true              # store what fed each logged decision (for the viewer's "why" panel)
   snapshot_every_ticks: 12   # hourly position frames for the viewer (0 = off)
   progress_every_ticks: 288  # print a status line once per sim day
 
@@ -110,6 +111,7 @@ humans:
   hunger_death_days: 24
   thirst_death_days: 3.5
   choice_temperature: 0.35          # weighted randomness; lower = more deterministic
+  commitment: 1.3                   # bonus for carrying on with the current action (stops near-ties flip-flopping)
   nerve_cutoff_slope: 1.0
 
 encounter:
