@@ -16,6 +16,7 @@ class Actions:
         self.tow = np.full(H.n, -1, np.int32)      # walking with this leader
         self.isolated = np.zeros(H.n, bool)
         self.concealed = np.zeros(H.n, bool)       # hiding a bite (a secret, not an activity)
+        self.commute = np.zeros(H.n, bool)         # an ordinary drive to work or home (not yet aware)
         self.until = np.zeros(H.n, np.int32)       # end tick for timed actions
         self.boat_leg: dict[int, int] = {}         # walker -> waypoint index that is a boat crossing
 
@@ -25,6 +26,7 @@ class Actions:
         H = sim.H
         wb = sim.world.b
         prev = int(H.action[i])
+        self.commute[i] = False
         H.action[i] = a
         if a != prev:
             H.action_tick[i] = sim.tick
@@ -180,7 +182,9 @@ class Actions:
             boat_idx = len(pts)
             pts.append((tx, ty))
         else:
-            pts += self._land_route(x0, y0, tx, ty)
+            act = int(H.action[i])
+            cross = act == A_FLEE or (act == A_GO_RURAL and bool(H.knows_sound_rule[i]))
+            pts += self._land_route(x0, y0, tx, ty, cross_country=cross)
         if not pts:
             pts = [(tx, ty)]
         H.path[i] = deque(pts)
@@ -209,25 +213,28 @@ class Actions:
         lk = self.sim.world.lake
         return math.hypot(x - lk.get("island_x", -1e9), y - lk.get("island_y", -1e9)) < 260
 
-    def _land_route(self, x0, y0, x1, y1) -> list:
+    def _land_route(self, x0, y0, x1, y1, cross_country: bool = False, drive: bool = False) -> list:
+        """Waypoints from (x0, y0) to (x1, y1).
+
+        People walk the streets in and between towns. They cut straight across
+        country only for short hops, between two places out in the country, or
+        by choice (running from the dead, slipping away to the farms) -- and
+        never through water."""
         sim = self.sim
         w = sim.world
-        if not w.line_crosses_water(x0, y0, x1, y1):
-            return [(x1, y1)]
+        d = math.hypot(x1 - x0, y1 - y0)
+        wet = w.line_crosses_water(x0, y0, x1, y1)
+        if not wet and not drive:
+            in_town = sim.town_at(x0, y0) >= 0 or sim.town_at(x1, y1) >= 0
+            if d < 250 or cross_country or not in_town:
+                return [(x1, y1)]
         a, b = w.nearest_node(x0, y0), w.nearest_node(x1, y1)
-        nodes = sim.router.path(a, b, drive=False)
+        nodes = sim.router.path(a, b, drive=drive)
         if nodes is None:
             return [(x1, y1)]
         pts = [(float(w.node_x[n]), float(w.node_y[n])) for n in nodes]
-        # thin out the street grid: keep every few nodes unless we are crossing water
-        out = []
-        for k, p in enumerate(pts):
-            if k == 0 or k == len(pts) - 1 or k % 4 == 0:
-                out.append(p)
-            elif out and w.line_crosses_water(out[-1][0], out[-1][1], pts[min(k + 1, len(pts) - 1)][0], pts[min(k + 1, len(pts) - 1)][1]):
-                out.append(p)
-        out.append((x1, y1))
-        return out
+        pts.append((x1, y1))
+        return pts
 
     def exit_building(self, i: int) -> bool:
         """Leave the building on foot. Zombies inside or outside may be in the way."""
@@ -281,7 +288,7 @@ class Actions:
             if sim.is_night:
                 spd = spd * 0.8
             remaining = spd * dt
-            for _ in range(4):
+            for _ in range(10):
                 if len(walk) == 0:
                     break
                 dx = H.dest_x[walk] - H.x[walk]
@@ -349,6 +356,11 @@ class Actions:
         H.moving[i] = False
         ex = getattr(self, "exit_target", {}).pop(i, -1)
         tb = int(H.target_b[i])
+        if self.commute[i]:
+            self.commute[i] = False
+            if tb >= 0:
+                sim.move_inside(i, tb, 0)
+            return False
         if ex >= 0:
             sim.reach_county_line(i, ex)
         elif tb >= 0:

@@ -1,18 +1,20 @@
 "use strict";
-// zombiesim viewer: replays a run's hourly frames on a map, with a follow-cam
-// side panel built from the event log. Everything comes from the local server.
+// zombiesim viewer: replays a run's frames on a map, with a follow-cam side
+// panel built from the event log and an interior view of any building.
 
 const $ = (id) => document.getElementById(id);
 const S = {
-  meta: null, roads: null, blds: null, water: null, waterCanvas: null, names: [],
+  meta: null, roads: null, blds: null, nb: 0, water: null, waterCanvas: null, names: [],
   view: { cx: 0, cy: 0, s: 0.02 }, W: 0, H: 0, dpr: 1,
   tick: 0, maxTick: 0, playing: false, speed: 1,
-  days: new Map(), dayLoads: new Map(),
+  days: new Map(), dayLoads: new Map(), hc: 6, zc: 5, hasB: false,
   A: null, B: null, need: -1, busy: false,
   followId: -1, person: null, followCam: true, trail: [],
+  selB: -1, building: null,
   evBlocks: new Map(), evLoads: new Map(),
-  showInf: false, showEv: true, showBld: false,
-  base: null, baseKey: "", lastUi: 0, lastPanelTick: -1e9, hoverId: null,
+  showInf: false, showEv: true, showSound: true, showHeat: true, showNight: true,
+  base: null, baseKey: "", lastUi: 0, lastPanelTick: -1e9,
+  fields: null,
 };
 const EV_BLOCK = 72;
 const MARK_COLOR = {
@@ -22,6 +24,14 @@ const MARK_COLOR = {
   bunker: "#e9c46a", radio_help: "#e9c46a", isolate: "#bdb2ff", locked_away: "#bdb2ff",
   turned_back: "#ffd166", turned_back_cordon: "#ffd166", enclave: "#e9c46a", exiled: "#bdb2ff",
 };
+const SOUND_STYLE = {   // kind name -> [color, label]
+  gunshot: ["#ffffff", "gunshot"], generator: ["#ffb347", "generator"], combine: ["#ffe066", "combine"],
+  air_horn: ["#4cc9f0", "air horn"], tin_cans: ["#b5e48c", "tin cans"], car_alarm: ["#ff8c42", "car alarm"],
+  siren: ["#7aa2ff", "siren"], dog_bark: ["#c9a27a", "dog"], engine_idle: ["#8a939b", ""], engine_moving: ["#8a939b", ""],
+};
+// building categories by type id (see constants.py)
+const B_RES = new Set([0, 1, 2, 3, 21]), B_INST = new Set([8, 9, 10, 11, 12, 13, 14, 15, 16, 19]);
+const B_HIDDEN = new Set([22, 23]);   // bunkers and sheds live under/beside others
 
 // ------------------------------------------------------------------ time
 const dtMin = () => S.meta.tick_minutes;
@@ -34,6 +44,15 @@ function clockStr(t, short) {
   const hm = String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0");
   return short ? `d${d} ${hm}` : `Day ${d} · ${hm}`;
 }
+function darkness(t) {
+  const h = (minuteOf(t) % 1440) / 60;
+  // full dark 20:30-05:30, twilight ramps either side
+  if (h >= 20.5 || h < 5.5) return 1;
+  if (h >= 18.5) return (h - 18.5) / 2;
+  if (h < 7.5) return 1 - (h - 5.5) / 2;
+  return 0;
+}
+const powerOn = (t) => S.meta.power_fail_day == null || t < S.meta.power_fail_day * S.meta.ticks_per_day;
 
 // ------------------------------------------------------------------ loading
 async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(u + " " + r.status); return r.json(); }
@@ -45,18 +64,21 @@ function loadDay(d) {
   const p = getBin(`/api/day/${d}`).then((buf) => {
     const a = new Int32Array(buf);
     let p = 0;
-    const n = a[p++] || 0;
+    const n = a[p++] || 0, hc = a[p++] || 6, zc = a[p++] || 5, bc = a[p++] || 6, sc = a[p++] || 4;
+    S.hc = hc; S.zc = zc; S.hasB = hc >= 9;
     const frames = [];
     for (let i = 0; i < n; i++) {
-      const t = a[p++], nh = a[p++], nz = a[p++];
-      const h = a.subarray(p, p + nh * 6); p += nh * 6;
-      const z = a.subarray(p, p + nz * 5); p += nz * 5;
-      frames.push({ t, h, z });
+      const t = a[p++], nh = a[p++], nz = a[p++], nb = a[p++], ns = a[p++];
+      const h = a.subarray(p, p + nh * hc); p += nh * hc;
+      const z = a.subarray(p, p + nz * zc); p += nz * zc;
+      const b = a.subarray(p, p + nb * bc); p += nb * bc;
+      const s = a.subarray(p, p + ns * sc); p += ns * sc;
+      frames.push({ t, h, z, b, s, hc, zc, bc, sc });
     }
     const day = { d, frames };
     S.days.set(d, day);
     S.dayLoads.delete(d);
-    if (S.days.size > 8) {               // keep memory bounded
+    if (S.days.size > 8) {
       for (const k of S.days.keys()) { if (Math.abs(k - d) > 3) { S.days.delete(k); break; } }
     }
     return day;
@@ -66,33 +88,45 @@ function loadDay(d) {
 }
 
 function newState() {
-  const N = S.meta.population, M = S.meta.max_zombies;
+  const N = S.meta.population, M = S.meta.max_zombies, NB = S.nb;
   return {
-    t: -1, hx: new Float32Array(N), hy: new Float32Array(N), ha: new Int8Array(N), hi: new Uint8Array(N), hl: new Uint8Array(N),
+    t: -1,
+    hx: new Float32Array(N), hy: new Float32Array(N), ha: new Int8Array(N), hi: new Uint8Array(N), hl: new Uint8Array(N),
+    hb: new Int32Array(N).fill(-1), hf: new Int8Array(N), hcar: new Uint8Array(N),
     zx: new Float32Array(M), zy: new Float32Array(M), zs: new Int8Array(M), zl: new Uint8Array(M),
+    zb: new Int32Array(M).fill(-1), zf: new Int8Array(M),
+    bocc: new Int32Array(NB), bpress: new Int32Array(NB), bhp: new Float32Array(NB), bbr: new Uint8Array(NB), bzin: new Int32Array(NB),
   };
 }
-function resetState(s) { s.hl.fill(0); s.zl.fill(0); }
+function resetState(s) {
+  s.hl.fill(0); s.zl.fill(0); s.hb.fill(-1); s.zb.fill(-1); s.hcar.fill(0);
+  s.bocc.fill(0); s.bpress.fill(0); s.bbr.fill(0); s.bzin.fill(0);
+  for (let i = 0; i < S.nb; i++) s.bhp[i] = S.blds[i * 10 + 4];
+}
 function copyState(dst, src) {
+  for (const k of ["hx", "hy", "ha", "hi", "hl", "hb", "hf", "hcar", "zx", "zy", "zs", "zl", "zb", "zf", "bocc", "bpress", "bhp", "bbr", "bzin"]) dst[k].set(src[k]);
   dst.t = src.t;
-  dst.hx.set(src.hx); dst.hy.set(src.hy); dst.ha.set(src.ha); dst.hi.set(src.hi); dst.hl.set(src.hl);
-  dst.zx.set(src.zx); dst.zy.set(src.zy); dst.zs.set(src.zs); dst.zl.set(src.zl);
 }
 function applyFrame(s, fr) {
-  const h = fr.h, z = fr.z;
-  for (let k = 0; k < h.length; k += 6) {
+  const h = fr.h, z = fr.z, b = fr.b, hc = fr.hc, zc = fr.zc, bc = fr.bc;
+  for (let k = 0; k < h.length; k += hc) {
     const id = h[k];
     s.hx[id] = h[k + 1]; s.hy[id] = h[k + 2]; s.ha[id] = h[k + 3]; s.hi[id] = h[k + 4]; s.hl[id] = h[k + 5];
+    if (hc >= 9) { s.hb[id] = h[k + 6]; s.hf[id] = h[k + 7]; s.hcar[id] = h[k + 8]; }
   }
-  for (let k = 0; k < z.length; k += 5) {
+  for (let k = 0; k < z.length; k += zc) {
     const id = z[k];
     if (id >= s.zx.length) continue;
     s.zx[id] = z[k + 1]; s.zy[id] = z[k + 2]; s.zs[id] = z[k + 3]; s.zl[id] = z[k + 4];
+    if (zc >= 7) { s.zb[id] = z[k + 5]; s.zf[id] = z[k + 6]; }
+  }
+  for (let k = 0; k < b.length; k += bc) {
+    const id = b[k];
+    s.bocc[id] = b[k + 1]; s.bpress[id] = b[k + 2]; s.bhp[id] = b[k + 3]; s.bbr[id] = b[k + 4]; s.bzin[id] = b[k + 5];
   }
   s.t = fr.t;
 }
 
-// Build the state at frame tick ft (a multiple of snap) from scratch.
 async function buildAt(st, ft) {
   const day = await loadDay(dayOf(ft));
   resetState(st);
@@ -104,7 +138,6 @@ async function buildAt(st, ft) {
   st.t = ft;
 }
 
-// Make A = frame at or before tick, B = the next frame.
 async function ensureFrames(tick) {
   const fa = Math.min(Math.floor(tick / snap()) * snap(), lastFrameTick());
   if (S.A.t === fa && S.B.t >= fa) return;
@@ -112,7 +145,7 @@ async function ensureFrames(tick) {
   S.busy = true;
   try {
     if (S.B.t === fa && S.A.t === fa - snap()) {
-      const tmp = S.A; S.A = S.B; S.B = tmp;          // step forward one frame
+      const tmp = S.A; S.A = S.B; S.B = tmp;
     } else if (S.A.t !== fa) {
       await buildAt(S.A, fa);
     }
@@ -124,9 +157,8 @@ async function ensureFrames(tick) {
       copyState(S.B, S.A);
       if (fr) applyFrame(S.B, fr); else S.B.t = fb;
     } else {
-      await buildAt(S.B, fb);                         // first frame of the next day is a full snapshot
+      await buildAt(S.B, fb);
     }
-    // read ahead
     loadDay(dayOf(fb) + 1).catch(() => {});
   } finally {
     S.busy = false;
@@ -135,6 +167,20 @@ async function ensureFrames(tick) {
   if (S.need >= 0) { const n = S.need; S.need = -1; ensureFrames(n); }
 }
 const lastFrameTick = () => Math.floor(S.maxTick / snap()) * snap();
+
+// sounds recorded in frames whose time is within (t0, t1]
+function soundsBetween(t0, t1) {
+  const out = [];
+  for (let d = dayOf(Math.max(0, t0)); d <= dayOf(t1); d++) {
+    const day = S.days.get(d);
+    if (!day) continue;
+    for (const fr of day.frames) {
+      if (fr.t <= t0 || fr.t > t1 || !fr.s.length) continue;
+      for (let k = 0; k < fr.s.length; k += fr.sc) out.push([fr.t, fr.s[k], fr.s[k + 1], fr.s[k + 2], fr.s[k + 3]]);
+    }
+  }
+  return out;
+}
 
 // ------------------------------------------------------------------ events
 function evBlock(b) {
@@ -178,7 +224,7 @@ const wx = (px) => (px - S.W / 2) / S.view.s + S.view.cx;
 const wy = (py) => S.view.cy - (py - S.H / 2) / S.view.s;
 function zoomAt(px, py, f) {
   const x = wx(px), y = wy(py);
-  S.view.s = Math.max(0.004, Math.min(8, S.view.s * f));
+  S.view.s = Math.max(0.004, Math.min(12, S.view.s * f));
   S.view.cx = x - (px - S.W / 2) / S.view.s;
   S.view.cy = y + (py - S.H / 2) / S.view.s;
 }
@@ -195,7 +241,7 @@ function buildWater() {
       const v = S.water[iy * nx + ix];
       if (!v) continue;
       const o = (row + ix) * 4;
-      if (v >= 2) { img.data[o] = 26; img.data[o + 1] = 52; img.data[o + 2] = 86; }
+      if (v >= 2) { img.data[o] = 24; img.data[o + 1] = 50; img.data[o + 2] = 84; }
       else { img.data[o] = 44; img.data[o + 1] = 88; img.data[o + 2] = 128; }
       img.data[o + 3] = 255;
     }
@@ -204,11 +250,33 @@ function buildWater() {
   S.waterCanvas = c;
 }
 
+// fields behind each farmhouse, oriented with its road (deterministic, from the building id)
+function buildFields() {
+  const out = [];
+  for (let i = 0; i < S.nb; i++) {
+    if (S.blds[i * 10 + 2] !== 2) continue;
+    const x = S.blds[i * 10], y = S.blds[i * 10 + 1], a = S.blds[i * 10 + 6];
+    const r1 = ((i * 2654435761) >>> 0) / 4294967296, r2 = ((i * 40503 + 7) % 1000) / 1000;
+    out.push([x, y, a, 180 + r1 * 220, 120 + r2 * 160, r1 < 0.5 ? 0 : 1]);
+  }
+  S.fields = out;
+}
+
+function rotRect(g, x, y, w, h, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  const hw = w / 2, hh = h / 2;
+  // world -> screen with y flipped
+  const pts = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([u, v]) => [sx(x + u * c - v * s), sy(y + u * s + v * c)]);
+  g.moveTo(pts[0][0], pts[0][1]);
+  for (let k = 1; k < 4; k++) g.lineTo(pts[k][0], pts[k][1]);
+  g.closePath();
+}
+
 const ROAD_STYLE = {
-  0: ["#9c8758", 2.4], 1: ["#7f7152", 1.7], 2: ["#3d4449", 0.9], 3: ["#343b40", 0.7], 4: ["#30363a", 0.6],
+  0: ["#9c8758", 2.6, 12], 1: ["#7f7152", 1.9, 9], 2: ["#4a5257", 1.1, 7], 3: ["#3e464c", 0.9, 6], 4: ["#353c40", 0.7, 4],
 };
 function drawBase() {
-  const key = [S.view.cx, S.view.cy, S.view.s, S.W, S.H, S.showBld].join(",");
+  const key = [S.view.cx, S.view.cy, S.view.s, S.W, S.H].join(",");
   if (key === S.baseKey && S.base) return;
   S.baseKey = key;
   if (!S.base) S.base = document.createElement("canvas");
@@ -216,49 +284,73 @@ function drawBase() {
   c.width = Math.round(S.W * S.dpr); c.height = Math.round(S.H * S.dpr);
   const g = c.getContext("2d");
   g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-  g.fillStyle = "#121613"; g.fillRect(0, 0, S.W, S.H);
-  const m = S.meta;
-  g.fillStyle = "#151a16"; g.fillRect(sx(0), sy(m.height), m.width * S.view.s, m.height * S.view.s);
-  g.imageSmoothingEnabled = true;
-  g.drawImage(S.waterCanvas, sx(0), sy(m.height), m.width * S.view.s, m.height * S.view.s);
-  // towns as soft patches
-  for (const t of m.towns) {
-    g.fillStyle = "rgba(120,120,110,0.07)";
-    g.beginPath(); g.arc(sx(t.x), sy(t.y), Math.max(2, t.r * S.view.s), 0, Math.PI * 2); g.fill();
+  const m = S.meta, s = S.view.s;
+  g.fillStyle = "#101310"; g.fillRect(0, 0, S.W, S.H);
+  g.fillStyle = "#151b15"; g.fillRect(sx(0), sy(m.height), m.width * s, m.height * s);
+  // fields around farms
+  if (S.fields) {
+    const cols = ["rgba(70,82,48,0.32)", "rgba(88,78,50,0.28)"];
+    for (const ci of [0, 1]) {
+      g.fillStyle = cols[ci]; g.beginPath();
+      for (const f of S.fields) {
+        if (f[5] !== ci) continue;
+        const x = sx(f[0]), y = sy(f[1]);
+        if (x < -60 || y < -60 || x > S.W + 60 || y > S.H + 60) continue;
+        // set back from the road, behind the house
+        const off = f[4] * 0.6;
+        rotRect(g, f[0] - Math.sin(f[2]) * off, f[1] + Math.cos(f[2]) * off, f[3], f[4], f[2]);
+      }
+      g.fill();
+    }
   }
-  // roads, minor first
-  const R = S.roads, s = S.view.s;
+  g.imageSmoothingEnabled = true;
+  g.drawImage(S.waterCanvas, sx(0), sy(m.height), m.width * s, m.height * s);
+  for (const t of m.towns) {
+    g.fillStyle = "rgba(130,130,115,0.06)";
+    g.beginPath(); g.arc(sx(t.x), sy(t.y), Math.max(2, t.r * s * 1.05), 0, Math.PI * 2); g.fill();
+  }
+  // roads: casing first when zoomed in, so streets read as streets between building blocks
+  const R = S.roads;
+  const zoomed = s > 0.25;
   for (const cls of [4, 3, 2, 1, 0]) {
     if (cls === 3 && s < 0.03) continue;
-    const [col, w] = ROAD_STYLE[cls];
-    g.strokeStyle = col; g.lineWidth = Math.max(0.5, w * Math.min(1.6, Math.max(0.6, s * 40)));
+    const [col, w, realW] = ROAD_STYLE[cls];
+    g.strokeStyle = col;
+    g.lineWidth = zoomed ? Math.max(1, realW * s) : Math.max(0.5, w * Math.min(1.6, Math.max(0.6, s * 40)));
+    g.lineCap = "round";
     g.beginPath();
     for (let k = 0; k < R.length; k += 5) {
-      const c0 = R[k + 4] % 10;
-      if (c0 !== cls) continue;
+      if (R[k + 4] % 10 !== cls) continue;
       g.moveTo(sx(R[k]), sy(R[k + 1])); g.lineTo(sx(R[k + 2]), sy(R[k + 3]));
     }
     g.stroke();
   }
-  // bridges
-  g.strokeStyle = "#b9a77a"; g.lineWidth = 2.5;
+  g.strokeStyle = "#b9a77a"; g.lineWidth = zoomed ? Math.max(2, 10 * s) : 2.5;
   g.beginPath();
   for (let k = 0; k < R.length; k += 5) if (R[k + 4] >= 10) { g.moveTo(sx(R[k]), sy(R[k + 1])); g.lineTo(sx(R[k + 2]), sy(R[k + 3])); }
   g.stroke();
-  // buildings when close enough (or asked for)
-  if (S.showBld || s > 0.12) {
-    const B = S.blds, r = Math.max(0.8, Math.min(3, s * 8));
-    g.fillStyle = "#3a4239";
-    g.beginPath();
-    for (let k = 0; k < B.length; k += 3) {
-      const x = sx(B[k]), y = sy(B[k + 1]);
-      if (x < -5 || y < -5 || x > S.W + 5 || y > S.H + 5) continue;
-      g.rect(x - r / 2, y - r / 2, r, r);
+  // building footprints, by use
+  if (s > 0.06) {
+    const B = S.blds;
+    const groups = [["#2e3a33", B_RES], ["#3d3549", null], ["#4a3a36", B_INST]];
+    for (const [col, set] of groups) {
+      g.fillStyle = col; g.beginPath();
+      for (let i = 0; i < S.nb; i++) {
+        const t = B[i * 10 + 2];
+        if (B_HIDDEN.has(t)) continue;
+        const inSet = set === null ? !B_RES.has(t) && !B_INST.has(t) : set.has(t);
+        if (!inSet) continue;
+        const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
+        if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
+        const w = B[i * 10 + 7], d = B[i * 10 + 8];
+        if (w * s < 2) { const r = Math.max(1, w * s); g.rect(x - r / 2, y - r / 2, r, r); }
+        else rotRect(g, B[i * 10], B[i * 10 + 1], w, d, B[i * 10 + 6]);
+      }
+      g.fill();
     }
-    g.fill();
   }
   // places
-  g.font = "12px system-ui, sans-serif"; g.textAlign = "center";
+  g.textAlign = "center";
   for (const t of m.towns) {
     const big = !t.hamlet;
     if (!big && s < 0.02) continue;
@@ -283,6 +375,7 @@ function frac() {
   if (S.B.t <= S.A.t) return 0;
   return Math.max(0, Math.min(1, (S.tick - S.A.t) / (S.B.t - S.A.t)));
 }
+function outdoorH(st, i) { return st.hl[i] && st.hb[i] < 0; }
 function posH(i, f) {
   const A = S.A, B = S.B;
   const a = A.hl[i], b = B.hl[i];
@@ -299,6 +392,17 @@ function posZ(i, f) {
   if (b && f >= 0.5) return [B.zx[i], B.zy[i]];
   return null;
 }
+// is this person visibly outdoors at fraction f between frames?
+function hOut(i, f) {
+  if (!S.hasB) return true;
+  const st = f < 0.5 ? S.A : S.B;
+  return st.hb[i] < 0;
+}
+function zOut(i, f) {
+  if (!S.hasB) return true;
+  const st = f < 0.5 ? S.A : S.B;
+  return st.zb[i] < 0;
+}
 
 function render() {
   const c = $("map"), g = c.getContext("2d");
@@ -308,73 +412,259 @@ function render() {
   g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   if (!S.A || S.A.t < 0) return;
   const f = frac(), s = S.view.s;
-  const r = Math.max(1.1, Math.min(4, s * 30));
   const W = S.W, H = S.H;
   const A = S.A, B = S.B;
-  // the dead
+  const dark = S.showNight ? darkness(S.tick) : 0;
+  const lit = powerOn(S.tick);
+  drawBuildingsLive(g, dark, lit);
+
+  // the dead: a heat map of crowds when zoomed out, dots when closer
+  const r = Math.max(1.1, Math.min(4, s * 30));
+  const M = A.zl.length;
+  const heat = S.showHeat && s < 0.09;
+  let grid = null, gw = 0, gh = 0;
+  const cell = 250;
+  if (heat) { gw = Math.ceil(S.meta.width / cell); gh = Math.ceil(S.meta.height / cell); grid = new Float32Array(gw * gh); }
   g.fillStyle = "rgba(208,71,58,0.85)";
   g.beginPath();
-  const M = A.zl.length;
   for (let i = 0; i < M; i++) {
     if (!A.zl[i] && !B.zl[i]) continue;
+    if (!zOut(i, f)) continue;
     const p = posZ(i, f); if (!p) continue;
+    if (grid) { const gx = Math.min(gw - 1, Math.max(0, Math.floor(p[0] / cell))), gy = Math.min(gh - 1, Math.max(0, Math.floor(p[1] / cell))); grid[gy * gw + gx]++; }
     const x = sx(p[0]), y = sy(p[1]);
     if (x < -4 || y < -4 || x > W + 4 || y > H + 4) continue;
     g.rect(x - r / 2, y - r / 2, r, r);
   }
   g.fill();
-  // the living (and, if asked, the bitten whose timers only the sim can see)
+  if (grid) drawHordes(g, grid, gw, gh, cell);
+
+  // the living outdoors (and in cars); people inside show as their building's glow
   const N = A.hl.length;
-  const inf = [];
+  const inf = [], cars = [];
   g.fillStyle = "#5cb3ff";
   g.beginPath();
   for (let i = 0; i < N; i++) {
     if (!A.hl[i] && !B.hl[i]) continue;
+    if (!hOut(i, f)) continue;
     const p = posH(i, f); if (!p) continue;
     const x = sx(p[0]), y = sy(p[1]);
-    if (x < -4 || y < -4 || x > W + 4 || y > H + 4) continue;
+    if (x < -6 || y < -6 || x > W + 6 || y > H + 6) continue;
+    const st = f < 0.5 ? A : B;
+    if (S.hasB && st.hcar[i]) { cars.push(i, x, y); continue; }
     if (S.showInf && (A.hi[i] || B.hi[i])) { inf.push(x, y); continue; }
     g.rect(x - r / 2, y - r / 2, r, r);
   }
   g.fill();
+  if (cars.length) {
+    // one rectangle per car (people in the same car share a spot)
+    const seen = new Set();
+    g.fillStyle = "#9fd3ff"; g.beginPath();
+    const L = Math.max(3.5, 5 * s), Wd = Math.max(2, 2.2 * s);
+    for (let k = 0; k < cars.length; k += 3) {
+      const i = cars[k], x = cars[k + 1], y = cars[k + 2];
+      const key = Math.round(x) * 10000 + Math.round(y);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const ang = Math.atan2(-(B.hy[i] - A.hy[i]), B.hx[i] - A.hx[i]);
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      g.moveTo(x + ca * L - sa * Wd, y + sa * L + ca * Wd);
+      g.lineTo(x + ca * L + sa * Wd, y + sa * L - ca * Wd);
+      g.lineTo(x - ca * L + sa * Wd, y - sa * L - ca * Wd);
+      g.lineTo(x - ca * L - sa * Wd, y - sa * L + ca * Wd);
+      g.closePath();
+    }
+    g.fill();
+  }
   if (inf.length) {
     g.fillStyle = "#ffa23a"; g.beginPath();
     for (let k = 0; k < inf.length; k += 2) g.rect(inf[k] - r / 2 - 0.5, inf[k + 1] - r / 2 - 0.5, r + 1, r + 1);
     g.fill();
   }
-  // event ripples from the last few hours
-  if (S.showEv) {
-    const span = 36;
-    const marks = eventsBetween(Math.max(0, S.tick - span), S.tick, "markers");
-    for (const m of marks) {
-      const age = (S.tick - m[0]) / span;
-      if (age < 0 || age > 1) continue;
-      const x = sx(m[2]), y = sy(m[3]);
-      if (x < -30 || y < -30 || x > W + 30 || y > H + 30) continue;
-      g.strokeStyle = MARK_COLOR[m[1]] || "#fff";
-      g.globalAlpha = (1 - age) * 0.8;
-      g.lineWidth = 1.2;
-      g.beginPath(); g.arc(x, y, 3 + age * 16, 0, Math.PI * 2); g.stroke();
-    }
-    g.globalAlpha = 1;
+
+  // night falls over everything except what is lit
+  if (dark > 0) {
+    g.fillStyle = `rgba(4,8,24,${0.38 * dark})`;
+    g.fillRect(0, 0, W, H);
+    drawLights(g, dark, lit);
   }
-  // the followed person (or what they became)
-  const fp = followedPos();
-  if (fp) {
-    const x = sx(fp[0]), y = sy(fp[1]);
-    if (S.trail.length && S.playing) {
-      g.strokeStyle = "rgba(255,255,255,0.35)"; g.lineWidth = 1.5; g.beginPath();
-      S.trail.forEach((p, k) => { const tx = sx(p[0]), ty = sy(p[1]); k ? g.lineTo(tx, ty) : g.moveTo(tx, ty); });
-      g.lineTo(x, y); g.stroke();
+
+  if (S.showSound) drawSounds(g);
+  if (S.showEv) drawRipples(g);
+  drawSelection(g);
+  drawFollow(g, f);
+}
+
+// buildings with something going on: people sheltering, the dead pressing or inside
+function drawBuildingsLive(g, dark, lit) {
+  const s = S.view.s, A = S.A, B = S.blds;
+  if (!S.hasB) return;
+  const close = s > 0.06;
+  for (let i = 0; i < S.nb; i++) {
+    const occ = A.bocc[i], pr = A.bpress[i], zin = A.bzin[i];
+    if (!occ && !pr && !zin && !A.bbr[i]) continue;
+    const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
+    if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
+    if (close) {
+      const w = B[i * 10 + 7], d = B[i * 10 + 8], a = B[i * 10 + 6];
+      g.beginPath(); rotRect(g, B[i * 10], B[i * 10 + 1], w, d, a);
+      if (zin && occ) g.fillStyle = "rgba(208,71,58,0.75)";          // the dead are inside with them
+      else if (zin) g.fillStyle = "rgba(120,40,36,0.7)";
+      else if (occ) g.fillStyle = "rgba(255,205,120,0.55)";
+      else g.fillStyle = "rgba(0,0,0,0)";
+      g.fill();
+      if (A.bbr[i]) { g.strokeStyle = "rgba(255,120,90,0.9)"; g.lineWidth = 1.5; g.stroke(); }
+      if (pr) { g.strokeStyle = `rgba(208,71,58,${Math.min(0.9, 0.3 + pr / 60)})`; g.lineWidth = Math.min(6, 1 + Math.sqrt(pr) / 2); g.stroke(); }
+      if (s > 0.9 && (occ >= 3 || zin || pr)) {
+        g.font = "10px system-ui, sans-serif"; g.textAlign = "center";
+        g.fillStyle = "#fff";
+        const parts = [];
+        if (occ) parts.push(`${occ}`);
+        if (zin) parts.push(`☠${zin}`);
+        if (pr) parts.push(`+${pr} outside`);
+        g.fillText(parts.join(" "), x, y - Math.max(6, d * s / 2) - 3);
+      }
+    } else if (occ) {
+      const rr = Math.min(4, 0.8 + Math.sqrt(occ) * 0.5);
+      g.fillStyle = zin ? "rgba(208,71,58,0.9)" : "rgba(255,205,120,0.75)";
+      g.fillRect(x - rr / 2, y - rr / 2, rr, rr);
     }
-    g.strokeStyle = fp[2] ? "#ff8a7a" : "#ffffff"; g.lineWidth = 2;
-    g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.stroke();
-    g.fillStyle = "rgba(255,255,255,0.9)"; g.font = "600 12px system-ui, sans-serif"; g.textAlign = "left";
-    g.fillText(S.person ? S.person.name + (fp[2] ? " (dead)" : "") : "", x + 13, y - 8);
   }
 }
 
-// Where is the followed person now? Returns [x, y, isZombie] or null.
+// at night: occupied buildings glow while the power is on (and faintly after: candles, generators)
+function drawLights(g, dark, lit) {
+  if (!S.hasB) return;
+  const A = S.A, B = S.blds, s = S.view.s;
+  g.fillStyle = `rgba(255,214,140,${(lit ? 0.55 : 0.18) * dark})`;
+  g.beginPath();
+  const close = s > 0.06;
+  for (let i = 0; i < S.nb; i++) {
+    if (!A.bocc[i]) continue;
+    const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
+    if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
+    if (close) rotRect(g, B[i * 10], B[i * 10 + 1], B[i * 10 + 7], B[i * 10 + 8], B[i * 10 + 6]);   // lit windows
+    else { const rr = 1.6; g.moveTo(x + rr, y); g.arc(x, y, rr, 0, Math.PI * 2); }
+  }
+  g.fill();
+}
+
+// crowds of the dead: a heat map, plus a label and a moan halo for the big ones
+function drawHordes(g, grid, gw, gh, cell) {
+  const s = S.view.s;
+  const px = cell * s;
+  for (let gy = 0; gy < gh; gy++) {
+    for (let gx = 0; gx < gw; gx++) {
+      const n = grid[gy * gw + gx];
+      if (n < 3) continue;
+      const x = sx(gx * cell), y = sy((gy + 1) * cell);
+      if (x < -px || y < -px || x > S.W || y > S.H) continue;
+      g.fillStyle = `rgba(208,71,58,${Math.min(0.75, 0.08 + n / 60)})`;
+      g.fillRect(x, y, px + 0.5, px + 0.5);
+    }
+  }
+  // label local peaks of crowds (sum over 3x3 cells)
+  g.font = "600 11px system-ui, sans-serif"; g.textAlign = "center";
+  for (let gy = 1; gy < gh - 1; gy++) {
+    for (let gx = 1; gx < gw - 1; gx++) {
+      const c0 = grid[gy * gw + gx];
+      if (c0 < 20) continue;
+      let sum = 0, peak = true;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const v = grid[(gy + dy) * gw + gx + dx];
+        sum += v;
+        if (v > c0 || (v === c0 && (dy < 0 || (dy === 0 && dx < 0)))) peak = false;
+      }
+      if (!peak || sum < 120) continue;
+      const cx = (gx + 0.5) * cell, cy = (gy + 0.5) * cell;
+      const moan = Math.min(2000, 150 + 25 * Math.sqrt(sum));
+      g.strokeStyle = "rgba(208,71,58,0.35)"; g.setLineDash([4, 4]); g.lineWidth = 1;
+      g.beginPath(); g.arc(sx(cx), sy(cy), moan * s, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+      g.fillStyle = "rgba(255,220,215,0.95)";
+      g.fillText(`${Math.round(sum).toLocaleString()} dead`, sx(cx), sy(cy) - 8);
+    }
+  }
+}
+
+// rings at a sound's real range: why the dead turn
+function drawSounds(g) {
+  const kinds = S.meta.sound_kinds || [];
+  if (!kinds.length) return;
+  const span = snap() * 2;
+  const snd = soundsBetween(S.tick - span, S.tick + 0.001);
+  const s = S.view.s;
+  g.textAlign = "left"; g.font = "10px system-ui, sans-serif";
+  for (const [t, x, y, rng, k] of snd) {
+    const name = kinds[k] || "";
+    const st = SOUND_STYLE[name];
+    if (!st) continue;
+    // dogs and idling engines are everywhere: faint, and only labelled up close
+    const minor = name.startsWith("engine") || name === "dog_bark";
+    if (minor && s < 0.15) continue;
+    const age = Math.max(0, Math.min(1, (S.tick - t + snap()) / (span + snap())));
+    const X = sx(x), Y = sy(y), R = rng * s;
+    if (X + R < 0 || Y + R < 0 || X - R > S.W || Y - R > S.H) continue;
+    g.strokeStyle = st[0];
+    g.globalAlpha = (minor ? 0.06 : 0.55) * (1 - age * 0.7);
+    g.lineWidth = 1;
+    g.beginPath(); g.arc(X, Y, R, 0, Math.PI * 2); g.stroke();
+    if (st[1] && (minor ? s > 2.5 : s > 0.02)) { g.globalAlpha = 0.85 * (1 - age * 0.6); g.fillStyle = st[0]; g.fillText(st[1], X + 4, Y - 4); }
+  }
+  g.globalAlpha = 1;
+}
+
+function drawRipples(g) {
+  const span = 36;
+  const marks = eventsBetween(Math.max(0, S.tick - span), S.tick, "markers");
+  for (const m of marks) {
+    const age = (S.tick - m[0]) / span;
+    if (age < 0 || age > 1) continue;
+    const x = sx(m[2]), y = sy(m[3]);
+    if (x < -30 || y < -30 || x > S.W + 30 || y > S.H + 30) continue;
+    g.strokeStyle = MARK_COLOR[m[1]] || "#fff";
+    g.globalAlpha = (1 - age) * 0.8;
+    g.lineWidth = 1.2;
+    g.beginPath(); g.arc(x, y, 3 + age * 16, 0, Math.PI * 2); g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+
+function drawSelection(g) {
+  if (S.selB < 0) return;
+  const B = S.blds, i = S.selB;
+  g.strokeStyle = "#e9c46a"; g.lineWidth = 2;
+  g.beginPath();
+  if (B[i * 10 + 7] * S.view.s > 3) rotRect(g, B[i * 10], B[i * 10 + 1], B[i * 10 + 7] + 6 / S.view.s, B[i * 10 + 8] + 6 / S.view.s, B[i * 10 + 6]);
+  else g.arc(sx(B[i * 10]), sy(B[i * 10 + 1]), 8, 0, Math.PI * 2);
+  g.stroke();
+}
+
+function drawFollow(g, f) {
+  const fp = followedPos();
+  if (!fp) return;
+  const x = sx(fp[0]), y = sy(fp[1]);
+  if (S.trail.length && S.playing) {
+    g.strokeStyle = "rgba(255,255,255,0.35)"; g.lineWidth = 1.5; g.beginPath();
+    S.trail.forEach((p, k) => { const tx = sx(p[0]), ty = sy(p[1]); k ? g.lineTo(tx, ty) : g.moveTo(tx, ty); });
+    g.lineTo(x, y); g.stroke();
+  }
+  // where they are heading
+  const dec = currentDecision();
+  if (dec && dec.tgt_xy && !fp[2]) {
+    const tx = sx(dec.tgt_xy[0]), ty = sy(dec.tgt_xy[1]);
+    if (Math.hypot(tx - x, ty - y) > 14) {
+      g.strokeStyle = "rgba(233,196,106,0.7)"; g.setLineDash([5, 5]); g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(tx, ty); g.stroke(); g.setLineDash([]);
+      g.beginPath(); g.arc(tx, ty, 5, 0, Math.PI * 2); g.stroke();
+    }
+  }
+  g.strokeStyle = fp[2] ? "#ff8a7a" : "#ffffff"; g.lineWidth = 2;
+  g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = "rgba(255,255,255,0.9)"; g.font = "600 12px system-ui, sans-serif"; g.textAlign = "left";
+  const where = S.person && S.hasB && !fp[2] && S.A.hb[S.person.id] >= 0 ? " (inside)" : "";
+  g.fillText(S.person ? S.person.name + (fp[2] ? " (dead)" : where) : "", x + 13, y - 8);
+}
+
 function followedPos() {
   const id = S.followId;
   if (id < 0 || !S.A || S.A.t < 0) return null;
@@ -387,6 +677,15 @@ function followedPos() {
     if (q) return [q[0], q[1], true];
   }
   return S.lastPos || null;
+}
+
+function drawScale() {
+  const s = S.view.s;
+  const target = 110 / s;                         // meters for ~110 px
+  const pow = Math.pow(10, Math.floor(Math.log10(target)));
+  const m = [1, 2, 5, 10].map((k) => k * pow).filter((v) => v <= target).pop() || pow;
+  $("scaleline").style.width = `${m * s}px`;
+  $("scaletext").textContent = m >= 1000 ? `${m / 1000} km` : `${m} m`;
 }
 
 // ------------------------------------------------------------------ main loop
@@ -407,7 +706,7 @@ function loop(ts) {
       S.view.cy += (fp[1] - S.view.cy) * 0.15;
     }
     const last = S.trail[S.trail.length - 1];
-    if (!last || Math.hypot(last[0] - fp[0], last[1] - fp[1]) > 40) { S.trail.push([fp[0], fp[1]]); if (S.trail.length > 400) S.trail.shift(); }
+    if (!last || Math.hypot(last[0] - fp[0], last[1] - fp[1]) > 25) { S.trail.push([fp[0], fp[1]]); if (S.trail.length > 600) S.trail.shift(); }
   }
   render();
   if (ts - S.lastUi > 120) { S.lastUi = ts; updateUi(); }
@@ -425,6 +724,7 @@ function seek(t) {
 function updateUi() {
   $("clock").textContent = clockStr(S.tick);
   $("slider").value = Math.round((S.tick / S.maxTick) * 1000);
+  drawScale();
   if (S.A && S.A.t >= 0) {
     let liv = 0, inf = 0, dead = 0;
     const A = S.A;
@@ -435,10 +735,11 @@ function updateUi() {
     $("n-inf").textContent = inf.toLocaleString();
   }
   drawCurve();
-  if (Math.abs(S.tick - S.lastPanelTick) >= 6) {
+  if (Math.abs(S.tick - S.lastPanelTick) >= 2) {
     S.lastPanelTick = S.tick;
     updatePersonNow();
     if ($("tab-events").classList.contains("on")) renderEvents();
+    if ($("tab-building").classList.contains("on")) updateBuildingNow();
   }
 }
 
@@ -459,7 +760,6 @@ function drawCurve() {
     for (const r of cur) g.lineTo(X(r.tick), H - (r[key] / max) * (H - 2));
     g.stroke();
   };
-  // utilities and power
   g.fillStyle = "rgba(233,196,106,0.5)";
   for (const d of [S.meta.power_fail_day, S.meta.water_fail_day]) {
     if (d == null) continue;
@@ -509,12 +809,19 @@ async function follow(id, jumpToStart) {
   if (S.followId !== id) return;
   S.person = p;
   if (jumpToStart && p.timeline.length) {
-    // start an hour before their first moment that matters
     const first = p.timeline.find((e) => !["aware", "learn"].includes(e.k)) || p.timeline[0];
     seek(Math.max(0, first.t - 12));
   }
-  if (S.view.s < 0.06) S.view.s = 0.08;
+  if (S.view.s < 0.06) S.view.s = 0.12;
   renderPerson();
+}
+
+function currentDecision() {
+  const p = S.person;
+  if (!p) return null;
+  let dec = null;
+  for (const d of p.decisions) { if (d.t <= S.tick) dec = d; else break; }
+  return dec;
 }
 
 function renderPerson() {
@@ -533,7 +840,7 @@ function renderPerson() {
       <h2>${esc(p.name)}</h2>
       <div class="sub">${p.age}, ${esc(p.job)} · home: ${esc(p.home)}${p.work && p.work !== p.home ? `<br>works at ${esc(p.work)}` : ""}</div>
       <div class="sub">${esc(fate)}${L.days != null ? ` after ${L.days} days` : ""}${L.kills ? ` · ${L.kills} kills` : ""}${L.saves ? ` · saved ${L.saves}` : ""}${L.dist_km ? ` · walked ${L.dist_km} km` : ""}</div>
-      <div class="btns"><button id="cam" class="${S.followCam ? "on" : ""}">Follow cam</button><button id="unfollow">Stop following</button>${p.home_xy ? `<button id="gohome">Show home</button>` : ""}</div>
+      <div class="btns"><button id="cam" class="${S.followCam ? "on" : ""}">Follow cam</button><button id="unfollow">Stop following</button>${p.home_xy ? `<button id="gohome">Show home</button>` : ""}<button id="inside">Inside</button></div>
     </div>
     <div class="sec" id="now"></div>
     <div class="sec"><h3>Stats (start → end)</h3>${statRows}<div class="chips" style="margin-top:8px">${traits}</div></div>
@@ -543,10 +850,14 @@ function renderPerson() {
   $("cam").onclick = () => { S.followCam = !S.followCam; $("cam").classList.toggle("on", S.followCam); };
   $("unfollow").onclick = () => { S.followId = -1; S.person = null; S.lastPos = null; $("tab-person").innerHTML = `<div class="pad muted">Not following anyone.</div>`; };
   if (p.home_xy) $("gohome").onclick = () => { S.followCam = false; $("cam").classList.remove("on"); S.view.cx = p.home_xy[0]; S.view.cy = p.home_xy[1]; };
+  $("inside").onclick = () => {
+    const b = S.hasB && S.A.t >= 0 ? S.A.hb[p.id] : -1;
+    if (b >= 0) selectBuilding(b); else showTab("building");
+  };
   $("tab-person").scrollTop = 0;
   const tl = $("timeline");
   const frag = document.createDocumentFragment();
-  p.timeline.slice(0, 3000).forEach((e, k) => {
+  p.timeline.slice(0, 3000).forEach((e) => {
     const d = document.createElement("div");
     d.className = `item k-${e.k}`;
     d.dataset.t = e.t;
@@ -563,17 +874,18 @@ function updatePersonNow() {
   const p = S.person;
   if (!p || !$("now")) return;
   const t = S.tick;
-  // what they are doing (from the frames) and the last decision they made
   let doing = "";
   if (S.A && S.A.t >= 0) {
     const id = p.id;
-    if (S.A.hl[id]) doing = (S.meta.actions[S.A.ha[id]] || "").replace(/_/g, " ");
+    if (S.A.hl[id]) {
+      doing = (S.meta.actions[S.A.ha[id]] || "").replace(/_/g, " ");
+      if (S.hasB) doing += S.A.hcar[id] ? " · in a car" : S.A.hb[id] >= 0 ? ` · inside, floor ${S.A.hf[id] + 1}` : " · outdoors";
+    }
     else if (p.zombie != null && S.A.zl[p.zombie]) doing = "walking with the dead";
     else if (p.life && !p.life.alive && t >= p.life.end_tick) doing = p.life.escaped ? "gone from the county" : "dead";
-    else if (!S.A.hl[id]) doing = "not yet in the story";
+    else doing = "not yet in the story";
   }
-  let dec = null;
-  for (const d of p.decisions) { if (d.t <= t) dec = d; else break; }
+  const dec = currentDecision();
   let html = `<h3>Now · ${esc(doing)}</h3>`;
   if (dec) {
     const max = Math.max(...dec.opts.map((o) => o[1]), 0.01);
@@ -594,7 +906,6 @@ function updatePersonNow() {
     html += `<div class="muted">No decisions yet: still living their ordinary evening.</div>`;
   }
   $("now").innerHTML = html;
-  // trust in others, as of now
   const cur = new Map();
   for (const e of p.trust) {
     if (e.t > t) break;
@@ -610,7 +921,6 @@ function updatePersonNow() {
   }
   $("trust").innerHTML = th;
   $("trust").querySelectorAll(".who").forEach((w) => { w.onclick = () => follow(+w.dataset.id, false); });
-  // timeline: dim the future, mark the present
   const items = $("timeline").children;
   let nowEl = null;
   for (const it of items) {
@@ -630,10 +940,10 @@ function whyLines(w) {
   if (!w || w.length < 17) return [];
   const [close, near, far, pressure, deadIn, foodDays, waterDays, hunger, thirst, injury, family, group, here, night, knowsSound, bitten, car] = w;
   const out = [];
-  const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
-  if (close) out.push(`<b>${n(close, "of the dead", "of the dead")}</b> right here`);
-  if (deadIn && !close) out.push(`${n(deadIn, "of the dead", "of the dead")} inside the building`);
-  if (pressure) out.push(`${n(pressure, "of the dead", "of the dead")} pushing on the walls`);
+  const n = (x) => `${x} of the dead`;
+  if (close) out.push(`<b>${n(close)}</b> right here`);
+  if (deadIn && !close) out.push(`${n(deadIn)} inside the building`);
+  if (pressure) out.push(`${n(pressure)} pushing on the walls`);
   if (near) out.push(`${near} within about 350 m`);
   else if (far) out.push(`${far} within about a kilometer`);
   if (!close && !near && !far && !pressure && !deadIn) out.push("none of the dead nearby");
@@ -653,6 +963,87 @@ function whyLines(w) {
   if (bitten) out.push("<b>knows they have been bitten</b>");
   if (car) out.push("has a car at hand");
   return out.filter(Boolean);
+}
+
+// ------------------------------------------------------------------ building interiors
+async function selectBuilding(b) {
+  // a bunker belongs to the building above it
+  const parent = S.blds[b * 10 + 9];
+  if (parent >= 0 && S.blds[b * 10 + 2] === 22) b = parent;
+  S.selB = b;
+  showTab("building");
+  $("tab-building").innerHTML = `<div class="pad muted">Loading…</div>`;
+  S.building = await getJSON(`/api/building/${b}`);
+  if (S.selB !== b) return;
+  S.building.bunker = -1;
+  for (let i = 0; i < S.nb; i++) if (S.blds[i * 10 + 9] === b) { S.building.bunker = i; break; }
+  renderBuilding();
+}
+
+function renderBuilding() {
+  const bd = S.building;
+  if (!bd) return;
+  $("tab-building").innerHTML = `
+    <div class="card">
+      <div class="bhead"><h2>${esc(cap(bd.name))}</h2></div>
+      <div class="sub">${esc(bd.type)} · ${bd.floors} floor${bd.floors > 1 ? "s" : ""} · room for ${bd.cap}${bd.bunker >= 0 ? " · a sealed bunker underneath" : ""}</div>
+      <div class="btns"><button id="b-go">Show on map</button><button id="b-close">Close</button></div>
+    </div>
+    <div class="sec" id="b-now"></div>
+    <div class="sec"><h3>What happened here</h3><div id="b-events"></div></div>
+    ${bd.residents.length ? `<div class="sec"><h3>Lives here</h3><div class="names">${bd.residents.map((r) => `<span data-id="${r.id}">${esc(r.name)}</span>`).join(", ")}</div></div>` : ""}`;
+  $("b-go").onclick = () => { S.followCam = false; S.view.cx = bd.x; S.view.cy = bd.y; if (S.view.s < 0.5) S.view.s = 0.8; };
+  $("b-close").onclick = () => { S.selB = -1; S.building = null; $("tab-building").innerHTML = `<div class="pad muted">Zoom in and click a building to see inside.</div>`; };
+  const ev = $("b-events");
+  ev.innerHTML = bd.events.length ? bd.events.slice(-120).reverse().map((e) =>
+    `<div class="ev" data-t="${e.t}" data-a="${e.a ?? ""}"><span class="t">${clockStr(e.t, true)}</span><span>${esc(e.text)}</span></div>`).join("")
+    : `<div class="muted">Nothing on record.</div>`;
+  ev.querySelectorAll(".ev").forEach((d) => { d.onclick = () => seek(+d.dataset.t); });
+  $("tab-building").querySelectorAll(".names span").forEach((s) => { s.onclick = () => follow(+s.dataset.id, false); });
+  updateBuildingNow();
+}
+
+// floor by floor: who is where right now, and where the dead are
+function updateBuildingNow() {
+  const bd = S.building;
+  if (!bd || !$("b-now") || !S.A || S.A.t < 0) return;
+  const A = S.A, b = bd.id;
+  if (!S.hasB) { $("b-now").innerHTML = `<div class="muted">This run was recorded before interiors were saved; re-run it to see inside.</div>`; return; }
+  const levels = new Map();     // floor -> {people:[], dead:0}
+  const add = (fl) => { if (!levels.has(fl)) levels.set(fl, { people: [], dead: 0 }); return levels.get(fl); };
+  for (let f = 0; f < bd.floors; f++) add(f);
+  const bunker = bd.bunker;
+  if (bunker >= 0) add(-1);
+  for (let i = 0; i < A.hl.length; i++) {
+    if (!A.hl[i]) continue;
+    if (A.hb[i] === b) add(A.hf[i]).people.push(i);
+    else if (bunker >= 0 && A.hb[i] === bunker) add(-1).people.push(i);
+  }
+  for (let z = 0; z < A.zl.length; z++) {
+    if (!A.zl[z]) continue;
+    if (A.zb[z] === b) add(A.zf[z]).dead++;
+  }
+  const hp0 = S.blds[b * 10 + 4], hp = A.bhp[b], pr = A.bpress[b];
+  const frac = hp0 > 0 && hp0 < 1e8 ? Math.max(0, Math.min(1, hp / (hp0 * 2.5))) : 1;
+  let html = `<h3>Now</h3>`;
+  html += `<div class="meter"><div class="muted">Barricade ${A.bbr[b] ? "<b style='color:var(--bad)'>broken</b>" : `${Math.round(hp)}`} ${A.bbr[b] ? "" : `/ ${Math.round(hp0)} at start`}</div>
+    <div class="bar"><i class="hp ${frac < 0.3 || A.bbr[b] ? "low" : ""}" style="width:${A.bbr[b] ? 0 : frac * 100}%"></i></div></div>`;
+  html += `<div class="floors">`;
+  const order = [...levels.keys()].sort((x, y) => y - x);
+  for (const fl of order) {
+    const L = levels.get(fl);
+    const label = fl === -1 ? "Bunker" : fl === 0 ? "Ground" : `Floor ${fl + 1}`;
+    const cls = ["room", L.dead && L.people.length ? "danger" : "", fl === -1 ? "sealed" : ""].join(" ");
+    const dots = L.people.map((i) => `<i class="pp ${S.showInf && A.hi[i] ? "inf" : ""}" data-id="${i}" title="${esc(S.names[i] || "#" + i)}"></i>`).join("")
+      + "<i class='zz'></i>".repeat(Math.min(L.dead, 60)) + (L.dead > 60 ? `<span class="muted">+${L.dead - 60}</span>` : "");
+    html += `<div class="fl"><span class="lv">${label}</span><div class="${cls}">${dots || "<span class='muted'>empty</span>"}</div></div>`;
+  }
+  html += `</div>`;
+  if (pr) html += `<div class="outside">${pr} of the dead pressing on the walls outside</div>`;
+  const ppl = [].concat(...order.map((fl) => levels.get(fl).people));
+  if (ppl.length) html += `<div class="names">Inside: ${ppl.slice(0, 40).map((i) => `<span data-id="${i}">${esc(S.names[i] || "#" + i)}</span>`).join(", ")}${ppl.length > 40 ? ` and ${ppl.length - 40} more` : ""}</div>`;
+  $("b-now").innerHTML = html;
+  $("b-now").querySelectorAll("[data-id]").forEach((el) => { el.onclick = () => follow(+el.dataset.id, false); });
 }
 
 // ------------------------------------------------------------------ events tab
@@ -680,6 +1071,7 @@ function showTab(name) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + name));
   if (name === "events") renderEvents();
+  if (name === "building") updateBuildingNow();
 }
 
 function pick(px, py, maxd) {
@@ -688,15 +1080,28 @@ function pick(px, py, maxd) {
   let best = null, bd = maxd * maxd;
   for (let i = 0; i < S.A.hl.length; i++) {
     if (!S.A.hl[i] && !S.B.hl[i]) continue;
+    if (!hOut(i, f)) continue;
     const p = posH(i, f); if (!p) continue;
     const dx = sx(p[0]) - px, dy = sy(p[1]) - py, d = dx * dx + dy * dy;
     if (d < bd) { bd = d; best = { kind: "h", id: i }; }
   }
   for (let i = 0; i < S.A.zl.length; i++) {
     if (!S.A.zl[i] && !S.B.zl[i]) continue;
+    if (!zOut(i, f)) continue;
     const p = posZ(i, f); if (!p) continue;
     const dx = sx(p[0]) - px, dy = sy(p[1]) - py, d = dx * dx + dy * dy;
     if (d < bd * 0.6) { bd = d; best = { kind: "z", id: i }; }
+  }
+  return best;
+}
+function pickBuilding(px, py) {
+  const x = wx(px), y = wy(py), B = S.blds;
+  let best = -1, bd = 1e18;
+  for (let i = 0; i < S.nb; i++) {
+    if (B_HIDDEN.has(B[i * 10 + 2])) continue;
+    const dx = B[i * 10] - x, dy = B[i * 10 + 1] - y, d = dx * dx + dy * dy;
+    const reach = Math.max(B[i * 10 + 7], B[i * 10 + 8]) * 0.6 + 6 / S.view.s;
+    if (d < reach * reach && d < bd) { bd = d; best = i; }
   }
   return best;
 }
@@ -709,11 +1114,15 @@ function bindInput() {
     c.classList.remove("dragging");
     if (drag && !moved) {
       const r = c.getBoundingClientRect();
-      const hit = pick(e.clientX - r.left, e.clientY - r.top, 8);
+      const px = e.clientX - r.left, py = e.clientY - r.top;
+      const hit = pick(px, py, 8);
       if (hit && hit.kind === "h") follow(hit.id, false);
       else if (hit && hit.kind === "z") {
         const z = await getJSON(`/api/zombie/${hit.id}`);
         if (z.person != null) follow(z.person, false);
+      } else if (S.view.s > 0.06) {
+        const b = pickBuilding(px, py);
+        if (b >= 0) selectBuilding(b);
       }
     }
     drag = null;
@@ -731,13 +1140,25 @@ function bindInput() {
     const hv = $("hover");
     if (px < 0 || py < 0 || px > r.width || py > r.height || S.view.s < 0.05) { hv.classList.add("hidden"); return; }
     const hit = pick(px, py, 6);
-    if (!hit) { hv.classList.add("hidden"); return; }
+    let text = null;
+    if (hit && hit.kind === "h") {
+      const act = (S.meta.actions[S.A.ha[hit.id]] || "").replace(/_/g, " ");
+      text = `${S.names[hit.id] || "#" + hit.id} · ${act}${S.showInf && S.A.hi[hit.id] ? " · bitten" : ""}`;
+    } else if (hit) text = "one of the dead (click to see who)";
+    else if (S.view.s > 0.06 && S.hasB) {
+      const b = pickBuilding(px, py);
+      if (b >= 0 && (S.A.bocc[b] || S.A.bzin[b] || S.A.bpress[b])) {
+        const parts = [];
+        if (S.A.bocc[b]) parts.push(`${S.A.bocc[b]} inside`);
+        if (S.A.bzin[b]) parts.push(`${S.A.bzin[b]} of the dead inside`);
+        if (S.A.bpress[b]) parts.push(`${S.A.bpress[b]} pressing outside`);
+        text = parts.join(" · ") + " (click to look inside)";
+      }
+    }
+    if (!text) { hv.classList.add("hidden"); return; }
     hv.classList.remove("hidden");
     hv.style.left = px + "px"; hv.style.top = py + "px";
-    if (hit.kind === "h") {
-      const act = (S.meta.actions[S.A.ha[hit.id]] || "").replace(/_/g, " ");
-      hv.textContent = `${S.names[hit.id] || "#" + hit.id} · ${act}${S.showInf && S.A.hi[hit.id] ? " · bitten" : ""}`;
-    } else hv.textContent = "one of the dead (click to see who)";
+    hv.textContent = text;
   });
   c.addEventListener("wheel", (e) => {
     e.preventDefault();
@@ -757,7 +1178,9 @@ function bindInput() {
   $("curve").onclick = (e) => { const r = e.target.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * S.maxTick); };
   $("t-inf").onchange = (e) => { S.showInf = e.target.checked; $("legend-inf").classList.toggle("hidden", !S.showInf); };
   $("t-events").onchange = (e) => { S.showEv = e.target.checked; };
-  $("t-bld").onchange = (e) => { S.showBld = e.target.checked; S.baseKey = ""; };
+  $("t-sound").onchange = (e) => { S.showSound = e.target.checked; };
+  $("t-heat").onchange = (e) => { S.showHeat = e.target.checked; };
+  $("t-night").onchange = (e) => { S.showNight = e.target.checked; };
   document.querySelectorAll("#tabs button").forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
   window.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox") return;
@@ -766,7 +1189,6 @@ function bindInput() {
     else if (e.code === "ArrowLeft") seek(S.tick - (e.shiftKey ? 288 : 12));
   });
   window.addEventListener("resize", resize);
-  // search
   let timer = null;
   $("search").addEventListener("input", (e) => {
     clearTimeout(timer);
@@ -789,6 +1211,7 @@ async function boot() {
     getBin("/api/roads.bin"), getBin("/api/buildings.bin"), getBin("/api/water.bin"), getJSON("/api/names")]);
   S.roads = new Float32Array(roads);
   S.blds = new Float32Array(blds);
+  S.nb = S.blds.length / 10;
   S.water = new Uint8Array(water);
   S.names = names;
   S.maxTick = S.meta.ticks;
@@ -797,6 +1220,7 @@ async function boot() {
   $("seed").textContent = `· seed ${S.meta.seed} · ${S.meta.population.toLocaleString()} people`;
   document.title = `${S.meta.name}, seed ${S.meta.seed}`;
   buildWater();
+  buildFields();
   resize();
   fitView();
   bindInput();

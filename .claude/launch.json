@@ -10,7 +10,7 @@
     {
       "name": "viewer-small",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "zombiesim", "view", "runs/small_why", "--port", "8766"],
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/small_v2", "--port", "8766"],
       "port": 8766
     }
   ]

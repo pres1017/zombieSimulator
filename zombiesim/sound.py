@@ -17,8 +17,10 @@ import numpy as np
 
 
 class Field:
-    def __init__(self, width: float, height: float, cell: float, falloff: float = 0.8):
+    def __init__(self, width: float, height: float, cell: float, falloff: float = 0.8, record_min_range: float = 0.0):
         self.cell = cell
+        self.record_min_range = record_min_range   # > 0: keep loud emitters for the viewer
+        self.recorded: list = []
         self.falloff = falloff       # how fast loudness fades toward the edge of the range
         self.nx = int(math.ceil(width / cell))
         self.ny = int(math.ceil(height / cell))
@@ -89,6 +91,12 @@ class Field:
                 groups.setdefault(float(r), []).append((xs[m], ys[m], ls[m], bs[m], ks[m]))
         for xs, ys, r, ls, bs, k in self.batches:
             groups.setdefault(r, []).append((xs, ys, ls, bs, np.full(xs.shape, k, np.int16)))
+        if self.record_min_range > 0:
+            for r, gl in groups.items():
+                if r >= self.record_min_range:
+                    for g in gl:
+                        self.recorded.append(np.stack([g[0], g[1], np.full(len(g[0]), r, np.float32),
+                                                       g[4].astype(np.float32)], axis=1))
         n_em = sum(len(g[0]) for gl in groups.values() for g in gl)
         if n_em == 0:
             self._touched = np.zeros(0, dtype=np.int64)

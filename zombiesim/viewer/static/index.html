@@ -12,11 +12,14 @@
     <canvas id="map"></canvas>
     <div id="hover" class="hidden"></div>
     <div id="legend">
-      <span><i class="dot living"></i>living</span>
+      <span><i class="dot living"></i>living (outdoors)</span>
+      <span><i class="dot car"></i>in a car</span>
+      <span><i class="dot shelter"></i>people inside</span>
       <span><i class="dot dead"></i>the dead</span>
       <span id="legend-inf" class="hidden"><i class="dot infected"></i>bitten (hidden timer)</span>
       <span><i class="ring"></i>followed</span>
     </div>
+    <div id="scalebar"><div id="scaleline"></div><span id="scaletext"></span></div>
     <div id="mapbtns">
       <button id="zoom-in" title="Zoom in">+</button>
       <button id="zoom-out" title="Zoom out">&minus;</button>
@@ -58,9 +61,11 @@
         <input id="slider" type="range" min="0" max="1000" step="1" value="0" aria-label="Time">
       </div>
       <div class="row toggles">
-        <label><input type="checkbox" id="t-inf"> Reveal hidden infections</label>
-        <label><input type="checkbox" id="t-events" checked> Event ripples</label>
-        <label><input type="checkbox" id="t-bld"> Buildings</label>
+        <label><input type="checkbox" id="t-inf"> Hidden infections</label>
+        <label><input type="checkbox" id="t-events" checked> Events</label>
+        <label><input type="checkbox" id="t-sound" checked> Sounds</label>
+        <label><input type="checkbox" id="t-heat" checked> Hordes</label>
+        <label><input type="checkbox" id="t-night" checked> Day/night</label>
       </div>
     </section>
 
@@ -72,11 +77,13 @@
     <nav id="tabs">
       <button data-tab="stories" class="on">Stories</button>
       <button data-tab="person">Person</button>
+      <button data-tab="building">Building</button>
       <button data-tab="events">Events</button>
     </nav>
 
     <section id="tab-stories" class="tab on"><div class="muted pad">Mining the run&hellip;</div></section>
     <section id="tab-person" class="tab"><div class="muted pad">Pick someone from Stories, search for a name, or click a dot on the map.</div></section>
+    <section id="tab-building" class="tab"><div class="pad muted">Zoom in and click a building to see inside: who is on which floor, the dead on the stairs, the barricade.</div></section>
     <section id="tab-events" class="tab"></section>
   </aside>
 </div>

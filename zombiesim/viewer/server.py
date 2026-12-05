@@ -170,6 +170,8 @@ class Run:
             "max_zombies": int(s["population"]) + 16,
             "btypes": {int(k): v for k, v in B_NAMES.items()}, "actions": {int(k): v for k, v in A_NAMES.items()},
             "patient_zero": s.get("patient_zero"),
+            "frame_format": s.get("frame_format", 1), "sound_kinds": s.get("sound_kinds", []),
+            "bcols": 10,
             "water_ny": int(self.world["water"].shape[0]), "water_nx": int(self.world["water"].shape[1]),
         }
 
@@ -181,9 +183,31 @@ class Run:
                       w["e_class"][m].astype(np.float32) + w["e_bridge"][m] * 10], axis=1)
         return a.astype(np.float32).tobytes()
 
+    # footprint (width, depth) in meters by building type
+    FOOT = {0: (11, 9), 1: (34, 18), 2: (15, 11), 3: (9, 7), 4: (45, 30), 5: (16, 12), 6: (18, 14),
+            7: (14, 12), 8: (90, 55), 9: (22, 16), 10: (70, 40), 11: (24, 16), 12: (22, 16), 13: (90, 50),
+            14: (130, 70), 15: (32, 22), 16: (24, 18), 17: (20, 14), 18: (18, 14), 19: (16, 12), 20: (40, 14),
+            21: (50, 24), 22: (6, 6), 23: (6, 5), 24: (12, 6)}
+
     def buildings_bin(self) -> bytes:
+        """float32 per building: x, y, type, floors, barricade hp at start, capacity,
+        angle (radians, along the nearest road), footprint width, footprint depth, parent (bunker -> building)."""
+        from scipy.spatial import cKDTree
         w = self.world
-        return np.stack([w["b_x"], w["b_y"], w["b_type"].astype(np.float32)], axis=1).astype(np.float32).tobytes()
+        u, v = w["e_u"], w["e_v"]
+        m = u < v
+        mx = (w["node_x"][u[m]] + w["node_x"][v[m]]) / 2
+        my = (w["node_y"][u[m]] + w["node_y"][v[m]]) / 2
+        ang_e = np.arctan2(w["node_y"][v[m]] - w["node_y"][u[m]], w["node_x"][v[m]] - w["node_x"][u[m]])
+        _, k = cKDTree(np.column_stack([mx, my])).query(np.column_stack([w["b_x"], w["b_y"]]))
+        ang = ang_e[k]
+        t = w["b_type"].astype(int)
+        fw = np.array([self.FOOT.get(int(x), (12, 10))[0] for x in t], np.float32)
+        fd = np.array([self.FOOT.get(int(x), (12, 10))[1] for x in t], np.float32)
+        cols = [w["b_x"], w["b_y"], t.astype(np.float32), w["b_floors"].astype(np.float32),
+                w["b_hp"].astype(np.float32), w["b_cap"].astype(np.float32), ang.astype(np.float32), fw, fd,
+                w["b_parent"].astype(np.float32)]
+        return np.stack(cols, axis=1).astype(np.float32).tobytes()
 
     def water_bin(self) -> bytes:
         w = self.world
@@ -206,7 +230,7 @@ class Run:
             if hit is not None:
                 self._day_cache.move_to_end(d)
                 return hit
-        cache = self.dir / "viewer_frames" / f"day_{d:03d}.bin.gz"
+        cache = self.dir / "viewer_frames" / f"day_{d:03d}.v2.bin.gz"
         if cache.exists():
             out = gzip.decompress(cache.read_bytes())
         else:
@@ -227,14 +251,26 @@ class Run:
         if not p.exists():
             return np.zeros(1, np.int32).tobytes()
         f = np.load(p)
-        ticks = sorted({int(k[2:]) for k in f.files})
-        parts = [np.array([len(ticks)], np.int32)]
+        ticks = sorted({int(k[2:]) for k in f.files if k[0] in "hz"})
+        if not ticks:
+            return np.zeros(5, np.int32).tobytes()
+        t0 = ticks[0]
+
+        def get(prefix, t, cols):
+            key = f"{prefix}_{t}"
+            if key in f.files:
+                a = f[key].astype(np.int32)
+                return a.reshape(-1, a.shape[1] if a.ndim == 2 and a.shape[1] else cols)
+            return np.zeros((0, cols), np.int32)
+        hc = f[f"h_{t0}"].shape[1]
+        zc = f[f"z_{t0}"].shape[1]
+        bc, sc = 6, 4
+        # header: frame count and the column count of each kind of row
+        parts = [np.array([len(ticks), hc, zc, bc, sc], np.int32)]
         for t in ticks:
-            h = f[f"h_{t}"].astype(np.int32)
-            z = f[f"z_{t}"].astype(np.int32)
-            parts.append(np.array([t, len(h), len(z)], np.int32))
-            parts.append(h.ravel())
-            parts.append(z.ravel())
+            h, z, b, s = get("h", t, hc), get("z", t, zc), get("b", t, bc), get("s", t, sc)
+            parts.append(np.array([t, len(h), len(z), len(b), len(s)], np.int32))
+            parts += [h.ravel(), z.ravel(), b.ravel(), s.ravel()]
         return np.concatenate(parts).astype("<i4").tobytes()
 
     # ------------------------------------------------------------ events
@@ -343,7 +379,8 @@ class Run:
             if k == "decide":
                 decisions.append({"t": e["t"], "pick": e["pick"], "opts": e.get("opts", []), "cut": e.get("cut") or [],
                                   "ne": e.get("ne"), "fear": e.get("fear"), "danger": e.get("danger"),
-                                  "odd": bool(e.get("odd")), "w": e.get("w"), "need": e.get("need") or [], "tgt": self.gz.building(e["tgt"]) if e.get("tgt") is not None else None})
+                                  "odd": bool(e.get("odd")), "w": e.get("w"), "need": e.get("need") or [], "tgt": self.gz.building(e["tgt"]) if e.get("tgt") is not None else None,
+                                  "tgt_xy": [float(self.bx[e["tgt"]]), float(self.by[e["tgt"]])] if isinstance(e.get("tgt"), int) and e["tgt"] >= 0 else None})
                 continue
             if k == "trust":
                 trust.append({"t": e["t"], "a": e["a"], "b": e["b"], "v": e["v"], "d": e.get("d"), "why": e.get("why"),
@@ -361,6 +398,44 @@ class Run:
                 "home_xy": [float(self.bx[p["home"]]), float(self.by[p["home"]])] if p["home"] >= 0 else None,
                 "work": self.gz.building(p["work"]) if p["work"] >= 0 else None,
                 "life": life, "timeline": timeline, "decisions": decisions, "trust": trust, "zombie": zombie}
+
+    def building(self, b: int) -> dict:
+        """A building's name, what it holds and what happened there."""
+        w = self.world
+        name = self.gz.building(b)
+        residents = [{"id": pid, "name": self.names.get(pid, "")} for (pid,) in self.db().execute(
+            "SELECT id FROM people WHERE json_extract(j, '$.home') = ?", (b,))][:40]
+        evs = []
+        pat = f'%"bld":{b},%'
+        pat2 = f'%"bld":{b}}}'
+        for (j,) in self.db().execute("SELECT j FROM ev WHERE (j LIKE ? OR j LIKE ?) AND k NOT IN ('decide','learn','trust','scavenged') ORDER BY id LIMIT 400", (pat, pat2)):
+            e = json.loads(j)
+            h = self.headline(e) or self._plain(e)
+            if h:
+                evs.append({"t": e["t"], "k": e["k"], "text": h, "a": e.get("a")})
+        return {"id": b, "name": name, "type": B_NAMES.get(int(w["b_type"][b]), "building"),
+                "floors": int(w["b_floors"][b]), "cap": int(w["b_cap"][b]), "hp0": float(w["b_hp"][b]),
+                "food0": float(w["b_food"][b]), "x": float(self.bx[b]), "y": float(self.by[b]),
+                "residents": residents, "events": evs}
+
+    def _plain(self, e: dict) -> str | None:
+        k = e["k"]
+        nm = self.nm
+        if k == "bitten":
+            return f"{nm(e['a'])} is bitten here."
+        if k == "death":
+            return f"{nm(e['a'])} dies here ({e.get('cause')})."
+        if k == "turned":
+            return f"{nm(e['a'])} dies and gets back up."
+        if k == "kill":
+            return f"{nm(e['a'])} destroys {e.get('n', 1)} of the dead."
+        if k == "took_in":
+            return f"{nm(e['a'])} takes in {nm(e.get('b'))}."
+        if k == "refused":
+            return f"{nm(e['a'])} turns {nm(e.get('b'))} away."
+        if k == "gate":
+            return f"{nm(e['a'])} {'is let in' if e.get('ok') else 'is turned away'} at the gate."
+        return None
 
     def zombie(self, z: int) -> dict:
         r = self.db().execute("SELECT p, t FROM zmap WHERE z=?", (z,)).fetchone()
@@ -430,6 +505,8 @@ def make_handler(run: Run):
                 if path.startswith("/api/person/"):
                     p = run.person(int(path.rsplit("/", 1)[1]))
                     return self._json(p if p else {"error": "no such person"}, 200 if p else 404)
+                if path.startswith("/api/building/"):
+                    return self._json(run.building(int(path.rsplit("/", 1)[1])))
                 if path.startswith("/api/zombie/"):
                     return self._json(run.zombie(int(path.rsplit("/", 1)[1])))
                 if path == "/api/names":

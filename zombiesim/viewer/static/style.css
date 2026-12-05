@@ -133,3 +133,26 @@ select { background: var(--panel2); border: 1px solid var(--line); border-radius
 .ev .t { color: var(--muted); font-variant-numeric: tabular-nums; }
 .whylist { margin: 2px 0 0; padding-left: 18px; color: #c3c9cf; line-height: 1.45; }
 .whylist b { color: var(--accent); font-weight: 600; }
+.dot.car { background: #9fd3ff; width: 11px; height: 6px; border-radius: 1px; }
+.dot.shelter { background: rgba(255, 205, 120, .85); border-radius: 50%; }
+#scalebar { position: absolute; right: 12px; bottom: 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; color: var(--muted); font-size: 11px; }
+#scaleline { height: 6px; border: 2px solid #aab2b9; border-top: none; }
+/* building interior */
+.bhead { display: flex; justify-content: space-between; gap: 8px; }
+.meter { margin: 6px 0; }
+.meter .bar { height: 9px; }
+.meter .bar i.hp { background: #8fb39a; }
+.meter .bar i.hp.low { background: var(--bad); }
+.floors { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.fl { display: grid; grid-template-columns: 62px 1fr; gap: 8px; align-items: stretch; }
+.fl .lv { color: var(--muted); font-size: 11px; padding-top: 6px; }
+.fl .room { position: relative; min-height: 34px; border: 1px solid #3a424a; border-radius: 4px; background: #1b2024; padding: 4px 6px; display: flex; flex-wrap: wrap; gap: 3px; align-content: flex-start; }
+.fl .room.danger { border-color: #7a3530; background: #26191a; }
+.fl .room.sealed { border-style: dashed; }
+.pp { width: 9px; height: 9px; border-radius: 50%; background: var(--living); cursor: pointer; }
+.pp.inf { background: var(--infected); }
+.zz { width: 8px; height: 8px; border-radius: 1px; background: var(--dead); }
+.outside { margin-top: 6px; padding: 5px 8px; border-radius: 4px; background: #26191a; color: #e8a39b; }
+.names { margin-top: 4px; color: var(--muted); line-height: 1.5; }
+.names span { color: var(--text); cursor: pointer; }
+.names span:hover { text-decoration: underline; }

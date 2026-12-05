@@ -62,21 +62,24 @@ class EventLog:
 
 
 class Snapshots:
-    """Positions every N ticks, delta-encoded, one compressed .npz per sim day.
+    """Frames every N ticks, delta-encoded, one compressed .npz per sim day.
 
     Each frame stores only the rows that changed since the previous frame:
-      h_<tick>: int32 [id, x, y, action, infected, alive]   (people)
-      z_<tick>: int32 [id, x, y, state, alive]               (the dead)
-    The first frame of each file holds everyone, so a day file can be read alone.
+      h_<tick>: int32 [id, x, y, action, infected, alive, building, floor, in_car]   (people)
+      z_<tick>: int32 [id, x, y, state, alive, building, floor]                     (the dead)
+      b_<tick>: int32 [building, occupants, pressing, barricade_hp, breached, dead_inside]
+      s_<tick>: int32 [x, y, range_m, kind]   loud sounds since the previous frame (not delta)
+    The first frame of each file holds every non-empty row, so a day file can be read alone.
     """
+
+    H_COLS, Z_COLS, B_COLS = 9, 7, 6
 
     def __init__(self, out_dir: Path | None, every: int):
         self.dir = None if out_dir is None or every <= 0 else out_dir / "frames"
         self.every = every
         self.buf: dict[str, np.ndarray] = {}
         self.day = None
-        self.prev_h = None
-        self.prev_z = None
+        self.prev_h = self.prev_z = self.prev_b = None
         if self.dir is not None:
             self.dir.mkdir(parents=True, exist_ok=True)
 
@@ -86,19 +89,30 @@ class Snapshots:
         day = sim.day
         if self.day is not None and day != self.day:
             self.flush()
-            self.prev_h = self.prev_z = None
+            self.prev_h = self.prev_z = self.prev_b = None
         self.day = day
         H, Z = sim.H, sim.Z
         t = sim.tick
+        alive_h = (H.alive & (H.mode != 3)).astype(np.int32)
+        inside = (H.mode == 0) & (H.b >= 0)
         h = np.stack([np.arange(H.n), np.round(H.x).astype(np.int32), np.round(H.y).astype(np.int32),
-                      H.action.astype(np.int32), H.infected.astype(np.int32),
-                      (H.alive & (H.mode != 3)).astype(np.int32)], axis=1).astype(np.int32)
+                      H.action.astype(np.int32), H.infected.astype(np.int32), alive_h,
+                      np.where(inside, H.b, -1).astype(np.int32), H.floor.astype(np.int32),
+                      ((H.mode == 2) | sim.actions.commute).astype(np.int32)], axis=1).astype(np.int32)
         n = Z.n
         z = np.stack([np.arange(n), np.round(Z.x[:n]).astype(np.int32), np.round(Z.y[:n]).astype(np.int32),
-                      Z.state[:n].astype(np.int32), Z.alive[:n].astype(np.int32)], axis=1).astype(np.int32)
+                      Z.state[:n].astype(np.int32), Z.alive[:n].astype(np.int32),
+                      Z.b[:n].astype(np.int32), Z.floor[:n].astype(np.int32)], axis=1).astype(np.int32)
+        wb = sim.world.b
+        nb = sim.world.n_b
+        b = np.stack([np.arange(nb), sim.b_occ.astype(np.int32), sim.b_pressure.astype(np.int32),
+                      np.round(sim.b_hp).astype(np.int32), sim.b_breached.astype(np.int32),
+                      sim.z_in_b.astype(np.int32)], axis=1).astype(np.int32)
         if self.prev_h is None:
             hd = h[h[:, 5] == 1]
             zd = z[z[:, 4] == 1]
+            busy = (b[:, 1] > 0) | (b[:, 2] > 0) | (b[:, 4] > 0) | (b[:, 5] > 0) | (b[:, 3] != np.round(wb["hp"]))
+            bd = b[busy]
         else:
             ch = (np.abs(h[:, 1:3] - self.prev_h[:, 1:3]).max(axis=1) > 3) | (h[:, 3:] != self.prev_h[:, 3:]).any(axis=1)
             hd = h[ch]
@@ -107,9 +121,21 @@ class Snapshots:
             m = min(len(pz), n)
             zc[:m] = (np.abs(z[:m, 1:3] - pz[:m, 1:3]).max(axis=1) > 3) | (z[:m, 3:] != pz[:m, 3:]).any(axis=1)
             zd = z[zc]
-        self.prev_h, self.prev_z = h, z
+            bd = b[(b[:, 1:] != self.prev_b[:, 1:]).any(axis=1)]
+        self.prev_h, self.prev_z, self.prev_b = h, z, b
         self.buf[f"h_{t}"] = hd
         self.buf[f"z_{t}"] = zd
+        self.buf[f"b_{t}"] = bd
+        rec = sim.sound.recorded
+        if rec:
+            snd = np.concatenate(rec).astype(np.int32)
+            # one row per sound kind per 100 m cell is plenty for drawing
+            key = (snd[:, 1] // 100).astype(np.int64) * 100000 + snd[:, 0] // 100 + snd[:, 3].astype(np.int64) * 10**10
+            _, first = np.unique(key, return_index=True)
+            self.buf[f"s_{t}"] = snd[first]
+            sim.sound.recorded = []
+        else:
+            self.buf[f"s_{t}"] = np.zeros((0, 4), np.int32)
 
     def flush(self) -> None:
         if self.dir is None or not self.buf:

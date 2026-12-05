@@ -139,8 +139,11 @@ audible cars.
 - `people.jsonl.gz` - everyone's name, job, starting stats and traits
 - `summary.json` - counters and the daily survivor curve
 - `world.npz`, `world.json` - the map, for the viewer
-- `frames/day_NNN.npz` - hourly positions of the living and the dead, delta-encoded
-  (each frame holds only rows that changed; the first frame of each day holds everyone)
+- `frames/day_NNN.npz` - every 15 minutes: the living (position, action, building, floor, in a
+  car), the dead (position, state, building, floor), buildings with anything going on
+  (occupants, the dead pressing outside, barricade, breached, the dead inside) and loud
+  sounds with their range. Delta-encoded: each frame holds only rows that changed, and the
+  first frame of each day holds everyone. About 5 MB per 12 days of the small county.
 
 ## Viewer
 
@@ -152,10 +155,18 @@ Then open http://127.0.0.1:8765/. The first open of a run indexes its event
 log into `runs/<run>/viewer.db` (about 1.5 minutes and ~450 MB for a
 57,200-person run) and converts the frames in the background.
 
-- **Map**: drag to pan, wheel to zoom. Blue = the living, red = the dead,
-  rings = recent events (bites, deaths, breaches, raids, decoys...).
-  "Reveal hidden infections" shows the bitten in orange: the timer only the
-  sim can see.
+- **Map**: drag to pan, wheel to zoom. Blue dots are the living out in the open,
+  light-blue rectangles are cars, warm-lit buildings have people sheltering inside,
+  red is the dead (a heat map with labeled crowds and their moan range when zoomed
+  out). Buildings are footprints by use; farms have fields; night darkens the map
+  and lit windows go dim when the power fails. Rings show loud sounds at their real
+  range (gunshots, generators, the combine, an air horn, tin cans) and recent
+  events. "Hidden infections" shows the bitten in orange: the timer only the sim
+  can see.
+- **Building**: zoom in and click a building to look inside: floor by floor, who
+  is on each floor and how many of the dead are there with them, the bunker
+  underneath if there is one, the barricade, the dead pressing outside, who lives
+  there and everything that happened there.
 - **Time**: play/pause (space), ±1 hour (arrow keys), ±1 day (shift+arrow),
   or click the survivor curve. Frames are hourly; movement between them is
   interpolated.
@@ -165,7 +176,9 @@ log into `runs/<run>/viewer.db` (about 1.5 minutes and ~450 MB for a
   (start → end), traits, what they are doing now, their latest decision with
   each option's score and the options fear struck off the list, trust in
   others as of the current moment, and their whole life as a timeline you can
-  click to jump to.
+  click to jump to. Under each decision, "Why" lists what fed it: the dead nearby,
+  food and water at hand, hunger, injury, family elsewhere, their group, night,
+  what they know. A dashed line shows where they are heading.
 - **Events**: the last 24 hours of notable events, clickable.
 
 The page is static (`zombiesim/viewer/static`); the server

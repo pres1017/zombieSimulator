@@ -277,15 +277,27 @@ def generate(cfg, rng: np.random.Generator) -> World:
         tang = rng.uniform(-0.15, 0.15)
         ca, sa = math.cos(tang), math.sin(tang)
         grid: dict[tuple[int, int], int] = {}
-        tph = rng.uniform(0, 2 * math.pi, 2)
+        tph = rng.uniform(0, 2 * math.pi, 4)
+        # an old regular downtown grid; outside it the streets bend, blocks vary and some end in cul-de-sacs
+        core = R * 0.38
         for i in range(-n, n + 1):
             for j in range(-n, n + 1):
                 gx, gy = i * spacing, j * spacing
-                x = t["x"] + gx * ca - gy * sa
-                y = t["y"] + gx * sa + gy * ca
+                r0 = math.hypot(gx, gy)
                 th_ = math.atan2(gy, gx)
                 rr = R * (1 + 0.14 * math.sin(3 * th_ + tph[0]) + 0.07 * math.sin(5 * th_ + tph[1]))
-                if math.hypot(gx, gy) > rr or not (0 < x < W and 0 < y < H) or water.at(x, y):
+                if r0 > rr:
+                    continue
+                f = min(1.0, max(0.0, (r0 - core) / max(1.0, R - core)))
+                if f > 0 and i != 0 and j != 0:
+                    if rng.random() < 0.06 * f:
+                        continue                      # a missing block corner
+                    amp = 0.95 * spacing * f
+                    gx += amp * math.sin(gy / (3.2 * spacing) + tph[2]) + rng.uniform(-0.12, 0.12) * spacing * f
+                    gy += amp * math.sin(gx / (3.2 * spacing) + tph[3]) + rng.uniform(-0.12, 0.12) * spacing * f
+                x = t["x"] + gx * ca - gy * sa
+                y = t["y"] + gx * sa + gy * ca
+                if not (0 < x < W and 0 < y < H) or water.at(x, y):
                     continue
                 grid[(i, j)] = roads.node(x, y)
         for (i, j), a_ in grid.items():
@@ -294,7 +306,8 @@ def generate(cfg, rng: np.random.Generator) -> World:
                 if b_ is None:
                     continue
                 main = (j == 0 and dj == 0) or (i == 0 and di == 0)
-                if main or rng.random() < 0.93:
+                outer = math.hypot(i * spacing, j * spacing) > core
+                if main or rng.random() < (0.84 if outer else 0.95):
                     roads.edge(a_, b_, R_STREET, force_bridge=(i == 0 and di == 0))
         town_nodes.append(list(grid.values()))
         main_street_lots_axis[ti] = (t["x"], t["y"], ca, sa, spacing)

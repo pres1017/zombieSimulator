@@ -62,7 +62,8 @@ class Sim:
         self.router = Router(self.world)
         self.traffic = Traffic(self)
         w = self.world
-        self.sound = Field(w.width, w.height, cfg.world.sound_cell_m)
+        record = 300.0 if (out_dir and int(cfg.run.snapshot_every_ticks) > 0) else 0.0
+        self.sound = Field(w.width, w.height, cfg.world.sound_cell_m, record_min_range=record)
         self.light = Field(w.width, w.height, cfg.world.sound_cell_m)
         # moans barely fade within their range, so each place hears the *biggest* crowd in earshot
         self.moan = Field(w.width, w.height, cfg.world.sound_cell_m, falloff=0.1)
@@ -590,7 +591,7 @@ class Sim:
     def visible_humans(self) -> np.ndarray:
         if self._vis is None:
             H = self.H
-            walk = H.alive & (H.mode == M_WALK) & ~H.boat
+            walk = H.alive & (H.mode == M_WALK) & ~H.boat & ~self.actions.commute
             veh = H.alive & (H.mode == M_VEHICLE)
             if veh.any():
                 vv = H.veh[veh]
@@ -762,11 +763,7 @@ class Sim:
         mv = np.flatnonzero(H.alive & ~H.aware & ~H.patient & (H.mode == M_INSIDE) & (want != H.b) & ~H.infected
                             | (H.alive & ~H.aware & H.infected & ~H.patient & (H.mode == M_INSIDE) & (want != H.b)))
         if len(mv):
-            wb = self.world.b
-            H.b[mv] = want[mv]
-            H.floor[mv] = 0
-            H.x[mv] = wb["x"][want[mv]] + self.rng.uniform(-6, 6, len(mv)).astype(np.float32)
-            H.y[mv] = wb["y"][want[mv]] + self.rng.uniform(-6, 6, len(mv)).astype(np.float32)
+            self._commute(mv, want)
             self._recount_occupancy()
         h = self.hour
         un = H.alive & ~H.aware & ~H.patient
@@ -775,6 +772,33 @@ class Sim:
             H.asleep[un & home] = True
         elif 6 <= h < 7:
             H.asleep[un] = False
+
+    def _commute(self, ids, want) -> None:
+        """People who don't know yet drive to work or home along the roads, at car speed.
+        They count as being in a moving car: the dead don't see them on the way."""
+        H = self.H
+        wb = self.world.b
+        A = self.actions
+        from collections import deque
+        for i in ids:
+            i = int(i)
+            b = int(want[i])
+            x0, y0 = float(H.x[i]), float(H.y[i])
+            x1, y1 = float(wb["x"][b]), float(wb["y"][b])
+            if math.hypot(x1 - x0, y1 - y0) < 150:
+                self.move_inside(i, b, 0)
+                continue
+            pts = A._land_route(x0, y0, x1, y1, drive=True)
+            H.path[i] = deque(pts)
+            H.dest_x[i], H.dest_y[i] = pts[0]
+            H.target_b[i] = b
+            H.mode[i] = M_WALK
+            H.b[i] = -1
+            H.floor[i] = 0
+            H.moving[i] = True
+            H.speed[i] = 13.0
+            A.commute[i] = True
+            A.exit_target.pop(i, None) if hasattr(A, "exit_target") else None
 
     def _decide(self) -> None:
         H = self.H
@@ -1762,6 +1786,7 @@ class Sim:
             "county": self.cfg.county.name, "seed": self.seed, "ticks": self.tick, "elapsed_s": round(elapsed, 1),
             "tick_minutes": self.dt_min, "start_hour": float(self.cfg.run.start_hour),
             "snapshot_every": int(self.cfg.run.snapshot_every_ticks), "ticks_per_day": self.ticks_per_day,
+            "frame_format": 2, "sound_kinds": list(self.cfg.sound.keys()),
             "population": H.n, "living": self.living_count(), "zombies": self.Z.count_alive(),
             "escaped": int((H.mode == M_ESCAPED).sum()), "counters": self.counters, "curve": self.curve,
             "patient_zero": self.patient_zero, "power_fail_day": round(self.power_fail_tick / self.ticks_per_day, 1),
