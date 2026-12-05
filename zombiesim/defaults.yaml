@@ -1,0 +1,136 @@
+# Default configuration. Any config file passed on the command line is merged
+# on top of this one, so a county config only needs the values it changes.
+
+run:
+  seed: 1
+  days: 100
+  tick_minutes: 5            # 5-minute ticks: 28,800 ticks for 100 days
+  start_day_of_week: 4       # 0 = Monday; 4 = Friday
+  start_hour: 20.0           # outbreak starts at 20:00 on day 0
+  out_dir: runs
+  log_decisions: notable     # all | notable | none
+  snapshot_every_ticks: 12   # hourly position frames for the viewer (0 = off)
+  progress_every_ticks: 288  # print a status line once per sim day
+
+county:
+  source: synthetic          # synthetic (procedural) | osm (not yet implemented)
+  name: Tallis County
+  state: Texas
+  seat: Ashford
+  towns: [Kemper, Pruitt, Dalby Mill]
+  hamlets: [Cotton Gin, Purdon Cross, Emhouse, Rice Flat]
+  width_km: 52
+  height_km: 52
+  population: 57200
+  seat_share: 0.44
+  town_shares: [0.07, 0.05, 0.035]
+  hamlet_share: 0.035
+  lake_name: Lake Halbert
+  river_name: Chambers Creek
+  interstate_name: I-45
+
+world:
+  water_cell_m: 50
+  sound_cell_m: 100
+  zombie_hash_m: 100
+
+time:
+  power_fail_day: [9, 12]       # utilities fail on a random day in this range
+  water_fail_after_power: [1, 3]
+  phones_overload_hours: 10     # cell network overloaded this many hours after the alert
+  broadcast_after_infected: 60  # official alert once this many people are infected/dead
+  broadcast_after_witnesses: 60 # ...or this many people have called 911 about what they saw
+  alert_delay_hours: 9          # how long before the authorities issue the alert
+  radio_station_staff_leave_day: [2, 4]
+
+sound:                          # range in meters, loudness 0-1
+  engine_idle: [400, 0.55]
+  engine_moving: [300, 0.5]
+  gunshot: [1500, 1.0]
+  combine: [3000, 1.0]
+  air_horn: [2000, 1.0]
+  scream: [150, 0.8]
+  shout: [150, 0.6]
+  talking: [30, 0.3]
+  dog_bark: [400, 0.6]
+  generator: [400, 0.6]
+  car_alarm: [600, 0.7]
+  siren: [1200, 0.8]
+  breach: [200, 0.7]
+  tin_cans: [350, 0.7]
+  hammering: [250, 0.6]
+  floodlight: [900, 0.5]        # light, only at night, weaker than any sound
+  house_light: [250, 0.3]
+
+zombies:
+  shamble_mps: 0.45
+  pursue_mps: 0.9
+  drift_mps: 0.25
+  hear_threshold: 0.05
+  sight_m_day: 35
+  sight_m_night: 12
+  interest_decay_per_tick: 0.985
+  arrive_radius_m: 30
+  follow_prob: 0.25             # idle zombie joins neighbors that are drifting
+  spontaneous_wander_prob: 0.0006
+  drift_stop_prob: 0.02
+  drift_noise_rad: 0.35
+  climb_floor_prob: 0.35
+  enter_rate_per_tick: 25       # how many can squeeze through a breach per tick
+  breach_damage_rate: 0.04      # barricade HP lost per zombie above holding capacity per tick
+  attrition_rate: 0.5           # HP lost per pressing zombie per tick (x 10/holding capacity)
+
+infection:
+  timer_median_min: 170
+  timer_sigma: 0.75
+  timer_min_min: 15
+  timer_max_min: 1080
+  reanimate_prob: 0.75          # killed outright by zombies -> rises again
+  reanimate_delay_min: [10, 60]
+  patient_zero_timer_min: 15
+
+humans:
+  walk_base_mps: 0.55
+  walk_per_fitness: 0.1
+  car_free_mps: 22
+  decide_interval_calm_ticks: 72    # 6 hours when nothing is happening
+  decide_interval_alert_ticks: 3
+  decide_interval_sleep_ticks: 96
+  hunger_death_days: 24
+  thirst_death_days: 3.5
+  choice_temperature: 0.35          # weighted randomness; lower = more deterministic
+  nerve_cutoff_slope: 1.0
+
+encounter:
+  contact_m: 30
+  bite_asleep: 0.55
+  bite_unaware: 0.35
+  bite_flee: 0.22
+  bite_fight: 0.12
+  bite_vehicle: 0.06
+  bite_hidden: 0.05
+  kill_outright_per_extra: 0.18
+  max_attackers: 12
+  first_contact_kill_mult: 0.15   # people who have never faced one don't know to go for the head
+
+traffic:
+  crash_base: 0.00004
+  jam_density_veh_per_m: 0.14
+  cordon: true
+  cordon_delay_hours: 6       # after the alert the state seals the county line
+  cordon_days: 21             # then it collapses / is withdrawn
+  roadblock_throughput: 2     # vehicles per tick through an inspection roadblock
+
+social:
+  default_trust: 3.0
+  family_trust: 8.0
+  coworker_trust: 5.0
+  gossip_prob_per_hour: 0.15
+  enclave_min_size: 12
+  enclave_min_households: 3
+  enclave_settle_days: 1.5
+  raid_food_days_threshold: 45
+
+story:
+  near_miss_m: 20
+  trust_log_threshold: 1.5

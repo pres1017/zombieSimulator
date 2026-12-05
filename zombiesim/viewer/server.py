@@ -1,0 +1,465 @@
+"""Local viewer server.
+
+    python -m zombiesim view runs/seed_0002
+
+The first time a run is opened its event log is indexed into a SQLite file
+(runs/<run>/viewer.db) so the page can ask for one person's whole life, or
+for everything that happened in an hour, without re-reading the log. The
+page itself is static (viewer/static) and talks to a small JSON/binary API:
+
+  /api/meta              run summary, timing, towns, POIs, exits
+  /api/roads.bin         float32 [x1, y1, x2, y2, class] per road segment
+  /api/buildings.bin     float32 [x, y, type] per building
+  /api/water.bin         uint8 water raster (ny * nx), 2 = deep
+  /api/day/<d>           int32 frames for one sim day (see Snapshots)
+  /api/events?t0=&t1=    markers and headlines between two ticks
+  /api/person/<id>       card, life summary, timeline, decisions, trust
+  /api/zombie/<z>        who that zombie used to be
+  /api/search?q=         people by name
+  /api/top               the story miner's lives worth watching
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import mimetypes
+import sqlite3
+import threading
+import time
+from collections import OrderedDict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+
+from ..constants import A_NAMES, B_NAMES
+from ..miner import Gazetteer, _sentence, _who, mine_run
+
+STATIC = Path(__file__).with_name("static")
+DB_VERSION = 2
+
+# events drawn on the map as a brief ripple
+MARKER_KINDS = {"bitten", "death", "turned", "rose", "crash", "drowned", "escaped", "lure", "offroad",
+                "breach", "help", "led_out", "raid", "decoy", "harvest_start", "bunker", "radio_help",
+                "isolate", "locked_away", "turned_back", "turned_back_cordon", "enclave", "exiled"}
+# events worth a line in the ticker
+HEADLINE_KINDS = {"start", "reports", "alert", "roadblocks", "roadblock_overrun", "cordon", "cordon_lifted",
+                  "power_out", "water_out", "radio_station_silent", "crash", "help", "led_out", "raid",
+                  "raid_planned", "decoy", "harvest_start", "bunker", "enclave", "rules", "gate_policy",
+                  "walked_out", "locked_away", "exiled", "turned_back", "generator_dry", "lure", "breach",
+                  "radio_help", "confess", "isolate", "lifts"}
+
+
+class Run:
+    def __init__(self, run_dir: Path, rebuild: bool = False):
+        self.dir = Path(run_dir)
+        self.meta = json.loads((self.dir / "world.json").read_text(encoding="utf-8"))
+        self.summary = json.loads((self.dir / "summary.json").read_text(encoding="utf-8"))
+        s = self.summary
+        self.tick_minutes = float(s.get("tick_minutes", 5))
+        self.start_hour = float(s.get("start_hour", 20))
+        self.snap_every = int(s.get("snapshot_every", 12))
+        self.ticks_per_day = int(s.get("ticks_per_day", round(1440 / self.tick_minutes)))
+        self.world = np.load(self.dir / "world.npz")
+        self.bx = self.world["b_x"]
+        self.by = self.world["b_y"]
+        self.gz = Gazetteer(self.dir)
+        self.gz.tick_minutes = self.tick_minutes
+        self.gz.start_min = self.start_hour * 60
+        self.db_path = self.dir / "viewer.db"
+        self._local = threading.local()
+        self._day_cache: OrderedDict = OrderedDict()
+        self._lock = threading.Lock()
+        if rebuild or not self._db_ok():
+            self.build_db()
+        self.names = {}
+        self.ages = {}
+        for pid, j in self.db().execute("SELECT id, j FROM people"):
+            r = json.loads(j)
+            self.names[pid] = r["name"]
+        self.frame_days = sorted(int(p.stem[4:]) for p in (self.dir / "frames").glob("day_*.npz"))
+
+    # ------------------------------------------------------------ database
+    def db(self) -> sqlite3.Connection:
+        c = getattr(self._local, "db", None)
+        if c is None:
+            c = sqlite3.connect(self.db_path, check_same_thread=False)
+            self._local.db = c
+        return c
+
+    def _db_ok(self) -> bool:
+        if not self.db_path.exists():
+            return False
+        if self.db_path.stat().st_mtime < (self.dir / "events.jsonl.gz").stat().st_mtime:
+            return False
+        try:
+            c = sqlite3.connect(self.db_path)
+            v = c.execute("SELECT v FROM info WHERE k='version'").fetchone()
+            c.close()
+            return v is not None and int(v[0]) == DB_VERSION
+        except sqlite3.Error:
+            return False
+
+    def build_db(self) -> None:
+        t0 = time.time()
+        print(f"indexing {self.dir / 'events.jsonl.gz'} (first open of this run only)...", flush=True)
+        tmp = self.db_path.with_suffix(".tmp")
+        if tmp.exists():
+            tmp.unlink()
+        c = sqlite3.connect(tmp)
+        c.executescript("""
+            PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
+            CREATE TABLE info (k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE ev (id INTEGER PRIMARY KEY, t INTEGER, k TEXT, j TEXT);
+            CREATE TABLE evp (p INTEGER, e INTEGER);
+            CREATE TABLE people (id INTEGER PRIMARY KEY, j TEXT);
+            CREATE TABLE lives (id INTEGER PRIMARY KEY, j TEXT);
+            CREATE TABLE zmap (z INTEGER PRIMARY KEY, p INTEGER, t INTEGER);
+        """)
+        rows, prow, zrows = [], [], []
+        n = 0
+        skip = {"learn", "near_miss"}          # too many to be worth indexing per person
+        with gzip.open(self.dir / "events.jsonl.gz", "rt", encoding="utf-8") as f:
+            for line in f:
+                e = json.loads(line)
+                k = e["k"]
+                n += 1
+                rows.append((n, e["t"], k, line.rstrip("\n")))
+                if k not in skip or e.get("via") in ("radio", "smoke"):
+                    for p in set(_who(e)):
+                        prow.append((p, n))
+                if k in ("turned", "rose") and "z" in e:
+                    zrows.append((e["z"], e["a"], e["t"]))
+                if len(rows) >= 200_000:
+                    c.executemany("INSERT INTO ev VALUES (?,?,?,?)", rows)
+                    c.executemany("INSERT INTO evp VALUES (?,?)", prow)
+                    rows, prow = [], []
+                    print(f"  {n:,} events", flush=True)
+        c.executemany("INSERT INTO ev VALUES (?,?,?,?)", rows)
+        c.executemany("INSERT INTO evp VALUES (?,?)", prow)
+        c.executemany("INSERT OR REPLACE INTO zmap VALUES (?,?,?)", zrows)
+        with gzip.open(self.dir / "people.jsonl.gz", "rt", encoding="utf-8") as f:
+            c.executemany("INSERT INTO people VALUES (?,?)", ((json.loads(l)["id"], l.strip()) for l in f))
+        if (self.dir / "lives.jsonl.gz").exists():
+            with gzip.open(self.dir / "lives.jsonl.gz", "rt", encoding="utf-8") as f:
+                c.executemany("INSERT INTO lives VALUES (?,?)", ((json.loads(l)["id"], l.strip()) for l in f))
+        c.executescript("""
+            CREATE INDEX ev_t ON ev(t);
+            CREATE INDEX evp_p ON evp(p);
+        """)
+        c.execute("INSERT INTO info VALUES ('version', ?)", (str(DB_VERSION),))
+        c.commit()
+        c.close()
+        tmp.replace(self.db_path)
+        print(f"indexed {n:,} events in {time.time() - t0:.0f}s", flush=True)
+
+    # ------------------------------------------------------------ static world
+    def meta_json(self) -> dict:
+        m = self.meta
+        s = self.summary
+        return {
+            "name": m["name"], "seat": m["seat"], "width": m["width"], "height": m["height"],
+            "water_cell": m["water_cell"], "towns": m["towns"], "exits": m["exits"], "lake": m.get("lake", {}),
+            "pois": {k: {"id": v, "x": float(self.bx[v]), "y": float(self.by[v]), "name": self.gz.building(v)}
+                     for k, v in m["pois"].items()},
+            "seed": s["seed"], "population": s["population"], "ticks": s["ticks"], "curve": s["curve"],
+            "counters": s["counters"], "power_fail_day": s.get("power_fail_day"), "water_fail_day": s.get("water_fail_day"),
+            "tick_minutes": self.tick_minutes, "start_hour": self.start_hour, "snap_every": self.snap_every,
+            "ticks_per_day": self.ticks_per_day, "frame_days": self.frame_days,
+            "max_zombies": int(s["population"]) + 16,
+            "btypes": {int(k): v for k, v in B_NAMES.items()}, "actions": {int(k): v for k, v in A_NAMES.items()},
+            "patient_zero": s.get("patient_zero"),
+            "water_ny": int(self.world["water"].shape[0]), "water_nx": int(self.world["water"].shape[1]),
+        }
+
+    def roads_bin(self) -> bytes:
+        w = self.world
+        u, v = w["e_u"], w["e_v"]
+        m = u < v
+        a = np.stack([w["node_x"][u[m]], w["node_y"][u[m]], w["node_x"][v[m]], w["node_y"][v[m]],
+                      w["e_class"][m].astype(np.float32) + w["e_bridge"][m] * 10], axis=1)
+        return a.astype(np.float32).tobytes()
+
+    def buildings_bin(self) -> bytes:
+        w = self.world
+        return np.stack([w["b_x"], w["b_y"], w["b_type"].astype(np.float32)], axis=1).astype(np.float32).tobytes()
+
+    def water_bin(self) -> bytes:
+        w = self.world
+        g = w["water"].astype(np.uint8)
+        if "deep" in w.files:
+            g = g + w["deep"].astype(np.uint8)
+        return g.tobytes()
+
+    # ------------------------------------------------------------ frames
+    def prewarm(self) -> None:
+        """Convert every day of frames to the page's binary format, in the background."""
+        def work():
+            for d in self.frame_days:
+                self.day_bin(d, keep=False)
+        threading.Thread(target=work, daemon=True).start()
+
+    def day_bin(self, d: int, keep: bool = True) -> bytes:
+        with self._lock:
+            hit = self._day_cache.get(d)
+            if hit is not None:
+                self._day_cache.move_to_end(d)
+                return hit
+        cache = self.dir / "viewer_frames" / f"day_{d:03d}.bin.gz"
+        if cache.exists():
+            out = gzip.decompress(cache.read_bytes())
+        else:
+            out = self._convert_day(d)
+            cache.parent.mkdir(exist_ok=True)
+            tmp = cache.with_name(f"{cache.name}.{threading.get_ident()}.tmp")
+            tmp.write_bytes(gzip.compress(out, compresslevel=1))
+            tmp.replace(cache)
+        if keep:
+            with self._lock:
+                self._day_cache[d] = out
+                if len(self._day_cache) > 12:
+                    self._day_cache.popitem(last=False)
+        return out
+
+    def _convert_day(self, d: int) -> bytes:
+        p = self.dir / "frames" / f"day_{d:03d}.npz"
+        if not p.exists():
+            return np.zeros(1, np.int32).tobytes()
+        f = np.load(p)
+        ticks = sorted({int(k[2:]) for k in f.files})
+        parts = [np.array([len(ticks)], np.int32)]
+        for t in ticks:
+            h = f[f"h_{t}"].astype(np.int32)
+            z = f[f"z_{t}"].astype(np.int32)
+            parts.append(np.array([t, len(h), len(z)], np.int32))
+            parts.append(h.ravel())
+            parts.append(z.ravel())
+        return np.concatenate(parts).astype("<i4").tobytes()
+
+    # ------------------------------------------------------------ events
+    def xy_of(self, e: dict):
+        if "x" in e and "y" in e:
+            return float(e["x"]), float(e["y"])
+        b = e.get("bld")
+        if isinstance(b, int) and b >= 0:
+            return float(self.bx[b]), float(self.by[b])
+        return None
+
+    def nm(self, p) -> str:
+        return self.names.get(p, f"#{p}") if isinstance(p, int) else "someone"
+
+    def headline(self, e: dict) -> str | None:
+        k = e["k"]
+        g = self.gz
+        nm = self.nm
+        b = g.building(e["bld"]) if isinstance(e.get("bld"), int) else None
+        if k in ("start", "reports", "alert", "roadblocks", "cordon", "cordon_lifted", "power_out", "water_out"):
+            return e.get("note", k.replace("_", " ")).capitalize()
+        if k == "radio_station_silent":
+            return "The radio station goes silent."
+        if k == "roadblock_overrun":
+            return f"The roadblock on the bridge is overrun after {e.get('held_hours')} hours."
+        if k == "crash":
+            return f"Two cars collide {g.place(e['x'], e['y'])}; nothing behind them can move."
+        if k == "help":
+            return f"{nm(e['a'])} gathers {len(e.get('people', []))} people and leads them out of {b}."
+        if k == "led_out":
+            return f"{nm(e['a'])} gets {e['n']} people to {b}."
+        if k == "raid":
+            return f"Raid on {b}: {e.get('food')} days of food and {e.get('hens', 0)} hens taken" + \
+                (f", {len(e['killed'])} killed." if e.get("killed") else ".")
+        if k == "raid_planned":
+            return f"{nm(e['a'])} plans a raid on {b}."
+        if k == "decoy":
+            return f"{nm(e['a'])} drives at a horde with the horn down, leading it toward {e.get('exit')}."
+        if k == "harvest_start":
+            return f"{nm(e['a'])} starts the combine at {b}. It can be heard for 3 km."
+        if k == "bunker":
+            return f"{nm(e['a'])} climbs down into {b} and closes the hatch."
+        if k == "enclave":
+            return f"{nm(e['a'])} is in charge of {e['size']} people at {b}" + (f" (gate: skill {e['gate']:.0f}+)." if e.get("gate") else ".")
+        if k == "rules":
+            return f"{nm(e['a'])} sets rules at their shelter: no talking after dark, lamps out" + (", no engines." if e.get("no_engines") else ".")
+        if k == "gate_policy":
+            return f"{nm(e['a'])} tightens the gate: skill {e['skill']:.0f} or more."
+        if k == "walked_out":
+            return f"{nm(e['a'])} walks out over the raid."
+        if k == "locked_away":
+            return f"{nm(e.get('b'))} locks {nm(e['a'])} away after a bite."
+        if k == "exiled":
+            return f"{nm(e.get('b'))} sends {nm(e['a'])} away after a bite."
+        if k == "confess":
+            return f"{nm(e['a'])} confesses a bite to {nm(e.get('b'))}."
+        if k == "isolate":
+            return f"{nm(e['a'])} knows what the bite means and shuts themself away."
+        if k == "turned_back":
+            return f"A deputy finds the bite on {nm(e['a'])} at the roadblock."
+        if k == "generator_dry":
+            return e.get("note", "A generator runs out of fuel.").capitalize()
+        if k == "lure":
+            return f"{nm(e['a'])} pulls a string of tin cans to draw the dead away."
+        if k == "breach":
+            if e.get("n_inside", 0) == 0:
+                return None
+            return f"The dead break into {e.get('name', b)} ({e.get('pressure')} pressing, {e.get('n_inside')} inside)."
+        if k == "radio_help":
+            return f"{nm(e['a'])} calls for help on the radio from {b}."
+        if k == "lifts":
+            return f"{nm(e['a'])} panics and runs for the lifts at {b}."
+        return None
+
+    def events(self, t0: int, t1: int) -> dict:
+        kinds = tuple(MARKER_KINDS | HEADLINE_KINDS)
+        q = f"SELECT j FROM ev WHERE t >= ? AND t <= ? AND k IN ({','.join('?' * len(kinds))}) ORDER BY id"
+        markers, heads = [], []
+        for (j,) in self.db().execute(q, (t0, t1, *kinds)):
+            e = json.loads(j)
+            k = e["k"]
+            xy = self.xy_of(e)
+            if k in MARKER_KINDS and xy is not None and len(markers) < 8000:
+                markers.append([e["t"], k, round(xy[0]), round(xy[1]), e.get("a", -1)])
+            if k in HEADLINE_KINDS:
+                h = self.headline(e)
+                if h:
+                    heads.append({"t": e["t"], "k": k, "text": h, "x": xy[0] if xy else None,
+                                  "y": xy[1] if xy else None, "a": e.get("a")})
+        return {"markers": markers, "headlines": heads[-400:]}
+
+    # ------------------------------------------------------------ people
+    def person(self, pid: int) -> dict | None:
+        c = self.db()
+        row = c.execute("SELECT j FROM people WHERE id=?", (pid,)).fetchone()
+        if row is None:
+            return None
+        p = json.loads(row[0])
+        lr = c.execute("SELECT j FROM lives WHERE id=?", (pid,)).fetchone()
+        life = json.loads(lr[0]) if lr else None
+        timeline, decisions, trust = [], [], []
+        zombie = None
+        for (j,) in c.execute("SELECT ev.j FROM evp JOIN ev ON ev.id = evp.e WHERE evp.p = ? ORDER BY ev.id", (pid,)):
+            e = json.loads(j)
+            k = e["k"]
+            if k == "decide":
+                decisions.append({"t": e["t"], "pick": e["pick"], "opts": e.get("opts", []), "cut": e.get("cut") or [],
+                                  "ne": e.get("ne"), "fear": e.get("fear"), "danger": e.get("danger"),
+                                  "odd": bool(e.get("odd")), "tgt": self.gz.building(e["tgt"]) if e.get("tgt") is not None else None})
+                continue
+            if k == "trust":
+                trust.append({"t": e["t"], "a": e["a"], "b": e["b"], "v": e["v"], "d": e.get("d"), "why": e.get("why"),
+                              "name": self.nm(e["b"] if e["a"] == pid else e["a"])})
+                if abs(e.get("d", 0)) < 1.0:
+                    continue
+            if k in ("turned", "rose") and e.get("a") == pid:
+                zombie = e.get("z")
+            s = _sentence(e, pid, self.gz, self.names)
+            if s:
+                xy = self.xy_of(e)
+                timeline.append({"t": e["t"], "k": k, "text": s, "x": xy[0] if xy else None, "y": xy[1] if xy else None})
+        return {"id": pid, "name": p["name"], "age": p["age"], "job": p["job"], "male": p.get("male"),
+                "stats": p["stats"], "traits": p["traits"], "home": self.gz.building(p["home"]),
+                "home_xy": [float(self.bx[p["home"]]), float(self.by[p["home"]])] if p["home"] >= 0 else None,
+                "work": self.gz.building(p["work"]) if p["work"] >= 0 else None,
+                "life": life, "timeline": timeline, "decisions": decisions, "trust": trust, "zombie": zombie}
+
+    def zombie(self, z: int) -> dict:
+        r = self.db().execute("SELECT p, t FROM zmap WHERE z=?", (z,)).fetchone()
+        if r is None:
+            return {"z": z, "person": None}
+        return {"z": z, "person": r[0], "name": self.nm(r[0]), "since": r[1]}
+
+    def search(self, q: str) -> list:
+        q = q.strip().lower()
+        if not q:
+            return []
+        if q.lstrip("#").isdigit():
+            pid = int(q.lstrip("#"))
+            return [{"id": pid, "name": self.nm(pid)}] if pid in self.names else []
+        out = []
+        for pid, name in self.names.items():
+            if q in name.lower():
+                out.append({"id": pid, "name": name})
+                if len(out) >= 40:
+                    break
+        return out
+
+    def top(self) -> list:
+        cache = self.dir / "viewer_top.json"
+        if cache.exists() and cache.stat().st_mtime >= (self.dir / "events.jsonl.gz").stat().st_mtime:
+            return json.loads(cache.read_text(encoding="utf-8"))
+        m = mine_run(self.dir, top=25)["top"]
+        for r in m:
+            r["changes"] = {k: list(v) for k, v in r["changes"].items()}
+        cache.write_text(json.dumps(m), encoding="utf-8")
+        return m
+
+
+def make_handler(run: Run):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):   # quiet
+            pass
+
+        def _send(self, body: bytes, ctype: str, code: int = 200):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, obj, code: int = 200):
+            self._send(json.dumps(obj, separators=(",", ":")).encode("utf-8"), "application/json", code)
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            path = u.path
+            qs = parse_qs(u.query)
+            try:
+                if path == "/api/meta":
+                    return self._json(run.meta_json())
+                if path == "/api/roads.bin":
+                    return self._send(run.roads_bin(), "application/octet-stream")
+                if path == "/api/buildings.bin":
+                    return self._send(run.buildings_bin(), "application/octet-stream")
+                if path == "/api/water.bin":
+                    return self._send(run.water_bin(), "application/octet-stream")
+                if path.startswith("/api/day/"):
+                    return self._send(run.day_bin(int(path.rsplit("/", 1)[1])), "application/octet-stream")
+                if path == "/api/events":
+                    return self._json(run.events(int(qs["t0"][0]), int(qs["t1"][0])))
+                if path.startswith("/api/person/"):
+                    p = run.person(int(path.rsplit("/", 1)[1]))
+                    return self._json(p if p else {"error": "no such person"}, 200 if p else 404)
+                if path.startswith("/api/zombie/"):
+                    return self._json(run.zombie(int(path.rsplit("/", 1)[1])))
+                if path == "/api/names":
+                    n = int(run.summary["population"])
+                    return self._json([run.names.get(i, "") for i in range(n)])
+                if path == "/api/search":
+                    return self._json(run.search(qs.get("q", [""])[0]))
+                if path == "/api/top":
+                    return self._json(run.top())
+                # static files
+                rel = "index.html" if path in ("/", "") else path.lstrip("/")
+                f = (STATIC / rel).resolve()
+                if STATIC.resolve() not in f.parents or not f.is_file():
+                    return self._send(b"not found", "text/plain", 404)
+                ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                if f.suffix == ".js":
+                    ctype = "text/javascript"
+                return self._send(f.read_bytes(), ctype)
+            except Exception as ex:  # report, don't crash the server
+                return self._json({"error": f"{type(ex).__name__}: {ex}"}, 500)
+
+    return Handler
+
+
+def serve(run_dir: str | Path, port: int = 8765, host: str = "127.0.0.1", rebuild: bool = False) -> None:
+    run = Run(Path(run_dir), rebuild=rebuild)
+    run.prewarm()
+    httpd = ThreadingHTTPServer((host, port), make_handler(run))
+    print(f"viewer for {run_dir}: http://{host}:{port}/", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass

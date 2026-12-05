@@ -1,0 +1,140 @@
+"""Command line: run, sweep, mine, report, map."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+
+def _cfg(args):
+    from .config import load_config
+    over = list(args.set or [])
+    if getattr(args, "seed", None) is not None:
+        over.append(f"run.seed={args.seed}")
+    if getattr(args, "days", None) is not None:
+        over.append(f"run.days={args.days}")
+    return load_config(args.config, over)
+
+
+def cmd_run(args) -> None:
+    from .sim import Sim
+    cfg = _cfg(args)
+    out = Path(args.out or Path(cfg.run.out_dir) / f"seed_{cfg.run.seed:04d}")
+    sim = Sim(cfg, out_dir=out)
+    s = sim.run()
+    print(f"\nDone in {s['elapsed_s']}s. Living {s['living']:,} of {s['population']:,}; "
+          f"zombies {s['zombies']:,}; escaped {s['escaped']:,}. Log in {out}")
+    if not args.no_mine:
+        from .miner import mine_run, print_report
+        print_report(mine_run(out, top=args.top))
+
+
+def _sweep_one(job):
+    seed, cfg_path, overrides, out_root, days = job
+    from .config import load_config
+    from .sim import Sim
+    from .miner import mine_run
+    over = list(overrides) + [f"run.seed={seed}", "run.snapshot_every_ticks=0", "run.progress_every_ticks=0"]
+    if days:
+        over.append(f"run.days={days}")
+    cfg = load_config(cfg_path, over)
+    out = Path(out_root) / f"seed_{seed:04d}"
+    sim = Sim(cfg, out_dir=out, verbose=False)
+    s = sim.run()
+    m = mine_run(out, top=10)
+    return {"seed": seed, "living": s["living"], "elapsed": s["elapsed_s"],
+            "interest": round(sum(x["score"] for x in m["top"]), 1),
+            "best": [(x["name"], round(x["score"], 1)) for x in m["top"][:3]]}
+
+
+def cmd_sweep(args) -> None:
+    from concurrent.futures import ProcessPoolExecutor
+    seeds = list(range(args.start, args.start + args.seeds))
+    out_root = Path(args.out or "sweeps")
+    out_root.mkdir(parents=True, exist_ok=True)
+    jobs = [(s, args.config, args.set or [], str(out_root), args.days) for s in seeds]
+    results = []
+    with ProcessPoolExecutor(max_workers=args.workers) as ex:
+        for r in ex.map(_sweep_one, jobs):
+            results.append(r)
+            print(f"seed {r['seed']:>4}: living {r['living']:>5}  interest {r['interest']:>7}  "
+                  f"best {', '.join(f'{n} ({s})' for n, s in r['best'])}  [{r['elapsed']}s]", flush=True)
+    results.sort(key=lambda r: -r["interest"])
+    (out_root / "sweep.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+    print("\nTop seeds by total interest:")
+    for r in results[:10]:
+        print(f"  seed {r['seed']:>4}  interest {r['interest']}")
+    print(f"\nRerun one at full detail with:  python -m zombiesim run --seed {results[0]['seed']}")
+
+
+def cmd_mine(args) -> None:
+    from .miner import mine_run, print_report, print_life
+    if args.person is not None:
+        print_life(Path(args.run), args.person)
+        return
+    print_report(mine_run(Path(args.run), top=args.top))
+
+
+def cmd_map(args) -> None:
+    from .render import render_map
+    out = render_map(Path(args.run), day=args.day, out=args.out)
+    print(f"wrote {out}")
+
+
+def cmd_view(args) -> None:
+    from .viewer.server import serve
+    serve(args.run, port=args.port, host=args.host, rebuild=args.rebuild)
+
+
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(prog="zombiesim", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp):
+        sp.add_argument("--config", "-c", default=None, help="YAML merged over the defaults")
+        sp.add_argument("--set", "-s", action="append", help="override, e.g. -s zombies.shamble_mps=0.5")
+
+    r = sub.add_parser("run", help="run one simulation")
+    common(r)
+    r.add_argument("--seed", type=int)
+    r.add_argument("--days", type=int)
+    r.add_argument("--out", "-o")
+    r.add_argument("--top", type=int, default=8)
+    r.add_argument("--no-mine", action="store_true")
+    r.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("sweep", help="run many seeds at lower detail and rank them")
+    common(s)
+    s.add_argument("--seeds", type=int, default=20)
+    s.add_argument("--start", type=int, default=1)
+    s.add_argument("--days", type=int)
+    s.add_argument("--workers", type=int, default=4)
+    s.add_argument("--out", "-o")
+    s.set_defaults(fn=cmd_sweep)
+
+    m = sub.add_parser("mine", help="find the interesting lives in a run")
+    m.add_argument("run")
+    m.add_argument("--top", type=int, default=10)
+    m.add_argument("--person", type=int, help="print one person's full story")
+    m.set_defaults(fn=cmd_mine)
+
+    mp = sub.add_parser("map", help="render a PNG map of a run (needs matplotlib)")
+    mp.add_argument("run")
+    mp.add_argument("--day", type=float, default=None)
+    mp.add_argument("--out", "-o")
+    mp.set_defaults(fn=cmd_map)
+
+    v = sub.add_parser("view", help="open the map viewer for a run (local web page)")
+    v.add_argument("run")
+    v.add_argument("--port", type=int, default=8765)
+    v.add_argument("--host", default="127.0.0.1")
+    v.add_argument("--rebuild", action="store_true", help="re-index the event log")
+    v.set_defaults(fn=cmd_view)
+
+    args = p.parse_args(argv)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

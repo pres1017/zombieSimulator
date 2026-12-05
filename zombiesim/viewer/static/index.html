@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zombiesim viewer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <main id="mapwrap">
+    <canvas id="map"></canvas>
+    <div id="hover" class="hidden"></div>
+    <div id="legend">
+      <span><i class="dot living"></i>living</span>
+      <span><i class="dot dead"></i>the dead</span>
+      <span id="legend-inf" class="hidden"><i class="dot infected"></i>bitten (hidden timer)</span>
+      <span><i class="ring"></i>followed</span>
+    </div>
+    <div id="mapbtns">
+      <button id="zoom-in" title="Zoom in">+</button>
+      <button id="zoom-out" title="Zoom out">&minus;</button>
+      <button id="zoom-fit" title="Whole county">&#9634;</button>
+    </div>
+    <div id="loading">Loading&hellip;</div>
+  </main>
+
+  <aside id="panel">
+    <header id="head">
+      <div class="title"><span id="county"></span> <span id="seed" class="muted"></span></div>
+      <div id="clock">&nbsp;</div>
+      <div id="counts">
+        <div><b id="n-living">-</b><span>living</span></div>
+        <div><b id="n-dead">-</b><span>the dead</span></div>
+        <div><b id="n-inf">-</b><span>bitten</span></div>
+      </div>
+    </header>
+
+    <section id="transport">
+      <div class="row">
+        <button id="back-day" title="Back a day">&laquo;</button>
+        <button id="back-hour" title="Back an hour">&lsaquo;</button>
+        <button id="play" class="primary" title="Play / pause (space)">Play</button>
+        <button id="fwd-hour" title="Forward an hour">&rsaquo;</button>
+        <button id="fwd-day" title="Forward a day">&raquo;</button>
+        <label class="speed">Speed
+          <select id="speed">
+            <option value="0.25">15 min/s</option>
+            <option value="1" selected>1 h/s</option>
+            <option value="4">4 h/s</option>
+            <option value="12">12 h/s</option>
+            <option value="24">1 day/s</option>
+          </select>
+        </label>
+      </div>
+      <div id="scrub">
+        <canvas id="curve"></canvas>
+        <input id="slider" type="range" min="0" max="1000" step="1" value="0" aria-label="Time">
+      </div>
+      <div class="row toggles">
+        <label><input type="checkbox" id="t-inf"> Reveal hidden infections</label>
+        <label><input type="checkbox" id="t-events" checked> Event ripples</label>
+        <label><input type="checkbox" id="t-bld"> Buildings</label>
+      </div>
+    </section>
+
+    <section id="searchbar">
+      <input id="search" type="search" placeholder="Find a person by name or #id" autocomplete="off">
+      <div id="results" class="hidden"></div>
+    </section>
+
+    <nav id="tabs">
+      <button data-tab="stories" class="on">Stories</button>
+      <button data-tab="person">Person</button>
+      <button data-tab="events">Events</button>
+    </nav>
+
+    <section id="tab-stories" class="tab on"><div class="muted pad">Mining the run&hellip;</div></section>
+    <section id="tab-person" class="tab"><div class="muted pad">Pick someone from Stories, search for a name, or click a dot on the map.</div></section>
+    <section id="tab-events" class="tab"></section>
+  </aside>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

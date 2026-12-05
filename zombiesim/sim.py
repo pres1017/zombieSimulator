@@ -1,0 +1,1784 @@
+"""The simulation: one county, one bite, 100 days.
+
+Each tick runs five steps in a fixed order, so the same seed and config
+always produce the same log:
+
+  1. World      clock, utilities failing, official alerts, cordon, generators
+  2. Sound      collect every emitter and build the sound and light fields
+  3. Dead       zombies hear, see, move, drown, press on and break buildings
+  4. Living     perceive, follow routines or decide, act, drive, walk
+  5. Outcomes   encounters, bites and turning, needs, social, logging
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import math
+import time
+from pathlib import Path
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from . import combat, population, zombies
+from .actions import Actions
+from .ai import AI
+from .constants import *  # noqa: F403
+from .events import EventLog, Snapshots
+from .humans import STAT_NAMES, Humans
+from .social import Social
+from .sound import Field
+from .traffic import Traffic, Vehicles
+from .world import Router
+from .worldgen import generate
+
+
+def _box(grid: np.ndarray, r: int) -> np.ndarray:
+    """Sum over a (2r+1)^2 window for every cell, via a summed-area table."""
+    ny, nx = grid.shape
+    S = np.zeros((ny + 1, nx + 1), np.float32)
+    S[1:, 1:] = grid.cumsum(0).cumsum(1)
+    y0 = np.clip(np.arange(ny) - r, 0, ny)
+    y1 = np.clip(np.arange(ny) + r + 1, 0, ny)
+    x0 = np.clip(np.arange(nx) - r, 0, nx)
+    x1 = np.clip(np.arange(nx) + r + 1, 0, nx)
+    return (S[y1][:, x1] - S[y0][:, x1] - S[y1][:, x0] + S[y0][:, x0])
+
+
+class Sim:
+    def __init__(self, cfg, out_dir: str | Path | None = None, verbose: bool = True):
+        t0 = time.time()
+        self.cfg = cfg
+        self.verbose = verbose
+        seed = int(cfg.run.seed)
+        self.seed = seed
+        self.rng = np.random.default_rng([seed, 7])
+        world_seed = int(cfg.county.get("world_seed", 1))
+        self.world = generate(cfg, np.random.default_rng([world_seed, 11]))
+        self.H, vspecs, self.hosp = population.generate(self.world, cfg, np.random.default_rng([seed, 22]))
+        H = self.H
+        self.V = Vehicles(vspecs, self.world, np.random.default_rng([seed, 33]))
+        self.Z = zombies.Zombies(H.n + 16)
+        self.router = Router(self.world)
+        self.traffic = Traffic(self)
+        w = self.world
+        self.sound = Field(w.width, w.height, cfg.world.sound_cell_m)
+        self.light = Field(w.width, w.height, cfg.world.sound_cell_m)
+        self.SND = {k: n for n, k in enumerate(cfg.sound.keys())}
+        self.scratch_cells = np.zeros(self.sound.nx * self.sound.ny, bool)
+        self.scratch_used = np.zeros(self.Z.cap, bool)
+
+        # time
+        self.tick = 0
+        self.dt_min = float(cfg.run.tick_minutes)
+        self.dt_s = self.dt_min * 60.0
+        self.ticks_per_day = int(round(1440 / self.dt_min))
+        self.n_ticks = int(cfg.run.days) * self.ticks_per_day
+        self.start_min = float(cfg.run.start_hour) * 60.0
+
+        # mutable building state
+        nb = w.n_b
+        self.b_hp = w.b["hp"].astype(np.float32).copy()
+        self.b_breached = np.zeros(nb, bool)
+        self.b_open = np.zeros(nb, bool)
+        self.b_pressure = np.zeros(nb, np.int32)
+        self.b_noise_tick = np.full(nb, -10_000, np.int32)
+        self.b_occ = np.zeros(nb, np.int32)
+        self.z_in_b = np.zeros(nb, np.int32)
+        self.b_filled = np.zeros(nb, bool)
+        self.b_gen_on = np.zeros(nb, bool)
+        self.b_dog_tick = np.full(nb, -10_000, np.int32)
+        # within a bucket-carry of the creek, a pond or the lake
+        from scipy.ndimage import distance_transform_edt
+        dist = distance_transform_edt(~w.water) * w.water_cell
+        bx = np.clip((w.b["x"] / w.water_cell).astype(int), 0, w.nx - 1)
+        by = np.clip((w.b["y"] / w.water_cell).astype(int), 0, w.ny - 1)
+        self.b_near_water = dist[by, bx] <= 300.0
+        self.occ_dirty = True
+        self._pidx = None
+        self._recent = {}
+        self._zidx = None
+
+        # global situation
+        urng = np.random.default_rng([seed, 44])
+        lo, hi = cfg.time.power_fail_day
+        self.power_fail_tick = int((urng.uniform(lo, hi + 1)) * self.ticks_per_day)
+        lo, hi = cfg.time.water_fail_after_power
+        self.water_fail_tick = self.power_fail_tick + int(urng.uniform(lo, hi + 1) * self.ticks_per_day)
+        lo, hi = cfg.time.radio_station_staff_leave_day
+        self.radio_off_tick = int(urng.uniform(lo, hi + 1) * self.ticks_per_day)
+        self.alert_tick = -1
+        self._alert_due = -1
+        self.cordon_tick = -1
+        self.cordon_end_tick = -1
+        self.panic_level = 0.0
+        self.counters = {k: 0 for k in ("crashes", "zombies_destroyed", "drowned", "bites", "turned", "raids",
+                                        "turned_away", "escaped", "shots", "breaches", "near_misses")}
+        self.forage_total = 0.0
+        self.pending_lures: list = []
+        self.help_calls: list[dict] = []
+        self.cordon_heard = np.zeros(H.n, bool)
+        self.saw = np.zeros(H.n, bool)          # first-hand witnesses
+        self.saw_turn = np.zeros(H.n, bool)     # has watched a bitten person die and get up
+        self.threat_prev = np.zeros(H.n, np.float32)
+        self.threats_today = np.zeros(H.n, np.float32)
+        self.posts: list[dict] = []
+        self.posts_overrun = False
+        self.reanimate: list[tuple] = []
+        self.drowned_this_tick: list = []
+        self.curve: list[dict] = []
+        self.z_cnt3 = np.zeros(self.sound.nx * self.sound.ny, np.float32)
+        self.z_near = self.z_cnt3
+        self.z_far = self.z_cnt3
+        self.threat = np.zeros(H.n, np.float32)
+        self._vis = None
+
+        self.out_dir = Path(out_dir) if out_dir else None
+        self.log = EventLog(self.out_dir, lambda: self.tick)
+        self.snap = Snapshots(self.out_dir, int(cfg.run.snapshot_every_ticks))
+        self.social = Social(self)
+        self.actions = Actions(self)
+        self.ai = AI(self)
+        if self.out_dir:
+            w.save(self.out_dir)
+            self._write_people()
+        self._seed_outbreak()
+        self._recount_occupancy()
+        if verbose:
+            print(f"[{cfg.county.name}] {H.n:,} people, {w.n_b:,} buildings, {self.V.n:,} vehicles, "
+                  f"{w.n_nodes:,} road nodes; setup {time.time() - t0:.1f}s")
+
+    # ================================================================ clock
+    @property
+    def minute(self) -> float:
+        return self.start_min + self.tick * self.dt_min
+
+    @property
+    def minute_of_day(self) -> float:
+        return self.minute % 1440
+
+    @property
+    def hour(self) -> float:
+        return self.minute_of_day / 60.0
+
+    @property
+    def day(self) -> int:
+        return int(self.minute // 1440)
+
+    @property
+    def days_elapsed(self) -> float:
+        return self.tick / self.ticks_per_day
+
+    @property
+    def is_night(self) -> bool:
+        h = self.hour
+        return h >= 19.0 or h < 6.5
+
+    @property
+    def dow(self) -> int:
+        return (int(self.cfg.run.start_day_of_week) + self.day) % 7
+
+    def clock_str(self, tick: int | None = None) -> str:
+        t = self.tick if tick is None else tick
+        m = self.start_min + t * self.dt_min
+        return f"day {int(m // 1440)} {int(m % 1440 // 60):02d}:{int(m % 60):02d}"
+
+    # ================================================================ setup
+    def _seed_outbreak(self) -> None:
+        H = self.H
+        pz = int(self.hosp["patient_zero"])
+        self.patient_zero = pz
+        H.infected[pz] = True
+        H.bitten_tick[pz] = 0
+        H.turn_tick[pz] = max(1, int(round(self.cfg.infection.patient_zero_timer_min / self.dt_min)))
+        H.aware[pz] = False
+        self.log.ev("start", a=pz, bld=int(H.b[pz]), clock=self.clock_str(),
+                    note="ambulance brings a man with a fever and a bite on his forearm into the emergency room")
+        H.notable[pz] = True
+
+    def _write_people(self) -> None:
+        H = self.H
+        with gzip.open(self.out_dir / "people.jsonl.gz", "wt", encoding="utf-8") as f:
+            for i in range(H.n):
+                rec = {"id": i, "name": H.name(i), "age": int(H.age[i]), "male": bool(H.male[i]),
+                       "job": J_NAMES[int(H.job[i])], "hh": int(H.hh[i]), "home": int(H.home[i]),
+                       "work": int(H.work[i]),
+                       "stats": {s: round(float(getattr(H, s)[i]), 1) for s in STAT_NAMES},
+                       "traits": {t: round(float(getattr(H, t)[i]), 2) for t in ("compassion", "sociability", "trust_rate", "independence", "violence", "attachment")}}
+                f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+
+    # ================================================================ main loop
+    def run(self) -> dict:
+        t0 = time.time()
+        every = int(self.cfg.run.progress_every_ticks)
+        while self.tick < self.n_ticks:
+            self.step()
+            if self.verbose and every and self.tick % every == 0:
+                self._progress(t0)
+            if self.living_count() == 0 and self.Z.count_alive() == 0:
+                break
+        return self.finish(time.time() - t0)
+
+    def step(self) -> None:
+        self.drowned_this_tick = []
+        self._vis = None
+        self._world_events()                      # 1
+        self._emit()                              # 2
+        self.sound.build()
+        if self.is_night:
+            self.light.build()
+        else:
+            self.light.clear_emitters()
+            self.light.build()
+        zombies.step(self)                        # 3
+        self._recount_zombies()
+        zombies.buildings_step(self)
+        self._recount_occupancy()                 # 4
+        self._perceive()
+        self._routine()
+        self._decide()
+        self.actions.tick_walkers()
+        self.traffic.step()
+        self.actions.tick_ongoing()
+        self._rescuers()
+        self._vis = None
+        self._recount_occupancy()                 # 5
+        self._recount_zombies(full=False)
+        combat.encounters(self)
+        self._turning()
+        self._needs()
+        self._social()
+        if self.drowned_this_tick:
+            ids = np.concatenate(self.drowned_this_tick)
+            self.counters["drowned"] += len(ids)
+            self.log.ev("drowned", n=len(ids), x=round(float(self.Z.x[ids[0]])), y=round(float(self.Z.y[ids[0]])))
+        self.snap.maybe(self)
+        self.tick += 1
+        if self.tick % self.ticks_per_day == 0:
+            self._record_day()
+
+    # ================================================================ 1. world
+    def _world_events(self) -> None:
+        cfg = self.cfg
+        H = self.H
+        t = self.tick
+        if t == self.power_fail_tick:
+            self.log.ev("power_out", note="the power goes off across the county")
+        if t == self.water_fail_tick:
+            self.log.ev("water_out", note="water pressure in town fails")
+        if t == self.radio_off_tick:
+            self.log.ev("radio_station_silent")
+        # official alert once enough people are infected or dead
+        if self.alert_tick < 0:
+            bad = int((H.infected | (~H.alive & (H.death != D_NONE))).sum())
+            witnesses = int(self.saw.sum())
+            if self._alert_due < 0 and (bad >= cfg.time.broadcast_after_infected or witnesses >= cfg.time.broadcast_after_witnesses):
+                # it takes the authorities a while to believe the calls
+                self._alert_due = t + int(cfg.time.alert_delay_hours * 60 / self.dt_min)
+                self.log.ev("reports", infected=bad, witnesses=witnesses, note="911 lines light up; deputies sent to the hospital")
+            if self._alert_due >= 0 and t >= self._alert_due:
+                self.alert_tick = t
+                self.panic_level = 1.0
+                self.log.ev("alert", note=f"emergency alert: evacuate the county by {self.world.exits[1]['name']}", infected=bad)
+                self._setup_roadblocks()
+                if cfg.traffic.cordon:
+                    self.cordon_tick = t + int(cfg.traffic.cordon_delay_hours * 60 / self.dt_min)
+                    self.cordon_end_tick = self.cordon_tick + int(cfg.traffic.cordon_days * self.ticks_per_day)
+        if t == self.cordon_tick:
+            self.traffic.cordon = True
+            self.log.ev("cordon", note="the state seals the county line")
+        if t == self.cordon_end_tick:
+            self.traffic.cordon = False
+            self.log.ev("cordon_lifted", note="the soldiers on the county line are gone")
+        self.panic_level *= 0.999
+        # roadblock overrun
+        if self.posts and not self.posts_overrun:
+            for p in self.posts:
+                c = self.sound.cells(p["x"], p["y"])
+                if self.z_near[c] > 12:
+                    self.posts_overrun = True
+                    staff = [int(s) for s in np.flatnonzero(H.alive & (H.action == A_GUARD))]
+                    held = (t - self.alert_tick) * self.dt_min / 60
+                    self.log.ev("roadblock_overrun", bld=None, x=round(p["x"]), y=round(p["y"]), held_hours=round(held, 1),
+                                deputies=staff[:10], note="the dead come down the street behind the queue")
+                    self.traffic.roadblock[:] = False
+                    for s in staff:
+                        H.decide_now[s] = True
+                        H.action[s] = A_STAY
+                    # the people in the cars run for the bridge all at once
+                    for v in list(self.traffic.active):
+                        if np.hypot(self.V.x[v] - p["x"], self.V.y[v] - p["y"]) < 1500:
+                            for q in self.V.occ.get(v, []):
+                                H.decide_now[q] = True
+                                H.fear[q] = min(10, H.fear[q] + 3)
+                    break
+
+    def _setup_roadblocks(self) -> None:
+        w = self.world
+        seat = w.towns[0]
+        br = np.flatnonzero(w.e_bridge & (w.e_u < w.e_v))
+        cands = []
+        for e in br:
+            u, v = int(w.e_u[e]), int(w.e_v[e])
+            x, y = (w.node_x[u] + w.node_x[v]) / 2, (w.node_y[u] + w.node_y[v]) / 2
+            if math.hypot(x - seat["x"], y - seat["y"]) < seat["r"] + 1500:
+                cands.append((e, float(x), float(y)))
+        for e, x, y in cands[:4]:
+            u, v = int(w.e_u[e]), int(w.e_v[e])
+            both = [e, w.edge_of[(v, u)]]
+            self.posts.append({"edges": both, "x": x, "y": y, "staff": 0})
+        if self.posts:
+            self.log.ev("roadblocks", n=len(self.posts), posts=[[round(p["x"]), round(p["y"])] for p in self.posts],
+                        note="the sheriff puts roadblocks on the bridges")
+
+    def roadblock_needs_staff(self) -> bool:
+        return bool(self.posts) and not self.posts_overrun and any(p["staff"] < 3 for p in self.posts)
+
+    def roadblock_post(self) -> int:
+        return int(min(range(len(self.posts)), key=lambda k: self.posts[k]["staff"]))
+
+    def post_xy(self, k: int):
+        p = self.posts[k]
+        return (p["x"] + self.rng.uniform(-20, 20), p["y"] + self.rng.uniform(-20, 20))
+
+    def update_roadblocks(self, guards) -> None:
+        if not self.posts:
+            return
+        for p in self.posts:
+            p["staff"] = 0
+        if len(guards):
+            for k, p in enumerate(self.posts):
+                d = np.hypot(self.H.x[guards] - p["x"], self.H.y[guards] - p["y"])
+                p["staff"] = int((d < 80).sum())
+        for p in self.posts:
+            on = p["staff"] > 0 and not self.posts_overrun
+            for e in p["edges"]:
+                self.traffic.roadblock[e] = on
+
+    def inspect_vehicle(self, v: int, e: int) -> bool:
+        H = self.H
+        occ = self.V.occ.get(v, [])
+        for p in occ:
+            if H.infected[p] and self.rng.random() < (0.25 if H.action[p] == A_CONCEAL else 0.45):
+                self.log.ev("turned_back", a=int(p), v=int(v), note="a deputy finds the bite at the roadblock")
+                # pulled over to the side: everyone gets out
+                q = self.traffic.q.get(e)
+                if q and v in q:
+                    q.remove(v)
+                self.V.state[v] = V_ABANDONED
+                self.V.engine[v] = False
+                self.traffic.active.discard(v)
+                for o in list(occ):
+                    self.traffic.leave_vehicle(o, v)
+                    H.decide_now[o] = True
+                    H.moving[o] = False
+                return False
+        return True
+
+    # ================================================================ 2. sound & light
+    def _emit(self) -> None:
+        H = self.H
+        wb = self.world.b
+        cfg = self.cfg.sound
+        S = self.SND
+        f = self.sound
+        self.traffic.emit_engines()
+        for (lx, ly) in self.pending_lures:
+            pass
+        self.pending_lures = []
+        power = self.tick < self.power_fail_tick
+        inside = H.alive & (H.mode == M_INSIDE) & (H.b >= 0)
+        awake_in = inside & ~H.asleep
+        ib = H.b[awake_in]
+        if len(ib):
+            cnt = np.bincount(ib, minlength=self.world.n_b)
+            quiet = self._quiet_buildings()
+            talk = np.flatnonzero((cnt >= 2) & ~quiet & (wb["type"] != B_BUNKER))
+            if len(talk):
+                r, loud = cfg.talking
+                n = cnt[talk]
+                f.emit_many(wb["x"][talk], wb["y"][talk], r + 4 * np.sqrt(n).mean(), np.minimum(0.7, loud * (1 + 0.12 * np.sqrt(n))),
+                            S["talking"], talk)
+                self.b_noise_tick[talk] = self.tick
+            # lights at night
+            if self.is_night:
+                lit = (cnt >= 1) & ~quiet & (wb["type"] != B_BUNKER)
+                if not power:
+                    lit &= self.b_gen_on | (self.rng.random(self.world.n_b) < 0.5)
+                lb = np.flatnonzero(lit)
+                if len(lb):
+                    r, loud = cfg.house_light
+                    self.light.emit_many(wb["x"][lb], wb["y"][lb], r, loud, S["house_light"], lb)
+        # dogs bark when the dead are close, unless someone keeps them quiet
+        dogs = np.flatnonzero(wb["dogs"] > 0)
+        if len(dogs):
+            c = f.cells(wb["x"][dogs], wb["y"][dogs])
+            near = self.z_near[c] > 0
+            d2 = dogs[near]
+            if len(d2):
+                # someone who understands the noise keeps the dog quiet
+                keeper = inside & ~H.asleep & H.knows_sound_rule & (H.survival >= 4)
+                qb = np.zeros(self.world.n_b, bool)
+                qb[H.b[keeper]] = True
+                keep = d2[(self.rng.random(len(d2)) < 0.5) & ~qb[d2]]
+                if len(keep):
+                    r, loud = cfg.dog_bark
+                    f.emit_many(wb["x"][keep], wb["y"][keep], r, loud, S["dog_bark"], keep)
+                    self.b_noise_tick[keep] = self.tick
+                # the dog warns the people inside, when it first starts
+                fresh = d2[(self.tick - self.b_dog_tick[d2]) > 12]
+                self.b_dog_tick[d2] = self.tick
+                if len(fresh):
+                    fm = np.zeros(self.world.n_b, bool)
+                    fm[fresh] = True
+                    warned = np.flatnonzero(inside & fm[np.maximum(H.b, 0)])
+                    H.asleep[warned] = False
+                    H.decide_now[warned] = True
+                    for p in warned[~H.aware[warned]]:
+                        self._make_aware(int(p), "dog")
+        # generators
+        gens = np.flatnonzero((wb["generator"] > 0) & (wb["gen_fuel"] > 0))
+        self.b_gen_on[:] = False
+        if len(gens) and not power:
+            on = []
+            for b in gens:
+                b = int(b)
+                kind = int(wb["generator"][b])
+                if kind == 2:
+                    run = (self.minute_of_day % 240) < 30
+                else:
+                    run = self.b_occ[b] > 0 and not self._group_quiet_at(b)
+                if run:
+                    on.append(b)
+            if on:
+                on = np.array(on)
+                self.b_gen_on[on] = True
+                wb["gen_fuel"][on] -= self.dt_min / 60.0
+                src = np.where(wb["type"][on] == B_BUNKER, wb["parent"][on], on)
+                r, loud = cfg.generator
+                f.emit_many(wb["x"][on], wb["y"][on], r, loud, S["generator"], src)
+                self.b_noise_tick[src] = self.tick
+                for b in on[wb["gen_fuel"][on] <= 0]:
+                    self.log.ev("generator_dry", bld=int(b), note=f"the generator at {self.world.building_label(int(b))} runs out of fuel")
+                if self.is_night:
+                    fl = on[wb["floodlight"][on]]
+                    if len(fl):
+                        r, loud = cfg.floodlight
+                        self.light.emit_many(wb["x"][fl], wb["y"][fl], r, loud, S["floodlight"], fl)
+
+    def _quiet_buildings(self) -> np.ndarray:
+        """Buildings whose occupants keep quiet: hiding, or a group with noise discipline at night."""
+        H = self.H
+        q = np.zeros(self.world.n_b, bool)
+        hid = H.alive & (H.mode == M_INSIDE) & np.isin(H.action, (A_HIDE, A_BUNKER, A_FREEZE))
+        q[H.b[hid]] = True
+        if self.is_night:
+            for g in self.social.groups.values():
+                if g.quiet and g.base_b >= 0:
+                    q[g.base_b] = True
+        return q
+
+    def _group_quiet_at(self, b: int) -> bool:
+        for p in self.people_in(b):
+            g = self.social.groups.get(int(self.H.group[p]))
+            if g is not None and g.quiet and g.kind != "enclave":
+                return True
+            if self.H.knows_sound_rule[p] and self.H.action[p] in (A_HIDE, A_STAY):
+                return True
+        return False
+
+    def _dog_quiet(self, b: int) -> bool:
+        H = self.H
+        for p in self.people_in(b):
+            if H.knows_sound_rule[p] and H.survival[p] >= 4 and not H.asleep[p]:
+                return True
+        return False
+
+    def gunshot(self, x: float, y: float, b: int = -1) -> None:
+        r, loud = self.cfg.sound.gunshot
+        self.sound.emit(x, y, r, loud, self.SND["gunshot"], b)
+        self.counters["shots"] += 1
+        if b >= 0:
+            self.b_noise_tick[b] = self.tick
+
+    def scream(self, x: float, y: float, b: int = -1) -> None:
+        r, loud = self.cfg.sound.scream
+        self.sound.emit(x, y, r, loud, self.SND["scream"], b)
+        if b >= 0:
+            self.b_noise_tick[b] = self.tick
+
+    # ================================================================ indexes
+    def _recount_occupancy(self) -> None:
+        H = self.H
+        ins = H.alive & (H.mode == M_INSIDE) & (H.b >= 0)
+        self.b_occ = np.bincount(H.b[ins], minlength=self.world.n_b).astype(np.int32)
+        self._pidx = None
+
+    def _recount_zombies(self, full: bool = True) -> None:
+        Z = self.Z
+        n = Z.n
+        a = Z.alive[:n]
+        inb = a & (Z.b[:n] >= 0)
+        self.z_in_b = np.bincount(Z.b[:n][inb], minlength=self.world.n_b).astype(np.int32)
+        self._zidx = None
+        out = a & (Z.b[:n] < 0) & (Z.state[:n] != Z_CONTAINED)
+        f = self.sound
+        cells = f.cells(Z.x[:n][out], Z.y[:n][out])
+        cnt = np.bincount(cells, minlength=f.nx * f.ny).astype(np.float32).reshape(f.ny, f.nx)
+        self.z_cnt3 = zombies._box3(cnt).ravel()
+        if full:
+            self.z_near = _box(cnt, 3).ravel()
+            self.z_far = _box(cnt, 8).ravel()
+
+    def _people_index(self):
+        if self._pidx is None:
+            H = self.H
+            ids = np.flatnonzero(H.alive & (H.mode == M_INSIDE) & (H.b >= 0))
+            keys = H.b[ids].astype(np.int64)
+            o = np.argsort(keys, kind="stable")
+            self._pidx = (ids[o], keys[o])
+            self._recent = {}
+        return self._pidx
+
+    def people_in(self, b: int, floor: int | None = None) -> list:
+        """Living people inside building b. The index is rebuilt once per tick; arrivals since
+        then are tracked separately, and stale entries are filtered out."""
+        ids, keys = self._people_index()
+        lo, hi = int(np.searchsorted(keys, b, "left")), int(np.searchsorted(keys, b, "right"))
+        H = self.H
+        cand = ids[lo:hi].tolist()
+        rec = self._recent.get(b)
+        if rec:
+            cand = list(dict.fromkeys(cand + rec))
+        out = [p for p in cand if H.alive[p] and H.b[p] == b and H.mode[p] == M_INSIDE]
+        if floor is not None:
+            out = [p for p in out if H.floor[p] == floor]
+        return out
+
+    def occupied_floors(self, b: int) -> set:
+        return {int(self.H.floor[p]) for p in self.people_in(b)}
+
+    def zombies_in(self, b: int) -> np.ndarray:
+        if self._zidx is None:
+            Z = self.Z
+            n = Z.n
+            ids = np.flatnonzero(Z.alive[:n] & (Z.b[:n] >= 0))
+            keys = Z.b[ids].astype(np.int64)
+            o = np.argsort(keys, kind="stable")
+            self._zidx = (ids[o], keys[o])
+        ids, keys = self._zidx
+        lo, hi = np.searchsorted(keys, b, "left"), np.searchsorted(keys, b, "right")
+        z = ids[lo:hi]
+        Z = self.Z
+        return z[Z.alive[z] & (Z.b[z] == b) & (Z.state[z] != Z_CONTAINED)]
+
+    def zombies_on_floor(self, b: int, floor: int) -> int:
+        if self.z_in_b[b] == 0:
+            return 0
+        z = self.zombies_in(b)
+        return int((self.Z.floor[z] == floor).sum())
+
+    def pressing_at(self, b: int) -> np.ndarray:
+        Z = self.Z
+        n = Z.n
+        return np.flatnonzero(Z.alive[:n] & (Z.state[:n] == Z_PRESS) & (Z.tb[:n] == b))
+
+    def visible_humans(self) -> np.ndarray:
+        if self._vis is None:
+            H = self.H
+            walk = H.alive & (H.mode == M_WALK) & ~H.boat
+            veh = H.alive & (H.mode == M_VEHICLE)
+            if veh.any():
+                vv = H.veh[veh]
+                slow = self.V.speed[vv] < 3.0
+                vi = np.flatnonzero(veh)[slow]
+                walk[vi] = True
+            self._vis = np.flatnonzero(walk)
+        return self._vis
+
+    def zombie_centroid(self, x: float, y: float, r: float):
+        Z = self.Z
+        n = Z.n
+        a = Z.alive[:n] & (Z.b[:n] < 0)
+        d = np.hypot(Z.x[:n] - x, Z.y[:n] - y)
+        m = a & (d < r)
+        if not m.any():
+            return None
+        return float(Z.x[:n][m].mean()), float(Z.y[:n][m].mean())
+
+    def cell_of(self, x: float, y: float) -> int:
+        f = self.sound
+        cx = min(f.nx - 1, max(0, int(x / f.cell)))
+        cy = min(f.ny - 1, max(0, int(y / f.cell)))
+        return cy * f.nx + cx
+
+    def town_at(self, x: float, y: float) -> int:
+        for k, t in enumerate(self.world.towns):
+            if math.hypot(x - t["x"], y - t["y"]) < t["r"]:
+                return k
+        return -1
+
+    def living_count(self) -> int:
+        H = self.H
+        return int((H.alive & ~H.infected & (H.mode != M_ESCAPED)).sum())
+
+    # ================================================================ 4. living
+    def _make_aware(self, i: int, how: str) -> None:
+        H = self.H
+        if H.aware[i]:
+            return
+        H.aware[i] = True
+        H.aware_tick[i] = self.tick
+        H.decide_now[i] = True
+        if how in ("saw", "dog"):
+            self.saw[i] = True
+        H.fear[i] = max(H.fear[i], 3.0)
+        if self.alert_tick >= 0:
+            H.heard_evac[i] = True
+        if self.cordon_tick >= 0 and self.tick >= self.cordon_tick:
+            self.cordon_heard[i] = True
+        if H.action[i] == A_ROUTINE:
+            H.action[i] = A_STAY
+        self._family_group(i)
+        if self.cfg.run.log_decisions != "none" and (how != "alert" or self.rng.random() < 0.02):
+            self.log.ev("aware", a=i, how=how, bld=int(H.b[i]) if H.b[i] >= 0 else None)
+
+    def _family_group(self, i: int) -> None:
+        H = self.H
+        if H.group[i] >= 0 or H.b[i] < 0:
+            return
+        here = [m for m in H.hh_members[H.hh[i]] if H.alive[m] and H.b[m] == H.b[i] and H.mode[m] == M_INSIDE
+                and H.group[m] < 0]
+        if len(here) >= 2:
+            adults = [m for m in here if not H.dependent[m]]
+            if not adults:
+                return
+            leader = max(adults, key=lambda m: float(H.leadership[m]) + 0.3 * float(H.nerve[m]) + (H.age[m] >= 18) * 3)
+            for m in here:
+                H.aware[m] = True
+            self.social.new_group("family", leader, here, base_b=int(H.b[i]))
+
+    def _perceive(self) -> None:
+        H = self.H
+        Z = self.Z
+        cfg = self.cfg
+        rng = self.rng
+        alive = H.alive & (H.mode != M_ESCAPED)
+        inside = alive & (H.b >= 0) & (H.mode == M_INSIDE)
+        cells = self.sound.cells(H.x, H.y)
+        # zombies on my floor
+        n = Z.n
+        zin = Z.alive[:n] & (Z.b[:n] >= 0) & (Z.state[:n] == Z_INSIDE)
+        zf = np.bincount(Z.b[:n][zin].astype(np.int64) * 8 + Z.floor[:n][zin], minlength=self.world.n_b * 8)
+        bidx = np.maximum(H.b, 0)
+        same_floor = np.where(inside, zf[bidx.astype(np.int64) * 8 + H.floor], 0)
+        zb = np.where(inside, self.z_in_b[bidx], 0)
+        press = np.where(inside & (self.world.b["type"][bidx] != B_BUNKER), self.b_pressure[bidx], 0)
+        outd = alive & ~inside
+        threat = np.where(inside, same_floor * 3.0 + zb * 0.3 + press * 0.04,
+                          self.z_cnt3[cells] * 2.0 + self.z_near[cells] * 0.15)
+        threat = np.where(alive, threat, 0).astype(np.float32)
+        # waking up
+        loud, _, _, _, kind = self.sound.sample(H.x, H.y)
+        wake = H.asleep & alive & ((same_floor > 0) | ((press > 3) & (rng.random(H.n) < 0.4)) |
+                                   ((loud > 0.45) & (rng.random(H.n) < 0.35)) | (outd & (threat > 0)))
+        H.asleep[wake] = False
+        # becoming aware
+        awake = alive & ~H.asleep
+        new = awake & ~H.aware & ((same_floor > 0) | (outd & (self.z_cnt3[cells] > 0)) | (press > 2) |
+                                  ((loud > 0.4) & np.isin(kind, (self.SND["scream"], self.SND["gunshot"], self.SND["siren"])) & (rng.random(H.n) < 0.2)))
+        for i in np.flatnonzero(new):
+            self._make_aware(int(i), "saw")
+        if self.alert_tick >= 0:
+            p = 0.5 if self.tick < self.power_fail_tick else 0.15
+            heard = awake & ~H.aware & (rng.random(H.n) < p)
+            for i in np.flatnonzero(heard):
+                self._make_aware(int(i), "alert")
+            # phone alerts wake people at night until the network goes
+            if self.phones_ok():
+                woke = alive & H.asleep & ~H.aware & (rng.random(H.n) < 0.08)
+                H.asleep[woke] = False
+            # the radio station repeats the evacuation order (and later, the cordon)
+            if self.tick < self.radio_off_tick and self.tick % 6 == 0:
+                rad = alive & H.aware & ~H.heard_evac & (rng.random(H.n) < 0.25)
+                H.heard_evac[rad] = True
+                if self.traffic.cordon:
+                    rc = alive & H.aware & (rng.random(H.n) < 0.25)
+                    self.cordon_heard[rc] = True
+        # phone calls to family
+        if self.phones_ok() and self.tick % 2 == 0:
+            first = self.saw if self.alert_tick < 0 else np.ones(H.n, bool)
+            callers = np.flatnonzero(alive & H.aware & ~H.asleep & (H.aware_tick >= self.tick - 6) & ~H.dependent & first)
+            p_ok = 0.5 if self.alert_tick < 0 else 0.9 if (self.alert_tick < 0 or self.tick < self.alert_tick + cfg.time.phones_overload_hours * 60 / self.dt_min) else 0.25
+            for i in callers[:5000]:
+                for m in H.hh_members[H.hh[i]]:
+                    if m != i and H.alive[m] and not H.aware[m] and rng.random() < p_ok:
+                        H.asleep[m] = False
+                        self._make_aware(int(m), "phone")
+        # word of mouth inside buildings
+        if inside.any():
+            aw = inside & H.aware & ~H.asleep & (self.saw if self.alert_tick < 0 else True)
+            has_aw = np.zeros(self.world.n_b, bool)
+            has_aw[H.b[aw]] = True
+            p_tell = 0.4 if self.alert_tick >= 0 else 0.15
+            told = inside & ~H.aware & ~H.asleep & has_aw[bidx] & (rng.random(H.n) < p_tell)
+            for i in np.flatnonzero(told):
+                self._make_aware(int(i), "told")
+        # fear
+        target = np.minimum(10.0, threat * 1.4 + H.infected * H.knows_bitten * 3.0)
+        H.fear = np.where(alive, np.maximum(H.fear * 0.985, target), H.fear).astype(np.float32)
+        H.fear[alive & H.aware] = np.maximum(H.fear[alive & H.aware], 0.8)
+        # react to rising threat
+        rising = alive & H.aware & (threat > self.threat_prev + 0.5)
+        H.decide_now |= rising
+        self.threats_today += np.where(threat > 0.5, 1.0 / 12, 0.0).astype(np.float32)
+        self.threat_prev = threat
+        self.threat = threat
+        # aware people sleep at night when things are calm
+        h = self.hour
+        night = h >= 22.5 or h < 5.5
+        if night:
+            sleepy = alive & H.aware & inside & ~H.asleep & (threat == 0) & (H.fear < 5) & \
+                np.isin(H.action, (A_STAY, A_HIDE, A_FOLLOW, A_FORTIFY, A_ISOLATE, A_CONCEAL, A_BUNKER)) & (rng.random(H.n) < 0.25)
+            H.asleep[sleepy] = True
+        elif 5.5 <= h < 7.5:
+            up = H.asleep & H.aware & (rng.random(H.n) < 0.3)
+            H.asleep[up] = False
+
+    def phones_ok(self) -> bool:
+        return self.tick < self.power_fail_tick + 6
+
+    def _routine(self) -> None:
+        """Unaware people follow their normal lives (hourly)."""
+        if self.tick % max(1, int(60 / self.dt_min)) != 0:
+            return
+        H = self.H
+        want = population.scheduled_building(H, self.world, self.hour, self.dow)
+        mv = np.flatnonzero(H.alive & ~H.aware & ~H.patient & (H.mode == M_INSIDE) & (want != H.b) & ~H.infected
+                            | (H.alive & ~H.aware & H.infected & ~H.patient & (H.mode == M_INSIDE) & (want != H.b)))
+        if len(mv):
+            wb = self.world.b
+            H.b[mv] = want[mv]
+            H.floor[mv] = 0
+            H.x[mv] = wb["x"][want[mv]] + self.rng.uniform(-6, 6, len(mv)).astype(np.float32)
+            H.y[mv] = wb["y"][want[mv]] + self.rng.uniform(-6, 6, len(mv)).astype(np.float32)
+            self._recount_occupancy()
+        h = self.hour
+        un = H.alive & ~H.aware & ~H.patient
+        home = H.b == H.home
+        if h >= 23 or h < 6:
+            H.asleep[un & home] = True
+        elif 6 <= h < 7:
+            H.asleep[un] = False
+
+    def _decide(self) -> None:
+        H = self.H
+        due = H.alive & H.aware & ~H.dependent & (H.mode != M_ESCAPED) & \
+            (H.decide_now | ((H.next_decide <= self.tick) & ~H.asleep))
+        due &= ~(H.moving & ~H.decide_now & (H.mode == M_WALK))
+        ids = np.flatnonzero(due)
+        if len(ids) > 6000:
+            # under extreme load, urgent ones first, the rest next tick
+            urgent = ids[H.decide_now[ids]]
+            rest = ids[~H.decide_now[ids]]
+            ids = np.concatenate([urgent, rest[: max(0, 6000 - len(urgent))]])
+        for i in ids:
+            i = int(i)
+            if H.alive[i]:
+                self.ai.decide(i)
+
+    # ================================================================ helpers used by the AI and actions
+    def stronghold_of(self, i: int) -> int:
+        """A fortified place this person owns: their workplace or home with a bunker, or the gun shop."""
+        H = self.H
+        wb = self.world.b
+        for b in (int(H.home[i]), int(H.work[i])):
+            if b < 0:
+                continue
+            if wb["child"][b] >= 0 or (wb["type"][b] == B_GUNSHOP and H.job[i] == J_GUNSHOP):
+                if not self.b_breached[b]:
+                    return b
+        return -1
+
+    def full(self, b: int) -> bool:
+        return self.b_occ[b] >= 2 * int(self.world.b["cap"][b])
+
+    def has_water(self, b: int) -> bool:
+        wb = self.world.b
+        if wb["well"][b] or wb["lakeside"][b] or wb["island"][b] or self.b_near_water[b]:
+            return True
+        # town mains until the water fails; electric well pumps in the country until the power does
+        if wb["town"][b] >= 0:
+            return self.tick < self.water_fail_tick
+        return self.tick < self.power_fail_tick and wb["type"][b] not in (B_BUNKER, B_DOCK)
+
+    def walk_speed(self, i: int) -> float:
+        H = self.H
+        c = self.cfg.humans
+        s = c.walk_base_mps + c.walk_per_fitness * float(H.fitness[i])
+        s *= max(0.25, 1.0 - float(H.injury[i]) / 12.0)
+        if H.hunger[i] > 5:
+            s *= 0.8
+        if H.dependent[i]:
+            s = min(s, 0.9)
+        return float(s)
+
+    def family_apart(self, i: int):
+        H = self.H
+        apart = child = False
+        here_b, here_v = int(H.b[i]), int(H.veh[i])
+        for m in H.hh_members[H.hh[i]]:
+            if m == i or not H.alive[m] or H.mode[m] == M_ESCAPED or H.infected[m] and H.knows_bitten[m] and not H.aware[i]:
+                continue
+            if (here_b >= 0 and H.b[m] == here_b) or (here_v >= 0 and H.veh[m] == here_v):
+                continue
+            if H.group[m] >= 0 and H.group[m] == H.group[i]:
+                continue
+            apart = True
+            if H.dependent[m] or H.age[m] < 16:
+                child = child or H.age[i] >= 18
+        return apart, child
+
+    def family_meeting_point(self, i: int) -> int:
+        H = self.H
+        for m in H.hh_members[H.hh[i]]:
+            if m != i and H.alive[m] and (H.dependent[m] or H.age[m] < 14) and H.b[m] >= 0:
+                return int(H.b[m])
+        return int(H.home[i])
+
+    def followers_here(self, i: int) -> list:
+        H = self.H
+        out = []
+        gid = int(H.group[i])
+        g = self.social.groups.get(gid) if gid >= 0 else None
+        if g is not None and g.leader == i:
+            for m in g.members:
+                if m != i and H.alive[m] and H.action[m] == A_FOLLOW and H.mode[m] == H.mode[i] and \
+                        ((H.b[i] >= 0 and H.b[m] == H.b[i]) or (H.b[i] < 0 and abs(H.x[m] - H.x[i]) + abs(H.y[m] - H.y[i]) < 60)):
+                    out.append(int(m))
+        if H.age[i] >= 16:
+            for m in H.hh_members[H.hh[i]]:
+                if m != i and m not in out and H.alive[m] and H.dependent[m] and H.b[m] == H.b[i] and H.b[i] >= 0:
+                    out.append(int(m))
+        return out
+
+    def evac_exit(self, i: int) -> int:
+        H = self.H
+        w = self.world
+        if H.heard_evac[i]:
+            return 1
+        x, y = float(H.x[i]), float(H.y[i])
+        major = [k for k, e in enumerate(w.exits) if not e.get("minor")]
+        return int(min(major, key=lambda k: math.hypot(w.node_x[w.exits[k]["node"]] - x, w.node_y[w.exits[k]["node"]] - y)))
+
+    def bite_is_fatal_known(self, i: int) -> bool:
+        """Does this person know that a bite means you turn? Not on the first night."""
+        return bool(self.saw_turn[i]) or (self.alert_tick >= 0 and self.tick - self.alert_tick > 6)
+
+    def cordon_known(self, i: int) -> bool:
+        return bool(self.cordon_heard[i]) and self.traffic.cordon
+
+    def nearest_shelter(self, i: int, away: bool = False, radius: float = 700.0) -> int:
+        H = self.H
+        w = self.world
+        wb = w.b
+        x, y = float(H.x[i]), float(H.y[i])
+        cand = np.array(w.b_tree.query_ball_point((x, y), radius), dtype=np.int64)
+        if len(cand) == 0:
+            cand = np.array(w.b_tree.query((x, y), k=8)[1], dtype=np.int64)
+        cand = cand[(cand != H.b[i]) & ~self.b_breached[cand] & (self.z_in_b[cand] == 0) &
+                    (wb["type"][cand] != B_BUNKER) & ~wb["island"][cand] & (self.b_pressure[cand] == 0) &
+                    (self.b_occ[cand] < 2 * wb["cap"][cand])]
+        if len(cand) == 0:
+            return -1
+        bx, by = wb["x"][cand], wb["y"][cand]
+        d = np.hypot(bx - x, by - y)
+        zc = self.z_cnt3[self.sound.cells(bx, by)]
+        score = d + 250.0 * zc + 400.0 * (self.b_occ[cand] >= wb["cap"][cand])
+        if away:
+            cen = self.zombie_centroid(x, y, 400)
+            if cen is not None:
+                toward = ((bx - x) * (cen[0] - x) + (by - y) * (cen[1] - y)) / (d + 1)
+                score += np.maximum(0, toward) * 2.0
+                score += np.where(d < 120, 300, 0)
+        # enclaves with gates: only if they'd likely let me in
+        return int(cand[int(np.argmin(score))])
+
+    def _cands_near(self, i: int, radius: float) -> np.ndarray:
+        H = self.H
+        return np.array(self.world.b_tree.query_ball_point((float(H.x[i]), float(H.y[i])), radius), dtype=np.int64)
+
+    def find_supplies(self, i: int, water: bool = False, meds: bool = False) -> int:
+        H = self.H
+        wb = self.world.b
+        known = np.array(sorted(self.social.known_places(i)), dtype=np.int64)
+        near = self._cands_near(i, 900.0)
+        cand = np.unique(np.concatenate([known, near])) if len(near) else known
+        cand = cand[(cand != H.b[i]) & (wb["type"][cand] != B_BUNKER) & (self.b_occ[cand] < 2 * wb["cap"][cand])]
+        refused = getattr(self, "_refused", {}).get(i)
+        if refused:
+            cand = cand[~np.isin(cand, np.fromiter(refused, np.int64))]
+        if len(cand) == 0:
+            return -1
+        if meds:
+            supply = wb["chronic"][cand]
+        elif water:
+            supply = wb["water"][cand] + np.where(wb["well"][cand] | wb["lakeside"][cand] | self.b_near_water[cand], 50.0, 0.0)
+            if self.tick < self.water_fail_tick:
+                supply = supply + 30.0
+        else:
+            supply = wb["food"][cand]
+        # other people's homes that are occupied are not fair game
+        occupied_home = np.isin(wb["type"][cand], RESIDENTIAL) & (self.b_occ[cand] > 0)
+        enclave = np.array([c in self.social.safe_places for c in cand])
+        ok = (supply > 2.0) & ~occupied_home & ~enclave
+        cand, supply = cand[ok], supply[ok]
+        if len(cand) == 0:
+            return -1
+        d = np.hypot(wb["x"][cand] - H.x[i], wb["y"][cand] - H.y[i])
+        danger = self.z_cnt3[self.sound.cells(wb["x"][cand], wb["y"][cand])] + self.z_in_b[cand] * 0.5
+        score = np.minimum(supply, 60.0) / (1.0 + d / 1500.0) / (1.0 + danger)
+        return int(cand[int(np.argmax(score))])
+
+    def _medics(self) -> np.ndarray:
+        """Count of awake, aware people with medical skill 6+ in each building (once per tick)."""
+        if getattr(self, "_medic_tick", -1) != self.tick:
+            H = self.H
+            m = H.alive & (H.mode == M_INSIDE) & (H.b >= 0) & (H.medical >= 6) & H.aware & ~H.asleep
+            self._medic_cnt = np.bincount(H.b[m], minlength=self.world.n_b)
+            self._medic_tick = self.tick
+        return self._medic_cnt
+
+    def medic_present(self, b: int, exclude: int = -1) -> bool:
+        n = int(self._medics()[b])
+        H = self.H
+        if exclude >= 0 and H.b[exclude] == b and H.medical[exclude] >= 6 and H.aware[exclude] and not H.asleep[exclude]:
+            n -= 1
+        return n > 0
+
+    def find_medical(self, i: int) -> int:
+        H = self.H
+        wb = self.world.b
+        known = np.fromiter(self.social.known_places(i), dtype=np.int64)
+        near = self._cands_near(i, 3000.0)
+        cand = np.unique(np.concatenate([known, near])) if len(near) else known
+        refused = getattr(self, "_refused", {}).get(i)
+        if refused:
+            cand = cand[~np.isin(cand, np.fromiter(refused, np.int64))]
+        cand = cand[self.b_occ[cand] < 2 * wb["cap"][cand]]
+        if len(cand) == 0:
+            return -1
+        medic = self._medics()[cand] > 0
+        if H.b[i] >= 0 and H.medical[i] >= 6:
+            medic &= ~((cand == H.b[i]) & (self._medics()[cand] <= 1))
+        t = wb["type"][cand]
+        stock = wb["meds"][cand] + wb["chronic"][cand] / 100
+        shop = np.isin(t, (B_PHARMACY, B_CLINIC, B_HOSPITAL)) & (stock > 0.5)
+        ok = medic | shop
+        if not ok.any():
+            return -1
+        cand, medic = cand[ok], medic[ok]
+        d = np.hypot(wb["x"][cand] - H.x[i], wb["y"][cand] - H.y[i])
+        s = np.where(medic, 3.0, 1.0) / (1.0 + d / 3000) / (1 + self.z_in_b[cand] + self.b_pressure[cand] / 10)
+        return int(cand[int(np.argmax(s))])
+
+    def best_safe_place(self, i: int):
+        H = self.H
+        wb = self.world.b
+        known = H.known.get(i)
+        if not known:
+            return -1, 0.0
+        my = max(float(getattr(H, s)[i]) for s in ("farming", "medical", "mechanic", "firearm", "fitness", "driving"))
+        best, ba = -1, 0.0
+        refused = getattr(self, "_refused", {}).get(i, ())
+        for b in known & self.social.safe_places.keys():
+            sp = self.social.safe_places[b]
+            if b in refused:
+                continue
+            gate = float(sp.get("gate", 0))
+            appeal = 1.0 if (gate <= 0 or my >= gate) else 0.35
+            if gate > 0:
+                appeal *= max(0.05, 1.0 - float(H.independence[i]) / 11.0)
+            d = math.hypot(float(wb["x"][b] - H.x[i]), float(wb["y"][b] - H.y[i]))
+            appeal /= (1.0 + d / 15000.0)
+            if self.b_breached[b]:
+                appeal *= 0.1
+            if appeal > ba:
+                best, ba = int(b), appeal
+        return best, ba
+
+    def rural_target(self, i: int) -> int:
+        H = self.H
+        wb = self.world.b
+        x, y = float(H.x[i]), float(H.y[i])
+        refused = getattr(self, "_refused", {}).get(i, ())
+        known = [b for b in self.social.known_places(i) if wb["town"][b] < 0 and wb["type"][b] in (B_FARMHOUSE, B_CABIN, B_HOUSE)
+                 and not self.b_breached[b] and b not in refused and not self.full(b)]
+        if known:
+            return int(min(known, key=lambda b: math.hypot(wb["x"][b] - x, wb["y"][b] - y)))
+        # chimney smoke in the daytime
+        if not self.is_night:
+            near = self._cands_near(i, 7000.0)
+            if len(near):
+                smoke = near[wb["stove"][near] & (self.b_occ[near] > 0) & (wb["town"][near] < 0) &
+                             (self.b_occ[near] < 2 * wb["cap"][near])]
+                smoke = np.array([b for b in smoke if b not in refused], dtype=np.int64)
+                if len(smoke):
+                    d = np.hypot(wb["x"][smoke] - x, wb["y"][smoke] - y)
+                    b = int(smoke[np.argmin(d)])
+                    self.social.learn(i, b, "smoke")
+                    return b
+        # otherwise: some remote farm out past the edge of town
+        k = self.rng.integers(0, 10**9)
+        farms = self._farm_ids()
+        sample = farms[self.rng.integers(0, len(farms), 24)]
+        d = np.hypot(wb["x"][sample] - x, wb["y"][sample] - y)
+        ok = (d > 3500) & (d < 14000) & ~self.b_breached[sample] & (self.b_occ[sample] == 0)
+        if not ok.any():
+            return -1
+        s = sample[ok]
+        remote = -self.z_far[self.sound.cells(wb["x"][s], wb["y"][s])] - d[ok] / 4000.0 + self.rng.uniform(0, 1, len(s))
+        return int(s[int(np.argmax(remote))])
+
+    def _farm_ids(self) -> np.ndarray:
+        if not hasattr(self, "_farms"):
+            self._farms = np.flatnonzero(self.world.b["type"] == B_FARMHOUSE)
+        return self._farms
+
+    def find_people(self, i: int) -> int:
+        H = self.H
+        b, a = self.best_safe_place(i)
+        if b >= 0:
+            return b
+        near = self._cands_near(i, 1500.0)
+        if len(near) == 0:
+            return -1
+        near = near[(self.b_occ[near] >= 2) & (near != H.b[i]) & (self.z_in_b[near] == 0) & (self.b_occ[near] < 2 * self.world.b["cap"][near])]
+        refused = getattr(self, "_refused", {}).get(i, ())
+        near = np.array([b for b in near if b not in refused], dtype=np.int64)
+        if len(near) == 0:
+            return -1
+        d = np.hypot(self.world.b["x"][near] - H.x[i], self.world.b["y"][near] - H.y[i])
+        return int(near[int(np.argmin(d))])
+
+    def group_has_skill(self, i: int, stat: str, v: float) -> bool:
+        H = self.H
+        g = self.social.groups.get(int(H.group[i]))
+        if g is None:
+            return False
+        arr = getattr(H, stat)
+        return any(arr[m] >= v and H.alive[m] and H.b[m] == H.b[i] for m in g.members)
+
+    def vulnerable_nearby(self, i: int) -> list:
+        H = self.H
+        b = int(H.b[i])
+        if b < 0:
+            return []
+        out = []
+        for p in self.people_in(b):
+            if p == i or not H.mobile[p] or abs(int(H.floor[p]) - int(H.floor[i])) > 0:
+                continue
+            g = self.social.groups.get(int(H.group[p]))
+            if g is not None and g.leader != p and g.leader != i and H.alive[g.leader] and H.b[g.leader] == b:
+                continue
+            if H.infected[p] and H.knows_bitten[p]:
+                continue
+            if not H.aware[p] or H.nerve_eff(p) < 5 or H.patient[p]:
+                out.append(p)
+        return out
+
+    def help_call_for(self, i: int):
+        if not self.help_calls:
+            return None
+        H = self.H
+        wb = self.world.b
+        if H.radio[i] < 2 and not (H.b[i] >= 0 and wb["radio"][H.b[i]] >= 1):
+            return None
+        if H.mode[i] != M_INSIDE or self.traffic.parked_vehicle(int(H.b[i]), i) is None:
+            return None
+        for c in self.help_calls:
+            if self.tick - c["tick"] > 24 or c["caller"] == i:
+                continue
+            if H.group[i] >= 0 and H.group[i] == H.group[c["caller"]]:
+                continue
+            # you drive at a horde for people you trust, or if you are that kind of person
+            if self.social.get(i, c["caller"]) < 3.5 and H.compassion[i] < 7.5:
+                continue
+            d = math.hypot(float(wb["x"][c["b"]] - H.x[i]), float(wb["y"][c["b"]] - H.y[i]))
+            if d > 20000:
+                continue
+            return c["caller"], c["b"]
+        return None
+
+    def move_inside(self, p: int, b: int, floor: int = 0) -> None:
+        H = self.H
+        wb = self.world.b
+        if H.mode[p] == M_INSIDE and H.b[p] >= 0:
+            self.b_occ[H.b[p]] -= 1
+        H.b[p] = b
+        H.mode[p] = M_INSIDE
+        H.floor[p] = floor
+        H.moving[p] = False
+        H.boat[p] = False
+        H.x[p] = wb["x"][b] + self.rng.uniform(-6, 6)
+        H.y[p] = wb["y"][b] + self.rng.uniform(-6, 6)
+        self.b_occ[b] += 1
+        if self._pidx is not None:
+            self._recent.setdefault(b, []).append(int(p))
+        H.path.pop(p, None)
+
+    def take_boat(self, i: int) -> bool:
+        H = self.H
+        wb = self.world.b
+        w = self.world
+        marina = w.pois.get("marina", -1)
+        isl = w.pois.get("island_cabin", -1)
+        x, y = float(H.x[i]), float(H.y[i])
+        at_island = math.hypot(x - w.lake["island_x"], y - w.lake["island_y"]) < 300
+        src = isl if at_island else marina
+        dst = marina if at_island else isl
+        if src < 0 or wb["boats"][src] <= 0:
+            self.log.ev("no_boat", a=i, bld=src)
+            return False
+        wb["boats"][src] -= 1
+        wb["boats"][dst] += 1
+        H.boat[i] = True
+        for f in np.flatnonzero(self.actions.tow == i):
+            H.boat[f] = True
+        self.log.ev("boat", a=i, frm=int(src), to=int(dst))
+        return True
+
+    def b_ammo_take(self, b: int, i: int) -> bool:
+        wb = self.world.b
+        H = self.H
+        if H.gun[i] == 0 and wb["guns"][b] > 0:
+            wb["guns"][b] -= 1
+            H.gun[i] = int(self.rng.choice([1, 2, 3]))
+        if wb["ammo"][b] > 0 and H.gun[i] > 0:
+            take = min(float(wb["ammo"][b]), 300.0)
+            wb["ammo"][b] -= take
+            H.ammo[i] += int(take)
+        return H.gun[i] > 0 and H.ammo[i] > 0
+
+    # ================================================================ arrivals, deaths, escapes
+    def arrive_at_building(self, p: int, b: int) -> None:
+        H = self.H
+        wb = self.world.b
+        if not H.alive[p] or b < 0:
+            return
+        H.boat[p] = False
+        rg = self.social.groups.get(int(H.group[p]))
+        raiding = rg is not None and rg.kind == "raid" and b in (rg.target_b, rg.base_b)
+        # an enclave's gate
+        sp = None if raiding else self.social.safe_places.get(b)
+        if raiding:
+            pass
+        elif sp is not None:
+            g = self.social.groups.get(sp["gid"])
+            if g is not None and H.group[p] != g.gid and not (H.group[p] >= 0 and self.social.groups.get(int(H.group[p])) and self.social.groups[int(H.group[p])].parent == g.gid):
+                if not self.social.gate(p, g):
+                    self._left_outside(p, b)
+                    return
+        # no room: a farmhouse can't hold a hundred people
+        if not raiding and self.full(b) and not any(H.hh[q] == H.hh[p] for q in self.people_in(b)[:40]):
+            self.log.ev("no_room", a=p, bld=b)
+            self._refused = getattr(self, "_refused", {})
+            self._refused.setdefault(p, set()).add(b)
+            self._left_outside(p, b)
+            return
+        if not raiding and sp is None:
+            # someone's home with the family in it: the host decides
+            host = self._host(b, p)
+            if host is not None and not self._admit(host, p, b):
+                self._left_outside(p, b)
+                return
+        self.move_inside(p, b, 0 if int(wb["floors"][b]) <= 1 else int(self.rng.integers(0, wb["floors"][b])))
+        self.actions.tow[p] = -1
+        vis = H.visited.setdefault(p, set())
+        vis.add(int(wb["type"][b]))
+        if b != H.home[p]:
+            self.social.learn(p, b, "visited")
+        a = int(H.action[p])
+        if a == A_SCAVENGE:
+            self._loot(p, b)
+        elif a == A_SEEK_MEDICAL:
+            self._treat_here(p, b)
+            self._loot(p, b, meds_only=True)
+        elif a == A_RAID:
+            g = self.social.groups.get(int(H.group[p]))
+            if g is not None and g.kind == "raid":
+                if b == g.target_b:
+                    self.social.resolve_raid(g, b)
+                    return
+                if b == g.base_b:
+                    self.social.raid_returned(g)
+        elif a == A_RESCUE:
+            pass
+        # a band someone led out ends when they reach safety
+        g = self.social.groups.get(int(H.group[p]))
+        if g is not None and g.kind == "band" and g.leader == p:
+            saved = [m for m in g.members if H.alive[m] and m != p]
+            H.saves[p] += len(saved)
+            self.log.ev("led_out", a=p, n=len(saved), people=saved, bld=b)
+            self.social.dissolve(g)
+        # join the family group already here
+        for m in H.hh_members[H.hh[p]]:
+            if m != p and H.alive[m] and H.b[m] == b and H.group[m] >= 0 and H.group[p] < 0:
+                self.social.join(int(H.group[m]), p)
+                break
+        if H.group[p] < 0:
+            self._family_group(p)
+        H.target_b[p] = -1
+        H.decide_now[p] = True
+        if self.actions.isolated[p]:
+            pass
+
+    def _left_outside(self, p: int, b: int) -> None:
+        H = self.H
+        H.mode[p] = M_WALK
+        H.b[p] = -1
+        H.moving[p] = False
+        H.x[p] = self.world.b["x"][b] + self.rng.uniform(-25, 25)
+        H.y[p] = self.world.b["y"][b] + self.rng.uniform(-25, 25)
+        H.decide_now[p] = True
+        H.target_b[p] = -1
+        for f in np.flatnonzero(self.actions.tow == p):
+            self.actions.tow[f] = -1
+            H.moving[f] = False
+            H.decide_now[f] = True
+
+    def _host(self, b: int, p: int):
+        H = self.H
+        wb = self.world.b
+        if int(wb["type"][b]) not in RESIDENTIAL or b == H.home[p]:
+            return None
+        res = [q for q in self.people_in(b) if H.home[q] == b and not H.dependent[q] and H.aware[q]]
+        if not res:
+            return None
+        if any(H.hh[q] == H.hh[p] for q in res):
+            return None
+        if H.group[p] >= 0 and any(H.group[q] == H.group[p] for q in res):
+            return None
+        return max(res, key=lambda q: float(H.leadership[q]) + float(H.age[q]) / 30)
+
+    def _admit(self, host: int, p: int, b: int) -> bool:
+        H = self.H
+        comp = float(H.compassion[host])
+        tr = self.social.get(host, p)
+        skill = max(float(H.medical[p]), float(H.farming[p]), float(H.mechanic[p]), float(H.fitness[p]) * 0.8)
+        food_ok = float(self.world.b["food"][b]) / max(1, self.b_occ[b] + 1) > 10
+        p_ok = 0.15 + comp / 12 + (tr - 3) / 10 + (skill - 5) / 20 + (0.15 if food_ok else -0.2)
+        if H.infected[p] and H.knows_bitten[p] and self.rng.random() < 0.3:
+            p_ok -= 0.5
+        ok = self.rng.random() < p_ok
+        self.log.ev("took_in" if ok else "refused", a=host, b=p, bld=b)
+        if not ok:
+            self._refused = getattr(self, "_refused", {})
+            self._refused.setdefault(p, set()).add(b)
+        if ok:
+            self.social.adjust(p, host, 2.0, "took me in")
+            self.social.adjust(host, p, 0.5, "took them in")
+            g = self.social.groups.get(int(H.group[host]))
+            if g is None:
+                g = self.social.new_group("family", host, [q for q in self.people_in(b) if H.home[q] == b], base_b=b)
+            self.social.join(g.gid, p)
+        else:
+            self.social.adjust(p, host, -1.5, "shut the door on me")
+        return ok
+
+    def _loot(self, p: int, b: int, meds_only: bool = False) -> None:
+        H = self.H
+        wb = self.world.b
+        took = {}
+        if not meds_only:
+            n_carry = 1 + len([m for m in np.flatnonzero(self.actions.tow == p)])
+            want = min(float(wb["food"][b]), 12.0 * n_carry)
+            if want > 0:
+                wb["food"][b] -= want
+                H.food[p] += want
+                took["food"] = round(want, 1)
+            ww = min(float(wb["water"][b]), 6.0 * n_carry)
+            if ww > 0:
+                wb["water"][b] -= ww
+                H.water[p] += ww
+                took["water"] = round(ww, 1)
+            if wb["ammo"][b] > 0 and (H.gun[p] or wb["guns"][b] > 0):
+                a = min(float(wb["ammo"][b]), 300.0)
+                wb["ammo"][b] -= a
+                H.ammo[p] += int(a)
+                took["ammo"] = int(a)
+                if H.gun[p] == 0:
+                    wb["guns"][b] -= 1
+                    H.gun[p] = 2
+        if wb["meds"][b] > 0:
+            m = min(float(wb["meds"][b]), 6.0)
+            wb["meds"][b] -= m
+            H.meds[p] += int(m)
+            took["meds"] = int(m)
+        if wb["chronic"][b] > 0:
+            c = min(float(wb["chronic"][b]), 45.0)
+            wb["chronic"][b] -= c
+            if H.chronic[p]:
+                H.chronic_days[p] += c
+            took["chronic"] = round(c)
+        if took:
+            self.log.ev("scavenged", a=p, bld=b, **took)
+
+    def _treat_here(self, p: int, b: int) -> None:
+        H = self.H
+        medics = [q for q in self.people_in(b) if q != p and H.medical[q] >= 6 and H.aware[q]]
+        if not medics:
+            if H.meds[p] > 0 and H.wound_inf[p] and H.medical[p] >= 3:
+                H.meds[p] -= 1
+                H.wound_inf[p] = False
+            return
+        m = max(medics, key=lambda q: float(H.medical[q]))
+        self._treat(m, p)
+
+    def _treat(self, medic: int, p: int) -> None:
+        H = self.H
+        wb = self.world.b
+        b = int(H.b[medic])
+        has_meds = H.meds[medic] > 0 or H.meds[p] > 0 or (b >= 0 and wb["meds"][b] > 0)
+        if H.wound_inf[p] and has_meds:
+            if H.meds[p] > 0:
+                H.meds[p] -= 1
+            elif H.meds[medic] > 0:
+                H.meds[medic] -= 1
+            else:
+                wb["meds"][b] -= 1
+            H.wound_inf[p] = False
+        H.injury[p] = max(0.0, float(H.injury[p]) - 1.5)
+        H.medical[medic] = min(10.0, float(H.medical[medic]) + 0.02)
+        self.social.adjust(p, medic, 1.2, "treated me")
+        self.social.adjust(medic, p, 0.4, "treated them")
+        self.log.ev("treated", a=medic, b=p, bld=b)
+
+    def reach_county_line(self, i: int, ex: int) -> None:
+        H = self.H
+        name = self.world.exits[ex]["name"] if 0 <= ex < len(self.world.exits) else "county line"
+        if self.traffic.cordon and self.rng.random() > float(H.survival[i]) / 25:
+            self.cordon_heard[i] = True
+            self.log.ev("turned_back_cordon", a=i, exit=name)
+            H.decide_now[i] = True
+            return
+        self.escape(i, name)
+
+    def escape(self, p: int, name: str) -> None:
+        H = self.H
+        if H.mode[p] == M_INSIDE and H.b[p] >= 0:
+            self.b_occ[H.b[p]] -= 1
+        H.mode[p] = M_ESCAPED
+        H.escaped_tick[p] = self.tick
+        H.b[p] = -1
+        H.veh[p] = -1
+        H.moving[p] = False
+        self.actions.tow[p] = -1
+        self.social.member_died(p)
+        self.counters["escaped"] += 1
+        self.log.ev("escaped", a=p, exit=name, infected=bool(H.infected[p]) or None, x=round(float(H.x[p])), y=round(float(H.y[p])))
+
+    def kill(self, p: int, cause: int, by_zombie: int = -1) -> None:
+        H = self.H
+        if not H.alive[p]:
+            return
+        H.alive[p] = False
+        H.death[p] = cause
+        H.death_tick[p] = self.tick
+        b = int(H.b[p])
+        if H.mode[p] == M_INSIDE and b >= 0:
+            self.b_occ[b] -= 1
+        v = int(H.veh[p])
+        if v >= 0:
+            occ = self.V.occ.get(v)
+            if occ is not None and p in occ:
+                occ.remove(p)
+                if not occ:
+                    self.V.occ.pop(v, None)
+                    if self.V.state[v] in (V_MOVING, V_STUCK, V_OFFROAD):
+                        self.V.state[v] = V_ABANDONED
+                        self.V.speed[v] = 0.0
+                        self.traffic.active.discard(v)
+            H.veh[p] = -1
+        H.mode[p] = M_DEAD
+        H.moving[p] = False
+        self.actions.tow[p] = -1
+        self.social.member_died(p)
+        self.log.ev("death", a=p, cause=D_NAMES[cause], bld=b if b >= 0 else None,
+                    x=round(float(H.x[p])), y=round(float(H.y[p])), place=self.world.describe_place(float(H.x[p]), float(H.y[p])))
+        if cause != D_TURNED and (H.infected[p] or (cause == D_KILLED and self.rng.random() < self.cfg.infection.reanimate_prob)):
+            lo, hi = self.cfg.infection.reanimate_delay_min
+            t = self.tick + max(1, int(self.rng.uniform(lo, hi) / self.dt_min))
+            self.reanimate.append((t, p, float(H.x[p]), float(H.y[p]), b, int(H.floor[p])))
+
+    def bite(self, p: int, z: int) -> None:
+        H = self.H
+        cfg = self.cfg.infection
+        if H.infected[p]:
+            return
+        H.infected[p] = True
+        H.bitten_tick[p] = self.tick
+        m = float(np.clip(self.rng.lognormal(math.log(cfg.timer_median_min), cfg.timer_sigma), cfg.timer_min_min, cfg.timer_max_min))
+        H.turn_tick[p] = self.tick + max(1, int(round(m / self.dt_min)))
+        H.knows_bitten[p] = bool(not H.asleep[p])
+        H.aware[p] = True
+        H.fear[p] = min(10.0, float(H.fear[p]) + 4)
+        H.injury[p] = min(10.0, float(H.injury[p]) + 1.5)
+        H.decide_now[p] = True
+        self.counters["bites"] += 1
+        self.log.ev("bitten", a=p, z=int(z), bld=int(H.b[p]) if H.b[p] >= 0 else None, timer_min=round(m),
+                    x=round(float(H.x[p])), y=round(float(H.y[p])))
+
+    def near_miss(self, i: int, n: int) -> None:
+        self.H.near_miss[i] += 1
+        self.counters["near_misses"] += 1
+        if self.H.aware[i] and n >= 3:
+            self.log.ev("near_miss", a=i, n=int(n))
+
+    def survived_threat(self, i: int, k: int) -> None:
+        H = self.H
+        H.threats_survived[i] += 1
+        H.fear[i] = min(10.0, float(H.fear[i]) + 1.0)
+        H.aware[i] = True
+
+    def on_breach(self, b: int) -> None:
+        self.b_breached[b] = True
+        self.b_open[b] = True
+        self.counters["breaches"] += 1
+        wb = self.world.b
+        wb["dogs"][b] = 0          # whatever dog was barking in there is gone
+        r, loud = self.cfg.sound.breach
+        self.sound.emit(wb["x"][b], wb["y"][b], r, loud, self.SND["breach"], b)
+        ppl = self.people_in(b)
+        self.log.ev("breach", bld=b, pressure=int(self.b_pressure[b]), occupants=ppl[:20], n_inside=len(ppl),
+                    name=self.world.building_label(b))
+        for p in ppl:
+            self.H.decide_now[p] = True
+            self.H.fear[p] = min(10.0, float(self.H.fear[p]) + 4)
+
+    def on_zombies_drowned(self, ids) -> None:
+        self.drowned_this_tick.append(np.asarray(ids))
+
+    def on_zombies_destroyed(self, i: int, dead) -> None:
+        self.log.ev("kill", a=i, n=int(len(dead)), bld=int(self.H.b[i]) if self.H.b[i] >= 0 else None)
+
+    # ================================================================ 5. outcomes
+    def _turning(self) -> None:
+        H = self.H
+        due = np.flatnonzero(H.alive & H.infected & (H.turn_tick <= self.tick))
+        for p in due:
+            p = int(p)
+            x, y, b, fl = float(H.x[p]), float(H.y[p]), int(H.b[p]), int(H.floor[p])
+            v = int(H.veh[p])
+            iso = bool(self.actions.isolated[p])
+            was_inside = H.mode[p] == M_INSIDE
+            self.kill(p, D_TURNED)
+            self.counters["turned"] += 1
+            z = self.Z.spawn(x, y, b if (b >= 0 and was_inside) else -1, fl, p, self.tick)
+            if iso:
+                self.Z.state[z] = Z_CONTAINED
+            self.log.ev("turned", a=p, z=z, bld=b if b >= 0 else None, contained=iso or None,
+                        x=round(x), y=round(y), bitten_at=int(H.bitten_tick[p]))
+            # whoever is there watches it happen
+            if b >= 0 and was_inside:
+                wit = [q for q in self.people_in(b) if not H.asleep[q]]
+            else:
+                d = np.hypot(H.x - x, H.y - y)
+                wit = [int(q) for q in np.flatnonzero(H.alive & (d < 60) & ~H.asleep)]
+            for q in wit:
+                self.saw_turn[q] = True
+                self._make_aware(int(q), "saw")
+            if v >= 0:
+                # turned in a car: the others are in there with it
+                for q in list(self.V.occ.get(v, [])):
+                    combat.resolve(self, q, np.array([z]), indoors=True)
+                    if H.alive[q] and H.veh[q] == v:
+                        self.traffic.leave_vehicle(q, v)
+                        H.decide_now[q] = True
+        if self.reanimate:
+            keep = []
+            for item in self.reanimate:
+                t, p, x, y, b, fl = item
+                if t <= self.tick:
+                    z = self.Z.spawn(x, y, b, fl, p, self.tick)
+                    self.log.ev("rose", a=p, z=z, bld=b if b >= 0 else None, x=round(x), y=round(y))
+                else:
+                    keep.append(item)
+            self.reanimate = keep
+
+    def _needs(self) -> None:
+        H = self.H
+        wb = self.world.b
+        dd = self.dt_min / 1440.0
+        live = H.alive & (H.mode != M_ESCAPED)
+        H.hunger[live] += dd
+        H.thirst[live] += dd
+        mod = self.minute_of_day
+        if int(mod) % 360 < self.dt_min:          # four meal times a day
+            self._eat_drink(live)
+        if abs(mod - 6 * 60) < self.dt_min / 2:   # 06:00 daily bookkeeping
+            self._daily()
+        # deaths from thirst and hunger
+        cfg = self.cfg.humans
+        for p in np.flatnonzero(live & (H.thirst > cfg.thirst_death_days)):
+            self.kill(int(p), D_THIRST)
+        for p in np.flatnonzero(live & (H.hunger > cfg.hunger_death_days)):
+            self.kill(int(p), D_STARVED)
+
+    def _eat_drink(self, live) -> None:
+        H = self.H
+        wb = self.world.b
+        meal = 0.25
+        # eat: carried food first, then the building's stores (shared)
+        hungry = live & (H.hunger > 0)
+        own = hungry & (H.food >= meal)
+        H.food[own] -= meal
+        H.hunger[own] = np.maximum(0, H.hunger[own] - meal)
+        rest = hungry & ~own & (H.mode == M_INSIDE) & (H.b >= 0)
+        if rest.any():
+            ids = np.flatnonzero(rest)
+            b = H.b[ids]
+            demand = np.bincount(b, minlength=self.world.n_b) * meal
+            have = wb["food"].astype(np.float64)
+            frac = np.where(demand > 0, np.minimum(1.0, have / np.maximum(demand, 1e-9)), 0.0)
+            got = frac[b] * meal
+            H.hunger[ids] = np.maximum(0, H.hunger[ids] - got).astype(np.float32)
+            wb["food"] -= (demand * frac).astype(np.float32)
+        # drink
+        thirsty = live & (H.thirst > 0)
+        inside = thirsty & (H.mode == M_INSIDE) & (H.b >= 0)
+        if inside.any():
+            ids = np.flatnonzero(inside)
+            b = H.b[ids]
+            src = np.array([self.has_water(int(x)) for x in np.unique(b)])
+            ub = np.unique(b)
+            tap = np.zeros(self.world.n_b, bool)
+            tap[ub[src]] = True
+            ok = tap[b]
+            H.thirst[ids[ok]] = 0.0
+            # households fill the bath while the taps still run
+            need = ids[~ok]
+            if len(need):
+                b2 = H.b[need]
+                demand = np.bincount(b2, minlength=self.world.n_b) * meal
+                frac = np.where(demand > 0, np.minimum(1.0, wb["water"] / np.maximum(demand, 1e-9)), 0.0)
+                H.thirst[need] = np.maximum(0, H.thirst[need] - frac[b2] * meal * 4).astype(np.float32)
+                wb["water"] -= (demand * frac).astype(np.float32)
+        carried = thirsty & (H.water >= meal) & (H.thirst > 0)
+        H.water[carried] -= meal
+        H.thirst[carried] = 0.0
+        # stock up water before the taps fail
+        if self.tick < self.water_fail_tick:
+            pre = live & H.aware & (H.mode == M_INSIDE) & (H.b >= 0) & (H.action == A_STAY)
+            bs = np.unique(H.b[pre])
+            bs = bs[~self.b_filled[bs] & np.isin(wb["type"][bs], (B_HOUSE, B_APARTMENT, B_FARMHOUSE, B_CABIN))]
+            if len(bs):
+                fill = bs[self.rng.random(len(bs)) < 0.35]
+                wb["water"][fill] += 14.0
+                self.b_filled[fill] = True
+
+    def _daily(self) -> None:
+        H = self.H
+        wb = self.world.b
+        rng = self.rng
+        live = np.flatnonzero(H.alive & (H.mode != M_ESCAPED))
+        # chronic illness
+        chron = live[H.chronic[live]]
+        for p in chron:
+            p = int(p)
+            if H.chronic_days[p] >= 1:
+                H.chronic_days[p] -= 1
+            else:
+                b = int(H.b[p])
+                if b >= 0 and wb["chronic"][b] >= 1:
+                    wb["chronic"][b] -= 1
+                elif rng.random() < 0.06:
+                    self.kill(p, D_ILLNESS)
+        # wounds
+        hurt = live[H.injury[live] > 0]
+        for p in hurt:
+            p = int(p)
+            if not H.alive[p]:
+                continue
+            b = int(H.b[p])
+            if b >= 0:
+                medics = [q for q in self.people_in(b) if q != p and H.medical[q] >= 6 and H.aware[q]]
+                if medics:
+                    self._treat(max(medics, key=lambda q: float(H.medical[q])), p)
+            if H.wound_inf[p]:
+                H.injury[p] += 0.9
+                if H.injury[p] >= 10:
+                    self.kill(p, D_WOUND)
+            else:
+                if rng.random() < float(H.injury[p]) / 25:
+                    H.wound_inf[p] = True
+                    self.log.ev("wound_infected", a=p)
+                    H.decide_now[p] = True
+                else:
+                    H.injury[p] = max(0.0, float(H.injury[p]) - 0.3)
+        # hens lay for people who tend them
+        hen_b = np.flatnonzero((wb["hens"] > 0) & (self.b_occ > 0))
+        wb["food"][hen_b] += wb["hens"][hen_b] / 45.0
+        # people learn what draws the dead, by living through it
+        exp = live[(self.threats_today[live] > 0) & ~H.knows_sound_rule[live]]
+        if len(exp):
+            p_learn = 0.06 * (H.survival[exp] + H.nerve[exp]) / 10 * np.maximum(0.2, 1.0 - H.recent_kills[exp] / 40)
+            learned = exp[rng.random(len(exp)) < p_learn]
+            H.knows_sound_rule[learned] = True
+            for p in learned[:200]:
+                self.log.ev("learn_rule", a=int(p), via="experience")
+        # stats drift: repeated success raises nerve; fear takes it back down a little
+        surv = live[(self.threats_today[live] > 0) & H.aware[live]]
+        H.nerve[surv] = np.minimum(10.0, H.nerve[surv] + 0.045 * np.minimum(3.0, self.threats_today[surv]))
+        trauma = live[(H.fear[live] > 8)]
+        H.nerve[trauma] = np.maximum(0.5, H.nerve[trauma] - 0.03)
+        H.recent_kills *= 0.6
+        self.threats_today[:] = 0
+        # radio pairs: family members apart who can both talk
+        self._radio_pairs()
+        self.help_calls = [c for c in self.help_calls if self.tick - c["tick"] < self.ticks_per_day]
+        self.social.daily()
+
+    def _radio_pairs(self) -> None:
+        H = self.H
+        wb = self.world.b
+
+        cand = np.flatnonzero(H.alive & (H.mode != M_ESCAPED) & H.aware & ((H.radio >= 2) | ((H.b >= 0) & (wb["radio"][np.maximum(H.b, 0)] >= 2))))
+        by_hh: dict[int, list] = {}
+        for p in cand:
+            by_hh.setdefault(int(H.hh[p]), []).append(int(p))
+        for hh, ppl in by_hh.items():
+            if len(ppl) < 2:
+                continue
+            for a in ppl:
+                for b in ppl:
+                    if a < b and H.b[a] != H.b[b] and (a, b) not in self.social.radio_pairs:
+                        self.social.radio_pairs.add((a, b))
+                        self.log.ev("radio_pair", a=a, b=b)
+
+    def _social(self) -> None:
+        if self.tick % 12 == 0:
+            self.social.gossip()
+        if abs(self.minute_of_day - 20 * 60) < self.dt_min / 2:
+            self.social.radio_hour()
+        # calls for help when the dead are closing in
+        if self.tick % 12 == 6:
+            H = self.H
+            wb = self.world.b
+            for g in list(self.social.groups.values()):
+                L = g.leader
+                if not H.alive[L] or H.b[L] < 0:
+                    continue
+                b = int(H.b[L])
+                has_radio = H.radio[L] >= 2 or wb["radio"][b] >= 1
+                if not has_radio:
+                    continue
+                c = self.sound.cells(wb["x"][b], wb["y"][b])
+                last = getattr(self, "_last_call", {}).get(b, -10**9)
+                if self.z_far[c] > 250 and self.tick - last > 3 * self.ticks_per_day:
+                    self._last_call = getattr(self, "_last_call", {})
+                    self._last_call[b] = self.tick
+                    caller = L
+                    # the youngest with a radio makes the call
+                    self.help_calls.append({"tick": self.tick, "caller": caller, "b": b})
+                    self.log.ev("radio_help", a=caller, bld=b, zombies_near=int(self.z_far[c]))
+                    for p in np.flatnonzero(H.alive & H.aware & (H.radio >= 2)):
+                        if p != caller and H.group[p] != g.gid:
+                            H.decide_now[p] = True
+
+    def _rescuers(self) -> None:
+        """Someone who answered a call drives at a horde with the horn down and leads it away."""
+        H = self.H
+        V = self.V
+        wb = self.world.b
+        res = np.flatnonzero(H.alive & (H.action == A_RESCUE) & (H.mode == M_VEHICLE))
+        for i in res:
+            i = int(i)
+            v = int(H.veh[i])
+            tb = int(H.target_b[i])
+            if v < 0 or tb < 0 or V.horn[v]:
+                continue
+            d = math.hypot(float(wb["x"][tb] - V.x[v]), float(wb["y"][tb] - V.y[v]))
+            c = self.sound.cells(V.x[v], V.y[v])
+            if d < 3500 and self.z_far[c] > 30:
+                # pick the far end of the county away from the target
+                w = self.world
+                major = [k for k, e in enumerate(w.exits) if not e.get("minor")]
+                ex = max(major, key=lambda k: math.hypot(w.node_x[w.exits[k]["node"]] - wb["x"][tb], w.node_y[w.exits[k]["node"]] - wb["y"][tb]))
+                V.horn[v] = True
+                V.dest_exit[v] = ex
+                V.dest_b[v] = -1
+                self.traffic.reroute(v)
+                self.decoys = getattr(self, "decoys", set())
+                self.decoys.add(v)
+                self.log.ev("decoy", a=i, v=v, bld=tb, exit=w.exits[ex]["name"], note="leans on the horn and leads them away")
+        # decoys crawl at walking pace so the dead keep up
+        for v in list(getattr(self, "decoys", set())):
+            if V.state[v] not in (V_MOVING,) or V.fuel[v] <= 0:
+                V.horn[v] = False
+                self.decoys.discard(v)
+                continue
+            V.speed[v] = min(float(V.speed[v]), 1.5)
+
+    # ================================================================ records
+    def _record_day(self) -> None:
+        H = self.H
+        rec = {"day": self.day, "tick": self.tick, "living": self.living_count(),
+               "infected": int((H.alive & H.infected).sum()), "zombies": self.Z.count_alive(),
+               "escaped": int((H.mode == M_ESCAPED).sum()), "dead": int((~H.alive).sum()),
+               "groups": len(self.social.groups), "enclaves": sum(1 for g in self.social.groups.values() if g.kind == "enclave"),
+               "aware": int((H.alive & H.aware).sum())}
+        self.curve.append(rec)
+        self.log.ev("day", **rec)
+
+    def _progress(self, t0: float) -> None:
+        H = self.H
+        el = time.time() - t0
+        enc = sum(1 for g in self.social.groups.values() if g.kind == "enclave")
+        print(f"  {self.clock_str()}  living {self.living_count():>6,}  infected {int((H.alive & H.infected).sum()):>5,}  "
+              f"zombies {self.Z.count_alive():>6,}  aware {int((H.alive & H.aware).sum()):>6,}  "
+              f"escaped {int((H.mode == M_ESCAPED).sum()):>5,}  cars {len(self.traffic.active):>5,}  "
+              f"enclaves {enc:>2}  [{el:6.0f}s]", flush=True)
+
+    def finish(self, elapsed: float) -> dict:
+        H = self.H
+        self.snap.flush()
+        summary = {
+            "county": self.cfg.county.name, "seed": self.seed, "ticks": self.tick, "elapsed_s": round(elapsed, 1),
+            "tick_minutes": self.dt_min, "start_hour": float(self.cfg.run.start_hour),
+            "snapshot_every": int(self.cfg.run.snapshot_every_ticks), "ticks_per_day": self.ticks_per_day,
+            "population": H.n, "living": self.living_count(), "zombies": self.Z.count_alive(),
+            "escaped": int((H.mode == M_ESCAPED).sum()), "counters": self.counters, "curve": self.curve,
+            "patient_zero": self.patient_zero, "power_fail_day": round(self.power_fail_tick / self.ticks_per_day, 1),
+            "water_fail_day": round(self.water_fail_tick / self.ticks_per_day, 1),
+            "alert": self.clock_str(self.alert_tick) if self.alert_tick >= 0 else None,
+            "events": self.log.counts,
+        }
+        if self.out_dir:
+            (self.out_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+            self._write_lives()
+        self.log.close()
+        return summary
+
+    def _write_lives(self) -> None:
+        H = self.H
+        s1 = H.stat_matrix()
+        with gzip.open(self.out_dir / "lives.jsonl.gz", "wt", encoding="utf-8") as f:
+            for i in range(H.n):
+                if not H.aware[i] and H.alive[i]:
+                    continue
+                end = self.tick if H.alive[i] and H.mode[i] != M_ESCAPED else (H.escaped_tick[i] if H.mode[i] == M_ESCAPED else H.death_tick[i])
+                rec = {
+                    "id": i, "name": H.name(i), "age": int(H.age[i]), "job": J_NAMES[int(H.job[i])],
+                    "alive": bool(H.alive[i] and H.mode[i] != M_ESCAPED), "escaped": bool(H.mode[i] == M_ESCAPED),
+                    "death": D_NAMES[int(H.death[i])], "end_tick": int(end), "days": round(int(end) / self.ticks_per_day, 2),
+                    "stats0": {s: round(float(v), 1) for s, v in zip(STAT_NAMES, H.stats0[i])},
+                    "stats1": {s: round(float(v), 1) for s, v in zip(STAT_NAMES, s1[i])},
+                    "kills": int(H.kills[i]), "saves": int(H.saves[i]), "near_miss": int(H.near_miss[i]),
+                    "against_odds": int(H.against_odds[i]), "decisions": int(H.decisions[i]),
+                    "dist_km": round(float(H.dist[i]) / 1000, 1), "max_trust_drop": round(float(H.max_trust_drop[i]), 1),
+                    "visited": sorted(B_NAMES[t] for t in H.visited.get(i, ())), "group": int(H.group[i]),
+                    "home": int(H.home[i]), "end_x": round(float(H.x[i])), "end_y": round(float(H.y[i])),
+                    "knows_sound_rule": bool(H.knows_sound_rule[i]), "infected": bool(H.infected[i]),
+                }
+                f.write(json.dumps(rec, separators=(",", ":")) + "\n")

@@ -1,0 +1,544 @@
+"""Carrying out what people decided: travel, fighting, fortifying, foraging..."""
+from __future__ import annotations
+
+import math
+from collections import deque
+
+import numpy as np
+
+from .constants import *  # noqa: F403
+
+
+class Actions:
+    def __init__(self, sim):
+        self.sim = sim
+        H = sim.H
+        self.tow = np.full(H.n, -1, np.int32)      # walking with this leader
+        self.isolated = np.zeros(H.n, bool)
+        self.until = np.zeros(H.n, np.int32)       # end tick for timed actions
+        self.boat_leg: dict[int, int] = {}         # walker -> waypoint index that is a boat crossing
+
+    # ------------------------------------------------------------ dispatch
+    def start(self, i: int, a: int, tgt: int = -1) -> None:
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        prev = int(H.action[i])
+        H.action[i] = a
+        if a != prev:
+            H.action_tick[i] = sim.tick
+        H.target_b[i] = tgt
+        if a == A_STAY:
+            if H.mode[i] == M_WALK and not H.moving[i]:
+                b = sim.nearest_shelter(i)
+                if b >= 0:
+                    self.travel(i, b)
+        elif a == A_HIDE:
+            if H.mode[i] == M_WALK:
+                H.moving[i] = False
+        elif a == A_FORTIFY:
+            self.until[i] = sim.tick + 24
+        elif a == A_REUNITE:
+            self.travel(i, sim.family_meeting_point(i))
+        elif a == A_EVACUATE:
+            ex = sim.evac_exit(i)
+            self.travel(i, -1, exit_idx=ex)
+        elif a == A_FLEE:
+            if H.mode[i] == M_VEHICLE:
+                self._abandon(i)
+            else:
+                self._flee(i)
+        elif a == A_FIGHT:
+            pass
+        elif a in (A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL, A_JOIN, A_RESCUE):
+            if tgt >= 0:
+                self.travel(i, tgt, prefer_night_walk=(a == A_GO_RURAL))
+        elif a == A_GUARD:
+            if tgt >= 0:
+                self.travel(i, -1, dest_xy=sim.post_xy(tgt), drive_ok=True)
+        elif a == A_HELP:
+            self._help(i)
+        elif a == A_FORAGE:
+            self.until[i] = sim.tick + 24
+        elif a == A_HARVEST:
+            self.until[i] = sim.tick + 36
+            sim.log.ev("harvest_start", a=i, bld=int(H.b[i]))
+        elif a == A_LURE:
+            self._lure(i)
+        elif a == A_BUNKER:
+            self._bunker(i, tgt)
+        elif a == A_OFFROAD:
+            v = int(H.veh[i])
+            if v >= 0 and not sim.traffic.start_offroad(v):
+                H.action[i] = A_WAIT_CAR
+        elif a == A_ABANDON_CAR:
+            self._abandon(i)
+        elif a == A_WAIT_CAR:
+            v = int(H.veh[i])
+            if v >= 0 and H.knows_sound_rule[i] and sim.V.engine[v] and sim.V.stuck[v] > 3:
+                sim.V.engine[v] = False
+        elif a == A_ISOLATE:
+            if prev == A_ISOLATE:
+                return
+            self.isolated[i] = True
+            sim.log.ev("isolate", a=i, bld=int(H.b[i]), told=[int(p) for p in sim.people_in(int(H.b[i]))][:12] if H.b[i] >= 0 else None)
+            for p in (sim.people_in(int(H.b[i])) if H.b[i] >= 0 else []):
+                if p != i:
+                    sim.social.adjust(p, i, 1.0, "honest about the bite")
+        elif a == A_CONCEAL:
+            if prev == A_CONCEAL:
+                return
+            sim.log.ev("conceal", a=i)
+        elif a == A_CONFESS:
+            self._confess(i)
+        elif a == A_LEAVE_GROUP:
+            g = int(H.group[i])
+            sim.social.leave(i, why="decided to go")
+            self.tow[i] = -1
+        elif a == A_FOLLOW:
+            pass
+        elif a == A_RAID:
+            self.travel(i, tgt)
+
+    # ------------------------------------------------------------ travel
+    def travel(self, i: int, dest_b: int, exit_idx: int = -1, dest_xy=None, drive_ok: bool = True,
+               prefer_night_walk: bool = False) -> None:
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        tr = sim.traffic
+        if dest_b < 0 and exit_idx < 0 and dest_xy is None:
+            return
+        if dest_b >= 0 and dest_b == H.b[i] and H.mode[i] == M_INSIDE:
+            H.moving[i] = False
+            return
+        if exit_idx >= 0:
+            w = sim.world
+            n = int(w.exits[exit_idx]["node"])
+            tx, ty = float(w.node_x[n]), float(w.node_y[n])
+        elif dest_xy is not None:
+            tx, ty = dest_xy
+        else:
+            tx, ty = float(wb["x"][dest_b]), float(wb["y"][dest_b])
+        dist = math.hypot(tx - H.x[i], ty - H.y[i])
+        # already in a car: change where it is going
+        if H.mode[i] == M_VEHICLE:
+            v = int(H.veh[i])
+            sim.V.dest_b[v] = dest_b if dest_b >= 0 else -1
+            sim.V.dest_exit[v] = exit_idx
+            if dest_b < 0 and exit_idx < 0:
+                sim.V.dest_b[v] = int(sim.world.b_tree.query((tx, ty))[1])
+            tr.reroute(v)
+            H.moving[i] = True
+            return
+        followers = sim.followers_here(i)
+        g = sim.social.groups.get(int(H.group[i])) if H.group[i] >= 0 else None
+        no_engines = g is not None and g.no_engines
+        island_trip = (dest_b >= 0 and wb["island"][dest_b]) or (H.b[i] >= 0 and wb["island"][H.b[i]])
+        if H.mode[i] == M_INSIDE and drive_ok and not no_engines and not island_trip and dist > 1500 \
+                and not (prefer_night_walk and H.knows_sound_rule[i]):
+            v = tr.parked_vehicle(int(H.b[i]), i)
+            if v is not None and H.age[i] >= 15:
+                people = [i] + followers
+                if tr.depart(v, people, dest_b=dest_b if dest_b >= 0 else (-1 if exit_idx >= 0 else int(sim.world.b_tree.query((tx, ty))[1])),
+                             dest_exit=exit_idx):
+                    sim.log.ev("drive", a=i, v=int(v), to=dest_b if dest_b >= 0 else None, exit=exit_idx if exit_idx >= 0 else None,
+                               n=len(people))
+                    left = [f for f in followers if f not in sim.V.occ.get(v, [])]
+                    for f in left:     # no seat: they walk
+                        self._walk(f, tx, ty, dest_b, exit_idx, [])
+                    return
+        self._walk(i, tx, ty, dest_b, exit_idx, followers)
+
+    def _walk(self, i, tx, ty, dest_b, exit_idx, followers) -> None:
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        w = sim.world
+        if H.mode[i] == M_INSIDE:
+            if not self.exit_building(i):
+                return
+            for f in followers:
+                if H.alive[f] and H.mode[f] == M_INSIDE:
+                    self.exit_building(f)
+        x0, y0 = float(H.x[i]), float(H.y[i])
+        pts: list[tuple[float, float]] = []
+        boat_idx = -1
+        src_island = H.b[i] >= 0 and wb["island"][H.b[i]] or w.water_at(x0, y0) or self._on_island(x0, y0)
+        dst_island = dest_b >= 0 and bool(wb["island"][dest_b])
+        marina = w.pois.get("marina", -1)
+        if src_island and not dst_island and marina >= 0:
+            pts.append((float(wb["x"][marina]), float(wb["y"][marina])))
+            boat_idx = 0
+            x0, y0 = pts[-1]
+        if dst_island and marina >= 0:
+            pts += self._land_route(x0, y0, float(wb["x"][marina]), float(wb["y"][marina]))
+            boat_idx = len(pts)
+            pts.append((tx, ty))
+        else:
+            pts += self._land_route(x0, y0, tx, ty)
+        if not pts:
+            pts = [(tx, ty)]
+        H.path[i] = deque(pts)
+        if boat_idx >= 0:
+            self.boat_leg[i] = boat_idx
+        else:
+            self.boat_leg.pop(i, None)
+        H.dest_x[i], H.dest_y[i] = pts[0]
+        H.target_b[i] = dest_b
+        H.mode[i] = M_WALK
+        H.moving[i] = True
+        H.b[i] = -1
+        self.exit_target = getattr(self, "exit_target", {})
+        self.exit_target[i] = exit_idx
+        speed = sim.walk_speed(i)
+        for f in followers:
+            if H.alive[f]:
+                self.tow[f] = i
+                H.mode[f] = M_WALK
+                H.b[f] = -1
+                H.moving[f] = True
+                speed = min(speed, sim.walk_speed(f))
+        H.speed[i] = speed
+
+    def _on_island(self, x, y) -> bool:
+        lk = self.sim.world.lake
+        return math.hypot(x - lk.get("island_x", -1e9), y - lk.get("island_y", -1e9)) < 260
+
+    def _land_route(self, x0, y0, x1, y1) -> list:
+        sim = self.sim
+        w = sim.world
+        if not w.line_crosses_water(x0, y0, x1, y1):
+            return [(x1, y1)]
+        a, b = w.nearest_node(x0, y0), w.nearest_node(x1, y1)
+        nodes = sim.router.path(a, b, drive=False)
+        if nodes is None:
+            return [(x1, y1)]
+        pts = [(float(w.node_x[n]), float(w.node_y[n])) for n in nodes]
+        # thin out the street grid: keep every few nodes unless we are crossing water
+        out = []
+        for k, p in enumerate(pts):
+            if k == 0 or k == len(pts) - 1 or k % 4 == 0:
+                out.append(p)
+            elif out and w.line_crosses_water(out[-1][0], out[-1][1], pts[min(k + 1, len(pts) - 1)][0], pts[min(k + 1, len(pts) - 1)][1]):
+                out.append(p)
+        out.append((x1, y1))
+        return out
+
+    def exit_building(self, i: int) -> bool:
+        """Leave the building on foot. Zombies inside or outside may be in the way."""
+        sim = self.sim
+        H, Z = sim.H, sim.Z
+        b = int(H.b[i])
+        if b < 0:
+            return True
+        wb = sim.world.b
+        if wb["type"][b] == B_BUNKER:
+            parent = int(wb["parent"][b])
+            sim.move_inside(i, parent, 0)
+            b = parent
+        fl = int(H.floor[i])
+        knows = H.work[i] == b or H.home[i] == b
+        attackers = np.zeros(0, np.int64)
+        if sim.z_in_b[b] > 0:
+            zs = sim.zombies_in(b)
+            on_path = zs[Z.floor[zs] <= fl] if not knows else zs[Z.floor[zs] == fl]
+            if knows and fl > 0 and int(wb["floors"][b]) > 1:
+                on_path = on_path[: max(0, len(on_path) // 3)]   # the back stairwell
+            attackers = on_path[:6]
+            sim.b_open[b] = True
+        press = sim.b_pressure[b]
+        if press > 0:
+            pz = sim.pressing_at(b)
+            k = int(min(len(pz), max(1, press // (8 if sim.is_night else 4)), 6))
+            if H.knows_sound_rule[i] or knows:
+                k = k // 2
+            attackers = np.concatenate([attackers, pz[:k]]) if k else attackers
+        H.b[i] = -1
+        H.mode[i] = M_WALK
+        H.floor[i] = 0
+        H.x[i] = wb["x"][b] + sim.rng.uniform(-15, 15)
+        H.y[i] = wb["y"][b] + sim.rng.uniform(-15, 15)
+        sim.b_occ[b] -= 1
+        sim.occ_dirty = True
+        if len(attackers):
+            from .combat import resolve
+            resolve(sim, i, attackers, indoors=True)
+        return bool(H.alive[i])
+
+    # ------------------------------------------------------------ walking (vectorized)
+    def tick_walkers(self) -> None:
+        sim = self.sim
+        H = sim.H
+        dt = sim.dt_s
+        walk = np.flatnonzero(H.alive & (H.mode == M_WALK) & H.moving & (self.tow < 0))
+        if len(walk):
+            spd = np.where(H.speed[walk] > 0, H.speed[walk], 1.0)
+            if sim.is_night:
+                spd = spd * 0.8
+            remaining = spd * dt
+            for _ in range(4):
+                if len(walk) == 0:
+                    break
+                dx = H.dest_x[walk] - H.x[walk]
+                dy = H.dest_y[walk] - H.y[walk]
+                d = np.hypot(dx, dy) + 1e-6
+                st = np.minimum(d, remaining)
+                H.x[walk] += dx / d * st
+                H.y[walk] += dy / d * st
+                H.dist[walk] += st
+                remaining = remaining - st
+                reached = (d - st) < 1.0
+                if not reached.any():
+                    break
+                nxt_walk, nxt_rem = [], []
+                for k in np.flatnonzero(reached):
+                    i = int(walk[k])
+                    if self._next_waypoint(i):
+                        nxt_walk.append(i)
+                        nxt_rem.append(remaining[k])
+                walk = np.array(nxt_walk, np.int64)
+                remaining = np.array(nxt_rem, np.float32)
+        # followers walk with their leader
+        f = np.flatnonzero(H.alive & (self.tow >= 0))
+        if len(f):
+            L = self.tow[f]
+            ok = H.alive[L] & ((H.mode[L] == M_WALK) | (H.mode[L] == M_INSIDE))
+            for k in np.flatnonzero(~ok):
+                i = int(f[k])
+                self.tow[i] = -1
+                H.moving[i] = False
+                H.decide_now[i] = True
+            f, L = f[ok], L[ok]
+            walking = H.mode[L] == M_WALK
+            fw, lw = f[walking], L[walking]
+            H.x[fw] = H.x[lw] + sim.rng.uniform(-4, 4, len(fw)).astype(np.float32)
+            H.y[fw] = H.y[lw] + sim.rng.uniform(-4, 4, len(fw)).astype(np.float32)
+            H.dist[fw] += H.speed[lw] * dt * 0.5
+            for i, l in zip(f[~walking], L[~walking]):
+                self.tow[i] = -1
+                H.moving[i] = False
+                if H.mode[i] == M_WALK:
+                    sim.arrive_at_building(int(i), int(H.b[l]))
+
+    def _next_waypoint(self, i: int) -> bool:
+        """Reached a waypoint. Returns True if there is another to walk to."""
+        sim = self.sim
+        H = sim.H
+        p = H.path.get(i)
+        if p:
+            p.popleft()
+            bl = self.boat_leg.get(i)
+            if bl is not None:
+                self.boat_leg[i] = bl - 1
+        if p:
+            if self.boat_leg.get(i) == 0:
+                # crossing the lake: needs a boat where we are
+                if not sim.take_boat(i):
+                    H.moving[i] = False
+                    H.path.pop(i, None)
+                    H.decide_now[i] = True
+                    return False
+            H.dest_x[i], H.dest_y[i] = p[0]
+            return True
+        H.path.pop(i, None)
+        H.moving[i] = False
+        ex = getattr(self, "exit_target", {}).pop(i, -1)
+        tb = int(H.target_b[i])
+        if ex >= 0:
+            sim.reach_county_line(i, ex)
+        elif tb >= 0:
+            sim.arrive_at_building(i, tb)
+        else:
+            H.decide_now[i] = True
+        return False
+
+    # ------------------------------------------------------------ specific actions
+    def _flee(self, i: int) -> None:
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        b = int(H.b[i])
+        if b >= 0 and int(wb["floors"][b]) > 1 and H.floor[i] > 0 and H.nerve_eff(i) < 3.5 and sim.z_in_b[b] > 0:
+            # panicked: run for the lifts, which open in the lobby
+            sim.move_inside(i, b, 0)
+            sim.log.ev("lifts", a=i, bld=b)
+            return
+        dest = sim.nearest_shelter(i, away=True)
+        if dest >= 0:
+            self.travel(i, dest, drive_ok=b >= 0 and sim.z_in_b[b] == 0)
+        elif H.mode[i] == M_WALK:
+            # just run away from them
+            ang = sim.rng.uniform(0, 2 * math.pi)
+            self.travel(i, -1, dest_xy=(float(H.x[i]) + 400 * math.cos(ang), float(H.y[i]) + 400 * math.sin(ang)))
+
+    def _help(self, i: int) -> None:
+        sim = self.sim
+        H = sim.H
+        vuln = sim.vulnerable_nearby(i)[:14]
+        if not vuln:
+            self._flee(i)
+            return
+        g = sim.social.new_group("band", i, vuln, base_b=int(H.b[i]), name=f"led out by {H.name(i)}")
+        for v in vuln:
+            H.aware[v] = True
+            sim.social.adjust(v, i, 1.5, "led us out")
+            if H.b[v] != H.b[i]:
+                continue
+            H.floor[v] = H.floor[i]
+        sim.log.ev("help", a=i, bld=int(H.b[i]), people=list(map(int, vuln)), g=g.gid)
+        self.band_origin = getattr(self, "band_origin", {})
+        self.band_origin[g.gid] = int(H.b[i])
+        self._flee(i)
+
+    def _lure(self, i: int) -> None:
+        sim = self.sim
+        H, Z = sim.H, sim.Z
+        b = int(H.b[i])
+        x, y = float(H.x[i]), float(H.y[i])
+        # throw the noise away from where they are coming from
+        near = sim.zombie_centroid(x, y, 600)
+        if near is None:
+            ang = sim.rng.uniform(0, 2 * math.pi)
+        else:
+            ang = math.atan2(y - near[1], x - near[0]) + sim.rng.normal(0, 0.6) + math.pi / 2 * sim.rng.choice([-1, 1])
+        lx, ly = x + 380 * math.cos(ang), y + 380 * math.sin(ang)
+        r, loud = sim.cfg.sound.tin_cans
+        sim.sound.emit(lx, ly, r, loud, sim.SND["tin_cans"])
+        sim.pending_lures.append((lx, ly))
+        sim.log.ev("lure", a=i, bld=b, x=round(lx), y=round(ly))
+        H.next_decide[i] = sim.tick + 2
+
+    def _bunker(self, i: int, bunker: int) -> None:
+        sim = self.sim
+        H = sim.H
+        if bunker < 0:
+            return
+        parent = int(sim.world.b["parent"][bunker])
+        if H.b[i] != parent or sim.zombies_on_floor(parent, 0) > 0:
+            H.decide_now[i] = True
+            return
+        sim.move_inside(i, bunker, 0)
+        for f in sim.followers_here(i):
+            sim.move_inside(f, bunker, 0)
+        sim.log.ev("bunker", a=i, bld=bunker)
+
+    def _abandon(self, i: int) -> None:
+        sim = self.sim
+        H = sim.H
+        v = int(H.veh[i])
+        if v < 0:
+            return
+        occ = list(sim.V.occ.get(v, []))
+        for p in occ:
+            sim.traffic.leave_vehicle(p, v)
+        sim.log.ev("abandon_car", a=i, v=v, n=len(occ), x=round(float(H.x[i])), y=round(float(H.y[i])))
+        followers = [p for p in occ if p != i and H.alive[p]]
+        for f in followers:
+            if H.group[f] >= 0 and H.group[f] == H.group[i]:
+                self.tow[f] = i
+            else:
+                H.decide_now[f] = True
+        dest = sim.nearest_shelter(i, away=True)
+        if dest >= 0:
+            self._walk(i, float(sim.world.b["x"][dest]), float(sim.world.b["y"][dest]), dest, -1, [])
+            for f in followers:
+                if self.tow[f] == i:
+                    H.mode[f] = M_WALK
+                    H.moving[f] = True
+        H.decide_now[i] = False
+
+    def _confess(self, i: int) -> None:
+        sim = self.sim
+        H = sim.H
+        g = sim.social.groups.get(int(H.group[i]))
+        if g is None:
+            self.start(i, A_ISOLATE)
+            return
+        L = g.leader if g.leader != i else max((m for m in g.members if m != i), key=lambda m: float(H.leadership[m]), default=i)
+        sim.log.ev("confess", a=i, b=L, g=g.gid)
+        if L == i or float(H.compassion[L]) >= 4.5 or sim.social.get(L, i) >= 6:
+            self.isolated[i] = True
+            sim.log.ev("locked_away", a=i, b=L)
+            for m in g.members:
+                if m != i:
+                    sim.social.adjust(m, i, 1.0, "told us")
+        else:
+            sim.social.leave(i, why="sent away after a bite")
+            sim.log.ev("exiled", a=i, b=L)
+            dest = sim.nearest_shelter(i, away=True)
+            if dest >= 0:
+                self.travel(i, dest)
+
+    # ------------------------------------------------------------ ongoing effects
+    def tick_ongoing(self) -> None:
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        act = H.action
+        busy = np.flatnonzero(H.alive & (H.mode == M_INSIDE) & np.isin(act, (A_FIGHT, A_FORTIFY, A_FORAGE, A_HARVEST, A_GUARD)))
+        for i in busy:
+            i = int(i)
+            a = int(act[i])
+            b = int(H.b[i])
+            if a == A_FIGHT:
+                self._shoot_from_building(i, b)
+            elif a == A_FORTIFY:
+                hp_max = float(wb["hp"][b]) * 2.5
+                if sim.b_hp[b] < hp_max and sim.tick < self.until[i]:
+                    sim.b_hp[b] = min(hp_max, sim.b_hp[b] + 1.2 + 0.25 * float(H.mechanic[i]) + 0.1 * float(H.fitness[i]))
+                    r, loud = sim.cfg.sound.hammering
+                    sim.sound.emit(wb["x"][b], wb["y"][b], r, loud, sim.SND["hammering"], b)
+                    sim.b_noise_tick[b] = sim.tick
+                else:
+                    H.action[i] = A_STAY
+            elif a == A_FORAGE:
+                if sim.tick < self.until[i] and not sim.is_night:
+                    y = 0.010 * (float(H.survival[i]) + float(H.farming[i])) / 2
+                    wb["food"][b] += y
+                    sim.forage_total += y
+                elif sim.tick >= self.until[i]:
+                    H.action[i] = A_STAY
+                    H.farming[i] = min(10.0, float(H.farming[i]) + 0.03)
+            elif a == A_HARVEST:
+                if sim.tick < self.until[i] and wb["crop"][b] > 0:
+                    take = min(float(wb["crop"][b]), float(wb["crop"][b]) / max(1, self.until[i] - sim.tick) + 1)
+                    wb["crop"][b] -= take
+                    wb["food"][b] += take
+                    r, loud = sim.cfg.sound.combine
+                    sim.sound.emit(wb["x"][b] + 150, wb["y"][b] + 100, r, loud, sim.SND["combine"], b)
+                    sim.b_noise_tick[b] = sim.tick
+                else:
+                    H.action[i] = A_STAY
+                    sim.log.ev("harvest_end", a=i, bld=b, food=round(float(wb["food"][b])))
+        # deputies at a roadblock are outdoors
+        guards = np.flatnonzero(H.alive & (act == A_GUARD) & (H.mode == M_WALK) & ~H.moving)
+        sim.update_roadblocks(guards)
+
+    def _shoot_from_building(self, i: int, b: int) -> None:
+        sim = self.sim
+        H, Z = sim.H, sim.Z
+        if H.ammo[i] <= 0 or H.gun[i] == 0:
+            if sim.b_ammo_take(b, i):
+                return
+            H.action[i] = A_STAY
+            H.decide_now[i] = True
+            return
+        if sim.b_pressure[b] <= 0:
+            return
+        pz = sim.pressing_at(b)
+        if len(pz) == 0:
+            return
+        shots = int(min(H.ammo[i], 3 + float(H.firearm[i]) * 0.6))
+        p_hit = min(0.9, 0.3 + 0.055 * float(H.firearm[i])) * (0.6 if sim.is_night else 1.0)
+        kills = min(len(pz), int(sim.rng.binomial(shots, p_hit)))
+        H.ammo[i] -= shots
+        sim.gunshot(float(H.x[i]), float(H.y[i]), b)
+        if kills:
+            dead = pz[:kills]
+            Z.alive[dead] = False
+            H.kills[i] += kills
+            H.recent_kills[i] += kills
+            sim.counters["zombies_destroyed"] += kills
+            sim.on_zombies_destroyed(i, dead)
+            H.firearm[i] = min(10.0, float(H.firearm[i]) + 0.002 * kills)

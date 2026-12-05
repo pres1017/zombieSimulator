@@ -1,0 +1,142 @@
+"""Checks that follow the plan's phase "done when" lines, on a small county."""
+from __future__ import annotations
+
+import gzip
+import hashlib
+from collections import Counter
+
+import numpy as np
+import pytest
+
+from zombiesim.config import load_config
+from zombiesim.constants import *  # noqa: F403
+from zombiesim.sim import Sim
+
+SMALL = ["county.population=6000", "run.snapshot_every_ticks=0", "run.progress_every_ticks=0"]
+
+
+def small_sim(tmp_path=None, extra=()):
+    cfg = load_config(None, SMALL + list(extra))
+    return Sim(cfg, out_dir=tmp_path, verbose=False)
+
+
+@pytest.fixture(scope="module")
+def sim():
+    return small_sim()
+
+
+def test_world_is_connected_and_routable(sim):
+    w = sim.world
+    hosp = w.b["node"][w.pois["hospital"]]
+    for e in w.exits[:6]:
+        assert sim.router.path(int(hosp), int(e["node"])) is not None
+    # every home can reach the hospital
+    rng = np.random.default_rng(0)
+    for b in rng.choice(w.residences, 40):
+        assert sim.router.path(int(w.b["node"][b]), int(hosp), drive=False) is not None
+
+
+def test_island_is_offshore(sim):
+    w = sim.world
+    isl = w.pois["island_cabin"]
+    x, y = float(w.b["x"][isl]), float(w.b["y"][isl])
+    ang = np.linspace(0, 2 * np.pi, 36)
+    assert w.water_at(x + 350 * np.cos(ang), y + 350 * np.sin(ang)).all()
+
+
+def test_same_seed_same_log(tmp_path):
+    digests = []
+    for k in range(2):
+        s = small_sim(tmp_path / f"r{k}", ["run.days=1"])
+        for _ in range(160):
+            s.step()
+        s.log.close()
+        with gzip.open(tmp_path / f"r{k}" / "events.jsonl.gz", "rb") as f:
+            digests.append(hashlib.sha256(f.read()).hexdigest())
+    assert digests[0] == digests[1]
+
+
+def test_full_pipeline_run_and_mine(tmp_path, capsys):
+    from zombiesim.miner import mine_run, print_life, print_report
+    s = small_sim(tmp_path, ["run.days=1", "run.snapshot_every_ticks=12"])
+    summary = s.run()
+    assert summary["ticks"] == s.ticks_per_day
+    m = mine_run(tmp_path, top=5)
+    assert m["top"]
+    print_report(m)
+    print_life(tmp_path, m["top"][0]["id"])
+    out = capsys.readouterr().out
+    assert "Lives worth watching" in out and "END:" in out
+    from zombiesim.render import render_map
+    assert render_map(tmp_path, day=0.5).exists()
+    # the viewer's API reads the same run
+    from zombiesim.viewer.server import Run
+    run = Run(tmp_path)
+    p = run.person(m["top"][0]["id"])
+    assert p["name"] and p["timeline"]
+    assert len(run.day_bin(0)) > 100
+    assert run.meta_json()["population"] == 6000
+
+
+def test_sound_gathers_a_crowd():
+    s = small_sim()
+    Z = s.Z
+    rng = np.random.default_rng(3)
+    cx, cy = s.world.width * 0.8, s.world.height * 0.85
+    for _ in range(300):
+        a, r = rng.uniform(0, 2 * np.pi), rng.uniform(300, 1400)
+        x, y = cx + r * np.cos(a), cy + r * np.sin(a)
+        if not s.world.deep_at(x, y):
+            Z.spawn(x, y, -1, 0, -1, 0)
+    d0 = np.hypot(Z.x[:Z.n] - cx, Z.y[:Z.n] - cy)
+    for _ in range(36):                       # three hours of a generator
+        s.sound.emit(cx, cy, 1500, 1.0, s.SND["generator"])
+        s.sound.build()
+        from zombiesim import zombies
+        zombies.step(s)
+    a = Z.alive[:Z.n]
+    d1 = np.hypot(Z.x[:Z.n] - cx, Z.y[:Z.n] - cy)
+    assert np.median(d1[a]) < np.median(d0) * 0.35
+
+
+def test_deep_water_drowns_but_creek_does_not():
+    s = small_sim()
+    lk = s.world.lake
+    # walk a zombie into the lake from the island's direction
+    z = s.Z.spawn(lk["island_x"] + 900, lk["island_y"], -1, 0, -1, 0)
+    s.Z.state[z] = Z_SEEK
+    s.Z.tx[z], s.Z.ty[z] = lk["island_x"], lk["island_y"]
+    from zombiesim import zombies
+    for _ in range(20):
+        s.sound.build()
+        zombies.step(s)
+    assert not s.Z.alive[z]
+
+
+def test_nerve_changes_the_choice():
+    """Two people in the same spot under siege, nerve 2 vs nerve 9, choose differently."""
+    s = small_sim()
+    H = s.H
+    b = s.world.pois["gunshop"]
+    picks = {2: Counter(), 9: Counter()}
+    for nerve in (2, 9):
+        for trial in range(60):
+            i = 100 + trial
+            s.move_inside(i, b, 0)
+            H.aware[i] = True
+            H.nerve[i] = nerve
+            H.fear[i] = 6.0
+            H.gun[i] = 2
+            H.ammo[i] = 500
+            H.firearm[i] = 8
+            H.group[i] = -1
+            s.b_pressure[b] = 80
+            c = s.ai.context(i)
+            opts = s.ai.options(i, c)
+            avail = [o for o in opts if o[2] <= c.ne]
+            best = max(avail, key=lambda o: o[1])[0]
+            picks[nerve][A_NAMES[best]] += 1
+    low, high = picks[2].most_common(1)[0][0], picks[9].most_common(1)[0][0]
+    assert low != high
+    assert "fight" in picks[9]
+    assert picks[2]["fight"] == 0

@@ -1,0 +1,22 @@
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# run outputs (large; regenerate with `python -m zombiesim run`)
+runs/
+sweeps/
+*.log
+
+# the old Vite prototype that shares this folder (not part of this project)
+/node_modules/
+/dist/
+/public/
+/src/
+/styles/
+/index.html
+/package.json
+/package-lock.json
+/vite.config.js

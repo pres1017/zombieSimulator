@@ -1,0 +1,205 @@
+# zombiesim
+
+A headless simulation of a zombie outbreak in one county, from a single bite,
+over 100 days, that produces stories nobody scripted. Built from the
+*Navarro County Zombie Outbreak Sim Plan*.
+
+The core writes a log; a story miner (and later a map viewer) only read it.
+
+```
+                 config + seed
+                       |
+   +-------------------v--------------------+
+   |  core (one tick, five fixed steps)      |
+   |  1 world   2 sound   3 dead   4 living   |
+   |  5 encounters / bites / needs / social  |
+   +-------------------+--------------------+
+                       | events.jsonl.gz, lives.jsonl.gz, frames/
+           +-----------+-----------+
+           v                       v
+      story miner              map viewer (next)
+```
+
+## Quick start
+
+```powershell
+uv venv .venv --python 3.12
+uv pip install --python .venv -e . matplotlib pytest
+.venv\Scripts\python -m zombiesim run --seed 1            # full 100 days
+.venv\Scripts\python -m zombiesim run --seed 1 --days 10  # shorter
+.venv\Scripts\python -m zombiesim mine runs\seed_0001      # lives worth watching
+.venv\Scripts\python -m zombiesim mine runs\seed_0001 --person 1234   # one life, in full
+.venv\Scripts\python -m zombiesim sweep --seeds 20 --days 30 --workers 4
+.venv\Scripts\python -m zombiesim map runs\seed_0001 --day 3   # debug PNG
+```
+
+Any config value can be overridden: `-s zombies.shamble_mps=0.5 -s county.population=30000`.
+
+## The county
+
+`county.source: synthetic` generates **Tallis County, Texas**, a fictional
+county shaped like Navarro: ~52 km square, 57,200 people, a county seat
+(Ashford) on I-45, a creek just north of downtown with a handful of bridges,
+three small towns on state highways, four crossroads hamlets, a grid of
+county roads with ~5,000 farms strung along them, a reservoir with an
+island ~600 m offshore, and stock ponds. Hand-placed-style POIs are
+generated, not hand-placed: a hospital, sheriff's office, a gun shop with a
+bunker (generator on a timer), a wholesale food depot beside the
+interstate (fenced, floodlights), pharmacies, a radio station, a marina,
+the island cabin, and a handful of prepper bunkers on farms.
+
+`county.world_seed` fixes the map; `run.seed` varies the people and the
+outbreak. So sweeps run many stories in the same place.
+
+An OpenStreetMap loader (`county.source: osm`) only has to produce the same
+`World` fields (water raster, road graph, building table). That is where the
+plan's `gaps.yaml` workflow belongs; the synthetic county has no gaps.
+
+## How it works
+
+**Sound is the whole game** (`sound.py`, `zombies.py`). Every tick, emitters
+(engines, gunshots, dogs, screams, generators, talking leaking from
+buildings, a combine, an air horn, tin cans on a string) are stamped onto a
+100 m grid; each cell remembers its loudest source. Zombies walk toward what
+they hear, remember it with fading interest, chase people they can see at
+short range (35 m by day, 12 m at night), go toward lights at night only if
+they hear nothing, stand still in silence, and fall in with neighbors that
+are moving (Vicsek-style flocking), which is what makes a quiet crowd drift
+as one mass. Deep water (lake, ponds) drowns them; the creek does not. At a
+building they have heard noise from, they press; above the walls' holding
+capacity the barricade breaks and they pour in, floor by floor.
+
+**Character comes from a few numbers** (`humans.py`, `population.py`).
+Everyone has nerve, fitness, and skills (firearm, melee, medical, driving,
+farming, mechanic, leadership, survival), plus traits (compassion,
+sociability, trust learning rate, independence, violence, attachment to
+home). Jobs shape them: deputies, nurses, truckers, farmers, the gun shop
+owner.
+
+**Utility AI** (`ai.py`). Each decision builds a short list of options from
+the situation, scores each as base x stat fit x situation, drops the ones
+whose nerve requirement is above the person's *effective* nerve (fear eats
+nerve), and picks with weighted randomness (`score ** (1/T)`). The log
+records the list, the scores, what fear cut, and the pick. Options include:
+stay, fortify, reunite with family, evacuate, flee, fight, hide, freeze,
+scavenge, seek medical help, seek a safe place heard about, go rural, help
+others out, seek company, forage/fish, harvest (loud), lure the dead away
+with noise, go to the bunker, off-road out of a jam, abandon the car, man a
+roadblock, answer a radio call for help, and, once bitten and once they
+know what a bite means, isolate / hide it / confess.
+
+**Nobody can see the infection timer.** A bite draws a hidden timer
+(lognormal, median ~3 h). On the first night nobody knows what a bite means;
+people learn it by watching someone turn, or from the alert hours later.
+Deputies at bridge roadblocks look for bites and sometimes find them.
+
+**People change.** Nerve rises with threats survived and falls with trauma;
+skills rise with use. Trust is directed and per pair, 0-10, moved by events
+and scaled by each person's own learning rate. Trust numbers persist after
+the other person is gone.
+
+**Groups, knowledge, radio** (`social.py`). Households form family groups;
+someone with high nerve and compassion can lead strangers out of a building.
+Places become known by visiting, by talk among people sharing a building, by
+two-way radio between family members apart, and by enclave broadcasts.
+Settled crowds of unrelated people become enclaves with a leader, a gate
+rule (skill threshold that tightens as food runs low), noise discipline once
+the leader understands sound, and raids on places members have talked
+about. Homeowners decide whether to take in a stranger at the door.
+
+**The world breaks on schedule** (`sim.py`). The authorities issue an alert
+(evacuate by I-45 north) hours after the 911 calls start; the sheriff puts
+roadblocks on the bridges; the state seals the county line six hours later
+for three weeks; phones overload; the power fails on a random day 9-12 and
+the water a few days after. Traffic (`traffic.py`) is a queue per road
+segment, so one crash on the interstate backs up thousands of idling,
+audible cars.
+
+## Output
+
+`runs/seed_NNNN/`
+- `events.jsonl.gz` - every event (`{"t": tick, "k": kind, ...}`)
+- `lives.jsonl.gz` - one summary per person who became aware
+- `people.jsonl.gz` - everyone's name, job, starting stats and traits
+- `summary.json` - counters and the daily survivor curve
+- `world.npz`, `world.json` - the map, for the viewer
+- `frames/day_NNN.npz` - hourly positions of the living and the dead, delta-encoded
+  (each frame holds only rows that changed; the first frame of each day holds everyone)
+
+## Viewer
+
+```powershell
+.venv\Scripts\python -m zombiesim view runs\seed_0002
+```
+
+Then open http://127.0.0.1:8765/. The first open of a run indexes its event
+log into `runs/<run>/viewer.db` (about 1.5 minutes and ~450 MB for a
+57,200-person run) and converts the frames in the background.
+
+- **Map**: drag to pan, wheel to zoom. Blue = the living, red = the dead,
+  rings = recent events (bites, deaths, breaches, raids, decoys...).
+  "Reveal hidden infections" shows the bitten in orange: the timer only the
+  sim can see.
+- **Time**: play/pause (space), ±1 hour (arrow keys), ±1 day (shift+arrow),
+  or click the survivor curve. Frames are hourly; movement between them is
+  interpolated.
+- **Stories**: the story miner's top lives. Click one to follow them.
+- **Person**: click any dot (or search a name). The camera follows them,
+  and after they die, it follows what they became. The card shows stats
+  (start → end), traits, what they are doing now, their latest decision with
+  each option's score and the options fear struck off the list, trust in
+  others as of the current moment, and their whole life as a timeline you can
+  click to jump to.
+- **Events**: the last 24 hours of notable events, clickable.
+
+The page is static (`zombiesim/viewer/static`); the server
+(`zombiesim/viewer/server.py`) only reads the run folder.
+
+## Story mining
+
+`zombiesim mine` scores every life: days survived (weighted toward low
+stats), big stat changes, big trust drops, low-scoring picks and options cut
+by fear, kills and saves, the moments that make a story (leading people out,
+raids, gates, decoys, confessing a bite, dying within reach of safety), and
+a bonus for crossing paths with other high scorers. `--person` prints the
+whole life as a timeline, including each decision's option list.
+
+## Tests
+
+`pytest` checks the plan's "done when" lines on a small county: same seed
+gives the same log; every home can route to the hospital and every exit;
+the island is offshore; a generator gathers a crowd; deep water drowns;
+nerve 2 and nerve 9 in the same spot under siege choose differently.
+
+## Performance
+
+A full 100-day run of 57,200 people takes about an hour on one core
+(~70 s per sim day during the first two weeks, ~20 s per day late on, when
+few are left). Sweeps run seeds in parallel processes. Turn off frames
+(`-s run.snapshot_every_ticks=0`) and decision logging
+(`-s run.log_decisions=none`) for faster, smaller sweep runs.
+
+## What a run looks like (seed 1)
+
+Living, not infected: day 1 52,909 · day 3 42,107 · day 7 31,457 ·
+day 14 22,618 · day 25 11,648 · day 50 6,349 · day 100 2,807. About 1,600
+people get out before (and after) the cordon; ~20,000 dead are still
+walking at the end.
+
+## Known gaps / tuning knobs
+
+- **Hordes**: crowds of 500-1,000 form in town and at the cordoned county
+  line, but the video's single 6,000-strong horde needs a sound that persists
+  for weeks plus stronger flocking (`zombies.follow_prob`,
+  `zombies.drift_stop_prob`, `sound.generator`).
+- **Enclaves** are common (a hundred or more small ones early on). The
+  threshold is `social.enclave_min_size`.
+- **Combat** is one dice roll per tick per person; no ammunition types, no
+  injuries from falls, no vehicles as weapons.
+- No weather, seasons, or crop growth: it is always early December.
+
+## Open questions (from the plan) and what this build does
+
+- Tick length: 5 minutes (configurable).
+- Vision: sound plus a short fixed sight range; no vision cone.
+- Separate repo, Canticle's event-log/viewer split copied in spirit.

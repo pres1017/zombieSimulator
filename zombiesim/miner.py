@@ -1,0 +1,406 @@
+"""Story mining: find the lives worth watching in a run, and tell them.
+
+The interesting-life score follows the plan:
+  * days survived, weighted toward surviving with low stats
+  * big stat changes (nerve 3 -> 5) and big trust drops (7 -> 1)
+  * meeting other high-scoring people (stories cross over)
+  * picking an option that scored low, or having one cut by fear
+  * dying within reach of safety
+  * plus the moments that make a story: leading people out, raids, gates,
+    decoys, confessing a bite, being taken in or turned away.
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import math
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+
+from .constants import B_NAMES
+
+LIST_KEYS = ("people", "members", "party", "defenders", "occupants", "deputies", "told")
+
+# Moments where being merely named (a party list, the people led out) also counts, at 40%.
+SHARED = {"help", "led_out", "raid", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave"}
+
+MOMENT_WEIGHTS = {
+    "help": 8, "led_out": 6, "raid": 6, "raid_planned": 4, "decoy": 20, "isolate": 6, "locked_away": 6,
+    "confess": 5, "exiled": 6, "conceal": 3, "lure": 2, "harvest_start": 3, "took_in": 2, "refused": 1,
+    "gate": 1, "turned_back": 4, "turned_back_cordon": 2, "escaped": 5, "offroad": 5, "bunker": 4,
+    "enclave": 6, "rules": 3, "gate_policy": 3, "walked_out": 5, "radio_help": 5, "treated": 1.5,
+    "lifts": 2, "new_leader": 2, "group_leave": 1.5, "roadblock_overrun": 3, "abandon_car": 1,
+    "learn_rule": 2, "wound_infected": 2, "breach": 3, "boat": 2, "start": 6,
+}
+CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
+        "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
+        "abandon_car": 2, "learn_rule": 2, "turned_back_cordon": 4, "offroad": 10, "enclave": 12}
+
+
+class Gazetteer:
+    """Turns building ids and coordinates into words."""
+
+    def __init__(self, run_dir: Path):
+        meta = json.loads((run_dir / "world.json").read_text(encoding="utf-8"))
+        z = np.load(run_dir / "world.npz")
+        self.towns = meta["towns"]
+        self.names = {int(k): v for k, v in meta["b_names"].items()}
+        self.btype = z["b_type"]
+        self.bx = z["b_x"]
+        self.by = z["b_y"]
+        self.tick_minutes = 5.0
+        self.start_min = 20 * 60.0
+        # homes are named after the family that lives there: "the Hughes farm"
+        self.family = {}
+        pf = run_dir / "people.jsonl.gz"
+        if pf.exists():
+            with gzip.open(pf, "rt", encoding="utf-8") as f:
+                for line in f:
+                    r = json.loads(line)
+                    self.family.setdefault(r["home"], r["name"].split()[-1])
+
+    def place(self, x: float, y: float) -> str:
+        best, bd = None, 1e18
+        for t in self.towns:
+            d = math.hypot(t["x"] - x, t["y"] - y) - t["r"]
+            if d < bd:
+                best, bd = t, d
+        if bd < 300:
+            return best["name"]
+        ang = math.degrees(math.atan2(y - best["y"], x - best["x"]))
+        dirs = ["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"]
+        return f"{math.hypot(x - best['x'], y - best['y']) / 1000:.0f} km {dirs[int(((ang + 22.5) % 360) // 45)]} of {best['name']}"
+
+    def building(self, b) -> str:
+        if b is None or b < 0:
+            return "outdoors"
+        b = int(b)
+        if b in self.names:
+            return self.names[b]
+        t = B_NAMES.get(int(self.btype[b]), "building")
+        where = self.place(float(self.bx[b]), float(self.by[b]))
+        if b in self.family and t in ("house", "farm", "cabin"):
+            return f"the {self.family[b]} {t} in {where}" if "km" not in where else f"the {self.family[b]} {t}, {where}"
+        art = "an" if t[0] in "aeiou" else "a"
+        return f"{art} {t} in {where}" if "km" not in where else f"{art} {t} {where}"
+
+    def clock(self, t: int) -> str:
+        m = self.start_min + t * self.tick_minutes
+        return f"day {int(m // 1440):>2} {int(m % 1440 // 60):02d}:{int(m % 60):02d}"
+
+
+def _events(run_dir: Path):
+    with gzip.open(run_dir / "events.jsonl.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            yield json.loads(line)
+
+
+def _who(e) -> list:
+    out = []
+    for k in ("a", "b"):
+        v = e.get(k)
+        if isinstance(v, int) and v >= 0:
+            out.append(v)
+    for k in LIST_KEYS:
+        v = e.get(k)
+        if isinstance(v, list):
+            out.extend(int(x) for x in v if isinstance(x, int))
+    return out
+
+
+def _load_lives(run_dir: Path) -> dict:
+    lives = {}
+    with gzip.open(run_dir / "lives.jsonl.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            r = json.loads(line)
+            lives[r["id"]] = r
+    return lives
+
+
+def mine_run(run_dir: Path, top: int = 10) -> dict:
+    run_dir = Path(run_dir)
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    lives = _load_lives(run_dir)
+    gz = Gazetteer(run_dir)
+    tpd = 1440 / gz.tick_minutes
+    moments = defaultdict(lambda: defaultdict(float))
+    partners = defaultdict(lambda: defaultdict(int))
+    cut = defaultdict(int)
+    bites_known = {}
+    safety_deaths = {}
+    big_food = None
+    for e in _events(run_dir):
+        k = e["k"]
+        if k == "decide":
+            if e.get("cut"):
+                cut[e["a"]] += 1
+            continue
+        who = _who(e)
+        if not who:
+            continue
+        w = MOMENT_WEIGHTS.get(k, 0)
+        if w:
+            actor = e.get("a")
+            if isinstance(actor, int):
+                moments[actor][k] += w
+            if k in SHARED:
+                for p in who[:30]:
+                    if p != actor:
+                        moments[p][k] += w * 0.4
+        if k in ("trust", "treated", "took_in", "gate", "group_join", "raid", "led_out", "confess", "locked_away"):
+            a, b = e.get("a"), e.get("b")
+            if isinstance(a, int) and isinstance(b, int):
+                partners[a][b] += 1
+                partners[b][a] += 1
+            if k in ("raid", "led_out") and isinstance(a, int):
+                for p in _who(e):
+                    if p != a:
+                        partners[a][p] += 1
+                        partners[p][a] += 1
+        if k == "death" and e.get("cause") not in ("turned",):
+            safety_deaths[e["a"]] = (e.get("x"), e.get("y"))
+    # died within reach of safety: a building with lots of food nearby
+    food = None
+    try:
+        z = np.load(run_dir / "world.npz")
+        food = z["b_food"]
+        rich = np.flatnonzero(food > 150)
+        rx, ry = z["b_x"][rich], z["b_y"][rich]
+    except Exception:
+        rich = None
+
+    base = {}
+    for i, r in lives.items():
+        s0, s1 = r["stats0"], r["stats1"]
+        low = (10 - (s0["nerve"] + s0["fitness"]) / 2) / 10
+        days = min(r["days"], 100)
+        score = days * 0.35 * (1 + low)
+        if r["alive"] and days > 20:
+            score += 6 * (1 + low)
+        dn = s1["nerve"] - s0["nerve"]
+        score += abs(dn) * 4 + sum(abs(s1[k] - s0[k]) for k in s0 if k != "nerve") * 1.2
+        score += r["max_trust_drop"] * 1.6
+        score += min(15, r["against_odds"]) * 0.8 + min(10, cut[i]) * 0.5
+        score += math.log1p(r["kills"]) * 2.0 + r["saves"] * 2.5 + math.log1p(r["near_miss"]) * 1.2
+        mm = moments.get(i, {})
+        score += sum(min(v, CAPS.get(k, 40)) for k, v in mm.items())
+        if i in safety_deaths and rich is not None:
+            x, y = safety_deaths[i]
+            if x is not None and len(rich) and float(np.min(np.hypot(rx - x, ry - y))) < 120:
+                score += 8
+                mm = dict(mm)
+                mm["died_near_safety"] = 8
+        if r["escaped"]:
+            score += 3
+        base[i] = (score, mm)
+    # stories cross over
+    final = {}
+    for i, (s, mm) in base.items():
+        ps = partners.get(i, {})
+        cross = sorted((base[p][0] for p in ps if p in base), reverse=True)[:4]
+        final[i] = s + 0.12 * sum(cross)
+    ranked = sorted(final, key=lambda i: -final[i])[:top]
+    out = []
+    for i in ranked:
+        r = lives[i]
+        s0, s1 = r["stats0"], r["stats1"]
+        changes = {k: (s0[k], s1[k]) for k in s0 if abs(s1[k] - s0[k]) >= 0.8}
+        mm = base[i][1]
+        out.append({
+            "id": i, "name": r["name"], "age": r["age"], "job": r["job"], "score": round(final[i], 1),
+            "fate": ("alive" if r["alive"] else "escaped the county" if r["escaped"] else r["death"]),
+            "days": r["days"], "kills": r["kills"], "saves": r["saves"], "changes": changes,
+            "nerve0": s0["nerve"], "moments": sorted(((k, round(v, 1)) for k, v in mm.items()), key=lambda kv: -kv[1])[:6],
+            "met": [lives[p]["name"] for p, _ in sorted(partners.get(i, {}).items(), key=lambda kv: -base.get(kv[0], (0,))[0])[:4] if p in lives],
+        })
+    return {"run": str(run_dir), "summary": summary, "top": out}
+
+
+def print_report(m: dict) -> None:
+    s = m["summary"]
+    print(f"\n=== {s['county']}  seed {s['seed']} ===")
+    curve = s.get("curve", [])
+    marks = [c for c in curve if c["day"] in (1, 3, 7, 14, 25, 50, 75, 100)]
+    if marks:
+        print("Living (not infected) in the county:  " + "   ".join(f"day {c['day']}: {c['living']:,}" for c in marks))
+    print(f"End: {s['living']:,} living, {s['zombies']:,} dead walking, {s['escaped']:,} got out.  "
+          f"Power failed day {s['power_fail_day']}, water day {s['water_fail_day']}.")
+    c = s["counters"]
+    print(f"Bites {c['bites']:,}, turned {c['turned']:,}, destroyed {c['zombies_destroyed']:,}, drowned {c['drowned']:,}, "
+          f"crashes {c['crashes']}, breaches {c['breaches']}, raids {c['raids']}, turned away at gates {c['turned_away']}")
+    print("\nLives worth watching:")
+    for k, r in enumerate(m["top"], 1):
+        ch = ", ".join(f"{st} {a:.0f}->{b:.0f}" for st, (a, b) in r["changes"].items())
+        mo = ", ".join(k2 for k2, _ in r["moments"][:5])
+        print(f"{k:>2}. {r['name']} ({r['age']}, {r['job']}) [#{r['id']}]  score {r['score']}")
+        print(f"     {r['fate']} after {r['days']:.1f} days; kills {r['kills']}, saved {r['saves']}"
+              + (f"; {ch}" if ch else "") + (f"\n     moments: {mo}" if mo else "")
+              + (f"\n     crossed paths with: {', '.join(r['met'])}" if r["met"] else ""))
+    print(f"\nRead one in full:  python -m zombiesim mine {m['run']} --person <id>")
+
+
+# ------------------------------------------------------------------ narrative
+def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
+    k = e["k"]
+    nm = lambda p: names.get(p, f"#{p}")  # noqa: E731
+    other = e.get("b")
+    bld = gz.building(e.get("bld")) if "bld" in e else None
+    if k == "start":
+        return f"An ambulance brings {nm(e['a'])} into {bld} with a fever and a bite on his forearm."
+    if k == "aware":
+        return f"Realizes something is very wrong ({e.get('how')})."
+    if k == "decide":
+        opts = ", ".join(f"{o}={s}" for o, s in e.get("opts", []))
+        cutp = f"; fear took {', '.join(e['cut'])} off the list" if e.get("cut") else ""
+        odd = " (an unlikely choice)" if e.get("odd") else ""
+        tgt = f" -> {gz.building(e['tgt'])}" if e.get("tgt") is not None else ""
+        return f"Decides: {e['pick']}{tgt}{odd}.  [nerve {e.get('ne')}, fear {e.get('fear')}; {opts}{cutp}]"
+    if k == "bitten":
+        return f"BITTEN{(' at ' + bld) if bld else ''}. (Hidden timer: {e.get('timer_min')} minutes.)" if e["a"] == me else None
+    if k == "turned":
+        return "Dies and gets back up." if e["a"] == me else None
+    if k == "death":
+        return f"DIES: {e['cause']}, {gz.place(e['x'], e['y'])}{(' (' + bld + ')') if bld else ''}." if e["a"] == me else None
+    if k == "escaped":
+        return f"Crosses the county line ({e.get('exit')}) and is gone." if e["a"] == me else None
+    if k == "drive":
+        return f"Drives{(' to ' + gz.building(e['to'])) if e.get('to') is not None else ' for the county line'} with {e.get('n', 1) - 1} others."
+    if k == "offroad":
+        return "Turns off the jammed road and drives across the fields."
+    if k == "abandon_car":
+        return "Gets out of the car and walks."
+    if k == "help":
+        return f"Gathers {len(e.get('people', []))} people and leads them out of {bld}." if e["a"] == me else f"{nm(e['a'])} leads them out of {bld}."
+    if k == "led_out":
+        return f"Gets {e['n']} people to safety at {bld}." if e["a"] == me else None
+    if k == "lifts":
+        return f"Panics and runs for the lifts in {bld}."
+    if k == "kill":
+        return None
+    if k == "scavenged":
+        got = ", ".join(f"{v} {kk}" for kk, v in e.items() if kk in ("food", "water", "meds", "ammo", "chronic"))
+        return f"Takes {got} from {bld}."
+    if k == "took_in":
+        return f"{nm(e['a'])} takes in {nm(other)} at {bld}." if True else None
+    if k == "refused":
+        return f"{nm(e['a'])} turns {nm(other)} away from {bld}."
+    if k == "gate":
+        return f"At the gate of {bld}: {nm(e['leader'])} {'lets ' + nm(e['a']) + ' in' if e['ok'] else 'turns ' + nm(e['a']) + ' away'}."
+    if k == "enclave":
+        return f"{nm(e['a'])} ends up in charge of {e['size']} people at {bld}" + (f"; gate rule: skill {e['gate']}+." if e.get("gate") else ".")
+    if k == "rules":
+        return f"{nm(e['a'])} sets the rules: no talking after dark, lamps out" + (", no engines." if e.get("no_engines") else ".")
+    if k == "gate_policy":
+        return f"{nm(e['a'])} tightens the gate: skill {e['skill']} or more."
+    if k == "raid_planned":
+        return f"{nm(e['a'])} plans a raid on {bld} (food left: {e.get('food_days')} days a head)."
+    if k == "raid":
+        return f"The raid on {bld}: they take {e.get('food')} days of food, {e.get('hens')} hens, the medicine." + (f" {len(e['killed'])} killed." if e.get("killed") else " Nobody is shot.")
+    if k == "walked_out":
+        return f"{nm(e['a'])} walks out over the raid."
+    if k == "trust":
+        if abs(e.get("d", 0)) < 1.0:
+            return None
+        if e["a"] == me:
+            return f"Trust in {nm(other)}: {e['v']} ({'+' if e['d'] > 0 else ''}{e['d']}, {e['why']})."
+        if e["why"] in ("led us out", "let me in", "treated me", "took me in", "shut the door on me", "turned away", "took them in", "treated them", "raided", "radio"):
+            return None        # the event itself already says it
+        return f"{nm(e['a'])}'s trust in them: {e['v']} ({e['why']})."
+    if k == "learn":
+        how = e.get("via")
+        return f"Hears about {gz.building(e['bld'])} ({how}{(' from ' + nm(other)) if other is not None else ''})." if e["a"] == me else None
+    if k == "learn_rule":
+        return "Works out that the dead follow sound." if e["a"] == me else None
+    if k == "isolate":
+        return "Knows what the bite means, and asks to be shut away from the others." if e["a"] == me else None
+    if k == "conceal":
+        return "Hides the bite." if e["a"] == me else None
+    if k == "confess":
+        return f"Tells {nm(other)} about the bite." if e["a"] == me else f"{nm(e['a'])} confesses a bite."
+    if k == "locked_away":
+        return f"{nm(other)} locks {nm(e['a'])} in."
+    if k == "exiled":
+        return f"{nm(other)} sends {nm(e['a'])} away."
+    if k == "treated":
+        return f"{nm(e['a'])} treats {nm(other)}'s wounds at {bld}."
+    if k == "wound_infected":
+        return "The wound goes bad."
+    if k == "lure":
+        return "Pulls the cord on a string of cans to draw the dead away."
+    if k == "harvest_start":
+        return f"Starts the combine at {bld}."
+    if k == "harvest_end":
+        return "Finishes the harvest."
+    if k == "breach":
+        return f"The dead break into {e.get('name', bld)} ({e.get('pressure')} pressing)."
+    if k == "bunker":
+        return "Climbs down into the bunker and closes the hatch."
+    if k == "radio_help":
+        return "Calls for help on the radio."
+    if k == "decoy":
+        return f"Drives at the horde with the horn held down and leads it toward {e.get('exit')}."
+    if k == "group_formed" and e["a"] == me:
+        n = len(e.get("members", []))
+        if e["kind"] == "enclave":
+            return None       # the enclave event says it better
+        return f"Leads {'an' if e['kind'][0] in 'aeiou' else 'a'} {e['kind']} of {n}."
+    if k == "new_leader":
+        return f"{nm(e['a'])} takes charge."
+    if k == "group_leave" and e["a"] == me:
+        return f"Leaves the group ({e.get('why') or 'goes their own way'})."
+    if k == "turned_back":
+        return "A deputy finds the bite at the roadblock."
+    if k == "turned_back_cordon":
+        return f"Soldiers at the county line ({e.get('exit')}) turn them back."
+    if k == "boat":
+        return "Takes the boat across the lake."
+    if k == "near_miss":
+        return None
+    if k == "radio_pair":
+        return f"Gets a radio link with {nm(other if e['a'] == me else e['a'])}."
+    return None
+
+
+def print_life(run_dir: Path, pid: int) -> None:
+    run_dir = Path(run_dir)
+    gz = Gazetteer(run_dir)
+    names = {}
+    me = None
+    with gzip.open(run_dir / "people.jsonl.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            r = json.loads(line)
+            names[r["id"]] = r["name"]
+            if r["id"] == pid:
+                me = r
+    lives = _load_lives(run_dir)
+    if me is None:
+        print("no such person")
+        return
+    print(f"\n{me['name']}, {me['age']}, {me['job']}  [#{pid}]")
+    print("  start: " + ", ".join(f"{k} {v:.0f}" for k, v in me["stats"].items()))
+    print("  traits: " + ", ".join(f"{k} {v:.1f}" for k, v in me["traits"].items()))
+    print(f"  home: {gz.building(me['home'])}" + (f"; works at {gz.building(me['work'])}" if me["work"] >= 0 else ""))
+    last_pick = None
+    kills_day = defaultdict(int)
+    for e in _events(run_dir):
+        if pid not in _who(e):
+            continue
+        if e["k"] == "kill" and e.get("a") == pid:
+            kills_day[int(e["t"] // 288)] += e.get("n", 1)
+            continue
+        if e["k"] == "decide":
+            if e["pick"] == last_pick and not e.get("cut") and not e.get("odd"):
+                continue
+            last_pick = e["pick"]
+        s = _sentence(e, pid, gz, names)
+        if s:
+            print(f"  {gz.clock(e['t'])}  {s}")
+    if kills_day:
+        print("  kills by day: " + ", ".join(f"day {d}: {n}" for d, n in sorted(kills_day.items())))
+    r = lives.get(pid)
+    if r:
+        ch = ", ".join(f"{k} {r['stats0'][k]:.0f}->{r['stats1'][k]:.0f}" for k in r["stats0"] if abs(r["stats1"][k] - r["stats0"][k]) >= 0.8)
+        fate = "alive" if r["alive"] else "escaped" if r["escaped"] else r["death"]
+        print(f"  END: {fate} after {r['days']} days; {r['kills']} kills, {r['saves']} saved, walked {r['dist_km']} km" + (f"; {ch}" if ch else ""))

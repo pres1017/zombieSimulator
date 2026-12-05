@@ -1,0 +1,425 @@
+"""The dead: cheap vectorized agents.
+
+Rules, in order of priority each tick:
+  1. A zombie that sees a living person outdoors chases them.
+  2. Otherwise it walks toward the loudest sound it hears (remembering it, with
+     interest that fades), and at night toward light if it hears nothing.
+  3. With nothing to hear it stands still, unless the zombies around it are
+     moving, in which case it may fall in and drift with them (flocking).
+  4. Walking into water drowns it.
+  5. At a building it has heard noise from, it presses on the walls. Enough
+     pressure breaks the barricade, and then it goes inside.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from .constants import (Z_CONTAINED, Z_DRIFT, Z_IDLE, Z_INSIDE, Z_PRESS, Z_PURSUE, Z_SEEK,
+                        M_VEHICLE, M_WALK, B_BUNKER)
+
+
+class Zombies:
+    def __init__(self, cap: int):
+        self.cap = cap
+        self.n = 0
+        self.x = np.zeros(cap, np.float32)
+        self.y = np.zeros(cap, np.float32)
+        self.alive = np.zeros(cap, bool)
+        self.state = np.zeros(cap, np.int8)
+        self.tx = np.zeros(cap, np.float32)
+        self.ty = np.zeros(cap, np.float32)
+        self.tb = np.full(cap, -1, np.int32)      # target building
+        self.th = np.full(cap, -1, np.int32)      # pursued human
+        self.interest = np.zeros(cap, np.float32)
+        self.b = np.full(cap, -1, np.int32)       # inside building
+        self.floor = np.zeros(cap, np.int8)
+        self.hx = np.zeros(cap, np.float32)
+        self.hy = np.zeros(cap, np.float32)
+        self.drift_ticks = np.zeros(cap, np.int16)
+        self.person = np.full(cap, -1, np.int32)
+        self.turned_tick = np.zeros(cap, np.int32)
+        self.kills = np.zeros(cap, np.int32)
+        self.bites_this_tick = np.zeros(cap, np.int8)
+
+    def spawn(self, x, y, b, floor, person, tick) -> int:
+        i = self.n
+        if i >= self.cap:
+            raise RuntimeError("zombie capacity exceeded")
+        self.n += 1
+        self.x[i], self.y[i] = x, y
+        self.alive[i] = True
+        self.b[i] = b
+        self.floor[i] = floor
+        self.state[i] = Z_INSIDE if b >= 0 else Z_IDLE
+        self.person[i] = person
+        self.turned_tick[i] = tick
+        self.tb[i] = -1
+        self.th[i] = -1
+        self.interest[i] = 0.0
+        return i
+
+    def count_alive(self) -> int:
+        return int(self.alive[:self.n].sum())
+
+
+def _box3(g: np.ndarray) -> np.ndarray:
+    """Sum over each cell's 3x3 neighborhood (2D array)."""
+    p = np.pad(g, 1)
+    return (p[:-2, :-2] + p[:-2, 1:-1] + p[:-2, 2:] + p[1:-1, :-2] + p[1:-1, 1:-1] + p[1:-1, 2:]
+            + p[2:, :-2] + p[2:, 1:-1] + p[2:, 2:])
+
+
+def step(sim) -> None:
+    Z = sim.Z
+    n = Z.n
+    if n == 0:
+        return
+    cfg = sim.cfg.zombies
+    rng = sim.rng
+    dt = sim.dt_s
+    world = sim.world
+    H = sim.H
+
+    alive = Z.alive[:n]
+    outdoors = alive & (Z.b[:n] < 0) & (Z.state[:n] != Z_CONTAINED)
+    io = np.flatnonzero(outdoors)
+
+    # ------------------------------------------------------------ hearing
+    if len(io):
+        Z.interest[io] *= cfg.interest_decay_per_tick
+        lev, sx, sy, sb, _ = sim.sound.sample(Z.x[io], Z.y[io])
+        st = Z.state[io]
+        hear = (lev > cfg.hear_threshold) & (lev > Z.interest[io] * 1.05) & (st != Z_PURSUE)
+        same = (st == Z_PRESS) & (sb >= 0) & (sb == Z.tb[io]) & (lev > cfg.hear_threshold)
+        Z.interest[io[same]] = np.maximum(Z.interest[io[same]], lev[same])
+        new = hear & ~same
+        ii = io[new]
+        if len(ii):
+            jit = rng.normal(0.0, 22.0, (len(ii), 2)).astype(np.float32)
+            Z.tx[ii] = sx[new] + jit[:, 0]
+            Z.ty[ii] = sy[new] + jit[:, 1]
+            Z.tb[ii] = sb[new]
+            Z.interest[ii] = lev[new]
+            Z.state[ii] = Z_SEEK
+        if sim.is_night:
+            quiet = (~hear) & ((st == Z_IDLE) | (st == Z_DRIFT)) & (lev < cfg.hear_threshold)
+            iq = io[quiet]
+            if len(iq):
+                ll, lx, ly, lb, _ = sim.light.sample(Z.x[iq], Z.y[iq])
+                see = ll > cfg.hear_threshold
+                jj = iq[see]
+                if len(jj):
+                    Z.tx[jj] = lx[see] + rng.normal(0, 15, len(jj)).astype(np.float32)
+                    Z.ty[jj] = ly[see] + rng.normal(0, 15, len(jj)).astype(np.float32)
+                    Z.tb[jj] = lb[see]
+                    Z.interest[jj] = ll[see] * 0.5
+                    Z.state[jj] = Z_SEEK
+
+    # ------------------------------------------------------------ sight
+    _sight(sim, io)
+
+    # ------------------------------------------------------------ movement
+    st = Z.state[io]
+    mv = io[(st == Z_SEEK) | (st == Z_PURSUE)]
+    if len(mv):
+        spd = np.where(Z.state[mv] == Z_PURSUE, cfg.pursue_mps, cfg.shamble_mps) * dt
+        dx = Z.tx[mv] - Z.x[mv]
+        dy = Z.ty[mv] - Z.y[mv]
+        d = np.hypot(dx, dy) + 1e-6
+        stepd = np.minimum(d, spd)
+        nx_ = Z.x[mv] + dx / d * stepd
+        ny_ = Z.y[mv] + dy / d * stepd
+        Z.hx[mv] = dx / d
+        Z.hy[mv] = dy / d
+        _move_and_drown(sim, mv, nx_, ny_)
+        arrived = mv[(d - stepd) <= cfg.arrive_radius_m]
+        arrived = arrived[Z.alive[arrived] & (Z.state[arrived] == Z_SEEK)]
+        if len(arrived):
+            tb = Z.tb[arrived]
+            press = tb >= 0
+            pr = arrived[press]
+            if len(pr):
+                tbp = Z.tb[pr]
+                # never press on a sealed bunker: press on the building above it
+                bunk = world.b["type"][tbp] == B_BUNKER
+                tbp = np.where(bunk, world.b["parent"][tbp], tbp)
+                Z.tb[pr] = tbp
+                Z.state[pr] = Z_PRESS
+            Z.state[arrived[~press]] = Z_IDLE
+    dr = io[Z.state[io] == Z_DRIFT]
+    if len(dr):
+        stepd = cfg.drift_mps * dt
+        _move_and_drown(sim, dr, Z.x[dr] + Z.hx[dr] * stepd, Z.y[dr] + Z.hy[dr] * stepd)
+        Z.drift_ticks[dr] += 1
+
+    # ------------------------------------------------------------ flocking
+    _flock(sim)
+
+    # ------------------------------------------------------------ inside buildings
+    _inside(sim)
+
+
+def _move_and_drown(sim, ids, nx_, ny_) -> None:
+    Z = sim.Z
+    w = sim.world
+    nx_ = np.clip(nx_, 1.0, w.width - 1.0)
+    ny_ = np.clip(ny_, 1.0, w.height - 1.0)
+    # sample along the path so nobody steps over a creek
+    x0, y0 = Z.x[ids], Z.y[ids]
+    wet = np.zeros(len(ids), bool)
+    for t in (0.25, 0.5, 0.75, 1.0):
+        wet |= w.deep_at(x0 + (nx_ - x0) * t, y0 + (ny_ - y0) * t)
+    Z.x[ids] = nx_
+    Z.y[ids] = ny_
+    if wet.any():
+        dead = ids[wet]
+        Z.alive[dead] = False
+        sim.on_zombies_drowned(dead)
+
+
+def _sight(sim, io) -> None:
+    """Zombies near people outdoors (walking, or sitting in a stopped car) chase them."""
+    Z, H = sim.Z, sim.H
+    cfg = sim.cfg.zombies
+    vis = sim.visible_humans()
+    if len(vis) == 0 or len(io) == 0:
+        # pursuers lose their target
+        pu = io[Z.state[io] == Z_PURSUE] if len(io) else io
+        if len(pu):
+            _update_pursuers(sim, pu)
+        return
+    sight = cfg.sight_m_night if sim.is_night else cfg.sight_m_day
+    hx, hy = H.x[vis], H.y[vis]
+    f = sim.sound
+    cells = f.cells(hx, hy)
+    near = sim.scratch_cells
+    cx, cy = cells % f.nx, cells // f.nx
+    marked = []
+    for ddx in (-1, 0, 1):
+        for ddy in (-1, 0, 1):
+            c = np.clip(cy + ddy, 0, f.ny - 1) * f.nx + np.clip(cx + ddx, 0, f.nx - 1)
+            marked.append(c)
+    marked = np.concatenate(marked)
+    near[marked] = True
+    zc = f.cells(Z.x[io], Z.y[io])
+    cand = io[near[zc] & (Z.state[io] != Z_PRESS)]
+    near[marked] = False
+    if len(cand):
+        from scipy.spatial import cKDTree
+        tree = cKDTree(np.column_stack([hx, hy]))
+        d, k = tree.query(np.column_stack([Z.x[cand], Z.y[cand]]), distance_upper_bound=sight)
+        ok = np.isfinite(d)
+        zz = cand[ok]
+        if len(zz):
+            tgt = vis[k[ok]]
+            Z.th[zz] = tgt
+            Z.state[zz] = Z_PURSUE
+            Z.tx[zz] = H.x[tgt]
+            Z.ty[zz] = H.y[tgt]
+            Z.tb[zz] = -1
+    pu = io[Z.state[io] == Z_PURSUE]
+    if len(pu):
+        _update_pursuers(sim, pu)
+
+
+def _update_pursuers(sim, pu) -> None:
+    Z, H = sim.Z, sim.H
+    h = Z.th[pu]
+    valid = h >= 0
+    hh = np.where(valid, h, 0)
+    alive = valid & H.alive[hh] & ~H.infected[hh]
+    inside = alive & (H.b[hh] >= 0)
+    outside = alive & (H.b[hh] < 0) & ((H.mode[hh] == M_WALK) | (H.mode[hh] == M_VEHICLE))
+    lose = 3.0 * sim.cfg.zombies.sight_m_day
+    d = np.hypot(H.x[hh] - Z.x[pu], H.y[hh] - Z.y[pu])
+    track = outside & (d < lose)
+    Z.tx[pu[track]] = H.x[hh[track]]
+    Z.ty[pu[track]] = H.y[hh[track]]
+    # target went indoors: walk to that building and press on it
+    ins = pu[inside]
+    if len(ins):
+        Z.tb[ins] = H.b[hh[inside]]
+        Z.tx[ins] = sim.world.b["x"][Z.tb[ins]]
+        Z.ty[ins] = sim.world.b["y"][Z.tb[ins]]
+        Z.state[ins] = Z_SEEK
+        Z.interest[ins] = 0.6
+        Z.th[ins] = -1
+    gone = pu[~track & ~inside]
+    if len(gone):
+        Z.state[gone] = Z_SEEK        # walk to the last place they saw them
+        Z.th[gone] = -1
+        Z.tb[gone] = -1
+        Z.interest[gone] = 0.3
+
+
+def _flock(sim) -> None:
+    Z = sim.Z
+    n = Z.n
+    cfg = sim.cfg.zombies
+    rng = sim.rng
+    f = sim.sound
+    out = Z.alive[:n] & (Z.b[:n] < 0)
+    io = np.flatnonzero(out)
+    if len(io) == 0:
+        return
+    st = Z.state[io]
+    cells = f.cells(Z.x[io], Z.y[io])
+    ncell = f.nx * f.ny
+    movers = (st == Z_SEEK) | (st == Z_DRIFT) | (st == Z_PURSUE)
+    cnt = np.bincount(cells, minlength=ncell).astype(np.float32).reshape(f.ny, f.nx)
+    mc = cells[movers]
+    cmv = np.bincount(mc, minlength=ncell).astype(np.float32).reshape(f.ny, f.nx)
+    shx = np.bincount(mc, weights=Z.hx[io[movers]], minlength=ncell).astype(np.float32).reshape(f.ny, f.nx)
+    shy = np.bincount(mc, weights=Z.hy[io[movers]], minlength=ncell).astype(np.float32).reshape(f.ny, f.nx)
+    # only bother with neighborhoods where something is moving
+    cnt3 = _box3(cnt).ravel()
+    cmv3 = _box3(cmv).ravel()
+    hx3 = _box3(shx).ravel()
+    hy3 = _box3(shy).ravel()
+    frac = cmv3[cells] / np.maximum(cnt3[cells], 1.0)
+    # idle zombies fall in with moving neighbors
+    idle = st == Z_IDLE
+    join = idle & (cmv3[cells] >= 2) & (frac > 0.12) & (rng.random(len(io)) < cfg.follow_prob * np.minimum(1.0, frac * 2.5))
+    # spontaneous wander (the edge of a quiet crowd starts to move)
+    wander = idle & ~join & (rng.random(len(io)) < cfg.spontaneous_wander_prob)
+    noise = rng.normal(0.0, cfg.drift_noise_rad, len(io))
+    ang = np.arctan2(hy3[cells], hx3[cells]) + noise
+    ji = io[join]
+    if len(ji):
+        Z.hx[ji] = np.cos(ang[join])
+        Z.hy[ji] = np.sin(ang[join])
+        Z.state[ji] = Z_DRIFT
+        Z.drift_ticks[ji] = 0
+    wi = io[wander]
+    if len(wi):
+        a = rng.uniform(0, 2 * math.pi, len(wi))
+        Z.hx[wi] = np.cos(a)
+        Z.hy[wi] = np.sin(a)
+        Z.state[wi] = Z_DRIFT
+        Z.drift_ticks[wi] = 0
+    # drifting zombies align with neighbors and eventually stop
+    drift = st == Z_DRIFT
+    di = io[drift]
+    if len(di):
+        mag = np.hypot(hx3[cells[drift]], hy3[cells[drift]])
+        has = mag > 0.5
+        a2 = ang[drift]
+        Z.hx[di[has]] = np.cos(a2[has])
+        Z.hy[di[has]] = np.sin(a2[has])
+        p_stop = cfg.drift_stop_prob * (1.0 + 4.0 * (1.0 - frac[drift]))
+        alone = cnt3[cells[drift]] <= 3
+        p_stop = np.where(alone, p_stop * 0.5, p_stop)
+        stop = (rng.random(len(di)) < p_stop) | (Z.drift_ticks[di] > 288)
+        Z.state[di[stop]] = Z_IDLE
+
+
+def _inside(sim) -> None:
+    """Zombies inside buildings climb toward people or wander out of open doors."""
+    Z = sim.Z
+    n = Z.n
+    ins = np.flatnonzero(Z.alive[:n] & (Z.b[:n] >= 0) & (Z.state[:n] == Z_INSIDE))
+    if len(ins) == 0:
+        return
+    rng = sim.rng
+    cfg = sim.cfg.zombies
+    zb = Z.b[ins]
+    occ = sim.b_occ[zb]
+    # climb toward occupied floors
+    has = occ > 0
+    if has.any():
+        hi = ins[has]
+        for z in hi:
+            b = int(Z.b[z])
+            floors = sim.occupied_floors(b)
+            if not floors:
+                continue
+            f = int(Z.floor[z])
+            if f in floors:
+                continue
+            tgt = min(floors, key=lambda q: abs(q - f))
+            if rng.random() < cfg.climb_floor_prob:
+                Z.floor[z] = f + (1 if tgt > f else -1)
+    # empty building: leave through an open door if something outside is loud
+    empty = ins[~has]
+    if len(empty):
+        b = Z.b[empty]
+        opened = sim.b_open[b]
+        e2 = empty[opened]
+        if len(e2):
+            lev, sx, sy, sb, _ = sim.sound.sample(Z.x[e2], Z.y[e2])
+            go = (lev > cfg.hear_threshold * 2) & (rng.random(len(e2)) < 0.25)
+            g = e2[go]
+            if len(g):
+                Z.b[g] = -1
+                Z.floor[g] = 0
+                Z.state[g] = Z_SEEK
+                Z.tx[g] = sx[go]
+                Z.ty[g] = sy[go]
+                Z.tb[g] = sb[go]
+                Z.interest[g] = lev[go]
+            # with nothing to hear, a few drift out of open doors over time
+            stay = e2[~go]
+            out = stay[rng.random(len(stay)) < 0.004]
+            if len(out):
+                Z.b[out] = -1
+                Z.floor[out] = 0
+                Z.state[out] = Z_IDLE
+                Z.x[out] += rng.normal(0, 15, len(out)).astype(np.float32)
+                Z.y[out] += rng.normal(0, 15, len(out)).astype(np.float32)
+
+
+def buildings_step(sim) -> None:
+    """Pressure, barricade damage, breaches and entry."""
+    Z = sim.Z
+    n = Z.n
+    cfg = sim.cfg.zombies
+    wb = sim.world.b
+    press = np.flatnonzero(Z.alive[:n] & (Z.state[:n] == Z_PRESS))
+    sim.b_pressure[:] = 0
+    if len(press) == 0:
+        return
+    tb = Z.tb[press]
+    pressure = np.bincount(tb, minlength=sim.world.n_b)
+    sim.b_pressure[:] = pressure
+    bl = np.flatnonzero(pressure)
+    recent = (sim.tick - sim.b_noise_tick[bl]) < 6
+    active = recent | (sim.b_occ[bl] > 0) & ((sim.tick - sim.b_noise_tick[bl]) < 24)
+    # lose interest in silent, empty buildings
+    stale = bl[~active & ((sim.tick - sim.b_noise_tick[bl]) > 36)]
+    if len(stale):
+        stale_mask = np.zeros(sim.world.n_b, bool)
+        stale_mask[stale] = True
+        drop = press[stale_mask[tb] & (sim.rng.random(len(press)) < 0.08)]
+        Z.state[drop] = Z_IDLE
+        Z.tb[drop] = -1
+    ab = bl[active & ~sim.b_breached[bl]]
+    if len(ab):
+        p = pressure[ab].astype(np.float32)
+        hold = wb["hold"][ab]
+        # a few at the door wear a house down; a crowd above what the walls can hold breaks them
+        dmg = cfg.breach_damage_rate * np.maximum(0.0, p - hold) + cfg.attrition_rate * p * (10.0 / hold)
+        sim.b_hp[ab] -= dmg
+        broke = ab[sim.b_hp[ab] <= 0]
+        for b in broke:
+            sim.on_breach(int(b))
+    # pour into breached, occupied buildings
+    entry = bl[sim.b_breached[bl] & (sim.b_occ[bl] > 0)]
+    if len(entry):
+        emask = np.zeros(sim.world.n_b, bool)
+        emask[entry] = True
+        cand = press[emask[tb]]
+        if len(cand):
+            # cap entries per building per tick
+            order = np.argsort(Z.tb[cand], kind="stable")
+            cand = cand[order]
+            tbc = Z.tb[cand]
+            first = np.searchsorted(tbc, tbc)
+            rank = np.arange(len(cand)) - first
+            go = cand[rank < cfg.enter_rate_per_tick]
+            Z.b[go] = Z.tb[go]
+            Z.floor[go] = 0
+            Z.state[go] = Z_INSIDE
+            Z.x[go] = wb["x"][Z.b[go]]
+            Z.y[go] = wb["y"][Z.b[go]]

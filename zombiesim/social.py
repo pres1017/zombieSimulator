@@ -1,0 +1,522 @@
+"""Trust, knowledge, groups, enclaves, radio, raids.
+
+Trust is directed and per pair (i's trust in j), 0-10, moved by events and
+scaled by i's own learning rate. Knowledge is a set of places a person knows
+exists (and roughly what is there); it spreads by talk between people who
+share a building, by two-way radio between people who trust each other, and
+by broadcasts. Groups have a leader whose choices the members follow while
+they trust them; an enclave is a group that has settled in a building and
+has a gate policy.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .constants import (A_FOLLOW, A_RAID, A_STAY, B_DEPOT, B_FARMHOUSE, B_GROCERY, B_HOSPITAL,
+                        B_PHARMACY, B_SHERIFF, B_CABIN, D_HUMAN, J_DEPUTY, M_INSIDE, RESIDENTIAL)
+
+STAT_KEYS = ("farming", "medical", "mechanic", "firearm", "fitness", "driving")
+
+
+@dataclass
+class Group:
+    gid: int
+    kind: str                     # family | band | enclave | raid
+    leader: int
+    members: list = field(default_factory=list)
+    base_b: int = -1
+    created: int = 0
+    gate_skill: float = 0.0       # 0 = open gate
+    broadcast: bool = False
+    quiet: bool = False           # noise discipline (no talking after dark, lamps out)
+    no_engines: bool = False
+    parent: int = -1              # raid party -> enclave
+    target_b: int = -1
+    raids: int = 0
+    name: str = ""
+
+
+class Social:
+    def __init__(self, sim):
+        self.sim = sim
+        H = sim.H
+        self.N = H.n
+        self.trust: dict[int, float] = {}
+        self.groups: dict[int, Group] = {}
+        self.next_gid = 0
+        self.safe_places: dict[int, dict] = {}   # building -> {"kind", "gid", "skills"}
+        self.base_known: dict[int, set] = {}      # town -> set of well-known places
+        cfg = sim.cfg.social
+        self.default = cfg.default_trust
+        wb = sim.world.b
+        public = {B_HOSPITAL, B_SHERIFF, B_GROCERY, B_PHARMACY, B_DEPOT}
+        for bid in range(sim.world.n_b):
+            t = int(wb["type"][bid])
+            if t in public or bid in sim.world.b_names and t not in RESIDENTIAL:
+                town = int(wb["town"][bid])
+                self.base_known.setdefault(town, set()).add(bid)
+        seat_known = self.base_known.get(0, set())
+        for town in list(self.base_known):
+            self.base_known[town] |= {b for b in seat_known if int(wb["type"][b]) in public}
+        self.base_known.setdefault(-1, set()).update(b for b in seat_known if int(wb["type"][b]) in public)
+        self.radio_pairs: set[tuple[int, int]] = set()
+
+    # ------------------------------------------------------------ trust
+    def _key(self, i: int, j: int) -> int:
+        return i * self.N + j
+
+    def base_trust(self, i: int, j: int) -> float:
+        H = self.sim.H
+        if H.hh[i] == H.hh[j]:
+            return self.sim.cfg.social.family_trust
+        if H.work[i] >= 0 and H.work[i] == H.work[j]:
+            return self.sim.cfg.social.coworker_trust
+        if H.job[j] == J_DEPUTY:
+            return self.default + 1.5    # the uniform
+        return self.default
+
+    def get(self, i: int, j: int) -> float:
+        v = self.trust.get(self._key(i, j))
+        return self.base_trust(i, j) if v is None else v
+
+    def adjust(self, i: int, j: int, delta: float, why: str) -> None:
+        if i == j:
+            return
+        H = self.sim.H
+        old = self.get(i, j)
+        new = float(np.clip(old + delta * float(H.trust_rate[i]), 0.0, 10.0))
+        self.trust[self._key(i, j)] = new
+        drop = old - new
+        if drop > 0:
+            k = (i, j)
+            self._drops = getattr(self, "_drops", {})
+            peak = max(self._drops.get(k, old), old)
+            self._drops[k] = peak
+            if peak - new > H.max_trust_drop[i]:
+                H.max_trust_drop[i] = peak - new
+        if abs(new - old) >= 0.5 or int(new) != int(old):
+            self.sim.log.ev("trust", a=i, b=j, v=round(new, 1), d=round(new - old, 2), why=why)
+
+    def set(self, i: int, j: int, value: float, why: str) -> None:
+        self.adjust(i, j, (value - self.get(i, j)) / max(0.05, float(self.sim.H.trust_rate[i])), why)
+
+    # ------------------------------------------------------------ knowledge
+    def known_places(self, i: int) -> set:
+        H = self.sim.H
+        town = int(self.sim.world.b["town"][H.home[i]])
+        out = set(self.base_known.get(town, ()))
+        out.add(int(H.home[i]))
+        if H.work[i] >= 0:
+            out.add(int(H.work[i]))
+        extra = H.known.get(i)
+        if extra:
+            out |= extra
+        return out
+
+    def learn(self, i: int, b: int, source: str, frm: int = -1, log: bool = True) -> bool:
+        H = self.sim.H
+        s = H.known.setdefault(i, set())
+        if b in s or b == H.home[i]:
+            return False
+        s.add(b)
+        if log and source != "visited" and (source != "talk" or self.interesting(b) >= 1.0):
+            self.sim.log.ev("learn", a=i, bld=b, via=source, b=frm if frm >= 0 else None)
+        return True
+
+    def interesting(self, b: int) -> float:
+        """How worth-mentioning a place is (food, safety)."""
+        wb = self.sim.world.b
+        v = min(1.0, float(wb["food"][b]) / 300.0) + (1.5 if b in self.safe_places else 0)
+        v += 0.5 * (int(wb["hens"][b]) > 0) + 0.5 * bool(wb["well"][b])
+        return v
+
+    def gossip(self) -> None:
+        """Hourly: people sharing a building talk about places they know."""
+        sim = self.sim
+        H = sim.H
+        rng = sim.rng
+        p = sim.cfg.social.gossip_prob_per_hour
+        inside = np.flatnonzero(H.alive & H.aware & (H.b >= 0) & ~H.asleep & ~H.dependent)
+        if len(inside) < 2:
+            return
+        b = H.b[inside]
+        order = np.argsort(b, kind="stable")
+        inside, b = inside[order], b[order]
+        ub, start, cnt = np.unique(b, return_index=True, return_counts=True)
+        for bb, s, c in zip(ub, start, cnt):
+            if c < 2:
+                continue
+            ppl = inside[s:s + c]
+            talkers = ppl[rng.random(len(ppl)) < p * (H.sociability[ppl] / 5.0)]
+            for t in talkers[:20]:
+                listener = int(ppl[rng.integers(len(ppl))])
+                if listener == t:
+                    continue
+                self._tell(int(t), listener, "talk")
+
+    def _tell(self, t: int, listener: int, via: str) -> None:
+        sim = self.sim
+        H = sim.H
+        extra = H.known.get(t)
+        if extra:
+            cands = sorted(extra)
+            weights = np.array([self.interesting(c) for c in cands])
+            if weights.max() >= 0.5:
+                c = cands[int(sim.rng.choice(len(cands), p=weights / weights.sum()))]
+                self.learn(listener, c, via, t)
+        if H.knows_sound_rule[t] and not H.knows_sound_rule[listener] and sim.rng.random() < 0.5:
+            H.knows_sound_rule[listener] = True
+            sim.log.ev("learn_rule", a=listener, b=t, via=via)
+
+    # ------------------------------------------------------------ groups
+    def new_group(self, kind: str, leader: int, members, base_b: int = -1, name: str = "") -> Group:
+        g = Group(self.next_gid, kind, leader, [], base_b, self.sim.tick, name=name)
+        self.next_gid += 1
+        self.groups[g.gid] = g
+        for m in [leader] + [m for m in members if m != leader]:
+            self.join(g.gid, m, log=False)
+        self.sim.log.ev("group_formed", g=g.gid, kind=kind, a=leader, members=list(map(int, g.members)), bld=base_b if base_b >= 0 else None)
+        return g
+
+    def join(self, gid: int, i: int, log: bool = True) -> None:
+        H = self.sim.H
+        old = int(H.group[i])
+        if old == gid:
+            return
+        if old >= 0:
+            self.leave(i, quiet=True)
+        g = self.groups[gid]
+        g.members.append(i)
+        H.group[i] = gid
+        if i != g.leader:
+            H.action[i] = A_FOLLOW
+        if log:
+            self.sim.log.ev("group_join", g=gid, a=i, leader=g.leader)
+
+    def leave(self, i: int, quiet: bool = False, why: str = "") -> None:
+        H = self.sim.H
+        gid = int(H.group[i])
+        if gid < 0:
+            return
+        g = self.groups.get(gid)
+        H.group[i] = -1
+        if H.action[i] == A_FOLLOW:
+            H.action[i] = A_STAY
+        H.decide_now[i] = True
+        if g is None:
+            return
+        if i in g.members:
+            g.members.remove(i)
+        if not quiet:
+            self.sim.log.ev("group_leave", g=gid, a=i, leader=g.leader, why=why)
+        if g.leader == i:
+            self.pick_leader(g)
+        if not g.members:
+            self.dissolve(g)
+
+    def pick_leader(self, g: Group) -> None:
+        H = self.sim.H
+        alive = [m for m in g.members if H.alive[m] and not H.dependent[m]]
+        if not alive:
+            for m in list(g.members):
+                H.group[m] = -1
+            g.members = []
+            self.dissolve(g)
+            return
+        def score(m):
+            return float(H.leadership[m]) + 0.5 * float(H.nerve[m]) + (1.5 if H.job[m] == J_DEPUTY else 0) \
+                + sum(self.get(o, m) for o in alive if o != m) / max(1, len(alive) - 1) * 0.3
+        new = max(alive, key=score)
+        old = g.leader
+        g.leader = new
+        H.action[new] = A_STAY if H.action[new] == A_FOLLOW else H.action[new]
+        H.decide_now[new] = True
+        if new != old:
+            self.sim.log.ev("new_leader", g=g.gid, a=new, old=old)
+
+    def dissolve(self, g: Group) -> None:
+        H = self.sim.H
+        for m in g.members:
+            if H.group[m] == g.gid:
+                H.group[m] = -1
+                if H.action[m] == A_FOLLOW:
+                    H.action[m] = A_STAY
+                H.decide_now[m] = True
+        g.members = []
+        self.groups.pop(g.gid, None)
+        if g.base_b in self.safe_places and self.safe_places[g.base_b].get("gid") == g.gid:
+            self.safe_places.pop(g.base_b, None)
+        self.sim.log.ev("group_end", g=g.gid)
+
+    def member_died(self, i: int) -> None:
+        H = self.sim.H
+        gid = int(H.group[i])
+        if gid >= 0:
+            self.leave(i, quiet=True)
+
+    # ------------------------------------------------------------ enclaves
+    def daily(self) -> None:
+        self._form_enclaves()
+        for g in list(self.groups.values()):
+            if g.kind == "enclave" and g.gid in self.groups:
+                self._enclave_policy(g)
+        self._dissent()
+
+    def _form_enclaves(self) -> None:
+        sim = self.sim
+        H = sim.H
+        cfg = sim.cfg.social
+        inside = np.flatnonzero(H.alive & H.aware & (H.b >= 0) & ~H.infected)
+        if len(inside) == 0:
+            return
+        cnt = np.bincount(H.b[inside], minlength=sim.world.n_b)
+        for b in np.flatnonzero(cnt >= cfg.enclave_min_size):
+            b = int(b)
+            if b in self.safe_places or sim.b_breached[b]:
+                continue
+            ppl = [int(p) for p in inside[H.b[inside] == b]]
+            if len({int(H.hh[p]) for p in ppl}) < cfg.enclave_min_households or sim.days_elapsed < cfg.enclave_settle_days:
+                continue
+            # people sheltering together, not an apartment block of neighbors
+            if sum(1 for p in ppl if H.home[p] != b) < cfg.enclave_min_size * 0.6:
+                continue
+            # settled: most of them have been here a while
+            settled = sum(1 for p in ppl if sim.tick - H.action_tick[p] > cfg.enclave_settle_days * sim.ticks_per_day * 0.3)
+            if settled < len(ppl) * 0.5:
+                continue
+            existing = [self.groups[int(H.group[p])] for p in ppl if H.group[p] >= 0 and self.groups.get(int(H.group[p])) and self.groups[int(H.group[p])].kind == "enclave"]
+            if existing:
+                g = existing[0]
+            else:
+                cand = [p for p in ppl if not H.dependent[p]]
+                leader = max(cand, key=lambda m: float(H.leadership[m]) + 0.5 * float(H.nerve[m]) + (2.0 if H.job[m] == J_DEPUTY else 0.0))
+                g = self.new_group("enclave", leader, [], base_b=b, name=sim.world.building_label(b))
+                L = leader
+                pragmatic = float(H.compassion[L]) < 6.0
+                g.gate_skill = 6.0 if pragmatic else 0.0
+                # broadcasting takes a transmitter and a leader who wants people (or their skills)
+                g.broadcast = bool((sim.world.b["radio"][b] >= 2 or H.radio[L] == 2) and
+                                   (float(H.sociability[L]) >= 5.5 or g.gate_skill > 0))
+            for p in ppl:
+                if H.group[p] != g.gid:
+                    self.join(g.gid, p)
+            self.safe_places[b] = {"gid": g.gid, "gate": g.gate_skill}
+            sim.log.ev("enclave", g=g.gid, a=g.leader, bld=b, size=len(g.members), gate=g.gate_skill)
+
+    def _enclave_policy(self, g: Group) -> None:
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        L = g.leader
+        members = [m for m in g.members if H.alive[m]]
+        if not members:
+            self.dissolve(g)
+            return
+        b = g.base_b
+        food_days = (float(wb["food"][b]) + float(H.food[members].sum())) / max(1, len(members))
+        # leaders who know what noise does impose discipline
+        if H.knows_sound_rule[L] and not g.quiet:
+            g.quiet = True
+            g.no_engines = float(H.nerve[L]) < 8
+            sim.log.ev("rules", g=g.gid, a=L, quiet=True, no_engines=g.no_engines)
+        # gate tightens as food per head drops
+        if food_days < 120 and float(H.compassion[L]) < 7.5:
+            new_gate = 6.0 if food_days > 40 else 7.0
+            if new_gate != g.gate_skill:
+                g.gate_skill = new_gate
+                sim.log.ev("gate_policy", g=g.gid, a=L, skill=new_gate)
+        if b in self.safe_places:
+            self.safe_places[b]["gate"] = g.gate_skill
+        # raid when food will run out and someone knows where there is more
+        if food_days < sim.cfg.social.raid_food_days_threshold and g.raids < 6 and len(members) >= 8 \
+                and sim.day >= 10:
+            self._plan_raid(g, members, food_days)
+
+    def _plan_raid(self, g: Group, members, food_days: float) -> None:
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        known = set()
+        for m in members:
+            known |= H.known.get(m, set())
+        bx, by = float(wb["x"][g.base_b]), float(wb["y"][g.base_b])
+        best, bs = None, 0.0
+        for c in known:
+            if c == g.base_b or c in self.safe_places and self.safe_places[c].get("gid") == g.gid:
+                continue
+            food = float(wb["food"][c]) + 30.0 * int(wb["hens"][c])
+            d = float(np.hypot(wb["x"][c] - bx, wb["y"][c] - by))
+            if food < 150 or d > 30000:
+                continue
+            s = food / (1 + d / 5000)
+            if s > bs:
+                best, bs = c, s
+        if best is None:
+            return
+        L = g.leader
+        # the leader weighs it: the hungrier, the more likely
+        if sim.rng.random() > min(0.9, 0.25 + (60 - food_days) / 60 + float(H.violence[L]) / 20 - float(H.compassion[L]) / 25):
+            return
+        fit = sorted([m for m in members if m != L and not H.dependent[m] and H.fitness[m] >= 5],
+                     key=lambda m: -float(H.fitness[m]))
+        # the person who told everyone about the place is brought along
+        party = [L] + fit[:7]
+        src = [m for m in members if best in H.known.get(m, set()) and m not in party]
+        if src:
+            party.append(src[0])
+        raid = self.new_group("raid", L, party, base_b=g.base_b, name=f"raid from {g.name}")
+        raid.parent = g.gid
+        raid.target_b = best
+        g.raids += 1
+        sim.log.ev("raid_planned", g=g.gid, a=L, bld=best, party=party, food_days=round(food_days, 1))
+        sim.actions.start(L, A_RAID, best)
+
+    def resolve_raid(self, raid: Group, b: int) -> None:
+        """The raid party has arrived at the target."""
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        L = raid.leader
+        defenders = [p for p in sim.people_in(b) if p not in raid.members and H.alive[p]]
+        party = [m for m in raid.members if H.alive[m]]
+        violent = float(H.violence[L]) >= 6.5
+        killed = []
+        if defenders and violent:
+            for d in defenders:
+                if sim.rng.random() < 0.35:
+                    killed.append(d)
+                    sim.kill(d, D_HUMAN)
+                    sim.gunshot(float(wb["x"][b]), float(wb["y"][b]), b)
+        took_food = float(wb["food"][b]) * 0.85
+        hens = int(wb["hens"][b])
+        took_meds = float(wb["meds"][b])
+        took_chronic = float(wb["chronic"][b])
+        wb["food"][b] -= took_food
+        wb["hens"][b] = 0
+        wb["meds"][b] = 0
+        wb["chronic"][b] = 0
+        base = raid.base_b
+        wb["food"][base] += took_food + hens * 6
+        wb["meds"][base] += took_meds
+        wb["chronic"][base] += took_chronic
+        sim.log.ev("raid", g=raid.gid, a=L, bld=b, food=round(took_food), hens=hens, meds=round(took_meds),
+                   defenders=defenders, killed=killed, party=party)
+        for d in defenders:
+            for m in party:
+                self.set(d, m, min(self.get(d, m), 1.0), "raided")
+            # relatives in the party: the worst betrayal
+            for m in party:
+                if H.hh[m] == H.hh[d] or self.get(d, m) >= 6:
+                    self.set(d, m, 1.0, "betrayed")
+        for m in party:
+            for d in defenders:
+                self.adjust(m, d, -0.5, "raided them")
+            if float(H.compassion[m]) >= 7 and m != L:
+                self.adjust(m, L, -2.5, "made me raid")
+        sim.counters["raids"] += 1
+        # head home
+        sim.actions.start(L, A_RAID, base)
+
+    def raid_returned(self, raid: Group) -> None:
+        sim = self.sim
+        H = sim.H
+        parent = self.groups.get(raid.parent)
+        members = list(raid.members)
+        self.dissolve(raid)
+        if parent is None:
+            return
+        for m in members:
+            if H.alive[m]:
+                self.join(parent.gid, m, log=False)
+        if raid.leader in members and H.alive[raid.leader]:
+            parent.leader = raid.leader
+        # members who disapprove may walk out
+        for m in list(parent.members):
+            if m == parent.leader or not H.alive[m]:
+                continue
+            if float(H.compassion[m]) >= 7.0:
+                self.adjust(m, parent.leader, -2.0, "the raid")
+                if self.get(m, parent.leader) < 3.0 and sim.rng.random() < 0.6:
+                    self.leave(m, why="disgusted by the raid")
+                    sim.log.ev("walked_out", a=m, g=parent.gid, why="raid")
+
+    def _dissent(self) -> None:
+        """Members whose trust in the leader has collapsed leave."""
+        sim = self.sim
+        H = sim.H
+        for g in list(self.groups.values()):
+            if g.kind == "raid":
+                continue
+            for m in list(g.members):
+                if m == g.leader or H.dependent[m] or not H.alive[m]:
+                    continue
+                if self.get(m, g.leader) < 1.5 and sim.rng.random() < 0.3:
+                    self.leave(m, why="lost trust in leader")
+
+    def gate(self, i: int, g: Group) -> bool:
+        """Someone asks to be let into an enclave. The leader's rule decides."""
+        sim = self.sim
+        H = sim.H
+        L = g.leader
+        if not H.alive[L]:
+            return True
+        skill = max(float(getattr(H, s)[i]) for s in STAT_KEYS)
+        brings = float(H.food[i]) >= 10 or H.ammo[i] >= 100 or H.meds[i] >= 3
+        family = any(H.hh[m] == H.hh[i] for m in g.members)
+        ok = family or g.gate_skill <= 0 or skill >= g.gate_skill or brings
+        if not ok and sim.rng.random() < float(H.compassion[L]) / 25:
+            ok = True
+        sim.log.ev("gate", a=i, g=g.gid, leader=L, bld=g.base_b, ok=ok, skill=round(skill, 1))
+        if ok:
+            self.join(g.gid, i)
+            for m in g.members:
+                if m != i:
+                    self.adjust(i, m, 0.3, "let me in")
+            self.adjust(i, L, 1.0, "let me in")
+        else:
+            self.adjust(i, L, -2.0, "turned away")
+            sim.counters["turned_away"] += 1
+            sim._refused = getattr(sim, "_refused", {})
+            sim._refused.setdefault(i, set()).add(g.base_b)
+        return ok
+
+    # ------------------------------------------------------------ radio
+    def radio_hour(self) -> None:
+        """At 20:00: enclave broadcasts and two-way radio check-ins."""
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        listeners = np.flatnonzero(H.alive & (H.mode != 3) & H.aware & ~H.asleep &
+                                   ((H.radio >= 1) | ((H.b >= 0) & (wb["radio"][np.maximum(H.b, 0)] >= 1))))
+        for g in list(self.groups.values()):
+            if g.kind != "enclave" or not g.broadcast or not H.alive[g.leader]:
+                continue
+            b = g.base_b
+            n = 0
+            # not everyone is tuned in on a given night
+            heard = listeners[sim.rng.random(len(listeners)) < 0.25]
+            heard = heard[H.group[heard] != g.gid]
+            for p in heard:
+                if self.learn(int(p), b, "radio", log=False):
+                    n += 1
+            if n:
+                sim.log.ev("broadcast", g=g.gid, a=g.leader, bld=b, heard=n, gate=g.gate_skill)
+        # two-way pairs: family or trusted contacts apart from each other
+        def two_way(p):
+            return H.radio[p] >= 2 or (H.b[p] >= 0 and wb["radio"][H.b[p]] >= 2)
+        for (a, b2) in list(self.radio_pairs):
+            if not (H.alive[a] and H.alive[b2]) or not two_way(a) or not two_way(b2):
+                continue
+            if self.get(a, b2) < 2.5 or self.get(b2, a) < 2.5:
+                continue      # stopped answering
+            self._tell(a, b2, "radio")
+            self._tell(b2, a, "radio")
+            # where they are is the first thing they say
+            if H.b[a] >= 0:
+                self.learn(b2, int(H.b[a]), "radio", a)
+            if H.b[b2] >= 0:
+                self.learn(a, int(H.b[b2]), "radio", b2)
+            self.adjust(a, b2, 0.15, "radio")
+            self.adjust(b2, a, 0.15, "radio")

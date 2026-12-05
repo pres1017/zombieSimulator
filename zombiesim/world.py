@@ -1,0 +1,198 @@
+"""The static world: water, roads, buildings, towns. Plus road routing.
+
+A World is produced by a world source (procedural generator today, an
+OpenStreetMap loader later). Everything that changes during a run (supplies,
+barricades, who is inside) lives in mutable copies held by the simulation.
+"""
+from __future__ import annotations
+
+import json
+import math
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import dijkstra
+from scipy.spatial import cKDTree
+
+from .constants import B_NAMES
+
+
+@dataclass
+class World:
+    name: str
+    seat: str
+    width: float
+    height: float
+    water_cell: float
+    water: np.ndarray                 # bool [ny, nx]
+    # roads (directed edges; each road appears twice)
+    node_x: np.ndarray
+    node_y: np.ndarray
+    e_u: np.ndarray
+    e_v: np.ndarray
+    e_len: np.ndarray
+    e_class: np.ndarray
+    e_lanes: np.ndarray
+    e_speed: np.ndarray
+    e_bridge: np.ndarray
+    exits: list                       # [{"node": int, "name": str}]
+    # buildings: dict of numpy arrays, all same length
+    b: dict
+    b_names: dict                     # building id -> proper name (POIs only)
+    towns: list                       # [{"name", "x", "y", "r", "pop"}]
+    pois: dict                        # role -> building id
+    lake: dict = field(default_factory=dict)
+    river_name: str = ""
+
+    # ------------------------------------------------------------ derived
+    def __post_init__(self) -> None:
+        self.n_nodes = len(self.node_x)
+        self.n_edges = len(self.e_u)
+        self.n_b = len(self.b["type"])
+        self.ny, self.nx = self.water.shape
+        self.edge_of = {(int(u), int(v)): i for i, (u, v) in enumerate(zip(self.e_u, self.e_v))}
+        self.node_tree = cKDTree(np.column_stack([self.node_x, self.node_y]))
+        self.b_tree = cKDTree(np.column_stack([self.b["x"], self.b["y"]]))
+        order = np.argsort(self.e_u, kind="stable")
+        self.out_edges_sorted = order
+        self.out_ptr = np.searchsorted(self.e_u[order], np.arange(self.n_nodes + 1))
+
+    # ------------------------------------------------------------ geometry
+    def water_at(self, x, y):
+        ix = np.clip((np.asarray(x) / self.water_cell).astype(np.int64), 0, self.nx - 1)
+        iy = np.clip((np.asarray(y) / self.water_cell).astype(np.int64), 0, self.ny - 1)
+        return self.water[iy, ix]
+
+    def deep_at(self, x, y):
+        deep = getattr(self, "deep", None)
+        if deep is None:
+            return self.water_at(x, y)
+        ix = np.clip((np.asarray(x) / self.water_cell).astype(np.int64), 0, self.nx - 1)
+        iy = np.clip((np.asarray(y) / self.water_cell).astype(np.int64), 0, self.ny - 1)
+        return deep[iy, ix]
+
+    def line_crosses_water(self, x0, y0, x1, y1, step=25.0) -> bool:
+        d = math.hypot(x1 - x0, y1 - y0)
+        n = max(2, int(d / step))
+        t = np.linspace(0.0, 1.0, n)
+        return bool(self.water_at(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t).any())
+
+    def nearest_node(self, x: float, y: float) -> int:
+        return int(self.node_tree.query((x, y))[1])
+
+    def nearest_town(self, x: float, y: float):
+        best, bd = None, 1e18
+        for t in self.towns:
+            d = math.hypot(t["x"] - x, t["y"] - y) - t["r"]
+            if d < bd:
+                best, bd = t, d
+        return best, max(0.0, bd)
+
+    def describe_place(self, x: float, y: float) -> str:
+        """Human description like 'Ashford' or '14 km west of Ashford'."""
+        town, d = self.nearest_town(x, y)
+        if d < 300:
+            return town["name"]
+        ang = math.degrees(math.atan2(y - town["y"], x - town["x"]))
+        dirs = ["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"]
+        dname = dirs[int(((ang + 22.5) % 360) // 45)]
+        dist = math.hypot(x - town["x"], y - town["y"]) / 1000
+        return f"{dist:.0f} km {dname} of {town['name']}"
+
+    def building_label(self, bid: int) -> str:
+        if bid < 0:
+            return "outdoors"
+        if bid in self.b_names:
+            return self.b_names[bid]
+        t = int(self.b["type"][bid])
+        return f"a {B_NAMES[t]} in {self.describe_place(self.b['x'][bid], self.b['y'][bid])}" \
+            if t not in (2,) else f"a farm {self.describe_place(self.b['x'][bid], self.b['y'][bid])}"
+
+    # ------------------------------------------------------------ persistence
+    def save(self, out_dir: Path) -> None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            out_dir / "world.npz",
+            water=self.water, node_x=self.node_x, node_y=self.node_y, e_u=self.e_u, e_v=self.e_v,
+            e_len=self.e_len, e_class=self.e_class, e_lanes=self.e_lanes, e_speed=self.e_speed,
+            e_bridge=self.e_bridge, deep=getattr(self, "deep", self.water), **{f"b_{k}": v for k, v in self.b.items()},
+        )
+        meta = {
+            "name": self.name, "seat": self.seat, "width": self.width, "height": self.height,
+            "water_cell": self.water_cell, "exits": self.exits, "towns": self.towns,
+            "pois": self.pois, "b_names": {str(k): v for k, v in self.b_names.items()},
+            "lake": self.lake, "river_name": self.river_name,
+        }
+        (out_dir / "world.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+
+
+class Router:
+    """Shortest paths on the road graph, cached per destination node.
+
+    Runs Dijkstra *from* the destination over reversed edges, so one call
+    answers "next hop toward dest" for every node. Blocked edges get a huge
+    cost; the cache is invalidated whenever the blocked set changes.
+    """
+
+    BLOCKED_COST = 1e9
+
+    def __init__(self, world: World, max_cache: int = 2500):
+        self.w = world
+        self.max_cache = max_cache
+        self.blocked = np.zeros(world.n_edges, dtype=bool)
+        self.version = 0
+        self._cache: OrderedDict = OrderedDict()
+        self._build()
+
+    def _build(self) -> None:
+        w = self.w
+        t_drive = w.e_len / w.e_speed
+        t_drive = np.where(self.blocked, self.BLOCKED_COST, t_drive)
+        n = w.n_nodes
+        # reversed graph: edge v->u with the cost of u->v
+        self.g_drive_rev = csr_matrix((t_drive, (w.e_v, w.e_u)), shape=(n, n))
+        self.g_walk_rev = csr_matrix((w.e_len.astype(np.float64), (w.e_v, w.e_u)), shape=(n, n))
+
+    def set_blocked(self, edge: int, blocked: bool = True) -> None:
+        if self.blocked[edge] != blocked:
+            self.blocked[edge] = blocked
+            self.version += 1
+            self._cache.clear()
+            self._build()
+
+    def _tree(self, dest: int, drive: bool):
+        key = (dest, drive)
+        hit = self._cache.get(key)
+        if hit is not None:
+            self._cache.move_to_end(key)
+            return hit
+        g = self.g_drive_rev if drive else self.g_walk_rev
+        dist, pred = dijkstra(g, directed=True, indices=dest, return_predecessors=True)
+        hit = (dist.astype(np.float32), pred.astype(np.int32))
+        self._cache[key] = hit
+        if len(self._cache) > self.max_cache:
+            self._cache.popitem(last=False)
+        return hit
+
+    def path(self, src: int, dest: int, drive: bool = True, max_nodes: int = 4000) -> list[int] | None:
+        """Node list from src to dest (inclusive), or None if unreachable."""
+        if src == dest:
+            return [src]
+        dist, pred = self._tree(dest, drive)
+        if not np.isfinite(dist[src]) or dist[src] >= self.BLOCKED_COST:
+            return None
+        out = [src]
+        cur = src
+        while cur != dest and len(out) < max_nodes:
+            cur = int(pred[cur])
+            if cur < 0:
+                return None
+            out.append(cur)
+        return out if cur == dest else None
+
+    def distance(self, src: int, dest: int, drive: bool = True) -> float:
+        dist, _ = self._tree(dest, drive)
+        return float(dist[src])
