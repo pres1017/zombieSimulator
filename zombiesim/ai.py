@@ -27,6 +27,8 @@ class Ctx:
 
 
 class AI:
+    SHAKEN_TICKS = 24        # how long after fleeing that going back outside is unappealing (2 h)
+    FLEE_COMMIT_TICKS = 6    # a run, once started, isn't re-thought for half an hour
     def __init__(self, sim):
         self.sim = sim
         n = sim.H.n
@@ -122,7 +124,7 @@ class AI:
             add(A_ISOLATE, 1.4 * comp / 5 * (1 + float(H.medical[i]) / 5) * seen, 4.5)
             if not sim.actions.concealed[i]:
                 add(A_CONCEAL, 2.4 * (11 - comp) / 5 * (1 + float(H.fear[i]) / 10), 0)
-            if c.group is not None and c.gsize > 1:
+            if c.group is not None and c.gsize > 1 and not sim.actions.confessed[i]:
                 tl = sim.social.get(i, c.group.leader) if not c.leader else 6.0
                 add(A_CONFESS, 1.4 * tl / 5, 0)
 
@@ -296,6 +298,10 @@ class AI:
             s = 1.8 * float(H.compassion[i]) / 5 * (0.4 + tr / 5)
             add(A_RESCUE, s, 5.0, tb)
 
+        # just ran from the dead: shaken, in no hurry to go back out there (unless this place is no refuge)
+        if sim.tick - int(sim.actions.fled_tick[i]) < self.SHAKEN_TICKS and c.z_bld == 0 and not c.breached:
+            opts = [(o[0], o[1] * 0.35, o[2], o[3]) if o[0] in OUTDOOR_MOVES else o for o in opts]
+
         return opts
 
     # what fed the decision, as one compact list (see WHY_FIELDS); the viewer turns it into words
@@ -362,6 +368,11 @@ class AI:
         if not H.alive[i] or H.mode[i] in (M_ESCAPED, M_DEAD) or H.dependent[i]:
             return
         if not H.mobile[i]:
+            H.next_decide[i] = sim.tick + 48
+            return
+        # locked in a room: nothing to decide until it's over
+        if sim.actions.isolated[i] and H.mode[i] == M_INSIDE:
+            H.decide_now[i] = False
             H.next_decide[i] = sim.tick + 48
             return
         g = int(H.group[i])

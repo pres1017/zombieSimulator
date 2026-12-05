@@ -120,6 +120,12 @@ def _load_lives(run_dir: Path) -> dict:
     return lives
 
 
+def repeat_weight(n: int) -> float:
+    """What the (n+1)-th moment of the same kind is worth: a story is not made by repeating it.
+    The total for any number of repeats stays under 1.65x a single one."""
+    return 1.0 / (1 + n) ** 2
+
+
 def mine_run(run_dir: Path, top: int = 10) -> dict:
     run_dir = Path(run_dir)
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
@@ -127,6 +133,12 @@ def mine_run(run_dir: Path, top: int = 10) -> dict:
     gz = Gazetteer(run_dir)
     tpd = 1440 / gz.tick_minutes
     moments = defaultdict(lambda: defaultdict(float))
+    seen = defaultdict(lambda: defaultdict(int))   # how often each person has had each kind of moment
+
+    def credit(p, k, w):
+        n = seen[p][k]
+        seen[p][k] = n + 1
+        moments[p][k] += w * repeat_weight(n)
     partners = defaultdict(lambda: defaultdict(int))
     cut = defaultdict(int)
     bites_known = {}
@@ -145,11 +157,11 @@ def mine_run(run_dir: Path, top: int = 10) -> dict:
         if w:
             actor = e.get("a")
             if isinstance(actor, int):
-                moments[actor][k] += w
+                credit(actor, k, w)
             if k in SHARED:
                 for p in who[:30]:
                     if p != actor:
-                        moments[p][k] += w * 0.4
+                        credit(p, k, w * 0.4)
         if k in ("trust", "treated", "took_in", "gate", "group_join", "raid", "led_out", "confess", "locked_away"):
             a, b = e.get("a"), e.get("b")
             if isinstance(a, int) and isinstance(b, int):

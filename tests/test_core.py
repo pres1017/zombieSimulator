@@ -181,3 +181,80 @@ def test_nerve_changes_the_choice():
     assert low != high
     assert "fight" in picks[9]
     assert picks[2]["fight"] == 0
+
+
+def _bitten_pair(s):
+    """Two members of one family group in the same house; the first is bitten and knows what it means."""
+    H = s.H
+    b = int(s.world.residences[0])
+    i, L = 200, 201
+    for p in (i, L):
+        s.move_inside(p, b, 0)
+        H.aware[p] = True
+        H.group[p] = -1
+    g = s.social.new_group("family", L, [i], base_b=b)
+    H.compassion[L] = 8.0                 # a leader who locks the door rather than sends them away
+    H.infected[i] = True
+    H.knows_bitten[i] = True
+    H.turn_tick[i] = s.tick + 10_000
+    s.saw_turn[i] = True
+    return i, L, b, g
+
+
+def test_a_bite_is_confessed_once_and_locked_away_once():
+    s = small_sim()
+    H = s.H
+    i, L, b, g = _bitten_pair(s)
+    assert A_CONFESS in [o[0] for o in s.ai.options(i, s.ai.context(i))]
+    s.actions.start(i, A_CONFESS)
+    assert s.log.counts.get("confess") == 1 and s.log.counts.get("locked_away") == 1
+    assert s.actions.isolated[i] and H.action[i] == A_ISOLATE
+    # the secret is out: it is not on the list again, and locked in a room there is nothing to decide
+    assert A_CONFESS not in [o[0] for o in s.ai.options(i, s.ai.context(i))]
+    for _ in range(20):
+        H.decide_now[i] = True
+        s.ai.decide(i)
+    assert s.log.counts.get("confess") == 1 and s.log.counts.get("locked_away") == 1
+
+
+def test_a_bite_confessed_on_the_road_is_locked_away_at_the_next_building():
+    s = small_sim()
+    H = s.H
+    i, L, b, g = _bitten_pair(s)
+    H.mode[i] = M_WALK                     # out in the open: no door to lock
+    H.b[i] = -1
+    s.actions.start(i, A_CONFESS)
+    assert s.log.counts.get("confess") == 1 and not s.log.counts.get("locked_away")
+    assert not s.actions.isolated[i] and s.actions.lock_on_arrival[i]
+    s.move_inside(i, b, 0)
+    s.arrive_at_building(i, b)
+    assert s.log.counts.get("locked_away") == 1 and s.actions.isolated[i]
+
+
+def test_after_fleeing_going_back_out_is_less_appealing():
+    s = small_sim()
+    H = s.H
+    i = 300
+    b = int(s.world.residences[5])
+    s.move_inside(i, b, 0)
+    H.aware[i] = True
+    H.nerve[i] = 9
+    H.fear[i] = 0.0
+    H.food[i] = 0.0                        # hungry: going out for supplies is on the list
+    s.tick = 3 * s.ticks_per_day
+    out = lambda: {o[0]: o[1] for o in s.ai.options(i, s.ai.context(i)) if o[0] in OUTDOOR_MOVES}  # noqa: E731
+    from zombiesim.ai import OUTDOOR_MOVES
+    calm = out()
+    assert calm
+    s.actions.fled_tick[i] = s.tick - 2
+    shaken = out()
+    assert all(shaken[a] < calm[a] for a in calm)
+    s.actions.fled_tick[i] = s.tick - s.ai.SHAKEN_TICKS - 1
+    assert out() == calm
+
+
+def test_miner_does_not_reward_repeating_a_moment():
+    from zombiesim.miner import repeat_weight
+    once = repeat_weight(0)
+    ten = sum(repeat_weight(n) for n in range(10))
+    assert once == 1.0 and ten < 1.65 * once

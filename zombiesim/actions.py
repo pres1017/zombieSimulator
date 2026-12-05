@@ -16,6 +16,9 @@ class Actions:
         self.tow = np.full(H.n, -1, np.int32)      # walking with this leader
         self.isolated = np.zeros(H.n, bool)
         self.concealed = np.zeros(H.n, bool)       # hiding a bite (a secret, not an activity)
+        self.confessed = np.zeros(H.n, bool)       # has told the group about the bite (once)
+        self.lock_on_arrival = np.zeros(H.n, bool) # told the group on the road: locked away at the next building
+        self.fled_tick = np.full(H.n, -10**6, np.int32)  # when they last ran from the dead
         self.commute = np.zeros(H.n, bool)         # an ordinary drive to work or home (not yet aware)
         self.last_help = np.full(H.n, -10**6, np.int32)
         self.until = np.zeros(H.n, np.int32)       # end tick for timed actions
@@ -48,6 +51,7 @@ class Actions:
             ex = sim.evac_exit(i)
             self.travel(i, -1, exit_idx=ex)
         elif a == A_FLEE:
+            self.fled_tick[i] = sim.tick
             if H.mode[i] == M_VEHICLE:
                 self._abandon(i)
             else:
@@ -473,20 +477,40 @@ class Actions:
         if g is None:
             self.start(i, A_ISOLATE)
             return
+        # said once: the secret is out, and the group's answer stands
+        self.confessed[i] = True
+        self.concealed[i] = False
         L = g.leader if g.leader != i else max((m for m in g.members if m != i), key=lambda m: float(H.leadership[m]), default=i)
         sim.log.ev("confess", a=i, b=L, g=g.gid)
         if L == i or float(H.compassion[L]) >= 4.5 or sim.social.get(L, i) >= 6:
-            self.isolated[i] = True
-            sim.log.ev("locked_away", a=i, b=L)
             for m in g.members:
                 if m != i:
                     sim.social.adjust(m, i, 1.0, "told us")
+            if H.mode[i] == M_INSIDE and H.b[i] >= 0:
+                self.lock_away(i, L)
+            else:
+                # in a car or on foot there is no door to lock: it waits for the next building
+                self.lock_on_arrival[i] = True
+                H.action[i] = A_FOLLOW if g.leader != i else A_STAY
         else:
             sim.social.leave(i, why="sent away after a bite")
             sim.log.ev("exiled", a=i, b=L)
-            dest = sim.nearest_shelter(i, away=True)
-            if dest >= 0:
-                self.travel(i, dest)
+            if H.mode[i] == M_INSIDE:
+                dest = sim.nearest_shelter(i, away=True)
+                if dest >= 0:
+                    self.travel(i, dest)
+            H.action[i] = A_STAY
+
+    def lock_away(self, i: int, by: int) -> None:
+        """Shut a bitten person in a room of the building they are in."""
+        sim = self.sim
+        H = sim.H
+        self.lock_on_arrival[i] = False
+        if self.isolated[i]:
+            return
+        self.isolated[i] = True
+        H.action[i] = A_ISOLATE
+        sim.log.ev("locked_away", a=i, b=by, bld=int(H.b[i]))
 
     # ------------------------------------------------------------ ongoing effects
     def tick_ongoing(self) -> None:

@@ -736,6 +736,8 @@ class Sim:
         H.fear[alive & H.aware] = np.maximum(H.fear[alive & H.aware], 0.8)
         # react to rising threat
         rising = alive & H.aware & (threat > self.threat_prev + 0.5)
+        # already running: keep running rather than re-think every few minutes
+        rising &= ~((H.action == A_FLEE) & H.moving & (self.tick - H.action_tick < self.ai.FLEE_COMMIT_TICKS))
         H.decide_now |= rising
         self.threats_today += np.where(threat > 0.5, 1.0 / 12, 0.0).astype(np.float32)
         self.threat_prev = threat
@@ -1262,8 +1264,10 @@ class Sim:
             self._family_group(p)
         H.target_b[p] = -1
         H.decide_now[p] = True
-        if self.actions.isolated[p]:
-            pass
+        if self.actions.lock_on_arrival[p] and H.infected[p]:
+            g = self.social.groups.get(int(H.group[p]))
+            by = g.leader if g is not None and g.leader != p and H.b[g.leader] == b else p
+            self.actions.lock_away(p, int(by))
 
     def _left_outside(self, p: int, b: int) -> None:
         H = self.H
