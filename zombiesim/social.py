@@ -431,6 +431,8 @@ class Social:
         k = int(np.argmax(cnt))
         patch = near[keys == v[k]]
         size = len(patch)
+        if size < 3:
+            return False                  # a straggler or two isn't worth the risk of going out
         seen = size * float(np.exp(sim.rng.normal(0.0, 0.4)))      # counted by eye, from a window
         confidence = strength * 5.0 / max(1.0, seen)
         bold = (float(H.nerve[L]) + 0.5 * float(H.violence[L]) + 0.3 * float(H.leadership[L])) / 10

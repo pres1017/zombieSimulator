@@ -28,7 +28,8 @@ RAID_FAMILY_CAP = 14
 
 # Moments where being merely named (a party list, the people led out) also counts, at 40%.
 SHARED = {"help", "led_out", "raid", "raid_end", "raid_turn_back", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave",
-          "left_behind", "waited_for", "found_child", "bond", "held_door", "errand_end"}
+          "left_behind", "waited_for", "found_child", "bond", "held_door", "errand_end", "fight", "clear", "clear_end",
+          "special_down"}
 
 MOMENT_WEIGHTS = {
     "help": 8, "led_out": 6, "raid": 6, "raid_planned": 4, "decoy": 20, "isolate": 6, "locked_away": 6,
@@ -41,12 +42,14 @@ MOMENT_WEIGHTS = {
     "errand": 1.5, "errand_end": 2, "left_behind": 6, "waited_for": 3, "guilt": 4, "grief": 3, "bond": 3,
     "found_child": 5, "held_door": 18, "owe": 0.5, "held_door_end": 6, "trade": 4, "siphon": 3, "car_shelter": 3,
     "walk_out": 5, "radio_silent": 5, "broadcast_lost": 2, "dog_warning": 1,
+    "fight": 3, "clear_planned": 4, "clear": 5, "clear_end": 4, "special": 4, "special_down": 14,
+    "brute_breach": 5, "howl": 3, "bite_clean": 8,
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
         "abandon_car": 2, "learn_rule": 2, "turned_back_cordon": 4, "offroad": 10, "enclave": 10,
         "gate_policy": 6, "rules": 3, "raid": 12, "walked_out": 5, "help": 16, "led_out": 12,
-        "errand": 4, "errand_end": 8, "waited_for": 6, "owe": 2, "bond": 6, "grief": 6}
+        "errand": 4, "errand_end": 8, "waited_for": 6, "owe": 2, "bond": 6, "grief": 6, "fight": 8, "clear_end": 6}
 
 
 class Gazetteer:
@@ -143,7 +146,7 @@ def raid_end_text(e, nm, bld) -> str:
 
 def _who(e) -> list:
     out = []
-    for k in ("a", "b"):
+    for k in ("a", "b", "was"):
         v = e.get(k)
         if isinstance(v, int) and v >= 0:
             out.append(v)
@@ -453,6 +456,61 @@ ERRAND_END = {"back": "comes back with {what}", "empty": "comes back with nothin
               "bitten": "is bitten on the way for {what} and never finishes it"}
 
 
+def _sentence_v3(e, k, bld, nm, gz) -> str | None:
+    """Fights, clearing parties, special infected, strains and endings."""
+    place = gz.place(e["x"], e["y"]) if "x" in e and "y" in e else ""
+    at = f" at {bld}" if bld else (f", {place}" if "km" in place else f" in {place}") if place else ""
+    if k == "fight":
+        ppl = e.get("people") or []
+        sp = e.get("specials") or {}
+        among = f", {'a brute' if sp.get('brute') == 1 else str(sp['brute']) + ' brutes'} among them" if sp.get("brute") else ""
+        s = f"{_names(nm, ppl)} {'stand' if len(ppl) > 1 else 'stands'} against {e['n']} of the dead{among}{at}: "
+        s += f"{e['down']} put down" if e.get("down") else "none of them go down"
+        if e.get("broke"):
+            s += f"; {_names(nm, e['broke'])} break{'s' if len(e['broke']) == 1 else ''} and run{'s' if len(e['broke']) == 1 else ''}"
+        if e.get("dead"):
+            s += f"; {_names(nm, e['dead'])} {'is' if len(e['dead']) == 1 else 'are'} killed"
+        if e.get("bitten"):
+            s += f"; {_names(nm, e['bitten'])} {'is' if len(e['bitten']) == 1 else 'are'} bitten"
+        return s + "."
+    if k == "clear_planned":
+        return (f"{nm(e['a'])} takes {len(e.get('party') or []) - 1} others out to clear the dead near {bld} "
+                f"(they count {e.get('seen')}; there are {e.get('n')}).")
+    if k == "clear":
+        left = f"; {e['left']} still on their feet" if e.get("left") else "; nothing moving"
+        food = f", and {e['food']} days of food to carry home" if e.get("food") else ""
+        return f"At {bld} the clearing party has put down {e.get('kills', 0)}{left}{food}."
+    if k == "clear_end":
+        lost = e.get("lost") or []
+        tail = f": {e.get('kills', 0)} of the dead down" + (f", {_names(nm, lost)} lost" if lost else ", nobody lost")
+        return f"{nm(e['a'])}'s clearing party {CLEAR_END.get(e.get('outcome'), 'ends')}{tail}."
+    if k == "special":
+        where = f"{at.strip(' ,')[0].upper()}{at.strip(' ,')[1:]}, " if at else ""
+        return f"{where}{nm(e['a'])} gets up as {SPECIAL_WORD.get(e.get('kind'), 'something else')}."
+    if k == "special_down":
+        who = _names(nm, e.get("people") or ([e["a"]] if e.get("a") is not None else []))
+        tally = f"; it had killed {e['kills']}" if e.get("kills") else ""
+        tally += f" and broken {e['breaches']} doors" if e.get("breaches") else ""
+        n = len(e.get("people") or [1])
+        return f"{who} {'puts' if n == 1 else 'put'} down the {e.get('kind')} that had been {nm(e['was'])}{at}{tally}."
+    if k == "brute_breach":
+        return f"The brute that had been {nm(e['was'])} breaks through the door of {bld} ({e.get('n')} of the dead behind it)."
+    if k == "howl":
+        if e.get("n") != 1:
+            return None
+        return f"What had been {nm(e['was'])} starts to howl{at}, and the dead come from all around."
+    if k == "bite_clean":
+        return f"{nm(e['a'])} is bitten{at}. This one doesn't carry it, but nobody knows that yet."
+    if k == "strain":
+        return e.get("text")
+    if k == "outcome":
+        return ("The last of the living in the county are gone." if e.get("outcome") == "wiped_out"
+                else "The last of the dead in the county is gone.")
+    if k == "rotted":
+        return None
+    return None
+
+
 def horde_drawn(d: dict | None, nm, gz) -> str:
     """'drawn by gunshots Dale Ruiz fired at the gun shop' from a horde's `drawn` record."""
     if not d:
@@ -460,17 +518,33 @@ def horde_drawn(d: dict | None, nm, gz) -> str:
     snd = {"gunshot": "gunshots", "scream": "screams", "dog_bark": "a barking dog", "generator": "a generator",
            "engine_idle": "idling engines", "car_alarm": "a car alarm", "air_horn": "an air horn", "hammering": "hammering",
            "tin_cans": "a string of cans", "combine": "a combine", "house_light": "a lit window", "floodlight": "floodlights",
-           "breach": "a door giving way", "siren": "a siren", "talking": "voices"}.get(d.get("sound"), d.get("sound", "noise"))
+           "breach": "a door giving way", "siren": "a siren", "talking": "voices", "howl": "a howler's scream"}.get(d.get("sound"), d.get("sound", "noise"))
     who = f" {nm(d['by'])} made" if d.get("by") is not None else ""
     where = f" at {gz.building(d['bld'])}" if d.get("bld") is not None else ""
     return f"drawn by {snd}{who}{where}"
 
 
+SPECIAL_WORD = {"brute": "a brute: bigger, and stronger than anything that size should be", "howler": "a howler",
+                "lurker": "something that waits without a sound", "runner": "a runner"}
+CLEAR_END = {"home": "is home", "home_empty": "is home", "wiped_out": "never comes back", "scattered": "scatters on the way back",
+             "fell_apart": "falls apart on the road"}
+
+
+def _names(nm, ppl, most=3) -> str:
+    names = [nm(p) for p in ppl]
+    if len(names) <= most + 1:
+        return " and ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 1 else names[0] if names else "someone"
+    return ", ".join(names[:most]) + f" and {len(names) - most} others"
+
+
 def new_sentence(e: dict, nm, gz) -> str | None:
     """Third-person lines for the events added with hordes, errands and bonds (miner and director)."""
     k = e["k"]
-    bld = gz.building(e.get("bld")) if "bld" in e else None
+    bld = gz.building(e.get("bld")) if "bld" in e and e.get("bld") is not None else None
     other = e.get("b")
+    s = _sentence_v3(e, k, bld, nm, gz)
+    if s is not None:
+        return s
     if k == "errand" and e.get("what") == "trade":
         lead = f"{nm(e['sent_by'])} sends {nm(e['a'])}" if e.get("sent_by") is not None else f"{nm(e['a'])} goes"
         off = TRADE_OFFER.get((e.get("offer") or ["work"])[0], "what they have")

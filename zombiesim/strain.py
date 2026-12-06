@@ -41,6 +41,8 @@ TRAITS = {
     "incubation": (("infection.timer_median_min", "infection.timer_max_min"), "mul", 0.0, 1.0, 0.8),
     # how long the dead last before they rot and slow down (decay, see zombies.py)
     "endurance":  (("zombies.decay_halflife_days",), "mul", 0.6, 0.6, 0.45),
+    # how many come back as something worse (specials.py)
+    "specials":   (("specials.brute", "specials.howler", "specials.lurker", "specials.runner"), "mul", 0.5, 0.8, 0.6),
 }
 
 
@@ -107,4 +109,6 @@ def describe(st: dict) -> str:
     m = st["values"].get("infection.timer_median_min")
     turn = f"about {round(m)} minutes" if m and m < 90 else f"about {m / 60:.0f} hours" if m else "a few hours"
     tail = "; not every bite takes" if z.get("infectious", 0) < -1.0 else ""
+    if z.get("specials", 0) > 1.0:
+        tail += "; more than a few come back as something worse"
     return f"The dead are {what}; a bite turns you in {turn}{tail}."

@@ -28,6 +28,7 @@ import numpy as np
 
 from .constants import (A_FIGHT, A_FLEE, A_FREEZE, A_GUARD, A_HELP, A_HIDE, A_ROUTINE, D_KILLED,
                         M_INSIDE, M_VEHICLE, M_WALK, V_MOVING, Z_CONTAINED, Z_INSIDE, Z_PURSUE)
+from .specials import BRUTE, HOWLER, LURKER, NAMES as SP_NAMES
 from .zombies import vigor as zvigor
 
 
@@ -64,6 +65,7 @@ class ZombieIndex:
 
 
 ROUNDS = 4
+BRUTE_LUNGE = 0.25          # the least chance, per round, that a brute gets hold of whoever it goes for
 
 
 def encounters(sim) -> None:
@@ -223,6 +225,17 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
     # those who fight go first; the rest are who the dead reach first
     sides.sort(key=lambda s: (not s.fights, -float(H.melee[s.i])))
     hp = {z: float(Z.hp[z]) for z in zs}
+    kind = {z: int(Z.kind[z]) for z in zs}
+    brutes = [z for z in zs if kind[z] == BRUTE]
+    hit_by = {}                                   # special -> who landed head hits on it
+    broke = []
+    if brutes:
+        # the sight of one: people without much nerve drop what they're doing and run
+        for s in sides:
+            if s.fights and H.nerve_eff(s.i) < 6.5 and rng.random() < 0.5:
+                s.fights = s.gun = False
+                s.p_lunge = min(0.9, s.p_lunge * 1.3)
+                broke.append(s.i)
     staggered = set()
     bitten, killed = [], []
     for _round in range(ROUNDS):
@@ -245,12 +258,14 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
                     H.ammo[s.i] -= 1
                     s.fired += 1
                     if rng.random() < s.p_hit:
-                        if rng.random() < s.p_head:
+                        if rng.random() < s.p_head * (0.5 if kind[z] == BRUTE else 1.0):
                             hp[z] -= 1.0
-                        else:
+                            hit_by.setdefault(z, []).append(s.i)
+                        elif kind[z] != BRUTE:          # a body hit staggers anything but a brute
                             staggered.add(z)
-                elif rng.random() < s.p_swing:
+                elif rng.random() < s.p_swing * (0.5 if kind[z] == BRUTE else 1.0):
                     hp[z] -= 1.0
+                    hit_by.setdefault(z, []).append(s.i)
                 if hp[z] <= 0:
                     s.kills += 1
         # ---- the dead attack
@@ -265,13 +280,21 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
         for k, z in enumerate(standing):
             on.setdefault(targets[k % len(targets)].i, []).append(z)
         for s in targets:
-            grabs = [z for z in on.get(s.i, ()) if rng.random() < s.p_lunge]
+            def lunge(z):
+                p = s.p_lunge
+                if kind[z] == BRUTE:
+                    p = max(p * 1.5, BRUTE_LUNGE)  # skill doesn't keep it off you
+                elif kind[z] == LURKER and _round == 0:
+                    p *= 3.0                    # nobody saw it there
+                return rng.random() < min(0.9, p)
+            grabs = [z for z in on.get(s.i, ()) if lunge(z)]
             if not grabs:
                 continue
+            grabs.sort(key=lambda z: kind[z] != BRUTE)     # a brute first; nobody pulls one of those off
             # someone beside them pulls it off
             helpers = [h for h in sides if h is not s and not h.out and h.fights and h.i not in on]
             for h in helpers:
-                if grabs and rng.random() < h.pull:
+                if grabs and kind[grabs[-1]] != BRUTE and rng.random() < h.pull:
                     grabs.pop()
             if not grabs:
                 continue
@@ -279,16 +302,23 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
             Z.kills[biter] += 1
             n_on = len(on.get(s.i, ()))
             s.out = True
+            was_bitten = bool(H.infected[s.i])
             sim.scream(float(H.x[s.i]), float(H.y[s.i]), int(H.b[s.i]), who=s.i)
             p_dead = 1.0 - (1.0 - cfg.kill_outright_per_extra) ** max(0, n_on - 2)
             if not H.mobile[s.i] or not s.awake:
                 p_dead = max(p_dead, 0.35)
+            if kind[biter] == BRUTE:
+                p_dead = max(p_dead, 0.85)      # what it gets hold of, it crushes
             if rng.random() < p_dead:
                 sim.kill(s.i, D_KILLED, by_zombie=biter)
                 killed.append(s.i)
-            else:
+            elif not was_bitten:
                 sim.bite(s.i, biter)
                 bitten.append(s.i)
+            else:
+                H.injury[s.i] = min(10.0, float(H.injury[s.i]) + 2.0)   # bitten already: torn up worse
+            if kind[biter] in (BRUTE, HOWLER):
+                sim.specials.struck(biter, s.i, s.i in killed)
     # ---- what's left
     dead_z = [z for z in zs if hp[z] <= 0]
     for z in zs:
@@ -296,6 +326,11 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
     if dead_z:
         Z.alive[np.array(dead_z)] = False
         sim.counters["zombies_destroyed"] += len(dead_z)
+    shots = sum(s.fired for s in sides)
+    in_b = int(H.b[people[0]]) if indoors else -1
+    for z in dead_z:
+        if z in sim.specials.rec:
+            sim.specials.down(z, list(dict.fromkeys(hit_by.get(z, []))), shots, in_b)
     shooters = [s for s in sides if s.fired]
     for s in shooters:
         sim.gunshot(float(H.x[s.i]), float(H.y[s.i]), int(H.b[s.i]), who=s.i)
@@ -322,9 +357,13 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
             Z.th[la] = free[0]
     # a fight worth a line of its own: several people standing together against a crowd, or a lot of the dead put down
     fought = sum(1 for s in sides if s.fights)
-    if (fought >= 2 and len(zs) >= 6) or len(dead_z) >= 6:
+    sp = {}
+    for z in zs:
+        if kind[z]:
+            sp[SP_NAMES[kind[z]]] = sp.get(SP_NAMES[kind[z]], 0) + 1
+    if (fought >= 2 and len(zs) >= 6) or len(dead_z) >= 6 or brutes or (sp.get("lurker") and (bitten or killed)):
         sim.log.ev("fight", people=people[:12], n=len(zs), down=len(dead_z), shots=sum(s.fired for s in sides),
-                   bitten=bitten or None, dead=killed or None,
+                   bitten=bitten or None, dead=killed or None, specials=sp or None, broke=broke or None,
                    kills={str(s.i): s.kills for s in sides if s.kills} or None,
                    bld=int(H.b[people[0]]) if indoors and H.b[people[0]] >= 0 else None,
                    x=round(float(H.x[people[0]])), y=round(float(H.y[people[0]])))

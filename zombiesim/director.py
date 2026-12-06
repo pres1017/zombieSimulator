@@ -41,11 +41,12 @@ TURNING = {"death": 10, "bitten": 8, "breach": 7, "left_behind": 7, "held_door":
            "enclave": 5, "raid": 6, "raid_end": 4, "horde_siege": 6, "exiled": 6, "locked_away": 6,
            "found_child": 5, "led_out": 5, "help": 5, "grief": 4, "bond": 3, "guilt": 4, "errand_end": 4,
            "turned_back_cordon": 3, "confess": 4, "refused": 2, "gate": 2, "held_door_end": 8, "walk_out": 5,
-           "trade": 3, "radio_silent": 4, "car_shelter": 2}
+           "trade": 3, "radio_silent": 4, "car_shelter": 2, "fight": 4, "clear_end": 5, "special_down": 8,
+           "brute_breach": 6, "bite_clean": 5}
 TIE = {"bond": 8, "left_behind": 9, "waited_for": 6, "guilt": 8, "found_child": 8, "held_door": 9, "owe": 3,
        "took_in": 4, "refused": 4, "gate": 2, "treated": 3, "led_out": 4, "help": 4, "locked_away": 6,
        "confess": 5, "exiled": 6, "raid": 1.5, "raid_end": 1, "errand": 2, "errand_end": 3, "grief": 8,
-       "held_door_end": 8, "trade": 3, "radio_silent": 6}
+       "held_door_end": 8, "trade": 3, "radio_silent": 6, "fight": 5, "clear_end": 4, "special_down": 7}
 MINOR = {"scavenged", "took_in", "refused", "gate", "owe", "new_leader", "group_leave", "abandon_car", "treated",
          "trust", "learn", "drive", "aware", "group_formed", "radio_help", "waited_for", "stranded"}
 DAY = 288
@@ -542,6 +543,7 @@ class Director:
                 lines.append(i)
             lines = self._fold_refusals(lines, story["beats"])
             lines = self._fold_debts(lines, story["beats"])
+            lines = self._fold_fights(lines, story["beats"])
             turn = ch["turn"]
             why = None
             if turn is not None:
@@ -577,6 +579,38 @@ class Director:
                 lst = ", ".join(names[:-1]) + " and " + names[-1] if len(names) <= 4 else \
                     ", ".join(names[:3]) + f" and {len(names) - 3} others"
                 beats[j]["text"] = f"{self.nm(e['a'])} turns {lst} away from {self.gz.building(e.get('bld'))}."
+        return out
+
+    def _fold_fights(self, lines: list, beats: dict) -> list:
+        """A fight that runs over several ticks at one place is one line: everyone in it, every loss."""
+        out, open_ = [], {}
+        merged = {}
+        for i in lines:
+            e = self.ev[i]
+            if e["k"] != "fight":
+                out.append(i)
+                continue
+            key = e.get("bld") if e.get("bld") is not None else (round(e.get("x", 0) / 300), round(e.get("y", 0) / 300))
+            j = open_.get(key)
+            if j is not None and e["t"] - merged[j]["t_last"] <= 12:
+                m = merged[j]
+                m["people"] = list(dict.fromkeys(m["people"] + (e.get("people") or [])))
+                m["n"] = max(m["n"], e["n"])
+                m["down"] += e.get("down", 0)
+                for f in ("dead", "bitten", "broke"):
+                    m[f] = list(dict.fromkeys((m.get(f) or []) + (e.get(f) or []))) or None
+                m["t_last"] = e["t"]
+                beats[j]["people"] = list(dict.fromkeys(beats[j]["people"] + beats[i]["people"]))
+                beats.pop(i, None)
+                continue
+            open_[key] = i
+            merged[i] = dict(e, t_last=e["t"], down=e.get("down", 0))
+            out.append(i)
+        for j, m in merged.items():
+            if m["t_last"] != m["t"] and j in beats:
+                s = new_sentence(m, self.nm, self.gz)
+                if s:
+                    beats[j]["text"] = re.sub(r" in (\d+ km )", r" \1", s)
         return out
 
     def _same_hh(self, p, q) -> bool:

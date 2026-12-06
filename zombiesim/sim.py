@@ -23,6 +23,7 @@ from scipy.spatial import cKDTree
 from . import combat, population, zombies
 from . import strain as strain_mod
 from .hordes import Hordes
+from .specials import Specials
 from .intents import Intents
 from .actions import Actions
 from .ai import AI
@@ -78,6 +79,7 @@ class Sim:
                 H.known.setdefault(p, set()).update((isl, mar))
         self.V = Vehicles(vspecs, self.world, np.random.default_rng([seed, 33]))
         self.Z = zombies.Zombies(H.n + 16, np.random.default_rng([seed, 44]))
+        self.specials = Specials(self)
         self.router = Router(self.world)
         self.traffic = Traffic(self)
         w = self.world
@@ -274,6 +276,7 @@ class Sim:
             self.light.build()
         zombies.build_moans(self)
         zombies.step(self)                        # 3
+        self.specials.step()
         self._recount_zombies()
         zombies.buildings_step(self)
         self.hordes.step()
@@ -1854,6 +1857,7 @@ class Sim:
             self.kill(p, D_TURNED)
             self.counters["turned"] += 1
             z = self.Z.spawn(x, y, b if (b >= 0 and was_inside) else -1, fl, p, self.tick)
+            self.specials.on_rise(z, p)
             if iso:
                 self.Z.state[z] = Z_CONTAINED
             self.log.ev("turned", a=p, z=z, bld=b if b >= 0 else None, contained=iso or None,
@@ -1880,6 +1884,7 @@ class Sim:
                 t, p, x, y, b, fl = item
                 if t <= self.tick:
                     z = self.Z.spawn(x, y, b, fl, p, self.tick)
+                    self.specials.on_rise(z, p)
                     self.log.ev("rose", a=p, z=z, bld=b if b >= 0 else None, x=round(x), y=round(y))
                 else:
                     keep.append(item)

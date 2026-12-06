@@ -64,6 +64,7 @@ sound:                          # range in meters, loudness 0-1
   floodlight: [900, 0.5]
   moan: [0, 0]                  # crowds moan; range and loudness come from crowd size (zombies.moan_*)        # light, only at night, weaker than any sound
   house_light: [250, 0.3]
+  howl: [1000, 0.85]             # a howler's scream (specials.py)
 
 zombies:
   shamble_mps: 0.45
@@ -135,6 +136,19 @@ encounter:
   first_contact_kill_mult: 0.15   # people who have never faced one don't know to go for the head
   zombie_toughness: 1.0           # divides every chance of a kill (the strain sets it)
   bite_mult: 1.0                  # multiplies every chance of a bite (the strain sets it)
+
+# Special infected (specials.py): the chance a rising body is one, before the
+# strain and who the person was scale it. Set enabled: false, or a kind to 0, to turn them off.
+specials:
+  enabled: true
+  brute: 0.001                    # takes brute_hp head hits, crushes what it grabs, breaks doors
+  howler: 0.003                   # its scream draws the dead from a kilometer around
+  lurker: 0.005                   # silent; its first lunge comes before anyone sees it
+  runner: 0.01                    # fast
+  brute_hp: 6
+  brute_push: 8                   # a brute at a barricade pushes like this many of the others
+  runner_speed: 2.0
+  howl_every_ticks: 6
 
 # What kind of dead each run has, drawn from the seed (strain.py). The typical
 # strain is the values above; virulence (a z-score) moves every trait at once.

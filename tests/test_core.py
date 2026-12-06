@@ -588,7 +588,7 @@ def _street_fight(s, n_people, n_dead, armed=True, seed=0):
         H.melee[p] = 6.0
         H.gun[p] = 2 if armed else 0
         H.ammo[p] = 60 if armed else 0
-    zs = np.array([Z.spawn(x + 5, y + 5, -1, 0, -1, s.tick) for _ in range(n_dead)])
+    zs = np.array([Z.spawn(x + 5, y + 5, -1, 0, -1, s.tick) for _ in range(n_dead)], dtype=np.int64)
     combat.fight(s, ppl, zs, indoors=False)
     hurt = sum(1 for p in ppl if not H.alive[p] or H.infected[p])
     return int((~Z.alive[zs]).sum()), hurt
@@ -622,3 +622,46 @@ def test_a_strain_is_drawn_from_the_seed_and_can_be_pinned():
     assert c.zombies.shamble_mps > load_config(None).zombies.shamble_mps
     off = load_config(None, ["strain.enabled=false"])
     assert strain.draw(off, 9) is None
+
+
+def _brute(s, x, y):
+    from zombiesim.specials import BRUTE
+    H, Z = s.H, s.Z
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50) & (H.fitness >= 5))[-1])
+    z = Z.spawn(x + 5, y + 5, -1, 0, p, s.tick)
+    s.specials.on_rise(z, p)
+    assert Z.kind[z] == BRUTE and Z.hp[z] == 6
+    return z
+
+
+def test_a_brute_takes_a_team_to_bring_down():
+    from zombiesim import combat
+    s = small_sim(extra=["specials.brute=1.0", "specials.howler=0", "specials.lurker=0", "specials.runner=0",
+                         "strain.enabled=false"])
+    H, Z = s.H, s.Z
+    x, y = s.world.width * 0.5, s.world.height * 0.5
+    alone_down = team_down = alone_dead = 0
+    for k in range(20):
+        for n, tally in ((1, "alone"), (5, "team")):
+            _street_fight(s, n, 0, armed=True, seed=k)          # resets the fighters
+            ppl = [int(i) for i in np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[:n]]
+            for p in ppl:
+                H.nerve[p] = 9.0                                  # nobody breaks and runs, for this test
+            z = _brute(s, x, y)
+            for _ in range(3):                                    # fifteen minutes of it
+                if Z.alive[z]:
+                    combat.fight(s, [p for p in ppl if H.alive[p] and not H.infected[p]] or ppl[:1], np.array([z]), False)
+            if tally == "alone":
+                alone_down += not Z.alive[z]
+                alone_dead += sum(1 for p in ppl if not H.alive[p])
+            else:
+                team_down += not Z.alive[z]
+    assert team_down > alone_down
+    assert team_down >= 14 and alone_dead >= 3
+
+
+def test_specials_can_be_turned_off():
+    s = small_sim(extra=["specials.enabled=false"])
+    H, Z = s.H, s.Z
+    z = Z.spawn(100.0, 100.0, -1, 0, 0, 0)
+    assert s.specials.on_rise(z, 0) == 0 and Z.kind[z] == 0 and Z.hp[z] == 1

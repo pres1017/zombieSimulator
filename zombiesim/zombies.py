@@ -83,6 +83,16 @@ class Zombies:
         return int(self.alive[:self.n].sum())
 
 
+def pace(sim, ids):
+    """Special infected move at their own pace: runners fast, brutes a little slower."""
+    Z = sim.Z
+    sc = sim.cfg.get("specials") or {}
+    k = Z.kind[ids]
+    if not k.any():
+        return 1.0
+    return np.where(k == 4, float(sc.get("runner_speed", 2.0)), np.where(k == 1, 0.8, 1.0))
+
+
 def vigor(Z, ids):
     """How much of a fresh zombie's speed and strength is left (1 fresh, 0.35 nearly rotted through)."""
     return 0.35 + 0.65 * Z.cond[ids]
@@ -139,6 +149,7 @@ def step(sim) -> None:
         lev, sx, sy, sb, sk = sim.sound.sample(Z.x[io], Z.y[io])
         st = Z.state[io]
         hear = (lev > cfg.hear_threshold) & (lev > Z.interest[io] * 1.05) & (st != Z_PURSUE)
+        hear &= (Z.kind[io] != 3) | (lev > 4 * cfg.hear_threshold)      # a lurker waits for something loud
         same = (st == Z_PRESS) & (sb >= 0) & (sb == Z.tb[io]) & (lev > cfg.hear_threshold)
         Z.interest[io[same]] = np.maximum(Z.interest[io[same]], lev[same])
         new = hear & ~same
@@ -199,7 +210,7 @@ def step(sim) -> None:
     st = Z.state[io]
     mv = io[(st == Z_SEEK) | (st == Z_PURSUE)]
     if len(mv):
-        spd = np.where(Z.state[mv] == Z_PURSUE, cfg.pursue_mps, cfg.shamble_mps) * dt * vigor(Z, mv)
+        spd = np.where(Z.state[mv] == Z_PURSUE, cfg.pursue_mps, cfg.shamble_mps) * dt * vigor(Z, mv) * pace(sim, mv)
         dx = Z.tx[mv] - Z.x[mv]
         dy = Z.ty[mv] - Z.y[mv]
         d = np.hypot(dx, dy) + 1e-6
@@ -548,6 +559,10 @@ def buildings_step(sim) -> None:
     tb = Z.tb[press]
     pressure = np.bincount(tb, minlength=sim.world.n_b)
     sim.b_pressure[:] = pressure
+    # a brute at the door pushes like a crowd
+    kb = Z.kind[press] == 1
+    push = np.bincount(tb, weights=np.where(kb, float((sim.cfg.get('specials') or {}).get('brute_push', 8)), 1.0),
+                       minlength=sim.world.n_b) if kb.any() else pressure
     bl = np.flatnonzero(pressure)
     recent = (sim.tick - sim.b_noise_tick[bl]) < 6
     active = recent | (sim.b_occ[bl] > 0) & ((sim.tick - sim.b_noise_tick[bl]) < 24)
@@ -561,7 +576,7 @@ def buildings_step(sim) -> None:
         Z.tb[drop] = -1
     ab = bl[active & ~sim.b_breached[bl]]
     if len(ab):
-        p = pressure[ab].astype(np.float32)
+        p = push[ab].astype(np.float32)
         hold = wb["hold"][ab]
         # a few at the door wear a house down; a crowd above what the walls can hold breaks them
         dmg = cfg.breach_damage_rate * np.maximum(0.0, p - hold) + cfg.attrition_rate * p * (10.0 / hold)
@@ -569,6 +584,8 @@ def buildings_step(sim) -> None:
         broke = ab[sim.b_hp[ab] <= 0]
         for b in broke:
             sim.on_breach(int(b))
+            if kb.any():
+                sim.specials.breach(int(b), press[tb == b])
     # pour into breached, occupied buildings
     entry = bl[sim.b_breached[bl] & (sim.b_occ[bl] > 0) & (sim.b_hold_until[bl] <= sim.tick)]
     if len(entry):
