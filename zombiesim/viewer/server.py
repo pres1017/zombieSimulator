@@ -34,21 +34,21 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from ..constants import A_NAMES, B_NAMES
-from ..miner import Gazetteer, _sentence, _who, collapse_doors, mine_run
+from ..miner import Gazetteer, _sentence, _who, collapse_doors, mine_run, raid_end_text, RAID_WHY
 
 STATIC = Path(__file__).with_name("static")
-DB_VERSION = 2
+DB_VERSION = 3
 
 # events drawn on the map as a brief ripple
 MARKER_KINDS = {"bitten", "death", "turned", "rose", "crash", "drowned", "escaped", "lure", "offroad",
                 "breach", "help", "led_out", "raid", "decoy", "harvest_start", "bunker", "radio_help",
-                "isolate", "locked_away", "turned_back", "turned_back_cordon", "enclave", "exiled"}
+                "isolate", "locked_away", "turned_back", "turned_back_cordon", "enclave", "exiled", "raid_end"}
 # events worth a line in the ticker
 HEADLINE_KINDS = {"start", "reports", "alert", "roadblocks", "roadblock_overrun", "cordon", "cordon_lifted",
                   "power_out", "water_out", "radio_station_silent", "crash", "help", "led_out", "raid",
                   "raid_planned", "decoy", "harvest_start", "bunker", "enclave", "rules", "gate_policy",
                   "walked_out", "locked_away", "exiled", "turned_back", "generator_dry", "lure", "breach",
-                  "radio_help", "confess", "isolate", "lifts"}
+                  "radio_help", "confess", "isolate", "lifts", "raid_end", "raid_turn_back"}
 
 
 class Run:
@@ -307,6 +307,10 @@ class Run:
                 (f", {len(e['killed'])} killed." if e.get("killed") else ".")
         if k == "raid_planned":
             return f"{nm(e['a'])} plans a raid on {b}."
+        if k == "raid_turn_back":
+            return f"The raid on {b} turns back: {RAID_WHY.get(e.get('why'), e.get('why'))}."
+        if k == "raid_end":
+            return raid_end_text(e, nm, b)
         if k == "decoy":
             return f"{nm(e['a'])} drives at a horde with the horn down, leading it toward {e.get('exit')}."
         if k == "harvest_start":

@@ -21,10 +21,10 @@ import numpy as np
 
 from .constants import B_NAMES
 
-LIST_KEYS = ("people", "members", "party", "defenders", "occupants", "deputies", "told")
+LIST_KEYS = ("people", "members", "party", "defenders", "occupants", "deputies", "told", "lost", "objectors")
 
 # Moments where being merely named (a party list, the people led out) also counts, at 40%.
-SHARED = {"help", "led_out", "raid", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave"}
+SHARED = {"help", "led_out", "raid", "raid_end", "raid_turn_back", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave"}
 
 MOMENT_WEIGHTS = {
     "help": 8, "led_out": 6, "raid": 6, "raid_planned": 4, "decoy": 20, "isolate": 6, "locked_away": 6,
@@ -33,6 +33,7 @@ MOMENT_WEIGHTS = {
     "enclave": 6, "rules": 3, "gate_policy": 3, "walked_out": 5, "radio_help": 5, "treated": 1.5,
     "lifts": 2, "new_leader": 2, "group_leave": 1.5, "roadblock_overrun": 3, "abandon_car": 1,
     "learn_rule": 2, "wound_infected": 2, "breach": 3, "boat": 2, "start": 6,
+    "raid_end": 4, "raid_turn_back": 3,
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
@@ -96,6 +97,40 @@ def _events(run_dir: Path):
     with gzip.open(run_dir / "events.jsonl.gz", "rt", encoding="utf-8") as f:
         for line in f:
             yield json.loads(line)
+
+
+RAID_WHY = {
+    "lost_leader": "the one leading it is dead",
+    "losses": "too many of them are dead",
+    "too_long": "a day and a half on the road and still not there",
+    "cut_off": "the dead keep cutting them off",
+}
+
+
+def raid_end_text(e, nm, bld) -> str:
+    """How a raid ended, as one line. Shared with the viewer."""
+    o = e.get("outcome")
+    lost = len(e.get("lost") or [])
+    back = len(e.get("party") or [])
+    died = f" {lost} of them didn't make it." if lost else ""
+    if o == "called_off":
+        obj = e.get("objectors") or []
+        names = ", ".join(nm(p) for p in obj[:3]) + (" and others" if len(obj) > 3 else "")
+        return f"{nm(e['a'])} is talked out of the raid on {bld} by {names}."
+    if o == "home":
+        food = e.get("food") or 0
+        gone = " Nobody is there to come back to." if e.get("home_gone") else ""
+        return (f"The raid on {bld} gets home after {e.get('hours')} hours"
+                + (f" with {food} days of food." if food >= 1 else ", with almost nothing.") + died + gone)
+    if o == "home_empty":
+        return f"The raid on {bld} comes home empty-handed ({RAID_WHY.get(e.get('why'), 'turned back')})." + died
+    if o == "wiped_out":
+        return f"Nobody comes back from the raid on {bld}: all {lost} are dead."
+    if o == "scattered":
+        return f"The raid on {bld} never makes it home; the {back} left scatter." + died
+    if o == "fell_apart":
+        return f"The raid on {bld} falls apart on the road; everyone goes their own way." + died
+    return f"The raid on {bld} ends ({o})."
 
 
 def _who(e) -> list:
@@ -323,6 +358,10 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         return f"{nm(e['a'])} tightens the gate: skill {e['skill']} or more."
     if k == "raid_planned":
         return f"{nm(e['a'])} plans a raid on {bld} (food left: {e.get('food_days')} days a head)."
+    if k == "raid_turn_back":
+        return f"The raid on {bld} turns back: {RAID_WHY.get(e.get('why'), e.get('why'))}."
+    if k == "raid_end":
+        return raid_end_text(e, nm, bld)
     if k == "raid":
         return f"The raid on {bld}: they take {e.get('food')} days of food, {e.get('hens')} hens, the medicine." + (f" {len(e['killed'])} killed." if e.get("killed") else " Nobody is shot.")
     if k == "walked_out":

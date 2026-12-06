@@ -1241,7 +1241,7 @@ class Sim:
         elif a == A_RAID:
             g = self.social.groups.get(int(H.group[p]))
             if g is not None and g.kind == "raid":
-                if b == g.target_b:
+                if b == g.target_b and g.raid_state == "out":
                     self.social.resolve_raid(g, b)
                     return
                 if b == g.base_b:
@@ -1705,6 +1705,8 @@ class Sim:
     def _social(self) -> None:
         if self.tick % 12 == 0:
             self.social.gossip()
+        if self.tick % 6 == 3:
+            self.social.raid_watch()
         if abs(self.minute_of_day - 20 * 60) < self.dt_min / 2:
             self.social.radio_hour()
         # calls for help when the dead are closing in

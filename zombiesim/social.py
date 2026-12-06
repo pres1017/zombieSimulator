@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .constants import (A_FOLLOW, A_RAID, A_STAY, B_DEPOT, B_FARMHOUSE, B_GROCERY, B_HOSPITAL,
+from .constants import (A_FOLLOW, A_RAID, A_STAY, M_VEHICLE, B_DEPOT, B_FARMHOUSE, B_GROCERY, B_HOSPITAL,
                         B_PHARMACY, B_SHERIFF, B_CABIN, D_HUMAN, J_DEPUTY, M_INSIDE, RESIDENTIAL)
 
 STAT_KEYS = ("farming", "medical", "mechanic", "firearm", "fitness", "driving")
@@ -36,6 +36,16 @@ class Group:
     target_b: int = -1
     raids: int = 0
     name: str = ""
+    next_raid_tick: int = 0       # enclave: no new raid talk before this (after one is called off)
+    # raid party: every raid ends in exactly one raid_end event
+    raid_state: str = ""          # out | returning | done
+    party0: list = field(default_factory=list)
+    leader0: int = -1
+    raided: bool = False
+    haul: float = 0.0
+    why_back: str = ""            # why they turned back without raiding
+    turn_tick: int = -1
+    detours: int = 0
 
 
 class Social:
@@ -238,6 +248,9 @@ class Social:
 
     def dissolve(self, g: Group) -> None:
         H = self.sim.H
+        if g.kind == "raid" and g.raid_state in ("out", "returning"):
+            alive = [m for m in g.party0 if H.alive[m]]
+            self._raid_end(g, "fell_apart" if alive else "wiped_out")
         for m in g.members:
             if H.group[m] == g.gid:
                 H.group[m] = -1
@@ -331,7 +344,7 @@ class Social:
             self.safe_places[b]["gate"] = g.gate_skill
         # raid when food will run out and someone knows where there is more
         if food_days < sim.cfg.social.raid_food_days_threshold and g.raids < 6 and len(members) >= 8 \
-                and sim.day >= 10:
+                and sim.day >= 10 and sim.tick >= g.next_raid_tick:
             self._plan_raid(g, members, food_days)
 
     def _plan_raid(self, g: Group, members, food_days: float) -> None:
@@ -366,11 +379,25 @@ class Social:
         src = [m for m in members if best in H.known.get(m, set()) and m not in party]
         if src:
             party.append(src[0])
+        sim.log.ev("raid_planned", g=g.gid, a=L, bld=best, party=party, food_days=round(food_days, 1))
+        # the party has its say: the kind-hearted, the frightened, and those who don't trust the leader object
+        objectors = [m for m in party[1:] if float(H.compassion[m]) >= 6.5 or float(H.nerve[m]) < 4
+                     or self.get(m, L) < 4.0]
+        hunger = max(0.0, min(1.0, (30 - food_days) / 30))          # starving people argue less
+        p_off = (len(objectors) / max(1, len(party) - 1)) * (0.4 + float(H.compassion[L]) / 15) * (1 - 0.6 * hunger)
+        if objectors and sim.rng.random() < p_off:
+            g.next_raid_tick = sim.tick + 3 * sim.ticks_per_day
+            sim.log.ev("raid_end", g=g.gid, a=L, bld=best, outcome="called_off", objectors=objectors)
+            for m in objectors:
+                self.adjust(m, L, 0.5, "listened to us")
+            return
         raid = self.new_group("raid", L, party, base_b=g.base_b, name=f"raid from {g.name}")
         raid.parent = g.gid
         raid.target_b = best
+        raid.raid_state = "out"
+        raid.party0 = list(party)
+        raid.leader0 = L
         g.raids += 1
-        sim.log.ev("raid_planned", g=g.gid, a=L, bld=best, party=party, food_days=round(food_days, 1))
         sim.actions.start(L, A_RAID, best)
 
     def resolve_raid(self, raid: Group, b: int) -> None:
@@ -416,14 +443,78 @@ class Social:
             if float(H.compassion[m]) >= 7 and m != L:
                 self.adjust(m, L, -2.5, "made me raid")
         sim.counters["raids"] += 1
+        raid.raided = True
+        raid.haul = took_food
+        raid.raid_state = "returning"
+        raid.turn_tick = sim.tick
         # head home
         sim.actions.start(L, A_RAID, base)
+
+    RAID_OUT_DAYS = 1.5            # to reach the target, or they give up
+    RAID_BACK_DAYS = 1.5           # to get home once they've turned for home, or they scatter
+    RAID_MAX_DETOURS = 5           # times the dead can drive them off course
+
+    def raid_watch(self) -> None:
+        """Keep raid parties moving, and end the ones that can't go on."""
+        sim = self.sim
+        H = sim.H
+        for g in [g for g in self.groups.values() if g.kind == "raid" and g.raid_state in ("out", "returning")]:
+            dead = [m for m in g.party0 if not H.alive[m]]
+            if g.raid_state == "out":
+                why = None
+                if not H.alive[g.leader0]:
+                    why = "lost_leader"
+                elif len(dead) >= max(2, (len(g.party0) + 1) // 2):
+                    why = "losses"
+                elif sim.tick - g.created > self.RAID_OUT_DAYS * sim.ticks_per_day:
+                    why = "too_long"
+                elif g.detours > self.RAID_MAX_DETOURS:
+                    why = "cut_off"
+                if why:
+                    g.raid_state = "returning"
+                    g.why_back = why
+                    g.turn_tick = sim.tick
+                    sim.log.ev("raid_turn_back", g=g.gid, a=g.leader, bld=g.target_b, why=why, lost=dead or None)
+                    if H.alive[g.leader]:
+                        sim.actions.start(g.leader, A_RAID, g.base_b)
+                    continue
+            elif sim.tick - g.turn_tick > self.RAID_BACK_DAYS * sim.ticks_per_day:
+                self._raid_end(g, "scattered")
+                self.dissolve(g)
+                continue
+            # the leader got pulled away (fled, hid, sheltered for the night): back on course once it's quiet
+            L = g.leader
+            if not H.alive[L] or H.action[L] == A_RAID or sim.threat[L] >= 1.0 or H.moving[L] or H.mode[L] == M_VEHICLE:
+                continue
+            goal = g.target_b if g.raid_state == "out" else g.base_b
+            if H.b[L] == goal:
+                if g.raid_state == "out":
+                    self.resolve_raid(g, goal)
+                else:
+                    self.raid_returned(g)
+                continue
+            g.detours += 1
+            sim.actions.start(L, A_RAID, goal)
+
+    def _raid_end(self, g: Group, outcome: str, **extra) -> None:
+        sim = self.sim
+        H = sim.H
+        if g.raid_state == "done":
+            return
+        g.raid_state = "done"
+        alive = [m for m in g.party0 if H.alive[m]]
+        lost = [m for m in g.party0 if not H.alive[m]]
+        sim.log.ev("raid_end", g=g.parent, a=g.leader, bld=g.target_b, outcome=outcome,
+                   why=g.why_back or None, party=alive, lost=lost or None,
+                   food=round(g.haul) if g.raided else None,
+                   hours=round((sim.tick - g.created) * sim.dt_min / 60), **extra)
 
     def raid_returned(self, raid: Group) -> None:
         sim = self.sim
         H = sim.H
         parent = self.groups.get(raid.parent)
         members = list(raid.members)
+        self._raid_end(raid, "home" if raid.raided else "home_empty", home_gone=parent is None or None)
         self.dissolve(raid)
         if parent is None:
             return

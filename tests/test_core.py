@@ -258,3 +258,108 @@ def test_miner_does_not_reward_repeating_a_moment():
     once = repeat_weight(0)
     ten = sum(repeat_weight(n) for n in range(10))
     assert once == 1.0 and ten < 1.65 * once
+
+
+def _enclave_ready_to_raid(s, compassion=3.0):
+    """An enclave of 10 at one building who know of a well-stocked farm nearby."""
+    H = s.H
+    wb = s.world.b
+    base = int(s.world.residences[10])
+    members = list(range(400, 410))
+    for m in members:
+        s.move_inside(m, base, 0)
+        H.aware[m] = True
+        H.group[m] = -1
+        H.fitness[m] = 7
+        H.nerve[m] = 7
+        H.compassion[m] = compassion
+    g = s.social.new_group("enclave", members[0], members[1:], base_b=base)
+    d = np.hypot(wb["x"] - wb["x"][base], wb["y"] - wb["y"][base])
+    target = int(np.flatnonzero((d > 1500) & (d < 4000))[0])
+    wb["food"][target] = 800.0
+    H.known[members[0]] = {target}
+    for m in members[1:]:
+        s.social.set(m, members[0], 7.0, "test")
+    return g, members, base, target
+
+
+class _Rolls:
+    """The sim's generator, except that single rng.random() rolls return a fixed value."""
+    def __init__(self, rng, value):
+        self._rng, self._v = rng, value
+
+    def random(self, *a, **k):
+        return self._v if not a and not k else self._rng.random(*a, **k)
+
+    def __getattr__(self, name):
+        return getattr(self._rng, name)
+
+
+def _raid_events(s, kind):
+    return s.log.counts.get(kind, 0)
+
+
+def test_a_raid_can_be_called_off_and_is_not_replanned_every_day():
+    s = small_sim()
+    g, members, base, target = _enclave_ready_to_raid(s, compassion=9.0)   # a kind-hearted party
+    s.H.compassion[members[0]] = 3.0
+    s.rng = _Rolls(s.rng, 0.0)                  # every yes/no roll comes up 0: the objections carry
+    s.social._plan_raid(g, members, food_days=40.0)
+    assert _raid_events(s, "raid_planned") == 1 and _raid_events(s, "raid_end") == 1
+    assert not [x for x in s.social.groups.values() if x.kind == "raid"]
+    assert g.next_raid_tick > s.tick
+
+
+def _launch(s, g, members):
+    s.H.compassion[members[0]] = 3.0
+    real = s.rng
+    s.rng = _Rolls(real, 0.0)                   # the leader decides to go
+    s.social._plan_raid(g, members, food_days=2.0)  # starving: nobody argues
+    s.rng = real
+    raids = [x for x in s.social.groups.values() if x.kind == "raid"]
+    assert len(raids) == 1 and _raid_events(s, "raid_end") == 0
+    return raids[0]
+
+
+def test_a_raid_party_that_dies_on_the_road_gets_an_ending():
+    s = small_sim()
+    g, members, base, target = _enclave_ready_to_raid(s)
+    raid = _launch(s, g, members)
+    for m in list(raid.party0):
+        s.kill(m, D_KILLED)
+    assert _raid_events(s, "raid_end") == 1 and raid.raid_state == "done"
+
+
+def test_a_raid_that_takes_too_long_turns_back_then_scatters():
+    s = small_sim()
+    g, members, base, target = _enclave_ready_to_raid(s)
+    raid = _launch(s, g, members)
+    raid.created -= 2 * s.ticks_per_day
+    s.social.raid_watch()
+    assert _raid_events(s, "raid_turn_back") == 1 and raid.raid_state == "returning"
+    raid.turn_tick -= 2 * s.ticks_per_day
+    s.social.raid_watch()
+    assert _raid_events(s, "raid_end") == 1 and raid.gid not in s.social.groups
+
+
+def test_a_raid_whose_leader_dies_turns_back():
+    s = small_sim()
+    g, members, base, target = _enclave_ready_to_raid(s)
+    raid = _launch(s, g, members)
+    s.kill(raid.leader0, D_KILLED)
+    s.social.raid_watch()
+    assert _raid_events(s, "raid_turn_back") == 1
+    assert raid.why_back == "lost_leader"
+    assert s.H.action[raid.leader] == A_RAID and s.H.target_b[raid.leader] == base
+
+
+def test_a_raid_that_gets_there_and_back_ends_once_with_its_haul():
+    s = small_sim()
+    g, members, base, target = _enclave_ready_to_raid(s)
+    raid = _launch(s, g, members)
+    s.social.resolve_raid(raid, target)
+    assert raid.raided and raid.raid_state == "returning"
+    s.social.raid_returned(raid)
+    assert _raid_events(s, "raid_end") == 1 and _raid_events(s, "raid") == 1
+    s.social.dissolve(raid)                      # nothing more to say about it
+    assert _raid_events(s, "raid_end") == 1
