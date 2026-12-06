@@ -58,6 +58,8 @@ def load(path):
     # state added since the checkpoint was written
     if not hasattr(sim.actions, "walked_out"):
         sim.actions.walked_out = set()
+    if not hasattr(sim, "ended"):
+        sim.ended = None
     return meta, sim
 
 

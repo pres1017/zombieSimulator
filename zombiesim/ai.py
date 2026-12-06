@@ -456,6 +456,14 @@ class AI:
         bonus = float(sim.cfg.humans.commitment)
         opts = [(o[0], o[1] * bonus, o[2], o[3]) if (o[0] == cur and (callable(o[3]) or o[3] < 0 or o[3] == cur_t))
                 else o for o in opts]
+        # out on a clearing party: they came to fight, unless the crowd is far bigger than they bargained for
+        g = sim.social.groups.get(int(H.group[i])) if H.group[i] >= 0 else None
+        if g is not None and g.kind == "raid" and g.mission == "clear" and c.close > 0 and c.close < 4 * max(1, len(g.members)):
+            fight = H.gun[i] > 0 and H.ammo[i] > 0 or float(H.melee[i]) >= 4
+            opts = [(o[0], o[1] * (2.5 if o[0] == A_FIGHT else 0.5 if o[0] == A_FLEE else 1.0), o[2] * (0.7 if o[0] == A_FIGHT else 1.0), o[3])
+                    for o in opts]
+            if fight and not any(o[0] == A_FIGHT for o in opts):
+                opts.append((A_FIGHT, 6.0, 3.5, -1))
         avail = [o for o in opts if o[2] <= ne + 1e-6]
         if not avail:
             avail = [min(opts, key=lambda o: o[2])]

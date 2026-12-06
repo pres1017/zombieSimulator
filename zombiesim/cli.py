@@ -31,21 +31,45 @@ def cmd_run(args) -> None:
 
 
 def _sweep_one(job):
-    seed, cfg_path, overrides, out_root, days = job
+    seed, cfg_path, overrides, out_root, days, mine, stop = job
     from .config import load_config
     from .sim import Sim
-    from .miner import mine_run
     over = list(overrides) + [f"run.seed={seed}", "run.snapshot_every_ticks=0", "run.progress_every_ticks=0"]
     if days:
         over.append(f"run.days={days}")
+    if stop:
+        over.append("run.stop_when_decided=true")
     cfg = load_config(cfg_path, over)
     out = Path(out_root) / f"seed_{seed:04d}"
     sim = Sim(cfg, out_dir=out, verbose=False)
     s = sim.run()
-    m = mine_run(out, top=10)
-    return {"seed": seed, "living": s["living"], "elapsed": s["elapsed_s"],
-            "interest": round(sum(x["score"] for x in m["top"]), 1),
-            "best": [(x["name"], round(x["score"], 1)) for x in m["top"][:3]]}
+    r = {"seed": seed, "population": s["population"], "living": s["living"], "zombies": s["zombies"],
+         "escaped": s["escaped"], "outcome": s["outcome"], "outcome_day": s["outcome_day"],
+         "day": round(s["ticks"] / s["ticks_per_day"], 1), "elapsed": s["elapsed_s"], "strain": s.get("strain")}
+    if mine:
+        from .miner import mine_run
+        m = mine_run(out, top=10)
+        r["interest"] = round(sum(x["score"] for x in m["top"]), 1)
+        r["best"] = [(x["name"], round(x["score"], 1)) for x in m["top"][:3]]
+    return r
+
+
+def sweep_stats(results: list) -> dict:
+    """The spread of outcomes: survival as a share of the population, on a log scale for the mean and spread."""
+    import math
+    import numpy as np
+    frac = np.array([r["living"] / max(1, r["population"]) for r in results], float)
+    lg = np.log10(np.maximum(frac, 1e-4))
+    pct = lambda q: float(np.percentile(frac, q))
+    n = len(results)
+    return {"runs": n, "median_pct": round(100 * float(np.median(frac)), 2),
+            "p5_pct": round(100 * pct(5), 2), "p25_pct": round(100 * pct(25), 2),
+            "p75_pct": round(100 * pct(75), 2), "p95_pct": round(100 * pct(95), 2),
+            "log10_mean": round(float(lg.mean()), 3), "log10_sd": round(float(lg.std()), 3),
+            "geo_mean_pct": round(100 * 10 ** float(lg.mean()), 2),
+            "wiped_out": sum(r["outcome"] == "wiped_out" for r in results),
+            "zombies_gone": sum(r["outcome"] == "zombies_gone" for r in results),
+            "escaped_median": float(np.median([r["escaped"] for r in results]))}
 
 
 def cmd_sweep(args) -> None:
@@ -53,19 +77,30 @@ def cmd_sweep(args) -> None:
     seeds = list(range(args.start, args.start + args.seeds))
     out_root = Path(args.out or "sweeps")
     out_root.mkdir(parents=True, exist_ok=True)
-    jobs = [(s, args.config, args.set or [], str(out_root), args.days) for s in seeds]
+    jobs = [(s, args.config, args.set or [], str(out_root), args.days, args.mine, not args.full) for s in seeds]
     results = []
     with ProcessPoolExecutor(max_workers=args.workers) as ex:
         for r in ex.map(_sweep_one, jobs):
             results.append(r)
-            print(f"seed {r['seed']:>4}: living {r['living']:>5}  interest {r['interest']:>7}  "
-                  f"best {', '.join(f'{n} ({s})' for n, s in r['best'])}  [{r['elapsed']}s]", flush=True)
-    results.sort(key=lambda r: -r["interest"])
-    (out_root / "sweep.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
-    print("\nTop seeds by total interest:")
-    for r in results[:10]:
-        print(f"  seed {r['seed']:>4}  interest {r['interest']}")
-    print(f"\nRerun one at full detail with:  python -m zombiesim run --seed {results[0]['seed']}")
+            end = f"{r['outcome']} day {r['outcome_day']}" if r["outcome"] != "ongoing" else f"day {r['day']}"
+            st = r.get("strain") or {}
+            strain = f"  virulence {st['virulence']:+.2f}" if "virulence" in st else ""
+            line = (f"seed {r['seed']:>4}: living {r['living']:>6,} ({100 * r['living'] / max(1, r['population']):5.2f}%)  "
+                    f"zombies {r['zombies']:>6,}  escaped {r['escaped']:>5,}  {end}{strain}  [{r['elapsed']}s]")
+            if args.mine:
+                line += f"  interest {r['interest']}"
+            print(line, flush=True)
+    stats = sweep_stats(results)
+    (out_root / "sweep.json").write_text(json.dumps({"stats": stats, "runs": results}, indent=1), encoding="utf-8")
+    print(f"\n{stats['runs']} runs. Alive at the end, share of the population:")
+    print(f"  median {stats['median_pct']}%   middle half {stats['p25_pct']}-{stats['p75_pct']}%   "
+          f"5th-95th {stats['p5_pct']}-{stats['p95_pct']}%")
+    print(f"  log10 mean {stats['log10_mean']} (geometric mean {stats['geo_mean_pct']}%), sd {stats['log10_sd']}")
+    print(f"  humans wiped out: {stats['wiped_out']}   zombies gone: {stats['zombies_gone']}   "
+          f"median escaped: {stats['escaped_median']:.0f}")
+    if args.mine:
+        best = max(results, key=lambda r: r["interest"])
+        print(f"\nMost interesting: seed {best['seed']}  (python -m zombiesim run --seed {best['seed']})")
 
 
 def cmd_mine(args) -> None:
@@ -130,13 +165,15 @@ def main(argv=None) -> None:
     r.add_argument("--checkpoint-every", type=int, default=0, help="save a checkpoint every N days (see resume)")
     r.set_defaults(fn=cmd_run)
 
-    s = sub.add_parser("sweep", help="run many seeds at lower detail and rank them")
+    s = sub.add_parser("sweep", help="run many seeds and report the spread of outcomes")
     common(s)
     s.add_argument("--seeds", type=int, default=20)
     s.add_argument("--start", type=int, default=1)
     s.add_argument("--days", type=int)
     s.add_argument("--workers", type=int, default=4)
     s.add_argument("--out", "-o")
+    s.add_argument("--mine", action="store_true", help="also mine each run and rank seeds by story interest")
+    s.add_argument("--full", action="store_true", help="run every seed to the last day, even once one side is gone")
     s.set_defaults(fn=cmd_sweep)
 
     m = sub.add_parser("mine", help="find the interesting lives in a run")

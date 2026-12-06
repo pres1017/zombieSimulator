@@ -560,3 +560,65 @@ def test_a_crowd_becomes_a_horde_after_two_counts_and_disperses_when_gone():
         s.tick = k * hz.EVERY
         hz.step()
     assert s.log.counts.get("horde_dispersed", 0) == 1 and h not in hz.h
+
+
+def _street_fight(s, n_people, n_dead, armed=True, seed=0):
+    """n_people who know how to fight, together on a street, and n_dead on them. Returns (zombies down, people hurt)."""
+    from zombiesim import combat
+    H, Z = s.H, s.Z
+    s.rng = np.random.default_rng(seed)
+    s.alert_tick = 0
+    s.tick = 2 * s.ticks_per_day
+    ppl = [int(i) for i in np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[:n_people]]
+    x, y = s.world.width * 0.5, s.world.height * 0.5
+    for p in ppl:
+        H.alive[p] = True
+        H.infected[p] = False
+        H.injury[p] = 0.0
+        H.threats_survived[p] = 3
+        H.mode[p] = M_WALK
+        H.b[p] = -1
+        H.x[p], H.y[p] = x, y
+        H.aware[p] = True
+        H.asleep[p] = False
+        H.action[p] = A_FIGHT
+        H.nerve[p] = 7.0
+        H.fear[p] = 3.0
+        H.firearm[p] = 6.0
+        H.melee[p] = 6.0
+        H.gun[p] = 2 if armed else 0
+        H.ammo[p] = 60 if armed else 0
+    zs = np.array([Z.spawn(x + 5, y + 5, -1, 0, -1, s.tick) for _ in range(n_dead)])
+    combat.fight(s, ppl, zs, indoors=False)
+    hurt = sum(1 for p in ppl if not H.alive[p] or H.infected[p])
+    return int((~Z.alive[zs]).sum()), hurt
+
+
+def test_a_team_does_better_against_the_dead_than_one_person():
+    s = small_sim()
+    alone = [_street_fight(s, 1, 6, armed=False, seed=k) for k in range(30)]
+    team = [_street_fight(s, 5, 6, armed=False, seed=100 + k) for k in range(30)]
+    # five together put down more of the six, and lose fewer of their number per head
+    assert sum(d for d, _ in team) > sum(d for d, _ in alone)
+    assert sum(h for _, h in team) / 5 < sum(h for _, h in alone) / 1
+
+
+def test_the_strain_changes_how_hard_the_dead_are_to_put_down():
+    se = small_sim(extra=["encounter.zombie_toughness=0.5", "strain.enabled=false"])
+    sh = small_sim(extra=["encounter.zombie_toughness=2.5", "strain.enabled=false"])
+    easy = [_street_fight(se, 3, 8, seed=k)[0] for k in range(10)]
+    hard = [_street_fight(sh, 3, 8, seed=k)[0] for k in range(10)]
+    assert sum(easy) > sum(hard)
+
+
+def test_a_strain_is_drawn_from_the_seed_and_can_be_pinned():
+    from zombiesim import strain
+    from zombiesim.config import load_config
+    a, b = load_config(None, ["run.seed=5"]), load_config(None, ["run.seed=5"])
+    assert strain.draw(a, 5) == strain.draw(b, 5)
+    c = load_config(None, ["strain.virulence=2.0", "strain.fix={speed: 1.0}"])
+    st = strain.draw(c, 9)
+    assert st["virulence"] == 2.0 and st["z"]["speed"] == 1.0
+    assert c.zombies.shamble_mps > load_config(None).zombies.shamble_mps
+    off = load_config(None, ["strain.enabled=false"])
+    assert strain.draw(off, 9) is None

@@ -21,6 +21,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import combat, population, zombies
+from . import strain as strain_mod
 from .hordes import Hordes
 from .intents import Intents
 from .actions import Actions
@@ -54,6 +55,8 @@ class Sim:
         self.verbose = verbose
         seed = int(cfg.run.seed)
         self.seed = seed
+        # what kind of dead this run has: written into cfg before anything reads it (strain.py)
+        self.strain = strain_mod.draw(cfg, seed)
         self.rng = np.random.default_rng([seed, 7])
         if cfg.county.get("source") == "map":
             # a real county, built once by `zombiesim build-map`
@@ -74,7 +77,7 @@ class Sim:
             for p in near.tolist():
                 H.known.setdefault(p, set()).update((isl, mar))
         self.V = Vehicles(vspecs, self.world, np.random.default_rng([seed, 33]))
-        self.Z = zombies.Zombies(H.n + 16)
+        self.Z = zombies.Zombies(H.n + 16, np.random.default_rng([seed, 44]))
         self.router = Router(self.world)
         self.traffic = Traffic(self)
         w = self.world
@@ -140,6 +143,7 @@ class Sim:
         self.pending_lures: list = []
         self.help_calls: list[dict] = []
         self.cordon_heard = np.zeros(H.n, bool)
+        self.ended = None                              # {'outcome': wiped_out | zombies_gone, 'day': d}
         self.line_open_heard = np.zeros(H.n, bool)     # heard the soldiers have left the county line
         self.last_treated = np.full(H.n, -10**6, np.int32)
         self._host_refused: dict = {}          # (host, person) -> tick the door was last shut on them
@@ -223,6 +227,9 @@ class Sim:
         H.aware[pz] = False
         self.log.ev("start", a=pz, bld=int(H.b[pz]), clock=self.clock_str(),
                     note="ambulance brings a man with a fever and a bite on his forearm into the emergency room")
+        if self.strain:
+            self.log.ev("strain", virulence=self.strain["virulence"], z=self.strain["z"],
+                        values=self.strain["values"], text=strain_mod.describe(self.strain))
         H.notable[pz] = True
 
     def _write_people(self) -> None:
@@ -249,6 +256,8 @@ class Sim:
             if self.verbose and every and self.tick % every == 0:
                 self._progress(t0)
             if self.living_count() == 0 and self.Z.count_alive() == 0:
+                break
+            if self.ended and self.cfg.run.get("stop_when_decided", False):
                 break
         return self.finish(time.time() - t0)
 
@@ -1335,7 +1344,10 @@ class Sim:
             g = self.social.groups.get(int(H.group[p]))
             if g is not None and g.kind == "raid":
                 if b == g.target_b and g.raid_state == "out":
-                    self.social.resolve_raid(g, b)
+                    if g.mission == "clear":
+                        self.social.resolve_clearing(g, b)
+                    else:
+                        self.social.resolve_raid(g, b)
                     return
                 if b == g.base_b:
                     self.social.raid_returned(g)
@@ -1622,6 +1634,16 @@ class Sim:
         H = self.H
         cfg = self.cfg.infection
         if H.infected[p]:
+            return
+        if self.rng.random() >= float(cfg.get("bite_infect_prob", 1.0)):
+            # torn skin and blood, but this one doesn't carry it: they won't know that for hours
+            H.injury[p] = min(10.0, float(H.injury[p]) + 1.5)
+            H.fear[p] = min(10.0, float(H.fear[p]) + 4)
+            H.aware[p] = True
+            H.decide_now[p] = True
+            self.counters["clean_bites"] = self.counters.get("clean_bites", 0) + 1
+            self.log.ev("bite_clean", a=p, z=int(z), bld=int(H.b[p]) if H.b[p] >= 0 else None,
+                        zp=int(self.Z.person[z]) if z >= 0 and self.Z.person[z] >= 0 else None)
             return
         H.infected[p] = True
         H.bitten_tick[p] = self.tick
@@ -1972,6 +1994,7 @@ class Sim:
         rng = self.rng
         live = np.flatnonzero(H.alive & (H.mode != M_ESCAPED))
         self.noises = [n for n in self.noises if n[0] > self.tick - 2 * self.ticks_per_day]
+        zombies.decay(self)
         self._radio_batteries()
         self._line_open_news()
         # chronic illness
@@ -2133,6 +2156,18 @@ class Sim:
                "aware": int((H.alive & H.aware).sum())}
         self.curve.append(rec)
         self.log.ev("day", **rec)
+        self._check_ending(rec)
+
+    def _check_ending(self, rec: dict) -> None:
+        """Once a day: has either side run out? (Nobody infected left to turn, either.)"""
+        if self.ended or rec["infected"] > 0 or self.day < 1:
+            return
+        if rec["living"] == 0:
+            self.ended = {"outcome": "wiped_out", "day": self.day}
+        elif rec["zombies"] == 0:
+            self.ended = {"outcome": "zombies_gone", "day": self.day}
+        if self.ended:
+            self.log.ev("outcome", **self.ended, living=rec["living"], escaped=rec["escaped"])
 
     def _progress(self, t0: float) -> None:
         H = self.H
@@ -2157,6 +2192,8 @@ class Sim:
             "water_fail_day": round(self.water_fail_tick / self.ticks_per_day, 1),
             "alert": self.clock_str(self.alert_tick) if self.alert_tick >= 0 else None,
             "events": self.log.counts,
+            "outcome": (self.ended or {}).get("outcome", "ongoing"), "outcome_day": (self.ended or {}).get("day"),
+            "strain": getattr(self, "strain", None),
         }
         if self.out_dir:
             (self.out_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")

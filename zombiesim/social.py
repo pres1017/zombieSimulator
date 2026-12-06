@@ -17,7 +17,7 @@ import numpy as np
 from . import constants as K
 
 from .constants import (A_FOLLOW, A_RAID, A_STAY, M_VEHICLE, B_DEPOT, B_FARMHOUSE, B_GROCERY, B_HOSPITAL,
-                        B_PHARMACY, B_SHERIFF, B_CABIN, D_HUMAN, J_DEPUTY, M_INSIDE, RESIDENTIAL)
+                        B_PHARMACY, B_SHERIFF, B_CABIN, D_HUMAN, J_DEPUTY, M_INSIDE, RESIDENTIAL, Z_PRESS)
 
 STAT_KEYS = ("farming", "medical", "mechanic", "firearm", "fitness", "driving")
 
@@ -49,6 +49,11 @@ class Group:
     turn_tick: int = -1
     detours: int = 0
     turned_away: dict = field(default_factory=dict)   # person -> tick the gate last refused them
+    # clearing parties: a raid group sent out to kill the dead near the enclave, not to take from people
+    mission: str = "raid"         # raid | clear
+    next_clear_tick: int = 0      # enclave: no clearing before this
+    kills0: int = 0               # the party's kills when it set out
+    target_n: int = 0             # how many dead they set out to deal with
 
 
 class Social:
@@ -373,10 +378,112 @@ class Social:
                 and (float(H.violence[L]) < 6 or float(H.compassion[L]) >= 6):
             if self._plan_trade(g, members, food_days):
                 return
+        # strong enough, and the dead are close: go out and clear them
+        if self._plan_clearing(g, members, food_days):
+            return
         # raid when food will run out and someone knows where there is more
         if food_days < sim.cfg.social.raid_food_days_threshold and g.raids < 6 and len(members) >= 8 \
                 and sim.day >= 10 and sim.tick >= g.next_raid_tick:
             self._plan_raid(g, members, food_days)
+
+    CLEAR_RADIUS_M = 2500.0
+    CLEAR_PATCH_M = 300.0
+
+    def _clear_power(self, m: int) -> float:
+        """What one person brings to a fight with the dead."""
+        H = self.sim.H
+        if H.gun[m] > 0 and H.ammo[m] >= 10:
+            return 1.0 + float(H.firearm[m]) / 4
+        return float(H.melee[m]) / 6
+
+    def _plan_clearing(self, g: Group, members, food_days: float) -> bool:
+        """An enclave that feels strong goes out to kill the crowd of dead nearest its walls.
+        The fewer they are against the party and the bolder the leader, the likelier;
+        they judge the crowd by eye, so sometimes they take on more than they think."""
+        sim = self.sim
+        H, Z = sim.H, sim.Z
+        wb = sim.world.b
+        cfg = sim.cfg.social
+        if not cfg.get("clearing", True) or sim.day < int(cfg.get("clear_min_day", 4)) or sim.tick < g.next_clear_tick:
+            return False
+        L = g.leader
+        able = [m for m in members if not H.dependent[m] and H.age[m] >= 16 and H.mobile[m] and not H.infected[m]
+                and float(H.fitness[m]) >= 4 and float(H.nerve[m]) >= 5 and m not in sim.intents.of]
+        if len(able) < 4:
+            return False
+        party = sorted(able, key=lambda m: -self._clear_power(m))[:8]
+        if L in able and L not in party:
+            party = [L] + party[:7]
+        strength = sum(self._clear_power(m) for m in party)
+        if strength < 3.0:
+            return False
+        n = Z.n
+        bx, by = float(wb["x"][g.base_b]), float(wb["y"][g.base_b])
+        out = np.flatnonzero(Z.alive[:n] & (Z.b[:n] < 0))
+        if len(out) == 0:
+            return False
+        near = out[np.hypot(Z.x[out] - bx, Z.y[out] - by) < self.CLEAR_RADIUS_M]
+        if len(near) < 4:
+            return False
+        cell = self.CLEAR_PATCH_M
+        keys = (Z.x[near] // cell).astype(np.int64) * 1_000_000 + (Z.y[near] // cell).astype(np.int64)
+        v, cnt = np.unique(keys, return_counts=True)
+        k = int(np.argmax(cnt))
+        patch = near[keys == v[k]]
+        size = len(patch)
+        seen = size * float(np.exp(sim.rng.normal(0.0, 0.4)))      # counted by eye, from a window
+        confidence = strength * 5.0 / max(1.0, seen)
+        bold = (float(H.nerve[L]) + 0.5 * float(H.violence[L]) + 0.3 * float(H.leadership[L])) / 10
+        pressing = int(((Z.state[near] == Z_PRESS) & (Z.tb[near] == g.base_b)).sum())
+        urge = 1.0 + (0.8 if pressing >= 3 else 0.0) + (0.5 if food_days < 20 else 0.0)
+        p = min(0.5, 0.12 * min(confidence, 3.0) * bold * urge) if confidence >= 0.9 else 0.0
+        g.next_clear_tick = sim.tick + sim.ticks_per_day           # think about it again tomorrow
+        if sim.rng.random() >= p:
+            return False
+        tx, ty = float(Z.x[patch].mean()), float(Z.y[patch].mean())
+        cand = sim.world.b_tree.query((tx, ty), k=4)[1]
+        tgt = next((int(c) for c in np.atleast_1d(cand) if int(c) != g.base_b), -1)
+        if tgt < 0:
+            return False
+        g.next_clear_tick = sim.tick + 2 * sim.ticks_per_day
+        sim.log.ev("clear_planned", g=g.gid, a=L, bld=tgt, party=party, n=size, seen=round(seen),
+                   strength=round(strength, 1), pressing=pressing or None)
+        self._quiet_leaders = True
+        raid = self.new_group("raid", L, party, base_b=g.base_b, name=f"clearing party from {g.name}")
+        self._quiet_leaders = False
+        raid.mission = "clear"
+        raid.parent = g.gid
+        raid.target_b = tgt
+        raid.raid_state = "out"
+        raid.party0 = list(party)
+        raid.leader0 = L
+        raid.target_n = size
+        raid.kills0 = int(sum(int(H.kills[m]) for m in party))
+        sim.actions.start(L, A_RAID, tgt)
+        return True
+
+    def resolve_clearing(self, raid: Group, b: int) -> None:
+        """The clearing party has reached the patch: what's left of the crowd, and anything worth carrying."""
+        sim = self.sim
+        H, Z = sim.H, sim.Z
+        wb = sim.world.b
+        party = [m for m in raid.members if H.alive[m]]
+        x, y = float(wb["x"][b]), float(wb["y"][b])
+        n = Z.n
+        left = int((Z.alive[:n] & (Z.b[:n] < 0) & (np.hypot(Z.x[:n] - x, Z.y[:n] - y) < self.CLEAR_PATCH_M)).sum())
+        # nobody lives here any more: whatever is in it is theirs
+        took = 0.0
+        if not sim.people_in(b) or all(p in raid.members for p in sim.people_in(b)):
+            took = min(float(wb["food"][b]) * 0.85, 40.0 * len(party))
+            wb["food"][b] -= took
+            wb["food"][raid.base_b] += took
+        raid.raided = True
+        raid.haul = took
+        raid.raid_state = "returning"
+        raid.turn_tick = sim.tick
+        kills = int(sum(int(H.kills[m]) for m in raid.party0)) - raid.kills0
+        sim.log.ev("clear", g=raid.gid, a=raid.leader, bld=b, kills=kills, left=left, food=round(took) or None, party=party)
+        sim.actions.start(raid.leader, A_RAID, raid.base_b)
 
     def _plan_trade(self, g: Group, members, food_days: float) -> bool:
         """Offer what we have spare (ammunition, medicine, clean water, a skill) to an enclave with food."""
@@ -563,7 +670,9 @@ class Social:
                 continue
             goal = g.target_b if g.raid_state == "out" else g.base_b
             if H.b[L] == goal:
-                if g.raid_state == "out":
+                if g.raid_state == "out" and g.mission == "clear":
+                    self.resolve_clearing(g, goal)
+                elif g.raid_state == "out":
                     self.resolve_raid(g, goal)
                 else:
                     self.raid_returned(g)
@@ -579,6 +688,12 @@ class Social:
         g.raid_state = "done"
         alive = [m for m in g.party0 if H.alive[m]]
         lost = [m for m in g.party0 if not H.alive[m]]
+        if g.mission == "clear":
+            kills = int(sum(int(H.kills[m]) for m in g.party0)) - g.kills0
+            sim.log.ev("clear_end", g=g.parent, a=g.leader, bld=g.target_b, outcome=outcome, why=g.why_back or None,
+                       party=alive, lost=lost or None, kills=kills, n=g.target_n, food=round(g.haul) or None,
+                       hours=round((sim.tick - g.created) * sim.dt_min / 60), **extra)
+            return
         sim.log.ev("raid_end", g=g.parent, a=g.leader, bld=g.target_b, outcome=outcome,
                    why=g.why_back or None, party=alive, lost=lost or None,
                    food=round(g.haul) if g.raided else None,
@@ -598,6 +713,18 @@ class Social:
                 self.join(parent.gid, m, log=False)
         if raid.leader in members and H.alive[raid.leader]:
             parent.leader = raid.leader
+        if raid.mission == "clear":
+            # back with the dead thinned out: the people who stayed think better of the ones who went
+            lost = [m for m in raid.party0 if not H.alive[m]]
+            kills = int(sum(int(H.kills[m]) for m in raid.party0)) - raid.kills0
+            if kills > 0:
+                for m in parent.members:
+                    if H.alive[m] and m not in raid.party0:
+                        self.adjust(m, raid.leader, 0.6 if not lost else 0.2, "cleared the dead")
+            for m in members:
+                if H.alive[m] and m != raid.leader:
+                    self.adjust(m, raid.leader, -1.5 * len(lost) if lost else 0.4, "the clearing")
+            return
         # members who disapprove may walk out
         for m in list(parent.members):
             if m == parent.leader or not H.alive[m]:

@@ -1,19 +1,34 @@
-"""Encounters between the living and the dead: a dice roll, not a fight scene.
+"""Encounters between the living and the dead, fought out in a few short rounds.
 
-Outdoors, anyone within contact range of a zombie is attacked. Indoors,
-zombies and people on the same floor of the same building meet. Each person
-attacked may shoot (loud), fight hand to hand, or just try to get away, then
-the remaining attackers roll to bite. A bite starts the hidden timer; a lot of
-attackers at once can kill outright.
+A fight is everyone in the scene against all the dead in it: outdoors, the
+people within contact range of the same zombies (and anyone standing with them);
+indoors, everyone on the floor. Each tick of contact is ROUNDS rounds. In each:
+
+  1. Everyone fighting attacks. A shot hits or misses (skill, dark, fear); a
+     hit to the body staggers the zombie (it loses its next lunge), a hit to the
+     head takes off one point of its health. Hand to hand is one swing. People
+     who have never faced one don't go for the head.
+  2. Every zombie still standing and not staggered lunges at someone: the people
+     not fighting first (the asleep, the slow, the children), the fighters after.
+     A lunge that lands is a grab; a free fighter next to them may pull it off;
+     otherwise it bites. Three or more on one person at once can kill outright.
+
+Team fights fall out of this: more guns kill the dead before they reach
+anyone, and a friend pulls them off you. Fighting in the dark, afraid, or alone
+against many goes badly. The strain sets how hard they are to put down
+(encounter.zombie_toughness) and how hard they go for you (encounter.bite_mult);
+rot takes the edge off both.
 """
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right
 
 import numpy as np
 
 from .constants import (A_FIGHT, A_FLEE, A_FREEZE, A_GUARD, A_HELP, A_HIDE, A_ROUTINE, D_KILLED,
                         M_INSIDE, M_VEHICLE, M_WALK, V_MOVING, Z_CONTAINED, Z_INSIDE, Z_PURSUE)
+from .zombies import vigor as zvigor
 
 
 class ZombieIndex:
@@ -48,12 +63,16 @@ class ZombieIndex:
         return np.concatenate(out) if out else np.zeros(0, np.int64)
 
 
+ROUNDS = 4
+
+
 def encounters(sim) -> None:
     H, Z = sim.H, sim.Z
     cfg = sim.cfg.encounter
     Z.bites_this_tick[:Z.n] = 0
     used = sim.scratch_used
     used_list = []
+    in_fight = set()
 
     # ------------------------------------------------------------ outdoors
     vis = sim.visible_humans()
@@ -64,8 +83,13 @@ def encounters(sim) -> None:
         if len(cand):
             zi = ZombieIndex(sim)
             sim.rng.shuffle(cand)
+            # who else is standing nearby: people in the same cell can join a fight
+            by_cell = {}
+            for i, c in zip(vis.tolist(), cells.tolist()):
+                by_cell.setdefault(c, []).append(i)
             for i in cand:
-                if not H.alive[i] or H.b[i] >= 0:
+                i = int(i)
+                if not H.alive[i] or H.b[i] >= 0 or i in in_fight:
                     continue
                 zs = zi.near(float(H.x[i]), float(H.y[i]))
                 if len(zs) == 0:
@@ -78,10 +102,18 @@ def encounters(sim) -> None:
                     if len(nm) and H.aware[i]:
                         sim.near_miss(i, len(nm))
                     continue
-                close = close[: cfg.max_attackers]
+                # the people with them: within twice contact range, on foot, not already in a fight
+                c = int(sim.sound.cells(H.x[i:i + 1], H.y[i:i + 1])[0])
+                side = [i]
+                for q in by_cell.get(c, ()):
+                    if q != i and q not in in_fight and H.alive[q] and H.b[q] < 0 and \
+                            math.hypot(float(H.x[q] - H.x[i]), float(H.y[q] - H.y[i])) <= 2 * cfg.contact_m:
+                        side.append(q)
+                close = close[: cfg.max_attackers * len(side)]
                 used[close] = True
                 used_list.append(close)
-                resolve(sim, i, close, indoors=False)
+                in_fight.update(side)
+                fight(sim, side, close, indoors=False)
 
     # ------------------------------------------------------------ indoors, per floor
     n = Z.n
@@ -98,117 +130,201 @@ def encounters(sim) -> None:
             ends = np.append(start[1:], len(keys))
             for k, s, e in zip(uk, start, ends):
                 b, fl = int(k // 8), int(k % 8)
-                people = sim.people_in(b, fl)
+                people = [p for p in sim.people_in(b, fl) if p not in in_fight]
                 if not people:
                     continue
                 zs = zin[s:e]
-                zs = zs[Z.alive[zs]]
-                # people who are fighting go first and take the attackers on
-                people.sort(key=lambda p: -10.0 * int(H.action[p] == A_FIGHT) - float(H.melee[p]))
-                share = max(1, int(np.ceil(len(zs) / len(people))))
-                pos = 0
-                for p in people:
-                    if pos >= len(zs):
-                        # unengaged zombies still wander the floor; people may slip past
-                        break
-                    if not H.alive[p]:
-                        continue
-                    att = zs[pos:pos + share]
-                    att = att[Z.alive[att]]
-                    pos += share
-                    if len(att):
-                        resolve(sim, p, att, indoors=True)
+                zs = zs[Z.alive[zs]][: cfg.max_attackers * len(people)]
+                if len(zs):
+                    in_fight.update(people)
+                    fight(sim, people, zs, indoors=True)
     for u in used_list:
         used[u] = False
 
 
 def resolve(sim, i: int, attackers: np.ndarray, indoors: bool) -> None:
+    """One person and the dead on them (stepping out of a door, a car, a turn in the room)."""
+    fight(sim, [int(i)], attackers, indoors)
+
+
+class _Side:
+    """One person in a fight: what they do and how well, worked out once."""
+    __slots__ = ("i", "fights", "gun", "shots", "p_hit", "p_head", "p_swing", "p_lunge", "pull", "out", "kills",
+                 "was_aware", "awake", "fired")
+
+    def __init__(self, sim, i: int, tough: float, vig: float):
+        H = sim.H
+        cfg = sim.cfg.encounter
+        self.i = i
+        act = int(H.action[i])
+        nerve = H.nerve_eff(i)
+        self.awake = not H.asleep[i]
+        H.asleep[i] = False
+        self.was_aware = bool(H.aware[i])
+        fights = act in (A_FIGHT, A_GUARD) or (self.awake and self.was_aware and nerve >= 5
+                                                and act not in (A_HIDE, A_FREEZE, A_FLEE))
+        if H.dependent[i] or not H.mobile[i]:
+            fights = False
+        # people who have never faced one try to restrain it, or shoot it in the chest;
+        # after living through one (or a day of everyone knowing) they go for the head
+        known = sim.alert_tick >= 0 and sim.tick - sim.alert_tick > 24
+        skill = 1.0 if known else min(1.0, cfg.first_contact_kill_mult + 0.2 * float(H.threats_survived[i]))
+        fear = float(H.fear[i])
+        shaky = 0.8 if fear > 6 else 1.0
+        dark = 0.75 if sim.is_night else 1.0
+        self.gun = fights and H.gun[i] > 0 and H.ammo[i] > 0
+        fa, me = float(H.firearm[i]), float(H.melee[i])
+        self.shots = 1 + int(fa // 4) if self.gun else 0
+        self.p_hit = min(0.9, 0.3 + 0.06 * fa) * dark * shaky
+        self.p_head = min(0.95, (0.35 + 0.06 * fa) * max(skill, 0.3) / tough)
+        self.p_swing = min(0.9, (0.04 + 0.045 * me) * skill / tough) if fights else 0.0
+        self.fights = fights and skill >= 0.5 or self.gun
+        self.kills = 0
+        self.fired = 0
+        self.out = False
+        # how likely a lunge at them lands: the same situations as always, per round now
+        if not self.awake:
+            p = cfg.bite_asleep
+        elif H.mode[i] == M_VEHICLE and sim.V.state[H.veh[i]] == V_MOVING:
+            p = cfg.bite_vehicle
+        elif H.mode[i] == M_VEHICLE:
+            p = cfg.bite_vehicle * 3
+        elif not self.was_aware:
+            p = cfg.bite_unaware
+        elif self.fights:
+            p = cfg.bite_fight * (1.35 - me / 12)
+        elif act == A_FLEE or H.mode[i] == M_WALK:
+            p = cfg.bite_flee * (1.45 - float(H.fitness[i]) / 9)
+        elif act in (A_HIDE, A_FREEZE):
+            p = cfg.bite_flee * 1.6 if act == A_FREEZE else cfg.bite_flee
+        else:
+            p = cfg.bite_flee * 1.2
+        if not H.mobile[i] or H.dependent[i]:
+            p = max(p, 0.5)
+        p *= float(cfg.get("bite_mult", 1.0)) * vig
+        p = min(0.95, max(0.01, p))
+        self.p_lunge = 1.0 - (1.0 - p) ** (1.0 / ROUNDS)
+        # a free fighter beside them pulls one off: strength and nerve
+        self.pull = min(0.6, 0.08 + 0.04 * me + 0.02 * float(H.fitness[i])) if self.fights else 0.0
+
+
+def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
     H, Z = sim.H, sim.Z
     cfg = sim.cfg.encounter
     rng = sim.rng
-    k = len(attackers)
-    act = int(H.action[i])
-    nerve = H.nerve_eff(i)
-    awake = not H.asleep[i]
-    H.asleep[i] = False
-    was_aware = bool(H.aware[i])
-    # ---- what does the person do in the moment?
-    fighting = act in (A_FIGHT, A_GUARD) or (awake and was_aware and nerve >= 5 and act not in (A_HIDE, A_FREEZE, A_FLEE))
-    if H.dependent[i] or not H.mobile[i]:
-        fighting = False
-    kills = 0
-    # Someone who has never faced one tries to restrain it, or shoots it in the chest.
-    # Only after living through an encounter (or once everyone knows) do they go for the head.
-    # learning to fight them takes a few encounters, or a day of everyone knowing
-    known = sim.alert_tick >= 0 and sim.tick - sim.alert_tick > 24
-    skill_mult = 1.0 if known else min(1.0, cfg.first_contact_kill_mult + 0.2 * float(H.threats_survived[i]))
-    experienced = skill_mult >= 0.5
-    if fighting and H.gun[i] > 0 and H.ammo[i] > 0:
-        shots = int(min(H.ammo[i], 2 + H.firearm[i] * 0.6 + k))
-        p_hit = min(0.85, 0.18 + 0.065 * float(H.firearm[i])) * (0.75 if sim.is_night else 1.0) * max(skill_mult, 0.4)
-        kills = min(k, int(rng.binomial(shots, p_hit)))
-        H.ammo[i] -= shots
-        sim.gunshot(float(H.x[i]), float(H.y[i]), int(H.b[i]), who=i)
-    elif fighting:
-        p_k = (0.03 + 0.035 * float(H.melee[i])) * skill_mult
-        kills = min(k, 3, int(rng.binomial(k, p_k)))
-    if fighting and not experienced:
-        # wrestling with it is how most people get bitten the first time
-        fighting = False
-    if kills:
-        dead = attackers[:kills]
-        Z.alive[dead] = False
-        H.kills[i] += kills
-        H.recent_kills[i] += kills
-        sim.counters["zombies_destroyed"] += kills
-        sim.on_zombies_destroyed(i, dead)
-    r = k - kills
-    if r <= 0:
-        sim.survived_threat(i, k)
+    people = [int(p) for p in people if H.alive[p]]
+    zs = [int(z) for z in attackers if Z.alive[z]]
+    if not people or not zs:
         return
-    # ---- the remaining attackers try to bite
-    if H.asleep[i] and not awake:
-        p = cfg.bite_asleep
-    elif H.mode[i] == M_VEHICLE and sim.V.state[H.veh[i]] == V_MOVING:
-        p = cfg.bite_vehicle
-    elif H.mode[i] == M_VEHICLE:
-        p = cfg.bite_vehicle * 3
-    elif not was_aware:
-        p = cfg.bite_unaware
-    elif fighting:
-        p = cfg.bite_fight * (1.35 - float(H.melee[i]) / 12)
-    elif act == A_FLEE or H.mode[i] == M_WALK:
-        p = cfg.bite_flee * (1.45 - float(H.fitness[i]) / 9)
-    elif act in (A_HIDE, A_FREEZE):
-        p = cfg.bite_flee * 1.6 if act == A_FREEZE else cfg.bite_flee
-    else:
-        p = cfg.bite_flee * 1.2
-    if not awake:
-        p = cfg.bite_asleep
-    if not H.mobile[i] or H.dependent[i]:
-        p = max(p, 0.5)
-    if indoors and sim.is_night:
-        p *= 1.1
-    p = min(0.95, max(0.01, p))
-    p_any = 1.0 - (1.0 - p) ** r
-    if rng.random() < p_any:
-        biter = int(attackers[kills + rng.integers(r)])
-        Z.kills[biter] += 1
-        sim.scream(float(H.x[i]), float(H.y[i]), int(H.b[i]), who=i)
-        extra = max(0, r - 2)
-        p_dead = 1.0 - (1.0 - cfg.kill_outright_per_extra) ** extra
-        if not H.mobile[i] or not awake:
-            p_dead = max(p_dead, 0.35)
-        if rng.random() < p_dead:
-            sim.kill(i, D_KILLED, by_zombie=biter)
-        else:
-            sim.bite(i, biter)
-    else:
-        if rng.random() < 0.15:
-            H.injury[i] = min(10.0, float(H.injury[i]) + rng.uniform(0.5, 3.0))
-        sim.survived_threat(i, k)
-        if not indoors:
-            # escaped this time: the pursuers keep coming
-            Z.state[attackers[kills:]] = Z_PURSUE
-            Z.th[attackers[kills:]] = i
-        sim.near_miss(i, r)
+    vig_all = zvigor(Z, np.array(zs))
+    vig = float(vig_all.mean())
+    tough = float(cfg.get("zombie_toughness", 1.0)) * (0.4 + 0.6 * vig)
+    sides = [_Side(sim, p, tough, vig) for p in people]
+    # those who fight go first; the rest are who the dead reach first
+    sides.sort(key=lambda s: (not s.fights, -float(H.melee[s.i])))
+    hp = {z: float(Z.hp[z]) for z in zs}
+    staggered = set()
+    bitten, killed = [], []
+    for _round in range(ROUNDS):
+        standing = [z for z in zs if hp[z] > 0]
+        if not standing:
+            break
+        # ---- the living attack
+        for s in sides:
+            if s.out or not s.fights:
+                continue
+            for _shot in range(s.shots if s.gun else 1):
+                standing = [z for z in zs if hp[z] > 0]
+                if not standing:
+                    break
+                z = standing[int(rng.integers(len(standing)))]
+                if s.gun:
+                    if H.ammo[s.i] <= 0:
+                        s.gun = False
+                        break
+                    H.ammo[s.i] -= 1
+                    s.fired += 1
+                    if rng.random() < s.p_hit:
+                        if rng.random() < s.p_head:
+                            hp[z] -= 1.0
+                        else:
+                            staggered.add(z)
+                elif rng.random() < s.p_swing:
+                    hp[z] -= 1.0
+                if hp[z] <= 0:
+                    s.kills += 1
+        # ---- the dead attack
+        standing = [z for z in zs if hp[z] > 0 and z not in staggered]
+        staggered.clear()
+        targets = [s for s in sides if not s.out]
+        if not standing or not targets:
+            continue
+        # the dead go for whoever is easiest to reach first, then spread out over the rest
+        targets.sort(key=lambda s: -s.p_lunge)
+        on = {}
+        for k, z in enumerate(standing):
+            on.setdefault(targets[k % len(targets)].i, []).append(z)
+        for s in targets:
+            grabs = [z for z in on.get(s.i, ()) if rng.random() < s.p_lunge]
+            if not grabs:
+                continue
+            # someone beside them pulls it off
+            helpers = [h for h in sides if h is not s and not h.out and h.fights and h.i not in on]
+            for h in helpers:
+                if grabs and rng.random() < h.pull:
+                    grabs.pop()
+            if not grabs:
+                continue
+            biter = grabs[0]
+            Z.kills[biter] += 1
+            n_on = len(on.get(s.i, ()))
+            s.out = True
+            sim.scream(float(H.x[s.i]), float(H.y[s.i]), int(H.b[s.i]), who=s.i)
+            p_dead = 1.0 - (1.0 - cfg.kill_outright_per_extra) ** max(0, n_on - 2)
+            if not H.mobile[s.i] or not s.awake:
+                p_dead = max(p_dead, 0.35)
+            if rng.random() < p_dead:
+                sim.kill(s.i, D_KILLED, by_zombie=biter)
+                killed.append(s.i)
+            else:
+                sim.bite(s.i, biter)
+                bitten.append(s.i)
+    # ---- what's left
+    dead_z = [z for z in zs if hp[z] <= 0]
+    for z in zs:
+        Z.hp[z] = max(0.0, hp[z])
+    if dead_z:
+        Z.alive[np.array(dead_z)] = False
+        sim.counters["zombies_destroyed"] += len(dead_z)
+    shooters = [s for s in sides if s.fired]
+    for s in shooters:
+        sim.gunshot(float(H.x[s.i]), float(H.y[s.i]), int(H.b[s.i]), who=s.i)
+    left = [z for z in zs if hp[z] > 0]
+    for s in sides:
+        i = s.i
+        if s.kills:
+            H.kills[i] += s.kills
+            H.recent_kills[i] += s.kills
+            sim.on_zombies_destroyed(i, [0] * s.kills)
+        if not H.alive[i] or s.out:
+            continue
+        if left:
+            if rng.random() < 0.15:
+                H.injury[i] = min(10.0, float(H.injury[i]) + rng.uniform(0.5, 3.0))
+            sim.near_miss(i, len(left))
+        sim.survived_threat(i, len(zs))
+    if left and not indoors:
+        # the ones still standing keep after whoever got away
+        free = [s.i for s in sides if H.alive[s.i] and not s.out]
+        if free:
+            la = np.array(left)
+            Z.state[la] = Z_PURSUE
+            Z.th[la] = free[0]
+    # a fight worth a line of its own: several people standing together against a crowd, or a lot of the dead put down
+    fought = sum(1 for s in sides if s.fights)
+    if (fought >= 2 and len(zs) >= 6) or len(dead_z) >= 6:
+        sim.log.ev("fight", people=people[:12], n=len(zs), down=len(dead_z), shots=sum(s.fired for s in sides),
+                   bitten=bitten or None, dead=killed or None,
+                   kills={str(s.i): s.kills for s in sides if s.kills} or None,
+                   bld=int(H.b[people[0]]) if indoors and H.b[people[0]] >= 0 else None,
+                   x=round(float(H.x[people[0]])), y=round(float(H.y[people[0]])))

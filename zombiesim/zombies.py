@@ -21,7 +21,7 @@ from .constants import (Z_CONTAINED, Z_DRIFT, Z_IDLE, Z_INSIDE, Z_PRESS, Z_PURSU
 
 
 class Zombies:
-    def __init__(self, cap: int):
+    def __init__(self, cap: int, rng=None):
         self.cap = cap
         self.n = 0
         self.x = np.zeros(cap, np.float32)
@@ -49,6 +49,14 @@ class Zombies:
         self.lure_y = np.zeros(cap, np.float32)
         self.lure_t = np.full(cap, -10**6, np.int32)
         self.lure_b = np.full(cap, -1, np.int32)
+        # rot: condition runs from 1 (fresh) down; below `collapse` the body gives out (see decay())
+        self.cond = np.ones(cap, np.float32)
+        rng = rng if rng is not None else np.random.default_rng(0)
+        self._frail = np.exp(0.35 * rng.normal(size=cap)).astype(np.float32)   # drawn up front: spawning uses no dice
+        self.frail = np.ones(cap, np.float32)
+        # what it is and how much it takes to put down (a head hit takes one point; see combat.py)
+        self.kind = np.zeros(cap, np.int8)
+        self.hp = np.ones(cap, np.float32)
 
     def spawn(self, x, y, b, floor, person, tick) -> int:
         i = self.n
@@ -65,10 +73,42 @@ class Zombies:
         self.tb[i] = -1
         self.th[i] = -1
         self.interest[i] = 0.0
+        self.cond[i] = 1.0
+        self.kind[i] = 0
+        self.hp[i] = 1.0
+        self.frail[i] = self._frail[i]
         return i
 
     def count_alive(self) -> int:
         return int(self.alive[:self.n].sum())
+
+
+def vigor(Z, ids):
+    """How much of a fresh zombie's speed and strength is left (1 fresh, 0.35 nearly rotted through)."""
+    return 0.35 + 0.65 * Z.cond[ids]
+
+
+def decay(sim) -> None:
+    """Once a day: the dead rot. Condition halves every `decay_halflife_days` (each body at its own rate);
+    a body whose condition falls below `decay_collapse` gives out for good."""
+    Z = sim.Z
+    n = Z.n
+    if n == 0:
+        return
+    cfg = sim.cfg.zombies
+    hl = float(cfg.get("decay_halflife_days", 0) or 0)
+    if hl <= 0:
+        return
+    al = np.flatnonzero(Z.alive[:n])
+    if len(al) == 0:
+        return
+    age = (sim.tick - Z.turned_tick[al]) / sim.ticks_per_day
+    Z.cond[al] = np.power(0.5, age / (hl * Z.frail[al])).astype(np.float32)
+    gone = al[Z.cond[al] < float(cfg.get("decay_collapse", 0.12))]
+    if len(gone):
+        Z.alive[gone] = False
+        sim.counters["rotted"] = sim.counters.get("rotted", 0) + len(gone)
+        sim.log.ev("rotted", n=len(gone), left=int(Z.alive[:n].sum()), mean_cond=round(float(Z.cond[al].mean()), 2))
 
 
 def _box3(g: np.ndarray) -> np.ndarray:
@@ -159,7 +199,7 @@ def step(sim) -> None:
     st = Z.state[io]
     mv = io[(st == Z_SEEK) | (st == Z_PURSUE)]
     if len(mv):
-        spd = np.where(Z.state[mv] == Z_PURSUE, cfg.pursue_mps, cfg.shamble_mps) * dt
+        spd = np.where(Z.state[mv] == Z_PURSUE, cfg.pursue_mps, cfg.shamble_mps) * dt * vigor(Z, mv)
         dx = Z.tx[mv] - Z.x[mv]
         dy = Z.ty[mv] - Z.y[mv]
         d = np.hypot(dx, dy) + 1e-6
@@ -185,7 +225,7 @@ def step(sim) -> None:
             Z.state[arrived[~press]] = Z_IDLE
     dr = io[Z.state[io] == Z_DRIFT]
     if len(dr):
-        stepd = cfg.drift_mps * dt
+        stepd = cfg.drift_mps * dt * vigor(Z, dr)
         _move_and_drown(sim, dr, Z.x[dr] + Z.hx[dr] * stepd, Z.y[dr] + Z.hy[dr] * stepd)
         Z.drift_ticks[dr] += 1
 

@@ -12,6 +12,7 @@ run:
   log_why: true              # store what fed each logged decision (for the viewer's "why" panel)
   snapshot_every_ticks: 3    # position frames every 15 minutes for the viewer (0 = off)
   progress_every_ticks: 288  # print a status line once per sim day
+  stop_when_decided: false   # end the run once one side is gone (sweeps turn this on)
 
 county:
   source: synthetic          # synthetic (procedural) | osm (not yet implemented)
@@ -95,6 +96,8 @@ zombies:
   enter_rate_per_tick: 25       # how many can squeeze through a breach per tick
   breach_damage_rate: 0.04      # barricade HP lost per zombie above holding capacity per tick
   attrition_rate: 0.5           # HP lost per pressing zombie per tick (x 10/holding capacity)
+  decay_halflife_days: 45       # a body's condition halves this often (each at its own rate); speed and bite go with it
+  decay_collapse: 0.12          # below this condition the body gives out for good
 
 infection:
   timer_median_min: 170
@@ -104,6 +107,7 @@ infection:
   reanimate_prob: 0.75          # killed outright by zombies -> rises again
   reanimate_delay_min: [10, 60]
   patient_zero_timer_min: 15
+  bite_infect_prob: 0.95        # a bite that doesn't carry it: hurt, terrified, and fine
 
 humans:
   walk_base_mps: 0.55
@@ -129,6 +133,17 @@ encounter:
   kill_outright_per_extra: 0.18
   max_attackers: 12
   first_contact_kill_mult: 0.15   # people who have never faced one don't know to go for the head
+  zombie_toughness: 1.0           # divides every chance of a kill (the strain sets it)
+  bite_mult: 1.0                  # multiplies every chance of a bite (the strain sets it)
+
+# What kind of dead each run has, drawn from the seed (strain.py). The typical
+# strain is the values above; virulence (a z-score) moves every trait at once.
+strain:
+  enabled: true
+  virulence: null                 # pin it (e.g. 2.0 for a bad one); null draws it
+  virulence_sd: 1.0
+  trait_noise: 1.0                # how far each trait strays from what virulence says
+  fix: {}                         # pin single traits by z, e.g. {speed: 1.5}
 
 traffic:
   crash_base: 0.00004
