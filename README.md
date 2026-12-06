@@ -34,7 +34,9 @@ uv pip install --python .venv -e . matplotlib pytest
 .venv\Scripts\python -m zombiesim direct runs\seed_0001 --stories 3   # casts tied together, told in chapters
 .venv\Scripts\python -m zombiesim run -c configs\navarro.yaml --checkpoint-every 5 -o runs\a
 .venv\Scripts\python -m zombiesim resume runs\a\checkpoints\day_020.pkl.gz -o runs\a_branch --do kill:1234
-.venv\Scripts\python -m zombiesim sweep --seeds 20 --days 30 --workers 4
+.venv\Scripts\python -m zombiesim sweep -c configs\small.yaml --seeds 40 --workers 4   # the spread of outcomes
+.venv\Scripts\python -m zombiesim run --seed 1 -s strain.virulence=2      # the worst kind of dead
+.venv\Scripts\python -m zombiesim run --seed 1 -s specials.enabled=false  # no special infected
 .venv\Scripts\python -m zombiesim map runs\seed_0001 --day 3   # debug PNG
 ```
 
@@ -279,6 +281,86 @@ close chapters, and each chapter opens with the decision that led into it
 and its reasons, from the decision's logged inputs. `--stories N` writes N
 stories with different casts.
 
+## Strains, special infected and fights
+
+**Every run has its own dead** (`strain.py`). A run draws a hidden
+virulence score v from its seed (a z-score: 0 is the typical strain, +2 the
+worst in about twenty runs), then each trait as `weight * v + noise`, so
+traits mostly move together without moving in lockstep. The traits scale
+config values: speed, hearing, sight, toughness (how hard to put down),
+aggression (how hard they go for you), strength (how hard they push on a
+door), scent (whether they know someone is behind a door, however quiet),
+how often a bite carries it, how often the killed rise, incubation (not tied
+to v: fast and slow are each dangerous in their own way), how fast they rot,
+and how many come back as something worse. The draw is the run's first event
+(`strain`, with a line like "The dead are slow, easy to put down and quick
+to rot; a bite turns you in about 77 minutes; not every bite takes") and is
+in `summary.json`. Pin it with `-s strain.virulence=1.5`, pin one trait with
+`-s strain.fix={speed: 1.0}`, or turn it off with `-s strain.enabled=false`.
+
+**The dead rot** (`zombies.decay`). A body's condition halves every
+`zombies.decay_halflife_days` (each at its own rate); a rotting body is
+slower, weaker at a door and in a fight, and gives out for good below
+`zombies.decay_collapse`. A weak strain rots in weeks; a strong one outlasts
+the run.
+
+**Fights are fought out** (`combat.py`). Everyone in a scene fights all the
+dead in it, in four rounds per tick: a shot hits or misses (skill, dark,
+fear), a body hit staggers, a head hit takes off a point of health (people
+who have never faced one don't go for the head); then each zombie still up
+lunges, at the asleep, the slow and the children first; a grab can be pulled
+off by a free friend, otherwise it bites, and three on one can kill outright.
+So more guns kill them before they reach anyone, and fighting alone, afraid
+or in the dark goes badly.
+
+**Clearing parties** (`social.py`). An enclave with four or more able
+fighters may go out to kill the crowd nearest its walls, judging its size by
+eye. How the trip goes (kills, losses) changes how bold and how far the next
+one is, so against an easy strain the living start winning.
+
+**Special infected** (`specials.py`). When a body rises it may come back as:
+a *brute* (0.1%; strong, fit adults most often: several head shots to put
+down, can't be pulled off, crushes what it grabs, breaks doors like eight of
+the others, and people with little nerve run from it; it takes a team), a
+*howler* (0.3%; screams at whatever it is after, and the dead come from a
+kilometer around), a *lurker* (0.5%; silent, deaf to most sound, its first
+lunge comes before anyone sees it) or a *runner* (1%; fast; the young and
+fit). The strain scales all four. Brutes and howlers are followed from rising
+to being put down (`special`, `brute_breach`, `howl`, `special_down`).
+Turn them off with `-s specials.enabled=false`, or one kind with
+`-s specials.brute=0`.
+
+**The spread of outcomes** (`zombiesim sweep`). Small county, 40 seeds,
+100 days (a run stops early once one side is gone):
+
+| | alive at day 100 |
+|---|---|
+| median | 3.7% |
+| middle half | 1.1-11.4% |
+| 5th-95th percentile | 0.2-13.6% |
+| geometric mean (log10 sd) | 3.0% (0.72) |
+| zombies gone | 2 of 40 (day 33 and day 73) |
+| down to a handful | 1, 8 and 22 survivors |
+
+Each step of one sd in v moves survival by about 4x (log10 slope -0.62);
+the other traits and luck add a residual log10 sd of 0.35. By strain:
+v below -1.5, 12% alive or the dead gone; around 0, 4%; 0.5 to 1.5, 0.8%;
+v = 2.5, one person left. Before strains, the same county ended at 1.0-1.5%
+in nearly every run. That one survivor was a 69-year-old farmer who climbed
+into the bunker under his farm on day 9 and never came out.
+
+Navarro (57,200 people) on the same seeds, so the same strains:
+
+| seed | v | Navarro | small county |
+|---|---|---|---|
+| 1 | -2.15 | the dead gone on day 1 (patient zero's chain died out) | the dead gone on day 33 |
+| 3 | -0.48 | 8.2% alive | 8.6% |
+| 2 | +0.16 | 5.8% | 2.7% |
+| 5 | +2.46 | 0.8% (451 people) | 0.01% (1 person) |
+
+A big county has more places to hold out (the lake, more bunkers, more
+enclaves), so a full wipeout there is much rarer than in the small one.
+
 ## Checkpoints and branches
 
 `run --checkpoint-every N` pickles the whole simulation every N days at
@@ -297,7 +379,11 @@ gives the same log; every home can route to the hospital and every exit;
 the island is offshore; a generator gathers a crowd; deep water drowns;
 nerve 2 and nerve 9 in the same spot under siege choose differently; a
 crowd's moan pulls stragglers in but not its own members, and a real sound
-beats a moan; a full run can be mined, mapped and served to the viewer.
+beats a moan; a full run can be mined, mapped and served to the viewer;
+three armed people beat what one can't, and a brute takes a team; a strain
+is drawn from the seed, can be pinned, and changes how hard the dead are to
+put down; specials can be turned off. The mechanics tests run with the strain
+off.
 
 ## Performance
 
@@ -339,8 +425,12 @@ siphoned, 4 boat crossings to the lake.
 - **Holding the door** needs a sacrifice score of 8+ (`Sim._hold_door`); it
   is the miner's highest-weighted moment, so if it is too common it will
   crowd the top list.
-- **Combat** is one dice roll per tick per person; no ammunition types, no
-  injuries from falls, no vehicles as weapons.
+- **Combat** is four rounds per tick (`combat.ROUNDS`); no ammunition
+  types, no injuries from falls, no vehicles as weapons.
+- **The spread** comes mostly from `strain.TRAITS` (weight on v, noise, size
+  of one unit per trait) and `strain.virulence_sd`; `zombies.scent_prob`,
+  `zombies.push_strength` and `zombies.decay_halflife_days` set the typical
+  strain.
 - No weather, seasons, or crop growth: it is always early December.
 
 ## Open questions (from the plan) and what this build does

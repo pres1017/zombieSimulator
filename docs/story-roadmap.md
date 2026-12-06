@@ -53,6 +53,38 @@ same check.
   To tune: most turn-backs are "cut off by the dead" (46 of 58). That counter
   also counts a leader stopping for the night, so 5 detours may be too few.
 
+## Strains, special infected and the spread of outcomes
+
+Every run used to end the same way: 1.0-1.5% alive in the small county,
+whatever the seed. Now each run draws its own kind of dead (`strain.py`),
+fights are fought out in rounds (`combat.py`), the dead rot, enclaves send
+clearing parties that learn from how the last one went, and a few of the
+dead come back as brutes, howlers, lurkers or runners (`specials.py`).
+40 seeds: median 3.7% alive, log10 sd 0.72 (was 0.48, all of it from one
+day-1 fizzle); the dead gone in 2 runs, one run down to a single survivor.
+See the README for the table.
+
+Three things the calibration turned up:
+
+- **Followers died of thirst waiting on their leader.** A group follower
+  had no way to go for water; in a weak-strain run, dehydration killed more
+  people after day 40 than the dead did. Followers now go for water or food
+  themselves when nobody brings any.
+- **Quiet survivors were never found.** In the worst strains about forty
+  people held out to day 100 among 4,000 of the dead, because nothing drew
+  the dead to a house that made no sound. The strain's scent trait now
+  does, rarely in a typical strain and often in a bad one.
+- **Weak dead never quite went away.** Without people going out to kill
+  them, a few hundred slow dead lasted the run. Rot that follows the strain
+  and clearing parties that grow bolder with each clean win now finish them
+  in the weakest strains.
+
+Still to do: day-1 fizzles (patient zero's chain dying out) count as "the
+dead gone" alongside the late flame-outs; the sweep could report them apart.
+The Navarro check (README) runs a little higher than the small county at
+the same strain, and its worst strain left 451 people, not 1: a wipeout of a
+big county would need a stronger tail or a longer run.
+
 ## The granularity pass: a miner and a director
 
 Seven steps toward the moment-to-moment stories of the video that started
@@ -238,7 +270,7 @@ fires or not depending on circumstances rather than on a script.
 4. **The thread layer and coverage report**, so loose ends and event kinds
    that never fire show up in a sweep instead of in a reading.
 5. **A per-run scenario** for the start, the authorities and the weather.
-6. **A seed sweep for calibration.** One run per setting can't separate a
-   knob from chance: branched from the same day-40 checkpoint, sharper
-   zombie sight ended with 2.7x more survivors, which one run can't
-   explain. Tune on 5-10 seeds, using checkpoint branches to start late.
+6. **A seed sweep for calibration** (done: `zombiesim sweep` reports the
+   spread, the strain of each run, and which side was gone and when). Still
+   true: one run per setting can't separate a knob from chance; tune on
+   20-40 seeds.
