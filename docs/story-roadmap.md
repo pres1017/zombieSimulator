@@ -39,6 +39,20 @@ same check.
   pulled away by a fight or the night is put back on course once it is quiet.
   See `Social.raid_watch` and `Social._raid_end`.
 
+  Same two seeds, 30 days, after the change: 187 raids planned, 186 ended
+  (the other set out on day 29.4 and was still on the road). 51 raids
+  happened, up from 13, because stalled parties now get back on course.
+
+  | outcome | seed 1 | seed 2 |
+  |---|---|---|
+  | called off | 45 | 31 |
+  | home with a haul | 22 | 21 |
+  | home empty-handed | 33 | 18 |
+  | fell apart / scattered / wiped out | 9 | 7 |
+
+  To tune: most turn-backs are "cut off by the dead" (46 of 58). That counter
+  also counts a leader stopping for the night, so 5 detours may be too few.
+
 ## 1. Close the remaining threads
 
 A story reads as broken when something starts and nothing ends it.
