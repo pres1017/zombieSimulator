@@ -24,25 +24,29 @@ import numpy as np
 #   scale "mul": value * exp(unit * z)      "logit": logistic(logit(value) + unit * z)
 TRAITS = {
     # how fast they move
-    "speed":      (("zombies.shamble_mps", "zombies.pursue_mps", "zombies.drift_mps"), "mul", 0.6, 0.6, 0.22),
+    "speed":      (("zombies.shamble_mps", "zombies.pursue_mps", "zombies.drift_mps"), "mul", 0.6, 0.6, 0.30),
     # how far they hear: a lower threshold hears fainter sounds
     "hearing":    (("zombies.hear_threshold",), "mul", -0.5, 0.7, 0.35),
     "sight":      (("zombies.sight_m_day", "zombies.sight_m_night"), "mul", 0.4, 0.7, 0.25),
     # how hard to put down: divides every chance of a kill
-    "toughness":  (("encounter.zombie_toughness",), "mul", 0.6, 0.6, 0.35),
+    "toughness":  (("encounter.zombie_toughness",), "mul", 0.7, 0.6, 0.55),
+    # whether they know someone is behind a door, however quiet
+    "scent":      (("zombies.scent_prob",), "mul", 1.0, 0.5, 0.9),
+    # how hard they lean on a door
+    "strength":   (("zombies.push_strength",), "mul", 0.8, 0.5, 0.45),
     # how hard they go for you once they're on you
-    "aggression": (("encounter.bite_mult",), "mul", 0.5, 0.6, 0.18),
+    "aggression": (("encounter.bite_mult",), "mul", 0.6, 0.6, 0.30),
     # whether a bite carries it at all
-    "infectious": (("infection.bite_infect_prob",), "logit", 0.6, 0.6, 0.9),
+    "infectious": (("infection.bite_infect_prob",), "logit", 0.7, 0.6, 1.2),
     # whether the dead who were never bitten rise anyway
-    "rising":     (("infection.reanimate_prob",), "logit", 0.5, 0.7, 0.9),
+    "rising":     (("infection.reanimate_prob",), "logit", 0.6, 0.7, 1.2),
     # how long from bite to turning: both ways are dangerous (fast is a surprise
     # in the open; slow is a hidden bite inside a shelter), so it does not follow v
     "incubation": (("infection.timer_median_min", "infection.timer_max_min"), "mul", 0.0, 1.0, 0.8),
     # how long the dead last before they rot and slow down (decay, see zombies.py)
-    "endurance":  (("zombies.decay_halflife_days",), "mul", 0.6, 0.6, 0.45),
+    "endurance":  (("zombies.decay_halflife_days",), "mul", 0.9, 0.4, 1.0),
     # how many come back as something worse (specials.py)
-    "specials":   (("specials.brute", "specials.howler", "specials.lurker", "specials.runner"), "mul", 0.5, 0.8, 0.6),
+    "specials":   (("specials.brute", "specials.howler", "specials.lurker", "specials.runner"), "mul", 0.8, 0.7, 0.9),
 }
 
 
@@ -109,6 +113,8 @@ def describe(st: dict) -> str:
     m = st["values"].get("infection.timer_median_min")
     turn = f"about {round(m)} minutes" if m and m < 90 else f"about {m / 60:.0f} hours" if m else "a few hours"
     tail = "; not every bite takes" if z.get("infectious", 0) < -1.0 else ""
+    if z.get("scent", 0) > 1.2:
+        tail += "; they find you however quiet you keep"
     if z.get("specials", 0) > 1.0:
         tail += "; more than a few come back as something worse"
     return f"The dead are {what}; a bite turns you in {turn}{tail}."

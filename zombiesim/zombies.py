@@ -245,6 +245,41 @@ def step(sim) -> None:
 
     # ------------------------------------------------------------ inside buildings
     _inside(sim)
+    scent(sim)
+
+
+def scent(sim) -> None:
+    """Every half hour: the dead standing or drifting by an occupied house may know someone is in there,
+    however quiet they keep. How often is the strain's (`scent_prob`, per half hour within `scent_m`);
+    rot dulls it. Those that do go to the door and stay at it."""
+    cfg = sim.cfg.zombies
+    r, p = float(cfg.get("scent_m", 0) or 0), float(cfg.get("scent_prob", 0) or 0)
+    if r <= 0 or p <= 0 or sim.tick % 6:
+        return
+    if getattr(sim, "b_scent_tick", None) is None:
+        sim.b_scent_tick = np.full(sim.world.n_b, -10**6, np.int64)
+    Z = sim.Z
+    n = Z.n
+    st = Z.state[:n]
+    idle = np.flatnonzero(Z.alive[:n] & (Z.b[:n] < 0) & ((st == Z_IDLE) | (st == Z_DRIFT)))
+    if len(idle) == 0:
+        return
+    d, b = sim.world.b_tree.query(np.c_[Z.x[idle], Z.y[idle]], k=1, distance_upper_bound=r)
+    ok = np.isfinite(d)
+    idle, b = idle[ok], b[ok].astype(np.int64)
+    if len(idle) == 0:
+        return
+    hit = (sim.b_occ[b] > 0) & (sim.rng.random(len(idle)) < p * vigor(Z, idle))
+    z, b = idle[hit], b[hit]
+    if len(z) == 0:
+        return
+    wb = sim.world.b
+    Z.state[z] = Z_SEEK
+    Z.tb[z] = b
+    Z.tx[z] = wb["x"][b]
+    Z.ty[z] = wb["y"][b]
+    Z.interest[z] = np.maximum(Z.interest[z], 2.0 * float(cfg.hear_threshold))
+    sim.b_scent_tick[b] = sim.tick
 
 
 def _move_and_drown(sim, ids, nx_, ny_) -> None:
@@ -559,13 +594,18 @@ def buildings_step(sim) -> None:
     tb = Z.tb[press]
     pressure = np.bincount(tb, minlength=sim.world.n_b)
     sim.b_pressure[:] = pressure
-    # a brute at the door pushes like a crowd
+    # how hard they push: the strain's strength, worn down as they rot; a brute at the door pushes like a crowd
     kb = Z.kind[press] == 1
-    push = np.bincount(tb, weights=np.where(kb, float((sim.cfg.get('specials') or {}).get('brute_push', 8)), 1.0),
-                       minlength=sim.world.n_b) if kb.any() else pressure
+    wts = vigor(Z, press) * float(cfg.get("push_strength", 1.0))
+    if kb.any():
+        wts = np.where(kb, wts * float((sim.cfg.get('specials') or {}).get('brute_push', 8)), wts)
+    push = np.bincount(tb, weights=wts, minlength=sim.world.n_b)
     bl = np.flatnonzero(pressure)
     recent = (sim.tick - sim.b_noise_tick[bl]) < 6
-    active = recent | (sim.b_occ[bl] > 0) & ((sim.tick - sim.b_noise_tick[bl]) < 24)
+    sc = getattr(sim, "b_scent_tick", None)
+    lately = ((sim.tick - sim.b_noise_tick[bl]) < 24) if sc is None else \
+        (((sim.tick - sim.b_noise_tick[bl]) < 24) | ((sim.tick - sc[bl]) < 36))
+    active = recent | (sim.b_occ[bl] > 0) & lately
     # lose interest in silent, empty buildings
     stale = bl[~active & ((sim.tick - sim.b_noise_tick[bl]) > 36)]
     if len(stale):

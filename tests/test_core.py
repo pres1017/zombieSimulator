@@ -12,7 +12,8 @@ from zombiesim.config import load_config
 from zombiesim.constants import *  # noqa: F403
 from zombiesim.sim import Sim
 
-SMALL = ["county.population=6000", "run.snapshot_every_ticks=0", "run.progress_every_ticks=0"]
+# the mechanics tests use the typical dead; the strain draw has tests of its own
+SMALL = ["county.population=6000", "run.snapshot_every_ticks=0", "run.progress_every_ticks=0", "strain.enabled=false"]
 
 
 def small_sim(tmp_path=None, extra=()):

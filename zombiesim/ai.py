@@ -177,6 +177,15 @@ class AI:
                 add(A_FLEE, 5.0 + c.close, 1.0)
                 if (H.gun[i] and H.ammo[i]) or H.melee[i] >= 5:
                     add(A_FIGHT, 2.5 * ne / 5, 4.5)
+            # nobody is bringing water or food back: go and get some, with or without the leader's say
+            if not H.dependent[i]:
+                thirst, hunger = float(H.thirst[i]), float(H.hunger[i])
+                dry = (not c.water_ok) and c.water_days < 1.0 and thirst > 0.75
+                empty = c.food_days < 1.0 and hunger > 2.0
+                if dry or empty:
+                    urgent = max(thirst / 1.5 if dry else 0.0, (hunger - 1.0) / 3.0 if empty else 0.0)
+                    add(A_SCAVENGE, 4.0 + 6.0 * min(1.5, urgent), max(0.5, 2.0 + c.danger * 0.9 - 2.0 * urgent),
+                        lambda: sim.find_supplies(i, water=dry))
             return opts
 
         # -------------------------------------------- immediate danger
@@ -420,7 +429,7 @@ class AI:
             H.next_decide[i] = sim.tick + 12
             return
         # a follower with nothing threatening them just keeps following
-        if g >= 0 and H.action[i] == A_FOLLOW and sim.threat[i] < 0.5 and H.mode[i] != M_VEHICLE                 and not (H.infected[i] and H.knows_bitten[i]):
+        if g >= 0 and H.action[i] == A_FOLLOW and sim.threat[i] < 0.5 and H.mode[i] != M_VEHICLE                 and not (H.infected[i] and H.knows_bitten[i]) and H.thirst[i] < 0.75 and H.hunger[i] < 2.0:
             grp = sim.social.groups.get(g)
             if grp is not None and grp.leader != i:
                 H.decide_now[i] = False

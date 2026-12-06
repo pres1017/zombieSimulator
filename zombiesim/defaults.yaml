@@ -95,6 +95,9 @@ zombies:
   cohesion_min_gradient: 4      # ignore tiny differences in density
   climb_floor_prob: 0.35
   enter_rate_per_tick: 25       # how many can squeeze through a breach per tick
+  scent_m: 25                   # the dead this close to an occupied house may know someone's inside...
+  scent_prob: 0.01              # ...this often per half hour (the strain scales it; rot dulls it)
+  push_strength: 1.0            # how hard each one leans on a door (the strain scales it; rot wears it down)
   breach_damage_rate: 0.04      # barricade HP lost per zombie above holding capacity per tick
   attrition_rate: 0.5           # HP lost per pressing zombie per tick (x 10/holding capacity)
   decay_halflife_days: 45       # a body's condition halves this often (each at its own rate); speed and bite go with it

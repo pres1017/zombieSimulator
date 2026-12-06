@@ -54,6 +54,7 @@ class Group:
     next_clear_tick: int = 0      # enclave: no clearing before this
     kills0: int = 0               # the party's kills when it set out
     target_n: int = 0             # how many dead they set out to deal with
+    clear_score: float = 0.0      # enclave: how its clearing parties have gone (kills up, losses down a lot)
 
 
 class Social:
@@ -422,7 +423,9 @@ class Social:
         out = np.flatnonzero(Z.alive[:n] & (Z.b[:n] < 0))
         if len(out) == 0:
             return False
-        near = out[np.hypot(Z.x[out] - bx, Z.y[out] - by) < self.CLEAR_RADIUS_M]
+        # parties that came home with kills and nobody lost go further out next time
+        reach = self.CLEAR_RADIUS_M * min(2.0, 1.0 + 0.12 * max(0.0, g.clear_score))
+        near = out[np.hypot(Z.x[out] - bx, Z.y[out] - by) < reach]
         if len(near) < 4:
             return False
         cell = self.CLEAR_PATCH_M
@@ -434,7 +437,8 @@ class Social:
         if size < 3:
             return False                  # a straggler or two isn't worth the risk of going out
         seen = size * float(np.exp(sim.rng.normal(0.0, 0.4)))      # counted by eye, from a window
-        confidence = strength * 5.0 / max(1.0, seen)
+        # what they've learned of the dead out there: easy to put down, or not
+        confidence = strength * 5.0 / max(1.0, seen) * min(3.0, max(0.3, float(np.exp(0.25 * g.clear_score))))
         bold = (float(H.nerve[L]) + 0.5 * float(H.violence[L]) + 0.3 * float(H.leadership[L])) / 10
         pressing = int(((Z.state[near] == Z_PRESS) & (Z.tb[near] == g.base_b)).sum())
         urge = 1.0 + (0.8 if pressing >= 3 else 0.0) + (0.5 if food_days < 20 else 0.0)
@@ -692,6 +696,11 @@ class Social:
         lost = [m for m in g.party0 if not H.alive[m]]
         if g.mission == "clear":
             kills = int(sum(int(H.kills[m]) for m in g.party0)) - g.kills0
+            home = self.groups.get(g.parent)
+            if home is not None:
+                home.clear_score += 0.5 * kills / max(1, len(g.party0)) - 1.5 * len(lost)
+                if not lost and kills >= 3:
+                    home.next_clear_tick = min(home.next_clear_tick, sim.tick + sim.ticks_per_day // 2)
             sim.log.ev("clear_end", g=g.parent, a=g.leader, bld=g.target_b, outcome=outcome, why=g.why_back or None,
                        party=alive, lost=lost or None, kills=kills, n=g.target_n, food=round(g.haul) or None,
                        hours=round((sim.tick - g.created) * sim.dt_min / 60), **extra)
