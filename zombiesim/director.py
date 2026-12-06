@@ -523,6 +523,7 @@ class Director:
                 for j, w in links.get(i, ()):
                     story["links"].append({"from": j, "to": i, "why": w})
                 lines.append(i)
+            lines = self._fold_refusals(lines, story["beats"])
             turn = ch["turn"]
             why = None
             if turn is not None:
@@ -534,6 +535,31 @@ class Director:
                                       "start": self.ev[ch["beats"][0]]["t"], "end": self.ev[ch["beats"][-1]]["t"]})
         story["epilogue"] = self.epilogue(cast)
         return story
+
+    def _fold_refusals(self, lines: list, beats: dict) -> list:
+        """One host turning several people away from the same door within 12 hours: one line."""
+        out, open_ = [], {}
+        for i in lines:
+            e = self.ev[i]
+            if e["k"] == "refused" and e.get("b") is not None:
+                key = (e["a"], e.get("bld"))
+                j = open_.get(key)
+                if j is not None and e["t"] - self.ev[j]["t"] <= DAY // 2:
+                    beats[j].setdefault("turned", [self.ev[j]["b"]]).append(e["b"])
+                    beats[j]["people"] = list(dict.fromkeys(beats[j]["people"] + beats[i]["people"]))
+                    beats.pop(i, None)
+                    continue
+                open_[key] = i
+            out.append(i)
+        for j in out:
+            who = list(dict.fromkeys(beats[j].get("turned", ())))
+            if len(who) > 1:
+                e = self.ev[j]
+                names = [self.nm(q) for q in who]
+                lst = ", ".join(names[:-1]) + " and " + names[-1] if len(names) <= 4 else \
+                    ", ".join(names[:3]) + f" and {len(names) - 3} others"
+                beats[j]["text"] = f"{self.nm(e['a'])} turns {lst} away from {self.gz.building(e.get('bld'))}."
+        return out
 
     def epilogue(self, cast: list) -> list:
         """Where each of them is when the run ends."""
