@@ -126,6 +126,45 @@ class World:
         return f"{art} {B_NAMES[t]} in {self.describe_place(self.b['x'][bid], self.b['y'][bid])}" \
             if t not in (2,) else f"a farm {self.describe_place(self.b['x'][bid], self.b['y'][bid])}"
 
+    def add_building(self, template: int, name: str | None = None, **vals) -> int:
+        """Append one building, copying every column from `template` and then `vals`. Returns its id."""
+        bid = self.n_b
+        for k, arr in self.b.items():
+            v = vals.get(k, arr[template])
+            self.b[k] = np.append(arr, np.array([v], dtype=arr.dtype))
+        self.n_b = len(self.b["type"])
+        self.b_tree = cKDTree(np.column_stack([self.b["x"], self.b["y"]]))
+        if name:
+            self.b_names[bid] = name
+        return bid
+
+    def add_lake_refuge(self) -> int:
+        """A lake with a marina but no island (Navarro's reservoirs): a houseboat anchored out on
+        the water, a few hundred meters from the boat ramp, where the dead can't walk. -1 if no spot."""
+        if "island_cabin" in self.pois or "marina" not in self.pois or not self.lake:
+            return -1
+        from scipy.ndimage import distance_transform_edt
+        m = self.pois["marina"]
+        mx, my = float(self.b["x"][m]), float(self.b["y"][m])
+        shore = distance_transform_edt(self.water) * self.water_cell
+        ys, xs = np.nonzero((shore >= 150) & (shore <= 600))
+        if len(xs) == 0:
+            return -1
+        px, py = (xs + 0.5) * self.water_cell, (ys + 0.5) * self.water_cell
+        d = np.hypot(px - mx, py - my)
+        ok = (d > 300) & (d < 2500)
+        if not ok.any():
+            return -1
+        k = int(np.flatnonzero(ok)[np.argmin(d[ok])])
+        x, y = float(px[k]), float(py[k])
+        lname = self.lake.get("name", "the lake")
+        bid = self.add_building(m, name=f"a houseboat anchored out on {lname} (inferred)", type=3, x=x, y=y, cap=8,
+                                floors=1, food=float(30.0), water=float(20.0), fuel=0.0, boats=1, island=True,
+                                lakeside=True, stove=True, dogs=0, generator=0)
+        self.pois["island_cabin"] = bid
+        self.lake.update(island_x=x, island_y=y)
+        return bid
+
     # ------------------------------------------------------------ persistence
     def save(self, out_dir: Path, with_residences: bool = False) -> None:
         """Write world.npz + world.json. Runs save a copy for the viewer; a built map also

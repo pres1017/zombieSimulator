@@ -39,7 +39,8 @@ MOMENT_WEIGHTS = {
     "learn_rule": 2, "wound_infected": 2, "breach": 3, "boat": 2, "start": 6,
     "raid_end": 4, "raid_turn_back": 3,
     "errand": 1.5, "errand_end": 2, "left_behind": 6, "waited_for": 3, "guilt": 4, "grief": 3, "bond": 3,
-    "found_child": 5, "held_door": 18, "owe": 0.5,
+    "found_child": 5, "held_door": 18, "owe": 0.5, "held_door_end": 6, "trade": 4, "siphon": 3, "car_shelter": 3,
+    "walk_out": 5, "radio_silent": 5, "broadcast_lost": 2, "dog_warning": 1,
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
@@ -445,7 +446,8 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     return s
 
 
-ERRAND_WHAT = {"water": "water", "food": "food", "meds": "medicine"}
+ERRAND_WHAT = {"water": "water", "food": "food", "meds": "medicine", "trade": "the food from the trade"}
+TRADE_OFFER = {"ammo": "ammunition", "meds": "medicine", "water": "clean water", "work": "their skills"}
 ERRAND_END = {"back": "comes back with {what}", "empty": "comes back with nothing", "gave_up": "never comes back with the {what}",
               "died": "dies before getting back with the {what}", "left": "leaves the county instead of coming back",
               "bitten": "is bitten on the way for {what} and never finishes it"}
@@ -469,6 +471,20 @@ def new_sentence(e: dict, nm, gz) -> str | None:
     k = e["k"]
     bld = gz.building(e.get("bld")) if "bld" in e else None
     other = e.get("b")
+    if k == "errand" and e.get("what") == "trade":
+        lead = f"{nm(e['sent_by'])} sends {nm(e['a'])}" if e.get("sent_by") is not None else f"{nm(e['a'])} goes"
+        off = TRADE_OFFER.get((e.get("offer") or ["work"])[0], "what they have")
+        return f"{lead} to {gz.building(e.get('to'))} to trade {off} for food ({e.get('days_left')} days of food left)."
+    if k == "trade":
+        o = e.get("outcome")
+        at = gz.building(e.get("bld"))
+        if o == "traded":
+            return f"At {at}, {nm(other)} trades: {e.get('food')} days of food for {TRADE_OFFER.get(e.get('offer'), 'what was offered')}."
+        if o == "turned_down":
+            return f"At {at}, {nm(other)} won't trade with {nm(e['a'])}."
+        if o == "robbed":
+            return f"At {at}, {nm(other)}'s people take what {nm(e['a'])} brought and send them away with nothing."
+        return f"Nobody at {at} to trade with."
     if k == "errand":
         what = ERRAND_WHAT.get(e["what"], e["what"])
         ppl = e.get("people") or []
@@ -502,6 +518,28 @@ def new_sentence(e: dict, nm, gz) -> str | None:
     if k == "held_door":
         n = len(e.get("people") or [])
         return f"{nm(e['a'])} holds the door at {bld} so {n} others can get out."
+    if k == "held_door_end":
+        o = e.get("outcome")
+        got = e.get("n_out", 0)
+        end = {"died": "dies at the door", "bitten": "is bitten holding the door", "lived": "lets go of the door and lives"}.get(o, o)
+        return f"{nm(e['a'])} {end}; {got} got out."
+    if k == "siphon":
+        return f"{nm(e['a'])} siphons {e.get('liters')} liters from a car left {e.get('m')} m back up the road."
+    if k == "car_shelter":
+        return f"No door will open for {nm(e['a'])}: they spend the night locked in a car left on the road, {e.get('place')}."
+    if k == "walk_out":
+        how = "drive" if e.get("car") else "walk"
+        return f"{nm(e['a'])} sets out to {how} out of the county ({e.get('exit')})" + (f" with {e['n']} others." if e.get("n") else ".")
+    if k == "radio_silent":
+        return f"{nm(e['a'])} calls {nm(other)} at eight o'clock, and nobody answers."
+    if k == "radio_dead":
+        return f"{nm(e['a'])}'s radio batteries die."
+    if k == "broadcast_lost":
+        return f"No power and no generator: the broadcast from {bld} goes off the air."
+    if k == "dog_warning":
+        return f"The dog at {bld} {'growls at the door' if e.get('quiet') else 'starts barking'}: the dead are close."
+    if k == "news" and e.get("what") == "line_open":
+        return f"Word gets around ({e.get('n')} people hear it): the soldiers on the county line are gone."
     if k.startswith("horde_"):
         h = f"horde {e.get('h')}"
         why = horde_drawn(e.get("drawn"), nm, gz)

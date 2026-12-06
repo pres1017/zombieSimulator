@@ -253,6 +253,14 @@ class AI:
             if c.inside and c.btype in (B_FARMHOUSE,) and (wb["hens"][c.b] > 0 or wb["dogs"][c.b] > 0):
                 s *= 0.5
             add(A_EVACUATE, s, req_out)
+        # weeks later: word that the soldiers have gone, and a long walk to the county line
+        elif c.days >= 4 and sim.line_open_heard[i] and not sim.traffic.cordon and not H.patient[i] and not (c.in_enclave and c.leader):
+            fit = float(H.fitness[i])
+            s = 2.4 * (1 + c.danger * 0.2) * (1.3 if (c.vehicle is not None or H.mode[i] == M_VEHICLE) else 0.5 + fit / 12)
+            s *= max(0.1, 1 - float(H.attachment[i]) / 12)
+            s *= 1.4 if (c.food_days < 3 or c.water_days < 2) else 0.8 if c.in_enclave else 1.0
+            s *= 0.4 if H.age[i] > 70 else 1.0
+            add(A_EVACUATE, s, req_out + 1.0)
 
         # needs
         food_need = min(1.0, max(0.0, (4.0 - c.food_days) / 4.0)) + (0.5 if (H.hunger[i] > 1.0 and c.food_days < 2) else 0.0)

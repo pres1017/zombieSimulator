@@ -530,7 +530,7 @@ def buildings_step(sim) -> None:
         for b in broke:
             sim.on_breach(int(b))
     # pour into breached, occupied buildings
-    entry = bl[sim.b_breached[bl] & (sim.b_occ[bl] > 0)]
+    entry = bl[sim.b_breached[bl] & (sim.b_occ[bl] > 0) & (sim.b_hold_until[bl] <= sim.tick)]
     if len(entry):
         emask = np.zeros(sim.world.n_b, bool)
         emask[entry] = True

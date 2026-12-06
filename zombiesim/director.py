@@ -39,10 +39,12 @@ NEVER = {"kill", "near_miss", "group_join", "radio_pair", "learn_rule"}
 TURNING = {"death": 10, "bitten": 8, "breach": 7, "left_behind": 7, "held_door": 9, "escaped": 7,
            "enclave": 5, "raid": 6, "raid_end": 4, "horde_siege": 6, "exiled": 6, "locked_away": 6,
            "found_child": 5, "led_out": 5, "help": 5, "grief": 4, "bond": 3, "guilt": 4, "errand_end": 4,
-           "turned_back_cordon": 3, "confess": 4, "refused": 2, "gate": 2}
+           "turned_back_cordon": 3, "confess": 4, "refused": 2, "gate": 2, "held_door_end": 8, "walk_out": 5,
+           "trade": 3, "radio_silent": 4, "car_shelter": 2}
 TIE = {"bond": 8, "left_behind": 9, "waited_for": 6, "guilt": 8, "found_child": 8, "held_door": 9, "owe": 3,
        "took_in": 4, "refused": 4, "gate": 2, "treated": 3, "led_out": 4, "help": 4, "locked_away": 6,
-       "confess": 5, "exiled": 6, "raid": 1.5, "raid_end": 1, "errand": 2, "errand_end": 3, "grief": 8}
+       "confess": 5, "exiled": 6, "raid": 1.5, "raid_end": 1, "errand": 2, "errand_end": 3, "grief": 8,
+       "held_door_end": 8, "trade": 3, "radio_silent": 6}
 MINOR = {"scavenged", "took_in", "refused", "gate", "owe", "new_leader", "group_leave", "abandon_car", "treated",
          "trust", "learn", "drive", "aware", "group_formed", "radio_help", "waited_for", "stranded"}
 DAY = 288
@@ -415,6 +417,8 @@ class Director:
             "found_child": f"{n(a)} finds {n(b)}", "led_out": f"{n(a)} leads them out", "help": f"{n(a)} goes back for them",
             "grief": f"{n(a)} loses {n(b)}", "bond": f"{n(a)} and {n(b)}", "guilt": f"{n(a)}'s guilt",
             "errand_end": f"{n(a)} doesn't come back", "confess": f"{n(a)} confesses", "turned_back_cordon": "The county line is closed",
+            "held_door_end": f"{n(a)} at the door", "walk_out": f"{n(a)} sets out for the county line", "trade": "The trade",
+            "radio_silent": "Static", "car_shelter": f"A night in a car",
         }.get(k, k)
 
     # ------------------------------------------------------------ 5. why (decisions, second pass)

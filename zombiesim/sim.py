@@ -59,11 +59,20 @@ class Sim:
             # a real county, built once by `zombiesim build-map`
             from .world import World
             self.world = World.load(cfg.county.map)
+            if cfg.county.get("lake_refuge", True):
+                self.world.add_lake_refuge()
         else:
             world_seed = int(cfg.county.get("world_seed", 1))
             self.world = generate(cfg, np.random.default_rng([world_seed, 11]))
         self.H, vspecs, self.hosp = population.generate(self.world, cfg, np.random.default_rng([seed, 22]))
         H = self.H
+        # people who live by the lake know about the boats, and where you can tie up out on the water
+        w0 = self.world
+        isl, mar = w0.pois.get("island_cabin", -1), w0.pois.get("marina", -1)
+        if isl >= 0 and mar >= 0:
+            near = np.flatnonzero(np.hypot(w0.b["x"][H.home] - w0.b["x"][mar], w0.b["y"][H.home] - w0.b["y"][mar]) < 8000)
+            for p in near.tolist():
+                H.known.setdefault(p, set()).update((isl, mar))
         self.V = Vehicles(vspecs, self.world, np.random.default_rng([seed, 33]))
         self.Z = zombies.Zombies(H.n + 16)
         self.router = Router(self.world)
@@ -90,6 +99,8 @@ class Sim:
         nb = w.n_b
         self.b_hp = w.b["hp"].astype(np.float32).copy()
         self.b_breached = np.zeros(nb, bool)
+        self.b_hold_until = np.zeros(nb, np.int32)     # someone is holding the door until this tick
+        self.door_holders: dict[int, tuple] = {}        # building -> (holder, tick started, the people it saves)
         self.b_open = np.zeros(nb, bool)
         self.b_pressure = np.zeros(nb, np.int32)
         self.b_noise_tick = np.full(nb, -10_000, np.int32)
@@ -129,6 +140,7 @@ class Sim:
         self.pending_lures: list = []
         self.help_calls: list[dict] = []
         self.cordon_heard = np.zeros(H.n, bool)
+        self.line_open_heard = np.zeros(H.n, bool)     # heard the soldiers have left the county line
         self.last_treated = np.full(H.n, -10**6, np.int32)
         self._host_refused: dict = {}          # (host, person) -> tick the door was last shut on them
         self._stray_logged: set = set()
@@ -449,7 +461,7 @@ class Sim:
                     f.emit_many(wb["x"][keep], wb["y"][keep], r, loud, S["dog_bark"], keep)
                     self.b_noise_tick[keep] = self.tick
                 # the dog warns the people inside, when it first starts
-                fresh = d2[(self.tick - self.b_dog_tick[d2]) > 12]
+                fresh = d2[(self.tick - self.b_dog_tick[d2]) > 72]
                 self.b_dog_tick[d2] = self.tick
                 if len(fresh):
                     fm = np.zeros(self.world.n_b, bool)
@@ -459,6 +471,11 @@ class Sim:
                     H.decide_now[warned] = True
                     for p in warned[~H.aware[warned]]:
                         self._make_aware(int(p), "dog")
+                    if len(warned):
+                        wbld, wn = np.unique(H.b[warned], return_counts=True)
+                        for b_, n_ in zip(wbld.tolist(), wn.tolist()):
+                            self.log.ev("dog_warning", bld=b_, n=n_, quiet=bool(b_ not in set(keep.tolist())) or None,
+                                        people=[int(q) for q in warned[H.b[warned] == b_][:8]])
         # generators
         gens = np.flatnonzero((wb["generator"] > 0) & (wb["gen_fuel"] > 0))
         self.b_gen_on[:] = False
@@ -1081,6 +1098,15 @@ class Sim:
                 appeal *= 0.1
             if appeal > ba:
                 best, ba = int(b), appeal
+        # out on the water, where the dead can't walk: if they know of it and there's a boat at the ramp
+        isl = self.world.pois.get("island_cabin", -1)
+        marina = self.world.pois.get("marina", -1)
+        if isl >= 0 and marina >= 0 and isl in known and H.b[i] != isl and wb["boats"][marina] > 0 \
+                and self.b_occ[isl] < wb["cap"][isl] and isl not in refused:
+            d = math.hypot(float(wb["x"][marina] - H.x[i]), float(wb["y"][marina] - H.y[i]))
+            appeal = 0.8 / (1.0 + d / 15000.0)
+            if appeal > ba:
+                best, ba = int(isl), appeal
         return best, ba
 
     def rural_target(self, i: int) -> int:
@@ -1088,8 +1114,10 @@ class Sim:
         wb = self.world.b
         x, y = float(H.x[i]), float(H.y[i])
         refused = getattr(self, "_refused", {}).get(i, ())
+        mar = self.world.pois.get("marina", -1)
+        boat = mar >= 0 and wb["boats"][mar] > 0
         known = [b for b in self.social.known_places(i) if wb["town"][b] < 0 and wb["type"][b] in (B_FARMHOUSE, B_CABIN, B_HOUSE)
-                 and not self.b_breached[b] and b not in refused and not self.full(b)]
+                 and not self.b_breached[b] and b not in refused and not self.full(b) and (boat or not wb["island"][b])]
         if known:
             return int(min(known, key=lambda b: math.hypot(wb["x"][b] - x, wb["y"][b] - y)))
         # chimney smoke in the daytime
@@ -1215,6 +1243,9 @@ class Sim:
         dst = marina if at_island else isl
         if src < 0 or wb["boats"][src] <= 0:
             self.log.ev("no_boat", a=i, bld=src)
+            # don't come back for a boat that isn't there
+            self._refused = getattr(self, "_refused", {})
+            self._refused.setdefault(i, set()).add(int(dst))
             return False
         wb["boats"][src] -= 1
         wb["boats"][dst] += 1
@@ -1243,6 +1274,11 @@ class Sim:
         if not H.alive[p] or b < 0:
             return
         H.boat[p] = False
+        # someone sent to trade talks at the gate and doesn't go in
+        er = self.intents.of.get(p)
+        if er is not None and er["what"] == "trade" and er["stage"] == "out" and b == er["src"]:
+            self.intents.arrived(p, b)
+            return
         rg = self.social.groups.get(int(H.group[p]))
         raiding = rg is not None and rg.kind == "raid" and b in (rg.target_b, rg.base_b)
         # an enclave's gate
@@ -1633,6 +1669,144 @@ class Sim:
         for p in ppl:
             self.H.decide_now[p] = True
             self.H.fear[p] = min(10.0, float(self.H.fear[p]) + 4)
+        self._hold_door(b, ppl)
+
+    def _car_shelter(self) -> None:
+        """Outside at night with no door that will open: spend it locked in a car on the road."""
+        H = self.H
+        V = self.V
+        out = np.flatnonzero(H.alive & H.aware & (H.mode == M_WALK) & ~H.moving & ~H.dependent & (self.actions.tow < 0)
+                             & (self.threat < 1.0))
+        if len(out) == 0:
+            return
+        nv = V.n
+        taken = np.zeros(nv, bool)
+        if V.occ:
+            taken[np.fromiter(V.occ.keys(), np.int64)] = True
+        free = np.flatnonzero((V.state[:nv] == V_ABANDONED) & ~taken)
+        if len(free) == 0:
+            return
+        tree = cKDTree(np.column_stack([V.x[free], V.y[free]]))
+        refused = getattr(self, "_refused", {})
+        for p in out.tolist():
+            if self.nearest_shelter(p, radius=400.0) >= 0 and len(refused.get(p, ())) < 3:
+                continue
+            d, k = tree.query((float(H.x[p]), float(H.y[p])))
+            if d > 250:
+                continue
+            v = int(free[k])
+            if v in V.occ:
+                continue
+            followers = [int(f) for f in np.flatnonzero(self.actions.tow == p)]
+            V.occ[v] = [p] + followers
+            for q in [p] + followers:
+                self.actions.tow[q] = -1
+                H.veh[q] = v
+                H.mode[q] = M_VEHICLE
+                H.moving[q] = False
+                H.x[q], H.y[q] = V.x[v], V.y[v]
+            H.action[p] = A_WAIT_CAR
+            H.decide_now[p] = False
+            H.next_decide[p] = self.tick + 72
+            self.log.ev("car_shelter", a=p, v=v, people=followers or None, fuel=round(float(V.fuel[v])),
+                        place=self.world.describe_place(float(V.x[v]), float(V.y[v])))
+
+    def _line_open_news(self) -> None:
+        """Once the cordon is gone, word gets around (radio first, then people talking) that you can walk out."""
+        H = self.H
+        if self.traffic.cordon or self.cordon_end_tick < 0 or self.tick < self.cordon_end_tick:
+            return
+        cand = H.alive & H.aware & ~self.line_open_heard & (H.mode != M_ESCAPED)
+        r = self.rng.random(H.n)
+        new = cand & (((H.radio > 0) & (r < 0.5)) | (r < 0.05))
+        # people pass it on to the ones they shelter with
+        told = np.zeros(self.world.n_b, bool)
+        src = H.alive & self.line_open_heard & (H.mode == M_INSIDE) & (H.b >= 0)
+        told[H.b[src]] = True
+        new |= cand & (H.mode == M_INSIDE) & (H.b >= 0) & told[np.maximum(H.b, 0)] & (r < 0.5)
+        n = int(new.sum())
+        if n:
+            self.line_open_heard |= new
+            self.log.ev("news", what="line_open", n=n, people=[int(q) for q in np.flatnonzero(new)[:10]])
+
+    def _radio_batteries(self) -> None:
+        """Once the power is gone, handheld and CB radios last as long as their batteries."""
+        H = self.H
+        if self.tick < self.power_fail_tick:
+            return
+        own = np.flatnonzero(H.alive & (H.radio > 0))
+        if not hasattr(self, "radio_batt"):
+            self.radio_batt = np.zeros(H.n, np.float32)
+            self.radio_batt[own] = self.rng.uniform(2, 12, len(own)).astype(np.float32)
+        inside = own[(H.mode[own] == M_INSIDE) & (H.b[own] >= 0)]
+        charged = inside[self.b_gen_on[H.b[inside]]]
+        self.radio_batt[own] -= 1.0
+        self.radio_batt[charged] = np.maximum(self.radio_batt[charged], 3.0)
+        dead = own[self.radio_batt[own] <= 0]
+        for p in dead:
+            p = int(p)
+            if H.radio[p] >= 2:
+                self.log.ev("radio_dead", a=p)
+            H.radio[p] = 0
+
+    def _hold_door(self, b: int, ppl: list) -> None:
+        """Someone puts their back to the broken door so the others can get out the other way."""
+        H = self.H
+        if len(ppl) < 3:
+            return
+        cand = [p for p in ppl if not H.dependent[p] and H.age[p] >= 14 and not H.asleep[p] and H.mobile[p]
+                and float(H.nerve[p]) >= 4]
+        if not cand:
+            return
+        best, bs = -1, 0.0
+        for p in cand:
+            others = [q for q in ppl if q != p]
+            s = self.intents.sacrifice(p, others[:20]) + 0.3 * float(H.nerve[p]) + (1.5 if H.infected[p] and H.knows_bitten[p] else 0.0)
+            if s > bs:
+                best, bs = p, s
+        if bs < 8.0 or self.rng.random() > (bs - 7.5) / 5.0:
+            return
+        others = [q for q in ppl if q != best]
+        hold = 4 + int(float(H.fitness[best]) / 2 + float(H.melee[best]) / 3)          # 20 minutes to an hour
+        self.b_hold_until[b] = self.tick + hold
+        self.door_holders[b] = (best, self.tick, others)
+        H.action[best] = A_FIGHT
+        self.log.ev("held_door", a=best, bld=b, people=others[:20], n=len(others), minutes=hold * self.dt_min,
+                    bitten=bool(H.infected[best] and H.knows_bitten[best]) or None)
+        for q in others:
+            self.social.adjust(q, best, 2.5, "held the door")
+            H.decide_now[q] = True
+
+    def _doors(self) -> None:
+        """Doors held: when time is up, the one holding it pays for it, or doesn't."""
+        H = self.H
+        for b, (p, t0, others) in list(self.door_holders.items()):
+            if self.tick < self.b_hold_until[b]:
+                if not H.alive[p] or H.b[p] != b:
+                    self.b_hold_until[b] = self.tick
+                else:
+                    continue
+            del self.door_holders[b]
+            got_out = [q for q in others if H.alive[q] and H.b[q] != b]
+            if not H.alive[p]:
+                outcome = "died"
+            else:
+                r = self.rng.random()
+                z = self.pressing_at(b)
+                if not len(z):
+                    z = self.zombies_in(b)
+                zz = int(z[0]) if len(z) else -1
+                if r < 0.5:
+                    self.kill(p, D_KILLED, by_zombie=zz)
+                    outcome = "died"
+                elif r < 0.75 and not H.infected[p]:
+                    self.bite(p, zz)
+                    outcome = "bitten"
+                else:
+                    outcome = "lived"
+            self.log.ev("held_door_end", a=p, bld=b, outcome=outcome, got_out=got_out[:20], n_out=len(got_out))
+            for q in got_out:
+                self.intents.owe(q, p, "held the door")
 
     def on_zombies_drowned(self, ids) -> None:
         self.drowned_this_tick.append(np.asarray(ids))
@@ -1793,6 +1967,8 @@ class Sim:
         rng = self.rng
         live = np.flatnonzero(H.alive & (H.mode != M_ESCAPED))
         self.noises = [n for n in self.noises if n[0] > self.tick - 2 * self.ticks_per_day]
+        self._radio_batteries()
+        self._line_open_news()
         # chronic illness
         chron = live[H.chronic[live]]
         for p in chron:
@@ -1876,6 +2052,10 @@ class Sim:
             self.social.raid_watch()
         if self.tick % 6 == 1:
             self._strays()
+        if self.tick % 12 == 7 and self.is_night:
+            self._car_shelter()
+        if self.door_holders:
+            self._doors()
         self.intents.step()
         if abs(self.minute_of_day - 20 * 60) < self.dt_min / 2:
             self.social.radio_hour()

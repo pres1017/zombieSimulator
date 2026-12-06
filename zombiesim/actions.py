@@ -51,6 +51,10 @@ class Actions:
             self.travel(i, sim.family_meeting_point(i))
         elif a == A_EVACUATE:
             ex = sim.evac_exit(i)
+            if sim.days_elapsed >= 4 and a != prev:
+                n = len(np.flatnonzero(self.tow == i))
+                sim.log.ev("walk_out", a=i, exit=sim.world.exits[ex]["name"] if 0 <= ex < len(sim.world.exits) else None,
+                           car=bool(H.mode[i] == M_VEHICLE) or None, n=n or None)
             self.travel(i, -1, exit_idx=ex)
         elif a == A_FLEE:
             self.fled_tick[i] = sim.tick

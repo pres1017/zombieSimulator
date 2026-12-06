@@ -158,7 +158,8 @@ class Intents:
                 continue
             self.open(runner, ("meds", p), bb, src, [p], left=float(H.chronic_days[p]), patient=p)
 
-    def open(self, p: int, what, base: int, src: int, for_people, left: float, patient: int = -1) -> None:
+    def open(self, p: int, what, base: int, src: int, for_people, left: float, patient: int = -1,
+             offer=None, partner: int = -1) -> None:
         sim = self.sim
         H = sim.H
         kind = what if isinstance(what, str) else what[0]
@@ -166,7 +167,7 @@ class Intents:
         sent_by = g.leader if g is not None and g.leader != p and H.b[g.leader] == base and H.alive[g.leader] else -1
         e = {"id": self.next_id, "what": kind, "key": what, "base": base, "src": src, "for": [int(q) for q in for_people if q != p],
              "patient": patient, "stage": "out", "since": sim.tick, "until": sim.tick + int(ERRAND_DAYS * sim.ticks_per_day),
-             "got": 0.0, "tries": 0, "detours": 0}
+             "got": 0.0, "tries": 0, "detours": 0, "offer": offer, "partner": partner}
         self.next_id += 1
         self.of[p] = e
         self.busy[(base, what)] = p
@@ -175,7 +176,7 @@ class Intents:
             sim.actions.tow[int(f)] = -1
         sim.log.ev("errand", a=p, id=e["id"], what=kind, bld=base, to=src, n=len(e["for"]), people=e["for"][:12],
                    patient=patient if patient >= 0 else None, sent_by=sent_by if sent_by >= 0 else None,
-                   days_left=round(left, 1))
+                   days_left=round(left, 1), offer=list(offer) if offer else None)
         H.action[p] = A_ERRAND
         H.action_tick[p] = sim.tick
         H.target_b[p] = src
@@ -208,6 +209,12 @@ class Intents:
             return False
         sim = self.sim
         H = sim.H
+        if e["stage"] == "out" and b == e["src"] and e["what"] == "trade":
+            e["got"] = self._trade(p, b, e)
+            e["stage"] = "back"
+            H.target_b[p] = e["base"]
+            sim.actions.travel(p, e["base"])
+            return True
         if e["stage"] == "out" and b == e["src"]:
             e["got"] = self._collect(p, b, e)
             if e["got"] <= 0 and e["tries"] < 2:
@@ -230,6 +237,49 @@ class Intents:
             H.action[p] = A_STAY
             return True
         return False
+
+    def _trade(self, p: int, b: int, e: dict) -> float:
+        """At the other enclave's gate: their leader trades, says no, or takes what was brought."""
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        soc = sim.social
+        g2 = soc.groups.get(e["partner"])
+        if g2 is None or not H.alive[g2.leader]:
+            sim.log.ev("trade", a=p, bld=b, outcome="nobody", g2=e["partner"])
+            return 0.0
+        L2 = g2.leader
+        heads = max(1, sum(1 for m in g2.members if H.alive[m]))
+        surplus = float(wb["food"][b]) - 45.0 * heads
+        kind, amount = e["offer"] or ("work", 0.0)
+        worth = {"ammo": 0.25, "meds": 0.3, "water": 0.2, "work": 0.1}.get(kind, 0.1)
+        if kind == "work":
+            worth += max(float(H.medical[p]), float(H.mechanic[p]), float(H.farming[p])) / 40
+        if float(H.violence[L2]) >= 7.5 and sim.rng.random() < 0.35:
+            outcome, food = "robbed", 0.0
+            if kind == "ammo":
+                H.ammo[p] = 0
+            soc.adjust(p, L2, -4.0, "robbed me at the gate")
+            for q in e["for"][:30]:
+                soc.adjust(q, L2, -2.0, "robbed us")
+        elif surplus <= 0 or sim.rng.random() > min(0.9, 0.2 + worth + float(H.compassion[L2]) / 25 + soc.get(L2, p) / 25):
+            outcome, food = "turned_down", 0.0
+            soc.adjust(p, L2, -1.0, "wouldn't trade")
+        else:
+            outcome = "traded"
+            need = 4.0 * (len(e["for"]) + 1)
+            food = float(min(max(surplus, 0.0) * 0.3, need * 4, 120.0))
+            wb["food"][b] -= food
+            H.food[p] += food
+            if kind in ("ammo", "meds", "water") and amount > 0:
+                take = min(float(wb[kind][e["base"]]), amount)
+                wb[kind][e["base"]] -= take
+                wb[kind][b] += take
+            soc.adjust(p, L2, 1.5, "traded fairly")
+            soc.adjust(L2, p, 1.0, "traded fairly")
+        sim.log.ev("trade", a=p, b=L2, bld=b, home=e["base"], outcome=outcome, offer=kind, food=round(food, 1) or None, g2=g2.gid)
+        e["what_got"] = "food"
+        return food
 
     def _collect(self, p: int, b: int, e: dict) -> float:
         sim = self.sim
@@ -266,7 +316,7 @@ class Intents:
             give = max(0.0, float(H.water[p]) - 1.0)
             H.water[p] -= give
             wb["water"][b] += give
-        elif e["what"] == "food":
+        elif e["what"] in ("food", "trade"):
             give = max(0.0, float(H.food[p]) - 2.0)
             H.food[p] -= give
             wb["food"][b] += give

@@ -366,10 +366,58 @@ class Social:
                 sim.log.ev("gate_policy", g=g.gid, a=L, skill=new_gate)
         if b in self.safe_places:
             self.safe_places[b]["gate"] = g.gate_skill
+        # running short: a leader who'd rather not fight sends someone to trade with another enclave first
+        if food_days < sim.cfg.social.raid_food_days_threshold and len(members) >= 6 and sim.day >= 8 \
+                and sim.tick >= getattr(g, "next_trade_tick", 0) \
+                and (float(H.violence[L]) < 6 or float(H.compassion[L]) >= 6):
+            if self._plan_trade(g, members, food_days):
+                return
         # raid when food will run out and someone knows where there is more
         if food_days < sim.cfg.social.raid_food_days_threshold and g.raids < 6 and len(members) >= 8 \
                 and sim.day >= 10 and sim.tick >= g.next_raid_tick:
             self._plan_raid(g, members, food_days)
+
+    def _plan_trade(self, g: Group, members, food_days: float) -> bool:
+        """Offer what we have spare (ammunition, medicine, clean water, a skill) to an enclave with food."""
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        g.next_trade_tick = sim.tick + 3 * sim.ticks_per_day
+        known = set()
+        for m in members:
+            known |= H.known.get(m, set())
+        bx, by = float(wb["x"][g.base_b]), float(wb["y"][g.base_b])
+        best, bs = None, 0.0
+        for c in known & self.safe_places.keys():
+            g2 = self.groups.get(self.safe_places[c]["gid"])
+            if g2 is None or g2.gid == g.gid or g2.kind != "enclave":
+                continue
+            heads = max(1, sum(1 for m in g2.members if H.alive[m]))
+            per = float(wb["food"][c]) / heads
+            d = float(np.hypot(wb["x"][c] - bx, wb["y"][c] - by))
+            if per < 40 or d > 25000:
+                continue
+            s = per / (1 + d / 5000)
+            if s > bs:
+                best, bs = c, s
+        if best is None:
+            return False
+        b = g.base_b
+        if wb["ammo"][b] >= 150:
+            offer = ("ammo", 100.0)
+        elif wb["meds"][b] >= 8:
+            offer = ("meds", 6.0)
+        elif sim.has_water(b) and not sim.has_water(best):
+            offer = ("water", 40.0)
+        else:
+            offer = ("work", 0.0)
+        able = sim.intents._able([m for m in members if m != g.leader])
+        if not able:
+            return False
+        runner = max(able, key=lambda m: float(H.sociability[m]) + 0.5 * float(H.nerve[m]) + float(sim.rng.random()))
+        sim.intents.open(runner, "trade", b, best, [m for m in members if m != runner],
+                         left=food_days, offer=offer, partner=self.safe_places[best]["gid"])
+        return True
 
     def _plan_raid(self, g: Group, members, food_days: float) -> None:
         sim = self.sim
@@ -613,10 +661,16 @@ class Social:
         wb = sim.world.b
         listeners = np.flatnonzero(H.alive & (H.mode != 3) & H.aware & ~H.asleep &
                                    ((H.radio >= 1) | ((H.b >= 0) & (wb["radio"][np.maximum(H.b, 0)] >= 1))))
+        powered = sim.tick < sim.power_fail_tick
         for g in list(self.groups.values()):
             if g.kind != "enclave" or not g.broadcast or not H.alive[g.leader]:
                 continue
             b = g.base_b
+            # the set in the building needs power; a handheld needs batteries
+            if not powered and not sim.b_gen_on[b] and H.radio[g.leader] < 2:
+                g.broadcast = False
+                sim.log.ev("broadcast_lost", g=g.gid, a=g.leader, bld=b)
+                continue
             n = 0
             # not everyone is tuned in on a given night
             heard = listeners[sim.rng.random(len(listeners)) < 0.25]
@@ -629,8 +683,15 @@ class Social:
         # two-way pairs: family or trusted contacts apart from each other
         def two_way(p):
             return H.radio[p] >= 2 or (H.b[p] >= 0 and wb["radio"][H.b[p]] >= 2)
+        silent = self.__dict__.setdefault("_silent", set())
         for (a, b2) in list(self.radio_pairs):
             if not (H.alive[a] and H.alive[b2]) or not two_way(a) or not two_way(b2):
+                # one end stops answering: the other is left listening to static
+                for x, y in ((a, b2), (b2, a)):
+                    if (x, y) not in silent and H.alive[x] and two_way(x) and H.mode[x] != 3:
+                        silent.add((x, y))
+                        why = "dead" if not H.alive[y] else "escaped" if H.mode[y] == 3 else "batteries"
+                        sim.log.ev("radio_silent", a=int(x), b=int(y), why=why)
                 continue
             if self.get(a, b2) < 2.5 or self.get(b2, a) < 2.5:
                 continue      # stopped answering

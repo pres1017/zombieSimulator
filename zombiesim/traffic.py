@@ -217,6 +217,7 @@ class Traffic:
                     V.fuel[v] = 0
                     V.engine[v] = False
                     sim.log.ev("out_of_fuel", v=int(v), a=V.occ.get(v, [None])[0] if V.occ.get(v) else None)
+                    self._siphon(v)
             if V.edge[v] >= 0 and st != V_OFFROAD and (V.speed[v] > 0 or v in moved):
                 V.x[v], V.y[v] = self.pos_on_edge(int(V.edge[v]), float(V.off[v]))
             occ = V.occ.get(v)
@@ -336,6 +337,30 @@ class Traffic:
         sim.sound.emit(V.x[v], V.y[v], 500, 0.8, sim.SND["car_alarm"])
 
     # ------------------------------------------------------------ leaving the car
+    def _siphon(self, v: int) -> bool:
+        """Out of gas: someone who knows how takes it from a car left on the road nearby."""
+        sim, V = self.sim, self.V
+        H = sim.H
+        occ = V.occ.get(v)
+        if not occ:
+            return False
+        who = max(occ, key=lambda p: float(H.mechanic[p]) + float(H.survival[p]))
+        if float(H.mechanic[who]) + float(H.survival[who]) < 6:
+            return False
+        n = V.n
+        d = np.hypot(V.x[:n] - V.x[v], V.y[:n] - V.y[v])
+        cand = np.flatnonzero((d < 400) & (V.fuel[:n] >= 5) & ((V.state[:n] == V_ABANDONED) | (V.state[:n] == V_PARKED)))
+        cand = cand[cand != v]
+        if len(cand) == 0:
+            return False
+        src = int(cand[np.argmin(d[cand])])
+        got = float(min(V.fuel[src], 30.0))
+        V.fuel[src] -= got
+        V.fuel[v] += got
+        V.engine[v] = True
+        sim.log.ev("siphon", a=int(who), v=int(v), frm=int(src), liters=round(got), m=round(float(d[src])))
+        return True
+
     def leave_vehicle(self, p: int, v: int) -> None:
         """Person p gets out of vehicle v where it stands."""
         sim, V = self.sim, self.V
