@@ -52,6 +52,8 @@ class Intents:
     def owe(self, debtor: int, creditor: int, why: str) -> None:
         if debtor == creditor or debtor < 0 or creditor < 0:
             return
+        if self.sim.H.hh[debtor] == self.sim.H.hh[creditor]:
+            return                       # family doesn't keep score
         d = self.debt.setdefault(int(debtor), {})
         if creditor not in d:
             self.sim.log.ev("owe", a=int(debtor), b=int(creditor), why=why)

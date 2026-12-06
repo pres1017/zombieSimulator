@@ -53,6 +53,73 @@ same check.
   To tune: most turn-backs are "cut off by the dead" (46 of 58). That counter
   also counts a leader stopping for the night, so 5 detours may be too few.
 
+## The granularity pass: a miner and a director
+
+Seven steps toward the moment-to-moment stories of the video that started
+the project: who held the door, whose gunshot brought the horde, who went
+out for water for whom and never came back. The miner still scores every
+life; the director (`zombiesim direct`) now picks an ensemble and tells
+their story in chapters.
+
+1. **Noise out.** Families move as one: a child comes in with the parent,
+   a family turned away stays together outside, the cordon turns back the
+   whole car, and an adult goes looking for a child left alone (467 of 480
+   stranded children found in a 10-day Navarro check). Repeat loops
+   (off-road 175 times for one driver) are gone. The miner no longer lets
+   raids crowd the top list.
+2. **Calibration.** Enclaves need a defensible building and 10 days of food
+   a head. Groups share carried food and water. Runners fetch water from
+   wells and creeks once the taps fail. Dehydration deaths in the first
+   10 days of Navarro went from about 1,200 to 230 (children: 724 to 49).
+   The small county keeps 1.9% of its people alive in the county at day
+   100 (193 of 10,000; another 1,091 got out). Navarro, seed 1:
+   2,920 of 57,200 (5.1%) at day 100, plus 2,436 who got out. The 1% target
+   is not met there; the long middle (days 30-60) loses only 2-3% of the
+   living a day, mostly to bites during breaches and errands.
+3. **Hordes** have ids, a history (`horde_formed`, `_moved`, `_merged`,
+   `_split`, `_grew`, `_siege`, `_dispersed`) and a cause: the noise that
+   drew most of them, and who made it. Bites, kills and breaches carry the
+   horde id, so "Dale's shotgun brought horde 12 to the church" is in the
+   log, not inferred.
+4. **Intentions and bonds.** Errands (fetch water, food or medicine for
+   named people, trade with another enclave) open and close with an
+   outcome: back, empty, gave up, bitten, died, left. Debts (`owe`) come
+   from being taken in, given medicine, a door held. Trust that runs high
+   both ways becomes a bond, and a death leaves grief or guilt.
+5. **The director** casts a lead and the people tied to them (family,
+   bonds, debts, errands, the person who shut the door), picks the beats,
+   links each to its cause (bitten by what had been Amanda; drawn by the
+   gunshots Keith made; the errand Christina set out on), cuts chapters
+   at turning points, and says why a choice was made from the `decide`
+   log ("21 of the dead right there, no food or water; fear ruled out
+   flee").
+6. **Checkpoints and branches.** `--checkpoint-every N` saves the whole
+   sim at midnight; `zombiesim resume` copies the run up to that day into a
+   new folder, applies one change (`--set` or `--do kill:ID`,
+   `gunshot:BLD`, ...) and runs on. A branch with no change replays the
+   original event for event (a test checks it).
+7. **Smaller mechanics.** Trade at another enclave's gate (traded, turned
+   down, robbed); living in a car and siphoning fuel; holding the door so
+   others get out; radios that die with their batteries and broadcasts
+   that go silent; dogs that warn; the Navarro lake houseboat and island
+   cabin, reached by boat; and once the cordon lifts, word that you can
+   walk out, which some take: of 383 people who set out on foot after
+   day 40 in the small county, 93 got out and 236 died on the way.
+
+What the director still does badly:
+
+- **Ensembles are loose.** Casting by ties pulls in people who only
+  "waited on the same errand"; a story of 8 strangers in one town reads
+  as a patchwork until one of them dies. Weight ties by how much the two
+  people shared (days in the same building, debts both ways) and cap
+  the cast at the people who meet on the page.
+- **Leads who live go quiet.** A survivor's own log thins out after the
+  first two weeks; their chapters fill with other people's errands. The
+  long middle needs its own events (see section 3: hunger, fights over
+  rations, someone leaving).
+- **Gate lines** are folded per host and door over 12 hours ("turns Willie
+  Gonzalez and Joe Martin away"), but week 1 is still mostly doors.
+
 ## 1. Close the remaining threads
 
 A story reads as broken when something starts and nothing ends it.
@@ -100,11 +167,13 @@ fires or not depending on circumstances rather than on a script.
 - Car alarms and gas leaks: a breached building or a crash makes a noise that
   pulls a crowd somewhere new.
 - A horde drifts into a town: a slow siege, and a choice between leaving
-  before it arrives and staying quiet.
+  before it arrives and staying quiet. *(Hordes and sieges are now named and
+  logged with their cause; the choice to leave ahead of one is not yet.)*
 - Fire: a generator, a candle, a gunshot or a breach starts a fire that spreads
   between buildings and drives people into the open; the smoke is seen from
   kilometers away and becomes a rumor.
 - A dog barking or a baby crying in a hiding place: quiet them, or leave.
+  *(Dogs now warn of the dead; the cost of the noise is not yet.)*
 - The dead in the house: someone killed inside who may or may not rise, and
   someone has to check.
 - Slow decay: over 100 days in December, the dead could slow down or fall
@@ -116,11 +185,12 @@ fires or not depending on circumstances rather than on a script.
 - Hoarding and theft inside a group: caught or not, then trust and exile.
 - Bonds and grudges: high mutual trust becomes a bond that changes choices
   (won't leave without them, takes risks for them); betrayal by a bonded
-  person becomes a grudge.
+  person becomes a grudge. *(Bonds, debts, guilt and grief: done. Grudges:
+  not yet.)*
 - Someone goes missing: search or not; they may come back days later, maybe
   bitten.
 - Trade between enclaves, as the alternative to raiding, with trades that go
-  wrong.
+  wrong. *(Done: traded, turned down, robbed at the gate.)*
 - Bite paranoia: a group demands everyone be checked, and someone refuses.
 
 **Knowledge and radio**
@@ -129,16 +199,18 @@ fires or not depending on circumstances rather than on a script.
 - Broadcasts that bait: an enclave recruiting skills, or raiders using a call
   for help as a trap.
 - Last messages: a radio operator's final broadcast, which others hear and
-  act on.
+  act on. *(Broadcasts now go silent when the operator dies; the last words
+  themselves are not yet.)*
 
 **Places**
-- Boats and the island never fired: find out why routing never picks a boat
-  crossing (`actions.travel`), and give the marina and the island a reason to
-  be wanted.
+- Boats and the island: *(done for Navarro: the houseboat and island cabin
+  on the lake, reached from the marina when it has a boat.)*
 - Running dry: fuel, insulin and other chronic meds already exist; make
-  running out a visible event that forces a trip.
+  running out a visible event that forces a trip. *(Done through errands:
+  water, food and medicine runs for named people; siphoning fuel.)*
 - Late escapes: a gap in the cordon, an abandoned checkpoint, a convoy, so
-  getting out stays possible after the first night.
+  getting out stays possible after the first night. *(Done: word spreads
+  that the line is open, and some walk out.)*
 
 ## 4. How to add a lot of events without a mess
 
@@ -156,8 +228,17 @@ fires or not depending on circumstances rather than on a script.
 
 ## Suggested order
 
-1. Raids as fights, with grudges.
-2. The thread layer in the miner and the coverage report.
-3. A per-run scenario for the start and the authorities.
-4. The event rule framework, starting with fire, coups, false rumors and late
-   escapes.
+1. **The long middle.** Weeks 3-10 are errands and attrition. Rations,
+   hoarding and theft, coups, someone leaving, someone going missing and
+   coming back: these give a surviving lead their own chapters.
+2. **Raids as fights, with grudges**, so a raid is a battle with losses on
+   both sides and a memory afterwards.
+3. **A tighter cast** in the director: weight ties by time spent together,
+   and keep the cast to people who meet on the page.
+4. **The thread layer and coverage report**, so loose ends and event kinds
+   that never fire show up in a sweep instead of in a reading.
+5. **A per-run scenario** for the start, the authorities and the weather.
+6. **A seed sweep for calibration.** One run per setting can't separate a
+   knob from chance: branched from the same day-40 checkpoint, sharper
+   zombie sight ended with 2.7x more survivors, which one run can't
+   explain. Tune on 5-10 seeds, using checkpoint branches to start late.

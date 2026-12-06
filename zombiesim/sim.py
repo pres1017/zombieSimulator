@@ -473,7 +473,12 @@ class Sim:
                         self._make_aware(int(p), "dog")
                     if len(warned):
                         wbld, wn = np.unique(H.b[warned], return_counts=True)
+                        logged = self.__dict__.setdefault("b_dog_logged", {})
                         for b_, n_ in zip(wbld.tolist(), wn.tolist()):
+                            # the dog wakes them every time; the log says so once a week
+                            if self.tick - logged.get(b_, -10 ** 9) < 7 * self.ticks_per_day:
+                                continue
+                            logged[b_] = self.tick
                             self.log.ev("dog_warning", bld=b_, n=n_, quiet=bool(b_ not in set(keep.tolist())) or None,
                                         people=[int(q) for q in warned[H.b[warned] == b_][:8]])
         # generators

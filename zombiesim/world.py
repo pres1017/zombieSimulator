@@ -123,8 +123,10 @@ class World:
             return self.b_names[bid]
         t = int(self.b["type"][bid])
         art = "an" if B_NAMES[t][0] in "aeiou" else "a"
-        return f"{art} {B_NAMES[t]} in {self.describe_place(self.b['x'][bid], self.b['y'][bid])}" \
-            if t not in (2,) else f"a farm {self.describe_place(self.b['x'][bid], self.b['y'][bid])}"
+        where = self.describe_place(self.b['x'][bid], self.b['y'][bid])
+        if t == 2 or "km" in where:              # "a farm 4 km south of Drane", not "in 4 km ..."
+            return f"{art} {B_NAMES[t]} {where}"
+        return f"{art} {B_NAMES[t]} in {where}"
 
     def add_building(self, template: int, name: str | None = None, **vals) -> int:
         """Append one building, copying every column from `template` and then `vals`. Returns its id."""

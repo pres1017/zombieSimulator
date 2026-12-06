@@ -314,11 +314,18 @@ took about 56 minutes; each run is slower in parallel than it would be alone. Sw
 
 ## What a run looks like
 
-Living, not infected, in an early run (seed 1): day 1 52,909 · day 3 42,107 ·
-day 7 31,457 · day 14 22,618 · day 25 11,648 · day 50 6,349 · day 100 2,807.
-Across a 12-seed sweep of the current build, 1,950-2,700 people (3-5%) are
-still alive in the county at day 100. About 1,000-2,000 get out before or
-after the cordon.
+Navarro County, seed 1, 100 days (57,200 people). Living, not infected:
+day 1 56,492 · day 3 51,200 · day 7 41,864 · day 14 32,651 · day 30 17,815 ·
+day 60 7,467 · day 100 2,920 (5.1%). 2,436 got out: 213 on the first night,
+the rest on foot after the cordon lifted on day 21 (4,944 set out; most
+never made it). The small county (`configs/small.yaml`, seed 1) ends with
+193 of 10,000 (1.9%) still in the county.
+
+In the same Navarro run: 40,625 errands (81% came back with something,
+9% of runners bitten or killed on the way), 757 people held a door (418
+died there), 472 raids planned (197 called off), 474 trades at another
+enclave's gate, 310 horde sieges, 1,575 nights spent in a car, 267 tanks
+siphoned, 4 boat crossings to the lake.
 
 ## Known gaps / tuning knobs
 

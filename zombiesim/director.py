@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -186,7 +187,7 @@ class Director:
                 add(q, w, self._tie_text(e, c, q))
             # the corpse that bit them
             if k == "bitten" and e.get("a") == c and e.get("zp") is not None:
-                add(e["zp"], 6.0, f"bitten by what had been {self.nm(e['zp'])}")
+                add(e["zp"], 6.0, f"what {self.nm(e['zp'])} became bit {self.nm(c)}")
             # whoever drew the horde that got them
             if k in ("bitten", "death", "breach") and (c in _who(e)):
                 d = e.get("drawn") or self._horde_why(e.get("h"), e["t"])
@@ -224,7 +225,7 @@ class Director:
         if k == "found_child":
             return f"{n(a)} found {n(b)}"
         if k == "held_door":
-            return f"{n(a)} held the door for them"
+            return f"held the door for {n(c)}" if q == a else f"{n(a)} held the door for them"
         if k in ("errand", "errand_end"):
             return f"waited on {n(a)}'s errand"
         if k in ("locked_away", "exiled", "confess"):
@@ -429,6 +430,15 @@ class Director:
         n = self.nm
         bld = self.gz.building(e.get("bld")) if e.get("bld") is not None else ""
         a, b = e.get("a"), e.get("b")
+        if k == "raid_end":
+            o = e.get("outcome")
+            return {"called_off": "The raid is called off", "home": "Home from the raid", "home_empty": "Home with nothing",
+                    "wiped_out": "The raid party is wiped out"}.get(o, "The raid falls apart")
+        if k == "errand_end":
+            o = e.get("outcome")
+            what = e.get("what", "")
+            return {"died": f"{n(a)} doesn't come back", "bitten": f"{n(a)} is bitten on the way",
+                    "gave_up": f"{n(a)} gives up on the {what}", "left": f"{n(a)} keeps going"}.get(o, f"{n(a)} comes back")
         return {
             "death": f"{n(a)} dies", "bitten": f"{n(a)} is bitten", "breach": f"The dead break into {e.get('name') or bld}",
             "left_behind": f"{n(a)} leaves {n(b)} behind", "held_door": f"{n(a)} holds the door", "escaped": f"{n(a)} gets out",
@@ -468,6 +478,11 @@ class Director:
 
     # ------------------------------------------------------------ telling
     def sentence(self, e) -> str | None:
+        s = self._sentence(e)
+        # logs from older builds: "a house in 5 km south of Drane"
+        return re.sub(r" in (\d+ km )", r" \1", s) if s else s
+
+    def _sentence(self, e) -> str | None:
         s = new_sentence(e, self.nm, self.gz)
         if s:
             return s
@@ -488,7 +503,9 @@ class Director:
             return f"{n(a)} is alone outside."
         if a is not None and k in ELIDED:
             s = _sentence(e, a, self.gz, self.names)
-            if s and not s.startswith(n(a)):
+            if s and s.startswith("The ") and not s.startswith(n(a)):
+                s = f"{n(a)}'s {s[4:]}"          # "The wound goes bad." -> "Ana's wound goes bad."
+            elif s and not s.startswith(n(a)):
                 s = f"{n(a)} {s[0].lower()}{s[1:]}"
             return s
         return _sentence(e, -1, self.gz, self.names)
@@ -524,6 +541,7 @@ class Director:
                     story["links"].append({"from": j, "to": i, "why": w})
                 lines.append(i)
             lines = self._fold_refusals(lines, story["beats"])
+            lines = self._fold_debts(lines, story["beats"])
             turn = ch["turn"]
             why = None
             if turn is not None:
@@ -561,6 +579,38 @@ class Director:
                 beats[j]["text"] = f"{self.nm(e['a'])} turns {lst} away from {self.gz.building(e.get('bld'))}."
         return out
 
+    def _same_hh(self, p, q) -> bool:
+        h = self.people.get(p, {}).get("hh")
+        return h is not None and h == self.people.get(q, {}).get("hh")
+
+    def _fold_debts(self, lines: list, beats: dict) -> list:
+        """Several people owing the same person for the same thing at the same moment: one line."""
+        out, first = [], {}
+        for i in lines:
+            e = self.ev[i]
+            if e["k"] == "owe" and e.get("b") is not None and self._same_hh(e["a"], e["b"]):
+                beats.pop(i, None)
+                continue
+            if e["k"] == "owe" and e.get("b") is not None:
+                key = (e["t"], e["b"], e.get("why"))
+                j = first.get(key)
+                if j is not None:
+                    beats[j].setdefault("debtors", [self.ev[j]["a"]]).append(e["a"])
+                    beats[j]["people"] = list(dict.fromkeys(beats[j]["people"] + beats[i]["people"]))
+                    beats.pop(i, None)
+                    continue
+                first[key] = i
+            out.append(i)
+        for j in out:
+            who = list(dict.fromkeys(beats[j].get("debtors", ())))
+            if len(who) > 1:
+                e = self.ev[j]
+                names = [self.nm(q) for q in who]
+                lst = ", ".join(names[:-1]) + " and " + names[-1] if len(names) <= 4 else \
+                    ", ".join(names[:3]) + f" and {len(names) - 3} others"
+                beats[j]["text"] = f"{lst} owe {self.nm(e['b'])}" + (f" ({e['why']})." if e.get("why") else ".")
+        return out
+
     def epilogue(self, cast: list) -> list:
         """Where each of them is when the run ends."""
         end_day = int(self.summary.get("ticks", 0) / DAY)
@@ -585,7 +635,8 @@ class Director:
                f"alive at the end, {s.get('escaped', 0):,} got out.", "", "## Cast", ""]
         for c in story["cast"]:
             tie = f" — {c['tie']}" if c["tie"] and c["tie"] != "the lead" else ""
-            out.append(f"- **{c['name']}** ({c['age']}, {c['job']}): {c['fate']}, day {c['days']:.0f}{tie}"
+            who = f"{c['age']}, {c['job']}" if (c.get("age") or 0) >= 16 else f"{c['age']}" if (c.get("age") or 0) >= 1 else "a baby"
+            out.append(f"- **{c['name']}** ({who}): {c['fate']}, day {c['days']:.0f}{tie}"
                        if isinstance(c.get("days"), (int, float)) else f"- **{c['name']}**{tie}")
         for k, ch in enumerate(story["chapters"], 1):
             if not ch["beats"]:
