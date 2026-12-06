@@ -141,12 +141,17 @@ class Field:
         self.sy[widx] = np.concatenate(all_sy)[win]
         self.sb[widx] = np.concatenate(all_sb)[win]
         self.kind[widx] = np.concatenate(all_k)[win]
-        self._touched = np.unique(idx)
+        self._touched = idx
         self.clear_emitters()
         return n_em
 
     # ---------------------------------------------------------------- queries
     def cells(self, xs, ys) -> np.ndarray:
+        if type(xs) in (float, int, np.float32, np.float64) and type(ys) in (float, int, np.float32, np.float64):
+            # one point: plain Python is ~20x cheaper than the array path
+            cx = min(self.nx - 1, max(0, int(xs / self.cell)))
+            cy = min(self.ny - 1, max(0, int(ys / self.cell)))
+            return cy * self.nx + cx
         cx = np.clip((np.asarray(xs) / self.cell).astype(np.int64), 0, self.nx - 1)
         cy = np.clip((np.asarray(ys) / self.cell).astype(np.int64), 0, self.ny - 1)
         return cy * self.nx + cx

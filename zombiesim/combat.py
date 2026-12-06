@@ -8,6 +8,8 @@ attackers at once can kill outright.
 """
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+
 import numpy as np
 
 from .constants import (A_FIGHT, A_FLEE, A_FREEZE, A_GUARD, A_HELP, A_HIDE, A_ROUTINE, D_KILLED,
@@ -27,6 +29,7 @@ class ZombieIndex:
         self.ids = self.ids[order]
         self.cells = cells[order]
         self.f = f
+        self.cl = self.cells.tolist()     # plain list: bisect on it is far cheaper than np.searchsorted per call
 
     def near(self, x: float, y: float) -> np.ndarray:
         f = self.f
@@ -38,8 +41,8 @@ class ZombieIndex:
                 continue
             lo_c = yy * f.nx + max(0, cx - 1)
             hi_c = yy * f.nx + min(f.nx - 1, cx + 1)
-            lo = np.searchsorted(self.cells, lo_c, "left")
-            hi = np.searchsorted(self.cells, hi_c, "right")
+            lo = bisect_left(self.cl, lo_c)
+            hi = bisect_right(self.cl, hi_c, lo)
             if hi > lo:
                 out.append(self.ids[lo:hi])
         return np.concatenate(out) if out else np.zeros(0, np.int64)

@@ -19,6 +19,26 @@ OUTDOOR_MOVES = (A_REUNITE, A_EVACUATE, A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE,
                  A_JOIN, A_RESCUE, A_GUARD)
 
 
+def _weighted_pick(rng, scores: list, T: float) -> int:
+    """Index drawn with weight (score / max) ** (1 / T). Same steps and the same single
+    rng.random() draw as rng.choice(len(scores), p=w / w.sum()), without NumPy's per-call overhead."""
+    mx = max(scores)
+    inv = 1.0 / T
+    w = [(s / mx) ** inv for s in scores]
+    tot = sum(w)
+    u = rng.random()
+    acc = 0.0
+    cdf = []
+    for x in w:
+        acc += x / tot
+        cdf.append(acc)
+    u *= cdf[-1]          # rng.choice normalizes the cdf by its last value
+    for k, c in enumerate(cdf):
+        if u < c:
+            return k
+    return len(cdf) - 1
+
+
 class Ctx:
     __slots__ = ("i", "b", "inside", "btype", "floor", "close", "near", "far", "z_bld", "z_floor",
                  "pressure", "breached", "danger", "ne", "night", "food_days", "water_days",
@@ -234,8 +254,8 @@ class AI:
             add(A_EVACUATE, s, req_out)
 
         # needs
-        food_need = float(np.clip((4.0 - c.food_days) / 4.0, 0, 1)) + (0.5 if (H.hunger[i] > 1.0 and c.food_days < 2) else 0.0)
-        water_need = 0.0 if c.water_ok else float(np.clip((2.0 - c.water_days) / 2.0, 0, 1)) + \
+        food_need = min(1.0, max(0.0, (4.0 - c.food_days) / 4.0)) + (0.5 if (H.hunger[i] > 1.0 and c.food_days < 2) else 0.0)
+        water_need = 0.0 if c.water_ok else min(1.0, max(0.0, (2.0 - c.water_days) / 2.0)) + \
             (0.8 if (H.thirst[i] > 0.8 and c.water_days < 1) else 0.0)
         chronic_need = 1.0 if (H.chronic[i] and H.chronic_days[i] < 3 and not (c.inside and wb["chronic"][c.b] > 1)) else 0.0
         need = max(food_need, water_need, chronic_need * 0.8)
@@ -426,9 +446,7 @@ class AI:
         T = float(sim.cfg.humans.choice_temperature)
         top = max(avail, key=lambda o: o[1])
         while True:
-            scores = np.array([o[1] for o in avail])
-            w = np.power(scores / scores.max(), 1.0 / T)
-            k = int(sim.rng.choice(len(avail), p=w / w.sum()))
+            k = _weighted_pick(sim.rng, [o[1] for o in avail], T)
             a, s, req, tgt = avail[k]
             if callable(tgt):
                 tgt = int(tgt())

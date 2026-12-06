@@ -61,7 +61,17 @@ class World:
         self.out_ptr = np.searchsorted(self.e_u[order], np.arange(self.n_nodes + 1))
 
     # ------------------------------------------------------------ geometry
+    def _cell(self, x, y):
+        """Water-grid indices of one point, or None for arrays."""
+        if type(x) in (float, int, np.float32, np.float64) and type(y) in (float, int, np.float32, np.float64):
+            return (min(self.ny - 1, max(0, int(y / self.water_cell))),
+                    min(self.nx - 1, max(0, int(x / self.water_cell))))
+        return None
+
     def water_at(self, x, y):
+        c = self._cell(x, y)
+        if c is not None:
+            return self.water[c]
         ix = np.clip((np.asarray(x) / self.water_cell).astype(np.int64), 0, self.nx - 1)
         iy = np.clip((np.asarray(y) / self.water_cell).astype(np.int64), 0, self.ny - 1)
         return self.water[iy, ix]
@@ -70,6 +80,9 @@ class World:
         deep = getattr(self, "deep", None)
         if deep is None:
             return self.water_at(x, y)
+        c = self._cell(x, y)
+        if c is not None:
+            return deep[c]
         ix = np.clip((np.asarray(x) / self.water_cell).astype(np.int64), 0, self.nx - 1)
         iy = np.clip((np.asarray(y) / self.water_cell).astype(np.int64), 0, self.ny - 1)
         return deep[iy, ix]
