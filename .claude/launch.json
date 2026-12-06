@@ -4,14 +4,26 @@
     {
       "name": "viewer",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "zombiesim", "view", "runs/seed_0002", "--port", "8765"],
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/seed_0021", "--port", "8765"],
       "port": 8765
     },
     {
       "name": "viewer-small",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "zombiesim", "view", "runs/small_v2", "--port", "8766"],
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/small_s7", "--port", "8766"],
       "port": 8766
+    },
+    {
+      "name": "viewer-navarro-try",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_try", "--port", "8767"],
+      "port": 8767
+    },
+    {
+      "name": "viewer-navarro",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_0001", "--port", "8768"],
+      "port": 8768
     }
   ]
 }

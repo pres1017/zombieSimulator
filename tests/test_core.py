@@ -363,3 +363,21 @@ def test_a_raid_that_gets_there_and_back_ends_once_with_its_haul():
     assert _raid_events(s, "raid_end") == 1 and _raid_events(s, "raid") == 1
     s.social.dissolve(raid)                      # nothing more to say about it
     assert _raid_events(s, "raid_end") == 1
+
+
+def test_a_built_map_round_trips_and_runs(tmp_path):
+    """A map saved once (as `build-map` does) loads back identically and a run can start from it."""
+    from zombiesim.world import World
+    src = small_sim()
+    w = src.world
+    w.foot = {"fw": np.full(w.n_b, 10, np.float32), "poly_ptr": np.arange(w.n_b + 1, dtype=np.int32) * 4}
+    w.evac_exit = 0
+    w.save_map(tmp_path / "map")
+    back = World.load(tmp_path / "map")
+    assert back.n_b == w.n_b and back.evac_exit == 0
+    assert np.array_equal(back.residences, np.asarray(w.residences))
+    assert np.array_equal(back.b["type"], w.b["type"]) and np.array_equal(back.water, w.water)
+    assert np.array_equal(back.foot["poly_ptr"], w.foot["poly_ptr"])
+    sim = small_sim(extra=["county.source=map", f"county.map={(tmp_path / 'map').as_posix()}", "run.days=1"])
+    assert sim.world.n_b == w.n_b
+    sim.run()

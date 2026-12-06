@@ -20,3 +20,6 @@ sweeps/
 /package.json
 /package-lock.json
 /vite.config.js
+
+# raw OpenStreetMap downloads (rebuild with python -m zombiesim build-map)
+maps/*/osm/

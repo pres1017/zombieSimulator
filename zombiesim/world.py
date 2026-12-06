@@ -46,6 +46,7 @@ class World:
     pois: dict                        # role -> building id
     lake: dict = field(default_factory=dict)
     river_name: str = ""
+    evac_exit: int = 1                # the exit the emergency broadcast names
 
     # ------------------------------------------------------------ derived
     def __post_init__(self) -> None:
@@ -125,21 +126,53 @@ class World:
             if t not in (2,) else f"a farm {self.describe_place(self.b['x'][bid], self.b['y'][bid])}"
 
     # ------------------------------------------------------------ persistence
-    def save(self, out_dir: Path) -> None:
+    def save(self, out_dir: Path, with_residences: bool = False) -> None:
+        """Write world.npz + world.json. Runs save a copy for the viewer; a built map also
+        keeps the household slots so runs can load it."""
         out_dir.mkdir(parents=True, exist_ok=True)
+        extra = {f"foot_{k}": v for k, v in (getattr(self, "foot", None) or {}).items()}
+        if with_residences:
+            extra["residences"] = np.asarray(self.residences, np.int32)
         np.savez_compressed(
             out_dir / "world.npz",
             water=self.water, node_x=self.node_x, node_y=self.node_y, e_u=self.e_u, e_v=self.e_v,
             e_len=self.e_len, e_class=self.e_class, e_lanes=self.e_lanes, e_speed=self.e_speed,
             e_bridge=self.e_bridge, deep=getattr(self, "deep", self.water), **{f"b_{k}": v for k, v in self.b.items()},
+            **extra,
         )
         meta = {
             "name": self.name, "seat": self.seat, "width": self.width, "height": self.height,
             "water_cell": self.water_cell, "exits": self.exits, "towns": self.towns,
             "pois": self.pois, "b_names": {str(k): v for k, v in self.b_names.items()},
             "lake": self.lake, "river_name": self.river_name,
+            "attribution": getattr(self, "attribution", ""), "evac_exit": self.evac_exit,
         }
         (out_dir / "world.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+
+    def save_map(self, out_dir: Path) -> None:
+        self.save(out_dir, with_residences=True)
+
+    @classmethod
+    def load(cls, map_dir: str | Path) -> "World":
+        """Load a map built once by `zombiesim build-map`."""
+        map_dir = Path(map_dir)
+        meta = json.loads((map_dir / "world.json").read_text(encoding="utf-8"))
+        z = np.load(map_dir / "world.npz")
+        b = {k[2:]: z[k] for k in z.files if k.startswith("b_")}
+        w = cls(
+            name=meta["name"], seat=meta["seat"], width=meta["width"], height=meta["height"],
+            water_cell=meta["water_cell"], water=z["water"], node_x=z["node_x"], node_y=z["node_y"],
+            e_u=z["e_u"], e_v=z["e_v"], e_len=z["e_len"], e_class=z["e_class"], e_lanes=z["e_lanes"],
+            e_speed=z["e_speed"], e_bridge=z["e_bridge"], exits=meta["exits"], b=b,
+            b_names={int(k): v for k, v in meta["b_names"].items()}, towns=meta["towns"],
+            pois={k: int(v) for k, v in meta["pois"].items()}, lake=meta.get("lake", {}),
+            river_name=meta.get("river_name", ""), evac_exit=int(meta.get("evac_exit", 1)),
+        )
+        w.deep = z["deep"]
+        w.residences = z["residences"]
+        w.foot = {k[5:]: z[k] for k in z.files if k.startswith("foot_")}
+        w.attribution = meta.get("attribution", "")
+        return w
 
 
 class Router:

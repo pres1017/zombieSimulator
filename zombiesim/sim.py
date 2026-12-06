@@ -53,8 +53,13 @@ class Sim:
         seed = int(cfg.run.seed)
         self.seed = seed
         self.rng = np.random.default_rng([seed, 7])
-        world_seed = int(cfg.county.get("world_seed", 1))
-        self.world = generate(cfg, np.random.default_rng([world_seed, 11]))
+        if cfg.county.get("source") == "map":
+            # a real county, built once by `zombiesim build-map`
+            from .world import World
+            self.world = World.load(cfg.county.map)
+        else:
+            world_seed = int(cfg.county.get("world_seed", 1))
+            self.world = generate(cfg, np.random.default_rng([world_seed, 11]))
         self.H, vspecs, self.hosp = population.generate(self.world, cfg, np.random.default_rng([seed, 22]))
         H = self.H
         self.V = Vehicles(vspecs, self.world, np.random.default_rng([seed, 33]))
@@ -284,7 +289,7 @@ class Sim:
             if self._alert_due >= 0 and t >= self._alert_due:
                 self.alert_tick = t
                 self.panic_level = 1.0
-                self.log.ev("alert", note=f"emergency alert: evacuate the county by {self.world.exits[1]['name']}", infected=bad)
+                self.log.ev("alert", note=f"emergency alert: evacuate the county by {self.world.exits[self.world.evac_exit]['name']}", infected=bad)
                 self._setup_roadblocks()
                 if cfg.traffic.cordon:
                     self.cordon_tick = t + int(cfg.traffic.cordon_delay_hours * 60 / self.dt_min)
@@ -897,7 +902,7 @@ class Sim:
         H = self.H
         w = self.world
         if H.heard_evac[i]:
-            return 1
+            return w.evac_exit
         x, y = float(H.x[i]), float(H.y[i])
         major = [k for k, e in enumerate(w.exits) if not e.get("minor")]
         return int(min(major, key=lambda k: math.hypot(w.node_x[w.exits[k]["node"]] - x, w.node_y[w.exits[k]["node"]] - y)))

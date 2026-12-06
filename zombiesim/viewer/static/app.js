@@ -262,6 +262,19 @@ function buildFields() {
   S.fields = out;
 }
 
+// a building's shape: its real outline on maps built from OpenStreetMap, else a rectangle along its road
+function bShape(g, i) {
+  if (S.polyPtr) {
+    const p0 = S.polyPtr[i + 1], p1 = S.polyPtr[i + 2], P = S.polyXY;
+    g.moveTo(sx(P[p0 * 2]), sy(P[p0 * 2 + 1]));
+    for (let p = p0 + 1; p < p1; p++) g.lineTo(sx(P[p * 2]), sy(P[p * 2 + 1]));
+    g.closePath();
+    return;
+  }
+  const B = S.blds;
+  rotRect(g, B[i * 10], B[i * 10 + 1], B[i * 10 + 7], B[i * 10 + 8], B[i * 10 + 6]);
+}
+
 function rotRect(g, x, y, w, h, a) {
   const c = Math.cos(a), s = Math.sin(a);
   const hw = w / 2, hh = h / 2;
@@ -344,7 +357,7 @@ function drawBase() {
         if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
         const w = B[i * 10 + 7], d = B[i * 10 + 8];
         if (w * s < 2) { const r = Math.max(1, w * s); g.rect(x - r / 2, y - r / 2, r, r); }
-        else rotRect(g, B[i * 10], B[i * 10 + 1], w, d, B[i * 10 + 6]);
+        else bShape(g, i);
       }
       g.fill();
     }
@@ -357,6 +370,11 @@ function drawBase() {
     g.fillStyle = big ? "rgba(230,230,220,0.85)" : "rgba(200,200,190,0.6)";
     g.font = big ? "600 13px system-ui, sans-serif" : "11px system-ui, sans-serif";
     g.fillText(t.name, sx(t.x), sy(t.y) - Math.max(10, t.r * s) - 4);
+  }
+  if (m.attribution) {
+    g.font = "10px system-ui, sans-serif"; g.textAlign = "right";
+    g.fillStyle = "rgba(200,200,190,0.55)";
+    g.fillText(m.attribution.replace("(c)", "\u00a9"), S.W - 8, S.H - 8);
   }
   g.font = "11px system-ui, sans-serif"; g.textAlign = "left";
   const label = { hospital: "Hospital", gunshop: "Gun shop", depot: "Food depot", sheriff: "Sheriff", island_cabin: "Island cabin",
@@ -507,7 +525,7 @@ function drawBuildingsLive(g, dark, lit) {
     if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
     if (close) {
       const w = B[i * 10 + 7], d = B[i * 10 + 8], a = B[i * 10 + 6];
-      g.beginPath(); rotRect(g, B[i * 10], B[i * 10 + 1], w, d, a);
+      g.beginPath(); bShape(g, i);
       if (zin && occ) g.fillStyle = "rgba(208,71,58,0.75)";          // the dead are inside with them
       else if (zin) g.fillStyle = "rgba(120,40,36,0.7)";
       else if (occ) g.fillStyle = "rgba(255,205,120,0.55)";
@@ -543,7 +561,7 @@ function drawLights(g, dark, lit) {
     if (!A.bocc[i]) continue;
     const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
     if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
-    if (close) rotRect(g, B[i * 10], B[i * 10 + 1], B[i * 10 + 7], B[i * 10 + 8], B[i * 10 + 6]);   // lit windows
+    if (close) bShape(g, i);   // lit windows
     else { const rr = 1.6; g.moveTo(x + rr, y); g.arc(x, y, rr, 0, Math.PI * 2); }
   }
   g.fill();
@@ -634,7 +652,7 @@ function drawSelection(g) {
   const B = S.blds, i = S.selB;
   g.strokeStyle = "#e9c46a"; g.lineWidth = 2;
   g.beginPath();
-  if (B[i * 10 + 7] * S.view.s > 3) rotRect(g, B[i * 10], B[i * 10 + 1], B[i * 10 + 7] + 6 / S.view.s, B[i * 10 + 8] + 6 / S.view.s, B[i * 10 + 6]);
+  if (B[i * 10 + 7] * S.view.s > 3) { g.lineWidth = 3; bShape(g, i); }
   else g.arc(sx(B[i * 10]), sy(B[i * 10 + 1]), 8, 0, Math.PI * 2);
   g.stroke();
 }
@@ -1214,13 +1232,20 @@ async function boot() {
   S.nb = S.blds.length / 10;
   S.water = new Uint8Array(water);
   S.names = names;
+  if (S.meta.polys) {
+    // real outlines: int32 n, int32 ptr[n+1], float32 xy (ptr kept with its header offset: entry i+1)
+    const pb = await getBin("/api/polys.bin");
+    const n = new Int32Array(pb, 0, 1)[0];
+    S.polyPtr = new Int32Array(pb, 0, n + 2);
+    S.polyXY = new Float32Array(pb, (n + 2) * 4);
+  }
   S.maxTick = S.meta.ticks;
   S.A = newState(); S.B = newState();
   $("county").textContent = S.meta.name;
   $("seed").textContent = `· seed ${S.meta.seed} · ${S.meta.population.toLocaleString()} people`;
   document.title = `${S.meta.name}, seed ${S.meta.seed}`;
   buildWater();
-  buildFields();
+  if (!S.meta.polys) buildFields();   // invented fields only on invented maps
   resize();
   fitView();
   bindInput();

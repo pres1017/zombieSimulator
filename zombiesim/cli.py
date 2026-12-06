@@ -82,6 +82,13 @@ def cmd_map(args) -> None:
     print(f"wrote {out}")
 
 
+def cmd_build_map(args) -> None:
+    from .osm_build import build
+    out = build(args.county, args.state, Path(args.out), population=args.population, seat_name=args.seat)
+    print(f"\nMap ready: {out}  (report: {out / 'build_report.md'})")
+    print(f"Run it with a config that has  county: {{source: map, map: {out.as_posix()}}}")
+
+
 def cmd_view(args) -> None:
     from .viewer.server import serve
     serve(args.run, port=args.port, host=args.host, rebuild=args.rebuild)
@@ -124,6 +131,14 @@ def main(argv=None) -> None:
     mp.add_argument("--day", type=float, default=None)
     mp.add_argument("--out", "-o")
     mp.set_defaults(fn=cmd_map)
+
+    bm = sub.add_parser("build-map", help="build a real county from OpenStreetMap, once (runs then load it)")
+    bm.add_argument("--county", default="Navarro County")
+    bm.add_argument("--state", default="Texas")
+    bm.add_argument("--seat", default="Corsicana", help="county seat (place name)")
+    bm.add_argument("--population", type=int, default=57200, help="people to find homes for")
+    bm.add_argument("--out", default="maps/navarro")
+    bm.set_defaults(fn=cmd_build_map)
 
     v = sub.add_parser("view", help="open the map viewer for a run (local web page)")
     v.add_argument("run")

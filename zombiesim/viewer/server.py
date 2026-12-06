@@ -11,6 +11,7 @@ page itself is static (viewer/static) and talks to a small JSON/binary API:
   /api/roads.bin         float32 [x1, y1, x2, y2, class] per road segment
   /api/buildings.bin     float32 [x, y, type] per building
   /api/water.bin         uint8 water raster (ny * nx), 2 = deep
+  /api/polys.bin         real building outlines (maps built from OpenStreetMap): int32 n, int32 ptr[n+1], float32 xy
   /api/day/<d>           int32 frames for one sim day (see Snapshots)
   /api/events?t0=&t1=    markers and headlines between two ticks
   /api/person/<id>       card, life summary, timeline, decisions, trust
@@ -171,7 +172,8 @@ class Run:
             "btypes": {int(k): v for k, v in B_NAMES.items()}, "actions": {int(k): v for k, v in A_NAMES.items()},
             "patient_zero": s.get("patient_zero"),
             "frame_format": s.get("frame_format", 1), "sound_kinds": s.get("sound_kinds", []),
-            "bcols": 10,
+            "bcols": 10, "polys": "foot_poly_ptr" in self.world.files,
+            "attribution": m.get("attribution", ""),
             "water_ny": int(self.world["water"].shape[0]), "water_nx": int(self.world["water"].shape[1]),
         }
 
@@ -202,12 +204,23 @@ class Run:
         _, k = cKDTree(np.column_stack([mx, my])).query(np.column_stack([w["b_x"], w["b_y"]]))
         ang = ang_e[k]
         t = w["b_type"].astype(int)
-        fw = np.array([self.FOOT.get(int(x), (12, 10))[0] for x in t], np.float32)
-        fd = np.array([self.FOOT.get(int(x), (12, 10))[1] for x in t], np.float32)
+        if "foot_fw" in w.files:   # a real map: the buildings' own size and heading
+            fw, fd, ang = w["foot_fw"], w["foot_fd"], w["foot_fang"]
+        else:
+            fw = np.array([self.FOOT.get(int(x), (12, 10))[0] for x in t], np.float32)
+            fd = np.array([self.FOOT.get(int(x), (12, 10))[1] for x in t], np.float32)
         cols = [w["b_x"], w["b_y"], t.astype(np.float32), w["b_floors"].astype(np.float32),
                 w["b_hp"].astype(np.float32), w["b_cap"].astype(np.float32), ang.astype(np.float32), fw, fd,
                 w["b_parent"].astype(np.float32)]
         return np.stack(cols, axis=1).astype(np.float32).tobytes()
+
+    def polys_bin(self) -> bytes:
+        w = self.world
+        if "foot_poly_ptr" not in w.files:
+            return np.zeros(1, np.int32).tobytes()
+        ptr = w["foot_poly_ptr"].astype(np.int32)
+        return (np.array([len(ptr) - 1], np.int32).tobytes() + ptr.tobytes()
+                + w["foot_poly_xy"].astype(np.float32).tobytes())
 
     def water_bin(self) -> bytes:
         w = self.world
@@ -501,6 +514,8 @@ def make_handler(run: Run):
                     return self._send(run.roads_bin(), "application/octet-stream")
                 if path == "/api/buildings.bin":
                     return self._send(run.buildings_bin(), "application/octet-stream")
+                if path == "/api/polys.bin":
+                    return self._send(run.polys_bin(), "application/octet-stream")
                 if path == "/api/water.bin":
                     return self._send(run.water_bin(), "application/octet-stream")
                 if path.startswith("/api/day/"):

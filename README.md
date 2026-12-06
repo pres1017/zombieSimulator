@@ -28,6 +28,7 @@ uv pip install --python .venv -e . matplotlib pytest
 .venv\Scripts\python -m zombiesim run --seed 1            # full 100 days
 .venv\Scripts\python -m zombiesim run --seed 1 --days 10  # shorter
 .venv\Scripts\python -m zombiesim run -c configs\small.yaml # small test county, ~7 min
+.venv\Scripts\python -m zombiesim run -c configs\navarro.yaml --seed 1  # the real Navarro County
 .venv\Scripts\python -m zombiesim mine runs\seed_0001      # lives worth watching
 .venv\Scripts\python -m zombiesim mine runs\seed_0001 --person 1234   # one life, in full
 .venv\Scripts\python -m zombiesim sweep --seeds 20 --days 30 --workers 4
@@ -38,7 +39,34 @@ Any config value can be overridden: `-s zombies.shamble_mps=0.5 -s county.popula
 
 ## The county
 
-`county.source: synthetic` generates **Tallis County, Texas**, a fictional
+**The real Navarro County.** `configs/navarro.yaml` loads `maps/navarro`, a
+map built once from OpenStreetMap: Corsicana's actual street grid and every
+mapped building outline (about 31,000), I-45 and the state highways,
+Richland-Chambers Reservoir, Navarro Mills Lake and the towns (Kerens, Rice,
+Blooming Grove, Dawson, Frost and the rest). Runs load the saved map in a few
+seconds; nothing is downloaded or rebuilt per run. Rebuild it (or build another
+county) with:
+
+```powershell
+.venv\Scripts\python -m zombiesim build-map --county "Navarro County" --state Texas --seat Corsicana --population 57200 --out maps/navarro
+```
+
+The raw downloads are cached in `maps/<county>/osm/` (not committed). What the
+map doesn't say is filled in and listed in `maps/navarro/build_report.md`:
+what each untagged building is used for (from land use, size and setting),
+floors, capacity, barricade strength, what's stored inside, farm wells and
+generators, prepper bunkers, extra rural homesteads where the map has too few
+homes for the population, and stand-ins for places the map lacks (there is no
+gun shop or radio station tagged in Corsicana, so a downtown store and office
+play them; the biggest warehouse by I-45 plays the food depot). Creeks are
+wadeable and stay off the water mask; rivers and lakes block. The emergency
+broadcast sends people north on I-45.
+
+Map data (c) OpenStreetMap contributors, available under the Open Database
+License (ODbL): https://www.openstreetmap.org/copyright. The viewer shows
+this credit on maps built from OpenStreetMap.
+
+**Tallis County (synthetic).** `county.source: synthetic` generates **Tallis County, Texas**, a fictional
 county shaped like Navarro: ~52 km square, 57,200 people, a county seat
 (Ashford) on I-45, a creek just north of downtown with a handful of bridges,
 three small towns on state highways, four crossroads hamlets, a grid of
@@ -57,9 +85,8 @@ confirm changes on the full county.
 `county.world_seed` fixes the map; `run.seed` varies the people and the
 outbreak. So sweeps run many stories in the same place.
 
-An OpenStreetMap loader (`county.source: osm`) only has to produce the same
-`World` fields (water raster, road graph, building table). That is where the
-plan's `gaps.yaml` workflow belongs; the synthetic county has no gaps.
+`county.source: map` with `county.map: <dir>` loads any map saved by
+`build-map`.
 
 ## How it works
 
@@ -158,7 +185,8 @@ log into `runs/<run>/viewer.db` (about 1.5 minutes and ~450 MB for a
 - **Map**: drag to pan, wheel to zoom. Blue dots are the living out in the open,
   light-blue rectangles are cars, warm-lit buildings have people sheltering inside,
   red is the dead (a heat map with labeled crowds and their moan range when zoomed
-  out). Buildings are footprints by use; farms have fields; night darkens the map
+  out). Buildings are drawn by use: their real outlines on a map built from
+OpenStreetMap, rectangles with fields around farms on the synthetic county; night darkens the map
   and lit windows go dim when the power fails. Rings show loud sounds at their real
   range (gunshots, generators, the combine, an air horn, tin cans) and recent
   events. "Hidden infections" shows the bitten in orange: the timer only the sim
