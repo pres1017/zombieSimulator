@@ -60,7 +60,7 @@ class Actions:
                 self._flee(i)
         elif a == A_FIGHT:
             pass
-        elif a in (A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL, A_JOIN, A_RESCUE):
+        elif a in (A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL, A_JOIN, A_RESCUE, A_ERRAND):
             if tgt >= 0:
                 self.travel(i, tgt, prefer_night_walk=(a == A_GO_RURAL))
         elif a == A_GUARD:
@@ -288,10 +288,48 @@ class Actions:
         return bool(H.alive[i])
 
     # ------------------------------------------------------------ walking (vectorized)
+    def _slowest(self) -> None:
+        """With the dead close, a leader walking at a slow follower's pace waits for them or leaves them."""
+        sim = self.sim
+        H = sim.H
+        f = np.flatnonzero(H.alive & (self.tow >= 0))
+        if len(f) == 0:
+            return
+        L = self.tow[f]
+        under = (sim.threat[L] >= 1.0) & (H.mode[L] == M_WALK)
+        if not under.any():
+            return
+        chose = self.__dict__.setdefault("_chose", {})
+        left = set()
+        for fi, Li in zip(f[under].tolist(), L[under].tolist()):
+            last = chose.get((Li, fi))
+            if last is not None and sim.tick - last < sim.ticks_per_day:
+                continue
+            own, fs = sim.walk_speed(Li), sim.walk_speed(fi)
+            if fs >= 0.8 * own:
+                continue
+            chose[(Li, fi)] = sim.tick
+            s = sim.intents.sacrifice(Li, [fi])
+            if sim.rng.random() < float(np.clip((5.5 - s) / 8.0, 0.0, 0.6)):
+                self.tow[fi] = -1
+                H.moving[fi] = False
+                H.decide_now[fi] = True
+                sim.intents.left_out(fi, Li, "left them behind")
+                sim.social.adjust(fi, Li, -3.0, "left me behind")
+                sim.log.ev("left_behind", a=Li, b=fi, slow=round(fs / own, 2))
+                left.add(Li)
+            elif fs < 0.65 * own:
+                sim.log.ev("waited_for", a=Li, b=fi, slow=round(fs / own, 2))
+        for Li in left:
+            rest = np.flatnonzero(self.tow == Li)
+            H.speed[Li] = min([sim.walk_speed(Li)] + [sim.walk_speed(int(q)) for q in rest])
+
     def tick_walkers(self) -> None:
         sim = self.sim
         H = sim.H
         dt = sim.dt_s
+        if sim.tick % 3 == 0:
+            self._slowest()
         walk = np.flatnonzero(H.alive & (H.mode == M_WALK) & H.moving & (self.tow < 0))
         if len(walk):
             spd = np.where(H.speed[walk] > 0, H.speed[walk], 1.0)

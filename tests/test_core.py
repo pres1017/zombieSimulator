@@ -484,3 +484,32 @@ def test_a_gate_does_not_reroll_for_the_same_person_the_same_day():
     for _ in range(5):
         assert not s.social.gate(stranger, g)
     assert s.log.counts.get("gate") == 1
+
+
+def test_a_branch_with_no_change_replays_the_run(tmp_path):
+    from zombiesim.checkpoint import resume
+    a = small_sim(tmp_path / "a")
+    a.n_ticks = 48 + 36                      # 20:00 to midnight, then three more hours
+    a.run(checkpoint_days=1)
+    ck = tmp_path / "a" / "checkpoints" / "day_001.pkl.gz"
+    assert ck.exists()
+    b = resume(ck, tmp_path / "b", verbose=False)
+    b.run()
+
+    def lines(d):
+        with gzip.open(d / "events.jsonl.gz", "rt", encoding="utf-8") as f:
+            return [x for x in f if '"k":"branch"' not in x]
+    assert lines(tmp_path / "a") == lines(tmp_path / "b")
+
+
+def test_a_branch_logs_its_change(tmp_path):
+    from zombiesim.checkpoint import resume
+    a = small_sim(tmp_path / "a")
+    a.n_ticks = 60
+    a.run(checkpoint_days=1)
+    p = int(np.flatnonzero(a.H.alive)[0])
+    b = resume(tmp_path / "a" / "checkpoints" / "day_001.pkl.gz", tmp_path / "b", do=[f"kill:{p}"], verbose=False)
+    assert not b.H.alive[p]
+    b.run()
+    with gzip.open(tmp_path / "b" / "events.jsonl.gz", "rt", encoding="utf-8") as f:
+        assert any('"k":"branch"' in x and "dies" in x for x in f)

@@ -122,7 +122,8 @@ class World:
         if bid in self.b_names:
             return self.b_names[bid]
         t = int(self.b["type"][bid])
-        return f"a {B_NAMES[t]} in {self.describe_place(self.b['x'][bid], self.b['y'][bid])}" \
+        art = "an" if B_NAMES[t][0] in "aeiou" else "a"
+        return f"{art} {B_NAMES[t]} in {self.describe_place(self.b['x'][bid], self.b['y'][bid])}" \
             if t not in (2,) else f"a farm {self.describe_place(self.b['x'][bid], self.b['y'][bid])}"
 
     # ------------------------------------------------------------ persistence

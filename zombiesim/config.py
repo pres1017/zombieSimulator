@@ -59,6 +59,12 @@ def set_dotted(d: dict, dotted: str, value: Any) -> None:
     cur[parts[-1]] = value
 
 
+def set_override(cfg: dict, item: str) -> None:
+    """Apply one 'section.key=value' override to a loaded config, in place."""
+    key, _, raw = item.partition("=")
+    set_dotted(cfg, key.strip(), Cfg.wrap(yaml.safe_load(raw)))
+
+
 def load_config(path: str | Path | None = None, overrides: list[str] | None = None) -> Cfg:
     with open(DEFAULTS_PATH, encoding="utf-8") as f:
         data = yaml.safe_load(f)

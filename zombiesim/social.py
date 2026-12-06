@@ -60,6 +60,7 @@ class Social:
         self.groups: dict[int, Group] = {}
         self.next_gid = 0
         self.safe_places: dict[int, dict] = {}   # building -> {"kind", "gid", "skills"}
+        self.bonds: dict[int, set] = {}           # person -> people they're bonded to (trust 7+ one way, 6+ back; not family)
         self.base_known: dict[int, set] = {}      # town -> set of well-known places
         cfg = sim.cfg.social
         self.default = cfg.default_trust
@@ -118,6 +119,14 @@ class Social:
                 H.max_trust_drop[i] = peak - new
         if abs(new - old) >= 0.5 or int(new) != int(old):
             self.sim.log.ev("trust", a=i, b=j, v=round(new, 1), d=round(new - old, 2), why=why)
+        if new >= 7.0 > old and j not in self.bonds.get(i, ()) and H.hh[i] != H.hh[j] and self.get(j, i) >= 6.0:
+            self.bonds.setdefault(i, set()).add(j)
+            self.bonds.setdefault(j, set()).add(i)
+            self.sim.log.ev("bond", a=i, b=j, why=why)
+        elif new < 5.0 <= old and j in self.bonds.get(i, ()):
+            self.bonds[i].discard(j)
+            self.bonds.get(j, set()).discard(i)
+            self.sim.log.ev("bond_broken", a=i, b=j, why=why)
 
     def set(self, i: int, j: int, value: float, why: str) -> None:
         self.adjust(i, j, (value - self.get(i, j)) / max(0.05, float(self.sim.H.trust_rate[i])), why)
@@ -587,8 +596,10 @@ class Social:
                 if m != i:
                     self.adjust(i, m, 0.3, "let me in")
             self.adjust(i, L, 1.0, "let me in")
+            sim.intents.owe(i, L, "let me in")
         else:
             self.adjust(i, L, -2.0, "turned away")
+            sim.intents.left_out(i, L, "turned them away at the gate")
             sim.counters["turned_away"] += 1
             sim._refused = getattr(sim, "_refused", {})
             sim._refused.setdefault(i, set()).add(g.base_b)

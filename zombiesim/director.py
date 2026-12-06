@@ -1,0 +1,576 @@
+"""The director: a cast, what tied them together, and their story in chapters.
+
+The miner scores lives one at a time and tells each as a list of moments. The
+director reads the whole log as a web of causes and picks a handful of people
+whose stories are knotted together, then tells that knot in chapters:
+
+    python -m zombiesim direct RUN_DIR [--person ID] [--cast 8] [--stories 1] [--out DIR]
+
+1. Read. One pass over the log keeps the story events (not decisions, trust
+   or kills) and indexes them by person, horde, errand and raid.
+2. Cast. The protagonist is the miner's top life (or --person). The cast
+   grows one person at a time: whoever is most tied to the people already in
+   it, by family, shared moments, debts, bonds, guilt, being left behind, the
+   noise that drew the horde that killed one of them, the corpse that bit them.
+3. Links. Each event the cast lived through gets its causes: a bite from the
+   horde a neighbor's gunshots drew, a death of thirst while waiting on an
+   errand that never came back, a death a day after being turned away.
+4. Chapters. Turning points (a death, a bite, a breach, being left behind, a
+   raid, getting out) close a chapter; each chapter opens with the decision
+   that led into it and the reasons behind it.
+
+Output: story_<id>.md (to read) and story_<id>.json (cast, chapters, beats and
+links, for a viewer or a writer).
+"""
+from __future__ import annotations
+
+import gzip
+import json
+from collections import defaultdict
+from pathlib import Path
+
+from .miner import (MOMENT_WEIGHTS, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
+                    new_sentence)
+
+# read once, then only for the cast
+PASS2 = {"decide", "trust", "aware", "learn", "scavenged", "drive"}
+NEVER = {"kill", "near_miss", "group_join", "radio_pair", "learn_rule"}
+
+TURNING = {"death": 10, "bitten": 8, "breach": 7, "left_behind": 7, "held_door": 9, "escaped": 7,
+           "enclave": 5, "raid": 6, "raid_end": 4, "horde_siege": 6, "exiled": 6, "locked_away": 6,
+           "found_child": 5, "led_out": 5, "help": 5, "grief": 4, "bond": 3, "guilt": 4, "errand_end": 4,
+           "turned_back_cordon": 3, "confess": 4, "refused": 2, "gate": 2}
+TIE = {"bond": 8, "left_behind": 9, "waited_for": 6, "guilt": 8, "found_child": 8, "held_door": 9, "owe": 3,
+       "took_in": 4, "refused": 4, "gate": 2, "treated": 3, "led_out": 4, "help": 4, "locked_away": 6,
+       "confess": 5, "exiled": 6, "raid": 1.5, "raid_end": 1, "errand": 2, "errand_end": 3, "grief": 8}
+MINOR = {"scavenged", "took_in", "refused", "gate", "owe", "new_leader", "group_leave", "abandon_car", "treated",
+         "trust", "learn", "drive", "aware", "group_formed", "radio_help", "waited_for", "stranded"}
+DAY = 288
+# the miner tells these from the person's own point of view, without a subject
+ELIDED = {"aware", "drive", "offroad", "abandon_car", "led_out", "lifts", "scavenged", "learn", "learn_rule", "isolate",
+          "conceal", "wound_infected", "lure", "harvest_start", "harvest_end", "bunker", "radio_help", "decoy",
+          "group_formed", "group_leave", "turned_back", "turned_back_cordon", "boat", "help", "confess"}
+# kept only when everyone named in them is in the cast
+CAST_ONLY = {"owe", "waited_for", "trust", "new_leader"}
+
+
+def _name_table(run_dir: Path):
+    names, people = {}, {}
+    with gzip.open(run_dir / "people.jsonl.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            r = json.loads(line)
+            names[r["id"]] = r["name"]
+            people[r["id"]] = r
+    return names, people
+
+
+WHY_FIELDS = ("close", "near", "far", "pressure", "dead_inside", "food_days", "water_days", "hunger", "thirst",
+              "injury", "family", "group", "people_here", "night", "knows_sound", "bitten", "car")
+
+
+def why_words(w) -> list:
+    """The inputs to a decision, in words (the same reading as the viewer's whyLines)."""
+    if not w or len(w) < 17:
+        return []
+    d = dict(zip(WHY_FIELDS, w))
+    out = []
+    if d["close"]:
+        out.append(f"{d['close']} of the dead right there")
+    if d["dead_inside"] and not d["close"]:
+        out.append(f"{d['dead_inside']} of the dead inside the building")
+    if d["pressure"]:
+        out.append(f"{d['pressure']} of the dead pushing on the walls")
+    if d["near"]:
+        out.append(f"{d['near']} within a few hundred meters")
+    elif d["far"]:
+        out.append(f"{d['far']} within a kilometer")
+    if not (d["close"] or d["near"] or d["far"] or d["pressure"] or d["dead_inside"]):
+        out.append("none of the dead nearby")
+    fd, wd = d["food_days"], d["water_days"]
+    if wd >= 99:
+        out.append("water on tap or from a well" + ("" if fd >= 0.5 else ", but no food"))
+    elif fd < 0.5 and wd < 0.5:
+        out.append("no food or water")
+    else:
+        out.append(f"{'no food' if fd < 0.5 else f'food for {fd} days'}, {'no water' if wd < 0.5 else f'water for {wd} days'}")
+    if d["thirst"] >= 0.5:
+        out.append("thirsty")
+    if d["hunger"] >= 1:
+        out.append("hungry")
+    if d["injury"] >= 2:
+        out.append("hurt")
+    if d["family"] == 2:
+        out.append("a child of theirs somewhere else")
+    elif d["family"] == 1:
+        out.append("family somewhere else")
+    out.append(["on their own", "following someone", "leading a group", "in an enclave", "running an enclave"][int(d["group"])]
+               if 0 <= int(d["group"]) <= 4 else "")
+    if d["night"]:
+        out.append("at night")
+    if d["bitten"]:
+        out.append("knowing they're bitten")
+    return [x for x in out if x]
+
+
+class Director:
+    def __init__(self, run_dir, cast_size: int = 8):
+        self.run = Path(run_dir)
+        self.cast_size = cast_size
+        self.gz = Gazetteer(self.run)
+        self.names, self.people = _name_table(self.run)
+        self.lives = _load_lives(self.run)
+        self.summary = json.loads((self.run / "summary.json").read_text(encoding="utf-8"))
+        self._read()
+
+    # ------------------------------------------------------------ 1. read
+    def _read(self) -> None:
+        self.ev = []
+        self.by_p = defaultdict(list)
+        self.horde = defaultdict(list)
+        self.noise_by = defaultdict(list)       # person -> events whose horde or breach their noise drew
+        self.errand = {}                        # errand id -> [open idx, end idx]
+        self.raid = defaultdict(list)           # group id -> raid event idx
+        self.turned = {}
+        self.death = {}
+        for e in _events(self.run):
+            k = e["k"]
+            if k in PASS2 or k in NEVER:
+                continue
+            i = len(self.ev)
+            self.ev.append(e)
+            for p in set(_who(e)):
+                self.by_p[p].append(i)
+            if k.startswith("horde_") or (k in ("breach", "bitten", "death") and e.get("h") is not None):
+                self.horde[e.get("h")].append(i)
+            d = e.get("drawn")
+            if isinstance(d, dict) and d.get("by") is not None:
+                self.noise_by[d["by"]].append(i)
+            if k in ("errand", "errand_end"):
+                self.errand.setdefault(e["id"], [None, None])[0 if k == "errand" else 1] = i
+            if k.startswith("raid") and e.get("g") is not None:
+                self.raid[e["g"]].append(i)
+            if k == "turned":
+                self.turned[e["a"]] = i
+            if k == "death":
+                self.death[e["a"]] = i
+
+    def nm(self, p) -> str:
+        return self.names.get(p, f"#{p}")
+
+    # ------------------------------------------------------------ 2. cast
+    def ties(self, c: int) -> dict:
+        """Everyone tied to c: person -> (strength, the strongest reason)."""
+        out = defaultdict(lambda: [0.0, 0.0, ""])
+
+        def add(q, w, why):
+            if q is None or q == c or q < 0:
+                return
+            t = out[q]
+            t[0] += w
+            if w > t[1]:
+                t[1], t[2] = w, why
+        hh = self.people.get(c, {}).get("hh")
+        for q in self._household(hh):
+            add(q, 6.0, f"family of {self.nm(c)}")
+        for i in self.by_p.get(c, ()):
+            e = self.ev[i]
+            k = e["k"]
+            w = TIE.get(k, 0.3 if k in MINOR else 1.0)
+            for q in set(_who(e)):
+                add(q, w, self._tie_text(e, c, q))
+            # the corpse that bit them
+            if k == "bitten" and e.get("a") == c and e.get("zp") is not None:
+                add(e["zp"], 6.0, f"bitten by what had been {self.nm(e['zp'])}")
+            # whoever drew the horde that got them
+            if k in ("bitten", "death", "breach") and (c in _who(e)):
+                d = e.get("drawn") or self._horde_why(e.get("h"), e["t"])
+                if isinstance(d, dict) and d.get("by") is not None:
+                    add(d["by"], 6.0, f"their noise drew the dead to {self.nm(c)}")
+        return {q: (t[0], t[2]) for q, t in out.items()}
+
+    def _household(self, hh):
+        if hh is None:
+            return []
+        if not hasattr(self, "_hh"):
+            self._hh = defaultdict(list)
+            for p, r in self.people.items():
+                self._hh[r.get("hh")].append(p)
+        return self._hh.get(hh, [])
+
+    def _tie_text(self, e, c, q) -> str:
+        k = e["k"]
+        a, b = e.get("a"), e.get("b")
+        n = self.nm
+        if k == "left_behind":
+            return f"{n(a)} left {n(b)} behind"
+        if k == "waited_for":
+            return f"{n(a)} waited for {n(b)}"
+        if k == "took_in":
+            return f"{n(a)} took {n(b)} in"
+        if k == "refused":
+            return f"{n(a)} turned {n(b)} away"
+        if k == "bond":
+            return f"close to {n(c)}"
+        if k == "guilt":
+            return f"{n(a)} carries {n(b)}'s death"
+        if k == "owe":
+            return f"{n(a)} owes {n(b)}"
+        if k == "found_child":
+            return f"{n(a)} found {n(b)}"
+        if k == "held_door":
+            return f"{n(a)} held the door for them"
+        if k in ("errand", "errand_end"):
+            return f"waited on {n(a)}'s errand"
+        if k in ("locked_away", "exiled", "confess"):
+            return f"{k.replace('_', ' ')}: {n(a)}"
+        return f"was there with {n(c)}"
+
+    def cast(self, lead: int, exclude=()) -> list:
+        cast = [lead]
+        why = {lead: "the lead"}
+        score = defaultdict(float)
+        reason = {}
+
+        def absorb(c):
+            for q, (w, r) in self.ties(c).items():
+                if q in exclude or q in cast:
+                    continue
+                score[q] += w
+                if q not in reason or w > reason[q][0]:
+                    reason[q] = (w, r)
+        absorb(lead)
+        while len(cast) < self.cast_size and score:
+            fam = defaultdict(int)
+            for c in cast:
+                fam[self.people.get(c, {}).get("hh")] += 1
+
+            def val(q):
+                s = score[q]
+                if fam[self.people.get(q, {}).get("hh")] >= 3:
+                    s *= 0.4                     # a story of several families, not one
+                if len(self.by_p.get(q, ())) < 3:
+                    s *= 0.5
+                return s
+            q = max(score, key=val)
+            if val(q) < 2.0:
+                break
+            cast.append(q)
+            why[q] = reason.get(q, (0, ""))[1]
+            del score[q]
+            absorb(q)
+        self.why_cast = why
+        return cast
+
+    # ------------------------------------------------------------ 3. links
+    def _horde_why(self, h, t, with_idx: bool = False):
+        """The most recent thing that drew horde h before tick t (and the event that says so)."""
+        best, bi = None, None
+        for i in self.horde.get(h, ()) if h is not None else ():
+            e = self.ev[i]
+            if e["t"] > t:
+                break
+            if isinstance(e.get("drawn"), dict):
+                best, bi = e["drawn"], i
+        return (best, bi) if with_idx else best
+
+    def links(self, beats: list, cast: set) -> dict:
+        """beat idx -> [(cause idx or None, why text)]"""
+        out = defaultdict(list)
+        n = self.nm
+        last_refused = {}
+        last_left = {}
+        errand_fail = {}
+        for i in beats:
+            e = self.ev[i]
+            k = e["k"]
+            a = e.get("a")
+            if k in ("refused",):
+                last_refused[e.get("b")] = i
+            if k == "gate" and not e.get("ok"):
+                last_refused[a] = i
+            if k == "left_behind":
+                last_left[e.get("b")] = i
+            if k == "errand_end" and e.get("outcome") in ("died", "gave_up", "left"):
+                op = self.errand.get(e["id"], [None])[0]
+                if op is not None:
+                    for q in self.ev[op].get("people") or []:
+                        errand_fail[q] = (i, e)
+            if k == "errand_end":
+                op = self.errand.get(e["id"], [None])[0]
+                if op is not None:
+                    out[i].append((op, f"the errand {n(a)} set out on"))
+            if k in ("bitten", "death", "breach"):
+                d, j = e.get("drawn"), None
+                if not d:
+                    d, j = self._horde_why(e.get("h"), e["t"], with_idx=True)
+                if d:
+                    out[i].append((j, (f"horde {e['h']}, " if e.get("h") is not None else "the dead ") + horde_drawn(d, n, self.gz)))
+            if k == "bitten" and e.get("zp") is not None:
+                out[i].append((self.turned.get(e["zp"]), f"bitten by what had been {n(e['zp'])}"))
+            if k == "turned" and a is not None:
+                pass
+            if k == "death" and a is not None:
+                if a in last_left and e["t"] - self.ev[last_left[a]]["t"] < DAY:
+                    j = last_left[a]
+                    out[i].append((j, f"{n(self.ev[j]['a'])} had left them behind"))
+                if a in last_refused and e["t"] - self.ev[last_refused[a]]["t"] < DAY:
+                    j = last_refused[a]
+                    who = self.ev[j].get("a") if self.ev[j]["k"] == "refused" else self.ev[j].get("leader")
+                    out[i].append((j, f"{n(who)} had turned them away"))
+                if e.get("cause") in ("dehydration", "starved") and a in errand_fail:
+                    j, ee = errand_fail[a]
+                    if e["t"] > ee["t"]:
+                        out[i].append((j, f"waiting on {n(ee['a'])}, who never came back with the {ee['what']}"))
+            if k == "raid_end" and e.get("g") is not None:
+                first = self.raid.get(e["g"], [])
+                if first and first[0] != i:
+                    out[i].append((first[0], "the raid planned earlier"))
+            if k == "guilt":
+                d = self.death.get(e.get("b"))
+                if d is not None:
+                    out[i].append((d, f"{n(e.get('b'))}'s death"))
+        return out
+
+    # ------------------------------------------------------------ 4. chapters
+    def beats(self, cast: list) -> list:
+        cs = set(cast)
+        idx = set()
+        per_day = defaultdict(int)
+        cs = set(cast)
+        for c in cast:
+            for i in self.by_p.get(c, ()):
+                e = self.ev[i]
+                k = e["k"]
+                if k in CAST_ONLY and not all(p in cs for p in _who(e)):
+                    continue
+                if k == "death" and e.get("cause") == "turned":
+                    continue                     # "dies and gets back up" says it
+                if k == "group_formed" and e.get("kind") == "family":
+                    continue
+                if k in MINOR:
+                    key = (c, k, e["t"] // DAY)
+                    per_day[key] += 1
+                    if per_day[key] > 2:
+                        continue
+                idx.add(i)
+        # the hordes that came for them: where they formed and how they moved
+        hs = {self.ev[i].get("h") for i in idx if self.ev[i].get("h") is not None}
+        for h in hs:
+            for i in self.horde.get(h, ()):
+                if self.ev[i]["k"] in ("horde_formed", "horde_split", "horde_moved", "horde_merged", "horde_grew"):
+                    idx.add(i)
+        self._cs = cs
+        return sorted(idx, key=lambda i: (self.ev[i]["t"], i))
+
+    def turning(self, i: int) -> float:
+        e = self.ev[i]
+        k = e["k"]
+        w = TURNING.get(k, 0)
+        if not w:
+            return 0
+        if k == "errand_end" and e.get("outcome") == "back":
+            return 0
+        if k == "gate" and e.get("ok"):
+            return 0
+        a = e.get("a")
+        if k in ("death", "bitten", "escaped") and a not in self._cs:
+            return 0
+        return w
+
+    def chapters(self, beats: list, max_ch: int = 9) -> list:
+        tp = [i for i in beats if self.turning(i) >= 4]
+        # at most one turning point per half day, keeping the strongest
+        keep = []
+        for i in sorted(tp, key=lambda i: -self.turning(i)):
+            t = self.ev[i]["t"]
+            if all(abs(t - self.ev[j]["t"]) >= DAY // 2 for j in keep):
+                keep.append(i)
+            if len(keep) >= max_ch - 1:
+                break
+        keep.sort(key=lambda i: self.ev[i]["t"])
+        out, cur = [], []
+        for i in beats:
+            cur.append(i)
+            if keep and i == keep[0]:
+                out.append({"turn": i, "beats": cur})
+                cur = []
+                keep.pop(0)
+        if cur:
+            out.append({"turn": None, "beats": cur})
+        return out
+
+    def title(self, i) -> str:
+        if i is None:
+            return "What was left"
+        e = self.ev[i]
+        k = e["k"]
+        n = self.nm
+        bld = self.gz.building(e.get("bld")) if e.get("bld") is not None else ""
+        a, b = e.get("a"), e.get("b")
+        return {
+            "death": f"{n(a)} dies", "bitten": f"{n(a)} is bitten", "breach": f"The dead break into {e.get('name') or bld}",
+            "left_behind": f"{n(a)} leaves {n(b)} behind", "held_door": f"{n(a)} holds the door", "escaped": f"{n(a)} gets out",
+            "enclave": f"A community at {bld}", "raid": f"The raid on {bld}", "raid_end": "The raid ends",
+            "horde_siege": f"Horde {e.get('h')} at the walls", "exiled": f"{n(a)} is sent away", "locked_away": f"{n(a)} is locked in",
+            "found_child": f"{n(a)} finds {n(b)}", "led_out": f"{n(a)} leads them out", "help": f"{n(a)} goes back for them",
+            "grief": f"{n(a)} loses {n(b)}", "bond": f"{n(a)} and {n(b)}", "guilt": f"{n(a)}'s guilt",
+            "errand_end": f"{n(a)} doesn't come back", "confess": f"{n(a)} confesses", "turned_back_cordon": "The county line is closed",
+        }.get(k, k)
+
+    # ------------------------------------------------------------ 5. why (decisions, second pass)
+    def _decisions(self, cast: set) -> dict:
+        out = defaultdict(list)
+        for e in _events(self.run):
+            if e["k"] == "decide" and e.get("a") in cast:
+                out[e["a"]].append(e)
+        return out
+
+    def why_before(self, decs: dict, p: int, t: int):
+        """The last real decision p made before tick t (a change of course), in words."""
+        last = None
+        prev = None
+        for d in decs.get(p, ()):
+            if d["t"] > t:
+                break
+            if d["pick"] != prev:
+                last = d
+            prev = d["pick"]
+        if last is None or t - last["t"] > 2 * DAY:
+            return None
+        words = why_words(last.get("w"))
+        cut = f"; fear ruled out {', '.join(last['cut'])}" if last.get("cut") else ""
+        return f"{self.nm(p)} chose to {last['pick'].replace('_', ' ')} ({self.gz.clock(last['t']).strip()}): " + \
+            ", ".join(words) + cut + "."
+
+    # ------------------------------------------------------------ telling
+    def sentence(self, e) -> str | None:
+        s = new_sentence(e, self.nm, self.gz)
+        if s:
+            return s
+        k = e["k"]
+        a = e.get("a")
+        n = self.nm
+        bld = self.gz.building(e.get("bld")) if e.get("bld") is not None else None
+        if k == "death":
+            where = f" at {bld}" if bld else f", {e.get('place')}" if e.get("place") else ""
+            return f"{n(a)} dies ({e.get('cause')}){where}."
+        if k == "bitten":
+            return f"{n(a)} is bitten{(' at ' + bld) if bld else ''}."
+        if k == "turned":
+            return f"{n(a)} dies and gets back up."
+        if k == "escaped":
+            return f"{n(a)} crosses the county line ({e.get('exit')}) and is gone."
+        if k == "stranded":
+            return f"{n(a)} is alone outside."
+        if a is not None and k in ELIDED:
+            s = _sentence(e, a, self.gz, self.names)
+            if s and not s.startswith(n(a)):
+                s = f"{n(a)} {s[0].lower()}{s[1:]}"
+            return s
+        return _sentence(e, -1, self.gz, self.names)
+
+    def tell(self, lead: int, exclude=()) -> dict:
+        cast = self.cast(lead, exclude)
+        cs = set(cast)
+        beats = self.beats(cast)
+        links = self.links(beats, cs)
+        chs = self.chapters(beats)
+        decs = self._decisions(cs)
+        gz = self.gz
+        story = {"lead": lead, "cast": [], "chapters": [], "beats": {}, "links": []}
+        for c in cast:
+            r = self.lives.get(c, {})
+            p = self.people.get(c, {})
+            fate = "alive at the end" if r.get("alive") else "got out" if r.get("escaped") else r.get("death", "?")
+            story["cast"].append({"id": c, "name": self.nm(c), "age": p.get("age"), "job": p.get("job"),
+                                  "fate": fate, "days": r.get("days"), "tie": self.why_cast.get(c, "")})
+        for ch in chs:
+            lines = []
+            for i in ch["beats"]:
+                e = self.ev[i]
+                s = self.sentence(e)
+                if not s:
+                    continue
+                because = [w for _, w in links.get(i, ())]
+                story["beats"][i] = {"t": e["t"], "k": e["k"], "text": s, "people": [p for p in _who(e) if p in cs],
+                                     "because": because}
+                for j, w in links.get(i, ()):
+                    story["links"].append({"from": j, "to": i, "why": w})
+                lines.append(i)
+            turn = ch["turn"]
+            why = None
+            if turn is not None:
+                te = self.ev[turn]
+                who = te.get("a") if te.get("a") in cs else next((p for p in _who(te) if p in cs), None)
+                if who is not None:
+                    why = self.why_before(decs, who, te["t"])
+            story["chapters"].append({"title": self.title(turn), "turn": turn, "why": why, "beats": lines,
+                                      "start": self.ev[ch["beats"][0]]["t"], "end": self.ev[ch["beats"][-1]]["t"]})
+        story["epilogue"] = self.epilogue(cast)
+        return story
+
+    def epilogue(self, cast: list) -> list:
+        """Where each of them is when the run ends."""
+        end_day = int(self.summary.get("ticks", 0) / DAY)
+        out = []
+        for c in cast:
+            r = self.lives.get(c, {})
+            if r.get("alive"):
+                ties = [self.nm(q) for q in cast if q != c and self.lives.get(q, {}).get("alive")]
+                out.append(f"{self.nm(c)} is alive on day {end_day}" + (f", and so is {', '.join(ties)}." if ties else ", the last of them."))
+            elif r.get("escaped"):
+                out.append(f"{self.nm(c)} got out of the county on day {r.get('days', 0):.0f}.")
+            else:
+                out.append(f"{self.nm(c)}: {r.get('death', 'dead')}, day {r.get('days', 0):.0f}.")
+        return out
+
+    def markdown(self, story: dict) -> str:
+        gz = self.gz
+        s = self.summary
+        lead = story["cast"][0]
+        out = [f"# {lead['name']} and the others", "",
+               f"{s.get('county')}, seed {s.get('seed')}: {s.get('living', 0):,} of {s.get('population', 0) or '?'} "
+               f"alive at the end, {s.get('escaped', 0):,} got out.", "", "## Cast", ""]
+        for c in story["cast"]:
+            tie = f" — {c['tie']}" if c["tie"] and c["tie"] != "the lead" else ""
+            out.append(f"- **{c['name']}** ({c['age']}, {c['job']}): {c['fate']}, day {c['days']:.0f}{tie}"
+                       if isinstance(c.get("days"), (int, float)) else f"- **{c['name']}**{tie}")
+        for k, ch in enumerate(story["chapters"], 1):
+            if not ch["beats"]:
+                continue
+            out += ["", f"## {k}. {ch['title']}", f"*{gz.clock(ch['start']).strip()} to {gz.clock(ch['end']).strip()}*", ""]
+            if ch["why"]:
+                out += [f"> {ch['why']}", ""]
+            prev = None
+            for i in ch["beats"]:
+                b = story["beats"][i]
+                if b["text"] == prev:
+                    continue
+                prev = b["text"]
+                line = f"- `{gz.clock(b['t']).strip()}` {b['text']}"
+                if b["because"]:
+                    line += f" *({'; '.join(dict.fromkeys(b['because']))})*"
+                out.append(line)
+        if story.get("epilogue"):
+            out += ["", "## After", ""] + [f"- {x}" for x in story["epilogue"]]
+        return "\n".join(out) + "\n"
+
+
+def direct(run_dir, person: int | None = None, cast_size: int = 8, stories: int = 1, out_dir=None) -> list:
+    run_dir = Path(run_dir)
+    d = Director(run_dir, cast_size)
+    leads = [person] if person is not None else [r["id"] for r in mine_run(run_dir, top=max(10, stories * 4))["top"]]
+    out_dir = Path(out_dir) if out_dir else run_dir
+    done, used = [], set()
+    for lead in leads:
+        if len(done) >= stories:
+            break
+        if lead in used:
+            continue
+        st = d.tell(lead, exclude=used)
+        used |= {c["id"] for c in st["cast"]}
+        md = d.markdown(st)
+        (out_dir / f"story_{lead}.md").write_text(md, encoding="utf-8")
+        (out_dir / f"story_{lead}.json").write_text(json.dumps(st, default=int), encoding="utf-8")
+        done.append(out_dir / f"story_{lead}.md")
+    return done

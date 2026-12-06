@@ -121,6 +121,7 @@ A_TREAT = 27         # medic treating someone
 A_HARVEST = 28       # run loud farm machinery for food
 A_GUARD = 29         # deputy roadblock / enclave patrol
 A_RESCUE = 30        # go and get someone who called for help
+A_ERRAND = 31        # fetch water, food or medicine for others and bring it back (intents.py)
 
 A_NAMES = {
     A_ROUTINE: "routine", A_STAY: "stay", A_FORTIFY: "fortify", A_REUNITE: "reunite",
@@ -132,6 +133,7 @@ A_NAMES = {
     A_CONCEAL: "conceal_bite", A_CONFESS: "confess_bite", A_FOLLOW: "follow_leader",
     A_LEAVE_GROUP: "leave_group", A_RAID: "raid", A_BUNKER: "go_to_bunker",
     A_TREAT: "treat", A_HARVEST: "harvest", A_GUARD: "guard", A_RESCUE: "rescue",
+    A_ERRAND: "errand",
 }
 
 # actions that keep the person quiet indoors

@@ -1,0 +1,152 @@
+"""Checkpoints: save a run mid-way, then branch it with one change.
+
+    python -m zombiesim run -c configs/navarro.yaml --checkpoint-every 5 -o runs/a
+    python -m zombiesim resume runs/a/checkpoints/day_020.pkl.gz -o runs/a_fire \\
+        --do "gunshot:4512" --set zombies.shamble_mps=0.5 --days 60
+
+A checkpoint is the whole simulation, pickled at midnight (the boundary of a
+day's frame file). Resuming copies the parent run's world, people, frames and
+events up to that midnight into the new folder, applies the change, logs a
+`branch` event saying what changed, and runs on. The two folders then hold
+the same story up to the branch and a different one after, which the miner,
+the director and the viewer read like any other run.
+
+Config overrides (--set) change anything the simulation reads while running
+(speeds, chances, thresholds); values read only at setup (the map, the
+population) stay as they were. One-off changes (--do), any number of them:
+    kill:<person>          that person dies where they stand
+    cure:<person>          that person's bite never turns them
+    arm:<person>           a rifle and 60 rounds
+    move:<person>:<bld>    that person is inside that building now
+    supply:<bld>           30 days of food and water for 10 at that building
+    gunshot:<bld>          a shot is fired at that building (the dead hear it)
+    nocordon               the county line is open
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import pickle
+import shutil
+from pathlib import Path
+
+from .constants import D_KILLED, M_INSIDE
+from .events import EventLog, Snapshots
+
+
+def save(sim, path) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sim.snap.flush()
+    log, snap, vis = sim.log, sim.snap, sim._vis
+    sim.log = sim.snap = sim._vis = None
+    try:
+        meta = {"parent": str(sim.out_dir) if sim.out_dir else None, "tick": int(sim.tick), "day": int(sim.day),
+                "counts": dict(log.counts), "n": log.n}
+        with gzip.open(path, "wb", compresslevel=3) as f:
+            pickle.dump((meta, sim), f, protocol=pickle.HIGHEST_PROTOCOL)
+    finally:
+        sim.log, sim.snap, sim._vis = log, snap, vis
+    if sim.verbose:
+        print(f"  checkpoint: {path}")
+    return path
+
+
+def load(path):
+    with gzip.open(path, "rb") as f:
+        meta, sim = pickle.load(f)
+    return meta, sim
+
+
+def _copy_parent(parent: Path, out: Path, tick: int, day: int) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    for name in ("world.json", "world.npz", "people.jsonl.gz"):
+        if (parent / name).exists():
+            shutil.copy2(parent / name, out / name)
+    fr = parent / "frames"
+    if fr.exists():
+        (out / "frames").mkdir(exist_ok=True)
+        for f in fr.glob("day_*.npz"):
+            if int(f.stem.split("_")[1]) < day:
+                shutil.copy2(f, out / "frames" / f.name)
+    src = parent / "events.jsonl.gz"
+    if src.exists():
+        with gzip.open(src, "rt", encoding="utf-8") as fi, gzip.open(out / "events.jsonl.gz", "wt", encoding="utf-8", compresslevel=5) as fo:
+            for line in fi:
+                t = int(line[5:line.index(",", 5)]) if line.startswith('{"t":') else json.loads(line)["t"]
+                if t >= tick:
+                    break
+                fo.write(line)
+
+
+def intervene(sim, spec: str) -> str:
+    """Apply one change; returns what it did, in words, for the `branch` event."""
+    H = sim.H
+    wb = sim.world.b
+    parts = spec.split(":")
+    what = parts[0]
+    if what == "kill":
+        p = int(parts[1])
+        sim.kill(p, D_KILLED)
+        return f"{H.name(p)} dies"
+    if what == "cure":
+        p = int(parts[1])
+        H.infected[p] = False
+        H.turn_tick[p] = 2 ** 30
+        H.knows_bitten[p] = False
+        return f"{H.name(p)}'s bite never turns"
+    if what == "arm":
+        p = int(parts[1])
+        H.gun[p] = 2
+        H.ammo[p] += 60
+        H.firearm[p] = max(float(H.firearm[p]), 5.0)
+        return f"{H.name(p)} has a rifle"
+    if what == "move":
+        p, b = int(parts[1]), int(parts[2])
+        if H.mode[p] == M_INSIDE and H.b[p] >= 0:
+            sim.b_occ[H.b[p]] -= 1
+        H.moving[p] = False
+        sim.move_inside(p, b, 0)
+        return f"{H.name(p)} is at {sim.world.building_label(b)}"
+    if what == "supply":
+        b = int(parts[1])
+        wb["food"][b] += 300
+        wb["water"][b] += 300
+        return f"supplies at {sim.world.building_label(b)}"
+    if what == "gunshot":
+        b = int(parts[1])
+        sim.gunshot(float(wb["x"][b]), float(wb["y"][b]), b)
+        return f"a gunshot at {sim.world.building_label(b)}"
+    if what == "nocordon":
+        sim.traffic.cordon = False
+        return "the county line is open"
+    raise ValueError(f"unknown change: {spec}")
+
+
+def resume(path, out_dir, overrides=(), do=(), days: int | None = None, verbose: bool = True):
+    """Load a checkpoint into a new run folder, apply the changes, and return the sim (call .run())."""
+    from .config import set_override
+    meta, sim = load(path)
+    parent = Path(meta["parent"]) if meta.get("parent") else None
+    out = Path(out_dir)
+    if parent is not None and parent.resolve() == out.resolve():
+        raise ValueError("resume into a new folder: the parent run's log is copied from its own folder")
+    if parent is not None:
+        _copy_parent(parent, out, meta["tick"], meta["day"])
+    sim.verbose = verbose
+    sim.out_dir = out
+    sim.log = EventLog(out, lambda: sim.tick, append=parent is not None)
+    sim.log.counts = dict(meta["counts"])
+    sim.log.n = meta["n"]
+    sim.snap = Snapshots(out, int(sim.cfg.run.snapshot_every_ticks))
+    sim._vis = None
+    changes = []
+    for o in overrides:
+        set_override(sim.cfg, o)
+        changes.append(o)
+    for d in do:
+        changes.append(intervene(sim, d))
+    if days is not None:
+        sim.n_ticks = int(days) * sim.ticks_per_day
+    sim.log.ev("branch", parent=str(parent) if parent else None, day=meta["day"], changes=changes)
+    return sim

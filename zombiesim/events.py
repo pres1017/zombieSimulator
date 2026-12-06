@@ -26,14 +26,15 @@ def _np_default(o):
 
 
 class EventLog:
-    def __init__(self, out_dir: Path | None, clock):
+    def __init__(self, out_dir: Path | None, clock, append: bool = False):
         self.clock = clock
         self.n = 0
         self.counts: dict[str, int] = {}
         self._f = None
         if out_dir is not None:
             out_dir.mkdir(parents=True, exist_ok=True)
-            self._f = gzip.open(out_dir / "events.jsonl.gz", "wt", encoding="utf-8", compresslevel=5)
+            # append: a branched run continues the log its parent wrote (a second gzip member)
+            self._f = gzip.open(out_dir / "events.jsonl.gz", "at" if append else "wt", encoding="utf-8", compresslevel=5)
 
     def ev(self, _k: str, **kw) -> None:
         kind = _k

@@ -22,6 +22,7 @@ from scipy.spatial import cKDTree
 
 from . import combat, population, zombies
 from .hordes import Hordes
+from .intents import Intents
 from .actions import Actions
 from .ai import AI
 from .constants import *  # noqa: F403
@@ -152,6 +153,7 @@ class Sim:
         self.snap = Snapshots(self.out_dir, int(cfg.run.snapshot_every_ticks))
         self.social = Social(self)
         self.hordes = Hordes(self)
+        self.intents = Intents(self)
         self.actions = Actions(self)
         self.ai = AI(self)
         if self.out_dir:
@@ -223,10 +225,14 @@ class Sim:
                 f.write(json.dumps(rec, separators=(",", ":")) + "\n")
 
     # ================================================================ main loop
-    def run(self) -> dict:
+    def run(self, checkpoint_days: int = 0) -> dict:
         t0 = time.time()
         every = int(self.cfg.run.progress_every_ticks)
         while self.tick < self.n_ticks:
+            if checkpoint_days and self.out_dir and self.tick and self.minute_of_day < self.dt_min / 2 \
+                    and self.day % checkpoint_days == 0:
+                from .checkpoint import save
+                save(self, self.out_dir / "checkpoints" / f"day_{self.day:03d}.pkl.gz")
             self.step()
             if self.verbose and every and self.tick % every == 0:
                 self._progress(t0)
@@ -1277,6 +1283,8 @@ class Sim:
         if b != H.home[p]:
             self.social.learn(p, b, "visited")
         a = int(H.action[p])
+        if p in self.intents.of and self.intents.arrived(p, b):
+            a = -1
         if a == A_SCAVENGE:
             self._loot(p, b)
         elif a == A_SEEK_MEDICAL:
@@ -1298,6 +1306,8 @@ class Sim:
             saved = [m for m in g.members if H.alive[m] and m != p]
             H.saves[p] += len(saved)
             self.log.ev("led_out", a=p, n=len(saved), people=saved, bld=b)
+            for m in saved[:20]:
+                self.intents.owe(m, p, "led me out")
             self.social.dissolve(g)
         # join the family group already here
         for m in H.hh_members[H.hh[p]]:
@@ -1340,6 +1350,8 @@ class Sim:
                 if H.group[taker] >= 0:
                     self.social.join(int(H.group[taker]), c, log=False)
                 self.log.ev("found_child", a=taker, b=c, family=bool(H.hh[taker] == H.hh[c]) or None)
+                if H.hh[taker] != H.hh[c]:
+                    self.intents.owe(c, taker, "found me")
                 self.social.adjust(c, taker, 3.0, "found me")
                 continue
             b = self.nearest_shelter(c, radius=1500.0)
@@ -1396,6 +1408,7 @@ class Sim:
             self._refused.setdefault(p, set()).add(b)
         if ok:
             self.social.adjust(p, host, 2.0, "took me in")
+            self.intents.owe(p, host, "took me in")
             self.social.adjust(host, p, 0.5, "took them in")
             g = self.social.groups.get(int(H.group[host]))
             if g is None:
@@ -1403,6 +1416,7 @@ class Sim:
             self.social.join(g.gid, p)
         else:
             self.social.adjust(p, host, -1.5, "shut the door on me")
+            self.intents.left_out(p, host, "shut the door on them")
         return ok
 
     def _loot(self, p: int, b: int, meds_only: bool = False) -> None:
@@ -1490,6 +1504,8 @@ class Sim:
         self.social.adjust(p, medic, 1.2, "treated me")
         self.social.adjust(medic, p, 0.4, "treated them")
         self.log.ev("treated", a=medic, b=p, bld=b)
+        if H.wound_inf[p] or float(H.injury[p]) > 3:
+            self.intents.owe(p, medic, "treated my wound")
 
     def reach_county_line(self, i: int, ex: int) -> None:
         H = self.H
@@ -1504,6 +1520,8 @@ class Sim:
         self.escape(i, name)
         for f in party:
             self.escape(f, name)
+        if i in self.intents.of:
+            self.intents.close(i, "left")
 
     def escape(self, p: int, name: str) -> None:
         H = self.H
@@ -1545,6 +1563,7 @@ class Sim:
         H.moving[p] = False
         self.actions.tow[p] = -1
         self.social.member_died(p)
+        self.intents.on_death(p)
         who = {}
         if by_zombie >= 0:
             who = {"z": int(by_zombie), "zp": int(self.Z.person[by_zombie])}
@@ -1684,10 +1703,42 @@ class Sim:
         for p in np.flatnonzero(live & (H.hunger > cfg.hunger_death_days)):
             self.kill(int(p), D_STARVED)
 
+    def _share(self, live, have, need_mask, meal: float) -> None:
+        """People in the same building and the same group (or household) share what they carry."""
+        H = self.H
+        inside = live & (H.mode == M_INSIDE) & (H.b >= 0)
+        need = np.flatnonzero(inside & need_mask & (have < meal))
+        if len(need) == 0:
+            return
+        hold = np.flatnonzero(inside & (have > 2 * meal))
+        if len(hold) == 0:
+            return
+        nb = np.int64(self.world.n_b)
+        key = np.where(H.group >= 0, H.group.astype(np.int64), np.int64(H.n) + H.hh.astype(np.int64)) * nb + H.b
+        kn, kh = key[need], key[hold]
+        common = np.intersect1d(kn, kh)
+        if len(common) == 0:
+            return
+        need = need[np.isin(kn, common)]
+        hold = hold[np.isin(kh, common)]
+        kn, kh = key[need], key[hold]
+        spare = (have[hold] - meal).astype(np.float64)
+        u, inv_h = np.unique(kh, return_inverse=True)
+        pool = np.bincount(inv_h, weights=spare)
+        inv_n = np.searchsorted(u, kn)
+        want = np.bincount(inv_n, minlength=len(u)) * float(meal)
+        frac = np.minimum(1.0, pool / np.maximum(want, 1e-9))        # share of each need that can be met
+        give = frac[inv_n] * meal
+        have[need] += give.astype(have.dtype)
+        taken = np.minimum(pool, want)                                 # taken from holders pro rata
+        have[hold] -= (spare * (taken / np.maximum(pool, 1e-9))[inv_h]).astype(have.dtype)
+
     def _eat_drink(self, live) -> None:
         H = self.H
         wb = self.world.b
         meal = 0.25
+        self._share(live, H.water, H.thirst > 0.25, meal)
+        self._share(live, H.food, H.hunger > 0.25, meal)
         # eat: carried food first, then the building's stores (shared)
         hungry = live & (H.hunger > 0)
         own = hungry & (H.food >= meal)
@@ -1825,6 +1876,7 @@ class Sim:
             self.social.raid_watch()
         if self.tick % 6 == 1:
             self._strays()
+        self.intents.step()
         if abs(self.minute_of_day - 20 * 60) < self.dt_min / 2:
             self.social.radio_hour()
         # calls for help when the dead are closing in

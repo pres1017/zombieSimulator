@@ -27,7 +27,8 @@ RAID_KINDS = {"raid", "raid_planned", "raid_end", "raid_turn_back"}
 RAID_FAMILY_CAP = 14
 
 # Moments where being merely named (a party list, the people led out) also counts, at 40%.
-SHARED = {"help", "led_out", "raid", "raid_end", "raid_turn_back", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave"}
+SHARED = {"help", "led_out", "raid", "raid_end", "raid_turn_back", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave",
+          "left_behind", "waited_for", "found_child", "bond", "held_door", "errand_end"}
 
 MOMENT_WEIGHTS = {
     "help": 8, "led_out": 6, "raid": 6, "raid_planned": 4, "decoy": 20, "isolate": 6, "locked_away": 6,
@@ -37,11 +38,14 @@ MOMENT_WEIGHTS = {
     "lifts": 2, "new_leader": 2, "group_leave": 1.5, "roadblock_overrun": 3, "abandon_car": 1,
     "learn_rule": 2, "wound_infected": 2, "breach": 3, "boat": 2, "start": 6,
     "raid_end": 4, "raid_turn_back": 3,
+    "errand": 1.5, "errand_end": 2, "left_behind": 6, "waited_for": 3, "guilt": 4, "grief": 3, "bond": 3,
+    "found_child": 5, "held_door": 18, "owe": 0.5,
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
         "abandon_car": 2, "learn_rule": 2, "turned_back_cordon": 4, "offroad": 10, "enclave": 10,
-        "gate_policy": 6, "rules": 3, "raid": 12, "walked_out": 5, "help": 16, "led_out": 12}
+        "gate_policy": 6, "rules": 3, "raid": 12, "walked_out": 5, "help": 16, "led_out": 12,
+        "errand": 4, "errand_end": 8, "waited_for": 6, "owe": 2, "bond": 6, "grief": 6}
 
 
 class Gazetteer:
@@ -434,6 +438,90 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         return None
     if k == "radio_pair":
         return f"Gets a radio link with {nm(other if e['a'] == me else e['a'])}."
+    s = new_sentence(e, nm, gz)
+    if s and e.get("a") == me and s.startswith(nm(me) + " "):
+        s = s[len(nm(me)) + 1:]
+        s = s[0].upper() + s[1:]
+    return s
+
+
+ERRAND_WHAT = {"water": "water", "food": "food", "meds": "medicine"}
+ERRAND_END = {"back": "comes back with {what}", "empty": "comes back with nothing", "gave_up": "never comes back with the {what}",
+              "died": "dies before getting back with the {what}", "left": "leaves the county instead of coming back",
+              "bitten": "is bitten on the way for {what} and never finishes it"}
+
+
+def horde_drawn(d: dict | None, nm, gz) -> str:
+    """'drawn by gunshots Dale Ruiz fired at the gun shop' from a horde's `drawn` record."""
+    if not d:
+        return ""
+    snd = {"gunshot": "gunshots", "scream": "screams", "dog_bark": "a barking dog", "generator": "a generator",
+           "engine_idle": "idling engines", "car_alarm": "a car alarm", "air_horn": "an air horn", "hammering": "hammering",
+           "tin_cans": "a string of cans", "combine": "a combine", "house_light": "a lit window", "floodlight": "floodlights",
+           "breach": "a door giving way", "siren": "a siren", "talking": "voices"}.get(d.get("sound"), d.get("sound", "noise"))
+    who = f" {nm(d['by'])} made" if d.get("by") is not None else ""
+    where = f" at {gz.building(d['bld'])}" if d.get("bld") is not None else ""
+    return f"drawn by {snd}{who}{where}"
+
+
+def new_sentence(e: dict, nm, gz) -> str | None:
+    """Third-person lines for the events added with hordes, errands and bonds (miner and director)."""
+    k = e["k"]
+    bld = gz.building(e.get("bld")) if "bld" in e else None
+    other = e.get("b")
+    if k == "errand":
+        what = ERRAND_WHAT.get(e["what"], e["what"])
+        ppl = e.get("people") or []
+        for_ = (f" for {nm(e['patient'])}" if e.get("patient") is not None
+                else f" for {' and '.join(nm(p) for p in ppl)}" if 0 < len(ppl) <= 2
+                else f" for the {e['n']} at {bld}" if e.get("n") else "")
+        lead = f"{nm(e['sent_by'])} sends {nm(e['a'])}" if e.get("sent_by") is not None else f"{nm(e['a'])} goes"
+        return f"{lead} out for {what}{for_} ({e.get('days_left')} days left), to {gz.building(e.get('to'))}."
+    if k == "errand_end":
+        what = ERRAND_WHAT.get(e["what"], e["what"])
+        txt = ERRAND_END.get(e["outcome"], e["outcome"]).format(what=what)
+        return f"{nm(e['a'])} {txt}" + (f" ({e['days']} days)." if e.get("days") else ".")
+    if k == "owe":
+        return f"{nm(e['a'])} owes {nm(other)} ({e.get('why')})."
+    if k == "guilt":
+        return f"{nm(other)} dies, and {nm(e['a'])} carries it: they {e.get('why')}."
+    if k == "grief":
+        return f"{nm(e['a'])} loses {nm(other)}."
+    if k == "bond":
+        return f"{nm(e['a'])} and {nm(other)} have become close ({e.get('why')})."
+    if k == "bond_broken":
+        return f"{nm(e['a'])} and {nm(other)} fall out ({e.get('why')})."
+    if k == "left_behind":
+        return f"With the dead closing in, {nm(e['a'])} leaves {nm(other)} behind."
+    if k == "waited_for":
+        return f"With the dead closing in, {nm(e['a'])} slows down for {nm(other)}."
+    if k == "stranded":
+        return f"{nm(e['a'])} is outside alone, with nobody leading them."
+    if k == "found_child":
+        return f"{nm(e['a'])} finds {nm(other)} alone and takes them along."
+    if k == "held_door":
+        n = len(e.get("people") or [])
+        return f"{nm(e['a'])} holds the door at {bld} so {n} others can get out."
+    if k.startswith("horde_"):
+        h = f"horde {e.get('h')}"
+        why = horde_drawn(e.get("drawn"), nm, gz)
+        why = f", {why}" if why else ""
+        if k == "horde_formed":
+            return f"A horde of {e['n']} gathers at {e['place']}{why}."
+        if k == "horde_split":
+            return f"{e['n']} of the dead break off from horde {e['frm']} at {e['place']}{why}."
+        if k == "horde_merged":
+            return f"Horde {e['h']} ({e['n']}) joins horde {e['into']} near {e['place']}."
+        if k == "horde_grew":
+            return f"Horde {e['h']} is {e['n']} strong now, near {e['place']}."
+        if k == "horde_moved":
+            h_ = e.get("hours") or 0
+            dur = f"over {h_ / 24:.0f} days" if h_ >= 48 else f"in {h_} hours"
+            return f"Horde {e['h']} ({e['n']}) moves {e['km']} km from {e['frm']} to {e['to']} {dur}{why}."
+        if k == "horde_siege":
+            return f"{e['n']} of {h} press on {e.get('name') or bld}, with {e['inside']} people inside{why}."
+        if k == "horde_dispersed":
+            return f"Horde {e['h']} thins out near {e['place']} after {e.get('days')} days (it was {e.get('peak')} strong)."
     return None
 
 

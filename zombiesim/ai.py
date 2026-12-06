@@ -406,6 +406,11 @@ class AI:
                 H.decide_now[i] = False
                 H.next_decide[i] = sim.tick + 12
                 return
+        # someone fetching for others keeps going unless the dead are right there (intents._watch steers them)
+        if i in sim.intents.of and sim.threat[i] < 1.0 and (H.moving[i] or H.mode[i] == M_VEHICLE):
+            H.decide_now[i] = False
+            H.next_decide[i] = sim.tick + 12
+            return
         # a follower with nothing threatening them just keeps following
         if g >= 0 and H.action[i] == A_FOLLOW and sim.threat[i] < 0.5 and H.mode[i] != M_VEHICLE                 and not (H.infected[i] and H.knows_bitten[i]):
             grp = sim.social.groups.get(g)

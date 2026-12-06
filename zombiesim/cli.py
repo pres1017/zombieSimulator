@@ -22,7 +22,7 @@ def cmd_run(args) -> None:
     cfg = _cfg(args)
     out = Path(args.out or Path(cfg.run.out_dir) / f"seed_{cfg.run.seed:04d}")
     sim = Sim(cfg, out_dir=out)
-    s = sim.run()
+    s = sim.run(checkpoint_days=args.checkpoint_every or 0)
     print(f"\nDone in {s['elapsed_s']}s. Living {s['living']:,} of {s['population']:,}; "
           f"zombies {s['zombies']:,}; escaped {s['escaped']:,}. Log in {out}")
     if not args.no_mine:
@@ -76,6 +76,24 @@ def cmd_mine(args) -> None:
     print_report(mine_run(Path(args.run), top=args.top))
 
 
+def cmd_resume(args) -> None:
+    from .checkpoint import resume
+    out = Path(args.out)
+    sim = resume(args.checkpoint, out, overrides=args.set or [], do=args.do or [], days=args.days)
+    s = sim.run(checkpoint_days=args.checkpoint_every or 0)
+    print(f"\nDone in {s['elapsed_s']}s. Living {s['living']:,} of {s['population']:,}; "
+          f"zombies {s['zombies']:,}; escaped {s['escaped']:,}. Log in {out}")
+    if not args.no_mine:
+        from .miner import mine_run, print_report
+        print_report(mine_run(out, top=args.top))
+
+
+def cmd_direct(args) -> None:
+    from .director import direct
+    for f in direct(Path(args.run), person=args.person, cast_size=args.cast, stories=args.stories, out_dir=args.out):
+        print(f"Wrote {f}")
+
+
 def cmd_map(args) -> None:
     from .render import render_map
     out = render_map(Path(args.run), day=args.day, out=args.out)
@@ -109,6 +127,7 @@ def main(argv=None) -> None:
     r.add_argument("--out", "-o")
     r.add_argument("--top", type=int, default=8)
     r.add_argument("--no-mine", action="store_true")
+    r.add_argument("--checkpoint-every", type=int, default=0, help="save a checkpoint every N days (see resume)")
     r.set_defaults(fn=cmd_run)
 
     s = sub.add_parser("sweep", help="run many seeds at lower detail and rank them")
@@ -125,6 +144,25 @@ def main(argv=None) -> None:
     m.add_argument("--top", type=int, default=10)
     m.add_argument("--person", type=int, help="print one person's full story")
     m.set_defaults(fn=cmd_mine)
+
+    rs = sub.add_parser("resume", help="branch a run from a checkpoint, with one change (see checkpoint.py)")
+    rs.add_argument("checkpoint")
+    rs.add_argument("--out", "-o", required=True, help="new run folder")
+    rs.add_argument("--set", "-s", action="append", help="config override, e.g. -s zombies.shamble_mps=0.5")
+    rs.add_argument("--do", action="append", help="a one-off change: kill:ID, cure:ID, arm:ID, move:ID:BLD, supply:BLD, gunshot:BLD, nocordon")
+    rs.add_argument("--days", type=int, help="run to this day (default: the parent's length)")
+    rs.add_argument("--checkpoint-every", type=int, default=0)
+    rs.add_argument("--top", type=int, default=10)
+    rs.add_argument("--no-mine", action="store_true")
+    rs.set_defaults(fn=cmd_resume)
+
+    dr = sub.add_parser("direct", help="pick a cast whose stories are tied together and tell it in chapters")
+    dr.add_argument("run")
+    dr.add_argument("--person", type=int, help="the lead (default: the miner's top lives)")
+    dr.add_argument("--cast", type=int, default=8, help="how many people in the cast")
+    dr.add_argument("--stories", type=int, default=1, help="how many stories, each with a different cast")
+    dr.add_argument("--out", "-o", help="folder for story_<id>.md/.json (default: the run folder)")
+    dr.set_defaults(fn=cmd_direct)
 
     mp = sub.add_parser("map", help="render a PNG map of a run (needs matplotlib)")
     mp.add_argument("run")
