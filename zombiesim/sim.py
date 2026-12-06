@@ -21,6 +21,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import combat, population, zombies
+from .hordes import Hordes
 from .actions import Actions
 from .ai import AI
 from .constants import *  # noqa: F403
@@ -127,6 +128,10 @@ class Sim:
         self.pending_lures: list = []
         self.help_calls: list[dict] = []
         self.cordon_heard = np.zeros(H.n, bool)
+        self.last_treated = np.full(H.n, -10**6, np.int32)
+        self._host_refused: dict = {}          # (host, person) -> tick the door was last shut on them
+        self._stray_logged: set = set()
+        self.noises: list = []         # (tick, x, y, kind, who, building) of loud noises, trimmed daily
         self.saw = np.zeros(H.n, bool)          # first-hand witnesses
         self.saw_turn = np.zeros(H.n, bool)     # has watched a bitten person die and get up
         self.threat_prev = np.zeros(H.n, np.float32)
@@ -146,6 +151,7 @@ class Sim:
         self.log = EventLog(self.out_dir, lambda: self.tick)
         self.snap = Snapshots(self.out_dir, int(cfg.run.snapshot_every_ticks))
         self.social = Social(self)
+        self.hordes = Hordes(self)
         self.actions = Actions(self)
         self.ai = AI(self)
         if self.out_dir:
@@ -243,6 +249,7 @@ class Sim:
         zombies.step(self)                        # 3
         self._recount_zombies()
         zombies.buildings_step(self)
+        self.hordes.step()
         self._recount_occupancy()                 # 4
         self._perceive()
         self._routine()
@@ -504,18 +511,37 @@ class Sim:
                 return True
         return False
 
-    def gunshot(self, x: float, y: float, b: int = -1) -> None:
+    def gunshot(self, x: float, y: float, b: int = -1, who: int = -1) -> None:
         r, loud = self.cfg.sound.gunshot
         self.sound.emit(x, y, r, loud, self.SND["gunshot"], b)
         self.counters["shots"] += 1
+        self.note_noise("gunshot", x, y, who, b)
         if b >= 0:
             self.b_noise_tick[b] = self.tick
 
-    def scream(self, x: float, y: float, b: int = -1) -> None:
+    def scream(self, x: float, y: float, b: int = -1, who: int = -1) -> None:
         r, loud = self.cfg.sound.scream
         self.sound.emit(x, y, r, loud, self.SND["scream"], b)
+        self.note_noise("scream", x, y, who, b)
         if b >= 0:
             self.b_noise_tick[b] = self.tick
+
+    def note_noise(self, kind: str, x: float, y: float, who: int = -1, b: int = -1) -> None:
+        """Remember who made a loud noise where, so a horde it draws can be traced back to them."""
+        self.noises.append((self.tick, float(x), float(y), self.SND.get(kind, -1), int(who), int(b)))
+
+    def noise_source(self, k: int, x: float, y: float, t: int):
+        """The remembered noise of kind k nearest (x, y) around tick t: (who, b) or None."""
+        best, bd = None, 250.0
+        for (tt, nx_, ny_, kk, who, b) in reversed(self.noises):
+            if tt < t - 6:
+                break
+            if kk != k or tt > t + 1:
+                continue
+            d = math.hypot(nx_ - x, ny_ - y)
+            if d < bd:
+                best, bd = (who, b), d
+        return best
 
     # ================================================================ indexes
     def _recount_occupancy(self) -> None:
@@ -952,6 +978,11 @@ class Sim:
         wb = self.world.b
         known = np.array(sorted(self.social.known_places(i)), dtype=np.int64)
         near = self._cands_near(i, 900.0)
+        if water and self.tick >= self.water_fail_tick:
+            # everyone knows where the creek or the stock pond is: walk out to it
+            far = self._cands_near(i, 4000.0)
+            if len(far):
+                near = np.concatenate([near, far[self.b_near_water[far] | self.world.b["well"][far]]])
         cand = np.unique(np.concatenate([known, near])) if len(near) else known
         cand = cand[(cand != H.b[i]) & (wb["type"][cand] != B_BUNKER) & (self.b_occ[cand] < 2 * wb["cap"][cand])]
         refused = getattr(self, "_refused", {}).get(i)
@@ -1233,6 +1264,14 @@ class Sim:
                 return
         self.move_inside(p, b, 0 if int(wb["floors"][b]) <= 1 else int(self.rng.integers(0, wb["floors"][b])))
         self.actions.tow[p] = -1
+        # whoever they led here comes inside with them: a family isn't split at the door
+        for f in np.flatnonzero(self.actions.tow == p):
+            f = int(f)
+            self.actions.tow[f] = -1
+            H.moving[f] = False
+            H.decide_now[f] = True
+            if H.alive[f] and H.mode[f] == M_WALK:
+                self.move_inside(f, b, int(H.floor[p]))
         vis = H.visited.setdefault(p, set())
         vis.add(int(wb["type"][b]))
         if b != H.home[p]:
@@ -1274,6 +1313,39 @@ class Sim:
             by = g.leader if g is not None and g.leader != p and H.b[g.leader] == b else p
             self.actions.lock_away(p, int(by))
 
+    def _strays(self) -> None:
+        """Young children who are outdoors with nobody leading them."""
+        H = self.H
+        lost = np.flatnonzero(H.alive & H.dependent & (H.mode == M_WALK) & ~H.moving & (self.actions.tow < 0))
+        if len(lost) == 0:
+            return
+        grown = np.flatnonzero(H.alive & ~H.dependent & (H.age >= 16) & (H.mode == M_WALK) & H.aware)
+        for c in lost:
+            c = int(c)
+            x, y = float(H.x[c]), float(H.y[c])
+            if c not in self._stray_logged:
+                self._stray_logged.add(c)
+                self.log.ev("stranded", a=c, x=round(x), y=round(y))
+            taker = -1
+            if len(grown):
+                d = np.hypot(H.x[grown] - x, H.y[grown] - y)
+                fam = H.hh[grown] == H.hh[c]
+                score = d - fam * 1000.0
+                k = int(np.argmin(score))
+                if d[k] < 300:
+                    taker = int(grown[k])
+            if taker >= 0:
+                self.actions.tow[c] = taker
+                H.moving[c] = True
+                if H.group[taker] >= 0:
+                    self.social.join(int(H.group[taker]), c, log=False)
+                self.log.ev("found_child", a=taker, b=c, family=bool(H.hh[taker] == H.hh[c]) or None)
+                self.social.adjust(c, taker, 3.0, "found me")
+                continue
+            b = self.nearest_shelter(c, radius=1500.0)
+            if b >= 0:
+                self.actions.travel(c, b)
+
     def _left_outside(self, p: int, b: int) -> None:
         H = self.H
         H.mode[p] = M_WALK
@@ -1283,20 +1355,18 @@ class Sim:
         H.y[p] = self.world.b["y"][b] + self.rng.uniform(-25, 25)
         H.decide_now[p] = True
         H.target_b[p] = -1
-        for f in np.flatnonzero(self.actions.tow == p):
-            self.actions.tow[f] = -1
-            H.moving[f] = False
-            H.decide_now[f] = True
 
     def _host(self, b: int, p: int):
         H = self.H
         wb = self.world.b
         if int(wb["type"][b]) not in RESIDENTIAL or b == H.home[p]:
             return None
-        res = [q for q in self.people_in(b) if H.home[q] == b and not H.dependent[q] and H.aware[q]]
+        here = self.people_in(b)
+        res = [q for q in here if H.home[q] == b and not H.dependent[q] and H.aware[q]]
         if not res:
             return None
-        if any(H.hh[q] == H.hh[p] for q in res):
+        # family already inside (living here or sheltering here): nobody asks
+        if any(H.hh[q] == H.hh[p] for q in here):
             return None
         if H.group[p] >= 0 and any(H.group[q] == H.group[p] for q in res):
             return None
@@ -1308,10 +1378,18 @@ class Sim:
         tr = self.social.get(host, p)
         skill = max(float(H.medical[p]), float(H.farming[p]), float(H.mechanic[p]), float(H.fitness[p]) * 0.8)
         food_ok = float(self.world.b["food"][b]) / max(1, self.b_occ[b] + 1) > 10
+        # the same door, asked again within a day: the answer hasn't changed
+        last = self._host_refused.get((host, p), -10**9)
+        if self.tick - last < self.ticks_per_day:
+            return False
         p_ok = 0.15 + comp / 12 + (tr - 3) / 10 + (skill - 5) / 20 + (0.15 if food_ok else -0.2)
+        if H.age[p] < 13:
+            p_ok += 0.5                       # a child at the door
         if H.infected[p] and H.knows_bitten[p] and self.rng.random() < 0.3:
             p_ok -= 0.5
         ok = self.rng.random() < p_ok
+        if not ok:
+            self._host_refused[(host, p)] = self.tick
         self.log.ev("took_in" if ok else "refused", a=host, b=p, bld=b)
         if not ok:
             self._refused = getattr(self, "_refused", {})
@@ -1343,6 +1421,12 @@ class Sim:
                 wb["water"][b] -= ww
                 H.water[p] += ww
                 took["water"] = round(ww, 1)
+            if self.has_water(b) and H.water[p] < 4.0 * n_carry:
+                # a pond, a well, a tap that still runs: fill every jug they can carry
+                fill = 4.0 * n_carry - float(H.water[p])
+                H.water[p] += fill
+                took["water"] = round(took.get("water", 0.0) + fill, 1)
+                took["source"] = "well" if wb["well"][b] else "creek" if self.b_near_water[b] else "tap"
             if wb["ammo"][b] > 0 and (H.gun[p] or wb["guns"][b] > 0):
                 a = min(float(wb["ammo"][b]), 300.0)
                 wb["ammo"][b] -= a
@@ -1387,6 +1471,10 @@ class Sim:
     def _treat(self, medic: int, p: int) -> None:
         H = self.H
         wb = self.world.b
+        # a wound is dressed, then left to heal: no re-dressing it every half hour
+        if self.tick - int(self.last_treated[p]) < self.ticks_per_day // 4 and not H.wound_inf[p]:
+            return
+        self.last_treated[p] = self.tick
         b = int(H.b[medic])
         has_meds = H.meds[medic] > 0 or H.meds[p] > 0 or (b >= 0 and wb["meds"][b] > 0)
         if H.wound_inf[p] and has_meds:
@@ -1406,12 +1494,16 @@ class Sim:
     def reach_county_line(self, i: int, ex: int) -> None:
         H = self.H
         name = self.world.exits[ex]["name"] if 0 <= ex < len(self.world.exits) else "county line"
+        party = [int(f) for f in np.flatnonzero(self.actions.tow == i) if H.alive[f]]
+        # one roll for the whole party: soldiers don't let the parents through and keep the children
         if self.traffic.cordon and self.rng.random() > float(H.survival[i]) / 25:
             self.cordon_heard[i] = True
-            self.log.ev("turned_back_cordon", a=i, exit=name)
+            self.log.ev("turned_back_cordon", a=i, exit=name, people=party or None)
             H.decide_now[i] = True
             return
         self.escape(i, name)
+        for f in party:
+            self.escape(f, name)
 
     def escape(self, p: int, name: str) -> None:
         H = self.H
@@ -1453,8 +1545,14 @@ class Sim:
         H.moving[p] = False
         self.actions.tow[p] = -1
         self.social.member_died(p)
+        who = {}
+        if by_zombie >= 0:
+            who = {"z": int(by_zombie), "zp": int(self.Z.person[by_zombie])}
+            if self.Z.horde[by_zombie] >= 0:
+                who["h"] = int(self.Z.horde[by_zombie])
         self.log.ev("death", a=p, cause=D_NAMES[cause], bld=b if b >= 0 else None,
-                    x=round(float(H.x[p])), y=round(float(H.y[p])), place=self.world.describe_place(float(H.x[p]), float(H.y[p])))
+                    x=round(float(H.x[p])), y=round(float(H.y[p])), place=self.world.describe_place(float(H.x[p]), float(H.y[p])),
+                    **who)
         if cause != D_TURNED and (H.infected[p] or (cause == D_KILLED and self.rng.random() < self.cfg.infection.reanimate_prob)):
             lo, hi = self.cfg.infection.reanimate_delay_min
             t = self.tick + max(1, int(self.rng.uniform(lo, hi) / self.dt_min))
@@ -1475,8 +1573,10 @@ class Sim:
         H.injury[p] = min(10.0, float(H.injury[p]) + 1.5)
         H.decide_now[p] = True
         self.counters["bites"] += 1
+        h = int(self.Z.horde[z]) if z >= 0 else -1
+        zp = int(self.Z.person[z]) if z >= 0 else -1
         self.log.ev("bitten", a=p, z=int(z), bld=int(H.b[p]) if H.b[p] >= 0 else None, timer_min=round(m),
-                    x=round(float(H.x[p])), y=round(float(H.y[p])))
+                    x=round(float(H.x[p])), y=round(float(H.y[p])), h=h if h >= 0 else None, zp=zp if zp >= 0 else None)
 
     def near_miss(self, i: int, n: int) -> None:
         self.H.near_miss[i] += 1
@@ -1499,8 +1599,18 @@ class Sim:
         r, loud = self.cfg.sound.breach
         self.sound.emit(wb["x"][b], wb["y"][b], r, loud, self.SND["breach"], b)
         ppl = self.people_in(b)
+        cause = {}
+        h = self.hordes.at_building(b)
+        if h >= 0:
+            cause["h"] = h
+        Z = self.Z
+        at = np.flatnonzero(Z.alive[:Z.n] & (Z.tb[:Z.n] == b) & (Z.state[:Z.n] == Z_PRESS))
+        if len(at):
+            why = self.hordes.drawn_by(at, self.tick - self.ticks_per_day)
+            if why:
+                cause["drawn"] = why
         self.log.ev("breach", bld=b, pressure=int(self.b_pressure[b]), occupants=ppl[:20], n_inside=len(ppl),
-                    name=self.world.building_label(b))
+                    name=self.world.building_label(b), **cause)
         for p in ppl:
             self.H.decide_now[p] = True
             self.H.fear[p] = min(10.0, float(self.H.fear[p]) + 4)
@@ -1631,6 +1741,7 @@ class Sim:
         wb = self.world.b
         rng = self.rng
         live = np.flatnonzero(H.alive & (H.mode != M_ESCAPED))
+        self.noises = [n for n in self.noises if n[0] > self.tick - 2 * self.ticks_per_day]
         # chronic illness
         chron = live[H.chronic[live]]
         for p in chron:
@@ -1712,6 +1823,8 @@ class Sim:
             self.social.gossip()
         if self.tick % 6 == 3:
             self.social.raid_watch()
+        if self.tick % 6 == 1:
+            self._strays()
         if abs(self.minute_of_day - 20 * 60) < self.dt_min / 2:
             self.social.radio_hour()
         # calls for help when the dead are closing in

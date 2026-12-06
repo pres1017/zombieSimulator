@@ -148,7 +148,7 @@ def resolve(sim, i: int, attackers: np.ndarray, indoors: bool) -> None:
         p_hit = min(0.85, 0.18 + 0.065 * float(H.firearm[i])) * (0.75 if sim.is_night else 1.0) * max(skill_mult, 0.4)
         kills = min(k, int(rng.binomial(shots, p_hit)))
         H.ammo[i] -= shots
-        sim.gunshot(float(H.x[i]), float(H.y[i]), int(H.b[i]))
+        sim.gunshot(float(H.x[i]), float(H.y[i]), int(H.b[i]), who=i)
     elif fighting:
         p_k = (0.03 + 0.035 * float(H.melee[i])) * skill_mult
         kills = min(k, 3, int(rng.binomial(k, p_k)))
@@ -194,7 +194,7 @@ def resolve(sim, i: int, attackers: np.ndarray, indoors: bool) -> None:
     if rng.random() < p_any:
         biter = int(attackers[kills + rng.integers(r)])
         Z.kills[biter] += 1
-        sim.scream(float(H.x[i]), float(H.y[i]), int(H.b[i]))
+        sim.scream(float(H.x[i]), float(H.y[i]), int(H.b[i]), who=i)
         extra = max(0, r - 2)
         p_dead = 1.0 - (1.0 - cfg.kill_outright_per_extra) ** extra
         if not H.mobile[i] or not awake:

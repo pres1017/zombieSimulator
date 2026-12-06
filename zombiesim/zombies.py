@@ -42,6 +42,13 @@ class Zombies:
         self.turned_tick = np.zeros(cap, np.int32)
         self.kills = np.zeros(cap, np.int32)
         self.bites_this_tick = np.zeros(cap, np.int8)
+        self.horde = np.full(cap, -1, np.int32)   # the horde it was last counted in (see hordes.py)
+        # the last sound or light that set it walking: kind, where, when
+        self.lure_k = np.full(cap, -1, np.int16)
+        self.lure_x = np.zeros(cap, np.float32)
+        self.lure_y = np.zeros(cap, np.float32)
+        self.lure_t = np.full(cap, -10**6, np.int32)
+        self.lure_b = np.full(cap, -1, np.int32)
 
     def spawn(self, x, y, b, floor, person, tick) -> int:
         i = self.n
@@ -89,7 +96,7 @@ def step(sim) -> None:
     # ------------------------------------------------------------ hearing
     if len(io):
         Z.interest[io] *= cfg.interest_decay_per_tick
-        lev, sx, sy, sb, _ = sim.sound.sample(Z.x[io], Z.y[io])
+        lev, sx, sy, sb, sk = sim.sound.sample(Z.x[io], Z.y[io])
         st = Z.state[io]
         hear = (lev > cfg.hear_threshold) & (lev > Z.interest[io] * 1.05) & (st != Z_PURSUE)
         same = (st == Z_PRESS) & (sb >= 0) & (sb == Z.tb[io]) & (lev > cfg.hear_threshold)
@@ -103,11 +110,16 @@ def step(sim) -> None:
             Z.tb[ii] = sb[new]
             Z.interest[ii] = lev[new]
             Z.state[ii] = Z_SEEK
+            Z.lure_k[ii] = sk[new]
+            Z.lure_x[ii] = sx[new]
+            Z.lure_y[ii] = sy[new]
+            Z.lure_t[ii] = sim.tick
+            Z.lure_b[ii] = sb[new]
         if sim.is_night:
             quiet = (~hear) & ((st == Z_IDLE) | (st == Z_DRIFT)) & (lev < cfg.hear_threshold)
             iq = io[quiet]
             if len(iq):
-                ll, lx, ly, lb, _ = sim.light.sample(Z.x[iq], Z.y[iq])
+                ll, lx, ly, lb, lk = sim.light.sample(Z.x[iq], Z.y[iq])
                 see = ll > cfg.hear_threshold
                 jj = iq[see]
                 if len(jj):
@@ -116,6 +128,11 @@ def step(sim) -> None:
                     Z.tb[jj] = lb[see]
                     Z.interest[jj] = ll[see] * 0.5
                     Z.state[jj] = Z_SEEK
+                    Z.lure_k[jj] = lk[see]
+                    Z.lure_x[jj] = lx[see]
+                    Z.lure_y[jj] = ly[see]
+                    Z.lure_t[jj] = sim.tick
+                    Z.lure_b[jj] = lb[see]
         # last of all, the moan of a crowd somewhere else: the lowest-priority sound there is
         st2 = Z.state[io]
         calm = (~hear) & ((st2 == Z_IDLE) | (st2 == Z_DRIFT)) & (lev < cfg.hear_threshold)

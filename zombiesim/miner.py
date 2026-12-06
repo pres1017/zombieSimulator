@@ -23,6 +23,9 @@ from .constants import B_NAMES
 
 LIST_KEYS = ("people", "members", "party", "defenders", "occupants", "deputies", "told", "lost", "objectors")
 
+RAID_KINDS = {"raid", "raid_planned", "raid_end", "raid_turn_back"}
+RAID_FAMILY_CAP = 14
+
 # Moments where being merely named (a party list, the people led out) also counts, at 40%.
 SHARED = {"help", "led_out", "raid", "raid_end", "raid_turn_back", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave"}
 
@@ -235,7 +238,10 @@ def mine_run(run_dir: Path, top: int = 10) -> dict:
         score += min(15, r["against_odds"]) * 0.8 + min(10, cut[i]) * 0.5
         score += math.log1p(r["kills"]) * 2.0 + r["saves"] * 2.5 + math.log1p(r["near_miss"]) * 1.2
         mm = moments.get(i, {})
-        score += sum(min(v, CAPS.get(k, 40)) for k, v in mm.items())
+        capped = {k: min(v, CAPS.get(k, 40)) for k, v in mm.items()}
+        # one story thread, however many events it has: raids count once, as a family
+        raid_part = sum(v for k, v in capped.items() if k in RAID_KINDS)
+        score += sum(v for k, v in capped.items() if k not in RAID_KINDS) + min(raid_part, RAID_FAMILY_CAP)
         if i in safety_deaths and rich is not None:
             x, y = safety_deaths[i]
             if x is not None and len(rich) and float(np.min(np.hypot(rx - x, ry - y))) < 120:
@@ -343,6 +349,8 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         return None
     if k == "scavenged":
         got = ", ".join(f"{v} {kk}" for kk, v in e.items() if kk in ("food", "water", "meds", "ammo", "chronic"))
+        if e.get("source") in ("creek", "well"):
+            return f"Fills jugs at the {'pond' if e['source'] == 'creek' else 'well'} by {bld}."
         return f"Takes {got} from {bld}."
     if k == "took_in":
         return f"{nm(e['a'])} takes in {nm(other)} at {bld}." if True else None

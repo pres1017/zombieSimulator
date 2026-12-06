@@ -86,6 +86,10 @@ zombies:
   moan_interest: 0.3            # moans are the weakest pull: any real sound wins
   cohesion_prob: 0.0            # per tick, an idle zombie may start toward denser crowds nearby
   cohesion_radius_cells: 5      # how far (in 100 m cells) it senses the crowd
+  horde_min_size: 60            # a crowd this big that holds together for 6 hours gets a name (hordes.py)
+  horde_cell_m: 250             # counted on a grid this coarse; touching cells with 3+ dead are one crowd
+  horde_cell_min: 3
+  horde_move_log_m: 2000        # log a horde's move each time it has gone this far
   cohesion_min_gradient: 4      # ignore tiny differences in density
   climb_floor_prob: 0.35
   enter_rate_per_tick: 25       # how many can squeeze through a breach per tick
@@ -142,6 +146,9 @@ social:
   enclave_min_size: 14
   enclave_min_households: 3
   enclave_settle_days: 1.5
+  enclave_min_food_days: 10       # food per head (stores + packs) before people dig in as a community
+  # buildings a crowd can hold: walls, few windows, a gate (no houses, sheds, offices)
+  enclave_buildings: [grocery, store, gunshop, hospital, school, church, factory, depot, sheriff, fire, motel, farmhouse, cabin]
   raid_food_days_threshold: 45
 
 story:

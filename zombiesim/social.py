@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import constants as K
+
 from .constants import (A_FOLLOW, A_RAID, A_STAY, M_VEHICLE, B_DEPOT, B_FARMHOUSE, B_GROCERY, B_HOSPITAL,
                         B_PHARMACY, B_SHERIFF, B_CABIN, D_HUMAN, J_DEPUTY, M_INSIDE, RESIDENTIAL)
 
@@ -46,6 +48,7 @@ class Group:
     why_back: str = ""            # why they turned back without raiding
     turn_tick: int = -1
     detours: int = 0
+    turned_away: dict = field(default_factory=dict)   # person -> tick the gate last refused them
 
 
 class Social:
@@ -60,6 +63,13 @@ class Social:
         self.base_known: dict[int, set] = {}      # town -> set of well-known places
         cfg = sim.cfg.social
         self.default = cfg.default_trust
+        short = {"house": K.B_HOUSE, "apartment": K.B_APARTMENT, "farmhouse": K.B_FARMHOUSE, "cabin": K.B_CABIN,
+                 "grocery": K.B_GROCERY, "store": K.B_STORE, "pharmacy": K.B_PHARMACY, "gunshop": K.B_GUNSHOP,
+                 "hospital": K.B_HOSPITAL, "clinic": K.B_CLINIC, "school": K.B_SCHOOL, "church": K.B_CHURCH,
+                 "office": K.B_OFFICE, "factory": K.B_FACTORY, "depot": K.B_DEPOT, "sheriff": K.B_SHERIFF,
+                 "fire": K.B_FIRE, "gas": K.B_GAS, "restaurant": K.B_RESTAURANT, "motel": K.B_MOTEL,
+                 "nursing": K.B_NURSING, "shed": K.B_SHED, "bunker": K.B_BUNKER, "radio": K.B_RADIO}
+        self._enclave_types = {short[x] for x in (cfg.get("enclave_buildings") or list(short))}
         wb = sim.world.b
         public = {B_HOSPITAL, B_SHERIFF, B_GROCERY, B_PHARMACY, B_DEPOT}
         for bid in range(sim.world.n_b):
@@ -243,7 +253,7 @@ class Social:
         g.leader = new
         H.action[new] = A_STAY if H.action[new] == A_FOLLOW else H.action[new]
         H.decide_now[new] = True
-        if new != old:
+        if new != old and not getattr(self, "_quiet_leaders", False):
             self.sim.log.ev("new_leader", g=g.gid, a=new, old=old)
 
     def dissolve(self, g: Group) -> None:
@@ -287,7 +297,7 @@ class Social:
         cnt = np.bincount(H.b[inside], minlength=sim.world.n_b)
         for b in np.flatnonzero(cnt >= cfg.enclave_min_size):
             b = int(b)
-            if b in self.safe_places or sim.b_breached[b]:
+            if b in self.safe_places or sim.b_breached[b] or int(sim.world.b["type"][b]) not in self._enclave_types:
                 continue
             ppl = [int(p) for p in inside[H.b[inside] == b]]
             if len({int(H.hh[p]) for p in ppl}) < cfg.enclave_min_households or sim.days_elapsed < cfg.enclave_settle_days:
@@ -298,6 +308,11 @@ class Social:
             # settled: most of them have been here a while
             settled = sum(1 for p in ppl if sim.tick - H.action_tick[p] > cfg.enclave_settle_days * sim.ticks_per_day * 0.3)
             if settled < len(ppl) * 0.5:
+                continue
+            # enough food to make staying a plan rather than a wait
+            food = float(sim.world.b["food"][b]) + float(H.food[ppl].sum())
+            if food / len(ppl) < cfg.enclave_min_food_days and not any(
+                    H.group[p] >= 0 and self.groups.get(int(H.group[p])) and self.groups[int(H.group[p])].kind == "enclave" for p in ppl):
                 continue
             existing = [self.groups[int(H.group[p])] for p in ppl if H.group[p] >= 0 and self.groups.get(int(H.group[p])) and self.groups[int(H.group[p])].kind == "enclave"]
             if existing:
@@ -391,7 +406,9 @@ class Social:
             for m in objectors:
                 self.adjust(m, L, 0.5, "listened to us")
             return
+        self._quiet_leaders = True       # whoever minds the place while the raid is out isn't news
         raid = self.new_group("raid", L, party, base_b=g.base_b, name=f"raid from {g.name}")
+        self._quiet_leaders = False
         raid.parent = g.gid
         raid.target_b = best
         raid.raid_state = "out"
@@ -556,9 +573,13 @@ class Social:
         skill = max(float(getattr(H, s)[i]) for s in STAT_KEYS)
         brings = float(H.food[i]) >= 10 or H.ammo[i] >= 100 or H.meds[i] >= 3
         family = any(H.hh[m] == H.hh[i] for m in g.members)
-        ok = family or g.gate_skill <= 0 or skill >= g.gate_skill or brings
+        ok = family or g.gate_skill <= 0 or skill >= g.gate_skill or brings or H.age[i] < 13
+        if not ok and sim.tick - g.turned_away.get(i, -10**9) < sim.ticks_per_day:
+            return False                    # asked again the same day: same answer, nothing new to say
         if not ok and sim.rng.random() < float(H.compassion[L]) / 25:
             ok = True
+        if not ok:
+            g.turned_away[i] = sim.tick
         sim.log.ev("gate", a=i, g=g.gid, leader=L, bld=g.base_b, ok=ok, skill=round(skill, 1))
         if ok:
             self.join(g.gid, i)

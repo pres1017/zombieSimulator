@@ -19,6 +19,8 @@ class Actions:
         self.confessed = np.zeros(H.n, bool)       # has told the group about the bite (once)
         self.lock_on_arrival = np.zeros(H.n, bool) # told the group on the road: locked away at the next building
         self.fled_tick = np.full(H.n, -10**6, np.int32)  # when they last ran from the dead
+        self.offroad_tick = np.full(H.n, -10**6, np.int32)   # last time they took a car across the fields
+        self.abandon_tick = np.full(H.n, -10**6, np.int32)   # last time they left a car on the road
         self.commute = np.zeros(H.n, bool)         # an ordinary drive to work or home (not yet aware)
         self.last_help = np.full(H.n, -10**6, np.int32)
         self.until = np.zeros(H.n, np.int32)       # end tick for timed actions
@@ -76,6 +78,7 @@ class Actions:
         elif a == A_BUNKER:
             self._bunker(i, tgt)
         elif a == A_OFFROAD:
+            self.offroad_tick[i] = sim.tick
             v = int(H.veh[i])
             if v >= 0 and not sim.traffic.start_offroad(v):
                 H.action[i] = A_WAIT_CAR
@@ -146,8 +149,10 @@ class Actions:
         g = sim.social.groups.get(int(H.group[i])) if H.group[i] >= 0 else None
         no_engines = g is not None and g.no_engines
         island_trip = (dest_b >= 0 and wb["island"][dest_b]) or (H.b[i] >= 0 and wb["island"][H.b[i]])
+        # just left a car in a jam: walk for a while rather than drive into the next one
+        recent_jam = sim.tick - int(self.abandon_tick[i]) < sim.ticks_per_day // 2
         if H.mode[i] == M_INSIDE and drive_ok and not no_engines and not island_trip and dist > 1500 \
-                and not (prefer_night_walk and H.knows_sound_rule[i]):
+                and not recent_jam and not (prefer_night_walk and H.knows_sound_rule[i]):
             v = tr.parked_vehicle(int(H.b[i]), i)
             if v is not None and H.age[i] >= 15:
                 people = [i] + followers
@@ -427,6 +432,7 @@ class Actions:
         lx, ly = x + 380 * math.cos(ang), y + 380 * math.sin(ang)
         r, loud = sim.cfg.sound.tin_cans
         sim.sound.emit(lx, ly, r, loud, sim.SND["tin_cans"])
+        sim.note_noise("tin_cans", lx, ly, i, b)
         sim.pending_lures.append((lx, ly))
         sim.log.ev("lure", a=i, bld=b, x=round(lx), y=round(ly))
         H.next_decide[i] = sim.tick + 2
@@ -454,6 +460,7 @@ class Actions:
         occ = list(sim.V.occ.get(v, []))
         for p in occ:
             sim.traffic.leave_vehicle(p, v)
+            self.abandon_tick[p] = sim.tick
         sim.log.ev("abandon_car", a=i, v=v, n=len(occ), x=round(float(H.x[i])), y=round(float(H.y[i])))
         followers = [p for p in occ if p != i and H.alive[p]]
         for f in followers:
@@ -531,6 +538,8 @@ class Actions:
                     sim.b_hp[b] = min(hp_max, sim.b_hp[b] + 1.2 + 0.25 * float(H.mechanic[i]) + 0.1 * float(H.fitness[i]))
                     r, loud = sim.cfg.sound.hammering
                     sim.sound.emit(wb["x"][b], wb["y"][b], r, loud, sim.SND["hammering"], b)
+                    if sim.tick % 6 == 0:
+                        sim.note_noise("hammering", wb["x"][b], wb["y"][b], i, b)
                     sim.b_noise_tick[b] = sim.tick
                 else:
                     H.action[i] = A_STAY
@@ -575,7 +584,7 @@ class Actions:
         p_hit = min(0.9, 0.3 + 0.055 * float(H.firearm[i])) * (0.6 if sim.is_night else 1.0)
         kills = min(len(pz), int(sim.rng.binomial(shots, p_hit)))
         H.ammo[i] -= shots
-        sim.gunshot(float(H.x[i]), float(H.y[i]), b)
+        sim.gunshot(float(H.x[i]), float(H.y[i]), b, who=i)
         if kills:
             dead = pz[:kills]
             Z.alive[dead] = False

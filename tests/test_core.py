@@ -381,3 +381,106 @@ def test_a_built_map_round_trips_and_runs(tmp_path):
     sim = small_sim(extra=["county.source=map", f"county.map={(tmp_path / 'map').as_posix()}", "run.days=1"])
     assert sim.world.n_b == w.n_b
     sim.run()
+
+
+def _parent_and_child(s):
+    """A parent walking with a young child in tow, both outdoors."""
+    H = s.H
+    kids = np.flatnonzero(H.dependent)
+    c = int(kids[0])
+    p = int([m for m in H.hh_members[H.hh[c]] if not H.dependent[m] and H.age[m] >= 18][0])
+    for q in (p, c):
+        H.mode[q] = M_WALK
+        H.b[q] = -1
+        H.aware[q] = True
+        H.x[q], H.y[q] = 1000.0, 1000.0
+    s.actions.tow[c] = p
+    return p, c
+
+
+def test_a_child_comes_inside_with_the_parent():
+    s = small_sim()
+    H = s.H
+    p, c = _parent_and_child(s)
+    b = int(np.flatnonzero(s.world.b["type"] == B_STORE)[0])
+    s.arrive_at_building(p, b)
+    assert H.b[p] == b and H.b[c] == b and H.mode[c] == M_INSIDE
+
+
+def test_a_family_turned_away_stays_together_outside():
+    s = small_sim()
+    H = s.H
+    p, c = _parent_and_child(s)
+    b = int(np.flatnonzero(s.world.b["type"] == B_STORE)[0])
+    s._left_outside(p, b)
+    assert H.b[c] == -1 and s.actions.tow[c] == p
+
+
+def test_family_sheltering_inside_means_nobody_asks_at_the_door():
+    s = small_sim()
+    H = s.H
+    p, c = _parent_and_child(s)
+    s.actions.tow[c] = -1
+    host_b = int(H.home[int(np.flatnonzero((H.home != H.home[p]) & ~H.dependent & (H.age > 30))[0])])
+    s.move_inside(c, host_b, 0)
+    assert s._host(host_b, p) is None
+
+
+def test_the_cordon_turns_back_a_family_together():
+    s = small_sim()
+    H = s.H
+    p, c = _parent_and_child(s)
+    s.traffic.cordon = True
+    H.survival[p] = 0.0                      # no talking their way through
+    s.reach_county_line(p, 0)
+    assert H.mode[p] != M_ESCAPED and H.mode[c] != M_ESCAPED and s.actions.tow[c] == p
+    s.traffic.cordon = False
+    s.reach_county_line(p, 0)
+    assert H.mode[p] == M_ESCAPED and H.mode[c] == M_ESCAPED
+
+
+def test_a_child_left_alone_is_found_or_heads_for_shelter():
+    s = small_sim()
+    H = s.H
+    p, c = _parent_and_child(s)
+    s.actions.tow[c] = -1
+    H.moving[c] = False
+    H.moving[p] = False
+    s._strays()
+    assert s.actions.tow[c] == p and s.log.counts.get("found_child") == 1
+    # nobody near: the child walks to the nearest shelter
+    s.actions.tow[c] = -1
+    H.moving[c] = False
+    H.x[p], H.y[p] = H.x[c] + 5000, H.y[c] + 5000
+    s._strays()
+    assert H.moving[c] and H.target_b[c] >= 0
+
+
+def test_a_wound_is_not_dressed_every_half_hour():
+    s = small_sim()
+    H = s.H
+    medic, p = 500, 501
+    H.injury[p] = 6.0
+    s._treat(medic, p)
+    s._treat(medic, p)
+    assert s.log.counts.get("treated") == 1
+    s.tick += s.ticks_per_day
+    s._treat(medic, p)
+    assert s.log.counts.get("treated") == 2
+
+
+def test_a_gate_does_not_reroll_for_the_same_person_the_same_day():
+    s = small_sim()
+    H = s.H
+    g, members, base, target = _enclave_ready_to_raid(s)
+    g.gate_skill = 11.0
+    H.compassion[g.leader] = 0.0
+    stranger = 900
+    for st in ("farming", "medical", "mechanic", "firearm", "fitness", "driving"):
+        getattr(H, st)[stranger] = 1.0
+    H.age[stranger] = 40
+    H.food[stranger] = H.ammo[stranger] = H.meds[stranger] = 0
+    assert not s.social.gate(stranger, g)
+    for _ in range(5):
+        assert not s.social.gate(stranger, g)
+    assert s.log.counts.get("gate") == 1

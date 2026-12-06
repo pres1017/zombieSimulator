@@ -154,7 +154,8 @@ class AI:
             stuck = int(sim.V.stuck[v])
             if stuck >= 2:
                 add(A_WAIT_CAR, 3.0 * max(0.15, 1.0 - stuck / 40.0) * (1.3 if c.close == 0 else 0.4), 0)
-                if sim.V.kind[v] in (V_PICKUP, V_SEMI) and H.driving[i] >= 6:
+                if sim.V.kind[v] in (V_PICKUP, V_SEMI) and H.driving[i] >= 6 \
+                        and sim.tick - int(sim.actions.offroad_tick[i]) > sim.ticks_per_day // 2:
                     add(A_OFFROAD, 2.2 * float(H.driving[i]) / 6 * (1 + stuck / 10.0), 3.5)
                 thirst = float(H.thirst[i]) + float(H.hunger[i]) * 0.3
                 add(A_ABANDON_CAR, 0.4 + stuck / 30.0 + c.close * 3 + c.near * 0.15 + thirst * 4, max(0.0, 2.0 - thirst))
@@ -265,6 +266,8 @@ class AI:
                 lambda: sim.find_supplies(i, water=want_w, meds=want_m))
         med_need = float(H.injury[i]) / 6 + (2.0 if H.wound_inf[i] else 0.0) + chronic_need * 1.2
         if med_need > 0.4 and not (c.inside and sim.medic_present(c.b, exclude=i)):
+            if sim.tick - int(sim.last_treated[i]) < sim.ticks_per_day // 4 and not H.wound_inf[i]:
+                med_need *= 0.2                      # just treated: let it heal
             add(A_SEEK_MEDICAL, 4.5 * med_need, max(0.5, req_out - 1.0 - med_need), lambda: sim.find_medical(i))
 
         # my own stronghold: the shop with a bunker under it, the prepper's farm
