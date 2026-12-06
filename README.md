@@ -31,6 +31,9 @@ uv pip install --python .venv -e . matplotlib pytest
 .venv\Scripts\python -m zombiesim run -c configs\navarro.yaml --seed 1  # the real Navarro County
 .venv\Scripts\python -m zombiesim mine runs\seed_0001      # lives worth watching
 .venv\Scripts\python -m zombiesim mine runs\seed_0001 --person 1234   # one life, in full
+.venv\Scripts\python -m zombiesim direct runs\seed_0001 --stories 3   # casts tied together, told in chapters
+.venv\Scripts\python -m zombiesim run -c configs\navarro.yaml --checkpoint-every 5 -o runs\a
+.venv\Scripts\python -m zombiesim resume runs\a\checkpoints\day_020.pkl.gz -o runs\a_branch --do kill:1234
 .venv\Scripts\python -m zombiesim sweep --seeds 20 --days 30 --workers 4
 .venv\Scripts\python -m zombiesim map runs\seed_0001 --day 3   # debug PNG
 ```
@@ -149,6 +152,44 @@ Settled crowds of unrelated people become enclaves with a leader, a gate
 rule (skill threshold that tightens as food runs low), noise discipline once
 the leader understands sound, and raids on places members have talked
 about. Homeowners decide whether to take in a stranger at the door.
+Enclaves form only in buildings that can hold a crowd (a church, a school,
+a store, a farm; not a house or a shed) and only with 10 days of food a head
+(`social.enclave_buildings`, `social.enclave_min_food_days`). An enclave
+short of food sends someone to trade with another enclave (ammunition,
+medicine, clean water or a skill, for food) before it raids; the other
+leader trades, says no, or robs them at the gate.
+
+**Hordes have names** (`hordes.py`). Every three hours the outdoor dead are
+counted on a 250 m grid; a crowd of 60+ that holds together for six hours
+becomes horde N, and keeps its id from count to count by who is in it. The
+log follows each one: formed, split, merged, grew, moved (and what drew
+it: the sound, the building, and the person who made the noise), laid siege
+to a building with people inside, thinned out. Bites, deaths by the dead and
+breaches carry the horde id and the corpse's former identity (`zp`), so a
+story can say "bitten by what had been Jack Ward, in the horde Dale's
+gunshots drew".
+
+**Errands, debts and bonds** (`intents.py`). Every six hours, a building
+where water, food or someone's insulin is about to run out sends its most
+able person to fetch it, and every errand ends: back with it, back with
+nothing, gave up, bitten, died. Thirsty people walk to a pond, creek or well
+once the taps fail; people sheltering together share what they carry. Being
+taken in, found, led out, treated or let in at a gate puts you in someone's
+debt; turning away or leaving behind someone who dies within a day brings
+guilt; trust of 7+ one way and 6+ back between strangers becomes a bond, and
+a bonded partner's death is grief. Together these decide who risks
+themselves for whom: a leader under threat waits for the slowest follower or
+leaves them behind, and when the dead break in, the person most bound to the
+others may hold the door while they get out.
+
+**Smaller things that make stories.** Dogs warn the people inside before
+the dead reach the door (and their barking draws them). Radios run on
+batteries once the power fails; a radio partner who stops answering is
+logged. A car out of gas is refilled from one abandoned up the road; people
+no door will open for spend the night locked in an abandoned car. On a map
+with a marina and no island (Navarro), a houseboat anchored out on the
+reservoir is inferred, and people near the lake know of it. When the cordon
+lifts, word spreads and people walk out of the county.
 
 **The world breaks on schedule** (`sim.py`). The authorities issue an alert
 (evacuate by I-45 north) hours after the 911 calls start; the sheriff puts
@@ -166,6 +207,8 @@ audible cars.
 - `people.jsonl.gz` - everyone's name, job, starting stats and traits
 - `summary.json` - counters and the daily survivor curve
 - `world.npz`, `world.json` - the map, for the viewer
+- `story_<id>.md`, `story_<id>.json` - written by `zombiesim direct`
+- `checkpoints/day_NNN.pkl.gz` - with `--checkpoint-every N`
 - `frames/day_NNN.npz` - every 15 minutes: the living (position, action, building, floor, in a
   car), the dead (position, state, building, floor), buildings with anything going on
   (occupants, the dead pressing outside, barricade, breached, the dead inside) and loud
@@ -221,6 +264,32 @@ raids, gates, decoys, confessing a bite, dying within reach of safety), and
 a bonus for crossing paths with other high scorers. `--person` prints the
 whole life as a timeline, including each decision's option list.
 
+## The director
+
+The miner finds lives one at a time; `zombiesim direct` (`director.py`)
+picks a cast whose stories are knotted together and tells that knot in
+chapters. It starts from the miner's top life (or `--person`) and adds, one
+at a time, whoever is most tied to the people already in the cast: family,
+shared moments, debts, bonds, guilt, being left behind or turned away, the
+person whose noise drew the horde that killed one of them, the corpse that
+bit them. Each event gets its causes in brackets (the horde and what drew it,
+the errand someone was waiting on, the door shut on them the day before).
+Turning points (a death, a bite, a breach, a door held, a raid, getting out)
+close chapters, and each chapter opens with the decision that led into it
+and its reasons, from the decision's logged inputs. `--stories N` writes N
+stories with different casts.
+
+## Checkpoints and branches
+
+`run --checkpoint-every N` pickles the whole simulation every N days at
+midnight. `zombiesim resume CHECKPOINT -o NEW` copies the parent's world,
+people, frames and events up to that midnight into a new folder, applies the
+change and runs on: `--set section.key=value` for anything read while
+running, and `--do` for one-off changes (`kill:ID`, `cure:ID`, `arm:ID`,
+`move:ID:BLD`, `supply:BLD`, `gunshot:BLD`, `nocordon`). A `branch` event
+records what changed. A branch with no change replays the parent run event
+for event (a test checks this).
+
 ## Tests
 
 `pytest` checks the plan's "done when" lines on a small county: same seed
@@ -256,7 +325,13 @@ after the cordon.
 - **Hordes** grow through moans (`zombies.moan_*`); how far and how often a
   quiet horde drifts depends on `zombies.spontaneous_wander_prob`,
   `zombies.follow_prob` and `zombies.drift_stop_prob`.
-- **Enclaves** need 14 people (`social.enclave_min_size`).
+- **Enclaves** need 14 people in a defensible building with 10 days of food
+  a head (`social.enclave_*`).
+- **Hordes** are named at 60 (`zombies.horde_min_size`); a smaller county
+  has few.
+- **Holding the door** needs a sacrifice score of 8+ (`Sim._hold_door`); it
+  is the miner's highest-weighted moment, so if it is too common it will
+  crowd the top list.
 - **Combat** is one dice roll per tick per person; no ammunition types, no
   injuries from falls, no vehicles as weapons.
 - No weather, seasons, or crop growth: it is always early December.

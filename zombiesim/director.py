@@ -54,6 +54,10 @@ ELIDED = {"aware", "drive", "offroad", "abandon_car", "led_out", "lifts", "scave
           "group_formed", "group_leave", "turned_back", "turned_back_cordon", "boat", "help", "confess"}
 # kept only when everyone named in them is in the cast
 CAST_ONLY = {"owe", "waited_for", "trust", "new_leader"}
+# when the cast are only bystanders in these (named in a list, not the one acting), leave them out
+BYSTANDER_SKIP = {"gate", "owe", "waited_for", "left_behind", "errand_end", "scavenged", "took_in", "refused",
+                  "trade", "new_leader", "group_leave", "treated"}
+PAIR_GAP = 7 * 288                      # "slows down for" the same person: once a week at most
 
 
 def _name_table(run_dir: Path):
@@ -338,13 +342,29 @@ class Director:
         cs = set(cast)
         idx = set()
         per_day = defaultdict(int)
-        cs = set(cast)
+        pair_last = {}
+        errand_for = {}
+        self.among = {}
         for c in cast:
             for i in self.by_p.get(c, ()):
                 e = self.ev[i]
                 k = e["k"]
                 if k in CAST_ONLY and not all(p in cs for p in _who(e)):
                     continue
+                if e.get("a") not in cs and e.get("b") not in cs and e.get("sent_by") not in cs:
+                    # the cast are only in a list: things done for them or near them
+                    if k in BYSTANDER_SKIP:
+                        continue
+                    if k == "errand":
+                        if e["t"] - errand_for.get(c, -10 ** 9) < 3 * DAY:
+                            continue
+                        errand_for[c] = e["t"]
+                        self.among[i] = c
+                if k in ("waited_for", "left_behind"):
+                    key = (k, e.get("a"), tuple(_who(e)))
+                    if e["t"] - pair_last.get(key, -10 ** 9) < PAIR_GAP:
+                        continue
+                    pair_last[key] = e["t"]
                 if k == "death" and e.get("cause") == "turned":
                     continue                     # "dies and gets back up" says it
                 if k == "group_formed" and e.get("kind") == "family":
@@ -495,6 +515,8 @@ class Director:
                 s = self.sentence(e)
                 if not s:
                     continue
+                if i in self.among and self.nm(self.among[i]) not in s:
+                    s = s.rstrip(".") + f"; {self.nm(self.among[i])} is one of them."
                 because = [w for _, w in links.get(i, ())]
                 story["beats"][i] = {"t": e["t"], "k": e["k"], "text": s, "people": [p for p in _who(e) if p in cs],
                                      "because": because}
@@ -565,6 +587,7 @@ def direct(run_dir, person: int | None = None, cast_size: int = 8, stories: int 
     d = Director(run_dir, cast_size)
     leads = [person] if person is not None else [r["id"] for r in mine_run(run_dir, top=max(10, stories * 4))["top"]]
     out_dir = Path(out_dir) if out_dir else run_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
     done, used = [], set()
     for lead in leads:
         if len(done) >= stories:

@@ -256,7 +256,8 @@ class Social:
             return
         def score(m):
             return float(H.leadership[m]) + 0.5 * float(H.nerve[m]) + (1.5 if H.job[m] == J_DEPUTY else 0) \
-                + sum(self.get(o, m) for o in alive if o != m) / max(1, len(alive) - 1) * 0.3
+                + sum(self.get(o, m) for o in alive if o != m) / max(1, len(alive) - 1) * 0.3 \
+                - (6.0 if H.age[m] < 16 else 0.0)        # a child leads only when no adult is left
         new = max(alive, key=score)
         old = g.leader
         g.leader = new

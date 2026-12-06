@@ -55,6 +55,9 @@ def save(sim, path) -> Path:
 def load(path):
     with gzip.open(path, "rb") as f:
         meta, sim = pickle.load(f)
+    # state added since the checkpoint was written
+    if not hasattr(sim.actions, "walked_out"):
+        sim.actions.walked_out = set()
     return meta, sim
 
 

@@ -513,3 +513,50 @@ def test_a_branch_logs_its_change(tmp_path):
     b.run()
     with gzip.open(tmp_path / "b" / "events.jsonl.gz", "rt", encoding="utf-8") as f:
         assert any('"k":"branch"' in x and "dies" in x for x in f)
+
+
+def test_an_errand_goes_out_collects_comes_back_and_hands_over():
+    s = small_sim()
+    H, wb = s.H, s.world.b
+    p = next(int(i) for i in np.flatnonzero(~H.dependent & (H.age >= 25))
+             if len(H.hh_members[H.hh[i]]) >= 2)
+    q = next(int(m) for m in H.hh_members[H.hh[p]] if m != p)
+    base, src = int(H.home[p]), int(H.home[p]) + 1
+    for i in (p, q):
+        s.move_inside(i, base, 0)
+    wb["food"][src] = 100.0
+    food0 = float(wb["food"][base])
+    s.intents.open(p, "food", base, src, [q], left=1.0)
+    assert H.action[p] == A_ERRAND and s.intents.on_errand(p)
+    assert s.intents.arrived(p, src)                  # takes food, turns for home
+    assert H.food[p] > 0 and wb["food"][src] < 100.0
+    assert s.intents.arrived(p, base)                 # hands it over, errand over
+    assert not s.intents.on_errand(p)
+    assert wb["food"][base] > food0
+    assert s.log.counts.get("errand_end", 0) == 1 and s.intents.counts["back"] == 1
+
+
+def test_a_crowd_becomes_a_horde_after_two_counts_and_disperses_when_gone():
+    s = small_sim()
+    Z, hz = s.Z, s.hordes
+    rng = np.random.default_rng(5)
+    cx, cy = s.world.width * 0.5, s.world.height * 0.5
+    ids = []
+    while len(ids) < 150:
+        x, y = cx + rng.uniform(-300, 300), cy + rng.uniform(-300, 300)
+        if not s.world.deep_at(x, y):
+            ids.append(Z.spawn(x, y, -1, 0, -1, 0))
+    ids = np.array(ids)
+    s.tick = 0
+    hz.step()
+    assert s.log.counts.get("horde_formed", 0) == 0      # one count is not enough
+    s.tick = hz.EVERY
+    hz.step()
+    assert s.log.counts.get("horde_formed", 0) == 1
+    h = int(Z.horde[ids[0]])
+    assert h > 0 and (Z.horde[ids] == h).mean() > 0.9
+    Z.alive[ids] = False
+    for k in (2, 3):
+        s.tick = k * hz.EVERY
+        hz.step()
+    assert s.log.counts.get("horde_dispersed", 0) == 1 and h not in hz.h

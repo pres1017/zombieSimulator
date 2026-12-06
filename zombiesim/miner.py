@@ -448,7 +448,7 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
 
 ERRAND_WHAT = {"water": "water", "food": "food", "meds": "medicine", "trade": "the food from the trade"}
 TRADE_OFFER = {"ammo": "ammunition", "meds": "medicine", "water": "clean water", "work": "their skills"}
-ERRAND_END = {"back": "comes back with {what}", "empty": "comes back with nothing", "gave_up": "never comes back with the {what}",
+ERRAND_END = {"back": "comes back with {what}", "empty": "comes back with nothing", "gave_up": "gives up on the {what}",
               "died": "dies before getting back with the {what}", "left": "leaves the county instead of coming back",
               "bitten": "is bitten on the way for {what} and never finishes it"}
 
@@ -488,9 +488,11 @@ def new_sentence(e: dict, nm, gz) -> str | None:
     if k == "errand":
         what = ERRAND_WHAT.get(e["what"], e["what"])
         ppl = e.get("people") or []
+        if e.get("sent_by") is not None and ppl == [e["sent_by"]]:
+            ppl = []                     # "sends her out for food for him": just "sends her out for food"
         for_ = (f" for {nm(e['patient'])}" if e.get("patient") is not None
                 else f" for {' and '.join(nm(p) for p in ppl)}" if 0 < len(ppl) <= 2
-                else f" for the {e['n']} at {bld}" if e.get("n") else "")
+                else f" for the {e['n']} at {bld}" if (e.get("n") or 0) > 2 and ppl else "")
         lead = f"{nm(e['sent_by'])} sends {nm(e['a'])}" if e.get("sent_by") is not None else f"{nm(e['a'])} goes"
         return f"{lead} out for {what}{for_} ({e.get('days_left')} days left), to {gz.building(e.get('to'))}."
     if k == "errand_end":

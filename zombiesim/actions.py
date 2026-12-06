@@ -14,6 +14,7 @@ class Actions:
         self.sim = sim
         H = sim.H
         self.tow = np.full(H.n, -1, np.int32)      # walking with this leader
+        self.walked_out: set = set()               # logged a late walk to the county line
         self.isolated = np.zeros(H.n, bool)
         self.concealed = np.zeros(H.n, bool)       # hiding a bite (a secret, not an activity)
         self.confessed = np.zeros(H.n, bool)       # has told the group about the bite (once)
@@ -51,7 +52,8 @@ class Actions:
             self.travel(i, sim.family_meeting_point(i))
         elif a == A_EVACUATE:
             ex = sim.evac_exit(i)
-            if sim.days_elapsed >= 4 and a != prev:
+            if sim.days_elapsed >= 4 and a != prev and i not in self.walked_out:
+                self.walked_out.add(i)
                 n = len(np.flatnonzero(self.tow == i))
                 sim.log.ev("walk_out", a=i, exit=sim.world.exits[ex]["name"] if 0 <= ex < len(sim.world.exits) else None,
                            car=bool(H.mode[i] == M_VEHICLE) or None, n=n or None)
