@@ -39,18 +39,6 @@ from .world import Router
 from .worldgen import generate
 
 
-def _box(grid: np.ndarray, r: int) -> np.ndarray:
-    """Sum over a (2r+1)^2 window for every cell, via a summed-area table."""
-    ny, nx = grid.shape
-    S = np.zeros((ny + 1, nx + 1), np.float32)
-    S[1:, 1:] = grid.cumsum(0).cumsum(1)
-    y0 = np.clip(np.arange(ny) - r, 0, ny)
-    y1 = np.clip(np.arange(ny) + r + 1, 0, ny)
-    x0 = np.clip(np.arange(nx) - r, 0, nx)
-    x1 = np.clip(np.arange(nx) + r + 1, 0, nx)
-    return (S[y1][:, x1] - S[y0][:, x1] - S[y1][:, x0] + S[y0][:, x0])
-
-
 class Sim:
     def __init__(self, cfg, out_dir: str | Path | None = None, verbose: bool = True):
         t0 = time.time()
@@ -610,10 +598,11 @@ class Sim:
         f = self.sound
         cells = f.cells(Z.x[:n][out], Z.y[:n][out])
         cnt = np.bincount(cells, minlength=f.nx * f.ny).astype(np.float32).reshape(f.ny, f.nx)
-        self.z_cnt3 = zombies._box3(cnt).ravel()
+        box = zombies.box_sums(cnt, (1, 3, 8) if full else (1,))
+        self.z_cnt3 = box[1].ravel()
         if full:
-            self.z_near = _box(cnt, 3).ravel()
-            self.z_far = _box(cnt, 8).ravel()
+            self.z_near = box[3].ravel()
+            self.z_far = box[8].ravel()
 
     def _people_index(self):
         if self._pidx is None:

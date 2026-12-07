@@ -128,6 +128,41 @@ def _box3(g: np.ndarray) -> np.ndarray:
             + p[2:, :-2] + p[2:, 1:-1] + p[2:, 2:])
 
 
+def box3_at(g: np.ndarray, cells: np.ndarray) -> np.ndarray:
+    """_box3(g).ravel()[cells], summed only at those cells (in the same order, so the
+    floats come out the same)."""
+    ny, nx = g.shape
+    gf = g.ravel()
+    cy, cx = np.divmod(cells, nx)
+    zero = np.zeros((), g.dtype)
+    tot = None
+    for dy in (-1, 0, 1):
+        yy = cy + dy
+        oky = (yy >= 0) & (yy < ny)
+        for dx in (-1, 0, 1):
+            xx = cx + dx
+            ok = oky & (xx >= 0) & (xx < nx)
+            v = np.where(ok, gf[np.where(ok, yy * nx + xx, 0)], zero)
+            tot = v if tot is None else tot + v
+    return tot
+
+
+def box_sums(grid: np.ndarray, radii) -> dict:
+    """Sum over each cell's (2r+1)^2 window, for every r in radii, from one summed-area
+    table. Counts stay exact in float32 (up to 16 million in all)."""
+    ny, nx = grid.shape
+    S = np.zeros((ny + 1, nx + 1), np.float32)
+    S[1:, 1:] = grid.cumsum(0).cumsum(1)
+    out = {}
+    for r in radii:
+        # the table padded by r on each side with its edge values: a window clipped at the
+        # map's edge reads the edge row or column, as clipping the indices would
+        P = np.pad(S, r, mode="edge")
+        k = 2 * r + 1
+        out[r] = P[k:k + ny, k:k + nx] - P[:ny, k:k + nx] - P[k:k + ny, :nx] + P[:ny, :nx]
+    return out
+
+
 def step(sim) -> None:
     Z = sim.Z
     n = Z.n
@@ -483,20 +518,20 @@ def _flock(sim) -> None:
     shx = np.bincount(mc, weights=Z.hx[io[movers]], minlength=ncell).astype(np.float32).reshape(f.ny, f.nx)
     shy = np.bincount(mc, weights=Z.hy[io[movers]], minlength=ncell).astype(np.float32).reshape(f.ny, f.nx)
     # only bother with neighborhoods where something is moving
-    cnt3 = _box3(cnt).ravel()
-    cmv3 = _box3(cmv).ravel()
-    hx3 = _box3(shx).ravel()
-    hy3 = _box3(shy).ravel()
-    frac = cmv3[cells] / np.maximum(cnt3[cells], 1.0)
+    cnt3 = box3_at(cnt, cells)        # each zombie's own 3x3 neighborhood
+    cmv3 = box3_at(cmv, cells)
+    hx3 = box3_at(shx, cells)
+    hy3 = box3_at(shy, cells)
+    frac = cmv3 / np.maximum(cnt3, 1.0)
     # idle zombies fall in with moving neighbors
     idle = st == Z_IDLE
-    join = idle & (cmv3[cells] >= 2) & (frac > 0.12) & (rng.random(len(io)) < cfg.follow_prob * np.minimum(1.0, frac * 2.5))
+    join = idle & (cmv3 >= 2) & (frac > 0.12) & (rng.random(len(io)) < cfg.follow_prob * np.minimum(1.0, frac * 2.5))
     # the scattered drift toward the crowd
     cohere = _cohere(sim, io, st, cells, cnt)
     # spontaneous wander (the edge of a quiet crowd starts to move)
     wander = idle & ~join & ~cohere & (rng.random(len(io)) < cfg.spontaneous_wander_prob)
     noise = rng.normal(0.0, cfg.drift_noise_rad, len(io))
-    ang = np.arctan2(hy3[cells], hx3[cells]) + noise
+    ang = np.arctan2(hy3, hx3) + noise
     ji = io[join]
     if len(ji):
         Z.hx[ji] = np.cos(ang[join])
@@ -514,13 +549,13 @@ def _flock(sim) -> None:
     drift = st == Z_DRIFT
     di = io[drift]
     if len(di):
-        mag = np.hypot(hx3[cells[drift]], hy3[cells[drift]])
+        mag = np.hypot(hx3[drift], hy3[drift])
         has = mag > 0.5
         a2 = ang[drift]
         Z.hx[di[has]] = np.cos(a2[has])
         Z.hy[di[has]] = np.sin(a2[has])
         p_stop = cfg.drift_stop_prob * (1.0 + 4.0 * (1.0 - frac[drift]))
-        alone = cnt3[cells[drift]] <= 3
+        alone = cnt3[drift] <= 3
         p_stop = np.where(alone, p_stop * 0.5, p_stop)
         stop = (rng.random(len(di)) < p_stop) | (Z.drift_ticks[di] > 288)
         Z.state[di[stop]] = Z_IDLE

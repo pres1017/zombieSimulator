@@ -872,3 +872,27 @@ def test_a_party_shares_the_car_they_came_in():
     for m in party:
         H.rode[m] = 0
     assert sim.party_room_kg(party, b) == pytest.approx(backs + sim.cfg.humans.carry.vehicle_kg[int(V.kind[0])])
+
+
+def test_zombie_grid_sums_match_the_plain_window_sums():
+    from zombiesim.zombies import _box3, box3_at, box_sums
+    rng = np.random.default_rng(3)
+
+    def window(g, r):          # the plain definition: clip the window at the map's edge
+        ny, nx = g.shape
+        out = np.zeros_like(g)
+        for y in range(ny):
+            for x in range(nx):
+                out[y, x] = g[max(0, y - r):y + r + 1, max(0, x - r):x + r + 1].sum()
+        return out
+
+    for ny, nx in [(23, 31), (1, 1), (2, 40)]:
+        g = np.zeros((ny, nx), np.float32)
+        np.add.at(g.ravel(), rng.integers(0, g.size, 300), 1)
+        B = box_sums(g, (1, 3, 8))
+        for r in (1, 3, 8):
+            assert np.array_equal(B[r], window(g, r))
+        assert np.array_equal(B[1], _box3(g))
+        w = rng.normal(0, 1, g.shape).astype(np.float32)          # headings: floats, same order of adds
+        cells = rng.integers(0, g.size, 500)
+        assert np.array_equal(box3_at(w, cells), _box3(w).ravel()[cells])
