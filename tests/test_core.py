@@ -896,3 +896,35 @@ def test_zombie_grid_sums_match_the_plain_window_sums():
         w = rng.normal(0, 1, g.shape).astype(np.float32)          # headings: floats, same order of adds
         cells = rng.integers(0, g.size, 500)
         assert np.array_equal(box3_at(w, cells), _box3(w).ravel()[cells])
+
+
+def test_walking_routes_cut_short_match_full_searches(sim):
+    from scipy.sparse.csgraph import dijkstra
+    from zombiesim.world import Router
+    w = sim.world
+    r = Router(w)
+    rng = np.random.default_rng(5)
+    dests = rng.integers(0, w.n_nodes, 12)
+    for dest in dests:
+        full, pred = dijkstra(r.g_walk_rev, directed=True, indices=int(dest), return_predecessors=True)
+        near = np.argsort(np.hypot(w.node_x - w.node_x[dest], w.node_y - w.node_y[dest]))
+        # close sources first (a short search), then far ones (it has to search further)
+        for src in list(near[1:6]) + list(rng.integers(0, w.n_nodes, 6)):
+            src = int(src)
+            assert r.distance(src, int(dest), drive=False) == np.float32(full[src])
+            p = r.path(src, int(dest), drive=False)
+            if np.isfinite(full[src]):
+                assert p[0] == src and p[-1] == dest and all(int(pred[a]) == b for a, b in zip(p, p[1:]))
+            else:
+                assert p is None
+
+
+def test_search_helpers_match_numpy():
+    from zombiesim.sim import _drop, _union
+    rng = np.random.default_rng(6)
+    for _ in range(50):
+        a = np.sort(rng.integers(0, 60, rng.integers(0, 20)))
+        b = rng.integers(0, 60, rng.integers(0, 20))
+        assert np.array_equal(_union(a, b), np.unique(np.concatenate([a, b])))
+        ids = set(rng.integers(0, 60, rng.integers(1, 40)).tolist())
+        assert np.array_equal(_drop(b, ids), b[~np.isin(b, list(ids))])

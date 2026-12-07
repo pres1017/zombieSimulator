@@ -39,6 +39,22 @@ from .world import Router
 from .worldgen import generate
 
 
+def _union(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """np.unique(np.concatenate([a, b])) for small id arrays, by sorting (several times faster)."""
+    c = np.sort(np.concatenate([a, b]))
+    return c[np.r_[True, c[1:] != c[:-1]]] if len(c) else c
+
+
+def _drop(cand: np.ndarray, ids) -> np.ndarray:
+    """cand without any of ids (a short set: compared one by one, faster than np.isin)."""
+    if len(ids) > 32:
+        return cand[~np.isin(cand, np.fromiter(ids, np.int64))]
+    keep = np.ones(len(cand), bool)
+    for q in ids:
+        keep &= cand != q
+    return cand[keep]
+
+
 class Sim:
     def __init__(self, cfg, out_dir: str | Path | None = None, verbose: bool = True):
         t0 = time.time()
@@ -673,12 +689,14 @@ class Sim:
     def zombie_centroid(self, x: float, y: float, r: float):
         Z = self.Z
         n = Z.n
-        a = Z.alive[:n] & (Z.b[:n] < 0)
-        d = np.hypot(Z.x[:n] - x, Z.y[:n] - y)
-        m = a & (d < r)
-        if not m.any():
+        # a cheap square first, then the same test as ever on what's left (same zombies, same order)
+        k = np.flatnonzero(np.abs(Z.x[:n] - x) < r)
+        k = k[np.abs(Z.y[k] - y) < r]
+        k = k[Z.alive[k] & (Z.b[k] < 0)]
+        k = k[np.hypot(Z.x[k] - x, Z.y[k] - y) < r]
+        if len(k) == 0:
             return None
-        return float(Z.x[:n][m].mean()), float(Z.y[:n][m].mean())
+        return float(Z.x[k].mean()), float(Z.y[k].mean())
 
     def cell_of(self, x: float, y: float) -> int:
         f = self.sound
@@ -1048,7 +1066,7 @@ class Sim:
                     (self.b_occ[cand] < 2 * wb["cap"][cand])]
         refused = getattr(self, "_refused", {}).get(i)
         if refused and len(cand):
-            cand = cand[~np.isin(cand, np.fromiter(refused, np.int64))]
+            cand = _drop(cand, refused)
         if len(cand) == 0:
             return -1
         bx, by = wb["x"][cand], wb["y"][cand]
@@ -1078,11 +1096,11 @@ class Sim:
             far = self._cands_near(i, 4000.0)
             if len(far):
                 near = np.concatenate([near, far[self.b_near_water[far] | self.world.b["well"][far]]])
-        cand = np.unique(np.concatenate([known, near])) if len(near) else known
+        cand = _union(known, near) if len(near) else known
         cand = cand[(cand != H.b[i]) & (wb["type"][cand] != B_BUNKER) & (self.b_occ[cand] < 2 * wb["cap"][cand])]
         refused = getattr(self, "_refused", {}).get(i)
         if refused:
-            cand = cand[~np.isin(cand, np.fromiter(refused, np.int64))]
+            cand = _drop(cand, refused)
         if len(cand) == 0:
             return -1
         if meds:
@@ -1126,10 +1144,10 @@ class Sim:
         wb = self.world.b
         known = np.fromiter(self.social.known_places(i), dtype=np.int64)
         near = self._cands_near(i, 3000.0)
-        cand = np.unique(np.concatenate([known, near])) if len(near) else known
+        cand = _union(known, near) if len(near) else known
         refused = getattr(self, "_refused", {}).get(i)
         if refused:
-            cand = cand[~np.isin(cand, np.fromiter(refused, np.int64))]
+            cand = _drop(cand, refused)
         cand = cand[self.b_occ[cand] < 2 * wb["cap"][cand]]
         if len(cand) == 0:
             return -1

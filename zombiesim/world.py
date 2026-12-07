@@ -311,25 +311,45 @@ class Router:
             self._cache.clear()
             self._build()
 
-    def _tree(self, dest: int, drive: bool):
+    def _tree(self, dest: int, drive: bool, src: int = -1):
+        """Shortest-path tree into dest: (dist, pred). Walking trees search only as far as
+        the trip from src needs (a search cut off at a distance is exact inside it) and
+        search further when a later trip needs more; driving trees always cover the map."""
         key = (dest, drive)
         hit = self._cache.get(key)
         if hit is not None:
             self._cache.move_to_end(key)
-            return hit
+            if len(hit) == 2:                  # cached before searches were cut short
+                hit = (*hit, np.inf)
+            dist, pred, reach = hit
+            if src < 0 or reach == np.inf or np.isfinite(dist[src]):
+                return dist, pred
+        if drive or src < 0:
+            reach = np.inf
+        else:
+            w = self.w
+            crow = math.hypot(float(w.node_x[src] - w.node_x[dest]), float(w.node_y[src] - w.node_y[dest]))
+            reach = max(3000.0, 3.0 * crow)
+            if hit is not None:
+                reach = np.inf if hit[2] >= reach else reach     # a second miss: the whole map
         g = self.g_drive_rev if drive else self.g_walk_rev
-        dist, pred = dijkstra(g, directed=True, indices=dest, return_predecessors=True)
-        hit = (dist.astype(np.float32), pred.astype(np.int32))
-        self._cache[key] = hit
+        dist, pred = dijkstra(g, directed=True, indices=dest, return_predecessors=True, limit=reach)
+        dist, pred = dist.astype(np.float32), pred.astype(np.int32)
+        if reach < np.inf and not np.isfinite(dist[src]):
+            # farther by road than the search went: the whole map after all
+            reach = np.inf
+            dist, pred = dijkstra(g, directed=True, indices=dest, return_predecessors=True)
+            dist, pred = dist.astype(np.float32), pred.astype(np.int32)
+        self._cache[key] = (dist, pred, reach)
         if len(self._cache) > self.max_cache:
             self._cache.popitem(last=False)
-        return hit
+        return dist, pred
 
     def path(self, src: int, dest: int, drive: bool = True, max_nodes: int = 4000) -> list[int] | None:
         """Node list from src to dest (inclusive), or None if unreachable."""
         if src == dest:
             return [src]
-        dist, pred = self._tree(dest, drive)
+        dist, pred = self._tree(dest, drive, src)
         if not np.isfinite(dist[src]) or dist[src] >= self.BLOCKED_COST:
             return None
         out = [src]
@@ -342,5 +362,5 @@ class Router:
         return out if cur == dest else None
 
     def distance(self, src: int, dest: int, drive: bool = True) -> float:
-        dist, _ = self._tree(dest, drive)
+        dist, _ = self._tree(dest, drive, src)
         return float(dist[src])
