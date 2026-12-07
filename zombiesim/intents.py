@@ -270,7 +270,7 @@ class Intents:
         else:
             outcome = "traded"
             need = 4.0 * (len(e["for"]) + 1)
-            food = float(min(max(surplus, 0.0) * 0.3, need * 4, 120.0))
+            food = float(min(max(surplus, 0.0) * 0.3, need * 4, sim.days_fit(sim.room_kg(p, b), "food")))
             wb["food"][b] -= food
             H.food[p] += food
             if kind in ("ammo", "meds", "water") and amount > 0:
@@ -288,8 +288,9 @@ class Intents:
         H = sim.H
         wb = sim.world.b
         n = len(e["for"]) + 1
+        room = sim.room_kg(p, b)
         if e["what"] == "water":
-            cap = min(24.0, 3.0 + 1.5 * n)
+            cap = min(3.0 + 1.5 * n, float(H.water[p]) + sim.days_fit(room, "water"))
             if sim.has_water(b):
                 got = max(0.0, cap - float(H.water[p]))
             else:
@@ -299,8 +300,8 @@ class Intents:
             src = "well" if wb["well"][b] else "creek" if sim.b_near_water[b] else "tap" if sim.has_water(b) else "stores"
             sim.log.ev("scavenged", a=p, bld=b, water=round(got, 1), source=src, errand=e["id"])
         elif e["what"] == "food":
-            cap = min(60.0, 6.0 + 4.0 * n)
-            got = min(float(wb["food"][b]), cap)
+            cap = min(6.0 + 4.0 * n, sim.days_fit(room, "food"))
+            got = max(0.0, min(float(wb["food"][b]), cap))
             wb["food"][b] -= got
             H.food[p] += got
             sim.log.ev("scavenged", a=p, bld=b, food=round(got, 1), errand=e["id"])

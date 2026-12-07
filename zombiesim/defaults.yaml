@@ -161,6 +161,19 @@ humans:
   choice_temperature: 0.35          # weighted randomness; lower = more deterministic
   commitment: 1.3                   # bonus for carrying on with the current action (stops near-ties flip-flopping)
   nerve_cutoff_slope: 1.0
+  # what a person can carry on foot all day: body weight x (base_frac + frac_per_strength x strength),
+  # less when hurt (a fit 90 kg man ~25 kg, a 75 kg woman ~16 kg, an old woman ~10 kg, a child ~3 kg)
+  carry:
+    base_frac: 0.10
+    frac_per_strength: 0.025
+    max_kg: 45.0
+    food_kg: 1.0              # a person-day of food as it comes off a shelf: cans, jars, packets
+    water_kg: 3.0             # a person-day of drinking water
+    round_kg: 0.012           # one cartridge
+    gun_kg: [0.0, 1.0, 4.0, 3.5]   # none, handgun, rifle, shotgun
+    slow_at_full: 0.25        # walking speed lost at a full load
+    slow_floor: 0.35          # the slowest an overloaded walker gets (fraction of their speed)
+    vehicle_kg: [250.0, 600.0, 3000.0]   # cargo a car, a pickup, a semi can take
 
 encounter:
   contact_m: 30

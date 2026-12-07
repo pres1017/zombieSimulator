@@ -206,13 +206,14 @@ class Social:
             sim.log.ev("learn_rule", a=listener, b=t, via=via)
 
     # ------------------------------------------------------------ groups
-    def new_group(self, kind: str, leader: int, members, base_b: int = -1, name: str = "") -> Group:
+    def new_group(self, kind: str, leader: int, members, base_b: int = -1, name: str = "", what: str = "") -> Group:
         g = Group(self.next_gid, kind, leader, [], base_b, self.sim.tick, name=name)
         self.next_gid += 1
         self.groups[g.gid] = g
         for m in [leader] + [m for m in members if m != leader]:
             self.join(g.gid, m, log=False)
-        self.sim.log.ev("group_formed", g=g.gid, kind=kind, a=leader, members=list(map(int, g.members)), bld=base_b if base_b >= 0 else None)
+        self.sim.log.ev("group_formed", g=g.gid, kind=kind, a=leader, members=list(map(int, g.members)), bld=base_b if base_b >= 0 else None,
+                        what=what or None)
         return g
 
     def join(self, gid: int, i: int, log: bool = True) -> None:
@@ -366,10 +367,14 @@ class Social:
             g.no_engines = float(H.nerve[L]) < 8
             sim.log.ev("rules", g=g.gid, a=L, quiet=True, no_engines=g.no_engines)
         # gate tightens as food per head drops
+        # (with some give either side, and no loosening within a few days of tightening: a raid's haul
+        # or a week's eating shouldn't flip the rule back and forth)
         if food_days < 120 and float(H.compassion[L]) < 7.5:
-            new_gate = 6.0 if food_days > 40 else 7.0
-            if new_gate != g.gate_skill:
+            new_gate = 7.0 if food_days < 35 else 6.0 if (food_days > 55 or g.gate_skill < 6.0) else g.gate_skill
+            loosen = new_gate < g.gate_skill
+            if new_gate != g.gate_skill and not (loosen and sim.tick - getattr(g, "gate_tick", -10 ** 9) < 4 * sim.ticks_per_day):
                 g.gate_skill = new_gate
+                g.gate_tick = sim.tick
                 sim.log.ev("gate_policy", g=g.gid, a=L, skill=new_gate)
         if b in self.safe_places:
             self.safe_places[b]["gate"] = g.gate_skill
@@ -455,7 +460,7 @@ class Social:
         sim.log.ev("clear_planned", g=g.gid, a=L, bld=tgt, party=party, n=size, seen=round(seen),
                    strength=round(strength, 1), pressing=pressing or None)
         self._quiet_leaders = True
-        raid = self.new_group("raid", L, party, base_b=g.base_b, name=f"clearing party from {g.name}")
+        raid = self.new_group("raid", L, party, base_b=g.base_b, name=f"clearing party from {g.name}", what="clearing party")
         self._quiet_leaders = False
         raid.mission = "clear"
         raid.parent = g.gid
@@ -480,7 +485,7 @@ class Social:
         # nobody lives here any more: whatever is in it is theirs
         took = 0.0
         if not sim.people_in(b) or all(p in raid.members for p in sim.people_in(b)):
-            took = min(float(wb["food"][b]) * 0.85, 40.0 * len(party))
+            took = min(float(wb["food"][b]) * 0.85, sim.days_fit(sim.party_room_kg(party, b), "food"))
             wb["food"][b] -= took
             wb["food"][raid.base_b] += took
         raid.raided = True
@@ -604,12 +609,15 @@ class Social:
                     killed.append(d)
                     sim.kill(d, D_HUMAN)
                     sim.gunshot(float(wb["x"][b]), float(wb["y"][b]), b)
-        took_food = min(float(wb["food"][b]) * 0.85, 60.0 * len(party))   # what they can carry
-        hens = int(wb["hens"][b])
+        # what they can carry: their backs and whatever they drove; hens in sacks with what room is left
+        room = sim.party_room_kg(party, b)
+        took_food = min(float(wb["food"][b]) * 0.85, sim.days_fit(room, "food"))
+        room -= took_food * float(sim.cfg.humans.carry.food_kg)
+        hens = int(min(int(wb["hens"][b]), max(0.0, room) // 2.5))
         took_meds = float(wb["meds"][b])
         took_chronic = float(wb["chronic"][b])
         wb["food"][b] -= took_food
-        wb["hens"][b] = 0
+        wb["hens"][b] -= hens
         wb["meds"][b] = 0
         wb["chronic"][b] = 0
         base = raid.base_b

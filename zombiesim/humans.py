@@ -27,6 +27,8 @@ class Humans:
         self.job = i8()
         self.shift = i8(-1)          # -1 regular day job; 0 day, 1 evening, 2 night shift
         self.dependent = b_()        # young child: always follows a household adult
+        self.weight = f32(75.0)      # body weight, kg
+        self.strength = f32(5.0)     # 0-10: what they can lift and carry for their size
         self.mobile = b_(True)       # bedridden hospital patients cannot walk
         self.patient = b_()
 
@@ -37,6 +39,7 @@ class Humans:
         self.floor = i8()
         self.mode = i8()
         self.veh = i32(-1)
+        self.rode = i32(-1)          # the vehicle they last got out of (it may still be parked outside)
         self.boat = b_()
 
         # status

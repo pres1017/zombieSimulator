@@ -21,7 +21,7 @@ import numpy as np
 
 from .constants import B_NAMES
 
-LIST_KEYS = ("people", "members", "party", "defenders", "occupants", "deputies", "told", "lost", "objectors")
+LIST_KEYS = ("people", "members", "party", "defenders", "occupants", "deputies", "told", "lost", "objectors", "also")
 
 RAID_KINDS = {"raid", "raid_planned", "raid_end", "raid_turn_back"}
 RAID_FAMILY_CAP = 14
@@ -59,7 +59,7 @@ class Gazetteer:
         meta = json.loads((run_dir / "world.json").read_text(encoding="utf-8"))
         z = np.load(run_dir / "world.npz")
         self.towns = meta["towns"]
-        self.names = {int(k): v for k, v in meta["b_names"].items()}
+        self.names = {int(k): v.replace(" (inferred)", "") for k, v in meta["b_names"].items()}
         self.btype = z["b_type"]
         self.bx = z["b_x"]
         self.by = z["b_y"]
@@ -430,7 +430,8 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         n = len(e.get("members", []))
         if e["kind"] == "enclave":
             return None       # the enclave event says it better
-        return f"Leads {'an' if e['kind'][0] in 'aeiou' else 'a'} {e['kind']} of {n}."
+        what = e.get("what") or e["kind"]
+        return f"Leads {'an' if what[0] in 'aeiou' else 'a'} {what} of {n}."
     if k == "new_leader":
         return f"{nm(e['a'])} takes charge."
     if k == "group_leave" and e["a"] == me:
@@ -587,9 +588,9 @@ def new_sentence(e: dict, nm, gz) -> str | None:
     if k == "bond_broken":
         return f"{nm(e['a'])} and {nm(other)} fall out ({e.get('why')})."
     if k == "left_behind":
-        return f"With the dead closing in, {nm(e['a'])} leaves {nm(other)} behind."
+        return f"With the dead closing in, {nm(e['a'])} leaves {_names(nm, [other] + (e.get('also') or []))} behind."
     if k == "waited_for":
-        return f"With the dead closing in, {nm(e['a'])} slows down for {nm(other)}."
+        return f"With the dead closing in, {nm(e['a'])} slows down for {_names(nm, [other] + (e.get('also') or []))}."
     if k == "stranded":
         return f"{nm(e['a'])} is outside alone, with nobody leading them."
     if k == "found_child":

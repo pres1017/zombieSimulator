@@ -244,6 +244,8 @@ class Sim:
                        "job": J_NAMES[int(H.job[i])], "hh": int(H.hh[i]), "home": int(H.home[i]),
                        "work": int(H.work[i]),
                        "stats": {s: round(float(getattr(H, s)[i]), 1) for s in STAT_NAMES},
+                       "weight": round(float(H.weight[i])), "strength": round(float(H.strength[i]), 1),
+                       "carry": round(self.carry_kg(i), 1),
                        "traits": {t: round(float(getattr(H, t)[i]), 2) for t in ("compassion", "sociability", "trust_rate", "independence", "violence", "attachment")}}
                 f.write(json.dumps(rec, separators=(",", ":")) + "\n")
 
@@ -928,7 +930,60 @@ class Sim:
             s *= 0.8
         if H.dependent[i]:
             s = min(s, 0.9)
+        # the load: a full pack costs a quarter of their pace, more than that much worse
+        cc = c.carry
+        r = self.load_kg(i) / max(1.0, self.carry_kg(i))
+        if r > 0.2:
+            s *= max(float(cc.slow_floor), 1.0 - float(cc.slow_at_full) * r if r <= 1.0
+                     else 1.0 - float(cc.slow_at_full) - 0.5 * (r - 1.0))
         return float(s)
+
+    # ------------------------------------------------------------ carrying
+    def carry_kg(self, i: int) -> float:
+        """What person i can carry on foot all day, in kg."""
+        H = self.H
+        cc = self.cfg.humans.carry
+        kg = float(H.weight[i]) * (float(cc.base_frac) + float(cc.frac_per_strength) * float(H.strength[i]))
+        kg *= max(0.2, 1.0 - float(H.injury[i]) / 10.0)
+        return min(kg, float(cc.max_kg))
+
+    def load_kg(self, i: int) -> float:
+        H = self.H
+        cc = self.cfg.humans.carry
+        return (float(H.food[i]) * float(cc.food_kg) + float(H.water[i]) * float(cc.water_kg)
+                + float(cc.gun_kg[int(H.gun[i])]) + float(H.ammo[i]) * float(cc.round_kg))
+
+    def room_kg(self, i: int, b: int = -1) -> float:
+        """Spare carrying for person i: their own back, and the vehicle they came in if it is parked at b."""
+        kg = max(0.0, self.carry_kg(i) - self.load_kg(i))
+        if b >= 0:
+            kg += self.cargo_kg(i, b)
+        return kg
+
+    def cargo_kg(self, i: int, b: int) -> float:
+        v = int(self.H.rode[i])
+        V = self.traffic.V
+        if v < 0 or int(V.b[v]) != b or V.state[v] != V_PARKED:
+            return 0.0
+        return float(self.cfg.humans.carry.vehicle_kg[int(V.kind[v])])
+
+    def party_room_kg(self, party, b: int = -1) -> float:
+        """A party's spare carrying, the vehicles they came in counted once each."""
+        kg = sum(max(0.0, self.carry_kg(m) - self.load_kg(m)) for m in party)
+        if b >= 0:
+            V = self.traffic.V
+            seen = set()
+            for m in party:
+                v = int(self.H.rode[m])
+                if v >= 0 and v not in seen and int(V.b[v]) == b and V.state[v] == V_PARKED:
+                    seen.add(v)
+                    kg += float(self.cfg.humans.carry.vehicle_kg[int(V.kind[v])])
+        return kg
+
+    def days_fit(self, kg: float, what: str) -> float:
+        """Person-days of food or water that fit in kg."""
+        cc = self.cfg.humans.carry
+        return kg / float(cc.food_kg if what == "food" else cc.water_kg)
 
     def family_apart(self, i: int):
         H = self.H
@@ -1485,23 +1540,29 @@ class Sim:
         wb = self.world.b
         took = {}
         if not meds_only:
-            n_carry = 1 + len([m for m in np.flatnonzero(self.actions.tow == p)])
-            want = min(float(wb["food"][b]), 12.0 * n_carry)
-            if want > 0:
-                wb["food"][b] -= want
-                H.food[p] += want
-                took["food"] = round(want, 1)
-            ww = min(float(wb["water"][b]), 6.0 * n_carry)
+            # what fits: their own back, the people with them, the car they came in; water first,
+            # then food, keeping a share of the room for each
+            towed = [int(m) for m in np.flatnonzero(self.actions.tow == p)]
+            room = self.room_kg(p, b) + sum(self.room_kg(m) for m in towed if H.alive[m])
+            n_eat = 1 + len(towed)
+            ww = min(float(wb["water"][b]), self.days_fit(room * 0.4, "water"), 6.0 * n_eat)
             if ww > 0:
                 wb["water"][b] -= ww
                 H.water[p] += ww
                 took["water"] = round(ww, 1)
-            if self.has_water(b) and H.water[p] < 4.0 * n_carry:
+            if self.has_water(b) and H.water[p] < 4.0 * n_eat:
                 # a pond, a well, a tap that still runs: fill every jug they can carry
-                fill = 4.0 * n_carry - float(H.water[p])
-                H.water[p] += fill
-                took["water"] = round(took.get("water", 0.0) + fill, 1)
-                took["source"] = "well" if wb["well"][b] else "creek" if self.b_near_water[b] else "tap"
+                fill = min(4.0 * n_eat - float(H.water[p]), self.days_fit(room * 0.4, "water") - ww)
+                if fill > 0:
+                    H.water[p] += fill
+                    took["water"] = round(took.get("water", 0.0) + fill, 1)
+                    took["source"] = "well" if wb["well"][b] else "creek" if self.b_near_water[b] else "tap"
+            room = max(0.0, self.room_kg(p, b) + sum(self.room_kg(m) for m in towed if H.alive[m]))
+            want = min(float(wb["food"][b]), self.days_fit(room, "food"))
+            if want > 0.05:
+                wb["food"][b] -= want
+                H.food[p] += want
+                took["food"] = round(want, 1)
             if wb["ammo"][b] > 0 and (H.gun[p] or wb["guns"][b] > 0):
                 a = min(float(wb["ammo"][b]), 300.0)
                 wb["ammo"][b] -= a

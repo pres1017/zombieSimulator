@@ -307,6 +307,8 @@ class Actions:
             return
         chose = self.__dict__.setdefault("_chose", {})
         left = set()
+        # one choice per leader: everyone too slow to keep up, left or waited for together
+        slow_by: dict[int, list] = {}
         for fi, Li in zip(f[under].tolist(), L[under].tolist()):
             last = chose.get((Li, fi))
             if last is not None and sim.tick - last < sim.ticks_per_day:
@@ -315,17 +317,24 @@ class Actions:
             if fs >= 0.8 * own:
                 continue
             chose[(Li, fi)] = sim.tick
-            s = sim.intents.sacrifice(Li, [fi])
+            slow_by.setdefault(Li, []).append((fi, fs / own))
+        for Li, slow in slow_by.items():
+            slow.sort(key=lambda t: t[1])
+            who = [fi for fi, _ in slow]
+            s = sim.intents.sacrifice(Li, who)
             if sim.rng.random() < float(np.clip((5.5 - s) / 8.0, 0.0, 0.6)):
-                self.tow[fi] = -1
-                H.moving[fi] = False
-                H.decide_now[fi] = True
-                sim.intents.left_out(fi, Li, "left them behind")
-                sim.social.adjust(fi, Li, -3.0, "left me behind")
-                sim.log.ev("left_behind", a=Li, b=fi, slow=round(fs / own, 2))
+                for fi in who:
+                    self.tow[fi] = -1
+                    H.moving[fi] = False
+                    H.decide_now[fi] = True
+                    sim.intents.left_out(fi, Li, "left them behind")
+                    sim.social.adjust(fi, Li, -3.0, "left me behind")
+                sim.log.ev("left_behind", a=Li, b=who[0], also=who[1:] or None, slow=round(slow[0][1], 2))
                 left.add(Li)
-            elif fs < 0.65 * own:
-                sim.log.ev("waited_for", a=Li, b=fi, slow=round(fs / own, 2))
+            else:
+                waited = [fi for fi, r in slow if r < 0.65]
+                if waited:
+                    sim.log.ev("waited_for", a=Li, b=waited[0], also=waited[1:] or None, slow=round(slow[0][1], 2))
         for Li in left:
             rest = np.flatnonzero(self.tow == Li)
             H.speed[Li] = min([sim.walk_speed(Li)] + [sim.walk_speed(int(q)) for q in rest])

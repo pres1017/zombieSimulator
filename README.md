@@ -122,7 +122,17 @@ Everyone has nerve, fitness, and skills (firearm, melee, medical, driving,
 farming, mechanic, leadership, survival), plus traits (compassion,
 sociability, trust learning rate, independence, violence, attachment to
 home). Jobs shape them: deputies, nurses, truckers, farmers, the gun shop
-owner.
+owner. Everyone also has a body weight (by age and sex, from Texas
+averages) and a strength (sex, growth, fitness, size, age, work).
+
+**Carrying** (`humans.carry`). What a person can carry on foot all day is
+body weight x (0.10 + 0.025 x strength), less when hurt, at most 45 kg: a fit
+90 kg man about 25 kg, a 75 kg woman about 16, an old woman about 10, a child
+2-3. Food weighs 1 kg a person-day as it comes off a shelf and water 3 kg;
+guns and rounds count too. Scavenging, errands, trades, clearing parties and
+raids take only what fits on the backs that went, plus the car, pickup or
+semi they came in if it is parked outside (250 / 600 / 3,000 kg). A full
+load costs a quarter of a walker's pace; more than that slows them further.
 
 **Utility AI** (`ai.py`). Each decision builds a short list of options from
 the situation, scores each as base x stat fit x situation, drops the ones
@@ -151,7 +161,8 @@ someone with high nerve and compassion can lead strangers out of a building.
 Places become known by visiting, by talk among people sharing a building, by
 two-way radio between family members apart, and by enclave broadcasts.
 Settled crowds of unrelated people become enclaves with a leader, a gate
-rule (skill threshold that tightens as food runs low), noise discipline once
+rule (skill threshold that tightens as food runs low and loosens only once
+it is well clear, and not within days of tightening), noise discipline once
 the leader understands sound, and raids on places members have talked
 about. Homeowners decide whether to take in a stranger at the door.
 Enclaves form only in buildings that can hold a crowd (a church, a school,
@@ -239,7 +250,7 @@ on a random day 9-12, the water a few days later).
 `runs/seed_NNNN/`
 - `events.jsonl.gz` - every event (`{"t": tick, "k": kind, ...}`)
 - `lives.jsonl.gz` - one summary per person who became aware
-- `people.jsonl.gz` - everyone's name, job, starting stats and traits
+- `people.jsonl.gz` - everyone's name, job, starting stats and traits, weight, strength and carry limit (kg)
 - `summary.json` - counters and the daily survivor curve; `utilities` has the rest of Texas's
   presence, stress day by day, the share of buildings with power, the water, the plant
 - `power.json` - every power outage (feeder, start, end, cause) and when the taps were dry
@@ -422,8 +433,9 @@ is drawn from the seed, can be pinned, and changes how hard the dead are to
 put down; specials can be turned off; a county whose virus never left it keeps
 its grid while one with a brutal strain loose across Texas loses it; line crews
 skip feeders thick with the dead; the town taps run dry when nobody runs the
-water plant, and a working state sends operators in. The mechanics tests run with the strain
-off.
+water plant, and a working state sends operators in; bodies follow age and
+sex, a load slows a walker, looting stops at what they can carry, and a party
+shares the car it came in. The mechanics tests run with the strain off.
 
 ## Performance
 

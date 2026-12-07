@@ -692,7 +692,7 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
     def downtown_store():
         c = np.flatnonzero((T == B_STORE) & (dseat < 900) & (A > 120) & (A < 900))
         return c[np.argsort(dseat[c])][:1] if len(c) else c
-    gs = pick("gunshop", [B_GUNSHOP], fallback=downtown_store, label=f"the gun shop in {towns[seat_i]['name']} (inferred)")
+    gs = pick("gunshop", [B_GUNSHOP], fallback=downtown_store, label=f"the gun shop in {towns[seat_i]['name']}")
     if gs >= 0:
         cols["type"][gs] = B_GUNSHOP
         cols["ammo"][gs] = 6000.0
@@ -715,7 +715,7 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
                          hp=float(BSPEC[B_DEPOT][2]), hold=float(BSPEC[B_DEPOT][3])).items():
             cols[k][dep] = v
         cols["cap"][dep] = max(cols["cap"][dep], 420)
-        names[dep] = names.get(dep) or "a wholesale food distribution warehouse by the interstate (inferred)"
+        names[dep] = names.get(dep) or "a wholesale food distribution warehouse by the interstate"
         pois_out["depot"] = dep
         report["notes"].append(f"food depot: the largest warehouse near I-45 ({A[dep]:,.0f} m2) plays the depot (inferred)")
     # radio station and nursing home, if not tagged
@@ -723,7 +723,7 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
         c = np.flatnonzero(np.isin(T, [B_OFFICE, B_STORE]) & (dseat < 1500) & (A > 150))
         c = np.array([k for k in c if int(k) not in set(pois_out.values())], np.int64)
         return c[np.argsort(dseat[c])][:1]
-    rs = pick("radio_station", [B_RADIO], fallback=downtown_office, label=f"a radio station in {towns[seat_i]['name']} (inferred)")
+    rs = pick("radio_station", [B_RADIO], fallback=downtown_office, label=f"a radio station in {towns[seat_i]['name']}")
     if rs >= 0:
         cols["type"][rs] = B_RADIO
         cols["radio"][rs] = 2
@@ -732,7 +732,7 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
     def big_home():
         c = np.flatnonzero((T == B_APARTMENT) & (dseat < 4000))
         return c[np.argsort(-A[c])][:1] if len(c) else c
-    nh = pick("nursing_home", [B_NURSING], fallback=big_home, label=f"a care home in {towns[seat_i]['name']} (inferred)")
+    nh = pick("nursing_home", [B_NURSING], fallback=big_home, label=f"a care home in {towns[seat_i]['name']}")
     if nh >= 0:
         cols["type"][nh] = B_NURSING
         for k, v in stock(B_NURSING, A[nh], rng, 0).items():
@@ -760,7 +760,7 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
         if isl:
             lake.update(island_x=isl[0], island_y=isl[1])
             ib = add_b(B_CABIN, isl[0], isl[1], 70.0, 0.0, 9, 7, town=-1, src="inferred",
-                       name=f"the cabin on {isl[2] or 'the island'} in {lname} (inferred)", boats=1, island=True,
+                       name=f"the cabin on {isl[2] or 'the island'} in {lname}", boats=1, island=True,
                        stove=True, food=float(rng.uniform(25, 45)), water=20.0)
             pois_out["island_cabin"] = ib
             report["notes"].append(f"a cabin placed on {isl[2] or 'an island'} in {lname} (inferred)")
@@ -769,7 +769,7 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
                 sp = min(slips, key=lambda p: (p["x"] - (isl[0] if isl else lx)) ** 2 + (p["y"] - (isl[1] if isl else ly)) ** 2)
                 mx, my, mname = sp["x"], sp["y"], sp["name"] or f"a boat ramp on {lname}"
             else:
-                mx, my, mname = lx, ly, f"a boat ramp on {lname} (inferred)"
+                mx, my, mname = lx, ly, f"a boat ramp on {lname}"
             mb = add_b(B_DOCK, mx, my, 60.0, 0.0, 12, 6, town=-1, src="inferred", name=mname, boats=4, fuel=300.0,
                        food=20.0, lakeside=True)
             pois_out["marina"] = mb
@@ -784,7 +784,7 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
         return bid
     if gs >= 0:
         pois_out["gunshop_bunker"] = add_bunker(gs, 365.0)
-        names[pois_out["gunshop_bunker"]] = "the bunker under the gun shop (inferred)"
+        names[pois_out["gunshop_bunker"]] = "the bunker under the gun shop"
     farms = [k for k, t in enumerate(cols["type"]) if t == B_FARMHOUSE]
     for k in rng.choice(len(farms), size=max(1, int(len(farms) * 0.006)), replace=False):
         add_bunker(farms[int(k)], float(rng.uniform(120, 400)), timer=rng.random() < 0.5)
