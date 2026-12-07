@@ -152,6 +152,83 @@ What the director still does badly:
 - **Gate lines** are folded per host and door over 12 hours ("turns Willie
   Gonzalez and Joe Martin away"), but week 1 is still mostly doors.
 
+## Next: normal life, scarcity, and how groups are run
+
+A run with no outbreak at all (the "dud" seed, 40 days, power and water
+holding) still lost 4,535 people to starvation, 3,201 to thirst and 733 to
+untreated illness. Nothing in the sim keeps normal life going: food only runs
+down (no store or pantry is ever restocked, nobody shops), people drink only
+inside a building, and everyone is on a survival clock from the first tick.
+A man stuck in traffic on day 1 chose to wait in his car and died of thirst
+there 3.7 days later. And groups are all run the same way: one leader, picked
+by a fixed score, whom everyone follows until their trust drops below 1.5
+and they walk off alone.
+
+### A. Normal life holds until it breaks
+
+- **Supplies come in while the outside world works.** Stores and pantries
+  restock at a normal rate; deliveries thin out and stop as the state's
+  stress rises (the power and water model's Texas stress number is the
+  switch). Panic buying strips the shelves first.
+- **Routine eating and drinking.** People who aren't sheltering eat and drink
+  as part of the day: at home, at work, at a gas station or a store, at any
+  working tap.
+- **Nobody dies waiting in a car.** Hours with no movement, or no water,
+  and they walk home or to the nearest open building.
+- **Test:** a 40-day dud run ends with thirst and starvation deaths near
+  zero and total deaths near a normal county's death rate.
+
+### B. A lead-in: the days before (after A)
+
+Start the run 1-3 days before the first bite, cheaply, with routine only.
+
+- **A quiet first chapter** for the director: who works where, who is
+  estranged from whom, who keeps a full pantry and who doesn't.
+- **A natural start:** people are where their routines put them when it
+  begins, not at assigned start positions.
+- **A built-in check:** anyone who dies of thirst or hunger before the
+  outbreak is a bug.
+
+### C. Hunger strains a group, and can break it
+
+- **Rations.** A group short of food cuts rations; each day of hunger
+  erodes members' trust in the leader, faster if the leader or the leader's
+  family is seen eating better, slower if the leader goes hungry too.
+- **Suspicion.** Food that goes missing gets blamed on someone (the newcomer,
+  the one who ate last); trust in them drops for everyone who believes it.
+  Some of it really is theft (a hoarder, a parent feeding their child).
+- **The group acts before it starves.** An empty larder forces a choice:
+  send someone out, move the whole group, trade, raid, or turn out the
+  mouths it can't feed. Which one depends on how the group is run (D).
+- **Splits, not just leavers.** Today members walk off one at a time. A group
+  under strain should break along its trust lines: a faction leaves together
+  behind its own leader, taking (or fighting over) a share of the food.
+
+### D. How a group is run
+
+Groups shouldn't all be cults. How a group is run should come out of who is
+in it and how they feel about each other, and change under pressure:
+
+- **One strong leader**, followed willingly: high trust in the leader, a
+  leader with nerve and leadership. Fast decisions; stable while things go
+  well.
+- **Authoritarian:** a leader with violence and little compassion, members
+  who fear more than trust. Strict gate, harsh rationing, exiles. When the
+  leader is weak (low nerve or leadership, or just lost people), rivals make
+  plays for power: they court followers with food, favors and protection,
+  then challenge when the leader's support (members' average trust) falls
+  below theirs. A challenge ends in a backdown, a coup, a split, or a killing.
+- **Council or shared leadership:** high trust all round, sociable and
+  compassionate members, no one standing out. Big calls (raid, clearing,
+  gate, exile) go to a vote weighted by standing. Slower and sometimes
+  deadlocked, but fewer splits, and they share food more evenly.
+- **Drift between them:** a council that starves can hand power to whoever
+  promises to fix it; a tyrant who loses a raid can be overthrown; a strong
+  leader's death leaves a contested succession.
+
+Every turn logs an event (`ration_cut`, `accused`, `faction`, `challenge`,
+`coup`, `split`, `vote`, `exile`), so the long middle gets its own chapters.
+
 ## 1. Close the remaining threads
 
 A story reads as broken when something starts and nothing ends it.
@@ -260,6 +337,9 @@ fires or not depending on circumstances rather than on a script.
 
 ## Suggested order
 
+0. **Normal life, scarcity and how groups are run** (the section above, in
+   order A, C, D, then B). This is most of what "the long middle" below
+   needs.
 1. **The long middle.** Weeks 3-10 are errands and attrition. Rations,
    hoarding and theft, coups, someone leaving, someone going missing and
    coming back: these give a surviving lead their own chapters.
