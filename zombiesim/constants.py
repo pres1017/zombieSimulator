@@ -72,6 +72,7 @@ J_COOK = 17
 J_FIREFIGHTER = 18
 J_HOSPITAL_STAFF = 19
 J_CAREGIVER = 20
+J_WATER = 21
 J_NAMES = {
     J_NONE: "unemployed", J_RETIRED: "retired", J_STUDENT: "student", J_NURSE: "nurse",
     J_DOCTOR: "doctor", J_DEPUTY: "sheriff's deputy", J_TRUCKER: "truck driver",
@@ -79,7 +80,7 @@ J_NAMES = {
     J_FACTORY: "factory worker", J_OFFICE: "office worker", J_GUNSHOP: "gun shop owner",
     J_PHARMACIST: "pharmacist", J_DEPOT: "warehouse worker", J_RADIO: "radio host",
     J_COOK: "cook", J_FIREFIGHTER: "firefighter", J_HOSPITAL_STAFF: "hospital orderly",
-    J_CAREGIVER: "caregiver",
+    J_CAREGIVER: "caregiver", J_WATER: "water plant operator",
 }
 
 # ---------------------------------------------------------------- human modes

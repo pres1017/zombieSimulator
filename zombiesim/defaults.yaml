@@ -37,13 +37,49 @@ world:
   zombie_hash_m: 100
 
 time:
-  power_fail_day: [9, 12]       # utilities fail on a random day in this range
-  water_fail_after_power: [1, 3]
+  power_fail_day: [9, 12]       # outside.mode collapse only: the grid fails on a random day in this range
+  water_fail_after_power: [1, 3]  # ...and the town water this many days later
   phones_overload_hours: 10     # cell network overloaded this many hours after the alert
   broadcast_after_infected: 60  # official alert once this many people are infected/dead
   broadcast_after_witnesses: 60 # ...or this many people have called 911 about what they saw
   alert_delay_hours: 9          # how long before the authorities issue the alert
   radio_station_staff_leave_day: [2, 4]
+
+# The rest of Texas (utilities.py). The outside follows the county's own losses,
+# scaled by how far the virus is loose beyond it: a strain the county beats, or one
+# that never left it, gets a COVID-style response (the grid holds, crews and fuel come
+# in under escort); a brutal strain loose across the state takes Texas down with it.
+outside:
+  mode: model                 # model | collapse (the old fixed days in time.power_fail_day)
+  presence: auto              # how far the virus is loose beyond the county, 0..1; auto draws one per seed
+  presence_odds: [[0.0, 0.3], [0.3, 0.35], [0.7, 0.25], [1.0, 0.1]]   # [presence, chance]
+  loss_for_collapse: 0.35     # a place that has lost this share of its people is falling apart
+  follow_days_up: 3           # how quickly the outside follows the county when things get worse
+  follow_days_down: 20        # ...and when they get better
+  # stress tops out at presence (a county gone, the virus loose that widely), so these sit
+  # between the presence levels: a few counties never black out the state, much of it does
+  strained_at: 0.15           # the news from outside gets worse
+  blackouts_at: 0.35          # rolling evening blackouts above this stress
+  grid_fails_at: 0.55         # the grid goes down for good after this stress holds for grid_fail_hold_days
+  grid_fail_hold_days: 2
+  crews_until: 0.5            # line crews and fuel trucks still come in (fewer and fewer) below this stress
+
+power:
+  feeder_km: 2.0              # buildings hang off feeders: squares of this size
+  fault_per_day: 0.006        # a line down from wear, animals, trees nobody trims
+  storm_every_days: 9         # a line of thunderstorms crosses the county about this often
+  storm_fault: [0.03, 0.18]   # share of feeders a storm knocks out
+  crash_fault: 0.3            # chance a car crash takes out a pole
+  repair_hours: [4, 18]       # how long a crew takes, once one can get there
+  crew_safe_zombies: 4        # crews won't work a feeder with more of the dead than this in it (x3 for the hospital and water plant)
+
+water:
+  operators: 6                # people from the county who run the water plant, in shifts
+  plant_gen_hours: 96         # diesel on hand for the plant's generator
+  delivery_every_hours: 48    # escorted fuel trucks, while crews still come in
+  storage_hours: 36           # what the water towers hold once the plant stops
+  plant_overrun_zombies: 8    # this many of the dead around the plant and nobody gets in
+  operator_quit_per_day: [0.01, 0.15]   # chance an operator stops coming in, at stress 0 and 1
 
 sound:                          # range in meters, loudness 0-1
   engine_idle: [400, 0.55]

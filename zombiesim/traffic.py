@@ -327,6 +327,7 @@ class Traffic:
         sim.router.set_blocked(e, True)
         sim.log.ev("crash", v=int(v), x=round(float(V.x[v])), y=round(float(V.y[v])), road=int(self.w.e_class[e]))
         sim.counters["crashes"] += 1
+        sim.util.on_crash(float(V.x[v]), float(V.y[v]))
         for p in list(V.occ.get(v, [])):
             r = sim.rng.random()
             if r < 0.04:

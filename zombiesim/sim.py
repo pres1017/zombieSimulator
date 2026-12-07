@@ -33,6 +33,7 @@ from .humans import STAT_NAMES, Humans
 from .social import Social
 from .sound import Field
 from .traffic import Traffic, Vehicles
+from .utilities import Utilities
 from .world import Router
 from .worldgen import generate
 
@@ -174,6 +175,7 @@ class Sim:
         self.intents = Intents(self)
         self.actions = Actions(self)
         self.ai = AI(self)
+        self.util = Utilities(self)
         if self.out_dir:
             w.save(self.out_dir)
             self._write_people()
@@ -309,10 +311,7 @@ class Sim:
         cfg = self.cfg
         H = self.H
         t = self.tick
-        if t == self.power_fail_tick:
-            self.log.ev("power_out", note="the power goes off across the county")
-        if t == self.water_fail_tick:
-            self.log.ev("water_out", note="water pressure in town fails")
+        self.util.tick()                          # the grid, the water plant, the rest of Texas
         if t == self.radio_off_tick:
             self.log.ev("radio_station_silent")
         # official alert once enough people are infected or dead
@@ -433,7 +432,7 @@ class Sim:
         for (lx, ly) in self.pending_lures:
             pass
         self.pending_lures = []
-        power = self.tick < self.power_fail_tick
+        bpow = self.util.b_power
         inside = H.alive & (H.mode == M_INSIDE) & (H.b >= 0)
         awake_in = inside & ~H.asleep
         ib = H.b[awake_in]
@@ -450,8 +449,7 @@ class Sim:
             # lights at night
             if self.is_night:
                 lit = (cnt >= 1) & ~quiet & (wb["type"] != B_BUNKER)
-                if not power:
-                    lit &= self.b_gen_on | (self.rng.random(self.world.n_b) < 0.5)
+                lit &= bpow | self.b_gen_on | (self.rng.random(self.world.n_b) < 0.5)
                 lb = np.flatnonzero(lit)
                 if len(lb):
                     r, loud = cfg.house_light
@@ -494,9 +492,12 @@ class Sim:
                             self.log.ev("dog_warning", bld=b_, n=n_, quiet=bool(b_ not in set(keep.tolist())) or None,
                                         people=[int(q) for q in warned[H.b[warned] == b_][:8]])
         # generators
+        self.util.emit()
+        # generators run where the power is out
         gens = np.flatnonzero((wb["generator"] > 0) & (wb["gen_fuel"] > 0))
+        gens = gens[~bpow[gens]]
         self.b_gen_on[:] = False
-        if len(gens) and not power:
+        if len(gens):
             on = []
             for b in gens:
                 b = int(b)
@@ -766,7 +767,11 @@ class Sim:
         for i in np.flatnonzero(new):
             self._make_aware(int(i), "saw")
         if self.alert_tick >= 0:
-            p = 0.5 if self.tick < self.power_fail_tick else 0.15
+            # a TV or radio at home with power; otherwise word of mouth
+            tv = np.zeros(H.n, bool)
+            ins = H.b >= 0
+            tv[ins] = self.util.b_power[H.b[ins]]
+            p = np.where(tv, 0.5, 0.15)
             heard = awake & ~H.aware & (rng.random(H.n) < p)
             for i in np.flatnonzero(heard):
                 self._make_aware(int(i), "alert")
@@ -825,7 +830,7 @@ class Sim:
             H.asleep[up] = False
 
     def phones_ok(self) -> bool:
-        return self.tick < self.power_fail_tick + 6
+        return self.util.phones_ok()
 
     def _routine(self) -> None:
         """Unaware people follow their normal lives (hourly)."""
@@ -909,10 +914,10 @@ class Sim:
         wb = self.world.b
         if wb["well"][b] or wb["lakeside"][b] or wb["island"][b] or self.b_near_water[b]:
             return True
-        # town mains until the water fails; electric well pumps in the country until the power does
+        # town mains while the water plant keeps them up; electric well pumps in the country while there is power
         if wb["town"][b] >= 0:
-            return self.tick < self.water_fail_tick
-        return self.tick < self.power_fail_tick and wb["type"][b] not in (B_BUNKER, B_DOCK)
+            return self.util.water_on
+        return bool(self.util.b_power[b]) and wb["type"][b] not in (B_BUNKER, B_DOCK)
 
     def walk_speed(self, i: int) -> float:
         H = self.H
@@ -1018,7 +1023,7 @@ class Sim:
         wb = self.world.b
         known = np.array(sorted(self.social.known_places(i)), dtype=np.int64)
         near = self._cands_near(i, 900.0)
-        if water and self.tick >= self.water_fail_tick:
+        if water and not self.util.water_on:
             # everyone knows where the creek or the stock pond is: walk out to it
             far = self._cands_near(i, 4000.0)
             if len(far):
@@ -1034,7 +1039,7 @@ class Sim:
             supply = wb["chronic"][cand]
         elif water:
             supply = wb["water"][cand] + np.where(wb["well"][cand] | wb["lakeside"][cand] | self.b_near_water[cand], 50.0, 0.0)
-            if self.tick < self.water_fail_tick:
+            if self.util.water_on:
                 supply = supply + 30.0
         else:
             supply = wb["food"][cand]
@@ -1762,14 +1767,14 @@ class Sim:
     def _radio_batteries(self) -> None:
         """Once the power is gone, handheld and CB radios last as long as their batteries."""
         H = self.H
-        if self.tick < self.power_fail_tick:
+        if self.util.all_on() and not hasattr(self, "radio_batt"):
             return
         own = np.flatnonzero(H.alive & (H.radio > 0))
         if not hasattr(self, "radio_batt"):
             self.radio_batt = np.zeros(H.n, np.float32)
             self.radio_batt[own] = self.rng.uniform(2, 12, len(own)).astype(np.float32)
         inside = own[(H.mode[own] == M_INSIDE) & (H.b[own] >= 0)]
-        charged = inside[self.b_gen_on[H.b[inside]]]
+        charged = inside[self.b_gen_on[H.b[inside]] | self.util.b_power[H.b[inside]]]
         self.radio_batt[own] -= 1.0
         self.radio_batt[charged] = np.maximum(self.radio_batt[charged], 3.0)
         dead = own[self.radio_batt[own] <= 0]
@@ -1984,7 +1989,7 @@ class Sim:
         H.water[carried] -= meal
         H.thirst[carried] = 0.0
         # stock up water before the taps fail
-        if self.tick < self.water_fail_tick:
+        if self.util.water_on:
             pre = live & H.aware & (H.mode == M_INSIDE) & (H.b >= 0) & (H.action == A_STAY)
             bs = np.unique(H.b[pre])
             bs = bs[~self.b_filled[bs] & np.isin(wb["type"][bs], (B_HOUSE, B_APARTMENT, B_FARMHOUSE, B_CABIN))]
@@ -2186,6 +2191,10 @@ class Sim:
     def finish(self, elapsed: float) -> dict:
         H = self.H
         self.snap.flush()
+        util = self.util.summary()
+        if self.out_dir:
+            (self.out_dir / "power.json").write_text(json.dumps(self.util.power_json(), separators=(",", ":")),
+                                                     encoding="utf-8")
         summary = {
             "county": self.cfg.county.name, "seed": self.seed, "ticks": self.tick, "elapsed_s": round(elapsed, 1),
             "tick_minutes": self.dt_min, "start_hour": float(self.cfg.run.start_hour),
@@ -2193,8 +2202,8 @@ class Sim:
             "frame_format": 2, "sound_kinds": list(self.cfg.sound.keys()),
             "population": H.n, "living": self.living_count(), "zombies": self.Z.count_alive(),
             "escaped": int((H.mode == M_ESCAPED).sum()), "counters": self.counters, "curve": self.curve,
-            "patient_zero": self.patient_zero, "power_fail_day": round(self.power_fail_tick / self.ticks_per_day, 1),
-            "water_fail_day": round(self.water_fail_tick / self.ticks_per_day, 1),
+            "patient_zero": self.patient_zero, "power_fail_day": util["grid_down_day"],
+            "water_fail_day": util["water_fail_day"], "utilities": util,
             "alert": self.clock_str(self.alert_tick) if self.alert_tick >= 0 else None,
             "events": self.log.counts,
             "outcome": (self.ended or {}).get("outcome", "ongoing"), "outcome_day": (self.ended or {}).get("day"),

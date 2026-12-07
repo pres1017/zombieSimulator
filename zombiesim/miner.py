@@ -300,7 +300,10 @@ def print_report(m: dict) -> None:
     if marks:
         print("Living (not infected) in the county:  " + "   ".join(f"day {c['day']}: {c['living']:,}" for c in marks))
     print(f"End: {s['living']:,} living, {s['zombies']:,} dead walking, {s['escaped']:,} got out.  "
-          f"Power failed day {s['power_fail_day']}, water day {s['water_fail_day']}.")
+          + (f"The grid went down on day {s['power_fail_day']}" if s.get('power_fail_day') is not None else "The grid held")
+          + (f"; town water failed on day {s['water_fail_day']}." if s.get('water_fail_day') is not None else "; town water held.")
+          + (f"  Rest of Texas: presence {s['utilities']['presence']}, stress at the end {s['utilities']['stress_end']}."
+             if s.get('utilities') else ""))
     c = s["counters"]
     print(f"Bites {c['bites']:,}, turned {c['turned']:,}, destroyed {c['zombies_destroyed']:,}, drowned {c['drowned']:,}, "
           f"crashes {c['crashes']}, breaches {c['breaches']}, raids {c['raids']}, turned away at gates {c['turned_away']}")

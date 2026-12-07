@@ -52,6 +52,37 @@ function darkness(t) {
   if (h < 7.5) return 1 - (h - 5.5) / 2;
   return 0;
 }
+// which buildings have power at tick t (runs with power.json); cached per hour
+function powerState(t) {
+  const P = S.power;
+  if (!P) return null;
+  const hr = Math.floor(t * S.meta.tick_minutes / 60);
+  if (S.powerCache && S.powerCache.hr === hr) return S.powerCache;
+  const nf = P.keys.length;
+  const fon = new Uint8Array(nf).fill(1);
+  let grid = true;
+  for (const o of P.outages) {
+    if (o[1] <= t && (o[2] === null || t < o[2])) { if (o[0] < 0) grid = false; else fon[o[0]] = 0; }
+  }
+  const b = new Uint8Array(S.nb);
+  let on = 0;
+  if (grid) for (let i = 0; i < S.nb; i++) { b[i] = fon[P.bf[i]]; on += b[i]; }
+  let water = true;
+  for (const w of P.water_off || []) if (w[0] <= t && (w[1] === null || t < w[1])) water = false;
+  S.powerCache = { hr, b, share: on / S.nb, grid, water };
+  return S.powerCache;
+}
+const PHASES = [[0.55, "collapsing"], [0.35, "in a full emergency"], [0.15, "strained"], [0, "holding"]];
+function utilLine(t) {
+  const ps = powerState(t), u = S.meta.utilities;
+  if (!ps || !u) return "";
+  const day = Math.floor(t / S.meta.ticks_per_day);
+  const rec = u.daily.length ? u.daily[Math.max(0, Math.min(u.daily.length - 1, day))] : null;
+  const st = rec ? rec.stress : 0;
+  const texas = PHASES.find(([a]) => st >= a)[1];
+  const power = ps.grid ? `power ${Math.round(ps.share * 100)}%` : "no grid";
+  return `${power} · town water ${ps.water ? "on" : "off"} · rest of Texas ${texas}`;
+}
 const powerOn = (t) => S.meta.power_fail_day == null || t < S.meta.power_fail_day * S.meta.ticks_per_day;
 
 // ------------------------------------------------------------------ loading
@@ -378,7 +409,7 @@ function drawBase() {
   }
   g.font = "11px system-ui, sans-serif"; g.textAlign = "left";
   const label = { hospital: "Hospital", gunshop: "Gun shop", depot: "Food depot", sheriff: "Sheriff", island_cabin: "Island cabin",
-    marina: "Marina", radio_station: "Radio station", main_pharmacy: "Pharmacy" };
+    marina: "Marina", radio_station: "Radio station", main_pharmacy: "Pharmacy", water_plant: "Water plant" };
   for (const [k, p] of Object.entries(m.pois)) {
     if (!label[k]) continue;
     if (s < 0.025 && !["hospital", "depot", "island_cabin"].includes(k)) continue;
@@ -433,7 +464,8 @@ function render() {
   const W = S.W, H = S.H;
   const A = S.A, B = S.B;
   const dark = S.showNight ? darkness(S.tick) : 0;
-  const lit = powerOn(S.tick);
+  const ps = powerState(S.tick);
+  const lit = ps ? ps.b : powerOn(S.tick);
   drawBuildingsLive(g, dark, lit);
 
   // the dead: a heat map of crowds when zoomed out, dots when closer
@@ -551,20 +583,27 @@ function drawBuildingsLive(g, dark, lit) {
 }
 
 // at night: occupied buildings glow while the power is on (and faintly after: candles, generators)
+// lit may be one flag for the whole county, or a per-building array (some neighborhoods dark)
 function drawLights(g, dark, lit) {
   if (!S.hasB) return;
   const A = S.A, B = S.blds, s = S.view.s;
-  g.fillStyle = `rgba(255,214,140,${(lit ? 0.55 : 0.18) * dark})`;
-  g.beginPath();
   const close = s > 0.06;
-  for (let i = 0; i < S.nb; i++) {
-    if (!A.bocc[i]) continue;
-    const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
-    if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
-    if (close) bShape(g, i);   // lit windows
-    else { const rr = 1.6; g.moveTo(x + rr, y); g.arc(x, y, rr, 0, Math.PI * 2); }
+  const each = typeof lit !== "boolean";
+  // [has power, occupied, alpha]: porch and street lights where the power is on, windows where people are
+  const passes = each ? [[1, 0, 0.1], [1, 1, 0.55], [0, 1, 0.18]] : [[lit ? 1 : 0, 1, lit ? 0.55 : 0.18]];
+  for (const [pw, oc, al] of passes) {
+    g.fillStyle = `rgba(255,214,140,${al * dark})`;
+    g.beginPath();
+    for (let i = 0; i < S.nb; i++) {
+      if ((A.bocc[i] ? 1 : 0) !== oc) continue;
+      if (each && lit[i] !== pw) continue;
+      const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
+      if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
+      if (close) bShape(g, i);
+      else { const rr = oc ? 1.6 : 0.9; g.moveTo(x + rr, y); g.arc(x, y, rr, 0, Math.PI * 2); }
+    }
+    g.fill();
   }
-  g.fill();
 }
 
 // crowds of the dead: a heat map, plus a label and a moan halo for the big ones
@@ -741,6 +780,7 @@ function seek(t) {
 // ------------------------------------------------------------------ panel: header, curve
 function updateUi() {
   $("clock").textContent = clockStr(S.tick);
+  $("util").textContent = utilLine(S.tick);
   $("slider").value = Math.round((S.tick / S.maxTick) * 1000);
   drawScale();
   if (S.A && S.A.t >= 0) {
@@ -1232,6 +1272,7 @@ async function boot() {
   S.nb = S.blds.length / 10;
   S.water = new Uint8Array(water);
   S.names = names;
+  if (S.meta.has_power) S.power = await getJSON("/api/power");
   if (S.meta.polys) {
     // real outlines: int32 n, int32 ptr[n+1], float32 xy (ptr kept with its header offset: entry i+1)
     const pb = await getBin("/api/polys.bin");
