@@ -272,11 +272,13 @@ all, as a baseline; `-s supplies.enabled=false` turns the supply line off.
 - `world.npz`, `world.json` - the map, for the viewer
 - `story_<id>.md`, `story_<id>.json` - written by `zombiesim direct`
 - `checkpoints/day_NNN.pkl.gz` - with `--checkpoint-every N`
-- `frames/day_NNN.npz` - every 15 minutes: the living (position, action, building, floor, in a
+- `frames/day_NNN.npz` - every tick (5 minutes): the living (position, action, building, floor, in a
   car), the dead (position, state, building, floor), buildings with anything going on
   (occupants, the dead pressing outside, barricade, breached, the dead inside) and loud
   sounds with their range. Delta-encoded: each frame holds only rows that changed, and the
-  first frame of each day holds everyone. About 5 MB per 12 days of the small county.
+  first frame of each day holds everyone. About 70 MB for 100 days of the small county;
+  `-s run.snapshot_every_ticks=3` saves every 15 minutes at half the size. How often frames
+  are saved doesn't change the run itself.
 
 ## Viewer
 
@@ -304,8 +306,9 @@ OpenStreetMap, rectangles with fields around farms on the synthetic county; nigh
   underneath if there is one, the barricade, the dead pressing outside, who lives
   there and everything that happened there.
 - **Time**: play/pause (space), ±1 hour (arrow keys), ±1 day (shift+arrow),
-  or click the survivor curve. Frames are hourly; movement between them is
-  interpolated.
+  or click the survivor curve. Speed runs from 5 minutes a second (watch one person
+  or one fight) to a day a second; it starts at 15 minutes a second. Frames are
+  saved every 5 minutes, and movement between them is interpolated.
 - **Stories**: the story miner's top lives. Click one to follow them.
 - **Person**: click any dot (or search a name). The camera follows them,
   and after they die, it follows what they became. The card shows stats

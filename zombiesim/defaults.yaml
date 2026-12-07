@@ -10,7 +10,7 @@ run:
   out_dir: runs
   log_decisions: notable     # all | notable | none
   log_why: true              # store what fed each logged decision (for the viewer's "why" panel)
-  snapshot_every_ticks: 3    # position frames every 15 minutes for the viewer (0 = off)
+  snapshot_every_ticks: 1    # position frames every tick (5 minutes) for the viewer (0 = off)
   progress_every_ticks: 288  # print a status line once per sim day
   stop_when_decided: false   # end the run once one side is gone (sweeps turn this on)
   outbreak: true             # false: patient zero never comes in; a baseline of ordinary life

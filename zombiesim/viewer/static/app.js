@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const S = {
   meta: null, roads: null, blds: null, nb: 0, water: null, waterCanvas: null, names: [],
   view: { cx: 0, cy: 0, s: 0.02 }, W: 0, H: 0, dpr: 1,
-  tick: 0, maxTick: 0, playing: false, speed: 1,
+  tick: 0, maxTick: 0, playing: false, speed: 0.25,
   days: new Map(), dayLoads: new Map(), hc: 6, zc: 5, hasB: false,
   A: null, B: null, need: -1, busy: false,
   followId: -1, person: null, followCam: true, trail: [],
@@ -169,6 +169,18 @@ async function buildAt(st, ft) {
   st.t = ft;
 }
 
+// move a state to frame ft: forward through the same day's frames when it can, else rebuild the day
+async function advanceTo(st, ft) {
+  if (st.t < 0 || st.t > ft || dayOf(st.t) !== dayOf(ft)) return buildAt(st, ft);
+  const day = await loadDay(dayOf(ft));
+  for (const fr of day.frames) {
+    if (fr.t <= st.t) continue;
+    if (fr.t > ft) break;
+    applyFrame(st, fr);
+  }
+  st.t = ft;
+}
+
 async function ensureFrames(tick) {
   const fa = Math.min(Math.floor(tick / snap()) * snap(), lastFrameTick());
   if (S.A.t === fa && S.B.t >= fa) return;
@@ -178,7 +190,7 @@ async function ensureFrames(tick) {
     if (S.B.t === fa && S.A.t === fa - snap()) {
       const tmp = S.A; S.A = S.B; S.B = tmp;
     } else if (S.A.t !== fa) {
-      await buildAt(S.A, fa);
+      await advanceTo(S.A, fa);
     }
     const fb = Math.min(fa + snap(), lastFrameTick());
     if (fb === fa) { copyState(S.B, S.A); }
@@ -647,7 +659,7 @@ function drawHordes(g, grid, gw, gh, cell) {
 function drawSounds(g) {
   const kinds = S.meta.sound_kinds || [];
   if (!kinds.length) return;
-  const span = snap() * 2;
+  const span = Math.max(snap() * 2, Math.round(30 / dtMin()));   // rings linger about half an hour
   const snd = soundsBetween(S.tick - span, S.tick + 0.001);
   const s = S.view.s;
   g.textAlign = "left"; g.font = "10px system-ui, sans-serif";
