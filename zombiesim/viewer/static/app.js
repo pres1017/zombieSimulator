@@ -273,21 +273,22 @@ function zoomAt(px, py, f) {
   S.view.cy = y + (py - S.H / 2) / S.view.s;
 }
 
-// water from the 50 m grid: softened and upsampled so creeks meander instead of stair-stepping,
-// in a slate blue that can't be mistaken for the living
+// water from the 50 m grid, drawn at its true width with the corners rounded, in a slate blue
+// that can't be mistaken for the living
 function buildWater() {
   const m = S.meta, nx = m.water_nx, ny = m.water_ny;
   const K = Math.max(1, Math.min(4, Math.floor(4096 / Math.max(nx, ny))));
   const wet = new Float32Array(nx * ny), deep = new Float32Array(nx * ny);
-  // a light [1 2 1] blur rounds the corners of the grid
+  // a light [1 4 1] blur rounds the grid's corners; with the edge at 0.42 a creek one cell wide
+  // still draws about one cell wide
   const at = (ix, iy) => S.water[Math.min(ny - 1, Math.max(0, iy)) * nx + Math.min(nx - 1, Math.max(0, ix))];
   for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
     let w = 0, d = 0;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const k = (dx ? 1 : 2) * (dy ? 1 : 2), v = at(ix + dx, iy + dy);
+      const k = (dx ? 1 : 4) * (dy ? 1 : 4), v = at(ix + dx, iy + dy);
       if (v) w += k; if (v >= 2) d += k;
     }
-    wet[iy * nx + ix] = w / 16; deep[iy * nx + ix] = d / 16;
+    wet[iy * nx + ix] = w / 36; deep[iy * nx + ix] = d / 36;
   }
   S.wetF = wet; S.deepF = deep;
   const W = nx * K, H = ny * K;
@@ -306,8 +307,8 @@ function buildWater() {
     for (let ox = 0; ox < W; ox++) {
       const gx = (ox + 0.5) / K - 0.5;
       const v = bil(wet, gx, gy);
-      if (v < 0.2) continue;
-      const a = Math.min(1, (v - 0.2) / 0.12), dp = Math.min(1, bil(deep, gx, gy) * 1.6);
+      if (v < 0.36) continue;
+      const a = Math.min(1, (v - 0.36) / 0.12), dp = Math.min(1, Math.max(0, (bil(deep, gx, gy) - 0.3) * 3));
       const o = (row + ox) * 4;
       img.data[o] = 34 - 14 * dp; img.data[o + 1] = 62 - 18 * dp; img.data[o + 2] = 82 - 14 * dp;
       img.data[o + 3] = 255 * a;
@@ -381,8 +382,8 @@ function waterPath(g, F, thr) {
   }
 }
 function drawWaterVector(g) {
-  g.fillStyle = "rgb(34,62,82)"; waterPath(g, S.wetF, 0.26); g.fill();
-  g.fillStyle = "rgb(22,46,68)"; waterPath(g, S.deepF, 0.4); g.fill();
+  g.fillStyle = "rgb(34,62,82)"; waterPath(g, S.wetF, 0.42); g.fill();
+  g.fillStyle = "rgb(22,46,68)"; waterPath(g, S.deepF, 0.42); g.fill();
 }
 function drawBase() {
   const key = [S.view.cx, S.view.cy, S.view.s, S.W, S.H].join(",");

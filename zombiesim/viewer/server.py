@@ -228,10 +228,15 @@ class Run:
         t = w["b_type"].astype(int)
         fw = np.array([self.FOOT.get(int(x), (12, 10))[0] for x in t], np.float32)
         fd = np.array([self.FOOT.get(int(x), (12, 10))[1] for x in t], np.float32)
+        bx, by = w["b_x"], w["b_y"]
         if "foot_fw" in w.files:   # a real map: the buildings' own size and heading
             n = min(len(t), len(w["foot_fw"]))   # buildings added at run time keep the defaults
             fw[:n], fd[:n], ang[:n] = w["foot_fw"][:n], w["foot_fd"][:n], w["foot_fang"][:n]
-        cols = [w["b_x"], w["b_y"], t.astype(np.float32), w["b_floors"].astype(np.float32),
+        else:                      # the synthetic county: lay out footprints that face and clear their roads
+            from .layout import layout
+            bx, by, ang, fw, fd = layout(w["b_x"], w["b_y"], t, w["b_cap"], w["node_x"], w["node_y"],
+                                         w["e_u"], w["e_v"], w["e_class"])
+        cols = [bx, by, t.astype(np.float32), w["b_floors"].astype(np.float32),
                 w["b_hp"].astype(np.float32), w["b_cap"].astype(np.float32), ang.astype(np.float32), fw, fd,
                 w["b_parent"].astype(np.float32)]
         return np.stack(cols, axis=1).astype(np.float32).tobytes()

@@ -264,8 +264,14 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
                 x, y = xa + (xb - xa) * t, ya + (yb - ya) * t
                 if not (-half <= x <= W + half and -half <= y <= H + half):
                     continue   # off the map (a negative index would wrap the whole row)
-                ix0, ix1 = max(0, int((x - half) / cell)), min(nx - 1, int((x + half) / cell))
-                iy0, iy1 = max(0, int((y - half) / cell)), min(ny - 1, int((y + half) / cell))
+                if value and half * 2 < cell:
+                    # narrower than a cell: just the cells the line runs through, so a creek
+                    # tagged as a river is one cell wide, not a band of two or three
+                    ix0 = ix1 = min(nx - 1, max(0, int(x / cell)))
+                    iy0 = iy1 = min(ny - 1, max(0, int(y / cell)))
+                else:
+                    ix0, ix1 = max(0, int((x - half) / cell)), min(nx - 1, int((x + half) / cell))
+                    iy0, iy1 = max(0, int((y - half) / cell)), min(ny - 1, int((y + half) / cell))
                 for g in grids:
                     g[iy0:iy1 + 1, ix0:ix1 + 1] = value
 
@@ -844,6 +850,15 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
 
     # ---------------------------------------------------------- assemble and save
     b = {k: np.array(v, dtype=B_COLUMNS[k][0]) for k, v in cols.items()}
+    # a mapped building is never standing in a river: where one falls in a river's cell, the
+    # cell is the bank (lakes are drawn from their own outlines and keep their cells)
+    mapped = np.array([s == "osm" for s in extra["src"]], bool)
+    bix = np.clip((b["x"][mapped] / cell).astype(int), 0, nx - 1)
+    biy = np.clip((b["y"][mapped] / cell).astype(int), 0, ny - 1)
+    banks = water[biy, bix] & ~deep[biy, bix]
+    water[biy[banks], bix[banks]] = False
+    if banks.any():
+        report["notes"].append(f"{int(banks.sum()):,} river cells holding mapped buildings treated as bank")
     b["lakeside"] = b["lakeside"] | _near_lake(b["x"], b["y"], deep, cell, 120.0)
     world = World(
         name=county, seat=towns[seat_i]["name"], width=W, height=H, water_cell=cell, water=water,

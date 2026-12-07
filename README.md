@@ -64,7 +64,10 @@ generators, prepper bunkers, extra rural homesteads where the map has too few
 homes for the population, and stand-ins for places the map lacks (there is no
 gun shop or radio station tagged in Corsicana, so a downtown store and office
 play them; the biggest warehouse by I-45 plays the food depot). Creeks are
-wadeable and stay off the water mask; rivers and lakes block. The emergency
+wadeable and stay off the water mask; rivers and lakes block. A river drawn as a
+line marks only the 50 m cells it runs through, and a cell holding a mapped building
+counts as bank (maps built before this drew them two or three cells wide, through
+houses: rebuild with the cached download to narrow them). The emergency
 broadcast sends people north on I-45.
 
 Map data (c) OpenStreetMap contributors, available under the Open Database
@@ -304,7 +307,9 @@ log into `runs/<run>/viewer.db` (about 1.5 minutes and ~450 MB for a
   light-blue rectangles are cars, warm-lit buildings have people sheltering inside,
   red is the dead (a heat map with labeled crowds and their moan range when zoomed
   out). Buildings are drawn by use: their real outlines on a map built from
-OpenStreetMap, rectangles with fields around farms on the synthetic county; night darkens the map.
+OpenStreetMap; on the synthetic county, rectangles sized for their use (homes by household,
+with some variety) turned to face their road and nudged a few metres clear of roads and
+each other (drawing only: the sim keeps its points), with fields around farms. Night darkens the map.
   Where the power is on, porch lights and lit windows show; neighborhoods that have lost
   it go dark, with only candles and generators. Under the counts: the share of buildings
   with power, whether the town has water, and how the rest of Texas is doing. Rings show loud sounds at their real
