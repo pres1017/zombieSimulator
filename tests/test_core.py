@@ -666,3 +666,77 @@ def test_specials_can_be_turned_off():
     H, Z = s.H, s.Z
     z = Z.spawn(100.0, 100.0, -1, 0, 0, 0)
     assert s.specials.on_rise(z, 0) == 0 and Z.kind[z] == 0 and Z.hp[z] == 1
+
+
+def _hours(sim, n):
+    for _ in range(n):
+        sim.tick += sim.util.tph
+        sim.util._hourly()
+
+
+def test_texas_holds_when_the_virus_is_only_here():
+    """Even a county that is falling apart keeps its grid when the rest of the state is fine."""
+    sim = small_sim(extra=["outside.presence=0", "power.fault_per_day=0", "power.storm_every_days=10000"])
+    sim.H.alive[: sim.H.n // 2] = False
+    sim.alert_tick = 0
+    _hours(sim, 24 * 15)
+    u = sim.util
+    assert u.stress == 0 and u.grid_up and u.b_power.all() and sim.phones_ok()
+
+
+def test_a_brutal_strain_loose_across_texas_takes_the_grid_down():
+    sim = small_sim(extra=["outside.presence=1", "power.fault_per_day=0", "power.storm_every_days=10000"])
+    sim.H.alive[: sim.H.n // 2] = False          # the county has lost half its people
+    sim.alert_tick = 0
+    _hours(sim, 24 * 4)
+    u = sim.util
+    assert u.stress > 0.4                       # blackouts by now
+    _hours(sim, 24 * 10)
+    assert not u.grid_up and not u.b_power.any() and u.crews_coming() == 0
+    sim.tick += 12
+    assert not sim.phones_ok()
+
+
+def test_line_crews_fix_faults_only_where_the_dead_are_thin():
+    sim = small_sim(extra=["outside.presence=0", "power.fault_per_day=0", "power.storm_every_days=10000",
+                           "power.repair_hours=[1,1]"])
+    u = sim.util
+    u._fault(np.arange(u.nf), "test")
+    sim.Z.alive[:] = False
+    sim.Z.alive[:20] = True                     # a crowd in one feeder
+    f0 = int(np.argmax(u.f_nb))
+    sim.Z.x[:20], sim.Z.y[:20] = u.f_x[f0], u.f_y[f0]
+    u.f_critical[f0] = False
+    _hours(sim, 6)
+    assert u.f_on.sum() == u.nf - 1 and not u.f_on[f0]
+
+
+def test_the_water_runs_out_when_nobody_runs_the_plant():
+    sim = small_sim(extra=["outside.presence=1", "power.fault_per_day=0", "power.storm_every_days=10000"])
+    u = sim.util
+    town = int(np.flatnonzero((sim.world.b["town"] >= 0) & ~sim.world.b["well"] & ~sim.b_near_water)[0])
+    assert sim.has_water(town)
+    sim.H.alive[u.operators] = False
+    u.stress = 0.9                               # and nobody from outside to send
+    u.oc["follow_days_down"] = 1e9
+    _hours(sim, int(sim.cfg.water.storage_hours) + 2)
+    assert not u.plant_running and u.plant_why == "nobody is left to run it" and not u.water_on
+    assert not sim.has_water(town)
+
+
+def test_with_its_operators_gone_a_working_state_sends_some_in():
+    sim = small_sim(extra=["outside.presence=0"])
+    u = sim.util
+    sim.H.alive[u.operators] = False
+    sim.alert_tick = 0
+    _hours(sim, 48)
+    assert u.plant_running and u.outside_staff and u.water_on
+
+
+def test_collapse_mode_keeps_the_old_fixed_days():
+    sim = small_sim(extra=["outside.mode=collapse"])
+    u = sim.util
+    while sim.tick < sim.power_fail_tick + 12:
+        sim.tick += u.tph
+        u._hourly()
+    assert not u.grid_up and u.grid_down_tick is not None

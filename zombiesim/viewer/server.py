@@ -49,7 +49,12 @@ HEADLINE_KINDS = {"start", "reports", "alert", "roadblocks", "roadblock_overrun"
                   "power_out", "water_out", "radio_station_silent", "crash", "help", "led_out", "raid",
                   "raid_planned", "decoy", "harvest_start", "bunker", "enclave", "rules", "gate_policy",
                   "walked_out", "locked_away", "exiled", "turned_back", "generator_dry", "lure", "breach",
-                  "radio_help", "confess", "isolate", "lifts", "raid_end", "raid_turn_back"}
+                  "radio_help", "confess", "isolate", "lifts", "raid_end", "raid_turn_back",
+                  "outside", "storm", "blackouts", "plant_off", "plant_on", "water_back", "outside_staff",
+                  "fuel_delivery", "quit_post"}
+# utility and outside-world events: their note is the headline (with the person's name first, if any)
+NOTE_KINDS = {"outside", "storm", "blackouts", "plant_off", "plant_on", "water_back", "outside_staff",
+              "fuel_delivery", "quit_post"}
 
 
 class Run:
@@ -173,6 +178,7 @@ class Run:
             "patient_zero": s.get("patient_zero"),
             "frame_format": s.get("frame_format", 1), "sound_kinds": s.get("sound_kinds", []),
             "bcols": 10, "polys": "foot_poly_ptr" in self.world.files,
+            "utilities": s.get("utilities"), "has_power": (self.dir / "power.json").exists(),
             "attribution": m.get("attribution", ""),
             "water_ny": int(self.world["water"].shape[0]), "water_nx": int(self.world["water"].shape[1]),
         }
@@ -204,23 +210,41 @@ class Run:
         _, k = cKDTree(np.column_stack([mx, my])).query(np.column_stack([w["b_x"], w["b_y"]]))
         ang = ang_e[k]
         t = w["b_type"].astype(int)
+        fw = np.array([self.FOOT.get(int(x), (12, 10))[0] for x in t], np.float32)
+        fd = np.array([self.FOOT.get(int(x), (12, 10))[1] for x in t], np.float32)
         if "foot_fw" in w.files:   # a real map: the buildings' own size and heading
-            fw, fd, ang = w["foot_fw"], w["foot_fd"], w["foot_fang"]
-        else:
-            fw = np.array([self.FOOT.get(int(x), (12, 10))[0] for x in t], np.float32)
-            fd = np.array([self.FOOT.get(int(x), (12, 10))[1] for x in t], np.float32)
+            n = min(len(t), len(w["foot_fw"]))   # buildings added at run time keep the defaults
+            fw[:n], fd[:n], ang[:n] = w["foot_fw"][:n], w["foot_fd"][:n], w["foot_fang"][:n]
         cols = [w["b_x"], w["b_y"], t.astype(np.float32), w["b_floors"].astype(np.float32),
                 w["b_hp"].astype(np.float32), w["b_cap"].astype(np.float32), ang.astype(np.float32), fw, fd,
                 w["b_parent"].astype(np.float32)]
         return np.stack(cols, axis=1).astype(np.float32).tobytes()
+
+    def power_json(self) -> dict:
+        """Feeders, outages and dry taps (utilities.py), with each building's feeder."""
+        p = json.loads((self.dir / "power.json").read_text(encoding="utf-8"))
+        keys = np.array(p["keys"], np.int64)
+        cell, nxc = float(p["cell"]), int(p["nxc"])
+        key = (self.world["b_y"] // cell).astype(np.int64) * nxc + (self.world["b_x"] // cell).astype(np.int64)
+        p["bf"] = np.searchsorted(keys, key).tolist()
+        return p
 
     def polys_bin(self) -> bytes:
         w = self.world
         if "foot_poly_ptr" not in w.files:
             return np.zeros(1, np.int32).tobytes()
         ptr = w["foot_poly_ptr"].astype(np.int32)
-        return (np.array([len(ptr) - 1], np.int32).tobytes() + ptr.tobytes()
-                + w["foot_poly_xy"].astype(np.float32).tobytes())
+        xy = w["foot_poly_xy"].astype(np.float32)
+        nb = len(w["b_x"])
+        if len(ptr) - 1 < nb:
+            # buildings added at run time on an older run: a small square each
+            extra = []
+            for b in range(len(ptr) - 1, nb):
+                x, y = float(w["b_x"][b]), float(w["b_y"][b])
+                extra += [x - 6, y - 3, x + 6, y - 3, x + 6, y + 3, x - 6, y + 3, x - 6, y - 3]
+            xy = np.concatenate([xy, np.array(extra, np.float32)])
+            ptr = np.concatenate([ptr, ptr[-1] + 5 * np.arange(1, nb - len(ptr) + 2, dtype=np.int32)])
+        return np.array([len(ptr) - 1], np.int32).tobytes() + ptr.tobytes() + xy.tobytes()
 
     def water_bin(self) -> bytes:
         w = self.world
@@ -305,6 +329,9 @@ class Run:
         b = g.building(e["bld"]) if isinstance(e.get("bld"), int) else None
         if k in ("start", "reports", "alert", "roadblocks", "cordon", "cordon_lifted", "power_out", "water_out"):
             return e.get("note", k.replace("_", " ")).capitalize()
+        if k in NOTE_KINDS and e.get("note"):
+            txt = e["note"]
+            return f"{nm(e['a'])} {txt}." if isinstance(e.get("a"), int) else txt[0].upper() + txt[1:] + "."
         if k == "radio_station_silent":
             return "The radio station goes silent."
         if k == "roadblock_overrun":
@@ -514,6 +541,8 @@ def make_handler(run: Run):
                     return self._send(run.roads_bin(), "application/octet-stream")
                 if path == "/api/buildings.bin":
                     return self._send(run.buildings_bin(), "application/octet-stream")
+                if path == "/api/power":
+                    return self._json(run.power_json())
                 if path == "/api/polys.bin":
                     return self._send(run.polys_bin(), "application/octet-stream")
                 if path == "/api/water.bin":

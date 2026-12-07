@@ -193,13 +193,46 @@ with a marina and no island (Navarro), a houseboat anchored out on the
 reservoir is inferred, and people near the lake know of it. When the cordon
 lifts, word spreads and people walk out of the county.
 
-**The world breaks on schedule** (`sim.py`). The authorities issue an alert
+**The authorities** (`sim.py`). The authorities issue an alert
 (evacuate by I-45 north) hours after the 911 calls start; the sheriff puts
 roadblocks on the bridges; the state seals the county line six hours later
-for three weeks; phones overload; the power fails on a random day 9-12 and
-the water a few days after. Traffic (`traffic.py`) is a queue per road
+for three weeks; phones overload. Traffic (`traffic.py`) is a queue per road
 segment, so one crash on the interstate backs up thousands of idling,
 audible cars.
+
+**The rest of Texas, the power and the water** (`utilities.py`). Nobody in
+the sim lives outside the county, so the outside is one number: how hard the
+rest of the state is struggling (stress, 0 to 1). It follows the county's own
+losses, the best evidence of what this strain does to a place, scaled by how
+far the virus has got beyond the county line (presence: nowhere else, a few
+other counties, much of the state, or everywhere, drawn per seed and pinnable
+with `-s outside.presence=0.7`). A strain the county beats, or one that never
+left it, gets a COVID-style response: the grid holds, and line crews and fuel
+trucks come in under escort. A brutal strain loose across the state takes
+Texas down with it: the news from outside gets worse, then rolling evening
+blackouts (stress 0.35), then the grid goes for good (0.55 held for two days).
+Stress tops out at presence, so a virus loose in a few counties never blacks
+out the state, while one loose across much of it can.
+
+Power reaches buildings through feeders (2 km squares). Lines come down from
+wear, a car into a pole, or a line of thunderstorms every week or so, and
+stay down until a crew can get there: crews have to be coming at all (fewer
+as stress rises, none past 0.5), and won't work where the dead are thick.
+Generators start wherever the power is out, and their noise draws the dead.
+
+The water treatment plant (tagged on the map, or the likeliest building by the
+lake nearest the county seat) needs power or diesel for its generator, and an
+operator who still comes in. Six people from the county have the job "water
+plant operator", in shifts; they stop when they die, leave, are cornered
+where they are, or give up (more likely the worse it gets). With its own
+people gone, a working state sends operators in. Escorted tankers refill the
+generator while crews still come. The dead around the plant shut it. The
+water towers carry the town for about a day and a half after it stops; town
+taps run dry, and come back if the plant restarts. Country homes without a
+hand-pump well lose water with their power.
+
+`-s outside.mode=collapse` keeps the old fixed days instead (the grid fails
+on a random day 9-12, the water a few days later).
 
 ## Output
 
@@ -207,7 +240,9 @@ audible cars.
 - `events.jsonl.gz` - every event (`{"t": tick, "k": kind, ...}`)
 - `lives.jsonl.gz` - one summary per person who became aware
 - `people.jsonl.gz` - everyone's name, job, starting stats and traits
-- `summary.json` - counters and the daily survivor curve
+- `summary.json` - counters and the daily survivor curve; `utilities` has the rest of Texas's
+  presence, stress day by day, the share of buildings with power, the water, the plant
+- `power.json` - every power outage (feeder, start, end, cause) and when the taps were dry
 - `world.npz`, `world.json` - the map, for the viewer
 - `story_<id>.md`, `story_<id>.json` - written by `zombiesim direct`
 - `checkpoints/day_NNN.pkl.gz` - with `--checkpoint-every N`
@@ -231,8 +266,10 @@ log into `runs/<run>/viewer.db` (about 1.5 minutes and ~450 MB for a
   light-blue rectangles are cars, warm-lit buildings have people sheltering inside,
   red is the dead (a heat map with labeled crowds and their moan range when zoomed
   out). Buildings are drawn by use: their real outlines on a map built from
-OpenStreetMap, rectangles with fields around farms on the synthetic county; night darkens the map
-  and lit windows go dim when the power fails. Rings show loud sounds at their real
+OpenStreetMap, rectangles with fields around farms on the synthetic county; night darkens the map.
+  Where the power is on, porch lights and lit windows show; neighborhoods that have lost
+  it go dark, with only candles and generators. Under the counts: the share of buildings
+  with power, whether the town has water, and how the rest of Texas is doing. Rings show loud sounds at their real
   range (gunshots, generators, the combine, an air horn, tin cans) and recent
   events. "Hidden infections" shows the bitten in orange: the timer only the sim
   can see.
@@ -382,7 +419,10 @@ crowd's moan pulls stragglers in but not its own members, and a real sound
 beats a moan; a full run can be mined, mapped and served to the viewer;
 three armed people beat what one can't, and a brute takes a team; a strain
 is drawn from the seed, can be pinned, and changes how hard the dead are to
-put down; specials can be turned off. The mechanics tests run with the strain
+put down; specials can be turned off; a county whose virus never left it keeps
+its grid while one with a brutal strain loose across Texas loses it; line crews
+skip feeders thick with the dead; the town taps run dry when nobody runs the
+water plant, and a working state sends operators in. The mechanics tests run with the strain
 off.
 
 ## Performance

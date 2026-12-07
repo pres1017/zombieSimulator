@@ -138,7 +138,27 @@ class World:
         self.b_tree = cKDTree(np.column_stack([self.b["x"], self.b["y"]]))
         if name:
             self.b_names[bid] = name
+        self._add_footprint(template, bid, vals.get("foot_w"), vals.get("foot_d"))
         return bid
+
+    def _add_footprint(self, template: int, bid: int, fw=None, fd=None) -> None:
+        """Keep a real map's footprint table in step: the new building gets a rectangle."""
+        foot = getattr(self, "foot", None)
+        if not foot or "poly_ptr" not in foot:
+            return
+        w = float(fw if fw is not None else min(14.0, float(foot["fw"][template])))
+        d = float(fd if fd is not None else min(6.0, float(foot["fd"][template])))
+        a = float(foot["fang"][template]) if "fang" in foot else 0.0
+        vals = {"fw": w, "fd": d, "fang": a, "area": w * d, "src_inferred": True}
+        for k, v in vals.items():
+            if k in foot and len(foot[k]) == bid:
+                foot[k] = np.append(foot[k], np.array([v], dtype=foot[k].dtype))
+        x, y = float(self.b["x"][bid]), float(self.b["y"][bid])
+        c, s = math.cos(a), math.sin(a)
+        pts = [(x + u * c - v * s, y + u * s + v * c)
+               for u, v in ((-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2), (-w / 2, -d / 2))]
+        foot["poly_xy"] = np.append(foot["poly_xy"], np.array(pts, np.float32).ravel())
+        foot["poly_ptr"] = np.append(foot["poly_ptr"], np.int32(len(foot["poly_xy"]) // 2))
 
     def add_lake_refuge(self) -> int:
         """A lake with a marina but no island (Navarro's reservoirs): a houseboat anchored out on

@@ -800,13 +800,12 @@ class Social:
         wb = sim.world.b
         listeners = np.flatnonzero(H.alive & (H.mode != 3) & H.aware & ~H.asleep &
                                    ((H.radio >= 1) | ((H.b >= 0) & (wb["radio"][np.maximum(H.b, 0)] >= 1))))
-        powered = sim.tick < sim.power_fail_tick
         for g in list(self.groups.values()):
             if g.kind != "enclave" or not g.broadcast or not H.alive[g.leader]:
                 continue
             b = g.base_b
             # the set in the building needs power; a handheld needs batteries
-            if not powered and not sim.b_gen_on[b] and H.radio[g.leader] < 2:
+            if not sim.util.b_power[b] and not sim.b_gen_on[b] and H.radio[g.leader] < 2:
                 g.broadcast = False
                 sim.log.ev("broadcast_lost", g=g.gid, a=g.leader, bld=b)
                 continue

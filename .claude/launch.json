@@ -1,4 +1,4 @@
-{
+﻿{
   "version": "0.0.1",
   "configurations": [
     {
@@ -24,6 +24,18 @@
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_0001", "--port", "8768"],
       "port": 8768
+    },
+    {
+      "name": "viewer-navarro-latest",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_s2", "--port", "8769"],
+      "port": 8769
+    },
+    {
+      "name": "viewer-navarro-util",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_s2_util", "--port", "8770"],
+      "port": 8770
     }
   ]
 }
