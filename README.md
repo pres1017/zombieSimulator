@@ -411,14 +411,18 @@ Turn them off with `-s specials.enabled=false`, or one kind with
 **The spread of outcomes** (`zombiesim sweep`). Small county, 40 seeds,
 100 days (a run stops early once one side is gone):
 
-| | alive at day 100 | before the supply line |
-|---|---|---|
-| median | 5.8% | 3.7% |
-| middle half | 1.3-12.7% | 1.1-11.4% |
-| 5th-95th percentile | 0.2-87.6% | 0.2-13.6% |
-| geometric mean (log10 sd) | 4.3% (0.81) | 3.0% (0.72) |
-| zombies gone | 4 of 40 (days 1, 3, 53, 65) | 2 of 40 |
-| down to a handful | 5, 20 and 22 survivors | 1, 8 and 22 |
+| | alive at day 100 | before walkers kept to the roads | before the supply line |
+|---|---|---|---|
+| median | 7.0% | 5.8% | 3.7% |
+| middle half | 1.7-15.7% | 1.3-12.7% | 1.1-11.4% |
+| 5th-95th percentile | 0.4-84.6% | 0.2-87.6% | 0.2-13.6% |
+| geometric mean (log10 sd) | 6.0% (0.81) | 4.3% (0.81) | 3.0% (0.72) |
+| zombies gone | 3 of 40 (days 3, 26, 62) | 4 of 40 (days 1, 3, 53, 65) | 2 of 40 |
+| down to a handful | 14, 33 and 36 survivors | 5, 20 and 22 | 1, 8 and 22 |
+
+Keeping walkers to the roads nudged survival up (seed for seed, x1.4 on
+average, 1.6 standard errors: within the noise but leaning up), and runs take
+about 8% longer for the extra route lookups.
 
 Each step of one sd in v moves survival by about 5x (log10 slope -0.68);
 the other traits and luck add a residual log10 sd of 0.41. By strain: v
