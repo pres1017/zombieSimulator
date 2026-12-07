@@ -463,6 +463,8 @@ def _sentence_v3(e, k, bld, nm, gz) -> str | None:
     """Fights, clearing parties, special infected, strains and endings."""
     place = gz.place(e["x"], e["y"]) if "x" in e and "y" in e else ""
     at = f" at {bld}" if bld else (f", {place}" if "km" in place else f" in {place}") if place else ""
+    if k == "shelves_empty":
+        return f"The shelves{at or ' of a shop'} are stripped bare."
     if k == "fight":
         ppl = e.get("people") or []
         sp = e.get("specials") or {}

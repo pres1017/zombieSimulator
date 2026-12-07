@@ -33,6 +33,7 @@ from .humans import STAT_NAMES, Humans
 from .social import Social
 from .sound import Field
 from .traffic import Traffic, Vehicles
+from .supplies import Supplies
 from .utilities import Utilities
 from .world import Router
 from .worldgen import generate
@@ -176,6 +177,7 @@ class Sim:
         self.actions = Actions(self)
         self.ai = AI(self)
         self.util = Utilities(self)
+        self.supplies = Supplies(self)
         if self.out_dir:
             w.save(self.out_dir)
             self._write_people()
@@ -225,6 +227,9 @@ class Sim:
         H = self.H
         pz = int(self.hosp["patient_zero"])
         self.patient_zero = pz
+        if not self.cfg.run.get("outbreak", True):
+            self.log.ev("start", a=None, bld=None, clock=self.clock_str(), note="no outbreak: an ordinary run of days")
+            return
         H.infected[pz] = True
         H.bitten_tick[pz] = 0
         H.turn_tick[pz] = max(1, int(round(self.cfg.infection.patient_zero_timer_min / self.dt_min)))
@@ -316,7 +321,8 @@ class Sim:
             self.log.ev("radio_station_silent")
         # official alert once enough people are infected or dead
         if self.alert_tick < 0:
-            bad = int((H.infected | (~H.alive & (H.death != D_NONE))).sum())
+            # the infected, and the dead the dead have made (not hunger, illness or the roads)
+            bad = int((H.infected | (~H.alive & ((H.death == D_TURNED) | (H.death == D_KILLED)))).sum())
             witnesses = int(self.saw.sum())
             if self._alert_due < 0 and (bad >= cfg.time.broadcast_after_infected or witnesses >= cfg.time.broadcast_after_witnesses):
                 # it takes the authorities a while to believe the calls
@@ -1948,6 +1954,7 @@ class Sim:
         H = self.H
         wb = self.world.b
         meal = 0.25
+        self.supplies.stop_in()
         self._share(live, H.water, H.thirst > 0.25, meal)
         self._share(live, H.food, H.hunger > 0.25, meal)
         # eat: carried food first, then the building's stores (shared)
@@ -2005,6 +2012,7 @@ class Sim:
         live = np.flatnonzero(H.alive & (H.mode != M_ESCAPED))
         self.noises = [n for n in self.noises if n[0] > self.tick - 2 * self.ticks_per_day]
         zombies.decay(self)
+        self.supplies.daily()
         self._radio_batteries()
         self._line_open_news()
         # chronic illness
@@ -2170,7 +2178,7 @@ class Sim:
 
     def _check_ending(self, rec: dict) -> None:
         """Once a day: has either side run out? (Nobody infected left to turn, either.)"""
-        if self.ended or rec["infected"] > 0 or self.day < 1:
+        if self.ended or rec["infected"] > 0 or self.day < 1 or not self.cfg.run.get("outbreak", True):
             return
         if rec["living"] == 0:
             self.ended = {"outcome": "wiped_out", "day": self.day}
@@ -2203,7 +2211,7 @@ class Sim:
             "population": H.n, "living": self.living_count(), "zombies": self.Z.count_alive(),
             "escaped": int((H.mode == M_ESCAPED).sum()), "counters": self.counters, "curve": self.curve,
             "patient_zero": self.patient_zero, "power_fail_day": util["grid_down_day"],
-            "water_fail_day": util["water_fail_day"], "utilities": util,
+            "water_fail_day": util["water_fail_day"], "utilities": util, "supplies": self.supplies.summary(),
             "alert": self.clock_str(self.alert_tick) if self.alert_tick >= 0 else None,
             "events": self.log.counts,
             "outcome": (self.ended or {}).get("outcome", "ongoing"), "outcome_day": (self.ended or {}).get("day"),

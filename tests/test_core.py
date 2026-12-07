@@ -740,3 +740,70 @@ def test_collapse_mode_keeps_the_old_fixed_days():
         sim.tick += u.tph
         u._hourly()
     assert not u.grid_up and u.grid_down_tick is not None
+
+
+# ---------------------------------------------------------------- ordinary life's supply line
+def _empty_home(sim):
+    from zombiesim.supplies import HOMES
+    wb = sim.world.b
+    H = sim.H
+    home = int(H.home[np.flatnonzero((H.home >= 0) & np.isin(wb["type"][np.maximum(H.home, 0)], HOMES[:4]))[0]])
+    wb["food"][home] = 0.0
+    return home
+
+
+def test_homes_restock_from_the_shops_while_the_trucks_run():
+    sim = small_sim(extra=["run.outbreak=false"])
+    wb = sim.world.b
+    home = _empty_home(sim)
+    shelves = float(wb["food"][sim.supplies.shops].sum())
+    sim.supplies.daily()
+    assert sim.supplies.level == 1.0
+    assert wb["food"][home] > 0
+    assert float(wb["food"][sim.supplies.shops].sum()) < shelves
+    # and the shelves fill back up the next day
+    low = float(wb["food"][sim.supplies.shops].sum())
+    sim.supplies.daily()
+    assert float(wb["food"][sim.supplies.shops].sum()) > low - 1.0
+
+
+def test_no_trucks_when_texas_goes_under_and_no_shopping_with_the_dead_outside():
+    sim = small_sim(extra=["run.outbreak=false"])
+    wb = sim.world.b
+    sim.util.stress = 0.95
+    s = sim.supplies.shops
+    wb["food"][s] *= 0.5
+    before = float(wb["food"][s].sum())
+    sim.supplies.daily()
+    assert sim.supplies.level == 0.0
+    assert float(wb["food"][s].sum()) <= before        # nothing came in; homes only took
+    # with the dead in the street, nobody goes out to the shops
+    sim2 = small_sim(extra=["run.outbreak=false"])
+    home = _empty_home(sim2)
+    sim2.z_far = np.ones_like(sim2.z_far)
+    sim2.supplies.daily()
+    assert sim2.world.b["food"][home] == 0.0
+
+
+def test_starving_is_not_an_outbreak():
+    sim = small_sim(extra=["run.outbreak=false"])
+    from zombiesim.constants import D_STARVED
+    for p in range(200):
+        sim.kill(p, D_STARVED)
+    for _ in range(int(sim.cfg.time.alert_delay_hours * 12) + 24):
+        sim._world_events()
+        sim.tick += 1
+    assert sim.alert_tick < 0
+
+
+def test_someone_outside_stops_in_for_a_drink():
+    from zombiesim.constants import M_WALK
+    sim = small_sim(extra=["run.outbreak=false"])
+    H, wb = sim.H, sim.world.b
+    town = int(np.flatnonzero(wb["town"] >= 0)[0])
+    i = 0
+    H.mode[i], H.b[i] = M_WALK, -1
+    H.x[i], H.y[i] = wb["x"][town] + 30, wb["y"][town]
+    H.thirst[i] = 2.0
+    sim.supplies.stop_in()
+    assert H.thirst[i] == 0.0

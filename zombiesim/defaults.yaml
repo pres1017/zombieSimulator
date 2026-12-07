@@ -13,6 +13,7 @@ run:
   snapshot_every_ticks: 3    # position frames every 15 minutes for the viewer (0 = off)
   progress_every_ticks: 288  # print a status line once per sim day
   stop_when_decided: false   # end the run once one side is gone (sweeps turn this on)
+  outbreak: true             # false: patient zero never comes in; a baseline of ordinary life
 
 county:
   source: synthetic          # synthetic (procedural) | osm (not yet implemented)
@@ -49,6 +50,16 @@ time:
 # scaled by how far the virus is loose beyond it: a strain the county beats, or one
 # that never left it, gets a COVID-style response (the grid holds, crews and fuel come
 # in under escort); a brutal strain loose across the state takes Texas down with it.
+# what keeps a county fed while the world works (supplies.py)
+supplies:
+  enabled: true
+  restock_per_day: 0.35         # share of what's missing from a shelf that comes back each day, with trucks running
+  pantry_days: 7                # homes keep this much food a head...
+  panic_days: 14                # ...and this much once the alert has gone out
+  shop_km: 30                   # how far people drive to the shops (and the pharmacy)
+  stop_in_m: 500                # someone outside goes this far for a drink or a bite
+  county_loss_closes: 0.35      # shops close as the county loses this share of its people
+
 outside:
   mode: model                 # model | collapse (the old fixed days in time.power_fail_day)
   presence: auto              # how far the virus is loose beyond the county, 0..1; auto draws one per seed

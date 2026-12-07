@@ -31,6 +31,14 @@ def cmd_run(args) -> None:
 
 
 def _sweep_one(job):
+    try:
+        return _sweep_run(job)
+    except Exception:                       # one broken seed shouldn't sink the sweep
+        import traceback
+        return {"seed": job[0], "error": traceback.format_exc()}
+
+
+def _sweep_run(job):
     seed, cfg_path, overrides, out_root, days, mine, stop = job
     from .config import load_config
     from .sim import Sim
@@ -78,9 +86,13 @@ def cmd_sweep(args) -> None:
     out_root = Path(args.out or "sweeps")
     out_root.mkdir(parents=True, exist_ok=True)
     jobs = [(s, args.config, args.set or [], str(out_root), args.days, args.mine, not args.full) for s in seeds]
-    results = []
+    results, failed = [], []
     with ProcessPoolExecutor(max_workers=args.workers) as ex:
         for r in ex.map(_sweep_one, jobs):
+            if "error" in r:
+                failed.append(r)
+                print(f"seed {r['seed']:>4}: FAILED\n{r['error']}", flush=True)
+                continue
             results.append(r)
             end = f"{r['outcome']} day {r['outcome_day']}" if r["outcome"] != "ongoing" else f"day {r['day']}"
             st = r.get("strain") or {}
@@ -91,7 +103,10 @@ def cmd_sweep(args) -> None:
                 line += f"  interest {r['interest']}"
             print(line, flush=True)
     stats = sweep_stats(results)
-    (out_root / "sweep.json").write_text(json.dumps({"stats": stats, "runs": results}, indent=1), encoding="utf-8")
+    (out_root / "sweep.json").write_text(json.dumps({"stats": stats, "runs": results, "failed": failed}, indent=1),
+                                         encoding="utf-8")
+    if failed:
+        print(f"\n{len(failed)} seeds failed: {', '.join(str(r['seed']) for r in failed)}")
     print(f"\n{stats['runs']} runs. Alive at the end, share of the population:")
     print(f"  median {stats['median_pct']}%   middle half {stats['p25_pct']}-{stats['p75_pct']}%   "
           f"5th-95th {stats['p5_pct']}-{stats['p95_pct']}%")

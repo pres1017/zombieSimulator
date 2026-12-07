@@ -164,7 +164,28 @@ there 3.7 days later. And groups are all run the same way: one leader, picked
 by a fixed score, whom everyone follows until their trust drops below 1.5
 and they walk off alone.
 
-### A. Normal life holds until it breaks
+### A. Normal life holds until it breaks (done: `supplies.py`)
+
+Done, with an outbreak switch (`run.outbreak=false`) to test it. 40 days
+with no outbreak at all, before and after:
+
+| | before | after |
+|---|---|---|
+| small county (10,000) | 2,621 dead (2,186 starved, 377 thirst, 48 illness); a false alert on day 28 sent everyone running | 0 dead |
+| Navarro (57,200) | | 21 dead (13 illness, 8 starved) |
+
+The false alert: the alert counted every death as the outbreak's, so the
+first starvation deaths set it off. It now counts only the infected and the
+people the dead killed. Also fixed on the way: a crowd of children and the
+bedridden could qualify as an enclave with nobody to lead it (a crash), and
+one crashed seed no longer sinks a sweep.
+
+The outbreak sweep moved (README): median 5.8% alive (was 3.7%), with the
+best runs near 80% because a won run stays won. The median is now just
+above the 2-5% target; nudging the typical strain up a little would bring it
+back. Still open: 417 of Navarro's 889 shops were nearly empty by day 40 on
+an ordinary run, so its shops hold too little for its people.
+
 
 - **Supplies come in while the outside world works.** Stores and pantries
   restock at a normal rate; deliveries thin out and stop as the state's

@@ -234,6 +234,20 @@ hand-pump well lose water with their power.
 `-s outside.mode=collapse` keeps the old fixed days instead (the grid fails
 on a random day 9-12, the water a few days later).
 
+**Ordinary life goes on until it can't** (`supplies.py`). Shops (groceries,
+general stores, gas stations, restaurants, the food depot) restock toward
+their normal stock each day, and pharmacies their prescriptions, at a rate
+set by how well trucks get through: that falls as the rest of Texas's stress
+rises, as the county loses people to run its shops, and by half while the
+county line is sealed. Every lived-in home in a calm street (no dead within
+about 800 m) keeps a week of food a head from the nearest shop with stock;
+once the alert goes out, panic buying makes it two weeks and the shelves go
+first. Homes with dry taps buy bottled water; people on prescriptions refill
+them. Anyone outside in a calm street who is thirsty or hungry stops in
+nearby for a drink or a bite, and nobody sits in a creeping jam until they
+die of thirst. `-s run.outbreak=false` runs the county with no outbreak at
+all, as a baseline; `-s supplies.enabled=false` turns the supply line off.
+
 ## Output
 
 `runs/seed_NNNN/`
@@ -242,6 +256,7 @@ on a random day 9-12, the water a few days later).
 - `people.jsonl.gz` - everyone's name, job, starting stats and traits
 - `summary.json` - counters and the daily survivor curve; `utilities` has the rest of Texas's
   presence, stress day by day, the share of buildings with power, the water, the plant
+- `summary.json`'s `supplies` - the supply level at the end, food bought, shops stripped
 - `power.json` - every power outage (feeder, start, end, cause) and when the taps were dry
 - `world.npz`, `world.json` - the map, for the viewer
 - `story_<id>.md`, `story_<id>.json` - written by `zombiesim direct`
@@ -370,21 +385,24 @@ Turn them off with `-s specials.enabled=false`, or one kind with
 **The spread of outcomes** (`zombiesim sweep`). Small county, 40 seeds,
 100 days (a run stops early once one side is gone):
 
-| | alive at day 100 |
-|---|---|
-| median | 3.7% |
-| middle half | 1.1-11.4% |
-| 5th-95th percentile | 0.2-13.6% |
-| geometric mean (log10 sd) | 3.0% (0.72) |
-| zombies gone | 2 of 40 (day 33 and day 73) |
-| down to a handful | 1, 8 and 22 survivors |
+| | alive at day 100 | before the supply line |
+|---|---|---|
+| median | 5.8% | 3.7% |
+| middle half | 1.3-12.7% | 1.1-11.4% |
+| 5th-95th percentile | 0.2-87.6% | 0.2-13.6% |
+| geometric mean (log10 sd) | 4.3% (0.81) | 3.0% (0.72) |
+| zombies gone | 4 of 40 (days 1, 3, 53, 65) | 2 of 40 |
+| down to a handful | 5, 20 and 22 survivors | 1, 8 and 22 |
 
-Each step of one sd in v moves survival by about 4x (log10 slope -0.62);
-the other traits and luck add a residual log10 sd of 0.35. By strain:
-v below -1.5, 12% alive or the dead gone; around 0, 4%; 0.5 to 1.5, 0.8%;
-v = 2.5, one person left. Before strains, the same county ended at 1.0-1.5%
-in nearly every run. That one survivor was a 69-year-old farmer who climbed
-into the bunker under his farm on day 9 and never came out.
+Each step of one sd in v moves survival by about 5x (log10 slope -0.68);
+the other traits and luck add a residual log10 sd of 0.41. By strain: v
+below -1.5, about 80% alive with the dead gone or nearly; -1.5 to -0.5,
+12%; around 0, 6%; 0.5 to 1.5, 0.7%; v = 2.5, 0.3%. Before strains, the same
+county ended at 1.0-1.5% in nearly every run. Since the supply line, a run
+the living win stays won: nobody starves once the dead are gone, so the
+best runs end near 80% instead of 12%. In the sweep before it, the worst
+strain left one survivor: a 69-year-old farmer who climbed into the bunker
+under his farm on day 9 and never came out.
 
 Navarro (57,200 people) on the same seeds, so the same strains:
 

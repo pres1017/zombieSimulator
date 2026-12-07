@@ -335,6 +335,8 @@ class Social:
                 g = existing[0]
             else:
                 cand = [p for p in ppl if not H.dependent[p]]
+                if not cand:
+                    continue                # children and the bedridden: nobody to lead them
                 leader = max(cand, key=lambda m: float(H.leadership[m]) + 0.5 * float(H.nerve[m]) + (2.0 if H.job[m] == J_DEPUTY else 0.0))
                 g = self.new_group("enclave", leader, [], base_b=b, name=sim.world.building_label(b))
                 L = leader
