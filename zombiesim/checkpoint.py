@@ -38,6 +38,7 @@ def save(sim, path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     sim.snap.flush()
+    sim.log.flush()
     log, snap, vis = sim.log, sim.snap, sim._vis
     sim.log = sim.snap = sim._vis = None
     try:

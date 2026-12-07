@@ -31,10 +31,12 @@ class EventLog:
         self.n = 0
         self.counts: dict[str, int] = {}
         self._f = None
+        self._buf: list[str] = []
         if out_dir is not None:
             out_dir.mkdir(parents=True, exist_ok=True)
-            # append: a branched run continues the log its parent wrote (a second gzip member)
-            self._f = gzip.open(out_dir / "events.jsonl.gz", "at" if append else "wt", encoding="utf-8", compresslevel=5)
+            # append: a branched run continues the log its parent wrote (a second gzip member).
+            # Light compression: the log is written far more often than it is read.
+            self._f = gzip.open(out_dir / "events.jsonl.gz", "at" if append else "wt", encoding="utf-8", compresslevel=1)
 
     def ev(self, _k: str, **kw) -> None:
         kind = _k
@@ -53,11 +55,20 @@ class EventLog:
             elif isinstance(v, float):
                 v = round(v, 2)
             rec[k] = v
-        self._f.write(json.dumps(rec, separators=(",", ":"), default=_np_default))
-        self._f.write("\n")
+        self._buf.append(json.dumps(rec, separators=(",", ":"), default=_np_default))
+        if len(self._buf) >= 4096:
+            self.flush()
+
+    def flush(self) -> None:
+        """Hand the buffered lines to the file (the file itself may still hold them in memory)."""
+        if self._f is not None and self._buf:
+            self._buf.append("")
+            self._f.write("\n".join(self._buf))
+        self._buf = []
 
     def close(self) -> None:
         if self._f is not None:
+            self.flush()
             self._f.close()
             self._f = None
 
