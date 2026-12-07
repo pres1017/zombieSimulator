@@ -96,7 +96,7 @@ confirm changes on the full county.
 Kerens (the seat here), Mildred, Eureka, Navarro, Powell and the north end of
 Richland-Chambers Reservoir, about 8,900 people in 3,500 homes. It is real
 geography at a sixth of the size: 100 days take about 5 minutes with frames
-(about 40 for full Navarro), so use it to try a change and watch it in the
+(about 35 for full Navarro), so use it to try a change and watch it in the
 viewer. Every road cut by the edge of the box becomes a way out, named for its
 direction ("the state highway east"), and Kerens has no hospital, sheriff, fire
 station, pharmacy or gun shop of its own on the map, so buildings in town play
@@ -513,10 +513,27 @@ People don't re-think everything every time. A routine re-think is skipped
 when nothing has changed since the last one (same place, same danger, no new
 needs); people far from danger with nothing they need re-think every 12
 hours; and destinations (supplies, a doctor, a farm, company) are only
-searched for when that option wins. The first five days of a full run take
-about 200 s; the small county runs at ~2-8 s per sim day (about 7 minutes for
-100 days); East Navarro takes about 3 s a day, 5 minutes for 100 days with
-frames, and a sweep of 12 of its seeds on 4 cores took 16 minutes. A sweep of 12 full-county seeds, all running at once on 12 cores,
+searched for when that option wins.
+
+Some of the bookkeeping is done the cheap way, with the same results (a run's
+event log is identical, byte for byte):
+- the counts of the dead near each spot (the 3x3, 7x7 and 17x17 cells
+  around it) come from one summed-area table a tick, and flocking adds up
+  neighbors only where zombies are;
+- a walking route's shortest-path search stops at three times the
+  straight-line distance (at least 3 km) instead of covering the county, and
+  goes further only when a trip needs it; a search cut short is exact inside
+  its limit. Driving keeps whole-map searches, which many cars share;
+- looking for shelter, supplies or a doctor uses cheaper exact steps (a square
+  test before the circle, sorting rather than hashing short id lists);
+- the event log is written in batches and compressed lightly (gzip level 1:
+  about a third bigger, 98 MB for 100 days of Navarro).
+
+Together these took 100 days of Navarro (seed 2, no frames) from 45 to 35
+minutes, and East Navarro from 6.1 to 5.6 minutes, with four runs sharing 4
+cores. The first five days of a full run take about 200 s; the small county
+runs at ~2-8 s per sim day (about 7 minutes for 100 days); East Navarro takes
+about 3 s a day, and a sweep of 12 of its seeds on 4 cores took 16 minutes. A sweep of 12 full-county seeds, all running at once on 12 cores,
 took about 56 minutes; each run is slower in parallel than it would be alone. Sweeps run seeds in parallel processes. Turn off frames
 (`-s run.snapshot_every_ticks=0`) and decision logging
 (`-s run.log_decisions=none`) for faster, smaller sweep runs.
