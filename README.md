@@ -102,8 +102,9 @@ direction ("the state highway east"), and Kerens has no hospital, sheriff, fire
 station, pharmacy or gun shop of its own on the map, so buildings in town play
 them (listed in `maps/navarro_east/build_report.md`). Outcomes run a little
 gentler than the full county, because the town at the start is small and a
-way out is never far. On 12 seeds the median is 10.5% living
-(middle half 7.7-49.2%), the dead die out in 4, and about 1,700 people get out.
+way out is never far. On 12 seeds the median is 9.1% living
+(middle half 7.7-30.0%), the dead die out in 3, and about 2,150 people get out
+(10.5%, 7.7-49.2%, 4 and 1,700 before hunger could split groups).
 So confirm a tuning change on Navarro. Cut another corner, or re-cut this one
 after rebuilding Navarro, with:
 
@@ -294,6 +295,28 @@ them. Anyone outside in a calm street who is thirsty or hungry stops in
 nearby for a drink or a bite, and nobody sits in a creeping jam until they
 die of thirst. `-s run.outbreak=false` runs the county with no outbreak at
 all, as a baseline; `-s supplies.enabled=false` turns the supply line off.
+
+**Hunger strains a group** (`scarcity.py`). Once a day, every enclave or band
+with its leader and at least four people inside looks at its food. Below
+`7 + leadership` days a head the leader puts it on rations (three-quarter,
+then half); a leader with compassion 7 or more eats last, on half. Each
+hungry day costs the leader some trust: more if the leader is eating well
+while the rest go short, less if they go hungry too. Hungry members who
+don't trust the leader may steal from the stores (a hoarder keeps it and
+stops sharing; a parent feeds a child). Missing food is noticed and blamed,
+on the thief or, if nobody saw, on whoever has the least standing, and
+everyone who believes it trusts them less. A harsh leader (compassion below
+4.5) throws out the blamed person's household, and below 4 days a head
+turns out the mouths it can't feed. And a group of 8 or more whose members
+trust a rival more than the leader can split: the rival walks out with
+their faction and their families and a share of the food (half if they
+fought over it). Those who split off can't come back through the old gate
+for 10 days, those thrown out for 30. The events are `rations`,
+`stole_food`, `food_missing`, `cast_out` and `split`; the miner and the
+director turn them into story lines and chapters, and cast lists now show
+each adult's temperament (the two or three traits that stand out, e.g.
+"quick to violence, a natural leader"). `-s scarcity.enabled=false` turns it all
+off and gives the same run as before, byte for byte.
 
 ## Output
 

@@ -210,7 +210,45 @@ Start the run 1-3 days before the first bite, cheaply, with routine only.
 - **A built-in check:** anyone who dies of thirst or hunger before the
   outbreak is a bug.
 
-### C. Hunger strains a group, and can break it
+### C. Hunger strains a group, and can break it (done: `scarcity.py`)
+
+Done, tested on East Navarro, with a switch (`scarcity.enabled=false`) that
+gives the old run byte for byte. What went in is below the results; what was
+left for D is at the end.
+
+Across 12 East Navarro seeds the groups went on rations 229 times, food was
+stolen 462 times and noticed missing 293 times, 96 households or groups of
+mouths were thrown out and 130 groups split, spread through day 80. The
+outcomes moved a little:
+
+| 12 seeds, East Navarro | before | with C |
+|---|---|---|
+| median alive | 10.5% | 9.1% |
+| middle half | 7.7-49.2% | 7.7-30.0% |
+| the dead gone | 4 | 3 |
+| median escaped | 1,678 | 2,152 |
+
+What went in, against the list below:
+
+- Rations, eats-last, and trust lost each hungry day: as planned. "Seen
+  eating better" is the leader on full rations while the group is on less.
+- Suspicion: theft is real (hoarders, who then stop sharing, and parents
+  feeding a child); blame lands on the thief if seen, else on whoever has the
+  least standing.
+- The group acts: only the harsh answer is new here (turning out mouths below
+  4 days a head). Sending people out, moving, trading and raiding were already
+  there and still fire on their own triggers; tying the choice to how the
+  group is run is D.
+- Splits: as planned, along trust lines, behind a rival, with families, a
+  share of the food, and the old gate shut to them for 10 days (30 for those
+  thrown out).
+- Personality made visible: cast lists and the miner's life view show each
+  adult's temperament from the traits that stand out.
+
+Left for D: enclave leaders change hands quietly when the leader goes out on
+a raid or a clearing party, and much of the leader churn in families is
+deaths and departures, not politics. The median nudge back toward 2-5% waits
+until D is in.
 
 - **Rations.** A group short of food cuts rations; each day of hunger
   erodes members' trust in the leader, faster if the leader or the leader's
