@@ -55,6 +55,11 @@ class Group:
     kills0: int = 0               # the party's kills when it set out
     target_n: int = 0             # how many dead they set out to deal with
     clear_score: float = 0.0      # enclave: how its clearing parties have gone (kills up, losses down a lot)
+    # hunger (scarcity.py)
+    ration: float = 1.0           # share of a meal each member takes from the stores
+    eats_last: bool = False       # the leader takes half of that
+    split_tick: int = -10 ** 9
+    turn_out_tick: int = -10 ** 9
 
 
 class Social:
@@ -299,6 +304,7 @@ class Social:
     # ------------------------------------------------------------ enclaves
     def daily(self) -> None:
         self._form_enclaves()
+        self.sim.scarcity.daily()
         for g in list(self.groups.values()):
             if g.kind == "enclave" and g.gid in self.groups:
                 self._enclave_policy(g)
@@ -782,6 +788,8 @@ class Social:
         ok = family or g.gate_skill <= 0 or skill >= g.gate_skill or brings or H.age[i] < 13
         if not ok and sim.tick - g.turned_away.get(i, -10**9) < sim.ticks_per_day:
             return False                    # asked again the same day: same answer, nothing new to say
+        if sim.scarcity.barred_from(i, g.base_b):
+            return False                    # they left, or were thrown out, over the food: not back so soon
         if not ok and sim.rng.random() < float(H.compassion[L]) / 25:
             ok = True
         if not ok:

@@ -31,6 +31,7 @@ from .constants import *  # noqa: F403
 from .events import EventLog, Snapshots
 from .humans import STAT_NAMES, Humans
 from .social import Social
+from .scarcity import Scarcity
 from .sound import Field
 from .traffic import Traffic, Vehicles
 from .supplies import Supplies
@@ -176,6 +177,7 @@ class Sim:
         self.log = EventLog(self.out_dir, lambda: self.tick)
         self.snap = Snapshots(self.out_dir, int(cfg.run.snapshot_every_ticks))
         self.social = Social(self)
+        self.scarcity = Scarcity(self)
         self.hordes = Hordes(self)
         self.intents = Intents(self)
         self.actions = Actions(self)
@@ -1995,7 +1997,10 @@ class Sim:
         need = np.flatnonzero(inside & need_mask & (have < meal))
         if len(need) == 0:
             return
-        hold = np.flatnonzero(inside & (have > 2 * meal))
+        give = inside & (have > 2 * meal)
+        if have is H.food and self.scarcity.on:
+            give &= ~self.scarcity.hoarding()          # a hoarder keeps it
+        hold = np.flatnonzero(give)
         if len(hold) == 0:
             return
         nb = np.int64(self.world.n_b)
@@ -2034,10 +2039,16 @@ class Sim:
         if rest.any():
             ids = np.flatnonzero(rest)
             b = H.b[ids]
-            demand = np.bincount(b, minlength=self.world.n_b) * meal
+            if self.scarcity.on:
+                # a rationed group takes less from its stores
+                share = self.scarcity.meal_share(ids, b).astype(np.float64)
+                demand = np.bincount(b, weights=share, minlength=self.world.n_b) * meal
+            else:
+                share = 1.0
+                demand = np.bincount(b, minlength=self.world.n_b) * meal
             have = wb["food"].astype(np.float64)
             frac = np.where(demand > 0, np.minimum(1.0, have / np.maximum(demand, 1e-9)), 0.0)
-            got = frac[b] * meal
+            got = frac[b] * meal * share
             H.hunger[ids] = np.maximum(0, H.hunger[ids] - got).astype(np.float32)
             wb["food"] -= (demand * frac).astype(np.float32)
         # drink

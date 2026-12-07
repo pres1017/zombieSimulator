@@ -245,6 +245,27 @@ social:
   enclave_buildings: [grocery, store, gunshop, hospital, school, church, factory, depot, sheriff, fire, motel, farmhouse, cabin]
   raid_food_days_threshold: 45
 
+# hunger strains a group, and can break it (scarcity.py)
+scarcity:
+  enabled: true
+  ration_start_days: 7.0          # food a head below which a group goes on rations...
+  ration_per_leadership: 1.0      # ...plus this per point of the leader's leadership (careful leaders cut sooner)
+  eats_last_compassion: 7.0       # a leader this kind eats last, on half rations
+  eats_last_trust: 0.4            # what that earns, once every five days
+  strain_trust_per_day: 0.12      # trust in the leader lost a day per day of hunger (up to 3)
+  theft_below_days: 7.0           # stores this low tempt people even before rations
+  theft_base: 0.012               # daily chance a member helps themselves, before hunger and temper
+  hoard_days: 5                   # how long a thief keeps their pack to themselves
+  notice_prob: 0.8                # chance missing food is noticed (scaled by how much went)
+  blame_right_base: 0.35          # chance the leader blames the real thief (more for a sharp leader)
+  harsh_compassion: 4.5           # leaders less kind than this throw people out
+  turn_out_days: 4.0              # food a head below which a hard leader turns out mouths
+  split_min_size: 8               # people in the building before a group can split
+  split_gap_days: 5               # between splits of the same group
+  split_prob: 0.2                 # daily chance per unit of strain, once there is a faction
+  barred_split_days: 10           # the old group's gate stays shut to those who split off...
+  barred_cast_out_days: 30        # ...and to those it threw out
+
 story:
   near_miss_m: 20
   trust_log_threshold: 1.5

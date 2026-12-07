@@ -928,3 +928,134 @@ def test_search_helpers_match_numpy():
         assert np.array_equal(_union(a, b), np.unique(np.concatenate([a, b])))
         ids = set(rng.integers(0, 60, rng.integers(1, 40)).tolist())
         assert np.array_equal(_drop(b, ids), b[~np.isin(b, list(ids))])
+
+
+# ---------------------------------------------------------------- hunger in groups (scarcity.py)
+def _hungry_enclave(s, n=12, food_per_head=5.0, leader_compassion=5.0, base_idx=30):
+    """n adults from n different households in one building, an enclave, no packs, nothing eaten yet."""
+    H = s.H
+    wb = s.world.b
+    base = int(s.world.residences[base_idx])
+    seen, members = set(), []
+    for p in range(2000, H.n):
+        if int(H.hh[p]) not in seen and H.age[p] >= 20 and not H.dependent[p]:
+            seen.add(int(H.hh[p]))
+            members.append(p)
+        if len(members) == n:
+            break
+    for m in members:
+        s.move_inside(m, base, 0)
+        H.aware[m] = True
+        H.group[m] = -1
+        H.food[m] = 0.0
+        H.hunger[m] = 0.0
+    L = members[0]
+    H.compassion[L] = leader_compassion
+    H.leadership[L] = 4.0
+    g = s.social.new_group("enclave", L, members[1:], base_b=base)
+    wb["food"][base] = food_per_head * n
+    return g, members, base
+
+
+def test_a_group_short_of_food_goes_on_rations_and_a_kind_leader_eats_last():
+    s = small_sim()
+    H = s.H
+    g, members, base = _hungry_enclave(s, food_per_head=5.0, leader_compassion=8.0)
+    L = members[0]
+    s.scarcity._group(g)
+    assert g.ration == 0.5 and g.eats_last          # 5 days a head is under half of 7 + leadership 4
+    assert s.log.counts.get("rations") == 1
+    # one meal from the stores: half for the members, a quarter for the leader
+    others = np.flatnonzero((H.b == base) & H.alive)
+    others = [int(p) for p in others if p not in members]
+    for p in others:
+        H.hunger[p] = 0.0
+    H.hunger[np.array(members)] = 1.0
+    s._eat_drink(H.alive & (H.mode != M_ESCAPED))
+    assert np.allclose(H.hunger[np.array(members[1:])], 1.0 - 0.25 * 0.5)
+    assert np.isclose(H.hunger[L], 1.0 - 0.25 * 0.25)
+    # someone who leaves the group eats a full meal again
+    s.social.leave(members[1], quiet=True)
+    H.hunger[members[1]] = 1.0
+    s._eat_drink(H.alive & (H.mode != M_ESCAPED))
+    assert np.isclose(H.hunger[members[1]], 0.75)
+
+
+def test_hunger_costs_a_well_fed_leader_more_trust_than_a_hungry_one():
+    drops = {}
+    for leader_hungry in (False, True):
+        s = small_sim()
+        H = s.H
+        g, members, base = _hungry_enclave(s, food_per_head=50.0)
+        L = members[0]
+        for m in members[1:]:
+            s.social.set(m, L, 6.0, "test")
+            H.hunger[m] = 2.0
+            H.compassion[m] = 5.0
+        H.hunger[L] = 2.0 if leader_hungry else 0.0
+        s.scarcity._strain(g, L, members[1:], 0.5)
+        drops[leader_hungry] = np.mean([6.0 - s.social.get(m, L) for m in members[1:]])
+    assert drops[False] > 4 * drops[True] > 0
+
+
+def test_food_goes_missing_someone_is_blamed_and_a_hard_leader_throws_them_out():
+    s = small_sim()
+    H = s.H
+    wb = s.world.b
+    g, members, base = _hungry_enclave(s, food_per_head=5.0, leader_compassion=2.0)
+    L = members[0]
+    for m in members[1:]:
+        H.hunger[m] = 2.0
+    s.rng = _Rolls(s.rng, 0.0)            # every chance comes up
+    before = float(wb["food"][base])
+    s.scarcity._theft(g, L, base, members, members[1:])
+    assert s.log.counts.get("stole_food") == 2       # at most two a day
+    assert s.log.counts.get("food_missing") == 1
+    assert s.log.counts.get("cast_out") == 1
+    thieves = [m for m in members[1:] if H.food[m] > 0]
+    assert len(thieves) == 2 and float(wb["food"][base]) < before
+    assert sum(1 for m in thieves if H.group[m] != g.gid) == 1    # the one blamed is out...
+    out = next(m for m in thieves if H.group[m] != g.gid)
+    assert base in s._refused[out]                                  # ...and not let back in
+    # a thief keeps what they took: nothing of theirs is shared at the next meal
+    kept = next(m for m in thieves if H.group[m] == g.gid)
+    have = float(H.food[kept])
+    s._share(H.alive & (H.mode != M_ESCAPED), H.food, H.hunger > 0.25, 0.25)
+    assert float(H.food[kept]) == have
+
+
+def test_a_group_that_has_lost_faith_in_its_leader_splits_along_trust_lines():
+    s = small_sim()
+    H = s.H
+    wb = s.world.b
+    g, members, base = _hungry_enclave(s, n=12, food_per_head=5.0)
+    L, R = members[0], members[1]
+    faction, loyal = members[1:6], members[6:]
+    for m in members[1:]:
+        s.social.set(m, L, 2.0 if m in faction else 7.0, "test")
+        s.social.set(m, R, 8.0 if m in faction else 3.0, "test")
+    H.leadership[R] = 8.0
+    s.rng = _Rolls(s.rng, 0.0)
+    store = float(wb["food"][base])
+    s.scarcity._split(g, L, base, members, 5.0, 0.5)
+    assert s.log.counts.get("split") == 1
+    g2 = H.group[R]
+    assert g2 != g.gid and s.social.groups[int(g2)].leader == R
+    assert all(H.group[m] == g2 for m in faction)
+    assert all(H.group[m] == g.gid for m in [L] + loyal)
+    took = store - float(wb["food"][base])
+    assert took > 0 and np.isclose(float(H.food[np.array(faction)].sum()), took, rtol=1e-4)
+    assert all(base in s._refused[m] for m in faction)
+    # the old gate stays shut to them for a while, even to someone it would take on skill
+    assert all(s.scarcity.barred_from(m, base) for m in faction)
+    assert not s.social.gate(faction[0], g)
+    s.tick += 11 * s.ticks_per_day
+    assert not s.scarcity.barred_from(faction[0], base)
+
+
+def test_scarcity_switched_off_does_nothing():
+    s = small_sim(extra=["scarcity.enabled=false"])
+    g, members, base = _hungry_enclave(s, food_per_head=1.0, leader_compassion=1.0)
+    s.scarcity.daily()
+    assert not any(s.log.counts.get(k) for k in ("rations", "stole_food", "food_missing", "cast_out", "split"))
+    assert g.ration == 1.0

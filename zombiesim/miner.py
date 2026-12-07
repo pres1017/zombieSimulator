@@ -29,7 +29,7 @@ RAID_FAMILY_CAP = 14
 # Moments where being merely named (a party list, the people led out) also counts, at 40%.
 SHARED = {"help", "led_out", "raid", "raid_end", "raid_turn_back", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave",
           "left_behind", "waited_for", "found_child", "bond", "held_door", "errand_end", "fight", "clear", "clear_end",
-          "special_down"}
+          "special_down", "split", "cast_out"}
 
 MOMENT_WEIGHTS = {
     "help": 8, "led_out": 6, "raid": 6, "raid_planned": 4, "decoy": 20, "isolate": 6, "locked_away": 6,
@@ -44,12 +44,14 @@ MOMENT_WEIGHTS = {
     "walk_out": 5, "radio_silent": 5, "broadcast_lost": 2, "dog_warning": 1,
     "fight": 3, "clear_planned": 4, "clear": 5, "clear_end": 4, "special": 4, "special_down": 14,
     "brute_breach": 5, "howl": 3, "bite_clean": 8,
+    "rations": 3, "stole_food": 4, "food_missing": 4, "cast_out": 6, "split": 6,
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
         "abandon_car": 2, "learn_rule": 2, "turned_back_cordon": 4, "offroad": 10, "enclave": 10,
         "gate_policy": 6, "rules": 3, "raid": 12, "walked_out": 5, "help": 16, "led_out": 12,
-        "errand": 4, "errand_end": 8, "waited_for": 6, "owe": 2, "bond": 6, "grief": 6, "fight": 8, "clear_end": 6}
+        "errand": 4, "errand_end": 8, "waited_for": 6, "owe": 2, "bond": 6, "grief": 6, "fight": 8, "clear_end": 6,
+        "rations": 6, "stole_food": 8, "food_missing": 8}
 
 
 class Gazetteer:
@@ -431,6 +433,8 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         if e["kind"] == "enclave":
             return None       # the enclave event says it better
         what = e.get("what") or e["kind"]
+        if what == "split":
+            return None                     # the split line itself says who went with them
         return f"Leads {'an' if what[0] in 'aeiou' else 'a'} {what} of {n}."
     if k == "new_leader":
         return f"{nm(e['a'])} takes charge."
@@ -543,12 +547,75 @@ def _names(nm, ppl, most=3) -> str:
     return ", ".join(names[:most]) + f" and {len(names) - most} others"
 
 
+RATIONS = {0.75: "three-quarter rations", 0.5: "half rations"}
+
+
+def hunger_sentence(e: dict, k: str, bld, nm) -> str | None:
+    """Lines for hunger in a group (scarcity.py)."""
+    other = e.get("b")
+    if k == "rations":
+        lvl = e.get("level")
+        if lvl == 1.0:
+            return f"At {bld}, {nm(e['a'])} ends the rationing ({e.get('food_days')} days of food a head)."
+        last = f" {nm(e['a'])} eats last, on half of that." if e.get("eats_last") else ""
+        return (f"At {bld}, {nm(e['a'])} puts all {e.get('n')} of them on {RATIONS.get(lvl, f'{lvl:.0%} rations')}: "
+                f"{e.get('food_days')} days of food a head.{last}")
+    if k == "stole_food":
+        if other is not None:
+            return f"At {bld}, {nm(e['a'])} takes {e.get('food')} days of food from the stores for {nm(other)}."
+        return f"At {bld}, {nm(e['a'])} takes {e.get('food')} days of food from the stores and keeps it."
+    if k == "food_missing":
+        tail = "" if e.get("right") else f" It was {nm(e['thief'])}." if e.get("thief") is not None else ""
+        return f"Food is missing from the stores at {bld}. {nm(e['a'])} blames {nm(other)}.{tail}"
+    if k == "cast_out":
+        ppl = e.get("people") or [e["a"]]
+        if e.get("why") == "mouths":
+            return f"There isn't food for everyone: {nm(other)} turns {_names(nm, ppl)} out of {bld}."
+        return f"Over the food, {nm(other)} throws {_names(nm, ppl)} out of {bld}."
+    if k == "split":
+        n = e.get("n", 0)
+        food = e.get("food") or 0
+        took = f", taking {food:.0f} days of food" if food >= 1 else ""
+        fight = " after a fight over the stores" if e.get("fought") else ""
+        return f"At {bld}, {nm(e['a'])} breaks with {nm(other)} and leaves with {n - 1} others{took}{fight}."
+    return None
+
+
+def temperament(r: dict) -> str:
+    """A few words for who someone is: the traits that stand out most from the usual."""
+    import math as _m
+    t = r.get("traits") or {}
+    s = r.get("stats") or {}
+    cand = []
+
+    def add(v, mean, sd, hi, lo):
+        if v is None:
+            return
+        z = (float(v) - mean) / sd
+        if z >= 1.3 and hi:
+            cand.append((z, hi))
+        elif z <= -1.3 and lo:
+            cand.append((-z, lo))
+    add(t.get("compassion"), 5.5, 2.0, "kind", "hard-hearted")
+    add(t.get("independence"), 4.8, 2.0, "goes their own way", "needs people around")
+    add(t.get("violence"), 3.0, 1.8, "quick to violence", None)
+    add(t.get("sociability"), 5.0, 2.0, "talkative", "keeps to themself")
+    if t.get("trust_rate"):
+        add(_m.log(float(t["trust_rate"])), 0.0, 0.35, "quick to trust and quick to turn", "slow to change their mind about people")
+    add(s.get("nerve"), 5.0, 1.8, "fearless", "easily frightened")
+    add(s.get("leadership"), 4.0, 1.7, "a natural leader", None)
+    return ", ".join(w for _, w in sorted(cand, reverse=True)[:3])
+
+
 def new_sentence(e: dict, nm, gz) -> str | None:
     """Third-person lines for the events added with hordes, errands and bonds (miner and director)."""
     k = e["k"]
     bld = gz.building(e.get("bld")) if "bld" in e and e.get("bld") is not None else None
     other = e.get("b")
     s = _sentence_v3(e, k, bld, nm, gz)
+    if s is not None:
+        return s
+    s = hunger_sentence(e, k, bld, nm)
     if s is not None:
         return s
     if k == "errand" and e.get("what") == "trade":
@@ -702,6 +769,8 @@ def print_life(run_dir: Path, pid: int) -> None:
     print(f"\n{me['name']}, {me['age']}, {me['job']}  [#{pid}]")
     print("  start: " + ", ".join(f"{k} {v:.0f}" for k, v in me["stats"].items()))
     print("  traits: " + ", ".join(f"{k} {v:.1f}" for k, v in me["traits"].items()))
+    if temperament(me):
+        print(f"  temperament: {temperament(me)}")
     print(f"  home: {gz.building(me['home'])}" + (f"; works at {gz.building(me['work'])}" if me["work"] >= 0 else ""))
     last_pick = None
     kills_day = defaultdict(int)

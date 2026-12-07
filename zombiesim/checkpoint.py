@@ -64,6 +64,9 @@ def load(path):
     if not hasattr(sim, "supplies"):
         from .supplies import Supplies
         sim.supplies = Supplies(sim)
+    if not hasattr(sim, "scarcity"):
+        from .scarcity import Scarcity
+        sim.scarcity = Scarcity(sim)
     return meta, sim
 
 

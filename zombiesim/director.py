@@ -30,7 +30,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from .miner import (MOMENT_WEIGHTS, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
+from .miner import (MOMENT_WEIGHTS, temperament, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
                     new_sentence)
 
 # read once, then only for the cast
@@ -42,11 +42,13 @@ TURNING = {"death": 10, "bitten": 8, "breach": 7, "left_behind": 7, "held_door":
            "found_child": 5, "led_out": 5, "help": 5, "grief": 4, "bond": 3, "guilt": 4, "errand_end": 4,
            "turned_back_cordon": 3, "confess": 4, "refused": 2, "gate": 2, "held_door_end": 8, "walk_out": 5,
            "trade": 3, "radio_silent": 4, "car_shelter": 2, "fight": 4, "clear_end": 5, "special_down": 8,
-           "brute_breach": 6, "bite_clean": 5}
+           "brute_breach": 6, "bite_clean": 5, "split": 6, "cast_out": 6, "food_missing": 4, "stole_food": 3,
+           "rations": 3}
 TIE = {"bond": 8, "left_behind": 9, "waited_for": 6, "guilt": 8, "found_child": 8, "held_door": 9, "owe": 3,
        "took_in": 4, "refused": 4, "gate": 2, "treated": 3, "led_out": 4, "help": 4, "locked_away": 6,
        "confess": 5, "exiled": 6, "raid": 1.5, "raid_end": 1, "errand": 2, "errand_end": 3, "grief": 8,
-       "held_door_end": 8, "trade": 3, "radio_silent": 6, "fight": 5, "clear_end": 4, "special_down": 7}
+       "held_door_end": 8, "trade": 3, "radio_silent": 6, "fight": 5, "clear_end": 4, "special_down": 7,
+       "split": 5, "cast_out": 6, "food_missing": 5, "stole_food": 3}
 MINOR = {"scavenged", "took_in", "refused", "gate", "owe", "new_leader", "group_leave", "abandon_car", "treated",
          "trust", "learn", "drive", "aware", "group_formed", "radio_help", "waited_for", "stranded"}
 DAY = 288
@@ -451,6 +453,8 @@ class Director:
             "errand_end": f"{n(a)} doesn't come back", "confess": f"{n(a)} confesses", "turned_back_cordon": "The county line is closed",
             "held_door_end": f"{n(a)} at the door", "walk_out": f"{n(a)} sets out for the county line", "trade": "The trade",
             "radio_silent": "Static", "car_shelter": f"A night in a car",
+            "split": f"{n(a)} breaks away", "cast_out": f"{n(a)} is thrown out", "food_missing": "The missing food",
+            "stole_food": f"{n(a)} takes from the stores", "rations": "Rations",
         }.get(k, k)
 
     # ------------------------------------------------------------ 5. why (decisions, second pass)
@@ -526,7 +530,8 @@ class Director:
             p = self.people.get(c, {})
             fate = "alive at the end" if r.get("alive") else "got out" if r.get("escaped") else r.get("death", "?")
             story["cast"].append({"id": c, "name": self.nm(c), "age": p.get("age"), "job": p.get("job"),
-                                  "fate": fate, "days": r.get("days"), "tie": self.why_cast.get(c, "")})
+                                  "fate": fate, "days": r.get("days"), "tie": self.why_cast.get(c, ""),
+                                  "temper": temperament(p) if (p.get("age") or 0) >= 14 else ""})
         for ch in chs:
             lines = []
             for i in ch["beats"]:
@@ -671,8 +676,9 @@ class Director:
         for c in story["cast"]:
             tie = f" — {c['tie']}" if c["tie"] and c["tie"] != "the lead" else ""
             who = f"{c['age']}, {c['job']}" if (c.get("age") or 0) >= 16 else f"{c['age']}" if (c.get("age") or 0) >= 1 else "a baby"
-            out.append(f"- **{c['name']}** ({who}): {c['fate']}, day {c['days']:.0f}{tie}"
-                       if isinstance(c.get("days"), (int, float)) else f"- **{c['name']}**{tie}")
+            temper = f"; {c['temper']}" if c.get("temper") else ""
+            out.append(f"- **{c['name']}** ({who}{temper}): {c['fate']}, day {c['days']:.0f}{tie}"
+                       if isinstance(c.get("days"), (int, float)) else f"- **{c['name']}**{temper}{tie}")
         for k, ch in enumerate(story["chapters"], 1):
             if not ch["beats"]:
                 continue
