@@ -228,6 +228,23 @@ outcomes moved a little:
 | the dead gone | 4 | 3 |
 | median escaped | 1,678 | 2,152 |
 
+Three weak strains did much worse with C on (89.8% to 36.8% alive, 98.9% to
+71.2%, 35.7% to 27.8%), but the extra dice C rolls make a run go its own way
+from day 1. To tell C's effect from chance, 8 more seeds ran on one weak
+strain (`strain.virulence=-1.5`) with C on and off:
+
+| 8 seeds, virulence -1.5 | C off | C on |
+|---|---|---|
+| median alive | 21.4% | 42.4% |
+| middle half | 13.2-57.5% | 13.6-83.4% |
+| the dead gone | 3 | 3 |
+| median escaped | 3,235 | 2,924 |
+
+Six of the eight seeds land within a few points either way; the other two
+(49% to 84%, 22% to 68%) did better with C on, from how the run went, not
+from hunger. So C doesn't push outcomes one way; the drops above were the
+spread of chance.
+
 What went in, against the list below:
 
 - Rations, eats-last, and trust lost each hungry day: as planned. "Seen
