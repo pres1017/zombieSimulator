@@ -299,6 +299,7 @@ class Traffic:
         for p in occ:
             if sim.H.alive[p] and sim.H.veh[p] == v:
                 sim.H.veh[p] = -1
+                sim.H.rode[p] = v
                 sim.arrive_at_building(p, b)
 
     def _exit(self, v: int, e: int) -> None:

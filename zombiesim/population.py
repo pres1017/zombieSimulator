@@ -45,6 +45,36 @@ def household_sizes(rng, n):
     return rng.choice([1, 2, 3, 4, 5, 6], size=n, p=[0.27, 0.34, 0.16, 0.13, 0.07, 0.03])
 
 
+# mean body weight (kg) by age, boys and girls; adults from Texas averages (men ~91, women ~78)
+_KID_AGE = [0, 2, 5, 8, 11, 14, 17, 20]
+_KID_M = [7, 12, 19, 27, 38, 55, 70, 87]
+_KID_F = [7, 12, 18, 26, 38, 51, 60, 74]
+
+
+def _bodies(H, rng: np.random.Generator) -> None:
+    """Body weight and strength, drawn on their own stream so nothing else about a person moves."""
+    n = H.n
+    age = H.age.astype(np.float64)
+    male = H.male
+    mean = np.where(male, np.interp(age, _KID_AGE, _KID_M), np.interp(age, _KID_AGE, _KID_F))
+    adult = age >= 20
+    mean = np.where(adult, np.where(male, 91.0, 78.0), mean)
+    mean -= np.where(age > 65, 0.3 * (age - 65), 0.0)
+    w = mean * np.exp(rng.normal(0.0, np.where(adult, 0.17, 0.12), n))
+    w = np.clip(w, 0.6 * mean, 2.2 * mean)
+    # strength: sex and growth, fitness, size, and the years after forty
+    s = np.where(male, 6.2, 4.0) * np.minimum(1.0, age / 17.0) ** 1.3
+    s += 0.4 * (H.fitness.astype(np.float64) - 5.0)
+    s += 0.02 * (w - mean)
+    s -= np.where(age > 40, 0.05 * (age - 40), 0.0)
+    job = H.job
+    s += np.select([job == J_FARMER, job == J_FIREFIGHTER, job == J_MECHANIC, job == J_TRUCKER, job == J_DEPUTY],
+                   [1.2, 1.0, 0.8, 0.5, 0.5], 0.0)
+    s += rng.normal(0.0, 1.0, n)
+    H.weight[:] = np.round(w, 1)
+    H.strength[:] = np.clip(s, 0.3, 10.0)
+
+
 def generate(world, cfg, rng: np.random.Generator):
     """Returns (Humans, vehicle_specs, hospital_info)."""
     wb = world.b
@@ -405,6 +435,7 @@ def generate(world, cfg, rng: np.random.Generator):
         H.y[i] = wb["y"][hosp] + rng.uniform(-20, 20)
 
     H.stats0 = H.stat_matrix()
+    _bodies(H, rng.spawn(1)[0])
     return H, vehicle_specs, {"patient_zero": pz, "patients": patients, "er": er}
 
 

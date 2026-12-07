@@ -297,7 +297,8 @@ class Director:
             if k == "gate" and not e.get("ok"):
                 last_refused[a] = i
             if k == "left_behind":
-                last_left[e.get("b")] = i
+                for q in [e.get("b")] + list(e.get("also") or []):
+                    last_left[q] = i
             if k == "errand_end" and e.get("outcome") in ("died", "gave_up", "left"):
                 op = self.errand.get(e["id"], [None])[0]
                 if op is not None:

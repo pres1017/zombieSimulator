@@ -180,7 +180,7 @@ class World:
         k = int(np.flatnonzero(ok)[np.argmin(d[ok])])
         x, y = float(px[k]), float(py[k])
         lname = self.lake.get("name", "the lake")
-        bid = self.add_building(m, name=f"a houseboat anchored out on {lname} (inferred)", type=3, x=x, y=y, cap=8,
+        bid = self.add_building(m, name=f"a houseboat anchored out on {lname}", type=3, x=x, y=y, cap=8,
                                 floors=1, food=float(30.0), water=float(20.0), fuel=0.0, boats=1, island=True,
                                 lakeside=True, stove=True, dogs=0, generator=0)
         self.pois["island_cabin"] = bid
@@ -226,7 +226,7 @@ class World:
             water_cell=meta["water_cell"], water=z["water"], node_x=z["node_x"], node_y=z["node_y"],
             e_u=z["e_u"], e_v=z["e_v"], e_len=z["e_len"], e_class=z["e_class"], e_lanes=z["e_lanes"],
             e_speed=z["e_speed"], e_bridge=z["e_bridge"], exits=meta["exits"], b=b,
-            b_names={int(k): v for k, v in meta["b_names"].items()}, towns=meta["towns"],
+            b_names={int(k): v.replace(" (inferred)", "") for k, v in meta["b_names"].items()}, towns=meta["towns"],
             pois={k: int(v) for k, v in meta["pois"].items()}, lake=meta.get("lake", {}),
             river_name=meta.get("river_name", ""), evac_exit=int(meta.get("evac_exit", 1)),
         )

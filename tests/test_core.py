@@ -807,3 +807,68 @@ def test_someone_outside_stops_in_for_a_drink():
     H.thirst[i] = 2.0
     sim.supplies.stop_in()
     assert H.thirst[i] == 0.0
+
+
+def test_bodies_follow_age_and_sex(sim):
+    H = sim.H
+    men = H.male & (H.age >= 20) & (H.age <= 60)
+    women = ~H.male & (H.age >= 20) & (H.age <= 60)
+    kids = H.age < 10
+    assert 85 < H.weight[men].mean() < 97 and 72 < H.weight[women].mean() < 84
+    assert H.strength[men].mean() > H.strength[women].mean() + 1.0
+    carry = np.array([sim.carry_kg(i) for i in range(H.n)])
+    assert 20 < carry[men].mean() < 30 and 12 < carry[women].mean() < 21
+    assert carry[kids].mean() < 5 and carry.max() <= sim.cfg.humans.carry.max_kg
+
+
+def test_a_load_slows_a_walker_and_too_much_slows_them_more():
+    sim = small_sim()
+    H = sim.H
+    i = int(np.flatnonzero(H.male & (H.age >= 25) & (H.age <= 40) & ~H.patient)[0])
+    H.food[i] = H.water[i] = 0
+    H.gun[i] = H.ammo[i] = 0
+    free = sim.walk_speed(i)
+    H.food[i] = sim.carry_kg(i) / sim.cfg.humans.carry.food_kg
+    full = sim.walk_speed(i)
+    H.food[i] *= 2.0
+    over = sim.walk_speed(i)
+    assert free > full > over and full / free == pytest.approx(0.75, abs=0.02)
+
+
+def test_looting_stops_at_what_they_can_carry_and_a_car_outside_takes_more():
+    sim = small_sim()
+    H, wb, V = sim.H, sim.world.b, sim.traffic.V
+    i = int(np.flatnonzero(~H.male & (H.age >= 25) & (H.age <= 40) & ~H.patient)[0])
+    b = int(V.b[0])
+    sim.actions.tow[:] = -1
+
+    def loot(rode):
+        H.food[i] = H.water[i] = 0
+        H.gun[i] = H.ammo[i] = 0
+        H.rode[i] = rode
+        wb["food"][b], wb["water"][b], wb["ammo"][b], wb["meds"][b] = 500.0, 0.0, 0.0, 0.0
+        sim._loot(i, b)
+        return float(H.food[i])
+
+    on_foot = loot(-1)
+    assert sim.load_kg(i) <= sim.carry_kg(i) + 0.01 and on_foot < 30
+    V.state[0] = V_PARKED
+    by_car = loot(0)
+    assert by_car > on_foot + 100
+
+
+def test_a_party_shares_the_car_they_came_in():
+    sim = small_sim()
+    H, V = sim.H, sim.traffic.V
+    party = [int(p) for p in np.flatnonzero((H.age >= 20) & (H.age <= 50) & ~H.patient)[:3]]
+    for m in party:
+        H.food[m] = H.water[m] = 0
+        H.gun[m] = H.ammo[m] = 0
+        H.rode[m] = -1
+    b = int(V.b[0])
+    V.state[0] = V_PARKED
+    backs = sim.party_room_kg(party, b)
+    assert backs == pytest.approx(sum(sim.carry_kg(m) for m in party))
+    for m in party:
+        H.rode[m] = 0
+    assert sim.party_room_kg(party, b) == pytest.approx(backs + sim.cfg.humans.carry.vehicle_kg[int(V.kind[0])])
