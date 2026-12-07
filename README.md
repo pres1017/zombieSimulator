@@ -29,6 +29,7 @@ uv pip install --python .venv -e . matplotlib pytest
 .venv\Scripts\python -m zombiesim run --seed 1 --days 10  # shorter
 .venv\Scripts\python -m zombiesim run -c configs\small.yaml # small test county, ~7 min
 .venv\Scripts\python -m zombiesim run -c configs\navarro.yaml --seed 1  # the real Navarro County
+.venv\Scripts\python -m zombiesim run -c configs\navarro_east.yaml --seed 2  # a real corner of it, ~5 min
 .venv\Scripts\python -m zombiesim mine runs\seed_0001      # lives worth watching
 .venv\Scripts\python -m zombiesim mine runs\seed_0001 --person 1234   # one life, in full
 .venv\Scripts\python -m zombiesim direct runs\seed_0001 --stories 3   # casts tied together, told in chapters
@@ -89,6 +90,30 @@ the island cabin, and a handful of prepper bunkers on farms.
 version for iterating fast (about 7 minutes for 100 days). The generator
 scales its distances to the map size. Dynamics don't transfer exactly, so
 confirm changes on the full county.
+
+**East Navarro (test county).** `configs/navarro_east.yaml` loads
+`maps/navarro_east`, a 28 x 28 km corner cut from the real Navarro map:
+Kerens (the seat here), Mildred, Eureka, Navarro, Powell and the north end of
+Richland-Chambers Reservoir, about 8,900 people in 3,500 homes. It is real
+geography at a sixth of the size: 100 days take about 5 minutes with frames
+(about 40 for full Navarro), so use it to try a change and watch it in the
+viewer. Every road cut by the edge of the box becomes a way out, named for its
+direction ("the state highway east"), and Kerens has no hospital, sheriff, fire
+station, pharmacy or gun shop of its own on the map, so buildings in town play
+them (listed in `maps/navarro_east/build_report.md`). Outcomes run a little
+gentler than the full county, because the town at the start is small and a
+way out is never far. On 12 seeds the median is 10.5% living
+(middle half 7.7-49.2%), the dead die out in 4, and about 1,700 people get out.
+So confirm a tuning change on Navarro. Cut another corner, or re-cut this one
+after rebuilding Navarro, with:
+
+```powershell
+.venv\Scripts\python -m zombiesim crop-map --map maps/navarro --box 48000,16000,76000,44000 --name "East Navarro" --seat Kerens --out maps/navarro_east
+```
+
+The box is in metres in the source map's coordinates (x0,y0,x1,y1, with y
+running north). Population is set from the homes kept (2.55 people a home),
+and the report gives the number to put in the config.
 
 `county.world_seed` fixes the map; `run.seed` varies the people and the
 outbreak. So sweeps run many stories in the same place.
@@ -477,7 +502,10 @@ its grid while one with a brutal strain loose across Texas loses it; line crews
 skip feeders thick with the dead; the town taps run dry when nobody runs the
 water plant, and a working state sends operators in; bodies follow age and
 sex, a load slows a walker, looting stops at what they can carry, and a party
-shares the car it came in. The mechanics tests run with the strain off.
+shares the car it came in. The map builder runs on a tiny made-up county
+written as a download cache: a creek stays one cell wide and off mapped
+buildings, and a corner cut from it keeps what was inside, ends its roads at
+the edge as ways out, finds stand-ins for the places it lost and runs a day. The mechanics tests run with the strain off.
 
 ## Performance
 
@@ -487,7 +515,8 @@ needs); people far from danger with nothing they need re-think every 12
 hours; and destinations (supplies, a doctor, a farm, company) are only
 searched for when that option wins. The first five days of a full run take
 about 200 s; the small county runs at ~2-8 s per sim day (about 7 minutes for
-100 days). A sweep of 12 full-county seeds, all running at once on 12 cores,
+100 days); East Navarro takes about 3 s a day, 5 minutes for 100 days with
+frames, and a sweep of 12 of its seeds on 4 cores took 16 minutes. A sweep of 12 full-county seeds, all running at once on 12 cores,
 took about 56 minutes; each run is slower in parallel than it would be alone. Sweeps run seeds in parallel processes. Turn off frames
 (`-s run.snapshot_every_ticks=0`) and decision logging
 (`-s run.log_decisions=none`) for faster, smaller sweep runs.

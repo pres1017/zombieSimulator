@@ -1,0 +1,625 @@
+{
+ "name": "East Navarro",
+ "seat": "Kerens",
+ "width": 28000.0,
+ "height": 28000.0,
+ "water_cell": 50.0,
+ "exits": [
+  {
+   "node": 6982,
+   "name": "the street north (1)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6983,
+   "name": "the street north (2)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6984,
+   "name": "the street north (3)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6985,
+   "name": "the street south (1)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6986,
+   "name": "the street east (1)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6987,
+   "name": "the street south (2)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6988,
+   "name": "the farm track west (1)",
+   "minor": true,
+   "cls": 4
+  },
+  {
+   "node": 6989,
+   "name": "the street south (3)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6990,
+   "name": "the highway west",
+   "minor": false,
+   "cls": 1
+  },
+  {
+   "node": 6991,
+   "name": "the highway west",
+   "minor": false,
+   "cls": 1
+  },
+  {
+   "node": 6992,
+   "name": "the street east (2)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6993,
+   "name": "the street north (4)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6994,
+   "name": "the farm track west (2)",
+   "minor": true,
+   "cls": 4
+  },
+  {
+   "node": 6995,
+   "name": "the street west (1)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6996,
+   "name": "the street north (5)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6997,
+   "name": "the street north (6)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6998,
+   "name": "the street south (4)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 6999,
+   "name": "the street north (7)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7000,
+   "name": "the county road north (1)",
+   "minor": true,
+   "cls": 2
+  },
+  {
+   "node": 7001,
+   "name": "the county road west (1)",
+   "minor": true,
+   "cls": 2
+  },
+  {
+   "node": 7002,
+   "name": "the street north (8)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7003,
+   "name": "the county road north (2)",
+   "minor": true,
+   "cls": 2
+  },
+  {
+   "node": 7004,
+   "name": "the street north (9)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7005,
+   "name": "the street north (10)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7006,
+   "name": "the street west (2)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7007,
+   "name": "the street north (11)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7008,
+   "name": "the street north (12)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7009,
+   "name": "the street west (3)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7010,
+   "name": "the street south (5)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7011,
+   "name": "the street west (4)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7012,
+   "name": "the street north (13)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7013,
+   "name": "the county road west (2)",
+   "minor": true,
+   "cls": 2
+  },
+  {
+   "node": 7014,
+   "name": "the street east (3)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7015,
+   "name": "the street east (4)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7016,
+   "name": "the street west (5)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7017,
+   "name": "the street north (14)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7018,
+   "name": "the street east (5)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7019,
+   "name": "the county road west (3)",
+   "minor": true,
+   "cls": 2
+  },
+  {
+   "node": 7020,
+   "name": "the street south (6)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7021,
+   "name": "the street north (15)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7022,
+   "name": "the street west (6)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7023,
+   "name": "the street west (7)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7024,
+   "name": "the street west (8)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7025,
+   "name": "the street south (7)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7026,
+   "name": "the street south (8)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7027,
+   "name": "the street north (16)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7028,
+   "name": "the street west (9)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7029,
+   "name": "the street north (17)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7030,
+   "name": "the street north (18)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7031,
+   "name": "the street west (10)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7032,
+   "name": "the county road west (4)",
+   "minor": true,
+   "cls": 2
+  },
+  {
+   "node": 7033,
+   "name": "the street west (11)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7034,
+   "name": "the street west (12)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7035,
+   "name": "the street north (19)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7036,
+   "name": "the street north (20)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7037,
+   "name": "the county road west (5)",
+   "minor": true,
+   "cls": 2
+  },
+  {
+   "node": 7038,
+   "name": "the county road west (6)",
+   "minor": true,
+   "cls": 2
+  },
+  {
+   "node": 7039,
+   "name": "the street west (13)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7040,
+   "name": "the street west (14)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7041,
+   "name": "the county road south",
+   "minor": true,
+   "cls": 2
+  },
+  {
+   "node": 7042,
+   "name": "the highway west",
+   "minor": false,
+   "cls": 1
+  },
+  {
+   "node": 7043,
+   "name": "the highway west",
+   "minor": false,
+   "cls": 1
+  },
+  {
+   "node": 7044,
+   "name": "the highway west",
+   "minor": false,
+   "cls": 1
+  },
+  {
+   "node": 7045,
+   "name": "the highway west",
+   "minor": false,
+   "cls": 1
+  },
+  {
+   "node": 7046,
+   "name": "the street east (6)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7047,
+   "name": "the street south (9)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7048,
+   "name": "the street south (10)",
+   "minor": true,
+   "cls": 3
+  },
+  {
+   "node": 7049,
+   "name": "the farm track east",
+   "minor": true,
+   "cls": 4
+  },
+  {
+   "node": 6204,
+   "name": "TX 31 east",
+   "minor": false,
+   "cls": 1
+  },
+  {
+   "node": 5326,
+   "name": "TX 31 east",
+   "minor": false,
+   "cls": 1
+  },
+  {
+   "node": 3972,
+   "name": "US 287 east",
+   "minor": false,
+   "cls": 1
+  },
+  {
+   "node": 663,
+   "name": "FM 416 southeast",
+   "minor": true,
+   "cls": 2
+  }
+ ],
+ "towns": [
+  {
+   "name": "Kerens",
+   "x": 15789.160425508744,
+   "y": 21789.336959999782,
+   "pop": 1824,
+   "seat": true,
+   "r": 1086.8726058304144
+  },
+  {
+   "name": "Mildred",
+   "x": 1786.9937275807388,
+   "y": 11204.092883999936,
+   "pop": 448,
+   "seat": false,
+   "r": 538.6482245344462
+  },
+  {
+   "name": "Eureka",
+   "x": 10378.777621221037,
+   "y": 8422.099541999974,
+   "pop": 377,
+   "seat": false,
+   "r": 494.12508355402946
+  },
+  {
+   "name": "Navarro",
+   "x": 1655.9837048718327,
+   "y": 7151.110622000022,
+   "pop": 212,
+   "seat": false,
+   "r": 370.5391971154996
+  },
+  {
+   "name": "Powell",
+   "x": 6431.561769617867,
+   "y": 20428.302155999634,
+   "pop": 114,
+   "seat": false,
+   "r": 271.7181514576036
+  },
+  {
+   "name": "Rural Shade",
+   "x": 24193.584986608592,
+   "y": 12862.347640000236,
+   "pop": 60,
+   "seat": false,
+   "r": 350.0,
+   "hamlet": true
+  },
+  {
+   "name": "Round Prairie",
+   "x": 20524.681706469768,
+   "y": 11234.977760000347,
+   "pop": 60,
+   "seat": false,
+   "r": 350.0,
+   "hamlet": true
+  },
+  {
+   "name": "Winkler",
+   "x": 17642.027242674434,
+   "y": 488.4226620000518,
+   "pop": 60,
+   "seat": false,
+   "r": 350.0,
+   "hamlet": true
+  },
+  {
+   "name": "Roane",
+   "x": 1472.4262762100698,
+   "y": 26556.29708200004,
+   "pop": 60,
+   "seat": false,
+   "r": 350.0,
+   "hamlet": true
+  },
+  {
+   "name": "Samaria",
+   "x": 22804.569310549225,
+   "y": 21305.97870200005,
+   "pop": 60,
+   "seat": false,
+   "r": 350.0,
+   "hamlet": true
+  },
+  {
+   "name": "Bazette",
+   "x": 11666.764541381592,
+   "y": 27600.270003999867,
+   "pop": 60,
+   "seat": false,
+   "r": 350.0,
+   "hamlet": true
+  },
+  {
+   "name": "Goodnight",
+   "x": 22280.453747678097,
+   "y": 20784.008821999938,
+   "pop": 60,
+   "seat": false,
+   "r": 350.0,
+   "hamlet": true
+  },
+  {
+   "name": "Cheneyboro",
+   "x": 4460.118947886498,
+   "y": 2637.596612000081,
+   "pop": 60,
+   "seat": false,
+   "r": 350.0,
+   "hamlet": true
+  },
+  {
+   "name": "Elm Flat",
+   "x": 9019.969628080878,
+   "y": 16577.409121999946,
+   "pop": 60,
+   "seat": false,
+   "r": 350.0,
+   "hamlet": true
+  },
+  {
+   "name": "Goodlow",
+   "x": 16903.693735997425,
+   "y": 19891.1330260002,
+   "pop": 60,
+   "seat": false,
+   "r": 350.0,
+   "hamlet": true
+  }
+ ],
+ "pois": {
+  "marina": 6125,
+  "hospital": 3207,
+  "sheriff": 3,
+  "fire_station": 3579,
+  "main_pharmacy": 4,
+  "gunshop": 3444
+ },
+ "b_names": {
+  "3": "the sheriff's office in Kerens",
+  "5": "Powell Post Office",
+  "88": "Harbor Inn",
+  "196": "Mildred Government Center",
+  "817": "Providence Church",
+  "1055": "Mildred School",
+  "1404": "Midway Church",
+  "1774": "Friendship Church",
+  "2152": "Shell",
+  "2765": "Sunset Cove Marina General Store",
+  "2766": "Big 6's Bar-B-Que",
+  "3179": "Paschal Funeral Home",
+  "3438": "New Hope Baptist Church",
+  "3563": "Dollar General",
+  "3816": "Kerens Church of Christ",
+  "3878": "CEFCO",
+  "3884": "Food Rite",
+  "3952": "Milano's Pizza",
+  "3959": "CEFCO",
+  "4936": "Oak Grove Church",
+  "5498": "Alligator Church",
+  "5927": "Valero",
+  "5935": "Shell",
+  "6119": "Petersburg Church",
+  "6120": "Pleasant Hill Church",
+  "6121": "Roane Church",
+  "6122": "Silent Grove Church",
+  "6123": "Woods Chapel",
+  "6124": "Shell",
+  "6125": "a boat ramp on Richland-Chambers Reservoir",
+  "3207": "the hospital in Kerens",
+  "3579": "the fire station in Kerens",
+  "4": "the pharmacy in Kerens",
+  "3444": "the gun shop in Kerens"
+ },
+ "lake": {
+  "name": "Richland-Chambers Reservoir",
+  "x": 14537.422166840435,
+  "y": 5699.850884462467
+ },
+ "river_name": "",
+ "attribution": "Map data (c) OpenStreetMap contributors, ODbL",
+ "evac_exit": 8
+}

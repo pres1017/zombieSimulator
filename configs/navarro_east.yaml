@@ -1,0 +1,10 @@
+# A test county cut from the built Navarro map: Kerens, Mildred, Eureka and the
+# north end of Richland-Chambers Reservoir, 28 x 28 km, about 8,900 people.
+#   python -m zombiesim crop-map --box 48000,16000,76000,44000 --name "East Navarro" --seat Kerens --out maps/navarro_east
+# Map data (c) OpenStreetMap contributors, ODbL.
+county:
+  source: map
+  map: maps/navarro_east
+  name: East Navarro
+  seat: Kerens
+  population: 8922

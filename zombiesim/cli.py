@@ -157,6 +157,14 @@ def cmd_build_map(args) -> None:
     print(f"Run it with a config that has  county: {{source: map, map: {out.as_posix()}}}")
 
 
+def cmd_crop_map(args) -> None:
+    from .crop import crop
+    box = [float(v) for v in args.box.split(",")]
+    info = crop(args.map, box, Path(args.out), name=args.name, seat=args.seat)
+    print(f"\nMap ready: {args.out}. Run it with  -s county.map={Path(args.out).as_posix()} "
+          f"-s county.population={info['population']} -s county.seat=\"{info['seat']}\"")
+
+
 def cmd_view(args) -> None:
     from .viewer.server import serve
     serve(args.run, port=args.port, host=args.host, rebuild=args.rebuild)
@@ -229,6 +237,14 @@ def main(argv=None) -> None:
     bm.add_argument("--population", type=int, default=57200, help="people to find homes for")
     bm.add_argument("--out", default="maps/navarro")
     bm.set_defaults(fn=cmd_build_map)
+
+    cm = sub.add_parser("crop-map", help="cut a smaller test county out of a built map")
+    cm.add_argument("--map", default="maps/navarro")
+    cm.add_argument("--box", required=True, help="x0,y0,x1,y1 in metres, in the map's coordinates")
+    cm.add_argument("--name", default=None)
+    cm.add_argument("--seat", default=None, help="the main town (default: the biggest in the box)")
+    cm.add_argument("--out", required=True)
+    cm.set_defaults(fn=cmd_crop_map)
 
     v = sub.add_parser("view", help="open the map viewer for a run (local web page)")
     v.add_argument("run")

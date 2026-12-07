@@ -57,6 +57,15 @@ def write_fake_county(root: Path) -> None:
              {"lat": c["lat"] + dl, "lon": c["lon"] + dn}, {"lat": c["lat"] + dl, "lon": c["lon"] - dn}]
         g.append(g[0]); k += 1
         bl.append({"type": "way", "id": k, "geometry": g, "tags": {"building": "farmhouse"}})
+    # a main street north of the houses: the hospital on the east side, offices and shops on the west
+    street = [(0.637, j, kind) for j, kind in enumerate(["office", "retail", "warehouse", "retail", "hospital", "office"])]
+    street += [(0.662, j, kind) for j, kind in enumerate(["retail", "office", "retail"])]
+    for a, j, kind in street:
+        c = pt(a, 0.35 + 0.05 * j + 0.025); dl, dn = 0.00012, 0.0002
+        g = [{"lat": c["lat"] - dl, "lon": c["lon"] - dn}, {"lat": c["lat"] - dl, "lon": c["lon"] + dn},
+             {"lat": c["lat"] + dl, "lon": c["lon"] + dn}, {"lat": c["lat"] + dl, "lon": c["lon"] - dn}]
+        g.append(g[0]); k += 1
+        bl.append({"type": "way", "id": k, "geometry": g, "tags": {"building": kind}})
     J("buildings", bl)
     creek = [pt(0.4625, x / 20) for x in range(21)]   # through the houses at lat 0.4625 (the row at 0.462)
     lake = [pt(0.1, 0.1), pt(0.1, 0.3), pt(0.25, 0.3), pt(0.25, 0.1), pt(0.1, 0.1)]
@@ -82,3 +91,38 @@ def test_a_creek_is_one_cell_wide_and_never_runs_through_a_mapped_building(tmp_p
     assert creek.any()
     assert creek.sum(axis=0).max() == 1       # an east-west creek: one cell in each column
     assert deep.sum() > 50                    # the lake keeps its cells
+
+
+def test_a_cropped_county_keeps_what_is_inside_and_runs(tmp_path):
+    from zombiesim.config import load_config
+    from zombiesim.crop import crop
+    from zombiesim.osm_build import build
+    from zombiesim.sim import Sim
+    from zombiesim.world import World
+    full = tmp_path / "full"
+    write_fake_county(full)
+    build("Fake County", "Texas", full, population=300, verbose=False)
+    w = World.load(full)
+    box = (0.0, 0.0, w.width / 2, w.height)
+    info = crop(full, box, tmp_path / "half", name="Half", verbose=False)
+    c = World.load(tmp_path / "half")
+    x1, y1 = info["box"][2], info["box"][3]
+    assert c.name == "Half" and c.seat == "Faketown"
+    assert len(c.b["x"]) == int(((w.b["x"] < x1) & (w.b["y"] < y1)).sum()) == info["buildings"]
+    assert 0 < len(c.b["x"]) < len(w.b["x"])
+    assert (c.node_x >= 0).all() and (c.node_x <= x1).all() and (c.node_y >= 0).all() and (c.node_y <= y1).all()
+    assert (c.e_u < len(c.node_x)).all() and (c.e_v < len(c.node_x)).all() and (c.e_len > 0).all()
+    # roads cut by the box end on its edge and lead out of the county
+    assert info["exits"] + info["minor_exits"] >= 2
+    edge = [e for e in c.exits if abs(c.node_x[e["node"]] - x1) < 1.0]
+    assert edge and all(e["name"].startswith("the ") and "east" in e["name"] for e in edge)
+    # what the half lost, its own buildings play
+    assert "hospital" in w.pois and not any("could play" in n for n in info["stand_ins"])
+    for role in ("hospital", "sheriff", "fire_station", "main_pharmacy", "gunshop"):
+        assert 0 <= c.pois[role] < len(c.b["x"])
+    assert len(set(c.pois.values())) == len(c.pois)
+    assert c.water.shape == (round(y1 / c.water_cell), round(x1 / c.water_cell))
+    cfg = load_config(None, [f"county.map={tmp_path / 'half'}", "county.source=map", "county.population=115",
+                             "run.days=1", "run.snapshot_every_ticks=0", "run.progress_every_ticks=0"])
+    s = Sim(cfg, out_dir=None, verbose=False).run()
+    assert s["population"] == 115
