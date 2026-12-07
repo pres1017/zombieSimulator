@@ -95,16 +95,17 @@ function loadDay(d) {
   const p = getBin(`/api/day/${d}`).then((buf) => {
     const a = new Int32Array(buf);
     let p = 0;
-    const n = a[p++] || 0, hc = a[p++] || 6, zc = a[p++] || 5, bc = a[p++] || 6, sc = a[p++] || 4;
+    const n = a[p++] || 0, hc = a[p++] || 6, zc = a[p++] || 5, bc = a[p++] || 6, sc = a[p++] || 4, pc = a[p++] || 3;
     S.hc = hc; S.zc = zc; S.hasB = hc >= 9;
     const frames = [];
     for (let i = 0; i < n; i++) {
-      const t = a[p++], nh = a[p++], nz = a[p++], nb = a[p++], ns = a[p++];
+      const t = a[p++], nh = a[p++], nz = a[p++], nb = a[p++], ns = a[p++], nc = a[p++];
       const h = a.subarray(p, p + nh * hc); p += nh * hc;
       const z = a.subarray(p, p + nz * zc); p += nz * zc;
       const b = a.subarray(p, p + nb * bc); p += nb * bc;
       const s = a.subarray(p, p + ns * sc); p += ns * sc;
-      frames.push({ t, h, z, b, s, hc, zc, bc, sc });
+      const c = a.subarray(p, p + nc * pc); p += nc * pc;    // corners turned since the last frame
+      frames.push({ t, h, z, b, s, c, hc, zc, bc, sc });
     }
     const day = { d, frames };
     S.days.set(d, day);
@@ -272,21 +273,44 @@ function zoomAt(px, py, f) {
   S.view.cy = y + (py - S.H / 2) / S.view.s;
 }
 
+// water from the 50 m grid: softened and upsampled so creeks meander instead of stair-stepping,
+// in a slate blue that can't be mistaken for the living
 function buildWater() {
   const m = S.meta, nx = m.water_nx, ny = m.water_ny;
+  const K = Math.max(1, Math.min(4, Math.floor(4096 / Math.max(nx, ny))));
+  const wet = new Float32Array(nx * ny), deep = new Float32Array(nx * ny);
+  // a light [1 2 1] blur rounds the corners of the grid
+  const at = (ix, iy) => S.water[Math.min(ny - 1, Math.max(0, iy)) * nx + Math.min(nx - 1, Math.max(0, ix))];
+  for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
+    let w = 0, d = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const k = (dx ? 1 : 2) * (dy ? 1 : 2), v = at(ix + dx, iy + dy);
+      if (v) w += k; if (v >= 2) d += k;
+    }
+    wet[iy * nx + ix] = w / 16; deep[iy * nx + ix] = d / 16;
+  }
+  S.wetF = wet; S.deepF = deep;
+  const W = nx * K, H = ny * K;
   const c = document.createElement("canvas");
-  c.width = nx; c.height = ny;
+  c.width = W; c.height = H;
   const g = c.getContext("2d");
-  const img = g.createImageData(nx, ny);
-  for (let iy = 0; iy < ny; iy++) {
-    const row = (ny - 1 - iy) * nx;
-    for (let ix = 0; ix < nx; ix++) {
-      const v = S.water[iy * nx + ix];
-      if (!v) continue;
-      const o = (row + ix) * 4;
-      if (v >= 2) { img.data[o] = 24; img.data[o + 1] = 50; img.data[o + 2] = 84; }
-      else { img.data[o] = 44; img.data[o + 1] = 88; img.data[o + 2] = 128; }
-      img.data[o + 3] = 255;
+  const img = g.createImageData(W, H);
+  const bil = (a, gx, gy) => {
+    const x0 = Math.max(0, Math.min(nx - 1, Math.floor(gx))), y0 = Math.max(0, Math.min(ny - 1, Math.floor(gy)));
+    const x1 = Math.min(nx - 1, x0 + 1), y1 = Math.min(ny - 1, y0 + 1);
+    const fx = Math.max(0, Math.min(1, gx - x0)), fy = Math.max(0, Math.min(1, gy - y0));
+    return (a[y0 * nx + x0] * (1 - fx) + a[y0 * nx + x1] * fx) * (1 - fy) + (a[y1 * nx + x0] * (1 - fx) + a[y1 * nx + x1] * fx) * fy;
+  };
+  for (let oy = 0; oy < H; oy++) {
+    const gy = (oy + 0.5) / K - 0.5, row = (H - 1 - oy) * W;
+    for (let ox = 0; ox < W; ox++) {
+      const gx = (ox + 0.5) / K - 0.5;
+      const v = bil(wet, gx, gy);
+      if (v < 0.2) continue;
+      const a = Math.min(1, (v - 0.2) / 0.12), dp = Math.min(1, bil(deep, gx, gy) * 1.6);
+      const o = (row + ox) * 4;
+      img.data[o] = 34 - 14 * dp; img.data[o + 1] = 62 - 18 * dp; img.data[o + 2] = 82 - 14 * dp;
+      img.data[o + 3] = 255 * a;
     }
   }
   g.putImageData(img, 0, 0);
@@ -330,7 +354,36 @@ function rotRect(g, x, y, w, h, a) {
 
 const ROAD_STYLE = {
   0: ["#9c8758", 2.6, 12], 1: ["#7f7152", 1.9, 9], 2: ["#4a5257", 1.1, 7], 3: ["#3e464c", 0.9, 6], 4: ["#353c40", 0.7, 4],
+  5: ["#3a382c", 0.6, 3],   // farm tracks and driveways
 };
+// the water's edge, traced cell by cell over the softened grid (marching squares, clipped polygons)
+function waterPath(g, F, thr) {
+  const m = S.meta, nx = m.water_nx, ny = m.water_ny, cw = m.width / nx, ch = m.height / ny;
+  const x0 = Math.max(0, Math.floor((S.view.cx - S.W / 2 / S.view.s) / cw - 1)), x1 = Math.min(nx - 2, Math.ceil((S.view.cx + S.W / 2 / S.view.s) / cw));
+  const y0 = Math.max(0, Math.floor((S.view.cy - S.H / 2 / S.view.s) / ch - 1)), y1 = Math.min(ny - 2, Math.ceil((S.view.cy + S.H / 2 / S.view.s) / ch));
+  g.beginPath();
+  const cx = [0, 1, 1, 0], cy = [0, 0, 1, 1];
+  for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) {
+    const v = [F[iy * nx + ix], F[iy * nx + ix + 1], F[(iy + 1) * nx + ix + 1], F[(iy + 1) * nx + ix]];
+    if (v[0] < thr && v[1] < thr && v[2] < thr && v[3] < thr) continue;
+    let first = true;
+    for (let k = 0; k < 4; k++) {
+      const a = v[k], b = v[(k + 1) & 3];
+      const px = (ix + cx[k] + 0.5) * cw, py = (iy + cy[k] + 0.5) * ch;
+      if (a >= thr) { const X = sx(px), Y = sy(py); if (first) { g.moveTo(X, Y); first = false; } else g.lineTo(X, Y); }
+      if ((a >= thr) !== (b >= thr)) {
+        const t = (thr - a) / (b - a);
+        const qx = (ix + cx[k] + (cx[(k + 1) & 3] - cx[k]) * t + 0.5) * cw, qy = (iy + cy[k] + (cy[(k + 1) & 3] - cy[k]) * t + 0.5) * ch;
+        const X = sx(qx), Y = sy(qy); if (first) { g.moveTo(X, Y); first = false; } else g.lineTo(X, Y);
+      }
+    }
+    g.closePath();
+  }
+}
+function drawWaterVector(g) {
+  g.fillStyle = "rgb(34,62,82)"; waterPath(g, S.wetF, 0.26); g.fill();
+  g.fillStyle = "rgb(22,46,68)"; waterPath(g, S.deepF, 0.4); g.fill();
+}
 function drawBase() {
   const key = [S.view.cx, S.view.cy, S.view.s, S.W, S.H].join(",");
   if (key === S.baseKey && S.base) return;
@@ -359,8 +412,12 @@ function drawBase() {
       g.fill();
     }
   }
-  g.imageSmoothingEnabled = true;
-  g.drawImage(S.waterCanvas, sx(0), sy(m.height), m.width * s, m.height * s);
+  if (s * m.width / m.water_nx < 8 || !S.wetF) {
+    g.imageSmoothingEnabled = true;
+    g.drawImage(S.waterCanvas, sx(0), sy(m.height), m.width * s, m.height * s);
+  } else {
+    drawWaterVector(g);        // close in, trace the banks so they stay sharp
+  }
   for (const t of m.towns) {
     g.fillStyle = "rgba(130,130,115,0.06)";
     g.beginPath(); g.arc(sx(t.x), sy(t.y), Math.max(2, t.r * s * 1.05), 0, Math.PI * 2); g.fill();
@@ -368,8 +425,9 @@ function drawBase() {
   // roads: casing first when zoomed in, so streets read as streets between building blocks
   const R = S.roads;
   const zoomed = s > 0.25;
-  for (const cls of [4, 3, 2, 1, 0]) {
+  for (const cls of [5, 4, 3, 2, 1, 0]) {
     if (cls === 3 && s < 0.03) continue;
+    if (cls === 5 && s < 0.06) continue;
     const [col, w, realW] = ROAD_STYLE[cls];
     g.strokeStyle = col;
     g.lineWidth = zoomed ? Math.max(1, realW * s) : Math.max(0.5, w * Math.min(1.6, Math.max(0.6, s * 40)));
@@ -405,14 +463,18 @@ function drawBase() {
       g.fill();
     }
   }
-  // places
+  // places; landmark labels below keep clear of town names and of each other
+  const placed = [];
+  const free = (x0, y0, x1, y1) => placed.every((r) => x1 < r[0] || x0 > r[2] || y1 < r[1] || y0 > r[3]);
   g.textAlign = "center";
   for (const t of m.towns) {
     const big = !t.hamlet;
     if (!big && s < 0.02) continue;
     g.fillStyle = big ? "rgba(230,230,220,0.85)" : "rgba(200,200,190,0.6)";
     g.font = big ? "600 13px system-ui, sans-serif" : "11px system-ui, sans-serif";
-    g.fillText(t.name, sx(t.x), sy(t.y) - Math.max(10, t.r * s) - 4);
+    const X = sx(t.x), Y = sy(t.y) - Math.max(10, t.r * s) - 4, tw = g.measureText(t.name).width;
+    g.fillText(t.name, X, Y);
+    placed.push([X - tw / 2 - 2, Y - 12, X + tw / 2 + 2, Y + 3]);
   }
   if (m.attribution) {
     g.font = "10px system-ui, sans-serif"; g.textAlign = "right";
@@ -422,12 +484,21 @@ function drawBase() {
   g.font = "11px system-ui, sans-serif"; g.textAlign = "left";
   const label = { hospital: "Hospital", gunshop: "Gun shop", depot: "Food depot", sheriff: "Sheriff", island_cabin: "Island cabin",
     marina: "Marina", radio_station: "Radio station", main_pharmacy: "Pharmacy", water_plant: "Water plant" };
+  // landmarks that share a corner get their labels stacked rather than printed over each other
   for (const [k, p] of Object.entries(m.pois)) {
     if (!label[k]) continue;
-    if (s < 0.025 && !["hospital", "depot", "island_cabin"].includes(k)) continue;
+    if (s < 0.06 && !["hospital", "depot", "island_cabin"].includes(k)) continue;
     const x = sx(p.x), y = sy(p.y);
     g.fillStyle = "#e9c46a"; g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 4, y); g.lineTo(x, y + 5); g.lineTo(x - 4, y); g.fill();
-    g.fillStyle = "rgba(233,196,106,0.85)"; g.fillText(label[k], x + 7, y + 4);
+    const tw = g.measureText(label[k]).width;
+    for (const dy of [0, 13, -13, 26, -26]) {
+      const ty = y + 4 + dy;
+      if (!free(x + 6, ty - 10, x + 8 + tw, ty + 2)) continue;
+      placed.push([x + 6, ty - 10, x + 8 + tw, ty + 2]);
+      if (dy) { g.strokeStyle = "rgba(233,196,106,0.4)"; g.lineWidth = 1; g.beginPath(); g.moveTo(x + 4, y); g.lineTo(x + 6, ty - 4); g.stroke(); }
+      g.fillStyle = "rgba(233,196,106,0.85)"; g.fillText(label[k], x + 7, ty);
+      break;
+    }
   }
 }
 
@@ -437,10 +508,44 @@ function frac() {
   return Math.max(0, Math.min(1, (S.tick - S.A.t) / (S.B.t - S.A.t)));
 }
 function outdoorH(st, i) { return st.hl[i] && st.hb[i] < 0; }
+// the corners people turned on the way to frame t: id -> [start, end) rows of that frame's corner list
+function bendsAt(t) {
+  if (S.bendT === t) return S.bendMap;
+  const day = S.days.get(dayOf(t));
+  if (!day) return null;
+  S.bendT = t; S.bendMap = null;
+  const fr = day.frames.find((x) => x.t === t);
+  if (fr && fr.c && fr.c.length) {
+    const m = new Map(), c = fr.c;
+    for (let k = 0; k < c.length; k += 3) { const e = m.get(c[k]); if (e) e[1] = k + 3; else m.set(c[k], [k, k + 3]); }
+    S.bendMap = { m, c };
+  }
+  return S.bendMap;
+}
+// a point fraction f of the way along x0,y0 -> corners -> x1,y1, at an even pace
+function alongPath(x0, y0, c, k0, k1, x1, y1, f) {
+  let total = 0, px = x0, py = y0;
+  for (let k = k0; k <= k1; k += 3) {
+    const qx = k < k1 ? c[k + 1] : x1, qy = k < k1 ? c[k + 2] : y1;
+    total += Math.hypot(qx - px, qy - py); px = qx; py = qy;
+  }
+  let want = total * f; px = x0; py = y0;
+  for (let k = k0; k <= k1; k += 3) {
+    const qx = k < k1 ? c[k + 1] : x1, qy = k < k1 ? c[k + 2] : y1;
+    const d = Math.hypot(qx - px, qy - py);
+    if (d >= want && d > 0) return [px + (qx - px) * want / d, py + (qy - py) * want / d];
+    want -= d; px = qx; py = qy;
+  }
+  return [x1, y1];
+}
 function posH(i, f) {
   const A = S.A, B = S.B;
   const a = A.hl[i], b = B.hl[i];
-  if (a && b) return [A.hx[i] + (B.hx[i] - A.hx[i]) * f, A.hy[i] + (B.hy[i] - A.hy[i]) * f];
+  if (a && b) {
+    const bm = B.t > A.t ? bendsAt(B.t) : null, e = bm && bm.m.get(i);
+    if (e) return alongPath(A.hx[i], A.hy[i], bm.c, e[0], e[1], B.hx[i], B.hy[i], f);
+    return [A.hx[i] + (B.hx[i] - A.hx[i]) * f, A.hy[i] + (B.hy[i] - A.hy[i]) * f];
+  }
   if (a && f < 0.5) return [A.hx[i], A.hy[i]];
   if (b && f >= 0.5) return [B.hx[i], B.hy[i]];
   return null;
@@ -481,7 +586,7 @@ function render() {
   drawBuildingsLive(g, dark, lit);
 
   // the dead: a heat map of crowds when zoomed out, dots when closer
-  const r = Math.max(1.1, Math.min(4, s * 30));
+  const r = Math.max(1.1, Math.min(4 + Math.max(0, Math.min(2.5, (s - 0.5) * 2.5)), s * 30));   // a little larger at street level
   const M = A.zl.length;
   const heat = S.showHeat && s < 0.09;
   let grid = null, gw = 0, gh = 0;
@@ -528,7 +633,10 @@ function render() {
       const key = Math.round(x) * 10000 + Math.round(y);
       if (seen.has(key)) continue;
       seen.add(key);
-      const ang = Math.atan2(-(B.hy[i] - A.hy[i]), B.hx[i] - A.hx[i]);
+      // point along the stretch of road it is on now, not the straight line between frames
+      const p0 = posH(i, Math.max(0, f - 0.03)), p1 = posH(i, Math.min(1, f + 0.03));
+      const ang = p0 && p1 && (p0[0] !== p1[0] || p0[1] !== p1[1])
+        ? Math.atan2(-(p1[1] - p0[1]), p1[0] - p0[0]) : Math.atan2(-(B.hy[i] - A.hy[i]), B.hx[i] - A.hx[i]);
       const ca = Math.cos(ang), sa = Math.sin(ang);
       g.moveTo(x + ca * L - sa * Wd, y + sa * L + ca * Wd);
       g.lineTo(x + ca * L + sa * Wd, y + sa * L - ca * Wd);
@@ -669,7 +777,7 @@ function drawSounds(g) {
     if (!st) continue;
     // dogs and idling engines are everywhere: faint, and only labelled up close
     const minor = name.startsWith("engine") || name === "dog_bark";
-    if (minor && s < 0.15) continue;
+    if (minor && s < 0.8) continue;      // dogs and engines only at street level: elsewhere they drown out the rest
     const age = Math.max(0, Math.min(1, (S.tick - t + snap()) / (span + snap())));
     const X = sx(x), Y = sy(y), R = rng * s;
     if (X + R < 0 || Y + R < 0 || X - R > S.W || Y - R > S.H) continue;

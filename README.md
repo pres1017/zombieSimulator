@@ -125,6 +125,14 @@ home). Jobs shape them: deputies, nurses, truckers, farmers, the gun shop
 owner. Everyone also has a body weight (by age and sex, from Texas
 averages) and a strength (sex, growth, fitness, size, age, work).
 
+**Walking routes.** On foot, people step onto the nearest road (down the
+driveway or farm track), follow it, and step off by where they're going. Out in
+the country they keep to the roads unless the road is more than
+`humans.country_road_detour` (1.6) times as long as cutting across, or the hop
+is under `humans.country_short_m` (400 m). Running from the dead, or slipping
+away to the farms by someone who knows sound draws them, goes straight across
+the fields.
+
 **Carrying** (`humans.carry`). What a person can carry on foot all day is
 body weight x (0.10 + 0.025 x strength), less when hurt, at most 45 kg: a fit
 90 kg man about 25 kg, a 75 kg woman about 16, an old woman about 10, a child
@@ -275,7 +283,9 @@ all, as a baseline; `-s supplies.enabled=false` turns the supply line off.
 - `frames/day_NNN.npz` - every tick (5 minutes): the living (position, action, building, floor, in a
   car), the dead (position, state, building, floor), buildings with anything going on
   (occupants, the dead pressing outside, barricade, breached, the dead inside) and loud
-  sounds with their range. Delta-encoded: each frame holds only rows that changed, and the
+  sounds with their range, plus every corner each person turned since the last frame
+  (street corners, road junctions, the end of a drive) so the viewer can follow the real
+  path. Delta-encoded: each frame holds only rows that changed, and the
   first frame of each day holds everyone. About 70 MB for 100 days of the small county;
   `-s run.snapshot_every_ticks=3` saves every 15 minutes at half the size. How often frames
   are saved doesn't change the run itself.
@@ -299,7 +309,9 @@ OpenStreetMap, rectangles with fields around farms on the synthetic county; nigh
   it go dark, with only candles and generators. Under the counts: the share of buildings
   with power, whether the town has water, and how the rest of Texas is doing. Rings show loud sounds at their real
   range (gunshots, generators, the combine, an air horn, tin cans) and recent
-  events. "Hidden infections" shows the bitten in orange: the timer only the sim
+  events; barking dogs and idling engines only at street level. Faint lines from
+  country buildings are their drives and farm tracks, the way people and cars come
+  and go. Between frames, people and cars follow the corners they really turned. "Hidden infections" shows the bitten in orange: the timer only the sim
   can see.
 - **Building**: zoom in and click a building to look inside: floor by floor, who
   is on each floor and how many of the dead are there with them, the bunker

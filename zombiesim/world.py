@@ -97,6 +97,13 @@ class World:
     def nearest_node(self, x: float, y: float) -> int:
         return int(self.node_tree.query((x, y))[1])
 
+    def nearest_road_point(self, x: float, y: float):
+        """The nearest point on any road: (edge, px, py, t), t running 0..1 from e_u to e_v."""
+        idx = getattr(self, "_road_idx", None)
+        if idx is None:
+            idx = self._road_idx = RoadIndex(self.node_x, self.node_y, self.e_u, self.e_v, self.e_len)
+        return idx.nearest(x, y)
+
     def nearest_town(self, x: float, y: float):
         best, bd = None, 1e18
         for t in self.towns:
@@ -235,6 +242,39 @@ class World:
         w.foot = {k[5:]: z[k] for k in z.files if k.startswith("foot_")}
         w.attribution = meta.get("attribution", "")
         return w
+
+
+class RoadIndex:
+    """Find the nearest point on any road (the straight edges between road nodes)."""
+
+    def __init__(self, node_x, node_y, e_u, e_v, e_len, step: float = 40.0):
+        self.node_x, self.node_y, self.e_u, self.e_v = node_x, node_y, e_u, e_v
+        xs, ys, es = [], [], []
+        for e in range(len(e_u)):
+            u, v = int(e_u[e]), int(e_v[e])
+            k = max(2, int(float(e_len[e]) / step) + 1)
+            t = np.linspace(0.0, 1.0, k)
+            xs.append(node_x[u] + (node_x[v] - node_x[u]) * t)
+            ys.append(node_y[u] + (node_y[v] - node_y[u]) * t)
+            es.append(np.full(k, e, np.int32))
+        self.tree = cKDTree(np.column_stack([np.concatenate(xs), np.concatenate(ys)]))
+        self.es = np.concatenate(es)
+
+    def nearest(self, x: float, y: float):
+        """(edge, px, py, t), t running 0..1 from e_u to e_v."""
+        _, ks = self.tree.query((x, y), k=6)
+        best = None
+        for e in {int(self.es[k]) for k in np.atleast_1d(ks) if k < len(self.es)}:
+            u, v = int(self.e_u[e]), int(self.e_v[e])
+            ax, ay = float(self.node_x[u]), float(self.node_y[u])
+            dx, dy = float(self.node_x[v]) - ax, float(self.node_y[v]) - ay
+            L2 = dx * dx + dy * dy
+            t = 0.0 if L2 <= 0 else min(1.0, max(0.0, ((x - ax) * dx + (y - ay) * dy) / L2))
+            px, py = ax + dx * t, ay + dy * t
+            d2 = (px - x) ** 2 + (py - y) ** 2
+            if best is None or d2 < best[0]:
+                best = (d2, e, px, py, t)
+        return best[1:]
 
 
 class Router:

@@ -184,12 +184,28 @@ class Run:
         }
 
     def roads_bin(self) -> bytes:
+        """Road segments [x0, y0, x1, y1, class (+10 on a bridge)], then a farm track or
+        driveway (class 5) from every building set back from the road."""
         w = self.world
         u, v = w["e_u"], w["e_v"]
         m = u < v
         a = np.stack([w["node_x"][u[m]], w["node_y"][u[m]], w["node_x"][v[m]], w["node_y"][v[m]],
                       w["e_class"][m].astype(np.float32) + w["e_bridge"][m] * 10], axis=1)
-        return a.astype(np.float32).tobytes()
+        return np.concatenate([a.astype(np.float32), self.tracks()]).astype(np.float32).tobytes()
+
+    def tracks(self, min_m: float = 35.0) -> np.ndarray:
+        """The same line people and cars take between a building and the road."""
+        if getattr(self, "_tracks", None) is None:
+            from ..world import RoadIndex
+            w = self.world
+            idx = RoadIndex(w["node_x"], w["node_y"], w["e_u"], w["e_v"], w["e_len"])
+            rows = []
+            for bx, by in zip(w["b_x"].tolist(), w["b_y"].tolist()):
+                _, px, py, _ = idx.nearest(bx, by)
+                if (px - bx) ** 2 + (py - by) ** 2 > min_m * min_m:
+                    rows.append((bx, by, px, py, 5.0))
+            self._tracks = np.array(rows, np.float32).reshape(-1, 5)
+        return self._tracks
 
     # footprint (width, depth) in meters by building type
     FOOT = {0: (11, 9), 1: (34, 18), 2: (15, 11), 3: (9, 7), 4: (45, 30), 5: (16, 12), 6: (18, 14),
@@ -267,7 +283,7 @@ class Run:
             if hit is not None:
                 self._day_cache.move_to_end(d)
                 return hit
-        cache = self.dir / "viewer_frames" / f"day_{d:03d}.v2.bin.gz"
+        cache = self.dir / "viewer_frames" / f"day_{d:03d}.v3.bin.gz"
         if cache.exists():
             out = gzip.decompress(cache.read_bytes())
         else:
@@ -290,7 +306,7 @@ class Run:
         f = np.load(p)
         ticks = sorted({int(k[2:]) for k in f.files if k[0] in "hz"})
         if not ticks:
-            return np.zeros(5, np.int32).tobytes()
+            return np.zeros(6, np.int32).tobytes()
         t0 = ticks[0]
 
         def get(prefix, t, cols):
@@ -301,13 +317,13 @@ class Run:
             return np.zeros((0, cols), np.int32)
         hc = f[f"h_{t0}"].shape[1]
         zc = f[f"z_{t0}"].shape[1]
-        bc, sc = 6, 4
+        bc, sc, pc = 6, 4, 3
         # header: frame count and the column count of each kind of row
-        parts = [np.array([len(ticks), hc, zc, bc, sc], np.int32)]
+        parts = [np.array([len(ticks), hc, zc, bc, sc, pc], np.int32)]
         for t in ticks:
-            h, z, b, s = get("h", t, hc), get("z", t, zc), get("b", t, bc), get("s", t, sc)
-            parts.append(np.array([t, len(h), len(z), len(b), len(s)], np.int32))
-            parts += [h.ravel(), z.ravel(), b.ravel(), s.ravel()]
+            h, z, b, s, c = get("h", t, hc), get("z", t, zc), get("b", t, bc), get("s", t, sc), get("p", t, pc)
+            parts.append(np.array([t, len(h), len(z), len(b), len(s), len(c)], np.int32))
+            parts += [h.ravel(), z.ravel(), b.ravel(), s.ravel(), c.ravel()]
         return np.concatenate(parts).astype("<i4").tobytes()
 
     # ------------------------------------------------------------ events

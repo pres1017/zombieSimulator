@@ -70,6 +70,8 @@ class Snapshots:
       z_<tick>: int32 [id, x, y, state, alive, building, floor]                     (the dead)
       b_<tick>: int32 [building, occupants, pressing, barricade_hp, breached, dead_inside]
       s_<tick>: int32 [x, y, range_m, kind]   loud sounds since the previous frame (not delta)
+      p_<tick>: int32 [id, x, y]   corners each person turned since the previous frame, in order
+                (street corners, road junctions), so the viewer can follow the real path
     The first frame of each file holds every non-empty row, so a day file can be read alone.
     """
 
@@ -81,8 +83,18 @@ class Snapshots:
         self.buf: dict[str, np.ndarray] = {}
         self.day = None
         self.prev_h = self.prev_z = self.prev_b = None
+        # person -> [(x, y), ...] corners turned since the last frame (None when not recording)
+        self.bends: dict[int, list] | None = {} if self.dir is not None else None
         if self.dir is not None:
             self.dir.mkdir(parents=True, exist_ok=True)
+
+    def bend(self, people, x: float, y: float) -> None:
+        """People turned a corner at (x, y) on the way to where the next frame finds them."""
+        if self.bends is None:
+            return
+        pt = (int(round(x)), int(round(y)))
+        for p in people:
+            self.bends.setdefault(int(p), []).append(pt)
 
     def maybe(self, sim) -> None:
         if self.dir is None or sim.tick % self.every:
@@ -137,6 +149,9 @@ class Snapshots:
             sim.sound.recorded = []
         else:
             self.buf[f"s_{t}"] = np.zeros((0, 4), np.int32)
+        rows = [(i, x, y) for i, pts in self.bends.items() for x, y in pts]
+        self.buf[f"p_{t}"] = np.array(rows, np.int32).reshape(-1, 3)
+        self.bends.clear()
 
     def flush(self) -> None:
         if self.dir is None or not self.buf:

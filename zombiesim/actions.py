@@ -232,25 +232,64 @@ class Actions:
     def _land_route(self, x0, y0, x1, y1, cross_country: bool = False, drive: bool = False) -> list:
         """Waypoints from (x0, y0) to (x1, y1).
 
-        People walk the streets in and between towns. They cut straight across
-        country only for short hops, between two places out in the country, or
-        by choice (running from the dead, slipping away to the farms) -- and
-        never through water."""
+        People walk the streets in and between towns. Out in the country they
+        keep to the roads too, unless the road wanders well out of the way. They
+        cut straight across country for short hops, or by choice (running from
+        the dead, slipping away to the farms) -- and never through water."""
         sim = self.sim
         w = sim.world
         d = math.hypot(x1 - x0, y1 - y0)
         wet = w.line_crosses_water(x0, y0, x1, y1)
+        a = b = -1
         if not wet and not drive:
             in_town = sim.town_at(x0, y0) >= 0 or sim.town_at(x1, y1) >= 0
-            if d < 250 or cross_country or not in_town:
+            if d < 250 or cross_country:
                 return [(x1, y1)]
-        a, b = w.nearest_node(x0, y0), w.nearest_node(x1, y1)
+            walk = self._walk_roads(x0, y0, x1, y1)
+            if walk is None:
+                return [(x1, y1)]
+            pts, road = walk
+            if not in_town:
+                hc = sim.cfg.humans
+                detour = float(hc.get("country_road_detour", 0.0))
+                if detour <= 0 or d < float(hc.get("country_short_m", 400)) or not road < detour * d:
+                    return [(x1, y1)]
+            return pts
+        if a < 0:
+            a, b = w.nearest_node(x0, y0), w.nearest_node(x1, y1)
         nodes = sim.router.path(a, b, drive=drive)
         if nodes is None:
             return [(x1, y1)]
         pts = [(float(w.node_x[n]), float(w.node_y[n])) for n in nodes]
         pts.append((x1, y1))
         return pts
+
+    def _walk_roads(self, x0, y0, x1, y1):
+        """On foot by the roads: step onto the nearest road, follow it, step off by the
+        destination. Returns (waypoints, length in metres), or None if no road joins them."""
+        sim = self.sim
+        w = sim.world
+        e0, p0x, p0y, t0 = w.nearest_road_point(x0, y0)
+        e1, p1x, p1y, t1 = w.nearest_road_point(x1, y1)
+        on = math.hypot(p0x - x0, p0y - y0)
+        off = math.hypot(x1 - p1x, y1 - p1y)
+        u0, v0, u1, v1 = int(w.e_u[e0]), int(w.e_v[e0]), int(w.e_u[e1]), int(w.e_v[e1])
+        if {u0, v0} == {u1, v1}:                  # the same stretch of road
+            return [(p0x, p0y), (p1x, p1y), (x1, y1)], on + math.hypot(p1x - p0x, p1y - p0y) + off
+        L0, L1 = float(w.e_len[e0]), float(w.e_len[e1])
+        best = None
+        for n, a0 in ((u0, t0 * L0), (v0, (1 - t0) * L0)):
+            for m, a1 in ((u1, t1 * L1), (v1, (1 - t1) * L1)):
+                dist = a0 + sim.router.distance(n, m, drive=False) + a1
+                if best is None or dist < best[0]:
+                    best = (dist, n, m)
+        if best is None or not math.isfinite(best[0]) or best[0] >= sim.router.BLOCKED_COST:
+            return None
+        nodes = sim.router.path(best[1], best[2], drive=False)
+        if nodes is None:
+            return None
+        pts = [(p0x, p0y)] + [(float(w.node_x[n]), float(w.node_y[n])) for n in nodes] + [(p1x, p1y), (x1, y1)]
+        return pts, on + best[0] + off
 
     def exit_building(self, i: int) -> bool:
         """Leave the building on foot. Zombies inside or outside may be in the way."""
@@ -346,6 +385,7 @@ class Actions:
         if sim.tick % 3 == 0:
             self._slowest()
         walk = np.flatnonzero(H.alive & (H.mode == M_WALK) & H.moving & (self.tow < 0))
+        bends = sim.snap.bends
         if len(walk):
             spd = np.where(H.speed[walk] > 0, H.speed[walk], 1.0)
             if sim.is_night:
@@ -368,6 +408,8 @@ class Actions:
                 nxt_walk, nxt_rem = [], []
                 for k in np.flatnonzero(reached):
                     i = int(walk[k])
+                    if bends is not None:
+                        sim.snap.bend((i,), H.dest_x[i], H.dest_y[i])
                     if self._next_waypoint(i):
                         nxt_walk.append(i)
                         nxt_rem.append(remaining[k])
@@ -389,6 +431,10 @@ class Actions:
             H.x[fw] = H.x[lw] + sim.rng.uniform(-4, 4, len(fw)).astype(np.float32)
             H.y[fw] = H.y[lw] + sim.rng.uniform(-4, 4, len(fw)).astype(np.float32)
             H.dist[fw] += H.speed[lw] * dt * 0.5
+            if bends:
+                for fi, li in zip(fw.tolist(), lw.tolist()):
+                    if li in bends:
+                        bends[fi] = list(bends[li])     # they walk the leader's way
             for i, l in zip(f[~walking], L[~walking]):
                 self.tow[i] = -1
                 H.moving[i] = False

@@ -240,6 +240,12 @@ class Traffic:
         route.popleft()
         qe.append(v)
         V.edge[v] = e
+        if self.sim.snap.bends is not None and V.occ.get(v):
+            # down the farm track or driveway, then onto the road
+            _, px, py, _ = self.w.nearest_road_point(float(V.x[v]), float(V.y[v]))
+            u = int(self.w.e_u[e])
+            self.sim.snap.bend(V.occ[v], px, py)
+            self.sim.snap.bend(V.occ[v], self.w.node_x[u], self.w.node_y[u])
         back = float(V.off[qe[-2]]) - CAR_LEN if len(qe) >= 2 else float(self.w.e_len[e])
         V.off[v] = max(0.0, min(back, 2.0))
 
@@ -271,6 +277,8 @@ class Traffic:
         self.flow_used[e] += 1
         self.q[e].popleft()
         route.popleft()
+        node = int(w.e_v[e])
+        sim.snap.bend(V.occ.get(v, ()), w.node_x[node], w.node_y[node])
         back = float(V.off[qn[-1]]) - CAR_LEN if qn else float(w.e_len[nxt])
         spd = float(w.e_speed[nxt])
         adv = max(0.0, min(back, spd * max(0.0, time_left) * 0.5))
@@ -283,10 +291,16 @@ class Traffic:
     def _arrive(self, v: int, e: int = -1) -> None:
         sim, V = self.sim, self.V
         if e >= 0:
+            node = int(self.w.e_v[e])
+            sim.snap.bend(V.occ.get(v, ()), self.w.node_x[node], self.w.node_y[node])
             self.q[e].popleft() if self.q[e] and self.q[e][0] == v else self.q[e].remove(v)
         b = int(V.dest_b[v])
         if b < 0:
             b = int(self.w.b_tree.query((V.x[v], V.y[v]))[1])
+        if e >= 0 and sim.snap.bends is not None and V.occ.get(v):
+            # off the road and up the drive
+            _, px, py, _ = self.w.nearest_road_point(float(self.w.b["x"][b]), float(self.w.b["y"][b]))
+            sim.snap.bend(V.occ[v], px, py)
         V.state[v] = V_PARKED
         V.engine[v] = False
         V.edge[v] = -1

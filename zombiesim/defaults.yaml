@@ -162,6 +162,8 @@ infection:
 
 humans:
   walk_base_mps: 0.55
+  country_road_detour: 1.6   # out in the country, walk the roads unless they're this much longer than cutting across (0 = always cut across)
+  country_short_m: 400       # hops shorter than this cut straight across fields
   walk_per_fitness: 0.1
   car_free_mps: 22
   decide_interval_calm_ticks: 72    # 6 hours when nothing is happening
