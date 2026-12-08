@@ -268,7 +268,7 @@ scarcity:
 
 rule:                             # how a group is run (rule.py)
   enabled: true
-  style_gap_days: 3               # a group's style of rule changes no more often than this
+  style_gap_days: 6               # a group's style of rule changes no more often than this
   fear_harshness: 1.05            # violence/10 + (10 - compassion)/10 at least this: the leader rules by fear
   council_trust: 3.4              # members' trust in each other for a council (strangers start at 3)...
   council_gap: 0.5                # ...with the leader standing no further above the next than this...
@@ -280,7 +280,7 @@ rule:                             # how a group is run (rule.py)
   challenge_min_adults: 6         # adults at home before anyone makes a play for power
   ambition_leadership: 5.5        # a rival has this much leadership (or nerve 6 and violence 5)
   court_min_days: 4               # a group this new has nobody making a play for it yet
-  court_relog_days: 12            # the same rival against the same leader is news again after this
+  court_relog_days: 20            # the same rival against the same leader is news again after this
   court_per_day: 3                # people a rival works on each day
   court_trust: 0.35               # trust each of them gains in the rival
   court_days: 2                   # courting before a challenge

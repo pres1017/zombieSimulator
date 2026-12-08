@@ -231,7 +231,7 @@ class AI:
             s = 3.0 * (1 + max(0.0, 5 - ne) / 5)
             s *= 1.3 if (c.food_days > 3 and c.water_days > 2) else 0.35
             s *= 1.35 if c.at_home else 1.0
-            s *= 1.5 if c.in_enclave else 1.0
+            s *= 1.5 if c.in_enclave and (c.b == c.group.base_b or not sim.rule.on) else 1.0
             s *= bravado
             if c.at_home and c.family_apart and c.days < 3:
                 s *= 1.6      # wait for them to come home
@@ -249,7 +249,7 @@ class AI:
             add(A_STAY, 2.0 + c.danger, 0)
         # an enclave's leader away from it heads back to their people (rule.py)
         if c.in_enclave and c.leader and c.group.base_b >= 0 and c.b != c.group.base_b and sim.rule.on:
-            add(A_SEEK_SAFE, 5.0 * (1.0 if c.danger < 3 else 0.5), req_out - 1.0, c.group.base_b)
+            add(A_SEEK_SAFE, 8.0 * (1.0 if c.danger < 3 else 0.5), req_out - 1.0, c.group.base_b)
 
         # family
         if c.family_apart and c.days < 6:

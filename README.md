@@ -330,7 +330,7 @@ and four or more adults has a style of rule, from who is in it:
   people out go to a vote, weighted by how the others regard each voter. Food is
   shared alike, so hunger costs the leader less trust, and they split less.
 
-Styles drift, no faster than every three days: a council on rations and nearly
+Styles drift, no faster than every six days: a council on rations and nearly
 out of food hands power to whoever promises to fix it. When the leader looks
 weak (low nerve or leadership, people lost on a raid, the group on rations, or
 little support), the most respected ambitious member starts courting the

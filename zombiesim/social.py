@@ -72,6 +72,7 @@ class Group:
     pending_split: tuple = None   # a contested succession's loser may leave with their backers
     seen_leader: int = -1
     courted: dict = None          # (rival, leader) -> last tick the rival was at it
+    court_logged: bool = False
     leader_out_since: int = -1    # enclave: when the leader last left home (not on a raid)
 
 

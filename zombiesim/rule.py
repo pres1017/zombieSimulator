@@ -228,10 +228,14 @@ class Rule:
                    else "looks out for people" if float(H.compassion[R]) >= 6.0
                    else "promises things will be different")
             g.court_how = how
+            g.court_logged = False
+        # news once the rival has a following worth the name
+        if not getattr(g, "court_logged", False) and S_R >= S_L - 0.5:
+            g.court_logged = True
             if g.courted is None:
                 g.courted = {}
             if sim.tick - g.courted.get((R, L), -10 ** 9) > int(cfg.court_relog_days) * sim.ticks_per_day:
-                sim.log.ev("courting", g=g.gid, a=R, b=L, bld=b, how=how, support=round(S_L, 1), rival=round(S_R, 1))
+                sim.log.ev("courting", g=g.gid, a=R, b=L, bld=b, how=g.court_how, support=round(S_L, 1), rival=round(S_R, 1))
             g.courted[(R, L)] = sim.tick
         # winning people over, a few a day
         how = getattr(g, "court_how", "promises things will be different")
