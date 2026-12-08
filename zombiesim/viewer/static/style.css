@@ -53,6 +53,7 @@ button, select, input { font: inherit; color: inherit; }
 #mapbtns button:hover { background: var(--panel2); }
 #mapbtns #tilt { font-size: 11px; font-weight: 600; color: var(--muted); }
 #mapbtns #tilt.on { color: var(--accent); }
+#mapbtns #compass span { display: inline-block; font-size: 11px; font-weight: 700; color: var(--bad); border-top: 2px solid var(--bad); padding-top: 1px; line-height: 1; }
 
 #hover { position: absolute; pointer-events: none; padding: 5px 8px; background: rgba(23,26,29,.95); border: 1px solid var(--line); border-radius: 5px; white-space: nowrap; transform: translate(12px, -50%); }
 

@@ -11,6 +11,9 @@
 const TILT_S0 = 1.5, TILT_S1 = 3.0;   // px per metre: the tilt starts, and is full
 const FLOOR_M = 3.2;                  // a storey, as the sight lines count it (sight.py)
 const BODY_M = 1.75;
+const HEADING0 = Math.PI / 4;         // the usual view: turned 45 degrees, looking from the south-west
+// walls are lit from the north-west, as the hill shading is: brighter the more a wall faces it
+const wallTone = (nx, ny) => 0.67 + 0.13 * (ny - nx) / Math.SQRT2;
 
 // ------------------------------------------------------------------ the projection
 function tiltTarget(s) {
@@ -19,8 +22,8 @@ function tiltTarget(s) {
   const t = Math.max(0, Math.min(1, (Math.log(s) - Math.log(lo)) / (Math.log(hi) - Math.log(lo))));
   return t * t * (3 - 2 * t);
 }
-// move the tilt toward where the zoom wants it (a short ease, so a button press doesn't jump);
-// returns whether it changed
+// move the tilt toward where the zoom wants it (a short ease, so a button press doesn't jump),
+// and the heading toward where Q/E sent it; returns whether either changed
 function updateTilt(dt) {
   const tgt = tiltTarget(S.view.s);
   let changed = false;
@@ -28,25 +31,50 @@ function updateTilt(dt) {
     S.k = Math.abs(tgt - S.k) < 0.004 ? tgt : S.k + (tgt - S.k) * Math.min(1, dt / 0.12);
     changed = true;
   }
+  if (S.heading !== S.headTarget) {
+    const d = S.headTarget - S.heading;
+    S.heading = Math.abs(d) < 0.002 ? S.headTarget : S.heading + d * Math.min(1, dt / 0.12);
+    changed = true;
+  }
+  // keep the heading within half a turn of the usual view, so a tilt never spins far; only
+  // when fully tilted or flat, where a whole turn either way looks the same
+  if (S.heading === S.headTarget && (S.k === 1 || S.k === 0) && Math.abs(S.heading - HEADING0) > Math.PI) {
+    const turns = Math.round((S.heading - HEADING0) / (2 * Math.PI));
+    S.heading -= turns * 2 * Math.PI; S.headTarget = S.heading;
+  }
   computeT();
+  if (changed) updateCompass();
   return changed;
+}
+// turn the view (tilted only): by a step, or straight to a heading
+function turnView(step, to) {
+  if (S.k <= 0) return;
+  S.headTarget = to != null ? to : Math.round((S.headTarget + step) / (Math.PI / 4)) * (Math.PI / 4);
+}
+// the compass: which way north is on screen; shown only while tilted
+function updateCompass() {
+  const b = $("compass");
+  if (!b) return;
+  b.classList.toggle("hidden", S.k <= 0);
+  const T = S.T;
+  b.firstChild.style.transform = `rotate(${Math.atan2(-T.c, T.d)}rad)`;
 }
 // the ground's map: screen = centre + M (flat - centre), M = [[a, c], [b, d]]
 function computeT() {
-  const k = S.k, th = (k * Math.PI) / 4, q = 1 - 0.5 * k;
+  const k = S.k, th = k * S.heading, q = 1 - 0.5 * k;
   const co = k ? Math.cos(th) : 1, si = k ? Math.sin(th) : 0;
   const T = S.T;
   T.a = co; T.c = si; T.b = -q * si; T.d = q * co; T.det = T.a * T.d - T.b * T.c;
   // the part of the flat map the tilted screen shows
   if (!k) { S.fx0 = 0; S.fy0 = 0; S.fx1 = S.W; S.fy1 = S.H; return; }
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-  for (const [X, Y] of [[0, 0], [S.W, 0], [0, S.H], [S.W, S.H]]) {
+  // the screen and a little beyond it, more below, for what stands up from just off its bottom
+  for (const [X, Y] of [[-40, -40], [S.W + 40, -40], [-40, S.H + 120], [S.W + 40, S.H + 120]]) {
     const [u, v] = invM(X - S.W / 2, Y - S.H / 2);
     x0 = Math.min(x0, u); y0 = Math.min(y0, v); x1 = Math.max(x1, u); y1 = Math.max(y1, v);
   }
-  // and a little beyond, for what stands up from just off the bottom of the screen
-  S.fx0 = Math.floor(S.W / 2 + x0) - 40; S.fy0 = Math.floor(S.H / 2 + y0) - 40;
-  S.fx1 = Math.ceil(S.W / 2 + x1) + 40; S.fy1 = Math.ceil(S.H / 2 + y1) + 120;
+  S.fx0 = Math.floor(S.W / 2 + x0); S.fy0 = Math.floor(S.H / 2 + y0);
+  S.fx1 = Math.ceil(S.W / 2 + x1); S.fy1 = Math.ceil(S.H / 2 + y1);
 }
 function invM(u, v) {
   const T = S.T;
@@ -257,8 +285,7 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
     const nx = ey / len, ny = -ex / len;                       // outward, for a counter-clockwise outline
     const scy = T.b * nx - T.d * ny;                           // where the wall faces, on screen
     if (scy <= 0) continue;                                    // away from us
-    const scx = T.a * nx - T.c * ny;
-    const tone = scx < 0 ? 0.78 : 0.56;
+    const tone = wallTone(nx, ny);
     const quad = [ground[k], ground[k2], roof[k2], roof[k]];
     poly(g, quad);
     g.fillStyle = rgb(base, tone, dark);
@@ -366,7 +393,7 @@ function drawCar3D(g, i, x, y, f, dark) {
     const nx = ey / len, ny = -ex / len;
     if (T.b * nx - T.d * ny <= 0) continue;
     poly(g, [ground[k], ground[k2], top[k2], top[k]]);
-    g.fillStyle = rgb(col, (T.a * nx - T.c * ny) < 0 ? 0.7 : 0.5, dark);
+    g.fillStyle = rgb(col, wallTone(nx, ny) - 0.06, dark);
     g.fill();
   }
   poly(g, top); g.fillStyle = rgb(col, 1, dark); g.fill();

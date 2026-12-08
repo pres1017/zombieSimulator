@@ -482,6 +482,10 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   you follow shows through buildings as a faint figure. The button cycles **3D** (tilt when
   close), **3D+** (tilt from town scale) and **2D** (never). The ground stays flat, with the
   hill shading on it.
+  Tilted, **Q** and **E** turn the view 45 degrees at a time, and dragging with the right
+  button turns it freely, about the middle of the screen; the compass under the 3D button
+  points north, and clicking it turns the view back. Walls are lit from the north-west, like
+  the hills, so the light stays put as you turn. Zoomed out, the map is always north-up.
 - **Building**: zoom in and click a building to look inside: floor by floor, who
   is on each floor and how many of the dead are there with them, the bunker
   underneath if there is one, the barricade, the dead pressing outside, who lives

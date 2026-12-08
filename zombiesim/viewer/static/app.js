@@ -21,6 +21,7 @@ const S = {
   // part on screen, a world point to hold under the cursor while the tilt changes, what was drawn where
   k: 0, tiltMode: "auto", T: { a: 1, b: 0, c: 0, d: 1, det: 1 }, fx0: 0, fy0: 0, fx1: 0, fy1: 0,
   anchor: null, pick3d: null, pickInside: [], fpCache: null, zoomAnim: null,
+  heading: HEADING0, headTarget: HEADING0,   // which way the tilted view is turned (Q/E, right-drag)
 };
 const EV_BLOCK = 72;
 const LIVE_MARGIN = 6;      // a live run never plays closer than this (30 sim minutes) to the newest data
@@ -455,7 +456,7 @@ function drawWaterVector(g) {
 // resolution capped so the canvas stays a sane size
 function drawBase() {
   const tilted = S.k > 0;
-  const key = [S.view.cx, S.view.cy, S.view.s, S.W, S.H, S.k].join(",");
+  const key = [S.view.cx, S.view.cy, S.view.s, S.W, S.H, S.k, S.k ? S.heading : 0].join(",");
   if (key === S.baseKey && S.base) return;
   S.baseKey = key;
   if (!S.base) S.base = document.createElement("canvas");
@@ -1639,10 +1640,17 @@ function pickBuilding(px, py) {
 
 function bindInput() {
   const c = $("map");
-  let drag = null, moved = false;
-  c.addEventListener("mousedown", (e) => { S.anchor = null; S.zoomAnim = null; drag = { x: e.clientX, y: e.clientY, cx: S.view.cx, cy: S.view.cy }; moved = false; c.classList.add("dragging"); });
+  let drag = null, moved = false, turn = null;
+  // right-drag turns the tilted view about the centre of the screen
+  c.addEventListener("contextmenu", (e) => e.preventDefault());
+  c.addEventListener("mousedown", (e) => {
+    if (e.button === 2) { if (S.k > 0) { turn = { x: e.clientX, h: S.heading }; S.anchor = null; c.classList.add("dragging"); } return; }
+    if (e.button !== 0) return;
+    S.anchor = null; S.zoomAnim = null; drag = { x: e.clientX, y: e.clientY, cx: S.view.cx, cy: S.view.cy }; moved = false; c.classList.add("dragging");
+  });
   window.addEventListener("mouseup", async (e) => {
     c.classList.remove("dragging");
+    if (turn) { turn = null; return; }
     if (drag && !moved) {
       const r = c.getBoundingClientRect();
       const px = e.clientX - r.left, py = e.clientY - r.top;
@@ -1660,6 +1668,11 @@ function bindInput() {
   });
   window.addEventListener("mousemove", (e) => {
     const r = c.getBoundingClientRect();
+    if (turn) {
+      S.heading = S.headTarget = turn.h - (e.clientX - turn.x) * 0.008;
+      computeT(); updateCompass();
+      return;
+    }
     if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 3) { moved = true; S.followCam = false; const b = $("cam"); if (b) b.classList.remove("on"); }
@@ -1701,6 +1714,7 @@ function bindInput() {
   $("zoom-out").onclick = () => zoomGlide(1 / 1.6);
   $("zoom-fit").onclick = () => { S.followCam = false; S.zoomAnim = null; S.anchor = null; fitView(); };
   $("tilt").onclick = cycleTilt;
+  $("compass").onclick = () => turnView(0, HEADING0);
   $("play").onclick = () => setPlaying(!S.playing);
   $("speed").onchange = (e) => { S.speed = +e.target.value; };
   $("back-hour").onclick = () => seek(S.tick - 12);
@@ -1725,6 +1739,8 @@ function bindInput() {
     else if (e.code === "ArrowRight") seek(S.tick + (e.shiftKey ? 288 : 12));
     else if (e.code === "ArrowLeft") seek(S.tick - (e.shiftKey ? 288 : 12));
     else if (e.code === "KeyT") cycleTilt();
+    else if (e.code === "KeyQ") turnView(Math.PI / 4);
+    else if (e.code === "KeyE") turnView(-Math.PI / 4);
   });
   window.addEventListener("resize", resize);
   let timer = null;
