@@ -11,4 +11,4 @@
 - main_pharmacy: a store in Kerens (219 m2) plays it
 - gunshop: a store in Kerens (181 m2) plays it
 
-Map data (c) OpenStreetMap contributors, ODbL
+Map data (c) OpenStreetMap contributors, ODbL; elevation: AWS Terrain Tiles (open data)

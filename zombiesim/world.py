@@ -200,6 +200,9 @@ class World:
         keeps the household slots so runs can load it."""
         out_dir.mkdir(parents=True, exist_ok=True)
         extra = {f"foot_{k}": v for k, v in (getattr(self, "foot", None) or {}).items()}
+        if getattr(self, "elev", None) is not None:
+            # metres, the water grid's cells; kept as decimetres (int16) - a tenth of the size
+            extra["elev_dm"] = np.round(np.asarray(self.elev, np.float64) * 10).astype(np.int16)
         if with_residences:
             extra["residences"] = np.asarray(self.residences, np.int32)
         np.savez_compressed(
@@ -216,6 +219,8 @@ class World:
             "lake": self.lake, "river_name": self.river_name,
             "attribution": getattr(self, "attribution", ""), "evac_exit": self.evac_exit,
         }
+        if getattr(self, "projection", None):
+            meta["projection"] = self.projection
         (out_dir / "world.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
 
     def save_map(self, out_dir: Path) -> None:
@@ -241,6 +246,8 @@ class World:
         w.residences = z["residences"]
         w.foot = {k[5:]: z[k] for k in z.files if k.startswith("foot_")}
         w.attribution = meta.get("attribution", "")
+        w.elev = (z["elev_dm"].astype(np.float32) / 10) if "elev_dm" in z.files else None
+        w.projection = meta.get("projection")
         return w
 
 

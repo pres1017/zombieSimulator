@@ -8,7 +8,7 @@ Open Database License (ODbL): https://www.openstreetmap.org/copyright
 - 81.4 x 60.5 km, 26,943 road nodes, 29,153 road segments, 11 highway exits
 - 31,872 buildings (31,061 from the map, 811 added)
 - towns: Corsicana (26,422), Kerens (1,824), Rice (974), Blooming Grove (939), Dawson (801), Frost (723), Oak Valley (457), Mildred (448), Angus (429), Retreat (386), Eureka (377), Richland (273), Barry (228), Navarro (212), Emhouse (176), Powell (114)
-- key places: hospital = Navarro Regional Hospital, sheriff = Navarro County Sheriffs Department, fire_station = a fire station in Corsicana, main_pharmacy = H-E-B Pharmacy, gunshop = the gun shop in Corsicana (inferred), depot = a wholesale food distribution warehouse by the interstate (inferred), radio_station = a radio station in Corsicana (inferred), nursing_home = Visiting Angels, marina = a boat ramp on Richland-Chambers Reservoir, gunshop_bunker = the bunker under the gun shop (inferred)
+- key places: hospital = Navarro Regional Hospital, sheriff = Navarro County Sheriffs Department, fire_station = a fire station in Corsicana, main_pharmacy = H-E-B Pharmacy, gunshop = the gun shop in Corsicana, depot = a wholesale food distribution warehouse by the interstate, radio_station = a radio station in Corsicana, nursing_home = Visiting Angels, marina = a boat ramp on Richland-Chambers Reservoir, gunshop_bunker = the bunker under the gun shop
 
 ## Building uses
 
@@ -51,8 +51,9 @@ Open Database License (ODbL): https://www.openstreetmap.org/copyright
 ## Notes
 
 - 150 small road pieces joined to the network with farm tracks
-- gunshop: no gun shop on the map; inferred one (the gun shop in Corsicana (inferred))
+- gunshop: no gun shop on the map; inferred one (the gun shop in Corsicana)
 - food depot: the largest warehouse near I-45 (135,112 m2) plays the depot (inferred)
-- radio_station: no radio station on the map; inferred one (a radio station in Corsicana (inferred))
+- radio_station: no radio station on the map; inferred one (a radio station in Corsicana)
 - the map had homes for 21,679 households; 752 rural homesteads added along county roads to house 57,200 people (inferred)
 - 22,431 households placed; 0 homes left empty
+- 23 river cells holding mapped buildings treated as bank

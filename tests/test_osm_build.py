@@ -93,6 +93,34 @@ def test_a_creek_is_one_cell_wide_and_never_runs_through_a_mapped_building(tmp_p
     assert deep.sum() > 50                    # the lake keeps its cells
 
 
+def test_built_and_cropped_maps_carry_their_ground(tmp_path):
+    """The elevation grid matches the water grid, and a crop cuts it and moves the projection with it."""
+    from zombiesim.crop import crop
+    from zombiesim.osm_build import build
+    from zombiesim.terrain import to_latlon
+    from zombiesim.world import World
+    full = tmp_path / "full"
+    write_fake_county(full)
+    hill = lambda lat, lon: 100.0 + (lat - 32.0) * 2000.0 + (lon + 96.5) * 500.0     # rising to the north-east
+    build("Fake County", "Texas", full, population=300, verbose=False, terrain=False, elev_source=hill)
+    w = World.load(full)
+    assert w.elev.shape == w.water.shape and w.elev.dtype == np.float32
+    assert w.elev[-1, -1] > w.elev[0, 0] and w.elev[:, 0].argmax() == w.elev.shape[0] - 1
+    lat, lon = to_latlon(w.projection, 25.0, 25.0)           # the south-west cell's centre
+    assert abs(w.elev[0, 0] - hill(lat, lon)) < 0.06
+    info = crop(full, (w.width / 2, 0.0, w.width, w.height), tmp_path / "east", name="East", verbose=False)
+    c = World.load(tmp_path / "east")
+    assert c.elev.shape == c.water.shape
+    x0 = info["box"][0]
+    k = int(x0 / w.water_cell)
+    assert np.array_equal(c.elev, w.elev[:, k:k + c.elev.shape[1]])
+    # the same spot on the ground, in each map's own coordinates
+    assert np.allclose(to_latlon(c.projection, 25.0, 25.0), to_latlon(w.projection, x0 + 25.0, 25.0))
+    # a map built without it loads without it
+    build("Fake County", "Texas", tmp_path / "flat", population=300, verbose=False, terrain=False) if write_fake_county(tmp_path / "flat") is None else None
+    assert World.load(tmp_path / "flat").elev is None
+
+
 def test_a_cropped_county_keeps_what_is_inside_and_runs(tmp_path):
     from zombiesim.config import load_config
     from zombiesim.crop import crop

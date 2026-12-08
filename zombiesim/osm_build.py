@@ -74,6 +74,12 @@ class Projector:
         return ((np.asarray(lon) - self.minlon) * self.kx + self.margin,
                 (np.asarray(lat) - self.minlat) * self.ky + self.margin)
 
+    def params(self) -> dict:
+        """Saved in world.json so later tools can place things: x = (lon - minlon) * kx + ox, and
+        y the same with lat, ky, oy (terrain.to_latlon is the inverse)."""
+        return {"minlat": self.minlat, "minlon": self.minlon, "lat0": self.lat0, "kx": self.kx, "ky": self.ky,
+                "margin": self.margin, "ox": self.margin, "oy": self.margin}
+
 
 def _geom(e):
     g = e.get("geometry") or []
@@ -209,7 +215,9 @@ def walls_for(t: int, area: float) -> tuple[float, float]:
 
 # --------------------------------------------------------------------- the build
 def build(county: str, state: str, out_dir: Path, population: int, seat_name: str | None = None,
-          seed: int = 1, verbose: bool = True) -> Path:
+          seed: int = 1, verbose: bool = True, terrain: bool = True, elev_source=None) -> Path:
+    """`terrain`: also fetch the elevation grid (terrain.py); `elev_source(lat, lon)` stands in for
+    the download (tests)."""
     out_dir = Path(out_dir)
     rng = np.random.default_rng(seed)
     data = fetch(county, state, out_dir / "osm", verbose=verbose)
@@ -874,6 +882,17 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
                   "poly_ptr": np.array(poly_ptr, np.int32), "poly_xy": np.array(poly_xy, np.float32),
                   "src_inferred": np.array([s != "osm" for s in extra["src"]], bool)}
     world.attribution = "Map data (c) OpenStreetMap contributors, ODbL"
+    world.projection = P.params()
+    if terrain or elev_source is not None:
+        from .terrain import grid
+        try:
+            e = grid(world.projection, nx, ny, cell, out_dir / "terrain", source=elev_source, verbose=verbose)
+            world.elev = np.round(e, 1).astype(np.float32)
+            world.attribution += "; elevation: AWS Terrain Tiles (open data)" if elev_source is None else ""
+            say(f"terrain: {float(e.min()):.0f} to {float(e.max()):.0f} m")
+        except OSError as ex:           # offline: the map works without it
+            report["notes"].append(f"no elevation grid ({ex}); rebuild online to add it")
+            say(f"terrain: skipped ({ex})")
     out_dir.mkdir(parents=True, exist_ok=True)
     world.save_map(out_dir)
     _write_report(out_dir, world, report, county, state, population, have, added)

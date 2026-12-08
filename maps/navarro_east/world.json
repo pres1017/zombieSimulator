@@ -620,6 +620,16 @@
   "y": 5699.850884462467
  },
  "river_name": "",
- "attribution": "Map data (c) OpenStreetMap contributors, ODbL",
- "evac_exit": 8
+ "attribution": "Map data (c) OpenStreetMap contributors, ODbL; elevation: AWS Terrain Tiles (open data)",
+ "evac_exit": 8,
+ "projection": {
+  "minlat": 31.7962907,
+  "minlon": -96.8961842,
+  "lat0": 32.06275455,
+  "kx": 94340.04659629092,
+  "ky": 110540.0,
+  "margin": 800.0,
+  "ox": -47200.0,
+  "oy": -15200.0
+ }
 }

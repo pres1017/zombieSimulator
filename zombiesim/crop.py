@@ -135,6 +135,10 @@ def crop(map_dir, box, out_dir, name: str | None = None, seat: str | None = None
     ix0, iy0, ix1, iy1 = int(x0 / cell), int(y0 / cell), int(x1 / cell), int(y1 / cell)
     water = w.water[iy0:iy1, ix0:ix1].copy()
     deep = w.deep[iy0:iy1, ix0:ix1].copy()
+    elev = w.elev[iy0:iy1, ix0:ix1].copy() if getattr(w, "elev", None) is not None else None
+    projection = None
+    if getattr(w, "projection", None):          # the same ground, from a new origin
+        projection = dict(w.projection, ox=w.projection["ox"] - x0, oy=w.projection["oy"] - y0)
     town_new, towns = {}, []
     for k, t in enumerate(w.towns):
         if inside(t["x"], t["y"]):
@@ -223,6 +227,8 @@ def crop(map_dir, box, out_dir, name: str | None = None, seat: str | None = None
     out.residences = residences.astype(np.int32)
     out.foot = foot
     out.attribution = getattr(w, "attribution", "")
+    out.elev = elev
+    out.projection = projection
     out_dir = Path(out_dir)
     out.save_map(out_dir)
     population = int(round(len(residences) * PEOPLE_PER_HOME))

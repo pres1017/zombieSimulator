@@ -1053,11 +1053,11 @@
   "31090": "Navarro College",
   "31091": "Rice High School",
   "31092": "Rice Intermediate Middle School",
-  "29734": "the gun shop in Corsicana (inferred)",
-  "626": "a wholesale food distribution warehouse by the interstate (inferred)",
-  "590": "a radio station in Corsicana (inferred)",
+  "29734": "the gun shop in Corsicana",
+  "626": "a wholesale food distribution warehouse by the interstate",
+  "590": "a radio station in Corsicana",
   "31093": "a boat ramp on Richland-Chambers Reservoir",
-  "31094": "the bunker under the gun shop (inferred)"
+  "31094": "the bunker under the gun shop"
  },
  "lake": {
   "name": "Richland-Chambers Reservoir",
@@ -1065,6 +1065,16 @@
   "y": 21699.850884462467
  },
  "river_name": "",
- "attribution": "Map data (c) OpenStreetMap contributors, ODbL",
- "evac_exit": 3
+ "attribution": "Map data (c) OpenStreetMap contributors, ODbL; elevation: AWS Terrain Tiles (open data)",
+ "evac_exit": 3,
+ "projection": {
+  "minlat": 31.7962907,
+  "minlon": -96.8961842,
+  "lat0": 32.06275455,
+  "kx": 94340.04659629092,
+  "ky": 110540.0,
+  "margin": 800.0,
+  "ox": 800.0,
+  "oy": 800.0
+ }
 }

@@ -153,7 +153,8 @@ def cmd_map(args) -> None:
 
 def cmd_build_map(args) -> None:
     from .osm_build import build
-    out = build(args.county, args.state, Path(args.out), population=args.population, seat_name=args.seat)
+    out = build(args.county, args.state, Path(args.out), population=args.population, seat_name=args.seat,
+                terrain=not args.no_terrain)
     print(f"\nMap ready: {out}  (report: {out / 'build_report.md'})")
     print(f"Run it with a config that has  county: {{source: map, map: {out.as_posix()}}}")
 
@@ -237,6 +238,7 @@ def main(argv=None) -> None:
     bm.add_argument("--seat", default="Corsicana", help="county seat (place name)")
     bm.add_argument("--population", type=int, default=57200, help="people to find homes for")
     bm.add_argument("--out", default="maps/navarro")
+    bm.add_argument("--no-terrain", action="store_true", help="skip the elevation grid (it needs a download)")
     bm.set_defaults(fn=cmd_build_map)
 
     cm = sub.add_parser("crop-map", help="cut a smaller test county out of a built map")

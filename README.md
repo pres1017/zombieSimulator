@@ -71,6 +71,15 @@ counts as bank (maps built before this drew them two or three cells wide, throug
 houses: rebuild with the cached download to narrow them). The emergency
 broadcast sends people north on I-45.
 
+**Terrain.** `build-map` also fetches the ground's height from AWS Terrain Tiles (open
+data, zoom 12, about 32 m a pixel; about 100 small tiles for Navarro, cached in
+`maps/<county>/terrain/`, not committed) and saves an elevation grid with the water grid's
+50 m cells (`elev_dm` in `world.npz`, decimetres), plus the projection in `world.json` so
+later tools can place things. Navarro runs from 67 m (the river bottoms) to 214 m.
+`--no-terrain` skips it, and a map builds without it when offline. `crop-map` cuts it with
+the water. The viewer draws it as hill shading (the **Terrain** toggle, with how much the
+rise and fall is exaggerated, 4x to start). The simulation doesn't use it yet.
+
 Map data (c) OpenStreetMap contributors, available under the Open Database
 License (ODbL): https://www.openstreetmap.org/copyright. The viewer shows
 this credit on maps built from OpenStreetMap.
@@ -408,7 +417,7 @@ and gives the same run as before, byte for byte.
   presence, stress day by day, the share of buildings with power, the water, the plant
 - `summary.json`'s `supplies` - the supply level at the end, food bought, shops stripped
 - `power.json` - every power outage (feeder, start, end, cause) and when the taps were dry
-- `world.npz`, `world.json` - the map, for the viewer
+- `world.npz`, `world.json` - the map, for the viewer (with the elevation grid, on maps built with it)
 - `story_<id>.md`, `story_<id>.json` - written by `zombiesim direct`
 - `checkpoints/day_NNN.pkl.gz` - with `--checkpoint-every N`
 - `frames/day_NNN_hHH.npz` - written every sim hour (`frames/day_NNN.npz`, a whole day, in older

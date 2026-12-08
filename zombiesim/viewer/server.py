@@ -16,6 +16,7 @@ life summaries and the run is like any other.
   /api/roads.bin         float32 [x1, y1, x2, y2, class] per road segment
   /api/buildings.bin     float32 [x, y, type] per building
   /api/water.bin         uint8 water raster (ny * nx), 2 = deep
+  /api/elev.bin          float32 elevation in metres, the water raster's cells (maps built with terrain)
   /api/polys.bin         real building outlines (maps built from OpenStreetMap): int32 n, int32 ptr[n+1], float32 xy
   /api/day/<d>           int32 frames for one sim day (see Snapshots)
   /api/events?t0=&t1=    markers and headlines between two ticks
@@ -319,6 +320,7 @@ class Run:
             "utilities": s.get("utilities"), "has_power": (self.dir / "power.json").exists(),
             "attribution": m.get("attribution", ""),
             "water_ny": int(self.world["water"].shape[0]), "water_nx": int(self.world["water"].shape[1]),
+            "has_elev": "elev_dm" in self.world.files,
         }
 
     def roads_bin(self) -> bytes:
@@ -404,6 +406,11 @@ class Run:
             xy = np.concatenate([xy, np.array(extra, np.float32)])
             ptr = np.concatenate([ptr, ptr[-1] + 5 * np.arange(1, nb - len(ptr) + 2, dtype=np.int32)])
         return np.array([len(ptr) - 1], np.int32).tobytes() + ptr.tobytes() + xy.tobytes()
+
+    def elev_bin(self) -> bytes:
+        if "elev_dm" not in self.world.files:
+            return b""
+        return (self.world["elev_dm"].astype(np.float32) / 10).astype("<f4").tobytes()
 
     def water_bin(self) -> bytes:
         w = self.world
@@ -751,6 +758,8 @@ def make_handler(run: Run):
                     return self._json(run.power_json())
                 if path == "/api/polys.bin":
                     return self._send(run.polys_bin(), "application/octet-stream")
+                if path == "/api/elev.bin":
+                    return self._send(run.elev_bin(), "application/octet-stream")
                 if path == "/api/water.bin":
                     return self._send(run.water_bin(), "application/octet-stream")
                 if path.startswith("/api/day/"):

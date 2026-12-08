@@ -13,6 +13,7 @@ const S = {
   selB: -1, building: null,
   evBlocks: new Map(), evLoads: new Map(),
   showInf: false, showEv: true, showSound: true, showHeat: true, showNight: true, showCap: true, reel: null,
+  elev: null, shade: null, showTerrain: true, exag: 4,
   base: null, baseKey: "", lastUi: 0, lastPanelTick: -1e9,
   fields: null,
   gen: 0, rate: 0, rateHist: [], capped: 0,   // a live run: data generation, arrival rate (sim min/s), speed cap
@@ -298,6 +299,30 @@ function zoomAt(px, py, f) {
 
 // water from the 50 m grid, drawn at its true width with the corners rounded, in a slate blue
 // that can't be mistaken for the living
+// hill shading: light from the north-west, the ground's slope exaggerated (Navarro is prairie: about
+// 100 m between its highest and lowest ground), drawn once at grid size and scaled up smoothly
+function buildShade() {
+  const m = S.meta, nx = m.water_nx, ny = m.water_ny, E = S.elev, cell = m.water_cell, k = S.exag;
+  const c = document.createElement("canvas");
+  c.width = nx; c.height = ny;
+  const g = c.getContext("2d");
+  const img = g.createImageData(nx, ny);
+  const at = (ix, iy) => E[Math.min(ny - 1, Math.max(0, iy)) * nx + Math.min(nx - 1, Math.max(0, ix))];
+  const alt = Math.PI / 4, lx = -Math.cos(alt) / Math.SQRT2, ly = Math.cos(alt) / Math.SQRT2, lz = Math.sin(alt);
+  for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
+    const dx = ((at(ix + 1, iy) - at(ix - 1, iy)) / (2 * cell)) * k;      // rise to the east
+    const dy = ((at(ix, iy + 1) - at(ix, iy - 1)) / (2 * cell)) * k;      // rise to the north
+    const n = Math.hypot(dx, dy, 1);
+    const d = ((-dx * lx - dy * ly + lz) / n) - lz;                        // lit (+) or in shade (-), flat = 0
+    const o = ((ny - 1 - iy) * nx + ix) * 4;                               // north at the top
+    const v = d > 0 ? 255 : 0;
+    img.data[o] = v; img.data[o + 1] = v; img.data[o + 2] = v;
+    img.data[o + 3] = Math.min(150, Math.abs(d) * (d > 0 ? 420 : 520));
+  }
+  g.putImageData(img, 0, 0);
+  S.shade = c;
+}
+
 function buildWater() {
   const m = S.meta, nx = m.water_nx, ny = m.water_ny;
   const K = Math.max(1, Math.min(4, Math.floor(4096 / Math.max(nx, ny))));
@@ -435,6 +460,10 @@ function drawBase() {
       }
       g.fill();
     }
+  }
+  if (S.shade && S.showTerrain) {
+    g.imageSmoothingEnabled = true;
+    g.drawImage(S.shade, sx(0), sy(m.height), m.width * s, m.height * s);
   }
   if (s * m.width / m.water_nx < 8 || !S.wetF) {
     g.imageSmoothingEnabled = true;
@@ -1630,6 +1659,8 @@ function bindInput() {
   $("t-sound").onchange = (e) => { S.showSound = e.target.checked; };
   $("t-heat").onchange = (e) => { S.showHeat = e.target.checked; };
   $("t-night").onchange = (e) => { S.showNight = e.target.checked; };
+  $("t-terrain").onchange = (e) => { S.showTerrain = e.target.checked; S.baseKey = ""; };
+  $("exag").onchange = (e) => { S.exag = +e.target.value; buildShade(); S.baseKey = ""; };
   document.querySelectorAll("#tabs button").forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
   window.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox") return;
@@ -1680,6 +1711,11 @@ async function boot() {
   $("seed").textContent = `· seed ${S.meta.seed} · ${S.meta.population.toLocaleString()} people`;
   document.title = `${S.meta.name}, seed ${S.meta.seed}`;
   buildWater();
+  if (S.meta.has_elev) {
+    S.elev = new Float32Array(await getBin("/api/elev.bin"));
+    buildShade();
+    document.querySelector(".terrain-only").classList.remove("hidden");
+  }
   if (!S.meta.polys) buildFields();   // invented fields only on invented maps
   resize();
   fitView();
