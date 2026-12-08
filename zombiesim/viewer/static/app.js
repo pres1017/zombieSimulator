@@ -1400,6 +1400,7 @@ function renderPerson() {
     <div class="sec" id="now"></div>
     <div class="sec"><h3>Stats (start → end)</h3>${statRows}<div class="chips" style="margin-top:8px">${traits}</div></div>
     <div class="sec" id="trust"></div>
+    <div class="sec" id="combat"></div>
     <div class="sec"><h3>Life</h3></div>
     <div class="tl" id="timeline"></div>`;
   $("cam").onclick = () => { S.followCam = !S.followCam; $("cam").classList.toggle("on", S.followCam); };
@@ -1411,6 +1412,7 @@ function renderPerson() {
     if (b >= 0) selectBuilding(b); else showTab("building");
   };
   $("tab-person").scrollTop = 0;
+  renderCombat(p);
   const tl = $("timeline");
   const frag = document.createDocumentFragment();
   p.timeline.slice(0, 3000).forEach((e) => {
@@ -1424,6 +1426,82 @@ function renderPerson() {
   tl.appendChild(frag);
   S.lastPanelTick = -1e9;
   updatePersonNow();
+}
+
+// ------------------------------------------------------------------ combat history
+const FIGHT_HOW = { bitten: "bitten", scratched: "scratched", killed: "killed", torn: "torn up", broke: "broke and ran", rose: "died and rose in it",
+  fought: "came through", "": "came through" };
+const fmtMins = (m) => m < 90 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+function fightLine(f) {
+  const vs = f.ph === "shoot" ? `fired on ${f.n_z} of the dead` : `${f.n_p} ${f.n_p === 1 ? "person" : "people"} vs ${f.n_z} of the dead`;
+  const end = f.side === "dead" ? `as one of the dead: ${f.how || "walked on"}` : (FIGHT_HOW[f.how] ?? f.how);
+  const bad = f.side === "alive" && ["bitten", "scratched", "killed", "torn", "rose"].includes(f.how);
+  const mins = (f.t1 - f.t) * dtMin();
+  return `<span class="t">${clockStr(f.t, true)}</span><span>${vs}${f.down ? `, ${f.down} put down` : ""}` +
+    `${f.kills ? ` (${f.kills} by them)` : ""} · <b class="${bad ? "bad" : f.side === "dead" ? "deadside" : ""}">${esc(end)}</b>` +
+    `${mins ? ` <span class="muted">· ${fmtMins(mins)}</span>` : ""}` +
+    `${f.where ? ` <span class="muted">· ${esc(f.where)}</span>` : ""}${f.night ? ` <span class="muted">· night</span>` : ""}</span>`;
+}
+function renderCombat(p) {
+  const box = $("combat");
+  if (!box) return;
+  const fs = p.combat || [];
+  if (!fs.length) { box.innerHTML = `<h3>Combat</h3><div class="muted">${S.meta.has_combat === false ? "This run was recorded before fights were logged; re-run it to see combat histories." : "No fights on record."}</div>`; return; }
+  const alive = fs.filter((f) => f.side === "alive");
+  const kills = alive.reduce((a, f) => a + f.kills, 0);
+  const many = fs.length > 25;
+  box.innerHTML = `<h3>Combat (${fs.length} fight${fs.length > 1 ? "s" : ""}${kills ? `, ${kills} of the dead put down` : ""})</h3>
+    <div id="fights">${(many ? fs.slice(-25) : fs).map((f) => `<div class="fight" data-n="${fs.indexOf(f)}"><div class="fl">${fightLine(f)}</div></div>`).join("")}</div>
+    ${many ? `<button id="allfights" class="mini">Show all ${fs.length}</button>` : ""}`;
+  const wire = () => box.querySelectorAll(".fight .fl").forEach((d) => { d.onclick = () => openFight(d.parentElement, fs[+d.parentElement.dataset.n]); });
+  wire();
+  if (many) $("allfights").onclick = () => {
+    $("fights").innerHTML = fs.map((f, n) => `<div class="fight" data-n="${n}"><div class="fl">${fightLine(f)}</div></div>`).join("");
+    $("allfights").remove();
+    wire();
+  };
+}
+async function openFight(el, f) {
+  seek(Math.max(0, f.t - 1));
+  if (f.x != null) { S.followCam = false; const c = $("cam"); if (c) c.classList.remove("on"); S.view.cx = f.x; S.view.cy = f.y; if (S.view.s < 0.5) S.view.s = 0.8; }
+  const open = el.querySelector(".fd");
+  if (open) { open.remove(); el.classList.remove("open"); return; }
+  el.classList.add("open");
+  const d = document.createElement("div");
+  d.className = "fd";
+  d.innerHTML = `<div class="muted">Loading…</div>`;
+  el.appendChild(d);
+  const r = await getJSON(`/api/combat/${f.ids.join(",")}`);
+  if (r.error) { d.innerHTML = `<div class="muted">${esc(r.error)}</div>`; return; }
+  const who = (x) => x ? `<span class="who" data-id="${x.id}">${esc(x.name)}</span>` : "";
+  const aj = (x) => x.age == null ? "" : ` <span class="muted">${x.age}${x.age < 16 && x.job === "unemployed" ? "" : `, ${esc(x.job)}`}</span>`;
+  const gear = (g) => g && g.length ? ` <span class="chip">${g.map(esc).join(", ")}</span>` : "";
+  const skill = (x) => x.melee != null ? `<span class="muted">melee ${Math.round(x.melee)} · firearm ${Math.round(x.firearm)} · nerve ${Math.round(x.nerve)}</span>` : "";
+  const span = r.ticks > 1 ? ` · ${r.ticks} rounds of contact over ${fmtMins((r.t1 - r.t) * dtMin() + dtMin())}` : "";
+  let h = `<div class="muted">${r.ph === "shoot" ? "Shooting as they came on" : "Up close"}${r.where ? ` · ${esc(r.where)}` : " · in the open"}` +
+    `${r.floor != null ? `, floor ${r.floor + 1}` : ""}${r.night ? " · at night" : ""}${span}</div>`;
+  h += `<h4>The living (${r.people.length})</h4>`;
+  const hurt = (x) => ["killed", "bitten", "torn", "scratched", "rose"].includes(x.how);
+  const by = (x) => (hurt(x) ? 1e6 : 0) + x.kills * 1000 + x.hits * 10 + x.shots + (x.weapon ? 1 : 0);
+  const idle = r.people.filter((x) => x.how === "did not fight");
+  for (const x of r.people.filter((x) => x.how !== "did not fight").sort((a, b) => by(b) - by(a))) {
+    const did = [x.weapon ? esc(x.weapon) : "no weapon", x.shots ? `${x.shots} shot${x.shots > 1 ? "s" : ""}` : "",
+      x.hits ? `${x.hits} hit${x.hits > 1 ? "s" : ""} through` : "", x.kills ? `${x.kills} put down` : ""].filter(Boolean).join(" · ");
+    const bad = hurt(x);
+    h += `<div class="fe"><div>${who(x)}${aj(x)} · <b class="${bad ? "bad" : ""}">${esc(FIGHT_HOW[x.how] ?? x.how)}</b>${gear(x.gear)}</div>
+      <div class="sm">${did}</div><div class="sm">${skill(x)}</div></div>`;
+  }
+  if (idle.length) h += `<div class="fe"><div class="sm"><span class="muted">Not fighting, unhurt:</span> ${idle.map(who).join(", ")}</div></div>`;
+  h += `<h4>The dead (${r.dead.length})</h4>`;
+  for (const z of r.dead) {
+    const was = z.was ? `once ${who(z.was)}${aj(z.was)}` : `<span class="muted">#${z.z}, no name on record</span>`;
+    const end = z.end === "down" ? "put down" : z.end;
+    const by = z.by.length ? ` · hit by ${z.by.map(who).join(", ")}` : "";
+    h += `<div class="fe"><div>${z.kind !== "ordinary" ? `<b>${esc(z.kind)}</b>, ` : ""}${was}${gear(z.gear)}</div>
+      <div class="sm"><b class="${z.end === "down" ? "" : "bad"}">${esc(end)}</b>${by}${z.got ? ` · got hold of ${who(z.got)}` : ""}</div></div>`;
+  }
+  d.innerHTML = h;
+  d.querySelectorAll(".who").forEach((w) => { w.onclick = (ev) => { ev.stopPropagation(); follow(+w.dataset.id, false); }; });
 }
 
 function updatePersonNow() {

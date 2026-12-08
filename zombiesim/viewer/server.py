@@ -40,6 +40,7 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
+from ..body import GEAR
 from ..constants import A_NAMES, B_NAMES
 from ..events import frame_files, load_frames, read_index, read_members
 from ..miner import (Gazetteer, _sentence, _who, collapse_doors, combat_sentence, mine_run, mood_sentence, raid_end_text,
@@ -85,9 +86,47 @@ INDEXES = """
 SKIP_PER_PERSON = {"learn", "near_miss"}          # too many to be worth indexing per person
 
 
+
+# fights: the sim logs one for every tick of contact; ticks this close together, this near, are one engagement
+ENGAGE_GAP = 6
+ENGAGE_M = 150.0
+HOW_RANK = {"killed": 6, "bitten": 5, "torn": 4, "scratched": 3, "broke": 2}
+
+
+def _merge_fights(evs: list) -> dict:
+    """Sum the ticks of one engagement: per person their weapon, shots, hits, kills and the worst that
+    happened to them; per one of the dead how it ended, who got through to it, and whom it got."""
+    P, Z = {}, {}
+    ph, night = "shoot", False
+    for e in evs:
+        if e.get("ph") == "close":
+            ph = "close"
+        night = night or bool(e.get("night"))
+        for r in e.get("p") or []:
+            i, w, shots, hits, kills, how, g = (list(r) + [None] * 7)[:7]
+            q = P.setdefault(i, {"w": None, "shots": 0, "hits": 0, "kills": 0, "how": None, "gear": None})
+            q["w"] = q["w"] or w
+            q["shots"] += shots or 0
+            q["hits"] += hits or 0
+            q["kills"] += kills or 0
+            if HOW_RANK.get(how or "", 0) > HOW_RANK.get(q["how"] or "", 0):
+                q["how"] = how
+            q["gear"] = g if g is not None else q["gear"]
+        for r in e.get("z") or []:
+            z, kind, end, by, got, g = (list(r) + [None] * 6)[:6]
+            q = Z.setdefault(z, {"kind": kind, "end": None, "by": [], "got": None, "gear": g})
+            if end == "down" or (end == "crippled" and q["end"] is None):
+                q["end"] = end
+            for b in by or ():
+                if b not in q["by"]:
+                    q["by"].append(b)
+            if got is not None and q["got"] is None:
+                q["got"] = got
+    return {"p": P, "z": Z, "ph": ph, "night": night}
 def index_lines(c: sqlite3.Connection, lines, n: int, verbose: bool = False) -> int:
     """Insert log lines into ev / evp / zmap, numbering events on from n. Returns the new n."""
     rows, prow, zrows = [], [], []
+    zp = {}                                       # the dead who turned in this batch -> who they were
     for line in lines:
         if not line.strip():
             continue
@@ -96,10 +135,20 @@ def index_lines(c: sqlite3.Connection, lines, n: int, verbose: bool = False) -> 
         n += 1
         rows.append((n, e["t"], k, line.rstrip("\n")))
         if k not in SKIP_PER_PERSON or e.get("via") in ("radio", "smoke"):
-            for p in set(_who(e)):
+            who = set(_who(e))
+            if k == "combat":                     # a fight is in the history of the dead ones' former selves too
+                for r in e.get("z") or ():
+                    p = zp.get(r[0])
+                    if p is None:
+                        got = c.execute("SELECT p FROM zmap WHERE z=?", (r[0],)).fetchone()
+                        p = zp[r[0]] = got[0] if got else -1
+                    if p >= 0:
+                        who.add(p)
+            for p in who:
                 prow.append((p, n))
         if k in ("turned", "rose") and "z" in e:
             zrows.append((e["z"], e["a"], e["t"]))
+            zp[e["z"]] = e["a"]
         if len(rows) >= 200_000:
             c.executemany("INSERT INTO ev VALUES (?,?,?,?)", rows)
             c.executemany("INSERT INTO evp VALUES (?,?)", prow)
@@ -321,6 +370,8 @@ class Run:
             "attribution": m.get("attribution", ""),
             "water_ny": int(self.world["water"].shape[0]), "water_nx": int(self.world["water"].shape[1]),
             "has_elev": "elev_dm" in self.world.files,
+            # runs from before every fight was logged have no combat histories
+            "has_combat": self.live or "combat" in (s.get("events") or {}),
         }
 
     def roads_bin(self) -> bytes:
@@ -620,9 +671,13 @@ class Run:
         life = json.loads(lr[0]) if lr else None
         timeline, decisions, trust = [], [], []
         zombie = None
-        for (j,) in c.execute("SELECT ev.j FROM evp JOIN ev ON ev.id = evp.e WHERE evp.p = ? ORDER BY ev.id", (pid,)):
+        combat = []
+        for (eid, j) in c.execute("SELECT ev.id, ev.j FROM evp JOIN ev ON ev.id = evp.e WHERE evp.p = ? ORDER BY ev.id", (pid,)):
             e = json.loads(j)
             k = e["k"]
+            if k == "combat":
+                combat.append((eid, e))
+                continue
             if k == "decide":
                 decisions.append({"t": e["t"], "pick": e["pick"], "opts": e.get("opts", []), "cut": e.get("cut") or [],
                                   "ne": e.get("ne"), "fear": e.get("fear"), "danger": e.get("danger"),
@@ -645,7 +700,97 @@ class Run:
                 "stats": p["stats"], "traits": p["traits"], "home": self.gz.building(p["home"]),
                 "home_xy": [float(self.bx[p["home"]]), float(self.by[p["home"]])] if p["home"] >= 0 else None,
                 "work": self.gz.building(p["work"]) if p["work"] >= 0 else None,
-                "life": life, "timeline": timeline, "decisions": decisions, "trust": trust, "zombie": zombie}
+                "life": life, "timeline": timeline, "decisions": decisions, "trust": trust, "zombie": zombie,
+                "combat": self._engagements(combat, pid, zombie)}
+
+    # ------------------------------------------------------------ fights
+    def _engagements(self, evs: list, pid: int, z_me) -> list:
+        """Someone's fights, one line per engagement: the sim logs a fight for every tick of contact,
+        so back-to-back ticks in the same place are one engagement."""
+        out, cur = [], None
+        for eid, e in evs:
+            xy = self.xy_of(e) or (0.0, 0.0)
+            # near where the last tick of it was: a fight on the move (backing off down a road) is still one fight
+            if cur and e["t"] - cur["t1"] <= ENGAGE_GAP and abs(xy[0] - cur["lx"]) + abs(xy[1] - cur["ly"]) <= ENGAGE_M:
+                cur["evs"].append(e)
+                cur["ids"].append(eid)
+                cur["t1"], cur["lx"], cur["ly"] = e["t"], xy[0], xy[1]
+            else:
+                cur = {"evs": [e], "ids": [eid], "t1": e["t"], "x": xy[0], "y": xy[1], "lx": xy[0], "ly": xy[1]}
+                out.append(cur)
+        return [self._engagement_line(g, pid, z_me) for g in out]
+
+    def _engagement_line(self, g: dict, pid: int, z_me) -> dict:
+        """One engagement, as a line in someone's combat history."""
+        m = _merge_fights(g["evs"])
+        me = m["p"].get(pid)
+        if me is not None:
+            side, how, kills = "alive", me["how"] or ("fought" if me["w"] else ""), me["kills"]
+            if z_me is not None and z_me in m["z"]:
+                how = "rose"                      # died in it and got back up while it was still going
+        else:                                     # one of the dead that was once them
+            r = m["z"].get(z_me) if z_me is not None else None
+            side, how, kills = "dead", (r["end"] if r else None) or "", 0
+            if r and r["got"] is not None:
+                how = (how + ", " if how else "") + "got " + self.nm(r["got"])
+        e0 = g["evs"][0]
+        b = next((e["bld"] for e in g["evs"] if isinstance(e.get("bld"), int)), None)
+        return {"ids": g["ids"], "t": e0["t"], "t1": g["t1"], "ticks": len(g["evs"]), "ph": m["ph"], "side": side,
+                "how": how, "kills": kills, "n_p": len(m["p"]), "n_z": len(m["z"]),
+                "down": sum(1 for r in m["z"].values() if r["end"] == "down"),
+                "where": self.gz.building(b) if b is not None else None, "night": m["night"], "x": g["x"], "y": g["y"]}
+
+    def combat(self, eids: list) -> dict | None:
+        """Everyone in one engagement: who they were, what they had, what they did, how it ended for them."""
+        c = self.db()
+        evs = []
+        for eid in eids[:2000]:
+            row = c.execute("SELECT j FROM ev WHERE id=? AND k='combat'", (eid,)).fetchone()
+            if row:
+                evs.append(json.loads(row[0]))
+        if not evs:
+            return None
+        evs.sort(key=lambda e: e["t"])
+        m = _merge_fights(evs)
+        ids = set(m["p"])
+        zp = {}
+        for z in m["z"]:
+            got = c.execute("SELECT p FROM zmap WHERE z=?", (z,)).fetchone()
+            if got:
+                zp[z] = got[0]
+                ids.add(got[0])
+        info = {}
+        for pid in ids:
+            pr = c.execute("SELECT j FROM people WHERE id=?", (pid,)).fetchone()
+            if pr:
+                p = json.loads(pr[0])
+                st = p.get("stats") or {}
+                info[pid] = {"name": p["name"], "age": p["age"], "job": p["job"],
+                             "melee": st.get("melee"), "firearm": st.get("firearm"), "nerve": st.get("nerve")}
+
+        def gear(g):
+            return [nm for bit, nm in GEAR.items() if g and g & bit]
+
+        rose = set(zp.values())                   # died during it and got back up, still in it
+        people = [{"id": i, **info.get(i, {"name": self.nm(i)}), "weapon": r["w"], "shots": r["shots"], "hits": r["hits"],
+                   "kills": r["kills"], "how": "rose" if i in rose else r["how"] or ("fought" if r["w"] else "did not fight"),
+                   "gear": gear(r["gear"])}
+                  for i, r in m["p"].items()]
+        dead = []
+        for z, r in m["z"].items():
+            was = zp.get(z)
+            dead.append({"z": z, "kind": r["kind"] or "ordinary", "end": r["end"] or "still standing",
+                         "by": [{"id": b, "name": self.nm(b)} for b in r["by"]],
+                         "got": {"id": r["got"], "name": self.nm(r["got"])} if r["got"] is not None else None,
+                         "was": {"id": was, **info.get(was, {"name": self.nm(was)})} if was is not None else None,
+                         "gear": gear(r["gear"])})
+        e0 = evs[0]
+        xy = self.xy_of(e0)
+        b = next((e["bld"] for e in evs if isinstance(e.get("bld"), int)), None)
+        fl = next((e["fl"] for e in evs if e.get("fl") is not None), None)
+        return {"t": e0["t"], "t1": evs[-1]["t"], "ticks": len(evs), "ph": m["ph"], "night": m["night"],
+                "where": self.gz.building(b) if b is not None else None, "floor": fl,
+                "x": xy[0] if xy else None, "y": xy[1] if xy else None, "people": people, "dead": dead}
 
     def building(self, b: int) -> dict:
         """A building's name, what it holds and what happened there."""
@@ -774,6 +919,9 @@ def make_handler(run: Run):
                     return self._json(p if p else {"error": "no such person"}, 200 if p else 404)
                 if path.startswith("/api/building/"):
                     return self._json(run.building(int(path.rsplit("/", 1)[1])))
+                if path.startswith("/api/combat/"):
+                    f = run.combat([int(x) for x in path.rsplit("/", 1)[1].split(",") if x])
+                    return self._json(f if f else {"error": "no such fight"}, 200 if f else 404)
                 if path.startswith("/api/zombie/"):
                     return self._json(run.zombie(int(path.rsplit("/", 1)[1])))
                 if path == "/api/names":

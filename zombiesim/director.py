@@ -35,7 +35,7 @@ from .miner import (MOMENT_WEIGHTS, temperament, Gazetteer, _events, _load_lives
 
 # read once, then only for the cast
 PASS2 = {"decide", "trust", "aware", "learn", "scavenged", "drive"}
-NEVER = {"kill", "near_miss", "group_join", "radio_pair", "learn_rule"}
+NEVER = {"kill", "near_miss", "group_join", "radio_pair", "learn_rule", "combat"}
 
 TURNING = {"death": 10, "bitten": 8, "breach": 7, "left_behind": 7, "held_door": 9, "escaped": 7,
            "enclave": 5, "raid": 6, "raid_end": 4, "horde_siege": 6, "exiled": 6, "locked_away": 6,

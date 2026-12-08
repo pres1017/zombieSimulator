@@ -256,6 +256,7 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
     zs, dist = zs[order], dist[order]
     targets = {}
     down, by, fired, got = [], {}, set(), {}
+    n_shot, n_thr = {}, {}                    # for the combat log: shots and hits that got through, per shooter
     per_round = float(cfg.get("approach_m_per_round", 40.0))
     known = sim.alert_tick >= 0 and sim.tick - sim.alert_tick > 24
     for i, w in shooters:
@@ -280,10 +281,12 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
                     H.ammo[i] -= 1
                     mag -= 1
                     fired.add(i)
+                    n_shot[i] = n_shot.get(i, 0) + 1
                     if rng.random() < p_hit:
                         dn, _st, crip, thr = strike(sim, t, w, aim, A.pen_at(w, d))
                         if thr:
                             by.setdefault(z, []).append(i)
+                            n_thr[i] = n_thr.get(i, 0) + 1
                         if crip and not Z.crawl[z]:
                             Z.crawl[z] = True
                             sim.counters["crippled"] = sim.counters.get("crippled", 0) + 1
@@ -302,6 +305,14 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
         H.kills[i] += k
         H.recent_kills[i] += k
         sim.on_zombies_destroyed(i, [0] * k)
+    if fired:
+        guns = {i: w.name for i, w in shooters}
+        sim.log.ev("combat", ph="shoot", people=sorted(fired),
+                   p=[[i, guns[i], n_shot.get(i, 0), n_thr.get(i, 0), got.get(i, 0), None, int(H.gear[i]) or None]
+                      for i in sorted(fired)],
+                   z=[[z, SP_NAMES[int(Z.kind[z])] if int(Z.kind[z]) else None, "down" if z in down else
+                       ("crippled" if Z.crawl[z] else None), sorted(set(by.get(z, []))) or None, None, int(Z.gear[z]) or None] for z in targets],
+                   night=bool(sim.is_night) or None, x=round(float(H.x[people[0]])), y=round(float(H.y[people[0]])))
     if down and (len(down) >= 3 or any(int(Z.kind[z]) for z in down)):
         sim.log.ev("held_off", people=[int(p) for p in people][:8], down=len(down), n=len(zs),
                    shots=None, x=round(float(H.x[people[0]])), y=round(float(H.y[people[0]])))
@@ -310,7 +321,8 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
 class _Side:
     """One person in a fight: what they do and how well, worked out once."""
     __slots__ = ("i", "fights", "gun", "w", "shots", "p_hit", "aim", "p_lunge", "pull", "out", "kills",
-                 "was_aware", "awake", "fired", "focus", "mag", "reloading", "skill", "dark", "shaky", "arms_out")
+                 "was_aware", "awake", "fired", "focus", "mag", "reloading", "skill", "dark", "shaky", "arms_out",
+                 "hits", "how", "used")
 
     def __init__(self, sim, i: int, vig: float):
         H = sim.H
@@ -339,6 +351,9 @@ class _Side:
         self.focus = nerve >= 5 or (self.gun and self.w.pen >= 50)
         self.kills = 0
         self.fired = 0
+        self.hits = 0                 # blows and rounds that got through (the combat log)
+        self.how = ""                 # how it ended for them (the combat log)
+        self.used = self.w.name if self.fights else None
         self.reloading = 0
         self.out = False
         me = float(H.melee[i])
@@ -436,6 +451,7 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
     staggered = set()
     crippled = set()
     bitten, scratched, killed = [], [], []
+    got_hold = {}                                 # one of the dead -> who it got hold of (the combat log)
     for _round in range(ROUNDS):
         standing = [z for z in zs if z not in gone]
         if not standing:
@@ -482,6 +498,7 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
                 dn, st, crip, thr = strike(sim, tg[z], s.w, s.aim, s.w.pen)
                 if thr:
                     hit_by.setdefault(z, []).append(s.i)
+                    s.hits += 1
                 if st:
                     staggered.add(z)
                 if crip:
@@ -535,6 +552,7 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
             if not grabs:
                 continue
             biter = grabs[0]
+            got_hold[biter] = s.i
             Z.kills[biter] += 1
             n_on = len(on.get(s.i, ()))
             s.out = True
@@ -548,6 +566,7 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
             if rng.random() < p_dead:
                 sim.kill(s.i, D_KILLED, by_zombie=biter)
                 killed.append(s.i)
+                s.how = "killed"
             else:
                 # teeth or nails: the more of them on you, the more it holds you still, the likelier the teeth;
                 # one with no arms left can only bite
@@ -559,7 +578,9 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
                 if not was_bitten:
                     sim.bite(s.i, biter, scratch=scratch)
                     (scratched if scratch else bitten).append(s.i)
+                    s.how = "scratched" if scratch else "bitten"
                 else:
+                    s.how = "torn"
                     sim.wounds.hurt(s.i, 2.0 if not scratch else 0.8, dirty=0.2)   # bitten already: torn up worse
             if kind[biter] in (BRUTE, HOWLER):
                 sim.specials.struck(biter, s.i, s.i in killed)
@@ -596,6 +617,17 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
             la = np.array(left)
             Z.state[la] = Z_PURSUE
             Z.th[la] = free[0]
+    # every fight, blow by blow in sum, for the combat histories (logging rolls no dice)
+    for s in sides:
+        if not s.how and s.i in broke:
+            s.how = "broke"
+    sim.log.ev("combat", ph="close", people=[s.i for s in sides],
+               p=[[s.i, s.used, s.fired or None, s.hits or None, s.kills or None, s.how or None, int(H.gear[s.i]) or None]
+                  for s in sides],
+               z=[[z, SP_NAMES[kind[z]] if kind[z] else None, "down" if z in gone else ("crippled" if z in crippled else None),
+                   sorted(set(hit_by.get(z, []))) or None, got_hold.get(z), int(Z.gear[z]) or None] for z in zs],
+               bld=in_b if in_b >= 0 else None, fl=int(H.floor[people[0]]) if in_b >= 0 else None,
+               night=bool(sim.is_night) or None, x=round(float(H.x[people[0]])), y=round(float(H.y[people[0]])))
     # a fight worth a line of its own: several people standing together against a crowd, or a lot of the dead put down
     fought = sum(1 for s in sides if s.fights)
     sp = {}

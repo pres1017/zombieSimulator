@@ -174,3 +174,19 @@ select { background: var(--panel2); border: 1px solid var(--line); border-radius
 .names { margin-top: 4px; color: var(--muted); line-height: 1.5; }
 .names span { color: var(--text); cursor: pointer; }
 .names span:hover { text-decoration: underline; }
+
+/* combat history on the person card */
+.fight { border-top: 1px solid var(--line); }
+.fight:first-child { border-top: 0; }
+.fight .fl { display: grid; grid-template-columns: 74px 1fr; gap: 8px; padding: 4px 0; cursor: pointer; line-height: 1.4; }
+.fight .fl:hover, .fight.open .fl { background: var(--panel2); }
+.fight .fl .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.fight b.bad { color: var(--bad); }
+.fight b.deadside { color: var(--dead); }
+.fight .fd { padding: 4px 8px 10px 12px; border-left: 2px solid var(--line); margin: 2px 0 6px 4px; }
+.fight .fd h4 { margin: 8px 0 2px; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.fight .fe { padding: 3px 0; }
+.fight .fe .sm { font-size: 11px; color: #c3c9cf; }
+.fight .who { cursor: pointer; color: var(--living); }
+.fight .who:hover { text-decoration: underline; }
+button.mini { margin-top: 6px; font-size: 11px; padding: 2px 8px; }

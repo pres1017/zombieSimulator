@@ -529,6 +529,13 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   click to jump to. Under each decision, "Why" lists what fed it: the dead nearby,
   food and water at hand, hunger, injury, family elsewhere, their group, night,
   what they know. A dashed line shows where they are heading.
+  **Combat** lists every fight they were in, as one of the living and, after they
+  rose, as one of the dead (the sim logs every tick of contact; ticks within half
+  an hour and 150 m of each other are one engagement). Click one to jump there and
+  see everyone in it: for the living, their weapon, shots, hits that got through,
+  kills, gear, skills and how it ended for them; for the dead, who they were,
+  whether they were put down or crippled, who got through to them and whom they got.
+  Click any name to follow them. Runs recorded before this have no combat histories.
 - **Events**: the last 24 hours of notable events, clickable.
 
 The page is static (`zombiesim/viewer/static`); the server

@@ -696,6 +696,34 @@ def test_a_team_does_better_against_the_dead_than_one_person():
     assert sum(h for _, h in team) / 5 < sum(h for _, h in alone) / 1
 
 
+def test_every_fight_is_logged_with_who_did_what_and_a_fight_merges_over_its_ticks():
+    from zombiesim.viewer.server import _merge_fights
+    s = small_sim()
+    seen = []
+    ev0 = s.log.ev
+    s.log.ev = lambda k, **kw: (seen.append(dict(kw, k=k, t=s.tick)) if k == "combat" else None, ev0(k, **kw))
+    kills0 = s.H.kills.copy()
+    down, _ = _street_fight(s, 3, 6, armed=True, seed=4)
+    fights = [e for e in seen if e["ph"] == "close"]
+    assert len(fights) == 1
+    e = fights[0]
+    ppl = [r[0] for r in e["p"]]
+    assert e["people"] == ppl and len(ppl) == 3
+    assert len(e["z"]) == 6 and sum(1 for r in e["z"] if r[2] == "down") == down
+    # what each one put down adds up to what the sim credited them with
+    for r in e["p"]:
+        assert (r[4] or 0) == int(s.H.kills[r[0]] - kills0[r[0]])
+        assert r[1] == "handgun" or r[1] is not None
+    # whoever is named as getting through to one of the dead was in the fight
+    assert all(b in ppl for r in e["z"] for b in (r[3] or ()))
+    # two ticks of one engagement: kills add up, the worst outcome stands, the dead keep what happened to them
+    a = {"ph": "close", "p": [[1, "knife", None, 2, 1, None, None]], "z": [[9, None, None, [1], None, None]]}
+    b = {"ph": "shoot", "p": [[1, "knife", None, 1, 1, "bitten", 4]], "z": [[9, None, "down", [1], 1, None]]}
+    m = _merge_fights([a, b])
+    assert m["ph"] == "close" and m["p"][1]["kills"] == 2 and m["p"][1]["hits"] == 3 and m["p"][1]["how"] == "bitten"
+    assert m["z"][9]["end"] == "down" and m["z"][9]["by"] == [1] and m["z"][9]["got"] == 1
+
+
 def test_the_strain_changes_how_hard_the_dead_are_to_put_down():
     se = small_sim(extra=["encounter.zombie_toughness=0.5", "strain.enabled=false"])
     sh = small_sim(extra=["encounter.zombie_toughness=2.5", "strain.enabled=false"])
