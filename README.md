@@ -318,6 +318,33 @@ each adult's temperament (the two or three traits that stand out, e.g.
 "quick to violence, a natural leader"). `-s scarcity.enabled=false` turns it all
 off and gives the same run as before, byte for byte.
 
+**How a group is run** (`rule.py`). Every enclave and band with its leader home
+and four or more adults has a style of rule, from who is in it:
+
+- *one strong leader*, followed willingly: the usual.
+- *fear*: a leader quick to violence and short on kindness. The gate takes only
+  the useful, the leader's family keeps full rations while the rest go short,
+  throwing people out comes easily, and people are too afraid to walk out alone.
+- *a council*: kind, sociable people who trust each other, with a kind leader
+  who stands no higher than the next. Raids, clearing parties and throwing
+  people out go to a vote, weighted by how the others regard each voter. Food is
+  shared alike, so hunger costs the leader less trust, and they split less.
+
+Styles drift, no faster than every three days: a council on rations and nearly
+out of food hands power to whoever promises to fix it. When the leader looks
+weak (low nerve or leadership, people lost on a raid, the group on rations, or
+little support), the most respected ambitious member starts courting the
+others (sharing food, looking out for people, or promising things will be
+different). Once more of the group trusts the rival than the leader, they
+challenge, and it ends in a backdown, an exile (under fear), a coup, a split,
+or (if either is violent) a killing. A leader's death with two near-equal heirs,
+each with backers, is a contested succession, and the loser may leave with
+their people. A leader out on a raid or a clearing party stays the leader:
+whoever minds the place hands it back when they return, and the group picks a
+successor if they don't. The events are `rule`, `courting`, `challenge`, `vote`
+and `succession` (and `split` with a `why`). `-s rule.enabled=false` turns it off
+and gives the same run as before, byte for byte.
+
 ## Output
 
 `runs/seed_NNNN/`

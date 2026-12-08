@@ -572,6 +572,8 @@ def hunger_sentence(e: dict, k: str, bld, nm) -> str | None:
         ppl = e.get("people") or [e["a"]]
         if e.get("why") == "mouths":
             return f"There isn't food for everyone: {nm(other)} turns {_names(nm, ppl)} out of {bld}."
+        if e.get("why") == "challenge":
+            return f"For daring to challenge them, {nm(other)} throws {_names(nm, ppl)} out of {bld}."
         return f"Over the food, {nm(other)} throws {_names(nm, ppl)} out of {bld}."
     if k == "split":
         n = e.get("n", 0)
