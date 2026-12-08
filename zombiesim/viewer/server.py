@@ -599,6 +599,8 @@ class Run:
                 m = [e["t"], k, round(xy[0]), round(xy[1]), e.get("a", -1)]
                 if e.get("tx") is not None and e.get("ty") is not None:
                     m += [round(e["tx"]), round(e["ty"])]        # a shot across the map: drawn as a tracer
+                    if isinstance(e.get("h"), (int, float)):
+                        m.append(e["h"])                         # the shooter's eye height (a roof, a window)
                 markers.append(m)
             if k in HEADLINE_KINDS:
                 h = self.headline(e)

@@ -467,6 +467,21 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   country buildings are their drives and farm tracks, the way people and cars come
   and go. Between frames, people and cars follow the corners they really turned. "Hidden infections" shows the bitten in orange: the timer only the sim
   can see.
+- **Close in, the view tilts** (the **3D** button by the zoom buttons, or the T key). Past
+  about 1.5 pixels a metre (single houses readable) the map turns 45 degrees and leans back
+  into an isometric view over the next doubling of zoom; zooming out tilts it back, and the
+  county view is exactly as before. Buildings stand up by their floors (3.2 m a storey),
+  roofs coloured by use, walls in two tones; at night their windows light up where people
+  are, warm where the power is on and dim where it's candles. A building's roof turns red when
+  the dead are inside, a red ring at its foot is the dead pressing on it, and a counter over
+  the roof says how many. The living and the dead are small upright figures (brutes bigger,
+  with their ember; howlers with their ring; lurkers an outline; crawlers on the ground) that
+  step as they walk and lean the way they're going; cars are boxes on the road. Select a
+  building, or follow someone into one, and its roof comes off: its floors, and who is on
+  each. A shot from a roof or window draws its tracer from the shooter's height. The person
+  you follow shows through buildings as a faint figure. The button cycles **3D** (tilt when
+  close), **3D+** (tilt from town scale) and **2D** (never). The ground stays flat, with the
+  hill shading on it.
 - **Building**: zoom in and click a building to look inside: floor by floor, who
   is on each floor and how many of the dead are there with them, the bunker
   underneath if there is one, the barricade, the dead pressing outside, who lives

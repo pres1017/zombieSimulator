@@ -17,6 +17,10 @@ const S = {
   base: null, baseKey: "", lastUi: 0, lastPanelTick: -1e9,
   fields: null,
   gen: 0, rate: 0, rateHist: [], capped: 0,   // a live run: data generation, arrival rate (sim min/s), speed cap
+  // the isometric close-up (iso.js): how far tilted (0 flat .. 1), the ground's map, the flat map's
+  // part on screen, a world point to hold under the cursor while the tilt changes, what was drawn where
+  k: 0, tiltMode: "auto", T: { a: 1, b: 0, c: 0, d: 1, det: 1 }, fx0: 0, fy0: 0, fx1: 0, fy1: 0,
+  anchor: null, pick3d: null, pickInside: [], fpCache: null, zoomAnim: null,
 };
 const EV_BLOCK = 72;
 const LIVE_MARGIN = 6;      // a live run never plays closer than this (30 sim minutes) to the newest data
@@ -278,6 +282,7 @@ function resize() {
   c.width = Math.round(S.W * S.dpr); c.height = Math.round(S.H * S.dpr);
   const cv = $("curve");
   cv.width = Math.round(cv.clientWidth * S.dpr); cv.height = Math.round(cv.clientHeight * S.dpr);
+  computeT();
   S.baseKey = "";
   drawCurve();
 }
@@ -291,10 +296,22 @@ const sy = (y) => S.H / 2 - (y - S.view.cy) * S.view.s;
 const wx = (px) => (px - S.W / 2) / S.view.s + S.view.cx;
 const wy = (py) => S.view.cy - (py - S.H / 2) / S.view.s;
 function zoomAt(px, py, f) {
-  const x = wx(px), y = wy(py);
+  const [x, y] = toWorld(px, py);
   S.view.s = Math.max(0.004, Math.min(12, S.view.s * f));
-  S.view.cx = x - (px - S.W / 2) / S.view.s;
-  S.view.cy = y + (py - S.H / 2) / S.view.s;
+  // keep that point under the cursor, now and while the tilt eases to its new angle
+  S.anchor = { X: px, Y: py, x, y };
+  holdAnchor();
+}
+function holdAnchor() {
+  const a = S.anchor;
+  if (!a) return;
+  const [u, v] = invM(a.X - S.W / 2, a.Y - S.H / 2);
+  S.view.cx = a.x - u / S.view.s;
+  S.view.cy = a.y + v / S.view.s;
+}
+// the zoom buttons glide rather than jump, so the tilt can be seen to come on
+function zoomGlide(f) {
+  S.zoomAnim = { from: S.view.s, to: Math.max(0.004, Math.min(12, S.view.s * f)), t: 0 };
 }
 
 // water from the 50 m grid, drawn at its true width with the corners rounded, in a slate blue
@@ -433,17 +450,29 @@ function drawWaterVector(g) {
   g.fillStyle = "rgb(34,62,82)"; waterPath(g, S.wetF, 0.42); g.fill();
   g.fillStyle = "rgb(22,46,68)"; waterPath(g, S.deepF, 0.42); g.fill();
 }
+// the map underneath: drawn flat, and redrawn only when the view moves. Tilted, it covers the part
+// of the flat map the tilted screen shows (fx0..fx1, fy0..fy1, bigger than the screen), at a
+// resolution capped so the canvas stays a sane size
 function drawBase() {
-  const key = [S.view.cx, S.view.cy, S.view.s, S.W, S.H].join(",");
+  const tilted = S.k > 0;
+  const key = [S.view.cx, S.view.cy, S.view.s, S.W, S.H, S.k].join(",");
   if (key === S.baseKey && S.base) return;
   S.baseKey = key;
   if (!S.base) S.base = document.createElement("canvas");
   const c = S.base;
-  c.width = Math.round(S.W * S.dpr); c.height = Math.round(S.H * S.dpr);
   const g = c.getContext("2d");
-  g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  if (tilted) {
+    const bw = S.fx1 - S.fx0, bh = S.fy1 - S.fy0;
+    const bs = Math.min(S.dpr, Math.sqrt(9e6 / (bw * bh)));
+    S.baseScale = bs;
+    c.width = Math.round(bw * bs); c.height = Math.round(bh * bs);
+    g.setTransform(bs, 0, 0, bs, -S.fx0 * bs, -S.fy0 * bs);
+  } else {
+    c.width = Math.round(S.W * S.dpr); c.height = Math.round(S.H * S.dpr);
+    g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  }
   const m = S.meta, s = S.view.s;
-  g.fillStyle = "#101310"; g.fillRect(0, 0, S.W, S.H);
+  g.fillStyle = "#101310"; g.fillRect(S.fx0, S.fy0, S.fx1 - S.fx0, S.fy1 - S.fy0);
   g.fillStyle = "#151b15"; g.fillRect(sx(0), sy(m.height), m.width * s, m.height * s);
   // fields around farms
   if (S.fields) {
@@ -453,7 +482,7 @@ function drawBase() {
       for (const f of S.fields) {
         if (f[5] !== ci) continue;
         const x = sx(f[0]), y = sy(f[1]);
-        if (x < -60 || y < -60 || x > S.W + 60 || y > S.H + 60) continue;
+        if (!inV(x, y, 60)) continue;
         // set back from the road, behind the house
         const off = f[4] * 0.6;
         rotRect(g, f[0] - Math.sin(f[2]) * off, f[1] + Math.cos(f[2]) * off, f[3], f[4], f[2]);
@@ -508,7 +537,7 @@ function drawBase() {
         const inSet = set === null ? !B_RES.has(t) && !B_INST.has(t) : set.has(t);
         if (!inSet) continue;
         const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
-        if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
+        if (!inV(x, y, 40)) continue;
         const w = B[i * 10 + 7], d = B[i * 10 + 8];
         if (w * s < 2) { const r = Math.max(1, w * s); g.rect(x - r / 2, y - r / 2, r, r); }
         else bShape(g, i);
@@ -516,6 +545,12 @@ function drawBase() {
       g.fill();
     }
   }
+  if (!tilted) drawPlaceLabels(g, (x, y) => [sx(x), sy(y)]);
+}
+
+// town names, landmarks and the attribution, upright on the screen; proj(x, y) -> screen point
+function drawPlaceLabels(g, proj) {
+  const m = S.meta, s = S.view.s;
   // places; landmark labels below keep clear of town names and of each other
   const placed = [];
   const free = (x0, y0, x1, y1) => placed.every((r) => x1 < r[0] || x0 > r[2] || y1 < r[1] || y0 > r[3]);
@@ -525,7 +560,7 @@ function drawBase() {
     if (!big && s < 0.02) continue;
     g.fillStyle = big ? "rgba(230,230,220,0.85)" : "rgba(200,200,190,0.6)";
     g.font = big ? "600 13px system-ui, sans-serif" : "11px system-ui, sans-serif";
-    const X = sx(t.x), Y = sy(t.y) - Math.max(10, t.r * s) - 4, tw = g.measureText(t.name).width;
+    const [X, Y0] = proj(t.x, t.y), Y = Y0 - Math.max(10, t.r * s) - 4, tw = g.measureText(t.name).width;
     g.fillText(t.name, X, Y);
     placed.push([X - tw / 2 - 2, Y - 12, X + tw / 2 + 2, Y + 3]);
   }
@@ -541,7 +576,7 @@ function drawBase() {
   for (const [k, p] of Object.entries(m.pois)) {
     if (!label[k]) continue;
     if (s < 0.06 && !["hospital", "depot", "island_cabin"].includes(k)) continue;
-    const x = sx(p.x), y = sy(p.y);
+    const [x, y] = proj(p.x, p.y);
     g.fillStyle = "#e9c46a"; g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 4, y); g.lineTo(x, y + 5); g.lineTo(x - 4, y); g.fill();
     const tw = g.measureText(label[k]).width;
     for (const dy of [0, 13, -13, 26, -26]) {
@@ -646,6 +681,8 @@ function zOut(i, f) {
 }
 
 function render() {
+  if (S.k > 0) { renderTilted(); return; }
+  S.pick3d = null; S.pickInside = [];
   const c = $("map"), g = c.getContext("2d");
   drawBase();
   g.setTransform(1, 0, 0, 1, 0, 0);
@@ -677,7 +714,7 @@ function render() {
     const p = posZ(i, f); if (!p) continue;
     if (grid) { const gx = Math.min(gw - 1, Math.max(0, Math.floor(p[0] / cell))), gy = Math.min(gh - 1, Math.max(0, Math.floor(p[1] / cell))); grid[gy * gw + gx]++; }
     const x = sx(p[0]), y = sy(p[1]);
-    if (x < -4 || y < -4 || x > W + 4 || y > H + 4) continue;
+    if (!inV(x, y, 4)) continue;
     if (zk && zk[i] === 1) { brutes.push(x, y, A.zcr[i]); continue; }
     if (zk && (zk[i] === 2 || zk[i] === 4) && !A.zcr[i]) { others.push(x, y, zk[i]); continue; }
     if (zk && zk[i] === 3 && !A.zcr[i]) { lurkers.push(x, y); continue; }
@@ -729,7 +766,7 @@ function render() {
     if (!hOut(i, f)) continue;
     const p = posH(i, f); if (!p) continue;
     const x = sx(p[0]), y = sy(p[1]);
-    if (x < -6 || y < -6 || x > W + 6 || y > H + 6) continue;
+    if (!inV(x, y, 6)) continue;
     const st = f < 0.5 ? A : B;
     if (S.hasB && st.hcar[i]) { cars.push(i, x, y); continue; }
     if (S.showInf && (A.hi[i] || B.hi[i])) { inf.push(x, y); continue; }
@@ -844,14 +881,15 @@ function drawCaptions(g) {
     if (mine) {
       g.font = "600 13px system-ui, sans-serif";
       const age = (S.tick - mine.t) / CAP_HOLD;
-      bubble(g, sx(fp[0]), sy(fp[1]) - 8, wrapText(g, mine.text, 300, 3), Math.min(1, 1.6 - age), true, placed);
+      const q = P(fp[0], fp[1], 2.2);
+      bubble(g, q[0], q[1] - 8, wrapText(g, mine.text, 300, 3), Math.min(1, 1.6 - age), true, placed);
     }
   }
   // the county's headlines, where they happen: the weightiest few in view
   const hs = eventsBetween(Math.max(0, S.tick - CAP_HOLD), S.tick, "headlines").filter((h) => h.x != null && h.t <= S.tick);
   const cand = [];
   for (const h of hs) {
-    const x = sx(h.x), y = sy(h.y);
+    const [x, y] = P(h.x, h.y, 0);
     if (x < 0 || y < 0 || x > S.W || y > S.H) continue;
     if (mine && h.a === S.followId && Math.abs(h.t - mine.t) < 3) continue;
     const age = (S.tick - h.t) / CAP_HOLD;
@@ -929,7 +967,7 @@ function drawBuildingsLive(g, dark, lit) {
     const occ = A.bocc[i], pr = A.bpress[i], zin = A.bzin[i];
     if (!occ && !pr && !zin && !A.bbr[i]) continue;
     const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
-    if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
+    if (!inV(x, y, 40)) continue;
     if (close) {
       const w = B[i * 10 + 7], d = B[i * 10 + 8], a = B[i * 10 + 6];
       g.beginPath(); bShape(g, i);
@@ -973,7 +1011,7 @@ function drawLights(g, dark, lit) {
       if ((A.bocc[i] ? 1 : 0) !== oc) continue;
       if (each && lit[i] !== pw) continue;
       const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
-      if (x < -40 || y < -40 || x > S.W + 40 || y > S.H + 40) continue;
+      if (!inV(x, y, 40)) continue;
       if (close) bShape(g, i);
       else { const rr = oc ? 1.6 : 0.9; g.moveTo(x + rr, y); g.arc(x, y, rr, 0, Math.PI * 2); }
     }
@@ -1035,12 +1073,15 @@ function drawSounds(g) {
     if (minor && s < 0.8) continue;      // dogs and engines only at street level: elsewhere they drown out the rest
     const age = Math.max(0, Math.min(1, (S.tick - t + snap()) / (span + snap())));
     const X = sx(x), Y = sy(y), R = rng * s;
-    if (X + R < 0 || Y + R < 0 || X - R > S.W || Y - R > S.H) continue;
+    if (X + R < S.fx0 || Y + R < S.fy0 || X - R > S.fx1 || Y - R > S.fy1) continue;
     g.strokeStyle = st[0];
     g.globalAlpha = (minor ? 0.06 : 0.55) * (1 - age * 0.7);
     g.lineWidth = 1;
     g.beginPath(); g.arc(X, Y, R, 0, Math.PI * 2); g.stroke();
-    if (st[1] && (minor ? s > 2.5 : s > 0.02)) { g.globalAlpha = 0.85 * (1 - age * 0.6); g.fillStyle = st[0]; g.fillText(st[1], X + 4, Y - 4); }
+    if (st[1] && (minor ? s > 2.5 : s > 0.02)) {
+      g.globalAlpha = 0.85 * (1 - age * 0.6); g.fillStyle = st[0];
+      if (S.k) screenText(g, st[1], x, y, 0, 4, -4); else g.fillText(st[1], X + 4, Y - 4);
+    }
   }
   g.globalAlpha = 1;
 }
@@ -1052,9 +1093,9 @@ function drawRipples(g) {
     const age = (S.tick - m[0]) / span;
     if (age < 0 || age > 1) continue;
     const x = sx(m[2]), y = sy(m[3]);
-    if (x < -30 || y < -30 || x > S.W + 30 || y > S.H + 30) continue;
+    if (!inV(x, y, 30)) continue;
     g.strokeStyle = MARK_COLOR[m[1]] || "#fff";
-    if (m.length > 6) {
+    if (m.length > 6 && !S.k) {     // (tilted, drawn from the shooter's height: drawTracers3D)
       // a shot across the map: a tracer from the shooter to where it went, fading fast
       const tx = sx(m[5]), ty = sy(m[6]);
       if (age < 0.35) {
@@ -1106,7 +1147,8 @@ function drawFollow(g, f) {
   g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.stroke();
   g.fillStyle = "rgba(255,255,255,0.9)"; g.font = "600 12px system-ui, sans-serif"; g.textAlign = "left";
   const where = S.person && S.hasB && !fp[2] && S.A.hb[S.person.id] >= 0 ? " (inside)" : "";
-  g.fillText(S.person ? S.person.name + (fp[2] ? " (dead)" : where) : "", x + 13, y - 8);
+  const name = S.person ? S.person.name + (fp[2] ? " (dead)" : where) : "";
+  if (!S.k) g.fillText(name, x + 13, y - 8);     // (tilted, drawn over the buildings: drawFollowOnTop)
 }
 
 function followedPos() {
@@ -1158,6 +1200,14 @@ function loop(ts) {
     if (S.reel && S.tick >= S.reel.until) nextBeat(1);
   }
   ensureFrames(S.tick);
+  if (S.zoomAnim) {
+    const z = S.zoomAnim;
+    z.t = Math.min(1, z.t + dt / 0.25);
+    const e = z.t * z.t * (3 - 2 * z.t);
+    zoomAt(S.W / 2, S.H / 2, Math.exp(Math.log(z.from) + (Math.log(z.to) - Math.log(z.from)) * e) / S.view.s);
+    if (z.t >= 1) S.zoomAnim = null;
+  }
+  if (updateTilt(dt)) holdAnchor(); else S.anchor = null;
   const fp = followedPos();
   if (fp) {
     S.lastPos = fp;
@@ -1552,6 +1602,10 @@ function showTab(name) {
 
 function pick(px, py, maxd) {
   if (!S.A || S.A.t < 0) return null;
+  if (S.k > 0) {                       // tilted: what was drawn there, nearest first
+    const it = pick3D(px, py);
+    return it && it.kind !== "b" ? { kind: it.kind, id: it.id } : null;
+  }
   const f = frac();
   let best = null, bd = maxd * maxd;
   for (let i = 0; i < S.A.hl.length; i++) {
@@ -1571,6 +1625,7 @@ function pick(px, py, maxd) {
   return best;
 }
 function pickBuilding(px, py) {
+  if (S.k > 0) { const it = pick3D(px, py); return it && it.kind === "b" ? it.i : -1; }
   const x = wx(px), y = wy(py), B = S.blds;
   let best = -1, bd = 1e18;
   for (let i = 0; i < S.nb; i++) {
@@ -1585,7 +1640,7 @@ function pickBuilding(px, py) {
 function bindInput() {
   const c = $("map");
   let drag = null, moved = false;
-  c.addEventListener("mousedown", (e) => { drag = { x: e.clientX, y: e.clientY, cx: S.view.cx, cy: S.view.cy }; moved = false; c.classList.add("dragging"); });
+  c.addEventListener("mousedown", (e) => { S.anchor = null; S.zoomAnim = null; drag = { x: e.clientX, y: e.clientY, cx: S.view.cx, cy: S.view.cy }; moved = false; c.classList.add("dragging"); });
   window.addEventListener("mouseup", async (e) => {
     c.classList.remove("dragging");
     if (drag && !moved) {
@@ -1608,8 +1663,9 @@ function bindInput() {
     if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 3) { moved = true; S.followCam = false; const b = $("cam"); if (b) b.classList.remove("on"); }
-      S.view.cx = drag.cx - dx / S.view.s;
-      S.view.cy = drag.cy + dy / S.view.s;
+      const [u, v] = invM(dx, dy);     // the screen's move, back on the flat map
+      S.view.cx = drag.cx - u / S.view.s;
+      S.view.cy = drag.cy + v / S.view.s;
       return;
     }
     const px = e.clientX - r.left, py = e.clientY - r.top;
@@ -1641,9 +1697,10 @@ function bindInput() {
     const r = c.getBoundingClientRect();
     zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
   }, { passive: false });
-  $("zoom-in").onclick = () => zoomAt(S.W / 2, S.H / 2, 1.6);
-  $("zoom-out").onclick = () => zoomAt(S.W / 2, S.H / 2, 1 / 1.6);
-  $("zoom-fit").onclick = () => { S.followCam = false; fitView(); };
+  $("zoom-in").onclick = () => zoomGlide(1.6);
+  $("zoom-out").onclick = () => zoomGlide(1 / 1.6);
+  $("zoom-fit").onclick = () => { S.followCam = false; S.zoomAnim = null; S.anchor = null; fitView(); };
+  $("tilt").onclick = cycleTilt;
   $("play").onclick = () => setPlaying(!S.playing);
   $("speed").onchange = (e) => { S.speed = +e.target.value; };
   $("back-hour").onclick = () => seek(S.tick - 12);
@@ -1667,6 +1724,7 @@ function bindInput() {
     if (e.code === "Space") { e.preventDefault(); setPlaying(!S.playing); }
     else if (e.code === "ArrowRight") seek(S.tick + (e.shiftKey ? 288 : 12));
     else if (e.code === "ArrowLeft") seek(S.tick - (e.shiftKey ? 288 : 12));
+    else if (e.code === "KeyT") cycleTilt();
   });
   window.addEventListener("resize", resize);
   let timer = null;
