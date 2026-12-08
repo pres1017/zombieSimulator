@@ -1543,10 +1543,11 @@ class Sim:
             self.social.adjust(p, host, 2.0, "took me in")
             self.intents.owe(p, host, "took me in")
             self.social.adjust(host, p, 0.5, "took them in")
-            g = self.social.groups.get(int(H.group[host]))
-            if g is None:
-                g = self.social.new_group("family", host, [q for q in self.people_in(b) if H.home[q] == b], base_b=b)
-            self.social.join(g.gid, p)
+            if not (self.rule.on and self.social.leads_elsewhere(p)):     # a guest, not a new member
+                g = self.social.groups.get(int(H.group[host]))
+                if g is None:
+                    g = self.social.new_group("family", host, [q for q in self.people_in(b) if H.home[q] == b], base_b=b)
+                self.social.join(g.gid, p)
         else:
             self.social.adjust(p, host, -1.5, "shut the door on me")
             self.intents.left_out(p, host, "shut the door on them")

@@ -71,6 +71,8 @@ class Group:
     shaken_until: int = -1        # lost people on a raid: looks weak for a while
     pending_split: tuple = None   # a contested succession's loser may leave with their backers
     seen_leader: int = -1
+    courted: dict = None          # (rival, leader) -> last tick the rival was at it
+    leader_out_since: int = -1    # enclave: when the leader last left home (not on a raid)
 
 
 class Social:
@@ -311,6 +313,14 @@ class Social:
             self.safe_places.pop(g.base_b, None)
         self.sim.log.ev("group_end", g=g.gid)
 
+    def leads_elsewhere(self, p: int, g=None) -> bool:
+        """p leads (or is away from) an enclave other than g: here as a visitor, not a recruit."""
+        own = self.groups.get(int(self.sim.H.group[p]))
+        if own is not None and own is not g and own.kind == "enclave" and own.leader == p:
+            return True
+        return any(x.kind == "enclave" and x is not g and x.away_leader == p for x in self.groups.values()) \
+            if own is not None and own.kind == "raid" else False
+
     def member_died(self, i: int) -> None:
         H = self.sim.H
         gid = int(H.group[i])
@@ -370,7 +380,7 @@ class Social:
                 g.broadcast = bool((sim.world.b["radio"][b] >= 2 or H.radio[L] == 2) and
                                    (float(H.sociability[L]) >= 5.5 or g.gate_skill > 0))
             for p in ppl:
-                if H.group[p] != g.gid:
+                if H.group[p] != g.gid and not (sim.rule.on and self.leads_elsewhere(p, g)):
                     self.join(g.gid, p)
             self.safe_places[b] = {"gid": g.gid, "gate": g.gate_skill}
             sim.log.ev("enclave", g=g.gid, a=g.leader, bld=b, size=len(g.members), gate=g.gate_skill)

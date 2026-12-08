@@ -280,6 +280,7 @@ rule:                             # how a group is run (rule.py)
   challenge_min_adults: 6         # adults at home before anyone makes a play for power
   ambition_leadership: 5.5        # a rival has this much leadership (or nerve 6 and violence 5)
   court_min_days: 4               # a group this new has nobody making a play for it yet
+  court_relog_days: 12            # the same rival against the same leader is news again after this
   court_per_day: 3                # people a rival works on each day
   court_trust: 0.35               # trust each of them gains in the rival
   court_days: 2                   # courting before a challenge
@@ -293,6 +294,7 @@ rule:                             # how a group is run (rule.py)
   succession_gap: 1.2             # ...between heirs this close in standing...
   succession_min_backers: 2       # ...each with at least this many backing them
   shaken_days: 5                  # a leader who loses people on a raid looks weak this long
+  away_days: 3                    # an enclave whose leader hasn't been home this long (not raiding) picks another
 
 story:
   near_miss_m: 20

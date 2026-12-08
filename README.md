@@ -341,7 +341,10 @@ or (if either is violent) a killing. A leader's death with two near-equal heirs,
 each with backers, is a contested succession, and the loser may leave with
 their people. A leader out on a raid or a clearing party stays the leader:
 whoever minds the place hands it back when they return, and the group picks a
-successor if they don't. The events are `rule`, `courting`, `challenge`, `vote`
+successor if they don't. An enclave's leader who is out (scavenging, say)
+heads back to their people once it is safe to move, is a visitor rather than a
+recruit in anyone else's house or enclave, and is replaced after 3 days
+without coming home. The events are `rule`, `courting`, `challenge`, `vote`
 and `succession` (and `split` with a `why`). `-s rule.enabled=false` turns it off
 and gives the same run as before, byte for byte.
 

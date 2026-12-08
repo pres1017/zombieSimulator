@@ -104,6 +104,8 @@ class Rule:
                 self._after_succession(g)
                 if g.gid not in soc.groups:
                     continue
+            if g.kind == "enclave" and self._gone_too_long(g):
+                continue
             self._group(g)
 
     def _place(self, g) -> int:
@@ -166,9 +168,12 @@ class Rule:
             mutual /= max(1, pairs)
             top = max((self.standing(m, judges) for m in others), default=0.0)
             kind = sum(float(H.compassion[m]) + float(H.sociability[m]) for m in adults) / (2 * len(adults))
-            if len(adults) >= 5 and mutual >= float(cfg.council_trust) and S_L - top < float(cfg.council_gap) \
-                    and kind >= float(cfg.council_kindness) and float(H.compassion[L]) >= 6.0 \
-                    and float(H.leadership[L]) < float(cfg.council_max_leadership):
+            # harder to start a council than to keep one going
+            slack = 1.0 if old == "council" else 0.0
+            if len(adults) >= 5 and mutual >= float(cfg.council_trust) - 0.3 * slack \
+                    and S_L - top < float(cfg.council_gap) + 0.7 * slack \
+                    and kind >= float(cfg.council_kindness) - 0.4 * slack and float(H.compassion[L]) >= 6.0 - slack \
+                    and float(H.leadership[L]) < float(cfg.council_max_leadership) + slack:
                 new = "council"
             else:
                 new = "strong"
@@ -223,7 +228,11 @@ class Rule:
                    else "looks out for people" if float(H.compassion[R]) >= 6.0
                    else "promises things will be different")
             g.court_how = how
-            sim.log.ev("courting", g=g.gid, a=R, b=L, bld=b, how=how, support=round(S_L, 1), rival=round(S_R, 1))
+            if g.courted is None:
+                g.courted = {}
+            if sim.tick - g.courted.get((R, L), -10 ** 9) > int(cfg.court_relog_days) * sim.ticks_per_day:
+                sim.log.ev("courting", g=g.gid, a=R, b=L, bld=b, how=how, support=round(S_L, 1), rival=round(S_R, 1))
+            g.courted[(R, L)] = sim.tick
         # winning people over, a few a day
         how = getattr(g, "court_how", "promises things will be different")
         pool = [m for m in adults if m not in (L, R) and soc.get(m, L) < 6.5]
@@ -459,6 +468,28 @@ class Rule:
             return                          # the succession line says it
         sim.log.ev("new_leader", g=g.gid, a=new, old=A, why="died on the raid" if not H.alive[A] else "never came back",
                    acting=acting if acting != new else None)
+
+    def _gone_too_long(self, g) -> bool:
+        """An enclave's leader who hasn't been home for days (and isn't on a raid) is replaced."""
+        sim = self.sim
+        H = sim.H
+        L = int(g.leader)
+        if not H.alive[L] or (H.b[L] == g.base_b and H.mode[L] == M_INSIDE):
+            g.leader_out_since = -1
+            return False
+        if getattr(g, "leader_out_since", -1) < 0:
+            g.leader_out_since = sim.tick
+            return False
+        if sim.tick - g.leader_out_since < int(self.cfg.away_days) * sim.ticks_per_day:
+            return False
+        g.leader_out_since = -1
+        soc = sim.social
+        soc._quiet_leaders = True
+        soc.leave(L, quiet=True)
+        soc._quiet_leaders = False
+        if g.gid in soc.groups and g.leader != L:
+            sim.log.ev("new_leader", g=g.gid, a=g.leader, old=L, why="stayed away")
+        return True
 
     def raid_lost(self, parent, lost: int) -> None:
         if parent is not None and lost:

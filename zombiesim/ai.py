@@ -247,6 +247,9 @@ class AI:
         else:
             # outdoors with nothing chasing: get inside somewhere
             add(A_STAY, 2.0 + c.danger, 0)
+        # an enclave's leader away from it heads back to their people (rule.py)
+        if c.in_enclave and c.leader and c.group.base_b >= 0 and c.b != c.group.base_b and sim.rule.on:
+            add(A_SEEK_SAFE, 5.0 * (1.0 if c.danger < 3 else 0.5), req_out - 1.0, c.group.base_b)
 
         # family
         if c.family_apart and c.days < 6:

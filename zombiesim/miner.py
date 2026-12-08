@@ -438,7 +438,10 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
             return None                     # the split line itself says who went with them
         return f"Leads {'an' if what[0] in 'aeiou' else 'a'} {what} of {n}."
     if k == "new_leader":
-        return f"{nm(e['a'])} takes charge."
+        old = nm(e["old"]) if e.get("old") is not None else "the leader"
+        why = {"died on the raid": f": {old} died on the raid", "never came back": f": {old} never came back from the raid",
+               "stayed away": f": {old} hasn't been home in days"}.get(e.get("why"), "")
+        return f"{nm(e['a'])} takes charge{why}."
     if k == "group_leave" and e["a"] == me:
         return f"Leaves the group ({e.get('why') or 'goes their own way'})."
     if k == "turned_back":

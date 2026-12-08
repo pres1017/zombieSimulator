@@ -1201,3 +1201,17 @@ def test_rule_switched_off_does_nothing():
     s.kill(members[0], D_KILLED)
     assert not any(s.log.counts.get(k) for k in ("rule", "courting", "challenge", "vote", "succession"))
     assert g.style == ""
+
+
+def test_an_enclave_leader_away_from_home_is_a_visitor_elsewhere_and_is_replaced_if_gone_for_days():
+    s = small_sim()
+    H = s.H
+    g, members, base = _hungry_enclave(s, n=10, food_per_head=200.0)
+    L = members[0]
+    assert s.social.leads_elsewhere(L) and not s.social.leads_elsewhere(L, g)
+    assert not s.social.leads_elsewhere(members[1])
+    away = int(s.world.residences[60])
+    s.move_inside(L, away, 0)
+    assert not s.rule._gone_too_long(g)          # just left: the clock starts
+    s.tick += 4 * s.ticks_per_day
+    assert s.rule._gone_too_long(g) and g.leader != L and H.group[L] < 0
