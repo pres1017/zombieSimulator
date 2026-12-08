@@ -416,6 +416,44 @@ steps 4-7 carry over; only the drawing code changes. Not needed for a game
 engine: Unity or Godot exports would bring a separate toolchain, large
 downloads, and a poor fit with the Python server.
 
+### Decision (December 2026): stay on the canvas
+
+Steps 1-7 are built (commits e06052f, 04a7296, 9066eba). Measured on full
+Navarro at day 20 (57,200 people, 31,873 buildings), in the browser pane, the
+median time to draw a frame:
+
+| view                                     | still   | panning |
+|------------------------------------------|---------|---------|
+| county, flat                             | 8.6 ms  | 13.8 ms |
+| town (0.3 px/m), flat                    | 6.1 ms  | 27.7 ms |
+| Corsicana close in (3 px/m), flat        | 2.2 ms  | 8.3 ms  |
+| Corsicana close in, tilted (151 items)   | 2.6 ms  | 8.7 ms  |
+| town scale tilted, "3D+" (~2,900 items)  | 11-13 ms| 25 ms   |
+
+The tilt costs almost nothing over the flat view, and every view stays inside
+a 30 fps frame (most inside 60). The slow cases are the same in both views:
+redrawing the ground canvas every frame while panning. So WebGL is not needed
+now. The cheaper fixes come first if panning ever needs to be smoother: draw
+the ground canvas with a margin and only redraw it when a pan leaves the
+margin; draw it in a worker (OffscreenCanvas).
+
+Revisit WebGL (deck.gl first) for: a phone viewer; lifting the ground and
+everything on it by the terrain (meshes, not a flat shaded image); counties
+several times Navarro's size; or drawing tens of thousands of figures at once.
+
+What differs from the plan above:
+- A storey is 3.2 m (as sight.py counts it) plus 1 m of roof, not 3.5 m.
+- The tilt eases over about 120 ms, not 300; the ground canvas is redrawn
+  while it does (fast enough, see above).
+- The ground stays flat with the hill shading on it (step 7.4's fallback):
+  Navarro's ground varies by about 100 m over 30 km, so lifting would show
+  almost nothing at street level.
+- Picking uses what the last frame drew (figures, cars, building walls and
+  roofs, the people inside a cut-away building), nearest first.
+- Up close, labels and captions are drawn upright on the screen at their
+  projected points; the followed person and their name are drawn over the
+  buildings, the person as a faint figure.
+
 ---
 
 ## Checking the simulation is unchanged
