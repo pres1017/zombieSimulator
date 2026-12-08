@@ -280,7 +280,47 @@ until D is in.
   under strain should break along its trust lines: a faction leaves together
   behind its own leader, taking (or fighting over) a share of the food.
 
-### D. How a group is run
+### D. How a group is run (done: `rule.py`)
+
+Done, tested on East Navarro, with a switch (`rule.enabled=false`) that gives
+the C-only run byte for byte. Across 12 seeds: 225 changes of rule (14
+councils and 19 rules by fear from the start; 21 starving councils handed
+power to someone promising to fix it), 466 rivals courting a group, 100
+challenges (58 coups, 2 leaders killed, 14 splits, 12 exiles, 14
+backdowns), 290 votes (raids pass 59 of 131, throwing someone out 40 of
+115, clearings 30 of 44), and 63 contested successions.
+
+| 12 seeds, East Navarro | C only (D off) | C and D |
+|---|---|---|
+| median alive | 9.2% | 10.9% |
+| middle half | 7.4-35.6% | 8.0-67.3% |
+| the dead gone | 4 | 3 |
+| median escaped | 2,120 | 1,952 |
+| enclaves formed | 200 | 227 |
+| enclave leader changes | 477 (2.4 each) | 581 (2.6 each) |
+
+Outcomes are within the spread of chance. Leader churn did not fall, but it
+changed: with D off most changes were silent (the leader joined a raid, a
+family that took them in, or a new enclave where they sheltered, and the
+group's leadership moved without a word). With D on, every change has an
+event and a reason, about 140 of them are politics on purpose (coups,
+successions, councils handing over), and the rest are deaths and leaders
+who don't come home: 105 "never came back" from a raid, 68 "stayed away"
+3 days, 46 "died on the raid". Still open: why so many raid leaders are
+alive but not back with their party when it gets home.
+
+What went in, beyond the list below: a leader out on a raid or clearing
+stays the leader (someone minds the place); an enclave leader elsewhere is a
+visitor, not absorbed into another enclave or family, heads home when it's
+safe, and is replaced after 3 days away; a raid party that scatters still
+belongs to its enclave. Councils need relationships to grow, and trust
+between people sheltering together barely moves from where strangers start
+(3.5 against 3.0), so councils come from kind, sociable groups with nobody
+standing out rather than from trust built up over weeks: that is the next
+thing to fix for group dynamics.
+
+The plan as written:
+
 
 Groups shouldn't all be cults. How a group is run should come out of who is
 in it and how they feel about each other, and change under pressure:
