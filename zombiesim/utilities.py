@@ -451,11 +451,14 @@ class Utilities:
                 sim.log.ev("water_back", note="water comes back on in town")
 
     # ------------------------------------------------------------ output
-    def summary(self) -> dict:
+    def summary(self, final: bool = True) -> dict:
+        """The utilities' story. `final` (the end of the run) also closes the outages still open;
+        mid-run (progress.json) it only reads."""
         sim = self.sim
-        for f in list(self._open):
-            t0, cause = self._open.pop(f)
-            self.outages.append([f, t0, None, cause])
+        if final:
+            for f in list(self._open):
+                t0, cause = self._open.pop(f)
+                self.outages.append([f, t0, None, cause])
         tpd = sim.ticks_per_day
         return {
             "mode": self.mode, "presence": round(self.presence, 2), "stress_end": round(self.stress, 3),

@@ -7,6 +7,11 @@ The first time a run is opened its event log is indexed into a SQLite file
 for everything that happened in an hour, without re-reading the log. The
 page itself is static (viewer/static) and talks to a small JSON/binary API:
 
+A run that is still going (progress.json, no summary.json yet) opens live:
+a background thread indexes each new piece of the event log as events.idx
+lists it, and picks up new frames, until the run ends; then it loads the
+life summaries and the run is like any other.
+
   /api/meta              run summary, timing, towns, POIs, exits
   /api/roads.bin         float32 [x1, y1, x2, y2, class] per road segment
   /api/buildings.bin     float32 [x, y, type] per building
@@ -35,6 +40,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from ..constants import A_NAMES, B_NAMES
+from ..events import frame_files, load_frames, read_index, read_members
 from ..miner import (Gazetteer, _sentence, _who, collapse_doors, combat_sentence, mine_run, mood_sentence, raid_end_text,
                      RAID_WHY)
 
@@ -63,11 +69,66 @@ NOTE_KINDS = {"outside", "storm", "blackouts", "plant_off", "plant_on", "water_b
               "fuel_delivery", "quit_post"}
 
 
+SCHEMA = """
+    CREATE TABLE info (k TEXT PRIMARY KEY, v TEXT);
+    CREATE TABLE ev (id INTEGER PRIMARY KEY, t INTEGER, k TEXT, j TEXT);
+    CREATE TABLE evp (p INTEGER, e INTEGER);
+    CREATE TABLE people (id INTEGER PRIMARY KEY, j TEXT);
+    CREATE TABLE lives (id INTEGER PRIMARY KEY, j TEXT);
+    CREATE TABLE zmap (z INTEGER PRIMARY KEY, p INTEGER, t INTEGER);
+"""
+INDEXES = """
+    CREATE INDEX ev_t ON ev(t);
+    CREATE INDEX evp_p ON evp(p);
+"""
+SKIP_PER_PERSON = {"learn", "near_miss"}          # too many to be worth indexing per person
+
+
+def index_lines(c: sqlite3.Connection, lines, n: int, verbose: bool = False) -> int:
+    """Insert log lines into ev / evp / zmap, numbering events on from n. Returns the new n."""
+    rows, prow, zrows = [], [], []
+    for line in lines:
+        if not line.strip():
+            continue
+        e = json.loads(line)
+        k = e["k"]
+        n += 1
+        rows.append((n, e["t"], k, line.rstrip("\n")))
+        if k not in SKIP_PER_PERSON or e.get("via") in ("radio", "smoke"):
+            for p in set(_who(e)):
+                prow.append((p, n))
+        if k in ("turned", "rose") and "z" in e:
+            zrows.append((e["z"], e["a"], e["t"]))
+        if len(rows) >= 200_000:
+            c.executemany("INSERT INTO ev VALUES (?,?,?,?)", rows)
+            c.executemany("INSERT INTO evp VALUES (?,?)", prow)
+            rows, prow = [], []
+            if verbose:
+                print(f"  {n:,} events", flush=True)
+    c.executemany("INSERT INTO ev VALUES (?,?,?,?)", rows)
+    c.executemany("INSERT INTO evp VALUES (?,?)", prow)
+    c.executemany("INSERT OR REPLACE INTO zmap VALUES (?,?,?)", zrows)
+    return n
+
+
+def _read_json(p: Path, tries: int = 20):
+    for k in range(tries):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except (PermissionError, json.JSONDecodeError):     # being replaced just now
+            if k == tries - 1:
+                raise
+            time.sleep(0.05)
+
+
 class Run:
-    def __init__(self, run_dir: Path, rebuild: bool = False):
+    def __init__(self, run_dir: Path, rebuild: bool = False, follow: bool = True):
         self.dir = Path(run_dir)
         self.meta = json.loads((self.dir / "world.json").read_text(encoding="utf-8"))
-        self.summary = json.loads((self.dir / "summary.json").read_text(encoding="utf-8"))
+        self.live = not (self.dir / "summary.json").exists()
+        if self.live and not (self.dir / "progress.json").exists():
+            raise FileNotFoundError(f"{self.dir} has neither summary.json (a finished run) nor progress.json (a live one)")
+        self.summary = _read_json(self.dir / ("progress.json" if self.live else "summary.json"))
         s = self.summary
         self.tick_minutes = float(s.get("tick_minutes", 5))
         self.start_hour = float(s.get("start_hour", 20))
@@ -82,23 +143,44 @@ class Run:
         self.db_path = self.dir / "viewer.db"
         self._local = threading.local()
         self._day_cache: OrderedDict = OrderedDict()
+        self._part_cache: OrderedDict = OrderedDict()
         self._lock = threading.Lock()
-        if rebuild or not self._db_ok():
+        # a live run: the newest tick whose frames and events the page can have (progress.json's tick
+        # once the log pieces up to it are indexed)
+        self.frontier = -1
+        if self.live:
+            self._open_live_db(rebuild)
+        elif rebuild or not self._db_ok():
             self.build_db()
         self.names = {}
         self.ages = {}
         for pid, j in self.db().execute("SELECT id, j FROM people"):
             r = json.loads(j)
             self.names[pid] = r["name"]
-        self.frame_days = sorted(int(p.stem[4:]) for p in (self.dir / "frames").glob("day_*.npz"))
+        self._scan_frames()
+        if self.live:
+            c = sqlite3.connect(self.db_path, timeout=30)
+            c.execute("PRAGMA synchronous=OFF")
+            print("a run still going: following it as it's written", flush=True)
+            self.refresh(c)                   # what's on disk already, before the page asks
+            c.close()
+            if self.live and follow:
+                threading.Thread(target=self._follow, name="live-index", daemon=True).start()
+
+    def _scan_frames(self) -> None:
+        self.frames = frame_files(self.dir / "frames")
+        self.frame_days = list(self.frames)
 
     # ------------------------------------------------------------ database
     def db(self) -> sqlite3.Connection:
         c = getattr(self._local, "db", None)
         if c is None:
-            c = sqlite3.connect(self.db_path, check_same_thread=False)
+            c = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30)
             self._local.db = c
         return c
+
+    def _info(self, c: sqlite3.Connection) -> dict:
+        return dict(c.execute("SELECT k, v FROM info").fetchall())
 
     def _db_ok(self) -> bool:
         if not self.db_path.exists():
@@ -107,11 +189,89 @@ class Run:
             return False
         try:
             c = sqlite3.connect(self.db_path)
-            v = c.execute("SELECT v FROM info WHERE k='version'").fetchone()
+            info = self._info(c)
             c.close()
-            return v is not None and int(v[0]) == DB_VERSION
-        except sqlite3.Error:
+            return int(info.get("version", -1)) == DB_VERSION and info.get("live", "0") == "0"
+        except (sqlite3.Error, ValueError):
             return False
+
+    # ------------------------------------------------------------ a run still going
+    def _open_live_db(self, rebuild: bool) -> None:
+        """The index of a live run: built as the log grows (WAL, so pages read while it's written).
+        Opening the viewer again mid-run carries on from where the last one left off."""
+        if not rebuild and self.db_path.exists():
+            try:
+                c = sqlite3.connect(self.db_path)
+                info = self._info(c)
+                c.close()
+                if int(info.get("version", -1)) == DB_VERSION and info.get("live") == "1":
+                    return
+            except (sqlite3.Error, ValueError):
+                pass
+        for suf in ("", "-wal", "-shm"):
+            p = Path(str(self.db_path) + suf)
+            if p.exists():
+                p.unlink()
+        c = sqlite3.connect(self.db_path)
+        c.execute("PRAGMA journal_mode=WAL")
+        c.executescript(SCHEMA + INDEXES)
+        c.executemany("INSERT INTO info VALUES (?,?)", [("version", str(DB_VERSION)), ("live", "1"),
+                                                         ("members", "0"), ("n", "0")])
+        with gzip.open(self.dir / "people.jsonl.gz", "rt", encoding="utf-8") as f:
+            c.executemany("INSERT INTO people VALUES (?,?)", ((json.loads(l)["id"], l.strip()) for l in f))
+        c.commit()
+        c.close()
+
+    def _follow(self) -> None:
+        c = sqlite3.connect(self.db_path, timeout=30)
+        c.execute("PRAGMA synchronous=OFF")      # an index we can rebuild: no waiting on the disk
+        while True:
+            try:
+                if self.refresh(c):
+                    print("the run has finished; the viewer has all of it", flush=True)
+                    return
+            except Exception as ex:                       # keep following; say why it missed a beat
+                print(f"live: {type(ex).__name__}: {ex}", flush=True)
+            time.sleep(1.0)
+
+    def refresh(self, c: sqlite3.Connection) -> bool:
+        """Index the pieces of the log written since last time, pick up new frames and progress.
+        Returns True once the run is over and everything is in."""
+        prog = _read_json(self.dir / "progress.json")
+        done = not prog.get("running", True) and (self.dir / "summary.json").exists()
+        self.index_new(c)                 # everything up to prog's tick is in events.idx by now
+        self._scan_frames()
+        self.summary = prog
+        self.frontier = int(prog.get("tick", -1))
+        if not done:
+            return False
+        if (self.dir / "lives.jsonl.gz").exists():
+            with gzip.open(self.dir / "lives.jsonl.gz", "rt", encoding="utf-8") as f:
+                c.executemany("INSERT OR REPLACE INTO lives VALUES (?,?)", ((json.loads(l)["id"], l.strip()) for l in f))
+        c.execute("UPDATE info SET v='0' WHERE k='live'")
+        c.commit()
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self.summary = _read_json(self.dir / "summary.json")
+        self.live = False
+        return True
+
+    def index_new(self, c: sqlite3.Connection) -> int:
+        """Index the log pieces listed in events.idx and not yet in the database. Returns how many."""
+        info = self._info(c)
+        k, n = int(info["members"]), int(info["n"])
+        new = read_index(self.dir)[k:]
+        if not new:
+            return 0
+        with open(self.dir / "events.jsonl.gz", "rb") as f:
+            for r in new:
+                text = read_members(f, int(r["o"]), int(r["n"])).decode("utf-8")
+                n = index_lines(c, text.splitlines(), n)
+                k += 1
+        # one transaction for all of it (the count of pieces with them, so a restart carries on right)
+        c.execute("UPDATE info SET v=? WHERE k='members'", (str(k),))
+        c.execute("UPDATE info SET v=? WHERE k='n'", (str(n),))
+        c.commit()
+        return len(new)
 
     def build_db(self) -> None:
         t0 = time.time()
@@ -120,46 +280,15 @@ class Run:
         if tmp.exists():
             tmp.unlink()
         c = sqlite3.connect(tmp)
-        c.executescript("""
-            PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
-            CREATE TABLE info (k TEXT PRIMARY KEY, v TEXT);
-            CREATE TABLE ev (id INTEGER PRIMARY KEY, t INTEGER, k TEXT, j TEXT);
-            CREATE TABLE evp (p INTEGER, e INTEGER);
-            CREATE TABLE people (id INTEGER PRIMARY KEY, j TEXT);
-            CREATE TABLE lives (id INTEGER PRIMARY KEY, j TEXT);
-            CREATE TABLE zmap (z INTEGER PRIMARY KEY, p INTEGER, t INTEGER);
-        """)
-        rows, prow, zrows = [], [], []
-        n = 0
-        skip = {"learn", "near_miss"}          # too many to be worth indexing per person
+        c.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + SCHEMA)
         with gzip.open(self.dir / "events.jsonl.gz", "rt", encoding="utf-8") as f:
-            for line in f:
-                e = json.loads(line)
-                k = e["k"]
-                n += 1
-                rows.append((n, e["t"], k, line.rstrip("\n")))
-                if k not in skip or e.get("via") in ("radio", "smoke"):
-                    for p in set(_who(e)):
-                        prow.append((p, n))
-                if k in ("turned", "rose") and "z" in e:
-                    zrows.append((e["z"], e["a"], e["t"]))
-                if len(rows) >= 200_000:
-                    c.executemany("INSERT INTO ev VALUES (?,?,?,?)", rows)
-                    c.executemany("INSERT INTO evp VALUES (?,?)", prow)
-                    rows, prow = [], []
-                    print(f"  {n:,} events", flush=True)
-        c.executemany("INSERT INTO ev VALUES (?,?,?,?)", rows)
-        c.executemany("INSERT INTO evp VALUES (?,?)", prow)
-        c.executemany("INSERT OR REPLACE INTO zmap VALUES (?,?,?)", zrows)
+            n = index_lines(c, f, 0, verbose=True)
         with gzip.open(self.dir / "people.jsonl.gz", "rt", encoding="utf-8") as f:
             c.executemany("INSERT INTO people VALUES (?,?)", ((json.loads(l)["id"], l.strip()) for l in f))
         if (self.dir / "lives.jsonl.gz").exists():
             with gzip.open(self.dir / "lives.jsonl.gz", "rt", encoding="utf-8") as f:
                 c.executemany("INSERT INTO lives VALUES (?,?)", ((json.loads(l)["id"], l.strip()) for l in f))
-        c.executescript("""
-            CREATE INDEX ev_t ON ev(t);
-            CREATE INDEX evp_p ON evp(p);
-        """)
+        c.executescript(INDEXES)
         c.execute("INSERT INTO info VALUES ('version', ?)", (str(DB_VERSION),))
         c.commit()
         c.close()
@@ -175,7 +304,10 @@ class Run:
             "water_cell": m["water_cell"], "towns": m["towns"], "exits": m["exits"], "lake": m.get("lake", {}),
             "pois": {k: {"id": v, "x": float(self.bx[v]), "y": float(self.by[v]), "name": self.gz.building(v)}
                      for k, v in m["pois"].items()},
-            "seed": s["seed"], "population": s["population"], "ticks": s["ticks"], "curve": s["curve"],
+            "seed": s["seed"], "population": s["population"], "curve": s["curve"],
+            # a live run: the ticks the page can show so far, and where the run means to stop
+            "ticks": self.frontier + 1 if self.live else s["ticks"], "planned_ticks": s.get("ticks"),
+            "live": self.live, "running": bool(s.get("running", False)) if self.live else False,
             "counters": s["counters"], "power_fail_day": s.get("power_fail_day"), "water_fail_day": s.get("water_fail_day"),
             "tick_minutes": self.tick_minutes, "start_hour": self.start_hour, "snap_every": self.snap_every,
             "ticks_per_day": self.ticks_per_day, "frame_days": self.frame_days,
@@ -285,10 +417,17 @@ class Run:
         """Convert every day of frames to the page's binary format, in the background."""
         def work():
             for d in self.frame_days:
-                self.day_bin(d, keep=False)
+                if self._day_done(d):
+                    self.day_bin(d, keep=False)
         threading.Thread(target=work, daemon=True).start()
 
-    def day_bin(self, d: int, keep: bool = True) -> bytes:
+    def _day_done(self, d: int) -> bool:
+        """A day whose frames won't change: any day of a finished run; in a live run, days before the newest."""
+        return not self.live or (bool(self.frame_days) and d < self.frame_days[-1])
+
+    def day_bin(self, d: int, keep: bool = True, after: int = -1) -> bytes:
+        if not self._day_done(d) or after >= 0:
+            return self._convert_day(d, after)  # still being written: read fresh (only what's new)
         with self._lock:
             hit = self._day_cache.get(d)
             if hit is not None:
@@ -310,19 +449,40 @@ class Run:
                     self._day_cache.popitem(last=False)
         return out
 
-    def _convert_day(self, d: int) -> bytes:
-        p = self.dir / "frames" / f"day_{d:03d}.npz"
-        if not p.exists():
+    def _load_day(self, paths) -> dict:
+        """A day's frames. Hourly parts never change once written, so each is read once."""
+        if len(paths) == 1 and not self.live:
+            return load_frames(paths)
+        out = {}
+        for p in paths:
+            with self._lock:
+                arr = self._part_cache.get(p)
+            if arr is None:
+                arr = load_frames([p])
+                with self._lock:
+                    self._part_cache[p] = arr
+                    while len(self._part_cache) > 96:
+                        self._part_cache.popitem(last=False)
+            out.update(arr)
+        return out
+
+    def _convert_day(self, d: int, after: int = -1) -> bytes:
+        paths = self.frames.get(d)
+        if not paths:
             return np.zeros(1, np.int32).tobytes()
-        f = np.load(p)
-        ticks = sorted({int(k[2:]) for k in f.files if k[0] in "hz"})
+        f = self._load_day(paths)
+        if self.live:                           # only up to what the events are indexed for
+            f = {k: v for k, v in f.items() if int(k[2:]) <= self.frontier}
+        if after >= 0:                          # the frames after one the page already has
+            f = {k: v for k, v in f.items() if int(k[2:]) > after}
+        ticks = sorted({int(k[2:]) for k in f if k[0] in "hz"})
         if not ticks:
             return np.zeros(6, np.int32).tobytes()
         t0 = ticks[0]
 
         def get(prefix, t, cols):
             key = f"{prefix}_{t}"
-            if key in f.files:
+            if key in f:
                 a = f[key].astype(np.int32)
                 return a.reshape(-1, a.shape[1] if a.ndim == 2 and a.shape[1] else cols)
             return np.zeros((0, cols), np.int32)
@@ -548,6 +708,8 @@ class Run:
         return out
 
     def top(self) -> list:
+        if self.live:                 # the miner reads the whole run (summary, lives): it waits for the end
+            return []
         cache = self.dir / "viewer_top.json"
         if cache.exists() and cache.stat().st_mtime >= (self.dir / "events.jsonl.gz").stat().st_mtime:
             return json.loads(cache.read_text(encoding="utf-8"))
@@ -592,7 +754,8 @@ def make_handler(run: Run):
                 if path == "/api/water.bin":
                     return self._send(run.water_bin(), "application/octet-stream")
                 if path.startswith("/api/day/"):
-                    return self._send(run.day_bin(int(path.rsplit("/", 1)[1])), "application/octet-stream")
+                    after = int(qs.get("after", ["-1"])[0])
+                    return self._send(run.day_bin(int(path.rsplit("/", 1)[1]), after=after), "application/octet-stream")
                 if path == "/api/events":
                     return self._json(run.events(int(qs["t0"][0]), int(qs["t1"][0])))
                 if path.startswith("/api/person/"):

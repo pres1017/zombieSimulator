@@ -71,6 +71,9 @@ button, select, input { font: inherit; color: inherit; }
 #transport button { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 4px 9px; cursor: pointer; }
 #transport button:hover { border-color: #46505a; }
 #transport button.primary { min-width: 64px; background: #2a3a2e; border-color: #3d5743; }
+#livestate { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.livedot { color: #ff5a4a; font-weight: 600; letter-spacing: .04em; }
+#transport button#live { color: #ff8c7a; }
 .speed { margin-left: auto; color: var(--muted); display: flex; gap: 6px; align-items: center; }
 select { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 3px 4px; }
 #scrub { position: relative; height: 46px; margin: 8px 0 4px; }

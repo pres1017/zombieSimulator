@@ -15,8 +15,11 @@ const S = {
   showInf: false, showEv: true, showSound: true, showHeat: true, showNight: true, showCap: true, reel: null,
   base: null, baseKey: "", lastUi: 0, lastPanelTick: -1e9,
   fields: null,
+  gen: 0, rate: 0, rateHist: [], capped: 0,   // a live run: data generation, arrival rate (sim min/s), speed cap
 };
 const EV_BLOCK = 72;
+const LIVE_MARGIN = 6;      // a live run never plays closer than this (30 sim minutes) to the newest data
+const LIVE_LAG = 24;        // and, keeping up with it, aims to be this far (2 sim hours) behind
 const MARK_COLOR = {
   bitten: "#ff5a4a", death: "#9aa0a6", turned: "#d0473a", rose: "#d0473a", crash: "#ffd166",
   drowned: "#4ea8de", escaped: "#ffffff", lure: "#b5e48c", offroad: "#ffd166", breach: "#ff8c42",
@@ -95,24 +98,11 @@ async function getBin(u) { const r = await fetch(u); if (!r.ok) throw new Error(
 function loadDay(d) {
   if (S.days.has(d)) return Promise.resolve(S.days.get(d));
   if (S.dayLoads.has(d)) return S.dayLoads.get(d);
+  const gen = S.gen;
   const p = getBin(`/api/day/${d}`).then((buf) => {
-    const a = new Int32Array(buf);
-    let p = 0;
-    const n = a[p++] || 0, hc = a[p++] || 6, zc = a[p++] || 5, bc = a[p++] || 6, sc = a[p++] || 4, pc = a[p++] || 3;
-    S.hc = hc; S.zc = zc; S.hasB = hc >= 9;
-    const frames = [];
-    for (let i = 0; i < n; i++) {
-      const t = a[p++], nh = a[p++], nz = a[p++], nb = a[p++], ns = a[p++], nc = a[p++];
-      const h = a.subarray(p, p + nh * hc); p += nh * hc;
-      const z = a.subarray(p, p + nz * zc); p += nz * zc;
-      const b = a.subarray(p, p + nb * bc); p += nb * bc;
-      const s = a.subarray(p, p + ns * sc); p += ns * sc;
-      const c = a.subarray(p, p + nc * pc); p += nc * pc;    // corners turned since the last frame
-      frames.push({ t, h, z, b, s, c, hc, zc, bc, sc });
-    }
-    const day = { d, frames };
-    S.days.set(d, day);
-    S.dayLoads.delete(d);
+    const day = { d, frames: parseFrames(buf) };
+    if (gen === S.gen) S.days.set(d, day);
+    if (S.dayLoads.get(d) === p) S.dayLoads.delete(d);
     if (S.days.size > 8) {
       for (const k of S.days.keys()) { if (Math.abs(k - d) > 3) { S.days.delete(k); break; } }
     }
@@ -120,6 +110,33 @@ function loadDay(d) {
   });
   S.dayLoads.set(d, p);
   return p;
+}
+
+function parseFrames(buf) {
+  const a = new Int32Array(buf);
+  let p = 0;
+  const n = a[p++] || 0, hc = a[p++] || 6, zc = a[p++] || 5, bc = a[p++] || 6, sc = a[p++] || 4, pc = a[p++] || 3;
+  if (n) { S.hc = hc; S.zc = zc; S.hasB = hc >= 9; }
+  const frames = [];
+  for (let i = 0; i < n; i++) {
+    const t = a[p++], nh = a[p++], nz = a[p++], nb = a[p++], ns = a[p++], nc = a[p++];
+    const h = a.subarray(p, p + nh * hc); p += nh * hc;
+    const z = a.subarray(p, p + nz * zc); p += nz * zc;
+    const b = a.subarray(p, p + nb * bc); p += nb * bc;
+    const s = a.subarray(p, p + ns * sc); p += ns * sc;
+    const c = a.subarray(p, p + nc * pc); p += nc * pc;    // corners turned since the last frame
+    frames.push({ t, h, z, b, s, c, hc, zc, bc, sc });
+  }
+  return frames;
+}
+// a live run's newest day: fetch only the frames after the last one held, and add them on
+async function extendDay(d) {
+  const day = S.days.get(d);
+  if (!day || !day.frames.length) { S.days.delete(d); return; }
+  const last = day.frames[day.frames.length - 1].t;
+  const more = parseFrames(await getBin(`/api/day/${d}?after=${last}`));
+  if (S.days.get(d) !== day) return;
+  for (const fr of more) if (fr.t > day.frames[day.frames.length - 1].t) day.frames.push(fr);
 }
 
 function newState() {
@@ -234,8 +251,10 @@ function soundsBetween(t0, t1) {
 function evBlock(b) {
   if (S.evBlocks.has(b)) return S.evBlocks.get(b);
   if (!S.evLoads.has(b) && b >= 0 && b * EV_BLOCK <= S.maxTick) {
+    const gen = S.gen;
     S.evLoads.set(b, getJSON(`/api/events?t0=${b * EV_BLOCK}&t1=${b * EV_BLOCK + EV_BLOCK - 1}`).then((r) => {
-      S.evBlocks.set(b, r); S.evLoads.delete(b); S.lastPanelTick = -1e9;
+      if (gen === S.gen) S.evBlocks.set(b, r);
+      S.evLoads.delete(b); S.lastPanelTick = -1e9;
     }).catch(() => S.evLoads.delete(b)));
   }
   return null;
@@ -1090,8 +1109,23 @@ function loop(ts) {
   const dt = Math.min(0.1, (ts - lastTs) / 1000 || 0);
   lastTs = ts;
   if (S.playing && !S.busy && S.A && S.A.t >= 0) {
-    S.tick = Math.min(S.maxTick, S.tick + S.speed * (60 / dtMin()) * dt);
-    if (S.tick >= S.maxTick) setPlaying(false);
+    if (S.meta.live) {
+      // near the newest data, no faster than it arrives; at the edge, wait for more rather than stop
+      // within a day of the newest data, steer for a lag of LIVE_LAG: keep pace with the data as it
+      // arrives, a little faster when further back, slower when close
+      let sp = S.speed;
+      S.capped = 0;
+      const lag = S.maxTick - 1 - S.tick;
+      if (S.rate > 0 && lag < S.meta.ticks_per_day) {
+        const cap = Math.max(5 / 60, (S.rate / 60) * Math.min(1.5, Math.max(0.3, lag / LIVE_LAG)));
+        if (sp > cap) { sp = cap; S.capped = cap; }
+      }
+      const end = Math.max(0, S.maxTick - 1 - LIVE_MARGIN);
+      if (S.tick < end) S.tick = Math.min(end, S.tick + sp * (60 / dtMin()) * dt);
+    } else {
+      S.tick = Math.min(S.maxTick, S.tick + S.speed * (60 / dtMin()) * dt);
+      if (S.tick >= S.maxTick) setPlaying(false);
+    }
     if (S.reel && S.tick >= S.reel.until) nextBeat(1);
   }
   ensureFrames(S.tick);
@@ -1124,8 +1158,9 @@ function seek(t) {
 function updateUi() {
   $("clock").textContent = clockStr(S.tick);
   $("util").textContent = utilLine(S.tick);
-  $("slider").value = Math.round((S.tick / S.maxTick) * 1000);
+  $("slider").value = Math.round((S.tick / span()) * 1000);
   drawScale();
+  if (S.meta.live) liveBadge();
   if (S.A && S.A.t >= 0) {
     let liv = 0, inf = 0, dead = 0;
     const A = S.A;
@@ -1154,7 +1189,11 @@ function drawCurve() {
   if (!cur.length) return;
   const pop = S.meta.population;
   const zmax = Math.max(1, ...cur.map((r) => r.zombies));
-  const X = (t) => (t / S.maxTick) * W;
+  const X = (t) => (t / span()) * W;
+  if (S.meta.live) {            // not written yet
+    g.fillStyle = "rgba(255,255,255,0.05)";
+    g.fillRect(X(S.maxTick), 0, W - X(S.maxTick), H);
+  }
   const line = (key, col, max) => {
     g.strokeStyle = col; g.lineWidth = 1.5 * S.dpr; g.beginPath();
     g.moveTo(0, H - (key === "living" ? pop : 0) / max * (H - 2));
@@ -1174,6 +1213,10 @@ function drawCurve() {
 
 // ------------------------------------------------------------------ stories
 async function loadStories() {
+  if (S.meta.live) {
+    $("tab-stories").innerHTML = `<div class="pad muted">The story miner ranks lives once the run has finished. Until then, click anyone on the map to follow them, or find them by name.</div>`;
+    return;
+  }
   try {
     const top = await getJSON("/api/top");
     const el = $("tab-stories");
@@ -1578,8 +1621,9 @@ function bindInput() {
   $("fwd-hour").onclick = () => seek(S.tick + 12);
   $("back-day").onclick = () => seek(S.tick - 288);
   $("fwd-day").onclick = () => seek(S.tick + 288);
-  $("slider").oninput = (e) => seek((+e.target.value / 1000) * S.maxTick);
-  $("curve").onclick = (e) => { const r = e.target.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * S.maxTick); };
+  $("slider").oninput = (e) => seek((+e.target.value / 1000) * span());
+  $("curve").onclick = (e) => { const r = e.target.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * span()); };
+  $("live").onclick = goLive;
   $("t-inf").onchange = (e) => { S.showInf = e.target.checked; $("legend-inf").classList.toggle("hidden", !S.showInf); };
   $("t-events").onchange = (e) => { S.showEv = e.target.checked; };
   $("t-cap").onchange = (e) => { S.showCap = e.target.checked; };
@@ -1631,7 +1675,7 @@ async function boot() {
   S.A = newState(); S.B = newState();
   // which of the dead are something worse (from the run's `special` events)
   S.zkind = new Uint8Array(S.A.zl.length);
-  try { for (const [z, k] of await getJSON("/api/specials")) if (z < S.zkind.length) S.zkind[z] = k; } catch (e) { /* older server */ }
+  await loadSpecials();
   $("county").textContent = S.meta.name;
   $("seed").textContent = `· seed ${S.meta.seed} · ${S.meta.population.toLocaleString()} people`;
   document.title = `${S.meta.name}, seed ${S.meta.seed}`;
@@ -1643,5 +1687,66 @@ async function boot() {
   await ensureFrames(0);
   requestAnimationFrame(loop);
   loadStories();
+  if (S.meta.live) startLive();
+}
+
+// ------------------------------------------------------------------ a run still going
+// the timeline's length: where a live run means to stop, else where it stopped
+function span() { return (S.meta && S.meta.live && S.meta.planned_ticks) || S.maxTick; }
+async function loadSpecials() {
+  try { for (const [z, k] of await getJSON("/api/specials")) if (z < S.zkind.length) S.zkind[z] = k; } catch (e) { /* older server */ }
+}
+function fmtSpeed(h) { return h < 1 ? `${Math.round(h * 60)} min/s` : `${+h.toFixed(1)} h/s`; }
+function startLive() {
+  $("live").classList.remove("hidden");
+  $("livestate").classList.remove("hidden");
+  S.rateHist = [[performance.now(), S.maxTick]];
+  setTimeout(pollLive, 2000);
+}
+function goLive() {
+  seek(Math.max(0, S.maxTick - 1 - LIVE_LAG));
+  setPlaying(true);
+}
+async function pollLive() {
+  let m;
+  try { m = await getJSON("/api/meta"); } catch (e) { setTimeout(pollLive, 4000); return; }
+  const old = S.maxTick;
+  const now = performance.now();
+  if (m.ticks > old || !m.live) {
+    // frames and events at the old edge were partial: load them again
+    S.gen++;                // loads under way hold the old edge: used, not kept
+    const d0 = dayOf(Math.max(0, old - 1));
+    for (const d of [...S.days.keys()]) if (d >= d0) extendDay(d).catch(() => S.days.delete(d));
+    for (const d of [...S.dayLoads.keys()]) if (d >= d0) S.dayLoads.delete(d);
+    for (const b of [...S.evBlocks.keys()]) if ((b + 1) * EV_BLOCK > old) S.evBlocks.delete(b);
+    S.lastPanelTick = -1e9;
+    if (old <= 0) { S.A.t = -1; S.B.t = -1; }    // opened before the first hour was written
+    loadSpecials();
+  }
+  S.meta = m;
+  S.maxTick = m.ticks;
+  S.rateHist.push([now, m.ticks]);
+  while (S.rateHist.length > 2 && now - S.rateHist[0][0] > 60000) S.rateHist.shift();
+  const [t0, k0] = S.rateHist[0];
+  if (now - t0 > 3000) S.rate = ((m.ticks - k0) * dtMin()) / ((now - t0) / 1000);
+  if (m.live) { setTimeout(pollLive, 2000); return; }
+  // the run has finished: from here it's like any other
+  $("live").classList.add("hidden");
+  $("livestate").classList.add("hidden");
+  if (m.has_power) { try { S.power = await getJSON("/api/power"); } catch (e) { /* drawn without */ } }
+  loadStories();
+}
+function liveBadge() {
+  const el = $("livestate");
+  const behind = S.maxTick - 1 - S.tick;
+  const arriving = S.rate > 0 ? ` · arriving at ${fmtSpeed(S.rate / 60)}` : "";
+  if (!S.meta.running) {
+    el.innerHTML = `<span class="muted">The run stopped writing at ${clockStr(S.maxTick - 1)} without finishing.</span>`;
+  } else if (behind <= LIVE_LAG * 2) {
+    el.innerHTML = `<span class="livedot">● LIVE</span>${S.capped ? ` · held to ${fmtSpeed(S.capped)}` : ""}${arriving}`;
+  } else {
+    const h = (behind * dtMin()) / 60;
+    el.innerHTML = `The run is at ${clockStr(S.maxTick - 1)} · ${h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} days`} behind${arriving}`;
+  }
 }
 boot().catch((e) => { $("loading").textContent = "Could not load the run: " + e; console.error(e); });

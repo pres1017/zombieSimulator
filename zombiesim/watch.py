@@ -165,7 +165,7 @@ class Watch:
                     down.append(z)
                     if dz >= float(c.get("log_m", 120.0)):
                         sim.log.ev("sniped", a=i, z=z, d=round(dz), kind=SP_NAMES[int(kind[k])] if kind[k] else None,
-                                   bld=b if b >= 0 else None, gun=w.name, x=round(x), y=round(y),
+                                   bld=b if b >= 0 else None, gun=w.name, x=round(x), y=round(y), h=round(eye, 1),
                                    tx=round(float(Z.x[z])), ty=round(float(Z.y[z])))
                     longest = max(longest, dz)
                     break
@@ -237,7 +237,7 @@ class Watch:
             return
         st = exchange(sim, i, j, 3, d)
         sim.counters["strangers_shot"] = sim.counters.get("strangers_shot", 0) + 1
-        sim.log.ev("shot_stranger", a=i, b=j, g=g.gid, bld=b, d=round(d), outcome=st or "missed",
+        sim.log.ev("shot_stranger", a=i, b=j, g=g.gid, bld=b, d=round(d), outcome=st or "missed", h=round(eye, 1),
                    x=round(float(H.x[i])), y=round(float(H.y[i])), tx=round(float(H.x[j])), ty=round(float(H.y[j])))
         if H.alive[j]:
             sim.social.set(j, i, 0.0, "shot me")
@@ -276,7 +276,7 @@ class Watch:
         sim.gunshot(float(H.x[i]), float(H.y[i]), b, who=i)
         sim.counters["mistaken"] = sim.counters.get("mistaken", 0) + 1
         sim.log.ev("mistaken", a=i, b=j, d=round(d), outcome=st or "missed", bld=b if b >= 0 else None,
-                   night=bool(sim.is_night) or None,
+                   night=bool(sim.is_night) or None, h=round(eye, 1),
                    x=round(float(H.x[i])), y=round(float(H.y[i])), tx=round(float(H.x[j])), ty=round(float(H.y[j])))
         if H.alive[j]:
             sim.social.adjust(j, i, -3.0, "shot me for one of them")

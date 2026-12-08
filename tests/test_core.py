@@ -79,6 +79,55 @@ def test_full_pipeline_run_and_mine(tmp_path, capsys):
     assert run.meta_json()["population"] == 6000
 
 
+def test_a_run_can_be_read_while_it_goes(tmp_path):
+    """Live output: progress.json, the log in pieces (events.idx) and hourly frames, all readable
+    mid-run; the viewer follows it, and ends with the same index a finished run would get."""
+    import json
+    import sqlite3
+    from zombiesim.events import frame_files, load_frames, read_index, read_members
+    from zombiesim.viewer.server import Run
+    s = small_sim(tmp_path, ["run.snapshot_every_ticks=1"])
+    s.n_ticks = 60
+    for _ in range(30):                       # 20:00 to 22:30: two hours closed off
+        s.step()
+    prog = json.loads((tmp_path / "progress.json").read_text(encoding="utf-8"))
+    assert prog["running"] and prog["tick"] == 23 and prog["population"] == 6000
+    idx = read_index(tmp_path)
+    assert [r["t1"] for r in idx][-1] <= 23 and all(a["t1"] <= b["t0"] for a, b in zip(idx, idx[1:]))
+    with open(tmp_path / "events.jsonl.gz", "rb") as f:
+        for r in idx:                         # each piece reads on its own
+            lines = read_members(f, r["o"], r["n"]).decode("utf-8").splitlines()
+            assert len(lines) == r["e"] and json.loads(lines[0])["t"] == r["t0"]
+    days = frame_files(tmp_path / "frames")
+    assert list(days) == [0] and len(days[0]) == 2
+    fr = load_frames(days[0])
+    assert {int(k[2:]) for k in fr if k.startswith("h_")} == set(range(24))
+
+    run = Run(tmp_path, follow=False)         # opened mid-run
+    m = run.meta_json()
+    assert run.live and m["live"] and m["ticks"] == 24 and m["planned_ticks"] == 60
+    assert len(run.day_bin(0)) > 100 and run.top() == []
+    assert run.person(int(s.patient_zero))["life"] is None and run.person(int(s.patient_zero))["timeline"]
+
+    s.run()                                   # on to the end
+    c = sqlite3.connect(run.db_path)
+    assert run.refresh(c) and not run.live
+    c.close()
+    assert run.person(int(s.patient_zero))["life"] is not None
+    live_rows = run.db().execute("SELECT id, t, k, j FROM ev ORDER BY id").fetchall()
+    live_evp = run.db().execute("SELECT count(*) FROM evp").fetchone()[0]
+    run.db().close()
+    # the whole log, piece by piece, is the log; and indexing it all at once gives the same rows
+    with gzip.open(tmp_path / "events.jsonl.gz", "rb") as f:
+        whole = f.read()
+    with open(tmp_path / "events.jsonl.gz", "rb") as f:
+        assert b"".join(read_members(f, r["o"], r["n"]) for r in read_index(tmp_path)) == whole
+    again = Run(tmp_path, rebuild=True)
+    assert again.db().execute("SELECT id, t, k, j FROM ev ORDER BY id").fetchall() == live_rows
+    assert again.db().execute("SELECT count(*) FROM evp").fetchone()[0] == live_evp
+    assert not json.loads((tmp_path / "progress.json").read_text(encoding="utf-8"))["running"]
+
+
 def test_sound_gathers_a_crowd():
     s = small_sim()
     Z = s.Z
@@ -538,6 +587,12 @@ def test_a_branch_with_no_change_replays_the_run(tmp_path):
         with gzip.open(d / "events.jsonl.gz", "rt", encoding="utf-8") as f:
             return [x for x in f if '"k":"branch"' not in x]
     assert lines(tmp_path / "a") == lines(tmp_path / "b")
+    # the branch's log index covers the parent's story too
+    from zombiesim.events import read_index, read_members
+    with open(tmp_path / "b" / "events.jsonl.gz", "rb") as f:
+        pieces = b"".join(read_members(f, r["o"], r["n"]) for r in read_index(tmp_path / "b"))
+    with gzip.open(tmp_path / "b" / "events.jsonl.gz", "rb") as f:
+        assert pieces == f.read()
 
 
 def test_a_branch_logs_its_change(tmp_path):

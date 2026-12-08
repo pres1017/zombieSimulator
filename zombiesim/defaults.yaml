@@ -12,6 +12,7 @@ run:
   log_why: true              # store what fed each logged decision (for the viewer's "why" panel)
   snapshot_every_ticks: 1    # position frames every tick (5 minutes) for the viewer (0 = off)
   progress_every_ticks: 288  # print a status line once per sim day
+  live_every_ticks: 12       # every sim hour: frames, log piece and progress.json on disk, for the live viewer (0 = off)
   stop_when_decided: false   # end the run once one side is gone (sweeps turn this on)
   outbreak: true             # false: patient zero never comes in; a baseline of ordinary life
 

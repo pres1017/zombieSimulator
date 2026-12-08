@@ -7,6 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .events import frame_files, load_frames
+
 
 def render_map(run_dir: Path, day: float | None = None, out: str | None = None) -> Path:
     import matplotlib
@@ -27,12 +29,12 @@ def render_map(run_dir: Path, day: float | None = None, out: str | None = None) 
     ax.add_collection(LineCollection(segs, colors=np.where(cls[m] <= 1, "#c9a66b", "#bbb"), linewidths=np.where(cls[m] <= 1, 1.4, 0.4)))
     for t in meta["towns"]:
         ax.annotate(t["name"], (t["x"], t["y"] + t["r"] + 200), fontsize=8, color="#333", ha="center")
-    frames = sorted((run_dir / "frames").glob("day_*.npz"))
+    frames = frame_files(run_dir / "frames")
     title = meta["name"]
     if frames:
-        want = frames[-1] if day is None else min(frames, key=lambda p: abs(int(p.stem[4:]) - int(day)))
-        f = np.load(want)
-        keys = sorted((k for k in f.files if k.startswith("z_")), key=lambda k: int(k[2:]))
+        want = max(frames) if day is None else min(frames, key=lambda d: abs(d - int(day)))
+        f = load_frames(frames[want])
+        keys = sorted((k for k in f if k.startswith("z_")), key=lambda k: int(k[2:]))
         if keys:
             target = keys[-1] if day is None else min(keys, key=lambda k: abs(int(k[2:]) / 288 - day))
             hs, zs = {}, {}

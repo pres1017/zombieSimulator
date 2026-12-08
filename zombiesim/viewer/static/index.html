@@ -52,6 +52,7 @@
         <button id="play" class="primary" title="Play / pause (space)">Play</button>
         <button id="fwd-hour" title="Forward an hour">&rsaquo;</button>
         <button id="fwd-day" title="Forward a day">&raquo;</button>
+        <button id="live" class="hidden" title="Jump to the newest data and stay with it">Live</button>
         <label class="speed">Speed
           <select id="speed">
             <option value="0.016667">1 min/s</option>
@@ -64,6 +65,7 @@
           </select>
         </label>
       </div>
+      <div id="livestate" class="hidden"></div>
       <div id="scrub">
         <canvas id="curve"></canvas>
         <input id="slider" type="range" min="0" max="1000" step="1" value="0" aria-label="Time">

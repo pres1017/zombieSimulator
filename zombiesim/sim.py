@@ -29,7 +29,7 @@ from .actions import Actions
 from .body import Arms, Wounds, PARTS, ARMS, LEGS, TORSO, HEAD
 from .ai import AI
 from .constants import *  # noqa: F403
-from .events import EventLog, Snapshots
+from .events import EventLog, Snapshots, write_json
 from .humans import STAT_NAMES, Humans
 from .social import Social
 from .scarcity import Scarcity
@@ -186,7 +186,10 @@ class Sim:
 
         self.out_dir = Path(out_dir) if out_dir else None
         self.log = EventLog(self.out_dir, lambda: self.tick)
-        self.snap = Snapshots(self.out_dir, int(cfg.run.snapshot_every_ticks))
+        # live output: every this many ticks, the frames, the log and progress.json go to disk
+        self.live_every = int(cfg.run.get("live_every_ticks", 12)) if self.out_dir else 0
+        self.snap = Snapshots(self.out_dir, int(cfg.run.snapshot_every_ticks), self.live_every)
+        self._t_start = time.time()
         self.social = Social(self)
         self.scarcity = Scarcity(self)
         self.rule = Rule(self)
@@ -203,6 +206,8 @@ class Sim:
             self._write_people()
         self._seed_outbreak()
         self._recount_occupancy()
+        if self.out_dir and self.live_every:
+            self._write_progress(running=True, tick=-1)
         if verbose:
             print(f"[{cfg.county.name}] {H.n:,} people, {w.n_b:,} buildings, {self.V.n:,} vehicles, "
                   f"{w.n_nodes:,} road nodes; setup {time.time() - t0:.1f}s")
@@ -333,9 +338,46 @@ class Sim:
             self.counters["drowned"] += len(ids)
             self.log.ev("drowned", n=len(ids), x=round(float(self.Z.x[ids[0]])), y=round(float(self.Z.y[ids[0]])))
         self.snap.maybe(self)
+        if self.live_every:
+            m = int(round(self.minute + self.dt_min))
+            if m % int(round(self.live_every * self.dt_min)) == 0 or m % 1440 == 0:
+                self._live()
         self.tick += 1
         if self.tick % self.ticks_per_day == 0:
             self._record_day()
+
+    def _live(self) -> None:
+        """Put what has happened up to now on disk for a viewer watching the run (events.py)."""
+        self.snap.flush()
+        self.log.piece()
+        self._write_progress(running=True, tick=self.tick)
+
+    def _meta(self, util: dict | None = None) -> dict:
+        """What a viewer needs to know about the run, known from the start (summary.json and progress.json).
+        Only reads: called every sim hour, it must not change the run."""
+        if util is None:
+            util = self.util.summary(final=False)
+        return {
+            "county": self.cfg.county.name, "seed": self.seed,
+            "tick_minutes": self.dt_min, "start_hour": float(self.cfg.run.start_hour),
+            "snapshot_every": int(self.cfg.run.snapshot_every_ticks), "ticks_per_day": self.ticks_per_day,
+            "frame_format": 2, "sound_kinds": list(self.cfg.sound.keys()),
+            "population": self.H.n, "living": self.living_count(), "zombies": self.Z.count_alive(),
+            "escaped": int((self.H.mode == M_ESCAPED).sum()), "counters": self.counters, "curve": self.curve,
+            "patient_zero": self.patient_zero, "power_fail_day": util["grid_down_day"],
+            "water_fail_day": util["water_fail_day"], "utilities": util,
+            "alert": self.clock_str(self.alert_tick) if self.alert_tick >= 0 else None,
+            "strain": getattr(self, "strain", None),
+        }
+
+    def _write_progress(self, running: bool, tick: int) -> None:
+        """progress.json: how far the run has got (`tick`, the last one with frames and events on
+        disk) and what's known so far. Written after that tick's frames and log."""
+        rec = self._meta()
+        rec.update({"tick": int(tick), "ticks": int(self.n_ticks), "running": running, "wall": round(time.time(), 1),
+                    "elapsed_s": round(time.time() - self._t_start, 1)})
+        write_json(self.out_dir / "progress.json", rec, separators=(",", ":"),
+                   default=lambda o: o.item() if hasattr(o, "item") else str(o))
 
     # ================================================================ 1. world
     def _world_events(self) -> None:
@@ -2476,30 +2518,36 @@ class Sim:
               f"enclaves {enc:>2}  [{el:6.0f}s]", flush=True)
 
     def finish(self, elapsed: float) -> dict:
-        H = self.H
-        self.snap.flush()
-        util = self.util.summary()
+        self.snap.close()                   # the last frames
+        util = self.util.summary()          # closes the outages still open, before power.json
         if self.out_dir:
             (self.out_dir / "power.json").write_text(json.dumps(self.util.power_json(), separators=(",", ":")),
                                                      encoding="utf-8")
-        summary = {
-            "county": self.cfg.county.name, "seed": self.seed, "ticks": self.tick, "elapsed_s": round(elapsed, 1),
-            "tick_minutes": self.dt_min, "start_hour": float(self.cfg.run.start_hour),
-            "snapshot_every": int(self.cfg.run.snapshot_every_ticks), "ticks_per_day": self.ticks_per_day,
-            "frame_format": 2, "sound_kinds": list(self.cfg.sound.keys()),
-            "population": H.n, "living": self.living_count(), "zombies": self.Z.count_alive(),
-            "escaped": int((H.mode == M_ESCAPED).sum()), "counters": self.counters, "curve": self.curve,
-            "patient_zero": self.patient_zero, "power_fail_day": util["grid_down_day"],
-            "water_fail_day": util["water_fail_day"], "utilities": util, "supplies": self.supplies.summary(),
-            "alert": self.clock_str(self.alert_tick) if self.alert_tick >= 0 else None,
-            "events": self.log.counts,
-            "outcome": (self.ended or {}).get("outcome", "ongoing"), "outcome_day": (self.ended or {}).get("day"),
-            "strain": getattr(self, "strain", None),
-        }
+        m = self._meta(util)
+        summary = {"county": m.pop("county"), "seed": m.pop("seed"), "ticks": self.tick, "elapsed_s": round(elapsed, 1)}
+        summary.update(m)
+        summary["supplies"] = self.supplies.summary()
+        summary["events"] = self.log.counts
+        summary["outcome"] = (self.ended or {}).get("outcome", "ongoing")
+        summary["outcome_day"] = (self.ended or {}).get("day")
+        strain = summary.pop("strain")
+        alert = summary.pop("alert")
+        # keep summary.json's key order as it was
+        order = ["county", "seed", "ticks", "elapsed_s", "tick_minutes", "start_hour", "snapshot_every", "ticks_per_day",
+                 "frame_format", "sound_kinds", "population", "living", "zombies", "escaped", "counters", "curve",
+                 "patient_zero", "power_fail_day", "water_fail_day", "utilities", "supplies"]
+        summary = {k: summary[k] for k in order} | {"alert": alert, "events": summary["events"],
+                                                    "outcome": summary["outcome"], "outcome_day": summary["outcome_day"],
+                                                    "strain": strain}
         if self.out_dir:
             (self.out_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
             self._write_lives()
         self.log.close()
+        if self.out_dir and self.live_every:
+            rec = self._meta(util)
+            rec.update({"tick": int(self.tick) - 1, "ticks": int(self.tick), "running": False, "wall": round(time.time(), 1),
+                        "elapsed_s": round(elapsed, 1)})
+            write_json(self.out_dir / "progress.json", rec, separators=(",", ":"), default=lambda o: o.item() if hasattr(o, "item") else str(o))
         return summary
 
     def _write_lives(self) -> None:

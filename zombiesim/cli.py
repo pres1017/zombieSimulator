@@ -42,7 +42,8 @@ def _sweep_run(job):
     seed, cfg_path, overrides, out_root, days, mine, stop = job
     from .config import load_config
     from .sim import Sim
-    over = list(overrides) + [f"run.seed={seed}", "run.snapshot_every_ticks=0", "run.progress_every_ticks=0"]
+    over = list(overrides) + [f"run.seed={seed}", "run.snapshot_every_ticks=0", "run.progress_every_ticks=0",
+                                       "run.live_every_ticks=0"]
     if days:
         over.append(f"run.days={days}")
     if stop:

@@ -3,14 +3,107 @@
 Every line is one event: {"t": tick, "k": kind, ...}. Person ids are "a",
 other people "b", buildings "bld", zombies "z", vehicles "v". The viewer and
 the story miner only ever read these files.
+
+While a run goes on, its output can be read as it grows (the live viewer):
+the event log is closed off every sim hour as its own gzip member, listed in
+`events.idx` (where it starts, how long, first and last tick), and the
+frames go out every sim hour as their own file (`frames/day_NNN_hHH.npz`,
+lightly compressed). Every file is written once, under a temporary name, then
+renamed into place, so a reader never has open a file the run is replacing.
+(The writing stays on the simulation's own thread: a writer thread was tried
+and cost more, fighting the simulation for the interpreter, than it saved.)
 """
 from __future__ import annotations
 
 import gzip
 import json
+import os
+import re
+import time
+import zipfile
 from pathlib import Path
 
 import numpy as np
+
+
+def replace_file(tmp: Path, dst: Path, tries: int = 40) -> None:
+    """os.replace, retried: on Windows it fails while a reader has the target open."""
+    for k in range(tries):
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError:
+            if k == tries - 1:
+                raise
+            time.sleep(0.05)
+
+
+def write_json(path: Path, obj, **kw) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, **kw), encoding="utf-8")
+    replace_file(tmp, path)
+
+
+def save_npz(path: Path, arrays: dict, level: int = 1) -> None:
+    """np.savez_compressed with a chosen zlib level, written atomically (np.load reads it as usual)."""
+    tmp = path.with_name(path.name + ".tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=level) as z:
+        for k, v in arrays.items():
+            with z.open(k + ".npy", "w", force_zip64=True) as fh:
+                np.lib.format.write_array(fh, np.asanyarray(v), allow_pickle=False)
+    replace_file(tmp, path)
+
+
+_FRAME = re.compile(r"^day_(\d+)(?:_h(\d+))?\.npz$")
+
+
+def frame_files(frames_dir: Path) -> dict[int, list[Path]]:
+    """day -> its frame files in order: the whole day's file (older runs, or a run without live
+    output), or its hourly parts."""
+    out: dict[int, list] = {}
+    if not frames_dir.exists():
+        return {}
+    for p in frames_dir.iterdir():
+        m = _FRAME.match(p.name)
+        if m:
+            out.setdefault(int(m.group(1)), []).append((int(m.group(2) or -1), p))
+    return {d: [p for _, p in sorted(v)] for d, v in sorted(out.items())}
+
+
+def load_frames(paths) -> dict[str, np.ndarray]:
+    """A day's frames from its file or parts, read into memory and the files closed at once."""
+    out: dict[str, np.ndarray] = {}
+    for p in paths:
+        with np.load(p) as f:
+            for k in f.files:
+                out[k] = f[k]
+    return out
+
+
+def read_members(f, offset: int, length: int) -> bytes:
+    """Decompress the gzip member(s) in bytes [offset, offset + length) of an open file."""
+    import zlib
+    f.seek(offset)
+    data = f.read(length)
+    out = []
+    while data:
+        d = zlib.decompressobj(31)
+        out.append(d.decompress(data))
+        out.append(d.flush())
+        data = d.unused_data
+    return b"".join(out)
+
+
+def read_index(run_dir: Path) -> list[dict]:
+    p = Path(run_dir) / "events.idx"
+    if not p.exists():
+        return []
+    rows = []
+    with open(p, encoding="utf-8") as f:
+        for line in f:
+            if line.endswith("\n"):          # a line still being written is left for next time
+                rows.append(json.loads(line))
+    return rows
 
 
 def _np_default(o):
@@ -31,12 +124,32 @@ class EventLog:
         self.n = 0
         self.counts: dict[str, int] = {}
         self._f = None
+        self._raw = None
+        self._idx = None
         self._buf: list[str] = []
+        self._t0 = self._t1 = None
+        self._ne = 0
         if out_dir is not None:
             out_dir.mkdir(parents=True, exist_ok=True)
-            # append: a branched run continues the log its parent wrote (a second gzip member).
+            # append: a branched run continues the log its parent wrote (more gzip members).
             # Light compression: the log is written far more often than it is read.
-            self._f = gzip.open(out_dir / "events.jsonl.gz", "at" if append else "wt", encoding="utf-8", compresslevel=1)
+            path = out_dir / "events.jsonl.gz"
+            self._raw = open(path, "ab" if append else "wb")
+            self._idx = open(out_dir / "events.idx", "a" if append else "w", encoding="utf-8")
+            if append and self._raw.tell() > 0 and (out_dir / "events.idx").stat().st_size == 0:
+                # the parent's story up to the branch, as one piece
+                self._idx_line(0, self._raw.tell(), None, None, None)
+            self._open_member()
+
+    def _open_member(self) -> None:
+        self._start = self._raw.tell()
+        self._f = gzip.GzipFile(filename="", fileobj=self._raw, mode="wb", compresslevel=1, mtime=0)
+        self._t0 = self._t1 = None
+        self._ne = 0
+
+    def _idx_line(self, o, n, t0, t1, e) -> None:
+        self._idx.write(json.dumps({"o": o, "n": n, "t0": t0, "t1": t1, "e": e}, separators=(",", ":")) + "\n")
+        self._idx.flush()
 
     def ev(self, _k: str, **kw) -> None:
         kind = _k
@@ -44,7 +157,12 @@ class EventLog:
         self.counts[kind] = self.counts.get(kind, 0) + 1
         if self._f is None:
             return
-        rec = {"t": self.clock(), "k": kind}
+        t = self.clock()
+        if self._t0 is None:
+            self._t0 = t
+        self._t1 = t
+        self._ne += 1
+        rec = {"t": t, "k": kind}
         for k, v in kw.items():
             if v is None:
                 continue
@@ -63,14 +181,29 @@ class EventLog:
         """Hand the buffered lines to the file (the file itself may still hold them in memory)."""
         if self._f is not None and self._buf:
             self._buf.append("")
-            self._f.write("\n".join(self._buf))
+            # lines end as a text-mode file ends them on this OS (\r\n on Windows), as the log always has
+            self._f.write(os.linesep.join(self._buf).encode("utf-8"))
         self._buf = []
+
+    def piece(self) -> None:
+        """Close off what has been logged since the last piece as a gzip member of its own, listed in
+        events.idx, so it can be read while the run goes on. The decompressed log is the same."""
+        if self._f is None or not self._ne:
+            return
+        self.flush()
+        self._f.close()                     # the member's trailer; the file itself stays open
+        self._raw.flush()
+        end = self._raw.tell()
+        self._idx_line(self._start, end - self._start, self._t0, self._t1, self._ne)
+        self._open_member()
 
     def close(self) -> None:
         if self._f is not None:
-            self.flush()
+            self.piece()
             self._f.close()
             self._f = None
+            self._raw.close()
+            self._idx.close()
 
 
 class Snapshots:
@@ -83,14 +216,20 @@ class Snapshots:
       s_<tick>: int32 [x, y, range_m, kind]   loud sounds since the previous frame (not delta)
       p_<tick>: int32 [id, x, y]   corners each person turned since the previous frame, in order
                 (street corners, road junctions), so the viewer can follow the real path
-    The first frame of each file holds every non-empty row, so a day file can be read alone.
+    The first frame of each day holds every non-empty row, so a day can be read alone.
+
+    With `part_every` (ticks, a sim hour by default; run.live_every_ticks), a day goes out in parts
+    as it happens, day_NNN_hHH.npz, each holding the frames since the last; read together
+    (frame_files, load_frames) they are the day's file. Without, one file at the end of the day.
     """
 
     H_COLS, Z_COLS, B_COLS = 9, 7, 6
 
-    def __init__(self, out_dir: Path | None, every: int):
+    def __init__(self, out_dir: Path | None, every: int, part_every: int = 0):
         self.dir = None if out_dir is None or every <= 0 else out_dir / "frames"
         self.every = every
+        self.part_every = int(part_every) if self.dir is not None else 0
+        self.clock0, self.dt = 0.0, 5.0
         self.buf: dict[str, np.ndarray] = {}
         self.day = None
         self.prev_h = self.prev_z = self.prev_b = None
@@ -111,6 +250,7 @@ class Snapshots:
         if self.dir is None or sim.tick % self.every:
             return
         day = sim.day
+        self.clock0, self.dt = sim.start_min, sim.dt_min
         if self.day is not None and day != self.day:
             self.flush()
             self.prev_h = self.prev_z = self.prev_b = None
@@ -168,5 +308,17 @@ class Snapshots:
     def flush(self) -> None:
         if self.dir is None or not self.buf:
             return
-        np.savez_compressed(self.dir / f"day_{self.day:03d}.npz", **self.buf)
-        self.buf = {}
+        buf, self.buf = self.buf, {}
+        if self.part_every:
+            t0 = min(int(k[2:]) for k in buf if k.startswith("h_"))
+            minute = (self.clock0 + t0 * self.dt) % 1440
+            path = self.dir / f"day_{self.day:03d}_h{int(minute // (self.part_every * self.dt)):02d}.npz"
+        else:
+            path = self.dir / f"day_{self.day:03d}.npz"
+        if self.part_every:
+            save_npz(path, buf, level=1)
+        else:
+            np.savez_compressed(path, **buf)
+
+    def close(self) -> None:
+        self.flush()

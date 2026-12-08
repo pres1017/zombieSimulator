@@ -78,6 +78,12 @@
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["-m", "zombiesim", "view", "runs/east_s11_arms3", "--port", "8777"],
       "port": 8777
+    },
+    {
+      "name": "viewer-live-east",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/live_east", "--port", "8778"],
+      "port": 8778
     }
   ]
 }

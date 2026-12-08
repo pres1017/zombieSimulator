@@ -397,7 +397,11 @@ and gives the same run as before, byte for byte.
 ## Output
 
 `runs/seed_NNNN/`
-- `events.jsonl.gz` - every event (`{"t": tick, "k": kind, ...}`)
+- `events.jsonl.gz` - every event (`{"t": tick, "k": kind, ...}`), closed off every sim hour as
+  its own gzip piece so it can be read while the run goes on (it reads back as one log)
+- `events.idx` - one line per piece: where it starts, how long, first and last tick, how many events
+- `progress.json` - written at the start and every sim hour: how far the run has got (`tick`), the
+  curve and counters so far, `running`; the last write, at the end, says `running: false`
 - `lives.jsonl.gz` - one summary per person who became aware
 - `people.jsonl.gz` - everyone's name, job, starting stats and traits, weight, strength and carry limit (kg)
 - `summary.json` - counters and the daily survivor curve; `utilities` has the rest of Texas's
@@ -407,7 +411,8 @@ and gives the same run as before, byte for byte.
 - `world.npz`, `world.json` - the map, for the viewer
 - `story_<id>.md`, `story_<id>.json` - written by `zombiesim direct`
 - `checkpoints/day_NNN.pkl.gz` - with `--checkpoint-every N`
-- `frames/day_NNN.npz` - every tick (5 minutes): the living (position, action, building, floor, in a
+- `frames/day_NNN_hHH.npz` - written every sim hour (`frames/day_NNN.npz`, a whole day, in older
+  runs or with `-s run.live_every_ticks=0`). Every tick (5 minutes): the living (position, action, building, floor, in a
   car), the dead (position, state, building, floor), buildings with anything going on
   (occupants, the dead pressing outside, barricade, breached, the dead inside) and loud
   sounds with their range, plus every corner each person turned since the last frame
@@ -426,6 +431,17 @@ and gives the same run as before, byte for byte.
 Then open http://127.0.0.1:8765/. The first open of a run indexes its event
 log into `runs/<run>/viewer.db` (about 1.5 minutes and ~450 MB for a
 57,200-person run) and converts the frames in the background.
+
+**Watching a run as it goes.** `view` works on a run that is still going: start `run` in one
+terminal and `view` on its folder in another. The viewer indexes each hour of the log as it's
+written and the timeline grows; **Live** jumps to the newest data and stays with it, about two
+sim hours behind, keeping pace with the run (a little faster when further back, slower when
+close, never past the edge). Under the buttons: whether you're live, or how far behind, and how
+fast the run is writing. The story miner waits for the end; when the run finishes, the viewer
+says so, loads the life summaries and the stories, and from then on it's like any other run.
+What it costs the run: about 2% (each hour's frames are compressed lightly and written once;
+nothing is rewritten), and nothing at all to its results - a seed's log is the same, byte for
+byte, with live output on or off.
 
 - **Map**: drag to pan, wheel to zoom. Blue dots are the living out in the open,
   light-blue rectangles are cars, warm-lit buildings have people sheltering inside,

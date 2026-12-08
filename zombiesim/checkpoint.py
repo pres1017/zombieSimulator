@@ -28,10 +28,11 @@ import gzip
 import json
 import pickle
 import shutil
+import time
 from pathlib import Path
 
 from .constants import D_KILLED, M_INSIDE
-from .events import EventLog, Snapshots
+from .events import EventLog, Snapshots, frame_files
 
 
 def save(sim, path) -> Path:
@@ -131,9 +132,10 @@ def _copy_parent(parent: Path, out: Path, tick: int, day: int) -> None:
     fr = parent / "frames"
     if fr.exists():
         (out / "frames").mkdir(exist_ok=True)
-        for f in fr.glob("day_*.npz"):
-            if int(f.stem.split("_")[1]) < day:
-                shutil.copy2(f, out / "frames" / f.name)
+        for d, files in frame_files(fr).items():
+            if d < day:
+                for f in files:
+                    shutil.copy2(f, out / "frames" / f.name)
     src = parent / "events.jsonl.gz"
     if src.exists():
         with gzip.open(src, "rt", encoding="utf-8") as fi, gzip.open(out / "events.jsonl.gz", "wt", encoding="utf-8", compresslevel=5) as fo:
@@ -203,7 +205,9 @@ def resume(path, out_dir, overrides=(), do=(), days: int | None = None, verbose:
     sim.log = EventLog(out, lambda: sim.tick, append=parent is not None)
     sim.log.counts = dict(meta["counts"])
     sim.log.n = meta["n"]
-    sim.snap = Snapshots(out, int(sim.cfg.run.snapshot_every_ticks))
+    sim.live_every = int(sim.cfg.run.get("live_every_ticks", 12))
+    sim.snap = Snapshots(out, int(sim.cfg.run.snapshot_every_ticks), sim.live_every)
+    sim._t_start = time.time()
     sim._vis = None
     changes = []
     for o in overrides:
