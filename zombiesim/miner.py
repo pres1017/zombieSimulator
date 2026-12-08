@@ -29,7 +29,7 @@ RAID_FAMILY_CAP = 14
 # Moments where being merely named (a party list, the people led out) also counts, at 40%.
 SHARED = {"help", "led_out", "raid", "raid_end", "raid_turn_back", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave",
           "left_behind", "waited_for", "found_child", "bond", "held_door", "errand_end", "fight", "clear", "clear_end",
-          "special_down", "split", "cast_out"}
+          "special_down", "split", "cast_out", "challenge", "succession", "courting", "vote"}
 
 MOMENT_WEIGHTS = {
     "help": 8, "led_out": 6, "raid": 6, "raid_planned": 4, "decoy": 20, "isolate": 6, "locked_away": 6,
@@ -45,13 +45,14 @@ MOMENT_WEIGHTS = {
     "fight": 3, "clear_planned": 4, "clear": 5, "clear_end": 4, "special": 4, "special_down": 14,
     "brute_breach": 5, "howl": 3, "bite_clean": 8,
     "rations": 3, "stole_food": 4, "food_missing": 4, "cast_out": 6, "split": 6,
+    "rule": 4, "courting": 4, "challenge": 8, "vote": 2, "succession": 5,
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
         "abandon_car": 2, "learn_rule": 2, "turned_back_cordon": 4, "offroad": 10, "enclave": 10,
         "gate_policy": 6, "rules": 3, "raid": 12, "walked_out": 5, "help": 16, "led_out": 12,
         "errand": 4, "errand_end": 8, "waited_for": 6, "owe": 2, "bond": 6, "grief": 6, "fight": 8, "clear_end": 6,
-        "rations": 6, "stole_food": 8, "food_missing": 8}
+        "rations": 6, "stole_food": 8, "food_missing": 8, "vote": 6, "rule": 4, "courting": 4}
 
 
 class Gazetteer:
@@ -581,6 +582,49 @@ def hunger_sentence(e: dict, k: str, bld, nm) -> str | None:
     return None
 
 
+STYLE = {"council": "decide things together now, by vote, with {a} first among equals",
+         "fear": "do as {a} says now, out of fear: a hard gate, hard rations, and nobody argues",
+         "strong": "follow {a} again, and {a} decides"}
+COURT = {"shares food": "starts sharing their own food with the people who've lost faith in {b}",
+         "looks out for people": "starts looking out for the people {b} doesn't",
+         "promises things will be different": "starts telling people things would be different if they were in charge"}
+CHALLENGE = {"coup": "{a} challenges {b} for the lead, and wins",
+             "killed_leader": "{a} challenges {b} for the lead and kills them",
+             "killed_rival": "{a} challenges {b} for the lead, and {b} kills them",
+             "split": "{a} challenges {b} for the lead, loses, and walks out with their people",
+             "exiled": "{a} challenges {b} for the lead, loses, and is thrown out",
+             "backdown": "{a} challenges {b} for the lead, then backs down"}
+VOTE = {"raid": "raiding {to}", "clearing": "going out to clear the dead near {to}",
+        "cast_out": "throwing {b} out over the food", "turn_out": "turning {b}'s family out, for the food"}
+
+
+def rule_sentence(e: dict, k: str, bld, nm, gz) -> str | None:
+    """Lines for how a group is run (rule.py)."""
+    at = f"At {bld}, " if bld else ""
+    a = nm(e["a"]) if e.get("a") is not None else "someone"
+    b = nm(e["b"]) if e.get("b") is not None else "the leader"
+    if k == "rule":
+        if e.get("why") == "hunger":
+            return f"{at}the starving council hands power to {a}, who promises to fix it."
+        return f"{at}they {STYLE.get(e.get('style'), 'follow {a}').format(a=a)}."
+    if k == "courting":
+        return f"{at}{a} {COURT.get(e.get('how'), 'starts winning people over').format(b=b)}."
+    if k == "challenge":
+        return f"{at}{CHALLENGE.get(e.get('outcome'), '{a} challenges {b} for the lead').format(a=a, b=b)}."
+    if k == "vote":
+        to = gz.building(e.get("to")) if e.get("to") is not None else "the place"
+        what = VOTE.get(e.get("what"), e.get("what", "it")).format(to=to, b=b)
+        res = "it carries" if e.get("passed") else "it fails"
+        if e.get("yes") == e.get("no"):
+            res = "the ones the others listen to " + ("carry it" if e.get("passed") else "sink it")
+        return f"{at}they vote on {what}: {e.get('yes')} for, {e.get('no')} against; {res}."
+    if k == "succession":
+        old = nm(e["old"]) if e.get("old") is not None else "the leader"
+        gone = f"After {old}'s death" if e.get("why") == "died" else f"With {old} gone"
+        return f"{gone}, {a} and {b} both claim the lead; {a} wins, {e.get('backed')} to {e.get('against')}."
+    return None
+
+
 def temperament(r: dict) -> str:
     """A few words for who someone is: the traits that stand out most from the usual."""
     import math as _m
@@ -616,6 +660,9 @@ def new_sentence(e: dict, nm, gz) -> str | None:
     if s is not None:
         return s
     s = hunger_sentence(e, k, bld, nm)
+    if s is not None:
+        return s
+    s = rule_sentence(e, k, bld, nm, gz)
     if s is not None:
         return s
     if k == "errand" and e.get("what") == "trade":

@@ -60,6 +60,17 @@ class Group:
     eats_last: bool = False       # the leader takes half of that
     split_tick: int = -10 ** 9
     turn_out_tick: int = -10 ** 9
+    # how it is run (rule.py)
+    style: str = ""               # strong | fear | council
+    style_tick: int = -10 ** 9
+    away_leader: int = -1         # the leader, out on a raid or a clearing party
+    rival: int = -1               # who is courting the group
+    court_tick: int = 0
+    court_how: str = ""
+    challenge_tick: int = -10 ** 9
+    shaken_until: int = -1        # lost people on a raid: looks weak for a while
+    pending_split: tuple = None   # a contested succession's loser may leave with their backers
+    seen_leader: int = -1
 
 
 class Social:
@@ -272,10 +283,15 @@ class Social:
                 - (6.0 if H.age[m] < 16 else 0.0)        # a child leads only when no adult is left
         new = max(alive, key=score)
         old = g.leader
+        quiet = getattr(self, "_quiet_leaders", False)
+        before = self.sim.log.counts.get("succession", 0)
+        if not quiet and self.sim.rule.on and old >= 0 and not H.alive[old]:
+            new = self.sim.rule.succession(g, old, alive, score, new)
+            quiet = self.sim.log.counts.get("succession", 0) > before
         g.leader = new
         H.action[new] = A_STAY if H.action[new] == A_FOLLOW else H.action[new]
         H.decide_now[new] = True
-        if new != old and not getattr(self, "_quiet_leaders", False):
+        if new != old and not quiet:
             self.sim.log.ev("new_leader", g=g.gid, a=new, old=old)
 
     def dissolve(self, g: Group) -> None:
@@ -304,6 +320,7 @@ class Social:
     # ------------------------------------------------------------ enclaves
     def daily(self) -> None:
         self._form_enclaves()
+        self.sim.rule.daily()
         self.sim.scarcity.daily()
         for g in list(self.groups.values()):
             if g.kind == "enclave" and g.gid in self.groups:
@@ -379,6 +396,8 @@ class Social:
         # or a week's eating shouldn't flip the rule back and forth)
         if food_days < 120 and float(H.compassion[L]) < 7.5:
             new_gate = 7.0 if food_days < 35 else 6.0 if (food_days > 55 or g.gate_skill < 6.0) else g.gate_skill
+            if sim.rule.style(g) == "fear":
+                new_gate = 7.0                  # rule by fear: nobody gets in who isn't useful
             loosen = new_gate < g.gate_skill
             if new_gate != g.gate_skill and not (loosen and sim.tick - getattr(g, "gate_tick", -10 ** 9) < 4 * sim.ticks_per_day):
                 g.gate_skill = new_gate
@@ -465,11 +484,16 @@ class Social:
         if tgt < 0:
             return False
         g.next_clear_tick = sim.tick + 2 * sim.ticks_per_day
+        if sim.rule.style(g) == "council" and not sim.rule.vote(
+                g, "clearing", lambda m: float(H.nerve[m]) / 10.0 + (0.2 if pressing >= 3 else 0.0), target=tgt):
+            return False
         sim.log.ev("clear_planned", g=g.gid, a=L, bld=tgt, party=party, n=size, seen=round(seen),
                    strength=round(strength, 1), pressing=pressing or None)
         self._quiet_leaders = True
         raid = self.new_group("raid", L, party, base_b=g.base_b, name=f"clearing party from {g.name}", what="clearing party")
         self._quiet_leaders = False
+        if sim.rule.on and L in party:
+            sim.rule.leader_out(g, L)
         raid.mission = "clear"
         raid.parent = g.gid
         raid.target_b = tgt
@@ -584,6 +608,12 @@ class Social:
                      or self.get(m, L) < 4.0]
         hunger = max(0.0, min(1.0, (30 - food_days) / 30))          # starving people argue less
         p_off = (len(objectors) / max(1, len(party) - 1)) * (0.4 + float(H.compassion[L]) / 15) * (1 - 0.6 * hunger)
+        if sim.rule.style(g) == "council":
+            # a council puts it to everyone, not just the party
+            ok = sim.rule.vote(g, "raid", lambda m: 0.25 + 0.6 * hunger + float(H.violence[m]) / 20 - float(H.compassion[m]) / 25,
+                               target=best)
+            objectors = [] if ok else objectors or [m for m in party[1:]][:1]
+            p_off = 0.0 if ok else 1.0
         if objectors and sim.rng.random() < p_off:
             g.next_raid_tick = sim.tick + 3 * sim.ticks_per_day
             sim.log.ev("raid_end", g=g.gid, a=L, bld=best, outcome="called_off", objectors=objectors)
@@ -599,6 +629,8 @@ class Social:
         raid.party0 = list(party)
         raid.leader0 = L
         g.raids += 1
+        if sim.rule.on:
+            sim.rule.leader_out(g, L)
         sim.actions.start(L, A_RAID, best)
 
     def resolve_raid(self, raid: Group, b: int) -> None:
@@ -710,6 +742,8 @@ class Social:
         g.raid_state = "done"
         alive = [m for m in g.party0 if H.alive[m]]
         lost = [m for m in g.party0 if not H.alive[m]]
+        if sim.rule.on:
+            sim.rule.raid_lost(self.groups.get(g.parent), len(lost))
         if g.mission == "clear":
             kills = int(sum(int(H.kills[m]) for m in g.party0)) - g.kills0
             home = self.groups.get(g.parent)
@@ -738,7 +772,9 @@ class Social:
         for m in members:
             if H.alive[m]:
                 self.join(parent.gid, m, log=False)
-        if raid.leader in members and H.alive[raid.leader]:
+        if sim.rule.on:
+            sim.rule.came_home(parent, raid, members)
+        elif raid.leader in members and H.alive[raid.leader]:
             parent.leader = raid.leader
         if raid.mission == "clear":
             # back with the dead thinned out: the people who stayed think better of the ones who went
@@ -772,7 +808,7 @@ class Social:
             for m in list(g.members):
                 if m == g.leader or H.dependent[m] or not H.alive[m]:
                     continue
-                if self.get(m, g.leader) < 1.5 and sim.rng.random() < 0.3:
+                if self.get(m, g.leader) < 1.5 and sim.rng.random() < (0.1 if g.style == "fear" and sim.rule.on else 0.3):
                     self.leave(m, why="lost trust in leader")
 
     def gate(self, i: int, g: Group) -> bool:

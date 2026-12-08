@@ -32,6 +32,7 @@ from .events import EventLog, Snapshots
 from .humans import STAT_NAMES, Humans
 from .social import Social
 from .scarcity import Scarcity
+from .rule import Rule
 from .sound import Field
 from .traffic import Traffic, Vehicles
 from .supplies import Supplies
@@ -178,6 +179,7 @@ class Sim:
         self.snap = Snapshots(self.out_dir, int(cfg.run.snapshot_every_ticks))
         self.social = Social(self)
         self.scarcity = Scarcity(self)
+        self.rule = Rule(self)
         self.hordes = Hordes(self)
         self.intents = Intents(self)
         self.actions = Actions(self)

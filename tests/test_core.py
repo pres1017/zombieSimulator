@@ -1059,3 +1059,145 @@ def test_scarcity_switched_off_does_nothing():
     s.scarcity.daily()
     assert not any(s.log.counts.get(k) for k in ("rations", "stole_food", "food_missing", "cast_out", "split"))
     assert g.ration == 1.0
+
+
+# ------------------------------------------------------------ how a group is run (rule.py)
+def _recorder(s):
+    seen = []
+    ev = s.log.ev
+
+    def rec(k, **kw):
+        seen.append((k, kw))
+        ev(k, **kw)
+    s.log.ev = rec
+    return seen
+
+
+def test_a_hard_leader_rules_by_fear_and_kind_equals_make_a_council():
+    s = small_sim()
+    H = s.H
+    g, members, base = _hungry_enclave(s, n=8, food_per_head=200.0, leader_compassion=2.0)
+    H.violence[members[0]] = 6.0
+    s.rule._group(g)
+    assert g.style == "fear" and s.log.counts.get("rule") == 1
+    s2 = small_sim()
+    H = s2.H
+    g2, m2, b2 = _hungry_enclave(s2, n=8, food_per_head=200.0)
+    for m in m2:
+        H.compassion[m], H.sociability[m], H.violence[m] = 7.0, 7.0, 1.0
+        for o in m2:
+            if o != m:
+                s2.social.set(m, o, 5.0, "test")
+    s2.rule._group(g2)
+    assert g2.style == "council"
+
+
+def test_a_council_votes_and_a_vote_can_fail():
+    s = small_sim()
+    g, members, base = _hungry_enclave(s, n=8, food_per_head=200.0)
+    assert not s.rule.vote(g, "raid", lambda m: 0.0)
+    assert s.rule.vote(g, "raid", lambda m: 1.0)
+    assert s.log.counts.get("vote") == 2
+
+
+def test_a_council_puts_a_raid_to_everyone():
+    s = small_sim()
+    g, members, base, target = _enclave_ready_to_raid(s)
+    g.style = "council"
+    s.rng = _Rolls(s.rng, 0.0)                   # the leader wants it, and every vote is yes
+    s.social._plan_raid(g, members, food_days=40.0)
+    assert s.log.counts.get("vote") == 1
+    assert [x for x in s.social.groups.values() if x.kind == "raid"]
+
+
+def _rival_setup(s, rival_violence=2.0):
+    H = s.H
+    g, members, base = _hungry_enclave(s, n=10, food_per_head=200.0)
+    L, R = members[0], members[1]
+    for m in members:
+        H.violence[m] = 2.0
+    H.violence[R] = rival_violence
+    H.leadership[R], H.nerve[R], H.nerve[L] = 8.0, 8.0, 3.0
+    for m in members[2:]:
+        s.social.set(m, L, 2.0, "test")
+        s.social.set(m, R, 8.0, "test")
+    s.rng = _Rolls(s.rng, 0.0)
+    s.tick = g.created + 5 * s.ticks_per_day     # past the group's first days
+    s.rule._group(g)                             # the rival starts winning people over
+    assert s.log.counts.get("courting") == 1 and g.rival == R
+    s.tick += 3 * s.ticks_per_day
+    s.rule._group(g)                             # and then makes their play
+    assert s.log.counts.get("challenge") == 1
+    return g, L, R
+
+
+def test_a_rival_who_has_won_the_room_takes_over():
+    s = small_sim()
+    g, L, R = _rival_setup(s)
+    assert g.leader == R and s.H.alive[L]
+
+
+def test_a_violent_challenge_can_end_in_a_killing():
+    s = small_sim()
+    g, L, R = _rival_setup(s, rival_violence=8.0)
+    assert not s.H.alive[L] and g.leader == R and g.style == "fear"
+
+
+def _raiders_with_people_at_home(s):
+    """A raid-ready enclave where nobody is a dependent, so two able adults stay home when the party goes."""
+    s.H.dependent[400:410] = False
+    return _enclave_ready_to_raid(s)
+
+
+def test_a_leader_out_on_a_raid_is_still_the_leader_when_they_get_back():
+    s = small_sim()
+    g, members, base, target = _raiders_with_people_at_home(s)
+    L = members[0]
+    raid = _launch(s, g, members)
+    assert g.away_leader == L and g.leader != L      # someone minds the place
+    s.social.resolve_raid(raid, target)
+    s.social.raid_returned(raid)
+    assert g.leader == L and g.away_leader == -1
+    assert s.log.counts.get("new_leader", 0) == 0
+
+
+def test_a_leader_who_dies_on_a_raid_gets_a_successor_at_home():
+    s = small_sim()
+    g, members, base, target = _raiders_with_people_at_home(s)
+    L = members[0]
+    raid = _launch(s, g, members)
+    seen = _recorder(s)
+    s.kill(L, D_KILLED)
+    s.social.resolve_raid(raid, target)
+    s.social.raid_returned(raid)
+    assert g.away_leader == -1 and g.leader != L and s.H.alive[g.leader]
+    home = [kw for k, kw in seen if k in ("new_leader", "succession") and kw["g"] == g.gid]
+    assert len(home) == 1
+
+
+def test_a_leader_s_death_with_two_near_equal_heirs_is_contested():
+    s = small_sim()
+    H = s.H
+    g, members, base = _hungry_enclave(s, n=10, food_per_head=200.0)
+    L, A, B = members[:3]
+    for m in members[3:]:
+        H.leadership[m], H.nerve[m] = 2.0, 2.0
+    H.leadership[A] = H.leadership[B] = 7.0
+    H.nerve[A] = H.nerve[B] = 6.0
+    for k, m in enumerate(members[3:]):
+        s.social.set(m, A, 7.0 if k % 2 == 0 else 3.0, "test")
+        s.social.set(m, B, 3.0 if k % 2 == 0 else 7.0, "test")
+    s.kill(L, D_KILLED)
+    assert s.log.counts.get("succession") == 1 and g.leader in (A, B)
+    assert g.pending_split is not None
+
+
+def test_rule_switched_off_does_nothing():
+    s = small_sim(extra=["rule.enabled=false"])
+    H = s.H
+    g, members, base = _hungry_enclave(s, n=10, food_per_head=200.0, leader_compassion=1.0)
+    H.violence[members[0]] = 9.0
+    s.rule.daily()
+    s.kill(members[0], D_KILLED)
+    assert not any(s.log.counts.get(k) for k in ("rule", "courting", "challenge", "vote", "succession"))
+    assert g.style == ""

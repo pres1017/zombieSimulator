@@ -138,6 +138,9 @@ class Scarcity:
         self.ration_b[ids] = b
         if eats_last:
             self.ration[L] = level * 0.5
+        elif level < 1.0 and sim.rule.style(g) == "fear":
+            fam = np.array([m for m in here if H.hh[m] == H.hh[L]], np.int64)
+            self.ration[fam] = 1.0              # rule by fear: the leader's own don't go short
         return level
 
     # ------------------------------------------------------------ strain
@@ -148,6 +151,7 @@ class Scarcity:
         soc = sim.social
         hl = float(H.hunger[L])
         eats_last = bool(getattr(g, "eats_last", False))
+        council = sim.rule.style(g) == "council"
         week = 5 * sim.ticks_per_day
         for m in adults:
             h = float(H.hunger[m])
@@ -163,6 +167,9 @@ class Scarcity:
             elif hl >= 0.6 * h or eats_last:
                 d *= 0.35
                 why = "hungry, and so is the leader"
+            elif council:
+                d *= 0.5
+                why = "hungry, though we share alike"
             else:
                 why = "hungry under their rule"
             d *= max(0.2, 1.3 - float(H.compassion[m]) / 15.0)
@@ -221,7 +228,9 @@ class Scarcity:
                     return sum(soc.get(o, p) for o in judges if o != p) / max(1, len(judges) - 1)
                 blamed = min(sample, key=standing)
                 right = blamed == thief
-        cast = float(H.compassion[L]) < float(cfg.harsh_compassion) and rng.random() < 0.5 + (5.0 - float(H.compassion[L])) / 10.0
+        council = sim.rule.style(g) == "council"
+        cast = not council and float(H.compassion[L]) < float(cfg.harsh_compassion) \
+            and rng.random() < 0.5 + (5.0 - float(H.compassion[L])) / 10.0
         sim.log.ev("food_missing", g=g.gid, a=L, b=blamed, bld=b, food=round(total, 1), right=right, thief=thief,
                    cast_out=cast or None)
         for o in here:
@@ -231,6 +240,9 @@ class Scarcity:
                 soc.adjust(o, blamed, -1.2, "took food")
         if not right:
             soc.adjust(blamed, L, -2.5, "blamed me for the food")
+        if council and blamed != L and H.hh[blamed] != H.hh[L]:
+            cast = sim.rule.vote(g, "cast_out", lambda m: (0.0 if H.hh[m] == H.hh[blamed] else
+                                                           (10.0 - float(H.compassion[m])) / 12.0 + 0.1 * min(3.0, float(H.hunger[m]))), b, about=blamed)
         if blamed != L and cast and H.hh[blamed] != H.hh[L]:
             self._cast_out(g, L, b, [blamed], "the food")
 
@@ -239,7 +251,9 @@ class Scarcity:
         sim = self.sim
         H = sim.H
         cfg = self.cfg
-        if food_days >= float(cfg.turn_out_days) or float(H.compassion[L]) >= float(cfg.harsh_compassion) or len(here) < 6:
+        council = sim.rule.style(g) == "council"
+        if food_days >= float(cfg.turn_out_days) or len(here) < 6 or \
+                (float(H.compassion[L]) >= float(cfg.harsh_compassion) and not council):
             return False
         if sim.tick - int(getattr(g, "turn_out_tick", -10 ** 9)) < 4 * sim.ticks_per_day:
             return False
@@ -250,6 +264,11 @@ class Scarcity:
         g.turn_out_tick = sim.tick
         worst = sorted(cand, key=lambda m: soc.get(L, m) + 0.3 * max(float(getattr(H, s)[m]) for s in
                                                                     ("farming", "medical", "mechanic", "firearm")))[:2]
+        if council:
+            out = {int(H.hh[w]) for w in worst}
+            if not sim.rule.vote(g, "turn_out", lambda m: 0.0 if int(H.hh[m]) in out else
+                                 (10.0 - float(H.compassion[m])) / 14.0 + 0.1 * min(3.0, float(H.hunger[m])), b, about=worst[0]):
+                return False
         gone = self._cast_out(g, L, b, worst, "mouths")
         for o in adults:
             if o not in gone and float(H.compassion[o]) >= 6.0:
@@ -336,8 +355,19 @@ class Scarcity:
         faction = [m for m in here if int(H.hh[m]) in hhs and m != L]
         if len(faction) > 0.7 * len(here):
             return
-        if rng.random() >= float(cfg.split_prob) * strain:
+        council = sim.rule.style(g) == "council"
+        if rng.random() >= float(cfg.split_prob) * strain * (float(sim.cfg.rule.council_split_factor) if council else 1.0):
             return
+        trust = sum(soc.get(m, L) for m in core) / len(core)
+        self.do_split(g, L, R, b, here, faction, food_days, trust)
+
+    def do_split(self, g, L, R, b, here, faction, food_days, trust, why=None) -> None:
+        """R walks out of L's group with `faction`, taking a share of the food (or fighting over it)."""
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        rng = sim.rng
+        soc = sim.social
         g.split_tick = sim.tick
         store = float(wb["food"][b])
         share = store * len(faction) / len(here)
@@ -354,7 +384,7 @@ class Scarcity:
         new = soc.new_group("band", R, faction, what="split")
         sim.log.ev("split", g=g.gid, g2=new.gid, a=R, b=L, bld=b, members=faction, n=len(faction), left=len(here) - len(faction),
                    food=round(share, 1), fought=fought or None, food_days=round(food_days, 1),
-                   trust=round(sum(soc.get(m, L) for m in core) / len(core), 1))
+                   trust=round(trust, 1), why=why)
         for m in faction:
             if not H.dependent[m] and H.age[m] >= 14:
                 soc.adjust(m, L, -0.8, "split from them")

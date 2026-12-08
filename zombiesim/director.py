@@ -43,12 +43,13 @@ TURNING = {"death": 10, "bitten": 8, "breach": 7, "left_behind": 7, "held_door":
            "turned_back_cordon": 3, "confess": 4, "refused": 2, "gate": 2, "held_door_end": 8, "walk_out": 5,
            "trade": 3, "radio_silent": 4, "car_shelter": 2, "fight": 4, "clear_end": 5, "special_down": 8,
            "brute_breach": 6, "bite_clean": 5, "split": 6, "cast_out": 6, "food_missing": 4, "stole_food": 3,
-           "rations": 3}
+           "rations": 3, "challenge": 7, "succession": 5, "rule": 4, "courting": 3, "vote": 2}
 TIE = {"bond": 8, "left_behind": 9, "waited_for": 6, "guilt": 8, "found_child": 8, "held_door": 9, "owe": 3,
        "took_in": 4, "refused": 4, "gate": 2, "treated": 3, "led_out": 4, "help": 4, "locked_away": 6,
        "confess": 5, "exiled": 6, "raid": 1.5, "raid_end": 1, "errand": 2, "errand_end": 3, "grief": 8,
        "held_door_end": 8, "trade": 3, "radio_silent": 6, "fight": 5, "clear_end": 4, "special_down": 7,
-       "split": 5, "cast_out": 6, "food_missing": 5, "stole_food": 3}
+       "split": 5, "cast_out": 6, "food_missing": 5, "stole_food": 3, "challenge": 7, "succession": 5,
+       "courting": 3, "vote": 2}
 MINOR = {"scavenged", "took_in", "refused", "gate", "owe", "new_leader", "group_leave", "abandon_car", "treated",
          "trust", "learn", "drive", "aware", "group_formed", "radio_help", "waited_for", "stranded"}
 DAY = 288
@@ -455,6 +456,9 @@ class Director:
             "radio_silent": "Static", "car_shelter": f"A night in a car",
             "split": f"{n(a)} breaks away", "cast_out": f"{n(a)} is thrown out", "food_missing": "The missing food",
             "stole_food": f"{n(a)} takes from the stores", "rations": "Rations",
+            "challenge": f"{n(a)} makes a play for the lead", "succession": "Who leads now",
+            "rule": {"council": "The council", "fear": f"{n(a)}'s rule"}.get(e.get("style"), f"{n(a)} takes charge"),
+            "courting": f"{n(a)} wins people over", "vote": "The vote",
         }.get(k, k)
 
     # ------------------------------------------------------------ 5. why (decisions, second pass)
