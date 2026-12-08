@@ -28,11 +28,23 @@ button, select, input { font: inherit; color: inherit; }
 #map.dragging { cursor: grabbing; }
 #loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); background: var(--bg); font-size: 15px; }
 
+#reel { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); max-width: min(620px, 90%); padding: 8px 12px;
+  background: rgba(15,18,16,.92); border: 1px solid #5a4b2a; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.45); }
+#reel .hd { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+#reel .hd b { color: #e9c46a; font-weight: 600; }
+#reel .tx { font-size: 14px; line-height: 1.35; }
+#reel .bt { margin-top: 6px; display: flex; gap: 6px; }
+#reel button { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 2px 9px; cursor: pointer; }
+.story .reelbtn { margin-top: 6px; background: var(--panel2); border: 1px solid #5a4b2a; border-radius: 5px; padding: 2px 9px; cursor: pointer; color: #e9c46a; }
 #legend { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 14px; padding: 6px 10px; background: rgba(15,18,16,.82); border: 1px solid var(--line); border-radius: 6px; color: var(--muted); }
 #legend span { display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
 .dot.living { background: var(--living); }
 .dot.dead { background: var(--dead); }
+.dot.runner { background: #ff3b2f; width: 5px; border-radius: 1px; }
+.dot.howler { background: var(--dead); box-shadow: 0 0 0 2px rgba(255,209,102,.7); }
+.dot.lurker { background: transparent; outline: 1px solid rgba(208,71,58,.6); }
+.dot.brute { background: #3a0a07; outline: 1px solid #ff8c42; box-shadow: 0 0 6px 2px rgba(255,96,40,.6); }
 .dot.infected { background: var(--infected); }
 .ring { width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; display: inline-block; }
 

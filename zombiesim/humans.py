@@ -76,14 +76,22 @@ class Humans:
         self.hunger = f32()          # days of food deficit
         self.thirst = f32()
         self.injury = f32()          # 0-10
-        self.wound_inf = b_()
+        self.wound_inf = b_()        # any wound gone bad (see body.Wounds)
+        # the body, part by part (body.py: head, torso, arms, legs): how badly each is hurt (a share of
+        # what it can take), what the wound has become, and for how many days
+        self.part = np.zeros((n, 6), np.float32)
+        self.pstage = np.zeros((n, 6), np.int8)
+        self.pclock = np.zeros((n, 6), np.float32)
+        self.scratched_tick = i32(-1)  # clawed by one of the dead (not bitten): they don't know yet what it means
         self.chronic = b_()
         self.chronic_days = f32()    # personal supply of daily medication
 
         # inventory
         self.food = f32()
         self.water = f32()
-        self.gun = i8()              # 0 none, 1 handgun, 2 rifle, 3 shotgun
+        self.gun = i8()              # 0 none, 1 handgun, 2 rifle (bolt), 3 shotgun, 4 carbine (AR)
+        self.melee_w = i8()          # what they'd fight with hand to hand: 0 hands, 1 knife, 2 bat, 3 pipe, 4 axe, 5 machete
+        self.gear = i8()             # hard hat, helmet, vest, jacket (body.G_*)
         self.ammo = i32()
         self.meds = np.zeros(n, dtype=np.int16)
         self.radio = i8()            # 0 none, 1 receiver, 2 two-way

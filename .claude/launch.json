@@ -36,6 +36,48 @@
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_s2_util", "--port", "8770"],
       "port": 8770
+    },
+    {
+      "name": "viewer-navarro-s3",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_s3", "--port", "8771"],
+      "port": 8771
+    },
+    {
+      "name": "viewer-navarro-s7-brutal",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_s7_brutal", "--port", "8772"],
+      "port": 8772
+    },
+    {
+      "name": "viewer-navarro-s11-brutal",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_s11_brutal", "--port", "8773"],
+      "port": 8773
+    },
+    {
+      "name": "viewer-navarro-s11-social",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_s11_social", "--port", "8774"],
+      "port": 8774
+    },
+    {
+      "name": "viewer-navarro-s11-nose",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_s11_nose", "--port", "8775"],
+      "port": 8775
+    },
+    {
+      "name": "viewer-navarro-s11-rot",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/navarro_s11_rot", "--port", "8776"],
+      "port": 8776
+    },
+    {
+      "name": "viewer-east-s11-arms",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "zombiesim", "view", "runs/east_s11_arms3", "--port", "8777"],
+      "port": 8777
     }
   ]
 }

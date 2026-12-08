@@ -348,6 +348,8 @@ def generate(world, cfg, rng: np.random.Generator):
         if adults_h and rng.random() < (0.62 if rural else 0.33):
             owner = max(adults_h, key=lambda m: H.firearm[m])
             H.gun[owner] = int(rng.choice([1, 2, 3], p=[0.45, 0.3, 0.25]))
+            if H.gun[owner] == 2 and rng.random() < 0.4:
+                H.gun[owner] = 4              # the AR in the closet rather than the deer rifle
             H.ammo[owner] = int(rng.integers(20, 300))
             if rng.random() < 0.2:
                 H.ammo[owner] += int(rng.integers(200, 1500))
@@ -436,6 +438,13 @@ def generate(world, cfg, rng: np.random.Generator):
 
     H.stats0 = H.stat_matrix()
     _bodies(H, rng.spawn(1)[0])
+    # what they'd fight with, and what they have on (their own dice: nothing above changes)
+    from .body import arm_melee, dress
+    kit = rng.spawn(1)[0]
+    homes = np.maximum(H.home, 0)
+    farm = (wb["type"][homes] == B_FARMHOUSE) & (H.home >= 0)
+    H.melee_w[:] = arm_melee(kit, H.job, H.age, farm)
+    H.gear[:] = dress(kit, H.job, H.age)
     return H, vehicle_specs, {"patient_zero": pz, "patients": patients, "er": er}
 
 

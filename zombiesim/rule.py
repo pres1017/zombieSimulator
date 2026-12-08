@@ -37,6 +37,7 @@ from __future__ import annotations
 import numpy as np
 
 from .constants import D_HUMAN, M_INSIDE
+from .social import youth
 
 
 class Rule:
@@ -145,7 +146,7 @@ class Rule:
                 and len(adults) >= 5 and sim.rng.random() < float(cfg.council_starve_prob):
             # a starving council hands power to whoever promises to fix it
             P = max((m for m in adults if m != L),
-                    key=lambda m: float(H.leadership[m]) + float(H.nerve[m]) + 0.3 * float(H.violence[m]))
+                    key=lambda m: float(H.leadership[m]) + float(H.nerve[m]) + 0.3 * float(H.violence[m]) - youth(H, m))
             new = "fear" if self.harsh(P) else "strong"
             g.leader = P
             g.style = new
@@ -285,7 +286,11 @@ class Rule:
             soc._quiet_leaders = True
             if H.gun[won] > 0:
                 sim.gunshot(float(sim.world.b["x"][b]), float(sim.world.b["y"][b]), b)
-            sim.kill(lost, D_HUMAN)
+            # it was a fight before it was a killing: the loser marks the winner first
+            from .gunfight import exchange
+            exchange(sim, lost, won, 2, 2.0, lethal=False)
+            if H.alive[lost]:
+                sim.kill(lost, D_HUMAN)
             soc._quiet_leaders = False
             if won == R and H.alive[R] and H.group[R] == g.gid:
                 g.leader = R
@@ -475,7 +480,7 @@ class Rule:
         def score(m):
             return float(H.leadership[m]) + 0.5 * float(H.nerve[m]) \
                 + sum(soc.get(o, m) for o in alive[:20] if o != m) / max(1, min(20, len(alive)) - 1) * 0.3 \
-                - (6.0 if H.age[m] < 16 else 0.0)
+                - youth(H, m)
         new = max(alive, key=score)
         before = sim.log.counts.get("succession", 0)
         new = self.succession(g, A, alive, score, new)

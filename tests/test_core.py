@@ -141,18 +141,55 @@ def test_crowd_moan_pulls_stragglers_but_real_sound_wins():
     assert np.median(dg) < 300
 
 
-def test_deep_water_drowns_but_creek_does_not():
+def test_the_dead_walk_the_lake_bottom_slowly_and_never_drown():
     s = small_sim()
     lk = s.world.lake
-    # walk a zombie into the lake from the island's direction
+    from zombiesim import zombies
+    # one walks into the lake toward the island, one walks the same distance on dry land
     z = s.Z.spawn(lk["island_x"] + 900, lk["island_y"], -1, 0, -1, 0)
     s.Z.state[z] = Z_SEEK
     s.Z.tx[z], s.Z.ty[z] = lk["island_x"], lk["island_y"]
-    from zombiesim import zombies
+    x0 = float(s.Z.x[z])
     for _ in range(20):
         s.sound.build()
         zombies.step(s)
-    assert not s.Z.alive[z]
+    assert s.Z.alive[z]
+    waded = x0 - float(s.Z.x[z])
+    assert 0 < waded < 20 * s.cfg.zombies.shamble_mps * s.dt_s * 0.6
+
+
+def test_a_crippled_one_crawls_behind():
+    s = small_sim()
+    from zombiesim import zombies
+    a = s.Z.spawn(2000.0, 2000.0, -1, 0, -1, 0)
+    b = s.Z.spawn(2000.0, 2100.0, -1, 0, -1, 0)
+    s.Z.crawl[b] = True
+    pa, pb = zombies.pace(s, np.array([a])), zombies.pace(s, np.array([b]))
+    assert float(np.atleast_1d(pb)[0]) == pytest.approx(s.cfg.zombies.crawl_pace * float(np.atleast_1d(pa)[0]))
+
+
+def test_the_newly_dead_are_fastest_and_slow_as_they_rot_to_a_floor_or_a_crawl():
+    from zombiesim import zombies
+    s = small_sim(extra=["zombies.fresh_boost=0.5", "zombies.legs_fail=0.5", "specials.legs_fail.runner=1.0"])
+    Z = s.Z
+    ids = np.array([Z.spawn(2000.0, 2000.0 + 5 * k, -1, 0, -1, 0) for k in range(400)])
+    Z.kind[ids[:100]] = 1                               # brutes
+    Z.kind[ids[100:200]] = 4                            # runners
+    Z.now, Z.fresh_cfg = 0, (0.5, 3.0 * s.ticks_per_day)
+    g0 = zombies.gait(s, ids[200:])
+    assert np.allclose(g0, 1.5)                         # the newly dead: the fresh burst on a whole body
+    s.tick = Z.now = 300 * s.ticks_per_day              # long dead: nearly rotted through
+    Z.frail[ids] = 300.0 / (s.cfg.zombies.decay_halflife_days * np.log2(1 / 0.15))
+    zombies.decay(s)
+    assert Z.alive[ids].all()
+    g1 = zombies.gait(s, ids)
+    floor = s.cfg.zombies.speed_floor
+    assert (g1[200:] < floor + 0.05).all() and (g1[200:] >= floor - 1e-6).all()
+    assert np.allclose(g1[:100], s.cfg.specials.floor.brute, atol=0.05)
+    assert not Z.crawl[ids[:100]].any()                 # a brute's frame holds
+    assert Z.crawl[ids[100:200]].all()                  # a runner's legs are gone
+    share = Z.crawl[ids[200:]].mean()
+    assert 0.35 < share < 0.65                          # the ordinary dead: about legs_fail of them crawl
 
 
 def test_nerve_changes_the_choice():
@@ -628,10 +665,10 @@ def test_a_strain_is_drawn_from_the_seed_and_can_be_pinned():
 def _brute(s, x, y):
     from zombiesim.specials import BRUTE
     H, Z = s.H, s.Z
-    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50) & (H.fitness >= 5))[-1])
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50) & (H.fitness >= 5) & (H.strength >= 6) & H.mobile)[-1])
     z = Z.spawn(x + 5, y + 5, -1, 0, p, s.tick)
     s.specials.on_rise(z, p)
-    assert Z.kind[z] == BRUTE and Z.hp[z] == 6
+    assert Z.kind[z] == BRUTE
     return z
 
 
@@ -1230,3 +1267,319 @@ def test_a_scattered_raid_party_still_belongs_to_its_enclave():
     assert all(s.H.group[m] == g.gid for m in party)
     s.rule.daily()
     assert g.leader == L and g.away_leader == -1
+
+
+# ---------------------------------------------------------------- strain, talk, fights, couples (mood.py)
+def _two_strangers_inside(s):
+    H = s.H
+    b = int(s.world.residences[30])
+    ad = np.flatnonzero((H.age >= 25) & (H.age <= 40) & ~H.dependent)
+    i = int(ad[0])
+    j = int(next(p for p in ad[1:] if H.hh[p] != H.hh[i] and H.male[p] != H.male[i]))
+    for p in (i, j):
+        s.move_inside(p, b, 0)
+        H.aware[p] = True
+    return i, j, b
+
+
+def test_a_brawl_hurts_both_turns_the_room_and_carries_outside():
+    s = small_sim()
+    H = s.H
+    i, j, b = _two_strangers_inside(s)
+    w = int(np.flatnonzero((H.age >= 30) & (H.hh != H.hh[i]) & (H.hh != H.hh[j]))[0])
+    s.move_inside(w, b, 0)
+    before = (float(H.injury[i]), float(H.injury[j]), s.social.get(w, i), s.social.get(i, j))
+    noises = len(s.noises)
+    s.mood._brawl(i, j, b, [w], "an insult")
+    assert H.injury[i] > before[0] and H.injury[j] > before[1]
+    assert s.social.get(w, i) < before[2] and s.social.get(i, j) < before[3]
+    assert len(s.noises) == noises + 1 and s.noises[-1][3] == s.SND["shout"]
+    assert s.log.counts.get("brawl") == 1
+
+
+def test_hunger_and_grief_wear_someone_down_until_they_break():
+    s = small_sim(extra=["mood.break_prob_per_hour=1.0"])
+    H = s.H
+    i, j, b = _two_strangers_inside(s)
+    H.hunger[i] = 5.0
+    H.thirst[i] = 2.0
+    H.nerve[i] = 1.0
+    calm = float(s.mood.strain[j])
+    s.mood.shock[i] = 6.0
+    for _ in range(40):
+        s.mood.hourly()
+        s.tick += 12
+        if s.log.counts.get("breakdown"):
+            break
+    assert s.log.counts.get("breakdown") == 1
+    assert s.mood.strain[i] <= s.cfg.mood.after_break + 0.01
+    assert s.mood.strain[j] < 3.0 and calm < 3.0
+
+
+def test_two_who_trust_each_other_get_together_and_part_when_the_trust_is_gone():
+    s = small_sim()
+    i, j, b = _two_strangers_inside(s)
+    s.mood.drawn_to[[i, j]] = 0
+    soc = s.social
+    soc.set(i, j, 8.5, "test")
+    soc.set(j, i, 8.5, "test")
+    for _ in range(50):
+        s.mood._court(i, j, b)
+        if s.mood.partner[i] == j:
+            break
+    assert s.mood.partner[i] == j and s.mood.partner[j] == i
+    s.kill(j, D_KILLED)
+    assert s.mood.partner[i] == -1 and s.mood.shock[i] >= s.cfg.mood.grief_partner
+    k = int(np.flatnonzero((s.H.age >= 25) & (s.H.age <= 40) & (s.H.hh != s.H.hh[i]) & (s.H.male != s.H.male[i]) & s.H.alive)[3])
+    s.mood.partner[i], s.mood.partner[k] = k, i
+    soc.set(k, i, 2.0, "test")
+    s.mood.daily()
+    assert s.mood.partner[i] == -1 and s.log.counts.get("breakup") == 1
+
+
+# ---------------------------------------------------------------- walls (walls.py)
+def test_nobody_stands_on_a_roof():
+    from types import SimpleNamespace
+    from zombiesim.walls import Walls
+    b = {"x": np.array([100.0, 300.0], np.float32), "y": np.array([100.0, 100.0], np.float32)}
+    foot = {"fw": np.array([20.0, 40.0], np.float32), "fd": np.array([10.0, 10.0], np.float32),
+            "fang": np.array([0.0, np.pi / 2], np.float32)}
+    w = Walls(SimpleNamespace(b=b, n_b=2, foot=foot))
+    assert w.on
+    x, y, moved = w.push_out([103.0, 150.0, 301.0], [98.0, 100.0, 115.0])
+    assert list(moved) == [True, False, True]
+    assert abs(y[0] - 100.0) >= 5.0 and x[0] == pytest.approx(103.0)    # out the nearer (long) side
+    assert abs(x[2] - 300.0) >= 5.0                                        # the turned house: its long side faces east
+    _, _, kept = w.push_out([103.0], [98.0], skip=np.array([0]))
+    assert not kept.any()                                                  # the house they are going into
+    rng = np.random.default_rng(0)
+    fx, fy = w.at_wall(np.zeros(20, np.int64), np.full(20, 60.0), np.full(20, 101.0), rng)
+    assert (fx < 90.0).all() and (fx > 80.0).all()                        # at the west wall, facing them
+
+
+# ---------------------------------------------------------------- hope: the dead go quiet and wander off
+def test_a_crowd_with_no_sign_of_the_living_goes_quiet():
+    from zombiesim import zombies
+    s = small_sim()
+    ids = [s.Z.spawn(2000.0 + k % 7, 2000.0 + k // 7, -1, 0, -1, 0) for k in range(60)]
+    s.tick = 3 * s.tick if s.tick else 3
+    zombies.build_moans(s)
+    loud = float(s.moan.sample(np.array([2200.0], np.float32), np.array([2000.0], np.float32))[0][0])
+    s.Z.fed_t[ids] = s.tick - 3 * s.ticks_per_day
+    s.tick += 3
+    zombies.build_moans(s)
+    quiet = float(s.moan.sample(np.array([2200.0], np.float32), np.array([2000.0], np.float32))[0][0])
+    assert loud > s.cfg.zombies.hear_threshold and quiet < loud * 0.2
+
+
+def test_a_shotgun_does_more_to_a_brute_than_a_pistol():
+    from zombiesim import combat
+    s = small_sim(extra=["specials.brute=1.0", "specials.howler=0", "specials.lurker=0", "specials.runner=0"])
+    H, Z = s.H, s.Z
+    x, y = s.world.width * 0.5, s.world.height * 0.5
+    dealt = {1: 0.0, 3: 0.0}
+    for gun in (1, 3):
+        for k in range(30):
+            s.rng = np.random.default_rng([k, gun])
+            p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[k])
+            H.alive[p] = True; H.infected[p] = False; H.mode[p] = M_WALK; H.b[p] = -1
+            H.x[p], H.y[p] = x, y
+            H.aware[p] = True; H.asleep[p] = False; H.fear[p] = 0.0
+            H.nerve[p] = 9.0; H.firearm[p] = 6.0; H.gun[p] = gun; H.ammo[p] = 50; H.action[p] = A_FIGHT
+            z = _brute(s, x, y)
+            combat.fight(s, [p], np.array([z]), False)
+            dealt[gun] += float(Z.dmg[z].sum())         # what got through its frame
+            Z.alive[z] = False
+    assert dealt[3] > 1.5 * dealt[1]
+
+
+def test_the_body_it_rose_in_shapes_the_dead():
+    s = small_sim(extra=["specials.enabled=false"])
+    H, Z = s.H, s.Z
+    child = int(np.flatnonzero((H.age >= 5) & (H.age <= 8))[0])
+    strong = int(np.flatnonzero((H.age >= 20) & (H.age <= 40) & (H.strength >= 7.5) & (H.fitness >= 7))[0])
+    old = int(np.flatnonzero(H.age >= 90)[0]) if (H.age >= 90).any() else None
+    bed = int(np.flatnonzero(H.mobile == False)[0]) if (~H.mobile).any() else None   # noqa: E712
+    zs = {}
+    for name, p in (("child", child), ("strong", strong), ("old", old), ("bed", bed)):
+        if p is None:
+            continue
+        z = Z.spawn(100.0, 100.0, -1, 0, p, 0)
+        s.specials.on_rise(z, p)
+        zs[name] = z
+    c, g = zs["child"], zs["strong"]
+    assert Z.body[c] < 0.8 < 1.2 < Z.body[g]
+    assert Z.stride[c] < Z.stride[g]
+    assert not Z.crawl[c] and not Z.crawl[g]
+    for name in ("old", "bed"):
+        if name in zs:
+            assert Z.crawl[zs[name]]
+    assert "old" in zs or "bed" in zs
+
+
+def test_bare_hands_never_get_through_a_brute():
+    from zombiesim import combat
+    s = small_sim(extra=["specials.brute=1.0", "specials.howler=0", "specials.lurker=0", "specials.runner=0",
+                         "strain.enabled=false"])
+    H, Z = s.H, s.Z
+    x, y = s.world.width * 0.5, s.world.height * 0.5
+    through = 0.0
+    for k in range(15):
+        _street_fight(s, 6, 0, armed=False, seed=k)
+        ppl = [int(i) for i in np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[:6]]
+        for p in ppl:
+            H.nerve[p] = 9.0
+            H.melee_w[p] = 0                              # fists
+        z = _brute(s, x, y)
+        for _ in range(3):
+            live = [p for p in ppl if H.alive[p] and not H.infected[p]]
+            if live and Z.alive[z]:
+                combat.fight(s, live, np.array([z]), False)
+        through += float(Z.dmg[z].sum())
+        assert Z.alive[z]
+        Z.alive[z] = False
+    assert through == 0.0
+    # and the dice: no roll of a d100 with nothing added beats armor over 100
+    from zombiesim.body import Arms
+    rng = np.random.default_rng(0)
+    assert not any(Arms.through(rng, 0.0, 101.0) for _ in range(2000))
+    assert any(Arms.through(rng, 30.0, 105.0) for _ in range(2000))
+
+
+def test_a_hard_hat_turns_blows_to_the_head():
+    from zombiesim.body import G_HARDHAT, HEAD
+    s = small_sim(extra=["specials.enabled=false", "strain.enabled=false"])
+    Z, A = s.Z, s.arms
+    z = Z.spawn(100.0, 100.0, -1, 0, -1, 0)
+    bare = A.z_armor_of(Z, z, HEAD, False)
+    Z.gear[z] = G_HARDHAT
+    assert A.z_armor_of(Z, z, HEAD, False) == bare + A.gear[G_HARDHAT]
+    Z.cond[z] = 0.1
+    assert A.z_armor_of(Z, z, HEAD, False) < bare + A.gear[G_HARDHAT]      # rotted: softer underneath
+
+
+def test_a_scratch_only_sometimes_carries_it_and_they_dont_know():
+    for prob, want in ((0.0, False), (1.0, True)):
+        s = small_sim(extra=[f"infection.scratch_infect_prob={prob}", "strain.enabled=false"])
+        H = s.H
+        p = int(np.flatnonzero(~H.dependent & (H.age >= 25))[0])
+        z = s.Z.spawn(float(H.x[p]), float(H.y[p]), -1, 0, -1, 0)
+        s.bite(p, z, scratch=True)
+        assert bool(H.infected[p]) == want
+        assert not H.knows_bitten[p]                      # "it's only a scratch"
+        assert H.scratched_tick[p] == s.tick
+        assert H.injury[p] > 0 and (H.pstage[p] > 0).any()
+
+
+def test_a_leg_left_to_rot_comes_off_or_kills():
+    from zombiesim.body import LLEG, W_INFECTED, W_LOST, W_NECROTIC
+    s = small_sim(extra=["strain.enabled=false"])
+    H = s.H
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[0])
+    s.wounds.hurt(p, 2.0, part=LLEG)
+    H.pstage[p, LLEG] = W_INFECTED
+    s.wounds.sync(p)
+    assert H.wound_inf[p]
+    for _ in range(6):
+        s.wounds.daily(p)
+    assert H.pstage[p, LLEG] == W_NECROTIC
+    assert s.wounds.limbs_out(p)[1] == 1
+    medic = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 60))[1])
+    H.medical[medic] = 8.0
+    done = s.wounds.treat(medic, p, has_meds=True)
+    assert ("amputated", LLEG) in done
+    assert H.pstage[p, LLEG] == W_LOST and not H.wound_inf[p]
+    assert s.walk_speed(p) < 0.6 * (s.cfg.humans.walk_base_mps + s.cfg.humans.walk_per_fitness * float(H.fitness[p]))
+
+
+def test_an_injury_written_the_old_way_lands_on_the_body():
+    s = small_sim(extra=["strain.enabled=false"])
+    H = s.H
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25))[0])
+    H.injury[p] = 4.0
+    s.wounds.absorb(p)
+    assert (H.part[p] > 0).any() and abs(float(H.injury[p]) - 4.0) < 0.6
+
+
+def test_rooftops_see_over_town_and_fields_see_far():
+    from zombiesim.sight import Sight
+    s = small_sim(extra=["strain.enabled=false"])
+    sg = Sight(s.world, s.cfg)
+    if not (sg.cover > 0.05).any():
+        pytest.skip("no built-up cells in the test county")
+    # the most built-up cell, and a line across it
+    c = int(np.argmax(sg.cover))
+    cx, cy = (c % sg.nx + 0.5) * sg.cell, (c // sg.nx + 0.5) * sg.cell
+    x0, y0, x1, y1 = cx - 150.0, cy, cx + 150.0, cy
+    ground = np.mean([sg.p_clear(x0, y0, 1.6, x1, y1) for _ in range(3)])
+    roof = sg.p_clear(x0, y0, float(sg.roof.max()) + 6.0, x1, y1)
+    assert roof > ground
+    # open country: nothing but tree lines
+    e = int(np.argmin(sg.cover + (sg.roof > 0)))
+    ex, ey = (e % sg.nx + 0.5) * sg.cell, (e // sg.nx + 0.5) * sg.cell
+    assert sg.p_clear(ex, ey, 1.6, ex + 200.0, ey) > 0.6
+
+
+def test_a_guard_with_a_rifle_picks_off_the_dead_coming_in():
+    s = small_sim(extra=["strain.enabled=false", "specials.enabled=false", "watch.every_ticks=1"])
+    H, Z = s.H, s.Z
+    s.alert_tick = 0
+    s.tick = 2 * s.ticks_per_day + 12 * 12            # noon, two days in
+    b = int(np.flatnonzero(s.world.b["type"] == B_FARMHOUSE)[0])
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[0])
+    H.alive[p] = True; H.mode[p] = M_INSIDE; H.b[p] = b; H.floor[p] = 0
+    H.x[p], H.y[p] = s.world.b["x"][b], s.world.b["y"][b]
+    H.aware[p] = True; H.asleep[p] = False; H.action[p] = A_GUARD
+    H.gun[p] = 2; H.ammo[p] = 100; H.firearm[p] = 7.0; H.nerve[p] = 8.0; H.fear[p] = 2.0
+    zs = [Z.spawn(float(H.x[p]) + 120.0 + 5 * k, float(H.y[p]), -1, 0, -1, s.tick) for k in range(6)]
+    for z in zs:
+        Z.tb[z] = b
+    s._recount_zombies()
+    s._vis = None
+    for _ in range(4):
+        s.watch.step()
+        s.tick += 1
+    assert H.ammo[p] < 100
+    assert (~Z.alive[np.array(zs)]).sum() >= 1
+
+
+def test_armed_defenders_can_drive_off_a_raid():
+    from zombiesim.gunfight import skirmish
+    s = small_sim(extra=["strain.enabled=false"])
+    H = s.H
+    ppl = [int(i) for i in np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[:8]]
+    raiders, defenders = ppl[:4], ppl[4:]
+    wins = {"a": 0, "b": 0}
+    for k in range(20):
+        s.rng = np.random.default_rng(k)
+        for p in ppl:
+            H.alive[p] = True; H.part[p] = 0; H.pstage[p] = 0; H.injury[p] = 0; H.aware[p] = True
+            H.nerve[p] = 6.0; H.fear[p] = 2.0; H.firearm[p] = 5.0; H.melee[p] = 5.0; H.melee_w[p] = 2
+        for p in raiders:
+            H.gun[p] = 1; H.ammo[p] = 30
+        for p in defenders:
+            H.gun[p] = 3; H.ammo[p] = 30
+        r = skirmish(s, raiders, defenders, d0=4.0, b=0, b_cover=0.6)
+        if r["broke"]:
+            wins["a" if r["broke"] == "b" else "b"] += 1
+    assert wins["b"] > wins["a"]          # dug in, with shotguns
+
+
+def test_walkers_turn_back_from_a_door_the_dead_are_milling_around():
+    s = small_sim(extra=["strain.enabled=false", "specials.enabled=false"])
+    H, Z = s.H, s.Z
+    s.alert_tick = 0
+    s.tick = 2 * s.ticks_per_day + 12 * 12
+    b = int(np.flatnonzero(s.world.b["type"] == B_HOUSE)[5])
+    bx, by = float(s.world.b["x"][b]), float(s.world.b["y"][b])
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[0])
+    H.alive[p] = True; H.mode[p] = M_WALK; H.b[p] = -1; H.aware[p] = True; H.action[p] = A_SEEK_SAFE
+    H.x[p], H.y[p] = bx - 200.0, by
+    H.moving[p] = True; H.target_b[p] = b
+    for k in range(5):
+        Z.spawn(bx + 20.0 + 3 * k, by + 10.0, -1, 0, -1, s.tick)
+    s._recount_zombies()
+    s._look_ahead()
+    assert not H.moving[p] and H.target_b[p] == -1
+    assert b in (s.refused_for(p) or ())
+    assert not s.shelter_ok(p, b) or b in s.refused_for(p)

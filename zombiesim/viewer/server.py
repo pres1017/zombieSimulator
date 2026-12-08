@@ -35,7 +35,8 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 from ..constants import A_NAMES, B_NAMES
-from ..miner import Gazetteer, _sentence, _who, collapse_doors, mine_run, raid_end_text, RAID_WHY
+from ..miner import (Gazetteer, _sentence, _who, collapse_doors, combat_sentence, mine_run, mood_sentence, raid_end_text,
+                     RAID_WHY)
 
 STATIC = Path(__file__).with_name("static")
 DB_VERSION = 3
@@ -43,7 +44,12 @@ DB_VERSION = 3
 # events drawn on the map as a brief ripple
 MARKER_KINDS = {"bitten", "death", "turned", "rose", "crash", "drowned", "escaped", "lure", "offroad",
                 "breach", "help", "led_out", "raid", "decoy", "harvest_start", "bunker", "radio_help",
-                "isolate", "locked_away", "turned_back", "turned_back_cordon", "enclave", "exiled", "raid_end"}
+                "isolate", "locked_away", "turned_back", "turned_back_cordon", "enclave", "exiled", "raid_end",
+                "brawl", "breakdown", "together", "sniped", "shot_stranger", "mistaken", "warned_off", "raid_repelled",
+                "scratched", "amputation", "turned_from_door", "held_off"}
+COMBAT_KINDS = {"sniped", "shot_stranger", "mistaken", "warned_off", "raid_repelled", "scratched", "amputation",
+                "scratch_clean", "held_off"}
+MOOD_KINDS = {"brawl", "breakdown", "talked_down", "together", "breakup"}
 # events worth a line in the ticker
 HEADLINE_KINDS = {"start", "reports", "alert", "roadblocks", "roadblock_overrun", "cordon", "cordon_lifted",
                   "power_out", "water_out", "radio_station_silent", "crash", "help", "led_out", "raid",
@@ -51,7 +57,7 @@ HEADLINE_KINDS = {"start", "reports", "alert", "roadblocks", "roadblock_overrun"
                   "walked_out", "locked_away", "exiled", "turned_back", "generator_dry", "lure", "breach",
                   "radio_help", "confess", "isolate", "lifts", "raid_end", "raid_turn_back",
                   "outside", "storm", "blackouts", "plant_off", "plant_on", "water_back", "outside_staff",
-                  "fuel_delivery", "quit_post"}
+                  "fuel_delivery", "quit_post"} | MOOD_KINDS | (COMBAT_KINDS - {"sniped", "scratched", "held_off"})
 # utility and outside-world events: their note is the headline (with the person's name first, if any)
 NOTE_KINDS = {"outside", "storm", "blackouts", "plant_off", "plant_on", "water_back", "outside_staff",
               "fuel_delivery", "quit_post"}
@@ -408,6 +414,10 @@ class Run:
             return f"{nm(e['a'])} calls for help on the radio from {b}."
         if k == "lifts":
             return f"{nm(e['a'])} panics and runs for the lifts at {b}."
+        if k in MOOD_KINDS:
+            return mood_sentence(e, k, b, nm)
+        if k in COMBAT_KINDS:
+            return combat_sentence(e, k, b, nm)
         return None
 
     def events(self, t0: int, t1: int) -> dict:
@@ -419,7 +429,10 @@ class Run:
             k = e["k"]
             xy = self.xy_of(e)
             if k in MARKER_KINDS and xy is not None and len(markers) < 8000:
-                markers.append([e["t"], k, round(xy[0]), round(xy[1]), e.get("a", -1)])
+                m = [e["t"], k, round(xy[0]), round(xy[1]), e.get("a", -1)]
+                if e.get("tx") is not None and e.get("ty") is not None:
+                    m += [round(e["tx"]), round(e["ty"])]        # a shot across the map: drawn as a tracer
+                markers.append(m)
             if k in HEADLINE_KINDS:
                 h = self.headline(e)
                 if h:
@@ -524,6 +537,16 @@ class Run:
                     break
         return out
 
+    def specials(self) -> list:
+        """Every special infected the run made: [zombie id, kind code] (1 brute, 2 howler, 3 lurker, 4 runner)."""
+        code = {"brute": 1, "howler": 2, "lurker": 3, "runner": 4}
+        out = []
+        for (j,) in self.db().execute("SELECT j FROM ev WHERE k = 'special' ORDER BY id"):
+            e = json.loads(j)
+            if isinstance(e.get("z"), int) and e.get("kind") in code:
+                out.append([e["z"], code[e["kind"]]])
+        return out
+
     def top(self) -> list:
         cache = self.dir / "viewer_top.json"
         if cache.exists() and cache.stat().st_mtime >= (self.dir / "events.jsonl.gz").stat().st_mtime:
@@ -586,6 +609,8 @@ def make_handler(run: Run):
                     return self._json(run.search(qs.get("q", [""])[0]))
                 if path == "/api/top":
                     return self._json(run.top())
+                if path == "/api/specials":
+                    return self._json(run.specials())
                 # static files
                 rel = "index.html" if path in ("/", "") else path.lstrip("/")
                 f = (STATIC / rel).resolve()

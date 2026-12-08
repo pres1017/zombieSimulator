@@ -12,7 +12,7 @@ const S = {
   followId: -1, person: null, followCam: true, trail: [],
   selB: -1, building: null,
   evBlocks: new Map(), evLoads: new Map(),
-  showInf: false, showEv: true, showSound: true, showHeat: true, showNight: true,
+  showInf: false, showEv: true, showSound: true, showHeat: true, showNight: true, showCap: true, reel: null,
   base: null, baseKey: "", lastUi: 0, lastPanelTick: -1e9,
   fields: null,
 };
@@ -23,6 +23,9 @@ const MARK_COLOR = {
   help: "#6cc48a", led_out: "#6cc48a", raid: "#c77dff", decoy: "#4cc9f0", harvest_start: "#ffd166",
   bunker: "#e9c46a", radio_help: "#e9c46a", isolate: "#bdb2ff", locked_away: "#bdb2ff",
   turned_back: "#ffd166", turned_back_cordon: "#ffd166", enclave: "#e9c46a", exiled: "#bdb2ff",
+  brawl: "#f28482", breakdown: "#cdb4db", together: "#ffafcc", talked_down: "#a8dadc", breakup: "#cdb4db",
+  sniped: "#fff3b0", shot_stranger: "#ff4d6d", mistaken: "#ff4d6d", warned_off: "#ffd166", raid_repelled: "#c77dff",
+  scratched: "#ff9f80", amputation: "#cdb4db", turned_from_door: "#ffd166", held_off: "#fff3b0",
 };
 const SOUND_STYLE = {   // kind name -> [color, label]
   gunshot: ["#ffffff", "gunshot"], generator: ["#ffb347", "generator"], combine: ["#ffe066", "combine"],
@@ -126,17 +129,17 @@ function newState() {
     hx: new Float32Array(N), hy: new Float32Array(N), ha: new Int8Array(N), hi: new Uint8Array(N), hl: new Uint8Array(N),
     hb: new Int32Array(N).fill(-1), hf: new Int8Array(N), hcar: new Uint8Array(N),
     zx: new Float32Array(M), zy: new Float32Array(M), zs: new Int8Array(M), zl: new Uint8Array(M),
-    zb: new Int32Array(M).fill(-1), zf: new Int8Array(M),
+    zb: new Int32Array(M).fill(-1), zf: new Int8Array(M), zcr: new Uint8Array(M),
     bocc: new Int32Array(NB), bpress: new Int32Array(NB), bhp: new Float32Array(NB), bbr: new Uint8Array(NB), bzin: new Int32Array(NB),
   };
 }
 function resetState(s) {
-  s.hl.fill(0); s.zl.fill(0); s.hb.fill(-1); s.zb.fill(-1); s.hcar.fill(0);
+  s.hl.fill(0); s.zl.fill(0); s.hb.fill(-1); s.zb.fill(-1); s.hcar.fill(0); s.zcr.fill(0);
   s.bocc.fill(0); s.bpress.fill(0); s.bbr.fill(0); s.bzin.fill(0);
   for (let i = 0; i < S.nb; i++) s.bhp[i] = S.blds[i * 10 + 4];
 }
 function copyState(dst, src) {
-  for (const k of ["hx", "hy", "ha", "hi", "hl", "hb", "hf", "hcar", "zx", "zy", "zs", "zl", "zb", "zf", "bocc", "bpress", "bhp", "bbr", "bzin"]) dst[k].set(src[k]);
+  for (const k of ["hx", "hy", "ha", "hi", "hl", "hb", "hf", "hcar", "zx", "zy", "zs", "zl", "zb", "zf", "zcr", "bocc", "bpress", "bhp", "bbr", "bzin"]) dst[k].set(src[k]);
   dst.t = src.t;
 }
 function applyFrame(s, fr) {
@@ -151,6 +154,7 @@ function applyFrame(s, fr) {
     if (id >= s.zx.length) continue;
     s.zx[id] = z[k + 1]; s.zy[id] = z[k + 2]; s.zs[id] = z[k + 3]; s.zl[id] = z[k + 4];
     if (zc >= 7) { s.zb[id] = z[k + 5]; s.zf[id] = z[k + 6]; }
+    if (zc >= 8) s.zcr[id] = z[k + 7];
   }
   for (let k = 0; k < b.length; k += bc) {
     const id = b[k];
@@ -565,6 +569,28 @@ function hOut(i, f) {
   const st = f < 0.5 ? S.A : S.B;
   return st.hb[i] < 0;
 }
+// brutes: twice the size, near-black, with a pulsing ember glow, visible at any zoom
+function drawBrutes(g, b, r) {
+  const R = Math.max(3.2, r * 1.9);
+  const pulse = 0.55 + 0.25 * Math.sin(performance.now() / 260);
+  g.save();
+  for (let k = 0; k < b.length; k += 3) {
+    const x = b[k], y = b[k + 1], low = b[k + 2];
+    const w = low ? R * 1.4 : R, h = low ? R * 0.55 : R;
+    const glow = g.createRadialGradient(x, y, 0, x, y, R * 2.4);
+    glow.addColorStop(0, `rgba(255,96,40,${0.55 * pulse})`);
+    glow.addColorStop(1, "rgba(255,96,40,0)");
+    g.fillStyle = glow;
+    g.fillRect(x - R * 2.4, y - R * 2.4, R * 4.8, R * 4.8);
+    g.fillStyle = "#3a0a07";
+    g.fillRect(x - w / 2, y - h / 2, w, h);
+    g.strokeStyle = `rgba(255,140,66,${0.6 + 0.3 * pulse})`;
+    g.lineWidth = 1;
+    g.strokeRect(x - w / 2, y - h / 2, w, h);
+  }
+  g.restore();
+}
+
 function zOut(i, f) {
   if (!S.hasB) return true;
   const st = f < 0.5 ? S.A : S.B;
@@ -595,6 +621,8 @@ function render() {
   if (heat) { gw = Math.ceil(S.meta.width / cell); gh = Math.ceil(S.meta.height / cell); grid = new Float32Array(gw * gh); }
   g.fillStyle = "rgba(208,71,58,0.85)";
   g.beginPath();
+  const crawlers = [], brutes = [], others = [], lurkers = [];
+  const zk = S.zkind;
   for (let i = 0; i < M; i++) {
     if (!A.zl[i] && !B.zl[i]) continue;
     if (!zOut(i, f)) continue;
@@ -602,9 +630,45 @@ function render() {
     if (grid) { const gx = Math.min(gw - 1, Math.max(0, Math.floor(p[0] / cell))), gy = Math.min(gh - 1, Math.max(0, Math.floor(p[1] / cell))); grid[gy * gw + gx]++; }
     const x = sx(p[0]), y = sy(p[1]);
     if (x < -4 || y < -4 || x > W + 4 || y > H + 4) continue;
+    if (zk && zk[i] === 1) { brutes.push(x, y, A.zcr[i]); continue; }
+    if (zk && (zk[i] === 2 || zk[i] === 4) && !A.zcr[i]) { others.push(x, y, zk[i]); continue; }
+    if (zk && zk[i] === 3 && !A.zcr[i]) { lurkers.push(x, y); continue; }
+    if (A.zcr[i]) { crawlers.push(x, y); continue; }
     g.rect(x - r / 2, y - r / 2, r, r);
   }
   g.fill();
+  if (crawlers.length) {
+    // the crippled: low and flat, a darker red, dragging along behind the crowd
+    g.fillStyle = "rgba(150,40,32,0.9)";
+    g.beginPath();
+    for (let k = 0; k < crawlers.length; k += 2) g.rect(crawlers[k] - r * 0.6, crawlers[k + 1] - r * 0.2, r * 1.2, r * 0.45);
+    g.fill();
+  }
+  if (lurkers.length) {
+    // lurkers: barely there, a dim outline you notice only when you look
+    g.strokeStyle = "rgba(208,71,58,0.45)";
+    g.lineWidth = 1;
+    g.beginPath();
+    for (let k = 0; k < lurkers.length; k += 2) g.rect(lurkers[k] - r / 2, lurkers[k + 1] - r / 2, r, r);
+    g.stroke();
+  }
+  for (let k = 0; k < others.length; k += 3) {
+    const x = others[k], y = others[k + 1];
+    if (others[k + 2] === 4) {
+      // runners: a bright streak
+      g.fillStyle = "#ff3b2f";
+      g.fillRect(x - r * 0.35, y - r * 0.75, r * 0.7, r * 1.5);
+    } else {
+      // howlers: a ring that pulses outward
+      const ph = (performance.now() / 900 + k * 0.13) % 1;
+      g.strokeStyle = `rgba(255,209,102,${0.8 * (1 - ph)})`;
+      g.lineWidth = 1;
+      g.beginPath(); g.arc(x, y, r * (0.8 + 2.2 * ph), 0, Math.PI * 2); g.stroke();
+      g.fillStyle = "#d0473a";
+      g.fillRect(x - r / 2, y - r / 2, r, r);
+    }
+  }
+  if (brutes.length) drawBrutes(g, brutes, r);
   if (grid) drawHordes(g, grid, gw, gh, cell);
 
   // the living outdoors (and in cars); people inside show as their building's glow
@@ -664,6 +728,148 @@ function render() {
   if (S.showEv) drawRipples(g);
   drawSelection(g);
   drawFollow(g, f);
+  if (S.showCap) drawCaptions(g);
+}
+
+// ------------------------------------------------------------------ stories on the map
+// how much a moment matters (the story miner's weights, roughly): the bigger, the likelier it gets a caption
+const BEAT = {
+  held_door: 18, decoy: 16, special_down: 14, death: 10, turned: 9, bitten: 8, help: 8, breach: 7, escaped: 7,
+  isolate: 6, locked_away: 6, exiled: 6, enclave: 6, left_behind: 6, led_out: 6, raid: 6, challenge: 6, split: 6,
+  cast_out: 6, found_child: 5, confess: 5, walk_out: 5, walked_out: 5, clear: 5, radio_help: 5, raid_end: 4,
+  grief: 4, guilt: 4, rule: 4, theft: 4, bunker: 4, bond: 3, lure: 3, offroad: 3, harvest_start: 3, fight: 3,
+  raid_planned: 3, vote: 3, ration: 3, roadblock_overrun: 6, crash: 3, rules: 2, gate_policy: 1, took_in: 2,
+  breakdown: 7, brawl: 6, talked_down: 5, together: 5, breakup: 4,
+  mistaken: 12, raid_repelled: 9, shot_stranger: 8, amputation: 7, scratched: 3, warned_off: 4, sniped: 2, held_off: 3,
+};
+const CAP_HOLD = 30;            // ticks a caption stays up (2.5 hours of the run)
+
+function wrapText(g, text, maxW, maxLines) {
+  const words = String(text).split(/\s+/), lines = [];
+  let cur = "";
+  for (const w of words) {
+    const t = cur ? cur + " " + w : w;
+    if (g.measureText(t).width > maxW && cur) {
+      lines.push(cur); cur = w;
+      if (lines.length === maxLines) break;
+    } else cur = t;
+  }
+  if (lines.length < maxLines && cur) lines.push(cur);
+  else if (cur && lines.length === maxLines) lines[maxLines - 1] = lines[maxLines - 1].replace(/[ ,.;:]*$/, "") + "…";
+  return lines;
+}
+
+function bubble(g, x, y, lines, alpha, strong, placed) {
+  const lh = strong ? 16 : 14, padX = 8, padY = 5;
+  const w = Math.max(...lines.map((l) => g.measureText(l).width)) + padX * 2, h = lines.length * lh + padY * 2;
+  let bx = Math.min(S.W - w - 6, Math.max(6, x - w / 2)), by = y - h - 16;
+  // step out of the way of captions already up
+  for (let k = 0; k < 4 && placed; k++) {
+    const hit = placed.find((r) => bx < r[0] + r[2] && bx + w > r[0] && by < r[1] + r[3] && by + h > r[1]);
+    if (!hit) break;
+    by = hit[1] - h - 4;
+  }
+  if (by < 4) by = y + 16;
+  if (placed) placed.push([bx, by, w, h]);
+  g.globalAlpha = alpha;
+  g.strokeStyle = strong ? "rgba(233,196,106,0.9)" : "rgba(200,200,190,0.55)";
+  g.lineWidth = 1;
+  g.beginPath(); g.moveTo(x, y - 4); g.lineTo(Math.min(bx + w - 6, Math.max(bx + 6, x)), by + h); g.stroke();
+  g.fillStyle = strong ? "rgba(20,18,10,0.92)" : "rgba(14,17,15,0.86)";
+  g.beginPath(); if (g.roundRect) g.roundRect(bx, by, w, h, 5); else g.rect(bx, by, w, h); g.fill(); g.stroke();
+  g.fillStyle = strong ? "#f4e7c3" : "#d9dcd6";
+  lines.forEach((l, k) => g.fillText(l, bx + padX, by + padY + (k + 1) * lh - 4));
+  g.globalAlpha = 1;
+}
+
+function drawCaptions(g) {
+  const placed = [];
+  g.textAlign = "left";
+  // the followed person's own moments, over their head
+  const fp = followedPos();
+  let mine = null;
+  if (fp && S.person) {
+    for (const e of S.person.timeline) {
+      if (e.t > S.tick) break;
+      if (e.t >= S.tick - CAP_HOLD && BEAT[e.k]) mine = e;
+    }
+    if (mine) {
+      g.font = "600 13px system-ui, sans-serif";
+      const age = (S.tick - mine.t) / CAP_HOLD;
+      bubble(g, sx(fp[0]), sy(fp[1]) - 8, wrapText(g, mine.text, 300, 3), Math.min(1, 1.6 - age), true, placed);
+    }
+  }
+  // the county's headlines, where they happen: the weightiest few in view
+  const hs = eventsBetween(Math.max(0, S.tick - CAP_HOLD), S.tick, "headlines").filter((h) => h.x != null && h.t <= S.tick);
+  const cand = [];
+  for (const h of hs) {
+    const x = sx(h.x), y = sy(h.y);
+    if (x < 0 || y < 0 || x > S.W || y > S.H) continue;
+    if (mine && h.a === S.followId && Math.abs(h.t - mine.t) < 3) continue;
+    const age = (S.tick - h.t) / CAP_HOLD;
+    cand.push([(BEAT[h.k] || 2) * (1.2 - age), h, x, y, age]);
+  }
+  cand.sort((a, b) => b[0] - a[0]);
+  g.font = "12px system-ui, sans-serif";
+  for (const [, h, x, y, age] of cand.slice(0, S.reel ? 2 : 4)) {
+    g.fillStyle = MARK_COLOR[h.k] || "#e9c46a";
+    g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill();
+    bubble(g, x, y, wrapText(g, h.text, 240, 2), Math.min(0.95, 1.5 - age), false, placed);
+  }
+}
+
+// ------------------------------------------------------------------ a life as a highlight reel
+async function playStory(id) {
+  stopReel(true);
+  await follow(id, false);
+  const p = S.person;
+  if (!p || p.id !== id) return;
+  let beats = p.timeline.filter((e) => BEAT[e.k]).map((e) => ({ ...e, w: BEAT[e.k] }));
+  beats.sort((a, b) => b.w - a.w);
+  beats = beats.slice(0, 14).sort((a, b) => a.t - b.t);
+  // moments a few minutes apart are one scene
+  const scenes = [];
+  for (const b of beats) {
+    const last = scenes[scenes.length - 1];
+    if (last && b.t - last.t < 8) { if (b.w > last.w) Object.assign(last, b, { t: last.t }); continue; }
+    scenes.push(b);
+  }
+  if (!scenes.length) return;
+  S.reel = { id, name: p.name, beats: scenes, k: -1, speed0: S.speed };
+  $("reel").classList.remove("hidden");
+  nextBeat(1);
+}
+
+function nextBeat(step) {
+  const R = S.reel;
+  if (!R) return;
+  R.k += step;
+  if (R.k < 0) R.k = 0;
+  if (R.k >= R.beats.length) { stopReel(); return; }
+  const b = R.beats[R.k];
+  seek(Math.max(0, b.t - 18));
+  R.until = b.t + 24;
+  S.speed = 0.083333; $("speed").value = "0.083333";
+  S.followCam = true;
+  R.snap = true;                       // jump to them once this moment's frames are in
+  if (S.view.s < 0.3) S.view.s = 0.3;
+  setPlaying(true);
+  $("reel").innerHTML = `<div class="hd"><b>${esc(R.name)}</b> · moment ${R.k + 1} of ${R.beats.length} · ${clockStr(b.t, false)}</div>
+    <div class="tx">${esc(b.text)}</div>
+    <div class="bt"><button id="reel-prev">‹ Back</button><button id="reel-next">Next ›</button><button id="reel-stop">Stop</button></div>`;
+  $("reel-prev").onclick = () => nextBeat(-1);
+  $("reel-next").onclick = () => nextBeat(1);
+  $("reel-stop").onclick = () => stopReel();
+}
+
+function stopReel(quiet) {
+  const R = S.reel;
+  if (!R) return;
+  S.reel = null;
+  S.speed = R.speed0;
+  $("speed").value = String(R.speed0);
+  $("reel").classList.add("hidden");
+  if (!quiet) setPlaying(false);
 }
 
 // buildings with something going on: people sheltering, the dead pressing or inside
@@ -800,6 +1006,18 @@ function drawRipples(g) {
     const x = sx(m[2]), y = sy(m[3]);
     if (x < -30 || y < -30 || x > S.W + 30 || y > S.H + 30) continue;
     g.strokeStyle = MARK_COLOR[m[1]] || "#fff";
+    if (m.length > 6) {
+      // a shot across the map: a tracer from the shooter to where it went, fading fast
+      const tx = sx(m[5]), ty = sy(m[6]);
+      if (age < 0.35) {
+        g.globalAlpha = (1 - age / 0.35) * 0.9;
+        g.lineWidth = 1.4;
+        g.setLineDash([6, 4]);
+        g.beginPath(); g.moveTo(x, y); g.lineTo(tx, ty); g.stroke();
+        g.setLineDash([]);
+        g.beginPath(); g.arc(tx, ty, 2 + age * 10, 0, Math.PI * 2); g.stroke();
+      }
+    }
     g.globalAlpha = (1 - age) * 0.8;
     g.lineWidth = 1.2;
     g.beginPath(); g.arc(x, y, 3 + age * 16, 0, Math.PI * 2); g.stroke();
@@ -874,11 +1092,15 @@ function loop(ts) {
   if (S.playing && !S.busy && S.A && S.A.t >= 0) {
     S.tick = Math.min(S.maxTick, S.tick + S.speed * (60 / dtMin()) * dt);
     if (S.tick >= S.maxTick) setPlaying(false);
+    if (S.reel && S.tick >= S.reel.until) nextBeat(1);
   }
   ensureFrames(S.tick);
   const fp = followedPos();
   if (fp) {
     S.lastPos = fp;
+    if (S.reel && S.reel.snap && !S.busy && S.A && Math.abs(S.A.t - S.tick) < 12) {
+      S.view.cx = fp[0]; S.view.cy = fp[1]; S.reel.snap = false;
+    }
     if (S.followCam) {
       S.view.cx += (fp[0] - S.view.cx) * 0.15;
       S.view.cy += (fp[1] - S.view.cy) * 0.15;
@@ -958,7 +1180,7 @@ async function loadStories() {
     el.innerHTML = "";
     const intro = document.createElement("div");
     intro.className = "pad muted";
-    intro.textContent = "Lives the story miner ranked highest. Click one to follow them.";
+    intro.textContent = "Lives the story miner ranked highest. Click one to follow them, or play their story: the camera jumps from moment to moment.";
     el.appendChild(intro);
     for (const r of top) {
       const d = document.createElement("div");
@@ -968,8 +1190,10 @@ async function loadStories() {
       const mo = (r.moments || []).slice(0, 5).map(([k]) => `<span class="chip">${k.replace(/_/g, " ")}</span>`).join("");
       d.innerHTML = `<div class="nm">${esc(r.name)} <span class="muted">${r.age}, ${esc(r.job)}</span></div>
         <div class="sub"><span class="${alive ? "fate-alive" : "fate-dead"}">${esc(r.fate)}</span> after ${r.days.toFixed(1)} days
-        · ${r.kills} kills${r.saves ? ` · saved ${r.saves}` : ""}</div><div class="chips">${ch}${mo}</div>`;
+        · ${r.kills} kills${r.saves ? ` · saved ${r.saves}` : ""}</div><div class="chips">${ch}${mo}</div>
+        <button class="reelbtn">▶ Play their story</button>`;
       d.onclick = () => follow(r.id, true);
+      d.querySelector(".reelbtn").onclick = (ev) => { ev.stopPropagation(); playStory(r.id); };
       el.appendChild(d);
     }
   } catch (e) {
@@ -1019,7 +1243,7 @@ function renderPerson() {
       <h2>${esc(p.name)}</h2>
       <div class="sub">${p.age}, ${esc(p.job)} · home: ${esc(p.home)}${p.work && p.work !== p.home ? `<br>works at ${esc(p.work)}` : ""}</div>
       <div class="sub">${esc(fate)}${L.days != null ? ` after ${L.days} days` : ""}${L.kills ? ` · ${L.kills} kills` : ""}${L.saves ? ` · saved ${L.saves}` : ""}${L.dist_km ? ` · walked ${L.dist_km} km` : ""}</div>
-      <div class="btns"><button id="cam" class="${S.followCam ? "on" : ""}">Follow cam</button><button id="unfollow">Stop following</button>${p.home_xy ? `<button id="gohome">Show home</button>` : ""}<button id="inside">Inside</button></div>
+      <div class="btns"><button id="cam" class="${S.followCam ? "on" : ""}">Follow cam</button><button id="unfollow">Stop following</button>${p.home_xy ? `<button id="gohome">Show home</button>` : ""}<button id="inside">Inside</button><button id="reelme">▶ Play story</button></div>
     </div>
     <div class="sec" id="now"></div>
     <div class="sec"><h3>Stats (start → end)</h3>${statRows}<div class="chips" style="margin-top:8px">${traits}</div></div>
@@ -1027,6 +1251,7 @@ function renderPerson() {
     <div class="sec"><h3>Life</h3></div>
     <div class="tl" id="timeline"></div>`;
   $("cam").onclick = () => { S.followCam = !S.followCam; $("cam").classList.toggle("on", S.followCam); };
+  $("reelme").onclick = () => playStory(p.id);
   $("unfollow").onclick = () => { S.followId = -1; S.person = null; S.lastPos = null; $("tab-person").innerHTML = `<div class="pad muted">Not following anyone.</div>`; };
   if (p.home_xy) $("gohome").onclick = () => { S.followCam = false; $("cam").classList.remove("on"); S.view.cx = p.home_xy[0]; S.view.cy = p.home_xy[1]; };
   $("inside").onclick = () => {
@@ -1357,6 +1582,7 @@ function bindInput() {
   $("curve").onclick = (e) => { const r = e.target.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * S.maxTick); };
   $("t-inf").onchange = (e) => { S.showInf = e.target.checked; $("legend-inf").classList.toggle("hidden", !S.showInf); };
   $("t-events").onchange = (e) => { S.showEv = e.target.checked; };
+  $("t-cap").onchange = (e) => { S.showCap = e.target.checked; };
   $("t-sound").onchange = (e) => { S.showSound = e.target.checked; };
   $("t-heat").onchange = (e) => { S.showHeat = e.target.checked; };
   $("t-night").onchange = (e) => { S.showNight = e.target.checked; };
@@ -1403,6 +1629,9 @@ async function boot() {
   }
   S.maxTick = S.meta.ticks;
   S.A = newState(); S.B = newState();
+  // which of the dead are something worse (from the run's `special` events)
+  S.zkind = new Uint8Array(S.A.zl.length);
+  try { for (const [z, k] of await getJSON("/api/specials")) if (z < S.zkind.length) S.zkind[z] = k; } catch (e) { /* older server */ }
   $("county").textContent = S.meta.name;
   $("seed").textContent = `· seed ${S.meta.seed} · ${S.meta.population.toLocaleString()} people`;
   document.title = `${S.meta.name}, seed ${S.meta.seed}`;

@@ -37,7 +37,7 @@ TRAITS = {
     # how hard they go for you once they're on you
     "aggression": (("encounter.bite_mult",), "mul", 0.6, 0.6, 0.30),
     # whether a bite carries it at all
-    "infectious": (("infection.bite_infect_prob",), "logit", 0.7, 0.6, 1.2),
+    "infectious": (("infection.bite_infect_prob", "infection.scratch_infect_prob"), "logit", 0.7, 0.6, 1.2),
     # whether the dead who were never bitten rise anyway
     "rising":     (("infection.reanimate_prob",), "logit", 0.6, 0.7, 1.2),
     # how long from bite to turning: both ways are dangerous (fast is a surprise
@@ -46,7 +46,11 @@ TRAITS = {
     # how long the dead last before they rot and slow down (decay, see zombies.py)
     "endurance":  (("zombies.decay_halflife_days",), "mul", 0.9, 0.4, 1.0),
     # how many come back as something worse (specials.py)
-    "specials":   (("specials.brute", "specials.howler", "specials.lurker", "specials.runner"), "mul", 0.8, 0.7, 0.9),
+    # (not brutes: those stay one in `specials.brute` of the dead, whatever the strain)
+    "specials":   (("specials.howler", "specials.lurker", "specials.runner"), "mul", 0.8, 0.7, 0.9),
+    # whether their legs give out before the rest of them (they crawl) or carry them to the end at a
+    # floor pace: a bad strain keeps them walking (drawn last, so older seeds keep their other traits)
+    "legs":       (("zombies.legs_fail",), "logit", -0.6, 0.8, 1.0),
 }
 
 

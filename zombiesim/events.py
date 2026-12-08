@@ -126,7 +126,8 @@ class Snapshots:
         n = Z.n
         z = np.stack([np.arange(n), np.round(Z.x[:n]).astype(np.int32), np.round(Z.y[:n]).astype(np.int32),
                       Z.state[:n].astype(np.int32), Z.alive[:n].astype(np.int32),
-                      Z.b[:n].astype(np.int32), Z.floor[:n].astype(np.int32)], axis=1).astype(np.int32)
+                      Z.b[:n].astype(np.int32), Z.floor[:n].astype(np.int32),
+                      Z.crawl[:n].astype(np.int32)], axis=1).astype(np.int32)
         wb = sim.world.b
         nb = sim.world.n_b
         b = np.stack([np.arange(nb), sim.b_occ.astype(np.int32), sim.b_pressure.astype(np.int32),

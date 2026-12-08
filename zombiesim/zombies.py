@@ -57,6 +57,25 @@ class Zombies:
         # what it is and how much it takes to put down (a head hit takes one point; see combat.py)
         self.kind = np.zeros(cap, np.int8)
         self.hp = np.ones(cap, np.float32)
+        # legs shot or smashed out from under it: still dangerous, but it crawls
+        self.crawl = np.zeros(cap, bool)
+        # hope: the last time it had any sign of the living (saw, chased, heard, smelled, pressed on them).
+        # A crowd that has gone a day without one stops moaning; the restless among it wander off.
+        self.fed_t = np.zeros(cap, np.int32)
+        # age: the newly dead are the fastest and strongest (see fresh()); as they rot their legs go,
+        # down to a floor pace or, for some bodies, out from under them (see decay())
+        self._legs_u = rng.random(cap).astype(np.float32)
+        # the body it rose in (specials.on_rise): a child's is small and weak, a strong adult's strong;
+        # the old and the bedridden rise already unable to walk
+        self.body = np.ones(cap, np.float32)      # strength: grip, weight on a door
+        # damage taken, part by part (body.py), and what it had on (a hard hat, a vest)
+        self.dmg = np.zeros((cap, 6), np.float32)
+        self.gear = np.zeros(cap, np.int8)
+        self.stride = np.ones(cap, np.float32)    # pace
+        self.now = 0                     # the current tick and the fresh burst (boost, ticks), set by step()
+        self.fresh_cfg = (0.0, 1.0)
+        self._restless = np.where(rng.random(cap) < 0.3, 0.1, np.exp(0.5 * rng.normal(size=cap))).astype(np.float32)
+        self.restless = np.ones(cap, np.float32)
 
     def spawn(self, x, y, b, floor, person, tick) -> int:
         i = self.n
@@ -76,7 +95,14 @@ class Zombies:
         self.cond[i] = 1.0
         self.kind[i] = 0
         self.hp[i] = 1.0
+        self.crawl[i] = False
         self.frail[i] = self._frail[i]
+        self.fed_t[i] = tick
+        self.restless[i] = self._restless[i]
+        self.body[i] = 1.0
+        self.stride[i] = 1.0
+        self.dmg[i] = 0.0
+        self.gear[i] = 0
         return i
 
     def count_alive(self) -> int:
@@ -88,14 +114,70 @@ def pace(sim, ids):
     Z = sim.Z
     sc = sim.cfg.get("specials") or {}
     k = Z.kind[ids]
-    if not k.any():
+    crawl = Z.crawl[ids]
+    base = 1.0 if not k.any() else np.where(k == 4, float(sc.get("runner_speed", 2.0)), np.where(k == 1, 0.8, 1.0))
+    if not crawl.any():
+        return base
+    # a crawler drags itself along: it falls behind any crowd on the move
+    return np.where(crawl, float(sim.cfg.zombies.get("crawl_pace", 0.2)), base)
+
+
+def fresh(Z, ids):
+    """The newly dead are at their worst: still warm, still whole, a burst on top of their pace and
+    grip that fades over their first days (`zombies.fresh_boost`, `zombies.fresh_days`)."""
+    boost, ticks = Z.fresh_cfg
+    if boost <= 0:
         return 1.0
-    return np.where(k == 4, float(sc.get("runner_speed", 2.0)), np.where(k == 1, 0.8, 1.0))
+    age = np.maximum(0, Z.now - Z.turned_tick[ids])
+    return 1.0 + boost * np.exp(-age / ticks)
 
 
 def vigor(Z, ids):
-    """How much of a fresh zombie's speed and strength is left (1 fresh, 0.35 nearly rotted through)."""
-    return 0.35 + 0.65 * Z.cond[ids]
+    """How much of a fresh zombie's strength is left (its grip, its weight on a door, its nose):
+    the fresh burst on top, then 1 whole down to 0.35 nearly rotted through."""
+    return fresh(Z, ids) * Z.body[ids] * (0.35 + 0.65 * Z.cond[ids])
+
+
+def gait(sim, ids):
+    """How fast it can still go, as a share of a whole body's pace: the fresh burst, then down with
+    its condition to a floor (`zombies.speed_floor`, a brute's `specials.floor`) by the time it
+    gives out. A crawler's pace is pace()'s business."""
+    Z = sim.Z
+    cfg = sim.cfg.zombies
+    col = float(cfg.get("decay_collapse", 0.12))
+    floor = np.full(len(np.atleast_1d(ids)), float(cfg.get("speed_floor", 0.35)), np.float32)
+    k = Z.kind[ids]
+    if k.any():
+        per = (sim.cfg.get("specials") or {}).get("floor") or {}
+        for name, kid in KIND_IDS.items():
+            if name in per:
+                floor = np.where(k == kid, float(per[name]), floor)
+    legs = np.clip((Z.cond[ids] - col) / (1.0 - col), 0.0, 1.0)
+    return fresh(Z, ids) * Z.stride[ids] * (floor + (1.0 - floor) * legs)
+
+
+KIND_IDS = {"brute": 1, "howler": 2, "lurker": 3, "runner": 4}
+
+
+def legs_odds(sim, ids):
+    """Each body's chance its legs give out before the rest of it does, and the condition where they
+    go: the strain's (`zombies.legs_fail`, `zombies.legs_cond`), or its kind's (`specials.legs_fail`,
+    `specials.legs_cond`: a brute's frame holds; a runner burns its legs out early)."""
+    Z = sim.Z
+    cfg = sim.cfg.zombies
+    n = len(ids)
+    p = np.full(n, float(cfg.get("legs_fail", 0.0)), np.float32)
+    at = np.full(n, float(cfg.get("legs_cond", 0.45)), np.float32)
+    k = Z.kind[ids]
+    if k.any():
+        sp = sim.cfg.get("specials") or {}
+        pf, pc = sp.get("legs_fail") or {}, sp.get("legs_cond") or {}
+        for name, kid in KIND_IDS.items():
+            if name in pf:
+                p = np.where(k == kid, float(pf[name]), p)
+            if name in pc:
+                at = np.where(k == kid, float(pc[name]), at)
+    return p, at
 
 
 def decay(sim) -> None:
@@ -114,6 +196,15 @@ def decay(sim) -> None:
         return
     age = (sim.tick - Z.turned_tick[al]) / sim.ticks_per_day
     Z.cond[al] = np.power(0.5, age / (hl * Z.frail[al])).astype(np.float32)
+    # legs that can't carry it any more: down on the ground for what time it has left
+    walk = al[~Z.crawl[al]]
+    if len(walk):
+        p, at = legs_odds(sim, walk)
+        go = walk[(Z.cond[walk] < at) & (Z._legs_u[walk] < p)]
+        if len(go):
+            Z.crawl[go] = True
+            sim.counters["legs_gone"] = sim.counters.get("legs_gone", 0) + len(go)
+            sim.log.ev("legs_gone", n=len(go), crawling=int(Z.crawl[al].sum()))
     gone = al[Z.cond[al] < float(cfg.get("decay_collapse", 0.12))]
     if len(gone):
         Z.alive[gone] = False
@@ -174,6 +265,8 @@ def step(sim) -> None:
     world = sim.world
     H = sim.H
 
+    Z.now = sim.tick
+    Z.fresh_cfg = (float(cfg.get("fresh_boost", 0.0)), max(1.0, float(cfg.get("fresh_days", 3.0)) * sim.ticks_per_day))
     alive = Z.alive[:n]
     outdoors = alive & (Z.b[:n] < 0) & (Z.state[:n] != Z_CONTAINED)
     io = np.flatnonzero(outdoors)
@@ -187,9 +280,11 @@ def step(sim) -> None:
         hear &= (Z.kind[io] != 3) | (lev > 4 * cfg.hear_threshold)      # a lurker waits for something loud
         same = (st == Z_PRESS) & (sb >= 0) & (sb == Z.tb[io]) & (lev > cfg.hear_threshold)
         Z.interest[io[same]] = np.maximum(Z.interest[io[same]], lev[same])
+        Z.fed_t[io[same]] = sim.tick
         new = hear & ~same
         ii = io[new]
         if len(ii):
+            Z.fed_t[ii] = sim.tick
             jit = rng.normal(0.0, 22.0, (len(ii), 2)).astype(np.float32)
             Z.tx[ii] = sx[new] + jit[:, 0]
             Z.ty[ii] = sy[new] + jit[:, 1]
@@ -209,6 +304,7 @@ def step(sim) -> None:
                 see = ll > cfg.hear_threshold
                 jj = iq[see]
                 if len(jj):
+                    Z.fed_t[jj] = sim.tick
                     Z.tx[jj] = lx[see] + rng.normal(0, 15, len(jj)).astype(np.float32)
                     Z.ty[jj] = ly[see] + rng.normal(0, 15, len(jj)).astype(np.float32)
                     Z.tb[jj] = lb[see]
@@ -245,7 +341,7 @@ def step(sim) -> None:
     st = Z.state[io]
     mv = io[(st == Z_SEEK) | (st == Z_PURSUE)]
     if len(mv):
-        spd = np.where(Z.state[mv] == Z_PURSUE, cfg.pursue_mps, cfg.shamble_mps) * dt * vigor(Z, mv) * pace(sim, mv)
+        spd = np.where(Z.state[mv] == Z_PURSUE, cfg.pursue_mps, cfg.shamble_mps) * dt * gait(sim, mv) * pace(sim, mv)
         dx = Z.tx[mv] - Z.x[mv]
         dy = Z.ty[mv] - Z.y[mv]
         d = np.hypot(dx, dy) + 1e-6
@@ -268,10 +364,20 @@ def step(sim) -> None:
                 tbp = np.where(bunk, world.b["parent"][tbp], tbp)
                 Z.tb[pr] = tbp
                 Z.state[pr] = Z_PRESS
-            Z.state[arrived[~press]] = Z_IDLE
+                # they stand around the walls, on the side they came from, not on the roof
+                if sim.walls.on:
+                    wx, wy = sim.walls.at_wall(tbp, Z.x[pr], Z.y[pr], rng)
+                    Z.x[pr] = wx
+                    Z.y[pr] = wy
+            idl = arrived[~press]
+            Z.state[idl] = Z_IDLE
+            if len(idl) and sim.walls.on:
+                wx, wy, _ = sim.walls.push_out(Z.x[idl], Z.y[idl])
+                Z.x[idl] = wx
+                Z.y[idl] = wy
     dr = io[Z.state[io] == Z_DRIFT]
     if len(dr):
-        stepd = cfg.drift_mps * dt * vigor(Z, dr)
+        stepd = cfg.drift_mps * dt * gait(sim, dr) * pace(sim, dr)
         _move_and_drown(sim, dr, Z.x[dr] + Z.hx[dr] * stepd, Z.y[dr] + Z.hy[dr] * stepd)
         Z.drift_ticks[dr] += 1
 
@@ -314,25 +420,27 @@ def scent(sim) -> None:
     Z.tx[z] = wb["x"][b]
     Z.ty[z] = wb["y"][b]
     Z.interest[z] = np.maximum(Z.interest[z], 2.0 * float(cfg.hear_threshold))
+    Z.fed_t[z] = sim.tick
     sim.b_scent_tick[b] = sim.tick
 
 
 def _move_and_drown(sim, ids, nx_, ny_) -> None:
+    """Move the dead. They don't breathe: deep water doesn't drown them, it slows them to a walk
+    along the bottom (`zombies.water_pace` of their pace)."""
     Z = sim.Z
     w = sim.world
     nx_ = np.clip(nx_, 1.0, w.width - 1.0)
     ny_ = np.clip(ny_, 1.0, w.height - 1.0)
-    # sample along the path so nobody steps over a creek
     x0, y0 = Z.x[ids], Z.y[ids]
     wet = np.zeros(len(ids), bool)
     for t in (0.25, 0.5, 0.75, 1.0):
         wet |= w.deep_at(x0 + (nx_ - x0) * t, y0 + (ny_ - y0) * t)
+    if wet.any():
+        wp = float(sim.cfg.zombies.get("water_pace", 0.3))
+        nx_ = np.where(wet, x0 + (nx_ - x0) * wp, nx_)
+        ny_ = np.where(wet, y0 + (ny_ - y0) * wp, ny_)
     Z.x[ids] = nx_
     Z.y[ids] = ny_
-    if wet.any():
-        dead = ids[wet]
-        Z.alive[dead] = False
-        sim.on_zombies_drowned(dead)
 
 
 def _sight(sim, io) -> None:
@@ -372,6 +480,7 @@ def _sight(sim, io) -> None:
             tgt = vis[k[ok]]
             Z.th[zz] = tgt
             Z.state[zz] = Z_PURSUE
+            Z.fed_t[zz] = sim.tick
             Z.tx[zz] = H.x[tgt]
             Z.ty[zz] = H.y[tgt]
             Z.tb[zz] = -1
@@ -391,6 +500,7 @@ def _update_pursuers(sim, pu) -> None:
     lose = 3.0 * sim.cfg.zombies.sight_m_day
     d = np.hypot(H.x[hh] - Z.x[pu], H.y[hh] - Z.y[pu])
     track = outside & (d < lose)
+    Z.fed_t[pu[track]] = sim.tick
     Z.tx[pu[track]] = H.x[hh[track]]
     Z.ty[pu[track]] = H.y[hh[track]]
     # target went indoors: walk to that building and press on it
@@ -408,6 +518,40 @@ def _update_pursuers(sim, pu) -> None:
         Z.th[gone] = -1
         Z.tb[gone] = -1
         Z.interest[gone] = 0.3
+
+
+def hope_of(sim, ids):
+    """1 while a sign of the living is fresh, fading to nothing over `hope_days` after the last one."""
+    Z = sim.Z
+    days = (sim.tick - Z.fed_t[ids]) / float(sim.ticks_per_day)
+    return np.exp(-np.maximum(0.0, days) / float(sim.cfg.zombies.get("hope_days", 1.0))).astype(np.float32)
+
+
+def sweep_walls(sim) -> None:
+    """Hourly: nobody standing outdoors stands on a roof (see walls.py)."""
+    w = sim.walls
+    if not w.on:
+        return
+    Z = sim.Z
+    n = Z.n
+    st = Z.state[:n]
+    last = getattr(sim, "_swept", None)
+    if last is None or len(last[0]) < Z.cap:
+        last = sim._swept = (np.full(Z.cap, np.nan, np.float32), np.full(Z.cap, np.nan, np.float32))
+    ids = np.flatnonzero(Z.alive[:n] & (Z.b[:n] < 0) & ((st == Z_IDLE) | (st == Z_PRESS))
+                         & ((Z.x[:n] != last[0][:n]) | (Z.y[:n] != last[1][:n])))
+    if len(ids):
+        x, y, _ = w.push_out(Z.x[ids], Z.y[ids])
+        Z.x[ids] = x
+        Z.y[ids] = y
+        last[0][ids] = Z.x[ids]
+        last[1][ids] = Z.y[ids]
+    H = sim.H
+    hs = np.flatnonzero(H.alive & (H.mode == M_WALK) & ~H.moving)
+    if len(hs):
+        x, y, mv = w.push_out(H.x[hs], H.y[hs], skip=H.target_b[hs])
+        H.x[hs[mv]] = x[mv]
+        H.y[hs[mv]] = y[mv]
 
 
 def build_moans(sim) -> None:
@@ -428,11 +572,13 @@ def build_moans(sim) -> None:
         f.build()
         return
     x, y = Z.x[:n][out], Z.y[:n][out]
+    # a crowd moans while it has reason to: each of the dead counts by how lately it had a sign of the living
+    hope = hope_of(sim, np.flatnonzero(out))
     blk = 500.0
     nbx = int(math.ceil(sim.world.width / blk))
     nby = int(math.ceil(sim.world.height / blk))
     key = np.clip((y // blk).astype(np.int64), 0, nby - 1) * nbx + np.clip((x // blk).astype(np.int64), 0, nbx - 1)
-    cnt = np.bincount(key, minlength=nbx * nby)
+    cnt = np.bincount(key, weights=hope, minlength=nbx * nby)
     # a crowd straddling block edges is still one crowd: size it over the neighboring blocks
     grid = cnt.reshape(nby, nbx).astype(np.float32)
     crowd = _box3(grid).ravel()
@@ -443,8 +589,8 @@ def build_moans(sim) -> None:
     if len(big):
         own = cnt[big].astype(np.float32)
         c = crowd[big]
-        cx = np.bincount(key, weights=x, minlength=nbx * nby)[big] / own
-        cy = np.bincount(key, weights=y, minlength=nbx * nby)[big] / own
+        cx = np.bincount(key, weights=x * hope, minlength=nbx * nby)[big] / own
+        cy = np.bincount(key, weights=y * hope, minlength=nbx * nby)[big] / own
         rng_m = np.minimum(cfg.moan_max_m, cfg.moan_base_m + cfg.moan_per_sqrt_m * np.sqrt(c))
         rng_m = np.round(rng_m / 100.0) * 100.0         # few distinct ranges keeps stamping cheap
         loud = np.minimum(0.6, 0.12 + 0.07 * np.log(c))
@@ -529,7 +675,12 @@ def _flock(sim) -> None:
     # the scattered drift toward the crowd
     cohere = _cohere(sim, io, st, cells, cnt)
     # spontaneous wander (the edge of a quiet crowd starts to move)
-    wander = idle & ~join & ~cohere & (rng.random(len(io)) < cfg.spontaneous_wander_prob)
+    # the hopeless get restless: a day or more with no sign of the living and most start to wander off
+    # (some never do: they stand where the last of the living were)
+    days = (sim.tick - Z.fed_t[io]) / float(sim.ticks_per_day)
+    lost = np.maximum(0.0, days - float(cfg.get("hope_days", 1.0)))
+    restless = 1.0 + Z.restless[io] * np.minimum(float(cfg.get("restless_max", 12.0)), float(cfg.get("restless_per_day", 4.0)) * lost)
+    wander = idle & ~join & ~cohere & (rng.random(len(io)) < cfg.spontaneous_wander_prob * restless)
     noise = rng.normal(0.0, cfg.drift_noise_rad, len(io))
     ang = np.arctan2(hy3, hx3) + noise
     ji = io[join]
@@ -557,6 +708,7 @@ def _flock(sim) -> None:
         p_stop = cfg.drift_stop_prob * (1.0 + 4.0 * (1.0 - frac[drift]))
         alone = cnt3[drift] <= 3
         p_stop = np.where(alone, p_stop * 0.5, p_stop)
+        p_stop = p_stop / np.minimum(3.0, restless[drift])     # and once moving, they keep going
         stop = (rng.random(len(di)) < p_stop) | (Z.drift_ticks[di] > 288)
         Z.state[di[stop]] = Z_IDLE
 
@@ -614,6 +766,10 @@ def _inside(sim) -> None:
                 Z.state[out] = Z_IDLE
                 Z.x[out] += rng.normal(0, 15, len(out)).astype(np.float32)
                 Z.y[out] += rng.normal(0, 15, len(out)).astype(np.float32)
+                if sim.walls.on:
+                    wx, wy, _ = sim.walls.push_out(Z.x[out], Z.y[out])
+                    Z.x[out] = wx
+                    Z.y[out] = wy
 
 
 def buildings_step(sim) -> None:
@@ -641,6 +797,9 @@ def buildings_step(sim) -> None:
     lately = ((sim.tick - sim.b_noise_tick[bl]) < 24) if sc is None else \
         (((sim.tick - sim.b_noise_tick[bl]) < 24) | ((sim.tick - sc[bl]) < 36))
     active = recent | (sim.b_occ[bl] > 0) & lately
+    am = np.zeros(sim.world.n_b, bool)
+    am[bl[active]] = True
+    Z.fed_t[press[am[tb]]] = sim.tick
     # lose interest in silent, empty buildings
     stale = bl[~active & ((sim.tick - sim.b_noise_tick[bl]) > 36)]
     if len(stale):

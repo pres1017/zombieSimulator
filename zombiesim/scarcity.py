@@ -375,7 +375,7 @@ class Scarcity:
         if fought:
             share *= 0.5
             for p in (L, R):
-                H.injury[p] = min(10.0, float(H.injury[p]) + float(rng.uniform(0.5, 2.0)))
+                sim.wounds.hurt(p, float(rng.uniform(0.5, 2.0)), cause="fight")
             soc.adjust(L, R, -2.0, "fought over the food")
             soc.adjust(R, L, -2.0, "fought over the food")
         if share > 0:

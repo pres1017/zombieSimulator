@@ -33,6 +33,7 @@ class Intents:
     def __init__(self, sim):
         self.sim = sim
         self.of: dict[int, dict] = {}            # runner -> errand
+        self.overdue: dict[int, tuple] = {}      # gave up and heading home: (base, tick, who was waiting)
         self.busy: dict[tuple, int] = {}         # (base building, what) -> runner
         self.next_id = 1
         self.debt: dict[int, dict] = {}          # debtor -> {creditor: (tick, why)}
@@ -201,8 +202,15 @@ class Intents:
             if e["patient"] >= 0 and H.alive[e["patient"]]:
                 self.owe(e["patient"], p, "brought medicine")
         elif outcome == "gave_up" and H.alive[p]:
+            # they head home empty-handed; only if they still aren't back a day later did they walk away
             for q in waiting:
-                sim.social.adjust(q, p, -1.0, "never came back")
+                sim.social.adjust(q, p, -0.3, "gave up on the " + e["what"])
+            base = int(e["base"])
+            if base >= 0 and not sim.b_breached[base] and H.b[p] != base:
+                self.overdue[p] = (base, sim.tick, waiting)
+                H.action[p] = A_ERRAND
+                H.target_b[p] = base
+                sim.actions.travel(p, base)
 
     def arrived(self, p: int, b: int) -> bool:
         """Called on every arrival. True if the errand handled it (no ordinary looting)."""
@@ -334,6 +342,14 @@ class Intents:
         """Runners who stopped (a fight, the night, a door shut in their face) get back on course."""
         sim = self.sim
         H = sim.H
+        for p, (base, t0, waiting) in list(self.overdue.items()):
+            if not H.alive[p] or H.b[p] == base:
+                self.overdue.pop(p)
+            elif sim.tick - t0 > sim.ticks_per_day:
+                self.overdue.pop(p)
+                for q in waiting:
+                    if H.alive[q]:
+                        sim.social.adjust(q, p, -1.0, "never came back")
         for p, e in list(self.of.items()):
             if not H.alive[p]:
                 self.close(p, "died")

@@ -20,6 +20,8 @@ class Actions:
         self.confessed = np.zeros(H.n, bool)       # has told the group about the bite (once)
         self.lock_on_arrival = np.zeros(H.n, bool) # told the group on the road: locked away at the next building
         self.fled_tick = np.full(H.n, -10**6, np.int32)  # when they last ran from the dead
+        self.flee_to = np.full(H.n, -1, np.int32)        # the building they are running for
+        self.flee_set = np.full(H.n, -10**6, np.int32)   # when they picked it
         self.offroad_tick = np.full(H.n, -10**6, np.int32)   # last time they took a car across the fields
         self.abandon_tick = np.full(H.n, -10**6, np.int32)   # last time they left a car on the road
         self.commute = np.zeros(H.n, bool)         # an ordinary drive to work or home (not yet aware)
@@ -489,13 +491,28 @@ class Actions:
             sim.move_inside(i, b, 0)
             sim.log.ev("lifts", a=i, bld=b)
             return
-        dest = sim.nearest_shelter(i, away=True)
+        # keep running for the same door while it still looks safe: re-picking every few minutes
+        # as the dead shift sends a runner back and forth between two houses
+        keep = int(self.flee_to[i])
+        if keep >= 0 and keep != b and sim.tick - int(self.flee_set[i]) < 24 and sim.shelter_ok(i, keep):
+            dest = keep
+        else:
+            dest = sim.nearest_shelter(i, away=True)
+            self.flee_to[i] = dest
+            self.flee_set[i] = sim.tick
         if dest >= 0:
             self.travel(i, dest, drive_ok=b >= 0 and sim.z_in_b[b] == 0)
         elif H.mode[i] == M_WALK:
-            # just run away from them
-            ang = sim.rng.uniform(0, 2 * math.pi)
-            self.travel(i, -1, dest_xy=(float(H.x[i]) + 400 * math.cos(ang), float(H.y[i]) + 400 * math.sin(ang)))
+            # no door to run for: straight away from them (the way they were already running, if that still is)
+            x, y = float(H.x[i]), float(H.y[i])
+            cen = sim.zombie_centroid(x, y, 600)
+            if cen is not None:
+                ang = math.atan2(y - cen[1], x - cen[0]) + float(sim.rng.normal(0, 0.3))
+            elif H.moving[i] and (H.dest_x[i] != x or H.dest_y[i] != y):
+                ang = math.atan2(float(H.dest_y[i]) - y, float(H.dest_x[i]) - x)
+            else:
+                ang = sim.rng.uniform(0, 2 * math.pi)
+            self.travel(i, -1, dest_xy=(x + 400 * math.cos(ang), y + 400 * math.sin(ang)))
 
     def _help(self, i: int) -> None:
         sim = self.sim
@@ -679,16 +696,45 @@ class Actions:
         pz = sim.pressing_at(b)
         if len(pz) == 0:
             return
-        shots = int(min(H.ammo[i], 3 + float(H.firearm[i]) * 0.6))
-        p_hit = min(0.9, 0.3 + 0.055 * float(H.firearm[i])) * (0.6 if sim.is_night else 1.0)
-        kills = min(len(pz), int(sim.rng.binomial(shots, p_hit)))
-        H.ammo[i] -= shots
+        # from a window, braced, at the ones on the walls: two rounds of fire out of what's in the magazine
+        from .combat import Target, strike, put_down
+        A = sim.arms
+        w = A.gun(int(H.gun[i]))
+        if w is None:
+            return
+        fa = float(H.firearm[i])
+        tough = float(sim.cfg.encounter.get("zombie_toughness", 1.0))
+        shots = min(int(H.ammo[i]), (w.shots + (int(fa // w.per_skill) if w.per_skill > 0 else 0)) * 2, w.mag or 999)
+        p_hit = A.to_hit(w, fa, 10.0) * (0.6 if sim.is_night else 1.0) * (1.0 - 0.3 * sim.wounds.limbs_out(i)[0])
+        aim = A.aim(w, fa, 1.0) + 0.1
+        rng = sim.rng
+        dead, by = [], {}
+        tg = {}
+        order = [int(z) for z in pz]
+        rng.shuffle(order)
+        k = 0
+        for _ in range(shots):
+            while k < len(order) and order[k] in dead:
+                k += 1
+            if k >= len(order):
+                break
+            z = order[k]
+            H.ammo[i] -= 1
+            if rng.random() >= p_hit:
+                continue
+            t = tg.get(z) or tg.setdefault(z, Target(sim, z, tough))
+            dn, _st, crip, thr = strike(sim, t, w, aim, w.pen)
+            if thr:
+                by.setdefault(z, []).append(i)
+            if crip and not Z.crawl[z]:
+                Z.crawl[z] = True
+            if dn:
+                dead.append(z)
         sim.gunshot(float(H.x[i]), float(H.y[i]), b, who=i)
+        kills = len(dead)
         if kills:
-            dead = pz[:kills]
-            Z.alive[dead] = False
+            put_down(sim, dead, by, [i], b)
             H.kills[i] += kills
             H.recent_kills[i] += kills
-            sim.counters["zombies_destroyed"] += kills
-            sim.on_zombies_destroyed(i, dead)
+            sim.on_zombies_destroyed(i, np.array(dead))
             H.firearm[i] = min(10.0, float(H.firearm[i]) + 0.002 * kills)

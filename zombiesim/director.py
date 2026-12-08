@@ -43,13 +43,17 @@ TURNING = {"death": 10, "bitten": 8, "breach": 7, "left_behind": 7, "held_door":
            "turned_back_cordon": 3, "confess": 4, "refused": 2, "gate": 2, "held_door_end": 8, "walk_out": 5,
            "trade": 3, "radio_silent": 4, "car_shelter": 2, "fight": 4, "clear_end": 5, "special_down": 8,
            "brute_breach": 6, "bite_clean": 5, "split": 6, "cast_out": 6, "food_missing": 4, "stole_food": 3,
-           "rations": 3, "challenge": 7, "succession": 5, "rule": 4, "courting": 3, "vote": 2}
+           "rations": 3, "challenge": 7, "succession": 5, "rule": 4, "courting": 3, "vote": 2,
+           "breakdown": 4, "brawl": 4, "talked_down": 3, "together": 4, "breakup": 3,
+           "scratched": 4, "scratch_clean": 3, "amputation": 6, "shot_stranger": 6, "mistaken": 8, "raid_repelled": 6,
+           "warned_off": 2, "sniped": 1}
 TIE = {"bond": 8, "left_behind": 9, "waited_for": 6, "guilt": 8, "found_child": 8, "held_door": 9, "owe": 3,
        "took_in": 4, "refused": 4, "gate": 2, "treated": 3, "led_out": 4, "help": 4, "locked_away": 6,
        "confess": 5, "exiled": 6, "raid": 1.5, "raid_end": 1, "errand": 2, "errand_end": 3, "grief": 8,
        "held_door_end": 8, "trade": 3, "radio_silent": 6, "fight": 5, "clear_end": 4, "special_down": 7,
        "split": 5, "cast_out": 6, "food_missing": 5, "stole_food": 3, "challenge": 7, "succession": 5,
-       "courting": 3, "vote": 2}
+       "courting": 3, "vote": 2, "brawl": 6, "talked_down": 6, "together": 9, "breakup": 7,
+       "amputation": 8, "shot_stranger": 6, "mistaken": 9, "raid_repelled": 4, "warned_off": 3}
 MINOR = {"scavenged", "took_in", "refused", "gate", "owe", "new_leader", "group_leave", "abandon_car", "treated",
          "trust", "learn", "drive", "aware", "group_formed", "radio_help", "waited_for", "stranded"}
 DAY = 288
@@ -459,6 +463,11 @@ class Director:
             "challenge": f"{n(a)} makes a play for the lead", "succession": "Who leads now",
             "rule": {"council": "The council", "fear": f"{n(a)}'s rule"}.get(e.get("style"), f"{n(a)} takes charge"),
             "courting": f"{n(a)} wins people over", "vote": "The vote",
+            "breakdown": f"{n(a)} breaks", "brawl": f"{n(a)} and {n(b)} fight", "talked_down": f"{n(a)} talks {n(b)} down",
+            "together": f"{n(a)} and {n(b)}", "breakup": f"{n(a)} and {n(b)} part",
+            "scratched": f"Only a scratch", "scratch_clean": f"{n(a)} waits it out", "amputation": f"{n(a)} saves {n(b)}'s life",
+            "shot_stranger": "The gate", "warned_off": "A warning shot", "mistaken": f"{n(a)} fires",
+            "raid_repelled": "They hold", "sniped": f"{n(a)} on the roof",
         }.get(k, k)
 
     # ------------------------------------------------------------ 5. why (decisions, second pass)

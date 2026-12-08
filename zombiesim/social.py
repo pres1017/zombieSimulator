@@ -16,10 +16,17 @@ import numpy as np
 
 from . import constants as K
 
-from .constants import (A_FOLLOW, A_RAID, A_STAY, M_VEHICLE, B_DEPOT, B_FARMHOUSE, B_GROCERY, B_HOSPITAL,
+from .gunfight import skirmish
+from .constants import (A_FOLLOW, A_GUARD, A_RAID, A_STAY, M_VEHICLE, B_DEPOT, B_FARMHOUSE, B_GROCERY, B_HOSPITAL,
                         B_PHARMACY, B_SHERIFF, B_CABIN, D_HUMAN, J_DEPUTY, M_INSIDE, RESIDENTIAL, Z_PRESS)
 
 STAT_KEYS = ("farming", "medical", "mechanic", "firearm", "fitness", "driving")
+
+
+def youth(H, m) -> float:
+    """How much being young counts against leading grown-ups."""
+    a = int(H.age[m])
+    return 6.0 if a < 16 else 4.0 if a < 18 else 1.5 if a < 21 else 0.0
 
 
 @dataclass
@@ -127,7 +134,7 @@ class Social:
         v = self.trust.get(self._key(i, j))
         return self.base_trust(i, j) if v is None else v
 
-    def adjust(self, i: int, j: int, delta: float, why: str) -> None:
+    def adjust(self, i: int, j: int, delta: float, why: str, quiet: bool = False) -> None:
         if i == j:
             return
         H = self.sim.H
@@ -142,7 +149,7 @@ class Social:
             self._drops[k] = peak
             if peak - new > H.max_trust_drop[i]:
                 H.max_trust_drop[i] = peak - new
-        if abs(new - old) >= 0.5 or int(new) != int(old):
+        if not quiet and (abs(new - old) >= 0.5 or int(new) != int(old)):
             self.sim.log.ev("trust", a=i, b=j, v=round(new, 1), d=round(new - old, 2), why=why)
         if new >= 7.0 > old and j not in self.bonds.get(i, ()) and H.hh[i] != H.hh[j] and self.get(j, i) >= 6.0:
             self.bonds.setdefault(i, set()).add(j)
@@ -283,7 +290,7 @@ class Social:
         def score(m):
             return float(H.leadership[m]) + 0.5 * float(H.nerve[m]) + (1.5 if H.job[m] == J_DEPUTY else 0) \
                 + sum(self.get(o, m) for o in alive if o != m) / max(1, len(alive) - 1) * 0.3 \
-                - (6.0 if H.age[m] < 16 else 0.0)        # a child leads only when no adult is left
+                - youth(H, m)                             # a child leads only when no adult is left
         new = max(alive, key=score)
         old = g.leader
         quiet = getattr(self, "_quiet_leaders", False)
@@ -372,7 +379,8 @@ class Social:
                 cand = [p for p in ppl if not H.dependent[p]]
                 if not cand:
                     continue                # children and the bedridden: nobody to lead them
-                leader = max(cand, key=lambda m: float(H.leadership[m]) + 0.5 * float(H.nerve[m]) + (2.0 if H.job[m] == J_DEPUTY else 0.0))
+                leader = max(cand, key=lambda m: float(H.leadership[m]) + 0.5 * float(H.nerve[m]) + (2.0 if H.job[m] == J_DEPUTY else 0.0)
+                             + (2.0 if H.home[m] == b else 0.0) - youth(H, m))
                 g = self.new_group("enclave", leader, [], base_b=b, name=sim.world.building_label(b))
                 L = leader
                 pragmatic = float(H.compassion[L]) < 6.0
@@ -396,6 +404,7 @@ class Social:
             self.dissolve(g)
             return
         b = g.base_b
+        here = [m for m in members if H.b[m] == b]     # who can go out: not the ones away on errands
         food_days = (float(wb["food"][b]) + float(H.food[members].sum())) / max(1, len(members))
         # leaders who know what noise does impose discipline
         if H.knows_sound_rule[L] and not g.quiet:
@@ -423,12 +432,12 @@ class Social:
             if self._plan_trade(g, members, food_days):
                 return
         # strong enough, and the dead are close: go out and clear them
-        if self._plan_clearing(g, members, food_days):
+        if self._plan_clearing(g, here, food_days):
             return
         # raid when food will run out and someone knows where there is more
         if food_days < sim.cfg.social.raid_food_days_threshold and g.raids < 6 and len(members) >= 8 \
                 and sim.day >= 10 and sim.tick >= g.next_raid_tick:
-            self._plan_raid(g, members, food_days)
+            self._plan_raid(g, here, food_days)
 
     CLEAR_RADIUS_M = 2500.0
     CLEAR_PATCH_M = 300.0
@@ -654,12 +663,34 @@ class Social:
         party = [m for m in raid.members if H.alive[m]]
         violent = float(H.violence[L]) >= 6.5
         killed = []
-        if defenders and violent:
-            for d in defenders:
-                if sim.rng.random() < 0.35:
-                    killed.append(d)
-                    sim.kill(d, D_HUMAN)
+        fight = None
+        rng = sim.rng
+        if defenders:
+            # who stands and fights: the armed and the steady. A violent party comes in shooting; a quiet one
+            # is met at the door only by someone with a gun and the nerve to use it
+            able = [d for d in defenders if H.aware[d] and not H.asleep[d] and not H.dependent[d] and H.mobile[d]]
+            armed = [d for d in able if H.gun[d] > 0 and H.ammo[d] > 0 and H.nerve_eff(d) >= 5.5]
+            stand = [d for d in able if H.nerve_eff(d) >= 5.0 and (H.gun[d] > 0 and H.ammo[d] > 0 or H.melee_w[d] > 0)]
+            if violent or (armed and rng.random() < 0.5):
+                # someone on watch sees them coming across the yard; otherwise it starts at the door
+                watched = any(H.action[d] == A_GUARD for d in defenders) or b in self.safe_places
+                d0 = 120.0 if watched and armed else 4.0
+                fight = skirmish(sim, party, stand if violent else armed, d0=d0, b=b, b_cover=0.6,
+                                 leaders=(L, -1))
+                killed = [d for d in fight["dead"] if d in defenders]
+                if fight["fired"]:
                     sim.gunshot(float(wb["x"][b]), float(wb["y"][b]), b)
+                if fight["broke"] == "a":
+                    self._repelled(raid, b, defenders, party, fight)
+                    return
+            if violent:
+                # and the ones who didn't fight
+                for d in [d for d in defenders if H.alive[d] and (fight is None or d not in stand)]:
+                    if rng.random() < 0.35:
+                        killed.append(d)
+                        sim.kill(d, D_HUMAN)
+                        sim.gunshot(float(wb["x"][b]), float(wb["y"][b]), b)
+            party = [m for m in party if H.alive[m]]
         # what they can carry: their backs and whatever they drove; hens in sacks with what room is left
         room = sim.party_room_kg(party, b)
         took_food = min(float(wb["food"][b]) * 0.85, sim.days_fit(room, "food"))
@@ -676,7 +707,9 @@ class Social:
         wb["meds"][base] += took_meds
         wb["chronic"][base] += took_chronic
         sim.log.ev("raid", g=raid.gid, a=L, bld=b, food=round(took_food), hens=hens, meds=round(took_meds),
-                   defenders=defenders, killed=killed, party=party)
+                   defenders=defenders, killed=killed, party=party,
+                   lost=[m for m in raid.party0 if not H.alive[m]] or None,
+                   shots=fight["shots"] if fight else None)
         for d in defenders:
             for m in party:
                 self.set(d, m, min(self.get(d, m), 1.0), "raided")
@@ -696,6 +729,30 @@ class Social:
         raid.turn_tick = sim.tick
         # head home
         sim.actions.start(L, A_RAID, base)
+
+    def _repelled(self, raid: Group, b: int, defenders: list, party: list, fight: dict) -> None:
+        """The people inside fought them off: nothing taken, the dead and the wounded to carry home."""
+        sim = self.sim
+        H = sim.H
+        sim.counters["raids_repelled"] = sim.counters.get("raids_repelled", 0) + 1
+        sim.log.ev("raid_repelled", g=raid.gid, a=raid.leader, bld=b, defenders=defenders,
+                   killed=[p for p in fight["dead"] if p in defenders] or None,
+                   lost=[m for m in party if not H.alive[m]] or None, down=fight["down"] or None, shots=fight["shots"])
+        for d in defenders:
+            for m in party:
+                self.set(d, m, min(self.get(d, m), 1.0), "raided")
+        for d in defenders:
+            for q in defenders:
+                if d != q and H.alive[d] and H.alive[q]:
+                    self.adjust(d, q, 0.8, "held the door with me", quiet=True)
+        raid.raided = False
+        raid.haul = 0.0
+        raid.raid_state = "returning"
+        raid.why_back = "repelled"
+        raid.turn_tick = sim.tick
+        L = raid.leader
+        if H.alive[L]:
+            sim.actions.start(L, A_RAID, raid.base_b)
 
     RAID_OUT_DAYS = 1.5            # to reach the target, or they give up
     RAID_BACK_DAYS = 1.5           # to get home once they've turned for home, or they scatter

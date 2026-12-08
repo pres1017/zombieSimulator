@@ -142,7 +142,16 @@ carries low interest so any real sound takes over, and a zombie ignores its
 own crowd's moan (out to half its range) so a big crowd can still wander off
 together. Each place hears the biggest crowd in earshot, so stragglers and
 small crowds drift into big ones: that is how hordes grow. The living hear
-a horde coming, and it frightens them. Deep water (lake, ponds) drowns them; the creek does not. At a
+a horde coming, and it frightens them. A crowd moans only while it has reason to:
+each of the dead counts by how lately it had a sign of the living (saw or chased
+someone, heard a real sound, smelled someone through a wall, pressed on an occupied
+house), fading over `zombies.hope_days` (1 day). A crowd that has burned through a
+town goes quiet and stops pulling in more of the dead, and its members grow
+restless: past a day with nothing, most start to wander off and keep going
+(`zombies.restless_*`), while a third never do and stand where the last of the
+living were. The dead don't drown: in deep water (lake, ponds) they walk the bottom at under a third of
+their pace. A shot that hits but misses the head, or a swing that finds a knee, can cripple one:
+it crawls at a fifth of its pace, falls behind any crowd on the move, and grabs less often. At a
 building they have heard noise from, they press; above the walls' holding
 capacity the barricade breaks and they pour in, floor by floor.
 
@@ -161,6 +170,16 @@ the country they keep to the roads unless the road is more than
 is under `humans.country_short_m` (400 m). Running from the dead, or slipping
 away to the farms by someone who knows sound draws them, goes straight across
 the fields.
+
+**Walls** (`walls.py`). Each building's footprint (its oriented rectangle from
+the map) is a wall, as far as a 5-minute tick can honor one: a walker covers
+135-400 m between ticks, so walls don't steer every step, but nobody outdoors
+comes to rest on a roof. The dead pressing on a house stand around its walls on
+the side they came from, the dead wandering out of a breached house come out
+through a wall, and anyone stopped outdoors inside a footprint (other than the
+one they're trying to get into) is moved to its nearest wall. Being trapped is
+decided by buildings, not geometry: the walls hold or they break, there are
+floors to climb, and someone may hold the door.
 
 **Carrying** (`humans.carry`). What a person can carry on foot all day is
 body weight x (0.10 + 0.025 x strength), less when hurt, at most 45 kg: a fit
@@ -219,6 +238,13 @@ breaches carry the horde id and the corpse's former identity (`zp`), so a
 story can say "bitten by what had been Jack Ward, in the horde Dale's
 gunshots drew".
 
+**Looking before you knock** (`Sim._look_ahead`). Walking to a door, people
+look at it as they come up (from 300 m by day, 120 m at night,
+`humans.look_ahead_m_*`): three or more of the dead milling within 60 m of it,
+not only ones at the door or inside, turn them back to look for somewhere else,
+and they don't head back for it for 12 hours (`turned_from_door`). So nobody
+walks up through a crowd to argue at the gate.
+
 **Errands, debts and bonds** (`intents.py`). Every six hours, a building
 where water, food or someone's insulin is about to run out sends its most
 able person to fetch it, and every errand ends: back with it, back with
@@ -231,6 +257,26 @@ a bonded partner's death is grief. Together these decide who risks
 themselves for whom: a leader under threat waits for the slowest follower or
 leaves them behind, and when the dead break in, the person most bound to the
 others may hold the door while they get out.
+
+**Strain, talk, fights and couples** (`mood.py`, `mood:` in the config). Everyone
+aware of the outbreak carries a strain, 0-10, that drifts toward a target set by
+hunger, thirst, wounds, fear and a hidden bite, steadied by nerve and by family or
+a partner under the same roof, and pushed up by shocks that fade over days: a death
+in the family, a close friend or a partner lost, the dead coming through the wall.
+Every three hours, people sharing a building talk. Mostly it's small talk, which
+builds a little trust. Some pairs just get on better than others, which decides
+how fast that goes. Long talks build more trust and ease the strain; enough of them
+and two people bond. A kind person talks someone near the edge back from it. A
+strained, violent person who doesn't trust the other slights them, and a slight can
+be answered with fists: both are hurt, the room turns on whoever started it, and the
+shouting carries outside to the dead. Rarely, from someone violent and at the end of
+their rope, a gun comes out. Two unattached adults who have come to trust each
+other become a couple, and part when the trust is gone; losing a partner is the
+worst shock there is. Past a breaking point, set higher the more nerve they have,
+someone can snap. They may have a screaming fit that draws the dead, walk out alone,
+shut down for half a day, eat three days of the group's stores in a night, or go for
+the person they trust least. Only the moments worth a story are logged: `brawl`,
+`breakdown`, `talked_down`, `together`, `breakup`, and grief for a partner.
 
 **Smaller things that make stories.** Dogs warn the people inside before
 the dead reach the door (and their barking draws them). Radios run on
@@ -401,10 +447,17 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   underneath if there is one, the barricade, the dead pressing outside, who lives
   there and everything that happened there.
 - **Time**: play/pause (space), ±1 hour (arrow keys), ±1 day (shift+arrow),
-  or click the survivor curve. Speed runs from 5 minutes a second (watch one person
-  or one fight) to a day a second; it starts at 15 minutes a second. Frames are
+  or click the survivor curve. Speed runs from 1 minute a second (watch one person
+  or one fight up close) to a day a second; it starts at 15 minutes a second. Frames are
   saved every 5 minutes, and movement between them is interpolated.
-- **Stories**: the story miner's top lives. Click one to follow them.
+- **Stories**: the story miner's top lives. Click one to follow them, or "▶ Play
+  their story": the camera jumps from one of their biggest moments to the next,
+  playing each at 5 minutes a second with a banner saying what happens (Back, Next,
+  Stop). "▶ Play story" on a person's card does the same for anyone.
+- **Captions** (on by default): the person you follow gets a speech-bubble caption
+  over their head for each moment of their life as it happens, and the weightiest
+  few events in view get captions where they happen (a breach, a brawl, someone
+  holding a door). Crippled dead are drawn flat and darker, crawling.
 - **Person**: click any dot (or search a name). The camera follows them,
   and after they die, it follows what they became. The card shows stats
   (start → end), traits, what they are doing now, their latest decision with
@@ -453,26 +506,134 @@ aggression (how hard they go for you), strength (how hard they push on a
 door), scent (whether they know someone is behind a door, however quiet),
 how often a bite carries it, how often the killed rise, incubation (not tied
 to v: fast and slow are each dangerous in their own way), how fast they rot,
-and how many come back as something worse. The draw is the run's first event
+how many come back as something worse, and whether their legs give out as
+they rot (a bad strain keeps them walking). The draw is the run's first event
 (`strain`, with a line like "The dead are slow, easy to put down and quick
 to rot; a bite turns you in about 77 minutes; not every bite takes") and is
 in `summary.json`. Pin it with `-s strain.virulence=1.5`, pin one trait with
 `-s strain.fix={speed: 1.0}`, or turn it off with `-s strain.enabled=false`.
 
-**The dead rot** (`zombies.decay`). A body's condition halves every
-`zombies.decay_halflife_days` (each at its own rate); a rotting body is
-slower, weaker at a door and in a fight, and gives out for good below
-`zombies.decay_collapse`. A weak strain rots in weeks; a strong one outlasts
-the run.
+**The dead age and rot** (`zombies.decay`). The newly dead are the worst: still
+warm and whole, they move and grip `zombies.fresh_boost` (35%) harder, fading
+over their first few days (`zombies.fresh_days`). Then a body's condition
+halves every `zombies.decay_halflife_days` (each at its own rate), and a
+rotting body is weaker at a door and in a fight, and slower: by the time it
+gives out for good (below `zombies.decay_collapse`) it is down to
+`zombies.speed_floor` (35%) of its pace. Some never get that far on their feet:
+once their condition is below `zombies.legs_cond`, `zombies.legs_fail` of the
+bodies (40% for the typical strain, fewer for a bad one) lose their legs and
+crawl out the rest of their time. Specials go their own way
+(`specials.floor`, `specials.legs_fail`, `specials.legs_cond`): a brute's frame
+holds, and it keeps a higher floor; a runner burns its legs out early, and nine
+in ten end up crawling. A weak strain rots in weeks; a strong one outlasts the
+run.
 
-**Fights are fought out** (`combat.py`). Everyone in a scene fights all the
-dead in it, in four rounds per tick: a shot hits or misses (skill, dark,
-fear), a body hit staggers, a head hit takes off a point of health (people
-who have never faced one don't go for the head); then each zombie still up
-lunges, at the asleep, the slow and the children first; a grab can be pulled
-off by a free friend, otherwise it bites, and three on one can kill outright.
-So more guns kill them before they reach anyone, and fighting alone, afraid
-or in the dark goes badly.
+**Fights are fought out** (`combat.py`, `body.py`). Everyone in a scene fights all
+the dead in it, in four rounds per tick. Every blow and every shot is settled
+with the same d100 dice, for the living and the dead alike:
+
+1. *To hit*: d100 under the attacker's chance, from their skill with that kind
+   of weapon (`firearm` for guns, `melee` for the rest), the weapon, the light,
+   their nerve, the range, and a long gun swung around in close quarters
+   (`arms.hit_*`, a weapon's `hit`, `range` and `cq`).
+2. *Where*: the head, the torso, an arm or a leg (`arms.loc`). People who know
+   to go for the head aim there (`arms.aim_*`); people who have never faced one
+   don't.
+3. *Through*: d100 plus the weapon's penetration must beat the armor on that
+   part. A fresh zombie's hide and skull is about 20 and rots down to a
+   quarter of that (`arms.zombie_armor`, times the strain's toughness); a
+   brute's frame is over 100 (`arms.brute_armor`), so bare hands never get
+   through. Some of the dead still have on what they died in, and so do the
+   living: hard hats on the plant floor and the utility crews, the deputies'
+   vests, a firefighter's helmet, a biker's helmet, a heavy work jacket
+   (`arms.gear`).
+4. *Damage*: the weapon's damage (plus or minus a quarter) comes off that
+   part. A destroyed head or torso puts one down (the torso takes a lot); a
+   destroyed leg leaves it crawling; a destroyed arm loosens its grip, and one
+   with no arms can only bite. How much a part takes scales with the body it
+   rose in, how far it has rotted, and the strain (`arms.zombie_hp`).
+
+Then each zombie still up and not rocked back lunges, at the asleep, the slow
+and the children first. A grab can be pulled off by a free friend; otherwise
+it bites or scratches. The more of them on you, the more it holds you still
+and the likelier the teeth (`encounter.bite_share`). A bite carries it 99% of
+the time (`infection.bite_infect_prob`); a scratch about half the time
+(`infection.scratch_infect_prob`) and goes bad with an ordinary infection more
+often. Someone scratched knows they were scratched, not whether it took: they
+tell themselves it's only a scratch, and if it hasn't turned them by the end
+of the longest incubation, they know (`scratch_clean`). Three on one can kill
+outright.
+
+**Weapons** (`arms.weapons`). Each has damage and penetration; guns also fire
+so many shots a round (more for a skilled hand with a handgun or a carbine),
+hold a magazine, take rounds to reload, and lose accuracy with range (close to
+30 m, medium to 100, long to 300, extreme past that):
+
+| | dmg | pen | notes |
+|---|---|---|---|
+| fists | 2 | 0 | blunt; what the unaware fight with |
+| knife | 7 | 25 | in every kitchen |
+| bat | 8 | 10 | blunt: rocks one back even when it doesn't get through |
+| pipe | 7 | 15 | blunt; tire iron, crowbar |
+| machete | 9 | 30 | |
+| axe | 12 | 40 | farms, firehouses; heavy, harder to land |
+| handgun | 9 | 30 | 2-3 shots a round, 15 in the magazine; poor past 30 m |
+| rifle | 15 | 75 | the bolt-action deer rifle: one shot a round, 5 in the magazine; clumsy up close, good to 500 m |
+| carbine | 10 | 60 | the AR: two shots a round, 30 in the magazine, good to 350 m |
+| shotgun | 12 | 55 | hits easily, two pellet strikes, knocks even a brute back; 6 shells, two rounds to reload; nothing past 50 m |
+
+Everyone has something they'd fight with (`H.melee_w`: a kitchen knife or a bat
+in most homes, an axe or a machete on farms, a tire iron in the shop); the
+empty-handed pick something up once they know what's happening. Guns come out
+of the house's cabinet by type: a farmhouse's deer rifle, a gun shop's rack, the
+sheriff's armory of shotguns and carbines. Against the typical strain, at a
+fight's first contact, one fighter with a knife puts down one of the dead
+93% of the time, with bare hands 35%; one with a handgun clears three 87%, one
+with a shotgun 80%, one with a deer rifle in close only 47%.
+
+**Before contact** (`combat.approach`). Out in the open, the armed shoot at the
+dead coming for them: a round of fire for every 40 m they still have to cover
+(`encounter.approach_*`), with each gun's range penalty, and only as far as
+they can see at night.
+
+**Keeping watch** (`watch.py`, `sight.py`). Every 15 minutes, the people
+keeping watch look out: anyone on guard, an enclave's rifles at its base, and a
+steady hand with a rifle in a house the dead have been around (a few to a
+building, the best shots; flat roofs get climbed). They shoot at the dead coming
+for their building, the ones near, and a brute or a howler anywhere in range,
+but not at far-off wanderers: every shot is heard for kilometers, and draws the
+rest. First they need a line on it: the county is gridded (50 m) by how much of
+each cell is under a roof and how tall the roofs are (floors x 3.2 m), and a
+sight line is walked cell by cell; wherever it runs below the roofs, the
+buildings there may stand in the way, and out past the buildings the tree
+lines, fences and the lie of the ground take their share (`sight.clutter_m`),
+less of it from up high. A hard enclave's sentry (a violent leader, or one who
+rules by fear) fires a warning shot at a stranger walking up to the gate, or
+shoots them (`warned_off`, `shot_stranger`). And at dusk, at night or at long
+range, a jumpy guard can take a limping, bloodied figure for one of the dead
+(`mistaken`, `watch.mistake`). The viewer draws each long shot as a tracer.
+
+**The living against the living** (`gunfight.py`). The same dice, aimed at
+people: they shoot center mass (only the very good aim higher), a vest stops a
+pistol round more often than not, and a head or torso wound past the worst is
+death while a bad one puts them down, to live or die of it later. A raid is
+fought out: a violent party comes in shooting; a quiet one is met at the door
+by anyone with a gun and the nerve. The defenders fight from behind walls, and
+if someone was on watch they start shooting while the raiders are still
+crossing the yard. A side breaks when it has lost half its people or its
+leader, and a raid that breaks goes home with nothing (`raid_repelled`). A
+brawl that comes to a gun is two shots across a room, which may not kill; a
+violent challenge for the lead marks the winner too.
+
+**Wounds** (`body.Wounds`, `wounds`). People's injuries are kept part by part:
+how badly each is hurt and what the wound has become. Each day an open wound
+heals or goes bad (the worse it is, the likelier); an infected one gets worse,
+in a limb turns necrotic after a few days and then gets into the blood, and in
+the head or torso kills once it has run its course. A medic with medicine beats
+an infection back; a good one (`wounds.amputate_skill`) takes off a limb that
+has gone black (`amputation`), and a bad leg means a crutch (under half pace)
+or being carried. Everything that read the old 0-10 injury still does: it is
+worked out from the parts.
 
 **Clearing parties** (`social.py`). An enclave with four or more able
 fighters may go out to kill the crowd nearest its walls, judging its size by
@@ -480,14 +641,33 @@ eye. How the trip goes (kills, losses) changes how bold and how far the next
 one is, so against an easy strain the living start winning.
 
 **Special infected** (`specials.py`). When a body rises it may come back as:
-a *brute* (0.1%; strong, fit adults most often: several head shots to put
-down, can't be pulled off, crushes what it grabs, breaks doors like eight of
-the others, and people with little nerve run from it; it takes a team), a
+a *brute* (one in ten thousand of the dead, whatever the strain, from the
+biggest, strongest adults; its armor is over 100 and every part takes two to
+three times as much, so bare hands never get through, a knife or a pistol now
+and then, a rifle, a carbine or a shotgun most of the time; crushes what it
+grabs, breaks doors like eight of the others). A brute takes a team: the steady
+and the well-armed turn their fire on it (`encounter.focus_brute`); hanging
+off it, people keep it from getting hold of anyone (`brute_pin`); nobody pulls
+one off alone but two or three together can (`brute_team_pull`); and people
+with little nerve run from it only when they are alone or unarmed. Against a
+brutal strain: six people with bare hands never put one down; six with axes do
+61% of the time and lose more than one of their own; three pistols 22%; three
+carbines 65%; three shotguns 94%, losing almost no one. Then a
 *howler* (0.3%; screams at whatever it is after, and the dead come from a
 kilometer around), a *lurker* (0.5%; silent, deaf to most sound, its first
 lunge comes before anyone sees it) or a *runner* (1%; fast; the young and
-fit). The strain scales all four. Brutes and howlers are followed from rising
-to being put down (`special`, `brute_breach`, `howl`, `special_down`).
+fit). The strain scales all four. All four are followed from rising to being
+put down (`special`, `brute_breach`, `howl`, `special_down`), and the viewer
+draws each its own way: brutes big, near-black and glowing, runners as a
+bright streak, howlers with a pulsing ring, lurkers as a faint outline.
+
+**The body it rose in** (`specials.body`). Every one of the dead keeps
+something of who it was: its strength (grip, weight on a door) follows the
+person's, so a child's is weak and a strong adult's strong, and brutes come
+mostly from the strongest; its pace follows their fitness and age, so a child
+or an old body is slow; and the bedridden, the very old (more of them from 75,
+all of them from 88) and a fifth of those torn apart before they rose come
+back already crawling.
 Turn them off with `-s specials.enabled=false`, or one kind with
 `-s specials.brute=0`.
 
@@ -544,11 +724,21 @@ for event (a test checks this).
 
 `pytest` checks the plan's "done when" lines on a small county: same seed
 gives the same log; every home can route to the hospital and every exit;
-the island is offshore; a generator gathers a crowd; deep water drowns;
+the island is offshore; a generator gathers a crowd; the dead wade the lake slowly and never drown; a crippled one crawls;
+a crowd with no sign of the living goes quiet; the newly dead are the fastest, and slow as they rot to a floor
+or a crawl (a brute never crawls, a runner almost always does); nobody stands on a roof; a brawl hurts both, turns the room and carries
+outside; hunger and grief wear someone down until they break; two who trust each other get together and part when
+the trust is gone;
 nerve 2 and nerve 9 in the same spot under siege choose differently; a
 crowd's moan pulls stragglers in but not its own members, and a real sound
 beats a moan; a full run can be mined, mapped and served to the viewer;
-three armed people beat what one can't, and a brute takes a team; a strain
+three armed people beat what one can't, a brute takes a team, and a shotgun does more to one than a pistol;
+bare hands never get through a brute's armor and a hard hat adds to a skull's; a scratch only sometimes carries
+it and they don't know which; a leg left to rot goes black and a medic takes it off, and they walk on a crutch;
+an injury written straight into the old 0-10 scale lands on the body; a roof sees over town and a field sees far;
+a guard with a rifle picks off the dead walking in; dug-in defenders with shotguns drive off a raid more often
+than not; a walker turns back from a door the dead are milling around;
+a child's body rises weak and slow, a strong one strong, and the old and bedridden rise crawling; a strain
 is drawn from the seed, can be pinned, and changes how hard the dead are to
 put down; specials can be turned off; a county whose virus never left it keeps
 its grid while one with a brutal strain loose across Texas loses it; line crews
@@ -618,12 +808,22 @@ siphoned, 4 boat crossings to the lake.
 - **Holding the door** needs a sacrifice score of 8+ (`Sim._hold_door`); it
   is the miner's highest-weighted moment, so if it is too common it will
   crowd the top list.
-- **Combat** is four rounds per tick (`combat.ROUNDS`); no ammunition
-  types, no injuries from falls, no vehicles as weapons.
+- **Combat** is four rounds per tick (`combat.ROUNDS`); the weapon table
+  (`arms.weapons`), armor and part health (`arms.*`) and wound course
+  (`wounds.*`) set the balance. No ammunition types, no suppressors, no
+  military weapons or police armory break-ins yet, no injuries from falls, no
+  vehicles as weapons.
 - **The spread** comes mostly from `strain.TRAITS` (weight on v, noise, size
   of one unit per trait) and `strain.virulence_sd`; `zombies.scent_prob`,
   `zombies.push_strength` and `zombies.decay_halflife_days` set the typical
   strain.
+- **Aging** (`zombies.fresh_*`, `speed_floor`, `legs_*`): how much faster the
+  newly dead are, how slow the old ones get, and how many end up crawling.
+- **Walls** keep resting places off roofs but don't block a walker mid-step
+  (5-minute ticks); cornering in the open would need sub-steps.
+- **Strain** (`mood.*`): how often people break (`break_at`,
+  `break_prob_per_hour`), fight (`slight`, `brawl_prob`) and pair off (`love`,
+  `love_trust`).
 - No weather, seasons, or crop growth: it is always early December.
 
 ## Open questions (from the plan) and what this build does

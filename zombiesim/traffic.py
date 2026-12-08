@@ -348,7 +348,7 @@ class Traffic:
             if r < 0.04:
                 sim.kill(p, D_CRASH)
             elif r < 0.35:
-                sim.H.injury[p] = min(10.0, float(sim.H.injury[p]) + sim.rng.uniform(1, 5))
+                sim.wounds.hurt(p, float(sim.rng.uniform(1, 5)), cause="crash")
             sim.H.decide_now[p] = True
         sim.sound.emit(V.x[v], V.y[v], 500, 0.8, sim.SND["car_alarm"])
 

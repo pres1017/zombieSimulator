@@ -29,8 +29,10 @@ RAID_FAMILY_CAP = 14
 # Moments where being merely named (a party list, the people led out) also counts, at 40%.
 SHARED = {"help", "led_out", "raid", "raid_end", "raid_turn_back", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave",
           "left_behind", "waited_for", "found_child", "bond", "held_door", "errand_end", "fight", "clear", "clear_end",
-          "special_down", "split", "cast_out", "challenge", "succession", "courting", "vote"}
+          "special_down", "split", "cast_out", "challenge", "succession", "courting", "vote",
+          "brawl", "talked_down", "together", "breakup", "raid_repelled", "held_off"}
 
+SPECIAL_DOWN_SHARE = {"brute": 1.0, "howler": 0.7, "runner": 0.35, "lurker": 0.35}
 MOMENT_WEIGHTS = {
     "help": 8, "led_out": 6, "raid": 6, "raid_planned": 4, "decoy": 20, "isolate": 6, "locked_away": 6,
     "confess": 5, "exiled": 6, "conceal": 3, "lure": 2, "harvest_start": 3, "took_in": 2, "refused": 1,
@@ -46,13 +48,18 @@ MOMENT_WEIGHTS = {
     "brute_breach": 5, "howl": 3, "bite_clean": 8,
     "rations": 3, "stole_food": 4, "food_missing": 4, "cast_out": 6, "split": 6,
     "rule": 4, "courting": 4, "challenge": 8, "vote": 2, "succession": 5,
+    "breakdown": 5, "brawl": 4, "talked_down": 4, "together": 4, "breakup": 3,
+    "turned_from_door": 1.5, "scratched": 3, "scratch_clean": 5, "necrosis": 3, "amputation": 8, "sniped": 2,
+    "warned_off": 4, "shot_stranger": 8, "mistaken": 12, "raid_repelled": 10, "held_off": 3,
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
         "abandon_car": 2, "learn_rule": 2, "turned_back_cordon": 4, "offroad": 10, "enclave": 10,
         "gate_policy": 6, "rules": 3, "raid": 12, "walked_out": 5, "help": 16, "led_out": 12,
         "errand": 4, "errand_end": 8, "waited_for": 6, "owe": 2, "bond": 6, "grief": 6, "fight": 8, "clear_end": 6,
-        "rations": 6, "stole_food": 8, "food_missing": 8, "vote": 6, "rule": 4, "courting": 4}
+        "rations": 6, "stole_food": 8, "food_missing": 8, "vote": 6, "rule": 4, "courting": 4,
+        "breakdown": 4, "brawl": 6, "talked_down": 4, "together": 2, "breakup": 2,
+        "turned_from_door": 6, "scratched": 8, "sniped": 8, "necrosis": 4, "warned_off": 4, "held_off": 6}
 
 
 class Gazetteer:
@@ -134,7 +141,7 @@ def raid_end_text(e, nm, bld) -> str:
     if o == "home":
         food = e.get("food") or 0
         gone = " Nobody is there to come back to." if e.get("home_gone") else ""
-        return (f"The raid on {bld} gets home after {e.get('hours')} hours"
+        return (f"The raid on {bld} gets home after {e.get('hours')} hour{'' if e.get('hours') == 1 else 's'}"
                 + (f" with {food} days of food." if food >= 1 else ", with almost nothing.") + died + gone)
     if o == "home_empty":
         return f"The raid on {bld} comes home empty-handed ({RAID_WHY.get(e.get('why'), 'turned back')})." + died
@@ -203,6 +210,8 @@ def mine_run(run_dir: Path, top: int = 10) -> dict:
         if not who:
             continue
         w = MOMENT_WEIGHTS.get(k, 0)
+        if k == "special_down":
+            w *= SPECIAL_DOWN_SHARE.get(e.get("kind"), 1.0)     # a brute is a bigger story than a runner
         if w:
             actor = e.get("a")
             if isinstance(actor, int):
@@ -308,7 +317,7 @@ def print_report(m: dict) -> None:
           + (f"  Rest of Texas: presence {s['utilities']['presence']}, stress at the end {s['utilities']['stress_end']}."
              if s.get('utilities') else ""))
     c = s["counters"]
-    print(f"Bites {c['bites']:,}, turned {c['turned']:,}, destroyed {c['zombies_destroyed']:,}, drowned {c['drowned']:,}, "
+    print(f"Bites {c['bites']:,}, turned {c['turned']:,}, destroyed {c['zombies_destroyed']:,}, crippled {c.get('crippled', 0):,}, "
           f"crashes {c['crashes']}, breaches {c['breaches']}, raids {c['raids']}, turned away at gates {c['turned_away']}")
     print("\nLives worth watching:")
     for k, r in enumerate(m["top"], 1):
@@ -603,6 +612,84 @@ VOTE = {"raid": "raiding {to}", "clearing": "going out to clear the dead near {t
         "cast_out": "throwing {b} out over the food", "turn_out": "turning {b}'s family out, for the food"}
 
 
+BREAKDOWN = {"scream": "can't take any more and starts screaming, loud enough for the dead outside to hear",
+             "walk_off": "can't take any more and walks out alone",
+             "shut_down": "stops talking, stops eating, and sits staring at the wall",
+             "binge": "breaks into the stores and eats {food} days of food in one night",
+             "lash_out": "snaps and goes for {b}"}
+BRAWL_WHY = {"an insult": "over something said", "lashed out": "out of nowhere"}
+
+
+def mood_sentence(e: dict, k: str, bld, nm) -> str | None:
+    """Strain, talk, fights, couples and breakdowns (mood.py)."""
+    at = f" at {bld}" if bld else ""
+    other = e.get("b")
+    if k == "breakdown":
+        txt = BREAKDOWN.get(e.get("how"), "breaks down").format(food=e.get("food"), b=nm(other) if other is not None else "someone")
+        return f"{nm(e['a'])} {txt}{at}."
+    if k == "brawl":
+        if e.get("gun"):
+            return f"A fight{at} between {nm(e['a'])} and {nm(other)} ends with a gun: {nm(e['a'])} shoots {nm(other)}."
+        seen = f", in front of {e['seen']} others" if (e.get("seen") or 0) > 1 else ""
+        return f"{nm(e['a'])} and {nm(other)} come to blows{at} {BRAWL_WHY.get(e.get('why'), '')}{seen}; the shouting carries outside."
+    if k == "talked_down":
+        return f"{nm(other)} is close to breaking{at}; {nm(e['a'])} sits with them and talks them down."
+    if k == "together":
+        return f"{nm(e['a'])} and {nm(other)} are together now{at}."
+    if k == "breakup":
+        return f"{nm(e['a'])} and {nm(other)} are finished; there's no trust left between them."
+    if k == "grief" and e.get("partner"):
+        return f"{nm(e['a'])} loses {nm(other)}, their partner."
+    return None
+
+
+SHOT_OUTCOME = {"dead": "kills them", "down": "brings them down, badly hurt", "maimed": "shatters a limb",
+                "hit": "wounds them", "missed": "misses"}
+
+
+def combat_sentence(e: dict, k: str, bld, nm) -> str | None:
+    """Wounds, scratches, shooting at range, raids fought off (body.py, watch.py, gunfight.py)."""
+    at = f" at {bld}" if bld else ""
+    other = e.get("b")
+    if k == "turned_from_door":
+        return f"{nm(e['a'])} comes up on {bld or 'the house'}, sees {e.get('n')} of the dead around it, and turns back."
+    if k == "scratched":
+        part = {"head": "face", "torso": "chest"}.get(e.get("part"), e.get("part", "arm"))
+        return (f"One of the dead claws {nm(e['a'])} across the {part}{at}: a scratch, not a bite. "
+                f"They tell themselves that's different.")
+    if k == "scratch_clean":
+        return f"{e.get('days')} days on, {nm(e['a'])}'s scratch still hasn't turned them. It was only a scratch."
+    if k == "necrosis":
+        return f"{nm(e['a'])}'s {e.get('part', 'wound')} has gone black."
+    if k == "amputation":
+        how = "" if e.get("meds") else ", with nothing for the pain"
+        return f"{nm(e['a'])} takes off {nm(other)}'s {e.get('part', 'leg')}{at}{how}; the gangrene would have killed them."
+    if k == "sniped":
+        what = f"the {e['kind']}" if e.get("kind") else "one of the dead"
+        frm = f" from {bld}" if bld else ""
+        return f"{nm(e['a'])} drops {what} at {e.get('d')} m{frm} with the {e.get('gun', 'rifle')}."
+    if k == "warned_off":
+        return f"A shot from {bld or 'the gate'} kicks up the dirt in front of {nm(other)}: keep walking. {nm(other)} does."
+    if k == "shot_stranger":
+        return (f"{nm(e['a'])}, on watch at {bld or 'the gate'}, fires on {nm(other)} walking up from {e.get('d')} m "
+                f"and {SHOT_OUTCOME.get(e.get('outcome'), 'misses')}.")
+    if k == "mistaken":
+        when = " in the dark" if e.get("night") else ""
+        return (f"{nm(e['a'])} takes {nm(other)} for one of the dead at {e.get('d')} m{when} and fires; "
+                f"{'kills them' if e.get('outcome') == 'dead' else SHOT_OUTCOME.get(e.get('outcome'), 'misses')}.")
+    if k == "raid_repelled":
+        lost = len(e.get("lost") or [])
+        kld = len(e.get("killed") or [])
+        cost = f"; {kld} of theirs dead" if kld else ""
+        down = f", {lost} of the raiders dead" if lost else ""
+        return f"The people{at} fight off {nm(e['a'])}'s raid{down}{cost}."
+    if k == "held_off":
+        ppl = e.get("people") or []
+        who = nm(ppl[0]) if len(ppl) == 1 else f"{nm(ppl[0])} and the others" if ppl else "They"
+        return f"{who} shoot {e.get('down')} of the dead coming at them across the open before they can close."
+    return None
+
+
 def rule_sentence(e: dict, k: str, bld, nm, gz) -> str | None:
     """Lines for how a group is run (rule.py)."""
     at = f"At {bld}, " if bld else ""
@@ -668,6 +755,12 @@ def new_sentence(e: dict, nm, gz) -> str | None:
     if s is not None:
         return s
     s = rule_sentence(e, k, bld, nm, gz)
+    if s is not None:
+        return s
+    s = mood_sentence(e, k, bld, nm)
+    if s is not None:
+        return s
+    s = combat_sentence(e, k, bld, nm)
     if s is not None:
         return s
     if k == "errand" and e.get("what") == "trade":

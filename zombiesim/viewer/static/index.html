@@ -11,11 +11,16 @@
   <main id="mapwrap">
     <canvas id="map"></canvas>
     <div id="hover" class="hidden"></div>
+    <div id="reel" class="hidden"></div>
     <div id="legend">
       <span><i class="dot living"></i>living (outdoors)</span>
       <span><i class="dot car"></i>in a car</span>
       <span><i class="dot shelter"></i>people inside</span>
       <span><i class="dot dead"></i>the dead</span>
+      <span><i class="dot brute"></i>brute</span>
+      <span><i class="dot runner"></i>runner</span>
+      <span><i class="dot howler"></i>howler</span>
+      <span><i class="dot lurker"></i>lurker</span>
       <span id="legend-inf" class="hidden"><i class="dot infected"></i>bitten (hidden timer)</span>
       <span><i class="ring"></i>followed</span>
     </div>
@@ -49,6 +54,7 @@
         <button id="fwd-day" title="Forward a day">&raquo;</button>
         <label class="speed">Speed
           <select id="speed">
+            <option value="0.016667">1 min/s</option>
             <option value="0.083333">5 min/s</option>
             <option value="0.25" selected>15 min/s</option>
             <option value="1">1 h/s</option>
@@ -65,6 +71,7 @@
       <div class="row toggles">
         <label><input type="checkbox" id="t-inf"> Hidden infections</label>
         <label><input type="checkbox" id="t-events" checked> Events</label>
+        <label><input type="checkbox" id="t-cap" checked> Captions</label>
         <label><input type="checkbox" id="t-sound" checked> Sounds</label>
         <label><input type="checkbox" id="t-heat" checked> Hordes</label>
         <label><input type="checkbox" id="t-night" checked> Day/night</label>

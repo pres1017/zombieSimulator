@@ -70,6 +70,56 @@ def load(path):
     if not hasattr(sim, "rule"):
         from .rule import Rule
         sim.rule = Rule(sim)
+    if not hasattr(sim, "walls"):
+        from .walls import Walls
+        sim.walls = Walls(sim.world)
+    if not hasattr(sim.Z, "fed_t"):
+        import numpy as np
+        sim.Z.fed_t = np.full(sim.Z.cap, sim.tick, np.int32)
+        sim.Z.restless = np.ones(sim.Z.cap, np.float32)
+        sim.Z._restless = np.ones(sim.Z.cap, np.float32)
+    if not hasattr(sim.Z, "_legs_u"):
+        import numpy as np
+        sim.Z._legs_u = np.random.default_rng([int(sim.seed), 45]).random(sim.Z.cap).astype(np.float32)
+        sim.Z.now, sim.Z.fresh_cfg = sim.tick, (0.0, 1.0)
+    if not hasattr(sim.Z, "body"):
+        import numpy as np
+        sim.Z.body = np.ones(sim.Z.cap, np.float32)
+        sim.Z.stride = np.ones(sim.Z.cap, np.float32)
+    if not hasattr(sim.specials, "_u"):
+        import numpy as np
+        sim.specials._u = np.random.default_rng([int(sim.seed), 56])
+    if not hasattr(sim.specials, "_brute_norm"):
+        import numpy as np
+        sim.specials._brute_norm = max(1e-6, float(np.mean(sim.specials._brute_w(np.arange(sim.H.n)))))
+    if not hasattr(sim.H, "part"):
+        import numpy as np
+        H = sim.H
+        n = H.n
+        H.part = np.zeros((n, 6), np.float32)
+        H.pstage = np.zeros((n, 6), np.int8)
+        H.pclock = np.zeros((n, 6), np.float32)
+        H.scratched_tick = np.full(n, -1, np.int32)
+        H.melee_w = np.ones(n, np.int8)
+        H.gear = np.zeros(n, np.int8)
+        H.pstage[H.injury > 0, 1] = 1
+        H.part[:, 1] = np.minimum(1.0, H.injury / 7.0)
+        H.pstage[H.wound_inf, 1] = 2
+    if not hasattr(sim.Z, "dmg"):
+        import numpy as np
+        sim.Z.dmg = np.zeros((sim.Z.cap, 6), np.float32)
+        sim.Z.gear = np.zeros(sim.Z.cap, np.int8)
+    if not hasattr(sim, "arms"):
+        from .body import Arms, Wounds
+        sim.arms = Arms(sim.cfg)
+        sim.wounds = Wounds(sim)
+    if not hasattr(sim, "_shun"):
+        sim._shun = {}
+    if not hasattr(sim, "_door_logged"):
+        sim._door_logged = {}
+    if not hasattr(sim, "mood"):
+        from .mood import Mood
+        sim.mood = Mood(sim)
     return meta, sim
 
 
