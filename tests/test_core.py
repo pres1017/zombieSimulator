@@ -1215,3 +1215,18 @@ def test_an_enclave_leader_away_from_home_is_a_visitor_elsewhere_and_is_replaced
     assert not s.rule._gone_too_long(g)          # just left: the clock starts
     s.tick += 4 * s.ticks_per_day
     assert s.rule._gone_too_long(g) and g.leader != L and H.group[L] < 0
+
+
+def test_a_scattered_raid_party_still_belongs_to_its_enclave():
+    s = small_sim()
+    g, members, base, target = _raiders_with_people_at_home(s)
+    L = members[0]
+    raid = _launch(s, g, members)
+    party = list(raid.party0)
+    raid.raid_state = "returning"
+    raid.turn_tick = s.tick - 2 * s.ticks_per_day
+    s.social.raid_watch()
+    assert raid.gid not in s.social.groups
+    assert all(s.H.group[m] == g.gid for m in party)
+    s.rule.daily()
+    assert g.leader == L and g.away_leader == -1

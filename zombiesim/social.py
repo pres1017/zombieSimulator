@@ -727,7 +727,10 @@ class Social:
                     continue
             elif sim.tick - g.turn_tick > self.RAID_BACK_DAYS * sim.ticks_per_day:
                 self._raid_end(g, "scattered")
+                party = list(g.members)
                 self.dissolve(g)
+                if sim.rule.on:
+                    sim.rule.scattered(g, party)
                 continue
             # the leader got pulled away (fled, hid, sheltered for the night): back on course once it's quiet
             L = g.leader

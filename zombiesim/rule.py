@@ -437,6 +437,18 @@ class Rule:
             return
         self._successor(parent, A)
 
+    def scattered(self, raid, party) -> None:
+        """A raid party that lost its way home is still the enclave's: each makes their own way back."""
+        sim = self.sim
+        H = sim.H
+        home = sim.social.groups.get(raid.parent)
+        if home is None:
+            return
+        for m in party:
+            if H.alive[m] and H.group[m] < 0:
+                sim.social.join(home.gid, m, log=False)
+                H.decide_now[m] = True
+
     def _still_away(self, g) -> None:
         """The leader's party never came home as a party (it scattered, or fell apart)."""
         sim = self.sim
