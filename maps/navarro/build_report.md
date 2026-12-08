@@ -57,3 +57,4 @@ Open Database License (ODbL): https://www.openstreetmap.org/copyright
 - the map had homes for 21,679 households; 752 rural homesteads added along county roads to house 57,200 people (inferred)
 - 22,431 households placed; 0 homes left empty
 - 23 river cells holding mapped buildings treated as bank
+- 339 lake cells under or behind mapped buildings treated as shore

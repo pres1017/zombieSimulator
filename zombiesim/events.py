@@ -279,13 +279,19 @@ class Snapshots:
             busy = (b[:, 1] > 0) | (b[:, 2] > 0) | (b[:, 4] > 0) | (b[:, 5] > 0) | (b[:, 3] != np.round(wb["hp"]))
             bd = b[busy]
         else:
-            ch = (np.abs(h[:, 1:3] - self.prev_h[:, 1:3]).max(axis=1) > 3) | (h[:, 3:] != self.prev_h[:, 3:]).any(axis=1)
+            # compared with what was last written for each, not with the last tick: something creeping
+            # a metre or two a tick still gets written once it has moved more than 3 m
+            ph = self.prev_h
+            ch = (np.abs(h[:, 1:3] - ph[:, 1:3]).max(axis=1) > 3) | (h[:, 3:] != ph[:, 3:]).any(axis=1)
             hd = h[ch]
+            h = np.where(ch[:, None], h, ph)
             pz = self.prev_z
             zc = np.ones(n, bool)
             m = min(len(pz), n)
             zc[:m] = (np.abs(z[:m, 1:3] - pz[:m, 1:3]).max(axis=1) > 3) | (z[:m, 3:] != pz[:m, 3:]).any(axis=1)
             zd = z[zc]
+            z = z.copy()
+            z[:m][~zc[:m]] = pz[:m][~zc[:m]]
             bd = b[(b[:, 1:] != self.prev_b[:, 1:]).any(axis=1)]
         self.prev_h, self.prev_z, self.prev_b = h, z, b
         self.buf[f"h_{t}"] = hd

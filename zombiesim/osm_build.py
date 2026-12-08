@@ -867,6 +867,13 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
     water[biy[banks], bix[banks]] = False
     if banks.any():
         report["notes"].append(f"{int(banks.sum()):,} river cells holding mapped buildings treated as bank")
+    # nor in a lake: OpenStreetMap draws a reservoir at full pool, and a 50 m cell whose centre is in
+    # it swallows the houses on its shore. Where a mapped building falls in a lake cell, that cell is
+    # shore, and so is a strip of cells back to dry land when it sits further out (a point or a spit
+    # too narrow for the grid to see)
+    shore = _lake_shore(water, deep, b["x"][mapped], b["y"][mapped], cell)
+    if shore:
+        report["notes"].append(f"{shore:,} lake cells under or behind mapped buildings treated as shore")
     b["lakeside"] = b["lakeside"] | _near_lake(b["x"], b["y"], deep, cell, 120.0)
     world = World(
         name=county, seat=towns[seat_i]["name"], width=W, height=H, water_cell=cell, water=water,
@@ -898,6 +905,31 @@ def build(county: str, state: str, out_dir: Path, population: int, seat_name: st
     _write_report(out_dir, world, report, county, state, population, have, added)
     say(f"saved {out_dir}: {world.n_b:,} buildings, {len(residences):,} households")
     return out_dir
+
+
+def _lake_shore(water: np.ndarray, deep: np.ndarray, xs, ys, cell: float) -> int:
+    """Dry the lake cells under buildings (and a straight strip from each back to the nearest dry
+    cell), in place in both grids; returns how many cells it dried."""
+    from scipy.ndimage import distance_transform_edt
+    nyy, nxx = water.shape
+    bix = np.clip((np.asarray(xs) / cell).astype(int), 0, nxx - 1)
+    biy = np.clip((np.asarray(ys) / cell).astype(int), 0, nyy - 1)
+    hit = water[biy, bix] & deep[biy, bix]
+    if not hit.any():
+        return 0
+    _, (ri, ci) = distance_transform_edt(water, return_indices=True)     # each cell's nearest dry cell
+    dried = 0
+    for y, x in sorted(set(zip(biy[hit].tolist(), bix[hit].tolist()))):
+        ty, tx = int(ri[y, x]), int(ci[y, x])
+        steps = max(abs(ty - y), abs(tx - x))
+        for k in range(steps + 1):
+            yy = y + round((ty - y) * k / steps) if steps else y
+            xx = x + round((tx - x) * k / steps) if steps else x
+            if water[yy, xx]:
+                water[yy, xx] = False
+                deep[yy, xx] = False
+                dried += 1
+    return dried
 
 
 def _near_lake(xs, ys, deep, cell, r):

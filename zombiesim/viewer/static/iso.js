@@ -128,6 +128,7 @@ function renderTilted() {
   g.drawImage(S.base, S.fx0, S.fy0, S.fx1 - S.fx0, S.fy1 - S.fy0);
   if (!S.A || S.A.t < 0) return;
   const f = frac();
+  motionFrame(f);
   const dark = S.showNight ? darkness(S.tick) : 0;
   const ps = powerState(S.tick);
   const lit = ps ? ps.b : powerOn(S.tick);
@@ -404,23 +405,22 @@ function drawCar3D(g, i, x, y, f, dark) {
 
 // ------------------------------------------------------------------ figures
 // a person or one of the dead, standing at (x, y) (on floor height z0). Walking, they step: the
-// pose changes with the distance walked, not the time, and they lean the way they're going.
+// pose changes with the distance walked, not the time, and they lean the way they're going. What
+// they're doing (motion.js poseOf) sets their arms: the dead reach, and throw them at a wall; the
+// living swing at the dead within reach, or fire (a flash at the muzzle).
 function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
   const s = S.view.s, k = S.k;
   const A = S.A, B = S.B;
   const big = who === "z" && kind === 1 ? 1.7 : 1;
   const H = Math.max(7, BODY_M * s) * big;              // a little larger than life when far out, to read
   const G = P(x, y, z0 || 0);
-  let dir = 0, phase = 0;
+  let dir = 0, phase = 0, act = "idle", pulse = 0;
   if (!inside) {
-    const dx = who === "h" ? B.hx[id] - A.hx[id] : B.zx[id] - A.zx[id];
-    const dy = who === "h" ? B.hy[id] - A.hy[id] : B.zy[id] - A.zy[id];
-    const dist = Math.hypot(dx, dy);
-    if (dist > 2) {
-      const T = S.T, scx = T.a * dx - T.c * dy;
-      dir = scx > 0 ? 1 : -1;
-      phase = Math.floor((dist * f) / 0.8) % 2;
-    }
+    const pose = poseOf(who, id, f, x, y);
+    const T = S.T, scx = T.a * pose.fx - T.c * pose.fy;
+    dir = Math.abs(scx) > 0.05 ? Math.sign(scx) : hsh(id, 7) < 0.5 ? -1 : 1;
+    act = pose.act; pulse = pose.pulse;
+    if (act === "walk" || act === "idle") phase = Math.floor(pose.walked / 0.8) % 2;
   }
   const lift = H * k;                                   // how far up the screen the figure reaches
   const w = Math.max(1.6, 0.45 * s * big);
@@ -446,7 +446,9 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
       g.fillStyle = glow; g.fillRect(G[0] - R, G[1] - lift / 2 - R, 2 * R, 2 * R);
     }
     const hip = G[1] - lift * 0.48, sh = G[1] - lift * 0.8, headY = G[1] - lift * 0.9;
-    const lean = dir * lift * (who === "z" ? 0.1 : 0.05);
+    const LEAN = { walk: who === "z" ? 0.1 : 0.05, idle: who === "z" ? 0.03 : 0, attack: 0.1 + 0.12 * pulse,
+      bang: 0.08 + 0.14 * pulse, fight: 0.05 + 0.08 * pulse, shoot: 0.02 };
+    const lean = dir * lift * (LEAN[act] || 0);
     const spread = phase ? w * 0.9 : w * 0.25;
     g.lineCap = "round";
     // legs
@@ -458,9 +460,33 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
     // body
     g.lineWidth = Math.max(1.4, w);
     g.beginPath(); g.moveTo(G[0] + lean * 0.3, hip); g.lineTo(G[0] + lean, sh); g.stroke();
-    if (who === "z" && dir && kind !== 3) {             // the dead reach ahead
-      g.lineWidth = Math.max(0.8, w * 0.35);
-      g.beginPath(); g.moveTo(G[0] + lean, sh + lift * 0.04); g.lineTo(G[0] + lean + dir * lift * 0.22, sh + lift * 0.02); g.stroke();
+    g.lineWidth = Math.max(0.8, w * 0.35);
+    const SX = G[0] + lean, SY = sh + lift * 0.04;      // the shoulder
+    if (who === "z" && kind !== 3) {
+      if (act === "bang") {                             // both arms up, thrown at the wall
+        const rx = dir * lift * (0.14 + 0.1 * pulse), ry = lift * (0.1 + 0.12 * pulse);
+        g.beginPath(); g.moveTo(SX, SY); g.lineTo(SX + rx, SY - ry); g.moveTo(SX, SY + lift * 0.03); g.lineTo(SX + rx * 0.9, SY - ry * 0.7); g.stroke();
+      } else if (act !== "idle") {                      // the dead reach ahead, further when they lunge
+        const rx = dir * lift * 0.22 * (act === "attack" ? 1 + 0.5 * pulse : 1);
+        g.beginPath(); g.moveTo(SX, SY); g.lineTo(SX + rx, SY - lift * 0.02); g.stroke();
+      }
+    } else if (who === "h" && act === "fight") {        // a swing: raised behind, brought down in front
+      const a = (110 - 130 * pulse) * Math.PI / 180, L = lift * 0.3;
+      const ex = SX + dir * Math.cos(a) * L, ey = SY - Math.sin(a) * L;
+      g.beginPath(); g.moveTo(SX, SY); g.lineTo(ex, ey); g.stroke();
+      g.strokeStyle = "#c9c2b0"; g.lineWidth = Math.max(0.8, w * 0.3);   // what they hit with
+      g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex + dir * Math.cos(a) * L * 0.6, ey - Math.sin(a) * L * 0.6); g.stroke();
+      g.strokeStyle = fill || stroke;
+    } else if (who === "h" && act === "shoot") {        // arms out level; a flash at the muzzle
+      const ex = SX + dir * lift * 0.3, ey = SY - lift * 0.02;
+      g.beginPath(); g.moveTo(SX, SY); g.lineTo(ex, ey); g.stroke();
+      if (pulse > 0.55) {
+        const R = Math.max(2, lift * 0.09);
+        g.fillStyle = "#fff3b0";
+        g.beginPath();
+        for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, rr = k % 2 ? R * 0.45 : R; g.lineTo(ex + dir * R * 0.6 + Math.cos(a) * rr, ey + Math.sin(a) * rr); }
+        g.closePath(); g.fill();
+      }
     }
     // head
     const r = Math.max(1.2, lift * 0.1, w * 0.55);

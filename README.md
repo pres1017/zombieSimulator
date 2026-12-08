@@ -68,7 +68,10 @@ play them; the biggest warehouse by I-45 plays the food depot). Creeks are
 wadeable and stay off the water mask; rivers and lakes block. A river drawn as a
 line marks only the 50 m cells it runs through, and a cell holding a mapped building
 counts as bank (maps built before this drew them two or three cells wide, through
-houses: rebuild with the cached download to narrow them). The emergency
+houses: rebuild with the cached download to narrow them). Lakes are drawn at full
+pool, so a 50 m lake cell holding a mapped building is shore, with a strip of cells back
+to the land when the house stands further out on a point the grid can't see (339 cells
+on Richland-Chambers Reservoir; before, about 90 lakeside homes stood in the water). The emergency
 broadcast sends people north on I-45.
 
 **Terrain.** `build-map` also fetches the ground's height from AWS Terrain Tiles (open
@@ -486,14 +489,30 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   button turns it freely, about the middle of the screen; the compass under the 3D button
   points north, and clicking it turns the view back. Walls are lit from the north-west, like
   the hills, so the light stays put as you turn. Zoomed out, the map is always north-up.
+- **Between frames, close in** (from about a third of a pixel a metre, flat or tilted). The
+  sim moves a walker in a straight line from one 5-minute frame to the next, the dead
+  through buildings (they don't plan a path), and one of the dead that's idle stands dead
+  still until it drifts off or hears something. Drawn as it is, that reads as a swarm of
+  insects, so the viewer fills in, for drawing only: a straight walk that would pass
+  through a building goes round it, over its corners; the idle dead shuffle where they
+  stand and the living shift their weight; the dead pressing on a building are drawn up
+  against its wall, a row or two deep, throwing themselves at it; one of the dead within
+  reach of someone lunges at them while they swing back, and someone near a gunshot who
+  is fighting fires at the nearest of the dead (a flash at the muzzle). Nobody is drawn
+  more than a step or two from where the sim has them, except those pressing on a wall,
+  and a detour's ends are the sim's. The small motions are full at real time and fade
+  out by a few minutes a second, where they'd only blur.
 - **Building**: zoom in and click a building to look inside: floor by floor, who
   is on each floor and how many of the dead are there with them, the bunker
   underneath if there is one, the barricade, the dead pressing outside, who lives
   there and everything that happened there.
 - **Time**: play/pause (space), ±1 hour (arrow keys), ±1 day (shift+arrow),
-  or click the survivor curve. Speed runs from 1 minute a second (watch one person
-  or one fight up close) to a day a second; it starts at 15 minutes a second. Frames are
-  saved every 5 minutes, and movement between them is interpolated.
+  or click the survivor curve. Speed runs from real time (a second a second: everyone
+  moves at the pace the sim gives them, a walk of about a metre a second, the dead
+  shambling at half that) through 10 seconds and 1 minute a second (watch one person or one
+  fight up close) to a day a second; it starts at 15 minutes a second, where a shambler
+  covers 400 m every second you watch. Frames are saved every 5 minutes, and movement between
+  them is interpolated.
 - **Stories**: the story miner's top lives. Click one to follow them, or "▶ Play
   their story": the camera jumps from one of their biggest moments to the next,
   playing each at 5 minutes a second with a banner saying what happens (Back, Next,

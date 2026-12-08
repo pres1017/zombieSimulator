@@ -93,6 +93,25 @@ def test_a_creek_is_one_cell_wide_and_never_runs_through_a_mapped_building(tmp_p
     assert deep.sum() > 50                    # the lake keeps its cells
 
 
+def test_a_house_on_a_lake_shore_stands_on_dry_ground_joined_to_the_land():
+    """A reservoir drawn at full pool swallows shore houses on a 50 m grid: their cells, and a strip
+    back to the land when they stand further out, become shore; the rest of the lake stays."""
+    from scipy.ndimage import label
+    from zombiesim.osm_build import _lake_shore
+    water = np.zeros((20, 20), bool)
+    water[:, 8:] = True                       # a lake east of x = 400 m
+    deep = water.copy()
+    xs = np.array([425.0, 575.0, 100.0])      # one on the edge cell, one three cells out, one inland
+    ys = np.array([500.0, 800.0, 100.0])
+    dried = _lake_shore(water, deep, xs, ys, 50.0)
+    assert dried == 5                         # the edge one's cell; the other's and three back to the land
+    assert not water[10, 8] and not water[16, 11] and not water[16, 8]
+    assert not deep[16, 11] and deep[0, 19]
+    lab, _ = label(~water)
+    assert lab[16, 11] == lab[16, 0]          # joined to the land, not an island
+    assert water.sum() == 240 - 5
+
+
 def test_built_and_cropped_maps_carry_their_ground(tmp_path):
     """The elevation grid matches the water grid, and a crop cuts it and moves the projection with it."""
     from zombiesim.crop import crop

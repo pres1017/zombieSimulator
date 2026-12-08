@@ -21,6 +21,7 @@ const S = {
   // part on screen, a world point to hold under the cursor while the tilt changes, what was drawn where
   k: 0, tiltMode: "auto", T: { a: 1, b: 0, c: 0, d: 1, det: 1 }, fx0: 0, fy0: 0, fx1: 0, fy1: 0,
   anchor: null, pick3d: null, pickInside: [], fpCache: null, zoomAnim: null,
+  animT: 0, rawPos: false, fightZ: null, fightH: null, fightId: -1, bgrid: null, hulls: null,   // motion.js
   heading: HEADING0, headTarget: HEADING0,   // which way the tilted view is turned (Q/E, right-drag)
 };
 const EV_BLOCK = 72;
@@ -627,25 +628,28 @@ function alongPath(x0, y0, c, k0, k1, x1, y1, f) {
   }
   return [x1, y1];
 }
+// where someone is at fraction f between frames; close in, motion.js bends their walk round buildings
+// and adds the small motions between frames
 function posH(i, f) {
   const A = S.A, B = S.B;
   const a = A.hl[i], b = B.hl[i];
+  let p = null, bent = false;
   if (a && b) {
     const bm = B.t > A.t ? bendsAt(B.t) : null, e = bm && bm.m.get(i);
-    if (e) return alongPath(A.hx[i], A.hy[i], bm.c, e[0], e[1], B.hx[i], B.hy[i], f);
-    return [A.hx[i] + (B.hx[i] - A.hx[i]) * f, A.hy[i] + (B.hy[i] - A.hy[i]) * f];
-  }
-  if (a && f < 0.5) return [A.hx[i], A.hy[i]];
-  if (b && f >= 0.5) return [B.hx[i], B.hy[i]];
-  return null;
+    if (e) { p = alongPath(A.hx[i], A.hy[i], bm.c, e[0], e[1], B.hx[i], B.hy[i], f); bent = true; }
+    else p = [A.hx[i] + (B.hx[i] - A.hx[i]) * f, A.hy[i] + (B.hy[i] - A.hy[i]) * f];
+  } else if (a && f < 0.5) p = [A.hx[i], A.hy[i]];
+  else if (b && f >= 0.5) p = [B.hx[i], B.hy[i]];
+  return p && motionOn() ? moveH(i, f, p, bent) : p;
 }
 function posZ(i, f) {
   const A = S.A, B = S.B;
   const a = A.zl[i], b = B.zl[i];
-  if (a && b) return [A.zx[i] + (B.zx[i] - A.zx[i]) * f, A.zy[i] + (B.zy[i] - A.zy[i]) * f];
-  if (a && f < 0.5) return [A.zx[i], A.zy[i]];
-  if (b && f >= 0.5) return [B.zx[i], B.zy[i]];
-  return null;
+  let p = null;
+  if (a && b) p = [A.zx[i] + (B.zx[i] - A.zx[i]) * f, A.zy[i] + (B.zy[i] - A.zy[i]) * f];
+  else if (a && f < 0.5) p = [A.zx[i], A.zy[i]];
+  else if (b && f >= 0.5) p = [B.zx[i], B.zy[i]];
+  return p && motionOn() ? moveZ(i, f, p) : p;
 }
 // is this person visibly outdoors at fraction f between frames?
 function hOut(i, f) {
@@ -693,6 +697,7 @@ function render() {
   const f = frac(), s = S.view.s;
   const W = S.W, H = S.H;
   const A = S.A, B = S.B;
+  motionFrame(f);
   const dark = S.showNight ? darkness(S.tick) : 0;
   const ps = powerState(S.tick);
   const lit = ps ? ps.b : powerOn(S.tick);
@@ -812,9 +817,32 @@ function render() {
 
   if (S.showSound) drawSounds(g);
   if (S.showEv) drawRipples(g);
+  drawFightsFlat(g);
   drawSelection(g);
   drawFollow(g, f);
   if (S.showCap) drawCaptions(g);
+}
+
+// close in on the flat map: a spark where someone is fighting one of the dead, a flash where they fire
+function drawFightsFlat(g) {
+  if (!S.fightH || !S.fightH.size) return;
+  const fp = (id) => posH(id, frac());
+  for (const [id, fh] of S.fightH) {
+    const p = fp(id); if (!p) continue;
+    const x = sx(p[0]), y = sy(p[1]), tx = sx(fh.x), ty = sy(fh.y);
+    if (fh.shoot) {
+      if (blow(id, 0.9 + hsh(id, 6)) < 0.5) continue;
+      g.strokeStyle = "rgba(255,236,170,0.9)"; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + (tx - x) * 0.25, y + (ty - y) * 0.25); g.stroke();
+      g.fillStyle = "#fff3b0"; g.beginPath(); g.arc(x, y, 2.5, 0, Math.PI * 2); g.fill();
+    } else if (blow(id, 1.1) > 0.5) {
+      const mx = (x + tx) / 2, my = (y + ty) / 2;
+      g.strokeStyle = "rgba(255,255,255,0.85)"; g.lineWidth = 1;
+      g.beginPath();
+      for (let k = 0; k < 4; k++) { const a = k * Math.PI / 4 + hsh(id, k); g.moveTo(mx - Math.cos(a) * 3, my - Math.sin(a) * 3); g.lineTo(mx + Math.cos(a) * 3, my + Math.sin(a) * 3); }
+      g.stroke();
+    }
+  }
 }
 
 // ------------------------------------------------------------------ stories on the map
@@ -1201,6 +1229,7 @@ function loop(ts) {
     if (S.reel && S.tick >= S.reel.until) nextBeat(1);
   }
   ensureFrames(S.tick);
+  if (S.playing) S.animT += dt * Math.min(20, S.speed * 3600);   // motion.js: its clock, at most 20x real time
   if (S.zoomAnim) {
     const z = S.zoomAnim;
     z.t = Math.min(1, z.t + dt / 0.25);
@@ -1791,6 +1820,9 @@ async function boot() {
     document.querySelector(".terrain-only").classList.remove("hidden");
   }
   if (!S.meta.polys) buildFields();   // invented fields only on invented maps
+  buildGrid();
+  const fa = Object.entries(S.meta.actions || {}).find(([, v]) => v === "fight");
+  S.fightId = fa ? +fa[0] : -1;
   resize();
   fitView();
   bindInput();
@@ -1806,7 +1838,7 @@ function span() { return (S.meta && S.meta.live && S.meta.planned_ticks) || S.ma
 async function loadSpecials() {
   try { for (const [z, k] of await getJSON("/api/specials")) if (z < S.zkind.length) S.zkind[z] = k; } catch (e) { /* older server */ }
 }
-function fmtSpeed(h) { return h < 1 ? `${Math.round(h * 60)} min/s` : `${+h.toFixed(1)} h/s`; }
+function fmtSpeed(h) { return h < 1 / 60 ? `${Math.round(h * 3600)} s/s` : h < 1 ? `${Math.round(h * 60)} min/s` : `${+h.toFixed(1)} h/s`; }
 function startLive() {
   $("live").classList.remove("hidden");
   $("livestate").classList.remove("hidden");
