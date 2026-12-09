@@ -65,7 +65,7 @@ HEADLINE_KINDS = {"start", "reports", "alert", "roadblocks", "roadblock_overrun"
                   "walked_out", "locked_away", "exiled", "turned_back", "generator_dry", "lure", "breach",
                   "radio_help", "confess", "isolate", "lifts", "raid_end", "raid_turn_back",
                   "outside", "storm", "blackouts", "plant_off", "plant_on", "water_back", "outside_staff",
-                  "fuel_delivery", "quit_post"} | MOOD_KINDS | (COMBAT_KINDS - {"sniped", "scratched", "held_off"})
+                  "fuel_delivery", "quit_post", "all_clear", "sweep", "stand_down", "off_watch"} | MOOD_KINDS | (COMBAT_KINDS - {"sniped", "scratched", "held_off"})
 # utility and outside-world events: their note is the headline (with the person's name first, if any)
 NOTE_KINDS = {"outside", "storm", "blackouts", "plant_off", "plant_on", "water_back", "outside_staff",
               "fuel_delivery", "quit_post"}
@@ -91,6 +91,45 @@ SKIP_PER_PERSON = {"learn", "near_miss"}          # too many to be worth indexin
 ENGAGE_GAP = 6
 ENGAGE_M = 150.0
 HOW_RANK = {"killed": 6, "bitten": 5, "torn": 4, "scratched": 3, "broke": 2}
+# fights between the living: each one event, each its own line in a combat history
+LIVING_FIGHTS = {"mistaken", "shot_stranger", "warned_off", "brawl", "raid", "raid_repelled"}
+
+
+def _living_fight(e: dict) -> bool:
+    """Was there a fight in it? A raid on an empty house, or one nobody stood against, is not one."""
+    if e["k"] == "raid":
+        return bool(e.get("defenders")) and bool(e.get("killed") or e.get("shots") or e.get("lost"))
+    return e["k"] in LIVING_FIGHTS
+
+
+def _living_roles(e: dict) -> dict:
+    """Everyone in a fight between the living -> (what they were in it, how it ended for them)."""
+    k, a, b = e["k"], e.get("a"), e.get("b")
+    hit = {"dead": "killed", "down": "shot down", "maimed": "badly hurt", "hit": "hit"}
+    out = {}
+    if k in ("mistaken", "shot_stranger", "warned_off"):
+        role = {"mistaken": ("fired, taking them for one of the dead", "taken for one of the dead"),
+                "shot_stranger": ("on the gate", "the stranger at the gate"),
+                "warned_off": ("fired warning shots", "turned away")}[k]
+        out[a] = (role[0], "")
+        out[b] = (role[1], hit.get(e.get("outcome") or "", "missed" if k != "warned_off" else "unhurt"))
+    elif k == "brawl":
+        out[a] = ("started it" + (" and drew a gun" if e.get("gun") else ""), "")
+        out[b] = ("on the other end", hit.get(e.get("shot") or "", "missed" if e.get("gun") else ""))
+    else:
+        dead = set(e.get("killed") or ()) | set(e.get("lost") or ())
+        for m in e.get("party") or ():
+            out[m] = ("raider", "")
+        for m in e.get("lost") or ():
+            out[m] = ("raider", "")
+        if isinstance(a, int):
+            out[a] = ("led the raid", "")
+        for d in e.get("defenders") or ():
+            out[d] = ("defender", "")
+        for m in list(out):
+            if m in dead:
+                out[m] = (out[m][0], "killed")
+    return {int(m): v for m, v in out.items() if isinstance(m, int) and m >= 0}
 
 
 def _merge_fights(evs: list) -> dict:
@@ -636,6 +675,8 @@ class Run:
             return mood_sentence(e, k, b, nm)
         if k in COMBAT_KINDS:
             return combat_sentence(e, k, b, nm)
+        if k in ("all_clear", "sweep", "stand_down", "off_watch"):
+            return _sentence(e, -1, self.gz, self.names)
         return None
 
     def events(self, t0: int, t1: int) -> dict:
@@ -671,13 +712,15 @@ class Run:
         life = json.loads(lr[0]) if lr else None
         timeline, decisions, trust = [], [], []
         zombie = None
-        combat = []
+        combat, living = [], []
         for (eid, j) in c.execute("SELECT ev.id, ev.j FROM evp JOIN ev ON ev.id = evp.e WHERE evp.p = ? ORDER BY ev.id", (pid,)):
             e = json.loads(j)
             k = e["k"]
             if k == "combat":
                 combat.append((eid, e))
                 continue
+            if k in LIVING_FIGHTS and _living_fight(e):
+                living.append(self._living_line(eid, e, pid))
             if k == "decide":
                 decisions.append({"t": e["t"], "pick": e["pick"], "opts": e.get("opts", []), "cut": e.get("cut") or [],
                                   "ne": e.get("ne"), "fear": e.get("fear"), "danger": e.get("danger"),
@@ -701,7 +744,7 @@ class Run:
                 "home_xy": [float(self.bx[p["home"]]), float(self.by[p["home"]])] if p["home"] >= 0 else None,
                 "work": self.gz.building(p["work"]) if p["work"] >= 0 else None,
                 "life": life, "timeline": timeline, "decisions": decisions, "trust": trust, "zombie": zombie,
-                "combat": self._engagements(combat, pid, zombie)}
+                "combat": sorted(self._engagements(combat, pid, zombie) + living, key=lambda f: f["t"])}
 
     # ------------------------------------------------------------ fights
     def _engagements(self, evs: list, pid: int, z_me) -> list:
@@ -740,9 +783,49 @@ class Run:
                 "down": sum(1 for r in m["z"].values() if r["end"] == "down"),
                 "where": self.gz.building(b) if b is not None else None, "night": m["night"], "x": g["x"], "y": g["y"]}
 
+    def _living_line(self, eid: int, e: dict, pid: int) -> dict:
+        """A fight with the living, as a line in someone's combat history."""
+        role, how = _living_roles(e).get(pid, ("there", ""))
+        xy = self.xy_of(e)
+        b = e.get("bld")
+        return {"ids": [eid], "t": e["t"], "t1": e["t"], "ticks": 1, "ph": "living", "side": "living", "kind": e["k"],
+                "role": role, "how": how, "kills": 0, "text": self.headline(e) or self._plain(e) or e["k"],
+                "where": self.gz.building(b) if isinstance(b, int) else None, "night": bool(e.get("night")),
+                "x": xy[0] if xy else None, "y": xy[1] if xy else None}
+
+    def _person_info(self, c, pid: int) -> dict:
+        pr = c.execute("SELECT j FROM people WHERE id=?", (pid,)).fetchone()
+        if not pr:
+            return {"name": self.nm(pid)}
+        p = json.loads(pr[0])
+        st = p.get("stats") or {}
+        return {"name": p["name"], "age": p["age"], "job": p["job"],
+                "melee": st.get("melee"), "firearm": st.get("firearm"), "nerve": st.get("nerve")}
+
+    def living_fight(self, eid: int) -> dict | None:
+        """Everyone in one fight between the living: what they were in it and how it ended for them."""
+        c = self.db()
+        row = c.execute("SELECT j FROM ev WHERE id=?", (eid,)).fetchone()
+        if not row:
+            return None
+        e = json.loads(row[0])
+        if e["k"] not in LIVING_FIGHTS:
+            return None
+        xy = self.xy_of(e)
+        b = e.get("bld")
+        people = [{"id": i, **self._person_info(c, i), "role": r, "how": h} for i, (r, h) in _living_roles(e).items()]
+        return {"living": True, "kind": e["k"], "t": e["t"], "text": self.headline(e) or self._plain(e) or e["k"],
+                "where": self.gz.building(b) if isinstance(b, int) else None, "night": bool(e.get("night")),
+                "shots": e.get("shots"), "d": e.get("d"), "food": e.get("food"),
+                "x": xy[0] if xy else None, "y": xy[1] if xy else None, "people": people}
+
     def combat(self, eids: list) -> dict | None:
         """Everyone in one engagement: who they were, what they had, what they did, how it ended for them."""
         c = self.db()
+        if len(eids) == 1:
+            k = c.execute("SELECT k FROM ev WHERE id=?", (eids[0],)).fetchone()
+            if k and k[0] in LIVING_FIGHTS:
+                return self.living_fight(eids[0])
         evs = []
         for eid in eids[:2000]:
             row = c.execute("SELECT j FROM ev WHERE id=? AND k='combat'", (eid,)).fetchone()

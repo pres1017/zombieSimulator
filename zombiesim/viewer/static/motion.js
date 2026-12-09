@@ -201,12 +201,13 @@ function wallOf(i, x, y) {
       const ex = q[0] - p[0], ey = q[1] - p[1], L2 = ex * ex + ey * ey || 1;
       const u = Math.max(0, Math.min(1, ((x - p[0]) * ex + (y - p[1]) * ey) / L2));
       const cx = p[0] + ex * u, cy = p[1] + ey * u, d = Math.hypot(cx - x, cy - y);
-      if (d < bd) { bd = d; best = [cx, cy]; }
+      if (d < bd) { const L = Math.sqrt(L2); bd = d; best = [cx, cy, ex / L, ey / L, u * L, (1 - u) * L]; }
     }
   }
   w = best ? [best[0] - x, best[1] - y] : [0, 0];
   const L = Math.hypot(w[0], w[1]);
-  w = L > 0.01 ? [w[0] / L, w[1] / L, L] : [0, 0, 0];
+  // [toward the wall (unit), how far, along the wall (unit), how far it runs each way from here]
+  w = L > 0.01 ? [w[0] / L, w[1] / L, L, best[2], best[3], best[4], best[5]] : [0, 0, 0, 0, 0, 0, 0];
   S.walls.set(i, w);
   return w;
 }
@@ -291,7 +292,10 @@ function moveZ(i, f, p) {
     const w = wallOf(i, p[0], p[1]);
     const stand = 0.5 + 2.2 * hsh(i, 8), step = Math.max(0, w[2] - stand);
     const k = step + 0.45 * blow(i, 1.6 + hsh(i, 5)) * amp;
-    return [p[0] + w[0] * k, p[1] + w[1] * k];
+    // spread along the wall rather than piled on one spot (the sim puts a crowd at one point)
+    let along = (hsh(i, 9) * 2 - 1) * 6;
+    along = along < 0 ? Math.max(along, -Math.max(0, w[5] - 0.4)) : Math.min(along, Math.max(0, w[6] - 0.4));
+    return [p[0] + w[0] * k + w[3] * along, p[1] + w[1] * k + w[4] * along];
   }
   if (A.zcr[i]) return p;                 // a crawler lies where it is
   const o = shuffle(i, 1, 1.6 * amp);

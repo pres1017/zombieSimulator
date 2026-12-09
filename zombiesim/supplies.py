@@ -96,6 +96,8 @@ class Supplies:
         if lvl > 0 and len(self.shops):
             ok = self._calm(self.shops)
             rate = float(cfg.get("restock_per_day", 0.35)) * lvl
+            if sim.recovery.active:
+                rate = min(1.0, rate * float(sim.recovery.cfg.get("restock_mult", 3.0)))   # relief trucks
             s = self.shops[ok]
             add = np.maximum(0.0, self.shelf_food[ok] - wb["food"][s]) * rate
             wb["food"][s] += add.astype(np.float32)
@@ -126,6 +128,9 @@ class Supplies:
         occ = np.flatnonzero((sim.b_occ > 0) & np.isin(wb["type"], HOMES))
         routine = H.alive & ~H.aware & (H.mode != M_ESCAPED) & (H.home >= 0)
         homes = np.unique(np.concatenate([occ, H.home[routine].astype(np.int64)]))
+        if sim.recovery.active:
+            # relief: wherever people are sheltering draws food like a home
+            return np.unique(np.concatenate([homes[np.isin(wb["type"][homes], HOMES)], np.flatnonzero(sim.b_occ > 0)]))
         return homes[np.isin(wb["type"][homes], HOMES)]
 
     def _shopping(self, lvl: float) -> float:

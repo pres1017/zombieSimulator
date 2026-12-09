@@ -361,7 +361,7 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     if k == "offroad":
         return "Turns off the jammed road and drives across the fields."
     if k == "abandon_car":
-        return "Gets out of the car and walks."
+        return "Leaves the car and goes on foot."
     if k == "help":
         return f"Gathers {len(e.get('people', []))} people and leads them out of {bld}." if e["a"] == me else f"{nm(e['a'])} leads them out of {bld}."
     if k == "led_out":
@@ -376,7 +376,10 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
             return f"Fills jugs at the {'pond' if e['source'] == 'creek' else 'well'} by {bld}."
         return f"Takes {got} from {bld}."
     if k == "took_in":
-        return f"{nm(e['a'])} takes in {nm(other)} at {bld}." if True else None
+        if e.get("child"):
+            host = f"{nm(e['a'])}'s people" if e.get("a") is not None else "the grown-ups there"
+            return f"Alone at {bld}, {nm(e['b'])} is taken in by {host}."
+        return f"{nm(e['a'])} takes in {nm(other)} at {bld}."
     if k == "refused":
         return f"{nm(e['a'])} turns {nm(other)} away from {bld}."
     if k == "gate":
@@ -420,6 +423,17 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         return f"{nm(other)} locks {nm(e['a'])} in."
     if k == "exiled":
         return f"{nm(other)} sends {nm(e['a'])} away."
+    if k == "all_clear":
+        return f"The state calls the outbreak contained ({e.get('free')} of the dead still loose, {e.get('living'):,} living): the Guard and the relief trucks come in."
+    if k == "sweep":
+        bits = [f"{e['streets']} of the dead in the open" if e.get("streets") else "",
+                f"{e['houses']} shut up in houses" if e.get("houses") else ""]
+        return f"Guard patrols put down {' and '.join(b for b in bits if b) or 'none of the dead'}; {e.get('left')} left in the county."
+    if k == "stand_down":
+        return (f"With the Guard in, {nm(e['a'])}'s people at {bld} take down the barricades and go home ({e.get('n')} of them)."
+                if e.get("a") is not None else f"With the Guard in, the people at {bld} take down the barricades and go home.")
+    if k == "off_watch":
+        return f"{nm(e['a'])} takes {nm(e['b'])} off the watch after they killed {nm(e.get('victim'))}."
     if k == "treated":
         return f"{nm(e['a'])} treats {nm(other)}'s wounds at {bld}."
     if k == "wound_infected":
@@ -445,18 +459,23 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         what = e.get("what") or e["kind"]
         if what == "split":
             return None                     # the split line itself says who went with them
+        if what == "cast out together":
+            return f"Is thrown out with {n - 1} other{'s' if n > 2 else ''}, and leads them."
         return f"Leads {'an' if what[0] in 'aeiou' else 'a'} {what} of {n}."
     if k == "new_leader":
         old = nm(e["old"]) if e.get("old") is not None else "the leader"
         why = {"died on the raid": f": {old} died on the raid", "never came back": f": {old} never came back from the raid",
-               "stayed away": f": {old} hasn't been home in days"}.get(e.get("why"), "")
+               "stayed away": f": {old} hasn't been home in days", "died": f": {old} is dead",
+               "left": f": {old} has gone their own way"}.get(e.get("why"), "")
+        if e.get("young") is not None:
+            return f"{nm(e['a'])}, {e['young']}, is the oldest left, and the others look to them{why}."
         return f"{nm(e['a'])} takes charge{why}."
     if k == "group_leave" and e["a"] == me:
         return f"Leaves the group ({e.get('why') or 'goes their own way'})."
     if k == "turned_back":
         return "A deputy finds the bite at the roadblock."
     if k == "turned_back_cordon":
-        return f"Soldiers at the county line ({e.get('exit')}) turn them back."
+        return f"Reaches the county line ({e.get('exit')}) and is turned back by the soldiers."
     if k == "boat":
         return "Takes the boat across the lake."
     if k == "near_miss":

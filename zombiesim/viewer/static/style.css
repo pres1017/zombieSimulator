@@ -36,11 +36,12 @@ button, select, input { font: inherit; color: inherit; }
 #reel .bt { margin-top: 6px; display: flex; gap: 6px; }
 #reel button { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 2px 9px; cursor: pointer; }
 .story .reelbtn { margin-top: 6px; background: var(--panel2); border: 1px solid #5a4b2a; border-radius: 5px; padding: 2px 9px; cursor: pointer; color: #e9c46a; }
-#legend { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 14px; padding: 6px 10px; background: rgba(15,18,16,.82); border: 1px solid var(--line); border-radius: 6px; color: var(--muted); }
+#legend { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 150px); display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 10px; background: rgba(15,18,16,.82); border: 1px solid var(--line); border-radius: 6px; color: var(--muted); }
 #legend span { display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
 .dot.living { background: var(--living); }
 .dot.dead { background: var(--dead); }
+.dot.press { background: #ff6f91; }
 .dot.runner { background: #ff3b2f; width: 5px; border-radius: 1px; }
 .dot.howler { background: var(--dead); box-shadow: 0 0 0 2px rgba(255,209,102,.7); }
 .dot.lurker { background: transparent; outline: 1px solid rgba(208,71,58,.6); }
@@ -105,6 +106,7 @@ select { background: var(--panel2); border: 1px solid var(--line); border-radius
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .chip { font-size: 11px; padding: 1px 6px; border-radius: 9px; background: #262c33; color: #c3c9cf; }
 .chip.warm { background: #3a2f1c; color: #f1cf8a; }
+.chip.living { background: #3a2426; color: #f0b3b3; }
 .fate-alive { color: var(--good); }
 .fate-dead { color: var(--bad); }
 

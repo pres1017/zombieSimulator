@@ -146,8 +146,8 @@ function renderTilted() {
   drawScene3D(g, f, dark, lit);
   drawFollowOnTop(g, f);
   if (S.showEv) drawTracers3D(g);
-  drawPlaceLabels(g, (x, y) => P(x, y, 0));
-  if (S.showCap) drawCaptions(g);
+  const names = drawPlaceLabels(g, (x, y) => P(x, y, 0));
+  if (S.showCap) drawCaptions(g, names);
 }
 
 // ------------------------------------------------------------------ buildings
@@ -271,7 +271,7 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
   // the dead pressing on it: a red glow around its foot
   if (pr) {
     poly(g, ground);
-    g.strokeStyle = `rgba(208,71,58,${Math.min(0.9, 0.3 + pr / 60)})`;
+    g.strokeStyle = pressCol(Math.min(0.9, 0.3 + pr / 60));
     g.lineWidth = Math.min(8, 1.5 + Math.sqrt(pr) / 1.5);
     g.stroke();
   }
@@ -323,16 +323,15 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
     g.lineWidth = 0.6;
     g.stroke();
   }
-  if (br) { poly(g, roof); g.strokeStyle = "rgba(255,120,90,0.95)"; g.lineWidth = 1.6; g.stroke(); }
+  if (br) { poly(g, roof); g.setLineDash([3, 2]); g.strokeStyle = BREACH_COL; g.lineWidth = 1.6; g.stroke(); g.setLineDash([]); }
   if (s > 0.9 && (occ >= 3 || zin || pr) && !cut) {
-    const parts = [];
-    if (occ) parts.push(`${occ}`);
-    if (zin) parts.push(`☠${zin}`);
-    if (pr) parts.push(`+${pr} outside`);
+    const parts = bldCounts(occ, zin, pr);
     let top = 1e9, cx = 0;
     for (const q of roof) { if (q[1] < top) top = q[1]; cx += q[0]; }
     g.font = "10px system-ui, sans-serif"; g.textAlign = "center"; g.fillStyle = "#fff";
-    g.fillText(parts.join(" "), cx / roof.length, top - 4);
+    g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "rgba(10,13,12,0.85)";
+    g.strokeText(parts.join(" · "), cx / roof.length, top - 4);
+    g.fillText(parts.join(" · "), cx / roof.length, top - 4);
   }
   return { kind: "b", i, polys: [roof, ground, ...walls] };
 }
@@ -428,6 +427,7 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
   if (who === "z") {
     fill = "#d0473a";
     if (kind === 1) { fill = "#3a0a07"; stroke = "rgba(255,140,66,0.9)"; }
+    else if (act === "bang" && !kind) fill = PRESS_COL;
     else if (kind === 4) fill = "#ff3b2f";
     else if (kind === 3) { fill = null; stroke = "rgba(208,71,58,0.55)"; }
   }

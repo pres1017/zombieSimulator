@@ -280,7 +280,11 @@ function eventsBetween(t0, t1, key) {
 function resize() {
   const c = $("map");
   S.dpr = window.devicePixelRatio || 1;
+  const fitOf = (W, H) => S.meta ? Math.min(W / S.meta.width, H / S.meta.height) : 0;
+  const before = S.W && S.H ? fitOf(S.W, S.H) : 0;
   S.W = c.clientWidth; S.H = c.clientHeight;
+  // as much of the county in view as before: fitted stays fitted, zoomed in stays as close
+  if (before > 0 && S.view && S.view.s) S.view.s *= fitOf(S.W, S.H) / before;
   c.width = Math.round(S.W * S.dpr); c.height = Math.round(S.H * S.dpr);
   const cv = $("curve");
   cv.width = Math.round(cv.clientWidth * S.dpr); cv.height = Math.round(cv.clientHeight * S.dpr);
@@ -547,7 +551,6 @@ function drawBase() {
       g.fill();
     }
   }
-  if (!tilted) drawPlaceLabels(g, (x, y) => [sx(x), sy(y)]);
 }
 
 // town names, landmarks and the attribution, upright on the screen; proj(x, y) -> screen point
@@ -557,12 +560,15 @@ function drawPlaceLabels(g, proj) {
   const placed = [];
   const free = (x0, y0, x1, y1) => placed.every((r) => x1 < r[0] || x0 > r[2] || y1 < r[1] || y0 > r[3]);
   g.textAlign = "center";
+  // drawn over the dots: a dark halo keeps them readable on a crowd
+  g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "rgba(10,13,12,0.8)";
   for (const t of m.towns) {
     const big = !t.hamlet;
     if (!big && s < 0.02) continue;
     g.fillStyle = big ? "rgba(230,230,220,0.85)" : "rgba(200,200,190,0.6)";
     g.font = big ? "600 13px system-ui, sans-serif" : "11px system-ui, sans-serif";
     const [X, Y0] = proj(t.x, t.y), Y = Y0 - Math.max(10, t.r * s) - 4, tw = g.measureText(t.name).width;
+    g.strokeText(t.name, X, Y);
     g.fillText(t.name, X, Y);
     placed.push([X - tw / 2 - 2, Y - 12, X + tw / 2 + 2, Y + 3]);
   }
@@ -586,10 +592,12 @@ function drawPlaceLabels(g, proj) {
       if (!free(x + 6, ty - 10, x + 8 + tw, ty + 2)) continue;
       placed.push([x + 6, ty - 10, x + 8 + tw, ty + 2]);
       if (dy) { g.strokeStyle = "rgba(233,196,106,0.4)"; g.lineWidth = 1; g.beginPath(); g.moveTo(x + 4, y); g.lineTo(x + 6, ty - 4); g.stroke(); }
+      g.strokeStyle = "rgba(10,13,12,0.8)"; g.lineWidth = 3; g.strokeText(label[k], x + 7, ty);
       g.fillStyle = "rgba(233,196,106,0.85)"; g.fillText(label[k], x + 7, ty);
       break;
     }
   }
+  return placed.map((r) => [r[0], r[1], r[2] - r[0], r[3] - r[1]]);   // as [x, y, w, h], for the captions to keep clear of
 }
 
 // ------------------------------------------------------------------ render
@@ -712,7 +720,7 @@ function render() {
   if (heat) { gw = Math.ceil(S.meta.width / cell); gh = Math.ceil(S.meta.height / cell); grid = new Float32Array(gw * gh); }
   g.fillStyle = "rgba(208,71,58,0.85)";
   g.beginPath();
-  const crawlers = [], brutes = [], others = [], lurkers = [];
+  const crawlers = [], brutes = [], others = [], lurkers = [], pressers = [];
   const zk = S.zkind;
   for (let i = 0; i < M; i++) {
     if (!A.zl[i] && !B.zl[i]) continue;
@@ -725,9 +733,18 @@ function render() {
     if (zk && (zk[i] === 2 || zk[i] === 4) && !A.zcr[i]) { others.push(x, y, zk[i]); continue; }
     if (zk && zk[i] === 3 && !A.zcr[i]) { lurkers.push(x, y); continue; }
     if (A.zcr[i]) { crawlers.push(x, y); continue; }
+    if ((f < 0.5 ? A : B).zs[i] === 4) { pressers.push(x, y); continue; }
     g.rect(x - r / 2, y - r / 2, r, r);
   }
   g.fill();
+  if (pressers.length) {
+    // pressing on a wall: the same as the building's outline when it's under siege
+    const rp = r * 1.15;
+    g.fillStyle = PRESS_COL;
+    g.beginPath();
+    for (let k = 0; k < pressers.length; k += 2) g.rect(pressers[k] - rp / 2, pressers[k + 1] - rp / 2, rp, rp);
+    g.fill();
+  }
   if (crawlers.length) {
     // the crippled: low and flat, a darker red, dragging along behind the crowd
     g.fillStyle = "rgba(150,40,32,0.9)";
@@ -820,7 +837,8 @@ function render() {
   drawFightsFlat(g);
   drawSelection(g);
   drawFollow(g, f);
-  if (S.showCap) drawCaptions(g);
+  const names = drawPlaceLabels(g, (x, y) => [sx(x), sy(y)]);
+  if (S.showCap) drawCaptions(g, names);
 }
 
 // close in on the flat map: a spark where someone is fighting one of the dead, a flash where they fire
@@ -873,17 +891,19 @@ function wrapText(g, text, maxW, maxLines) {
   return lines;
 }
 
-function bubble(g, x, y, lines, alpha, strong, placed) {
+function bubble(g, x, y, lines, alpha, strong, placed, avoid) {
   const lh = strong ? 16 : 14, padX = 8, padY = 5;
   const w = Math.max(...lines.map((l) => g.measureText(l).width)) + padX * 2, h = lines.length * lh + padY * 2;
   let bx = Math.min(S.W - w - 6, Math.max(6, x - w / 2)), by = y - h - 16;
   // step out of the way of captions already up
+  const taken = placed ? placed.concat(avoid || []) : null;
   for (let k = 0; k < 4 && placed; k++) {
-    const hit = placed.find((r) => bx < r[0] + r[2] && bx + w > r[0] && by < r[1] + r[3] && by + h > r[1]);
+    const hit = taken.find((r) => bx < r[0] + r[2] && bx + w > r[0] && by < r[1] + r[3] && by + h > r[1]);
     if (!hit) break;
     by = hit[1] - h - 4;
   }
   if (by < 4) by = y + 16;
+  if (placed && !strong && taken.some((r) => bx < r[0] + r[2] && bx + w > r[0] && by < r[1] + r[3] && by + h > r[1])) return false;
   if (placed) placed.push([bx, by, w, h]);
   g.globalAlpha = alpha;
   g.strokeStyle = strong ? "rgba(233,196,106,0.9)" : "rgba(200,200,190,0.55)";
@@ -896,8 +916,9 @@ function bubble(g, x, y, lines, alpha, strong, placed) {
   g.globalAlpha = 1;
 }
 
-function drawCaptions(g) {
+function drawCaptions(g, names) {
   const placed = [];
+
   g.textAlign = "left";
   // the followed person's own moments, over their head
   const fp = followedPos();
@@ -926,10 +947,15 @@ function drawCaptions(g) {
   }
   cand.sort((a, b) => b[0] - a[0]);
   g.font = "12px system-ui, sans-serif";
-  for (const [, h, x, y, age] of cand.slice(0, S.reel ? 2 : 4)) {
+  const most = S.reel ? 2 : S.view.s < 0.05 ? 2 : 4;          // the whole county: a couple, not a pile
+  let shown = 0;
+  for (const [, h, x, y, age] of cand) {
+    if (shown >= most) break;
+    const save = placed.length;
+    if (bubble(g, x, y, wrapText(g, h.text, 240, 2), Math.min(0.95, 1.5 - age), false, placed, names) === false) continue;
     g.fillStyle = MARK_COLOR[h.k] || "#e9c46a";
     g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill();
-    bubble(g, x, y, wrapText(g, h.text, 240, 2), Math.min(0.95, 1.5 - age), false, placed);
+    shown += placed.length > save ? 1 : 0;
   }
 }
 
@@ -987,6 +1013,18 @@ function stopReel(quiet) {
   if (!quiet) setPlaying(false);
 }
 
+// the dead pressing on a building, and the outline of one they've broken into
+const PRESS_COL = "#ff6f91";
+const pressCol = (a) => `rgba(255,111,145,${a})`;
+const BREACH_COL = "rgba(255,236,200,0.95)";
+// a building's numbers over it, in words a glance can read
+function bldCounts(occ, zin, pr) {
+  const parts = [];
+  if (occ) parts.push(`${occ} inside`);
+  if (zin) parts.push(`${zin} dead in`);
+  if (pr) parts.push(`${pr} at the walls`);
+  return parts;
+}
 // buildings with something going on: people sheltering, the dead pressing or inside
 function drawBuildingsLive(g, dark, lit) {
   const s = S.view.s, A = S.A, B = S.blds;
@@ -1005,16 +1043,15 @@ function drawBuildingsLive(g, dark, lit) {
       else if (occ) g.fillStyle = "rgba(255,205,120,0.55)";
       else g.fillStyle = "rgba(0,0,0,0)";
       g.fill();
-      if (A.bbr[i]) { g.strokeStyle = "rgba(255,120,90,0.9)"; g.lineWidth = 1.5; g.stroke(); }
-      if (pr) { g.strokeStyle = `rgba(208,71,58,${Math.min(0.9, 0.3 + pr / 60)})`; g.lineWidth = Math.min(6, 1 + Math.sqrt(pr) / 2); g.stroke(); }
+      if (pr) { g.strokeStyle = pressCol(Math.min(0.9, 0.3 + pr / 60)); g.lineWidth = Math.min(6, 1 + Math.sqrt(pr) / 2); g.stroke(); }
+      if (A.bbr[i]) { g.setLineDash([3, 2]); g.strokeStyle = BREACH_COL; g.lineWidth = 1.5; g.stroke(); g.setLineDash([]); }
       if (s > 0.9 && (occ >= 3 || zin || pr)) {
         g.font = "10px system-ui, sans-serif"; g.textAlign = "center";
         g.fillStyle = "#fff";
-        const parts = [];
-        if (occ) parts.push(`${occ}`);
-        if (zin) parts.push(`☠${zin}`);
-        if (pr) parts.push(`+${pr} outside`);
-        g.fillText(parts.join(" "), x, y - Math.max(6, d * s / 2) - 3);
+        const parts = bldCounts(occ, zin, pr);
+        g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "rgba(10,13,12,0.85)";
+        g.strokeText(parts.join(" · "), x, y - Math.max(6, d * s / 2) - 3);
+        g.fillText(parts.join(" · "), x, y - Math.max(6, d * s / 2) - 3);
       }
     } else if (occ) {
       const rr = Math.min(4, 0.8 + Math.sqrt(occ) * 0.5);
@@ -1432,7 +1469,16 @@ function renderPerson() {
 const FIGHT_HOW = { bitten: "bitten", scratched: "scratched", killed: "killed", torn: "torn up", broke: "broke and ran", rose: "died and rose in it",
   fought: "came through", "": "came through" };
 const fmtMins = (m) => m < 90 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+const LIVING_KIND = { mistaken: "shot at, taken for the dead", shot_stranger: "shooting at the gate", warned_off: "warning shots",
+  brawl: "a fight", raid: "a raid", raid_repelled: "a raid fought off" };
+function livingLine(f) {
+  const bad = ["killed", "shot down", "badly hurt", "hit", "beaten"].includes(f.how);
+  return `<span class="t">${clockStr(f.t, true)}</span><span><span class="chip living">the living</span> ${esc(LIVING_KIND[f.kind] || f.kind)}` +
+    ` · <span class="muted">${esc(f.role)}</span>${f.how ? ` · <b class="${bad ? "bad" : ""}">${esc(f.how)}</b>` : ""}` +
+    `${f.where ? ` <span class="muted">· ${esc(f.where)}</span>` : ""}${f.night ? ` <span class="muted">· night</span>` : ""}</span>`;
+}
 function fightLine(f) {
+  if (f.side === "living") return livingLine(f);
   const vs = f.ph === "shoot" ? `fired on ${f.n_z} of the dead` : `${f.n_p} ${f.n_p === 1 ? "person" : "people"} vs ${f.n_z} of the dead`;
   const end = f.side === "dead" ? `as one of the dead: ${f.how || "walked on"}` : (FIGHT_HOW[f.how] ?? f.how);
   const bad = f.side === "alive" && ["bitten", "scratched", "killed", "torn", "rose"].includes(f.how);
@@ -1448,9 +1494,10 @@ function renderCombat(p) {
   const fs = p.combat || [];
   if (!fs.length) { box.innerHTML = `<h3>Combat</h3><div class="muted">${S.meta.has_combat === false ? "This run was recorded before fights were logged; re-run it to see combat histories." : "No fights on record."}</div>`; return; }
   const alive = fs.filter((f) => f.side === "alive");
+  const nLiving = fs.filter((f) => f.side === "living").length;
   const kills = alive.reduce((a, f) => a + f.kills, 0);
   const many = fs.length > 25;
-  box.innerHTML = `<h3>Combat (${fs.length} fight${fs.length > 1 ? "s" : ""}${kills ? `, ${kills} of the dead put down` : ""})</h3>
+  box.innerHTML = `<h3>Combat (${fs.length} fight${fs.length > 1 ? "s" : ""}${kills ? `, ${kills} of the dead put down` : ""}${nLiving ? `, ${nLiving} with the living` : ""})</h3>
     <div id="fights">${(many ? fs.slice(-25) : fs).map((f) => `<div class="fight" data-n="${fs.indexOf(f)}"><div class="fl">${fightLine(f)}</div></div>`).join("")}</div>
     ${many ? `<button id="allfights" class="mini">Show all ${fs.length}</button>` : ""}`;
   const wire = () => box.querySelectorAll(".fight .fl").forEach((d) => { d.onclick = () => openFight(d.parentElement, fs[+d.parentElement.dataset.n]); });
@@ -1473,6 +1520,7 @@ async function openFight(el, f) {
   el.appendChild(d);
   const r = await getJSON(`/api/combat/${f.ids.join(",")}`);
   if (r.error) { d.innerHTML = `<div class="muted">${esc(r.error)}</div>`; return; }
+  if (r.living) { openLiving(d, r); return; }
   const who = (x) => x ? `<span class="who" data-id="${x.id}">${esc(x.name)}</span>` : "";
   const aj = (x) => x.age == null ? "" : ` <span class="muted">${x.age}${x.age < 16 && x.job === "unemployed" ? "" : `, ${esc(x.job)}`}</span>`;
   const gear = (g) => g && g.length ? ` <span class="chip">${g.map(esc).join(", ")}</span>` : "";
@@ -1499,6 +1547,24 @@ async function openFight(el, f) {
     const by = z.by.length ? ` · hit by ${z.by.map(who).join(", ")}` : "";
     h += `<div class="fe"><div>${z.kind !== "ordinary" ? `<b>${esc(z.kind)}</b>, ` : ""}${was}${gear(z.gear)}</div>
       <div class="sm"><b class="${z.end === "down" ? "" : "bad"}">${esc(end)}</b>${by}${z.got ? ` · got hold of ${who(z.got)}` : ""}</div></div>`;
+  }
+  d.innerHTML = h;
+  d.querySelectorAll(".who").forEach((w) => { w.onclick = (ev) => { ev.stopPropagation(); follow(+w.dataset.id, false); }; });
+}
+
+function openLiving(d, r) {
+  const who = (x) => `<span class="who" data-id="${x.id}">${esc(x.name)}</span>`;
+  const aj = (x) => x.age == null ? "" : ` <span class="muted">${x.age}${x.age < 16 && x.job === "unemployed" ? "" : `, ${esc(x.job)}`}</span>`;
+  const skill = (x) => x.melee != null ? `<span class="muted">melee ${Math.round(x.melee)} · firearm ${Math.round(x.firearm)} · nerve ${Math.round(x.nerve)}</span>` : "";
+  const bits = [r.where ? esc(r.where) : "in the open", r.night ? "at night" : "", r.d != null ? `${r.d} m` : "",
+    r.shots ? `${r.shots} shots` : "", r.food ? `${r.food} days of food taken` : ""].filter(Boolean);
+  let h = `<div class="muted">${bits.join(" · ")}</div><div class="sm">${esc(r.text)}</div>`;
+  const order = (x) => (x.how === "killed" ? 0 : x.how ? 1 : 2);
+  h += `<h4>Who was in it (${r.people.length})</h4>`;
+  for (const x of r.people.slice().sort((a, b) => order(a) - order(b))) {
+    const bad = ["killed", "shot down", "badly hurt", "hit", "beaten"].includes(x.how);
+    h += `<div class="fe"><div>${who(x)}${aj(x)} · <span class="muted">${esc(x.role)}</span>${x.how ? ` · <b class="${bad ? "bad" : ""}">${esc(x.how)}</b>` : ""}</div>
+      <div class="sm">${skill(x)}</div></div>`;
   }
   d.innerHTML = h;
   d.querySelectorAll(".who").forEach((w) => { w.onclick = (ev) => { ev.stopPropagation(); follow(+w.dataset.id, false); }; });

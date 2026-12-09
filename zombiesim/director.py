@@ -67,6 +67,13 @@ CAST_ONLY = {"owe", "waited_for", "trust", "new_leader"}
 BYSTANDER_SKIP = {"gate", "owe", "waited_for", "left_behind", "errand_end", "scavenged", "took_in", "refused",
                   "trade", "new_leader", "group_leave", "treated"}
 PAIR_GAP = 7 * 288                      # "slows down for" the same person: once a week at most
+FILLER = {"abandon_car"}                # true, but it moves nothing on
+# routine that repeats every day or two: once per person per this many ticks
+ROUTINE_GAP = {"treated": 4 * 288, "errand": 6 * 288, "raid_planned": 4 * 288}
+# runs of routine this long in a row are told as one line
+ROUTINE = {"errand", "errand_end", "trade", "gate", "treated", "took_in", "refused", "scavenged", "owe", "bond"}
+ROUTINE_RUN = 4
+ORDINAL = {3: "third", 4: "fourth", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth", 9: "ninth"}
 
 
 def _name_table(run_dir: Path):
@@ -359,16 +366,24 @@ class Director:
             for i in self.by_p.get(c, ()):
                 e = self.ev[i]
                 k = e["k"]
+                if k in FILLER:
+                    continue
                 if k in CAST_ONLY and not all(p in cs for p in _who(e)):
                     continue
+                if k in ROUTINE_GAP:
+                    key = (k, e.get("b") if k == "treated" else e.get("a") if k == "raid_planned" else c)
+                    if e["t"] - pair_last.get(key, -10 ** 9) < ROUTINE_GAP[k]:
+                        continue
+                    pair_last[key] = e["t"]
                 if e.get("a") not in cs and e.get("b") not in cs and e.get("sent_by") not in cs:
                     # the cast are only in a list: things done for them or near them
                     if k in BYSTANDER_SKIP:
                         continue
                     if k == "errand":
-                        if e["t"] - errand_for.get(c, -10 ** 9) < 3 * DAY:
+                        # runs made for them: one now and then is enough to say how they eat
+                        if e["t"] - errand_for.get("any", -10 ** 9) < 6 * DAY:
                             continue
-                        errand_for[c] = e["t"]
+                        errand_for["any"] = e["t"]
                         self.among[i] = c
                 if k in ("waited_for", "left_behind"):
                     key = (k, e.get("a"), tuple(_who(e)))
@@ -538,6 +553,7 @@ class Director:
         decs = self._decisions(cs)
         gz = self.gz
         story = {"lead": lead, "cast": [], "chapters": [], "beats": {}, "links": []}
+        used = {}
         for c in cast:
             r = self.lives.get(c, {})
             p = self.people.get(c, {})
@@ -553,7 +569,7 @@ class Director:
                 if not s:
                     continue
                 if i in self.among and self.nm(self.among[i]) not in s:
-                    s = s.rstrip(".") + f"; {self.nm(self.among[i])} is one of them."
+                    s = s.rstrip(".") + f", for a group that includes {self.nm(self.among[i])}."
                 because = [w for _, w in links.get(i, ())]
                 story["beats"][i] = {"t": e["t"], "k": e["k"], "text": s, "people": [p for p in _who(e) if p in cs],
                                      "because": because}
@@ -563,6 +579,7 @@ class Director:
             lines = self._fold_refusals(lines, story["beats"])
             lines = self._fold_debts(lines, story["beats"])
             lines = self._fold_fights(lines, story["beats"])
+            lines = self._fold_routine(lines, story["beats"])
             turn = ch["turn"]
             why = None
             if turn is not None:
@@ -570,7 +587,11 @@ class Director:
                 who = te.get("a") if te.get("a") in cs else next((p for p in _who(te) if p in cs), None)
                 if who is not None:
                     why = self.why_before(decs, who, te["t"])
-            story["chapters"].append({"title": self.title(turn), "turn": turn, "why": why, "beats": lines,
+            title = self.title(turn)
+            used[title] = used.get(title, 0) + 1
+            if used[title] > 1:
+                title += ", again" if used[title] == 2 else f", a {ORDINAL.get(used[title], str(used[title]) + 'th')} time"
+            story["chapters"].append({"title": title, "turn": turn, "why": why, "beats": lines,
                                       "start": self.ev[ch["beats"][0]]["t"], "end": self.ev[ch["beats"][-1]]["t"]})
         story["epilogue"] = self.epilogue(cast)
         return story
@@ -599,6 +620,82 @@ class Director:
                     ", ".join(names[:3]) + f" and {len(names) - 3} others"
                 beats[j]["text"] = f"{self.nm(e['a'])} turns {lst} away from {self.gz.building(e.get('bld'))}."
         return out
+
+    def _fold_routine(self, lines: list, beats: dict) -> list:
+        """Days of food runs, trades and comings and goings with nothing else happening: one line for the stretch."""
+        out, run = [], []
+
+        def flush():
+            if len(run) >= ROUTINE_RUN:
+                t0, t1 = self.ev[run[0]]["t"], self.ev[run[-1]]["t"]
+                if t1 - t0 >= DAY:
+                    j = run[0]
+                    beats[j]["text"] = self._routine_text(run, t0, t1)
+                    for i in run[1:]:
+                        beats[j]["people"] = list(dict.fromkeys(beats[j]["people"] + beats[i]["people"]))
+                        beats.pop(i, None)
+                    out.append(j)
+                    run.clear()
+                    return
+            out.extend(run)
+            run.clear()
+        for i in lines:
+            e = self.ev[i]
+            routine = e["k"] in ROUTINE and not (e["k"] == "errand_end" and e.get("outcome") not in ("back", None)) \
+                and not beats[i]["because"]
+            if routine:
+                run.append(i)
+            else:
+                flush()
+                out.append(i)
+        flush()
+        return out
+
+    def _routine_text(self, run: list, t0: int, t1: int) -> str:
+        n = defaultdict(int)
+        close = []
+        for i in run:
+            e = self.ev[i]
+            k = e["k"]
+            if k == "bond":
+                close.append(f"{self.nm(e.get('a'))} and {self.nm(e.get('b'))}")
+            elif k == "errand":
+                n["a trip to trade" if e.get("what") == "trade" else f"a run for {e.get('what') or 'supplies'}"] += 1
+            elif k == "trade" and e.get("outcome") == "traded":
+                n["a trade"] += 1
+            elif k == "treated":
+                n["wounds dressed"] += 1
+            elif k in ("gate", "took_in"):
+                n["someone new let in"] += 1 if (k == "took_in" or e.get("ok")) else 0
+                n["someone turned away"] += 0 if (k == "took_in" or e.get("ok")) else 1
+            elif k == "refused":
+                n["someone turned away"] += 1
+            elif k == "scavenged":
+                n["a look through a building for supplies"] += 1
+        bits = []
+        for what, c in n.items():
+            if not c:
+                continue
+            if what == "wounds dressed":
+                bits.append(f"wounds dressed {c} time{'s' if c > 1 else ''}")
+            elif c == 1:
+                bits.append(what)
+            else:
+                plural = {"a trip to trade": "trips to trade", "a trade": "trades", "someone new let in": "new people let in",
+                          "someone turned away": "people turned away",
+                          "a look through a building for supplies": "looks through buildings for supplies"}.get(what)
+                bits.append(f"{c} {plural or what.replace('a run ', 'runs ', 1)}")
+        d0, d1 = (int((self.gz.start_min + t * self.gz.tick_minutes) // 1440) for t in (t0, t1))
+        span = f"day {d0} to day {d1}" if d0 != d1 else f"day {d0}"
+
+        def and_(xs):
+            return ", ".join(xs[:-1]) + " and " + xs[-1] if len(xs) > 1 else xs[0]
+        pairs = "; ".join(close[:4]) + (f" and {len(close) - 4} more pairs" if len(close) > 4 else "")
+        if not bits and not close:
+            return f"From {span}, the days go by."
+        if not bits:
+            return f"From {span}, the days go by; {pairs} grow close."
+        return f"From {span}, the routine: {and_(bits)}" + (f"; {pairs} grow close." if close else ".")
 
     def _fold_fights(self, lines: list, beats: dict) -> list:
         """A fight that runs over several ticks at one place is one line: everyone in it, every loss."""
@@ -667,12 +764,17 @@ class Director:
     def epilogue(self, cast: list) -> list:
         """Where each of them is when the run ends."""
         end_day = int(self.summary.get("ticks", 0) / DAY)
+        alive = [self.nm(c) for c in cast if self.lives.get(c, {}).get("alive")]
         out = []
+        if len(alive) == 1:
+            out.append(f"{alive[0]} is alive on day {end_day}, the last of them.")
+        elif alive:
+            lst = ", ".join(alive[:-1]) + " and " + alive[-1]
+            out.append(f"{'All of them alive' if len(alive) == len(cast) else 'Alive'} on day {end_day}: {lst}.")
         for c in cast:
             r = self.lives.get(c, {})
             if r.get("alive"):
-                ties = [self.nm(q) for q in cast if q != c and self.lives.get(q, {}).get("alive")]
-                out.append(f"{self.nm(c)} is alive on day {end_day}" + (f", and so is {', '.join(ties)}." if ties else ", the last of them."))
+                continue
             elif r.get("escaped"):
                 out.append(f"{self.nm(c)} got out of the county on day {r.get('days', 0):.0f}.")
             else:
@@ -685,7 +787,9 @@ class Director:
         lead = story["cast"][0]
         out = [f"# {lead['name']} and the others", "",
                f"{s.get('county')}, seed {s.get('seed')}: {s.get('living', 0):,} of {s.get('population', 0) or '?'} "
-               f"alive at the end, {s.get('escaped', 0):,} got out.", "", "## Cast", ""]
+               f"alive at the end, {s.get('escaped', 0):,} got out."
+               + (f" The all-clear came on day {int(s['recovery']['all_clear_day']) + 1}."
+                  if (s.get("recovery") or {}).get("all_clear_day") is not None else ""), "", "## Cast", ""]
         for c in story["cast"]:
             tie = f" — {c['tie']}" if c["tie"] and c["tie"] != "the lead" else ""
             who = f"{c['age']}, {c['job']}" if (c.get("age") or 0) >= 16 else f"{c['age']}" if (c.get("age") or 0) >= 1 else "a baby"

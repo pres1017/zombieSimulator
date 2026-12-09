@@ -391,7 +391,7 @@ def test_a_raid_can_be_called_off_and_is_not_replanned_every_day():
     g, members, base, target = _enclave_ready_to_raid(s, compassion=9.0)   # a kind-hearted party
     s.H.compassion[members[0]] = 3.0
     s.rng = _Rolls(s.rng, 0.0)                  # every yes/no roll comes up 0: the objections carry
-    s.social._plan_raid(g, members, food_days=40.0)
+    s.social._plan_raid(g, members, food_days=10.0)
     assert _raid_events(s, "raid_planned") == 1 and _raid_events(s, "raid_end") == 1
     assert not [x for x in s.social.groups.values() if x.kind == "raid"]
     assert g.next_raid_tick > s.tick
@@ -1051,6 +1051,68 @@ def test_search_helpers_match_numpy():
 
 
 # ---------------------------------------------------------------- hunger in groups (scarcity.py)
+def test_a_child_on_their_own_is_taken_in_and_one_with_a_parent_stays_with_the_parent():
+    s = small_sim()
+    H = s.H
+    g, members, base = _hungry_enclave(s, n=6, food_per_head=50.0)
+    hhs = {int(H.hh[m]) for m in members}
+    kids = [int(k) for k in np.flatnonzero(H.age < 10) if int(H.hh[k]) not in hhs]
+    kid = kids[0]
+    s.move_inside(kid, base, 0)
+    H.group[kid] = -1
+    s._guardians()
+    assert H.group[kid] == g.gid and s.log.counts.get("took_in") == 1
+    s._guardians()
+    assert s.log.counts.get("took_in") == 1            # taken in once, said once
+    # a child whose own grown-up is here goes with that grown-up's group, not the one around them
+    c = next(k for k in kids[1:] if int(H.hh[k]) != int(H.hh[kid])
+             and any(H.age[m] >= 18 and not H.dependent[m] for m in H.hh_members[H.hh[k]]))
+    p = int(next(m for m in H.hh_members[H.hh[c]] if H.age[m] >= 18 and not H.dependent[m]))
+    s.move_inside(p, base, 0)
+    s.move_inside(c, base, 0)
+    H.group[p] = H.group[c] = -1
+    fam = s.social.new_group("family", p, [], base_b=base)
+    s.social.join(g.gid, c, log=False)
+    s._guardians()
+    assert H.group[c] == fam.gid
+
+
+def test_the_all_clear_waits_for_calm_days_then_opens_the_county():
+    s = small_sim()
+    H = s.H
+    g, members, base = _hungry_enclave(s, n=4, food_per_head=50.0)
+    g.gate_skill = 6.0
+    s.traffic.cordon = True
+    H.infected[:] = False
+    s.alert_tick = 0
+    s.tick = 2 * s.ticks_per_day
+    s.recovery.daily()                                  # too soon after the alert
+    assert not s.recovery.active and s.recovery.calm_days == 0
+    s.tick = 6 * s.ticks_per_day
+    s.recovery.daily()
+    s.recovery.daily()
+    H.infected[np.flatnonzero(H.alive)[:8]] = True     # people carrying bites: not over yet
+    s.recovery.daily()
+    assert not s.recovery.active and s.recovery.calm_days == 0
+    H.infected[:] = False
+    for _ in range(3):
+        s.recovery.daily()
+    assert s.recovery.active and s.log.counts.get("all_clear") == 1
+    assert not s.traffic.cordon and g.gate_skill == 0.0
+    assert s.recovery.summary()["all_clear_day"] is not None
+
+
+def test_a_fight_between_the_living_names_everyone_and_how_it_ended_for_them():
+    from zombiesim.viewer.server import _living_fight, _living_roles
+    r = _living_roles({"k": "mistaken", "a": 1, "b": 2, "outcome": "dead"})
+    assert r[1] == ("fired, taking them for one of the dead", "") and r[2][1] == "killed"
+    raid = {"k": "raid", "a": 5, "party": [5, 6], "defenders": [7, 8], "killed": [8], "lost": [6], "shots": 3}
+    r = _living_roles(raid)
+    assert _living_fight(raid) and r[5][0] == "led the raid" and r[8] == ("defender", "killed") and r[6][1] == "killed"
+    assert r[7] == ("defender", "")
+    assert not _living_fight({"k": "raid", "a": 1, "party": [1], "defenders": [], "food": 4})   # an empty house
+
+
 def _hungry_enclave(s, n=12, food_per_head=5.0, leader_compassion=5.0, base_idx=30):
     """n adults from n different households in one building, an enclave, no packs, nothing eaten yet."""
     H = s.H
@@ -1225,7 +1287,7 @@ def test_a_council_puts_a_raid_to_everyone():
     g, members, base, target = _enclave_ready_to_raid(s)
     g.style = "council"
     s.rng = _Rolls(s.rng, 0.0)                   # the leader wants it, and every vote is yes
-    s.social._plan_raid(g, members, food_days=40.0)
+    s.social._plan_raid(g, members, food_days=10.0)
     assert s.log.counts.get("vote") == 1
     assert [x for x in s.social.groups.values() if x.kind == "raid"]
 

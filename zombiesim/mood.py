@@ -151,7 +151,8 @@ class Mood:
              "walk_off": 0.6 + float(H.independence[i]) / 10.0 if b >= 0 else 0.0,
              "shut_down": 1.0,
              "binge": 0.7 if b >= 0 and float(wb["food"][b]) >= 3.0 and H.hunger[i] > 0.5 else 0.0,
-             "lash_out": max(0.0, float(H.violence[i]) - 4.0) * 0.5 if others else 0.0}
+             "lash_out": max(0.0, float(H.violence[i]) - 4.0) * 0.5
+             if others and H.age[i] >= 14 and any(H.age[q] >= 14 for q in others) else 0.0}
         ks = [k for k in BREAKS if w[k] > 0]
         pw = np.array([max(0.0, w[k]) for k in ks])
         how = ks[int(rng.choice(len(ks), p=pw / pw.sum()))]
@@ -191,11 +192,13 @@ class Mood:
                     sim.social.adjust(o, i, -0.4, "ate the stores", quiet=True)
         elif how == "lash_out":
             soc = sim.social
-            j = min(others, key=lambda o: soc.get(i, o) + 0.1 * rng.random())
-            ev["b"] = int(j)
-            sim.log.ev("breakdown", **ev)
-            self._brawl(i, j, b, others, "lashed out")
-            return
+            grown = [o for o in others if H.age[o] >= 14]      # a breakdown doesn't come to blows with a child
+            if grown and H.age[i] >= 14:
+                j = min(grown, key=lambda o: soc.get(i, o) + 0.1 * rng.random())
+                ev["b"] = int(j)
+                sim.log.ev("breakdown", **ev)
+                self._brawl(i, j, b, others, "lashed out")
+                return
         sim.log.ev("breakdown", **ev)
 
     def shut_down(self, i: int) -> bool:
@@ -281,7 +284,7 @@ class Mood:
         self.strain[j] = min(10.0, float(self.strain[j]) + 0.5)
         p = (self._c("brawl_prob", 0.12) * float(H.violence[j]) / 5.0 * float(self.strain[j]) / 5.0
              * (1.0 + max(0.0, 5.0 - soc.get(j, i)) / 5.0))
-        if sim.rng.random() < min(0.6, p):
+        if sim.rng.random() < min(0.6, p) and H.age[i] >= 14 and H.age[j] >= 14:
             others = [o for o in sim.people_in(b) if o not in (i, j) and not H.dependent[o]]
             self._brawl(j, i, b, others, "an insult")
 

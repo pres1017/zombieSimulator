@@ -38,6 +38,7 @@ from .walls import Walls
 from .rule import Rule
 from .sound import Field
 from .traffic import Traffic, Vehicles
+from .recovery import Recovery
 from .supplies import Supplies
 from .utilities import Utilities
 from .world import Router
@@ -168,6 +169,7 @@ class Sim:
         self._shun: dict = {}                  # person -> {building: tick} a door they turned back from (the dead around it)
         self._door_logged: dict = {}
         self._stray_logged: set = set()
+        self._taken_in: set = set()                # children taken in by strangers (logged once)
         self.noises: list = []         # (tick, x, y, kind, who, building) of loud noises, trimmed daily
         self.saw = np.zeros(H.n, bool)          # first-hand witnesses
         self.saw_turn = np.zeros(H.n, bool)     # has watched a bitten person die and get up
@@ -201,6 +203,7 @@ class Sim:
         self.util = Utilities(self)
         self._dry: dict[int, dict] = {}          # person -> {building: tick} where they found nothing to take
         self.supplies = Supplies(self)
+        self.recovery = Recovery(self)
         if self.out_dir:
             w.save(self.out_dir)
             self._write_people()
@@ -1081,10 +1084,13 @@ class Sim:
 
     def family_meeting_point(self, i: int) -> int:
         H = self.H
+        near = -1
         for m in H.hh_members[H.hh[i]]:
-            if m != i and H.alive[m] and (H.dependent[m] or H.age[m] < 14) and H.b[m] >= 0:
-                return int(H.b[m])
-        return int(H.home[i])
+            if m != i and H.alive[m] and H.mode[m] != M_ESCAPED and (H.dependent[m] or H.age[m] < 14) and H.b[m] >= 0:
+                if H.b[m] != H.b[i]:
+                    return int(H.b[m])            # a child somewhere else: there first
+                near = int(H.b[m])
+        return near if near >= 0 else int(H.home[i])
 
     def followers_here(self, i: int) -> list:
         H = self.H
@@ -1098,7 +1104,8 @@ class Sim:
                     out.append(int(m))
         if H.age[i] >= 16:
             for m in H.hh_members[H.hh[i]]:
-                if m != i and m not in out and H.alive[m] and H.dependent[m] and H.b[m] == H.b[i] and H.b[i] >= 0:
+                if (m != i and m not in out and H.alive[m] and (H.dependent[m] or H.age[m] < 13)
+                        and H.b[m] == H.b[i] and H.b[i] >= 0):
                     out.append(int(m))
         return out
 
@@ -1617,6 +1624,54 @@ class Sim:
             g = self.social.groups.get(int(H.group[p]))
             by = g.leader if g is not None and g.leader != p and H.b[g.leader] == b else p
             self.actions.lock_away(p, int(by))
+
+    def _guardians(self) -> None:
+        """Children under 13 stay with their own. One with a parent (or another grown-up of the household) in the
+        same building or car is in that grown-up's group; one with nobody of their own there is taken in by the
+        group sheltering in the building with them, so they share its food."""
+        H = self.H
+        here = H.alive & (H.mode != M_ESCAPED)
+        place = np.where(H.b >= 0, H.b.astype(np.int64),
+                         np.where(H.veh >= 0, np.int64(self.world.n_b) + H.veh, -1)).astype(np.int64)
+        kids = np.flatnonzero(here & (H.age < 13) & (place >= 0))
+        if len(kids) == 0:
+            return
+        adult = here & (H.age >= 16) & ~H.dependent
+        ad = np.flatnonzero(adult & (place >= 0))
+        M = np.int64(place.max() + 1)
+        groups = self.social.groups
+        found = np.zeros(len(kids), bool)
+        if len(ad):
+            akey = H.hh[ad].astype(np.int64) * M + place[ad]
+            kkey = H.hh[kids].astype(np.int64) * M + place[kids]
+            u, first = np.unique(akey, return_index=True)
+            pos = np.minimum(np.searchsorted(u, kkey), len(u) - 1)
+            found = u[pos] == kkey
+            fk, fa = kids[found], ad[first[pos[found]]]
+            ga = H.group[fa]
+            off = (ga >= 0) & (H.group[fk] != ga)
+            for k, g in zip(fk[off].tolist(), ga[off].tolist()):
+                grp = groups.get(int(g))
+                if grp is not None and grp.kind != "raid":
+                    self.social.join(int(g), k, log=False)
+        lone = kids[~found]
+        lone = lone[H.b[lone] >= 0]
+        for k in lone.tolist():
+            b = int(H.b[k])
+            g0 = groups.get(int(H.group[k])) if H.group[k] >= 0 else None
+            ppl = self.people_in(b)
+            if g0 is not None and any(adult[q] and H.group[q] == g0.gid for q in ppl):
+                continue                          # with the grown-ups of their group already
+            gs = [int(H.group[q]) for q in ppl if adult[q] and H.group[q] >= 0]
+            gs = [g for g in gs if groups.get(g) is not None and groups[g].kind != "raid"]
+            if not gs:
+                continue
+            g = max(set(gs), key=gs.count)
+            self.social.join(g, k, log=False)
+            if k not in self._taken_in:
+                self._taken_in.add(k)
+                L = groups[g].leader
+                self.log.ev("took_in", a=L if H.alive[L] else None, b=k, bld=b, child=True)
 
     def _strays(self) -> None:
         """Young children who are outdoors with nobody leading them."""
@@ -2221,8 +2276,9 @@ class Sim:
         for p in np.flatnonzero(live & (H.hunger > cfg.hunger_death_days)):
             self.kill(int(p), D_STARVED)
 
-    def _share(self, live, have, need_mask, meal: float) -> None:
-        """People in the same building and the same group (or household) share what they carry."""
+    def _share(self, live, have, need_mask, meal: float, by_building: bool = False) -> None:
+        """People in the same building and the same group (or household) share what they carry
+        (by_building: everyone in the building, whatever group they are in)."""
         H = self.H
         inside = live & (H.mode == M_INSIDE) & (H.b >= 0)
         need = np.flatnonzero(inside & need_mask & (have < meal))
@@ -2235,7 +2291,10 @@ class Sim:
         if len(hold) == 0:
             return
         nb = np.int64(self.world.n_b)
-        key = np.where(H.group >= 0, H.group.astype(np.int64), np.int64(H.n) + H.hh.astype(np.int64)) * nb + H.b
+        if by_building:
+            key = H.b.astype(np.int64)
+        else:
+            key = np.where(H.group >= 0, H.group.astype(np.int64), np.int64(H.n) + H.hh.astype(np.int64)) * nb + H.b
         kn, kh = key[need], key[hold]
         common = np.intersect1d(kn, kh)
         if len(common) == 0:
@@ -2261,6 +2320,10 @@ class Sim:
         self.supplies.stop_in()
         self._share(live, H.water, H.thirst > 0.25, meal)
         self._share(live, H.food, H.hunger > 0.25, meal)
+        # nobody eats in front of a hungry child: anyone in the building with plenty gives them some
+        young = H.age < 13
+        self._share(live, H.water, (H.thirst > 0.25) & young, meal, by_building=True)
+        self._share(live, H.food, (H.hunger > 0.25) & young, meal, by_building=True)
         # eat: carried food first, then the building's stores (shared)
         hungry = live & (H.hunger > 0)
         own = hungry & (H.food >= meal)
@@ -2322,6 +2385,7 @@ class Sim:
         live = np.flatnonzero(H.alive & (H.mode != M_ESCAPED))
         self.noises = [n for n in self.noises if n[0] > self.tick - 2 * self.ticks_per_day]
         zombies.decay(self)
+        self.recovery.daily()
         self.supplies.daily()
         self._radio_batteries()
         self._line_open_news()
@@ -2415,6 +2479,8 @@ class Sim:
             self.social.raid_watch()
         if self.tick % 6 == 1:
             self._strays()
+        if self.tick % 12 == 2:
+            self._guardians()
         if self.tick % 12 == 7 and self.is_night:
             self._car_shelter()
         if self.tick % 12 == 4:
@@ -2527,6 +2593,7 @@ class Sim:
         summary = {"county": m.pop("county"), "seed": m.pop("seed"), "ticks": self.tick, "elapsed_s": round(elapsed, 1)}
         summary.update(m)
         summary["supplies"] = self.supplies.summary()
+        summary["recovery"] = self.recovery.summary()
         summary["events"] = self.log.counts
         summary["outcome"] = (self.ended or {}).get("outcome", "ongoing")
         summary["outcome_day"] = (self.ended or {}).get("day")
@@ -2535,7 +2602,7 @@ class Sim:
         # keep summary.json's key order as it was
         order = ["county", "seed", "ticks", "elapsed_s", "tick_minutes", "start_hour", "snapshot_every", "ticks_per_day",
                  "frame_format", "sound_kinds", "population", "living", "zombies", "escaped", "counters", "curve",
-                 "patient_zero", "power_fail_day", "water_fail_day", "utilities", "supplies"]
+                 "patient_zero", "power_fail_day", "water_fail_day", "utilities", "supplies", "recovery"]
         summary = {k: summary[k] for k in order} | {"alert": alert, "events": summary["events"],
                                                     "outcome": summary["outcome"], "outcome_day": summary["outcome_day"],
                                                     "strain": strain}

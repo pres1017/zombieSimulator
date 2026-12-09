@@ -198,7 +198,7 @@ class Intents:
         if outcome == "back" and e["got"] > 0:
             self.counts["back"] += 1
             for q in waiting:
-                sim.social.adjust(q, p, 0.8, "came back with " + e["what"])
+                sim.social.adjust(q, p, 0.8, "came back with " + e["what"], quiet=True)    # errand_end says it
             if e["patient"] >= 0 and H.alive[e["patient"]]:
                 self.owe(e["patient"], p, "brought medicine")
         elif outcome == "gave_up" and H.alive[p]:

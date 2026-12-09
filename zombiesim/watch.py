@@ -33,6 +33,9 @@ class Watch:
         self.sim = sim
         self.sight = Sight(sim.world, sim.cfg)
         self._seen: dict = {}            # (watcher's group or building, person) -> tick they were last dealt with
+        self._last_dead: dict = {}       # watcher -> tick they last had one of the dead in their sights
+        self._mistakes: dict = {}        # watcher -> how many of the living they have fired on for the dead
+        self._benched: dict = {}         # watcher -> tick they may keep watch again (taken off it after a death)
 
     @property
     def cfg(self):
@@ -69,6 +72,8 @@ class Watch:
         reserve = int(c.get("ammo_reserve", 10))
         cand = np.flatnonzero(H.alive & H.aware & ~H.asleep & (H.gun > 0) & (H.ammo > reserve)
                               & (H.mode != M_VEHICLE) & (H.mode != M_ESCAPED) & ~H.dependent)
+        if self._benched:
+            cand = np.array([p for p in cand.tolist() if self._benched.get(p, -1) < sim.tick], np.int64)
         if not len(cand):
             return []
         act = H.action[cand]
@@ -118,6 +123,7 @@ class Watch:
         zs = zs[Z.alive[zs]]
         if not len(zs):
             return
+        self._last_dead[i] = sim.tick
         d = np.hypot(Z.x[zs] - x, Z.y[zs] - y)
         kind = Z.kind[zs]
         coming = ((Z.tb[zs] == b) & (b >= 0)) | (Z.state[zs] == Z_PRESS) & (Z.tb[zs] == b)
@@ -266,7 +272,10 @@ class Watch:
         p *= max(0.3, float(H.fear[i]) / 5.0) * max(0.2, 1.5 - H.nerve_eff(i) / 10.0)
         cells = sim.sound.cells(H.x[i:i + 1], H.y[i:i + 1])
         if sim.z_cnt3[cells[0]] <= 0:
-            p *= 0.3                           # nothing about tonight to make them jumpy
+            # nothing about tonight to make them jumpy, and less every day since they last saw one of the dead
+            since = (sim.tick - self._last_dead.get(i, sim.alert_tick)) / sim.ticks_per_day
+            p *= 0.3 * max(0.02, float(np.exp(-max(0.0, since) / 2.0)))
+        p *= 0.25 ** self._mistakes.get(i, 0)  # after the first one, they look twice
         if rng.random() >= p:
             return
         if rng.random() >= self.sight.p_clear(float(H.x[i]), float(H.y[i]), eye, float(H.x[j]), float(H.y[j])):
@@ -278,9 +287,21 @@ class Watch:
         sim.log.ev("mistaken", a=i, b=j, d=round(d), outcome=st or "missed", bld=b if b >= 0 else None,
                    night=bool(sim.is_night) or None, h=round(eye, 1),
                    x=round(float(H.x[i])), y=round(float(H.y[i])), tx=round(float(H.x[j])), ty=round(float(H.y[j])))
+        self._mistakes[i] = self._mistakes.get(i, 0) + 1
         if H.alive[j]:
             sim.social.adjust(j, i, -3.0, "shot me for one of them")
             H.fear[j] = min(10.0, float(H.fear[j]) + 3.0)
             H.decide_now[j] = True
         elif hasattr(sim, "mood"):
             sim.mood.shock[i] = min(10.0, float(sim.mood.shock[i]) + 5.0)
+        # their own people hear of it; a death, and whoever leads them takes them off the watch
+        g = sim.social.groups.get(int(H.group[i])) if H.group[i] >= 0 else None
+        if g is not None and g.kind != "raid":
+            hurt = 2.0 if not H.alive[j] else 0.8
+            for m in g.members:
+                if m != i and H.alive[m] and (float(H.compassion[m]) >= 6 or not H.alive[j]):
+                    sim.social.adjust(m, i, -hurt, "shot one of the living", quiet=True)
+            L = g.leader
+            if not H.alive[j] and L != i and H.alive[L]:
+                self._benched[i] = sim.tick + 10 * sim.ticks_per_day
+                sim.log.ev("off_watch", a=L, b=i, g=g.gid, bld=b if b >= 0 else None, victim=j)

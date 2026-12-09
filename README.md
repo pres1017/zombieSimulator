@@ -212,7 +212,18 @@ scavenge, seek medical help, seek a safe place heard about, go rural, help
 others out, seek company, forage/fish, harvest (loud), lure the dead away
 with noise, go to the bunker, off-road out of a jam, abandon the car, man a
 roadblock, answer a radio call for help, and, once bitten and once they
-know what a bite means, isolate / hide it / confess.
+know what a bite means, isolate / hide it / confess. Someone who has frozen,
+stayed or hidden with the dead on their floor for two ticks running stops
+freezing: running is then open to them whatever their nerve.
+
+**Children stay with their own** (`Sim._guardians`, every hour). A child under 13
+with a parent or other grown-up of the household in the same building or car is in
+that grown-up's group; one with nobody of their own there is taken in by the group
+sheltering around them (`took_in`, `child`), so they share its food, and children
+under 13 are fed first from what is in the building. Parents with a child somewhere
+else go to the child rather than the family's meeting place, nobody 13 or older
+leaves the county with a child of theirs missing, and children never walk out on a
+group, a raid or an argument on their own.
 
 **Nobody can see the infection timer.** A bite draws a hidden timer
 (lognormal, median ~3 h). On the first night nobody knows what a bite means;
@@ -237,8 +248,12 @@ Enclaves form only in buildings that can hold a crowd (a church, a school,
 a store, a farm; not a house or a shed) and only with 10 days of food a head
 (`social.enclave_buildings`, `social.enclave_min_food_days`). An enclave
 short of food sends someone to trade with another enclave (ammunition,
-medicine, clean water or a skill, for food) before it raids; the other
-leader trades, says no, or robs them at the gate.
+medicine, clean water or a skill, for food) before it raids (under
+`social.trade_food_days_threshold` days of food a head); the other
+leader trades, says no, or robs them at the gate. It raids only when food
+is short (under `social.raid_food_days_threshold`, 14 days a head; the
+shorter, the likelier, and the less the party argues), and not again for
+`social.raid_gap_days` after one sets out.
 
 **Hordes have names** (`hordes.py`). Every three hours the outdoor dead are
 counted on a 250 m grid; a crowd of 60+ that holds together for six hours
@@ -298,6 +313,16 @@ no door will open for spend the night locked in an abandoned car. On a map
 with a marina and no island (Navarro), a houseboat anchored out on the
 reservoir is inferred, and people near the lake know of it. When the cordon
 lifts, word spreads and people walk out of the county.
+
+**After the outbreak** (`recovery.py`, `recovery.*`). Once a day the state looks at
+the county: once the alert has been out five days, the rest of Texas is holding,
+hardly anyone carries a bite and the dead walking free are down to a handful
+(`free_dead_min`, or a sliver of the living) for three days running, it calls the
+all-clear (`all_clear`). The cordon lifts, gates open, and every day after that the
+Guard sweeps the streets and the houses the dead are shut in (`sweep`), relief trucks
+restock shops faster and feed shelters too, antibiotics reach infected wounds, fear
+eases, enclaves stand down one by one (`stand_down`) and people go home rather than
+leave. A county the dead still hold never gets one; no new enclaves form after it.
 
 **The authorities** (`sim.py`). The authorities issue an alert
 (evacuate by I-45 north) hours after the 911 calls start; the sheriff puts
@@ -419,6 +444,8 @@ and gives the same run as before, byte for byte.
 - `summary.json` - counters and the daily survivor curve; `utilities` has the rest of Texas's
   presence, stress day by day, the share of buildings with power, the water, the plant
 - `summary.json`'s `supplies` - the supply level at the end, food bought, shops stripped
+- `summary.json`'s `recovery` - the all-clear day (or none), the dead the Guard put down in the open
+  and in houses, wounds treated, enclaves stood down
 - `power.json` - every power outage (feeder, start, end, cause) and when the taps were dry
 - `world.npz`, `world.json` - the map, for the viewer (with the elevation grid, on maps built with it)
 - `story_<id>.md`, `story_<id>.json` - written by `zombiesim direct`
@@ -476,8 +503,9 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   county view is exactly as before. Buildings stand up by their floors (3.2 m a storey),
   roofs coloured by use, walls in two tones; at night their windows light up where people
   are, warm where the power is on and dim where it's candles. A building's roof turns red when
-  the dead are inside, a red ring at its foot is the dead pressing on it, and a counter over
-  the roof says how many. The living and the dead are small upright figures (brutes bigger,
+  the dead are inside, a pink ring at its foot is the dead pressing on it (the pressers are
+  pink too), a dashed pale outline marks one they've broken into, and a counter over the
+  roof says how many in words ("3 inside · 18 at the walls"). The living and the dead are small upright figures (brutes bigger,
   with their ember; howlers with their ring; lurkers an outline; crawlers on the ground) that
   step as they walk and lean the way they're going; cars are boxes on the road. Select a
   building, or follow someone into one, and its roof comes off: its floors, and who is on
@@ -496,7 +524,7 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   insects, so the viewer fills in, for drawing only: a straight walk that would pass
   through a building goes round it, over its corners; the idle dead shuffle where they
   stand and the living shift their weight; the dead pressing on a building are drawn up
-  against its wall, a row or two deep, throwing themselves at it; one of the dead within
+  against its wall, a row or two deep and spread along it, throwing themselves at it; one of the dead within
   reach of someone lunges at them while they swing back, and someone near a gunshot who
   is fighting fires at the nearest of the dead (a flash at the muzzle). Nobody is drawn
   more than a step or two from where the sim has them, except those pressing on a wall,
@@ -535,6 +563,10 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   see everyone in it: for the living, their weapon, shots, hits that got through,
   kills, gear, skills and how it ended for them; for the dead, who they were,
   whether they were put down or crippled, who got through to them and whom they got.
+  Fights with the living are there too, marked "the living": a shooting at the gate,
+  being taken for one of the dead, a brawl, a raid that was fought; click one for
+  everyone in it, what they were in it (raider, defender, the one who fired) and how
+  it ended for them.
   Click any name to follow them. Runs recorded before this have no combat histories.
 - **Events**: the last 24 hours of notable events, clickable.
 
@@ -563,7 +595,12 @@ the errand someone was waiting on, the door shut on them the day before).
 Turning points (a death, a bite, a breach, a door held, a raid, getting out)
 close chapters, and each chapter opens with the decision that led into it
 and its reasons, from the decision's logged inputs. `--stories N` writes N
-stories with different casts.
+stories with different casts. Routine is kept short: a wound dressed, a food run
+made for the cast or a raid planned once in a few days, nothing for leaving a car,
+and four or more routine lines in a row over a day or more (food runs, trades,
+people let in or turned away, people growing close) told as one ("From day 12 to
+day 17, the routine: ..."). A title that comes up again says so ("They hold,
+again"), and the cast who are alive at the end are listed in one line.
 
 ## Strains, special infected and fights
 
@@ -681,7 +718,10 @@ less of it from up high. A hard enclave's sentry (a violent leader, or one who
 rules by fear) fires a warning shot at a stranger walking up to the gate, or
 shoots them (`warned_off`, `shot_stranger`). And at dusk, at night or at long
 range, a jumpy guard can take a limping, bloodied figure for one of the dead
-(`mistaken`, `watch.mistake`). The viewer draws each long shot as a tracer.
+(`mistaken`, `watch.mistake`): less often when nobody has seen the dead near
+there in days, and less each time for a guard who has done it before. Their group
+trusts them less for it, and one who killed someone is taken off the watch for ten
+days (`off_watch`). The viewer draws each long shot as a tracer.
 
 **The living against the living** (`gunfight.py`). The same dice, aimed at
 people: they shoot center mass (only the very good aim higher), a vest stops a

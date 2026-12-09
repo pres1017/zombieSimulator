@@ -160,8 +160,8 @@ class Social:
             self.bonds.get(j, set()).discard(i)
             self.sim.log.ev("bond_broken", a=i, b=j, why=why)
 
-    def set(self, i: int, j: int, value: float, why: str) -> None:
-        self.adjust(i, j, (value - self.get(i, j)) / max(0.05, float(self.sim.H.trust_rate[i])), why)
+    def set(self, i: int, j: int, value: float, why: str, quiet: bool = False) -> None:
+        self.adjust(i, j, (value - self.get(i, j)) / max(0.05, float(self.sim.H.trust_rate[i])), why, quiet=quiet)
 
     # ------------------------------------------------------------ knowledge
     def known_places(self, i: int) -> set:
@@ -182,7 +182,7 @@ class Social:
         if b in s or b == H.home[i]:
             return False
         s.add(b)
-        if log and source != "visited" and (source != "talk" or self.interesting(b) >= 1.0):
+        if log and source != "visited" and (source != "talk" or self.interesting(b) >= 1.5):
             self.sim.log.ev("learn", a=i, bld=b, via=source, b=frm if frm >= 0 else None)
         return True
 
@@ -302,7 +302,9 @@ class Social:
         H.action[new] = A_STAY if H.action[new] == A_FOLLOW else H.action[new]
         H.decide_now[new] = True
         if new != old and not quiet:
-            self.sim.log.ev("new_leader", g=g.gid, a=new, old=old)
+            self.sim.log.ev("new_leader", g=g.gid, a=new, old=old,
+                            why=("died" if not H.alive[old] else "left") if old >= 0 else None,
+                            young=int(H.age[new]) if H.age[new] < 16 else None)
 
     def dissolve(self, g: Group) -> None:
         H = self.sim.H
@@ -349,6 +351,8 @@ class Social:
         sim = self.sim
         H = sim.H
         cfg = sim.cfg.social
+        if sim.recovery.active:
+            return                      # the trucks are back: nobody digs in any more
         inside = np.flatnonzero(H.alive & H.aware & (H.b >= 0) & ~H.infected)
         if len(inside) == 0:
             return
@@ -426,7 +430,7 @@ class Social:
         if b in self.safe_places:
             self.safe_places[b]["gate"] = g.gate_skill
         # running short: a leader who'd rather not fight sends someone to trade with another enclave first
-        if food_days < sim.cfg.social.raid_food_days_threshold and len(members) >= 6 and sim.day >= 8 \
+        if food_days < float(sim.cfg.social.get("trade_food_days_threshold", 30)) and len(members) >= 6 and sim.day >= 8 \
                 and sim.tick >= getattr(g, "next_trade_tick", 0) \
                 and (float(H.violence[L]) < 6 or float(H.compassion[L]) >= 6):
             if self._plan_trade(g, members, food_days):
@@ -613,7 +617,8 @@ class Social:
             return
         L = g.leader
         # the leader weighs it: the hungrier, the more likely
-        if sim.rng.random() > min(0.9, 0.25 + (60 - food_days) / 60 + float(H.violence[L]) / 20 - float(H.compassion[L]) / 25):
+        thr = float(sim.cfg.social.raid_food_days_threshold)
+        if sim.rng.random() > min(0.9, 0.1 + 0.7 * (thr - food_days) / thr + float(H.violence[L]) / 20 - float(H.compassion[L]) / 25):
             return
         fit = sorted([m for m in members if m != L and not H.dependent[m] and H.fitness[m] >= 5],
                      key=lambda m: -float(H.fitness[m]))
@@ -626,7 +631,7 @@ class Social:
         # the party has its say: the kind-hearted, the frightened, and those who don't trust the leader object
         objectors = [m for m in party[1:] if float(H.compassion[m]) >= 6.5 or float(H.nerve[m]) < 4
                      or self.get(m, L) < 4.0]
-        hunger = max(0.0, min(1.0, (30 - food_days) / 30))          # starving people argue less
+        hunger = max(0.0, min(1.0, (thr - food_days) / thr))        # starving people argue less
         p_off = (len(objectors) / max(1, len(party) - 1)) * (0.4 + float(H.compassion[L]) / 15) * (1 - 0.6 * hunger)
         if sim.rule.style(g) == "council":
             # a council puts it to everyone, not just the party
@@ -645,6 +650,7 @@ class Social:
         self._quiet_leaders = False
         raid.parent = g.gid
         raid.target_b = best
+        g.next_raid_tick = sim.tick + int(sim.cfg.social.get("raid_gap_days", 5)) * sim.ticks_per_day
         raid.raid_state = "out"
         raid.party0 = list(party)
         raid.leader0 = L
@@ -712,14 +718,14 @@ class Social:
                    shots=fight["shots"] if fight else None)
         for d in defenders:
             for m in party:
-                self.set(d, m, min(self.get(d, m), 1.0), "raided")
+                self.set(d, m, min(self.get(d, m), 1.0), "raided", quiet=True)
             # relatives in the party: the worst betrayal
             for m in party:
                 if H.hh[m] == H.hh[d] or self.get(d, m) >= 6:
                     self.set(d, m, 1.0, "betrayed")
         for m in party:
             for d in defenders:
-                self.adjust(m, d, -0.5, "raided them")
+                self.adjust(m, d, -0.5, "raided them", quiet=True)
             if float(H.compassion[m]) >= 7 and m != L:
                 self.adjust(m, L, -2.5, "made me raid")
         sim.counters["raids"] += 1
@@ -740,7 +746,7 @@ class Social:
                    lost=[m for m in party if not H.alive[m]] or None, down=fight["down"] or None, shots=fight["shots"])
         for d in defenders:
             for m in party:
-                self.set(d, m, min(self.get(d, m), 1.0), "raided")
+                self.set(d, m, min(self.get(d, m), 1.0), "raided", quiet=True)
         for d in defenders:
             for q in defenders:
                 if d != q and H.alive[d] and H.alive[q]:
@@ -861,7 +867,7 @@ class Social:
             return
         # members who disapprove may walk out
         for m in list(parent.members):
-            if m == parent.leader or not H.alive[m]:
+            if m == parent.leader or not H.alive[m] or H.age[m] < 13:
                 continue
             if float(H.compassion[m]) >= 7.0:
                 self.adjust(m, parent.leader, -2.0, "the raid")
@@ -877,7 +883,7 @@ class Social:
             if g.kind == "raid":
                 continue
             for m in list(g.members):
-                if m == g.leader or H.dependent[m] or not H.alive[m]:
+                if m == g.leader or H.dependent[m] or H.age[m] < 13 or not H.alive[m]:
                     continue
                 if self.get(m, g.leader) < 1.5 and sim.rng.random() < (0.1 if g.style == "fear" and sim.rule.on else 0.3):
                     self.leave(m, why="lost trust in leader")
@@ -906,7 +912,7 @@ class Social:
             self.join(g.gid, i)
             for m in g.members:
                 if m != i:
-                    self.adjust(i, m, 0.3, "let me in")
+                    self.adjust(i, m, 0.3, "let me in", quiet=True)
             self.adjust(i, L, 1.0, "let me in")
             sim.intents.owe(i, L, "let me in")
         else:

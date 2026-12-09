@@ -52,6 +52,21 @@ time:
 # that never left it, gets a COVID-style response (the grid holds, crews and fuel come
 # in under escort); a brutal strain loose across the state takes Texas down with it.
 # what keeps a county fed while the world works (supplies.py)
+# after the outbreak: the all clear, relief trucks, the Guard, doctors, enclaves standing down (recovery.py)
+recovery:
+  enabled: true
+  min_days: 5
+  calm_days: 3
+  free_dead_min: 30
+  free_dead_frac: 0.002
+  bitten_max: 5
+  restock_mult: 3.0
+  sweep_per_day: 40
+  houses_per_day: 10
+  treat_p: 0.5
+  fear_ease: 0.85
+  stand_down_p: 0.15
+
 supplies:
   enabled: true
   restock_per_day: 0.35         # share of what's missing from a shelf that comes back each day, with trucks running
@@ -329,7 +344,11 @@ social:
   enclave_min_food_days: 10       # food per head (stores + packs) before people dig in as a community
   # buildings a crowd can hold: walls, few windows, a gate (no houses, sheds, offices)
   enclave_buildings: [grocery, store, gunshop, hospital, school, church, factory, depot, sheriff, fire, motel, farmhouse, cabin]
-  raid_food_days_threshold: 45
+  # a raid is talked about once food is down to two weeks a head (and not again within raid_gap_days);
+  # sending someone to trade starts earlier
+  raid_food_days_threshold: 14
+  raid_gap_days: 5
+  trade_food_days_threshold: 30
 
 # hunger strains a group, and can break it (scarcity.py)
 scarcity:
