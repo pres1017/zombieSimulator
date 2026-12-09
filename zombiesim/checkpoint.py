@@ -137,6 +137,8 @@ def load(path):
         sim.ai.scare_y = np.zeros(n, np.float32)
         sim.ai.scare_t = np.full(n, -10**6, np.int32)
         sim.ai.scare_n = np.zeros(n, np.int8)
+        sim.ai.ran_x = np.zeros(n, np.float32)
+        sim.ai.ran_y = np.zeros(n, np.float32)
     if not hasattr(sim, "_door_logged"):
         sim._door_logged = {}
     if not hasattr(sim, "mood"):

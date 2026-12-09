@@ -72,6 +72,8 @@ class AI:
         self.scare_y = np.zeros(n, np.float32)
         self.scare_t = np.full(n, -10**6, np.int32)
         self.scare_n = np.zeros(n, np.int8)
+        self.ran_x = np.zeros(n, np.float32)           # where they were standing when they ran
+        self.ran_y = np.zeros(n, np.float32)
 
     @property
     def mind_on(self) -> bool:
@@ -100,6 +102,7 @@ class AI:
                  and math.hypot(sx - float(self.scare_x[i]), sy - float(self.scare_y[i])) < 1.5 * r)
         self.scare_n[i] = min(4, int(self.scare_n[i]) + 1) if again else 1
         self.scare_x[i], self.scare_y[i], self.scare_t[i] = sx, sy, sim.tick
+        self.ran_x[i], self.ran_y[i] = x, y
         until = sim.tick + self.scare_hold(i)
         keep = int(sim.actions.flee_to[i])
         shun = sim._shun.setdefault(i, {})
@@ -118,11 +121,11 @@ class AI:
         return c.z_bld == 0 and not c.breached and self.lying_low(i)
 
     def lying_low(self, i: int) -> bool:
-        """The dead that drove them off are still about: recent, and close to where they are now."""
+        """The dead that drove them off are still about: recent, and they are still near where they ran from."""
         if self.sim.tick - int(self.scare_t[i]) >= self.scare_hold(i):
             return False
         H = self.sim.H
-        return math.hypot(float(H.x[i]) - float(self.scare_x[i]), float(H.y[i]) - float(self.scare_y[i])) \
+        return math.hypot(float(H.x[i]) - float(self.ran_x[i]), float(H.y[i]) - float(self.ran_y[i])) \
             < float(self.sim.cfg.mind.lie_low_m)
 
     # ------------------------------------------------------------ context
