@@ -42,7 +42,7 @@ from bisect import bisect_left, bisect_right
 import numpy as np
 
 from .body import HEAD, LARM, LEGS, RARM, TORSO
-from .constants import (A_FIGHT, A_FLEE, A_FREEZE, A_GUARD, A_HELP, A_HIDE, A_ROUTINE, D_KILLED,
+from .constants import (A_APPROACH, A_FIGHT, A_FLEE, A_FREEZE, A_GUARD, A_HELP, A_HIDE, A_ROUTINE, D_KILLED,
                         M_INSIDE, M_VEHICLE, M_WALK, V_MOVING, Z_CONTAINED, Z_INSIDE, Z_PURSUE)
 from .specials import BRUTE, HOWLER, LURKER, NAMES as SP_NAMES
 from .zombies import vigor as zvigor
@@ -259,7 +259,10 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
     n_shot, n_thr = {}, {}                    # for the combat log: shots and hits that got through, per shooter
     per_round = float(cfg.get("approach_m_per_round", 40.0))
     known = sim.alert_tick >= 0 and sim.tick - sim.alert_tick > 24
+    kn = sim.know if sim.know.on else None
     for i, w in shooters:
+        if kn is not None:
+            known = kn.head(i)
         fa = float(H.firearm[i])
         shaky = 0.8 if float(H.fear[i]) > 6 else 1.0
         arms_out = sim.wounds.limbs_out(i)[0]
@@ -333,13 +336,14 @@ class _Side:
         self.awake = not H.asleep[i]
         H.asleep[i] = False
         self.was_aware = bool(H.aware[i])
-        fights = act in (A_FIGHT, A_GUARD) or (self.awake and self.was_aware and nerve >= 5
-                                                and act not in (A_HIDE, A_FREEZE, A_FLEE))
+        fights = act in (A_FIGHT, A_GUARD, A_APPROACH) or (self.awake and self.was_aware and nerve >= 5
+                                                            and act not in (A_HIDE, A_FREEZE, A_FLEE))
         if H.dependent[i] or not H.mobile[i]:
             fights = False
         # people who have never faced one try to restrain it, or shoot it in the chest;
         # after living through one (or a day of everyone knowing) they go for the head
-        known = sim.alert_tick >= 0 and sim.tick - sim.alert_tick > 24
+        kn = sim.know if sim.know.on else None
+        known = kn.head(i) if kn is not None else (sim.alert_tick >= 0 and sim.tick - sim.alert_tick > 24)
         self.skill = 1.0 if known else min(1.0, cfg.first_contact_kill_mult + 0.2 * float(H.threats_survived[i]))
         self.shaky = 0.8 if float(H.fear[i]) > 6 else 1.0
         self.dark = 0.75 if sim.is_night else 1.0
@@ -376,6 +380,11 @@ class _Side:
             p = cfg.bite_flee * 1.2
         if not H.mobile[i] or H.dependent[i]:
             p = max(p, 0.5)
+        if kn is not None:
+            if act == A_APPROACH:
+                p = max(p, float(sim.cfg.know.restrain_bite))     # arms around one, trying to hold it down
+            if kn.frail()[i]:
+                p *= float(sim.cfg.know.frail_mult)
         p *= float(cfg.get("bite_mult", 1.0)) * vig
         p = min(0.95, max(0.01, p))
         self.p_lunge = 1.0 - (1.0 - p) ** (1.0 / ROUNDS)

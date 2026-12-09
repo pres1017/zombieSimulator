@@ -76,6 +76,8 @@ class Actions:
                 self.travel(i, -1, dest_xy=sim.post_xy(tgt), drive_ok=True)
         elif a == A_HELP:
             self._help(i)
+        elif a == A_APPROACH:
+            sim.know.approach(i)
         elif a == A_FORAGE:
             self.until[i] = sim.tick + 24
         elif a == A_HARVEST:

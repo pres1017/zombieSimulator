@@ -121,6 +121,9 @@ def load(path):
         sim.wounds = Wounds(sim)
     if not hasattr(sim, "_shun"):
         sim._shun = {}
+    if not hasattr(sim, "know"):
+        from .know import Know
+        sim.know = Know(sim)
     if not hasattr(sim.ai, "plan_a"):
         import numpy as np
         n = sim.H.n

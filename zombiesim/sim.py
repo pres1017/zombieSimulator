@@ -33,6 +33,7 @@ from .events import EventLog, Snapshots, write_json
 from .humans import STAT_NAMES, Humans
 from .social import Social
 from .scarcity import Scarcity
+from .know import Know
 from .mood import Mood
 from .walls import Walls
 from .rule import Rule
@@ -200,6 +201,7 @@ class Sim:
         self.intents = Intents(self)
         self.actions = Actions(self)
         self.ai = AI(self)
+        self.know = Know(self)
         self.util = Utilities(self)
         self._dry: dict[int, dict] = {}          # person -> {building: tick} where they found nothing to take
         self.supplies = Supplies(self)
@@ -321,6 +323,8 @@ class Sim:
         self.hordes.step()
         self._recount_occupancy()                 # 4
         self._perceive()
+        if self.know.on:
+            self.know.tick()
         self._routine()
         self._decide()
         self.actions.tick_walkers()
@@ -796,6 +800,8 @@ class Sim:
             self.cordon_heard[i] = True
         if H.action[i] == A_ROUTINE:
             H.action[i] = A_STAY
+        if self.know.on:
+            self.know.on_aware(i, how)
         self._family_group(i)
         if self.cfg.run.log_decisions != "none" and (how != "alert" or self.rng.random() < 0.02):
             self.log.ev("aware", a=i, how=how, bld=int(H.b[i]) if H.b[i] >= 0 else None)
@@ -1120,6 +1126,8 @@ class Sim:
 
     def bite_is_fatal_known(self, i: int) -> bool:
         """Does this person know that a bite means you turn? Not on the first night."""
+        if self.know.on:
+            return self.know.fatal_known(i)
         return bool(self.saw_turn[i]) or (self.alert_tick >= 0 and self.tick - self.alert_tick > 6)
 
     def cordon_known(self, i: int) -> bool:
@@ -2041,6 +2049,8 @@ class Sim:
         H.threats_survived[i] += 1
         H.fear[i] = min(10.0, float(H.fear[i]) + 1.0)
         H.aware[i] = True
+        if self.know.on:
+            self.know.survived(i)
 
     def on_breach(self, b: int) -> None:
         self.b_breached[b] = True
@@ -2239,6 +2249,8 @@ class Sim:
             for q in wit:
                 self.saw_turn[q] = True
                 self._make_aware(int(q), "saw")
+                if self.know.on:
+                    self.know.saw_turn(int(q))
             if v >= 0:
                 # turned in a car: the others are in there with it
                 for q in list(self.V.occ.get(v, [])):
@@ -2562,6 +2574,8 @@ class Sim:
                "aware": int((H.alive & H.aware).sum())}
         self.curve.append(rec)
         self.log.ev("day", **rec)
+        if self.know.on:
+            self.know.daily()
         self._check_ending(rec)
 
     def _check_ending(self, rec: dict) -> None:

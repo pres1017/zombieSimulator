@@ -51,6 +51,7 @@ MOMENT_WEIGHTS = {
     "breakdown": 5, "brawl": 4, "talked_down": 4, "together": 4, "breakup": 3,
     "turned_from_door": 1.5, "scratched": 3, "scratch_clean": 5, "necrosis": 3, "amputation": 8, "sniped": 2,
     "warned_off": 4, "shot_stranger": 8, "mistaken": 12, "raid_repelled": 10, "held_off": 3,
+    "went_to_turned": 12, "understands": 1,
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
@@ -59,7 +60,8 @@ CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breac
         "errand": 4, "errand_end": 8, "waited_for": 6, "owe": 2, "bond": 6, "grief": 6, "fight": 8, "clear_end": 6,
         "rations": 6, "stole_food": 8, "food_missing": 8, "vote": 6, "rule": 4, "courting": 4,
         "breakdown": 4, "brawl": 6, "talked_down": 4, "together": 2, "breakup": 2,
-        "turned_from_door": 6, "scratched": 8, "sniped": 8, "necrosis": 4, "warned_off": 4, "held_off": 6}
+        "turned_from_door": 6, "scratched": 8, "sniped": 8, "necrosis": 4, "warned_off": 4, "held_off": 6,
+        "understands": 2}
 
 
 class Gazetteer:
@@ -413,6 +415,19 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         return f"Hears about {gz.building(e['bld'])} ({how}{(' from ' + nm(other)) if other is not None else ''})." if e["a"] == me else None
     if k == "learn_rule":
         return "Works out that the dead follow sound." if e["a"] == me else None
+    if k == "understands":
+        if e["a"] != me:
+            return None
+        if e.get("level") == 3:
+            return "Learns where to hit them: the head, nothing else stops them."
+        if e.get("via") == "saw_turn":
+            return "Watches someone die and get up again, and understands what a bite means."
+        return "Lives through it, and knows now that they aren't people anymore."
+    if k == "went_to_turned":
+        if e["a"] == me:
+            knew = " knowing what they are," if e.get("knew") else ""
+            return f"Sees {nm(other)} among the dead and,{knew} goes to them{(' in ' + bld) if bld else ''}."
+        return f"{nm(e['a'])} sees {nm(other)} among the dead, and goes to them." if other != me else None
     if k == "isolate":
         return "Knows what the bite means, and asks to be shut away from the others." if e["a"] == me else None
     if k == "conceal":

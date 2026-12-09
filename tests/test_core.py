@@ -1807,3 +1807,87 @@ def test_mind_switched_off_keeps_no_plan_and_no_scare():
         H.decide_now[i] = True
         s.ai.decide(i)
     assert s.ai.plan_a[i] == -1 and s.ai.scare_t[i] < 0 and not s.ai.mind_on
+
+
+
+def _one_on_the_floor(s, i=300, person=-1):
+    H = s.H
+    b = int(s.world.residences[5])
+    s.move_inside(i, b, 0)
+    H.aware[i] = True
+    H.asleep[i] = False
+    H.nerve[i] = 6
+    H.fear[i] = 2.0
+    H.group[i] = -1
+    H.age[i] = 40
+    H.dependent[i] = False
+    s.tick = s.ticks_per_day // 2
+    z = s.Z.spawn(float(s.world.b["x"][b]), float(s.world.b["y"][b]), b, 0, person, s.tick)
+    s._recount_zombies()
+    return b, z
+
+
+def test_someone_who_does_not_understand_goes_up_to_one_instead_of_running():
+    s = small_sim()
+    i = 300
+    _one_on_the_floor(s, i)
+    sc = lambda: {o[0]: o[1] for o in s.ai.options(i, s.ai.context(i))}  # noqa: E731
+    s.know.level[i] = 1
+    o = sc()
+    assert o[A_APPROACH] > o[A_FLEE]
+    s.know.level[i] = 2
+    o = sc()
+    assert A_APPROACH not in o and A_FLEE in o
+
+
+def test_understanding_spreads_by_talk_in_the_same_building():
+    s = small_sim()
+    H = s.H
+    b = int(s.world.residences[5])
+    a, q = 300, 301
+    for p in (a, q):
+        s.move_inside(p, b, 0)
+        H.aware[p] = True
+        H.asleep[p] = False
+    s.know.level[a], s.know.level[q] = 3, 1
+    for t in range(0, 400, 2):
+        s.tick = t
+        s.know.tick()
+    assert s.know.level[q] == 3
+
+
+def test_a_fight_lived_through_teaches_and_only_the_taught_go_for_the_head():
+    s = small_sim()
+    H = s.H
+    i = 300
+    s.know.level[i] = 1
+    assert not s.know.head(i) and not s.bite_is_fatal_known(i)
+    s.survived_threat(i, 1)
+    assert s.know.level[i] == 2 and s.bite_is_fatal_known(i) and not s.know.head(i)
+    s.survived_threat(i, 1)
+    assert s.know.head(i)
+    assert s.log.counts.get("understands")
+
+
+def test_someone_who_sees_a_turned_wife_may_go_to_her():
+    s = small_sim(extra=["know.loved_p=10"])
+    H = s.H
+    i, wife = 300, 301
+    H.hh[wife] = H.hh[i]
+    H.hh_members[H.hh[i]] = list(set(H.hh_members[H.hh[i]]) | {i, wife})
+    H.attachment[i] = 8.0
+    H.alive[wife] = False
+    b, z = _one_on_the_floor(s, i, person=wife)
+    s.know._loved_ones()
+    assert H.action[i] == A_APPROACH and s.log.counts.get("went_to_turned") == 1
+    s.know._loved_ones()                               # weighed once, not every tick
+    assert s.log.counts.get("went_to_turned") == 1
+
+
+def test_know_switched_off_leaves_understanding_to_the_alert():
+    s = small_sim(extra=["know.enabled=false"])
+    i = 300
+    _one_on_the_floor(s, i)
+    assert not any(o[0] == A_APPROACH for o in s.ai.options(i, s.ai.context(i)))
+    s.survived_threat(i, 1)
+    assert s.know.level[i] == 0 and not s.bite_is_fatal_known(i)

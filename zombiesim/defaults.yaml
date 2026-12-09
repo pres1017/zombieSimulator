@@ -430,6 +430,23 @@ rule:                             # how a group is run (rule.py)
   shaken_days: 5                  # a leader who loses people on a raid looks weak this long
   away_days: 3                    # an enclave whose leader hasn't been home this long (not raiding) picks another
 
+know:                             # what each person understands about the dead, and how it spreads (know.py)
+  enabled: true
+  talk_p: 0.06                    # every 10 minutes, the chance to learn a step from someone in the building who knows more...
+  phone_p: 0.03                   # ...from family on the phone...
+  broadcast_p: 0.04               # ...from the emergency broadcast on a TV or radio (that the dead are dangerous)...
+  head_broadcast_hours: 36        # ...which after this long also says to aim for the head...
+  head_broadcast_share: 0.1       # ...and this share of those hearing it take that in (all scaled by belief)
+  approach_score: 4.0             # the confused go up to one of the dead (to help, to hold it down): how strongly
+  confused_flee: 0.4              # running from a sick man or a lunatic doesn't occur to them as it would
+  restrain_bite: 0.4              # trying to hold one down: the least chance a lunge lands
+  frail_age: 70                   # the frail (this old, or fitness under frail_fitness)...
+  frail_fitness: 3.0
+  frail_mult: 1.5                 # ...are this much easier to get hold of
+  loved_m: 60                     # someone who sees a turned husband, wife, child or parent this close...
+  loved_p: 0.5                    # ...goes to them this often, times attachment/10 (x1.6 not knowing the rules, x0.6 knowing)
+  loved_days: 2                   # ...in the days after they turned
+
 mind:                             # people keep a plan, and remember where the dead drove them off (ai.py)
   enabled: true
   keep_ratio: 1.6                 # calm: something else must look this much better before they change plans...

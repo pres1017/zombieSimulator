@@ -18,7 +18,7 @@ from .constants import *  # noqa: F403
 OUTDOOR_MOVES = (A_REUNITE, A_EVACUATE, A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL,
                  A_JOIN, A_RESCUE, A_GUARD)
 # what someone does because the dead are on them: these interrupt a plan, they don't replace it
-REACTIVE = (A_FLEE, A_FIGHT, A_HIDE, A_FREEZE, A_LURE, A_HELP, A_BUNKER)
+REACTIVE = (A_FLEE, A_FIGHT, A_HIDE, A_FREEZE, A_LURE, A_HELP, A_BUNKER, A_APPROACH)
 
 
 def _weighted_pick(rng, scores: list, T: float) -> int:
@@ -279,9 +279,20 @@ class AI:
                         lambda: sim.find_supplies(i, water=dry))
             return self._settle(i, c, opts, H.b[L] != c.b) if self.mind_on else opts
 
+        # someone who doesn't yet understand what they are: a sick man, a riot, a lunatic (know.py)
+        kn = sim.know
+        confused = kn.on and kn.level[i] <= 1 and not H.dependent[i] and H.age[i] >= 13
+        if confused and (c.close > 0 or (c.inside and c.z_floor > 0) or (not c.inside and c.near > 0)):
+            # they go to help, to talk him down, to hold him down: more the kind and the hot-headed
+            comp, viol = float(H.compassion[i]), float(H.violence[i])
+            s = float(kn.cfg.approach_score) * (0.4 + (comp + viol) / 14)
+            if c.close == 0 and c.z_floor == 0:
+                s *= 0.6 / (1.0 + c.near / 8.0) * (0.5 if c.night else 1.0)   # one down the street: go and see
+            add(A_APPROACH, s, 1.0)
         # -------------------------------------------- immediate danger
         if c.close > 0 or (c.inside and c.z_bld > 0 and c.z_floor > 0):
-            add(A_FLEE, (6.0 + 1.5 * c.close) * (0.5 + fit / 10), 0.0 if bolt else 1.2)
+            add(A_FLEE, (6.0 + 1.5 * c.close) * (0.5 + fit / 10) * (float(kn.cfg.confused_flee) if confused else 1.0),
+                0.0 if bolt else 1.2)
             armed = H.gun[i] > 0 and H.ammo[i] > 0
             if armed or H.melee[i] >= 5:
                 skill = float(H.firearm[i]) / 5 if armed else float(H.melee[i]) / 6
@@ -734,7 +745,7 @@ class AI:
                 self.plan_a[i], self.plan_t[i] = a, tgt
                 self.paused[i] = False
         # when to think again
-        if c.close > 0 or c.pressure > 0 or c.z_bld > 0 or a in (A_FIGHT, A_FLEE, A_FREEZE):
+        if c.close > 0 or c.pressure > 0 or c.z_bld > 0 or a in (A_FIGHT, A_FLEE, A_FREEZE, A_APPROACH):
             nxt = sim.cfg.humans.decide_interval_alert_ticks
         elif c.danger > 1.5 or a in (A_HIDE, A_WAIT_CAR, A_ABANDON_CAR):
             nxt = 12
