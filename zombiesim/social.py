@@ -18,7 +18,7 @@ from . import constants as K
 
 from .gunfight import skirmish
 from .constants import (A_FOLLOW, A_GUARD, A_RAID, A_STAY, M_VEHICLE, B_DEPOT, B_FARMHOUSE, B_GROCERY, B_HOSPITAL,
-                        B_PHARMACY, B_SHERIFF, B_CABIN, D_HUMAN, J_DEPUTY, M_INSIDE, RESIDENTIAL, Z_PRESS)
+                        B_PHARMACY, B_SHERIFF, B_CABIN, D_HUMAN, J_DEPUTY, M_INSIDE, RESIDENTIAL, Z_CONTAINED, Z_PRESS)
 
 STAT_KEYS = ("farming", "medical", "mechanic", "firearm", "fitness", "driving")
 
@@ -476,7 +476,7 @@ class Social:
             return False
         n = Z.n
         bx, by = float(wb["x"][g.base_b]), float(wb["y"][g.base_b])
-        out = np.flatnonzero(Z.alive[:n] & (Z.b[:n] < 0))
+        out = np.flatnonzero(Z.alive[:n] & (Z.b[:n] < 0) & (Z.state[:n] != Z_CONTAINED))   # not the ones locked away
         if len(out) == 0:
             return False
         # parties that came home with kills and nobody lost go further out next time
@@ -537,7 +537,8 @@ class Social:
         party = [m for m in raid.members if H.alive[m]]
         x, y = float(wb["x"][b]), float(wb["y"][b])
         n = Z.n
-        left = int((Z.alive[:n] & (Z.b[:n] < 0) & (np.hypot(Z.x[:n] - x, Z.y[:n] - y) < self.CLEAR_PATCH_M)).sum())
+        left = int((Z.alive[:n] & (Z.b[:n] < 0) & (Z.state[:n] != Z_CONTAINED)
+                    & (np.hypot(Z.x[:n] - x, Z.y[:n] - y) < self.CLEAR_PATCH_M)).sum())
         # nobody lives here any more: whatever is in it is theirs
         took = 0.0
         if not sim.people_in(b) or all(p in raid.members for p in sim.people_in(b)):

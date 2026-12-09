@@ -1173,8 +1173,9 @@ class Sim:
             rg = self.social.groups.get(int(H.group[i]))
             if rg is not None and rg.kind == "raid":
                 continue
-            if self.b_pressure[b] > 0 or self.z_in_b[b] > 0 or self.b_breached[b]:
-                n_around = max(int(self.b_pressure[b]), int(self.z_in_b[b]), swarm_n)
+            # a door broken in days ago, with nobody there now, is no reason to turn back
+            if self.b_pressure[b] > 0 or self.z_in_b[b] > 0:
+                n_around = max(int(self.b_pressure[b]), int(self.z_in_b[b]))
             else:
                 if zi is None:
                     zi = combat.ZombieIndex(self)

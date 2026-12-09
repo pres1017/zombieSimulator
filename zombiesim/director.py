@@ -394,6 +394,12 @@ class Director:
                     continue                     # "dies and gets back up" says it
                 if k == "group_formed" and e.get("kind") == "family":
                     continue
+                if k == "bond" and not (e.get("a") in cs and e.get("b") in cs):
+                    # a door held together can bond hundreds of pairs at once: a couple a day with outsiders
+                    key = (c, k, e["t"] // DAY)
+                    per_day[key] += 1
+                    if per_day[key] > 2:
+                        continue
                 if k in MINOR:
                     key = (c, k, e["t"] // DAY)
                     per_day[key] += 1
@@ -483,7 +489,10 @@ class Director:
             "scratched": f"Only a scratch", "scratch_clean": f"{n(a)} waits it out", "amputation": f"{n(a)} saves {n(b)}'s life",
             "shot_stranger": "The gate", "warned_off": "A warning shot", "mistaken": f"{n(a)} fires",
             "raid_repelled": "They hold", "sniped": f"{n(a)} on the roof",
-        }.get(k, k)
+            "fight": "A fight with the dead", "clear_end": "The clearing party comes home",
+            "special_down": f"{n(a)} brings down a {e.get('kind') or 'special'}" if a is not None else f"A {e.get('kind') or 'special'} goes down",
+            "brute_breach": "A brute breaks in", "bite_clean": f"{n(a)} is bitten and doesn't turn",
+        }.get(k, k.replace("_", " ").capitalize())
 
     # ------------------------------------------------------------ 5. why (decisions, second pass)
     def _decisions(self, cast: set) -> dict:
@@ -628,7 +637,7 @@ class Director:
         def flush():
             if len(run) >= ROUTINE_RUN:
                 t0, t1 = self.ev[run[0]]["t"], self.ev[run[-1]]["t"]
-                if t1 - t0 >= DAY:
+                if t1 - t0 >= DAY or len(run) >= 2 * ROUTINE_RUN:
                     j = run[0]
                     beats[j]["text"] = self._routine_text(run, t0, t1)
                     for i in run[1:]:
