@@ -15,8 +15,9 @@ and learns it from what happens to them, from the people around them, and from t
   - seeing someone die and get up (2); living through a fight with one (2; a second time, or
     putting one down, 3)
   - talk with whoever is in the same building, a step at a time; family on the phone
-  - the emergency broadcast on a TV or radio with power (2), and a day later, the advice to aim
-    for the head (3), believed less by the independent-minded (`belief`)
+  - the emergency broadcast on a TV or radio with power: at first only "violent disturbances, stay
+    indoors"; after `confirm_hours`, that the sick are dangerous and a bite spreads it (2); later
+    still, the advice to aim for the head (3). Believed less by the independent-minded (`belief`)
 
 Two more ways the first days are deadly:
 
@@ -81,7 +82,8 @@ class Know:
     # ------------------------------------------------------------ hooks
     def on_aware(self, i: int, how: str) -> None:
         sim = self.sim
-        if how == "alert" and sim.rng.random() < self.belief(i):
+        confirmed = sim.alert_tick >= 0 and sim.tick - sim.alert_tick >= float(self.cfg.confirm_hours) * 60 / sim.dt_min
+        if how == "alert" and confirmed and sim.rng.random() < self.belief(i):
             self.raise_to(i, 2, "alert")
         else:
             self.raise_to(i, 1, how)
@@ -131,7 +133,9 @@ class Know:
             tv[ins] = sim.util.b_power[H.b[ins]]
             tv |= (H.radio > 0) & (sim.tick < sim.radio_off_tick)
             hear = awake & tv & (rng.random(H.n) < float(c.broadcast_p) * bel)
-            lv[hear & (lv < 2)] = 2
+            # at first it is "violent disturbances, stay indoors": only later do they say what it is
+            if sim.tick - sim.alert_tick >= float(c.confirm_hours) * 60 / sim.dt_min:
+                lv[hear & (lv < 2)] = 2
             if sim.tick - sim.alert_tick >= float(c.head_broadcast_hours) * 60 / sim.dt_min:
                 head = hear & (lv == 2) & (rng.random(H.n) < float(c.head_broadcast_share))
                 lv[head] = 3

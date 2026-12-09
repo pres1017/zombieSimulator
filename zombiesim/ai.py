@@ -297,13 +297,15 @@ class AI:
             if armed or H.melee[i] >= 5:
                 skill = float(H.firearm[i]) / 5 if armed else float(H.melee[i]) / 6
                 add(A_FIGHT, 3.0 * skill * ne / 5 * (1 + min(1.5, float(H.recent_kills[i]) * 0.1)), 5.0)
-            add(A_HIDE, 2.5 * (1 + max(0.0, 6 - ne) / 4) * (1.2 if c.inside else 0.5) * (1.5 if stuck and not bolt else 1.0),
-                0.0 if stuck else 1.0)
+            # nobody hides from, or locks up before, a man they take for sick or drunk
+            unknown = float(kn.cfg.confused_fear) if confused else 1.0
+            add(A_HIDE, 2.5 * (1 + max(0.0, 6 - ne) / 4) * (1.2 if c.inside else 0.5) * (1.5 if stuck and not bolt else 1.0)
+                * unknown, 0.0 if stuck else 1.0)
             if ne < 2.5:
                 # once they have started to hide or run, they don't lock up again straight away
                 moving_on = self.mind_on and int(H.action[i]) in (A_HIDE, A_FLEE, A_FIGHT) \
                     and sim.tick - int(H.action_tick[i]) < int(sim.cfg.mind.freeze_after_ticks)
-                add(A_FREEZE, (2.5 - ne) * 3.5 * (0.15 if (stuck or moving_on) else 1.0), 0)
+                add(A_FREEZE, (2.5 - ne) * 3.5 * (0.15 if (stuck or moving_on) else 1.0) * unknown, 0)
             if c.inside and int(wb["child"][c.b]) >= 0 and sim.zombies_on_floor(c.b, 0) == 0:
                 add(A_BUNKER, 3.0 * bravado * (1.4 - nerve / 15), 1.5, int(wb["child"][c.b]))
             # help others get out
@@ -339,6 +341,8 @@ class AI:
                 s *= 1.6      # wait for them to come home
             if c.danger >= 3:
                 s *= 0.7
+            if confused and (c.close > 0 or c.z_floor > 0):
+                s *= float(kn.cfg.confused_fear)   # he's in the room: nobody sits on the sofa
             add(A_STAY, s, 0)
             hp_max = float(wb["hp"][c.b]) * 2.5
             if sim.b_hp[c.b] < hp_max * 0.9 and c.days < 30 and c.btype != B_BUNKER:
