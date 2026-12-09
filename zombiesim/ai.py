@@ -133,10 +133,12 @@ class AI:
         req_out = 2.0 + c.danger * 0.9
         if c.night and not H.knows_sound_rule[i]:
             req_out += 0.5
-        # frozen, or sitting tight, with the dead right there for ten minutes and more: panic turns to flight,
-        # which takes no nerve at all
-        stuck = (c.close > 0 and int(H.action[i]) in (A_FREEZE, A_STAY, A_FOLLOW, A_HIDE)
-                 and sim.tick - int(H.action_tick[i]) >= 2)
+        # frozen with the dead right there for ten minutes and more: panic turns to flight, which takes no
+        # nerve at all. (Only the frozen: someone sitting tight or following their leader has made a choice,
+        # and sending them all out the door scatters whole households into the street.)
+        stuck = (c.close > 0 and int(H.action[i]) == A_FREEZE and sim.tick - int(H.action_tick[i]) >= 2)
+        # snapping out of it: out the door if the way looks clear, otherwise a room with a lock on it
+        bolt = stuck and c.pressure == 0 and c.near <= 4
         winning = float(H.recent_kills[i]) > 2.0 and H.ammo[i] > 20
         bravado = max(0.12, 1.0 - 0.14 * max(0.0, nerve - 6.0)) if (winning or c.pressure > 0) and nerve >= 7 else 1.0
 
@@ -185,7 +187,7 @@ class AI:
             if c.child_apart:
                 add(A_REUNITE, 6.5 * (0.5 if c.danger >= 3 else 1.0), max(0.0, req_out - 1.5))
             if c.close and not H.dependent[i]:
-                add(A_FLEE, (5.0 + c.close) * (1.5 if stuck else 1.0), 0.0 if stuck else 1.0)
+                add(A_FLEE, 5.0 + c.close, 1.0)
                 if (H.gun[i] and H.ammo[i]) or H.melee[i] >= 5:
                     add(A_FIGHT, 2.5 * ne / 5, 4.5)
             # nobody is bringing water or food back: go and get some, with or without the leader's say
@@ -201,12 +203,13 @@ class AI:
 
         # -------------------------------------------- immediate danger
         if c.close > 0 or (c.inside and c.z_bld > 0 and c.z_floor > 0):
-            add(A_FLEE, (6.0 + 1.5 * c.close) * (0.5 + fit / 10) * (1.5 if stuck else 1.0), 0.0 if stuck else 1.2)
+            add(A_FLEE, (6.0 + 1.5 * c.close) * (0.5 + fit / 10), 0.0 if bolt else 1.2)
             armed = H.gun[i] > 0 and H.ammo[i] > 0
             if armed or H.melee[i] >= 5:
                 skill = float(H.firearm[i]) / 5 if armed else float(H.melee[i]) / 6
                 add(A_FIGHT, 3.0 * skill * ne / 5 * (1 + min(1.5, float(H.recent_kills[i]) * 0.1)), 5.0)
-            add(A_HIDE, 2.5 * (1 + max(0.0, 6 - ne) / 4) * (1.2 if c.inside else 0.5), 1.0)
+            add(A_HIDE, 2.5 * (1 + max(0.0, 6 - ne) / 4) * (1.2 if c.inside else 0.5) * (1.5 if stuck and not bolt else 1.0),
+                0.0 if stuck else 1.0)
             if ne < 2.5:
                 add(A_FREEZE, (2.5 - ne) * 3.5 * (0.15 if stuck else 1.0), 0)
             if c.inside and int(wb["child"][c.b]) >= 0 and sim.zombies_on_floor(c.b, 0) == 0:
@@ -244,8 +247,6 @@ class AI:
                 s *= 1.6      # wait for them to come home
             if c.danger >= 3:
                 s *= 0.7
-            if c.close > 0:
-                s *= 0.15     # nobody sits on with the dead in the room
             add(A_STAY, s, 0)
             hp_max = float(wb["hp"][c.b]) * 2.5
             if sim.b_hp[c.b] < hp_max * 0.9 and c.days < 30 and c.btype != B_BUNKER:

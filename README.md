@@ -212,9 +212,11 @@ scavenge, seek medical help, seek a safe place heard about, go rural, help
 others out, seek company, forage/fish, harvest (loud), lure the dead away
 with noise, go to the bunker, off-road out of a jam, abandon the car, man a
 roadblock, answer a radio call for help, and, once bitten and once they
-know what a bite means, isolate / hide it / confess. Someone who has frozen,
-stayed or hidden with the dead on their floor for two ticks running stops
-freezing: running is then open to them whatever their nerve.
+know what a bite means, isolate / hide it / confess. Someone frozen with the
+dead on their floor for two ticks snaps out of it, whatever their nerve: out
+the door if the way looks clear (nothing pressing on the building, few of the
+dead nearby), otherwise into a room to hide. People sitting tight or following
+their leader are not pushed out.
 
 **Children stay with their own** (`Sim._guardians`, every hour). A child under 13
 with a parent or other grown-up of the household in the same building or car is in
