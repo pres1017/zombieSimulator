@@ -48,8 +48,10 @@ same check.
 - **Only a bite, and refuges** (README "Only a bite", "Refuges"): the bitten who don't
   understand go home or to the hospital and lie down with a fever, a loved one at their
   side; the broadcast names a hospital and shelters, crowds gather, and some fall when
-  one of them turns. Day-0 deaths 2,829 -> 4,132, day 1 2,989 -> 5,119; days 0-1 now
-  34% of all deaths (27%); median alive 80.8% -> 74.3%; 10 of 12 runs lose a refuge.
+  one of them turns. Day-0 deaths 2,829 -> 3,529, day 1 2,989 -> 5,544; days 0-1 now
+  34% of all deaths (27%); median alive 80.8% -> 78.1%; 7 of 12 runs lose a refuge.
+  Full county, 100 days: days 2-6 three to seven times deadlier. To do: scale the
+  number of shelters with population (Corsicana's drew under 90 people).
 - **Every raid ends in exactly one `raid_end`** (this change): `called_off`
   (the party talks the leader out of it; no new raid talk for 3 days),
   `home`, `home_empty` after a `raid_turn_back` (leader killed, half the party

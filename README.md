@@ -298,9 +298,9 @@ of day 2, 64% know the rules; by day 6, 96%. With `know.enabled=false` a run is
 exactly as before, byte for byte.
 
 What a level means in practice: seeing someone die and get up teaches it only half
-the time (`saw_turn_p`; otherwise it was a sick man gone wild), and getting away from
-one teaches you they are dangerous but not what a bite does: that takes being told, the
-broadcast, or a second fight.
+the time (`saw_turn_p`; otherwise it was a sick man gone wild). Fighting them teaches
+you they are dangerous, and even where to hit them, but not what a bite does: that
+takes being told, the broadcast, or seeing it.
 
 **Only a bite** (`know.py`, `shrug_p` and on). Bitten before they know what a bite
 means, 85% tell themselves it's only a bite (`shrugs_off`). They want it seen to at a
@@ -330,15 +330,24 @@ East Navarro, 12 seeds, 12 days, with both against the build before them:
 
 | | Before | Now |
 |---|---|---|
-| Deaths, day 0 | 2,829 | 4,132 |
-| Deaths, day 1 | 2,989 | 5,119 |
+| Deaths, day 0 | 2,829 | 3,529 |
+| Deaths, day 1 | 2,989 | 5,544 |
 | Deaths, days 0-1, share of all | 27% | 34% |
-| Frail share of deaths, days 0-1 / day 4+ | 28% / 23% | 29% / 22% |
-| Median alive at day 12 | 80.8% | 74.3% |
+| Frail share of deaths, days 0-1 / day 4+ | 28% / 23% | 29% / 23% |
+| Median alive at day 12 | 80.8% | 78.1% |
 
-About 1,000 people a run reach a refuge. Ten runs out of twelve lose one, always to
-someone turning inside: 5 to 153 dead of the 14 to 295 who were there. The rest hold
-to the end of the broadcast, typically with about 130 inside. With
+About 1,900 bites a sweep (of 18,700) are shrugged off; 1,200 people lie down with
+the fever and 250 have someone sitting with them. About 1,000 people a run reach a
+refuge. Seven runs out of twelve lose one, always to someone turning inside: 4 to 143
+dead of the 6 to 283 who were there. The rest hold to the end of the broadcast,
+typically with about 130 inside.
+
+On the whole county (Navarro, 57,200 people, 100 days, two seeds, with and without
+knowledge and refuges): deaths on days 2-6 were 3 to 7 times higher (the outbreak
+takes a couple of days to build there), and alive at day 7 fell from 51,553 to
+40,211 and from 56,109 to 50,616. At day 100: 703 against 1,252 alive on one seed,
+4,718 against 4,942 on the other, where fewer starved later. Three shelters for
+the whole county is too few: Corsicana's drew under 90 people. With
 `refuge.enabled=false` (and `know.enabled=false`, which hidden bites are part of) a
 run is exactly as before.
 
