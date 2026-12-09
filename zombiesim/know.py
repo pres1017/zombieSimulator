@@ -12,7 +12,7 @@ each person has a level of their own:
 
 and learns it from what happens to them, from the people around them, and from the news:
 
-  - seeing someone die and get up (2); living through a fight with one (2; a second time, or
+  - seeing someone die and get up (2, `saw_turn_p` of the times they see it); living through a fight with one (2; a second time, or
     putting one down, 3)
   - talk with whoever is in the same building, a step at a time; family on the phone
   - the emergency broadcast on a TV or radio with power: at first only "violent disturbances, stay
@@ -24,6 +24,11 @@ Two more ways the first days are deadly:
   - turned loved ones: someone who sees a husband, a wife, a child or a parent who has turned
     may go to them, whatever they know (more if they don't), and it usually ends with a bite
   - the frail (70 and over, or very unfit) are easier to get hold of (`frail_mult`)
+  - hidden bites: bitten before they understand, most brush it off (`shrug_p`): they get it
+    cleaned up at a clinic or the hospital, or go home to their family. When the fever comes
+    (`fever_at`) they lie down wherever they are, and the one who loves them most sits with
+    them. Someone who knows what a bite means, seeing the fever, recognises it; and if they
+    come to understand it themselves, they know what is coming (and hide it, or ask to be shut away)
 
 All of it is off with know.enabled=false, which leaves a run exactly as it was.
 """
@@ -33,7 +38,7 @@ import math
 
 import numpy as np
 
-from .constants import A_APPROACH, M_ESCAPED, M_INSIDE, M_VEHICLE, Z_CONTAINED
+from .constants import A_APPROACH, A_SEEK_MEDICAL, A_SEEK_SAFE, A_STAY, M_ESCAPED, M_INSIDE, M_VEHICLE, Z_CONTAINED
 
 
 class Know:
@@ -41,9 +46,13 @@ class Know:
         self.sim = sim
         n = sim.H.n
         self.level = np.zeros(n, np.int8)
+        self.fight_only = np.zeros(n, bool)   # level 2 only from getting away from one: dangerous, yes; the bite, no
         self.target_z = {}            # person -> the zombie they are going to (approach)
         self.rolled: set = set()      # (person, zombie) pairs already weighed: a turned loved one in sight
         self._frail = None
+        self.shrugged = {}            # person -> tick: bitten, and thinks it's only a bite
+        self.fever: set = set()       # ...and now lying down with a fever
+        self.carer = {}               # person sitting with them -> the one with the fever
 
     @property
     def on(self) -> bool:
@@ -68,13 +77,18 @@ class Know:
         return self.level[i] >= 3
 
     def fatal_known(self, i: int) -> bool:
-        return bool(self.sim.saw_turn[i]) or self.level[i] >= 2
+        """Do they know a bite turns you? (Getting away from one teaches you they're dangerous, not that.)"""
+        return self.level[i] >= 3 or (self.level[i] >= 2 and not self.fight_only[i])
 
     def confused(self, i: int) -> bool:
         return self.level[i] <= 1
 
     def raise_to(self, i: int, lv: int, via: str, log: bool = False) -> None:
+        if lv >= 2 and via != "fight":
+            self.fight_only[i] = False
         if self.level[i] < lv:
+            if lv == 2 and via == "fight":
+                self.fight_only[i] = True
             self.level[i] = lv
             if log:
                 self.sim.log.ev("understands", a=int(i), level=int(lv), via=via)
@@ -87,15 +101,114 @@ class Know:
             self.raise_to(i, 2, "alert")
         else:
             self.raise_to(i, 1, how)
-        if sim.saw_turn[i]:
-            self.raise_to(i, 2, "saw_turn")
 
     def saw_turn(self, i: int) -> None:
-        self.raise_to(i, 2, "saw_turn", log=True)
+        """Someone died and got up: it may only look like a sick man gone wild (each time they see it, a chance it clicks)."""
+        if self.sim.rng.random() < float(self.cfg.saw_turn_p):
+            self.raise_to(i, 2, "saw_turn", log=True)
 
     def survived(self, i: int) -> None:
         H = self.sim.H
         self.raise_to(i, 3 if (H.threats_survived[i] >= 2 or H.kills[i] > 0) else 2, "fight", log=True)
+
+    def on_bitten(self, p: int) -> None:
+        """A bite, before they know what a bite means: most tell themselves it's only a bite."""
+        sim = self.sim
+        if self.fatal_known(p) or sim.rng.random() >= float(self.cfg.shrug_p):
+            return
+        self.shrugged[p] = sim.tick
+        H = sim.H
+        sim.log.ev("shrugs_off", a=int(p), bld=int(H.b[p]) if H.b[p] >= 0 else None)
+
+    def feverish(self, p: int) -> bool:
+        H = self.sim.H
+        t0 = self.shrugged.get(p, -1)
+        if t0 < 0:
+            return False
+        return self.sim.tick - t0 >= float(self.cfg.fever_at) * max(1, int(H.turn_tick[p]) - t0)
+
+    def bite_options(self, i: int, c, add) -> None:
+        """What someone does with a bite they think is only a bite (ai.options)."""
+        sim = self.sim
+        H = sim.H
+        cf = self.cfg
+        if i in self.fever:
+            if c.inside:
+                add(A_STAY, 9.0, 0)                      # lie down, it'll pass
+            elif c.home >= 0 and not sim.b_breached[c.home] and sim.z_in_b[c.home] == 0:
+                add(A_SEEK_SAFE, 7.0, 0.5, c.home)       # get home to bed
+            return
+        t0 = self.shrugged[i]
+        if int(sim.last_treated[i]) < t0 and not (c.inside and sim.medic_present(c.b, exclude=i)):
+            add(A_SEEK_MEDICAL, float(cf.bite_medical) * (1.2 - float(H.independence[i]) / 12),
+                1.0, lambda: sim.find_medical(i))
+        if c.home >= 0 and not c.at_home and not sim.b_breached[c.home] and sim.z_in_b[c.home] == 0:
+            add(A_SEEK_SAFE, float(cf.bite_home) * (0.5 + float(H.attachment[i]) / 10), 1.0, c.home)
+
+    def sitting(self, i: int) -> bool:
+        """Sitting with someone who has the fever, in the same building: they stay (ai.options)."""
+        p = self.carer.get(i, -1)
+        H = self.sim.H
+        return p >= 0 and bool(H.alive[p]) and H.b[p] >= 0 and H.b[p] == H.b[i]
+
+    def _bites(self) -> None:
+        """The ones who think it's only a bite: the fever, who sits with them, and who sees it for what it is."""
+        sim = self.sim
+        H = sim.H
+        for i in [q for q, p in self.carer.items() if not H.alive[p] or not H.alive[q] or H.b[q] != H.b[p]]:
+            del self.carer[i]
+        if not self.shrugged:
+            return
+        partner = sim.mood.partner if hasattr(sim, "mood") else None
+        for p in list(self.shrugged):
+            if not H.alive[p] or not H.infected[p]:
+                self.shrugged.pop(p, None)
+                self.fever.discard(p)
+                continue
+            b = int(H.b[p])
+            kin = [int(q) for q in H.hh_members[H.hh[p]] if q != p]
+            if partner is not None and partner[p] >= 0 and int(partner[p]) not in kin:
+                kin.append(int(partner[p]))
+            here = [q for q in kin if b >= 0 and H.b[q] == b and H.alive[q] and H.mode[q] == M_INSIDE
+                    and not H.asleep[q] and H.aware[q] and not H.dependent[q]] if H.mode[p] == M_INSIDE else []
+            if p in self.fever:
+                # someone who knows what a bite means sees the fever for what it is
+                knows = [q for q in here if self.fatal_known(q)]
+                if knows:
+                    self._realise(p, by=knows[0])
+                    continue
+                if H.mode[p] == M_INSIDE and sim.threat[p] == 0:
+                    H.asleep[p] = True                    # drifting in and out
+            if self.fatal_known(p):
+                self._realise(p)
+                continue
+            if p not in self.fever and self.feverish(p):
+                self.fever.add(p)
+                sim.log.ev("fever", a=int(p), bld=b if b >= 0 else None, home=bool(b >= 0 and b == H.home[p]) or None)
+                free = [q for q in here if q not in self.carer and not self.fatal_known(q)]
+                if free:
+                    q = max(free, key=lambda q: float(H.attachment[q]) + float(H.compassion[q]))
+                    self.carer[q] = p
+                    if H.floor[q] != H.floor[p]:
+                        sim.move_inside(q, b, int(H.floor[p]))
+                    sim.actions.start(q, A_STAY, -1)
+                    H.next_decide[q] = sim.tick + 24
+                    sim.log.ev("sat_with", a=int(q), b=int(p), bld=b)
+
+    def _realise(self, p: int, by: int = -1) -> None:
+        """Now they know what the bite means: what follows is the old story (hide it, or ask to be shut away)."""
+        sim = self.sim
+        H = sim.H
+        self.shrugged.pop(p, None)
+        self.fever.discard(p)
+        H.knows_bitten[p] = True
+        H.asleep[p] = False
+        H.decide_now[p] = True
+        if by >= 0:
+            self.raise_to(p, 2, "told")
+            sim.log.ev("recognised_bite", a=int(by), b=int(p), bld=int(H.b[p]) if H.b[p] >= 0 else None)
+        else:
+            sim.log.ev("realises_bite", a=int(p), bld=int(H.b[p]) if H.b[p] >= 0 else None)
 
     # ------------------------------------------------------------ every tick
     def tick(self) -> None:
@@ -119,6 +232,7 @@ class Know:
             here = np.where(inside, bmax[np.maximum(H.b, 0)], 0)
             learn = inside & (lv < here) & (rng.random(H.n) < float(c.talk_p) * bel)
             lv[learn] += 1
+            self.fight_only[learn] = False
         # family on the phone, while the phones work
         if sim.phones_ok():
             hh = H.hh
@@ -126,6 +240,7 @@ class Know:
             np.maximum.at(hmax, hh[awake], lv[awake])
             learn = awake & (lv < hmax[hh]) & (rng.random(H.n) < float(c.phone_p) * bel)
             lv[learn] += 1
+            self.fight_only[learn] = False
         # the emergency broadcast, for anyone with a TV or radio and the power on (or batteries)
         if sim.alert_tick >= 0:
             tv = np.zeros(H.n, bool)
@@ -136,10 +251,12 @@ class Know:
             # at first it is "violent disturbances, stay indoors": only later do they say what it is
             if sim.tick - sim.alert_tick >= float(c.confirm_hours) * 60 / sim.dt_min:
                 lv[hear & (lv < 2)] = 2
+                self.fight_only[hear] = False
             if sim.tick - sim.alert_tick >= float(c.head_broadcast_hours) * 60 / sim.dt_min:
                 head = hear & (lv == 2) & (rng.random(H.n) < float(c.head_broadcast_share))
                 lv[head] = 3
         self._loved_ones()
+        self._bites()
 
     def _loved_ones(self) -> None:
         """Someone who sees a husband, a wife, a child, a parent who has turned may go to them."""

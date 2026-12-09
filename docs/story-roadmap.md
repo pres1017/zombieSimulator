@@ -45,6 +45,11 @@ same check.
   deaths 2,447 -> 2,829, frail share of day-0 deaths 28% (22% of the
   population), median alive 86.3% -> 80.8%. Later days are deadlier too, from the
   bigger horde, so the first two days' share of all deaths is unchanged (28% -> 27%).
+- **Only a bite, and refuges** (README "Only a bite", "Refuges"): the bitten who don't
+  understand go home or to the hospital and lie down with a fever, a loved one at their
+  side; the broadcast names a hospital and shelters, crowds gather, and some fall when
+  one of them turns. Day-0 deaths 2,829 -> 4,132, day 1 2,989 -> 5,119; days 0-1 now
+  34% of all deaths (27%); median alive 80.8% -> 74.3%; 10 of 12 runs lose a refuge.
 - **Every raid ends in exactly one `raid_end`** (this change): `called_off`
   (the party talks the leader out of it; no new raid talk for 3 days),
   `home`, `home_empty` after a `raid_turn_back` (leader killed, half the party

@@ -34,6 +34,7 @@ from .humans import STAT_NAMES, Humans
 from .social import Social
 from .scarcity import Scarcity
 from .know import Know
+from .refuge import Refuge
 from .mood import Mood
 from .walls import Walls
 from .rule import Rule
@@ -202,6 +203,7 @@ class Sim:
         self.actions = Actions(self)
         self.ai = AI(self)
         self.know = Know(self)
+        self.refuge = Refuge(self)
         self.util = Utilities(self)
         self._dry: dict[int, dict] = {}          # person -> {building: tick} where they found nothing to take
         self.supplies = Supplies(self)
@@ -325,6 +327,8 @@ class Sim:
         self._perceive()
         if self.know.on:
             self.know.tick()
+        if self.refuge.on:
+            self.refuge.tick()
         self._routine()
         self._decide()
         self.actions.tick_walkers()
@@ -2037,6 +2041,8 @@ class Sim:
         zp = int(self.Z.person[z]) if z >= 0 else -1
         self.log.ev("bitten", a=p, z=int(z), bld=int(H.b[p]) if H.b[p] >= 0 else None, timer_min=round(m),
                     x=round(float(H.x[p])), y=round(float(H.y[p])), h=h if h >= 0 else None, zp=zp if zp >= 0 else None)
+        if self.know.on:
+            self.know.on_bitten(p)
 
     def near_miss(self, i: int, n: int) -> None:
         self.H.near_miss[i] += 1
@@ -2240,6 +2246,8 @@ class Sim:
                 self.Z.state[z] = Z_CONTAINED
             self.log.ev("turned", a=p, z=z, bld=b if b >= 0 else None, contained=iso or None,
                         x=round(x), y=round(y), bitten_at=int(H.bitten_tick[p]))
+            if self.refuge.on and b >= 0 and was_inside:
+                self.refuge.on_turned(p, b)
             # whoever is there watches it happen
             if b >= 0 and was_inside:
                 wit = [q for q in self.people_in(b) if not H.asleep[q]]

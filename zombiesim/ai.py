@@ -225,6 +225,12 @@ class AI:
             if c.group is not None and c.gsize > 1 and not sim.actions.confessed[i]:
                 tl = sim.social.get(i, c.group.leader) if not c.leader else 6.0
                 add(A_CONFESS, 1.4 * tl / 5, 0)
+        # a bite they think is only a bite; or sitting with someone who has one (know.py)
+        if sim.know.on:
+            if i in sim.know.shrugged:
+                sim.know.bite_options(i, c, add)
+            elif sim.know.sitting(i):
+                add(A_STAY, 8.0, 0)
 
         # -------------------------------------------- in a vehicle
         if H.mode[i] == M_VEHICLE:
@@ -353,6 +359,9 @@ class AI:
         else:
             # outdoors with nothing chasing: get inside somewhere (a sick man in the street isn't a reason to)
             add(A_STAY, 2.0 + c.danger * (float(kn.cfg.confused_fear) if confused else 1.0), 0)
+        # where the broadcast said to go (refuge.py)
+        if sim.refuge.on:
+            sim.refuge.options(i, c, add, req_out)
         # an enclave's leader away from it heads back to their people (rule.py)
         if c.in_enclave and c.leader and c.group.base_b >= 0 and c.b != c.group.base_b and sim.rule.on:
             add(A_SEEK_SAFE, 8.0 * (1.0 if c.danger < 3 else 0.5), req_out - 1.0, c.group.base_b)

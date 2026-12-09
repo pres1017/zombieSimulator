@@ -297,6 +297,51 @@ deadlier too, about as much. By the end of day 0, 86% are at level 1; by the end
 of day 2, 64% know the rules; by day 6, 96%. With `know.enabled=false` a run is
 exactly as before, byte for byte.
 
+What a level means in practice: seeing someone die and get up teaches it only half
+the time (`saw_turn_p`; otherwise it was a sick man gone wild), and getting away from
+one teaches you they are dangerous but not what a bite does: that takes being told, the
+broadcast, or a second fight.
+
+**Only a bite** (`know.py`, `shrug_p` and on). Bitten before they know what a bite
+means, 85% tell themselves it's only a bite (`shrugs_off`). They want it seen to at a
+clinic or the hospital, or they go home to their family. When the fever comes, 60% of
+the way to turning (`fever_at`), they lie down wherever they are (`fever`), and the
+family member who loves them most sits with them (`sat_with`), on the same floor, when
+they turn. Someone who does know, seeing the fever, recognises it (`recognised_bite`);
+if they come to understand it themselves (`realises_bite`), the older story takes over:
+hide it, confess it, or ask to be shut away.
+
+**Refuges** (`refuge.py`, `refuge:` in the config). Two hours after the alert the
+broadcast names places to go: the hospital, for the hurt, and up to three shelters
+(a school or church), each where the most people within 3 km aren't near one yet.
+Word spreads by broadcast, by people in the same building, and by phone. Who goes:
+
+- more often: the trusting, the frail, families with children, people alone, and the
+  hurt (to the hospital, along with those who think a bite is only a bite)
+- less often: the independent-minded, those who know the rules, people with a full
+  larder, and anyone with the dead in the street
+
+Once there they wait, as told (`reached_refuge`). A place with two of the dead
+inside has fallen (`refuge_fell`, with how and who turned); a day later the toll is
+counted (`refuge_toll`). One that holds stops being on the air after 48 hours
+(`refuge_closed`) and is left a building full of strangers.
+
+East Navarro, 12 seeds, 12 days, with both against the build before them:
+
+| | Before | Now |
+|---|---|---|
+| Deaths, day 0 | 2,829 | 4,132 |
+| Deaths, day 1 | 2,989 | 5,119 |
+| Deaths, days 0-1, share of all | 27% | 34% |
+| Frail share of deaths, days 0-1 / day 4+ | 28% / 23% | 29% / 22% |
+| Median alive at day 12 | 80.8% | 74.3% |
+
+About 1,000 people a run reach a refuge. Ten runs out of twelve lose one, always to
+someone turning inside: 5 to 153 dead of the 14 to 295 who were there. The rest hold
+to the end of the broadcast, typically with about 130 inside. With
+`refuge.enabled=false` (and `know.enabled=false`, which hidden bites are part of) a
+run is exactly as before.
+
 **Children stay with their own** (`Sim._guardians`, every hour). A child under 13
 with a parent or other grown-up of the household in the same building or car is in
 that grown-up's group; one with nobody of their own there is taken in by the group

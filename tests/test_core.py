@@ -285,6 +285,7 @@ def _bitten_pair(s):
     H.knows_bitten[i] = True
     H.turn_tick[i] = s.tick + 10_000
     s.saw_turn[i] = True
+    s.know.level[i] = 2                   # ...knows what a bite means
     return i, L, b, g
 
 
@@ -1863,9 +1864,10 @@ def test_a_fight_lived_through_teaches_and_only_the_taught_go_for_the_head():
     s.know.level[i] = 1
     assert not s.know.head(i) and not s.bite_is_fatal_known(i)
     s.survived_threat(i, 1)
-    assert s.know.level[i] == 2 and s.bite_is_fatal_known(i) and not s.know.head(i)
+    # getting away from one: they're dangerous; what a bite does, nobody has told them yet
+    assert s.know.level[i] == 2 and not s.bite_is_fatal_known(i) and not s.know.head(i)
     s.survived_threat(i, 1)
-    assert s.know.head(i)
+    assert s.know.head(i) and s.bite_is_fatal_known(i)
     assert s.log.counts.get("understands")
 
 
@@ -1891,3 +1893,131 @@ def test_know_switched_off_leaves_understanding_to_the_alert():
     assert not any(o[0] == A_APPROACH for o in s.ai.options(i, s.ai.context(i)))
     s.survived_threat(i, 1)
     assert s.know.level[i] == 0 and not s.bite_is_fatal_known(i)
+
+
+def _bitten_unknowing(s, i=300, wife=301, wife_level=1):
+    """i is bitten without knowing what a bite means, at home with his wife."""
+    H = s.H
+    b = int(s.world.residences[7])
+    H.home[i] = H.home[wife] = b
+    H.hh[wife] = H.hh[i]
+    H.hh_members[H.hh[i]] = list(set(H.hh_members[H.hh[i]]) | {i, wife})
+    for p in (i, wife):
+        s.move_inside(p, b, 0)
+        H.aware[p] = True
+        H.asleep[p] = False
+        H.dependent[p] = False
+        H.mobile[p] = True
+        H.age[p] = 40
+        H.group[p] = -1
+        s.know.level[p] = 1
+    s.know.level[wife] = wife_level
+    s.tick = s.ticks_per_day // 2
+    H.infected[i] = True
+    H.knows_bitten[i] = True
+    H.bitten_tick[i] = s.tick
+    H.turn_tick[i] = s.tick + 100
+    s.know.on_bitten(i)
+    return b
+
+
+def test_a_bite_before_they_understand_is_only_a_bite():
+    s = small_sim(extra=["know.shrug_p=1"])
+    H = s.H
+    i = 300
+    b = _bitten_unknowing(s, i)
+    assert i in s.know.shrugged and s.log.counts.get("shrugs_off") == 1
+    # away from home: they want it seen to, or to get home; hiding it or asking to be locked up doesn't occur to them
+    other = next(int(x) for x in s.world.residences if int(x) != b)
+    s.move_inside(i, other, 0)
+    acts = [o[0] for o in s.ai.options(i, s.ai.context(i))]
+    assert A_SEEK_SAFE in acts and A_CONCEAL not in acts and A_ISOLATE not in acts
+
+
+def test_the_fever_puts_them_to_bed_and_the_family_sits_with_them():
+    s = small_sim(extra=["know.shrug_p=1"])
+    H = s.H
+    i, wife = 300, 301
+    b = _bitten_unknowing(s, i, wife)
+    s.tick += 80                                       # well into the time to turning
+    s.know._bites()
+    assert s.log.counts.get("fever") == 1 and s.log.counts.get("sat_with") == 1
+    assert s.know.carer.get(wife) == i and H.floor[wife] == H.floor[i]
+    s.know._bites()
+    assert H.asleep[i]
+    assert any(o[0] == A_STAY and o[1] >= 8 for o in s.ai.options(wife, s.ai.context(wife)))
+
+
+def test_someone_who_knows_sees_the_fever_for_what_it_is():
+    s = small_sim(extra=["know.shrug_p=1"])
+    i, wife = 300, 301
+    _bitten_unknowing(s, i, wife, wife_level=2)
+    s.tick += 80
+    s.know._bites()
+    s.know._bites()
+    assert s.log.counts.get("recognised_bite") == 1 and i not in s.know.shrugged
+    assert s.bite_is_fatal_known(i)
+    assert A_CONCEAL in [o[0] for o in s.ai.options(i, s.ai.context(i))]
+
+
+def _named(s):
+    s.alert_tick = 0
+    s.tick = int(float(s.cfg.refuge.announce_hours) * 60 / s.dt_min) + 2
+    s.tick += s.tick % 2
+    s.refuge.tick()
+    return s.refuge.places
+
+
+def test_the_broadcast_names_refuges_and_people_go_and_wait_there():
+    s = small_sim(extra=["refuge.min_people=1"])
+    H = s.H
+    places = _named(s)
+    assert places and s.log.counts.get("refuge_named") == len(places)
+    assert any(p["kind"] == "shelter" for p in places.values())
+    i = 300
+    home = int(s.world.residences[3])
+    s.move_inside(i, home, 0)
+    H.aware[i] = True
+    H.group[i] = -1
+    s.refuge.heard[i] = True
+    opts = s.ai.options(i, s.ai.context(i))
+    assert any(o[0] == A_SEEK_SAFE and o[3] in places for o in opts)
+    # once there, they wait as told
+    b = next(b for b, p in places.items() if p["kind"] == "shelter")
+    s.move_inside(i, b, 0)
+    s.tick += 2
+    s.refuge.tick()
+    assert s.log.counts.get("reached_refuge") == 1 and i in places[b]["arrived"]
+    assert any(o[0] == A_STAY and o[1] >= float(s.cfg.refuge.stay) for o in s.ai.options(i, s.ai.context(i)))
+
+
+def test_a_refuge_falls_when_the_dead_are_inside_and_the_toll_is_counted():
+    s = small_sim(extra=["refuge.min_people=1"])
+    H = s.H
+    places = _named(s)
+    b = next(iter(places))
+    i = 300
+    s.move_inside(i, b, 0)
+    H.aware[i] = True
+    s.refuge.on_turned(301, b)
+    for _ in range(2):
+        s.Z.spawn(float(s.world.b["x"][b]), float(s.world.b["y"][b]), b, 0, -1, s.tick)
+    s._recount_zombies()
+    s.tick += 2
+    s.refuge.tick()
+    assert s.log.counts.get("refuge_fell") == 1 and not places[b]["open"]
+    H.alive[i] = False
+    s.tick += int(float(s.cfg.refuge.toll_hours) * 60 / s.dt_min) + 2
+    s.tick += s.tick % 2
+    s.refuge.tick()
+    assert s.log.counts.get("refuge_toll") == 1
+
+
+def test_refuges_switched_off_name_nothing():
+    s = small_sim(extra=["refuge.enabled=false"])
+    assert not s.refuge.on
+    s.alert_tick = 0
+    s.tick = 200
+    s.refuge.heard[:] = True
+    assert not s.refuge.places
+    assert not s.log.counts.get("refuge_named")

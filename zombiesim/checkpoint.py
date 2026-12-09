@@ -124,6 +124,14 @@ def load(path):
     if not hasattr(sim, "know"):
         from .know import Know
         sim.know = Know(sim)
+    if not hasattr(sim.know, "shrugged"):
+        sim.know.shrugged, sim.know.fever, sim.know.carer = {}, set(), {}
+    if not hasattr(sim, "refuge"):
+        from .refuge import Refuge
+        sim.refuge = Refuge(sim)
+    if not hasattr(sim.know, "fight_only"):
+        import numpy as np
+        sim.know.fight_only = np.zeros(sim.H.n, bool)
     if not hasattr(sim.ai, "plan_a"):
         import numpy as np
         n = sim.H.n

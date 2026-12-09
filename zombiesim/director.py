@@ -46,14 +46,17 @@ TURNING = {"death": 10, "bitten": 8, "breach": 7, "left_behind": 7, "held_door":
            "rations": 3, "challenge": 7, "succession": 5, "rule": 4, "courting": 3, "vote": 2,
            "breakdown": 4, "brawl": 4, "talked_down": 3, "together": 4, "breakup": 3,
            "scratched": 4, "scratch_clean": 3, "amputation": 6, "shot_stranger": 6, "mistaken": 8, "raid_repelled": 6,
-           "warned_off": 2, "sniped": 1, "went_to_turned": 9}
+           "warned_off": 2, "sniped": 1, "went_to_turned": 9,
+           "shrugs_off": 4, "fever": 3, "sat_with": 6, "realises_bite": 5, "recognised_bite": 6,
+           "reached_refuge": 3, "refuge_fell": 9}
 TIE = {"bond": 8, "left_behind": 9, "waited_for": 6, "guilt": 8, "found_child": 8, "held_door": 9, "owe": 3,
        "took_in": 4, "refused": 4, "gate": 2, "treated": 3, "led_out": 4, "help": 4, "locked_away": 6,
        "confess": 5, "exiled": 6, "raid": 1.5, "raid_end": 1, "errand": 2, "errand_end": 3, "grief": 8,
        "held_door_end": 8, "trade": 3, "radio_silent": 6, "fight": 5, "clear_end": 4, "special_down": 7,
        "split": 5, "cast_out": 6, "food_missing": 5, "stole_food": 3, "challenge": 7, "succession": 5,
        "courting": 3, "vote": 2, "brawl": 6, "talked_down": 6, "together": 9, "breakup": 7,
-       "amputation": 8, "shot_stranger": 6, "mistaken": 9, "raid_repelled": 4, "warned_off": 3, "went_to_turned": 9}
+       "amputation": 8, "shot_stranger": 6, "mistaken": 9, "raid_repelled": 4, "warned_off": 3, "went_to_turned": 9,
+       "sat_with": 8, "recognised_bite": 7}
 MINOR = {"scavenged", "took_in", "refused", "gate", "owe", "new_leader", "group_leave", "abandon_car", "treated",
          "trust", "learn", "drive", "aware", "group_formed", "radio_help", "waited_for", "stranded"}
 DAY = 288
@@ -493,6 +496,9 @@ class Director:
             "special_down": f"{n(a)} brings down a {e.get('kind') or 'special'}" if a is not None else f"A {e.get('kind') or 'special'} goes down",
             "brute_breach": "A brute breaks in", "bite_clean": f"{n(a)} is bitten and doesn't turn",
             "went_to_turned": f"{n(a)} goes to {n(b)}",
+            "shrugs_off": "Only a bite", "fever": f"{n(a)}'s fever", "sat_with": f"{n(a)} sits with {n(b)}",
+            "realises_bite": f"{n(a)} understands", "recognised_bite": f"{n(a)} sees the fever",
+            "reached_refuge": f"{n(a)} reaches {bld}", "refuge_fell": f"The fall of {e.get('name') or bld}",
         }.get(k, k.replace("_", " ").capitalize())
 
     # ------------------------------------------------------------ 5. why (decisions, second pass)
