@@ -470,6 +470,83 @@ fires or not depending on circumstances rather than on a script.
   moments (repeats already count less) and for arcs that rise and resolve,
   and keep the top list from being ten lives with the same main moment.
 
+## 5. Animals
+
+Today there are dogs (a count per house: they bark at the dead, warn the
+people inside, and someone who understands sound keeps them quiet) and hens
+(a count per farm: they lay for whoever tends them). Nothing else lives in
+the county. Animals never turn; whether the dead go for them is a switch.
+
+- **Kinds.** Pets (dogs, cats), livestock (cattle, horses, pigs, goats,
+  chickens) and game (deer, feral hogs). Herds and flocks are counts on a
+  farm or a pasture, not agents; a dog can belong to a person and go where
+  they go.
+- **`animals.dead_attack`**: `none` (the dead ignore them), `livestock`,
+  or `all`. When the dead do attack them, a herd under attack is a noise
+  and a feast that draws and holds a crowd: a farm can buy its people a
+  night, or bring every one of the dead for miles. Killed animals don't
+  rise.
+- **What they give.** Meat (slaughter, with a carcass that spoils within
+  days without power), milk and eggs while someone tends them, horses
+  instead of fuel, and hunting, where every shot is heard.
+- **What they cost.** A dog that barks in a hiding place; cattle bawling
+  when nobody milks or waters them; stock breaking through fences onto the
+  roads; pets left behind, then packs of them gone feral.
+- **Attachment.** People go back for the dog, won't leave without the
+  horse, and grieve them; a dog can hold off one of the dead long enough
+  for a child to get away.
+- **Viewer.** Herds drawn on their pasture, a dog at its owner's heel.
+
+## 6. Building interiors
+
+Today a building is a set of floors: people and the dead are on a floor,
+a fight is everyone on that floor, and the viewer lays the figures out in a
+grid. So you can't tell the bedroom from the gym, and "locked in a room" or
+"sits at their bedside" has nowhere to happen.
+
+- **Rooms.** Generated from the footprint and the building type: a house
+  has a kitchen, a living room, bedrooms and a bathroom; a school has
+  classrooms off a hallway and a gym; a hospital has wards, an ER and a
+  stairwell; a church a nave and a back room. Doors, stairs and windows join
+  them.
+- **Mechanics that need them.** Locking someone in (isolation, the bitten);
+  hiding in a closet or under the stairs; barricading one room while the
+  dead have the rest of the house; a fight in one room, not the whole floor;
+  sound and sight through doors; the gym of a refuge falling while the
+  classrooms hold; a fever in the back bedroom.
+- **Cheap by default.** Rooms only matter where the dead are inside or a
+  crowd is gathered: keep floor-level bookkeeping everywhere else and
+  switch a building to rooms when it gets interesting.
+- **Viewer.** Click or zoom into a building for a floor plan: rooms, who
+  is in each, the dead, doors open or shut, barricades.
+- **Story.** Events name the room ("in the back bedroom of the Reed
+  house"), and the director can stage a scene inside.
+
+## 7. Ranged combat: what's there and what isn't
+
+There:
+- **Fire before contact.** Out in the open, the armed with nerve shoot at the
+  dead closing on them, a round for every ~40 m, with range penalties and
+  less sight at night (`combat.approach`).
+- **Keeping watch.** Rifles on roofs, at windows and at roadblocks, with
+  line of sight through roofs, trees and fences (`watch.py`, `sight.py`).
+  They pick targets (the dead coming for the building, brutes, howlers
+  first), and every shot is heard for kilometres and draws more of the dead.
+- **People against people.** Raids met at the door, sentries warning off or
+  shooting strangers, a guard at dusk taking a bloodied survivor for one of
+  the dead, skirmishes that close from range (`gunfight.py`).
+- **The dice.** Shots a round, magazines and reloads, penetration against
+  armour, range bands, carried ammo. Aiming for the head comes from
+  knowing to (`know.py`).
+
+Not there yet:
+- Stray rounds: a miss in a crowded room never hits anyone else.
+- Shooting from a moving car, or at one.
+- Choosing a quiet weapon to avoid drawing the dead (the sound is modelled;
+  the choice isn't).
+- Shooting down a hallway or across a room (needs interiors, section 6).
+- Hunting (needs animals, section 5).
+
 ## Suggested order
 
 0. **Normal life, scarcity and how groups are run** (the section above, in
