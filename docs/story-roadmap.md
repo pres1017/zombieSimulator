@@ -31,6 +31,13 @@ same check.
 
 - **Confession loop** and **flee <-> go_rural flip-flop** (`289a531`).
 - **Story miner**: repeated moments count less (`289a531`).
+- **Brains that empty out**: people keep a plan through running and hiding,
+  remember where the dead drove them off and lie low until they move on (`mind:`,
+  README "A plan, and a memory of where the dead were"). East Navarro, 12 seeds,
+  12 days: A>B>A flips within an hour 111 -> 52 per 1,000 decisions, person-days
+  with 4+ flips 2,903 -> 960, median alive 85.7% -> 86.3% (outbreak strength
+  unchanged). What is left is mostly the dead coming back to the door: run, settle,
+  run again.
 - **Every raid ends in exactly one `raid_end`** (this change): `called_off`
   (the party talks the leader out of it; no new raid talk for 3 days),
   `home`, `home_empty` after a `raid_turn_back` (leader killed, half the party
