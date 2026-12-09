@@ -218,6 +218,41 @@ the door if the way looks clear (nothing pressing on the building, few of the
 dead nearby), otherwise into a room to hide. People sitting tight or following
 their leader are not pushed out.
 
+**A plan, and a memory of where the dead were** (`ai.py`, `mind:` in the config).
+Without these, every re-think started from a blank slate: someone driven out of a
+house by the dead was clear of them five minutes later, chose the same errand
+again, walked back into the same dead, ran, and so on every few minutes, for
+hours. Now:
+
+- Their last considered choice (and where it was taking them) is their *plan*.
+  Running, fighting, freezing or hiding from the dead on top of them interrupts
+  the plan without replacing it; once they are clear, the plan is what they weigh
+  everything else against, headed for the same place.
+- A plan made in the last 3 hours (`plan_hold_hours`) is kept unless something
+  else scores 1.6 times as much (`keep_ratio`); an older one is open to second
+  thoughts, so the slow drift towards leaving town still happens. Going straight
+  back to a plan they gave up in the last 3 hours (`return_hours`) takes the same
+  margin. Hiding from a siege with none of the dead inside yet counts as a plan.
+- Driven off by the dead, they remember the spot. For 2 hours (`scare_hours`,
+  doubled each time it happens at the same spot, up to 8) they avoid the doors
+  right where the dead were and the place they were headed if it is close to
+  them; and while they are within 250 m of the spot they *lie low*: going back
+  out is worth an eighth as much, and staying put to wait them out is a choice in
+  itself, food or no food. Their plan waits too and is picked up after. Real
+  thirst, or a young child of theirs out there, still gets them moving (a parent
+  less eagerly each time they are driven back). People on an errand for others
+  wait the same way before setting out again.
+- They don't head straight back to the place they just left on purpose, unless
+  it is home or their group's base. This stops the ping-pong between two places
+  that each look better from the other.
+- A follower whose leader is getting everyone out keeps with the leader instead
+  of running off alone. Someone who has started to hide or run doesn't lock up
+  again for two hours.
+
+`zombiesim mine --person N` folds any remaining quick back-and-forth into one
+line ("Goes back and forth (flee / stay), 5 times, until 18:20"). With
+`mind.enabled=false` decisions are made exactly as before, byte for byte.
+
 **Children stay with their own** (`Sim._guardians`, every hour). A child under 13
 with a parent or other grown-up of the household in the same building or car is in
 that grown-up's group; one with nobody of their own there is taken in by the group

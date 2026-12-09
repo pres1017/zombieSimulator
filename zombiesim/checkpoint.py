@@ -121,6 +121,22 @@ def load(path):
         sim.wounds = Wounds(sim)
     if not hasattr(sim, "_shun"):
         sim._shun = {}
+    if not hasattr(sim.ai, "plan_a"):
+        import numpy as np
+        n = sim.H.n
+        sim.ai.plan_a = np.full(n, -1, np.int8)
+        sim.ai.plan_t = np.full(n, -1, np.int32)
+        sim.ai.plan_tick = np.full(n, -10**6, np.int32)
+        sim.ai.paused = np.zeros(n, bool)
+        sim.ai.left_b = np.full(n, -1, np.int32)
+        sim.ai.prev_a = np.full(n, -1, np.int8)
+        sim.ai.prev_t = np.full(n, -1, np.int32)
+        sim.ai.prev_tick = np.full(n, -10**6, np.int32)
+        sim.ai.left_t = np.full(n, -10**6, np.int32)
+        sim.ai.scare_x = np.zeros(n, np.float32)
+        sim.ai.scare_y = np.zeros(n, np.float32)
+        sim.ai.scare_t = np.full(n, -10**6, np.int32)
+        sim.ai.scare_n = np.zeros(n, np.int8)
     if not hasattr(sim, "_door_logged"):
         sim._door_logged = {}
     if not hasattr(sim, "mood"):

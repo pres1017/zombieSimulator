@@ -1728,3 +1728,82 @@ def test_walkers_turn_back_from_a_door_the_dead_are_milling_around():
     assert not H.moving[p] and H.target_b[p] == -1
     assert b in (s.refused_for(p) or ())
     assert not s.shelter_ok(p, b) or b in s.refused_for(p)
+
+
+
+def _hungry_at_home(s, i=300):
+    H = s.H
+    b = int(s.world.residences[5])
+    s.move_inside(i, b, 0)
+    H.aware[i] = True
+    H.nerve[i] = 9
+    H.fear[i] = 0.0
+    H.food[i] = 0.0                        # hungry, and nothing in the house: going out for supplies is on the list
+    s.world.b["food"][b] = 0
+    H.group[i] = -1
+    s.tick = 3 * s.ticks_per_day
+    return b
+
+
+def test_driven_off_by_the_dead_they_lie_low_and_keep_clear_of_the_spot_for_a_while():
+    from zombiesim.ai import OUTDOOR_MOVES
+    s = small_sim()
+    H = s.H
+    i = 300
+    b = _hungry_at_home(s, i)
+    out = lambda: {o[0]: o[1] for o in s.ai.options(i, s.ai.context(i))}  # noqa: E731
+    calm = out()
+    assert any(a in OUTDOOR_MOVES for a in calm)
+    s.ai.scared(i, s.ai.context(i))
+    assert b in (s.refused_for(i) or ())             # the doors around where it happened
+    low = out()
+    assert low[A_STAY] >= 3.5                         # waiting them out, food or no food
+    assert all(low[a] <= calm[a] * 0.13 for a in calm if a in OUTDOOR_MOVES)
+    hold = s.ai.scare_hold(i)
+    s.ai.scared(i, s.ai.context(i))                   # driven off the same spot again: longer
+    assert s.ai.scare_n[i] == 2 and s.ai.scare_hold(i) == 2 * hold
+    s.tick += s.ai.scare_hold(i) + 1
+    after = out()
+    assert b not in (s.refused_for(i) or ())
+    assert all(after[a] > low[a] * 5 for a in after if a in OUTDOOR_MOVES and a in low)
+
+
+def test_a_plan_survives_running_from_the_dead():
+    s = small_sim()
+    H = s.H
+    i = 300
+    _hungry_at_home(s, i)
+    x = s.find_supplies(i)
+    assert x >= 0
+    s.ai.plan_a[i], s.ai.plan_t[i], s.ai.plan_tick[i] = A_SCAVENGE, x, s.tick
+    for _ in range(8):
+        H.action[i], H.target_b[i] = A_FLEE, -1   # ran, and the dead are gone now
+        H.decide_now[i] = True
+        s.ai.decide(i)
+        assert H.action[i] == A_SCAVENGE and H.target_b[i] == x
+
+
+def test_they_do_not_head_straight_back_to_the_place_they_just_left():
+    s = small_sim()
+    H = s.H
+    i = 300
+    _hungry_at_home(s, i)
+    y = int(s.world.residences[40])
+    c = s.ai.context(i)
+    opts = [(A_SEEK_SAFE, 5.0, 0.0, y), (A_STAY, 2.0, 0.0, -1)]
+    assert s.ai._settle(i, c, opts, True)[0][1] == 5.0
+    s.ai.left_b[i], s.ai.left_t[i] = y, s.tick
+    assert s.ai._settle(i, c, opts, True)[0][1] == 1.5
+    H.home[i] = y                                     # home is another matter
+    assert s.ai._settle(i, s.ai.context(i), opts, True)[0][1] == 5.0
+
+
+def test_mind_switched_off_keeps_no_plan_and_no_scare():
+    s = small_sim(extra=["mind.enabled=false"])
+    H = s.H
+    i = 300
+    _hungry_at_home(s, i)
+    for _ in range(4):
+        H.decide_now[i] = True
+        s.ai.decide(i)
+    assert s.ai.plan_a[i] == -1 and s.ai.scare_t[i] < 0 and not s.ai.mind_on

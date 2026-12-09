@@ -915,6 +915,33 @@ def collapse_doors(items: list, pid: int, names: dict, gz) -> list:
     return out
 
 
+def collapse_dither(items: list, gz) -> list:
+    """Fold a quick back-and-forth between the same few choices (run, go back, run again) into one line."""
+    out, run = [], []
+
+    def flush():
+        if len(run) < 4:
+            out.extend(run)
+        else:
+            picks = list(dict.fromkeys(r["e"]["pick"] for r in run))
+            out.append({**run[0], "k": "dither",
+                        "text": f"Goes back and forth ({' / '.join(p.replace('_', ' ') for p in picks)}), "
+                                f"{len(run)} times, until {gz.clock(run[-1]['t']).strip()}."})
+        run.clear()
+
+    for it in items:
+        if it["k"] == "decide":
+            picks = {r["e"]["pick"] for r in run} | {it["e"]["pick"]}
+            if run and (it["t"] - run[-1]["t"] > 12 or len(picks) > 3):
+                flush()
+            run.append(it)
+        else:
+            flush()
+            out.append(it)
+    flush()
+    return out
+
+
 def print_life(run_dir: Path, pid: int) -> None:
     run_dir = Path(run_dir)
     gz = Gazetteer(run_dir)
@@ -952,7 +979,7 @@ def print_life(run_dir: Path, pid: int) -> None:
         s = _sentence(e, pid, gz, names)
         if s:
             items.append({"t": e["t"], "k": e["k"], "text": s, "e": e})
-    for it in collapse_doors(items, pid, names, gz):
+    for it in collapse_dither(collapse_doors(items, pid, names, gz), gz):
         print(f"  {gz.clock(it['t'])}  {it['text']}")
     if kills_day:
         print("  kills by day: " + ", ".join(f"day {d}: {n}" for d, n in sorted(kills_day.items())))

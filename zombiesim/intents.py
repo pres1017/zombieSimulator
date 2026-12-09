@@ -369,6 +369,9 @@ class Intents:
             if H.mode[p] == M_INSIDE and H.b[p] == tgt:
                 self.arrived(p, tgt)
                 continue
+            # driven off by the dead on the way: they wait for them to move off before setting out again
+            if sim.ai.mind_on and (sim.ai.lying_low(p) or tgt in (sim.refused_for(p) or ())):
+                continue
             e["detours"] += 1
             if e["detours"] > 10:
                 self.close(p, "gave_up")

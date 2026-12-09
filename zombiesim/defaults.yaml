@@ -430,6 +430,21 @@ rule:                             # how a group is run (rule.py)
   shaken_days: 5                  # a leader who loses people on a raid looks weak this long
   away_days: 3                    # an enclave whose leader hasn't been home this long (not raiding) picks another
 
+mind:                             # people keep a plan, and remember where the dead drove them off (ai.py)
+  enabled: true
+  keep_ratio: 1.6                 # calm: something else must look this much better before they change plans...
+  plan_hold_hours: 3              # ...made this lately (an older plan is weighed against the rest as before)
+  keep_ratio_danger: 1.3          # running or hiding: the same, between those choices
+  return_hours: 3                 # a plan given up this lately takes as much again to go back to
+  scare_radius_m: 40              # doors this close to where the dead drove them off are avoided (and where
+  scare_plan_m: 150               #   they were headed, if it is this close to them)...
+  scare_hours: 2                  # ...for this long, doubled each time it happens at the same spot...
+  scare_max_hours: 8              # ...up to this
+  lie_low: 0.12                   # going back out, while the dead that drove them off are still about
+  lie_low_m: 250                  # ...meaning within this far
+  wait_out: 3.5                   # how much staying put to wait them out is worth then, food or no food
+  freeze_after_ticks: 24          # someone who has started to hide or run doesn't freeze again for this long
+
 story:
   near_miss_m: 20
   trust_log_threshold: 1.5

@@ -17,6 +17,8 @@ from .constants import *  # noqa: F403
 
 OUTDOOR_MOVES = (A_REUNITE, A_EVACUATE, A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL,
                  A_JOIN, A_RESCUE, A_GUARD)
+# what someone does because the dead are on them: these interrupt a plan, they don't replace it
+REACTIVE = (A_FLEE, A_FIGHT, A_HIDE, A_FREEZE, A_LURE, A_HELP, A_BUNKER)
 
 
 def _weighted_pick(rng, scores: list, T: float) -> int:
@@ -55,6 +57,73 @@ class AI:
         self.last_b = np.full(n, -2, np.int32)        # where they were at their last full decision
         self.last_bucket = np.full(n, -1, np.int8)    # how close the dead were then
         self.last_log = np.full(n, -10**6, np.int32)  # when their last decision was logged
+        # what they mean to do, kept through running and hiding (mind block)
+        self.plan_a = np.full(n, -1, np.int8)
+        self.plan_t = np.full(n, -1, np.int32)
+        self.plan_tick = np.full(n, -10**6, np.int32)  # when they settled on it
+        self.paused = np.zeros(n, bool)                # staying put only to wait out the dead: the plan still stands
+        self.prev_a = np.full(n, -1, np.int8)          # the plan they last gave up for another, and when
+        self.prev_t = np.full(n, -1, np.int32)
+        self.prev_tick = np.full(n, -10**6, np.int32)
+        self.left_b = np.full(n, -1, np.int32)         # the place they last set out from on purpose, and when
+        self.left_t = np.full(n, -10**6, np.int32)
+        # where the dead last drove them off, when, and how many times running at that spot
+        self.scare_x = np.zeros(n, np.float32)
+        self.scare_y = np.zeros(n, np.float32)
+        self.scare_t = np.full(n, -10**6, np.int32)
+        self.scare_n = np.zeros(n, np.int8)
+
+    @property
+    def mind_on(self) -> bool:
+        return bool(self.sim.cfg.get("mind", {}).get("enabled", False))
+
+    def scare_hold(self, i: int) -> int:
+        """Ticks a scare at this spot keeps them away: longer each time they are driven off it."""
+        m = self.sim.cfg.mind
+        h = min(float(m.scare_max_hours), float(m.scare_hours) * 2 ** max(0, int(self.scare_n[i]) - 1))
+        return int(h * 60 / self.sim.dt_min)
+
+    def scared(self, i: int, c: Ctx) -> None:
+        """Driven off by the dead: remember the spot, and keep away from the doors around it for a while."""
+        sim = self.sim
+        H = sim.H
+        wb = sim.world.b
+        m = sim.cfg.mind
+        x, y = float(H.x[i]), float(H.y[i])
+        if c.inside and (c.z_floor > 0 or c.z_bld > 0 or c.breached):
+            sx, sy = float(wb["x"][c.b]), float(wb["y"][c.b])
+        else:
+            cen = sim.zombie_centroid(x, y, 150.0)
+            sx, sy = cen if cen is not None else (x, y)
+        r = float(m.scare_radius_m)
+        again = (sim.tick - int(self.scare_t[i]) < self.scare_hold(i) + int(sim.ticks_per_day // 4)
+                 and math.hypot(sx - float(self.scare_x[i]), sy - float(self.scare_y[i])) < 1.5 * r)
+        self.scare_n[i] = min(4, int(self.scare_n[i]) + 1) if again else 1
+        self.scare_x[i], self.scare_y[i], self.scare_t[i] = sx, sy, sim.tick
+        until = sim.tick + self.scare_hold(i)
+        keep = int(sim.actions.flee_to[i])
+        shun = sim._shun.setdefault(i, {})
+        doors = list(sim.world.b_tree.query_ball_point((sx, sy), r))
+        # and where they were headed, if that is where the dead are
+        pt = int(self.plan_t[i])
+        if pt >= 0 and math.hypot(float(wb["x"][pt]) - sx, float(wb["y"][pt]) - sy) < float(m.scare_plan_m):
+            doors.append(pt)
+        for b in doors:
+            if b != keep and shun.get(b, 0) < until:
+                shun[b] = until
+
+    def _low(self, i: int, c: Ctx) -> bool:
+        """Lying low: where they are is no worse (no dead inside, door unbroken; or out in the open, heading
+        for cover), and the dead that drove them off are still about."""
+        return c.z_bld == 0 and not c.breached and self.lying_low(i)
+
+    def lying_low(self, i: int) -> bool:
+        """The dead that drove them off are still about: recent, and close to where they are now."""
+        if self.sim.tick - int(self.scare_t[i]) >= self.scare_hold(i):
+            return False
+        H = self.sim.H
+        return math.hypot(float(H.x[i]) - float(self.scare_x[i]), float(H.y[i]) - float(self.scare_y[i])) \
+            < float(self.sim.cfg.mind.lie_low_m)
 
     # ------------------------------------------------------------ context
     def context(self, i: int) -> Ctx:
@@ -180,7 +249,13 @@ class AI:
         if c.group is not None and not c.leader:
             L = c.group.leader
             tl = sim.social.get(i, L)
-            add(A_FOLLOW, 4.0 * (0.4 + tl / 6), 0)
+            fs = 4.0 * (0.4 + tl / 6)
+            if self.mind_on:
+                if c.close and sim.actions.tow[i] == L and H.moving[L]:
+                    fs = max(fs, 6.0 + c.close)          # the leader is getting them out: keep with them
+                elif H.b[L] != c.b and self._low(i, c):
+                    fs *= 0.25         # they ran, and the leader is back where the dead were (see _settle)
+            add(A_FOLLOW, fs, 0)
             if not H.dependent[i] and H.age[i] >= 13:
                 add(A_LEAVE_GROUP, max(0.0, (4.5 - tl)) * 0.6 * (1 + float(H.independence[i]) / 8), 2.5)
             # a child of theirs somewhere else in the county: no leader keeps a parent from going to get them
@@ -199,7 +274,7 @@ class AI:
                     urgent = max(thirst / 1.5 if dry else 0.0, (hunger - 1.0) / 3.0 if empty else 0.0)
                     add(A_SCAVENGE, 4.0 + 6.0 * min(1.5, urgent), max(0.5, 2.0 + c.danger * 0.9 - 2.0 * urgent),
                         lambda: sim.find_supplies(i, water=dry))
-            return opts
+            return self._settle(i, c, opts, H.b[L] != c.b) if self.mind_on else opts
 
         # -------------------------------------------- immediate danger
         if c.close > 0 or (c.inside and c.z_bld > 0 and c.z_floor > 0):
@@ -211,7 +286,10 @@ class AI:
             add(A_HIDE, 2.5 * (1 + max(0.0, 6 - ne) / 4) * (1.2 if c.inside else 0.5) * (1.5 if stuck and not bolt else 1.0),
                 0.0 if stuck else 1.0)
             if ne < 2.5:
-                add(A_FREEZE, (2.5 - ne) * 3.5 * (0.15 if stuck else 1.0), 0)
+                # once they have started to hide or run, they don't lock up again straight away
+                moving_on = self.mind_on and int(H.action[i]) in (A_HIDE, A_FLEE, A_FIGHT) \
+                    and sim.tick - int(H.action_tick[i]) < int(sim.cfg.mind.freeze_after_ticks)
+                add(A_FREEZE, (2.5 - ne) * 3.5 * (0.15 if (stuck or moving_on) else 1.0), 0)
             if c.inside and int(wb["child"][c.b]) >= 0 and sim.zombies_on_floor(c.b, 0) == 0:
                 add(A_BUNKER, 3.0 * bravado * (1.4 - nerve / 15), 1.5, int(wb["child"][c.b]))
             # help others get out
@@ -364,10 +442,56 @@ class AI:
             add(A_RESCUE, s, 5.0, tb)
 
         # just ran from the dead: shaken, in no hurry to go back out there (unless this place is no refuge)
+        if self.mind_on:
+            return self._settle(i, c, opts, True)
         if sim.tick - int(sim.actions.fled_tick[i]) < self.SHAKEN_TICKS and c.z_bld == 0 and not c.breached:
             opts = [(o[0], o[1] * 0.35, o[2], o[3]) if o[0] in OUTDOOR_MOVES else o for o in opts]
-
         return opts
+
+    def _settle(self, i: int, c: Ctx, opts: list, may_wait: bool) -> list:
+        """After running from the dead: shaken, in no hurry to go back out (unless this place is no refuge);
+        and while the dead that drove them off are still about, they lie low and wait for them to move off.
+        The doors around where it happened (their own, even) can wait until then."""
+        sim = self.sim
+        H = sim.H
+        safe_here = c.z_bld == 0 and not c.breached
+        shaken = sim.tick - int(sim.actions.fled_tick[i]) < self.SHAKEN_TICKS and safe_here
+        low = self._low(i, c)
+        refused = sim.refused_for(i) or ()
+        dire = float(H.thirst[i]) > 1.2 or float(H.hunger[i]) > 3.0
+        # what they gave up lately for something else: going straight back to it takes more than a near thing
+        back = int(self.prev_a[i]) if (sim.tick - int(self.prev_tick[i]) < float(sim.cfg.mind.return_hours) * 60 / sim.dt_min
+                                       and not self._danger_now(c)) else -1
+        back_t = int(self.prev_t[i])
+        keep = float(sim.cfg.mind.keep_ratio)
+        base = float(sim.cfg.mind.lie_low) if low else 0.35 if shaken else 1.0
+        wait = float(sim.cfg.mind.wait_out)
+        n = max(1, int(self.scare_n[i]))
+        # the place they just left on purpose isn't somewhere to go straight back to (home and the group's base are)
+        left = int(self.left_b[i]) if sim.tick - int(self.left_t[i]) < sim.ticks_per_day // 2 else -1
+        if left >= 0 and (left == c.home or (c.group is not None and left == c.group.base_b)):
+            left = -1
+        out = []
+        for a, s, req, t in opts:
+            if a in OUTDOOR_MOVES:
+                f = base
+                if left >= 0 and not callable(t) and t == left:
+                    f *= 0.3
+                if a == A_SCAVENGE and dire:
+                    f = max(f, 0.5)
+                elif a == A_REUNITE and c.child_apart:
+                    f = max(f, 0.5 / n)          # a parent goes again, but not straight back into them every time
+                if not callable(t) and t >= 0 and t in refused:
+                    f *= 0.1
+                s *= f
+            elif low and a == A_STAY:
+                s = max(s, wait)
+            if a == back and (callable(t) or t < 0 or t == back_t):
+                s /= keep
+            out.append((a, s, req, t))
+        if low and may_wait and wait > 0 and not any(o[0] == A_STAY for o in out):
+            out.append((A_STAY, wait, 0.0, -1))  # waiting them out is a choice in itself, food or no food
+        return out
 
     # what fed the decision, as one compact list (see WHY_FIELDS); the viewer turns it into words
     WHY_FIELDS = ("close", "near", "far", "pressure", "dead_inside", "food_days", "water_days", "hunger",
@@ -425,6 +549,55 @@ class AI:
             return False
         # every third time, think it through anyway (loneliness, rumors, the urge to move on)
         return sim.rng.random() < 0.67
+
+    @staticmethod
+    def _danger_now(c: Ctx) -> bool:
+        return c.close > 0 or (c.inside and c.z_floor > 0)
+
+    def _incumbent(self, c: Ctx, i: int, cur: int, cur_t: int):
+        """What they mean to be doing: their plan, while they run, hide or wait for the dead to move off."""
+        if (cur in REACTIVE or (cur == A_STAY and self.paused[i])) and not self._danger_now(c) and self.plan_a[i] >= 0:
+            return int(self.plan_a[i]), int(self.plan_t[i])
+        return cur, cur_t
+
+    def _keep(self, i: int, c: Ctx, avail: list, inc_a: int, inc_t: int):
+        """The option that carries on with what they meant to do, if nothing else now looks clearly better.
+        Running or hiding from the dead interrupts a plan without replacing it: once they are clear of them,
+        the plan is what they weigh against everything else, not a blank slate."""
+        sim = self.sim
+        m = sim.cfg.mind
+        if inc_a < 0:
+            return None
+        if self._danger_now(c):
+            if inc_a not in REACTIVE:
+                return None              # the dead are right here: every choice is weighed afresh
+            ratio = float(m.keep_ratio_danger)
+        else:
+            # only a plan made lately is held to; an older one is open to second thoughts, as ever
+            if (inc_a, inc_t) != (int(self.plan_a[i]), int(self.plan_t[i])) \
+                    or sim.tick - int(self.plan_tick[i]) >= float(m.plan_hold_hours) * 60 / sim.dt_min:
+                return None
+            if inc_a in OUTDOOR_MOVES and self._low(i, c):
+                return None              # not back out there while the dead that drove them off are about
+            ratio = float(m.keep_ratio)
+        ratio /= float(sim.cfg.humans.commitment)    # the scores already carry the usual bonus for carrying on
+        refused = sim.refused_for(i) or ()
+        mine, other = None, 0.0
+        for o in avail:
+            a, s, req, t = o
+            if a == inc_a and mine is None:
+                if callable(t):
+                    # the place they were already headed, unless they are there or it has been ruled out
+                    if inc_t >= 0 and inc_t != c.b and inc_t not in refused:
+                        mine = (a, s, req, inc_t)
+                        continue
+                elif t < 0 or t == inc_t:
+                    mine = o
+                    continue
+            other = max(other, s)
+        if mine is not None and mine[1] * ratio >= other:
+            return mine
+        return None
 
     # ------------------------------------------------------------ choose
     def decide(self, i: int) -> None:
@@ -487,8 +660,10 @@ class AI:
             return
         ne = c.ne
         cur, cur_t = int(H.action[i]), int(H.target_b[i])
+        mind = self.mind_on
+        inc, inc_t = self._incumbent(c, i, cur, cur_t) if mind else (cur, cur_t)
         bonus = float(sim.cfg.humans.commitment)
-        opts = [(o[0], o[1] * bonus, o[2], o[3]) if (o[0] == cur and (callable(o[3]) or o[3] < 0 or o[3] == cur_t))
+        opts = [(o[0], o[1] * bonus, o[2], o[3]) if (o[0] == inc and (callable(o[3]) or o[3] < 0 or o[3] == inc_t))
                 else o for o in opts]
         # out on a clearing party: they came to fight, unless the crowd is far bigger than they bargained for
         g = sim.social.groups.get(int(H.group[i])) if H.group[i] >= 0 else None
@@ -503,7 +678,8 @@ class AI:
             avail = [min(opts, key=lambda o: o[2])]
         T = float(sim.cfg.humans.choice_temperature)
         top = max(avail, key=lambda o: o[1])
-        while True:
+        kept = self._keep(i, c, avail, inc, inc_t) if mind else None
+        while kept is None:
             k = _weighted_pick(sim.rng, [o[1] for o in avail], T)
             a, s, req, tgt = avail[k]
             if callable(tgt):
@@ -519,6 +695,8 @@ class AI:
                     continue
                 avail[k] = (a, s, req, tgt)
             break
+        if kept is not None:
+            a, s, req, tgt = kept
         H.decisions[i] += 1
         odd = s < 0.5 * top[1]
         if odd:
@@ -537,6 +715,21 @@ class AI:
                        ne=round(ne, 1), fear=round(float(H.fear[i]), 1), danger=round(c.danger, 1), odd=odd or None,
                        w=self.why(i, c) if sim.cfg.run.log_why else None)
         sim.actions.start(i, a, tgt)
+        if mind:
+            if a == A_FLEE and (c.close > 0 or c.pressure > 0 or c.z_floor > 0):
+                self.scared(i, c)
+            elif a == A_STAY and self.plan_a[i] in OUTDOOR_MOVES and self._low(i, c):
+                self.paused[i] = True        # waiting them out; what they meant to do still stands
+            elif a not in REACTIVE or (a == A_HIDE and not self._danger_now(c)):
+                # (hiding from a siege, with none of them inside yet, is a way of sitting it out: a plan)
+                if a != self.plan_a[i] or tgt != self.plan_t[i]:
+                    if self.plan_a[i] >= 0:
+                        self.prev_a[i], self.prev_t[i], self.prev_tick[i] = self.plan_a[i], self.plan_t[i], sim.tick
+                    self.plan_tick[i] = sim.tick
+                    if a in OUTDOOR_MOVES and c.inside and tgt != c.b:
+                        self.left_b[i], self.left_t[i] = c.b, sim.tick
+                self.plan_a[i], self.plan_t[i] = a, tgt
+                self.paused[i] = False
         # when to think again
         if c.close > 0 or c.pressure > 0 or c.z_bld > 0 or a in (A_FIGHT, A_FLEE, A_FREEZE):
             nxt = sim.cfg.humans.decide_interval_alert_ticks
