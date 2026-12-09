@@ -236,11 +236,12 @@ hours. Now:
 - Driven off by the dead, they remember the spot. For 2 hours (`scare_hours`,
   doubled each time it happens at the same spot, up to 8) they avoid the doors
   right where the dead were and the place they were headed if it is close to
-  them; and while they are within 250 m of the spot they *lie low*: going back
+  them; and while they are within 250 m of where they ran from, in a place with
+  none of the dead inside (a broken door included), they *lie low*: going back
   out is worth an eighth as much, and staying put to wait them out is a choice in
   itself, food or no food. Their plan waits too and is picked up after. Real
-  thirst, or a young child of theirs out there, still gets them moving (a parent
-  less eagerly each time they are driven back). People on an errand for others
+  hunger or thirst, or a young child of theirs out there, still gets them moving,
+  less eagerly each time they are driven back. People on an errand for others
   wait the same way before setting out again.
 - They don't head straight back to the place they just left on purpose, unless
   it is home or their group's base. This stops the ping-pong between two places

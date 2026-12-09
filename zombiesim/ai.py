@@ -116,9 +116,9 @@ class AI:
                 shun[b] = until
 
     def _low(self, i: int, c: Ctx) -> bool:
-        """Lying low: where they are is no worse (no dead inside, door unbroken; or out in the open, heading
-        for cover), and the dead that drove them off are still about."""
-        return c.z_bld == 0 and not c.breached and self.lying_low(i)
+        """Lying low: where they are has none of the dead inside it (even with the door broken; or out in the
+        open, heading for cover), and the dead that drove them off are still about."""
+        return c.z_bld == 0 and self.lying_low(i)
 
     def lying_low(self, i: int) -> bool:
         """The dead that drove them off are still about: recent, and they are still near where they ran from."""
@@ -481,7 +481,7 @@ class AI:
                 if left >= 0 and not callable(t) and t == left:
                     f *= 0.3
                 if a == A_SCAVENGE and dire:
-                    f = max(f, 0.5)
+                    f = max(f, 0.5 / n)          # hunger and thirst win out, if less so each time they're driven back
                 elif a == A_REUNITE and c.child_apart:
                     f = max(f, 0.5 / n)          # a parent goes again, but not straight back into them every time
                 if not callable(t) and t >= 0 and t in refused:
