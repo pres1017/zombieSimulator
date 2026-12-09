@@ -38,6 +38,13 @@ same check.
   with 4+ flips 2,903 -> 960, median alive 85.7% -> 86.3% (outbreak strength
   unchanged). What is left is mostly the dead coming back to the door: run, settle,
   run again.
+- **Not knowing what they are**: understanding spreads person to person,
+  by phone and by a vague-then-clear broadcast; the confused go up to the
+  dead, people go to turned loved ones, and the frail are easier prey (`know:`,
+  README "Not knowing what they are"). East Navarro, 12 seeds, 12 days: day-0
+  deaths 2,447 -> 2,829, frail share of day-0 deaths 28% (22% of the
+  population), median alive 86.3% -> 80.8%. Later days are deadlier too, from the
+  bigger horde, so the first two days' share of all deaths is unchanged (28% -> 27%).
 - **Every raid ends in exactly one `raid_end`** (this change): `called_off`
   (the party talks the leader out of it; no new raid talk for 3 days),
   `home`, `home_empty` after a `raid_turn_back` (leader killed, half the party

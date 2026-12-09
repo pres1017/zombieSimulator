@@ -254,6 +254,49 @@ hours. Now:
 line ("Goes back and forth (flee / stay), 5 times, until 18:20"). With
 `mind.enabled=false` decisions are made exactly as before, byte for byte.
 
+**Not knowing what they are** (`know.py`, `know:` in the config). Understanding
+used to be a switch: half an hour after the emergency alert the whole county knew
+a bite turns you, and soon after that everyone aimed for the head. Now each person
+has a level of their own:
+
+| Level | What they think | What they do |
+|---|---|---|
+| 0 | nothing has happened | carry on |
+| 1 | something is wrong: sick people, a riot, a man gone mad and biting | go up to one to help, talk it down or hold it down (`approach`); much less inclined to run, hide, freeze, or sit tight with one in the room; don't know a bite is fatal |
+| 2 | they are dangerous, and the bitten turn | keep away, run, lock the door |
+| 3 | the rules: only the head stops them | shoot and strike for the head |
+
+They learn it:
+
+- **by seeing it**: someone dying and getting up again (2); living through a fight
+  with one (2; a second time, or putting one down, 3)
+- **from each other**: talk with whoever is in the same building, a step at a time
+  (`talk_p`); family on the phone (`phone_p`)
+- **from the broadcast** on a TV or radio with power (`broadcast_p`): for the first
+  18 hours after the alert (`confirm_hours`) it says only "violent disturbances,
+  stay indoors"; then that the sick are dangerous and a bite spreads it (2); after
+  36 hours (`head_broadcast_hours`), to aim for the head (3, taken in by a few)
+
+Everything heard is believed less by the independent-minded. Two more things make
+the first days deadly:
+
+- **Turned loved ones.** Someone who sees a husband, wife, child or parent who
+  turned in the last two days (`loved_days`), within 60 m or on the same floor,
+  may go to them (`went_to_turned`; `loved_p` times attachment, more often for
+  those who don't know the rules). Up close to one of the dead to hold on to
+  it or hold it down, each of its lunges lands at least 40% of the time
+  (`restrain_bite`).
+- **The frail** (70 and over, or fitness under 3) are twice as easy to get hold
+  of (`frail_mult`).
+
+East Navarro, 12 seeds, 12 days, against the same build without it: deaths on day
+0 2,447 -> 2,829 and on day 1 2,661 -> 2,989. The frail are 22% of the population
+but 28% of day-0 deaths, falling to 23% from day 2. Median alive 86.3% -> 80.8%.
+The extra dead of the first days carry on as a bigger horde, so later days are
+deadlier too, about as much. By the end of day 0, 86% are at level 1; by the end
+of day 2, 64% know the rules; by day 6, 96%. With `know.enabled=false` a run is
+exactly as before, byte for byte.
+
 **Children stay with their own** (`Sim._guardians`, every hour). A child under 13
 with a parent or other grown-up of the household in the same building or car is in
 that grown-up's group; one with nobody of their own there is taken in by the group
