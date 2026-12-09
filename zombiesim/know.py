@@ -77,8 +77,9 @@ class Know:
         return self.level[i] >= 3
 
     def fatal_known(self, i: int) -> bool:
-        """Do they know a bite turns you? (Getting away from one teaches you they're dangerous, not that.)"""
-        return self.level[i] >= 3 or (self.level[i] >= 2 and not self.fight_only[i])
+        """Do they know a bite turns you? Fighting them teaches you they're dangerous, and even where to hit
+        them, but not that: someone has to tell you, or you see it happen."""
+        return self.level[i] >= 2 and not self.fight_only[i]
 
     def confused(self, i: int) -> bool:
         return self.level[i] <= 1
@@ -87,8 +88,8 @@ class Know:
         if lv >= 2 and via != "fight":
             self.fight_only[i] = False
         if self.level[i] < lv:
-            if lv == 2 and via == "fight":
-                self.fight_only[i] = True
+            if via == "fight" and self.level[i] < 2:
+                self.fight_only[i] = True      # where to hit them, maybe; what a bite does, not from this
             self.level[i] = lv
             if log:
                 self.sim.log.ev("understands", a=int(i), level=int(lv), via=via)
@@ -222,7 +223,9 @@ class Know:
         alive = H.alive & (H.mode != M_ESCAPED)
         awake = alive & H.aware & ~H.asleep
         # putting one down teaches you where to hit them
-        lv[alive & (H.kills > 0) & (lv < 3)] = 3
+        killed = alive & (H.kills > 0) & (lv < 3)
+        self.fight_only[killed & (lv < 2)] = True
+        lv[killed] = 3
         bel = self.belief(np.arange(H.n))
         # talk: anyone in the same building who knows more, a step at a time
         inside = awake & (H.b >= 0) & (H.mode == M_INSIDE)

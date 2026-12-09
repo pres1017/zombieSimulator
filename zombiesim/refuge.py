@@ -22,6 +22,12 @@ import numpy as np
 from .constants import A_SEEK_SAFE, A_STAY, B_CHURCH, B_CLINIC, B_HOSPITAL, B_SCHOOL, M_ESCAPED, M_INSIDE
 
 
+def _specialist(name: str) -> bool:
+    n = name.lower()
+    return any(w in n for w in ("dental", "dentist", "orthodont", "vision", "eye ", "optom", "veterinar", "animal",
+                                "chiropract", "dermatolog", "hearing", "pediatric dent"))
+
+
 class Refuge:
     def __init__(self, sim):
         self.sim = sim
@@ -50,6 +56,8 @@ class Refuge:
             if picks:
                 break
             cand = np.flatnonzero(np.isin(t, kinds) & ~sim.b_breached & (sim.z_in_b == 0))
+            # a dentist's or an eye doctor's is no place to send the hurt
+            cand = np.array([b for b in cand if not _specialist(sim.world.b_names.get(int(b), ""))], dtype=np.int64)
             if len(cand):
                 picks.append((int(cand[np.argmax(cap[cand])]), label))
         # shelters where the people are: each time, the school or church with the most people within

@@ -1867,7 +1867,9 @@ def test_a_fight_lived_through_teaches_and_only_the_taught_go_for_the_head():
     # getting away from one: they're dangerous; what a bite does, nobody has told them yet
     assert s.know.level[i] == 2 and not s.bite_is_fatal_known(i) and not s.know.head(i)
     s.survived_threat(i, 1)
-    assert s.know.head(i) and s.bite_is_fatal_known(i)
+    assert s.know.head(i) and not s.bite_is_fatal_known(i)      # where to hit them, not what a bite does
+    s.know.raise_to(i, 2, "told")
+    assert s.bite_is_fatal_known(i)
     assert s.log.counts.get("understands")
 
 
