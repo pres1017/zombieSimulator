@@ -177,6 +177,12 @@ zombies:
   legs_fail: 0.4                # ...unless their legs give out first (this share of bodies; the strain moves it)...
   legs_cond: 0.45               # ...once their condition is below this: then they crawl
 
+# Watching the bitten (Sim._watching_turn): when someone who was seen bitten, or who told the others,
+# dies of it, whoever is right there (same floor, or within out_m outside), awake, able, and knowing a
+# bite turns you, may be ready to put it down as it rises: p_rules if one of them knows the rules,
+# p_danger if they only know a bite turns you, times kin_mult when everyone watching is family.
+watch_turn: {enabled: true, p_rules: 0.75, p_danger: 0.4, kin_mult: 0.6, out_m: 20}
+
 infection:
   timer_median_min: 170
   timer_sigma: 0.75
@@ -193,6 +199,8 @@ infection:
 humans:
   walk_base_mps: 0.55
   cornered_ticks: 6          # the dead beside them this long (30 min), whatever they chose: running or fighting takes no nerve
+  cornered_bolt_near: 8      # ...running only if no more than this many of the dead are around outside; past that they fight
+  mend_below: 1.0            # after the first month, still mend walls worn below this share of their original strength
   freeze_seasoned: 0.5       # freezing up with one of the dead close: 1/(1 + this x encounters lived through)
   country_road_detour: 1.6   # out in the country, walk the roads unless they're this much longer than cutting across (0 = always cut across)
   country_short_m: 400       # hops shorter than this cut straight across fields
@@ -270,9 +278,9 @@ arms:
   bands: [30, 100, 300]           # close to 30 m, medium to 100, long to 300, extreme past that
   hit_gun: [30, 6]
   hit_melee: [35, 6]
-  aim_gun: [0.10, 0.04]
+  aim_gun: [0.10, 0.05]
   aim_range: [1.0, 0.7, 0.4, 0.15] # a gun's pull toward the head, by band: full up close, little at long range
-  aim_night: 0.6                  # ...and in the dark
+  aim_night: 0.8                  # ...and in the dark
   torso_downs: false              # a wrecked torso puts one down (true), or only cripples it (false): it takes the head
   aim_melee: [0.10, 0.05]
   loc: [0.08, 0.42, 0.125, 0.125, 0.125, 0.125]   # head, torso, left arm, right arm, left leg, right leg

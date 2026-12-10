@@ -199,6 +199,7 @@ class Sim:
         self.noises: list = []         # (tick, x, y, kind, who, building) of loud noises, trimmed daily
         self.saw = np.zeros(H.n, bool)          # first-hand witnesses
         self.saw_turn = np.zeros(H.n, bool)     # has watched a bitten person die and get up
+        self.bite_seen = np.zeros(H.n, bool)    # someone else was there when they were bitten (watch_turn)
         self.threat_prev = np.zeros(H.n, np.float32)
         self.threats_today = np.zeros(H.n, np.float32)
         self.posts: list[dict] = []
@@ -2306,6 +2307,35 @@ class Sim:
         self.log.ev("kill", a=i, n=int(len(dead)), bld=int(self.H.b[i]) if self.H.b[i] >= 0 else None)
 
     # ================================================================ 5. outcomes
+    def _watching_turn(self, p: int, b: int, fl: int, x: float, y: float) -> int:
+        """Someone who knows p was bitten (they saw it, or p told them) and knows what a bite does,
+        awake and able, right there as p dies: they may be ready to put it down as it rises
+        (watch_turn). Family find it harder. Returns who did it, or -1."""
+        wc = self.cfg.get("watch_turn", {})
+        if not wc.get("enabled", False) or not self.know.on:
+            return -1
+        H = self.H
+        if not (self.bite_seen[p] or self.actions.confessed[p]):
+            return -1
+        if b >= 0:
+            cand = [int(q) for q in self.people_in(b) if q != p and int(H.floor[q]) == fl]
+        else:
+            d = np.hypot(H.x - x, H.y - y)
+            cand = [int(q) for q in np.flatnonzero(H.alive & (d < float(wc.get("out_m", 20.0)))) if q != p]
+        lv = self.know.level
+        ready = [q for q in cand if H.alive[q] and not H.asleep[q] and not H.dependent[q] and H.mobile[q]
+                 and H.age[q] >= 13 and not H.infected[q] and lv[q] >= 2 and H.mode[q] != M_VEHICLE]
+        if not ready:
+            return -1
+        rules = [q for q in ready if lv[q] >= 3]
+        pr = float(wc.get("p_rules", 0.75)) if rules else float(wc.get("p_danger", 0.4))
+        if all(H.hh[q] == H.hh[p] and H.hh[p] >= 0 for q in ready):
+            pr *= float(wc.get("kin_mult", 0.6))
+        if self.rng.random() >= pr:
+            return -1
+        pool = rules or ready
+        return max(pool, key=lambda q: float(H.nerve[q]) + float(H.melee[q]))
+
     def _turning(self) -> None:
         H = self.H
         due = np.flatnonzero(H.alive & H.infected & (H.turn_tick <= self.tick))
@@ -2316,6 +2346,7 @@ class Sim:
             iso = bool(self.actions.isolated[p])
             was_inside = H.mode[p] == M_INSIDE
             room = self.interiors.room_of(p) if self.interiors.on else None
+            watcher = -1 if iso else self._watching_turn(p, b if was_inside else -1, fl, x, y)
             self.kill(p, D_TURNED)
             self.counters["turned"] += 1
             z = self.Z.spawn(x, y, b if (b >= 0 and was_inside) else -1, fl, p, self.tick)
@@ -2323,7 +2354,16 @@ class Sim:
             if iso:
                 self.Z.state[z] = Z_CONTAINED
             self.log.ev("turned", a=p, z=z, bld=b if b >= 0 else None, contained=iso or None,
-                        x=round(x), y=round(y), bitten_at=int(H.bitten_tick[p]), room=room)
+                        x=round(x), y=round(y), bitten_at=int(H.bitten_tick[p]), room=room,
+                        put_down_by=watcher if watcher >= 0 else None)
+            if watcher >= 0:
+                # they knew it was coming, and were ready: it goes down as it gets up
+                combat.put_down(self, [z], {}, [], b if was_inside else -1)
+                H.kills[watcher] += 1
+                H.recent_kills[watcher] += 1
+                self.counters["put_down_turning"] = self.counters.get("put_down_turning", 0) + 1
+                self.log.ev("put_down_turning", a=watcher, b=p, bld=b if (b >= 0 and was_inside) else None,
+                            x=round(x), y=round(y))
             if self.refuge.on and b >= 0 and was_inside:
                 self.refuge.on_turned(p, b)
             # whoever is there watches it happen

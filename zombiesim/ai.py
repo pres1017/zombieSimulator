@@ -220,7 +220,8 @@ class AI:
         cornered = c.close > 0 and sim.tick - int(self.close_since[i]) >= int(sim.cfg.humans.get("cornered_ticks", 10**9))
         stuck = stuck or cornered
         # snapping out of it: out the door if the way looks clear, otherwise a room with a lock on it
-        bolt = stuck and c.pressure == 0 and (c.near <= 4 or cornered)
+        # (cornered, they risk a few more of them outside: humans.cornered_bolt_near; past that they fight)
+        bolt = stuck and c.pressure == 0 and (c.near <= 4 or (cornered and c.near <= int(sim.cfg.humans.get("cornered_bolt_near", 10**9))))
         winning = float(H.recent_kills[i]) > 2.0 and H.ammo[i] > 20
         bravado = max(0.12, 1.0 - 0.14 * max(0.0, nerve - 6.0)) if (winning or c.pressure > 0) and nerve >= 7 else 1.0
 
@@ -377,7 +378,9 @@ class AI:
                 s *= 0.5 if c.night else 1.0
                 add(A_SEEK_SAFE, s, req_out - 0.5, lambda: sim.better_shelter(i))
             hp_max = float(wb["hp"][c.b]) * 2.5
-            if sim.b_hp[c.b] < hp_max * 0.9 and c.days < 30 and c.btype != B_BUNKER:
+            # the first month they build it up; after that they still mend what the dead have worn down
+            mend = sim.b_hp[c.b] < float(wb["hp"][c.b]) * float(sim.cfg.humans.get("mend_below", 0.0))
+            if sim.b_hp[c.b] < hp_max * 0.9 and (c.days < 30 or mend) and c.btype != B_BUNKER:
                 s = 1.6 * (float(H.mechanic[i]) + fit) / 10 * (1 + c.danger * 0.3)
                 if c.group is not None and c.group.quiet:
                     s *= 0.4

@@ -315,6 +315,15 @@ they turn. Someone who does know, seeing the fever, recognises it (`recognised_b
 if they come to understand it themselves (`realises_bite`), the older story takes over:
 hide it, confess it, or ask to be shut away.
 
+**Watching the bitten** (`watch_turn:`, `Sim._watching_turn`). Someone seen bitten (another
+person in the fight saw the teeth go in) or who told the others, when they die of it, with
+someone right there (the same floor, or within 20 m outside) who is awake, able, 13 or over,
+and knows a bite turns you: 75% of the time, if one of them knows the rules (40% if they
+only know a bite turns you), they are ready and put it down as it rises
+(`put_down_turning`). Only 60% of that when everyone watching is family. A bite nobody saw,
+hidden, still turns among them. As word spreads this cuts the chain of a household
+turning one by one.
+
 **Refuges** (`refuge.py`, `refuge:` in the config). Two hours after the alert the
 broadcast names places to go: the hospital, for the hurt, and up to three shelters
 (a school or church), each where the most people within 3 km aren't near one yet.
@@ -830,9 +839,10 @@ with the same d100 dice, for the living and the dead alike:
    to go for the head aim there (`arms.aim_*`); people who have never faced one
    don't. With a gun the pull toward the head falls off with range: full to 30 m,
    0.7 to 100 m, 0.4 to 300 m, 0.15 past that (`arms.aim_range`), and to 0.6 of
-   that in the dark (`arms.aim_night`). An average shooter at a window puts about
-   a third of their hits in the head (half, before); a practiced hunter at 200 m,
-   about one in five (over half, before).
+   that in the dark (`arms.aim_night`, 0.8). Skill adds 0.05 a point (`arms.aim_gun`).
+   An average shooter at a window puts about 38% of their hits in the head (42%
+   before), a third at night (42% before); a practiced hunter at 200 m, about
+   a quarter (60% before).
 3. *Through*: d100 plus the weapon's penetration must beat the armor on that
    part. A fresh zombie's hide and skull is about 20 and rots down to a
    quarter of that (`arms.zombie_armor`, times the strain's toughness); a
@@ -1110,6 +1120,15 @@ siphoned, 4 boat crossings to the lake.
   nothing to lose, as often as ever.
 - **Freezing up** with one of the dead close gets rarer with each encounter
   lived through: 1 / (1 + 0.5 x encounters) (`humans.freeze_seasoned`).
+- **Cornered**: with one of the dead beside them for 30 minutes
+  (`humans.cornered_ticks`), whatever they chose, fighting with what's to hand
+  takes no nerve, and so does running if no more than 8 of the dead are around
+  outside (`humans.cornered_bolt_near`). Before, fear at its peak left only
+  staying put and freezing, and households sat with one in the kitchen for a day.
+- **Mending**: people build their walls up in the first month; after that they
+  still mend walls the dead have worn below their original strength
+  (`humans.mend_below`). Before, from day 30 nobody mended, and two of the dead
+  at a farmhouse door wore it through in about seven hours.
 - **Combat** is four rounds per tick (`combat.ROUNDS`); the weapon table
   (`arms.weapons`), armor and part health (`arms.*`) and wound course
   (`wounds.*`) set the balance. No ammunition types, no suppressors, no

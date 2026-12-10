@@ -153,6 +153,9 @@ def load(path):
         sim.ai.scare_n = np.zeros(n, np.int8)
         sim.ai.ran_x = np.zeros(n, np.float32)
         sim.ai.ran_y = np.zeros(n, np.float32)
+    if not hasattr(sim, "bite_seen"):
+        import numpy as np
+        sim.bite_seen = np.zeros(sim.H.n, bool)
     if not hasattr(sim.ai, "close_since"):
         import numpy as np
         sim.ai.close_since = np.full(sim.H.n, -1, np.int32)

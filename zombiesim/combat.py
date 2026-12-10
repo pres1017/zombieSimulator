@@ -590,6 +590,8 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
                 scratch = rng.random() >= min(0.97, max(0.2, p_bite))
                 if not was_bitten:
                     sim.bite(s.i, biter, scratch=scratch)
+                    if not scratch and any(o is not s and not o.out and o.awake and H.alive[o.i] for o in sides):
+                        sim.bite_seen[s.i] = True      # the others saw the teeth go in (watch_turn)
                     (scratched if scratch else bitten).append(s.i)
                     s.how = "scratched" if scratch else "bitten"
                 else:

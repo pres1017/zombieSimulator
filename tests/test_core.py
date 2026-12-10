@@ -2098,3 +2098,27 @@ def test_a_garden_shed_is_a_poor_shelter_a_barn_a_better_one_and_a_house_the_bes
     from zombiesim.sim import shelter_quality
     q = shelter_quality(np.array([B_SHED, B_SHED, B_SHED, B_STORE, B_HOUSE]), np.array([2, 5, 40, 30, 5]))
     assert q[0] < 0.2 < q[1] < q[2] < q[3] < q[4] == 1.0
+
+
+def test_someone_who_saw_the_bite_and_knows_the_rules_puts_it_down_as_it_rises():
+    s = small_sim(extra=["watch_turn.p_rules=1", "watch_turn.kin_mult=1"])
+    H, Z = s.H, s.Z
+    i, wife = 300, 301
+    b = _bitten_unknowing(s, i, wife, wife_level=3)
+    s.bite_seen[i] = True
+    H.turn_tick[i] = s.tick
+    others = np.flatnonzero(H.infected & (np.arange(H.n) != i))
+    H.turn_tick[others] = s.tick + 10_000              # nobody else turns now
+    down0 = s.counters["zombies_destroyed"]
+    s._turning()
+    z = int(np.flatnonzero(Z.person[:Z.n] == i)[0])
+    assert not H.alive[i] and not Z.alive[z] and s.counters["zombies_destroyed"] == down0 + 1
+    assert H.kills[wife] >= 1 and s.log.counts.get("put_down_turning") == 1
+    # a bite nobody saw: it rises among them
+    j = 302
+    s.move_inside(j, b, 0)
+    H.aware[j] = True; H.asleep[j] = False; H.age[j] = 30; H.infected[j] = True; H.turn_tick[j] = s.tick
+    s._turning()
+    zj = int(np.flatnonzero(Z.person[:Z.n] == j)[0])
+    assert Z.alive[zj] and s.log.counts.get("put_down_turning") == 1
+
