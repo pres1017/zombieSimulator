@@ -35,6 +35,7 @@ from .social import Social
 from .scarcity import Scarcity
 from .know import Know
 from .refuge import Refuge
+from .rooms import Interiors
 from .mood import Mood
 from .walls import Walls
 from .rule import Rule
@@ -204,6 +205,7 @@ class Sim:
         self.ai = AI(self)
         self.know = Know(self)
         self.refuge = Refuge(self)
+        self.interiors = Interiors(self)
         self.util = Utilities(self)
         self._dry: dict[int, dict] = {}          # person -> {building: tick} where they found nothing to take
         self.supplies = Supplies(self)
@@ -348,6 +350,8 @@ class Sim:
             ids = np.concatenate(self.drowned_this_tick)
             self.counters["drowned"] += len(ids)
             self.log.ev("drowned", n=len(ids), x=round(float(self.Z.x[ids[0]])), y=round(float(self.Z.y[ids[0]])))
+        if self.interiors.on:
+            self.interiors.tick()
         self.snap.maybe(self)
         if self.live_every:
             m = int(round(self.minute + self.dt_min))
@@ -2040,7 +2044,8 @@ class Sim:
         h = int(self.Z.horde[z]) if z >= 0 else -1
         zp = int(self.Z.person[z]) if z >= 0 else -1
         self.log.ev("bitten", a=p, z=int(z), bld=int(H.b[p]) if H.b[p] >= 0 else None, timer_min=round(m),
-                    x=round(float(H.x[p])), y=round(float(H.y[p])), h=h if h >= 0 else None, zp=zp if zp >= 0 else None)
+                    x=round(float(H.x[p])), y=round(float(H.y[p])), h=h if h >= 0 else None, zp=zp if zp >= 0 else None,
+                    room=self.interiors.room_of(p) if self.interiors.on else None)
         if self.know.on:
             self.know.on_bitten(p)
 
@@ -2238,6 +2243,7 @@ class Sim:
             v = int(H.veh[p])
             iso = bool(self.actions.isolated[p])
             was_inside = H.mode[p] == M_INSIDE
+            room = self.interiors.room_of(p) if self.interiors.on else None
             self.kill(p, D_TURNED)
             self.counters["turned"] += 1
             z = self.Z.spawn(x, y, b if (b >= 0 and was_inside) else -1, fl, p, self.tick)
@@ -2245,7 +2251,7 @@ class Sim:
             if iso:
                 self.Z.state[z] = Z_CONTAINED
             self.log.ev("turned", a=p, z=z, bld=b if b >= 0 else None, contained=iso or None,
-                        x=round(x), y=round(y), bitten_at=int(H.bitten_tick[p]))
+                        x=round(x), y=round(y), bitten_at=int(H.bitten_tick[p]), room=room)
             if self.refuge.on and b >= 0 and was_inside:
                 self.refuge.on_turned(p, b)
             # whoever is there watches it happen

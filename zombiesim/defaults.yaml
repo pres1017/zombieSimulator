@@ -471,6 +471,9 @@ refuge:                           # the broadcast names places to go; crowds gat
   close_hours: 48                 # the broadcast stops naming it after this long
   toll_hours: 24                  # a day after it falls, count who came and who is left
 
+interiors:                        # rooms inside buildings, and who is in which (rooms.py): for the viewer and the story,
+  enabled: true                   # changing nothing that happens
+
 mind:                             # people keep a plan, and remember where the dead drove them off (ai.py)
   enabled: true
   keep_ratio: 1.6                 # calm: something else must look this much better before they change plans...

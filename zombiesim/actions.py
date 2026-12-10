@@ -102,7 +102,8 @@ class Actions:
             if prev == A_ISOLATE:
                 return
             self.isolated[i] = True
-            sim.log.ev("isolate", a=i, bld=int(H.b[i]), told=[int(p) for p in sim.people_in(int(H.b[i]))][:12] if H.b[i] >= 0 else None)
+            sim.log.ev("isolate", a=i, bld=int(H.b[i]), told=[int(p) for p in sim.people_in(int(H.b[i]))][:12] if H.b[i] >= 0 else None,
+                       room=sim.interiors.lock_room(int(H.b[i]), int(H.floor[i])) if sim.interiors.on else None)
             for p in (sim.people_in(int(H.b[i])) if H.b[i] >= 0 else []):
                 if p != i:
                     sim.social.adjust(p, i, 1.0, "honest about the bite")
@@ -635,7 +636,8 @@ class Actions:
             return
         self.isolated[i] = True
         H.action[i] = A_ISOLATE
-        sim.log.ev("locked_away", a=i, b=by, bld=int(H.b[i]))
+        sim.log.ev("locked_away", a=i, b=by, bld=int(H.b[i]),
+                   room=sim.interiors.lock_room(int(H.b[i]), int(H.floor[i])) if sim.interiors.on else None)
 
     # ------------------------------------------------------------ ongoing effects
     def tick_ongoing(self) -> None:

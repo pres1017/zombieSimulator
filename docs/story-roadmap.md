@@ -501,7 +501,15 @@ the county. Animals never turn; whether the dead go for them is a switch.
 
 ## 6. Building interiors
 
-Today a building is a set of floors: people and the dead are on a floor,
+**Phase 1 done** (`rooms.py`, `interiors:`): rooms you can see. Layouts for every
+building type, the living and the dead placed in rooms by what they're doing,
+rooms in the frames and in `bitten`/`turned`/`fever`/`sat_with`/`isolate`/
+`locked_away`, a floor plan in the viewer's building tab, and story lines that
+name the room. It changes no outcome (same log with it on or off, bar the room
+fields). Next, phase 2: rooms that matter (a fight in one room, a locked door the
+dead must break, hiding in a closet), which will need the sweep recalibrated.
+
+Before, a building was a set of floors: people and the dead are on a floor,
 a fight is everyone on that floor, and the viewer lays the figures out in a
 grid. So you can't tell the bedroom from the gym, and "locked in a room" or
 "sits at their bedside" has nowhere to happen.

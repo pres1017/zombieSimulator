@@ -30,7 +30,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from .miner import (MOMENT_WEIGHTS, temperament, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
+from .miner import (in_room, MOMENT_WEIGHTS, temperament, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
                     new_sentence)
 
 # read once, then only for the cast
@@ -544,9 +544,9 @@ class Director:
             where = f" at {bld}" if bld else f", {e.get('place')}" if e.get("place") else ""
             return f"{n(a)} dies ({e.get('cause')}){where}."
         if k == "bitten":
-            return f"{n(a)} is bitten{(' at ' + bld) if bld else ''}."
+            return f"{n(a)} is bitten{in_room(e)}{(' at ' + bld) if bld else ''}."
         if k == "turned":
-            return f"{n(a)} dies and gets back up."
+            return f"{n(a)} dies{in_room(e)} and gets back up."
         if k == "escaped":
             return f"{n(a)} crosses the county line ({e.get('exit')}) and is gone."
         if k == "stranded":

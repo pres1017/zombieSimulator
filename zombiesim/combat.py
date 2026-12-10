@@ -420,6 +420,8 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
     zs = [int(z) for z in attackers if Z.alive[z]]
     if not people or not zs:
         return
+    if indoors and sim.interiors.on:
+        sim.interiors.gather(people, zs)
     za = np.array(zs)
     vig_all = zvigor(Z, za)
     vig = float(vig_all.mean())

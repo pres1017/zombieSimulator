@@ -210,8 +210,9 @@ class Snapshots:
     """Frames every N ticks, delta-encoded, one compressed .npz per sim day.
 
     Each frame stores only the rows that changed since the previous frame:
-      h_<tick>: int32 [id, x, y, action, infected, alive, building, floor, in_car]   (people)
-      z_<tick>: int32 [id, x, y, state, alive, building, floor]                     (the dead)
+      h_<tick>: int32 [id, x, y, action, infected, alive, building, floor, in_car(, room)]   (people)
+      z_<tick>: int32 [id, x, y, state, alive, building, floor, crawl(, room)]             (the dead)
+                (room: with interiors on, the room on that floor, rooms.layout order; -1 outside)
       b_<tick>: int32 [building, occupants, pressing, barricade_hp, breached, dead_inside]
       s_<tick>: int32 [x, y, range_m, kind]   loud sounds since the previous frame (not delta)
       p_<tick>: int32 [id, x, y]   corners each person turned since the previous frame, in order
@@ -263,11 +264,16 @@ class Snapshots:
                       H.action.astype(np.int32), H.infected.astype(np.int32), alive_h,
                       np.where(inside, H.b, -1).astype(np.int32), H.floor.astype(np.int32),
                       ((H.mode == 2) | sim.actions.commute).astype(np.int32)], axis=1).astype(np.int32)
+        rooms = getattr(sim, "interiors", None) is not None and sim.interiors.on
+        if rooms:                                # interiors (rooms.py): which room, -1 outside
+            h = np.concatenate([h, sim.interiors.h.astype(np.int32)[:, None]], axis=1)
         n = Z.n
         z = np.stack([np.arange(n), np.round(Z.x[:n]).astype(np.int32), np.round(Z.y[:n]).astype(np.int32),
                       Z.state[:n].astype(np.int32), Z.alive[:n].astype(np.int32),
                       Z.b[:n].astype(np.int32), Z.floor[:n].astype(np.int32),
                       Z.crawl[:n].astype(np.int32)], axis=1).astype(np.int32)
+        if rooms:
+            z = np.concatenate([z, sim.interiors.z[:n].astype(np.int32)[:, None]], axis=1)
         wb = sim.world.b
         nb = sim.world.n_b
         b = np.stack([np.arange(nb), sim.b_occ.astype(np.int32), sim.b_pressure.astype(np.int32),

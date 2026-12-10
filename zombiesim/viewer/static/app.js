@@ -123,7 +123,7 @@ function parseFrames(buf) {
   const a = new Int32Array(buf);
   let p = 0;
   const n = a[p++] || 0, hc = a[p++] || 6, zc = a[p++] || 5, bc = a[p++] || 6, sc = a[p++] || 4, pc = a[p++] || 3;
-  if (n) { S.hc = hc; S.zc = zc; S.hasB = hc >= 9; }
+  if (n) { S.hc = hc; S.zc = zc; S.hasB = hc >= 9; S.hasRooms = hc >= 10; }
   const frames = [];
   for (let i = 0; i < n; i++) {
     const t = a[p++], nh = a[p++], nz = a[p++], nb = a[p++], ns = a[p++], nc = a[p++];
@@ -151,19 +151,19 @@ function newState() {
   return {
     t: -1,
     hx: new Float32Array(N), hy: new Float32Array(N), ha: new Int8Array(N), hi: new Uint8Array(N), hl: new Uint8Array(N),
-    hb: new Int32Array(N).fill(-1), hf: new Int8Array(N), hcar: new Uint8Array(N),
+    hb: new Int32Array(N).fill(-1), hf: new Int8Array(N), hcar: new Uint8Array(N), hr: new Int16Array(N).fill(-1),
     zx: new Float32Array(M), zy: new Float32Array(M), zs: new Int8Array(M), zl: new Uint8Array(M),
-    zb: new Int32Array(M).fill(-1), zf: new Int8Array(M), zcr: new Uint8Array(M),
+    zb: new Int32Array(M).fill(-1), zf: new Int8Array(M), zcr: new Uint8Array(M), zr: new Int16Array(M).fill(-1),
     bocc: new Int32Array(NB), bpress: new Int32Array(NB), bhp: new Float32Array(NB), bbr: new Uint8Array(NB), bzin: new Int32Array(NB),
   };
 }
 function resetState(s) {
-  s.hl.fill(0); s.zl.fill(0); s.hb.fill(-1); s.zb.fill(-1); s.hcar.fill(0); s.zcr.fill(0);
+  s.hl.fill(0); s.zl.fill(0); s.hb.fill(-1); s.zb.fill(-1); s.hr.fill(-1); s.zr.fill(-1); s.hcar.fill(0); s.zcr.fill(0);
   s.bocc.fill(0); s.bpress.fill(0); s.bbr.fill(0); s.bzin.fill(0);
   for (let i = 0; i < S.nb; i++) s.bhp[i] = S.blds[i * 10 + 4];
 }
 function copyState(dst, src) {
-  for (const k of ["hx", "hy", "ha", "hi", "hl", "hb", "hf", "hcar", "zx", "zy", "zs", "zl", "zb", "zf", "zcr", "bocc", "bpress", "bhp", "bbr", "bzin"]) dst[k].set(src[k]);
+  for (const k of ["hx", "hy", "ha", "hi", "hl", "hb", "hf", "hcar", "hr", "zx", "zy", "zs", "zl", "zb", "zf", "zcr", "zr", "bocc", "bpress", "bhp", "bbr", "bzin"]) dst[k].set(src[k]);
   dst.t = src.t;
 }
 function applyFrame(s, fr) {
@@ -172,6 +172,7 @@ function applyFrame(s, fr) {
     const id = h[k];
     s.hx[id] = h[k + 1]; s.hy[id] = h[k + 2]; s.ha[id] = h[k + 3]; s.hi[id] = h[k + 4]; s.hl[id] = h[k + 5];
     if (hc >= 9) { s.hb[id] = h[k + 6]; s.hf[id] = h[k + 7]; s.hcar[id] = h[k + 8]; }
+    if (hc >= 10) s.hr[id] = h[k + 9];        // the room (rooms.py), when the run had interiors on
   }
   for (let k = 0; k < z.length; k += zc) {
     const id = z[k];
@@ -179,6 +180,7 @@ function applyFrame(s, fr) {
     s.zx[id] = z[k + 1]; s.zy[id] = z[k + 2]; s.zs[id] = z[k + 3]; s.zl[id] = z[k + 4];
     if (zc >= 7) { s.zb[id] = z[k + 5]; s.zf[id] = z[k + 6]; }
     if (zc >= 8) s.zcr[id] = z[k + 7];
+    if (zc >= 9) s.zr[id] = z[k + 8];
   }
   for (let k = 0; k < b.length; k += bc) {
     const id = b[k];
@@ -1709,19 +1711,21 @@ function updateBuildingNow() {
   if (!bd || !$("b-now") || !S.A || S.A.t < 0) return;
   const A = S.A, b = bd.id;
   if (!S.hasB) { $("b-now").innerHTML = `<div class="muted">This run was recorded before interiors were saved; re-run it to see inside.</div>`; return; }
-  const levels = new Map();     // floor -> {people:[], dead:0}
-  const add = (fl) => { if (!levels.has(fl)) levels.set(fl, { people: [], dead: 0 }); return levels.get(fl); };
+  const levels = new Map();     // floor -> {people:[], dead:0, rooms: room -> {people:[], dead:0}}
+  const add = (fl) => { if (!levels.has(fl)) levels.set(fl, { people: [], dead: 0, rooms: new Map() }); return levels.get(fl); };
+  const inRoom = (L, r) => { if (!L.rooms.has(r)) L.rooms.set(r, { people: [], dead: 0 }); return L.rooms.get(r); };
+  const plans = S.hasRooms && bd.rooms;
   for (let f = 0; f < bd.floors; f++) add(f);
   const bunker = bd.bunker;
   if (bunker >= 0) add(-1);
   for (let i = 0; i < A.hl.length; i++) {
     if (!A.hl[i]) continue;
-    if (A.hb[i] === b) add(A.hf[i]).people.push(i);
+    if (A.hb[i] === b) { const L = add(A.hf[i]); L.people.push(i); if (plans) inRoom(L, A.hr[i]).people.push(i); }
     else if (bunker >= 0 && A.hb[i] === bunker) add(-1).people.push(i);
   }
   for (let z = 0; z < A.zl.length; z++) {
     if (!A.zl[z]) continue;
-    if (A.zb[z] === b) add(A.zf[z]).dead++;
+    if (A.zb[z] === b) { const L = add(A.zf[z]); L.dead++; if (plans) inRoom(L, A.zr[z]).dead++; }
   }
   const hp0 = S.blds[b * 10 + 4], hp = A.bhp[b], pr = A.bpress[b];
   const frac = hp0 > 0 && hp0 < 1e8 ? Math.max(0, Math.min(1, hp / (hp0 * 2.5))) : 1;
@@ -1733,6 +1737,10 @@ function updateBuildingNow() {
   for (const fl of order) {
     const L = levels.get(fl);
     const label = fl === -1 ? "Bunker" : fl === 0 ? "Ground" : `Floor ${fl + 1}`;
+    if (plans && fl >= 0 && plans[Math.min(fl, plans.length - 1)]) {
+      html += `<div class="fl"><span class="lv">${label}</span>${floorPlan(plans[Math.min(fl, plans.length - 1)], L, b)}</div>`;
+      continue;
+    }
     const cls = ["room", L.dead && L.people.length ? "danger" : "", fl === -1 ? "sealed" : ""].join(" ");
     const dots = L.people.map((i) => `<i class="pp ${S.showInf && A.hi[i] ? "inf" : ""}" data-id="${i}" title="${esc(S.names[i] || "#" + i)}"></i>`).join("")
       + "<i class='zz'></i>".repeat(Math.min(L.dead, 60)) + (L.dead > 60 ? `<span class="muted">+${L.dead - 60}</span>` : "");
@@ -1744,6 +1752,26 @@ function updateBuildingNow() {
   if (ppl.length) html += `<div class="names">Inside: ${ppl.slice(0, 40).map((i) => `<span data-id="${i}">${esc(S.names[i] || "#" + i)}</span>`).join(", ")}${ppl.length > 40 ? ` and ${ppl.length - 40} more` : ""}</div>`;
   $("b-now").innerHTML = html;
   $("b-now").querySelectorAll("[data-id]").forEach((el) => { el.onclick = () => follow(+el.dataset.id, false); });
+}
+
+// one floor drawn from above (rooms.py): the street front along the bottom, each room with who is in it
+const R_LOCK = 2;
+function floorPlan(rooms, L, b) {
+  const dots = (R, max) => R.people.slice(0, max).map((i) => `<i class="pp ${S.showInf && S.A.hi[i] ? "inf" : ""}" data-id="${i}" title="${esc(S.names[i] || "#" + i)}"></i>`).join("")
+    + "<i class='zz'></i>".repeat(Math.min(R.dead, max)) + (R.people.length + R.dead > 2 * max ? `<span class="muted">+</span>` : "");
+  const fw = S.blds[b * 10 + 7] || 12, fd = S.blds[b * 10 + 8] || 10;
+  const ratio = Math.max(rooms.length > 7 ? 0.75 : 0.5, Math.min(1.0, fd / fw));
+  let h = `<div class="plan" style="aspect-ratio:${(1 / ratio).toFixed(3)}">`;
+  rooms.forEach((r, k) => {
+    const [x0, y0, x1, y1] = r.rect, R = L.rooms.get(k) || { people: [], dead: 0 };
+    const cls = ["rm", R.dead && R.people.length ? "danger" : R.dead ? "dead" : R.people.length ? "lit" : "", r.flags & R_LOCK ? "lock" : ""].join(" ");
+    h += `<div class="${cls}" style="left:${x0 * 100}%;top:${(1 - y1) * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%" title="${esc(r.name)}">`
+      + `<span class="rn">${esc(r.name)}</span><div class="occ">${dots(R, 24)}</div></div>`;
+  });
+  h += `</div>`;
+  const lost = L.rooms.get(-1);                       // inside, but no room recorded (should not happen)
+  if (lost && (lost.people.length || lost.dead)) h += `<div class="room">${dots(lost, 30)}</div>`;
+  return `<div>${h}</div>`;
 }
 
 // ------------------------------------------------------------------ events tab

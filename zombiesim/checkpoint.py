@@ -126,6 +126,9 @@ def load(path):
         sim.know = Know(sim)
     if not hasattr(sim.know, "shrugged"):
         sim.know.shrugged, sim.know.fever, sim.know.carer = {}, set(), {}
+    if not hasattr(sim, "interiors"):
+        from .rooms import Interiors
+        sim.interiors = Interiors(sim)
     if not hasattr(sim, "refuge"):
         from .refuge import Refuge
         sim.refuge = Refuge(sim)

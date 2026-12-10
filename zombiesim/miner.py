@@ -335,6 +335,16 @@ def print_report(m: dict) -> None:
 
 
 # ------------------------------------------------------------------ narrative
+def in_room(e: dict) -> str:
+    """' in the back bedroom' for an event that says which room (interiors on, rooms.py), else ''."""
+    r = e.get("room")
+    if not r:
+        return ""
+    last = r.split()[-1]
+    bare = last[:1].isdigit() or (len(last) == 1 and last.isupper())     # apartment 1B, ward A, classroom 3
+    return f" in {r}" if bare else f" in the {r}"
+
+
 def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     k = e["k"]
     nm = lambda p: names.get(p, f"#{p}")  # noqa: E731
@@ -351,9 +361,9 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         tgt = f" -> {gz.building(e['tgt'])}" if e.get("tgt") is not None else ""
         return f"Decides: {e['pick']}{tgt}{odd}.  [nerve {e.get('ne')}, fear {e.get('fear')}; {opts}{cutp}]"
     if k == "bitten":
-        return f"BITTEN{(' at ' + bld) if bld else ''}. (Hidden timer: {e.get('timer_min')} minutes.)" if e["a"] == me else None
+        return f"BITTEN{in_room(e)}{(' at ' + bld) if bld else ''}. (Hidden timer: {e.get('timer_min')} minutes.)" if e["a"] == me else None
     if k == "turned":
-        return "Dies and gets back up." if e["a"] == me else None
+        return f"Dies{in_room(e)} and gets back up." if e["a"] == me else None
     if k == "death":
         return f"DIES: {e['cause']}, {gz.place(e['x'], e['y'])}{(' (' + bld + ')') if bld else ''}." if e["a"] == me else None
     if k == "escaped":
@@ -435,11 +445,13 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     if k == "fever":
         if e["a"] != me:
             return None
-        return "The fever comes on. Lies down at home; it'll pass." if e.get("home") else f"The fever comes on. Lies down{(' in ' + bld) if bld else ''}."
+        if e.get("home"):
+            return f"The fever comes on. Lies down{in_room(e)} at home; it'll pass."
+        return f"The fever comes on. Lies down{in_room(e)}{(' at ' + bld) if bld else ''}."
     if k == "sat_with":
         if e["a"] == me:
-            return f"Sits with {nm(other)}, who is burning up with a fever."
-        return f"{nm(e['a'])} sits with them." if other == me else None
+            return f"Sits with {nm(other)}{in_room(e)}. The fever is burning them up."
+        return f"{nm(e['a'])} sits with them{in_room(e)}." if other == me else None
     if k == "realises_bite":
         return "Understands, now, what the bite means, and what is coming." if e["a"] == me else None
     if k == "recognised_bite":
@@ -455,13 +467,18 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         why = f"{nm(e['a'])} turns among them" if e.get("a") is not None else "the dead get in"
         return f"{name[0].upper() + name[1:]} falls: {why}."
     if k == "isolate":
-        return "Knows what the bite means, and asks to be shut away from the others." if e["a"] == me else None
+        if e["a"] != me:
+            return None
+        return f"Knows what the bite means, and shuts themselves{in_room(e)} away from the others." if e.get("room") \
+            else "Knows what the bite means, and asks to be shut away from the others."
     if k == "conceal":
         return "Hides the bite." if e["a"] == me else None
     if k == "confess":
         return f"Tells {nm(other)} about the bite." if e["a"] == me else f"{nm(e['a'])} confesses a bite."
     if k == "locked_away":
-        return f"{nm(other)} locks {nm(e['a'])} in."
+        if other == e["a"]:                   # nobody else to do it: they shut themselves in
+            return f"{'Locks themselves' if e['a'] == me else nm(e['a']) + ' locks themselves'}{in_room(e) or ' in'}."
+        return f"{nm(other)} locks {nm(e['a'])}{in_room(e) or ' in'}."
     if k == "exiled":
         return f"{nm(other)} sends {nm(e['a'])} away."
     if k == "all_clear":

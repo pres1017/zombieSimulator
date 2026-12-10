@@ -351,6 +351,36 @@ the whole county is too few: Corsicana's drew under 90 people. With
 `refuge.enabled=false` (and `know.enabled=false`, which hidden bites are part of) a
 run is exactly as before.
 
+**Rooms** (`rooms.py`, `interiors:` in the config). Every floor is laid out in rooms
+from the building's type, storeys and, for a home, how many live there: a house has a
+living room, a kitchen, bedrooms by the size of the family and a bathroom (a farm adds
+a mudroom); an apartment block has flats off a hallway; a school classrooms, a gym and
+a cafeteria; a hospital an emergency room, a waiting room and wards; a church a nave,
+a fellowship hall and a vestry; stores a sales floor, a stockroom and a restroom. The
+living are placed by what they are doing:
+
+- shut away, by others or by choice, or hiding: the smallest room that locks
+- down with a fever: a bedroom (their own, at home), with whoever sits with them
+- asleep: their bed; a family away from home shares one room
+- fighting, freezing, or going up to one of the dead: where the dead are
+- a crowd at a refuge: the biggest room
+- at work: the rooms people work in; at home and awake: the kitchen at mealtimes,
+  otherwise the living room, and children to bed after eight
+
+The dead come in by the front (the hall, the sales floor) or get up where the person
+died, and every 15 minutes go after the room with the most people in it.
+
+This is phase 1 of interiors (`docs/story-roadmap.md`): rooms you can see. Nothing is
+decided by them: a fight is still the whole floor, and no dice are thrown (rooms are
+picked by a fixed hash of who and where), so a run with rooms on has the same
+outcome as with them off. What changes is what is recorded: frames carry each
+person's and each of the dead's room, and `bitten`, `turned`, `fever`, `sat_with`,
+`isolate` and `locked_away` say which room (`"room": "back bedroom"`), so the story
+reads "Sits with Terry Howard in apartment 1F" or "Harold Moore locks Kenneth Kim in
+the bathroom". The cost is about 8% on run time (8 days of East Navarro, 56 s against
+52 s, the same 7,799 alive at the end). With
+`interiors.enabled=false` the frames and the log are exactly as before.
+
 **Children stay with their own** (`Sim._guardians`, every hour). A child under 13
 with a parent or other grown-up of the household in the same building or car is in
 that grown-up's group; one with nobody of their own there is taken in by the group
@@ -666,7 +696,10 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   and a detour's ends are the sim's. The small motions are full at real time and fade
   out by a few minutes a second, where they'd only blur.
 - **Building**: zoom in and click a building to look inside: floor by floor, who
-  is on each floor and how many of the dead are there with them, the bunker
+  is on each floor and how many of the dead are there with them (on a run with
+  rooms, a floor plan of each storey seen from above, the street along the bottom:
+  each room with the living and the dead in it, red where they're together, dashed
+  where the door locks; click a dot to follow that person), the bunker
   underneath if there is one, the barricade, the dead pressing outside, who lives
   there and everything that happened there.
 - **Time**: play/pause (space), ±1 hour (arrow keys), ±1 day (shift+arrow),

@@ -43,7 +43,8 @@ import numpy as np
 from ..body import GEAR
 from ..constants import A_NAMES, B_NAMES
 from ..events import frame_files, load_frames, read_index, read_members
-from ..miner import (Gazetteer, _sentence, _who, collapse_doors, combat_sentence, mine_run, mood_sentence, raid_end_text,
+from ..rooms import layout as room_layout
+from ..miner import (in_room, Gazetteer, _sentence, _who, collapse_doors, combat_sentence, mine_run, mood_sentence, raid_end_text,
                      RAID_WHY)
 
 STATIC = Path(__file__).with_name("static")
@@ -879,8 +880,12 @@ class Run:
         """A building's name, what it holds and what happened there."""
         w = self.world
         name = self.gz.building(b)
-        residents = [{"id": pid, "name": self.names.get(pid, "")} for (pid,) in self.db().execute(
-            "SELECT id FROM people WHERE json_extract(j, '$.home') = ?", (b,))][:40]
+        ids = [pid for (pid,) in self.db().execute("SELECT id FROM people WHERE json_extract(j, '$.home') = ?", (b,))]
+        residents = [{"id": pid, "name": self.names.get(pid, "")} for pid in ids[:40]]
+        # the rooms (rooms.py), made the same way the sim made them: a run with interiors on puts
+        # each person's and each of the dead's room in the frames, as an index into their floor's list
+        rooms = room_layout(int(w["b_type"][b]), int(w["b_floors"][b]), int(w["b_cap"][b]), len(ids)) \
+            if b < len(w["b_type"]) else None
         evs = []
         pat = f'%"bld":{b},%'
         pat2 = f'%"bld":{b}}}'
@@ -892,17 +897,17 @@ class Run:
         return {"id": b, "name": name, "type": B_NAMES.get(int(w["b_type"][b]), "building"),
                 "floors": int(w["b_floors"][b]), "cap": int(w["b_cap"][b]), "hp0": float(w["b_hp"][b]),
                 "food0": float(w["b_food"][b]), "x": float(self.bx[b]), "y": float(self.by[b]),
-                "residents": residents, "events": evs}
+                "residents": residents, "events": evs, "rooms": rooms}
 
     def _plain(self, e: dict) -> str | None:
         k = e["k"]
         nm = self.nm
         if k == "bitten":
-            return f"{nm(e['a'])} is bitten here."
+            return f"{nm(e['a'])} is bitten{in_room(e) or ' here'}."
         if k == "death":
             return f"{nm(e['a'])} dies here ({e.get('cause')})."
         if k == "turned":
-            return f"{nm(e['a'])} dies and gets back up."
+            return f"{nm(e['a'])} dies{in_room(e)} and gets back up."
         if k == "kill":
             return f"{nm(e['a'])} destroys {e.get('n', 1)} of the dead."
         if k == "took_in":

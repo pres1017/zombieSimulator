@@ -185,7 +185,12 @@ class Know:
                 continue
             if p not in self.fever and self.feverish(p):
                 self.fever.add(p)
-                sim.log.ev("fever", a=int(p), bld=b if b >= 0 else None, home=bool(b >= 0 and b == H.home[p]) or None)
+                rm = None
+                if sim.interiors.on and b >= 0 and H.mode[p] == M_INSIDE:
+                    rs = sim.interiors.rooms(b, int(H.floor[p]))
+                    k = sim.interiors._bedroom(p, b, rs)
+                    rm = rs[k]["name"] if k >= 0 else None
+                sim.log.ev("fever", a=int(p), bld=b if b >= 0 else None, home=bool(b >= 0 and b == H.home[p]) or None, room=rm)
                 free = [q for q in here if q not in self.carer and not self.fatal_known(q)]
                 if free:
                     q = max(free, key=lambda q: float(H.attachment[q]) + float(H.compassion[q]))
@@ -194,7 +199,7 @@ class Know:
                         sim.move_inside(q, b, int(H.floor[p]))
                     sim.actions.start(q, A_STAY, -1)
                     H.next_decide[q] = sim.tick + 24
-                    sim.log.ev("sat_with", a=int(q), b=int(p), bld=b)
+                    sim.log.ev("sat_with", a=int(q), b=int(p), bld=b, room=rm)
 
     def _realise(self, p: int, by: int = -1) -> None:
         """Now they know what the bite means: what follows is the old story (hide it, or ask to be shut away)."""

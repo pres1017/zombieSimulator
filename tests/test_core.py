@@ -2023,3 +2023,70 @@ def test_refuges_switched_off_name_nothing():
     s.refuge.heard[:] = True
     assert not s.refuge.places
     assert not s.log.counts.get("refuge_named")
+
+
+# ------------------------------------------------------------------ interiors (rooms.py)
+def test_every_kind_of_building_gets_rooms_that_tile_its_floors_the_same_each_time():
+    from zombiesim.rooms import layout
+    for bt in B_NAMES:
+        for floors, cap, res in ((1, 6, 2), (2, 60, 5), (3, 300, 0)):
+            lay = layout(bt, floors, cap, res)
+            assert lay == layout(bt, floors, cap, res)
+            assert 1 <= len(lay) <= floors             # (a cabin is one storey whatever it says)
+            for rooms in lay:
+                assert rooms and len({r["name"] for r in rooms}) == len(rooms)
+                area = 0.0
+                for r in rooms:
+                    x0, y0, x1, y1 = r["rect"]
+                    assert 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1
+                    area += (x1 - x0) * (y1 - y0)
+                assert abs(area - 1.0) < 1e-3          # no gaps, no overlaps
+    homes = layout(B_HOUSE, 2, 8, 6)
+    names = {r["name"] for f in homes for r in f}
+    assert {"kitchen", "living room", "main bedroom", "bathroom"} <= names
+
+
+def test_the_fever_is_in_a_bedroom_with_the_carer_and_a_bite_locked_away_in_a_room_that_locks():
+    from zombiesim.rooms import BED, LOCK
+    s = small_sim(extra=["know.shrug_p=1"])
+    H = s.H
+    i, wife = 300, 301
+    b = _bitten_unknowing(s, i, wife)
+    s.tick += 80
+    s.know._bites()
+    s.know._bites()
+    s.interiors.tick()
+    rs = s.interiors.rooms(b, int(H.floor[i]))
+    assert rs[s.interiors.h[i]]["flags"] & BED
+    assert s.interiors.h[wife] == s.interiors.h[i]
+    j = 302
+    s.move_inside(j, b, 0)
+    s.actions.isolated[j] = True
+    H.action[j] = A_ISOLATE
+    s.interiors.tick()
+    assert s.interiors.rooms(b, 0)[s.interiors.h[j]]["flags"] & LOCK
+
+
+def test_rooms_change_nothing_that_happens_and_go_in_the_frames(tmp_path):
+    import json
+    from zombiesim.events import frame_files, load_frames
+    logs, cols = [], []
+    for k, on in enumerate(("true", "false")):
+        out = tmp_path / f"r{k}"
+        s = small_sim(out, ["run.days=1", "run.snapshot_every_ticks=1", f"interiors.enabled={on}"])
+        for _ in range(200):
+            s.step()
+        s.log.close()
+        s.snap.close()
+        with gzip.open(out / "events.jsonl.gz", "rt") as f:
+            evs = [json.loads(x) for x in f]
+        logs.append([{kk: v for kk, v in e.items() if kk != "room"} for e in evs])
+        if on == "true":
+            assert any("room" in e for e in evs)
+        else:
+            assert not any("room" in e for e in evs)
+        fr = load_frames(frame_files(out / "frames")[0])
+        cols.append((fr[min((x for x in fr if x.startswith("h_")), key=lambda x: int(x[2:]))].shape[1],
+                     fr[min((x for x in fr if x.startswith("z_")), key=lambda x: int(x[2:]))].shape[1]))
+    assert logs[0] == logs[1]
+    assert cols[0] == (cols[1][0] + 1, cols[1][1] + 1)
