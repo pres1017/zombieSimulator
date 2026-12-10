@@ -22,7 +22,7 @@
       <span><i class="dot runner"></i>runner</span>
       <span><i class="dot howler"></i>howler</span>
       <span><i class="dot lurker"></i>lurker</span>
-      <span id="legend-inf" class="hidden"><i class="dot infected"></i>bitten (hidden timer)</span>
+      <span id="legend-inf"><i class="dot infected"></i>bitten, still alive</span>
       <span><i class="ring"></i>followed</span>
     </div>
     <div id="scalebar"><div id="scaleline"></div><span id="scaletext"></span></div>
@@ -76,7 +76,7 @@
         <input id="slider" type="range" min="0" max="1000" step="1" value="0" aria-label="Time">
       </div>
       <div class="row toggles">
-        <label><input type="checkbox" id="t-inf"> Hidden infections</label>
+        <label title="Colour the bitten orange, and ring the buildings they are in"><input type="checkbox" id="t-inf" checked> Bitten</label>
         <label><input type="checkbox" id="t-events" checked> Events</label>
         <label><input type="checkbox" id="t-cap" checked> Captions</label>
         <label><input type="checkbox" id="t-sound" checked> Sounds</label>

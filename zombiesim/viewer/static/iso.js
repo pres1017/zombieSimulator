@@ -246,7 +246,7 @@ function drawScene3D(g, f, dark, lit) {
         pickList.push(pk);
         continue;
       }
-      const col = S.showInf && (A.hi[i] || B.hi[i]) ? "#ffa23a" : "#5cb3ff";
+      const col = S.showInf && (A.hi[i] || B.hi[i]) ? INF_COL : "#5cb3ff";
       pickList.push(drawFigure(g, it[3], it[4], "h", i, col, f));
     } else {
       const i = it[2];
@@ -267,6 +267,7 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
   const ground = pts.map((p) => P(p[0], p[1], 0));
   const roof = pts.map((p) => P(p[0], p[1], h));
   const occ = S.hasB ? A.bocc[i] : 0, pr = S.hasB ? A.bpress[i] : 0, zin = S.hasB ? A.bzin[i] : 0, br = S.hasB ? A.bbr[i] : 0;
+  const binf = bittenIn(), inf = binf ? binf[i] : 0;
   const base = ROOF[bGroup(t)];
   // the dead pressing on it: a red glow around its foot
   if (pr) {
@@ -324,8 +325,9 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
     g.stroke();
   }
   if (br) { poly(g, roof); g.setLineDash([3, 2]); g.strokeStyle = BREACH_COL; g.lineWidth = 1.6; g.stroke(); g.setLineDash([]); }
-  if (s > 0.9 && (occ >= 3 || zin || pr) && !cut) {
-    const parts = bldCounts(occ, zin, pr);
+  if (inf && !cut) { poly(g, roof); g.strokeStyle = infCol(Math.min(0.95, 0.55 + inf / 10)); g.lineWidth = Math.min(3.5, 1.5 + inf / 4); g.stroke(); }
+  if (s > 0.9 && (occ >= 3 || zin || pr || inf) && !cut) {
+    const parts = bldCounts(occ, zin, pr, inf);
     let top = 1e9, cx = 0;
     for (const q of roof) { if (q[1] < top) top = q[1]; cx += q[0]; }
     g.font = "10px system-ui, sans-serif"; g.textAlign = "center"; g.fillStyle = "#fff";
@@ -373,7 +375,7 @@ function drawInside(g, i, pts, f, dark) {
       return [P(x, y, zf)[1], w, x, y];
     }).sort((a, b) => a[0] - b[0]);
     for (const [, w, x, y] of spots) {
-      if (w[0] === "h") S.pickInside.push(drawFigure(g, x, y, "h", w[1], S.showInf && st.hi[w[1]] ? "#ffa23a" : "#5cb3ff", f, 0, 0, zf, true));
+      if (w[0] === "h") S.pickInside.push(drawFigure(g, x, y, "h", w[1], S.showInf && st.hi[w[1]] ? INF_COL : "#5cb3ff", f, 0, 0, zf, true));
       else S.pickInside.push(drawFigure(g, x, y, "z", w[1], null, f, S.zkind ? S.zkind[w[1]] : 0, st.zcr[w[1]], zf, true));
     }
   }

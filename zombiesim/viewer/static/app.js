@@ -12,7 +12,7 @@ const S = {
   followId: -1, person: null, followCam: true, trail: [],
   selB: -1, building: null,
   evBlocks: new Map(), evLoads: new Map(),
-  showInf: false, showEv: true, showSound: true, showHeat: true, showNight: true, showCap: true, reel: null,
+  showInf: true, showEv: true, showSound: true, showHeat: true, showNight: true, showCap: true, reel: null,
   elev: null, shade: null, showTerrain: true, exag: 4,
   base: null, baseKey: "", lastUi: 0, lastPanelTick: -1e9,
   fields: null,
@@ -711,7 +711,7 @@ function render() {
   const dark = S.showNight ? darkness(S.tick) : 0;
   const ps = powerState(S.tick);
   const lit = ps ? ps.b : powerOn(S.tick);
-  drawBuildingsLive(g, dark, lit);
+  const infMarks = drawBuildingsLive(g, dark, lit);
 
   // the dead: a heat map of crowds when zoomed out, dots when closer
   const r = Math.max(1.1, Math.min(4 + Math.max(0, Math.min(2.5, (s - 0.5) * 2.5)), s * 30));   // a little larger at street level
@@ -821,11 +821,6 @@ function render() {
     }
     g.fill();
   }
-  if (inf.length) {
-    g.fillStyle = "#ffa23a"; g.beginPath();
-    for (let k = 0; k < inf.length; k += 2) g.rect(inf[k] - r / 2 - 0.5, inf[k + 1] - r / 2 - 0.5, r + 1, r + 1);
-    g.fill();
-  }
 
   // night falls over everything except what is lit
   if (dark > 0) {
@@ -837,6 +832,14 @@ function render() {
   if (S.showSound) drawSounds(g);
   if (S.showEv) drawRipples(g);
   drawFightsFlat(g);
+  drawBittenMarks(g, infMarks);
+  // the bitten outdoors; these and the marks go over sounds and ripples so they read at a glance
+  if (inf.length) {
+    const R = r + 2;
+    g.fillStyle = INF_COL; g.strokeStyle = "rgba(10,13,12,0.85)"; g.lineWidth = 1; g.beginPath();
+    for (let k = 0; k < inf.length; k += 2) g.rect(inf[k] - R / 2, inf[k + 1] - R / 2, R, R);
+    g.fill(); g.stroke();
+  }
   drawSelection(g);
   drawFollow(g, f);
   const names = drawPlaceLabels(g, (x, y) => [sx(x), sy(y)]);
@@ -1019,10 +1022,26 @@ function stopReel(quiet) {
 const PRESS_COL = "#ff6f91";
 const pressCol = (a) => `rgba(255,111,145,${a})`;
 const BREACH_COL = "rgba(255,236,200,0.95)";
+// a deep orange, well apart from the amber of occupied buildings and the red of the dead
+const INF_COL = "#ff7a00";
+const infCol = (a) => `rgba(255,122,0,${a})`;
+// how many of the bitten (still alive) are in each building, counted once per frame
+let _binf = null, _binfT = null, _binfS = null;
+function bittenIn() {
+  const A = S.A;
+  if (!S.showInf || !S.hasB) return null;
+  if (_binfS === A && _binfT === A.t) return _binf;
+  if (!_binf || _binf.length !== S.nb) _binf = new Int32Array(S.nb);
+  _binf.fill(0);
+  for (let i = 0; i < A.hl.length; i++) if (A.hl[i] && A.hi[i] && A.hb[i] >= 0) _binf[A.hb[i]]++;
+  _binfS = A; _binfT = A.t;
+  return _binf;
+}
 // a building's numbers over it, in words a glance can read
-function bldCounts(occ, zin, pr) {
+function bldCounts(occ, zin, pr, inf) {
   const parts = [];
   if (occ) parts.push(`${occ} inside`);
+  if (inf) parts.push(`${inf} bitten`);
   if (zin) parts.push(`${zin} dead in`);
   if (pr) parts.push(`${pr} at the walls`);
   return parts;
@@ -1032,8 +1051,9 @@ function drawBuildingsLive(g, dark, lit) {
   const s = S.view.s, A = S.A, B = S.blds;
   if (!S.hasB) return;
   const close = s > 0.06;
+  const binf = bittenIn(), infAt = [];
   for (let i = 0; i < S.nb; i++) {
-    const occ = A.bocc[i], pr = A.bpress[i], zin = A.bzin[i];
+    const occ = A.bocc[i], pr = A.bpress[i], zin = A.bzin[i], inf = binf ? binf[i] : 0;
     if (!occ && !pr && !zin && !A.bbr[i]) continue;
     const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
     if (!inV(x, y, 40)) continue;
@@ -1047,10 +1067,11 @@ function drawBuildingsLive(g, dark, lit) {
       g.fill();
       if (pr) { g.strokeStyle = pressCol(Math.min(0.9, 0.3 + pr / 60)); g.lineWidth = Math.min(6, 1 + Math.sqrt(pr) / 2); g.stroke(); }
       if (A.bbr[i]) { g.setLineDash([3, 2]); g.strokeStyle = BREACH_COL; g.lineWidth = 1.5; g.stroke(); g.setLineDash([]); }
-      if (s > 0.9 && (occ >= 3 || zin || pr)) {
+      if (inf) infAt.push(x, y, inf, Math.max(5, Math.max(w, d) * s / 2 + 3));   // a ring, drawn on top later
+      if (s > 0.9 && (occ >= 3 || zin || pr || inf)) {
         g.font = "10px system-ui, sans-serif"; g.textAlign = "center";
         g.fillStyle = "#fff";
-        const parts = bldCounts(occ, zin, pr);
+        const parts = bldCounts(occ, zin, pr, inf);
         g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "rgba(10,13,12,0.85)";
         g.strokeText(parts.join(" · "), x, y - Math.max(6, d * s / 2) - 3);
         g.fillText(parts.join(" · "), x, y - Math.max(6, d * s / 2) - 3);
@@ -1059,6 +1080,26 @@ function drawBuildingsLive(g, dark, lit) {
       const rr = Math.min(4, 0.8 + Math.sqrt(occ) * 0.5);
       g.fillStyle = zin ? "rgba(208,71,58,0.9)" : "rgba(255,205,120,0.75)";
       g.fillRect(x - rr / 2, y - rr / 2, rr, rr);
+      if (inf) infAt.push(x, y, inf, 0);
+    }
+  }
+  return infAt;
+}
+// buildings with the bitten in them, drawn over the dead's heat map and the night so they read at a
+// glance: zoomed out an orange dot, closer an orange ring round the building
+function drawBittenMarks(g, m) {
+  if (!m || !m.length) return;
+  for (let k = 0; k < m.length; k += 4) {
+    const x = m[k], y = m[k + 1], inf = m[k + 2], ring = m[k + 3];
+    g.beginPath();
+    if (ring) {
+      g.arc(x, y, ring, 0, Math.PI * 2);
+      g.strokeStyle = "rgba(10,13,12,0.7)"; g.lineWidth = Math.min(3.5, 1.5 + inf / 4) + 2; g.stroke();
+      g.strokeStyle = infCol(Math.min(1, 0.7 + inf / 10)); g.lineWidth = Math.min(3.5, 1.5 + inf / 4); g.stroke();
+    } else {
+      g.arc(x, y, Math.min(8, 4 + Math.sqrt(inf)) / 2, 0, Math.PI * 2);
+      g.fillStyle = INF_COL; g.fill();
+      g.strokeStyle = "rgba(10,13,12,0.9)"; g.lineWidth = 1.2; g.stroke();
     }
   }
 }
