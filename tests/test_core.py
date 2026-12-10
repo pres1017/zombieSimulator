@@ -2090,3 +2090,11 @@ def test_rooms_change_nothing_that_happens_and_go_in_the_frames(tmp_path):
                      fr[min((x for x in fr if x.startswith("z_")), key=lambda x: int(x[2:]))].shape[1]))
     assert logs[0] == logs[1]
     assert cols[0] == (cols[1][0] + 1, cols[1][1] + 1)
+
+
+def test_a_garden_shed_is_a_poor_shelter_a_barn_a_better_one_and_a_house_the_best():
+    import numpy as np
+    from zombiesim.constants import B_HOUSE, B_SHED, B_STORE
+    from zombiesim.sim import shelter_quality
+    q = shelter_quality(np.array([B_SHED, B_SHED, B_SHED, B_STORE, B_HOUSE]), np.array([2, 5, 40, 30, 5]))
+    assert q[0] < 0.2 < q[1] < q[2] < q[3] < q[4] == 1.0

@@ -349,7 +349,16 @@ class AI:
                 s *= 0.7
             if confused and (c.close > 0 or c.z_floor > 0):
                 s *= float(kn.cfg.confused_fear)   # he's in the room: nobody sits on the sofa
+            q = float(sim.b_shelter_q[c.b])
+            if sim.shelter_on:
+                s *= 0.5 + 0.5 * q                 # a garden shed is nowhere to sit it out
             add(A_STAY, s, 0)
+            # a poor place to be, with none of the dead at it: somewhere better, nearby
+            if sim.shelter_on and q < float(sim.cfg.shelter.move_below) and c.close == 0 and c.pressure == 0 \
+                    and c.z_bld == 0 and not c.in_enclave and H.age[i] >= 13:
+                s = 4.0 * (float(sim.cfg.shelter.move_below) - q) / float(sim.cfg.shelter.move_below)
+                s *= 0.5 if c.night else 1.0
+                add(A_SEEK_SAFE, s, req_out - 0.5, lambda: sim.better_shelter(i))
             hp_max = float(wb["hp"][c.b]) * 2.5
             if sim.b_hp[c.b] < hp_max * 0.9 and c.days < 30 and c.btype != B_BUNKER:
                 s = 1.6 * (float(H.mechanic[i]) + fit) / 10 * (1 + c.danger * 0.3)

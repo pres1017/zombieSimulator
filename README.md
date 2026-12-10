@@ -351,6 +351,17 @@ the whole county is too few: Corsicana's drew under 90 people. With
 `refuge.enabled=false` (and `know.enabled=false`, which hidden bites are part of) a
 run is exactly as before.
 
+**Shelter quality** (`sim.shelter_quality`, `shelter:` in the config). Not every building is somewhere to
+wait out the dead. Each gets a quality from 0 to 1: homes, the sheriff's office and the gun shop 1; public
+buildings about 0.8; shops with glass fronts 0.65; a gas station 0.5. Outbuildings (a third of the
+buildings on the map) go by size: a garden shed, carport or greenhouse 0.1, a garage 0.3, a barn 0.45 to
+0.55. Running for cover or getting in off the street, a poor shelter counts as up to 800 m further away,
+less the closer the dead are; anything under 0.2 only with the dead right there. Sitting in one with none
+of the dead at it, staying put is worth less, and moving to somewhere clearly better within 1.5 km is a
+choice. East Navarro, 10 seeds, 12 days: bites in outbuildings 817 -> 521 (in the smallest, 68 -> 18),
+break-ins at them 786 -> 649; survival within the noise between runs. With `shelter.enabled=false` a run
+is as before.
+
 **Rooms** (`rooms.py`, `interiors:` in the config). Every floor is laid out in rooms
 from the building's type, storeys and, for a home, how many live there: a house has a
 living room, a kitchen, bedrooms by the size of the family and a bathroom (a farm adds

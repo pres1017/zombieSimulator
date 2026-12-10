@@ -54,6 +54,26 @@ def _union(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return c[np.r_[True, c[1:] != c[:-1]]] if len(c) else c
 
 
+# how good a place to wait out the dead, from what the building is: walls, doors that lock, room, water
+SHELTER_Q = {B_HOUSE: 1.0, B_FARMHOUSE: 1.0, B_APARTMENT: 0.95, B_SHERIFF: 1.0, B_GUNSHOP: 1.0, B_BUNKER: 1.0,
+             B_CABIN: 0.85, B_MOTEL: 0.85, B_NURSING: 0.85, B_FIRE: 0.9, B_CHURCH: 0.8, B_SCHOOL: 0.8,
+             B_OFFICE: 0.8, B_HOSPITAL: 0.8, B_CLINIC: 0.8, B_RADIO: 0.8, B_DEPOT: 0.8, B_FACTORY: 0.7,
+             B_PHARMACY: 0.7, B_GROCERY: 0.65, B_STORE: 0.65, B_RESTAURANT: 0.65, B_GAS: 0.5, B_DOCK: 0.05}
+
+
+def shelter_quality(btype: np.ndarray, cap: np.ndarray) -> np.ndarray:
+    """0..1 per building. Outbuildings go by size (capacity is footprint / 12 m2): a garden shed, a carport
+    or a greenhouse is next to useless; a garage is poor; a barn, with a door that bars and a loft, is
+    somewhere a desperate family might hole up."""
+    q = np.ones(len(btype), np.float32)
+    for t, v in SHELTER_Q.items():
+        q[btype == t] = v
+    shed = btype == B_SHED
+    c = cap[shed]
+    q[shed] = np.where(c <= 2, 0.1, np.where(c <= 6, 0.3, np.where(c <= 20, 0.45, 0.55)))
+    return q
+
+
 def _drop(cand: np.ndarray, ids) -> np.ndarray:
     """cand without any of ids (a short set: compared one by one, faster than np.isin)."""
     if len(ids) > 32:
@@ -133,6 +153,9 @@ class Sim:
         self.z_in_b = np.zeros(nb, np.int32)
         self.b_filled = np.zeros(nb, bool)
         self.b_gen_on = np.zeros(nb, bool)
+        # how good a place each building is to shelter in (shelter_quality below); 1 everywhere when it's off
+        self.shelter_on = bool(cfg.get("shelter", {}).get("enabled", False))
+        self.b_shelter_q = shelter_quality(w.b["type"], w.b["cap"]) if self.shelter_on else np.ones(nb, np.float32)
         self.b_dog_tick = np.full(nb, -10_000, np.int32)
         # within a bucket-carry of the creek, a pond or the lake
         from scipy.ndimage import distance_transform_edt
@@ -1238,10 +1261,18 @@ class Sim:
             cand = _drop(cand, refused)
         if len(cand) == 0:
             return -1
+        if self.shelter_on:
+            # a garden shed or a carport only when the dead are on top of them; a barn sooner than that
+            desp = self.desperation(i, away)
+            cand = cand[(self.b_shelter_q[cand] >= float(self.cfg.shelter.min_q)) | (desp >= float(self.cfg.shelter.any_at))]
+            if len(cand) == 0:
+                return -1
         bx, by = wb["x"][cand], wb["y"][cand]
         d = np.hypot(bx - x, by - y)
         zc = self.z_cnt3[self.sound.cells(bx, by)]
         score = d + 250.0 * zc + 400.0 * (self.b_occ[cand] >= wb["cap"][cand])
+        if self.shelter_on:
+            score += (1.0 - self.b_shelter_q[cand]) * float(self.cfg.shelter.poor_m) * (1.0 - desp)
         if away:
             cen = self.zombie_centroid(x, y, 400)
             if cen is not None:
@@ -1249,6 +1280,40 @@ class Sim:
                 score += np.maximum(0, toward) * 2.0
                 score += np.where(d < 120, 300, 0)
         # enclaves with gates: only if they'd likely let me in
+        return int(cand[int(np.argmin(score))])
+
+    def desperation(self, i: int, away: bool = False) -> float:
+        """How little choice they have about where to get inside: 0 with none of the dead about, 1 with
+        them right there. Running from them counts for something on its own."""
+        H = self.H
+        close = float(self.z_cnt3[self.sound.cells(np.array([H.x[i]]), np.array([H.y[i]]))[0]])
+        d = min(1.0, close / float(self.cfg.shelter.desperate_close))
+        return max(d, 0.5) if away else d
+
+    def better_shelter(self, i: int) -> int:
+        """Somewhere clearly better to wait it out than the poor place they are in: standing, empty of the
+        dead, not besieged or full, within reach; the nearest of the good ones, with the dead around it
+        counted against it."""
+        H = self.H
+        wb = self.world.b
+        b = int(H.b[i])
+        q0 = float(self.b_shelter_q[b]) if b >= 0 else 0.0
+        cfg = self.cfg.shelter
+        x, y = float(H.x[i]), float(H.y[i])
+        cand = np.array(self.world.b_tree.query_ball_point((x, y), float(cfg.move_m)), dtype=np.int64)
+        if len(cand) == 0:
+            return -1
+        cand = cand[(cand != b) & (self.b_shelter_q[cand] >= q0 + float(cfg.better_by)) & ~self.b_breached[cand]
+                    & (self.z_in_b[cand] == 0) & (self.b_pressure[cand] == 0) & (wb["type"][cand] != B_BUNKER)
+                    & ~wb["island"][cand] & (self.b_occ[cand] < wb["cap"][cand])]
+        refused = self.refused_for(i)
+        if refused and len(cand):
+            cand = _drop(cand, refused)
+        if len(cand) == 0:
+            return -1
+        bx, by = wb["x"][cand], wb["y"][cand]
+        score = np.hypot(bx - x, by - y) + 300.0 * self.z_cnt3[self.sound.cells(bx, by)] \
+            + 600.0 * (np.isin(wb["type"][cand], RESIDENTIAL) & (self.b_occ[cand] > 0))
         return int(cand[int(np.argmin(score))])
 
     def _cands_near(self, i: int, radius: float) -> np.ndarray:

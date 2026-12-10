@@ -474,6 +474,16 @@ refuge:                           # the broadcast names places to go; crowds gat
 interiors:                        # rooms inside buildings, and who is in which (rooms.py): for the viewer and the story,
   enabled: true                   # changing nothing that happens
 
+shelter:                          # how good a place each building is to wait out the dead (sim.shelter_quality)
+  enabled: true
+  min_q: 0.2                      # below this (a garden shed, a carport, a greenhouse) only when desperate...
+  any_at: 0.75                    # ...this desperate: the dead right there (desperation 0..1 from the dead close by)
+  desperate_close: 4              # this many of the dead close by is as desperate as it gets
+  poor_m: 800                     # a poor shelter counts as this much further away, times (1 - q) and (1 - desperation)
+  move_below: 0.6                 # sitting in a place worse than this with none of the dead at it: look for better...
+  better_by: 0.3                  # ...somewhere at least this much better...
+  move_m: 1500                    # ...within this far
+
 mind:                             # people keep a plan, and remember where the dead drove them off (ai.py)
   enabled: true
   keep_ratio: 1.6                 # calm: something else must look this much better before they change plans...
