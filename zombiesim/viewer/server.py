@@ -651,6 +651,8 @@ class Run:
         if k == "walked_out":
             return f"{nm(e['a'])} walks out over the raid."
         if k == "locked_away":
+            if e.get("b") in (None, e["a"]):     # nobody else to do it: they shut themselves in
+                return f"{nm(e['a'])} shuts themselves away after a bite."
             return f"{nm(e.get('b'))} locks {nm(e['a'])} away after a bite."
         if k == "exiled":
             return f"{nm(e.get('b'))} sends {nm(e['a'])} away after a bite."
