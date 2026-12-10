@@ -99,6 +99,10 @@ class Arms:
         self.hit_melee = tuple(float(x) for x in a.get("hit_melee", (35, 6)))
         self.aim_gun = tuple(float(x) for x in a.get("aim_gun", (0.05, 0.04)))
         self.aim_melee = tuple(float(x) for x in a.get("aim_melee", (0.10, 0.04)))
+        # a head at 15 m is gettable; at 150 m, for someone who hunts deer twice a year, it isn't
+        self.aim_range = tuple(float(x) for x in a.get("aim_range", (1.0, 1.0, 1.0, 1.0)))
+        self.aim_night = float(a.get("aim_night", 1.0))
+        self.torso_downs = bool(a.get("torso_downs", True))
         # cumulative location tables by aim, cached on a 0.01 grid
         self._loc_cache: dict = {}
 
@@ -126,9 +130,14 @@ class Arms:
                 p -= w.cq
         return max(0.0, min(95.0, p)) / 100.0
 
-    def aim(self, w: Weapon, skill: float, knows: float) -> float:
+    def aim(self, w: Weapon, skill: float, knows: float, d: float = 0.0, dark: bool = False) -> float:
+        """How far toward the head a landed hit is pulled: skill, whether they know to go for it, and for a
+        gun the distance (aim_range by band); in the dark, less (aim_night)."""
         base, per = self.aim_gun if w.gun else self.aim_melee
-        return max(0.0, (base + per * skill) * knows)
+        a = max(0.0, (base + per * skill) * knows)
+        if w.gun:
+            a *= self.aim_range[min(self.band(d), len(self.aim_range) - 1)]
+        return a * (self.aim_night if dark else 1.0)
 
     def locate(self, rng, aim: float) -> int:
         """Which part a landed hit finds: the usual spread, shifted toward the head by `aim`."""

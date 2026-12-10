@@ -140,7 +140,6 @@ class Watch:
             return
         fa = float(H.firearm[i])
         tough = float(sim.cfg.encounter.get("zombie_toughness", 1.0))
-        aim = A.aim(w, fa, 1.0) + 0.1
         light = 0.7 if sim.is_night else 1.0
         down, by, fired = [], {}, 0
         longest = 0.0
@@ -153,7 +152,8 @@ class Watch:
             if rng.random() >= self.sight.p_clear(x, y, eye, float(Z.x[z]), float(Z.y[z]), h1):
                 continue                       # no line on it: a roof, a tree line in the way
             t = Target(sim, z, tough)
-            p_hit = min(0.95, A.to_hit(w, fa, dz) + 0.1) * light * (1.0 - 0.3 * sim.wounds.limbs_out(i)[0])
+            p_hit = A.to_hit(w, fa, dz) * light * (1.0 - 0.3 * sim.wounds.limbs_out(i)[0])
+            aim = A.aim(w, fa, 1.0, dz, sim.is_night)
             for _ in range(2):
                 if budget <= 0:
                     break

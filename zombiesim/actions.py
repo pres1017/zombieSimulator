@@ -710,7 +710,7 @@ class Actions:
         tough = float(sim.cfg.encounter.get("zombie_toughness", 1.0))
         shots = min(int(H.ammo[i]), (w.shots + (int(fa // w.per_skill) if w.per_skill > 0 else 0)) * 2, w.mag or 999)
         p_hit = A.to_hit(w, fa, 10.0) * (0.6 if sim.is_night else 1.0) * (1.0 - 0.3 * sim.wounds.limbs_out(i)[0])
-        aim = A.aim(w, fa, 1.0) + 0.1
+        aim = A.aim(w, fa, 1.0, 10.0, sim.is_night)
         rng = sim.rng
         dead, by = [], {}
         tg = {}

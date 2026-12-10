@@ -295,7 +295,10 @@ class Know:
                 if not seen:
                     continue
                 self.rolled.add((q, z))
-                pr = float(c.loved_p) * float(H.attachment[q]) / 10 * (1.6 if self.level[q] < 3 else 0.6)
+                # not knowing, they go to help; knowing a bite turns you, only the most attached, and rarely
+                lv = int(self.level[q])
+                pr = float(c.loved_p) * float(H.attachment[q]) / 10 * \
+                    (1.6 if lv < 2 else float(c.get("loved_knows_danger", 0.6)) if lv == 2 else float(c.get("loved_knows_rules", 0.6)))
                 if sim.rng.random() >= pr:
                     continue
                 self.go_to(q, z)

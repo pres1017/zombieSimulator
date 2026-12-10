@@ -212,8 +212,10 @@ def strike(sim, t: Target, w, aim: float, pen: float, dmg_mult: float = 1.0):
             stag = True
         if not t.out[part] and float(Z.dmg[z, part]) >= t.cap[part]:
             t.out[part] = True
-            if part in (HEAD, TORSO):
+            if part == HEAD or (part == TORSO and A.torso_downs):
                 down = True
+            elif part == TORSO:
+                crip = True             # the spine gone: it drags itself on, still biting
             elif part in LEGS:
                 crip = True
     return down, stag, crip, through
@@ -267,12 +269,12 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
         shaky = 0.8 if float(H.fear[i]) > 6 else 1.0
         arms_out = sim.wounds.limbs_out(i)[0]
         mag = min(w.mag or 999, int(H.ammo[i]))
-        aim = A.aim(w, fa, 1.0 if known else 0.3)
         for k in range(len(zs)):
             z = int(zs[k])
             d = float(dist[k])
             if not Z.alive[z] or z in down or d > min(see, w.max_m):
                 continue
+            aim = A.aim(w, fa, 1.0 if known else 0.3, d, sim.is_night)
             rounds = max(1, min(4, int((d - float(cfg.contact_m)) / per_round) + 1))
             p_hit = A.to_hit(w, fa, d) * shaky * (1.0 - 0.3 * arms_out)
             t = targets.get(z) or targets.setdefault(z, Target(sim, z, tough))
@@ -409,7 +411,7 @@ class _Side:
             self.shots = 1
             self.mag = 0
         self.p_hit = A.to_hit(self.w, sk, 0.0, close_quarters=True) * self.dark * self.shaky * (1.0 - 0.3 * self.arms_out)
-        self.aim = A.aim(self.w, sk, self.skill)
+        self.aim = A.aim(self.w, sk, self.skill, 0.0, sim.is_night)
 
 
 def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:

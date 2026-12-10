@@ -161,7 +161,9 @@ house), fading over `zombies.hope_days` (1 day). A crowd that has burned through
 town goes quiet and stops pulling in more of the dead, and its members grow
 restless: past a day with nothing, most start to wander off and keep going
 (`zombies.restless_*`), while a third never do and stand where the last of the
-living were. The dead don't drown: in deep water (lake, ponds) they walk the bottom at under a third of
+living were. The urge goes out of them as they rot: wandering scales with their condition
+squared (`zombies.wander_rot`), so weeks in, the long dead mostly stand where they stopped
+until something draws them. The dead don't drown: in deep water (lake, ponds) they walk the bottom at under a third of
 their pace. A shot that hits but misses the head, or a swing that finds a knee, can cripple one:
 it crawls at a fifth of its pace, falls behind any crowd on the move, and grabs less often. At a
 building they have heard noise from, they press; above the walls' holding
@@ -282,8 +284,10 @@ the first days deadly:
 
 - **Turned loved ones.** Someone who sees a husband, wife, child or parent who
   turned in the last two days (`loved_days`), within 60 m or on the same floor,
-  may go to them (`went_to_turned`; `loved_p` times attachment, more often for
-  those who don't know the rules). Up close to one of the dead to hold on to
+  may go to them (`went_to_turned`; `loved_p` times attachment, times 1.6 for
+  those who don't know they're dangerous, 0.4 for those who know a bite turns you
+  and 0.1 for those who know the rules: once people know, it is a thing of the
+  first days, and of the most attached). Up close to one of the dead to hold on to
   it or hold it down, each of its lunges lands at least 40% of the time
   (`restrain_bite`).
 - **The frail** (70 and over, or fitness under 3) are twice as easy to get hold
@@ -824,7 +828,11 @@ with the same d100 dice, for the living and the dead alike:
    (`arms.hit_*`, a weapon's `hit`, `range` and `cq`).
 2. *Where*: the head, the torso, an arm or a leg (`arms.loc`). People who know
    to go for the head aim there (`arms.aim_*`); people who have never faced one
-   don't.
+   don't. With a gun the pull toward the head falls off with range: full to 30 m,
+   0.7 to 100 m, 0.4 to 300 m, 0.15 past that (`arms.aim_range`), and to 0.6 of
+   that in the dark (`arms.aim_night`). An average shooter at a window puts about
+   a third of their hits in the head (half, before); a practiced hunter at 200 m,
+   about one in five (over half, before).
 3. *Through*: d100 plus the weapon's penetration must beat the armor on that
    part. A fresh zombie's hide and skull is about 20 and rots down to a
    quarter of that (`arms.zombie_armor`, times the strain's toughness); a
@@ -834,8 +842,9 @@ with the same d100 dice, for the living and the dead alike:
    vests, a firefighter's helmet, a biker's helmet, a heavy work jacket
    (`arms.gear`).
 4. *Damage*: the weapon's damage (plus or minus a quarter) comes off that
-   part. A destroyed head or torso puts one down (the torso takes a lot); a
-   destroyed leg leaves it crawling; a destroyed arm loosens its grip, and one
+   part. A destroyed head puts one down; a destroyed torso (the spine gone) only
+   leaves it crawling, still biting (`arms.torso_downs: false`); so does a
+   destroyed leg; a destroyed arm loosens its grip, and one
    with no arms can only bite. How much a part takes scales with the body it
    rose in, how far it has rotted, and the strain (`arms.zombie_hp`).
 
@@ -1096,7 +1105,11 @@ siphoned, 4 boat crossings to the lake.
   has few.
 - **Holding the door** needs a sacrifice score of 8+ (`Sim._hold_door`); it
   is the miner's highest-weighted moment, so if it is too common it will
-  crowd the top list.
+  crowd the top list. Someone who isn't bitten does it half as often, and less
+  as the days go on, down to 0.3 of that (`hold_door:`); the bitten, who have
+  nothing to lose, as often as ever.
+- **Freezing up** with one of the dead close gets rarer with each encounter
+  lived through: 1 / (1 + 0.5 x encounters) (`humans.freeze_seasoned`).
 - **Combat** is four rounds per tick (`combat.ROUNDS`); the weapon table
   (`arms.weapons`), armor and part health (`arms.*`) and wound course
   (`wounds.*`) set the balance. No ammunition types, no suppressors, no

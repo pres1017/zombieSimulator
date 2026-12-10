@@ -168,6 +168,7 @@ zombies:
   push_strength: 1.0            # how hard each one leans on a door (the strain scales it; rot wears it down)
   breach_damage_rate: 0.04      # barricade HP lost per zombie above holding capacity per tick
   attrition_rate: 0.5           # HP lost per pressing zombie per tick (x 10/holding capacity)
+  wander_rot: 2.0                 # the urge to wander scales with condition to this power: the long dead stand still
   decay_halflife_days: 45       # a body's condition halves this often (each at its own rate); speed and bite go with it
   decay_collapse: 0.12          # below this condition the body gives out for good
   fresh_boost: 0.35             # the newly dead move and grip this much harder...
@@ -191,6 +192,8 @@ infection:
 
 humans:
   walk_base_mps: 0.55
+  cornered_ticks: 6          # the dead beside them this long (30 min), whatever they chose: running or fighting takes no nerve
+  freeze_seasoned: 0.5       # freezing up with one of the dead close: 1/(1 + this x encounters lived through)
   country_road_detour: 1.6   # out in the country, walk the roads unless they're this much longer than cutting across (0 = always cut across)
   country_short_m: 400       # hops shorter than this cut straight across fields
   walk_per_fitness: 0.1
@@ -267,7 +270,10 @@ arms:
   bands: [30, 100, 300]           # close to 30 m, medium to 100, long to 300, extreme past that
   hit_gun: [30, 6]
   hit_melee: [35, 6]
-  aim_gun: [0.10, 0.06]
+  aim_gun: [0.10, 0.04]
+  aim_range: [1.0, 0.7, 0.4, 0.15] # a gun's pull toward the head, by band: full up close, little at long range
+  aim_night: 0.6                  # ...and in the dark
+  torso_downs: false              # a wrecked torso puts one down (true), or only cripples it (false): it takes the head
   aim_melee: [0.10, 0.05]
   loc: [0.08, 0.42, 0.125, 0.125, 0.125, 0.125]   # head, torso, left arm, right arm, left leg, right leg
   zombie_hp: [6, 30, 10, 10, 12, 12]              # what each part takes (times size, rot, the strain's toughness)
@@ -447,7 +453,9 @@ know:                             # what each person understands about the dead,
   frail_fitness: 3.0
   frail_mult: 2.0                 # ...are this much easier to get hold of
   loved_m: 60                     # someone who sees a turned husband, wife, child or parent this close...
-  loved_p: 0.5                    # ...goes to them this often, times attachment/10 (x1.6 not knowing the rules, x0.6 knowing)
+  loved_p: 0.5                    # ...goes to them this often, times attachment/10 (x1.6 not knowing they're dangerous...
+  loved_knows_danger: 0.4         # ...this knowing they're dangerous and a bite turns you...
+  loved_knows_rules: 0.1          # ...and this knowing the rules)
   loved_days: 2                   # ...in the days after they turned
   shrug_p: 0.85                   # bitten before they understand: this share tell themselves it's only a bite...
   bite_medical: 4.0               # ...and get it seen to at a clinic or the hospital (how strongly)...
@@ -473,6 +481,11 @@ refuge:                           # the broadcast names places to go; crowds gat
 
 interiors:                        # rooms inside buildings, and who is in which (rooms.py): for the viewer and the story,
   enabled: true                   # changing nothing that happens
+
+hold_door:                        # someone puts their back to a broken door so the others get out (sim._hold_door)
+  unbitten: 0.5                   # someone not bitten does it this much less often than the odds say...
+  fade_days: 10                   # ...and less as the days go on (e-folding)...
+  floor: 0.3                      # ...down to this share; the bitten, who have nothing to lose, as often as ever
 
 shelter:                          # how good a place each building is to wait out the dead (sim.shelter_quality)
   enabled: true

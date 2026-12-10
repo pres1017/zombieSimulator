@@ -680,6 +680,8 @@ def _flock(sim) -> None:
     days = (sim.tick - Z.fed_t[io]) / float(sim.ticks_per_day)
     lost = np.maximum(0.0, days - float(cfg.get("hope_days", 1.0)))
     restless = 1.0 + Z.restless[io] * np.minimum(float(cfg.get("restless_max", 12.0)), float(cfg.get("restless_per_day", 4.0)) * lost)
+    # ...but as they rot, the urge goes out of them: the long dead stand where they stopped (wander_rot)
+    restless = restless * np.power(Z.cond[io], float(cfg.get("wander_rot", 0.0)))
     wander = idle & ~join & ~cohere & (rng.random(len(io)) < cfg.spontaneous_wander_prob * restless)
     noise = rng.normal(0.0, cfg.drift_noise_rad, len(io))
     ang = np.arctan2(hy3, hx3) + noise

@@ -74,6 +74,7 @@ class AI:
         self.scare_n = np.zeros(n, np.int8)
         self.ran_x = np.zeros(n, np.float32)           # where they were standing when they ran
         self.ran_y = np.zeros(n, np.float32)
+        self.close_since = np.full(n, -1, np.int32)    # since when the dead have been right beside them
 
     @property
     def mind_on(self) -> bool:
@@ -209,8 +210,17 @@ class AI:
         # nerve at all. (Only the frozen: someone sitting tight or following their leader has made a choice,
         # and sending them all out the door scatters whole households into the street.)
         stuck = (c.close > 0 and int(H.action[i]) == A_FREEZE and sim.tick - int(H.action_tick[i]) >= 2)
+        # cornered: whatever they chose, the dead have been beside them this long (humans.cornered_ticks).
+        # Nobody sits in the kitchen with one for a day: they run, or they fight with what's to hand.
+        if c.close > 0:
+            if self.close_since[i] < 0:
+                self.close_since[i] = sim.tick
+        else:
+            self.close_since[i] = -1
+        cornered = c.close > 0 and sim.tick - int(self.close_since[i]) >= int(sim.cfg.humans.get("cornered_ticks", 10**9))
+        stuck = stuck or cornered
         # snapping out of it: out the door if the way looks clear, otherwise a room with a lock on it
-        bolt = stuck and c.pressure == 0 and c.near <= 4
+        bolt = stuck and c.pressure == 0 and (c.near <= 4 or cornered)
         winning = float(H.recent_kills[i]) > 2.0 and H.ammo[i] > 20
         bravado = max(0.12, 1.0 - 0.14 * max(0.0, nerve - 6.0)) if (winning or c.pressure > 0) and nerve >= 7 else 1.0
 
@@ -271,7 +281,9 @@ class AI:
             if c.child_apart:
                 add(A_REUNITE, 6.5 * (0.5 if c.danger >= 3 else 1.0), max(0.0, req_out - 1.5))
             if c.close and not H.dependent[i]:
-                add(A_FLEE, 5.0 + c.close, 1.0)
+                add(A_FLEE, 5.0 + c.close, 0.0 if bolt else 1.0)
+                if cornered:
+                    add(A_FIGHT, 4.0 * (0.5 + float(H.melee[i]) / 10), 0.0)
                 if (H.gun[i] and H.ammo[i]) or H.melee[i] >= 5:
                     add(A_FIGHT, 2.5 * ne / 5, 4.5)
             # nobody is bringing water or food back: go and get some, with or without the leader's say
@@ -303,6 +315,9 @@ class AI:
             if armed or H.melee[i] >= 5:
                 skill = float(H.firearm[i]) / 5 if armed else float(H.melee[i]) / 6
                 add(A_FIGHT, 3.0 * skill * ne / 5 * (1 + min(1.5, float(H.recent_kills[i]) * 0.1)), 5.0)
+            if cornered and not H.dependent[i] and H.age[i] >= 13:
+                # backed into a corner: a kitchen knife, a skillet, a chair
+                add(A_FIGHT, 4.0 * (0.5 + float(H.melee[i]) / 10), 0.0)
             # nobody hides from, or locks up before, a man they take for sick or drunk
             unknown = float(kn.cfg.confused_fear) if confused else 1.0
             add(A_HIDE, 2.5 * (1 + max(0.0, 6 - ne) / 4) * (1.2 if c.inside else 0.5) * (1.5 if stuck and not bolt else 1.0)
@@ -311,7 +326,9 @@ class AI:
                 # once they have started to hide or run, they don't lock up again straight away
                 moving_on = self.mind_on and int(H.action[i]) in (A_HIDE, A_FLEE, A_FIGHT) \
                     and sim.tick - int(H.action_tick[i]) < int(sim.cfg.mind.freeze_after_ticks)
-                add(A_FREEZE, (2.5 - ne) * 3.5 * (0.15 if (stuck or moving_on) else 1.0) * unknown, 0)
+                # each one they live through, the less the body locks up (freeze_seasoned per encounter survived)
+                seasoned = 1.0 / (1.0 + float(sim.cfg.humans.get("freeze_seasoned", 0.0)) * float(H.threats_survived[i]))
+                add(A_FREEZE, (2.5 - ne) * 3.5 * (0.15 if (stuck or moving_on) else 1.0) * unknown * seasoned, 0)
             if c.inside and int(wb["child"][c.b]) >= 0 and sim.zombies_on_floor(c.b, 0) == 0:
                 add(A_BUNKER, 3.0 * bravado * (1.4 - nerve / 15), 1.5, int(wb["child"][c.b]))
             # help others get out

@@ -153,6 +153,13 @@ def load(path):
         sim.ai.scare_n = np.zeros(n, np.int8)
         sim.ai.ran_x = np.zeros(n, np.float32)
         sim.ai.ran_y = np.zeros(n, np.float32)
+    if not hasattr(sim.ai, "close_since"):
+        import numpy as np
+        sim.ai.close_since = np.full(sim.H.n, -1, np.int32)
+    if not hasattr(sim, "b_shelter_q"):
+        import numpy as np
+        sim.shelter_on = False
+        sim.b_shelter_q = np.ones(sim.world.n_b, np.float32)
     if not hasattr(sim, "_door_logged"):
         sim._door_logged = {}
     if not hasattr(sim, "mood"):

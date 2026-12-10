@@ -2248,7 +2248,14 @@ class Sim:
             s = self.intents.sacrifice(p, others[:20]) + 0.3 * float(H.nerve[p]) + (1.5 if H.infected[p] and H.knows_bitten[p] else 0.0)
             if s > bs:
                 best, bs = p, s
-        if bs < 8.0 or self.rng.random() > (bs - 7.5) / 5.0:
+        p = (bs - 7.5) / 5.0
+        if not (H.infected[best] and H.knows_bitten[best]):
+            # the bitten have nothing to lose; for anyone else it is a rare thing, and rarer once the
+            # first days are over and everyone has seen how it ends
+            hd = self.cfg.get("hold_door", {})
+            days = self.tick / self.ticks_per_day
+            p *= float(hd.get("unbitten", 1.0)) * max(float(hd.get("floor", 1.0)), math.exp(-days / float(hd.get("fade_days", 1e9))))
+        if bs < 8.0 or self.rng.random() > p:
             return
         others = [q for q in ppl if q != best]
         hold = 4 + int(float(H.fitness[best]) / 2 + float(H.melee[best]) / 3)          # 20 minutes to an hour
