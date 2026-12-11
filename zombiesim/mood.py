@@ -163,7 +163,7 @@ class Mood:
         if how == "scream":
             sim.scream(float(H.x[i]), float(H.y[i]), b, i)
             for o in others[:12]:
-                sim.social.adjust(o, i, -0.3, "screamed with the dead outside", quiet=True)
+                sim.social.adjust(o, i, -0.3, "screamed with the undead outside", quiet=True)
         elif how == "walk_off":
             soc = sim.social
             if H.group[i] >= 0:

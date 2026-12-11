@@ -50,7 +50,7 @@ def render_map(run_dir: Path, day: float | None = None, out: str | None = None) 
             zc = f[keys[0]].shape[1]
             hh = np.array([r for r in hs.values() if r[5] == 1 and r[4] == 0]).reshape(-1, hc)
             zz = np.array([r for r in zs.values() if r[4] == 1]).reshape(-1, zc)
-            ax.scatter(zz[:, 1], zz[:, 2], s=0.6, c="#b3261e", alpha=0.5, linewidths=0, label=f"dead ({len(zz):,})")
+            ax.scatter(zz[:, 1], zz[:, 2], s=0.6, c="#b3261e", alpha=0.5, linewidths=0, label=f"undead ({len(zz):,})")
             ax.scatter(hh[:, 1], hh[:, 2], s=0.6, c="#1f5fa8", alpha=0.6, linewidths=0, label=f"living ({len(hh):,})")
             m_ = 20 * 60 + t * 5
             title += f" - day {m_ // 1440} {m_ % 1440 // 60:02d}:{m_ % 60:02d}"

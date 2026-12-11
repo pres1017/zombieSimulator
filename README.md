@@ -11,7 +11,7 @@ The core writes a log; a story miner and a map viewer only read it.
                        |
    +-------------------v--------------------+
    |  core (one tick, five fixed steps)      |
-   |  1 world   2 sound   3 dead   4 living   |
+   |  1 world   2 sound   3 undead 4 living   |
    |  5 encounters / bites / needs / social  |
    +-------------------+--------------------+
                        | events.jsonl.gz, lives.jsonl.gz, frames/
@@ -36,7 +36,7 @@ uv pip install --python .venv -e . matplotlib pytest
 .venv\Scripts\python -m zombiesim run -c configs\navarro.yaml --checkpoint-every 5 -o runs\a
 .venv\Scripts\python -m zombiesim resume runs\a\checkpoints\day_020.pkl.gz -o runs\a_branch --do kill:1234
 .venv\Scripts\python -m zombiesim sweep -c configs\small.yaml --seeds 40 --workers 4   # the spread of outcomes
-.venv\Scripts\python -m zombiesim run --seed 1 -s strain.virulence=2      # the worst kind of dead
+.venv\Scripts\python -m zombiesim run --seed 1 -s strain.virulence=2      # the worst kind of undead
 .venv\Scripts\python -m zombiesim run --seed 1 -s specials.enabled=false  # no special infected
 .venv\Scripts\python -m zombiesim map runs\seed_0001 --day 3   # debug PNG
 ```
@@ -115,7 +115,7 @@ station, pharmacy or gun shop of its own on the map, so buildings in town play
 them (listed in `maps/navarro_east/build_report.md`). Outcomes run a little
 gentler than the full county, because the town at the start is small and a
 way out is never far. On 12 seeds the median is 9.1% living
-(middle half 7.7-30.0%), the dead die out in 3, and about 2,150 people get out
+(middle half 7.7-30.0%), the undead die out in 3, and about 2,150 people get out
 (10.5%, 7.7-49.2%, 4 and 1,700 before hunger could split groups).
 So confirm a tuning change on Navarro. Cut another corner, or re-cut this one
 after rebuilding Navarro, with:
@@ -147,7 +147,7 @@ are moving (Vicsek-style flocking), which is what makes a quiet crowd drift
 as one mass.
 
 **Crowds moan.** Every crowd of 20+ moans from its center; range and
-loudness grow with its size (about 400 m for 100 of the dead, up to 2 km).
+loudness grow with its size (about 400 m for 100 of the undead, up to 2 km).
 Moans live in their own field and are the lowest-priority sound: a zombie
 only follows one when it hears nothing else and sees no light, a moan target
 carries low interest so any real sound takes over, and a zombie ignores its
@@ -155,15 +155,15 @@ own crowd's moan (out to half its range) so a big crowd can still wander off
 together. Each place hears the biggest crowd in earshot, so stragglers and
 small crowds drift into big ones: that is how hordes grow. The living hear
 a horde coming, and it frightens them. A crowd moans only while it has reason to:
-each of the dead counts by how lately it had a sign of the living (saw or chased
+each of the undead counts by how lately it had a sign of the living (saw or chased
 someone, heard a real sound, smelled someone through a wall, pressed on an occupied
 house), fading over `zombies.hope_days` (1 day). A crowd that has burned through a
-town goes quiet and stops pulling in more of the dead, and its members grow
+town goes quiet and stops pulling in more of the undead, and its members grow
 restless: past a day with nothing, most start to wander off and keep going
 (`zombies.restless_*`, up to four times the usual urge), while a third never do and stand where the last of the
 living were. The urge goes out of them as they rot: wandering scales with their condition
-squared (`zombies.wander_rot`), so weeks in, the long dead mostly stand where they stopped
-until something draws them. The dead don't drown: in deep water (lake, ponds) they walk the bottom at under a third of
+squared (`zombies.wander_rot`), so weeks in, the long-risen mostly stand where they stopped
+until something draws them. The undead don't drown: in deep water (lake, ponds) they walk the bottom at under a third of
 their pace. A shot that hits but misses the head, or a swing that finds a knee, can cripple one:
 it crawls at a fifth of its pace, falls behind any crowd on the move, and grabs less often. At a
 building they have heard noise from, they press; above the walls' holding
@@ -181,15 +181,15 @@ averages) and a strength (sex, growth, fitness, size, age, work).
 driveway or farm track), follow it, and step off by where they're going. Out in
 the country they keep to the roads unless the road is more than
 `humans.country_road_detour` (1.6) times as long as cutting across, or the hop
-is under `humans.country_short_m` (400 m). Running from the dead, or slipping
+is under `humans.country_short_m` (400 m). Running from the undead, or slipping
 away to the farms by someone who knows sound draws them, goes straight across
 the fields.
 
 **Walls** (`walls.py`). Each building's footprint (its oriented rectangle from
 the map) is a wall, as far as a 5-minute tick can honor one: a walker covers
 135-400 m between ticks, so walls don't steer every step, but nobody outdoors
-comes to rest on a roof. The dead pressing on a house stand around its walls on
-the side they came from, the dead wandering out of a breached house come out
+comes to rest on a roof. The undead pressing on a house stand around its walls on
+the side they came from, the undead wandering out of a breached house come out
 through a wall, and anyone stopped outdoors inside a footprint (other than the
 one they're trying to get into) is moved to its nearest wall. Being trapped is
 decided by buildings, not geometry: the walls hold or they break, there are
@@ -211,35 +211,35 @@ nerve), and picks with weighted randomness (`score ** (1/T)`). The log
 records the list, the scores, what fear cut, and the pick. Options include:
 stay, fortify, reunite with family, evacuate, flee, fight, hide, freeze,
 scavenge, seek medical help, seek a safe place heard about, go rural, help
-others out, seek company, forage/fish, harvest (loud), lure the dead away
+others out, seek company, forage/fish, harvest (loud), lure the undead away
 with noise, go to the bunker, off-road out of a jam, abandon the car, man a
 roadblock, answer a radio call for help, and, once bitten and once they
 know what a bite means, isolate / hide it / confess. Someone frozen with the
-dead on their floor for two ticks snaps out of it, whatever their nerve: out
+undead on their floor for two ticks snaps out of it, whatever their nerve: out
 the door if the way looks clear (nothing pressing on the building, few of the
-dead nearby), otherwise into a room to hide. People sitting tight or following
+undead nearby), otherwise into a room to hide. People sitting tight or following
 their leader are not pushed out.
 
-**A plan, and a memory of where the dead were** (`ai.py`, `mind:` in the config).
+**A plan, and a memory of where the undead were** (`ai.py`, `mind:` in the config).
 Without these, every re-think started from a blank slate: someone driven out of a
-house by the dead was clear of them five minutes later, chose the same errand
-again, walked back into the same dead, ran, and so on every few minutes, for
+house by the undead was clear of them five minutes later, chose the same errand
+again, walked back into the same undead, ran, and so on every few minutes, for
 hours. Now:
 
 - Their last considered choice (and where it was taking them) is their *plan*.
-  Running, fighting, freezing or hiding from the dead on top of them interrupts
+  Running, fighting, freezing or hiding from the undead on top of them interrupts
   the plan without replacing it; once they are clear, the plan is what they weigh
   everything else against, headed for the same place.
 - A plan made in the last 3 hours (`plan_hold_hours`) is kept unless something
   else scores 1.6 times as much (`keep_ratio`); an older one is open to second
   thoughts, so the slow drift towards leaving town still happens. Going straight
   back to a plan they gave up in the last 3 hours (`return_hours`) takes the same
-  margin. Hiding from a siege with none of the dead inside yet counts as a plan.
-- Driven off by the dead, they remember the spot. For 2 hours (`scare_hours`,
+  margin. Hiding from a siege with none of the undead inside yet counts as a plan.
+- Driven off by the undead, they remember the spot. For 2 hours (`scare_hours`,
   doubled each time it happens at the same spot, up to 8) they avoid the doors
-  right where the dead were and the place they were headed if it is close to
+  right where the undead were and the place they were headed if it is close to
   them; and while they are within 250 m of where they ran from, in a place with
-  none of the dead inside (a broken door included), they *lie low*: going back
+  none of the undead inside (a broken door included), they *lie low*: going back
   out is worth an eighth as much, and staying put to wait them out is a choice in
   itself, food or no food. Their plan waits too and is picked up after. Real
   hunger or thirst, or a young child of theirs out there, still gets them moving,
@@ -287,7 +287,7 @@ the first days deadly:
   may go to them (`went_to_turned`; `loved_p` times attachment, times 1.6 for
   those who don't know they're dangerous, 0.4 for those who know a bite turns you
   and 0.1 for those who know the rules: once people know, it is a thing of the
-  first days, and of the most attached). Up close to one of the dead to hold on to
+  first days, and of the most attached). Up close to one of the undead to hold on to
   it or hold it down, each of its lunges lands at least 40% of the time
   (`restrain_bite`).
 - **The frail** (70 and over, or fitness under 3) are twice as easy to get hold
@@ -296,7 +296,7 @@ the first days deadly:
 East Navarro, 12 seeds, 12 days, against the same build without it: deaths on day
 0 2,447 -> 2,829 and on day 1 2,661 -> 2,989. The frail are 22% of the population
 but 28% of day-0 deaths, falling to 23% from day 2. Median alive 86.3% -> 80.8%.
-The extra dead of the first days carry on as a bigger horde, so later days are
+The extra undead of the first days carry on as a bigger horde, so later days are
 deadlier too, about as much. By the end of day 0, 86% are at level 1; by the end
 of day 2, 64% know the rules; by day 6, 96%. With `know.enabled=false` a run is
 exactly as before, byte for byte.
@@ -332,9 +332,9 @@ Word spreads by broadcast, by people in the same building, and by phone. Who goe
 - more often: the trusting, the frail, families with children, people alone, and the
   hurt (to the hospital, along with those who think a bite is only a bite)
 - less often: the independent-minded, those who know the rules, people with a full
-  larder, and anyone with the dead in the street
+  larder, and anyone with the undead in the street
 
-Once there they wait, as told (`reached_refuge`). A place with two of the dead
+Once there they wait, as told (`reached_refuge`). A place with two of the undead
 inside has fallen (`refuge_fell`, with how and who turned); a day later the toll is
 counted (`refuge_toll`). One that holds stops being on the air after 48 hours
 (`refuge_closed`) and is left a building full of strangers.
@@ -365,12 +365,12 @@ the whole county is too few: Corsicana's drew under 90 people. With
 run is exactly as before.
 
 **Shelter quality** (`sim.shelter_quality`, `shelter:` in the config). Not every building is somewhere to
-wait out the dead. Each gets a quality from 0 to 1: homes, the sheriff's office and the gun shop 1; public
+wait out the undead. Each gets a quality from 0 to 1: homes, the sheriff's office and the gun shop 1; public
 buildings about 0.8; shops with glass fronts 0.65; a gas station 0.5. Outbuildings (a third of the
 buildings on the map) go by size: a garden shed, carport or greenhouse 0.1, a garage 0.3, a barn 0.45 to
 0.55. Running for cover or getting in off the street, a poor shelter counts as up to 800 m further away,
-less the closer the dead are; anything under 0.2 only with the dead right there. Sitting in one with none
-of the dead at it, staying put is worth less, and moving to somewhere clearly better within 1.5 km is a
+less the closer the undead are; anything under 0.2 only with the undead right there. Sitting in one with none
+of the undead at it, staying put is worth less, and moving to somewhere clearly better within 1.5 km is a
 choice. East Navarro, 10 seeds, 12 days: bites in outbuildings 817 -> 521 (in the smallest, 68 -> 18),
 break-ins at them 786 -> 649; survival within the noise between runs. With `shelter.enabled=false` a run
 is as before.
@@ -386,19 +386,19 @@ living are placed by what they are doing:
 - shut away, by others or by choice, or hiding: the smallest room that locks
 - down with a fever: a bedroom (their own, at home), with whoever sits with them
 - asleep: their bed; a family away from home shares one room
-- fighting, freezing, or going up to one of the dead: where the dead are
+- fighting, freezing, or going up to one of the undead: where the undead are
 - a crowd at a refuge: the biggest room
 - at work: the rooms people work in; at home and awake: the kitchen at mealtimes,
   otherwise the living room, and children to bed after eight
 
-The dead come in by the front (the hall, the sales floor) or get up where the person
+The undead come in by the front (the hall, the sales floor) or get up where the person
 died, and every 15 minutes go after the room with the most people in it.
 
 This is phase 1 of interiors (`docs/story-roadmap.md`): rooms you can see. Nothing is
 decided by them: a fight is still the whole floor, and no dice are thrown (rooms are
 picked by a fixed hash of who and where), so a run with rooms on has the same
 outcome as with them off. What changes is what is recorded: frames carry each
-person's and each of the dead's room, and `bitten`, `turned`, `fever`, `sat_with`,
+person's and each of the undead's room, and `bitten`, `turned`, `fever`, `sat_with`,
 `isolate` and `locked_away` say which room (`"room": "back bedroom"`), so the story
 reads "Sits with Terry Howard in apartment 1F" or "Harold Moore locks Kenneth Kim in
 the bathroom". The cost is about 8% on run time (8 days of East Navarro, 56 s against
@@ -444,19 +444,19 @@ is short (under `social.raid_food_days_threshold`, 14 days a head; the
 shorter, the likelier, and the less the party argues), and not again for
 `social.raid_gap_days` after one sets out.
 
-**Hordes have names** (`hordes.py`). Every three hours the outdoor dead are
+**Hordes have names** (`hordes.py`). Every three hours the undead outdoors are
 counted on a 250 m grid; a crowd of 60+ that holds together for six hours
 becomes horde N, and keeps its id from count to count by who is in it. The
 log follows each one: formed, split, merged, grew, moved (and what drew
 it: the sound, the building, and the person who made the noise), laid siege
-to a building with people inside, thinned out. Bites, deaths by the dead and
+to a building with people inside, thinned out. Bites, deaths by the undead and
 breaches carry the horde id and the corpse's former identity (`zp`), so a
 story can say "bitten by what had been Jack Ward, in the horde Dale's
 gunshots drew".
 
 **Looking before you knock** (`Sim._look_ahead`). Walking to a door, people
 look at it as they come up (from 300 m by day, 120 m at night,
-`humans.look_ahead_m_*`): three or more of the dead milling within 60 m of it,
+`humans.look_ahead_m_*`): three or more of the undead milling within 60 m of it,
 not only ones at the door or inside, turn them back to look for somewhere else,
 and they don't head back for it for 12 hours (`turned_from_door`). So nobody
 walks up through a crowd to argue at the gate.
@@ -471,31 +471,31 @@ debt; turning away or leaving behind someone who dies within a day brings
 guilt; trust of 7+ one way and 6+ back between strangers becomes a bond, and
 a bonded partner's death is grief. Together these decide who risks
 themselves for whom: a leader under threat waits for the slowest follower or
-leaves them behind, and when the dead break in, the person most bound to the
+leaves them behind, and when the undead break in, the person most bound to the
 others may hold the door while they get out.
 
 **Strain, talk, fights and couples** (`mood.py`, `mood:` in the config). Everyone
 aware of the outbreak carries a strain, 0-10, that drifts toward a target set by
 hunger, thirst, wounds, fear and a hidden bite, steadied by nerve and by family or
 a partner under the same roof, and pushed up by shocks that fade over days: a death
-in the family, a close friend or a partner lost, the dead coming through the wall.
+in the family, a close friend or a partner lost, the undead coming through the wall.
 Every three hours, people sharing a building talk. Mostly it's small talk, which
 builds a little trust. Some pairs just get on better than others, which decides
 how fast that goes. Long talks build more trust and ease the strain; enough of them
 and two people bond. A kind person talks someone near the edge back from it. A
 strained, violent person who doesn't trust the other slights them, and a slight can
 be answered with fists: both are hurt, the room turns on whoever started it, and the
-shouting carries outside to the dead. Rarely, from someone violent and at the end of
+shouting carries outside to the undead. Rarely, from someone violent and at the end of
 their rope, a gun comes out. Two unattached adults who have come to trust each
 other become a couple, and part when the trust is gone; losing a partner is the
 worst shock there is. Past a breaking point, set higher the more nerve they have,
-someone can snap. They may have a screaming fit that draws the dead, walk out alone,
+someone can snap. They may have a screaming fit that draws the undead, walk out alone,
 shut down for half a day, eat three days of the group's stores in a night, or go for
 the person they trust least. Only the moments worth a story are logged: `brawl`,
 `breakdown`, `talked_down`, `together`, `breakup`, and grief for a partner.
 
 **Smaller things that make stories.** Dogs warn the people inside before
-the dead reach the door (and their barking draws them). Radios run on
+the undead reach the door (and their barking draws them). Radios run on
 batteries once the power fails; a radio partner who stops answering is
 logged. A car out of gas is refilled from one abandoned up the road; people
 no door will open for spend the night locked in an abandoned car. On a map
@@ -505,13 +505,13 @@ lifts, word spreads and people walk out of the county.
 
 **After the outbreak** (`recovery.py`, `recovery.*`). Once a day the state looks at
 the county: once the alert has been out five days, the rest of Texas is holding,
-hardly anyone carries a bite and the dead walking free are down to a handful
+hardly anyone carries a bite and the undead walking free are down to a handful
 (`free_dead_min`, or a sliver of the living) for three days running, it calls the
 all-clear (`all_clear`). The cordon lifts, gates open, and every day after that the
-Guard sweeps the streets and the houses the dead are shut in (`sweep`), relief trucks
+Guard sweeps the streets and the houses the undead are shut in (`sweep`), relief trucks
 restock shops faster and feed shelters too, antibiotics reach infected wounds, fear
 eases, enclaves stand down one by one (`stand_down`) and people go home rather than
-leave. A county the dead still hold never gets one; no new enclaves form after it.
+leave. A county the undead still hold never gets one; no new enclaves form after it.
 
 **The authorities** (`sim.py`). The authorities issue an alert
 (evacuate by I-45 north) hours after the 911 calls start; the sheriff puts
@@ -537,8 +537,8 @@ out the state, while one loose across much of it can.
 Power reaches buildings through feeders (2 km squares). Lines come down from
 wear, a car into a pole, or a line of thunderstorms every week or so, and
 stay down until a crew can get there: crews have to be coming at all (fewer
-as stress rises, none past 0.5), and won't work where the dead are thick.
-Generators start wherever the power is out, and their noise draws the dead.
+as stress rises, none past 0.5), and won't work where the undead are thick.
+Generators start wherever the power is out, and their noise draws the undead.
 
 The water treatment plant (tagged on the map, or the likeliest building by the
 lake nearest the county seat) needs power or diesel for its generator, and an
@@ -546,7 +546,7 @@ operator who still comes in. Six people from the county have the job "water
 plant operator", in shifts; they stop when they die, leave, are cornered
 where they are, or give up (more likely the worse it gets). With its own
 people gone, a working state sends operators in. Escorted tankers refill the
-generator while crews still come. The dead around the plant shut it. The
+generator while crews still come. The undead around the plant shut it. The
 water towers carry the town for about a day and a half after it stops; town
 taps run dry, and come back if the plant restarts. Country homes without a
 hand-pump well lose water with their power.
@@ -559,7 +559,7 @@ general stores, gas stations, restaurants, the food depot) restock toward
 their normal stock each day, and pharmacies their prescriptions, at a rate
 set by how well trucks get through: that falls as the rest of Texas's stress
 rises, as the county loses people to run its shops, and by half while the
-county line is sealed. Every lived-in home in a calm street (no dead within
+county line is sealed. Every lived-in home in a calm street (no undead within
 about 800 m) keeps a week of food a head from the nearest shop with stock;
 once the alert goes out, panic buying makes it two weeks and the shelves go
 first. Homes with dry taps buy bottled water; people on prescriptions refill
@@ -633,7 +633,7 @@ and gives the same run as before, byte for byte.
 - `summary.json` - counters and the daily survivor curve; `utilities` has the rest of Texas's
   presence, stress day by day, the share of buildings with power, the water, the plant
 - `summary.json`'s `supplies` - the supply level at the end, food bought, shops stripped
-- `summary.json`'s `recovery` - the all-clear day (or none), the dead the Guard put down in the open
+- `summary.json`'s `recovery` - the all-clear day (or none), the undead the Guard put down in the open
   and in houses, wounds treated, enclaves stood down
 - `power.json` - every power outage (feeder, start, end, cause) and when the taps were dry
 - `world.npz`, `world.json` - the map, for the viewer (with the elevation grid, on maps built with it)
@@ -641,8 +641,8 @@ and gives the same run as before, byte for byte.
 - `checkpoints/day_NNN.pkl.gz` - with `--checkpoint-every N`
 - `frames/day_NNN_hHH.npz` - written every sim hour (`frames/day_NNN.npz`, a whole day, in older
   runs or with `-s run.live_every_ticks=0`). Every tick (5 minutes): the living (position, action, building, floor, in a
-  car), the dead (position, state, building, floor), buildings with anything going on
-  (occupants, the dead pressing outside, barricade, breached, the dead inside) and loud
+  car), the undead (position, state, building, floor), buildings with anything going on
+  (occupants, the undead pressing outside, barricade, breached, the undead inside) and loud
   sounds with their range, plus every corner each person turned since the last frame
   (street corners, road junctions, the end of a drive) so the viewer can follow the real
   path. Delta-encoded: each frame holds only rows that changed, and the
@@ -673,7 +673,7 @@ byte, with live output on or off.
 
 - **Map**: drag to pan, wheel to zoom. Blue dots are the living out in the open,
   light-blue rectangles are cars, warm-lit buildings have people sheltering inside,
-  red is the dead (a heat map with labeled crowds and their moan range when zoomed
+  red is the undead (a heat map with labeled crowds and their moan range when zoomed
   out). Buildings are drawn by use: their real outlines on a map built from
 OpenStreetMap; on the synthetic county, rectangles sized for their use (homes by household,
 with some variety) turned to face their road and nudged a few metres clear of roads and
@@ -692,9 +692,9 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   county view is exactly as before. Buildings stand up by their floors (3.2 m a storey),
   roofs coloured by use, walls in two tones; at night their windows light up where people
   are, warm where the power is on and dim where it's candles. A building's roof turns red when
-  the dead are inside, a pink ring at its foot is the dead pressing on it (the pressers are
+  the undead are inside, a pink ring at its foot is the undead pressing on it (the pressers are
   pink too), a dashed pale outline marks one they've broken into, and a counter over the
-  roof says how many in words ("3 inside · 18 at the walls"). The living and the dead are small upright figures (brutes bigger,
+  roof says how many in words ("3 inside · 18 at the walls"). The living and the undead are small upright figures (brutes bigger,
   with their ember; howlers with their ring; lurkers an outline; crawlers on the ground) that
   step as they walk and lean the way they're going; cars are boxes on the road. Select a
   building, or follow someone into one, and its roof comes off: its floors, and who is on
@@ -707,28 +707,28 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   points north, and clicking it turns the view back. Walls are lit from the north-west, like
   the hills, so the light stays put as you turn. Zoomed out, the map is always north-up.
 - **Between frames, close in** (from about a third of a pixel a metre, flat or tilted). The
-  sim moves a walker in a straight line from one 5-minute frame to the next, the dead
-  through buildings (they don't plan a path), and one of the dead that's idle stands dead
-  still until it drifts off or hears something. Drawn as it is, that reads as a swarm of
+  sim moves a walker in a straight line from one 5-minute frame to the next, the undead
+  through buildings (they don't plan a path), and one of the undead that's idle stands
+  stock-still until it drifts off or hears something. Drawn as it is, that reads as a swarm of
   insects, so the viewer fills in, for drawing only: a straight walk that would pass
-  through a building goes round it, over its corners; the idle dead shuffle where they
-  stand and the living shift their weight; the dead pressing on a building are drawn up
-  against its wall, a row or two deep and spread along it, throwing themselves at it; one of the dead within
+  through a building goes round it, over its corners; the idle undead shuffle where they
+  stand and the living shift their weight; the undead pressing on a building are drawn up
+  against its wall, a row or two deep and spread along it, throwing themselves at it; one of the undead within
   reach of someone lunges at them while they swing back, and someone near a gunshot who
-  is fighting fires at the nearest of the dead (a flash at the muzzle). Nobody is drawn
+  is fighting fires at the nearest of the undead (a flash at the muzzle). Nobody is drawn
   more than a step or two from where the sim has them, except those pressing on a wall,
   and a detour's ends are the sim's. The small motions are full at real time and fade
   out by a few minutes a second, where they'd only blur.
 - **Building**: zoom in and click a building to look inside: floor by floor, who
-  is on each floor and how many of the dead are there with them (on a run with
+  is on each floor and how many of the undead are there with them (on a run with
   rooms, a floor plan of each storey seen from above, the street along the bottom:
-  each room with the living and the dead in it, red where they're together, dashed
+  each room with the living and the undead in it, red where they're together, dashed
   where the door locks; click a dot to follow that person), the bunker
-  underneath if there is one, the barricade, the dead pressing outside, who lives
+  underneath if there is one, the barricade, the undead pressing outside, who lives
   there and everything that happened there.
 - **Time**: play/pause (space), ±1 hour (arrow keys), ±1 day (shift+arrow),
   or click the survivor curve. Speed runs from real time (a second a second: everyone
-  moves at the pace the sim gives them, a walk of about a metre a second, the dead
+  moves at the pace the sim gives them, a walk of about a metre a second, the undead
   shambling at half that) through 10 seconds and 1 minute a second (watch one person or one
   fight up close) to a day a second; it starts at 15 minutes a second, where a shambler
   covers 400 m every second you watch. Frames are saved every 5 minutes, and movement between
@@ -740,23 +740,23 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
 - **Captions** (on by default): the person you follow gets a speech-bubble caption
   over their head for each moment of their life as it happens, and the weightiest
   few events in view get captions where they happen (a breach, a brawl, someone
-  holding a door). Crippled dead are drawn flat and darker, crawling.
+  holding a door). Crippled undead are drawn flat and darker, crawling.
 - **Person**: click any dot (or search a name). The camera follows them,
   and after they die, it follows what they became. The card shows stats
   (start → end), traits, what they are doing now, their latest decision with
   each option's score and the options fear struck off the list, trust in
   others as of the current moment, and their whole life as a timeline you can
-  click to jump to. Under each decision, "Why" lists what fed it: the dead nearby,
+  click to jump to. Under each decision, "Why" lists what fed it: the undead nearby,
   food and water at hand, hunger, injury, family elsewhere, their group, night,
   what they know. A dashed line shows where they are heading.
   **Combat** lists every fight they were in, as one of the living and, after they
-  rose, as one of the dead (the sim logs every tick of contact; ticks within half
+  rose, as one of the undead (the sim logs every tick of contact; ticks within half
   an hour and 150 m of each other are one engagement). Click one to jump there and
   see everyone in it: for the living, their weapon, shots, hits that got through,
-  kills, gear, skills and how it ended for them; for the dead, who they were,
+  kills, gear, skills and how it ended for them; for the undead, who they were,
   whether they were put down or crippled, who got through to them and whom they got.
   Fights with the living are there too, marked "the living": a shooting at the gate,
-  being taken for one of the dead, a brawl, a raid that was fought; click one for
+  being taken for one of the undead, a brawl, a raid that was fought; click one for
   everyone in it, what they were in it (raider, defender, the one who fired) and how
   it ended for them.
   Click any name to follow them. Runs recorded before this have no combat histories.
@@ -796,7 +796,7 @@ again"), and the cast who are alive at the end are listed in one line.
 
 ## Strains, special infected and fights
 
-**Every run has its own dead** (`strain.py`). A run draws a hidden
+**Every run has its own undead** (`strain.py`). A run draws a hidden
 virulence score v from its seed (a z-score: 0 is the typical strain, +2 the
 worst in about twenty runs), then each trait as `weight * v + noise`, so
 traits mostly move together without moving in lockstep. The traits scale
@@ -807,12 +807,12 @@ how often a bite carries it, how often the killed rise, incubation (not tied
 to v: fast and slow are each dangerous in their own way), how fast they rot,
 how many come back as something worse, and whether their legs give out as
 they rot (a bad strain keeps them walking). The draw is the run's first event
-(`strain`, with a line like "The dead are slow, easy to put down and quick
+(`strain`, with a line like "The undead are slow, easy to put down and quick
 to rot; a bite turns you in about 77 minutes; not every bite takes") and is
 in `summary.json`. Pin it with `-s strain.virulence=1.5`, pin one trait with
 `-s strain.fix={speed: 1.0}`, or turn it off with `-s strain.enabled=false`.
 
-**The dead age and rot** (`zombies.decay`). The newly dead are the worst: still
+**The undead age and rot** (`zombies.decay`). The newly risen are the worst: still
 warm and whole, they move and grip `zombies.fresh_boost` (35%) harder, fading
 over their first few days (`zombies.fresh_days`). Then a body's condition
 halves every `zombies.decay_halflife_days` (each at its own rate), and a
@@ -828,8 +828,8 @@ in ten end up crawling. A weak strain rots in weeks; a strong one outlasts the
 run.
 
 **Fights are fought out** (`combat.py`, `body.py`). Everyone in a scene fights all
-the dead in it, in four rounds per tick. Every blow and every shot is settled
-with the same d100 dice, for the living and the dead alike:
+the undead in it, in four rounds per tick. Every blow and every shot is settled
+with the same d100 dice, for the living and the undead alike:
 
 1. *To hit*: d100 under the attacker's chance, from their skill with that kind
    of weapon (`firearm` for guns, `melee` for the rest), the weapon, the light,
@@ -849,7 +849,7 @@ with the same d100 dice, for the living and the dead alike:
    part. A fresh zombie's hide and skull is about 20 and rots down to a
    quarter of that (`arms.zombie_armor`, times the strain's toughness); a
    brute's frame is over 100 (`arms.brute_armor`), so bare hands never get
-   through. Some of the dead still have on what they died in, and so do the
+   through. Some of the undead still have on what they died in, and so do the
    living: hard hats on the plant floor and the utility crews, the deputies'
    vests, a firefighter's helmet, a biker's helmet, a heavy work jacket
    (`arms.gear`).
@@ -894,19 +894,19 @@ in most homes, an axe or a machete on farms, a tire iron in the shop); the
 empty-handed pick something up once they know what's happening. Guns come out
 of the house's cabinet by type: a farmhouse's deer rifle, a gun shop's rack, the
 sheriff's armory of shotguns and carbines. Against the typical strain, at a
-fight's first contact, one fighter with a knife puts down one of the dead
+fight's first contact, one fighter with a knife puts down one of the undead
 93% of the time, with bare hands 35%; one with a handgun clears three 87%, one
 with a shotgun 80%, one with a deer rifle in close only 47%.
 
 **Before contact** (`combat.approach`). Out in the open, the armed shoot at the
-dead coming for them: a round of fire for every 40 m they still have to cover
+undead coming for them: a round of fire for every 40 m they still have to cover
 (`encounter.approach_*`), with each gun's range penalty, and only as far as
 they can see at night.
 
 **Keeping watch** (`watch.py`, `sight.py`). Every 15 minutes, the people
 keeping watch look out: anyone on guard, an enclave's rifles at its base, and a
-steady hand with a rifle in a house the dead have been around (a few to a
-building, the best shots; flat roofs get climbed). They shoot at the dead coming
+steady hand with a rifle in a house the undead have been around (a few to a
+building, the best shots; flat roofs get climbed). They shoot at the undead coming
 for their building, the ones near, and a brute or a howler anywhere in range,
 but not at far-off wanderers: every shot is heard for kilometers, and draws the
 rest. First they need a line on it: the county is gridded (50 m) by how much of
@@ -917,24 +917,24 @@ lines, fences and the lie of the ground take their share (`sight.clutter_m`),
 less of it from up high. A hard enclave's sentry (a violent leader, or one who
 rules by fear) fires a warning shot at a stranger walking up to the gate, or
 shoots them (`warned_off`, `shot_stranger`). And at dusk, at night or at long
-range, a jumpy guard can take a limping, bloodied figure for one of the dead
-(`mistaken`, `watch.mistake`): less often when nobody has seen the dead near
+range, a jumpy guard can take a limping, bloodied figure for one of the undead
+(`mistaken`, `watch.mistake`): less often when nobody has seen the undead near
 there in days, and less each time for a guard who has done it before. Their group
 trusts them less for it, and one who killed someone is taken off the watch for ten
 days (`off_watch`). The viewer draws each long shot as a tracer.
 
 **Shooting from the windows** (`Actions._shoot_from_building`, `window:`). People
-fighting from inside a building the dead are pressing on fire a volley every 15
+fighting from inside a building the undead are pressing on fire a volley every 15
 minutes (`every_ticks`): two rounds of fire, never more than a magazine, from at
-most three windows a floor (`per_floor`). The dead at the walls are right below and
-as good as point blank; once those are down they shoot at the dead out on the street
+most three windows a floor (`per_floor`). The undead at the walls are right below and
+as good as point blank; once those are down they shoot at the undead out on the street
 within 60 m (40 at night; `street_m`, `night_m`), nearest first, where the range
 penalties, the light and a clear line from their window all count, as for a lookout.
 
 **Nerves** (`arms.nerves`, `Arms.steady`). Past a fear of 3 the hands shake: at a
 fear of 10 a shooter hits up to 40% less often and finds the head up to 80% less
 often. Their nerve and what they have lived through (20 encounters survived or 30 of
-the dead put down) take most of that away, up to 85%: a frightened novice with an
+the undead put down) take most of that away, up to 85%: a frightened novice with an
 average nerve at fear 8 hits about two thirds as often and finds the head a little over half
 as often, while a hardened survivor with a good nerve barely notices. This covers
 every gun: before contact, up close, on watch, at a window, and against the living.
@@ -943,7 +943,7 @@ every gun: before contact, up close, on watch, at a window, and against the livi
 has a case or two more), 6,000 to 9,000 at a gun shop, taken 300 at a time from
 wherever people are. Lookouts keep ten back. `rounds_fired` in the summary counts
 every round, with `rounds_window`, `rounds_watch`, `rounds_approach`, `rounds_close`
-and `rounds_people` by kind (`shots` counts bursts of fire, which draw the dead). The
+and `rounds_people` by kind (`shots` counts bursts of fire, which draw the undead). The
 lookouts' settings are in the `watch:` block. With `arms.nerves.enabled: false`,
 `arms.aim_gun: [0.10, 0.05]`, `arms.aim_pow: 1` and `window: {every_ticks: 1,
 per_floor: 0, street_m: 0}` a run is exactly as before.
@@ -976,7 +976,7 @@ eye. How the trip goes (kills, losses) changes how bold and how far the next
 one is, so against an easy strain the living start winning.
 
 **Special infected** (`specials.py`). When a body rises it may come back as:
-a *brute* (one in ten thousand of the dead, whatever the strain, from the
+a *brute* (one in ten thousand of the undead, whatever the strain, from the
 biggest, strongest adults; its armor is over 100 and every part takes two to
 three times as much, so bare hands never get through, a knife or a pistol now
 and then, a rifle, a carbine or a shotgun most of the time; crushes what it
@@ -988,7 +988,7 @@ with little nerve run from it only when they are alone or unarmed. Against a
 brutal strain: six people with bare hands never put one down; six with axes do
 61% of the time and lose more than one of their own; three pistols 22%; three
 carbines 65%; three shotguns 94%, losing almost no one. Then a
-*howler* (0.3%; screams at whatever it is after, and the dead come from a
+*howler* (0.3%; screams at whatever it is after, and the undead come from a
 kilometer around), a *lurker* (0.5%; silent, deaf to most sound, its first
 lunge comes before anyone sees it) or a *runner* (1%; fast; the young and
 fit). The strain scales all four. All four are followed from rising to being
@@ -996,7 +996,7 @@ put down (`special`, `brute_breach`, `howl`, `special_down`), and the viewer
 draws each its own way: brutes big, near-black and glowing, runners as a
 bright streak, howlers with a pulsing ring, lurkers as a faint outline.
 
-**The body it rose in** (`specials.body`). Every one of the dead keeps
+**The body it rose in** (`specials.body`). Every one of the undead keeps
 something of who it was: its strength (grip, weight on a door) follows the
 person's, so a child's is weak and a strong adult's strong, and brutes come
 mostly from the strongest; its pace follows their fitness and age, so a child
@@ -1024,10 +1024,10 @@ about 8% longer for the extra route lookups.
 
 Each step of one sd in v moves survival by about 5x (log10 slope -0.68);
 the other traits and luck add a residual log10 sd of 0.41. By strain: v
-below -1.5, about 80% alive with the dead gone or nearly; -1.5 to -0.5,
+below -1.5, about 80% alive with the undead gone or nearly; -1.5 to -0.5,
 12%; around 0, 6%; 0.5 to 1.5, 0.7%; v = 2.5, 0.3%. Before strains, the same
 county ended at 1.0-1.5% in nearly every run. Since the supply line, a run
-the living win stays won: nobody starves once the dead are gone, so the
+the living win stays won: nobody starves once the undead are gone, so the
 best runs end near 80% instead of 12%. In the sweep before it, the worst
 strain left one survivor: a 69-year-old farmer who climbed into the bunker
 under his farm on day 9 and never came out.
@@ -1036,7 +1036,7 @@ Navarro (57,200 people) on the same seeds, so the same strains:
 
 | seed | v | Navarro | small county |
 |---|---|---|---|
-| 1 | -2.15 | the dead gone on day 1 (patient zero's chain died out) | the dead gone on day 33 |
+| 1 | -2.15 | the undead gone on day 1 (patient zero's chain died out) | the undead gone on day 33 |
 | 3 | -0.48 | 8.2% alive | 8.6% |
 | 2 | +0.16 | 5.8% | 2.7% |
 | 5 | +2.46 | 0.8% (451 people) | 0.01% (1 person) |
@@ -1059,8 +1059,8 @@ for event (a test checks this).
 
 `pytest` checks the plan's "done when" lines on a small county: same seed
 gives the same log; every home can route to the hospital and every exit;
-the island is offshore; a generator gathers a crowd; the dead wade the lake slowly and never drown; a crippled one crawls;
-a crowd with no sign of the living goes quiet; the newly dead are the fastest, and slow as they rot to a floor
+the island is offshore; a generator gathers a crowd; the undead wade the lake slowly and never drown; a crippled one crawls;
+a crowd with no sign of the living goes quiet; the newly risen are the fastest, and slow as they rot to a floor
 or a crawl (a brute never crawls, a runner almost always does); nobody stands on a roof; a brawl hurts both, turns the room and carries
 outside; hunger and grief wear someone down until they break; two who trust each other get together and part when
 the trust is gone;
@@ -1071,13 +1071,13 @@ three armed people beat what one can't, a brute takes a team, and a shotgun does
 bare hands never get through a brute's armor and a hard hat adds to a skull's; a scratch only sometimes carries
 it and they don't know which; a leg left to rot goes black and a medic takes it off, and they walk on a crutch;
 an injury written straight into the old 0-10 scale lands on the body; a roof sees over town and a field sees far;
-a guard with a rifle picks off the dead walking in; dug-in defenders with shotguns drive off a raid more often
-than not; a walker turns back from a door the dead are milling around;
+a guard with a rifle picks off the undead walking in; dug-in defenders with shotguns drive off a raid more often
+than not; a walker turns back from a door the undead are milling around;
 a child's body rises weak and slow, a strong one strong, and the old and bedridden rise crawling; a strain
-is drawn from the seed, can be pinned, and changes how hard the dead are to
+is drawn from the seed, can be pinned, and changes how hard the undead are to
 put down; specials can be turned off; a county whose virus never left it keeps
 its grid while one with a brutal strain loose across Texas loses it; line crews
-skip feeders thick with the dead; the town taps run dry when nobody runs the
+skip feeders thick with the undead; the town taps run dry when nobody runs the
 water plant, and a working state sends operators in; bodies follow age and
 sex, a load slows a walker, looting stops at what they can carry, and a party
 shares the car it came in. The map builder runs on a tiny made-up county
@@ -1095,7 +1095,7 @@ searched for when that option wins.
 
 Some of the bookkeeping is done the cheap way, with the same results (a run's
 event log is identical, byte for byte):
-- the counts of the dead near each spot (the 3x3, 7x7 and 17x17 cells
+- the counts of the undead near each spot (the 3x3, 7x7 and 17x17 cells
   around it) come from one summed-area table a tick, and flocking adds up
   neighbors only where zombies are;
 - a walking route's shortest-path search stops at three times the
@@ -1145,18 +1145,18 @@ siphoned, 4 boat crossings to the lake.
   crowd the top list. Someone who isn't bitten does it half as often, and less
   as the days go on, down to 0.3 of that (`hold_door:`); the bitten, who have
   nothing to lose, as often as ever.
-- **Freezing up** with one of the dead close gets rarer with each encounter
+- **Freezing up** with one of the undead close gets rarer with each encounter
   lived through: 1 / (1 + 0.5 x encounters) (`humans.freeze_seasoned`).
-- **Cornered**: with one of the dead beside them for 30 minutes
+- **Cornered**: with one of the undead beside them for 30 minutes
   (`humans.cornered_ticks`), whatever they chose, fighting with what's to hand
-  takes no nerve, and so does running if no more than 8 of the dead are around
+  takes no nerve, and so does running if no more than 8 of the undead are around
   outside (`humans.cornered_bolt_near`). Before, fear at its peak left only
   staying put and freezing, and households sat with one in the kitchen for a day.
 - **Mending**: people build their walls up in the first month; after that they
-  still mend walls the dead have worn below their original strength
-  (`humans.mend_below`). Before, from day 30 nobody mended, and two of the dead
+  still mend walls the undead have worn below their original strength
+  (`humans.mend_below`). Before, from day 30 nobody mended, and two of the undead
   at a farmhouse door wore it through in about seven hours.
-- **Seasoned**: weeks into it, people keep something between them and the dead
+- **Seasoned**: weeks into it, people keep something between them and the undead
   and don't let one get a hand on them. Awake and aware, a lunge lands
   1 / (1 + 0.5 x days since they knew / 10) as often, counting up to 60 days
   (`encounter.seasoned_k`, `encounter.seasoned_cap_days`): half as often by day 20.
@@ -1186,7 +1186,7 @@ siphoned, 4 boat crossings to the lake.
   `zombies.push_strength` and `zombies.decay_halflife_days` set the typical
   strain.
 - **Aging** (`zombies.fresh_*`, `speed_floor`, `legs_*`): how much faster the
-  newly dead are, how slow the old ones get, and how many end up crawling.
+  newly risen are, how slow the old ones get, and how many end up crawling.
 - **Walls** keep resting places off roofs but don't block a walker mid-step
   (5-minute ticks); cornering in the open would need sub-steps.
 - **Strain** (`mood.*`): how often people break (`break_at`,

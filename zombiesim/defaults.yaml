@@ -98,14 +98,14 @@ power:
   storm_fault: [0.03, 0.18]   # share of feeders a storm knocks out
   crash_fault: 0.3            # chance a car crash takes out a pole
   repair_hours: [4, 18]       # how long a crew takes, once one can get there
-  crew_safe_zombies: 4        # crews won't work a feeder with more of the dead than this in it (x3 for the hospital and water plant)
+  crew_safe_zombies: 4        # crews won't work a feeder with more of the undead than this in it (x3 for the hospital and water plant)
 
 water:
   operators: 6                # people from the county who run the water plant, in shifts
   plant_gen_hours: 96         # diesel on hand for the plant's generator
   delivery_every_hours: 48    # escorted fuel trucks, while crews still come in
   storage_hours: 36           # what the water towers hold once the plant stops
-  plant_overrun_zombies: 8    # this many of the dead around the plant and nobody gets in
+  plant_overrun_zombies: 8    # this many of the undead around the plant and nobody gets in
   operator_quit_per_day: [0.01, 0.15]   # chance an operator stops coming in, at stress 0 and 1
 
 sound:                          # range in meters, loudness 0-1
@@ -131,7 +131,7 @@ sound:                          # range in meters, loudness 0-1
 
 zombies:
   shamble_mps: 0.45
-  water_pace: 0.3                 # the dead don't drown: in deep water they walk the bottom at this share of their pace
+  water_pace: 0.3                 # the undead don't drown: in deep water they walk the bottom at this share of their pace
   crawl_pace: 0.2                 # a crippled one drags itself along at this share of its pace
   pursue_mps: 0.9
   drift_mps: 0.25
@@ -151,40 +151,40 @@ zombies:
   moan_ignore_m: 250            # a zombie ignores the moan of its own crowd...
   moan_ignore_frac: 0.5         # ...out to this fraction of that moan's range
   moan_interest: 0.3            # moans are the weakest pull: any real sound wins
-  hope_days: 1.0                # the dead moan, and stay, while a sign of the living is this fresh (it fades after)
+  hope_days: 1.0                # the undead moan, and stay, while a sign of the living is this fresh (it fades after)
   restless_per_day: 2.0         # past that, the urge to wander off grows this much a day...
-  restless_max: 4.0             # ...up to this many times the usual (a third of the dead never feel it)
+  restless_max: 4.0             # ...up to this many times the usual (a third of the undead never feel it)
   cohesion_prob: 0.0            # per tick, an idle zombie may start toward denser crowds nearby
   cohesion_radius_cells: 5      # how far (in 100 m cells) it senses the crowd
   horde_min_size: 60            # a crowd this big that holds together for 6 hours gets a name (hordes.py)
-  horde_cell_m: 250             # counted on a grid this coarse; touching cells with 3+ dead are one crowd
+  horde_cell_m: 250             # counted on a grid this coarse; touching cells with 3+ undead are one crowd
   horde_cell_min: 3
   horde_move_log_m: 2000        # log a horde's move each time it has gone this far
   cohesion_min_gradient: 4      # ignore tiny differences in density
   climb_floor_prob: 0.35
   enter_rate_per_tick: 25       # how many can squeeze through a breach per tick
-  scent_m: 25                   # the dead this close to an occupied house may know someone's inside...
+  scent_m: 25                   # the undead this close to an occupied house may know someone's inside...
   scent_prob: 0.01              # ...this often per half hour (the strain scales it; rot dulls it)
   push_strength: 1.0            # how hard each one leans on a door (the strain scales it; rot wears it down)
   breach_damage_rate: 0.04      # barricade HP lost per zombie above holding capacity per tick
   attrition_rate: 0.5           # HP lost per pressing zombie per tick (x 10/holding capacity)
-  wander_rot: 2.0                 # the urge to wander scales with condition to this power: the long dead stand still
+  wander_rot: 2.0                 # the urge to wander scales with condition to this power: the long-risen stand still
   decay_halflife_days: 30       # (a Texas summer) a body's condition halves this often (each at its own rate); speed and bite go with it
   decay_collapse: 0.12          # below this condition the body gives out for good
-  fresh_boost: 0.35             # the newly dead move and grip this much harder...
+  fresh_boost: 0.35             # the newly risen move and grip this much harder...
   fresh_days: 3.0               # ...fading over their first days (e-folding)
   speed_floor: 0.35             # rotting slows them to this share of a whole body's pace by the time they give out...
   legs_fail: 0.4                # ...unless their legs give out first (this share of bodies; the strain moves it)...
   legs_cond: 0.45               # ...once their condition is below this: then they crawl
 
-# Shooting from the windows of a besieged building (Actions._shoot_from_building): at the dead on the
+# Shooting from the windows of a besieged building (Actions._shoot_from_building): at the undead on the
 # walls (right below: as good as point blank), then at those out on the street within street_m, where
 # range, the light and a clear line from the window count as for a lookout.
 window:
   every_ticks: 3                  # a volley this often per shooter (5-minute ticks): reloading, finding a clear shot
   rounds: 2                       # rounds of fire a volley, never more than a magazine
   per_floor: 3                    # shooters a floor (windows to shoot from); 0 = everyone fighting
-  street_m: 60                    # also at the dead out on the street this far off (0 = only the ones at the walls)
+  street_m: 60                    # also at the undead out on the street this far off (0 = only the ones at the walls)
   night_m: 40                     # ...at night, no further than this
 
 # Keeping watch (watch.py): lookouts on roofs and at windows, sentries at the gate.
@@ -194,14 +194,14 @@ watch:
   per_building: 2                 # this many lookouts a building, the best shots
   shots: 4                        # rounds a lookout fires each time, two at each target
   ammo_reserve: 10                # rounds kept back: below this they don't keep watch
-  engage_m: 150                   # they fire at the dead this close, or coming for the building, or brutes and howlers
+  engage_m: 150                   # they fire at the undead this close, or coming for the building, or brutes and howlers
   night_m: 40                     # at night, no further than this
   log_m: 120                      # a kill this far off is a `sniped` event
   people_m: 300                   # strangers in sight this close are watched
   gate_m: 250
   warn: 0.65                      # a sentry fires a warning shot first this often (plus compassion/30)
   hard_violence: 6.5
-  mistake: 0.004                  # a jumpy lookout takes one of the living for one of the dead
+  mistake: 0.004                  # a jumpy lookout takes one of the living for one of the undead
 
 # Watching the bitten (Sim._watching_turn): when someone who was seen bitten, or who told the others,
 # dies of it, whoever is right there (same floor, or within out_m outside), awake, able, and knowing a
@@ -224,10 +224,10 @@ infection:
 
 humans:
   walk_base_mps: 0.55
-  cornered_ticks: 6          # the dead beside them this long (30 min), whatever they chose: running or fighting takes no nerve
-  cornered_bolt_near: 8      # ...running only if no more than this many of the dead are around outside; past that they fight
+  cornered_ticks: 6          # the undead beside them this long (30 min), whatever they chose: running or fighting takes no nerve
+  cornered_bolt_near: 8      # ...running only if no more than this many of the undead are around outside; past that they fight
   mend_below: 1.0            # after the first month, still mend walls worn below this share of their original strength
-  freeze_seasoned: 0.5       # freezing up with one of the dead close: 1/(1 + this x encounters lived through)
+  freeze_seasoned: 0.5       # freezing up with one of the undead close: 1/(1 + this x encounters lived through)
   settled_evac: 0.3          # fed, watered and nothing at the walls: the late walk to the county line is worth this much
   forage_house: 0.5          # a house out in the country forages (garden, hens, a deer stand) at this share of a farm
   food_run_alone: true       # a leader with grown-ups to leave the others with fetches food or water alone and comes back
@@ -245,7 +245,7 @@ humans:
   nerve_cutoff_slope: 1.0
   look_ahead_m_day: 300             # walking to a door, they can see what's around it from this far (by day)...
   look_ahead_m_night: 120           # ...and at night
-  swarm_m: 60                       # this many of the dead within this far of a door turns them back
+  swarm_m: 60                       # this many of the undead within this far of a door turns them back
   swarm_n: 3
   shun_hours: 12                    # and they don't head back for it for this long
   dash_m: 30                        # closer than this, they make a run for the door instead
@@ -265,7 +265,7 @@ humans:
 
 encounter:
   contact_m: 30
-  approach_m: 150                 # the armed shoot at the dead coming for them from this far (see combat.approach)...
+  approach_m: 150                 # the armed shoot at the undead coming for them from this far (see combat.approach)...
   approach_m_per_round: 40        # ...a round of fire for every this much they still have to cover...
   approach_see_night_m: 40        # ...and at night, only once they're this close
   bite_share: 0.6                 # a grab that lands: teeth rather than nails this often (more if held down or asleep)
@@ -320,7 +320,7 @@ arms:
     aim_cut: 0.8                  # ...and the pull toward the head by up to this share
     nerve_w: 0.5                  # how much of the shield is their nerve (at 10) and how much what they've lived through:
     hardened_threats: 20          # ...this many encounters survived...
-    hardened_kills: 30            # ...or this many of the dead put down is fully hardened
+    hardened_kills: 30            # ...or this many of the undead put down is fully hardened
     shield_max: 0.85              # nobody is wholly immune
   torso_downs: false              # a wrecked torso puts one down (true), or only cripples it (false): it takes the head
   aim_melee: [0.10, 0.05]
@@ -351,8 +351,8 @@ wounds:
 # strain and who the person was scale it. Set enabled: false, or a kind to 0, to turn them off.
 specials:
   enabled: true
-  brute: 0.0001                   # one in ten thousand of the dead, whatever the strain: it takes guns to put one down
-  howler: 0.003                   # its scream draws the dead from a kilometer around
+  brute: 0.0001                   # one in ten thousand of the undead, whatever the strain: it takes guns to put one down
+  howler: 0.003                   # its scream draws the undead from a kilometer around
   lurker: 0.005                   # silent; its first lunge comes before anyone sees it
   runner: 0.01                    # fast
   brute_hp: 6
@@ -369,9 +369,9 @@ specials:
     crawl_age: 88                 # this old: rises unable to walk...
     frail_age: 75                 # ...from this age, more and more of them (up to frail_crawl at crawl_age)
     frail_crawl: 0.5
-    mauled_crawl: 0.2             # torn apart by the dead before it rose: this often it crawls
+    mauled_crawl: 0.2             # torn apart by the undead before it rose: this often it crawls
 
-# What kind of dead each run has, drawn from the seed (strain.py). The typical
+# What kind of undead each run has, drawn from the seed (strain.py). The typical
 # strain is the values above; virulence (a z-score) moves every trait at once.
 strain:
   enabled: true
@@ -433,7 +433,7 @@ mood:                             # strain, talk, fights, couples, breakdowns (m
   grief_family: 3.0               # strain added when a household member dies...
   grief_bond: 2.0                 # ...a close friend...
   grief_partner: 4.0              # ...a partner
-  breach_shock: 2.0               # everyone inside when the dead break in
+  breach_shock: 2.0               # everyone inside when the undead break in
   family_calm: 0.8                # strain taken off with family under the same roof...
   partner_calm: 1.0               # ...and with a partner in the room
   break_at: 7.5                   # breaking point: this plus nerve/5
@@ -485,7 +485,7 @@ rule:                             # how a group is run (rule.py)
   shaken_days: 5                  # a leader who loses people on a raid looks weak this long
   away_days: 3                    # an enclave whose leader hasn't been home this long (not raiding) picks another
 
-know:                             # what each person understands about the dead, and how it spreads (know.py)
+know:                             # what each person understands about the undead, and how it spreads (know.py)
   enabled: true
   talk_p: 0.06                    # every 10 minutes, the chance to learn a step from someone in the building who knows more...
   phone_p: 0.03                   # ...from family on the phone...
@@ -494,7 +494,7 @@ know:                             # what each person understands about the dead,
   confirm_hours: 18               # ...which for this long after the alert says only "violent disturbances, stay indoors"...
   head_broadcast_hours: 36        # ...which after this long also says to aim for the head...
   head_broadcast_share: 0.1       # ...and this share of those hearing it take that in (all scaled by belief)
-  approach_score: 4.0             # the confused go up to one of the dead (to help, to hold it down): how strongly
+  approach_score: 4.0             # the confused go up to one of the undead (to help, to hold it down): how strongly
   confused_flee: 0.4              # running from a sick man or a lunatic doesn't occur to them as it would
   confused_fear: 0.4              # ...nor hiding from one, freezing, or sitting tight with him in the room
   restrain_bite: 0.4              # trying to hold one down: the least chance a lunge lands
@@ -524,7 +524,7 @@ refuge:                           # the broadcast names places to go; crowds gat
   reach_m: 4000                   # ...half as strongly from this far away
   stay: 6.0                       # once there, they wait as told
   cap_mult: 3.0                   # a place this many times its usual capacity is full
-  fall_z: 2                       # this many of the dead inside and it has fallen
+  fall_z: 2                       # this many of the undead inside and it has fallen
   close_hours: 48                 # the broadcast stops naming it after this long
   toll_hours: 24                  # a day after it falls, count who came and who is left
 
@@ -536,27 +536,27 @@ hold_door:                        # someone puts their back to a broken door so 
   fade_days: 10                   # ...and less as the days go on (e-folding)...
   floor: 0.3                      # ...down to this share; the bitten, who have nothing to lose, as often as ever
 
-shelter:                          # how good a place each building is to wait out the dead (sim.shelter_quality)
+shelter:                          # how good a place each building is to wait out the undead (sim.shelter_quality)
   enabled: true
   min_q: 0.2                      # below this (a garden shed, a carport, a greenhouse) only when desperate...
-  any_at: 0.75                    # ...this desperate: the dead right there (desperation 0..1 from the dead close by)
-  desperate_close: 4              # this many of the dead close by is as desperate as it gets
+  any_at: 0.75                    # ...this desperate: the undead right there (desperation 0..1 from the undead close by)
+  desperate_close: 4              # this many of the undead close by is as desperate as it gets
   poor_m: 800                     # a poor shelter counts as this much further away, times (1 - q) and (1 - desperation)
-  move_below: 0.6                 # sitting in a place worse than this with none of the dead at it: look for better...
+  move_below: 0.6                 # sitting in a place worse than this with none of the undead at it: look for better...
   better_by: 0.3                  # ...somewhere at least this much better...
   move_m: 1500                    # ...within this far
 
-mind:                             # people keep a plan, and remember where the dead drove them off (ai.py)
+mind:                             # people keep a plan, and remember where the undead drove them off (ai.py)
   enabled: true
   keep_ratio: 1.6                 # calm: something else must look this much better before they change plans...
   plan_hold_hours: 3              # ...made this lately (an older plan is weighed against the rest as before)
   keep_ratio_danger: 1.3          # running or hiding: the same, between those choices
   return_hours: 3                 # a plan given up this lately takes as much again to go back to
-  scare_radius_m: 40              # doors this close to where the dead drove them off are avoided (and where
+  scare_radius_m: 40              # doors this close to where the undead drove them off are avoided (and where
   scare_plan_m: 150               #   they were headed, if it is this close to them)...
   scare_hours: 2                  # ...for this long, doubled each time it happens at the same spot...
   scare_max_hours: 8              # ...up to this
-  lie_low: 0.12                   # going back out, while the dead that drove them off are still about
+  lie_low: 0.12                   # going back out, while the undead that drove them off are still about
   lie_low_m: 250                  # ...meaning within this far
   wait_out: 3.5                   # how much staying put to wait them out is worth then, food or no food
   freeze_after_ticks: 24          # someone who has started to hide or run doesn't freeze again for this long

@@ -128,7 +128,7 @@ RAID_WHY = {
     "lost_leader": "the one leading it is dead",
     "losses": "too many of them are dead",
     "too_long": "a day and a half on the road and still not there",
-    "cut_off": "the dead keep cutting them off",
+    "cut_off": "the undead keep cutting them off",
 }
 
 
@@ -315,7 +315,7 @@ def print_report(m: dict) -> None:
     marks = [c for c in curve if c["day"] in (1, 3, 7, 14, 25, 50, 75, 100)]
     if marks:
         print("Living (not infected) in the county:  " + "   ".join(f"day {c['day']}: {c['living']:,}" for c in marks))
-    print(f"End: {s['living']:,} living, {s['zombies']:,} dead walking, {s['escaped']:,} got out.  "
+    print(f"End: {s['living']:,} living, {s['zombies']:,} undead walking, {s['escaped']:,} got out.  "
           + (f"The grid went down on day {s['power_fail_day']}" if s.get('power_fail_day') is not None else "The grid held")
           + (f"; town water failed on day {s['water_fail_day']}." if s.get('water_fail_day') is not None else "; town water held.")
           + (f"  Rest of Texas: presence {s['utilities']['presence']}, stress at the end {s['utilities']['stress_end']}."
@@ -426,7 +426,7 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         how = e.get("via")
         return f"Hears about {gz.building(e['bld'])} ({how}{(' from ' + nm(other)) if other is not None else ''})." if e["a"] == me else None
     if k == "learn_rule":
-        return "Works out that the dead follow sound." if e["a"] == me else None
+        return "Works out that the undead follow sound." if e["a"] == me else None
     if k == "understands":
         if e["a"] != me:
             return None
@@ -438,8 +438,8 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     if k == "went_to_turned":
         if e["a"] == me:
             knew = " knowing what they are," if e.get("knew") else ""
-            return f"Sees {nm(other)} among the dead and,{knew} goes to them{(' in ' + bld) if bld else ''}."
-        return f"{nm(e['a'])} sees {nm(other)} among the dead, and goes to them." if other != me else None
+            return f"Sees {nm(other)} among the undead and,{knew} goes to them{(' in ' + bld) if bld else ''}."
+        return f"{nm(e['a'])} sees {nm(other)} among the undead, and goes to them." if other != me else None
     if k == "shrugs_off":
         return "Tells themselves it's only a bite, and gets on with it." if e["a"] == me else None
     if k == "fever":
@@ -464,7 +464,7 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         name = e.get("name") or bld
         if e.get("a") == me:
             return f"Turns among the crowd at {name}."
-        why = f"{nm(e['a'])} turns among them" if e.get("a") is not None else "the dead get in"
+        why = f"{nm(e['a'])} turns among them" if e.get("a") is not None else "the undead get in"
         return f"{name[0].upper() + name[1:]} falls: {why}."
     if k == "isolate":
         if e["a"] != me:
@@ -482,11 +482,11 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     if k == "exiled":
         return f"{nm(other)} sends {nm(e['a'])} away."
     if k == "all_clear":
-        return f"The state calls the outbreak contained ({e.get('free')} of the dead still loose, {e.get('living'):,} living): the Guard and the relief trucks come in."
+        return f"The state calls the outbreak contained ({e.get('free')} of the undead still loose, {e.get('living'):,} living): the Guard and the relief trucks come in."
     if k == "sweep":
-        bits = [f"{e['streets']} of the dead in the open" if e.get("streets") else "",
+        bits = [f"{e['streets']} of the undead in the open" if e.get("streets") else "",
                 f"{e['houses']} shut up in houses" if e.get("houses") else ""]
-        return f"Guard patrols put down {' and '.join(b for b in bits if b) or 'none of the dead'}; {e.get('left')} left in the county."
+        return f"Guard patrols put down {' and '.join(b for b in bits if b) or 'none of the undead'}; {e.get('left')} left in the county."
     if k == "stand_down":
         return (f"With the Guard in, {nm(e['a'])}'s people at {bld} take down the barricades and go home ({e.get('n')} of them)."
                 if e.get("a") is not None else f"With the Guard in, the people at {bld} take down the barricades and go home.")
@@ -497,13 +497,13 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     if k == "wound_infected":
         return "The wound goes bad."
     if k == "lure":
-        return "Pulls the cord on a string of cans to draw the dead away."
+        return "Pulls the cord on a string of cans to draw the undead away."
     if k == "harvest_start":
         return f"Starts the combine at {bld}."
     if k == "harvest_end":
         return "Finishes the harvest."
     if k == "breach":
-        return f"The dead break into {e.get('name', bld)} ({e.get('pressure')} pressing)."
+        return f"The undead break into {e.get('name', bld)} ({e.get('pressure')} pressing)."
     if k == "bunker":
         return "Climbs down into the bunker and closes the hatch."
     if k == "radio_help":
@@ -564,7 +564,7 @@ def _sentence_v3(e, k, bld, nm, gz) -> str | None:
         ppl = e.get("people") or []
         sp = e.get("specials") or {}
         among = f", {'a brute' if sp.get('brute') == 1 else str(sp['brute']) + ' brutes'} among them" if sp.get("brute") else ""
-        s = f"{_names(nm, ppl)} {'stand' if len(ppl) > 1 else 'stands'} against {e['n']} of the dead{among}{at}: "
+        s = f"{_names(nm, ppl)} {'stand' if len(ppl) > 1 else 'stands'} against {e['n']} of the undead{among}{at}: "
         s += f"{e['down']} put down" if e.get("down") else "none of them go down"
         if e.get("broke"):
             s += f"; {_names(nm, e['broke'])} break{'s' if len(e['broke']) == 1 else ''} and run{'s' if len(e['broke']) == 1 else ''}"
@@ -574,7 +574,7 @@ def _sentence_v3(e, k, bld, nm, gz) -> str | None:
             s += f"; {_names(nm, e['bitten'])} {'is' if len(e['bitten']) == 1 else 'are'} bitten"
         return s + "."
     if k == "clear_planned":
-        return (f"{nm(e['a'])} takes {len(e.get('party') or []) - 1} others out to clear the dead near {bld} "
+        return (f"{nm(e['a'])} takes {len(e.get('party') or []) - 1} others out to clear the undead near {bld} "
                 f"(they count {e.get('seen')}; there are {e.get('n')}).")
     if k == "clear":
         left = f"; {e['left']} still on their feet" if e.get("left") else "; nothing moving"
@@ -582,7 +582,7 @@ def _sentence_v3(e, k, bld, nm, gz) -> str | None:
         return f"At {bld} the clearing party has put down {e.get('kills', 0)}{left}{food}."
     if k == "clear_end":
         lost = e.get("lost") or []
-        tail = f": {e.get('kills', 0)} of the dead down" + (f", {_names(nm, lost)} lost" if lost else ", nobody lost")
+        tail = f": {e.get('kills', 0)} of the undead down" + (f", {_names(nm, lost)} lost" if lost else ", nobody lost")
         return f"{nm(e['a'])}'s clearing party {CLEAR_END.get(e.get('outcome'), 'ends')}{tail}."
     if k == "special":
         where = f"{at.strip(' ,')[0].upper()}{at.strip(' ,')[1:]}, " if at else ""
@@ -594,18 +594,18 @@ def _sentence_v3(e, k, bld, nm, gz) -> str | None:
         n = len(e.get("people") or [1])
         return f"{who} {'puts' if n == 1 else 'put'} down the {e.get('kind')} that had been {nm(e['was'])}{at}{tally}."
     if k == "brute_breach":
-        return f"The brute that had been {nm(e['was'])} breaks through the door of {bld} ({e.get('n')} of the dead behind it)."
+        return f"The brute that had been {nm(e['was'])} breaks through the door of {bld} ({e.get('n')} of the undead behind it)."
     if k == "howl":
         if e.get("n") != 1:
             return None
-        return f"What had been {nm(e['was'])} starts to howl{at}, and the dead come from all around."
+        return f"What had been {nm(e['was'])} starts to howl{at}, and the undead come from all around."
     if k == "bite_clean":
         return f"{nm(e['a'])} is bitten{at}. This one doesn't carry it, but nobody knows that yet."
     if k == "strain":
         return e.get("text")
     if k == "outcome":
         return ("The last of the living in the county are gone." if e.get("outcome") == "wiped_out"
-                else "The last of the dead in the county is gone.")
+                else "The last of the undead in the county is gone.")
     if k == "rotted":
         return None
     return None
@@ -685,11 +685,11 @@ CHALLENGE = {"coup": "{a} challenges {b} for the lead, and wins",
              "split": "{a} challenges {b} for the lead, loses, and walks out with their people",
              "exiled": "{a} challenges {b} for the lead, loses, and is thrown out",
              "backdown": "{a} challenges {b} for the lead, then backs down"}
-VOTE = {"raid": "raiding {to}", "clearing": "going out to clear the dead near {to}",
+VOTE = {"raid": "raiding {to}", "clearing": "going out to clear the undead near {to}",
         "cast_out": "throwing {b} out over the food", "turn_out": "turning {b}'s family out, for the food"}
 
 
-BREAKDOWN = {"scream": "can't take any more and starts screaming, loud enough for the dead outside to hear",
+BREAKDOWN = {"scream": "can't take any more and starts screaming, loud enough for the undead outside to hear",
              "walk_off": "can't take any more and walks out alone",
              "shut_down": "stops talking, stops eating, and sits staring at the wall",
              "binge": "breaks into the stores and eats {food} days of food in one night",
@@ -729,10 +729,10 @@ def combat_sentence(e: dict, k: str, bld, nm) -> str | None:
     at = f" at {bld}" if bld else ""
     other = e.get("b")
     if k == "turned_from_door":
-        return f"{nm(e['a'])} comes up on {bld or 'the house'}, sees {e.get('n')} of the dead around it, and turns back."
+        return f"{nm(e['a'])} comes up on {bld or 'the house'}, sees {e.get('n')} of the undead around it, and turns back."
     if k == "scratched":
         part = {"head": "face", "torso": "chest"}.get(e.get("part"), e.get("part", "arm"))
-        return (f"One of the dead claws {nm(e['a'])} across the {part}{at}: a scratch, not a bite. "
+        return (f"One of the undead claws {nm(e['a'])} across the {part}{at}: a scratch, not a bite. "
                 f"They tell themselves that's different.")
     if k == "scratch_clean":
         return f"{e.get('days')} days on, {nm(e['a'])}'s scratch still hasn't turned them. It was only a scratch."
@@ -742,7 +742,7 @@ def combat_sentence(e: dict, k: str, bld, nm) -> str | None:
         how = "" if e.get("meds") else ", with nothing for the pain"
         return f"{nm(e['a'])} takes off {nm(other)}'s {e.get('part', 'leg')}{at}{how}; the gangrene would have killed them."
     if k == "sniped":
-        what = f"the {e['kind']}" if e.get("kind") else "one of the dead"
+        what = f"the {e['kind']}" if e.get("kind") else "one of the undead"
         frm = f" from {bld}" if bld else ""
         return f"{nm(e['a'])} drops {what} at {e.get('d')} m{frm} with the {e.get('gun', 'rifle')}."
     if k == "warned_off":
@@ -752,7 +752,7 @@ def combat_sentence(e: dict, k: str, bld, nm) -> str | None:
                 f"and {SHOT_OUTCOME.get(e.get('outcome'), 'misses')}.")
     if k == "mistaken":
         when = " in the dark" if e.get("night") else ""
-        return (f"{nm(e['a'])} takes {nm(other)} for one of the dead at {e.get('d')} m{when} and fires; "
+        return (f"{nm(e['a'])} takes {nm(other)} for one of the undead at {e.get('d')} m{when} and fires; "
                 f"{'kills them' if e.get('outcome') == 'dead' else SHOT_OUTCOME.get(e.get('outcome'), 'misses')}.")
     if k == "raid_repelled":
         lost = len(e.get("lost") or [])
@@ -763,7 +763,7 @@ def combat_sentence(e: dict, k: str, bld, nm) -> str | None:
     if k == "held_off":
         ppl = e.get("people") or []
         who = nm(ppl[0]) if len(ppl) == 1 else f"{nm(ppl[0])} and the others" if ppl else "They"
-        return f"{who} shoot {e.get('down')} of the dead coming at them across the open before they can close."
+        return f"{who} shoot {e.get('down')} of the undead coming at them across the open before they can close."
     return None
 
 
@@ -879,9 +879,9 @@ def new_sentence(e: dict, nm, gz) -> str | None:
     if k == "bond_broken":
         return f"{nm(e['a'])} and {nm(other)} fall out ({e.get('why')})."
     if k == "left_behind":
-        return f"With the dead closing in, {nm(e['a'])} leaves {_names(nm, [other] + (e.get('also') or []))} behind."
+        return f"With the undead closing in, {nm(e['a'])} leaves {_names(nm, [other] + (e.get('also') or []))} behind."
     if k == "waited_for":
-        return f"With the dead closing in, {nm(e['a'])} slows down for {_names(nm, [other] + (e.get('also') or []))}."
+        return f"With the undead closing in, {nm(e['a'])} slows down for {_names(nm, [other] + (e.get('also') or []))}."
     if k == "stranded":
         return f"{nm(e['a'])} is outside alone, with nobody leading them."
     if k == "found_child":
@@ -908,7 +908,7 @@ def new_sentence(e: dict, nm, gz) -> str | None:
     if k == "broadcast_lost":
         return f"No power and no generator: the broadcast from {bld} goes off the air."
     if k == "dog_warning":
-        return f"The dog at {bld} {'growls at the door' if e.get('quiet') else 'starts barking'}: the dead are close."
+        return f"The dog at {bld} {'growls at the door' if e.get('quiet') else 'starts barking'}: the undead are close."
     if k == "news" and e.get("what") == "line_open":
         return f"Word gets around ({e.get('n')} people hear it): the soldiers on the county line are gone."
     if k.startswith("horde_"):
@@ -918,7 +918,7 @@ def new_sentence(e: dict, nm, gz) -> str | None:
         if k == "horde_formed":
             return f"A horde of {e['n']} gathers at {e['place']}{why}."
         if k == "horde_split":
-            return f"{e['n']} of the dead break off from horde {e['frm']} at {e['place']}{why}."
+            return f"{e['n']} of the undead break off from horde {e['frm']} at {e['place']}{why}."
         if k == "horde_merged":
             return f"Horde {e['h']} ({e['n']}) joins horde {e['into']} near {e['place']}."
         if k == "horde_grew":

@@ -1106,7 +1106,7 @@ def test_the_all_clear_waits_for_calm_days_then_opens_the_county():
 def test_a_fight_between_the_living_names_everyone_and_how_it_ended_for_them():
     from zombiesim.viewer.server import _living_fight, _living_roles
     r = _living_roles({"k": "mistaken", "a": 1, "b": 2, "outcome": "dead"})
-    assert r[1] == ("fired, taking them for one of the dead", "") and r[2][1] == "killed"
+    assert r[1] == ("fired, taking them for one of the undead", "") and r[2][1] == "killed"
     raid = {"k": "raid", "a": 5, "party": [5, 6], "defenders": [7, 8], "killed": [8], "lost": [6], "shots": 3}
     r = _living_roles(raid)
     assert _living_fight(raid) and r[5][0] == "led the raid" and r[8] == ("defender", "killed") and r[6][1] == "killed"

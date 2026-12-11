@@ -13,7 +13,7 @@ the code, and how to tell each step is done.
 2. **An isometric close-up.** Zoomed out, the map stays as it is: a flat,
    top-down activity view (dots, hordes, sound rings). Zoomed in past a
    threshold, the view tilts smoothly into an isometric (2.5D) view with
-   buildings raised by floor count and people and the dead as small upright
+   buildings raised by floor count and people and the undead as small upright
    figures.
 3. **Terrain.** Show elevation, as hill shading on the flat map and as raised
    ground in the isometric view, from free elevation data.
@@ -64,7 +64,7 @@ saved.
   - `drawBase()` (~line 388): roads, water, fields, building shapes, drawn once
     to an offscreen canvas `S.base` and reused until the view changes.
   - `render()` (~line 574): draws the base, then live building states, lights,
-    hordes, people, the dead, sounds, selection, the followed person.
+    hordes, people, the undead, sounds, selection, the followed person.
   - `loop()` (~line 871): advances `S.tick` by `S.speed` sim-hours per real
     second (`S.tick + S.speed * (60 / dtMin()) * dt`), clamped to `S.maxTick`.
   - `loadDay(d)` fetches `/api/day/<d>`; `applyFrame` rolls frames forward.
@@ -117,7 +117,7 @@ outrun it. Measure on the real machine in step 1.
 3. Terrain data in the map builder, and hill shading on the flat map.
 4. Isometric close-up: the tilt.
 5. Isometric: buildings with height.
-6. Isometric: people and the dead as figures.
+6. Isometric: people and the undead as figures.
 7. Isometric: clicking, following, labels, speed checks; terrain under the isometric view.
 8. Decide whether the drawing should move to WebGL (deck.gl or three.js).
 
@@ -352,12 +352,12 @@ and zoom-to-cursor feel the same at any tilt.
    type, as the flat map does.
 2. **Drawing order.** Painter's algorithm: sort visible buildings by depth
    (the projected y of their footprint's nearest point to the viewer), far to
-   near, and draw people and the dead in the same sorted pass so a figure
+   near, and draw people and the undead in the same sorted pass so a figure
    behind a building is hidden by it. Overlapping or very irregular outlines
    (L-shapes, big warehouses) can sort wrongly; accept small errors, or split
    long buildings into pieces for sorting.
 3. **Building states.** Carry over what the flat view shows: barricade level,
-   breached, the dead inside, lit windows at night (draw window dots on walls
+   breached, the undead inside, lit windows at night (draw window dots on walls
    when lit), occupancy.
 4. **Seeing inside.** When a building is selected or a followed person is in
    it, draw it with the roof cut away (walls only, at partial height) and its
@@ -370,11 +370,11 @@ and zoom-to-cursor feel the same at any tilt.
 errors are rare and small; frame rate stays smooth (aim for 60 fps, accept 30)
 while panning on Navarro.
 
-## Step 6. Isometric: people and the dead
+## Step 6. Isometric: people and the undead
 
 1. Draw each person and zombie outdoors as a small upright figure (a capsule
    or simple pictogram, about 1.7 m tall), standing at its ground position:
-   people in one colour, the dead in another, special infected (brutes,
+   people in one colour, the undead in another, special infected (brutes,
    howlers, lurkers, runners) marked, the selected or followed person
    highlighted.
 2. **Walking.** Positions move every 5 sim minutes, with corners between
@@ -382,7 +382,7 @@ while panning on Navarro.
    alternate two poses while a figure is moving (by distance walked, not by
    time), and face them in the direction of travel.
 3. **Hordes.** The flat view draws hordes as heat patches (`drawHordes`). Keep
-   that up to mid-zoom; past it, draw the individual dead.
+   that up to mid-zoom; past it, draw the individual undead.
 4. **Vehicles.** People driving are drawn as a car shape on the road.
 
 **Done when:** following one person close up at 5 min/s reads as watching

@@ -32,15 +32,15 @@ same check.
 - **Confession loop** and **flee <-> go_rural flip-flop** (`289a531`).
 - **Story miner**: repeated moments count less (`289a531`).
 - **Brains that empty out**: people keep a plan through running and hiding,
-  remember where the dead drove them off and lie low until they move on (`mind:`,
-  README "A plan, and a memory of where the dead were"). East Navarro, 12 seeds,
+  remember where the undead drove them off and lie low until they move on (`mind:`,
+  README "A plan, and a memory of where the undead were"). East Navarro, 12 seeds,
   12 days: A>B>A flips within an hour 111 -> 52 per 1,000 decisions, person-days
   with 4+ flips 2,903 -> 960, median alive 85.7% -> 86.3% (outbreak strength
-  unchanged). What is left is mostly the dead coming back to the door: run, settle,
+  unchanged). What is left is mostly the undead coming back to the door: run, settle,
   run again.
 - **Not knowing what they are**: understanding spreads person to person,
   by phone and by a vague-then-clear broadcast; the confused go up to the
-  dead, people go to turned loved ones, and the frail are easier prey (`know:`,
+  undead, people go to turned loved ones, and the frail are easier prey (`know:`,
   README "Not knowing what they are"). East Navarro, 12 seeds, 12 days: day-0
   deaths 2,447 -> 2,829, frail share of day-0 deaths 28% (22% of the
   population), median alive 86.3% -> 80.8%. Later days are deadlier too, from the
@@ -55,7 +55,7 @@ same check.
 - **Every raid ends in exactly one `raid_end`** (this change): `called_off`
   (the party talks the leader out of it; no new raid talk for 3 days),
   `home`, `home_empty` after a `raid_turn_back` (leader killed, half the party
-  dead, 1.5 days without arriving, or cut off by the dead 5+ times),
+  dead, 1.5 days without arriving, or cut off by the undead 5+ times),
   `wiped_out`, `scattered` (1.5 days and never home) or `fell_apart`. A leader
   pulled away by a fight or the night is put back on course once it is quiet.
   See `Social.raid_watch` and `Social._raid_end`.
@@ -71,37 +71,37 @@ same check.
   | home empty-handed | 33 | 18 |
   | fell apart / scattered / wiped out | 9 | 7 |
 
-  To tune: most turn-backs are "cut off by the dead" (46 of 58). That counter
+  To tune: most turn-backs are "cut off by the undead" (46 of 58). That counter
   also counts a leader stopping for the night, so 5 detours may be too few.
 
 ## Strains, special infected and the spread of outcomes
 
 Every run used to end the same way: 1.0-1.5% alive in the small county,
-whatever the seed. Now each run draws its own kind of dead (`strain.py`),
-fights are fought out in rounds (`combat.py`), the dead rot, enclaves send
+whatever the seed. Now each run draws its own kind of undead (`strain.py`),
+fights are fought out in rounds (`combat.py`), the undead rot, enclaves send
 clearing parties that learn from how the last one went, and a few of the
-dead come back as brutes, howlers, lurkers or runners (`specials.py`).
+undead come back as brutes, howlers, lurkers or runners (`specials.py`).
 40 seeds: median 3.7% alive, log10 sd 0.72 (was 0.48, all of it from one
-day-1 fizzle); the dead gone in 2 runs, one run down to a single survivor.
+day-1 fizzle); the undead gone in 2 runs, one run down to a single survivor.
 See the README for the table.
 
 Three things the calibration turned up:
 
 - **Followers died of thirst waiting on their leader.** A group follower
   had no way to go for water; in a weak-strain run, dehydration killed more
-  people after day 40 than the dead did. Followers now go for water or food
+  people after day 40 than the undead did. Followers now go for water or food
   themselves when nobody brings any.
 - **Quiet survivors were never found.** In the worst strains about forty
-  people held out to day 100 among 4,000 of the dead, because nothing drew
-  the dead to a house that made no sound. The strain's scent trait now
+  people held out to day 100 among 4,000 of the undead, because nothing drew
+  the undead to a house that made no sound. The strain's scent trait now
   does, rarely in a typical strain and often in a bad one.
-- **Weak dead never quite went away.** Without people going out to kill
-  them, a few hundred slow dead lasted the run. Rot that follows the strain
+- **Weak undead never quite went away.** Without people going out to kill
+  them, a few hundred slow undead lasted the run. Rot that follows the strain
   and clearing parties that grow bolder with each clean win now finish them
   in the weakest strains.
 
 Still to do: day-1 fizzles (patient zero's chain dying out) count as "the
-dead gone" alongside the late flame-outs; the sweep could report them apart.
+undead gone" alongside the late flame-outs; the sweep could report them apart.
 The Navarro check (README) runs a little higher than the small county at
 the same strain, and its worst strain left 451 people, not 1: a wipeout of a
 big county would need a stronger tail or a longer run.
@@ -144,7 +144,7 @@ their story in chapters.
    links each to its cause (bitten by what had been Amanda; drawn by the
    gunshots Keith made; the errand Christina set out on), cuts chapters
    at turning points, and says why a choice was made from the `decide`
-   log ("21 of the dead right there, no food or water; fear ruled out
+   log ("21 of the undead right there, no food or water; fear ruled out
    flee").
 6. **Checkpoints and branches.** `--checkpoint-every N` saves the whole
    sim at midnight; `zombiesim resume` copies the run up to that day into a
@@ -197,7 +197,7 @@ with no outbreak at all, before and after:
 
 The false alert: the alert counted every death as the outbreak's, so the
 first starvation deaths set it off. It now counts only the infected and the
-people the dead killed. Also fixed on the way: a crowd of children and the
+people the undead killed. Also fixed on the way: a crowd of children and the
 bedridden could qualify as an enclave with nobody to lead it (a crash), and
 one crashed seed no longer sinks a sweep.
 
@@ -246,7 +246,7 @@ outcomes moved a little:
 |---|---|---|
 | median alive | 10.5% | 9.1% |
 | middle half | 7.7-49.2% | 7.7-30.0% |
-| the dead gone | 4 | 3 |
+| the undead gone | 4 | 3 |
 | median escaped | 1,678 | 2,152 |
 
 Three weak strains did much worse with C on (89.8% to 36.8% alive, 98.9% to
@@ -258,7 +258,7 @@ strain (`strain.virulence=-1.5`) with C on and off:
 |---|---|---|
 | median alive | 21.4% | 42.4% |
 | middle half | 13.2-57.5% | 13.6-83.4% |
-| the dead gone | 3 | 3 |
+| the undead gone | 3 | 3 |
 | median escaped | 3,235 | 2,924 |
 
 Six of the eight seeds land within a few points either way; the other two
@@ -315,7 +315,7 @@ backdowns), 290 votes (raids pass 59 of 131, throwing someone out 40 of
 |---|---|---|
 | median alive | 9.2% | 10.9% |
 | middle half | 7.4-35.6% | 8.0-67.3% |
-| the dead gone | 4 | 3 |
+| the undead gone | 4 | 3 |
 | median escaped | 2,120 | 1,952 |
 | enclaves formed | 200 | 227 |
 | enclave leader changes | 477 (2.4 each) | 581 (2.6 each) |
@@ -398,7 +398,7 @@ A story reads as broken when something starts and nothing ends it.
 - **Utilities:** power that fails town by town; a water tower that lasts
   weeks; a cell network that comes back for an hour now and then (a window for
   calls between families).
-- **Weather:** cold snaps (the dead slow down, fuel goes faster), rain (sound
+- **Weather:** cold snaps (the undead slow down, fuel goes faster), rain (sound
   carries less), fog (sight drops), a creek flood that cuts the bridges.
 
 Put these behind a per-run "scenario" drawn from the seed in `Sim.__init__`
@@ -409,7 +409,7 @@ and log it as the first event, so a sweep can compare stories by scenario.
 Each of these is a rule on top of sound, trust, knowledge or groups, so it
 fires or not depending on circumstances rather than on a script.
 
-**Sound and the dead**
+**Sound and the undead**
 - Car alarms and gas leaks: a breached building or a crash makes a noise that
   pulls a crowd somewhere new.
 - A horde drifts into a town: a slow siege, and a choice between leaving
@@ -419,10 +419,10 @@ fires or not depending on circumstances rather than on a script.
   between buildings and drives people into the open; the smoke is seen from
   kilometers away and becomes a rumor.
 - A dog barking or a baby crying in a hiding place: quiet them, or leave.
-  *(Dogs now warn of the dead; the cost of the noise is not yet.)*
-- The dead in the house: someone killed inside who may or may not rise, and
+  *(Dogs now warn of the undead; the cost of the noise is not yet.)*
+- A body in the house: someone killed inside who may or may not rise, and
   someone has to check.
-- Slow decay: over 100 days in December, the dead could slow down or fall
+- Slow decay: over 100 days in December, the undead could slow down or fall
   apart, so the late game changes character instead of just thinning.
 
 **People and trust**
@@ -441,7 +441,7 @@ fires or not depending on circumstances rather than on a script.
 
 **Knowledge and radio**
 - False rumors: "the island is safe" when it is overrun, a fake rescue point
-  that gathers the living and then the dead.
+  that gathers the living and then the undead.
 - Broadcasts that bait: an enclave recruiting skills, or raiders using a call
   for help as a trap.
 - Last messages: a radio operator's final broadcast, which others hear and
@@ -474,19 +474,19 @@ fires or not depending on circumstances rather than on a script.
 
 ## 5. Animals
 
-Today there are dogs (a count per house: they bark at the dead, warn the
+Today there are dogs (a count per house: they bark at the undead, warn the
 people inside, and someone who understands sound keeps them quiet) and hens
 (a count per farm: they lay for whoever tends them). Nothing else lives in
-the county. Animals never turn; whether the dead go for them is a switch.
+the county. Animals never turn; whether the undead go for them is a switch.
 
 - **Kinds.** Pets (dogs, cats), livestock (cattle, horses, pigs, goats,
   chickens) and game (deer, feral hogs). Herds and flocks are counts on a
   farm or a pasture, not agents; a dog can belong to a person and go where
   they go.
-- **`animals.dead_attack`**: `none` (the dead ignore them), `livestock`,
-  or `all`. When the dead do attack them, a herd under attack is a noise
+- **`animals.dead_attack`**: `none` (the undead ignore them), `livestock`,
+  or `all`. When the undead do attack them, a herd under attack is a noise
   and a feast that draws and holds a crowd: a farm can buy its people a
-  night, or bring every one of the dead for miles. Killed animals don't
+  night, or bring every one of the undead for miles. Killed animals don't
   rise.
 - **What they give.** Meat (slaughter, with a carcass that spoils within
   days without power), milk and eggs while someone tends them, horses
@@ -495,21 +495,21 @@ the county. Animals never turn; whether the dead go for them is a switch.
   when nobody milks or waters them; stock breaking through fences onto the
   roads; pets left behind, then packs of them gone feral.
 - **Attachment.** People go back for the dog, won't leave without the
-  horse, and grieve them; a dog can hold off one of the dead long enough
+  horse, and grieve them; a dog can hold off one of the undead long enough
   for a child to get away.
 - **Viewer.** Herds drawn on their pasture, a dog at its owner's heel.
 
 ## 6. Building interiors
 
 **Phase 1 done** (`rooms.py`, `interiors:`): rooms you can see. Layouts for every
-building type, the living and the dead placed in rooms by what they're doing,
+building type, the living and the undead placed in rooms by what they're doing,
 rooms in the frames and in `bitten`/`turned`/`fever`/`sat_with`/`isolate`/
 `locked_away`, a floor plan in the viewer's building tab, and story lines that
 name the room. It changes no outcome (same log with it on or off, bar the room
 fields). Next, phase 2: rooms that matter (a fight in one room, a locked door the
-dead must break, hiding in a closet), which will need the sweep recalibrated.
+undead must break, hiding in a closet), which will need the sweep recalibrated.
 
-Before, a building was a set of floors: people and the dead are on a floor,
+Before, a building was a set of floors: people and the undead are on a floor,
 a fight is everyone on that floor, and the viewer lays the figures out in a
 grid. So you can't tell the bedroom from the gym, and "locked in a room" or
 "sits at their bedside" has nowhere to happen.
@@ -521,14 +521,14 @@ grid. So you can't tell the bedroom from the gym, and "locked in a room" or
   them.
 - **Mechanics that need them.** Locking someone in (isolation, the bitten);
   hiding in a closet or under the stairs; barricading one room while the
-  dead have the rest of the house; a fight in one room, not the whole floor;
+  undead have the rest of the house; a fight in one room, not the whole floor;
   sound and sight through doors; the gym of a refuge falling while the
   classrooms hold; a fever in the back bedroom.
-- **Cheap by default.** Rooms only matter where the dead are inside or a
+- **Cheap by default.** Rooms only matter where the undead are inside or a
   crowd is gathered: keep floor-level bookkeeping everywhere else and
   switch a building to rooms when it gets interesting.
 - **Viewer.** Click or zoom into a building for a floor plan: rooms, who
-  is in each, the dead, doors open or shut, barricades.
+  is in each, the undead, doors open or shut, barricades.
 - **Story.** Events name the room ("in the back bedroom of the Reed
   house"), and the director can stage a scene inside.
 
@@ -536,15 +536,15 @@ grid. So you can't tell the bedroom from the gym, and "locked in a room" or
 
 There:
 - **Fire before contact.** Out in the open, the armed with nerve shoot at the
-  dead closing on them, a round for every ~40 m, with range penalties and
+  undead closing on them, a round for every ~40 m, with range penalties and
   less sight at night (`combat.approach`).
 - **Keeping watch.** Rifles on roofs, at windows and at roadblocks, with
   line of sight through roofs, trees and fences (`watch.py`, `sight.py`).
-  They pick targets (the dead coming for the building, brutes, howlers
-  first), and every shot is heard for kilometres and draws more of the dead.
+  They pick targets (the undead coming for the building, brutes, howlers
+  first), and every shot is heard for kilometres and draws more of the undead.
 - **People against people.** Raids met at the door, sentries warning off or
   shooting strangers, a guard at dusk taking a bloodied survivor for one of
-  the dead, skirmishes that close from range (`gunfight.py`).
+  the undead, skirmishes that close from range (`gunfight.py`).
 - **The dice.** Shots a round, magazines and reloads, penetration against
   armour, range bands, carried ammo. Aiming for the head comes from
   knowing to (`know.py`).
@@ -552,7 +552,7 @@ There:
 Not there yet:
 - Stray rounds: a miss in a crowded room never hits anyone else.
 - Shooting from a moving car, or at one.
-- Choosing a quiet weapon to avoid drawing the dead (the sound is modelled;
+- Choosing a quiet weapon to avoid drawing the undead (the sound is modelled;
   the choice isn't).
 - Shooting down a hallway or across a room (needs interiors, section 6).
 - Hunting (needs animals, section 5).

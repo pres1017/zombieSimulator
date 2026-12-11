@@ -100,17 +100,17 @@ def why_words(w) -> list:
     d = dict(zip(WHY_FIELDS, w))
     out = []
     if d["close"]:
-        out.append(f"{d['close']} of the dead right there")
+        out.append(f"{d['close']} of the undead right there")
     if d["dead_inside"] and not d["close"]:
-        out.append(f"{d['dead_inside']} of the dead inside the building")
+        out.append(f"{d['dead_inside']} of the undead inside the building")
     if d["pressure"]:
-        out.append(f"{d['pressure']} of the dead pushing on the walls")
+        out.append(f"{d['pressure']} of the undead pushing on the walls")
     if d["near"]:
         out.append(f"{d['near']} within a few hundred meters")
     elif d["far"]:
         out.append(f"{d['far']} within a kilometer")
     if not (d["close"] or d["near"] or d["far"] or d["pressure"] or d["dead_inside"]):
-        out.append("none of the dead nearby")
+        out.append("none of the undead nearby")
     fd, wd = d["food_days"], d["water_days"]
     if wd >= 99:
         out.append("water on tap or from a well" + ("" if fd >= 0.5 else ", but no food"))
@@ -210,7 +210,7 @@ class Director:
             if k in ("bitten", "death", "breach") and (c in _who(e)):
                 d = e.get("drawn") or self._horde_why(e.get("h"), e["t"])
                 if isinstance(d, dict) and d.get("by") is not None:
-                    add(d["by"], 6.0, f"their noise drew the dead to {self.nm(c)}")
+                    add(d["by"], 6.0, f"their noise drew the undead to {self.nm(c)}")
         return {q: (t[0], t[2]) for q, t in out.items()}
 
     def _household(self, hh):
@@ -330,7 +330,7 @@ class Director:
                 if not d:
                     d, j = self._horde_why(e.get("h"), e["t"], with_idx=True)
                 if d:
-                    out[i].append((j, (f"horde {e['h']}, " if e.get("h") is not None else "the dead ") + horde_drawn(d, n, self.gz)))
+                    out[i].append((j, (f"horde {e['h']}, " if e.get("h") is not None else "the undead ") + horde_drawn(d, n, self.gz)))
             if k == "bitten" and e.get("zp") is not None:
                 out[i].append((self.turned.get(e["zp"]), f"bitten by what had been {n(e['zp'])}"))
             if k == "turned" and a is not None:
@@ -473,7 +473,7 @@ class Director:
             return {"died": f"{n(a)} doesn't come back", "bitten": f"{n(a)} is bitten on the way",
                     "gave_up": f"{n(a)} gives up on the {what}", "left": f"{n(a)} keeps going"}.get(o, f"{n(a)} comes back")
         return {
-            "death": f"{n(a)} dies", "bitten": f"{n(a)} is bitten", "breach": f"The dead break into {e.get('name') or bld}",
+            "death": f"{n(a)} dies", "bitten": f"{n(a)} is bitten", "breach": f"The undead break into {e.get('name') or bld}",
             "left_behind": f"{n(a)} leaves {n(b)} behind", "held_door": f"{n(a)} holds the door", "escaped": f"{n(a)} gets out",
             "enclave": f"A community at {bld}", "raid": f"The raid on {bld}", "raid_end": "The raid ends",
             "horde_siege": f"Horde {e.get('h')} at the walls", "exiled": f"{n(a)} is sent away", "locked_away": f"{n(a)} is locked in",
@@ -492,7 +492,7 @@ class Director:
             "scratched": f"Only a scratch", "scratch_clean": f"{n(a)} waits it out", "amputation": f"{n(a)} saves {n(b)}'s life",
             "shot_stranger": "The gate", "warned_off": "A warning shot", "mistaken": f"{n(a)} fires",
             "raid_repelled": "They hold", "sniped": f"{n(a)} on the roof",
-            "fight": "A fight with the dead", "clear_end": "The clearing party comes home",
+            "fight": "A fight with the undead", "clear_end": "The clearing party comes home",
             "special_down": f"{n(a)} brings down a {e.get('kind') or 'special'}" if a is not None else f"A {e.get('kind') or 'special'} goes down",
             "brute_breach": "A brute breaks in", "bite_clean": f"{n(a)} is bitten and doesn't turn",
             "went_to_turned": f"{n(a)} goes to {n(b)}",

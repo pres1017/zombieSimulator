@@ -103,7 +103,7 @@ def draw(cfg, seed: int) -> dict | None:
 def describe(st: dict) -> str:
     """One line for the log and the miner, e.g. 'fast and hard to put down; a bite turns you in about 40 minutes'."""
     if not st:
-        return "the usual dead"
+        return "the usual undead"
     z = st["z"]
     words = []
     for trait, hi, lo in (("speed", "fast", "slow"), ("toughness", "hard to put down", "easy to put down"),
@@ -121,4 +121,4 @@ def describe(st: dict) -> str:
         tail += "; they find you however quiet you keep"
     if z.get("specials", 0) > 1.0:
         tail += "; more than a few come back as something worse"
-    return f"The dead are {what}; a bite turns you in {turn}{tail}."
+    return f"The undead are {what}; a bite turns you in {turn}{tail}."

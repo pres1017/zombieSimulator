@@ -422,7 +422,7 @@ class Utilities:
         if self.mode == "collapse" and sim.tick >= sim.water_fail_tick:
             running = False
             self.storage = 0.0
-        why = "" if running else ("the dead are all around it" if overrun else
+        why = "" if running else ("the undead are all around it" if overrun else
                                   "nobody is left to run it" if not staffed else "no power and no diesel")
         if running != self.plant_running:
             if running:

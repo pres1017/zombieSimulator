@@ -1042,7 +1042,7 @@ function bldCounts(occ, zin, pr, inf) {
   const parts = [];
   if (occ) parts.push(`${occ} inside`);
   if (inf) parts.push(`${inf} bitten`);
-  if (zin) parts.push(`${zin} dead in`);
+  if (zin) parts.push(`${zin} undead in`);
   if (pr) parts.push(`${pr} at the walls`);
   return parts;
 }
@@ -1160,7 +1160,7 @@ function drawHordes(g, grid, gw, gh, cell) {
       g.strokeStyle = "rgba(208,71,58,0.35)"; g.setLineDash([4, 4]); g.lineWidth = 1;
       g.beginPath(); g.arc(sx(cx), sy(cy), moan * s, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
       g.fillStyle = "rgba(255,220,215,0.95)";
-      g.fillText(`${Math.round(sum).toLocaleString()} dead`, sx(cx), sy(cy) - 8);
+      g.fillText(`${Math.round(sum).toLocaleString()} undead`, sx(cx), sy(cy) - 8);
     }
   }
 }
@@ -1512,7 +1512,7 @@ function renderPerson() {
 const FIGHT_HOW = { bitten: "bitten", scratched: "scratched", killed: "killed", torn: "torn up", broke: "broke and ran", rose: "died and rose in it",
   fought: "came through", "": "came through" };
 const fmtMins = (m) => m < 90 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
-const LIVING_KIND = { mistaken: "shot at, taken for the dead", shot_stranger: "shooting at the gate", warned_off: "warning shots",
+const LIVING_KIND = { mistaken: "shot at, taken for the undead", shot_stranger: "shooting at the gate", warned_off: "warning shots",
   brawl: "a fight", raid: "a raid", raid_repelled: "a raid fought off" };
 function livingLine(f) {
   const bad = ["killed", "shot down", "badly hurt", "hit", "beaten"].includes(f.how);
@@ -1522,8 +1522,8 @@ function livingLine(f) {
 }
 function fightLine(f) {
   if (f.side === "living") return livingLine(f);
-  const vs = f.ph === "shoot" ? `fired on ${f.n_z} of the dead` : `${f.n_p} ${f.n_p === 1 ? "person" : "people"} vs ${f.n_z} of the dead`;
-  const end = f.side === "dead" ? `as one of the dead: ${f.how || "walked on"}` : (FIGHT_HOW[f.how] ?? f.how);
+  const vs = f.ph === "shoot" ? `fired on ${f.n_z} of the undead` : `${f.n_p} ${f.n_p === 1 ? "person" : "people"} vs ${f.n_z} of the undead`;
+  const end = f.side === "dead" ? `as one of the undead: ${f.how || "walked on"}` : (FIGHT_HOW[f.how] ?? f.how);
   const bad = f.side === "alive" && ["bitten", "scratched", "killed", "torn", "rose"].includes(f.how);
   const mins = (f.t1 - f.t) * dtMin();
   return `<span class="t">${clockStr(f.t, true)}</span><span>${vs}${f.down ? `, ${f.down} put down` : ""}` +
@@ -1540,7 +1540,7 @@ function renderCombat(p) {
   const nLiving = fs.filter((f) => f.side === "living").length;
   const kills = alive.reduce((a, f) => a + f.kills, 0);
   const many = fs.length > 25;
-  box.innerHTML = `<h3>Combat (${fs.length} fight${fs.length > 1 ? "s" : ""}${kills ? `, ${kills} of the dead put down` : ""}${nLiving ? `, ${nLiving} with the living` : ""})</h3>
+  box.innerHTML = `<h3>Combat (${fs.length} fight${fs.length > 1 ? "s" : ""}${kills ? `, ${kills} of the undead put down` : ""}${nLiving ? `, ${nLiving} with the living` : ""})</h3>
     <div id="fights">${(many ? fs.slice(-25) : fs).map((f) => `<div class="fight" data-n="${fs.indexOf(f)}"><div class="fl">${fightLine(f)}</div></div>`).join("")}</div>
     ${many ? `<button id="allfights" class="mini">Show all ${fs.length}</button>` : ""}`;
   const wire = () => box.querySelectorAll(".fight .fl").forEach((d) => { d.onclick = () => openFight(d.parentElement, fs[+d.parentElement.dataset.n]); });
@@ -1583,7 +1583,7 @@ async function openFight(el, f) {
       <div class="sm">${did}</div><div class="sm">${skill(x)}</div></div>`;
   }
   if (idle.length) h += `<div class="fe"><div class="sm"><span class="muted">Not fighting, unhurt:</span> ${idle.map(who).join(", ")}</div></div>`;
-  h += `<h4>The dead (${r.dead.length})</h4>`;
+  h += `<h4>The undead (${r.dead.length})</h4>`;
   for (const z of r.dead) {
     const was = z.was ? `once ${who(z.was)}${aj(z.was)}` : `<span class="muted">#${z.z}, no name on record</span>`;
     const end = z.end === "down" ? "put down" : z.end;
@@ -1624,7 +1624,7 @@ function updatePersonNow() {
       doing = (S.meta.actions[S.A.ha[id]] || "").replace(/_/g, " ");
       if (S.hasB) doing += S.A.hcar[id] ? " · in a car" : S.A.hb[id] >= 0 ? ` · inside, floor ${S.A.hf[id] + 1}` : " · outdoors";
     }
-    else if (p.zombie != null && S.A.zl[p.zombie]) doing = "walking with the dead";
+    else if (p.zombie != null && S.A.zl[p.zombie]) doing = "walking with the undead";
     else if (p.life && !p.life.alive && t >= p.life.end_tick) doing = p.life.escaped ? "gone from the county" : "dead";
     else doing = "not yet in the story";
   }
@@ -1683,13 +1683,13 @@ function whyLines(w) {
   if (!w || w.length < 17) return [];
   const [close, near, far, pressure, deadIn, foodDays, waterDays, hunger, thirst, injury, family, group, here, night, knowsSound, bitten, car] = w;
   const out = [];
-  const n = (x) => `${x} of the dead`;
+  const n = (x) => `${x} of the undead`;
   if (close) out.push(`<b>${n(close)}</b> right here`);
   if (deadIn && !close) out.push(`${n(deadIn)} inside the building`);
   if (pressure) out.push(`${n(pressure)} pushing on the walls`);
   if (near) out.push(`${near} within about 350 m`);
   else if (far) out.push(`${far} within about a kilometer`);
-  if (!close && !near && !far && !pressure && !deadIn) out.push("none of the dead nearby");
+  if (!close && !near && !far && !pressure && !deadIn) out.push("none of the undead nearby");
   const food = foodDays < 0.5 ? "no food" : `food for ${foodDays} days`;
   if (waterDays >= 99) out.push(`${food} at hand; water from a tap, well or the lake`);
   else if (foodDays < 0.5 && waterDays < 0.5) out.push("<b>no food or water at hand</b>");
@@ -1702,7 +1702,7 @@ function whyLines(w) {
   out.push(["on their own", "following someone", "leading a group", "living in an enclave", "running an enclave"][group] || "");
   if (here > 1) out.push(`${here} people in the building`);
   if (night) out.push("night");
-  if (knowsSound) out.push("knows the dead follow sound");
+  if (knowsSound) out.push("knows the undead follow sound");
   if (bitten) out.push("<b>knows they have been bitten</b>");
   if (car) out.push("has a car at hand");
   return out.filter(Boolean);
@@ -1788,7 +1788,7 @@ function updateBuildingNow() {
     html += `<div class="fl"><span class="lv">${label}</span><div class="${cls}">${dots || "<span class='muted'>empty</span>"}</div></div>`;
   }
   html += `</div>`;
-  if (pr) html += `<div class="outside">${pr} of the dead pressing on the walls outside</div>`;
+  if (pr) html += `<div class="outside">${pr} of the undead pressing on the walls outside</div>`;
   const ppl = [].concat(...order.map((fl) => levels.get(fl).people));
   if (ppl.length) html += `<div class="names">Inside: ${ppl.slice(0, 40).map((i) => `<span data-id="${i}">${esc(S.names[i] || "#" + i)}</span>`).join(", ")}${ppl.length > 40 ? ` and ${ppl.length - 40} more` : ""}</div>`;
   $("b-now").innerHTML = html;
@@ -1931,13 +1931,13 @@ function bindInput() {
     if (hit && hit.kind === "h") {
       const act = (S.meta.actions[S.A.ha[hit.id]] || "").replace(/_/g, " ");
       text = `${S.names[hit.id] || "#" + hit.id} · ${act}${S.showInf && S.A.hi[hit.id] ? " · bitten" : ""}`;
-    } else if (hit) text = "one of the dead (click to see who)";
+    } else if (hit) text = "one of the undead (click to see who)";
     else if (S.view.s > 0.06 && S.hasB) {
       const b = pickBuilding(px, py);
       if (b >= 0 && (S.A.bocc[b] || S.A.bzin[b] || S.A.bpress[b])) {
         const parts = [];
         if (S.A.bocc[b]) parts.push(`${S.A.bocc[b]} inside`);
-        if (S.A.bzin[b]) parts.push(`${S.A.bzin[b]} of the dead inside`);
+        if (S.A.bzin[b]) parts.push(`${S.A.bzin[b]} of the undead inside`);
         if (S.A.bpress[b]) parts.push(`${S.A.bpress[b]} pressing outside`);
         text = parts.join(" · ") + " (click to look inside)";
       }

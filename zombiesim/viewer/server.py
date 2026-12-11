@@ -109,7 +109,7 @@ def _living_roles(e: dict) -> dict:
     hit = {"dead": "killed", "down": "shot down", "maimed": "badly hurt", "hit": "hit"}
     out = {}
     if k in ("mistaken", "shot_stranger", "warned_off"):
-        role = {"mistaken": ("fired, taking them for one of the dead", "taken for one of the dead"),
+        role = {"mistaken": ("fired, taking them for one of the undead", "taken for one of the undead"),
                 "shot_stranger": ("on the gate", "the stranger at the gate"),
                 "warned_off": ("fired warning shots", "turned away")}[k]
         out[a] = (role[0], "")
@@ -665,11 +665,11 @@ class Run:
         if k == "generator_dry":
             return e.get("note", "A generator runs out of fuel.").capitalize()
         if k == "lure":
-            return f"{nm(e['a'])} pulls a string of tin cans to draw the dead away."
+            return f"{nm(e['a'])} pulls a string of tin cans to draw the undead away."
         if k == "breach":
             if e.get("n_inside", 0) == 0:
                 return None
-            return f"The dead break into {e.get('name', b)} ({e.get('pressure')} pressing, {e.get('n_inside')} inside)."
+            return f"The undead break into {e.get('name', b)} ({e.get('pressure')} pressing, {e.get('n_inside')} inside)."
         if k == "radio_help":
             return f"{nm(e['a'])} calls for help on the radio from {b}."
         if k == "lifts":
@@ -911,7 +911,7 @@ class Run:
         if k == "turned":
             return f"{nm(e['a'])} dies{in_room(e)} and gets back up."
         if k == "kill":
-            return f"{nm(e['a'])} destroys {e.get('n', 1)} of the dead."
+            return f"{nm(e['a'])} destroys {e.get('n', 1)} of the undead."
         if k == "took_in":
             return f"{nm(e['a'])} takes in {nm(e.get('b'))}."
         if k == "refused":

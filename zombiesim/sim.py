@@ -459,7 +459,7 @@ class Sim:
                     staff = [int(s) for s in np.flatnonzero(H.alive & (H.action == A_GUARD))]
                     held = (t - self.alert_tick) * self.dt_min / 60
                     self.log.ev("roadblock_overrun", bld=None, x=round(p["x"]), y=round(p["y"]), held_hours=round(held, 1),
-                                deputies=staff[:10], note="the dead come down the street behind the queue")
+                                deputies=staff[:10], note="the undead come down the street behind the queue")
                     self.traffic.roadblock[:] = False
                     for s in staff:
                         H.decide_now[s] = True

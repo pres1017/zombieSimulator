@@ -861,7 +861,7 @@ class Social:
             if kills > 0:
                 for m in parent.members:
                     if H.alive[m] and m not in raid.party0:
-                        self.adjust(m, raid.leader, 0.6 if not lost else 0.2, "cleared the dead")
+                        self.adjust(m, raid.leader, 0.6 if not lost else 0.2, "cleared the undead")
             for m in members:
                 if H.alive[m] and m != raid.leader:
                     self.adjust(m, raid.leader, -1.5 * len(lost) if lost else 0.4, "the clearing")
