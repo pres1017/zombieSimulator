@@ -366,6 +366,7 @@ arms:
     shield_max: 0.85              # nobody is wholly immune
   torso_downs: false              # a wrecked torso puts one down (true), or only cripples it (false): it takes the head
   aim_melee: [0.10, 0.05]
+  aim_melee_pow: 1.0              # the same curve for a blade or a bar (1 = a straight line from aim_melee)
   loc: [0.08, 0.42, 0.125, 0.125, 0.125, 0.125]   # head, torso, left arm, right arm, left leg, right leg
   zombie_hp: [6, 30, 10, 10, 12, 12]              # what each part takes (times size, rot, the strain's toughness)
   brute_hp: [2.5, 2.2, 2.0]                       # a brute's: head, torso and limbs, times that

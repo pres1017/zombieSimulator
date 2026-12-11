@@ -105,6 +105,8 @@ class Arms:
         # with a gun, the pull toward the head climbs steeply with skill: per x 10 x (skill/10)^aim_pow
         # (1 = a straight line); a poor shot rarely finds the head at all
         self.aim_pow = float(a.get("aim_pow", 1.0))
+        # ...and the same for a blade or a bar: getting one into a skull takes a practised hand
+        self.aim_melee_pow = float(a.get("aim_melee_pow", 1.0))
         # nerves: a frightened shooter misses (steady); nerve and what they've lived through shield them
         nv = a.get("nerves") or {}
         self.nerves = bool(nv.get("enabled", False))
@@ -149,6 +151,8 @@ class Arms:
         base, per = self.aim_gun if w.gun else self.aim_melee
         if w.gun and self.aim_pow != 1.0:
             a = max(0.0, (base + per * 10.0 * (max(0.0, skill) / 10.0) ** self.aim_pow) * knows)
+        elif not w.gun and self.aim_melee_pow != 1.0:
+            a = max(0.0, (base + per * 10.0 * (max(0.0, skill) / 10.0) ** self.aim_melee_pow) * knows)
         else:
             a = max(0.0, (base + per * skill) * knows)
         if w.gun:

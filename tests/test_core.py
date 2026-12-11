@@ -2336,3 +2336,13 @@ def test_a_walker_does_not_pass_through_a_horde_between_ticks():
     H.x[p], H.action[p] = x0 + 400.0, A_FLEE
     st.stop_at_hordes(np.array([p]), np.array([x0]), np.array([y0]))
     assert float(H.x[p]) == x0 + 400.0
+
+
+def test_a_blade_finds_the_skull_only_in_practised_hands():
+    from zombiesim.body import Arms
+    A = Arms(load_config(None, ["arms.aim_melee=[0.0,0.04]", "arms.aim_melee_pow=2.0"]))
+    w = A.melee(1)
+    novice, average, expert = (A.aim(w, s, 1.0) for s in (2, 5, 9))
+    assert novice < 0.03 and 0.08 < average < 0.12 and expert > 0.3
+    old = Arms(load_config(None, ["arms.aim_melee=[0.10,0.05]", "arms.aim_melee_pow=1.0"]))
+    assert abs(old.aim(old.melee(1), 5, 1.0) - 0.35) < 1e-9
