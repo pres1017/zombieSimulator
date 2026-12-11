@@ -689,6 +689,11 @@ class AI:
             H.decide_now[i] = False
             H.next_decide[i] = sim.tick + 12
             return
+        # a scout stays on what they went out for, stopped or not, until the dead are right there (scout.py)
+        if sim.intents.of.get(i, {}).get("walk") and sim.threat[i] < 1.0:
+            H.decide_now[i] = False
+            H.next_decide[i] = sim.tick + 6
+            return
         # a follower with nothing threatening them just keeps following
         if g >= 0 and H.action[i] == A_FOLLOW and sim.threat[i] < 0.5 and H.mode[i] != M_VEHICLE                 and not (H.infected[i] and H.knows_bitten[i]) and H.thirst[i] < 0.75 and H.hunger[i] < 2.0:
             grp = sim.social.groups.get(g)

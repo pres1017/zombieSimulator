@@ -79,6 +79,12 @@ ROUTINE_RUN = 4
 ORDINAL = {3: "third", 4: "fourth", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth", 9: "ninth"}
 
 
+def _scout_news(e: dict) -> bool:
+    """A scouting trip that came back with something worth telling: a relative found (or what became of
+    them), a refuge found fallen, or the undead on their heels (scout.py)."""
+    return e.get("what") == "scout" and (e.get("outcome") == "chased" or e.get("found") in ("alive", "turned", "dead", "fallen"))
+
+
 def _name_table(run_dir: Path):
     names, people = {}, {}
     with gzip.open(run_dir / "people.jsonl.gz", "rt", encoding="utf-8") as f:
@@ -424,7 +430,7 @@ class Director:
         w = TURNING.get(k, 0)
         if not w:
             return 0
-        if k == "errand_end" and e.get("outcome") == "back":
+        if k == "errand_end" and e.get("outcome") == "back" and not _scout_news(e):
             return 0
         if k == "gate" and e.get("ok"):
             return 0
@@ -467,6 +473,14 @@ class Director:
             o = e.get("outcome")
             return {"called_off": "The raid is called off", "home": "Home from the raid", "home_empty": "Home with nothing",
                     "wiped_out": "The raid party is wiped out"}.get(o, "The raid falls apart")
+        if k == "errand_end" and e.get("what") == "scout":
+            o, f = e.get("outcome"), e.get("found")
+            if o in ("died", "bitten", "gave_up"):
+                return f"{n(a)} doesn't come back"
+            if o == "chased":
+                return f"{n(a)} is chased home"
+            return {"alive": f"{n(a)} brings {n(e.get('about'))} home", "turned": f"What became of {n(e.get('about'))}",
+                    "dead": f"What became of {n(e.get('about'))}", "fallen": "The refuge is gone"}.get(f, f"{n(a)} comes back")
         if k == "errand_end":
             o = e.get("outcome")
             what = e.get("what", "")
@@ -658,7 +672,7 @@ class Director:
         for i in lines:
             e = self.ev[i]
             routine = e["k"] in ROUTINE and not (e["k"] == "errand_end" and e.get("outcome") not in ("back", None)) \
-                and not beats[i]["because"]
+                and not beats[i]["because"] and not (e["k"] == "errand_end" and _scout_news(e))
             if routine:
                 run.append(i)
             else:
@@ -676,7 +690,8 @@ class Director:
             if k == "bond":
                 close.append(f"{self.nm(e.get('a'))} and {self.nm(e.get('b'))}")
             elif k == "errand":
-                n["a trip to trade" if e.get("what") == "trade" else f"a run for {e.get('what') or 'supplies'}"] += 1
+                n["a trip to trade" if e.get("what") == "trade" else "a scouting trip" if e.get("what") == "scout"
+                  else f"a run for {e.get('what') or 'supplies'}"] += 1
             elif k == "trade" and e.get("outcome") == "traded":
                 n["a trade"] += 1
             elif k == "treated":

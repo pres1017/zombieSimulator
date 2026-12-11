@@ -187,6 +187,43 @@ window:
   street_m: 60                    # also at the undead out on the street this far off (0 = only the ones at the walls)
   night_m: 40                     # ...at night, no further than this
 
+# Stealth (stealth.py): someone moving carefully outdoors (they know the undead follow sound, they're
+# not running, or they're scouting) is noticed only closer in. The reach is the usual range (sight, or
+# encounter.contact_m) x m, m = 1.15 - 0.06 x stealth (0-10), plus the weights below; within half the
+# reach they're always noticed, fading to never at the reach. false = noticed at the usual range, always.
+stealth:
+  enabled: true
+  per_trip: 0.4                   # stealth gained for each trip out they come back from...
+  max_trips: 8                    # ...up to this many
+  wound_w: 0.3                    # added to m at injury 10
+  panic_w: 0.3                    # added to m at fear 10 (from fear 6)
+  load_w: 0.1                     # added to m carrying more than load_days of food and water
+  load_days: 6.0
+  company_w: 0.12                 # added to m for each other person with them (up to 4)
+  log_gap_ticks: 36               # a slipped_past event at most this often per person
+
+# Scouting (scout.py): every 6 hours a holdout may send its stealthiest out to find something out.
+# Chances are per check, at night; by day times day_factor. Needs stealth.
+scout:
+  enabled: true
+  after_days: 1.5                 # not before this long after the alert
+  gap_days: 2.0                   # one trip every two days from a building at most
+  rate: 1.0                       # scales every chance below
+  day_factor: 0.5
+  p_family: 0.35                  # someone there has family elsewhere: go and look for them
+  p_refuge: 0.15                  # the refuge on the radio: does it still hold?
+  p_supplies: 0.3                 # food below supplies_days a head: find more before it runs out
+  supplies_days: 10.0
+  p_look: 0.03                    # just to see how many of the undead are out there
+  look_m: 1500                    # ...as far as a building this far out (at least 400 m)
+  count_m: 200                    # the undead counted within this of where they went
+  range_m: 3000                   # nowhere farther than this
+  pack_days: 5.0                  # food a scout brings back
+  min_stealth: 5.0                # who can go (family will go with 2 less)
+  min_nerve: 4.0
+  max_checked: 400                # buildings looked at per check
+  max_per_check: 60
+
 # Keeping watch (watch.py): lookouts on roofs and at windows, sentries at the gate.
 watch:
   enabled: true

@@ -480,11 +480,14 @@ def _sight(sim, io) -> None:
     if len(cand):
         from scipy.spatial import cKDTree
         tree = cKDTree(np.column_stack([hx, hy]))
-        d, k = tree.query(np.column_stack([Z.x[cand], Z.y[cand]]), distance_upper_bound=sight)
-        ok = np.isfinite(d)
-        zz = cand[ok]
+        if sim.stealth.on:
+            zz, tgt = _sight_stealth(sim, tree, vis, cells, cand, sight)
+        else:
+            d, k = tree.query(np.column_stack([Z.x[cand], Z.y[cand]]), distance_upper_bound=sight)
+            ok = np.isfinite(d)
+            zz = cand[ok]
+            tgt = vis[k[ok]] if len(zz) else None
         if len(zz):
-            tgt = vis[k[ok]]
             Z.th[zz] = tgt
             Z.state[zz] = Z_PURSUE
             Z.fed_t[zz] = sim.tick
@@ -494,6 +497,32 @@ def _sight(sim, io) -> None:
     pu = io[Z.state[io] == Z_PURSUE]
     if len(pu):
         _update_pursuers(sim, pu)
+
+
+def _sight_stealth(sim, tree, vis, cells, cand, sight):
+    """Stealth (stealth.py): each of the undead in `cand` looks at the nearest few people in view and
+    goes after the first that it notices; the careful are noticed only closer in, the rest as usual."""
+    Z = sim.Z
+    st = sim.stealth
+    company = np.bincount(cells)[cells] - 1
+    m = st.mult(vis, company=company)
+    graded = st.careful(vis)
+    kn = min(4, len(vis))
+    d, k = tree.query(np.column_stack([Z.x[cand], Z.y[cand]]), k=kn, distance_upper_bound=sight * 1.5)
+    if kn == 1:
+        d, k = d[:, None], k[:, None]
+    real = np.isfinite(d)
+    kc = np.where(real, k, 0)
+    reach = np.where(real, sight * m[kc], 0.0)
+    seen = np.zeros(d.shape, bool)
+    r = np.flatnonzero(real.ravel())
+    if len(r):
+        seen.ravel()[r] = st.notices(d.ravel()[r], reach.ravel()[r], graded[kc].ravel()[r])
+    has = seen.any(axis=1)
+    first = np.argmax(seen, axis=1)
+    zz = cand[has]
+    tgt = vis[kc[has, first[has]]]
+    return zz, tgt
 
 
 def _update_pursuers(sim, pu) -> None:

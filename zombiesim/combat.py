@@ -92,6 +92,7 @@ def encounters(sim) -> None:
     used_list = []
     in_fight = set()
     reach = float(cfg.get("approach_m", 150.0))
+    stealth_on = sim.stealth.on
 
     # ------------------------------------------------------------ outdoors
     vis = sim.visible_humans()
@@ -123,6 +124,15 @@ def encounters(sim) -> None:
                     if q != i and q not in in_fight and H.alive[q] and H.b[q] < 0 and \
                             math.hypot(float(H.x[q] - H.x[i]), float(H.y[q] - H.y[i])) <= 2 * cfg.contact_m:
                         side.append(q)
+                # moving carefully, they may get past the undead that haven't seen them (stealth.py)
+                slipped = 0
+                if stealth_on:
+                    zs, d, slipped = _unseen(sim, side, zs, d, float(cfg.contact_m))
+                    if slipped:
+                        close = zs[d <= cfg.contact_m]
+                        if len(zs) == 0:
+                            sim.stealth.slipped(i, slipped)
+                            continue
                 # the dead coming at them across open ground: the armed get to shoot first
                 far = (d > cfg.contact_m) & (d <= reach)
                 if far.any():
@@ -136,7 +146,9 @@ def encounters(sim) -> None:
                 close = close[Z.alive[close]]
                 nm = zs[(d > cfg.contact_m) & (d <= sim.cfg.story.near_miss_m + cfg.contact_m)]
                 if len(close) == 0:
-                    if len(nm) and H.aware[i]:
+                    if slipped:
+                        sim.stealth.slipped(i, slipped)
+                    elif len(nm) and H.aware[i]:
                         sim.near_miss(i, len(nm))
                     continue
                 close = close[: cfg.max_attackers * len(side)]
@@ -219,6 +231,32 @@ def strike(sim, t: Target, w, aim: float, pen: float, dmg_mult: float = 1.0):
             elif part in LEGS:
                 crip = True
     return down, stag, crip, through
+
+
+def _unseen(sim, side: list, zs: np.ndarray, d: np.ndarray, contact: float):
+    """Stealth: if everyone in `side` is moving carefully, the undead within contact range that aren't
+    already after them may not notice them at all (stealth.notices, with the side's worst multiplier:
+    company counts against them). Returns the undead left, their distances, and how many missed them."""
+    st = sim.stealth
+    sd = np.asarray(side)
+    if not st.careful(sd).all():
+        return zs, d, 0
+    Z = sim.Z
+    m = float(st.mult(sd, company=np.full(len(sd), len(sd) - 1)).max())
+    near = d <= contact
+    if not near.any():
+        return zs, d, 0
+    after = np.isin(Z.th[zs], sd) & (Z.state[zs] == Z_PURSUE)
+    cand = near & ~after
+    if not cand.any():
+        return zs, d, 0
+    sees = st.notices(d[cand], np.full(int(cand.sum()), contact * m), np.ones(int(cand.sum()), bool))
+    miss = np.flatnonzero(cand)[~sees]
+    if len(miss) == 0:
+        return zs, d, 0
+    keep = np.ones(len(zs), bool)
+    keep[miss] = False
+    return zs[keep], d[keep], len(miss)
 
 
 def put_down(sim, zs: list, by: dict, shooters: list, in_b: int = -1) -> None:

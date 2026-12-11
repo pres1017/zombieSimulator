@@ -948,6 +948,27 @@ lookouts' settings are in the `watch:` block. With `arms.nerves.enabled: false`,
 `arms.aim_gun: [0.10, 0.05]`, `arms.aim_pow: 1` and `window: {every_ticks: 1,
 per_floor: 0, street_m: 0}` a run is exactly as before.
 
+**Stealth** (`stealth.py`, `stealth:`). Someone moving carefully outdoors (aware, knowing
+the undead follow sound, on foot and not running; a scout always) is noticed only closer
+in: the usual range (35 m sight by day, 12 by night, 30 m before a fight starts) times
+1.15 - 0.06 x their stealth, more if they are hurt, terrified, laden or in company. Within
+half of that they are always noticed, beyond it less and less: so a careful person can get
+past one of the undead that would catch anyone else (`slipped_past`). Stealth (0-10)
+comes from fitness, age, nerve, a hunter's eye and a deputy's or a farmer's work, and grows
+with every trip out they come back from.
+
+**Scouting** (`scout.py`, `scout:`). Every six hours a holdout may send its stealthiest
+(family goes after family, even the less able) out on foot to find something out: where a
+relative who isn't with them has got to, whether the refuge on the radio still holds, where
+there is food before theirs runs out, or how many of the undead are out there. The trip is
+an errand (`what: scout`, with `why`, `found` and `about`); they come back with the relative,
+with news of what became of them (the family `grief`s: "learns that ... is one of the undead
+now"), with a pack of food, with the undead on their heels (`chased`), or not at all. On
+East Navarro (seed 2, 20 days) holdouts sent 1,377 scouts: 139 brought a relative home and
+129 came back with news of one dead or turned; 78 never came back and 213 were pinned down
+and overdue. With `stealth.enabled: false` and `scout.enabled: false` a run is exactly as
+before.
+
 **The living against the living** (`gunfight.py`). The same dice, aimed at
 people: they shoot center mass (only the very good aim higher), a vest stops a
 pistol round more often than not, and a head or torso wound past the worst is

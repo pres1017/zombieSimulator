@@ -228,6 +228,10 @@ class Sim:
         self.actions = Actions(self)
         self.ai = AI(self)
         self.know = Know(self)
+        from .stealth import Stealth
+        self.stealth = Stealth(self)
+        from .scout import Scout
+        self.scout = Scout(self)
         self.refuge = Refuge(self)
         self.interiors = Interiors(self)
         self.util = Utilities(self)
@@ -2638,6 +2642,7 @@ class Sim:
         if self.door_holders:
             self._doors()
         self.intents.step()
+        self.scout.step()
         if abs(self.minute_of_day - 20 * 60) < self.dt_min / 2:
             self.social.radio_hour()
         # calls for help when the dead are closing in

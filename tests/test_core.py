@@ -2215,3 +2215,82 @@ def test_window_settings_at_their_old_values_fire_every_tick_at_the_walls_only()
         s.actions._shoot_from_building(i, b)
         assert int(s.H.ammo[i]) < a1                      # again, the very next tick
     assert a0 > a1
+
+
+def _sneak(s, stealth: float, careful: bool, seed: int):
+    """One person on a street with one of the undead 18 m off that hasn't seen them: is it still there after?"""
+    from zombiesim import combat
+    H, Z = s.H, s.Z
+    s.rng = np.random.default_rng(seed)
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[0])
+    x, y = s.world.width * 0.5, s.world.height * 0.5
+    H.alive[p], H.mode[p], H.b[p], H.x[p], H.y[p] = True, M_WALK, -1, x, y
+    H.aware[p], H.knows_sound_rule[p], H.action[p] = True, careful, A_SEEK_SAFE
+    H.fear[p], H.injury[p], H.food[p], H.water[p] = 2.0, 0.0, 0.0, 0.0
+    s.stealth.base[p] = stealth
+    z = Z.spawn(x + 18, y, -1, 0, -1, s.tick)
+    zs, d, missed = combat._unseen(s, [p], np.array([z]), np.array([18.0]), 30.0)
+    Z.alive[z] = False
+    return missed
+
+
+def test_the_careful_and_stealthy_slip_past_the_undead_and_the_careless_do_not():
+    s = small_sim()
+    assert s.stealth.on
+    sneaky = sum(_sneak(s, 10.0, True, k) for k in range(60))
+    clumsy = sum(_sneak(s, 1.0, True, k) for k in range(60))
+    careless = sum(_sneak(s, 10.0, False, k) for k in range(60))
+    assert sneaky > 40 and clumsy < sneaky / 2 and careless == 0
+
+
+def test_wounds_fear_a_load_and_company_make_someone_easier_to_notice():
+    s = small_sim()
+    H = s.H
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[0])
+    H.mode[p], H.aware[p], H.knows_sound_rule[p], H.action[p] = M_WALK, True, True, A_SEEK_SAFE
+    H.fear[p], H.injury[p], H.food[p], H.water[p] = 2.0, 0.0, 0.0, 0.0
+    m0 = float(s.stealth.mult(np.array([p]))[0])
+    H.injury[p] = 8.0
+    m1 = float(s.stealth.mult(np.array([p]))[0])
+    H.fear[p] = 9.5
+    m2 = float(s.stealth.mult(np.array([p]))[0])
+    m3 = float(s.stealth.mult(np.array([p]), company=np.array([3]))[0])
+    assert m0 < m1 < m2 < m3
+    s.stealth.trips[p] = 5
+    H.injury[p], H.fear[p] = 0.0, 2.0
+    assert float(s.stealth.mult(np.array([p]))[0]) < m0
+    off = small_sim(extra=["stealth.enabled=false"])
+    assert not off.stealth.on and not off.scout.on
+
+
+def test_a_scout_goes_looking_for_family_and_brings_them_home():
+    from zombiesim.constants import RESIDENTIAL
+    s = small_sim()
+    H, Z = s.H, s.Z
+    Z.alive[:] = False
+    H.infected[:] = False
+    s.alert_tick = 0
+    wb = s.world.b
+    homes = np.flatnonzero(np.isin(wb["type"], RESIDENTIAL))
+    a = int(homes[0])
+    d = np.hypot(wb["x"][homes] - wb["x"][a], wb["y"][homes] - wb["y"][a])
+    b = int(homes[np.argmin(np.where(d > 300, d, np.inf))])
+    hh = int(np.flatnonzero(np.bincount(H.hh[H.hh >= 0]) >= 2)[0])
+    p, q = [int(i) for i in np.flatnonzero(H.hh == hh)[:2]]
+    for i, bb in ((p, a), (q, b)):
+        H.alive[i], H.mode[i], H.b[i], H.floor[i] = True, M_INSIDE, bb, 0
+        H.x[i], H.y[i] = wb["x"][bb], wb["y"][bb]
+        H.aware[i], H.moving[i], H.action[i], H.age[i], H.dependent[i], H.injury[i] = True, False, A_STAY, 35, False, 0.0
+    seen = []
+    ev0 = s.log.ev
+    s.log.ev = lambda k, **kw: (seen.append(dict(kw, k=k)) if k in ("errand", "errand_end") else None, ev0(k, **kw))
+    s.scout._send(p, "family", a, b, [p], q, 10.0)
+    assert s.stealth.scouting[p] and s.intents.on_errand(p)
+    for _ in range(2 * s.ticks_per_day):
+        s.step()
+        if not s.intents.on_errand(p):
+            break
+    end = [e for e in seen if e["k"] == "errand_end" and e["a"] == p]
+    assert end and end[0]["what"] == "scout" and end[0]["why"] == "family"
+    assert end[0]["outcome"] in ("back", "chased") and end[0]["found"] == "alive" and end[0]["about"] == q
+    assert not s.stealth.scouting[p] and s.stealth.trips[p] == 1

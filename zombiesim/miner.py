@@ -53,7 +53,7 @@ MOMENT_WEIGHTS = {
     "warned_off": 4, "shot_stranger": 8, "mistaken": 12, "raid_repelled": 10, "held_off": 3,
     "went_to_turned": 12, "understands": 1,
     "shrugs_off": 6, "fever": 5, "sat_with": 8, "realises_bite": 6, "recognised_bite": 8,
-    "reached_refuge": 3, "refuge_fell": 14,
+    "reached_refuge": 3, "refuge_fell": 14, "slipped_past": 2,
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
@@ -63,7 +63,7 @@ CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breac
         "rations": 6, "stole_food": 8, "food_missing": 8, "vote": 6, "rule": 4, "courting": 4,
         "breakdown": 4, "brawl": 6, "talked_down": 4, "together": 2, "breakup": 2,
         "turned_from_door": 6, "scratched": 8, "sniped": 8, "necrosis": 4, "warned_off": 4, "held_off": 6,
-        "understands": 2, "reached_refuge": 2}
+        "understands": 2, "reached_refuge": 2, "slipped_past": 4}
 
 
 class Gazetteer:
@@ -547,7 +547,7 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     return s
 
 
-ERRAND_WHAT = {"water": "water", "food": "food", "meds": "medicine", "trade": "the food from the trade"}
+ERRAND_WHAT = {"water": "water", "food": "food", "meds": "medicine", "trade": "the food from the trade", "scout": "a look around"}
 TRADE_OFFER = {"ammo": "ammunition", "meds": "medicine", "water": "clean water", "work": "their skills"}
 ERRAND_END = {"back": "comes back with {what}", "empty": "comes back with nothing", "gave_up": "gives up on the {what}",
               "died": "dies before getting back with the {what}", "left": "leaves the county instead of coming back",
@@ -820,6 +820,46 @@ def temperament(r: dict) -> str:
     return ", ".join(w for _, w in sorted(cand, reverse=True)[:3])
 
 
+SCOUT_WHY = {"family": "to look for {about}", "refuge": "to see whether {to} still holds",
+             "supplies": "to find food before it runs short", "look": "to see how many of the undead are out there"}
+
+
+def scout_sentence(e: dict, k: str, bld, nm, gz) -> str:
+    """A scouting trip (scout.py): setting out, and what came of it."""
+    to = gz.building(e.get("to")) if e.get("to") is not None else "somewhere"
+    to_ = to + "," if "," in to else to             # "whether the Foster farm, 1 km east of Eureka, still holds"
+    about = nm(e["about"]) if e.get("about") is not None else "someone"
+    why = SCOUT_WHY.get(e.get("why"), "to look around").format(to=to_, about=about)
+    if k == "errand":
+        lead = f"{nm(e['sent_by'])} sends {nm(e['a'])}" if e.get("sent_by") is not None else f"{nm(e['a'])} slips"
+        frm = (f" out of {bld}," if "," in bld else f" out of {bld}") if bld else " out"
+        where = f", at {to}" if e.get("why") in ("family", "supplies") else f", as far as {to}" if e.get("why") == "look" else ""
+        return f"{lead}{frm} {why}{where}."
+    a, o, f = nm(e["a"]), e.get("outcome"), e.get("found")
+    if o in ("died", "bitten"):
+        return f"{a} never comes back from scouting{' (bitten)' if o == 'bitten' else ''}."
+    if o == "gave_up":
+        return f"{a} is overdue from scouting; nobody knows where they are."
+    if o == "left":
+        return f"{a} goes out scouting and leaves the county instead of coming back."
+    if e.get("why") == "family":
+        txt = {"alive": f"{a} comes back with {about}", "turned": f"{a} comes back alone: {about} is one of the undead now",
+               "dead": f"{a} comes back alone: {about} is dead", "gone": f"{a} comes back alone: {about} wasn't there"}.get(f)
+    elif e.get("why") == "refuge":
+        txt = (f"{a} comes back: nobody at {to_} is alive" if f == "fallen"
+               else f"{a} comes back: {to} still holds, {e.get('n', 0)} people inside")
+    elif e.get("why") == "supplies":
+        txt = f"{a} comes back with {e.get('got')} days of food" if e.get("got") else f"{a} comes back with nothing"
+    else:
+        n = e.get("n", 0)
+        txt = f"{a} comes back: {'none' if n == 0 else n} of the undead around {to}"
+    txt = txt or f"{a} comes back"
+    if o == "chased":
+        c = e.get("chasers", 1)
+        txt += f", with {'one' if c == 1 else c} of the undead on their heels"
+    return txt + "."
+
+
 def new_sentence(e: dict, nm, gz) -> str | None:
     """Third-person lines for the events added with hordes, errands and bonds (miner and director)."""
     k = e["k"]
@@ -854,6 +894,13 @@ def new_sentence(e: dict, nm, gz) -> str | None:
         if o == "robbed":
             return f"At {at}, {nm(other)}'s people take what {nm(e['a'])} brought and send them away with nothing."
         return f"Nobody at {at} to trade with."
+    if k in ("errand", "errand_end") and e.get("what") == "scout":
+        return scout_sentence(e, k, bld, nm, gz)
+    if k == "slipped_past":
+        n = e.get("n", 1)
+        who = "one of the undead" if n == 1 else f"{n} of the undead"
+        when = " in the dark" if e.get("night") else ""
+        return f"{nm(e['a'])} slips past {who}{when} without being seen" + (" (scouting)." if e.get("scout") else ".")
     if k == "errand":
         what = ERRAND_WHAT.get(e["what"], e["what"])
         ppl = e.get("people") or []
@@ -873,6 +920,10 @@ def new_sentence(e: dict, nm, gz) -> str | None:
     if k == "guilt":
         return f"{nm(other)} dies, and {nm(e['a'])} carries it: they {e.get('why')}."
     if k == "grief":
+        if e.get("news") == "turned":
+            return f"{nm(e['a'])} learns that {nm(other)} is one of the undead now."
+        if e.get("news") == "dead":
+            return f"{nm(e['a'])} learns that {nm(other)} is dead."
         return f"{nm(e['a'])} loses {nm(other)}."
     if k == "bond":
         return f"{nm(e['a'])} and {nm(other)} have become close ({e.get('why')})."

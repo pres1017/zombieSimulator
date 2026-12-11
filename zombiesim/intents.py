@@ -19,6 +19,8 @@ Bonds (trust of 7+ one way and 6+ back, between people who aren't family) live i
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .constants import A_ERRAND, A_ISOLATE, A_STAY, M_ESCAPED, M_INSIDE, M_VEHICLE, M_WALK
@@ -162,7 +164,7 @@ class Intents:
             self.open(runner, ("meds", p), bb, src, [p], left=float(H.chronic_days[p]), patient=p)
 
     def open(self, p: int, what, base: int, src: int, for_people, left: float, patient: int = -1,
-             offer=None, partner: int = -1) -> None:
+             offer=None, partner: int = -1, extra: dict | None = None, walk: bool = False) -> None:
         sim = self.sim
         H = sim.H
         kind = what if isinstance(what, str) else what[0]
@@ -170,7 +172,9 @@ class Intents:
         sent_by = g.leader if g is not None and g.leader != p and H.b[g.leader] == base and H.alive[g.leader] else -1
         e = {"id": self.next_id, "what": kind, "key": what, "base": base, "src": src, "for": [int(q) for q in for_people if q != p],
              "patient": patient, "stage": "out", "since": sim.tick, "until": sim.tick + int(ERRAND_DAYS * sim.ticks_per_day),
-             "got": 0.0, "tries": 0, "detours": 0, "offer": offer, "partner": partner}
+             "got": 0.0, "tries": 0, "detours": 0, "offer": offer, "partner": partner, "walk": walk}
+        if extra:
+            e.update(extra)
         self.next_id += 1
         self.of[p] = e
         self.busy[(base, what)] = p
@@ -179,12 +183,15 @@ class Intents:
             sim.actions.tow[int(f)] = -1
         sim.log.ev("errand", a=p, id=e["id"], what=kind, bld=base, to=src, n=len(e["for"]), people=e["for"][:12],
                    patient=patient if patient >= 0 else None, sent_by=sent_by if sent_by >= 0 else None,
-                   days_left=round(left, 1), offer=list(offer) if offer else None)
+                   days_left=round(left, 1), offer=list(offer) if offer else None, **(extra or {}))
         H.action[p] = A_ERRAND
         H.action_tick[p] = sim.tick
         H.target_b[p] = src
         # whoever stays behind minds the place: an errand is one person's (or their partner's) walk, not the group's
-        sim.actions.travel(p, src, alone=bool(sim.cfg.humans.get("food_run_alone", False)) and self._minded(p, base))
+        if walk:                         # a scout: on foot and alone (scout.py)
+            sim.actions.travel(p, src, drive_ok=False, alone=True)
+        else:
+            sim.actions.travel(p, src, alone=bool(sim.cfg.humans.get("food_run_alone", False)) and self._minded(p, base))
 
     def _minded(self, p: int, base: int) -> bool:
         """Is there someone grown, of p's group or family, staying at base with whoever p would otherwise take?"""
@@ -199,8 +206,22 @@ class Intents:
         if e is None:
             return
         self.busy.pop((e["base"], e["key"]), None)
+        if e["what"] == "scout" and outcome == "back" and sim.scout.chasers(p):
+            outcome = "chased"
+            e.setdefault("end", {})["chasers"] = sim.scout.chasers(p)
         sim.log.ev("errand_end", a=p, id=e["id"], what=e["what"], outcome=outcome, bld=e["base"],
-                   got=round(e["got"], 1) or None, days=round((sim.tick - e["since"]) / sim.ticks_per_day, 1))
+                   got=round(e["got"], 1) or None, days=round((sim.tick - e["since"]) / sim.ticks_per_day, 1),
+                   **({"why": e["why"], **(e.get("end") or {})} if e["what"] == "scout" else {}))
+        if e["what"] == "scout":
+            sim.scout.closed(p, e, outcome)
+            if outcome == "gave_up" and H.alive[p]:
+                base = int(e["base"])
+                if base >= 0 and not sim.b_breached[base] and H.b[p] != base:
+                    self.overdue[p] = (base, sim.tick, [q for q in e["for"] if H.alive[q] and H.b[q] == base][:30])
+                    H.action[p] = A_ERRAND
+                    H.target_b[p] = base
+                    sim.actions.travel(p, base, drive_ok=False, alone=True)
+            return
         waiting = [q for q in e["for"] if H.alive[q] and H.b[q] == e["base"]][:30]
         if outcome == "back" and e["got"] > 0:
             self.counts["back"] += 1
@@ -226,6 +247,9 @@ class Intents:
             return False
         sim = self.sim
         H = sim.H
+        if e["stage"] == "out" and b == e["src"] and e["what"] == "scout":
+            sim.scout.arrived(p, b, e)
+            return True
         if e["stage"] == "out" and b == e["src"] and e["what"] == "trade":
             e["got"] = self._trade(p, b, e)
             e["stage"] = "back"
@@ -250,7 +274,7 @@ class Intents:
             return True
         if e["stage"] == "back" and b == e["base"]:
             self._hand_over(p, b, e)
-            self.close(p, "back" if e["got"] > 0 else "empty")
+            self.close(p, "back" if e["got"] > 0 or e["what"] == "scout" else "empty")
             H.action[p] = A_STAY
             return True
         return False
@@ -334,7 +358,7 @@ class Intents:
             give = max(0.0, float(H.water[p]) - 1.0)
             H.water[p] -= give
             wb["water"][b] += give
-        elif e["what"] in ("food", "trade"):
+        elif e["what"] in ("food", "trade") or (e["what"] == "scout" and e["got"] > 0):
             give = max(0.0, float(H.food[p]) - 2.0)
             H.food[p] -= give
             wb["food"][b] += give
@@ -370,6 +394,11 @@ class Intents:
             if sim.actions.isolated[p] or (H.infected[p] and H.knows_bitten[p] and e["stage"] == "out"):
                 self.close(p, "bitten")
                 continue
+            if e["what"] == "scout" and e["stage"] == "out" and H.mode[p] == M_WALK and \
+                    math.hypot(float(H.x[p]) - float(sim.world.b["x"][e["src"]]),
+                               float(H.y[p]) - float(sim.world.b["y"][e["src"]])) < 60.0:
+                self.arrived(p, e["src"])           # a scout only needs to get to the door and look
+                continue
             if H.moving[p] or H.mode[p] == M_VEHICLE or sim.threat[p] >= 1.0:
                 continue
             tgt = e["src"] if e["stage"] == "out" else e["base"]
@@ -385,7 +414,10 @@ class Intents:
                 continue
             H.action[p] = A_ERRAND
             H.target_b[p] = tgt
-            sim.actions.travel(p, tgt)
+            if e.get("walk"):
+                sim.actions.travel(p, tgt, drive_ok=False, alone=True)
+            else:
+                sim.actions.travel(p, tgt)
 
     def on_errand(self, p: int) -> bool:
         return p in self.of
