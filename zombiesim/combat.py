@@ -244,8 +244,8 @@ def _unseen(sim, side: list, zs: np.ndarray, d: np.ndarray, contact: float):
     Z = sim.Z
     m = float(st.mult(sd, company=np.full(len(sd), len(sd) - 1)).max())
     near = d <= contact
-    if not near.any():
-        return zs, d, 0
+    if not near.any() or int(near.sum()) >= int(st.cfg.get("crowd_n", 5)):
+        return zs, d, 0                          # a crowd that close: some of them see you
     after = np.isin(Z.th[zs], sd) & (Z.state[zs] == Z_PURSUE)
     cand = near & ~after
     if not cand.any():

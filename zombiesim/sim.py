@@ -208,6 +208,7 @@ class Sim:
         self.drowned_this_tick: list = []
         self.curve: list[dict] = []
         self.z_cnt3 = np.zeros(self.sound.nx * self.sound.ny, np.float32)
+        self.z_cnt1 = np.zeros(self.sound.nx * self.sound.ny, np.float32)
         self.z_near = self.z_cnt3
         self.z_far = self.z_cnt3
         self.threat = np.zeros(H.n, np.float32)
@@ -726,6 +727,7 @@ class Sim:
         f = self.sound
         cells = f.cells(Z.x[:n][out], Z.y[:n][out])
         cnt = np.bincount(cells, minlength=f.nx * f.ny).astype(np.float32).reshape(f.ny, f.nx)
+        self.z_cnt1 = cnt.ravel()                  # the undead outdoors in each sound cell (stealth: crowds)
         if full:
             box = zombies.box_sums(cnt, (1, 3, 8))
             self.z_cnt3 = box[1].ravel()

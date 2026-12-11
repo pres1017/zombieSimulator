@@ -2294,3 +2294,45 @@ def test_a_scout_goes_looking_for_family_and_brings_them_home():
     assert end and end[0]["what"] == "scout" and end[0]["why"] == "family"
     assert end[0]["outcome"] in ("back", "chased") and end[0]["found"] == "alive" and end[0]["about"] == q
     assert not s.stealth.scouting[p] and s.stealth.trips[p] == 1
+
+
+def test_nobody_sneaks_through_a_crowd_or_out_of_a_surrounded_house():
+    from zombiesim import combat
+    s = small_sim()
+    H, Z, st = s.H, s.Z, s.stealth
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[0])
+    x, y = s.world.width * 0.5, s.world.height * 0.5
+    H.alive[p], H.mode[p], H.b[p], H.x[p], H.y[p] = True, M_WALK, -1, x, y
+    H.aware[p], H.knows_sound_rule[p], H.action[p], H.fear[p], H.injury[p] = True, True, A_SEEK_SAFE, 2.0, 0.0
+    st.base[p] = 10.0
+    # a crowd of six at 18-25 m: some of them see the stealthiest
+    zs = np.array([Z.spawn(x + 18 + k, y, -1, 0, -1, s.tick) for k in range(6)])
+    for k in range(30):
+        s.rng = np.random.default_rng(k)
+        _, _, missed = combat._unseen(s, [p], zs, np.hypot(Z.x[zs] - x, Z.y[zs] - y), 30.0)
+        assert missed == 0
+    Z.alive[zs] = False
+    # surrounded: five at the walls, and the door opens into them; one at the walls, and they may slip out
+    five = np.arange(5)
+    assert all(len(st.at_the_door(p, five, 2, False)) == 2 for _ in range(30))
+    got_out = sum(len(st.at_the_door(p, np.arange(1), 1, False)) == 0 for _ in range(60))
+    assert 5 < got_out < 60
+    H.knows_sound_rule[p] = False
+    assert all(len(st.at_the_door(p, np.arange(1), 1, False)) == 1 for _ in range(30))
+
+
+def test_a_walker_does_not_pass_through_a_horde_between_ticks():
+    s = small_sim()
+    H, st, f = s.H, s.stealth, s.sound
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[0])
+    x0, y0 = s.world.width * 0.3, s.world.height * 0.5
+    H.alive[p], H.mode[p], H.action[p] = True, M_WALK, A_SEEK_SAFE
+    H.x[p], H.y[p] = x0 + 400.0, y0                    # where they got to this tick
+    s.z_cnt1 = np.zeros_like(s.z_cnt1)
+    s.z_cnt1[f.cells(x0 + 200.0, y0)] = 40             # a horde halfway along
+    st.stop_at_hordes(np.array([p]), np.array([x0]), np.array([y0]))
+    assert f.cells(float(H.x[p]), float(H.y[p])) == f.cells(x0 + 200.0, y0)
+    # running for their life, they are not held
+    H.x[p], H.action[p] = x0 + 400.0, A_FLEE
+    st.stop_at_hordes(np.array([p]), np.array([x0]), np.array([y0]))
+    assert float(H.x[p]) == x0 + 400.0

@@ -201,6 +201,11 @@ stealth:
   load_days: 6.0
   company_w: 0.12                 # added to m for each other person with them (up to 4)
   log_gap_ticks: 36               # a slipped_past event at most this often per person
+  # ...but nobody slips through a crowd:
+  crowd_n: 5                      # this many of the undead within a fight's reach: some of them see you
+  crowd_cell_n: 12                # this many in the same 100 m: seen as anyone would be
+  wall_crowd: 3                   # this many pressing on a building: the door opens into them (and no scout goes)
+  horde_cell_n: 15                # a walker whose way this tick crosses 100 m this thick with them stops there
 
 # Scouting (scout.py): every 6 hours a holdout may send its stealthiest out to find something out.
 # Chances are per check, at night; by day times day_factor. Needs stealth.

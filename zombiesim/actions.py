@@ -358,7 +358,10 @@ class Actions:
         if press > 0:
             pz = sim.pressing_at(b)
             k = int(min(len(pz), max(1, press // (8 if sim.is_night else 4)), 6))
-            if H.knows_sound_rule[i] or knows:
+            if sim.stealth.on:
+                pz = sim.stealth.at_the_door(i, pz, k, knows)
+                k = len(pz)
+            elif H.knows_sound_rule[i] or knows:
                 k = k // 2
             attackers = np.concatenate([attackers, pz[:k]]) if k else attackers
         H.b[i] = -1
@@ -428,6 +431,8 @@ class Actions:
         walk = np.flatnonzero(H.alive & (H.mode == M_WALK) & H.moving & (self.tow < 0))
         bends = sim.snap.bends
         if len(walk):
+            if sim.stealth.on:
+                walk0, x0, y0 = walk.copy(), H.x[walk].copy(), H.y[walk].copy()
             spd = np.where(H.speed[walk] > 0, H.speed[walk], 1.0)
             if sim.is_night:
                 spd = spd * 0.8
@@ -456,6 +461,8 @@ class Actions:
                         nxt_rem.append(remaining[k])
                 walk = np.array(nxt_walk, np.int64)
                 remaining = np.array(nxt_rem, np.float32)
+            if sim.stealth.on:
+                sim.stealth.stop_at_hordes(walk0, x0, y0)
         # followers walk with their leader
         f = np.flatnonzero(H.alive & (self.tow >= 0))
         if len(f):

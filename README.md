@@ -953,7 +953,11 @@ the undead follow sound, on foot and not running; a scout always) is noticed onl
 in: the usual range (35 m sight by day, 12 by night, 30 m before a fight starts) times
 1.15 - 0.06 x their stealth, more if they are hurt, terrified, laden or in company. Within
 half of that they are always noticed, beyond it less and less: so a careful person can get
-past one of the undead that would catch anyone else (`slipped_past`). Stealth (0-10)
+past one of the undead that would catch anyone else (`slipped_past`), or one or two pressing
+on the walls. Not a crowd: five within reach of a fight, a dozen in the same 100 m, or three
+at the walls (the door opens into them, and no scout sets out), and they are seen like
+anyone; and a walker whose way in one tick crosses a horde stops there and meets it
+(`horde_stops`; not those running for their lives). Stealth (0-10)
 comes from fitness, age, nerve, a hunter's eye and a deputy's or a farmer's work, and grows
 with every trip out they come back from.
 

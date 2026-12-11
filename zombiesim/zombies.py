@@ -507,6 +507,11 @@ def _sight_stealth(sim, tree, vis, cells, cand, sight):
     company = np.bincount(cells)[cells] - 1
     m = st.mult(vis, company=company)
     graded = st.careful(vis)
+    # in a crowd of the undead there is no slipping by: seen as anyone would be
+    crowd = sim.z_cnt1[cells] >= float(st.cfg.get("crowd_cell_n", 12))
+    if crowd.any():
+        m = np.where(crowd, np.maximum(m, 1.0), m)
+        graded = graded & ~crowd
     kn = min(4, len(vis))
     d, k = tree.query(np.column_stack([Z.x[cand], Z.y[cand]]), k=kn, distance_upper_bound=sight * 1.5)
     if kn == 1:

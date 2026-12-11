@@ -103,3 +103,59 @@ class Stealth:
     def back(self, i: int) -> None:
         """A trip out they came back from teaches them something."""
         self.trips[i] = min(int(self.trips[i]) + 1, 100)
+
+    def at_the_door(self, i: int, pz, k: int, knows: bool):
+        """Leaving a building the undead are pressing on: which of them (pz, k at most) get to them.
+        Surrounded (wall_crowd or more pressing) there is no slipping out: the door opens into them (one
+        fewer, or half, for someone who knows a back way out). With one or two at the walls, someone careful
+        may get out unnoticed: each of them notices as it would at a few meters."""
+        H = self.sim.H
+        if len(pz) == 0 or k <= 0:
+            return pz[:0]
+        careful = bool(self.scouting[i] or (H.aware[i] and H.knows_sound_rule[i]))
+        if len(pz) >= int(self.cfg.get("wall_crowd", 3)) or not careful:
+            k2 = max(1, k // 2) if knows else k
+            return pz[:k2]
+        m = float(np.clip(1.15 - 0.06 * float(self.level(np.array([i]))[0]), 0.35, 1.5))
+        q = float(np.clip(1.4 * m - 0.4, 0.15, 1.0))
+        seen = self.sim.rng.random(min(k, len(pz))) < q
+        out = pz[:min(k, len(pz))][seen]
+        if len(out) == 0:
+            self.slipped(i, len(pz))
+        return out
+
+    def stop_at_hordes(self, ids, x0, y0) -> None:
+        """No walking through a horde between one tick's looks: along the way each walker went this tick
+        (start to end, every ~50 m), the first point in a cell as thick with the undead as horde_cell_n
+        is where they stop, and meet them. Those running for their lives, and anyone who set out from
+        inside such a crowd, are not held."""
+        sim = self.sim
+        H = sim.H
+        if len(ids) == 0:
+            return
+        cnt = sim.z_cnt1
+        thick = float(self.cfg.get("horde_cell_n", 15))
+        x1, y1 = H.x[ids].astype(float), H.y[ids].astype(float)
+        dist = np.hypot(x1 - x0, y1 - y0)
+        go = (dist > 50.0) & H.alive[ids] & (H.mode[ids] == M_WALK) & (H.action[ids] != A_FLEE)
+        f = sim.sound
+        go &= cnt[f.cells(x0, y0)] < thick
+        if not go.any():
+            return
+        k = np.flatnonzero(go)
+        ns = np.minimum(8, np.ceil(dist[k] / 50.0)).astype(int)
+        stopped = np.zeros(len(k), bool)
+        for s in range(1, 9):
+            frac = np.minimum(1.0, s / np.maximum(ns, 1))
+            live = ~stopped & (s <= ns)
+            if not live.any():
+                break
+            px = x0[k] + (x1[k] - x0[k]) * frac
+            py = y0[k] + (y1[k] - y0[k]) * frac
+            hit = live & (cnt[f.cells(px, py)] >= thick)
+            if hit.any():
+                j = ids[k[hit]]
+                H.x[j], H.y[j] = px[hit], py[hit]
+                stopped |= hit
+        if stopped.any():
+            sim.counters["horde_stops"] = sim.counters.get("horde_stops", 0) + int(stopped.sum())

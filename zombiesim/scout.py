@@ -65,7 +65,9 @@ class Scout:
             return
         heads = np.bincount(H.b[ins], minlength=nb)
         fdays = (wb["food"] + np.bincount(H.b[ins], weights=H.food[ins], minlength=nb)) / np.maximum(heads, 1)
-        blds = np.flatnonzero((heads > 0) & ~sim.b_breached & (sim.z_in_b == 0))
+        # nobody slips out of a building the undead have surrounded (stealth.at_the_door)
+        blds = np.flatnonzero((heads > 0) & ~sim.b_breached & (sim.z_in_b == 0)
+                              & (sim.b_pressure < int(sim.stealth.cfg.get("wall_crowd", 3))))
         sim.rng.shuffle(blds)
         gap = float(c.get("gap_days", 2.0)) * sim.ticks_per_day
         night = 1.0 if sim.is_night else float(c.get("day_factor", 0.5))
