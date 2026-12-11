@@ -2122,3 +2122,75 @@ def test_someone_who_saw_the_bite_and_knows_the_rules_puts_it_down_as_it_rises()
     zj = int(np.flatnonzero(Z.person[:Z.n] == j)[0])
     assert Z.alive[zj] and s.log.counts.get("put_down_turning") == 1
 
+
+# ------------------------------------------------------------------ shooting: nerves, the head, windows
+def test_a_frightened_novice_shakes_and_the_hardened_hold_steady():
+    s = small_sim()
+    H, A = s.H, s.arms
+    i, j = 300, 301
+    for p in (i, j):
+        H.fear[p] = 9.0
+    H.nerve[i], H.threats_survived[i], H.kills[i] = 3.0, 0, 0
+    H.nerve[j], H.threats_survived[j], H.kills[j] = 8.0, 30, 40
+    novice, hard = A.steady(H, i), A.steady(H, j)
+    assert novice[0] < 0.65 and novice[1] < 0.5
+    assert hard[0] > 0.9 and hard[1] > 0.85
+    H.fear[i] = 2.0
+    assert A.steady(H, i) == (1.0, 1.0)
+
+
+def test_the_head_is_hard_to_find_for_a_poor_shot():
+    s = small_sim()
+    A = s.arms
+    w = A.gun(2)
+    poor, good = A.aim(w, 2.0, 1.0, 10.0), A.aim(w, 9.0, 1.0, 10.0)
+    assert poor < 0.03 and good > 0.4
+    assert A.aim(w, 9.0, 1.0, 200.0) < 0.5 * good          # and harder at range
+    s2 = small_sim(extra=["arms.aim_pow=1", "arms.aim_gun=[0.1,0.05]"])
+    assert abs(s2.arms.aim(w, 4.0, 1.0, 10.0) - 0.30) < 1e-9  # the straight line it was
+
+
+def _window_siege(s, street=3):
+    H, Z = s.H, s.Z
+    b = int(s.world.residences[11])
+    i = 300
+    s.move_inside(i, b, 0)
+    H.alive[i], H.aware[i], H.asleep[i] = True, True, False
+    H.gun[i], H.ammo[i], H.firearm[i], H.fear[i] = 2, 40, 6.0, 1.0
+    H.action[i] = A_FIGHT
+    bx, by = float(s.world.b["x"][b]), float(s.world.b["y"][b])
+    wall = [Z.spawn(bx + 4, by + k, -1, 0, -1, s.tick) for k in range(2)]
+    for z in wall:
+        Z.state[z], Z.tb[z] = Z_PRESS, b
+    road = [Z.spawn(bx + 30 + 5 * k, by, -1, 0, -1, s.tick) for k in range(street)]
+    s.b_pressure[b] = len(wall)
+    s._recount_zombies()
+    return i, b, wall, road
+
+
+def test_window_fire_comes_in_volleys_and_reaches_the_street():
+    s = small_sim(extra=["window.every_ticks=3", "window.street_m=60", "window.rounds=20", "arms.nerves.enabled=true"])
+    i, b, wall, road = _window_siege(s)
+    ammo0 = int(s.H.ammo[i])
+    s.actions._shoot_from_building(i, b)
+    fired = ammo0 - int(s.H.ammo[i])
+    assert 0 < fired <= s.arms.gun(2).mag                 # never more than a magazine
+    assert s.counters["rounds_window"] == fired and s.counters["rounds_fired"] == fired
+    s.tick += 1
+    s.actions._shoot_from_building(i, b)
+    assert ammo0 - int(s.H.ammo[i]) == fired              # still reloading
+    assert s.actions._street_dead(i, b, 60.0)[0][0] == road[0]   # the street: nearest first, not the ones at the walls
+    assert all(z not in [zz for zz, _ in s.actions._street_dead(i, b, 60.0)] for z in wall)
+
+
+def test_window_settings_at_their_old_values_fire_every_tick_at_the_walls_only():
+    s = small_sim(extra=["window.every_ticks=1", "window.street_m=0", "window.per_floor=0"])
+    i, b, wall, road = _window_siege(s)
+    a0 = int(s.H.ammo[i])
+    s.actions._shoot_from_building(i, b)
+    a1 = int(s.H.ammo[i])
+    s.tick += 1
+    if all(s.Z.alive[z] for z in wall):
+        s.actions._shoot_from_building(i, b)
+        assert int(s.H.ammo[i]) < a1                      # again, the very next tick
+    assert a0 > a1

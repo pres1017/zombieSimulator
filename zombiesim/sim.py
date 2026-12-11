@@ -665,6 +665,13 @@ class Sim:
                 return True
         return False
 
+    def fired(self, kind: str, n: int = 1) -> None:
+        """Count rounds fired (counters rounds_<kind> and rounds_fired): `shots` counts bursts of fire, not rounds."""
+        c = self.counters
+        c["rounds_fired"] = c.get("rounds_fired", 0) + n
+        k = "rounds_" + kind
+        c[k] = c.get(k, 0) + n
+
     def gunshot(self, x: float, y: float, b: int = -1, who: int = -1) -> None:
         r, loud = self.cfg.sound.gunshot
         self.sound.emit(x, y, r, loud, self.SND["gunshot"], b)

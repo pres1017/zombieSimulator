@@ -23,6 +23,8 @@ class Actions:
         self.flee_to = np.full(H.n, -1, np.int32)        # the building they are running for
         self.flee_set = np.full(H.n, -10**6, np.int32)   # when they picked it
         self.offroad_tick = np.full(H.n, -10**6, np.int32)   # last time they took a car across the fields
+        self.window_tick = np.full(H.n, -10**6, np.int32)    # last time they fired from a window (window.every_ticks)
+        self._win_count: dict = {}                           # building -> (tick, shooters at its windows this tick)
         self.abandon_tick = np.full(H.n, -10**6, np.int32)   # last time they left a car on the road
         self.commute = np.zeros(H.n, bool)         # an ordinary drive to work or home (not yet aware)
         self.last_help = np.full(H.n, -10**6, np.int32)
@@ -722,6 +724,25 @@ class Actions:
         guards = np.flatnonzero(H.alive & (act == A_GUARD) & (H.mode == M_WALK) & ~H.moving)
         sim.update_roadblocks(guards)
 
+    def _street_dead(self, i: int, b: int, reach: float) -> list:
+        """The dead out in the open within `reach` of the building, not at its walls: (z, metres), nearest first."""
+        sim = self.sim
+        Z = sim.Z
+        zi = getattr(self, "_zi", None)
+        if zi is None or zi[0] != sim.tick:
+            from .combat import ZombieIndex
+            zi = self._zi = (sim.tick, ZombieIndex(sim))
+        bx, by_ = float(sim.world.b["x"][b]), float(sim.world.b["y"][b])
+        near = zi[1].near(bx, by_)
+        if not len(near):
+            return []
+        near = near[Z.alive[near] & ~((Z.state[near] == Z_PRESS) & (Z.tb[near] == b))]
+        d = np.hypot(Z.x[near] - bx, Z.y[near] - by_)
+        keep = d <= reach
+        near, d = near[keep], d[keep]
+        o = np.argsort(d, kind="stable")
+        return [(int(z), float(dd)) for z, dd in zip(near[o], d[o])]
+
     def _shoot_from_building(self, i: int, b: int) -> None:
         sim = self.sim
         H, Z = sim.H, sim.Z
@@ -733,37 +754,82 @@ class Actions:
             return
         if sim.b_pressure[b] <= 0:
             return
+        wc = sim.cfg.get("window") or {}
+        every = int(wc.get("every_ticks", 1))
+        if every > 1 and sim.tick - int(self.window_tick[i]) < every:
+            return                                 # still reloading, or waiting for a clear shot
         pz = sim.pressing_at(b)
         if len(pz) == 0:
             return
-        # from a window, braced, at the ones on the walls: two rounds of fire out of what's in the magazine
+        per_floor = int(wc.get("per_floor", 0))
+        if per_floor > 0:                          # only so many windows to shoot from
+            t0, nb = self._win_count.get(b, (-1, 0))
+            nb = nb if t0 == sim.tick else 0
+            if nb >= per_floor * max(1, int(sim.world.b["floors"][b])):
+                return
+            self._win_count[b] = (sim.tick, nb + 1)
+        # from a window, braced: rounds of fire out of what's in the magazine, at the ones on the walls
+        # (right below: as good as point blank), then the ones out on the street (window.street_m), where
+        # the range, the light and a clear line all count
         from .combat import Target, strike, put_down
         A = sim.arms
         w = A.gun(int(H.gun[i]))
         if w is None:
             return
+        self.window_tick[i] = sim.tick
         fa = float(H.firearm[i])
         tough = float(sim.cfg.encounter.get("zombie_toughness", 1.0))
-        shots = min(int(H.ammo[i]), (w.shots + (int(fa // w.per_skill) if w.per_skill > 0 else 0)) * 2, w.mag or 999)
-        p_hit = A.to_hit(w, fa, 10.0) * (0.6 if sim.is_night else 1.0) * (1.0 - 0.3 * sim.wounds.limbs_out(i)[0])
-        aim = A.aim(w, fa, 1.0, 10.0, sim.is_night)
+        shots = min(int(H.ammo[i]), (w.shots + (int(fa // w.per_skill) if w.per_skill > 0 else 0)) * int(wc.get("rounds", 2)),
+                    w.mag or 999)
+        night = 0.6 if sim.is_night else 1.0
+        limbs = 1.0 - 0.3 * sim.wounds.limbs_out(i)[0]
+        hm, am = A.steady(H, i) if A.nerves else (1.0, 1.0)
+        p_wall = A.to_hit(w, fa, 10.0) * night * limbs * hm
+        aim_wall = A.aim(w, fa, 1.0, 10.0, sim.is_night) * am
         rng = sim.rng
         dead, by = [], {}
         tg = {}
         order = [int(z) for z in pz]
         rng.shuffle(order)
+        dist = {}
+        street_m = float(wc.get("street_m", 0.0))
+        if street_m > 0:
+            reach = min(street_m, float(wc.get("night_m", 40.0)) if sim.is_night else street_m, w.max_m)
+            far = self._street_dead(i, b, reach)
+            dist = dict(far)
+            order += [z for z, _d in far]
+        x, y = float(H.x[i]), float(H.y[i])
+        eye = None
         k = 0
-        for _ in range(shots):
+        left = shots
+        while left > 0:
             while k < len(order) and order[k] in dead:
                 k += 1
             if k >= len(order):
                 break
             z = order[k]
+            d = dist.get(z)
+            if d is not None and z not in tg:
+                # out on the street: is there a line on it from this window?
+                if eye is None:
+                    from .sight import EYE_M, eye_height
+                    eye = eye_height(sim, i)
+                h1 = 0.5 if Z.crawl[z] else EYE_M
+                if rng.random() >= sim.watch.sight.p_clear(x, y, eye, float(Z.x[z]), float(Z.y[z]), h1):
+                    k += 1
+                    continue
+            left -= 1
             H.ammo[i] -= 1
+            sim.fired("window")
+            if d is None:
+                p_hit, aim, pen = p_wall, aim_wall, w.pen
+            else:
+                p_hit = A.to_hit(w, fa, d) * night * limbs * hm
+                aim, pen = A.aim(w, fa, 1.0, d, sim.is_night) * am, A.pen_at(w, d)
             if rng.random() >= p_hit:
                 continue
             t = tg.get(z) or tg.setdefault(z, Target(sim, z, tough))
-            dn, _st, crip, thr = strike(sim, t, w, aim, w.pen)
+            dn, _st, crip, thr = strike(sim, t, w, aim, pen)
             if thr:
                 by.setdefault(z, []).append(i)
             if crip and not Z.crawl[z]:

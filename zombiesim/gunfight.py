@@ -57,6 +57,7 @@ def exchange(sim, a: int, v: int, n: int, d: float = 2.0, cover: float = 1.0, le
                 f.pick(sim, True)
             else:
                 H.ammo[a] -= 1
+                sim.fired("people")
         st = _attack(sim, f, v, d, cover, lethal=lethal)
         if st == "dead":
             return "dead"
@@ -74,11 +75,15 @@ def _attack(sim, f: _Fighter, v: int, d: float, cover: float = 1.0, indoors: boo
     p = A.to_hit(w, f.skill, d, close_quarters=indoors) * cover
     if sim.is_night and d > 20:
         p *= 0.5
-    if float(H.fear[f.i]) > 6:
+    steady_aim = 1.0
+    if w.gun and A.nerves:
+        hm, steady_aim = A.steady(H, f.i)
+        p *= hm
+    elif float(H.fear[f.i]) > 6:
         p *= 0.8
     if rng.random() >= p:
         return ""
-    aim = max(0.0, (f.skill - 7.0) * 0.04) if w.gun else 0.05
+    aim = max(0.0, (f.skill - 7.0) * 0.04) * steady_aim if w.gun else 0.05
     part = A.locate(rng, aim)
     if not A.through(rng, A.pen_at(w, d), A.h_armor_of(H, v, part)):
         return "hit"                    # the vest stopped it: a cracked rib and a bruise
@@ -131,6 +136,7 @@ def skirmish(sim, side_a: list, side_b: list, d0: float = 0.0, b: int = -1, a_co
                         f.reloading = max(0, f.w.reload - 1)
                         break
                     H.ammo[f.i] -= 1
+                    sim.fired("people")
                     f.mag -= 1
                     f.fired += 1
                     res["shots"] += 1

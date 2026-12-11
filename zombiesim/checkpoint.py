@@ -58,6 +58,10 @@ def load(path):
     with gzip.open(path, "rb") as f:
         meta, sim = pickle.load(f)
     # state added since the checkpoint was written
+    if not hasattr(sim.actions, "window_tick"):
+        import numpy as np
+        sim.actions.window_tick = np.full(sim.H.n, -10**6, np.int32)
+        sim.actions._win_count = {}
     if not hasattr(sim.actions, "walked_out"):
         sim.actions.walked_out = set()
     if not hasattr(sim, "ended"):

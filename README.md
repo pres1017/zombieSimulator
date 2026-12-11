@@ -839,10 +839,12 @@ with the same d100 dice, for the living and the dead alike:
    to go for the head aim there (`arms.aim_*`); people who have never faced one
    don't. With a gun the pull toward the head falls off with range: full to 30 m,
    0.7 to 100 m, 0.4 to 300 m, 0.15 past that (`arms.aim_range`), and to 0.6 of
-   that in the dark (`arms.aim_night`, 0.8). Skill adds 0.05 a point (`arms.aim_gun`).
-   An average shooter at a window puts about 38% of their hits in the head (42%
-   before), a third at night (42% before); a practiced hunter at 200 m, about
-   a quarter (60% before).
+   that in the dark (`arms.aim_night`, 0.8). With a gun, the pull climbs steeply with
+   skill: 0.06 x 10 x (skill/10)^2 (`arms.aim_gun`, `arms.aim_pow`), so a poor shot
+   hardly ever finds the head on purpose. Of their hits at a window, a shooter of skill
+   2.5 (the town's median) puts about 12% in the head, an average one (4.4) about 20%,
+   a practiced hunter (7.3) about 40%, and that hunter at 200 m about 21%. Fear
+   takes more off (below).
 3. *Through*: d100 plus the weapon's penetration must beat the armor on that
    part. A fresh zombie's hide and skull is about 20 and rots down to a
    quarter of that (`arms.zombie_armor`, times the strain's toughness); a
@@ -920,6 +922,31 @@ range, a jumpy guard can take a limping, bloodied figure for one of the dead
 there in days, and less each time for a guard who has done it before. Their group
 trusts them less for it, and one who killed someone is taken off the watch for ten
 days (`off_watch`). The viewer draws each long shot as a tracer.
+
+**Shooting from the windows** (`Actions._shoot_from_building`, `window:`). People
+fighting from inside a building the dead are pressing on fire a volley every 15
+minutes (`every_ticks`): two rounds of fire, never more than a magazine, from at
+most three windows a floor (`per_floor`). The dead at the walls are right below and
+as good as point blank; once those are down they shoot at the dead out on the street
+within 60 m (40 at night; `street_m`, `night_m`), nearest first, where the range
+penalties, the light and a clear line from their window all count, as for a lookout.
+
+**Nerves** (`arms.nerves`, `Arms.steady`). Past a fear of 3 the hands shake: at a
+fear of 10 a shooter hits up to 40% less often and finds the head up to 80% less
+often. Their nerve and what they have lived through (20 encounters survived or 30 of
+the dead put down) take most of that away, up to 85%: a frightened novice with an
+average nerve at fear 8 hits about two thirds as often and finds the head a little over half
+as often, while a hardened survivor with a good nerve barely notices. This covers
+every gun: before contact, up close, on watch, at a window, and against the living.
+
+**Ammunition** is counted round by round: a household's 20 to 300 rounds (one in five
+has a case or two more), 6,000 to 9,000 at a gun shop, taken 300 at a time from
+wherever people are. Lookouts keep ten back. `rounds_fired` in the summary counts
+every round, with `rounds_window`, `rounds_watch`, `rounds_approach`, `rounds_close`
+and `rounds_people` by kind (`shots` counts bursts of fire, which draw the dead). The
+lookouts' settings are in the `watch:` block. With `arms.nerves.enabled: false`,
+`arms.aim_gun: [0.10, 0.05]`, `arms.aim_pow: 1` and `window: {every_ticks: 1,
+per_floor: 0, street_m: 0}` a run is exactly as before.
 
 **The living against the living** (`gunfight.py`). The same dice, aimed at
 people: they shoot center mass (only the very good aim higher), a vest stops a

@@ -266,7 +266,7 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
         if kn is not None:
             known = kn.head(i)
         fa = float(H.firearm[i])
-        shaky = 0.8 if float(H.fear[i]) > 6 else 1.0
+        shaky, steady_aim = A.steady(H, i) if A.nerves else (0.8 if float(H.fear[i]) > 6 else 1.0, 1.0)
         arms_out = sim.wounds.limbs_out(i)[0]
         mag = min(w.mag or 999, int(H.ammo[i]))
         for k in range(len(zs)):
@@ -274,7 +274,7 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
             d = float(dist[k])
             if not Z.alive[z] or z in down or d > min(see, w.max_m):
                 continue
-            aim = A.aim(w, fa, 1.0 if known else 0.3, d, sim.is_night)
+            aim = A.aim(w, fa, 1.0 if known else 0.3, d, sim.is_night) * steady_aim
             rounds = max(1, min(4, int((d - float(cfg.contact_m)) / per_round) + 1))
             p_hit = A.to_hit(w, fa, d) * shaky * (1.0 - 0.3 * arms_out)
             t = targets.get(z) or targets.setdefault(z, Target(sim, z, tough))
@@ -284,6 +284,7 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
                     if H.ammo[i] <= 0 or mag <= 0:
                         break
                     H.ammo[i] -= 1
+                    sim.fired("approach")
                     mag -= 1
                     fired.add(i)
                     n_shot[i] = n_shot.get(i, 0) + 1
@@ -416,8 +417,11 @@ class _Side:
             sk = float(H.melee[i])
             self.shots = 1
             self.mag = 0
-        self.p_hit = A.to_hit(self.w, sk, 0.0, close_quarters=True) * self.dark * self.shaky * (1.0 - 0.3 * self.arms_out)
-        self.aim = A.aim(self.w, sk, self.skill, 0.0, sim.is_night)
+        shaky, steady_aim = self.shaky, 1.0
+        if self.gun and A.nerves:                 # a gun in shaking hands (arms.nerves)
+            shaky, steady_aim = A.steady(H, i)
+        self.p_hit = A.to_hit(self.w, sk, 0.0, close_quarters=True) * self.dark * shaky * (1.0 - 0.3 * self.arms_out)
+        self.aim = A.aim(self.w, sk, self.skill, 0.0, sim.is_night) * steady_aim
 
 
 def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
@@ -506,6 +510,7 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
                         break
                     z = pick(s, standing)
                     H.ammo[s.i] -= 1
+                    sim.fired("close")
                     s.mag -= 1
                     s.fired += 1
                 else:

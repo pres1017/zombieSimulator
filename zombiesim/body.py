@@ -102,6 +102,19 @@ class Arms:
         # a head at 15 m is gettable; at 150 m, for someone who hunts deer twice a year, it isn't
         self.aim_range = tuple(float(x) for x in a.get("aim_range", (1.0, 1.0, 1.0, 1.0)))
         self.aim_night = float(a.get("aim_night", 1.0))
+        # with a gun, the pull toward the head climbs steeply with skill: per x 10 x (skill/10)^aim_pow
+        # (1 = a straight line); a poor shot rarely finds the head at all
+        self.aim_pow = float(a.get("aim_pow", 1.0))
+        # nerves: a frightened shooter misses (steady); nerve and what they've lived through shield them
+        nv = a.get("nerves") or {}
+        self.nerves = bool(nv.get("enabled", False))
+        self.calm_fear = float(nv.get("calm_fear", 3.0))
+        self.hit_cut = float(nv.get("hit_cut", 0.6))
+        self.aim_cut = float(nv.get("aim_cut", 0.8))
+        self.nerve_w = float(nv.get("nerve_w", 0.5))
+        self.hard_threats = float(nv.get("hardened_threats", 20))
+        self.hard_kills = float(nv.get("hardened_kills", 30))
+        self.shield_max = float(nv.get("shield_max", 0.85))
         self.torso_downs = bool(a.get("torso_downs", True))
         # cumulative location tables by aim, cached on a 0.01 grid
         self._loc_cache: dict = {}
@@ -134,10 +147,27 @@ class Arms:
         """How far toward the head a landed hit is pulled: skill, whether they know to go for it, and for a
         gun the distance (aim_range by band); in the dark, less (aim_night)."""
         base, per = self.aim_gun if w.gun else self.aim_melee
-        a = max(0.0, (base + per * skill) * knows)
+        if w.gun and self.aim_pow != 1.0:
+            a = max(0.0, (base + per * 10.0 * (max(0.0, skill) / 10.0) ** self.aim_pow) * knows)
+        else:
+            a = max(0.0, (base + per * skill) * knows)
         if w.gun:
             a *= self.aim_range[min(self.band(d), len(self.aim_range) - 1)]
         return a * (self.aim_night if dark else 1.0)
+
+    def steady(self, H, i: int) -> tuple[float, float]:
+        """Nerves (arms.nerves): what fear does to person i's shooting, as (to-hit, head aim) multipliers.
+        Fear past `calm_fear` shakes the hands, up to hit_cut and aim_cut off at fear 10; their nerve and
+        what they have lived through (encounters survived, the dead put down) take up to shield_max of it."""
+        fear = float(H.fear[i])
+        if fear <= self.calm_fear:
+            return 1.0, 1.0
+        panic = min(1.0, (fear - self.calm_fear) / max(0.1, 10.0 - self.calm_fear))
+        hard = min(1.0, max(float(H.threats_survived[i]) / max(1.0, self.hard_threats),
+                            float(H.kills[i]) / max(1.0, self.hard_kills)))
+        steel = min(self.shield_max, self.nerve_w * float(H.nerve[i]) / 10.0 + (1.0 - self.nerve_w) * hard)
+        shake = panic * (1.0 - steel)
+        return 1.0 - self.hit_cut * shake, 1.0 - self.aim_cut * shake
 
     def locate(self, rng, aim: float) -> int:
         """Which part a landed hit finds: the usual spread, shifted toward the head by `aim`."""
