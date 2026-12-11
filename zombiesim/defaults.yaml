@@ -379,6 +379,7 @@ strain:
   virulence_sd: 1.0
   trait_noise: 1.0                # how far each trait strays from what virulence says
   fix: {}                         # pin single traits by z, e.g. {speed: 1.5}
+  units: {}                       # how far one unit of z moves a trait, e.g. {toughness: 0.8} (strain.TRAITS has the defaults)
 
 traffic:
   crash_base: 0.00004

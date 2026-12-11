@@ -12,7 +12,8 @@ value: multiplicatively for sizes and speeds, on the logit for chances.
 The draw is written into the config before anything reads it, logged as the
 run's first event (`strain`), and kept in summary.json, so a sweep can line up
 outcomes against strains. Pin one with --set strain.virulence=1.5, pin a trait
-with --set strain.fix.speed=0.4, or turn it all off with strain.enabled=false.
+with --set strain.fix.speed=0.4, widen or narrow one trait's spread with
+--set strain.units.toughness=0.8 (how far one unit of z moves it), or turn it all off with strain.enabled=false.
 """
 from __future__ import annotations
 
@@ -79,10 +80,12 @@ def draw(cfg, seed: int) -> dict | None:
     v = float(rng.normal(0.0, float(sc.get("virulence_sd", 1.0)))) if v is None else float(v)
     noise_scale = float(sc.get("trait_noise", 1.0))
     fix = sc.get("fix") or {}
+    units = sc.get("units") or {}             # how far one unit of z moves a trait, by name (TRAITS' default if absent)
     out = {"virulence": round(v, 3), "z": {}, "values": {}}
     for name, (keys, how, w, noise, unit) in TRAITS.items():
         e = rng.normal()                      # drawn every time, so pinning one trait leaves the others as they were
         z = float(fix[name]) if name in fix else w * v + noise * noise_scale * e
+        unit = float(units.get(name, unit))
         out["z"][name] = round(z, 3)
         for key in keys:
             base = float(_get(cfg, key))

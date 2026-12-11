@@ -746,6 +746,27 @@ def test_a_strain_is_drawn_from_the_seed_and_can_be_pinned():
     assert strain.draw(off, 9) is None
 
 
+def test_a_strain_trait_can_be_given_a_wider_spread():
+    import math
+    from zombiesim import strain
+    from zombiesim.config import load_config
+    base = load_config(None).encounter.zombie_toughness
+    a = load_config(None, ["strain.fix={toughness: 1.0}"])
+    b = load_config(None, ["strain.fix={toughness: 1.0}", "strain.units={toughness: 0.9}"])
+    strain.draw(a, 9), strain.draw(b, 9)
+    assert math.isclose(a.encounter.zombie_toughness, base * math.exp(0.55))
+    assert math.isclose(b.encounter.zombie_toughness, base * math.exp(0.9))
+
+
+def test_a_sweep_reports_the_share_of_the_undead_still_standing():
+    from zombiesim.cli import sweep_stats
+    runs = [{"living": 10, "population": 1000, "outcome": "ongoing", "escaped": 0, "zombies": z, "risen": r}
+            for z, r in ((60, 100), (80, 100), (0, 20))]
+    st = sweep_stats(runs)
+    assert st["undead_runs"] == 2 and st["undead_fizzled"] == 1
+    assert st["undead_standing_mean_pct"] == 70.0 and st["undead_standing_sd_pct"] == 14.1
+
+
 def _brute(s, x, y):
     from zombiesim.specials import BRUTE
     H, Z = s.H, s.Z
