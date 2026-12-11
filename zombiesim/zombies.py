@@ -238,6 +238,13 @@ def box3_at(g: np.ndarray, cells: np.ndarray) -> np.ndarray:
     return tot
 
 
+def box3(grid: np.ndarray) -> np.ndarray:
+    """Sum over each cell's 3x3 window, clipped at the map's edge (box_sums(grid, (1,))[1], cheaper)."""
+    P = np.pad(grid, 1)
+    rows = P[:-2] + P[1:-1] + P[2:]
+    return rows[:, :-2] + rows[:, 1:-1] + rows[:, 2:]
+
+
 def box_sums(grid: np.ndarray, radii) -> dict:
     """Sum over each cell's (2r+1)^2 window, for every r in radii, from one summed-area
     table. Counts stay exact in float32 (up to 16 million in all)."""

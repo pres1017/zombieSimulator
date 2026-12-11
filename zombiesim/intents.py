@@ -183,7 +183,14 @@ class Intents:
         H.action[p] = A_ERRAND
         H.action_tick[p] = sim.tick
         H.target_b[p] = src
-        sim.actions.travel(p, src)
+        # whoever stays behind minds the place: an errand is one person's (or their partner's) walk, not the group's
+        sim.actions.travel(p, src, alone=bool(sim.cfg.humans.get("food_run_alone", False)) and self._minded(p, base))
+
+    def _minded(self, p: int, base: int) -> bool:
+        """Is there someone grown, of p's group or family, staying at base with whoever p would otherwise take?"""
+        H = self.sim.H
+        return any(q != p and (H.group[q] == H.group[p] >= 0 or H.hh[q] == H.hh[p]) and not H.dependent[q]
+                   and H.age[q] >= 16 and H.mobile[q] for q in self.sim.people_in(base))
 
     def close(self, p: int, outcome: str) -> None:
         sim = self.sim

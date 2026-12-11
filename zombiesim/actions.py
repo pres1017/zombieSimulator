@@ -68,6 +68,8 @@ class Actions:
                 self._flee(i)
         elif a == A_FIGHT:
             pass
+        elif a == A_SCAVENGE and tgt >= 0 and self._food_run(i, tgt):
+            pass
         elif a in (A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL, A_JOIN, A_RESCUE, A_ERRAND):
             if tgt >= 0:
                 self.travel(i, tgt, prefer_night_walk=(a == A_GO_RURAL))
@@ -125,9 +127,41 @@ class Actions:
         elif a == A_RAID:
             self.travel(i, tgt)
 
+    def _food_run(self, i: int, src: int) -> bool:
+        """A leader with their people around them in a shelter that is holding doesn't march everyone to the
+        store: they go, alone, and bring it back (an errand, intents.py), and the others mind the place. False
+        if this is no such case, and they go as they always did."""
+        sim = self.sim
+        H = sim.H
+        if not sim.cfg.humans.get("food_run_alone", False):
+            return False
+        b = int(H.b[i])
+        if b < 0 or H.mode[i] != M_INSIDE or sim.b_breached[b] or sim.z_in_b[b] > 0 or i in sim.intents.of:
+            return False
+        g = sim.social.groups.get(int(H.group[i])) if H.group[i] >= 0 else None
+        if g is None or g.leader != i:
+            return False
+        ppl = [q for q in sim.people_in(b) if q != i and (H.group[q] == H.group[i] or H.hh[q] == H.hh[i])]
+        if not any(not H.dependent[q] and H.age[q] >= 16 and H.mobile[q] for q in ppl):
+            return False                     # nobody grown to leave the children with: they all go
+        wb = sim.world.b
+        heads = len(ppl) + 1
+        water_days = (float(wb["water"][b]) + sum(float(H.water[q]) for q in ppl) + float(H.water[i])) / heads
+        food_days = (float(wb["food"][b]) + sum(float(H.food[q]) for q in ppl) + float(H.food[i])) / heads
+        what = "water" if (not sim.has_water(b) and water_days < food_days) else "food"
+        if (b, what) in sim.intents.busy:
+            H.action[i] = A_STAY             # someone is already out for it
+            return True
+        if what == "water":
+            src = sim.find_supplies(i, water=True)
+            if src < 0 or src == b:
+                return False
+        sim.intents.open(i, what, b, src, ppl, left=water_days if what == "water" else food_days)
+        return True
+
     # ------------------------------------------------------------ travel
     def travel(self, i: int, dest_b: int, exit_idx: int = -1, dest_xy=None, drive_ok: bool = True,
-               prefer_night_walk: bool = False) -> None:
+               prefer_night_walk: bool = False, alone: bool = False) -> None:
         sim = self.sim
         H = sim.H
         wb = sim.world.b
@@ -156,7 +190,7 @@ class Actions:
             tr.reroute(v)
             H.moving[i] = True
             return
-        followers = sim.followers_here(i)
+        followers = [] if alone else sim.followers_here(i)
         g = sim.social.groups.get(int(H.group[i])) if H.group[i] >= 0 else None
         no_engines = g is not None and g.no_engines
         island_trip = (dest_b >= 0 and wb["island"][dest_b]) or (H.b[i] >= 0 and wb["island"][H.b[i]])
@@ -666,6 +700,8 @@ class Actions:
             elif a == A_FORAGE:
                 if sim.tick < self.until[i] and not sim.is_night:
                     y = 0.010 * (float(H.survival[i]) + float(H.farming[i])) / 2
+                    if wb["type"][b] == B_HOUSE and not (wb["lakeside"][b] or wb["island"][b]):
+                        y *= float(sim.cfg.humans.get("forage_house", 0.0))   # a garden, hens, a deer stand: less than a farm
                     wb["food"][b] += y
                     sim.forage_total += y
                 elif sim.tick >= self.until[i]:

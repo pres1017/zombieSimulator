@@ -152,8 +152,8 @@ zombies:
   moan_ignore_frac: 0.5         # ...out to this fraction of that moan's range
   moan_interest: 0.3            # moans are the weakest pull: any real sound wins
   hope_days: 1.0                # the dead moan, and stay, while a sign of the living is this fresh (it fades after)
-  restless_per_day: 4.0         # past that, the urge to wander off grows this much a day...
-  restless_max: 12.0            # ...up to this many times the usual (a third of the dead never feel it)
+  restless_per_day: 2.0         # past that, the urge to wander off grows this much a day...
+  restless_max: 4.0             # ...up to this many times the usual (a third of the dead never feel it)
   cohesion_prob: 0.0            # per tick, an idle zombie may start toward denser crowds nearby
   cohesion_radius_cells: 5      # how far (in 100 m cells) it senses the crowd
   horde_min_size: 60            # a crowd this big that holds together for 6 hours gets a name (hordes.py)
@@ -169,7 +169,7 @@ zombies:
   breach_damage_rate: 0.04      # barricade HP lost per zombie above holding capacity per tick
   attrition_rate: 0.5           # HP lost per pressing zombie per tick (x 10/holding capacity)
   wander_rot: 2.0                 # the urge to wander scales with condition to this power: the long dead stand still
-  decay_halflife_days: 45       # a body's condition halves this often (each at its own rate); speed and bite go with it
+  decay_halflife_days: 30       # (a Texas summer) a body's condition halves this often (each at its own rate); speed and bite go with it
   decay_collapse: 0.12          # below this condition the body gives out for good
   fresh_boost: 0.35             # the newly dead move and grip this much harder...
   fresh_days: 3.0               # ...fading over their first days (e-folding)
@@ -202,6 +202,9 @@ humans:
   cornered_bolt_near: 8      # ...running only if no more than this many of the dead are around outside; past that they fight
   mend_below: 1.0            # after the first month, still mend walls worn below this share of their original strength
   freeze_seasoned: 0.5       # freezing up with one of the dead close: 1/(1 + this x encounters lived through)
+  settled_evac: 0.3          # fed, watered and nothing at the walls: the late walk to the county line is worth this much
+  forage_house: 0.5          # a house out in the country forages (garden, hens, a deer stand) at this share of a farm
+  food_run_alone: true       # a leader with grown-ups to leave the others with fetches food or water alone and comes back
   country_road_detour: 1.6   # out in the country, walk the roads unless they're this much longer than cutting across (0 = always cut across)
   country_short_m: 400       # hops shorter than this cut straight across fields
   walk_per_fitness: 0.1
@@ -251,6 +254,8 @@ encounter:
   first_contact_kill_mult: 0.15   # people who have never faced one don't know to go for the head
   zombie_toughness: 1.0           # their armor and how much each part takes (the strain sets it)
   bite_mult: 1.0                  # multiplies every chance of a bite (the strain sets it)
+  seasoned_k: 0.5                 # weeks of it: a lunge lands 1/(1 + this x days since they knew / 10) as often (awake, aware)...
+  seasoned_cap_days: 60           # ...counting this many days at most
   focus_brute: 0.75               # the steady and the heavily armed turn their fire on a brute this often
   brute_pin: 0.3                  # each extra person hanging off it takes this share off its lunges (down to 30%)
   brute_team_pull: 0.7            # two or more free fighters together can drag a brute off someone

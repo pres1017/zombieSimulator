@@ -715,11 +715,13 @@ class Sim:
         f = self.sound
         cells = f.cells(Z.x[:n][out], Z.y[:n][out])
         cnt = np.bincount(cells, minlength=f.nx * f.ny).astype(np.float32).reshape(f.ny, f.nx)
-        box = zombies.box_sums(cnt, (1, 3, 8) if full else (1,))
-        self.z_cnt3 = box[1].ravel()
         if full:
+            box = zombies.box_sums(cnt, (1, 3, 8))
+            self.z_cnt3 = box[1].ravel()
             self.z_near = box[3].ravel()
             self.z_far = box[8].ravel()
+        else:
+            self.z_cnt3 = zombies.box3(cnt).ravel()
 
     def _people_index(self):
         if self._pidx is None:

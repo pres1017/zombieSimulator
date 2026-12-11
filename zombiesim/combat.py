@@ -388,6 +388,12 @@ class _Side:
             if kn.frail()[i]:
                 p *= float(sim.cfg.know.frail_mult)
         p *= float(cfg.get("bite_mult", 1.0)) * vig
+        # weeks of it: they keep something between them and it, never turn their back in a doorway, don't let it
+        # get a hand on them. Not when asleep, or caught unaware.
+        k = float(cfg.get("seasoned_k", 0.0))
+        if k > 0 and self.awake and self.was_aware and H.aware_tick[i] >= 0:
+            days = min(float(cfg.get("seasoned_cap_days", 60)), (sim.tick - int(H.aware_tick[i])) / sim.ticks_per_day)
+            p /= 1.0 + k * days / 10.0
         p = min(0.95, max(0.01, p))
         self.p_lunge = 1.0 - (1.0 - p) ** (1.0 / ROUNDS)
         # a free fighter beside them pulls one off: strength and nerve

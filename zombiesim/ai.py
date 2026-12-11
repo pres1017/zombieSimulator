@@ -15,6 +15,8 @@ import numpy as np
 
 from .constants import *  # noqa: F403
 
+# going somewhere: picking the same place again while still on the way changes nothing
+ON_THE_WAY = (A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL, A_JOIN, A_RESCUE, A_ERRAND)
 OUTDOOR_MOVES = (A_REUNITE, A_EVACUATE, A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL,
                  A_JOIN, A_RESCUE, A_GUARD)
 # what someone does because the dead are on them: these interrupt a plan, they don't replace it
@@ -428,6 +430,10 @@ class AI:
             s *= 1.4 if (c.food_days < 3 or c.water_days < 2) else 0.8 if c.in_enclave else 1.0
             s *= 0.4 if H.age[i] > 70 else 1.0
             s *= 0.15 if sim.recovery.active else 1.0      # the trucks are back: most stay
+            # fed, watered and nothing at the walls: what they have is working, and the walk is a gamble
+            if (c.inside and c.food_days >= 10 and (c.water_ok or c.water_days >= 5) and c.danger < 1
+                    and c.btype != B_SHED):
+                s *= float(sim.cfg.humans.get("settled_evac", 1.0))
             add(A_EVACUATE, s, req_out + 1.0)
 
         # needs
@@ -473,7 +479,8 @@ class AI:
                 req_out, lambda: sim.find_people(i))
 
         # food production
-        if c.inside and c.food_days < 40 and (c.btype in (B_FARMHOUSE, B_CABIN, B_DOCK) or wb["lakeside"][c.b] or wb["island"][c.b]):
+        if c.inside and c.food_days < 40 and (c.btype in (B_FARMHOUSE, B_CABIN, B_DOCK) or wb["lakeside"][c.b] or wb["island"][c.b]
+                                              or (c.rural and c.btype == B_HOUSE and float(sim.cfg.humans.get("forage_house", 0.0)) > 0)):
             s = 2.4 * (float(H.survival[i]) + float(H.farming[i])) / 10 * (1 + food_need * 2)
             add(A_FORAGE, s, 3.0 + c.danger * 0.5)
         if c.inside and wb["crop"][c.b] > 50 and wb["combine"][c.b] and c.food_days < 12:
@@ -770,7 +777,11 @@ class AI:
                        need=[round(o[2], 1) for o in dropped][:3] or None,
                        ne=round(ne, 1), fear=round(float(H.fear[i]), 1), danger=round(c.danger, 1), odd=odd or None,
                        w=self.why(i, c) if sim.cfg.run.log_why else None)
-        sim.actions.start(i, a, tgt)
+        if (a == cur and tgt == cur_t and tgt >= 0 and a in ON_THE_WAY and H.moving[i]
+                and H.mode[i] in (M_WALK, M_VEHICLE)):
+            sim.perf["on_the_way"] = sim.perf.get("on_the_way", 0) + 1     # already headed there: no new route
+        else:
+            sim.actions.start(i, a, tgt)
         if mind:
             if a == A_FLEE and (c.close > 0 or c.pressure > 0 or c.z_floor > 0):
                 self.scared(i, c)

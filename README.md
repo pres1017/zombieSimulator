@@ -160,7 +160,7 @@ someone, heard a real sound, smelled someone through a wall, pressed on an occup
 house), fading over `zombies.hope_days` (1 day). A crowd that has burned through a
 town goes quiet and stops pulling in more of the dead, and its members grow
 restless: past a day with nothing, most start to wander off and keep going
-(`zombies.restless_*`), while a third never do and stand where the last of the
+(`zombies.restless_*`, up to four times the usual urge), while a third never do and stand where the last of the
 living were. The urge goes out of them as they rot: wandering scales with their condition
 squared (`zombies.wander_rot`), so weeks in, the long dead mostly stand where they stopped
 until something draws them. The dead don't drown: in deep water (lake, ponds) they walk the bottom at under a third of
@@ -1129,6 +1129,26 @@ siphoned, 4 boat crossings to the lake.
   still mend walls the dead have worn below their original strength
   (`humans.mend_below`). Before, from day 30 nobody mended, and two of the dead
   at a farmhouse door wore it through in about seven hours.
+- **Seasoned**: weeks into it, people keep something between them and the dead
+  and don't let one get a hand on them. Awake and aware, a lunge lands
+  1 / (1 + 0.5 x days since they knew / 10) as often, counting up to 60 days
+  (`encounter.seasoned_k`, `encounter.seasoned_cap_days`): half as often by day 20.
+- **Staying put when it works**: once word comes that the county line is open,
+  someone fed, watered and with nothing at their walls weighs the long walk at
+  0.3 of what they would otherwise (`humans.settled_evac`). Before, about three
+  in four who set out after day 60 died on the way.
+- **Gardens**: a house out in the country forages (a garden, hens, a deer stand)
+  at half a farm's yield (`humans.forage_house`).
+- **Food runs**: a group's leader short of food or water, with a grown-up to
+  leave the others with, goes alone and brings it back, as an errand
+  (`humans.food_run_alone`); before, the whole group, children included, walked
+  to the store and stayed there. Errand runners go alone on the same terms.
+- **The curve**: with these, the share of the living dying each day eases
+  off as the weeks go on. County seed 12: 3.5% a day at day 2-5, 2.7-3.2% through
+  day 50, 4.2% at day 60-70, then 3.1, 2.5, 2.3 (2,542 living at day 100, against 1,570
+  before). Seed 13, which used to climb from 4.4% to 7% a day as the living
+  thinned out (199 left), now holds at 3.5-4.3% and eases to 2.7% (1,241 left).
+  The middle weeks are still close to flat.
 - **Combat** is four rounds per tick (`combat.ROUNDS`); the weapon table
   (`arms.weapons`), armor and part health (`arms.*`) and wound course
   (`wounds.*`) set the balance. No ammunition types, no suppressors, no
