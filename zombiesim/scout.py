@@ -255,9 +255,14 @@ class Scout:
             sim.social.adjust(q, p, 0.5, "went out to look", quiet=True)
         if e["why"] == "family" and found in ("dead", "turned"):
             q0 = int(end["about"])
+            if sim.news.on:
+                sim.news.learn(p, q0)                         # the scout's own story already says it
             for q in [p] + here:
                 if H.hh[q] == H.hh[q0]:
-                    if q != p:                                # the scout's own story already says it
+                    if sim.news.on:
+                        if q != p:
+                            sim.news.told(q, q0, p)
+                    elif q != p:
                         sim.log.ev("grief", a=int(q), b=q0, news=found)
                     H.fear[q] = min(10.0, float(H.fear[q]) + 1.5)
         elif e["why"] == "refuge" and found == "fallen":

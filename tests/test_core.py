@@ -2317,6 +2317,35 @@ def _evade(s, seed: int, n: int = 1, cond: float = 0.4, runner: bool = False, in
     return ok
 
 
+def test_grief_waits_until_word_reaches_them():
+    from zombiesim.constants import D_KILLED
+    s = small_sim()
+    H = s.H
+    assert s.news.on
+    adults = np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 60))
+    p, q, k = (int(x) for x in adults[:3])
+    for x in (p, q, k):
+        H.aware[x] = True
+    s.social.bonds.setdefault(p, set()).add(q)
+    s.social.bonds.setdefault(q, set()).add(p)
+    b1, b2 = 0, 1
+    s.move_inside(p, b1)
+    s.move_inside(k, b1)                      # k sees it happen
+    s.move_inside(q, b2)                      # q is across town
+    s.kill(p, D_KILLED)
+    assert q in s.news.pending and p in s.news.pending[q]
+    assert k in s.news.knows[p]
+    fear0 = float(H.fear[q])
+    s.tick = (s.tick // 6 + 1) * 6
+    s.news.step()
+    assert q in s.news.pending                # nobody has told them
+    s.move_inside(k, b2)                      # k comes over with the news
+    s.tick += 6
+    s.news.step()
+    assert q not in s.news.pending and q in s.news.knows[p]
+    assert float(H.fear[q]) > fear0
+
+
 def test_the_fit_walk_away_from_one_or_two_slow_undead_but_not_a_runner_a_crowd_or_hurt():
     s = small_sim()
     one = sum(_evade(s, k) for k in range(60))

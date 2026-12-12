@@ -97,7 +97,7 @@ class Intents:
         if so is not None and sim.tick - so[0] < sim.ticks_per_day and sim.H.alive[so[1]] and sim.H.compassion[so[1]] >= 4:
             self.guilt[so[1]] = (sim.tick, p, so[2])
             sim.log.ev("guilt", a=so[1], b=p, why=so[2])
-        for q in sim.social.bonds.get(p, ()):
+        for q in sim.social.bonds.get(p, ()) if not sim.news.on else ():    # news.py: grief waits for word
             if sim.H.alive[q]:
                 sim.log.ev("grief", a=int(q), b=int(p))
                 sim.H.fear[q] = min(10.0, float(sim.H.fear[q]) + 2.0)

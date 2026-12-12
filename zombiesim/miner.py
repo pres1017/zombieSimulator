@@ -715,6 +715,8 @@ def mood_sentence(e: dict, k: str, bld, nm) -> str | None:
         return f"{nm(e['a'])} and {nm(other)} are together now{at}."
     if k == "breakup":
         return f"{nm(e['a'])} and {nm(other)} are finished; there's no trust left between them."
+    if k == "grief" and e.get("heard") is not None:
+        return heard_sentence(e, bld, nm)
     if k == "grief" and e.get("partner"):
         return f"{nm(e['a'])} loses {nm(other)}, their partner."
     return None
@@ -722,6 +724,21 @@ def mood_sentence(e: dict, k: str, bld, nm) -> str | None:
 
 SHOT_OUTCOME = {"dead": "kills them", "down": "brings them down, badly hurt", "maimed": "shatters a limb",
                 "hit": "wounds them", "missed": "misses"}
+
+
+def heard_sentence(e: dict, bld, nm) -> str:
+    """Grief that waited for the news (news.py): who told them, or where they found out, and how long ago."""
+    who = nm(e["b"]) + (", their partner," if e.get("partner") else "")
+    what = "is one of the undead now" if e.get("news") == "turned" else "is dead"
+    late = int(e.get("late") or 0)
+    days = late / 288.0
+    ago = ("" if days < 0.25 else " It happened hours ago." if days < 1 else " It happened yesterday." if days < 2
+           else f" It happened {int(days)} days ago.")
+    if e["heard"] < 0:
+        at = f"At {bld}, " if bld else ""
+        they = "they're one of the undead now" if e.get("news") == "turned" else "they're dead"
+        return f"{at}{nm(e['a'])} finds out what happened to {who.rstrip(',')}: {they}.{ago}"
+    return f"{nm(e['a'])} hears from {nm(e['heard'])} that {who} {what}.{ago}"
 
 
 def combat_sentence(e: dict, k: str, bld, nm) -> str | None:

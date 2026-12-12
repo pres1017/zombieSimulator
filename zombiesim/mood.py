@@ -76,17 +76,18 @@ class Mood:
             return
         sim = self.sim
         H = sim.H
-        for m in H.hh_members[H.hh[p]]:
+        news = sim.news.on                                  # news.py: grief waits for word
+        for m in H.hh_members[H.hh[p]] if not news else ():
             if m != p and H.alive[m] and H.aware[m]:
                 self.shock[m] = min(10.0, float(self.shock[m]) + self._c("grief_family", 3.0))
-        for q in sim.social.bonds.get(p, ()):
+        for q in sim.social.bonds.get(p, ()) if not news else ():
             if H.alive[q] and H.hh[q] != H.hh[p]:
                 self.shock[q] = min(10.0, float(self.shock[q]) + self._c("grief_bond", 2.0))
         q = int(self.partner[p])
         if q >= 0:
             self.partner[q] = -1
             self.partner[p] = -1
-            if H.alive[q]:
+            if H.alive[q] and not news:
                 self.shock[q] = min(10.0, float(self.shock[q]) + self._c("grief_partner", 4.0))
                 if p not in sim.social.bonds.get(q, ()):    # a bond's grief is logged already
                     sim.log.ev("grief", a=q, b=int(p), partner=True)

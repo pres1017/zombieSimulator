@@ -233,6 +233,8 @@ class Sim:
         self.stealth = Stealth(self)
         from .scout import Scout
         self.scout = Scout(self)
+        from .news import News
+        self.news = News(self)
         self.refuge = Refuge(self)
         self.interiors = Interiors(self)
         self.util = Utilities(self)
@@ -2051,9 +2053,12 @@ class Sim:
         H.mode[p] = M_DEAD
         H.moving[p] = False
         self.actions.tow[p] = -1
+        griefs = self._griefs(p) if self.news.on else None
         self.social.member_died(p)
         self.intents.on_death(p)
         self.mood.on_death(p)
+        if griefs is not None:
+            self.news.died(p, griefs)
         who = {}
         if by_zombie >= 0:
             who = {"z": int(by_zombie), "zp": int(self.Z.person[by_zombie])}
@@ -2066,6 +2071,18 @@ class Sim:
             lo, hi = self.cfg.infection.reanimate_delay_min
             t = self.tick + max(1, int(self.rng.uniform(lo, hi) / self.dt_min))
             self.reanimate.append((t, p, float(H.x[p]), float(H.y[p]), b, int(H.floor[p])))
+
+    def _griefs(self, p: int) -> list:
+        """Who will grieve p, and as what (news.py): family, bonds, partner."""
+        H = self.H
+        out = [(int(m), "family") for m in H.hh_members[H.hh[p]] if m != p and H.alive[m] and H.aware[m]] \
+            if self.mood.on else []
+        out += [(int(q), "bond") for q in self.social.bonds.get(p, ()) if H.alive[q]]
+        if self.mood.on:
+            q = int(self.mood.partner[p])
+            if q >= 0 and H.alive[q]:
+                out.append((q, "partner"))
+        return out
 
     def bite(self, p: int, z: int, scratch: bool = False) -> None:
         H = self.H
@@ -2645,6 +2662,7 @@ class Sim:
             self._doors()
         self.intents.step()
         self.scout.step()
+        self.news.step()
         if abs(self.minute_of_day - 20 * 60) < self.dt_min / 2:
             self.social.radio_hour()
         # calls for help when the dead are closing in

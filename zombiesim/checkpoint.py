@@ -68,6 +68,10 @@ def load(path):
         from .stealth import Stealth
         sim.stealth = Stealth(sim)
         sim.stealth.on = False                     # a run that began without it goes on without it
+    if not hasattr(sim, "news"):
+        from .news import News
+        sim.news = News(sim)
+        sim.news.on = False
     if not hasattr(sim, "scout"):
         from .scout import Scout
         sim.scout = Scout(sim)

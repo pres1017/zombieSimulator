@@ -225,6 +225,14 @@ stealth:
     max_p: 0.85
     step_m: 40.0                  # the distance they put between them
 
+# News of a death (news.py): only those there know at once; the rest of their family, their partner
+# and their friends grieve when word reaches them (someone who knows, in the same building; coming to
+# where it happened; a scout's report), or never.
+news:
+  enabled: true
+  there_m: 80.0                   # outdoors, this close sees it happen
+  every_ticks: 6                  # how often word is passed on
+
 # Scouting (scout.py): every 6 hours a holdout may send its stealthiest out to find something out.
 # Chances are per check, at night; by day times day_factor. Needs stealth.
 scout:
