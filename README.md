@@ -961,6 +961,14 @@ anyone; and a walker whose way in one tick crosses a horde stops there and meets
 comes from fitness, age, nerve, a hunter's eye and a deputy's or a farmer's work, and grows
 with every trip out they come back from.
 
+**Breaking away** (`stealth.evade`). Seen all the same by one or two of the undead in the
+open, someone careful, fit enough and unhurt doesn't have to fight: they back off and walk
+away at a pace the undead can't match (`broke_away`). Not from three or more, not from a
+runner or anything as quick as they are (the newly risen, still whole), not laden, badly
+hurt or with someone in tow, and not if they came out to fight. The chance (about half for
+one, less for two, less again for each extra person in the party, more in the dark, less
+in a panic) grows with fitness and stealth. The undead still follow, slowly.
+
 **Scouting** (`scout.py`, `scout:`). Every six hours a holdout may send its stealthiest
 (family goes after family, even the less able) out on foot to find something out: where a
 relative who isn't with them has got to, whether the refuge on the radio still holds, where

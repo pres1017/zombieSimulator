@@ -2296,6 +2296,43 @@ def test_a_scout_goes_looking_for_family_and_brings_them_home():
     assert not s.stealth.scouting[p] and s.stealth.trips[p] == 1
 
 
+def _evade(s, seed: int, n: int = 1, cond: float = 0.4, runner: bool = False, injury: float = 0.0,
+           careful: bool = True, fitness: float = 7.0, age_days: float = 10.0) -> bool:
+    """One fit person on a street with n of the undead (half rotted unless cond says) 20 m off: do they walk away?"""
+    H, Z = s.H, s.Z
+    s.rng = np.random.default_rng(seed)
+    p = int(np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 50))[0])
+    x, y = s.world.width * 0.5, s.world.height * 0.5
+    H.alive[p], H.mode[p], H.b[p], H.x[p], H.y[p] = True, M_WALK, -1, x, y
+    H.aware[p], H.knows_sound_rule[p], H.action[p] = True, careful, A_SEEK_SAFE
+    H.fear[p], H.injury[p], H.food[p], H.water[p], H.fitness[p] = 2.0, injury, 0.0, 0.0, fitness
+    zs = []
+    for k in range(n):
+        z = Z.spawn(x + 20, y + 3 * k, -1, 0, -1, s.tick - int(age_days * 288))
+        Z.cond[z], Z.kind[z] = cond, 4 if runner else 0
+        zs.append(z)
+    zs = np.array(zs)
+    ok = s.stealth.break_away([p], zs)
+    Z.alive[zs] = False
+    return ok
+
+
+def test_the_fit_walk_away_from_one_or_two_slow_undead_but_not_a_runner_a_crowd_or_hurt():
+    s = small_sim()
+    one = sum(_evade(s, k) for k in range(60))
+    two = sum(_evade(s, k, n=2) for k in range(60))
+    assert 25 < one < 58 and 0 < two < one
+    assert sum(_evade(s, k, n=3) for k in range(30)) == 0           # three of them: no
+    assert sum(_evade(s, k, runner=True) for k in range(30)) == 0   # one that runs: no
+    # the unfit can't outwalk even a rotting one, nor anyone a whole one
+    assert sum(_evade(s, k, fitness=2.0) for k in range(30)) == 0
+    s.Z.fresh_cfg = (0.35, 288.0)
+    assert sum(_evade(s, k, cond=1.0, fitness=4.0, age_days=0.0) for k in range(30)) == 0
+    s.Z.fresh_cfg = (0.0, 1.0)
+    assert sum(_evade(s, k, injury=6.0) for k in range(30)) == 0    # too hurt
+    assert sum(_evade(s, k, careful=False) for k in range(30)) == 0  # doesn't know to
+
+
 def test_nobody_sneaks_through_a_crowd_or_out_of_a_surrounded_house():
     from zombiesim import combat
     s = small_sim()

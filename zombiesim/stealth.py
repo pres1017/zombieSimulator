@@ -21,6 +21,8 @@ With stealth.enabled=false a run is exactly as before.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .constants import A_FLEE, J_DEPUTY, J_FARMER, M_WALK
@@ -159,3 +161,61 @@ class Stealth:
                 stopped |= hit
         if stopped.any():
             sim.counters["horde_stops"] = sim.counters.get("horde_stops", 0) + int(stopped.sum())
+
+    def break_away(self, side: list, close) -> bool:
+        """Noticed by one or two of the slow undead, out in the open, someone careful and able walks away
+        instead of fighting (stealth.evade). Not with more of them than evade.max_n, not from one as fast
+        as they are (a runner, the newly risen), not hurt, laden or with their hands full, not someone out
+        to fight; the chance falls with each of the undead and each extra person. On success they put
+        distance between them (`broke_away`); the undead still follow, at their pace."""
+        sim = self.sim
+        ev = self.cfg.get("evade") or {}
+        if not ev.get("enabled", False) or len(close) == 0 or len(close) > int(ev.get("max_n", 2)):
+            return False
+        from .constants import A_APPROACH, A_FIGHT, A_GUARD, A_HELP, A_RAID
+        from .zombies import gait, pace
+        H, Z = sim.H, sim.Z
+        sd = np.asarray(side)
+        if not ((H.aware[sd] & (H.mode[sd] == M_WALK) & (H.knows_sound_rule[sd] | self.scouting[sd])).all()):
+            return False
+        if np.isin(H.action[sd], (A_FIGHT, A_GUARD, A_HELP, A_APPROACH, A_RAID)).any():
+            return False
+        if (H.fitness[sd] < float(ev.get("min_fitness", 3.0))).any() or \
+                (H.injury[sd] >= float(ev.get("max_injury", 4.0))).any() or \
+                (H.food[sd] + H.water[sd] > float(self.cfg.get("load_days", 6.0))).any():
+            return False
+        if (sim.actions.tow[sd] >= 0).any() or np.isin(sim.actions.tow, sd).any():
+            return False                                  # someone to carry or lead along: no slipping off
+        zs = np.asarray(close)
+        if (sim.Z.kind[zs] == 4).any():
+            return False                                  # a runner: nobody walks away from that
+        zspeed = float(sim.cfg.zombies.pursue_mps) * pace(sim, zs) * gait(sim, zs)
+        mine = min(sim.walk_speed(int(i)) for i in sd)
+        if float(np.max(zspeed)) >= float(ev.get("pace_ratio", 1.1)) * mine:
+            return False
+        p = (float(ev.get("base", 0.45)) + float(ev.get("fit_w", 0.03)) * float(H.fitness[sd].min())
+             + float(ev.get("stealth_w", 0.02)) * float(self.level(sd).min())
+             - float(ev.get("per_extra", 0.2)) * (len(zs) - 1) - float(ev.get("per_person", 0.1)) * (len(sd) - 1))
+        if float(H.fear[sd].max()) >= 8.0:
+            p -= float(ev.get("panic", 0.15))            # blind panic: they run, but not well
+        if sim.is_night:
+            p += float(ev.get("night", 0.1))
+        if sim.rng.random() >= float(np.clip(p, 0.0, float(ev.get("max_p", 0.85)))):
+            return False
+        # a step away from them, and on with where they were going
+        cx, cy = float(Z.x[zs].mean()), float(Z.y[zs].mean())
+        step = float(ev.get("step_m", 40.0))
+        for i in sd:
+            dx, dy = float(H.x[i]) - cx, float(H.y[i]) - cy
+            n = max(1.0, math.hypot(dx, dy))
+            H.x[i] += dx / n * step
+            H.y[i] += dy / n * step
+        sim.counters["broke_away"] = sim.counters.get("broke_away", 0) + 1
+        i0 = int(sd[0])
+        t = self.slipped_t.get(-1 - i0, -10 ** 9)
+        if sim.tick - t >= int(self.cfg.get("log_gap_ticks", 36)):
+            self.slipped_t[-1 - i0] = sim.tick
+            sim.log.ev("broke_away", a=i0, people=[int(q) for q in sd[1:]] or None, n=len(zs),
+                       x=round(float(H.x[i0])), y=round(float(H.y[i0])), night=bool(sim.is_night) or None,
+                       scout=bool(self.scouting[i0]) or None)
+        return True

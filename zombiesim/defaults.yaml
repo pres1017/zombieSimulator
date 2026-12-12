@@ -206,6 +206,24 @@ stealth:
   crowd_cell_n: 12                # this many in the same 100 m: seen as anyone would be
   wall_crowd: 3                   # this many pressing on a building: the door opens into them (and no scout goes)
   horde_cell_n: 15                # a walker whose way this tick crosses 100 m this thick with them stops there
+  # Breaking away: noticed by one or two of the slow undead in the open, the careful and able walk off
+  # instead of fighting. Chance = base + fit_w x fitness + stealth_w x stealth - per_extra for a second
+  # of them - per_person for each extra person - panic at fear 8+ + night, at most max_p.
+  evade:
+    enabled: true
+    max_n: 2                      # more of them than this within twice a fight's reach: no walking away
+    pace_ratio: 1.1               # the brisk pace they can keep, over their walk: none of them that fast
+    max_injury: 4.0               # hurt this badly: can't
+    min_fitness: 3.0              # nor this unfit
+    base: 0.45
+    fit_w: 0.03
+    stealth_w: 0.02
+    per_extra: 0.2
+    per_person: 0.1
+    panic: 0.15
+    night: 0.1
+    max_p: 0.85
+    step_m: 40.0                  # the distance they put between them
 
 # Scouting (scout.py): every 6 hours a holdout may send its stealthiest out to find something out.
 # Chances are per check, at night; by day times day_factor. Needs stealth.

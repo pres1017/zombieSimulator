@@ -53,7 +53,7 @@ MOMENT_WEIGHTS = {
     "warned_off": 4, "shot_stranger": 8, "mistaken": 12, "raid_repelled": 10, "held_off": 3,
     "went_to_turned": 12, "understands": 1,
     "shrugs_off": 6, "fever": 5, "sat_with": 8, "realises_bite": 6, "recognised_bite": 8,
-    "reached_refuge": 3, "refuge_fell": 14, "slipped_past": 2,
+    "reached_refuge": 3, "refuge_fell": 14, "slipped_past": 2, "broke_away": 2,
 }
 CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breach": 6, "learn": 0,
         "radio_help": 5, "raid_planned": 8, "new_leader": 6, "isolate": 6, "conceal": 3, "decoy": 25,
@@ -63,7 +63,7 @@ CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breac
         "rations": 6, "stole_food": 8, "food_missing": 8, "vote": 6, "rule": 4, "courting": 4,
         "breakdown": 4, "brawl": 6, "talked_down": 4, "together": 2, "breakup": 2,
         "turned_from_door": 6, "scratched": 8, "sniped": 8, "necrosis": 4, "warned_off": 4, "held_off": 6,
-        "understands": 2, "reached_refuge": 2, "slipped_past": 4}
+        "understands": 2, "reached_refuge": 2, "slipped_past": 4, "broke_away": 4}
 
 
 class Gazetteer:
@@ -901,6 +901,16 @@ def new_sentence(e: dict, nm, gz) -> str | None:
         who = "one of the undead" if n == 1 else f"{n} of the undead"
         when = " in the dark" if e.get("night") else ""
         return f"{nm(e['a'])} slips past {who}{when} without being seen" + (" (scouting)." if e.get("scout") else ".")
+    if k == "broke_away":
+        n = e.get("n", 1)
+        who = "one of the undead" if n == 1 else f"{n} of the undead"
+        ppl = [nm(e["a"])] + [nm(q) for q in (e.get("people") or [])]
+        names = ppl[0] if len(ppl) == 1 else ", ".join(ppl[:-1]) + " and " + ppl[-1]
+        verb = "back" if len(ppl) > 1 else "backs"
+        when = " in the dark" if e.get("night") else ""
+        walk = "walk" if len(ppl) > 1 else "walks"
+        tail = "before it can close" if n == 1 else "before they can close; they follow, too slow to catch up"
+        return f"{names} {verb} away from {who}{when} and {walk} off {tail}."
     if k == "errand":
         what = ERRAND_WHAT.get(e["what"], e["what"])
         ppl = e.get("people") or []

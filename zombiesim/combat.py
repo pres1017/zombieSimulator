@@ -133,6 +133,11 @@ def encounters(sim) -> None:
                         if len(zs) == 0:
                             sim.stealth.slipped(i, slipped)
                             continue
+                # one or two of the slow undead, and someone careful and able simply walks away (stealth.evade)
+                if stealth_on and len(close):
+                    if sim.stealth.break_away(side, zs[d <= 2 * cfg.contact_m]):
+                        in_fight.update(side)
+                        continue
                 # the dead coming at them across open ground: the armed get to shoot first
                 far = (d > cfg.contact_m) & (d <= reach)
                 if far.any():

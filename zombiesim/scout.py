@@ -257,7 +257,8 @@ class Scout:
             q0 = int(end["about"])
             for q in [p] + here:
                 if H.hh[q] == H.hh[q0]:
-                    sim.log.ev("grief", a=int(q), b=q0, news=found)
+                    if q != p:                                # the scout's own story already says it
+                        sim.log.ev("grief", a=int(q), b=q0, news=found)
                     H.fear[q] = min(10.0, float(H.fear[q]) + 1.5)
         elif e["why"] == "refuge" and found == "fallen":
             for q in [p] + here:
