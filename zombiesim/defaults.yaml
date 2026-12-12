@@ -524,6 +524,7 @@ mood:                             # strain, talk, fights, couples, breakdowns (m
   love_trust: 6.5                 # trust both ways before two people become a couple
   love: 0.06                      # weight of courting, per point of trust over 5.5
   breakup_trust: 4.0              # a couple parts when either's trust falls below this
+  together: true                  # a couple split between groups comes back together (one goes to the other)
 
 rule:                             # how a group is run (rule.py)
   enabled: true

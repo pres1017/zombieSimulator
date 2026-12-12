@@ -1869,6 +1869,9 @@ class Sim:
                 if g is None:
                     g = self.social.new_group("family", host, [q for q in self.people_in(b) if H.home[q] == b], base_b=b)
                 self.social.join(g.gid, p)
+                q = int(self.mood.partner[p]) if self.mood.on and self.mood.cfg.get("together", False) else -1
+                if q >= 0 and H.alive[q] and H.b[q] == b and H.group[q] != g.gid:
+                    self.social.join(g.gid, q)                # their partner, there with them, comes in too
         else:
             self.social.adjust(p, host, -1.5, "shut the door on me")
             self.intents.left_out(p, host, "shut the door on them")
@@ -2656,6 +2659,8 @@ class Sim:
             self._car_shelter()
         if self.tick % 12 == 4:
             self.mood.hourly()
+        if self.tick % 6 == 3:
+            self.mood.together()
         if self.tick % 36 == 20:
             self.mood.talk()
         if self.door_holders:

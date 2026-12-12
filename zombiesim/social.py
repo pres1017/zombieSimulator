@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import math
+
 import numpy as np
 
 from . import constants as K
@@ -252,6 +254,9 @@ class Social:
         g = self.groups[gid]
         g.members.append(i)
         H.group[i] = gid
+        if not hasattr(self, "joined"):
+            self.joined = {}
+        self.joined[int(i)] = self.sim.tick       # when they last threw in with a group (mood.together)
         if i != g.leader:
             H.action[i] = A_FOLLOW
         if log:
@@ -911,6 +916,11 @@ class Social:
         sim.log.ev("gate", a=i, g=g.gid, leader=L, bld=g.base_b, ok=ok, skill=round(skill, 1))
         if ok:
             self.join(g.gid, i)
+            mo = sim.mood
+            q = int(mo.partner[i]) if mo.on and mo.cfg.get("together", False) else -1
+            if q >= 0 and H.alive[q] and H.group[q] != g.gid and H.b[q] == H.b[i] and \
+                    math.hypot(float(H.x[q] - H.x[i]), float(H.y[q] - H.y[i])) < 60:
+                self.join(g.gid, q)                       # their partner, at the gate with them, comes in too
             for m in g.members:
                 if m != i:
                     self.adjust(i, m, 0.3, "let me in", quiet=True)

@@ -30,7 +30,7 @@ RAID_FAMILY_CAP = 14
 SHARED = {"help", "led_out", "raid", "raid_end", "raid_turn_back", "breach", "locked_away", "exiled", "gate", "took_in", "refused", "confess", "treated", "enclave",
           "left_behind", "waited_for", "found_child", "bond", "held_door", "errand_end", "fight", "clear", "clear_end",
           "special_down", "split", "cast_out", "challenge", "succession", "courting", "vote",
-          "brawl", "talked_down", "together", "breakup", "raid_repelled", "held_off"}
+          "brawl", "talked_down", "together", "breakup", "raid_repelled", "held_off", "with_partner"}
 
 SPECIAL_DOWN_SHARE = {"brute": 1.0, "howler": 0.7, "runner": 0.35, "lurker": 0.35}
 MOMENT_WEIGHTS = {
@@ -48,7 +48,7 @@ MOMENT_WEIGHTS = {
     "brute_breach": 5, "howl": 3, "bite_clean": 8,
     "rations": 3, "stole_food": 4, "food_missing": 4, "cast_out": 6, "split": 6,
     "rule": 4, "courting": 4, "challenge": 8, "vote": 2, "succession": 5,
-    "breakdown": 5, "brawl": 4, "talked_down": 4, "together": 4, "breakup": 3,
+    "breakdown": 5, "brawl": 4, "talked_down": 4, "together": 4, "breakup": 3, "with_partner": 3,
     "turned_from_door": 1.5, "scratched": 3, "scratch_clean": 5, "necrosis": 3, "amputation": 8, "sniped": 2,
     "warned_off": 4, "shot_stranger": 8, "mistaken": 12, "raid_repelled": 10, "held_off": 3,
     "went_to_turned": 12, "understands": 1,
@@ -61,7 +61,7 @@ CAPS = {"lure": 12, "treated": 10, "gate": 8, "took_in": 8, "refused": 4, "breac
         "gate_policy": 6, "rules": 3, "raid": 12, "walked_out": 5, "help": 16, "led_out": 12,
         "errand": 4, "errand_end": 8, "waited_for": 6, "owe": 2, "bond": 6, "grief": 6, "fight": 8, "clear_end": 6,
         "rations": 6, "stole_food": 8, "food_missing": 8, "vote": 6, "rule": 4, "courting": 4,
-        "breakdown": 4, "brawl": 6, "talked_down": 4, "together": 2, "breakup": 2,
+        "breakdown": 4, "brawl": 6, "talked_down": 4, "together": 2, "breakup": 2, "with_partner": 3,
         "turned_from_door": 6, "scratched": 8, "sniped": 8, "necrosis": 4, "warned_off": 4, "held_off": 6,
         "understands": 2, "reached_refuge": 2, "slipped_past": 4, "broke_away": 4}
 
@@ -697,7 +697,7 @@ BREAKDOWN = {"scream": "can't take any more and starts screaming, loud enough fo
 BRAWL_WHY = {"an insult": "over something said", "lashed out": "out of nowhere"}
 
 
-def mood_sentence(e: dict, k: str, bld, nm) -> str | None:
+def mood_sentence(e: dict, k: str, bld, nm, gz=None) -> str | None:
     """Strain, talk, fights, couples and breakdowns (mood.py)."""
     at = f" at {bld}" if bld else ""
     other = e.get("b")
@@ -713,6 +713,10 @@ def mood_sentence(e: dict, k: str, bld, nm) -> str | None:
         return f"{nm(other)} is close to breaking{at}; {nm(e['a'])} sits with them and talks them down."
     if k == "together":
         return f"{nm(e['a'])} and {nm(other)} are together now{at}."
+    if k == "with_partner":
+        frm = f" leaves {gz.building(e['left'])} and" if gz is not None and e.get("left") is not None \
+            and e.get("left") != e.get("bld") else ""
+        return f"{nm(e['a'])}{frm} goes to be with {nm(other)}{at}."
     if k == "breakup":
         return f"{nm(e['a'])} and {nm(other)} are finished; there's no trust left between them."
     if k == "grief" and e.get("heard") is not None:
@@ -891,7 +895,7 @@ def new_sentence(e: dict, nm, gz) -> str | None:
     s = rule_sentence(e, k, bld, nm, gz)
     if s is not None:
         return s
-    s = mood_sentence(e, k, bld, nm)
+    s = mood_sentence(e, k, bld, nm, gz)
     if s is not None:
         return s
     s = combat_sentence(e, k, bld, nm)

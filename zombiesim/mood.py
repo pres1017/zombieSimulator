@@ -354,6 +354,58 @@ class Mood:
         else:
             soc.adjust(i, j, -0.2, "turned them down", quiet=True)
 
+    def together(self) -> None:
+        """A couple who've ended up in different groups (one knocked on another gate, one was led out
+        without the other): one goes to the other (mood.together). The one who leads stays; otherwise
+        whoever moved last goes back; someone barred from the other's place takes their partner with them."""
+        if not self.on or not bool(self.cfg.get("together", False)):
+            return
+        sim = self.sim
+        H = sim.H
+        soc = sim.social
+        joined = getattr(soc, "joined", {})
+        if not hasattr(self, "rejoined"):
+            self.rejoined = {}
+        busy = sim.intents.of
+        for i in np.flatnonzero(self.partner >= 0).tolist():
+            j = int(self.partner[i])
+            if j < i or not (H.alive[i] and H.alive[j]) or H.mode[i] == M_ESCAPED or H.mode[j] == M_ESCAPED:
+                continue
+            gi, gj = int(H.group[i]), int(H.group[j])
+            if gi == gj or i in busy or j in busy:
+                continue
+            Gi, Gj = soc.groups.get(gi), soc.groups.get(gj)
+            if (Gi is not None and Gi.kind == "raid") or (Gj is not None and Gj.kind == "raid"):
+                continue                                  # out on a raid or a clearing: back soon
+            if sim.tick - self.rejoined.get(i, -10 ** 9) < sim.ticks_per_day:
+                continue
+            lead_i = Gi is not None and Gi.leader == i
+            lead_j = Gj is not None and Gj.leader == j
+            bar = sim.scarcity.barred_from
+            if Gj is not None and Gj.base_b >= 0 and bar(i, Gj.base_b):
+                mover, to = j, i                          # i can't go back there: j goes with i
+            elif Gi is not None and Gi.base_b >= 0 and bar(j, Gi.base_b):
+                mover, to = i, j
+            elif lead_i != lead_j:
+                mover, to = (j, i) if lead_i else (i, j)
+            elif gi < 0 or gj < 0:
+                mover, to = (i, j) if gi < 0 else (j, i)
+            else:
+                mover, to = (i, j) if joined.get(i, -1) >= joined.get(j, -1) else (j, i)
+            gt = int(H.group[to])
+            if gt < 0:
+                g = soc.new_group("band", to, [mover], what="together")
+                gt = g.gid
+            else:
+                soc.join(gt, mover, log=False)
+            H.decide_now[mover] = True
+            self.rejoined[i] = sim.tick
+            b = int(H.b[to])
+            if b >= 0 and H.b[mover] == b:
+                continue                                  # under the same roof already: no journey to tell
+            sim.log.ev("with_partner", a=int(mover), b=int(to), g=gt, bld=b if b >= 0 else None,
+                       left=int(H.b[mover]) if H.b[mover] >= 0 else None)
+
     def daily(self) -> None:
         """Couples whose trust has gone part."""
         if not self.on:

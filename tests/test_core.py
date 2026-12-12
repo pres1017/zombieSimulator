@@ -2317,6 +2317,23 @@ def _evade(s, seed: int, n: int = 1, cond: float = 0.4, runner: bool = False, in
     return ok
 
 
+def test_a_couple_split_between_groups_comes_back_together():
+    s = small_sim()
+    H, soc, mood = s.H, s.social, s.mood
+    adults = np.flatnonzero(~H.dependent & (H.age >= 25) & (H.age <= 40))
+    i, j, x, y = (int(v) for v in adults[:4])
+    s.move_inside(i, 0)
+    s.move_inside(x, 0)
+    s.move_inside(j, 1)
+    s.move_inside(y, 1)
+    g1 = soc.new_group("band", i, [x], base_b=0)
+    s.tick += 1
+    g2 = soc.new_group("band", y, [j], base_b=1)     # j joined y's group last
+    mood.partner[i], mood.partner[j] = j, i
+    mood.together()
+    assert H.group[j] == g1.gid and H.group[i] == g1.gid    # j goes to i, who leads
+
+
 def test_grief_waits_until_word_reaches_them():
     from zombiesim.constants import D_KILLED
     s = small_sim()
