@@ -176,13 +176,15 @@ class Stealth:
         from .zombies import gait, pace
         H, Z = sim.H, sim.Z
         sd = np.asarray(side)
-        if not ((H.aware[sd] & (H.mode[sd] == M_WALK) & (H.knows_sound_rule[sd] | self.scouting[sd])).all()):
+        fleeing = (H.action[sd] == A_FLEE) & bool(ev.get("fleeing", False))     # running for it already
+        if not ((H.aware[sd] & (H.mode[sd] == M_WALK) & (H.knows_sound_rule[sd] | self.scouting[sd] | fleeing)).all()):
             return False
         if np.isin(H.action[sd], (A_FIGHT, A_GUARD, A_HELP, A_APPROACH, A_RAID)).any():
             return False
+        laden = (H.food[sd] + H.water[sd] > float(self.cfg.get("load_days", 6.0))).any()
+        laden_p = ev.get("laden_p")             # a load costs this much of the chance; unset: a load rules it out
         if (H.fitness[sd] < float(ev.get("min_fitness", 3.0))).any() or \
-                (H.injury[sd] >= float(ev.get("max_injury", 4.0))).any() or \
-                (H.food[sd] + H.water[sd] > float(self.cfg.get("load_days", 6.0))).any():
+                (H.injury[sd] >= float(ev.get("max_injury", 4.0))).any() or (laden and laden_p is None):
             return False
         if (sim.actions.tow[sd] >= 0).any() or np.isin(sim.actions.tow, sd).any():
             return False                                  # someone to carry or lead along: no slipping off
@@ -196,6 +198,8 @@ class Stealth:
         p = (float(ev.get("base", 0.45)) + float(ev.get("fit_w", 0.03)) * float(H.fitness[sd].min())
              + float(ev.get("stealth_w", 0.02)) * float(self.level(sd).min())
              - float(ev.get("per_extra", 0.2)) * (len(zs) - 1) - float(ev.get("per_person", 0.1)) * (len(sd) - 1))
+        if laden:
+            p -= float(laden_p)
         if float(H.fear[sd].max()) >= 8.0:
             p -= float(ev.get("panic", 0.15))            # blind panic: they run, but not well
         if sim.is_night:
