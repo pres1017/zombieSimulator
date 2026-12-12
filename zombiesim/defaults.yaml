@@ -288,6 +288,8 @@ infection:
   bite_infect_prob: 0.99        # a bite that doesn't carry it: hurt, terrified, and fine
   scratch_infect_prob: 0.5      # nails rather than teeth: carries it half the time...
   scratch_dirty: 0.3            # ...and goes bad (an ordinary infection) this often
+  scratch_wise: true            # medics, and anyone who has seen a scratch turn someone, know a scratch can carry it...
+  scratch_wise_medical: 7       # ...medical skill this high
   bite_dirty: 0.2
 
 humans:

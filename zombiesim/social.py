@@ -54,6 +54,7 @@ class Group:
     leader0: int = -1
     raided: bool = False
     haul: float = 0.0
+    hens: int = 0                 # raid party: hens carried home (the combat log)
     why_back: str = ""            # why they turned back without raiding
     turn_tick: int = -1
     detours: int = 0
@@ -737,6 +738,7 @@ class Social:
         sim.counters["raids"] += 1
         raid.raided = True
         raid.haul = took_food
+        raid.hens = hens
         raid.raid_state = "returning"
         raid.turn_tick = sim.tick
         # head home
@@ -840,7 +842,7 @@ class Social:
             return
         sim.log.ev("raid_end", g=g.parent, a=g.leader, bld=g.target_b, outcome=outcome,
                    why=g.why_back or None, party=alive, lost=lost or None,
-                   food=round(g.haul) if g.raided else None,
+                   food=round(g.haul) if g.raided else None, hens=getattr(g, "hens", 0) or None,
                    hours=round((sim.tick - g.created) * sim.dt_min / 60), **extra)
 
     def raid_returned(self, raid: Group) -> None:

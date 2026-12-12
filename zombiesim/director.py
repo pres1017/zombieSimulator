@@ -30,7 +30,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from .miner import (in_room, MOMENT_WEIGHTS, temperament, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
+from .miner import (singular, in_room, MOMENT_WEIGHTS, temperament, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
                     new_sentence)
 
 # read once, then only for the cast
@@ -542,7 +542,7 @@ class Director:
 
     # ------------------------------------------------------------ telling
     def sentence(self, e) -> str | None:
-        s = self._sentence(e)
+        s = singular(self._sentence(e))
         # logs from older builds: "a house in 5 km south of Drane"
         return re.sub(r" in (\d+ km )", r" \1", s) if s else s
 
@@ -560,6 +560,8 @@ class Director:
         if k == "bitten":
             return f"{n(a)} is bitten{in_room(e)}{(' at ' + bld) if bld else ''}."
         if k == "turned":
+            if e.get("scratch"):
+                return f"It was more than a scratch: {n(a)} dies{in_room(e)} and gets back up."
             return f"{n(a)} dies{in_room(e)} and gets back up."
         if k == "escaped":
             return f"{n(a)} crosses the county line ({e.get('exit')}) and is gone."

@@ -2100,15 +2100,18 @@ class Sim:
                                  dirty=float(cfg.get("scratch_dirty", 0.4)))
             self.counters["scratches"] = self.counters.get("scratches", 0) + 1
             carries = self.rng.random() < float(cfg.get("scratch_infect_prob", 0.5))
+            # who knows better: a nurse or a doctor, or anyone who has watched a scratch turn someone
+            wise = bool(cfg.get("scratch_wise", False)) and (float(H.medical[p]) >= float(cfg.get("scratch_wise_medical", 7))
+                                                             or p in getattr(self, "seen_scratch_turn", ()))
             self.log.ev("scratched", a=p, z=int(z), bld=int(H.b[p]) if H.b[p] >= 0 else None, part=PARTS[k],
                         x=round(float(H.x[p])), y=round(float(H.y[p])),
-                        zp=int(self.Z.person[z]) if z >= 0 and self.Z.person[z] >= 0 else None)
+                        zp=int(self.Z.person[z]) if z >= 0 and self.Z.person[z] >= 0 else None, wise=wise or None)
             H.fear[p] = min(10.0, float(H.fear[p]) + 3)
             H.aware[p] = True
             H.decide_now[p] = True
             if not carries:
                 return
-            self._infect(p, z, cfg, knows=False, how="scratch")
+            self._infect(p, z, cfg, knows=wise, how="scratch")
             return
         if self.rng.random() >= float(cfg.get("bite_infect_prob", 1.0)):
             # torn skin and blood, but this one doesn't carry it: they won't know that for hours
@@ -2390,7 +2393,12 @@ class Sim:
                 self.Z.state[z] = Z_CONTAINED
             self.log.ev("turned", a=p, z=z, bld=b if b >= 0 else None, contained=iso or None,
                         x=round(x), y=round(y), bitten_at=int(H.bitten_tick[p]), room=room,
-                        put_down_by=watcher if watcher >= 0 else None)
+                        put_down_by=watcher if watcher >= 0 else None,
+                        scratch=bool(H.scratched_tick[p] == H.bitten_tick[p]) or None)
+            if H.scratched_tick[p] == H.bitten_tick[p] and b >= 0 and self.cfg.infection.get("scratch_wise", False):
+                if not hasattr(self, "seen_scratch_turn"):
+                    self.seen_scratch_turn = set()
+                self.seen_scratch_turn.update(int(q) for q in self.people_in(b))   # they won't call one "only a scratch" again
             if watcher >= 0:
                 # they knew it was coming, and were ready: it goes down as it gets up
                 combat.put_down(self, [z], {}, [], b if was_inside else -1)
@@ -2690,7 +2698,9 @@ class Sim:
                     caller = L
                     # the youngest with a radio makes the call
                     self.help_calls.append({"tick": self.tick, "caller": caller, "b": b})
-                    self.log.ev("radio_help", a=caller, bld=b, zombies_near=int(self.z_far[c]))
+                    self._unanswered = getattr(self, "_unanswered", {})
+                    n = self._unanswered[b] = self._unanswered.get(b, 0) + 1    # reset when someone comes
+                    self.log.ev("radio_help", a=caller, bld=b, zombies_near=int(self.z_far[c]), again=n if n > 1 else None)
                     for p in np.flatnonzero(H.alive & H.aware & (H.radio >= 2)):
                         if p != caller and H.group[p] != g.gid:
                             H.decide_now[p] = True

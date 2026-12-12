@@ -576,6 +576,7 @@ class Actions:
                 continue
             H.floor[v] = H.floor[i]
         sim.log.ev("help", a=i, bld=int(H.b[i]), people=list(map(int, vuln)), g=g.gid)
+        getattr(sim, "_unanswered", {}).pop(int(H.b[i]), None)     # someone came: the radio was heard
         self.band_origin = getattr(self, "band_origin", {})
         self.band_origin[g.gid] = int(H.b[i])
         self._flee(i)

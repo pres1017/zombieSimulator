@@ -14,6 +14,7 @@ from __future__ import annotations
 import gzip
 import json
 import math
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -132,6 +133,16 @@ RAID_WHY = {
 }
 
 
+def _nth(n: int) -> str:
+    return {2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth"}.get(n, f"{n}th")
+
+
+def _and(xs) -> str:
+    """'a', 'a and b', 'a, b and c' (empty parts dropped)."""
+    xs = [x for x in xs if x]
+    return " and ".join([", ".join(xs[:-1]), xs[-1]]) if len(xs) > 1 else (xs[0] if xs else "")
+
+
 def raid_end_text(e, nm, bld) -> str:
     """How a raid ended, as one line. Shared with the viewer."""
     o = e.get("outcome")
@@ -145,8 +156,10 @@ def raid_end_text(e, nm, bld) -> str:
     if o == "home":
         food = e.get("food") or 0
         gone = " Nobody is there to come back to." if e.get("home_gone") else ""
+        hens = e.get("hens") or 0
+        got = _and([f"{food} days of food" if food >= 1 else "", f"{hens} hens" if hens else ""])
         return (f"The raid on {bld} gets home after {e.get('hours')} hour{'' if e.get('hours') == 1 else 's'}"
-                + (f" with {food} days of food." if food >= 1 else ", with almost nothing.") + died + gone)
+                + (f" with {got}." if got else ", with almost nothing.") + died + gone)
     if o == "home_empty":
         return f"The raid on {bld} comes home empty-handed ({RAID_WHY.get(e.get('why'), 'turned back')})." + died
     if o == "wiped_out":
@@ -345,13 +358,30 @@ def in_room(e: dict) -> str:
     return f" in {r}" if bare else f" in the {r}"
 
 
+ONE = [(re.compile(r"(?<![\d.,])1 (people|persons)\b"), "1 person"), (re.compile(r"(?<![\d.,])1 others\b"), "1 other"),
+       (re.compile(r"(?<![\d.,])1 (days|hours|hens|doses|liters|rounds|shots)\b"), lambda m: "1 " + m.group(1)[:-1])]
+
+
+def singular(s):
+    """'1 people' -> '1 person', '1 others' -> '1 other', '1 days' -> '1 day' (counts filled in by f-strings)."""
+    if not s or "1 " not in s:
+        return s
+    for rx, rep in ONE:
+        s = rx.sub(rep, s)
+    return s
+
+
 def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
+    return singular(_sentence_raw(e, me, gz, names))
+
+
+def _sentence_raw(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     k = e["k"]
     nm = lambda p: names.get(p, f"#{p}")  # noqa: E731
     other = e.get("b")
     bld = gz.building(e.get("bld")) if "bld" in e else None
     if k == "start":
-        return f"An ambulance brings {nm(e['a'])} into {bld} with a fever and a bite on his forearm."
+        return f"An ambulance brings {nm(e['a'])} into {bld} with a fever and a bite on their forearm."
     if k == "aware":
         return f"Realizes something is very wrong ({e.get('how')})."
     if k == "decide":
@@ -363,7 +393,10 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     if k == "bitten":
         return f"BITTEN{in_room(e)}{(' at ' + bld) if bld else ''}. (Hidden timer: {e.get('timer_min')} minutes.)" if e["a"] == me else None
     if k == "turned":
-        return f"Dies{in_room(e)} and gets back up." if e["a"] == me else None
+        if e["a"] != me:
+            return None
+        return (f"It was more than a scratch: dies{in_room(e)} and gets back up." if e.get("scratch")
+                else f"Dies{in_room(e)} and gets back up.")
     if k == "death":
         return f"DIES: {e['cause']}, {gz.place(e['x'], e['y'])}{(' (' + bld + ')') if bld else ''}." if e["a"] == me else None
     if k == "escaped":
@@ -411,7 +444,11 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     if k == "raid_end":
         return raid_end_text(e, nm, bld)
     if k == "raid":
-        return f"The raid on {bld}: they take {e.get('food')} days of food, {e.get('hens')} hens, the medicine." + (f" {len(e['killed'])} killed." if e.get("killed") else " Nobody is shot.")
+        took = [f"{e['food']} days of food" if e.get("food") else "", f"{e['hens']} hens" if e.get("hens") else "",
+                "the medicine" if e.get("meds") else ""]
+        took = [t for t in took if t]
+        what = f"they take {_and(took)}" if took else "there's nothing worth taking"
+        return f"The raid on {bld}: {what}." + (f" {len(e['killed'])} killed." if e.get("killed") else " Nobody is shot.")
     if k == "walked_out":
         return f"{nm(e['a'])} walks out over the raid."
     if k == "trust":
@@ -495,7 +532,8 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     if k == "treated":
         return f"{nm(e['a'])} treats {nm(other)}'s wounds at {bld}."
     if k == "wound_infected":
-        return "The wound goes bad."
+        part = e.get("part")
+        return f"The wound in the {part.replace('_', ' ')} goes bad." if part else "The wound goes bad."
     if k == "lure":
         return "Pulls the cord on a string of cans to draw the undead away."
     if k == "harvest_start":
@@ -507,7 +545,11 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     if k == "bunker":
         return "Climbs down into the bunker and closes the hatch."
     if k == "radio_help":
-        return "Calls for help on the radio."
+        n = e.get("again") or 1
+        if n == 1:
+            return "Calls for help on the radio."
+        return "Calls for help on the radio again; nobody came the last time." if n == 2 else \
+            f"Calls for help on the radio again, the {_nth(n)} time; nobody has come."
     if k == "decoy":
         return f"Drives at the horde with the horn held down and leads it toward {e.get('exit')}."
     if k == "group_formed" and e["a"] == me:
@@ -753,6 +795,9 @@ def combat_sentence(e: dict, k: str, bld, nm) -> str | None:
         return f"{nm(e['a'])} comes up on {bld or 'the house'}, sees {e.get('n')} of the undead around it, and turns back."
     if k == "scratched":
         part = {"head": "face", "torso": "chest"}.get(e.get("part"), e.get("part", "arm"))
+        if e.get("wise"):
+            return (f"One of the undead claws {nm(e['a'])} across the {part}{at}. Only a scratch, "
+                    f"but they know what a scratch can do.")
         return (f"One of the undead claws {nm(e['a'])} across the {part}{at}: a scratch, not a bite. "
                 f"They tell themselves that's different.")
     if k == "scratch_clean":
@@ -1008,6 +1053,8 @@ def new_sentence(e: dict, nm, gz) -> str | None:
         if k == "horde_moved":
             h_ = e.get("hours") or 0
             dur = f"over {h_ / 24:.0f} days" if h_ >= 48 else f"in {h_} hours"
+            if e["frm"] == e["to"]:
+                return f"Horde {e['h']} ({e['n']}) shifts {e['km']} km through {e['to']} {dur}{why}."
             return f"Horde {e['h']} ({e['n']}) moves {e['km']} km from {e['frm']} to {e['to']} {dur}{why}."
         if k == "horde_siege":
             return f"{e['n']} of {h} press on {e.get('name') or bld}, with {e['inside']} people inside{why}."
