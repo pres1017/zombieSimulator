@@ -1156,9 +1156,11 @@ def fold_repeats(items: list, clock=None) -> list:
         if how == "people" and len(who) > 1:
             o["text"] = o["text"].rstrip(".") + f", the first of {n + 1} treatments for {len(who)} people {until}."
             continue
+        txt = o["text"].rstrip(".")
+        if txt.endswith(")"):                     # "(0.1 days)": one set of brackets, not two
+            o["text"] = txt[:-1] + f"; and {n} more like it, {until})."
         else:
-            tail = f" (and {n} more like it, {until})"
-        o["text"] = o["text"].rstrip(".") + tail + "."
+            o["text"] = txt + f" (and {n} more like it, {until})."
     return out
 
 
