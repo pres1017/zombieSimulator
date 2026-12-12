@@ -253,7 +253,10 @@ hours. Now:
   again for two hours.
 
 `zombiesim mine --person N` folds any remaining quick back-and-forth into one
-line ("Goes back and forth (flee / stay), 5 times, until 18:20"). With
+line ("Goes back and forth (flee / stay), 5 times, until 18:20"). It and the director also
+fold repeats: the same run for water, the same patient's dressings, the same daily grudge
+become one line with how many more and until when ("...the first of 103 treatments for 40
+people through day 38"). With
 `mind.enabled=false` decisions are made exactly as before, byte for byte.
 
 **Not knowing what they are** (`know.py`, `know:` in the config). Understanding
@@ -488,7 +491,9 @@ be answered with fists: both are hurt, the room turns on whoever started it, and
 shouting carries outside to the undead. Rarely, from someone violent and at the end of
 their rope, a gun comes out. Two unattached adults who have come to trust each
 other become a couple, and part when the trust is gone; losing a partner is the
-worst shock there is. Past a breaking point, set higher the more nerve they have,
+worst shock there is. A couple stays together (`mood.together`): taken in or let in at a
+gate, a partner there with them comes in too, and a couple who still end up in
+different groups come back together, the one who leads staying put (`with_partner`). Past a breaking point, set higher the more nerve they have,
 someone can snap. They may have a screaming fit that draws the undead, walk out alone,
 shut down for half a day, eat three days of the group's stores in a night, or go for
 the person they trust least. Only the moments worth a story are logged: `brawl`,
@@ -968,6 +973,16 @@ runner or anything as quick as they are (the newly risen, still whole), not lade
 hurt or with someone in tow, and not if they came out to fight. The chance (about half for
 one, less for two, less again for each extra person in the party, more in the dark, less
 in a panic) grows with fitness and stealth. The undead still follow, slowly.
+
+**News of a death** (`news.py`, `news:`). Only those there when someone dies know at
+once. Their family, partner and friends elsewhere grieve when word reaches them: from
+someone in the same building who knows (who can then tell the next), by coming to where
+it happened, or from a scout sent to look; some never hear. The line says who told them
+and how long ago it was.
+
+**What a scratch means** (`infection.scratch_wise`). Most people tell themselves a
+scratch isn't a bite. Medics (skill 7+), and anyone who has watched a scratch turn
+someone, know better: when one carries it, they know.
 
 **Scouting** (`scout.py`, `scout:`). Every six hours a holdout may send its stealthiest
 (family goes after family, even the less able) out on foot to find something out: where a

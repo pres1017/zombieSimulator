@@ -30,7 +30,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from .miner import (singular, in_room, MOMENT_WEIGHTS, temperament, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
+from .miner import (fold_repeats, singular, in_room, MOMENT_WEIGHTS, temperament, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
                     new_sentence)
 
 # read once, then only for the cast
@@ -612,6 +612,7 @@ class Director:
             lines = self._fold_debts(lines, story["beats"])
             lines = self._fold_fights(lines, story["beats"])
             lines = self._fold_routine(lines, story["beats"])
+            lines = self._fold_repeats(lines, story["beats"])
             turn = ch["turn"]
             why = None
             if turn is not None:
@@ -681,6 +682,26 @@ class Director:
                 flush()
                 out.append(i)
         flush()
+        return out
+
+    def _fold_repeats(self, lines: list, beats: dict) -> list:
+        """The same chore or treatment over and over, with other things between: the first, and how many more."""
+        def free(i):          # no link worth keeping: none, or only back to their own errand
+            return all(w.startswith("the errand") for w in beats[i]["because"])
+        items = [{"t": self.ev[i]["t"], "k": self.ev[i]["k"], "text": beats[i]["text"], "e": self.ev[i], "i": i}
+                 for i in lines if free(i)]
+        keep = {it["i"]: it["text"] for it in fold_repeats(items, self.gz.clock)}
+        out = []
+        for i in lines:
+            if not free(i):
+                out.append(i)
+            elif i in keep:
+                if keep[i] != beats[i]["text"]:
+                    beats[i]["because"] = []          # one line for many errands: no single one to point back to
+                beats[i]["text"] = keep[i]
+                out.append(i)
+            else:
+                beats.pop(i, None)
         return out
 
     def _routine_text(self, run: list, t0: int, t1: int) -> str:

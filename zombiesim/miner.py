@@ -1102,6 +1102,66 @@ def collapse_doors(items: list, pid: int, names: dict, gz) -> list:
     return out
 
 
+def _repeat_key(e: dict):
+    """What makes a line a repeat of an earlier one (fold_repeats), and how to fold it:
+    'count' (say how many more), 'people' (and how many people in all), 'drop' (say nothing)."""
+    k = e["k"]
+    what = e.get("what")
+    if k == "errand" and what in ("water", "food"):
+        return ("errand", e.get("bld"), what), "count"
+    if k == "errand_end" and what in ("water", "food") and e.get("outcome") in ("back", None):
+        return ("errand_end", e.get("a"), what), "count"
+    if k == "errand_end" and e.get("outcome") == "overdue":
+        return ("overdue", e.get("a")), "drop"
+    if k == "treated":
+        return ("treated", e.get("a"), e.get("bld")), "people"
+    if k == "owe" and e.get("why") == "treated my wound":
+        return ("owe_treated", e.get("b")), "drop"
+    if k == "trust":
+        return ("trust", e.get("a"), e.get("b"), e.get("why")), "count"
+    if k == "left_behind":
+        return ("left_behind", e.get("a"), e.get("b")), "drop"
+    if k == "car_shelter":
+        return ("car_shelter", e.get("v")), "drop"
+    return None, None
+
+
+REPEAT_GAP = {"count": 3 * 288, "people": 5 * 288, "drop": 5 * 288}
+
+
+def fold_repeats(items: list, clock=None) -> list:
+    """The same chore, the same treatment, the same grudge, over and over: the first line, with how
+    many more like it and until when; the rest dropped. Items are {t, k, text, e} in time order."""
+    out, first = [], {}
+    for it in items:
+        key, how = _repeat_key(it["e"])
+        if key is None:
+            out.append(it)
+            continue
+        j = first.get(key)
+        if j is not None and it["t"] - out[j]["_last"] <= REPEAT_GAP[how]:
+            o = out[j]
+            o["_last"] = it["t"]
+            o["_more"] += 1
+            o["_who"].add(it["e"].get("b"))
+            continue
+        first[key] = len(out)
+        out.append({**it, "_last": it["t"], "_more": 0, "_how": how, "_who": {it["e"].get("b")}})
+    for o in out:
+        n = o.pop("_more", 0)
+        last, how, who = o.pop("_last", None), o.pop("_how", None), o.pop("_who", None)
+        if not n or how == "drop":
+            continue
+        until = "through " + (" ".join(clock(last).split()[:2]) if clock else f"day {int(last // 288)}")
+        if how == "people" and len(who) > 1:
+            o["text"] = o["text"].rstrip(".") + f", the first of {n + 1} treatments for {len(who)} people {until}."
+            continue
+        else:
+            tail = f" (and {n} more like it, {until})"
+        o["text"] = o["text"].rstrip(".") + tail + "."
+    return out
+
+
 def collapse_dither(items: list, gz) -> list:
     """Fold a quick back-and-forth between the same few choices (run, go back, run again) into one line."""
     out, run = [], []
@@ -1166,7 +1226,7 @@ def print_life(run_dir: Path, pid: int) -> None:
         s = _sentence(e, pid, gz, names)
         if s:
             items.append({"t": e["t"], "k": e["k"], "text": s, "e": e})
-    for it in collapse_dither(collapse_doors(items, pid, names, gz), gz):
+    for it in fold_repeats(collapse_dither(collapse_doors(items, pid, names, gz), gz), gz.clock):
         print(f"  {gz.clock(it['t'])}  {it['text']}")
     if kills_day:
         print("  kills by day: " + ", ".join(f"day {d}: {n}" for d, n in sorted(kills_day.items())))

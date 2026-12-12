@@ -2334,6 +2334,22 @@ def test_a_couple_split_between_groups_comes_back_together():
     assert H.group[j] == g1.gid and H.group[i] == g1.gid    # j goes to i, who leads
 
 
+def test_the_same_chore_over_and_over_is_one_line():
+    from zombiesim.miner import fold_repeats
+    items = []
+    for d in range(10):
+        items.append({"t": d * 288, "k": "errand", "text": "Ann goes out for water.",
+                      "e": {"k": "errand", "what": "water", "bld": 5, "a": 1}})
+        items.append({"t": d * 288 + 5, "k": "treated", "text": "Ann treats Bo's wounds.",
+                      "e": {"k": "treated", "a": 1, "b": 10 + d % 3, "bld": 5}})
+    items.append({"t": 3000, "k": "bitten", "text": "Ann is bitten.", "e": {"k": "bitten", "a": 1}})
+    out = fold_repeats(items)
+    assert [o["text"] for o in out] == [
+        "Ann goes out for water (and 9 more like it, through day 9).",
+        "Ann treats Bo's wounds, the first of 10 treatments for 3 people through day 9.",
+        "Ann is bitten."]
+
+
 def test_grief_waits_until_word_reaches_them():
     from zombiesim.constants import D_KILLED
     s = small_sim()
