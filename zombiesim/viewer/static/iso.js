@@ -126,7 +126,7 @@ function renderTilted() {
   g.fillStyle = OFFMAP; g.fillRect(0, 0, c.width, c.height);
   groundT(g);
   g.imageSmoothingEnabled = true;
-  g.drawImage(S.base, S.fx0, S.fy0, S.fx1 - S.fx0, S.fy1 - S.fy0);
+  drawBaseImage(g);
   const L = S.L = lightAt(S.tick), dark = L.night;
   if (!S.A || S.A.t < 0) { applyLight(g, L); return; }
   const f = frac();

@@ -438,8 +438,9 @@ const GROUND = "#66704a", OFFMAP = "#262a22", TOWN_GROUND = "rgba(150,138,112,0.
 // the water's edge, traced cell by cell over the softened grid (marching squares, clipped polygons)
 function waterPath(g, F, thr) {
   const m = S.meta, nx = m.water_nx, ny = m.water_ny, cw = m.width / nx, ch = m.height / ny;
-  const x0 = Math.max(0, Math.floor((S.view.cx - S.W / 2 / S.view.s) / cw - 1)), x1 = Math.min(nx - 2, Math.ceil((S.view.cx + S.W / 2 / S.view.s) / cw));
-  const y0 = Math.max(0, Math.floor((S.view.cy - S.H / 2 / S.view.s) / ch - 1)), y1 = Math.min(ny - 2, Math.ceil((S.view.cy + S.H / 2 / S.view.s) / ch));
+  const [wx0, wy0, wx1, wy1] = baseBounds(0);          // the part of the map the base covers
+  const x0 = Math.max(0, Math.floor(wx0 / cw - 1)), x1 = Math.min(nx - 2, Math.ceil(wx1 / cw));
+  const y0 = Math.max(0, Math.floor(wy0 / ch - 1)), y1 = Math.min(ny - 2, Math.ceil(wy1 / ch));
   g.beginPath();
   const cx = [0, 1, 1, 0], cy = [0, 0, 1, 1];
   for (let iy = y0; iy <= y1; iy++) for (let ix = x0; ix <= x1; ix++) {
@@ -473,24 +474,76 @@ function drawWaterVector(g) {
 // the map underneath: drawn flat, and redrawn only when the view moves. Tilted, it covers the part
 // of the flat map the tilted screen shows (fx0..fx1, fy0..fy1, bigger than the screen), at a
 // resolution capped so the canvas stays a sane size
+// Panning keeps the base: the first time the view pans off it, it is drawn again with a margin
+// round the view; then it is only shifted until the view leaves the margin, and when it does, what
+// is still good is copied across pixel for pixel and only the strips newly in view are drawn.
+// S.baseAt holds the view it was drawn for and the flat-screen rect it covered then.
 function drawBase() {
-  const tilted = S.k > 0;
-  const key = [S.view.cx, S.view.cy, S.view.s, S.W, S.H, S.k, S.k ? S.heading : 0].join(",");
-  if (key === S.baseKey && S.base) return;
-  S.baseKey = key;
-  if (!S.base) S.base = document.createElement("canvas");
-  const c = S.base;
-  const g = c.getContext("2d");
-  if (tilted) {
-    const bw = S.fx1 - S.fx0, bh = S.fy1 - S.fy0;
-    const bs = Math.min(S.dpr, Math.sqrt(9e6 / (bw * bh)));
-    S.baseScale = bs;
-    c.width = Math.round(bw * bs); c.height = Math.round(bh * bs);
-    g.setTransform(bs, 0, 0, bs, -S.fx0 * bs, -S.fy0 * bs);
-  } else {
-    c.width = Math.round(S.W * S.dpr); c.height = Math.round(S.H * S.dpr);
-    g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  const tilted = S.k > 0, s = S.view.s;
+  const key = [S.view.s, S.W, S.H, S.k, S.k ? S.heading : 0].join(",");
+  const B0 = S.baseAt;
+  let ox = 0, oy = 0;
+  if (key === S.baseKey && S.base && B0) {
+    ox = B0.x0 + (B0.cx - S.view.cx) * s; oy = B0.y0 + (S.view.cy - B0.cy) * s;      // its corner now
+    if (S.fx0 >= ox && S.fy0 >= oy && S.fx1 <= ox + (B0.x1 - B0.x0) && S.fy1 <= oy + (B0.y1 - B0.y0)) return;
   }
+  // the margin only when the view has panned (a zoom or a turn redraws at once, at the screen's size)
+  const panned = key === S.baseKey && !!S.base && !!B0;
+  S.baseKey = key;
+  const keep = [S.fx0, S.fy0, S.fx1, S.fy1];
+  const bw0 = S.fx1 - S.fx0, bh0 = S.fy1 - S.fy0;
+  // the resolution the view alone would get; the margin adds pixels rather than blurring the ground
+  const bs = tilted ? Math.min(S.dpr, Math.sqrt(9e6 / (bw0 * bh0))) : S.dpr;
+  // a margin of up to a quarter each side, within a pixel budget (much bigger and the browser stops
+  // keeping the canvas on the GPU, and every frame pays to draw it)
+  const mf = panned ? Math.max(0, Math.min(0.25, (Math.sqrt(7.5e6 / (bs * bs * bw0 * bh0)) - 1) / 2)) : 0;
+  const mx = bw0 * mf, my = bh0 * mf;
+  let x0 = S.fx0 - mx, y0 = S.fy0 - my;
+  // panned: on the old base's pixel grid, so its pixels copy across exactly
+  if (panned) { x0 = ox + Math.floor((x0 - ox) * bs) / bs; y0 = oy + Math.floor((y0 - oy) * bs) / bs; }
+  const pw = Math.ceil((S.fx1 + mx - x0) * bs), ph = Math.ceil((S.fy1 + my - y0) * bs);
+  const old = S.base;
+  const c = panned ? (S.baseSpare || document.createElement("canvas")) : (S.base || document.createElement("canvas"));
+  c.width = pw; c.height = ph;
+  const g = c.getContext("2d");
+  S.baseScale = bs;
+  S.baseAt = { cx: S.view.cx, cy: S.view.cy, x0, y0, x1: x0 + pw / bs, y1: y0 + ph / bs };
+  // what has to be drawn, in the new base's pixels: all of it, or what the old one doesn't cover
+  let strips = [[0, 0, pw, ph]];
+  if (panned) {
+    const ax = Math.round((ox - x0) * bs), ay = Math.round((oy - y0) * bs);
+    const bx = ax + old.width, by = ay + old.height;
+    if (ax < pw && ay < ph && bx > 0 && by > 0) {
+      g.drawImage(old, ax, ay);
+      const my0 = Math.max(0, ay), my1 = Math.min(ph, by);
+      strips = [[0, 0, pw, my0], [0, my1, pw, ph], [0, my0, Math.max(0, ax), my1], [Math.min(pw, bx), my0, pw, my1]]
+        .filter((r) => r[2] > r[0] && r[3] > r[1]);
+    }
+    S.baseSpare = old;
+    S.base = c;
+  } else S.base = c;
+  try {
+    for (const [a, b, e, f] of strips) {
+      g.save();
+      if (strips.length > 1 || panned) { g.beginPath(); g.rect(a, b, e - a, f - b); g.clip(); }
+      g.setTransform(bs, 0, 0, bs, -x0 * bs, -y0 * bs);
+      // culled as if the whole base were drawn (what reaches into a strip from outside it must
+      // still be drawn), clipped to the strip so only its pixels are filled
+      S.fx0 = x0; S.fy0 = y0; S.fx1 = x0 + pw / bs; S.fy1 = y0 + ph / bs;
+      drawBaseLayers(g);
+      g.restore();
+    }
+  } finally { [S.fx0, S.fy0, S.fx1, S.fy1] = keep; }
+}
+// the base where the view is now: flat, pixel for pixel; tilted, through the ground's transform
+function drawBaseImage(g) {
+  const B = S.baseAt, s = S.view.s;
+  const x = B.x0 + (B.cx - S.view.cx) * s, y = B.y0 + (S.view.cy - B.cy) * s;
+  if (S.k > 0) { g.drawImage(S.base, x, y, B.x1 - B.x0, B.y1 - B.y0); return; }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.drawImage(S.base, Math.round(x * S.dpr), Math.round(y * S.dpr));
+}
+function drawBaseLayers(g) {
   const m = S.meta, s = S.view.s;
   g.fillStyle = OFFMAP; g.fillRect(S.fx0, S.fy0, S.fx1 - S.fx0, S.fy1 - S.fy0);
   if (S.polyPtr) drawGroundLayer(g);       // the ground, fields, yards and lots (terrain.js)
@@ -592,8 +645,8 @@ function drawBase() {
         const inSet = set === null ? !B_RES.has(t) && !B_INST.has(t) : set.has(t);
         if (!inSet) continue;
         const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
-        if (!inV(x, y, 40)) continue;
         const w = B[i * 10 + 7], d = B[i * 10 + 8];
+        if (!inV(x, y, 8 + Math.hypot(w, d) * s / 2)) continue;     // a big one reaches in from further off
         if (w * s < 2) { const r = Math.max(1, w * s); g.rect(x - r / 2, y - r / 2, r, r); }
         else bShape(g, i);
       }
@@ -776,7 +829,7 @@ function render() {
   const c = $("map"), g = c.getContext("2d");
   drawBase();
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.drawImage(S.base, 0, 0);
+  drawBaseImage(g);
   g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   if (!S.A || S.A.t < 0) return;
   const f = frac(), s = S.view.s;

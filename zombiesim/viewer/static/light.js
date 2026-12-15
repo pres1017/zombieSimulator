@@ -193,13 +193,9 @@ function buildLamps() {
   S.lamps = new Float32Array(out);
 }
 
-// ground glows: window light spilling onto the ground, porch and street lamps. Drawn on the ground
-// (flat-screen coordinates through groundT when tilted), after the light, before what stands up
-function drawGroundGlows(g, L, ps, lit) {
-  if (!L || L.night < 0.02 || !S.hasB) return;
+// window light on the ground round each building, at a night's strength of `night`
+function buildingGlows(g, night, lit) {
   const A = S.A, Bl = S.blds, s = S.view.s;
-  g.save();
-  g.globalCompositeOperation = "lighter";
   const each = typeof lit !== "boolean";
   const far = s < 0.25;                          // town scale and out: a point of light per building
   for (let i = 0; i < S.nb; i++) {
@@ -213,11 +209,38 @@ function drawGroundGlows(g, L, ps, lit) {
     const size = Math.max(Bl[i * 10 + 7], Bl[i * 10 + 8]);
     let r = (size / 2 + sh[2]) * s;
     if (far) r = Math.max(r, sh[1] > 0.6 ? 2.6 : 1.6);
-    const a = sh[4] * L.night * (far ? 1.6 : 1);
+    const a = sh[4] * night * (far ? 1.6 : 1);
     if (a < 0.01 || r < 0.6) continue;
     g.globalAlpha = Math.min(1, a);
     g.drawImage(glowOf(sh[3]), x - r, y - r, 2 * r, 2 * r);
   }
+}
+// ground glows: window light spilling onto the ground, porch and street lamps. Drawn on the ground
+// (flat-screen coordinates through groundT when tilted), after the light, before what stands up
+function drawGroundGlows(g, L, ps, lit) {
+  if (!L || L.night < 0.02 || !S.hasB) return;
+  const s = S.view.s;
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  if (s < 0.25 && !(S.k > 0) && typeof document !== "undefined") {
+    // town scale and out: thousands of points of light, the same until the frame or the view
+    // changes; drawn once at full night into their own layer, then laid on at the night's strength
+    const key = [S.A.t, S.view.cx, S.view.cy, s, S.W, S.H, S.dpr].join(",");
+    let C = S.glowLayer;
+    if (!C || C.key !== key || C.lit !== lit || C.nb !== S.nb) {
+      const c = C ? C.c : document.createElement("canvas");
+      c.width = Math.round(S.W * S.dpr); c.height = Math.round(S.H * S.dpr);
+      const cg = c.getContext("2d");
+      cg.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+      cg.globalCompositeOperation = "lighter";
+      buildingGlows(cg, 1, lit);
+      C = S.glowLayer = { c, key, lit, nb: S.nb };
+    }
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = Math.min(1, L.night);
+    g.drawImage(C.c, 0, 0);
+    g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  } else buildingGlows(g, L.night, lit);
   if (S.lamps && s > 0.12) {
     const Lp = S.lamps, r = Math.max(2, 13 * s);
     g.globalAlpha = Math.min(1, 0.5 * L.night);
