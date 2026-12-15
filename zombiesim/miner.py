@@ -37,6 +37,7 @@ SPECIAL_DOWN_SHARE = {"brute": 1.0, "howler": 0.7, "runner": 0.35, "lurker": 0.3
 MOMENT_WEIGHTS = {
     "help": 8, "led_out": 6, "raid": 6, "raid_planned": 4, "decoy": 20, "isolate": 6, "locked_away": 6,
     "confess": 5, "exiled": 6, "conceal": 3, "lure": 2, "harvest_start": 3, "took_in": 2, "refused": 1,
+    "turned_outside": 15, "bitten_outside": 10, "returned": 9, "route_incident": 7, "screened": 5,
     "gate": 1, "turned_back": 4, "turned_back_cordon": 2, "escaped": 5, "offroad": 5, "bunker": 4,
     "enclave": 6, "rules": 3, "gate_policy": 3, "walked_out": 5, "radio_help": 5, "treated": 1.5,
     "lifts": 2, "new_leader": 2, "group_leave": 1.5, "roadblock_overrun": 3, "abandon_car": 1,
@@ -313,12 +314,21 @@ def mine_run(run_dir: Path, top: int = 10) -> dict:
         mm = base[i][1]
         out.append({
             "id": i, "name": r["name"], "age": r["age"], "job": r["job"], "score": round(final[i], 1),
-            "fate": ("alive" if r["alive"] else "escaped the county" if r["escaped"] else r["death"]),
+            "fate": (r.get("outside_fate") or ("alive" if r["alive"] else "escaped the county" if r["escaped"] else r["death"])),
             "days": r["days"], "kills": r["kills"], "saves": r["saves"], "changes": changes,
             "nerve0": s0["nerve"], "moments": sorted(((k, round(v, 1)) for k, v in mm.items()), key=lambda kv: -kv[1])[:6],
             "met": [lives[p]["name"] for p, _ in sorted(partners.get(i, {}).items(), key=lambda kv: -base.get(kv[0], (0,))[0])[:4] if p in lives],
         })
     return {"run": str(run_dir), "summary": summary, "top": out}
+
+
+def census_text(s):
+    if "escaped_healthy" not in s:
+        return f"{s['living']:,} uninfected here, {s['zombies']:,} undead, {s['escaped']:,} escaped."
+    return (f"{s['living']:,} uninfected and {s['infected']:,} infected remain in the county. "
+            f"{s['dead']:,} died locally, with {s['zombies']:,} active undead. "
+            f"Of {s['escaped']:,} outside, {s['escaped_healthy']:,} are healthy, "
+            f"{s['escaped_infected']:,} are infected and {s['turned_outside']:,} turned.")
 
 
 def print_report(m: dict) -> None:
@@ -328,7 +338,7 @@ def print_report(m: dict) -> None:
     marks = [c for c in curve if c["day"] in (1, 3, 7, 14, 25, 50, 75, 100)]
     if marks:
         print("Living (not infected) in the county:  " + "   ".join(f"day {c['day']}: {c['living']:,}" for c in marks))
-    print(f"End: {s['living']:,} living, {s['zombies']:,} undead walking, {s['escaped']:,} got out.  "
+    print(census_text(s) + "  "
           + (f"The grid went down on day {s['power_fail_day']}" if s.get('power_fail_day') is not None else "The grid held")
           + (f"; town water failed on day {s['water_fail_day']}." if s.get('water_fail_day') is not None else "; town water held.")
           + (f"  Rest of Texas: presence {s['utilities']['presence']}, stress at the end {s['utilities']['stress_end']}."
@@ -375,6 +385,25 @@ def _sentence(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     return singular(_sentence_raw(e, me, gz, names))
 
 
+EVAC_EVENTS = {"escaped", "screened", "returned", "route_incident", "turned_outside", "bitten_outside"}
+
+
+def evacuation_sentence(e, nm):
+    who, road, k = nm(e["a"]), e["exit"], e["k"]
+    if k == "escaped":
+        return f"{who} crosses the county line via {road}" + (", already infected." if e.get("infected") else ".")
+    if k == "screened":
+        return f"Screeners find signs of infection on {who} at {road}. The party cannot leave."
+    if k == "bitten_outside":
+        return f"Beyond {road}, {nm(e['b'])} bites {who} on the journey."
+    if k == "turned_outside":
+        where = "on the journey" if e["travelling"] else "at an evacuation center"
+        return f"{who} turns {where} beyond the county line ({road})."
+    if k == "returned":
+        return f"{who} returns on foot via {road} after an outbreak outside the county."
+    return e["note"]
+
+
 def _sentence_raw(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
     k = e["k"]
     nm = lambda p: names.get(p, f"#{p}")  # noqa: E731
@@ -399,8 +428,10 @@ def _sentence_raw(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
                 else f"Dies{in_room(e)} and gets back up.")
     if k == "death":
         return f"DIES: {e['cause']}, {gz.place(e['x'], e['y'])}{(' (' + bld + ')') if bld else ''}." if e["a"] == me else None
-    if k == "escaped":
-        return f"Crosses the county line ({e.get('exit')}) and is gone." if e["a"] == me else None
+    if k == "escaped" and e["a"] != me:
+        return None
+    if k in EVAC_EVENTS:
+        return evacuation_sentence(e, nm)
     if k == "drive":
         others = e.get("n", 1) - 1
         company = "alone" if others <= 0 else "with 1 other" if others == 1 else f"with {others} others"
@@ -499,10 +530,9 @@ def _sentence_raw(e: dict, me: int, gz: Gazetteer, names: dict) -> str | None:
         return f"Reaches {bld}, where the broadcast said to go." if e["a"] == me else None
     if k == "refuge_fell":
         name = e.get("name") or bld
-        if e.get("a") == me:
-            return f"Turns among the crowd at {name}."
-        why = f"{nm(e['a'])} turns among them" if e.get("a") is not None else "the undead get in"
-        return f"{name[0].upper() + name[1:]} falls: {why}."
+        return f"{name[0].upper() + name[1:]} falls with {e.get('n_inside', 0)} people still inside."
+    if k == "refuge_toll":
+        return f"Of the {e['came']} people tracked at {e['name']}, {e['dead']} died and {e['alive']} survived."
     if k == "isolate":
         if e["a"] != me:
             return None
@@ -1235,5 +1265,5 @@ def print_life(run_dir: Path, pid: int) -> None:
     r = lives.get(pid)
     if r:
         ch = ", ".join(f"{k} {r['stats0'][k]:.0f}->{r['stats1'][k]:.0f}" for k in r["stats0"] if abs(r["stats1"][k] - r["stats0"][k]) >= 0.8)
-        fate = "alive" if r["alive"] else "escaped" if r["escaped"] else r["death"]
+        fate = r.get("outside_fate") or ("alive" if r["alive"] else "escaped" if r["escaped"] else r["death"])
         print(f"  END: {fate} after {r['days']} days; {r['kills']} kills, {r['saves']} saved, walked {r['dist_km']} km" + (f"; {ch}" if ch else ""))

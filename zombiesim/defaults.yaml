@@ -76,6 +76,20 @@ supplies:
   stop_in_m: 500                # someone outside goes this far for a drink or a bite
   county_loss_closes: 0.35      # shops close as the county loses this share of its people
 
+# Off-map outcomes use an independent, seed-stable random stream.
+evacuation:
+  consequences: true          # false still resolves original timers off map
+  travel_hours: 3             # party still together before reaching shelter
+  companion_chance: 0.25
+  incident_chance: 0.45
+  report_hours: 6
+  closure_hours: 12
+  screen_hours: 24
+  screen_chance: 0.65
+  return_chance: 0.35         # at most one recent healthy party per incident
+  return_hours: 4
+  stress_per_incident: 0.045
+
 outside:
   mode: model                 # model | collapse (the old fixed days in time.power_fail_day)
   presence: auto              # how far the virus is loose beyond the county, 0..1; auto draws one per seed

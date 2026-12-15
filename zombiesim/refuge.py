@@ -116,9 +116,11 @@ class Refuge:
                     p["open"] = False
                     p["fell"] = sim.tick
                     p["at_fall"] = set(ppl)
-                    how = "turned_inside" if p["turned"] else "broke_in"
+                    active = {int(sim.Z.person[z]) for z in sim.zombies_in(b)}
+                    source = next((q for q in reversed(p["turned"]) if q in active), None)
+                    how = "turned_inside" if source is not None else "overrun"
                     sim.log.ev("refuge_fell", bld=b, name=p["name"], kind=p["kind"], how=how, n_inside=len(ppl),
-                               peak=p["peak"], a=p["turned"][0] if p["turned"] else None, occupants=ppl[:30])
+                               peak=p["peak"], a=source, occupants=ppl[:30])
                 elif sim.tick - p["t"] >= float(c.close_hours) * 60 / sim.dt_min:
                     p["open"] = False
                     sim.log.ev("refuge_closed", bld=b, name=p["name"], kind=p["kind"], n_inside=len(ppl), peak=p["peak"])

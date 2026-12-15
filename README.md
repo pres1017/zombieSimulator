@@ -525,9 +525,26 @@ for three weeks; phones overload. Traffic (`traffic.py`) is a queue per road
 segment, so one crash on the interstate backs up thousands of idling,
 audible cars.
 
-**The rest of Texas, the power and the water** (`utilities.py`). Nobody in
-the sim lives outside the county, so the outside is one number: how hard the
-rest of the state is struggling (stress, 0 to 1). It follows the county's own
+**Crossing the county line** (`evacuation.py`). A bitten person who gets
+out keeps the same countdown. A turn outside leaves no body or undead in the
+county. During the first three hours, companions from the same car or walking
+party each have a 25% chance of being bitten if someone turns. Later turns
+happen at the evacuation center. Each outside turn has a 45% chance of a
+report six hours later. A report shuts that route for 12 hours, triggers 24
+hours of screening elsewhere and can send a recently evacuated healthy party
+back on foot. Returnees keep their identities and can leave again. Tune these
+gameplay assumptions under `evacuation` in `defaults.yaml`. With
+`-s evacuation.consequences=false` only the original outside timers run.
+
+For every census, `living` (uninfected here), `infected` (still alive here),
+`dead` (local deaths) and `escaped` (currently outside) add up to the starting
+population. Active undead are counted separately. The outside total splits into
+`escaped_healthy`, `escaped_infected` and `turned_outside`. `counters.escaped`
+counts every crossing out, including repeat departures, so subtract `returned`
+to get the current outside total.
+
+**The rest of Texas, the power and the water** (`utilities.py`). Statewide
+stress ranges from 0 to 1. It follows the county's own
 losses, the best evidence of what this strain does to a place, scaled by how
 far the virus has got beyond the county line (presence: nowhere else, a few
 other counties, much of the state, or everywhere, drawn per seed and pinnable
@@ -536,8 +553,8 @@ left it, gets a COVID-style response: the grid holds, and line crews and fuel
 trucks come in under escort. A brutal strain loose across the state takes
 Texas down with it: the news from outside gets worse, then rolling evening
 blackouts (stress 0.35), then the grid goes for good (0.55 held for two days).
-Stress tops out at presence, so a virus loose in a few counties never blacks
-out the state, while one loose across much of it can.
+Each reported evacuation incident adds 0.045 to the stress target, capped
+at 1. The existing utility model decides how quickly stress rises.
 
 Power reaches buildings through feeders (2 km squares). Lines come down from
 wear, a car into a pole, or a line of thunderstorms every week or so, and
@@ -730,9 +747,13 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   each room with the living and the undead in it, red where they're together, dashed
   where the door locks; click a dot to follow that person), the bunker
   underneath if there is one, the barricade, the undead pressing outside, who lives
-  there and everything that happened there.
+  there and recent events. Select **Floor plan** for a larger view. Auto follows
+  the most threatened floor, prioritizing rooms where the living and undead
+  are together. Choose a floor to pin it. Escape closes the enlarged view.
 - **Time**: play/pause (space), ±1 hour (arrow keys), ±1 day (shift+arrow),
-  or click the survivor curve. Speed runs from real time (a second a second: everyone
+  or click the graph. Uninfected residents, active undead and everyone outside
+  share a scale. Hover over a town name for its local counts. **Key +** expands
+  the map legend. Speed runs from real time (a second a second: everyone
   moves at the pace the sim gives them, a walk of about a metre a second, the undead
   shambling at half that) through 10 seconds and 1 minute a second (watch one person or one
   fight up close) to a day a second; it starts at 15 minutes a second, where a shambler
@@ -740,8 +761,9 @@ each other (drawing only: the sim keeps its points), with fields around farms. N
   them is interpolated.
 - **Stories**: the story miner's top lives. Click one to follow them, or "▶ Play
   their story": the camera jumps from one of their biggest moments to the next,
-  playing each at 5 minutes a second with a banner saying what happens (Back, Next,
-  Stop). "▶ Play story" on a person's card does the same for anyone.
+  playing up to eight scenes at five simulated minutes per second. Linked events
+  stay together and the last scene holds on the outcome. Back, Next and Stop
+  control playback. "▶ Play story" on a person's card does the same for anyone.
 - **Captions** (on by default): the person you follow gets a speech-bubble caption
   over their head for each moment of their life as it happens, and the weightiest
   few events in view get captions where they happen (a breach, a brawl, someone

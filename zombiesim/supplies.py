@@ -73,7 +73,7 @@ class Supplies:
         else:
             lo, hi = float(oc.strained_at), float(oc.grid_fails_at)
             outside = float(np.clip(1.0 - (u.stress - lo) / max(1e-6, hi - lo), 0.0, 1.0))
-        gone = int((~H.alive).sum() + (H.alive & H.infected).sum())
+        gone = int(((~H.alive | H.infected) & (H.mode != M_ESCAPED)).sum())
         local = float(np.clip(1.0 - (gone / max(1, H.n)) / float(self.cfg.get("county_loss_closes", 0.35)), 0.0, 1.0))
         sealed = 0.5 if (sim.cordon_tick >= 0 and sim.cordon_tick <= sim.tick < sim.cordon_end_tick) else 1.0
         return outside * local * sealed

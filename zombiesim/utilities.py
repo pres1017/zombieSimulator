@@ -227,15 +227,16 @@ class Utilities:
         sim = self.sim
         H = sim.H
         oc = self.oc
-        gone = int((~H.alive).sum() + (H.alive & H.infected & (H.mode != M_ESCAPED)).sum())
+        gone = int(((~H.alive) & (H.mode != M_ESCAPED)).sum() + (H.alive & H.infected & (H.mode != M_ESCAPED)).sum())
         loss = gone / max(1, H.n)
         severity = min(1.0, loss / float(oc.loss_for_collapse))
-        target = self.presence * severity
+        # Outside incidents can keep the state under pressure even after a local recovery.
+        target = min(1.0, self.presence * severity + sim.evacuation.pressure)
         days = float(oc.follow_days_up if target > self.stress else oc.follow_days_down)
         self.stress += (target - self.stress) * min(1.0, 1.0 / (24.0 * max(0.05, days)))
         if sim.alert_tick >= 0 and not self._announced:
             self._announced = True
-            if self.presence <= 0.05:
+            if self.presence <= 0.05 and not sim.evacuation.incidents:
                 note = "the radio says it is only here: the rest of Texas is fine and watching Navarro"
             elif self.presence < 0.5:
                 note = "the radio says there are cases in a few other counties, all of them being dealt with"
@@ -461,7 +462,7 @@ class Utilities:
                 self.outages.append([f, t0, None, cause])
         tpd = sim.ticks_per_day
         return {
-            "mode": self.mode, "presence": round(self.presence, 2), "stress_end": round(self.stress, 3),
+            "mode": self.mode, "presence": round(self.presence, 2), "stress_end": round(self.stress, 3), "incident_pressure": round(self.sim.evacuation.pressure, 3),
             "grid_down_day": None if self.grid_down_tick is None else round(self.grid_down_tick / tpd, 1),
             "water_fail_day": None if self.water_fail_tick is None else round(self.water_fail_tick / tpd, 1),
             "water_back": self.water_back, "plant": int(self.plant), "operators": [int(i) for i in self.operators],

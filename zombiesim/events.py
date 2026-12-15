@@ -288,16 +288,28 @@ class Snapshots:
             # compared with what was last written for each, not with the last tick: something creeping
             # a metre or two a tick still gets written once it has moved more than 3 m
             ph = self.prev_h
-            ch = (np.abs(h[:, 1:3] - ph[:, 1:3]).max(axis=1) > 3) | (h[:, 3:] != ph[:, 3:]).any(axis=1)
+            # Compare columns without allocating N x K difference arrays or reducing
+            # every short row. A dead/absent actor only needs the first removal row.
+            def changes(rows, prev, live):
+                changed = (np.abs(rows[:, 1] - prev[:, 1]) > 3) | (np.abs(rows[:, 2] - prev[:, 2]) > 3)
+                for col in range(3, rows.shape[1]):
+                    changed |= rows[:, col] != prev[:, col]
+                return changed & ((prev[:, live] != 0) | (rows[:, live] != 0))
+
+            ch = changes(h, ph, 5)
             hd = h[ch]
-            h = np.where(ch[:, None], h, ph)
+            ph[ch] = hd
+            h = ph
             pz = self.prev_z
-            zc = np.ones(n, bool)
             m = min(len(pz), n)
-            zc[:m] = (np.abs(z[:m, 1:3] - pz[:m, 1:3]).max(axis=1) > 3) | (z[:m, 3:] != pz[:m, 3:]).any(axis=1)
+            zc = np.ones(n, bool)
+            zc[:m] = changes(z[:m], pz[:m], 4)
             zd = z[zc]
-            z = z.copy()
-            z[:m][~zc[:m]] = pz[:m][~zc[:m]]
+            if len(pz) == n:
+                pz[zc] = zd
+                z = pz
+            else:
+                z[:m][~zc[:m]] = pz[:m][~zc[:m]]
             bd = b[(b[:, 1:] != self.prev_b[:, 1:]).any(axis=1)]
         self.prev_h, self.prev_z, self.prev_b = h, z, b
         self.buf[f"h_{t}"] = hd

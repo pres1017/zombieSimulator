@@ -162,7 +162,7 @@ class Know:
             return
         partner = sim.mood.partner if hasattr(sim, "mood") else None
         for p in list(self.shrugged):
-            if not H.alive[p] or not H.infected[p]:
+            if not H.alive[p] or H.mode[p] == M_ESCAPED or not H.infected[p]:
                 self.shrugged.pop(p, None)
                 self.fever.discard(p)
                 continue

@@ -412,7 +412,7 @@ class AI:
             add(A_REUNITE, w, req_out - (1.5 if c.child_apart else 0.0))
 
         # evacuation: never without the children, and never a child on their own
-        leave_ok = not c.child_apart and H.age[i] >= 13
+        leave_ok = not c.child_apart and H.age[i] >= 13 and sim.evacuation.ready(i)
         if leave_ok and c.days < 4 and not sim.cordon_known(i) and not H.patient[i]:
             s = (5.0 if H.heard_evac[i] else (1.2 if sim.saw[i] else 0.3)) * (1.2 if not c.rural else 0.55)
             s *= max(0.05, 1 - float(H.attachment[i]) / 10.5)

@@ -208,6 +208,14 @@ function drawScene3D(g, f, dark, lit) {
       let d = -1e9;
       for (const p of pts) { const q = P(p[0], p[1], 0); if (q[1] > d) d = q[1]; }
       items.push([d, 0, i]);
+      // Cosmetic shade trees, set behind houses. Stable placement while panning or replaying.
+      if (s > .8 && B_RES.has(t) && hsh(i, 50) < .52) {
+        const ang = Bl[i * 10 + 6], off = Bl[i * 10 + 8] / 2 + 4, side = (hsh(i, 51) - .5) * 12;
+        const x = Bl[i * 10] - Math.sin(ang) * off + Math.cos(ang) * side;
+        const y = Bl[i * 10 + 1] + Math.cos(ang) * off + Math.sin(ang) * side;
+        const m = S.meta, cell = Math.floor(y / m.water_cell) * m.water_nx + Math.floor(x / m.water_cell);
+        if (x > 0 && y > 0 && x < m.width && y < m.height && !S.water[cell]) items.push([P(x, y, 0)[1], 4, i, x, y]);
+      }
     }
   }
   // figures
@@ -228,10 +236,26 @@ function drawScene3D(g, f, dark, lit) {
     const q = P(p[0], p[1], 0);
     items.push([q[1], 2, i, p[0], p[1]]);
   }
+  if (s > .7) for (const [t, x, y, until] of S.meta.abandoned || []) {
+    if (t > A.t) break;
+    if ((until === null || A.t < until) && inV(sx(x), sy(y), 8 * s)) items.push([P(x, y, 0)[1], 3, -1, x, y]);
+  }
   items.sort((a, b) => a[0] - b[0]);
   const seenCar = new Set();
   for (const it of items) {
-    if (it[1] === 0) {
+    if (it[1] === 4) {
+      const [, , id, x, y] = it, [u, v] = P(x, y, 0), [cx, cy] = P(x, y, 3.8);
+      const r = (1.6 + hsh(id, 53) * 1.2) * s;
+      g.fillStyle = "#090f1266"; g.beginPath(); g.ellipse(u, v, r, r * .55, 0, 0, 2 * Math.PI); g.fill();
+      g.strokeStyle = "#4d4235"; g.lineWidth = Math.max(1, s * .34);
+      g.beginPath(); g.moveTo(u, v); g.lineTo(cx, cy); g.stroke();
+      for (let j = 0; j < 3; j++) {
+        g.fillStyle = rgb([57, 81 + 12 * hsh(id, 54), 53], .63 + .22 * j, dark);
+        g.beginPath(); g.arc(cx - j * r * .13, cy - j * r * .19, r * (1 - j * .19), 0, 2 * Math.PI); g.fill();
+      }
+    } else if (it[1] === 3) {
+      drawCar3D(g, -1, it[3], it[4], f, dark);
+    } else if (it[1] === 0) {
       const i = it[2];
       const cut = i === S.selB || i === fid;
       const pk = drawBuilding3D(g, i, dark, lit, cut, f);
@@ -268,7 +292,10 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
   const roof = pts.map((p) => P(p[0], p[1], h));
   const occ = S.hasB ? A.bocc[i] : 0, pr = S.hasB ? A.bpress[i] : 0, zin = S.hasB ? A.bzin[i] : 0, br = S.hasB ? A.bbr[i] : 0;
   const binf = bittenIn(), inf = binf ? binf[i] : 0;
-  const base = ROOF[bGroup(t)];
+  const base = ROOF[bGroup(t)].map((v, j) => v + Math.round((hsh(i, 13) - 0.5) * 23 + (hsh(i, j) - 0.5) * 9));
+  const start = Bl[i * 10 + 4];
+  const boarded = S.hasB && start > 0 && A.bhp[i] > start;
+  const damaged = br || S.hasB && start > 0 && start < 1e8 && A.bhp[i] < 0.45 * start;
   // the dead pressing on it: a red glow around its foot
   if (pr) {
     poly(g, ground);
@@ -277,7 +304,7 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
     g.stroke();
   }
   const T = S.T, walls = [];
-  const lights = dark > 0 && occ && (typeof lit === "boolean" ? true : true);
+  const lights = dark > 0 && occ;
   const powered = typeof lit === "boolean" ? lit : !!lit[i];
   for (let k = 0; k < pts.length; k++) {
     const k2 = (k + 1) % pts.length;
@@ -294,10 +321,10 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
     g.fill();
     walls.push(quad);
     // lit windows, a row on each floor, where people are inside after dark
-    if (lights && !cut && len * s > 6) {
+    if ((lights || s > 1.4) && !cut && len * s > 6) {
       const n = Math.max(1, Math.floor(len / 4));
       const wsz = Math.max(1.2, 0.9 * s * S.k);
-      g.fillStyle = powered ? `rgba(255,214,140,${0.75 * dark})` : `rgba(255,190,110,${0.35 * dark})`;
+      g.fillStyle = !lights ? "rgba(9,22,28,0.52)" : powered ? `rgba(255,214,140,${0.75 * dark})` : `rgba(255,190,110,${0.35 * dark})`;
       for (let fl = 0; fl < floors; fl++) {
         const z = fl * FLOOR_M + 1.6;
         if (z > h) break;
@@ -305,6 +332,10 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
           const u = (w + 0.5) / n;
           const q = P(pts[k][0] + ex * u, pts[k][1] + ey * u, z);
           g.fillRect(q[0] - wsz / 2, q[1] - wsz / 2, wsz, wsz);
+          if (boarded && fl === 0 && s > 2) {
+            g.strokeStyle = "#ba9263"; g.lineWidth = Math.max(1, wsz * 0.28);
+            g.beginPath(); g.moveTo(q[0] - wsz, q[1] + wsz * 0.4); g.lineTo(q[0] + wsz, q[1] - wsz * 0.4); g.stroke();
+          }
         }
       }
     }
@@ -320,20 +351,39 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
       g.fillStyle = zin && occ ? "rgba(208,71,58,0.6)" : zin ? "rgba(120,40,36,0.6)" : `rgba(255,205,120,${0.32 + 0.25 * dark})`;
       g.fill();
     }
+    if (s > 1.1 && roof.length >= 4) {
+      g.save(); g.clip();
+      const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const u = mid(roof[0], roof[1]), v = mid(roof[2], roof[3]), center = mid(u, v);
+      if (B_RES.has(t) && roof.length === 4) {
+        poly(g, [u, roof[1], roof[2], v]); g.fillStyle = "rgba(16,24,34,.22)"; g.fill();
+        g.beginPath(); g.moveTo(...u); g.lineTo(...v);
+        g.strokeStyle = "rgba(255,233,189,.36)"; g.lineWidth = Math.min(2, s / 2); g.stroke();
+      } else {
+        const w = s * 1.7;
+        g.fillStyle = "rgba(19,24,31,.44)"; g.fillRect(center[0], center[1], w, w * 0.72);
+        g.fillStyle = "rgba(209,204,191,.48)"; g.fillRect(center[0], center[1] - w * .25, w, w * .65);
+      }
+      if (damaged) {
+        g.fillStyle = "#271f1dbd"; g.beginPath();
+        for (let j = 0; j < 12; ++j) {
+          const r = (0.6 + 2.7 * hsh(i, j)) * s;
+          g.lineTo(center[0] + r * Math.cos(j * Math.PI / 6), center[1] + r * Math.sin(j * Math.PI / 6) * .75);
+        }
+        g.closePath(); g.fill();
+      }
+      g.restore(); poly(g, roof);
+    }
     g.strokeStyle = rgb(base, 1.25, dark, 0.6);
     g.lineWidth = 0.6;
     g.stroke();
   }
   if (br) { poly(g, roof); g.setLineDash([3, 2]); g.strokeStyle = BREACH_COL; g.lineWidth = 1.6; g.stroke(); g.setLineDash([]); }
   if (inf && !cut) { poly(g, roof); g.strokeStyle = infCol(Math.min(0.95, 0.55 + inf / 10)); g.lineWidth = Math.min(3.5, 1.5 + inf / 4); g.stroke(); }
-  if (s > 0.9 && (occ >= 3 || zin || pr || inf) && !cut) {
-    const parts = bldCounts(occ, zin, pr, inf);
+  if (s > 0.9 && (occ || zin || pr || inf) && (!cut || S.selB === i)) {
     let top = 1e9, cx = 0;
     for (const q of roof) { if (q[1] < top) top = q[1]; cx += q[0]; }
-    g.font = "10px system-ui, sans-serif"; g.textAlign = "center"; g.fillStyle = "#fff";
-    g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "rgba(10,13,12,0.85)";
-    g.strokeText(parts.join(" · "), cx / roof.length, top - 4);
-    g.fillText(parts.join(" · "), cx / roof.length, top - 4);
+    buildingBadge(cx / roof.length, top - 2, i, occ, zin, pr, inf);
   }
   return { kind: "b", i, polys: [roof, ground, ...walls] };
 }
@@ -383,13 +433,14 @@ function drawInside(g, i, pts, f, dark) {
 
 function drawCar3D(g, i, x, y, f, dark) {
   const A = S.A, B = S.B;
-  const p0 = posH(i, Math.max(0, f - 0.03)), p1 = posH(i, Math.min(1, f + 0.03));
-  const ang = p0 && p1 && (p0[0] !== p1[0] || p0[1] !== p1[1]) ? Math.atan2(p1[1] - p0[1], p1[0] - p0[0])
+  const parked = i < 0;
+  const p0 = !parked && posH(i, Math.max(0, f - 0.03)), p1 = !parked && posH(i, Math.min(1, f + 0.03));
+  const ang = parked ? Math.PI * hsh(x, y) : p0 && p1 && (p0[0] !== p1[0] || p0[1] !== p1[1]) ? Math.atan2(p1[1] - p0[1], p1[0] - p0[0])
     : Math.atan2(B.hy[i] - A.hy[i], B.hx[i] - A.hx[i]);
   const co = Math.cos(ang), si = Math.sin(ang), L = 2.3, Wd = 0.95, h = 1.45;
   const pts = [[-L, -Wd], [L, -Wd], [L, Wd], [-L, Wd]].map(([u, v]) => [x + u * co - v * si, y + u * si + v * co]);
   const ground = pts.map((p) => P(p[0], p[1], 0)), top = pts.map((p) => P(p[0], p[1], h));
-  const T = S.T, col = [159, 211, 255];
+  const T = S.T, col = parked ? [124, 108, 88] : [159, 211, 255];
   for (let k = 0; k < 4; k++) {
     const k2 = (k + 1) % 4, ex = pts[k2][0] - pts[k][0], ey = pts[k2][1] - pts[k][1], len = Math.hypot(ex, ey);
     const nx = ey / len, ny = -ex / len;
@@ -399,6 +450,11 @@ function drawCar3D(g, i, x, y, f, dark) {
     g.fill();
   }
   poly(g, top); g.fillStyle = rgb(col, 1, dark); g.fill();
+  if (S.view.s > 1.4) {
+    const glass = (u, v) => P(x + u * co - v * si, y + u * si + v * co, h);
+    poly(g, [glass(.6, -.82), glass(1.35, -.82), glass(1.35, .82), glass(.6, .82)]);
+    g.fillStyle = parked ? "#292c29" : "#445b67"; g.fill();
+  }
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const q of ground.concat(top)) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
   return { kind: "h", id: i, box: [x0, y0, x1, y1] };
@@ -421,7 +477,7 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
     const T = S.T, scx = T.a * pose.fx - T.c * pose.fy;
     dir = Math.abs(scx) > 0.05 ? Math.sign(scx) : hsh(id, 7) < 0.5 ? -1 : 1;
     act = pose.act; pulse = pose.pulse;
-    if (act === "walk" || act === "idle") phase = Math.floor(pose.walked / 0.8) % 2;
+    if (act === "walk") phase = Math.sin(pose.walked * Math.PI / 0.8);
   }
   const lift = H * k;                                   // how far up the screen the figure reaches
   const w = Math.max(1.6, 0.45 * s * big);
@@ -451,7 +507,11 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
     const LEAN = { walk: who === "z" ? 0.1 : 0.05, idle: who === "z" ? 0.03 : 0, attack: 0.1 + 0.12 * pulse,
       bang: 0.08 + 0.14 * pulse, fight: 0.05 + 0.08 * pulse, shoot: 0.02 };
     const lean = dir * lift * (LEAN[act] || 0);
-    const spread = phase ? w * 0.9 : w * 0.25;
+    const spread = w * (0.34 + 0.75 * Math.abs(phase));
+    if (lift > 6) {
+      g.fillStyle = "rgba(4,9,13,.48)";
+      g.beginPath(); g.ellipse(G[0], G[1], w * .95, w * .38, 0, 0, 2 * Math.PI); g.fill();
+    }
     g.lineCap = "round";
     // legs
     g.strokeStyle = fill || stroke; g.lineWidth = Math.max(1, w * 0.45);
@@ -489,6 +549,12 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
         for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, rr = k % 2 ? R * 0.45 : R; g.lineTo(ex + dir * R * 0.6 + Math.cos(a) * rr, ey + Math.sin(a) * rr); }
         g.closePath(); g.fill();
       }
+    }
+    if (who === "h" && (act === "walk" || act === "idle") && lift > 5) {
+      g.strokeStyle = "#cee7ff"; g.lineWidth = Math.max(.9, w * .3);
+      g.beginPath(); g.moveTo(SX - .42 * w, SY); g.lineTo(SX - .55 * w - phase * w * .55, hip);
+      g.moveTo(SX + .42 * w, SY); g.lineTo(SX + .55 * w + phase * w * .55, hip); g.stroke();
+      stroke = "#162432";
     }
     // head
     const r = Math.max(1.2, lift * 0.1, w * 0.55);

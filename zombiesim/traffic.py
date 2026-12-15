@@ -256,7 +256,8 @@ class Traffic:
         if not route:
             node = int(w.e_v[e])
             if V.dest_exit[v] >= 0 or node in self.exit_nodes:
-                if self.cordon:
+                name = w.exits[self.exit_nodes[node]]["name"] if node in self.exit_nodes else "county line"
+                if self.cordon or sim.evacuation.blocked(name, V.occ.get(v, ())):
                     V.stuck[v] += 1
                     return 0.0
                 self._exit(v, e)
@@ -327,9 +328,10 @@ class Traffic:
         self.exited += len(occ)
         node = int(self.w.e_v[e])
         name = self.w.exits[self.exit_nodes[node]]["name"] if node in self.exit_nodes else "county line"
-        for p in occ:
-            if sim.H.alive[p]:
-                sim.escape(p, name)
+        party = tuple(int(p) for p in occ if sim.H.alive[p])
+        for p in party:
+            sim.H.x[p], sim.H.y[p] = self.w.node_x[node], self.w.node_y[node]
+            sim.escape(p, name, party)
 
     def _crash(self, v: int) -> None:
         sim, V = self.sim, self.V

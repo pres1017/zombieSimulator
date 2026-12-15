@@ -12,7 +12,12 @@
     <canvas id="map"></canvas>
     <div id="hover" class="hidden"></div>
     <div id="reel" class="hidden"></div>
-    <div id="legend">
+    <section id="interior" class="hidden" aria-label="Floor plan">
+      <div class="floorbar"><strong id="floor-name"></strong><select id="floor-select" aria-label="Choose floor"></select><button id="floor-close">Close</button></div>
+      <div id="floor-view"></div>
+    </section>
+    <div id="legend" class="compact">
+      <button id="legend-toggle" aria-expanded="false">Key +</button>
       <span><i class="dot living"></i>living (outdoors)</span>
       <span><i class="dot car"></i>in a car</span>
       <span><i class="dot shelter"></i>people inside</span>
@@ -41,10 +46,11 @@
       <div class="title"><span id="county"></span> <span id="seed" class="muted"></span></div>
       <div id="clock">&nbsp;</div>
       <div id="counts">
-        <div><b id="n-living">-</b><span>living</span></div>
+        <div><b id="n-living">-</b><span>uninfected</span></div>
         <div><b id="n-dead">-</b><span>undead</span></div>
-        <div><b id="n-inf">-</b><span>bitten</span></div>
+        <div><b id="n-inf">-</b><span>infected</span></div>
       </div>
+      <div id="outside"></div>
       <div id="util" class="muted"></div>
     </header>
 

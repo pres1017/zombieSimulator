@@ -15,7 +15,7 @@ was. With news.enabled=false a run is exactly as before.
 """
 from __future__ import annotations
 
-from .constants import D_TURNED
+from .constants import D_TURNED, M_ESCAPED
 
 KINDS = ("family", "bond", "partner")
 
@@ -60,7 +60,7 @@ class News:
             return [int(q) for q in sim.people_in(b) if q != p and H.alive[q]]
         r = float(self.cfg.get("there_m", 80.0))
         import numpy as np
-        live = np.flatnonzero(H.alive & (H.b < 0))
+        live = np.flatnonzero(H.alive & (H.mode != M_ESCAPED) & (H.b < 0))
         if len(live) == 0:
             return []
         d2 = (H.x[live] - H.x[p]) ** 2 + (H.y[live] - H.y[p]) ** 2

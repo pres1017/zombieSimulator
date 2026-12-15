@@ -379,14 +379,14 @@ class Intents:
             elif sim.tick - t0 > sim.ticks_per_day:
                 self.overdue.pop(p)
                 for q in waiting:
-                    if H.alive[q]:
+                    if H.alive[q] and H.mode[q] != M_ESCAPED:
                         sim.social.adjust(q, p, -1.0, "never came back")
         for p, e in list(self.of.items()):
-            if not H.alive[p]:
-                self.close(p, "died")
-                continue
             if H.mode[p] == M_ESCAPED:
                 self.close(p, "left")
+                continue
+            if not H.alive[p]:
+                self.close(p, "died")
                 continue
             if sim.tick > e["until"]:
                 self.close(p, "gave_up")
