@@ -164,6 +164,22 @@
    "cx": 15035,
    "cy": 22038,
    "s": 7
+  },
+  {
+   "name": "22-farmland-fields",
+   "tick": 192,
+   "about": "Crop fields, hedgerows and wire fences behind the farms (Task 6)",
+   "cx": 2241,
+   "cy": 18559,
+   "s": 1.2
+  },
+  {
+   "name": "23-lakeshore-woods",
+   "tick": 192,
+   "about": "The lake shore at the boat ramp: woods thicker by the water, the shallows (Task 6)",
+   "cx": 11349,
+   "cy": 10723,
+   "s": 1.6
   }
  ]
 }

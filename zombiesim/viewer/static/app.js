@@ -460,9 +460,14 @@ function waterPath(g, F, thr) {
   }
 }
 function drawWaterVector(g) {
-  // a sandy bank, the shallows, then deep water
-  g.strokeStyle = "rgba(150,140,104,0.55)"; g.lineWidth = Math.max(1, 3 * S.view.s); waterPath(g, S.wetF, 0.42); g.stroke();
+  // a muddy bank, the shallows paler at the edge, then deep water
+  const s = S.view.s;
+  g.strokeStyle = "rgba(146,132,98,0.6)"; g.lineWidth = Math.max(1, 4 * s); waterPath(g, S.wetF, 0.42); g.stroke();
   g.fillStyle = "rgb(58,100,122)"; g.fill();
+  g.save(); g.clip();
+  g.strokeStyle = "rgba(96,140,146,0.55)"; g.lineWidth = Math.max(1, 7 * s); g.stroke();
+  g.strokeStyle = "rgba(120,160,160,0.5)"; g.lineWidth = Math.max(0.6, 2 * s); g.stroke();
+  g.restore();
   g.fillStyle = "rgb(40,78,104)"; waterPath(g, S.deepF, 0.42); g.fill();
 }
 // the map underneath: drawn flat, and redrawn only when the view moves. Tilted, it covers the part
@@ -488,8 +493,9 @@ function drawBase() {
   }
   const m = S.meta, s = S.view.s;
   g.fillStyle = OFFMAP; g.fillRect(S.fx0, S.fy0, S.fx1 - S.fx0, S.fy1 - S.fy0);
-  g.fillStyle = GROUND; g.fillRect(sx(0), sy(m.height), m.width * s, m.height * s);
-  // fields around farms
+  if (S.polyPtr) drawGroundLayer(g);       // the ground, fields, yards and lots (terrain.js)
+  else { g.fillStyle = GROUND; g.fillRect(sx(0), sy(m.height), m.width * s, m.height * s); }       // the ground, fields, yards and lots (terrain.js)
+  // fields around farms (invented maps)
   if (S.fields) {
     const cols = ["rgba(70,82,48,0.32)", "rgba(88,78,50,0.28)"];
     for (const ci of [0, 1]) {
@@ -505,13 +511,12 @@ function drawBase() {
       g.fill();
     }
   }
-  if (S.shade && S.showTerrain) {
+  if (S.shade && S.showTerrain && !S.polyPtr) {     // (on real maps it is laid into the ground)
     g.imageSmoothingEnabled = true;
     g.drawImage(S.shade, sx(0), sy(m.height), m.width * s, m.height * s);
   }
   if (s * m.width / m.water_nx < 8 || !S.wetF) {
-    g.imageSmoothingEnabled = true;
-    g.drawImage(S.waterCanvas, sx(0), sy(m.height), m.width * s, m.height * s);
+    drawGrid(g, S.waterCanvas);
   } else {
     drawWaterVector(g);        // close in, trace the banks so they stay sharp
   }
@@ -544,6 +549,20 @@ function drawBase() {
     for (let k = 0; k < R.length; k += 5) {
       if (R[k + 4] % 10 !== cls) continue;
       g.moveTo(sx(R[k]), sy(R[k + 1])); g.lineTo(sx(R[k + 2]), sy(R[k + 3]));
+    }
+    g.stroke();
+  }
+  // edge lines on the highways, close in
+  if (s > 1.6) {
+    g.strokeStyle = "rgba(232,230,220,0.55)"; g.lineWidth = Math.max(0.8, 0.15 * s);
+    g.beginPath();
+    for (let k = 0; k < R.length; k += 5) {
+      const cls = R[k + 4] % 10;
+      if (cls > 1 || R[k + 4] >= 10) continue;
+      const dx = R[k + 2] - R[k], dy = R[k + 3] - R[k + 1], l = Math.hypot(dx, dy) || 1, o = ROAD_STYLE[cls][2] / 2 - 0.5;
+      const ox = -dy / l * o, oy = dx / l * o;
+      g.moveTo(sx(R[k] + ox), sy(R[k + 1] + oy)); g.lineTo(sx(R[k + 2] + ox), sy(R[k + 3] + oy));
+      g.moveTo(sx(R[k] - ox), sy(R[k + 1] - oy)); g.lineTo(sx(R[k + 2] - ox), sy(R[k + 3] - oy));
     }
     g.stroke();
   }

@@ -201,16 +201,9 @@ function drawScene3D(g, f, dark, lit) {
       let d = -1e9;
       for (const p of pts) { const q = P(p[0], p[1], 0); if (q[1] > d) d = q[1]; }
       items.push([d, 0, i]);
-      // Cosmetic shade trees, set behind houses. Stable placement while panning or replaying.
-      if (s > .8 && B_RES.has(t) && hsh(i, 50) < .52) {
-        const ang = Bl[i * 10 + 6], off = Bl[i * 10 + 8] / 2 + 4, side = (hsh(i, 51) - .5) * 12;
-        const x = Bl[i * 10] - Math.sin(ang) * off + Math.cos(ang) * side;
-        const y = Bl[i * 10 + 1] + Math.cos(ang) * off + Math.sin(ang) * side;
-        const m = S.meta, cell = Math.floor(y / m.water_cell) * m.water_nx + Math.floor(x / m.water_cell);
-        if (x > 0 && y > 0 && x < m.width && y < m.height && !S.water[cell]) items.push([P(x, y, 0)[1], 4, i, x, y]);
-      }
     }
   }
+  if (S.polyPtr) pushDecorItems(items);
   // figures
   const N = A.hl.length, M = A.zl.length, zk = S.zkind;
   for (let i = 0; i < N; i++) {
@@ -252,17 +245,11 @@ function drawScene3D(g, f, dark, lit) {
   const seenCar = new Set();
   for (const it of items) {
     if (it[1] === 4) {
-      const [, , id, x, y] = it, [u, v] = P(x, y, 0), [cx, cy] = P(x, y, 3.8);
-      const r = (1.6 + hsh(id, 53) * 1.2) * s;
-      const sv = shadowVec(x, y, 4.2);
-      g.fillStyle = `rgba(12,16,30,${sv ? 0.3 * S.L.shadow / 0.38 : 0.25})`; g.beginPath();
-      g.ellipse(u + (sv ? sv[0] * 0.8 : 0), v + (sv ? sv[1] * 0.8 : 0), r, r * .55, 0, 0, 2 * Math.PI); g.fill();
-      g.strokeStyle = rgb([92, 74, 56], 1, dark); g.lineWidth = Math.max(1, s * .34);
-      g.beginPath(); g.moveTo(u, v); g.lineTo(cx, cy); g.stroke();
-      for (let j = 0; j < 3; j++) {
-        g.fillStyle = rgb([70 + 14 * hsh(id, 55), 104 + 18 * hsh(id, 54), 58], .7 + .2 * j, dark);
-        g.beginPath(); g.arc(cx - j * r * .13, cy - j * r * .19, r * (1 - j * .19), 0, 2 * Math.PI); g.fill();
-      }
+      drawTree3D(g, it[5]);
+    } else if (it[1] === 5) {
+      drawPole3D(g, it[5]);
+    } else if (it[1] === 6) {
+      drawSmall3D(g, it[5]);
     } else if (it[1] === 3) {
       drawCar3D(g, -1, it[3], it[4], f, dark);
     } else if (it[1] === 0) {
