@@ -26,7 +26,7 @@ const LIGHT_KEYS = [
 const PHASE_NAMES = [[5.8, "night"], [6.9, "dawn"], [10.5, "morning"], [14.5, "midday"], [17.8, "afternoon"],
   [19.3, "sunset"], [20.6, "twilight"], [24, "night"]];
 const SUNRISE = 6.4, SUNSET = 19.6, SUN_MAX = 68 * Math.PI / 180;   // a Texas spring
-const NO_LIGHT = { mul: [1, 1, 1], night: 0, shadow: 0, sun: [0, 0], sunAlt: 0, sunK: 0, shadowLen: 0, phase: "day", hour: 12 };
+const NO_LIGHT = { mul: [1, 1, 1], night: 0, shadow: 0, sun: [0, 0], sunAlt: 0, sunK: 0, shadowLen: 0, phase: "day", hour: 12, key: -1 };
 
 // the light at tick t: interpolated through the day, never stepped
 function lightAt(t) {
@@ -51,6 +51,8 @@ function lightAt(t) {
   } else {
     L.sunAlt = 0; L.sun = [-0.7, 0.7]; L.sunK = 0; L.shadowLen = 0;   // moonlight from the north-west, flat
   }
+  // the light to the nearest few minutes: colours worked out under it can be kept till it moves on
+  L.key = Math.round(h * 12);
   return L;
 }
 // a colour lit by the hour's light; mul darkens or lightens it (wall facing), alpha optional
@@ -58,6 +60,12 @@ function litRGB(c, mul, alpha, L) {
   const m = (L || S.L || NO_LIGHT).mul;
   const r = Math.min(255, Math.round(c[0] * mul * m[0])), g = Math.min(255, Math.round(c[1] * mul * m[1])), b = Math.min(255, Math.round(c[2] * mul * m[2]));
   return alpha == null ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${alpha})`;
+}
+// a colour lit by the hour's light with the low sun's warm light (alpha warm) laid over it: one fill
+function litWarm(c, mul, warm) {
+  const m = (S.L || NO_LIGHT).mul, w = warm > 0.02 ? warm : 0, W = [255, 168, 112];
+  const ch = (j) => Math.round(Math.min(255, c[j] * mul * m[j]) * (1 - w) + W[j] * w);
+  return `rgb(${ch(0)},${ch(1)},${ch(2)})`;
 }
 // how bright a wall facing (nx, ny) is: lit by the sun when it's up, from the north-west at night
 function sunTone(nx, ny) {
@@ -233,9 +241,20 @@ let _shKey = "", _shCache = null;
 function shadowHull(i, ex, ey) {
   let c = _shCache[i];
   if (c) return c;
-  const h = bHeight(i), pts = footprint(i), all = [];
+  const h = archTop(i), pts = footprint(i), all = [];
   for (const p of pts) { all.push(p, [p[0] + ex * h, p[1] + ey * h]); }
-  c = _shCache[i] = convexHull(all);
+  const hull = convexHull(all);
+  // an L, a T or a star: its hull would shade its own courtyards. The exact shadow instead: the
+  // outline, the outline moved, and each wall swept, all turned the same way so they add up.
+  if (pts.length > 4 && Math.abs(polyArea(pts)) < 0.86 * Math.abs(polyArea(convexHull(pts)))) {
+    const ccw = (q) => (polyArea(q) < 0 ? q.reverse() : q);
+    c = [ccw(pts.slice()), ccw(pts.map((p) => [p[0] + ex * h, p[1] + ey * h]))];
+    for (let k = 0; k < pts.length; k++) {
+      const p = pts[k], q = pts[(k + 1) % pts.length];
+      c.push(ccw([p, q, [q[0] + ex * h, q[1] + ey * h], [p[0] + ex * h, p[1] + ey * h]]));
+    }
+  } else c = [hull];
+  _shCache[i] = c;
   return c;
 }
 // every building's shadow in view, in flat-screen coordinates (the caller sets groundT when tilted)
@@ -250,14 +269,15 @@ function drawShadows(g, L) {
   g.beginPath();
   for (let i = 0; i < S.nb; i++) {
     const t = Bl[i * 10 + 2];
-    if (B_HIDDEN.has(t)) continue;
+    if (B_NODRAW.has(t)) continue;
     const x = sx(Bl[i * 10]), y = sy(Bl[i * 10 + 1]);
     if (!inV(x, y, (Math.max(Bl[i * 10 + 7], Bl[i * 10 + 8]) + 12 * L.shadowLen) * s)) continue;
     if (footprint(i).length < 3) continue;
-    const H = shadowHull(i, ex, ey);
-    g.moveTo(sx(H[0][0]), sy(H[0][1]));
-    for (let k = 1; k < H.length; k++) g.lineTo(sx(H[k][0]), sy(H[k][1]));
-    g.closePath();
+    for (const H of shadowHull(i, ex, ey)) {
+      g.moveTo(sx(H[0][0]), sy(H[0][1]));
+      for (let k = 1; k < H.length; k++) g.lineTo(sx(H[k][0]), sy(H[k][1]));
+      g.closePath();
+    }
   }
   g.fill();
 }

@@ -78,6 +78,7 @@ def test_full_pipeline_run_and_mine(tmp_path, capsys):
     assert len(run.day_bin(0)) > 100
     assert run.meta_json()["population"] == 6000
     assert len(run.bflags_bin()) == len(run.bx)          # what each building has, for the viewer's lights
+    assert len(run.bfront_bin()) == 8 * len(run.bx)      # which way each faces its road, and how far
 
 
 def test_a_run_can_be_read_while_it_goes(tmp_path):

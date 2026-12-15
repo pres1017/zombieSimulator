@@ -17,6 +17,7 @@ life summaries and the run is like any other.
   /api/buildings.bin     float32 [x, y, type] per building
   /api/water.bin         uint8 water raster (ny * nx), 2 = deep
   /api/elev.bin          float32 elevation in metres, the water raster's cells (maps built with terrain)
+  /api/bfront.bin        float32 [front angle, metres to the road] per building
   /api/bflags.bin        uint8 per building: generator, floodlight, fence, well, crops, hens, lakeside, in town
   /api/polys.bin         real building outlines (maps built from OpenStreetMap): int32 n, int32 ptr[n+1], float32 xy
   /api/day/<d>           int32 frames for one sim day (see Snapshots)
@@ -500,19 +501,33 @@ class Run:
                       w["e_class"][m].astype(np.float32) + w["e_bridge"][m] * 10], axis=1)
         return np.concatenate([a.astype(np.float32), self.tracks()]).astype(np.float32).tobytes()
 
-    def tracks(self, min_m: float = 35.0) -> np.ndarray:
-        """The same line people and cars take between a building and the road."""
-        if getattr(self, "_tracks", None) is None:
+    def _road_points(self) -> np.ndarray:
+        """Each building's nearest point on a road (the same line people and cars take to it)."""
+        if getattr(self, "_roadpt", None) is None:
             from ..world import RoadIndex
             w = self.world
             idx = RoadIndex(w["node_x"], w["node_y"], w["e_u"], w["e_v"], w["e_len"])
-            rows = []
-            for bx, by in zip(w["b_x"].tolist(), w["b_y"].tolist()):
-                _, px, py, _ = idx.nearest(bx, by)
-                if (px - bx) ** 2 + (py - by) ** 2 > min_m * min_m:
-                    rows.append((bx, by, px, py, 5.0))
-            self._tracks = np.array(rows, np.float32).reshape(-1, 5)
+            self._roadpt = np.array([idx.nearest(bx, by)[1:3] for bx, by in zip(w["b_x"].tolist(), w["b_y"].tolist())],
+                                    np.float64).reshape(-1, 2)
+        return self._roadpt
+
+    def tracks(self, min_m: float = 35.0) -> np.ndarray:
+        """The same line people and cars take between a building and the road."""
+        if getattr(self, "_tracks", None) is None:
+            w = self.world
+            bx, by = w["b_x"].astype(np.float64), w["b_y"].astype(np.float64)
+            rp = self._road_points()
+            far = (rp[:, 0] - bx) ** 2 + (rp[:, 1] - by) ** 2 > min_m * min_m
+            self._tracks = np.column_stack([bx[far], by[far], rp[far, 0], rp[far, 1],
+                                            np.full(int(far.sum()), 5.0)]).astype(np.float32).reshape(-1, 5)
         return self._tracks
+
+    def bfront_bin(self) -> bytes:
+        """float32 per building: which way its front faces (radians, toward its road) and how far the road is."""
+        w = self.world
+        bx, by = w["b_x"].astype(np.float64), w["b_y"].astype(np.float64)
+        rp = self._road_points()
+        return np.column_stack([np.arctan2(rp[:, 1] - by, rp[:, 0] - bx), np.hypot(rp[:, 0] - bx, rp[:, 1] - by)]).astype("<f4").tobytes()
 
     # footprint (width, depth) in meters by building type
     FOOT = {0: (11, 9), 1: (34, 18), 2: (15, 11), 3: (9, 7), 4: (45, 30), 5: (16, 12), 6: (18, 14),
@@ -1090,6 +1105,8 @@ def make_handler(run: Run):
                     return self._send(run.roads_bin(), "application/octet-stream")
                 if path == "/api/buildings.bin":
                     return self._send(run.buildings_bin(), "application/octet-stream")
+                if path == "/api/bfront.bin":
+                    return self._send(run.bfront_bin(), "application/octet-stream")
                 if path == "/api/bflags.bin":
                     return self._send(run.bflags_bin(), "application/octet-stream")
                 if path == "/api/power":

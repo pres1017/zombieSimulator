@@ -151,17 +151,9 @@ function renderTilted() {
 }
 
 // ------------------------------------------------------------------ buildings
-// daylight colours (light.js lights them): roofs, and walls in siding, brick or block
-const ROOF = { res: [96, 88, 84], other: [118, 118, 116], inst: [122, 112, 104] };
-const WALL = { res: [196, 186, 166], other: [170, 168, 160], inst: [166, 120, 98] };
-const RES_WALLS = [[204, 196, 178], [186, 196, 194], [214, 204, 172], [178, 170, 160], [196, 176, 150], [168, 182, 168]];
-const RES_ROOFS = [[92, 84, 80], [70, 72, 76], [108, 86, 72], [84, 92, 98], [118, 104, 92]];
-function bGroup(t) { return B_RES.has(t) ? "res" : B_INST.has(t) ? "inst" : "other"; }
+// how tall a building stands to its roof's top (arch.js shapes it)
 function bHeight(i) {
-  const t = S.blds[i * 10 + 2];
-  if (t === 22) return 0;                      // a bunker: underground
-  if (t === 23 || t === 24) return 2.6;        // a shed, a dock
-  return Math.max(1, S.blds[i * 10 + 3]) * FLOOR_M + 1.0;
+  return S.blds[i * 10 + 2] === 22 ? 0 : arch(i).top;       // a bunker: underground
 }
 // a building's outline in metres, counter-clockwise (y up); cached
 function footprint(i) {
@@ -186,17 +178,6 @@ function footprint(i) {
 }
 // a surface colour in the hour's light (dark is kept for older callers; light.js has the light)
 function rgb(c, mul, dark, alpha) { return litRGB(c, mul, alpha); }
-// a building's own colours, fixed by its id
-function bColors(i, t) {
-  if (!S.bcol || S.bcol.length !== S.nb) S.bcol = new Array(S.nb);
-  return S.bcol[i] || (S.bcol[i] = bColors0(i, t));
-}
-function bColors0(i, t) {
-  const grp = bGroup(t), j = (a) => Math.round((hsh(i, a) - 0.5) * 14);
-  let wall = WALL[grp], roof = ROOF[grp];
-  if (grp === "res") { wall = RES_WALLS[Math.floor(hsh(i, 21) * RES_WALLS.length)]; roof = RES_ROOFS[Math.floor(hsh(i, 22) * RES_ROOFS.length)]; }
-  return { wall: wall.map((v, k) => v + j(k)), roof: roof.map((v, k) => v + j(k + 3)) };
-}
 function poly(g, pts) {
   g.beginPath();
   g.moveTo(pts[0][0], pts[0][1]);
@@ -213,7 +194,7 @@ function drawScene3D(g, f, dark, lit) {
   if (showB) {
     for (let i = 0; i < S.nb; i++) {
       const t = Bl[i * 10 + 2];
-      if (B_HIDDEN.has(t)) continue;
+      if (B_NODRAW.has(t)) continue;
       const fx = sx(Bl[i * 10]), fy = sy(Bl[i * 10 + 1]);
       if (!inV(fx, fy, Math.max(Bl[i * 10 + 7], Bl[i * 10 + 8]) * s)) continue;
       const pts = footprint(i);
@@ -314,20 +295,31 @@ function drawScene3D(g, f, dark, lit) {
 
 function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
   const A = S.A, Bl = S.blds, s = S.view.s, cine = S.cine;
-  const t = Bl[i * 10 + 2], floors = Math.max(1, Bl[i * 10 + 3]);
+  const t = Bl[i * 10 + 2];
   const pts = footprint(i);
   if (pts.length < 3) return null;
-  const hFull = bHeight(i);
-  const h = cut ? Math.min(hFull, 1.1) : hFull;
+  const R = arch(i);
+  const h = cut ? Math.min(R.eave, 1.1) : R.eave;
   const ground = pts.map((p) => P(p[0], p[1], 0));
   const roof = pts.map((p) => P(p[0], p[1], h));
   const occ = S.hasB ? A.bocc[i] : 0, pr = S.hasB ? A.bpress[i] : 0, zin = S.hasB ? A.bzin[i] : 0, br = S.hasB ? A.bbr[i] : 0;
   const binf = bittenIn(), inf = binf ? binf[i] : 0;
-  const col = bColors(i, t);
   const start = Bl[i * 10 + 4];
   const boarded = S.hasB && start > 0 && A.bhp[i] > start;
   const damaged = br || S.hasB && start > 0 && start < 1e8 && A.bhp[i] < 0.45 * start;
   if (ghost) g.globalAlpha = 0.28;     // standing between the camera and the followed person
+  // its extras: those behind it first, those in front of it and above its roof after it
+  const cy0 = P(R.F.cx, R.F.cy, 0)[1], before = [], after = [];
+  if (!cut && s > 0.9) for (const pt of R.parts) {
+    if (pt.size == null) {                // its height and its widest side, once
+      let top = 0, x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (const fc of pt.faces) for (const q of fc.p) { top = Math.max(top, q[2]); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); }
+      pt.top = top; pt.size = Math.max(x1 - x0, y1 - y0);
+    }
+    if (pt.size * s < 1.1) continue;      // posts and pumps only once they are a pixel or more across
+    (pt.top > R.eave + 0.4 || P(pt.x, pt.y, 0)[1] > cy0 ? after : before).push(pt);
+  }
+  for (const pt of before) for (const fc of pt.faces) drawFace(g, fc);
   // the dead pressing on it: a red glow around its foot (analytical)
   if (pr && !cine) {
     poly(g, ground);
@@ -340,7 +332,7 @@ function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
   const shine = dark > 0.02 ? shineOf(i, occ, powered) : null;
   const glowA = shine && shine[0] ? shine[1] * dark : 0;
   const winLit = glowA > 0.03 ? `rgba(255,${shine[0] === CANDLE ? 168 : 212},${shine[0] === CANDLE ? 96 : 150},${Math.min(1, glowA)})` : null;
-  const glass = litRGB([44, 58, 66], 1);
+  const glass = R.glass && R.glass[0] === (S.L || NO_LIGHT).key ? R.glass[1] : (R.glass = [(S.L || NO_LIGHT).key, litRGB([52, 66, 76], 1)])[1];
   for (let k = 0; k < pts.length; k++) {
     const k2 = (k + 1) % pts.length;
     const ex = pts[k2][0] - pts[k][0], ey = pts[k2][1] - pts[k][1];
@@ -349,82 +341,79 @@ function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
     const nx = ey / len, ny = -ex / len;                       // outward, for a counter-clockwise outline
     const scy = T.b * nx - T.d * ny;                           // where the wall faces, on screen
     if (scy <= 0) continue;                                    // away from us
-    const tone = wallTone(nx, ny);
     const quad = [ground[k], ground[k2], roof[k2], roof[k]];
     poly(g, quad);
-    g.fillStyle = rgb(col.wall, tone, dark);
+    const wc = wallStyle(R, k, nx, ny);
+    g.fillStyle = wc[0];
     g.fill();
-    const warm = sunWarm(nx, ny);
-    if (warm > 0.02) { g.fillStyle = `rgba(255,168,112,${warm})`; g.fill(); }
-    walls.push(quad);
-    // windows, a row on each floor: dark glass by day, lit where people are (or a business is open) after dark
-    if ((winLit || s > 1.4) && !cut && len * s > 6) {
-      const n = Math.max(1, Math.floor(len / 4));
-      const ww = Math.max(1.2, 0.9 * s), wh = Math.max(1.2, 1.2 * s * S.k);
-      g.fillStyle = winLit || glass;
-      for (let fl = 0; fl < floors; fl++) {
-        const z = fl * FLOOR_M + 1.6;
-        if (z > h) break;
-        for (let w = 0; w < n; w++) {
-          const u = (w + 0.5) / n;
-          // some rooms dark even in a lit house
-          if (winLit && hsh(i * 31 + k, fl * 7 + w) < 0.25) { g.fillStyle = glass; } else g.fillStyle = winLit || glass;
-          const q = P(pts[k][0] + ex * u, pts[k][1] + ey * u, z);
-          g.fillRect(q[0] - ww / 2, q[1] - wh / 2, ww, wh);
-          if (boarded && fl === 0 && s > 2) {
-            g.strokeStyle = litRGB([186, 146, 99], 1); g.lineWidth = Math.max(1, ww * 0.28);
-            g.beginPath(); g.moveTo(q[0] - ww, q[1] + wh * 0.4); g.lineTo(q[0] + ww, q[1] - wh * 0.4); g.stroke();
-          }
-        }
-      }
+    if (wc[1]) { g.fillStyle = wc[1]; g.fill(); }
+    if (R.kind === "warehouse" && s > 2.2) {                  // ribbed metal
+      g.strokeStyle = litRGB(R.wall, faceTone(nx, ny, 0) * 0.86); g.lineWidth = Math.max(0.5, 0.06 * s);
+      g.beginPath();
+      for (let u = 0.8; u < len; u += 0.8) { const a = P(pts[k][0] + ex * u / len, pts[k][1] + ey * u / len, 0), b = P(pts[k][0] + ex * u / len, pts[k][1] + ey * u / len, h); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); }
+      g.stroke();
     }
+    walls.push(quad);
+    if (!cut && (winLit || s > 1.2) && len * s > 5) drawOpenings(g, i, R, k, pts[k][0], pts[k][1], pts[k2][0], pts[k2][1], len, h, s, winLit, glass, boarded);
   }
+  const pick = [roof, ground, ...walls];
   if (cut) {
     drawInside(g, i, pts, f, dark);
   } else {
-    poly(g, roof);
-    g.fillStyle = rgb(col.roof, roofTone(), dark);
-    g.fill();
+    for (const gb of R.gables) { const out = []; if (drawFace(g, gb, R.wall, out)) pick.push(out); }
+    for (const fc of R.faces) { const out = []; if (drawFace(g, fc, null, out)) pick.push(out); }
+    if (R.parapet && s > 1.2) { poly(g, roof); g.strokeStyle = litRGB(R.wall, 0.9); g.lineWidth = Math.max(1, 0.35 * s); g.stroke(); }
+    else if (s > 2.2 && R.faces.length > 1) {
+      // the ridge and the eaves picked out, one stroke for the roof
+      g.strokeStyle = litRGB(R.roof, 0.72, 0.8); g.lineWidth = Math.max(0.5, 0.06 * s);
+      g.beginPath();
+      for (const fc of R.faces) if (faceVisible(fc.n)) { fc.p.forEach((q, j) => { const v = P(q[0], q[1], q[2]); if (j) g.lineTo(v[0], v[1]); else g.moveTo(v[0], v[1]); }); g.closePath(); }
+      g.stroke();
+    }
+    if (R.helipad && s > 1.5) {
+      const [x, y] = R.F.W(R.F.u1 - 12, 0), c = P(x, y, R.eave), r = 6 * s;
+      g.strokeStyle = litRGB([236, 236, 230], 1); g.lineWidth = Math.max(1, 0.3 * s);
+      g.beginPath(); g.ellipse(c[0], c[1], r, r * (1 - 0.5 * S.k), 0, 0, Math.PI * 2); g.stroke();
+      if (s > 3) { g.font = `700 ${Math.round(r * 0.9)}px system-ui`; g.textAlign = "center"; g.fillStyle = litRGB([236, 236, 230], 1); g.fillText("H", c[0], c[1] + r * 0.3 * (1 - 0.5 * S.k)); }
+    }
+    if (damaged && s > 1.1) {
+      const c = P(R.F.cx, R.F.cy, R.top - 0.2);
+      g.fillStyle = "#271f1dbd"; g.beginPath();
+      for (let j = 0; j < 12; ++j) {
+        const r = (0.6 + 2.7 * hsh(i, j)) * s;
+        g.lineTo(c[0] + r * Math.cos(j * Math.PI / 6), c[1] + r * Math.sin(j * Math.PI / 6) * .75);
+      }
+      g.closePath(); g.fill();
+    }
     if ((zin || occ) && !cine) {
+      poly(g, roof);
       g.fillStyle = zin && occ ? "rgba(208,71,58,0.6)" : zin ? "rgba(120,40,36,0.6)" : `rgba(255,205,120,${0.32 + 0.25 * dark})`;
       g.fill();
     }
-    if (s > 1.1 && roof.length >= 4) {
-      g.save(); g.clip();
-      const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      const u = mid(roof[0], roof[1]), v = mid(roof[2], roof[3]), center = mid(u, v);
-      if (B_RES.has(t) && roof.length === 4) {
-        poly(g, [u, roof[1], roof[2], v]); g.fillStyle = "rgba(16,24,34,.22)"; g.fill();
-        g.beginPath(); g.moveTo(...u); g.lineTo(...v);
-        g.strokeStyle = litRGB([255, 236, 200], 1, 0.36); g.lineWidth = Math.min(2, s / 2); g.stroke();
-      } else {
-        const w = s * 1.7;
-        g.fillStyle = litRGB([60, 64, 70], 1, 0.6); g.fillRect(center[0], center[1], w, w * 0.72);
-        g.fillStyle = litRGB([209, 204, 191], 1, 0.7); g.fillRect(center[0], center[1] - w * .25, w, w * .65);
-      }
-      if (damaged) {
-        g.fillStyle = "#271f1dbd"; g.beginPath();
-        for (let j = 0; j < 12; ++j) {
-          const r = (0.6 + 2.7 * hsh(i, j)) * s;
-          g.lineTo(center[0] + r * Math.cos(j * Math.PI / 6), center[1] + r * Math.sin(j * Math.PI / 6) * .75);
-        }
-        g.closePath(); g.fill();
-      }
-      g.restore(); poly(g, roof);
-    }
-    g.strokeStyle = rgb(col.roof, 1.3, dark, 0.6);
-    g.lineWidth = 0.6;
-    g.stroke();
+    drawSign(g, R, s);
   }
+  for (const pt of after) for (const fc of pt.faces) drawFace(g, fc);
+  if (!cut && s > 0.9) drawSpecials(g, R, s, dark);
   if (br && !cine) { poly(g, roof); g.setLineDash([3, 2]); g.strokeStyle = BREACH_COL; g.lineWidth = 1.6; g.stroke(); g.setLineDash([]); }
   if (inf && !cut) { poly(g, roof); g.strokeStyle = infCol(Math.min(0.95, 0.55 + inf / 10)); g.lineWidth = Math.min(3.5, 1.5 + inf / 4); g.stroke(); }
   if (s > 0.9 && (occ || zin || pr || inf) && (!cut || S.selB === i) && (!cine || S.selB === i)) {
     let top = 1e9, cx = 0;
     for (const q of roof) { if (q[1] < top) top = q[1]; cx += q[0]; }
-    buildingBadge(cx / roof.length, top - 2, i, occ, zin, pr, inf);
+    buildingBadge(cx / roof.length, top - 2 - (R.top - R.eave) * s * S.k, i, occ, zin, pr, inf);
   }
   if (ghost) g.globalAlpha = 1;
-  return { kind: "b", i, polys: [roof, ground, ...walls] };
+  return { kind: "b", i, polys: pick };
+}
+
+// a wall's colour, and the warm light on it, under the hour's light (kept while the light holds)
+function wallStyle(R, k, nx, ny) {
+  const key = (S.L || NO_LIGHT).key;
+  if (!R.wallC || R.wallK !== key) { R.wallC = []; R.wallK = key; }
+  let c = R.wallC[k];
+  if (!c) {
+    c = R.wallC[k] = [litWarm(R.wall, faceTone(nx, ny, 0), sunWarm(nx, ny)), null];
+  }
+  return c;
 }
 
 // a building with its roof off: its floors, and who is on each (the sim knows the floor, not the

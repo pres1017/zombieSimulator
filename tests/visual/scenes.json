@@ -124,6 +124,46 @@
    "cy": 11508,
    "s": 2.6,
    "about": "Ninety-nine survivors in the Mildred school, day 12 09:30"
+  },
+  {
+   "name": "17-gas-station-close",
+   "tick": 192,
+   "about": "Gas station: canopy, pumps, sign (Task 5)",
+   "cx": 15931,
+   "cy": 22055,
+   "s": 7
+  },
+  {
+   "name": "18-church-close",
+   "tick": 192,
+   "about": "Church: steeple and cross (Task 5)",
+   "cx": 15826,
+   "cy": 21572,
+   "s": 4.5
+  },
+  {
+   "name": "19-downtown-close",
+   "tick": 192,
+   "about": "Sheriff, pharmacy, stores: signs, awnings, flagpole (Task 5)",
+   "cx": 15852,
+   "cy": 21780,
+   "s": 5
+  },
+  {
+   "name": "20-farm-outbuildings",
+   "tick": 192,
+   "about": "Farmhouse with barns and sheds, now drawn (Tasks 5, 6)",
+   "cx": 7381,
+   "cy": 12383,
+   "s": 3.5
+  },
+  {
+   "name": "21-houses-close-dusk",
+   "tick": 282,
+   "about": "Houses up close at dusk: porches, doors to the road, lit windows (Task 5)",
+   "cx": 15035,
+   "cy": 22038,
+   "s": 7
   }
  ]
 }

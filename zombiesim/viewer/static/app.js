@@ -569,7 +569,7 @@ function drawBase() {
       g.fillStyle = col; g.beginPath();
       for (let i = 0; i < S.nb; i++) {
         const t = B[i * 10 + 2];
-        if (B_HIDDEN.has(t)) continue;
+        if (B_NODRAW.has(t)) continue;
         const inSet = set === null ? !B_RES.has(t) && !B_INST.has(t) : set.has(t);
         if (!inSet) continue;
         const x = sx(B[i * 10]), y = sy(B[i * 10 + 1]);
@@ -2058,7 +2058,7 @@ function pickBuilding(px, py) {
   const x = wx(px), y = wy(py), B = S.blds;
   let best = -1, bd = 1e18;
   for (let i = 0; i < S.nb; i++) {
-    if (B_HIDDEN.has(B[i * 10 + 2])) continue;
+    if (B_NODRAW.has(B[i * 10 + 2])) continue;
     const dx = B[i * 10] - x, dy = B[i * 10 + 1] - y, d = dx * dx + dy * dy;
     const reach = Math.max(B[i * 10 + 7], B[i * 10 + 8]) * 0.6 + 6 / S.view.s;
     if (d < reach * reach && d < bd) { bd = d; best = i; }
@@ -2251,6 +2251,8 @@ async function boot() {
   S.names = names;
   if (S.meta.has_power) S.power = await getJSON("/api/power");
   try { S.bflags = new Uint8Array(await getBin("/api/bflags.bin")); } catch (e) { S.bflags = null; }   // older server
+  try { S.bfront = new Float32Array(await getBin("/api/bfront.bin")); } catch (e) { S.bfront = null; }
+  S.poiRole = new Map(Object.entries(S.meta.pois || {}).map(([k, p]) => [p.id, k]));
   if (S.meta.polys) {
     // real outlines: int32 n, int32 ptr[n+1], float32 xy (ptr kept with its header offset: entry i+1)
     const pb = await getBin("/api/polys.bin");
