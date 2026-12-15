@@ -44,7 +44,7 @@ from ..body import GEAR
 from ..constants import A_NAMES, B_NAMES
 from ..events import frame_files, load_frames, read_index, read_members
 from ..rooms import layout as room_layout
-from ..miner import (in_room, Gazetteer, _sentence, _who, collapse_doors, combat_sentence, mine_run, mood_sentence, raid_end_text,
+from ..miner import (EVAC_EVENTS, evacuation_sentence, in_room, Gazetteer, _sentence, _who, collapse_doors, combat_sentence, mine_run, mood_sentence, raid_end_text,
                      RAID_WHY)
 
 STATIC = Path(__file__).with_name("static")
@@ -60,7 +60,7 @@ COMBAT_KINDS = {"sniped", "shot_stranger", "mistaken", "warned_off", "raid_repel
                 "scratch_clean", "held_off"}
 MOOD_KINDS = {"brawl", "breakdown", "talked_down", "together", "breakup"}
 # events worth a line in the ticker
-HEADLINE_KINDS = {"start", "reports", "alert", "roadblocks", "roadblock_overrun", "cordon", "cordon_lifted",
+HEADLINE_KINDS = {"refuge_fell", "refuge_toll", "turned_outside", "route_incident", "returned", "screened", "start", "reports", "alert", "roadblocks", "roadblock_overrun", "cordon", "cordon_lifted",
                   "power_out", "water_out", "radio_station_silent", "crash", "help", "led_out", "raid",
                   "raid_planned", "decoy", "harvest_start", "bunker", "enclave", "rules", "gate_policy",
                   "walked_out", "locked_away", "exiled", "turned_back", "generator_dry", "lure", "breach",
@@ -109,7 +109,7 @@ def _living_roles(e: dict) -> dict:
     hit = {"dead": "killed", "down": "shot down", "maimed": "badly hurt", "hit": "hit"}
     out = {}
     if k in ("mistaken", "shot_stranger", "warned_off"):
-        role = {"mistaken": ("fired, taking them for one of the dead", "taken for one of the dead"),
+        role = {"mistaken": ("fired, taking them for one of the undead", "taken for one of the undead"),
                 "shot_stranger": ("on the gate", "the stranger at the gate"),
                 "warned_off": ("fired warning shots", "turned away")}[k]
         out[a] = (role[0], "")
@@ -235,6 +235,16 @@ class Run:
         self._day_cache: OrderedDict = OrderedDict()
         self._part_cache: OrderedDict = OrderedDict()
         self._lock = threading.Lock()
+        self._map_lock = threading.Lock()
+        self._map_id = 0
+        self._away = {}
+        self._outside = []
+        self._parked = {}
+        self._cars = []
+        self._places = []
+        self._bases = {}
+        self._risen = []
+        self._breaches = set()
         # a live run: the newest tick whose frames and events the page can have (progress.json's tick
         # once the log pieces up to it are indexed)
         self.frontier = -1
@@ -386,7 +396,71 @@ class Run:
         print(f"indexed {n:,} events in {time.time() - t0:.0f}s", flush=True)
 
     # ------------------------------------------------------------ static world
+    def _record_site(self, e):
+        """Attach the end of an enclave to its original building, once per group."""
+        k, t, b = e["k"], e["t"], e.get("bld")
+        if k == "group_end":
+            b = self._bases.pop(e["g"], None)
+        if not isinstance(b, int) or not 0 <= b < len(self.bx):
+            return
+        if k == "enclave":
+            if self._bases.get(e["g"]) == b:
+                return
+            self._bases[e["g"]] = b
+        if k == "breach":
+            if b in self._breaches:
+                return  # the first breach starts the visual aging clock
+            self._breaches.add(b)
+        if k == "clear" and e.get("left") != 0:
+            return
+        if k == "trade" and e.get("outcome") != "traded":
+            return
+        fields = {"enclave": "size", "refuge_fell": "n_inside", "refuge_toll": "dead",
+                  "breach": "n_inside", "harvest_end": "food", "trade": "home"}
+        self._places.append((t, k, b, e.get(fields.get(k))))
+
+    def _map_history(self):
+        """Compact, seekable changes. Only read new rows on each live refresh."""
+        with self._map_lock:
+            db = self.db()
+            last = db.execute("SELECT max(id) FROM ev").fetchone()[0] or 0
+            q = """SELECT j FROM ev WHERE id > ? AND id <= ? AND
+                   k IN ('drive','abandon_car','escaped','returned','bitten_outside','turned_outside',
+                         'turned','rose','start','enclave','group_end','refuge_named','refuge_fell','refuge_toll',
+                         'refuge_closed','harvest_start','harvest_end','breach','clear','trade')
+                   ORDER BY id"""
+            for (j,) in db.execute(q, (self._map_id, last)):
+                e = json.loads(j)
+                k, t = e["k"], e["t"]
+                if k in ("turned", "rose"):
+                    self._risen.append(t)
+                    continue
+                if k not in ("drive", "abandon_car", "escaped", "returned", "bitten_outside", "turned_outside"):
+                    self._record_site(e)
+                    continue
+                if k in ("drive", "abandon_car"):
+                    v = e["v"]
+                    if v in self._parked:
+                        idx = self._parked.pop(v)
+                        self._cars[idx] = (*self._cars[idx][:3], t)
+                    if k == "abandon_car":
+                        self._parked[v] = len(self._cars)
+                        self._cars.append((t, e["x"], e["y"], None))
+                    continue
+                p = e["a"]
+                counts = list(self._outside[-1][1:]) if self._outside else [0, 0, 0]
+                if p in self._away:
+                    counts[self._away.pop(p)] -= 1
+                if k != "returned":
+                    status = 2 if k == "turned_outside" else int(bool(e.get("infected")) or k == "bitten_outside")
+                    self._away[p] = status
+                    counts[status] += 1
+                self._outside.append((t, *counts))
+            self._map_id = last
+            return self._outside.copy(), self._cars.copy(), self._places.copy(), self._risen.copy()
+
     def meta_json(self) -> dict:
+        outside, cars, places, risen = self._map_history()
         m = self.meta
         s = self.summary
         return {
@@ -394,6 +468,7 @@ class Run:
             "water_cell": m["water_cell"], "towns": m["towns"], "exits": m["exits"], "lake": m.get("lake", {}),
             "pois": {k: {"id": v, "x": float(self.bx[v]), "y": float(self.by[v]), "name": self.gz.building(v)}
                      for k, v in m["pois"].items()},
+            "outside": outside, "abandoned": cars, "places": places, "risen": risen,
             "seed": s["seed"], "population": s["population"], "curve": s["curve"],
             # a live run: the ticks the page can show so far, and where the run means to stop
             "ticks": self.frontier + 1 if self.live else s["ticks"], "planned_ticks": s.get("ticks"),
@@ -612,6 +687,10 @@ class Run:
         g = self.gz
         nm = self.nm
         b = g.building(e["bld"]) if isinstance(e.get("bld"), int) else None
+        if k in EVAC_EVENTS:
+            return evacuation_sentence(e, nm)
+        if k in ("refuge_fell", "refuge_toll"):
+            return _sentence(e, -1, g, self.names)
         if k in ("start", "reports", "alert", "roadblocks", "cordon", "cordon_lifted", "power_out", "water_out"):
             return e.get("note", k.replace("_", " ")).capitalize()
         if k in NOTE_KINDS and e.get("note"):
@@ -665,11 +744,11 @@ class Run:
         if k == "generator_dry":
             return e.get("note", "A generator runs out of fuel.").capitalize()
         if k == "lure":
-            return f"{nm(e['a'])} pulls a string of tin cans to draw the dead away."
+            return f"{nm(e['a'])} pulls a string of tin cans to draw the undead away."
         if k == "breach":
             if e.get("n_inside", 0) == 0:
                 return None
-            return f"The dead break into {e.get('name', b)} ({e.get('pressure')} pressing, {e.get('n_inside')} inside)."
+            return f"The undead break into {e.get('name', b)} ({e.get('pressure')} pressing, {e.get('n_inside')} inside)."
         if k == "radio_help":
             return f"{nm(e['a'])} calls for help on the radio from {b}."
         if k == "lifts":
@@ -740,7 +819,9 @@ class Run:
             s = _sentence(e, pid, self.gz, self.names)
             if s:
                 xy = self.xy_of(e)
-                timeline.append({"t": e["t"], "k": k, "text": s, "x": xy[0] if xy else None, "y": xy[1] if xy else None, "e": e})
+                timeline.append({"t": e["t"], "k": k, "text": s, "actor": e.get("a"), "other": e.get("b"),
+                                 **{key: e[key] for key in ("g", "infected", "bld") if key in e},
+                                 "x": xy[0] if xy else None, "y": xy[1] if xy else None, "e": e})
         timeline = [{k: v for k, v in it.items() if k != "e"} for it in collapse_doors(timeline, pid, self.names, self.gz)]
         return {"id": pid, "name": p["name"], "age": p["age"], "job": p["job"], "male": p.get("male"),
                 "stats": p["stats"], "traits": p["traits"], "home": self.gz.building(p["home"]),
@@ -891,7 +972,7 @@ class Run:
         evs = []
         pat = f'%"bld":{b},%'
         pat2 = f'%"bld":{b}}}'
-        for (j,) in self.db().execute("SELECT j FROM ev WHERE (j LIKE ? OR j LIKE ?) AND k NOT IN ('decide','learn','trust','scavenged') ORDER BY id LIMIT 400", (pat, pat2)):
+        for (j,) in self.db().execute("SELECT j FROM ev WHERE (j LIKE ? OR j LIKE ?) AND k NOT IN ('decide','learn','trust','scavenged') ORDER BY CASE WHEN k IN ('refuge_fell','refuge_toll') THEN 0 ELSE 1 END, id DESC LIMIT 400", (pat, pat2)):
             e = json.loads(j)
             h = self.headline(e) or self._plain(e)
             if h:
@@ -899,7 +980,7 @@ class Run:
         return {"id": b, "name": name, "type": B_NAMES.get(int(w["b_type"][b]), "building"),
                 "floors": int(w["b_floors"][b]), "cap": int(w["b_cap"][b]), "hp0": float(w["b_hp"][b]),
                 "food0": float(w["b_food"][b]), "x": float(self.bx[b]), "y": float(self.by[b]),
-                "residents": residents, "events": evs, "rooms": rooms}
+                "residents": residents, "events": sorted(evs, key=lambda e: e["t"]), "rooms": rooms}
 
     def _plain(self, e: dict) -> str | None:
         k = e["k"]
@@ -911,7 +992,7 @@ class Run:
         if k == "turned":
             return f"{nm(e['a'])} dies{in_room(e)} and gets back up."
         if k == "kill":
-            return f"{nm(e['a'])} destroys {e.get('n', 1)} of the dead."
+            return f"{nm(e['a'])} destroys {e.get('n', 1)} of the undead."
         if k == "took_in":
             return f"{nm(e['a'])} takes in {nm(e.get('b'))}."
         if k == "refused":
@@ -955,7 +1036,8 @@ class Run:
         if self.live:                 # the miner reads the whole run (summary, lives): it waits for the end
             return []
         cache = self.dir / "viewer_top.json"
-        if cache.exists() and cache.stat().st_mtime >= (self.dir / "events.jsonl.gz").stat().st_mtime:
+        if cache.exists() and cache.stat().st_mtime >= max((self.dir / "events.jsonl.gz").stat().st_mtime,
+                                                          Path(__file__).stat().st_mtime):
             return json.loads(cache.read_text(encoding="utf-8"))
         m = mine_run(self.dir, top=25)["top"]
         for r in m:

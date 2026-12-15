@@ -92,6 +92,7 @@ def encounters(sim) -> None:
     used_list = []
     in_fight = set()
     reach = float(cfg.get("approach_m", 150.0))
+    stealth_on = sim.stealth.on
 
     # ------------------------------------------------------------ outdoors
     vis = sim.visible_humans()
@@ -123,6 +124,20 @@ def encounters(sim) -> None:
                     if q != i and q not in in_fight and H.alive[q] and H.b[q] < 0 and \
                             math.hypot(float(H.x[q] - H.x[i]), float(H.y[q] - H.y[i])) <= 2 * cfg.contact_m:
                         side.append(q)
+                # moving carefully, they may get past the undead that haven't seen them (stealth.py)
+                slipped = 0
+                if stealth_on:
+                    zs, d, slipped = _unseen(sim, side, zs, d, float(cfg.contact_m))
+                    if slipped:
+                        close = zs[d <= cfg.contact_m]
+                        if len(zs) == 0:
+                            sim.stealth.slipped(i, slipped)
+                            continue
+                # one or two of the slow undead, and someone careful and able simply walks away (stealth.evade)
+                if stealth_on and len(close):
+                    if sim.stealth.break_away(side, zs[d <= 2 * cfg.contact_m]):
+                        in_fight.update(side)
+                        continue
                 # the dead coming at them across open ground: the armed get to shoot first
                 far = (d > cfg.contact_m) & (d <= reach)
                 if far.any():
@@ -136,7 +151,9 @@ def encounters(sim) -> None:
                 close = close[Z.alive[close]]
                 nm = zs[(d > cfg.contact_m) & (d <= sim.cfg.story.near_miss_m + cfg.contact_m)]
                 if len(close) == 0:
-                    if len(nm) and H.aware[i]:
+                    if slipped:
+                        sim.stealth.slipped(i, slipped)
+                    elif len(nm) and H.aware[i]:
                         sim.near_miss(i, len(nm))
                     continue
                 close = close[: cfg.max_attackers * len(side)]
@@ -221,6 +238,32 @@ def strike(sim, t: Target, w, aim: float, pen: float, dmg_mult: float = 1.0):
     return down, stag, crip, through
 
 
+def _unseen(sim, side: list, zs: np.ndarray, d: np.ndarray, contact: float):
+    """Stealth: if everyone in `side` is moving carefully, the undead within contact range that aren't
+    already after them may not notice them at all (stealth.notices, with the side's worst multiplier:
+    company counts against them). Returns the undead left, their distances, and how many missed them."""
+    st = sim.stealth
+    sd = np.asarray(side)
+    if not st.careful(sd).all():
+        return zs, d, 0
+    Z = sim.Z
+    m = float(st.mult(sd, company=np.full(len(sd), len(sd) - 1)).max())
+    near = d <= contact
+    if not near.any() or int(near.sum()) >= int(st.cfg.get("crowd_n", 5)):
+        return zs, d, 0                          # a crowd that close: some of them see you
+    after = np.isin(Z.th[zs], sd) & (Z.state[zs] == Z_PURSUE)
+    cand = near & ~after
+    if not cand.any():
+        return zs, d, 0
+    sees = st.notices(d[cand], np.full(int(cand.sum()), contact * m), np.ones(int(cand.sum()), bool))
+    miss = np.flatnonzero(cand)[~sees]
+    if len(miss) == 0:
+        return zs, d, 0
+    keep = np.ones(len(zs), bool)
+    keep[miss] = False
+    return zs[keep], d[keep], len(miss)
+
+
 def put_down(sim, zs: list, by: dict, shooters: list, in_b: int = -1) -> None:
     """The dead in zs are down for good: count them, and close a special's story."""
     Z = sim.Z
@@ -266,7 +309,7 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
         if kn is not None:
             known = kn.head(i)
         fa = float(H.firearm[i])
-        shaky = 0.8 if float(H.fear[i]) > 6 else 1.0
+        shaky, steady_aim = A.steady(H, i) if A.nerves else (0.8 if float(H.fear[i]) > 6 else 1.0, 1.0)
         arms_out = sim.wounds.limbs_out(i)[0]
         mag = min(w.mag or 999, int(H.ammo[i]))
         for k in range(len(zs)):
@@ -274,7 +317,7 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
             d = float(dist[k])
             if not Z.alive[z] or z in down or d > min(see, w.max_m):
                 continue
-            aim = A.aim(w, fa, 1.0 if known else 0.3, d, sim.is_night)
+            aim = A.aim(w, fa, 1.0 if known else 0.3, d, sim.is_night) * steady_aim
             rounds = max(1, min(4, int((d - float(cfg.contact_m)) / per_round) + 1))
             p_hit = A.to_hit(w, fa, d) * shaky * (1.0 - 0.3 * arms_out)
             t = targets.get(z) or targets.setdefault(z, Target(sim, z, tough))
@@ -284,6 +327,7 @@ def approach(sim, people: list, zs: np.ndarray, dist: np.ndarray) -> None:
                     if H.ammo[i] <= 0 or mag <= 0:
                         break
                     H.ammo[i] -= 1
+                    sim.fired("approach")
                     mag -= 1
                     fired.add(i)
                     n_shot[i] = n_shot.get(i, 0) + 1
@@ -416,8 +460,11 @@ class _Side:
             sk = float(H.melee[i])
             self.shots = 1
             self.mag = 0
-        self.p_hit = A.to_hit(self.w, sk, 0.0, close_quarters=True) * self.dark * self.shaky * (1.0 - 0.3 * self.arms_out)
-        self.aim = A.aim(self.w, sk, self.skill, 0.0, sim.is_night)
+        shaky, steady_aim = self.shaky, 1.0
+        if self.gun and A.nerves:                 # a gun in shaking hands (arms.nerves)
+            shaky, steady_aim = A.steady(H, i)
+        self.p_hit = A.to_hit(self.w, sk, 0.0, close_quarters=True) * self.dark * shaky * (1.0 - 0.3 * self.arms_out)
+        self.aim = A.aim(self.w, sk, self.skill, 0.0, sim.is_night) * steady_aim
 
 
 def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
@@ -506,6 +553,7 @@ def fight(sim, people: list, attackers: np.ndarray, indoors: bool) -> None:
                         break
                     z = pick(s, standing)
                     H.ammo[s.i] -= 1
+                    sim.fired("close")
                     s.mag -= 1
                     s.fired += 1
                 else:

@@ -23,8 +23,8 @@ def cmd_run(args) -> None:
     out = Path(args.out or Path(cfg.run.out_dir) / f"seed_{cfg.run.seed:04d}")
     sim = Sim(cfg, out_dir=out)
     s = sim.run(checkpoint_days=args.checkpoint_every or 0)
-    print(f"\nDone in {s['elapsed_s']}s. Living {s['living']:,} of {s['population']:,}; "
-          f"zombies {s['zombies']:,}; escaped {s['escaped']:,}. Log in {out}")
+    from .miner import census_text
+    print(f"\nDone in {s['elapsed_s']}s. {census_text(s)} Log in {out}")
     if not args.no_mine:
         from .miner import mine_run, print_report
         print_report(mine_run(out, top=args.top))
@@ -55,6 +55,11 @@ def _sweep_run(job):
     r = {"seed": seed, "population": s["population"], "living": s["living"], "zombies": s["zombies"],
          "escaped": s["escaped"], "outcome": s["outcome"], "outcome_day": s["outcome_day"],
          "day": round(s["ticks"] / s["ticks_per_day"], 1), "elapsed": s["elapsed_s"], "strain": s.get("strain")}
+    for key in ("dead", "infected", "escaped_healthy", "escaped_infected", "turned_outside", "returned", "outside_incidents"):
+        r[key] = s[key]
+    c = s.get("counters") or {}
+    r["destroyed"], r["rotted"] = int(c.get("zombies_destroyed", 0)), int(c.get("rotted", 0))
+    r["risen"] = r["zombies"] + r["destroyed"] + r["rotted"]
     if mine:
         from .miner import mine_run
         m = mine_run(out, top=10)
@@ -78,7 +83,23 @@ def sweep_stats(results: list) -> dict:
             "geo_mean_pct": round(100 * 10 ** float(lg.mean()), 2),
             "wiped_out": sum(r["outcome"] == "wiped_out" for r in results),
             "zombies_gone": sum(r["outcome"] == "zombies_gone" for r in results),
-            "escaped_median": float(np.median([r["escaped"] for r in results]))}
+            "escaped_median": float(np.median([r["escaped"] for r in results])), **undead_stats(results)}
+
+
+def undead_stats(results: list, min_share: float = 0.05) -> dict:
+    """Of the undead that ever rose, the share still standing at the end (not put down, not rotted away):
+    mean and sd across runs, on a plain scale. Runs where the outbreak was stamped out early (fewer than
+    min_share of the population ever rose) are left out and counted apart."""
+    import numpy as np
+    ok = [r for r in results if r.get("risen", 0) >= max(1.0, min_share * r.get("population", 0))]
+    if not ok:
+        return {"undead_runs": 0, "undead_fizzled": len(results)}
+    sh = np.array([r["zombies"] / r["risen"] for r in ok], float)
+    return {"undead_runs": len(ok), "undead_fizzled": len(results) - len(ok),
+            "undead_standing_mean_pct": round(100 * float(sh.mean()), 1),
+            "undead_standing_sd_pct": round(100 * float(sh.std(ddof=1)) if len(ok) > 1 else 0.0, 1),
+            "undead_standing_p10_pct": round(100 * float(np.percentile(sh, 10)), 1),
+            "undead_standing_p90_pct": round(100 * float(np.percentile(sh, 90)), 1)}
 
 
 def cmd_sweep(args) -> None:
@@ -98,8 +119,10 @@ def cmd_sweep(args) -> None:
             end = f"{r['outcome']} day {r['outcome_day']}" if r["outcome"] != "ongoing" else f"day {r['day']}"
             st = r.get("strain") or {}
             strain = f"  virulence {st['virulence']:+.2f}" if "virulence" in st else ""
-            line = (f"seed {r['seed']:>4}: living {r['living']:>6,} ({100 * r['living'] / max(1, r['population']):5.2f}%)  "
-                    f"zombies {r['zombies']:>6,}  escaped {r['escaped']:>5,}  {end}{strain}  [{r['elapsed']}s]")
+            und = f" ({100 * r['zombies'] / r['risen']:4.1f}% of {r['risen']:,} risen)" if r.get("risen") else ""
+            line = (f"seed {r['seed']:>4}: uninfected {r['living']:>6,} ({100 * r['living'] / max(1, r['population']):5.2f}%)  "
+                    f"infected {r['infected']}  undead {r['zombies']:>6,}{und}  healthy outside {r['escaped_healthy']:>5,}  "
+                    f"infected outside {r['escaped_infected']}  turned outside {r['turned_outside']}  {end}{strain}  [{r['elapsed']}s]")
             if args.mine:
                 line += f"  interest {r['interest']}"
             print(line, flush=True)
@@ -108,12 +131,17 @@ def cmd_sweep(args) -> None:
                                          encoding="utf-8")
     if failed:
         print(f"\n{len(failed)} seeds failed: {', '.join(str(r['seed']) for r in failed)}")
-    print(f"\n{stats['runs']} runs. Alive at the end, share of the population:")
+    print(f"\n{stats['runs']} runs. Uninfected in the county at the end, share of the population:")
     print(f"  median {stats['median_pct']}%   middle half {stats['p25_pct']}-{stats['p75_pct']}%   "
           f"5th-95th {stats['p5_pct']}-{stats['p95_pct']}%")
     print(f"  log10 mean {stats['log10_mean']} (geometric mean {stats['geo_mean_pct']}%), sd {stats['log10_sd']}")
     print(f"  humans wiped out: {stats['wiped_out']}   zombies gone: {stats['zombies_gone']}   "
-          f"median escaped: {stats['escaped_median']:.0f}")
+          f"median outside (all fates): {stats['escaped_median']:.0f}")
+    if stats.get("undead_runs"):
+        print(f"  the undead still standing, share of all that rose: mean {stats['undead_standing_mean_pct']}%, "
+              f"sd {stats['undead_standing_sd_pct']}%, 10th-90th {stats['undead_standing_p10_pct']}-"
+              f"{stats['undead_standing_p90_pct']}%"
+              + (f"  ({stats['undead_fizzled']} runs where the outbreak was stamped out early left out)" if stats["undead_fizzled"] else ""))
     if args.mine:
         best = max(results, key=lambda r: r["interest"])
         print(f"\nMost interesting: seed {best['seed']}  (python -m zombiesim run --seed {best['seed']})")
@@ -132,8 +160,8 @@ def cmd_resume(args) -> None:
     out = Path(args.out)
     sim = resume(args.checkpoint, out, overrides=args.set or [], do=args.do or [], days=args.days)
     s = sim.run(checkpoint_days=args.checkpoint_every or 0)
-    print(f"\nDone in {s['elapsed_s']}s. Living {s['living']:,} of {s['population']:,}; "
-          f"zombies {s['zombies']:,}; escaped {s['escaped']:,}. Log in {out}")
+    from .miner import census_text
+    print(f"\nDone in {s['elapsed_s']}s. {census_text(s)} Log in {out}")
     if not args.no_mine:
         from .miner import mine_run, print_report
         print_report(mine_run(out, top=args.top))

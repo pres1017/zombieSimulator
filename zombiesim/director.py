@@ -30,14 +30,15 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from .miner import (in_room, MOMENT_WEIGHTS, temperament, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
+from .miner import (EVAC_EVENTS, census_text, evacuation_sentence, fold_repeats, singular, in_room, MOMENT_WEIGHTS, temperament, Gazetteer, _events, _load_lives, _sentence, _who, horde_drawn, mine_run,
                     new_sentence)
 
 # read once, then only for the cast
 PASS2 = {"decide", "trust", "aware", "learn", "scavenged", "drive"}
 NEVER = {"kill", "near_miss", "group_join", "radio_pair", "learn_rule", "combat"}
 
-TURNING = {"death": 10, "bitten": 8, "breach": 7, "left_behind": 7, "held_door": 9, "escaped": 7,
+TURNING = {"turned": 10, "turned_outside": 12, "returned": 9, "bitten_outside": 8, "route_incident": 8,
+           "screened": 5, "death": 10, "bitten": 8, "breach": 7, "left_behind": 7, "held_door": 9, "escaped": 7,
            "enclave": 5, "raid": 6, "raid_end": 4, "horde_siege": 6, "exiled": 6, "locked_away": 6,
            "found_child": 5, "led_out": 5, "help": 5, "grief": 4, "bond": 3, "guilt": 4, "errand_end": 4,
            "turned_back_cordon": 3, "confess": 4, "refused": 2, "gate": 2, "held_door_end": 8, "walk_out": 5,
@@ -79,6 +80,12 @@ ROUTINE_RUN = 4
 ORDINAL = {3: "third", 4: "fourth", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth", 9: "ninth"}
 
 
+def _scout_news(e: dict) -> bool:
+    """A scouting trip that came back with something worth telling: a relative found (or what became of
+    them), a refuge found fallen, or the undead on their heels (scout.py)."""
+    return e.get("what") == "scout" and (e.get("outcome") == "chased" or e.get("found") in ("alive", "turned", "dead", "fallen"))
+
+
 def _name_table(run_dir: Path):
     names, people = {}, {}
     with gzip.open(run_dir / "people.jsonl.gz", "rt", encoding="utf-8") as f:
@@ -100,17 +107,17 @@ def why_words(w) -> list:
     d = dict(zip(WHY_FIELDS, w))
     out = []
     if d["close"]:
-        out.append(f"{d['close']} of the dead right there")
+        out.append(f"{d['close']} of the undead right there")
     if d["dead_inside"] and not d["close"]:
-        out.append(f"{d['dead_inside']} of the dead inside the building")
+        out.append(f"{d['dead_inside']} of the undead inside the building")
     if d["pressure"]:
-        out.append(f"{d['pressure']} of the dead pushing on the walls")
+        out.append(f"{d['pressure']} of the undead pushing on the walls")
     if d["near"]:
         out.append(f"{d['near']} within a few hundred meters")
     elif d["far"]:
         out.append(f"{d['far']} within a kilometer")
     if not (d["close"] or d["near"] or d["far"] or d["pressure"] or d["dead_inside"]):
-        out.append("none of the dead nearby")
+        out.append("none of the undead nearby")
     fd, wd = d["food_days"], d["water_days"]
     if wd >= 99:
         out.append("water on tap or from a well" + ("" if fd >= 0.5 else ", but no food"))
@@ -210,7 +217,7 @@ class Director:
             if k in ("bitten", "death", "breach") and (c in _who(e)):
                 d = e.get("drawn") or self._horde_why(e.get("h"), e["t"])
                 if isinstance(d, dict) and d.get("by") is not None:
-                    add(d["by"], 6.0, f"their noise drew the dead to {self.nm(c)}")
+                    add(d["by"], 6.0, f"their noise drew the undead to {self.nm(c)}")
         return {q: (t[0], t[2]) for q, t in out.items()}
 
     def _household(self, hh):
@@ -305,10 +312,19 @@ class Director:
         last_refused = {}
         last_left = {}
         errand_fail = {}
+        last_exit, last_turn = {}, {}
         for i in beats:
             e = self.ev[i]
             k = e["k"]
             a = e.get("a")
+            if k == "escaped":
+                last_exit[a] = i
+            elif k == "turned_outside":
+                last_turn[a] = i
+                if a in last_exit:
+                    out[i].append((last_exit[a], f"{n(a)} crossed the line earlier"))
+            elif k == "route_incident" and a in last_turn:
+                out[i].append((last_turn[a], f"after {n(a)} turned"))
             if k in ("refused",):
                 last_refused[e.get("b")] = i
             if k == "gate" and not e.get("ok"):
@@ -330,7 +346,7 @@ class Director:
                 if not d:
                     d, j = self._horde_why(e.get("h"), e["t"], with_idx=True)
                 if d:
-                    out[i].append((j, (f"horde {e['h']}, " if e.get("h") is not None else "the dead ") + horde_drawn(d, n, self.gz)))
+                    out[i].append((j, (f"horde {e['h']}, " if e.get("h") is not None else "the undead ") + horde_drawn(d, n, self.gz)))
             if k == "bitten" and e.get("zp") is not None:
                 out[i].append((self.turned.get(e["zp"]), f"bitten by what had been {n(e['zp'])}"))
             if k == "turned" and a is not None:
@@ -424,7 +440,7 @@ class Director:
         w = TURNING.get(k, 0)
         if not w:
             return 0
-        if k == "errand_end" and e.get("outcome") == "back":
+        if k == "errand_end" and e.get("outcome") == "back" and not _scout_news(e):
             return 0
         if k == "gate" and e.get("ok"):
             return 0
@@ -437,12 +453,19 @@ class Director:
         tp = [i for i in beats if self.turning(i) >= 4]
         # at most one turning point per half day, keeping the strongest
         keep = []
-        for i in sorted(tp, key=lambda i: -self.turning(i)):
-            t = self.ev[i]["t"]
-            if all(abs(t - self.ev[j]["t"]) >= DAY // 2 for j in keep):
-                keep.append(i)
-            if len(keep) >= max_ch - 1:
-                break
+        # Reward the lead and spread the chapters over the whole story. Multiple
+        # breaches and chores should not drown out a change of leadership or a loss.
+        while tp and len(keep) < max_ch - 1:
+            def priority(i):
+                e = self.ev[i]
+                repeats = sum(self.ev[j]["k"] == e["k"] for j in keep)
+                gap = min((abs(e["t"] - self.ev[j]["t"]) for j in keep), default=10 * DAY)
+                personal = self.lead in (e.get("a"), e.get("b"))
+                return self.turning(i) + 3 * personal + min(3, gap / (3 * DAY)) - repeats * 3
+            pick = max(tp, key=priority)
+            keep.append(pick)
+            tp = [i for i in tp if abs(self.ev[i]["t"] - self.ev[pick]["t"]) >= DAY // 2
+                  and not (self.ev[pick]["k"] == self.ev[i]["k"] == "breach")]
         keep.sort(key=lambda i: self.ev[i]["t"])
         out, cur = [], []
         for i in beats:
@@ -467,13 +490,24 @@ class Director:
             o = e.get("outcome")
             return {"called_off": "The raid is called off", "home": "Home from the raid", "home_empty": "Home with nothing",
                     "wiped_out": "The raid party is wiped out"}.get(o, "The raid falls apart")
+        if k == "errand_end" and e.get("what") == "scout":
+            o, f = e.get("outcome"), e.get("found")
+            if o in ("died", "bitten", "gave_up"):
+                return f"{n(a)} doesn't come back"
+            if o == "chased":
+                return f"{n(a)} is chased home"
+            return {"alive": f"{n(a)} brings {n(e.get('about'))} home", "turned": f"What became of {n(e.get('about'))}",
+                    "dead": f"What became of {n(e.get('about'))}", "fallen": "The refuge is gone"}.get(f, f"{n(a)} comes back")
         if k == "errand_end":
             o = e.get("outcome")
             what = e.get("what", "")
             return {"died": f"{n(a)} doesn't come back", "bitten": f"{n(a)} is bitten on the way",
                     "gave_up": f"{n(a)} gives up on the {what}", "left": f"{n(a)} keeps going"}.get(o, f"{n(a)} comes back")
         return {
-            "death": f"{n(a)} dies", "bitten": f"{n(a)} is bitten", "breach": f"The dead break into {e.get('name') or bld}",
+            "turned": f"{n(a)} turns", "turned_outside": f"{n(a)} turns beyond the county line",
+            "bitten_outside": f"{n(a)} is bitten on the road", "returned": f"{n(a)} comes back",
+            "route_incident": f"The road closes beyond {e.get('exit')}", "screened": f"{n(a)} is stopped",
+            "death": f"{n(a)} dies", "bitten": f"{n(a)} is bitten", "breach": f"The undead break into {e.get('name') or bld}",
             "left_behind": f"{n(a)} leaves {n(b)} behind", "held_door": f"{n(a)} holds the door", "escaped": f"{n(a)} gets out",
             "enclave": f"A community at {bld}", "raid": f"The raid on {bld}", "raid_end": "The raid ends",
             "horde_siege": f"Horde {e.get('h')} at the walls", "exiled": f"{n(a)} is sent away", "locked_away": f"{n(a)} is locked in",
@@ -492,7 +526,7 @@ class Director:
             "scratched": f"Only a scratch", "scratch_clean": f"{n(a)} waits it out", "amputation": f"{n(a)} saves {n(b)}'s life",
             "shot_stranger": "The gate", "warned_off": "A warning shot", "mistaken": f"{n(a)} fires",
             "raid_repelled": "They hold", "sniped": f"{n(a)} on the roof",
-            "fight": "A fight with the dead", "clear_end": "The clearing party comes home",
+            "fight": "A fight with the undead", "clear_end": "The clearing party comes home",
             "special_down": f"{n(a)} brings down a {e.get('kind') or 'special'}" if a is not None else f"A {e.get('kind') or 'special'} goes down",
             "brute_breach": "A brute breaks in", "bite_clean": f"{n(a)} is bitten and doesn't turn",
             "went_to_turned": f"{n(a)} goes to {n(b)}",
@@ -528,7 +562,7 @@ class Director:
 
     # ------------------------------------------------------------ telling
     def sentence(self, e) -> str | None:
-        s = self._sentence(e)
+        s = singular(self._sentence(e))
         # logs from older builds: "a house in 5 km south of Drane"
         return re.sub(r" in (\d+ km )", r" \1", s) if s else s
 
@@ -546,9 +580,11 @@ class Director:
         if k == "bitten":
             return f"{n(a)} is bitten{in_room(e)}{(' at ' + bld) if bld else ''}."
         if k == "turned":
+            if e.get("scratch"):
+                return f"It was more than a scratch: {n(a)} dies{in_room(e)} and gets back up."
             return f"{n(a)} dies{in_room(e)} and gets back up."
-        if k == "escaped":
-            return f"{n(a)} crosses the county line ({e.get('exit')}) and is gone."
+        if k in EVAC_EVENTS:
+            return evacuation_sentence(e, n)
         if k == "stranded":
             return f"{n(a)} is alone outside."
         if a is not None and k in ELIDED:
@@ -561,6 +597,7 @@ class Director:
         return _sentence(e, -1, self.gz, self.names)
 
     def tell(self, lead: int, exclude=()) -> dict:
+        self.lead = lead
         cast = self.cast(lead, exclude)
         cs = set(cast)
         beats = self.beats(cast)
@@ -573,7 +610,7 @@ class Director:
         for c in cast:
             r = self.lives.get(c, {})
             p = self.people.get(c, {})
-            fate = "alive at the end" if r.get("alive") else "got out" if r.get("escaped") else r.get("death", "?")
+            fate = r.get("outside_fate") or ("alive at the end" if r.get("alive") else "got out" if r.get("escaped") else r.get("death", "?"))
             story["cast"].append({"id": c, "name": self.nm(c), "age": p.get("age"), "job": p.get("job"),
                                   "fate": fate, "days": r.get("days"), "tie": self.why_cast.get(c, ""),
                                   "temper": temperament(p) if (p.get("age") or 0) >= 14 else ""})
@@ -586,7 +623,7 @@ class Director:
                     continue
                 if i in self.among and self.nm(self.among[i]) not in s:
                     s = s.rstrip(".") + f", for a group that includes {self.nm(self.among[i])}."
-                because = [w for _, w in links.get(i, ())]
+                because = [w for _, w in links.get(i, ()) if not w.startswith("the errand ")]
                 story["beats"][i] = {"t": e["t"], "k": e["k"], "text": s, "people": [p for p in _who(e) if p in cs],
                                      "because": because}
                 for j, w in links.get(i, ()):
@@ -596,6 +633,7 @@ class Director:
             lines = self._fold_debts(lines, story["beats"])
             lines = self._fold_fights(lines, story["beats"])
             lines = self._fold_routine(lines, story["beats"])
+            lines = self._fold_repeats(lines, story["beats"])
             turn = ch["turn"]
             why = None
             if turn is not None:
@@ -658,13 +696,33 @@ class Director:
         for i in lines:
             e = self.ev[i]
             routine = e["k"] in ROUTINE and not (e["k"] == "errand_end" and e.get("outcome") not in ("back", None)) \
-                and not beats[i]["because"]
+                and not beats[i]["because"] and not (e["k"] == "errand_end" and _scout_news(e))
             if routine:
                 run.append(i)
             else:
                 flush()
                 out.append(i)
         flush()
+        return out
+
+    def _fold_repeats(self, lines: list, beats: dict) -> list:
+        """The same chore or treatment over and over, with other things between: the first, and how many more."""
+        def free(i):          # no link worth keeping: none, or only back to their own errand
+            return all(w.startswith("the errand") for w in beats[i]["because"])
+        items = [{"t": self.ev[i]["t"], "k": self.ev[i]["k"], "text": beats[i]["text"], "e": self.ev[i], "i": i}
+                 for i in lines if free(i)]
+        keep = {it["i"]: it["text"] for it in fold_repeats(items, self.gz.clock)}
+        out = []
+        for i in lines:
+            if not free(i):
+                out.append(i)
+            elif i in keep:
+                if keep[i] != beats[i]["text"]:
+                    beats[i]["because"] = []          # one line for many errands: no single one to point back to
+                beats[i]["text"] = keep[i]
+                out.append(i)
+            else:
+                beats.pop(i, None)
         return out
 
     def _routine_text(self, run: list, t0: int, t1: int) -> str:
@@ -676,7 +734,8 @@ class Director:
             if k == "bond":
                 close.append(f"{self.nm(e.get('a'))} and {self.nm(e.get('b'))}")
             elif k == "errand":
-                n["a trip to trade" if e.get("what") == "trade" else f"a run for {e.get('what') or 'supplies'}"] += 1
+                n["a trip to trade" if e.get("what") == "trade" else "a scouting trip" if e.get("what") == "scout"
+                  else f"a run for {e.get('what') or 'supplies'}"] += 1
             elif k == "trade" and e.get("outcome") == "traded":
                 n["a trade"] += 1
             elif k == "treated":
@@ -783,14 +842,16 @@ class Director:
         alive = [self.nm(c) for c in cast if self.lives.get(c, {}).get("alive")]
         out = []
         if len(alive) == 1:
-            out.append(f"{alive[0]} is alive on day {end_day}, the last of them.")
+            out.append(f"{alive[0]} is the only one still alive in the county on day {end_day}.")
         elif alive:
             lst = ", ".join(alive[:-1]) + " and " + alive[-1]
-            out.append(f"{'All of them alive' if len(alive) == len(cast) else 'Alive'} on day {end_day}: {lst}.")
+            out.append(f"Still alive in the county on day {end_day} are {lst}.")
         for c in cast:
             r = self.lives.get(c, {})
             if r.get("alive"):
                 continue
+            elif r.get("outside_fate"):
+                out.append(f"{self.nm(c)} {r['outside_fate']} ({self.gz.clock(r['end_tick']).strip()}).")
             elif r.get("escaped"):
                 out.append(f"{self.nm(c)} got out of the county on day {r.get('days', 0):.0f}.")
             else:
@@ -802,8 +863,7 @@ class Director:
         s = self.summary
         lead = story["cast"][0]
         out = [f"# {lead['name']} and the others", "",
-               f"{s.get('county')}, seed {s.get('seed')}: {s.get('living', 0):,} of {s.get('population', 0) or '?'} "
-               f"alive at the end, {s.get('escaped', 0):,} got out."
+               f"{s.get('county')}, seed {s.get('seed')}. " + census_text(s)
                + (f" The all-clear came on day {int(s['recovery']['all_clear_day']) + 1}."
                   if (s.get("recovery") or {}).get("all_clear_day") is not None else ""), "", "## Cast", ""]
         for c in story["cast"]:
@@ -819,6 +879,7 @@ class Director:
             if ch["why"]:
                 out += [f"> {ch['why']}", ""]
             prev = None
+            background = []
             for i in ch["beats"]:
                 b = story["beats"][i]
                 if b["text"] == prev:
@@ -827,7 +888,17 @@ class Director:
                 line = f"- `{gz.clock(b['t']).strip()}` {b['text']}"
                 if b["because"]:
                     line += f" *({'; '.join(dict.fromkeys(b['because']))})*"
-                out.append(line)
+                # Keep the chronology visible for consequential events. Routine activity
+                # remains available by chapter, and in chronological order in the JSON.
+                event = self.ev[i]
+                quiet = (b["k"] in ROUTINE | {"slipped_past", "dog_warning", "turned_from_door"}
+                         and not b["because"] and not _scout_news(event)
+                         and event.get("outcome") in (None, "back") and i != ch["turn"]
+                         and b["k"] not in {"bond", "refused"})
+                (background if quiet else out).append(line)
+            if background:
+                out.extend(["", f"<details><summary>Daily life · {len(background)} entries</summary>", "",
+                            *background, "", "</details>"])
         if story.get("epilogue"):
             out += ["", "## After", ""] + [f"- {x}" for x in story["epilogue"]]
         return "\n".join(out) + "\n"

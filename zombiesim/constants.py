@@ -160,7 +160,7 @@ D_WOUND = 5
 D_ILLNESS = 6
 D_CRASH = 7
 D_HUMAN = 8
-D_NAMES = {D_NONE: "alive", D_TURNED: "turned", D_KILLED: "killed by the dead",
+D_NAMES = {D_NONE: "alive", D_TURNED: "turned", D_KILLED: "killed by the undead",
            D_STARVED: "starved", D_THIRST: "dehydration", D_WOUND: "infected wound",
            D_ILLNESS: "untreated illness", D_CRASH: "car crash", D_HUMAN: "killed by the living"}
 

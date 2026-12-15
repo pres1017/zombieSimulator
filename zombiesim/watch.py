@@ -141,6 +141,7 @@ class Watch:
         fa = float(H.firearm[i])
         tough = float(sim.cfg.encounter.get("zombie_toughness", 1.0))
         light = 0.7 if sim.is_night else 1.0
+        hm, am = A.steady(H, i) if A.nerves else (1.0, 1.0)
         down, by, fired = [], {}, 0
         longest = 0.0
         for k in order.tolist():
@@ -152,14 +153,15 @@ class Watch:
             if rng.random() >= self.sight.p_clear(x, y, eye, float(Z.x[z]), float(Z.y[z]), h1):
                 continue                       # no line on it: a roof, a tree line in the way
             t = Target(sim, z, tough)
-            p_hit = A.to_hit(w, fa, dz) * light * (1.0 - 0.3 * sim.wounds.limbs_out(i)[0])
-            aim = A.aim(w, fa, 1.0, dz, sim.is_night)
+            p_hit = A.to_hit(w, fa, dz) * light * (1.0 - 0.3 * sim.wounds.limbs_out(i)[0]) * hm
+            aim = A.aim(w, fa, 1.0, dz, sim.is_night) * am
             for _ in range(2):
                 if budget <= 0:
                     break
                 budget -= 1
                 fired += 1
                 H.ammo[i] -= 1
+                sim.fired("watch")
                 if rng.random() >= p_hit:
                     continue
                 dn, _st, crip, thr = strike(sim, t, w, aim, A.pen_at(w, dz))
@@ -229,6 +231,7 @@ class Watch:
         if rng.random() >= self.sight.p_clear(float(H.x[i]), float(H.y[i]), eye, float(H.x[j]), float(H.y[j])):
             return
         H.ammo[i] -= 1
+        sim.fired("people")
         sim.gunshot(float(H.x[i]), float(H.y[i]), b, who=i)
         if warn:
             sim._shun.setdefault(j, {})[b] = sim.tick + 3 * sim.ticks_per_day

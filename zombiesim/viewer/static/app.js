@@ -240,7 +240,7 @@ async function ensureFrames(tick) {
   }
   if (S.need >= 0) { const n = S.need; S.need = -1; ensureFrames(n); }
 }
-const lastFrameTick = () => Math.floor(S.maxTick / snap()) * snap();
+const lastFrameTick = () => Math.floor(Math.max(0, S.maxTick - 1) / snap()) * snap();
 
 // sounds recorded in frames whose time is within (t0, t1]
 function soundsBetween(t0, t1) {
@@ -428,7 +428,7 @@ function rotRect(g, x, y, w, h, a) {
 
 const ROAD_STYLE = {
   0: ["#9c8758", 2.6, 12], 1: ["#7f7152", 1.9, 9], 2: ["#4a5257", 1.1, 7], 3: ["#3e464c", 0.9, 6], 4: ["#353c40", 0.7, 4],
-  5: ["#3a382c", 0.6, 3],   // farm tracks and driveways
+  5: ["rgba(133,118,85,0.20)", 0.6, 1.8],   // farm tracks and driveways
 };
 // the water's edge, traced cell by cell over the softened grid (marching squares, clipped polygons)
 function waterPath(g, F, thr) {
@@ -517,7 +517,7 @@ function drawBase() {
   const zoomed = s > 0.25;
   for (const cls of [5, 4, 3, 2, 1, 0]) {
     if (cls === 3 && s < 0.03) continue;
-    if (cls === 5 && s < 0.06) continue;
+    if (cls === 5 && s < 0.2) continue;
     const [col, w, realW] = ROAD_STYLE[cls];
     g.strokeStyle = col;
     g.lineWidth = zoomed ? Math.max(1, realW * s) : Math.max(0.5, w * Math.min(1.6, Math.max(0.6, s * 40)));
@@ -570,10 +570,36 @@ function drawPlaceLabels(g, proj) {
     g.fillStyle = big ? "rgba(230,230,220,0.85)" : "rgba(200,200,190,0.6)";
     g.font = big ? "600 13px system-ui, sans-serif" : "11px system-ui, sans-serif";
     const [X, Y0] = proj(t.x, t.y), Y = Y0 - Math.max(10, t.r * s) - 4, tw = g.measureText(t.name).width;
+    if (!free(X - tw / 2 - 2, Y - 12, X + tw / 2 + 2, Y + 3)) continue;
+    S.townHits.push({ t, X, Y, tw });
     g.strokeText(t.name, X, Y);
     g.fillText(t.name, X, Y);
     placed.push([X - tw / 2 - 2, Y - 12, X + tw / 2 + 2, Y + 3]);
   }
+  // Towns have first claim on their names. Fit one badge per cluster before the landmarks.
+  g.save();
+  g.font = "600 11px system-ui, sans-serif";
+  const shown = [];
+  for (const { x, y, text, danger, peak } of S.badges.sort((a, b) => b.rank - a.rank)) {
+    if (x < 0 || x > S.W || y < 0 || y > S.H || shown.length >= 35) continue;
+    if (peak && shown.some(([u, v]) => Math.hypot(x - u, y - v) < 115)) continue;
+    const w = g.measureText(text).width + 12;
+    const col = danger ? "#ffaf98" : "#f5d898";
+    for (const [dx, dy] of peak ? [[52, -34], [-52, -34], [50, 34], [-50, 34]] : [[0, -8], [0, -26]]) {
+      const X = x + dx, Y = y + dy, l = X - w / 2, r = l + w;
+      if (l < 3 || r > S.W - 3 || Y < 12 || Y > S.H - 12 || !free(l - 3, Y - 11, r + 3, Y + 11)) continue;
+      if (peak || dy < -10) {
+        g.strokeStyle = col; g.lineWidth = 1;
+        g.beginPath(); g.moveTo(x, y); g.lineTo(X, Y); g.stroke();
+      }
+      g.fillStyle = "#121619ef"; g.beginPath(); g.roundRect(l, Y - 9, w, 18, 5); g.fill();
+      g.fillStyle = col; g.fillText(text, X, Y + 4);
+      placed.push([l, Y - 9, r, Y + 9]);
+      shown.push([x, y]);
+      break;
+    }
+  }
+  g.restore();
   if (m.attribution) {
     g.font = "10px system-ui, sans-serif"; g.textAlign = "right";
     g.fillStyle = "rgba(200,200,190,0.55)";
@@ -696,6 +722,7 @@ function zOut(i, f) {
 }
 
 function render() {
+  S.badges = []; S.townHits = [];
   if (S.k > 0) { renderTilted(); return; }
   S.pick3d = null; S.pickInside = [];
   const c = $("map"), g = c.getContext("2d");
@@ -871,7 +898,8 @@ function drawFightsFlat(g) {
 // ------------------------------------------------------------------ stories on the map
 // how much a moment matters (the story miner's weights, roughly): the bigger, the likelier it gets a caption
 const BEAT = {
-  held_door: 18, decoy: 16, special_down: 14, death: 10, turned: 9, bitten: 8, help: 8, breach: 7, escaped: 7,
+  turned_outside: 16, bitten_outside: 11, returned: 10, screened: 6, route_incident: 11,
+  refuge_fell: 13, food_missing: 5, reached_refuge: 5, held_door: 18, decoy: 16, special_down: 14, death: 10, turned: 9, bitten: 8, help: 8, breach: 7, escaped: 7,
   isolate: 6, locked_away: 6, exiled: 6, enclave: 6, left_behind: 6, led_out: 6, raid: 6, challenge: 6, split: 6,
   cast_out: 6, found_child: 5, confess: 5, walk_out: 5, walked_out: 5, clear: 5, radio_help: 5, raid_end: 4,
   grief: 4, guilt: 4, rule: 4, theft: 4, bunker: 4, bond: 3, lure: 3, offroad: 3, harvest_start: 3, fight: 3,
@@ -928,7 +956,7 @@ function drawCaptions(g, names) {
   // the followed person's own moments, over their head
   const fp = followedPos();
   let mine = null;
-  if (fp && S.person) {
+  if (fp && S.person && !S.reel) {
     for (const e of S.person.timeline) {
       if (e.t > S.tick) break;
       if (e.t >= S.tick - CAP_HOLD && BEAT[e.k]) mine = e;
@@ -965,22 +993,61 @@ function drawCaptions(g, names) {
 }
 
 // ------------------------------------------------------------------ a life as a highlight reel
+// Match consequences to their actual participants before ranking the scenes.
+function storyScenes(p, end) {
+  const events = p.timeline.filter((e) => BEAT[e.k]).map((e) => ({ ...e, w: BEAT[e.k] }));
+  const prior = new Map();
+  for (const e of events) {
+    const a = e.actor, b = e.other;
+    const key = { cast_out: `food_missing/${e.g}/${b}/${a}/${e.t}`, guilt: `left_behind/${a}/${b}`, raid_end: `raid_planned/${e.g}`,
+      turned_outside: `escaped/${a}`, returned: `escaped/${a}`, route_incident: `turned_outside/${a}`,
+      turned: `bitten/${a}`, refuge_fell: `reached_refuge/${e.bld}` }[e.k];
+    if (key && !/undefined|null/.test(key)) e.cause = prior.get(key);
+    const id = e.k === "left_behind" ? `${a}/${b}` : e.k === "raid_planned" ? e.g : e.k === "reached_refuge" ? e.bld : a;
+    prior.set(`${e.k}/${id}`, e);
+    if (e.k === "food_missing") prior.set(`food_missing/${e.g}/${a}/${b}/${e.t}`, e);
+    if (e.cause) e.w += 9;
+  }
+  const L = p.life || {};
+  const final = events.findLast((e) => e.actor === p.id &&
+    ["death", "turned", "escaped", "turned_outside", "route_incident", "returned"].includes(e.k));
+  const ending = L.alive || !final || final.k === "returned"
+    ? { t: end, k: "ending", text: L.alive ? `${p.name} is still alive in the county at the end of the run.` :
+        L.outside_fate ? `${p.name} ended the run outside the county. ${cap(L.outside_fate)}.` : "End of the available record." }
+    : final;
+  const chosen = [], kinds = new Set();
+  function include(e) {
+    if (chosen.includes(e) || chosen.length >= 8) return;
+    chosen.push(e);
+    kinds.add(e.k);
+    if (e.cause) include(e.cause);
+  }
+  include(ending);
+  if (final && final !== ending) include(final);
+  for (const e of events.sort((a, b) => b.w - a.w || a.t - b.t)) {
+    if (chosen.length === 8) break;
+    if (e.t > ending.t || kinds.has(e.k) || chosen.some((s) => Math.abs(s.t - e.t) < 10)) continue;
+    if (e.cause && !chosen.includes(e.cause) && chosen.length === 7) continue;
+    include(e);
+  }
+  const scenes = [];
+  for (const e of chosen.reverse().sort((a, b) => a.t - b.t)) {
+    const last = scenes.at(-1);
+    if (last && e.t - last.t < 8) {
+      last.text += `  ${clockStr(e.t, true)}  ${e.text}`;
+      last.through = e.t;
+    } else scenes.push({ t: e.t, through: e.t, text: e.text, k: e.k });
+  }
+  if (L.outside_fate && final) scenes.at(-1).text += `  Outcome: ${L.outside_fate}.`;
+  return scenes;
+}
+
 async function playStory(id) {
   stopReel(true);
   await follow(id, false);
   const p = S.person;
-  if (!p || p.id !== id) return;
-  let beats = p.timeline.filter((e) => BEAT[e.k]).map((e) => ({ ...e, w: BEAT[e.k] }));
-  beats.sort((a, b) => b.w - a.w);
-  beats = beats.slice(0, 14).sort((a, b) => a.t - b.t);
-  // moments a few minutes apart are one scene
-  const scenes = [];
-  for (const b of beats) {
-    const last = scenes[scenes.length - 1];
-    if (last && b.t - last.t < 8) { if (b.w > last.w) Object.assign(last, b, { t: last.t }); continue; }
-    scenes.push(b);
-  }
-  if (!scenes.length) return;
+  if (!p || p.id !== id || S.followId !== id) return;
+  const scenes = storyScenes(p, Math.max(0, S.maxTick - 1));
   S.reel = { id, name: p.name, beats: scenes, k: -1, speed0: S.speed };
   $("reel").classList.remove("hidden");
   nextBeat(1);
@@ -989,20 +1056,20 @@ async function playStory(id) {
 function nextBeat(step) {
   const R = S.reel;
   if (!R) return;
-  R.k += step;
-  if (R.k < 0) R.k = 0;
+  R.k = Math.max(0, R.k + step);
   if (R.k >= R.beats.length) { stopReel(); return; }
-  const b = R.beats[R.k];
-  seek(Math.max(0, b.t - 18));
-  R.until = b.t + 24;
+  const b = R.beats[R.k], last = R.k === R.beats.length - 1;
+  const duration = (last || b.through > b.t ? 12 : 9) * 5 / dtMin();
+  R.until = Math.min(S.maxTick, Math.max(b.t + 5, b.through + 1));
+  seek(Math.max(0, Math.min(b.t, R.until - duration)), true);
   S.speed = 0.083333; $("speed").value = "0.083333";
   S.followCam = true;
-  R.snap = true;                       // jump to them once this moment's frames are in
-  if (S.view.s < 0.3) S.view.s = 0.3;
+  R.snap = true;
+  R.zoom = ["route_incident", "turned_outside", "ending"].includes(b.k) ? 0.18 : R.k === 0 ? 0.65 : 2.6;
   setPlaying(true);
-  $("reel").innerHTML = `<div class="hd"><b>${esc(R.name)}</b> · moment ${R.k + 1} of ${R.beats.length} · ${clockStr(b.t, false)}</div>
+  $("reel").innerHTML = `<div class="hd"><b>${esc(R.name)}</b> &middot; ${R.k + 1} of ${R.beats.length} &middot; ${clockStr(b.t, false)}</div>
     <div class="tx">${esc(b.text)}</div>
-    <div class="bt"><button id="reel-prev">‹ Back</button><button id="reel-next">Next ›</button><button id="reel-stop">Stop</button></div>`;
+    <div class="bt"><button id="reel-prev" ${R.k ? "" : "disabled"}>Back</button><button id="reel-next">${last ? "Finish" : "Next"}</button><button id="reel-stop">Stop</button></div>`;
   $("reel-prev").onclick = () => nextBeat(-1);
   $("reel-next").onclick = () => nextBeat(1);
   $("reel-stop").onclick = () => stopReel();
@@ -1012,6 +1079,7 @@ function stopReel(quiet) {
   const R = S.reel;
   if (!R) return;
   S.reel = null;
+  S.zoomAnim = null;
   S.speed = R.speed0;
   $("speed").value = String(R.speed0);
   $("reel").classList.add("hidden");
@@ -1042,11 +1110,19 @@ function bldCounts(occ, zin, pr, inf) {
   const parts = [];
   if (occ) parts.push(`${occ} inside`);
   if (inf) parts.push(`${inf} bitten`);
-  if (zin) parts.push(`${zin} dead in`);
+  if (zin) parts.push(`${zin} undead in`);
   if (pr) parts.push(`${pr} at the walls`);
   return parts;
 }
 // buildings with something going on: people sheltering, the dead pressing or inside
+function buildingBadge(x, y, i, occ, zin, pr, inf) {
+  const danger = !!(zin || pr || inf || S.A.bbr[i]);
+  const detail = danger || i === S.selB;
+  const text = detail ? bldCounts(occ, zin, pr, inf).join(" / ") : String(occ);
+  S.badges.push({ x, y, danger, text: danger ? "\u25b2 " + text : text,
+    rank: (i === S.selB ? 10000 : 0) + (danger ? 1000 : 0) + occ + zin + pr });
+}
+
 function drawBuildingsLive(g, dark, lit) {
   const s = S.view.s, A = S.A, B = S.blds;
   if (!S.hasB) return;
@@ -1068,14 +1144,7 @@ function drawBuildingsLive(g, dark, lit) {
       if (pr) { g.strokeStyle = pressCol(Math.min(0.9, 0.3 + pr / 60)); g.lineWidth = Math.min(6, 1 + Math.sqrt(pr) / 2); g.stroke(); }
       if (A.bbr[i]) { g.setLineDash([3, 2]); g.strokeStyle = BREACH_COL; g.lineWidth = 1.5; g.stroke(); g.setLineDash([]); }
       if (inf) infAt.push(x, y, inf, Math.max(5, Math.max(w, d) * s / 2 + 3));   // a ring, drawn on top later
-      if (s > 0.9 && (occ >= 3 || zin || pr || inf)) {
-        g.font = "10px system-ui, sans-serif"; g.textAlign = "center";
-        g.fillStyle = "#fff";
-        const parts = bldCounts(occ, zin, pr, inf);
-        g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "rgba(10,13,12,0.85)";
-        g.strokeText(parts.join(" · "), x, y - Math.max(6, d * s / 2) - 3);
-        g.fillText(parts.join(" · "), x, y - Math.max(6, d * s / 2) - 3);
-      }
+      if (s > 0.9 && (occ || zin || pr || inf)) buildingBadge(x, y - Math.max(6, d * s / 2), i, occ, zin, pr, inf);
     } else if (occ) {
       const rr = Math.min(4, 0.8 + Math.sqrt(occ) * 0.5);
       g.fillStyle = zin ? "rgba(208,71,58,0.9)" : "rgba(255,205,120,0.75)";
@@ -1159,8 +1228,8 @@ function drawHordes(g, grid, gw, gh, cell) {
       const moan = Math.min(2000, 150 + 25 * Math.sqrt(sum));
       g.strokeStyle = "rgba(208,71,58,0.35)"; g.setLineDash([4, 4]); g.lineWidth = 1;
       g.beginPath(); g.arc(sx(cx), sy(cy), moan * s, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
-      g.fillStyle = "rgba(255,220,215,0.95)";
-      g.fillText(`${Math.round(sum).toLocaleString()} dead`, sx(cx), sy(cy) - 8);
+      S.badges.push({ x: sx(cx), y: sy(cy), rank: sum, peak: true, danger: true,
+        text: `\u25b2 ${Math.round(sum).toLocaleString()} undead` });
     }
   }
 }
@@ -1271,6 +1340,7 @@ function followedPos() {
     const q = posZ(z, f);
     if (q) return [q[0], q[1], true];
   }
+  if (latestAt(S.person?.crossings || [], S.tick)?.[1]) return null;
   return S.lastPos || null;
 }
 
@@ -1289,7 +1359,7 @@ function loop(ts) {
   const dt = Math.min(0.1, (ts - lastTs) / 1000 || 0);
   lastTs = ts;
   if (S.playing && !S.busy && S.A && S.A.t >= 0) {
-    if (S.meta.live) {
+    if (S.meta.live && !S.reel) {
       // near the newest data, no faster than it arrives; at the edge, wait for more rather than stop
       // within a day of the newest data, steer for a lag of LIVE_LAG: keep pace with the data as it
       // arrives, a little faster when further back, slower when close
@@ -1306,24 +1376,30 @@ function loop(ts) {
       S.tick = Math.min(S.maxTick, S.tick + S.speed * (60 / dtMin()) * dt);
       if (S.tick >= S.maxTick) setPlaying(false);
     }
-    if (S.reel && S.tick >= S.reel.until) nextBeat(1);
+    if (S.reel && S.tick >= S.reel.until) {
+      if (S.reel.k === S.reel.beats.length - 1) setPlaying(false);
+      else nextBeat(1);
+    }
   }
   ensureFrames(S.tick);
   if (S.playing) S.animT += dt * Math.min(20, S.speed * 3600);   // motion.js: its clock, at most 20x real time
   if (S.zoomAnim) {
     const z = S.zoomAnim;
-    z.t = Math.min(1, z.t + dt / 0.25);
+    z.t = Math.min(1, z.t + dt / (z.duration || 0.25));
     const e = z.t * z.t * (3 - 2 * z.t);
     zoomAt(S.W / 2, S.H / 2, Math.exp(Math.log(z.from) + (Math.log(z.to) - Math.log(z.from)) * e) / S.view.s);
     if (z.t >= 1) S.zoomAnim = null;
   }
   if (updateTilt(dt)) holdAnchor(); else S.anchor = null;
   const fp = followedPos();
+  if (S.reel?.snap && !S.busy && S.A && Math.abs(S.A.t - S.tick) < 12) {
+    S.zoomAnim = { from: S.view.s, to: S.reel.zoom, t: 0, duration: 1.4 };
+    const focus = fp || S.person.timeline.findLast((e) => e.t <= S.tick && e.x != null);
+    if (focus) { S.view.cx = fp ? fp[0] : focus.x; S.view.cy = fp ? fp[1] : focus.y; }
+    S.reel.snap = false;
+  }
   if (fp) {
     S.lastPos = fp;
-    if (S.reel && S.reel.snap && !S.busy && S.A && Math.abs(S.A.t - S.tick) < 12) {
-      S.view.cx = fp[0]; S.view.cy = fp[1]; S.reel.snap = false;
-    }
     if (S.followCam) {
       S.view.cx += (fp[0] - S.view.cx) * 0.15;
       S.view.cy += (fp[1] - S.view.cy) * 0.15;
@@ -1336,8 +1412,13 @@ function loop(ts) {
   requestAnimationFrame(loop);
 }
 
-function setPlaying(p) { S.playing = p; $("play").textContent = p ? "Pause" : "Play"; }
-function seek(t) {
+function setPlaying(p) {
+  if (p && S.reel && S.tick >= S.reel.until && S.reel.k === S.reel.beats.length - 1) stopReel(true);
+  S.playing = p;
+  $("play").textContent = p ? "Pause" : "Play";
+}
+function seek(t, story = false) {
+  if (!story && S.reel) stopReel();
   S.tick = Math.max(0, Math.min(S.maxTick, t));
   S.trail = [];
   ensureFrames(S.tick);
@@ -1358,14 +1439,33 @@ function updateUi() {
     $("n-living").textContent = liv.toLocaleString();
     $("n-dead").textContent = dead.toLocaleString();
     $("n-inf").textContent = inf.toLocaleString();
+    const [, well, bitten, turned] = latestAt(S.meta.outside || [], A.t) || [0, 0, 0, 0];
+    const out = well + bitten + turned;
+    const died = S.meta.population - liv - inf - out;
+    const outside = `${out.toLocaleString()} outside &middot; ${died.toLocaleString()} died locally` +
+      (out ? `<small>Outside &middot; ${well.toLocaleString()} healthy / ${bitten} infected / ${turned} turned</small>` : "");
+    if (outside !== S.lastOutside) {
+      $("outside").innerHTML = outside;
+      S.lastOutside = outside;
+    }
   }
   drawCurve();
-  if (Math.abs(S.tick - S.lastPanelTick) >= 2) {
+  if (Math.abs(S.tick - S.lastPanelTick) >= (S.playing ? 2 : 0.01) || S.lastFrameUi !== S.A?.t) {
     S.lastPanelTick = S.tick;
+    S.lastFrameUi = S.A?.t;
     updatePersonNow();
     if ($("tab-events").classList.contains("on")) renderEvents();
     if ($("tab-building").classList.contains("on")) updateBuildingNow();
   }
+}
+
+function latestAt(rows, tick) {
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+    const m = (lo + hi) >>> 1;
+    if (rows[m][0] <= tick) lo = m + 1; else hi = m;
+  }
+  return rows[lo - 1];
 }
 
 function drawCurve() {
@@ -1377,7 +1477,7 @@ function drawCurve() {
   const cur = S.meta.curve;
   if (!cur.length) return;
   const pop = S.meta.population;
-  const zmax = Math.max(1, ...cur.map((r) => r.zombies));
+  const scale = Math.max(pop, ...cur.map((r) => r.zombies));
   const X = (t) => (t / span()) * W;
   if (S.meta.live) {            // not written yet
     g.fillStyle = "rgba(255,255,255,0.05)";
@@ -1394,8 +1494,9 @@ function drawCurve() {
     if (d == null) continue;
     g.fillRect(X(d * S.meta.ticks_per_day), 0, S.dpr, H);
   }
-  line("living", "#5cb3ff", pop);
-  line("zombies", "#d0473a", Math.max(zmax, pop * 0.5));
+  line("living", "#5cb3ff", scale);
+  line("zombies", "#d0473a", scale);
+  if (cur[0].escaped != null) line("escaped", "#e9c46a", scale);
   g.fillStyle = "#ffffff";
   g.fillRect(X(S.tick) - S.dpr / 2, 0, S.dpr, H);
 }
@@ -1435,6 +1536,8 @@ async function loadStories() {
 
 // ------------------------------------------------------------------ person
 async function follow(id, jumpToStart) {
+  stopReel(true);
+  S.lastPos = null;
   S.followId = id;
   S.trail = [];
   S.followCam = true;
@@ -1442,6 +1545,9 @@ async function follow(id, jumpToStart) {
   $("tab-person").innerHTML = `<div class="pad muted">Loading…</div>`;
   const p = await getJSON(`/api/person/${id}`);
   if (S.followId !== id) return;
+  p.crossings = p.timeline.filter((e) => e.actor === id && ["escaped", "returned", "turned_outside", "bitten_outside"].includes(e.k))
+    .map((e) => [e.t, e.k === "returned" ? null : e.k === "turned_outside" ? "turned outside" :
+      e.infected || e.k === "bitten_outside" ? "outside, infected" : "outside, healthy"]);
   S.person = p;
   if (jumpToStart && p.timeline.length) {
     const first = p.timeline.find((e) => !["aware", "learn"].includes(e.k)) || p.timeline[0];
@@ -1463,7 +1569,7 @@ function renderPerson() {
   const p = S.person;
   if (!p) return;
   const L = p.life || {};
-  const fate = L.alive ? "Alive at the end" : L.escaped ? "Got out of the county" : (L.death ? cap(L.death) : "");
+  const fate = L.outside_fate ? cap(L.outside_fate) : L.alive ? "Alive at the end" : L.escaped ? "Got out of the county" : (L.death ? cap(L.death) : "");
   const statRows = Object.keys(p.stats).map((k) => {
     const a = p.stats[k], b = L.stats1 ? L.stats1[k] : a;
     return `<div class="stat"><span>${k}</span><div class="bar"><i style="width:${a * 10}%"></i><i class="now" style="width:${b * 10}%;opacity:${Math.abs(b - a) >= 0.5 ? 0.85 : 0}"></i></div>
@@ -1485,7 +1591,7 @@ function renderPerson() {
     <div class="tl" id="timeline"></div>`;
   $("cam").onclick = () => { S.followCam = !S.followCam; $("cam").classList.toggle("on", S.followCam); };
   $("reelme").onclick = () => playStory(p.id);
-  $("unfollow").onclick = () => { S.followId = -1; S.person = null; S.lastPos = null; $("tab-person").innerHTML = `<div class="pad muted">Not following anyone.</div>`; };
+  $("unfollow").onclick = () => { stopReel(); S.followId = -1; S.person = null; S.lastPos = null; $("tab-person").innerHTML = `<div class="pad muted">Not following anyone.</div>`; };
   if (p.home_xy) $("gohome").onclick = () => { S.followCam = false; $("cam").classList.remove("on"); S.view.cx = p.home_xy[0]; S.view.cy = p.home_xy[1]; };
   $("inside").onclick = () => {
     const b = S.hasB && S.A.t >= 0 ? S.A.hb[p.id] : -1;
@@ -1512,7 +1618,7 @@ function renderPerson() {
 const FIGHT_HOW = { bitten: "bitten", scratched: "scratched", killed: "killed", torn: "torn up", broke: "broke and ran", rose: "died and rose in it",
   fought: "came through", "": "came through" };
 const fmtMins = (m) => m < 90 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
-const LIVING_KIND = { mistaken: "shot at, taken for the dead", shot_stranger: "shooting at the gate", warned_off: "warning shots",
+const LIVING_KIND = { mistaken: "shot at, taken for the undead", shot_stranger: "shooting at the gate", warned_off: "warning shots",
   brawl: "a fight", raid: "a raid", raid_repelled: "a raid fought off" };
 function livingLine(f) {
   const bad = ["killed", "shot down", "badly hurt", "hit", "beaten"].includes(f.how);
@@ -1522,8 +1628,8 @@ function livingLine(f) {
 }
 function fightLine(f) {
   if (f.side === "living") return livingLine(f);
-  const vs = f.ph === "shoot" ? `fired on ${f.n_z} of the dead` : `${f.n_p} ${f.n_p === 1 ? "person" : "people"} vs ${f.n_z} of the dead`;
-  const end = f.side === "dead" ? `as one of the dead: ${f.how || "walked on"}` : (FIGHT_HOW[f.how] ?? f.how);
+  const vs = f.ph === "shoot" ? `fired on ${f.n_z} of the undead` : `${f.n_p} ${f.n_p === 1 ? "person" : "people"} vs ${f.n_z} of the undead`;
+  const end = f.side === "dead" ? `as one of the undead: ${f.how || "walked on"}` : (FIGHT_HOW[f.how] ?? f.how);
   const bad = f.side === "alive" && ["bitten", "scratched", "killed", "torn", "rose"].includes(f.how);
   const mins = (f.t1 - f.t) * dtMin();
   return `<span class="t">${clockStr(f.t, true)}</span><span>${vs}${f.down ? `, ${f.down} put down` : ""}` +
@@ -1540,7 +1646,7 @@ function renderCombat(p) {
   const nLiving = fs.filter((f) => f.side === "living").length;
   const kills = alive.reduce((a, f) => a + f.kills, 0);
   const many = fs.length > 25;
-  box.innerHTML = `<h3>Combat (${fs.length} fight${fs.length > 1 ? "s" : ""}${kills ? `, ${kills} of the dead put down` : ""}${nLiving ? `, ${nLiving} with the living` : ""})</h3>
+  box.innerHTML = `<h3>Combat (${fs.length} fight${fs.length > 1 ? "s" : ""}${kills ? `, ${kills} of the undead put down` : ""}${nLiving ? `, ${nLiving} with the living` : ""})</h3>
     <div id="fights">${(many ? fs.slice(-25) : fs).map((f) => `<div class="fight" data-n="${fs.indexOf(f)}"><div class="fl">${fightLine(f)}</div></div>`).join("")}</div>
     ${many ? `<button id="allfights" class="mini">Show all ${fs.length}</button>` : ""}`;
   const wire = () => box.querySelectorAll(".fight .fl").forEach((d) => { d.onclick = () => openFight(d.parentElement, fs[+d.parentElement.dataset.n]); });
@@ -1583,7 +1689,7 @@ async function openFight(el, f) {
       <div class="sm">${did}</div><div class="sm">${skill(x)}</div></div>`;
   }
   if (idle.length) h += `<div class="fe"><div class="sm"><span class="muted">Not fighting, unhurt:</span> ${idle.map(who).join(", ")}</div></div>`;
-  h += `<h4>The dead (${r.dead.length})</h4>`;
+  h += `<h4>The undead (${r.dead.length})</h4>`;
   for (const z of r.dead) {
     const was = z.was ? `once ${who(z.was)}${aj(z.was)}` : `<span class="muted">#${z.z}, no name on record</span>`;
     const end = z.end === "down" ? "put down" : z.end;
@@ -1624,7 +1730,8 @@ function updatePersonNow() {
       doing = (S.meta.actions[S.A.ha[id]] || "").replace(/_/g, " ");
       if (S.hasB) doing += S.A.hcar[id] ? " · in a car" : S.A.hb[id] >= 0 ? ` · inside, floor ${S.A.hf[id] + 1}` : " · outdoors";
     }
-    else if (p.zombie != null && S.A.zl[p.zombie]) doing = "walking with the dead";
+    else if (p.zombie != null && S.A.zl[p.zombie]) doing = "walking with the undead";
+    else if (latestAt(p.crossings, t)?.[1]) doing = latestAt(p.crossings, t)[1];
     else if (p.life && !p.life.alive && t >= p.life.end_tick) doing = p.life.escaped ? "gone from the county" : "dead";
     else doing = "not yet in the story";
   }
@@ -1683,13 +1790,13 @@ function whyLines(w) {
   if (!w || w.length < 17) return [];
   const [close, near, far, pressure, deadIn, foodDays, waterDays, hunger, thirst, injury, family, group, here, night, knowsSound, bitten, car] = w;
   const out = [];
-  const n = (x) => `${x} of the dead`;
+  const n = (x) => `${x} of the undead`;
   if (close) out.push(`<b>${n(close)}</b> right here`);
   if (deadIn && !close) out.push(`${n(deadIn)} inside the building`);
   if (pressure) out.push(`${n(pressure)} pushing on the walls`);
   if (near) out.push(`${near} within about 350 m`);
   else if (far) out.push(`${far} within about a kilometer`);
-  if (!close && !near && !far && !pressure && !deadIn) out.push("none of the dead nearby");
+  if (!close && !near && !far && !pressure && !deadIn) out.push("none of the undead nearby");
   const food = foodDays < 0.5 ? "no food" : `food for ${foodDays} days`;
   if (waterDays >= 99) out.push(`${food} at hand; water from a tap, well or the lake`);
   else if (foodDays < 0.5 && waterDays < 0.5) out.push("<b>no food or water at hand</b>");
@@ -1702,7 +1809,7 @@ function whyLines(w) {
   out.push(["on their own", "following someone", "leading a group", "living in an enclave", "running an enclave"][group] || "");
   if (here > 1) out.push(`${here} people in the building`);
   if (night) out.push("night");
-  if (knowsSound) out.push("knows the dead follow sound");
+  if (knowsSound) out.push("knows the undead follow sound");
   if (bitten) out.push("<b>knows they have been bitten</b>");
   if (car) out.push("has a car at hand");
   return out.filter(Boolean);
@@ -1714,10 +1821,13 @@ async function selectBuilding(b) {
   const parent = S.blds[b * 10 + 9];
   if (parent >= 0 && S.blds[b * 10 + 2] === 22) b = parent;
   S.selB = b;
+  S.building = null;
+  $("interior").classList.add("hidden");
   showTab("building");
   $("tab-building").innerHTML = `<div class="pad muted">Loading…</div>`;
-  S.building = await getJSON(`/api/building/${b}`);
+  const building = await getJSON(`/api/building/${b}`);
   if (S.selB !== b) return;
+  S.building = building;
   S.building.bunker = -1;
   for (let i = 0; i < S.nb; i++) if (S.blds[i * 10 + 9] === b) { S.building.bunker = i; break; }
   renderBuilding();
@@ -1730,15 +1840,23 @@ function renderBuilding() {
     <div class="card">
       <div class="bhead"><h2>${esc(cap(bd.name))}</h2></div>
       <div class="sub">${esc(bd.type)} · ${bd.floors} floor${bd.floors > 1 ? "s" : ""} · room for ${bd.cap}${bd.bunker >= 0 ? " · a sealed bunker underneath" : ""}</div>
-      <div class="btns"><button id="b-go">Show on map</button><button id="b-close">Close</button></div>
+      <div class="btns"><button id="b-go">Show on map</button><button id="b-expand">Floor plan</button><button id="b-close">Close</button></div>
     </div>
     <div class="sec" id="b-now"></div>
     <div class="sec"><h3>What happened here</h3><div id="b-events"></div></div>
     ${bd.residents.length ? `<div class="sec"><h3>Lives here</h3><div class="names">${bd.residents.map((r) => `<span data-id="${r.id}">${esc(r.name)}</span>`).join(", ")}</div></div>` : ""}`;
+  $("floor-close").click();
+  $("b-expand").disabled = !S.hasB;
+  $("b-expand").onclick = () => {
+    $("floor-name").textContent = cap(bd.name);
+    $("floor-select").innerHTML = '<option value="auto">Auto</option>';
+    $("interior").classList.remove("hidden");
+    updateBuildingNow();
+  };
   $("b-go").onclick = () => { S.followCam = false; S.view.cx = bd.x; S.view.cy = bd.y; if (S.view.s < 0.5) S.view.s = 0.8; };
-  $("b-close").onclick = () => { S.selB = -1; S.building = null; $("tab-building").innerHTML = `<div class="pad muted">Zoom in and click a building to see inside.</div>`; };
+  $("b-close").onclick = () => { $("floor-close").click(); S.selB = -1; S.building = null; $("tab-building").innerHTML = `<div class="pad muted">Zoom in and click a building to see inside.</div>`; };
   const ev = $("b-events");
-  ev.innerHTML = bd.events.length ? bd.events.slice(-120).reverse().map((e) =>
+  ev.innerHTML = bd.events.length ? bd.events.filter((e, i) => i >= bd.events.length - 120 || ["refuge_fell", "refuge_toll"].includes(e.k)).reverse().map((e) =>
     `<div class="ev" data-t="${e.t}" data-a="${e.a ?? ""}"><span class="t">${clockStr(e.t, true)}</span><span>${esc(e.text)}</span></div>`).join("")
     : `<div class="muted">Nothing on record.</div>`;
   ev.querySelectorAll(".ev").forEach((d) => { d.onclick = () => seek(+d.dataset.t); });
@@ -1788,10 +1906,27 @@ function updateBuildingNow() {
     html += `<div class="fl"><span class="lv">${label}</span><div class="${cls}">${dots || "<span class='muted'>empty</span>"}</div></div>`;
   }
   html += `</div>`;
-  if (pr) html += `<div class="outside">${pr} of the dead pressing on the walls outside</div>`;
+  if (pr) html += `<div class="outside">${pr} of the undead pressing on the walls outside</div>`;
   const ppl = [].concat(...order.map((fl) => levels.get(fl).people));
   if (ppl.length) html += `<div class="names">Inside: ${ppl.slice(0, 40).map((i) => `<span data-id="${i}">${esc(S.names[i] || "#" + i)}</span>`).join(", ")}${ppl.length > 40 ? ` and ${ppl.length - 40} more` : ""}</div>`;
   $("b-now").innerHTML = html;
+  if (!$("interior").classList.contains("hidden")) {
+    const selector = $("floor-select");
+    const floors = $("b-now").querySelectorAll(".fl");
+    if (selector.options.length === 1) order.forEach((fl, idx) =>
+      selector.add(new Option(floors[idx].querySelector(".lv").textContent, fl)));
+    const risk = (fl) => {
+      const L = levels.get(fl);
+      const contact = [...L.rooms.values()].some((r) => r.dead && r.people.length);
+      return (contact ? 4 : L.people.length && L.dead ? 3 : fl === 0 && pr ? 2 : L.people.length ? 1 : 0) * 1e6
+        + L.dead * 1000 + L.people.length;
+    };
+    const fl = selector.value === "auto" ? order.reduce((x, y) => risk(x) > risk(y) ? x : y) : +selector.value;
+    const L = levels.get(fl), copy = floors[order.indexOf(fl)].cloneNode(true);
+    copy.querySelector(".lv").textContent += `  /  ${L.people.length} living, ${L.dead} undead inside, ${pr} outside`;
+    $("floor-view").replaceChildren(copy);
+    copy.querySelectorAll("[data-id]").forEach((el) => { el.onclick = () => follow(+el.dataset.id, false); });
+  }
   $("b-now").querySelectorAll("[data-id]").forEach((el) => { el.onclick = () => follow(+el.dataset.id, false); });
 }
 
@@ -1799,7 +1934,7 @@ function updateBuildingNow() {
 const R_LOCK = 2;
 function floorPlan(rooms, L, b) {
   const dots = (R, max) => R.people.slice(0, max).map((i) => `<i class="pp ${S.showInf && S.A.hi[i] ? "inf" : ""}" data-id="${i}" title="${esc(S.names[i] || "#" + i)}"></i>`).join("")
-    + "<i class='zz'></i>".repeat(Math.min(R.dead, max)) + (R.people.length + R.dead > 2 * max ? `<span class="muted">+</span>` : "");
+    + "<i class='zz'></i>".repeat(Math.min(R.dead, max)) + (R.people.length > max || R.dead > max ? `<span class="muted">+</span>` : "");
   const fw = S.blds[b * 10 + 7] || 12, fd = S.blds[b * 10 + 8] || 10;
   const ratio = Math.max(rooms.length > 7 ? 0.75 : 0.5, Math.min(1.0, fd / fw));
   let h = `<div class="plan" style="aspect-ratio:${(1 / ratio).toFixed(3)}">`;
@@ -1837,6 +1972,7 @@ function renderEvents() {
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
 function showTab(name) {
+  if (name !== "building") $("interior").classList.add("hidden");
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("on", t.id === "tab-" + name));
   if (name === "events") renderEvents();
@@ -1881,6 +2017,18 @@ function pickBuilding(px, py) {
 }
 
 function bindInput() {
+  $("legend-toggle").onclick = (e) => {
+    const compact = $("legend").classList.toggle("compact");
+    e.target.setAttribute("aria-expanded", String(!compact));
+    e.target.textContent = compact ? "Key +" : "Key -";
+  };
+  $("floor-close").onclick = () => $("interior").classList.add("hidden");
+  $("floor-select").onchange = updateBuildingNow;
+  $("curve").onmousemove = (e) => {
+    const t = (e.clientX - e.target.getBoundingClientRect().left) / e.target.clientWidth * span();
+    const r = S.meta.curve.findLast((row) => row.tick <= t);
+    e.target.title = r ? `${clockStr(r.tick)} | ${r.living} uninfected / ${r.infected} infected / ${r.zombies} undead / ${r.escaped} outside` : "Daily counts on one scale";
+  };
   const c = $("map");
   let drag = null, moved = false, turn = null;
   // right-drag turns the tilted view about the centre of the screen
@@ -1925,19 +2073,35 @@ function bindInput() {
     }
     const px = e.clientX - r.left, py = e.clientY - r.top;
     const hv = $("hover");
+    const town = S.townHits?.find(({ X, Y, tw }) => Math.abs(px - X) <= tw / 2 + 3 && Math.abs(py - Y + 5) < 10);
+    if (town && S.A && S.A.t >= 0) {
+      const { x, y, r: radius, name } = town.t, A = S.A;
+      const near = (u, v) => (u - x) ** 2 + (v - y) ** 2 <= radius ** 2;
+      let alive = 0, undead = 0, infected = 0;
+      for (let j = 0; j < A.hl.length; ++j) if (A.hl[j] && near(A.hx[j], A.hy[j])) {
+        alive++;
+        if (A.hi[j]) infected++;
+      }
+      for (let j = 0; j < A.zl.length; ++j) if (A.zl[j] && near(A.zx[j], A.zy[j])) undead++;
+      hv.textContent = `${name} / ${alive} living (${infected} infected) / ${undead} undead`;
+      hv.classList.remove("hidden");
+      hv.style.left = Math.max(0, Math.min(px, S.W - hv.offsetWidth - 20)) + "px";
+      hv.style.top = Math.max(20, py - 20) + "px";
+      return;
+    }
     if (px < 0 || py < 0 || px > r.width || py > r.height || S.view.s < 0.05) { hv.classList.add("hidden"); return; }
     const hit = pick(px, py, 6);
     let text = null;
     if (hit && hit.kind === "h") {
       const act = (S.meta.actions[S.A.ha[hit.id]] || "").replace(/_/g, " ");
       text = `${S.names[hit.id] || "#" + hit.id} · ${act}${S.showInf && S.A.hi[hit.id] ? " · bitten" : ""}`;
-    } else if (hit) text = "one of the dead (click to see who)";
+    } else if (hit) text = "one of the undead (click to see who)";
     else if (S.view.s > 0.06 && S.hasB) {
       const b = pickBuilding(px, py);
       if (b >= 0 && (S.A.bocc[b] || S.A.bzin[b] || S.A.bpress[b])) {
         const parts = [];
         if (S.A.bocc[b]) parts.push(`${S.A.bocc[b]} inside`);
-        if (S.A.bzin[b]) parts.push(`${S.A.bzin[b]} of the dead inside`);
+        if (S.A.bzin[b]) parts.push(`${S.A.bzin[b]} of the undead inside`);
         if (S.A.bpress[b]) parts.push(`${S.A.bpress[b]} pressing outside`);
         text = parts.join(" · ") + " (click to look inside)";
       }
@@ -1976,6 +2140,8 @@ function bindInput() {
   $("exag").onchange = (e) => { S.exag = +e.target.value; buildShade(); S.baseKey = ""; };
   document.querySelectorAll("#tabs button").forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
   window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") $("floor-close").click();
+    if (e.target.tagName === "SELECT") return;
     if (e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox") return;
     if (e.code === "Space") { e.preventDefault(); setPlaying(!S.playing); }
     else if (e.code === "ArrowRight") seek(S.tick + (e.shiftKey ? 288 : 12));

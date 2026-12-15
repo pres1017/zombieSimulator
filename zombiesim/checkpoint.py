@@ -58,8 +58,31 @@ def load(path):
     with gzip.open(path, "rb") as f:
         meta, sim = pickle.load(f)
     # state added since the checkpoint was written
+    if not hasattr(sim, "evacuation"):
+        sim._pidx = None
+        from .evacuation import Evacuation
+        from .constants import M_ESCAPED
+        sim.evacuation = Evacuation(sim)
+        for p, mode in enumerate(sim.H.mode):
+            if mode == M_ESCAPED and sim.H.infected[p]:
+                sim.evacuation.leave(p, "the county line", (p,))
+    if not hasattr(sim.actions, "window_tick"):
+        import numpy as np
+        sim.actions.window_tick = np.full(sim.H.n, -10**6, np.int32)
+        sim.actions._win_count = {}
     if not hasattr(sim.actions, "walked_out"):
         sim.actions.walked_out = set()
+    if not hasattr(sim, "stealth"):
+        from .stealth import Stealth
+        sim.stealth = Stealth(sim)
+        sim.stealth.on = False                     # a run that began without it goes on without it
+    if not hasattr(sim, "news"):
+        from .news import News
+        sim.news = News(sim)
+        sim.news.on = False
+    if not hasattr(sim, "scout"):
+        from .scout import Scout
+        sim.scout = Scout(sim)
     if not hasattr(sim, "ended"):
         sim.ended = None
     if not hasattr(sim, "_taken_in"):

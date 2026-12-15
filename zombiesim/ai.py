@@ -412,7 +412,7 @@ class AI:
             add(A_REUNITE, w, req_out - (1.5 if c.child_apart else 0.0))
 
         # evacuation: never without the children, and never a child on their own
-        leave_ok = not c.child_apart and H.age[i] >= 13
+        leave_ok = not c.child_apart and H.age[i] >= 13 and sim.evacuation.ready(i)
         if leave_ok and c.days < 4 and not sim.cordon_known(i) and not H.patient[i]:
             s = (5.0 if H.heard_evac[i] else (1.2 if sim.saw[i] else 0.3)) * (1.2 if not c.rural else 0.55)
             s *= max(0.05, 1 - float(H.attachment[i]) / 10.5)
@@ -688,6 +688,11 @@ class AI:
         if i in sim.intents.of and sim.threat[i] < 1.0 and (H.moving[i] or H.mode[i] == M_VEHICLE):
             H.decide_now[i] = False
             H.next_decide[i] = sim.tick + 12
+            return
+        # a scout stays on what they went out for, stopped or not, until the dead are right there (scout.py)
+        if sim.intents.of.get(i, {}).get("walk") and sim.threat[i] < 1.0:
+            H.decide_now[i] = False
+            H.next_decide[i] = sim.tick + 6
             return
         # a follower with nothing threatening them just keeps following
         if g >= 0 and H.action[i] == A_FOLLOW and sim.threat[i] < 0.5 and H.mode[i] != M_VEHICLE                 and not (H.infected[i] and H.knows_bitten[i]) and H.thirst[i] < 0.75 and H.hunger[i] < 2.0:

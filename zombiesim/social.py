@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import math
+
 import numpy as np
 
 from . import constants as K
@@ -52,6 +54,7 @@ class Group:
     leader0: int = -1
     raided: bool = False
     haul: float = 0.0
+    hens: int = 0                 # raid party: hens carried home (the combat log)
     why_back: str = ""            # why they turned back without raiding
     turn_tick: int = -1
     detours: int = 0
@@ -252,6 +255,9 @@ class Social:
         g = self.groups[gid]
         g.members.append(i)
         H.group[i] = gid
+        if not hasattr(self, "joined"):
+            self.joined = {}
+        self.joined[int(i)] = self.sim.tick       # when they last threw in with a group (mood.together)
         if i != g.leader:
             H.action[i] = A_FOLLOW
         if log:
@@ -732,6 +738,7 @@ class Social:
         sim.counters["raids"] += 1
         raid.raided = True
         raid.haul = took_food
+        raid.hens = hens
         raid.raid_state = "returning"
         raid.turn_tick = sim.tick
         # head home
@@ -835,7 +842,7 @@ class Social:
             return
         sim.log.ev("raid_end", g=g.parent, a=g.leader, bld=g.target_b, outcome=outcome,
                    why=g.why_back or None, party=alive, lost=lost or None,
-                   food=round(g.haul) if g.raided else None,
+                   food=round(g.haul) if g.raided else None, hens=getattr(g, "hens", 0) or None,
                    hours=round((sim.tick - g.created) * sim.dt_min / 60), **extra)
 
     def raid_returned(self, raid: Group) -> None:
@@ -861,7 +868,7 @@ class Social:
             if kills > 0:
                 for m in parent.members:
                     if H.alive[m] and m not in raid.party0:
-                        self.adjust(m, raid.leader, 0.6 if not lost else 0.2, "cleared the dead")
+                        self.adjust(m, raid.leader, 0.6 if not lost else 0.2, "cleared the undead")
             for m in members:
                 if H.alive[m] and m != raid.leader:
                     self.adjust(m, raid.leader, -1.5 * len(lost) if lost else 0.4, "the clearing")
@@ -911,6 +918,11 @@ class Social:
         sim.log.ev("gate", a=i, g=g.gid, leader=L, bld=g.base_b, ok=ok, skill=round(skill, 1))
         if ok:
             self.join(g.gid, i)
+            mo = sim.mood
+            q = int(mo.partner[i]) if mo.on and mo.cfg.get("together", False) else -1
+            if q >= 0 and H.alive[q] and H.group[q] != g.gid and H.b[q] == H.b[i] and \
+                    math.hypot(float(H.x[q] - H.x[i]), float(H.y[q] - H.y[i])) < 60:
+                self.join(g.gid, q)                       # their partner, at the gate with them, comes in too
             for m in g.members:
                 if m != i:
                     self.adjust(i, m, 0.3, "let me in", quiet=True)

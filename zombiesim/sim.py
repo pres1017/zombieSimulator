@@ -208,6 +208,7 @@ class Sim:
         self.drowned_this_tick: list = []
         self.curve: list[dict] = []
         self.z_cnt3 = np.zeros(self.sound.nx * self.sound.ny, np.float32)
+        self.z_cnt1 = np.zeros(self.sound.nx * self.sound.ny, np.float32)
         self.z_near = self.z_cnt3
         self.z_far = self.z_cnt3
         self.threat = np.zeros(H.n, np.float32)
@@ -228,8 +229,16 @@ class Sim:
         self.actions = Actions(self)
         self.ai = AI(self)
         self.know = Know(self)
+        from .stealth import Stealth
+        self.stealth = Stealth(self)
+        from .scout import Scout
+        self.scout = Scout(self)
+        from .news import News
+        self.news = News(self)
         self.refuge = Refuge(self)
         self.interiors = Interiors(self)
+        from .evacuation import Evacuation
+        self.evacuation = Evacuation(self)
         self.util = Utilities(self)
         self._dry: dict[int, dict] = {}          # person -> {building: tick} where they found nothing to take
         self.supplies = Supplies(self)
@@ -324,9 +333,10 @@ class Sim:
             self.step()
             if self.verbose and every and self.tick % every == 0:
                 self._progress(t0)
-            if self.living_count() == 0 and self.Z.count_alive() == 0:
+            if (not self.evacuation.queue and self.living_count() == 0 and self.Z.count_alive() == 0
+                    and not (self.H.alive & self.H.infected & (self.H.mode != M_ESCAPED)).any()):
                 break
-            if self.ended and self.cfg.run.get("stop_when_decided", False):
+            if self.ended and not self.evacuation.queue and self.cfg.run.get("stop_when_decided", False):
                 break
         return self.finish(time.time() - t0)
 
@@ -368,6 +378,7 @@ class Sim:
         self.watch.step()
         combat.encounters(self)
         self._turning()
+        self.evacuation.step()
         self._needs()
         self._social()
         if self.drowned_this_tick:
@@ -402,7 +413,7 @@ class Sim:
             "snapshot_every": int(self.cfg.run.snapshot_every_ticks), "ticks_per_day": self.ticks_per_day,
             "frame_format": 2, "sound_kinds": list(self.cfg.sound.keys()),
             "population": self.H.n, "living": self.living_count(), "zombies": self.Z.count_alive(),
-            "escaped": int((self.H.mode == M_ESCAPED).sum()), "counters": self.counters, "curve": self.curve,
+            **self.census(), "counters": self.counters, "curve": self.curve,
             "patient_zero": self.patient_zero, "power_fail_day": util["grid_down_day"],
             "water_fail_day": util["water_fail_day"], "utilities": util,
             "alert": self.clock_str(self.alert_tick) if self.alert_tick >= 0 else None,
@@ -429,7 +440,7 @@ class Sim:
         # official alert once enough people are infected or dead
         if self.alert_tick < 0:
             # the infected, and the dead the dead have made (not hunger, illness or the roads)
-            bad = int((H.infected | (~H.alive & ((H.death == D_TURNED) | (H.death == D_KILLED)))).sum())
+            bad = int(((H.mode != M_ESCAPED) & (H.infected | (~H.alive & ((H.death == D_TURNED) | (H.death == D_KILLED))))).sum())
             witnesses = int(self.saw.sum())
             if self._alert_due < 0 and (bad >= cfg.time.broadcast_after_infected or witnesses >= cfg.time.broadcast_after_witnesses):
                 # it takes the authorities a while to believe the calls
@@ -459,7 +470,7 @@ class Sim:
                     staff = [int(s) for s in np.flatnonzero(H.alive & (H.action == A_GUARD))]
                     held = (t - self.alert_tick) * self.dt_min / 60
                     self.log.ev("roadblock_overrun", bld=None, x=round(p["x"]), y=round(p["y"]), held_hours=round(held, 1),
-                                deputies=staff[:10], note="the dead come down the street behind the queue")
+                                deputies=staff[:10], note="the undead come down the street behind the queue")
                     self.traffic.roadblock[:] = False
                     for s in staff:
                         H.decide_now[s] = True
@@ -665,6 +676,13 @@ class Sim:
                 return True
         return False
 
+    def fired(self, kind: str, n: int = 1) -> None:
+        """Count rounds fired (counters rounds_<kind> and rounds_fired): `shots` counts bursts of fire, not rounds."""
+        c = self.counters
+        c["rounds_fired"] = c.get("rounds_fired", 0) + n
+        k = "rounds_" + kind
+        c[k] = c.get(k, 0) + n
+
     def gunshot(self, x: float, y: float, b: int = -1, who: int = -1) -> None:
         r, loud = self.cfg.sound.gunshot
         self.sound.emit(x, y, r, loud, self.SND["gunshot"], b)
@@ -715,6 +733,7 @@ class Sim:
         f = self.sound
         cells = f.cells(Z.x[:n][out], Z.y[:n][out])
         cnt = np.bincount(cells, minlength=f.nx * f.ny).astype(np.float32).reshape(f.ny, f.nx)
+        self.z_cnt1 = cnt.ravel()                  # the undead outdoors in each sound cell (stealth: crowds)
         if full:
             box = zombies.box_sums(cnt, (1, 3, 8))
             self.z_cnt3 = box[1].ravel()
@@ -727,17 +746,23 @@ class Sim:
         if self._pidx is None:
             H = self.H
             ids = np.flatnonzero(H.alive & (H.mode == M_INSIDE) & (H.b >= 0))
-            keys = H.b[ids].astype(np.int64)
+            keys = H.b[ids]
             o = np.argsort(keys, kind="stable")
-            self._pidx = (ids[o], keys[o])
+            # Stable ordering keeps all tie-breaks identical. O(1) slices per building.
+            offsets = np.empty(self.world.n_b + 1, dtype=np.intp)
+            offsets[0] = 0
+            np.cumsum(np.bincount(keys, minlength=self.world.n_b), out=offsets[1:])
+            self._pidx = (ids[o], offsets)
             self._recent = {}
         return self._pidx
 
     def people_in(self, b: int, floor: int | None = None) -> list:
         """Living people inside building b. The index is rebuilt once per tick; arrivals since
         then are tracked separately, and stale entries are filtered out."""
-        ids, keys = self._people_index()
-        lo, hi = int(np.searchsorted(keys, b, "left")), int(np.searchsorted(keys, b, "right"))
+        if not 0 <= b < self.world.n_b:
+            return []
+        ids, offsets = self._people_index()
+        lo, hi = offsets[b], offsets[b + 1]
         H = self.H
         cand = ids[lo:hi].tolist()
         rec = self._recent.get(b)
@@ -1152,10 +1177,12 @@ class Sim:
     def evac_exit(self, i: int) -> int:
         H = self.H
         w = self.world
-        if H.heard_evac[i]:
+        closed = self.evacuation.closed
+        if H.heard_evac[i] and closed.get(w.exits[w.evac_exit]["name"], 0) <= self.tick:
             return w.evac_exit
         x, y = float(H.x[i]), float(H.y[i])
         major = [k for k, e in enumerate(w.exits) if not e.get("minor")]
+        major = [k for k in major if closed.get(w.exits[k]["name"], 0) <= self.tick] or major
         return int(min(major, key=lambda k: math.hypot(w.node_x[w.exits[k]["node"]] - x, w.node_y[w.exits[k]["node"]] - y)))
 
     def bite_is_fatal_known(self, i: int) -> bool:
@@ -1253,7 +1280,7 @@ class Sim:
         w = self.world
         wb = w.b
         x, y = float(H.x[i]), float(H.y[i])
-        cand = np.array(w.b_tree.query_ball_point((x, y), radius), dtype=np.int64)
+        cand = self._cands_near(i, radius)
         if len(cand) == 0:
             cand = np.array(w.b_tree.query((x, y), k=8)[1], dtype=np.int64)
         cand = cand[(cand != H.b[i]) & ~self.b_breached[cand] & (self.z_in_b[cand] == 0) &
@@ -1321,7 +1348,18 @@ class Sim:
 
     def _cands_near(self, i: int, radius: float) -> np.ndarray:
         H = self.H
-        return np.array(self.world.b_tree.query_ball_point((float(H.x[i]), float(H.y[i])), radius), dtype=np.int64)
+        # Cache geometry only, never the changing danger, occupancy or supplies.
+        key = (float(H.x[i]), float(H.y[i]), radius)
+        cache = self.__dict__.setdefault("_nearby", {})
+        if key not in cache:
+            if len(cache) >= 2048:
+                cache.clear()
+            ids = np.asarray(self.world.b_tree.query_ball_point(key[:2], radius), dtype=np.int64)
+            if len(ids) > 2048:
+                return ids
+            ids.flags.writeable = False
+            cache[key] = ids
+        return cache[key]
 
     def find_supplies(self, i: int, water: bool = False, meds: bool = False) -> int:
         H = self.H
@@ -1854,6 +1892,9 @@ class Sim:
                 if g is None:
                     g = self.social.new_group("family", host, [q for q in self.people_in(b) if H.home[q] == b], base_b=b)
                 self.social.join(g.gid, p)
+                q = int(self.mood.partner[p]) if self.mood.on and self.mood.cfg.get("together", False) else -1
+                if q >= 0 and H.alive[q] and H.b[q] == b and H.group[q] != g.gid:
+                    self.social.join(g.gid, q)                # their partner, there with them, comes in too
         else:
             self.social.adjust(p, host, -1.5, "shut the door on me")
             self.intents.left_out(p, host, "shut the door on them")
@@ -1993,14 +2034,25 @@ class Sim:
             self.log.ev("turned_back_cordon", a=i, exit=name, people=party or None)
             H.decide_now[i] = True
             return
-        self.escape(i, name)
-        for f in party:
-            self.escape(f, name)
+        group = (int(i), *party)
+        if self.evacuation.blocked(name, group):
+            H.decide_now[i] = True
+            self.cordon_heard[i] = True
+            return
+        for f in group:
+            self.escape(f, name, group)
         if i in self.intents.of:
             self.intents.close(i, "left")
 
-    def escape(self, p: int, name: str) -> None:
+    def escape(self, p: int, name: str, party=()) -> None:
         H = self.H
+        if not H.alive[p] or H.mode[p] == M_ESCAPED:
+            return
+        self.evacuation.leave(p, name, party or (int(p),))
+        H.path.pop(p, None)
+        self._vis = None
+        self.actions.commute[p] = False
+        self.actions.isolated[p] = False
         if H.mode[p] == M_INSIDE and H.b[p] >= 0:
             self.b_occ[H.b[p]] -= 1
         H.mode[p] = M_ESCAPED
@@ -2015,7 +2067,7 @@ class Sim:
 
     def kill(self, p: int, cause: int, by_zombie: int = -1) -> None:
         H = self.H
-        if not H.alive[p]:
+        if not H.alive[p] or H.mode[p] == M_ESCAPED:
             return
         H.alive[p] = False
         H.death[p] = cause
@@ -2038,9 +2090,12 @@ class Sim:
         H.mode[p] = M_DEAD
         H.moving[p] = False
         self.actions.tow[p] = -1
+        griefs = self._griefs(p) if self.news.on else None
         self.social.member_died(p)
         self.intents.on_death(p)
         self.mood.on_death(p)
+        if griefs is not None:
+            self.news.died(p, griefs)
         who = {}
         if by_zombie >= 0:
             who = {"z": int(by_zombie), "zp": int(self.Z.person[by_zombie])}
@@ -2053,6 +2108,18 @@ class Sim:
             lo, hi = self.cfg.infection.reanimate_delay_min
             t = self.tick + max(1, int(self.rng.uniform(lo, hi) / self.dt_min))
             self.reanimate.append((t, p, float(H.x[p]), float(H.y[p]), b, int(H.floor[p])))
+
+    def _griefs(self, p: int) -> list:
+        """Who will grieve p, and as what (news.py): family, bonds, partner."""
+        H = self.H
+        out = [(int(m), "family") for m in H.hh_members[H.hh[p]] if m != p and H.alive[m] and H.aware[m]] \
+            if self.mood.on else []
+        out += [(int(q), "bond") for q in self.social.bonds.get(p, ()) if H.alive[q]]
+        if self.mood.on:
+            q = int(self.mood.partner[p])
+            if q >= 0 and H.alive[q]:
+                out.append((q, "partner"))
+        return out
 
     def bite(self, p: int, z: int, scratch: bool = False) -> None:
         H = self.H
@@ -2067,15 +2134,18 @@ class Sim:
                                  dirty=float(cfg.get("scratch_dirty", 0.4)))
             self.counters["scratches"] = self.counters.get("scratches", 0) + 1
             carries = self.rng.random() < float(cfg.get("scratch_infect_prob", 0.5))
+            # who knows better: a nurse or a doctor, or anyone who has watched a scratch turn someone
+            wise = bool(cfg.get("scratch_wise", False)) and (float(H.medical[p]) >= float(cfg.get("scratch_wise_medical", 7))
+                                                             or p in getattr(self, "seen_scratch_turn", ()))
             self.log.ev("scratched", a=p, z=int(z), bld=int(H.b[p]) if H.b[p] >= 0 else None, part=PARTS[k],
                         x=round(float(H.x[p])), y=round(float(H.y[p])),
-                        zp=int(self.Z.person[z]) if z >= 0 and self.Z.person[z] >= 0 else None)
+                        zp=int(self.Z.person[z]) if z >= 0 and self.Z.person[z] >= 0 else None, wise=wise or None)
             H.fear[p] = min(10.0, float(H.fear[p]) + 3)
             H.aware[p] = True
             H.decide_now[p] = True
             if not carries:
                 return
-            self._infect(p, z, cfg, knows=False, how="scratch")
+            self._infect(p, z, cfg, knows=wise, how="scratch")
             return
         if self.rng.random() >= float(cfg.get("bite_infect_prob", 1.0)):
             # torn skin and blood, but this one doesn't carry it: they won't know that for hours
@@ -2323,7 +2393,7 @@ class Sim:
             cand = [int(q) for q in self.people_in(b) if q != p and int(H.floor[q]) == fl]
         else:
             d = np.hypot(H.x - x, H.y - y)
-            cand = [int(q) for q in np.flatnonzero(H.alive & (d < float(wc.get("out_m", 20.0)))) if q != p]
+            cand = [int(q) for q in np.flatnonzero(H.alive & (H.mode != M_ESCAPED) & (d < float(wc.get("out_m", 20.0)))) if q != p]
         lv = self.know.level
         ready = [q for q in cand if H.alive[q] and not H.asleep[q] and not H.dependent[q] and H.mobile[q]
                  and H.age[q] >= 13 and not H.infected[q] and lv[q] >= 2 and H.mode[q] != M_VEHICLE]
@@ -2340,7 +2410,7 @@ class Sim:
 
     def _turning(self) -> None:
         H = self.H
-        due = np.flatnonzero(H.alive & H.infected & (H.turn_tick <= self.tick))
+        due = np.flatnonzero(H.alive & H.infected & (H.mode != M_ESCAPED) & (H.turn_tick <= self.tick))
         for p in due:
             p = int(p)
             x, y, b, fl = float(H.x[p]), float(H.y[p]), int(H.b[p]), int(H.floor[p])
@@ -2357,7 +2427,12 @@ class Sim:
                 self.Z.state[z] = Z_CONTAINED
             self.log.ev("turned", a=p, z=z, bld=b if b >= 0 else None, contained=iso or None,
                         x=round(x), y=round(y), bitten_at=int(H.bitten_tick[p]), room=room,
-                        put_down_by=watcher if watcher >= 0 else None)
+                        put_down_by=watcher if watcher >= 0 else None,
+                        scratch=bool(H.scratched_tick[p] == H.bitten_tick[p]) or None)
+            if H.scratched_tick[p] == H.bitten_tick[p] and b >= 0 and self.cfg.infection.get("scratch_wise", False):
+                if not hasattr(self, "seen_scratch_turn"):
+                    self.seen_scratch_turn = set()
+                self.seen_scratch_turn.update(int(q) for q in self.people_in(b))   # they won't call one "only a scratch" again
             if watcher >= 0:
                 # they knew it was coming, and were ready: it goes down as it gets up
                 combat.put_down(self, [z], {}, [], b if was_inside else -1)
@@ -2373,7 +2448,7 @@ class Sim:
                 wit = [q for q in self.people_in(b) if not H.asleep[q]]
             else:
                 d = np.hypot(H.x - x, H.y - y)
-                wit = [int(q) for q in np.flatnonzero(H.alive & (d < 60) & ~H.asleep)]
+                wit = [int(q) for q in np.flatnonzero(H.alive & (H.mode != M_ESCAPED) & (d < 60) & ~H.asleep)]
             for q in wit:
                 self.saw_turn[q] = True
                 self._make_aware(int(q), "saw")
@@ -2626,11 +2701,15 @@ class Sim:
             self._car_shelter()
         if self.tick % 12 == 4:
             self.mood.hourly()
+        if self.tick % 6 == 3:
+            self.mood.together()
         if self.tick % 36 == 20:
             self.mood.talk()
         if self.door_holders:
             self._doors()
         self.intents.step()
+        self.scout.step()
+        self.news.step()
         if abs(self.minute_of_day - 20 * 60) < self.dt_min / 2:
             self.social.radio_hour()
         # calls for help when the dead are closing in
@@ -2653,7 +2732,9 @@ class Sim:
                     caller = L
                     # the youngest with a radio makes the call
                     self.help_calls.append({"tick": self.tick, "caller": caller, "b": b})
-                    self.log.ev("radio_help", a=caller, bld=b, zombies_near=int(self.z_far[c]))
+                    self._unanswered = getattr(self, "_unanswered", {})
+                    n = self._unanswered[b] = self._unanswered.get(b, 0) + 1    # reset when someone comes
+                    self.log.ev("radio_help", a=caller, bld=b, zombies_near=int(self.z_far[c]), again=n if n > 1 else None)
                     for p in np.flatnonzero(H.alive & H.aware & (H.radio >= 2)):
                         if p != caller and H.group[p] != g.gid:
                             H.decide_now[p] = True
@@ -2693,13 +2774,17 @@ class Sim:
             V.speed[v] = min(float(V.speed[v]), 1.5)
 
     # ================================================================ records
+    def census(self):
+        H = self.H
+        return dict(infected=int((H.alive & H.infected & (H.mode != M_ESCAPED)).sum()),
+                    dead=int((H.mode == M_DEAD).sum()), **self.evacuation.counts())
+
     def _record_day(self) -> None:
         H = self.H
         rec = {"day": self.day, "tick": self.tick, "living": self.living_count(),
-               "infected": int((H.alive & H.infected).sum()), "zombies": self.Z.count_alive(),
-               "escaped": int((H.mode == M_ESCAPED).sum()), "dead": int((~H.alive).sum()),
+               **self.census(), "zombies": self.Z.count_alive(),
                "groups": len(self.social.groups), "enclaves": sum(1 for g in self.social.groups.values() if g.kind == "enclave"),
-               "aware": int((H.alive & H.aware).sum())}
+               "aware": int((H.alive & H.aware & (H.mode != M_ESCAPED)).sum())}
         self.curve.append(rec)
         self.log.ev("day", **rec)
         if self.know.on:
@@ -2708,7 +2793,7 @@ class Sim:
 
     def _check_ending(self, rec: dict) -> None:
         """Once a day: has either side run out? (Nobody infected left to turn, either.)"""
-        if self.ended or rec["infected"] > 0 or self.day < 1 or not self.cfg.run.get("outbreak", True):
+        if self.ended or self.evacuation.queue or rec["infected"] > 0 or self.day < 1 or not self.cfg.run.get("outbreak", True):
             return
         if rec["living"] == 0:
             self.ended = {"outcome": "wiped_out", "day": self.day}
@@ -2721,9 +2806,9 @@ class Sim:
         H = self.H
         el = time.time() - t0
         enc = sum(1 for g in self.social.groups.values() if g.kind == "enclave")
-        print(f"  {self.clock_str()}  living {self.living_count():>6,}  infected {int((H.alive & H.infected).sum()):>5,}  "
-              f"zombies {self.Z.count_alive():>6,}  aware {int((H.alive & H.aware).sum()):>6,}  "
-              f"escaped {int((H.mode == M_ESCAPED).sum()):>5,}  cars {len(self.traffic.active):>5,}  "
+        print(f"  {self.clock_str()}  uninfected {self.living_count():>6,}  infected {int((H.alive & H.infected & (H.mode != M_ESCAPED)).sum()):>5,}  "
+              f"zombies {self.Z.count_alive():>6,}  aware {int((H.alive & H.aware & (H.mode != M_ESCAPED)).sum()):>6,}  "
+              f"outside {int((H.mode == M_ESCAPED).sum()):>5,}  cars {len(self.traffic.active):>5,}  "
               f"enclaves {enc:>2}  [{el:6.0f}s]", flush=True)
 
     def finish(self, elapsed: float) -> dict:
@@ -2744,7 +2829,7 @@ class Sim:
         alert = summary.pop("alert")
         # keep summary.json's key order as it was
         order = ["county", "seed", "ticks", "elapsed_s", "tick_minutes", "start_hour", "snapshot_every", "ticks_per_day",
-                 "frame_format", "sound_kinds", "population", "living", "zombies", "escaped", "counters", "curve",
+                 "frame_format", "sound_kinds", "population", "living", "zombies", *self.census(), "counters", "curve",
                  "patient_zero", "power_fail_day", "water_fail_day", "utilities", "supplies", "recovery"]
         summary = {k: summary[k] for k in order} | {"alert": alert, "events": summary["events"],
                                                     "outcome": summary["outcome"], "outcome_day": summary["outcome_day"],
@@ -2765,12 +2850,15 @@ class Sim:
         s1 = H.stat_matrix()
         with gzip.open(self.out_dir / "lives.jsonl.gz", "wt", encoding="utf-8") as f:
             for i in range(H.n):
-                if not H.aware[i] and H.alive[i]:
+                if not H.aware[i] and H.alive[i] and H.mode[i] != M_ESCAPED:
                     continue
-                end = self.tick if H.alive[i] and H.mode[i] != M_ESCAPED else (H.escaped_tick[i] if H.mode[i] == M_ESCAPED else H.death_tick[i])
+                away = H.mode[i] == M_ESCAPED
+                end = H.death_tick[i] if not H.alive[i] else H.escaped_tick[i] if away else self.tick
                 rec = {
                     "id": i, "name": H.name(i), "age": int(H.age[i]), "job": J_NAMES[int(H.job[i])],
-                    "alive": bool(H.alive[i] and H.mode[i] != M_ESCAPED), "escaped": bool(H.mode[i] == M_ESCAPED),
+                    "alive": bool(H.alive[i] and H.mode[i] != M_ESCAPED), "escaped": bool(away),
+                    "outside_fate": ("turned outside" if not H.alive[i] else "escaped infected" if H.infected[i]
+                                     else "escaped healthy") if away else None,
                     "death": D_NAMES[int(H.death[i])], "end_tick": int(end), "days": round(int(end) / self.ticks_per_day, 2),
                     "stats0": {s: round(float(v), 1) for s, v in zip(STAT_NAMES, H.stats0[i])},
                     "stats1": {s: round(float(v), 1) for s, v in zip(STAT_NAMES, s1[i])},

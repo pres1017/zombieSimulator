@@ -12,11 +12,16 @@
     <canvas id="map"></canvas>
     <div id="hover" class="hidden"></div>
     <div id="reel" class="hidden"></div>
-    <div id="legend">
+    <section id="interior" class="hidden" aria-label="Floor plan">
+      <div class="floorbar"><strong id="floor-name"></strong><select id="floor-select" aria-label="Choose floor"></select><button id="floor-close">Close</button></div>
+      <div id="floor-view"></div>
+    </section>
+    <div id="legend" class="compact">
+      <button id="legend-toggle" aria-expanded="false">Key +</button>
       <span><i class="dot living"></i>living (outdoors)</span>
       <span><i class="dot car"></i>in a car</span>
       <span><i class="dot shelter"></i>people inside</span>
-      <span><i class="dot dead"></i>the dead</span>
+      <span><i class="dot dead"></i>the undead</span>
       <span><i class="dot press"></i>at a wall</span>
       <span><i class="dot brute"></i>brute</span>
       <span><i class="dot runner"></i>runner</span>
@@ -41,10 +46,11 @@
       <div class="title"><span id="county"></span> <span id="seed" class="muted"></span></div>
       <div id="clock">&nbsp;</div>
       <div id="counts">
-        <div><b id="n-living">-</b><span>living</span></div>
-        <div><b id="n-dead">-</b><span>the dead</span></div>
-        <div><b id="n-inf">-</b><span>bitten</span></div>
+        <div><b id="n-living">-</b><span>uninfected</span></div>
+        <div><b id="n-dead">-</b><span>undead</span></div>
+        <div><b id="n-inf">-</b><span>infected</span></div>
       </div>
+      <div id="outside"></div>
       <div id="util" class="muted"></div>
     </header>
 
@@ -103,7 +109,7 @@
 
     <section id="tab-stories" class="tab on"><div class="muted pad">Mining the run&hellip;</div></section>
     <section id="tab-person" class="tab"><div class="muted pad">Pick someone from Stories, search for a name, or click a dot on the map.</div></section>
-    <section id="tab-building" class="tab"><div class="pad muted">Zoom in and click a building to see inside: who is on which floor, the dead on the stairs, the barricade.</div></section>
+    <section id="tab-building" class="tab"><div class="pad muted">Zoom in and click a building to see inside: who is on which floor, the undead on the stairs, the barricade.</div></section>
     <section id="tab-events" class="tab"></section>
   </aside>
 </div>

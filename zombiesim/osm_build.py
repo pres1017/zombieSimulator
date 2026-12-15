@@ -959,7 +959,7 @@ def _write_report(out_dir, world, report, county, state, population, have, added
     lines += ["", "## Filled in (not in the map)", ""]
     for k, v in report["inferred"].most_common():
         lines.append(f"- {k}: {v:,}")
-    lines += ["- floors (unless tagged), capacity, barricade strength and how many of the dead the walls hold: every building, from its use and footprint",
+    lines += ["- floors (unless tagged), capacity, barricade strength and how many of the undead the walls hold: every building, from its use and footprint",
               "- food, water, medicine, fuel, ammunition stored: every building, from its use and size",
               "- dogs, guns, vehicles, pantries: assigned with the people at the start of each run"]
     lines += ["", "## Notes", ""] + [f"- {n}" for n in report["notes"] if n]
