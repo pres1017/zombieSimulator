@@ -2239,6 +2239,8 @@ function bindInput() {
     else if (e.code === "ArrowLeft") seek(S.tick - (e.shiftKey ? 288 : 12));
     else if (e.code === "KeyT") cycleTilt();
     else if (e.code === "KeyM") setMode(S.cine ? "analytical" : "cinematic");
+    else if (e.code === "BracketLeft") stepCutFloor(-1);
+    else if (e.code === "BracketRight") stepCutFloor(1);
     else if (e.code === "KeyQ") turnView(Math.PI / 4);
     else if (e.code === "KeyE") turnView(-Math.PI / 4);
   });

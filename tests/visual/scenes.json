@@ -212,6 +212,117 @@
    "cy": 21330,
    "s": 10,
    "about": "The same crowd at 10 px/m: each in what they wore, out of step (Tasks 4, 7)"
+  },
+  {
+   "name": "28-house-intruders",
+   "tick": 192,
+   "cx": 15813,
+   "cy": 21652,
+   "s": 16,
+   "selB": 3287,
+   "about": "A house the undead got into, day 1 12:00: the family and the intruders, cut away"
+  },
+  {
+   "name": "29-hospital-cutaway",
+   "tick": 2040,
+   "cx": 15863,
+   "cy": 21672,
+   "s": 8,
+   "selB": 3207,
+   "about": "The hospital cut away, day 7 14:00: wards, beds, its two floors"
+  },
+  {
+   "name": "30-church-shelter",
+   "tick": 483,
+   "cx": 15642,
+   "cy": 21986,
+   "s": 10,
+   "selB": 3744,
+   "about": "The church as a shelter, day 2 12:15: the nave full"
+  },
+  {
+   "name": "31-warehouse-cutaway",
+   "tick": 483,
+   "cx": 1763,
+   "cy": 11123,
+   "s": 8,
+   "selB": 621,
+   "about": "A warehouse cut away, day 2 12:15"
+  },
+  {
+   "name": "32-school-cutaway",
+   "tick": 3045,
+   "cx": 1081,
+   "cy": 11509,
+   "s": 7,
+   "selB": 819,
+   "about": "The school as a refuge, day 10 18:05"
+  },
+  {
+   "name": "33-store-breached",
+   "tick": 3045,
+   "cx": 15243,
+   "cy": 21921,
+   "s": 10,
+   "selB": 3134,
+   "about": "A store the undead broke into, day 10 18:05"
+  },
+  {
+   "name": "34-house-crowded",
+   "tick": 483,
+   "cx": 12282,
+   "cy": 6415,
+   "s": 13,
+   "selB": 1791,
+   "about": "A house sheltering 27 people, day 2 12:15"
+  },
+  {
+   "name": "35-traffic-day",
+   "tick": 150,
+   "cx": 16000,
+   "cy": 21700,
+   "s": 6,
+   "about": "Everyone leaving town at once, day 1 08:30"
+  },
+  {
+   "name": "36-traffic-night",
+   "tick": 300,
+   "cx": 15300,
+   "cy": 21900,
+   "s": 4,
+   "about": "Traffic at night, day 1 21:00: headlights"
+  },
+  {
+   "name": "37-abandoned-road",
+   "tick": 700,
+   "cx": 16390,
+   "cy": 21576,
+   "s": 7,
+   "about": "Cars left on the road, day 3 02:20"
+  },
+  {
+   "name": "38-roadblock",
+   "tick": 200,
+   "cx": 17465,
+   "cy": 22402,
+   "s": 7,
+   "about": "The sheriff's roadblock on the bridge, day 1 12:40"
+  },
+  {
+   "name": "39-roadblock-night",
+   "tick": 340,
+   "cx": 15191,
+   "cy": 20094,
+   "s": 6,
+   "about": "A roadblock still holding at night, day 2 00:20"
+  },
+  {
+   "name": "40-cars-close",
+   "tick": 700,
+   "cx": 16380,
+   "cy": 21576,
+   "s": 22,
+   "about": "Cars left on the road, close, day 3 02:20"
   }
  ]
 }

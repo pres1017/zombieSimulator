@@ -22,6 +22,7 @@ life summaries and the run is like any other.
   /api/looks.bin         what people look like: uint8 [age, sex, job, weight] per person, then the person
                          each zombie was (int32, -1 for none); see looks_bin
   /api/polys.bin         real building outlines (maps built from OpenStreetMap): int32 n, int32 ptr[n+1], float32 xy
+  /api/rooms?b=1,2       each building's rooms by floor (rooms.py): [{name, flags, rect}] per floor
   /api/day/<d>           int32 frames for one sim day (see Snapshots)
   /api/events?t0=&t1=    markers and headlines between two ticks
   /api/person/<id>       card, life summary, timeline, decisions, trust
@@ -446,10 +447,10 @@ class Run:
                     v = e["v"]
                     if v in self._parked:
                         idx = self._parked.pop(v)
-                        self._cars[idx] = (*self._cars[idx][:3], t)
+                        self._cars[idx] = (*self._cars[idx][:3], t, *self._cars[idx][4:])
                     if k == "abandon_car":
                         self._parked[v] = len(self._cars)
-                        self._cars.append((t, e["x"], e["y"], None))
+                        self._cars.append((t, e["x"], e["y"], None, v, e.get("a", -1)))
                     continue
                 p = e["a"]
                 counts = list(self._outside[-1][1:]) if self._outside else [0, 0, 0]
@@ -463,6 +464,25 @@ class Run:
             self._map_id = last
             return self._outside.copy(), self._cars.copy(), self._places.copy(), self._risen.copy()
 
+    def _roadblocks(self) -> list:
+        """The sheriff's roadblocks: [t, x, y, until] for each post, until it was overrun (None while it holds)."""
+        if getattr(self, "_rb", None) is None:
+            self._rb, self._rb_id = [], 0
+        db = self.db()
+        last = db.execute("SELECT max(id) FROM ev").fetchone()[0] or 0
+        if last > self._rb_id:
+            for (j,) in db.execute("SELECT j FROM ev WHERE id > ? AND id <= ? AND k IN ('roadblocks','roadblock_overrun') ORDER BY id",
+                                   (self._rb_id, last)):
+                e = json.loads(j)
+                if e["k"] == "roadblocks":
+                    self._rb += [[e["t"], float(x), float(y), None] for x, y in e.get("posts", [])]
+                else:
+                    for r in self._rb:
+                        if r[3] is None and abs(r[1] - e.get("x", -1e9)) < 8 and abs(r[2] - e.get("y", -1e9)) < 8:
+                            r[3] = e["t"]
+            self._rb_id = last
+        return [list(r) for r in self._rb]
+
     def meta_json(self) -> dict:
         outside, cars, places, risen = self._map_history()
         m = self.meta
@@ -472,7 +492,7 @@ class Run:
             "water_cell": m["water_cell"], "towns": m["towns"], "exits": m["exits"], "lake": m.get("lake", {}),
             "pois": {k: {"id": v, "x": float(self.bx[v]), "y": float(self.by[v]), "name": self.gz.building(v)}
                      for k, v in m["pois"].items()},
-            "outside": outside, "abandoned": cars, "places": places, "risen": risen,
+            "outside": outside, "abandoned": cars, "places": places, "risen": risen, "roadblocks": self._roadblocks(),
             "seed": s["seed"], "population": s["population"], "curve": s["curve"],
             # a live run: the ticks the page can show so far, and where the run means to stop
             "ticks": self.frontier + 1 if self.live else s["ticks"], "planned_ticks": s.get("ticks"),
@@ -591,12 +611,15 @@ class Run:
         [age, 1 if male, job code (LOOK_JOBS), weight kg], then per zombie the person it was (int32, -1)."""
         if getattr(self, "_looks_people", None) is None:
             code = {j: k for k, j in enumerate(self.LOOK_JOBS)}
-            rows = []
+            rows, homes = [], []
             with gzip.open(self.dir / "people.jsonl.gz", "rt", encoding="utf-8") as f:
                 for line in f:
                     p = json.loads(line)
                     rows.append((int(p["id"]), min(255, max(0, int(p.get("age", 30)))), 1 if p.get("male") else 0,
                                  code.get(p.get("job", ""), 0), min(255, max(0, int(round(p.get("weight", 70)))))))
+                    if isinstance(p.get("home"), int) and p["home"] >= 0:
+                        homes.append(p["home"])
+            self._residents = np.bincount(np.array(homes, np.int64), minlength=len(self.world["b_type"]))
             a = np.zeros((max((r[0] for r in rows), default=-1) + 1, 4), np.uint8)
             for i, *v in rows:
                 a[i] = v
@@ -609,6 +632,19 @@ class Run:
             if p is not None and 0 <= z < nz:
                 zp[z] = p
         return np.array([len(people), nz], np.int32).tobytes() + people.tobytes() + zp.tobytes()
+
+    def rooms_json(self, bs: list[int]) -> dict:
+        """The rooms of some buildings (rooms.py), floor by floor, as the sim lays them out: {b: [[room]]}.
+        The frames say which room each person and each of the dead is in when the run had interiors on."""
+        if getattr(self, "_residents", None) is None:
+            self._looks_people = None
+            self.looks_bin()
+        w, out = self.world, {}
+        for b in bs[:64]:
+            if 0 <= b < len(w["b_type"]):
+                res = int(self._residents[b]) if b < len(self._residents) else 0
+                out[str(b)] = room_layout(int(w["b_type"][b]), int(w["b_floors"][b]), int(w["b_cap"][b]), res)
+        return out
 
     def power_json(self) -> dict:
         """Feeders, outages and dry taps (utilities.py), with each building's feeder."""
@@ -1142,6 +1178,8 @@ def make_handler(run: Run):
                     return self._send(run.bflags_bin(), "application/octet-stream")
                 if path == "/api/looks.bin":
                     return self._send(run.looks_bin(), "application/octet-stream")
+                if path == "/api/rooms":
+                    return self._json(run.rooms_json([int(x) for x in qs.get("b", [""])[0].split(",") if x.strip().lstrip("-").isdigit()]))
                 if path == "/api/power":
                     return self._json(run.power_json())
                 if path == "/api/polys.bin":

@@ -222,9 +222,13 @@ function drawScene3D(g, f, dark, lit) {
     const q = P(p[0], p[1], 0);
     items.push([q[1], 2, i, p[0], p[1]]);
   }
-  if (s > .7) for (const [t, x, y, until] of S.meta.abandoned || []) {
+  if (s > .7) for (const ab of S.meta.abandoned || []) {
+    const [t, x, y, until] = ab;
     if (t > A.t) break;
-    if ((until === null || A.t < until) && inV(sx(x), sy(y), 8 * s)) items.push([P(x, y, 0)[1], 3, -1, x, y]);
+    if ((until === null || A.t < until) && inV(sx(x), sy(y), 8 * s)) items.push([P(x, y, 0)[1], 3, -1, x, y, ab]);
+  }
+  if (s > .5) for (const rb of S.meta.roadblocks || []) {
+    if (rb[0] <= A.t && inV(sx(rb[1]), sy(rb[2]), 12 * s)) items.push([P(rb[1], rb[2], 0)[1], 7, -1, rb[1], rb[2], rb]);
   }
   items.sort((a, b) => a[0] - b[0]);
   // the followed person, outdoors: a building in front of them is drawn see-through
@@ -243,15 +247,30 @@ function drawScene3D(g, f, dark, lit) {
     return inPoly(a[0], (a[1] + b[1]) / 2, hull) || inPoly(b[0], b[1], hull);
   };
   const seenCar = new Set();
+  // a building cut open: the trees standing in front of it are seen through
+  const cutBox = [];
+  for (const b of [S.selB, fid]) if (b >= 0 && showB && !cutBox.some((c) => c.b === b)) {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, d = -1e9;
+    for (const p of footprint(b)) { const q = P(p[0], p[1], 0), r = P(p[0], p[1], 3); x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, r[1]); y1 = Math.max(y1, q[1]); d = Math.max(d, q[1]); }
+    cutBox.push({ b, x0, y0, x1, y1, d });
+  }
+  const seeThrough = (it) => {
+    if (!cutBox.length) return false;
+    const t = it[5], q = P(t[0], t[1], 0), r = (t[3] || 3) * S.view.s;
+    return cutBox.some((c) => it[0] > c.y0 && q[0] + r > c.x0 && q[0] - r < c.x1 && q[1] - r * 3 < c.y1 && q[1] > c.y0);
+  };
   for (const it of items) {
     if (it[1] === 4) {
-      drawTree3D(g, it[5]);
+      if (seeThrough(it)) { g.globalAlpha = 0.3; drawTree3D(g, it[5]); g.globalAlpha = 1; }
+      else drawTree3D(g, it[5]);
     } else if (it[1] === 5) {
       drawPole3D(g, it[5]);
     } else if (it[1] === 6) {
       drawSmall3D(g, it[5]);
     } else if (it[1] === 3) {
-      drawCar3D(g, -1, it[3], it[4], f, dark);
+      drawLeftCar(g, it[5], dark);
+    } else if (it[1] === 7) {
+      drawRoadblock(g, it[5], dark);
     } else if (it[1] === 0) {
       const i = it[2];
       const cut = i === S.selB || i === fid;
@@ -263,7 +282,7 @@ function drawScene3D(g, f, dark, lit) {
         const key = Math.round(it[3] / 3) * 100000 + Math.round(it[4] / 3);
         if (seenCar.has(key)) continue;
         seenCar.add(key);
-        const pk = drawCar3D(g, i, it[3], it[4], f, dark);
+        const pk = drawMovingCar(g, i, it[3], it[4], f, dark);
         pickList.push(pk);
         continue;
       }
@@ -320,6 +339,19 @@ function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
   const glowA = shine && shine[0] ? shine[1] * dark : 0;
   const winLit = glowA > 0.03 ? `rgba(255,${shine[0] === CANDLE ? 168 : 212},${shine[0] === CANDLE ? 96 : 150},${Math.min(1, glowA)})` : null;
   const glass = R.glass && R.glass[0] === (S.L || NO_LIGHT).key ? R.glass[1] : (R.glass = [(S.L || NO_LIGHT).key, litRGB([52, 66, 76], 1)])[1];
+  R.broken = !!br;
+  if (cut) {
+    // the roof off: the open floor, its rooms and who is in them (interior.js)
+    const c = drawCutaway(g, i, R, pts, f, dark, lit, br);
+    if (br && !cine) { poly(g, c.top); g.setLineDash([3, 2]); g.strokeStyle = BREACH_COL; g.lineWidth = 1.6; g.stroke(); g.setLineDash([]); }
+    if (s > 0.9 && (occ || zin || pr || inf) && S.selB === i && !cine) {
+      let top = 1e9, cx = 0;
+      for (const q of c.top) { if (q[1] < top) top = q[1]; cx += q[0]; }
+      buildingBadge(cx / c.top.length, top - 16, i, occ, zin, pr, inf);
+    }
+    if (ghost) g.globalAlpha = 1;
+    return { kind: "b", i, polys: c.pick };
+  }
   for (let k = 0; k < pts.length; k++) {
     const k2 = (k + 1) % pts.length;
     const ex = pts[k2][0] - pts[k][0], ey = pts[k2][1] - pts[k][1];
@@ -344,9 +376,7 @@ function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
     if (!cut && (winLit || s > 1.2) && len * s > 5) drawOpenings(g, i, R, k, pts[k][0], pts[k][1], pts[k2][0], pts[k2][1], len, h, s, winLit, glass, boarded);
   }
   const pick = [roof, ground, ...walls];
-  if (cut) {
-    drawInside(g, i, pts, f, dark);
-  } else {
+  {
     for (const gb of R.gables) { const out = []; if (drawFace(g, gb, R.wall, out)) pick.push(out); }
     for (const fc of R.faces) { const out = []; if (drawFace(g, fc, null, out)) pick.push(out); }
     if (R.parapet && s > 1.2) { poly(g, roof); g.strokeStyle = litRGB(R.wall, 0.9); g.lineWidth = Math.max(1, 0.35 * s); g.stroke(); }
@@ -403,81 +433,6 @@ function wallStyle(R, k, nx, ny) {
   return c;
 }
 
-// a building with its roof off: its floors, and who is on each (the sim knows the floor, not the
-// room, so they stand in a grid on it)
-function drawInside(g, i, pts, f, dark) {
-  const st = f < 0.5 ? S.A : S.B, Bl = S.blds;
-  const floors = Math.max(1, Bl[i * 10 + 3]);
-  const cx = Bl[i * 10], cy = Bl[i * 10 + 1], ang = Bl[i * 10 + 6];
-  const fw = Math.max(4, Bl[i * 10 + 7]), fd = Math.max(4, Bl[i * 10 + 8]);
-  const by = new Map();
-  for (let p = 0; p < st.hl.length; p++) if (st.hl[p] && st.hb[p] === i) {
-    const fl = Math.min(floors - 1, Math.max(0, st.hf[p]));
-    if (!by.has(fl)) by.set(fl, []);
-    by.get(fl).push(["h", p]);
-  }
-  for (let z = 0; z < st.zl.length; z++) if (st.zl[z] && st.zb[z] === i) {
-    const fl = Math.min(floors - 1, Math.max(0, st.zf[z]));
-    if (!by.has(fl)) by.set(fl, []);
-    by.get(fl).push(["z", z]);
-  }
-  const co = Math.cos(ang), si = Math.sin(ang), gap = 1.3;
-  const cols = Math.max(1, Math.floor((fw - 1) / gap));
-  for (let fl = 0; fl < floors; fl++) {
-    const zf = fl * FLOOR_M;
-    if (fl > 0) {                     // an upper floor: a pale slab where it would be
-      poly(g, pts.map((p) => P(p[0], p[1], zf)));
-      g.fillStyle = "rgba(200,200,190,0.16)"; g.fill();
-      g.strokeStyle = "rgba(230,230,220,0.35)"; g.lineWidth = 0.8; g.stroke();
-    }
-    const who = by.get(fl) || [];
-    const rows = Math.ceil(who.length / cols);
-    // back rows first
-    const spots = who.map((w, k) => {
-      const r = Math.floor(k / cols), c = k % cols;
-      const u = (c - (Math.min(cols, who.length) - 1) / 2) * gap, v = ((rows - 1) / 2 - r) * gap * Math.min(1, (fd - 1) / Math.max(1, rows * gap));
-      const x = cx + u * co - v * si, y = cy + u * si + v * co;
-      return [P(x, y, zf)[1], w, x, y];
-    }).sort((a, b) => a[0] - b[0]);
-    for (const [, w, x, y] of spots) {
-      if (w[0] === "h") {
-        const pk = drawFigure(g, x, y, "h", w[1], S.showInf && st.hi[w[1]] ? INF_COL : S.cine ? null : "#5cb3ff", f, 0, 0, zf, true);
-        S.pickInside.push(pk);
-        if (w[1] === S.followId) { const q = P(x, y, zf); S.followDrawn = [q[0], q[1], pk.box[1]]; }
-      }
-      else S.pickInside.push(drawFigure(g, x, y, "z", w[1], null, f, S.zkind ? S.zkind[w[1]] : 0, st.zcr[w[1]], zf, true));
-    }
-  }
-}
-
-function drawCar3D(g, i, x, y, f, dark) {
-  const A = S.A, B = S.B;
-  const parked = i < 0;
-  const p0 = !parked && posH(i, Math.max(0, f - 0.03)), p1 = !parked && posH(i, Math.min(1, f + 0.03));
-  const ang = parked ? Math.PI * hsh(x, y) : p0 && p1 && (p0[0] !== p1[0] || p0[1] !== p1[1]) ? Math.atan2(p1[1] - p0[1], p1[0] - p0[0])
-    : Math.atan2(B.hy[i] - A.hy[i], B.hx[i] - A.hx[i]);
-  const co = Math.cos(ang), si = Math.sin(ang), L = 2.3, Wd = 0.95, h = 1.45;
-  const pts = [[-L, -Wd], [L, -Wd], [L, Wd], [-L, Wd]].map(([u, v]) => [x + u * co - v * si, y + u * si + v * co]);
-  const ground = pts.map((p) => P(p[0], p[1], 0)), top = pts.map((p) => P(p[0], p[1], h));
-  const T = S.T, col = parked ? [124, 108, 88] : [159, 211, 255];
-  for (let k = 0; k < 4; k++) {
-    const k2 = (k + 1) % 4, ex = pts[k2][0] - pts[k][0], ey = pts[k2][1] - pts[k][1], len = Math.hypot(ex, ey);
-    const nx = ey / len, ny = -ex / len;
-    if (T.b * nx - T.d * ny <= 0) continue;
-    poly(g, [ground[k], ground[k2], top[k2], top[k]]);
-    g.fillStyle = rgb(col, wallTone(nx, ny) - 0.06, dark);
-    g.fill();
-  }
-  poly(g, top); g.fillStyle = rgb(col, 1, dark); g.fill();
-  if (S.view.s > 1.4) {
-    const glass = (u, v) => P(x + u * co - v * si, y + u * si + v * co, h);
-    poly(g, [glass(.6, -.82), glass(1.35, -.82), glass(1.35, .82), glass(.6, .82)]);
-    g.fillStyle = parked ? "#292c29" : "#445b67"; g.fill();
-  }
-  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-  for (const q of ground.concat(top)) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
-  return { kind: "h", id: i, box: [x0, y0, x1, y1] };
-}
 
 // ------------------------------------------------------------------ figures
 // what someone wears, fixed by their id (the same person looks the same all run); the undead keep
@@ -697,8 +652,9 @@ function inPoly(px, py, pts) {
 }
 // the nearest thing to the viewer under (px, py): a figure, a car or a building (front to back)
 function pick3D(px, py) {
-  for (const it of S.pickInside || []) {
-    const b = it.box;
+  const ins = S.pickInside || [];
+  for (let k = ins.length - 1; k >= 0; k--) {              // drawn last is nearest
+    const b = ins[k].box, it = ins[k];
     if (px >= b[0] - 3 && px <= b[2] + 3 && py >= b[1] - 3 && py <= b[3] + 3) return it;
   }
   const L = S.pick3d || [];

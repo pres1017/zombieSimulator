@@ -209,7 +209,10 @@ function drawPawn(g, x, y, who, id, f, kind, crawl, z0, inside) {
   const G = P(x, y, z0 || 0);
   // what they're doing, which way they face
   let act = "idle", pulse = 0, walked = 0, fx = 0, fy = 0;
+  // indoors the cutaway says how they sit or stand and which way they face (interior.js)
+  const hint = inside && typeof inside === "object" ? inside : null;
   if (!inside) { const p = poseOf(who, id, f, x, y); act = p.act; pulse = p.pulse; walked = p.walked; fx = p.fx; fy = p.fy; }
+  else if (hint) { act = hint.act || "idle"; fx = hint.fx; fy = hint.fy; if (act !== "idle") pulse = 0.5 + 0.5 * Math.sin((S.animT || 0) * 5 + id); }
   const T = S.T;
   let scx = T.a * fx - T.c * fy, scy = T.b * fx - T.d * fy;
   if (Math.abs(scx) + Math.abs(scy) < 0.05) { scx = hsh(id, 7) < 0.5 ? -0.8 : 0.8; scy = 0.3; }
@@ -255,6 +258,7 @@ function drawPawn(g, x, y, who, id, f, kind, crawl, z0, inside) {
       if ([13, 27, 30].includes(ha)) pose = "kneel";
       else if (ha === 7 || ha === 8) pose = "crouch";
       else if ([9, 15, 28].includes(ha)) pose = "bend";
+      else if (hint) pose = hint.pose || "stand";
       else if (inside) {
         const hr = (minuteOf(S.tick) % 1440) / 60;
         pose = (hr >= 22 || hr < 6) && hsh(id, 11) < 0.75 ? "lie" : hsh(id, 12) < 0.35 ? "sit" : "stand";
