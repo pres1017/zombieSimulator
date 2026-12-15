@@ -19,6 +19,8 @@ life summaries and the run is like any other.
   /api/elev.bin          float32 elevation in metres, the water raster's cells (maps built with terrain)
   /api/bfront.bin        float32 [front angle, metres to the road] per building
   /api/bflags.bin        uint8 per building: generator, floodlight, fence, well, crops, hens, lakeside, in town
+  /api/looks.bin         what people look like: uint8 [age, sex, job, weight] per person, then the person
+                         each zombie was (int32, -1 for none); see looks_bin
   /api/polys.bin         real building outlines (maps built from OpenStreetMap): int32 n, int32 ptr[n+1], float32 xy
   /api/day/<d>           int32 frames for one sim day (see Snapshots)
   /api/events?t0=&t1=    markers and headlines between two ticks
@@ -579,6 +581,35 @@ class Run:
             out[:len(w["b_town"])] |= (w["b_town"][:len(out)] >= 0).astype(np.uint8) * 128
         return out.tobytes()
 
+    # job codes for looks_bin, in this order (anything else is 0); the viewer (pawn.js) keeps the same list
+    LOOK_JOBS = ("", "factory worker", "student", "farmer", "unemployed", "retired", "store clerk", "hospital orderly",
+                 "nurse", "office worker", "teacher", "sheriff's deputy", "doctor", "cook", "firefighter", "mechanic",
+                 "water plant operator", "pharmacist", "gun shop owner")
+
+    def looks_bin(self) -> bytes:
+        """What the viewer needs to dress people: int32 n_people, int32 n_zombies, then per person uint8
+        [age, 1 if male, job code (LOOK_JOBS), weight kg], then per zombie the person it was (int32, -1)."""
+        if getattr(self, "_looks_people", None) is None:
+            code = {j: k for k, j in enumerate(self.LOOK_JOBS)}
+            rows = []
+            with gzip.open(self.dir / "people.jsonl.gz", "rt", encoding="utf-8") as f:
+                for line in f:
+                    p = json.loads(line)
+                    rows.append((int(p["id"]), min(255, max(0, int(p.get("age", 30)))), 1 if p.get("male") else 0,
+                                 code.get(p.get("job", ""), 0), min(255, max(0, int(round(p.get("weight", 70)))))))
+            a = np.zeros((max((r[0] for r in rows), default=-1) + 1, 4), np.uint8)
+            for i, *v in rows:
+                a[i] = v
+            self._looks_people = a
+        people = self._looks_people
+        zm = self.db().execute("SELECT z, p FROM zmap").fetchall()
+        nz = max(int(self.meta_json().get("max_zombies", 0)), max((z for z, _ in zm), default=-1) + 1)
+        zp = np.full(nz, -1, np.int32)
+        for z, p in zm:
+            if p is not None and 0 <= z < nz:
+                zp[z] = p
+        return np.array([len(people), nz], np.int32).tobytes() + people.tobytes() + zp.tobytes()
+
     def power_json(self) -> dict:
         """Feeders, outages and dry taps (utilities.py), with each building's feeder."""
         p = json.loads((self.dir / "power.json").read_text(encoding="utf-8"))
@@ -1109,6 +1140,8 @@ def make_handler(run: Run):
                     return self._send(run.bfront_bin(), "application/octet-stream")
                 if path == "/api/bflags.bin":
                     return self._send(run.bflags_bin(), "application/octet-stream")
+                if path == "/api/looks.bin":
+                    return self._send(run.looks_bin(), "application/octet-stream")
                 if path == "/api/power":
                     return self._json(run.power_json())
                 if path == "/api/polys.bin":

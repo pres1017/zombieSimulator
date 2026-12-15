@@ -180,6 +180,38 @@
    "cx": 11349,
    "cy": 10723,
    "s": 1.6
+  },
+  {
+   "name": "24-people-close",
+   "tick": 192,
+   "about": "People in Kerens at noon, 16 px/m: dressed by age and job (Task 3)",
+   "cx": 15620,
+   "cy": 21940,
+   "s": 16
+  },
+  {
+   "name": "25-undead-close",
+   "tick": 483,
+   "about": "The undead up close in daylight, day 2: hunched, reaching, still in their old clothes (Task 4)",
+   "cx": 15060,
+   "cy": 22100,
+   "s": 14
+  },
+  {
+   "name": "26-undead-crowd",
+   "tick": 2496,
+   "about": "A hundred of the dead in one street, day 9 noon: a crowd of individuals, not a mass (Tasks 4, 7)",
+   "cx": 15750,
+   "cy": 21330,
+   "s": 4.5
+  },
+  {
+   "name": "27-undead-crowd-close",
+   "tick": 2496,
+   "cx": 15750,
+   "cy": 21330,
+   "s": 10,
+   "about": "The same crowd at 10 px/m: each in what they wore, out of step (Tasks 4, 7)"
   }
  ]
 }

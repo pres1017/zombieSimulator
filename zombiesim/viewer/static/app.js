@@ -2271,6 +2271,7 @@ async function boot() {
   if (S.meta.has_power) S.power = await getJSON("/api/power");
   try { S.bflags = new Uint8Array(await getBin("/api/bflags.bin")); } catch (e) { S.bflags = null; }   // older server
   try { S.bfront = new Float32Array(await getBin("/api/bfront.bin")); } catch (e) { S.bfront = null; }
+  await loadLooks();
   S.poiRole = new Map(Object.entries(S.meta.pois || {}).map(([k, p]) => [p.id, k]));
   if (S.meta.polys) {
     // real outlines: int32 n, int32 ptr[n+1], float32 xy (ptr kept with its header offset: entry i+1)
@@ -2331,6 +2332,7 @@ async function pollLive() {
   const old = S.maxTick;
   const now = performance.now();
   if (m.ticks > old || !m.live) {
+    loadLooks();            // the newly dead: who they were (pawn.js)
     // frames and events at the old edge were partial: load them again
     S.gen++;                // loads under way hold the old edge: used, not kept
     const d0 = dayOf(Math.max(0, old - 1));

@@ -79,6 +79,9 @@ def test_full_pipeline_run_and_mine(tmp_path, capsys):
     assert run.meta_json()["population"] == 6000
     assert len(run.bflags_bin()) == len(run.bx)          # what each building has, for the viewer's lights
     assert len(run.bfront_bin()) == 8 * len(run.bx)      # which way each faces its road, and how far
+    lk = run.looks_bin()                                  # how people look: age, sex, job, weight; who each zombie was
+    n, nz = np.frombuffer(lk[:8], np.int32)
+    assert n == 6000 and len(lk) == 8 + 4 * n + 4 * nz
 
 
 def test_a_run_can_be_read_while_it_goes(tmp_path):

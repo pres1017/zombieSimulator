@@ -516,6 +516,7 @@ function lookOf(who, id) {
 // they're doing (motion.js poseOf) sets their arms: the dead reach, and throw them at a wall; the
 // living swing at the dead within reach, or fire (a flash at the muzzle).
 function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
+  if (S.cine && (col == null || who === "z") && typeof drawPawn === "function") return drawPawn(g, x, y, who, id, f, kind, crawl, z0, inside);
   const s = S.view.s, k = S.k;
   const A = S.A, B = S.B;
   const big = who === "z" && kind === 1 ? 1.7 : 1;
