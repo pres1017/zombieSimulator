@@ -257,8 +257,21 @@ class Intents:
             sim.actions.travel(p, e["base"])
             return True
         if e["stage"] == "out" and b == e["src"]:
-            e["got"] = self._collect(p, b, e)
-            if e["got"] <= 0 and e["tries"] < 2:
+            got = self._collect(p, b, e)
+            hs = sim.cfg.humans
+            min_haul = float(hs.get("run_min_haul", 0.0) or 0.0)
+            stops = 3
+            if min_haul > 0 and e["what"] in ("food", "water"):
+                # scraps aren't worth the walk home: go on to the next place until the bag is worth carrying back
+                e["got"] += got
+                n = len(e["for"]) + 1
+                full = (6.0 + 4.0 * n) if e["what"] == "food" else (3.0 + 1.5 * n)
+                short = e["got"] < min_haul * full
+                stops = int(hs.get("run_max_stops", 3))
+            else:
+                e["got"] = got
+                short = got <= 0
+            if short and e["tries"] < stops - 1:
                 e["tries"] += 1
                 sim._refused = getattr(sim, "_refused", {})
                 sim._refused.setdefault(p, set()).add(b)

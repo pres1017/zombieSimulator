@@ -311,6 +311,9 @@ humans:
   cornered_ticks: 6          # the undead beside them this long (30 min), whatever they chose: running or fighting takes no nerve
   cornered_bolt_near: 8      # ...running only if no more than this many of the undead are around outside; past that they fight
   mend_below: 1.0            # after the first month, still mend walls worn below this share of their original strength
+  hush_under_siege: false     # with the undead at the door, anyone awake inside who knows noise draws them keeps the house quiet
+  run_min_haul: 0.0           # a food or water run that has found less than this share of a full load goes on to the next place (0: home with anything)
+  run_max_stops: 3            # ...stopping at most this many places before heading home
   freeze_seasoned: 0.5       # freezing up with one of the undead close: 1/(1 + this x encounters lived through)
   settled_evac: 0.3          # fed, watered and nothing at the walls: the late walk to the county line is worth this much
   forage_house: 0.5          # a house out in the country forages (garden, hens, a deer stand) at this share of a farm
