@@ -658,6 +658,11 @@ class Sim:
             for g in self.social.groups.values():
                 if g.quiet and g.base_b >= 0:
                     q[g.base_b] = True
+        # with the undead at the door, someone who knows that noise draws them hushes the house
+        if self.cfg.humans.get("hush_under_siege", False):
+            hush = H.alive & (H.mode == M_INSIDE) & (H.b >= 0) & ~H.asleep & H.knows_sound_rule
+            hb = H.b[hush]
+            q[hb[self.b_pressure[hb] > 0]] = True
         return q
 
     def _group_quiet_at(self, b: int) -> bool:
