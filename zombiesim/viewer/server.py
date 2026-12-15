@@ -17,6 +17,7 @@ life summaries and the run is like any other.
   /api/buildings.bin     float32 [x, y, type] per building
   /api/water.bin         uint8 water raster (ny * nx), 2 = deep
   /api/elev.bin          float32 elevation in metres, the water raster's cells (maps built with terrain)
+  /api/bflags.bin        uint8 per building: generator, floodlight, fence, well, crops, hens, lakeside, in town
   /api/polys.bin         real building outlines (maps built from OpenStreetMap): int32 n, int32 ptr[n+1], float32 xy
   /api/day/<d>           int32 frames for one sim day (see Snapshots)
   /api/events?t0=&t1=    markers and headlines between two ticks
@@ -547,6 +548,22 @@ class Run:
                 w["b_parent"].astype(np.float32)]
         return np.stack(cols, axis=1).astype(np.float32).tobytes()
 
+    # per building, one byte: what it has that shows from outside (absent from older maps: 0)
+    BFLAGS = (("b_generator", 1), ("b_floodlight", 2), ("b_fenced", 4), ("b_well", 8), ("b_crop", 16),
+              ("b_hens", 32), ("b_lakeside", 64))
+
+    def bflags_bin(self) -> bytes:
+        """uint8 per building: generator 1, floodlight 2, fenced 4, well 8, crops 16, hens 32,
+        lakeside 64, in a town 128."""
+        w = self.world
+        out = np.zeros(len(w["b_x"]), np.uint8)
+        for key, bit in self.BFLAGS:
+            if key in w.files:
+                out[:len(w[key])] |= (w[key][:len(out)] > 0).astype(np.uint8) * bit
+        if "b_town" in w.files:
+            out[:len(w["b_town"])] |= (w["b_town"][:len(out)] >= 0).astype(np.uint8) * 128
+        return out.tobytes()
+
     def power_json(self) -> dict:
         """Feeders, outages and dry taps (utilities.py), with each building's feeder."""
         p = json.loads((self.dir / "power.json").read_text(encoding="utf-8"))
@@ -1073,6 +1090,8 @@ def make_handler(run: Run):
                     return self._send(run.roads_bin(), "application/octet-stream")
                 if path == "/api/buildings.bin":
                     return self._send(run.buildings_bin(), "application/octet-stream")
+                if path == "/api/bflags.bin":
+                    return self._send(run.bflags_bin(), "application/octet-stream")
                 if path == "/api/power":
                     return self._json(run.power_json())
                 if path == "/api/polys.bin":

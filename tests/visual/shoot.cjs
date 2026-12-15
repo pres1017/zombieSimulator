@@ -23,6 +23,7 @@ const scenes = JSON.parse(fs.readFileSync(path.join(__dirname, "scenes.json"), "
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1420, height: 600 }, deviceScaleFactor: scale });
   page.on("pageerror", (e) => console.error("page error:", e.message));
+  page.on("console", (m) => { if (m.type() === "error") console.error("console:", m.text()); });
   await page.goto(url);
   await page.waitForFunction(() => typeof S !== "undefined" && S.A && S.A.t >= 0, null, { timeout: 120000 });
   const times = [];
@@ -61,9 +62,11 @@ const scenes = JSON.parse(fs.readFileSync(path.join(__dirname, "scenes.json"), "
     await page.waitForTimeout(sc.camera === "auto" ? 4000 : 900);
     await page.evaluate(() => { S.k = tiltTarget(S.view.s); computeT(); render(); });
     await page.locator("#map").screenshot({ path: path.join(out, `${sc.name}.png`) });
-    times.push([sc.name, Date.now() - t0]);
-    console.log(`${sc.name}  ${Date.now() - t0} ms`);
+    // render cost: the mean of 20 frames at the scene's camera, in the page
+    const ms = await page.evaluate(() => { const t = performance.now(); for (let k = 0; k < 20; k++) render(); return (performance.now() - t) / 20; });
+    times.push({ scene: sc.name, render_ms: +ms.toFixed(2) });
+    console.log(`${sc.name}  render ${ms.toFixed(1)} ms`);
   }
-  // render cost: the mean of 20 frames at each scene's camera, in the page
+  fs.writeFileSync(path.join(out, "render-times.json"), JSON.stringify(times, null, 1));
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

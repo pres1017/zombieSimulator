@@ -1,22 +1,129 @@
 {
-  "run": "runs/visual_review_east_11",
-  "note": "East Navarro, seed 11. Ticks are 5 minutes from day 0 20:00. s is pixels per metre; \"fit\" is the whole county. camera \"auto\" lets the story camera frame the shot; otherwise the view is pinned.",
-  "scenes": [
-    {"name": "01-county-noon", "tick": 192, "s": "fit", "about": "County overview, day 1 12:00"},
-    {"name": "02-county-midnight", "tick": 336, "s": "fit", "about": "County overview, day 2 00:00"},
-    {"name": "03-residential-sunrise", "tick": 126, "cx": 15035, "cy": 22038, "s": 2.6, "about": "Kerens houses at sunrise, day 1 06:30"},
-    {"name": "04-hospital-dusk", "tick": 282, "cx": 15863, "cy": 21672, "s": 2.6, "about": "The hospital during the first outbreak, day 1 19:30"},
-    {"name": "05-hospital-noon", "tick": 192, "cx": 15863, "cy": 21672, "s": 2.6, "about": "The hospital at noon, day 1"},
-    {"name": "06-hospital-midnight", "tick": 336, "cx": 15863, "cy": 21672, "s": 2.6, "about": "The hospital at midnight, day 2"},
-    {"name": "07-horde", "tick": 3330, "cx": 15300, "cy": 22300, "s": 1.2, "about": "The largest crowd of undead, day 12 09:30"},
-    {"name": "08-siege-street", "tick": 3045, "cx": 15035, "cy": 22038, "s": 2.6, "follow": 5400, "about": "Samuel Howard's house under siege, day 11 09:45"},
-    {"name": "09-siege-close", "tick": 3045, "cx": 15035, "cy": 22038, "s": 8, "follow": 5400, "about": "The same siege at 8 px/m"},
-    {"name": "10-siege-story", "tick": 3045, "follow": 5400, "camera": "auto", "about": "The same moment, framed by the story camera"},
-    {"name": "11-survivor-followed", "tick": 483, "follow": 5400, "s": 2.6, "about": "Samuel taken in by Catherine Rodriguez, day 2 12:15"},
-    {"name": "12-indoor-group", "tick": 483, "follow": 5400, "s": 10, "about": "The same house with its roof off"},
-    {"name": "13-power-before", "tick": 2904, "cx": 7252, "cy": 25020, "s": 1.6, "about": "A neighbourhood at 22:00 on day 10, power on"},
-    {"name": "14-power-after", "tick": 3192, "cx": 7252, "cy": 25020, "s": 1.6, "about": "The same neighbourhood at 22:00 on day 11, after the thunderstorm took its feeder down"},
-    {"name": "15-deteriorated", "tick": 3330, "cx": 15300, "cy": 22150, "s": 1.6, "about": "Kerens after twelve days, day 12 09:30"},
-    {"name": "16-settlement", "tick": 3330, "cx": 1080, "cy": 11508, "s": 2.6, "about": "Ninety-nine survivors in the Mildred school, day 12 09:30"}
-  ]
+ "run": "runs/visual_review_east_11",
+ "note": "East Navarro, seed 11. Ticks are 5 minutes from day 0 20:00. s is pixels per metre; \"fit\" is the whole county. camera \"auto\" lets the story camera frame the shot; otherwise the view is pinned.",
+ "scenes": [
+  {
+   "name": "01-county-noon",
+   "tick": 192,
+   "s": "fit",
+   "about": "County overview, day 1 12:00"
+  },
+  {
+   "name": "02-county-midnight",
+   "tick": 336,
+   "s": "fit",
+   "about": "County overview, day 2 00:00"
+  },
+  {
+   "name": "03-residential-sunrise",
+   "tick": 126,
+   "cx": 15035,
+   "cy": 22038,
+   "s": 2.6,
+   "about": "Kerens houses at sunrise, day 1 06:30"
+  },
+  {
+   "name": "04-hospital-dusk",
+   "tick": 282,
+   "cx": 15863,
+   "cy": 21672,
+   "s": 2.6,
+   "about": "The hospital during the first outbreak, day 1 19:30"
+  },
+  {
+   "name": "05-hospital-noon",
+   "tick": 192,
+   "cx": 15863,
+   "cy": 21672,
+   "s": 2.6,
+   "about": "The hospital at noon, day 1"
+  },
+  {
+   "name": "06-hospital-midnight",
+   "tick": 336,
+   "cx": 15863,
+   "cy": 21672,
+   "s": 2.6,
+   "about": "The hospital at midnight, day 2"
+  },
+  {
+   "name": "07-horde",
+   "tick": 3330,
+   "cx": 15300,
+   "cy": 22300,
+   "s": 1.2,
+   "about": "The largest crowd of undead, day 12 09:30"
+  },
+  {
+   "name": "08-siege-street",
+   "tick": 3045,
+   "cx": 15035,
+   "cy": 22038,
+   "s": 2.6,
+   "follow": 5400,
+   "about": "Samuel Howard's house under siege, day 11 09:45"
+  },
+  {
+   "name": "09-siege-close",
+   "tick": 3045,
+   "cx": 15035,
+   "cy": 22038,
+   "s": 8,
+   "follow": 5400,
+   "about": "The same siege at 8 px/m"
+  },
+  {
+   "name": "10-siege-story",
+   "tick": 3045,
+   "follow": 5400,
+   "camera": "auto",
+   "about": "The same moment, framed by the story camera"
+  },
+  {
+   "name": "11-survivor-followed",
+   "tick": 483,
+   "follow": 5400,
+   "s": 2.6,
+   "about": "Samuel taken in by Catherine Rodriguez, day 2 12:15"
+  },
+  {
+   "name": "12-indoor-group",
+   "tick": 483,
+   "follow": 5400,
+   "s": 10,
+   "about": "The same house with its roof off"
+  },
+  {
+   "name": "13-power-before",
+   "tick": 2040,
+   "cx": 482,
+   "cy": 12584,
+   "s": 1.6,
+   "about": "Mildred at 22:00 on day 7, power on"
+  },
+  {
+   "name": "14-power-after",
+   "tick": 2328,
+   "cx": 482,
+   "cy": 12584,
+   "s": 1.6,
+   "about": "Mildred at 22:00 on day 8, its feeder down since a thunderstorm that morning"
+  },
+  {
+   "name": "15-deteriorated",
+   "tick": 3330,
+   "cx": 15300,
+   "cy": 22150,
+   "s": 1.6,
+   "about": "Kerens after twelve days, day 12 09:30"
+  },
+  {
+   "name": "16-settlement",
+   "tick": 3330,
+   "cx": 1080,
+   "cy": 11508,
+   "s": 2.6,
+   "about": "Ninety-nine survivors in the Mildred school, day 12 09:30"
+  }
+ ]
 }

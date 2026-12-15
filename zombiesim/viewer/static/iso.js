@@ -13,7 +13,8 @@ const FLOOR_M = 3.2;                  // a storey, as the sight lines count it (
 const BODY_M = 1.75;
 const HEADING0 = Math.PI / 4;         // the usual view: turned 45 degrees, looking from the south-west
 // walls are lit from the north-west, as the hill shading is: brighter the more a wall faces it
-const wallTone = (nx, ny) => 0.67 + 0.13 * (ny - nx) / Math.SQRT2;
+// (light.js sunTone: the sun's side through the day, the north-west at night)
+const wallTone = (nx, ny) => sunTone(nx, ny);
 
 // ------------------------------------------------------------------ the projection
 function tiltTarget(s) {
@@ -118,26 +119,25 @@ function cycleTilt() {
 
 // ------------------------------------------------------------------ the tilted frame
 function renderTilted() {
-  S.pick3d = []; S.pickInside = [];
+  S.pick3d = []; S.pickInside = []; S.followDrawn = null;
   const c = $("map"), g = c.getContext("2d");
   drawBase();
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.fillStyle = "#101310"; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = OFFMAP; g.fillRect(0, 0, c.width, c.height);
   groundT(g);
   g.imageSmoothingEnabled = true;
   g.drawImage(S.base, S.fx0, S.fy0, S.fx1 - S.fx0, S.fy1 - S.fy0);
-  if (!S.A || S.A.t < 0) return;
+  const L = S.L = lightAt(S.tick), dark = L.night;
+  if (!S.A || S.A.t < 0) { applyLight(g, L); return; }
   const f = frac();
   motionFrame(f);
-  const dark = S.showNight ? darkness(S.tick) : 0;
   const ps = powerState(S.tick);
   const lit = ps ? ps.b : powerOn(S.tick);
-  if (dark > 0) {
-    g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-    g.fillStyle = `rgba(4,8,24,${0.38 * dark})`;
-    g.fillRect(0, 0, S.W, S.H);
-    groundT(g);
-  }
+  // the ground: shadows, then the hour's light, then what shines on it
+  drawShadows(g, L);
+  applyLight(g, L);
+  groundT(g);
+  drawGroundGlows(g, L, ps, lit);
   if (S.showSound) drawSounds(g);
   if (S.showEv) drawRipples(g);
   drawSelection(g);
@@ -151,7 +151,11 @@ function renderTilted() {
 }
 
 // ------------------------------------------------------------------ buildings
-const ROOF = { res: [75, 93, 82], other: [90, 79, 107], inst: [107, 85, 80] };
+// daylight colours (light.js lights them): roofs, and walls in siding, brick or block
+const ROOF = { res: [96, 88, 84], other: [118, 118, 116], inst: [122, 112, 104] };
+const WALL = { res: [196, 186, 166], other: [170, 168, 160], inst: [166, 120, 98] };
+const RES_WALLS = [[204, 196, 178], [186, 196, 194], [214, 204, 172], [178, 170, 160], [196, 176, 150], [168, 182, 168]];
+const RES_ROOFS = [[92, 84, 80], [70, 72, 76], [108, 86, 72], [84, 92, 98], [118, 104, 92]];
 function bGroup(t) { return B_RES.has(t) ? "res" : B_INST.has(t) ? "inst" : "other"; }
 function bHeight(i) {
   const t = S.blds[i * 10 + 2];
@@ -180,10 +184,18 @@ function footprint(i) {
   S.fpCache[i] = pts;
   return pts;
 }
-function rgb(c, mul, dark, alpha) {
-  const n = 0.38 * dark, f = mul * (1 - n);
-  const r = Math.round(c[0] * f + 4 * n), g = Math.round(c[1] * f + 8 * n), b = Math.round(c[2] * f + 24 * n);
-  return alpha == null ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${alpha})`;
+// a surface colour in the hour's light (dark is kept for older callers; light.js has the light)
+function rgb(c, mul, dark, alpha) { return litRGB(c, mul, alpha); }
+// a building's own colours, fixed by its id
+function bColors(i, t) {
+  if (!S.bcol || S.bcol.length !== S.nb) S.bcol = new Array(S.nb);
+  return S.bcol[i] || (S.bcol[i] = bColors0(i, t));
+}
+function bColors0(i, t) {
+  const grp = bGroup(t), j = (a) => Math.round((hsh(i, a) - 0.5) * 14);
+  let wall = WALL[grp], roof = ROOF[grp];
+  if (grp === "res") { wall = RES_WALLS[Math.floor(hsh(i, 21) * RES_WALLS.length)]; roof = RES_ROOFS[Math.floor(hsh(i, 22) * RES_ROOFS.length)]; }
+  return { wall: wall.map((v, k) => v + j(k)), roof: roof.map((v, k) => v + j(k + 3)) };
 }
 function poly(g, pts) {
   g.beginPath();
@@ -241,16 +253,33 @@ function drawScene3D(g, f, dark, lit) {
     if ((until === null || A.t < until) && inV(sx(x), sy(y), 8 * s)) items.push([P(x, y, 0)[1], 3, -1, x, y]);
   }
   items.sort((a, b) => a[0] - b[0]);
+  // the followed person, outdoors: a building in front of them is drawn see-through
+  const fpo = S.followId >= 0 ? followedPos() : null;
+  const fq = fpo && !(S.hasB && !fpo[2] && (f < 0.5 ? A : B).hb[S.followId] >= 0) ? [P(fpo[0], fpo[1], 0), P(fpo[0], fpo[1], BODY_M)] : null;
+  const hides = (i, d) => {
+    if (!fq || d <= fq[0][1]) return false;
+    const pts = footprint(i), h = bHeight(i);
+    const all = [];
+    for (const p of pts) { all.push(P(p[0], p[1], 0), P(p[0], p[1], h)); }
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const q of all) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+    const [a, b] = fq;
+    if (a[0] < x0 || a[0] > x1 || b[1] > y1 || a[1] < y0) return false;
+    const hull = convexHull(all);
+    return inPoly(a[0], (a[1] + b[1]) / 2, hull) || inPoly(b[0], b[1], hull);
+  };
   const seenCar = new Set();
   for (const it of items) {
     if (it[1] === 4) {
       const [, , id, x, y] = it, [u, v] = P(x, y, 0), [cx, cy] = P(x, y, 3.8);
       const r = (1.6 + hsh(id, 53) * 1.2) * s;
-      g.fillStyle = "#090f1266"; g.beginPath(); g.ellipse(u, v, r, r * .55, 0, 0, 2 * Math.PI); g.fill();
-      g.strokeStyle = "#4d4235"; g.lineWidth = Math.max(1, s * .34);
+      const sv = shadowVec(x, y, 4.2);
+      g.fillStyle = `rgba(12,16,30,${sv ? 0.3 * S.L.shadow / 0.38 : 0.25})`; g.beginPath();
+      g.ellipse(u + (sv ? sv[0] * 0.8 : 0), v + (sv ? sv[1] * 0.8 : 0), r, r * .55, 0, 0, 2 * Math.PI); g.fill();
+      g.strokeStyle = rgb([92, 74, 56], 1, dark); g.lineWidth = Math.max(1, s * .34);
       g.beginPath(); g.moveTo(u, v); g.lineTo(cx, cy); g.stroke();
       for (let j = 0; j < 3; j++) {
-        g.fillStyle = rgb([57, 81 + 12 * hsh(id, 54), 53], .63 + .22 * j, dark);
+        g.fillStyle = rgb([70 + 14 * hsh(id, 55), 104 + 18 * hsh(id, 54), 58], .7 + .2 * j, dark);
         g.beginPath(); g.arc(cx - j * r * .13, cy - j * r * .19, r * (1 - j * .19), 0, 2 * Math.PI); g.fill();
       }
     } else if (it[1] === 3) {
@@ -258,7 +287,7 @@ function drawScene3D(g, f, dark, lit) {
     } else if (it[1] === 0) {
       const i = it[2];
       const cut = i === S.selB || i === fid;
-      const pk = drawBuilding3D(g, i, dark, lit, cut, f);
+      const pk = drawBuilding3D(g, i, dark, lit, cut, f, !cut && hides(i, it[0]));
       if (pk) pickList.push(pk);
     } else if (it[1] === 1) {
       const i = it[2], st = f < 0.5 ? A : B;
@@ -270,8 +299,10 @@ function drawScene3D(g, f, dark, lit) {
         pickList.push(pk);
         continue;
       }
-      const col = S.showInf && (A.hi[i] || B.hi[i]) ? INF_COL : "#5cb3ff";
-      pickList.push(drawFigure(g, it[3], it[4], "h", i, col, f));
+      const col = S.showInf && (A.hi[i] || B.hi[i]) ? INF_COL : S.cine ? null : "#5cb3ff";
+      const pk = drawFigure(g, it[3], it[4], "h", i, col, f);
+      pickList.push(pk);
+      if (i === S.followId) { const q = P(it[3], it[4], 0); S.followDrawn = [q[0], q[1], pk.box[1]]; }
     } else {
       const i = it[2];
       const kind = zk ? zk[i] : 0;
@@ -281,8 +312,8 @@ function drawScene3D(g, f, dark, lit) {
   S.pick3d = pickList;
 }
 
-function drawBuilding3D(g, i, dark, lit, cut, f) {
-  const A = S.A, Bl = S.blds, s = S.view.s;
+function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
+  const A = S.A, Bl = S.blds, s = S.view.s, cine = S.cine;
   const t = Bl[i * 10 + 2], floors = Math.max(1, Bl[i * 10 + 3]);
   const pts = footprint(i);
   if (pts.length < 3) return null;
@@ -292,20 +323,24 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
   const roof = pts.map((p) => P(p[0], p[1], h));
   const occ = S.hasB ? A.bocc[i] : 0, pr = S.hasB ? A.bpress[i] : 0, zin = S.hasB ? A.bzin[i] : 0, br = S.hasB ? A.bbr[i] : 0;
   const binf = bittenIn(), inf = binf ? binf[i] : 0;
-  const base = ROOF[bGroup(t)].map((v, j) => v + Math.round((hsh(i, 13) - 0.5) * 23 + (hsh(i, j) - 0.5) * 9));
+  const col = bColors(i, t);
   const start = Bl[i * 10 + 4];
   const boarded = S.hasB && start > 0 && A.bhp[i] > start;
   const damaged = br || S.hasB && start > 0 && start < 1e8 && A.bhp[i] < 0.45 * start;
-  // the dead pressing on it: a red glow around its foot
-  if (pr) {
+  if (ghost) g.globalAlpha = 0.28;     // standing between the camera and the followed person
+  // the dead pressing on it: a red glow around its foot (analytical)
+  if (pr && !cine) {
     poly(g, ground);
     g.strokeStyle = pressCol(Math.min(0.9, 0.3 + pr / 60));
     g.lineWidth = Math.min(8, 1.5 + Math.sqrt(pr) / 1.5);
     g.stroke();
   }
   const T = S.T, walls = [];
-  const lights = dark > 0 && occ;
   const powered = typeof lit === "boolean" ? lit : !!lit[i];
+  const shine = dark > 0.02 ? shineOf(i, occ, powered) : null;
+  const glowA = shine && shine[0] ? shine[1] * dark : 0;
+  const winLit = glowA > 0.03 ? `rgba(255,${shine[0] === CANDLE ? 168 : 212},${shine[0] === CANDLE ? 96 : 150},${Math.min(1, glowA)})` : null;
+  const glass = litRGB([44, 58, 66], 1);
   for (let k = 0; k < pts.length; k++) {
     const k2 = (k + 1) % pts.length;
     const ex = pts[k2][0] - pts[k][0], ey = pts[k2][1] - pts[k][1];
@@ -317,24 +352,28 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
     const tone = wallTone(nx, ny);
     const quad = [ground[k], ground[k2], roof[k2], roof[k]];
     poly(g, quad);
-    g.fillStyle = rgb(base, tone, dark);
+    g.fillStyle = rgb(col.wall, tone, dark);
     g.fill();
+    const warm = sunWarm(nx, ny);
+    if (warm > 0.02) { g.fillStyle = `rgba(255,168,112,${warm})`; g.fill(); }
     walls.push(quad);
-    // lit windows, a row on each floor, where people are inside after dark
-    if ((lights || s > 1.4) && !cut && len * s > 6) {
+    // windows, a row on each floor: dark glass by day, lit where people are (or a business is open) after dark
+    if ((winLit || s > 1.4) && !cut && len * s > 6) {
       const n = Math.max(1, Math.floor(len / 4));
-      const wsz = Math.max(1.2, 0.9 * s * S.k);
-      g.fillStyle = !lights ? "rgba(9,22,28,0.52)" : powered ? `rgba(255,214,140,${0.75 * dark})` : `rgba(255,190,110,${0.35 * dark})`;
+      const ww = Math.max(1.2, 0.9 * s), wh = Math.max(1.2, 1.2 * s * S.k);
+      g.fillStyle = winLit || glass;
       for (let fl = 0; fl < floors; fl++) {
         const z = fl * FLOOR_M + 1.6;
         if (z > h) break;
         for (let w = 0; w < n; w++) {
           const u = (w + 0.5) / n;
+          // some rooms dark even in a lit house
+          if (winLit && hsh(i * 31 + k, fl * 7 + w) < 0.25) { g.fillStyle = glass; } else g.fillStyle = winLit || glass;
           const q = P(pts[k][0] + ex * u, pts[k][1] + ey * u, z);
-          g.fillRect(q[0] - wsz / 2, q[1] - wsz / 2, wsz, wsz);
+          g.fillRect(q[0] - ww / 2, q[1] - wh / 2, ww, wh);
           if (boarded && fl === 0 && s > 2) {
-            g.strokeStyle = "#ba9263"; g.lineWidth = Math.max(1, wsz * 0.28);
-            g.beginPath(); g.moveTo(q[0] - wsz, q[1] + wsz * 0.4); g.lineTo(q[0] + wsz, q[1] - wsz * 0.4); g.stroke();
+            g.strokeStyle = litRGB([186, 146, 99], 1); g.lineWidth = Math.max(1, ww * 0.28);
+            g.beginPath(); g.moveTo(q[0] - ww, q[1] + wh * 0.4); g.lineTo(q[0] + ww, q[1] - wh * 0.4); g.stroke();
           }
         }
       }
@@ -344,10 +383,9 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
     drawInside(g, i, pts, f, dark);
   } else {
     poly(g, roof);
-    let col = rgb(base, 1.0, dark);
-    g.fillStyle = col;
+    g.fillStyle = rgb(col.roof, roofTone(), dark);
     g.fill();
-    if (zin || occ) {
+    if ((zin || occ) && !cine) {
       g.fillStyle = zin && occ ? "rgba(208,71,58,0.6)" : zin ? "rgba(120,40,36,0.6)" : `rgba(255,205,120,${0.32 + 0.25 * dark})`;
       g.fill();
     }
@@ -358,11 +396,11 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
       if (B_RES.has(t) && roof.length === 4) {
         poly(g, [u, roof[1], roof[2], v]); g.fillStyle = "rgba(16,24,34,.22)"; g.fill();
         g.beginPath(); g.moveTo(...u); g.lineTo(...v);
-        g.strokeStyle = "rgba(255,233,189,.36)"; g.lineWidth = Math.min(2, s / 2); g.stroke();
+        g.strokeStyle = litRGB([255, 236, 200], 1, 0.36); g.lineWidth = Math.min(2, s / 2); g.stroke();
       } else {
         const w = s * 1.7;
-        g.fillStyle = "rgba(19,24,31,.44)"; g.fillRect(center[0], center[1], w, w * 0.72);
-        g.fillStyle = "rgba(209,204,191,.48)"; g.fillRect(center[0], center[1] - w * .25, w, w * .65);
+        g.fillStyle = litRGB([60, 64, 70], 1, 0.6); g.fillRect(center[0], center[1], w, w * 0.72);
+        g.fillStyle = litRGB([209, 204, 191], 1, 0.7); g.fillRect(center[0], center[1] - w * .25, w, w * .65);
       }
       if (damaged) {
         g.fillStyle = "#271f1dbd"; g.beginPath();
@@ -374,17 +412,18 @@ function drawBuilding3D(g, i, dark, lit, cut, f) {
       }
       g.restore(); poly(g, roof);
     }
-    g.strokeStyle = rgb(base, 1.25, dark, 0.6);
+    g.strokeStyle = rgb(col.roof, 1.3, dark, 0.6);
     g.lineWidth = 0.6;
     g.stroke();
   }
-  if (br) { poly(g, roof); g.setLineDash([3, 2]); g.strokeStyle = BREACH_COL; g.lineWidth = 1.6; g.stroke(); g.setLineDash([]); }
+  if (br && !cine) { poly(g, roof); g.setLineDash([3, 2]); g.strokeStyle = BREACH_COL; g.lineWidth = 1.6; g.stroke(); g.setLineDash([]); }
   if (inf && !cut) { poly(g, roof); g.strokeStyle = infCol(Math.min(0.95, 0.55 + inf / 10)); g.lineWidth = Math.min(3.5, 1.5 + inf / 4); g.stroke(); }
-  if (s > 0.9 && (occ || zin || pr || inf) && (!cut || S.selB === i)) {
+  if (s > 0.9 && (occ || zin || pr || inf) && (!cut || S.selB === i) && (!cine || S.selB === i)) {
     let top = 1e9, cx = 0;
     for (const q of roof) { if (q[1] < top) top = q[1]; cx += q[0]; }
     buildingBadge(cx / roof.length, top - 2, i, occ, zin, pr, inf);
   }
+  if (ghost) g.globalAlpha = 1;
   return { kind: "b", i, polys: [roof, ground, ...walls] };
 }
 
@@ -425,7 +464,11 @@ function drawInside(g, i, pts, f, dark) {
       return [P(x, y, zf)[1], w, x, y];
     }).sort((a, b) => a[0] - b[0]);
     for (const [, w, x, y] of spots) {
-      if (w[0] === "h") S.pickInside.push(drawFigure(g, x, y, "h", w[1], S.showInf && st.hi[w[1]] ? INF_COL : "#5cb3ff", f, 0, 0, zf, true));
+      if (w[0] === "h") {
+        const pk = drawFigure(g, x, y, "h", w[1], S.showInf && st.hi[w[1]] ? INF_COL : S.cine ? null : "#5cb3ff", f, 0, 0, zf, true);
+        S.pickInside.push(pk);
+        if (w[1] === S.followId) { const q = P(x, y, zf); S.followDrawn = [q[0], q[1], pk.box[1]]; }
+      }
       else S.pickInside.push(drawFigure(g, x, y, "z", w[1], null, f, S.zkind ? S.zkind[w[1]] : 0, st.zcr[w[1]], zf, true));
     }
   }
@@ -461,6 +504,37 @@ function drawCar3D(g, i, x, y, f, dark) {
 }
 
 // ------------------------------------------------------------------ figures
+// what someone wears, fixed by their id (the same person looks the same all run); the undead keep
+// the shape of it, greyed and dirtied. Colour strings are made once per person per light.
+const SKINS = [[238, 204, 174], [224, 184, 150], [200, 154, 116], [164, 116, 84], [122, 86, 60], [94, 66, 48]];
+const HAIRS = [[42, 32, 26], [74, 50, 32], [124, 88, 52], [196, 164, 112], [156, 154, 148], [30, 26, 24], [118, 56, 32]];
+const SHIRTS = [[72, 98, 134], [152, 64, 56], [88, 112, 80], [204, 194, 172], [62, 64, 72], [180, 144, 84],
+  [122, 88, 122], [92, 132, 142], [214, 212, 206], [144, 102, 72], [196, 120, 90], [70, 86, 60]];
+const PANTS = [[54, 64, 90], [72, 68, 62], [42, 44, 48], [114, 104, 84], [88, 92, 98], [60, 52, 44]];
+const _looks = new Map();
+let _lookKey = "";
+function lookOf(who, id) {
+  const L = S.L || NO_LIGHT, key = L.mul.map((v) => v.toFixed(2)).join(",");
+  if (key !== _lookKey) { _looks.clear(); _lookKey = key; }
+  const k = (who === "z" ? -1 - id : id);
+  let lk = _looks.get(k);
+  if (lk) return lk;
+  const pick = (a, n) => a[Math.floor(hsh(id, n) * a.length)];
+  let skin = pick(SKINS, 61), shirt = pick(SHIRTS, 62), pants = pick(PANTS, 63), hair = pick(HAIRS, 64);
+  if (who === "z") {
+    const rot = 0.55 + 0.3 * hsh(id, 65);
+    const mix = (c, d, u) => c.map((v, j) => v + (d[j] - v) * u);
+    skin = mix(skin, ZOMBIE_SKIN, rot);
+    shirt = mix(shirt, [86, 84, 76], 0.5).map((v) => v * 0.82);
+    pants = mix(pants, [60, 58, 52], 0.4).map((v) => v * 0.8);
+    hair = mix(hair, [70, 68, 62], 0.4);
+  }
+  const bald = hsh(id, 66) < 0.08;
+  lk = { skin: pawnRGB(skin), shirt: pawnRGB(shirt), pants: pawnRGB(pants), hair: bald ? null : pawnRGB(hair),
+    arm: who === "z" ? pawnRGB(skin) : pawnRGB(hsh(id, 67) < 0.5 ? skin : shirt) };
+  _looks.set(k, lk);
+  return lk;
+}
 // a person or one of the dead, standing at (x, y) (on floor height z0). Walking, they step: the
 // pose changes with the distance walked, not the time, and they lean the way they're going. What
 // they're doing (motion.js poseOf) sets their arms: the dead reach, and throw them at a wall; the
@@ -482,21 +556,26 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
   const lift = H * k;                                   // how far up the screen the figure reaches
   const w = Math.max(1.6, 0.45 * s * big);
   let fill = col, stroke = null;
-  if (who === "z") {
+  const cine = S.cine && col == null || S.cine && who === "z";
+  if (who === "z" && !cine) {
     fill = "#d0473a";
     if (kind === 1) { fill = "#3a0a07"; stroke = "rgba(255,140,66,0.9)"; }
     else if (act === "bang" && !kind) fill = PRESS_COL;
     else if (kind === 4) fill = "#ff3b2f";
     else if (kind === 3) { fill = null; stroke = "rgba(208,71,58,0.55)"; }
   }
+  // cinematic: clothes and skin (light.js lights them), else one status colour for the whole figure
+  const look = cine ? lookOf(who, id) : null;
+  if (look) fill = look.shirt;
+  const cLeg = look ? look.pants : fill || stroke, cHead = look ? look.skin : fill, cArm = look ? look.arm : "#cee7ff";
   let box;
   if (crawl) {                                          // down on the ground, dragging itself
     const L = Math.max(5, 1.6 * s);
-    g.fillStyle = "rgba(150,40,32,0.95)";
+    g.fillStyle = look ? look.shirt : "rgba(150,40,32,0.95)";
     g.beginPath(); g.ellipse(G[0], G[1] - w * 0.3, L / 2, Math.max(1.2, w * 0.45), 0, 0, Math.PI * 2); g.fill();
     box = [G[0] - L / 2, G[1] - w, G[0] + L / 2, G[1] + w];
   } else {
-    if (kind === 1) {                                   // a brute's ember
+    if (kind === 1 && !cine) {                          // a brute's ember
       const pulse = 0.55 + 0.25 * Math.sin(performance.now() / 260);
       const R = lift * 0.9 + 4;
       const glow = g.createRadialGradient(G[0], G[1] - lift / 2, 0, G[0], G[1] - lift / 2, R);
@@ -509,20 +588,29 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
     const lean = dir * lift * (LEAN[act] || 0);
     const spread = w * (0.34 + 0.75 * Math.abs(phase));
     if (lift > 6) {
-      g.fillStyle = "rgba(4,9,13,.48)";
+      // a contact shadow under the feet, and the sun's shadow stretched away from it
+      g.fillStyle = "rgba(4,9,13,.42)";
       g.beginPath(); g.ellipse(G[0], G[1], w * .95, w * .38, 0, 0, 2 * Math.PI); g.fill();
+      const sv = S.L && S.L.shadowLen && !inside ? shadowVec(x, y, BODY_M * big) : null;
+      if (sv) {
+        g.strokeStyle = `rgba(10,14,28,${0.55 * S.L.shadow})`; g.lineWidth = w * 0.9; g.lineCap = "round";
+        g.beginPath(); g.moveTo(G[0], G[1]); g.lineTo(G[0] + sv[0], G[1] + sv[1]); g.stroke();
+      }
     }
     g.lineCap = "round";
+    if (kind === 3 && look) g.globalAlpha *= 0.6;       // a lurker: half in the shadows
     // legs
-    g.strokeStyle = fill || stroke; g.lineWidth = Math.max(1, w * 0.45);
+    g.strokeStyle = cLeg; g.lineWidth = Math.max(1, w * 0.45);
     g.beginPath();
     g.moveTo(G[0] - spread / 2, G[1]); g.lineTo(G[0] + lean * 0.3, hip);
     g.lineTo(G[0] + spread / 2, G[1]);
     g.stroke();
     // body
+    g.strokeStyle = fill || stroke;
     g.lineWidth = Math.max(1.4, w);
     g.beginPath(); g.moveTo(G[0] + lean * 0.3, hip); g.lineTo(G[0] + lean, sh); g.stroke();
     g.lineWidth = Math.max(0.8, w * 0.35);
+    if (look) g.strokeStyle = cArm;
     const SX = G[0] + lean, SY = sh + lift * 0.04;      // the shoulder
     if (who === "z" && kind !== 3) {
       if (act === "bang") {                             // both arms up, thrown at the wall
@@ -538,7 +626,7 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
       g.beginPath(); g.moveTo(SX, SY); g.lineTo(ex, ey); g.stroke();
       g.strokeStyle = "#c9c2b0"; g.lineWidth = Math.max(0.8, w * 0.3);   // what they hit with
       g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex + dir * Math.cos(a) * L * 0.6, ey - Math.sin(a) * L * 0.6); g.stroke();
-      g.strokeStyle = fill || stroke;
+      g.strokeStyle = look ? cArm : fill || stroke;
     } else if (who === "h" && act === "shoot") {        // arms out level; a flash at the muzzle
       const ex = SX + dir * lift * 0.3, ey = SY - lift * 0.02;
       g.beginPath(); g.moveTo(SX, SY); g.lineTo(ex, ey); g.stroke();
@@ -551,19 +639,24 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
       }
     }
     if (who === "h" && (act === "walk" || act === "idle") && lift > 5) {
-      g.strokeStyle = "#cee7ff"; g.lineWidth = Math.max(.9, w * .3);
+      g.strokeStyle = cArm; g.lineWidth = Math.max(.9, w * .3);
       g.beginPath(); g.moveTo(SX - .42 * w, SY); g.lineTo(SX - .55 * w - phase * w * .55, hip);
       g.moveTo(SX + .42 * w, SY); g.lineTo(SX + .55 * w + phase * w * .55, hip); g.stroke();
-      stroke = "#162432";
+      stroke = look ? null : "#162432";
     }
     // head
     const r = Math.max(1.2, lift * 0.1, w * 0.55);
     g.beginPath(); g.arc(G[0] + lean * 1.1, headY - r * 0.3, r, 0, Math.PI * 2);
-    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (cHead) { g.fillStyle = cHead; g.fill(); }
     if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.stroke(); }
+    if (look && look.hair && r > 2.2) {                 // hair on the crown
+      g.fillStyle = look.hair;
+      g.beginPath(); g.arc(G[0] + lean * 1.1, headY - r * 0.45, r * 0.92, Math.PI * 1.05, Math.PI * 1.95); g.fill();
+    }
+    if (kind === 3 && look) g.globalAlpha /= 0.6;
     if (kind === 2) {                                   // a howler: the ring of its howl
       const ph = (performance.now() / 900 + id * 0.13) % 1;
-      g.strokeStyle = `rgba(255,209,102,${0.8 * (1 - ph)})`; g.lineWidth = 1;
+      g.strokeStyle = cine ? `rgba(225,220,200,${0.35 * (1 - ph)})` : `rgba(255,209,102,${0.8 * (1 - ph)})`; g.lineWidth = 1;
       g.beginPath(); g.arc(G[0] + lean, headY, r * (1.5 + 3 * ph), 0, Math.PI * 2); g.stroke();
     }
     box = [G[0] - w * 1.5, headY - r * 2, G[0] + w * 1.5, G[1] + 2];
@@ -582,12 +675,19 @@ function drawFollowOnTop(g, f) {
     if (fp[2]) {
       const z = S.person.zombie;
       drawFigure(g, fp[0], fp[1], "z", z, null, f, S.zkind ? S.zkind[z] : 0, st.zcr[z]);
-    } else drawFigure(g, fp[0], fp[1], "h", id, "#ffffff", f);
+    } else drawFigure(g, fp[0], fp[1], "h", id, S.cine ? null : "#ffffff", f);
     g.globalAlpha = 1;
+  } else if (S.followDrawn && S.k > 0.5) {
+    // inside: a ring at the feet of the figure drawn for them, not the building's middle
+    const [X, Y] = S.followDrawn, R = Math.max(5, 0.55 * S.view.s);
+    g.strokeStyle = "rgba(255,255,255,0.9)"; g.lineWidth = 1.5;
+    g.beginPath(); g.ellipse(X, Y, R, R * 0.5, 0, 0, Math.PI * 2); g.stroke();
   }
   g.fillStyle = "rgba(255,255,255,0.9)"; g.font = "600 12px system-ui, sans-serif"; g.textAlign = "left";
   const name = S.person.name + (fp[2] ? " (dead)" : inside ? " (inside)" : "");
-  const q = P(fp[0], fp[1], inside ? bHeight(st.hb[id]) : BODY_M);
+  const q = S.followDrawn ? [S.followDrawn[0], S.followDrawn[2] + 8] : P(fp[0], fp[1], inside ? bHeight(st.hb[id]) : BODY_M);
+  g.strokeStyle = "rgba(10,13,12,0.75)"; g.lineWidth = 3; g.lineJoin = "round";
+  g.strokeText(name, q[0] + 13, q[1] - 8);
   g.fillText(name, q[0] + 13, q[1] - 8);
 }
 

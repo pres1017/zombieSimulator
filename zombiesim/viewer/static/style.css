@@ -217,3 +217,12 @@ button.mini { margin-top: 6px; font-size: 11px; padding: 2px 8px; }
 #floor-view .rm { padding: 5px; }
 #floor-view .occ { gap: 4px; }
 #floor-view .pp, #floor-view .zz { width: 10px; height: 10px; }
+
+/* cinematic and analytical */
+#transport #modes { gap: 0; margin-top: 6px; }
+#modes button { flex: 1; border-radius: 0; }
+#modes button:first-child { border-radius: 5px 0 0 5px; }
+#modes button:last-child { border-radius: 0 5px 5px 0; border-left: none; }
+#modes button.on { background: #e9c46a; color: #1b1a14; border-color: #e9c46a; }
+body.cine #legend { display: none; }
+body.cine .toggles label:has(#t-inf), body.cine .toggles label:has(#t-sound), body.cine .toggles label:has(#t-heat) { opacity: 0.55; }

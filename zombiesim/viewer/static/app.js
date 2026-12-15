@@ -22,9 +22,11 @@ const S = {
   k: 0, tiltMode: "auto", T: { a: 1, b: 0, c: 0, d: 1, det: 1 }, fx0: 0, fy0: 0, fx1: 0, fy1: 0,
   anchor: null, pick3d: null, pickInside: [], fpCache: null, zoomAnim: null,
   animT: 0, rawPos: false, fightZ: null, fightH: null, fightId: -1, bgrid: null, hulls: null,   // motion.js
-  heading: HEADING0, headTarget: HEADING0,   // which way the tilted view is turned (Q/E, right-drag)
+  heading: HEADING0, headTarget: HEADING0,
+  mode: "cinematic", cine: true, L: null, bflags: null, lamps: null, cam: null,   // light.js, camera.js   // which way the tilted view is turned (Q/E, right-drag)
 };
 const EV_BLOCK = 72;
+const MAX_ZOOM = 20;        // px per metre: a person about 35 px tall
 const LIVE_MARGIN = 6;      // a live run never plays closer than this (30 sim minutes) to the newest data
 const LIVE_LAG = 24;        // and, keeping up with it, aims to be this far (2 sim hours) behind
 const MARK_COLOR = {
@@ -82,7 +84,7 @@ function powerState(t) {
   if (grid) for (let i = 0; i < S.nb; i++) { b[i] = fon[P.bf[i]]; on += b[i]; }
   let water = true;
   for (const w of P.water_off || []) if (w[0] <= t && (w[1] === null || t < w[1])) water = false;
-  S.powerCache = { hr, b, share: on / S.nb, grid, water };
+  S.powerCache = { hr, b, share: on / S.nb, grid, water, fon };
   return S.powerCache;
 }
 const PHASES = [[0.55, "collapsing"], [0.35, "in a full emergency"], [0.15, "strained"], [0, "holding"]];
@@ -305,7 +307,7 @@ const wx = (px) => (px - S.W / 2) / S.view.s + S.view.cx;
 const wy = (py) => S.view.cy - (py - S.H / 2) / S.view.s;
 function zoomAt(px, py, f) {
   const [x, y] = toWorld(px, py);
-  S.view.s = Math.max(0.004, Math.min(12, S.view.s * f));
+  S.view.s = Math.max(0.004, Math.min(MAX_ZOOM, S.view.s * f));
   // keep that point under the cursor, now and while the tilt eases to its new angle
   S.anchor = { X: px, Y: py, x, y };
   holdAnchor();
@@ -319,7 +321,7 @@ function holdAnchor() {
 }
 // the zoom buttons glide rather than jump, so the tilt can be seen to come on
 function zoomGlide(f) {
-  S.zoomAnim = { from: S.view.s, to: Math.max(0.004, Math.min(12, S.view.s * f)), t: 0 };
+  S.zoomAnim = { from: S.view.s, to: Math.max(0.004, Math.min(MAX_ZOOM, S.view.s * f)), t: 0 };
 }
 
 // water from the 50 m grid, drawn at its true width with the corners rounded, in a slate blue
@@ -383,7 +385,7 @@ function buildWater() {
       if (v < 0.36) continue;
       const a = Math.min(1, (v - 0.36) / 0.12), dp = Math.min(1, Math.max(0, (bil(deep, gx, gy) - 0.3) * 3));
       const o = (row + ox) * 4;
-      img.data[o] = 34 - 14 * dp; img.data[o + 1] = 62 - 18 * dp; img.data[o + 2] = 82 - 14 * dp;
+      img.data[o] = 58 - 20 * dp; img.data[o + 1] = 100 - 24 * dp; img.data[o + 2] = 122 - 16 * dp;
       img.data[o + 3] = 255 * a;
     }
   }
@@ -426,10 +428,13 @@ function rotRect(g, x, y, w, h, a) {
   g.closePath();
 }
 
+// daylight colours: the hour's light (light.js) darkens and tints them
 const ROAD_STYLE = {
-  0: ["#9c8758", 2.6, 12], 1: ["#7f7152", 1.9, 9], 2: ["#4a5257", 1.1, 7], 3: ["#3e464c", 0.9, 6], 4: ["#353c40", 0.7, 4],
-  5: ["rgba(133,118,85,0.20)", 0.6, 1.8],   // farm tracks and driveways
+  0: ["#5d5c58", 2.6, 12], 1: ["#62615d", 1.9, 9], 2: ["#686864", 1.1, 7], 3: ["#6f6e69", 0.9, 6], 4: ["#7a7568", 0.7, 4],
+  5: ["rgba(150,128,92,0.42)", 0.6, 1.8],   // farm tracks and driveways
 };
+const ROAD_EDGE = { 0: "#8f8a7c", 1: "#8a8679", 2: "#85816f" };   // shoulders on the bigger roads, close in
+const GROUND = "#66704a", OFFMAP = "#262a22", TOWN_GROUND = "rgba(150,138,112,0.22)";
 // the water's edge, traced cell by cell over the softened grid (marching squares, clipped polygons)
 function waterPath(g, F, thr) {
   const m = S.meta, nx = m.water_nx, ny = m.water_ny, cw = m.width / nx, ch = m.height / ny;
@@ -455,8 +460,10 @@ function waterPath(g, F, thr) {
   }
 }
 function drawWaterVector(g) {
-  g.fillStyle = "rgb(34,62,82)"; waterPath(g, S.wetF, 0.42); g.fill();
-  g.fillStyle = "rgb(22,46,68)"; waterPath(g, S.deepF, 0.42); g.fill();
+  // a sandy bank, the shallows, then deep water
+  g.strokeStyle = "rgba(150,140,104,0.55)"; g.lineWidth = Math.max(1, 3 * S.view.s); waterPath(g, S.wetF, 0.42); g.stroke();
+  g.fillStyle = "rgb(58,100,122)"; g.fill();
+  g.fillStyle = "rgb(40,78,104)"; waterPath(g, S.deepF, 0.42); g.fill();
 }
 // the map underneath: drawn flat, and redrawn only when the view moves. Tilted, it covers the part
 // of the flat map the tilted screen shows (fx0..fx1, fy0..fy1, bigger than the screen), at a
@@ -480,8 +487,8 @@ function drawBase() {
     g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   }
   const m = S.meta, s = S.view.s;
-  g.fillStyle = "#101310"; g.fillRect(S.fx0, S.fy0, S.fx1 - S.fx0, S.fy1 - S.fy0);
-  g.fillStyle = "#151b15"; g.fillRect(sx(0), sy(m.height), m.width * s, m.height * s);
+  g.fillStyle = OFFMAP; g.fillRect(S.fx0, S.fy0, S.fx1 - S.fx0, S.fy1 - S.fy0);
+  g.fillStyle = GROUND; g.fillRect(sx(0), sy(m.height), m.width * s, m.height * s);
   // fields around farms
   if (S.fields) {
     const cols = ["rgba(70,82,48,0.32)", "rgba(88,78,50,0.28)"];
@@ -509,12 +516,23 @@ function drawBase() {
     drawWaterVector(g);        // close in, trace the banks so they stay sharp
   }
   for (const t of m.towns) {
-    g.fillStyle = "rgba(130,130,115,0.06)";
+    g.fillStyle = TOWN_GROUND;
     g.beginPath(); g.arc(sx(t.x), sy(t.y), Math.max(2, t.r * s * 1.05), 0, Math.PI * 2); g.fill();
   }
   // roads: casing first when zoomed in, so streets read as streets between building blocks
   const R = S.roads;
   const zoomed = s > 0.25;
+  if (s > 0.9) {             // shoulders: a paler edge either side of the bigger roads
+    for (const cls of [2, 1, 0]) {
+      g.strokeStyle = ROAD_EDGE[cls]; g.lineWidth = (ROAD_STYLE[cls][2] + 2.4) * s; g.lineCap = "round";
+      g.beginPath();
+      for (let k = 0; k < R.length; k += 5) {
+        if (R[k + 4] % 10 !== cls) continue;
+        g.moveTo(sx(R[k]), sy(R[k + 1])); g.lineTo(sx(R[k + 2]), sy(R[k + 3]));
+      }
+      g.stroke();
+    }
+  }
   for (const cls of [5, 4, 3, 2, 1, 0]) {
     if (cls === 3 && s < 0.03) continue;
     if (cls === 5 && s < 0.2) continue;
@@ -529,14 +547,24 @@ function drawBase() {
     }
     g.stroke();
   }
-  g.strokeStyle = "#b9a77a"; g.lineWidth = zoomed ? Math.max(2, 10 * s) : 2.5;
+  // centre lines on the highways, close in
+  if (s > 1.2) {
+    g.strokeStyle = "rgba(226,190,90,0.75)"; g.lineWidth = Math.max(1, 0.25 * s); g.setLineDash([3 * s, 4 * s]);
+    g.beginPath();
+    for (let k = 0; k < R.length; k += 5) {
+      if (R[k + 4] % 10 > 1) continue;
+      g.moveTo(sx(R[k]), sy(R[k + 1])); g.lineTo(sx(R[k + 2]), sy(R[k + 3]));
+    }
+    g.stroke(); g.setLineDash([]);
+  }
+  g.strokeStyle = "#9a968c"; g.lineWidth = zoomed ? Math.max(2, 10 * s) : 2.5;
   g.beginPath();
   for (let k = 0; k < R.length; k += 5) if (R[k + 4] >= 10) { g.moveTo(sx(R[k]), sy(R[k + 1])); g.lineTo(sx(R[k + 2]), sy(R[k + 3])); }
   g.stroke();
   // building footprints, by use
   if (s > 0.06) {
     const B = S.blds;
-    const groups = [["#2e3a33", B_RES], ["#3d3549", null], ["#4a3a36", B_INST]];
+    const groups = [["#857a70", B_RES], ["#8a8a88", null], ["#93776a", B_INST]];
     for (const [col, set] of groups) {
       g.fillStyle = col; g.beginPath();
       for (let i = 0; i < S.nb; i++) {
@@ -612,6 +640,7 @@ function drawPlaceLabels(g, proj) {
   for (const [k, p] of Object.entries(m.pois)) {
     if (!label[k]) continue;
     if (s < 0.06 && !["hospital", "depot", "island_cabin"].includes(k)) continue;
+    if (S.cine && s > 0.9) continue;          // close in, the buildings say what they are
     const [x, y] = proj(p.x, p.y);
     g.fillStyle = "#e9c46a"; g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 4, y); g.lineTo(x, y + 5); g.lineTo(x - 4, y); g.fill();
     const tw = g.measureText(label[k]).width;
@@ -722,7 +751,7 @@ function zOut(i, f) {
 }
 
 function render() {
-  S.badges = []; S.townHits = [];
+  S.badges = []; S.townHits = []; S.followDrawn = null;
   if (S.k > 0) { renderTilted(); return; }
   S.pick3d = null; S.pickInside = [];
   const c = $("map"), g = c.getContext("2d");
@@ -735,10 +764,15 @@ function render() {
   const W = S.W, H = S.H;
   const A = S.A, B = S.B;
   motionFrame(f);
-  const dark = S.showNight ? darkness(S.tick) : 0;
+  const L = S.L = lightAt(S.tick), dark = L.night;
   const ps = powerState(S.tick);
   const lit = ps ? ps.b : powerOn(S.tick);
+  drawShadows(g, L);
+  applyLight(g, L);
+  drawGroundGlows(g, L, ps, lit);
   const infMarks = drawBuildingsLive(g, dark, lit);
+  const cine = S.cine;
+  const ZCOL = cine ? pawnRGB(ZOMBIE_DOT, 0.95) : "rgba(208,71,58,0.85)";
 
   // the dead: a heat map of crowds when zoomed out, dots when closer
   const r = Math.max(1.1, Math.min(4 + Math.max(0, Math.min(2.5, (s - 0.5) * 2.5)), s * 30));   // a little larger at street level
@@ -747,7 +781,7 @@ function render() {
   let grid = null, gw = 0, gh = 0;
   const cell = 250;
   if (heat) { gw = Math.ceil(S.meta.width / cell); gh = Math.ceil(S.meta.height / cell); grid = new Float32Array(gw * gh); }
-  g.fillStyle = "rgba(208,71,58,0.85)";
+  g.fillStyle = ZCOL;
   g.beginPath();
   const crawlers = [], brutes = [], others = [], lurkers = [], pressers = [];
   const zk = S.zkind;
@@ -769,21 +803,21 @@ function render() {
   if (pressers.length) {
     // pressing on a wall: the same as the building's outline when it's under siege
     const rp = r * 1.15;
-    g.fillStyle = PRESS_COL;
+    g.fillStyle = cine ? ZCOL : PRESS_COL;
     g.beginPath();
     for (let k = 0; k < pressers.length; k += 2) g.rect(pressers[k] - rp / 2, pressers[k + 1] - rp / 2, rp, rp);
     g.fill();
   }
   if (crawlers.length) {
     // the crippled: low and flat, a darker red, dragging along behind the crowd
-    g.fillStyle = "rgba(150,40,32,0.9)";
+    g.fillStyle = cine ? pawnRGB([96, 100, 82], 0.9) : "rgba(150,40,32,0.9)";
     g.beginPath();
     for (let k = 0; k < crawlers.length; k += 2) g.rect(crawlers[k] - r * 0.6, crawlers[k + 1] - r * 0.2, r * 1.2, r * 0.45);
     g.fill();
   }
   if (lurkers.length) {
     // lurkers: barely there, a dim outline you notice only when you look
-    g.strokeStyle = "rgba(208,71,58,0.45)";
+    g.strokeStyle = cine ? pawnRGB(ZOMBIE_SKIN, 0.4) : "rgba(208,71,58,0.45)";
     g.lineWidth = 1;
     g.beginPath();
     for (let k = 0; k < lurkers.length; k += 2) g.rect(lurkers[k] - r / 2, lurkers[k + 1] - r / 2, r, r);
@@ -792,16 +826,16 @@ function render() {
   for (let k = 0; k < others.length; k += 3) {
     const x = others[k], y = others[k + 1];
     if (others[k + 2] === 4) {
-      // runners: a bright streak
-      g.fillStyle = "#ff3b2f";
+      // runners: a streak
+      g.fillStyle = cine ? ZCOL : "#ff3b2f";
       g.fillRect(x - r * 0.35, y - r * 0.75, r * 0.7, r * 1.5);
     } else {
       // howlers: a ring that pulses outward
       const ph = (performance.now() / 900 + k * 0.13) % 1;
-      g.strokeStyle = `rgba(255,209,102,${0.8 * (1 - ph)})`;
+      g.strokeStyle = cine ? `rgba(220,214,190,${0.4 * (1 - ph)})` : `rgba(255,209,102,${0.8 * (1 - ph)})`;
       g.lineWidth = 1;
       g.beginPath(); g.arc(x, y, r * (0.8 + 2.2 * ph), 0, Math.PI * 2); g.stroke();
-      g.fillStyle = "#d0473a";
+      g.fillStyle = cine ? ZCOL : "#d0473a";
       g.fillRect(x - r / 2, y - r / 2, r, r);
     }
   }
@@ -811,7 +845,7 @@ function render() {
   // the living outdoors (and in cars); people inside show as their building's glow
   const N = A.hl.length;
   const inf = [], cars = [];
-  g.fillStyle = "#5cb3ff";
+  g.fillStyle = cine ? pawnRGB(HUMAN_DOT, 1) : "#5cb3ff";
   g.beginPath();
   for (let i = 0; i < N; i++) {
     if (!A.hl[i] && !B.hl[i]) continue;
@@ -828,7 +862,7 @@ function render() {
   if (cars.length) {
     // one rectangle per car (people in the same car share a spot)
     const seen = new Set();
-    g.fillStyle = "#9fd3ff"; g.beginPath();
+    g.fillStyle = cine ? pawnRGB([196, 192, 182], 1) : "#9fd3ff"; g.beginPath();
     const L = Math.max(3.5, 5 * s), Wd = Math.max(2, 2.2 * s);
     for (let k = 0; k < cars.length; k += 3) {
       const i = cars[k], x = cars[k + 1], y = cars[k + 2];
@@ -847,13 +881,6 @@ function render() {
       g.closePath();
     }
     g.fill();
-  }
-
-  // night falls over everything except what is lit
-  if (dark > 0) {
-    g.fillStyle = `rgba(4,8,24,${0.38 * dark})`;
-    g.fillRect(0, 0, W, H);
-    drawLights(g, dark, lit);
   }
 
   if (S.showSound) drawSounds(g);
@@ -951,6 +978,13 @@ function bubble(g, x, y, lines, alpha, strong, placed, avoid) {
 
 function drawCaptions(g, names) {
   const placed = [];
+  // keep clear of the protagonist: a box over their figure
+  const fpos = followedPos();
+  if (fpos) {
+    const [X, Y] = S.followDrawn || P(fpos[0], fpos[1], 0);
+    const h = Math.max(24, BODY_M * S.view.s * S.k + 12);
+    names = (names || []).concat([[X - 16, Y - h, 32, h + 8]]);
+  }
 
   g.textAlign = "left";
   // the followed person's own moments, over their head
@@ -964,8 +998,8 @@ function drawCaptions(g, names) {
     if (mine) {
       g.font = "600 13px system-ui, sans-serif";
       const age = (S.tick - mine.t) / CAP_HOLD;
-      const q = P(fp[0], fp[1], 2.2);
-      bubble(g, q[0], q[1] - 8, wrapText(g, mine.text, 300, 3), Math.min(1, 1.6 - age), true, placed);
+      const q = S.followDrawn ? [S.followDrawn[0], S.followDrawn[2]] : P(fp[0], fp[1], 2.2);
+      bubble(g, q[0], q[1] - 8, wrapText(g, mine.text, 300, 3), Math.min(1, 1.6 - age), true, placed, names);
     }
   }
   // the county's headlines, where they happen: the weightiest few in view
@@ -975,15 +1009,21 @@ function drawCaptions(g, names) {
     const [x, y] = P(h.x, h.y, 0);
     if (x < 0 || y < 0 || x > S.W || y > S.H) continue;
     if (mine && h.a === S.followId && Math.abs(h.t - mine.t) < 3) continue;
+    if (S.cine && (BEAT[h.k] || 2) < 6) continue;           // cinematic: only the moments that matter
     const age = (S.tick - h.t) / CAP_HOLD;
     cand.push([(BEAT[h.k] || 2) * (1.2 - age), h, x, y, age]);
   }
   cand.sort((a, b) => b[0] - a[0]);
   g.font = "12px system-ui, sans-serif";
-  const most = S.reel ? 2 : S.view.s < 0.05 ? 2 : 4;          // the whole county: a couple, not a pile
+  const most = S.cine ? (fp || S.reel ? 1 : 2) : S.reel ? 2 : S.view.s < 0.05 ? 2 : 4;   // the whole county: a couple, not a pile
+  // the same thing said twice (a crowd of one kind of event at one place) shows once
+  const said = new Set();
   let shown = 0;
   for (const [, h, x, y, age] of cand) {
     if (shown >= most) break;
+    const key = h.k + "/" + Math.round(h.x / 150) + "/" + Math.round(h.y / 150);
+    if (said.has(key)) continue;
+    said.add(key);
     const save = placed.length;
     if (bubble(g, x, y, wrapText(g, h.text, 240, 2), Math.min(0.95, 1.5 - age), false, placed, names) === false) continue;
     g.fillStyle = MARK_COLOR[h.k] || "#e9c46a";
@@ -1065,7 +1105,10 @@ function nextBeat(step) {
   S.speed = 0.083333; $("speed").value = "0.083333";
   S.followCam = true;
   R.snap = true;
-  R.zoom = ["route_incident", "turned_outside", "ending"].includes(b.k) ? 0.18 : R.k === 0 ? 0.65 : 2.6;
+  // each scene opens a little wide (the first one wider still, to set the place), then the camera closes in
+  R.shot = ["route_incident", "turned_outside"].includes(b.k) || R.k === 0 ? "neighborhood" : "street";
+  R.hold = ["route_incident", "turned_outside"].includes(b.k) ? 12 : R.k === 0 ? 4 : 2;
+  camAuto();
   setPlaying(true);
   $("reel").innerHTML = `<div class="hd"><b>${esc(R.name)}</b> &middot; ${R.k + 1} of ${R.beats.length} &middot; ${clockStr(b.t, false)}</div>
     <div class="tx">${esc(b.text)}</div>
@@ -1125,7 +1168,7 @@ function buildingBadge(x, y, i, occ, zin, pr, inf) {
 
 function drawBuildingsLive(g, dark, lit) {
   const s = S.view.s, A = S.A, B = S.blds;
-  if (!S.hasB) return;
+  if (!S.hasB || S.cine) return;      // cinematic: the lights, the crowds and the damage tell it
   const close = s > 0.06;
   const binf = bittenIn(), infAt = [];
   for (let i = 0; i < S.nb; i++) {
@@ -1264,12 +1307,15 @@ function drawSounds(g) {
   g.globalAlpha = 1;
 }
 
+// cinematic: only the moments that change a life get a ripple, and a quieter one
+const CINE_MARKS = new Set(["death", "turned", "rose", "bitten", "breach", "crash", "drowned", "escaped", "together", "mistaken", "amputation"]);
 function drawRipples(g) {
   const span = 36;
   const marks = eventsBetween(Math.max(0, S.tick - span), S.tick, "markers");
   for (const m of marks) {
     const age = (S.tick - m[0]) / span;
     if (age < 0 || age > 1) continue;
+    if (S.cine && (S.view.s < 0.15 || !CINE_MARKS.has(m[1]) && m.length <= 6)) continue;   // the county: the lights tell it
     const x = sx(m[2]), y = sy(m[3]);
     if (!inV(x, y, 30)) continue;
     g.strokeStyle = MARK_COLOR[m[1]] || "#fff";
@@ -1285,7 +1331,8 @@ function drawRipples(g) {
         g.beginPath(); g.arc(tx, ty, 2 + age * 10, 0, Math.PI * 2); g.stroke();
       }
     }
-    g.globalAlpha = (1 - age) * 0.8;
+    if (S.cine && !CINE_MARKS.has(m[1])) continue;
+    g.globalAlpha = (1 - age) * (S.cine ? 0.45 : 0.8);
     g.lineWidth = 1.2;
     g.beginPath(); g.arc(x, y, 3 + age * 16, 0, Math.PI * 2); g.stroke();
   }
@@ -1321,8 +1368,10 @@ function drawFollow(g, f) {
       g.beginPath(); g.arc(tx, ty, 5, 0, Math.PI * 2); g.stroke();
     }
   }
-  g.strokeStyle = fp[2] ? "#ff8a7a" : "#ffffff"; g.lineWidth = 2;
-  g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.stroke();
+  const indoors = S.person && S.hasB && !fp[2] && S.A.hb[S.person.id] >= 0;
+  if (indoors && S.k > 0.5) return;      // tilted, the ring goes on the figure drawn inside (drawFollowOnTop)
+  g.strokeStyle = fp[2] ? "#ff8a7a" : "#ffffff"; g.lineWidth = S.cine ? 1.5 : 2;
+  g.beginPath(); g.arc(x, y, S.k > 0.5 ? Math.max(6, 0.7 * S.view.s) : 9, 0, Math.PI * 2); g.stroke();
   g.fillStyle = "rgba(255,255,255,0.9)"; g.font = "600 12px system-ui, sans-serif"; g.textAlign = "left";
   const where = S.person && S.hasB && !fp[2] && S.A.hb[S.person.id] >= 0 ? " (inside)" : "";
   const name = S.person ? S.person.name + (fp[2] ? " (dead)" : where) : "";
@@ -1393,17 +1442,18 @@ function loop(ts) {
   if (updateTilt(dt)) holdAnchor(); else S.anchor = null;
   const fp = followedPos();
   if (S.reel?.snap && !S.busy && S.A && Math.abs(S.A.t - S.tick) < 12) {
-    S.zoomAnim = { from: S.view.s, to: S.reel.zoom, t: 0, duration: 1.4 };
-    const focus = fp || S.person.timeline.findLast((e) => e.t <= S.tick && e.x != null);
-    if (focus) { S.view.cx = fp ? fp[0] : focus.x; S.view.cy = fp ? fp[1] : focus.y; }
+    // a new scene: the story camera takes it from here, held to the scene's shot for a moment
+    const C = camState();
+    C.hint = S.reel.shot ? { shot: S.reel.shot, until: S.tick + (S.reel.hold || 2) } : null;
+    if (!fp) {
+      const focus = S.person.timeline.findLast((e) => e.t <= S.tick && e.x != null);
+      if (focus) { S.view.cx = focus.x; S.view.cy = focus.y; }
+    }
     S.reel.snap = false;
   }
   if (fp) {
     S.lastPos = fp;
-    if (S.followCam) {
-      S.view.cx += (fp[0] - S.view.cx) * 0.15;
-      S.view.cy += (fp[1] - S.view.cy) * 0.15;
-    }
+    if (S.followCam && S.A && S.A.t >= 0) storyCamera(dt, fp);
     const last = S.trail[S.trail.length - 1];
     if (!last || Math.hypot(last[0] - fp[0], last[1] - fp[1]) > 25) { S.trail.push([fp[0], fp[1]]); if (S.trail.length > 600) S.trail.shift(); }
   }
@@ -1540,7 +1590,7 @@ async function follow(id, jumpToStart) {
   S.lastPos = null;
   S.followId = id;
   S.trail = [];
-  S.followCam = true;
+  camAuto();
   showTab("person");
   $("tab-person").innerHTML = `<div class="pad muted">Loading…</div>`;
   const p = await getJSON(`/api/person/${id}`);
@@ -1589,10 +1639,10 @@ function renderPerson() {
     <div class="sec" id="combat"></div>
     <div class="sec"><h3>Life</h3></div>
     <div class="tl" id="timeline"></div>`;
-  $("cam").onclick = () => { S.followCam = !S.followCam; $("cam").classList.toggle("on", S.followCam); };
+  $("cam").onclick = () => { if (S.followCam) camManual(false); else camAuto(); $("cam").classList.toggle("on", S.followCam); };
   $("reelme").onclick = () => playStory(p.id);
   $("unfollow").onclick = () => { stopReel(); S.followId = -1; S.person = null; S.lastPos = null; $("tab-person").innerHTML = `<div class="pad muted">Not following anyone.</div>`; };
-  if (p.home_xy) $("gohome").onclick = () => { S.followCam = false; $("cam").classList.remove("on"); S.view.cx = p.home_xy[0]; S.view.cy = p.home_xy[1]; };
+  if (p.home_xy) $("gohome").onclick = () => { camManual(false); S.view.cx = p.home_xy[0]; S.view.cy = p.home_xy[1]; };
   $("inside").onclick = () => {
     const b = S.hasB && S.A.t >= 0 ? S.A.hb[p.id] : -1;
     if (b >= 0) selectBuilding(b); else showTab("building");
@@ -2016,6 +2066,26 @@ function pickBuilding(px, py) {
   return best;
 }
 
+// ------------------------------------------------------------------ cinematic and analytical
+// Cinematic: natural colours, the lights and the crowds tell it, captions only for what matters.
+// Analytical: every diagnostic the viewer has. Only what is drawn changes, never the run or the clock.
+const MODE_TOGGLES = { "t-inf": "showInf", "t-sound": "showSound", "t-heat": "showHeat" };
+function setMode(m) {
+  S.mode = m === "analytical" ? "analytical" : "cinematic";
+  S.cine = S.mode === "cinematic";
+  for (const [id, key] of Object.entries(MODE_TOGGLES)) {
+    S[key] = !S.cine;
+    const el = typeof document !== "undefined" && $(id);
+    if (el) el.checked = S[key];
+  }
+  if (typeof document === "undefined") return;
+  try { localStorage.setItem("zs-mode", S.mode); } catch (e) { /* private window */ }
+  document.body.classList.toggle("cine", S.cine);
+  document.querySelectorAll("#modes button").forEach((b) => b.classList.toggle("on", b.dataset.mode === S.mode));
+  const li = $("legend-inf"); if (li) li.classList.toggle("hidden", !S.showInf);
+  S.baseKey = "";
+}
+
 function bindInput() {
   $("legend-toggle").onclick = (e) => {
     const compact = $("legend").classList.toggle("compact");
@@ -2065,7 +2135,7 @@ function bindInput() {
     }
     if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) { moved = true; S.followCam = false; const b = $("cam"); if (b) b.classList.remove("on"); }
+      if (Math.abs(dx) + Math.abs(dy) > 3) { if (!moved && S.followId >= 0) camManual(false); moved = true; S.followCam = false; }
       const [u, v] = invM(dx, dy);     // the screen's move, back on the flat map
       S.view.cx = drag.cx - u / S.view.s;
       S.view.cy = drag.cy + v / S.view.s;
@@ -2114,10 +2184,11 @@ function bindInput() {
   c.addEventListener("wheel", (e) => {
     e.preventDefault();
     const r = c.getBoundingClientRect();
+    if (S.followId >= 0 && S.followCam) camManual(true);      // the zoom is theirs; the camera still follows
     zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
   }, { passive: false });
-  $("zoom-in").onclick = () => zoomGlide(1.6);
-  $("zoom-out").onclick = () => zoomGlide(1 / 1.6);
+  $("zoom-in").onclick = () => { if (S.followId >= 0) camManual(true); zoomGlide(1.6); };
+  $("zoom-out").onclick = () => { if (S.followId >= 0) camManual(true); zoomGlide(1 / 1.6); };
   $("zoom-fit").onclick = () => { S.followCam = false; S.zoomAnim = null; S.anchor = null; fitView(); };
   $("tilt").onclick = cycleTilt;
   $("compass").onclick = () => turnView(0, HEADING0);
@@ -2136,6 +2207,7 @@ function bindInput() {
   $("t-sound").onchange = (e) => { S.showSound = e.target.checked; };
   $("t-heat").onchange = (e) => { S.showHeat = e.target.checked; };
   $("t-night").onchange = (e) => { S.showNight = e.target.checked; };
+  document.querySelectorAll("#modes button").forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
   $("t-terrain").onchange = (e) => { S.showTerrain = e.target.checked; S.baseKey = ""; };
   $("exag").onchange = (e) => { S.exag = +e.target.value; buildShade(); S.baseKey = ""; };
   document.querySelectorAll("#tabs button").forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
@@ -2147,6 +2219,7 @@ function bindInput() {
     else if (e.code === "ArrowRight") seek(S.tick + (e.shiftKey ? 288 : 12));
     else if (e.code === "ArrowLeft") seek(S.tick - (e.shiftKey ? 288 : 12));
     else if (e.code === "KeyT") cycleTilt();
+    else if (e.code === "KeyM") setMode(S.cine ? "analytical" : "cinematic");
     else if (e.code === "KeyQ") turnView(Math.PI / 4);
     else if (e.code === "KeyE") turnView(-Math.PI / 4);
   });
@@ -2177,6 +2250,7 @@ async function boot() {
   S.water = new Uint8Array(water);
   S.names = names;
   if (S.meta.has_power) S.power = await getJSON("/api/power");
+  try { S.bflags = new Uint8Array(await getBin("/api/bflags.bin")); } catch (e) { S.bflags = null; }   // older server
   if (S.meta.polys) {
     // real outlines: int32 n, int32 ptr[n+1], float32 xy (ptr kept with its header offset: entry i+1)
     const pb = await getBin("/api/polys.bin");
@@ -2200,6 +2274,8 @@ async function boot() {
   }
   if (!S.meta.polys) buildFields();   // invented fields only on invented maps
   buildGrid();
+  buildLamps();
+  setMode(localStorage.getItem("zs-mode") || "cinematic");
   const fa = Object.entries(S.meta.actions || {}).find(([, v]) => v === "fight");
   S.fightId = fa ? +fa[0] : -1;
   resize();

@@ -6,7 +6,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const context = vm.createContext({ fetch: () => new Promise(() => {}) });
-for (const file of ["iso", "motion", "app"]) {
+for (const file of ["iso", "motion", "light", "camera", "app"]) {
   const source = readFileSync(new URL(`../zombiesim/viewer/static/${file}.js`, import.meta.url), "utf8");
   vm.runInContext(source, context, { filename: file });
 }
