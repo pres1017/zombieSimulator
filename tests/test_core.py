@@ -77,6 +77,7 @@ def test_full_pipeline_run_and_mine(tmp_path, capsys):
     assert p["name"] and p["timeline"]
     assert len(run.day_bin(0)) > 100
     assert run.meta_json()["population"] == 6000
+    assert len(run.bflags_bin()) == len(run.bx)          # what each building has, for the viewer's lights
 
 
 def test_a_run_can_be_read_while_it_goes(tmp_path):
