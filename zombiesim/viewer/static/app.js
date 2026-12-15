@@ -789,6 +789,7 @@ function render() {
   drawShadows(g, L);
   applyLight(g, L);
   drawGroundGlows(g, L, ps, lit);
+  drawCollapseWash(g);
   const infMarks = drawBuildingsLive(g, dark, lit);
   const cine = S.cine;
   const ZCOL = cine ? pawnRGB(ZOMBIE_DOT, 0.95) : "rgba(208,71,58,0.85)";
@@ -915,6 +916,7 @@ function render() {
   }
   drawSelection(g);
   drawFollow(g, f);
+  drawAtmos(g);
   const names = drawPlaceLabels(g, (x, y) => [sx(x), sy(y)]);
   if (S.showCap) drawCaptions(g, names);
 }
@@ -2274,6 +2276,7 @@ async function boot() {
   try { S.bflags = new Uint8Array(await getBin("/api/bflags.bin")); } catch (e) { S.bflags = null; }   // older server
   try { S.bfront = new Float32Array(await getBin("/api/bfront.bin")); } catch (e) { S.bfront = null; }
   await loadLooks();
+  await loadHistory();
   S.poiRole = new Map(Object.entries(S.meta.pois || {}).map(([k, p]) => [p.id, k]));
   if (S.meta.polys) {
     // real outlines: int32 n, int32 ptr[n+1], float32 xy (ptr kept with its header offset: entry i+1)
@@ -2335,6 +2338,7 @@ async function pollLive() {
   const now = performance.now();
   if (m.ticks > old || !m.live) {
     loadLooks();            // the newly dead: who they were (pawn.js)
+    loadHistory();          // and what they left behind (history.js)
     // frames and events at the old edge were partial: load them again
     S.gen++;                // loads under way hold the old edge: used, not kept
     const d0 = dayOf(Math.max(0, old - 1));

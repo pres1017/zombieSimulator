@@ -22,6 +22,7 @@ life summaries and the run is like any other.
   /api/looks.bin         what people look like: uint8 [age, sex, job, weight] per person, then the person
                          each zombie was (int32, -1 for none); see looks_bin
   /api/polys.bin         real building outlines (maps built from OpenStreetMap): int32 n, int32 ptr[n+1], float32 xy
+  /api/history           what the outbreak left: bites, deaths, bodies; when each home was left empty
   /api/rooms?b=1,2       each building's rooms by floor (rooms.py): [{name, flags, rect}] per floor
   /api/day/<d>           int32 frames for one sim day (see Snapshots)
   /api/events?t0=&t1=    markers and headlines between two ticks
@@ -463,6 +464,48 @@ class Run:
                 self._outside.append((t, *counts))
             self._map_id = last
             return self._outside.copy(), self._cars.copy(), self._places.copy(), self._risen.copy()
+
+    def history_json(self) -> dict:
+        """What the outbreak left behind, for the viewer to draw where and when it happened:
+        scars [t, x, y, kind, bld or -1, person] (kind 0 a bite, 1 someone killed, 2 someone who turned,
+        3 one put down before they turned) and vacated {home: t}, when the last of a home's residents
+        was gone (dead, turned, out of the county or gone to a refuge)."""
+        db = self.db()
+        last = db.execute("SELECT max(id) FROM ev").fetchone()[0] or 0
+        if getattr(self, "_hist", None) is not None and self._hist_id == last:
+            return self._hist
+        scars, gone = [], {}
+        q = "SELECT j FROM ev WHERE k IN ('bitten','death','put_down_turning','escaped','reached_refuge') ORDER BY id"
+        for (j,) in db.execute(q):
+            e = json.loads(j)
+            k, t = e["k"], e["t"]
+            b = e.get("bld")
+            b = b if isinstance(b, int) else -1
+            if k == "bitten" and "x" in e:
+                scars.append([t, e["x"], e["y"], 0, b, e.get("a", -1)])
+            elif k == "death" and "x" in e:
+                scars.append([t, e["x"], e["y"], 2 if e.get("cause") == "turned" else 1, b, e.get("a", -1)])
+            elif k == "put_down_turning" and "x" in e:
+                scars.append([t, e["x"], e["y"], 3, b, e.get("b", -1)])
+            if k in ("death", "escaped", "reached_refuge") and e.get("a") is not None:
+                p = int(e["a"])
+                if k == "reached_refuge" and p in gone:
+                    continue
+                gone[p] = t if k != "reached_refuge" else gone.get(p, t)
+        if getattr(self, "_homes", None) is None:
+            homes = {}
+            with gzip.open(self.dir / "people.jsonl.gz", "rt", encoding="utf-8") as f:
+                for line in f:
+                    pr = json.loads(line)
+                    if isinstance(pr.get("home"), int) and pr["home"] >= 0:
+                        homes.setdefault(pr["home"], []).append(int(pr["id"]))
+            self._homes = homes
+        vacated = {}
+        for b, ids in self._homes.items():
+            if all(p in gone for p in ids):
+                vacated[str(b)] = max(gone[p] for p in ids)
+        self._hist, self._hist_id = {"scars": scars, "vacated": vacated}, last
+        return self._hist
 
     def _roadblocks(self) -> list:
         """The sheriff's roadblocks: [t, x, y, until] for each post, until it was overrun (None while it holds)."""
@@ -1178,6 +1221,8 @@ def make_handler(run: Run):
                     return self._send(run.bflags_bin(), "application/octet-stream")
                 if path == "/api/looks.bin":
                     return self._send(run.looks_bin(), "application/octet-stream")
+                if path == "/api/history":
+                    return self._json(run.history_json())
                 if path == "/api/rooms":
                     return self._json(run.rooms_json([int(x) for x in qs.get("b", [""])[0].split(",") if x.strip().lstrip("-").isdigit()]))
                 if path == "/api/power":

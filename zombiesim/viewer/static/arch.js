@@ -511,8 +511,10 @@ function drawOpenings(g, i, A, k, ax, ay, bx, by, len, h, s, winLit, glass, boar
       // a front door, off centre in a house
       const c = kind === "church" ? mid : mid + (hsh(i, 55) - 0.5) * len * 0.3, dw = kind === "church" ? 2.0 : 1.0;
       quad(c - dw / 2, c + dw / 2, 0, kind === "church" ? 3.0 : 2.1);
-      g.fillStyle = litRGB(kind === "church" ? [110, 70, 50] : pickC([[110, 74, 52], [60, 70, 90], [140, 40, 36], [60, 80, 60], [226, 222, 214]], i, 56), 1);
+      // the door: shut, left open, or broken in (history.js)
+      g.fillStyle = A.broken ? "rgb(16,14,12)" : A.ajar ? litRGB([34, 30, 26], 1) : litRGB(kind === "church" ? [110, 70, 50] : pickC([[110, 74, 52], [60, 70, 90], [140, 40, 36], [60, 80, 60], [226, 222, 214]], i, 56), 1);
       g.fill();
+      if (A.broken && s > 2) { g.strokeStyle = litRGB([150, 116, 80], 1); g.lineWidth = Math.max(0.8, 0.1 * s); g.stroke(); }
       skip0 = c - dw / 2 - 0.4; skip1 = c + dw / 2 + 0.4;
     }
   }
@@ -521,8 +523,8 @@ function drawOpenings(g, i, A, k, ax, ay, bx, by, len, h, s, winLit, glass, boar
   const sp = w[1], ww = w[2], wh = w[3], sill = w[4];
   const n = Math.max(1, Math.floor(len / sp));
   const rows = style === "high" ? 1 : A.floors;
-  const far = s < 1.6, pg = new Path2D(), pl = new Path2D(), pb = boarded && s > 2 ? new Path2D() : null;
-  let ng = 0, nl = 0;
+  const far = s < 1.6, pg = new Path2D(), pl = new Path2D(), pk = new Path2D(), pb = boarded && s > 2 ? new Path2D() : null;
+  let ng = 0, nl = 0, nk = 0;
   for (let fl = 0; fl < rows; fl++) {
     const z0 = fl * FLOOR_M + sill, z1 = z0 + wh;
     if (z1 > h - 0.15) break;
@@ -531,8 +533,9 @@ function drawOpenings(g, i, A, k, ax, ay, bx, by, len, h, s, winLit, glass, boar
       const u = (j + 0.5) * len / n;
       if (fl === 0 && u > skip0 && u < skip1) continue;
       if (u - ww / 2 < 0.3 || u + ww / 2 > len - 0.3) continue;
-      const on = lit(u, fl), path = on ? pl : pg;
-      if (on) nl++; else ng++;
+      const out = A.brokenFrac > 0 && hsh(i * 31 + k, fl * 17 + j + 5) < A.brokenFrac;   // put in
+      const on = !out && lit(u, fl), path = out ? pk : on ? pl : pg;
+      if (out) nk++; else if (on) nl++; else ng++;
       if (far) {                         // far: a dot of light or glass
         const q = P(ax + ex * u, ay + ey * u, (z0 + z1) / 2), sz = Math.max(1.1, 0.9 * s);
         path.rect(q[0] - sz / 2, q[1] - sz / 2, sz, sz * 1.2);
@@ -552,6 +555,10 @@ function drawOpenings(g, i, A, k, ax, ay, bx, by, len, h, s, winLit, glass, boar
     }
   }
   if (ng) { g.fillStyle = glass; g.fill(pg); }
+  if (nk) {                                  // the panes gone: dark holes with a jag of glass left in them
+    g.fillStyle = "rgb(14,14,16)"; g.fill(pk);
+    if (!far) { g.strokeStyle = "rgba(200,214,222,0.55)"; g.lineWidth = Math.max(0.5, 0.05 * s); g.stroke(pk); }
+  }
   if (nl) { g.fillStyle = winLit; g.fill(pl); }
   if (!far && s > 3) {
     g.strokeStyle = litRGB(A.trim, 0.95); g.lineWidth = Math.max(0.6, 0.09 * s);

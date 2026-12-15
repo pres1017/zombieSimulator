@@ -80,6 +80,8 @@ def test_full_pipeline_run_and_mine(tmp_path, capsys):
     assert len(run.bflags_bin()) == len(run.bx)          # what each building has, for the viewer's lights
     assert len(run.bfront_bin()) == 8 * len(run.bx)      # which way each faces its road, and how far
     rooms = run.rooms_json([0, 1])
+    hist = run.history_json()
+    assert set(hist) == {"scars", "vacated"} and all(len(sc) == 6 for sc in hist["scars"])
     assert set(rooms) == {"0", "1"} and all(isinstance(f, list) and f for f in rooms["0"])
     assert "roadblocks" in run.meta_json() and all(len(c) == 6 for c in run.meta_json()["abandoned"])
     lk = run.looks_bin()                                  # how people look: age, sex, job, weight; who each zombie was

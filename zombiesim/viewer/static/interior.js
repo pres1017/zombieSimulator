@@ -610,6 +610,7 @@ function drawCutaway(g, i, R, pts, f, dark, lit, br) {
     }
     g.stroke();
   }
+  drawFloorScars(g, i, fr, zf, m);
   // where the door gave way: the door on the floor and splinters
   if (br && fl === 0 && door) {
     const [dx, dy] = door.p;

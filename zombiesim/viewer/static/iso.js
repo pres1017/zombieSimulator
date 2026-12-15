@@ -143,9 +143,11 @@ function renderTilted() {
   drawSelection(g);
   drawFollow(g, f);
   g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  drawScars(g);
   drawScene3D(g, f, dark, lit);
   drawFollowOnTop(g, f);
   if (S.showEv) drawTracers3D(g);
+  drawAtmos(g);
   const names = drawPlaceLabels(g, (x, y) => P(x, y, 0));
   if (S.showCap) drawCaptions(g, names);
 }
@@ -339,7 +341,11 @@ function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
   const glowA = shine && shine[0] ? shine[1] * dark : 0;
   const winLit = glowA > 0.03 ? `rgba(255,${shine[0] === CANDLE ? 168 : 212},${shine[0] === CANDLE ? 96 : 150},${Math.min(1, glowA)})` : null;
   const glass = R.glass && R.glass[0] === (S.L || NO_LIGHT).key ? R.glass[1] : (R.glass = [(S.L || NO_LIGHT).key, litRGB([52, 66, 76], 1)])[1];
-  R.broken = !!br;
+  // what has happened to it, as of this frame (history.js)
+  const HS = bState(i);
+  R.broken = !!br || !!(HS && HS.breach);
+  R.ajar = !!(HS && HS.aband != null);
+  R.brokenFrac = HS ? HS.broken : 0;
   if (cut) {
     // the roof off: the open floor, its rooms and who is in them (interior.js)
     const c = drawCutaway(g, i, R, pts, f, dark, lit, br);
@@ -372,6 +378,7 @@ function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
       for (let u = 0.8; u < len; u += 0.8) { const a = P(pts[k][0] + ex * u / len, pts[k][1] + ey * u / len, 0), b = P(pts[k][0] + ex * u / len, pts[k][1] + ey * u / len, h); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); }
       g.stroke();
     }
+    if (HS && HS.wear > 0.01) { g.fillStyle = `rgba(48,44,36,${HS.wear})`; g.fill(); }   // grime, from the day it was left
     walls.push(quad);
     if (!cut && (winLit || s > 1.2) && len * s > 5) drawOpenings(g, i, R, k, pts[k][0], pts[k][1], pts[k2][0], pts[k2][1], len, h, s, winLit, glass, boarded);
   }
@@ -408,6 +415,11 @@ function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
       g.fill();
     }
     drawSign(g, R, s);
+    if (HS && s > 0.9) {
+      if (HS.breach || HS.deaths) drawDoorDebris(g, i, R, pts, HS);
+      if (HS.reocc || (HS.cleared && HS.breach)) drawSearchMark(g, i, R, pts);
+      if (HS.settle) drawSettlement(g, i, R, pts, HS);
+    }
   }
   for (const pt of after) for (const fc of pt.faces) drawFace(g, fc);
   if (!cut && s > 0.9) drawSpecials(g, R, s, dark);

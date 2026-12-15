@@ -323,6 +323,52 @@
    "cy": 21576,
    "s": 22,
    "about": "Cars left on the road, close, day 3 02:20"
+  },
+  {
+   "name": "41-kerens-day1",
+   "tick": 192,
+   "cx": 15100,
+   "cy": 22000,
+   "s": 3.2,
+   "about": "A Kerens neighbourhood on day 1, noon"
+  },
+  {
+   "name": "42-kerens-day10",
+   "tick": 2784,
+   "cx": 15100,
+   "cy": 22000,
+   "s": 3.2,
+   "about": "The same neighbourhood on day 10, noon"
+  },
+  {
+   "name": "43-kerens-day10-close",
+   "tick": 2784,
+   "cx": 15060,
+   "cy": 22060,
+   "s": 10,
+   "about": "The same street on day 10, close"
+  },
+  {
+   "name": "44-county-day10",
+   "tick": 2784,
+   "s": "fit",
+   "about": "The county on day 10, noon: where it fell, washed grey"
+  },
+  {
+   "name": "45-breached-house",
+   "tick": 1344,
+   "cx": 14848,
+   "cy": 22649,
+   "s": 10,
+   "about": "A house the undead broke into on day 5, seen at noon after"
+  },
+  {
+   "name": "46-refuge-day10",
+   "tick": 2784,
+   "cx": 1081,
+   "cy": 11509,
+   "s": 3,
+   "about": "The school refuge on day 10, noon"
   }
  ]
 }
