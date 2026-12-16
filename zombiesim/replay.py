@@ -37,6 +37,7 @@ SKIP = {
     "_cache",          # Router: shortest-path trees, rebuilt on demand
     "_nearby",         # Sim: buildings near a point, rebuilt on demand
     "_road_idx",       # World: nearest-road index, rebuilt on demand
+    "_calls_seen", "_calls_sorted",   # Sim: whether help_calls is in tick order (checked when it changes)
 }
 
 
