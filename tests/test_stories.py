@@ -47,3 +47,98 @@ def test_a_partial_run_cannot_reveal_a_later_death_or_claim_survival(tmp_path):
     assert fates[fx.C]["status"] == "unknown"            # died at 250: not in the record yet, and not "alive"
     assert "nothing confirms" in next(p for p in n["people"] if p["id"] == fx.C)["fate_text"]
     assert n["groups"][0]["counts"] == {"dead": 2, "unknown": 1}
+
+
+def _county(tmp_path, utilities=True, **kw):
+    evs = fx.hospital_events() + fx.market_events() + fx.water_events()
+    extra = {"utilities": {"plant": fx.PLANT, "operators": fx.OPERATORS}} if utilities else {}
+    if not kw.get("done", True):
+        extra = {}                                       # a live run carries no summary; operators come from the log
+    return Run(fx.build(tmp_path / "run", evs, ticks=500, extra=extra, **kw), follow=False)
+
+
+def _acts(rec):
+    return [a for s in rec["scenes"] for a in s["acts"]]
+
+
+def test_place_story_counts_people_not_events_and_names_who_drew_them(tmp_path):
+    r = _county(tmp_path)
+    rec = r.story_json(f"place:{fx.MARKET}")
+    o = rec["outcomes"]
+    assert o["inside"] == 18 and o["pressure"] == 25
+    assert o["bitten_first_hour"] == 6                   # 32 (twice) and 33-37; 38 was bitten later
+    assert o["died_first_day"] == 2                      # 34 died after the first day
+    text = " ".join(a["text"] for a in _acts(rec))
+    assert "20 people" in text and "18 stay" in text     # the enclave at its height, then who stayed
+    assert "ties 20 of them to Sam Shout's gunshots, not all 25" in text
+    assert "Sam Shout is killed in the first minutes" in text
+    assert "some of them among the bitten" in text       # never adds bites and deaths together
+    assert [s["title"] for s in rec["scenes"]][:2] == ["Holding on", "The undead gather"]
+    for a in _acts(rec):
+        assert a["x"] is not None and a["shot"]          # every act says where to look and how
+    ts = [a["t"] for a in _acts(rec)]
+    assert ts == sorted(ts)
+
+
+def test_partial_run_place_story_stops_at_the_record(tmp_path):
+    r = _county(tmp_path, done=False, upto=45)
+    rec = r.story_json(f"place:{fx.MARKET}")
+    assert rec["outcomes"] == {} and all(a["t"] <= 45 for a in _acts(rec))
+    assert all(s["title"] != "The breach" for s in rec["scenes"])
+
+
+def test_group_story_counts_everyone_who_was_ever_part_of_it(tmp_path):
+    r = _county(tmp_path)
+    rec = r.story_json("group:7")
+    assert len(rec["entities"]["people"]) == 20
+    assert rec["title"] == "Pat Crowd30's enclave at BigMart"
+    groups = r.stories_json("groups")["stories"]
+    ids = [g["id"] for g in groups]
+    assert len(ids) == len(set(ids)) and "group:7" in ids
+    assert any(i.startswith("group:rescue:") for i in ids) is False     # three people is not a rescue of note
+
+
+def test_water_story_follows_the_plant_and_its_operators(tmp_path):
+    r = _county(tmp_path)
+    rec = r.story_json("county:water")
+    assert rec["outcomes"] == {"outages": 2, "stoppages": 3}
+    text = " ".join(a["text"] for a in _acts(rec))
+    assert "stops and starts 2 times" in text
+    assert "taps come back 3 hours later" in text
+    assert "own wells" in text                           # pressure loss is the town mains', not every home's
+    assert text.index("Pat Crowd40") < text.index("nobody is left to run it")
+    assert "2 operators" in text
+    ts = [a["t"] for a in _acts(rec)]
+    assert ts == sorted(ts)                              # told in the order it happened
+    assert [s["title"] for s in r.stories_json("county")["stories"]] == ["The town's water"]
+
+
+def test_no_utility_data_means_no_water_story(tmp_path):
+    r = Run(fx.build(tmp_path / "run", fx.hospital_events()), follow=False)
+    assert r.story_json("county:water") is None
+    assert r.stories_json("county")["stories"] == []
+
+
+def test_index_built_in_pieces_matches_one_pass(tmp_path):
+    from zombiesim.stories import StoryIndex
+    r = _county(tmp_path)
+    rows = r._get_events(range(1, r.last_id() + 1))
+    one, two = StoryIndex(), StoryIndex()
+    for eid, e in rows:
+        one.add(eid, e)
+    half = len(rows) // 2
+    for eid, e in rows[:half]:
+        two.add(eid, e)
+    two.top("places"), two.top("groups")                # read between pieces, as a live viewer does
+    for eid, e in rows[half:]:
+        two.add(eid, e)
+    for scope in ("people", "places", "groups", "county"):
+        assert [str(x) for x in one.top(scope)] == [str(x) for x in two.top(scope)]
+
+
+def test_headlines_say_isolation_and_enclaves_in_plain_words(tmp_path):
+    r = _county(tmp_path)
+    hs = {h["k"]: h for h in r.events(0, 500)["headlines"]}
+    assert hs["isolate"]["text"].startswith("Nora Nurse knows what the bite means")
+    assert "skill" in hs["enclave"]["text"]                       # analytical keeps the sim's numbers
+    assert "skill" not in hs["enclave"]["cap"] and hs["enclave"]["cap"].startswith("Pat Crowd30 is in charge of 20 people")

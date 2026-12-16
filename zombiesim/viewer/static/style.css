@@ -240,3 +240,10 @@ body.cine .toggles label:has(#t-inf), body.cine .toggles label:has(#t-sound), bo
 .fate-out { color: #8fb8de; }
 .fate-unknown { color: #9a9a90; }
 .chip.fate-dead, .chip.fate-alive, .chip.fate-out, .chip.fate-unknown { border-color: currentColor; }
+
+/* the Stories tab's scopes */
+.scopes { display: flex; gap: 4px; padding: 8px 14px 0; }
+.scopes button { flex: 1; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 3px 0; color: var(--muted); cursor: pointer; }
+.scopes button.on { color: #e9c46a; border-color: #5a4b2a; }
+#tab-stories .ev { cursor: pointer; }
+#tab-stories a.chip { text-decoration: none; color: inherit; }

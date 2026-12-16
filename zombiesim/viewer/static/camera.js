@@ -106,6 +106,29 @@ function fitScale(pts, cx, cy, fill, range) {
   const s = Math.min(S.W * fill / 2 / mx, S.H * fill / 2 / Math.max(my, up));
   return Math.max(range[0], Math.min(range[1], s));
 }
+// a story about a place, a group or the county: frame where its current action happened, as it asks
+function recordCamera(dt) {
+  const C = camState(), a = S.reel && S.reel.aim;
+  if (C.manual || !a) return;
+  let cx, cy, s;
+  if (a.shot === "county" || a.x == null) {
+    cx = S.meta.width / 2; cy = S.meta.height / 2;
+    s = Math.min(S.W / S.meta.width, S.H / S.meta.height) * 0.96;
+  } else {
+    cx = a.x; cy = a.y;
+    const sh = { cutaway: "building", exterior: "building", building: "building", street: "street", neighborhood: "neighborhood" }[a.shot] || "street";
+    if (sh === "building" && a.b != null && a.b >= 0) {
+      const pts = footprint(a.b).map((p) => [p[0], p[1], bHeight(a.b)]);
+      s = fitScale(pts, cx, cy, a.shot === "exterior" ? 0.45 : 0.7, [2.5, SHOTS.building.s[1]]);
+    } else s = Math.sqrt(SHOTS[sh].s[0] * SHOTS[sh].s[1]);
+  }
+  if (C.manualZoom) s = S.view.s;
+  const kp = 1 - Math.exp(-dt / (CAM_EASE_POS / 3)), kz = 1 - Math.exp(-dt / (CAM_EASE_ZOOM / 3));
+  const far = Math.hypot(cx - S.view.cx, cy - S.view.cy) * S.view.s > Math.max(S.W, S.H) * 1.5;
+  if (far) { S.view.cx = cx; S.view.cy = cy; }
+  else { S.view.cx += (cx - S.view.cx) * kp; S.view.cy += (cy - S.view.cy) * kp; }
+  if (!C.manualZoom && !S.zoomAnim) S.view.s = Math.exp(Math.log(S.view.s) + (Math.log(s) - Math.log(S.view.s)) * (far ? 1 : kz));
+}
 // one step of the camera: called every frame while following with the follow cam on
 function storyCamera(dt, fp) {
   const C = camState();

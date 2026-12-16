@@ -14,6 +14,9 @@ NURSE, A, B, C, D = 10, 11, 12, 13, 14          # D is not in the rescue
 SHOUTER = 15
 CHILD = 16                                     # Cal's daughter: his household
 PEOPLE = {NURSE: "Nora Nurse", A: "Amy Able", B: "Ben Baker", C: "Cal Carter", D: "Dee Dunn", SHOUTER: "Sam Shout", CHILD: "Cora Carter"}
+CROWD = list(range(30, 50))                    # the people sheltering at BigMart; 30 leads them
+OPERATORS = [40, 41]                           # two of them also run the water plant
+PEOPLE.update({p: f"Pat Crowd{p}" for p in CROWD})
 
 
 def _world(d: Path, nb: int = 8):
@@ -27,7 +30,8 @@ def _world(d: Path, nb: int = 8):
         "b_names": {str(HOSPITAL): "Test Regional Hospital", str(MARKET): "BigMart", str(PLANT): "the Testville water plant"}}))
 
 
-def build(d: Path, events: list, ticks: int = 300, done: bool = True, upto: int | None = None, lives: dict | None = None):
+def build(d: Path, events: list, ticks: int = 300, done: bool = True, upto: int | None = None, lives: dict | None = None,
+          extra: dict | None = None):
     """Write the run. done: a finished run (summary.json, lives); else a live one whose progress stops at upto."""
     d.mkdir(parents=True, exist_ok=True)
     _world(d)
@@ -45,7 +49,7 @@ def build(d: Path, events: list, ticks: int = 300, done: bool = True, upto: int 
     (d / "events.idx").write_text(json.dumps({"o": 0, "n": len(blob), "t0": 0, "t1": upto if upto is not None else ticks,
                                               "e": len(evs)}) + "\n")
     base = {"county": "Test County", "seed": 1, "tick_minutes": 5.0, "start_hour": 20.0, "snapshot_every": 1,
-            "ticks_per_day": 288, "population": len(PEOPLE), "curve": [], "counters": {}, "ticks": ticks}
+            "ticks_per_day": 288, "population": len(PEOPLE), "curve": [], "counters": {}, "ticks": ticks, **(extra or {})}
     if done:
         (d / "summary.json").write_text(json.dumps(base))
         with gzip.open(d / "lives.jsonl.gz", "wt", encoding="utf-8") as f:
@@ -83,4 +87,45 @@ def hospital_events():
         {"t": 15, "k": "death", "a": B, "cause": "turned", "bld": STORE, "x": 100, "y": 0},
         {"t": 15, "k": "turned", "a": B, "z": 7, "bld": STORE, "x": 100, "y": 0, "bitten_at": 8, "room": "restroom", "put_down_by": C},
         {"t": 250, "k": "death", "a": C, "cause": "killed by the undead", "bld": FARM, "x": 600, "y": 0},
+    ]
+
+
+def market_events():
+    """BigMart: an enclave of 20, a split leaves 18, the undead gather, Sam's gunshots draw most of them,
+    they break in, Sam dies in the first minutes, people are bitten (one of them twice) and die over the day."""
+    t_b = 50
+    return [
+        {"t": 20, "k": "group_formed", "g": 7, "kind": "enclave", "a": 30, "members": [30], "bld": MARKET},
+        *[{"t": 20, "k": "group_join", "g": 7, "a": p, "leader": 30} for p in CROWD[1:]],
+        {"t": 20, "k": "enclave", "g": 7, "a": 30, "bld": MARKET, "size": 20, "gate": 6},
+        {"t": 30, "k": "split", "g": 7, "a": 31, "b": 30, "n": 2, "left": 18, "bld": MARKET},
+        {"t": 40, "k": "horde_siege", "bld": MARKET, "n": 30, "inside": 18, "name": "BigMart",
+         "drawn": {"sound": "gunshot", "n": 12, "by": SHOUTER}},
+        {"t": t_b, "k": "breach", "bld": MARKET, "pressure": 25, "occupants": CROWD[2:], "n_inside": 18, "name": "BigMart",
+         "drawn": {"sound": "gunshot", "n": 20, "by": SHOUTER}},
+        {"t": t_b, "k": "death", "a": SHOUTER, "cause": "killed by the undead", "x": 200, "y": 0},
+        {"t": t_b, "k": "bitten", "a": 32, "z": 3, "bld": MARKET, "x": 200, "y": 0},
+        {"t": t_b + 2, "k": "bitten", "a": 32, "z": 3, "bld": MARKET, "x": 200, "y": 0},     # the same person twice
+        *[{"t": t_b + 5, "k": "bitten", "a": p, "z": 3, "bld": MARKET, "x": 200, "y": 0} for p in range(33, 38)],
+        {"t": t_b + 20, "k": "bitten", "a": 38, "z": 3, "bld": MARKET, "x": 200, "y": 0},   # after the first hour
+        {"t": t_b + 10, "k": "death", "a": 32, "cause": "killed by the undead", "bld": MARKET, "x": 200, "y": 0},
+        {"t": t_b + 11, "k": "death", "a": 33, "cause": "killed by the undead", "bld": MARKET, "x": 200, "y": 0},
+        {"t": t_b + 350, "k": "death", "a": 34, "cause": "killed by the undead", "bld": MARKET, "x": 200, "y": 0},
+    ]
+
+
+def water_events():
+    """The plant stops and starts, pressure fails and comes back 3 hours later, both operators die, the plant
+    stops for want of staff, and pressure fails again."""
+    nb = "the undead are all around it"
+    return [
+        {"t": 100, "k": "plant_off", "bld": PLANT, "why": nb},
+        {"t": 110, "k": "plant_on", "bld": PLANT},
+        {"t": 120, "k": "plant_off", "bld": PLANT, "why": nb},
+        {"t": 130, "k": "water_out", "note": f"water pressure in town fails ({nb})"},
+        {"t": 166, "k": "water_back", "note": "water comes back on in town"},
+        {"t": 150, "k": "death", "a": 40, "cause": "killed by the undead", "bld": PLANT, "x": 300, "y": 0},
+        {"t": 190, "k": "death", "a": 41, "cause": "turned", "bld": PLANT, "x": 300, "y": 0},
+        {"t": 200, "k": "plant_off", "bld": PLANT, "why": "nobody is left to run it"},
+        {"t": 260, "k": "water_out", "note": "water pressure in town fails (nobody is left to run it)"},
     ]

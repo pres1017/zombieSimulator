@@ -1100,7 +1100,7 @@ function drawCaptions(g, names) {
     if (said.has(key)) continue;
     said.add(key);
     const save = placed.length;
-    if (bubble(g, x, y, wrapText(g, h.text, 240, 2), Math.min(0.95, 1.5 - age), false, placed, names) === false) continue;
+    if (bubble(g, x, y, wrapText(g, reelText(h), 240, 2), Math.min(0.95, 1.5 - age), false, placed, names) === false) continue;
     g.fillStyle = MARK_COLOR[h.k] || "#e9c46a";
     g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill();
     shown += placed.length > save ? 1 : 0;
@@ -1238,6 +1238,7 @@ function nextBeat(step) {
   if (!R) return;
   R.k = Math.max(0, R.k + step);
   if (R.k >= R.beats.length) { stopReel(); return; }
+  if (R.record) { recordBeat(); return; }
   const b = R.beats[R.k], last = R.k === R.beats.length - 1;
   const duration = (last || b.through > b.t ? 12 : 9) * 5 / dtMin();
   R.until = Math.min(S.maxTick, Math.max(b.t + 5, b.through + 1));
@@ -1265,7 +1266,7 @@ function showReel() {
   const upto = Math.max(0, R.act);
   const lines = A.map((a, j) => j > upto ? "" : `<div class="act${j === upto ? " now" : ""}"><span class="ck">${clockStr(a.t, true)}</span> ${esc(a.text)}</div>`).join("");
   const tail = last && b.text.includes("Outcome:") ? `<div class="act">${esc(b.text.slice(b.text.indexOf("Outcome:")))}</div>` : "";
-  $("reel").innerHTML = `<div class="hd"><b>${esc(R.name)}</b> &middot; ${R.k + 1} of ${R.beats.length} &middot; ${clockStr(b.t, false)}</div>
+  $("reel").innerHTML = `<div class="hd"><b>${esc(R.name)}</b> &middot; ${R.record ? `${esc(b.title)} &middot; ` : ""}${R.k + 1} of ${R.beats.length} &middot; ${clockStr(b.t, false)}</div>
     <div class="tx">${lines}${tail}</div>
     <div class="bt"><button id="reel-prev" ${R.k ? "" : "disabled"}>Back</button><button id="reel-next">${last ? "Finish" : "Next"}</button><button id="reel-stop">Stop</button></div>`;
   $("reel-prev").onclick = () => nextBeat(-1);
@@ -1276,6 +1277,7 @@ function showReel() {
 function reelStep(now) {
   const R = S.reel;
   if (!R) return false;
+  if (R.record) return recordStep(now);
   const b = R.beats[R.k], A = b.acts || [];
   const k = A.length ? reelAct(b, S.tick) : -1;
   if (A.length && A[0].t > S.tick) return false;
@@ -1295,6 +1297,7 @@ function stopReel(quiet) {
   if (!R) return;
   S.reel = null;
   S.zoomAnim = null;
+  if (R.record) S.selB = R.selB0;
   S.speed = R.speed0;
   $("speed").value = String(R.speed0);
   $("reel").classList.add("hidden");
@@ -1641,12 +1644,13 @@ function loop(ts) {
     // a new scene: the story camera takes it from here, held to the scene's shot for a moment
     const C = camState();
     C.hint = S.reel.shot ? { shot: S.reel.shot, until: S.tick + (S.reel.hold || 2) } : null;
-    if (!fp) {
+    if (!fp && S.person) {
       const focus = S.person.timeline.findLast((e) => e.t <= S.tick && e.x != null);
       if (focus) { S.view.cx = focus.x; S.view.cy = focus.y; }
     }
     S.reel.snap = false;
   }
+  if (!fp && S.reel?.record && S.followCam) recordCamera(dt);
   if (fp) {
     if (S.followCam && S.A && S.A.t >= 0) storyCamera(dt, fp);
     const last = S.trail[S.trail.length - 1];
@@ -1747,36 +1751,127 @@ function drawCurve() {
 }
 
 // ------------------------------------------------------------------ stories
-async function loadStories() {
-  if (S.meta.live) {
-    $("tab-stories").innerHTML = `<div class="pad muted">The story miner ranks lives once the run has finished. Until then, click anyone on the map to follow them, or find them by name.</div>`;
-    return;
-  }
+// The Stories tab: People (the miner's ranked lives, or the story index while a run is live), Groups,
+// Places and the County. Short lists first; a story's scenes come on demand, and play as a reel.
+const STORY_SCOPES = [["people", "People"], ["groups", "Groups"], ["places", "Places"], ["county", "County"]];
+async function loadStories(scope) {
+  if (scope) S.storyScope = scope;
+  scope = S.storyScope || (S.storyScope = "people");
+  const el = $("tab-stories");
+  const bar = `<div class="scopes">${STORY_SCOPES.map(([k, w]) => `<button data-scope="${k}" class="${k === scope ? "on" : ""}">${w}</button>`).join("")}</div>`;
+  const wire = () => el.querySelectorAll("button[data-scope]").forEach((b) => { b.onclick = () => { S.storyOpen = null; loadStories(b.dataset.scope); }; });
+  if (S.storyOpen) return;                               // a story is open: a live refresh leaves it be
   try {
-    const top = await getJSON("/api/top");
-    const el = $("tab-stories");
-    el.innerHTML = "";
-    const intro = document.createElement("div");
-    intro.className = "pad muted";
-    intro.textContent = "Lives the story miner ranked highest. Click one to follow them, or play their story: the camera jumps from moment to moment.";
-    el.appendChild(intro);
-    for (const r of top) {
-      const d = document.createElement("div");
-      d.className = "story";
-      const alive = r.fate === "alive" || r.fate.startsWith("escaped");
-      const ch = Object.entries(r.changes || {}).map(([k, v]) => `<span class="chip warm">${k} ${Math.round(v[0])}→${Math.round(v[1])}</span>`).join("");
-      const mo = (r.moments || []).slice(0, 5).map(([k]) => `<span class="chip">${k.replace(/_/g, " ")}</span>`).join("");
-      d.innerHTML = `<div class="nm">${esc(r.name)} <span class="muted">${r.age}, ${esc(r.job)}</span></div>
-        <div class="sub"><span class="${alive ? "fate-alive" : "fate-dead"}">${esc(r.fate)}</span> after ${r.days.toFixed(1)} days
-        · ${r.kills} kills${r.saves ? ` · saved ${r.saves}` : ""}</div><div class="chips">${ch}${mo}</div>
-        <button class="reelbtn">▶ Play their story</button>`;
-      d.onclick = () => follow(r.id, true);
-      d.querySelector(".reelbtn").onclick = (ev) => { ev.stopPropagation(); playStory(r.id); };
-      el.appendChild(d);
+    if (scope === "people" && !S.meta.live) {
+      const top = await getJSON("/api/top");
+      if (S.storyScope !== scope || S.storyOpen) return;
+      el.innerHTML = bar;
+      wire();
+      const intro = document.createElement("div");
+      intro.className = "pad muted";
+      intro.textContent = "Lives the story miner ranked highest. Click one to follow them, or play their story: the camera jumps from moment to moment.";
+      el.appendChild(intro);
+      for (const r of top) {
+        const d = document.createElement("div");
+        d.className = "story";
+        const alive = r.fate === "alive" || r.fate.startsWith("escaped");
+        const ch = Object.entries(r.changes || {}).map(([k, v]) => `<span class="chip warm">${k} ${Math.round(v[0])}→${Math.round(v[1])}</span>`).join("");
+        const mo = (r.moments || []).slice(0, 5).map(([k]) => `<span class="chip">${k.replace(/_/g, " ")}</span>`).join("");
+        d.innerHTML = `<div class="nm">${esc(r.name)} <span class="muted">${r.age}, ${esc(r.job)}</span></div>
+          <div class="sub"><span class="${alive ? "fate-alive" : "fate-dead"}">${esc(r.fate)}</span> after ${r.days.toFixed(1)} days
+          · ${r.kills} kills${r.saves ? ` · saved ${r.saves}` : ""}</div><div class="chips">${ch}${mo}</div>
+          <button class="reelbtn">▶ Play their story</button>`;
+        d.onclick = () => follow(r.id, true);
+        d.querySelector(".reelbtn").onclick = (ev) => { ev.stopPropagation(); playStory(r.id); };
+        el.appendChild(d);
+      }
+      return;
     }
+    const L = await getJSON(`/api/stories?scope=${scope}`);
+    if (S.storyScope !== scope || S.storyOpen) return;
+    const intro = {
+      people: "Lives with something to tell, so far. Click one to follow them, or play their story.",
+      groups: "Groups: the people led out together, enclaves, families and bands. Who held them together, and what became of them.",
+      places: "Places where people sheltered, and what happened there.",
+      county: "What happened to the whole county: the water, the power, the way out, the news.",
+    }[scope];
+    el.innerHTML = `${bar}<div class="pad muted">${intro}${L.live ? ` The run is still going: these go to ${clockStr(L.upto, false)}.` : ""}</div>` +
+      (L.stories.length ? L.stories.map((r) => `<div class="story" data-id="${esc(r.id)}"><div class="nm">${esc(r.title)}</div>
+        <div class="sub">${esc(r.summary)}</div><button class="reelbtn">▶ Play</button></div>`).join("")
+        : `<div class="pad muted">Nothing in this run yet${scope === "county" ? " (no record of the county's utilities or roads)" : ""}.</div>`);
+    wire();
+    el.querySelectorAll(".story[data-id]").forEach((d) => {
+      const id = d.dataset.id;
+      d.onclick = () => (id.startsWith("person:") ? follow(+id.slice(7), true) : openRecord(id));
+      d.querySelector(".reelbtn").onclick = (ev) => { ev.stopPropagation(); id.startsWith("person:") ? playStory(+id.slice(7)) : playRecord(id); };
+    });
   } catch (e) {
-    $("tab-stories").innerHTML = `<div class="pad muted">Could not mine stories: ${esc(String(e))}</div>`;
+    el.innerHTML = `${bar}<div class="pad muted">Could not load stories: ${esc(String(e))}</div>`;
+    wire();
   }
+}
+async function getRecord(id) { return getJSON(`/api/story/${encodeURIComponent(id)}`); }
+// one story's detail: its scenes, each action with its time, and the people in it
+async function openRecord(id) {
+  S.storyOpen = id;
+  const el = $("tab-stories");
+  el.innerHTML = `<div class="pad muted">Loading…</div>`;
+  let rec;
+  try { rec = await getRecord(id); } catch (e) { S.storyOpen = null; loadStories(); return; }
+  if (S.storyOpen !== id) return;
+  const people = (rec.entities.people || []).slice(0, 24);
+  const names = people.map((p) => (rec.names || {})[p] || `#${p}`);
+  const out = Object.entries(rec.outcomes || {}).filter(([, v]) => v).map(([k, v]) => `<span class="chip">${esc(k.replace(/_/g, " "))} ${v}</span>`).join("");
+  el.innerHTML = `<div class="card"><div class="btns"><button id="rec-back">&larr; All ${esc(rec.scope)}</button><button id="rec-play">▶ Play</button></div>
+      <h2>${esc(rec.title)}</h2><div class="sub">${esc(rec.summary)}</div><div class="chips">${out}</div>
+      ${rec.live ? `<div class="sub muted">The run is still going: this goes to ${clockStr(rec.upto, false)}.</div>` : ""}</div>` +
+    rec.scenes.map((sc, j) => `<div class="sec"><h3>${esc(sc.title)}</h3>${sc.acts.map((a) =>
+      `<div class="ev" data-t="${a.t}" data-j="${j}"><span class="t">${clockStr(a.t, true)}</span><span>${esc(a.text)}</span></div>`).join("")}</div>`).join("") +
+    (people.length ? `<div class="sec"><h3>People in it</h3><div class="chips">${people.map((p, j) =>
+      `<a href="#" class="chip" data-id="${p}">${esc(names[j])}</a>`).join("")}${(rec.entities.people || []).length > people.length ? ` <span class="muted">and ${rec.entities.people.length - people.length} more</span>` : ""}</div></div>` : "");
+  $("rec-back").onclick = () => { S.storyOpen = null; loadStories(); };
+  $("rec-play").onclick = () => playRecord(rec);
+  el.querySelectorAll(".ev[data-j]").forEach((d) => { d.onclick = () => playRecord(rec, +d.dataset.j); });
+  el.querySelectorAll("a[data-id]").forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); follow(+a.dataset.id, true); }; });
+}
+// a group's, a place's or the county's story as a reel: nobody is followed; each action is shown where it
+// happened, framed as the story asks (outside the building, a cutaway into it, the neighbourhood, the county)
+async function playRecord(recOrId, from = 0) {
+  const rec = typeof recOrId === "string" ? await getRecord(recOrId) : recOrId;
+  stopReel(true);
+  if (!rec || !rec.scenes || !rec.scenes.length) return;
+  S.followId = -1; S.person = null; S.lastEnt = null; S.folKey = null;
+  const beats = rec.scenes.map((sc) => ({ ...sc, through: Math.max(...sc.acts.map((a) => a.t)) }));
+  S.reel = { id: rec.id, record: rec, name: rec.title, beats, k: from - 1, speed0: S.speed, selB0: S.selB, aim: null };
+  $("reel").classList.remove("hidden");
+  nextBeat(1);
+}
+const RECORD_RUN = 3;          // ticks the clock runs on from each action of a record before it jumps to the next
+function recordBeat() {
+  const R = S.reel, b = R.beats[R.k];
+  R.until = Math.min(S.maxTick, b.through + RECORD_RUN);
+  R.act = -1; R.dwell = 0;
+  seek(Math.max(0, b.acts[0].t - 2), true);
+  S.speed = 0.083333; $("speed").value = "0.083333";
+  camAuto();
+  setPlaying(true);
+  showReel();
+}
+function recordAct(j, now) {
+  const R = S.reel, a = R.beats[R.k].acts[j];
+  R.act = j;
+  R.dwell = now + ACT_DWELL * 1000;
+  if (a.t > S.tick + 12 || a.t < S.tick - 1) seek(Math.max(0, a.t - 2), true);   // a later action: jump to it
+  if (a.x != null || a.shot === "county") R.aim = { x: a.x, y: a.y, b: a.bld, shot: a.shot || "street" };
+  S.selB = a.shot === "cutaway" && a.bld != null && a.bld >= 0 ? a.bld : R.selB0;
+  showReel();
+}
+function recordStep(now) {
+  const R = S.reel, A = R.beats[R.k].acts;
+  if (R.act < 0) { recordAct(0, now); return true; }
+  if (now < R.dwell) return true;
+  if (R.act < A.length - 1 && S.tick >= Math.min(A[R.act].t + RECORD_RUN, A[R.act + 1].t)) { recordAct(R.act + 1, now); return true; }
+  return false;
 }
 
 // ------------------------------------------------------------------ person

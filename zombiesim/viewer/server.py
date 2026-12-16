@@ -50,7 +50,8 @@ from ..body import GEAR
 from ..constants import A_NAMES, B_NAMES
 from ..events import frame_files, load_frames, read_index, read_members
 from ..rooms import layout as room_layout
-from ..stories import FATE_KINDS, fate, fate_text, story_text
+from ..stories import (COUNTY_TOPICS, FATE_KINDS, GROUP_KINDS, PERSON_W, PLACE_KINDS, SITE_HARM, StoryIndex, Teller, fate,
+                       fate_text, story_text, TOPIC_TITLE)
 from ..miner import (EVAC_EVENTS, evacuation_sentence, in_room, Gazetteer, _sentence, _who, collapse_doors, combat_sentence, mine_run, mood_sentence, raid_end_text,
                      RAID_WHY)
 
@@ -91,9 +92,11 @@ INDEXES = """
     CREATE INDEX ev_t ON ev(t);
     CREATE INDEX evp_p ON evp(p);
 """
-SKIP_PER_PERSON = {"learn", "near_miss"}
+SKIP_PER_PERSON = {"learn", "near_miss"}          # too many to be worth indexing per person
 # raw fields a timeline line keeps, for the replay to link and place its scenes
-STORY_FIELDS = ("g", "infected", "bld", "room", "contained", "via", "how", "level", "z", "cause", "exit", "n")          # too many to be worth indexing per person
+STORY_FIELDS = ("g", "infected", "bld", "room", "contained", "via", "how", "level", "z", "cause", "exit", "n")
+# headlines the cinematic view says in plain words, without the sim's numbers (gate skill and the like)
+CINE_CAPTION = {"enclave", "gate_policy", "isolate", "locked_away", "rules"}
 
 
 
@@ -885,7 +888,7 @@ class Run:
         if k == "confess":
             return f"{nm(e['a'])} confesses a bite to {nm(e.get('b'))}."
         if k == "isolate":
-            return self.caption(e)
+            return self.caption(e, "")            # stories.caption says it; "" so caption does not ask headline again
         if k == "turned_back":
             return f"A deputy finds the bite on {nm(e['a'])} at the roadblock."
         if k == "generator_dry":
@@ -926,8 +929,12 @@ class Run:
             if k in HEADLINE_KINDS:
                 h = self.headline(e)
                 if h:
-                    heads.append({"t": e["t"], "k": k, "text": h, "x": xy[0] if xy else None,
-                                  "y": xy[1] if xy else None, "a": e.get("a")})
+                    item = {"t": e["t"], "k": k, "text": h, "x": xy[0] if xy else None, "y": xy[1] if xy else None, "a": e.get("a")}
+                    if k in CINE_CAPTION:                     # the cinematic view says it without the sim's numbers
+                        c = self.caption(e, h)
+                        if c and c != h:
+                            item["cap"] = c
+                    heads.append(item)
         return {"markers": markers, "headlines": heads[-400:]}
 
     # ------------------------------------------------------------ people
@@ -1014,6 +1021,105 @@ class Run:
             if by is not None:
                 out["by"] = by
         return out
+
+    # ------------------------------------------------------------ the story index (Stories tab)
+    STORY_SCAN = tuple(sorted(PLACE_KINDS | SITE_HARM | GROUP_KINDS | set(PERSON_W) | {"help", "group_join"} |
+                              set().union(*COUNTY_TOPICS.values())))
+
+    def story_index(self) -> StoryIndex:
+        """People, groups, places and county stories, read once and extended with each new piece of a live run."""
+        with self._map_lock:
+            idx = getattr(self, "_sidx", None)
+            if idx is None:
+                idx = self._sidx = StoryIndex()
+                self._story_cache = {}
+            last = self.last_id()
+            if last > idx.last:
+                q = f"SELECT id, j FROM ev WHERE id > ? AND id <= ? AND k IN ({','.join('?' * len(self.STORY_SCAN))}) ORDER BY id"
+                for eid, j in self.db().execute(q, (idx.last, last, *self.STORY_SCAN)):
+                    idx.add(eid, json.loads(j))
+                idx.last = last
+                self._story_cache = {}            # new evidence: tell them again when asked
+            return idx
+
+    def _get_events(self, eids) -> list:
+        out = []
+        eids = sorted({int(e) for e in eids})
+        for i in range(0, len(eids), 900):
+            part = eids[i:i + 900]
+            out += [(eid, json.loads(j)) for eid, j in
+                    self.db().execute(f"SELECT id, j FROM ev WHERE id IN ({','.join('?' * len(part))}) ORDER BY id", part)]
+        return out
+
+    def teller(self) -> Teller:
+        idx = self.story_index()
+        last = idx.last
+        upto = self.frontier if self.live else int(self.summary.get("ticks", 0)) - 1
+        return Teller(idx, self._get_events, self.nm, self.gz.building, lambda t: " ".join(self.gz.clock(t).split()),
+                      lambda b: (float(self.bx[b]), float(self.by[b])), lambda ids: self._fates(ids, last), upto, self.live,
+                      self.summary.get("utilities") or {}, male=lambda p: self.male.get(p))
+
+    def stories_json(self, scope: str) -> dict:
+        """A short list for one scope: id, title, when, a line of summary and where to look. Details: story_json."""
+        idx = self.story_index()
+        out = []
+        cl = lambda t: " ".join(self.gz.clock(t).split())   # noqa: E731
+        if scope == "people":
+            for p in idx.top("people", 30):
+                eid, t, _, k, b = p["best"]
+                out.append({"id": f"person:{p['id']}", "scope": scope, "title": self.nm(p["id"]), "t0": t,
+                            "summary": f"{k.replace('_', ' ')}, {cl(t)}" + (f", {self.gz.building(b)}" if isinstance(b, int) else ""),
+                            "focus": {"person": p["id"]}})
+        elif scope == "places":
+            for pl in idx.top("places", 30):
+                b = pl["b"]
+                kinds = [k for _, _, k in pl["ev"]]
+                bits = [f"{kinds.count(k)} {w}" for k, w in (("breach", "breach"), ("refuge_fell", "fall"), ("enclave", "enclave"),
+                                                             ("split", "split"), ("took_in", "taken in")) if kinds.count(k)]
+                out.append({"id": f"place:{b}", "scope": scope, "title": self.gz.building(b)[:1].upper() + self.gz.building(b)[1:],
+                            "t0": pl["t0"], "summary": ", ".join(bits) or f"{len(kinds)} moments",
+                            "focus": {"b": b, "x": float(self.bx[b]), "y": float(self.by[b])}})
+        elif scope == "groups":
+            for g in idx.top("groups", 30):
+                at = f" at {self.gz.building(g['bld'])}" if isinstance(g.get("bld"), int) and g["bld"] >= 0 else ""
+                if g["kind"] == "rescue":
+                    title = f"The {g['size'] - 1} {self.nm(g['a'])} led out of {self.gz.building(g['bld'])}"
+                else:
+                    title = f"{self.nm(g['a'])}'s {g['kind'] or 'group'}{at}"
+                kinds = [k for _, _, k in g["ev"]]
+                bits = [f"{kinds.count(k)} {w}" for k, w in (("split", "split"), ("new_leader", "new leader"), ("succession", "succession"),
+                                                             ("raid", "raid")) if kinds.count(k)]
+                out.append({"id": f"group:{g['g']}", "scope": scope, "title": title, "t0": g["t0"],
+                            "summary": f"{len(g['members'])} people, from {cl(g['t0'])}" + (f"; {', '.join(bits)}" if bits else ""),
+                            "focus": {"person": g["a"]}})
+        elif scope == "county":
+            for c in idx.top("county"):
+                out.append({"id": f"county:{c['topic']}", "scope": scope, "title": TOPIC_TITLE.get(c["topic"], c["topic"]),
+                            "t0": c["ev"][0][1], "summary": f"{len(c['ev'])} changes, {cl(c['ev'][0][1])} to {cl(c['ev'][-1][1])}",
+                            "focus": {"county": True}})
+        return {"scope": scope, "live": self.live, "upto": idx.t_last, "stories": out}
+
+    def story_json(self, rid: str) -> dict | None:
+        idx = self.story_index()
+        hit = self._story_cache.get(rid)
+        if hit is not None:
+            return hit
+        kind, _, key = rid.partition(":")
+        T = self.teller()
+        if kind == "person" and key.isdigit():
+            rec = {"id": rid, "scope": "people", "person": int(key), "title": self.nm(int(key))}
+        elif kind == "place" and key.lstrip("-").isdigit():
+            rec = T.place(int(key))
+        elif kind == "group":
+            rec = T.group(key if key.startswith("rescue:") else int(key) if key.lstrip("-").isdigit() else key)
+        elif kind == "county":
+            rec = T.county(key)
+        else:
+            rec = None
+        if rec is not None:
+            rec["names"] = {str(p): self.nm(p) for p in (rec.get("entities", {}).get("people") or [])[:24]}
+            self._story_cache[rid] = rec
+        return rec
 
     # ------------------------------------------------------------ what happened next
     def _fates(self, ids, last: int) -> dict:
@@ -1416,6 +1522,12 @@ def make_handler(run: Run):
                 if path.startswith("/api/person/"):
                     p = run.person(int(path.rsplit("/", 1)[1]))
                     return self._json(p if p else {"error": "no such person"}, 200 if p else 404)
+                if path == "/api/stories":
+                    return self._json(run.stories_json(qs.get("scope", ["people"])[0]))
+                if path.startswith("/api/story/"):
+                    from urllib.parse import unquote
+                    r = run.story_json(unquote(path[len("/api/story/"):]))
+                    return self._json(r if r else {"error": "no such story"}, 200 if r else 404)
                 if path.startswith("/api/next/"):
                     n = run.next_json(int(path.rsplit("/", 1)[1]))
                     return self._json(n if n else {"error": "no such person"}, 200 if n else 404)
