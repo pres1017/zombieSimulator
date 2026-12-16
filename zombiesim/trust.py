@@ -102,16 +102,23 @@ class TrustStore:
         return t
 
     def _fill(self, i, j, v) -> None:
-        order = np.lexsort((j, i))
-        i, j, v = i[order], j[order], v[order]
-        if len(i) and np.any((i[1:] == i[:-1]) & (j[1:] == j[:-1])):
-            raise ValueError("a pair appears twice")
+        if len(i) > 1:
+            # sorted by holder, then by the other (a checkpoint holds them so: then no sort is needed)
+            step_i, step_j = np.diff(i), np.diff(j)
+            if not np.all((step_i > 0) | ((step_i == 0) & (step_j > 0))):
+                order = np.lexsort((j, i))
+                i, j, v = i[order], j[order], v[order]
+                if np.any((i[1:] == i[:-1]) & (j[1:] == j[:-1])):
+                    raise ValueError("a pair appears twice")
         holders, start, count = np.unique(i, return_index=True, return_counts=True)
-        j32 = j.astype(np.int32)
-        v64 = v.astype(np.float64)
+        jb = j.astype(np.int32).tobytes()
+        vb = v.astype(np.float64).tobytes()
         rows = {}
         for h, s, c in zip(holders.tolist(), start.tolist(), count.tolist()):
-            rows[h] = (array("i", j32[s:s + c].tobytes()), array("d", v64[s:s + c].tobytes()))
+            js, vs = array("i"), array("d")
+            js.frombytes(jb[4 * s:4 * (s + c)])
+            vs.frombytes(vb[8 * s:8 * (s + c)])
+            rows[h] = (js, vs)
         self.rows = rows
         self.n = int(len(i))
 
