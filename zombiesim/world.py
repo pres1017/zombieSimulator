@@ -256,16 +256,23 @@ class RoadIndex:
 
     def __init__(self, node_x, node_y, e_u, e_v, e_len, step: float = 40.0):
         self.node_x, self.node_y, self.e_u, self.e_v = node_x, node_y, e_u, e_v
-        xs, ys, es = [], [], []
-        for e in range(len(e_u)):
-            u, v = int(e_u[e]), int(e_v[e])
-            k = max(2, int(float(e_len[e]) / step) + 1)
-            t = np.linspace(0.0, 1.0, k)
-            xs.append(node_x[u] + (node_x[v] - node_x[u]) * t)
-            ys.append(node_y[u] + (node_y[v] - node_y[u]) * t)
-            es.append(np.full(k, e, np.int32))
-        self.tree = cKDTree(np.column_stack([np.concatenate(xs), np.concatenate(ys)]))
-        self.es = np.concatenate(es)
+        # Points every `step` metres along each edge, all edges at once. The same numbers as
+        # np.linspace(0, 1, k) per edge (index times 1 / (k - 1), the last set to 1) and the same
+        # arithmetic in the same types, so the index is the one a loop over the edges builds.
+        n_e = len(e_u)
+        u, v = np.asarray(e_u, np.int64), np.asarray(e_v, np.int64)
+        k = np.maximum(2, (np.asarray(e_len, np.float64) / step).astype(np.int64) + 1)
+        es = np.repeat(np.arange(n_e, dtype=np.int32), k)
+        start = np.cumsum(k) - k
+        local = np.arange(len(es), dtype=np.int64) - np.repeat(start, k)
+        t = local.astype(np.float64) * np.repeat(1.0 / (k - 1).astype(np.float64), k)
+        t[start + k - 1] = 1.0
+        ue, ve = np.repeat(u, k), np.repeat(v, k)
+        nx, ny = np.asarray(node_x), np.asarray(node_y)
+        xs = nx[ue] + (nx[ve] - nx[ue]) * t
+        ys = ny[ue] + (ny[ve] - ny[ue]) * t
+        self.tree = cKDTree(np.column_stack([xs, ys]))
+        self.es = es
 
     def nearest(self, x: float, y: float):
         """(edge, px, py, t), t running 0..1 from e_u to e_v."""
