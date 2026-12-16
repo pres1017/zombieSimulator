@@ -313,9 +313,16 @@ function archDetails(i, A, pts) {
       const [x, y] = at(flen * 0.18, d / 2);
       add(boxFaces(x, y, tx, ty, w, d / 2, 3.8, 4.2, [236, 236, 232], [222, 222, 218]), x, y);
       post(flen * 0.18 - w + 0.3, d - 0.3, 3.8, [200, 200, 196]); post(flen * 0.18 + w - 0.3, d - 0.3, 3.8, [200, 200, 196]);
-      roofUnits(4, [190, 192, 194]);
-      A.sign = { along: -flen * 0.18, z: A.eave - 1.4, w: Math.min(9, flen * 0.4), h: 1.1, col: [236, 236, 232], mark: "cross", text: "HOSPITAL" };
+      // the plant on the roof grows with the building: air handlers, and a lift motor room or two
+      const big = (F.u1 - F.u0) * (F.v1 - F.v0);
+      roofUnits(Math.min(14, 4 + Math.floor(big / 900)), [190, 192, 194]);
+      for (let k = 0; k < Math.min(3, Math.floor(big / 2500)); k++) {
+        const [x, y] = F.W(F.u0 + (F.u1 - F.u0) * (0.3 + 0.4 * hsh(i, 96 + k)), F.v0 + (F.v1 - F.v0) * (0.3 + 0.4 * hsh(i, 98 + k)));
+        add(boxFaces(x, y, F.ax, F.ay, 2.6, 2.0, A.eave, A.eave + 3.0, [206, 206, 200], [184, 186, 186]), x, y);
+      }
+      A.sign = { along: -flen * 0.18, z: A.eave - 1.9, w: Math.min(16, flen * 0.35), h: 1.6, col: [236, 236, 232], mark: "cross", text: "HOSPITAL" };
       A.helipad = F.u1 - F.u0 > 40;
+      A.roofCross = F.u1 - F.u0 > 25;                                 // read from the air: a red cross on the roof
       break;
     }
     case "clinic":
@@ -328,7 +335,7 @@ function archDetails(i, A, pts) {
       break;
     case "grocery":
       A.sign = { along: 0, z: 3.6, w: Math.min(14, flen * 0.6), h: 1.2, col: A.accent, text: "GROCERY" };
-      roofUnits(4); box(flen * 0.38, 3, 1.4, 1.2, 0, 1.3, [120, 124, 120]);   // a dumpster round the side
+      roofUnits(Math.min(10, 4 + Math.floor((F.u1 - F.u0) * (F.v1 - F.v0) / 700))); box(flen * 0.38, 3, 1.4, 1.2, 0, 1.3, [120, 124, 120]);   // a dumpster round the side
       break;
     case "store": case "gunshop": case "restaurant":
       A.sign = { along: 0, z: 3.3, w: Math.min(9, flen * 0.55), h: 0.9, col: A.accent || pickC(C.sign, i, 33), text: kind === "gunshop" ? "GUNS" : kind === "restaurant" ? "CAFE" : null };

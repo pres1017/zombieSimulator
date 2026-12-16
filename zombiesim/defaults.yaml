@@ -53,6 +53,17 @@ time:
 # in under escort); a brutal strain loose across the state takes Texas down with it.
 # what keeps a county fed while the world works (supplies.py)
 # after the outbreak: the all clear, relief trucks, the Guard, doctors, enclaves standing down (recovery.py)
+restore:                     # opt-in (story task 12): people back inside a broken-into building mend it (restore.py)
+  on: false
+  min_hands: 2                # grown-ups able to work, inside
+  min_skill: 4.0              # the handiest of them: mechanic skill at least this
+  min_food_days: 2.0          # food there for everyone inside for this many days
+  hours: 4                    # the work, hammering all the while
+  cooldown_days: 1.0          # after a failure, before they try again
+  p_base: 0.55                # the chance the work holds at min_skill...
+  p_per_skill: 0.07           # ...and this much more per point of skill above it
+  hp_frac: 0.7                # the walls afterwards, as a share of their first strength
+
 recovery:
   enabled: true
   min_days: 5

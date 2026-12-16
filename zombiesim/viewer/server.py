@@ -74,7 +74,8 @@ HEADLINE_KINDS = {"refuge_fell", "refuge_toll", "turned_outside", "route_inciden
                   "walked_out", "locked_away", "exiled", "turned_back", "generator_dry", "lure", "breach",
                   "radio_help", "confess", "isolate", "lifts", "raid_end", "raid_turn_back",
                   "outside", "storm", "blackouts", "plant_off", "plant_on", "water_back", "outside_staff",
-                  "fuel_delivery", "quit_post", "all_clear", "sweep", "stand_down", "off_watch"} | MOOD_KINDS | (COMBAT_KINDS - {"sniped", "scratched", "held_off"})
+                  "fuel_delivery", "quit_post", "all_clear", "sweep", "stand_down", "off_watch",
+                  "restored", "restore_failed"} | MOOD_KINDS | (COMBAT_KINDS - {"sniped", "scratched", "held_off"})
 # utility and outside-world events: their note is the headline (with the person's name first, if any)
 NOTE_KINDS = {"outside", "storm", "blackouts", "plant_off", "plant_on", "water_back", "outside_staff",
               "fuel_delivery", "quit_post"}
@@ -425,6 +426,8 @@ class Run:
             if b in self._breaches:
                 return  # the first breach starts the visual aging clock
             self._breaches.add(b)
+        if k == "restored":
+            self._breaches.discard(b)             # mended (restore.py): a later breach is news again
         if k == "clear" and e.get("left") != 0:
             return
         if k == "trade" and e.get("outcome") != "traded":
@@ -441,7 +444,7 @@ class Run:
             q = """SELECT j FROM ev WHERE id > ? AND id <= ? AND
                    k IN ('drive','abandon_car','escaped','returned','bitten_outside','turned_outside',
                          'turned','rose','start','enclave','group_end','refuge_named','refuge_fell','refuge_toll',
-                         'refuge_closed','harvest_start','harvest_end','breach','clear','trade')
+                         'refuge_closed','harvest_start','harvest_end','breach','clear','trade','restored')
                    ORDER BY id"""
             for (j,) in db.execute(q, (self._map_id, last)):
                 e = json.loads(j)
@@ -887,6 +890,8 @@ class Run:
             return f"{nm(e.get('b'))} sends {nm(e['a'])} away after a bite."
         if k == "confess":
             return f"{nm(e['a'])} confesses a bite to {nm(e.get('b'))}."
+        if k in ("restored", "restore_failed", "restore_start"):
+            return self.caption(e, "")
         if k == "isolate":
             return self.caption(e, "")            # stories.caption says it; "" so caption does not ask headline again
         if k == "turned_back":

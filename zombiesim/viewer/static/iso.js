@@ -396,6 +396,15 @@ function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
       for (const fc of R.faces) if (faceVisible(fc.n)) { fc.p.forEach((q, j) => { const v = P(q[0], q[1], q[2]); if (j) g.lineTo(v[0], v[1]); else g.moveTo(v[0], v[1]); }); g.closePath(); }
       g.stroke();
     }
+    if (R.roofCross && s > 0.4) {
+      // a white square with a red cross, painted on the roof away from the helipad
+      const F = R.F, L = Math.min(9, (F.u1 - F.u0) * 0.09), u = F.u0 + Math.max(L * 1.6, (F.u1 - F.u0) * 0.22), v = (F.v0 + F.v1) / 2;
+      const quad = (u0, u1, v0, v1) => [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([a, b]) => { const w = F.W(a, b); return P(w[0], w[1], R.eave + 0.05); });
+      poly(g, quad(u - L, u + L, v - L, v + L)); g.fillStyle = litRGB([236, 236, 230], 1); g.fill();
+      g.fillStyle = litRGB([196, 38, 36], 1);
+      poly(g, quad(u - L * 0.75, u + L * 0.75, v - L * 0.25, v + L * 0.25)); g.fill();
+      poly(g, quad(u - L * 0.25, u + L * 0.25, v - L * 0.75, v + L * 0.75)); g.fill();
+    }
     if (R.helipad && s > 1.5) {
       const [x, y] = R.F.W(R.F.u1 - 12, 0), c = P(x, y, R.eave), r = 6 * s;
       g.strokeStyle = litRGB([236, 236, 230], 1); g.lineWidth = Math.max(1, 0.3 * s);

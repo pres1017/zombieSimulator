@@ -107,8 +107,9 @@ function makeLook(id, zid) {
   if (zid == null) return L;
   // one of the dead: the same clothes and hair, the colour gone out of them, torn and stained
   const z = zid, rot = 0.6 + 0.3 * hsh(z, 65), mix = (c, d, u) => c.map((v, j) => v + (d[j] - v) * u);
-  L.skin = mix(L.skin, [150, 158, 132], rot);
-  for (const part of ["shirt", "pants", "coat", "vest", "apron", "pack", "overalls", "plaid"]) if (L[part]) L[part] = mix(L[part], [92, 88, 78], 0.45).map((v) => v * 0.82);
+  // darker than the living in value as well as hue, so the two still read apart in grey and at night
+  L.skin = mix(L.skin, [118, 128, 100], rot);
+  for (const part of ["shirt", "pants", "coat", "vest", "apron", "pack", "overalls", "plaid"]) if (L[part]) L[part] = mix(L[part], [92, 88, 78], 0.45).map((v) => v * 0.7);
   if (L.hat && hsh(z, 250) < 0.6) L.hat = null;
   L.hair = mix(L.hair, [84, 82, 76], 0.35);
   L.glasses = L.glasses && hsh(z, 251) < 0.3;

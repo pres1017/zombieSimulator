@@ -42,6 +42,7 @@ from .rule import Rule
 from .sound import Field
 from .traffic import Traffic, Vehicles
 from .recovery import Recovery
+from .restore import Restore
 from .supplies import Supplies
 from .utilities import Utilities
 from .world import Router
@@ -243,6 +244,7 @@ class Sim:
         self._dry: dict[int, dict] = {}          # person -> {building: tick} where they found nothing to take
         self.supplies = Supplies(self)
         self.recovery = Recovery(self)
+        self.restore = Restore(self)              # opt-in (restore.on): mending broken-into buildings
         if self.out_dir:
             w.save(self.out_dir)
             self._write_people()
@@ -418,6 +420,7 @@ class Sim:
             "water_fail_day": util["water_fail_day"], "utilities": util,
             "alert": self.clock_str(self.alert_tick) if self.alert_tick >= 0 else None,
             "strain": getattr(self, "strain", None),
+            **({"restore": self.restore.summary()} if getattr(self, "restore", None) is not None and self.restore.on else {}),
         }
 
     def _write_progress(self, running: bool, tick: int) -> None:
@@ -2712,6 +2715,9 @@ class Sim:
             self.mood.talk()
         if self.door_holders:
             self._doors()
+        rs = getattr(self, "restore", None)       # a checkpoint from before it existed has none
+        if rs is not None and rs.on and self.tick % 12 == 5:
+            rs.hourly()
         self.intents.step()
         self.scout.step()
         self.news.step()

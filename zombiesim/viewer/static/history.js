@@ -31,6 +31,7 @@ async function loadHistory() {
     else if (k === "refuge_named" || k === "enclave") { if (!open.has(b)) { const span = [t, null, k === "enclave" ? "enclave" : "refuge"]; P0.hold.push(span); open.set(b, span); } }
     else if (k === "refuge_fell" || k === "refuge_closed" || k === "group_end") { const sp = open.get(b); if (sp) { sp[1] = t; open.delete(b); } }
     else if (k === "clear") { if (P0.clear == null) P0.clear = t; }
+    else if (k === "restored") { (P0.mended || (P0.mended = [])).push(t); }
   }
   S.hist = { scars, vac, byB, pl };
   S.bstate = new Map(); S.bstateT = -1;
@@ -48,6 +49,7 @@ function bState(i) {
   let deaths = 0, lastDeath = -1;
   if (sc) for (const s of sc) { if (s[0] > t) break; if (s[3] !== 0) { deaths++; lastDeath = s[0]; } }
   const breach = P0 && P0.breach != null && P0.breach <= t ? P0.breach : null;
+  const mended = !!(P0 && P0.mended && breach != null && P0.mended.some((m) => m >= breach && m <= t));   // restore.py
   const occ = S.hasB ? A.bocc[i] : 0;
   const vac = vt != null && vt <= t ? vt : null;
   let settle = null, settleDays = 0;
@@ -56,9 +58,9 @@ function bState(i) {
   // left: nobody in it now, and either its people are all gone or it was broken into
   const since = Math.max(vac ?? -1, breach ?? -1, lastDeath);
   const aband = !occ && !settle && (vac != null || hurt) && since >= 0 ? (t - since) / tpd : null;
-  const reocc = !!occ && (vac != null || breach != null) && !settle;
+  const reocc = (!!occ || mended) && (vac != null || breach != null) && !settle;
   st = {
-    breach: breach != null, deaths, settle, settleDays, aband, reocc,
+    breach: breach != null, deaths, settle, settleDays, aband: mended && !occ ? null : aband, reocc, mended,
     cleared: P0 && P0.clear != null && P0.clear <= t,
     // windows out: a share for each death inside, more once the door went in
     broken: Math.min(0.7, deaths * 0.08 + (breach != null ? 0.25 : 0)),

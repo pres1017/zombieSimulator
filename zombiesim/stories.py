@@ -94,6 +94,15 @@ def caption(e: dict, nm, building, place=None, male=None, former=None) -> str | 
         return f"{who} is in charge of {e.get('size')} people at {bld}."
     if k == "gate_policy":
         return f"{who} tightens who gets through the gate at their shelter."
+    if k == "restore_start":
+        n = len(e.get("people") or [])
+        return f"{who} and {n - 1} other{'s' if n != 2 else ''} set to work rehanging and boarding the broken door{' of ' + bld if bld else ''}."
+    if k == "restored":
+        return f"{who}'s crew gets {bld or 'the place'} whole again: the door hung, the walls boarded."
+    if k == "restore_failed":
+        why = e.get("why") or ""
+        return f"The work on {bld or 'the door'} stops: {why}." if why != "the work did not hold" else \
+            f"The work on {bld or 'the door'} does not hold; it is still open to them."
     return None
 
 
@@ -182,7 +191,7 @@ def fate_text(name: str, f: dict, clock, nm=None) -> str:
 # extended as a live run grows (StoryIndex.add). Details are told on demand from the events they point to.
 PLACE_KINDS = {"enclave", "breach", "refuge_named", "refuge_fell", "refuge_toll", "refuge_closed", "horde_siege", "split",
                "took_in", "refused", "warned_off", "shot_stranger", "group_formed", "stand_down", "clear", "raid", "reached_refuge",
-               "help", "led_out", "radio_help", "rules", "gate_policy"}
+               "help", "led_out", "radio_help", "rules", "gate_policy", "restore_start", "restored", "restore_failed"}
 SITE_HARM = {"bitten", "death", "turned"}
 MOMENT_KINDS = {"led_out", "isolate", "locked_away", "exiled"}
 GROUP_KINDS = {"group_formed", "new_leader", "succession", "split", "group_end", "group_leave", "enclave", "raid",
@@ -200,7 +209,7 @@ PERSON_W = {"help": 8, "led_out": 4, "held_door": 18, "decoy": 20, "isolate": 6,
             "turned_outside": 15, "returned": 9, "escaped": 5, "enclave": 6, "raid": 6, "found_child": 5, "special_down": 14,
             "mistaken": 12, "raid_repelled": 10, "went_to_turned": 12, "sat_with": 8, "refuge_fell": 6, "radio_help": 5,
             "bunker": 4, "lure": 2, "harvest_start": 3, "challenge": 8, "succession": 5, "split": 6, "breakdown": 5,
-            "together": 4, "guilt": 4, "grief": 3, "walk_out": 5}
+            "together": 4, "guilt": 4, "grief": 3, "walk_out": 5, "restored": 8}
 
 
 class StoryIndex:
@@ -455,6 +464,12 @@ class Teller:
             scenes.append(self.scene("Afterward", acts))
             people |= hour | day
         # after: shelter again, or not
+        mended = [(eid, e) for eid, e in after if e["k"] == "restored"]
+        if mended:
+            eid, e = mended[0]
+            scenes.append(self.scene("Mended", [self.act(e["t"], "restored", f"{nm(e['a'])} and {len(e.get('people') or []) - 1} "
+                                                         f"others rehang and board the door; {name} can be held again.", b,
+                                                         subject=e["a"], shot="exterior", eid=eid)]))
         again = [(eid, e) for eid, e in after if e["k"] in ("enclave", "took_in", "group_formed", "stand_down", "clear", "reached_refuge")
                  and e["t"] > (tb or 0) + 287]
         if again:
