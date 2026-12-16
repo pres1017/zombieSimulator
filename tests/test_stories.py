@@ -142,3 +142,27 @@ def test_headlines_say_isolation_and_enclaves_in_plain_words(tmp_path):
     assert hs["isolate"]["text"].startswith("Nora Nurse knows what the bite means")
     assert "skill" in hs["enclave"]["text"]                       # analytical keeps the sim's numbers
     assert "skill" not in hs["enclave"]["cap"] and hs["enclave"]["cap"].startswith("Pat Crowd30 is in charge of 20 people")
+
+
+def test_place_story_tells_every_break_in_and_repair_in_time_order(tmp_path):
+    m = fx.MARKET
+    events = [
+        {"t": 10, "k": "breach", "bld": m, "pressure": 3, "occupants": [fx.A, fx.B, fx.C, fx.D], "n_inside": 4, "name": "BigMart"},
+        {"t": 30, "k": "restore_start", "a": fx.A, "bld": m, "people": [fx.A, fx.B]},
+        {"t": 33, "k": "restore_failed", "a": fx.A, "bld": m, "why": "the undead came"},
+        {"t": 40, "k": "restore_start", "a": fx.A, "bld": m, "people": [fx.A, fx.B]},
+        {"t": 88, "k": "restored", "a": fx.A, "bld": m, "people": [fx.A, fx.B], "hours": 4.0},
+        {"t": 100, "k": "breach", "bld": m, "pressure": 9, "occupants": fx.CROWD[:6], "n_inside": 6, "name": "BigMart"},
+        {"t": 500, "k": "restored", "a": fx.C, "bld": m, "people": [fx.C], "hours": 4.0},
+        {"t": 700, "k": "breach", "bld": m, "pressure": 2, "occupants": [fx.D, fx.CHILD], "n_inside": 2, "name": "BigMart"},
+    ]
+    r = Run(fx.build(tmp_path / "run", events, ticks=800), follow=False)
+    rec = r.story_json(f"place:{m}")
+    assert rec["outcomes"]["inside"] == 6                                  # the biggest break-in is the one told in full
+    scenes = {s["title"]: [a["text"] for a in s["acts"]] for s in rec["scenes"]}
+    assert any("break in once already" in t and "4 people" in t for t in scenes["Holding on"])
+    assert any("Amy Able and 1 other rehang" in t and "after 1 try that failed: the undead came" in t for t in scenes["Holding on"])
+    assert any("Cal Carter rehangs and boards the door" in t for t in scenes["Mended"])
+    assert any("break in again" in t and "2 people" in t for t in scenes["Mended"])
+    ts = [a["t"] for a in _acts(rec)]
+    assert ts == sorted(ts)

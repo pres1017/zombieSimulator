@@ -16,6 +16,8 @@ field), a breach names the sound that drew the undead only when the log ties the
 """
 from __future__ import annotations
 
+from collections import Counter
+
 from .miner import in_room
 
 # one person, one tick, a group of events that say the same thing: the first is kept
@@ -374,8 +376,9 @@ class Teller:
             acts = []
             if groups:
                 n = len({m for e in groups for m in e.get("members") or []})
-                acts.append(self.act(groups[0]["t"], "gather", f"{len(groups)} group{'s' if len(groups) > 1 else ''} of "
-                                     f"{n} people take shelter at {name}" + (f" by {cl(groups[-1]['t'])}." if len(groups) > 1 else "."),
+                text = (f"{len(groups)} groups, {n} people in all, take shelter at {name} by {cl(groups[-1]['t'])}." if len(groups) > 1
+                        else f"A group of {n} {'person' if n == 1 else 'people'} takes shelter at {name}.")
+                acts.append(self.act(groups[0]["t"], "gather", text,
                                      b, shot="exterior", eid=formed[0][0]))
             for e in [e for _, e in formed if e["k"] == "refuge_named"][:1]:
                 acts.append(self.act(e["t"], "refuge_named", f"The broadcast names {name} as a shelter.", b, shot="exterior"))
@@ -411,7 +414,17 @@ class Teller:
                                      + (f" up to {cl(took[-1]['t'])}." if len(took) > 1 else "."), b, shot="exterior"))
             if refused:
                 acts.append(self.act(refused[0]["t"], "refused", f"{len(refused)} turned away at the door.", b, shot="exterior"))
-            scenes.append(self.scene("Holding on", acts[:6]))
+            acts = acts[:6]
+        else:
+            acts = []
+        # earlier break-ins and the repairs that followed them, so the big one is not told as the first
+        for eid, e in breaches:
+            if main and e["t"] < tb:
+                acts.append(self.act(e["t"], "breach", f"The undead break in once already, {cl(e['t'])}, with {e.get('n_inside')} "
+                                     "people inside.", b, shot="cutaway", eid=eid))
+        acts += self._mends([(eid, e) for eid, e in before], b, name)
+        if acts:
+            scenes.append(self.scene("Holding on", acts))
         # the undead gather; the log says what drew them. Who held the place after they came is told with the breach.
         sieges = [(eid, e) for eid, e in before if e["k"] == "horde_siege"]
         t_siege = sieges[-1][1]["t"] if sieges else None
@@ -426,7 +439,7 @@ class Teller:
             why = (f"; the log ties {d.get('n')} of them to {nm(d['by'])}'s {d.get('sound', 'noise')}s" if d.get("by") is not None
                    else "")
             scenes.append(self.scene("The undead gather", [self.act(e["t"], "siege", f"{e.get('n')} of the undead gather at "
-                                                            f"{name}'s walls with {e.get('inside')} people inside{why}.", b,
+                                                            f"the walls of {name} with {e.get('inside')} people inside{why}.", b,
                                                             shot="neighborhood", eid=eid)]))
         outcomes = {}
         people = set()
@@ -458,35 +471,55 @@ class Teller:
                         "inside": e.get("n_inside"), "pressure": e.get("pressure")}
             acts = []
             if hour:
-                acts.append(self.act(tb + 11, "bitten", f"In the first hour, {len(hour)} people are bitten at {name}.", b, shot="cutaway"))
+                acts.append(self.act(tb + 11, "bitten", f"In the first hour, {len(hour)} {'person is' if len(hour) == 1 else 'people are'} bitten at {name}.", b, shot="cutaway"))
             if day:
-                acts.append(self.act(min(self.upto, tb + 287), "deaths", f"In the day after the breach, {len(day)} people die there"
-                                     " (some of them among the bitten).", b, shot="exterior"))
+                acts.append(self.act(min(self.upto, tb + 287), "deaths", f"In the day after the breach, {len(day)} "
+                                     + ("person dies there." if len(day) == 1 else "people die there (some of them among the bitten)."), b, shot="exterior"))
             scenes.append(self.scene("Afterward", acts))
             people |= hour | day
         # after: shelter again, or not
-        mended = [(eid, e) for eid, e in after if e["k"] == "restored"]
-        if mended:
-            eid, e = mended[0]
-            scenes.append(self.scene("Mended", [self.act(e["t"], "restored", f"{nm(e['a'])} and {len(e.get('people') or []) - 1} "
-                                                         f"others rehang and board the door; {name} can be held again.", b,
-                                                         subject=e["a"], shot="exterior", eid=eid)]))
+        # after: mended, sheltered in again, broken into again, told in one scene in time order
+        acts = self._mends(after, b, name)
         again = [(eid, e) for eid, e in after if e["k"] in ("enclave", "took_in", "group_formed", "stand_down", "clear", "reached_refuge")
                  and e["t"] > (tb or 0) + 287]
+        later = [(eid, e) for eid, e in breaches if main and e["t"] > tb]
         if again:
             eid, e = again[0]
             who = f"{nm(e['a'])} and others" if isinstance(e.get("a"), int) else "People"
-            scenes.append(self.scene("Again", [self.act(e["t"], "again", f"{who} shelter at {name} again, {cl(e['t'])}.", b,
-                                                         subject=e.get("a"), shot="exterior", eid=eid)]))
+            acts.append(self.act(e["t"], "again", f"{who} shelter at {name} again, {cl(e['t'])}.", b,
+                                 subject=e.get("a"), shot="exterior", eid=eid))
         elif main:
-            scenes.append(self.scene("Again", [self.act(self.upto, "empty", f"Nobody is recorded sheltering at {name} again "
-                                                        f"(to {cl(self.upto)}).", b, shot="exterior")]))
+            acts.append(self.act(self.upto, "empty", f"Nobody is recorded sheltering at {name} again (to {cl(self.upto)}).", b,
+                                 shot="exterior"))
+        for eid, e in later[:3]:
+            acts.append(self.act(e["t"], "breach", f"The undead break in again, {cl(e['t'])}, with {e.get('n_inside')} "
+                                 "people inside.", b, shot="cutaway", eid=eid))
+        if acts:
+            scenes.append(self.scene("Mended" if any(a["k"] == "restored" for a in acts) else "Again", acts))
         x, y = self.bxy(b)
         summ = (f"{outcomes.get('inside')} inside when the undead broke in, {cl(tb)}." if main else
                 f"{len(pl['ev'])} recorded moments.")
         return self.record(f"place:{b}", "places", name[:1].upper() + name[1:], scenes, summ,
                            {"buildings": [b], "people": sorted(people)[:60]}, {"b": b, "x": x, "y": y}, outcomes,
                            [eid for eid, _ in evs][:200])
+
+    def _mends(self, evs, b, name):
+        """Acts for the repairs among evs: each crew that got the place whole again, with the tries that failed before it."""
+        acts, failed = [], []
+        for eid, e in evs:
+            if e["k"] == "restore_failed":
+                failed.append(e.get("why") or "")
+            elif e["k"] == "restored" and len(acts) < 3:
+                n = len(e.get("people") or []) - 1
+                tries = ""
+                if failed:
+                    why = ", ".join(f"{w} ({c})" if c > 1 else w for w, c in Counter(failed).most_common())
+                    tries = f" after {len(failed)} tr{'y' if len(failed) == 1 else 'ies'} that failed: {why}"
+                acts.append(self.act(e["t"], "restored", f"{self.nm(e['a'])}" + (f" and {n} other{'s' if n != 1 else ''}" if n > 0 else "")
+                                     + (" rehang and board" if n > 0 else " rehangs and boards") + f" the door{tries}; {name} can be held again.", b,
+                                     subject=e["a"], shot="exterior", eid=eid))
+                failed = []
+        return acts
 
     # ---------------------------------------------------------------- a group
     def group(self, gid) -> dict | None:
