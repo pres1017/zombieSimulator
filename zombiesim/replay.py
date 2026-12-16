@@ -74,6 +74,9 @@ class _Hasher:
         elif isinstance(v, cKDTree):
             h.update(b"kdtree;")                       # a lookup over these points: the points are the state
             self.feed(h, np.asarray(v.data), path)
+        elif hasattr(type(v), "__replay__"):
+            h.update(f"{type(v).__qualname__}:replay;".encode())   # its logical state, not its layout
+            self.feed(h, v.__replay__(), path)
         elif isinstance(v, np.random.Generator):
             h.update(json.dumps(v.bit_generator.state, sort_keys=True, default=str).encode())
         elif isinstance(v, np.random.RandomState):
