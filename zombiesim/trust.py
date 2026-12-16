@@ -146,7 +146,7 @@ def trust_arrays(t, N: int):
         o = np.lexsort((j, i))
         return i[o], j[o], vals[o]
     st = t.__getstate__()
-    return np.repeat(st["holders"].astype(np.int64), st["counts"]), st["js"].astype(np.int64), st["vals"]
+    return np.repeat(st["holders"].astype(np.int64), st["counts"]), st["js"].astype(np.int64), st["vals"].astype(np.float64)
 
 
 def has_pair(t, i, j, N: int) -> bool:

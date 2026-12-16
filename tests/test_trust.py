@@ -204,4 +204,7 @@ def test_an_old_checkpoint_loads_with_its_trust_converted(tmp_path):
     assert isinstance(sim2.social.trust, TrustStore) and len(sim2.social.trust) == 50
     assert all(np.array_equal(x, y) for x, y in zip(trust_arrays(sim2.social.trust, so.N), trust_arrays(ref, so.N)))
     assert sim2.social.get(3, 4) == ref[3 * so.N + 4]
+    # the replay digest names the same logical state in either form
+    sim.social.trust = ref
+    assert replay.flat_state(sim)["social.trust"] == replay.flat_state(sim2)["social.trust"]
     sim.log.close()
