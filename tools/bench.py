@@ -212,6 +212,7 @@ def cmd_run(a):
             if at == a.ticks and at not in saves:
                 break
             ck = out / f"ck_{at}.pkl.gz"
+            tr.m.setdefault("events_at_save", {})[str(at)] = int(sim.log.n)   # lines logged before the save
             _, peak0 = rss_mib()
             t = time.perf_counter()
             checkpoint.save(sim, ck)
@@ -241,7 +242,8 @@ def cmd_run(a):
             lines += replay.read_events(p)
         tr.m["events"] = {"sha256": replay.events_sha256(lines), "lines": len(lines)}
         for at in saves:
-            after = [x for x in lines if replay._tick(x) >= at]
+            # what was logged after the save (a tick's first lines can come before it: the day's summary)
+            after = lines[tr.m["events_at_save"][str(at)]:]
             tr.m["events"][f"after_{at}"] = {"sha256": replay.events_sha256(after), "lines": len(after)}
         tr.m["state_digest_end"] = replay.state_digest(sim)
         tr.m["rng_end"] = replay.rng_states(sim)
