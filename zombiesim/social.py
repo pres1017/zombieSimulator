@@ -10,6 +10,7 @@ has a gate policy.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass, field
 
 import math
@@ -19,6 +20,7 @@ import numpy as np
 from . import constants as K
 
 from .gunfight import skirmish
+from .trust import TrustStore
 from .constants import (A_FOLLOW, A_GUARD, A_RAID, A_STAY, M_VEHICLE, B_DEPOT, B_FARMHOUSE, B_GROCERY, B_HOSPITAL,
                         B_PHARMACY, B_SHERIFF, B_CABIN, D_HUMAN, J_DEPUTY, M_INSIDE, RESIDENTIAL, Z_CONTAINED, Z_PRESS)
 
@@ -91,7 +93,7 @@ class Social:
         self.sim = sim
         H = sim.H
         self.N = H.n
-        self.trust: dict[int, float] = {}
+        self.trust = TrustStore()                  # i's trust in j, for every pair ever adjusted (trust.py)
         self.groups: dict[int, Group] = {}
         self.next_gid = 0
         self.safe_places: dict[int, dict] = {}   # building -> {"kind", "gid", "skills"}
@@ -119,9 +121,12 @@ class Social:
         self.base_known.setdefault(-1, set()).update(b for b in seat_known if int(wb["type"][b]) in public)
         self.radio_pairs: set[tuple[int, int]] = set()
 
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        if isinstance(self.trust, dict):            # a checkpoint from before trust.py: {i * N + j: value}
+            self.trust = TrustStore.from_dict(self.trust, self.N)
+
     # ------------------------------------------------------------ trust
-    def _key(self, i: int, j: int) -> int:
-        return i * self.N + j
 
     def base_trust(self, i: int, j: int) -> float:
         H = self.sim.H
@@ -134,8 +139,13 @@ class Social:
         return self.default
 
     def get(self, i: int, j: int) -> float:
-        v = self.trust.get(self._key(i, j))
-        return self.base_trust(i, j) if v is None else v
+        r = self.trust.rows.get(i)                 # TrustStore.get, inlined: this is called very often
+        if r is not None:
+            js = r[0]
+            k = bisect_left(js, j)
+            if k < len(js) and js[k] == j:
+                return r[1][k]
+        return self.base_trust(i, j)
 
     def adjust(self, i: int, j: int, delta: float, why: str, quiet: bool = False) -> None:
         if i == j:
@@ -143,7 +153,7 @@ class Social:
         H = self.sim.H
         old = self.get(i, j)
         new = float(np.clip(old + delta * float(H.trust_rate[i]), 0.0, 10.0))
-        self.trust[self._key(i, j)] = new
+        self.trust.put(i, j, new)
         drop = old - new
         if drop > 0:
             k = (i, j)

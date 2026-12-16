@@ -79,12 +79,14 @@ def pickled_parts(sim) -> dict:
 def trust_census(sim) -> dict:
     so, H = sim.social, sim.H
     N = so.N
+    from zombiesim.trust import trust_arrays
     t = so.trust
-    keys = np.fromiter(t.keys(), np.int64, len(t))
-    vals = np.fromiter(t.values(), np.float64, len(t))
-    i, j = keys // N, keys % N
+    i, j, vals = trust_arrays(t, N)
+    keys = i * N + j
+    tb = dict_bytes(t) if isinstance(t, dict) else {"entries": len(t), "retained_mb": round(t.nbytes() / 1e6, 2),
+                                                      "bytes_per_entry": round(t.nbytes() / max(1, len(t)), 1)}
     out = {"tick": int(sim.tick), "day": round(sim.tick / sim.ticks_per_day, 2), "N": int(N),
-           "trust": dict_bytes(t), "drops": dict_bytes(getattr(so, "_drops", {})),
+           "trust": tb, "drops": dict_bytes(getattr(so, "_drops", {})),
            "bonds": dict_bytes(so.bonds), "known": dict_bytes(H.known),
            "known_places_total": int(sum(len(s) for s in H.known.values()))}
     if len(t):
@@ -112,6 +114,7 @@ def trust_census(sim) -> dict:
 
 def watch(sim, ticks: int) -> dict:
     """Step on, counting every trust write (new key or update, and why) and every read."""
+    from zombiesim.trust import has_pair
     so = sim.social
     cls = type(so)
     new, upd = collections.Counter(), collections.Counter()
@@ -121,14 +124,14 @@ def watch(sim, ticks: int) -> dict:
 
     def adjust(self, i, j, delta, why, quiet=False):
         if i != j:
-            k = self._key(i, j)
-            (upd if k in self.trust else new)[why] += 1
+            k = (int(i), int(j))
+            (upd if has_pair(self.trust, i, j, self.N) else new)[why] += 1
             touched.add(k)
         return orig_adjust(self, i, j, delta, why, quiet)
 
     def get(self, i, j):
-        k = self._key(i, j)
-        reads["stored" if k in self.trust else "base"] += 1
+        k = (int(i), int(j))
+        reads["stored" if has_pair(self.trust, i, j, self.N) else "base"] += 1
         touched.add(k)
         return orig_get(self, i, j)
     cls.adjust, cls.get = adjust, get
@@ -139,7 +142,7 @@ def watch(sim, ticks: int) -> dict:
             sim.step()
     finally:
         cls.adjust, cls.get = orig_adjust, orig_get
-    stored_touched = sum(1 for k in touched if k in so.trust)
+    stored_touched = sum(1 for i, j in touched if has_pair(so.trust, i, j, so.N))
     return {"ticks": ticks, "wall_s": round(time.perf_counter() - t0, 1), "entries_before": n0, "entries_after": len(so.trust),
             "new_by_reason": dict(new.most_common(25)), "updates_by_reason": dict(upd.most_common(25)),
             "reads": dict(reads), "share_of_entries_touched": round(stored_touched / max(1, len(so.trust)), 3)}
