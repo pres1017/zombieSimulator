@@ -126,3 +126,57 @@ def test_a_resume_can_change_the_cache_size(tmp_path):
         pickle.dump((meta, s), f)
     _, s2 = checkpoint.load(old)
     assert s2.router.max_cache == 2500
+
+
+# ------------------------------------------------------------ checkpoints leave the trees out
+def _busy_router(sim, size=150):
+    r = Router(sim.world, size)
+    _answers(r, _trips(sim.world))
+    r.set_blocked(int(np.flatnonzero(sim.world.e_class >= 0)[7]), True)
+    _answers(r, _trips(sim.world, seed=4))
+    return r
+
+
+def test_a_saved_router_leaves_its_trees_behind_and_keeps_the_rest(sim):
+    r = _busy_router(sim)
+    n, keys = len(r._cache), list(r._cache)
+    assert n > 0
+    r2 = pickle.loads(pickle.dumps(r, protocol=pickle.HIGHEST_PROTOCOL))
+    assert list(r._cache) == keys                        # the live one is untouched
+    assert len(r2._cache) == 0 and r2.max_cache == r.max_cache and r2.version == r.version
+    assert (r2.blocked == r.blocked).all()
+    assert r2.w.n_nodes == r.w.n_nodes
+    trips = _trips(sim.world, seed=5)
+    assert _answers(r2, trips) == _answers(r, trips)
+    trees = len(pickle.dumps(r._cache))
+    assert len(pickle.dumps(dict(r.__dict__))) - len(pickle.dumps(r)) >= 0.9 * trees   # the old way held the trees
+
+
+def test_a_save_from_before_still_loads(sim):
+    r = _busy_router(sim)
+    legacy = dict(r.__dict__)                            # what a save from before this held: the trees, no setting
+    legacy.pop("max_cache")
+    r3 = Router.__new__(Router)
+    r3.__setstate__(legacy)                              # trees and no setting: the trees go, 2,500 kept
+    assert len(r3._cache) == 0 and r3.max_cache == 2500
+    trips = _trips(sim.world, seed=6)
+    assert _answers(r3, trips) == _answers(r, trips)
+
+
+def test_a_failed_save_leaves_the_live_router_whole(sim, tmp_path):
+    s = Sim(load_config(None, SMALL), out_dir=tmp_path / "run", verbose=False)
+    for _ in range(30):
+        s.step()
+    keys = list(s.router._cache)
+    assert keys
+    s.cannot_pickle = lambda: None                       # a lambda: pickle fails partway through
+    with pytest.raises(Exception):
+        checkpoint.save(s, tmp_path / "ck.pkl.gz")
+    del s.cannot_pickle
+    assert list(s.router._cache) == keys and s.log is not None and s.snap is not None
+    s.step()
+    ck = checkpoint.save(s, tmp_path / "ck2.pkl.gz")
+    assert list(s.router._cache)
+    _, t = checkpoint.load(ck)
+    assert len(t.router._cache) == 0
+    s.log.close()

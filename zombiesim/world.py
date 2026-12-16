@@ -327,6 +327,21 @@ class Router:
         self.g_drive_rev = csr_matrix((t_drive, (w.e_v, w.e_u)), shape=(n, n))
         self.g_walk_rev = csr_matrix((w.e_len.astype(np.float64), (w.e_v, w.e_u)), shape=(n, n))
 
+    # A checkpoint leaves the trees out: they are derived from the roads (and which are closed), and
+    # rebuilt on demand. The live router keeps its cache through a save; a loaded one starts empty.
+    def __getstate__(self) -> dict:
+        state = dict(self.__dict__)
+        state["_cache"] = None
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        self._cache = OrderedDict()                       # a save from before this held its trees: let them go
+        if "max_cache" not in state:
+            self.max_cache = 2500
+        if "version" not in state:
+            self.version = 0
+
     def set_capacity(self, max_cache) -> None:
         """A new cache size; a smaller one lets the oldest trees go now."""
         self.max_cache = routing_cache_size(max_cache)
