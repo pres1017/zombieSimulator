@@ -207,8 +207,8 @@ class Traffic:
                     p = tcfg.crash_base * panic * min(1.5, dens * 3) * (1.5 - float(sim.H.driving[V.occ[v][0]]) / 10.0 if V.occ.get(v) else 1.0)
                     if rng.random() < p:
                         self._crash(v)
-        # idling, fuel, positions
-        for v in list(self.active):
+        # idling, fuel, positions (sorted: who runs dry first is logged first, the same after a reload)
+        for v in sorted(self.active):
             st = V.state[v]
             if st in (V_MOVING, V_STUCK) and V.engine[v]:
                 if V.speed[v] < 1.0:

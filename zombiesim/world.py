@@ -284,19 +284,35 @@ class RoadIndex:
         return best[1:]
 
 
+def routing_cache_size(value) -> int:
+    """run.routing_cache_trees, checked: a whole number of trees, 0 or more."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ValueError(f"run.routing_cache_trees must be a whole number of trees, not {value!r}")
+    if isinstance(value, (float, np.floating)) and (not math.isfinite(value) or value != int(value)):
+        raise ValueError(f"run.routing_cache_trees must be a whole number of trees, not {value!r}")
+    n = int(value)
+    if n < 0:
+        raise ValueError(f"run.routing_cache_trees can't be negative ({n})")
+    return n
+
+
 class Router:
     """Shortest paths on the road graph, cached per destination node.
 
     Runs Dijkstra *from* the destination over reversed edges, so one call
     answers "next hop toward dest" for every node. Blocked edges get a huge
     cost; the cache is invalidated whenever the blocked set changes.
+
+    The cache holds up to max_cache trees (run.routing_cache_trees), least
+    recently used first out; 0 keeps none. It only saves time: the answers
+    are the same at any size.
     """
 
     BLOCKED_COST = 1e9
 
     def __init__(self, world: World, max_cache: int = 2500):
         self.w = world
-        self.max_cache = max_cache
+        self.max_cache = routing_cache_size(max_cache)
         self.blocked = np.zeros(world.n_edges, dtype=bool)
         self.version = 0
         self._cache: OrderedDict = OrderedDict()
@@ -310,6 +326,27 @@ class Router:
         # reversed graph: edge v->u with the cost of u->v
         self.g_drive_rev = csr_matrix((t_drive, (w.e_v, w.e_u)), shape=(n, n))
         self.g_walk_rev = csr_matrix((w.e_len.astype(np.float64), (w.e_v, w.e_u)), shape=(n, n))
+
+    # A checkpoint leaves the trees out: they are derived from the roads (and which are closed), and
+    # rebuilt on demand. The live router keeps its cache through a save; a loaded one starts empty.
+    def __getstate__(self) -> dict:
+        state = dict(self.__dict__)
+        state["_cache"] = None
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        self._cache = OrderedDict()                       # a save from before this held its trees: let them go
+        if "max_cache" not in state:
+            self.max_cache = 2500
+        if "version" not in state:
+            self.version = 0
+
+    def set_capacity(self, max_cache) -> None:
+        """A new cache size; a smaller one lets the oldest trees go now."""
+        self.max_cache = routing_cache_size(max_cache)
+        while len(self._cache) > self.max_cache:
+            self._cache.popitem(last=False)
 
     def set_blocked(self, edge: int, blocked: bool = True) -> None:
         if self.blocked[edge] != blocked:
@@ -347,9 +384,10 @@ class Router:
             reach = np.inf
             dist, pred = dijkstra(g, directed=True, indices=dest, return_predecessors=True)
             dist, pred = dist.astype(np.float32), pred.astype(np.int32)
-        self._cache[key] = (dist, pred, reach)
-        if len(self._cache) > self.max_cache:
-            self._cache.popitem(last=False)
+        if self.max_cache > 0:
+            self._cache[key] = (dist, pred, reach)
+            while len(self._cache) > self.max_cache:
+                self._cache.popitem(last=False)
         return dist, pred
 
     def path(self, src: int, dest: int, drive: bool = True, max_nodes: int = 4000) -> list[int] | None:

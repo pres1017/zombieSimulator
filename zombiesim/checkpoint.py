@@ -191,6 +191,8 @@ def load(path):
     if not hasattr(sim, "mood"):
         from .mood import Mood
         sim.mood = Mood(sim)
+    # the route cache's size: the run's setting (a run from before the setting kept 2,500 trees)
+    sim.router.set_capacity(sim.cfg.run.get("routing_cache_trees", getattr(sim.router, "max_cache", 2500)))
     return meta, sim
 
 
@@ -260,6 +262,25 @@ def intervene(sim, spec: str) -> str:
     raise ValueError(f"unknown change: {spec}")
 
 
+def attach(sim, out_dir, meta: dict | None = None, append: bool = False, verbose: bool | None = None):
+    """Give a loaded sim somewhere to write: a fresh event log and frame writer in out_dir.
+    The log's counters carry on from the checkpoint (meta), so a run saved and loaded any number
+    of times numbers its events as if it had never stopped. Returns the sim."""
+    out = Path(out_dir) if out_dir is not None else None
+    if verbose is not None:
+        sim.verbose = verbose
+    sim.out_dir = out
+    sim.log = EventLog(out, lambda: sim.tick, append=append)
+    if meta is not None:
+        sim.log.counts = dict(meta["counts"])
+        sim.log.n = meta["n"]
+    sim.live_every = int(sim.cfg.run.get("live_every_ticks", 12)) if out is not None else 0
+    sim.snap = Snapshots(out, int(sim.cfg.run.snapshot_every_ticks), sim.live_every)
+    sim._t_start = time.time()
+    sim._vis = None
+    return sim
+
+
 def resume(path, out_dir, overrides=(), do=(), days: int | None = None, verbose: bool = True):
     """Load a checkpoint into a new run folder, apply the changes, and return the sim (call .run())."""
     from .config import set_override
@@ -270,19 +291,12 @@ def resume(path, out_dir, overrides=(), do=(), days: int | None = None, verbose:
         raise ValueError("resume into a new folder: the parent run's log is copied from its own folder")
     if parent is not None:
         _copy_parent(parent, out, meta["tick"], meta["day"])
-    sim.verbose = verbose
-    sim.out_dir = out
-    sim.log = EventLog(out, lambda: sim.tick, append=parent is not None)
-    sim.log.counts = dict(meta["counts"])
-    sim.log.n = meta["n"]
-    sim.live_every = int(sim.cfg.run.get("live_every_ticks", 12))
-    sim.snap = Snapshots(out, int(sim.cfg.run.snapshot_every_ticks), sim.live_every)
-    sim._t_start = time.time()
-    sim._vis = None
+    attach(sim, out, meta, append=parent is not None, verbose=verbose)
     changes = []
     for o in overrides:
         set_override(sim.cfg, o)
         changes.append(o)
+    sim.router.set_capacity(sim.cfg.run.get("routing_cache_trees", sim.router.max_cache))   # --set run.routing_cache_trees=150
     for d in do:
         changes.append(intervene(sim, d))
     if days is not None:
