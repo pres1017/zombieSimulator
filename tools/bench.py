@@ -227,6 +227,7 @@ def cmd_run(a):
                 checkpoint.attach(sim, out / f"run_after_{at}", meta)
                 tr.phase(f"load_{at}", time.perf_counter() - t, start_tick=int(sim.tick))
                 section = f"after_load_{at}"
+        tr.m["peak_rss_sim_mib"] = rss_mib()[1]          # before the log is read back for hashing (that costs memory too)
         tr.m["serialization_cycles"] = cycles
         tr.m["steps"] = summarize(all_ms)
         tr.m["census_end"] = replay.census(sim)
@@ -271,6 +272,7 @@ def cmd_wake(a):
         tr.m["steps"] = summarize(ms)
         t = time.perf_counter()
         ck = checkpoint.save(sim, out / "after.pkl.gz")
+        tr.m["peak_rss_sim_mib"] = rss_mib()[1]
         tr.phase("save", time.perf_counter() - t, mb=file_mb(ck))
         sim.log.close()
         tr.m["events"] = events_digest(out / "run")
@@ -288,7 +290,7 @@ def cmd_compare(a):
     """One row per trial, and whether their events match."""
     ms = [(Path(p), json.loads((Path(p) / "manifest.json").read_text())) for p in a.trials]
     keys = ["cache_trees", "serialization_cycles"]
-    print("| trial | trees | status | step time s | p95 tick ms | max tick ms | peak RSS MiB | save s | ckpt MB | load s | events | sha (first 12) |")
+    print("| trial | trees | status | step time s | p95 tick ms | max tick ms | peak RSS MiB (sim) | save s | ckpt MB | load s | events | sha (first 12) |")
     print("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|")
     for p, m in ms:
         saves = [v for k, v in m["phases"].items() if k.startswith("save")]
@@ -296,7 +298,7 @@ def cmd_compare(a):
         st = m.get("steps") or {}
         ev = m.get("events") or {}
         print(f"| {p.name} | {m.get('cache_trees_effective', m.get('cache_trees'))} | {m['status']} | {st.get('sum_s')} | "
-              f"{st.get('p95_ms')} | {st.get('max_ms')} | {m.get('peak_rss_mib')} | "
+              f"{st.get('p95_ms')} | {st.get('max_ms')} | {m.get('peak_rss_sim_mib', m.get('peak_rss_mib'))} | "
               f"{', '.join(str(s['s']) for s in saves) or '-'} | {', '.join(str(s.get('mb')) for s in saves) or '-'} | "
               f"{', '.join(str(s['s']) for s in loads) or '-'} | {ev.get('lines')} | {str(ev.get('sha256'))[:12]} |")
     del keys

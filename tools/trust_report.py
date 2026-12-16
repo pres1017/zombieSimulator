@@ -54,21 +54,23 @@ def _deep(v) -> int:
 
 
 def pickled_parts(sim) -> dict:
-    """MB each part of the sim takes pickled (what a checkpoint is made of), biggest first."""
+    """MB each part of the sim takes pickled on its own (what a checkpoint is made of), biggest first.
+    References from one part to the sim or to another part are not followed, so nothing counts twice."""
+    import io
+    parts = {k: v for k, v in sim.__dict__.items() if k not in ("log", "snap", "_vis")}
+    parts.update({f"social.{k}": v for k, v in sim.social.__dict__.items() if k != "sim"})
+    big = {id(sim)} | {id(v) for v in parts.values() if hasattr(v, "__dict__")}
+
+    def size(v) -> int:
+        buf = io.BytesIO()
+        p = pickle.Pickler(buf, protocol=pickle.HIGHEST_PROTOCOL)
+        p.persistent_id = lambda o: "ref" if (id(o) in big and o is not v) else None
+        p.dump(v)
+        return buf.tell()
     out = {}
-    for k, v in sim.__dict__.items():
-        if k in ("log", "snap", "_vis"):
-            continue
+    for k, v in parts.items():
         try:
-            out[k] = len(pickle.dumps(v, protocol=pickle.HIGHEST_PROTOCOL))
-        except Exception:
-            continue
-    so = sim.social
-    for k, v in so.__dict__.items():
-        if k == "sim":
-            continue
-        try:
-            out[f"social.{k}"] = len(pickle.dumps(v, protocol=pickle.HIGHEST_PROTOCOL))
+            out[k] = size(v)
         except Exception:
             continue
     return {k: round(v / 1e6, 2) for k, v in sorted(out.items(), key=lambda kv: -kv[1])[:30]}

@@ -75,14 +75,16 @@ def base(tmp_path_factory):
     root = tmp_path_factory.mktemp("replay")
     a = _to_t0(root / "control")
     at_t0 = replay.flat_state(a)
+    n_t0 = a.log.n                   # lines logged by T0 (a tick's first lines can come before a save at it)
     for _ in range(N):
         a.step()
     a.log.close()
     s = _to_t0(root / "saved")
     ck = checkpoint.save(s, root / "t0.pkl.gz")
-    return {"root": root, "ck": ck, "at_t0": at_t0, "end": replay.flat_state(a), "saved": s,
-            "rng": replay.rng_states(a), "events": replay.read_events(root / "control", since_tick=T0),
-            "census": replay.census(a)}
+    yield {"root": root, "ck": ck, "n_t0": n_t0, "at_t0": at_t0, "end": replay.flat_state(a), "saved": s,
+           "rng": replay.rng_states(a), "events": replay.read_events(root / "control")[n_t0:],
+           "census": replay.census(a)}
+    s.log.close()                    # if the test that carries it on was not selected
 
 
 def _go_on(sim, out, n=N):
@@ -135,7 +137,7 @@ def test_saving_does_not_change_the_run(base):
     for _ in range(N - N // 2):
         s.step()
     s.log.close()
-    _same_as_control(base, s, replay.read_events(base["root"] / "saved", since_tick=T0))
+    _same_as_control(base, s, replay.read_events(base["root"] / "saved")[base["n_t0"]:])
 
 
 def test_a_checkpoint_loads_as_it_was_saved(base):
@@ -159,8 +161,9 @@ def test_two_save_load_cycles_go_on_like_the_unbroken_run(base):
     s.log.close()
     first = replay.read_events(root / "twice_a")
     meta2, s2 = checkpoint.load(root / "twice.pkl.gz")
-    checkpoint.attach(s2, root / "twice_b", meta2)
+    checkpoint.attach(s2, root / "twice_mid", meta2)
     meta3, s3 = checkpoint.load(checkpoint.save(s2, root / "twice2.pkl.gz"))  # straight back out and in
+    s2.log.close()
     checkpoint.attach(s3, root / "twice_b", meta3)
     rest = _go_on(s3, root / "twice_b", N - N // 2)
     _same_as_control(base, s3, first + rest)
@@ -242,11 +245,12 @@ def test_navarro_seed1_resumes_at_tick_1440_like_the_unbroken_run(tmp_path):
     a = Sim(cfg, out_dir=tmp_path / "control", verbose=False)
     for _ in range(t_save):
         a.step()
+    n_save = a.log.n                 # at midnight the day's summary is logged before the save
     ck = checkpoint.save(a, tmp_path / "ck.pkl.gz")
     for _ in range(n):
         a.step()
     a.log.close()
-    want = replay.read_events(tmp_path / "control", since_tick=t_save)
+    want = replay.read_events(tmp_path / "control")[n_save:]
     meta, b = checkpoint.load(ck)
     checkpoint.attach(b, tmp_path / "resumed", meta)
     got = _go_on(b, tmp_path / "resumed", n)
