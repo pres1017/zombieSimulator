@@ -274,7 +274,7 @@ def attach(sim, out_dir, meta: dict | None = None, append: bool = False, verbose
     if meta is not None:
         sim.log.counts = dict(meta["counts"])
         sim.log.n = meta["n"]
-    sim.live_every = int(sim.cfg.run.get("live_every_ticks", 12))
+    sim.live_every = int(sim.cfg.run.get("live_every_ticks", 12)) if out is not None else 0
     sim.snap = Snapshots(out, int(sim.cfg.run.snapshot_every_ticks), sim.live_every)
     sim._t_start = time.time()
     sim._vis = None

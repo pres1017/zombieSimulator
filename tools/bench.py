@@ -179,6 +179,8 @@ def set_cache(sim, trees):
     if trees is None:
         return
     r = sim.router
+    if "routing_cache_trees" in sim.cfg.run:
+        sim.cfg.run.routing_cache_trees = int(trees)
     if hasattr(r, "set_capacity"):
         r.set_capacity(int(trees))
     else:
@@ -187,10 +189,20 @@ def set_cache(sim, trees):
             r._cache.popitem(last=False)
 
 
+def log_segments(out: Path):
+    """Always replay segments in simulation order, even after a copy or restore."""
+    yield out / "run"
+    parts = [p for p in out.glob("run_after_*") if p.is_dir() and p.name[10:].isdigit()]
+    yield from sorted(parts, key=lambda p: int(p.name[10:]))
+
+
 def cmd_run(a):
     from zombiesim import checkpoint, replay
     from zombiesim.config import load_config
     from zombiesim.sim import Sim
+    saves = sorted(set(a.save_at or []))
+    if a.ticks < 0 or any(t < 0 or t > a.ticks for t in saves):
+        raise SystemExit("require 0 <= save tick <= final tick")
     out = Path(a.out)
     tr = Trial(out, sys.argv)
     ov = _overrides(a)
@@ -204,9 +216,8 @@ def cmd_run(a):
         tr.m["strain"] = getattr(sim, "strain", None)
         tr.m["cache_trees_effective"] = getattr(sim.router, "max_cache", None)
         tr.phase("init", time.perf_counter() - t, start_tick=int(sim.tick))
-        saves = sorted(a.save_at or [])
         all_ms, section, cycles = [], "live", 0
-        for at in saves + [a.ticks]:
+        for at in sorted(set(saves) | {a.ticks}):
             if at > sim.tick:
                 all_ms += tr.steps(sim, at - sim.tick, section)
             if at == a.ticks and at not in saves:
@@ -235,7 +246,7 @@ def cmd_run(a):
         sim.log.close()
         sim.snap.close()
         tr.phase("finalize", time.perf_counter() - t)
-        runs = sorted([p for p in out.iterdir() if p.is_dir() and p.name.startswith("run")], key=lambda p: p.stat().st_mtime)
+        runs = list(log_segments(out))
         tr.m["log_mb"] = round(sum(file_mb(p / "events.jsonl.gz") for p in runs), 2)
         # what came out after each save: the comparable stretch (from a live run or a reloaded one)
         lines = []
@@ -306,11 +317,11 @@ def cmd_compare(a):
         from zombiesim import replay
         base = ms[0][0]
         la = []
-        for d in sorted(p for p in base.iterdir() if p.is_dir() and p.name.startswith("run")):
+        for d in log_segments(base):
             la += replay.read_events(d)
         for p, _ in ms[1:]:
             lb = []
-            for d in sorted(q for q in p.iterdir() if q.is_dir() and q.name.startswith("run")):
+            for d in log_segments(p):
                 lb += replay.read_events(d)
             if a.since is not None:
                 la2 = [x for x in la if replay._tick(x) >= a.since]

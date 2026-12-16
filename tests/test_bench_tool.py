@@ -32,3 +32,24 @@ def test_bench_runs_saves_reloads_wakes_and_compares(tmp_path):
     assert rows[0].startswith("section,tick") and len(rows) >= 3
     out = _bench("compare", str(live), str(reload_), "--events", "--since", "24")
     assert "same events" in out
+
+
+def test_resume_segments_terminal_save_and_headless_wake(tmp_path):
+    from zombiesim import checkpoint
+
+    live, restored = tmp_path / "continuous", tmp_path / "restored"
+    for out, flags in ((live, []), (restored, ["--reload"])):
+        _bench("run", *SMALL, "--ticks", "120", "--save-at", "24", "--save-at", "100",
+               "--save-at", "120", "--cache-trees", "150", *flags, "-o", str(out))
+        m = json.loads((out / "manifest.json").read_text())
+        assert m["serialization_cycles"] == 3
+        assert m["steps"]["n"] == 120
+    assert "same events" in _bench("compare", str(live), str(restored), "--events")
+    meta, sim = checkpoint.load(restored / "ck_120.pkl.gz")
+    assert sim.router.max_cache == 150
+    sim.cfg.run.live_every_ticks = 12
+    checkpoint.attach(sim, None, meta)
+    for _ in range(12):
+        sim.step()
+    assert sim.tick == 132
+    assert sim.live_every == 0
