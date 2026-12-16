@@ -164,5 +164,6 @@ def test_place_story_tells_every_break_in_and_repair_in_time_order(tmp_path):
     assert any("Amy Able and 1 other rehang" in t and "after 1 try that failed: the undead came" in t for t in scenes["Holding on"])
     assert any("Cal Carter rehangs and boards the door" in t for t in scenes["Mended"])
     assert any("break in again" in t and "2 people" in t for t in scenes["Mended"])
+    assert not any("Nobody is recorded" in t for t in scenes["Mended"])   # people were there when it was broken into again
     ts = [a["t"] for a in _acts(rec)]
     assert ts == sorted(ts)

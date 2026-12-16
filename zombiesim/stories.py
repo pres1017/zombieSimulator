@@ -488,7 +488,7 @@ class Teller:
             who = f"{nm(e['a'])} and others" if isinstance(e.get("a"), int) else "People"
             acts.append(self.act(e["t"], "again", f"{who} shelter at {name} again, {cl(e['t'])}.", b,
                                  subject=e.get("a"), shot="exterior", eid=eid))
-        elif main:
+        elif main and not later:
             acts.append(self.act(self.upto, "empty", f"Nobody is recorded sheltering at {name} again (to {cl(self.upto)}).", b,
                                  shot="exterior"))
         for eid, e in later[:3]:
