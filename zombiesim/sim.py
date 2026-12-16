@@ -1430,7 +1430,7 @@ class Sim:
     def find_medical(self, i: int) -> int:
         H = self.H
         wb = self.world.b
-        known = np.fromiter(self.social.known_places(i), dtype=np.int64)
+        known = np.sort(np.fromiter(self.social.known_places(i), dtype=np.int64))   # sorted: ties go the same way after a reload
         near = self._cands_near(i, 3000.0)
         cand = _union(known, near) if len(near) else known
         refused = self.refused_for(i)
@@ -1462,7 +1462,7 @@ class Sim:
         my = max(float(getattr(H, s)[i]) for s in ("farming", "medical", "mechanic", "firearm", "fitness", "driving"))
         best, ba = -1, 0.0
         refused = self.refused_for(i) or ()
-        for b in known & self.social.safe_places.keys():
+        for b in sorted(known & self.social.safe_places.keys()):    # sorted: a tie goes the same way after a reload
             sp = self.social.safe_places[b]
             if b in refused:
                 continue
@@ -1494,7 +1494,7 @@ class Sim:
         refused = self.refused_for(i) or ()
         mar = self.world.pois.get("marina", -1)
         boat = mar >= 0 and wb["boats"][mar] > 0
-        known = [b for b in self.social.known_places(i) if wb["town"][b] < 0 and wb["type"][b] in (B_FARMHOUSE, B_CABIN, B_HOUSE)
+        known = [b for b in sorted(self.social.known_places(i)) if wb["town"][b] < 0 and wb["type"][b] in (B_FARMHOUSE, B_CABIN, B_HOUSE)
                  and not self.b_breached[b] and b not in refused and not self.full(b) and (boat or not wb["island"][b])]
         if known:
             return int(min(known, key=lambda b: math.hypot(wb["x"][b] - x, wb["y"][b] - y)))
@@ -2122,7 +2122,7 @@ class Sim:
         H = self.H
         out = [(int(m), "family") for m in H.hh_members[H.hh[p]] if m != p and H.alive[m] and H.aware[m]] \
             if self.mood.on else []
-        out += [(int(q), "bond") for q in self.social.bonds.get(p, ()) if H.alive[q]]
+        out += [(int(q), "bond") for q in sorted(self.social.bonds.get(p, ())) if H.alive[q]]   # sorted: the log's order
         if self.mood.on:
             q = int(self.mood.partner[p])
             if q >= 0 and H.alive[q]:

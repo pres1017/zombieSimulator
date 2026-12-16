@@ -180,6 +180,41 @@ def rng_states(sim) -> dict[str, str]:
     return out
 
 
+def scramble_sets(root, seed: int = 0) -> int:
+    """Lay out every set reachable from root differently in memory: the same members, walked in
+    another order. A run must not notice. Code whose outcome follows a set's order shows up as a
+    difference against an unscrambled copy (tools/order_audit.py, the replay tests). Returns how
+    many sets it touched."""
+    import random
+    rng = random.Random(seed)
+    seen: set[int] = set()
+    n = 0
+    stack = [root]
+    while stack:
+        v = stack.pop()
+        if id(v) in seen or isinstance(v, (str, bytes, int, float, np.ndarray, np.generic)):
+            continue
+        seen.add(id(v))
+        if isinstance(v, set):
+            items = list(v)
+            rng.shuffle(items)
+            pad = [object() for _ in range(4 * len(items) + 64)]
+            v.clear()
+            v.update(pad)
+            v.update(items)
+            v.difference_update(pad)              # the table stays big: the members sit elsewhere in it
+            n += 1
+        elif isinstance(v, dict):
+            stack.extend(v.values())
+        elif isinstance(v, (list, tuple, deque)):
+            if len(v) and isinstance(v[0], (int, float, np.generic)):
+                continue
+            stack.extend(v)
+        elif hasattr(v, "__dict__") and type(v).__module__.startswith("zombiesim"):
+            stack.extend(v.__dict__.values())
+    return n
+
+
 # ------------------------------------------------------------ event logs
 def read_events(run_dir, since_tick: int | None = None, drop_kinds=("branch",)) -> list[str]:
     """The run's events, decompressed, in order (one JSON line each), from `since_tick` on.

@@ -570,7 +570,7 @@ class Social:
             known |= H.known.get(m, set())
         bx, by = float(wb["x"][g.base_b]), float(wb["y"][g.base_b])
         best, bs = None, 0.0
-        for c in known & self.safe_places.keys():
+        for c in sorted(known & self.safe_places.keys()):       # sorted: a tie goes the same way after a reload
             g2 = self.groups.get(self.safe_places[c]["gid"])
             if g2 is None or g2.gid == g.gid or g2.kind != "enclave":
                 continue
@@ -610,7 +610,7 @@ class Social:
             known |= H.known.get(m, set())
         bx, by = float(wb["x"][g.base_b]), float(wb["y"][g.base_b])
         best, bs = None, 0.0
-        for c in known:
+        for c in sorted(known):                                  # sorted: a tie goes the same way after a reload
             if c == g.base_b or c in self.safe_places and self.safe_places[c].get("gid") == g.gid:
                 continue
             food = float(wb["food"][c]) + 30.0 * int(wb["hens"][c])
@@ -966,7 +966,9 @@ class Social:
         def two_way(p):
             return H.radio[p] >= 2 or (H.b[p] >= 0 and wb["radio"][H.b[p]] >= 2)
         silent = self.__dict__.setdefault("_silent", set())
-        for (a, b2) in list(self.radio_pairs):
+        # a set's order is not part of the run: it can differ after a checkpoint is loaded, and the
+        # order here decides who draws which random number. Walk the pairs in one order, always.
+        for (a, b2) in sorted(self.radio_pairs):
             if not (H.alive[a] and H.alive[b2]) or not two_way(a) or not two_way(b2):
                 # one end stops answering: the other is left listening to static
                 for x, y in ((a, b2), (b2, a)):

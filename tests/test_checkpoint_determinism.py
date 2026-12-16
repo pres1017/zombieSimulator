@@ -166,6 +166,14 @@ def test_two_save_load_cycles_go_on_like_the_unbroken_run(base):
     _same_as_control(base, s3, first + rest)
 
 
+def test_sets_laid_out_differently_go_on_like_the_unbroken_run(base):
+    """Every set in the run rebuilt with its members in other places: the run must not notice."""
+    meta, s = checkpoint.load(base["ck"])
+    assert replay.scramble_sets(s, seed=1) > 10
+    checkpoint.attach(s, base["root"] / "scrambled", meta)
+    _same_as_control(base, s, _go_on(s, base["root"] / "scrambled"))
+
+
 _CHILD = """
 import sys, json
 from zombiesim import checkpoint, replay
