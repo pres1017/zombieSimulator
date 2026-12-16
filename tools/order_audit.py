@@ -60,6 +60,7 @@ def main(argv=None):
             results.append(r)
             print(json.dumps(r, indent=1 if diff else None), flush=True)
         ck.unlink()
+    sim.log.close()
     (out / "order_audit.json").write_text(json.dumps(results, indent=1))
     bad = [r for r in results if not r["same_events"] or r["state_fields_differ"] or not r["rng_same"]]
     print(f"{len(results) - len(bad)}/{len(results)} windows unaffected by set order")
