@@ -50,6 +50,7 @@ from ..body import GEAR
 from ..constants import A_NAMES, B_NAMES
 from ..events import frame_files, load_frames, read_index, read_members
 from ..rooms import layout as room_layout
+from ..stories import story_text
 from ..miner import (EVAC_EVENTS, evacuation_sentence, in_room, Gazetteer, _sentence, _who, collapse_doors, combat_sentence, mine_run, mood_sentence, raid_end_text,
                      RAID_WHY)
 
@@ -90,7 +91,9 @@ INDEXES = """
     CREATE INDEX ev_t ON ev(t);
     CREATE INDEX evp_p ON evp(p);
 """
-SKIP_PER_PERSON = {"learn", "near_miss"}          # too many to be worth indexing per person
+SKIP_PER_PERSON = {"learn", "near_miss"}
+# raw fields a timeline line keeps, for the replay to link and place its scenes
+STORY_FIELDS = ("g", "infected", "bld", "room", "contained", "via", "how", "level", "z", "cause", "exit", "n")          # too many to be worth indexing per person
 
 
 
@@ -260,9 +263,11 @@ class Run:
             self.build_db()
         self.names = {}
         self.ages = {}
+        self.male = {}
         for pid, j in self.db().execute("SELECT id, j FROM people"):
             r = json.loads(j)
             self.names[pid] = r["name"]
+            self.male[pid] = r.get("male")
         self._scan_frames()
         if self.live:
             c = sqlite3.connect(self.db_path, timeout=30)
@@ -880,7 +885,7 @@ class Run:
         if k == "confess":
             return f"{nm(e['a'])} confesses a bite to {nm(e.get('b'))}."
         if k == "isolate":
-            return f"{nm(e['a'])} knows what the bite means and shuts themself away."
+            return self.caption(e)
         if k == "turned_back":
             return f"A deputy finds the bite on {nm(e['a'])} at the roadblock."
         if k == "generator_dry":
@@ -937,7 +942,8 @@ class Run:
         timeline, decisions, trust = [], [], []
         zombie = None
         combat, living = [], []
-        for (eid, j) in c.execute("SELECT ev.id, ev.j FROM evp JOIN ev ON ev.id = evp.e WHERE evp.p = ? ORDER BY ev.id", (pid,)):
+        for (eid, j) in c.execute("SELECT ev.id, ev.j FROM evp JOIN ev ON ev.id = evp.e WHERE evp.p = ? AND ev.id <= ? ORDER BY ev.id",
+                                  (pid, self.last_id())):
             e = json.loads(j)
             k = e["k"]
             if k == "combat":
@@ -961,8 +967,10 @@ class Run:
             s = _sentence(e, pid, self.gz, self.names)
             if s:
                 xy = self.xy_of(e)
-                timeline.append({"t": e["t"], "k": k, "text": s, "actor": e.get("a"), "other": e.get("b"),
-                                 **{key: e[key] for key in ("g", "infected", "bld") if key in e},
+                timeline.append({"id": eid, "t": e["t"], "k": k, "text": s, "actor": e.get("a"), "other": e.get("b"),
+                                 **{key: e[key] for key in STORY_FIELDS if key in e},
+                                 **self._story_links(e),
+                                 "cap": self.caption(e, s),
                                  "x": xy[0] if xy else None, "y": xy[1] if xy else None, "e": e})
         timeline = [{k: v for k, v in it.items() if k != "e"} for it in collapse_doors(timeline, pid, self.names, self.gz)]
         return {"id": pid, "name": p["name"], "age": p["age"], "job": p["job"], "male": p.get("male"),
@@ -971,6 +979,41 @@ class Run:
                 "work": self.gz.building(p["work"]) if p["work"] >= 0 else None,
                 "life": life, "timeline": timeline, "decisions": decisions, "trust": trust, "zombie": zombie,
                 "combat": sorted(self._engagements(combat, pid, zombie) + living, key=lambda f: f["t"])}
+
+    def last_id(self) -> int:
+        """The newest event the page may see: everything indexed (a live run's index runs ahead of nothing
+        the page can't show, since events are indexed only up to progress.json's tick)."""
+        return self.db().execute("SELECT max(id) FROM ev").fetchone()[0] or 0
+
+    def former(self, z):
+        """The person a zombie id used to be, or None (zombie 0 is a real id: patient zero)."""
+        if not isinstance(z, int) or z < 0:
+            return None
+        r = self.db().execute("SELECT p FROM zmap WHERE z=?", (z,)).fetchone()
+        return r[0] if r else None
+
+    def caption(self, e: dict, plain: str | None = None) -> str | None:
+        """The event for a replay caption: its subject named, no internal numbers (stories.caption)."""
+        a = e.get("a")
+        return story_text(e, plain if plain is not None else self.headline(e), self.nm, self.gz.building, self.gz.place,
+                          self.male.get(a) if isinstance(a, int) else None, self.former)
+
+    def _story_links(self, e: dict) -> dict:
+        """Who else an event names, for linking scenes and following the people a protagonist affected:
+        the people led out or told, a group's members, and the person a biting corpse used to be."""
+        k, a = e["k"], e.get("a")
+        out = {}
+        if k in ("help", "led_out"):
+            out["people"] = [p for p in e.get("people") or [] if p != a]
+        elif k == "isolate":
+            out["people"] = [p for p in e.get("told") or [] if p != a]
+        elif k == "group_formed":
+            out["people"] = [p for p in e.get("members") or [] if p != a]
+        if k in ("bitten", "scratched"):
+            by = e["zp"] if isinstance(e.get("zp"), int) else self.former(e.get("z"))
+            if by is not None:
+                out["by"] = by
+        return out
 
     # ------------------------------------------------------------ fights
     def _engagements(self, evs: list, pid: int, z_me) -> list:

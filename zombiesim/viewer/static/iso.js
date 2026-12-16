@@ -192,7 +192,8 @@ function drawScene3D(g, f, dark, lit) {
   const items = [];
   const pickList = [];
   const showB = s > 0.06;
-  const fid = S.followId >= 0 && S.hasB ? (f < 0.5 ? A : B).hb[S.followId] : -1;
+  const fent = S.followId >= 0 ? followedEnt() : null;
+  const fid = fent ? fent.b : -1;          // held open for the followed person, or what they became, or their last place
   if (showB) {
     for (let i = 0; i < S.nb; i++) {
       const t = Bl[i * 10 + 2];
@@ -234,8 +235,7 @@ function drawScene3D(g, f, dark, lit) {
   }
   items.sort((a, b) => a[0] - b[0]);
   // the followed person, outdoors: a building in front of them is drawn see-through
-  const fpo = S.followId >= 0 ? followedPos() : null;
-  const fq = fpo && !(S.hasB && !fpo[2] && (f < 0.5 ? A : B).hb[S.followId] >= 0) ? [P(fpo[0], fpo[1], 0), P(fpo[0], fpo[1], BODY_M)] : null;
+  const fq = fent && fent.b < 0 ? [P(fent.x, fent.y, 0), P(fent.x, fent.y, BODY_M)] : null;
   const hides = (i, d) => {
     if (!fq || d <= fq[0][1]) return false;
     const pts = footprint(i), h = bHeight(i);
@@ -291,11 +291,13 @@ function drawScene3D(g, f, dark, lit) {
       const col = S.showInf && (A.hi[i] || B.hi[i]) ? INF_COL : S.cine ? null : "#5cb3ff";
       const pk = drawFigure(g, it[3], it[4], "h", i, col, f);
       pickList.push(pk);
-      if (i === S.followId) { const q = P(it[3], it[4], 0); S.followDrawn = [q[0], q[1], pk.box[1]]; }
+      if (isFollowed("h", i)) { const q = P(it[3], it[4], 0); S.followDrawn = [q[0], q[1], pk.box[1]]; }
     } else {
       const i = it[2];
       const kind = zk ? zk[i] : 0;
-      pickList.push(drawFigure(g, it[3], it[4], "z", i, null, f, kind, A.zcr[i]));
+      const pk = drawFigure(g, it[3], it[4], "z", i, null, f, kind, A.zcr[i]);
+      pickList.push(pk);
+      if (isFollowed("z", i)) { const q = P(it[3], it[4], 0); S.followDrawn = [q[0], q[1], pk.box[1]]; }
     }
   }
   S.pick3d = pickList;
@@ -608,28 +610,26 @@ function drawFigure(g, x, y, who, id, col, f, kind, crawl, z0, inside) {
   return { kind: who, id, box };
 }
 
-// the followed person over whatever stands in front of them: a faint silhouette, and their name
+// the followed person over whatever stands in front of them: a faint silhouette, and their name. Indoors
+// (alive or turned) the cutaway already drew them in their room: only a ring at that figure's feet.
 function drawFollowOnTop(g, f) {
-  const fp = followedPos();
-  if (!fp || !S.person) return;
-  const st = f < 0.5 ? S.A : S.B, id = S.person.id;
-  const inside = S.hasB && !fp[2] && st.hb[id] >= 0;
-  if (!inside) {
+  const ent = followedEnt();
+  if (!ent || !S.person) return;
+  const st = f < 0.5 ? S.A : S.B;
+  const inside = ent.b >= 0;
+  if (!inside && ent.kind !== "gone") {
     g.globalAlpha = 0.45;
-    if (fp[2]) {
-      const z = S.person.zombie;
-      drawFigure(g, fp[0], fp[1], "z", z, null, f, S.zkind ? S.zkind[z] : 0, st.zcr[z]);
-    } else drawFigure(g, fp[0], fp[1], "h", id, S.cine ? null : "#ffffff", f);
+    if (ent.kind === "z") drawFigure(g, ent.x, ent.y, "z", ent.id, null, f, S.zkind ? S.zkind[ent.id] : 0, st.zcr[ent.id]);
+    else drawFigure(g, ent.x, ent.y, "h", ent.id, S.cine ? null : "#ffffff", f);
     g.globalAlpha = 1;
   } else if (S.followDrawn && S.k > 0.5) {
-    // inside: a ring at the feet of the figure drawn for them, not the building's middle
     const [X, Y] = S.followDrawn, R = Math.max(5, 0.55 * S.view.s);
-    g.strokeStyle = "rgba(255,255,255,0.9)"; g.lineWidth = 1.5;
+    g.strokeStyle = ent.dead ? "rgba(255,138,122,0.9)" : "rgba(255,255,255,0.9)"; g.lineWidth = 1.5;
     g.beginPath(); g.ellipse(X, Y, R, R * 0.5, 0, 0, Math.PI * 2); g.stroke();
   }
   g.fillStyle = "rgba(255,255,255,0.9)"; g.font = "600 12px system-ui, sans-serif"; g.textAlign = "left";
-  const name = S.person.name + (fp[2] ? " (dead)" : inside ? " (inside)" : "");
-  const q = S.followDrawn ? [S.followDrawn[0], S.followDrawn[2] + 8] : P(fp[0], fp[1], inside ? bHeight(st.hb[id]) : BODY_M);
+  const name = S.person.name + (ent.dead ? " (dead)" : inside ? " (inside)" : "");
+  const q = S.followDrawn ? [S.followDrawn[0], S.followDrawn[2] + 8] : P(ent.x, ent.y, inside ? bHeight(ent.b) : BODY_M);
   g.strokeStyle = "rgba(10,13,12,0.75)"; g.lineWidth = 3; g.lineJoin = "round";
   g.strokeText(name, q[0] + 13, q[1] - 8);
   g.fillText(name, q[0] + 13, q[1] - 8);

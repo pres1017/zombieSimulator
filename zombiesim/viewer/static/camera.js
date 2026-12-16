@@ -29,6 +29,7 @@ function camState() {
 // the viewer took the camera
 function camManual(zoomOnly) {
   const C = camState();
+  if (!zoomOnly && typeof releaseFinalShot === "function") releaseFinalShot();
   if (zoomOnly) C.manualZoom = true; else { C.manual = true; S.followCam = false; }
   const b = $("cam");
   if (b && !zoomOnly) b.classList.remove("on");
@@ -55,7 +56,10 @@ function threatsNear(x, y, r, f) {
 function storyShot(fp, f) {
   const C = camState(), A = S.A, id = S.followId;
   const st = f < 0.5 ? S.A : S.B;
-  const pts = [[fp[0], fp[1], 1.8]];
+  const ent0 = followedEnt();
+  // indoors, aim at the figure the cutaway drew (in their room), not the frame's point for the building
+  const aim = ent0 && ent0.b >= 0 && S.followDrawnW ? S.followDrawnW : fp;
+  const pts = [[aim[0], aim[1], 1.8]];
   let shot = "street", why = "walking";
   // their own recent moments
   let recent = null;
@@ -63,7 +67,7 @@ function storyShot(fp, f) {
     if (e.t > S.tick) break;
     if (e.t >= S.tick - 6 && (CLOSE_KINDS.has(e.k) || WIDE_KINDS.has(e.k))) recent = e;
   }
-  const b = S.hasB && !fp[2] ? st.hb[id] : -1;
+  const b = ent0 ? ent0.b : -1;                       // the person's building, or the one what they became is in
   if (b >= 0) {
     // inside: the building, and whoever is at its walls
     const Bl = S.blds, bx = Bl[b * 10], by = Bl[b * 10 + 1];
@@ -82,6 +86,7 @@ function storyShot(fp, f) {
   }
   if (recent && CLOSE_KINDS.has(recent.k) && b < 0) { shot = "character"; why = recent.k.replace(/_/g, " "); }
   if (recent && WIDE_KINDS.has(recent.k)) { shot = "neighborhood"; why = recent.k.replace(/_/g, " "); }
+  if (S.reel && S.reel.focus) pts.push([S.reel.focus[0], S.reel.focus[1], 1.8]);   // someone else's action in this scene
   if (C.hint && S.tick <= C.hint.until) shot = C.hint.shot;
   return { shot, why, pts };
 }
@@ -119,7 +124,7 @@ function storyCamera(dt, fp) {
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const [x, y] of want.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-  if (C.shot !== "building") { cx = cx * 0.6 + fp[0] * 0.4; cy = cy * 0.6 + fp[1] * 0.4; }
+  if (C.shot !== "building") { cx = cx * 0.6 + want.pts[0][0] * 0.4; cy = cy * 0.6 + want.pts[0][1] * 0.4; }
   let s = C.shot === "county" ? Math.min(S.W / S.meta.width, S.H / S.meta.height) * 0.96 : fitScale(want.pts, cx, cy, sh.fill, sh.s);
   if (C.manualZoom) s = S.view.s;
   // a new target only for a real change, so a crowd shuffling at the edge doesn't breathe the zoom

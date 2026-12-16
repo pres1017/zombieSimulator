@@ -501,7 +501,8 @@ function cutFloorOf(i, st, floors, byFl) {
   if (floors <= 1) return 0;
   const clamp = (v) => Math.max(0, Math.min(floors - 1, v | 0));
   if (S.cutOver && S.cutOver.b === i) return clamp(S.cutOver.fl);
-  if (S.followId >= 0 && st.hb[S.followId] === i && st.hl[S.followId]) return clamp(st.hf[S.followId]);
+  const fe = S.followId >= 0 ? followedEnt() : null;          // the followed person, or what they became
+  if (fe && fe.b === i) return clamp(fe.fl);
   // else where it matters most: the living and the dead together, then the most people
   let best = 0, bs = -1;
   for (let fl = 0; fl < floors; fl++) {
@@ -696,18 +697,44 @@ function drawCutaway(g, i, R, pts, f, dark, lit, br) {
   S.cutPlaced = placed;
   for (const pl of placed) draw.push([P(pl.wx, pl.wy, zf)[1] + 0.01, 3, pl]);
   draw.sort((a, b) => a[0] - b[0]);
+  // the followed figure: a room wall standing in front of it is drawn see-through, so it is never hidden
+  const fpl = placed.find((pl) => isFollowed(pl.who, pl.id));
+  const fq = fpl ? [P(fpl.wx, fpl.wy, zf + fpl.z), P(fpl.wx, fpl.wy, zf + fpl.z + BODY_M)] : null;
+  const fd = fpl ? P(fpl.wx, fpl.wy, zf)[1] + 0.01 : 0;
+  const masks = (q, d) => {
+    if (!fq || d <= fd) return false;
+    const x0 = Math.min(...q.map((p) => p[0])), x1 = Math.max(...q.map((p) => p[0])), y0 = Math.min(...q.map((p) => p[1])), y1 = Math.max(...q.map((p) => p[1]));
+    const r = 0.5 * s;
+    return fq[0][0] + r > x0 && fq[0][0] - r < x1 && fq[0][1] > y0 && fq[1][1] < y1;
+  };
   const sideN = [[-fr.vx, -fr.vy], [fr.ux, fr.uy], [fr.vx, fr.vy], [-fr.ux, -fr.uy]];
   const sideTone = sideN.map(([nx, ny]) => (T.b * nx - T.d * ny > 0 ? tone(nx, ny) * 0.95 : 0));
   const topTone = faceTone(0, 0, 1);
-  for (const [, kind, it] of draw) {
-    if (kind === 0) drawInBox(g, fr, it, zf, m, sideTone, topTone, s);
+  const boxQ = (it) => {
+    if (it.y0 == null) return null;
+    const q = [];
+    for (const [x, y] of [[it.x0, it.y0], [it.x1, it.y0], [it.x1, it.y1], [it.x0, it.y1]]) {
+      const w = fr.M(x, y);
+      q.push(P(w[0], w[1], zf + (it.z0 || 0)), P(w[0], w[1], zf + it.z1));
+    }
+    return q;
+  };
+  for (const [d, kind, it] of draw) {
+    if (kind === 0) {
+      const q = fq && it.z1 > 0.6 ? boxQ(it) : null;
+      g.globalAlpha = q && masks(q, d) ? 0.3 : 1;
+      drawInBox(g, fr, it, zf, m, sideTone, topTone, s);
+      g.globalAlpha = 1;
+    }
     else if (kind === 1) {
       const a = fr.M(it[0], it[1]), b = fr.M(it[2], it[3]);
       const q = [P(a[0], a[1], zf), P(b[0], b[1], zf), P(b[0], b[1], zf + CUT_H), P(a[0], a[1], zf + CUT_H)];
+      g.globalAlpha = masks(q, d) ? 0.28 : 1;
       const nx = -(b[1] - a[1]), ny = b[0] - a[0], l = Math.hypot(nx, ny) || 1;
       poly(g, q); g.fillStyle = inRGB(FLp.paint, tone(Math.abs(nx / l), Math.abs(ny / l)) * 0.97, m); g.fill();
       g.strokeStyle = inRGB(FLp.paint, 1.08, m); g.lineWidth = Math.max(1, 0.12 * s);
       g.beginPath(); g.moveTo(q[3][0], q[3][1]); g.lineTo(q[2][0], q[2][1]); g.stroke();
+      g.globalAlpha = 1;
     } else if (kind === 2) drawStairsUp(g, fr, it, zf, m, s);
     else drawPlaced(g, it, f, zf);
   }
@@ -948,7 +975,10 @@ function drawPlaced(g, pl, f, zf) {
   if (pl.who === "h") {
     const col = S.showInf && st.hi[pl.id] ? INF_COL : S.cine ? null : "#5cb3ff";
     pk = drawFigure(g, pl.wx, pl.wy, "h", pl.id, col, f, 0, 0, zf + pl.z, pl.hint);
-    if (pl.id === S.followId) { const q = P(pl.wx, pl.wy, zf + pl.z); S.followDrawn = [q[0], q[1], pk.box[1]]; }
-  } else pk = drawFigure(g, pl.wx, pl.wy, "z", pl.id, null, f, S.zkind ? S.zkind[pl.id] : 0, st.zcr[pl.id], zf, pl.hint);
+    if (isFollowed("h", pl.id)) { const q = P(pl.wx, pl.wy, zf + pl.z); S.followDrawn = [q[0], q[1], pk.box[1]]; S.followDrawnW = [pl.wx, pl.wy]; }
+  } else {
+    pk = drawFigure(g, pl.wx, pl.wy, "z", pl.id, null, f, S.zkind ? S.zkind[pl.id] : 0, st.zcr[pl.id], zf, pl.hint);
+    if (isFollowed("z", pl.id)) { const q = P(pl.wx, pl.wy, zf + pl.z); S.followDrawn = [q[0], q[1], pk.box[1]]; S.followDrawnW = [pl.wx, pl.wy]; }
+  }
   S.pickInside.push(pk);
 }

@@ -365,7 +365,9 @@ def in_room(e: dict) -> str:
         return ""
     last = r.split()[-1]
     bare = last[:1].isdigit() or (len(last) == 1 and last.isupper())     # apartment 1B, ward A, classroom 3
-    return f" in {r}" if bare else f" in the {r}"
+    if bare:
+        return f" in {r}"
+    return f" on the {r}" if last == "floor" else f" in the {r}"      # on the sales floor
 
 
 ONE = [(re.compile(r"(?<![\d.,])1 (people|persons)\b"), "1 person"), (re.compile(r"(?<![\d.,])1 others\b"), "1 other"),

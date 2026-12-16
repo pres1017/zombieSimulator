@@ -823,6 +823,7 @@ function zOut(i, f) {
 }
 
 function render() {
+  S.followDrawnW = S.followDrawn ? S.followDrawnW : null;   // where the cutaway put them last frame (the camera's aim)
   S.badges = []; S.townHits = []; S.followDrawn = null;
   if (S.k > 0) { renderTilted(); return; }
   S.pick3d = null; S.pickInside = [];
@@ -1073,7 +1074,7 @@ function drawCaptions(g, names) {
       g.font = "600 13px system-ui, sans-serif";
       const age = (S.tick - mine.t) / CAP_HOLD;
       const q = S.followDrawn ? [S.followDrawn[0], S.followDrawn[2]] : P(fp[0], fp[1], 2.2);
-      bubble(g, q[0], q[1] - 8, wrapText(g, mine.text, 300, 3), Math.min(1, 1.6 - age), true, placed, names);
+      bubble(g, q[0], q[1] - 8, wrapText(g, reelText(mine), 300, 3), Math.min(1, 1.6 - age), true, placed, names);
     }
   }
   // the county's headlines, where they happen: the weightiest few in view
@@ -1107,53 +1108,117 @@ function drawCaptions(g, names) {
 }
 
 // ------------------------------------------------------------------ a life as a highlight reel
-// Match consequences to their actual participants before ranking the scenes.
+// A reel is a few scenes; a scene is a connected run of moments (a decision, what it needed, what came of
+// it), each kept as its own timed action with its tick, subject and place, so the caption and the camera
+// change when the action happens. Repeats of one kind of moment make one scene, chores and folded
+// duplicates none, and the ending is always kept.
+const REEL_SCENES = 8, SCENE_ACTS = 7;
+const SCENE_GAP = 8;            // ticks between two moments of one scene (40 minutes of the run)
+const SCENE_SPAN = 48;          // the longest a scene may run (4 hours)
+const OUTCOME_KINDS = ["death", "turned", "escaped", "turned_outside", "route_incident", "returned"];
+// moments the reel weighs beyond BEAT: seeing someone turn is what the rest follows from
+function beatWeight(e) {
+  if (e.k === "understands") return e.via === "saw_turn" ? 6 : 0;
+  if (e.k === "death" && e.cause === "turned") return 0;        // the turn says it
+  return BEAT[e.k] || 0;
+}
+// one person, one tick, two lines that say one thing: keep the second (help over group_formed, ...)
+const SAME_MOMENT = { group_formed: "help", aware: "understands", death: "turned" };
+function reelText(e) { return S.cine === false ? e.text : (e.cap || e.text); }
+
 function storyScenes(p, end) {
-  const events = p.timeline.filter((e) => BEAT[e.k]).map((e) => ({ ...e, w: BEAT[e.k] }));
+  const tl = p.timeline || [];
+  const byKey = new Set(tl.map((e) => `${e.t}/${e.k}/${e.actor}`));
+  const seen = new Set();
+  const events = [];
+  for (const e of tl) {
+    const w = beatWeight(e);
+    if (!w) continue;
+    if (SAME_MOMENT[e.k] && byKey.has(`${e.t}/${SAME_MOMENT[e.k]}/${e.actor}`)) continue;
+    const dup = `${e.t}/${e.k}/${e.actor}/${e.other}/${e.bld}/${e.text}`;
+    if (seen.has(dup)) continue;                                   // the same report twice
+    seen.add(dup);
+    events.push({ ...e, w, text: reelText(e) });
+  }
+  // what each moment followed from, by the people and things the log names
   const prior = new Map();
   for (const e of events) {
     const a = e.actor, b = e.other;
     const key = { cast_out: `food_missing/${e.g}/${b}/${a}/${e.t}`, guilt: `left_behind/${a}/${b}`, raid_end: `raid_planned/${e.g}`,
       turned_outside: `escaped/${a}`, returned: `escaped/${a}`, route_incident: `turned_outside/${a}`,
-      turned: `bitten/${a}`, refuge_fell: `reached_refuge/${e.bld}` }[e.k];
+      turned: `bitten/${a}`, refuge_fell: `reached_refuge/${e.bld}`, led_out: `help/${a}` }[e.k];
     if (key && !/undefined|null/.test(key)) e.cause = prior.get(key);
     const id = e.k === "left_behind" ? `${a}/${b}` : e.k === "raid_planned" ? e.g : e.k === "reached_refuge" ? e.bld : a;
     prior.set(`${e.k}/${id}`, e);
     if (e.k === "food_missing") prior.set(`food_missing/${e.g}/${a}/${b}/${e.t}`, e);
     if (e.cause) e.w += 9;
   }
+  // connected runs of moments: close in time and tied by who or where
+  const same = (x, y) => x != null && x === y;
+  const related = (e, sc) => sc.ev.some((o) => same(o.actor, e.actor) || same(o.actor, e.other) || same(o.other, e.actor) ||
+    o === e.cause || same(o.bld, e.bld) || (o.people || []).includes(e.actor) || (e.people || []).includes(o.actor));
+  const scenesAll = [];
+  for (const e of events) {
+    const sc = scenesAll.at(-1);
+    if (sc && e.t - sc.through <= SCENE_GAP && e.t - sc.t <= SCENE_SPAN && related(e, sc)) {
+      sc.ev.push(e); sc.through = e.t;
+    } else scenesAll.push({ t: e.t, through: e.t, ev: [e] });
+  }
+  for (const sc of scenesAll) {
+    const kinds = new Map();
+    for (const e of sc.ev) kinds.set(e.k, Math.max(kinds.get(e.k) || 0, e.w));
+    sc.w = [...kinds.values()].reduce((x, y) => x + y, 0);
+    sc.pivot = sc.ev.reduce((x, y) => (y.w > x.w ? y : x));
+  }
   const L = p.life || {};
-  const final = events.findLast((e) => e.actor === p.id &&
-    ["death", "turned", "escaped", "turned_outside", "route_incident", "returned"].includes(e.k));
-  const ending = L.alive || !final || final.k === "returned"
-    ? { t: end, k: "ending", text: L.alive ? `${p.name} is still alive in the county at the end of the run.` :
-        L.outside_fate ? `${p.name} ended the run outside the county. ${cap(L.outside_fate)}.` : "End of the available record." }
-    : final;
+  const final = events.findLast((e) => e.actor === p.id && OUTCOME_KINDS.includes(e.k));
+  const endT = Math.min(end, lastFrameTick());
+  let ending = null;
+  if (L.alive || !final || final.k === "returned") {
+    const text = L.alive ? `${p.name} is still alive in the county at the end of the run.`
+      : L.outside_fate ? `${p.name} ended the run outside the county. ${cap(L.outside_fate)}.`
+      : `The record stops here, at ${clockStr(endT, true)}; it does not say what became of ${p.name}.`;
+    ending = { t: endT, through: endT, w: 0, ending: true, ev: [{ t: endT, k: "ending", text, actor: p.id, subject: p.id }] };
+  }
+  const home = (e) => scenesAll.find((sc) => sc.ev.includes(e));
   const chosen = [], kinds = new Set();
-  function include(e) {
-    if (chosen.includes(e) || chosen.length >= 8) return;
-    chosen.push(e);
-    kinds.add(e.k);
-    if (e.cause) include(e.cause);
+  const room = () => REEL_SCENES - chosen.length - (ending ? 1 : 0);
+  function include(sc) {
+    if (!sc || chosen.includes(sc) || room() <= 0) return;
+    chosen.push(sc);
+    kinds.add(sc.pivot.k);
+    for (const e of sc.ev) if (e.cause) include(home(e.cause));
   }
-  include(ending);
-  if (final && final !== ending) include(final);
-  for (const e of events.sort((a, b) => b.w - a.w || a.t - b.t)) {
-    if (chosen.length === 8) break;
-    if (e.t > ending.t || kinds.has(e.k) || chosen.some((s) => Math.abs(s.t - e.t) < 10)) continue;
-    if (e.cause && !chosen.includes(e.cause) && chosen.length === 7) continue;
-    include(e);
+  if (final && final !== ending) include(home(final));
+  for (const sc of scenesAll.slice().sort((a, b) => b.w - a.w || a.t - b.t)) {
+    if (room() <= 0) break;
+    if (ending && sc.t > ending.t) continue;
+    if (kinds.has(sc.pivot.k)) continue;                       // one scene for each kind of turning point
+    include(sc);
   }
-  const scenes = [];
-  for (const e of chosen.reverse().sort((a, b) => a.t - b.t)) {
-    const last = scenes.at(-1);
-    if (last && e.t - last.t < 8) {
-      last.text += `  ${clockStr(e.t, true)}  ${e.text}`;
-      last.through = e.t;
-    } else scenes.push({ t: e.t, through: e.t, text: e.text, k: e.k });
+  if (ending) chosen.push(ending);
+  const out = [];
+  for (const sc of chosen.sort((a, b) => a.t - b.t)) {
+    let ev = sc.ev;
+    if (ev.length > SCENE_ACTS) {                              // the pivot, its causes, the outcome; then the weightiest
+      const must = new Set([sc.pivot, ev.at(-1), ...ev.map((e) => e.cause).filter((c) => ev.includes(c))]);
+      const rest = ev.filter((e) => !must.has(e)).sort((a, b) => b.w - a.w).slice(0, Math.max(0, SCENE_ACTS - must.size));
+      ev = ev.filter((e) => must.has(e) || rest.includes(e));
+    }
+    const acts = ev.map((e) => ({ t: e.t, k: e.k, text: e.text, subject: e.subject ?? e.actor, other: e.other,
+      bld: e.bld ?? null, x: e.x ?? null, y: e.y ?? null, id: e.id ?? null }));
+    const text = acts.map((a, j) => (j ? `  ${clockStr(a.t, true)}  ` : "") + a.text).join("");
+    out.push({ t: acts[0].t, through: acts.at(-1).t, text, k: acts[0].k, pivot: sc.pivot ? sc.pivot.k : "ending", acts });
   }
-  if (L.outside_fate && final) scenes.at(-1).text += `  Outcome: ${L.outside_fate}.`;
-  return scenes;
+  if (L.outside_fate && final && out.length) out.at(-1).text += `  Outcome: ${L.outside_fate}.`;
+  return out;
+}
+// the action a scene shows at a tick: the last one that has happened (the first, before any has)
+function reelAct(scene, tick) {
+  const A = scene.acts || [];
+  let k = 0;
+  for (let j = 0; j < A.length; j++) if (A[j].t <= tick) k = j;
+  return k;
 }
 
 async function playStory(id) {
@@ -1167,6 +1232,7 @@ async function playStory(id) {
   nextBeat(1);
 }
 
+const ACT_DWELL = 1.8;          // seconds the clock holds on a new action so its caption can be read
 function nextBeat(step) {
   const R = S.reel;
   if (!R) return;
@@ -1175,21 +1241,53 @@ function nextBeat(step) {
   const b = R.beats[R.k], last = R.k === R.beats.length - 1;
   const duration = (last || b.through > b.t ? 12 : 9) * 5 / dtMin();
   R.until = Math.min(S.maxTick, Math.max(b.t + 5, b.through + 1));
-  seek(Math.max(0, Math.min(b.t, R.until - duration)), true);
+  const start = Math.max(0, Math.min(b.t, R.until - duration));
+  seek(start, true);
   S.speed = 0.083333; $("speed").value = "0.083333";
   S.followCam = true;
   R.snap = true;
+  R.act = -1; R.dwell = 0;
+  releaseFinalShot();
   // each scene opens a little wide (the first one wider still, to set the place), then the camera closes in
   R.shot = ["route_incident", "turned_outside"].includes(b.k) || R.k === 0 ? "neighborhood" : "street";
   R.hold = ["route_incident", "turned_outside"].includes(b.k) ? 12 : R.k === 0 ? 4 : 2;
+  R.hold = Math.min(R.hold, Math.max(0.5, b.t - start - 0.3));   // wide for the lead-in only: the first action is seen close
   camAuto();
   setPlaying(true);
+  showReel();
+}
+// the reel's card: the scene, its actions so far (the newest bright), and the controls
+function showReel() {
+  const R = S.reel;
+  if (!R) return;
+  const b = R.beats[R.k], last = R.k === R.beats.length - 1;
+  const A = b.acts || [{ t: b.t, text: b.text }];
+  const upto = Math.max(0, R.act);
+  const lines = A.map((a, j) => j > upto ? "" : `<div class="act${j === upto ? " now" : ""}"><span class="ck">${clockStr(a.t, true)}</span> ${esc(a.text)}</div>`).join("");
+  const tail = last && b.text.includes("Outcome:") ? `<div class="act">${esc(b.text.slice(b.text.indexOf("Outcome:")))}</div>` : "";
   $("reel").innerHTML = `<div class="hd"><b>${esc(R.name)}</b> &middot; ${R.k + 1} of ${R.beats.length} &middot; ${clockStr(b.t, false)}</div>
-    <div class="tx">${esc(b.text)}</div>
+    <div class="tx">${lines}${tail}</div>
     <div class="bt"><button id="reel-prev" ${R.k ? "" : "disabled"}>Back</button><button id="reel-next">${last ? "Finish" : "Next"}</button><button id="reel-stop">Stop</button></div>`;
   $("reel-prev").onclick = () => nextBeat(-1);
   $("reel-next").onclick = () => nextBeat(1);
   $("reel-stop").onclick = () => stopReel();
+}
+// the clock has reached a scene's next action: show it, point the camera at it, and hold a moment
+function reelStep(now) {
+  const R = S.reel;
+  if (!R) return false;
+  const b = R.beats[R.k], A = b.acts || [];
+  const k = A.length ? reelAct(b, S.tick) : -1;
+  if (A.length && A[0].t > S.tick) return false;
+  if (k > R.act) {
+    R.act = R.act < 0 ? 0 : R.act + 1;                 // one at a time, even when several share a tick
+    R.dwell = now + ACT_DWELL * 1000;
+    const a = A[R.act];
+    R.focus = a && a.subject !== S.followId && a.x != null ? [a.x, a.y] : null;
+    showReel();
+    return true;
+  }
+  return now < R.dwell;
 }
 
 function stopReel(quiet) {
@@ -1442,29 +1540,53 @@ function drawFollow(g, f) {
       g.beginPath(); g.arc(tx, ty, 5, 0, Math.PI * 2); g.stroke();
     }
   }
-  const indoors = S.person && S.hasB && !fp[2] && S.A.hb[S.person.id] >= 0;
+  const ent = followedEnt(), indoors = !!ent && ent.b >= 0;
   if (indoors && S.k > 0.5) return;      // tilted, the ring goes on the figure drawn inside (drawFollowOnTop)
   g.strokeStyle = fp[2] ? "#ff8a7a" : "#ffffff"; g.lineWidth = S.cine ? 1.5 : 2;
   g.beginPath(); g.arc(x, y, S.k > 0.5 ? Math.max(6, 0.7 * S.view.s) : 9, 0, Math.PI * 2); g.stroke();
   g.fillStyle = "rgba(255,255,255,0.9)"; g.font = "600 12px system-ui, sans-serif"; g.textAlign = "left";
-  const where = S.person && S.hasB && !fp[2] && S.A.hb[S.person.id] >= 0 ? " (inside)" : "";
+  const where = indoors ? " (inside)" : "";
   const name = S.person ? S.person.name + (fp[2] ? " (dead)" : where) : "";
   if (!S.k) g.fillText(name, x + 13, y - 8);     // (tilted, drawn over the buildings: drawFollowOnTop)
 }
 
-function followedPos() {
+// What the camera, the cutaway, the ring and the label all follow, for the frame being drawn: the person,
+// or (once they turn) what they became, with the building, floor and room the frames put it in. Someone
+// who died and did not rise keeps their last place for a final shot, until the scene changes or the
+// viewer takes the camera (releaseFinalShot).
+function followedEnt() {
   const id = S.followId;
   if (id < 0 || !S.A || S.A.t < 0) return null;
-  const f = frac();
+  const key = `${id}/${S.tick}/${S.A.t}/${S.B.t}/${S.animT}/${S.finalOff}`;
+  if (S.folKey === key) return S.fol;
+  const f = frac(), st = f < 0.5 ? S.A : S.B;
+  let ent = null;
   const p = posH(id, f);
-  if (p) return [p[0], p[1], false];
-  const z = S.person && S.person.zombie;
-  if (z !== null && z !== undefined && z >= 0) {
-    const q = posZ(z, f);
-    if (q) return [q[0], q[1], true];
+  if (p) {
+    ent = { kind: "h", id, b: S.hasB ? st.hb[id] : -1, fl: S.hasB ? st.hf[id] : 0, room: S.hasRooms ? st.hr[id] : -1,
+      x: p[0], y: p[1], dead: false };
+  } else {
+    const z = S.person ? S.person.zombie : null;
+    const q = z != null && z >= 0 ? posZ(z, f) : null;            // zombie 0 is a zombie (patient zero)
+    if (q) ent = { kind: "z", id: z, b: S.hasB ? st.zb[z] : -1, fl: S.hasB ? st.zf[z] : 0, room: S.hasRooms ? st.zr[z] : -1,
+      x: q[0], y: q[1], dead: true };
+    else if (!latestAt(S.person?.crossings || [], S.tick)?.[1] && !S.finalOff && S.lastEnt && S.lastEnt.pid === id)
+      ent = { ...S.lastEnt, kind: "gone", dead: true };
   }
-  if (latestAt(S.person?.crossings || [], S.tick)?.[1]) return null;
-  return S.lastPos || null;
+  if (ent && ent.kind !== "gone") { S.lastEnt = { ...ent, pid: id }; S.finalOff = false; }
+  S.folKey = key; S.fol = ent;
+  return ent;
+}
+function releaseFinalShot() { if (S.fol && S.fol.kind === "gone") S.finalOff = true; S.folKey = null; }
+// [x, y, dead] of what is followed (older callers)
+function followedPos() {
+  const e = followedEnt();
+  return e ? [e.x, e.y, e.dead] : null;
+}
+// was this drawn figure the followed one? (the cutaway and the street both ask)
+function isFollowed(who, id) {
+  const e = S.fol;
+  return !!e && id === e.id && (who === "h" ? e.kind === "h" : e.kind === "z");
 }
 
 function drawScale() {
@@ -1495,11 +1617,11 @@ function loop(ts) {
       }
       const end = Math.max(0, S.maxTick - 1 - LIVE_MARGIN);
       if (S.tick < end) S.tick = Math.min(end, S.tick + sp * (60 / dtMin()) * dt);
-    } else {
+    } else if (!(S.reel && reelStep(ts))) {
       S.tick = Math.min(S.maxTick, S.tick + S.speed * (60 / dtMin()) * dt);
       if (S.tick >= S.maxTick) setPlaying(false);
     }
-    if (S.reel && S.tick >= S.reel.until) {
+    if (S.reel && S.tick >= S.reel.until && ts >= S.reel.dwell && S.reel.act >= (S.reel.beats[S.reel.k].acts || [0]).length - 1) {
       if (S.reel.k === S.reel.beats.length - 1) setPlaying(false);
       else nextBeat(1);
     }
@@ -1526,7 +1648,6 @@ function loop(ts) {
     S.reel.snap = false;
   }
   if (fp) {
-    S.lastPos = fp;
     if (S.followCam && S.A && S.A.t >= 0) storyCamera(dt, fp);
     const last = S.trail[S.trail.length - 1];
     if (!last || Math.hypot(last[0] - fp[0], last[1] - fp[1]) > 25) { S.trail.push([fp[0], fp[1]]); if (S.trail.length > 600) S.trail.shift(); }
@@ -1661,7 +1782,7 @@ async function loadStories() {
 // ------------------------------------------------------------------ person
 async function follow(id, jumpToStart) {
   stopReel(true);
-  S.lastPos = null;
+  S.lastEnt = null; S.finalOff = false; S.folKey = null;
   S.followId = id;
   S.trail = [];
   camAuto();
@@ -1715,7 +1836,7 @@ function renderPerson() {
     <div class="tl" id="timeline"></div>`;
   $("cam").onclick = () => { if (S.followCam) camManual(false); else camAuto(); $("cam").classList.toggle("on", S.followCam); };
   $("reelme").onclick = () => playStory(p.id);
-  $("unfollow").onclick = () => { stopReel(); S.followId = -1; S.person = null; S.lastPos = null; $("tab-person").innerHTML = `<div class="pad muted">Not following anyone.</div>`; };
+  $("unfollow").onclick = () => { stopReel(); S.followId = -1; S.person = null; S.lastEnt = null; S.folKey = null; $("tab-person").innerHTML = `<div class="pad muted">Not following anyone.</div>`; };
   if (p.home_xy) $("gohome").onclick = () => { camManual(false); S.view.cx = p.home_xy[0]; S.view.cy = p.home_xy[1]; };
   $("inside").onclick = () => {
     const b = S.hasB && S.A.t >= 0 ? S.A.hb[p.id] : -1;
