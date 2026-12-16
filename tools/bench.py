@@ -13,8 +13,15 @@ of the decompressed, ordered lines.
     python tools/bench.py run ... --save-at 1440 --reload -o bench/s1_150_reload
     # a cold wake: a fresh process loads a checkpoint, steps 12 ticks, saves (repeat it)
     python tools/bench.py wake bench/s1_150/ck_1440.pkl.gz --ticks 12 -o bench/wake_150_r1
-    # compare runs: one table, and where their logs part
-    python tools/bench.py compare bench/s1_2500 bench/s1_150
+    # compare runs: one table, and where their logs part (exits nonzero if they differ)
+    python tools/bench.py compare bench/s1_2500 bench/s1_150 --events
+    # a long run that survives being stopped: daily restart points (two generations, checksummed),
+    # its event log in numbered segments, everything copied to persistent storage each day
+    python tools/bench.py soak -c configs/navarro.yaml --seed 1 --days 100 --cache-trees 150 \
+        -o bench/soak_s1_150 --mirror /mnt/project-files/engine-phase2/soak_s1_150
+    python tools/bench.py soak --resume bench/soak_s1_150      # after a stop: carries on from the newest good day
+    # do two trials hold the same events? streaming, in order, segment by segment; nonzero if not
+    python tools/bench.py verify bench/soak_s1_150 bench/soak_s1_2500
 
 Memory: MiB (2**20). File sizes: MB (10**6). Set OPENBLAS_NUM_THREADS=1 (and the
 other thread variables) before Python starts; the runner records what they were.
@@ -71,10 +78,30 @@ def host_info() -> dict:
             return subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, text=True, check=True).stdout.strip()
         except Exception:
             return None
-    return {"cpu": cpu, "cores": os.cpu_count(), "python": platform.python_version(), "numpy": numpy.__version__,
-            "scipy": scipy.__version__, "platform": platform.platform(),
-            "threads": {k: os.environ.get(k) for k in THREAD_VARS},
-            "git_sha": git("rev-parse", "HEAD"), "git_dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+    from importlib import metadata
+    pkgs = {}
+    for name in ("numpy", "scipy", "PyYAML", "zombiesim", "matplotlib"):
+        try:
+            pkgs[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            pkgs[name] = None
+    try:
+        affinity = len(os.sched_getaffinity(0))
+    except AttributeError:
+        affinity = None
+    dirty = git("status", "--porcelain", "--untracked-files=no")
+    return {"cpu": cpu, "cores": os.cpu_count(), "cores_usable": affinity, "python": platform.python_version(),
+            "numpy": numpy.__version__, "scipy": scipy.__version__, "packages": pkgs, "platform": platform.platform(),
+            "threads": {k: os.environ.get(k) for k in THREAD_VARS}, "loadavg_start": _loadavg(),
+            "git_sha": git("rev-parse", "HEAD"), "git_branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "git_dirty": bool(dirty), "git_dirty_files": dirty.splitlines() if dirty else []}
+
+
+def _loadavg():
+    try:
+        return [round(x, 2) for x in os.getloadavg()]
+    except (AttributeError, OSError):
+        return None
 
 
 def write_json(path: Path, obj) -> None:
@@ -313,23 +340,713 @@ def cmd_compare(a):
               f"{', '.join(str(s['s']) for s in saves) or '-'} | {', '.join(str(s.get('mb')) for s in saves) or '-'} | "
               f"{', '.join(str(s['s']) for s in loads) or '-'} | {ev.get('lines')} | {str(ev.get('sha256'))[:12]} |")
     del keys
+    bad = [p for p, m in ms if m.get("status") != "ok"]
+    for p in bad:
+        print(f"\nPROBLEM: {p.name} did not finish ({ms[[q for q, _ in ms].index(p)][1].get('status')})")
+    differ = False
     if a.events and len(ms) >= 2:
-        from zombiesim import replay
         base = ms[0][0]
-        la = []
-        for d in log_segments(base):
-            la += replay.read_events(d)
-        for p, _ in ms[1:]:
-            lb = []
-            for d in log_segments(p):
-                lb += replay.read_events(d)
+        for p, m in ms[1:]:
+            frm = 0
             if a.since is not None:
-                la2 = [x for x in la if replay._tick(x) >= a.since]
-                lb = [x for x in lb if replay._tick(x) >= a.since]
-            else:
-                la2 = la
-            d = replay.first_difference(la2, lb)
-            print(f"\n{base.name} vs {p.name}: " + ("same events" if d is None else json.dumps(d, indent=1)))
+                # a save's tick: compare from the event count saved there (a day's summary can carry that tick
+                # yet come before the save), else from the first event at or after it
+                at = (ms[0][1].get("events_at_save") or {}).get(str(a.since))
+                frm = int(at) if at is not None else _first_index_at(base, a.since)
+            try:
+                r = stream_compare(base, p, frm)
+            except LogProblem as e:
+                print(f"\nPROBLEM: {e}")
+                differ = True
+                continue
+            differ |= not r["same"]
+            print(f"\n{base.name} vs {p.name}: " + ("same events" if r["same"] else json.dumps(r["first_difference"], indent=1)))
+    return 1 if (bad or differ) else 0
+
+
+def _first_index_at(out: Path, tick: int) -> int:
+    from zombiesim import replay
+    for i, line in iter_events(out):
+        if replay._tick(line) >= tick:
+            return i
+    return 0
+
+# ------------------------------------------------------------ event logs, streamed
+class LogProblem(Exception):
+    """A trial's log is missing a segment, has a damaged one, or its pieces don't join up."""
+
+
+def _seg_dirs(out: Path) -> list[Path]:
+    root = out / "seg"
+    if not root.exists():
+        return []
+    return sorted((p for p in root.iterdir() if p.is_dir() and p.name.isdigit()), key=lambda p: int(p.name))
+
+
+def segments(out: Path) -> list[dict]:
+    """The trial's event segments in simulation order, each {"dir", "seq", "start_n", "end_n", ...}.
+    A soak's segments carry their own record (segment.json: numbered, with the event count where
+    each starts and ends); a `run` trial's are run/ and run_after_<tick>/, joined by the event
+    counts its manifest saved at each save. Order is by number and saved count, never by tick:
+    a day's summary carries the same tick as the interval after it."""
+    out = Path(out)
+    man = json.loads((out / "manifest.json").read_text()) if (out / "manifest.json").exists() else {}
+    if (out / "seg").exists():
+        segs = []
+        for d in _seg_dirs(out):
+            rec = d / "segment.json"
+            if not rec.exists():
+                raise LogProblem(f"{d}: segment was never closed (no segment.json)")
+            segs.append({**json.loads(rec.read_text()), "dir": d})
+        want = man.get("segments_closed")
+        if want is not None and len(segs) < want:
+            raise LogProblem(f"{out}: {want} segments recorded, {len(segs)} found")
+        for k, sg in enumerate(segs):
+            if sg["seq"] != k:
+                raise LogProblem(f"{out}: segment {k} is missing (found {sg['seq']} in its place)")
+            if k and sg["start_n"] != segs[k - 1]["end_n"]:
+                raise LogProblem(f"{out}: segment {k} starts at event {sg['start_n']}, the one before ends at {segs[k - 1]['end_n']}")
+        return segs
+    dirs = list(log_segments(out))
+    saves = man.get("events_at_save") or {}
+    reload_ = bool(man.get("reload"))
+    segs, n0 = [], 0
+    for k, d in enumerate(dirs):
+        if not (d / "events.jsonl.gz").exists():
+            raise LogProblem(f"{d}: no event log")
+        segs.append({"dir": d, "seq": k, "start_n": n0, "end_n": None})
+        if k + 1 < len(dirs):
+            at = dirs[k + 1].name[10:]
+            n0 = int(saves[at]) if at in saves else None
+    if reload_ and saves and len(dirs) != 1 + len(saves):
+        raise LogProblem(f"{out}: {len(saves)} saves with reloads, {len(dirs) - 1} later segments found")
+    return segs
+
+
+def iter_events(out: Path, drop_kinds=("branch",)):
+    """(index, line) for every event of a trial, decompressed and in order, one segment at a time,
+    checking each soak segment's checksum and line count on the way."""
+    drop = {f'"k":"{k}"' for k in drop_kinds}
+    idx = 0                                       # every line counts, dropped or not: indexes match event counts
+    for sg in segments(out):
+        p = sg["dir"] / "events.jsonl.gz"
+        if sg.get("gz_sha256"):
+            from zombiesim.durable import sha256_file
+            if not p.exists() or sha256_file(p) != sg["gz_sha256"]:
+                raise LogProblem(f"{p}: damaged or replaced (checksum differs from segment.json)")
+        if sg.get("start_n") is not None and idx != sg["start_n"]:
+            raise LogProblem(f"{p}: starts at event {sg['start_n']}, the segments before hold {idx}")
+        n = 0
+        try:
+            with gzip.open(p, "rt", encoding="utf-8") as f:
+                for line in f:
+                    n += 1
+                    idx += 1
+                    if drop and any(d in line for d in drop):
+                        continue
+                    yield idx - 1, line.rstrip("\n")
+        except (OSError, EOFError) as e:
+            raise LogProblem(f"{p}: unreadable after {n} lines ({e})") from e
+        if sg.get("end_n") is not None and n != sg["end_n"] - sg["start_n"]:
+            raise LogProblem(f"{p}: {n} lines, segment.json says {sg['end_n'] - sg['start_n']}")
+
+
+ENTITY_KEYS = ("a", "b", "bld", "z", "v", "g")
+
+
+def _seg_of(out: Path, index: int) -> dict | None:
+    try:
+        for sg in segments(out):
+            if sg.get("end_n") is None or index < sg["end_n"]:
+                return sg
+    except LogProblem:
+        return None
+    return None
+
+
+def stream_compare(a: Path, b: Path, from_event: int = 0) -> dict:
+    """Compare two trials' ordered events without holding either log: digests, line counts and,
+    if they part, the first differing record with its tick, the entities on each side and the
+    random generators' positions at the start of the segment it falls in."""
+    ha, hb = hashlib.sha256(), hashlib.sha256()
+    ia, ib = iter_events(a), iter_events(b)
+    first, na, nb = None, 0, 0
+    sentinel = (None, None)
+    while True:
+        xa = next(ia, sentinel)
+        xb = next(ib, sentinel)
+        if xa is sentinel and xb is sentinel:
+            break
+        for (i, line), h in ((xa, ha), (xb, hb)):
+            if line is not None and i >= from_event:
+                h.update(line.encode())
+                h.update(b"\n")
+        la, lb = xa[1], xb[1]
+        na += la is not None and xa[0] >= from_event
+        nb += lb is not None and xb[0] >= from_event
+        if first is None and la != lb and (xa[0] if la is not None else xb[0]) >= from_event:
+            i = xa[0] if la is not None else xb[0]
+            ra = json.loads(la) if la is not None else {}
+            rb = json.loads(lb) if lb is not None else {}
+            first = {"index": i, "tick": (ra or rb).get("t"), "a": la, "b": lb,
+                     "fields": {k: (ra.get(k), rb.get(k)) for k in sorted(ra.keys() | rb.keys()) if ra.get(k) != rb.get(k)},
+                     "entities": {"a": {k: ra[k] for k in ENTITY_KEYS if k in ra}, "b": {k: rb[k] for k in ENTITY_KEYS if k in rb}}}
+            sa, sb = _seg_of(a, i), _seg_of(b, i)
+            ga, gb = (sa or {}).get("rng_start"), (sb or {}).get("rng_start")
+            first["segment"] = {"a": (sa or {}).get("seq"), "b": (sb or {}).get("seq")}
+            if ga and gb:
+                first["rng_at_segment_start"] = {"same": ga == gb, "differ": sorted(k for k in ga.keys() | gb.keys() if ga.get(k) != gb.get(k))}
+    return {"same": first is None and na == nb, "lines_a": na, "lines_b": nb, "sha256_a": ha.hexdigest(),
+            "sha256_b": hb.hexdigest(), "first_difference": first}
+
+
+def cmd_verify(a):
+    """Exit 0 only if every trial is finished, every log is whole, and all hold the same events."""
+    trials = [Path(p) for p in a.trials]
+    problems = []
+    for p in trials:
+        try:
+            m = json.loads((p / "manifest.json").read_text())
+        except (OSError, ValueError):
+            problems.append(f"{p}: no readable manifest")
+            continue
+        if m.get("status") != "ok":
+            problems.append(f"{p}: status {m.get('status')!r}" + (f" ({m.get('error')})" if m.get("error") else ""))
+    results = []
+    base = trials[0]
+    for p in trials[1:]:
+        try:
+            r = stream_compare(base, p, a.from_event)
+        except LogProblem as e:
+            problems.append(str(e))
+            continue
+        results.append({"a": str(base), "b": str(p), **r})
+        print(f"{base.name} vs {p.name}: " + ("same events" if r["same"] else "DIFFERENT")
+              + f" ({r['lines_a']} vs {r['lines_b']} lines, from event {a.from_event})")
+        if not r["same"]:
+            problems.append(f"{base.name} vs {p.name}: events differ")
+            print(json.dumps(r["first_difference"], indent=1))
+    if len(trials) == 1:
+        try:
+            n = sum(1 for _ in iter_events(base))
+            print(f"{base.name}: {n} events, every segment whole")
+        except LogProblem as e:
+            problems.append(str(e))
+    for x in problems:
+        print("PROBLEM:", x)
+    if a.json:
+        write_json(Path(a.json), {"results": results, "problems": problems})
+    return 1 if problems else 0
+
+
+# ------------------------------------------------------------ long runs that survive a stop
+CRASH_ENV = "ZOMBIESIM_BENCH_CRASH"            # tests: "tick:N", "write:N" or "renamed:N" stops the process there
+
+
+def _crash(kind: str, tick: int, path: Path | None = None) -> None:
+    spec = os.environ.get(CRASH_ENV, "")
+    if spec != f"{kind}:{tick}":
+        return
+    if kind == "write" and path is not None and path.exists():
+        with open(path, "r+b") as f:              # half a file, as a power cut might leave it
+            f.truncate(path.stat().st_size // 2)
+    os._exit(17)
+
+
+def clock_of(tick: int, tick_min: float = 5.0) -> str:
+    m = int(round((20 * 60 + tick * tick_min) % 1440))
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+class Instruments:
+    """Per-tick counters that cost little: garbage collection, shortest-path searches, and the time
+    spent writing the event log (output work, inside the step). Off with --no-instrument."""
+
+    def __init__(self, on: bool = True):
+        self.on = on
+        self.reset()
+        self._gc_t0 = None
+        self._undo = []
+        if not on:
+            return
+        import gc
+        gc.callbacks.append(self._gc)
+        self._undo.append(lambda: gc.callbacks.remove(self._gc))
+        from zombiesim import events, world
+        real_dij = world.dijkstra
+
+        def dij(*args, **kw):
+            t = time.perf_counter()
+            try:
+                return real_dij(*args, **kw)
+            finally:
+                self.trees += 1
+                self.trees_s += time.perf_counter() - t
+        world.dijkstra = dij
+        self._undo.append(lambda: setattr(world, "dijkstra", real_dij))
+        for name in ("ev", "flush", "piece"):
+            real = getattr(events.EventLog, name)
+
+            def timed(log, *args, _r=real, **kw):
+                t = time.perf_counter()
+                try:
+                    return _r(log, *args, **kw)
+                finally:
+                    self.out_s += time.perf_counter() - t
+            setattr(events.EventLog, name, timed)
+            self._undo.append(lambda _n=name, _r=real: setattr(events.EventLog, _n, _r))
+
+    def reset(self):
+        self.gc_s = 0.0
+        self.gc_runs = 0
+        self.gc_gen2 = 0
+        self.trees = 0
+        self.trees_s = 0.0
+        self.out_s = 0.0
+
+    def _gc(self, phase, info):
+        if phase == "start":
+            self._gc_t0 = time.perf_counter()
+        elif self._gc_t0 is not None:
+            self.gc_s += time.perf_counter() - self._gc_t0
+            self.gc_runs += 1
+            self.gc_gen2 += info.get("generation") == 2
+            self._gc_t0 = None
+
+    def close(self):
+        for f in reversed(self._undo):
+            f()
+        self._undo = []
+
+
+SOAK_TICK_COLS = ["section", "tick", "clock", "ms", "gc_ms", "gc_runs", "gc_gen2", "trees", "trees_ms", "out_ms", "events"]
+SOAK_ROW_COLS = ["section", "tick", "clock", "alive", "uninfected_in_county", "zombies", "groups", "largest_group",
+                 "enclaves", "events", "cache_entries", "rss_mib", "peak_rss_mib", "cpu_s", "wall_s",
+                 "ticks_ms_sum", "tick_ms_max", "loadavg_1m"]
+MILESTONE_DAYS = (1, 2, 5, 10, 20, 50, 100)
+
+
+class Soak:
+    """A long trial in one folder:
+        manifest.json      what ran, where, on which code; progress; recoveries; results
+        rows.csv           every 12 ticks: census, groups, memory, CPU, the hour's tick times
+        ticks.csv          every tick: time, garbage collection, path searches, log writing, events
+        seg/NNNNNN/        the event log in numbered segments, one per restart interval
+                           (segment.json: first and last event count, ticks, checksum, generators)
+        restart/           restart points: gen_<tick>.ckpt.gz + gen_<tick>.json, two kept
+                           (plus milestones and the start of any interval with a slow tick)
+    With --mirror DIR, after each restart point the closed segments, the CSVs, the newest restart
+    points and the manifest are copied (atomically, checksummed) to DIR, which outlives the machine."""
+
+    def __init__(self, out: Path, spec: dict):
+        from zombiesim.durable import Generations
+        self.out = out
+        self.spec = spec
+        self.gens = Generations(out / "restart", keep=2)
+        self.mirror = Path(spec["mirror"]) if spec.get("mirror") else None
+        self.mgens = Generations(self.mirror / "restart", keep=2) if self.mirror else None
+
+    # -- files
+    def man_path(self):
+        return self.out / "manifest.json"
+
+    def save_manifest(self):
+        from zombiesim.durable import write_json_atomic
+        write_json_atomic(self.man_path(), self.m)
+
+    def open_csvs(self, append: bool):
+        mode = "a" if append else "w"
+        self.rows_f = open(self.out / "rows.csv", mode, newline="")
+        self.ticks_f = open(self.out / "ticks.csv", mode, newline="")
+        self.rw, self.tw = csv.writer(self.rows_f), csv.writer(self.ticks_f)
+        if not append:
+            self.rw.writerow(SOAK_ROW_COLS)
+            self.tw.writerow(SOAK_TICK_COLS)
+            self.flush_csvs()
+
+    def flush_csvs(self):
+        for f in (self.rows_f, self.ticks_f):
+            f.flush()
+            os.fsync(f.fileno())
+
+    def seg_dir(self, seq):
+        return self.out / "seg" / f"{seq:06d}"
+
+    # -- segments
+    def open_segment(self, sim, seq, n, counts):
+        from zombiesim import checkpoint, replay
+        d = self.seg_dir(seq)
+        if d.exists():
+            import shutil
+            shutil.rmtree(d)
+        checkpoint.attach(sim, d, {"n": n, "counts": dict(counts)})
+        self.seq = seq
+        self.seg_start = {"seq": seq, "start_n": int(n), "start_tick": int(sim.tick), "rng_start": replay.rng_states(sim)}
+
+    def close_segment(self, sim):
+        from zombiesim.durable import sha256_file, write_json_atomic
+        n, counts = sim.log.n, dict(sim.log.counts)
+        sim.log.close()
+        sim.snap.close()
+        d = self.seg_dir(self.seq)
+        gz = d / "events.jsonl.gz"
+        with open(gz, "rb+") as f:
+            os.fsync(f.fileno())
+        rec = {**self.seg_start, "end_n": int(n), "end_tick": int(sim.tick), "gz_bytes": gz.stat().st_size,
+               "gz_sha256": sha256_file(gz)}
+        write_json_atomic(d / "segment.json", rec)
+        self.m["segments_closed"] = self.seq + 1
+        self.m.setdefault("segment_bytes", {})[str(self.seq)] = rec["gz_bytes"]
+        return n, counts
+
+    # -- the run
+    def row(self, sim, section, window):
+        from zombiesim.replay import census
+        c = census(sim)
+        cur, peak = rss_mib()
+        groups = sim.social.groups
+        sizes = [len(g.members) for g in groups.values()]
+        la = _loadavg()
+        self.rw.writerow([section, c["tick"], clock_of(c["tick"]), c["alive"], c["alive_uninfected_in_county"], c["zombies"],
+                          len(groups), max(sizes, default=0), sum(1 for g in groups.values() if g.kind == "enclave"),
+                          c["events"], len(sim.router._cache), cur, peak, round(time.process_time() - self.t0c, 2),
+                          round(time.perf_counter() - self.t0w, 2), round(sum(window), 1), round(max(window), 1) if window else 0,
+                          la[0] if la else None])
+        self.m["peak_rss_mib"] = max(self.m.get("peak_rss_mib") or 0, peak)
+
+    def boundary(self, sim, final=False):
+        """Close the segment, write and verify a restart point, retire old ones, mirror, open the next."""
+        from zombiesim import checkpoint
+        tick = int(sim.tick)
+        t0 = time.perf_counter()
+        n, counts = self.close_segment(sim)
+        self.flush_csvs()
+        info = {"n": int(n), "seq_next": self.seq + 1, "rows_bytes": (self.out / "rows.csv").stat().st_size,
+                "ticks_bytes": (self.out / "ticks.csv").stat().st_size, "day": tick // 288,
+                "ended": sim.ended, "wall": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        day = tick // 288
+        milestone = tick % 288 == 0 and day in MILESTONE_DAYS
+        if milestone:
+            self.gens.keep_also.add(tick)
+        _, peak0 = rss_mib()
+        ts = time.perf_counter()
+
+        def write(tmp):
+            checkpoint.save(sim, tmp)
+            _crash("write", tick, tmp)
+        rec = self.gens.commit(tick, write, info, crash_hook=lambda what, p: what == "renamed" and _crash("renamed", tick))
+        save_s = time.perf_counter() - ts
+        b = {"tick": tick, "clock": clock_of(tick), "close_and_save_s": round(time.perf_counter() - t0, 3), "save_s": round(save_s, 3),
+             "ckpt_mb": round(rec["bytes"] / 1e6, 2), "peak_rss_before_mib": peak0, "peak_rss_after_mib": rss_mib()[1]}
+        self.m["peak_rss_with_saves_mib"] = max(self.m.get("peak_rss_with_saves_mib") or 0, b["peak_rss_after_mib"])
+        if milestone:
+            from zombiesim.replay import census
+            ms = self.m.setdefault("milestones", {})
+            st = _tick_stats(self.out / "ticks.csv")
+            ms[str(day)] = {"tick": tick, "census": census(sim), "ckpt_mb": b["ckpt_mb"], "save_s": b["save_s"],
+                            "log_mb_so_far": round(sum(self.m["segment_bytes"].values()) / 1e6, 2),
+                            "peak_rss_mib_so_far": self.m["peak_rss_mib"], "step_s_so_far": st["sum_s"],
+                            "median_ms_so_far": st["median_ms"], "p95_ms_so_far": st["p95_ms"]}
+        if sim.ended and "ended" not in self.m:
+            self.m["ended"] = {**sim.ended, "seen_at_tick": tick}
+        self.m["last_restart_tick"] = tick
+        self.m["boundaries"].append(b)
+        self.m["tick"] = tick
+        self.m["steps_so_far"] = _tick_stats(self.out / "ticks.csv")
+        if not final:
+            self.open_segment(sim, self.seq + 1, n, counts)
+        self.save_manifest()
+        if self.mirror:
+            tm = time.perf_counter()
+            self.sync_mirror(rec)
+            b["mirror_s"] = round(time.perf_counter() - tm, 3)
+            self.save_manifest()
+            from zombiesim.durable import copy_atomic
+            copy_atomic(self.man_path(), self.mirror / "manifest.json")
+        print(f"[{time.strftime('%H:%M:%S')}] {self.out.name}: tick {tick} (day {tick / 288:g}) saved "
+              f"{b['ckpt_mb']} MB in {b['save_s']} s; peak {self.m['peak_rss_mib']} MiB", flush=True)
+
+    def sync_mirror(self, rec):
+        """Copy what is durable to the mirror: closed segments first, then the CSVs, then the restart
+        point that refers to them, then the manifest. A mirror is always a consistent, older copy."""
+        from zombiesim.durable import copy_atomic
+        mm = self.m.setdefault("mirrored_segments", 0)
+        for k in range(mm, self.m["segments_closed"]):
+            d, md = self.seg_dir(k), self.mirror / "seg" / f"{k:06d}"
+            seg = json.loads((d / "segment.json").read_text())
+            copy_atomic(d / "events.jsonl.gz", md / "events.jsonl.gz", seg["gz_sha256"])
+            copy_atomic(d / "events.idx", md / "events.idx")
+            copy_atomic(d / "segment.json", md / "segment.json")
+            self.m["mirrored_segments"] = k + 1
+        for name in ("rows.csv", "ticks.csv"):
+            copy_atomic(self.out / name, self.mirror / name)
+        src = self.out / "restart" / rec["file"]
+
+        def write(tmp):
+            import shutil
+            shutil.copyfile(src, tmp)
+        self.mgens.keep_also = set()
+        info = {k: v for k, v in rec.items() if k not in ("tick", "file", "sha256", "bytes")}
+        mrec = self.mgens.commit(rec["tick"], write, info)
+        if mrec["sha256"] != rec["sha256"]:
+            raise IOError("mirrored restart point does not match its checksum")
+
+    def run(self, sim, section):
+        self.m["status"] = "running"
+        every = int(self.spec["every"])
+        last = int(self.spec["ticks"])
+        slow_ms = float(self.spec.get("keep_slow_ms") or 0)
+        ins = Instruments(not self.spec.get("no_instrument"))
+        window, interval_slow, interval_start = [], False, int(sim.tick)
+        stop_when_decided = bool(sim.cfg.run.get("stop_when_decided", False))
+        from zombiesim.constants import M_ESCAPED as escaped
+        try:
+            while sim.tick < last:
+                ins.reset()
+                n0 = sim.log.n
+                t = time.perf_counter()
+                sim.step()
+                ms = (time.perf_counter() - t) * 1000
+                tick = int(sim.tick)
+                self.tw.writerow([section, tick, clock_of(tick), round(ms, 2), round(ins.gc_s * 1000, 2), ins.gc_runs, ins.gc_gen2,
+                                  ins.trees, round(ins.trees_s * 1000, 2), round(ins.out_s * 1000, 2), sim.log.n - n0])
+                window.append(ms)
+                if slow_ms and ms >= slow_ms:
+                    interval_slow = True
+                if tick % 12 == 0:
+                    self.row(sim, section, window)
+                    window = []
+                    self.ticks_f.flush()
+                _crash("tick", tick)
+                extinct = (not sim.evacuation.queue and sim.living_count() == 0 and sim.Z.count_alive() == 0
+                           and not (sim.H.alive & sim.H.infected & (sim.H.mode != escaped)).any())
+                decided = sim.ended and not sim.evacuation.queue and stop_when_decided
+                if sim.ended and "ended" not in self.m:
+                    self.m["ended"] = {**sim.ended, "seen_at_tick": tick}
+                if extinct or decided:
+                    self.m["stopped_early"] = {"tick": tick, "day": tick / 288, "why": "extinct" if extinct else "decided"}
+                    break
+                if tick % every == 0 and tick < last:
+                    if interval_slow:
+                        self.gens.keep_also.add(interval_start)        # the restart point before a slow tick
+                        self.m.setdefault("kept_for_slow_ticks", []).append(interval_start)
+                    self.boundary(sim)
+                    interval_slow, interval_start = False, tick
+            if window:
+                self.row(sim, section, window)
+            if interval_slow:
+                self.gens.keep_also.add(interval_start)
+                self.m.setdefault("kept_for_slow_ticks", []).append(interval_start)
+            self.boundary(sim, final=True)
+        finally:
+            ins.close()
+        from zombiesim import replay
+        self.m["census_end"] = replay.census(sim)
+        self.m["rng_end"] = replay.rng_states(sim)
+        self.m["state_digest_end"] = replay.state_digest(sim)
+        self.finish()
+
+    def fail(self, e):
+        """Record the error, here and in the mirror, before the process goes."""
+        import traceback
+        self.m["error"] = repr(e)
+        self.m["traceback"] = traceback.format_exc()[-4000:]
+        self.m["status"] = "stopped" if isinstance(e, KeyboardInterrupt) else "error"
+        self.save_manifest()
+        if self.mirror:
+            try:
+                from zombiesim.durable import copy_atomic
+                copy_atomic(self.man_path(), self.mirror / "manifest.json")
+            except OSError:
+                pass
+
+    def finish(self):
+        self.rows_f.close()
+        self.ticks_f.close()
+        self.m["steps"] = _tick_stats(self.out / "ticks.csv", top=10, rows=self.out / "rows.csv")
+        self.m["log_mb"] = round(sum(self.m.get("segment_bytes", {}).values()) / 1e6, 2)
+        self.m["daily_log_mb"] = _daily_log(self.out)
+        self.m["status"] = "ok"
+        self.m["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        self.save_manifest()
+        if self.mirror:
+            from zombiesim.durable import copy_atomic
+            for name in ("rows.csv", "ticks.csv", "manifest.json"):
+                copy_atomic(self.out / name, self.mirror / name)
+
+
+def _read_ticks(path: Path):
+    """Rows of a CSV this tool wrote; a last line cut short by a stop is left out."""
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            if None in row or any(v is None for v in row.values()):
+                continue
+            yield row
+
+
+def _tick_stats(path: Path, top: int = 0, rows: Path | None = None) -> dict:
+    """median, p95, p99, max and sum of tick times; the worst 12 ticks in a row; the slowest ticks
+    with what else happened in them and the hour's counts around them."""
+    ticks = []
+    for r in _read_ticks(path):
+        try:
+            float(r["ms"])
+        except (TypeError, ValueError):
+            continue
+        ticks.append(r)
+    ms = [float(r["ms"]) for r in ticks]
+    out = {"n": len(ms), "median_ms": round(pct(ms, 50), 2) if ms else None, "p95_ms": round(pct(ms, 95), 2) if ms else None,
+           "p99_ms": round(pct(ms, 99), 2) if ms else None, "max_ms": round(max(ms), 2) if ms else None,
+           "sum_s": round(sum(ms) / 1000, 2)}
+    if len(ms) >= 12:
+        w = sum(ms[:12])
+        best, at = w, 11
+        for i in range(12, len(ms)):
+            w += ms[i] - ms[i - 12]
+            if w > best:
+                best, at = w, i
+        out["worst_12_ticks"] = {"sum_s": round(best / 1000, 2), "from_tick": int(ticks[at - 11]["tick"]), "to_tick": int(ticks[at]["tick"])}
+    if "gc_ms" in (ticks[0] if ticks else {}):
+        out["gc_s"] = round(sum(float(r["gc_ms"] or 0) for r in ticks) / 1000, 2)
+        out["trees"] = sum(int(r["trees"] or 0) for r in ticks)
+        out["trees_s"] = round(sum(float(r["trees_ms"] or 0) for r in ticks) / 1000, 2)
+        out["out_s"] = round(sum(float(r["out_ms"] or 0) for r in ticks) / 1000, 2)
+    if top:
+        hourly = {}
+        if rows and rows.exists():
+            for r in _read_ticks(rows):
+                hourly[int(r["tick"])] = r
+        slow = sorted(ticks, key=lambda r: -float(r["ms"]))[:top]
+        out["slowest"] = []
+        for r in slow:
+            t = int(r["tick"])
+            h = hourly.get(-(-t // 12) * 12) or {}
+            out["slowest"].append({**{k: r[k] for k in r}, "tick": t, "day": round(t / 288, 2),
+                                   "hour": {k: h.get(k) for k in ("alive", "zombies", "groups", "largest_group", "enclaves",
+                                                                   "rss_mib", "loadavg_1m")}})
+    return out
+
+
+def _daily_log(out: Path) -> dict:
+    """Compressed event log bytes per elapsed day (MB), from the segments' records."""
+    days = {}
+    for d in _seg_dirs(out):
+        rec = d / "segment.json"
+        if rec.exists():
+            s = json.loads(rec.read_text())
+            day = s["start_tick"] // 288
+            days[day] = round(days.get(day, 0) + s["gz_bytes"] / 1e6, 3)
+    return days
+
+
+def cmd_soak(a):
+    from zombiesim.config import load_config
+    from zombiesim.sim import Sim
+    if a.resume:
+        return soak_resume(Path(a.resume), a)
+    if a.days is None and a.ticks is None:
+        raise SystemExit("give --days or --ticks")
+    ticks = a.ticks if a.ticks is not None else a.days * 288
+    out = Path(a.out)
+    if (out / "manifest.json").exists():
+        sys.exit(f"{out} already holds a trial: carry it on with --resume {out}, or use a fresh folder")
+    out.mkdir(parents=True, exist_ok=True)
+    spec = {"config": a.config, "seed": a.seed, "ticks": ticks, "every": a.every, "cache_trees": a.cache_trees,
+            "set": a.set or [], "mirror": a.mirror, "keep_slow_ms": a.keep_slow_ms, "no_instrument": a.no_instrument}
+    so = Soak(out, spec)
+    ov = _overrides(a)
+    so.m = {"id": out.name, "kind": "soak", "argv": sys.argv, "spec": spec, "overrides": ov, "seed": a.seed,
+            "cache_trees": a.cache_trees, "ticks": ticks, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "host": host_info(), "status": "starting", "boundaries": [], "recoveries": [], "processes": []}
+    so.save_manifest()
+    so.t0w, so.t0c = time.perf_counter(), time.process_time()
+    so.open_csvs(append=False)
+    try:
+        t = time.perf_counter()
+        # segment 0 is the run's own folder, as in `run`: the map and people files, and the events of setup
+        sim = Sim(load_config(a.config, ov), out_dir=so.seg_dir(0), verbose=False)
+        set_cache(sim, a.cache_trees)
+        so.m["strain"] = getattr(sim, "strain", None)
+        so.m["cache_trees_effective"] = getattr(sim.router, "max_cache", None)
+        so.m["processes"].append({"started": so.m["started"], "from_tick": 0, "init_s": round(time.perf_counter() - t, 3),
+                                  "host": host_info()})
+        from zombiesim import replay
+        so.seq = 0
+        so.seg_start = {"seq": 0, "start_n": 0, "start_tick": int(sim.tick), "rng_start": replay.rng_states(sim)}
+        so.save_manifest()
+        so.run(sim, "live")
+    except BaseException as e:
+        so.fail(e)
+        raise
+
+
+def soak_resume(out: Path, a):
+    """Carry a stopped soak on from its newest good restart point (restoring the folder from the
+    mirror first if it is gone). Rows, tick times and event segments written after that point
+    are dropped, so nothing is counted twice."""
+    import shutil
+    from zombiesim import checkpoint
+    from zombiesim.durable import Generations
+    mirror = Path(a.mirror) if a.mirror else None
+    if not (out / "manifest.json").exists() or Generations(out / "restart").newest_valid()[0] is None:
+        if mirror is None or not (mirror / "manifest.json").exists():
+            sys.exit(f"{out}: nothing to resume from (and no mirror with a restart point)")
+        print(f"restoring {out} from the mirror {mirror}", flush=True)
+        if out.exists():
+            shutil.rmtree(out)
+        shutil.copytree(mirror, out)
+        restored = True
+    else:
+        restored = False
+    m = json.loads((out / "manifest.json").read_text())
+    if m.get("status") == "ok":
+        sys.exit(f"{out} is finished")
+    spec = m["spec"]
+    if mirror is not None:
+        spec["mirror"] = str(mirror)
+    so = Soak(out, spec)
+    so.m = m
+    rec, skipped = so.gens.newest_valid()
+    if rec is None:
+        sys.exit(f"{out}: no restart point passes its checks")
+    # drop what came after the restart point
+    for name, size in (("rows.csv", rec["rows_bytes"]), ("ticks.csv", rec["ticks_bytes"])):
+        with open(out / name, "r+b") as f:
+            f.truncate(size)
+    dropped = [d.name for d in _seg_dirs(out) if int(d.name) >= rec["seq_next"]]
+    for d in dropped:
+        shutil.rmtree(out / "seg" / d)
+    m["segments_closed"] = rec["seq_next"]
+    m["segment_bytes"] = {k: v for k, v in m.get("segment_bytes", {}).items() if int(k) < rec["seq_next"]}
+    m["mirrored_segments"] = min(m.get("mirrored_segments", 0), rec["seq_next"])
+    m["boundaries"] = [b for b in m["boundaries"] if b["tick"] <= rec["tick"]]
+    m["milestones"] = {k: v for k, v in m.get("milestones", {}).items() if v["tick"] <= rec["tick"]}
+    for t in m.get("kept_for_slow_ticks", []):
+        so.gens.keep_also.add(int(t))
+    for d in MILESTONE_DAYS:
+        if d * 288 <= rec["tick"]:
+            so.gens.keep_also.add(d * 288)
+    t = time.perf_counter()
+    meta, sim = checkpoint.load(out / "restart" / rec["file"])
+    set_cache(sim, spec.get("cache_trees"))
+    load_s = time.perf_counter() - t
+    if int(meta["n"]) != rec["n"] or int(sim.tick) != rec["tick"]:
+        sys.exit(f"{out}: restart point at tick {rec['tick']} holds tick {sim.tick}, event {meta['n']}")
+    started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    m["recoveries"].append({"at": started, "from_tick": rec["tick"], "skipped_damaged": [r["tick"] for r in skipped],
+                            "segments_dropped": dropped, "load_s": round(load_s, 3), "restored_from_mirror": restored,
+                            "reached_tick_before": m.get("tick")})
+    m["processes"].append({"started": started, "from_tick": rec["tick"], "load_s": round(load_s, 3), "host": host_info()})
+    so.t0w, so.t0c = time.perf_counter(), time.process_time()
+    so.open_csvs(append=True)
+    so.open_segment(sim, rec["seq_next"], meta["n"], meta["counts"])
+    so.save_manifest()
+    print(f"resumed {out.name} at tick {rec['tick']}" + (f" (skipped damaged {[r['tick'] for r in skipped]})" if skipped else ""), flush=True)
+    try:
+        so.run(sim, f"after_resume_{rec['tick']}")
+    except BaseException as e:
+        so.fail(e)
+        raise
 
 
 def main(argv=None):
@@ -353,9 +1070,29 @@ def main(argv=None):
     c.add_argument("trials", nargs="+")
     c.add_argument("--events", action="store_true")
     c.add_argument("--since", type=int, default=None, help="compare events from this tick on")
+    k = sub.add_parser("soak", help="a long run in restartable intervals, mirrored to persistent storage")
+    k.add_argument("-c", "--config", default=None)
+    k.add_argument("--seed", type=int, default=1)
+    k.add_argument("--days", type=int, default=None, help="elapsed days (288 ticks each, from 20:00)")
+    k.add_argument("--ticks", type=int, default=None)
+    k.add_argument("--every", type=int, default=288, help="ticks between restart points (a day)")
+    k.add_argument("--cache-trees", type=int, default=None)
+    k.add_argument("--keep-slow-ms", type=float, default=3000.0, help="keep the restart point before any tick this slow")
+    k.add_argument("--no-instrument", action="store_true", help="no per-tick gc, path-search or log-writing counters")
+    k.add_argument("--mirror", default=None, help="persistent folder to copy each restart point to")
+    k.add_argument("--resume", default=None, metavar="OUT", help="carry on a stopped soak in OUT")
+    k.add_argument("-s", "--set", action="append", help="config override key=value (repeatable)")
+    k.add_argument("-o", "--out", default=None)
+    v = sub.add_parser("verify", help="are the trials finished, their logs whole, their events the same? (exit 1 if not)")
+    v.add_argument("trials", nargs="+")
+    v.add_argument("--from-event", type=int, default=0, help="compare from this event index (a save's event count)")
+    v.add_argument("--json", default=None)
     a = ap.parse_args(argv)
-    {"run": cmd_run, "wake": cmd_wake, "compare": cmd_compare}[a.cmd](a)
+    if a.cmd == "soak" and not a.resume and not a.out:
+        ap.error("soak needs -o (or --resume)")
+    rc = {"run": cmd_run, "wake": cmd_wake, "compare": cmd_compare, "soak": cmd_soak, "verify": cmd_verify}[a.cmd](a)
+    return int(rc or 0)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
