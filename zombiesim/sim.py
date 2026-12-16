@@ -15,6 +15,7 @@ import gzip
 import json
 import math
 import time
+from bisect import bisect_left
 from pathlib import Path
 
 import numpy as np
@@ -1580,7 +1581,9 @@ class Sim:
             return None
         if H.mode[i] != M_INSIDE or self.traffic.parked_vehicle(int(H.b[i]), i) is None:
             return None
-        for c in self.help_calls:
+        calls = self.help_calls
+        for k in range(self._first_live_call(), len(calls)):
+            c = calls[k]
             if self.tick - c["tick"] > 24 or c["caller"] == i:
                 continue
             if H.group[i] >= 0 and H.group[i] == H.group[c["caller"]]:
@@ -1593,6 +1596,19 @@ class Sim:
                 continue
             return c["caller"], c["b"]
         return None
+
+    def _first_live_call(self) -> int:
+        """Index of the first help call young enough to answer (24 ticks). Calls are appended as
+        they are made, so the list is in tick order and the ones before this are too old; the
+        order is checked whenever the list changes, and if it ever isn't sorted, 0 (look at all)."""
+        calls = self.help_calls
+        key = (id(calls), len(calls), calls[0]["tick"] if calls else None, calls[-1]["tick"] if calls else None)
+        if getattr(self, "_calls_seen", None) != key:
+            self._calls_sorted = all(calls[k]["tick"] <= calls[k + 1]["tick"] for k in range(len(calls) - 1))
+            self._calls_seen = key
+        if not self._calls_sorted:
+            return 0
+        return bisect_left(calls, self.tick - 24, key=lambda c: c["tick"])
 
     def move_inside(self, p: int, b: int, floor: int = 0) -> None:
         H = self.H
