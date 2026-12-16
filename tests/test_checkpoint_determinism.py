@@ -48,8 +48,8 @@ def _radio_contacts(sim, n_pairs: int = 16, seed: int = 0):
             H.aware[p] = True
             H.known[p] = {int(x) for x in rng.choice(rich, int(rng.integers(3, 7)), replace=False)}
             H.knows_sound_rule[p] = bool(rng.random() < 0.5)
-        so.trust[so._key(a, b)] = 6.0
-        so.trust[so._key(b, a)] = 6.0
+        so.trust.put(a, b, 6.0)
+        so.trust.put(b, a, 6.0)
     for pr in pairs:
         so.radio_pairs.add(pr)
     for pr in pairs[n_pairs:]:

@@ -37,6 +37,7 @@ SKIP = {
     "_cache",          # Router: shortest-path trees, rebuilt on demand
     "_nearby",         # Sim: buildings near a point, rebuilt on demand
     "_road_idx",       # World: nearest-road index, rebuilt on demand
+    "_calls_seen", "_calls_sorted",   # Sim: whether help_calls is in tick order (checked when it changes)
 }
 
 
@@ -74,6 +75,9 @@ class _Hasher:
         elif isinstance(v, cKDTree):
             h.update(b"kdtree;")                       # a lookup over these points: the points are the state
             self.feed(h, np.asarray(v.data), path)
+        elif hasattr(type(v), "__replay__"):
+            h.update(f"{type(v).__qualname__}:replay;".encode())   # its logical state, not its layout
+            self.feed(h, v.__replay__(), path)
         elif isinstance(v, np.random.Generator):
             h.update(json.dumps(v.bit_generator.state, sort_keys=True, default=str).encode())
         elif isinstance(v, np.random.RandomState):
@@ -132,6 +136,11 @@ def flat_state(sim, depth: int = 2) -> dict[str, str]:
     def walk(obj, prefix, d):
         for k, v in _attrs(obj):
             p = f"{prefix}{k}"
+            if p == "social.trust" and hasattr(obj, "N"):
+                # its logical state (sorted pairs and values), whichever form holds it: the old dict or TrustStore
+                from .trust import trust_arrays
+                out[p] = hs.digest(tuple(np.ascontiguousarray(a) for a in trust_arrays(v, obj.N)), p)
+                continue
             if _is_engine(v) and d < depth and id(v) not in hs.seen:
                 hs.seen[id(v)] = p
                 walk(v, p + ".", d + 1)
