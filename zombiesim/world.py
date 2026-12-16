@@ -61,6 +61,30 @@ class World:
         self.out_edges_sorted = order
         self.out_ptr = np.searchsorted(self.e_u[order], np.arange(self.n_nodes + 1))
 
+    # Indexes derived from the roads and buildings: a checkpoint leaves them out and a load rebuilds them
+    # from what it holds (the buildings as they are now, added ones included). The nearest-road index is
+    # rebuilt when first asked for. Each was checked to give the same answers rebuilt (tests/test_checkpoint_size.py).
+    DERIVED = ("edge_of", "node_tree", "b_tree", "out_edges_sorted", "out_ptr", "_road_idx")
+
+    def __getstate__(self) -> dict:
+        state = dict(self.__dict__)
+        for k in self.DERIVED:
+            state.pop(k, None)
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)               # a checkpoint from before this holds them: kept as they are
+        if "edge_of" not in state:
+            self.edge_of = {(int(u), int(v)): i for i, (u, v) in enumerate(zip(self.e_u, self.e_v))}
+        if "node_tree" not in state:
+            self.node_tree = cKDTree(np.column_stack([self.node_x, self.node_y]))
+        if "b_tree" not in state:
+            self.b_tree = cKDTree(np.column_stack([self.b["x"], self.b["y"]]))
+        if "out_edges_sorted" not in state:
+            order = np.argsort(self.e_u, kind="stable")
+            self.out_edges_sorted = order
+            self.out_ptr = np.searchsorted(self.e_u[order], np.arange(self.n_nodes + 1))
+
     # ------------------------------------------------------------ geometry
     def _cell(self, x, y):
         """Water-grid indices of one point, or None for arrays."""
@@ -339,11 +363,15 @@ class Router:
     def __getstate__(self) -> dict:
         state = dict(self.__dict__)
         state["_cache"] = None
+        state.pop("g_drive_rev", None)                    # the road graphs: rebuilt from the roads and what is closed
+        state.pop("g_walk_rev", None)
         return state
 
     def __setstate__(self, state: dict) -> None:
         self.__dict__.update(state)
         self._cache = OrderedDict()                       # a save from before this held its trees: let them go
+        if "g_drive_rev" not in state:
+            self._build()
         if "max_cache" not in state:
             self.max_cache = 2500
         if "version" not in state:
