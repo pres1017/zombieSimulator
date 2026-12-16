@@ -50,7 +50,7 @@ from ..body import GEAR
 from ..constants import A_NAMES, B_NAMES
 from ..events import frame_files, load_frames, read_index, read_members
 from ..rooms import layout as room_layout
-from ..stories import story_text
+from ..stories import FATE_KINDS, fate, fate_text, story_text
 from ..miner import (EVAC_EVENTS, evacuation_sentence, in_room, Gazetteer, _sentence, _who, collapse_doors, combat_sentence, mine_run, mood_sentence, raid_end_text,
                      RAID_WHY)
 
@@ -1015,6 +1015,138 @@ class Run:
                 out["by"] = by
         return out
 
+    # ------------------------------------------------------------ what happened next
+    def _fates(self, ids, last: int) -> dict:
+        """Each person's fate as of the newest indexed event (stories.fate)."""
+        ids = [int(i) for i in ids]
+        if not ids:
+            return {}
+        c = self.db()
+        evs = {i: [] for i in ids}
+        kinds = ",".join("?" * len(FATE_KINDS))
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            q = (f"SELECT evp.p, ev.j FROM evp JOIN ev ON ev.id = evp.e WHERE evp.p IN ({','.join('?' * len(part))}) "
+                 f"AND ev.k IN ({kinds}) AND ev.id <= ? ORDER BY ev.id")
+            for p, j in c.execute(q, (*part, *FATE_KINDS, last)):
+                evs[p].append(json.loads(j))
+        upto = self.frontier if self.live else int(self.summary.get("ticks", 0)) - 1
+        lives = {}
+        if not self.live:
+            for i in range(0, len(ids), 500):
+                part = ids[i:i + 500]
+                for pid, j in c.execute(f"SELECT id, j FROM lives WHERE id IN ({','.join('?' * len(part))})", part):
+                    lives[pid] = json.loads(j)
+        seen = self._alive_in_newest_frame(ids) if self.live else {}
+        return {i: fate(evs[i], i, lives.get(i), not self.live, upto, seen.get(i)) for i in ids}
+
+    def _alive_in_newest_frame(self, ids) -> dict:
+        """Who is alive (and in the county) in the newest frame the page may show: a live run's proof of life."""
+        if not self.frame_days:
+            return {}
+        try:
+            paths = self.frames[self.frame_days[-1]]
+            f = load_frames(paths[-1:])
+        except (OSError, ValueError):
+            return {}
+        ts = sorted(int(k[2:]) for k in f if k.startswith("h_") and int(k[2:]) <= self.frontier)
+        if not ts:
+            return {}
+        h = f[f"h_{ts[-1]}"]
+        alive = {int(r[0]) for r in h if r[5]}
+        return {i: i in alive for i in ids}
+
+    def next_json(self, pid: int) -> dict | None:
+        """What happened next to the people someone's story touched: whom they led out (followed as one
+        group even after it split), their family, who owed them, who went out on errands for them, who took
+        over from them, and who met what they became. Each person once, under the strongest tie, with their
+        fate as of the newest indexed event. Links between them (a bite from one of the group to another) come
+        from the log's own fields, never from being near."""
+        c = self.db()
+        if c.execute("SELECT 1 FROM people WHERE id=?", (pid,)).fetchone() is None:
+            return None
+        last = self.last_id()
+        me = json.loads(c.execute("SELECT j FROM people WHERE id=?", (pid,)).fetchone()[0])
+        zid = None
+        evs = [(eid, json.loads(j)) for eid, j in c.execute(
+            "SELECT ev.id, ev.j FROM evp JOIN ev ON ev.id = evp.e WHERE evp.p = ? AND ev.id <= ? ORDER BY ev.id", (pid, last))]
+        for _, e in evs:
+            if e["k"] in ("turned", "rose") and e.get("a") == pid:
+                zid = e.get("z")
+        groups, why = [], {}            # why: person -> [(rank, kind, sentence, t)]
+
+        def tie(p, rank, kind, text, t):
+            if p != pid and isinstance(p, int):
+                why.setdefault(p, []).append((rank, kind, text, t))
+        g = self.gz
+        for _, e in evs:
+            k, a = e["k"], e.get("a")
+            if k == "help" and a == pid:
+                ppl = [p for p in e.get("people") or [] if p != pid]
+                arrive = next((x for _, x in evs if x["k"] == "led_out" and x.get("a") == pid and x["t"] >= e["t"]
+                               and set(x.get("people") or []) & set(ppl)), None)
+                text = (f"{self.nm(pid)} led {len(ppl)} {'person' if len(ppl) == 1 else 'people'} out of {g.building(e.get('bld'))}"
+                        + (f" and got them to {g.building(arrive.get('bld'))}" if arrive else "") + ".")
+                groups.append({"kind": "rescue", "t": e["t"], "text": text, "people": ppl, "g": e.get("g")})
+                for p in ppl:
+                    tie(p, 0, "rescue", text, e["t"])
+            elif k == "owe" and e.get("b") == pid:
+                tie(a, 2, "debt", f"{self.nm(a)} owed {self.nm(pid)} ({e.get('why')}).", e["t"])
+            elif k == "errand" and a != pid and pid in (e.get("people") or []):
+                tie(a, 2, "errand", f"{self.nm(a)} went out for {e.get('what')} for {self.nm(pid)} and others.", e["t"])
+            elif k in ("new_leader", "succession") and e.get("old") == pid:
+                tie(a, 1, "succession", f"{self.nm(a)} took over from {self.nm(pid)}.", e["t"])
+            elif k in ("bond", "together") and pid in (a, e.get("b")):
+                o = e.get("b") if a == pid else a
+                tie(o, 1, "bond", f"{self.nm(pid)} and {self.nm(o)} grew close ({e.get('why') or 'together'}).", e["t"])
+            elif k in ("bitten", "scratched") and e.get("zp") == pid and a != pid:
+                tie(a, 1, "encounter", f"What had been {self.nm(pid)} {'bit' if k == 'bitten' else 'scratched'} {self.nm(a)}.", e["t"])
+            elif k == "combat" and zid is not None:
+                for r in e.get("z") or []:
+                    if r[0] == zid and r[2] == "down":
+                        for b in r[3] or []:
+                            tie(b, 1, "encounter", f"{self.nm(b)} put down what had been {self.nm(pid)}.", e["t"])
+        hh = me.get("hh")
+        if isinstance(hh, int) and hh >= 0:
+            for (q,) in c.execute("SELECT id FROM people WHERE json_extract(j, '$.hh') = ? AND id != ?", (hh, pid)):
+                tie(q, 0, "family", f"{self.nm(q)} lived with {self.nm(pid)}.", 0)
+        fates = self._fates([pid, *why], last)
+        clock = lambda t: " ".join(g.clock(t).split()) if t is not None else "the end"   # noqa: E731
+        cohort = {p for gr in groups for p in gr["people"]} | {pid}
+        # links inside the cohort: who bit whom, from the bite's own record of what bit them
+        links = []
+        for gr in groups:
+            ids = [p for p in gr["people"]]
+            q = (f"SELECT ev.j FROM ev JOIN evp ON evp.e = ev.id WHERE evp.p IN ({','.join('?' * len(ids))}) "
+                 "AND ev.k IN ('bitten', 'scratched') AND ev.id <= ? ORDER BY ev.id")
+            seen = set()
+            for (j,) in c.execute(q, (*ids, last)):
+                e = json.loads(j)
+                if e.get("zp") in cohort and e.get("a") in ids and e.get("zp") != e.get("a") and (e["a"], e["k"]) not in seen:
+                    seen.add((e["a"], e["k"]))
+                    links.append({"t": e["t"], "a": e["zp"], "b": e["a"], "kind": e["k"],
+                                  "text": f"What had been {self.nm(e['zp'])} {'bit' if e['k'] == 'bitten' else 'scratched'} "
+                                          f"{self.nm(e['a'])}{in_room(e)}, {clock(e['t'])}."})
+        people = []
+        for p, ws in why.items():
+            ws.sort(key=lambda w: (w[0], w[3]))
+            f = fates.get(p, {"status": "unknown"})
+            people.append({"id": p, "name": self.nm(p), "kind": ws[0][1], "why": ws[0][2], "also": [w[1] for w in ws[1:]],
+                           "fate": f, "fate_text": fate_text(self.nm(p), f, clock, self.nm)})
+        order = {"rescue": 0, "family": 1, "succession": 2, "encounter": 3, "bond": 4, "debt": 5, "errand": 6}
+        people.sort(key=lambda r: (order.get(r["kind"], 9), r["fate"].get("t") is None, r["fate"].get("t") or 0))
+        for gr in groups:
+            fs = [fates.get(p, {}).get("status", "unknown") for p in gr["people"]]
+            gr["counts"] = {s: fs.count(s) for s in ("alive", "dead", "outside", "unknown") if fs.count(s)}
+            last_dead = max((fates[p]["t"] for p in gr["people"] if fates.get(p, {}).get("status") == "dead"), default=None)
+            gr["last_death"] = last_dead
+            gr["summary"] = (f"All {len(fs)} died; the last on {clock(last_dead)}." if fs and all(x == "dead" for x in fs)
+                             else ", ".join(f"{n} {s}" for s, n in gr["counts"].items()) + " by the newest record.")
+        upto = self.frontier if self.live else int(self.summary.get("ticks", 0)) - 1
+        return {"id": pid, "name": self.nm(pid), "upto": upto, "upto_clock": clock(upto), "live": self.live,
+                "ending": {**fates[pid], "text": fate_text(self.nm(pid), fates[pid], clock, self.nm)},
+                "groups": groups, "links": links, "people": people}
+
     # ------------------------------------------------------------ fights
     def _engagements(self, evs: list, pid: int, z_me) -> list:
         """Someone's fights, one line per engagement: the sim logs a fight for every tick of contact,
@@ -1284,6 +1416,9 @@ def make_handler(run: Run):
                 if path.startswith("/api/person/"):
                     p = run.person(int(path.rsplit("/", 1)[1]))
                     return self._json(p if p else {"error": "no such person"}, 200 if p else 404)
+                if path.startswith("/api/next/"):
+                    n = run.next_json(int(path.rsplit("/", 1)[1]))
+                    return self._json(n if n else {"error": "no such person"}, 200 if n else 404)
                 if path.startswith("/api/building/"):
                     return self._json(run.building(int(path.rsplit("/", 1)[1])))
                 if path.startswith("/api/combat/"):

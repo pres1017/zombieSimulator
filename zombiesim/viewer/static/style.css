@@ -229,3 +229,14 @@ button.mini { margin-top: 6px; font-size: 11px; padding: 2px 8px; }
 #modes button.on { background: #e9c46a; color: #1b1a14; border-color: #e9c46a; }
 body.cine #legend { display: none; }
 body.cine .toggles label:has(#t-inf), body.cine .toggles label:has(#t-sound), body.cine .toggles label:has(#t-heat) { opacity: 0.55; }
+
+/* what happened next */
+#next .grp { margin: 6px 0 8px; }
+#next .nx { padding: 3px 0; font-size: 12.5px; }
+#next .nx a { color: #e9c46a; text-decoration: none; }
+#next .nx a:hover { text-decoration: underline; }
+#next details summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 3px; }
+#next .end { margin-top: 6px; }
+.fate-out { color: #8fb8de; }
+.fate-unknown { color: #9a9a90; }
+.chip.fate-dead, .chip.fate-alive, .chip.fate-out, .chip.fate-unknown { border-color: currentColor; }

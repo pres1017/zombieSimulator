@@ -9,7 +9,7 @@ const S = {
   tick: 0, maxTick: 0, playing: false, speed: 0.25,
   days: new Map(), dayLoads: new Map(), hc: 6, zc: 5, hasB: false,
   A: null, B: null, need: -1, busy: false,
-  followId: -1, person: null, followCam: true, trail: [],
+  followId: -1, person: null, followCam: true, trail: [], back: [], next: null,
   selB: -1, building: null,
   evBlocks: new Map(), evLoads: new Map(),
   showInf: true, showEv: true, showSound: true, showHeat: true, showNight: true, showCap: true, reel: null,
@@ -1826,9 +1826,11 @@ function renderPerson() {
       <h2>${esc(p.name)}</h2>
       <div class="sub">${p.age}, ${esc(p.job)} · home: ${esc(p.home)}${p.work && p.work !== p.home ? `<br>works at ${esc(p.work)}` : ""}</div>
       <div class="sub">${esc(fate)}${L.days != null ? ` after ${L.days} days` : ""}${L.kills ? ` · ${L.kills} kills` : ""}${L.saves ? ` · saved ${L.saves}` : ""}${L.dist_km ? ` · walked ${L.dist_km} km` : ""}</div>
+      ${S.back.length ? `<div class="btns"><button id="goback">&larr; Back to ${esc(S.back.at(-1).name)}</button></div>` : ""}
       <div class="btns"><button id="cam" class="${S.followCam ? "on" : ""}">Follow cam</button><button id="unfollow">Stop following</button>${p.home_xy ? `<button id="gohome">Show home</button>` : ""}<button id="inside">Inside</button><button id="reelme">▶ Play story</button></div>
     </div>
     <div class="sec" id="now"></div>
+    <div class="sec" id="next"></div>
     <div class="sec"><h3>Stats (start → end)</h3>${statRows}<div class="chips" style="margin-top:8px">${traits}</div></div>
     <div class="sec" id="trust"></div>
     <div class="sec" id="combat"></div>
@@ -1836,6 +1838,8 @@ function renderPerson() {
     <div class="tl" id="timeline"></div>`;
   $("cam").onclick = () => { if (S.followCam) camManual(false); else camAuto(); $("cam").classList.toggle("on", S.followCam); };
   $("reelme").onclick = () => playStory(p.id);
+  if ($("goback")) $("goback").onclick = () => goBack();
+  renderNext(p);
   $("unfollow").onclick = () => { stopReel(); S.followId = -1; S.person = null; S.lastEnt = null; S.folKey = null; $("tab-person").innerHTML = `<div class="pad muted">Not following anyone.</div>`; };
   if (p.home_xy) $("gohome").onclick = () => { camManual(false); S.view.cx = p.home_xy[0]; S.view.cy = p.home_xy[1]; };
   $("inside").onclick = () => {
@@ -1857,6 +1861,61 @@ function renderPerson() {
   tl.appendChild(frag);
   S.lastPanelTick = -1e9;
   updatePersonNow();
+}
+
+// ------------------------------------------------------------------ what happened next
+// The people a life touched (whom they led out, family, debts, who took over, who met what they became),
+// each with what became of them as of the newest record. Retrospective by design: kept out of the reel's
+// captions, and marked "later" when it is still ahead of the replay clock.
+const NEXT_KIND = { rescue: "led out", family: "family", succession: "took over", encounter: "met what they became",
+  bond: "close to them", debt: "owed them", errand: "went out for them" };
+const FATE_CLASS = { dead: "fate-dead", alive: "fate-alive", outside: "fate-out", unknown: "fate-unknown" };
+async function renderNext(p) {
+  const el = $("next");
+  if (!el) return;
+  let n;
+  try { n = await getJSON(`/api/next/${p.id}`); } catch (e) { el.innerHTML = ""; return; }
+  if (S.followId !== p.id || !$("next")) return;
+  S.next = n;
+  const later = (f) => f && f.t != null && f.t > S.tick ? ` <span class="muted">(later)</span>` : "";
+  const row = (r) => `<div class="nx" data-id="${r.id}"><span class="${FATE_CLASS[r.fate.status] || ""}">&#9679;</span>
+    <a href="#" data-id="${r.id}">${esc(r.name)}</a> <span class="muted">${NEXT_KIND[r.kind] || r.kind}</span><div class="sub">${esc(r.fate_text)}${later(r.fate)}</div></div>`;
+  const byId = new Map(n.people.map((r) => [r.id, r]));
+  const parts = [];
+  for (const g of n.groups) {
+    const rows = g.people.map((id) => byId.get(id)).filter(Boolean).sort((x, y) => (x.fate.t ?? 1e12) - (y.fate.t ?? 1e12));
+    const counts = Object.entries(g.counts).map(([k, v]) => `<span class="chip ${FATE_CLASS[k]}">${v} ${k}</span>`).join("");
+    parts.push(`<div class="grp"><div>${esc(g.text)}</div><div class="sub">${esc(g.summary)}</div><div class="chips">${counts}</div>
+      <details><summary>The ${rows.length}</summary>${rows.map(row).join("")}</details></div>`);
+  }
+  if (n.links.length) parts.push(`<div class="grp"><div class="sub">Among them</div>${n.links.map((l) =>
+    `<div class="nx">${esc(l.text)}${l.t > S.tick ? ` <span class="muted">(later)</span>` : ""}</div>`).join("")}</div>`);
+  const inGroup = new Set(n.groups.flatMap((g) => g.people));
+  const others = n.people.filter((r) => !inGroup.has(r.id));
+  if (others.length) {
+    const shown = others.slice(0, 12);
+    parts.push(`<div class="grp">${shown.map(row).join("")}${others.length > 12 ? `<details><summary>${others.length - 12} more</summary>${others.slice(12).map(row).join("")}</details>` : ""}</div>`);
+  }
+  if (!parts.length) parts.push(`<div class="muted">The record ties nobody else to ${esc(p.name)}'s story.</div>`);
+  el.innerHTML = `<h3>What happened next? <span class="muted">to ${esc(n.upto_clock)}${n.live ? ", run still going" : ""}</span></h3>${parts.join("")}
+    <div class="sub end">${esc(n.ending.text)}</div>`;
+  el.querySelectorAll("a[data-id]").forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); followFrom(+a.dataset.id); }; });
+}
+// follow someone from a story, remembering where we were so Back can return to it
+function followFrom(id) {
+  if (S.person) S.back.push({ id: S.person.id, name: S.person.name, tick: S.tick, view: { ...S.view }, heading: S.heading,
+    reel: S.reel ? { k: S.reel.k } : null, cam: S.followCam });
+  if (S.back.length > 20) S.back.shift();
+  follow(id, false);
+}
+async function goBack() {
+  const b = S.back.pop();
+  if (!b) return;
+  await follow(b.id, false);
+  if (b.reel) { await playStory(b.id); nextBeat(b.reel.k - S.reel.k); setPlaying(false); }
+  seek(b.tick, !!b.reel);
+  S.view = { ...b.view }; S.heading = S.headTarget = b.heading;
+  if (!b.cam) camManual(false);
 }
 
 // ------------------------------------------------------------------ combat history

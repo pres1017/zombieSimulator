@@ -113,3 +113,65 @@ def story_text(e: dict, plain: str | None, nm, building, place=None, male=None, 
             plain = f"{nm(a)} {plain[0].lower()}{plain[1:]}"
             plain = plain.replace(" themselves", " " + reflexive(male)).replace(" themself", " " + reflexive(male))
     return plain
+
+
+# ------------------------------------------------------------------ what became of someone
+FATE_KINDS = ("death", "turned", "escaped", "returned", "turned_outside", "route_incident", "bitten_outside")
+
+
+def fate(evs: list, a: int, life: dict | None = None, done: bool = False, upto: int | None = None,
+         seen_alive: bool | None = None) -> dict:
+    """What had become of person a by tick upto, from their own fate events (FATE_KINDS, in log order).
+
+    status: 'dead' (with cause; 'turned' if they got back up), 'outside' (out of the county, fate there
+    if the log says), 'alive' (the run's end says so, or they are in its newest frame) or 'unknown'
+    (no death recorded, but nothing confirms they lived: a missing record is never survival)."""
+    out = {"status": "unknown", "t": None}
+    away = None
+    for e in evs:
+        if e.get("a") != a or (upto is not None and e["t"] > upto):
+            continue
+        k = e["k"]
+        if k == "death":
+            out = {"status": "dead", "t": e["t"], "cause": e.get("cause"), "bld": e.get("bld")}
+        elif k == "turned" and out.get("status") == "dead":
+            out["turned"] = True
+            out["z"] = e.get("z")
+            if e.get("put_down_by") is not None:
+                out["put_down_by"] = e["put_down_by"]
+        elif k == "escaped":
+            away = {"status": "outside", "t": e["t"], "exit": e.get("exit"), "infected": bool(e.get("infected"))}
+        elif k == "returned":
+            away = None
+        elif k in ("turned_outside", "route_incident", "bitten_outside") and away is not None:
+            away = {**away, "fate": k, "ft": e["t"]}
+    if out["status"] == "dead":
+        return out
+    if away is not None:
+        return away
+    if done and life is not None:
+        if life.get("alive"):
+            return {"status": "alive", "t": upto, "confirmed": "end of run"}
+        if life.get("outside_fate"):
+            return {"status": "outside", "t": upto, "fate": life["outside_fate"]}
+    if seen_alive:
+        return {"status": "alive", "t": upto, "confirmed": "newest frame"}
+    return out
+
+
+def fate_text(name: str, f: dict, clock, nm=None) -> str:
+    """One line for a fate: 'Sean Gutierrez died on day 15 (bitten).'"""
+    s, t = f.get("status"), f.get("t")
+    when = clock(t) if t is not None else ""
+    if s == "dead":
+        if f.get("turned"):
+            tail = f"; {nm(f['put_down_by'])} put them down" if nm and f.get("put_down_by") is not None else ""
+            return f"{name} died and got back up, {when}{tail}."
+        return f"{name} died, {when}" + (f" ({f['cause']})." if f.get("cause") else ".")
+    if s == "outside":
+        fate_ = {"turned_outside": "turned out there", "route_incident": "ran into trouble on the road",
+                 "bitten_outside": "was bitten out there"}.get(f.get("fate"), f.get("fate") or "fate out there unknown")
+        return f"{name} got out of the county, {when}; {fate_}."
+    if s == "alive":
+        return f"{name} was alive at {when} ({f.get('confirmed')})."
+    return f"No death is recorded for {name} up to {when}, but nothing confirms they lived."
