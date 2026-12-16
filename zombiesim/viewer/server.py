@@ -1155,12 +1155,17 @@ class Run:
         """Who is alive (and in the county) in the newest frame the page may show: a live run's proof of life."""
         if not self.frame_days:
             return {}
-        try:
-            paths = self.frames[self.frame_days[-1]]
-            f = load_frames(paths[-1:])
-        except (OSError, ValueError):
-            return {}
-        ts = sorted(int(k[2:]) for k in f if k.startswith("h_") and int(k[2:]) <= self.frontier)
+        day = self.frontier // int(self.summary.get("ticks_per_day", 288))
+        days = [d for d in self.frame_days if d <= day] or self.frame_days[:1]   # frames may run ahead of the indexed log
+        ts, f = [], None
+        for path in [p for d in reversed(days[-2:]) for p in reversed(self.frames[d])][:30]:
+            try:
+                f = load_frames([path])
+            except (OSError, ValueError):
+                continue
+            ts = sorted(int(k[2:]) for k in f if k.startswith("h_") and int(k[2:]) <= self.frontier)
+            if ts:
+                break
         if not ts:
             return {}
         h = f[f"h_{ts[-1]}"]

@@ -2845,6 +2845,8 @@ class Sim:
         summary = {k: summary[k] for k in order} | {"alert": alert, "events": summary["events"],
                                                     "outcome": summary["outcome"], "outcome_day": summary["outcome_day"],
                                                     "strain": strain}
+        if getattr(self, "restore", None) is not None and self.restore.on:
+            summary["restore"] = self.restore.summary()      # opt-in only: a baseline summary is unchanged
         if self.out_dir:
             (self.out_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
             self._write_lives()

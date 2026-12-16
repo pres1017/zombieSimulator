@@ -135,7 +135,7 @@ def fate(evs: list, a: int, life: dict | None = None, done: bool = False, upto: 
     status: 'dead' (with cause; 'turned' if they got back up), 'outside' (out of the county, fate there
     if the log says), 'alive' (the run's end says so, or they are in its newest frame) or 'unknown'
     (no death recorded, but nothing confirms they lived: a missing record is never survival)."""
-    out = {"status": "unknown", "t": None}
+    out = {"status": "unknown", "t": None, "upto": upto}
     away = None
     for e in evs:
         if e.get("a") != a or (upto is not None and e["t"] > upto):
@@ -171,7 +171,8 @@ def fate(evs: list, a: int, life: dict | None = None, done: bool = False, upto: 
 def fate_text(name: str, f: dict, clock, nm=None) -> str:
     """One line for a fate: 'Sean Gutierrez died on day 15 (bitten).'"""
     s, t = f.get("status"), f.get("t")
-    when = clock(t) if t is not None else ""
+    t = t if t is not None else f.get("upto")
+    when = clock(t) if t is not None else "the end of the record"
     if s == "dead":
         if f.get("turned"):
             tail = f"; {nm(f['put_down_by'])} put them down" if nm and f.get("put_down_by") is not None else ""
