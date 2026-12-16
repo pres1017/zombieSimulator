@@ -1582,19 +1582,24 @@ class Sim:
         if H.mode[i] != M_INSIDE or self.traffic.parked_vehicle(int(H.b[i]), i) is None:
             return None
         calls = self.help_calls
+        gi, xi, yi, now = H.group[i], H.x[i], H.y[i], self.tick
+        # you drive at a horde for people you trust, or if you are that kind of person: the trust
+        # lookup only for those who aren't (pure reads, so asking compassion first passes the same calls)
+        doubting = H.compassion[i] < 7.5
+        get, bx, by = self.social.get, wb["x"], wb["y"]
         for k in range(self._first_live_call(), len(calls)):
             c = calls[k]
-            if self.tick - c["tick"] > 24 or c["caller"] == i:
+            if now - c["tick"] > 24:
                 continue
-            if H.group[i] >= 0 and H.group[i] == H.group[c["caller"]]:
+            caller = c["caller"]
+            if caller == i or (gi >= 0 and gi == H.group[caller]):
                 continue
-            # you drive at a horde for people you trust, or if you are that kind of person
-            if self.social.get(i, c["caller"]) < 3.5 and H.compassion[i] < 7.5:
+            if doubting and get(i, caller) < 3.5:
                 continue
-            d = math.hypot(float(wb["x"][c["b"]] - H.x[i]), float(wb["y"][c["b"]] - H.y[i]))
-            if d > 20000:
+            b = c["b"]
+            if math.hypot(float(bx[b] - xi), float(by[b] - yi)) > 20000:
                 continue
-            return c["caller"], c["b"]
+            return caller, b
         return None
 
     def _first_live_call(self) -> int:
