@@ -118,7 +118,7 @@ class Sim:
         self.specials = Specials(self)
         self.arms = Arms(cfg)                    # the weapon table and the dice (body.py)
         self.wounds = Wounds(self)               # people's wounds, part by part
-        self.router = Router(self.world)
+        self.router = Router(self.world, cfg.run.get("routing_cache_trees", 2500))
         self.traffic = Traffic(self)
         w = self.world
         record = 300.0 if (out_dir and int(cfg.run.snapshot_every_ticks) > 0) else 0.0

@@ -191,6 +191,8 @@ def load(path):
     if not hasattr(sim, "mood"):
         from .mood import Mood
         sim.mood = Mood(sim)
+    # the route cache's size: the run's setting (a run from before the setting kept 2,500 trees)
+    sim.router.set_capacity(sim.cfg.run.get("routing_cache_trees", getattr(sim.router, "max_cache", 2500)))
     return meta, sim
 
 
@@ -294,6 +296,7 @@ def resume(path, out_dir, overrides=(), do=(), days: int | None = None, verbose:
     for o in overrides:
         set_override(sim.cfg, o)
         changes.append(o)
+    sim.router.set_capacity(sim.cfg.run.get("routing_cache_trees", sim.router.max_cache))   # --set run.routing_cache_trees=150
     for d in do:
         changes.append(intervene(sim, d))
     if days is not None:
