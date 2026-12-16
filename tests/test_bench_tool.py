@@ -177,3 +177,34 @@ def test_generations_keep_two_and_never_retire_before_a_newer_one_is_good(tmp_pa
     assert not (tmp_path / "dst.bin").exists()
     copy_atomic(src, tmp_path / "dst.bin")
     assert (tmp_path / "dst.bin").read_bytes() == b"abc"
+
+
+def test_soak_rejects_unsafe_destinations_and_compares_segments(tmp_path):
+    work, mirror = tmp_path / "work", tmp_path / "mirror"
+    other = tmp_path / "other"
+    other.mkdir()
+    sentinel = other / "unrelated.txt"
+    sentinel.write_text("keep")
+    assert _run(*SOAK, "-o", work, "--mirror", mirror,
+                env_extra={"ZOMBIESIM_BENCH_CRASH": "tick:30"}).returncode == 17
+    before = _man(mirror)
+    assert _run("soak", "--resume", other, "--mirror", mirror).returncode != 0
+    assert sentinel.read_text() == "keep"
+    assert _run(*SOAK, "-o", tmp_path / "new", "--mirror", mirror).returncode != 0
+    assert _man(mirror) == before
+    assert _run(*SOAK, "-o", tmp_path / "x", "--mirror", tmp_path / "x/m").returncode != 0
+    assert _run("soak", "--resume", work).returncode == 0
+    assert _run("compare", work, mirror, "--events").returncode == 0
+
+
+def test_regular_verify_checks_manifest_even_when_gzip_is_valid(tmp_path):
+    import gzip
+    out = tmp_path / "run"
+    _bench("run", *SMALL, "--ticks", "12", "-o", str(out))
+    assert _run("verify", out).returncode == 0
+    p = out / "run/events.jsonl.gz"
+    original = gzip.decompress(p.read_bytes())
+    p.write_bytes(gzip.compress(original.replace(b'"t":0', b'"t":1', 1)))
+    assert _run("verify", out).returncode == 1
+    p.write_bytes(gzip.compress(b""))
+    assert _run("verify", out).returncode == 1

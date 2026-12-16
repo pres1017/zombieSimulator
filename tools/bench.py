@@ -40,6 +40,8 @@ import resource
 import subprocess
 import sys
 import time
+import tempfile
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -331,8 +333,8 @@ def cmd_compare(a):
     print("| trial | trees | status | step time s | p95 tick ms | max tick ms | peak RSS MiB (sim) | save s | ckpt MB | load s | events | sha (first 12) |")
     print("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|")
     for p, m in ms:
-        saves = [v for k, v in m["phases"].items() if k.startswith("save")]
-        loads = [v for k, v in m["phases"].items() if k.startswith("load")]
+        saves = [v for k, v in m.get("phases", {}).items() if k.startswith("save")]
+        loads = [v for k, v in m.get("phases", {}).items() if k.startswith("load")]
         st = m.get("steps") or {}
         ev = m.get("events") or {}
         print(f"| {p.name} | {m.get('cache_trees_effective', m.get('cache_trees'))} | {m['status']} | {st.get('sum_s')} | "
@@ -428,6 +430,10 @@ def iter_events(out: Path, drop_kinds=("branch",)):
     checking each soak segment's checksum and line count on the way."""
     drop = {f'"k":"{k}"' for k in drop_kinds}
     idx = 0                                       # every line counts, dropped or not: indexes match event counts
+    manifest = json.loads((out / "manifest.json").read_text())
+    expected = manifest.get("events")
+    digest = hashlib.sha256()
+    kept = 0
     for sg in segments(out):
         p = sg["dir"] / "events.jsonl.gz"
         if sg.get("gz_sha256"):
@@ -444,11 +450,19 @@ def iter_events(out: Path, drop_kinds=("branch",)):
                     idx += 1
                     if drop and any(d in line for d in drop):
                         continue
-                    yield idx - 1, line.rstrip("\n")
+                    line = line.rstrip("\n")
+                    if expected is not None:
+                        digest.update(line.encode())
+                        digest.update(b"\n")
+                        kept += 1
+                    yield idx - 1, line
         except (OSError, EOFError) as e:
             raise LogProblem(f"{p}: unreadable after {n} lines ({e})") from e
         if sg.get("end_n") is not None and n != sg["end_n"] - sg["start_n"]:
             raise LogProblem(f"{p}: {n} lines, segment.json says {sg['end_n'] - sg['start_n']}")
+
+    if expected is not None and (kept != expected["lines"] or digest.hexdigest() != expected["sha256"]):
+        raise LogProblem(f"{out}: event count or checksum differs from manifest")
 
 
 ENTITY_KEYS = ("a", "b", "bld", "z", "v", "g")
@@ -939,6 +953,23 @@ def _daily_log(out: Path) -> dict:
     return days
 
 
+def _empty_target(p):
+    if p.is_symlink() or (p.exists() and (not p.is_dir() or any(p.iterdir()))):
+        raise SystemExit(f"{p}: use a new or empty directory")
+
+
+def _check_mirror(out, mirror, run_id=None):
+    a, b = out.resolve(), mirror.resolve()
+    if a == b or a in b.parents or b in a.parents:
+        raise SystemExit("output and mirror must be separate, non-overlapping directories")
+    if run_id and (mirror / "manifest.json").is_file():
+        other = json.loads((mirror / "manifest.json").read_text())
+        if other.get("run_id") != run_id:
+            raise SystemExit(f"{mirror}: mirror belongs to another trial")
+    else:
+        _empty_target(mirror)
+
+
 def cmd_soak(a):
     from zombiesim.config import load_config
     from zombiesim.sim import Sim
@@ -950,12 +981,15 @@ def cmd_soak(a):
     out = Path(a.out)
     if (out / "manifest.json").exists():
         sys.exit(f"{out} already holds a trial: carry it on with --resume {out}, or use a fresh folder")
+    _empty_target(out)
+    if a.mirror:
+        _check_mirror(out, Path(a.mirror))
     out.mkdir(parents=True, exist_ok=True)
     spec = {"config": a.config, "seed": a.seed, "ticks": ticks, "every": a.every, "cache_trees": a.cache_trees,
             "set": a.set or [], "mirror": a.mirror, "keep_slow_ms": a.keep_slow_ms, "no_instrument": a.no_instrument}
     so = Soak(out, spec)
     ov = _overrides(a)
-    so.m = {"id": out.name, "kind": "soak", "argv": sys.argv, "spec": spec, "overrides": ov, "seed": a.seed,
+    so.m = {"id": out.name, "kind": "soak", "run_id": uuid.uuid4().hex, "argv": sys.argv, "spec": spec, "overrides": ov, "seed": a.seed,
             "cache_trees": a.cache_trees, "ticks": ticks, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "host": host_info(), "status": "starting", "boundaries": [], "recoveries": [], "processes": []}
     so.save_manifest()
@@ -991,19 +1025,37 @@ def soak_resume(out: Path, a):
     if not (out / "manifest.json").exists() or Generations(out / "restart").newest_valid()[0] is None:
         if mirror is None or not (mirror / "manifest.json").exists():
             sys.exit(f"{out}: nothing to resume from (and no mirror with a restart point)")
+        _empty_target(out)
+        source = json.loads((mirror / "manifest.json").read_text())
+        if source.get("kind") != "soak" or source.get("status") == "ok":
+            sys.exit(f"{mirror}: expected an unfinished soak")
+        _check_mirror(out, mirror, source.get("run_id"))
+        if Generations(mirror / "restart").newest_valid()[0] is None:
+            sys.exit(f"{mirror}: no valid restart point")
         print(f"restoring {out} from the mirror {mirror}", flush=True)
-        if out.exists():
-            shutil.rmtree(out)
-        shutil.copytree(mirror, out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+            stage = Path(tmp) / "restore"
+            shutil.copytree(mirror, stage)
+            if Generations(stage / "restart").newest_valid()[0] is None:
+                sys.exit("restored checkpoint failed verification")
+            _empty_target(out)
+            stage.replace(out)
         restored = True
     else:
         restored = False
     m = json.loads((out / "manifest.json").read_text())
-    if m.get("status") == "ok":
-        sys.exit(f"{out} is finished")
+    if m.get("kind") != "soak" or m.get("status") == "ok":
+        sys.exit(f"{out}: expected an unfinished soak")
     spec = m["spec"]
+    if mirror is None and spec.get("mirror"):
+        mirror = Path(spec["mirror"])
     if mirror is not None:
+        _check_mirror(out, mirror, m.get("run_id"))
+        if not (mirror / "manifest.json").exists():
+            m["mirrored_segments"] = 0
         spec["mirror"] = str(mirror)
+    m.setdefault("run_id", uuid.uuid4().hex)
     so = Soak(out, spec)
     so.m = m
     rec, skipped = so.gens.newest_valid()
