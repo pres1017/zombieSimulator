@@ -345,7 +345,7 @@ function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
   const glass = R.glass && R.glass[0] === (S.L || NO_LIGHT).key ? R.glass[1] : (R.glass = [(S.L || NO_LIGHT).key, litRGB([52, 66, 76], 1)])[1];
   // what has happened to it, as of this frame (history.js)
   const HS = bState(i);
-  R.broken = !!br || !!(HS && HS.breach);
+  R.broken = !!br || !!(HS && HS.breach && !HS.reocc && !HS.settle);   // back in it: the doorway is boarded again
   R.ajar = !!(HS && HS.aband != null);
   R.brokenFrac = HS ? HS.broken : 0;
   if (cut) {
@@ -418,7 +418,10 @@ function drawBuilding3D(g, i, dark, lit, cut, f, ghost) {
     }
     drawSign(g, R, s);
     if (HS && s > 0.9) {
+      if (HS.settle) drawWornEntry(g, i, R, pts, HS);
       if (HS.breach || HS.deaths) drawDoorDebris(g, i, R, pts, HS);
+      if (HS.aband != null) drawLeftBehind(g, i, R, pts, HS);
+      if (HS.breach && (HS.reocc || HS.settle)) drawRepairedDoor(g, i, R, pts);
       if (HS.reocc || (HS.cleared && HS.breach)) drawSearchMark(g, i, R, pts);
       if (HS.settle) drawSettlement(g, i, R, pts, HS);
     }

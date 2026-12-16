@@ -1100,7 +1100,7 @@ class Run:
         return {"scope": scope, "live": self.live, "upto": idx.t_last, "stories": out}
 
     def story_json(self, rid: str) -> dict | None:
-        idx = self.story_index()
+        self.story_index()                        # brings the index up to date (and drops stale tellings)
         hit = self._story_cache.get(rid)
         if hit is not None:
             return hit

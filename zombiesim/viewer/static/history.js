@@ -50,15 +50,15 @@ function bState(i) {
   const breach = P0 && P0.breach != null && P0.breach <= t ? P0.breach : null;
   const occ = S.hasB ? A.bocc[i] : 0;
   const vac = vt != null && vt <= t ? vt : null;
-  let settle = null;
-  if (P0) for (const sp of P0.hold) if (sp[0] <= t && (sp[1] == null || t < sp[1])) settle = sp[2];
+  let settle = null, settleDays = 0;
+  if (P0) for (const sp of P0.hold) if (sp[0] <= t && (sp[1] == null || t < sp[1])) { settle = sp[2]; settleDays = (t - sp[0]) / tpd; }
   const hurt = breach != null || deaths > 0;
   // left: nobody in it now, and either its people are all gone or it was broken into
   const since = Math.max(vac ?? -1, breach ?? -1, lastDeath);
   const aband = !occ && !settle && (vac != null || hurt) && since >= 0 ? (t - since) / tpd : null;
   const reocc = !!occ && (vac != null || breach != null) && !settle;
   st = {
-    breach: breach != null, deaths, settle, aband, reocc,
+    breach: breach != null, deaths, settle, settleDays, aband, reocc,
     cleared: P0 && P0.clear != null && P0.clear <= t,
     // windows out: a share for each death inside, more once the door went in
     broken: Math.min(0.7, deaths * 0.08 + (breach != null ? 0.25 : 0)),
@@ -97,6 +97,93 @@ function drawDoorDebris(g, i, R, pts, st) {
   }
 }
 function vFaceN(nx, ny) { return S.T.b * nx - S.T.d * ny > 0; }
+
+// a small box on the ground (a cart, a crate, a case), turned by a, shaded by the light
+function groundBox(g, cx, cy, a, l, w, z0, z1, rgb, alpha = 1) {
+  const ca = Math.cos(a), sa = Math.sin(a);
+  const c = [[-l, -w], [l, -w], [l, w], [-l, w]].map(([u, v]) => [cx + u * ca - v * sa, cy + u * sa + v * ca]);
+  for (let k = 0; k < 4; k++) {                 // the two sides that face the camera
+    const p = c[k], q = c[(k + 1) % 4], nx = q[1] - p[1], ny = -(q[0] - p[0]);
+    if (!vFaceN(nx, ny)) continue;
+    poly(g, [P(p[0], p[1], z0), P(q[0], q[1], z0), P(q[0], q[1], z1), P(p[0], p[1], z1)]);
+    g.fillStyle = litRGB(rgb, k % 2 ? 0.62 : 0.78, alpha); g.fill();
+  }
+  poly(g, c.map(([x, y]) => P(x, y, z1))); g.fillStyle = litRGB(rgb, 1, alpha); g.fill();
+}
+// a shopping cart: a wire basket on a frame, drawn as its outline
+function drawCart(g, cx, cy, a, s) {
+  const ca = Math.cos(a), sa = Math.sin(a), L = 0.5, W = 0.32;
+  const c = [[-L, -W], [L, -W], [L, W], [-L, W]].map(([u, v]) => [cx + u * ca - v * sa, cy + u * sa + v * ca]);
+  g.strokeStyle = litRGB([176, 182, 188], 1, 0.95); g.lineWidth = Math.max(0.7, 0.045 * s);
+  g.beginPath();
+  for (const z of [0.45, 0.95]) c.forEach(([x, y], k) => { const q = P(x, y, z); if (k) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]); });
+  for (const [x, y] of c) { const p = P(x, y, 0.12), q = P(x, y, 0.95); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); }
+  g.stroke();
+  poly(g, c.map(([x, y]) => P(x, y, 0.45))); g.fillStyle = litRGB([150, 156, 162], 1, 0.35); g.fill();
+}
+
+// what people dropped or left in front of a place they ran from or were dragged out of: carts and spilled
+// stock at a store, cases, bags and clothes at a home. How much goes with what the log recorded there (the
+// deaths, the breach); where each thing lies comes from the building's id, so it is the same every time.
+const STORE_KINDS = new Set(["grocery", "store", "pharmacy", "warehouse", "gas", "restaurant"]);
+function drawLeftBehind(g, i, R, pts, st) {
+  const s = S.view.s;
+  if (s < 1.4) return;
+  const d = frontDoor(i, R, pts);
+  if (!d || !vFaceN(d.nx, d.ny)) return;
+  const store = STORE_KINDS.has(R.kind);
+  const n = Math.min(store ? 14 : 7, (store ? 4 : 2) + Math.round(Math.sqrt(st.deaths) * 1.5) + (st.breach ? 3 : 0));
+  const ex = -d.ny, ey = d.nx;
+  for (let j = 0; j < n; j++) {
+    const u = (hsh(i, 900 + j) - 0.5) * (d.w + (store ? 9 : 5)), v = (store ? 1.2 : 2.6) + hsh(i, 920 + j) * (store ? 6 : 4);
+    const x = d.p[0] + ex * u + d.nx * v, y = d.p[1] + ey * u + d.ny * v, a = hsh(i, 940 + j) * 6.28;
+    if (store && j % 3 === 0) { drawCart(g, x, y, a, s); continue; }
+    const kind = hsh(i, 960 + j);
+    if (store) groundBox(g, x, y, a, 0.32, 0.24, 0, 0.36, kind < 0.5 ? [170, 140, 100] : [196, 188, 170]);       // a case of stock, a carton
+    else if (kind < 0.35) groundBox(g, x, y, a, 0.42, 0.28, 0, 0.62, pickRGB(i * 7 + j, [[70, 96, 150], [150, 52, 44], [60, 120, 90], [196, 160, 60]]));   // a suitcase
+    else if (kind < 0.7) groundBox(g, x, y, a, 0.3, 0.22, 0, 0.42, [96, 84, 70]);                              // a bag
+    else {                                                                                                     // clothes, a blanket
+      const q = P(x, y, 0.01), r = 0.65 * s;
+      g.fillStyle = litRGB(pickRGB(i * 11 + j, [[150, 120, 160], [70, 100, 150], [190, 180, 150]]), 1, 0.85);
+      g.beginPath(); g.ellipse(q[0], q[1], r, r * 0.4, a, 0, Math.PI * 2); g.fill();
+    }
+  }
+}
+const pickRGB = (k, a) => a[Math.floor(hsh(k, 980) * a.length)];
+
+// the ground worn bare in front of a refuge's door, more the longer people have come and gone through it
+function drawWornEntry(g, i, R, pts, st) {
+  const s = S.view.s;
+  if (s < 1.2 || !st.settleDays) return;
+  const d = frontDoor(i, R, pts);
+  if (!d || !vFaceN(d.nx, d.ny)) return;
+  const w = Math.min(1, 0.25 + st.settleDays / 6);
+  const q = P(d.p[0] + d.nx * 2.6, d.p[1] + d.ny * 2.6, 0.01), r = (1.6 + d.w * 0.6 + 1.6 * w) * s;
+  g.fillStyle = `rgba(92,74,52,${0.25 + 0.35 * w})`;
+  g.beginPath(); g.ellipse(q[0], q[1], r, r * Math.max(0.35, 1 - 0.5 * S.k) * 0.7, d.a, 0, Math.PI * 2); g.fill();
+  // a path out to the road
+  const a = P(d.p[0] + d.nx * 0.6, d.p[1] + d.ny * 0.6, 0.01), b = P(d.p[0] + d.nx * 9, d.p[1] + d.ny * 9, 0.01);
+  g.strokeStyle = `rgba(92,74,52,${0.2 + 0.3 * w})`; g.lineWidth = Math.max(1, 1.1 * s); g.lineCap = "round";
+  g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.lineCap = "butt";
+}
+
+// back in a building that was broken into: the doorway boarded up again with new planks
+function drawRepairedDoor(g, i, R, pts) {
+  const s = S.view.s;
+  if (s < 1.6) return;
+  const d = frontDoor(i, R, pts);
+  if (!d || !vFaceN(d.nx, d.ny)) return;
+  const ex = -d.ny, ey = d.nx, h = 2.1, o = 0.06;
+  g.fillStyle = litRGB([206, 172, 120], 1);
+  for (let j = 0; j < 3; j++) {
+    const z0 = 0.4 + j * 0.6, tilt = (hsh(i, 990 + j) - 0.5) * 0.5;
+    const a0 = [d.p[0] - ex * (d.w / 2 + 0.15) + d.nx * o, d.p[1] - ey * (d.w / 2 + 0.15) + d.ny * o];
+    const a1 = [d.p[0] + ex * (d.w / 2 + 0.15) + d.nx * o, d.p[1] + ey * (d.w / 2 + 0.15) + d.ny * o];
+    poly(g, [P(a0[0], a0[1], z0 - tilt), P(a1[0], a1[1], z0 + tilt), P(a1[0], a1[1], z0 + tilt + 0.2), P(a0[0], a0[1], z0 - tilt + 0.2)]);
+    g.fill();
+  }
+  void h;
+}
 
 // a searched building: the X sprayed beside its door (date, team, what was found), once someone came back
 function drawSearchMark(g, i, R, pts) {
