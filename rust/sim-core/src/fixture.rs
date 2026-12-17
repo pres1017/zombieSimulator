@@ -6,7 +6,8 @@
 //! b"ZSFX" | u32 version (1) | u64 header length | JSON header (space padded) | arrays, 8-byte aligned
 //! ```
 //!
-//! The header's `arrays` object names each array's `dtype` (`|u1`, `<i4`, `<i8`, `<f4`, `<f8`),
+//! The header's `arrays` object names each array's `dtype` (`|u1`, `<i4`, `<i8`, `<f4`, `<f8`; the
+//! tickzero schema adds `|b1`, `|i1`, `<i2`, `<u2`, `<u4`, `<u8`),
 //! `shape`, `offset` (from the start of the file) and `nbytes`.
 
 use std::collections::BTreeMap;
@@ -29,6 +30,12 @@ pub enum Dtype {
     I64,
     F32,
     F64,
+    B1,
+    I8,
+    I16,
+    U16,
+    U32,
+    U64,
 }
 
 impl Dtype {
@@ -39,6 +46,12 @@ impl Dtype {
             "<i8" => Dtype::I64,
             "<f4" => Dtype::F32,
             "<f8" => Dtype::F64,
+            "|b1" => Dtype::B1,
+            "|i1" => Dtype::I8,
+            "<i2" => Dtype::I16,
+            "<u2" => Dtype::U16,
+            "<u4" => Dtype::U32,
+            "<u8" => Dtype::U64,
             _ => bail!("unsupported dtype {s:?}"),
         })
     }
@@ -50,14 +63,21 @@ impl Dtype {
             Dtype::I64 => "<i8",
             Dtype::F32 => "<f4",
             Dtype::F64 => "<f8",
+            Dtype::B1 => "|b1",
+            Dtype::I8 => "|i1",
+            Dtype::I16 => "<i2",
+            Dtype::U16 => "<u2",
+            Dtype::U32 => "<u4",
+            Dtype::U64 => "<u8",
         }
     }
 
     pub fn size(self) -> usize {
         match self {
-            Dtype::U8 => 1,
-            Dtype::I32 | Dtype::F32 => 4,
-            Dtype::I64 | Dtype::F64 => 8,
+            Dtype::U8 | Dtype::B1 | Dtype::I8 => 1,
+            Dtype::I16 | Dtype::U16 => 2,
+            Dtype::I32 | Dtype::F32 | Dtype::U32 => 4,
+            Dtype::I64 | Dtype::F64 | Dtype::U64 => 8,
         }
     }
 }
@@ -122,6 +142,17 @@ impl Fixture {
         self.entries.contains_key(name)
     }
 
+    /// The arrays' names, in name order.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.keys().map(String::as_str)
+    }
+
+    /// An array's dtype and raw little-endian bytes, whatever its dtype.
+    pub fn column(&self, name: &str) -> Result<(Dtype, &[u8])> {
+        let Some(e) = self.entries.get(name) else { bail!("no array {name:?}") };
+        Ok((e.dtype, &self.bytes[e.offset..e.offset + e.len * e.dtype.size()]))
+    }
+
     fn raw(&self, name: &str, want: Dtype) -> Result<&[u8]> {
         let Some(e) = self.entries.get(name) else { bail!("no array {name:?}") };
         if e.dtype != want {
@@ -167,6 +198,12 @@ pub enum Array<'a> {
     I64(&'a [i64]),
     F32(&'a [f32]),
     F64(&'a [f64]),
+    B1(&'a [bool]),
+    I8(&'a [i8]),
+    I16(&'a [i16]),
+    U16(&'a [u16]),
+    U32(&'a [u32]),
+    U64(&'a [u64]),
 }
 
 impl Array<'_> {
@@ -177,6 +214,12 @@ impl Array<'_> {
             Array::I64(_) => Dtype::I64,
             Array::F32(_) => Dtype::F32,
             Array::F64(_) => Dtype::F64,
+            Array::B1(_) => Dtype::B1,
+            Array::I8(_) => Dtype::I8,
+            Array::I16(_) => Dtype::I16,
+            Array::U16(_) => Dtype::U16,
+            Array::U32(_) => Dtype::U32,
+            Array::U64(_) => Dtype::U64,
         }
     }
 
@@ -187,6 +230,12 @@ impl Array<'_> {
             Array::I64(a) => a.len(),
             Array::F32(a) => a.len(),
             Array::F64(a) => a.len(),
+            Array::B1(a) => a.len(),
+            Array::I8(a) => a.len(),
+            Array::I16(a) => a.len(),
+            Array::U16(a) => a.len(),
+            Array::U32(a) => a.len(),
+            Array::U64(a) => a.len(),
         }
     }
 
@@ -197,6 +246,12 @@ impl Array<'_> {
             Array::I64(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
             Array::F32(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
             Array::F64(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
+            Array::B1(a) => a.iter().for_each(|&v| out.push(u8::from(v))),
+            Array::I8(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
+            Array::I16(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
+            Array::U16(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
+            Array::U32(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
+            Array::U64(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
         }
     }
 }

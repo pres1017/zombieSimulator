@@ -30,7 +30,8 @@ Header (JSON object):
 | `arrays` | `{name: {"dtype": "<i4", "shape": [n], "offset": o, "nbytes": b}}` |
 | anything else | schema-specific metadata (ticks covered, cache capacity, notes) |
 
-dtypes: `|u1`, `<i4`, `<i8`, `<f4`, `<f8` only.
+dtypes: `|u1`, `<i4`, `<i8`, `<f4`, `<f8` for the routing schemas; `tickzero` adds
+`|b1` (one byte, 0 or 1), `|i1`, `<i2`, `<u2`, `<u4`, `<u8`.
 
 Null conventions: a missing path is `path_len = -1`; an unreachable distance
 is `+inf` (f32); a node with no predecessor is `-9999` (scipy's NULL); "no
@@ -101,3 +102,82 @@ Header: `engine`, `of_fixture_created`.
 `dx`, `dy` (f4) and `hypot` (f8): Python's `math.hypot(float(dx), float(dy))`, for checking
 the straight-line distance that sets how far walking searches reach
 (`tests/phase3/hypot_navarro_4096.zsfx`; `zsim check-hypot`).
+
+## Schema `tickzero`, version 1
+
+The whole simulation as `Sim.__init__` leaves it: after `_seed_outbreak()` and
+`_recount_occupancy()`, before the first `step()`. Written by
+`tools/phase3/export_state.py export`, read by `export_state.py restore` (which
+rebuilds a live `Sim`), by Rust (`zsim snapshot`, `rust/sim-core/src/state/`)
+and by the comparator (`tools/phase3/compare_state.py`).
+
+Which fields exist and how each is typed comes from one table,
+`tools/phase3/state_inventory.tsv` (the inventory). Only its `stored` fields
+are in the file; `rebuilt` fields (KD-trees, the road graphs, the route cache,
+`World.DERIVED`) are rebuilt on load by the rule its `init` column names,
+`transient` fields (output sinks, wall clocks) are set to their headless value,
+`alias` fields are tied to the object their `type` names, and `object` rows are
+the engine objects the fields hang from.
+
+Header keys:
+
+| key | meaning |
+|---|---|
+| `schema`, `schema_version` | `"tickzero"`, 1; a reader refuses anything else |
+| `schema_hash` | SHA-256 of the UTF-8 text made of one line `path\tkind\tpresence\ttype\n` per inventory row, in order (comment and column-name lines left out): a reader built from another inventory refuses the file |
+| `seed`, `tick` | `run.seed`; 0 |
+| `config_before`, `config_after` | the config as canonical JSON text (below) before and after the strain draw (`strain.draw` writes into the config) |
+| `strain` | what was drawn, as compact JSON text, or null when strains are off |
+| `events` | the lines the constructor logged (`start`, and `strain` when drawn), exactly as the event log writes them |
+| `map_sha256` | `{file: SHA-256}` of the map folder the world was loaded from; `{}` for a generated world |
+| `fields` | the stored fields present, in inventory order (depth first: an object's fields right after it, the order a writer walks the state in) |
+| `others` | the alias, object, rebuilt and transient fields present (a field whose presence is `cond:` may be absent) |
+| `classes` | `{object path: "module.Class"}` |
+| `provenance` | scenario, config file, overrides, the engine's module path, SHA and dirty flag, the tooling SHA, versions, machine, construction time. Not state: digests and comparisons leave it out |
+| `arrays` | as for every `.zsfx` |
+
+### Columns
+
+Every stored field is a set of 1-D arrays named after its path. A field is
+encoded as a list of one item; containers encode all their items' children
+together, so a column holds the values of every item at that position. For a
+type `T` at name `P` with `n` items:
+
+| type | columns |
+|---|---|
+| `bool` | `P#v` `|b1` [n] |
+| `int` | `P#v` `<i8` [n] (Python int; out of i64 range is an error) |
+| `float` | `P#v` `<f8` [n] (bits as they are, NaN payloads included) |
+| `np.X` | `P#v` of dtype X [n] (a numpy scalar stays a numpy scalar) |
+| `str` | `P#o` `<i8` [n+1] offsets into `P#b` `|u1` (UTF-8) |
+| `cfg` | as `str`, the canonical config JSON |
+| `rng` | `P#v` `<u8` [6n]: state high, state low, inc high, inc low, has_uint32, uinteger (numpy PCG64) |
+| `nd<DT,R>` | (DT `b1`, `i1`, `u1` are `|b1`, `|i1`, `|u1`; the others `<DT`) `P#s` `<i8` [n*R] the shapes; `P#v` DT, every item's values in C order, one after another |
+| `arr<i>`, `arr<d>` | `P#o` offsets; `P#v` `<i4` / `<f8` |
+| `opt<T>` | `P#m` `|b1` [n]; the present items as T at `P?` |
+| `list<T>`, `deque<T>`, `vtuple<T>` | `P#o` `<i8` [n+1]; all elements as T at `P[]` |
+| `set<T>`, `frozenset<T>` | as list, each set's members sorted (numbers by value, tuples element by element, strings by code point; numbers before strings when a set holds both, which none does today) |
+| `tuple<T0,..,Tk>` | element i of every item as Ti at `P[i]` |
+| `dict<K,V>`, `odict<K,V>` | `P#o` offsets; keys as K at `P<k>`, values as V at `P<v>`, in insertion order |
+| `struct<a:T,b?:U>` | key a of every item at `P{a}`; an optional key adds `P{b}#p` `|b1` [n] and stores only the present values at `P{b}` (so an `opt` key that is present adds `P{b}#m` too) |
+| `inst<mod.Class;a:T,...>` | as struct, over the object's attributes |
+| `union<T0,..>` | `P#t` `|u1` [n] the variant (the first that fits); variant i's items at `P|i` |
+
+Offsets start at 0, never decrease, and end at the child's item count. Every
+column in the file must be read by exactly one field; a reader refuses missing
+or extra columns, wrong dtypes or lengths, booleans other than 0/1, sets or
+dicts with repeated members, and union tags out of range.
+
+Field rules from the inventory a reader also checks: `shape` (each array's
+extents, by other fields: `[sim.H.n,6]`, `[#sim.supplies.shops]` for another
+field's length) and `ref` (the values are ids of buildings, people, zombie
+slots, vehicles, nodes, edges or households, or one of the listed sentinels; the
+number of households is the length of `sim.H.hh_members`). Python's reader, Rust's reader and
+the exporter all enforce both.
+
+### Canonical config JSON
+
+Keys in their order, no spaces. A dict with any non-string key (YAML reads
+`on:` as `True`) becomes `{"$pairs": [[key, value], ...]}`; a tuple
+`{"$tuple": [...]}`; a non-finite float `{"$float": "inf"}`. Floats are
+written as Python's `repr` (shortest text that reads back to the same bits).

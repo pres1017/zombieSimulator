@@ -12,5 +12,6 @@ pub mod npz;
 pub mod replay;
 pub mod roads;
 pub mod router;
+pub mod state;
 
 pub use error::Error;

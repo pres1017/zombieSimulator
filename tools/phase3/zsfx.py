@@ -17,23 +17,29 @@ import numpy as np
 
 MAGIC = b"ZSFX"
 VERSION = 1
-DTYPES = {"|u1": np.uint8, "<i4": np.int32, "<i8": np.int64, "<f4": np.float32, "<f8": np.float64}
+DTYPES = {"|u1": np.uint8, "<i4": np.int32, "<i8": np.int64, "<f4": np.float32, "<f8": np.float64,
+          # added for the tickzero schema (Milestone B): the engine's own widths, booleans as booleans
+          "|b1": np.bool_, "|i1": np.int8, "<i2": np.int16, "<u2": np.uint16, "<u4": np.uint32, "<u8": np.uint64}
 
 
 def _dtype_str(a: np.ndarray) -> str:
-    s = "|u1" if a.dtype == np.uint8 else np.dtype(a.dtype).newbyteorder("<").str
+    if a.dtype in (np.uint8, np.int8, np.bool_):
+        s = a.dtype.str
+    else:
+        s = np.dtype(a.dtype).newbyteorder("<").str
     if s not in DTYPES:
         raise TypeError(f"unsupported dtype {a.dtype}")
     return s
 
 
-def write(path, header: dict, arrays: dict) -> Path:
-    """Write atomically (temporary file in the same folder, then rename)."""
+def write(path, header: dict, arrays: dict, bool_as_u1: bool = True) -> Path:
+    """Write atomically (temporary file in the same folder, then rename). The routing schemas store
+    booleans as |u1 (bool_as_u1, as they always have); tickzero keeps them |b1."""
     path = Path(path)
     arrs = {}
     for k, v in arrays.items():
         a = np.ascontiguousarray(v)
-        if a.dtype == np.bool_:
+        if a.dtype == np.bool_ and bool_as_u1:
             a = a.astype(np.uint8)
         arrs[k] = a.astype(np.dtype(_dtype_str(a)), copy=False)
     entries = {k: {"dtype": _dtype_str(a), "shape": list(a.shape), "offset": 0, "nbytes": int(a.nbytes)} for k, a in arrs.items()}
