@@ -8,11 +8,14 @@ pub mod csr;
 pub mod dijkstra;
 pub mod error;
 pub mod fixture;
+pub mod geo;
+pub mod init;
 pub mod npz;
 pub mod replay;
 pub mod rng;
 pub mod roads;
 pub mod router;
+pub mod sha256;
 pub mod state;
 
 pub use error::Error;

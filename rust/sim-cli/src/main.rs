@@ -48,8 +48,9 @@ fn main() -> ExitCode {
         Some("snapshot") => cmd_snapshot(&args[1..]),
         Some("rng-check") => cmd_rng_check(&args[1..]),
         Some("rng-bench") => cmd_rng_bench(&args[1..]),
+        Some("init") => cmd_init(&args[1..]),
         _ => Err(format!(
-            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench ...  (see {} docs)",
+            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init ...  (see {} docs)",
             env!("CARGO_PKG_NAME")
         )),
     };
@@ -426,5 +427,57 @@ fn cmd_rng_bench(args: &[String]) -> Result<u8, String> {
         black_box(&deck);
     });
     println!("{}", serde_json::to_string_pretty(&json!({"ns_per_call": rows, "calls": n})).unwrap());
+    Ok(0)
+}
+
+/// `zsim init [--config FILE] [--set key=value]... [--root DIR] [--no-derived] (--out STAGE.zsfx | --config-only)`:
+/// build the start of a run (B3a stages) and write it as a stage file for
+/// tools/phase3/export_stage.py compare. --config-only prints the configuration and strain
+/// stages as JSON instead and builds no world.
+fn cmd_init(args: &[String]) -> Result<u8, String> {
+    use sim_core::init::{config, py, stage, strain};
+    let (mut cfg, mut sets, mut root, mut out, mut only, mut derived) =
+        (None, vec![], ".".to_string(), None, false, true);
+    let mut it = args.iter();
+    while let Some(x) = it.next() {
+        let mut val = |what: &str| it.next().cloned().ok_or(format!("init: {what} needs a value"));
+        match x.as_str() {
+            "--config" => cfg = Some(val("--config")?),
+            "--set" => sets.push(val("--set")?),
+            "--root" => root = val("--root")?,
+            "--out" | "-o" => out = Some(val("--out")?),
+            "--config-only" => only = true,
+            "--no-derived" => derived = false,
+            s => return Err(format!("init: unknown argument {s:?}")),
+        }
+    }
+    let root = std::path::PathBuf::from(root);
+    if only {
+        let path = cfg.map(|p| root.join(p));
+        let c = config::Config::load(config::BUNDLED_DEFAULTS, path.as_deref(), &sets).map_err(|e| e.to_string())?;
+        let seed = stage::int_of(c.resolved.path("run.seed"), "run.seed").map_err(|e| e.to_string())?;
+        let mut after = c.resolved.clone();
+        let st = strain::draw(&mut after, seed).map_err(|e| e.to_string())?;
+        let v = json!({
+            "seed": seed,
+            "config_before": py::to_json(&c.resolved),
+            "config_after": py::to_json(&after),
+            "strain": st.map(|s| py::to_json_ascii(&s)),
+        });
+        println!("{v}");
+        return Ok(0);
+    }
+    let out = out.ok_or("init: --out FILE or --config-only")?;
+    let m0 = measure::now();
+    let mut s = stage::run(&root, cfg.as_deref().map(std::path::Path::new), &sets).map_err(|e| e.to_string())?;
+    let bytes = s.encode(derived).map_err(|e| e.to_string())?;
+    let span = measure::since(m0);
+    std::fs::write(&out, &bytes).map_err(|e| format!("{out}: {e}"))?;
+    let times: Map<String, Value> = s.times.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+    println!(
+        "{}",
+        json!({"out": out, "bytes": bytes.len(), "world": s.world_source, "times_s": times,
+               "total": span.json(), "peak_rss_mib": measure::peak_rss_mib()})
+    );
     Ok(0)
 }
