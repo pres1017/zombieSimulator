@@ -80,31 +80,39 @@ impl Roads {
     }
 
     /// Errors for what the router can't route on: mismatched lengths, and lengths or
-    /// speeds that make a negative or NaN cost (Dijkstra needs costs of 0 or more).
-    pub fn validate(&self) -> Result<RoadReport> {
+    /// speeds that make a negative or NaN cost (Dijkstra needs costs of 0 or more). Linear time.
+    pub fn validate(&self) -> Result<()> {
         let (n, m) = (self.n_nodes(), self.n_edges());
         if self.node_y.len() != n {
             bail!("node_x has {n} nodes, node_y {}", self.node_y.len());
         }
-        if self.e_v.len() != m || self.e_len.len() != m || self.e_speed.len() != m {
+        if self.e_u.len() != m || self.e_v.len() != m || self.e_len.len() != m || self.e_speed.len() != m {
             bail!("edge arrays differ in length");
         }
         if n >= u32::MAX as usize / 2 || m >= u32::MAX as usize {
             bail!("too many nodes or edges for 32-bit ids");
         }
-        let mut rep = RoadReport::default();
         for e in 0..m {
             let (len, speed) = (self.e_len[e], self.e_speed[e]);
             let t = len / speed;
             if len.is_nan() || len < 0.0 || t.is_nan() || t < 0.0 {
                 bail!("edge {e}: length {len} m at {speed} m/s gives no usable cost");
             }
-            rep.self_loops += (self.e_u[e] == self.e_v[e]) as usize;
-            rep.zero_length_edges += (len == 0.0) as usize;
+            if self.e_u[e] as usize >= n || self.e_v[e] as usize >= n {
+                bail!("edge {e}: node out of range");
+            }
         }
+        Ok(())
+    }
+
+    /// What the router handles but a reader may want to know about the map.
+    pub fn report(&self) -> RoadReport {
         let mut pairs: Vec<(u32, u32)> = self.e_u.iter().copied().zip(self.e_v.iter().copied()).collect();
         pairs.sort_unstable();
-        rep.duplicate_edges = pairs.windows(2).filter(|w| w[0] == w[1]).count();
-        Ok(rep)
+        RoadReport {
+            duplicate_edges: pairs.windows(2).filter(|w| w[0] == w[1]).count(),
+            self_loops: pairs.iter().filter(|(u, v)| u == v).count(),
+            zero_length_edges: self.e_len.iter().filter(|&&l| l == 0.0).count(),
+        }
     }
 }

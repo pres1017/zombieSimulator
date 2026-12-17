@@ -216,17 +216,13 @@ fn cmd_check_map(args: &[String]) -> Result<u8, String> {
     let m0 = measure::now();
     let roads = Roads::load_map(map_dir).map_err(|e| e.to_string())?;
     let load = measure::since(m0);
-    let report_roads = roads.validate().map_err(|e| e.to_string())?;
+    let report_roads = roads.report();
     let fx = Fixture::open(path).map_err(|e| e.to_string())?;
     let trace = Trace::load(&fx).map_err(|e| e.to_string())?;
     let same_roads = roads == trace.roads;
     let m1 = measure::now();
     let mut r = Router::new(roads, 0, TreeStore::Compact).map_err(|e| e.to_string())?;
-    for (e, &b) in trace.blocked0.iter().enumerate() {
-        if b != 0 {
-            r.set_blocked(e, true);
-        }
-    }
+    r.set_blocked_many(trace.blocked0.iter().enumerate().filter(|(_, &b)| b != 0).map(|(e, _)| (e, true)));
     let build = measure::since(m1);
     let (drive, walk) = r.graphs();
     let ok = same_roads && drive == &trace.drive_csr && walk == &trace.walk_csr;

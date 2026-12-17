@@ -119,7 +119,7 @@ fn negative_control_changed_answers_are_caught() {
 fn county_maps_load() {
     let r = Roads::load_map(repo().join("maps/navarro")).unwrap();
     assert_eq!((r.n_nodes(), r.n_edges()), (26_943, 58_306));
-    let rep = r.validate().unwrap();
+    let rep = r.report();
     assert_eq!((rep.duplicate_edges, rep.self_loops, rep.zero_length_edges), (0, 0, 0));
     let e = Roads::load_map(repo().join("maps/navarro_east")).unwrap();
     assert!(e.n_nodes() > 0 && e.n_edges() > 0);

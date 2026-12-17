@@ -129,11 +129,7 @@ impl Trace {
     /// A router over the trace's roads with the closures it starts with.
     pub fn router(&self, max_cache: usize, store: TreeStore) -> Result<Router> {
         let mut r = Router::new(self.roads.clone(), max_cache, store)?;
-        for (e, &b) in self.blocked0.iter().enumerate() {
-            if b != 0 {
-                r.set_blocked(e, true);
-            }
-        }
+        r.set_blocked_many(self.blocked0.iter().enumerate().filter(|(_, &b)| b != 0).map(|(e, _)| (e, true)));
         Ok(r)
     }
 }
@@ -193,11 +189,9 @@ pub fn replay(trace: &Trace, router: &mut Router, opt: &Options) -> Outcome {
         None => 0,
     };
     // a cold start part way: the roads as they were then
-    for k in 0..start {
-        if trace.op[k] == OP_BLOCK {
-            router.set_blocked(trace.a[k] as usize, trace.b[k] != 0);
-        }
-    }
+    router.set_blocked_many(
+        (0..start).filter(|&k| trace.op[k] == OP_BLOCK).map(|k| (trace.a[k] as usize, trace.b[k] != 0)),
+    );
     let check_searches = opt.check && start == 0 && opt.cache == trace.cache_capacity && opt.mode == Mode::OneByOne;
     let mut out =
         Outcome { search_counts_checked: check_searches, answers: vec![None; trace.op.len()], ..Default::default() };

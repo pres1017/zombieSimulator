@@ -48,26 +48,33 @@ impl Csr {
     /// The graph with one row per `rows[i]` holding column `cols[i]` and weight `w[i]`.
     pub fn from_edges<W: Weight>(n: usize, rows: &[u32], cols: &[u32], w: &[W]) -> Csr {
         assert!(rows.len() == cols.len() && cols.len() == w.len());
-        let mut indptr = vec![0u32; n + 1];
-        for &r in rows {
-            indptr[r as usize + 1] += 1;
-        }
-        for i in 0..n {
-            indptr[i + 1] += indptr[i];
-        }
-        // edges into their rows, in input order
-        let mut fill = indptr.clone();
-        let mut order = vec![0u32; rows.len()];
-        for (e, &r) in rows.iter().enumerate() {
-            order[fill[r as usize] as usize] = e as u32;
-            fill[r as usize] += 1;
-        }
+        // Two stable counting sorts, by column then by row: rows come out with their columns
+        // in order and duplicates in edge order, in linear time.
+        let bucket = |keys: &[u32], items: &[u32]| -> (Vec<u32>, Vec<u32>) {
+            let mut ptr = vec![0u32; n + 1];
+            for &i in items {
+                ptr[keys[i as usize] as usize + 1] += 1;
+            }
+            for k in 0..n {
+                ptr[k + 1] += ptr[k];
+            }
+            let mut fill = ptr.clone();
+            let mut out = vec![0u32; items.len()];
+            for &i in items {
+                let k = keys[i as usize] as usize;
+                out[fill[k] as usize] = i;
+                fill[k] += 1;
+            }
+            (ptr, out)
+        };
+        let edges: Vec<u32> = (0..rows.len() as u32).collect();
+        let (_, by_col) = bucket(cols, &edges);
+        let (indptr, order) = bucket(rows, &by_col);
         let mut indices = Vec::with_capacity(rows.len());
         let mut data = Vec::with_capacity(rows.len());
         let mut out_ptr = vec![0u32; n + 1];
         for i in 0..n {
-            let row = &mut order[indptr[i] as usize..indptr[i + 1] as usize];
-            row.sort_by_key(|&e| cols[e as usize]); // stable: duplicates keep edge order
+            let row = &order[indptr[i] as usize..indptr[i + 1] as usize];
             let mut k = 0;
             while k < row.len() {
                 let c = cols[row[k] as usize];

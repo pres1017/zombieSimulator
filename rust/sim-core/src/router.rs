@@ -340,6 +340,23 @@ impl Router {
         }
     }
 
+    /// Close or reopen several roads at once: the same result as calling `set_blocked` for
+    /// each, with one rebuild of the driving graph (a loaded game restores its closures this way).
+    pub fn set_blocked_many(&mut self, changes: impl IntoIterator<Item = (usize, bool)>) {
+        let mut changed = false;
+        for (edge, blocked) in changes {
+            if self.blocked[edge] != blocked {
+                self.blocked[edge] = blocked;
+                self.version += 1;
+                changed = true;
+            }
+        }
+        if changed {
+            self.cache.clear();
+            self.drive_rev = drive_graph(&self.roads, &self.blocked);
+        }
+    }
+
     /// The straight-line distance between two nodes, in metres, as Python computes it:
     /// the coordinate differences in `f32`, then `math.hypot` in `f64`.
     pub fn crow(&self, a: u32, b: u32) -> f64 {
@@ -619,6 +636,21 @@ mod tests {
         assert_eq!(r.version(), 1, "closing a closed road changes nothing");
         r.set_blocked(e, false);
         assert_eq!(r.path(0, 3, true, 10), Some(vec![0, 1, 2, 3]));
+    }
+
+    #[test]
+    fn closing_many_at_once_is_closing_one_by_one() {
+        let (mut a, mut b) = (
+            Router::new(chain(9), 4, TreeStore::Compact).unwrap(),
+            Router::new(chain(9), 4, TreeStore::Compact).unwrap(),
+        );
+        let changes = [(2, true), (5, true), (2, false), (7, true), (7, true)];
+        for &(e, on) in &changes {
+            a.set_blocked(e, on);
+        }
+        b.set_blocked_many(changes);
+        assert_eq!(a.version(), b.version());
+        assert_eq!(a.graphs(), b.graphs());
     }
 
     #[test]
