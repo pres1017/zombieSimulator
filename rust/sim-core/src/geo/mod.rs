@@ -8,6 +8,7 @@ pub mod derived;
 pub mod edt;
 pub mod kdtree;
 pub mod map;
+pub mod roadindex;
 pub mod worldgen;
 
 pub use crate::state::generated::World;
