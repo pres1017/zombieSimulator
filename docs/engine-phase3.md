@@ -17,7 +17,8 @@ here claims a whole-engine speed-up.
   with `OPENBLAS_NUM_THREADS=1`.
 
 Milestone B1 (the county at tick zero, read and written by Rust) is written up in
-[engine-phase3-b1.md](engine-phase3-b1.md).
+[engine-phase3-b1.md](engine-phase3-b1.md). Milestone B2 (the engine's random numbers in
+Rust, bit for bit) is written up in [engine-phase3-b2.md](engine-phase3-b2.md).
 
 ## Status
 
