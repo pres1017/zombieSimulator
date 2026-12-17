@@ -10,6 +10,7 @@ pub mod error;
 pub mod fixture;
 pub mod npz;
 pub mod replay;
+pub mod rng;
 pub mod roads;
 pub mod router;
 pub mod state;

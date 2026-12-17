@@ -6,7 +6,14 @@
 //! zsim check-map MAP_DIR FIXTURE     the map read in Rust gives the fixture's roads and graphs
 //! zsim check-hypot VECTORS.zsfx      straight-line distances agree with Python's math.hypot
 //! zsim snapshot STATE.zsfx [--out OUT.zsfx] [--damage-home PERSON:BUILDING] [--json OUT.json]
+//! zsim rng-check GOLDEN.zsfx [--snapshots DIR] [--json OUT.json]
+//!                                               NumPy's recorded draws, replayed in Rust
+//! zsim rng-bench [--n N]                         nanoseconds per draw for the common methods
 //! ```
+//!
+//! `rng-check` replays every case of an rng-golden file (tools/phase3/rng_golden.py) and on
+//! the first output or state that differs prints the case, stream, op, arguments, draw index,
+//! expected and observed bits and the state before the op. Exit 1 on a divergence.
 //!
 //! `snapshot` reads a tick-zero state (schema `tickzero`) into the typed Rust structs, checks it
 //! against the inventory's rules, and with `--out` writes it back from those structs.
@@ -39,9 +46,12 @@ fn main() -> ExitCode {
         Some("check-map") => cmd_check_map(&args[1..]),
         Some("check-hypot") => cmd_check_hypot(&args[1..]),
         Some("snapshot") => cmd_snapshot(&args[1..]),
-        _ => {
-            Err(format!("usage: zsim replay|check-map|check-hypot|snapshot ...  (see {} docs)", env!("CARGO_PKG_NAME")))
-        }
+        Some("rng-check") => cmd_rng_check(&args[1..]),
+        Some("rng-bench") => cmd_rng_bench(&args[1..]),
+        _ => Err(format!(
+            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench ...  (see {} docs)",
+            env!("CARGO_PKG_NAME")
+        )),
     };
     match res {
         Ok(code) => ExitCode::from(code),
@@ -323,5 +333,98 @@ fn cmd_snapshot(args: &[String]) -> Result<u8, String> {
     if let Some(j) = a.opts.get("json") {
         std::fs::write(j, text + "\n").map_err(|e| format!("{j}: {e}"))?;
     }
+    Ok(0)
+}
+
+fn cmd_rng_check(args: &[String]) -> Result<u8, String> {
+    use sim_core::rng::golden::{check_from, Golden};
+    use sim_core::state::Snapshot;
+    let a = parse(args, &[]);
+    let [path] = a.pos.as_slice() else {
+        return Err("usage: zsim rng-check GOLDEN.zsfx [--snapshots DIR] [--json OUT.json]".into());
+    };
+    let g = Golden::open(path).map_err(|e| e.to_string())?;
+    let dir = a.opts.get("snapshots").cloned();
+    let mut read_from = Vec::new();
+    // a case that starts from a snapshot reads DIR/<scenario>.zsfx with the Rust state reader
+    let mut sources = |scenario: &str| -> sim_core::error::Result<BTreeMap<String, sim_core::rng::Pcg64>> {
+        let Some(d) = &dir else {
+            return Err(sim_core::Error::new(format!(
+                "case starts from the {scenario:?} snapshot: pass --snapshots DIR"
+            )));
+        };
+        let file = std::path::Path::new(d).join(format!("{scenario}.zsfx"));
+        let snap = Snapshot::read(&file)?;
+        read_from.push(json!({"scenario": scenario, "file": file.display().to_string(), "tick": snap.meta.tick}));
+        Ok(snap.generators().into_iter().map(|(p, s)| (p.to_string(), s)).collect())
+    };
+    let t = Instant::now();
+    let res = check_from(&g, &mut sources, &mut |_, _| None).map_err(|e| e.to_string())?;
+    let secs = t.elapsed().as_secs_f64();
+    let (out, code) = match res {
+        Ok(t) => (
+            json!({"verdict": "MATCH", "cases": t.cases, "ops": t.ops, "outputs": t.outputs,
+                   "numpy": g.header.get("numpy"), "snapshots": read_from, "seconds": secs}),
+            0,
+        ),
+        Err(d) => {
+            eprintln!("{d}");
+            (json!({"verdict": "DIVERGED", "first_divergence": d.to_json(), "seconds": secs}), 1)
+        }
+    };
+    let text = serde_json::to_string_pretty(&out).unwrap();
+    println!("{text}");
+    if let Some(j) = a.opts.get("json") {
+        std::fs::write(j, text + "\n").map_err(|e| format!("{j}: {e}"))?;
+    }
+    Ok(code)
+}
+
+fn cmd_rng_bench(args: &[String]) -> Result<u8, String> {
+    use sim_core::rng::Generator;
+    use std::hint::black_box;
+    let a = parse(args, &[]);
+    let n: usize = a.num("n")?.unwrap_or(2_000_000);
+    let mut g = Generator::new(&[1, 7]);
+    let p = [0.08, 0.22, 0.3, 0.3, 0.05, 0.05];
+    let mut deck: Vec<i64> = (0..1000).collect();
+    let mut rows = Map::new();
+    let mut time = |name: &str, reps: usize, f: &mut dyn FnMut()| {
+        for _ in 0..reps.min(10_000) {
+            f();
+        }
+        let t = Instant::now();
+        for _ in 0..reps {
+            f();
+        }
+        let ns = t.elapsed().as_nanos() as f64 / reps as f64;
+        rows.insert(name.to_string(), json!((ns * 100.0).round() / 100.0));
+    };
+    time("random", n, &mut || {
+        black_box(g.random());
+    });
+    time("uniform(2,9)", n, &mut || {
+        black_box(g.uniform(2.0, 9.0).unwrap());
+    });
+    time("normal(0,1)", n, &mut || {
+        black_box(g.normal(0.0, 1.0).unwrap());
+    });
+    time("lognormal(0,0.35)", n, &mut || {
+        black_box(g.lognormal(0.0, 0.35).unwrap());
+    });
+    time("exponential(3)", n, &mut || {
+        black_box(g.exponential(3.0).unwrap());
+    });
+    time("integers(0,100)", n, &mut || {
+        black_box(g.integers(0, 100).unwrap());
+    });
+    time("choice(6,p)", n, &mut || {
+        black_box(g.choice_p(&p).unwrap());
+    });
+    time("shuffle(1000) per call", n / 1000, &mut || {
+        g.shuffle(&mut deck);
+        black_box(&deck);
+    });
+    println!("{}", serde_json::to_string_pretty(&json!({"ns_per_call": rows, "calls": n})).unwrap());
     Ok(0)
 }

@@ -53,6 +53,20 @@ pub struct Meta {
     pub provenance: Value,
 }
 
+/// The stored `rng` rows of tools/phase3/state_inventory.tsv, in order: every generator a
+/// running Sim owns. Each owner keeps its own stream so that a change to one system's draws
+/// cannot move another's (docs/engine-phase3-b2.md). A test holds this list to the inventory.
+pub const HELD_GENERATORS: [&str; 8] = [
+    "sim.rng",
+    "sim.specials.rng",
+    "sim.specials._u",
+    "sim.evacuation.rng",
+    "sim.util.rng",
+    "sim.supplies.rng",
+    "sim.recovery.rng",
+    "sim.restore.rng",
+];
+
 /// A tick-zero snapshot: the typed state and what came with it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
@@ -84,6 +98,24 @@ fn string_map(h: &Value, k: &str) -> Result<BTreeMap<String, String>> {
 }
 
 impl Snapshot {
+    /// Every random generator a running Sim holds, by inventory path ([`HELD_GENERATORS`]),
+    /// each at its exact position, buffered 32-bit half included, ready to continue with
+    /// [`crate::rng::Generator::from_state`].
+    pub fn generators(&self) -> Vec<(&'static str, crate::rng::Pcg64)> {
+        let s = &self.sim;
+        let states = [
+            s.rng,
+            s.specials.rng,
+            s.specials._u,
+            s.evacuation.rng,
+            s.util.rng,
+            s.supplies.rng,
+            s.recovery.rng,
+            s.restore.rng,
+        ];
+        HELD_GENERATORS.iter().zip(states).map(|(&p, st)| (p, st.into())).collect()
+    }
+
     pub fn read(path: impl AsRef<Path>) -> Result<Snapshot> {
         let path = path.as_ref();
         let fx = Fixture::open(path)?;
@@ -230,5 +262,25 @@ impl Snapshot {
         std::fs::write(&tmp, &bytes)?;
         std::fs::rename(&tmp, path)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HELD_GENERATORS;
+
+    #[test]
+    fn held_generators_are_the_inventorys_rng_rows() {
+        let tsv =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/phase3/state_inventory.tsv"))
+                .expect("state_inventory.tsv");
+        let rows: Vec<&str> = tsv
+            .lines()
+            .filter_map(|l| {
+                let c: Vec<&str> = l.split('\t').collect();
+                (c.len() > 3 && c[1] == "stored" && c[3] == "rng").then_some(c[0])
+            })
+            .collect();
+        assert_eq!(rows, HELD_GENERATORS);
     }
 }
