@@ -6,6 +6,8 @@ over 100 days, that produces stories nobody scripted. Built from the
 
 The core writes a log; a story miner and a map viewer only read it.
 
+See the [product roadmap](docs/product-roadmap.md) for design priorities and review checkpoints across the Rust port and mobile playtesting.
+
 ```
                  config + seed
                        |
