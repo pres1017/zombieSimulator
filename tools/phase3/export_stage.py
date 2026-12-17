@@ -282,7 +282,7 @@ def main(argv=None) -> int:
         else:
             config, overrides = a.config, a.set
         head, arrays = run_stages(config, overrides, a.engine, with_derived=not a.no_derived)
-        zsfx.write(a.out, head, arrays)
+        zsfx.write(a.out, head, arrays, bool_as_u1=False)    # bools as |b1, as tickzero and zsim write them
         n = sum(v.nbytes for v in arrays.values())
         print(f"{a.out}: {len(arrays)} columns, {n / 1e6:.1f} MB, world {head['world_source']}, "
               f"times {head['provenance']['times_s']}")
