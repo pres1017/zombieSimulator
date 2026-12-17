@@ -24,3 +24,6 @@ sweeps/
 # raw OpenStreetMap downloads (rebuild with python -m zombiesim build-map)
 maps/*/osm/
 maps/*/terrain/
+
+# rust build output
+/rust/target/

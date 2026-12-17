@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["sim-core", "sim-cli"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "UNLICENSED"
+publish = false
+rust-version = "1.85"
+
+[workspace.dependencies]
+serde_json = "1"
+miniz_oxide = "0.8"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+debug = "line-tables-only"   # profiles name the line; costs no speed

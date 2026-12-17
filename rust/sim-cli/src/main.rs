@@ -1,0 +1,270 @@
+//! `zsim`: command-line tools over sim-core.
+//!
+//! ```text
+//! zsim replay FIXTURE [--cache N] [--store dense|compact] [--from-tick T] [--batch]
+//!                     [--repeat R] [--json OUT.json] [--answers OUT.zsfx]
+//! zsim check-map MAP_DIR FIXTURE     the map read in Rust gives the fixture's roads and graphs
+//! zsim check-hypot VECTORS.zsfx      straight-line distances agree with Python's math.hypot
+//! ```
+//!
+//! `replay` answers a routing fixture's calls with the Rust router, compares every answer with
+//! Python's, and prints one JSON object (also written with `--json`). Exit status 1 when an
+//! answer differs, 2 on bad input.
+
+mod measure;
+
+use std::collections::BTreeMap;
+use std::process::ExitCode;
+use std::time::Instant;
+
+use serde_json::{json, Map, Value};
+use sim_core::fixture::{self, Array, Fixture};
+use sim_core::replay::{self, Mode, Options, Trace};
+use sim_core::roads::Roads;
+use sim_core::router::{hypot, Answer, Request, Router, TreeStore};
+
+#[global_allocator]
+static ALLOC: measure::Counting = measure::Counting;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let res = match args.first().map(String::as_str) {
+        Some("replay") => cmd_replay(&args[1..]),
+        Some("check-map") => cmd_check_map(&args[1..]),
+        Some("check-hypot") => cmd_check_hypot(&args[1..]),
+        _ => Err(format!("usage: zsim replay|check-map|check-hypot ...  (see {} docs)", env!("CARGO_PKG_NAME"))),
+    };
+    match res {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("zsim: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `--name value` options and positional arguments.
+struct Args {
+    pos: Vec<String>,
+    opts: BTreeMap<String, String>,
+    flags: Vec<String>,
+}
+
+fn parse(args: &[String], flags: &[&str]) -> Args {
+    let mut a = Args { pos: vec![], opts: BTreeMap::new(), flags: vec![] };
+    let mut it = args.iter();
+    while let Some(x) = it.next() {
+        if let Some(name) = x.strip_prefix("--") {
+            if flags.contains(&name) {
+                a.flags.push(name.to_string());
+            } else {
+                a.opts.insert(name.to_string(), it.next().cloned().unwrap_or_default());
+            }
+        } else {
+            a.pos.push(x.clone());
+        }
+    }
+    a
+}
+
+impl Args {
+    fn num<T: std::str::FromStr>(&self, k: &str) -> Result<Option<T>, String> {
+        self.opts.get(k).map(|v| v.parse().map_err(|_| format!("--{k} {v:?}: not a number"))).transpose()
+    }
+}
+
+fn answer_json(a: &Answer) -> Value {
+    match a {
+        Answer::Path(p) => json!(p),
+        Answer::Distance(d) if d.is_finite() => json!(d),
+        Answer::Distance(d) => json!(d.to_string()),
+    }
+}
+
+fn cmd_replay(args: &[String]) -> Result<u8, String> {
+    let a = parse(args, &["batch", "no-check"]);
+    let path = a.pos.first().ok_or("replay: which fixture?")?;
+    let repeat: usize = a.num("repeat")?.unwrap_or(1).max(1);
+    let store = match a.opts.get("store").map(String::as_str) {
+        None | Some("compact") => TreeStore::Compact,
+        Some("dense") => TreeStore::Dense,
+        Some(s) => return Err(format!("--store {s:?}: dense or compact")),
+    };
+    let mode = if a.flags.iter().any(|f| f == "batch") { Mode::Batched } else { Mode::OneByOne };
+
+    let m0 = measure::now();
+    let fx = Fixture::open(path).map_err(|e| e.to_string())?;
+    let trace = Trace::load(&fx).map_err(|e| e.to_string())?;
+    let parse = measure::since(m0);
+    let opt = Options {
+        cache: a.num("cache")?.unwrap_or(trace.cache_capacity),
+        store,
+        from_tick: a.num("from-tick")?,
+        mode,
+        check: !a.flags.iter().any(|f| f == "no-check"),
+    };
+    if let Some(t) = opt.from_tick {
+        trace.tick_start(t).ok_or(format!("tick {t} is not in the trace"))?;
+    }
+
+    let mut runs = vec![];
+    let mut last = None;
+    let mut checked = None; // the first run's outcome: the one whose answers were compared
+    for i in 0..repeat {
+        let m0 = measure::now();
+        let mut router = trace.router(opt.cache, opt.store).map_err(|e| e.to_string())?;
+        let build = measure::since(m0);
+        let graphs_match = i > 0 || (router.graphs().0 == &trace.drive_csr && router.graphs().1 == &trace.walk_csr);
+        let m1 = measure::now();
+        let out = replay::replay(&trace, &mut router, &Options { check: opt.check && i == 0, ..opt.clone() });
+        let run = measure::since(m1);
+        let (relaxed, popped) = router.search_counters();
+        runs.push(json!({
+            "build": build.json(), "run": run.json(), "graphs_match": graphs_match,
+            "searches": router.stats.searches, "limited": router.stats.limited, "retries": router.stats.retries,
+            "hits": router.stats.hits, "misses": router.stats.misses, "short": router.stats.short,
+            "evicted": router.stats.evicted, "edges_relaxed": relaxed, "heap_pops": popped,
+            "cached_trees_end": router.cached_trees(), "cache_bytes_end": router.cache_bytes(),
+        }));
+        if i == 0 {
+            checked = Some((out.first_mismatch.clone(), out.first_search_count_mismatch, out.search_counts_checked));
+        }
+        last = Some(out);
+    }
+    let out = last.unwrap();
+    let (mismatch, search_mismatch, search_counts_checked) = checked.unwrap();
+    let wall: Vec<f64> = runs.iter().map(|r| r["run"]["wall_s"].as_f64().unwrap()).collect();
+    let mut sorted = wall.clone();
+    sorted.sort_by(f64::total_cmp);
+    let mismatch = mismatch_json(path, &opt, &mismatch);
+    let report = json!({
+        "engine": "rust", "fixture": path, "cache": opt.cache, "store": format!("{:?}", opt.store),
+        "mode": format!("{:?}", opt.mode), "from_tick": opt.from_tick, "calls": out.calls,
+        "parse": parse.json(), "runs": runs, "wall_s": wall, "wall_s_median": sorted[sorted.len() / 2],
+        "answers_checked": opt.check, "answers_match": opt.check.then_some(mismatch.is_null()),
+        "first_mismatch": mismatch,
+        "search_counts_checked": search_counts_checked,
+        "search_counts_match": search_counts_checked.then_some(search_mismatch.is_none()),
+        "first_search_count_mismatch": search_mismatch.map(|(op, want, got)| json!({"op": op, "python": want, "rust": got})),
+        "per_tick_ms": out.per_tick_ms.iter().map(|(t, ms)| json!([t, (ms * 100.0).round() / 100.0])).collect::<Vec<_>>(),
+        "peak_rss_mib": measure::peak_rss_mib(),
+        "build_profile": if cfg!(debug_assertions) { "debug" } else { "release" },
+        "sim_core_version": env!("CARGO_PKG_VERSION"),
+    });
+    if let Some(p) = a.opts.get("answers") {
+        write_answers(p, &trace, &out.answers, &fx).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(&report).unwrap();
+    if let Some(p) = a.opts.get("json") {
+        std::fs::write(p, &text).map_err(|e| format!("{p}: {e}"))?;
+    }
+    let mut brief = report.clone();
+    brief["per_tick_ms"] = json!(format!("{} ticks (see --json)", out.per_tick_ms.len()));
+    println!("{}", serde_json::to_string_pretty(&brief).unwrap());
+    Ok(if report["answers_match"] == json!(false) || report["search_counts_match"] == json!(false) { 1 } else { 0 })
+}
+
+fn mismatch_json(path: &str, opt: &Options, m: &Option<replay::Mismatch>) -> Value {
+    let Some(m) = m else { return Value::Null };
+    let (kind, src, dest, drive) = match m.request {
+        Request::Path { src, dest, drive, .. } => ("path", src, dest, drive),
+        Request::Distance { src, dest, drive } => ("distance", src, dest, drive),
+    };
+    json!({
+        "op": m.op, "tick": m.tick, "kind": kind, "src": src, "dest": dest, "drive": drive,
+        "want": answer_json(&m.want), "got": answer_json(&m.got),
+        "replay": format!("zsim replay {path} --cache {}{}", opt.cache, m.tick.map(|t| format!(" --from-tick {t}")).unwrap_or_default()),
+    })
+}
+
+/// The Rust answers in the fixture's own columns, for `export_routing.py compare`.
+fn write_answers(p: &str, trace: &Trace, answers: &[Option<Answer>], fx: &Fixture) -> sim_core::error::Result<()> {
+    let n = trace.op.len();
+    let (mut dist, mut off, mut len, mut nodes) = (vec![0f32; n], vec![0i64; n], vec![-1i32; n], Vec::<i32>::new());
+    for k in 0..n {
+        off[k] = nodes.len() as i64;
+        match &answers[k] {
+            Some(Answer::Path(Some(p))) => {
+                len[k] = p.len() as i32;
+                nodes.extend(p.iter().map(|&v| v as i32));
+            }
+            Some(Answer::Distance(d)) => dist[k] = *d,
+            _ => {}
+        }
+    }
+    let answered: Vec<u8> = answers.iter().map(|a| a.is_some() as u8).collect();
+    let mut head = Map::new();
+    head.insert("schema".into(), json!("routing-answers"));
+    head.insert("schema_version".into(), json!(1));
+    head.insert("engine".into(), json!("rust"));
+    head.insert("of_fixture_created".into(), fx.header.get("created").cloned().unwrap_or(Value::Null));
+    let mut arrays = BTreeMap::new();
+    arrays.insert("op", Array::U8(&trace.op));
+    arrays.insert("answered", Array::U8(&answered));
+    arrays.insert("dist", Array::F32(&dist));
+    arrays.insert("path_off", Array::I64(&off));
+    arrays.insert("path_len", Array::I32(&len));
+    arrays.insert("path_nodes", Array::I32(&nodes));
+    fixture::write(p, &head, &arrays)
+}
+
+fn cmd_check_map(args: &[String]) -> Result<u8, String> {
+    let a = parse(args, &[]);
+    let [map_dir, path] = &a.pos[..] else {
+        return Err("check-map MAP_DIR FIXTURE".into());
+    };
+    let m0 = measure::now();
+    let roads = Roads::load_map(map_dir).map_err(|e| e.to_string())?;
+    let load = measure::since(m0);
+    let report_roads = roads.validate().map_err(|e| e.to_string())?;
+    let fx = Fixture::open(path).map_err(|e| e.to_string())?;
+    let trace = Trace::load(&fx).map_err(|e| e.to_string())?;
+    let same_roads = roads == trace.roads;
+    let m1 = measure::now();
+    let mut r = Router::new(roads, 0, TreeStore::Compact).map_err(|e| e.to_string())?;
+    for (e, &b) in trace.blocked0.iter().enumerate() {
+        if b != 0 {
+            r.set_blocked(e, true);
+        }
+    }
+    let build = measure::since(m1);
+    let (drive, walk) = r.graphs();
+    let ok = same_roads && drive == &trace.drive_csr && walk == &trace.walk_csr;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "map": map_dir, "fixture": path, "nodes": r.roads().n_nodes(), "edges": r.roads().n_edges(),
+            "duplicate_edges": report_roads.duplicate_edges, "self_loops": report_roads.self_loops,
+            "zero_length_edges": report_roads.zero_length_edges,
+            "roads_match": same_roads, "drive_graph_match": drive == &trace.drive_csr, "walk_graph_match": walk == &trace.walk_csr,
+            "load": load.json(), "build_graphs": build.json(),
+        }))
+        .unwrap()
+    );
+    Ok(if ok { 0 } else { 1 })
+}
+
+fn cmd_check_hypot(args: &[String]) -> Result<u8, String> {
+    let path = args.first().ok_or("check-hypot VECTORS.zsfx")?;
+    let fx = Fixture::open(path).map_err(|e| e.to_string())?;
+    let (dx, dy, want) = (
+        fx.f32s("dx").map_err(|e| e.to_string())?,
+        fx.f32s("dy").map_err(|e| e.to_string())?,
+        fx.f64s("hypot").map_err(|e| e.to_string())?,
+    );
+    let t = Instant::now();
+    let mut bad = vec![];
+    for i in 0..dx.len() {
+        let got = hypot(dx[i] as f64, dy[i] as f64);
+        if got.to_bits() != want[i].to_bits() {
+            bad.push(json!({"i": i, "dx": dx[i], "dy": dy[i], "python": want[i], "rust": got}));
+        }
+    }
+    let platform = (0..dx.len()).filter(|&i| (dx[i] as f64).hypot(dy[i] as f64).to_bits() != want[i].to_bits()).count();
+    println!(
+        "{}",
+        json!({"pairs": dx.len(), "differ": bad.len(), "first": bad.iter().take(5).collect::<Vec<_>>(),
+               "platform_hypot_differs": platform, "seconds": t.elapsed().as_secs_f64()})
+    );
+    Ok(if bad.is_empty() { 0 } else { 1 })
+}

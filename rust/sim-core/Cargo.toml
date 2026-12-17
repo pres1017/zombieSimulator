@@ -1,0 +1,12 @@
+[package]
+name = "sim-core"
+description = "The zombiesim engine in Rust: no Python, no platform code"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+miniz_oxide.workspace = true
