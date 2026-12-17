@@ -23,10 +23,11 @@ here claims a whole-engine speed-up.
 | Rust workspace `rust/` (`sim-core`, `sim-cli`), lockfile, fmt/clippy clean | done |
 | Fixture format, Python exporter, Python replay, regeneration check, cross-engine compare | done |
 | Router port: graphs, Dijkstra, cache, walking reach and retry, closures, `max_nodes` | done |
-| Parity: 20 edge-case fixtures (caches 0, 1, 150, 2,500) and 3 county traces | **pass**: every answer, and every per-call search count at the recorded cache size |
+| Parity: 20 edge-case fixtures (caches 0, 1, 150, 2,500), a mid-run trace and 3 county traces | **pass**: every answer, and every per-call search count at the recorded cache size |
 | Comparator catches a deliberately changed route, distance or search count | **pass** (Rust and Python tests) |
 | Release-build comparison with Python on the Phase 2 spike workload | **done**, below |
 | CI (`.github/workflows/phase3.yml`: fmt, clippy, Rust tests, Python fixture tests) | **pass** on GitHub for `8b8ef8d` and `9ae6044` |
+| Review round 1 (Preston, at `49fd6d0`): mid-run traces start with no trees; Python replay checks search counts per call | **fixed**, with regression and negative tests (below) |
 | Independent review (a separate agent, against `world.py` and SciPy's source) | **pass**: no answer-changing bugs. It replayed 400 more random graphs in 6 modes and 3 million hypot pairs, all equal. Its robustness findings are fixed: malformed fixtures and maps are refused instead of panicking or looping, an unanswered call counts as a mismatch, and `zsim replay` exits 1 when the graphs differ |
 | `sim-core` compiles for `aarch64-linux-android` and `aarch64-apple-ios` (`cargo check`) | **pass**; not built into an app, not run on a phone |
 | Seeds other than 1, severe strain, days other than 0 and 18 | untested |
@@ -124,7 +125,15 @@ trace is the 6,000-person generated county used in CI-sized tests.
 Router answers are compared exactly: paths node for node, `None` against a path, and
 distances bit for bit (`inf` equals `inf`). Separately, the number of searches each call
 runs is compared with the number Python ran, call by call, when the replay starts at the
-trace's start with its recorded cache size. Search counts check the cache, not the answers.
+trace's start with its recorded cache size. Both Python's `replay` and `zsim replay` report
+the first call whose count differs and exit 1. Search counts check the cache, not the answers.
+
+Every trace starts with no route trees cached, including one recorded mid-run. Before review
+round 1, a trace started with `--record-from` kept the trees cached during the unrecorded
+steps, so its recorded counts couldn't be replayed (20 recorded against 50 replayed, with
+equal answers). Recording now drops those trees at the boundary and keeps closures, graph
+version and capacity. That changes no answer of the run being recorded. The existing traces
+were unaffected: they start at tick 0 or from a checkpoint, which holds no trees.
 
 | fixture | calls | answers | searches per call | graphs (CSR) equal SciPy's |
 |---|---|---|---|---|
@@ -132,6 +141,7 @@ trace's start with its recorded cache size. Search counts check the cache, not t
 | `s1_day18_5185_5310` (cache 150) | 23,419 | match | match (8,717) | yes |
 | `county_s1_0_288` (cache 2,500, 6 closures) | 33,965 | match | match (2,464) | yes |
 | `small_s1_0_576` (cache 2,500) | 11,072 | match | match (456) | yes |
+| `midrun_small_s1_130_150` (cache 2,500, recorded from tick 130; committed) | 259 | match | match (50) | yes |
 | the three traces, batched (below) | | match | n/a | |
 | straight-line distance (`hypot`), 1,000,000 Navarro node pairs | | **all equal** | | |
 
@@ -223,13 +233,18 @@ Navarro and East Navarro have no duplicate edges (`zsim check-map` and
    JSON header plus raw little-endian arrays (`docs/phase3-fixture-format.md`). Both
    languages read it without extra dependencies, and the same format can carry later
    subsystems' traces (new `schema` values).
-9. **Batching is a measurement, not the engine's behaviour.** `Router::answer_batch`
+9. **Batching is an experiment, not the engine's behaviour.** `Router::answer_batch`
    answers a tick's calls (between closures) together. It runs one cut-off search per
    destination and mode, reaching as far as the farthest request needs, plus one whole-map
    search when any request misses. The answers are those of one-by-one calls (checked on
    all traces). The engine asks one call at a time today, each decision before the next, so
    using this needs the tick to gather its route requests first. That is a design question
-   for milestone B (below).
+   for milestone B (below). Calls also depend on each other within a walk: in
+   `_walk_roads`, four walking distances pick which of the two destination nodes the
+   following `path` goes to. A trace replay already knows that choice; a live batch doesn't.
+   Live batching must answer the distances first and then make the path request the engine
+   would make, in the engine's decision order. Batching the four distances and then the
+   paths is one way; whatever is batched must not change which request comes next.
 
 ## Benchmarks
 
@@ -307,7 +322,9 @@ What this does and doesn't say:
 
 ## Recommendations for milestones B–E
 
-- **B (agents and decisions): make route requests two-phase where the order allows.** If a
+- **B (agents and decisions): make route requests two-phase where the order allows.**
+  The order does not always allow it: in `_walk_roads` the four distances decide the path
+  request (decision 9). If a
   tick first collects the walks it starts and then asks for their routes together, batching
   cut the cold spike from 2.23 s to 1.30 s with identical answers and no cache. Batching
   should consult the cache for its misses only, so steady days like day 0 don't lose the

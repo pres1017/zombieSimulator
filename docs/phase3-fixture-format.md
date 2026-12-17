@@ -53,6 +53,13 @@ Graph (as the router builds it, before any request in the file):
 Header: `n_nodes`, `n_edges`, `blocked_cost` (1e9), `cache_capacity` at the start,
 `graph_version` (the router's counter at the start), `tick_from`, `tick_to`.
 
+Starting state: every routing fixture starts with **no route trees cached**. A trace recorded
+mid-run (`--record-from`, or from a checkpoint) drops the trees cached before the first
+recorded call and keeps the closures (`blocked0`), the graph version and the cache capacity
+(`export_routing.start_recording`). A replay from the start at `cache_capacity` therefore
+repeats the recorded per-call `searches` exactly. Dropping trees changes no answer, only
+how many searches the recorded run makes.
+
 Operations, in call order (`n_ops` rows):
 
 | array | dtype | meaning |
@@ -70,7 +77,11 @@ Operations, in call order (`n_ops` rows):
 
 Comparisons are exact: every path node for node, `path_len` (None vs a
 path), every distance bit for bit (inf equal to inf). `searches` is compared
-separately: it checks the cache, not the answers.
+separately, call by call, and only for a replay from the trace's start at the
+recorded `cache_capacity`: it checks the cache, not the answers. Python
+(`export_routing.py replay`) and Rust (`zsim replay`) both report the first
+differing call and exit 1. A partial start (`--from-tick`) or another cache
+size compares answers only.
 
 ## Schema `routing-answers`, version 1
 

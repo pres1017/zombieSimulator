@@ -473,8 +473,11 @@ impl Router {
     /// cut-off and one whole-map search per destination and mode. The answers are those the
     /// requests get one by one; the cache is neither used nor changed.
     ///
-    /// The engine asks for routes one at a time today, each decision before the next; this is
-    /// for measuring what asking for a tick's routes together would save (`docs/engine-phase3.md`).
+    /// Experimental. The engine asks for routes one at a time today, each decision before the
+    /// next; this measures what asking for a tick's routes together would save
+    /// (`docs/engine-phase3.md`). A recorded trace already knows every request. Live, later
+    /// requests can depend on earlier answers: in `_walk_roads` four walking distances choose
+    /// the destination node of the path asked for next. A live batch must keep that order.
     pub fn answer_batch(&mut self, requests: &[Request]) -> Vec<Answer> {
         let mut out: Vec<Option<Answer>> = vec![None; requests.len()];
         let mut order: Vec<u32> = (0..requests.len() as u32).collect();

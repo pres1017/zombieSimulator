@@ -164,6 +164,19 @@ class Recorder:
                 "path_len": col(7, np.int32), "searches": col(8, np.int32), "path_nodes": np.array(self.nodes, np.int32)}
 
 
+def start_recording(router) -> "Recorder":
+    """Start recording `router`'s calls with no route trees cached.
+
+    A trace starts mid-run (after `--record-from` steps, or a checkpoint), and replays start
+    with an empty cache. So recording drops the trees cached so far, keeping the closures, the
+    graph version and the cache capacity: every replay then starts in the recorded state and
+    can match its per-call search counts. Dropping trees changes no answer (a route depends
+    only on the roads, the closures and the request), so the run being recorded tells the same
+    story; it only searches again for trees it would have reused."""
+    router._cache.clear()
+    return Recorder(router)
+
+
 def _header(router, extra: dict) -> dict:
     w = router.w
     return {"schema": "routing", "schema_version": 1, **provenance(), "units": {"length": "m", "drive_cost": "s", "walk_cost": "m"},
@@ -196,7 +209,7 @@ def cmd_trace(a):
                             "config_hash": config_hash(sim.cfg), "source": source,
                             "clock_note": "tick t is t*5 minutes after 20:00 on day 0; midnight is tick 48; elapsed day = t/288"})
     graph = graph_arrays(router)
-    rec = Recorder(router)
+    rec = start_recording(router)
     tick_ms = []
     try:
         while sim.tick < a.to_tick:
@@ -319,7 +332,7 @@ def run_script(world, script, cache: int):
     router = Router(world, cache)
     graph = graph_arrays(router)
     head = _header(router, {"tick_from": None, "tick_to": None, "seed": None, "map": None, "map_hash": None, "config_hash": None})
-    rec = Recorder(router)
+    rec = start_recording(router)
     try:
         for step in script:
             kind = step[0]
@@ -441,8 +454,11 @@ def replay(head, arrs, cache: int, from_tick: int | None = None, check=True) -> 
         start = int(np.flatnonzero((op == OP_TICK) & (A == from_tick))[0])
         for k in np.flatnonzero(op[:start] == OP_BLOCK):
             r.set_blocked(int(A[k]), bool(B[k]))
+    # per-call search counts are only comparable from the trace's start at its recorded cache size
+    check_searches = check and start == 0 and cache == int(head["cache_capacity"])
+    rec_searches = arrs["searches"]
     per_tick, cur, t_tick = [], None, time.perf_counter()
-    first, n_calls, searches = None, 0, 0
+    first, first_search, n_calls, searches = None, None, 0, 0
     t_all, c_all = time.perf_counter(), time.process_time()
     try:
         for k in range(start, len(op)):
@@ -460,24 +476,29 @@ def replay(head, arrs, cache: int, from_tick: int | None = None, check=True) -> 
                 if check and first is None:
                     want = None if plen[k] < 0 else nodes[off[k]:off[k] + plen[k]].tolist()
                     if got != want:
-                        first = {"op": k, "kind": "path", "src": int(A[k]), "dest": int(B[k]), "drive": bool(D[k]), "want": want, "got": got}
+                        first = {"op": k, "tick": cur, "kind": "path", "src": int(A[k]), "dest": int(B[k]), "drive": bool(D[k]), "want": want, "got": got}
             elif o == OP_DISTANCE:
                 got = r.distance(int(A[k]), int(B[k]), bool(D[k]))
                 n_calls += 1
                 if check and first is None and not (np.float32(got) == dist[k] or (math.isinf(got) and math.isinf(dist[k]))):
-                    first = {"op": k, "kind": "distance", "src": int(A[k]), "dest": int(B[k]), "want": float(dist[k]), "got": got}
+                    first = {"op": k, "tick": cur, "kind": "distance", "src": int(A[k]), "dest": int(B[k]), "want": float(dist[k]), "got": got}
             elif o == OP_BLOCK:
                 r.set_blocked(int(A[k]), bool(B[k]))
             elif o == OP_CAPACITY:
                 r.set_capacity(int(A[k]))
-            searches += n_search[0] - s0
+            ran = n_search[0] - s0
+            searches += ran
+            if check_searches and first_search is None and o in (OP_PATH, OP_DISTANCE) and ran != rec_searches[k]:
+                first_search = {"op": k, "tick": cur, "kind": "path" if o == OP_PATH else "distance", "src": int(A[k]),
+                                "dest": int(B[k]), "drive": bool(D[k]), "recorded": int(rec_searches[k]), "replayed": ran}
     finally:
         world_mod.dijkstra = real
     total, cpu = time.perf_counter() - t_all, time.process_time() - c_all
     if cur is not None:
         per_tick.append((cur, (time.perf_counter() - t_tick) * 1000))
     return {"calls": n_calls, "searches": searches, "seconds": round(total, 4), "cpu_s": round(cpu, 4), "build_s": round(build_s, 4),
-            "first_mismatch": first, "per_tick_ms": per_tick, "searches_recorded": int(arrs["searches"][start:].sum())}
+            "first_mismatch": first, "search_counts_checked": check_searches, "first_search_count_mismatch": first_search,
+            "per_tick_ms": per_tick, "searches_recorded": int(arrs["searches"][start:].sum())}
 
 
 def cmd_replay(a):
@@ -493,17 +514,27 @@ def cmd_replay(a):
         runs.append(r)
         print(f"run {i + 1}: {r['calls']} calls, {r['searches']} searches (recorded {r['searches_recorded']}), "
               f"{r['seconds']} s" + ("" if i else f"; answers {'all match' if r['first_mismatch'] is None else 'DIFFER'}"))
-    if runs[0]["first_mismatch"]:
-        print(json.dumps(runs[0]["first_mismatch"], default=str))
+    r0 = runs[0]
+    if r0["first_mismatch"]:
+        print("first answer mismatch: " + json.dumps(r0["first_mismatch"], default=str))
+    if r0["search_counts_checked"]:
+        sm = r0["first_search_count_mismatch"]
+        print("search counts per call: " + ("all match" if sm is None else "DIFFER, first: " + json.dumps(sm)))
+    else:
+        print("search counts per call: not compared (only from the trace's start at its recorded cache size, "
+              f"{head['cache_capacity']} trees)")
     out = {"fixture": str(a.fixture), "cache": a.cache, "from_tick": a.from_tick, "engine": "python", **provenance(),
            "seconds": [r["seconds"] for r in runs], "cpu_s": [r["cpu_s"] for r in runs], "calls": runs[0]["calls"],
            "searches": runs[0]["searches"], "searches_recorded": runs[0]["searches_recorded"], "parse_s": round(parse_s, 4),
-           "build_s": [r["build_s"] for r in runs], "first_mismatch": runs[0]["first_mismatch"],
+           "build_s": [r["build_s"] for r in runs], "first_mismatch": r0["first_mismatch"],
+           "answers_match": r0["first_mismatch"] is None, "search_counts_checked": r0["search_counts_checked"],
+           "search_counts_match": (r0["first_search_count_mismatch"] is None) if r0["search_counts_checked"] else None,
+           "first_search_count_mismatch": r0["first_search_count_mismatch"],
            "peak_rss_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
            "per_tick_ms": [(t, round(ms, 2)) for t, ms in runs[-1]["per_tick_ms"]]}
     if a.json:
         Path(a.json).write_text(json.dumps(out, indent=1, default=str))
-    return 1 if runs[0]["first_mismatch"] else 0
+    return 1 if r0["first_mismatch"] or r0["first_search_count_mismatch"] else 0
 
 
 def main(argv=None):
