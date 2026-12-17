@@ -71,3 +71,22 @@ Operations, in call order (`n_ops` rows):
 Comparisons are exact: every path node for node, `path_len` (None vs a
 path), every distance bit for bit (inf equal to inf). `searches` is compared
 separately: it checks the cache, not the answers.
+
+## Schema `routing-answers`, version 1
+
+Another engine's answers to a `routing` fixture's calls (`zsim replay F --answers A.zsfx`),
+read by `export_routing.py compare F A.zsfx`. Same row order as the fixture.
+
+| array | dtype | meaning |
+|---|---|---|
+| `op` | u1 | copied from the fixture (compare refuses answers for another call list) |
+| `answered` | u1 | 1 where the call was answered |
+| `dist`, `path_off`, `path_len`, `path_nodes` | as in `routing` | the answers |
+
+Header: `engine`, `of_fixture_created`.
+
+## Schema `hypot`, version 1
+
+`dx`, `dy` (f4) and `hypot` (f8): Python's `math.hypot(float(dx), float(dy))`, for checking
+the straight-line distance that sets how far walking searches reach
+(`tests/phase3/hypot_navarro_4096.zsfx`; `zsim check-hypot`).
