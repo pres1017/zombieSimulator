@@ -34,7 +34,7 @@ empty: B2 changes no engine code, no config, no map and no B1 golden output.
 | random, uniform, normal, lognormal, exponential, integers, choice (all forms), shuffle, permutation, spawn | done, exact |
 | Golden vectors, 3 seeds × 15 seed materials + edge seeds | 67 cases, 1,016 ops, 134,642 outputs: all match |
 | Continuation from B1 snapshots (4 runs, 3 seeds) | 12,093 engine calls, 3.7 M values: all match |
-| Negative controls | 7 in Rust, 6 in Python: each names the exact op and draw |
+| Negative controls | 7 in Rust, 11 in Python: each names the exact op and draw |
 | First-divergence report | case, stream, op, method, arguments, draw index, expected/observed bits, state before and after |
 | Mobile platforms (other libm) | not tested: see risks |
 
@@ -130,7 +130,9 @@ forms actually used decide what had to be ported:
 
 Zero-size draws consume nothing, and about 50 `size=len(x)` sites hit length 0.
 `test_draw_site_inventory_covers_every_engine_draw` walks the engine's syntax
-tree and fails if a draw call is added or moved without an inventory row.
+tree and counts every draw call (three calls on one line count three times);
+it fails if a draw is added, moved or removed without the inventory following,
+and separately if anything draws from NumPy's or Python's global generator.
 
 ## 2. The Rust port
 
@@ -260,8 +262,12 @@ at the exact op and draw:
 | golden file with one bit flipped | Python + zsim | op and draw 5, both tools |
 | snapshot loses `util.rng`'s buffered half | Python + zsim | snapshot op 4, `sim.util.rng` |
 | `specials.rng` and `util.rng` swapped in a snapshot | Python + zsim | snapshot op 1 |
-| a middle draw of a long vector changed | Python + zsim | that op, digest |
+| a tail draw of a long (compressed) draw changed | Python + zsim | its index in the whole draw (n−8), not the stored offset |
+| the digest of a long draw changed | Python + zsim | that op, as a digest mismatch, no draw index |
+| a real middle draw changed before compression | Python + zsim | that op, as a digest mismatch |
 | a draw call added to the engine without an inventory row | Python | the file and line |
+| one of three same-line `integers` rows removed from the inventory | Python | `population.py:128 integers: 3 call(s), 2 inventory row(s)` |
+| a draw on NumPy's or Python's global generator | Python | flagged separately; building generators is allowed |
 
 ## 4. Measurements
 

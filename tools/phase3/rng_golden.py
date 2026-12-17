@@ -405,6 +405,22 @@ def write(path: Path) -> Path:
     return zsfx.write(path, header, arrays)
 
 
+def whole_index(op: dict, k: int) -> int | None:
+    """The draw index within the whole operation of stored output k. An op stored compressed
+    (`digest: {n, keep}`, tools/phase3/rng_continue.py) keeps its first and last `keep` draws and
+    then a digest: k past the head maps to the tail, and the digest itself is None (some draw
+    between the ends). Mirrors whole_index in rust/sim-core/src/rng/golden.rs."""
+    d = op.get("digest")
+    if not d:
+        return k
+    n, keep = d["n"], d["keep"]
+    if k < keep:
+        return k
+    if k < 2 * keep:
+        return n - 2 * keep + k
+    return None
+
+
 def first_difference(a: Path, b: Path) -> str:
     ha, aa = zsfx.read(a)
     hb, ab = zsfx.read(b)
@@ -421,7 +437,11 @@ def first_difference(a: Path, b: Path) -> str:
             bad = np.nonzero(x != y)[0]
             if bad.size:
                 k = int(bad[0])
-                return (f"case {ca['name']!r} op {i} ({pa['op']}) draw {k}: "
+                d = whole_index(pa, k)
+                if d is None:
+                    return (f"case {ca['name']!r} op {i} ({pa['op']}): a draw between the stored ends of "
+                            f"{pa['digest']['n']} differs (digest 0x{int(x[k]):016x} vs 0x{int(y[k]):016x})")
+                return (f"case {ca['name']!r} op {i} ({pa['op']}) draw {d}: "
                         f"0x{int(x[k]):016x} vs 0x{int(y[k]):016x}")
             if not np.array_equal(aa["state"][s], ab["state"][s]):
                 return f"case {ca['name']!r} op {i} ({pa['op']}): state after differs"

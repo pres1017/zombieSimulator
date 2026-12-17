@@ -204,66 +204,187 @@ def test_generators_with_the_same_seed_material_cannot_be_swapped(snaps, tmp_pat
     assert (d["method"], d["op_index"], d["args"]["path"]) == ("snapshot", 1, "sim.specials.rng"), d
 
 
-def test_a_middle_draw_of_a_long_vector_is_caught(snaps, tmp_path):
-    """Negative control: a long draw is stored as its ends and a digest; change the digest."""
-    header, arrays = zsfx.read(CONTINUE)
+def _digest_op(header, case_prefix="small:"):
+    """(case name, op index, offset of its first stored word, op) of the first compressed op."""
     o = 0
     for c in header["cases"]:
         for i, op in enumerate(c["ops"]):
-            if "digest" in op:
-                hit = (c["name"], i, o + op["n"] - 1)
-                break
+            if "digest" in op and c["name"].startswith(case_prefix):
+                return c["name"], i, o, op
             o += op["n"]
-        else:
-            continue
-        break
+    raise LookupError("no compressed op")
+
+
+def _flip_stored(tmp_path, stored_k):
+    """A copy of continue.zsfx with stored word `stored_k` of the first compressed op changed."""
+    header, arrays = zsfx.read(CONTINUE)
+    name, i, o, op = _digest_op(header)
     out = arrays["out"].copy()
-    out[hit[2]] ^= np.uint64(1 << 40)
+    out[o + stored_k] ^= np.uint64(1 << 40)
     p = tmp_path / "continue.zsfx"
     zsfx.write(p, {k: v for k, v in header.items() if k != "arrays"}, {"out": out, "state": arrays["state"]})
+    return p, name, i, op
+
+
+def test_a_changed_tail_draw_is_named_by_its_index_in_the_whole_draw(snaps, tmp_path, capsys):
+    """A compressed op keeps its first and last 8 draws: stored word 8 is draw n-8, not draw 8."""
+    keep = rng_continue.KEEP
+    p, name, i, op = _flip_stored(tmp_path, keep)
+    n = op["digest"]["n"]
+    assert n > 2 * keep
+    assert rng_golden.first_difference(CONTINUE, p).startswith(f"case {name!r} op {i} ({op['op']}) draw {n - keep}: ")
+    r = zsim("rng-check", p, "--snapshots", snaps)
+    assert r.returncode == 1, r.stdout + r.stderr
+    d = json.loads(r.stdout)["first_divergence"]
+    assert (d["case"], d["op_index"], d["draw"], d["digest_differs"]) == (name, i, n - keep, False), d
+
+
+def test_a_changed_digest_is_reported_without_a_draw_index(snaps, tmp_path):
+    """Stored word 16 of a compressed op is the digest: report the op, invent no index."""
+    keep = rng_continue.KEEP
+    p, name, i, op = _flip_stored(tmp_path, 2 * keep)
+    msg = rng_golden.first_difference(CONTINUE, p)
+    assert msg.startswith(f"case {name!r} op {i} ({op['op']}): a draw between the stored ends of "
+                          f"{op['digest']['n']} differs (digest "), msg
+    assert " draw " not in msg.split(":")[0]
     r = zsim("rng-check", p, "--snapshots", snaps)
     assert r.returncode == 1
     d = json.loads(r.stdout)["first_divergence"]
-    assert (d["case"], d["op_index"], d["digest_differs"], d["draw"]) == (hit[0], hit[1], True, None), d
+    assert (d["case"], d["op_index"], d["digest_differs"], d["draw"]) == (name, i, True, None), d
+
+
+def test_a_real_middle_draw_changed_before_compression_is_caught(tmp_path):
+    """Change one draw strictly between the kept ends, then compress: only the digest can see it.
+    Python names the op as a digest mismatch; Rust, drawing the real values, does the same."""
+    import copy
+    rec = rng_golden.Recorder()
+    c = rec.case("middle")
+    c.new(0, [5, 7])
+    c.draw(0, "random", size=40)
+    c.draw(0, "normal", loc=0.0, scale=1.0, size=40)
+    header, arrays = rng_golden.payload(rec)
+    out = arrays["out"].copy()
+    first = header["cases"][0]["ops"][0]["n"]               # the `new` op's six state words
+    out[first + 20] ^= np.uint64(1)                          # draw 20 of 40 of the random op: 1 ULP
+    good = zsfx.write(tmp_path / "good.zsfx", *rng_continue.compress(copy.deepcopy(header), dict(arrays)))
+    bad = zsfx.write(tmp_path / "bad.zsfx", *rng_continue.compress(copy.deepcopy(header), dict(arrays, out=out)))
+    _, ga = zsfx.read(good)
+    _, ba = zsfx.read(bad)
+    assert np.array_equal(ga["out"][first:first + 16], ba["out"][first:first + 16])    # the ends match
+    msg = rng_golden.first_difference(good, bad)
+    assert msg.startswith("case 'middle' op 1 (random): a draw between the stored ends of 40 differs"), msg
+    ok = zsim("rng-check", good)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    r = zsim("rng-check", bad)
+    assert r.returncode == 1, r.stdout + r.stderr
+    d = json.loads(r.stdout)["first_divergence"]
+    assert (d["case"], d["op_index"], d["method"], d["digest_differs"], d["draw"]) == ("middle", 1, "random", True, None), d
 
 
 # ------------------------------------------------------------------ the draw-site inventory
 
 import ast  # noqa: E402
 import csv  # noqa: E402
+from collections import Counter  # noqa: E402
 
 METHODS = {"random", "uniform", "normal", "integers", "choice", "shuffle", "permutation", "permuted",
            "lognormal", "exponential", "spawn", "standard_normal", "standard_exponential", "poisson",
            "binomial", "gamma", "beta", "geometric", "bytes", "triangular", "multinomial"}
+# module-level (unowned) randomness: NumPy's legacy global generator and Python's `random`
+GLOBAL_RECEIVERS = {"np.random", "numpy.random", "random"}
+GLOBAL_EXTRA = {"seed", "rand", "randn", "randint", "random_sample", "sample", "ranf", "getrandbits", "randrange"}
+CONSTRUCTORS = {"default_rng", "Generator", "PCG64", "SeedSequence", "BitGenerator"}
 NOT_RUNTIME = {"osm_build.py", "crop.py", "replay.py"}       # map building, and the set-scramble audit
 
 
-def _engine_calls():
-    """(file, line, method) of every call `<x>.<method>(...)` in the runtime engine, minus the
-    zombie spawner `Z.spawn` (not a generator)."""
-    out = set()
-    for f in sorted((ROOT / "zombiesim").glob("*.py")):
-        if f.name in NOT_RUNTIME:
-            continue
-        for node in ast.walk(ast.parse(f.read_text())):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in METHODS:
-                recv = ast.unparse(node.func.value)
-                if node.func.attr == "spawn" and recv.endswith("Z"):
-                    continue
-                if recv in ("np", "math") or recv.startswith("np.") and not recv.startswith("np.random.default_rng("):
-                    continue
-                out.add((f.name, node.lineno, node.func.attr))
+def engine_sources() -> dict:
+    return {f.name: f.read_text() for f in sorted((ROOT / "zombiesim").glob("*.py")) if f.name not in NOT_RUNTIME}
+
+
+def scan_draws(sources: dict) -> tuple[Counter, list]:
+    """(every generator draw call as a multiset of (file, line, method), every global draw).
+
+    A draw is a call `<x>.<method>(...)` with a generator method name, counted once per call, so
+    three `integers` on one line count three times. Excluded: the zombie spawner `Z.spawn`, and
+    NumPy functions that share a name (`np.power`, `np.random.default_rng` itself...). A call on
+    NumPy's or Python's module-level generator (`np.random.random()`, `random.shuffle(x)`) is a
+    global draw: it belongs to no owned stream. Constructing a generator is not a draw."""
+    draws, glob = Counter(), []
+    for name, text in sources.items():
+        for node in ast.walk(ast.parse(text)):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            attr, recv = node.func.attr, ast.unparse(node.func.value)
+            if recv in GLOBAL_RECEIVERS:
+                if attr not in CONSTRUCTORS and (attr in METHODS or attr in GLOBAL_EXTRA or recv != "random"):
+                    glob.append((name, node.lineno, f"{recv}.{attr}"))
+                continue
+            if attr not in METHODS:
+                continue
+            if attr == "spawn" and recv.endswith("Z"):
+                continue
+            if recv in ("np", "numpy", "math") or recv.startswith(("np.", "numpy.")) and not recv.startswith(
+                    ("np.random.default_rng(", "numpy.random.default_rng(")):
+                continue
+            draws[(name, node.lineno, attr)] += 1
+    return draws, glob
+
+
+def inventory_rows() -> list:
+    with open(ROOT / "tools/phase3/rng_draw_sites.tsv", newline="") as fh:
+        return list(csv.DictReader(fh, delimiter="\t"))
+
+
+def inventory_problems(rows, draws: Counter) -> list:
+    """Every (file, line, method) whose number of inventory rows differs from its number of calls."""
+    listed = Counter((r["file"], int(r["line"]), r["method"]) for r in rows)
+    out = []
+    for k in sorted(set(listed) | set(draws)):
+        if listed[k] != draws[k]:
+            out.append(f"{k[0]}:{k[1]} {k[2]}: {draws[k]} call(s), {listed[k]} inventory row(s)")
     return out
 
 
 def test_draw_site_inventory_covers_every_engine_draw():
-    """tools/phase3/rng_draw_sites.tsv names a stream for every draw call in the engine, and
-    nothing else: a new or moved draw fails here until the inventory says which stream owns it."""
-    with open(ROOT / "tools/phase3/rng_draw_sites.tsv", newline="") as fh:
-        rows = list(csv.DictReader(fh, delimiter="\t"))
-    listed = {(r["file"], int(r["line"]), r["method"]) for r in rows}
-    found = _engine_calls()
-    assert found - listed == set(), f"draws with no inventory row: {sorted(found - listed)[:10]}"
-    assert listed - found == set(), f"inventory rows with no draw: {sorted(listed - found)[:10]}"
+    """tools/phase3/rng_draw_sites.tsv has one row per draw call in the engine (same-line calls
+    counted one by one), each naming a known stream: a new, moved or removed draw fails here
+    until the inventory says which stream owns it."""
+    rows = inventory_rows()
+    draws, glob = scan_draws(engine_sources())
+    assert inventory_problems(rows, draws) == []
+    assert sum(draws.values()) == len(rows) == 449
+    assert glob == [], f"draws on a global generator, outside every owned stream: {glob}"
     streams = {r["stream_id"] for r in csv.DictReader(open(ROOT / "tools/phase3/rng_streams.tsv"), delimiter="\t")}
     assert {r["stream_id"] for r in rows} <= streams
+
+
+def test_removing_one_of_several_same_line_rows_is_caught():
+    """Negative control: population.py:128 draws `integers` three times on one line; drop one row."""
+    rows = inventory_rows()
+    key = ("population.py", "128", "integers")
+    same = [i for i, r in enumerate(rows) if (r["file"], r["line"], r["method"]) == key]
+    assert len(same) == 3
+    rows = rows[:same[1]] + rows[same[1] + 1:]
+    draws, _ = scan_draws(engine_sources())
+    assert inventory_problems(rows, draws) == ["population.py:128 integers: 3 call(s), 2 inventory row(s)"]
+
+
+def test_global_draws_are_flagged_and_construction_is_not():
+    """Negative control: NumPy's legacy global generator and Python's `random` are flagged;
+    building generators, and drawing from a freshly built one, are not."""
+    src = "\n".join([
+        "import random",
+        "import numpy as np",
+        "a = np.random.random(3)",                         # 3: global NumPy draw
+        "np.random.seed(1)",                               # 4: global seeding
+        "random.shuffle(xs)",                              # 5: Python's global generator
+        "b = numpy.random.normal()",                       # 6
+        "g = np.random.default_rng([1, 7])",               # construction
+        "h = np.random.Generator(np.random.PCG64(0))",     # construction
+        "u = np.random.default_rng([1, 45]).random(4)",    # 9: a draw on an owned (fresh) stream
+        "v = g.integers(0, 3) + g.integers(0, 3)",         # 10: two draws on one line
+    ])
+    draws, glob = scan_draws({"x.py": src})
+    assert glob == [("x.py", 3, "np.random.random"), ("x.py", 4, "np.random.seed"),
+                    ("x.py", 5, "random.shuffle"), ("x.py", 6, "numpy.random.normal")]
+    assert draws == Counter({("x.py", 9, "random"): 1, ("x.py", 10, "integers"): 2})
