@@ -5,7 +5,13 @@
 //!                     [--repeat R] [--json OUT.json] [--answers OUT.zsfx]
 //! zsim check-map MAP_DIR FIXTURE     the map read in Rust gives the fixture's roads and graphs
 //! zsim check-hypot VECTORS.zsfx      straight-line distances agree with Python's math.hypot
+//! zsim snapshot STATE.zsfx [--out OUT.zsfx] [--damage-home PERSON:BUILDING] [--json OUT.json]
 //! ```
+//!
+//! `snapshot` reads a tick-zero state (schema `tickzero`) into the typed Rust structs, checks it
+//! against the inventory's rules, and with `--out` writes it back from those structs.
+//! `--damage-home` changes one person's home first (the negative control: the comparator must
+//! name that person and field).
 //!
 //! `replay` answers a routing fixture's calls with the Rust router, compares every answer with
 //! Python's, and prints one JSON object (also written with `--json`). Exit status 1 when an
@@ -32,7 +38,10 @@ fn main() -> ExitCode {
         Some("replay") => cmd_replay(&args[1..]),
         Some("check-map") => cmd_check_map(&args[1..]),
         Some("check-hypot") => cmd_check_hypot(&args[1..]),
-        _ => Err(format!("usage: zsim replay|check-map|check-hypot ...  (see {} docs)", env!("CARGO_PKG_NAME"))),
+        Some("snapshot") => cmd_snapshot(&args[1..]),
+        _ => {
+            Err(format!("usage: zsim replay|check-map|check-hypot|snapshot ...  (see {} docs)", env!("CARGO_PKG_NAME")))
+        }
     };
     match res {
         Ok(code) => ExitCode::from(code),
@@ -268,4 +277,51 @@ fn cmd_check_hypot(args: &[String]) -> Result<u8, String> {
                "platform_hypot_differs": platform, "seconds": t.elapsed().as_secs_f64()})
     );
     Ok(if bad.is_empty() { 0 } else { 1 })
+}
+
+fn cmd_snapshot(args: &[String]) -> Result<u8, String> {
+    use sim_core::state::Snapshot;
+    let a = parse(args, &[]);
+    let [path] = a.pos.as_slice() else {
+        return Err("usage: zsim snapshot STATE.zsfx [--out OUT.zsfx] [--damage-home P:B]".into());
+    };
+    let m0 = measure::now();
+    let mut snap = Snapshot::read(path).map_err(|e| e.to_string())?;
+    let read = measure::since(m0);
+    let mut damaged = Value::Null;
+    if let Some(d) = a.opts.get("damage-home") {
+        let (p, b) = d.split_once(':').ok_or("--damage-home PERSON:BUILDING")?;
+        let p: usize = p.parse().map_err(|_| "--damage-home: person is not a number")?;
+        let b: i32 = b.parse().map_err(|_| "--damage-home: building is not a number")?;
+        let home = &mut snap.sim.H.home.data;
+        let Some(h) = home.get_mut(p) else { return Err(format!("--damage-home: no person {p}")) };
+        damaged = json!({"field": "sim.H.home", "person": p, "was": *h, "now": b});
+        *h = b;
+    }
+    let mut out = json!({
+        "snapshot": path,
+        "seed": snap.meta.seed,
+        "people": snap.sim.H.n,
+        "buildings": snap.sim.world.n_b,
+        "zombie_slots": snap.sim.Z.cap,
+        "vehicles": snap.sim.V.n,
+        "road_nodes": snap.sim.world.n_nodes,
+        "start_events": snap.meta.events.len(),
+        "read": read.json(),
+        "damaged": damaged,
+    });
+    if let Some(o) = a.opts.get("out") {
+        let m0 = measure::now();
+        let writer = format!("zsim snapshot (sim-core {})", env!("CARGO_PKG_VERSION"));
+        snap.write(o, &writer).map_err(|e| e.to_string())?;
+        out["write"] = measure::since(m0).json();
+        out["out"] = json!(o);
+    }
+    out["peak_rss_mib"] = json!(measure::peak_rss_mib());
+    let text = serde_json::to_string_pretty(&out).unwrap();
+    println!("{text}");
+    if let Some(j) = a.opts.get("json") {
+        std::fs::write(j, text + "\n").map_err(|e| format!("{j}: {e}"))?;
+    }
+    Ok(0)
 }

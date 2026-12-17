@@ -1,0 +1,694 @@
+# Tick-zero state inventory (Phase 3 B1). One row per attribute reachable from Sim after __init__.
+# kind: stored (in the snapshot) | rebuilt (derived; rebuilt by `init` on load) | transient (sinks, clocks:
+#   set to `init` on load) | alias (the same object as the path in `type`) | object (an engine object;
+#   its fields follow) | unsupported (cannot be stored yet; the reason is in notes).
+# presence: always, or cond:<scenarios that hold it> (export_state.SCENARIOS).
+# type: the grammar in tools/phase3/tickzero.py. shape: extents by other fields ([sim.H.n,6]).
+# ref: what the values index (building|person|zslot|vehicle|node|edge) and the sentinels allowed (,-1).
+# units / sentinel / init / notes: what the value means, where it comes from, and why it is kept so.
+path	kind	presence	type	shape	ref	units	sentinel	init	test	notes
+sim.cfg	stored	always	cfg					load_config(...) then strain.draw writes the drawn strain values into it	roundtrip	the run configuration tree (defaults.yaml merged with the run config) PORT: mutated at construction by strain.draw (rng [seed,99]): the stored cfg differs from the file
+sim.verbose	transient	always	bool			flag		False	test_restore_matches_live	console printing; snapshots are taken headless; console progress printing; never affects the run
+sim.seed	stored	always	int					int(cfg.run.seed)	roundtrip	run seed; every rng stream is [seed,k]
+sim.strain	stored	always	opt<struct<virulence:float,z:dict<str,float>,values:dict<str,float>>>				None = strain.enabled false	strain.draw(cfg, seed) rng [seed,99]	roundtrip	drawn undead strain: virulence, per-trait z scores, the cfg values it set PORT: only read in _seed_outbreak (log); the effective values already live in cfg
+sim.rng	stored	always	rng					np.random.default_rng([seed,7])	roundtrip	the main shared random stream (actions, ai, combat, needs, ...) PORT: draw order across all modules is the determinism contract; every consumer must draw in the same order
+sim.world	object	always	obj<zombiesim.world.World>							
+sim.world.name	stored	always	str			text		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	county name (cfg.county.name for worldgen; world.json name for maps)
+sim.world.seat	stored	always	str			text		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	county seat town name
+sim.world.width	stored	always	float			m		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	map width (cfg.county.width_km*1000 or map json)
+sim.world.height	stored	always	float			m		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	map height
+sim.world.water_cell	stored	always	union<int,float>			m		worldgen: cfg.world.water_cell_m (int) / World.load: world.json (float)	roundtrip	side of one water/deep/elev grid cell PORT: int on generated worlds, float on maps; only ever used in arithmetic, so the Rust side can hold f64
+sim.world.water	stored	always	nd<b1,2>	[sim.world.ny,sim.world.nx]		flag		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	water grid (creek, ponds, lake), [row=y,col=x]
+sim.world.node_x	stored	always	nd<f4,1>	[sim.world.n_nodes]		m		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	road node x
+sim.world.node_y	stored	always	nd<f4,1>	[sim.world.n_nodes]		m		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	road node y
+sim.world.e_u	stored	always	nd<i4,1>	[sim.world.n_edges]	node	id		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	directed edge start node (each road appears twice)
+sim.world.e_v	stored	always	nd<i4,1>	[sim.world.n_edges]	node	id		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	directed edge end node
+sim.world.e_len	stored	always	nd<f4,1>	[sim.world.n_edges]		m		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	edge length (worldgen: straight length*1.04+1)
+sim.world.e_class	stored	always	nd<i1,1>	[sim.world.n_edges]		enum R_*		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	road class: interstate..farm track
+sim.world.e_lanes	stored	always	nd<i1,1>	[sim.world.n_edges]		count		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	lanes per direction
+sim.world.e_speed	stored	always	nd<f4,1>	[sim.world.n_edges]		m/s		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	free-flow speed
+sim.world.e_bridge	stored	always	nd<b1,1>	[sim.world.n_edges]		flag		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	edge crosses water (bridge); roadblock posts go on these
+sim.world.exits	stored	always	list<struct<node:int,name:str,minor?:bool,cls?:int>>					World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	county-line exits: node id, name; minor/cls on maps and minor county roads PORT: exits[k].node is a node id; the list index is the exit index used by evac_exit, V.dest_exit, traffic.exit_nodes
+sim.world.b	stored	always	struct<type:nd<i1,1>,x:nd<f4,1>,y:nd<f4,1>,cap:nd<i4,1>,floors:nd<i1,1>,hp:nd<f4,1>,hold:nd<f4,1>,town:nd<i2,1>,node:nd<i4,1>,food:nd<f4,1>,water:nd<f4,1>,meds:nd<f4,1>,chronic:nd<f4,1>,ammo:nd<f4,1>,guns:nd<i2,1>,fuel:nd<f4,1>,well:nd<b1,1>,stove:nd<b1,1>,hens:nd<i2,1>,crop:nd<f4,1>,combine:nd<b1,1>,generator:nd<i1,1>,gen_fuel:nd<f4,1>,fenced:nd<b1,1>,floodlight:nd<b1,1>,radio:nd<i1,1>,boats:nd<i1,1>,parent:nd<i4,1>,child:nd<i4,1>,island:nd<b1,1>,dogs:nd<i1,1>,lakeside:nd<b1,1>,core:nd<b1,1>>			mixed (m, count, kg/person-days, enum B_*)	town/parent/child/node -1 = none; hp/hold 1e9 = bunker	World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]; population.generate rng [seed,22] adds food/dogs/guns/ammo/radio/chronic/meds; add_lake_refuge appends a houseboat row	roundtrip	building table, one column per attribute, every column [sim.world.n_b] PORT: not static: food/water/meds/chronic/ammo/guns/boats/dogs/hens/crop/gen_fuel/radio columns mutated in place during the run via local aliases (wb = world.b); node->node, parent/child->building, town->index into towns
+sim.world.b_names	stored	always	dict<int,str>			text		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]; Utilities._find_plant (re)names the water plant; add_lake_refuge names the houseboat	roundtrip	proper names of POI buildings, keyed by building id PORT: keys are building ids; map names have ' (inferred)' stripped on load
+sim.world.towns	stored	always	list<struct<name:str,x:float,y:float,pop:int,seat:bool,r:float,hamlet?:bool>>			m / count		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	towns: name, centre x/y, population, seat flag, radius r; hamlet flag on maps PORT: towns[0] is the seat (used by roadblocks, utilities); b.town indexes this list
+sim.world.pois	stored	always	dict<str,int>			id		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]; add_lake_refuge sets island_cabin; Utilities._find_plant sets water_plant	roundtrip	role name -> building id (hospital, sheriff, marina, island_cabin, water_plant...) PORT: values are building ids; set at construction only
+sim.world.lake	stored	always	struct<name?:str,x?:float,y?:float,island_x?:float,island_y?:float>			m / text		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]; add_lake_refuge adds island_x/island_y (houseboat)	roundtrip	lake name and centre; island (or houseboat) position PORT: mutated in place by add_lake_refuge (lake.update); a map without a lake would load {} which this struct does not allow (all keys optional: World.load leaves {} on a map without a lake)
+sim.world.river_name	stored	always	str			text		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	creek name ('' on maps)
+sim.world.evac_exit	stored	always	int			id		World default 1 (worldgen) / world.json evac_exit (maps)	roundtrip	index into world.exits that the emergency broadcast names PORT: an exit index, not a node id
+sim.world.n_nodes	stored	always	int			count		World.__post_init__: len(node_x)	roundtrip	number of road nodes PORT: derivable: len(node_x)
+sim.world.n_edges	stored	always	int			count		World.__post_init__: len(e_u)	roundtrip	number of directed edges PORT: derivable: len(e_u)
+sim.world.n_b	stored	always	int			count		World.__post_init__ / add_building: len(b['type'])	roundtrip	number of buildings (includes houseboat) PORT: derivable: len(b['type']); updated by add_building
+sim.world.ny	stored	always	int			count		World.__post_init__: water.shape[0]	roundtrip	water grid rows PORT: derivable: water.shape
+sim.world.nx	stored	always	int			count		World.__post_init__: water.shape[1]	roundtrip	water grid columns PORT: derivable: water.shape
+sim.world.edge_of	rebuilt	always	dict<tuple<int,int>,int>			id		World.__setstate__	test_rebuilt_indexes_answer_alike	World.DERIVED: (u,v)->edge index, rebuilt from e_u/e_v as checkpoints do; (u,v) -> directed edge index PORT: rebuilt index; a duplicate (u,v) would keep the last index (none in current maps)
+sim.world.node_tree	rebuilt	always	cKDTree					World.__setstate__	test_rebuilt_indexes_answer_alike	World.DERIVED: KD-tree over node_x/node_y; KD-tree over road nodes (nearest_node)
+sim.world.b_tree	rebuilt	always	cKDTree					World.__setstate__	test_rebuilt_indexes_answer_alike	World.DERIVED: KD-tree over b.x/b.y; KD-tree over building x/y (nearest building)
+sim.world.out_edges_sorted	rebuilt	always	nd<i8,1>			id		World.__setstate__	test_rebuilt_indexes_answer_alike	World.DERIVED: stable argsort of e_u; edge ids grouped by start node (CSR column)
+sim.world.out_ptr	rebuilt	always	nd<i8,1>			count		World.__setstate__	test_rebuilt_indexes_answer_alike	World.DERIVED: CSR row pointers over out_edges_sorted; CSR row pointers into out_edges_sorted per node
+sim.world.residences	stored	always	nd<i4,1>		building	id		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	one building id per household slot (apartments repeat 22x) PORT: population shuffles a copy with rng [seed,22]; static after load
+sim.world.deep	stored	always	nd<b1,2>	[sim.world.ny,sim.world.nx]		flag		World.load (cfg.county.map files) / worldgen.generate rng [world_seed,11]	roundtrip	deep-water grid (drowning, boats); same cells as water
+sim.world.foot	stored	cond:east,east-nolake	dict<str,union<nd<f4,1>,nd<b1,1>,nd<i4,1>>>			m / radians / m2		World.load: foot_* arrays of the map; add_building appends a rectangle	roundtrip	building footprints: width, depth, angle, area, inferred flag, polygon ring CSR (ptr [n_b+1], xy flat) PORT: columns [sim.world.n_b] except poly_ptr [n_b+1], poly_xy [2*poly_ptr[-1]]; read by walls.py and sight.py; add_building rebinds its arrays (np.append) (a dict, not a record: the full county's map lists poly_ptr/poly_xy before src_inferred, East Navarro's after)
+sim.world.attribution	stored	cond:east,east-nolake	str			text		World.load: world.json attribution	roundtrip	map data licence line
+sim.world.elev	stored	cond:east,east-nolake	nd<f4,2>	[sim.world.ny,sim.world.nx]		m		World.load: elev_dm/10 (map files)	roundtrip	ground elevation per water-grid cell PORT: not read by the sim (only saved for the viewer); World.load sets None when the map has no elev_dm (opt<> in general)
+sim.world.projection	stored	cond:east,east-nolake	dict<str,float>			degrees / m		World.load: world.json projection	roundtrip	lat/lon projection params (minlat, minlon, lat0, kx, ky, margin, ox, oy) PORT: not read by the sim step (terrain/save only); World.load gives None when world.json has none
+sim.H	object	always	obj<zombiesim.humans.Humans>							
+sim.H.n	stored	always	int			count		population.generate: households sized to cfg.county.population (+80 nursing residents)	roundtrip	number of people PORT: derivable: length of every H array
+sim.H.first	stored	always	list<str>	[sim.H.n]		text		population.generate rng [seed,22] (names.FIRST_M/FIRST_F)	roundtrip	first name per person
+sim.H.last	stored	always	list<str>	[sim.H.n]		text		population.generate rng [seed,22] (names.LAST; one per household)	roundtrip	family name per person
+sim.H.age	stored	always	nd<i2,1>	[sim.H.n]		years		population.generate rng [seed,22]	roundtrip	age in years
+sim.H.male	stored	always	nd<b1,1>	[sim.H.n]		flag		population.generate rng [seed,22]	roundtrip	sex
+sim.H.hh	stored	always	nd<i4,1>	[sim.H.n]		id		population.generate (household loop index)	roundtrip	household index into H.hh_members PORT: household id: not one of the ref kinds; always valid 0..#hh_members-1
+sim.H.home	stored	always	nd<i4,1>	[sim.H.n]	building	id		population.generate rng [seed,22] (shuffled world.residences; nursing home for its residents)	roundtrip	home building PORT: Humans default -1 but every person is given a home and nothing rewrites it
+sim.H.work	stored	always	nd<i4,1>	[sim.H.n]	building,-1	id	-1 = none	population.generate rng [seed,22]; Utilities._hire_operators rng [seed,55] (water plant)	roundtrip	workplace or school building
+sim.H.job	stored	always	nd<i1,1>	[sim.H.n]		enum J_*		population.generate rng [seed,22]; Utilities._hire_operators rng [seed,55] (J_WATER)	roundtrip	occupation
+sim.H.shift	stored	always	nd<i1,1>	[sim.H.n]		enum	-1 = regular day job	population.generate rng [seed,22]; Utilities._hire_operators (k%3)	roundtrip	0 day, 1 evening, 2 night shift
+sim.H.dependent	stored	always	nd<b1,1>	[sim.H.n]		flag		population.generate: age < 10	roundtrip	young child who follows a household adult
+sim.H.weight	stored	always	nd<f4,1>	[sim.H.n]		kg		population._bodies rng [seed,22].spawn(1) (1st child)	roundtrip	body weight
+sim.H.strength	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population._bodies rng [seed,22].spawn(1) (1st child)	roundtrip	lifting/carrying strength
+sim.H.mobile	stored	always	nd<b1,1>	[sim.H.n]		flag		population.generate rng [seed,22] (hospital patients 55%); default True	roundtrip	can walk (bedridden patients cannot)
+sim.H.patient	stored	always	nd<b1,1>	[sim.H.n]		flag		population.generate (inpatients, ER, patient zero)	roundtrip	in hospital as a patient at start
+sim.H.x	stored	always	nd<f4,1>	[sim.H.n]		m		population.generate rng [seed,22] (building position + jitter)	roundtrip	position x PORT: written by many modules (traffic, zombies push_out, stealth, evacuation)
+sim.H.y	stored	always	nd<f4,1>	[sim.H.n]		m		population.generate rng [seed,22] (building position + jitter)	roundtrip	position y
+sim.H.b	stored	always	nd<i4,1>	[sim.H.n]	building,-1	id	-1 = outside/not in a building	population.generate: place_by_schedule at start hour, hospital	roundtrip	building they are inside
+sim.H.floor	stored	always	nd<i1,1>	[sim.H.n]		floor index		population.generate rng [seed,22]	roundtrip	floor of the building they are on (0 = ground)
+sim.H.mode	stored	always	nd<i1,1>	[sim.H.n]		enum M_*		Humans.__init__: zeros (M_INSIDE)	roundtrip	inside / walking / in vehicle / escaped / dead
+sim.H.veh	stored	always	nd<i4,1>	[sim.H.n]	vehicle,-1	id	-1 = not in a vehicle	Humans.__init__: -1	roundtrip	vehicle they are riding in
+sim.H.rode	stored	always	nd<i4,1>	[sim.H.n]	vehicle,-1	id	-1 = none	Humans.__init__: -1	roundtrip	vehicle they last got out of on arrival
+sim.H.boat	stored	always	nd<b1,1>	[sim.H.n]		flag		Humans.__init__: False	roundtrip	crossing the lake by boat on this walk
+sim.H.alive	stored	always	nd<b1,1>	[sim.H.n]		flag		Humans.__init__: True	roundtrip	alive
+sim.H.death	stored	always	nd<i1,1>	[sim.H.n]		enum D_*	0 = D_NONE (alive)	Humans.__init__: zeros	roundtrip	cause of death
+sim.H.death_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-1 = alive	Humans.__init__: -1	roundtrip	tick of death
+sim.H.infected	stored	always	nd<b1,1>	[sim.H.n]		flag		Sim._seed_outbreak (patient zero) unless run.outbreak is false	roundtrip	carries the infection (will turn)
+sim.H.turn_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-1 = not infected; 2**30 = cured (checkpoint 'cure' change)	Sim._seed_outbreak: round(cfg.infection.patient_zero_timer_min/dt_min) for patient zero	roundtrip	tick they turn PORT: not reset on death
+sim.H.bitten_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-1 = never	Sim._seed_outbreak: 0 for patient zero	roundtrip	tick infected (bite, scratch or outside)
+sim.H.knows_bitten	stored	always	nd<b1,1>	[sim.H.n]		flag		Humans.__init__: False	roundtrip	knows their bite means turning
+sim.H.escaped_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-1 = not escaped	Humans.__init__: -1	roundtrip	tick they left the county (reset to -1 on return)
+sim.H.aware	stored	always	nd<b1,1>	[sim.H.n]		flag		Humans.__init__: False	roundtrip	knows about the outbreak
+sim.H.aware_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-1 = never	Humans.__init__: -1	roundtrip	tick they became aware (Sim._make_aware) PORT: only _make_aware sets it; other paths set H.aware and leave -1 (combat.py:438 tests >= 0)
+sim.H.asleep	stored	always	nd<b1,1>	[sim.H.n]		flag		population.generate rng [seed,22] (start hour, at home; patients 50%)	roundtrip	asleep
+sim.H.fear	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		Humans.__init__: zeros	roundtrip	current fear PORT: rebound to a new array every tick (sim.py:965 H.fear = np.where(...)): any held reference goes stale
+sim.H.knows_sound_rule	stored	always	nd<b1,1>	[sim.H.n]		flag		Humans.__init__: False	roundtrip	has learned the dead hunt by sound
+sim.H.heard_evac	stored	always	nd<b1,1>	[sim.H.n]		flag		Humans.__init__: False	roundtrip	heard the evacuation broadcast
+sim.H.action	stored	always	nd<i1,1>	[sim.H.n]		enum A_*		Humans.__init__: zeros (A_ROUTINE)	roundtrip	current chosen action
+sim.H.action_tick	stored	always	nd<i4,1>	[sim.H.n]		tick		Humans.__init__: zeros	roundtrip	tick the current action started PORT: starts at 0, not -1
+sim.H.target_b	stored	always	nd<i4,1>	[sim.H.n]		id	-1 = none	Humans.__init__: -1	roundtrip	action's target building (A_GUARD: roadblock post index) PORT: not always a building: actions.start stores ai's A_GUARD target, an index into sim.posts, and it stays while they drive; sim.py:1236 indexes buildings with it
+sim.H.dest_x	stored	always	nd<f4,1>	[sim.H.n]		m		Humans.__init__: zeros	roundtrip	current waypoint x (head of H.path)
+sim.H.dest_y	stored	always	nd<f4,1>	[sim.H.n]		m		Humans.__init__: zeros	roundtrip	current waypoint y
+sim.H.next_decide	stored	always	nd<i4,1>	[sim.H.n]		tick		Humans.__init__: zeros	roundtrip	tick of their next scheduled decision
+sim.H.decide_now	stored	always	nd<b1,1>	[sim.H.n]		flag		Humans.__init__: False	roundtrip	decide on the next AI pass regardless of next_decide
+sim.H.moving	stored	always	nd<b1,1>	[sim.H.n]		flag		Humans.__init__: False	roundtrip	walking/driving toward a destination
+sim.H.speed	stored	always	nd<f4,1>	[sim.H.n]		m/s		Humans.__init__: zeros	roundtrip	walking speed of this trip (13.0 for unaware commuters)
+sim.H.stuck_ticks	stored	always	nd<i2,1>	[sim.H.n]		ticks		Humans.__init__: zeros	roundtrip	unused counter PORT: never written or read outside Humans.__init__ (dead field)
+sim.H.hunger	stored	always	nd<f4,1>	[sim.H.n]		days		Humans.__init__: zeros	roundtrip	days of food deficit
+sim.H.thirst	stored	always	nd<f4,1>	[sim.H.n]		days		Humans.__init__: zeros	roundtrip	days of water deficit
+sim.H.injury	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		Humans.__init__: zeros	roundtrip	overall injury level PORT: derived from part/pstage by Wounds.sync (body.level); kept in step, could be recomputed
+sim.H.wound_inf	stored	always	nd<b1,1>	[sim.H.n]		flag		Humans.__init__: False	roundtrip	any wound infected or necrotic PORT: derived from pstage by Wounds.sync
+sim.H.part	stored	always	nd<f4,2>	[sim.H.n,6]		0-1		Humans.__init__: zeros	roundtrip	damage share per body part (head, torso, arms, legs)
+sim.H.pstage	stored	always	nd<i1,2>	[sim.H.n,6]		enum W_* (body.py)		Humans.__init__: zeros (W_OK)	roundtrip	wound stage per body part
+sim.H.pclock	stored	always	nd<f4,2>	[sim.H.n,6]		days		Humans.__init__: zeros	roundtrip	days the wound has been at its stage, per part
+sim.H.scratched_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-1 = not scratched	Humans.__init__: -1	roundtrip	tick clawed (not bitten) by the dead
+sim.H.chronic	stored	always	nd<b1,1>	[sim.H.n]		flag		population.generate rng [seed,22] (35% of age >= 60)	roundtrip	needs daily medication
+sim.H.chronic_days	stored	always	nd<f4,1>	[sim.H.n]		days		population.generate rng [seed,22] (integers 4..30)	roundtrip	personal supply of daily medication
+sim.H.food	stored	always	nd<f4,1>	[sim.H.n]		person-days		Humans.__init__: zeros	roundtrip	food carried
+sim.H.water	stored	always	nd<f4,1>	[sim.H.n]		person-days		Humans.__init__: zeros	roundtrip	water carried
+sim.H.gun	stored	always	nd<i1,1>	[sim.H.n]		enum	0 = none	population.generate rng [seed,22] (deputies' handgun; carried handguns)	roundtrip	1 handgun, 2 rifle, 3 shotgun, 4 carbine
+sim.H.melee_w	stored	always	nd<i1,1>	[sim.H.n]		enum	0 = hands	body.arm_melee rng [seed,22].spawn(1) (2nd child)	roundtrip	melee weapon: knife, bat, pipe, axe, machete
+sim.H.gear	stored	always	nd<i1,1>	[sim.H.n]		flags G_* (body.py)	0 = none	body.dress rng [seed,22].spawn(1) (2nd child)	roundtrip	protective gear bitmask: hard hat, helmet, vest, jacket
+sim.H.ammo	stored	always	nd<i4,1>	[sim.H.n]		count		population.generate rng [seed,22]	roundtrip	rounds carried
+sim.H.meds	stored	always	nd<i2,1>	[sim.H.n]		count		Humans.__init__: zeros	roundtrip	doses of medicine carried
+sim.H.radio	stored	always	nd<i1,1>	[sim.H.n]		enum	0 = none	population.generate rng [seed,22]	roundtrip	1 receiver, 2 two-way/CB
+sim.H.nerve	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	courage; drifts with experience (can fall to 0.5)
+sim.H.fitness	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	physical fitness (patients capped at 2.5)
+sim.H.firearm	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	shooting skill
+sim.H.melee	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	hand-to-hand skill
+sim.H.medical	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	medical skill
+sim.H.driving	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	driving skill
+sim.H.farming	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	farming skill
+sim.H.mechanic	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	mechanical skill
+sim.H.leadership	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	leadership
+sim.H.survival	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	survival skill
+sim.H.compassion	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	trait: compassion
+sim.H.sociability	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	trait: sociability
+sim.H.trust_rate	stored	always	nd<f4,1>	[sim.H.n]		multiplier		population.generate rng [seed,22] (lognormal, clipped 0.3-1.8; x0.6 for truckers)	roundtrip	how fast trust changes
+sim.H.independence	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	trait: independence
+sim.H.violence	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	trait: willingness to use violence
+sim.H.attachment	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		population.generate rng [seed,22]	roundtrip	trait: attachment to home
+sim.H.group	stored	always	nd<i4,1>	[sim.H.n]		id	-1 = no group	Humans.__init__: -1	roundtrip	social group id (Social.groups key) PORT: group id: not one of the ref kinds
+sim.H.kills	stored	always	nd<i4,1>	[sim.H.n]		count		Humans.__init__: zeros	roundtrip	zombies destroyed (story counter)
+sim.H.saves	stored	always	nd<i4,1>	[sim.H.n]		count		Humans.__init__: zeros	roundtrip	people saved by holding a door (story counter)
+sim.H.near_miss	stored	always	nd<i4,1>	[sim.H.n]		count		Humans.__init__: zeros	roundtrip	near misses (story counter)
+sim.H.against_odds	stored	always	nd<i4,1>	[sim.H.n]		count		Humans.__init__: zeros	roundtrip	decisions against the odds (story counter)
+sim.H.refused_top	stored	always	nd<i4,1>	[sim.H.n]		count		Humans.__init__: zeros	roundtrip	unused story counter PORT: never written or read outside Humans.__init__ (dead field)
+sim.H.dist	stored	always	nd<f4,1>	[sim.H.n]		m		Humans.__init__: zeros	roundtrip	distance walked
+sim.H.decisions	stored	always	nd<i4,1>	[sim.H.n]		count		Humans.__init__: zeros	roundtrip	full AI decisions taken
+sim.H.recent_kills	stored	always	nd<f4,1>	[sim.H.n]		count (decaying)		Humans.__init__: zeros	roundtrip	kills, decayed x0.6 daily
+sim.H.threats_survived	stored	always	nd<f4,1>	[sim.H.n]		count		Humans.__init__: zeros	roundtrip	threats survived (story counter)
+sim.H.max_trust_drop	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		Humans.__init__: zeros	roundtrip	largest drop in trust toward anyone
+sim.H.notable	stored	always	nd<b1,1>	[sim.H.n]		flag		Sim._seed_outbreak: patient zero	roundtrip	flagged for stories PORT: only ever set for patient zero and never read (write-only field)
+sim.H.stats0	stored	always	nd<f4,2>	[sim.H.n,10]		0-10 scale		population.generate: H.stat_matrix() after stats and patient caps	roundtrip	starting skills, STAT_NAMES order PORT: snapshot copy (Humans default None, always set by population.generate)
+sim.H.path	stored	always	dict<int,deque<tuple<float,float>>>			m		Humans.__init__: {}	roundtrip	walker -> remaining waypoints (x, y) PORT: deques mutated through local references (actions._next_waypoint popleft); keys are person ids
+sim.H.known	stored	always	dict<int,set<int>>			id		Sim.__init__: residents within 8 km of the marina learn island_cabin and marina	roundtrip	person -> extra known building ids PORT: sets mutated via setdefault references; every reader sorts before ordered use (checked)
+sim.H.visited	stored	always	dict<int,set<int>>			enum B_*		Humans.__init__: {}	roundtrip	person -> building types visited (stories) PORT: only read sorted (sim.py:2902)
+sim.H.hh_members	stored	always	list<list<int>>		person	id		population.generate	roundtrip	household -> member person ids (nursing residents alone) PORT: static after construction; member order is creation order
+sim.hosp	stored	always	struct<patient_zero:int,patients:list<int>,er:list<int>>			person ids		population.generate rng [seed,22]	roundtrip	patient zero, hospital in-patients and ER patients (person ids) PORT: only hosp["patient_zero"] is ever read (once, in _seed_outbreak); patients/er are write-once leftovers
+sim.V	object	always	obj<zombiesim.traffic.Vehicles>							
+sim.V.n	stored	always	int			count		Vehicles.__init__: len(vehicle specs from population.generate)	roundtrip	number of vehicles PORT: derivable: length of every V array
+sim.V.kind	stored	always	nd<i1,1>	[sim.V.n]		enum V_CAR/V_PICKUP/V_SEMI		population.generate rng [seed,22] (vehicle specs)	roundtrip	car, pickup, semi
+sim.V.b	stored	always	nd<i4,1>	[sim.V.n]	building,-1	id	-1 = on the road / gone	population.generate rng [seed,22] (owner's home)	roundtrip	building it is parked at
+sim.V.hh	stored	always	nd<i4,1>	[sim.V.n]		id		population.generate rng [seed,22] (vehicle specs)	roundtrip	owning household index PORT: household id: not one of the ref kinds
+sim.V.owner	stored	always	nd<i4,1>	[sim.V.n]	person	id		population.generate rng [seed,22] (vehicle specs)	roundtrip	owning person PORT: never rewritten
+sim.V.x	stored	always	nd<f4,1>	[sim.V.n]		m		Vehicles.__init__ rng [seed,33] (home position + uniform(-8,8))	roundtrip	position x
+sim.V.y	stored	always	nd<f4,1>	[sim.V.n]		m		Vehicles.__init__ rng [seed,33] (home position + uniform(-8,8))	roundtrip	position y
+sim.V.state	stored	always	nd<i1,1>	[sim.V.n]		enum V_PARKED..V_EXITED		Vehicles.__init__: V_PARKED	roundtrip	parked, moving, stuck, offroad, abandoned, crashed, exited
+sim.V.edge	stored	always	nd<i4,1>	[sim.V.n]	edge,-1	id	-1 = not on an edge	Vehicles.__init__: -1	roundtrip	directed edge it is queued on
+sim.V.off	stored	always	nd<f4,1>	[sim.V.n]		m		Vehicles.__init__: zeros	roundtrip	distance along the current edge from e_u
+sim.V.fuel	stored	always	nd<f4,1>	[sim.V.n]		litres		Vehicles.__init__ rng [seed,33] (TANK[kind]*uniform(0.25,1))	roundtrip	fuel in the tank
+sim.V.engine	stored	always	nd<b1,1>	[sim.V.n]		flag		Vehicles.__init__: False	roundtrip	engine running (heard by the dead)
+sim.V.speed	stored	always	nd<f4,1>	[sim.V.n]		m/s		Vehicles.__init__: zeros	roundtrip	speed over the last tick
+sim.V.stuck	stored	always	nd<i4,1>	[sim.V.n]		ticks		Vehicles.__init__: zeros	roundtrip	consecutive ticks with little progress
+sim.V.dest_b	stored	always	nd<i4,1>	[sim.V.n]	building,-1	id	-1 = heading for an exit / none	Vehicles.__init__: -1	roundtrip	destination building
+sim.V.dest_exit	stored	always	nd<i4,1>	[sim.V.n]		id	-1 = none	Vehicles.__init__: -1	roundtrip	destination exit index into world.exits PORT: an exit index, not a node id
+sim.V.ox	stored	always	nd<f4,1>	[sim.V.n]		m		Vehicles.__init__: zeros	roundtrip	off-road target x (a road node)
+sim.V.oy	stored	always	nd<f4,1>	[sim.V.n]		m		Vehicles.__init__: zeros	roundtrip	off-road target y
+sim.V.route	stored	always	dict<int,deque<int>>			id		Vehicles.__init__: {}	roundtrip	vehicle -> remaining edge ids to drive PORT: deques mutated through local references (popleft in traffic); entries never removed, empty deques stay
+sim.V.occ	stored	always	dict<int,list<int>>			id		Vehicles.__init__: {}	roundtrip	vehicle -> occupant person ids, driver first PORT: lists mutated through references (sim.kill, leave_vehicle remove); order matters: occ[0] is the driver for crash odds
+sim.V.parked_at	stored	always	dict<int,list<int>>			id		Vehicles.__init__: from V.b in vehicle order	roundtrip	building -> vehicle ids parked there PORT: list order decides which car parked_vehicle takes; mutated via lst.remove reference; stale/empty lists remain
+sim.V.horn	stored	always	nd<b1,1>	[sim.V.n]		flag		Vehicles.__init__: False	roundtrip	decoy car leaning on the horn (sim decoys)
+sim.Z	object	always	obj<zombiesim.zombies.Zombies>							
+sim.Z.cap	stored	always	int			count		Sim.__init__: sim.H.n + 16	roundtrip	slot capacity of the zombie arrays (spawn raises past it)
+sim.Z.n	stored	always	int			count		Zombies.__init__: 0	roundtrip	slots used so far (high-water mark; slots are never reused)
+sim.Z.x	stored	always	nd<f4,1>	[sim.Z.cap]		m		Zombies.__init__: zeros; spawn sets from the person's position	roundtrip	x position
+sim.Z.y	stored	always	nd<f4,1>	[sim.Z.cap]		m		Zombies.__init__: zeros; spawn sets from the person's position	roundtrip	y position
+sim.Z.alive	stored	always	nd<b1,1>	[sim.Z.cap]		flag		Zombies.__init__: zeros (False)	roundtrip	slot holds an active zombie (False once destroyed or rotted)
+sim.Z.state	stored	always	nd<i1,1>	[sim.Z.cap]		enum Z_*		Zombies.__init__: zeros (Z_IDLE)	roundtrip	behaviour state (idle, seek, pursue, drift, press, inside, contained)
+sim.Z.tx	stored	always	nd<f4,1>	[sim.Z.cap]		m		Zombies.__init__: zeros	roundtrip	x of the current walk target
+sim.Z.ty	stored	always	nd<f4,1>	[sim.Z.cap]		m		Zombies.__init__: zeros	roundtrip	y of the current walk target
+sim.Z.tb	stored	always	nd<i4,1>	[sim.Z.cap]	building,-1	id	-1 = no target building	Zombies.__init__: full -1	roundtrip	building it walks to or presses on (bunkers redirected to parent)
+sim.Z.th	stored	always	nd<i4,1>	[sim.Z.cap]	person,-1	id	-1 = no target person	Zombies.__init__: full -1	roundtrip	person it is pursuing (may since have died; checked on use)
+sim.Z.interest	stored	always	nd<f4,1>	[sim.Z.cap]		loudness (field level units)		Zombies.__init__: zeros	roundtrip	strength of the remembered lure; decays each tick
+sim.Z.b	stored	always	nd<i4,1>	[sim.Z.cap]	building,-1	id	-1 = outdoors	Zombies.__init__: full -1; spawn sets	roundtrip	building it is inside
+sim.Z.floor	stored	always	nd<i1,1>	[sim.Z.cap]		floor index		Zombies.__init__: zeros; spawn sets	roundtrip	floor it is on inside a building (0 outdoors)
+sim.Z.hx	stored	always	nd<f4,1>	[sim.Z.cap]		unit vector		Zombies.__init__: zeros	roundtrip	heading x component (drift/walk direction)
+sim.Z.hy	stored	always	nd<f4,1>	[sim.Z.cap]		unit vector		Zombies.__init__: zeros	roundtrip	heading y component (drift/walk direction)
+sim.Z.drift_ticks	stored	always	nd<i2,1>	[sim.Z.cap]		ticks		Zombies.__init__: zeros	roundtrip	ticks spent in the current drift (stop forced past 288)
+sim.Z.person	stored	always	nd<i4,1>	[sim.Z.cap]	person,-1	id	-1 = unused slot	Zombies.__init__: full -1; spawn sets	roundtrip	person this zombie was
+sim.Z.turned_tick	stored	always	nd<i4,1>	[sim.Z.cap]		tick		Zombies.__init__: zeros; spawn sets	roundtrip	tick it rose (age for decay and fresh burst)
+sim.Z.kills	stored	always	nd<i4,1>	[sim.Z.cap]		count		Zombies.__init__: zeros	roundtrip	people it got hold of (bit) in fights (combat.py)
+sim.Z.bites_this_tick	stored	always	nd<i1,1>	[sim.Z.cap]		count		Zombies.__init__: zeros	roundtrip	per-tick bite counter PORT: never incremented anywhere: only reset to 0 in combat.py:90, so always zero (dead field)
+sim.Z.horde	stored	always	nd<i4,1>	[sim.Z.cap]		horde id	-1 = never counted in a horde	Zombies.__init__: full -1	roundtrip	horde it was last counted in (hordes.py) PORT: ids are sim.hordes ids (not a ref kind); never reset, so can name a horde no longer in sim.hordes.h
+sim.Z.lure_k	stored	always	nd<i2,1>	[sim.Z.cap]		enum sim.SND index (cfg.sound keys order)	-1 = never lured	Zombies.__init__: full -1	roundtrip	kind of the last sound or light that set it walking PORT: light lures store the light field kind (also a sim.SND index); moans and scent do not set lures
+sim.Z.lure_x	stored	always	nd<f4,1>	[sim.Z.cap]		m		Zombies.__init__: zeros	roundtrip	x of the last lure's source
+sim.Z.lure_y	stored	always	nd<f4,1>	[sim.Z.cap]		m		Zombies.__init__: zeros	roundtrip	y of the last lure's source
+sim.Z.lure_t	stored	always	nd<i4,1>	[sim.Z.cap]		tick	-1000000 = never	Zombies.__init__: full -10**6	roundtrip	tick of the last lure
+sim.Z.lure_b	stored	always	nd<i4,1>	[sim.Z.cap]	building,-1	id	-1 = no source building / never	Zombies.__init__: full -1	roundtrip	source building of the last lure (field sb)
+sim.Z.cond	stored	always	nd<f4,1>	[sim.Z.cap]		0-1		Zombies.__init__: ones; spawn 1.0	roundtrip	rot condition, 1 fresh; collapse below zombies.decay_collapse
+sim.Z._frail	stored	always	nd<f4,1>	[sim.Z.cap]		multiplier		Zombies.__init__ rng [seed,44]: exp(0.35*normal(cap)) (1st draw)	roundtrip	per-slot decay-rate factor drawn up front, copied to frail at spawn PORT: seed list [seed,44] is also used by a separate generator in Sim.__init__ (power/water/radio ticks)
+sim.Z.frail	stored	always	nd<f4,1>	[sim.Z.cap]		multiplier		Zombies.__init__: ones; spawn copies _frail[i]	roundtrip	decay half-life factor of the body
+sim.Z.kind	stored	always	nd<i1,1>	[sim.Z.cap]		enum specials ORDINARY..RUNNER (0-4)		Zombies.__init__: zeros; specials.on_rise	roundtrip	special-infected kind (0 ordinary, 1 brute, 2 howler, 3 lurker, 4 runner)
+sim.Z.hp	stored	always	nd<f4,1>	[sim.Z.cap]		multiplier		Zombies.__init__: ones; spawn 1.0	roundtrip	hit points (legacy) PORT: written only at init/spawn (always 1.0) and never read anywhere: dead field
+sim.Z.crawl	stored	always	nd<b1,1>	[sim.Z.cap]		flag		Zombies.__init__: zeros	roundtrip	legs gone: it crawls (decay, combat, watch, actions, specials.body)
+sim.Z.fed_t	stored	always	nd<i4,1>	[sim.Z.cap]		tick		Zombies.__init__: zeros; spawn sets tick	roundtrip	last tick it had any sign of the living (hope)
+sim.Z._legs_u	stored	always	nd<f4,1>	[sim.Z.cap]		0-1		Zombies.__init__ rng [seed,44]: random(cap) (2nd draw)	roundtrip	per-slot uniform for whether legs give out before collapse
+sim.Z.body	stored	always	nd<f4,1>	[sim.Z.cap]		multiplier		Zombies.__init__: ones; spawn 1.0; specials.body	roundtrip	strength of the body it rose in (grip, push), clipped ~0.35-1.6
+sim.Z.dmg	stored	always	nd<f4,2>	[sim.Z.cap,6]		hp points per body part		Zombies.__init__: zeros; spawn 0	roundtrip	damage taken per part (head, torso, l/r arm, l/r leg; body.py)
+sim.Z.gear	stored	always	nd<i1,1>	[sim.Z.cap]		bit flags G_* (body.py)	0 = none	Zombies.__init__: zeros; specials.on_rise copies H.gear	roundtrip	protective gear still on (hard hat, helmet, vest, jacket)
+sim.Z.stride	stored	always	nd<f4,1>	[sim.Z.cap]		multiplier		Zombies.__init__: ones; spawn 1.0; specials.body	roundtrip	pace of the body it rose in, 0.5-1.25
+sim.Z.now	stored	always	int			tick		Zombies.__init__: 0; zombies.step sets sim.tick	roundtrip	current tick as seen by fresh() PORT: mirror of sim.tick, refreshed at the start of zombies.step (derivable)
+sim.Z.fresh_cfg	stored	always	tuple<float,float>			(boost, ticks)		Zombies.__init__: (0.0, 1.0); zombies.step from cfg.zombies.fresh_boost/fresh_days	roundtrip	fresh-burst parameters used by fresh() PORT: cache of cfg rewritten each zombies.step; the tick-zero value (0.0,1.0) differs from the cfg-derived one
+sim.Z._restless	stored	always	nd<f4,1>	[sim.Z.cap]		multiplier		Zombies.__init__ rng [seed,44]: where(random<0.3, 0.1, exp(0.5*normal)) (3rd,4th draws)	roundtrip	per-slot restlessness drawn up front, copied at spawn
+sim.Z.restless	stored	always	nd<f4,1>	[sim.Z.cap]		multiplier		Zombies.__init__: ones; spawn copies _restless[i]	roundtrip	how readily it wanders off when hopeless
+sim.specials	object	always	obj<zombiesim.specials.Specials>							
+sim.specials.sim	alias	always	alias<sim>							
+sim.specials.rng	stored	always	rng					Specials.__init__ rng [seed,55]	roundtrip	dice for what a risen body becomes
+sim.specials._u	stored	always	rng					Specials.__init__ rng [seed,56]	roundtrip	dice for whether a risen body can walk (specials.body)
+sim.specials._brute_norm	stored	always	float			weight		Specials.__init__: max(1e-6, mean brute weight over all people)	roundtrip	normaliser so specials.brute is the brute share of all dead PORT: computed once from tick-zero H (age/job/fitness/strength/mobile); not rebuildable later since H changes
+sim.specials.rec	stored	always	dict<int,struct<kind:int,person:int,born:int,kills:int,bitten:int,breaches:list<int>,howls:int>>					Specials.__init__: {}	roundtrip	history of tracked specials by zombie slot (kind, who, born, kills, breaches...) PORT: keys are zslots; insertion order matters (howlers emit sounds in it; ties in sound build); breaches holds building ids
+sim.specials.counts	stored	always	dict<int,int>			count		Specials.__init__: {0..4: 0}	roundtrip	specials risen so far, by kind (ORDINARY stays 0)
+sim.arms	object	always	obj<zombiesim.body.Arms>							
+sim.arms.cfg	alias	always	alias<sim.cfg['arms']>							
+sim.arms.w	stored	always	dict<str,inst<zombiesim.body.Weapon;name:str,gun:bool,dmg:float,pen:float,hit:float,shots:int,per_skill:float,mag:int,reload:int,cq:float,knock:bool,spread:int,blunt:bool,rng:tuple<float,float,float,float>,max_m:float,pen_falloff:float>>					Arms.__init__ from cfg.arms.weapons (+ fists if absent)	roundtrip	weapon table by name PORT: read-only after init; derivable from cfg
+sim.arms.bands	stored	always	tuple<float,float,float>			m		Arms.__init__ from cfg.arms.bands	roundtrip	range band edges (close/medium/long; beyond = extreme) PORT: derivable from cfg
+sim.arms.loc	stored	always	nd<f8,1>	[6]		0-1		Arms.__init__ from cfg.arms.loc, normalised to sum 1	roundtrip	hit-location probabilities per body part PORT: derivable from cfg
+sim.arms.z_hp	stored	always	nd<f8,1>	[6]		hp points		Arms.__init__ from cfg.arms.zombie_hp	roundtrip	zombie part hit points PORT: derivable from cfg
+sim.arms.brute_hp	stored	always	nd<f8,1>	[6]		multiplier		Arms.__init__ from cfg.arms.brute_hp (head, torso, limbs x4)	roundtrip	brute part hit-point multipliers PORT: derivable from cfg
+sim.arms.h_hp	stored	always	nd<f8,1>	[6]		hp points		Arms.__init__ from cfg.arms.human_hp	roundtrip	human part hit points PORT: derivable from cfg
+sim.arms.z_armor	stored	always	float			d100 armor		Arms.__init__ from cfg.arms.zombie_armor	roundtrip	zombie hide/skull armor PORT: derivable from cfg
+sim.arms.brute_armor	stored	always	float			d100 armor		Arms.__init__ from cfg.arms.brute_armor	roundtrip	brute frame armor PORT: derivable from cfg
+sim.arms.brute_armor_fresh	stored	always	float			d100 armor		Arms.__init__ from cfg.arms.brute_armor_fresh	roundtrip	extra brute armor scaled by condition PORT: derivable from cfg
+sim.arms.gear	stored	always	dict<int,float>			d100 armor		Arms.__init__ from cfg.arms.gear	roundtrip	armor added by each gear flag (G_* keys) PORT: derivable from cfg
+sim.arms.hit_gun	stored	always	tuple<float,float>			(base %, % per skill)		Arms.__init__ from cfg.arms.hit_gun	roundtrip	to-hit base and per-skill for guns PORT: derivable from cfg
+sim.arms.hit_melee	stored	always	tuple<float,float>			(base %, % per skill)		Arms.__init__ from cfg.arms.hit_melee	roundtrip	to-hit base and per-skill for melee PORT: derivable from cfg
+sim.arms.aim_gun	stored	always	tuple<float,float>			(base, per skill)		Arms.__init__ from cfg.arms.aim_gun	roundtrip	head-aim pull for guns PORT: derivable from cfg
+sim.arms.aim_melee	stored	always	tuple<float,float>			(base, per skill)		Arms.__init__ from cfg.arms.aim_melee	roundtrip	head-aim pull for melee PORT: derivable from cfg
+sim.arms.aim_range	stored	always	tuple<float,float,float,float>			multiplier		Arms.__init__ from cfg.arms.aim_range	roundtrip	head-aim multiplier by range band PORT: derivable from cfg
+sim.arms.aim_night	stored	always	float			multiplier		Arms.__init__ from cfg.arms.aim_night	roundtrip	head-aim multiplier in the dark PORT: derivable from cfg
+sim.arms.aim_pow	stored	always	float			exponent		Arms.__init__ from cfg.arms.aim_pow	roundtrip	gun aim skill curve exponent PORT: derivable from cfg
+sim.arms.aim_melee_pow	stored	always	float			exponent		Arms.__init__ from cfg.arms.aim_melee_pow	roundtrip	melee aim skill curve exponent PORT: derivable from cfg
+sim.arms.nerves	stored	always	bool			flag		Arms.__init__ from cfg.arms.nerves.enabled	roundtrip	fear affects shooting PORT: derivable from cfg
+sim.arms.calm_fear	stored	always	float			0-10 scale		Arms.__init__ from cfg.arms.nerves.calm_fear	roundtrip	fear level below which hands are steady PORT: derivable from cfg
+sim.arms.hit_cut	stored	always	float			0-1		Arms.__init__ from cfg.arms.nerves.hit_cut	roundtrip	max to-hit loss at fear 10 PORT: derivable from cfg
+sim.arms.aim_cut	stored	always	float			0-1		Arms.__init__ from cfg.arms.nerves.aim_cut	roundtrip	max head-aim loss at fear 10 PORT: derivable from cfg
+sim.arms.nerve_w	stored	always	float			0-1		Arms.__init__ from cfg.arms.nerves.nerve_w	roundtrip	weight of nerve vs experience in the shield PORT: derivable from cfg
+sim.arms.hard_threats	stored	always	float			count		Arms.__init__ from cfg.arms.nerves.hardened_threats	roundtrip	threats survived for full hardening PORT: derivable from cfg
+sim.arms.hard_kills	stored	always	float			count		Arms.__init__ from cfg.arms.nerves.hardened_kills	roundtrip	kills for full hardening PORT: derivable from cfg
+sim.arms.shield_max	stored	always	float			0-1		Arms.__init__ from cfg.arms.nerves.shield_max	roundtrip	max share of shake that nerve/experience removes PORT: derivable from cfg
+sim.arms.torso_downs	stored	always	bool			flag		Arms.__init__ from cfg.arms.torso_downs	roundtrip	a destroyed torso puts a zombie down PORT: derivable from cfg
+sim.arms._loc_cache	stored	always	dict<float,nd<f8,1>>			0-1 cumulative		Arms.__init__: {}	roundtrip	cumulative hit-location tables keyed by aim rounded to 0.01 PORT: pure cache (rebuildable from loc); values are length-6 arrays
+sim.wounds	object	always	obj<zombiesim.body.Wounds>							
+sim.wounds.sim	alias	always	alias<sim>							
+sim.wounds.arms	alias	always	alias<sim.arms>							
+sim.router	object	always	obj<zombiesim.world.Router>							
+sim.router.w	alias	always	alias<sim.world>							
+sim.router.max_cache	stored	always	int			count		Router.__init__: cfg.run.routing_cache_trees (default 2500)	roundtrip	LRU cache size in trees PORT: config echo: answers do not depend on it
+sim.router.blocked	stored	always	nd<b1,1>	[sim.world.n_edges]		flag		Router.__init__: zeros	roundtrip	edges closed to driving (crash wrecks) PORT: always equal to traffic.blocked (both set only in Traffic._crash); one could alias the other
+sim.router.version	stored	always	int			count		Router.__init__: 0	roundtrip	times the blocked set changed PORT: derivable: equals router.blocked.sum() (edges are only ever blocked, never unblocked)
+sim.router._cache	rebuilt	always	odict<?,?>					Router.__setstate__	test_rebuilt_indexes_answer_alike	shortest-path tree cache: starts empty (answers do not depend on it, Milestone A); LRU shortest-path trees: (dest node, drive) -> (dist, pred, reach) PORT: LRU order only affects eviction; reach is np.inf or max(3000, 3*crow) m; legacy 2-tuples are read as reach=inf
+sim.router.g_drive_rev	rebuilt	always	csr_matrix			s		Router.__setstate__	test_rebuilt_indexes_answer_alike	reversed driving graph: from the roads and router.blocked (Router._build); reversed driving graph, cost = travel time (1e9 if blocked)
+sim.router.g_walk_rev	rebuilt	always	csr_matrix			m		Router.__setstate__	test_rebuilt_indexes_answer_alike	reversed walking graph: from the roads (Router._build); reversed walking graph, cost = length
+sim.traffic	object	always	obj<zombiesim.traffic.Traffic>							
+sim.traffic.sim	alias	always	alias<sim>							
+sim.traffic.w	alias	always	alias<sim.world>							
+sim.traffic.V	alias	always	alias<sim.V>							
+sim.traffic.q	stored	always	dict<int,deque<int>>			id		Traffic.__init__: {}	roundtrip	edge id -> queue of vehicle ids, front to back PORT: queue order is state (who moves first); setdefault leaves empty deques; mutated via references
+sim.traffic.cap	stored	always	nd<i4,1>	[sim.world.n_edges]		count		Traffic.__init__: max(2, e_len*e_lanes*cfg.traffic.jam_density_veh_per_m)	roundtrip	vehicles an edge holds PORT: derivable from world + cfg; never rewritten
+sim.traffic.blocked	stored	always	nd<b1,1>	[sim.world.n_edges]		flag		Traffic.__init__: zeros	roundtrip	edge blocked by a crash PORT: duplicate of router.blocked
+sim.traffic.roadblock	stored	always	nd<b1,1>	[sim.world.n_edges]		flag		Traffic.__init__: zeros	roundtrip	deputies inspecting cars on this edge
+sim.traffic.flow_used	stored	always	nd<i4,1>	[sim.world.n_edges]		count		Traffic.__init__: zeros	roundtrip	vehicles that left the edge this tick PORT: per-step scratch: zeroed at the top of every Traffic.step and read only inside it; could be transient
+sim.traffic.exit_nodes	stored	always	dict<int,int>			id		Traffic.__init__: {int(e['node']): k for k, e in enumerate(world.exits)}	roundtrip	exit node id -> exit index PORT: derivable from world.exits; never rewritten
+sim.traffic.cordon	stored	always	bool			flag		Traffic.__init__: False	roundtrip	the county line is closed to cars
+sim.traffic.exited	stored	always	int			count		Traffic.__init__: 0	roundtrip	people who left the county by car
+sim.traffic.active	stored	always	set<int>		vehicle	id		Traffic.__init__: empty set	roundtrip	vehicles on a trip: moving, offroad or crashed (not yet arrived, exited or abandoned) PORT: walked sorted in Traffic.step; sim.py:483 walks it unsorted but its effects do not depend on order
+sim.sound	object	always	obj<zombiesim.sound.Field>							
+sim.sound.cell	stored	always	int			m		Sim.__init__: cfg.world.sound_cell_m	roundtrip	grid cell size PORT: type follows the YAML literal (int 100 in defaults); a float in config would make it float
+sim.sound.record_min_range	stored	always	float			m	0.0 = recording off	Sim.__init__: 300.0 if out_dir and run.snapshot_every_ticks > 0 else 0.0	roundtrip	emitters at least this long-range are kept for the viewer
+sim.sound.recorded	stored	always	list<nd<f4,2>>			rows (x m, y m, range m, kind)		Field.__init__: []	roundtrip	loud emitters kept for snapshot frames, one [k,4] array per build group PORT: only filled when record_min_range > 0 (needs out_dir); drained by events.py frames
+sim.sound.falloff	stored	always	float			exponent		Field.__init__: 0.8	roundtrip	how fast loudness fades toward the range edge
+sim.sound.nx	stored	always	int			count		Field.__init__: ceil(world.width / cell)	roundtrip	grid columns
+sim.sound.ny	stored	always	int			count		Field.__init__: ceil(world.height / cell)	roundtrip	grid rows
+sim.sound.level	stored	always	nd<f4,1>	[sim.sound.nx*sim.sound.ny]		loudness (0-1 nominal)	0 = nothing	Field.__init__: zeros	roundtrip	loudest perceived emitter per cell (last build)
+sim.sound.sx	stored	always	nd<f4,1>	[sim.sound.nx*sim.sound.ny]		m		Field.__init__: zeros	roundtrip	x of the winning emitter per cell PORT: not reset on rebuild: cells with level 0 keep stale values (store as is)
+sim.sound.sy	stored	always	nd<f4,1>	[sim.sound.nx*sim.sound.ny]		m		Field.__init__: zeros	roundtrip	y of the winning emitter per cell PORT: not reset on rebuild: cells with level 0 keep stale values (store as is)
+sim.sound.sb	stored	always	nd<i4,1>	[sim.sound.nx*sim.sound.ny]	building,-1	id	-1 = no source building	Field.__init__: full -1	roundtrip	source building of the winning emitter per cell
+sim.sound.kind	stored	always	nd<i2,1>	[sim.sound.nx*sim.sound.ny]		enum sim.SND index (cfg.sound keys order)		Field.__init__: zeros	roundtrip	kind of the winning emitter per cell (sim.SND index) PORT: not reset on rebuild: cells with level 0 keep stale values (store as is)
+sim.sound._offsets	stored	always	dict<int,tuple<nd<i4,1>,nd<i4,1>,nd<f4,1>>>			(dx cells, dy cells, dist m)		Field.__init__: {}	roundtrip	disk stencil per radius in cells PORT: pure cache (rebuildable from cell); key order is first-use order
+sim.sound._touched	stored	always	nd<i8,1>			cell index		Field.__init__: zeros(0)	roundtrip	cells stamped by the last build (with duplicates), cleared on the next PORT: variable length; equivalent to the cells with level>0, but kept as the exact index list
+sim.sound.ex	stored	always	list<float>			m		Field.clear_emitters: []	roundtrip	pending emitter x (emit(), consumed by build) PORT: emit() order matters (later emitter wins ties in build); can be non-empty at tick end (gunshots, screams after build) so is real state
+sim.sound.ey	stored	always	list<float>			m		Field.clear_emitters: []	roundtrip	pending emitter y (emit(), consumed by build) PORT: emit() order matters (later emitter wins ties in build); can be non-empty at tick end (gunshots, screams after build) so is real state
+sim.sound.er	stored	always	list<float>			m		Field.clear_emitters: []	roundtrip	pending emitter range (emit(), consumed by build) PORT: emit() order matters (later emitter wins ties in build); can be non-empty at tick end (gunshots, screams after build) so is real state
+sim.sound.el	stored	always	list<float>			loudness		Field.clear_emitters: []	roundtrip	pending emitter loudness (emit(), consumed by build) PORT: emit() order matters (later emitter wins ties in build); can be non-empty at tick end (gunshots, screams after build) so is real state
+sim.sound.eb	stored	always	list<int>		building,-1	id	-1 = no source building	Field.clear_emitters: []	roundtrip	pending emitter source building (emit(), consumed by build) PORT: emit() order matters (later emitter wins ties in build); can be non-empty at tick end (gunshots, screams after build) so is real state
+sim.sound.ek	stored	always	list<int>			enum sim.SND index (cfg.sound keys order)		Field.clear_emitters: []	roundtrip	pending emitter kind (emit(), consumed by build) PORT: emit() order matters (later emitter wins ties in build); can be non-empty at tick end (gunshots, screams after build) so is real state
+sim.sound.batches	stored	always	list<tuple<nd<f4,1>,nd<f4,1>,float,nd<f4,1>,nd<i4,1>,int>>			(xs m, ys m, range m, louds, src buildings, kind)		Field.clear_emitters: []	roundtrip	pending vectorised emitters (emit_many), consumed by build PORT: louds is a read-only np.broadcast_to view (stride 0 for scalars) and xs/ys may be views of caller arrays (e.g. world.b['x']); always empty at tick boundaries since every emit_many precedes its build
+sim.walls	object	always	obj<zombiesim.walls.Walls>							
+sim.walls.on	stored	always	bool			flag		Walls.__init__: world has footprints (foot fw/fd of length n_b) and n_b > 0	roundtrip	walls are honoured (needs map footprints) PORT: derivable from world
+sim.walls.cx	stored	cond:east,east-nolake	nd<f8,1>	[sim.world.n_b]		m		Walls.__init__ from world.b and world.foot: b['x'] as f64	roundtrip	building centre x PORT: copy of world.b['x'] (derivable)
+sim.walls.cy	stored	cond:east,east-nolake	nd<f8,1>	[sim.world.n_b]		m		Walls.__init__ from world.b and world.foot: b['y'] as f64	roundtrip	building centre y PORT: copy of world.b['y'] (derivable)
+sim.walls.c	stored	cond:east,east-nolake	nd<f8,1>	[sim.world.n_b]		cosine		Walls.__init__ from world.b and world.foot: cos(foot.fang) (0 angle if absent)	roundtrip	cos of footprint rotation PORT: derivable from world.foot
+sim.walls.s	stored	cond:east,east-nolake	nd<f8,1>	[sim.world.n_b]		sine		Walls.__init__ from world.b and world.foot: sin(foot.fang) (0 angle if absent)	roundtrip	sin of footprint rotation PORT: derivable from world.foot
+sim.walls.hw	stored	cond:east,east-nolake	nd<f8,1>	[sim.world.n_b]		m		Walls.__init__ from world.b and world.foot: max(0.5, foot.fw/2)	roundtrip	footprint half-width PORT: derivable from world.foot
+sim.walls.hd	stored	cond:east,east-nolake	nd<f8,1>	[sim.world.n_b]		m		Walls.__init__ from world.b and world.foot: max(0.5, foot.fd/2)	roundtrip	footprint half-depth PORT: derivable from world.foot
+sim.walls.rmax	stored	cond:east,east-nolake	float			m		Walls.__init__ from world.b and world.foot: min(200, 99.9th pct of half-diagonals)	roundtrip	search radius for footprint lookups PORT: derivable from world.foot
+sim.walls.tree	rebuilt	cond:east,east-nolake	cKDTree					Walls: cKDTree over the building centres	test_rebuilt_indexes_answer_alike	KD-tree over walls.cx/cy (Walls.__init__); KD-tree over building centres for footprint lookups PORT: rebuilt on load (inventory kind rebuilt); point order = building ids
+sim.walls.n	stored	cond:east,east-nolake	int			count		Walls.__init__ from world.b and world.foot: int(world.n_b)	roundtrip	number of buildings PORT: equals sim.world.n_b (derivable)
+sim.watch	object	always	obj<zombiesim.watch.Watch>							
+sim.watch.sim	alias	always	alias<sim>							
+sim.watch.sight	object	always	obj<zombiesim.sight.Sight>							
+sim.watch.sight.cell	stored	always	float			m		Sight.__init__ (Watch.__init__) from cfg.sight.cell_m	roundtrip	line-of-sight grid cell size PORT: derivable from cfg
+sim.watch.sight.clutter	stored	always	float			m		Sight.__init__ (Watch.__init__) from cfg.sight.clutter_m	roundtrip	decay length for trees/fences/ground in sight lines PORT: derivable from cfg
+sim.watch.sight.block	stored	always	float			multiplier		Sight.__init__ (Watch.__init__) from cfg.sight.block	roundtrip	how much roof cover blocks a sight line PORT: derivable from cfg
+sim.watch.sight.nx	stored	always	int			count		Sight.__init__ (Watch.__init__) from ceil(world.width / cell)	roundtrip	sight grid columns PORT: derivable
+sim.watch.sight.ny	stored	always	int			count		Sight.__init__ (Watch.__init__) from ceil(world.height / cell)	roundtrip	sight grid rows PORT: derivable
+sim.watch.sight.cover	stored	always	nd<f4,1>	[sim.watch.sight.ny*sim.watch.sight.nx]		0-1		Sight.__init__ (Watch.__init__) from world.b footprints/cap	roundtrip	share of each cell under a roof PORT: pure function of world + cfg; never mutated after init (rebuildable)
+sim.watch.sight.roof	stored	always	nd<f4,1>	[sim.watch.sight.ny*sim.watch.sight.nx]		m	0 = no building	Sight.__init__ (Watch.__init__) from world.b floors	roundtrip	tallest roof height per cell PORT: pure function of world + cfg; never mutated after init (rebuildable)
+sim.watch._seen	stored	always	dict<tuple<int,int>,int>			tick		Watch.__init__: {}	roundtrip	(group id or -1-watcher, person) -> tick last dealt with PORT: lookup only; never pruned
+sim.watch._last_dead	stored	always	dict<int,int>			tick		Watch.__init__: {}	roundtrip	watcher person -> tick they last had a zombie in range PORT: lookup only; never pruned
+sim.watch._mistakes	stored	always	dict<int,int>			count		Watch.__init__: {}	roundtrip	watcher person -> living people fired on by mistake PORT: lookup only; never pruned
+sim.watch._benched	stored	always	dict<int,int>			tick		Watch.__init__: {}	roundtrip	watcher person -> tick they may keep watch again PORT: ? resolved from watch.py: key is a Python int person (from .tolist()), value sim.tick + 10*ticks_per_day; never pruned
+sim.light	object	always	obj<zombiesim.sound.Field>							
+sim.light.cell	stored	always	int			m		Sim.__init__: cfg.world.sound_cell_m	roundtrip	grid cell size PORT: type follows the YAML literal (int 100 in defaults); a float in config would make it float
+sim.light.record_min_range	stored	always	float			m	0.0 = recording off	Field.__init__ default: 0.0	roundtrip	emitters at least this long-range are kept for the viewer
+sim.light.recorded	stored	always	list<nd<f4,2>>			rows (x m, y m, range m, kind)		Field.__init__: []	roundtrip	loud emitters kept for snapshot frames, one [k,4] array per build group PORT: record_min_range is 0 so never filled; type from Field.build
+sim.light.falloff	stored	always	float			exponent		Field.__init__: 0.8	roundtrip	how fast loudness fades toward the range edge
+sim.light.nx	stored	always	int			count		Field.__init__: ceil(world.width / cell)	roundtrip	grid columns
+sim.light.ny	stored	always	int			count		Field.__init__: ceil(world.height / cell)	roundtrip	grid rows
+sim.light.level	stored	always	nd<f4,1>	[sim.light.nx*sim.light.ny]		loudness (0-1 nominal)	0 = nothing	Field.__init__: zeros	roundtrip	loudest perceived emitter per cell (last build)
+sim.light.sx	stored	always	nd<f4,1>	[sim.light.nx*sim.light.ny]		m		Field.__init__: zeros	roundtrip	x of the winning emitter per cell PORT: not reset on rebuild: cells with level 0 keep stale values (store as is)
+sim.light.sy	stored	always	nd<f4,1>	[sim.light.nx*sim.light.ny]		m		Field.__init__: zeros	roundtrip	y of the winning emitter per cell PORT: not reset on rebuild: cells with level 0 keep stale values (store as is)
+sim.light.sb	stored	always	nd<i4,1>	[sim.light.nx*sim.light.ny]	building,-1	id	-1 = no source building	Field.__init__: full -1	roundtrip	source building of the winning emitter per cell
+sim.light.kind	stored	always	nd<i2,1>	[sim.light.nx*sim.light.ny]		enum sim.SND index (cfg.sound keys order)		Field.__init__: zeros	roundtrip	kind of the winning light per cell (house_light/floodlight SND index) PORT: not reset on rebuild: cells with level 0 keep stale values (store as is)
+sim.light._offsets	stored	always	dict<int,tuple<nd<i4,1>,nd<i4,1>,nd<f4,1>>>			(dx cells, dy cells, dist m)		Field.__init__: {}	roundtrip	disk stencil per radius in cells PORT: pure cache (rebuildable from cell); key order is first-use order
+sim.light._touched	stored	always	nd<i8,1>			cell index		Field.__init__: zeros(0)	roundtrip	cells stamped by the last build (with duplicates), cleared on the next PORT: variable length; equivalent to the cells with level>0, but kept as the exact index list
+sim.light.ex	stored	always	list<float>			m		Field.clear_emitters: []	roundtrip	pending emitter x (emit(), consumed by build) PORT: type from Field code: light is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.light.ey	stored	always	list<float>			m		Field.clear_emitters: []	roundtrip	pending emitter y (emit(), consumed by build) PORT: type from Field code: light is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.light.er	stored	always	list<float>			m		Field.clear_emitters: []	roundtrip	pending emitter range (emit(), consumed by build) PORT: type from Field code: light is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.light.el	stored	always	list<float>			loudness		Field.clear_emitters: []	roundtrip	pending emitter loudness (emit(), consumed by build) PORT: type from Field code: light is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.light.eb	stored	always	list<int>		building,-1	id	-1 = no source building	Field.clear_emitters: []	roundtrip	pending emitter source building (emit(), consumed by build) PORT: type from Field code: light is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.light.ek	stored	always	list<int>			enum sim.SND index (cfg.sound keys order)		Field.clear_emitters: []	roundtrip	pending emitter kind (emit(), consumed by build) PORT: type from Field code: light is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.light.batches	stored	always	list<tuple<nd<f4,1>,nd<f4,1>,float,nd<f4,1>,nd<i4,1>,int>>			(xs m, ys m, range m, louds, src buildings, kind)		Field.clear_emitters: []	roundtrip	pending vectorised emitters (emit_many), consumed by build PORT: louds is a read-only np.broadcast_to view (stride 0 for scalars) and xs/ys may be views of caller arrays (e.g. world.b['x']); always empty at tick boundaries since every emit_many precedes its build
+sim.moan	object	always	obj<zombiesim.sound.Field>							
+sim.moan.cell	stored	always	int			m		Sim.__init__: cfg.world.sound_cell_m	roundtrip	grid cell size PORT: type follows the YAML literal (int 100 in defaults); a float in config would make it float
+sim.moan.record_min_range	stored	always	float			m	0.0 = recording off	Field.__init__ default: 0.0	roundtrip	emitters at least this long-range are kept for the viewer
+sim.moan.recorded	stored	always	list<nd<f4,2>>			rows (x m, y m, range m, kind)		Field.__init__: []	roundtrip	loud emitters kept for snapshot frames, one [k,4] array per build group PORT: record_min_range is 0 so never filled; type from Field.build
+sim.moan.falloff	stored	always	float			exponent		Field.__init__: 0.1	roundtrip	how fast loudness fades toward the range edge
+sim.moan.nx	stored	always	int			count		Field.__init__: ceil(world.width / cell)	roundtrip	grid columns
+sim.moan.ny	stored	always	int			count		Field.__init__: ceil(world.height / cell)	roundtrip	grid rows
+sim.moan.level	stored	always	nd<f4,1>	[sim.moan.nx*sim.moan.ny]		loudness (0-1 nominal)	0 = nothing	Field.__init__: zeros	roundtrip	loudest perceived emitter per cell (last build)
+sim.moan.sx	stored	always	nd<f4,1>	[sim.moan.nx*sim.moan.ny]		m		Field.__init__: zeros	roundtrip	x of the winning emitter per cell PORT: not reset on rebuild: cells with level 0 keep stale values (store as is)
+sim.moan.sy	stored	always	nd<f4,1>	[sim.moan.nx*sim.moan.ny]		m		Field.__init__: zeros	roundtrip	y of the winning emitter per cell PORT: not reset on rebuild: cells with level 0 keep stale values (store as is)
+sim.moan.sb	stored	always	nd<i4,1>	[sim.moan.nx*sim.moan.ny]	building,-1	id	-1 = no source building	Field.__init__: full -1	roundtrip	source building of the winning emitter per cell; always -1 for moans (emit_many without src_b)
+sim.moan.kind	stored	always	nd<i2,1>	[sim.moan.nx*sim.moan.ny]		10 m (moan range / 10)		Field.__init__: zeros	roundtrip	moan range in tens of metres carried in the kind slot PORT: not reset on rebuild: cells with level 0 keep stale values (store as is)
+sim.moan._offsets	stored	always	dict<int,tuple<nd<i4,1>,nd<i4,1>,nd<f4,1>>>			(dx cells, dy cells, dist m)		Field.__init__: {}	roundtrip	disk stencil per radius in cells PORT: pure cache (rebuildable from cell); key order is first-use order
+sim.moan._touched	stored	always	nd<i8,1>			cell index		Field.__init__: zeros(0)	roundtrip	cells stamped by the last build (with duplicates), cleared on the next PORT: variable length; equivalent to the cells with level>0, but kept as the exact index list
+sim.moan.ex	stored	always	list<float>			m		Field.clear_emitters: []	roundtrip	pending emitter x (emit(), consumed by build) PORT: type from Field code: moan is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.moan.ey	stored	always	list<float>			m		Field.clear_emitters: []	roundtrip	pending emitter y (emit(), consumed by build) PORT: type from Field code: moan is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.moan.er	stored	always	list<float>			m		Field.clear_emitters: []	roundtrip	pending emitter range (emit(), consumed by build) PORT: type from Field code: moan is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.moan.el	stored	always	list<float>			loudness		Field.clear_emitters: []	roundtrip	pending emitter loudness (emit(), consumed by build) PORT: type from Field code: moan is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.moan.eb	stored	always	list<int>		building,-1	id	-1 = no source building	Field.clear_emitters: []	roundtrip	pending emitter source building (emit(), consumed by build) PORT: type from Field code: moan is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.moan.ek	stored	always	list<int>			10 m (moan range / 10)		Field.clear_emitters: []	roundtrip	pending emitter kind (emit(), consumed by build) PORT: type from Field code: moan is fed only by emit_many, so these stay empty; always empty at tick boundaries
+sim.moan.batches	stored	always	list<tuple<nd<f4,1>,nd<f4,1>,float,nd<f4,1>,nd<i4,1>,int>>			(xs m, ys m, range m, louds, src buildings, kind)		Field.clear_emitters: []	roundtrip	pending vectorised emitters (emit_many), consumed by build PORT: louds is a read-only np.broadcast_to view (stride 0 for scalars) and xs/ys may be views of caller arrays (e.g. world.b['x']); always empty at tick boundaries since every emit_many precedes its build
+sim.SND	stored	always	dict<str,int>			enum (sound kind index)		{k: n for n, k in enumerate(cfg.sound.keys())}	roundtrip	sound kind name -> index, in cfg.sound key order PORT: derivable from cfg (key order of cfg.sound)
+sim.scratch_cells	stored	always	nd<b1,1>	[sim.sound.nx*sim.sound.ny]		flag		Sim.__init__: zeros	roundtrip	scratch mask used inside zombies sight; all False between uses PORT: pure scratch buffer: always all-False at tick boundaries (zombies.py sets and clears it); could be rebuilt as zeros
+sim.scratch_used	stored	always	nd<b1,1>	[sim.Z.cap]		flag		Sim.__init__: zeros	roundtrip	scratch: zombies already in a fight this encounters() pass PORT: pure scratch buffer: combat.encounters clears what it set before returning; always all-False between ticks
+sim.tick	stored	always	int			tick		0	roundtrip	current tick index; incremented at the end of step()
+sim.dt_min	stored	always	float			min		float(cfg.run.tick_minutes)	roundtrip	minutes per tick PORT: derivable from cfg
+sim.dt_s	stored	always	float			s		dt_min * 60.0	roundtrip	seconds per tick PORT: derivable (dt_min*60)
+sim.ticks_per_day	stored	always	int			ticks		int(round(1440 / dt_min))	roundtrip	ticks in a sim day PORT: derivable from cfg; several places hard-code 12 ticks/hour (5-min ticks) instead
+sim.n_ticks	stored	always	int			ticks		int(cfg.run.days) * ticks_per_day	roundtrip	run length in ticks PORT: derivable from cfg
+sim.start_min	stored	always	float			min		float(cfg.run.start_hour) * 60.0	roundtrip	minute of day 0 at which tick 0 starts PORT: derivable from cfg
+sim.b_hp	stored	always	nd<f4,1>	[sim.world.n_b]		hp	<= 0 = broken through (breach)	World.load / worldgen.generate: world.b["hp"] as float32 copy	roundtrip	barricade hit points per building; worn by pressing dead, mended by people/restore
+sim.b_breached	stored	always	nd<b1,1>	[sim.world.n_b]		flag		Sim.__init__: zeros	roundtrip	building has been broken into (restore.py can clear it)
+sim.b_hold_until	stored	always	nd<i4,1>	[sim.world.n_b]		tick	0 / <= tick = nobody holding	Sim.__init__: zeros	roundtrip	someone holds the broken door until this tick; blocks dead pouring in
+sim.door_holders	stored	always	dict<int,tuple<int,int,list<int>>>					Sim.__init__: {}	roundtrip	building -> (holder person, tick started, people the hold saves) PORT: iterated in insertion order by _doors (rng draws per entry), so dict order matters
+sim.b_open	stored	always	nd<b1,1>	[sim.world.n_b]		flag		Sim.__init__: zeros	roundtrip	a door is open (breach or someone fled out): idle dead inside can leave
+sim.b_pressure	stored	always	nd<i4,1>	[sim.world.n_b]		count		Sim.__init__: zeros	roundtrip	dead pressing on each building (state Z_PRESS targeting it) PORT: recomputed in zombies.buildings_step but read earlier in the next tick (_emit, _perceive): last tick's value is state
+sim.b_noise_tick	stored	always	nd<i4,1>	[sim.world.n_b]		tick	-10000 = never	Sim.__init__: full -10000	roundtrip	last tick a noise came from the building (talk, dog, generator, hammering...)
+sim.b_occ	stored	always	nd<i4,1>	[sim.world.n_b]		count		Sim._recount_occupancy at end of __init__ (bincount of H.b for living INSIDE people)	roundtrip	living people inside each building PORT: recounted twice a tick but also patched incrementally (move_inside, kill, actions); between recounts it is not the pure bincount; reassigned (new array) on recount
+sim.z_in_b	stored	always	nd<i4,1>	[sim.world.n_b]		count		Sim.__init__: zeros (no _recount_zombies at init)	roundtrip	living dead inside each building (any state, incl. contained) PORT: cache rebuilt by _recount_zombies (twice a tick, reassigned) but read before the first rebuild in the next tick; not derivable from end-of-tick Z
+sim.b_filled	stored	always	nd<b1,1>	[sim.world.n_b]		flag		Sim.__init__: zeros	roundtrip	home already filled its bathtub/containers with water before the taps failed
+sim.b_gen_on	stored	always	nd<b1,1>	[sim.world.n_b]		flag		Sim.__init__: zeros	roundtrip	a generator ran in the building this tick PORT: reset and recomputed in _emit, but read earlier in _emit (night lights) and in _radio_batteries: previous tick's value is state
+sim.shelter_on	stored	always	bool			flag		bool(cfg.shelter.enabled)	roundtrip	shelter-quality logic on PORT: derivable from cfg (checkpoint.py forces False for old checkpoints)
+sim.b_shelter_q	stored	always	nd<f4,1>	[sim.world.n_b]		0-1		shelter_quality(world.b type, cap) if shelter_on else ones	roundtrip	how good a place each building is to wait out the dead PORT: derivable from world + cfg; never written after init
+sim.b_dog_tick	stored	always	nd<i4,1>	[sim.world.n_b]		tick	-10000 = never	Sim.__init__: full -10000	roundtrip	last tick a dog in the building barked at the dead (warns only if >72 ticks)
+sim.b_near_water	stored	always	nd<b1,1>	[sim.world.n_b]		flag		distance_transform_edt(~world.water)*water_cell <= 300 m at building centre	roundtrip	building within a bucket-carry (300 m) of open water PORT: derivable from world (never written after init)
+sim.occ_dirty	stored	always	bool			flag		True	roundtrip	unused flag PORT: write-only: set in __init__ and actions.py:373, never read anywhere; dead state
+sim._pidx	stored	always	opt<tuple<nd<i8,1>,nd<i8,1>>>			person ids, offsets	None = needs rebuild	None (_recount_occupancy sets it None)	roundtrip	index: (inside person ids sorted by building, offsets[sim.world.n_b+1]) for people_in PORT: pure cache (rebuilt on demand from H); np.intp arrays; patched via _recent between rebuilds
+sim._recent	stored	always	dict<int,list<int>>					Sim.__init__: {}	roundtrip	building -> people moved in since _pidx was built (people_in appends them) PORT: cache companion of _pidx (reset when _pidx rebuilt); only filled while _pidx is not None; list order feeds people_in order
+sim._zidx	stored	always	opt<tuple<nd<i8,1>,nd<i8,1>>>			zslot ids, building keys	None = needs rebuild	None	roundtrip	index: (zombie slots inside buildings sorted by building, their building keys) for zombies_in PORT: pure cache, reset by _recount_zombies and rebuilt on demand
+sim.power_fail_tick	stored	always	int			tick		Sim.__init__ urng [seed,44]: int(uniform(lo,hi+1)*ticks_per_day), cfg.time.power_fail_day	roundtrip	scheduled grid failure (outside.mode collapse only) PORT: urng uses stream [seed,44], the same seed list as Zombies.__init__ rng (separate Generator); only read in utilities collapse mode
+sim.water_fail_tick	stored	always	int			tick		Sim.__init__ urng [seed,44]: power_fail_tick + int(uniform(lo,hi+1)*tpd), cfg.time.water_fail_after_power	roundtrip	scheduled water failure (outside.mode collapse only) PORT: not the same as sim.util.water_fail_tick (the actual failure); only read in collapse mode
+sim.radio_off_tick	stored	always	int			tick		Sim.__init__ urng [seed,44]: int(uniform(lo,hi+1)*tpd), cfg.time.radio_station_staff_leave_day	roundtrip	tick the radio station goes silent
+sim.alert_tick	stored	always	int			tick	-1 = no official alert yet	-1	roundtrip	tick of the official emergency alert
+sim._alert_due	stored	always	int			tick	-1 = not triggered	-1	roundtrip	tick the alert will go out once reports pass the threshold
+sim.cordon_tick	stored	always	int			tick	-1 = no cordon scheduled	-1	roundtrip	tick the county line is sealed (set at alert if cfg.traffic.cordon)
+sim.cordon_end_tick	stored	always	int			tick	-1 = no cordon	-1	roundtrip	tick the cordon lifts (recovery.py can move it to now)
+sim.panic_level	stored	always	float			0-1		0.0	roundtrip	county-wide panic: 1.0 at alert, decays x0.999 per tick; scales crash odds
+sim.counters	stored	always	dict<str,int>			count		Sim.__init__: 12 keys at 0 (crashes ... near_misses)	roundtrip	run-wide tallies (bites, breaches, shots, rounds_*, ...) PORT: keys are added lazily with .get(k,0)+1 in many modules, so key order is run-dependent (written to summary.json)
+sim.forage_total	stored	always	float			person-days of food		0.0	roundtrip	food foraged in total (diagnostic) PORT: write-only: incremented in actions.py, never read by the engine
+sim.perf	stored	always	dict<str,int>			count		{quiet,sticky,full,full_now: 0}	roundtrip	decision-path profiling counters (ai.py) PORT: write-only diagnostics; ai.py adds key "on_the_way" lazily, so key set varies
+sim.pending_lures	stored	always	list<tuple<float,float>>			m		Sim.__init__: []	roundtrip	(x, y) of tin-can lures thrown this tick PORT: dead state: _emit loops over it with `pass` and clears it; appended in actions after _emit, so non-empty at tick boundaries but never used
+sim.help_calls	stored	always	list<struct<tick:int,caller:int,b:int>>					Sim.__init__: []	roundtrip	radio calls for help in the last day: tick, caller person, building PORT: type tightened from list<dict<str,int>>; caller is g.leader (assumed int); pruned daily; _first_live_call caches sortedness via id(list) (_calls_seen)
+sim.cordon_heard	stored	always	nd<b1,1>	[sim.H.n]		flag		Sim.__init__: zeros	roundtrip	person has heard the county line is sealed
+sim.ended	stored	always	opt<struct<outcome:str,day:int>>				None = run still undecided	None	roundtrip	outcome once decided: wiped_out | zombies_gone, and the day PORT: inventory type was opt<?>; written only in _check_ending
+sim.line_open_heard	stored	always	nd<b1,1>	[sim.H.n]		flag		Sim.__init__: zeros	roundtrip	person has heard the cordon is gone and the line is open
+sim.last_treated	stored	always	nd<i4,1>	[sim.H.n]		tick	-1000000 = never treated	Sim.__init__: full -10**6	roundtrip	last tick the person had wounds treated by a medic
+sim._host_refused	stored	always	dict<tuple<int,int>,int>			tick		Sim.__init__: {}	roundtrip	(host person, person) -> tick the host last refused them at the door PORT: never pruned; grows over the run
+sim._shun	stored	always	dict<int,dict<int,int>>			tick		Sim.__init__: {}	roundtrip	person -> {building: tick until which they avoid that door} PORT: refused_for (a read path) prunes expired entries, rebuilding inner dicts in set-iteration order; order not otherwise used
+sim._door_logged	stored	always	dict<int,int>			tick		Sim.__init__: {}	roundtrip	person -> tick a turned_from_door event was last logged (once a day each) PORT: log throttle only; never pruned
+sim._stray_logged	stored	always	set<int>		person	person ids		Sim.__init__: set()	roundtrip	stranded children already logged once PORT: membership only, never walked; log throttle
+sim._taken_in	stored	always	set<int>		person	person ids		Sim.__init__: set()	roundtrip	children taken in by strangers already logged once PORT: membership only, never walked; log throttle
+sim.noises	stored	always	list<tuple<int,float,float,int,int,int>>			(tick, m, m, enum SND, person|-1, building|-1)		Sim.__init__: []	roundtrip	loud noises (tick, x, y, kind, who, building), trimmed to 2 days daily PORT: walked newest-first in noise_source: order (append order) matters
+sim.saw	stored	always	nd<b1,1>	[sim.H.n]		flag		Sim.__init__: zeros	roundtrip	first-hand witness (became aware by seeing the dead or a dog)
+sim.saw_turn	stored	always	nd<b1,1>	[sim.H.n]		flag		Sim.__init__: zeros	roundtrip	has watched a bitten person die and get up
+sim.bite_seen	stored	always	nd<b1,1>	[sim.H.n]		flag		Sim.__init__: zeros	roundtrip	someone else saw them bitten (they cannot hide the bite)
+sim.threat_prev	stored	always	nd<f4,1>	[sim.H.n]		threat score		Sim.__init__: zeros	roundtrip	last tick's threat per person, to detect rising threat PORT: after the first _perceive it is the same array object as sim.threat (both assigned `threat`); redundant at tick boundaries after tick 0
+sim.threats_today	stored	always	nd<f4,1>	[sim.H.n]		hours (1/12 per tick)		Sim.__init__: zeros	roundtrip	time under threat > 0.5 today; reset daily PORT: increment hard-codes 1/12 (5-minute ticks)
+sim.posts	stored	always	list<struct<edges:list<union<np.i8,int>>,x:float,y:float,staff:int>>			edge ids, m, count		Sim.__init__: [] (filled by _setup_roadblocks at alert)	roundtrip	bridge roadblocks: both directed edges, midpoint x/y, deputies on station PORT: edges is [np.int64 from flatnonzero, int from world.edge_of]: mixes numpy and Python ints; both are edge ids
+sim.posts_overrun	stored	always	bool			flag		False	roundtrip	the roadblocks were overrun (they stop working)
+sim.reanimate	stored	always	list<tuple<int,int,float,float,int,int>>			(tick, person, m, m, building|-1, floor)		Sim.__init__: []	roundtrip	bodies due to rise: (due tick, person, x, y, building, floor) PORT: list order sets the order of Z.spawn calls (slot assignment) when several rise on one tick; p is whatever kill() got (callers pass int)
+sim.drowned_this_tick	stored	always	list<nd<i8,1>>			zslot ids		Sim.__init__: [] (and reset at the start of every step)	roundtrip	zombie-slot id arrays drowned this tick, summed into counters at step end PORT: never filled: on_zombies_drowned has no caller, so it is always [] at tick boundaries; element type assumed (np.asarray of slot ids)
+sim.curve	stored	always	list<struct<day:int,tick:int,living:int,infected:int,dead:int,escaped:int,escaped_healthy:int,escaped_infected:int,turned_outside:int,returned:int,outside_incidents:int,zombies:int,groups:int,enclaves:int,aware:int>>			count		Sim.__init__: []	roundtrip	one record per sim day (census at the day boundary) PORT: type tightened from list<dict<str,int>> to a struct (fixed keys from _record_day + census + evacuation.counts)
+sim.z_cnt3	stored	always	nd<f4,1>	[sim.sound.nx*sim.sound.ny]		count		Sim.__init__: zeros (no _recount_zombies at init)	roundtrip	outdoor dead in each sound cell and its 8 neighbours (3x3 box sum) PORT: cache rebuilt mid-tick (reassigned) by _recount_zombies, read before the next rebuild; not derivable from end-of-tick Z. z_near/z_far alias it only until the first full recount
+sim.z_cnt1	stored	always	nd<f4,1>	[sim.sound.nx*sim.sound.ny]		count		Sim.__init__: zeros	roundtrip	outdoor dead in each sound cell (stealth crowds) PORT: same lagged-cache situation as z_cnt3
+sim.z_near	alias	always	alias<sim.z_cnt3>							
+sim.z_far	alias	always	alias<sim.z_cnt3>							
+sim.threat	stored	always	nd<f4,1>	[sim.H.n]		threat score		Sim.__init__: zeros	roundtrip	per-person threat from the dead (floor, building, cells) set in _perceive PORT: reassigned each _perceive; same object as threat_prev afterwards
+sim._vis	transient	always	opt<?>			person ids	None = not computed this tick	None	test_restore_matches_live	viewer hook, never part of a run's state (checkpoint.save drops it); per-tick cache of visible people (outdoor walkers, slow vehicles) for visible_humans PORT: inventory note ("viewer hook") is wrong: it is a cache; combat.encounters leaves it non-None at tick end, but step() resets it first, so transient is right
+sim.out_dir	transient	always	opt<?>				None = headless	None	test_restore_matches_live	output folder; snapshots are taken headless; output folder PORT: holds a pathlib.Path when set; no grammar type for Path, so opt<?> stays (transient)
+sim.log	object	always	obj<zombiesim.events.EventLog>							
+sim.log.clock	rebuilt	always	fn					lambda: sim.tick	test_rebuilt_indexes_answer_alike	the log's clock: a function reading sim.tick; the log's clock: returns sim.tick
+sim.log.n	stored	always	int			count		EventLog: 0, then _seed_outbreak logs start (+strain): 2 at tick zero by default	roundtrip	events logged so far
+sim.log.counts	stored	always	dict<str,int>			count		EventLog: {}, then _seed_outbreak: {start:1, strain:1}	roundtrip	event kind -> count, in first-seen order PORT: read by the engine (social.py succession check uses counts["succession"]), so it is run state, not just a sink; replay.SKIP skips all of "log"
+sim.log._f	transient	always	opt<?>				None = headless	EventLog(None, clock)	test_restore_matches_live	event-file plumbing (handle, buffer, piece bounds); empty when headless; gzip member writer when writing a log PORT: holds a gzip.GzipFile when out_dir is set; no grammar type, opt<?> stays (transient)
+sim.log._raw	transient	always	opt<?>				None = headless	EventLog(None, clock)	test_restore_matches_live	event-file plumbing (handle, buffer, piece bounds); empty when headless; the events.jsonl.gz binary file handle PORT: holds an io.BufferedWriter when out_dir is set; no grammar type, opt<?> stays (transient); _start attr exists only then
+sim.log._idx	transient	always	opt<?>				None = headless	EventLog(None, clock)	test_restore_matches_live	event-file plumbing (handle, buffer, piece bounds); empty when headless; the events.idx text file handle PORT: holds an io.TextIOWrapper when out_dir is set; no grammar type, opt<?> stays (transient)
+sim.log._buf	transient	always	list<?>			text		EventLog(None, clock)	test_restore_matches_live	event-file plumbing (handle, buffer, piece bounds); empty when headless; JSON lines waiting to be written (only filled when writing) PORT: inventory type was list<?>; always [] headless
+sim.log._t0	transient	always	opt<?>			tick	None = no event in this piece	EventLog(None, clock)	test_restore_matches_live	event-file plumbing (handle, buffer, piece bounds); empty when headless; first tick in the current log piece
+sim.log._t1	transient	always	opt<?>			tick	None = no event in this piece	EventLog(None, clock)	test_restore_matches_live	event-file plumbing (handle, buffer, piece bounds); empty when headless; last tick in the current log piece
+sim.log._ne	transient	always	int			count		EventLog(None, clock)	test_restore_matches_live	event-file plumbing (handle, buffer, piece bounds); empty when headless; events in the current log piece
+sim.live_every	stored	always	int			ticks	0 = no live output	int(cfg.run.live_every_ticks) if out_dir else 0	roundtrip	live-output period PORT: output setting, depends on out_dir; checkpoint resume recomputes it, so it is effectively transient
+sim.snap	transient	always	obj<zombiesim.events.Snapshots>					Snapshots(out_dir, every, live_every)	test_restore_matches_live	frame writer (output sink); checkpoint.save drops it and resume makes a new one; frame writer (output sink)
+sim._t_start	transient	always	float			s (wall clock)		time.time()	test_restore_matches_live	wall-clock start, for progress lines only; wall-clock start, for progress lines only
+sim.social	object	always	obj<zombiesim.social.Social>							
+sim.social.sim	alias	always	alias<sim>							
+sim.social.N	stored	always	int			count		Social.__init__: sim.H.n	roundtrip	number of people (trust matrix side) PORT: derivable: always equals sim.H.n
+sim.social.trust	object	always	obj<zombiesim.trust.TrustStore>							
+sim.social.trust.rows	stored	always	dict<int,tuple<arr<i>,arr<d>>>			0-10 scale	missing pair = fall back to base_trust	TrustStore(): empty	roundtrip	holder -> (sorted js int32, trust values float64) for every pair ever adjusted PORT: dict insertion order is first-write order, not meaningful (engine only walks it sorted via items/__getstate__)
+sim.social.trust.n	stored	always	int			count		TrustStore(): 0	roundtrip	number of stored (i,j) trust pairs PORT: derivable: sum of row lengths in sim.social.trust.rows
+sim.social.groups	stored	always	dict<int,inst<zombiesim.social.Group;gid:int,kind:str,leader:int,members:list<int>,base_b:int,created:int,gate_skill:float,broadcast:bool,quiet:bool,no_engines:bool,parent:int,target_b:int,raids:int,name:str,next_raid_tick:int,raid_state:str,party0:list<int>,leader0:int,raided:bool,haul:float,hens:int,why_back:str,turn_tick:int,detours:int,turned_away:dict<int,int>,mission:str,next_clear_tick:int,kills0:int,target_n:int,clear_score:float,ration:float,eats_last:bool,split_tick:int,turn_out_tick:int,style:str,style_tick:int,away_leader:int,rival:int,court_tick:int,court_how:str,challenge_tick:int,shaken_until:int,pending_split:opt<tuple<int,int,list<int>,int>>,seen_leader:int,courted:opt<dict<tuple<int,int>,int>>,court_logged:bool,leader_out_since:int,gate_tick?:int,next_trade_tick?:int>>				Group ints: -1 = none (base_b,parent,target_b,leader0,away_leader,rival,seen_leader,leader_out_since,turn_tick); -10**9 = never (split/turn_out/style/challenge ticks)	Social.__init__: {} (filled by new_group, gid = next_gid)	roundtrip	live groups by gid: family | band | enclave | raid (raid/clear parties), with leader, members and state PORT: gate_tick (social.py:444) and next_trade_tick (social.py:577, missing from inventory) are set lazily outside the dataclass; their relative order in __dict__ depends on which was set first; pending_split/courted resolved
+sim.social.next_gid	stored	always	int			id		Social.__init__: 0	roundtrip	next group id to hand out
+sim.social.safe_places	stored	always	dict<int,struct<gid:int,gate:float>>			gate: 0-10 skill bar		Social.__init__: {}	roundtrip	enclave base building -> owning gid and current gate_skill PORT: code comment says {kind,gid,skills} but only gid,gate are written; gate duplicates groups[gid].gate_skill (refreshed in enclave tick)
+sim.social.bonds	stored	always	dict<int,set<int>>					Social.__init__: {}	roundtrip	person -> people bonded to (trust 7+ one way, 6+ back, not family) PORT: set walked unsorted in mood.on_death (shock per person, order-independent); elsewhere sorted or membership only
+sim.social.base_known	stored	always	dict<int,set<int>>				town -1 = rural / everyone	Social.__init__: world.b type/town + world.b_names (public and named non-residential buildings)	roundtrip	town -> buildings everyone there knows PORT: never mutated after init, but built before Utilities._find_plant adds the water plant to b_names, so a rebuild after load could differ: keep stored
+sim.social.default	stored	always	float			0-10 scale		cfg.social.default_trust	roundtrip	trust in a stranger PORT: copied without float(): an int in the config would make this int; derivable from cfg
+sim.social._enclave_types	stored	always	set<int>			enum B_*		cfg.social.enclave_buildings mapped to B_* codes	roundtrip	building types an enclave may settle in PORT: derivable from cfg; membership tests only
+sim.social.radio_pairs	stored	always	set<tuple<int,int>>					Social.__init__: set()	roundtrip	(a,b) a<b family members paired over two-way radio PORT: walked sorted (social.py:981); Social also grows lazy attrs not in inventory: joined dict<int,int>, _drops dict<tuple<int,int>,float>, _silent set<tuple<int,int>>, _quiet_leaders bool
+sim.scarcity	object	always	obj<zombiesim.scarcity.Scarcity>							
+sim.scarcity.sim	alias	always	alias<sim>							
+sim.scarcity.ration	stored	always	nd<f4,1>	[sim.H.n]		0-1		Scarcity.__init__: ones	roundtrip	share of a meal taken from the group stores (1, 0.75, 0.5, halved if leader eats last) PORT: only honoured while ration_g/ration_b still match the person's group and building (stale values stay)
+sim.scarcity.ration_g	stored	always	nd<i4,1>	[sim.H.n]		id (social group gid)	-1 = never rationed	Scarcity.__init__: full -1	roundtrip	group whose ration applies
+sim.scarcity.ration_b	stored	always	nd<i4,1>	[sim.H.n]	building,-1	id	-1 = never rationed	Scarcity.__init__: full -1	roundtrip	building where the ration applies
+sim.scarcity.hoard_until	stored	always	nd<i4,1>	[sim.H.n]		tick	0 / <= tick = not hoarding	Scarcity.__init__: zeros	roundtrip	keeps their pack to themselves until this tick (after stealing food)
+sim.scarcity.fed_note	stored	always	nd<i4,1>	[sim.H.n]		tick	-1000000000 = never	Scarcity.__init__: full -10**9	roundtrip	last tick they noted the leader goes hungry for them (trust bump, weekly)
+sim.scarcity.barred	stored	always	dict<int,dict<int,int>>			tick		Scarcity.__init__: {}	roundtrip	person -> {building: tick its gate opens to them again} after split/cast out PORT: never pruned
+sim.rule	object	always	obj<zombiesim.rule.Rule>							
+sim.rule.sim	alias	always	alias<sim>							
+sim.mood	object	always	obj<zombiesim.mood.Mood>							
+sim.mood.sim	alias	always	alias<sim>							
+sim.mood.strain	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		Mood.__init__: zeros	roundtrip	stress level; drifts to a target, breaks people past a threshold
+sim.mood.shock	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		Mood.__init__: zeros	roundtrip	grief/horror on top of strain, fading over days (also written by news.py, watch.py)
+sim.mood.partner	stored	always	nd<i4,1>	[sim.H.n]	person,-1	id	-1 = no partner	Mood.__init__: full -1	roundtrip	romantic partner (kept symmetric)
+sim.mood.broke	stored	always	nd<i4,1>	[sim.H.n]		tick	-1000000 = never broke	Mood.__init__: full -10**6	roundtrip	tick they last broke down
+sim.mood.shut_until	stored	always	nd<i4,1>	[sim.H.n]		tick	-1 = not shut down	Mood.__init__: full -1	roundtrip	shut down (unresponsive) until this tick PORT: set as tick + int(hrs*12): hard-codes 12 ticks/hour
+sim.mood.drawn_to	stored	always	nd<i1,1>	[sim.H.n]		enum (0 other sex, 1 own, 2 either)		Mood.__init__ rng [seed,31]: choice(3, p=[.93,.035,.035]) as int8	roundtrip	who they could fall for; fixed for the run
+sim.mood.fights	stored	always	int			count		0	roundtrip	brawls so far PORT: write-only counter (never read)
+sim.hordes	object	always	obj<zombiesim.hordes.Hordes>							
+sim.hordes.sim	alias	always	alias<sim>							
+sim.hordes.min_size	stored	always	int			count		Hordes.__init__: cfg.zombies.horde_min_size	roundtrip	crowd size that makes a horde PORT: derivable from cfg
+sim.hordes.cell	stored	always	float			m		Hordes.__init__: cfg.zombies.horde_cell_m	roundtrip	horde counting grid cell PORT: derivable from cfg
+sim.hordes.min_cell	stored	always	int			count		Hordes.__init__: cfg.zombies.horde_cell_min	roundtrip	zombies per cell for a cell to join a crowd PORT: derivable from cfg
+sim.hordes.move_log_m	stored	always	float			m		Hordes.__init__: cfg.zombies.horde_move_log_m	roundtrip	distance moved before logging horde_moved PORT: derivable from cfg
+sim.hordes.next_id	stored	always	int			id		Hordes.__init__: 1	roundtrip	next horde id to assign
+sim.hordes.h	stored	always	dict<int,struct<n:int,peak:int,x:float,y:float,lx:float,ly:float,born:int,moved:int,mile:int,ok:bool,seen:int,parent:opt<int>,why:opt<struct<sound:str,n:int,bld?:int,by?:int,x:int,y:int>>,miss:int,logged_peak?:int>>					Hordes.__init__: {}	roundtrip	live hordes by id: size, centre, history, lure PORT: inventory type wrong: why is drawn_by() output, which returns None when too few were lured, so opt<struct>; insertion order matters (dispersal/merge log order)
+sim.hordes.sieges	stored	always	set<tuple<int,int>>			(horde id, building id)		Hordes.__init__: set()	roundtrip	sieges already logged PORT: membership tests only; never walked or pruned
+sim.hordes.nx	stored	always	int			count		Hordes.__init__: ceil(world.width / cell)	roundtrip	horde grid columns PORT: derivable
+sim.hordes.ny	stored	always	int			count		Hordes.__init__: ceil(world.height / cell)	roundtrip	horde grid rows PORT: derivable
+sim.hordes.snd_name	stored	always	dict<int,str>			text		Hordes.__init__: inverse of sim.SND (cfg.sound keys)	roundtrip	sound kind index -> name for the log PORT: derivable from cfg.sound
+sim.intents	object	always	obj<zombiesim.intents.Intents>							
+sim.intents.sim	alias	always	alias<sim>							
+sim.intents.of	stored	always	dict<int,struct<id:int,what:str,key:union<str,tuple<str,int>>,base:int,src:int,for:list<int>,patient:int,stage:str,since:int,until:int,got:float,tries:int,detours:int,offer:opt<tuple<str,float>>,partner:int,walk:bool,why?:str,about?:opt<int>,what_got?:str,end?:struct<to:int,about?:int,found?:str,n?:int>>>				patient/partner -1 = none; about None = no person sought	Intents.__init__: {}	roundtrip	runner -> open errand (water/food/meds/trade/scout) PORT: inventory type wrong: missing what_got (trade, set in _trade) and end is one struct (look scouts have no found); end.chasers only added after pop; dict walked in insertion order in _watch (order matters)
+sim.intents.overdue	stored	always	dict<int,tuple<int,int,list<int>>>			tick		Intents.__init__: {}	roundtrip	runner who gave up -> (base, tick gave up, who was waiting) PORT: walked in insertion order in _watch (trust-adjust/log order)
+sim.intents.busy	stored	always	dict<tuple<int,union<str,tuple<str,int>>>,int>					Intents.__init__: {}	roundtrip	(base building, errand key) -> runner already out for it PORT: derivable from of: {(e.base,e.key): p}
+sim.intents.next_id	stored	always	int			id		Intents.__init__: 1	roundtrip	next errand id
+sim.intents.debt	stored	always	dict<int,dict<int,tuple<int,str>>>			tick		Intents.__init__: {}	roundtrip	debtor -> {creditor: (tick, why)}
+sim.intents.guilt	stored	always	dict<int,tuple<int,int,str>>			tick		Intents.__init__: {}	roundtrip	person -> (tick, who died, why) guilt for someone shut out who died
+sim.intents.shut_out	stored	always	dict<int,tuple<int,int,str>>			tick		Intents.__init__: {}	roundtrip	person turned away/left -> (tick, by whom, why)
+sim.intents.counts	stored	always	dict<str,int>			count		Intents.__init__: {errands:0, back:0}	roundtrip	errand tallies for the summary PORT: fixed keys errands, back
+sim.actions	object	always	obj<zombiesim.actions.Actions>							
+sim.actions.sim	alias	always	alias<sim>							
+sim.actions.tow	stored	always	nd<i4,1>	[sim.H.n]	person,-1	id	-1 = not following anyone	Actions.__init__: full -1	roundtrip	leader each person is walking with PORT: written from many modules (sim, intents, scout, evacuation, actions)
+sim.actions.walked_out	stored	always	set<int>		person			Actions.__init__: set()	roundtrip	people already logged walking out to the county line PORT: membership only; evacuation._return discards from it
+sim.actions.isolated	stored	always	nd<b1,1>	[sim.H.n]		flag		Actions.__init__: zeros	roundtrip	has shut themselves away over a bite
+sim.actions.concealed	stored	always	nd<b1,1>	[sim.H.n]		flag		Actions.__init__: zeros	roundtrip	hiding a bite
+sim.actions.confessed	stored	always	nd<b1,1>	[sim.H.n]		flag		Actions.__init__: zeros	roundtrip	has told the group about the bite
+sim.actions.lock_on_arrival	stored	always	nd<b1,1>	[sim.H.n]		flag		Actions.__init__: zeros	roundtrip	to be locked away at the next building reached
+sim.actions.fled_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	Actions.__init__: full -10**6	roundtrip	when they last started fleeing
+sim.actions.flee_to	stored	always	nd<i4,1>	[sim.H.n]	building,-1	id	-1 = none	Actions.__init__: full -1	roundtrip	building they are running for
+sim.actions.flee_set	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	Actions.__init__: full -10**6	roundtrip	when flee_to was picked
+sim.actions.offroad_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	Actions.__init__: full -10**6	roundtrip	last time they drove across fields
+sim.actions.window_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	Actions.__init__: full -10**6	roundtrip	last time they fired from a window
+sim.actions._win_count	stored	always	dict<int,tuple<int,int>>			tick, count		Actions.__init__: {}	roundtrip	building -> (tick, shooters at its windows that tick) PORT: only entries with tick == now are read: effectively per-tick scratch that is never pruned
+sim.actions.abandon_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	Actions.__init__: full -10**6	roundtrip	last time they left a car on the road
+sim.actions.commute	stored	always	nd<b1,1>	[sim.H.n]		flag		Actions.__init__: zeros	roundtrip	on an ordinary drive to work/home (not yet aware)
+sim.actions.last_help	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	Actions.__init__: full -10**6	roundtrip	last time they led vulnerable people out
+sim.actions.until	stored	always	nd<i4,1>	[sim.H.n]		tick	0 = none set	Actions.__init__: zeros	roundtrip	end tick of timed actions (fortify, forage, harvest)
+sim.actions.boat_leg	stored	always	dict<int,int>			count		Actions.__init__: {}	roundtrip	walker -> path waypoints left before the boat crossing PORT: Actions grows lazy attrs not in inventory: exit_target dict<int,int>, band_origin dict<int,int>, _chose dict<tuple<int,int>,int>, _zi (tick, ZombieIndex) cache
+sim.ai	object	always	obj<zombiesim.ai.AI>							
+sim.ai.sim	alias	always	alias<sim>							
+sim.ai.last_b	stored	always	nd<i4,1>	[sim.H.n]	building,-1,-2	id	-2 = never decided; -1 = outdoors	AI.__init__: full -2	roundtrip	building at their last full decision
+sim.ai.last_bucket	stored	always	nd<i1,1>	[sim.H.n]		0-3 danger bucket	-1 = never decided	AI.__init__: full -1	roundtrip	how close the dead were at the last full decision
+sim.ai.last_log	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	AI.__init__: full -10**6	roundtrip	when their last decision was logged PORT: only affects which decide events are logged
+sim.ai.plan_a	stored	always	nd<i1,1>	[sim.H.n]		enum A_*	-1 = no plan	AI.__init__: full -1	roundtrip	action they mean to carry out (mind block)
+sim.ai.plan_t	stored	always	nd<i4,1>	[sim.H.n]		id	-1 = no target	AI.__init__: full -1	roundtrip	target of the plan PORT: no ref: usually a building, but for A_GUARD it is a roadblock post index (sim.posts)
+sim.ai.plan_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	AI.__init__: full -10**6	roundtrip	when they settled on the plan
+sim.ai.paused	stored	always	nd<b1,1>	[sim.H.n]		flag		AI.__init__: zeros	roundtrip	staying put only to wait out the dead; plan stands
+sim.ai.prev_a	stored	always	nd<i1,1>	[sim.H.n]		enum A_*	-1 = none	AI.__init__: full -1	roundtrip	plan last given up for another
+sim.ai.prev_t	stored	always	nd<i4,1>	[sim.H.n]		id	-1 = none	AI.__init__: full -1	roundtrip	target of the plan given up PORT: no ref: copied from plan_t, which can hold a roadblock post index
+sim.ai.prev_tick	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	AI.__init__: full -10**6	roundtrip	when the previous plan was given up
+sim.ai.left_b	stored	always	nd<i4,1>	[sim.H.n]	building,-1	id	-1 = none	AI.__init__: full -1	roundtrip	building they last set out from on purpose
+sim.ai.left_t	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	AI.__init__: full -10**6	roundtrip	when they last set out on purpose
+sim.ai.scare_x	stored	always	nd<f4,1>	[sim.H.n]		m		AI.__init__: zeros	roundtrip	x of where the dead last drove them off
+sim.ai.scare_y	stored	always	nd<f4,1>	[sim.H.n]		m		AI.__init__: zeros	roundtrip	y of where the dead last drove them off
+sim.ai.scare_t	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	AI.__init__: full -10**6	roundtrip	when they were last driven off
+sim.ai.scare_n	stored	always	nd<i1,1>	[sim.H.n]		count	0 = never	AI.__init__: zeros	roundtrip	times driven off at that spot (capped 4)
+sim.ai.ran_x	stored	always	nd<f4,1>	[sim.H.n]		m		AI.__init__: zeros	roundtrip	x where they stood when they ran
+sim.ai.ran_y	stored	always	nd<f4,1>	[sim.H.n]		m		AI.__init__: zeros	roundtrip	y where they stood when they ran
+sim.ai.close_since	stored	always	nd<i4,1>	[sim.H.n]		tick	-1 = no dead beside them	AI.__init__: full -1	roundtrip	since when the dead have been right beside them
+sim.know	object	always	obj<zombiesim.know.Know>							
+sim.know.sim	alias	always	alias<sim>							
+sim.know.level	stored	always	nd<i1,1>	[sim.H.n]		0-3 scale		Know.__init__: zeros	roundtrip	understanding of the dead: 0 none, 1 something wrong, 2 dangerous/bite turns, 3 the rules
+sim.know.fight_only	stored	always	nd<b1,1>	[sim.H.n]		flag		Know.__init__: zeros	roundtrip	level 2+ learned only from fighting (does not know a bite turns you)
+sim.know.target_z	stored	always	dict<int,int>					Know.__init__: {}	roundtrip	person -> zombie slot they are going to (approach) PORT: always empty between ticks: go_to sets it and actions.start -> approach pops it at once
+sim.know.rolled	stored	always	set<tuple<int,int>>					Know.__init__: set()	roundtrip	(person, zombie slot) pairs already weighed for going to a turned loved one PORT: membership only; grows without pruning
+sim.know._frail	stored	always	opt<nd<b1,1>>	[sim.H.n]		flag	None = not yet computed	Know.__init__: None (lazy, on first frail())	roundtrip	cached frail mask: age >= frail_age or fitness < frail_fitness PORT: pure cache: rebuildable from sim.H.age, sim.H.fitness and cfg.know
+sim.know.shrugged	stored	always	dict<int,int>			tick		Know.__init__: {}	roundtrip	bitten person who thinks it's only a bite -> tick bitten PORT: walked in insertion order in _bites (log and carer order)
+sim.know.fever	stored	always	set<int>					Know.__init__: set()	roundtrip	shrugged-off bitten now lying down with fever PORT: walked unsorted in rooms.tick (flag write, order-independent)
+sim.know.carer	stored	always	dict<int,int>					Know.__init__: {}	roundtrip	person sitting with someone -> the one with the fever
+sim.stealth	object	always	obj<zombiesim.stealth.Stealth>							
+sim.stealth.sim	alias	always	alias<sim>							
+sim.stealth.on	stored	always	bool			flag		cfg.stealth.enabled	roundtrip	stealth rules on PORT: derivable from cfg
+sim.stealth.scouting	stored	always	nd<b1,1>	[sim.H.n]		flag		Stealth.__init__: zeros	roundtrip	out on a scouting trip
+sim.stealth.trips	stored	always	nd<i2,1>	[sim.H.n]		count		Stealth.__init__: zeros	roundtrip	trips out they came back from (capped 100)
+sim.stealth.slipped_t	stored	always	dict<int,int>			tick	key -1-p = broke_away log for p; key p = slipped_past log	Stealth.__init__: {}	roundtrip	person -> tick their last slipped_past/broke_away was logged PORT: keys mix person ids and -1-person encodings; only throttles logging
+sim.stealth.base	stored	always	nd<f4,1>	[sim.H.n]		0-10 scale		Stealth.__init__: H stats + rng [cfg.run.seed,4242] normal	roundtrip	inborn stealth PORT: rebuildable from H fields and its own rng stream (not kept)
+sim.scout	object	always	obj<zombiesim.scout.Scout>							
+sim.scout.sim	alias	always	alias<sim>							
+sim.scout.last	stored	always	dict<int,int>			tick		Scout.__init__: {}	roundtrip	building -> tick a scout last set out from it
+sim.scout.sought	stored	always	dict<int,int>			count		Scout.__init__: {}	roundtrip	missing person -> times someone went looking
+sim.scout.learned	stored	always	dict<int,set<int>>					Scout.__init__: {}	roundtrip	building -> refuges whose fate it has heard PORT: membership only
+sim.scout.counts	stored	always	dict<str,int>			count		Scout.__init__: {trips,back,chased,lost,found: 0}	roundtrip	scouting tallies PORT: Scout also caches _hh (household -> members) lazily, not in inventory: rebuildable from H.hh
+sim.news	object	always	obj<zombiesim.news.News>							
+sim.news.sim	alias	always	alias<sim>							
+sim.news.on	stored	always	bool			flag		cfg.news.enabled	roundtrip	grief waits for word of a death PORT: derivable from cfg (checkpoint.py can force it False)
+sim.news.pending	stored	always	dict<int,dict<int,set<str>>>					News.__init__: {}	roundtrip	person -> {dead person: kinds of tie (family/bond/partner)} not yet heard PORT: walked in insertion order in step (grief log order)
+sim.news.knows	stored	always	dict<int,set<int>>					News.__init__: {}	roundtrip	dead person -> living who know PORT: membership only
+sim.news.where	stored	always	dict<int,tuple<int,int,bool>>			tick, id, flag	building -1 = outdoors	News.__init__: {}	roundtrip	dead person -> (tick, building, turned)
+sim.refuge	object	always	obj<zombiesim.refuge.Refuge>							
+sim.refuge.sim	alias	always	alias<sim>							
+sim.refuge.places	stored	always	dict<int,struct<kind:str,name:str,t:int,open:bool,fell:int,before:set<int>,arrived:set<int>,turned:list<int>,peak:int,toll:bool,at_fall?:set<int>>>				fell -1 = has not fallen	Refuge.__init__: {} (filled by _name after the alert)	roundtrip	named refuge building -> its record (hospital/shelter, who came, fall)
+sim.refuge.heard	stored	always	nd<b1,1>	[sim.H.n]		flag		Refuge.__init__: zeros	roundtrip	has heard where to go
+sim.refuge.named	stored	always	bool			flag		Refuge.__init__: False	roundtrip	the broadcast has named the refuges
+sim.interiors	object	always	obj<zombiesim.rooms.Interiors>							
+sim.interiors.sim	alias	always	alias<sim>							
+sim.interiors.h	stored	always	nd<i2,1>	[sim.H.n]		room index	-1 = not inside	Interiors.__init__: full -1	roundtrip	room of each person on their floor
+sim.interiors.z	stored	always	nd<i2,1>	[sim.Z.cap]		room index	-1 = not inside	Interiors.__init__: full -1	roundtrip	room of each zombie slot
+sim.interiors._key	stored	always	nd<i8,1>	[sim.H.n]		hash key	-1 = not placed	Interiors.__init__: full -1	roundtrip	packed (building,floor,action,asleep,flag,zf,meal) at last placement PORT: change detector: must be kept (h is only recomputed when the key changes)
+sim.interiors._zkey	stored	always	nd<i8,1>	[sim.Z.cap]		hash key	-1 = not placed	Interiors.__init__: full -1	roundtrip	packed building*64+floor at last zombie placement PORT: change detector: must be kept
+sim.interiors._lay	stored	always	dict<int,list<list<struct<name:str,flags:int,rect:list<float>>>>>					Interiors.__init__: {} (lazy in rooms())	roundtrip	building -> per-floor room layouts PORT: pure cache: layout(type,floors,cap,residents) is deterministic
+sim.interiors._res	stored	always	opt<nd<i8,1>>	[sim.world.n_b]		count	None = not yet computed	Interiors.__init__: None (lazy in residents())	roundtrip	residents per building (bincount of H.home) PORT: pure cache: rebuildable from sim.H.home (constant after population)
+sim.evacuation	object	always	obj<zombiesim.evacuation.Evacuation>							
+sim.evacuation.sim	alias	always	alias<sim>							
+sim.evacuation.rng	stored	always	rng					Evacuation.__init__: default_rng([seed,89])	roundtrip	off-map fates stream
+sim.evacuation.queue	stored	always	list<tuple<int,str,int,int>>			tick, kind, id, tick		Evacuation.__init__: []	roundtrip	heapq of (due tick, turn|report|return, person, left tick) PORT: heap invariant order must be kept exactly (ties break on kind str then person)
+sim.evacuation.closed	stored	always	dict<str,int>			tick		Evacuation.__init__: {}	roundtrip	exit name -> tick it reopens
+sim.evacuation.screen_until	stored	always	int			tick	-1 = never screened	Evacuation.__init__: -1	roundtrip	exits screen the infected until this tick
+sim.evacuation.held	stored	always	dict<int,int>			tick	+t = caught by screening until t; -t = screened and passed for window t	Evacuation.__init__: {}	roundtrip	infected traveller -> screening result for the current window
+sim.evacuation.returned	stored	always	set<int>		person			Evacuation.__init__: set()	roundtrip	escapees who came back into the county PORT: membership only
+sim.evacuation.rest_until	stored	always	dict<int,int>			tick		Evacuation.__init__: {}	roundtrip	returned person -> tick before which they will not leave again
+sim.evacuation.incidents	stored	always	int			count		Evacuation.__init__: 0	roundtrip	outbreaks reported along evacuation routes
+sim.evacuation.pressure	stored	always	float			0-1		Evacuation.__init__: 0.0	roundtrip	outside stress added by route incidents
+sim.evacuation.departures	stored	always	dict<int,tuple<int,str,vtuple<int>>>			tick		Evacuation.__init__: {}	roundtrip	escapee -> (tick left, exit name, travelling party) PORT: walked reversed in _report (insertion order matters; re-leaving keeps the key's old position)
+sim.util	object	always	obj<zombiesim.utilities.Utilities>							
+sim.util.sim	alias	always	alias<sim>							
+sim.util.oc	alias	always	alias<sim.cfg['outside']>							
+sim.util.pc	alias	always	alias<sim.cfg['power']>							
+sim.util.wc	alias	always	alias<sim.cfg['water']>							
+sim.util.rng	stored	always	rng					Utilities.__init__: default_rng([seed,55])	roundtrip	utilities stream PORT: init draws: presence choice (if auto), first storm, operator pick
+sim.util.tph	stored	always	int			ticks		Utilities.__init__: round(60/sim.dt_min)	roundtrip	ticks per hour PORT: derivable from cfg.run.tick_minutes
+sim.util.mode	stored	always	str			enum model|collapse		cfg.outside.mode	roundtrip	outside model or old fixed collapse timers PORT: derivable from cfg
+sim.util.phase_at	stored	always	list<float>	[4]		0-1		cfg.outside strained_at/blackouts_at/grid_fails_at (0.0 first)	roundtrip	stress thresholds of the 4 outside phases PORT: derivable from cfg
+sim.util.presence	stored	always	float			0-1		cfg.outside.presence, or rng [seed,55] choice over presence_odds when auto	roundtrip	how far the virus is loose beyond the county
+sim.util.stress	stored	always	float			0-1		Utilities.__init__: 0.0	roundtrip	how hard the rest of Texas is struggling
+sim.util.phase	stored	always	int			index into PHASES		Utilities.__init__: 0	roundtrip	outside phase: contained/strained/emergency/collapse
+sim.util.grid_up	stored	always	bool			flag		Utilities.__init__: True	roundtrip	state grid still up
+sim.util.grid_down_tick	stored	always	opt<int>			tick	None = grid never went down	Utilities.__init__: None	roundtrip	tick the grid went down for good
+sim.util._over_since	stored	always	opt<int>			tick	None = stress below grid_fails_at	Utilities.__init__: None	roundtrip	since when stress has held above grid_fails_at
+sim.util._blackouts_logged	stored	always	bool			flag		Utilities.__init__: False	roundtrip	rolling blackouts event logged once
+sim.util._announced	stored	always	bool			flag		Utilities.__init__: False	roundtrip	outside radio note logged once after the alert
+sim.util.cell	stored	always	float			m		cfg.power.feeder_km * 1000	roundtrip	feeder square size PORT: derivable from cfg
+sim.util.nxc	stored	always	int			count		Utilities.__init__: int(world.width // cell) + 1	roundtrip	feeder squares per map row PORT: derivable from world and cfg
+sim.util.keys	stored	always	nd<i8,1>	[sim.util.nf]		id		Utilities.__init__: np.unique of building feeder keys (row*nxc+col)	roundtrip	sorted feeder square keys PORT: pure cache: rebuildable from world.b x/y and cfg.power.feeder_km
+sim.util.b_feeder	stored	always	nd<i8,1>	[sim.world.n_b]		id		Utilities.__init__: np.unique return_inverse	roundtrip	feeder index of each building PORT: pure cache (dtype intp = int64 on 64-bit)
+sim.util.nf	stored	always	int			count		Utilities.__init__: len(keys)	roundtrip	number of feeders PORT: derivable: len(sim.util.keys)
+sim.util.f_x	stored	always	nd<f8,1>	[sim.util.nf]		m		Utilities.__init__: feeder square centres from keys	roundtrip	feeder centre x PORT: pure cache: derivable from keys, nxc, cell
+sim.util.f_y	stored	always	nd<f8,1>	[sim.util.nf]		m		Utilities.__init__: feeder square centres from keys	roundtrip	feeder centre y PORT: pure cache: derivable from keys, nxc, cell
+sim.util.f_nb	stored	always	nd<i8,1>	[sim.util.nf]		count		Utilities.__init__: bincount(b_feeder)	roundtrip	buildings on each feeder PORT: pure cache: derivable from b_feeder
+sim.util.f_on	stored	always	nd<b1,1>	[sim.util.nf]		flag		Utilities.__init__: ones	roundtrip	feeder line intact
+sim.util.f_shed	stored	always	nd<b1,1>	[sim.util.nf]		flag		Utilities.__init__: zeros	roundtrip	feeder shed in a rolling blackout this hour
+sim.util.f_ready	stored	always	nd<i8,1>	[sim.util.nf]		tick	0 = never faulted	Utilities.__init__: zeros	roundtrip	earliest tick a crew can have the feeder fixed
+sim.util.f_cause	stored	always	list<str>	[sim.util.nf]		text	'' = never faulted	Utilities.__init__: [''] * nf	roundtrip	cause of each feeder's last fault PORT: write-only: never read by the engine
+sim.util.f_zombies	stored	always	nd<i4,1>	[sim.util.nf]		count		Utilities.__init__: zeros	roundtrip	free dead per feeder at the last hourly count PORT: scratch: recomputed in _hourly just before its only read (_repairs)
+sim.util.b_power	stored	always	nd<b1,1>	[sim.world.n_b]		flag		Utilities.__init__: ones	roundtrip	building has grid power PORT: recomputed only hourly from grid_up/f_on/f_shed, so stale vs f_on between hours (e.g. on_crash): keep stored
+sim.util.outages	stored	always	list<list<opt<union<int,str>>>>			[feeder id, tick, tick, text]	feeder -1 = whole grid; t1 None = still open	Utilities.__init__: []	roundtrip	[feeder, t0, t1, cause] outage log for the viewer PORT: inventory type wrong: grid outage and summary(final) append t1 = None
+sim.util._open	stored	always	dict<int,tuple<int,str>>			tick		Utilities.__init__: {}	roundtrip	open outage: feeder -> (t0, cause) PORT: walked in insertion order when the grid goes down (outages append order)
+sim.util.next_storm	stored	always	int			tick		Utilities.__init__: rng [seed,55] exponential(cfg.power.storm_every_days)	roundtrip	tick of the next thunderstorm
+sim.util.repairs	stored	always	int			count		Utilities.__init__: 0	roundtrip	feeder repairs made
+sim.util.faults	stored	always	int			count		Utilities.__init__: 0	roundtrip	feeder faults
+sim.util.plant	stored	always	int		building	id		Utilities._find_plant: world.pois water_plant, else nearest factory/office/store to the lake by the seat	roundtrip	water treatment plant building PORT: _find_plant also writes world.pois and world.b_names at init
+sim.util.f_critical	stored	always	nd<b1,1>	[sim.util.nf]		flag		Utilities.__init__: feeders of pois water_plant and hospital	roundtrip	feeder serves the water plant or hospital PORT: pure cache: derivable from world.pois and b_feeder
+sim.util.operators	stored	always	nd<i8,1>		person	id		Utilities._hire_operators: rng [seed,55] choice, sorted	roundtrip	water plant operators PORT: length is min(cfg.water.operators, eligible people), 6 by default but can be fewer; _hire_operators also writes H.job/work/shift
+sim.util.op_quit	stored	always	nd<b1,1>	[#sim.util.operators]		flag		Utilities.__init__: zeros	roundtrip	operator has stopped coming in
+sim.util.plant_fuel	stored	always	float			hours		cfg.water.plant_gen_hours	roundtrip	diesel left for the plant generator
+sim.util.plant_on_gen	stored	always	bool			flag		Utilities.__init__: False	roundtrip	plant running on its generator
+sim.util.plant_running	stored	always	bool			flag		Utilities.__init__: True	roundtrip	water plant running
+sim.util.plant_why	stored	always	str			text	'' = running	Utilities.__init__: ''	roundtrip	why the plant is stopped PORT: write-only for the engine (never read)
+sim.util.outside_staff	stored	always	bool			flag		Utilities.__init__: False	roundtrip	the state is sending operators in under escort
+sim.util.last_delivery	stored	always	int			tick	0 = none yet	Utilities.__init__: 0	roundtrip	tick of the last fuel delivery
+sim.util.deliveries	stored	always	int			count		Utilities.__init__: 0	roundtrip	fuel deliveries made
+sim.util.storage	stored	always	float			hours		cfg.water.storage_hours	roundtrip	water left in the towers
+sim.util.water_on	stored	always	bool			flag		Utilities.__init__: True	roundtrip	town taps have pressure
+sim.util.water_fail_tick	stored	always	opt<int>			tick	None = water never failed	Utilities.__init__: None	roundtrip	tick the town water first failed
+sim.util.water_back	stored	always	int			count		Utilities.__init__: 0	roundtrip	times the water came back on
+sim.util.water_off	stored	always	list<list<opt<int>>>			tick	t1 None = still off	Utilities.__init__: []	roundtrip	[t0, t1] spans with dry taps
+sim.util.daily	stored	always	list<struct<day:int,stress:float,grid:bool,powered:float,water:bool,plant:bool,fuel:float,operators:int>>					Utilities.__init__: []	roundtrip	one record per day of the outside and the utilities PORT: output log only
+sim._dry	stored	always	dict<int,dict<int,int>>			tick		Sim.__init__: {}	roundtrip	person -> {building: tick} where they found nothing to take PORT: never pruned (stale entries filtered on read)
+sim.supplies	object	always	obj<zombiesim.supplies.Supplies>							
+sim.supplies.sim	alias	always	alias<sim>							
+sim.supplies.rng	stored	always	rng					Supplies.__init__: default_rng([seed,77])	roundtrip	supplies stream (shopping order)
+sim.supplies.shops	stored	always	nd<i8,1>		building	id		Supplies.__init__: food-shop buildings (FOOD_SHOPS types) with food > 0	roundtrip	shops that restock PORT: pure cache of world at init (food>0 at construction)
+sim.supplies.shelf_food	stored	always	nd<f8,1>	[#sim.supplies.shops]		person-days		Supplies.__init__: world.b food at shops (copy)	roundtrip	normal food stock of each shop PORT: copy of world.b food at init; not derivable after world.b changes
+sim.supplies.shelf_water	stored	always	nd<f8,1>	[#sim.supplies.shops]		person-days		Supplies.__init__: world.b water at shops (copy)	roundtrip	normal water stock of each shop PORT: copy of world.b water at init
+sim.supplies.pharm	stored	always	nd<i8,1>		building	id		Supplies.__init__: pharmacies with chronic > 0	roundtrip	pharmacies that restock
+sim.supplies.shelf_chronic	stored	always	nd<f8,1>	[#sim.supplies.pharm]		days of medication		Supplies.__init__: world.b chronic at pharmacies (copy)	roundtrip	normal prescription stock PORT: copy of world.b chronic at init
+sim.supplies.shop_tree	rebuilt	always	cKDTree					Supplies: cKDTree over the buildings	test_rebuilt_indexes_answer_alike	KD-tree over the shops' building coordinates (Supplies.__init__); KD-tree over the shops' building coordinates PORT: is None when there are no shops (type should allow opt)
+sim.supplies.pharm_tree	rebuilt	always	cKDTree					Supplies: cKDTree over the buildings	test_rebuilt_indexes_answer_alike	KD-tree over the pharmacies' building coordinates (Supplies.__init__); KD-tree over the pharmacies' building coordinates PORT: is None when there are no pharmacies (type should allow opt)
+sim.supplies.empty	stored	always	nd<b1,1>	[#sim.supplies.shops]		flag		Supplies.__init__: zeros	roundtrip	shop already logged as stripped
+sim.supplies.level	stored	always	float			0-1		Supplies.__init__: 1.0	roundtrip	how well trucks get through (last daily)
+sim.supplies.bought	stored	always	float			person-days		Supplies.__init__: 0.0	roundtrip	food bought by homes in total
+sim.supplies.days	stored	always	list<tuple<int,float,int,int>>			day, 0-1, person-days, person-days		Supplies.__init__: []	roundtrip	(day, level, restocked, bought) per day PORT: output log only
+sim.recovery	object	always	obj<zombiesim.recovery.Recovery>							
+sim.recovery.sim	alias	always	alias<sim>							
+sim.recovery.rng	stored	always	rng					Recovery.__init__: default_rng([seed,91])	roundtrip	recovery stream
+sim.recovery.on_tick	stored	always	int			tick	-1 = no all-clear yet	Recovery.__init__: -1	roundtrip	tick the state called the all-clear
+sim.recovery.calm_days	stored	always	int			count		Recovery.__init__: 0	roundtrip	calm days in a row toward the all-clear
+sim.recovery.swept	stored	always	int			count		Recovery.__init__: 0	roundtrip	free dead put down by the guard
+sim.recovery.houses	stored	always	int			count		Recovery.__init__: 0	roundtrip	shut-in dead put down by the guard
+sim.recovery.treated	stored	always	int			count		Recovery.__init__: 0	roundtrip	infected wounds treated by relief
+sim.recovery.stood_down	stored	always	int			count		Recovery.__init__: 0	roundtrip	enclaves that stood down
+sim.restore	object	always	obj<zombiesim.restore.Restore>							
+sim.restore.sim	alias	always	alias<sim>							
+sim.restore.on	stored	always	bool			flag		cfg.restore.on	roundtrip	restoring breached buildings is enabled PORT: derivable from cfg
+sim.restore.min_hands	stored	always	int			count		cfg.restore.min_hands	roundtrip	grown-ups needed inside PORT: derivable from cfg
+sim.restore.min_skill	stored	always	float			0-10 scale		cfg.restore.min_skill	roundtrip	mechanic skill the lead needs PORT: derivable from cfg
+sim.restore.min_food_days	stored	always	float			days		cfg.restore.min_food_days	roundtrip	food per person needed to stay and work PORT: derivable from cfg
+sim.restore.hours	stored	always	int			hours		cfg.restore.hours	roundtrip	length of the work PORT: derivable from cfg; used as hours*12 ticks (assumes 5-min ticks)
+sim.restore.cooldown	stored	always	int			ticks		cfg.restore.cooldown_days * 288	roundtrip	wait after a failed try PORT: derivable from cfg; hardcodes 288 ticks/day (ignores run.tick_minutes)
+sim.restore.p_base	stored	always	float			0-1		cfg.restore.p_base	roundtrip	success chance at min_skill PORT: derivable from cfg
+sim.restore.p_per_skill	stored	always	float			0-1		cfg.restore.p_per_skill	roundtrip	extra success chance per skill point PORT: derivable from cfg
+sim.restore.hp_frac	stored	always	float			0-1		cfg.restore.hp_frac	roundtrip	wall strength after repair, share of original PORT: derivable from cfg
+sim.restore.jobs	stored	always	dict<int,struct<t0:int,lead:int,crew:list<int>>>			tick		Restore.__init__: {}	roundtrip	building -> repair under way (start tick, lead, crew) PORT: walked in insertion order in hourly (rng draw order)
+sim.restore.tried	stored	always	dict<int,int>			tick		Restore.__init__: {}	roundtrip	building -> tick of the last failed try
+sim.restore.rng	stored	always	rng					Restore.__init__: default_rng([seed,41])	roundtrip	restore stream
+sim.restore.done	stored	always	int			count		Restore.__init__: 0	roundtrip	buildings restored
+sim.restore.failed	stored	always	int			count		Restore.__init__: 0	roundtrip	failed repair attempts
+sim.patient_zero	stored	always	int		person	id		Sim._seed_outbreak: int(hosp["patient_zero"]) (population.generate rng [seed,22])	roundtrip	the first infected person PORT: duplicate of hosp["patient_zero"]; set even when run.outbreak is false

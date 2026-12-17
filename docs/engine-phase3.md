@@ -16,6 +16,9 @@ here claims a whole-engine speed-up.
   Python 3.13.18, NumPy 2.5.3, SciPy 1.18.1 and Rust 1.97.0. Every run is single-threaded
   with `OPENBLAS_NUM_THREADS=1`.
 
+Milestone B1 (the county at tick zero, read and written by Rust) is written up in
+[engine-phase3-b1.md](engine-phase3-b1.md).
+
 ## Status
 
 | Item | Status |
