@@ -11,6 +11,7 @@ pub mod fixture;
 pub mod geo;
 pub mod init;
 pub mod npz;
+pub mod pop;
 pub mod replay;
 pub mod rng;
 pub mod roads;

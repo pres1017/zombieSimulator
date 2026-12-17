@@ -1,0 +1,296 @@
+# Reviewed display supplement for the native name tables (B3b.1). UTF-8, tab separated.
+# surname KEY DISPLAY          census key (capitals, no punctuation) -> readable form, always
+# given KEY DISPLAY            same for given names
+# accent BASE VARIANT TRAD P   a family/person of naming tradition TRAD (hispanic|api) spells BASE as VARIANT with probability P
+# compound TRAD SEX FIRST FULL W   a TRAD person whose drawn given name is FIRST may carry FULL (weight W among FIRST's compounds)
+# nick GIVEN PREFERRED         a namesake's preferred name, to tell parent and child apart
+surname	DANGELO	D'Angelo
+surname	DEJESUS	De Jesus
+surname	DELACERDA	De la Cerda
+surname	DELACRUZ	De la Cruz
+surname	DELAFUENTE	De la Fuente
+surname	DELAGARZA	De la Garza
+surname	DELAGRANGE	DeLagrange
+surname	DELAHOYA	De la Hoya
+surname	DELAO	De la O
+surname	DELAPAZ	De la Paz
+surname	DELAPENA	De la Pena
+surname	DELARA	De Lara
+surname	DELAROCHA	De la Rocha
+surname	DELAROSA	De la Rosa
+surname	DELATORRE	De la Torre
+surname	DELATRINIDAD	De la Trinidad
+surname	DELAVEGA	De la Vega
+surname	DELEON	De Leon
+surname	DELOSREYES	De los Reyes
+surname	DELOSSANTOS	De los Santos
+surname	DELUNA	De Luna
+surname	DEVILLE	DeVille
+surname	DIAMICO	D'Amico
+surname	DUBOIS	DuBois
+surname	DUBOSE	DuBose
+surname	LAFAYETTE	LaFayette
+surname	LAFLEUR	LaFleur
+surname	LAROSE	LaRose
+surname	LEBLANC	LeBlanc
+surname	LEFEVRE	LeFevre
+surname	MACDONALD	MacDonald
+surname	MACKENZIE	MacKenzie
+surname	OBRIEN	O'Brien
+surname	OBRYANT	O'Bryant
+surname	OCONNELL	O'Connell
+surname	OCONNOR	O'Connor
+surname	ODANIEL	O'Daniel
+surname	ODONNELL	O'Donnell
+surname	OHARA	O'Hara
+surname	OKEEFE	O'Keefe
+surname	OLEARY	O'Leary
+surname	OMALLEY	O'Malley
+surname	ONEAL	O'Neal
+surname	ONEALL	O'Neall
+surname	ONEIL	O'Neil
+surname	ONEILL	O'Neill
+surname	OQUINN	O'Quinn
+surname	OROURKE	O'Rourke
+surname	OSHEA	O'Shea
+surname	OSULLIVAN	O'Sullivan
+surname	STCLAIR	St. Clair
+surname	STJOHN	St. John
+surname	STPIERRE	St. Pierre
+surname	VANBUREN	Van Buren
+surname	VANCLEAVE	Van Cleave
+surname	VANDYKE	Van Dyke
+surname	VANHORN	Van Horn
+surname	VANZANDT	Van Zandt
+given	DAJUAN	DaJuan
+given	DEANDRE	DeAndre
+given	DEANGELO	DeAngelo
+given	DEJUAN	DeJuan
+given	DEMARCUS	DeMarcus
+given	DESHAUN	DeShaun
+given	DESHAWN	DeShawn
+given	DEWAYNE	DeWayne
+given	DONTAE	DonTae
+given	JAMARCUS	JaMarcus
+given	JAQUAN	JaQuan
+given	KEISHA	Keisha
+given	LAKEISHA	LaKeisha
+given	LAQUITA	LaQuita
+given	LASHAWN	LaShawn
+given	LASHONDA	LaShonda
+given	LATASHA	LaTasha
+given	LATONYA	LaTonya
+given	LATOYA	LaToya
+accent	Garcia	García	hispanic	0.4
+accent	Rodriguez	Rodríguez	hispanic	0.4
+accent	Martinez	Martínez	hispanic	0.4
+accent	Hernandez	Hernández	hispanic	0.4
+accent	Lopez	López	hispanic	0.4
+accent	Gonzalez	González	hispanic	0.4
+accent	Perez	Pérez	hispanic	0.4
+accent	Sanchez	Sánchez	hispanic	0.4
+accent	Ramirez	Ramírez	hispanic	0.4
+accent	Gomez	Gómez	hispanic	0.4
+accent	Diaz	Díaz	hispanic	0.4
+accent	Jimenez	Jiménez	hispanic	0.4
+accent	Gutierrez	Gutiérrez	hispanic	0.4
+accent	Alvarez	Álvarez	hispanic	0.35
+accent	Dominguez	Domínguez	hispanic	0.4
+accent	Vazquez	Vázquez	hispanic	0.4
+accent	Mendez	Méndez	hispanic	0.4
+accent	Fernandez	Fernández	hispanic	0.4
+accent	Suarez	Suárez	hispanic	0.4
+accent	Munoz	Muñoz	hispanic	0.75
+accent	Nunez	Núñez	hispanic	0.7
+accent	Pena	Peña	hispanic	0.75
+accent	Ordonez	Ordóñez	hispanic	0.6
+accent	Trevino	Treviño	hispanic	0.6
+accent	Cantu	Cantú	hispanic	0.35
+accent	Duran	Durán	hispanic	0.35
+accent	Rincon	Rincón	hispanic	0.4
+accent	Calderon	Calderón	hispanic	0.4
+accent	Chavez	Chávez	hispanic	0.35
+accent	Leon	León	hispanic	0.35
+accent	Benitez	Benítez	hispanic	0.4
+accent	Saenz	Sáenz	hispanic	0.35
+accent	Galvez	Gálvez	hispanic	0.4
+accent	Rios	Ríos	hispanic	0.35
+accent	Baez	Báez	hispanic	0.4
+accent	Beltran	Beltrán	hispanic	0.4
+accent	Galvan	Galván	hispanic	0.35
+accent	Guzman	Guzmán	hispanic	0.35
+accent	Quinones	Quiñones	hispanic	0.7
+accent	Montano	Montaño	hispanic	0.6
+accent	Zuniga	Zúñiga	hispanic	0.65
+accent	Saldana	Saldaña	hispanic	0.65
+accent	Castaneda	Castañeda	hispanic	0.65
+accent	Patino	Patiño	hispanic	0.6
+accent	Ibanez	Ibáñez	hispanic	0.6
+accent	Yanez	Yáñez	hispanic	0.6
+accent	Nino	Niño	hispanic	0.6
+accent	Avila	Ávila	hispanic	0.3
+accent	Marin	Marín	hispanic	0.35
+accent	Velazquez	Velázquez	hispanic	0.4
+accent	Marquez	Márquez	hispanic	0.4
+accent	Aleman	Alemán	hispanic	0.35
+accent	Bermudez	Bermúdez	hispanic	0.4
+accent	Carrion	Carrión	hispanic	0.4
+accent	Concepcion	Concepción	hispanic	0.4
+accent	Diez	Díez	hispanic	0.35
+accent	Godinez	Godínez	hispanic	0.4
+accent	Paez	Páez	hispanic	0.4
+accent	Tellez	Téllez	hispanic	0.4
+accent	Valdes	Valdés	hispanic	0.4
+accent	De la Pena	De la Peña	hispanic	0.75
+accent	Jose	José	hispanic	0.45
+accent	Maria	María	hispanic	0.45
+accent	Jesus	Jesús	hispanic	0.45
+accent	Ramon	Ramón	hispanic	0.45
+accent	Ruben	Rubén	hispanic	0.45
+accent	Raul	Raúl	hispanic	0.45
+accent	Ivan	Iván	hispanic	0.4
+accent	Sebastian	Sebastián	hispanic	0.4
+accent	Julian	Julián	hispanic	0.35
+accent	Adrian	Adrián	hispanic	0.35
+accent	Joaquin	Joaquín	hispanic	0.45
+accent	Andres	Andrés	hispanic	0.45
+accent	Martin	Martín	hispanic	0.4
+accent	Sofia	Sofía	hispanic	0.4
+accent	Lucia	Lucía	hispanic	0.4
+accent	Angel	Ángel	hispanic	0.35
+accent	Hector	Héctor	hispanic	0.4
+accent	Oscar	Óscar	hispanic	0.3
+accent	Cesar	César	hispanic	0.4
+accent	Victor	Víctor	hispanic	0.35
+accent	Veronica	Verónica	hispanic	0.35
+accent	Simon	Simón	hispanic	0.4
+accent	Tomas	Tomás	hispanic	0.45
+accent	Nicolas	Nicolás	hispanic	0.4
+accent	Matias	Matías	hispanic	0.45
+accent	Elias	Elías	hispanic	0.35
+accent	Valentin	Valentín	hispanic	0.4
+accent	Agustin	Agustín	hispanic	0.45
+accent	Efrain	Efraín	hispanic	0.45
+accent	German	Germán	hispanic	0.45
+accent	Dario	Darío	hispanic	0.4
+accent	Ines	Inés	hispanic	0.45
+accent	Belen	Belén	hispanic	0.45
+accent	Monica	Mónica	hispanic	0.3
+accent	Angela	Ángela	hispanic	0.25
+accent	Rocio	Rocío	hispanic	0.5
+accent	Maria Jose	María José	hispanic	0.5
+accent	Jose Luis	José Luis	hispanic	0.5
+accent	Jose Angel	José Ángel	hispanic	0.5
+accent	Juan Jose	Juan José	hispanic	0.5
+accent	Maria Fernanda	María Fernanda	hispanic	0.5
+accent	Maria Guadalupe	María Guadalupe	hispanic	0.5
+accent	Ana Sofia	Ana Sofía	hispanic	0.45
+accent	Maria Elena	María Elena	hispanic	0.5
+accent	Maria Isabel	María Isabel	hispanic	0.5
+accent	Ana Lucia	Ana Lucía	hispanic	0.45
+accent	Miguel Angel	Miguel Ángel	hispanic	0.5
+accent	Jose Antonio	José Antonio	hispanic	0.5
+accent	Jose Manuel	José Manuel	hispanic	0.5
+accent	Luis Angel	Luis Ángel	hispanic	0.45
+accent	Maria Del Carmen	María del Carmen	hispanic	0.6
+accent	Maria De Jesus	María de Jesús	hispanic	0.6
+accent	Rene	René	hispanic	0.4
+accent	Noe	Noé	hispanic	0.45
+accent	Moises	Moisés	hispanic	0.45
+accent	Jonas	Jonás	hispanic	0.3
+accent	Aaron	Aarón	hispanic	0.3
+accent	Fabian	Fabián	hispanic	0.4
+accent	Damian	Damián	hispanic	0.4
+accent	Cristian	Cristián	hispanic	0.15
+accent	Saul	Saúl	hispanic	0.4
+accent	Nguyen	Nguyễn	api	0.2
+accent	Tran	Trần	api	0.2
+accent	Le	Lê	api	0.2
+accent	Pham	Phạm	api	0.2
+accent	Huynh	Huỳnh	api	0.2
+accent	Hoang	Hoàng	api	0.2
+accent	Vo	Võ	api	0.2
+accent	Dang	Đặng	api	0.2
+accent	Bui	Bùi	api	0.2
+accent	Do	Đỗ	api	0.2
+accent	Ho	Hồ	api	0.2
+accent	Ngo	Ngô	api	0.2
+accent	Duong	Dương	api	0.2
+accent	Ly	Lý	api	0.2
+accent	Vu	Vũ	api	0.2
+accent	Dinh	Đinh	api	0.2
+accent	Truong	Trương	api	0.2
+accent	Doan	Đoàn	api	0.2
+compound	hispanic	F	Maria	Maria Jose	6
+compound	hispanic	F	Maria	Maria Fernanda	5
+compound	hispanic	F	Maria	Maria Guadalupe	4
+compound	hispanic	F	Maria	Maria Elena	3
+compound	hispanic	F	Maria	Maria Isabel	2
+compound	hispanic	F	Maria	Maria Del Carmen	1
+compound	hispanic	F	Maria	Maria De Jesus	1
+compound	hispanic	F	Maria	Maria Luisa	1
+compound	hispanic	F	Maria	Maria Teresa	1
+compound	hispanic	F	Ana	Ana Sofia	6
+compound	hispanic	F	Ana	Ana Lucia	5
+compound	hispanic	F	Ana	Ana Maria	4
+compound	hispanic	F	Ana	Ana Karen	3
+compound	hispanic	F	Ana	Ana Laura	2
+compound	hispanic	M	Jose	Jose Luis	6
+compound	hispanic	M	Jose	Jose Angel	5
+compound	hispanic	M	Jose	Jose Antonio	4
+compound	hispanic	M	Jose	Jose Manuel	3
+compound	hispanic	M	Jose	Jose Juan	2
+compound	hispanic	M	Jose	Jose Guadalupe	1
+compound	hispanic	M	Jose	Jose Alberto	1
+compound	hispanic	M	Juan	Juan Carlos	6
+compound	hispanic	M	Juan	Juan Pablo	5
+compound	hispanic	M	Juan	Juan Manuel	4
+compound	hispanic	M	Juan	Juan Jose	3
+compound	hispanic	M	Juan	Juan Antonio	2
+compound	hispanic	M	Luis	Luis Fernando	6
+compound	hispanic	M	Luis	Luis Angel	5
+compound	hispanic	M	Luis	Luis Miguel	4
+compound	hispanic	M	Luis	Luis Alberto	3
+compound	hispanic	M	Miguel	Miguel Angel	6
+compound	hispanic	M	Jesus	Jesus Manuel	6
+compound	hispanic	M	Jesus	Jesus Antonio	5
+nick	Anthony	Tony
+nick	Antonio	Toño
+nick	Barbara	Barbie
+nick	Carlos	Carlitos
+nick	Charles	Charlie
+nick	Christopher	Chris
+nick	Daniel	Danny
+nick	David	Davey
+nick	Deborah	Debbie
+nick	Donald	Donnie
+nick	Edward	Eddie
+nick	Elizabeth	Libby
+nick	Francisco	Paco
+nick	Gary	G.J.
+nick	James	Jimmy
+nick	Jennifer	Jenny
+nick	Jesus	Chuy
+nick	John	Johnny
+nick	Jose	Pepe
+nick	Joseph	Joey
+nick	Juan	Juanito
+nick	Katherine	Katie
+nick	Kenneth	Kenny
+nick	Larry	L.J.
+nick	Linda	Lindy
+nick	Luis	Luisito
+nick	Manuel	Manny
+nick	Margaret	Peggy
+nick	Maria	Mari
+nick	Mary	Molly
+nick	Matthew	Matt
+nick	Michael	Mikey
+nick	Patricia	Patty
+nick	Richard	Rick
+nick	Robert	Bobby
+nick	Ronald	Ronnie
+nick	Steven	Stevie
+nick	Susan	Susie
+nick	Thomas	Tommy
+nick	William	Will

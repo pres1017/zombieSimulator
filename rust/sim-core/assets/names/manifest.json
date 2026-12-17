@@ -1,0 +1,53 @@
+{
+ "schema": "zsim-name-tables",
+ "version": 1,
+ "cohorts": "pending",
+ "decades": [
+  1920,
+  1930,
+  1940,
+  1950,
+  1960,
+  1970,
+  1980,
+  1990,
+  2000,
+  2010,
+  2020
+ ],
+ "groups": [
+  "white_nh",
+  "black_nh",
+  "aian_nh",
+  "api_nh",
+  "multi_nh",
+  "hispanic"
+ ],
+ "given_rows": 5200,
+ "surname_rows": 9000,
+ "sources": {
+  "census_first_sex": {
+   "file": "Names2020_FirstNames_Sex.xlsx",
+   "sha256": "b763374b9b0ea4a9496f8563721312e8572e5a45136d34244db9ffba666c3326",
+   "edition": "2020 Census, Frequently Occurring First Names by Sex"
+  },
+  "census_first_race": {
+   "file": "Names2020_FirstNames_RaceHispanic.xlsx",
+   "sha256": "881e092953c2eac345c4d4adea8df14fab2c892c1046231e2d9be3cd23850033",
+   "edition": "2020 Census, Frequently Occurring First Names by Race and Hispanic Origin"
+  },
+  "census_last_race": {
+   "file": "Names2020_LastNames_RaceHispanic.xlsx",
+   "sha256": "2e773c7edd934bb340b09be46e5d991b74a65cd63f547c94f80b6e233db462b3",
+   "edition": "2020 Census, Frequently Occurring Last Names by Race and Hispanic Origin"
+  },
+  "supplement": {
+   "file": "rust/sim-core/assets/names/supplement.tsv",
+   "sha256": "5a4950b07e95c0d952c86b7e82d27b771b6616c60b991401dbac7ca97ed97cda"
+  }
+ },
+ "outputs": {
+  "given.tsv": "05be740b8bf0c6b753dbe27cb980c08d336c7e02340a6a97ad8489edfc7db0db",
+  "surnames.tsv": "7b044b09ddcace3996ef66c7669f4d47b727d0af8ac86a490bbede1d4056f1e7"
+ }
+}
