@@ -100,7 +100,44 @@ impl Trace {
         if t.blocked0.len() != t.roads.n_edges() {
             bail!("blocked0 has {} entries for {} edges", t.blocked0.len(), t.roads.n_edges());
         }
+        t.validate()?;
         Ok(t)
+    }
+
+    /// Every call names a known op, and nodes, edges and recorded paths inside the graph.
+    pub fn validate(&self) -> Result<()> {
+        let (n_nodes, n_edges) = (self.roads.n_nodes() as i64, self.roads.n_edges() as i64);
+        for k in 0..self.op.len() {
+            let (a, b) = (self.a[k] as i64, self.b[k] as i64);
+            let ok = match self.op[k] {
+                OP_PATH => {
+                    let (off, len) = (self.path_off[k], self.path_len[k] as i64);
+                    (0..n_nodes).contains(&a)
+                        && (0..n_nodes).contains(&b)
+                        && (len == -1
+                            || (len >= 0
+                                && off >= 0
+                                && off.checked_add(len).is_some_and(|e| e <= self.path_nodes.len() as i64)))
+                }
+                OP_DISTANCE => (0..n_nodes).contains(&a) && (0..n_nodes).contains(&b),
+                OP_BLOCK => (0..n_edges).contains(&a),
+                OP_CAPACITY => a >= 0,
+                OP_TICK => true,
+                o => bail!("call {k}: unknown op {o}"),
+            };
+            if !ok {
+                bail!(
+                    "call {k}: op {} with a={} b={} is out of range for this graph",
+                    self.op[k],
+                    self.a[k],
+                    self.b[k]
+                );
+            }
+        }
+        if self.path_nodes.iter().any(|&v| v < 0 || v as i64 >= n_nodes) {
+            bail!("path_nodes holds a node outside the graph");
+        }
+        Ok(())
     }
 
     /// The op index of the marker for `tick`.
@@ -158,7 +195,8 @@ pub struct Mismatch {
     pub tick: Option<i32>,
     pub request: Request,
     pub want: Answer,
-    pub got: Answer,
+    /// `None`: the call was never answered.
+    pub got: Option<Answer>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -222,7 +260,7 @@ pub fn replay(trace: &Trace, router: &mut Router, opt: &Options) -> Outcome {
                 let mut end = k;
                 batch.clear();
                 while end < trace.op.len() && matches!(trace.op[end], OP_PATH | OP_DISTANCE) {
-                    batch.push(trace.request(end).unwrap());
+                    batch.push(trace.request(end).expect("Trace::load checked the ops"));
                     end += 1;
                 }
                 for (i, a) in router.answer_batch(&batch).into_iter().enumerate() {
@@ -232,7 +270,7 @@ pub fn replay(trace: &Trace, router: &mut Router, opt: &Options) -> Outcome {
                 k = end;
             }
             _ => {
-                let req = trace.request(k).unwrap();
+                let req = trace.request(k).expect("Trace::load checked the ops");
                 let s0 = router.stats.searches;
                 let got = match req {
                     Request::Path { src, dest, drive, max_nodes } => {
@@ -277,9 +315,12 @@ pub fn first_mismatch(trace: &Trace, answers: &[Option<Answer>], start: usize) -
             Request::Path { .. } => Answer::Path(trace.want_path(k)),
             Request::Distance { .. } => Answer::Distance(trace.dist[k]),
         };
-        let got = got.clone().unwrap_or(Answer::Path(None));
+        // a call left unanswered is a mismatch, never a match for a recorded None
+        let Some(got) = got.clone() else {
+            return Some(Mismatch { op: k, tick, request: req, want, got: None });
+        };
         if !same(&want, &got) {
-            return Some(Mismatch { op: k, tick, request: req, want, got });
+            return Some(Mismatch { op: k, tick, request: req, want, got: Some(got) });
         }
     }
     None

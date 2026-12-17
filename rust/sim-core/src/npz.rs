@@ -85,6 +85,9 @@ fn u32_at(b: &[u8], at: usize) -> Result<u32> {
 
 pub fn read_bytes(bytes: &[u8], names: &[&str]) -> Result<BTreeMap<String, NpyArray>> {
     // End of central directory: 22 bytes plus a comment of up to 64 KiB, at the end.
+    if bytes.len() < 22 {
+        bail!("zip: too short to be an .npz");
+    }
     let lo = bytes.len().saturating_sub(22 + 65_535);
     let Some(eocd) = (lo..=bytes.len().saturating_sub(22)).rev().find(|&i| bytes[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
     else {
@@ -159,21 +162,26 @@ pub fn parse_npy(b: &[u8]) -> Result<NpyArray> {
         bail!("Fortran-ordered arrays are not supported");
     }
     let shape_s = field("shape")?;
-    let Some(close) = shape_s.find(')') else { bail!("npy shape unreadable") };
-    let shape = shape_s[1..close]
+    let (Some(open_), Some(close)) = (shape_s.find('('), shape_s.find(')')) else { bail!("npy shape unreadable") };
+    if close < open_ {
+        bail!("npy shape unreadable");
+    }
+    let shape = shape_s[open_ + 1..close]
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.parse::<usize>().map_err(|_| Error::new(format!("npy shape {s:?}"))))
         .collect::<Result<Vec<_>>>()?;
-    let item = match descr.get(1..).and_then(|s| s[1..].parse::<usize>().ok()) {
+    let item = match descr.get(2..).and_then(|s| s.parse::<usize>().ok()) {
         Some(n) if descr.starts_with(['<', '|']) => n,
         _ => bail!("dtype {descr:?} not supported (only little-endian plain numbers)"),
     };
-    let n: usize = shape.iter().product();
+    let Some(n) = shape.iter().try_fold(1usize, |a, &d| a.checked_mul(d)).and_then(|n| n.checked_mul(item)) else {
+        bail!("npy shape {shape:?} too large")
+    };
     let data = &b[hstart + hlen..];
-    if data.len() != n * item {
-        bail!("npy data is {} bytes, shape {shape:?} of {descr} needs {}", data.len(), n * item);
+    if data.len() != n {
+        bail!("npy data is {} bytes, shape {shape:?} of {descr} needs {n}", data.len());
     }
     Ok(NpyArray { descr: descr.to_string(), shape, data: data.to_vec() })
 }
@@ -222,5 +230,20 @@ mod tests {
         assert_eq!(a.shape, vec![3]);
         assert_eq!(a.to_i64("x").unwrap(), vec![1, -2, 3]);
         assert!(a.to_f32("x").is_err());
+    }
+
+    #[test]
+    fn malformed_input_is_an_error_not_a_panic() {
+        assert!(read_bytes(b"PK", &["x"]).is_err());
+        assert!(read_bytes(&[0u8; 100], &["x"]).is_err());
+        for head in [
+            "{'descr': '<', 'fortran_order': False, 'shape': (3,), }",
+            "{'descr': '<i4', 'fortran_order': False, 'shape': ), }",
+        ] {
+            let mut b = b"\x93NUMPY\x01\x00".to_vec();
+            b.extend_from_slice(&(head.len() as u16).to_le_bytes());
+            b.extend_from_slice(head.as_bytes());
+            assert!(parse_npy(&b).is_err(), "{head}");
+        }
     }
 }

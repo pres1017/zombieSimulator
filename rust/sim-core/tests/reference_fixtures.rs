@@ -95,7 +95,7 @@ fn negative_control_changed_answers_are_caught() {
     let m = replay::replay(&t, &mut r, &opts(150, TreeStore::Compact, Mode::OneByOne)).first_mismatch;
     let m = m.expect("a changed route must be reported");
     assert_eq!(m.op, k);
-    assert!(matches!(m.got, Answer::Path(Some(_))));
+    assert!(matches!(m.got, Some(Answer::Path(Some(_)))));
 
     // a distance one unit in the last place off
     let mut t = load(&repo().join("tests/phase3/routing/grid_ties_c150.zsfx"));
@@ -134,4 +134,25 @@ fn hypot_matches_python() {
         let got = sim_core::router::hypot(dx[i] as f64, dy[i] as f64);
         assert_eq!(got.to_bits(), want[i].to_bits(), "pair {i}: {} {}", dx[i], dy[i]);
     }
+}
+
+/// A fixture naming an unknown call, or a node or path outside the graph, is refused.
+#[test]
+fn malformed_traces_are_refused() {
+    let path = repo().join("tests/phase3/routing/closures_c150.zsfx");
+    let t = load(&path);
+    assert!(t.validate().is_ok());
+    let k = (0..t.op.len()).find(|&k| t.op[k] == replay::OP_PATH && t.path_len[k] > 0).unwrap();
+    let mut bad = load(&path);
+    bad.op[k] = 5;
+    assert!(bad.validate().is_err(), "unknown op");
+    let mut bad = load(&path);
+    bad.a[k] = bad.roads.n_nodes() as i32;
+    assert!(bad.validate().is_err(), "node out of range");
+    let mut bad = load(&path);
+    bad.b[k] = -1;
+    assert!(bad.validate().is_err(), "negative node");
+    let mut bad = load(&path);
+    bad.path_off[k] = bad.path_nodes.len() as i64;
+    assert!(bad.validate().is_err(), "path past the end");
 }

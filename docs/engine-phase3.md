@@ -27,6 +27,7 @@ here claims a whole-engine speed-up.
 | Comparator catches a deliberately changed route, distance or search count | **pass** (Rust and Python tests) |
 | Release-build comparison with Python on the Phase 2 spike workload | **done**, below |
 | CI (`.github/workflows/phase3.yml`: fmt, clippy, Rust tests, Python fixture tests) | **pass** on GitHub for `8b8ef8d` and `9ae6044` |
+| Independent review (a separate agent, against `world.py` and SciPy's source) | **pass**: no answer-changing bugs. It replayed 400 more random graphs in 6 modes and 3 million hypot pairs, all equal. Its robustness findings are fixed: malformed fixtures and maps are refused instead of panicking or looping, an unanswered call counts as a mismatch, and `zsim replay` exits 1 when the graphs differ |
 | `sim-core` compiles for `aarch64-linux-android` and `aarch64-apple-ios` (`cargo check`) | **pass**; not built into an app, not run on a phone |
 | Seeds other than 1, severe strain, days other than 0 and 18 | untested |
 | Whole-engine timing in Rust | not applicable: only routing is ported |
@@ -331,7 +332,7 @@ What this does and doesn't say:
 
 ## Progress record (for a resumed session)
 
-- Done: everything in the Status table marked done or pass, at `9ae6044` plus this document.
+- Done: everything in the Status table marked done or pass. Benchmarks were measured at `9ae6044`; later commits only harden input checks and docs.
 - First mismatch: none. Every fixture passes, both languages.
 - Next task: review of milestone A. Nothing from milestone B has been started.
 - Scratch locations (container, not durable): a reference worktree at `/home/user/ref`

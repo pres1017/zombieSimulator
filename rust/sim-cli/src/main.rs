@@ -161,7 +161,12 @@ fn cmd_replay(args: &[String]) -> Result<u8, String> {
     let mut brief = report.clone();
     brief["per_tick_ms"] = json!(format!("{} ticks (see --json)", out.per_tick_ms.len()));
     println!("{}", serde_json::to_string_pretty(&brief).unwrap());
-    Ok(if report["answers_match"] == json!(false) || report["search_counts_match"] == json!(false) { 1 } else { 0 })
+    let graphs_ok = runs.first().is_some_and(|r| r["graphs_match"] == json!(true));
+    Ok(if report["answers_match"] == json!(false) || report["search_counts_match"] == json!(false) || !graphs_ok {
+        1
+    } else {
+        0
+    })
 }
 
 fn mismatch_json(path: &str, opt: &Options, m: &Option<replay::Mismatch>) -> Value {
@@ -172,7 +177,7 @@ fn mismatch_json(path: &str, opt: &Options, m: &Option<replay::Mismatch>) -> Val
     };
     json!({
         "op": m.op, "tick": m.tick, "kind": kind, "src": src, "dest": dest, "drive": drive,
-        "want": answer_json(&m.want), "got": answer_json(&m.got),
+        "want": answer_json(&m.want), "got": m.got.as_ref().map(answer_json),
         "replay": format!("zsim replay {path} --cache {}{}", opt.cache, m.tick.map(|t| format!(" --from-tick {t}")).unwrap_or_default()),
     })
 }

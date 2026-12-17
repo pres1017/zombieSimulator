@@ -9,7 +9,7 @@
 //!
 //! One case can't be promised: SciPy orders three or more duplicates of one edge with an
 //! unstable sort before adding them, and float addition depends on order. They are added
-//! here in edge order. No county map has duplicate directed edges (`Roads::validate` reports
+//! here in edge order. No county map has duplicate directed edges (`Roads::report` counts
 //! them), so this has no effect on any real run.
 
 /// A directed graph in CSR form; `data` holds the weights as Dijkstra reads them.

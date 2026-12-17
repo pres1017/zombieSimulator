@@ -99,13 +99,17 @@ impl Fixture {
         let Some(arrays) = header.get("arrays").and_then(Value::as_object) else { bail!("header has no arrays") };
         for (name, e) in arrays {
             let dtype = Dtype::parse(e.get("dtype").and_then(Value::as_str).unwrap_or(""))?;
-            let shape: Vec<usize> = match e.get("shape").and_then(Value::as_array) {
-                Some(s) => s.iter().map(|d| d.as_u64().map(|d| d as usize)).collect::<Option<_>>().unwrap_or_default(),
-                None => bail!("array {name}: no shape"),
+            let shape: Option<Vec<usize>> = e
+                .get("shape")
+                .and_then(Value::as_array)
+                .and_then(|s| s.iter().map(|d| d.as_u64().and_then(|d| usize::try_from(d).ok())).collect());
+            let Some(shape) = shape else { bail!("array {name}: shape missing or not whole numbers") };
+            let len = shape.iter().try_fold(1usize, |a, &d| a.checked_mul(d));
+            let nbytes = len.and_then(|l| l.checked_mul(dtype.size()));
+            let (Some(len), Some(nbytes)) = (len, nbytes) else { bail!("array {name}: shape {shape:?} too large") };
+            let Some(offset) = e.get("offset").and_then(Value::as_u64).and_then(|o| usize::try_from(o).ok()) else {
+                bail!("array {name}: no offset")
             };
-            let len: usize = shape.iter().product();
-            let offset = e.get("offset").and_then(Value::as_u64).unwrap_or(u64::MAX) as usize;
-            let nbytes = len * dtype.size();
             if offset.checked_add(nbytes).is_none_or(|end| end > bytes.len()) {
                 bail!("array {name}: runs past the end of the file");
             }
@@ -280,6 +284,25 @@ mod tests {
         assert_eq!(fx.u8s("b").unwrap(), b);
         assert!(fx.i64s("e").unwrap().is_empty());
         assert!(fx.f64s("x").is_err(), "a wrong dtype is an error, not a reinterpretation");
+    }
+
+    #[test]
+    fn rejects_shapes_that_overflow_or_are_not_whole_numbers() {
+        let file = |shape: &str| {
+            let head =
+                format!(r#"{{"arrays": {{"x": {{"dtype": "<f8", "shape": {shape}, "offset": 128, "nbytes": 8}}}}}}"#);
+            let mut b = MAGIC.to_vec();
+            b.extend_from_slice(&VERSION.to_le_bytes());
+            b.extend_from_slice(&112u64.to_le_bytes());
+            b.extend_from_slice(format!("{head:<112}").as_bytes());
+            b.resize(128, 0);
+            b.extend_from_slice(&1.0f64.to_le_bytes());
+            b
+        };
+        assert_eq!(Fixture::parse(file("[1]")).unwrap().f64s("x").unwrap(), vec![1.0]);
+        for bad in ["[2305843009213693953]", "[1.5]", "[-1]", "[4294967296,4294967296]", "[2]"] {
+            assert!(Fixture::parse(file(bad)).is_err(), "shape {bad} accepted");
+        }
     }
 
     #[test]
