@@ -195,13 +195,19 @@ def kahan_cdf(p):
 def crafted_p(u: float) -> list[float]:
     """Weights for which the draw `u` lands between the left-to-right running sum (NumPy's
     cumsum) and a Kahan-compensated one: choice's answer then depends on summation order."""
+    # Only draws, powers of two and left-to-right Python sums: no NumPy vector maths (np.power,
+    # np.sum), whose SIMD kernels give other last bits on other CPUs (AVX-512 or not).
     search = np.random.default_rng([20261217, 1])
+
+    def weights(n, total):
+        w = [float(x) * 2.0 ** -int(e) for x, e in zip(search.random(n).tolist(), search.integers(0, 10, n).tolist())]
+        s = 0.0
+        for x in w:
+            s += x
+        return [x / s * total for x in w]
     for _ in range(2000):
-        k = 6
-        a = search.random(k) * 10.0 ** search.uniform(-3, 0, k)
-        b = search.random(5) * 10.0 ** search.uniform(-3, 0, 5)
-        a = (a / a.sum() * 0.9 * u).tolist()
-        b = (b / b.sum() * (1.0 - u)).tolist()
+        a = weights(6, 0.9 * u)
+        b = weights(5, 1.0 - u)
         pk = 0.1 * u
         qs, up, down = [pk], pk, pk
         for _ in range(300):

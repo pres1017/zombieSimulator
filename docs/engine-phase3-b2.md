@@ -409,6 +409,17 @@ reproduce the reference exactly, hazards included.
   that fuses those into one multiply-add (common on ARM) gives different last
   bits. NumPy's x86-64 build does not fuse, and Rust never fuses; parity is
   defined against x86-64 Linux, which CI uses.
+- **NumPy's vector maths depends on the CPU.** NumPy dispatches `np.power`,
+  `np.exp` and friends to AVX-512 kernels when the CPU has them, and those give
+  other last bits. CI caught this in B2's own tooling: the golden script built
+  one case's weights with `10.0 ** array`, and a runner without AVX-512 produced
+  a different weight. That case is now built from draws, powers of two and
+  left-to-right sums only; the golden check passes with and without AVX-512
+  (`NPY_DISABLE_CPU_FEATURES="AVX512_ICL AVX512_SPR X86_V4"`), and so does the
+  continuation check, i.e. the engine's first ticks drew identically. The engine
+  itself uses `np.exp` and `np.power` on arrays (e.g. zombies.py:198, 725), so
+  the Python reference may not be bit-identical across x86 CPUs over long runs.
+  B3 must pin down which kernel the reference uses and match it.
 - **NumPy version.** The golden files are NumPy 2.5.3's and the test asserts the
   version. A NumPy upgrade must re-run `rng_golden.py check`; a changed answer
   there means NumPy changed an algorithm, and the Rust port must follow it
