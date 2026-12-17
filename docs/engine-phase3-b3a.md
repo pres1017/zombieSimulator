@@ -92,6 +92,10 @@ Rust stage times for the county:
 
 The county RSS includes the 44 MB stage file being built in memory. Population is not built yet, so these numbers are a floor for B3c, not a forecast.
 
+## Initialization validation
+
+Both CLI paths reject negative run seeds even when strains are disabled. Nonempty strain, fix and units sections must be mappings. Strain calculations reject nonfinite numeric inputs and outputs, including overflow from otherwise finite overrides.
+
 ## Unsupported, refused with an error rather than guessed
 
 - **YAML:** anchors and aliases, tags, block scalars, merge keys, multi-line plain scalars, complex keys, timestamps (PyYAML reads them as dates, and no config can hold one), tabs and directives. None appear in the bundled configs.
@@ -129,7 +133,7 @@ The strain then writes its drawn values into a copy (`config_after`), and the st
 
 **Mystery strains.** The strain's true values (`z`, `values`) live in `Stages.strain` and `config_after`. The player-facing text is `strain.describe`'s sentence, a separate presentation that rounds and words the values. Keep it that way: the UI gets a description object derived from the strain, never the strain or the resolved config.
 
-**Randomness and custom households.** Initialization draws from named streams: `[seed, 99]` for the strain, `[world_seed, 11]` for the synthetic county, `[seed, 7]` and its spawned children for the run (B3b onward). Adding a player's household inside the generator's draw sequence would shift every later draw, so the whole county would change. Two approaches were considered:
+**Randomness and custom households.** Initialization draws from named streams: `[seed, 99]` for the strain, `[world_seed, 11]` for the synthetic county, the run stream `[seed, 7]`, and population `[seed, 22]` with its spawned children (B3b onward). Adding a player's household inside the generator's draw sequence would shift every later draw, so the whole county would change. Two approaches were considered:
 
 1. *Generation constraints* ("one household of 4 with a nurse in Corsicana"), applied as the generator runs. These are natural for aggregate knobs that already exist (population, town shares), but for individuals they perturb all downstream draws and make the generator harder to reason about.
 2. *Deterministic post-generation edits*. The county is generated as usual. Then a validated, ordered list of edits (add household, replace residents, set occupation, set relationship, set starting stock) is applied, each drawing only from its own stream (for example `[seed, 1000 + edit_index]`). Everyone the edits do not touch stays exactly as the seed made them.

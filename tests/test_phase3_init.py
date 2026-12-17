@@ -122,6 +122,27 @@ def test_what_python_refuses_or_this_reader_does_not_read_is_refused(overrides):
     assert r.returncode != 0 and r.stderr
 
 
+@pytest.mark.parametrize("config_only", [True, False])
+@pytest.mark.parametrize("settings,field", [
+    (["strain.enabled=false", "run.seed=-1"], "run.seed"),
+    (["strain=true"], "strain"),
+    (["strain.fix=2"], "strain.fix"),
+    (["strain.units=2"], "strain.units"),
+    (["strain.virulence=.inf"], "strain.virulence"),
+    (["strain.trait_noise=.NaN"], "strain.trait_noise"),
+    (["strain.fix.speed=3000"], "zombies.shamble_mps"),
+    (["strain.units.speed=.inf"], "speed"),
+    (["infection.timer_median_min=1.0e+308", "strain.fix.incubation=0"], "infection.timer_max_min"),
+])
+def test_invalid_init_rejected_before_output(tmp_path, settings, field, config_only):
+    target = tmp_path / "invalid.zsfx"
+    mode = ["--config-only"] if config_only else ["--out", target]
+    flags = [arg for item in settings for arg in ("--set", item)]
+    result = zsim("init", "--config", "configs/small.yaml", *flags, *mode)
+    assert result.returncode != 0 and field in result.stderr, result.stderr
+    assert "panicked" not in result.stderr and not target.exists()
+
+
 def test_config_comparison_catches_a_changed_value():
     """Negative control: one changed scalar deep in the tree, and one changed strain draw."""
     a = rust_config("configs/small.yaml", [])

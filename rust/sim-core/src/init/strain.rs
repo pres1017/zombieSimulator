@@ -39,16 +39,25 @@ fn get<'a>(cfg: &'a Py, dotted: &str) -> Result<&'a Py> {
     cfg.path(dotted).ok_or_else(|| crate::Error::new(format!("strain: config has no {dotted}")))
 }
 
+fn finite(value: f64, what: &str) -> Result<f64> {
+    if !value.is_finite() {
+        bail!("strain: {what} must be finite");
+    }
+    Ok(value)
+}
+
 fn float_of(p: &Py, what: &str) -> Result<f64> {
-    match p {
+    let value = match p {
         Py::Str(s) => {
             s.trim().parse::<f64>().map_err(|_| crate::Error::new(format!("strain: float({s:?}) for {what}")))
         }
         _ => p.as_f64().ok_or_else(|| crate::Error::new(format!("strain: float() of a {} for {what}", p.type_name()))),
-    }
+    }?;
+    finite(value, what)
 }
 
 fn set(cfg: &mut Py, dotted: &str, v: f64) -> Result<()> {
+    finite(v, dotted)?;
     let (parent, last) = dotted.rsplit_once('.').unwrap_or(("", dotted));
     let mut cur = cfg;
     if !parent.is_empty() {
@@ -79,15 +88,23 @@ fn py_max(a: f64, b: f64) -> f64 {
 /// `strain.draw(cfg, seed)`: the strain record (None when `strain.enabled` is false), with
 /// its values written into `cfg`.
 pub fn draw(cfg: &mut Py, seed: i64) -> Result<Option<Py>> {
+    // The run generator still consumes this seed when strain generation is off.
+    if seed < 0 {
+        bail!("run.seed must be non-negative, got {seed}");
+    }
     let empty = Py::Dict(vec![]);
-    // sc = cfg.get("strain") or {}
     let sc = cfg.get("strain").filter(|s| s.truthy()).cloned().unwrap_or(empty.clone());
-    let sget = |k: &str| sc.as_dict().and_then(|_| sc.get(k));
+    if sc.as_dict().is_none() {
+        bail!("strain must be a mapping");
+    }
+    let sget = |k: &str| sc.get(k);
+    for key in ["fix", "units"] {
+        if sget(key).is_some_and(|v| v.truthy() && v.as_dict().is_none()) {
+            bail!("strain.{key} must be a mapping");
+        }
+    }
     if !sget("enabled").is_none_or(Py::truthy) {
         return Ok(None);
-    }
-    if seed < 0 {
-        bail!("strain: seed {seed} is negative (SeedSequence refuses it)");
     }
     let mut rng = Generator::new(&[seed as u64, 99]);
     let v = match sget("virulence") {
@@ -97,6 +114,7 @@ pub fn draw(cfg: &mut Py, seed: i64) -> Result<Option<Py>> {
         }
         Some(x) => float_of(x, "strain.virulence")?,
     };
+    finite(v, "strain.virulence")?;
     let noise_scale = sget("trait_noise").map_or(Ok(1.0), |x| float_of(x, "strain.trait_noise"))?;
     let fix = sget("fix").filter(|f| f.truthy()).cloned().unwrap_or(empty.clone());
     let units = sget("units").filter(|f| f.truthy()).cloned().unwrap_or(empty.clone());
@@ -112,6 +130,7 @@ pub fn draw(cfg: &mut Py, seed: i64) -> Result<Option<Py>> {
             Some(x) => float_of(x, name)?,
             None => unit0,
         };
+        finite(z, name)?;
         zs.push((Py::Str(name.into()), Py::Float(py_round(z, 3))));
         for key in keys {
             let base = float_of(get(cfg, key)?, key)?;

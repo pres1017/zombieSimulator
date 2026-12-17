@@ -206,16 +206,15 @@ impl KdTree {
                     break;
                 }
                 let mut ni2v = pool[ni1];
-                let side;
-                if x[sd] < split {
+                let side = if x[sd] < split {
                     pool[ni1].node = node.less;
                     ni2v.node = node.greater;
-                    side = split - x[sd];
+                    split - x[sd]
                 } else {
                     pool[ni1].node = node.greater;
                     ni2v.node = node.less;
-                    side = x[sd] - split;
-                }
+                    x[sd] - split
+                };
                 ni2v.update_side_distance(sd, side * side);
                 pool.push(ni2v);
                 let mut ni2 = pool.len() - 1;
