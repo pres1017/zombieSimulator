@@ -30,7 +30,7 @@ KEYWORDS = {"as", "break", "const", "continue", "crate", "else", "enum", "extern
             "abstract", "become", "box", "do", "final", "macro", "override", "priv", "typeof", "unsized", "virtual",
             "yield", "try", "gen"}
 REF_COUNT = {"building": "sim.world.n_b", "person": "sim.H.n", "zslot": "sim.Z.cap", "vehicle": "sim.V.n",
-             "node": "sim.world.n_nodes", "edge": "sim.world.n_edges"}
+             "node": "sim.world.n_nodes", "edge": "sim.world.n_edges", "household": "#sim.H.hh_members"}
 
 
 def ident(name: str) -> str:

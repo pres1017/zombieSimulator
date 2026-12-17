@@ -4,7 +4,7 @@
 #   its fields follow) | unsupported (cannot be stored yet; the reason is in notes).
 # presence: always, or cond:<scenarios that hold it> (export_state.SCENARIOS).
 # type: the grammar in tools/phase3/tickzero.py. shape: extents by other fields ([sim.H.n,6]).
-# ref: what the values index (building|person|zslot|vehicle|node|edge) and the sentinels allowed (,-1).
+# ref: what the values index (building|person|zslot|vehicle|node|edge|household) and the sentinels allowed (,-1).
 # units / sentinel / init / notes: what the value means, where it comes from, and why it is kept so.
 path	kind	presence	type	shape	ref	units	sentinel	init	test	notes
 sim.cfg	stored	always	cfg					load_config(...) then strain.draw writes the drawn strain values into it	roundtrip	the run configuration tree (defaults.yaml merged with the run config) PORT: mutated at construction by strain.draw (rng [seed,99]): the stored cfg differs from the file
@@ -58,7 +58,7 @@ sim.H.first	stored	always	list<str>	[sim.H.n]		text		population.generate rng [se
 sim.H.last	stored	always	list<str>	[sim.H.n]		text		population.generate rng [seed,22] (names.LAST; one per household)	roundtrip	family name per person
 sim.H.age	stored	always	nd<i2,1>	[sim.H.n]		years		population.generate rng [seed,22]	roundtrip	age in years
 sim.H.male	stored	always	nd<b1,1>	[sim.H.n]		flag		population.generate rng [seed,22]	roundtrip	sex
-sim.H.hh	stored	always	nd<i4,1>	[sim.H.n]		id		population.generate (household loop index)	roundtrip	household index into H.hh_members PORT: household id: not one of the ref kinds; always valid 0..#hh_members-1
+sim.H.hh	stored	always	nd<i4,1>	[sim.H.n]	household	id		population.generate (household loop index)	roundtrip	household index into H.hh_members PORT: household id: not one of the ref kinds; always valid 0..#hh_members-1 Household ids index sim.H.hh_members (one list per household); never -1.
 sim.H.home	stored	always	nd<i4,1>	[sim.H.n]	building	id		population.generate rng [seed,22] (shuffled world.residences; nursing home for its residents)	roundtrip	home building PORT: Humans default -1 but every person is given a home and nothing rewrites it
 sim.H.work	stored	always	nd<i4,1>	[sim.H.n]	building,-1	id	-1 = none	population.generate rng [seed,22]; Utilities._hire_operators rng [seed,55] (water plant)	roundtrip	workplace or school building
 sim.H.job	stored	always	nd<i1,1>	[sim.H.n]		enum J_*		population.generate rng [seed,22]; Utilities._hire_operators rng [seed,55] (J_WATER)	roundtrip	occupation
@@ -156,7 +156,7 @@ sim.V	object	always	obj<zombiesim.traffic.Vehicles>
 sim.V.n	stored	always	int			count		Vehicles.__init__: len(vehicle specs from population.generate)	roundtrip	number of vehicles PORT: derivable: length of every V array
 sim.V.kind	stored	always	nd<i1,1>	[sim.V.n]		enum V_CAR/V_PICKUP/V_SEMI		population.generate rng [seed,22] (vehicle specs)	roundtrip	car, pickup, semi
 sim.V.b	stored	always	nd<i4,1>	[sim.V.n]	building,-1	id	-1 = on the road / gone	population.generate rng [seed,22] (owner's home)	roundtrip	building it is parked at
-sim.V.hh	stored	always	nd<i4,1>	[sim.V.n]		id		population.generate rng [seed,22] (vehicle specs)	roundtrip	owning household index PORT: household id: not one of the ref kinds
+sim.V.hh	stored	always	nd<i4,1>	[sim.V.n]	household	id		population.generate rng [seed,22] (vehicle specs)	roundtrip	owning household index PORT: household id: not one of the ref kinds Household ids index sim.H.hh_members (one list per household); never -1.
 sim.V.owner	stored	always	nd<i4,1>	[sim.V.n]	person	id		population.generate rng [seed,22] (vehicle specs)	roundtrip	owning person PORT: never rewritten
 sim.V.x	stored	always	nd<f4,1>	[sim.V.n]		m		Vehicles.__init__ rng [seed,33] (home position + uniform(-8,8))	roundtrip	position x
 sim.V.y	stored	always	nd<f4,1>	[sim.V.n]		m		Vehicles.__init__ rng [seed,33] (home position + uniform(-8,8))	roundtrip	position y

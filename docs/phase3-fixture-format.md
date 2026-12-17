@@ -171,7 +171,9 @@ dicts with repeated members, and union tags out of range.
 Field rules from the inventory a reader also checks: `shape` (each array's
 extents, by other fields: `[sim.H.n,6]`, `[#sim.supplies.shops]` for another
 field's length) and `ref` (the values are ids of buildings, people, zombie
-slots, vehicles, nodes or edges, or one of the listed sentinels).
+slots, vehicles, nodes, edges or households, or one of the listed sentinels; the
+number of households is the length of `sim.H.hh_members`). Python's reader, Rust's reader and
+the exporter all enforce both.
 
 ### Canonical config JSON
 

@@ -55,7 +55,7 @@ excepted, 113 MB, regenerated in 3 s) and SHA-256 sums are in project files
 | `tools/phase3/gen_rust_state.py` | generates `rust/sim-core/src/state/generated.rs` from the inventory; `--check` for CI |
 | `rust/sim-core/src/state/` | `codec.rs` (column codec, typed values, rule checks), `mod.rs` (`Snapshot::read/write`), `generated.rs` |
 | `rust/sim-cli` | `zsim snapshot STATE.zsfx [--out OUT] [--damage-home P:B] [--json J]` |
-| `tests/test_phase3_state.py` | 32 tests (below); Rust codec tests in `state/codec.rs` |
+| `tests/test_phase3_state.py` | 41 tests (below); Rust codec tests in `state/codec.rs` |
 | `docs/phase3-fixture-format.md` | the `tickzero` schema: header, columns per type, canonical config JSON |
 | `.github/workflows/phase3.yml` | new `tickzero` job: build zsim, generated code current, the tests |
 
@@ -133,7 +133,8 @@ source (`init`) and porting notes (`PORT:` in `notes`, 305 of them).
 `inventory --check` fails on any attribute the inventory does not list, a value
 whose type differs from the declared one, a `stored` type with an unknown part,
 an array whose extents break its `shape` rule (`[sim.H.n,6]`,
-`[#sim.supplies.shops]`), an id outside its `ref` range (`building,-1`), a
+`[#sim.supplies.shops]`), an id outside its `ref` range (`building,-1`;
+`household` ids are bounded by the length of `sim.H.hh_members`), a
 rebuilt field with no rebuild rule, an object's fields out of depth-first order,
 or a non-stored field without a reason. The test adds a field to a live sim and
 checks that the check names it.
@@ -170,7 +171,7 @@ name, building, zombie slot, vehicle, node, edge) and how many elements differ.
 It prints a digest over the logical content only. Exit 0 identical, 1
 different, 2 malformed.
 
-## Tests (`tests/test_phase3_state.py`)
+## Tests (`tests/test_phase3_state.py`, 41)
 
 - the inventory covers six constructor branches with no problems; an unlisted
   field is named; the generated Rust is current;
@@ -189,14 +190,24 @@ different, 2 malformed.
   `traffic.V`, `wounds.arms`, the subsystems' `sim`);
 - negative control on the Python side: one home changed, the restored digests
   part on `H.home` alone;
+- the event log's stored state is part of the restore verdict: `log.n` and the
+  ordered `log.counts` are compared before and after stepping (Phase 1's digest
+  leaves the log out). A file with only `log.counts['start']` changed restores,
+  logs the same 718 lines over 12 ticks, and still fails, naming that count;
+- the Python reader holds a file to the inventory's shape and reference rules
+  before it builds anything: a home of 1,000,000, a home column that is
+  consistent but one person short, a household one past the last, and a
+  vehicle household of -1 are refused by `read_snapshot`, `restore` and Rust,
+  and flagged by the comparator; the last household (4,005) is accepted by
+  both readers, and export refuses a sim holding 4,006;
 - Python → Rust → Python: comparator identical, every column's bytes equal, the
   header differs only in provenance and layout, the Rust-written file restores;
 - negative control on the Rust side: `--damage-home 17:5`, the comparator names
   `sim.H.home[17]`, person 17 and their name, one element;
-- Rust refuses 8 broken files (schema version, inventory hash, shape, an id out
-  of range, an extra column, a missing column, a boolean byte, decreasing
-  offsets), each with the field or column named; Python refuses the same ones
-  it can see.
+- Rust refuses 11 broken files (schema version, inventory hash, shape, an
+  entity count, an id out of range, two household ids, an extra column, a
+  missing column, a boolean byte, decreasing offsets), each with the field or
+  column named; Python refuses the same ones.
 
 The routing checks are unchanged: 27 tests pass, the 20 golden fixtures
 regenerate bit for bit, Rust's routing tests pass. The ZSFX writer keeps

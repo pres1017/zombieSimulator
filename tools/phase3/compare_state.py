@@ -83,9 +83,9 @@ DTYPES = {"b1": "|b1", "i1": "|i1", "u1": "|u1", "i2": "<i2", "u2": "<u2", "i4":
 # the first extent of an inventory `shape` -> what one index along it is
 ENTITIES = {"sim.H.n": "person", "sim.Z.cap": "zombie slot", "sim.world.n_b": "building",
             "sim.V.n": "vehicle", "sim.world.n_edges": "edge", "sim.world.n_nodes": "node"}
-# an inventory `ref` -> the int field holding how many there are
+# an inventory `ref` -> how many there are: an int field, or (#) the length of a list field
 REF_COUNTS = {"building": "sim.world.n_b", "person": "sim.H.n", "zslot": "sim.Z.cap", "vehicle": "sim.V.n",
-              "node": "sim.world.n_nodes", "edge": "sim.world.n_edges"}
+              "node": "sim.world.n_nodes", "edge": "sim.world.n_edges", "household": "#sim.H.hh_members"}
 
 
 class Malformed(ValueError):
@@ -644,7 +644,8 @@ def rule_warnings(snap: Snapshot, rows: list[dict]) -> list[str]:
         ref = (r.get("ref") or "").strip()
         if ref:
             what, *sentinels = [x.strip() for x in ref.split(",")]
-            count = vals.get(REF_COUNTS.get(what, ""))
+            src = REF_COUNTS.get(what, "")
+            count = (_length(vals[src[1:]]) if src[1:] in vals else None) if src.startswith("#") else vals.get(src)
             if isinstance(count, int):
                 bad = _first_bad_ref(v, count, {int(s) for s in sentinels})
                 if bad is not None:

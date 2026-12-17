@@ -164,6 +164,7 @@ def test_restore_matches_live(small):
     assert r["state_diff"] == [] and r["digest_live"] == r["digest_restored"]
     assert r["rng_live"] == r["rng_restored"] and len(r["rng_live"]) == 8
     assert r["events_live"] == r["events_restored"] and len(r["events_live"]) > 100
+    assert r["log_before"] is None and r["log_after"] is None
     assert r["ok"]
 
 
@@ -236,6 +237,12 @@ def test_a_home_changed_in_rust_is_named(small, tmp_path):
     ("schema version", lambda h, a: h.update(schema_version=2), "version"),
     ("inventory", lambda h, a: h.update(schema_hash="0" * 64), "schema_hash"),
     ("shape", lambda h, a: a.update({"sim.H.home#s": np.array([9999], np.int64)}), "sim.H.home"),
+    ("entity count", lambda h, a: a.update({"sim.H.home#s": np.array([9999], np.int64),
+                                            "sim.H.home#v": a["sim.H.home#v"][:9999].copy()}),
+     "sim.H.home: shape [9999], the inventory says [10000]"),
+    ("household", lambda h, a: a["sim.H.hh#v"].__setitem__(17, 4006),
+     "sim.H.hh[17] = 4006: not a household (0..4005)"),
+    ("vehicle household", lambda h, a: a["sim.V.hh#v"].__setitem__(0, -1), "sim.V.hh[0] = -1: not a household"),
     ("reference", lambda h, a: a["sim.H.home#v"].__setitem__(3, 10**6), "sim.H.home[3] = 1000000"),
     ("extra column", lambda h, a: a.update({"sim.extra#v": np.zeros(1, np.int64)}), "no field reads"),
     ("missing column", lambda h, a: a.pop("sim.H.age#v"), "sim.H.age#v"),
@@ -246,6 +253,66 @@ def test_rust_refuses_a_broken_snapshot(small, tmp_path, what, change, expect):
     bad = rewrite(small[2], tmp_path / "bad.zsfx", change)
     r = zsim("snapshot", bad, ok=False)
     assert r.returncode == 2 and expect in r.stderr, (what, r.stderr)
+
+
+BROKEN_RULES = [
+    ("home out of range", lambda h, a: a["sim.H.home#v"].__setitem__(0, 10**6), "sim.H.home[0] = 1000000"),
+    ("entity count", lambda h, a: a.update({"sim.H.home#s": np.array([9999], np.int64),
+                                            "sim.H.home#v": a["sim.H.home#v"][:9999].copy()}),
+     "sim.H.home: shape [9999], inventory says [sim.H.n] = [10000]"),
+    ("household past the last", lambda h, a: a["sim.H.hh#v"].__setitem__(17, 4006), "sim.H.hh[17] = 4006: not a household"),
+    ("vehicle household", lambda h, a: a["sim.V.hh#v"].__setitem__(0, -1), "sim.V.hh[0] = -1: not a household"),
+]
+
+
+@pytest.mark.parametrize("what,change,expect", BROKEN_RULES)
+def test_python_reader_refuses_broken_rules_before_building_a_sim(small, tmp_path, what, change, expect):
+    """read_snapshot (and so restore) holds the file to the rules export holds the sim to."""
+    assert len(small[0].H.hh_members) == 4006
+    bad = rewrite(small[2], tmp_path / "bad.zsfx", change)
+    with pytest.raises(tz.SchemaError, match=__import__("re").escape(expect)):
+        ex.read_snapshot(bad)
+    with pytest.raises(tz.SchemaError, match=__import__("re").escape(expect)):
+        ex.restore(bad)
+    r = compare_state.compare(small[2], bad)
+    field = expect.split("[")[0].split(":")[0]           # the comparator flags the same field
+    assert not r["identical"] and any(field in w for w in r["warnings"]), r["warnings"]
+
+
+def test_the_last_household_is_a_household(small, tmp_path):
+    """The bound is exact: household 4005 (the last) is accepted by both readers, 4006 is not."""
+    sim, cap, path = small
+    last = len(sim.H.hh_members) - 1
+    ok = rewrite(path, tmp_path / "last.zsfx", lambda h, a: (a["sim.H.hh#v"].__setitem__(17, last),
+                                                             a["sim.V.hh#v"].__setitem__(0, last)))
+    _, vals = ex.read_snapshot(ok)
+    assert vals["sim.H.hh"][17] == last
+    zsim("snapshot", ok)
+    r = compare_state.compare(path, ok)
+    assert not [w for w in r["warnings"] if "household" in w]
+    fresh, cap = ex.build(None, "small")   # and export refuses a sim holding one past the last
+    fresh.H.hh[17] = last + 1
+    with pytest.raises(tz.SchemaError, match="sim.H.hh\\[17\\] = 4006"):
+        ex.export(fresh, cap, tmp_path / "x.zsfx")
+
+
+def test_restore_check_compares_the_event_log(small, tmp_path):
+    """Negative control for the log: one count changed, the emitted lines all the same, and still
+    the restore check fails and names the count."""
+    def change(head, arrays):
+        o = arrays["sim.log.counts<k>#o"]
+        b = arrays["sim.log.counts<k>#b"].tobytes()
+        keys = [b[o[i]:o[i + 1]].decode() for i in range(len(o) - 1)]
+        arrays["sim.log.counts<v>#v"][keys.index("start")] = 1_000_000
+    bad = rewrite(small[2], tmp_path / "counts.zsfx", change)
+    r = ex.restore_check(bad, steps=12)
+    assert r["events_live"] == r["events_restored"] and len(r["events_live"]) > 100
+    assert r["state_diff"] == [] and r["digest_live"] == r["digest_restored"]
+    assert r["log_before"] == "log.counts['start']: live 1, restored 1000000"
+    assert r["log_after"] == "log.counts['start']: live 1, restored 1000000"
+    assert not r["ok"]
+    assert ex.main(["restore", str(bad), "--steps", "2"]) == 1
+    assert ex.restore_check(small[2], steps=2)["log_after"] is None
 
 
 def test_python_refuses_what_rust_refuses(small, tmp_path):

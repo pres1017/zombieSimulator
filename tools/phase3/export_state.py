@@ -212,7 +212,8 @@ def eval_shape(expr: str, vals) -> list[int]:
 
 
 REF_COUNTS = {"building": "sim.world.n_b", "person": "sim.H.n", "zslot": "sim.Z.cap", "vehicle": "sim.V.n",
-              "node": "sim.world.n_nodes", "edge": "sim.world.n_edges"}
+              "node": "sim.world.n_nodes", "edge": "sim.world.n_edges",
+              "household": "#sim.H.hh_members"}     # '#': the length of that list (one entry per household)
 
 
 def check_refs(vals, fields) -> list[str]:
@@ -222,13 +223,14 @@ def check_refs(vals, fields) -> list[str]:
         if f.kind != "stored" or not f.ref or f.path not in vals:
             continue
         target, *sent = f.ref.split(",")
-        n = int(vals[REF_COUNTS[target]])
+        src = REF_COUNTS[target]
+        n = len(vals[src[1:]]) if src.startswith("#") else int(vals[src])
         sent = [int(s) for s in sent]
         a = _ints(vals[f.path])
         bad = ~(((a >= 0) & (a < n)) | np.isin(a, sent))
         if bad.any():
             i = int(np.flatnonzero(bad)[0])
-            probs.append(f"{f.path}[{i}] = {a[i]}: not a {target} (0..{n - 1}) or {sent}")
+            probs.append(f"{f.path}[{i}] = {a[i]}: not a {target} (0..{n - 1})" + (f" or one of {sent}" if sent else ""))
     return probs
 
 
@@ -306,6 +308,9 @@ def read_snapshot(path, fields=None, cfg_wrap=None) -> tuple[dict, dict]:
         raise tz.SchemaError(f"{path}: missing fields {missing[:5]}")
     if cols.unused():
         raise tz.SchemaError(f"{path}: columns no field reads: {cols.unused()[:5]}")
+    probs = check_shapes(vals, fields) + check_refs(vals, fields)   # the rules export holds the sim to
+    if probs:
+        raise tz.SchemaError(f"{path}: breaks the inventory's rules:\n  " + "\n  ".join(probs[:20]))
     return head, vals
 
 
@@ -569,26 +574,53 @@ def restore_check(path, engine=None, steps=24) -> dict:
            "rng_live": rng_states(live), "rng_restored": rng_states(back),
            "events_match": cap["events"] == head["events"]}
     out["state_diff"] = diff_state(flat_state(live), flat_state(back))
+    out["log_before"] = log_difference(live.log, back.log)     # the digest leaves the log out
     for name, sim in (("live", live), ("restored", back)):
         with capture_events() as ev:
             for _ in range(steps):
                 sim.step()
         out[f"events_{name}"] = ev
         out[f"after_{name}"] = state_digest(sim)
+    out["log_after"] = log_difference(live.log, back.log)
     out["ok"] = (out["digest_live"] == out["digest_restored"] and out["rng_live"] == out["rng_restored"]
                  and out["events_match"] and out["events_live"] == out["events_restored"]
-                 and out["after_live"] == out["after_restored"] and not out["state_diff"])
+                 and out["after_live"] == out["after_restored"] and not out["state_diff"]
+                 and out["log_before"] is None and out["log_after"] is None)
     return out
 
 
+def log_difference(a, b) -> str | None:
+    """The first difference between two event logs' stored state (how many events, and the count of
+    each kind in the order the kinds first came), or None. Counts are behaviour: the run summary
+    reports them and social.py reads the succession count."""
+    if a.n != b.n:
+        return f"log.n: live {a.n}, restored {b.n}"
+    ka, kb = list(a.counts.items()), list(b.counts.items())
+    for i, (x, y) in enumerate(zip(ka, kb)):
+        if x[0] != y[0]:
+            return f"log.counts position {i}: live key {x[0]!r}, restored key {y[0]!r}"
+        if x[1] != y[1] or type(x[1]) is not type(y[1]):
+            return f"log.counts[{x[0]!r}]: live {x[1]!r}, restored {y[1]!r}"
+    if len(ka) != len(kb):
+        extra = (ka if len(ka) > len(kb) else kb)[min(len(ka), len(kb))][0]
+        return f"log.counts: {len(ka)} kinds live, {len(kb)} restored (first extra: {extra!r})"
+    return None
+
+
 def cmd_restore(a) -> int:
-    r = restore_check(a.snapshot, a.engine, a.steps)
+    try:
+        r = restore_check(a.snapshot, a.engine, a.steps)
+    except tz.SchemaError as e:
+        print(f"REFUSED: {e}")
+        return 2
     print(f"state digest   live {r['digest_live'][:16]}  restored {r['digest_restored'][:16]}")
     print(f"generators     {len(r['rng_live'])} live, {sum(r['rng_live'].get(k) == v for k, v in r['rng_restored'].items())} at the same position")
     print(f"start events   {'same' if r['events_match'] else 'DIFFERENT'}")
     print(f"after {a.steps} ticks: {len(r['events_live'])} events live, {len(r['events_restored'])} restored, "
           f"{'same' if r['events_live'] == r['events_restored'] else 'DIFFERENT'}; "
           f"digest {'same' if r['after_live'] == r['after_restored'] else 'DIFFERENT'}")
+    for when in ("before", "after"):
+        print(f"event log {when:6} {r['log_' + when] or 'same n and counts'}")
     if r["state_diff"]:
         print("fields that differ:", ", ".join(r["state_diff"][:20]))
     print("OK" if r["ok"] else "MISMATCH")

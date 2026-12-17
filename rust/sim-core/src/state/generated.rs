@@ -4497,6 +4497,7 @@ pub fn check_rules(s: &Sim) -> Result<()> {
     check_shape("sim.H.age", s.H.age.extents(), &[(s.H.n as i64)])?;
     check_shape("sim.H.male", s.H.male.extents(), &[(s.H.n as i64)])?;
     check_shape("sim.H.hh", s.H.hh.extents(), &[(s.H.n as i64)])?;
+    check_ref("sim.H.hh", &s.H.hh, "household", (s.H.hh_members.extents()[0] as i64), &[])?;
     check_shape("sim.H.home", s.H.home.extents(), &[(s.H.n as i64)])?;
     check_ref("sim.H.home", &s.H.home, "building", (s.world.n_b as i64), &[])?;
     check_shape("sim.H.work", s.H.work.extents(), &[(s.H.n as i64)])?;
@@ -4595,6 +4596,7 @@ pub fn check_rules(s: &Sim) -> Result<()> {
     check_shape("sim.V.b", s.V.b.extents(), &[(s.V.n as i64)])?;
     check_ref("sim.V.b", &s.V.b, "building", (s.world.n_b as i64), &[-1])?;
     check_shape("sim.V.hh", s.V.hh.extents(), &[(s.V.n as i64)])?;
+    check_ref("sim.V.hh", &s.V.hh, "household", (s.H.hh_members.extents()[0] as i64), &[])?;
     check_shape("sim.V.owner", s.V.owner.extents(), &[(s.V.n as i64)])?;
     check_ref("sim.V.owner", &s.V.owner, "person", (s.H.n as i64), &[])?;
     check_shape("sim.V.x", s.V.x.extents(), &[(s.V.n as i64)])?;

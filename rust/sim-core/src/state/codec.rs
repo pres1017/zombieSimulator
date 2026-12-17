@@ -523,7 +523,8 @@ pub fn check_ref(path: &str, v: &impl Ids, what: &str, n: i64, sentinels: &[i64]
     let mut ids = Vec::new();
     v.ids(&mut ids);
     if let Some((i, x)) = ids.iter().enumerate().find(|(_, &x)| !(0..n).contains(&x) && !sentinels.contains(&x)) {
-        bail!("{path}[{i}] = {x}: not a {what} (0..{}) or one of {sentinels:?}", n - 1);
+        let or = if sentinels.is_empty() { String::new() } else { format!(" or one of {sentinels:?}") };
+        bail!("{path}[{i}] = {x}: not a {what} (0..{}){or}", n - 1);
     }
     Ok(())
 }
