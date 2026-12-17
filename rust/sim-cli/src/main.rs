@@ -430,13 +430,14 @@ fn cmd_rng_bench(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
-/// `zsim init [--config FILE] [--set key=value]... [--root DIR] (--out STAGE.zsfx | --config-only)`:
+/// `zsim init [--config FILE] [--set key=value]... [--root DIR] [--no-derived] (--out STAGE.zsfx | --config-only)`:
 /// build the start of a run (B3a stages) and write it as a stage file for
 /// tools/phase3/export_stage.py compare. --config-only prints the configuration and strain
 /// stages as JSON instead and builds no world.
 fn cmd_init(args: &[String]) -> Result<u8, String> {
     use sim_core::init::{config, py, stage, strain};
-    let (mut cfg, mut sets, mut root, mut out, mut only) = (None, vec![], ".".to_string(), None, false);
+    let (mut cfg, mut sets, mut root, mut out, mut only, mut derived) =
+        (None, vec![], ".".to_string(), None, false, true);
     let mut it = args.iter();
     while let Some(x) = it.next() {
         let mut val = |what: &str| it.next().cloned().ok_or(format!("init: {what} needs a value"));
@@ -446,6 +447,7 @@ fn cmd_init(args: &[String]) -> Result<u8, String> {
             "--root" => root = val("--root")?,
             "--out" | "-o" => out = Some(val("--out")?),
             "--config-only" => only = true,
+            "--no-derived" => derived = false,
             s => return Err(format!("init: unknown argument {s:?}")),
         }
     }
@@ -468,7 +470,7 @@ fn cmd_init(args: &[String]) -> Result<u8, String> {
     let out = out.ok_or("init: --out FILE or --config-only")?;
     let m0 = measure::now();
     let mut s = stage::run(&root, cfg.as_deref().map(std::path::Path::new), &sets).map_err(|e| e.to_string())?;
-    let bytes = s.encode().map_err(|e| e.to_string())?;
+    let bytes = s.encode(derived).map_err(|e| e.to_string())?;
     let span = measure::since(m0);
     std::fs::write(&out, &bytes).map_err(|e| format!("{out}: {e}"))?;
     let times: Map<String, Value> = s.times.iter().map(|(k, v)| (k.to_string(), json!(v))).collect();

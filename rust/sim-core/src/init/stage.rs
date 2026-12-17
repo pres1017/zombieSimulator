@@ -115,13 +115,16 @@ pub fn run(root: &Path, config: Option<&Path>, overrides: &[String]) -> Result<S
 }
 
 impl Stages {
-    /// The stage file, as export_stage.py writes it (provenance aside).
-    pub fn encode(&mut self) -> Result<Vec<u8>> {
+    /// The stage file, as export_stage.py writes it (provenance aside); without the
+    /// `derived.*` columns when `with_derived` is false (export_stage.py --no-derived).
+    pub fn encode(&mut self, with_derived: bool) -> Result<Vec<u8>> {
         let mut out = Out::default();
         let mut fields = Vec::new();
         self.world.encode(&mut out, "sim.world", &mut fields);
         let t = Instant::now();
-        geo::derived::columns(&self.world, &mut out)?;
+        if with_derived {
+            geo::derived::columns(&self.world, &mut out)?;
+        }
         self.times.push(("derived_s", t.elapsed().as_secs_f64()));
         let mut h = Map::new();
         h.insert("schema".into(), SCHEMA.into());

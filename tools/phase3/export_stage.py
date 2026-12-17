@@ -124,7 +124,7 @@ def config_stages(config: str | None, overrides: list[str], engine=None) -> dict
             "strain": json.dumps(strain, separators=(",", ":")) if strain is not None else None}
 
 
-def run_stages(config: str, overrides: list[str], engine=None) -> tuple[dict, dict]:
+def run_stages(config: str, overrides: list[str], engine=None, with_derived: bool = True) -> tuple[dict, dict]:
     """(header, arrays) for the three stages, run as Sim.__init__ runs them."""
     prov = tz.use_engine(engine)
     from zombiesim import strain as strain_mod
@@ -168,7 +168,7 @@ def run_stages(config: str, overrides: list[str], engine=None) -> tuple[dict, di
         tz.encode([getattr(w, name)], f.t, f.path, arrays)
         present.append(f.path)
     t = time.perf_counter()
-    for k, v in derived(w).items():
+    for k, v in (derived(w) if with_derived else {}).items():
         arrays[f"derived.{k}"] = np.ascontiguousarray(v).reshape(-1)     # stage columns are flat
     times["derived_s"] = time.perf_counter() - t
     head["fields"] = present
@@ -269,6 +269,7 @@ def main(argv=None) -> int:
     e.add_argument("--set", action="append", default=[])
     e.add_argument("--engine")
     e.add_argument("-o", "--out", required=True)
+    e.add_argument("--no-derived", action="store_true", help="the world alone, without derived.* columns")
     c = sub.add_parser("compare")
     c.add_argument("a")
     c.add_argument("b")
@@ -280,7 +281,7 @@ def main(argv=None) -> int:
             overrides = list(base) + a.set
         else:
             config, overrides = a.config, a.set
-        head, arrays = run_stages(config, overrides, a.engine)
+        head, arrays = run_stages(config, overrides, a.engine, with_derived=not a.no_derived)
         zsfx.write(a.out, head, arrays)
         n = sum(v.nbytes for v in arrays.values())
         print(f"{a.out}: {len(arrays)} columns, {n / 1e6:.1f} MB, world {head['world_source']}, "
