@@ -1,0 +1,29 @@
+# Phase 3 checks: the Rust engine (format, lints, tests against the Python reference fixtures)
+# and the Python side of the fixtures (they regenerate exactly; Python replays them).
+name: phase3
+on:
+  push:
+    branches: [simulation-mobile, "claude/**"]
+  pull_request:
+    branches: [simulation-mobile]
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --release -- -D warnings
+      - run: cargo test --locked --release
+  fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install numpy==2.5.3 scipy==1.18.1 pyyaml pytest
+      - run: OPENBLAS_NUM_THREADS=1 python -m pytest -q tests/test_phase3_routing.py
