@@ -566,7 +566,10 @@ def decode(cols: Columns, t: T, path: str, n: int, cfg_wrap=None) -> list:
         for r in a:
             if r[4] > 1 or r[5] > 2**32 - 1:
                 raise SchemaError(f"{path}: bad PCG64 has_uint32/uinteger")
-            g = np.random.Generator(np.random.PCG64())
+            # PCG64(0), not PCG64(): nothing here may read OS entropy. The state is replaced next;
+            # the seed sequence is not (numpy keeps it outside bit_generator.state), so a restored
+            # generator cannot spawn the original's children. The engine spawns only during setup.
+            g = np.random.Generator(np.random.PCG64(0))
             g.bit_generator.state = {"bit_generator": "PCG64",
                                      "state": {"state": (int(r[0]) << 64) | int(r[1]), "inc": (int(r[2]) << 64) | int(r[3])},
                                      "has_uint32": int(r[4]), "uinteger": int(r[5])}
