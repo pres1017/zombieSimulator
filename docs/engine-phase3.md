@@ -19,6 +19,9 @@ here claims a whole-engine speed-up.
 Milestone B1 (the county at tick zero, read and written by Rust) is written up in
 [engine-phase3-b1.md](engine-phase3-b1.md). Milestone B2 (the engine's random numbers in
 Rust, bit for bit) is written up in [engine-phase3-b2.md](engine-phase3-b2.md).
+Milestone B3a (configuration, strain and geography built natively by `zsim init`, compared
+stage by stage) is written up in [engine-phase3-b3a.md](engine-phase3-b3a.md), with the
+behavioral-equivalence amendment that applies from B3b on.
 
 ## Status
 

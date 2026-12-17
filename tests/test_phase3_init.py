@@ -131,3 +131,75 @@ def test_config_comparison_catches_a_changed_value():
     assert first_diff(dict(a, seed=2), c).startswith("config_before")
     d = dict(a, strain=a["strain"].replace('"virulence":', '"virulence":1', 1))
     assert first_diff(a, d).startswith("strain")
+
+
+# ============================================================================ world stages
+
+def _stage(tmp_path, name, config, overrides=(), engine="rust", derived=True):
+    out = tmp_path / f"{name}.{engine}.zsfx"
+    sets = [x for o in overrides for x in ("--set", o)]
+    nd = [] if derived else ["--no-derived"]
+    if engine == "rust":
+        r = zsim("init", "--config", config, *sets, *nd, "-o", out)
+    else:
+        r = subprocess.run([sys.executable, str(ROOT / "tools/phase3/export_stage.py"), "export", "--config", config,
+                            *sets, *nd, "-o", str(out)], capture_output=True, text=True, cwd=ROOT,
+                           env=dict(os.environ, OPENBLAS_NUM_THREADS="1"))
+    assert r.returncode == 0, r.stderr
+    return out
+
+
+@pytest.mark.parametrize("overrides", [[], ["county.world_seed=3"], ["run.seed=7", "strain.enabled=false"]],
+                         ids=lambda o: " ".join(o) or "default")
+def test_small_county_stages_match_python(tmp_path, overrides):
+    a = _stage(tmp_path, "s", "configs/small.yaml", overrides, "python")
+    b = _stage(tmp_path, "s", "configs/small.yaml", overrides, "rust")
+    assert xs.compare(a, b) == []
+
+
+@pytest.mark.parametrize("overrides", [[], ["county.lake_refuge=false"]], ids=lambda o: " ".join(o) or "default")
+def test_east_navarro_stages_match_python(tmp_path, overrides):
+    a = _stage(tmp_path, "e", "configs/navarro_east.yaml", overrides, "python")
+    b = _stage(tmp_path, "e", "configs/navarro_east.yaml", overrides, "rust")
+    assert xs.compare(a, b) == []
+
+
+def test_stage_comparison_catches_deliberate_discrepancies(tmp_path):
+    """Negative controls: one bit of a building's position, one cell of the water distance, the
+    refuge's id in the header, a reordered ball query, and a different world seed are each named."""
+    import numpy as np
+    import zsfx
+    base = _stage(tmp_path, "c", "configs/navarro_east.yaml")
+    head, arrays = zsfx.read(base)
+
+    def variant(tag, mutate):
+        h, a = json.loads(json.dumps(head)), {k: np.array(v, copy=True) for k, v in arrays.items()}
+        mutate(h, a)
+        p = tmp_path / f"{tag}.zsfx"
+        zsfx.write(p, h, a, bool_as_u1=False)
+        d = xs.compare(base, p)
+        assert d, tag
+        return d[0]
+
+    def bump_x(h, a):
+        a["sim.world.b{x}#v"].view(np.uint32)[123] ^= 1
+    assert variant("x", bump_x).startswith("sim.world.b{x}#v[123]")
+
+    def water(h, a):
+        k = int(np.flatnonzero(a["derived.water_dist"])[0])
+        a["derived.water_dist"][k] = np.nextafter(a["derived.water_dist"][k], 0)
+    assert variant("w", water).startswith("derived.water_dist[")
+
+    def refuge(h, a):
+        h["lake_refuge"] += 1
+    assert variant("r", refuge).startswith("header lake_refuge")
+
+    def ball(h, a):
+        o, i = a["derived.index.b_ball300_o"], a["derived.index.b_ball300_i"]
+        k = int(np.flatnonzero(np.diff(o) >= 2)[0])
+        i[o[k]], i[o[k] + 1] = i[o[k] + 1], i[o[k]]
+    assert variant("b", ball).startswith("derived.index.b_ball300_i[")
+
+    other = _stage(tmp_path, "c2", "configs/small.yaml", ["county.world_seed=2"], derived=False)
+    one = _stage(tmp_path, "c1", "configs/small.yaml", derived=False)
+    assert xs.compare(one, other)[0].startswith("header config_before")
