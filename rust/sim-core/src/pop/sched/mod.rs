@@ -29,7 +29,7 @@ use crate::error::Result;
 use crate::rng::{Generator, SeedSequence};
 use crate::state::generated::World;
 
-pub const SCHEDULE_VERSION: &str = "b3b.2-1";
+pub const SCHEDULE_VERSION: &str = "b3b.2-2";
 pub const DAY: u32 = 1440;
 pub const WEEK: u32 = 7 * DAY;
 pub const STEP: u32 = 15;
@@ -453,6 +453,40 @@ impl Block {
         let e = (u32::from(self.start) + u32::from(self.len)).div_ceil(STEP);
         (s..e).map(|k| (k as usize) % STEPS)
     }
+    /// Do the two blocks share any minute of the week?
+    pub fn overlaps(&self, other: &Block) -> bool {
+        self.covers(u32::from(other.start)) || other.covers(u32::from(self.start))
+    }
+    /// What is left of this block once every minute of `cut` is taken out (0, 1 or more pieces,
+    /// in time order from this block's start).
+    pub fn minus(&self, cut: &[Block]) -> Vec<Block> {
+        let w = i64::from(WEEK);
+        let bs = i64::from(self.start);
+        let mut segs = vec![(0i64, i64::from(self.len))];
+        for c in cut {
+            let o = (i64::from(c.start) - bs).rem_euclid(w);
+            for (a, b) in [(o, o + i64::from(c.len)), (o - w, o - w + i64::from(c.len))] {
+                segs = segs
+                    .into_iter()
+                    .flat_map(|(x, y)| {
+                        let mut out = vec![];
+                        if a >= y || b <= x {
+                            out.push((x, y));
+                        } else {
+                            if x < a {
+                                out.push((x, a));
+                            }
+                            if b < y {
+                                out.push((b, y));
+                            }
+                        }
+                        out
+                    })
+                    .collect();
+            }
+        }
+        segs.into_iter().map(|(x, y)| Block { start: ((bs + x) % w) as u16, len: (y - x) as u16, ..*self }).collect()
+    }
 }
 
 /// A weekly work pattern: the same hours on each day in `days` (bit 0 = Monday).
@@ -496,6 +530,20 @@ pub fn days_off(k: u8) -> u8 {
     0b111_1111 & !off
 }
 
+/// A required staffing minimum: at least `need` people of `role` working at `site` for the
+/// whole of `start..start+len` (minute of the day) on every day in `days` (bit 0 = Monday).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Post {
+    /// the POI key the site was found by ("hospital", "gunshop", "water_plant", ...)
+    pub poi: String,
+    pub site: i32,
+    pub role: Role,
+    pub start: u16,
+    pub len: u16,
+    pub need: u32,
+    pub days: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
     pub role: Role,
@@ -532,6 +580,10 @@ impl Plan {
         blocks.sort();
         self.blocks = blocks;
     }
+    /// Has a hospital stay been planned for this person this week?
+    pub fn in_hospital(&self) -> bool {
+        self.blocks.iter().any(|b| b.doing == Doing::Hospital)
+    }
 }
 
 /// Who is responsible for a child, where, for a stretch of the week.
@@ -556,10 +608,13 @@ pub enum CareKind {
     Center,
     /// a neighbor or relative at their own home (agreed handoff)
     Backup,
+    /// a doctor or nurse on duty while the child is a hospital patient
+    Hospital,
 }
 
 impl CareKind {
-    pub const ALL: [CareKind; 4] = [CareKind::Household, CareKind::School, CareKind::Center, CareKind::Backup];
+    pub const ALL: [CareKind; 5] =
+        [CareKind::Household, CareKind::School, CareKind::Center, CareKind::Backup, CareKind::Hospital];
     pub fn code(self) -> i8 {
         CareKind::ALL.iter().position(|&k| k == self).unwrap() as i8
     }
@@ -572,6 +627,7 @@ impl CareKind {
             CareKind::School => "school",
             CareKind::Center => "center",
             CareKind::Backup => "backup",
+            CareKind::Hospital => "hospital",
         }
     }
 }
@@ -633,6 +689,10 @@ pub struct SchedStats {
     pub backfills: u64,
     pub backfill_unfilled: u64,
     pub unresolved_gaps: u64,
+    /// relief workers hired after an override to bring a required post back to its minimum
+    pub substitutes: u64,
+    /// required posts below their minimum right now, in words (see `care::shortages`)
+    pub shortages: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -652,6 +712,8 @@ pub struct Schedule {
     pub overrides: Vec<(u32, i32, u16, u16)>,
     /// neighbors or relatives who take a child during a gap: (child, adult)
     pub backups: Vec<(u32, u32)>,
+    /// required staffing minimums (essential sites, pharmacy, gun shop, water plant)
+    pub posts: Vec<Post>,
     pub stats: SchedStats,
 }
 
@@ -767,6 +829,7 @@ pub fn generate(world: &World, pop: &Population, prof: &SchedProfile, seed: i64)
         unplaced: vec![],
         overrides: vec![],
         backups: vec![],
+        posts: vec![],
         stats: SchedStats::default(),
     };
     // 1. who works, studies, cares, is retired
@@ -777,6 +840,7 @@ pub fn generate(world: &World, pop: &Population, prof: &SchedProfile, seed: i64)
     work::jobs(world, pop, &rel, prof, &catalog, &workers, &mut assign, &mut sched)?;
     // 4. weekly care for every dependent, with repairs and backfills
     care::plan_all(world, pop, &rel, prof, &mut care_rng, &mut sched);
+    sched.stats.shortages = care::shortages(&sched);
     Ok(sched)
 }
 

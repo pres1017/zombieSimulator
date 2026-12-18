@@ -352,3 +352,321 @@ fn profile_overrides_apply_and_unknown_settings_fail() {
     let st = world("configs/small.yaml", &["schedule.employed_share=1.5"]);
     assert!(SchedProfile::from_config(&st.config_after).is_err());
 }
+
+// ---- review of PR #9: hospital stays, relief, backups -------------------------------------
+
+/// No plan has two blocks at the same minute, and nobody works during their own hospital stay.
+fn no_overlap_no_patient_work(s: &Schedule) {
+    for (id, plan) in s.plans.iter().enumerate() {
+        for (i, a) in plan.blocks.iter().enumerate() {
+            for b in &plan.blocks[i + 1..] {
+                assert!(!a.overlaps(b), "person {id}: {a:?} overlaps {b:?}");
+            }
+        }
+        let stays: Vec<&Block> = plan.blocks.iter().filter(|b| b.doing == Doing::Hospital).collect();
+        for w in plan.blocks.iter().filter(|b| b.doing == Doing::Work) {
+            assert!(stays.iter().all(|h| !w.overlaps(h)), "person {id} works during a hospital stay");
+        }
+    }
+}
+
+fn link_at(s: &Schedule, child: u32, minute: u32) -> Option<sched::CareLink> {
+    s.care.iter().copied().find(|l| l.child == child && (minute + WEEK - u32::from(l.start)) % WEEK < u32::from(l.len))
+}
+
+fn has_dependents(p: &Population, h: u32) -> bool {
+    p.households[h as usize].members.iter().any(|&m| p.people[m as usize].age < 16)
+}
+
+#[test]
+fn a_swap_never_puts_a_patient_back_on_duty() {
+    let (w, p, mut s) = small();
+    let rel = RelIndex::new(&p);
+    let prof = SchedProfile::default();
+    let hosp = sched::sites::poi(&w, "hospital").unwrap();
+    // a solo guardian of a child under 12 at the smallest site (and role) that also has an
+    // evening coworker
+    let mut pick: Option<(usize, u32, u32, u32, Vec<u32>)> = None;
+    for h in p.households.iter().filter(|h| h.kind == Kind::OneGuardian && h.members.len() == 2) {
+        let (g, c) = (h.members[0], h.members[1]);
+        let Some(j) = s.plans[g as usize].job.as_ref() else { continue };
+        if p.people[c as usize].age >= 12 || j.site < 0 || j.role.supervises() || !sched::responsible_for(&rel, g, c) {
+            continue;
+        }
+        let group: Vec<u32> = (0..s.plans.len() as u32)
+            .filter(|&x| {
+                x != g && s.plans[x as usize].job.as_ref().is_some_and(|k| k.site == j.site && k.role == j.role)
+            })
+            .collect();
+        let late = group.iter().copied().find(|&x| {
+            let k = s.plans[x as usize].job.as_ref().unwrap();
+            k.pattern.start >= 840 && k.pattern != j.pattern && !has_dependents(&p, p.people[x as usize].household)
+        });
+        if let Some(o) = late {
+            if pick.as_ref().is_none_or(|x| group.len() < x.0) {
+                pick = Some((group.len(), h.id, g, o, group));
+            }
+        }
+    }
+    let (_, h, g, o, group) = pick.expect("a solo guardian with an evening coworker");
+    // the guardian takes the evening shift, the coworker the guardian's day shift
+    let (pg, po) =
+        (s.plans[g as usize].job.as_ref().unwrap().pattern, s.plans[o as usize].job.as_ref().unwrap().pattern);
+    s.set_pattern(g, po);
+    s.set_pattern(o, pg);
+    care::replan(&w, &p, &rel, &prof, &mut s, &[h, p.people[o as usize].household]);
+    sound(&w, &p, &s);
+    // now every coworker is in hospital all week: none of them can swap back
+    for &x in &group {
+        care::hospitalize(&w, &p, &rel, &prof, &mut s, x, hosp, 0, WEEK as u16);
+    }
+    s.set_pattern(g, po);
+    care::replan(&w, &p, &rel, &prof, &mut s, &[h]);
+    for &x in &group {
+        assert!(!s.plans[x as usize].blocks.iter().any(|b| b.doing == Doing::Work), "patient {x} back on duty");
+    }
+    no_overlap_no_patient_work(&s);
+    sound(&w, &p, &s);
+}
+
+#[test]
+fn a_hospitalized_jobseeker_is_never_hired_as_backfill() {
+    let (w, p, mut s) = small();
+    let rel = RelIndex::new(&p);
+    let hosp = sched::sites::poi(&w, "hospital").unwrap();
+    // a solo guardian on the road (no coworkers to swap with) with a child under 12
+    let (h, g, c) = p
+        .households
+        .iter()
+        .filter(|h| h.kind == Kind::OneGuardian && h.members.len() == 2)
+        .find_map(|h| {
+            let (g, c) = (h.members[0], h.members[1]);
+            let j = s.plans[g as usize].job.as_ref()?;
+            (j.place == Place::Mobile && p.people[c as usize].age < 12 && sched::responsible_for(&rel, g, c))
+                .then_some((h.id, g, c))
+        })
+        .expect("a solo guardian with a mobile job");
+    let role = s.plans[g as usize].job.as_ref().unwrap().role;
+    let (lo, hi) = role.ages();
+    // the first jobseekers backfill would try are all in hospital this week
+    let mut seekers: Vec<u32> = p
+        .people
+        .iter()
+        .filter(|x| {
+            x.household != h
+                && (lo..=hi.min(64)).contains(&x.age)
+                && s.plans[x.id as usize].activity == Activity::Seeking
+                && !has_dependents(&p, x.household)
+        })
+        .map(|x| x.id)
+        .collect();
+    seekers.truncate(5);
+    assert!(!seekers.is_empty());
+    let prof = SchedProfile { backup_reach_m: 0.0, ..SchedProfile::default() };
+    for &x in &seekers {
+        care::hospitalize(&w, &p, &rel, &prof, &mut s, x, hosp, 0, WEEK as u16);
+    }
+    // nights on the road: no center is open, no coworker, no backup in reach: the guardian quits
+    let quits = (s.stats.repairs_quit, s.stats.backfills);
+    s.set_pattern(g, Pattern::new(0b111_1111, 1380, 480));
+    care::replan(&w, &p, &rel, &prof, &mut s, &[h]);
+    assert_eq!(s.stats.repairs_quit, quits.0 + 1, "the guardian stops working");
+    assert_eq!(s.stats.backfills, quits.1 + 1, "the job is backfilled");
+    assert!(s.plans[g as usize].job.is_none());
+    let new = s
+        .plans
+        .iter()
+        .position(|x| {
+            x.job.as_ref().is_some_and(|j| j.role == role && j.pattern.start == 1380 && j.pattern.days == 0x7f)
+        })
+        .unwrap() as u32;
+    assert!(!seekers.contains(&new), "a patient was hired");
+    for &x in &seekers {
+        assert!(s.plans[x as usize].job.is_none(), "patient {x} has a job");
+    }
+    assert!(link_at(&s, c, 2 * DAY + 120).is_some(), "the child has an adult on Wednesday night");
+    no_overlap_no_patient_work(&s);
+    sound(&w, &p, &s);
+}
+
+/// The gun shop owner who alone covers `day`, in a household without dependents.
+fn gun_shop_owner(p: &Population, s: &Schedule, shop: i32) -> (u32, u32) {
+    let owners: Vec<u32> = (0..s.plans.len() as u32)
+        .filter(|&x| s.plans[x as usize].job.as_ref().is_some_and(|j| j.role == Role::GunShopOwner && j.site == shop))
+        .collect();
+    for d in 0..7u32 {
+        let on: Vec<u32> = owners
+            .iter()
+            .copied()
+            .filter(|&x| s.plans[x as usize].job.as_ref().unwrap().pattern.days & (1 << d) != 0)
+            .collect();
+        if on.len() == 1 && !has_dependents(p, p.people[on[0] as usize].household) {
+            return (on[0], d);
+        }
+    }
+    panic!("no day with a single gun shop owner");
+}
+
+fn on_duty(s: &Schedule, site: i32, role: Role, minute: u32) -> Vec<u32> {
+    (0..s.plans.len() as u32)
+        .filter(|&x| {
+            let pl = &s.plans[x as usize];
+            pl.job.as_ref().is_some_and(|j| j.role == role && j.site == site)
+                && pl.block_at(minute).is_some_and(|b| b.doing == Doing::Work && b.place == Place::Building(site))
+        })
+        .collect()
+}
+
+#[test]
+fn a_hospitalized_gun_shop_owner_gets_relief_or_is_reported() {
+    let (w, p, s0) = small();
+    let rel = RelIndex::new(&p);
+    let prof = SchedProfile::default();
+    let hosp = sched::sites::poi(&w, "hospital").unwrap();
+    let shop = sched::sites::poi(&w, "gunshop").unwrap();
+    assert!(s0.stats.shortages.is_empty(), "{:?}", s0.stats.shortages);
+    let (o, d) = gun_shop_owner(&p, &s0, shop);
+    let noon = d * DAY + 720;
+    assert_eq!(on_duty(&s0, shop, Role::GunShopOwner, noon), vec![o]);
+
+    // with someone eligible: a relief owner covers exactly the missed shift
+    let mut s = s0.clone();
+    care::hospitalize(&w, &p, &rel, &prof, &mut s, o, hosp, (d * DAY) as u16, DAY as u16);
+    let on = on_duty(&s, shop, Role::GunShopOwner, noon);
+    assert_eq!(on.len(), 1);
+    assert_ne!(on[0], o, "the patient is not at the shop");
+    assert_eq!(s.plans[o as usize].place_at(noon), Place::Building(hosp));
+    assert_eq!(s.stats.substitutes, s0.stats.substitutes + 1);
+    let relief = s.plans[on[0] as usize].job.as_ref().unwrap();
+    assert_eq!(relief.pattern, Pattern::new(1 << d, 540, 480));
+    assert!(s.stats.shortages.is_empty(), "{:?}", s.stats.shortages);
+    no_overlap_no_patient_work(&s);
+    sound(&w, &p, &s);
+
+    // with nobody eligible (everyone without a job is now a carer): the shortage is reported
+    let mut s = s0.clone();
+    for plan in s.plans.iter_mut() {
+        if matches!(plan.activity, Activity::Seeking | Activity::NotWorking | Activity::Retired) {
+            plan.activity = Activity::Carer;
+        }
+    }
+    care::hospitalize(&w, &p, &rel, &prof, &mut s, o, hosp, (d * DAY) as u16, DAY as u16);
+    assert!(on_duty(&s, shop, Role::GunShopOwner, noon).is_empty());
+    assert_eq!(s.stats.shortages.len(), 1, "{:?}", s.stats.shortages);
+    assert!(has(&s.stats.shortages, "gunshop") && has(&s.stats.shortages, "gun_shop_owner"));
+    no_overlap_no_patient_work(&s);
+    sound(&w, &p, &s);
+    // negative control: an unreported shortage is a violation
+    s.stats.shortages.clear();
+    assert!(has(&check::violations(&w, &p, &prof, &s), "required posts"));
+}
+
+#[test]
+fn a_child_in_hospital_is_looked_after_there_and_the_stay_wins() {
+    let (w, p, mut s) = small();
+    let rel = RelIndex::new(&p);
+    let prof = SchedProfile::default();
+    let hosp = sched::sites::poi(&w, "hospital").unwrap();
+    let medic = |s: &Schedule, x: u32| {
+        s.plans[x as usize].job.as_ref().is_some_and(|j| matches!(j.role, Role::Doctor | Role::Nurse) && j.site == hosp)
+    };
+    // a 3-year-old in childcare on Monday morning: in hospital Monday 10:00-11:00
+    let c = (0..s.plans.len() as u32)
+        .find(|&x| {
+            p.people[x as usize].age == 3
+                && s.plans[x as usize].block_at(570).is_some_and(|b| b.doing == Doing::Childcare)
+                && s.plans[x as usize].block_at(675).is_some_and(|b| b.doing == Doing::Childcare)
+        })
+        .expect("a 3-year-old in childcare on Monday");
+    care::hospitalize(&w, &p, &rel, &prof, &mut s, c, hosp, 600, 60);
+    let plan = &s.plans[c as usize];
+    assert_eq!(plan.block_at(599).unwrap().doing, Doing::Childcare, "before the stay");
+    assert_eq!(plan.block_at(600).unwrap().doing, Doing::Hospital);
+    assert_eq!(plan.block_at(659).unwrap().doing, Doing::Hospital);
+    assert_eq!(plan.block_at(660).unwrap().doing, Doing::Childcare, "after the stay");
+    for m in [600, 630, 645] {
+        let l = link_at(&s, c, m).expect("a carer in hospital");
+        assert_eq!((l.kind, l.building), (CareKind::Hospital, hosp));
+        assert!(medic(&s, l.carer));
+    }
+    assert_eq!(link_at(&s, c, 595).unwrap().kind, CareKind::Center);
+    assert_eq!(link_at(&s, c, 660).unwrap().kind, CareKind::Center);
+    // a child at home overnight, in hospital Sunday 23:00 to Monday 01:00 (across midnight)
+    let k = (0..s.plans.len() as u32)
+        .find(|&x| {
+            p.people[x as usize].age < 12
+                && x != c
+                && s.plans[x as usize].block_at(WEEK - 120).is_none()
+                && s.plans[x as usize].block_at(90).is_none()
+        })
+        .unwrap();
+    care::hospitalize(&w, &p, &rel, &prof, &mut s, k, hosp, (WEEK - 60) as u16, 120);
+    for m in [WEEK - 60, WEEK - 15, 0, 45] {
+        let l = link_at(&s, k, m).expect("a carer across midnight");
+        assert_eq!((l.kind, l.building), (CareKind::Hospital, hosp), "minute {m}");
+        assert!(medic(&s, l.carer));
+    }
+    assert_eq!(link_at(&s, k, WEEK - 75).unwrap().kind, CareKind::Household);
+    assert_eq!(link_at(&s, k, 60).unwrap().kind, CareKind::Household);
+    no_overlap_no_patient_work(&s);
+    sound(&w, &p, &s);
+
+    // a stay somewhere with no doctor or nurse on duty is reported, never covered by a handoff
+    let church = s.centers[0].building;
+    let mut s2 = s.clone();
+    care::hospitalize(&w, &p, &rel, &prof, &mut s2, c, church, 2 * DAY as u16 + 1320, 60);
+    assert!(s2.stats.unresolved_gaps > 0);
+    assert!(has(&check::violations(&w, &p, &prof, &s2), &format!("child {c}:")));
+    no_overlap_no_patient_work(&s2);
+}
+
+#[test]
+fn a_backup_working_from_home_is_checked_by_the_same_rule() {
+    let (w, p, mut s) = small();
+    let rel = RelIndex::new(&p);
+    let hosp = sched::sites::poi(&w, "hospital").unwrap();
+    let bxy = |b: i32| (f64::from(w.b.x.data[b as usize]), f64::from(w.b.y.data[b as usize]));
+    // a solo guardian with a child aged 5-11 whose nearest adult neighbor works remotely
+    let mut found = None;
+    for h in p.households.iter().filter(|h| h.kind == Kind::OneGuardian && h.members.len() == 2) {
+        let (g, c) = (h.members[0], h.members[1]);
+        if !(5..12).contains(&p.people[c as usize].age) || !sched::responsible_for(&rel, g, c) {
+            continue;
+        }
+        let (hx, hy) = bxy(h.home);
+        let mut near: Vec<(f64, u32)> = p
+            .people
+            .iter()
+            .filter(|x| x.age >= 21 && x.household != h.id && !p.households[x.household as usize].communal())
+            .map(|x| {
+                let (x2, y2) = bxy(x.home);
+                (((x2 - hx).powi(2) + (y2 - hy).powi(2)).sqrt(), x.id)
+            })
+            .collect();
+        near.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let (d1, r) = near[0];
+        let remote = s.plans[r as usize].job.as_ref().is_some_and(|j| j.place == Place::Home);
+        if remote && near[1].0 > d1 + 50.0 && !has_dependents(&p, p.people[r as usize].household) {
+            found = Some((h.id, g, c, r, (d1 + near[1].0) / 2.0));
+            break;
+        }
+    }
+    let (_, g, c, r, reach) = found.expect("a household whose nearest neighbor works remotely");
+    // the neighbor works from home on Saturday too; the guardian is in hospital Saturday 9-17
+    s.set_pattern(r, Pattern::new(0b111_1111, 540, 480));
+    let prof = SchedProfile { backup_reach_m: reach, ..SchedProfile::default() };
+    let sat = 5 * DAY;
+    care::hospitalize(&w, &p, &rel, &prof, &mut s, g, hosp, (sat + 540) as u16, 480);
+    let l = link_at(&s, c, sat + 600).expect("the child has a carer on Saturday");
+    assert!(p.people[l.carer as usize].age >= 18 && l.carer != g);
+    assert_eq!(
+        Some(l.building),
+        sched::building_of(s.plans[c as usize].place_at(sat + 600), p.people[c as usize].home)
+    );
+    // the only adult in reach works from home then: a valid backup for a school-age child
+    assert_eq!((l.kind, l.carer), (CareKind::Backup, r));
+    assert_eq!(s.plans[r as usize].block_at(sat + 600).map(|b| (b.doing, b.place)), Some((Doing::Work, Place::Home)));
+    assert!(s.backups.contains(&(c, r)));
+    no_overlap_no_patient_work(&s);
+    sound(&w, &p, &s);
+}

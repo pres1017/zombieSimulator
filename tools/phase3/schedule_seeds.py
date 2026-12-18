@@ -47,7 +47,8 @@ def row(name: str, seed: int, d: dict) -> list[str]:
         name, str(seed), str(s["workers"]), f'{s["workers_share_of_residents"]:.3f}',
         "/".join(f'{sec[k]["share"] * 100:.0f}' for k in SECTORS), f"{mobile:.2f}",
         f'{s["commute_km"]["median"]:.1f}/{s["commute_km"]["p90"]:.1f}',
-        "/".join(str(x) for x in hosp), str(len(s["empty_critical_sites"])),
+        "/".join(str(x) for x in hosp), f'{len(s["post_shortages"])}/{s["required_posts"]}',
+        str(len(s["empty_critical_sites"])),
         f'{sch["enrolled"]}/{sch["seats"]}', str(sch["unplaced"]), str(sch["band_fallbacks"]), str(sch["siblings_split"]),
         f'{sch["distance_km"]["median"]:.1f}', str(s["childcare"]["children"]),
         f'{rep["school_care"]}/{rep["childcare_center"]}/{rep["shift_swap"]}/{rep["neighbor_or_relative"]}/{rep["stopped_working"]}/{rep["backfilled"]}',
@@ -59,7 +60,7 @@ def row(name: str, seed: int, d: dict) -> list[str]:
 
 
 HEAD = ["map", "seed", "workers", "share", "sector % (ind/ret/edu/hlth/ag/pub/log/oth)", "mobile+remote",
-        "commute km med/p90", "hospital min day/swing/night", "empty critical", "students/seats", "unplaced",
+        "commute km med/p90", "hospital min day/swing/night", "posts short/required", "empty critical", "students/seats", "unplaced",
         "band fallbacks", "siblings split", "school km", "childcare kids",
         "repairs ext/center/swap/backup/quit/backfill", "care gaps", "homes apart F10/F20/S10",
         "covered=needing F10/F20/S10", "violations", "sched ms", "peak MiB"]

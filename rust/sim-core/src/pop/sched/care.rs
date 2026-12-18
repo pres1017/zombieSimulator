@@ -20,14 +20,26 @@
 //!
 //! Every dependent is checked again after all repairs ([`links`]); what is left is counted as
 //! unresolved (zero on the bundled maps).
+//!
+//! Only gaps while the child is at home (or in a handoff) go through the ladder: a gap at school,
+//! at a center or in hospital is a staffing problem, not something a family arrangement can fix,
+//! so it is reported rather than papered over with a second, overlapping block. A child in
+//! hospital is looked after by the doctors and nurses on duty there.
+//!
+//! A hospital stay ([`hospitalize`]) takes precedence over the patient's plan: work blocks that
+//! touch it are dropped (the job's pattern is kept), other blocks are cut around it. Patients
+//! are never moved to another shift or hired as relief. Afterwards every required post
+//! ([`super::Post`]) is reconciled: a post that fell below its minimum gets a relief worker from
+//! people without a job whose own household stays covered, and what cannot be filled is listed in
+//! `stats.shortages`.
 
 use super::Fast;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::work::{care_units, work_blocks};
 use super::{
-    building_of, needs_supervision, Activity, Block, CareKind, CareLink, Doing, Job, Pattern, Place, SchedProfile,
-    Schedule, DAY, STEP, STEPS, WEEKDAYS,
+    building_of, needs_supervision, Activity, Block, CareKind, CareLink, Doing, Job, Pattern, Place, Plan, Role,
+    SchedProfile, Schedule, DAY, STEP, STEPS, WEEK, WEEKDAYS,
 };
 use crate::pop::{Population, RelIndex, ADULT_AGE};
 use crate::rng::Generator;
@@ -63,6 +75,32 @@ fn at(plan: &super::Plan, home: i32, minute: u32) -> (i32, Option<Doing>) {
     }
 }
 
+/// The one rule for an adult looking after a child of `age` at their own home: at home and
+/// free, or working remotely at home when the child is 5 or older. Used for household carers,
+/// for choosing a backup and for checking a handoff, so the three never disagree.
+fn free_at_home(home: i32, here: (i32, Option<Doing>), age: u16) -> bool {
+    here.0 == home && (here.1.is_none() || (here.1 == Some(Doing::Work) && age >= 5))
+}
+
+/// Can this person take a job with `pattern` at `place` without clashing with anything else in
+/// their plan? Hospital patients never can (they are not moved or hired this week).
+fn fits(plan: &Plan, pattern: &Pattern, place: Place) -> bool {
+    if plan.in_hospital() {
+        return false;
+    }
+    let others: Vec<&Block> = plan.blocks.iter().filter(|b| b.doing != Doing::Work).collect();
+    pattern.blocks(place, Doing::Work).iter().all(|w| others.iter().all(|o| !w.overlaps(o)))
+}
+
+/// Add blocks to a plan; minutes already planned keep their block (the new ones are cut).
+fn add_blocks(plan: &mut Plan, new: Vec<Block>) {
+    let mut b = plan.blocks.clone();
+    for n in new {
+        b.extend(n.minus(&plan.blocks));
+    }
+    plan.set_blocks(b);
+}
+
 pub struct Ctx<'a> {
     pub world: &'a World,
     pub pop: &'a Population,
@@ -70,6 +108,8 @@ pub struct Ctx<'a> {
     pub prof: &'a SchedProfile,
     /// supervising staff present per building and step
     staff: BTreeMap<i32, Vec<Vec<u32>>>,
+    /// doctors and nurses on duty per building and step (carers for child patients)
+    medical: BTreeMap<i32, Vec<Vec<u32>>>,
     /// before- and after-school capacity and use per campus building
     ext: BTreeMap<i32, [u32; 4]>,
     /// center units capacity, used, seats used
@@ -89,6 +129,7 @@ impl<'a> Ctx<'a> {
             rel,
             prof,
             staff: BTreeMap::new(),
+            medical: BTreeMap::new(),
             ext: BTreeMap::new(),
             centers: vec![],
             coworkers: BTreeMap::new(),
@@ -110,6 +151,7 @@ impl<'a> Ctx<'a> {
     /// (Re)build the staff, capacity and coworker indexes from the plans.
     fn index(&mut self, s: &Schedule) {
         self.staff.clear();
+        self.medical.clear();
         self.ext.clear();
         self.coworkers.clear();
         let mut early: BTreeMap<i32, u32> = BTreeMap::new();
@@ -118,6 +160,14 @@ impl<'a> Ctx<'a> {
         for (id, plan) in s.plans.iter().enumerate() {
             let Some(job) = &plan.job else { continue };
             self.coworkers.entry((job.site, job.role)).or_default().push(id as u32);
+            if job.site >= 0 && matches!(job.role, Role::Doctor | Role::Nurse) {
+                let v = self.medical.entry(job.site).or_insert_with(|| vec![vec![]; STEPS]);
+                for b in plan.blocks.iter().filter(|b| b.doing == Doing::Work) {
+                    for k in b.steps() {
+                        v[k].push(id as u32);
+                    }
+                }
+            }
             if !job.role.supervises() || job.site < 0 {
                 continue;
             }
@@ -147,14 +197,15 @@ impl<'a> Ctx<'a> {
             self.ext.insert(c.main, [e, 0, l, 0]);
         }
         for p in &s.plans {
-            if p.blocks.iter().any(|b| b.doing == Doing::ExtendedCare) {
-                for b in p.blocks.iter().filter(|b| b.doing == Doing::ExtendedCare) {
-                    if let Place::Building(site) = b.place {
-                        let e = self.ext.get_mut(&site).unwrap();
-                        // count each child once (Monday's block): before school or after
-                        if b.start < DAY as u16 {
-                            e[if u32::from(b.start) < 465 { 1 } else { 3 }] += 1;
-                        }
+            // count each child once for before-school care and once for after-school care
+            // (a block cut around a hospital stay is still one place)
+            let mut seen = [false; 2];
+            for b in p.blocks.iter().filter(|b| b.doing == Doing::ExtendedCare) {
+                if let Place::Building(site) = b.place {
+                    let after = usize::from(u32::from(b.start) % DAY >= 465);
+                    if !seen[after] {
+                        seen[after] = true;
+                        self.ext.get_mut(&site).unwrap()[1 + 2 * after] += 1;
                     }
                 }
             }
@@ -178,10 +229,21 @@ impl<'a> Ctx<'a> {
         self.staff.get(&site).map_or(&[], |v| &v[step])
     }
 
+    fn medical_at(&self, site: i32, step: usize) -> &[u32] {
+        self.medical.get(&site).map_or(&[], |v| &v[step])
+    }
+
     /// For each dependent of household `h`: the carer at each step (None when there is none),
     /// and whether the child needs one then.
     #[allow(clippy::type_complexity)]
     pub fn household_care(&self, s: &Schedule, h: u32) -> Vec<(u32, Vec<Option<(u32, i32, CareKind)>>, Vec<bool>)> {
+        self.care_grid(s, h).into_iter().map(|(c, carers, need, _)| (c, carers, need)).collect()
+    }
+
+    /// [`Self::household_care`], plus for each step whether the child is at home or in a
+    /// handoff then (a gap the family ladder can work on).
+    #[allow(clippy::type_complexity)]
+    fn care_grid(&self, s: &Schedule, h: u32) -> Vec<(u32, Vec<Option<(u32, i32, CareKind)>>, Vec<bool>, Vec<bool>)> {
         let pop = self.pop;
         let hh = &pop.households[h as usize];
         let deps = self.dependents(h);
@@ -200,6 +262,7 @@ impl<'a> Ctx<'a> {
             order.sort_by_key(|&i| (!super::responsible_for(self.rel, hh.members[i], c), hh.members[i]));
             let mut carers = vec![None; STEPS];
             let mut need = vec![false; STEPS];
+            let mut home = vec![false; STEPS];
             let mut prev: Option<u32> = None;
             for k in 0..STEPS {
                 if !needs_supervision(self.prof, age, k as u32 * STEP) {
@@ -208,6 +271,7 @@ impl<'a> Ctx<'a> {
                 }
                 need[k] = true;
                 let (cb, cd) = grids[ci][k];
+                home[k] = matches!(cd, None | Some(Doing::Handoff));
                 let got = match cd {
                     Some(Doing::School | Doing::ExtendedCare | Doing::Childcare) => {
                         let st = self.staff_at(cb, k);
@@ -221,15 +285,21 @@ impl<'a> Ctx<'a> {
                     }
                     Some(Doing::Handoff) => self.backup_of.get(&c).and_then(|&b| {
                         let bp = &pop.people[b as usize];
-                        let (bb, bd) = at(&s.plans[b as usize], bp.home, k as u32 * STEP);
-                        (bb == cb && bd.is_none()).then_some((b, cb, CareKind::Backup))
+                        let here = at(&s.plans[b as usize], bp.home, k as u32 * STEP);
+                        (bp.home == cb && free_at_home(bp.home, here, age)).then_some((b, cb, CareKind::Backup))
                     }),
+                    Some(Doing::Hospital) => {
+                        let st = self.medical_at(cb, k);
+                        if st.is_empty() {
+                            None
+                        } else {
+                            let who = prev.filter(|x| st.contains(x)).unwrap_or(st[c as usize % st.len()]);
+                            Some((who, cb, CareKind::Hospital))
+                        }
+                    }
                     Some(_) => None,
                     None => {
-                        let ok = |i: usize| {
-                            let (ab, ad) = grids[i][k];
-                            ab == cb && (ad.is_none() || (ad == Some(Doing::Work) && age >= 5))
-                        };
+                        let ok = |i: usize| free_at_home(cb, grids[i][k], age);
                         let keep = prev
                             .and_then(|x| hh.members.iter().position(|&m| m == x))
                             .filter(|&i| i != ci && order.contains(&i) && ok(i));
@@ -240,7 +310,7 @@ impl<'a> Ctx<'a> {
                 prev = got.map(|g| g.0);
                 carers[k] = got;
             }
-            out.push((c, carers, need));
+            out.push((c, carers, need, home));
         }
         out
     }
@@ -315,10 +385,7 @@ impl<'a> Ctx<'a> {
                     s.stats.repairs_extended += 1;
                 }
                 if !add.is_empty() {
-                    let plan = &mut s.plans[c as usize];
-                    let mut b = plan.blocks.clone();
-                    b.extend(add);
-                    plan.set_blocks(b);
+                    add_blocks(&mut s.plans[c as usize], add);
                     changed = true;
                 }
             } else if let Some((ca, cb)) = window(u32::from(CARE_OPEN), u32::from(CARE_CLOSE))
@@ -341,10 +408,8 @@ impl<'a> Ctx<'a> {
                     self.centers[k].2 += u;
                     s.centers[k].enrolled += 1;
                     let site = self.centers[k].0;
-                    let plan = &mut s.plans[c as usize];
-                    let mut b = plan.blocks.clone();
-                    b.extend(Pattern::new(WEEKDAYS, ca, cb - ca).blocks(Place::Building(site), Doing::Childcare));
-                    plan.set_blocks(b);
+                    let add = Pattern::new(WEEKDAYS, ca, cb - ca).blocks(Place::Building(site), Doing::Childcare);
+                    add_blocks(&mut s.plans[c as usize], add);
                     s.stats.repairs_center += 1;
                     changed = true;
                 }
@@ -357,7 +422,26 @@ impl<'a> Ctx<'a> {
         self.dependents(h).is_empty() || self.gaps(s, h).is_empty()
     }
 
-    /// Rung 3: swap shifts with a coworker at the same site and role.
+    /// The gaps a family arrangement can fix: the child is at home or in a handoff then.
+    fn fixable(&self, s: &Schedule, h: u32) -> Vec<(u32, usize)> {
+        let mut out = vec![];
+        for (c, carers, need, home) in self.care_grid(s, h) {
+            for k in 0..STEPS {
+                if need[k] && home[k] && carers[k].is_none() {
+                    out.push((c, k));
+                }
+            }
+        }
+        out
+    }
+
+    /// Gaps left in household `h` that the ladder works on (counted like [`Self::fixable`]).
+    fn open(&self, s: &Schedule, h: u32) -> usize {
+        self.fixable(s, h).len()
+    }
+
+    /// Rung 3: swap shifts with a coworker at the same site and role. Every probe restores the
+    /// exact plans it changed; patients and anyone the new pattern would clash with are skipped.
     fn swap(&mut self, s: &mut Schedule, h: u32, gaps: &[(u32, usize)]) -> bool {
         let members = self.pop.households[h as usize].members.clone();
         let gap_steps: BTreeSet<usize> = gaps.iter().map(|g| g.1).collect();
@@ -365,7 +449,7 @@ impl<'a> Ctx<'a> {
         let mut best: Option<(usize, u32, u32)> = None;
         for &a in &members {
             let Some(job) = s.plans[a as usize].job.clone() else { continue };
-            if job.role.supervises() || job.site < 0 {
+            if job.role.supervises() || job.site < 0 || s.plans[a as usize].in_hospital() {
                 continue;
             }
             let overlap = s.plans[a as usize]
@@ -378,23 +462,37 @@ impl<'a> Ctx<'a> {
             }
             let mut by_pattern: BTreeMap<Pattern, Vec<u32>> = BTreeMap::new();
             for &c in self.coworkers.get(&(job.site, job.role)).map_or(&[][..], |v| &v[..]) {
-                if let Some(cj) = &s.plans[c as usize].job {
+                let cp = &s.plans[c as usize];
+                if let Some(cj) = &cp.job {
                     if cj.pattern != job.pattern && !members.contains(&c) && !self.backup_used.contains(&c) {
                         by_pattern.entry(cj.pattern).or_default().push(c);
                     }
                 }
             }
+            let a_plan = s.plans[a as usize].clone();
             for (pc, cands) in by_pattern {
+                if !fits(&a_plan, &pc, job.place) {
+                    continue;
+                }
                 s.set_pattern(a, pc);
-                let n = self.gaps(s, h).len();
-                s.set_pattern(a, job.pattern);
+                let n = self.open(s, h);
+                s.plans[a as usize] = a_plan.clone();
                 if n >= gaps.len() || best.is_some_and(|b| n >= b.0) {
                     continue;
                 }
-                for &c in cands.iter().take(40) {
+                let mut tried = 0;
+                for &c in &cands {
+                    if tried == 40 {
+                        break;
+                    }
+                    if !fits(&s.plans[c as usize], &job.pattern, job.place) {
+                        continue;
+                    }
+                    tried += 1;
+                    let c_plan = s.plans[c as usize].clone();
                     s.set_pattern(c, job.pattern);
                     let ok = self.gap_free(s, self.pop.people[c as usize].household);
-                    s.set_pattern(c, pc);
+                    s.plans[c as usize] = c_plan;
                     if ok {
                         best = Some((n, a, c));
                         break;
@@ -417,6 +515,8 @@ impl<'a> Ctx<'a> {
     }
 
     /// Rung 4: a neighbor or relative in another household takes the child during the gaps.
+    /// The backup must pass the same rule a handoff is checked with ([`free_at_home`]) for each
+    /// child's own age, and the handoff is kept only if it leaves fewer gaps.
     fn backup(&mut self, s: &mut Schedule, h: u32, gaps: &[(u32, usize)]) -> bool {
         let pop = self.pop;
         let (hx, hy) = self.home_xy(h);
@@ -430,8 +530,18 @@ impl<'a> Ctx<'a> {
                 ks.extend(b.steps());
             }
         }
-        let steps: BTreeSet<usize> = need.values().flatten().copied().collect();
-        let preschool = gaps.iter().any(|g| pop.people[g.0 as usize].age < 5);
+        // the rule depends on age only through "under 5": check each step once, with the
+        // strictest age of the children who need it
+        let mut young: BTreeSet<usize> = BTreeSet::new();
+        let mut old: BTreeSet<usize> = BTreeSet::new();
+        for (&c, ks) in &need {
+            if pop.people[c as usize].age < 5 {
+                young.extend(ks)
+            } else {
+                old.extend(ks)
+            }
+        }
+        let old: Vec<usize> = old.difference(&young).copied().collect();
         let mut best: Option<(u8, f64, u32)> = None;
         let reach = self.prof.backup_reach_m;
         let (c0, c1) = (((hx - reach) / BACKUP_CELL) as i32, ((hx + reach) / BACKUP_CELL) as i32);
@@ -458,10 +568,8 @@ impl<'a> Ctx<'a> {
                     if best.is_some_and(|b| (rank, d, p.id) >= (b.0, b.1, b.2)) {
                         continue;
                     }
-                    let home = steps.iter().all(|&k| {
-                        let (b, dd) = at(plan, p.home, k as u32 * STEP);
-                        b == p.home && (dd.is_none() || (!preschool && dd == Some(Doing::Work)))
-                    });
+                    let ok = |k: usize, age: u16| free_at_home(p.home, at(plan, p.home, k as u32 * STEP), age);
+                    let home = young.iter().all(|&k| ok(k, 0)) && old.iter().all(|&k| ok(k, 5)) && !plan.in_hospital();
                     if home {
                         best = Some((rank, d, p.id));
                     }
@@ -470,6 +578,9 @@ impl<'a> Ctx<'a> {
         }
         let Some((_, _, b)) = best else { return false };
         let bhome = pop.people[b as usize].home;
+        let before_n = gaps.len();
+        let saved: Vec<(u32, Plan, Option<u32>)> =
+            need.keys().map(|&c| (c, s.plans[c as usize].clone(), self.backup_of.get(&c).copied())).collect();
         for (&c, ks) in &need {
             let ks: Vec<usize> = ks.iter().copied().collect();
             let mut add = vec![];
@@ -488,12 +599,26 @@ impl<'a> Ctx<'a> {
                 i = j + 1;
             }
             let plan = &mut s.plans[c as usize];
-            let mut bl: Vec<Block> = plan.blocks.iter().copied().filter(|b| b.doing != Doing::Handoff).collect();
-            bl.extend(add);
-            plan.set_blocks(bl);
-            if let Some(old) = self.backup_of.insert(c, b) {
-                s.backups.retain(|x| x.0 != c);
-                if !s.backups.iter().any(|x| x.1 == old) {
+            let rest: Vec<Block> = plan.blocks.iter().copied().filter(|b| b.doing != Doing::Handoff).collect();
+            plan.set_blocks(rest);
+            add_blocks(plan, add);
+            self.backup_of.insert(c, b);
+        }
+        if self.open(s, h) >= before_n {
+            // no progress: put every child's plan and backup back exactly as they were
+            for (c, plan, old) in saved {
+                s.plans[c as usize] = plan;
+                match old {
+                    Some(o) => self.backup_of.insert(c, o),
+                    None => self.backup_of.remove(&c),
+                };
+            }
+            return false;
+        }
+        for (c, _, old) in saved {
+            s.backups.retain(|x| x.0 != c);
+            if let Some(old) = old {
+                if old != b && !s.backups.iter().any(|x| x.1 == old) {
                     self.backup_used.remove(&old);
                 }
             }
@@ -547,7 +672,11 @@ impl<'a> Ctx<'a> {
             .people
             .iter()
             .filter(|p| {
-                p.household != h && (lo..=hi).contains(&p.age) && p.age <= 64 && !self.backup_used.contains(&p.id)
+                p.household != h
+                    && (lo..=hi).contains(&p.age)
+                    && p.age <= 64
+                    && !self.backup_used.contains(&p.id)
+                    && fits(&s.plans[p.id as usize], &job.pattern, job.place)
             })
             .filter_map(|p| {
                 let rank = match s.plans[p.id as usize].activity {
@@ -584,7 +713,7 @@ impl<'a> Ctx<'a> {
     /// Repair one household until it has no gaps or the ladder is exhausted.
     pub fn repair(&mut self, s: &mut Schedule, h: u32) {
         for _ in 0..12 {
-            let g = self.gaps(s, h);
+            let g = self.fixable(s, h);
             if g.is_empty() {
                 return;
             }
@@ -689,9 +818,11 @@ pub fn replan(
     links(&ctx, s);
 }
 
-/// A hospital stay for `person` from week-minute `start` for `len` minutes. Blocks that overlap
-/// the stay are dropped (their places are not kept); the person's household and every child who
-/// relied on them are re-planned with the same repair ladder, then all links are rebuilt.
+/// A hospital stay for `person` from week-minute `start` for `len` minutes (it may run past
+/// Sunday midnight into Monday). The stay takes precedence: work blocks that touch it are
+/// dropped (the job keeps its pattern), any other block is cut around it. The person's household,
+/// every child who relied on them and every child they were a backup for are re-planned with the
+/// same ladder; then required posts are reconciled ([`reconcile`]) and all links rebuilt.
 #[allow(clippy::too_many_arguments)]
 pub fn hospitalize(
     world: &World,
@@ -706,12 +837,18 @@ pub fn hospitalize(
 ) {
     // validation works on 15-minute steps: the stay is widened to whole steps
     let s0 = start / STEP as u16 * STEP as u16;
-    let len = ((u32::from(start) + u32::from(len)).div_ceil(STEP) * STEP - u32::from(s0)) as u16;
+    let len = ((u32::from(start) + u32::from(len)).div_ceil(STEP) * STEP - u32::from(s0)).min(WEEK) as u16;
     let start = s0;
     let stay = Block { start, len, place: Place::Building(hospital), doing: Doing::Hospital };
-    let overlaps = |b: &Block| b.steps().any(|k| stay.steps().any(|j| j == k));
     let plan = &mut s.plans[person as usize];
-    let mut bl: Vec<Block> = plan.blocks.iter().copied().filter(|b| !overlaps(b)).collect();
+    let mut bl: Vec<Block> = vec![];
+    for b in &plan.blocks {
+        if !b.overlaps(&stay) {
+            bl.push(*b);
+        } else if b.doing != Doing::Work {
+            bl.extend(b.minus(&[stay]));
+        }
+    }
     bl.push(stay);
     plan.set_blocks(bl);
     s.overrides.push((person, hospital, start, len));
@@ -736,9 +873,153 @@ pub fn hospitalize(
         }
     }
     s.backups.retain(|x| x.1 != person);
+    ctx.backup_used = s.backups.iter().map(|x| x.1).collect();
     for h in affected {
         ctx.repair(s, h);
     }
     s.backups.sort();
+    reconcile(&mut ctx, s);
+    ctx.index(s);
     links(&ctx, s);
+}
+
+const DAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// For every required post and day: how many of its role work at its site through the whole
+/// shift (the fewest on site at any step of it).
+fn post_coverage(s: &Schedule) -> Vec<[u32; 7]> {
+    let mut by: BTreeMap<(i32, Role), Vec<u32>> = BTreeMap::new();
+    for (id, p) in s.plans.iter().enumerate() {
+        if let Some(j) = &p.job {
+            by.entry((j.site, j.role)).or_default().push(id as u32);
+        }
+    }
+    s.posts
+        .iter()
+        .map(|post| {
+            // people of the role on site, per step of the week
+            let mut on = vec![0u32; STEPS];
+            for &x in by.get(&(post.site, post.role)).map_or(&[][..], |v| &v[..]) {
+                for b in s.plans[x as usize].blocks.iter() {
+                    if b.doing == Doing::Work && b.place == Place::Building(post.site) {
+                        for k in b.steps() {
+                            on[k] += 1;
+                        }
+                    }
+                }
+            }
+            let mut out = [0u32; 7];
+            for (d, o) in out.iter_mut().enumerate() {
+                if post.days & (1 << d) != 0 {
+                    let m0 = d as u32 * DAY + u32::from(post.start);
+                    let steps =
+                        Block { start: m0 as u16, len: post.len, place: Place::Home, doing: Doing::Work }.steps();
+                    *o = steps.map(|k| on[k]).min().unwrap_or(0);
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// Every required post that is below its minimum on some day, in words (empty when every
+/// post is covered). Stored in `stats.shortages` and re-checked by the integrity checks.
+pub fn shortages(s: &Schedule) -> Vec<String> {
+    let mut out = vec![];
+    for (post, cov) in s.posts.iter().zip(post_coverage(s)) {
+        for d in 0..7 {
+            if post.days & (1 << d) != 0 && cov[d] < post.need {
+                let (h, m) = (post.start / 60, post.start % 60);
+                out.push(format!(
+                    "{} ({}) {} {} {h:02}:{m:02}+{}h: {} of {}",
+                    post.poi,
+                    post.site,
+                    post.role.name(),
+                    DAY_NAMES[d],
+                    post.len / 60,
+                    cov[d],
+                    post.need
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Hire one relief worker for `pattern` at a post: people without a job (jobseekers first,
+/// then others not working, then retired), not in hospital, not anyone's backup, whose own
+/// household stays covered; nearest first.
+fn relief(ctx: &mut Ctx, s: &mut Schedule, post: &super::Post, pattern: Pattern) -> bool {
+    let pop = ctx.pop;
+    let (lo, hi) = post.role.ages();
+    let (sx, sy) = ctx.bxy(post.site);
+    let place = Place::Building(post.site);
+    let mut cands: Vec<(u8, u64, u32)> = pop
+        .people
+        .iter()
+        .filter(|p| {
+            (lo..=hi).contains(&p.age)
+                && !pop.households[p.household as usize].communal()
+                && !ctx.backup_used.contains(&p.id)
+                && fits(&s.plans[p.id as usize], &pattern, place)
+        })
+        .filter_map(|p| {
+            let rank = match s.plans[p.id as usize].activity {
+                Activity::Seeking => 0,
+                Activity::NotWorking => 1,
+                Activity::Retired => 2,
+                _ => return None,
+            };
+            let (px, py) = ctx.bxy(p.home);
+            Some((rank, (px - sx).len_to(py - sy) as u64, p.id))
+        })
+        .collect();
+    cands.sort();
+    for (_, _, p) in cands.into_iter().take(300) {
+        let before = s.plans[p as usize].clone();
+        let plan = &mut s.plans[p as usize];
+        plan.activity = Activity::Worker;
+        let mut b = plan.blocks.clone();
+        b.extend(work_blocks(&pattern, place));
+        plan.set_blocks(b);
+        plan.job = Some(Job { role: post.role, site: post.site, place, pattern });
+        if ctx.gap_free(s, pop.people[p as usize].household) {
+            ctx.coworkers.entry((post.site, post.role)).or_default().push(p);
+            s.stats.substitutes += 1;
+            return true;
+        }
+        s.plans[p as usize] = before;
+    }
+    false
+}
+
+/// Bring required posts back to their minimum after an override: for each post short on some
+/// days, relief for all those shifts if one person can take them, otherwise day by day. What
+/// cannot be filled stays in `stats.shortages`.
+fn reconcile(ctx: &mut Ctx, s: &mut Schedule) {
+    let cov = post_coverage(s);
+    for (i, c) in cov.iter().enumerate() {
+        let post = s.posts[i].clone();
+        let mut short = [0u32; 7];
+        for d in 0..7 {
+            if post.days & (1 << d) != 0 {
+                short[d] = post.need.saturating_sub(c[d]);
+            }
+        }
+        loop {
+            let days = (0..7).filter(|&d| short[d] > 0).fold(0u8, |m, d| m | (1 << d));
+            if days == 0 || !relief(ctx, s, &post, Pattern::new(days, post.start, post.len)) {
+                break;
+            }
+            for x in short.iter_mut() {
+                *x = x.saturating_sub(1);
+            }
+        }
+        for (d, left) in short.iter_mut().enumerate() {
+            while *left > 0 && relief(ctx, s, &post, Pattern::new(1 << d, post.start, post.len)) {
+                *left -= 1;
+            }
+        }
+    }
+    s.stats.shortages = shortages(s);
 }

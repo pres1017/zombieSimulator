@@ -5,8 +5,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    Activity, Block, Campus, CareKind, CareLink, Center, Doing, Job, Pattern, Place, Plan, Role, SchedStats, Schedule,
-    Unplaced,
+    Activity, Block, Campus, CareKind, CareLink, Center, Doing, Job, Pattern, Place, Plan, Post, Role, SchedStats,
+    Schedule, Unplaced,
 };
 use crate::error::Result;
 use crate::pop::Population;
@@ -48,6 +48,8 @@ pub fn stats_json(s: &SchedStats) -> Value {
         "backfills": s.backfills,
         "backfill_unfilled": s.backfill_unfilled,
         "unresolved_gaps": s.unresolved_gaps,
+        "substitutes": s.substitutes,
+        "shortages": s.shortages,
     })
 }
 
@@ -85,6 +87,8 @@ fn stats_from(v: &Value) -> SchedStats {
         backfills: u("backfills"),
         backfill_unfilled: u("backfill_unfilled"),
         unresolved_gaps: u("unresolved_gaps"),
+        substitutes: u("substitutes"),
+        shortages: strs("shortages"),
     }
 }
 
@@ -185,6 +189,15 @@ pub fn put(out: &mut Out, pop: &Population, s: &Schedule) {
     out.put("schedule.v1.override.len".into(), s.overrides.iter().map(|x| x.3).collect::<Vec<u16>>());
     out.put("schedule.v1.backup.child".into(), s.backups.iter().map(|x| x.0).collect::<Vec<u32>>());
     out.put("schedule.v1.backup.adult".into(), s.backups.iter().map(|x| x.1).collect::<Vec<u32>>());
+    let q = &s.posts;
+    let pois: Vec<String> = q.iter().map(|x| x.poi.clone()).collect();
+    String::encode(&refs(&pois), out, "schedule.v1.post.poi");
+    out.put("schedule.v1.post.site".into(), q.iter().map(|x| x.site).collect::<Vec<i32>>());
+    out.put("schedule.v1.post.role".into(), q.iter().map(|x| x.role.code()).collect::<Vec<i8>>());
+    out.put("schedule.v1.post.start".into(), q.iter().map(|x| x.start).collect::<Vec<u16>>());
+    out.put("schedule.v1.post.len".into(), q.iter().map(|x| x.len).collect::<Vec<u16>>());
+    out.put("schedule.v1.post.need".into(), q.iter().map(|x| x.need).collect::<Vec<u32>>());
+    out.put("schedule.v1.post.days".into(), q.iter().map(|x| x.days).collect::<Vec<u8>>());
 }
 
 /// Read the schedule columns back (`head`: the header's `schedule` entry).
@@ -290,6 +303,26 @@ pub fn get(c: &mut Cols, head: &Value, n: usize) -> Result<Schedule> {
     let ol: Vec<u16> = c.take("schedule.v1.override.len", Some(op.len()))?;
     let bc: Vec<u32> = c.take("schedule.v1.backup.child", None)?;
     let ba: Vec<u32> = c.take("schedule.v1.backup.adult", Some(bc.len()))?;
+    let qs: Vec<i32> = c.take("schedule.v1.post.site", None)?;
+    let nq = qs.len();
+    let qp = String::decode(c, "schedule.v1.post.poi", nq)?;
+    let qr: Vec<i8> = c.take("schedule.v1.post.role", Some(nq))?;
+    let qa: Vec<u16> = c.take("schedule.v1.post.start", Some(nq))?;
+    let ql: Vec<u16> = c.take("schedule.v1.post.len", Some(nq))?;
+    let qn: Vec<u32> = c.take("schedule.v1.post.need", Some(nq))?;
+    let qd: Vec<u8> = c.take("schedule.v1.post.days", Some(nq))?;
+    let mut posts = vec![];
+    for i in 0..nq {
+        posts.push(Post {
+            poi: qp[i].clone(),
+            site: qs[i],
+            role: Role::from_code(qr[i]).ok_or_else(|| Error::new(format!("role code {}", qr[i])))?,
+            start: qa[i],
+            len: ql[i],
+            need: qn[i],
+            days: qd[i],
+        });
+    }
     let s = |k: &str| head.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
     Ok(Schedule {
         version: s("version"),
@@ -303,6 +336,7 @@ pub fn get(c: &mut Cols, head: &Value, n: usize) -> Result<Schedule> {
         unplaced,
         overrides: (0..op.len()).map(|i| (op[i], ob[i], os[i], ol[i])).collect(),
         backups: bc.into_iter().zip(ba).collect(),
+        posts,
         stats: stats_from(head.get("stats").unwrap_or(&Value::Null)),
     })
 }
@@ -355,6 +389,16 @@ pub fn hash(s: &Schedule) -> String {
     for o in &s.overrides {
         put(&o.0.to_le_bytes());
         put(&o.1.to_le_bytes());
+        put(&o.2.to_le_bytes());
+        put(&o.3.to_le_bytes());
+    }
+    for q in &s.posts {
+        put(q.poi.as_bytes());
+        put(&q.site.to_le_bytes());
+        put(&[q.role.code() as u8, q.days]);
+        put(&q.start.to_le_bytes());
+        put(&q.len.to_le_bytes());
+        put(&q.need.to_le_bytes());
     }
     put(&s.water_plant.to_le_bytes());
     crate::sha256::hex(&h)

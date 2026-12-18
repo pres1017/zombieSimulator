@@ -28,8 +28,8 @@ use std::collections::BTreeMap;
 
 use super::sites::{Catalog, Essential};
 use super::{
-    btype, days_off, Activity, Block, Doing, Job, Pattern, Place, Plan, Role, SchedProfile, Schedule, Sector, STEPS,
-    WEEKDAYS,
+    btype, days_off, Activity, Block, Doing, Job, Pattern, Place, Plan, Post, Role, SchedProfile, Schedule, Sector,
+    STEPS, WEEKDAYS,
 };
 use crate::error::Result;
 use crate::pop::build::apportion;
@@ -406,6 +406,10 @@ const ESSENTIAL: [(&str, Posts); 6] = [
     ("depot", &[(Role::DepotWorker, [8, 4, 2])]),
 ];
 
+fn post(poi: &str, site: i32, role: Role, start: u16, len: u16, need: u32) -> Post {
+    Post { poi: poi.to_string(), site, role, start, len, need, days: 0b111_1111 }
+}
+
 /// Side of the squares workers are binned in when filling specialist posts.
 const CELL_M: f32 = 1500.0;
 
@@ -449,6 +453,7 @@ pub fn jobs(
             for (s, &need) in per_shift.iter().enumerate() {
                 if need > 0 {
                     bd.cover(role, site, SHIFT_START[s], 480, need, 0b111_1111);
+                    sched.posts.push(post(poi, site, role, SHIFT_START[s], 480, need));
                 }
             }
         }
@@ -457,11 +462,10 @@ pub fn jobs(
         match cat.pois.get(poi) {
             Some(&site) => {
                 essentials.push(Essential { poi, building: site });
-                if role == Role::Pharmacist {
-                    bd.cover(role, site, 360, 480, 1, 0b111_1111);
-                    bd.cover(role, site, 840, 480, 1, 0b111_1111);
-                } else {
-                    bd.cover(role, site, 540, 480, 1, 0b111_1111);
+                let shifts: &[u16] = if role == Role::Pharmacist { &[360, 840] } else { &[540] };
+                for &start in shifts {
+                    bd.cover(role, site, start, 480, 1, 0b111_1111);
+                    sched.posts.push(post(poi, site, role, start, 480, 1));
                 }
             }
             None => sched.stats.essential_absent.push(poi.to_string()),
@@ -476,6 +480,10 @@ pub fn jobs(
             let p = Pattern::new(days_off(((h * 3) % 7) as u8), SHIFT_START[s], 480);
             *bd.rot.entry((cat.water_plant, SHIFT_START[s])).or_insert(0) += 1;
             bd.push(Role::WaterOperator, cat.water_plant, Place::Building(cat.water_plant), p);
+        }
+        // the plant needs an operator on every shift, every day (6 operators cover it)
+        for &start in &SHIFT_START {
+            sched.posts.push(post("water_plant", cat.water_plant, Role::WaterOperator, start, 480, 1));
         }
     } else {
         sched.stats.essential_absent.push("water_plant".into());

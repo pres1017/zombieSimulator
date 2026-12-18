@@ -41,7 +41,7 @@ fn role_types(r: Role) -> &'static [i8] {
 }
 
 fn overlap(a: &Block, b: &Block) -> bool {
-    a.covers(u32::from(b.start)) || b.covers(u32::from(a.start))
+    a.overlaps(b)
 }
 
 /// Every violation found, in words (empty when the schedule is sound).
@@ -56,7 +56,6 @@ pub fn violations(world: &World, pop: &Population, prof: &SchedProfile, s: &Sche
     let btype_of = |b: i32| world.b.r#type.data[b as usize];
     let campus_of: BTreeMap<i32, usize> = s.campuses.iter().enumerate().map(|(i, c)| (c.main, i)).collect();
     let mut enrolled = vec![0u32; s.campuses.len()];
-    let hospital_stay = |id: usize| s.overrides.iter().any(|o| o.0 as usize == id);
     for (id, (p, plan)) in pop.people.iter().zip(&s.plans).enumerate() {
         let communal = pop.households[p.household as usize].communal();
         let ok_age = match plan.activity {
@@ -94,10 +93,17 @@ pub fn violations(world: &World, pop: &Population, prof: &SchedProfile, s: &Sche
                     }
                 }
             }
-            let mut want: Vec<Block> = j.pattern.blocks(j.place, Doing::Work);
+            // the job's pattern, less any shift that touches a hospital stay (the stay wins)
+            let stays: Vec<Block> = plan.blocks.iter().copied().filter(|b| b.doing == Doing::Hospital).collect();
+            let mut want: Vec<Block> = j
+                .pattern
+                .blocks(j.place, Doing::Work)
+                .into_iter()
+                .filter(|w| stays.iter().all(|h| !w.overlaps(h)))
+                .collect();
             want.sort();
             let have: Vec<Block> = plan.blocks.iter().copied().filter(|b| b.doing == Doing::Work).collect();
-            if have != want && !hospital_stay(id) {
+            if have != want {
                 v.push(format!("person {id}: work blocks differ from the job's pattern"));
             }
         } else if plan.blocks.iter().any(|b| b.doing == Doing::Work) {
@@ -257,6 +263,11 @@ pub fn violations(world: &World, pop: &Population, prof: &SchedProfile, s: &Sche
             }
             k += STEP;
         }
+    }
+    // required posts: every post below its minimum is reported, and nothing else is
+    let short = super::care::shortages(s);
+    if short != s.stats.shortages {
+        v.push(format!("required posts: {} short, {} reported", short.len(), s.stats.shortages.len()));
     }
     for p in &pop.people {
         if pop.households[p.household as usize].communal() || p.age >= prof.supervise_nights_below {

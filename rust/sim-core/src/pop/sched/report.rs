@@ -253,6 +253,9 @@ pub fn summary(world: &World, pop: &Population, prof: &SchedProfile, s: &Schedul
         "essential_min_on_shift": essential,
         "essential_absent": st.essential_absent,
         "essential_unmet": st.essential_unmet,
+        "required_posts": s.posts.len(),
+        "post_shortages": st.shortages,
+        "relief_hires": st.substitutes,
         "empty_critical_sites": empty_critical,
         "water_plant": s.water_plant,
         "schools": {
