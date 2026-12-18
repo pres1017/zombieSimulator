@@ -151,7 +151,9 @@ keys by float32 floor division, and every utilities draw in Python's order and s
 
 - `z_near` is an alias of `z_cnt3` in a tick-zero snapshot (inventory), so the overrun reads
   `z_cnt3` here. After the first full recount (stage 3) `z_near` is its own array; when the
-  zombies stage is ported the overrun must read the recount's `z_near`.
+  zombies stage is ported the overrun must read the recount's `z_near`. **Done in C3**: the
+  overrun reads `tick::z_near` (the alias until the first recount, its own counts after), tested by
+  `test_the_roadblock_reads_z_near_after_the_recount` (docs/engine-phase3-c3.md).
 - Python's `_close` raises `KeyError` for a feeder with no open outage; Rust returns an error
   (tested), never a panic.
 - `util.rng` is also drawn by `Traffic._crash → on_crash` in the traffic stage. When traffic is

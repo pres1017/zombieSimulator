@@ -239,7 +239,8 @@ as a current one does (`test_pre_c2_files_are_read_and_resume_intact`,
 ## 6. Watch items (no difference today)
 
 - `sim.z_near` is an alias of `z_cnt3` only while nothing reassigns it (C1 note). The dogs scenario
-  patches `z_cnt3` in place so both names follow; when zombies are ported, check the aliasing again.
+  patches `z_cnt3` in place so both names follow. Checked in C3: the first undead recount gives
+  `z_near` its own array; dogs read it from the next tick (docs/engine-phase3-c3.md, section 5).
 - `sim.rng` is now drawn natively in step order (`tools/phase3/rng_streams_native.tsv`,
   `tick.fields`). Each later stage that draws it must keep its place in the order.
 - `_pidx` is built on first use and stored; when it is built it resets `_recent`, as Python does.

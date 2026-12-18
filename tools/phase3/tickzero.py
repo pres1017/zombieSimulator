@@ -715,33 +715,61 @@ def inventory_preamble(path=INVENTORY) -> str:
     return "\n".join(out)
 
 
-# Earlier field tables whose files are still read: their schema hash -> the fields added since.
-# Each added field must be conditional, so an earlier file simply lacks it and reads as absent;
-# the hash must be this inventory's without those fields (check_previous, run by
-# gen_rust_state.py). Any other hash is refused. Files are always written with the current hash.
-PREVIOUS_HASHES: dict[str, tuple[str, ...]] = {
-    # before C2 (PR #13): the dog warning's weekly log and the group join times
-    "86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b": ("sim.b_dog_logged", "sim.social.joined"),
+# Earlier field tables whose files are still read: their schema hash -> how this inventory differs.
+# "added": conditional fields added since (an earlier file simply lacks them); "aliased": fields that
+# were inventoried as an alias of another and are now conditional stored fields that are absent
+# while still that alias (export_state.ALIAS_UNTIL_RECOUNT). check_previous (run by
+# gen_rust_state.py) proves each hash is this inventory changed back. Any other hash is refused, and
+# files are always written with the current hash.
+_C3_ALIASED = {"sim.z_near": "sim.z_cnt3", "sim.z_far": "sim.z_cnt3"}
+PREVIOUS_HASHES: dict[str, dict] = {
+    # before C2 (PR #13): the dog warning's weekly log and the group join times; then C3's
+    "86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b": {
+        "added": ("sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept"),
+        "aliased": _C3_ALIASED},
+    # C2 (PR #13), before C3: the scent and wall-sweep records, and z_near/z_far of their own
+    "0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58": {
+        "added": ("sim.b_scent_tick", "sim._swept"), "aliased": _C3_ALIASED},
 }
+
+
+def previous_fields(fields: list[Field], h: str) -> list[Field]:
+    """This inventory as the earlier one with hash h had it."""
+    prev = PREVIOUS_HASHES[h]
+    out = []
+    for f in fields:
+        if f.path in prev["added"]:
+            continue
+        if f.path in prev["aliased"]:
+            row = {c: getattr(f, c) for c in COLUMNS}
+            row.update(kind="alias", presence="always", type=f"alias<{prev['aliased'][f.path]}>")
+            f = Field(row)
+        out.append(f)
+    return out
+
+
+def absent_in(h: str) -> tuple[str, ...]:
+    """The fields a file written under the earlier hash h cannot hold."""
+    prev = PREVIOUS_HASHES[h]
+    return tuple(prev["added"]) + tuple(prev["aliased"])
 
 
 def check_previous(fields: list[Field]) -> None:
     by = {f.path: f for f in fields}
-    for h, added in PREVIOUS_HASHES.items():
-        for p in added:
-            if p not in by or not by[p].presence.startswith("cond"):
-                raise SchemaError(f"previous schema {h[:8]}: added field {p} is not a conditional field here")
-        if schema_hash([f for f in fields if f.path not in added]) != h:
-            raise SchemaError(f"previous schema {h[:8]} is not this inventory without {', '.join(added)}")
+    for h in PREVIOUS_HASHES:
+        for p in absent_in(h):
+            if p not in by or not by[p].presence.startswith("cond") or by[p].kind != "stored":
+                raise SchemaError(f"previous schema {h[:8]}: {p} is not a conditional stored field here")
+        if schema_hash(previous_fields(fields, h)) != h:
+            raise SchemaError(f"previous schema {h[:8]} is not this inventory changed back")
 
 
 def accepts_hash(h: str, file_fields, fields: list[Field]) -> bool:
     """A file's schema hash is readable: the inventory's own, or a known earlier one whose file holds
-    none of the fields added since."""
+    none of the fields that inventory did not store."""
     if h == schema_hash(fields):
         return True
-    added = PREVIOUS_HASHES.get(h)
-    return added is not None and not set(added) & set(file_fields)
+    return h in PREVIOUS_HASHES and not set(absent_in(h)) & set(file_fields)
 
 
 def schema_hash(fields: list[Field]) -> str:

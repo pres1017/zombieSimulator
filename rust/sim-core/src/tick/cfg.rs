@@ -44,6 +44,32 @@ impl CfgView {
         }
     }
 
+    /// The value at a path, if every key on it is there (`(cfg.get(a) or {}).get(b)`).
+    pub fn get(&self, path: &str) -> Option<&Value> {
+        self.at(path).ok()
+    }
+
+    /// `float((cfg.get(a) or {}).get(b, default))`: the default when anything on the path is absent
+    pub fn f_opt(&self, path: &str, default: f64) -> Result<f64> {
+        match self.get(path) {
+            Some(Value::Null) | None => Ok(default),
+            Some(v) => Self::num(v, path),
+        }
+    }
+
+    /// `bool((cfg.get(a) or {}).get(b, default))`: the default when anything on the path is absent
+    pub fn b_opt(&self, path: &str, default: bool) -> Result<bool> {
+        match self.get(path) {
+            None => Ok(default),
+            Some(_) => self.b(path),
+        }
+    }
+
+    /// A number read from a JSON value the way `float(v)` would.
+    pub fn num_of(v: &Value, path: &str) -> Result<f64> {
+        Self::num(v, path)
+    }
+
     /// `float(cfg.path)`
     pub fn f(&self, path: &str) -> Result<f64> {
         Self::num(self.at(path)?, path)

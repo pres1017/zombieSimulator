@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "phase3"))
@@ -29,7 +32,16 @@ import tickzero as tz  # noqa: E402
 def set_path(sim, dotted: str, value) -> None:
     """Set a state value by dotted path (attributes, or keys of a dict such as world.b). An array
     is set in place so its aliases follow (z_near is z_cnt3 at tick zero): a scalar fills it, a
-    list sets its first len(list) entries."""
+    list sets its first len(list) entries; "path@[i, j]" sets entries i and j."""
+    if "@" in dotted:
+        # "sim.H.mode@[3, 17]": set those entries of an array (one value, or one per entry)
+        path, at = dotted.split("@", 1)
+        parts = path.split(".")
+        obj = sim
+        for p in parts[1:]:
+            obj = obj[p] if isinstance(obj, dict) else getattr(obj, p)
+        obj[json.loads(at)] = value
+        return
     parts = dotted.split(".")
     assert parts[0] == "sim", dotted
     obj = sim
@@ -51,7 +63,7 @@ def set_path(sim, dotted: str, value) -> None:
         setattr(obj, last, value)
 
 
-STAGES = ["world", "fields"]
+STAGES = ["world", "fields", "undead"]
 
 
 def fields(sim) -> None:
@@ -105,7 +117,43 @@ def patch_engine() -> None:
     sound.Field.build = ns["build"]
     sim_mod.Sim._make_aware = _make_aware
     sim_mod.Sim._family_group = _family_group
+    from zombiesim import zombies
+    zombies.np = _LibmNumpy()
     _PATCHED = True
+
+
+class _LibmNumpy:
+    """numpy for zombies.py, with its transcendental functions taken from the C library (C3).
+
+    numpy's SIMD float64 exp, float32 arctan2 and float32 power are not correctly rounded and
+    differ by CPU (on an AVX-512 machine np.exp differs from libm's exp in ~5% of float64 inputs,
+    float32 arctan2 by up to 3 ulp). The harness takes float64 exp from libm, and float32 arctan2
+    and power in float64 rounded once to float32, as the Rust engine does, so that the comparisons
+    can stay exact. Everything else is numpy's own."""
+
+    def __getattr__(self, k):
+        return getattr(np, k)
+
+    @staticmethod
+    def exp(x):
+        x = np.asarray(x)
+        if x.dtype != np.float64:
+            return np.exp(x)
+        return np.frompyfunc(math.exp, 1, 1)(x).astype(np.float64) if x.ndim else np.float64(math.exp(float(x)))
+
+    @staticmethod
+    def arctan2(y, x):
+        y, x = np.asarray(y), np.asarray(x)
+        if y.dtype != np.float32 or x.dtype != np.float32:
+            return np.arctan2(y, x)
+        return np.frompyfunc(math.atan2, 2, 1)(y.astype(np.float64), x.astype(np.float64)).astype(np.float64).astype(np.float32)
+
+    @staticmethod
+    def power(b, e):
+        b = np.asarray(b)
+        if b.dtype != np.float32 or not isinstance(e, float):
+            return np.power(b, e)
+        return np.frompyfunc(math.pow, 2, 1)(b.astype(np.float64), e).astype(np.float64).astype(np.float32)
 
 
 def _make_aware(self, i: int, how: str) -> None:
@@ -153,6 +201,18 @@ def _family_group(self, i: int) -> None:
         self.social.new_group("family", leader, here, base_b=int(H.b[i]))
 
 
+def undead(sim) -> None:
+    """Sim.step from zombies.step up to _recount_occupancy (C3)."""
+    from zombiesim import zombies
+    zombies.step(sim)
+    if sim.tick % 12 == 9:
+        zombies.sweep_walls(sim)
+    sim.specials.step()
+    sim._recount_zombies()
+    zombies.buildings_step(sim)
+    sim.hordes.step()
+
+
 def run(path: str, ticks: int, patch: dict, through: str = "world") -> tuple:
     if ticks < 0:
         raise SystemExit("--ticks must be 0 or more")
@@ -160,6 +220,9 @@ def run(path: str, ticks: int, patch: dict, through: str = "world") -> tuple:
     head, sim = ex.restore(path)
     patch_engine()          # after the restore, which imports the engine
     for key, v in patch.items():
+        # JSON keys are strings: a dict keyed by ids (specials.rec) gets its int keys back
+        if isinstance(v, dict) and v and all(str(x).lstrip("-").isdigit() for x in v):
+            v = {int(x): y for x, y in v.items()}
         set_path(sim, key, v)
     with ex.capture_events() as got:
         for _ in range(ticks):
@@ -168,6 +231,8 @@ def run(path: str, ticks: int, patch: dict, through: str = "world") -> tuple:
             sim._world_events()
             if k >= 1:
                 fields(sim)
+            if k >= 2:
+                undead(sim)
             sim.tick += 1
     return head, sim, list(got)
 
@@ -176,11 +241,12 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("start")
     ap.add_argument("--ticks", type=int, required=True)
-    ap.add_argument("--patch", default="{}", help="JSON object: dotted state path -> value, set after the restore")
+    ap.add_argument("--patch", default="{}", help="JSON object: dotted state path -> value, set after the restore (@FILE: read it from FILE)")
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--through", default="world", choices=STAGES, help="the last stage run each tick")
     a = ap.parse_args(argv)
-    head, sim, got = run(a.start, a.ticks, json.loads(a.patch), a.through)
+    pj = Path(a.patch[1:]).read_text() if a.patch.startswith("@") else a.patch
+    head, sim, got = run(a.start, a.ticks, json.loads(pj), a.through)
     prov = tz.use_engine(None)
     pv = head.get("provenance", {})
     cap = {"scenario": pv.get("scenario", "c1"), "config_path": pv.get("config_path"),

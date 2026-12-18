@@ -121,10 +121,18 @@ def map_hashes(sim, cap) -> dict:
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(d.iterdir()) if p.is_file()}
 
 
+# Fields that start as the same array as another and get their own at the first full
+# Sim._recount_zombies (the undead stage): absent from a snapshot while still the alias.
+ALIAS_UNTIL_RECOUNT = {"sim.z_near": "sim.z_cnt3", "sim.z_far": "sim.z_cnt3"}
+
+
 def snapshot_values(sim, fields) -> tuple[dict, dict]:
     """{path: value} for every stored field, and {path: class} of the objects; raises on anything the
     inventory does not cover, or does not cover the way the sim holds it."""
     rows, classes = tz.walk(sim)
+    # z_near and z_far are the very array z_cnt3 until the first full recount: absent from the file
+    # while they are, their own field after
+    rows = [r for r in rows if not (r[1] == "alias" and ALIAS_UNTIL_RECOUNT.get(r[0]) == r[2])]
     inv = {f.path: f for f in fields}
     problems = check_rows(rows, classes, inv)
     if problems:
@@ -160,6 +168,8 @@ def check_rows(rows, classes, inv) -> list[str]:
             if f.kind != "object" or f.type != f"obj<{classes[p]}>":
                 problems.append(f"{p}: an object of {classes[p]}, inventory says {f.kind} {f.type}")
         elif what == "alias":
+            if ALIAS_UNTIL_RECOUNT.get(p) == v and f.kind == "stored":
+                continue                    # not yet recounted: absent from a snapshot until it is
             if f.kind != "alias" or f.type != f"alias<{v}>":
                 problems.append(f"{p}: the same object as {v}, inventory says {f.kind} {f.type}")
         elif f.kind in ("stored", "rebuilt", "transient", "unsupported"):
@@ -341,6 +351,10 @@ def restore(path, engine=None, fields=None):
                 setattr(objs[parent], attr, objs[f.path])
         elif f.kind == "stored":
             setattr(objs[parent], attr, vals[f.path])
+    for p, target in ALIAS_UNTIL_RECOUNT.items():     # not yet recounted: still the same array
+        if p not in present:
+            parent, _, attr = p.rpartition(".")
+            setattr(objs[parent], attr, _resolve(objs, vals, target))
     others = set(head["others"])
     for f in fields:                        # aliases once everything they can point at is there
         if f.kind == "alias" and f.path in others:

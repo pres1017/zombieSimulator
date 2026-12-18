@@ -92,7 +92,10 @@ fn overrun(r: &mut Run) {
         let cy = ((y / snd.cell as f64).trunc() as i64).clamp(0, snd.ny - 1);
         (cy * snd.nx + cx) as usize
     };
-    let Some(k) = sim.posts.iter().position(|p| sim.z_cnt3.data[cell(p.x, p.y)] > 12.0) else { return };
+    // `self.z_near`: the very array z_cnt3 until the undead stage's first full recount, then the
+    // 7x7 count of its own (C1 read z_cnt3, right only while they were one array)
+    let near = super::z_near(sim);
+    let Some(k) = sim.posts.iter().position(|p| near.data[cell(p.x, p.y)] > 12.0) else { return };
     let (px, py) = (sim.posts[k].x, sim.posts[k].y);
     let t = sim.tick;
     let h = &sim.H;

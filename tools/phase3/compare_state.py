@@ -341,12 +341,6 @@ def _json_plain(x):
 
 # ---------------------------------------------------------------- decoding one file
 
-def tz_previous() -> dict:
-    """tickzero.PREVIOUS_HASHES: earlier inventories whose files are still read (fields added since)."""
-    import tickzero
-    return tickzero.PREVIOUS_HASHES
-
-
 class Snapshot:
     """One decoded snapshot: header, {field: logical value} in the header's field order."""
 
@@ -387,8 +381,10 @@ class Snapshot:
         missing = [k for k in HEADER_KEYS + ("arrays",) if k not in h]
         if missing:
             raise Malformed(f"{p}: header key {missing[0]} missing")
-        prev = tz_previous().get(h["schema_hash"])
-        if h["schema_hash"] != schema_hash and (prev is None or set(prev) & set(h.get("fields") or [])):
+        import tickzero
+        prev = tickzero.PREVIOUS_HASHES.get(h["schema_hash"])
+        if h["schema_hash"] != schema_hash and (
+                prev is None or set(tickzero.absent_in(h["schema_hash"])) & set(h.get("fields") or [])):
             raise Malformed(f"{p}: schema_hash {h['schema_hash']} is not the inventory's ({schema_hash}); "
                             "the file was written from another inventory (use --inventory)")
         fields = h["fields"]
