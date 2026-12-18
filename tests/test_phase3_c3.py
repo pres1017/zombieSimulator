@@ -130,6 +130,64 @@ def test_the_roadblock_reads_z_near_after_the_recount(zsim, tmp_path):
     assert same(t / "py.zsfx", t / "rs.zsfx")
 
 
+def test_dropped_pressers_stay_outside_and_entry_is_capped_each_tick(zsim, tmp_path):
+    """C3 review P1. A breached, occupied, silent house (stale: each presser gives up with chance
+    0.08 a tick), its door held until tick 2, 20 pressing, at most 2 in a tick. Tick by tick, each
+    tick saved and resumed: those who give up stay idle outside where they stood (b = tb = -1);
+    nobody gets in while the door is held; then at most 2 a tick, all into the house; nobody is
+    INSIDE building -1. Tick-by-tick = one run = the Python reference with the correction. The
+    pinned engine's own entry (--pinned-entry, the historical control) does put dropped pressers
+    "inside" building -1 at another building's coordinates on this input."""
+    t = tmp_path
+    c3.run("entry", zsim, t, "small", None)
+    inp = t / "small-entry-input.zsfx"
+    _, s = ex.restore(str(inp))
+    b = int(s.Z.tb[0])
+    cur = inp
+    for k in range(6):
+        nxt = t / f"e{k + 1}.zsfx"
+        go(zsim, "step", cur, "--ticks", 1, "--through", "undead", "-o", nxt)
+        _, a = ex.restore(str(cur))
+        _, z = ex.restore(str(nxt))
+        n = z.Z.n
+        was, now = a.Z.state[:n], z.Z.state[:n]
+        gave_up = np.flatnonzero((was == c3.Z_PRESS) & (now == c3.Z_IDLE))
+        assert (z.Z.b[gave_up] == -1).all() and (z.Z.tb[gave_up] == -1).all()
+        assert (z.Z.x[gave_up] == a.Z.x[gave_up]).all() and (z.Z.y[gave_up] == a.Z.y[gave_up]).all()
+        went_in = np.flatnonzero((was == c3.Z_PRESS) & (now == c3.Z_INSIDE))
+        assert (z.Z.b[went_in] == b).all()
+        assert (z.Z.x[went_in] == z.world.b["x"][b]).all() and (z.Z.y[went_in] == z.world.b["y"][b]).all()
+        assert len(went_in) == (0 if k < c3.ENTRY_HOLD else min(c3.ENTRY_CAP, int((was == c3.Z_PRESS).sum()) - len(gave_up)))
+        assert not ((now == c3.Z_INSIDE) & (z.Z.b[:n] < 0)).any()
+        cur = nxt
+    go(zsim, "step", inp, "--ticks", 6, "--through", "undead", "-o", t / "whole.zsfx")
+    go(sys.executable, "tools/phase3/c1_python.py", inp, "--ticks", 6, "--through", "undead", "-o", t / "py.zsfx")
+    assert same(t / "whole.zsfx", cur) and same(t / "py.zsfx", cur)
+    go(sys.executable, "tools/phase3/c1_python.py", inp, "--ticks", 6, "--through", "undead", "--pinned-entry",
+       "-o", t / "pinned.zsfx")
+    _, p = ex.restore(str(t / "pinned.zsfx"))
+    bad = (p.Z.state[:p.Z.n] == c3.Z_INSIDE) & (p.Z.b[:p.Z.n] < 0)
+    assert bad.any(), "the historical control no longer shows the pinned engine's entry bug"
+
+
+def test_the_trace_counts_the_dead_inside_on_the_entry_tick(zsim, tmp_path):
+    """C3 review P2. The trace of a zombie on the tick it goes in counts it among the dead inside
+    (the recount's z_in_b is taken before buildings_step lets anyone in, and is reported apart)."""
+    t = tmp_path
+    c3.run("entry", zsim, t, "small", None)
+    inp = t / "small-entry-input.zsfx"
+    _, s = ex.restore(str(t / "small-entry-rs.zsfx"))
+    z = int(np.flatnonzero(s.Z.state[:s.Z.n] == c3.Z_INSIDE)[0])
+    out = json.loads(go(zsim, "step", inp, "--ticks", 6, "--through", "undead", "--quiet", "--trace-zombie", z,
+                        "-o", t / "tr.zsfx"))
+    tr = out["zombie_trace"]
+    k = next(i for i, e in enumerate(tr) if e["state"] == "inside")
+    e = tr[k]["target"]
+    assert tr[k]["tick"] == c3.ENTRY_HOLD and e["zombies_inside_at_recount"] == 0     # empty of the dead before
+    assert 1 <= e["entered_after_recount"] <= c3.ENTRY_CAP
+    assert e["zombies_inside"] == e["zombies_inside_at_recount"] + e["entered_after_recount"] >= 1
+
+
 def test_a_save_mid_horde_resumes_exactly(zsim, tmp_path):
     """A save between the horde's first count (tick 0) and its announcement (tick 36): resumed in
     Rust and in Python it is the same as one run (ids, the siege record, the generator)."""

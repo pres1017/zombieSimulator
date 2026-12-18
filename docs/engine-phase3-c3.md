@@ -12,18 +12,19 @@ combat, UI and persistence are later stages and are not touched.
 
 Result: on controlled inputs the Rust stage and the Python reference harness reach the **same state,
 field for field, with the same events and the same generator state**, compared exactly with no
-tolerance, in all 14 scenarios on the small county, 17 on East Navarro, 13 on Navarro, and 4 each
-on Navarro seeds 2 and 7 (52 of 52), on the platform tested (the development container; CI runs the
+tolerance, in all 17 scenarios on the small county, 19 on East Navarro, 16 on Navarro, and 5 each
+on Navarro seeds 2 and 7 (62 of 62), on the platform tested (the development container; CI runs the
 small-county and East suites on its Linux x86-64 runners). As in C2, the matches are against the
-**adapted** reference harness: C3 adds one documented change to it, the transcendental functions
-of `zombies.py` taken from the C library (section 4). The engine's behaviour is otherwise ported
-as it is, including one suspected Python bug (section 6).
+**adapted** reference harness: C3 adds two documented changes to it, the transcendental functions
+of `zombies.py` taken from the C library, and one behavioural correction, the breach entry of the
+dead who just gave up (section 4, from the C3 review). The engine's behaviour is otherwise ported
+as it is.
 
 | | |
 |---|---|
 | Rust | `rust/sim-core/src/tick/undead.rs` (the stage, `zombies.step`, `Specials.step`, `_recount_zombies`, `buildings_step`, `on_breach`, `_hold_door`, trust and bonds), `walls.rs` (`Walls.push_out`, `at_wall`, `sweep_walls`), `hordes.rs` (`Hordes`, `drawn_by`, `noise_source`); `Run::undead_stage`, `Run::zombie_trace`; `zsim step --through undead [--trace-zombie Z]` |
 | Python reference harness | `tools/phase3/c1_python.py --through undead` (patches: `@FILE`, and `path@[i, j]` for single entries) |
-| Scenarios and comparison | `tools/phase3/c3_scenarios.py`; cost `tools/phase3/c3_perf.py`; pytest `tests/test_phase3_c3.py` (18, CI tickzero job) |
+| Scenarios and comparison | `tools/phase3/c3_scenarios.py`; cost `tools/phase3/c3_perf.py`; pytest `tests/test_phase3_c3.py` (23, CI tickzero job) |
 | Snapshot schema | `z_near`/`z_far` stored once they are their own arrays; two new conditional fields `sim.b_scent_tick`, `sim._swept`; C2 and pre-C2 files still read (section 5) |
 | Fixed in C1 | the roadblock overrun read `z_cnt3` where the engine reads `z_near` (section 3) |
 | Outputs | project files `engine-phase3/c3/` (per-map tables, stage reports, the story trace, cost tables) |
@@ -114,8 +115,11 @@ dogs), six of the dead about 560 m east of the seat's first generator house, fol
   still nobody is told anything they did not see (aware stays false).
 - **Tick 79.** The breach is a sound (`sound.breach`). Zombie 0 hears it over its faded interest,
   leaves 558 and walks to 1244 (`lure: breach, t 79, b 1244`). At 558 the pressure falls to 0: the
-  danger there stops at 19.9 hp. **Tick 80:** zombie 0 goes inside 1244 (5 of the dead inside by
-  tick 81; it stays on floor 0, where the people are).
+  danger there stops at 19.9 hp. **Tick 80:** zombie 0 goes inside 1244, with one more: the trace
+  shows 3 of the dead inside at the recount, 2 entered after it, 5 inside now (it stays on floor 0,
+  where the people are). The trace's `zombies_inside` is counted when the trace is taken;
+  `zombies_inside_at_recount` is the stage's own count, taken before `buildings_step` lets anyone
+  in, and `entered_after_recount` the difference (C3 review P2).
 
 So one sensory stimulus (a light), then another (a breach), each changes where the agent is and
 what it does, and the danger at one occupied building (558: pressure 2 then 0, 40 hp lost) follows
@@ -139,13 +143,18 @@ howler (13) | a howler pressing at an occupied house | howls at ticks 0, 6, 12; 
 inside (24) | 4 inside a house whose people are upstairs; 30 in an empty open building in a dark town | climbing; walking out to a loud sound
 scent (13) | 30 by occupied houses, by day, all asleep, no dogs | the scent check at ticks 0, 6, 12; `b_scent_tick` created
 hordes (73) | 150 dead around an occupied house, 40 at its walls for good | a crowd at tick 0, `horde_formed` and `horde_siege` at 36, `horde_grew`
-story (96) | section 2 (its checks apply on the small county only) | one agent from stimulus to movement to danger
+story (96) | section 2 (small county only) | one agent from stimulus to movement to danger
+moan (3), moan_none (3) | by day, nothing to hear: a listener 450 m from a crowd of 400; the control's crowd is 15 (under `moan_min_crowd`) | the listener walks to the moan (seek, no lure, no building), the control's stays where it is
+entry (6) | a breached, occupied, silent house, door held until tick 2, 20 pressing, 2 in a tick | the stale drop and entry in one tick; the hold expiring; the per-tick cap (C3 review P1)
 znear (3), znear_gone (12) | one dead two sound cells east of a dog's house, walking away | the alias at tick 0, the first recount, dogs at tick 1 and the barking ending
 walls8, walls9, walls10 (9, 10, 11; East) | 30 dead on roofs, 3 people stopped on roofs | the sweep exactly at tick 9, not 8; the swept record
 sparse (37), crowded (37) | 1,000 scattered; 8,000 within 1.5 km of town | cost; hordes on the first count
 
 Scenario checks beyond matching Python: after any undead stage `z_near` is no longer `z_cnt3`; the
-silence control sets no lure and starts no chase; lures include a generator; the breach happens,
+silence control sets no lure and starts no chase; lures include a generator; the moan's listener
+ends seeking within 200 m of the crowd, nearer by 50 m or more, with no lure and no building, and
+without a moan it does not move; in `entry` nobody is INSIDE building -1, someone gave up and stays
+outside, and at most 2 a tick got in after the hold; the breach happens,
 and someone gets in unless the door was held to the end; the active house loses hit points and
 the silent one is given up on; someone climbs; the scent is recorded; dogs first warn at tick 1,
 never 0, and after `znear_gone` nobody is within 7x7 of the dog; before the sweep (walls8) the
@@ -165,6 +174,14 @@ ticks 8 and 9, and adds:
   its undead stage recounts (`z_cnt3 <= 12 < z_near`); after a save, tick 8's world stage overruns
   the roadblock in Rust and Python alike. C1 read `z_cnt3` there, right only while the two were one
   array: it would never have fired. Fixed in `tick/world.rs` (it now reads `tick::z_near`).
+- **Dropped pressers stay outside; entry capped each tick** (P1). The `entry` input run one tick
+  at a time, each saved and resumed: those who gave up that tick are idle where they stood (b = tb
+  = -1); none get in while the door is held; then exactly min(2, still pressing) a tick, all into
+  the house at its coordinates; nobody INSIDE building -1. Tick by tick = one run = the corrected
+  Python reference. The historical control (`c1_python.py --pinned-entry`) still puts dropped
+  pressers inside building -1 on this input, so the test would notice if the correction lapsed.
+- **The trace on the entry tick** (P2): the traced zombie's entry tick (2) shows 0 inside at the
+  recount, its entry counted after, and `zombies_inside` = the two summed, at least 1.
 - A save mid-horde (tick 20, between the first count and the announcement) resumes exactly in both
   engines; two runs of the crowded case are byte for byte the same.
 
@@ -175,14 +192,14 @@ The Rust unit test `small_int_sets_iterate_as_cpython` checks the CPython set or
 
 | Map | Scenarios | Events | Python run (s, max) | Rust undead stage per tick (ms) | Peak RSS of `zsim step` (MiB) |
 |---|---|---|---|---|---|
-| small | 14/14 | 13,640 | 1.2 | 0.41 to 1.65 | 91 |
-| East | 17/17 | 7,147 | 1.1 | 0.54 to 2.22 | 113 |
-| Navarro | 13/13 | 14,780 | 3.3 | 3.87 to 6.81 | 501 |
-| Navarro seed 2 | 4/4 | 8,750 | 3.6 | 3.64 to 6.34 | 501 |
-| Navarro seed 7 | 4/4 | 8,491 | 3.3 | 3.67 to 5.81 | 501 |
+| small | 17/17 | 13,640 | 1.4 | 0.36 to 1.77 | 91 |
+| East | 19/19 | 7,146 | 1.2 | 0.58 to 2.23 | 113 |
+| Navarro | 16/16 | 14,780 | 3.2 | 3.76 to 7.61 | 501 |
+| Navarro seed 2 | 5/5 | 8,750 | 3.2 | 3.70 to 6.39 | 501 |
+| Navarro seed 7 | 5/5 | 8,491 | 3.2 | 3.63 to 6.43 | 501 |
 
-Every one of the 52 is identical, field for field and event for event (`compare_state`
-IDENTICAL). **First difference: none.** Seeds 2 and 7 ran lures, press_breach, hordes and crowded;
+Every one of the 62 is identical, field for field and event for event (`compare_state`
+IDENTICAL). **First difference: none.** Seeds 2 and 7 ran lures, press_breach, hordes, crowded and entry;
 there the per-scenario expectations (written for the default seed's town) are not applied, only
 the exact match: on both seeds the hordes patch played out differently (the crowd broke into six
 houses before its second count, so no horde was announced), the same in both engines.
@@ -227,7 +244,25 @@ is the whole process, which reads and writes the full snapshot (Navarro's start 
 through the CLI round trip, as in C2); the stage itself adds up to ~50 MiB at 57,200 scattered
 dead. Adaptive fidelity and regional simulation are not in this PR.
 
-## 4. One more intentional difference in the reference harness
+## 4. Two more intentional differences in the reference harness
+
+### Breach entry takes only those still pressing (behavioural correction, C3 review P1)
+
+In the pinned `buildings_step` the dead let in through a breach are chosen by the target each had
+at the start of the step (`cand = press[emask[tb]]`), after the stale drop has already made some
+of them give up (idle, `tb = -1`). On a breached, occupied, unheld house gone silent, a zombie that
+had just given up could then "enter" building -1: INSIDE, `b = tb = -1`, at the last building's
+coordinates (Preston reproduced it at the stage boundary with `default_rng(34)`; the `entry`
+scenario reproduces it with `--pinned-entry`). That breaks spatial continuity and the meaning of
+INSIDE. Both engines now take only those still pressing a valid target, then the stable
+per-building cap; one who gave up stays idle outside, where it stood. The pinned engine is
+unchanged: the harness swaps the one line at load time (`c1_python.ENTRY_OLD`/`ENTRY_NEW`, refusing
+to run if the line has changed) and `--pinned-entry` runs the original as the historical control.
+Rust: `undead.rs` `buildings_step` (and the entrants' coordinates no longer go through the -1
+fallback index). It changes outcomes only where the bug fired; it fired in none of the earlier
+scenarios (their results are unchanged).
+
+### libm transcendental functions
 
 numpy's SIMD transcendental functions are not correctly rounded and differ by CPU. In C2 that was
 float32 power (the field falloff). In this stage: `np.exp` on float64 (the fresh burst in gait and
@@ -260,13 +295,11 @@ the C library's `exp` and `atan2` are very nearly but not provably correctly rou
 
 ## 6. Ported as is, and watch items
 
-- **Suspected Python bug (ported bug for bug, for Preston's decision).** In `buildings_step` the
-  entry candidates are chosen by the target each presser had at the start (`tb`), after the stale
-  drop has reset some of them to idle with `tb = -1`. A building that is stale (silent for 36 ticks)
-  but breached, occupied and not held can then send a dropped zombie "in" with `b = -1`, state
-  INSIDE, at the last building's coordinates. It needs a breached building to go silent while
-  people are still inside; it did not happen in any scenario. The fix would be one line (`cand =
-  press[emask[Z.tb[press]] & (Z.state[press] == Z_PRESS)]`); it changes behaviour, so it waits.
+- **Scaling, follow-up (not blocking).** `on_breach` and `hordes::at_building` each scan the whole
+  undead population for every breach. Many doors failing in one tick would repeat that scan; the
+  remedy is to index the dead by target once per stage (keeping the horde attribution, which counts
+  horde members at the door, apart from the pressers). To be benchmarked with many simultaneous
+  breaches before optimizing.
 - **Hordes' claim order.** Within a crowd, prior hordes are tried by member count with numpy's
   unstable `argsort(-counts)`; ties (two prior hordes with exactly as many members in one crowd)
   have no promised order in numpy. Rust breaks them by the lower horde id; numpy's small-array sort
@@ -290,7 +323,7 @@ the C library's `exp` and `atan2` are very nearly but not provably correctly rou
 cd rust && cargo build --release && cd ..
 OPENBLAS_NUM_THREADS=1 python tools/phase3/c3_scenarios.py --out /tmp/c3 --map small     # or east, navarro
 OPENBLAS_NUM_THREADS=1 python tools/phase3/c3_scenarios.py --out /tmp/c3 --map navarro --seed 2 \
-    --only lures,press_breach,hordes,crowded
+    --only lures,press_breach,hordes,crowded,entry
 OPENBLAS_NUM_THREADS=1 python tools/phase3/c3_perf.py --out /tmp/c3perf --map navarro --counts 1000,8000,25000,max
 # the story (section 2), after the small run above
 rust/target/release/zsim step /tmp/c3/small-story-input.zsfx --ticks 96 --through undead \

@@ -282,7 +282,8 @@ impl Run {
 
     /// One of the undead as the undead stage left it: where it is and what it is doing, the last
     /// sound or light that set it walking, and the building it targets (pressure, barricade, who
-    /// is inside: the danger it brings). For story traces; reads the state only.
+    /// is inside: the danger it brings). For story traces; reads the state only. `pressure` is
+    /// counted before the stale drop, as the engine stores it; `zombies_inside` is current.
     pub fn zombie_trace(&self, z: usize) -> Result<Value> {
         let s = &self.snap.sim;
         let zz = &s.Z;
@@ -294,10 +295,15 @@ impl Run {
         let tb = i64::from(zz.tb.data[z]);
         let target = (tb >= 0).then(|| {
             let b = tb as usize;
+            // z_in_b is the recount's, taken before buildings_step lets the dead in: report the
+            // current count (counted here, for the trace only), the recount's, and the difference.
+            let now = (0..zz.n as usize).filter(|&i| zz.alive.data[i] && i64::from(zz.b.data[i]) == tb).count() as i64;
+            let at_recount = i64::from(s.z_in_b.data[b]);
             json!({"bld": tb, "name": emit::building_label(self, tb), "pressure": s.b_pressure.data[b],
                    "hp": f64::from(s.b_hp.data[b]), "hold": f64::from(s.world.b.hold.data[b]),
                    "breached": s.b_breached.data[b], "occupants": s.b_occ.data[b],
-                   "zombies_inside": s.z_in_b.data[b]})
+                   "zombies_inside": now, "zombies_inside_at_recount": at_recount,
+                   "entered_after_recount": now - at_recount})
         });
         Ok(json!({
             "tick": s.tick, "z": z, "alive": zz.alive.data[z],

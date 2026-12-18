@@ -1437,7 +1437,14 @@ fn buildings_step(r: &mut Run, c: &ZCfg, g: &mut Generator) -> Result<()> {
         for &b in &entry {
             em[b] = true;
         }
-        let mut cand: Vec<usize> = (0..press.len()).filter(|&k| em[tb[k]]).map(|k| press[k]).collect();
+        // Correction (C3 review P1): only those still pressing on a valid target go in. The pinned
+        // engine picks candidates by the target each had before the stale drop, so a presser
+        // that gave up (now idle, tb = -1) could "enter" building -1 at the last building's
+        // coordinates. A dropped zombie stays idle outside where it stood.
+        let mut cand: Vec<usize> = (0..press.len())
+            .filter(|&k| em[tb[k]] && s.Z.state.data[press[k]] == Z_PRESS && s.Z.tb.data[press[k]] >= 0)
+            .map(|k| press[k])
+            .collect();
         if !cand.is_empty() {
             // stable by the current target, then each building's first enter_rate_per_tick
             cand.sort_by_key(|&z| s.Z.tb.data[z]);
@@ -1460,7 +1467,7 @@ fn buildings_step(r: &mut Run, c: &ZCfg, g: &mut Generator) -> Result<()> {
                 s.Z.b.data[z] = b;
                 s.Z.floor.data[z] = 0;
                 s.Z.state.data[z] = Z_INSIDE;
-                let bi = emit_idx(b, s.world.b.x.data.len());
+                let bi = b as usize; // a candidate's target is valid (filtered above)
                 s.Z.x.data[z] = s.world.b.x.data[bi];
                 s.Z.y.data[z] = s.world.b.y.data[bi];
             }

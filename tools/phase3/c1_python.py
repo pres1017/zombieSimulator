@@ -95,6 +95,19 @@ def fields(sim) -> None:
 #    formed once, leader and followers unchanged. Someone only told by the family is aware from
 #    that tick (aware_tick) without the direct effects.
 
+#
+# C3 adds two more:
+#
+# 3. zombies.py gets libm transcendental functions (`_LibmNumpy`, below).
+# 4. Entry through a breach takes only the dead still pressing on a valid target (Preston's C3
+#    review, P1). In the pinned engine the candidates are picked by the target each presser had
+#    before the stale drop, so one that just gave up (now idle, tb = -1) could "enter" building -1
+#    and appear at the last building. A dropped zombie stays idle outside, where it stood; the
+#    per-building cap applies to the rest. `--pinned-entry` runs the engine's own line instead (the
+#    historical control).
+
+ENTRY_OLD = "cand = press[emask[tb]]"
+ENTRY_NEW = "cand = press[emask[tb] & (Z.state[press] == Z_PRESS) & (Z.tb[press] >= 0)]"
 POW_OLD = "fall = np.clip(1.0 - dd / r, 0.0, 1.0) ** self.falloff"
 POW_NEW = "fall = (np.clip(1.0 - dd / r, 0.0, 1.0).astype(np.float64) ** self.falloff).astype(np.float32)"
 _TOLD: dict[int, int] = {}        # resident -> tick the family told them (not yet warned directly)
@@ -119,7 +132,23 @@ def patch_engine() -> None:
     sim_mod.Sim._family_group = _family_group
     from zombiesim import zombies
     zombies.np = _LibmNumpy()
+    src = textwrap.dedent(inspect.getsource(zombies.buildings_step))
+    if src.count(ENTRY_OLD) != 1:
+        raise SystemExit("c1_python: buildings_step no longer has the entry line this harness corrects")
+    ns = {}
+    exec(compile(src.replace(ENTRY_OLD, ENTRY_NEW), zombies.__file__, "exec"), vars(zombies), ns)
+    _ENTRY["pinned"] = zombies.buildings_step
+    _ENTRY["corrected"] = ns["buildings_step"]
     _PATCHED = True
+
+
+_ENTRY: dict = {}
+
+
+def use_entry(pinned: bool) -> None:
+    """Run the corrected entry (default) or the pinned engine's own (historical control)."""
+    from zombiesim import zombies
+    zombies.buildings_step = _ENTRY["pinned" if pinned else "corrected"]
 
 
 class _LibmNumpy:
@@ -213,12 +242,13 @@ def undead(sim) -> None:
     sim.hordes.step()
 
 
-def run(path: str, ticks: int, patch: dict, through: str = "world") -> tuple:
+def run(path: str, ticks: int, patch: dict, through: str = "world", pinned_entry: bool = False) -> tuple:
     if ticks < 0:
         raise SystemExit("--ticks must be 0 or more")
     k = STAGES.index(through)
     head, sim = ex.restore(path)
     patch_engine()          # after the restore, which imports the engine
+    use_entry(pinned_entry)
     for key, v in patch.items():
         # JSON keys are strings: a dict keyed by ids (specials.rec) gets its int keys back
         if isinstance(v, dict) and v and all(str(x).lstrip("-").isdigit() for x in v):
@@ -244,9 +274,11 @@ def main(argv=None) -> int:
     ap.add_argument("--patch", default="{}", help="JSON object: dotted state path -> value, set after the restore (@FILE: read it from FILE)")
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--through", default="world", choices=STAGES, help="the last stage run each tick")
+    ap.add_argument("--pinned-entry", action="store_true",
+                    help="historical control: the pinned engine's breach entry, without the C3 correction")
     a = ap.parse_args(argv)
     pj = Path(a.patch[1:]).read_text() if a.patch.startswith("@") else a.patch
-    head, sim, got = run(a.start, a.ticks, json.loads(pj), a.through)
+    head, sim, got = run(a.start, a.ticks, json.loads(pj), a.through, a.pinned_entry)
     prov = tz.use_engine(None)
     pv = head.get("provenance", {})
     cap = {"scenario": pv.get("scenario", "c1"), "config_path": pv.get("config_path"),

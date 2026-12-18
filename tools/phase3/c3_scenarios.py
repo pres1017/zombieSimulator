@@ -7,8 +7,9 @@ Each scenario builds a controlled input from the map's tick-zero snapshot (the d
 patches: nobody has turned yet at tick zero), then runs the world, field and undead stages
 (`--through undead`) in both engines (tools/phase3/c1_scenarios.py does the plumbing). The results
 must be the same state, field for field and event for event, and each scenario's own checks must
-hold. The reference harness carries the documented deliberate differences of C2 (tools/phase3/
-c1_python.py); C3 adds none to the engine. Exit 0 when every scenario passes.
+hold. The reference harness carries the documented deliberate differences (tools/phase3/
+c1_python.py): C2's two, and C3's libm functions and breach-entry correction. Exit 0 when every
+scenario passes.
 """
 from __future__ import annotations
 
@@ -169,6 +170,44 @@ def hordes(s):
             **zpatch([{"x": x1, "y": y1, "state": Z_PRESS, "tb": b}, {"x": x2, "y": y2}])}
 
 
+def moan_field(s, crowd: int):
+    """A listener (zombie 0) 450 m west of a crowd, by day, everyone asleep, no dogs, no scent:
+    nothing to hear or see but the crowd's moan. A crowd of 400 moans (range ~700 m, its own
+    members ignore it out to ~350 m); 15 is under moan_min_crowd and is silent (the control)."""
+    b = occupied(s)
+    cx, cy = bxy(s, b)
+    cx += 1200.0
+    x, y = around(cx, cy, crowd, 150, 51)
+    return {"sim.world.b.dogs": 0, "sim.H.asleep": True,
+            **zpatch([{"x": [cx - 450.0], "y": [cy]}, {"x": x, "y": y}])}
+
+
+def moan(s):
+    return moan_field(s, 400)
+
+
+def moan_none(s):
+    return moan_field(s, 15)
+
+
+ENTRY_HOLD, ENTRY_CAP = 2, 2
+
+
+def entry(s):
+    # C3 review P1: an occupied house, breached, its door held until tick 2, silent for 100 ticks
+    # (stale: each presser gives up with chance 0.08 a tick), 20 pressing at it; at most
+    # ENTRY_CAP get in a tick once the hold expires. Those who give up stay idle outside where
+    # they stood; nobody "enters" building -1. Everyone asleep, no dogs, no scent: nothing else
+    # makes it active.
+    b = occupied(s, 5)
+    cx, cy = bxy(s, b)
+    x, y = around(cx, cy, 20, 12, 61)
+    return {"sim.world.b.dogs": 0, "sim.H.asleep": True, f"sim.b_breached@[{b}]": True,
+            f"sim.b_open@[{b}]": True, f"sim.b_hp@[{b}]": 0.0, f"sim.b_noise_tick@[{b}]": -100,
+            f"sim.b_hold_until@[{b}]": ENTRY_HOLD,
+            **zpatch([{"x": x, "y": y, "state": Z_PRESS, "tb": b}])}
+
+
 def story_house(s) -> int:
     """An occupied house with a generator of its own, away from the map's edge (the story's)."""
     wb = s.world.b
@@ -247,6 +286,9 @@ SCENARIOS: dict[str, tuple] = {
     "story": (COLLAPSE, story, 96, [("breach", "any")], {"small"}),
     "znear": ([], znear, 3, [("dog_warning", "any")], None),
     "znear_gone": ([], znear, 12, [("dog_warning", "any")], None),
+    "moan": (["run.start_hour=10", "zombies.scent_prob=0"], moan, 3, [], None),
+    "moan_none": (["run.start_hour=10", "zombies.scent_prob=0"], moan_none, 3, [], None),
+    "entry": (["zombies.scent_prob=0", f"zombies.enter_rate_per_tick={ENTRY_CAP}"], entry, 6, [], None),
     "walls8": ([], walls, 9, [], {"east"}),
     "walls9": ([], walls, 10, [], {"east"}),
     "walls10": ([], walls, 11, [], {"east"}),
@@ -287,8 +329,7 @@ def checks(name: str, rep: dict, inp: Path, rs: Path) -> list[str]:
         k = set(int(v) for v in Z.lure_k[:n][Z.lure_k[:n] >= 0])
         if s.SND["generator"] not in k:
             bad.append(f"lures: no generator lure (kinds {k})")
-        if not ((Z.state[:n] == Z_SEEK) & (Z.lure_k[:n] < 0)).any() and not (Z.tb[:n] == -1).any():
-            bad.append("lures: nobody walking to a moan")
+        # (moan pursuit has its own controlled scenarios: moan, moan_none)
     if name == "pursuit" and not ((Z.th[:n] >= 0) | (Z.state[:n] == Z_PURSUE)).any() \
             and not any("pursue" in c for r in rep.get("reports", []) for c in r["changes"]):
         bad.append("pursuit: no chase")
@@ -320,6 +361,35 @@ def checks(name: str, rep: dict, inp: Path, rs: Path) -> list[str]:
         c = s.sound.cells(np.array([s.world.b["x"][b]]), np.array([s.world.b["y"][b]]))[0]
         if s.z_near[c] > 0:
             bad.append("znear_gone: the dead still near the dog")
+    if name.startswith("moan"):
+        # the listener (zombie 0) against the crowd's centre
+        mx, my = float(a.Z.x[1:a.Z.n].mean()), float(a.Z.y[1:a.Z.n].mean())
+        d0 = float(np.hypot(a.Z.x[0] - mx, a.Z.y[0] - my))
+        d1 = float(np.hypot(Z.x[0] - mx, Z.y[0] - my))
+        dt = float(np.hypot(Z.tx[0] - mx, Z.ty[0] - my))
+        if name == "moan":
+            if not (Z.state[0] == Z_SEEK and Z.tb[0] == -1 and Z.lure_t[0] == a.Z.lure_t[0]
+                    and dt < 200.0 and d1 < d0 - 50.0):
+                bad.append(f"moan: the listener did not walk to the moan (state {int(Z.state[0])}, tb {int(Z.tb[0])}, "
+                           f"lure_t {int(Z.lure_t[0])}, target {dt:.0f} m from the crowd, {d0:.0f} -> {d1:.0f} m)")
+            if s.moan.level.max() <= 0:
+                bad.append("moan: no moan field")
+        else:
+            if not (Z.state[0] == Z_IDLE and Z.x[0] == a.Z.x[0] and Z.y[0] == a.Z.y[0]
+                    and Z.tx[0] == a.Z.tx[0] and Z.ty[0] == a.Z.ty[0]):
+                bad.append(f"moan_none: the listener moved without a moan (state {int(Z.state[0])}, {d0:.0f} -> {d1:.0f} m)")
+            if s.moan.level.max() > 0:
+                bad.append("moan_none: a crowd of 15 moaned")
+    if name == "entry":
+        b = int(a.Z.tb[0])
+        st, bb = Z.state[:n], Z.b[:n]
+        if ((st == Z_INSIDE) & (bb < 0)).any():
+            bad.append("entry: INSIDE with b = -1")
+        k = int(((st == Z_INSIDE) & (bb == b)).sum())
+        if not 0 < k <= ENTRY_CAP * (s.tick - ENTRY_HOLD):
+            bad.append(f"entry: {k} inside after {s.tick - ENTRY_HOLD} ticks of entry at {ENTRY_CAP} a tick")
+        if not ((st == Z_IDLE) & (bb < 0) & (Z.tb[:n] < 0)).any():
+            bad.append("entry: nobody gave up on the stale house")
     if name.startswith("walls"):
         out = Z.alive[:n] & (Z.b[:n] < 0) & ((Z.state[:n] == Z_IDLE) | (Z.state[:n] == Z_PRESS))
         roof = inside_footprint(s, Z.x[:n][out], Z.y[:n][out])
