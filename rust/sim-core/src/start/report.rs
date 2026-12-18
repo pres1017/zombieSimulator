@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 
 use super::{Start, M_INSIDE, M_WALK};
 use crate::pop::cast::Cast;
-use crate::pop::Population;
+use crate::pop::sched::{Place, Schedule, WEEK};
+use crate::pop::{Population, Rel};
 
 /// Aggregate counts of the tick-zero state.
 pub fn summary(s: &Start, cast: &Cast) -> Value {
@@ -140,4 +141,111 @@ pub fn trace(s: &Start, pop: &Population, hh: u32) -> String {
         ));
     }
     out
+}
+
+/// One household through its start-week exceptions: for each member, at tick 0, halfway to
+/// and at the last discharge that touches the household, and one week after tick 0 and after
+/// halfway, where the plans put them
+/// (and which week answered), plus each minor's guardians and their carers at that tick.
+/// Empty when no stay touched the household.
+///
+/// [`exception_households`] lists the households worth tracing.
+pub fn week_trace(s: &Start, pop: &Population, week: &Schedule, hh: u32) -> String {
+    let nat = &s.native;
+    let house = &pop.households[hh as usize];
+    let ends: Vec<i64> = house.members.iter().filter_map(|&m| nat.exception_until(m)).collect();
+    let Some(&end) = ends.iter().max() else { return String::new() };
+    let week_ticks = (f64::from(WEEK) / nat.dt_min).round() as i64;
+    let mut out = format!("Household {hh}: start-week exceptions end by tick {end}\n");
+    for (label, t) in [
+        ("tick 0", 0),
+        ("halfway through", end / 2),
+        ("after the stays", end),
+        ("one week later", week_ticks),
+        ("a week after halfway", end / 2 + week_ticks),
+    ] {
+        let m = nat.week_minute_at(t);
+        out.push_str(&format!("  {label} (tick {t}, {})\n", minute_str(m)));
+        for &p in &house.members {
+            let now = nat.now(week, p, t);
+            let person = &pop.people[p as usize];
+            let plan = &nat.ordinary.plans[p as usize];
+            let job = plan.job.as_ref().map_or("-".to_string(), |j| format!("{:?} at #{}", j.role, j.site));
+            let school = if plan.school >= 0 { format!(" school #{}", plan.school) } else { String::new() };
+            let mut line = format!(
+                "    #{p} {}, {}: {} ({:?}) [{:?}]; ordinary job {job}{school}",
+                person.display(),
+                person.age,
+                place_str(now.place),
+                now.doing,
+                now.source
+            );
+            if let Some(u) = nat.exception_until(p) {
+                line.push_str(&format!("; exception until tick {u}"));
+            }
+            if person.age < 18 {
+                let guardians: Vec<String> = pop
+                    .edges
+                    .iter()
+                    .filter(|e| e.rel == Rel::Guardian && e.b == p)
+                    .map(|e| format!("#{}", e.a))
+                    .collect();
+                let (links, src) = nat.carers_at(week, p, t);
+                let carers: Vec<String> =
+                    links.iter().map(|l| format!("#{} {:?} at #{}", l.carer, l.kind, l.building)).collect();
+                line.push_str(&format!(
+                    "; guardians {}; carer now {} [{src:?}]",
+                    guardians.join(" "),
+                    if carers.is_empty() { "none planned".to_string() } else { carers.join(", ") }
+                ));
+            }
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn place_str(p: Place) -> String {
+    match p {
+        Place::Home => "home".into(),
+        Place::Building(b) => format!("#{b}"),
+        Place::Mobile => "on the road".into(),
+    }
+}
+
+fn minute_str(m: u32) -> String {
+    const D: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    format!("{} {:02}:{:02}", D[(m / 1440) as usize % 7], m % 1440 / 60, m % 60)
+}
+
+/// Households touched by start-week exceptions, patient zero's first, then those with a minor
+/// whose carer changed, then the rest, each in id order.
+pub fn exception_households(s: &Start, pop: &Population, week: &Schedule) -> Vec<u32> {
+    let nat = &s.native;
+    let mut first = vec![];
+    let mut kids = vec![];
+    let mut rest = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(p) = nat.patient_zero {
+        let h = pop.people[p as usize].household;
+        seen.insert(h);
+        first.push(h);
+    }
+    for &(p, _) in &nat.until {
+        let h = pop.people[p as usize].household;
+        if !seen.insert(h) {
+            continue;
+        }
+        let care_changed = pop.households[h as usize].members.iter().any(|&m| {
+            pop.people[m as usize].age < 18
+                && nat.ordinary.care.iter().filter(|l| l.child == m).ne(week.care.iter().filter(|l| l.child == m))
+        });
+        if care_changed {
+            kids.push(h)
+        } else {
+            rest.push(h)
+        }
+    }
+    first.into_iter().chain(kids).chain(rest).collect()
 }

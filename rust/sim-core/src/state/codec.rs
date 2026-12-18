@@ -15,15 +15,29 @@ use crate::fixture::{Array, Dtype, Fixture};
 pub struct Cols<'a> {
     fx: &'a Fixture,
     used: BTreeSet<String>,
+    /// (logical prefix, stored prefix): a column asked for under the first is read from the
+    /// second (a second copy of a structure stored under its own prefix)
+    alias: Vec<(String, String)>,
 }
 
 impl<'a> Cols<'a> {
     pub fn new(fx: &'a Fixture) -> Self {
-        Cols { fx, used: BTreeSet::new() }
+        Cols { fx, used: BTreeSet::new(), alias: vec![] }
+    }
+
+    /// Read columns asked for under each logical prefix from its stored prefix instead.
+    pub fn with_alias(fx: &'a Fixture, alias: &[(&str, &str)]) -> Self {
+        Cols { fx, used: BTreeSet::new(), alias: alias.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() }
     }
 
     /// The values of one column, checked for dtype and (when given) length.
     pub fn take<T: Prim>(&mut self, name: &str, n: Option<usize>) -> Result<Vec<T>> {
+        let stored = self
+            .alias
+            .iter()
+            .find_map(|(a, b)| name.strip_prefix(a.as_str()).map(|rest| format!("{b}{rest}")))
+            .unwrap_or_else(|| name.to_string());
+        let name = stored.as_str();
         let (dt, raw) = self.fx.column(name).map_err(|_| crate::Error::new(format!("missing column {name}")))?;
         if !self.used.insert(name.to_string()) {
             bail!("column {name} read twice");

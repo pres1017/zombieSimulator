@@ -124,20 +124,75 @@ pub fn violations(s: &Start, st: &Stages, pop: &Population, sched: &Schedule, ca
         bad.push("log.n is not the number of start events".into());
     }
 
-    // ---- one-off stays: every stay covers the start, and every patient has one
+    // ---- one-off stays: exactly the cast's stays in ticks (floor admission, ceil discharge),
+    // every one covering the start, none longer than its cast stay plus the endpoint rounding
+    let dt = s.native.dt_min;
+    let want = super::stays(cast, dt);
+    if s.native.stays != want {
+        bad.push(format!("the stays ({}) are not the cast's in ticks ({})", s.native.stays.len(), want.len()));
+    }
     let mut stayed = vec![false; n];
     for st in &s.native.stays {
         if !(st.admitted <= 0 && st.discharged > 0) {
             bad.push(format!("#{}'s stay {}..{} does not cover the start", st.person, st.admitted, st.discharged));
         }
-        if st.discharged - st.admitted > (crate::pop::sched::WEEK as i64) {
-            bad.push(format!("#{}'s stay is longer than a week", st.person));
+        // in minutes: the cast caps a stay at a week; floor and ceil add under two ticks
+        let span_min = (st.discharged - st.admitted) as f64 * dt;
+        if span_min >= f64::from(crate::pop::sched::WEEK) + 2.0 * dt {
+            bad.push(format!("#{}'s stay of {span_min} minutes is longer than a week", st.person));
         }
         stayed[st.person as usize] = true;
+    }
+    for &(p, _, _, len) in &cast.hospital.stays {
+        if u32::from(len) > crate::pop::sched::WEEK {
+            bad.push(format!("#{p}'s cast stay of {len} minutes is longer than a week"));
+        }
     }
     for i in 0..n {
         if h.patient.data[i] && !stayed[i] {
             bad.push(format!("patient #{i} has no stay"));
+        }
+    }
+
+    // ---- the start week against the ordinary week: exceptions only where a stay touched the
+    // week, each ending once its stays are over (within the week), and the ordinary week free of
+    // hospital blocks
+    let nat = &s.native;
+    if nat.ordinary.plans.len() != n || !nat.ordinary.overrides.is_empty() {
+        bad.push("the ordinary week is not a stay-free plan for everyone".into());
+    } else {
+        let last = nat.stays.iter().map(|x| x.discharged).max().unwrap_or(0);
+        let max_ticks = (f64::from(crate::pop::sched::WEEK) / dt).floor() as i64;
+        if nat.until.windows(2).any(|w| w[0].0 >= w[1].0) {
+            bad.push("exception people are not sorted or repeat".into());
+        }
+        let mut exc = vec![false; n];
+        for &(p, t) in &nat.until {
+            if p as usize >= n {
+                bad.push(format!("exception for unknown person #{p}"));
+                continue;
+            }
+            exc[p as usize] = true;
+            if t <= 0 || t > last || t > max_ticks {
+                bad.push(format!("#{p}'s start-week exception ends at tick {t} (stays end by {last})"));
+            }
+        }
+        for i in 0..n {
+            let differs = nat.ordinary.plans[i] != sched.plans[i];
+            if differs && !exc[i] {
+                bad.push(format!("#{i}'s start week differs from the ordinary week with no exception end"));
+            }
+            if nat.ordinary.plans[i].blocks.iter().any(|b| b.doing == crate::pop::sched::Doing::Hospital) {
+                bad.push(format!("#{i}'s ordinary week has a hospital block"));
+            }
+        }
+        // a week later everyone follows the ordinary week
+        for st in &nat.stays {
+            let later = st.discharged.max(0) + max_ticks;
+            let now = nat.now(sched, st.person, later);
+            if now.source != super::week::Source::Ordinary || now.doing == Some(crate::pop::sched::Doing::Hospital) {
+                bad.push(format!("#{} is still in the start week's hospital stay a week after discharge", st.person));
+            }
         }
     }
 

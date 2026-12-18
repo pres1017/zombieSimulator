@@ -48,3 +48,58 @@ fn two_processes_write_the_same_start() {
     assert_ne!(a["tickzero_sha256"], c["tickzero_sha256"]);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+fn zsim_start(extra: &[&std::ffi::OsStr]) -> std::process::Output {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    Command::new(env!("CARGO_BIN_EXE_zsim"))
+        .args(["start", "--config", "configs/small.yaml"])
+        .args(extra)
+        .arg("--root")
+        .arg(&root)
+        .output()
+        .unwrap()
+}
+
+/// `-o` and `--native` naming one file (directly, through `./` or `..`, or a hard link) are
+/// refused before anything is written: an existing file there stays untouched.
+#[test]
+fn one_file_for_both_outputs_is_refused_and_left_alone() {
+    let dir = std::env::temp_dir().join(format!("zsim-same-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let f = dir.join("run.zsfx");
+    std::fs::write(&f, b"sentinel").unwrap();
+    let link = dir.join("link.zsfx");
+    std::fs::hard_link(&f, &link).unwrap();
+    let dotted = dir.join("sub/../run.zsfx");
+    for other in [&f, &dotted, &link] {
+        let o = zsim_start(&["-o".as_ref(), f.as_os_str(), "--native".as_ref(), other.as_os_str()]);
+        assert!(!o.status.success());
+        assert!(String::from_utf8_lossy(&o.stderr).contains("same file"), "{}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(std::fs::read(&f).unwrap(), b"sentinel");
+    }
+    // a new file, named twice
+    let new = dir.join("new.zsfx");
+    let o = zsim_start(&["-o".as_ref(), new.as_os_str(), "--native".as_ref(), new.as_os_str()]);
+    assert!(!o.status.success());
+    assert!(!new.exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// With two paths, the companion names the SHA-256 of the tick-zero file as written.
+#[test]
+fn the_companion_names_the_written_snapshot() {
+    let dir = std::env::temp_dir().join(format!("zsim-pair-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (tz, nat) = (dir.join("run.zsfx"), dir.join("run.native.zsfx"));
+    let o = zsim_start(&["-o".as_ref(), tz.as_os_str(), "--native".as_ref(), nat.as_os_str()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["roundtrip"], true);
+    let snap = std::fs::read(&tz).unwrap();
+    let sha = sim_core::sha256::hex(&snap);
+    assert_eq!(v["tickzero_sha256"], sha.as_str());
+    let fx = sim_core::fixture::Fixture::parse(std::fs::read(&nat).unwrap()).unwrap();
+    assert_eq!(fx.header["start"]["tickzero_sha256"], sha.as_str());
+    assert_eq!(v["native_sha256"], sim_core::sha256::hex(&std::fs::read(&nat).unwrap()).as_str());
+    std::fs::remove_dir_all(&dir).ok();
+}

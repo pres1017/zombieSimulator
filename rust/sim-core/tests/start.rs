@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 
 use sim_core::init::stage::{self, Stages};
 use sim_core::pop::cast::{self, Cast, CastProfile, Scenario, Why};
+use sim_core::pop::sched::Doing;
 use sim_core::pop::sched::{self, SchedProfile, Schedule, WEEK};
 use sim_core::pop::{self, NameTables, Population, Profile};
 use sim_core::rng::Generator;
+use sim_core::start::week::Source;
 use sim_core::start::{self, check, Start};
 
 fn root() -> PathBuf {
@@ -25,6 +27,7 @@ fn stages(sets: &[&str]) -> Stages {
 struct Built {
     st: Stages,
     pop: Population,
+    ordinary: Schedule,
     sched: Schedule,
     cast: Cast,
     s: Start,
@@ -42,11 +45,12 @@ fn build_n(st: Stages, n: usize) -> Built {
     .unwrap();
     let sp = SchedProfile::from_config(cfg).unwrap();
     let mut sched = sched::generate(&st.world, &pop, &sp, st.seed).unwrap();
+    let ordinary = sched.clone();
     let cp = CastProfile::from_config(cfg).unwrap();
     let scen = Scenario::from_config(cfg).unwrap();
     let cast = cast::generate(&st.world, &pop, &mut sched, &sp, &cp, &scen, st.seed).unwrap();
-    let s = start::build(&st, &pop, &sched, cast.clone()).unwrap();
-    Built { st, pop, sched, cast, s }
+    let s = start::build(&st, &pop, &ordinary, &sched, cast.clone()).unwrap();
+    Built { st, pop, ordinary, sched, cast, s }
 }
 
 fn build(st: Stages) -> Built {
@@ -299,12 +303,17 @@ fn a_cast_from_another_start_or_with_stays_applied_twice_is_refused() {
     let b = build(stages(&[]));
     // the config asks for a weekday morning; the cast was built for the night
     let other = stages(&["run.start_day_of_week=2", "run.start_hour=10.5"]);
-    assert!(start::build(&other, &b.pop, &b.sched, b.cast.clone()).is_err());
+    assert!(start::build(&other, &b.pop, &b.ordinary, &b.sched, b.cast.clone()).is_err());
     // the stays written into the plans twice
     let mut sched = b.sched.clone();
     let extra = sched.overrides[0];
     sched.overrides.push(extra);
-    assert!(start::build(&b.st, &b.pop, &sched, b.cast.clone()).is_err());
+    assert!(start::build(&b.st, &b.pop, &b.ordinary, &sched, b.cast.clone()).is_err());
+    // a stay shifted by a step, or the ordinary week given with the stays already in it
+    let mut sched = b.sched.clone();
+    sched.overrides[0].2 = (sched.overrides[0].2 + 15) % WEEK as u16;
+    assert!(start::build(&b.st, &b.pop, &b.ordinary, &sched, b.cast.clone()).is_err());
+    assert!(start::build(&b.st, &b.pop, &b.sched, &b.sched, b.cast.clone()).is_err());
 }
 
 // ------------------------------------------------------------ negative controls
@@ -406,4 +415,156 @@ fn road_occupants_are_never_counted_in_a_building() {
         }
     }
     assert_eq!(occ, b.s.snapshot.sim.b_occ.data);
+}
+
+// ------------------------------------------------------------ review 6412473251
+
+fn dt_of(b: &Built) -> f64 {
+    start::pyops::req_f(&b.st.config_after, "run.tick_minutes").unwrap()
+}
+
+fn pz_stay(b: &Built) -> start::Stay {
+    let pz = b.cast.hospital.patient_zero.unwrap();
+    *b.s.native.stays.iter().find(|s| s.person == pz).unwrap()
+}
+
+/// A start off the quarter hour: the cast keeps 10:06 for six hours, the plans hold the stay
+/// widened to 10:00-16:15; the start is accepted, patient zero is admitted at tick 0 and
+/// discharged after exactly six hours.
+#[test]
+fn a_start_off_the_quarter_hour_is_accepted() {
+    let b = build(stages(&["run.start_day_of_week=2", "run.start_hour=10.1"]));
+    sound(&b);
+    let dt = dt_of(&b);
+    let st = pz_stay(&b);
+    assert_eq!(b.s.native.minute, 2 * 1440 + 606);
+    assert_eq!((st.admitted, st.discharged), (0, (360.0 / dt).ceil() as i64));
+    let pz = st.person;
+    let cast_stay = b.cast.hospital.stays.iter().find(|x| x.0 == pz).copied().unwrap();
+    assert_eq!((cast_stay.2, cast_stay.3), (2 * 1440 + 606, 360));
+    assert!(b.sched.overrides.contains(&(pz, cast_stay.1, 2 * 1440 + 600, 375)));
+    assert_eq!(start::projected(cast_stay), (pz, cast_stay.1, 2 * 1440 + 600, 375));
+}
+
+/// Sunday 23:59 into Monday: admitted at tick 0, the week minute wraps, discharge six hours on.
+#[test]
+fn a_sunday_midnight_start_wraps_into_monday() {
+    let b = build(stages(&["run.start_day_of_week=6", "run.start_hour=23.99"]));
+    sound(&b);
+    let dt = dt_of(&b);
+    let n = &b.s.native;
+    assert_eq!(n.minute, WEEK - 1);
+    let st = pz_stay(&b);
+    assert_eq!((st.admitted, st.discharged), (0, (360.0 / dt).ceil() as i64));
+    assert_eq!(n.week_minute_at(1), (dt as u32) - 1);
+    // in hospital until discharge, never again
+    let now = |t| n.now(&b.sched, st.person, t);
+    assert_eq!(now(st.discharged - 1).source, Source::Stay);
+    assert_ne!(now(st.discharged).doing, Some(Doing::Hospital));
+    let week = (f64::from(WEEK) / dt) as i64;
+    assert_ne!(now(week).doing, Some(Doing::Hospital));
+    // shifted or doubled overrides are still refused
+    let mut sched = b.sched.clone();
+    sched.overrides.retain(|x| x.0 != st.person);
+    assert!(start::build(&b.st, &b.pop, &b.ordinary, &sched, b.cast.clone()).is_err());
+}
+
+/// The stay is one-off in the companion file: decoded, the start-week plan still has the
+/// hospital block at the start minute every week, but the time-aware lookup puts patient zero
+/// in hospital only while admitted, back to the ordinary week after discharge and a week later,
+/// and restores work and care the admissions displaced.
+#[test]
+fn decoded_stays_end_and_the_ordinary_week_returns() {
+    let b = build(stages(&["run.start_day_of_week=2", "run.start_hour=10.5"]));
+    sound(&b);
+    let tz = b.s.snapshot.encode("t").unwrap();
+    let sha = sim_core::sha256::hex(&tz);
+    let bytes = start::file::encode(&b.pop, &b.sched, &b.cast, &b.s.native, &sha);
+    let (_, week, _, n) = start::file::decode(bytes).unwrap();
+    assert_eq!(n, b.s.native);
+    assert_eq!(n.ordinary, b.ordinary);
+    let dt = n.dt_min;
+    let wk = (f64::from(WEEK) / dt).round() as i64;
+    let pz = n.patient_zero.unwrap();
+    let st = pz_stay(&b);
+    // the old reading: the plan alone repeats the admission next week
+    assert_eq!(week.plans[pz as usize].block_at(n.week_minute_at(wk)).unwrap().doing, Doing::Hospital);
+    // the time-aware reading
+    assert_eq!(n.now(&week, pz, 0).source, Source::Stay);
+    assert_eq!(n.now(&week, pz, st.discharged - 1).source, Source::Stay);
+    assert_ne!(n.now(&week, pz, st.discharged).doing, Some(Doing::Hospital));
+    for t in [wk, wk + st.discharged / 2, wk + st.discharged - 1] {
+        let now = n.now(&week, pz, t);
+        assert_eq!(now.source, Source::Ordinary, "tick {t}");
+        assert_eq!(now.doing, b.ordinary.plans[pz as usize].block_at(n.week_minute_at(t)).map(|x| x.doing));
+    }
+    // displaced work: an inpatient whose ordinary work overlapped the stay works again a week on
+    let mut work_back = 0;
+    let mut care_back = 0;
+    for s in &n.stays {
+        let p = s.person;
+        for t in s.admitted.max(0)..s.discharged {
+            let m = n.week_minute_at(t);
+            let ord = b.ordinary.plans[p as usize].block_at(m).map(|x| x.doing);
+            if ord == Some(Doing::Work) {
+                assert_eq!(n.now(&week, p, t).doing, Some(Doing::Hospital));
+                let later = n.now(&week, p, t + wk);
+                assert_eq!((later.doing, later.source), (Some(Doing::Work), Source::Ordinary));
+                work_back += 1;
+                break;
+            }
+        }
+    }
+    // displaced care: a child whose carer was admitted has another carer now, the patient again
+    // a week later
+    for l in &b.ordinary.care {
+        let Some(s) = n.stays.iter().find(|s| s.person == l.carer) else { continue };
+        let block = sched::Block { start: l.start, len: l.len, place: sched::Place::Home, doing: Doing::Handoff };
+        let Some(t) = (0..s.discharged).find(|&t| block.covers(n.week_minute_at(t))) else { continue };
+        let (now, src) = n.carers_at(&week, l.child, t);
+        assert_eq!(src, Source::StartWeek);
+        assert!(now.iter().all(|x| x.carer != l.carer), "an admitted carer still cares for #{}", l.child);
+        let (later, src) = n.carers_at(&week, l.child, t + wk);
+        assert_eq!(src, Source::Ordinary);
+        assert!(later.iter().any(|x| x.carer == l.carer));
+        care_back += 1;
+    }
+    assert!(work_back > 0 && care_back > 0, "work {work_back} care {care_back}");
+    // exceptions end within the stays, and only people the stays touched have one
+    let last = n.stays.iter().map(|s| s.discharged).max().unwrap();
+    assert!(n.until.iter().all(|&(_, t)| t > 0 && t <= last));
+    assert!(n.until.len() < b.pop.n() / 10);
+}
+
+/// Stays are checked in minutes: half-minute ticks are fine, an overlong stay is not.
+#[test]
+fn stay_lengths_are_checked_in_minutes() {
+    let b = build(stages(&["run.tick_minutes=0.5"]));
+    sound(&b);
+    let long = b.s.native.stays.iter().map(|s| s.discharged - s.admitted).max().unwrap();
+    assert!(long > 2016, "a four-day stay spans {long} half-minute ticks");
+    let b = build(stages(&[]));
+    let fires = |f: &dyn Fn(&mut Start), want: &str| {
+        let mut s = clone_start(&b.s);
+        f(&mut s);
+        let v = check::violations(&s, &b.st, &b.pop, &b.sched, &b.cast);
+        assert!(v.iter().any(|x| x.contains(want)), "expected {want:?}, got {:?}", &v[..v.len().min(5)]);
+    };
+    let wk = (f64::from(WEEK) / dt_of(&b)) as i64;
+    fires(&|s| s.native.stays[0].discharged += wk, "longer than a week");
+    fires(&|s| s.native.stays[0].discharged += 1, "not the cast's in ticks");
+    fires(&|s| s.native.until.clear(), "no exception end");
+    fires(&|s| s.native.until[0].1 += wk, "exception ends");
+}
+
+/// Patient zero's timer with the strain off, at 10-minute ticks: round half to even, never 0.
+#[test]
+fn patient_zero_timer_rounds_half_to_even_and_never_zero() {
+    for (timer, want) in [("25", 2), ("35", 4), ("0", 1), ("15", 2), ("44", 4), ("46", 5)] {
+        let t = format!("infection.patient_zero_timer_min={timer}");
+        let b = build(stages(&["strain.enabled=false", "run.tick_minutes=10", &t]));
+        sound(&b);
+        let pz = b.cast.hospital.patient_zero.unwrap() as usize;
+        assert_eq!(b.s.snapshot.sim.H.turn_tick.data[pz], want, "timer {timer}");
+    }
 }

@@ -461,7 +461,11 @@ pub fn generate_with(
     // 2. the stays go into the plans once (care re-planned, required posts reconciled)
     let carers: std::collections::BTreeSet<u32> = sched.care.iter().map(|l| l.carer).collect();
     let patient_carers = hospital.stays.iter().filter(|x| carers.contains(&x.0)).count() as u64;
-    sched::care::hospitalize_all(world, pop, &rel, sp, sched, &hospital.stays);
+    // (no stay, no change: re-running the reconciliation alone could hire someone in a tiny
+    // county, a permanent change that is not the start week's exception)
+    if !hospital.stays.is_empty() {
+        sched::care::hospitalize_all(world, pop, &rel, sp, sched, &hospital.stays);
+    }
     // 3. who people are, from the final jobs: stats, traits, needs (stream 5), bodies (child 0),
     //    kit (child 1); then what homes hold and the cars (stream 6)
     let mut residents = traits::residents(world, pop, sched, &mut stream(seed, STREAM_TRAITS))?;

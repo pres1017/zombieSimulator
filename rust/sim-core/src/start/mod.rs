@@ -19,6 +19,7 @@ pub mod file;
 pub mod pyops;
 pub mod report;
 mod systems;
+pub mod week;
 
 use std::time::Instant;
 
@@ -35,7 +36,7 @@ use crate::state::generated::{self as g, Sim, SimHosp, SimStrain};
 use crate::state::{Meta, Snapshot};
 use pyops::{get_b, get_i, req_f, req_i};
 
-pub const VERSION: &str = "b3c-1";
+pub const VERSION: &str = "b3c-2";
 
 /// `constants.M_*`
 pub const M_INSIDE: i8 = 0;
@@ -69,7 +70,15 @@ pub struct Native {
     pub version: String,
     /// the selected start: minute of the week
     pub minute: u32,
+    /// minutes per tick (`run.tick_minutes`)
+    pub dt_min: f64,
     pub stays: Vec<Stay>,
+    /// the ordinary recurring week (B3b.2's plans, before any admission); the cast's schedule
+    /// is the start week's, exceptions included (see [`week`])
+    pub ordinary: Schedule,
+    /// (person, tick) sorted by person: until that tick (exclusive) the person's start-week
+    /// plan holds; everyone else follows the ordinary week
+    pub until: Vec<(u32, i64)>,
     /// patient zero, if the outbreak was activated
     pub patient_zero: Option<u32>,
     /// why the outbreak did or did not start
@@ -191,9 +200,12 @@ fn json_str(s: &str) -> String {
 }
 
 /// The minute of the week the run starts at (`Scenario::minute`), checked against the cast.
-fn check_inputs(st: &Stages, pop: &Population, sched: &Schedule, cast: &Cast) -> Result<()> {
+fn check_inputs(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedule, cast: &Cast) -> Result<()> {
     if pop.n() != cast.residents.len() || pop.n() != cast.start.len() || pop.n() != sched.plans.len() {
         bail!("roster ({}), plans ({}) and cast ({}) differ in size", pop.n(), sched.plans.len(), cast.residents.len());
+    }
+    if ordinary.plans.len() != pop.n() || !ordinary.overrides.is_empty() {
+        bail!("the ordinary schedule must be B3b.2's, for this roster, before any hospital stay");
     }
     let scen = crate::pop::cast::Scenario::from_config(&st.config_after)?;
     if scen != cast.scenario {
@@ -202,19 +214,29 @@ fn check_inputs(st: &Stages, pop: &Population, sched: &Schedule, cast: &Cast) ->
     if pop.provenance.seed != st.seed {
         bail!("the roster was built for seed {} (the run is seed {})", pop.provenance.seed, st.seed);
     }
-    // the cast's stays are in the plans exactly once
-    let mut want: Vec<(u32, i32, u16, u16)> = cast.hospital.stays.clone();
+    // the cast's stays are in the plans exactly once, as `hospitalize_all` writes them: widened
+    // to whole 15-minute steps (the cast keeps the exact times; the stays below use those)
+    let mut want: Vec<(u32, i32, u16, u16)> = cast.hospital.stays.iter().map(|&x| projected(x)).collect();
     let mut have = sched.overrides.clone();
     want.sort_unstable();
     have.sort_unstable();
     if want != have {
         bail!(
-            "the schedule's hospital stays ({}) are not the cast's ({}): the start exceptions must be applied exactly once",
+            "the schedule's hospital stays ({}) are not the cast's ({}) on 15-minute steps: the start exceptions must be applied exactly once",
             have.len(),
             want.len()
         );
     }
     Ok(())
+}
+
+/// A cast stay `(person, building, start, len)` as `care::hospitalize_all` writes it into the
+/// plans: the start rounded down and the end rounded up to whole 15-minute steps, at most a week.
+pub fn projected((p, b, start, len): (u32, i32, u16, u16)) -> (u32, i32, u16, u16) {
+    let step = sched::STEP;
+    let s0 = u32::from(start) / step * step;
+    let end = (u32::from(start) + u32::from(len)).div_ceil(step) * step;
+    (p, b, s0 as u16, (end - s0).min(WEEK) as u16)
 }
 
 /// The one-off stays, in absolute ticks: a stay that began before the start minute (in this
@@ -244,12 +266,14 @@ pub fn stays(cast: &Cast, dt_min: f64) -> Vec<Stay> {
     out
 }
 
-/// Build the start. The cast is consumed: its stays are already in the plans (checked), and the
-/// state built from it is the only copy that goes on.
-pub fn build(st: &Stages, pop: &Population, sched: &Schedule, cast: Cast) -> Result<Start> {
+/// Build the start. `ordinary` is the schedule B3b.2 made, before the cast admitted anyone;
+/// `sched` is the same schedule after the cast (the start week). The cast is consumed: its stays
+/// are already in the start week's plans (checked), and the state built from it is the only copy
+/// that goes on.
+pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedule, cast: Cast) -> Result<Start> {
     let mut times = vec![];
     let t = Instant::now();
-    check_inputs(st, pop, sched, &cast)?;
+    check_inputs(st, pop, ordinary, sched, &cast)?;
     let cfg = &st.config_after;
     let seed = st.seed;
     if seed < 0 {
@@ -676,10 +700,18 @@ pub fn build(st: &Stages, pop: &Population, sched: &Schedule, cast: Cast) -> Res
             "world_source": st.world_source,
         }),
     };
+    let t = Instant::now();
+    let stays = stays(&cast, dt_min);
+    let until = week::until(pop, ordinary, sched, &stays);
+    let ordinary = ordinary.clone();
+    times.push(("week_s", t.elapsed().as_secs_f64()));
     let native = Native {
         version: VERSION.into(),
         minute: cast.minute,
-        stays: stays(&cast, dt_min),
+        dt_min,
+        stays,
+        ordinary,
+        until,
         patient_zero,
         outbreak_note: note,
     };

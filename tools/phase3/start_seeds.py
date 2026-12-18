@@ -23,6 +23,11 @@ ZSIM = ROOT / "rust/target/release/zsim"
 MAPS = [("small", "configs/small.yaml"), ("east", "configs/navarro_east.yaml"), ("navarro", "configs/navarro.yaml")]
 REVIEW = [1, 2, 3, 4, 5, 6, 7, 8, 11, 42]
 WEEKDAY = ["--set", "run.start_day_of_week=2", "--set", "run.start_hour=10.5"]
+# review 6412473251: a start off the quarter hour, and Sunday 23:59 into Monday
+EXTRA = [
+    ("Wed 10:06", ["--set", "run.start_day_of_week=2", "--set", "run.start_hour=10.1"]),
+    ("Sun 23:59", ["--set", "run.start_day_of_week=6", "--set", "run.start_hour=23.99"]),
+]
 TRACE = "0,1,2,3,4,5,6,7,8,9"
 
 
@@ -81,15 +86,19 @@ def main() -> None:
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    rows, traces, nav = [], [], []
+    rows, traces, weeks, nav = [], [], [], []
     for name, cfg in MAPS:
         for when, extra in (("Fri 20:00", []), ("Wed 10:30", WEEKDAY)):
             tag = f"{name}-s1-{'night' if not extra else 'weekday'}"
-            d = run(cfg, 1, out, tag, extra + ["--households", TRACE], a.keep)
+            d = run(cfg, 1, out, tag, extra + ["--households", TRACE, "--exceptions", "2"], a.keep)
             rows.append(row(name, 1, when, d))
             traces.append(f"### {name} seed 1, {when}\n\n```\n" + "\n".join(d["households"]) + "```\n")
+            weeks.append(f"### {name} seed 1, {when}\n\n```\n" + "\n".join(d["exception_households"]) + "```\n")
             if name == "navarro" and not extra:
                 nav.append(d)
+        for when, extra in EXTRA:
+            tag = f"{name}-s1-{when.split()[0].lower()}{when.split()[1].replace(':', '')}"
+            rows.append(row(name, 1, when, run(cfg, 1, out, tag, extra, False)))
     for seed in REVIEW[1:]:
         d = run("configs/navarro.yaml", seed, out, f"navarro-s{seed}-night", [], False)
         rows.append(row("navarro", seed, "Fri 20:00", d))
@@ -109,6 +118,8 @@ def main() -> None:
     md += [f"zsim: `{ZSIM.relative_to(ROOT)}`; violations across the {len(nav)} Navarro night runs: {bad}", ""]
     md += [table(rows), "", "## Navarro review seeds (min / median / max)", ""]
     md += [f"- {k}: {lo:.2f} / {mid:.2f} / {hi:.2f}" for k, (lo, mid, hi) in agg.items()]
+    md += ["", "## Start-week exceptions (patient zero's household first, then a minor's changed carer)", ""]
+    md += weeks
     md += ["", "## Household traces (households 0-9, seed 1)", ""] + traces
     (out / "summary.md").write_text("\n".join(md))
     print((out / "summary.md").read_text()[:6000])
