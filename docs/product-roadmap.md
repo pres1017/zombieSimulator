@@ -1,12 +1,12 @@
 # zomSim · Product roadmap
 
-Updated 17 December 2026 · Current focus · Phase 3, milestone B · Next design review · B3b households
+Updated 18 December 2026 · Current focus · Phase 3, milestone C · Next design review · C3 review, then C4 perception and knowledge
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
 ## How to use this plan
 
-At kickoff, copy the relevant row below into the implementation prompt. At review, record one observed example, any decision it changes and the next checkpoint. Keep proposed work here until it earns a place in a milestone brief. Track individual defects separately in the bug backlog.
+At kickoff, copy the relevant row below into the implementation prompt, together with the handoff block in [Rust migration priorities](rust-migration-priorities.md). At review, record one observed example, any decision it changes and the next checkpoint. Keep proposed work here until it earns a place in a milestone brief. Track individual defects separately in the bug backlog.
 
 | Checkpoint | Question for review | Evidence to bring back |
 |---|---|---|
@@ -19,7 +19,7 @@ At kickoff, copy the relevant row below into the implementation prompt. At revie
 
 ### Current engineering decisions
 
-Rust may produce different people, events and endings from Python on the same seed. Judge native runs by internal consistency, plausible behavior and readable stories. Keep existing fixture contracts, deterministic native replay under supported conditions and exact native save/resume. See the [Phase 3 routing contract](engine-phase3.md) for a subsystem with exact comparisons and the [story roadmap](story-roadmap.md) for existing narrative work.
+[Rust migration priorities](rust-migration-priorities.md) (18 Dec 2026) govern all remaining Rust work and supersede earlier parity rules. In short: narrative coherence first, then correctness and deterministic native replay, then performance and scalability. Python is a reference, not a specification; exact Python parity is optional and capped at about 10% of a milestone's effort. Rust may produce different people, events and endings from Python on the same seed. Keep deterministic native replay and exact native save/resume. The [Phase 3 routing contract](engine-phase3.md) records milestone A's exact comparisons; the [story roadmap](story-roadmap.md) covers existing narrative work.
 
 ## Future focus · How an outbreak feels
 

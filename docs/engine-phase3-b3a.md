@@ -112,6 +112,8 @@ Both CLI paths reject negative run seeds even when strains are disabled. Nonempt
 
 ## What the amendment changes
 
+> **Superseded (18 Dec 2026)** by [rust-migration-priorities.md](rust-migration-priorities.md). Kept as the record of the rules B3b to C3 followed.
+
 From B3b on, Rust is the production engine and Python is the behavioural reference. Exact comparisons stay where they are cheap or useful for debugging; everything else is judged on behaviour. For the remaining B3 work that means:
 
 - **Copying Python internals stops.** No more porting of Python set and dict iteration order, NumPy's unstable sort tie order, CPython's `hypot` vs libm, or PyYAML corner cases beyond the bundled configs. Rust uses its own deterministic order, and each such choice is listed as an intentional divergence with its expected effect.

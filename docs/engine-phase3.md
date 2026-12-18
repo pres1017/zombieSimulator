@@ -1,5 +1,9 @@
 # Engine phase 3, milestone A: routing in Rust
 
+> **Superseded parity rules (18 Dec 2026).** The exact-match contract below was milestone A's
+> and stays as its record. For all remaining work, [rust-migration-priorities.md](rust-migration-priorities.md)
+> replaces every Python-parity requirement: Python is a reference, not a specification.
+
 The goal of milestone A: start the Rust engine with the road network and route search,
 the part Phase 2 found behind the slowest tick (seed 1, tick 5306). The port has to give
 the Python router's answers exactly. Python–Rust comparison tooling, deterministic tests
@@ -21,7 +25,8 @@ Milestone B1 (the county at tick zero, read and written by Rust) is written up i
 Rust, bit for bit) is written up in [engine-phase3-b2.md](engine-phase3-b2.md).
 Milestone B3a (configuration, strain and geography built natively by `zsim init`, compared
 stage by stage) is written up in [engine-phase3-b3a.md](engine-phase3-b3a.md), with the
-behavioral-equivalence amendment that applies from B3b on.
+behavioral-equivalence amendment that applied from B3b to C3 (now superseded by
+[rust-migration-priorities.md](rust-migration-priorities.md)).
 
 ## Status
 
