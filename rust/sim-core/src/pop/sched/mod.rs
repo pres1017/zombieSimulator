@@ -691,6 +691,8 @@ pub struct SchedStats {
     pub unresolved_gaps: u64,
     /// relief workers hired after an override to bring a required post back to its minimum
     pub substitutes: u64,
+    /// children moved out of a center whose staff on duty no longer covered them (overrides)
+    pub center_evictions: u64,
     /// required posts below their minimum right now, in words (see `care::shortages`)
     pub shortages: Vec<String>,
 }

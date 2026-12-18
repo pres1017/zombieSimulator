@@ -670,3 +670,172 @@ fn a_backup_working_from_home_is_checked_by_the_same_rule() {
     no_overlap_no_patient_work(&s);
     sound(&w, &p, &s);
 }
+
+// ---- re-review of PR #9: center ratio by time of day, backups and swaps -------------------
+
+/// Care units in use and staff on duty at a center, step by step: always within ratio.
+fn center_within_ratio(p: &Population, s: &Schedule, center: i32) {
+    let prof = SchedProfile::default();
+    for step in 0..sched::STEPS {
+        let m = step as u32 * STEP;
+        let units: u32 = (0..s.plans.len())
+            .filter(|&x| {
+                s.plans[x]
+                    .block_at(m)
+                    .is_some_and(|b| b.doing == Doing::Childcare && b.place == Place::Building(center))
+            })
+            .map(|x| sched::work::care_units(&prof, p.people[x].age))
+            .sum();
+        let staff = on_duty(s, center, Role::ChildcareWorker, m).len() as u32;
+        assert!(units <= staff * 1000, "center {center} at step {step}: {units} units, {staff} staff");
+    }
+}
+
+#[test]
+fn a_center_admits_by_the_staff_on_duty_at_each_step() {
+    let (w, p, mut s) = small();
+    let rel = RelIndex::new(&p);
+    let prof = SchedProfile::default();
+    let hosp = sched::sites::poi(&w, "hospital").unwrap();
+    let late_staff = |s: &Schedule, c: i32| -> Vec<u32> {
+        (0..s.plans.len() as u32)
+            .filter(|&x| {
+                s.plans[x as usize].job.as_ref().is_some_and(|j| {
+                    j.role == Role::ChildcareWorker && j.site == c && j.pattern == sched::work::CENTER_LATE
+                })
+            })
+            .collect()
+    };
+    // the busiest center in the late afternoon (Monday 16:30)
+    let m = 990;
+    let attending = |s: &Schedule, c: i32| {
+        (0..s.plans.len())
+            .filter(|&x| {
+                s.plans[x].block_at(m).is_some_and(|b| b.doing == Doing::Childcare && b.place == Place::Building(c))
+            })
+            .count()
+    };
+    let c = s.centers.iter().map(|x| x.building).max_by_key(|&c| (attending(&s, c), -c)).unwrap();
+    let late = late_staff(&s, c);
+    assert!(late.len() >= 2 && attending(&s, c) > 0, "center {c}: {} late staff", late.len());
+    // every late worker but one goes into hospital for the week
+    for &x in &late[1..] {
+        care::hospitalize(&w, &p, &rel, &prof, &mut s, x, hosp, 0, WEEK as u16);
+        center_within_ratio(&p, &s, c);
+        sound(&w, &p, &s);
+    }
+    // then the caregiver of a preschooler at home on Monday afternoon (nearest to the center)
+    // is in hospital Monday 16:00-17:00
+    let (cx, cy) = (w.b.x.data[c as usize], w.b.y.data[c as usize]);
+    let kid = (0..s.plans.len() as u32)
+        .filter(|&x| p.people[x as usize].age < 5 && s.plans[x as usize].block_at(m).is_none())
+        .filter_map(|x| link_at(&s, x, m).filter(|l| l.kind == CareKind::Household).map(|l| (x, l.carer)))
+        .min_by_key(|&(x, _)| {
+            let h = p.people[x as usize].home as usize;
+            (((w.b.x.data[h] - cx).powi(2) + (w.b.y.data[h] - cy).powi(2)) as i64, x)
+        })
+        .unwrap();
+    care::hospitalize(&w, &p, &rel, &prof, &mut s, kid.1, hosp, 960, 60);
+    let l = link_at(&s, kid.0, m).expect("the preschooler has an adult on Monday at 16:30");
+    assert_ne!(l.carer, kid.1);
+    for x in s.centers.iter().map(|x| x.building).collect::<Vec<_>>() {
+        center_within_ratio(&p, &s, x);
+    }
+    no_overlap_no_patient_work(&s);
+    sound(&w, &p, &s);
+}
+
+#[test]
+fn a_swap_never_takes_away_a_backup_promised_to_a_neighbor() {
+    let (w, p, mut s) = small();
+    let rel = RelIndex::new(&p);
+    let prof = SchedProfile::default();
+    let hosp = sched::sites::poi(&w, "hospital").unwrap();
+    let (sat, sun) = (5 * DAY, 6 * DAY);
+    let post_sites: Vec<i32> = s.posts.iter().map(|x| x.site).collect();
+    let promised = |s: &Schedule, x: u32| s.backups.iter().any(|b| b.1 == x);
+    // A works on site, shares a home with one other adult G and a child under 12; coworker C
+    // (same site and role) has no dependents
+    let mut found = None;
+    'outer: for h in p.households.iter().filter(|h| !h.communal()) {
+        let adults: Vec<u32> = h.members.iter().copied().filter(|&x| p.people[x as usize].age >= 18).collect();
+        let kid = h.members.iter().copied().find(|&x| p.people[x as usize].age < 12);
+        let Some(kid) = kid else { continue };
+        if adults.len() != 2 {
+            continue;
+        }
+        for (i, &a) in adults.iter().enumerate() {
+            let g = adults[1 - i];
+            let Some(j) = s.plans[a as usize].job.clone() else { continue };
+            if j.site < 0 || j.role.supervises() || post_sites.contains(&j.site) || promised(&s, a) {
+                continue;
+            }
+            if s.plans[g as usize].block_at(sun + 600).is_some() || s.plans[g as usize].job.is_some() {
+                continue;
+            }
+            let group = s.plans.iter().filter(|x| x.job.as_ref().is_some_and(|k| k.site == j.site && k.role == j.role));
+            if group.count() > 4 {
+                continue;
+            }
+            let co = (0..s.plans.len() as u32).find(|&x| {
+                x != a
+                    && !promised(&s, x)
+                    && !has_dependents(&p, p.people[x as usize].household)
+                    && s.plans[x as usize].job.as_ref().is_some_and(|k| k.site == j.site && k.role == j.role)
+            });
+            if let Some(co) = co {
+                found = Some((h.id, a, g, kid, co));
+                break 'outer;
+            }
+        }
+    }
+    let (ha, a, g, kid, co) = found.expect("a two-adult home with a worker on site");
+    // a neighbor's child, at home on Saturday morning
+    let k = (0..s.plans.len() as u32)
+        .find(|&x| {
+            let hx = p.people[x as usize].household;
+            (5..12).contains(&p.people[x as usize].age)
+                && hx != ha
+                && hx != p.people[co as usize].household
+                && s.plans[x as usize].block_at(sat + 600).is_none()
+                && !s.backups.iter().any(|b| b.0 == x)
+        })
+        .unwrap();
+    let hk = p.people[k as usize].household;
+    // A works Sunday 9-12 and has promised Saturday 9-12 to the neighbor's child; C works Saturday 9-12
+    // every other coworker shares A's shift, so the only swap on offer is C's Saturday
+    let job = s.plans[a as usize].job.clone().unwrap();
+    let mut homes = vec![ha, hk];
+    for x in 0..s.plans.len() as u32 {
+        if s.plans[x as usize].job.as_ref().is_some_and(|j| j.site == job.site && j.role == job.role) {
+            let days = if x == co { 1 << 5 } else { 1 << 6 };
+            s.set_pattern(x, Pattern::new(days, 540, 180));
+            homes.push(p.people[x as usize].household);
+        }
+    }
+    let mut bl = s.plans[k as usize].blocks.clone();
+    bl.push(Block {
+        start: (sat + 540) as u16,
+        len: 180,
+        place: Place::Building(p.people[a as usize].home),
+        doing: Doing::Handoff,
+    });
+    s.plans[k as usize].set_blocks(bl);
+    s.backups.push((k, a));
+    s.backups.sort();
+    care::replan(&w, &p, &rel, &prof, &mut s, &homes);
+    sound(&w, &p, &s);
+    let l = link_at(&s, k, sat + 600).unwrap();
+    assert_eq!((l.kind, l.carer), (CareKind::Backup, a));
+    // G is in hospital Sunday 9-12: A's own child needs someone, but A keeps the Saturday promise
+    care::hospitalize(&w, &p, &rel, &prof, &mut s, g, hosp, (sun + 540) as u16, 180);
+    let l = link_at(&s, k, sat + 600).expect("the neighbor's child keeps a carer on Saturday");
+    assert_eq!((l.kind, l.carer, l.building), (CareKind::Backup, a, p.people[a as usize].home));
+    assert!(s.plans[a as usize].block_at(sat + 600).is_none(), "A is home on Saturday morning");
+    let l = link_at(&s, kid, sun + 600).expect("A's child has a carer on Sunday");
+    assert!(p.people[l.carer as usize].age >= 18 && l.carer != g);
+    let here = sched::building_of(s.plans[kid as usize].place_at(sun + 600), p.people[kid as usize].home);
+    assert_eq!(Some(l.building), here);
+    no_overlap_no_patient_work(&s);
+    sound(&w, &p, &s);
+}

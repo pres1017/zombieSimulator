@@ -70,8 +70,12 @@ times per household:
 
 1. Before/after-school care at the child's campus (6:30-7:45, 15:15-18:30; capacity 1 staff : 15).
 2. A childcare center (churches stand in for centers; Texas ratios 4/7/11/15/18 for ages 0-4,
-   ≤ 90 seats each, within 20 km).
+   ≤ 90 seats each, within 20 km). Admission is checked step by step against the staff on duty
+   then (early 6:30-15:00, late 10:00-18:30), nearest center that fits first. When a hospital
+   stay leaves a center over ratio at some step, the most recently listed children move out and
+   are re-planned (`stats.center_evictions`).
 3. A shift swap with a coworker at the same site and role whose pattern fits the household.
+   Neither side may be someone's backup (their free hours are promised to a neighbor's child).
 4. A neighbor or relative backup (non-working adult within 6 km, one per child), with a handoff
    at the backup's home.
 5. The guardian quits and the job is backfilled from jobseekers and non-workers.
@@ -121,8 +125,9 @@ fact at a time (negative controls) to show each check fires.
 | east | 1 | 3747 | 19/18/9/12/6/6/10/20 | 0.24 | 3.6/15.7 | 31/21/16 | 1715/3217 | 0 | 0 | 15.9 | 222 | 53 | 40 | 0 | 0 | 0.60/0.09/0.12 | 0 | 70 | 20 |
 | navarro | 1 | 24024 | 15/14/10/12/6/5/10/28 | 0.14 | 3.2/21.5 | 247/175/127 | 10979/21473 | 641 | 839 | 4.3 | 1524 | 315 | 284 | 0 | 0 | 0.61/0.11/0.15 | 0 | 799 | 70 |
 
-After the review fixes (PR #9 review 6404110357) the generated weeks are unchanged on every
-bundled run (same repairs, snapshots and sample families); every run has 0 of 33 (East: 21)
+After the review fixes (PR #9 reviews 6404110357 and 6404562390) the generated weeks are unchanged on every
+bundled run (same repairs, snapshots and sample families; Navarro seeds 2 and 8 differ in a few
+individual assignments with identical summaries); every run has 0 of 33 (East: 21)
 required posts short and 0 relief hires. Schedule build rose from 763 to 833 ms [795, 914]
 mean on Navarro (the stricter repair checks), check 128 ms.
 

@@ -112,8 +112,9 @@ pub struct Ctx<'a> {
     medical: BTreeMap<i32, Vec<Vec<u32>>>,
     /// before- and after-school capacity and use per campus building
     ext: BTreeMap<i32, [u32; 4]>,
-    /// center units capacity, used, seats used
-    centers: Vec<(i32, u32, u32)>,
+    /// per center: building, and care units in use at each step (capacity is the staff on
+    /// duty at that step x 1000, from `staff`)
+    centers: Vec<(i32, Vec<u32>, Vec<u32>)>,
     coworkers: BTreeMap<(i32, super::Role), Vec<u32>>,
     backup_used: BTreeSet<u32>,
     backup_of: BTreeMap<u32, u32>,
@@ -156,7 +157,6 @@ impl<'a> Ctx<'a> {
         self.coworkers.clear();
         let mut early: BTreeMap<i32, u32> = BTreeMap::new();
         let mut late: BTreeMap<i32, u32> = BTreeMap::new();
-        let mut center_staff: BTreeMap<i32, u32> = BTreeMap::new();
         for (id, plan) in s.plans.iter().enumerate() {
             let Some(job) = &plan.job else { continue };
             self.coworkers.entry((job.site, job.role)).or_default().push(id as u32);
@@ -182,9 +182,7 @@ impl<'a> Ctx<'a> {
                 continue;
             }
             if job.role == super::Role::ChildcareWorker {
-                if job.pattern == super::work::CENTER_EARLY {
-                    *center_staff.entry(job.site).or_insert(0) += 1;
-                }
+                // center capacity is counted per step from the staff on duty
             } else if job.pattern == super::work::SCHOOL_EARLY {
                 *early.entry(job.site).or_insert(0) += 1;
             } else if job.pattern == super::work::SCHOOL_LATE {
@@ -210,19 +208,77 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
+        // (building, units in use, units the staff on duty can take) per step
         self.centers = s
             .centers
             .iter()
-            .map(|c| (c.building, center_staff.get(&c.building).copied().unwrap_or(0) * 1000, 0))
+            .map(|c| {
+                (
+                    c.building,
+                    vec![0; STEPS],
+                    (0..STEPS).map(|k| self.staff_at(c.building, k).len() as u32 * 1000).collect(),
+                )
+            })
             .collect();
         for (id, p) in s.plans.iter().enumerate() {
-            if let Some(b) = p.blocks.iter().find(|b| b.doing == Doing::Childcare) {
+            let u = care_units(self.prof, self.pop.people[id].age);
+            for b in p.blocks.iter().filter(|b| b.doing == Doing::Childcare) {
                 if let Place::Building(site) = b.place {
                     let k = self.centers.iter().position(|c| c.0 == site).unwrap();
-                    self.centers[k].2 += care_units(self.prof, self.pop.people[id].age);
+                    for st in b.steps() {
+                        self.centers[k].1[st] += u;
+                    }
                 }
             }
         }
+    }
+
+    /// Care units center `k` can take at a step: the childcare staff on duty then x 1000.
+    fn center_cap(&self, k: usize, step: usize) -> u32 {
+        self.centers[k].2[step]
+    }
+
+    /// Would `u` more care units over these blocks keep center `k` within ratio at every step?
+    fn center_fits(&self, k: usize, blocks: &[Block], u: u32) -> bool {
+        blocks.iter().all(|b| b.steps().all(|st| self.centers[k].1[st] + u <= self.center_cap(k, st)))
+    }
+
+    /// Children who must leave a center because the staff on duty no longer cover them (after a
+    /// staff member's hospital stay): the most recently listed child first, until every step is
+    /// within ratio. Their childcare blocks are removed; returns their households to re-plan.
+    fn evict_over_ratio(&mut self, s: &mut Schedule) -> BTreeSet<u32> {
+        let mut out = BTreeSet::new();
+        for k in 0..self.centers.len() {
+            let site = self.centers[k].0;
+            loop {
+                let over: Vec<usize> =
+                    (0..STEPS).filter(|&st| self.centers[k].1[st] > self.center_cap(k, st)).collect();
+                if over.is_empty() {
+                    break;
+                }
+                let child = (0..s.plans.len()).rev().find(|&id| {
+                    s.plans[id].blocks.iter().any(|b| {
+                        b.doing == Doing::Childcare
+                            && b.place == Place::Building(site)
+                            && b.steps().any(|st| over.contains(&st))
+                    })
+                });
+                let Some(c) = child else { break };
+                let u = care_units(self.prof, self.pop.people[c].age);
+                let plan = &mut s.plans[c];
+                for b in plan.blocks.iter().filter(|b| b.doing == Doing::Childcare) {
+                    for st in b.steps() {
+                        self.centers[k].1[st] -= u;
+                    }
+                }
+                let rest: Vec<Block> = plan.blocks.iter().copied().filter(|b| b.doing != Doing::Childcare).collect();
+                plan.set_blocks(rest);
+                s.centers[k].enrolled -= 1;
+                s.stats.center_evictions += 1;
+                out.insert(self.pop.people[c].household);
+            }
+        }
+        out
     }
 
     fn staff_at(&self, site: i32, step: usize) -> &[u32] {
@@ -393,22 +449,32 @@ impl<'a> Ctx<'a> {
             {
                 let (hx, hy) = self.home_xy(self.pop.people[c as usize].household);
                 let u = care_units(self.prof, age);
-                let near = (0..self.centers.len())
-                    .filter(|&k| {
-                        let (_, cap, used) = self.centers[k];
-                        used + u <= cap && s.centers[k].enrolled < s.centers[k].seats
-                    })
+                // the blocks this child would have (minutes already planned keep their block)
+                let add: Vec<Block> = Pattern::new(WEEKDAYS, ca, cb - ca)
+                    .blocks(Place::Home, Doing::Childcare)
+                    .into_iter()
+                    .flat_map(|b| b.minus(&plan.blocks))
+                    .collect();
+                let mut by_distance: Vec<(f64, usize)> = (0..self.centers.len())
+                    .filter(|&k| s.centers[k].enrolled < s.centers[k].seats)
                     .map(|k| {
                         let (x, y) = self.bxy(self.centers[k].0);
                         ((x - hx).len_to(y - hy), k)
                     })
                     .filter(|x| x.0 <= self.prof.center_reach_m)
-                    .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+                    .collect();
+                by_distance.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+                let near = by_distance.into_iter().find(|&(_, k)| self.center_fits(k, &add, u));
                 if let Some((_, k)) = near {
-                    self.centers[k].2 += u;
                     s.centers[k].enrolled += 1;
                     let site = self.centers[k].0;
-                    let add = Pattern::new(WEEKDAYS, ca, cb - ca).blocks(Place::Building(site), Doing::Childcare);
+                    let add: Vec<Block> =
+                        add.into_iter().map(|b| Block { place: Place::Building(site), ..b }).collect();
+                    for b in &add {
+                        for st in b.steps() {
+                            self.centers[k].1[st] += u;
+                        }
+                    }
                     add_blocks(&mut s.plans[c as usize], add);
                     s.stats.repairs_center += 1;
                     changed = true;
@@ -449,7 +515,12 @@ impl<'a> Ctx<'a> {
         let mut best: Option<(usize, u32, u32)> = None;
         for &a in &members {
             let Some(job) = s.plans[a as usize].job.clone() else { continue };
-            if job.role.supervises() || job.site < 0 || s.plans[a as usize].in_hospital() {
+            // a backup's free hours are promised to a neighbor's child: never move their shift
+            if job.role.supervises()
+                || job.site < 0
+                || s.plans[a as usize].in_hospital()
+                || self.backup_used.contains(&a)
+            {
                 continue;
             }
             let overlap = s.plans[a as usize]
@@ -811,7 +882,9 @@ pub fn replan(
     households: &[u32],
 ) {
     let mut ctx = Ctx::new(world, pop, rel, prof, s);
-    for &h in households {
+    let mut affected: BTreeSet<u32> = households.iter().copied().collect();
+    affected.extend(ctx.evict_over_ratio(s));
+    for h in affected {
         ctx.repair(s, h);
     }
     s.backups.sort();
@@ -874,6 +947,8 @@ pub fn hospitalize(
     }
     s.backups.retain(|x| x.1 != person);
     ctx.backup_used = s.backups.iter().map(|x| x.1).collect();
+    // a childcare worker in hospital can leave a center over ratio: those children move
+    affected.extend(ctx.evict_over_ratio(s));
     for h in affected {
         ctx.repair(s, h);
     }

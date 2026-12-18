@@ -49,6 +49,7 @@ pub fn stats_json(s: &SchedStats) -> Value {
         "backfill_unfilled": s.backfill_unfilled,
         "unresolved_gaps": s.unresolved_gaps,
         "substitutes": s.substitutes,
+        "center_evictions": s.center_evictions,
         "shortages": s.shortages,
     })
 }
@@ -88,6 +89,7 @@ fn stats_from(v: &Value) -> SchedStats {
         backfill_unfilled: u("backfill_unfilled"),
         unresolved_gaps: u("unresolved_gaps"),
         substitutes: u("substitutes"),
+        center_evictions: u("center_evictions"),
         shortages: strs("shortages"),
     }
 }
