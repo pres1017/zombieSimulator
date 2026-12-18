@@ -9,4 +9,16 @@ population.traits	SeedSequence([seed, 22], spawn_key=(5,))	rust/sim-core/src/pop
 population.supplies	SeedSequence([seed, 22], spawn_key=(6,))	rust/sim-core/src/pop/cast/supplies.rs	used (B3b.3)	household food, dogs, guns, radios, vehicles, chronic meds, medicine cabinet; household-ID order, communal homes skipped
 population.hospital	SeedSequence([seed, 22], spawn_key=(7,))	rust/sim-core/src/pop/cast/start.rs (admit, place, visitors)	used (B3b.3)	patient order keys, stay lengths, patient zero, inpatient floors, sleep and mobility, patient and visitor jitter
 population.start	SeedSequence([seed, 22], spawn_key=(8,))	rust/sim-core/src/pop/cast/start.rs (place)	used (B3b.3)	household floors, workplace floors, coordinate jitter, road positions for mobile work
+start.sim	SeedSequence([seed, 7])	rust/sim-core/src/start/mod.rs (sim.rng)	held (B3c), untouched at tick 0	Sim's main generator; saved at its stream start, as in Python
+start.vehicles	SeedSequence([seed, 33])	rust/sim-core/src/start/systems.rs (vehicles)	used (B3c), transient	parking offsets x then y (uniform -8..8, one vector each) then fuel (TANK x U(0.25,1)), vehicle-ID order; same draw sites as Python Vehicles, different vehicles (native cast)
+start.zombies	SeedSequence([seed, 44])	rust/sim-core/src/start/systems.rs (zombies)	used (B3c), transient	frailty, legs and restlessness of the n+16 empty zombie slots; identical to Python (size-only dependence)
+start.timers	SeedSequence([seed, 44]) (second generator)	rust/sim-core/src/start/mod.rs (timers)	used (B3c), transient	power, water and radio failure ticks; identical to Python
+start.specials	SeedSequence([seed, 55]) and ([seed, 56])	rust/sim-core/src/start/systems.rs (specials)	held (B3c), untouched at tick 0	specials.rng and specials._u at stream start
+start.utilities	SeedSequence([seed, 55])	rust/sim-core/src/start/systems.rs (utilities)	held (B3c), drawn at init	presence choice when auto, next storm (exponential); deliberate divergence: Python also draws the water operators here, natively they were hired in B3b.2 so the held state differs from Python's
+start.mood	SeedSequence([seed, 31])	rust/sim-core/src/start/systems.rs (mood)	used (B3c), transient	temperament per person (choice_p .93/.035/.035), person-ID order; size-only, so identical to Python for the same head count
+start.stealth	SeedSequence([run.seed, 4242])	rust/sim-core/src/start/systems.rs (stealth)	used (B3c), transient	stealth base noise per person, as in Python
+start.evacuation	SeedSequence([seed, 89])	rust/sim-core/src/start/mod.rs	held (B3c), untouched at tick 0	evacuation.rng at stream start
+start.supplies	SeedSequence([seed, 77])	rust/sim-core/src/start/systems.rs (supplies)	held (B3c), untouched at tick 0	supplies.rng at stream start
+start.recovery	SeedSequence([seed, 91])	rust/sim-core/src/start/mod.rs	held (B3c), untouched at tick 0	recovery.rng at stream start
+start.restore	SeedSequence([seed, 41])	rust/sim-core/src/start/systems.rs (restore)	held (B3c), untouched at tick 0	restore.rng at stream start
 review.sample	SeedSequence([seed, 22, 9000001])	sim-cli `zsim population --describe`	tool only	picks sample households for review; never part of a run

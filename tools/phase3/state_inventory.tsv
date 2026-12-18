@@ -691,4 +691,4 @@ sim.restore.tried	stored	always	dict<int,int>			tick		Restore.__init__: {}	round
 sim.restore.rng	stored	always	rng					Restore.__init__: default_rng([seed,41])	roundtrip	restore stream
 sim.restore.done	stored	always	int			count		Restore.__init__: 0	roundtrip	buildings restored
 sim.restore.failed	stored	always	int			count		Restore.__init__: 0	roundtrip	failed repair attempts
-sim.patient_zero	stored	always	int		person	id		Sim._seed_outbreak: int(hosp["patient_zero"]) (population.generate rng [seed,22])	roundtrip	the first infected person PORT: duplicate of hosp["patient_zero"]; set even when run.outbreak is false
+sim.patient_zero	stored	always	int		person,-1	id	-1 (native B3c only: no outbreak, no hospital or no eligible man)	Sim._seed_outbreak: int(hosp["patient_zero"]) (population.generate rng [seed,22])	roundtrip	the first infected person PORT: duplicate of hosp["patient_zero"]; set even when run.outbreak is false B3c: the native start writes -1 when nobody is patient zero; the reference always names someone

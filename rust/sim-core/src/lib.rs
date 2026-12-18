@@ -17,6 +17,7 @@ pub mod rng;
 pub mod roads;
 pub mod router;
 pub mod sha256;
+pub mod start;
 pub mod state;
 
 pub use error::Error;
