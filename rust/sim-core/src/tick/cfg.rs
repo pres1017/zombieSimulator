@@ -49,6 +49,31 @@ impl CfgView {
         Self::num(self.at(path)?, path)
     }
 
+    /// `float(cfg.parent.get(key, default))`: the default when the last key is absent
+    pub fn f_or(&self, path: &str, default: f64) -> Result<f64> {
+        match self.at(path) {
+            Ok(v) => Self::num(v, path),
+            Err(_) if self.has_parent(path) => Ok(default),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `bool(cfg.parent.get(key, default))`
+    pub fn b_or(&self, path: &str, default: bool) -> Result<bool> {
+        match self.at(path) {
+            Ok(_) => self.b(path),
+            Err(_) if self.has_parent(path) => Ok(default),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn has_parent(&self, path: &str) -> bool {
+        match path.rsplit_once('.') {
+            Some((p, _)) => self.at(p).is_ok_and(Value::is_object),
+            None => true,
+        }
+    }
+
     /// `int(cfg.path)` (truncating a float)
     pub fn i(&self, path: &str) -> Result<i64> {
         let v = self.at(path)?;

@@ -847,10 +847,12 @@ fn cmd_start(args: &[String]) -> Result<u8, String> {
     Ok(if bad.is_empty() && sbad.is_empty() && cbad.is_empty() && zbad.is_empty() && roundtrip { 0 } else { 1 })
 }
 
-/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--stages world] [--quiet]`: the C1 harness.
-/// Runs the ported stages of `Sim.step` (only `world` so far: the scratch reset and
-/// `_world_events`) on a tick-zero snapshot, advancing the clock where `Sim.step` does; the
-/// output records the ticks as partial. Prints the per-tick stage reports, hashes and timings.
+/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields] [--quiet]`: the stage
+/// harness. Runs the ported stages of `Sim.step` in order up to `--through` (default `world`,
+/// C1: the scratch reset and `_world_events`; `fields`, C2: also `_emit` and the sound, light
+/// and moan fields) on a tick-zero snapshot, advancing the clock where `Sim.step` does; the
+/// output records the ticks as partial. Prints the per-tick stage reports with per-stage
+/// times, hashes and timings.
 fn cmd_step(args: &[String]) -> Result<u8, String> {
     use sim_core::tick;
     let args: Vec<String> = args.iter().map(|x| if x == "-o" { "--out".to_string() } else { x.clone() }).collect();
@@ -860,10 +862,11 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     if ticks < 0 {
         return Err("step: --ticks must be 0 or more".into());
     }
-    match a.opts.get("stages").map(String::as_str) {
-        None | Some("world") => {}
-        Some(s) => return Err(format!("step: --stages {s:?}: only `world` is ported (C1)")),
-    }
+    let through = a.opts.get("through").map(String::as_str).unwrap_or("world");
+    let k = tick::STAGES
+        .iter()
+        .position(|s| *s == through)
+        .ok_or(format!("step: --through {through:?}: ported stages are {:?}", tick::STAGES))?;
     let quiet = a.flags.iter().any(|f| f == "quiet");
     let t = Instant::now();
     let snap = sim_core::state::Snapshot::read(from).map_err(|e| format!("{from}: {e}"))?;
@@ -873,14 +876,36 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     let t = Instant::now();
     let mut reports = vec![];
     let mut reach = None;
+    let mut stage_s = vec![0.0f64; k + 1];
+    // --trace-person P: what reaches P's cell after each fields stage (ticks where anything does)
+    let trace_p: Option<usize> = a.num("trace-person")?;
+    if trace_p.is_some() && k < 1 {
+        return Err("step: --trace-person needs --through fields".into());
+    }
+    let mut traces = vec![];
     for _ in 0..ticks {
+        let ts = Instant::now();
         let r = run.world_stage().map_err(|e| e.to_string())?;
+        stage_s[0] += ts.elapsed().as_secs_f64();
         if reach.is_none() && run.sim().alert_tick == run.sim().tick {
             reach = Some(run.alert_reach());
         }
-        if !r.events.is_empty() || !r.changes.is_empty() {
-            reports.push(r);
+        let mut rs = vec![r];
+        if k >= 1 {
+            let ts = Instant::now();
+            rs.push(run.fields_stage().map_err(|e| e.to_string())?);
+            stage_s[1] += ts.elapsed().as_secs_f64();
+            if let Some(p) = trace_p {
+                if p >= run.sim().H.n as usize {
+                    return Err(format!("step: --trace-person {p}: no such person"));
+                }
+                let t = run.sound_trace(p);
+                if t["reaching"].as_u64().unwrap_or(0) > 0 {
+                    traces.push(t);
+                }
+            }
         }
+        reports.extend(rs.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
         run.close_partial_tick();
     }
     let step_s = t.elapsed().as_secs_f64();
@@ -897,13 +922,19 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     // this invocation's partial ticks, and all of them since tick zero (resumed runs included)
     v.insert("partial_ticks".into(), json!(run.partial.len()));
     v.insert("partial_ticks_total".into(), json!(run.partial_total()));
-    v.insert("stages".into(), json!(tick::STAGES));
+    v.insert("stages".into(), json!(&tick::STAGES[..=k]));
+    let st: Map<String, Value> =
+        tick::STAGES[..=k].iter().zip(&stage_s).map(|(n, s)| (n.to_string(), json!(s))).collect();
+    v.insert("stage_s".into(), Value::Object(st));
     v.insert("sha256".into(), json!(sha));
     v.insert("rng_util".into(), json!(format!("{:?}", sim_core::rng::Pcg64::from(run.sim().util.rng))));
     let evs: Vec<&String> = reports.iter().flat_map(|r| &r.events).collect();
     v.insert("events".into(), json!(evs));
     if let Some(x) = reach {
         v.insert("alert_reach".into(), x);
+    }
+    if trace_p.is_some() {
+        v.insert("sound_trace".into(), json!(traces));
     }
     if !quiet {
         let rs: Vec<Value> = reports

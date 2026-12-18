@@ -11,7 +11,7 @@ use crate::error::Result;
 
 /// SHA-256 over the inventory's path, kind, presence and type lines: a file written from another
 /// inventory is refused.
-pub const SCHEMA_HASH: &str = "86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b";
+pub const SCHEMA_HASH: &str = "0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58";
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The stored fields, in inventory order: (path, always present).
@@ -365,6 +365,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.shelter_on", true),
     ("sim.b_shelter_q", true),
     ("sim.b_dog_tick", true),
+    ("sim.b_dog_logged", false),
     ("sim.b_near_water", true),
     ("sim.occ_dirty", true),
     ("sim._pidx", true),
@@ -420,6 +421,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.social.default", true),
     ("sim.social._enclave_types", true),
     ("sim.social.radio_pairs", true),
+    ("sim.social.joined", false),
     ("sim.scarcity.ration", true),
     ("sim.scarcity.ration_g", true),
     ("sim.scarcity.ration_b", true),
@@ -748,6 +750,12 @@ pub const OBJECTS: &[(&str, &str)] = &[
     ("sim.restore", "zombiesim.restore.Restore"),
 ];
 
+/// Earlier inventories whose files are still read: (schema hash, fields added since; a file
+/// with that hash must hold none of them). Any other hash is refused.
+pub const PREVIOUS_HASHES: &[(&str, &[&str])] = &[
+    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined"]),
+];
+
 /// `zombiesim.sim.Sim` (the object at `sim`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sim {
@@ -793,6 +801,7 @@ pub struct Sim {
     pub shelter_on: bool,
     pub b_shelter_q: Nd<f32, 1>,
     pub b_dog_tick: Nd<i32, 1>,
+    pub b_dog_logged: Option<Dict<i64, i64>>,
     pub b_near_water: Nd<bool, 1>,
     pub occ_dirty: bool,
     pub _pidx: Option<(Nd<i64, 1>, Nd<i64, 1>,)>,
@@ -905,6 +914,7 @@ impl Sim {
             shelter_on: one(<bool>::decode(c, &format!("{at}.shelter_on"), 1)?),
             b_shelter_q: one(<Nd<f32, 1>>::decode(c, &format!("{at}.b_shelter_q"), 1)?),
             b_dog_tick: one(<Nd<i32, 1>>::decode(c, &format!("{at}.b_dog_tick"), 1)?),
+            b_dog_logged: if have.contains(&format!("{at}.b_dog_logged")) { Some(one(<Dict<i64, i64>>::decode(c, &format!("{at}.b_dog_logged"), 1)?)) } else { None },
             b_near_water: one(<Nd<bool, 1>>::decode(c, &format!("{at}.b_near_water"), 1)?),
             occ_dirty: one(<bool>::decode(c, &format!("{at}.occ_dirty"), 1)?),
             _pidx: one(<Option<(Nd<i64, 1>, Nd<i64, 1>,)>>::decode(c, &format!("{at}._pidx"), 1)?),
@@ -1016,6 +1026,7 @@ impl Sim {
         <bool>::encode(&[&self.shelter_on], o, &format!("{at}.shelter_on")); fields.push(format!("{at}.shelter_on"));
         <Nd<f32, 1>>::encode(&[&self.b_shelter_q], o, &format!("{at}.b_shelter_q")); fields.push(format!("{at}.b_shelter_q"));
         <Nd<i32, 1>>::encode(&[&self.b_dog_tick], o, &format!("{at}.b_dog_tick")); fields.push(format!("{at}.b_dog_tick"));
+        if let Some(v) = &self.b_dog_logged { <Dict<i64, i64>>::encode(&[v], o, &format!("{at}.b_dog_logged")); fields.push(format!("{at}.b_dog_logged")); }
         <Nd<bool, 1>>::encode(&[&self.b_near_water], o, &format!("{at}.b_near_water")); fields.push(format!("{at}.b_near_water"));
         <bool>::encode(&[&self.occ_dirty], o, &format!("{at}.occ_dirty")); fields.push(format!("{at}.occ_dirty"));
         <Option<(Nd<i64, 1>, Nd<i64, 1>,)>>::encode(&[&self._pidx], o, &format!("{at}._pidx")); fields.push(format!("{at}._pidx"));
@@ -2186,6 +2197,7 @@ pub struct Social {
     pub default: f64,
     pub _enclave_types: Set<i64>,
     pub radio_pairs: Set<(i64, i64,)>,
+    pub joined: Option<Dict<i64, i64>>,
 }
 
 impl Social {
@@ -2202,6 +2214,7 @@ impl Social {
             default: one(<f64>::decode(c, &format!("{at}.default"), 1)?),
             _enclave_types: one(<Set<i64>>::decode(c, &format!("{at}._enclave_types"), 1)?),
             radio_pairs: one(<Set<(i64, i64,)>>::decode(c, &format!("{at}.radio_pairs"), 1)?),
+            joined: if have.contains(&format!("{at}.joined")) { Some(one(<Dict<i64, i64>>::decode(c, &format!("{at}.joined"), 1)?)) } else { None },
         })
     }
 
@@ -2217,6 +2230,7 @@ impl Social {
         <f64>::encode(&[&self.default], o, &format!("{at}.default")); fields.push(format!("{at}.default"));
         <Set<i64>>::encode(&[&self._enclave_types], o, &format!("{at}._enclave_types")); fields.push(format!("{at}._enclave_types"));
         <Set<(i64, i64,)>>::encode(&[&self.radio_pairs], o, &format!("{at}.radio_pairs")); fields.push(format!("{at}.radio_pairs"));
+        if let Some(v) = &self.joined { <Dict<i64, i64>>::encode(&[v], o, &format!("{at}.joined")); fields.push(format!("{at}.joined")); }
     }
 }
 

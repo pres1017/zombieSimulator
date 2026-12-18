@@ -806,6 +806,7 @@ pub fn social(world: &World, cfg: &Py, n: usize) -> Result<g::Social> {
         default: req_f(cfg, "social.default_trust")?,
         _enclave_types: Set(enclave),
         radio_pairs: Set(vec![]),
+        joined: None,
     })
 }
 

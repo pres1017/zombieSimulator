@@ -13,10 +13,13 @@
 //! ported so far: a partial tick is never reported as a complete one ([`Run::partial`]).
 
 pub mod cfg;
+mod emit;
+pub mod field;
+mod moans;
 pub mod utilities;
 mod world;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{json, Value};
 
@@ -28,8 +31,9 @@ use crate::state::generated::Sim;
 use crate::state::Snapshot;
 use cfg::CfgView;
 
-/// The stages of `Sim.step`, in order. Only the first is ported (C1).
-pub const STAGES: [&str; 1] = ["world"];
+/// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
+/// and moans, up to `zombies.step`).
+pub const STAGES: [&str; 2] = ["world", "fields"];
 
 /// What one stage did in one tick: the events it logged and what changed in the world it owns.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +58,13 @@ pub struct Run {
     pub prior_partial: u64,
     prior_stages: Vec<String>,
     ran: Vec<&'static str>,
+    /// the sound emitters the last fields stage built, kept for `sound_trace` (not state)
+    pub last_sound: Vec<field::Emitter>,
+    /// residents told by their family that something is wrong, with the tick, who have not had
+    /// their own direct warning yet (see `emit::make_aware`); tick-scoped scratch, not state
+    pub(crate) told: BTreeMap<usize, i64>,
+    /// while a batch of warnings runs: `social.joined`'s keys -> positions (an index, not state)
+    pub(crate) joined_ix: Option<HashMap<i64, usize>>,
 }
 
 /// An event line as `EventLog.ev` writes it: `{"t": tick, "k": kind, ...}`, None values left out,
@@ -119,11 +130,30 @@ impl Run {
                 (n, st)
             }
         };
-        Ok(Run { snap, cfg, edge_of, partial: vec![], prior_partial, prior_stages, ran: vec![] })
+        Ok(Run {
+            snap,
+            cfg,
+            edge_of,
+            partial: vec![],
+            prior_partial,
+            prior_stages,
+            ran: vec![],
+            last_sound: vec![],
+            told: BTreeMap::new(),
+            joined_ix: None,
+        })
     }
 
     pub fn sim(&self) -> &Sim {
         &self.snap.sim
+    }
+
+    /// `Sim._make_aware(i, how)` on its own, mid-tick, returning the events it logged. The fields
+    /// stage uses it for the dog's warning; perception will when it is ported. Public for tests.
+    pub fn make_aware(&mut self, i: usize, how: &str) -> Result<Vec<String>> {
+        let n0 = self.snap.meta.events.len();
+        emit::make_aware(self, i, how)?;
+        Ok(self.snap.meta.events[n0..].to_vec())
     }
 
     /// `EventLog.ev`: count it, and keep the line with the snapshot's events.
@@ -172,6 +202,56 @@ impl Run {
             events: self.snap.meta.events[n0..].to_vec(),
             changes: changes(&before, &after),
         })
+    }
+
+    /// The step from `_emit` up to `zombies.step`: the noises and lights are emitted, the sound
+    /// field built, the light field built at night (by day its emitters are cleared and the
+    /// empty field built), and the moans built every third tick. Runs after the world stage
+    /// of the same tick, with the clock unchanged.
+    pub fn fields_stage(&mut self) -> Result<StageReport> {
+        if self.ran != ["world"] {
+            crate::bail!("the fields stage runs after the world stage of the same tick (ran: {:?})", self.ran);
+        }
+        let before = watch_fields(self);
+        let n0 = self.snap.meta.events.len();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = emit::emit(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        res?;
+        self.last_sound = field::pending(&self.snap.sim.sound);
+        field::build(&mut self.snap.sim.sound);
+        if !emit::is_night(self) {
+            field::clear_emitters(&mut self.snap.sim.light);
+        }
+        field::build(&mut self.snap.sim.light);
+        moans::build_moans(self)?;
+        self.ran.push("fields");
+        let after = watch_fields(self);
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "fields",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes: changes(&before, &after),
+        })
+    }
+
+    /// `n` ticks of the ported stages through `through` ("world" or "fields"), each closed as
+    /// a partial tick. Reports with nothing in them are left out.
+    pub fn run_ticks(&mut self, n: i64, through: &str) -> Result<Vec<StageReport>> {
+        let k = match STAGES.iter().position(|s| *s == through) {
+            Some(k) => k,
+            None => crate::bail!("no stage {through:?} (ported: {STAGES:?})"),
+        };
+        let mut out = vec![];
+        for _ in 0..n {
+            let mut reps = vec![self.world_stage()?];
+            if k >= 1 {
+                reps.push(self.fields_stage()?);
+            }
+            out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
+            self.close_partial_tick();
+        }
+        Ok(out)
     }
 
     /// `Sim.step`'s last lines, for a tick that ran only the stages ported so far: the clock
@@ -279,6 +359,63 @@ impl Run {
             "note": "channels open this tick; who hears is drawn in _perceive and know.tick, later in the step",
         })
     }
+}
+
+impl Run {
+    /// Roadmap 3C: what reaches one resident's cell in the sound field just built. The winning
+    /// source (what a listener there would follow) and every emitter of the build that reaches
+    /// the cell, loudest first, each with its kind, source building and distance. It says what
+    /// is in the air, not what the resident hears or makes of it: hearing, knowledge and
+    /// decisions are later stages.
+    pub fn sound_trace(&self, person: usize) -> Value {
+        let s = &self.snap.sim;
+        let h = &s.H;
+        let f = &s.sound;
+        let (x, y) = (h.x.data[person], h.y.data[person]);
+        let c = field::cell_of_f32(f, x, y);
+        let name =
+            |k: i64| s.SND.0.iter().find(|(_, v)| *v == k).map(|(n, _)| n.clone()).unwrap_or_else(|| k.to_string());
+        let mut reach: Vec<(f32, &field::Emitter)> =
+            self.last_sound.iter().map(|e| (field::level_at(f, e, c), e)).filter(|(l, _)| *l > 0.0).collect();
+        reach.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let list: Vec<Value> = reach
+            .iter()
+            .take(12)
+            .map(|(l, e)| {
+                json!({"level": l, "kind": name(e.4), "bld": e.5, "x": e.0, "y": e.1, "range_m": e.2,
+                       "dist_m": (f64::from(e.0 - x)).hypot(f64::from(e.1 - y)).round()})
+            })
+            .collect();
+        json!({
+            "tick": s.tick, "person": person, "x": x, "y": y, "bld": h.b.data[person], "cell": c,
+            "awake": !h.asleep.data[person], "aware": h.aware.data[person],
+            "winner": if f.level.data[c] > 0.0 {
+                json!({"level": f.level.data[c], "kind": name(i64::from(f.kind.data[c])), "bld": f.sb.data[c],
+                       "x": f.sx.data[c], "y": f.sy.data[c]})
+            } else { Value::Null },
+            "reaching": reach.len(), "loudest": list,
+            "note": "what reaches the cell this tick; hearing it is perception's work, later in the step",
+        })
+    }
+}
+
+/// The fields-stage values a report watches: per field the cells with any level, the loudest
+/// level and the cells stamped by the last build; the generators running; the shared generator.
+fn watch_fields(r: &Run) -> Vec<(&'static str, String)> {
+    let s = &r.snap.sim;
+    let stats = |f: &crate::state::generated::Field| {
+        let lit = f.level.data.iter().filter(|&&x| x > 0.0).count();
+        let mx = f.level.data.iter().fold(0.0f32, |a, &b| a.max(b));
+        format!("{lit} cells, max {}, {} stamps", float_repr(f64::from(mx)), f._touched.data.len())
+    };
+    let g: crate::rng::Pcg64 = s.rng.into();
+    vec![
+        ("sound", stats(&s.sound)),
+        ("light", stats(&s.light)),
+        ("moan", stats(&s.moan)),
+        ("b_gen_on", s.b_gen_on.data.iter().filter(|&&x| x).count().to_string()),
+        ("rng", format!("{:x}/{:x}", g.state, g.inc)),
+    ]
 }
 
 /// The world-stage values a report watches, by name.

@@ -27,31 +27,147 @@ import tickzero as tz  # noqa: E402
 
 
 def set_path(sim, dotted: str, value) -> None:
+    """Set a state value by dotted path (attributes, or keys of a dict such as world.b). An array
+    is set in place so its aliases follow (z_near is z_cnt3 at tick zero): a scalar fills it, a
+    list sets its first len(list) entries."""
     parts = dotted.split(".")
     assert parts[0] == "sim", dotted
     obj = sim
     for p in parts[1:-1]:
-        obj = getattr(obj, p)
-    old = getattr(obj, parts[-1])
+        obj = obj[p] if isinstance(obj, dict) else getattr(obj, p)
+    last = parts[-1]
+    old = obj[last] if isinstance(obj, dict) else getattr(obj, last)
     if hasattr(old, "dtype") and getattr(old, "shape", ()) == ():
         value = type(old)(value)
     elif hasattr(old, "dtype"):
-        # an array, set in place so its aliases (z_near is z_cnt3 at tick zero) see it too:
-        # a scalar fills it, a list replaces its values
-        old[...] = value
+        if isinstance(value, list):
+            old[:len(value)] = value
+        else:
+            old[...] = value
         return
-    setattr(obj, parts[-1], value)
+    if isinstance(obj, dict):
+        obj[last] = value
+    else:
+        setattr(obj, last, value)
 
 
-def run(path: str, ticks: int, patch: dict) -> tuple:
+STAGES = ["world", "fields"]
+
+
+def fields(sim) -> None:
+    """Sim.step from _emit up to zombies.step (C2)."""
+    from zombiesim import zombies
+    sim._emit()
+    sim.sound.build()
+    if sim.is_night:
+        sim.light.build()
+    else:
+        sim.light.clear_emitters()
+        sim.light.build()
+    zombies.build_moans(sim)
+
+
+# ---------------------------------------------------------------- intentional differences (C2)
+# The reference harness runs the pinned engine with two deliberate changes, both also in Rust, so
+# the comparisons stay exact (field for field, no tolerance):
+#
+# 1. The fields' falloff `clip(1 - d/r, 0, 1) ** falloff` on float32: numpy's SIMD float32 power is
+#    not correctly rounded, and how far it lands depends on the CPU (1 ulp on one machine, 2 on
+#    CI's). Here, as in Rust, the power is taken in float64 and rounded once to float32; the two
+#    agree on the platforms tested (libm pow is not guaranteed correctly rounded everywhere).
+# 2. The dog's warning reaches every resident inside directly (Preston's C2 review, P1). In the
+#    engine `_make_aware` returns for anyone already aware, and `_family_group` marks the whole
+#    household aware when the first of them learns, so of two housemates who hear the same dog only
+#    the first by id got the awareness time, fear, the witness mark, knowledge and the event. Here a
+#    resident told by the family this tick still takes their own direct warning, once; the group is
+#    formed once, leader and followers unchanged. Someone only told by the family is aware from
+#    that tick (aware_tick) without the direct effects.
+
+POW_OLD = "fall = np.clip(1.0 - dd / r, 0.0, 1.0) ** self.falloff"
+POW_NEW = "fall = (np.clip(1.0 - dd / r, 0.0, 1.0).astype(np.float64) ** self.falloff).astype(np.float32)"
+_TOLD: dict[int, int] = {}        # resident -> tick the family told them (not yet warned directly)
+_PATCHED = False
+
+
+def patch_engine() -> None:
+    global _PATCHED
+    if _PATCHED:
+        return
+    import inspect
+    import textwrap
+    from zombiesim import sim as sim_mod
+    from zombiesim import sound
+    src = textwrap.dedent(inspect.getsource(sound.Field.build))
+    if src.count(POW_OLD) != 1:
+        raise SystemExit("c1_python: Field.build no longer has the falloff line this harness replaces")
+    ns: dict = {}
+    exec(compile(src.replace(POW_OLD, POW_NEW), sound.__file__, "exec"), vars(sound), ns)
+    sound.Field.build = ns["build"]
+    sim_mod.Sim._make_aware = _make_aware
+    sim_mod.Sim._family_group = _family_group
+    _PATCHED = True
+
+
+def _make_aware(self, i: int, how: str) -> None:
+    from zombiesim.constants import A_ROUTINE, A_STAY
+    H = self.H
+    told_now = _TOLD.pop(i, None) == self.tick
+    if H.aware[i] and not told_now:
+        return
+    H.aware[i] = True
+    H.aware_tick[i] = self.tick
+    H.decide_now[i] = True
+    if how in ("saw", "dog"):
+        self.saw[i] = True
+    H.fear[i] = max(H.fear[i], 3.0)
+    if self.alert_tick >= 0:
+        H.heard_evac[i] = True
+    if self.cordon_tick >= 0 and self.tick >= self.cordon_tick:
+        self.cordon_heard[i] = True
+    if H.action[i] == A_ROUTINE:
+        H.action[i] = A_STAY
+    if self.know.on:
+        self.know.on_aware(i, how)
+    self._family_group(i)
+    if self.cfg.run.log_decisions != "none" and (how != "alert" or self.rng.random() < 0.02):
+        self.log.ev("aware", a=i, how=how, bld=int(H.b[i]) if H.b[i] >= 0 else None)
+
+
+def _family_group(self, i: int) -> None:
+    from zombiesim.constants import M_INSIDE
+    H = self.H
+    if H.group[i] >= 0 or H.b[i] < 0:
+        return
+    here = [m for m in H.hh_members[H.hh[i]] if H.alive[m] and H.b[m] == H.b[i] and H.mode[m] == M_INSIDE
+            and H.group[m] < 0]
+    if len(here) >= 2:
+        adults = [m for m in here if not H.dependent[m]]
+        if not adults:
+            return
+        leader = max(adults, key=lambda m: float(H.leadership[m]) + 0.3 * float(H.nerve[m]) + (H.age[m] >= 18) * 3)
+        for m in here:
+            if not H.aware[m]:
+                H.aware[m] = True
+                H.aware_tick[m] = self.tick
+                _TOLD[int(m)] = int(self.tick)
+        self.social.new_group("family", leader, here, base_b=int(H.b[i]))
+
+
+def run(path: str, ticks: int, patch: dict, through: str = "world") -> tuple:
+    if ticks < 0:
+        raise SystemExit("--ticks must be 0 or more")
+    k = STAGES.index(through)
     head, sim = ex.restore(path)
-    for k, v in patch.items():
-        set_path(sim, k, v)
+    patch_engine()          # after the restore, which imports the engine
+    for key, v in patch.items():
+        set_path(sim, key, v)
     with ex.capture_events() as got:
         for _ in range(ticks):
             sim.drowned_this_tick = []
             sim._vis = None
             sim._world_events()
+            if k >= 1:
+                fields(sim)
             sim.tick += 1
     return head, sim, list(got)
 
@@ -62,8 +178,9 @@ def main(argv=None) -> int:
     ap.add_argument("--ticks", type=int, required=True)
     ap.add_argument("--patch", default="{}", help="JSON object: dotted state path -> value, set after the restore")
     ap.add_argument("-o", "--out", required=True)
+    ap.add_argument("--through", default="world", choices=STAGES, help="the last stage run each tick")
     a = ap.parse_args(argv)
-    head, sim, got = run(a.start, a.ticks, json.loads(a.patch))
+    head, sim, got = run(a.start, a.ticks, json.loads(a.patch), a.through)
     prov = tz.use_engine(None)
     pv = head.get("provenance", {})
     cap = {"scenario": pv.get("scenario", "c1"), "config_path": pv.get("config_path"),
@@ -75,7 +192,7 @@ def main(argv=None) -> int:
     total = int(prior.get("count", 0)) + a.ticks
     if total:
         cap["provenance_extra"] = {"partial_ticks": {
-            "count": total, "stages": ["world"] if a.ticks else list(prior.get("stages", [])),
+            "count": total, "stages": STAGES[:STAGES.index(a.through) + 1] if a.ticks else list(prior.get("stages", [])),
             "note": "harness ticks: only these stages of Sim.step ran; _record_day did not"}}
     ex.export(sim, cap, a.out)
     print(json.dumps({"tick": int(sim.tick), "events": got}))

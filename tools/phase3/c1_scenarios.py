@@ -105,8 +105,9 @@ def kinds(lines: list[str]) -> dict[str, list[int]]:
     return out
 
 
-def run(name: str, zsim: str, out: Path, map_: str, seed: int | None) -> dict:
-    sets, patch, ticks, expect = SCENARIOS[name]
+def run(name: str, zsim: str, out: Path, map_: str, seed: int | None, table: dict | None = None,
+        through: str = "world") -> dict:
+    sets, patch, ticks, expect = (table or SCENARIOS)[name]
     pre = f"{map_}-{name}"
     start = out / f"{pre}-start.zsfx"
     args = [zsim, "start", "--config", MAPS[map_], "-o", str(start)]
@@ -121,9 +122,11 @@ def run(name: str, zsim: str, out: Path, map_: str, seed: int | None) -> dict:
     inp = out / f"{pre}-input.zsfx"
     sh([py, "tools/phase3/c1_python.py", str(start), "--ticks", "0", "--patch", json.dumps(patch), "-o", str(inp)])
     t = time.time()
-    p = json.loads(sh([py, "tools/phase3/c1_python.py", str(inp), "--ticks", str(ticks), "-o", str(out / f"{pre}-py.zsfx")]))
+    p = json.loads(sh([py, "tools/phase3/c1_python.py", str(inp), "--ticks", str(ticks), "--through", through,
+                       "-o", str(out / f"{pre}-py.zsfx")]))
     py_s = time.time() - t
-    r = json.loads(sh([zsim, "step", str(inp), "--ticks", str(ticks), "-o", str(out / f"{pre}-rs.zsfx")]))
+    r = json.loads(sh([zsim, "step", str(inp), "--ticks", str(ticks), "--through", through,
+                       "-o", str(out / f"{pre}-rs.zsfx")]))
     cmp_ = sh([py, "tools/phase3/compare_state.py", str(out / f"{pre}-py.zsfx"), str(out / f"{pre}-rs.zsfx")])
     same = "IDENTICAL" in cmp_
     got = kinds(r["events"])
@@ -141,11 +144,12 @@ def run(name: str, zsim: str, out: Path, map_: str, seed: int | None) -> dict:
             "identical": same, "events_py": len(p["events"]), "events_rs": len(r["events"]),
             "events_same": p["events"] == r["events"], "kinds": got, "misses": misses,
             "compare": cmp_.strip().splitlines()[-1], "start_s": round(start_s, 2), "python_s": round(py_s, 2),
-            "rust_step_s": r["run"]["step_s"], "rust_per_tick_ms": r["run"]["per_tick_ms"],
+            "rust_step_s": r["run"]["step_s"], "rust_stage_s": r.get("stage_s"),
+            "rust_peak_rss_mib": r["run"]["peak_rss_mib"], "rust_per_tick_ms": r["run"]["per_tick_ms"],
             "replay": f"zsim start --config {MAPS[map_]} " + " ".join(f"--set {s}" for s in sets) + f" -o START.zsfx && "
                       f"python tools/phase3/c1_python.py START.zsfx --ticks 0 --patch '{json.dumps(patch)}' -o IN.zsfx && "
-                      f"zsim step IN.zsfx --ticks {ticks} -o RS.zsfx && "
-                      f"python tools/phase3/c1_python.py IN.zsfx --ticks {ticks} -o PY.zsfx && "
+                      f"zsim step IN.zsfx --ticks {ticks} --through {through} -o RS.zsfx && "
+                      f"python tools/phase3/c1_python.py IN.zsfx --ticks {ticks} --through {through} -o PY.zsfx && "
                       f"python tools/phase3/compare_state.py PY.zsfx RS.zsfx"}
 
 
