@@ -3,6 +3,6 @@ population.root	SeedSequence([seed, 22])	rust/sim-core/src/pop/build.rs (househo
 population.bodies	SeedSequence([seed, 22], spawn_key=(0,))	B3b.3	reserved, identity kept	Python population._bodies; never spawned before it
 population.kit	SeedSequence([seed, 22], spawn_key=(1,))	B3b.3	reserved, identity kept	Python body.arm_melee / body.dress
 population.names	SeedSequence([seed, 22], spawn_key=(2,))	rust/sim-core/src/pop/naming.rs	used (B3b.1)	naming traditions, family names, given names, sibling-collision retries, namesakes. Presentation only: no other stream depends on it
-population.assign	SeedSequence([seed, 22], spawn_key=(3,))	B3b.2	reserved	jobs, schools
-population.care	SeedSequence([seed, 22], spawn_key=(4,))	B3b.2	reserved	weekly care, caregivers
+population.assign	SeedSequence([seed, 22], spawn_key=(3,))	rust/sim-core/src/pop/sched/{work,school}.rs	used (B3b.2)	age-18 school exception, who works (weighted keys), college, jobseekers, school seating order, specialist and generic job matching. Reads no names
+population.care	SeedSequence([seed, 22], spawn_key=(4,))	rust/sim-core/src/pop/sched/care.rs	used (B3b.2)	the order households are repaired in (one shuffle); the repair ladder itself draws nothing, so hospital overrides replay without a stream
 review.sample	SeedSequence([seed, 22, 9000001])	sim-cli `zsim population --describe`	tool only	picks sample households for review; never part of a run

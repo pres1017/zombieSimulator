@@ -483,15 +483,17 @@ fn cmd_init(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
-/// `zsim population --config C [--set k=v].. [--root R] [-o FILE] [--describe K] [--no-summary]`:
-/// build the world (B3a) and the residents (B3b.1), check them, and print hashes, the
-/// aggregate summary, timings and peak RSS as JSON. `--describe K` adds K sample households
-/// (chosen by a fixed review seed, one per kind first).
+/// `zsim population --config C [--set k=v].. [--root R] [-o FILE] [--describe K] [--households H,H..]
+/// [--no-summary] [--no-schedule]`: build the world (B3a), the residents (B3b.1) and their weekly
+/// work, school and care plans (B3b.2), check them, and print hashes, the aggregate summary,
+/// timings and peak RSS as JSON. `--describe K` adds K sample households (chosen by a fixed
+/// review seed, one per kind first); `--households` names households to describe.
 fn cmd_population(args: &[String]) -> Result<u8, String> {
     use sim_core::init::stage;
     use sim_core::pop::{self, check, file};
     let (mut cfg, mut sets, mut root, mut out, mut describe, mut summary) =
         (None, vec![], ".".to_string(), None, 0usize, true);
+    let (mut schedule, mut named): (bool, Vec<u32>) = (true, vec![]);
     let mut it = args.iter();
     while let Some(x) = it.next() {
         let mut val = |what: &str| it.next().cloned().ok_or(format!("population: {what} needs a value"));
@@ -502,6 +504,13 @@ fn cmd_population(args: &[String]) -> Result<u8, String> {
             "--out" | "-o" => out = Some(val("--out")?),
             "--describe" => describe = val("--describe")?.parse().map_err(|e| format!("--describe: {e}"))?,
             "--no-summary" => summary = false,
+            "--no-schedule" => schedule = false,
+            "--households" => {
+                named = val("--households")?
+                    .split(',')
+                    .map(|x| x.trim().parse::<u32>().map_err(|e| format!("--households: {e}")))
+                    .collect::<Result<_, _>>()?
+            }
             s => return Err(format!("population: unknown argument {s:?}")),
         }
     }
@@ -520,10 +529,22 @@ fn cmd_population(args: &[String]) -> Result<u8, String> {
         st.config.overrides.iter().map(|(k, v)| format!("{k}={}", sim_core::init::py::to_json(v))).collect();
     p.provenance.map_sha256 = st.map_sha256.clone();
     let t = Instant::now();
+    let sp = pop::sched::SchedProfile::from_config(&st.config_after).map_err(|e| e.to_string())?;
+    let sched = if schedule {
+        Some(pop::sched::generate(&st.world, &p, &sp, st.seed).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    let sched_s = t.elapsed().as_secs_f64();
+    let t = Instant::now();
     let bad = check::violations(&p, Some(&st.world));
     let check_s = t.elapsed().as_secs_f64();
+    let t = Instant::now();
+    let sbad = sched.as_ref().map(|s| pop::sched::check::violations(&st.world, &p, &sp, s)).unwrap_or_default();
+    let sched_check_s = t.elapsed().as_secs_f64();
     let span = measure::since(m0);
-    let run = json!({"world_s": world_s, "population_s": gen_s, "check_s": check_s, "total": span.json(),
+    let run = json!({"world_s": world_s, "population_s": gen_s, "schedule_s": sched_s, "check_s": check_s,
+                     "schedule_check_s": sched_check_s, "total": span.json(),
                      "peak_rss_mib": measure::peak_rss_mib()});
     let mut v = Map::new();
     let head = file::logical_header(&p);
@@ -534,8 +555,18 @@ fn cmd_population(args: &[String]) -> Result<u8, String> {
     if !bad.is_empty() {
         v.insert("first_violations".into(), json!(bad.iter().take(10).collect::<Vec<_>>()));
     }
+    if let Some(sc) = &sched {
+        v.insert("schedule_sha256".into(), json!(pop::sched::file::hash(sc)));
+        v.insert("schedule_violations".into(), json!(sbad.len()));
+        if !sbad.is_empty() {
+            v.insert("first_schedule_violations".into(), json!(sbad.iter().take(10).collect::<Vec<_>>()));
+        }
+    }
     if summary {
         v.insert("summary".into(), file::summary(&p));
+        if let Some(sc) = &sched {
+            v.insert("schedule".into(), pop::sched::report::summary(&st.world, &p, &sp, sc));
+        }
     }
     if describe > 0 {
         let mut g = sim_core::rng::Generator::new(&[st.seed.max(0) as u64, 22, 9_000_001]);
@@ -554,11 +585,24 @@ fn cmd_population(args: &[String]) -> Result<u8, String> {
         }
         v.insert("households".into(), json!(picked.iter().map(|&h| file::describe(&p, h)).collect::<Vec<_>>()));
     }
+    if !named.is_empty() {
+        let mut d = vec![];
+        for &h in &named {
+            if h as usize >= p.households.len() {
+                return Err(format!("--households: no household {h}"));
+            }
+            d.push(file::describe(&p, h));
+            if let Some(sc) = &sched {
+                d.push(pop::sched::report::describe(&st.world, &p, sc, h));
+            }
+        }
+        v.insert("named_households".into(), json!(d));
+    }
     if let Some(o) = &out {
-        std::fs::write(o, file::encode(&p, Some(run.clone()))).map_err(|e| format!("{o}: {e}"))?;
+        std::fs::write(o, file::encode_with(&p, sched.as_ref(), Some(run.clone()))).map_err(|e| format!("{o}: {e}"))?;
         v.insert("out".into(), json!(o));
     }
     v.insert("run".into(), run);
     println!("{}", Value::Object(v));
-    Ok(if bad.is_empty() { 0 } else { 1 })
+    Ok(if bad.is_empty() && sbad.is_empty() { 0 } else { 1 })
 }

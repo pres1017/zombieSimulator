@@ -10,7 +10,7 @@
 //! identities (spawn key 0 = bodies, 1 = kit; B3b.3). This module draws the household
 //! structure from the root and the names from child 2, so names and name tables can change
 //! without moving anyone's age, home or relationships. Children 3 (assignment) and 4 (care)
-//! are reserved for B3b.2. See `tools/phase3/rng_streams_native.tsv`.
+//! belong to the weekly schedules ([`sched`], B3b.2). See `tools/phase3/rng_streams_native.tsv`.
 //!
 //! Household ID, building ID, kinship, trust and care are separate facts: two households can
 //! share a building with no relationship between them, and kinship can cross addresses.
@@ -21,6 +21,7 @@ pub mod file;
 pub mod names;
 pub mod naming;
 pub mod profile;
+pub mod sched;
 
 use std::collections::BTreeMap;
 
@@ -38,8 +39,8 @@ pub const GENERATOR_VERSION: &str = "b3b.1-1";
 pub const STREAM_BODIES: u64 = 0;
 pub const STREAM_KIT: u64 = 1;
 pub const STREAM_NAMES: u64 = 2;
-pub const STREAM_ASSIGN: u64 = 3; // reserved (B3b.2)
-pub const STREAM_CARE: u64 = 4; // reserved (B3b.2)
+pub const STREAM_ASSIGN: u64 = 3; // jobs and schools (B3b.2)
+pub const STREAM_CARE: u64 = 4; // care repair order (B3b.2)
 
 pub const ADULT_AGE: u16 = 18;
 

@@ -94,6 +94,11 @@ pub fn logical_header(pop: &Population) -> Map<String, Value> {
 
 /// Encode the population; `run` (timings, paths) is stored apart from the logical header.
 pub fn encode(pop: &Population, run: Option<Value>) -> Vec<u8> {
+    encode_with(pop, None, run)
+}
+
+/// Encode the population with its weekly schedule (B3b.2), when there is one.
+pub fn encode_with(pop: &Population, sched: Option<&super::sched::Schedule>, run: Option<Value>) -> Vec<u8> {
     let mut out = Out::default();
     let (first, last, age, male, hh, home, members) = pop.b1_columns();
     String::encode(&refs(&first), &mut out, "sim.H.first");
@@ -118,6 +123,10 @@ pub fn encode(pop: &Population, run: Option<Value>) -> Vec<u8> {
     h.insert("rel_codes".into(), Rel::ALL.iter().map(|r| Value::from(r.name())).collect::<Vec<_>>().into());
     h.insert("kind_codes".into(), Kind::ALL.iter().map(|k| Value::from(k.name())).collect::<Vec<_>>().into());
     h.insert("stats".into(), stats_json(&pop.stats));
+    if let Some(sc) = sched {
+        super::sched::file::put(&mut out, pop, sc);
+        h.insert("schedule".into(), super::sched::file::header(sc));
+    }
     if let Some(r) = run {
         h.insert("run".into(), r);
     }
@@ -140,6 +149,11 @@ fn stats_json(s: &GenStats) -> Value {
 
 /// Read a population file back (exactly what [`encode`] wrote).
 pub fn decode(bytes: Vec<u8>) -> Result<Population> {
+    Ok(decode_with(bytes)?.0)
+}
+
+/// Read a population file and its schedule, if it has one.
+pub fn decode_with(bytes: Vec<u8>) -> Result<(Population, Option<super::sched::Schedule>)> {
     let fx = Fixture::parse(bytes)?;
     if fx.header.get("schema").and_then(Value::as_str) != Some(SCHEMA) {
         bail!("not a {SCHEMA} file");
@@ -227,7 +241,11 @@ pub fn decode(bytes: Vec<u8>) -> Result<Population> {
         age_window_fallbacks: u("age_window_fallbacks"),
         size_moves: u("size_moves"),
     };
-    Ok(pop)
+    let sched = match fx.header.get("schedule") {
+        Some(head) => Some(super::sched::file::get(&mut c, head, n)?),
+        None => None,
+    };
+    Ok((pop, sched))
 }
 
 fn refs(v: &[String]) -> Vec<&String> {
