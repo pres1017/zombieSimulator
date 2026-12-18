@@ -47,8 +47,12 @@ pub struct Run {
     pub cfg: CfgView,
     /// `world.edge_of`: (u, v) -> edge, as the engine rebuilds it (later edges win)
     edge_of: HashMap<(i32, i32), i64>,
-    /// ticks advanced by the harness with only these stages run: (tick, stages)
+    /// ticks advanced by the harness in this run with only these stages run: (tick, stages)
     pub partial: Vec<(i64, Vec<&'static str>)>,
+    /// partial ticks recorded in the snapshot this run started from (`provenance.partial_ticks`),
+    /// carried forward so a resumed run counts every partial tick since tick zero
+    pub prior_partial: u64,
+    prior_stages: Vec<String>,
     ran: Vec<&'static str>,
 }
 
@@ -100,7 +104,22 @@ impl Run {
         for e in 0..w.e_u.data.len() {
             edge_of.insert((w.e_u.data[e], w.e_v.data[e]), e as i64);
         }
-        Ok(Run { snap, cfg, edge_of, partial: vec![], ran: vec![] })
+        let (prior_partial, prior_stages) = match snap.meta.provenance.get("partial_ticks") {
+            None => (0, vec![]),
+            Some(p) => {
+                let bad = || crate::error::Error::new(format!("provenance.partial_ticks is malformed: {p}"));
+                let n = p.get("count").and_then(Value::as_u64).ok_or_else(bad)?;
+                let st = p
+                    .get("stages")
+                    .and_then(Value::as_array)
+                    .ok_or_else(bad)?
+                    .iter()
+                    .map(|x| x.as_str().map(str::to_string).ok_or_else(bad))
+                    .collect::<Result<Vec<_>>>()?;
+                (n, st)
+            }
+        };
+        Ok(Run { snap, cfg, edge_of, partial: vec![], prior_partial, prior_stages, ran: vec![] })
     }
 
     pub fn sim(&self) -> &Sim {
@@ -178,18 +197,32 @@ impl Run {
         Ok(out)
     }
 
-    /// The snapshot as it stands, with the harness's record in its provenance.
+    /// Partial ticks since tick zero: those the input snapshot recorded plus this run's.
+    pub fn partial_total(&self) -> u64 {
+        self.prior_partial + self.partial.len() as u64
+    }
+
+    /// The snapshot as it stands, with the harness's record in its provenance: the cumulative
+    /// count of partial ticks (carried over from the input, so save/resume counts the same as one
+    /// run) and the stages the latest of them ran. Writes nothing when no tick was ever partial;
+    /// calling it again gives the same record.
     pub fn snapshot(&mut self) -> &Snapshot {
-        let p = &mut self.snap.meta.provenance;
-        if let Value::Object(m) = p {
-            m.insert(
-                "partial_ticks".into(),
-                json!({
-                    "count": self.partial.len(),
-                    "stages": self.partial.last().map(|x| x.1.clone()).unwrap_or_default(),
-                    "note": "harness ticks: only these stages of Sim.step ran; _record_day did not",
-                }),
-            );
+        let total = self.partial_total();
+        if total > 0 {
+            let stages: Vec<String> = match self.partial.last() {
+                Some(x) => x.1.iter().map(|s| s.to_string()).collect(),
+                None => self.prior_stages.clone(),
+            };
+            if let Value::Object(m) = &mut self.snap.meta.provenance {
+                m.insert(
+                    "partial_ticks".into(),
+                    json!({
+                        "count": total,
+                        "stages": stages,
+                        "note": "harness ticks: only these stages of Sim.step ran; _record_day did not",
+                    }),
+                );
+            }
         }
         &self.snap
     }

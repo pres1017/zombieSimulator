@@ -70,6 +70,13 @@ def main(argv=None) -> int:
            "overrides": pv.get("overrides", []), "config_before": head["config_before"],
            "config_after": head["config_after"], "events": list(head["events"]) + got,
            "construct_s": 0.0, **prov}
+    # the harness's partial ticks since tick zero, carried over from the input as zsim step does
+    prior = pv.get("partial_ticks") or {}
+    total = int(prior.get("count", 0)) + a.ticks
+    if total:
+        cap["provenance_extra"] = {"partial_ticks": {
+            "count": total, "stages": ["world"] if a.ticks else list(prior.get("stages", [])),
+            "note": "harness ticks: only these stages of Sim.step ran; _record_day did not"}}
     ex.export(sim, cap, a.out)
     print(json.dumps({"tick": int(sim.tick), "events": got}))
     return 0

@@ -82,7 +82,10 @@ after it the snapshot is mid-tick, which is exactly what the next stage (field e
 read. `close_partial_tick()` advances the clock where `Sim.step` does and records the tick as
 partial with the stages that ran; `_record_day` (a summary of a whole tick) does not run. A
 snapshot written by the harness says so in its provenance (`partial_ticks: {count, stages,
-note}`), so a partial tick is never passed off as a complete one. When later stages are ported
+note}`), so a partial tick is never passed off as a complete one. The count is cumulative since
+tick zero: a run resumed from a harness snapshot (both `zsim step` and `c1_python.py`) carries the
+input's count forward, a zero-tick re-save keeps it, and `zsim step` prints this invocation's
+ticks (`partial_ticks`) and the total (`partial_ticks_total`). When later stages are ported
 they join `tick::STAGES` and run between `world_stage` and `close_partial_tick`.
 
 `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--quiet]` runs it on any tick-zero snapshot (the

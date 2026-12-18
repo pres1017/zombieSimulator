@@ -894,7 +894,9 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     let mut v = Map::new();
     v.insert("from_tick".into(), json!(t0));
     v.insert("tick".into(), json!(run.sim().tick));
+    // this invocation's partial ticks, and all of them since tick zero (resumed runs included)
     v.insert("partial_ticks".into(), json!(run.partial.len()));
+    v.insert("partial_ticks_total".into(), json!(run.partial_total()));
     v.insert("stages".into(), json!(tick::STAGES));
     v.insert("sha256".into(), json!(sha));
     v.insert("rng_util".into(), json!(format!("{:?}", sim_core::rng::Pcg64::from(run.sim().util.rng))));

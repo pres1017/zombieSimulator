@@ -94,18 +94,52 @@ fn the_stage_does_not_advance_the_clock_and_partial_ticks_are_recorded() {
     assert!(r.sim().curve.is_empty());
 }
 
+fn reload(r: &mut Run) -> Snapshot {
+    let bytes = r.snapshot().encode("t").unwrap();
+    Snapshot::from_fixture(&sim_core::fixture::Fixture::parse(bytes).unwrap()).unwrap()
+}
+
 #[test]
 fn save_and_resume_is_exact() {
     let s = snapshot(&FAST_ALERT);
     let (mut whole, rw) = run(s.clone(), 120);
     let (mut first, r1) = run(s, 50);
-    let bytes = first.snapshot().encode("t").unwrap();
-    let back = Snapshot::from_fixture(&sim_core::fixture::Fixture::parse(bytes).unwrap()).unwrap();
+    let back = reload(&mut first);
     let (mut rest, r2) = run(back, 70);
     assert_eq!(rest.sim(), whole.sim());
     assert_eq!(rest.snapshot().meta.events, whole.snapshot().meta.events);
     let joined: Vec<_> = r1.into_iter().chain(r2).collect();
     assert_eq!(joined, rw);
+    // the partial-tick record counts every harness tick since tick zero, resumed or not
+    let (a, b) = (reload(&mut whole), reload(&mut rest));
+    let (pa, pb) = (&a.meta.provenance["partial_ticks"], &b.meta.provenance["partial_ticks"]);
+    assert_eq!(pa, pb);
+    assert_eq!(pa["count"], 120);
+    assert_eq!(pb["count"], 120);
+    assert_eq!(pb["stages"], serde_json::json!(["world"]));
+    assert_eq!(rest.partial.len(), 70, "this run's own ticks");
+    assert_eq!(rest.partial_total(), 120);
+    // a zero-tick re-save keeps the record, and saving twice writes the same record
+    let (mut again, none) = run(b.clone(), 0);
+    assert!(none.is_empty());
+    let c = reload(&mut again);
+    assert_eq!(c.meta.provenance["partial_ticks"], *pa);
+    let c2 = reload(&mut again);
+    assert_eq!(c2.meta.provenance["partial_ticks"], *pa);
+    assert_eq!(again.snapshot().encode("t").unwrap(), again.snapshot().encode("t").unwrap());
+    // and a resume after the zero-tick re-save still counts from 120
+    let (mut more, _) = run(c, 5);
+    assert_eq!(reload(&mut more).meta.provenance["partial_ticks"]["count"], 125);
+    // a tick-zero start has no record until a tick is run
+    let (mut zero, _) = run(snapshot(&[]), 0);
+    assert!(zero.snapshot().meta.provenance.get("partial_ticks").is_none());
+}
+
+#[test]
+fn a_malformed_partial_tick_record_is_refused() {
+    let mut s = snapshot(&[]);
+    s.meta.provenance["partial_ticks"] = serde_json::json!({"count": "many", "stages": ["world"]});
+    assert!(Run::new(s).is_err_and(|e| e.to_string().contains("partial_ticks")));
 }
 
 /// collapse mode: the grid fails at the first hourly check at or after power_fail_tick
