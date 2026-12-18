@@ -50,8 +50,9 @@ fn main() -> ExitCode {
         Some("rng-bench") => cmd_rng_bench(&args[1..]),
         Some("init") => cmd_init(&args[1..]),
         Some("population") => cmd_population(&args[1..]),
+        Some("start") => cmd_start(&args[1..]),
         _ => Err(format!(
-            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population ...  (see {} docs)",
+            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population|start ...  (see {} docs)",
             env!("CARGO_PKG_NAME")
         )),
     };
@@ -638,4 +639,209 @@ fn cmd_population(args: &[String]) -> Result<u8, String> {
     v.insert("run".into(), run);
     println!("{}", Value::Object(v));
     Ok(if bad.is_empty() && sbad.is_empty() && cbad.is_empty() { 0 } else { 1 })
+}
+
+/// Do two output paths name the same file (also through `..`, links or another spelling)?
+fn same_destination(a: &str, b: &str) -> bool {
+    use std::path::{Path, PathBuf};
+    let full = |p: &str| -> Option<PathBuf> {
+        let p = Path::new(p);
+        if let Ok(c) = p.canonicalize() {
+            return Some(c);
+        }
+        let parent = p.parent().filter(|x| !x.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        Some(parent.canonicalize().ok()?.join(p.file_name()?))
+    };
+    if a == b {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(x), Ok(y)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+            if (x.dev(), x.ino()) == (y.dev(), y.ino()) {
+                return true;
+            }
+        }
+    }
+    matches!((full(a), full(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// `zsim start --config C [--set k=v].. [--root R] [-o TICKZERO.zsfx] [--native FILE]
+/// [--households H,H..] [--exceptions N]`: build the whole start natively (B3a world, B3b
+/// population, plans and cast, B3c subsystems, outbreak and occupancy recount), check every
+/// stage, and print hashes, invariant counts, timings by stage and peak RSS as JSON. `-o` writes
+/// the B1 tick-zero file; `--native` the companion with the roster, the ordinary and start-week
+/// plans, the cast and the one-off stays (the two must be different files; each is checked as
+/// read back from disk). `--exceptions N` traces the first N households touched by a stay
+/// through and past their start-week exceptions. Exit 1 on any violation or failed round trip.
+fn cmd_start(args: &[String]) -> Result<u8, String> {
+    use sim_core::init::stage;
+    use sim_core::pop::{self, check};
+    use sim_core::start;
+    let (mut cfg, mut sets, mut root, mut out, mut native_out) = (None, vec![], ".".to_string(), None, None);
+    let mut named: Vec<u32> = vec![];
+    let mut exceptions = 0usize;
+    let mut it = args.iter();
+    while let Some(x) = it.next() {
+        let mut val = |what: &str| it.next().cloned().ok_or(format!("start: {what} needs a value"));
+        match x.as_str() {
+            "--exceptions" => exceptions = val("--exceptions")?.parse().map_err(|e| format!("--exceptions: {e}"))?,
+            "--config" => cfg = Some(val("--config")?),
+            "--set" => sets.push(val("--set")?),
+            "--root" => root = val("--root")?,
+            "--out" | "-o" => out = Some(val("--out")?),
+            "--native" => native_out = Some(val("--native")?),
+            "--households" => {
+                named = val("--households")?
+                    .split(',')
+                    .map(|x| x.trim().parse::<u32>().map_err(|e| format!("--households: {e}")))
+                    .collect::<Result<_, _>>()?
+            }
+            s => return Err(format!("start: unknown argument {s:?}")),
+        }
+    }
+    // an output that is a symlink to nothing could become the other output once that is written
+    for o in out.iter().chain(&native_out) {
+        let p = std::path::Path::new(o);
+        if p.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) && p.metadata().is_err() {
+            return Err(format!("start: {o} is a symlink to nothing; name the file itself (nothing written)"));
+        }
+    }
+    if let (Some(a), Some(b)) = (&out, &native_out) {
+        if same_destination(a, b) {
+            return Err(format!("start: -o and --native name the same file ({a}, {b}); nothing written"));
+        }
+    }
+    let root = std::path::PathBuf::from(root);
+    let m0 = measure::now();
+    let mut times: Vec<(String, f64)> = vec![];
+    let t = Instant::now();
+    let st = stage::run(&root, cfg.as_deref().map(std::path::Path::new), &sets).map_err(|e| e.to_string())?;
+    times.push(("load_world_s".into(), t.elapsed().as_secs_f64()));
+    let t = Instant::now();
+    let profile = pop::Profile::from_config(&st.config_after).map_err(|e| e.to_string())?;
+    let tables = pop::NameTables::bundled().map_err(|e| e.to_string())?;
+    let n = stage::int_of(st.config_after.path("county.population"), "county.population").map_err(|e| e.to_string())?;
+    let mut p = pop::generate(&st.world, &profile, &tables, st.seed, n).map_err(|e| e.to_string())?;
+    p.provenance.overrides =
+        st.config.overrides.iter().map(|(k, v)| format!("{k}={}", sim_core::init::py::to_json(v))).collect();
+    p.provenance.map_sha256 = st.map_sha256.clone();
+    times.push(("population_s".into(), t.elapsed().as_secs_f64()));
+    let t = Instant::now();
+    let sp = pop::sched::SchedProfile::from_config(&st.config_after).map_err(|e| e.to_string())?;
+    let mut sched = pop::sched::generate(&st.world, &p, &sp, st.seed).map_err(|e| e.to_string())?;
+    times.push(("schedule_s".into(), t.elapsed().as_secs_f64()));
+    let t = Instant::now();
+    let cp = pop::cast::CastProfile::from_config(&st.config_after).map_err(|e| e.to_string())?;
+    let scen = pop::cast::Scenario::from_config(&st.config_after).map_err(|e| e.to_string())?;
+    let ordinary = sched.clone();
+    let cast = pop::cast::generate(&st.world, &p, &mut sched, &sp, &cp, &scen, st.seed).map_err(|e| e.to_string())?;
+    times.push(("cast_s".into(), t.elapsed().as_secs_f64()));
+    let t = Instant::now();
+    let kept = cast.clone();
+    let s = start::build(&st, &p, &ordinary, &sched, cast).map_err(|e| e.to_string())?;
+    drop(ordinary);
+    times.push(("start_s".into(), t.elapsed().as_secs_f64()));
+    let start_stages: Vec<Value> = s.times.iter().map(|(k, v)| json!({"stage": k, "s": v})).collect();
+    let init_rss = measure::peak_rss_mib();
+    let t = Instant::now();
+    let bad = check::violations(&p, Some(&st.world));
+    let sbad = pop::sched::check::violations(&st.world, &p, &sp, &sched);
+    let cbad = pop::cast::check::violations(&st.world, &p, &sched, &sp, &cp, &kept);
+    let zbad = start::check::violations(&s, &st, &p, &sched, &kept);
+    times.push(("checks_s".into(), t.elapsed().as_secs_f64()));
+    let t = Instant::now();
+    let bytes = s.snapshot.encode("zsim start").map_err(|e| e.to_string())?;
+    let tz_sha = sim_core::sha256::hex(&bytes);
+    times.push(("encode_s".into(), t.elapsed().as_secs_f64()));
+    // each file is checked as read back from where it was written (from memory without -o)
+    let written = |path: &Option<String>, bytes: Vec<u8>| -> Result<Vec<u8>, String> {
+        match path {
+            Some(o) => {
+                std::fs::write(o, &bytes).map_err(|e| format!("{o}: {e}"))?;
+                drop(bytes);
+                std::fs::read(o).map_err(|e| format!("{o}: {e}"))
+            }
+            None => Ok(bytes),
+        }
+    };
+    let tickzero_bytes = bytes.len();
+    let bytes = written(&out, bytes)?;
+    let t = Instant::now();
+    let tz_ok = sim_core::sha256::hex(&bytes) == tz_sha;
+    let back = sim_core::fixture::Fixture::parse(bytes)
+        .and_then(|fx| sim_core::state::Snapshot::from_fixture(&fx))
+        .map_err(|e| format!("the tick-zero file does not read back: {e}"))?;
+    let tz_ok = tz_ok && back.sim == s.snapshot.sim && back.meta.events == s.snapshot.meta.events;
+    drop(back);
+    times.push(("decode_s".into(), t.elapsed().as_secs_f64()));
+    let native_bytes = start::file::encode(&p, &sched, &kept, &s.native, &tz_sha);
+    let native_sha = sim_core::sha256::hex(&native_bytes);
+    let native_len = native_bytes.len();
+    let native_bytes = written(&native_out, native_bytes)?;
+    let native_ok = sim_core::sha256::hex(&native_bytes) == native_sha
+        && match start::file::decode(native_bytes) {
+            Ok((bp, bs, bc, bn)) => {
+                pop::file::structure_hash(&bp) == pop::file::structure_hash(&p)
+                    && bs == sched
+                    && bc == kept
+                    && bn == s.native
+            }
+            Err(_) => false,
+        };
+    // the snapshot is still what was written once the companion is written too
+    let tz_kept = match &out {
+        Some(o) => std::fs::read(o).is_ok_and(|b| sim_core::sha256::hex(&b) == tz_sha),
+        None => true,
+    };
+    let roundtrip = tz_ok && native_ok && tz_kept;
+    let span = measure::since(m0);
+    let mut v = Map::new();
+    v.insert("tickzero_sha256".into(), json!(tz_sha));
+    v.insert("native_sha256".into(), json!(native_sha));
+    v.insert("structure_sha256".into(), pop::file::logical_header(&p)["structure_sha256"].clone());
+    v.insert("schedule_sha256".into(), json!(pop::sched::file::hash(&sched)));
+    v.insert("cast_sha256".into(), json!(pop::cast::file::hash(&kept)));
+    v.insert("roundtrip".into(), json!(roundtrip));
+    v.insert(
+        "violations".into(),
+        json!({"roster": bad.len(), "schedule": sbad.len(), "cast": cbad.len(), "start": zbad.len()}),
+    );
+    let first: Vec<&String> = bad.iter().chain(&sbad).chain(&cbad).chain(&zbad).take(10).collect();
+    if !first.is_empty() {
+        v.insert("first_violations".into(), json!(first));
+    }
+    v.insert("summary".into(), start::report::summary(&s, &kept));
+    if !named.is_empty() {
+        let mut d = vec![];
+        for &h in &named {
+            if h as usize >= p.households.len() {
+                return Err(format!("--households: no household {h}"));
+            }
+            d.push(start::report::trace(&s, &p, h));
+        }
+        v.insert("households".into(), json!(d));
+    }
+    if exceptions > 0 {
+        let hs = start::report::exception_households(&s, &p, &sched);
+        let d: Vec<String> =
+            hs.iter().take(exceptions).map(|&h| start::report::week_trace(&s, &p, &sched, h)).collect();
+        v.insert("exception_households".into(), json!(d));
+    }
+    if let Some(o) = &out {
+        v.insert("out".into(), json!(o));
+    }
+    if let Some(o) = &native_out {
+        v.insert("native".into(), json!(o));
+    }
+    let times: Map<String, Value> = times.into_iter().map(|(k, x)| (k, json!(x))).collect();
+    v.insert(
+        "run".into(),
+        json!({"times_s": times, "start_stages": start_stages, "total": span.json(),
+               "peak_rss_mib": measure::peak_rss_mib(), "init_peak_rss_mib": init_rss,
+               "tickzero_bytes": tickzero_bytes, "native_bytes": native_len}),
+    );
+    println!("{}", Value::Object(v));
+    Ok(if bad.is_empty() && sbad.is_empty() && cbad.is_empty() && zbad.is_empty() && roundtrip { 0 } else { 1 })
 }

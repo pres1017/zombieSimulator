@@ -110,7 +110,19 @@ pub fn encode_full(
     cast: Option<&super::cast::Cast>,
     run: Option<Value>,
 ) -> Vec<u8> {
-    let mut out = Out::default();
+    encode_extended(pop, sched, cast, run, vec![], Out::default())
+}
+
+/// [`encode_full`] with more header entries and columns (a later stage's own, e.g. the B3c
+/// start companion's `start.v1.*`).
+pub fn encode_extended(
+    pop: &Population,
+    sched: Option<&super::sched::Schedule>,
+    cast: Option<&super::cast::Cast>,
+    run: Option<Value>,
+    extra_header: Vec<(String, Value)>,
+    mut out: Out,
+) -> Vec<u8> {
     let (first, last, age, male, hh, home, members) = pop.b1_columns();
     String::encode(&refs(&first), &mut out, "sim.H.first");
     String::encode(&refs(&last), &mut out, "sim.H.last");
@@ -144,6 +156,9 @@ pub fn encode_full(
     }
     if let Some(r) = run {
         h.insert("run".into(), r);
+    }
+    for (k, v) in extra_header {
+        h.insert(k, v);
     }
     let mut arrays = BTreeMap::new();
     for (name, col) in &out.cols {

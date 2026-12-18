@@ -202,6 +202,28 @@ pub fn put(out: &mut Out, pop: &Population, s: &Schedule) {
     out.put("schedule.v1.post.days".into(), q.iter().map(|x| x.days).collect::<Vec<u8>>());
 }
 
+/// Write a second schedule under its own prefix (the ordinary weekly plans next to a start
+/// week's): `sim.H.*` becomes `{prefix}H.*`, `schedule.v1.*` becomes `{prefix}schedule.*`.
+pub fn put_prefixed(out: &mut Out, pop: &Population, s: &Schedule, prefix: &str) {
+    let mut tmp = Out::default();
+    put(&mut tmp, pop, s);
+    for (name, col) in tmp.cols {
+        let name = match (name.strip_prefix("sim.H."), name.strip_prefix("schedule.v1.")) {
+            (Some(r), _) => format!("{prefix}H.{r}"),
+            (_, Some(r)) => format!("{prefix}schedule.{r}"),
+            _ => format!("{prefix}{name}"),
+        };
+        out.cols.push((name, col));
+    }
+}
+
+/// Read back a schedule written by [`put_prefixed`].
+pub fn get_prefixed(fx: &crate::fixture::Fixture, head: &Value, n: usize, prefix: &str) -> Result<Schedule> {
+    let (h, sc) = (format!("{prefix}H."), format!("{prefix}schedule."));
+    let mut c = Cols::with_alias(fx, &[("sim.H.", h.as_str()), ("schedule.v1.", sc.as_str())]);
+    get(&mut c, head, n)
+}
+
 /// Read the schedule columns back (`head`: the header's `schedule` entry).
 pub fn get(c: &mut Cols, head: &Value, n: usize) -> Result<Schedule> {
     let _job: Vec<i8> = c.take("sim.H.job", Some(n))?;

@@ -4811,6 +4811,6 @@ pub fn check_rules(s: &Sim) -> Result<()> {
     check_ref("sim.supplies.pharm", &s.supplies.pharm, "building", (s.world.n_b as i64), &[])?;
     check_shape("sim.supplies.shelf_chronic", s.supplies.shelf_chronic.extents(), &[(s.supplies.pharm.extents()[0] as i64)])?;
     check_shape("sim.supplies.empty", s.supplies.empty.extents(), &[(s.supplies.shops.extents()[0] as i64)])?;
-    check_ref("sim.patient_zero", &s.patient_zero, "person", (s.H.n as i64), &[])?;
+    check_ref("sim.patient_zero", &s.patient_zero, "person", (s.H.n as i64), &[-1])?;
     Ok(())
 }
