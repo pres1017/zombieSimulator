@@ -128,5 +128,9 @@ Paste this into every implementation or helper-agent prompt for Rust work:
 > environment/version/assets/config/seed, exact save/resume, outcomes independent of
 > rendering and observation, deterministic parallelism, identities and causal history
 > surviving serialization. Test with targeted scenarios that have independently defined
-> expectations. Report concisely: built, deliberately changed, determinism results,
+> expectations. For new behavior, gate CI on independently specified Rust outcomes,
+> invariants and exact native replay; keep Python comparisons diagnostic unless a specific
+> contract justifies exact equality. If a legitimate Rust change breaks a legacy
+> cross-engine assertion, keep its historical control and replace only the affected gate
+> with a targeted regression; leave unrelated tests intact. Report concisely: built, deliberately changed, determinism results,
 > perf/memory, one behavioral example, remaining risks.
