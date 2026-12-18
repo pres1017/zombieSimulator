@@ -1,8 +1,12 @@
 stream	seed_material	owner	status	notes
 population.root	SeedSequence([seed, 22])	rust/sim-core/src/pop/build.rs (households)	used (B3b.1)	household structure: residence shuffle, sizes, minor homes, templates, ages, sexes. Same root as Python population.rng; different draws (behavioral equivalence)
-population.bodies	SeedSequence([seed, 22], spawn_key=(0,))	B3b.3	reserved, identity kept	Python population._bodies; never spawned before it
-population.kit	SeedSequence([seed, 22], spawn_key=(1,))	B3b.3	reserved, identity kept	Python body.arm_melee / body.dress
+population.bodies	SeedSequence([seed, 22], spawn_key=(0,))	rust/sim-core/src/pop/cast/traits.rs (bodies)	used (B3b.3), identity kept	body weight then strength noise, each a person-ID-ordered vector as in Python population._bodies; same identity as numpy rng.spawn(1)[0] from the root
+population.kit	SeedSequence([seed, 22], spawn_key=(1,))	rust/sim-core/src/pop/cast/traits.rs (kit)	used (B3b.3), identity kept	body.arm_melee (two vectors) then body.dress (two vectors); the second numpy rng.spawn(1)[0]
 population.names	SeedSequence([seed, 22], spawn_key=(2,))	rust/sim-core/src/pop/naming.rs	used (B3b.1)	naming traditions, family names, given names, sibling-collision retries, namesakes. Presentation only: no other stream depends on it
 population.assign	SeedSequence([seed, 22], spawn_key=(3,))	rust/sim-core/src/pop/sched/{work,school}.rs	used (B3b.2)	age-18 school exception, who works (weighted keys), college, jobseekers, school seating order, specialist and generic job matching. Reads no names
 population.care	SeedSequence([seed, 22], spawn_key=(4,))	rust/sim-core/src/pop/sched/care.rs	used (B3b.2)	the order households are repaired in (one shuffle); the repair ladder itself draws nothing, so hospital overrides replay without a stream
+population.traits	SeedSequence([seed, 22], spawn_key=(5,))	rust/sim-core/src/pop/cast/traits.rs (residents)	used (B3b.3)	stats, traits, veterans, chronic needs, person-ID order (the Python formulas). Reads jobs, never names
+population.supplies	SeedSequence([seed, 22], spawn_key=(6,))	rust/sim-core/src/pop/cast/supplies.rs	used (B3b.3)	household food, dogs, guns, radios, vehicles, chronic meds, medicine cabinet; household-ID order, communal homes skipped
+population.hospital	SeedSequence([seed, 22], spawn_key=(7,))	rust/sim-core/src/pop/cast/start.rs (admit, place, visitors)	used (B3b.3)	patient order keys, stay lengths, patient zero, inpatient floors, sleep and mobility, patient and visitor jitter
+population.start	SeedSequence([seed, 22], spawn_key=(8,))	rust/sim-core/src/pop/cast/start.rs (place)	used (B3b.3)	household floors, workplace floors, coordinate jitter, road positions for mobile work
 review.sample	SeedSequence([seed, 22, 9000001])	sim-cli `zsim population --describe`	tool only	picks sample households for review; never part of a run

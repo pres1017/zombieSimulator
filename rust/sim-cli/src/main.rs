@@ -484,8 +484,8 @@ fn cmd_init(args: &[String]) -> Result<u8, String> {
 }
 
 /// `zsim population --config C [--set k=v].. [--root R] [-o FILE] [--describe K] [--households H,H..]
-/// [--no-summary] [--no-schedule]`: build the world (B3a), the residents (B3b.1) and their weekly
-/// work, school and care plans (B3b.2), check them, and print hashes, the aggregate summary,
+/// [--no-summary] [--no-schedule] [--no-cast]`: build the world (B3a), the residents (B3b.1), their
+/// weekly work, school and care plans (B3b.2) and the starting cast (B3b.3), check them, and print hashes, the aggregate summary,
 /// timings and peak RSS as JSON. `--describe K` adds K sample households (chosen by a fixed
 /// review seed, one per kind first); `--households` names households to describe.
 fn cmd_population(args: &[String]) -> Result<u8, String> {
@@ -494,6 +494,7 @@ fn cmd_population(args: &[String]) -> Result<u8, String> {
     let (mut cfg, mut sets, mut root, mut out, mut describe, mut summary) =
         (None, vec![], ".".to_string(), None, 0usize, true);
     let (mut schedule, mut named): (bool, Vec<u32>) = (true, vec![]);
+    let mut with_cast = true;
     let mut it = args.iter();
     while let Some(x) = it.next() {
         let mut val = |what: &str| it.next().cloned().ok_or(format!("population: {what} needs a value"));
@@ -505,6 +506,7 @@ fn cmd_population(args: &[String]) -> Result<u8, String> {
             "--describe" => describe = val("--describe")?.parse().map_err(|e| format!("--describe: {e}"))?,
             "--no-summary" => summary = false,
             "--no-schedule" => schedule = false,
+            "--no-cast" => with_cast = false,
             "--households" => {
                 named = val("--households")?
                     .split(',')
@@ -530,21 +532,38 @@ fn cmd_population(args: &[String]) -> Result<u8, String> {
     p.provenance.map_sha256 = st.map_sha256.clone();
     let t = Instant::now();
     let sp = pop::sched::SchedProfile::from_config(&st.config_after).map_err(|e| e.to_string())?;
-    let sched = if schedule {
+    let mut sched = if schedule {
         Some(pop::sched::generate(&st.world, &p, &sp, st.seed).map_err(|e| e.to_string())?)
     } else {
         None
     };
     let sched_s = t.elapsed().as_secs_f64();
     let t = Instant::now();
+    let cp = pop::cast::CastProfile::from_config(&st.config_after).map_err(|e| e.to_string())?;
+    let scen = pop::cast::Scenario::from_config(&st.config_after).map_err(|e| e.to_string())?;
+    let cast = match (&mut sched, with_cast) {
+        (Some(sc), true) => {
+            Some(pop::cast::generate(&st.world, &p, sc, &sp, &cp, &scen, st.seed).map_err(|e| e.to_string())?)
+        }
+        _ => None,
+    };
+    let cast_s = t.elapsed().as_secs_f64();
+    let t = Instant::now();
     let bad = check::violations(&p, Some(&st.world));
     let check_s = t.elapsed().as_secs_f64();
     let t = Instant::now();
     let sbad = sched.as_ref().map(|s| pop::sched::check::violations(&st.world, &p, &sp, s)).unwrap_or_default();
     let sched_check_s = t.elapsed().as_secs_f64();
+    let t = Instant::now();
+    let cbad = match (&sched, &cast) {
+        (Some(sc), Some(c)) => pop::cast::check::violations(&st.world, &p, sc, &sp, &cp, c),
+        _ => vec![],
+    };
+    let cast_check_s = t.elapsed().as_secs_f64();
     let span = measure::since(m0);
     let run = json!({"world_s": world_s, "population_s": gen_s, "schedule_s": sched_s, "check_s": check_s,
-                     "schedule_check_s": sched_check_s, "total": span.json(),
+                     "schedule_check_s": sched_check_s,
+                     "cast_s": cast_s, "cast_check_s": cast_check_s, "total": span.json(),
                      "peak_rss_mib": measure::peak_rss_mib()});
     let mut v = Map::new();
     let head = file::logical_header(&p);
@@ -562,8 +581,18 @@ fn cmd_population(args: &[String]) -> Result<u8, String> {
             v.insert("first_schedule_violations".into(), json!(sbad.iter().take(10).collect::<Vec<_>>()));
         }
     }
+    if let Some(c) = &cast {
+        v.insert("cast_sha256".into(), json!(pop::cast::file::hash(c)));
+        v.insert("cast_violations".into(), json!(cbad.len()));
+        if !cbad.is_empty() {
+            v.insert("first_cast_violations".into(), json!(cbad.iter().take(10).collect::<Vec<_>>()));
+        }
+    }
     if summary {
         v.insert("summary".into(), file::summary(&p));
+        if let (Some(sc), Some(c)) = (&sched, &cast) {
+            v.insert("cast".into(), pop::cast::report::summary(&st.world, &p, sc, c));
+        }
         if let Some(sc) = &sched {
             v.insert("schedule".into(), pop::sched::report::summary(&st.world, &p, &sp, sc));
         }
@@ -594,15 +623,19 @@ fn cmd_population(args: &[String]) -> Result<u8, String> {
             d.push(file::describe(&p, h));
             if let Some(sc) = &sched {
                 d.push(pop::sched::report::describe(&st.world, &p, sc, h));
+                if let Some(c) = &cast {
+                    d.push(pop::cast::report::describe(&st.world, &p, sc, c, h));
+                }
             }
         }
         v.insert("named_households".into(), json!(d));
     }
     if let Some(o) = &out {
-        std::fs::write(o, file::encode_with(&p, sched.as_ref(), Some(run.clone()))).map_err(|e| format!("{o}: {e}"))?;
+        std::fs::write(o, file::encode_full(&p, sched.as_ref(), cast.as_ref(), Some(run.clone())))
+            .map_err(|e| format!("{o}: {e}"))?;
         v.insert("out".into(), json!(o));
     }
     v.insert("run".into(), run);
     println!("{}", Value::Object(v));
-    Ok(if bad.is_empty() && sbad.is_empty() { 0 } else { 1 })
+    Ok(if bad.is_empty() && sbad.is_empty() && cbad.is_empty() { 0 } else { 1 })
 }

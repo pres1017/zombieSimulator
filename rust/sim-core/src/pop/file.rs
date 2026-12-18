@@ -99,6 +99,17 @@ pub fn encode(pop: &Population, run: Option<Value>) -> Vec<u8> {
 
 /// Encode the population with its weekly schedule (B3b.2), when there is one.
 pub fn encode_with(pop: &Population, sched: Option<&super::sched::Schedule>, run: Option<Value>) -> Vec<u8> {
+    encode_full(pop, sched, None, run)
+}
+
+/// Encode the population with its weekly schedule (B3b.2) and starting cast (B3b.3), when there
+/// are. A cast needs its schedule (the hospital stays are written into it).
+pub fn encode_full(
+    pop: &Population,
+    sched: Option<&super::sched::Schedule>,
+    cast: Option<&super::cast::Cast>,
+    run: Option<Value>,
+) -> Vec<u8> {
     let mut out = Out::default();
     let (first, last, age, male, hh, home, members) = pop.b1_columns();
     String::encode(&refs(&first), &mut out, "sim.H.first");
@@ -127,6 +138,10 @@ pub fn encode_with(pop: &Population, sched: Option<&super::sched::Schedule>, run
         super::sched::file::put(&mut out, pop, sc);
         h.insert("schedule".into(), super::sched::file::header(sc));
     }
+    if let (Some(c), Some(_)) = (cast, sched) {
+        super::cast::file::put(&mut out, c);
+        h.insert("cast".into(), super::cast::file::header(c));
+    }
     if let Some(r) = run {
         h.insert("run".into(), r);
     }
@@ -154,6 +169,13 @@ pub fn decode(bytes: Vec<u8>) -> Result<Population> {
 
 /// Read a population file and its schedule, if it has one.
 pub fn decode_with(bytes: Vec<u8>) -> Result<(Population, Option<super::sched::Schedule>)> {
+    let (p, s, _) = decode_full(bytes)?;
+    Ok((p, s))
+}
+
+/// Read a population file with its schedule and starting cast, if it has them.
+#[allow(clippy::type_complexity)]
+pub fn decode_full(bytes: Vec<u8>) -> Result<(Population, Option<super::sched::Schedule>, Option<super::cast::Cast>)> {
     let fx = Fixture::parse(bytes)?;
     if fx.header.get("schema").and_then(Value::as_str) != Some(SCHEMA) {
         bail!("not a {SCHEMA} file");
@@ -245,7 +267,11 @@ pub fn decode_with(bytes: Vec<u8>) -> Result<(Population, Option<super::sched::S
         Some(head) => Some(super::sched::file::get(&mut c, head, n)?),
         None => None,
     };
-    Ok((pop, sched))
+    let cast = match fx.header.get("cast") {
+        Some(head) => Some(super::cast::file::get(&mut c, head, n)?),
+        None => None,
+    };
+    Ok((pop, sched, cast))
 }
 
 fn refs(v: &[String]) -> Vec<&String> {

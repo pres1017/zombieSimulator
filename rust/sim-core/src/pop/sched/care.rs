@@ -908,44 +908,61 @@ pub fn hospitalize(
     start: u16,
     len: u16,
 ) {
-    // validation works on 15-minute steps: the stay is widened to whole steps
-    let s0 = start / STEP as u16 * STEP as u16;
-    let len = ((u32::from(start) + u32::from(len)).div_ceil(STEP) * STEP - u32::from(s0)).min(WEEK) as u16;
-    let start = s0;
-    let stay = Block { start, len, place: Place::Building(hospital), doing: Doing::Hospital };
-    let plan = &mut s.plans[person as usize];
-    let mut bl: Vec<Block> = vec![];
-    for b in &plan.blocks {
-        if !b.overlaps(&stay) {
-            bl.push(*b);
-        } else if b.doing != Doing::Work {
-            bl.extend(b.minus(&[stay]));
-        }
-    }
-    bl.push(stay);
-    plan.set_blocks(bl);
-    s.overrides.push((person, hospital, start, len));
+    hospitalize_all(world, pop, rel, prof, s, &[(person, hospital, start, len)]);
+}
+
+/// Several hospital stays `(person, hospital, start, len)` applied together: each stay is applied
+/// as in [`hospitalize`], then the affected households are re-planned, the posts reconciled and
+/// the links rebuilt once. One stay gives exactly what [`hospitalize`] gives.
+pub fn hospitalize_all(
+    world: &World,
+    pop: &Population,
+    rel: &RelIndex,
+    prof: &SchedProfile,
+    s: &mut Schedule,
+    stays: &[(u32, i32, u16, u16)],
+) {
     let mut affected: BTreeSet<u32> = BTreeSet::new();
-    affected.insert(pop.people[person as usize].household);
-    for l in s.care.iter().filter(|l| l.carer == person) {
-        affected.insert(pop.people[l.child as usize].household);
-    }
-    // a backup who is now in hospital can no longer take the child
-    for &(c, b) in &s.backups {
-        if b == person {
-            affected.insert(pop.people[c as usize].household);
+    let patients: BTreeSet<u32> = stays.iter().map(|x| x.0).collect();
+    for &(person, hospital, start, len) in stays {
+        // validation works on 15-minute steps: the stay is widened to whole steps
+        let s0 = start / STEP as u16 * STEP as u16;
+        let len = ((u32::from(start) + u32::from(len)).div_ceil(STEP) * STEP - u32::from(s0)).min(WEEK) as u16;
+        let start = s0;
+        let stay = Block { start, len, place: Place::Building(hospital), doing: Doing::Hospital };
+        let plan = &mut s.plans[person as usize];
+        let mut bl: Vec<Block> = vec![];
+        for b in &plan.blocks {
+            if !b.overlaps(&stay) {
+                bl.push(*b);
+            } else if b.doing != Doing::Work {
+                bl.extend(b.minus(&[stay]));
+            }
+        }
+        bl.push(stay);
+        plan.set_blocks(bl);
+        s.overrides.push((person, hospital, start, len));
+        affected.insert(pop.people[person as usize].household);
+        for l in s.care.iter().filter(|l| l.carer == person) {
+            affected.insert(pop.people[l.child as usize].household);
+        }
+        // a backup who is now in hospital can no longer take the child
+        for &(c, b) in &s.backups {
+            if b == person {
+                affected.insert(pop.people[c as usize].household);
+            }
         }
     }
     let mut ctx = Ctx::new(world, pop, rel, prof, s);
     for &(c, b) in s.backups.clone().iter() {
-        if b == person {
+        if patients.contains(&b) {
             let plan = &mut s.plans[c as usize];
             let rest: Vec<Block> = plan.blocks.iter().copied().filter(|x| x.doing != Doing::Handoff).collect();
             plan.set_blocks(rest);
             ctx.backup_of.remove(&c);
         }
     }
-    s.backups.retain(|x| x.1 != person);
+    s.backups.retain(|x| !patients.contains(&x.1));
     ctx.backup_used = s.backups.iter().map(|x| x.1).collect();
     // a childcare worker in hospital can leave a center over ratio: those children move
     affected.extend(ctx.evict_over_ratio(s));
