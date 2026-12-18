@@ -175,7 +175,7 @@ fn event_line(fields: &[(&str, String)]) -> String {
     s
 }
 
-fn json_str(s: &str) -> String {
+pub(crate) fn json_str(s: &str) -> String {
     // json.dumps with ensure_ascii
     let mut out = String::from("\"");
     for c in s.chars() {

@@ -51,8 +51,9 @@ fn main() -> ExitCode {
         Some("init") => cmd_init(&args[1..]),
         Some("population") => cmd_population(&args[1..]),
         Some("start") => cmd_start(&args[1..]),
+        Some("step") => cmd_step(&args[1..]),
         _ => Err(format!(
-            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population|start ...  (see {} docs)",
+            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population|start|step ...  (see {} docs)",
             env!("CARGO_PKG_NAME")
         )),
     };
@@ -844,4 +845,77 @@ fn cmd_start(args: &[String]) -> Result<u8, String> {
     );
     println!("{}", Value::Object(v));
     Ok(if bad.is_empty() && sbad.is_empty() && cbad.is_empty() && zbad.is_empty() && roundtrip { 0 } else { 1 })
+}
+
+/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--stages world] [--quiet]`: the C1 harness.
+/// Runs the ported stages of `Sim.step` (only `world` so far: the scratch reset and
+/// `_world_events`) on a tick-zero snapshot, advancing the clock where `Sim.step` does; the
+/// output records the ticks as partial. Prints the per-tick stage reports, hashes and timings.
+fn cmd_step(args: &[String]) -> Result<u8, String> {
+    use sim_core::tick;
+    let args: Vec<String> = args.iter().map(|x| if x == "-o" { "--out".to_string() } else { x.clone() }).collect();
+    let a = parse(&args, &["quiet"]);
+    let from = a.pos.first().ok_or("step: which snapshot?")?;
+    let ticks: i64 = a.num("ticks")?.ok_or("step: --ticks N")?;
+    if ticks < 0 {
+        return Err("step: --ticks must be 0 or more".into());
+    }
+    match a.opts.get("stages").map(String::as_str) {
+        None | Some("world") => {}
+        Some(s) => return Err(format!("step: --stages {s:?}: only `world` is ported (C1)")),
+    }
+    let quiet = a.flags.iter().any(|f| f == "quiet");
+    let t = Instant::now();
+    let snap = sim_core::state::Snapshot::read(from).map_err(|e| format!("{from}: {e}"))?;
+    let read_s = t.elapsed().as_secs_f64();
+    let t0 = snap.sim.tick;
+    let mut run = tick::Run::new(snap).map_err(|e| e.to_string())?;
+    let t = Instant::now();
+    let mut reports = vec![];
+    let mut reach = None;
+    for _ in 0..ticks {
+        let r = run.world_stage().map_err(|e| e.to_string())?;
+        if reach.is_none() && run.sim().alert_tick == run.sim().tick {
+            reach = Some(run.alert_reach());
+        }
+        if !r.events.is_empty() || !r.changes.is_empty() {
+            reports.push(r);
+        }
+        run.close_partial_tick();
+    }
+    let step_s = t.elapsed().as_secs_f64();
+    let t = Instant::now();
+    let bytes = run.snapshot().encode("zsim step").map_err(|e| e.to_string())?;
+    let encode_s = t.elapsed().as_secs_f64();
+    let sha = sim_core::sha256::hex(&bytes);
+    if let Some(o) = a.opts.get("out") {
+        std::fs::write(o, &bytes).map_err(|e| format!("{o}: {e}"))?;
+    }
+    let mut v = Map::new();
+    v.insert("from_tick".into(), json!(t0));
+    v.insert("tick".into(), json!(run.sim().tick));
+    v.insert("partial_ticks".into(), json!(run.partial.len()));
+    v.insert("stages".into(), json!(tick::STAGES));
+    v.insert("sha256".into(), json!(sha));
+    v.insert("rng_util".into(), json!(format!("{:?}", sim_core::rng::Pcg64::from(run.sim().util.rng))));
+    let evs: Vec<&String> = reports.iter().flat_map(|r| &r.events).collect();
+    v.insert("events".into(), json!(evs));
+    if let Some(x) = reach {
+        v.insert("alert_reach".into(), x);
+    }
+    if !quiet {
+        let rs: Vec<Value> = reports
+            .iter()
+            .map(|r| json!({"tick": r.tick, "stage": r.stage, "events": r.events, "changes": r.changes}))
+            .collect();
+        v.insert("reports".into(), json!(rs));
+    }
+    v.insert(
+        "run".into(),
+        json!({"read_s": read_s, "step_s": step_s, "encode_s": encode_s,
+               "per_tick_ms": if ticks > 0 { step_s * 1000.0 / ticks as f64 } else { 0.0 },
+               "peak_rss_mib": measure::peak_rss_mib()}),
+    );
+    println!("{}", Value::Object(v));
+    Ok(0)
 }

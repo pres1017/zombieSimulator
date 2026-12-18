@@ -53,3 +53,5 @@ jobs:
       - run: OPENBLAS_NUM_THREADS=1 ZSIM_REQUIRED=1 python -m pytest -q tests/test_phase3_init.py
       # B3c: the native start against the Python reference (only resident-dependent fields differ)
       - run: OPENBLAS_NUM_THREADS=1 ZSIM_REQUIRED=1 python -m pytest -q tests/test_phase3_start.py
+      # C1: the world stage (clock and world updates) against the Python reference
+      - run: OPENBLAS_NUM_THREADS=1 ZSIM_REQUIRED=1 python -m pytest -q tests/test_phase3_c1.py
