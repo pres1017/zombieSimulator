@@ -86,7 +86,7 @@ Seed 1 Navarro relationship counts: 10,613 partner, 35,906 parent, 23,982 guardi
   - two unrelated households in one building; a cross-address family;
   - negative controls: invalid household reference, double membership, orphaned minor, parent cycle, implausible gap, self link, misplaced housemates, unordered symmetric edge, minor guardian;
   - a B1 import reports unknown relationships;
-  - review regression: a plan with more minors than the county has is relaxed (young adult at home, second guardian, older parent) instead of dropped, so four residents in one home with every minor home a grandparents plan always place everyone (40 seeds);
+  - review regression: a plan with more minors than the county has is relaxed (young adult at home, second guardian, older parent) instead of dropped, so four and eight residents in one home with every minor home a grandparents plan always place everyone with the exact age bands, valid guardians and repeatable output (40 seeds each);
   - impossible scenarios fail with reasons; profile overrides apply and unknown settings fail; East Navarro invents no nursing home.
 - `sim-core` unit tests: step-siblings survive either partner age order (review regression: the partner pair is canonicalised after members are ordered by age); apportionment, the age budget, name normalisation, and that the bundled tables match the manifest checksums.
 - `sim-cli/tests/population.rs`: two fresh `zsim population` processes produce identical logical output and identical files apart from the run block. A different seed differs.
@@ -94,7 +94,7 @@ Seed 1 Navarro relationship counts: 10,613 partner, 35,906 parent, 23,982 guardi
 ## Review fixes (PR 8)
 
 1. **Step-sibling lookup.** Members are ordered oldest first, which can turn the partner pair (A, B) into (high, low). The lookup searched for (low, high) and silently dropped step-sibling links when the younger partner came first. Pairs are now canonicalised after remapping. Navarro seed 1 step-sibling links rose from 116 to 254; no other relationship count changed.
-2. **Infeasible minor plan.** Reconciliation skipped grandparents plans and then dropped the last home outright, so a feasible county could fail. Plans are now relaxed in a fixed order (young adult at home, second guardian, older parent at home), and a home becomes adult-only only when its plan cannot change.
+2. **Infeasible minor plan.** Reconciliation skipped grandparents plans and then dropped the last home outright, so a feasible county could fail. Plans are now relaxed in a fixed order (young adult at home, second guardian, older parent at home, then more grown children or grandchildren at home, which is always possible), and a home becomes adult-only only when it is down to a single minor, so each drop removes exactly one minor and never overshoots.
 
 Both regressions fail on the pre-fix code.
 

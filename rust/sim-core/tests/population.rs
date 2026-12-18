@@ -357,6 +357,26 @@ fn an_oversized_minor_plan_is_relaxed_not_dropped() {
         minor_household_share: 1.0,
         ..Profile::default()
     };
+    // eight residents (2 minors, 6 adults): the grandparents plan runs out of guardian and
+    // elder roles and must take more grown grandchildren rather than drop the only home
+    for seed in 0..40 {
+        let t = NameTables::bundled().unwrap();
+        let p =
+            pop::generate(&st.world, &prof, &t, seed, 8).unwrap_or_else(|e| panic!("8 residents, seed {seed}: {e}"));
+        assert_eq!(p.n(), 8);
+        assert_eq!(p.households.len(), 1);
+        let band = |lo: u16, hi: u16| p.people.iter().filter(|x| x.age >= lo && x.age <= hi).count();
+        assert_eq!([band(0, 4), band(5, 17), band(18, 64), band(65, 200)], [1, 1, 5, 1], "seed {seed}");
+        let v = check::violations(&p, Some(&st.world));
+        assert!(v.is_empty(), "8 residents, seed {seed}: {v:?}");
+        let idx = RelIndex::new(&p);
+        for m in p.people.iter().filter(|x| x.is_minor()) {
+            let g: Vec<u32> =
+                idx.of(m.id).iter().filter(|(_, r, out)| *r == Rel::Guardian && !*out).map(|(o, _, _)| *o).collect();
+            assert!(!g.is_empty() && g.iter().all(|&o| p.people[o as usize].age >= 18), "seed {seed}");
+        }
+        assert_eq!(p, pop::generate(&st.world, &prof, &t, seed, 8).unwrap(), "seed {seed} repeat");
+    }
     for seed in 0..40 {
         let p = pop::generate(&st.world, &prof, &NameTables::bundled().unwrap(), seed, 4)
             .unwrap_or_else(|e| panic!("seed {seed}: {e}"));

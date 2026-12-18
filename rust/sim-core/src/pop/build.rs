@@ -795,8 +795,9 @@ pub fn households(world: &World, prof: &Profile, g: &mut Generator, population: 
         }
         if s > minors_total {
             // relax plans before dropping a home: an older child becomes a young adult at
-            // home, a second guardian or an older parent joins, and only a home whose plan
-            // cannot change at all becomes adult-only
+            // home, a second guardian or an older parent joins, then more grown children; only
+            // homes down to a single minor are made adult-only (each such step removes exactly
+            // one minor, so the total is met without overshooting)
             let mut changed = false;
             for &i in chosen.iter().rev() {
                 let p = plans[i].as_mut().unwrap();
@@ -814,7 +815,9 @@ pub fn households(world: &World, prof: &Profile, g: &mut Generator, population: 
                     p.elder = 1;
                     p.kind = Kind::Multigenerational;
                 } else {
-                    continue;
+                    // more grown children (or grandchildren) still at home: always possible,
+                    // so a home with several minors is never dropped
+                    p.young += 1;
                 }
                 p.minors -= 1;
                 s -= 1;
