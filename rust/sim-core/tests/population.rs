@@ -342,3 +342,37 @@ fn east_navarro_has_no_nursing_home_and_invents_none() {
     assert!(!p.households.iter().any(|h| h.communal()));
     assert_eq!(p.n(), 8_922);
 }
+
+/// Review regression (PR 8): a plan with too many minors is relaxed, not dropped. Four
+/// residents (one minor, three adults) in one home, every minor home a grandparents plan.
+#[test]
+fn an_oversized_minor_plan_is_relaxed_not_dropped() {
+    let mut st = world("configs/small.yaml", &[]);
+    let r = st.world.residences.data[0];
+    st.world.residences.data = vec![r];
+    st.world.residences.shape = [1];
+    let prof = Profile {
+        grandparent_care_share: 1.0,
+        young_adult_child_share: 0.0,
+        minor_household_share: 1.0,
+        ..Profile::default()
+    };
+    for seed in 0..40 {
+        let p = pop::generate(&st.world, &prof, &NameTables::bundled().unwrap(), seed, 4)
+            .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        assert_eq!(p.n(), 4);
+        assert_eq!(p.households.len(), 1);
+        let v = check::violations(&p, Some(&st.world));
+        assert!(v.is_empty(), "seed {seed}: {v:?}");
+        let minors: Vec<&Person> = p.people.iter().filter(|x| x.is_minor()).collect();
+        assert_eq!(minors.len(), 1);
+        let idx = RelIndex::new(&p);
+        let g: Vec<u32> = idx
+            .of(minors[0].id)
+            .iter()
+            .filter(|(_, r, out)| *r == Rel::Guardian && !*out)
+            .map(|(o, _, _)| *o)
+            .collect();
+        assert!(!g.is_empty() && g.iter().all(|&o| p.people[o as usize].age >= 18), "seed {seed}");
+    }
+}

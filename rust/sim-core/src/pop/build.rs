@@ -794,18 +794,33 @@ pub fn households(world: &World, prof: &Profile, g: &mut Generator, population: 
             bail!("could not place {minors_total} minors in households (stuck at {s})");
         }
         if s > minors_total {
-            // older children become young adults at home, then homes become adult-only
+            // relax plans before dropping a home: an older child becomes a young adult at
+            // home, a second guardian or an older parent joins, and only a home whose plan
+            // cannot change at all becomes adult-only
             let mut changed = false;
             for &i in chosen.iter().rev() {
                 let p = plans[i].as_mut().unwrap();
-                if p.minors > 1 && p.young < 3 && p.kind != Kind::Grandparents {
-                    p.minors -= 1;
+                if p.minors <= 1 {
+                    continue;
+                }
+                if p.young < 3 {
                     p.young += 1;
-                    s -= 1;
-                    changed = true;
-                    if s == minors_total {
-                        break;
+                } else if p.core < 2 {
+                    p.core += 1;
+                    if p.kind == Kind::OneGuardian {
+                        p.kind = Kind::TwoGuardians;
                     }
+                } else if p.elder == 0 && p.kind != Kind::Grandparents {
+                    p.elder = 1;
+                    p.kind = Kind::Multigenerational;
+                } else {
+                    continue;
+                }
+                p.minors -= 1;
+                s -= 1;
+                changed = true;
+                if s == minors_total {
+                    break;
                 }
             }
             if !changed {
@@ -957,7 +972,9 @@ fn finish(mut d: Draft) -> Draft {
         v.sort();
         v
     };
-    let partners: Vec<(usize, usize)> = edges.iter().filter(|e| e.2 == Rel::Partner).map(|e| (e.0, e.1)).collect();
+    // stored (low, high): remapping by age can reverse a pair
+    let partners: Vec<(usize, usize)> =
+        edges.iter().filter(|e| e.2 == Rel::Partner).map(|e| (e.0.min(e.1), e.0.max(e.1))).collect();
     for i in 0..n {
         for j in i + 1..n {
             let (a, b) = (&people[i], &people[j]);
@@ -1028,6 +1045,29 @@ mod tests {
         assert_eq!(apportion(57_200, &[0.065, 0.188, 0.567, 0.18]), vec![3718, 10754, 32432, 10296]);
         assert_eq!(apportion(0, &[1.0, 2.0]), vec![0, 0]);
         assert_eq!(apportion(3, &[0.0, 1.0]), vec![0, 3]);
+    }
+
+    /// Partners with children from separate earlier relationships: their children are
+    /// step-siblings whichever partner is older (ordering by age reverses the partner pair).
+    #[test]
+    fn step_siblings_survive_either_partner_age_order() {
+        for (a_age, b_age) in [(38u16, 40u16), (40, 38)] {
+            let mut d = Draft::new(Kind::Blended);
+            let a = d.add(a_age, Sex::Female);
+            let b = d.add(b_age, Sex::Male);
+            d.edges.push((a, b, Rel::Partner));
+            let c1 = d.add(12, Sex::Male);
+            let c2 = d.add(9, Sex::Female);
+            assert_eq!(d.child_of(c1, &[a], 1), 0);
+            assert_eq!(d.child_of(c2, &[b], 2), 0);
+            let f = finish(d);
+            let (i1, i2) =
+                (f.people.iter().position(|p| p.age == 12).unwrap(), f.people.iter().position(|p| p.age == 9).unwrap());
+            let step: Vec<_> = f.edges.iter().filter(|e| e.2 == Rel::StepSibling).collect();
+            assert_eq!(step.len(), 1, "partners {a_age}/{b_age}: {:?}", f.edges);
+            assert_eq!((step[0].0, step[0].1), (i1.min(i2), i1.max(i2)));
+            assert!(!f.edges.iter().any(|e| e.2 == Rel::Housemate), "{:?}", f.edges);
+        }
     }
 
     #[test]
