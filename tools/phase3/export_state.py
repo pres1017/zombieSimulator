@@ -272,6 +272,7 @@ def export(sim, cap, out, fields=None, tooling_sha=None) -> dict:
             "tooling_sha": tooling_sha or tz.git_sha(tz.ROOT),
             "python": platform.python_version(), "numpy": np.__version__, "scipy": _scipy_version(),
             "machine": platform.machine(), "construct_s": cap["construct_s"],
+            **cap.get("provenance_extra", {}),  # e.g. a stage harness's partial_ticks (c1_python.py)
         },
     }
     zsfx.write(out, header, arrays, bool_as_u1=False)
