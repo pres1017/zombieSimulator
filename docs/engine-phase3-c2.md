@@ -151,27 +151,30 @@ and dawn switch at tick 6; silence leaves only generators; the moan field change
 divisible by three, starting at 0. The Rust tests (`tests/fields.rs`) cover the field rules
 directly (ties, short ranges, carryover of later emitters, clipping at the map corner, an empty
 build), the stage order and its record, a repeatable Friday night with its `sim.rng` draw, the
-generators during a power failure, moans fading as hope fades, the weekly dog log with the new
-fields surviving a save, and a save and resume across dusk that ends exactly where an
+generators during a power failure, moans fading as hope fades, the dog warning (both housemates
+warned whichever id is lower; told by family versus warned; a repeat warning at 72 and 73 ticks;
+the weekly log a tick short of the week and at it, silent and audible, decoded and resumed), the
+new fields surviving a save, and a save and resume across dusk that ends exactly where an
 uninterrupted run does.
 
 ### Results
 
 | Map | Scenarios | Events | Start (s) | Python run (s, max) | Rust field stage per tick (ms) | Rust world stage per tick (ms) | Peak RSS of `zsim step` (MiB) |
 |---|---|---|---|---|---|---|---|
-| small | 11/11 | 8,819 | 0.5 | 0.9 | 0.18 (silence) to 4.6 (dogs) | 0.02 to 0.05 | 85 |
-| East | 11/11 | 8,645 | 0.8 | 0.9 | 0.31 to 4.6 | 0.03 to 0.05 | 110 |
-| Navarro | 11/11 | 51,257 | 4.3 | 3.9 | 2.0 (silence) to 63 (dogs) | 0.15 to 0.23 | 514 |
-| Navarro seed 2 | 5/5 | 51,817 | 4.3 | 4.0 | 7.0 to 66 | 0.14 to 0.42 | 511 |
-| Navarro seed 7 | 5/5 | 51,925 | 4.2 | 4.4 | 7.7 to 58 | 0.17 to 0.29 | 512 |
+| small | 11/11 | 14,187 | 0.7 | 0.9 | 0.29 (day) to 4.0 (dogs) | 0.02 to 0.04 | 93 |
+| East | 11/11 | 14,073 | 0.6 | 0.9 | 0.26 to 4.6 | 0.03 to 0.06 | 104 |
+| Navarro | 11/11 | 85,343 | 4.0 | 4.3 | 2.5 (silence) to 31 (dogs) | 0.13 to 0.21 | 528 |
+| Navarro seed 2 | 5/5 | 85,979 | 4.1 | 4.1 | 6.6 to 28 | 0.13 to 0.25 | 525 |
+| Navarro seed 7 | 5/5 | 86,195 | 3.9 | 4.2 | 7.2 to 35 | 0.15 to 0.29 | 526 |
 
-Seeds 2 and 7 ran default, generators, dogs, moans and overlap. Typical Navarro nights cost 10 to
-16 ms a tick in the field stage. The dogs scenario is the worst case by design: every dog in the
-county barks at once and about 10,000 people are woken and grouped in the first tick. Peak RSS is
-the whole `zsim step` process, which reads and writes the full snapshot; the stage itself adds
-little to the state it reads. Identical without exception: day, dawn and silence on small and
-East; every event list, every generator state, the lit cells and the winners everywhere. The
-first and only differences are the one-ulp levels below.
+Every one of the 43 is identical, field for field and event for event (`compare_state` IDENTICAL),
+at 99b930c. Seeds 2 and 7 ran default, generators, dogs, moans and overlap. Typical Navarro nights
+cost 7 to 14 ms a tick in the field stage. The dogs scenario is the worst case by design: every
+dog in the county barks at once and about 10,000 people are woken and grouped in the first tick;
+grouping the warned in one pass and indexing the dicts halved it (63 ms at f6fe3bc). Peak RSS is
+the whole `zsim step` process, which reads and writes the full snapshot. Event counts rose from the
+first run (51,257 on Navarro) because every warned resident now has their own `aware` event
+(section 4).
 
 ## 4. Two intentional differences from the pinned engine
 
