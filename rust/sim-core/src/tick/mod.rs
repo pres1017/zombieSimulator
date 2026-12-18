@@ -15,8 +15,11 @@
 pub mod cfg;
 mod emit;
 pub mod field;
+mod hordes;
 mod moans;
+mod undead;
 pub mod utilities;
+mod walls;
 mod world;
 
 use std::collections::{BTreeMap, HashMap};
@@ -27,13 +30,26 @@ use crate::error::Result;
 use crate::init::py::{float_repr, py_round};
 use crate::rng::Generator;
 use crate::start::json_str;
+use crate::state::codec::Nd;
 use crate::state::generated::Sim;
 use crate::state::Snapshot;
 use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
-/// and moans, up to `zombies.step`).
-pub const STAGES: [&str; 2] = ["world", "fields"];
+/// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
+pub const STAGES: [&str; 3] = ["world", "fields", "undead"];
+
+/// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
+/// stage) it is the very array `z_cnt3` (absent from the state); after it, its own.
+pub(crate) fn z_near(sim: &Sim) -> &Nd<f32, 1> {
+    sim.z_near.as_ref().unwrap_or(&sim.z_cnt3)
+}
+
+#[allow(dead_code)] // read by later stages (perception), not ported yet
+/// `sim.z_far`: within 17x17 sound cells; the same alias rule as [`z_near`].
+pub(crate) fn z_far(sim: &Sim) -> &Nd<f32, 1> {
+    sim.z_far.as_ref().unwrap_or(&sim.z_cnt3)
+}
 
 /// What one stage did in one tick: the events it logged and what changed in the world it owns.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +81,10 @@ pub struct Run {
     pub(crate) told: BTreeMap<usize, i64>,
     /// while a batch of warnings runs: `social.joined`'s keys -> positions (an index, not state)
     pub(crate) joined_ix: Option<HashMap<i64, usize>>,
+    /// `world.b_tree` and `walls.tree`: KD-trees over the building centres, rebuilt on first use
+    /// (as Python rebuilds them on restore); indexes, not state
+    pub(crate) b_tree: Option<crate::geo::kdtree::KdTree>,
+    pub(crate) walls_tree: Option<crate::geo::kdtree::KdTree>,
 }
 
 /// An event line as `EventLog.ev` writes it: `{"t": tick, "k": kind, ...}`, None values left out,
@@ -141,6 +161,8 @@ impl Run {
             last_sound: vec![],
             told: BTreeMap::new(),
             joined_ix: None,
+            b_tree: None,
+            walls_tree: None,
         })
     }
 
@@ -235,6 +257,76 @@ impl Run {
         })
     }
 
+    /// `zombies.step`, the hourly wall sweep (tick % 12 == 9), `Specials.step`, the full recount
+    /// of the dead, `zombies.buildings_step` and `Hordes.step`, in that order, with the clock
+    /// unchanged; stops before `_recount_occupancy`. Runs after the fields stage of the tick.
+    pub fn undead_stage(&mut self) -> Result<StageReport> {
+        if self.ran != ["world", "fields"] {
+            crate::bail!("the undead stage runs after the fields stage of the same tick (ran: {:?})", self.ran);
+        }
+        let before = watch_undead(self);
+        let n0 = self.snap.meta.events.len();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = undead::undead(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        res?;
+        self.ran.push("undead");
+        let after = watch_undead(self);
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "undead",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes: changes(&before, &after),
+        })
+    }
+
+    /// One of the undead as the undead stage left it: where it is and what it is doing, the last
+    /// sound or light that set it walking, and the building it targets (pressure, barricade, who
+    /// is inside: the danger it brings). For story traces; reads the state only. `pressure` is
+    /// counted before the stale drop, as the engine stores it; `zombies_inside` is current.
+    pub fn zombie_trace(&self, z: usize) -> Result<Value> {
+        let s = &self.snap.sim;
+        let zz = &s.Z;
+        if z >= zz.n as usize {
+            crate::bail!("no zombie {z} (n = {})", zz.n);
+        }
+        let names = ["idle", "seek", "pursue", "drift", "press", "inside", "contained"];
+        let snd = |k: i16| s.SND.0.iter().find(|(_, v)| *v == i64::from(k)).map(|(n, _)| n.clone());
+        let tb = i64::from(zz.tb.data[z]);
+        let target = (tb >= 0).then(|| {
+            let b = tb as usize;
+            // z_in_b is the recount's, taken before buildings_step lets the dead in: report the
+            // current count (counted here, for the trace only), the recount's, and the difference.
+            let now = (0..zz.n as usize).filter(|&i| zz.alive.data[i] && i64::from(zz.b.data[i]) == tb).count() as i64;
+            let at_recount = i64::from(s.z_in_b.data[b]);
+            json!({"bld": tb, "name": emit::building_label(self, tb), "pressure": s.b_pressure.data[b],
+                   "hp": f64::from(s.b_hp.data[b]), "hold": f64::from(s.world.b.hold.data[b]),
+                   "breached": s.b_breached.data[b], "occupants": s.b_occ.data[b],
+                   "zombies_inside": now, "zombies_inside_at_recount": at_recount,
+                   "entered_after_recount": now - at_recount})
+        });
+        Ok(json!({
+            "tick": s.tick, "z": z, "alive": zz.alive.data[z],
+            "state": names.get(zz.state.data[z] as usize).copied().unwrap_or("?"),
+            "x": f64::from(zz.x.data[z]), "y": f64::from(zz.y.data[z]), "b": zz.b.data[z],
+            "floor": zz.floor.data[z], "interest": f64::from(zz.interest.data[z]),
+            "tx": f64::from(zz.tx.data[z]), "ty": f64::from(zz.ty.data[z]), "th": zz.th.data[z],
+            "lure": {"kind": snd(zz.lure_k.data[z]), "x": f64::from(zz.lure_x.data[z]),
+                     "y": f64::from(zz.lure_y.data[z]), "t": zz.lure_t.data[z], "b": zz.lure_b.data[z]},
+            "horde": zz.horde.data[z], "target": target,
+        }))
+    }
+
+    /// `world.b_tree`, built from the buildings' float32 centres when missing or out of date.
+    pub(crate) fn ensure_b_tree(&mut self) {
+        let w = &self.snap.sim.world;
+        if self.b_tree.as_ref().is_some_and(|t| t.len() == w.b.x.data.len()) {
+            return;
+        }
+        let pts = w.b.x.data.iter().zip(&w.b.y.data).map(|(&x, &y)| [f64::from(x), f64::from(y)]).collect();
+        self.b_tree = Some(crate::geo::kdtree::KdTree::new(pts));
+    }
+
     /// `n` ticks of the ported stages through `through` ("world" or "fields"), each closed as
     /// a partial tick. Reports with nothing in them are left out.
     pub fn run_ticks(&mut self, n: i64, through: &str) -> Result<Vec<StageReport>> {
@@ -247,6 +339,9 @@ impl Run {
             let mut reps = vec![self.world_stage()?];
             if k >= 1 {
                 reps.push(self.fields_stage()?);
+            }
+            if k >= 2 {
+                reps.push(self.undead_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();
@@ -414,6 +509,33 @@ fn watch_fields(r: &Run) -> Vec<(&'static str, String)> {
         ("light", stats(&s.light)),
         ("moan", stats(&s.moan)),
         ("b_gen_on", s.b_gen_on.data.iter().filter(|&&x| x).count().to_string()),
+        ("rng", format!("{:x}/{:x}", g.state, g.inc)),
+    ]
+}
+
+/// The undead-stage values a report watches, by name: the dead by state, the buildings under
+/// pressure and broken into, the hordes, and the generator.
+fn watch_undead(r: &Run) -> Vec<(&'static str, String)> {
+    let s = &r.snap.sim;
+    let z = &s.Z;
+    let n = z.n as usize;
+    let mut by_state = [0usize; 7];
+    for i in 0..n {
+        if z.alive.data[i] {
+            by_state[(z.state.data[i].clamp(0, 6)) as usize] += 1;
+        }
+    }
+    let names = ["idle", "seek", "pursue", "drift", "press", "inside", "contained"];
+    let states =
+        names.iter().zip(by_state).filter(|p| p.1 > 0).map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", ");
+    let pressed = s.b_pressure.data.iter().filter(|&&p| p > 0).count();
+    let breached = s.b_breached.data.iter().filter(|&&b| b).count();
+    let g: crate::rng::Pcg64 = s.rng.into();
+    vec![
+        ("Z.states", states),
+        ("b_pressure.buildings", pressed.to_string()),
+        ("b_breached", breached.to_string()),
+        ("hordes", s.hordes.h.0.iter().map(|(k, v)| format!("{k}:{}", v.n)).collect::<Vec<_>>().join(" ")),
         ("rng", format!("{:x}/{:x}", g.state, g.inc)),
     ]
 }

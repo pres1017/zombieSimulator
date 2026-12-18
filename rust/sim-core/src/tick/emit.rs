@@ -157,6 +157,29 @@ pub(crate) fn building_label(r: &Run, b: i64) -> String {
     }
 }
 
+/// `World.describe_place(float(x), float(y))`: "Drane", or "14 km west of Drane" (float64).
+pub(crate) fn describe_place(r: &Run, x: f64, y: f64) -> String {
+    let w = &r.snap.sim.world;
+    let mut best = 0usize;
+    let mut bd = 1e18f64;
+    for (k, tw) in w.towns.iter().enumerate() {
+        let d = (tw.x - x).hypot(tw.y - y) - tw.r;
+        if d < bd {
+            best = k;
+            bd = d;
+        }
+    }
+    let town = &w.towns[best];
+    if bd.max(0.0) < 300.0 {
+        return town.name.clone();
+    }
+    let ang = (y - town.y).atan2(x - town.x).to_degrees();
+    let dirs = ["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"];
+    let dname = dirs[(((ang + 22.5).rem_euclid(360.0)) / 45.0).floor() as usize];
+    let dist = (x - town.x).hypot(y - town.y) / 1000.0;
+    format!("{dist:.0} km {dname} of {}", town.name)
+}
+
 /// `Sim.is_night`
 pub(crate) fn is_night(r: &Run) -> bool {
     let h = r.hour();
@@ -342,7 +365,7 @@ fn quiet_buildings(r: &Run, night: bool) -> Result<Vec<bool>> {
 
 /// `Sim._people_index` + `people_in`: the living inside building b, by the per-tick index
 /// (built and stored when missing, as Python does) plus the arrivals since it was built.
-fn people_in(r: &mut Run, b: i64) -> Vec<i64> {
+pub(crate) fn people_in(r: &mut Run, b: i64) -> Vec<i64> {
     let sim = &mut r.snap.sim;
     let nb = sim.world.b.x.data.len();
     if b < 0 || b as usize >= nb {
@@ -485,8 +508,7 @@ fn dogs(r: &mut Run, g: &mut Generator, inside: &[bool]) -> Result<()> {
         let wb = &sim.world.b;
         (0..nb)
             .filter(|&b| wb.dogs.data[b] > 0)
-            // z_near: at this boundary in a tick-zero-derived state, the alias of z_cnt3
-            .filter(|&b| sim.z_cnt3.data[field::cell_of_f32(&sim.sound, wb.x.data[b], wb.y.data[b])] > 0.0)
+            .filter(|&b| super::z_near(sim).data[field::cell_of_f32(&sim.sound, wb.x.data[b], wb.y.data[b])] > 0.0)
             .collect()
     };
     if d2.is_empty() {

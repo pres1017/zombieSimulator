@@ -11,7 +11,7 @@ use crate::error::Result;
 
 /// SHA-256 over the inventory's path, kind, presence and type lines: a file written from another
 /// inventory is refused.
-pub const SCHEMA_HASH: &str = "0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58";
+pub const SCHEMA_HASH: &str = "9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1";
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The stored fields, in inventory order: (path, always present).
@@ -358,6 +358,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.b_open", true),
     ("sim.b_pressure", true),
     ("sim.b_noise_tick", true),
+    ("sim.b_scent_tick", false),
     ("sim.b_occ", true),
     ("sim.z_in_b", true),
     ("sim.b_filled", true),
@@ -371,6 +372,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim._pidx", true),
     ("sim._recent", true),
     ("sim._zidx", true),
+    ("sim._swept", false),
     ("sim.power_fail_tick", true),
     ("sim.water_fail_tick", true),
     ("sim.radio_off_tick", true),
@@ -406,6 +408,8 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.curve", true),
     ("sim.z_cnt3", true),
     ("sim.z_cnt1", true),
+    ("sim.z_near", false),
+    ("sim.z_far", false),
     ("sim.threat", true),
     ("sim.log.n", true),
     ("sim.log.counts", true),
@@ -648,8 +652,6 @@ pub const OTHERS: &[(&str, &str, bool)] = &[
     ("sim.watch.sight", "object", true),
     ("sim.light", "object", true),
     ("sim.moan", "object", true),
-    ("sim.z_near", "alias", true),
-    ("sim.z_far", "alias", true),
     ("sim._vis", "transient", true),
     ("sim.out_dir", "transient", true),
     ("sim.log", "object", true),
@@ -750,10 +752,11 @@ pub const OBJECTS: &[(&str, &str)] = &[
     ("sim.restore", "zombiesim.restore.Restore"),
 ];
 
-/// Earlier inventories whose files are still read: (schema hash, fields added since; a file
-/// with that hash must hold none of them). Any other hash is refused.
+/// Earlier inventories whose files are still read: (schema hash, fields that inventory did not
+/// store; a file with that hash must hold none of them). Any other hash is refused.
 pub const PREVIOUS_HASHES: &[(&str, &[&str])] = &[
-    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined"]),
+    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.z_near", "sim.z_far"]),
+    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.z_near", "sim.z_far"]),
 ];
 
 /// `zombiesim.sim.Sim` (the object at `sim`).
@@ -794,6 +797,7 @@ pub struct Sim {
     pub b_open: Nd<bool, 1>,
     pub b_pressure: Nd<i32, 1>,
     pub b_noise_tick: Nd<i32, 1>,
+    pub b_scent_tick: Option<Nd<i64, 1>>,
     pub b_occ: Nd<i32, 1>,
     pub z_in_b: Nd<i32, 1>,
     pub b_filled: Nd<bool, 1>,
@@ -807,6 +811,7 @@ pub struct Sim {
     pub _pidx: Option<(Nd<i64, 1>, Nd<i64, 1>,)>,
     pub _recent: Dict<i64, Vec<i64>>,
     pub _zidx: Option<(Nd<i64, 1>, Nd<i64, 1>,)>,
+    pub _swept: Option<(Nd<f32, 1>, Nd<f32, 1>,)>,
     pub power_fail_tick: i64,
     pub water_fail_tick: i64,
     pub radio_off_tick: i64,
@@ -842,6 +847,8 @@ pub struct Sim {
     pub curve: Vec<SimCurveItem>,
     pub z_cnt3: Nd<f32, 1>,
     pub z_cnt1: Nd<f32, 1>,
+    pub z_near: Option<Nd<f32, 1>>,
+    pub z_far: Option<Nd<f32, 1>>,
     pub threat: Nd<f32, 1>,
     pub log: EventLog,
     pub live_every: i64,
@@ -907,6 +914,7 @@ impl Sim {
             b_open: one(<Nd<bool, 1>>::decode(c, &format!("{at}.b_open"), 1)?),
             b_pressure: one(<Nd<i32, 1>>::decode(c, &format!("{at}.b_pressure"), 1)?),
             b_noise_tick: one(<Nd<i32, 1>>::decode(c, &format!("{at}.b_noise_tick"), 1)?),
+            b_scent_tick: if have.contains(&format!("{at}.b_scent_tick")) { Some(one(<Nd<i64, 1>>::decode(c, &format!("{at}.b_scent_tick"), 1)?)) } else { None },
             b_occ: one(<Nd<i32, 1>>::decode(c, &format!("{at}.b_occ"), 1)?),
             z_in_b: one(<Nd<i32, 1>>::decode(c, &format!("{at}.z_in_b"), 1)?),
             b_filled: one(<Nd<bool, 1>>::decode(c, &format!("{at}.b_filled"), 1)?),
@@ -920,6 +928,7 @@ impl Sim {
             _pidx: one(<Option<(Nd<i64, 1>, Nd<i64, 1>,)>>::decode(c, &format!("{at}._pidx"), 1)?),
             _recent: one(<Dict<i64, Vec<i64>>>::decode(c, &format!("{at}._recent"), 1)?),
             _zidx: one(<Option<(Nd<i64, 1>, Nd<i64, 1>,)>>::decode(c, &format!("{at}._zidx"), 1)?),
+            _swept: if have.contains(&format!("{at}._swept")) { Some(one(<(Nd<f32, 1>, Nd<f32, 1>,)>::decode(c, &format!("{at}._swept"), 1)?)) } else { None },
             power_fail_tick: one(<i64>::decode(c, &format!("{at}.power_fail_tick"), 1)?),
             water_fail_tick: one(<i64>::decode(c, &format!("{at}.water_fail_tick"), 1)?),
             radio_off_tick: one(<i64>::decode(c, &format!("{at}.radio_off_tick"), 1)?),
@@ -955,6 +964,8 @@ impl Sim {
             curve: one(<Vec<SimCurveItem>>::decode(c, &format!("{at}.curve"), 1)?),
             z_cnt3: one(<Nd<f32, 1>>::decode(c, &format!("{at}.z_cnt3"), 1)?),
             z_cnt1: one(<Nd<f32, 1>>::decode(c, &format!("{at}.z_cnt1"), 1)?),
+            z_near: if have.contains(&format!("{at}.z_near")) { Some(one(<Nd<f32, 1>>::decode(c, &format!("{at}.z_near"), 1)?)) } else { None },
+            z_far: if have.contains(&format!("{at}.z_far")) { Some(one(<Nd<f32, 1>>::decode(c, &format!("{at}.z_far"), 1)?)) } else { None },
             threat: one(<Nd<f32, 1>>::decode(c, &format!("{at}.threat"), 1)?),
             log: EventLog::decode(c, have, &format!("{at}.log"))?,
             live_every: one(<i64>::decode(c, &format!("{at}.live_every"), 1)?),
@@ -1019,6 +1030,7 @@ impl Sim {
         <Nd<bool, 1>>::encode(&[&self.b_open], o, &format!("{at}.b_open")); fields.push(format!("{at}.b_open"));
         <Nd<i32, 1>>::encode(&[&self.b_pressure], o, &format!("{at}.b_pressure")); fields.push(format!("{at}.b_pressure"));
         <Nd<i32, 1>>::encode(&[&self.b_noise_tick], o, &format!("{at}.b_noise_tick")); fields.push(format!("{at}.b_noise_tick"));
+        if let Some(v) = &self.b_scent_tick { <Nd<i64, 1>>::encode(&[v], o, &format!("{at}.b_scent_tick")); fields.push(format!("{at}.b_scent_tick")); }
         <Nd<i32, 1>>::encode(&[&self.b_occ], o, &format!("{at}.b_occ")); fields.push(format!("{at}.b_occ"));
         <Nd<i32, 1>>::encode(&[&self.z_in_b], o, &format!("{at}.z_in_b")); fields.push(format!("{at}.z_in_b"));
         <Nd<bool, 1>>::encode(&[&self.b_filled], o, &format!("{at}.b_filled")); fields.push(format!("{at}.b_filled"));
@@ -1032,6 +1044,7 @@ impl Sim {
         <Option<(Nd<i64, 1>, Nd<i64, 1>,)>>::encode(&[&self._pidx], o, &format!("{at}._pidx")); fields.push(format!("{at}._pidx"));
         <Dict<i64, Vec<i64>>>::encode(&[&self._recent], o, &format!("{at}._recent")); fields.push(format!("{at}._recent"));
         <Option<(Nd<i64, 1>, Nd<i64, 1>,)>>::encode(&[&self._zidx], o, &format!("{at}._zidx")); fields.push(format!("{at}._zidx"));
+        if let Some(v) = &self._swept { <(Nd<f32, 1>, Nd<f32, 1>,)>::encode(&[v], o, &format!("{at}._swept")); fields.push(format!("{at}._swept")); }
         <i64>::encode(&[&self.power_fail_tick], o, &format!("{at}.power_fail_tick")); fields.push(format!("{at}.power_fail_tick"));
         <i64>::encode(&[&self.water_fail_tick], o, &format!("{at}.water_fail_tick")); fields.push(format!("{at}.water_fail_tick"));
         <i64>::encode(&[&self.radio_off_tick], o, &format!("{at}.radio_off_tick")); fields.push(format!("{at}.radio_off_tick"));
@@ -1067,6 +1080,8 @@ impl Sim {
         <Vec<SimCurveItem>>::encode(&[&self.curve], o, &format!("{at}.curve")); fields.push(format!("{at}.curve"));
         <Nd<f32, 1>>::encode(&[&self.z_cnt3], o, &format!("{at}.z_cnt3")); fields.push(format!("{at}.z_cnt3"));
         <Nd<f32, 1>>::encode(&[&self.z_cnt1], o, &format!("{at}.z_cnt1")); fields.push(format!("{at}.z_cnt1"));
+        if let Some(v) = &self.z_near { <Nd<f32, 1>>::encode(&[v], o, &format!("{at}.z_near")); fields.push(format!("{at}.z_near")); }
+        if let Some(v) = &self.z_far { <Nd<f32, 1>>::encode(&[v], o, &format!("{at}.z_far")); fields.push(format!("{at}.z_far")); }
         <Nd<f32, 1>>::encode(&[&self.threat], o, &format!("{at}.threat")); fields.push(format!("{at}.threat"));
         self.log.encode(o, &format!("{at}.log"), fields);
         <i64>::encode(&[&self.live_every], o, &format!("{at}.live_every")); fields.push(format!("{at}.live_every"));
@@ -4719,6 +4734,7 @@ pub fn check_rules(s: &Sim) -> Result<()> {
     check_shape("sim.b_open", s.b_open.extents(), &[(s.world.n_b as i64)])?;
     check_shape("sim.b_pressure", s.b_pressure.extents(), &[(s.world.n_b as i64)])?;
     check_shape("sim.b_noise_tick", s.b_noise_tick.extents(), &[(s.world.n_b as i64)])?;
+    if let Some(x0) = &s.b_scent_tick { check_shape("sim.b_scent_tick", x0.extents(), &[(s.world.n_b as i64)])?; }
     check_shape("sim.b_occ", s.b_occ.extents(), &[(s.world.n_b as i64)])?;
     check_shape("sim.z_in_b", s.z_in_b.extents(), &[(s.world.n_b as i64)])?;
     check_shape("sim.b_filled", s.b_filled.extents(), &[(s.world.n_b as i64)])?;
@@ -4738,6 +4754,8 @@ pub fn check_rules(s: &Sim) -> Result<()> {
     check_shape("sim.threats_today", s.threats_today.extents(), &[(s.H.n as i64)])?;
     check_shape("sim.z_cnt3", s.z_cnt3.extents(), &[(s.sound.nx as i64) * (s.sound.ny as i64)])?;
     check_shape("sim.z_cnt1", s.z_cnt1.extents(), &[(s.sound.nx as i64) * (s.sound.ny as i64)])?;
+    if let Some(x0) = &s.z_near { check_shape("sim.z_near", x0.extents(), &[(s.sound.nx as i64) * (s.sound.ny as i64)])?; }
+    if let Some(x0) = &s.z_far { check_shape("sim.z_far", x0.extents(), &[(s.sound.nx as i64) * (s.sound.ny as i64)])?; }
     check_shape("sim.threat", s.threat.extents(), &[(s.H.n as i64)])?;
     check_shape("sim.scarcity.ration", s.scarcity.ration.extents(), &[(s.H.n as i64)])?;
     check_shape("sim.scarcity.ration_g", s.scarcity.ration_g.extents(), &[(s.H.n as i64)])?;

@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "phase3"))
@@ -29,7 +32,16 @@ import tickzero as tz  # noqa: E402
 def set_path(sim, dotted: str, value) -> None:
     """Set a state value by dotted path (attributes, or keys of a dict such as world.b). An array
     is set in place so its aliases follow (z_near is z_cnt3 at tick zero): a scalar fills it, a
-    list sets its first len(list) entries."""
+    list sets its first len(list) entries; "path@[i, j]" sets entries i and j."""
+    if "@" in dotted:
+        # "sim.H.mode@[3, 17]": set those entries of an array (one value, or one per entry)
+        path, at = dotted.split("@", 1)
+        parts = path.split(".")
+        obj = sim
+        for p in parts[1:]:
+            obj = obj[p] if isinstance(obj, dict) else getattr(obj, p)
+        obj[json.loads(at)] = value
+        return
     parts = dotted.split(".")
     assert parts[0] == "sim", dotted
     obj = sim
@@ -51,7 +63,7 @@ def set_path(sim, dotted: str, value) -> None:
         setattr(obj, last, value)
 
 
-STAGES = ["world", "fields"]
+STAGES = ["world", "fields", "undead"]
 
 
 def fields(sim) -> None:
@@ -83,6 +95,27 @@ def fields(sim) -> None:
 #    formed once, leader and followers unchanged. Someone only told by the family is aware from
 #    that tick (aware_tick) without the direct effects.
 
+#
+# C3 adds two more:
+#
+# 3. zombies.py gets libm transcendental functions (`_LibmNumpy`, below).
+# 4. Entry through a breach takes only the dead still pressing on a valid target (Preston's C3
+#    review, P1). In the pinned engine the candidates are picked by the target each presser had
+#    before the stale drop, so one that just gave up (now idle, tb = -1) could "enter" building -1
+#    and appear at the last building. A dropped zombie stays idle outside, where it stood; the
+#    per-building cap applies to the rest. `--pinned-entry` runs the engine's own line instead (the
+#    historical control).
+# 5. A pursuer follows its quarry into a building only where it could have seen it go in: within
+#    the distance at which it would still track it outdoors (3 x sight_m_day). In the pinned
+#    `_update_pursuers` any living target indoors sends the pursuer to that building's exact
+#    coordinates from any distance (Preston's C3 re-review, P2). A distant pursuer now walks to
+#    where it last saw its quarry, as when it loses one outdoors. `--pinned-pursuit` runs the
+#    engine's own line (the historical control).
+
+PURSUIT_OLD = "    ins = pu[inside]\n"
+PURSUIT_NEW = "    inside = inside & (d < lose)\n    ins = pu[inside]\n"
+ENTRY_OLD = "cand = press[emask[tb]]"
+ENTRY_NEW = "cand = press[emask[tb] & (Z.state[press] == Z_PRESS) & (Z.tb[press] >= 0)]"
 POW_OLD = "fall = np.clip(1.0 - dd / r, 0.0, 1.0) ** self.falloff"
 POW_NEW = "fall = (np.clip(1.0 - dd / r, 0.0, 1.0).astype(np.float64) ** self.falloff).astype(np.float32)"
 _TOLD: dict[int, int] = {}        # resident -> tick the family told them (not yet warned directly)
@@ -105,7 +138,68 @@ def patch_engine() -> None:
     sound.Field.build = ns["build"]
     sim_mod.Sim._make_aware = _make_aware
     sim_mod.Sim._family_group = _family_group
+    from zombiesim import zombies
+    zombies.np = _LibmNumpy()
+    src = textwrap.dedent(inspect.getsource(zombies.buildings_step))
+    if src.count(ENTRY_OLD) != 1:
+        raise SystemExit("c1_python: buildings_step no longer has the entry line this harness corrects")
+    ns = {}
+    exec(compile(src.replace(ENTRY_OLD, ENTRY_NEW), zombies.__file__, "exec"), vars(zombies), ns)
+    _ENTRY["pinned"] = zombies.buildings_step
+    _ENTRY["corrected"] = ns["buildings_step"]
+    src = textwrap.dedent(inspect.getsource(zombies._update_pursuers))
+    if src.count(PURSUIT_OLD) != 1:
+        raise SystemExit("c1_python: _update_pursuers no longer has the line this harness corrects")
+    ns = {}
+    exec(compile(src.replace(PURSUIT_OLD, PURSUIT_NEW), zombies.__file__, "exec"), vars(zombies), ns)
+    _PURSUIT["pinned"] = zombies._update_pursuers
+    _PURSUIT["corrected"] = ns["_update_pursuers"]
     _PATCHED = True
+
+
+_ENTRY: dict = {}
+_PURSUIT: dict = {}
+
+
+def use_entry(pinned: bool, pinned_pursuit: bool = False) -> None:
+    """Run the corrected entry and pursuit (default) or the pinned engine's own (historical controls)."""
+    from zombiesim import zombies
+    zombies.buildings_step = _ENTRY["pinned" if pinned else "corrected"]
+    zombies._update_pursuers = _PURSUIT["pinned" if pinned_pursuit else "corrected"]
+
+
+class _LibmNumpy:
+    """numpy for zombies.py, with its transcendental functions taken from the C library (C3).
+
+    numpy's SIMD float64 exp, float32 arctan2 and float32 power are not correctly rounded and
+    differ by CPU (on an AVX-512 machine np.exp differs from libm's exp in ~5% of float64 inputs,
+    float32 arctan2 by up to 3 ulp). The harness takes float64 exp from libm, and float32 arctan2
+    and power in float64 rounded once to float32, as the Rust engine does, so that the comparisons
+    can stay exact. Everything else is numpy's own."""
+
+    def __getattr__(self, k):
+        return getattr(np, k)
+
+    @staticmethod
+    def exp(x):
+        x = np.asarray(x)
+        if x.dtype != np.float64:
+            return np.exp(x)
+        return np.frompyfunc(math.exp, 1, 1)(x).astype(np.float64) if x.ndim else np.float64(math.exp(float(x)))
+
+    @staticmethod
+    def arctan2(y, x):
+        y, x = np.asarray(y), np.asarray(x)
+        if y.dtype != np.float32 or x.dtype != np.float32:
+            return np.arctan2(y, x)
+        return np.frompyfunc(math.atan2, 2, 1)(y.astype(np.float64), x.astype(np.float64)).astype(np.float64).astype(np.float32)
+
+    @staticmethod
+    def power(b, e):
+        b = np.asarray(b)
+        if b.dtype != np.float32 or not isinstance(e, float):
+            return np.power(b, e)
+        return np.frompyfunc(math.pow, 2, 1)(b.astype(np.float64), e).astype(np.float64).astype(np.float32)
 
 
 def _make_aware(self, i: int, how: str) -> None:
@@ -153,13 +247,30 @@ def _family_group(self, i: int) -> None:
         self.social.new_group("family", leader, here, base_b=int(H.b[i]))
 
 
-def run(path: str, ticks: int, patch: dict, through: str = "world") -> tuple:
+def undead(sim) -> None:
+    """Sim.step from zombies.step up to _recount_occupancy (C3)."""
+    from zombiesim import zombies
+    zombies.step(sim)
+    if sim.tick % 12 == 9:
+        zombies.sweep_walls(sim)
+    sim.specials.step()
+    sim._recount_zombies()
+    zombies.buildings_step(sim)
+    sim.hordes.step()
+
+
+def run(path: str, ticks: int, patch: dict, through: str = "world", pinned_entry: bool = False,
+        pinned_pursuit: bool = False) -> tuple:
     if ticks < 0:
         raise SystemExit("--ticks must be 0 or more")
     k = STAGES.index(through)
     head, sim = ex.restore(path)
     patch_engine()          # after the restore, which imports the engine
+    use_entry(pinned_entry, pinned_pursuit)
     for key, v in patch.items():
+        # JSON keys are strings: a dict keyed by ids (specials.rec) gets its int keys back
+        if isinstance(v, dict) and v and all(str(x).lstrip("-").isdigit() for x in v):
+            v = {int(x): y for x, y in v.items()}
         set_path(sim, key, v)
     with ex.capture_events() as got:
         for _ in range(ticks):
@@ -168,6 +279,8 @@ def run(path: str, ticks: int, patch: dict, through: str = "world") -> tuple:
             sim._world_events()
             if k >= 1:
                 fields(sim)
+            if k >= 2:
+                undead(sim)
             sim.tick += 1
     return head, sim, list(got)
 
@@ -176,11 +289,16 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("start")
     ap.add_argument("--ticks", type=int, required=True)
-    ap.add_argument("--patch", default="{}", help="JSON object: dotted state path -> value, set after the restore")
+    ap.add_argument("--patch", default="{}", help="JSON object: dotted state path -> value, set after the restore (@FILE: read it from FILE)")
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--through", default="world", choices=STAGES, help="the last stage run each tick")
+    ap.add_argument("--pinned-entry", action="store_true",
+                    help="historical control: the pinned engine's breach entry, without the C3 correction")
+    ap.add_argument("--pinned-pursuit", action="store_true",
+                    help="historical control: the pinned engine's pursuit indoors, without the C3 correction")
     a = ap.parse_args(argv)
-    head, sim, got = run(a.start, a.ticks, json.loads(a.patch), a.through)
+    pj = Path(a.patch[1:]).read_text() if a.patch.startswith("@") else a.patch
+    head, sim, got = run(a.start, a.ticks, json.loads(pj), a.through, a.pinned_entry, a.pinned_pursuit)
     prov = tz.use_engine(None)
     pv = head.get("provenance", {})
     cap = {"scenario": pv.get("scenario", "c1"), "config_path": pv.get("config_path"),

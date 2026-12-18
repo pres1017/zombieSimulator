@@ -847,10 +847,11 @@ fn cmd_start(args: &[String]) -> Result<u8, String> {
     Ok(if bad.is_empty() && sbad.is_empty() && cbad.is_empty() && zbad.is_empty() && roundtrip { 0 } else { 1 })
 }
 
-/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields] [--quiet]`: the stage
-/// harness. Runs the ported stages of `Sim.step` in order up to `--through` (default `world`,
-/// C1: the scratch reset and `_world_events`; `fields`, C2: also `_emit` and the sound, light
-/// and moan fields) on a tick-zero snapshot, advancing the clock where `Sim.step` does; the
+/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead] [--quiet]`: the
+/// stage harness. Runs the ported stages of `Sim.step` in order up to `--through` (default
+/// `world`, C1: the scratch reset and `_world_events`; `fields`, C2: also `_emit` and the sound,
+/// light and moan fields; `undead`, C3: also the dead, the wall sweep, specials, the recount,
+/// building pressure and hordes) on a tick-zero snapshot, advancing the clock where `Sim.step` does; the
 /// output records the ticks as partial. Prints the per-tick stage reports with per-stage
 /// times, hashes and timings.
 fn cmd_step(args: &[String]) -> Result<u8, String> {
@@ -883,6 +884,12 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
         return Err("step: --trace-person needs --through fields".into());
     }
     let mut traces = vec![];
+    // --trace-zombie Z: one of the undead after each undead stage (what lured it, where it went)
+    let trace_z: Option<usize> = a.num("trace-zombie")?;
+    if trace_z.is_some() && k < 2 {
+        return Err("step: --trace-zombie needs --through undead".into());
+    }
+    let mut ztraces = vec![];
     for _ in 0..ticks {
         let ts = Instant::now();
         let r = run.world_stage().map_err(|e| e.to_string())?;
@@ -903,6 +910,14 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
                 if t["reaching"].as_u64().unwrap_or(0) > 0 {
                     traces.push(t);
                 }
+            }
+        }
+        if k >= 2 {
+            let ts = Instant::now();
+            rs.push(run.undead_stage().map_err(|e| e.to_string())?);
+            stage_s[2] += ts.elapsed().as_secs_f64();
+            if let Some(z) = trace_z {
+                ztraces.push(run.zombie_trace(z).map_err(|e| e.to_string())?);
             }
         }
         reports.extend(rs.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
@@ -935,6 +950,9 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     }
     if trace_p.is_some() {
         v.insert("sound_trace".into(), json!(traces));
+    }
+    if trace_z.is_some() {
+        v.insert("zombie_trace".into(), json!(ztraces));
     }
     if !quiet {
         let rs: Vec<Value> = reports

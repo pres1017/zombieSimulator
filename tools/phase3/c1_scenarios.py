@@ -120,7 +120,11 @@ def run(name: str, zsim: str, out: Path, map_: str, seed: int | None, table: dic
         raise SystemExit(f"{name}: start violations {st['violations']}")
     py = sys.executable
     inp = out / f"{pre}-input.zsfx"
-    sh([py, "tools/phase3/c1_python.py", str(start), "--ticks", "0", "--patch", json.dumps(patch), "-o", str(inp)])
+    pj = json.dumps(patch)
+    if len(pj) > 50_000:            # too long for a command line: pass it in a file
+        (out / f"{pre}-patch.json").write_text(pj)
+        pj = "@" + str(out / f"{pre}-patch.json")
+    sh([py, "tools/phase3/c1_python.py", str(start), "--ticks", "0", "--patch", pj, "-o", str(inp)])
     t = time.time()
     p = json.loads(sh([py, "tools/phase3/c1_python.py", str(inp), "--ticks", str(ticks), "--through", through,
                        "-o", str(out / f"{pre}-py.zsfx")]))

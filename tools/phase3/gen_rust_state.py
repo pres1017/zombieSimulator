@@ -189,11 +189,11 @@ class Gen:
         consts += [f'    ("{p}", "{c}"),' for p, c in objs.items()]
         consts += ["];", ""]
         tz.check_previous(self.fields)
-        consts += ["/// Earlier inventories whose files are still read: (schema hash, fields added since; a file",
-                   "/// with that hash must hold none of them). Any other hash is refused.",
+        consts += ["/// Earlier inventories whose files are still read: (schema hash, fields that inventory did not",
+                   "/// store; a file with that hash must hold none of them). Any other hash is refused.",
                    "pub const PREVIOUS_HASHES: &[(&str, &[&str])] = &["]
-        consts += [f'    ("{h}", &[{", ".join(chr(34) + p + chr(34) for p in added)}]),'
-                   for h, added in tz.PREVIOUS_HASHES.items()]
+        consts += [f'    ("{h}", &[{", ".join(chr(34) + p + chr(34) for p in tz.absent_in(h))}]),'
+                   for h in tz.PREVIOUS_HASHES]
         consts += ["];", ""]
         return "\n".join([head, *consts, *reversed(bodies), *self.items, self.rules()]) + "\n"
 
