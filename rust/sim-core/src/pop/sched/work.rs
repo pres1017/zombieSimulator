@@ -481,8 +481,7 @@ pub fn jobs(
         sched.stats.essential_absent.push("water_plant".into());
     }
     // ---- school and childcare staff
-    for c in 0..sched.campuses.len() {
-        let cp = &sched.campuses[c];
+    for cp in &sched.campuses {
         let e = cp.enrolled;
         if e == 0 {
             continue;
