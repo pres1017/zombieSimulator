@@ -1,6 +1,6 @@
-//! B3b.1 and B3b.2: two fresh `zsim population` processes on the same inputs agree on every
-//! logical output (timings excluded), residents and weekly schedules alike, and write identical
-//! population files apart from the run block.
+//! B3b.1-B3b.3: two fresh `zsim population` processes on the same inputs agree on every
+//! logical output (timings excluded), residents, weekly schedules and the starting cast alike,
+//! and write identical population files apart from the run block.
 
 use std::path::Path;
 use std::process::Command;
@@ -33,7 +33,7 @@ fn run(seed: &str, out: &Path) -> Value {
 }
 
 #[test]
-fn two_processes_build_the_same_people_and_weeks() {
+fn two_processes_build_the_same_people_weeks_and_start() {
     let dir = std::env::temp_dir().join(format!("zsim-pop-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (fa, fb, fc) = (dir.join("a.zsfx"), dir.join("b.zsfx"), dir.join("c.zsfx"));
@@ -43,14 +43,16 @@ fn two_processes_build_the_same_people_and_weeks() {
     assert_eq!(a["violations"], 0);
     assert_eq!(a["schedule_violations"], 0);
     assert_eq!(a["schedule"]["care"]["unresolved_steps"], 0);
+    assert_eq!(a["cast_violations"], 0);
     let strip = |p: &Path| {
-        let (x, s) = sim_core::pop::file::decode_with(std::fs::read(p).unwrap()).unwrap();
-        assert!(s.is_some());
-        sim_core::pop::file::encode_with(&x, s.as_ref(), None)
+        let (x, s, c) = sim_core::pop::file::decode_full(std::fs::read(p).unwrap()).unwrap();
+        assert!(s.is_some() && c.is_some());
+        sim_core::pop::file::encode_full(&x, s.as_ref(), c.as_ref(), None)
     };
     assert_eq!(strip(&fa), strip(&fb));
     let c = run("12", &fc);
     assert_ne!(a["structure_sha256"], c["structure_sha256"]);
     assert_ne!(a["schedule_sha256"], c["schedule_sha256"]);
+    assert_ne!(a["cast_sha256"], c["cast_sha256"]);
     std::fs::remove_dir_all(&dir).ok();
 }
