@@ -7,8 +7,8 @@ Each scenario runs the world and field stages (`--through fields`) in both engin
 input (tools/phase3/c1_scenarios.py does the plumbing). The results must be the same state, field
 for field and event for event. The reference harness carries two documented, deliberate
 differences from the pinned engine, both also in Rust (tools/phase3/c1_python.py): the fields'
-falloff power is correctly rounded (numpy's SIMD float32 power lands 1 or 2 ulp off depending on
-the CPU), and the dog's warning reaches every resident inside directly. Exit 0 when every scenario
+falloff power is taken in float64 and rounded once (numpy's SIMD float32 power lands 1 or 2 ulp
+off depending on the CPU; agreement is shown on the platforms tested, not assumed elsewhere), and the dog's warning reaches every resident inside directly. Exit 0 when every scenario
 passes.
 """
 from __future__ import annotations

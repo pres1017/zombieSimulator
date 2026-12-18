@@ -8,12 +8,14 @@ moans. It also ports the dog's warning, which wakes and alerts the people inside
 forms family groups. Zombies, perception, decisions, movement, UI and persistence are later
 stages and are not touched.
 
-Result: on controlled inputs the Rust stage and the Python reference reach the **same state,
+Result: on controlled inputs the Rust stage and the Python reference harness reach the **same state,
 field for field, with the same events and the same generator state**, compared exactly with no
 tolerance, in all 11 scenarios on the small county, East Navarro and Navarro, and in 5 scenarios
-on Navarro seeds 2 and 7 (43 of 43). The reference harness carries two deliberate, documented
-changes to the pinned engine, both also in Rust (section 4): a correctly rounded falloff power, and
-a dog warning that reaches every resident inside directly.
+on Navarro seeds 2 and 7 (43 of 43), on the platforms tested (the development container and CI's
+Linux x86-64 runners). The exact matches are against the **adapted** reference harness, not the
+pinned engine as it stands: it carries two deliberate, documented changes, both also in Rust
+(section 4): the falloff power taken in float64 and rounded once, and a dog warning that reaches
+every resident inside directly.
 
 | | |
 |---|---|
@@ -182,12 +184,15 @@ Both are in Rust and in the Python reference harness (`tools/phase3/c1_python.py
 the engine at run time and refuses to run if the line it replaces has changed), so the comparisons
 stay exact.
 
-**The falloff power is correctly rounded.** numpy computes `clip(1 - d/r, 0, 1) ** falloff` on
+**The falloff power is taken in float64 and rounded once.** numpy computes `clip(1 - d/r, 0, 1) ** falloff` on
 float32 with a SIMD power routine that is not correctly rounded, and how far it lands depends on
 the CPU: 1 ulp off on the development machine, 2 ulp on CI's runners (the first CI run of this PR
-failed on exactly that). Rust and the harness take the power in float64 and round once to float32,
-the correctly rounded value, identical on every machine (`test_the_harness_takes_the_correctly_
-rounded_falloff_power`). A level moves by at most a few parts in 10^7, far below any threshold the
+failed on exactly that). Rust and the harness take the power in float64 and round once to float32
+(`test_the_harness_takes_the_correctly_rounded_falloff_power`). The two agree on the platforms
+tested. This is not a guarantee everywhere: the float64 `pow` of each platform's libm (and Rust's
+`powf`, which calls it) is not required to be correctly rounded either, so a new platform (a phone's
+libm, say) can differ in the last bit. Agreement on a new platform has to be shown by running these
+scenarios there, not assumed. A level moves by at most a few parts in 10^7, far below any threshold the
 listeners use (`hear_threshold` 0.05).
 
 **Each warned resident hears the dog** (Preston's review, P1). In the engine `_make_aware` returns

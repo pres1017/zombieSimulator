@@ -73,8 +73,8 @@ def fields(sim) -> None:
 #
 # 1. The fields' falloff `clip(1 - d/r, 0, 1) ** falloff` on float32: numpy's SIMD float32 power is
 #    not correctly rounded, and how far it lands depends on the CPU (1 ulp on one machine, 2 on
-#    CI's). Here, as in Rust, the power is taken in float64 and rounded once to float32, the
-#    correctly rounded value, the same on every machine.
+#    CI's). Here, as in Rust, the power is taken in float64 and rounded once to float32; the two
+#    agree on the platforms tested (libm pow is not guaranteed correctly rounded everywhere).
 # 2. The dog's warning reaches every resident inside directly (Preston's C2 review, P1). In the
 #    engine `_make_aware` returns for anyone already aware, and `_family_group` marks the whole
 #    household aware when the first of them learns, so of two housemates who hear the same dog only
