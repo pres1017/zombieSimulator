@@ -145,7 +145,9 @@ admission tick), `start.v2.until.{person, tick}` (exception ends) and the ordina
 under `start.v2.ordinary.` (`H.*`, `schedule.*`, read back through a column alias).
 
 `-o` and `--native` must name different files (also through `./`, `..`, symlinks or hard
-links); the same file is refused before anything is written. Each file is checked as read back
+links); the same file is refused before anything is written, and so is an output that is a
+symlink to nothing (writing the other output could bring it to life). After both writes the
+tick-zero file is read once more and must still hash as written. Each file is checked as read back
 from disk: its SHA-256 against the one printed, the tick-zero file decoded and compared, the
 companion decoded and compared (roster structure, plans, cast, native facts). The companion's
 `tickzero_sha256` is the SHA-256 of the tick-zero file as written (tested).

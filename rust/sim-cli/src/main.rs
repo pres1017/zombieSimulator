@@ -701,6 +701,13 @@ fn cmd_start(args: &[String]) -> Result<u8, String> {
             s => return Err(format!("start: unknown argument {s:?}")),
         }
     }
+    // an output that is a symlink to nothing could become the other output once that is written
+    for o in out.iter().chain(&native_out) {
+        let p = std::path::Path::new(o);
+        if p.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) && p.metadata().is_err() {
+            return Err(format!("start: {o} is a symlink to nothing; name the file itself (nothing written)"));
+        }
+    }
     if let (Some(a), Some(b)) = (&out, &native_out) {
         if same_destination(a, b) {
             return Err(format!("start: -o and --native name the same file ({a}, {b}); nothing written"));
@@ -783,7 +790,12 @@ fn cmd_start(args: &[String]) -> Result<u8, String> {
             }
             Err(_) => false,
         };
-    let roundtrip = tz_ok && native_ok;
+    // the snapshot is still what was written once the companion is written too
+    let tz_kept = match &out {
+        Some(o) => std::fs::read(o).is_ok_and(|b| sim_core::sha256::hex(&b) == tz_sha),
+        None => true,
+    };
+    let roundtrip = tz_ok && native_ok && tz_kept;
     let span = measure::since(m0);
     let mut v = Map::new();
     v.insert("tickzero_sha256".into(), json!(tz_sha));

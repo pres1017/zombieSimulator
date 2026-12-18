@@ -103,3 +103,32 @@ fn the_companion_names_the_written_snapshot() {
     assert_eq!(v["native_sha256"], sim_core::sha256::hex(&std::fs::read(&nat).unwrap()).as_str());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A symlink to a file that does not exist yet, named as one output while its target is the
+/// other, is refused in either order before anything is written: the target stays absent and
+/// the link unchanged.
+#[cfg(unix)]
+#[test]
+fn a_dangling_symlink_output_is_refused() {
+    let dir = std::env::temp_dir().join(format!("zsim-link-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (run, link) = (dir.join("run.zsfx"), dir.join("native.link"));
+    std::os::unix::fs::symlink("run.zsfx", &link).unwrap();
+    for (o, n) in [(&run, &link), (&link, &run)] {
+        let out = zsim_start(&["-o".as_ref(), o.as_os_str(), "--native".as_ref(), n.as_os_str()]);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("symlink to nothing"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!run.exists());
+        assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("run.zsfx"));
+    }
+    // a live link to the other output is the same file
+    std::fs::write(&run, b"sentinel").unwrap();
+    let out = zsim_start(&["-o".as_ref(), run.as_os_str(), "--native".as_ref(), link.as_os_str()]);
+    assert!(!out.status.success());
+    assert_eq!(std::fs::read(&run).unwrap(), b"sentinel");
+    std::fs::remove_dir_all(&dir).ok();
+}
