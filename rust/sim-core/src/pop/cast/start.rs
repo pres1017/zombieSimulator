@@ -50,7 +50,6 @@ pub fn admit(
         if p.age >= prof.patient_min_age
             && !staff(j)
             && j != J_DEPUTY
-            && p.age >= 10
             && !pop.households[p.household as usize].communal()
         {
             cands.push((-f64::from(p.age) + g.uniform(0.0, 40.0)?, p.id));
@@ -177,8 +176,12 @@ pub fn place(
     }
     let mut road: Option<KdTree> = None;
     let mut out: Vec<Option<Place0>> = vec![None; n];
-    let supervised =
-        |id: usize| needs_supervision(sp, pop.people[id].age, minute) && link_at(s, id as u32, minute).is_some();
+    // patients are always placed as patients (pass 1), whatever their age
+    let supervised = |id: usize| {
+        needs_supervision(sp, pop.people[id].age, minute)
+            && link_at(s, id as u32, minute).is_some()
+            && !s.plans[id].block_at(minute).is_some_and(|b| b.doing == Doing::Hospital)
+    };
     let jitter = |g: &mut Generator, b: i32, r: f64| -> Result<(f32, f32)> {
         let (bx, by) = (f64::from(world.b.x.data[b as usize]), f64::from(world.b.y.data[b as usize]));
         Ok(((bx + g.uniform(-r, r)?) as f32, (by + g.uniform(-r, r)?) as f32))

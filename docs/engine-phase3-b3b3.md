@@ -53,8 +53,9 @@ renaming anyone leaves the cast hash unchanged (tested).
 ## The start
 
 1. **Weekday and hour.** `run.start_day_of_week` and `run.start_hour` give one minute of the week
-   (default Friday 20:00), applied once and stored with the cast.
-2. **Hospital stays, once.** Inpatients are adults 40+ outside the hospital staff and deputies,
+   (default Friday 20:00), truncated to its minute (23.999 is 23:59), applied once and stored
+   with the cast.
+2. **Hospital stays, once.** Inpatients are adults 40+ (`cast.patient_min_age`, never below 16) outside the hospital staff and deputies,
    ordered by `-age + U(0, 40)` as in Python; they were admitted up to three days ago and stay half
    a day to four more days. Emergency patients are the next candidates under 75, in for a few
    hours. With an outbreak, patient zero is a man aged 25-60 outside the hospital staff, brought
@@ -101,32 +102,52 @@ outbreak; and the lake rule recomputed. Negative controls flip one fact each.
 
 | map | seed | start | at home | out | on road | inpatients/ER/pz | inpatient floors | visitors | vehicles (per home) | no car | one shared car | cars away | rides | cast ms | total s | peak MiB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| small | 1 | Fri 20:00 | 9,317 | 641 | 0 | 16/3/yes | 1:5 2:2 3:9 | 9 | 4,795 (1.35) | 127 | 1,031 | 292 | 12 | 23 | 0.16 | 20 |
-| small | 1 | Wed 10:30 | 5,027 | 4,935 | 445 | 16/3/yes | same | 8 | 4,795 | 127 | 1,031 | 1,188 | 191 | 24 | 0.17 | 20 |
-| east | 1 | Fri 20:00 | 8,570 | 313 | 0 | 14/2/yes | 1:14 | 9 | 4,302 (1.35) | 124 | 927 | 197 | 14 | 21 | 0.14 | 22 |
-| east | 1 | Wed 10:30 | 3,955 | 4,939 | 640 | 14/2/yes | 1:14 | 8 | 4,302 | 124 | 927 | 1,939 | 556 | 24 | 0.15 | 22 |
-| navarro | 1 | Fri 20:00 | 54,426 | 2,592 | 0 | 95/16/yes | 1:54 2:41 | 14 | 27,574 (1.35) | 797 | 5,900 | 2,000 | 111 | 158 | 1.21 | 79 |
-| navarro | 1 | Wed 10:30 | 25,185 | 31,870 | 2,313 | 95/16/yes | 1:54 2:41 | 10 | 27,574 | 797 | 5,900 | 13,222 | 3,594 | 165 | 1.13 | 79 |
+| small | 1 | Fri 20:00 | 9,317 | 641 | 0 | 16/3/yes | 1:5 2:2 3:9 | 9 | 4,694 (1.32) | 232 | 930 | 283 | 21 | 23 | 0.16 | 20 |
+| small | 1 | Wed 10:30 | 5,027 | 4,935 | 445 | 16/3/yes | same | 8 | 4,694 | 232 | 930 | 1,150 | 229 | 23 | 0.16 | 20 |
+| east | 1 | Fri 20:00 | 8,570 | 313 | 0 | 14/2/yes | 1:14 | 9 | 4,186 (1.31) | 238 | 818 | 199 | 12 | 23 | 0.15 | 22 |
+| east | 1 | Wed 10:30 | 3,955 | 4,939 | 640 | 14/2/yes | 1:14 | 8 | 4,186 | 238 | 818 | 1,884 | 611 | 22 | 0.14 | 22 |
+| navarro | 1 | Fri 20:00 | 54,426 | 2,592 | 0 | 95/16/yes | 1:54 2:41 | 14 | 26,823 (1.31) | 1,464 | 5,285 | 1,934 | 177 | 167 | 1.16 | 79 |
+| navarro | 1 | Wed 10:30 | 25,185 | 31,870 | 2,313 | 95/16/yes | 1:54 2:41 | 10 | 26,823 | 1,464 | 5,285 | 12,751 | 4,065 | 170 | 1.15 | 79 |
 
 Navarro, seeds 1, 2, 3, 4, 5, 6, 7, 8, 11 and 42 at Friday 20:00 (mean [min, max]): 54,407 at
 home [54,379, 54,426], 2,592 at work; median distance from home of those away 3.05 km [2.97,
-3.17]; asleep 0.109; inpatients 95, emergency 16, visitors 15.3 [11, 23]; vehicles 1.35 per
-household, 835 households without one [766, 878] (4.1%), 5,899 sharing one car; homes with guns
-8,098, guns carried 1,665 (deputies included); food 12.7 person-days per person (median); chronic
-share of 60+ 0.349; veterans 1,995; marina known 2,645; cast 168 ms [156, 195] plus 14 ms of
-checks; whole `zsim population` run 1.18 s [1.10, 1.26]; peak RSS 78.8 MiB (B3b.2: 70.6).
+3.17]; asleep 0.109; inpatients 95, emergency 16, visitors 15.3 [11, 23]; vehicles 1.32 per
+household, 1,442 households without one [1,383, 1,489] (7.1%), 5,288 sharing one car; homes with
+guns 8,113, guns carried 1,663 (deputies included); food 12.7 person-days per person (median);
+chronic share of 60+ 0.349; veterans 1,995; marina known 2,645; cast 177 ms [157, 201] plus 16 ms
+of checks; whole `zsim population` run 1.23 s [1.10, 1.44]; peak RSS 78.9 MiB (B3b.2: 70.6).
 Seeds 19, 73 and 211 are held out for the final B3b review.
 
 **Rare cases** (sum over the ten Navarro runs): 733 children with a neighbor or relative at the
 start (night-shift parents); 50 patients who looked after a child before their stay (their
 households were re-planned; 0 relief hires were needed for required posts); 1 visitor refused
-because of work or care; 1,077 drivers who got a ride; 2,151 semis kept by trucker households;
+because of work or care; 1,874 drivers who got a ride; 2,048 semis kept by trucker households;
 nobody on the road on a Friday night (2,313 on the Wednesday-morning run); patient zero chosen in
 every run.
 
-The summary includes one fixed-seed family per map (the review sampler's two-guardian pick)
-at both start times, with relationships, jobs, places, the adult responsible for each child,
-distances from home, the cars and the home's stocks.
+One fixed-seed family per map (the review sampler's two-guardian pick) at both start times,
+with relationships, jobs, places, the adult responsible for each child, distances from home, the
+cars and the home's stocks, is in [engine-phase3-b3b3-families.md](engine-phase3-b3b3-families.md).
+
+## Review fixes (PR 10, review 6405091503)
+
+1. **Equipment follows the reconciled plans.** Admissions are chosen first (stream 7, reading
+   only ages, sexes and jobs), the stays are applied once, and only then are stats, bodies, kit,
+   duty weapons, household guns and semis derived from the final jobs. A relief deputy hired for
+   the sheriff's minimum now has the duty handgun and 45 rounds. A new check caps each household
+   at one gun, kept at home or carried by a member (duty weapons aside). Regression: every deputy
+   on shift admitted at the start; relief is hired and equipped, guns conserved, all checks pass.
+2. **The second vehicle needs a first.** Tested at (0, 1), (1, 0) and (1, 1) for every
+   household. The old code drew the second independently, so it could supply a household's only
+   car; Navarro now has 7.1% carless households instead of 4.1%.
+3. **The start minute is truncated.** `start_hour` 23.999 is 23:59 of the start day (Friday and
+   Sunday tested, including who is at work at that minute), never 00:00 of the same day.
+4. **Supervised admissions are refused.** `cast.patient_min_age` below the night-supervision age
+   (16) is rejected before anything is applied, as is any given stay for someone under 16. A
+   patient is always placed as a patient, whatever their age; a 16-year-old inpatient is tested.
+
+Regressions 1 and 2 fail on the pre-fix code (as does the shared-car count); 3 and 4 fail on the
+old minute rule and the old acceptance.
 
 ## Deliberate differences from the Python generator
 
@@ -153,9 +174,10 @@ distances from home, the cars and the home's stocks.
 
 ## Limitations and open points
 
-- Vehicle ownership keeps Python's weights (93% have one, 60% a second when two can drive): 1.35
-  per household, below the roughly two of a typical Texas household. On a weekday morning about a quarter of drivers away
-  by car got a ride. `cast.second_vehicle_share` is the knob; I have not retuned it.
+- Vehicle ownership keeps Python's weights (93% have one, 60% of those a second when two can
+  drive): 1.32 per household, below the roughly two of a typical Texas household, and 7% of
+  households have none. On a weekday morning about a third of drivers away by car got a ride.
+  `cast.vehicle_share` and `cast.second_vehicle_share` are the knobs; I have not retuned them.
 - Few visitors (about 15 in Navarro): cross-household kinship is rare in the B3b.1 roster, and
   most inpatients' kin at home are asleep or caring for someone at 20:00. More would need
   cross-household family, which B3b.1 deferred.

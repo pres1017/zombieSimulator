@@ -281,9 +281,12 @@ impl Scenario {
         Ok(Scenario { dow, hour, outbreak })
     }
 
-    /// Minute of the week (from Monday 00:00) the run starts at.
+    /// Minute of the week (from Monday 00:00) the run starts at: the start hour truncated to its
+    /// minute, on the start weekday.
     pub fn minute(&self) -> u32 {
-        u32::from(self.dow) * sched::DAY + (self.hour * 60.0).round() as u32 % sched::DAY
+        // truncated to the whole minute: 23:59:59.9 is 23:59 of the same day, never the next
+        // day's midnight or this day's
+        u32::from(self.dow) * sched::DAY + ((self.hour * 60.0).floor() as u32).min(sched::DAY - 1)
     }
 }
 
@@ -383,18 +386,7 @@ pub fn building_stocks(cast: &Cast) -> std::collections::BTreeMap<i32, Supplies>
     out
 }
 
-/// The starting cast for a roster and its weekly plans. The hospital stays are written into
-/// `sched` (once: a schedule that already has overrides is refused).
-#[allow(clippy::too_many_arguments)]
-pub fn generate(
-    world: &World,
-    pop: &Population,
-    sched: &mut Schedule,
-    sp: &SchedProfile,
-    prof: &CastProfile,
-    scen: &Scenario,
-    seed: i64,
-) -> Result<Cast> {
+fn guard(pop: &Population, sched: &Schedule, seed: i64) -> Result<()> {
     if seed < 0 {
         bail!("run.seed {seed} is negative");
     }
@@ -410,21 +402,74 @@ pub fn generate(
             sched.overrides.len()
         )));
     }
+    Ok(())
+}
+
+/// The starting cast for a roster and its weekly plans. The hospital stays are written into
+/// `sched` (once: a schedule that already has overrides is refused).
+#[allow(clippy::too_many_arguments)]
+pub fn generate(
+    world: &World,
+    pop: &Population,
+    sched: &mut Schedule,
+    sp: &SchedProfile,
+    prof: &CastProfile,
+    scen: &Scenario,
+    seed: i64,
+) -> Result<Cast> {
+    guard(pop, sched, seed)?;
+    if prof.patient_min_age < sp.supervise_nights_below {
+        bail!(
+            "cast.patient_min_age {} is below {}: a patient that young needs an adult at the hospital at the start, \
+             which B3b.3 does not place; raise cast.patient_min_age",
+            prof.patient_min_age,
+            sp.supervise_nights_below
+        );
+    }
+    let minute = scen.minute();
+    // 1. the hospital at the start (stream 7): admissions read only ages, sexes and jobs
+    let mut hosp_rng = stream(seed, STREAM_HOSPITAL);
+    let hospital = start::admit(world, pop, sched, prof, scen, minute, &mut hosp_rng)?;
+    generate_with(world, pop, sched, sp, prof, scen, seed, hospital, hosp_rng)
+}
+
+/// The rest of [`generate`] for given admissions (`hosp_rng` continues stream 7). The stays are
+/// written into the plans once; everything that depends on a job (stats, bodies, kit, duty
+/// weapons, household guns, semis) is then derived from the reconciled plans, so a relief worker
+/// hired for a required post is equipped for the post.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_with(
+    world: &World,
+    pop: &Population,
+    sched: &mut Schedule,
+    sp: &SchedProfile,
+    prof: &CastProfile,
+    scen: &Scenario,
+    seed: i64,
+    mut hospital: HospitalStart,
+    mut hosp_rng: Generator,
+) -> Result<Cast> {
+    guard(pop, sched, seed)?;
+    if let Some(&(p, ..)) = hospital.stays.iter().find(|x| pop.people[x.0 as usize].age < sp.supervise_nights_below) {
+        bail!(
+            "person {p} is {} and would need an adult at the hospital at the start, which B3b.3 does not place",
+            pop.people[p as usize].age
+        );
+    }
     let rel = RelIndex::new(pop);
     let minute = scen.minute();
-    // 1. who people are: stats, traits, needs (stream 5), bodies (child 0), kit (child 1)
+    // 2. the stays go into the plans once (care re-planned, required posts reconciled)
+    let carers: std::collections::BTreeSet<u32> = sched.care.iter().map(|l| l.carer).collect();
+    let patient_carers = hospital.stays.iter().filter(|x| carers.contains(&x.0)).count() as u64;
+    sched::care::hospitalize_all(world, pop, &rel, sp, sched, &hospital.stays);
+    // 3. who people are, from the final jobs: stats, traits, needs (stream 5), bodies (child 0),
+    //    kit (child 1); then what homes hold and the cars (stream 6)
     let mut residents = traits::residents(world, pop, sched, &mut stream(seed, STREAM_TRAITS))?;
     traits::bodies(pop, sched, &mut residents, &mut stream(seed, super::STREAM_BODIES))?;
     traits::kit(world, pop, sched, &mut residents, &mut stream(seed, super::STREAM_KIT))?;
-    // 2. what homes hold, and the cars (stream 6)
     let (supplies, mut vehicles, mut stats) =
         supplies::households(world, pop, sched, &mut residents, &mut stream(seed, STREAM_SUPPLIES), prof)?;
-    // 3. the hospital at the start (stream 7): stays are written into the plans once
-    let mut hosp_rng = stream(seed, STREAM_HOSPITAL);
-    let mut hospital = start::admit(world, pop, sched, prof, scen, minute, &mut hosp_rng)?;
-    let carers: std::collections::BTreeSet<u32> = sched.care.iter().map(|l| l.carer).collect();
-    stats.patient_carers = hospital.stays.iter().filter(|x| carers.contains(&x.0)).count() as u64;
-    sched::care::hospitalize_all(world, pop, &rel, sp, sched, &hospital.stays);
+    stats.patient_carers = patient_carers;
     // 4. where everyone is at that minute (stream 8), visitors, cars
     let mut start_rng = stream(seed, STREAM_START);
     let start = start::place(

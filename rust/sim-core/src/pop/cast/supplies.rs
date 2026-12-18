@@ -99,7 +99,8 @@ pub fn households(
         let mut nveh = 0;
         if !drivers.is_empty() {
             nveh = usize::from(g.random() < prof.vehicle_share);
-            if drivers.len() >= 2 && g.random() < prof.second_vehicle_share {
+            // a second vehicle only for a household that has a first one
+            if nveh == 1 && drivers.len() >= 2 && g.random() < prof.second_vehicle_share {
                 nveh += 1;
             }
             for v in 0..nveh {

@@ -82,6 +82,12 @@ pub fn violations(
         {
             v.push(format!("household {}: negative or impossible supplies", x.household));
         }
+        // one household gun at most: kept at home or carried by a member (duty weapons aside)
+        let carried =
+            h.members.iter().filter(|&&m| c.residents[m as usize].gun > 0 && jobs[m as usize] != J_DEPUTY).count();
+        if i64::from(x.guns) + carried as i64 > 1 {
+            v.push(format!("household {}: {} guns at home and {carried} carried", x.household, x.guns));
+        }
         let chronic = h.members.iter().any(|&m| c.residents[m as usize].chronic);
         if chronic != (x.chronic > 0.0) {
             v.push(format!("household {}: chronic medication does not match its members", x.household));

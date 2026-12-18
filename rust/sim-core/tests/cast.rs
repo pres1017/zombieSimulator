@@ -528,3 +528,175 @@ fn profile_and_scenario_settings_apply_and_unknown_ones_fail() {
     assert!(Scenario::from_config(&run("start_day_of_week", Py::Int(7))).is_err());
     assert!(Scenario::from_config(&run("start_hour", Py::Float(24.0))).is_err());
 }
+
+// ------------------------------------------------------------ review 6405091503
+
+fn hospital_stream(seed: u64) -> Generator {
+    Generator::from_seed_seq(SeedSequence::with_spawn_key(&[seed, 22], &[cast::STREAM_HOSPITAL], 0))
+}
+
+/// Deputies on shift are admitted at the start; `reconcile` hires relief for the sheriff's
+/// minimum. The relief deputies are equipped from the reconciled plans: duty handgun, 45 rounds,
+/// and the household gun stays where it was (one per household at most).
+#[test]
+fn a_relief_deputy_hired_after_admissions_gets_the_duty_weapon() {
+    let w = small_world();
+    let p = people(&w, 1);
+    let prof = CastProfile::default();
+    let sp = SchedProfile::default();
+    let scen = Scenario { outbreak: false, ..Scenario::default() };
+    let minute = scen.minute();
+    let mut s = sched::generate(&w, &p, &sp, 1).unwrap();
+    let (before, _, _) = s.b1_columns(&p);
+    let hosp = sched::sites::poi(&w, "hospital").unwrap();
+    // every deputy on duty at the start comes into the emergency room
+    let on_duty: Vec<u32> = (0..p.n() as u32)
+        .filter(|&i| {
+            let plan = &s.plans[i as usize];
+            plan.job.as_ref().is_some_and(|j| j.role == sched::Role::Deputy)
+                && plan.block_at(minute).is_some_and(|b| b.doing == sched::Doing::Work)
+        })
+        .collect();
+    assert!(!on_duty.is_empty());
+    let hs = cast::HospitalStart {
+        building: hosp,
+        emergency: on_duty.clone(),
+        stays: on_duty.iter().map(|&d| (d, hosp, minute as u16, 360)).collect(),
+        patient_zero_note: "no outbreak".into(),
+        ..Default::default()
+    };
+    let c = cast::generate_with(&w, &p, &mut s, &sp, &prof, &scen, 1, hs, hospital_stream(1)).unwrap();
+    assert!(s.stats.substitutes > 0, "the sheriff's minimum needed relief");
+    let (after, _, _) = s.b1_columns(&p);
+    let relief: Vec<usize> =
+        (0..p.n()).filter(|&i| after[i] == sched::legacy::J_DEPUTY && before[i] != sched::legacy::J_DEPUTY).collect();
+    assert!(!relief.is_empty());
+    for &i in &relief {
+        assert_eq!((c.residents[i].gun, c.residents[i].ammo), (1, 45), "relief deputy {i}");
+    }
+    // relief deputies' stats follow the post too (the deputy modifiers raise nerve)
+    let mean = |ids: &[usize]| ids.iter().map(|&i| f64::from(c.residents[i].stats[0])).sum::<f64>() / ids.len() as f64;
+    assert!(mean(&relief) > 5.0, "relief deputies' nerve {}", mean(&relief));
+    // household guns are conserved: one at most per household, at home or carried
+    for x in &c.supplies {
+        let carried = p.households[x.household as usize]
+            .members
+            .iter()
+            .filter(|&&m| c.residents[m as usize].gun > 0 && after[m as usize] != sched::legacy::J_DEPUTY)
+            .count();
+        assert!(i64::from(x.guns) + carried as i64 <= 1);
+    }
+    sound(&w, &p, &s, &prof, &c);
+}
+
+/// The second vehicle is conditional on the first.
+#[test]
+fn a_second_vehicle_needs_a_first() {
+    let w = small_world();
+    let p = people(&w, 1);
+    for (first, second) in [(0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
+        let prof = CastProfile { vehicle_share: first, second_vehicle_share: second, ..CastProfile::default() };
+        let (s, c) = build(&w, &p, &prof, &Scenario::default(), 1);
+        sound(&w, &p, &s, &prof, &c);
+        let mut per: BTreeMap<u32, usize> = BTreeMap::new();
+        for v in &c.vehicles {
+            *per.entry(v.household).or_default() += 1;
+        }
+        let mut two_driver_homes = 0;
+        for h in p.households.iter().filter(|h| !h.communal()) {
+            let drivers = h.members.iter().filter(|&&m| c.residents[m as usize].licensed).count();
+            let n = per.get(&h.id).copied().unwrap_or(0);
+            let want = match (first > 0.0, second > 0.0) {
+                (false, _) => 0,
+                (true, false) => usize::from(drivers > 0),
+                (true, true) => drivers.min(2),
+            };
+            assert_eq!(n, want, "household {} with {drivers} drivers at ({first}, {second})", h.id);
+            two_driver_homes += usize::from(drivers >= 2);
+        }
+        assert!(two_driver_homes > 0);
+    }
+}
+
+/// The start hour is truncated to its minute: just before midnight stays on the start weekday,
+/// on Friday and on Sunday (the week's last minute), and people are placed by that minute's plan.
+#[test]
+fn a_start_just_before_midnight_stays_on_its_day() {
+    let w = small_world();
+    let p = people(&w, 1);
+    let prof = CastProfile::default();
+    for dow in [4u8, 6] {
+        let scen = Scenario { dow, hour: 23.999, outbreak: true };
+        let last = u32::from(dow) * DAY + DAY - 1;
+        assert_eq!(scen.minute(), last);
+        let (s, c) = build(&w, &p, &prof, &scen, 1);
+        sound(&w, &p, &s, &prof, &c);
+        assert_eq!(c.minute, last);
+        // everyone at work is on a block covering 23:59 of that day, and the plan at the day's
+        // midnight would have given a different set
+        let at_work: Vec<u32> = (0..p.n() as u32).filter(|&i| c.start[i as usize].why == Why::Work).collect();
+        let planned_work = |m: u32| {
+            (0..p.n() as u32)
+                .filter(|&i| s.plans[i as usize].block_at(m).is_some_and(|b| b.doing == sched::Doing::Work))
+                .collect::<Vec<u32>>()
+        };
+        assert_eq!(at_work, planned_work(last));
+        assert_ne!(at_work, planned_work(u32::from(dow) * DAY));
+        assert!(!at_work.is_empty());
+    }
+    // a whole hour is that minute exactly
+    assert_eq!(Scenario { dow: 0, hour: 7.0, outbreak: true }.minute(), 420);
+}
+
+/// Admissions that would need an adult at the hospital are refused before generation; a
+/// 16-year-old inpatient (no supervision) is placed as an inpatient.
+#[test]
+fn supervised_admissions_are_refused_and_older_teens_are_patients() {
+    let w = small_world();
+    let p = people(&w, 1);
+    let sp = SchedProfile::default();
+    let young = CastProfile { patient_min_age: 10, ..CastProfile::default() };
+    let mut s = sched::generate(&w, &p, &sp, 1).unwrap();
+    let err = cast::generate(&w, &p, &mut s, &sp, &young, &Scenario::default(), 1).unwrap_err();
+    assert!(err.to_string().contains("patient_min_age"), "{err}");
+    assert!(s.overrides.is_empty(), "nothing was applied");
+    let hosp = sched::sites::poi(&w, "hospital").unwrap();
+    let scen = Scenario { outbreak: false, ..Scenario::default() };
+    let minute = scen.minute() as u16;
+    // an 11-year-old as the only emergency admission: refused
+    let kid = p.people.iter().find(|q| q.age == 11).unwrap().id;
+    let hs = cast::HospitalStart {
+        building: hosp,
+        emergency: vec![kid],
+        stays: vec![(kid, hosp, minute, 240)],
+        ..Default::default()
+    };
+    let prof = CastProfile::default();
+    let err = cast::generate_with(&w, &p, &mut s, &sp, &prof, &scen, 1, hs, hospital_stream(1)).unwrap_err();
+    assert!(err.to_string().contains("would need an adult"), "{err}");
+    assert!(s.overrides.is_empty());
+    // a supervised inpatient (8) is refused the same way
+    let small_kid = p.people.iter().find(|q| q.age == 8).unwrap().id;
+    assert!(sched::needs_supervision(&sp, 8, u32::from(minute)));
+    let hs = cast::HospitalStart {
+        building: hosp,
+        inpatients: vec![small_kid],
+        stays: vec![(small_kid, hosp, minute - 600, 2000)],
+        ..Default::default()
+    };
+    assert!(cast::generate_with(&w, &p, &mut s, &sp, &prof, &scen, 1, hs, hospital_stream(1)).is_err());
+    // a 16-year-old inpatient is fine: an inpatient above the ground floor, fitness capped
+    let teen = p.people.iter().find(|q| q.age == 16).unwrap().id;
+    let hs = cast::HospitalStart {
+        building: hosp,
+        inpatients: vec![teen],
+        stays: vec![(teen, hosp, minute - 600, 2000)],
+        ..Default::default()
+    };
+    let c = cast::generate_with(&w, &p, &mut s, &sp, &prof, &scen, 1, hs, hospital_stream(1)).unwrap();
+    let at = c.start[teen as usize];
+    assert_eq!((at.why, at.building), (Why::Inpatient, hosp));
+    assert!(at.floor >= 1);
+    assert!(c.residents[teen as usize].stats[1] <= 2.5);
+    sound(&w, &p, &s, &prof, &c);
+}
