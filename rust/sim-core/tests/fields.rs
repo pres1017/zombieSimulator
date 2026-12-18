@@ -215,7 +215,7 @@ fn moans_build_every_third_tick() {
 }
 
 #[test]
-fn the_dog_warning_wakes_the_house_once_and_is_logged_once_a_week() {
+fn the_dog_warning_state_is_created_lazily_and_survives_a_save() {
     let mut s = snapshot(&[]);
     s.sim.z_cnt3.data.iter_mut().for_each(|x| *x = 1.0);
     let (mut r, reps) = run(s, 1);
@@ -225,7 +225,7 @@ fn the_dog_warning_wakes_the_house_once_and_is_logged_once_a_week() {
     assert_eq!(logged.0.len(), warnings);
     assert!(r.sim().social.joined.is_some(), "family groups formed");
     assert!(r.sim().H.aware.data.iter().any(|&a| a));
-    // 73 ticks later the dogs warn again, but within a week the log stays quiet
+    // the dead never leave, so no warning is fresh again (the repeat is tested below)
     let more = r.run_ticks(80, "fields").unwrap();
     assert!(!more.iter().flat_map(|r| &r.events).any(|e| e.contains("\"k\":\"dog_warning\"")));
     // the throttle and the join times survive a save
@@ -249,4 +249,234 @@ fn save_and_resume_across_dusk_is_exact() {
     assert_eq!(a.meta.events, b.meta.events);
     assert_eq!(a.meta.provenance["partial_ticks"], b.meta.provenance["partial_ticks"]);
     assert_eq!(a.meta.provenance["partial_ticks"]["count"], 12);
+}
+
+const M_INSIDE: i8 = 0;
+const A_ROUTINE: i8 = 0;
+const A_STAY: i8 = 1;
+const A_FOLLOW: i8 = 23;
+
+/// A household of exactly two adults, put at home inside, awake, unaware, ungrouped and at their
+/// routine, with a dog at home; nobody else in the county is near the dead, and only their house's
+/// cell has the dead nearby (set it with [`threat`]). Returns (a, b, building), a < b.
+fn two_at_home(s: &mut Snapshot) -> (usize, usize, usize) {
+    let h = &s.sim.H;
+    let k = h
+        .hh_members
+        .iter()
+        .position(|m| {
+            m.len() == 2
+                && m.iter().all(|&p| {
+                    let p = p as usize;
+                    h.alive.data[p] && !h.dependent.data[p] && h.age.data[p] >= 18 && h.home.data[p] >= 0
+                })
+                && h.home.data[m[0] as usize] == h.home.data[m[1] as usize]
+        })
+        .expect("a two-adult household");
+    let (a, b) = (h.hh_members[k][0] as usize, h.hh_members[k][1] as usize);
+    let (a, b) = (a.min(b), a.max(b));
+    let home = h.home.data[a] as usize;
+    let wb = &mut s.sim.world.b;
+    wb.dogs.data[home] = 1;
+    let (x, y) = (wb.x.data[home], wb.y.data[home]);
+    let h = &mut s.sim.H;
+    for p in [a, b] {
+        h.b.data[p] = home as i32;
+        h.x.data[p] = x;
+        h.y.data[p] = y;
+        h.mode.data[p] = M_INSIDE;
+        h.asleep.data[p] = false;
+        h.aware.data[p] = false;
+        h.group.data[p] = -1;
+        h.action.data[p] = A_ROUTINE;
+        h.decide_now.data[p] = false;
+        h.knows_sound_rule.data[p] = false;
+        h.fear.data[p] = 0.0;
+    }
+    s.sim.z_cnt3.data.iter_mut().for_each(|z| *z = 0.0);
+    (a, b, home)
+}
+
+/// The dead near (on) or gone from (off) one building's cell.
+fn threat(s: &mut sim_core::state::generated::Sim, home: usize, on: bool) {
+    let c = field::cell_of_f32(&s.sound, s.world.b.x.data[home], s.world.b.y.data[home]);
+    s.z_cnt3.data[c] = if on { 1.0 } else { 0.0 };
+}
+
+fn events_of<'a>(evs: impl IntoIterator<Item = &'a String>, kind: &str) -> Vec<serde_json::Value> {
+    evs.into_iter().map(|e| serde_json::from_str::<serde_json::Value>(e).unwrap()).filter(|v| v["k"] == kind).collect()
+}
+
+#[test]
+fn both_housemates_take_the_dog_warning_whichever_has_the_lower_id() {
+    // the leader is the lower id, then the higher: each resident gets the whole direct warning
+    for leader_first in [true, false] {
+        let mut s = snapshot(&[]);
+        let (a, b, home) = two_at_home(&mut s);
+        let (lead, follow) = if leader_first { (a, b) } else { (b, a) };
+        s.sim.H.leadership.data[lead] = 9.0;
+        s.sim.H.leadership.data[follow] = 0.0;
+        threat(&mut s.sim, home, true);
+        let (r, reps) = run(s, 1);
+        let evs: Vec<&String> = reps.iter().flat_map(|r| &r.events).collect();
+        let h = &r.sim().H;
+        for p in [a, b] {
+            assert!(h.aware.data[p] && h.decide_now.data[p] && !h.asleep.data[p], "{p}");
+            assert_eq!(h.aware_tick.data[p], 0, "{p}: aware from the warning's tick");
+            assert!(r.sim().saw.data[p], "{p}: a witness");
+            assert!(h.fear.data[p] >= 3.0, "{p}");
+            assert!(r.sim().know.level.data[p] >= 1, "{p}: knows something is wrong");
+        }
+        let aware: Vec<i64> = events_of(evs.iter().copied(), "aware")
+            .iter()
+            .filter(|v| v["how"] == "dog" && v["bld"] == home as i64)
+            .map(|v| v["a"].as_i64().unwrap())
+            .collect();
+        assert_eq!(aware, vec![a as i64, b as i64], "one direct warning each, in id order");
+        let groups: Vec<_> =
+            events_of(evs.iter().copied(), "group_formed").into_iter().filter(|v| v["bld"] == home as i64).collect();
+        assert_eq!(groups.len(), 1, "the family bands together once");
+        assert_eq!(groups[0]["a"], lead as i64);
+        assert_eq!(h.group.data[a], h.group.data[b]);
+        assert_eq!(h.action.data[lead], A_STAY, "the leader stays put");
+        assert_eq!(h.action.data[follow], A_FOLLOW, "the other follows");
+    }
+}
+
+#[test]
+fn told_by_family_is_not_the_same_as_warned() {
+    let mut s = snapshot(&[]);
+    let (a, b, _) = two_at_home(&mut s);
+    s.sim.H.leadership.data[a] = 9.0;
+    s.sim.H.leadership.data[b] = 0.0;
+    let mut r = Run::new(s).unwrap();
+    r.world_stage().unwrap();
+    // a learns directly; b is only told by a
+    let evs = r.make_aware(a, "saw").unwrap();
+    let h = &r.sim().H;
+    assert!(h.aware.data[b] && h.aware_tick.data[b] == 0, "told: aware from now");
+    assert!(!r.sim().saw.data[b] && h.fear.data[b] == 0.0 && !h.decide_now.data[b], "but not a witness");
+    assert_eq!(h.action.data[b], A_FOLLOW, "and follows the family");
+    assert_eq!(events_of(&evs, "aware").len(), 1);
+    assert_eq!(events_of(&evs, "group_formed").len(), 1);
+    // b then sees for themselves in the same tick: the direct effects, once, and no second group
+    let evs = r.make_aware(b, "saw").unwrap();
+    let h = &r.sim().H;
+    assert!(r.sim().saw.data[b] && h.fear.data[b] >= 3.0 && h.decide_now.data[b]);
+    assert_eq!(h.action.data[b], A_FOLLOW, "still following");
+    assert_eq!(events_of(&evs, "aware").len(), 1);
+    assert!(events_of(&evs, "group_formed").is_empty());
+    assert!(r.make_aware(b, "saw").unwrap().is_empty(), "only once");
+}
+
+/// Runs n ticks through fields, returning the dog-warning events for `home` and the reports.
+fn ticks(r: &mut Run, n: i64) -> Vec<StageReport> {
+    let mut out = vec![];
+    for _ in 0..n {
+        r.world_stage().unwrap();
+        out.push(r.fields_stage().unwrap());
+        r.close_partial_tick();
+    }
+    out
+}
+
+fn warnings_at(reps: &[StageReport], home: usize) -> Vec<serde_json::Value> {
+    events_of(reps.iter().flat_map(|r| &r.events), "dog_warning")
+        .into_iter()
+        .filter(|v| v["bld"] == home as i64)
+        .collect()
+}
+
+#[test]
+fn a_repeat_warning_wakes_the_house_but_is_logged_once_a_week() {
+    // a silent warning: the keeper hushes the dog; the housemate sleeps
+    let mut s = snapshot(&["run.start_hour=12"]);
+    let (keeper, sleeper, home) = two_at_home(&mut s);
+    s.sim.H.knows_sound_rule.data[keeper] = true;
+    s.sim.H.survival.data[keeper] = 9.0;
+    s.sim.H.asleep.data[sleeper] = true;
+    let tpd = s.sim.ticks_per_day;
+    threat(&mut s.sim, home, true);
+    let mut r = Run::new(s).unwrap();
+    let first = ticks(&mut r, 1);
+    let w = warnings_at(&first, home);
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0]["quiet"], true, "the keeper kept the dog quiet");
+    assert_eq!(w[0]["t"], 0);
+    assert!(!r.sim().H.asleep.data[sleeper], "the warning woke the sleeper");
+    // the dead stay 10 ticks (last seen at tick 10), then go
+    ticks(&mut r, 10);
+    threat(&mut r.snap.sim, home, false);
+    // back at tick 82 (72 ticks after the last sign): not fresh, nobody is woken
+    ticks(&mut r, 82 - 11);
+    assert_eq!(r.sim().tick, 82);
+    r.snap.sim.H.asleep.data[sleeper] = true;
+    r.snap.sim.H.decide_now.data[sleeper] = false;
+    threat(&mut r.snap.sim, home, true);
+    let t82 = ticks(&mut r, 1);
+    assert!(warnings_at(&t82, home).is_empty());
+    assert!(r.sim().H.asleep.data[sleeper] && !r.sim().H.decide_now.data[sleeper], "72 ticks: still the same threat");
+    // gone again after tick 82; back at tick 155 (73 ticks later): a fresh warning, inside the week
+    threat(&mut r.snap.sim, home, false);
+    ticks(&mut r, 155 - 83);
+    r.snap.sim.H.asleep.data[sleeper] = true;
+    r.snap.sim.H.decide_now.data[sleeper] = false;
+    threat(&mut r.snap.sim, home, true);
+    let t155 = ticks(&mut r, 1);
+    assert!(warnings_at(&t155, home).is_empty(), "the log keeps quiet within the week");
+    assert!(!r.sim().H.asleep.data[sleeper] && r.sim().H.decide_now.data[sleeper], "73 ticks: woken again");
+    // one week after the first log (tick 0), each after a fresh gap: a tick short of the week the
+    // warning wakes them but is not logged; at the week it is logged. Saved at the week's eve.
+    let week = 7 * tpd;
+    threat(&mut r.snap.sim, home, false);
+    ticks(&mut r, week - 1 - 156);
+    assert_eq!(r.sim().tick, week - 1);
+    let eve = reload(&mut r);
+    let mut short = Run::new(eve.clone()).unwrap();
+    short.snap.sim.H.asleep.data[sleeper] = true;
+    threat(&mut short.snap.sim, home, true);
+    let early = ticks(&mut short, 1);
+    assert!(warnings_at(&early, home).is_empty(), "a tick short of the week");
+    assert!(!short.sim().H.asleep.data[sleeper], "woken all the same");
+    let at_week = |mut r: Run| {
+        ticks(&mut r, 1);
+        r.snap.sim.H.asleep.data[sleeper] = true;
+        threat(&mut r.snap.sim, home, true);
+        let reps = ticks(&mut r, 1);
+        (r, reps)
+    };
+    let (r, again) = at_week(r);
+    let w = warnings_at(&again, home);
+    assert_eq!(w.len(), 1, "a fresh warning a week after the first is logged");
+    assert_eq!(w[0]["t"], week);
+    assert_eq!(w[0]["quiet"], true);
+    assert!(!r.sim().H.asleep.data[sleeper]);
+    assert_eq!(r.sim().b_dog_logged.as_ref().unwrap().0.iter().find(|(b, _)| *b == home as i64).unwrap().1, week);
+    // and the same from the saved eve, decoded and resumed
+    let (back, again2) = at_week(Run::new(eve).unwrap());
+    assert_eq!(again2, again);
+    assert_eq!(back.sim(), r.sim());
+}
+
+#[test]
+fn an_audible_warning_is_logged_without_quiet() {
+    // every dog with the dead near: some bark, some are hushed; the log says which
+    let mut s = snapshot(&[]);
+    s.sim.z_cnt3.data.iter_mut().for_each(|x| *x = 1.0);
+    let (r, reps) = run(s, 1);
+    let w = events_of(reps.iter().flat_map(|r| &r.events), "dog_warning");
+    let bark = r.sim().SND.0.iter().find(|(n, _)| n == "dog_bark").unwrap().1;
+    let barking: std::collections::HashSet<i64> =
+        r.last_sound.iter().filter(|e| e.4 == bark).map(|e| i64::from(e.5)).collect();
+    let (mut loud, mut quiet) = (0, 0);
+    for v in &w {
+        let b = v["bld"].as_i64().unwrap();
+        if v["quiet"] == true {
+            quiet += 1;
+        } else {
+            loud += 1;
+            assert!(barking.contains(&b), "logged as audible, so the dog barked: {b}");
+        }
+    }
+    assert!(loud > 0 && quiet > 0, "{loud} audible, {quiet} quiet");
 }

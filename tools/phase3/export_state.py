@@ -294,7 +294,7 @@ def read_snapshot(path, fields=None, cfg_wrap=None) -> tuple[dict, dict]:
     if head.get("schema") != tz.SCHEMA or head.get("schema_version") != tz.SCHEMA_VERSION:
         raise tz.SchemaError(f"{path}: schema {head.get('schema')!r} v{head.get('schema_version')}, "
                              f"this reader knows {tz.SCHEMA!r} v{tz.SCHEMA_VERSION}")
-    if head.get("schema_hash") != tz.schema_hash(fields):
+    if not tz.accepts_hash(head.get("schema_hash"), head.get("fields", []), fields):
         raise tz.SchemaError(f"{path}: written for another field table (schema_hash differs)")
     inv = {f.path: f for f in fields}
     cols = tz.Columns(arrays)

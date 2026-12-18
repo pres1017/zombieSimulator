@@ -715,6 +715,35 @@ def inventory_preamble(path=INVENTORY) -> str:
     return "\n".join(out)
 
 
+# Earlier field tables whose files are still read: their schema hash -> the fields added since.
+# Each added field must be conditional, so an earlier file simply lacks it and reads as absent;
+# the hash must be this inventory's without those fields (check_previous, run by
+# gen_rust_state.py). Any other hash is refused. Files are always written with the current hash.
+PREVIOUS_HASHES: dict[str, tuple[str, ...]] = {
+    # before C2 (PR #13): the dog warning's weekly log and the group join times
+    "86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b": ("sim.b_dog_logged", "sim.social.joined"),
+}
+
+
+def check_previous(fields: list[Field]) -> None:
+    by = {f.path: f for f in fields}
+    for h, added in PREVIOUS_HASHES.items():
+        for p in added:
+            if p not in by or not by[p].presence.startswith("cond"):
+                raise SchemaError(f"previous schema {h[:8]}: added field {p} is not a conditional field here")
+        if schema_hash([f for f in fields if f.path not in added]) != h:
+            raise SchemaError(f"previous schema {h[:8]} is not this inventory without {', '.join(added)}")
+
+
+def accepts_hash(h: str, file_fields, fields: list[Field]) -> bool:
+    """A file's schema hash is readable: the inventory's own, or a known earlier one whose file holds
+    none of the fields added since."""
+    if h == schema_hash(fields):
+        return True
+    added = PREVIOUS_HASHES.get(h)
+    return added is not None and not set(added) & set(file_fields)
+
+
 def schema_hash(fields: list[Field]) -> str:
     """What a reader must agree on: each field's path, kind, presence and type (and alias targets)."""
     h = hashlib.sha256()

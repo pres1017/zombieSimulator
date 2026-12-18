@@ -5,11 +5,11 @@
 
 Each scenario runs the world and field stages (`--through fields`) in both engines from one patched
 input (tools/phase3/c1_scenarios.py does the plumbing). The results must be the same state, field
-for field and event for event, with one explained exception: a field's `level` may differ by at
-most one float32 ulp in a cell, because numpy's float32 power (its SIMD loop) does not always round
-`(1 - d/r) ** falloff` the way the correctly rounded float64 power does (Rust uses the latter). The
-check then requires the same lit cells and the same winning source (x, y, building, kind) in every
-cell, so a listener would follow the same sound. Exit 0 when every scenario passes.
+for field and event for event. The reference harness carries two documented, deliberate
+differences from the pinned engine, both also in Rust (tools/phase3/c1_python.py): the fields'
+falloff power is correctly rounded (numpy's SIMD float32 power lands 1 or 2 ulp off depending on
+the CPU), and the dog's warning reaches every resident inside directly. Exit 0 when every scenario
+passes.
 """
 from __future__ import annotations
 
@@ -110,8 +110,8 @@ def checks(name: str, rep: dict, rs: Path | None = None) -> list[str]:
 
 
 def field_check(py: Path, rs: Path) -> dict:
-    """Compare two results; the only difference allowed is the explained float32-power ulp in
-    field levels, with the same lit cells and the same winners."""
+    """Compare two results exactly. On a difference in a field's levels, say how large it is (ulp,
+    lit cells, winners) to help find the cause; it still fails."""
     import compare_state as cs
     res = cs.compare(str(py), str(rs))
     paths = {d["path"] for d in res["field_diffs"]}
@@ -129,8 +129,7 @@ def field_check(py: Path, rs: Path) -> dict:
                 "winners_same": bool((x.sx == y.sx).all() and (x.sy == y.sy).all() and (x.sb == y.sb).all()
                                      and (x.kind == y.kind).all()),
             }
-    out["ok"] = (not out["other_diffs"] and not out["header_diffs"]
-                 and all(v["max_ulp"] <= 1 and v["lit_same"] and v["winners_same"] for v in out["levels"].values()))
+    out["ok"] = bool(res["identical"])     # exact: no tolerance anywhere
     return out
 
 
@@ -163,7 +162,7 @@ def main(argv=None) -> int:
         ok &= x["ok"]
         lv = {f: (v["cells_differ"], v["max_ulp"]) for f, v in x["fields"]["levels"].items() if v["cells_differ"]}
         print(f"{'ok  ' if x['ok'] else 'FAIL'} {n:15s} ticks {x['ticks']:3d}  events {x['events_rs']:3d}  "
-              f"{'identical' if x['identical'] else 'same but levels ' + str(lv) if x['fields']['ok'] else 'DIFFERENT ' + str(x['fields'])}"
+              f"{'identical' if x['identical'] else 'DIFFERENT ' + str(lv or x['fields'])}"
               f"  {{{', '.join(f'{k}: {len(v)}' for k, v in x['kinds'].items())}}}  {'; '.join(x['misses'])}", flush=True)
         res.append(x)
     if a.json:

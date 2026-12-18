@@ -750,6 +750,12 @@ pub const OBJECTS: &[(&str, &str)] = &[
     ("sim.restore", "zombiesim.restore.Restore"),
 ];
 
+/// Earlier inventories whose files are still read: (schema hash, fields added since; a file
+/// with that hash must hold none of them). Any other hash is refused.
+pub const PREVIOUS_HASHES: &[(&str, &[&str])] = &[
+    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined"]),
+];
+
 /// `zombiesim.sim.Sim` (the object at `sim`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sim {

@@ -19,7 +19,7 @@ mod moans;
 pub mod utilities;
 mod world;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{json, Value};
 
@@ -60,6 +60,11 @@ pub struct Run {
     ran: Vec<&'static str>,
     /// the sound emitters the last fields stage built, kept for `sound_trace` (not state)
     pub last_sound: Vec<field::Emitter>,
+    /// residents told by their family that something is wrong, with the tick, who have not had
+    /// their own direct warning yet (see `emit::make_aware`); tick-scoped scratch, not state
+    pub(crate) told: BTreeMap<usize, i64>,
+    /// while a batch of warnings runs: `social.joined`'s keys -> positions (an index, not state)
+    pub(crate) joined_ix: Option<HashMap<i64, usize>>,
 }
 
 /// An event line as `EventLog.ev` writes it: `{"t": tick, "k": kind, ...}`, None values left out,
@@ -125,11 +130,30 @@ impl Run {
                 (n, st)
             }
         };
-        Ok(Run { snap, cfg, edge_of, partial: vec![], prior_partial, prior_stages, ran: vec![], last_sound: vec![] })
+        Ok(Run {
+            snap,
+            cfg,
+            edge_of,
+            partial: vec![],
+            prior_partial,
+            prior_stages,
+            ran: vec![],
+            last_sound: vec![],
+            told: BTreeMap::new(),
+            joined_ix: None,
+        })
     }
 
     pub fn sim(&self) -> &Sim {
         &self.snap.sim
+    }
+
+    /// `Sim._make_aware(i, how)` on its own, mid-tick, returning the events it logged. The fields
+    /// stage uses it for the dog's warning; perception will when it is ported. Public for tests.
+    pub fn make_aware(&mut self, i: usize, how: &str) -> Result<Vec<String>> {
+        let n0 = self.snap.meta.events.len();
+        emit::make_aware(self, i, how)?;
+        Ok(self.snap.meta.events[n0..].to_vec())
     }
 
     /// `EventLog.ev`: count it, and keep the line with the snapshot's events.

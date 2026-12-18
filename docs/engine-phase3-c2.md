@@ -9,18 +9,19 @@ forms family groups. Zombies, perception, decisions, movement, UI and persistenc
 stages and are not touched.
 
 Result: on controlled inputs the Rust stage and the Python reference reach the **same state,
-field for field, with the same events and the same generator state**, in all 11 scenarios on
-the small county, East Navarro and Navarro, and in 5 scenarios on Navarro seeds 2 and 7 (43 of 43).
-The one difference is explained and bounded: a field cell's loudness may differ by one float32
-ulp (section 4). The lit cells and the winning source in every cell are identical.
+field for field, with the same events and the same generator state**, compared exactly with no
+tolerance, in all 11 scenarios on the small county, East Navarro and Navarro, and in 5 scenarios
+on Navarro seeds 2 and 7 (43 of 43). The reference harness carries two deliberate, documented
+changes to the pinned engine, both also in Rust (section 4): a correctly rounded falloff power, and
+a dog warning that reaches every resident inside directly.
 
 | | |
 |---|---|
 | Rust | `rust/sim-core/src/tick/` (`emit.rs` `_emit` and the dog warning, `field.rs` `Field`, `moans.rs` `build_moans`, `mod.rs` harness, `fields_stage`, `sound_trace`); `zsim step --through fields [--trace-person P]` |
 | Python reference harness | `tools/phase3/c1_python.py --through fields` |
 | Scenarios and comparison | `tools/phase3/c2_scenarios.py`; pytest `tests/test_phase3_c2.py` (CI tickzero job) |
-| Rust tests | `rust/sim-core/tests/fields.rs` (9) |
-| Snapshot schema | two new conditional fields, `sim.b_dog_logged` and `sim.social.joined` (section 5) |
+| Rust tests | `rust/sim-core/tests/fields.rs` (13) |
+| Snapshot schema | two new conditional fields, `sim.b_dog_logged` and `sim.social.joined`; pre-C2 files still read (section 5) |
 | Outputs | project files `engine-phase3/c2/` (per-map tables, stage reports, the 3C trace) |
 
 ## 1. The stage, traced
@@ -53,9 +54,10 @@ sum of its parts.
    `sim.rng.random(n_b) < 0.5` (a candle or a flashlight). **This draws `sim.rng`.**
 5. Dogs: a building with a dog and the dead nearby (`z_near`). A keeper quiets the dog;
    otherwise it barks (`sim.rng.random(len(dogs))`, **a draw**), and `b_dog_tick` records it.
-   A fresh warning (none in the last 72 ticks) wakes the people inside, makes them aware
-   (`_make_aware(i, "dog")`), forms family groups, and logs `dog_warning` at most once a week per
-   building (`b_dog_logged`).
+   A fresh warning (the dead not near for more than 72 ticks before) wakes the people inside,
+   gives each of them who was unaware the direct warning (`_make_aware(i, "dog")`; section 4),
+   forms family groups, and logs `dog_warning` at most once a week per building (`b_dog_logged`).
+   Every fresh warning wakes the house; only the log is throttled.
 6. `util.emit()`: the water plant's generator when the plant runs on it.
 7. Buildings' generators where the power is out: a kind-2 generator runs its scheduled test
    (`minute_of_day % 240 < 30`); others run while someone is home and the house is not keeping
@@ -171,19 +173,37 @@ little to the state it reads. Identical without exception: day, dawn and silence
 East; every event list, every generator state, the lit cells and the winners everywhere. The
 first and only differences are the one-ulp levels below.
 
-## 4. The one difference: numpy's float32 power
+## 4. Two intentional differences from the pinned engine
 
-numpy computes `(1 - d/r) ** falloff` on float32 arrays with a SIMD power routine that is not
-correctly rounded; it sometimes lands one ulp from the true result. Rust computes the base in float32
-(as numpy does), takes the power in float64 and rounds once to float32, which is the correctly
-rounded value. `test_the_only_level_difference_is_numpys_float32_power` shows the mechanism on
-every stencil the fields use: the two never differ by more than one ulp. Downstream, a field cell
-then differs by at most one ulp, and `field_check` allows exactly that and nothing else: the same
-lit cells, the same winning source (position, building, kind), every other field identical. No
-tolerance applies anywhere else. Why this is fine: a level is compared with thresholds like
-`hear_threshold = 0.05`; a 6e-8 change crosses one only if a level sits on the threshold to the last
-bit, and then the outcome depends on the CPU's SIMD width in Python too (B2's finding). Rust's answer
-is the same on every platform.
+Both are in Rust and in the Python reference harness (`tools/phase3/c1_python.py`, which patches
+the engine at run time and refuses to run if the line it replaces has changed), so the comparisons
+stay exact.
+
+**The falloff power is correctly rounded.** numpy computes `clip(1 - d/r, 0, 1) ** falloff` on
+float32 with a SIMD power routine that is not correctly rounded, and how far it lands depends on
+the CPU: 1 ulp off on the development machine, 2 ulp on CI's runners (the first CI run of this PR
+failed on exactly that). Rust and the harness take the power in float64 and round once to float32,
+the correctly rounded value, identical on every machine (`test_the_harness_takes_the_correctly_
+rounded_falloff_power`). A level moves by at most a few parts in 10^7, far below any threshold the
+listeners use (`hear_threshold` 0.05).
+
+**Each warned resident hears the dog** (Preston's review, P1). In the engine `_make_aware` returns
+at once for anyone already aware, and `_family_group` marks the whole household aware when the
+first of them learns. So when two unaware housemates heard the same dog, only the one with the lower
+id got the awareness tick, fear, the witness mark (`saw`, which C1's 911 count reads), knowledge
+and the `aware` event; the other was aware with none of it, and swapping ids swapped who. Now:
+
+- every unaware resident inside a warned house gets the direct warning, exactly once, in id order;
+- the family group is formed once, by the first; its leader and followers are as before (the
+  leader's routine becomes "stay", followers follow);
+- someone only told by the family (a housemate not themselves warned) becomes aware at that tick
+  (`aware_tick`) without the direct effects; the `group_formed` event records how they learned.
+  If they then witness something themselves in the same tick, they take that direct warning once.
+
+The told-this-tick list is tick-scoped scratch (`Run::told`), not state: harness saves fall between
+ticks. Tests: `both_housemates_take_the_dog_warning_whichever_has_the_lower_id` (the leader first by
+id, then second), `told_by_family_is_not_the_same_as_warned`. In the dogs scenario on small this
+raises the `aware` events from 1,633 to 4,317: one for each resident the dogs actually woke.
 
 ## 5. Snapshot schema: two new fields
 
@@ -194,9 +214,19 @@ have. Preston chose to add them so that save and resume stay exact:
   was logged, for the once-a-week log. Created, as in Python, the first time a warning wakes anyone.
 - `sim.social.joined` (`cond:lazy`, dict person to tick): when each person joined a group.
 
-Both are `None` at tick zero, so a tick-zero state is unchanged, but the schema hash changes, and
-older snapshots (none are in git) are refused on read with the usual schema error. Regenerate them
-with `zsim start`.
+Both are `None` at tick zero. The schema hash changes (`86218afc…` to `0777d585…`, version still
+1), so files written before C2 carry the old hash. They are still read, narrowly: the inventory
+tooling lists that one earlier hash with the two fields added since (`tickzero.PREVIOUS_HASHES`,
+emitted into `generated.rs` as `PREVIOUS_HASHES`), and both readers (Rust `Snapshot::from_fixture`,
+Python `export_state.read_snapshot`, and `compare_state`) accept it only for a file that holds
+neither field. `gen_rust_state.py` refuses to generate unless the earlier hash is exactly this
+inventory without those fields and both are conditional. Any other hash is refused as before, and
+every file is written with the current hash. A pre-C2 file is byte for byte a current file with the
+old hash: the pre-C2 build's `zsim start` output was checked against the current one (same arrays,
+same header but for the hash), and a C1 file it resumed (12 ticks, the alert's events, the
+utilities generator, partial-tick provenance) continues through the fields in both engines exactly
+as a current one does (`test_pre_c2_files_are_read_and_resume_intact`,
+`test_unknown_and_inconsistent_schema_hashes_are_refused`).
 
 ## 6. Watch items (no difference today)
 
@@ -205,6 +235,9 @@ with `zsim start`.
 - `sim.rng` is now drawn natively in step order (`tools/phase3/rng_streams_native.tsv`,
   `tick.fields`). Each later stage that draws it must keep its place in the order.
 - `_pidx` is built on first use and stored; when it is built it resets `_recent`, as Python does.
+- Scaling: the warned are grouped by building in one pass, and the weekly log and the join times
+  are updated through an index of each dict's keys (dict order, and so the saved order, unchanged).
+  On Navarro the dogs scenario's first tick wakes about 10,000 people at once.
 - The equal-level tie in section 2 is resolved by stamping order. Emitter order is therefore part of
   the behaviour: `_emit` must keep its order (engines, talking, lights, dogs, plant, generators).
 

@@ -67,11 +67,98 @@ def fields(sim) -> None:
     zombies.build_moans(sim)
 
 
+# ---------------------------------------------------------------- intentional differences (C2)
+# The reference harness runs the pinned engine with two deliberate changes, both also in Rust, so
+# the comparisons stay exact (field for field, no tolerance):
+#
+# 1. The fields' falloff `clip(1 - d/r, 0, 1) ** falloff` on float32: numpy's SIMD float32 power is
+#    not correctly rounded, and how far it lands depends on the CPU (1 ulp on one machine, 2 on
+#    CI's). Here, as in Rust, the power is taken in float64 and rounded once to float32, the
+#    correctly rounded value, the same on every machine.
+# 2. The dog's warning reaches every resident inside directly (Preston's C2 review, P1). In the
+#    engine `_make_aware` returns for anyone already aware, and `_family_group` marks the whole
+#    household aware when the first of them learns, so of two housemates who hear the same dog only
+#    the first by id got the awareness time, fear, the witness mark, knowledge and the event. Here a
+#    resident told by the family this tick still takes their own direct warning, once; the group is
+#    formed once, leader and followers unchanged. Someone only told by the family is aware from
+#    that tick (aware_tick) without the direct effects.
+
+POW_OLD = "fall = np.clip(1.0 - dd / r, 0.0, 1.0) ** self.falloff"
+POW_NEW = "fall = (np.clip(1.0 - dd / r, 0.0, 1.0).astype(np.float64) ** self.falloff).astype(np.float32)"
+_TOLD: dict[int, int] = {}        # resident -> tick the family told them (not yet warned directly)
+_PATCHED = False
+
+
+def patch_engine() -> None:
+    global _PATCHED
+    if _PATCHED:
+        return
+    import inspect
+    import textwrap
+    from zombiesim import sim as sim_mod
+    from zombiesim import sound
+    src = textwrap.dedent(inspect.getsource(sound.Field.build))
+    if src.count(POW_OLD) != 1:
+        raise SystemExit("c1_python: Field.build no longer has the falloff line this harness replaces")
+    ns: dict = {}
+    exec(compile(src.replace(POW_OLD, POW_NEW), sound.__file__, "exec"), vars(sound), ns)
+    sound.Field.build = ns["build"]
+    sim_mod.Sim._make_aware = _make_aware
+    sim_mod.Sim._family_group = _family_group
+    _PATCHED = True
+
+
+def _make_aware(self, i: int, how: str) -> None:
+    from zombiesim.constants import A_ROUTINE, A_STAY
+    H = self.H
+    told_now = _TOLD.pop(i, None) == self.tick
+    if H.aware[i] and not told_now:
+        return
+    H.aware[i] = True
+    H.aware_tick[i] = self.tick
+    H.decide_now[i] = True
+    if how in ("saw", "dog"):
+        self.saw[i] = True
+    H.fear[i] = max(H.fear[i], 3.0)
+    if self.alert_tick >= 0:
+        H.heard_evac[i] = True
+    if self.cordon_tick >= 0 and self.tick >= self.cordon_tick:
+        self.cordon_heard[i] = True
+    if H.action[i] == A_ROUTINE:
+        H.action[i] = A_STAY
+    if self.know.on:
+        self.know.on_aware(i, how)
+    self._family_group(i)
+    if self.cfg.run.log_decisions != "none" and (how != "alert" or self.rng.random() < 0.02):
+        self.log.ev("aware", a=i, how=how, bld=int(H.b[i]) if H.b[i] >= 0 else None)
+
+
+def _family_group(self, i: int) -> None:
+    from zombiesim.constants import M_INSIDE
+    H = self.H
+    if H.group[i] >= 0 or H.b[i] < 0:
+        return
+    here = [m for m in H.hh_members[H.hh[i]] if H.alive[m] and H.b[m] == H.b[i] and H.mode[m] == M_INSIDE
+            and H.group[m] < 0]
+    if len(here) >= 2:
+        adults = [m for m in here if not H.dependent[m]]
+        if not adults:
+            return
+        leader = max(adults, key=lambda m: float(H.leadership[m]) + 0.3 * float(H.nerve[m]) + (H.age[m] >= 18) * 3)
+        for m in here:
+            if not H.aware[m]:
+                H.aware[m] = True
+                H.aware_tick[m] = self.tick
+                _TOLD[int(m)] = int(self.tick)
+        self.social.new_group("family", leader, here, base_b=int(H.b[i]))
+
+
 def run(path: str, ticks: int, patch: dict, through: str = "world") -> tuple:
     if ticks < 0:
         raise SystemExit("--ticks must be 0 or more")
     k = STAGES.index(through)
     head, sim = ex.restore(path)
+    patch_engine()          # after the restore, which imports the engine
     for key, v in patch.items():
         set_path(sim, key, v)
     with ex.capture_events() as got:

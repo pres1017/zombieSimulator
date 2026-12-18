@@ -132,13 +132,19 @@ impl Snapshot {
                 generated::SCHEMA_VERSION
             );
         }
-        if string(h, "schema_hash")? != generated::SCHEMA_HASH {
-            bail!(
-                "written from another inventory (schema_hash differs): regenerate with tools/phase3/gen_rust_state.py"
-            );
-        }
         // which fields the file holds, against the inventory
         let fields = strings(h, "fields")?;
+        let hash = string(h, "schema_hash")?;
+        if hash != generated::SCHEMA_HASH {
+            // a known earlier inventory: its file lacks the (conditional) fields added since
+            match generated::PREVIOUS_HASHES.iter().find(|(p, _)| *p == hash) {
+                Some((_, added)) if !fields.iter().any(|f| added.contains(&f.as_str())) => {}
+                Some(_) => bail!("schema_hash is an earlier inventory's, but the file holds fields added since"),
+                None => bail!(
+                    "written from another inventory (schema_hash differs): regenerate with tools/phase3/gen_rust_state.py"
+                ),
+            }
+        }
         let others = strings(h, "others")?;
         let stored: BTreeMap<&str, bool> = generated::STORED.iter().copied().collect();
         let other: BTreeMap<&str, bool> = generated::OTHERS.iter().map(|&(p, _, a)| (p, a)).collect();

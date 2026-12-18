@@ -11,13 +11,22 @@ use crate::error::Result;
 use crate::rng::Generator;
 use crate::state::codec::Dict;
 use crate::state::generated::Group;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// `d[k] = v` on a Python dict: an existing key keeps its place
-fn dict_set(d: &mut Dict<i64, i64>, k: i64, v: i64) {
-    match d.0.iter_mut().find(|(x, _)| *x == k) {
-        Some(e) => e.1 = v,
-        None => d.0.push((k, v)),
+/// `d[k] = v` on a Python dict: an existing key keeps its place, a new one goes last. With an
+/// index of the keys' positions (kept in step here) the lookup is O(1).
+fn dict_set(d: &mut Dict<i64, i64>, ix: &mut HashMap<i64, usize>, k: i64, v: i64) {
+    match ix.get(&k) {
+        Some(&at) => d.0[at].1 = v,
+        None => {
+            ix.insert(k, d.0.len());
+            d.0.push((k, v));
+        }
     }
+}
+
+fn index_of(d: &Dict<i64, i64>) -> HashMap<i64, usize> {
+    d.0.iter().enumerate().map(|(at, (k, _))| (*k, at)).collect()
 }
 
 const M_INSIDE: i8 = 0;
@@ -529,43 +538,64 @@ fn dogs(r: &mut Run, g: &mut Generator, inside: &[bool]) -> Result<()> {
         r.snap.sim.H.asleep.data[p] = false;
         r.snap.sim.H.decide_now.data[p] = true;
     }
+    // every one of them hears the dog: each gets the direct warning once, even when an earlier
+    // housemate's warning already banded the family together (Python skips them; see make_aware)
+    r.joined_ix = Some(r.snap.sim.social.joined.as_ref().map(index_of).unwrap_or_default());
     for p in unaware {
         make_aware(r, p, "dog")?;
     }
+    r.joined_ix = None;
     if warned.is_empty() {
         return Ok(());
     }
     // Python: `logged = self.__dict__.setdefault("b_dog_logged", {})` (the state gains it here)
     r.snap.sim.b_dog_logged.get_or_insert_with(|| Dict(vec![]));
-    let mut blds: Vec<i64> = warned.iter().map(|&p| i64::from(r.snap.sim.H.b.data[p])).collect();
-    blds.sort_unstable();
-    blds.dedup();
-    for b in blds {
-        let people: Vec<usize> = warned.iter().copied().filter(|&p| i64::from(r.snap.sim.H.b.data[p]) == b).collect();
+    // the warned, by building, in one pass (warned is in id order, so each list is too)
+    let mut by_b: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+    for &p in &warned {
+        by_b.entry(i64::from(r.snap.sim.H.b.data[p])).or_default().push(p);
+    }
+    let barked: HashSet<usize> = keep.iter().copied().collect();
+    let tpd = r.snap.sim.ticks_per_day;
+    let logged = r.snap.sim.b_dog_logged.as_mut().unwrap();
+    let mut at = index_of(logged);
+    let mut evs = vec![];
+    for (b, people) in by_b {
         // the dog wakes them every time; the log says so once a week
-        let tpd = r.snap.sim.ticks_per_day;
-        let logged = r.snap.sim.b_dog_logged.as_mut().unwrap();
-        let last = logged.0.iter().find(|(k, _)| *k == b).map(|(_, t)| *t).unwrap_or(-1_000_000_000);
+        let last = at.get(&b).map_or(-1_000_000_000, |&k| logged.0[k].1);
         if tick - last < 7 * tpd {
             continue;
         }
-        dict_set(logged, b, tick);
+        dict_set(logged, &mut at, b, tick);
         let mut ev = Ev::new("dog_warning").i("bld", b).i("n", people.len() as i64);
-        if !keep.contains(&(b as usize)) {
+        if !barked.contains(&(b as usize)) {
             ev = ev.raw("quiet", "true".into());
         }
         let list = people.iter().take(8).map(|p| p.to_string()).collect::<Vec<_>>().join(",");
-        r.log(ev.raw("people", format!("[{list}]")));
+        evs.push(ev.raw("people", format!("[{list}]")));
+    }
+    for ev in evs {
+        r.log(ev);
     }
     Ok(())
 }
 
-/// `Sim._make_aware`: someone learns something is wrong (here: from the dog).
-fn make_aware(r: &mut Run, i: usize, how: &str) -> Result<()> {
+/// `Sim._make_aware`: someone learns, directly, that something is wrong (here: from the dog).
+///
+/// Intentional difference from Python (Preston's C2 review): Python returns at once for anyone
+/// already aware, and `_family_group` marks the whole household aware when the first of them
+/// learns. So when two housemates hear the same dog, only the first (by id) got the awareness
+/// time, fear, the witness mark, knowledge and the event. Here a resident the family told this tick
+/// ([`Run::told`]) still takes their own direct warning, once; the group is formed once and keeps
+/// its leader and followers. Someone only told by the family keeps the awareness time of the
+/// telling and no direct effects: the `group_formed` event is the record of how they learned.
+/// The Python reference harness (tools/phase3/c1_python.py) applies the same rule.
+pub(crate) fn make_aware(r: &mut Run, i: usize, how: &str) -> Result<()> {
     let tick = r.snap.sim.tick;
+    let told_now = r.told.remove(&i) == Some(tick);
     {
         let sim = &mut r.snap.sim;
-        if sim.H.aware.data[i] {
+        if sim.H.aware.data[i] && !told_now {
             return Ok(());
         }
         let (alert, cordon) = (sim.alert_tick, sim.cordon_tick);
@@ -646,7 +676,13 @@ fn family_group(r: &mut Run, i: usize) {
         (here, leader, i64::from(bi))
     };
     for &m in &here {
-        r.snap.sim.H.aware.data[m as usize] = true;
+        let m = m as usize;
+        if !r.snap.sim.H.aware.data[m] {
+            // told by the one who learned: aware from now, without the direct effects
+            r.snap.sim.H.aware.data[m] = true;
+            r.snap.sim.H.aware_tick.data[m] = tick as i32;
+            r.told.insert(m, tick);
+        }
     }
     // Social.new_group("family", leader, here, base_b) and join(..., log=False) for each
     let gid = r.snap.sim.social.next_gid;
@@ -656,7 +692,17 @@ fn family_group(r: &mut Run, i: usize) {
     for &m in &order {
         g.members.push(m);
         r.snap.sim.H.group.data[m as usize] = gid as i32;
-        dict_set(r.snap.sim.social.joined.get_or_insert_with(|| Dict(vec![])), m, tick);
+        let joined = r.snap.sim.social.joined.get_or_insert_with(|| Dict(vec![]));
+        // inside a batch the index is kept in step; a lone call indexes the dict afresh
+        let mut fresh;
+        let ix = match r.joined_ix.as_mut() {
+            Some(ix) => ix,
+            None => {
+                fresh = index_of(joined);
+                &mut fresh
+            }
+        };
+        dict_set(joined, ix, m, tick);
         if m != leader {
             r.snap.sim.H.action.data[m as usize] = A_FOLLOW;
         }
