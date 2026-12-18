@@ -55,3 +55,5 @@ jobs:
       - run: OPENBLAS_NUM_THREADS=1 ZSIM_REQUIRED=1 python -m pytest -q tests/test_phase3_start.py
       # C1: the world stage (clock and world updates) against the Python reference
       - run: OPENBLAS_NUM_THREADS=1 ZSIM_REQUIRED=1 python -m pytest -q tests/test_phase3_c1.py
+      # C2: the sound, light and moan fields against the Python reference
+      - run: OPENBLAS_NUM_THREADS=1 ZSIM_REQUIRED=1 python -m pytest -q tests/test_phase3_c2.py

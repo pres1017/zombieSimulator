@@ -230,5 +230,5 @@ Each scenario's command line is also in the JSON table (`replay`).
 ## 7. Not in C1
 
 Field emission and everything after it in the step, `_record_day`, movement, UI and persistence
-(the harness writes snapshots with the existing tick-zero format, marked partial). Next is field
-emission (C2), after review.
+(the harness writes snapshots with the existing tick-zero format, marked partial). Field emission
+is C2 (`docs/engine-phase3-c2.md`).

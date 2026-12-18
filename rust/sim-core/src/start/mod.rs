@@ -514,6 +514,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
         shelter_on,
         b_shelter_q,
         b_dog_tick: nd(nb, -10_000),
+        b_dog_logged: None,
         b_near_water,
         occ_dirty: true,
         _pidx: None,
