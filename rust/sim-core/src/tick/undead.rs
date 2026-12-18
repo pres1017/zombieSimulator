@@ -625,7 +625,6 @@ fn update_pursuers(r: &mut Run, c: &ZCfg, pu: &[usize]) {
     let tick = r.snap.sim.tick as i32;
     let s = &mut r.snap.sim;
     let lose = f(3.0 * c.sight_day);
-    let nh = s.H.n as usize;
     let mut track = vec![];
     let mut ins = vec![];
     let mut gone = vec![];
@@ -633,11 +632,15 @@ fn update_pursuers(r: &mut Run, c: &ZCfg, pu: &[usize]) {
         let h = s.Z.th.data[z];
         let valid = h >= 0;
         let hh = if valid { h as usize } else { 0 };
-        let _ = nh;
         let alive = valid && s.H.alive.data[hh] && !s.H.infected.data[hh];
-        let inside = alive && s.H.b.data[hh] >= 0;
         let outside = alive && s.H.b.data[hh] < 0 && (s.H.mode.data[hh] == M_WALK || s.H.mode.data[hh] == M_VEHICLE);
         let d = (s.H.x.data[hh] - s.Z.x.data[z]).hypot(s.H.y.data[hh] - s.Z.y.data[z]);
+        // Correction (C3 re-review P2): the quarry going indoors is followed to that building only
+        // where the pursuer could have seen it go in, within the distance at which it would still
+        // be tracking it outdoors. The pinned engine sends it to the building from any distance
+        // (the exact hiding place, learned with no cue); here a distant one walks to where it last
+        // saw its quarry, as when it loses one outdoors.
+        let inside = alive && s.H.b.data[hh] >= 0 && d < lose;
         let tr = outside && d < lose;
         if tr {
             track.push((z, hh));

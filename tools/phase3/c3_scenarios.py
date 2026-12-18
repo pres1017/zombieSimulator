@@ -190,6 +190,41 @@ def moan_none(s):
     return moan_field(s, 15)
 
 
+PURSUIT_NEAR_M, PURSUIT_FAR_M, PURSUIT_CUE_M, PURSUIT_CUE_TICK = 40.0, 1000.0, 250.0, 6
+
+
+def pursuit_indoors(s, dist: float, house=None, extra=None):
+    """C3 re-review P2: one of the dead pursuing someone (th) who is already indoors, `dist` m east
+    of their house, having last seen them 5 m nearer it. By day, everyone asleep, no dogs, no scent:
+    no sound, light or smell to go by. Within 3 x sight_m_day (105 m) it could have seen them go
+    in and goes to the building; farther off it walks to where it last saw them."""
+    b = occupied(s, 3) if house is None else house
+    p = int(s.people_in(b)[0])
+    cx, cy = bxy(s, b)
+    zx = cx + dist
+    return {"sim.world.b.dogs": 0, "sim.H.asleep": True, "sim.Z.th": [p], **(extra or {}),
+            **zpatch([{"x": [zx], "y": [cy], "state": Z_PURSUE, "tx": [zx - 5.0], "ty": [cy], "interest": [0.6]}])}
+
+
+def pursuit_near(s):
+    return pursuit_indoors(s, PURSUIT_NEAR_M)
+
+
+def pursuit_far(s):
+    return pursuit_indoors(s, PURSUIT_FAR_M)
+
+
+def pursuit_cue(s):
+    # the distant case, then a real cue: the town's power fails at tick 6 and the house's own
+    # generator starts, audible from where the pursuer gave up; that sound (not the pursuit) brings
+    # it to the house
+    # (only that house has a generator: no neighbour's draws it elsewhere)
+    b = story_house(s)
+    return pursuit_indoors(s, PURSUIT_CUE_M, b, {"sim.power_fail_tick": PURSUIT_CUE_TICK,
+                                                 "sim.water_fail_tick": 100000, "sim.world.b.generator": 0,
+                                                 f"sim.world.b.generator@[{b}]": 1})
+
+
 ENTRY_HOLD, ENTRY_CAP = 2, 2
 
 
@@ -288,6 +323,9 @@ SCENARIOS: dict[str, tuple] = {
     "znear_gone": ([], znear, 12, [("dog_warning", "any")], None),
     "moan": (["run.start_hour=10", "zombies.scent_prob=0"], moan, 3, [], None),
     "moan_none": (["run.start_hour=10", "zombies.scent_prob=0"], moan_none, 3, [], None),
+    "pursuit_near": (["zombies.scent_prob=0", "run.start_hour=10"], pursuit_near, 3, [], None),
+    "pursuit_far": (["zombies.scent_prob=0", "run.start_hour=10"], pursuit_far, 3, [], None),
+    "pursuit_cue": (["zombies.scent_prob=0", "run.start_hour=10"] + COLLAPSE, pursuit_cue, 36, [], {"small"}),
     "entry": (["zombies.scent_prob=0", f"zombies.enter_rate_per_tick={ENTRY_CAP}"], entry, 6, [], None),
     "walls8": ([], walls, 9, [], {"east"}),
     "walls9": ([], walls, 10, [], {"east"}),
@@ -380,6 +418,19 @@ def checks(name: str, rep: dict, inp: Path, rs: Path) -> list[str]:
                 bad.append(f"moan_none: the listener moved without a moan (state {int(Z.state[0])}, {d0:.0f} -> {d1:.0f} m)")
             if s.moan.level.max() > 0:
                 bad.append("moan_none: a crowd of 15 moaned")
+    if name.startswith("pursuit_"):
+        p = int(a.Z.th[0])
+        b = int(a.H.b[p])
+        far = float(np.hypot(Z.x[0] - s.world.b["x"][b], Z.y[0] - s.world.b["y"][b]))
+        if name == "pursuit_near" and not (Z.tb[0] == b and Z.state[0] in (Z_SEEK, Z_PRESS) and Z.th[0] == -1):
+            bad.append(f"pursuit_near: did not follow its quarry in (tb {int(Z.tb[0])}, state {int(Z.state[0])})")
+        if name == "pursuit_far" and not (Z.tb[0] == -1 and Z.th[0] == -1 and Z.tx[0] == a.Z.tx[0]
+                                          and Z.ty[0] == a.Z.ty[0] and far > PURSUIT_FAR_M - 50):
+            bad.append(f"pursuit_far: learned the hiding place (tb {int(Z.tb[0])}, {far:.0f} m from it)")
+        if name == "pursuit_cue" and not (Z.tb[0] == b and Z.lure_k[0] == s.SND["generator"] and Z.lure_b[0] == b
+                                          and Z.lure_t[0] >= PURSUIT_CUE_TICK):
+            bad.append(f"pursuit_cue: not drawn to the house by its generator (tb {int(Z.tb[0])}, lure "
+                       f"{int(Z.lure_k[0])} at {int(Z.lure_t[0])}, b {int(Z.lure_b[0])})")
     if name == "entry":
         b = int(a.Z.tb[0])
         st, bb = Z.state[:n], Z.b[:n]

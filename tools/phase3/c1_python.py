@@ -105,7 +105,15 @@ def fields(sim) -> None:
 #    and appear at the last building. A dropped zombie stays idle outside, where it stood; the
 #    per-building cap applies to the rest. `--pinned-entry` runs the engine's own line instead (the
 #    historical control).
+# 5. A pursuer follows its quarry into a building only where it could have seen it go in: within
+#    the distance at which it would still track it outdoors (3 x sight_m_day). In the pinned
+#    `_update_pursuers` any living target indoors sends the pursuer to that building's exact
+#    coordinates from any distance (Preston's C3 re-review, P2). A distant pursuer now walks to
+#    where it last saw its quarry, as when it loses one outdoors. `--pinned-pursuit` runs the
+#    engine's own line (the historical control).
 
+PURSUIT_OLD = "    ins = pu[inside]\n"
+PURSUIT_NEW = "    inside = inside & (d < lose)\n    ins = pu[inside]\n"
 ENTRY_OLD = "cand = press[emask[tb]]"
 ENTRY_NEW = "cand = press[emask[tb] & (Z.state[press] == Z_PRESS) & (Z.tb[press] >= 0)]"
 POW_OLD = "fall = np.clip(1.0 - dd / r, 0.0, 1.0) ** self.falloff"
@@ -139,16 +147,25 @@ def patch_engine() -> None:
     exec(compile(src.replace(ENTRY_OLD, ENTRY_NEW), zombies.__file__, "exec"), vars(zombies), ns)
     _ENTRY["pinned"] = zombies.buildings_step
     _ENTRY["corrected"] = ns["buildings_step"]
+    src = textwrap.dedent(inspect.getsource(zombies._update_pursuers))
+    if src.count(PURSUIT_OLD) != 1:
+        raise SystemExit("c1_python: _update_pursuers no longer has the line this harness corrects")
+    ns = {}
+    exec(compile(src.replace(PURSUIT_OLD, PURSUIT_NEW), zombies.__file__, "exec"), vars(zombies), ns)
+    _PURSUIT["pinned"] = zombies._update_pursuers
+    _PURSUIT["corrected"] = ns["_update_pursuers"]
     _PATCHED = True
 
 
 _ENTRY: dict = {}
+_PURSUIT: dict = {}
 
 
-def use_entry(pinned: bool) -> None:
-    """Run the corrected entry (default) or the pinned engine's own (historical control)."""
+def use_entry(pinned: bool, pinned_pursuit: bool = False) -> None:
+    """Run the corrected entry and pursuit (default) or the pinned engine's own (historical controls)."""
     from zombiesim import zombies
     zombies.buildings_step = _ENTRY["pinned" if pinned else "corrected"]
+    zombies._update_pursuers = _PURSUIT["pinned" if pinned_pursuit else "corrected"]
 
 
 class _LibmNumpy:
@@ -242,13 +259,14 @@ def undead(sim) -> None:
     sim.hordes.step()
 
 
-def run(path: str, ticks: int, patch: dict, through: str = "world", pinned_entry: bool = False) -> tuple:
+def run(path: str, ticks: int, patch: dict, through: str = "world", pinned_entry: bool = False,
+        pinned_pursuit: bool = False) -> tuple:
     if ticks < 0:
         raise SystemExit("--ticks must be 0 or more")
     k = STAGES.index(through)
     head, sim = ex.restore(path)
     patch_engine()          # after the restore, which imports the engine
-    use_entry(pinned_entry)
+    use_entry(pinned_entry, pinned_pursuit)
     for key, v in patch.items():
         # JSON keys are strings: a dict keyed by ids (specials.rec) gets its int keys back
         if isinstance(v, dict) and v and all(str(x).lstrip("-").isdigit() for x in v):
@@ -276,9 +294,11 @@ def main(argv=None) -> int:
     ap.add_argument("--through", default="world", choices=STAGES, help="the last stage run each tick")
     ap.add_argument("--pinned-entry", action="store_true",
                     help="historical control: the pinned engine's breach entry, without the C3 correction")
+    ap.add_argument("--pinned-pursuit", action="store_true",
+                    help="historical control: the pinned engine's pursuit indoors, without the C3 correction")
     a = ap.parse_args(argv)
     pj = Path(a.patch[1:]).read_text() if a.patch.startswith("@") else a.patch
-    head, sim, got = run(a.start, a.ticks, json.loads(pj), a.through, a.pinned_entry)
+    head, sim, got = run(a.start, a.ticks, json.loads(pj), a.through, a.pinned_entry, a.pinned_pursuit)
     prov = tz.use_engine(None)
     pv = head.get("provenance", {})
     cap = {"scenario": pv.get("scenario", "c1"), "config_path": pv.get("config_path"),

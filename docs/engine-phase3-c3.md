@@ -15,16 +15,17 @@ field for field, with the same events and the same generator state**, compared e
 tolerance, in all 17 scenarios on the small county, 19 on East Navarro, 16 on Navarro, and 5 each
 on Navarro seeds 2 and 7 (62 of 62), on the platform tested (the development container; CI runs the
 small-county and East suites on its Linux x86-64 runners). As in C2, the matches are against the
-**adapted** reference harness: C3 adds two documented changes to it, the transcendental functions
-of `zombies.py` taken from the C library, and one behavioural correction, the breach entry of the
-dead who just gave up (section 4, from the C3 review). The engine's behaviour is otherwise ported
+**adapted** reference harness: C3 adds three documented changes to it, the transcendental
+functions of `zombies.py` taken from the C library, and two behavioural corrections from the C3
+reviews: the breach entry of the dead who just gave up, and pursuers learning a distant hiding
+place (section 4). The engine's behaviour is otherwise ported
 as it is.
 
 | | |
 |---|---|
 | Rust | `rust/sim-core/src/tick/undead.rs` (the stage, `zombies.step`, `Specials.step`, `_recount_zombies`, `buildings_step`, `on_breach`, `_hold_door`, trust and bonds), `walls.rs` (`Walls.push_out`, `at_wall`, `sweep_walls`), `hordes.rs` (`Hordes`, `drawn_by`, `noise_source`); `Run::undead_stage`, `Run::zombie_trace`; `zsim step --through undead [--trace-zombie Z]` |
 | Python reference harness | `tools/phase3/c1_python.py --through undead` (patches: `@FILE`, and `path@[i, j]` for single entries) |
-| Scenarios and comparison | `tools/phase3/c3_scenarios.py`; cost `tools/phase3/c3_perf.py`; pytest `tests/test_phase3_c3.py` (23, CI tickzero job) |
+| Scenarios and comparison | `tools/phase3/c3_scenarios.py`; cost `tools/phase3/c3_perf.py`; pytest `tests/test_phase3_c3.py` (28, CI tickzero job) |
 | Snapshot schema | `z_near`/`z_far` stored once they are their own arrays; two new conditional fields `sim.b_scent_tick`, `sim._swept`; C2 and pre-C2 files still read (section 5) |
 | Fixed in C1 | the roadblock overrun read `z_cnt3` where the engine reads `z_near` (section 3) |
 | Outputs | project files `engine-phase3/c3/` (per-map tables, stage reports, the story trace, cost tables) |
@@ -52,7 +53,8 @@ the state and put back (`tools/phase3/rng_streams_native.tsv`, `tick.undead`, li
    stealth (on for these configs) each looks at its nearest four within 1.5 times sight: careful
    people are noticed only nearer in, with a draw between half the reach and the reach; a cell with
    12 or more of the dead sees anyone. Pursuers then track (lost beyond 3 times day sight), go to
-   the building their quarry went into, or walk to where it was last seen.
+   the building their quarry went into if it was within that distance (corrected, section 4), or
+   walk to where it was last seen.
 3. **Movement.** Seekers and pursuers walk (`shamble_mps`, `pursue_mps`) at their gait (fresh
    burst, rot down to the floor, runners and brutes, crawlers) straight at the target, slowed in
    deep water (`water_pace`; they do not drown). Arrivals at a building press on it (a bunker's
@@ -145,6 +147,8 @@ scent (13) | 30 by occupied houses, by day, all asleep, no dogs | the scent chec
 hordes (73) | 150 dead around an occupied house, 40 at its walls for good | a crowd at tick 0, `horde_formed` and `horde_siege` at 36, `horde_grew`
 story (96) | section 2 (small county only) | one agent from stimulus to movement to danger
 moan (3), moan_none (3) | by day, nothing to hear: a listener 450 m from a crowd of 400; the control's crowd is 15 (under `moan_min_crowd`) | the listener walks to the moan (seek, no lure, no building), the control's stays where it is
+pursuit_near (3), pursuit_far (3) | by day, nothing to hear, see or smell: one of the dead pursuing someone already indoors, 40 m or 1,000 m from their house | a witnessed entry is followed to the building; a distant one is not (C3 re-review P2)
+pursuit_cue (36, small) | the distant case; the power fails at tick 6 and the house's generator (the only one) starts | lost through tick 5, then drawn to the house by the generator's sound
 entry (6) | a breached, occupied, silent house, door held until tick 2, 20 pressing, 2 in a tick | the stale drop and entry in one tick; the hold expiring; the per-tick cap (C3 review P1)
 znear (3), znear_gone (12) | one dead two sound cells east of a dog's house, walking away | the alias at tick 0, the first recount, dogs at tick 1 and the barking ending
 walls8, walls9, walls10 (9, 10, 11; East) | 30 dead on roofs, 3 people stopped on roofs | the sweep exactly at tick 9, not 8; the swept record
@@ -180,6 +184,13 @@ ticks 8 and 9, and adds:
   the house at its coordinates; nobody INSIDE building -1. Tick by tick = one run = the corrected
   Python reference. The historical control (`c1_python.py --pinned-entry`) still puts dropped
   pressers inside building -1 on this input, so the test would notice if the correction lapsed.
+- **Pursuit indoors** (re-review P2). `pursuit_near`: the pursuer ends with the quarry's
+  building as its target. `pursuit_far`: no building, target still the last place it saw them,
+  still ~1 km off. Both pinned on the Rust result itself, then equal to the corrected reference;
+  `--pinned-pursuit` (the historical control) sends the distant one to the building.
+  `pursuit_cue`: saved at tick 6 the pursuer has no building and stands where it last saw its
+  quarry; by tick 35 the generator (lure set at tick 6 or later) has brought it to the house;
+  resumed from the tick-6 save in Rust and Python = one run.
 - **The trace on the entry tick** (P2): the traced zombie's entry tick (2) shows 0 inside at the
   recount, its entry counted after, and `zombies_inside` = the two summed, at least 1.
 - A save mid-horde (tick 20, between the first count and the announcement) resumes exactly in both
@@ -244,7 +255,21 @@ is the whole process, which reads and writes the full snapshot (Navarro's start 
 through the CLI round trip, as in C2); the stage itself adds up to ~50 MiB at 57,200 scattered
 dead. Adaptive fidelity and regional simulation are not in this PR.
 
-## 4. Two more intentional differences in the reference harness
+## 4. Three more intentional differences in the reference harness
+
+### A pursuer follows its quarry indoors only from where it could see (C3 re-review P2)
+
+In the pinned `_update_pursuers` the loss distance (3 x `sight_m_day`, 105 m) applies only while
+the quarry is outdoors: anyone living and uninfected who is inside a building sends the pursuer
+to that building's exact coordinates, from any distance and with no cue (Preston reproduced it:
+pursuer at (0, 0), last seen at (5, 0), quarry now at (1000, 0) seeks (5, 0) outdoors but (1000, 0)
+with the building indoors). That would matter as soon as residents can drive away to a refuge.
+Both engines now follow the quarry in only within that same distance (a nearby entry it could have
+witnessed); farther off the pursuer gives up as it would outdoors: seek the last place it saw them,
+no building, interest 0.3. Anything that later draws it there (a sound, light, scent) does so
+through the ordinary senses (`pursuit_cue`). Harness: `c1_python.PURSUIT_OLD`/`PURSUIT_NEW`,
+`--pinned-pursuit` for the original. Rust: `undead.rs` `update_pursuers`. Earlier scenarios'
+results are unchanged.
 
 ### Breach entry takes only those still pressing (behavioural correction, C3 review P1)
 
@@ -323,7 +348,7 @@ the C library's `exp` and `atan2` are very nearly but not provably correctly rou
 cd rust && cargo build --release && cd ..
 OPENBLAS_NUM_THREADS=1 python tools/phase3/c3_scenarios.py --out /tmp/c3 --map small     # or east, navarro
 OPENBLAS_NUM_THREADS=1 python tools/phase3/c3_scenarios.py --out /tmp/c3 --map navarro --seed 2 \
-    --only lures,press_breach,hordes,crowded,entry
+    --only lures,press_breach,hordes,crowded,entry,pursuit_far
 OPENBLAS_NUM_THREADS=1 python tools/phase3/c3_perf.py --out /tmp/c3perf --map navarro --counts 1000,8000,25000,max
 # the story (section 2), after the small run above
 rust/target/release/zsim step /tmp/c3/small-story-input.zsfx --ticks 96 --through undead \
@@ -339,3 +364,12 @@ cost tables.
 `_recount_occupancy` and everything after it in the step: perception, knowledge, refuges,
 routines and decisions, the living's movement, traffic, combat, the rest of the day's outcomes, UI
 and broader persistence. Adaptive fidelity and regional simulation.
+
+## 9. After the re-review (42bb829 onward)
+
+Preston's revised priorities (2026-12-18) supersede exact Python parity: narrative coherence and
+native determinism come first, and Python is a baseline, not a specification. The pursuit fix is
+judged by its own pinned expectations (near: follows in; far: keeps the last seen place; cue:
+drawn back by a real sound; save/resume exact). The Python comparisons above stay as historical
+regression coverage. For the record, all 71 scenarios on the final head still agree with the
+corrected reference (small 20, East 21, Navarro 18, Navarro seeds 2 and 7 with 6 each).

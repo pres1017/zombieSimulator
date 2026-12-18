@@ -188,6 +188,46 @@ def test_the_trace_counts_the_dead_inside_on_the_entry_tick(zsim, tmp_path):
     assert e["zombies_inside"] == e["zombies_inside_at_recount"] + e["entered_after_recount"] >= 1
 
 
+@pytest.mark.parametrize("name", ["pursuit_near", "pursuit_far"])
+def test_a_pursuer_follows_its_quarry_indoors_only_from_where_it_could_see(name, zsim, tmp_path):
+    """C3 re-review P2. Someone indoors, pursued, with no sound, light or scent to go by: 40 m off,
+    the pursuer goes to their building (a witnessed entry); 1,000 m off, it walks to where it last
+    saw them, as when it loses someone outdoors. Pinned on the Rust result itself (c3.checks), then
+    equal to the corrected reference. The pinned engine (--pinned-pursuit, historical control)
+    sends the distant one straight to the building."""
+    x = c3.run(name, zsim, tmp_path, "small", None)
+    assert not x["misses"], x["misses"]
+    assert x["identical"] and x["events_same"], x["compare"]
+    inp = tmp_path / f"small-{name}-input.zsfx"
+    _, a = ex.restore(str(inp))
+    b = int(a.H.b[int(a.Z.th[0])])
+    go(sys.executable, "tools/phase3/c1_python.py", inp, "--ticks", 3, "--through", "undead", "--pinned-pursuit",
+       "-o", tmp_path / "pinned.zsfx")
+    _, p = ex.restore(str(tmp_path / "pinned.zsfx"))
+    assert int(p.Z.tb[0]) == b     # the pinned engine follows from any distance
+
+
+def test_a_later_cue_draws_the_lost_pursuer_to_the_house(zsim, tmp_path):
+    """The distant case, then a real cue: the power fails at tick 6 and the house's generator (the
+    only one) starts. Through tick 5 the pursuer has no building and stands where it last saw its
+    quarry; by tick 35 the generator's sound has brought it to the house (lure generator, set at
+    tick 6 or later). Saved at tick 6 and resumed in both engines = one run."""
+    t = tmp_path
+    x = c3.run("pursuit_cue", zsim, t, "small", None)
+    assert not x["misses"] and x["identical"] and x["events_same"], (x["misses"], x["compare"])
+    inp = t / "small-pursuit_cue-input.zsfx"
+    _, a = ex.restore(str(inp))
+    go(zsim, "step", inp, "--ticks", c3.PURSUIT_CUE_TICK, "--through", "undead", "-o", t / "t6.zsfx")
+    _, s6 = ex.restore(str(t / "t6.zsfx"))
+    assert int(s6.Z.tb[0]) == -1 and int(s6.Z.lure_t[0]) < c3.PURSUIT_CUE_TICK
+    assert s6.Z.x[0] == a.Z.tx[0] and s6.Z.y[0] == a.Z.ty[0]
+    n = 36 - c3.PURSUIT_CUE_TICK
+    go(zsim, "step", t / "t6.zsfx", "--ticks", n, "--through", "undead", "-o", t / "rs.zsfx")
+    go(sys.executable, "tools/phase3/c1_python.py", t / "t6.zsfx", "--ticks", n, "--through", "undead",
+       "-o", t / "py.zsfx")
+    assert same(t / "small-pursuit_cue-rs.zsfx", t / "rs.zsfx") and same(t / "py.zsfx", t / "rs.zsfx")
+
+
 def test_a_save_mid_horde_resumes_exactly(zsim, tmp_path):
     """A save between the horde's first count (tick 0) and its announcement (tick 36): resumed in
     Rust and in Python it is the same as one run (ids, the siege record, the generator)."""
