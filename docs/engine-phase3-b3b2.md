@@ -20,7 +20,8 @@ CLI test in `rust/sim-cli/tests/population.rs`. Sweep: `tools/phase3/schedule_se
   age-18 school exception, school seating order, job matching) and child 4 (`care`: one shuffle of
   the household repair order). The care ladder itself draws nothing, so a hospital override replays
   without a stream. Names (child 2) are never read; a test renames everyone and gets the same hash.
-- Schedule format version `b3b.2-1`; the profile hash is stored with it.
+- Schedule format version `b3b.2-2` (adds required posts and the `hospital` care kind); the profile
+  hash is stored with it.
 
 ## What gets planned
 
@@ -75,16 +76,39 @@ times per household:
    at the backup's home.
 5. The guardian quits and the job is backfilled from jobseekers and non-workers.
 
+Only gaps while the child is at home or in a handoff go through the ladder; a gap at school, at a
+center or in hospital is a staffing problem and is reported, never covered by a second,
+overlapping block. One rule (`free_at_home`: at home and free, or working remotely at home for a
+child 5 or older) decides household carers, backup choice and handoff checks. A handoff is kept
+only if it leaves fewer gaps; every swap probe restores the exact plans it touched. Patients are
+never swapped, chosen as backups, backfilled or hired as relief, and nobody is given a pattern
+that clashes with another block of theirs.
+
 Every responsibility is a `CareLink` (child, interval, carer, building, kind) at the same place as
-the child. `hospitalize(person, start, len)` drops that person's overlapping blocks, re-runs the
-ladder for every affected household, and backfills essential posts.
+the child. `hospitalize(person, building, start, len)` lets the stay win: work blocks touching it
+are dropped (the job keeps its pattern), other blocks (school, childcare, handoffs) are cut around
+it, and stays may cross midnight and the end of the week. A child patient is looked after by the
+doctors and nurses on duty there (`CareKind::Hospital`); with none on duty the steps stay
+uncovered and the checks report them. The affected households are re-planned, then every
+**required post** is reconciled.
+
+**Required posts** (`Schedule.posts`: the essential minimums, pharmacist and gun shop cover and
+one water operator per shift, 33 on Navarro) are stored with the schedule. After an override any
+post below its minimum on some day gets a relief worker for exactly the missing shifts (jobseekers
+first, then others not working, then retired; within the role's ages; not a patient or a backup;
+own household still covered), one person for all the days if possible, otherwise day by day.
+What cannot be filled is listed in `stats.shortages` (for example
+`gunshop (…) gun_shop_owner Wed 09:00+8h: 0 of 1`). The roster has no qualifications, so relief
+for specialist roles is a modeling assumption.
 
 ## Integrity checks (`check.rs`)
 
 `violations()` must return nothing for a schedule to be written. It checks activity vs age, job
 and site compatibility, work blocks matching the pattern, overlapping blocks, campus seats and
 staffing, on-site occupancy by step (essential posts excepted), center ratios, that every care
-link is an adult at the child's place, and every supervised step is covered. The tests flip one
+link is an adult at the child's place, every supervised step is covered, work blocks equal the
+job's pattern less any shift that touches a hospital stay (no exemption for patients), and
+`stats.shortages` lists exactly the posts below their minimum. The tests flip one
 fact at a time (negative controls) to show each check fires.
 
 ## Results (release build, this container)
@@ -96,6 +120,11 @@ fact at a time (negative controls) to show each check fires.
 | small | 1 | 4200 | 11/16/9/12/6/6/10/30 | 0.32 | 1.1/9.7 | 71/50/37 | 1921/2350 | 68 | 56 | 5.8 | 235 | 95 | 56 | 0 | 0 | 0.52/0.16/0.14 | 0 | 89 | 17 |
 | east | 1 | 3747 | 19/18/9/12/6/6/10/20 | 0.24 | 3.6/15.7 | 31/21/16 | 1715/3217 | 0 | 0 | 15.9 | 222 | 53 | 40 | 0 | 0 | 0.60/0.09/0.12 | 0 | 70 | 20 |
 | navarro | 1 | 24024 | 15/14/10/12/6/5/10/28 | 0.14 | 3.2/21.5 | 247/175/127 | 10979/21473 | 641 | 839 | 4.3 | 1524 | 315 | 284 | 0 | 0 | 0.61/0.11/0.15 | 0 | 799 | 70 |
+
+After the review fixes (PR #9 review 6404110357) the generated weeks are unchanged on every
+bundled run (same repairs, snapshots and sample families); every run has 0 of 33 (East: 21)
+required posts short and 0 relief hires. Schedule build rose from 763 to 833 ms [795, 914]
+mean on Navarro (the stricter repair checks), check 128 ms.
 
 Navarro seeds 1, 2, 3, 4, 5, 6, 7, 8, 11, 42 (mean [min, max]): employed 0.420 exactly; sectors
 15.0/14.0/9.4/12.0/6.0/5.0/10.0/28.6; commute median 3.23 km [3.19, 3.31]; school median
@@ -126,7 +155,7 @@ is mostly night-shift workers; Saturday is weekend retail, 24-hour sites and far
   grade band, and about 840 sibling pairs split across campuses (mostly elementary vs high).
 - The small synthetic map is short of workplaces: 32% of its workers are mobile or remote.
 - The hospital still absorbs about 1,300 staff in Navarro (minimums 247/175/127 on shift).
-- The quit-and-backfill rung is not needed in any bundled run, and no test forces it yet (the
-  no-school test accepts it as one of the repairs). A targeted test is a cheap follow-up.
-- Schedule build is 0.76 s for Navarro in this container; a phone will be slower. Fine at
+- The quit-and-backfill rung is not needed in any bundled run; it is forced in
+  `a_hospitalized_jobseeker_is_never_hired_as_backfill`.
+- Schedule build is 0.83 s for Navarro in this container; a phone will be slower. Fine at
   init, but worth watching in B4.
