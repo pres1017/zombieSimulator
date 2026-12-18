@@ -49,8 +49,9 @@ fn main() -> ExitCode {
         Some("rng-check") => cmd_rng_check(&args[1..]),
         Some("rng-bench") => cmd_rng_bench(&args[1..]),
         Some("init") => cmd_init(&args[1..]),
+        Some("population") => cmd_population(&args[1..]),
         _ => Err(format!(
-            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init ...  (see {} docs)",
+            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population ...  (see {} docs)",
             env!("CARGO_PKG_NAME")
         )),
     };
@@ -480,4 +481,84 @@ fn cmd_init(args: &[String]) -> Result<u8, String> {
                "total": span.json(), "peak_rss_mib": measure::peak_rss_mib()})
     );
     Ok(0)
+}
+
+/// `zsim population --config C [--set k=v].. [--root R] [-o FILE] [--describe K] [--no-summary]`:
+/// build the world (B3a) and the residents (B3b.1), check them, and print hashes, the
+/// aggregate summary, timings and peak RSS as JSON. `--describe K` adds K sample households
+/// (chosen by a fixed review seed, one per kind first).
+fn cmd_population(args: &[String]) -> Result<u8, String> {
+    use sim_core::init::stage;
+    use sim_core::pop::{self, check, file};
+    let (mut cfg, mut sets, mut root, mut out, mut describe, mut summary) =
+        (None, vec![], ".".to_string(), None, 0usize, true);
+    let mut it = args.iter();
+    while let Some(x) = it.next() {
+        let mut val = |what: &str| it.next().cloned().ok_or(format!("population: {what} needs a value"));
+        match x.as_str() {
+            "--config" => cfg = Some(val("--config")?),
+            "--set" => sets.push(val("--set")?),
+            "--root" => root = val("--root")?,
+            "--out" | "-o" => out = Some(val("--out")?),
+            "--describe" => describe = val("--describe")?.parse().map_err(|e| format!("--describe: {e}"))?,
+            "--no-summary" => summary = false,
+            s => return Err(format!("population: unknown argument {s:?}")),
+        }
+    }
+    let root = std::path::PathBuf::from(root);
+    let m0 = measure::now();
+    let t = Instant::now();
+    let st = stage::run(&root, cfg.as_deref().map(std::path::Path::new), &sets).map_err(|e| e.to_string())?;
+    let world_s = t.elapsed().as_secs_f64();
+    let t = Instant::now();
+    let profile = pop::Profile::from_config(&st.config_after).map_err(|e| e.to_string())?;
+    let tables = pop::NameTables::bundled().map_err(|e| e.to_string())?;
+    let n = stage::int_of(st.config_after.path("county.population"), "county.population").map_err(|e| e.to_string())?;
+    let mut p = pop::generate(&st.world, &profile, &tables, st.seed, n).map_err(|e| e.to_string())?;
+    let gen_s = t.elapsed().as_secs_f64();
+    p.provenance.overrides =
+        st.config.overrides.iter().map(|(k, v)| format!("{k}={}", sim_core::init::py::to_json(v))).collect();
+    p.provenance.map_sha256 = st.map_sha256.clone();
+    let t = Instant::now();
+    let bad = check::violations(&p, Some(&st.world));
+    let check_s = t.elapsed().as_secs_f64();
+    let span = measure::since(m0);
+    let run = json!({"world_s": world_s, "population_s": gen_s, "check_s": check_s, "total": span.json(),
+                     "peak_rss_mib": measure::peak_rss_mib()});
+    let mut v = Map::new();
+    let head = file::logical_header(&p);
+    v.insert("structure_sha256".into(), head["structure_sha256"].clone());
+    v.insert("names_sha256".into(), head["names_sha256"].clone());
+    v.insert("provenance".into(), head["provenance"].clone());
+    v.insert("violations".into(), json!(bad.len()));
+    if !bad.is_empty() {
+        v.insert("first_violations".into(), json!(bad.iter().take(10).collect::<Vec<_>>()));
+    }
+    if summary {
+        v.insert("summary".into(), file::summary(&p));
+    }
+    if describe > 0 {
+        let mut g = sim_core::rng::Generator::new(&[st.seed.max(0) as u64, 22, 9_000_001]);
+        let mut picked: Vec<u32> = vec![];
+        for kind in pop::Kind::ALL {
+            let of: Vec<u32> = p.households.iter().filter(|h| h.kind == kind).map(|h| h.id).collect();
+            if !of.is_empty() && picked.len() < describe {
+                picked.push(of[g.interval(of.len() as u64 - 1) as usize]);
+            }
+        }
+        while picked.len() < describe.min(p.households.len()) {
+            let h = g.interval(p.households.len() as u64 - 1) as u32;
+            if !picked.contains(&h) {
+                picked.push(h);
+            }
+        }
+        v.insert("households".into(), json!(picked.iter().map(|&h| file::describe(&p, h)).collect::<Vec<_>>()));
+    }
+    if let Some(o) = &out {
+        std::fs::write(o, file::encode(&p, Some(run.clone()))).map_err(|e| format!("{o}: {e}"))?;
+        v.insert("out".into(), json!(o));
+    }
+    v.insert("run".into(), run);
+    println!("{}", Value::Object(v));
+    Ok(if bad.is_empty() { 0 } else { 1 })
 }
