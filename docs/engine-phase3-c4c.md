@@ -73,8 +73,10 @@ would make people up to an hour late and would depend on the tick length.
        `traffic.SEATS`. Seats already taken by pending trips are counted, across resumes too.
      - A lone traveler can instead take a free seat with a household member driving off from the
        same building this tick.
-     - On foot, at the slowest member's pace, only if everyone can walk and the trip is within
-       5 km.
+     - On foot, at the slowest member's pace, only if everyone can walk and every member's own
+       walk (a child going on to their own place included) is within 5 km. A short hop under
+       150 m also needs everyone able to walk. When only a sibling's onward place is too far, the
+       trip is tried once more without that sibling, who stays with an adult (or everyone waits).
      - Otherwise nobody goes and `routine_no_ride` is logged (`too_far_to_walk` or
        `cannot_walk`).
    - **Waiting for cover.** An adult going on elsewhere never leaves a child alone. They wait

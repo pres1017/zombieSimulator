@@ -29,7 +29,9 @@
 //!    is left for the movement stage to plan (`H.path` empty), `actions.commute` marks a routine
 //!    trip, `actions.tow` names the adult a child travels with, and `H.rode` the household
 //!    vehicle (parked here, not taken by another traveler) that the trip uses. Without one, a
-//!    trip of more than [`WALK_MAX_M`] is not made. The vehicle stays parked until the movement
+//!    trip of more than [`WALK_MAX_M`] is not made, for anyone in the party: a child walking on
+//!    to their own place counts with their own distance (a nearer sibling's trip never takes a
+//!    far one along on foot; that child stays, supervised). The vehicle stays parked until the movement
 //!    stage pulls it out.
 //!
 //! Runs without plans: a native start needs its companion (the run refuses to go on); a legacy
@@ -531,20 +533,32 @@ fn child_trip(
     };
     // the whole party is settled before anyone moves: the children who go with the adult (to
     // their own places), those who come along and back, and whether anyone would be left alone
-    let Some(party) = party_of(r, c, a, p, b, want) else {
-        t.waiting += 1;
-        if changed {
-            let ev =
-                Ev::new("child_waiting").i("a", p as i64).i("bld", i64::from(b)).raw("for", want.json().to_string());
-            r.log(ev.i("with", a as i64).s("why", "another child would be left alone"));
+    let mut walk_only = false;
+    let party = loop {
+        let Some(party) = party_of(r, c, a, p, b, want, walk_only) else {
+            t.waiting += 1;
+            if changed {
+                let why = if walk_only {
+                    "a sibling's place is too far to walk and they cannot stay alone"
+                } else {
+                    "another child would be left alone"
+                };
+                let ev = Ev::new("child_waiting").i("a", p as i64).i("bld", i64::from(b));
+                r.log(ev.raw("for", want.json().to_string()).i("with", a as i64).s("why", why));
+            }
+            return Ok(());
+        };
+        match set_off(r, c, g, a, here, want, &party, changed, t)? {
+            Trip::Off => break party,
+            // on foot, without the siblings whose own places are too far (they stay, supervised)
+            Trip::MemberTooFar if !walk_only => walk_only = true,
+            // the adult cannot make this trip with them: everyone stays together
+            Trip::MemberTooFar | Trip::Stays => {
+                t.waiting += 1;
+                return Ok(());
+            }
         }
-        return Ok(());
     };
-    if !set_off(r, c, g, a, here, want, &party, changed, t)? {
-        // the adult cannot make this trip with them: everyone stays together
-        t.waiting += 1;
-        return Ok(());
-    }
     for &(k, target) in &party {
         if target == here {
             t.along += 1;
@@ -562,8 +576,10 @@ fn child_trip(
 /// new place (routine applies to them, their plan moves them now and they can get there), or
 /// stays: with another adult who is there, or else along for the ride and back when `a` will
 /// return. None when a child would be left without an adult (a child routines do not move,
-/// aware or a patient, or `a` not coming back).
-fn party_of(r: &mut Run, c: &Ctx, a: usize, p: usize, b: i32, want: Loc) -> Option<Vec<(usize, Loc)>> {
+/// aware or a patient, or `a` not coming back). With `walk_only`, a child whose own new place is
+/// farther than [`WALK_MAX_M`] from `b` does not go on there: they stay as above.
+#[allow(clippy::too_many_arguments)]
+fn party_of(r: &mut Run, c: &Ctx, a: usize, p: usize, b: i32, want: Loc, walk_only: bool) -> Option<Vec<(usize, Loc)>> {
     let pl = c.pl;
     let here = Loc::In(b);
     let covered = pl.pop.households[pl.pop.people[a].household as usize]
@@ -593,9 +609,11 @@ fn party_of(r: &mut Run, c: &Ctx, a: usize, p: usize, b: i32, want: Loc) -> Opti
         let eligible = routine_person(r, k);
         if eligible && c.leaving.contains(&k) {
             let w = pl.want(k, c.tick).0;
-            if reach(r, c, k, here, w).is_ok() {
-                party.push((k, w));
-                continue;
+            if let Ok((dk, _, _)) = reach(r, c, k, here, w) {
+                if !(walk_only && w != want && dk > WALK_MAX_M) {
+                    party.push((k, w));
+                    continue;
+                }
             }
         }
         // stays here
@@ -645,7 +663,7 @@ fn fetch(
                     Loc::In(ab) => left_alone(r, c, a, ab).is_some(),
                     Loc::Road => false,
                 };
-                if ah != Loc::In(b) && !alone && set_off(r, c, g, a, ah, Loc::In(b), &[], true, t)? {
+                if ah != Loc::In(b) && !alone && set_off(r, c, g, a, ah, Loc::In(b), &[], true, t)? == Trip::Off {
                     t.fetching += 1;
                     r.log(Ev::new("fetch_child").i("a", a as i64).i("child", p as i64).i("bld", i64::from(b)));
                     return Ok(());
@@ -775,7 +793,7 @@ pub const MIN_FUEL: f32 = 2.0;
 /// Set off from `here` for `want`, with `party`: children who travel with `a`, each to their
 /// own place (reachable: checked by the caller; `here` for those who come along and back).
 /// Everyone goes, or nobody: a car needs a seat for each of them and fuel; on foot, everyone
-/// must be able to walk and the trip be short enough. Returns false when the trip is not made.
+/// must be able to walk and every member's own walk be short enough.
 #[allow(clippy::too_many_arguments)]
 fn set_off(
     r: &mut Run,
@@ -787,12 +805,12 @@ fn set_off(
     party: &[(usize, Loc)],
     changed: bool,
     t: &mut Tally,
-) -> Result<bool> {
+) -> Result<Trip> {
     let (d, x1, y1) = match reach(r, c, a, here, want) {
         Ok(x) => x,
         Err(why) => {
             log_unreachable(r, c, a, here, want, why, changed, t);
-            return Ok(false);
+            return Ok(Trip::Stays);
         }
     };
     let others: Vec<(usize, Loc)> = party.iter().copied().filter(|&(k, _)| k != a).collect();
@@ -818,7 +836,15 @@ fn set_off(
             }
         }
         t.arrived += 1 + others.len() as u64;
-        return Ok(true);
+        return Ok(Trip::Off);
+    }
+    // on foot, every member walks to their own place: the longest of those walks decides
+    let mut far = d;
+    for &(k, w) in &others {
+        if w != here && w != want {
+            // reachable: checked by the caller
+            far = far.max(reach(r, c, k, here, w).map_or(f64::INFINITY, |x| x.0));
+        }
     }
     let need = 1 + others.len();
     let hh = c.pl.pop.people[a].household as i32;
@@ -852,7 +878,11 @@ fn set_off(
         }
         _ => None,
     };
-    if car.is_none() && lift.is_none() && !(walkers && d <= WALK_MAX_M) {
+    if car.is_none() && lift.is_none() && !(walkers && far <= WALK_MAX_M) {
+        if walkers && d <= WALK_MAX_M {
+            // the escort's own trip is walkable; a child going on to a farther place is not
+            return Ok(Trip::MemberTooFar);
+        }
         t.no_ride += 1;
         if changed && c.logged.insert(a) {
             let why = if walkers { "too_far_to_walk" } else { "cannot_walk" };
@@ -860,7 +890,7 @@ fn set_off(
                 Ev::new("routine_no_ride").i("a", a as i64).raw("to", want.json().to_string()).f("m", d).s("why", why),
             );
         }
-        return Ok(false);
+        return Ok(Trip::Stays);
     }
     let (speed, vehicle) = match (car, lift) {
         (Some(k), _) => {
@@ -917,7 +947,19 @@ fn set_off(
         };
         ride_along(r, k, a, b0, want_target(w), xk, yk);
     }
-    Ok(true)
+    Ok(Trip::Off)
+}
+
+/// What became of a trip [`set_off`] was asked to start.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Trip {
+    /// Everyone in the party left (or arrived, on a short hop).
+    Off,
+    /// Nobody left (unreachable, or no ride: logged).
+    Stays,
+    /// On foot, the escort's own trip could be walked but a child's onward place is farther than
+    /// [`WALK_MAX_M`]: nobody left and nothing was logged, so the caller can try without that child.
+    MemberTooFar,
 }
 
 /// One household through the routine stage: per member, where they are and where their plan

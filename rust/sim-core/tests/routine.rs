@@ -12,7 +12,7 @@ use sim_core::pop::sched::{self, SchedProfile};
 use sim_core::pop::{self, NameTables, Profile};
 use sim_core::start;
 use sim_core::state::Snapshot;
-use sim_core::tick::routine::{seats, Loc, Plans, MIN_FUEL};
+use sim_core::tick::routine::{seats, Loc, Plans, MIN_FUEL, WALK_MAX_M};
 use sim_core::tick::{Run, StageReport};
 
 fn root() -> PathBuf {
@@ -134,6 +134,15 @@ fn consistent(r: &mut Run) {
     for p in 0..n {
         if h.alive.data[p] && h.moving.data[p] && s.actions.commute.data[p] && h.aware.data[p] {
             assert!(h.aware_tick.data[p] >= 0, "aware traveler {p}");
+        }
+    }
+    // nobody sets off on foot for a place more than WALK_MAX_M away (no movement stage runs in
+    // these tests, so a traveler is still where they set off); 0.01 m covers the f32 storage of
+    // positions, the check itself being made in f64
+    for p in 0..n {
+        if h.alive.data[p] && h.moving.data[p] && s.actions.commute.data[p] && h.rode.data[p] < 0 {
+            let d = f64::from(h.dest_x.data[p] - h.x.data[p]).hypot(f64::from(h.dest_y.data[p] - h.y.data[p]));
+            assert!(d <= WALK_MAX_M + 0.01, "{p} walks {d:.0} m to {}", h.target_b.data[p]);
         }
     }
     for p in 0..n {
@@ -598,4 +607,129 @@ fn an_immobile_child_does_not_hop() {
     let mut r = near(snap, true);
     run_checked(&mut r, 7);
     assert_eq!(r.sim().H.b.data[child], dest, "the control walks the 60 m and arrives");
+}
+
+/// Review case (round 3): with no usable car, an adult whose trip with the far child fails must
+/// not take that child (or a sibling going there) along on a nearer sibling's walk. Two children
+/// of one household leave home at the same tick for different places: one 300 m away, the other
+/// at 4.9 km (walkable: both go, each to their own place) or 5.1 km (not: that child stays home
+/// with an adult; nobody walks over 5 km). Both children in each role; checked right after the
+/// tick, and a resume across it gives the same state and events.
+#[test]
+fn a_near_sibling_does_not_take_a_far_one_on_foot() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    let r = attached(snap.clone(), &native);
+    let pl = r.plans().unwrap();
+    let h = &r.sim().H;
+    let sp = SchedProfile::default();
+    // a household whose children who need supervision all leave home at tick `t`, for two
+    // different places between them; everyone is at home at the start
+    let (kids, home, wants, places, t) = (1..12)
+        .find_map(|t| {
+            let m = pl.native.week_minute_at(t);
+            pl.pop.households.iter().find_map(|hh| {
+                let mem: Vec<usize> = hh.members.iter().map(|&m| m as usize).collect();
+                let kids: Vec<usize> =
+                    mem.iter().copied().filter(|&k| sched::needs_supervision(&sp, pl.pop.people[k].age, m)).collect();
+                if kids.len() < 2 || !mem.iter().all(|&x| h.b.data[x] == hh.home && !h.patient.data[x]) {
+                    return None;
+                }
+                let w: Vec<i32> = kids
+                    .iter()
+                    .filter_map(|&k| match (pl.want(k, t - 1).0, pl.want(k, t).0) {
+                        (Loc::In(a), Loc::In(b)) if a == hh.home && b != hh.home => Some(b),
+                        _ => None,
+                    })
+                    .collect();
+                let places: BTreeSet<i32> = w.iter().copied().collect();
+                (w.len() == kids.len() && places.len() == 2)
+                    .then(|| (kids.clone(), hh.home, w, places.into_iter().collect::<Vec<i32>>(), t))
+            })
+        })
+        .expect("a household whose children leave home for two places at once");
+    let members = pl.pop.households[pl.pop.people[kids[0]].household as usize].members.clone();
+    for far_m in [4900.0f32, 5100.0] {
+        // each of the two places in the far role
+        for far in [0usize, 1] {
+            let (far_b, near_b) = (places[far], places[1 - far]);
+            let mut s = snap.clone();
+            {
+                let (hx, hy) = (s.sim.H.x.data[kids[0]], s.sim.H.y.data[kids[0]]);
+                let w = &mut s.sim.world.b;
+                for (b, dx) in [(near_b, 300.0f32), (far_b, far_m)] {
+                    w.x.data[b as usize] = hx + dx;
+                    w.y.data[b as usize] = hy;
+                    w.island.data[b as usize] = w.island.data[home as usize];
+                }
+                s.sim.V.fuel.data.iter_mut().for_each(|f| *f = 0.0);
+            }
+            let case = format!("children {kids:?} to {wants:?}, {far_b} at {far_m} m");
+            let mut r = attached(s.clone(), &native);
+            let mut reps = run_checked(&mut r, t);
+            let before: Vec<i32> = kids.iter().map(|&k| r.sim().H.b.data[k]).collect();
+            assert!(before.iter().all(|&b| b == home), "{case}: all at home before");
+            // resume just before the tick: the same state and events after it
+            let bytes = r.snapshot().encode("t").unwrap();
+            let fx = sim_core::fixture::Fixture::parse(bytes).unwrap();
+            let mut resumed = attached(Snapshot::from_fixture(&fx).unwrap(), &native);
+            let tick = run_checked(&mut r, 1);
+            assert_eq!(run_checked(&mut resumed, 1), tick, "{case}: resumed tick differs");
+            assert!(resumed.sim() == r.sim(), "{case}: resumed state differs");
+            reps.extend(tick.clone());
+            let sim = r.sim();
+            let h = &sim.H;
+            // this household's events only (the two places are schools others go to as well)
+            let ours = |v: &serde_json::Value| {
+                ["a", "by"].iter().any(|f| v[f].as_i64().is_some_and(|x| members.contains(&(x as u32))))
+            };
+            let escorts: Vec<_> = events(&tick, "escort").into_iter().filter(|e| ours(e)).collect();
+            let to = |v: &serde_json::Value| v["to"].as_i64().unwrap_or(-9) as i32;
+            if far_m < WALK_MAX_M as f32 {
+                for (i, &k) in kids.iter().enumerate() {
+                    assert!(h.moving.data[k] && h.rode.data[k] < 0, "{case}: {k} walks");
+                    assert_eq!(h.target_b.data[k], wants[i], "{case}: {k} goes to their own place");
+                    let a = sim.actions.tow.data[k];
+                    assert!(a >= 0 && h.age.data[a as usize] >= ADULT, "{case}: {k} goes with an adult");
+                    assert!(escorts.iter().any(|e| e["a"] == k as i64 && to(e) == wants[i]), "{case}: escort {k}");
+                }
+            } else {
+                assert!(escorts.iter().all(|e| to(e) != far_b), "{case}: nobody is escorted to the far place");
+                let no_ride: Vec<_> = events(&tick, "routine_no_ride").into_iter().filter(|e| ours(e)).collect();
+                assert!(
+                    no_ride.iter().any(|e| to(e) == far_b && e["why"] == "too_far_to_walk"),
+                    "{case}: the far trip is a visible no_ride: {no_ride:?}"
+                );
+                let adult_home =
+                    (0..h.n as usize).any(|o| h.age.data[o] >= ADULT && h.b.data[o] == home && h.mode.data[o] == 0);
+                for (i, &k) in kids.iter().enumerate() {
+                    if wants[i] == far_b {
+                        assert_eq!(h.b.data[k], home, "{case}: {k}, going far, stays home");
+                        assert!(!h.moving.data[k] && adult_home, "{case}: {k} stays with an adult");
+                    } else if h.moving.data[k] {
+                        // the near child walks their 300 m with an adult, or stays with the others
+                        assert_eq!(h.target_b.data[k], near_b, "{case}");
+                        assert!(sim.actions.tow.data[k] >= 0, "{case}");
+                    } else {
+                        assert_eq!(h.b.data[k], home, "{case}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The reviewer's small-county case: Monday 07:00, adult 5987's walk with child 5988 to building
+/// 56 (5.8 km) has no ride; the children must not set off for it on foot with a nearer trip.
+#[test]
+fn the_reviewed_household_does_not_walk_its_children_away() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    let mut r = attached(snap, &native);
+    let reps = run_checked(&mut r, 7);
+    let h = &r.sim().H;
+    for k in 5988..=5990usize {
+        assert!(!(h.moving.data[k] && h.target_b.data[k] == 56), "child {k} walks to 56");
+    }
+    let tick6: Vec<StageReport> = reps.into_iter().filter(|x| x.tick == 6).collect();
+    let no_ride = events(&tick6, "routine_no_ride");
+    assert!(no_ride.iter().any(|e| e["a"] == 5987 && e["to"] == 56), "{no_ride:?}");
 }
