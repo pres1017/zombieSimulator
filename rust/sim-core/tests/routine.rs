@@ -1019,3 +1019,46 @@ fn a_short_hop_checks_every_walker() {
         }
     }
 }
+
+/// Review case (round 7): whether a carer sets out to collect a child is the carer's decision,
+/// from the plan and their own situation, never from the child's hidden state. Monday 14:00,
+/// the plan hands one-year-old 302 from centre 17 to 300 at tick 12. In the save before it,
+/// 302 is at 17 (the control), on the island building 3778, or at 17 but aware (they have seen
+/// the dead): 300 sets off for 17 and logs the pickup the same way in all three, 302 stays as
+/// set up, and the resume is exact.
+#[test]
+fn a_pickup_does_not_depend_on_the_child() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=14"]);
+    let mut r = attached(snap, &native);
+    run_checked(&mut r, 12);
+    let saved = r.snapshot().encode("t").unwrap();
+    assert!(r.sim().world.b.island.data[3778], "3778 is on an island");
+    let mut seen = vec![];
+    for (b, aware) in [(17, false), (3778, false), (17, true)] {
+        let fx = sim_core::fixture::Fixture::parse(saved.clone()).unwrap();
+        let mut s = Snapshot::from_fixture(&fx).unwrap();
+        let (bx, by) = (s.sim.world.b.x.data[b as usize], s.sim.world.b.y.data[b as usize]);
+        let h = &mut s.sim.H;
+        h.b.data[302] = b;
+        h.x.data[302] = bx;
+        h.y.data[302] = by;
+        if aware {
+            h.aware.data[302] = true;
+            h.aware_tick.data[302] = 12;
+        }
+        let occ =
+            (0..h.n as usize).filter(|&o| h.b.data[o] >= 0).fold(vec![0i32; s.sim.world.n_b as usize], |mut v, o| {
+                v[h.b.data[o] as usize] += 1;
+                v
+            });
+        s.sim.b_occ.data = occ;
+        let (r, tick) = resumes_exactly(&s, &native, 0);
+        let h = &r.sim().H;
+        assert_eq!(h.b.data[302], b, "302 stays where they were put");
+        let f: Vec<_> = events(&tick, "fetch_child").into_iter().filter(|e| e["a"] == 300).collect();
+        assert!(f.iter().any(|e| e["child"] == 302 && e["bld"] == 17), "302 at {b}, aware {aware}: {f:?}");
+        seen.push((h.target_b.data[300], h.moving.data[300], h.rode.data[300], f));
+    }
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "the carer's choice follows the child's state: {seen:?}");
+    assert_eq!(seen[0].0, 17);
+}

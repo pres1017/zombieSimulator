@@ -85,10 +85,13 @@ would make people up to an hour late and would depend on the tick length.
      another family's child waiting to be fetched (at a school, a centre, a neighbour's). Another
      adult who stays is enough; otherwise they wait (`waits_for_carer`, or `child_waiting` with
      `stays_for` naming the child when the trip was a school run).
-   - **Fetching.** A child with no adult there is fetched by the household or backup carer named
-     on the plan (`fetch_child`), unless that would leave another child alone. The carer heads
-     for the pickup site the plan gives (where it put the child until then): a carer who is
-     elsewhere does not know where the child actually is.
+   - **Pickups.** The carer decides, from the plan and their own situation only: when their
+     plan makes them a child's household or backup carer as the child's plan moves the child on
+     from a pickup site (a school, a centre, a backup's home), they set off for that site
+     (`fetch_child`) if they are settled, mobile, not there already and leave no child alone.
+     Where the child really is, whether the child knows of the outbreak, and who is with them
+     are never read: a carer elsewhere cannot know them. A child with nobody there allowed to
+     take them waits (`child_waiting`). Finding a child who is not at the site is for movement.
    - Teachers and center staff never take children home. Only a child's household, or the
      household or backup carer their plan names now (or a tick ago), takes them anywhere, as the
      primary child or as a sibling along for the ride. Staff count as the adult present while

@@ -83,6 +83,9 @@ pub struct Plans {
     /// the children each adult is ever a backup carer for, in either schedule (whether the
     /// link holds at a tick is the plan's to say)
     backup_of: std::collections::HashMap<u32, Vec<u32>>,
+    /// (start minute, child) of every household or backup care link, in either schedule: a
+    /// child's carer can only change when one of these begins (or their exception ends)
+    handoffs: Vec<(u32, u32)>,
 }
 
 impl Plans {
@@ -102,7 +105,16 @@ impl Plans {
             v.sort_unstable();
             v.dedup();
         }
-        Ok(Plans { pop, week, native, sha256, tickzero_sha256, file: file.to_string(), licensed, backup_of })
+        let mut handoffs: Vec<(u32, u32)> = week
+            .care
+            .iter()
+            .chain(native.ordinary.care.iter())
+            .filter(|l| matches!(l.kind, CareKind::Household | CareKind::Backup))
+            .map(|l| (u32::from(l.start), l.child))
+            .collect();
+        handoffs.sort_unstable();
+        handoffs.dedup();
+        Ok(Plans { pop, week, native, sha256, tickzero_sha256, file: file.to_string(), licensed, backup_of, handoffs })
     }
 
     /// The weekly plan in force for a person at a tick.
@@ -456,6 +468,8 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
         };
         kids.sort_by_key(|k| (pl.pop.people[k.0].household, far(k), k.0));
     }
+    // carers collecting a child at a handoff the plan gives, before anyone else moves
+    pickups(r, &mut c, g, &mut t)?;
     for (p, here, want) in kids {
         child_trip(r, &mut c, g, p, here, want, &mut t)?;
     }
@@ -618,9 +632,17 @@ fn child_trip(
             && loc_of(r, a) == Some(here)
     });
     let Some(a) = escort else {
+        // nobody here may take them: they wait (a carer the plan sends comes on their own
+        // account, in `pickups`)
         t.waiting += 1;
         if changed {
-            fetch(r, c, g, p, b, want, now, t)?;
+            r.log(
+                Ev::new("child_waiting")
+                    .i("a", p as i64)
+                    .i("bld", i64::from(b))
+                    .raw("for", want.json().to_string())
+                    .i("carer", now.map_or(-1, |a| a as i64)),
+            );
         }
         return Ok(());
     };
@@ -755,55 +777,84 @@ fn adult_at(r: &Run, c: &Ctx, o: usize, b: i32) -> bool {
         && loc_of(r, o) == Some(Loc::In(b))
 }
 
-/// With no adult there, the carer the plan puts in charge now (household or backup) comes for
-/// the child, unless leaving would leave another child alone. They head for the pickup site
-/// the plan gives (where it put the child until now): a remote carer does not know where the
-/// child actually is, and finding a child who is not there is for movement.
-#[allow(clippy::too_many_arguments)]
-fn fetch(
-    r: &mut Run,
-    c: &mut Ctx,
-    g: &mut Generator,
-    p: usize,
-    b: i32,
-    want: Loc,
-    now: Option<usize>,
-    t: &mut Tally,
-) -> Result<()> {
+/// Pickups, decided by the carer from what they know: their plan makes them a child's
+/// household or backup carer from this tick, as the child's plan moves the child on from a
+/// pickup site (where it put the child until now: a school, a centre, a backup's home). The
+/// carer sets off for that site if they can (settled, mobile, not already there, leaving no
+/// child alone where they are). Where the child really is, whether they know of the outbreak,
+/// whether anyone is with them: none of it is the carer's to know, and none of it is read.
+/// Finding a child who is not at the site is for movement.
+fn pickups(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Result<()> {
     let pl = c.pl;
-    if let Some(a) = now {
-        if a != p
-            && routine_person(r, a)
-            && r.snap.sim.H.mobile.data[a]
+    let tick = c.tick;
+    // (carer, site, child), in carer then child order
+    let mut due: Vec<(usize, i32, usize)> = vec![];
+    // the children whose carer may change now: a household or backup link begins in
+    // (minute at t-1, minute at t], or their start-week exception ends
+    let (m0, m1) = (pl.native.week_minute_at(tick - 1), c.m1);
+    let starting = |lo: u32, hi: u32| {
+        let a = pl.handoffs.partition_point(|x| x.0 <= lo);
+        let b = pl.handoffs.partition_point(|x| x.0 <= hi);
+        pl.handoffs[a..b].iter().map(|x| x.1 as usize)
+    };
+    let mut cand: Vec<usize> = if m1 >= m0 {
+        starting(m0, m1).collect()
+    } else {
+        starting(m0, u32::MAX).chain(pl.handoffs.iter().take_while(|x| x.0 <= m1).map(|x| x.1 as usize)).collect()
+    };
+    cand.extend(pl.native.until.iter().filter(|x| x.1 == tick).map(|x| x.0 as usize));
+    cand.sort_unstable();
+    cand.dedup();
+    for k in cand {
+        if !supervised(c, k) {
+            continue;
+        }
+        let Some((a, CareKind::Household | CareKind::Backup)) = pl.carer_at(k, tick) else { continue };
+        if pl.carer_at(k, tick - 1).is_some_and(|(o, _)| o == a) {
+            continue;
+        }
+        let (Loc::In(site), w) = (pl.want(k, tick - 1).0, pl.want(k, tick).0) else { continue };
+        if w != Loc::In(site) {
+            due.push((a, site, k));
+        }
+    }
+    due.sort_unstable();
+    let mut i = 0;
+    while i < due.len() {
+        let (a, site, _) = due[i];
+        let mut j = i;
+        while j < due.len() && due[j].0 == a {
+            j += 1;
+        }
+        // one trip: to the site of their first child (by id) there; the others wait for them
+        let kids: Vec<usize> = due[i..j].iter().filter(|x| x.1 == site).map(|x| x.2).collect();
+        i = j;
+        let h = &r.snap.sim.H;
+        if !(routine_person(r, a)
+            && h.mobile.data[a]
             && r.snap.sim.actions.tow.data[a] < 0
-            && pl.pop.people[a].age >= ESCORT_MIN_AGE
+            && pl.pop.people[a].age >= ESCORT_MIN_AGE)
         {
-            // the carer goes where they can know the child is: the plan's pickup site (where the
-            // child's plan put them until this handoff), never where the child happens to be
-            let site = match pl.want(p, c.tick - 1).0 {
-                Loc::In(s) => Some(s),
-                Loc::Road => None,
-            };
-            if let (Some(ah), Some(site)) = (loc_of(r, a), site) {
-                let alone = match ah {
-                    Loc::In(ab) => left_alone(r, c, a, ab, &[]).is_some(),
-                    Loc::Road => false,
-                };
-                if ah != Loc::In(site) && !alone && set_off(r, c, g, a, ah, Loc::In(site), &[], true, t)? == Trip::Off {
-                    t.fetching += 1;
-                    r.log(Ev::new("fetch_child").i("a", a as i64).i("child", p as i64).i("bld", i64::from(site)));
-                    return Ok(());
-                }
+            continue;
+        }
+        let Some(ah) = loc_of(r, a) else { continue };
+        if ah == Loc::In(site) {
+            continue;
+        }
+        if let Loc::In(ab) = ah {
+            if let Some(child) = left_alone(r, c, a, ab, &[]) {
+                t.handover_wait += 1;
+                r.log(Ev::new("waits_for_carer").i("a", a as i64).i("child", child as i64).i("bld", i64::from(ab)));
+                continue;
+            }
+        }
+        if set_off(r, c, g, a, ah, Loc::In(site), &[], true, t)? == Trip::Off {
+            for k in kids {
+                t.fetching += 1;
+                r.log(Ev::new("fetch_child").i("a", a as i64).i("child", k as i64).i("bld", i64::from(site)));
             }
         }
     }
-    r.log(
-        Ev::new("child_waiting")
-            .i("a", p as i64)
-            .i("bld", i64::from(b))
-            .raw("for", want.json().to_string())
-            .i("carer", now.map_or(-1, |a| a as i64)),
-    );
     Ok(())
 }
 
