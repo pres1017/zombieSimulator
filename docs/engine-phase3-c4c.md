@@ -76,7 +76,7 @@ would make people up to an hour late and would depend on the tick length.
      - On foot, at the slowest member's pace, only if everyone can walk and every member's own
        walk, measured from where they stand (a child going on to their own place, or sharing
        the adult's, included), is within 5 km. A short hop under
-       150 m also needs everyone able to walk. When only a sibling's onward place is too far, the
+       150 m also needs everyone able to walk, each within 150 m from where they stand. When only a sibling's onward place is too far, the
        trip is tried once more without that sibling, who stays with an adult (or everyone waits).
      - Otherwise nobody goes and `routine_no_ride` is logged (`too_far_to_walk` or
        `cannot_walk`).
@@ -86,7 +86,9 @@ would make people up to an hour late and would depend on the tick length.
      adult who stays is enough; otherwise they wait (`waits_for_carer`, or `child_waiting` with
      `stays_for` naming the child when the trip was a school run).
    - **Fetching.** A child with no adult there is fetched by the household or backup carer named
-     on the plan (`fetch_child`), unless that would leave another child alone.
+     on the plan (`fetch_child`), unless that would leave another child alone. The carer heads
+     for the pickup site the plan gives (where it put the child until then): a carer who is
+     elsewhere does not know where the child actually is.
    - Teachers and center staff never take children home. Only a child's household, or the
      household or backup carer their plan names now (or a tick ago), takes them anywhere, as the
      primary child or as a sibling along for the ride. Staff count as the adult present while

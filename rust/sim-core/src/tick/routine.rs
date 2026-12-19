@@ -756,7 +756,9 @@ fn adult_at(r: &Run, c: &Ctx, o: usize, b: i32) -> bool {
 }
 
 /// With no adult there, the carer the plan puts in charge now (household or backup) comes for
-/// the child, unless leaving would leave another child alone.
+/// the child, unless leaving would leave another child alone. They head for the pickup site
+/// the plan gives (where it put the child until now): a remote carer does not know where the
+/// child actually is, and finding a child who is not there is for movement.
 #[allow(clippy::too_many_arguments)]
 fn fetch(
     r: &mut Run,
@@ -776,14 +778,20 @@ fn fetch(
             && r.snap.sim.actions.tow.data[a] < 0
             && pl.pop.people[a].age >= ESCORT_MIN_AGE
         {
-            if let Some(ah) = loc_of(r, a) {
+            // the carer goes where they can know the child is: the plan's pickup site (where the
+            // child's plan put them until this handoff), never where the child happens to be
+            let site = match pl.want(p, c.tick - 1).0 {
+                Loc::In(s) => Some(s),
+                Loc::Road => None,
+            };
+            if let (Some(ah), Some(site)) = (loc_of(r, a), site) {
                 let alone = match ah {
                     Loc::In(ab) => left_alone(r, c, a, ab, &[]).is_some(),
                     Loc::Road => false,
                 };
-                if ah != Loc::In(b) && !alone && set_off(r, c, g, a, ah, Loc::In(b), &[], true, t)? == Trip::Off {
+                if ah != Loc::In(site) && !alone && set_off(r, c, g, a, ah, Loc::In(site), &[], true, t)? == Trip::Off {
                     t.fetching += 1;
-                    r.log(Ev::new("fetch_child").i("a", a as i64).i("child", p as i64).i("bld", i64::from(b)));
+                    r.log(Ev::new("fetch_child").i("a", a as i64).i("child", p as i64).i("bld", i64::from(site)));
                     return Ok(());
                 }
             }
@@ -935,7 +943,12 @@ fn set_off(
     let walkers = std::iter::once(a).chain(others.iter().map(|x| x.0)).all(|k| r.snap.sim.H.mobile.data[k]);
     // a short hop on the same side of the water, on foot: everyone going there arrives at once
     // (anyone who cannot walk goes by car, with the seat and fuel checks below, or not at all)
-    if d < HOP_M && walkers && others.iter().all(|&(_, w)| w == want) {
+    // each walker's own distance, from where they stand
+    let hop = d < HOP_M
+        && walkers
+        && others.iter().all(|&(_, w)| w == want)
+        && others.iter().all(|&(k, _)| reach(r, c, k, here, want).is_ok_and(|x| x.0 < HOP_M));
+    if hop {
         match want {
             Loc::In(b) => {
                 move_inside(r, g, a, b)?;

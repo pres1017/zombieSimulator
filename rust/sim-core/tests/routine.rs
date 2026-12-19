@@ -957,3 +957,65 @@ fn younger_siblings_come_along_on_the_school_run() {
     let nr = events(&tick, "routine_no_ride");
     assert!(nr.iter().any(|e| e["a"] == 4 && e["to"] == 37 && e["why"] == "too_far_to_walk"), "{nr:?}");
 }
+
+/// Review case (round 6): a carer far away knows where the child should be, not where they are.
+/// Monday 14:00, 300 fetches one-year-old 302 at tick 12. In the save before it, 302 is put in
+/// centre 17 (where the plan says), or in 16 or 31 instead: 300's choice at tick 12 (target,
+/// departure, the event) is the same in all three, and names 17. Resume from that save is exact.
+#[test]
+fn a_remote_carer_goes_to_the_pickup_site() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=14"]);
+    let mut r = attached(snap, &native);
+    run_checked(&mut r, 12);
+    let saved = r.snapshot().encode("t").unwrap();
+    let mut seen = vec![];
+    for b in [17, 16, 31] {
+        let fx = sim_core::fixture::Fixture::parse(saved.clone()).unwrap();
+        let mut s = Snapshot::from_fixture(&fx).unwrap();
+        let (bx, by) = (s.sim.world.b.x.data[b as usize], s.sim.world.b.y.data[b as usize]);
+        let h = &mut s.sim.H;
+        h.b.data[302] = b;
+        h.x.data[302] = bx;
+        h.y.data[302] = by;
+        let occ =
+            (0..h.n as usize).filter(|&o| h.b.data[o] >= 0).fold(vec![0i32; s.sim.world.n_b as usize], |mut v, o| {
+                v[h.b.data[o] as usize] += 1;
+                v
+            });
+        s.sim.b_occ.data = occ;
+        let (r, tick) = resumes_exactly(&s, &native, 0);
+        let h = &r.sim().H;
+        assert_eq!(h.b.data[302], b, "302 stays where they were put");
+        let f: Vec<_> = events(&tick, "fetch_child").into_iter().filter(|e| e["a"] == 300).collect();
+        seen.push((h.target_b.data[300], h.moving.data[300], h.rode.data[300], f.clone()));
+        assert!(f.iter().any(|e| e["child"] == 302 && e["bld"] == 17), "302 at {b}: {f:?}");
+    }
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "the carer's choice follows hidden state: {seen:?}");
+    assert_eq!(seen[0].0, 17);
+}
+
+/// Review case (round 6): the instant short hop needs every walker within 150 m of the place,
+/// from where they stand. Building 47 at +149 m from 323 (325 is about 154 m away): a pending
+/// trip, nobody arrives at once; at +144 m (both under 150 m) both arrive. No fuel.
+#[test]
+fn a_short_hop_checks_every_walker() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    for (dx, instant) in [(149.0f32, false), (144.0, true)] {
+        let mut s = snap.clone();
+        let (x, y) = (s.sim.H.x.data[323], s.sim.H.y.data[323]);
+        let d325 = f64::from(s.sim.H.x.data[325] - (x + dx)).hypot(f64::from(s.sim.H.y.data[325] - y));
+        assert_eq!(d325 < 150.0, instant, "the setup: 325 is {d325:.1} m away");
+        s.sim.world.b.x.data[47] = x + dx;
+        s.sim.world.b.y.data[47] = y;
+        s.sim.V.fuel.data.iter_mut().for_each(|f| *f = 0.0);
+        let (r, _) = resumes_exactly(&s, &native, 6);
+        let h = &r.sim().H;
+        for k in [323usize, 325] {
+            if instant {
+                assert_eq!(h.b.data[k], 47, "+{dx} m: {k} arrives at once");
+            } else {
+                assert!(h.moving.data[k] && h.target_b.data[k] == 47, "+{dx} m: {k} sets off on foot");
+            }
+        }
+    }
+}
