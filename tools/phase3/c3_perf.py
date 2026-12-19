@@ -42,6 +42,8 @@ def main(argv=None) -> int:
     ap.add_argument("--counts", default="1000,8000,max")
     ap.add_argument("--ticks", type=int, default=72)
     ap.add_argument("--json")
+    ap.add_argument("--through", default="undead", help="last stage (C4a: perceive)")
+    ap.add_argument("--alert", action="store_true", help="the alert out at tick 0 (word spreading: the busy case)")
     a = ap.parse_args(argv)
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -53,21 +55,24 @@ def main(argv=None) -> int:
         n = s.Z.cap - 16 if c == "max" else min(int(c), s.Z.cap - 16)
         for kind in ("sparse", "crowded"):
             pre = out / f"{a.map}-{kind}-{n}"
-            (pre.with_suffix(".patch.json")).write_text(json.dumps(layout(s, kind, n)))
+            pv = layout(s, kind, n)
+            if a.alert:
+                pv["sim.alert_tick"] = 0
+            (pre.with_suffix(".patch.json")).write_text(json.dumps(pv))
             c1.sh([sys.executable, "tools/phase3/c1_python.py", str(start), "--ticks", "0", "--patch",
                    "@" + str(pre.with_suffix(".patch.json")), "-o", str(pre.with_suffix(".in.zsfx"))])
             r = json.loads(c1.sh([a.zsim, "step", str(pre.with_suffix(".in.zsfx")), "--ticks", str(a.ticks),
-                                  "--through", "undead", "--quiet", "-o", str(pre.with_suffix(".out.zsfx"))]))
+                                  "--through", a.through, "--quiet", "-o", str(pre.with_suffix(".out.zsfx"))]))
             ms = {k: round(v * 1000 / a.ticks, 2) for k, v in r["stage_s"].items()}
-            x = {"map": a.map, "layout": kind, "dead": n, "ticks": a.ticks, "ms_per_tick": ms,
+            x = {"map": a.map, "layout": kind, "alert": a.alert, "dead": n, "ticks": a.ticks, "ms_per_tick": ms,
                  "peak_rss_mib": round(r["run"]["peak_rss_mib"], 1), "read_s": round(r["run"]["read_s"], 2),
                  "encode_s": round(r["run"]["encode_s"], 2), "sha256": r["sha256"],
                  "events": len(r["events"]),
                  "replay": f"zsim start --config {c1.MAPS[a.map]} -o START.zsfx && python tools/phase3/c1_python.py "
                            f"START.zsfx --ticks 0 --patch @{pre.name}.patch.json -o IN.zsfx && zsim step IN.zsfx "
-                           f"--ticks {a.ticks} --through undead -o OUT.zsfx"}
-            print(f"{a.map:8s} {kind:8s} {n:6d} dead  undead {ms['undead']:7.2f} ms/tick  fields {ms['fields']:6.2f}  "
-                  f"world {ms['world']:5.2f}  rss {x['peak_rss_mib']:6.1f} MiB  events {x['events']}", flush=True)
+                           f"--ticks {a.ticks} --through {a.through} -o OUT.zsfx"}
+            print(f"{a.map:8s} {kind:8s} {n:6d} dead  " + "  ".join(f"{k} {v:6.2f}" for k, v in ms.items())
+                  + f" ms/tick  rss {x['peak_rss_mib']:6.1f} MiB  events {x['events']}", flush=True)
             res.append(x)
             pre.with_suffix(".in.zsfx").unlink(missing_ok=True)
             pre.with_suffix(".out.zsfx").unlink(missing_ok=True)

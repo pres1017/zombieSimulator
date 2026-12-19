@@ -11,7 +11,7 @@ use crate::error::Result;
 
 /// SHA-256 over the inventory's path, kind, presence and type lines: a file written from another
 /// inventory is refused.
-pub const SCHEMA_HASH: &str = "9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1";
+pub const SCHEMA_HASH: &str = "636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be";
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The stored fields, in inventory order: (path, always present).
@@ -398,6 +398,13 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.noises", true),
     ("sim.saw", true),
     ("sim.saw_turn", true),
+    ("sim.ties", false),
+    ("sim.aware_how", false),
+    ("sim.aware_from", false),
+    ("sim.evac_how", false),
+    ("sim.evac_from", false),
+    ("sim.cordon_how", false),
+    ("sim.cordon_from", false),
     ("sim.bite_seen", true),
     ("sim.threat_prev", true),
     ("sim.threats_today", true),
@@ -755,8 +762,9 @@ pub const OBJECTS: &[(&str, &str)] = &[
 /// Earlier inventories whose files are still read: (schema hash, fields that inventory did not
 /// store; a file with that hash must hold none of them). Any other hash is refused.
 pub const PREVIOUS_HASHES: &[(&str, &[&str])] = &[
-    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.z_near", "sim.z_far"]),
-    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.z_near", "sim.z_far"]),
+    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.z_near", "sim.z_far"]),
+    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.z_near", "sim.z_far"]),
+    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from"]),
 ];
 
 /// `zombiesim.sim.Sim` (the object at `sim`).
@@ -837,6 +845,13 @@ pub struct Sim {
     pub noises: Vec<(i64, f64, f64, i64, i64, i64,)>,
     pub saw: Nd<bool, 1>,
     pub saw_turn: Nd<bool, 1>,
+    pub ties: Option<(Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>,)>,
+    pub aware_how: Option<Nd<i8, 1>>,
+    pub aware_from: Option<Nd<i32, 1>>,
+    pub evac_how: Option<Nd<i8, 1>>,
+    pub evac_from: Option<Nd<i32, 1>>,
+    pub cordon_how: Option<Nd<i8, 1>>,
+    pub cordon_from: Option<Nd<i32, 1>>,
     pub bite_seen: Nd<bool, 1>,
     pub threat_prev: Nd<f32, 1>,
     pub threats_today: Nd<f32, 1>,
@@ -954,6 +969,13 @@ impl Sim {
             noises: one(<Vec<(i64, f64, f64, i64, i64, i64,)>>::decode(c, &format!("{at}.noises"), 1)?),
             saw: one(<Nd<bool, 1>>::decode(c, &format!("{at}.saw"), 1)?),
             saw_turn: one(<Nd<bool, 1>>::decode(c, &format!("{at}.saw_turn"), 1)?),
+            ties: if have.contains(&format!("{at}.ties")) { Some(one(<(Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>,)>::decode(c, &format!("{at}.ties"), 1)?)) } else { None },
+            aware_how: if have.contains(&format!("{at}.aware_how")) { Some(one(<Nd<i8, 1>>::decode(c, &format!("{at}.aware_how"), 1)?)) } else { None },
+            aware_from: if have.contains(&format!("{at}.aware_from")) { Some(one(<Nd<i32, 1>>::decode(c, &format!("{at}.aware_from"), 1)?)) } else { None },
+            evac_how: if have.contains(&format!("{at}.evac_how")) { Some(one(<Nd<i8, 1>>::decode(c, &format!("{at}.evac_how"), 1)?)) } else { None },
+            evac_from: if have.contains(&format!("{at}.evac_from")) { Some(one(<Nd<i32, 1>>::decode(c, &format!("{at}.evac_from"), 1)?)) } else { None },
+            cordon_how: if have.contains(&format!("{at}.cordon_how")) { Some(one(<Nd<i8, 1>>::decode(c, &format!("{at}.cordon_how"), 1)?)) } else { None },
+            cordon_from: if have.contains(&format!("{at}.cordon_from")) { Some(one(<Nd<i32, 1>>::decode(c, &format!("{at}.cordon_from"), 1)?)) } else { None },
             bite_seen: one(<Nd<bool, 1>>::decode(c, &format!("{at}.bite_seen"), 1)?),
             threat_prev: one(<Nd<f32, 1>>::decode(c, &format!("{at}.threat_prev"), 1)?),
             threats_today: one(<Nd<f32, 1>>::decode(c, &format!("{at}.threats_today"), 1)?),
@@ -1070,6 +1092,13 @@ impl Sim {
         <Vec<(i64, f64, f64, i64, i64, i64,)>>::encode(&[&self.noises], o, &format!("{at}.noises")); fields.push(format!("{at}.noises"));
         <Nd<bool, 1>>::encode(&[&self.saw], o, &format!("{at}.saw")); fields.push(format!("{at}.saw"));
         <Nd<bool, 1>>::encode(&[&self.saw_turn], o, &format!("{at}.saw_turn")); fields.push(format!("{at}.saw_turn"));
+        if let Some(v) = &self.ties { <(Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>,)>::encode(&[v], o, &format!("{at}.ties")); fields.push(format!("{at}.ties")); }
+        if let Some(v) = &self.aware_how { <Nd<i8, 1>>::encode(&[v], o, &format!("{at}.aware_how")); fields.push(format!("{at}.aware_how")); }
+        if let Some(v) = &self.aware_from { <Nd<i32, 1>>::encode(&[v], o, &format!("{at}.aware_from")); fields.push(format!("{at}.aware_from")); }
+        if let Some(v) = &self.evac_how { <Nd<i8, 1>>::encode(&[v], o, &format!("{at}.evac_how")); fields.push(format!("{at}.evac_how")); }
+        if let Some(v) = &self.evac_from { <Nd<i32, 1>>::encode(&[v], o, &format!("{at}.evac_from")); fields.push(format!("{at}.evac_from")); }
+        if let Some(v) = &self.cordon_how { <Nd<i8, 1>>::encode(&[v], o, &format!("{at}.cordon_how")); fields.push(format!("{at}.cordon_how")); }
+        if let Some(v) = &self.cordon_from { <Nd<i32, 1>>::encode(&[v], o, &format!("{at}.cordon_from")); fields.push(format!("{at}.cordon_from")); }
         <Nd<bool, 1>>::encode(&[&self.bite_seen], o, &format!("{at}.bite_seen")); fields.push(format!("{at}.bite_seen"));
         <Nd<f32, 1>>::encode(&[&self.threat_prev], o, &format!("{at}.threat_prev")); fields.push(format!("{at}.threat_prev"));
         <Nd<f32, 1>>::encode(&[&self.threats_today], o, &format!("{at}.threats_today")); fields.push(format!("{at}.threats_today"));
@@ -4749,6 +4778,15 @@ pub fn check_rules(s: &Sim) -> Result<()> {
     check_ref("sim._taken_in", &s._taken_in, "person", (s.H.n as i64), &[])?;
     check_shape("sim.saw", s.saw.extents(), &[(s.H.n as i64)])?;
     check_shape("sim.saw_turn", s.saw_turn.extents(), &[(s.H.n as i64)])?;
+    if let Some(x0) = &s.aware_how { check_shape("sim.aware_how", x0.extents(), &[(s.H.n as i64)])?; }
+    if let Some(x0) = &s.aware_from { check_shape("sim.aware_from", x0.extents(), &[(s.H.n as i64)])?; }
+    if let Some(x0) = &s.aware_from { check_ref("sim.aware_from", x0, "person", (s.H.n as i64), &[-1])?; }
+    if let Some(x0) = &s.evac_how { check_shape("sim.evac_how", x0.extents(), &[(s.H.n as i64)])?; }
+    if let Some(x0) = &s.evac_from { check_shape("sim.evac_from", x0.extents(), &[(s.H.n as i64)])?; }
+    if let Some(x0) = &s.evac_from { check_ref("sim.evac_from", x0, "person", (s.H.n as i64), &[-1])?; }
+    if let Some(x0) = &s.cordon_how { check_shape("sim.cordon_how", x0.extents(), &[(s.H.n as i64)])?; }
+    if let Some(x0) = &s.cordon_from { check_shape("sim.cordon_from", x0.extents(), &[(s.H.n as i64)])?; }
+    if let Some(x0) = &s.cordon_from { check_ref("sim.cordon_from", x0, "person", (s.H.n as i64), &[-1])?; }
     check_shape("sim.bite_seen", s.bite_seen.extents(), &[(s.H.n as i64)])?;
     check_shape("sim.threat_prev", s.threat_prev.extents(), &[(s.H.n as i64)])?;
     check_shape("sim.threats_today", s.threats_today.extents(), &[(s.H.n as i64)])?;

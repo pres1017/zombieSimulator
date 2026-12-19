@@ -917,7 +917,35 @@ def _entity(row: dict, steps: list, snap: Snapshot) -> str | None:
     return s
 
 
-def compare(path_a, path_b, inventory=None, max_fields=None) -> dict:
+# Left out by --ignore-c4a: who learns what, how and from whom became the Rust engine's own in C4a
+# (docs/engine-phase3-c4a.md): the evidence fields, the typed ties, family groups by kinship rather
+# than address, the official word only through a channel. The comparisons of earlier stages keep
+# exact equality everywhere else.
+# the family group's bookkeeping only (groups, ids, join times): the rest of sim.social (trust,
+# door-holding, ...) is still compared
+C4A_IGNORE = ("sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how",
+              "sim.cordon_from", "sim.H.aware", "sim.H.aware_tick", "sim.H.heard_evac", "sim.cordon_heard",
+              "sim.H.action", "sim.H.group", "sim.H.decide_now", "sim.H.fear", "sim.social.groups",
+              "sim.social.next_gid", "sim.social.joined", "sim.log", "sim.know")
+IGNORED_EVENTS = ("aware", "group_formed")
+
+
+def _drop_ignored(k, v, ignore):
+    """The header's field list or event lines without the ignored ones (any nesting of lists)."""
+    if isinstance(v, (list, tuple)):
+        return [_drop_ignored(k, x, ignore) for x in v if not _ignored(k, x, ignore)]
+    return v
+
+
+def _ignored(k, x, ignore) -> bool:
+    if not isinstance(x, str):
+        return False
+    if k == "fields":
+        return any(x == p or x.startswith(p + ".") for p in ignore)
+    return any(f'"k":"{e}"' in x for e in IGNORED_EVENTS)
+
+
+def compare(path_a, path_b, inventory=None, max_fields=None, ignore=()) -> dict:
     """Compare two snapshots. Returns {"identical", "digest_a", "digest_b", "header_diffs", "field_diffs",
     "n_fields", "n_field_diffs", "warnings"}; field_diffs holds at most max_fields entries (None: all).
     Raises Malformed for an unreadable or malformed file."""
@@ -929,12 +957,18 @@ def compare(path_a, path_b, inventory=None, max_fields=None) -> dict:
 
     header_diffs = []
     for k in HEADER_KEYS:
-        n, first = json_diff(a.logical_header[k], b.logical_header[k], [])
+        ha, hb = a.logical_header[k], b.logical_header[k]
+        if ignore and k in ("fields", "events"):
+            ha, hb = _drop_ignored(k, ha, ignore), _drop_ignored(k, hb, ignore)
+        n, first = json_diff(ha, hb, [])
         if n:
             steps, _, x, y = first
             header_diffs.append({"key": k, "where": fmt_loc(k, steps), **_show_pair(None, x, y), "n_diff": n})
 
     names = list(a.header["fields"]) + [f for f in b.header["fields"] if f not in a.values]
+    # --ignore: fields left out of the comparison (and of the header's field list and events)
+    skip = lambda f: any(f == p or f.startswith(p + ".") or f.startswith(p + "<") for p in ignore)  # noqa: E731
+    names = [f for f in names if not skip(f)]
     field_diffs, n_differ = [], 0
     for f in names:
         t = by_path[f]["parsed"]
@@ -966,12 +1000,13 @@ def main(argv=None) -> int:
     ap.add_argument("a", help="first snapshot (.zsfx)")
     ap.add_argument("b", help="second snapshot (.zsfx)")
     ap.add_argument("--inventory", default=None, help=f"state inventory (default {INVENTORY})")
+    ap.add_argument("--ignore-c4a", action="store_true", help="leave out the awareness path (C4A_IGNORE)")
     ap.add_argument("--max", type=int, default=20, help="report at most this many differing fields (default 20)")
     ap.add_argument("--json", default=None, help="also write the report as JSON here")
     args = ap.parse_args(argv)
     t0 = time.perf_counter()
     try:
-        r = compare(args.a, args.b, args.inventory, max_fields=args.max)
+        r = compare(args.a, args.b, args.inventory, max_fields=args.max, ignore=C4A_IGNORE if args.ignore_c4a else ())
     except Malformed as e:
         print(f"MALFORMED: {e}", file=sys.stderr)
         return 2

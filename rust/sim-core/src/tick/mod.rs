@@ -17,6 +17,7 @@ mod emit;
 pub mod field;
 mod hordes;
 mod moans;
+mod perceive;
 mod undead;
 pub mod utilities;
 mod walls;
@@ -37,7 +38,7 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 3] = ["world", "fields", "undead"];
+pub const STAGES: [&str; 4] = ["world", "fields", "undead", "perceive"];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
 /// stage) it is the very array `z_cnt3` (absent from the state); after it, its own.
@@ -73,6 +74,11 @@ pub struct Run {
     /// carried forward so a resumed run counts every partial tick since tick zero
     pub prior_partial: u64,
     prior_stages: Vec<String>,
+    /// work a ported stage left for a later milestone, by kind: how many times it would have
+    /// acted, since tick zero (`provenance.deferred_work`, carried over on resume)
+    pub deferred: BTreeMap<String, u64>,
+    /// this stage's deferred work, for its report
+    stage_deferred: Vec<String>,
     ran: Vec<&'static str>,
     /// the sound emitters the last fields stage built, kept for `sound_trace` (not state)
     pub last_sound: Vec<field::Emitter>,
@@ -85,6 +91,8 @@ pub struct Run {
     /// (as Python rebuilds them on restore); indexes, not state
     pub(crate) b_tree: Option<crate::geo::kdtree::KdTree>,
     pub(crate) walls_tree: Option<crate::geo::kdtree::KdTree>,
+    /// family contacts per person from `sim.ties` (an index, rebuilt on first use; not state)
+    pub(crate) kin_ix: Option<perceive::KinIndex>,
 }
 
 /// An event line as `EventLog.ev` writes it: `{"t": tick, "k": kind, ...}`, None values left out,
@@ -150,6 +158,15 @@ impl Run {
                 (n, st)
             }
         };
+        let mut deferred = BTreeMap::new();
+        if let Some(d) = snap.meta.provenance.get("deferred_work") {
+            let bad = || crate::error::Error::new(format!("provenance.deferred_work is malformed: {d}"));
+            for (k, v) in d.as_object().ok_or_else(bad)? {
+                if k != "note" {
+                    deferred.insert(k.clone(), v.as_u64().ok_or_else(bad)?);
+                }
+            }
+        }
         Ok(Run {
             snap,
             cfg,
@@ -157,12 +174,15 @@ impl Run {
             partial: vec![],
             prior_partial,
             prior_stages,
+            deferred,
+            stage_deferred: vec![],
             ran: vec![],
             last_sound: vec![],
             told: BTreeMap::new(),
             joined_ix: None,
             b_tree: None,
             walls_tree: None,
+            kin_ix: None,
         })
     }
 
@@ -280,6 +300,56 @@ impl Run {
         })
     }
 
+    /// `_recount_occupancy`, `_perceive` and `know.tick`, with the clock unchanged; stops before
+    /// refuge updates and routines. Runs after the undead stage of the tick (C4a).
+    pub fn perceive_stage(&mut self) -> Result<StageReport> {
+        if self.ran != ["world", "fields", "undead"] {
+            crate::bail!("the perception stage runs after the undead stage of the same tick (ran: {:?})", self.ran);
+        }
+        let n0 = self.snap.meta.events.len();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = perceive::perceive_stage(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        res?;
+        self.ran.push("perceive");
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "perceive",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes: std::mem::take(&mut self.stage_deferred),
+        })
+    }
+
+    /// Work this stage would have done that belongs to a later milestone: counted, reported.
+    pub(crate) fn defer(&mut self, kind: &str, n: u64) {
+        *self.deferred.entry(kind.to_string()).or_insert(0) += n;
+        self.stage_deferred.push(format!("deferred {kind}: {n} (ported with decisions)"));
+    }
+
+    /// What one resident knows after the perception stage, and how they came to know it: aware
+    /// or not, when, how (saw, heard, dog, told, phone, alert, family) and from whom; the
+    /// official word (evacuation, cordon); understanding of the dead (know level); fear and
+    /// threat; where they are. Reads the state only.
+    pub fn person_trace(&self, p: usize) -> Value {
+        let s = &self.snap.sim;
+        let h = &s.H;
+        let how = s.aware_how.as_ref().map_or(0, |v| v.data[p]);
+        let from = s.aware_from.as_ref().map_or(-1, |v| v.data[p]);
+        json!({
+            "tick": s.tick, "p": p, "alive": h.alive.data[p], "asleep": h.asleep.data[p],
+            "b": h.b.data[p], "floor": h.floor.data[p], "mode": h.mode.data[p],
+            "aware": h.aware.data[p], "aware_tick": h.aware_tick.data[p],
+            "how": perceive::how_name(how), "from": from,
+            "heard_evac": h.heard_evac.data[p], "cordon_heard": s.cordon_heard.data[p],
+            "evac_how": perceive::how_name(s.evac_how.as_ref().map_or(0, |v| v.data[p])),
+            "evac_from": s.evac_from.as_ref().map_or(-1, |v| v.data[p]),
+            "cordon_how": perceive::how_name(s.cordon_how.as_ref().map_or(0, |v| v.data[p])),
+            "cordon_from": s.cordon_from.as_ref().map_or(-1, |v| v.data[p]),
+            "know_level": s.know.level.data[p], "fear": f64::from(h.fear.data[p]),
+            "threat": f64::from(s.threat.data[p]), "ties_known": s.ties.is_some(),
+        })
+    }
+
     /// One of the undead as the undead stage left it: where it is and what it is doing, the last
     /// sound or light that set it walking, and the building it targets (pressure, barricade, who
     /// is inside: the danger it brings). For story traces; reads the state only. `pressure` is
@@ -343,6 +413,9 @@ impl Run {
             if k >= 2 {
                 reps.push(self.undead_stage()?);
             }
+            if k >= 3 {
+                reps.push(self.perceive_stage()?);
+            }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();
         }
@@ -397,6 +470,14 @@ impl Run {
                         "note": "harness ticks: only these stages of Sim.step ran; _record_day did not",
                     }),
                 );
+            }
+        }
+        if !self.deferred.is_empty() {
+            let mut m: serde_json::Map<String, Value> =
+                self.deferred.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+            m.insert("note".into(), json!("times a deferred action would have run (not yet ported)"));
+            if let Value::Object(p) = &mut self.snap.meta.provenance {
+                p.insert("deferred_work".into(), Value::Object(m));
             }
         }
         &self.snap

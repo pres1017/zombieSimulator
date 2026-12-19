@@ -59,6 +59,8 @@ def set_path(sim, dotted: str, value) -> None:
         return
     if isinstance(obj, dict):
         obj[last] = value
+    elif value is None and old is not None and isinstance(old, tuple):
+        delattr(obj, last)          # a conditional field taken away (sim.ties: a start without ties)
     else:
         setattr(obj, last, value)
 

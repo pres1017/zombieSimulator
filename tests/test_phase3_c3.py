@@ -46,6 +46,12 @@ def same(a, b) -> bool:
     return "IDENTICAL" in go(sys.executable, "tools/phase3/compare_state.py", a, b)
 
 
+def same_py(a, b) -> bool:
+    """Against the Python reference: everything but the awareness path, which C4a made the Rust
+    engine's own (compare_state.C4A_IGNORE)."""
+    return "IDENTICAL" in go(sys.executable, "tools/phase3/compare_state.py", a, b, "--ignore-c4a")
+
+
 SMALL = [k for k, v in c3.SCENARIOS.items() if v[4] is None and k not in ("sparse", "crowded")]
 
 
@@ -90,7 +96,7 @@ def test_z_near_alias_gives_way_at_the_first_recount_and_survives_a_save(zsim, t
     rs = json.loads(go(zsim, "step", tmp_path / "t1.zsfx", "--ticks", 2, "--through", "undead", "-o", tmp_path / "rs.zsfx"))
     go(sys.executable, "tools/phase3/c1_python.py", tmp_path / "t1.zsfx", "--ticks", 2, "--through", "undead",
        "-o", tmp_path / "py.zsfx")
-    assert same(tmp_path / "whole.zsfx", tmp_path / "rs.zsfx") and same(tmp_path / "py.zsfx", tmp_path / "rs.zsfx")
+    assert same(tmp_path / "whole.zsfx", tmp_path / "rs.zsfx") and same_py(tmp_path / "py.zsfx", tmp_path / "rs.zsfx")
     assert 0 not in kinds_at(whole["events"], "dog_warning") and 1 in kinds_at(whole["events"], "dog_warning")
     assert 1 in kinds_at(rs["events"], "dog_warning")
     # saved before the first recount (world and fields only): still the alias, in both readers
@@ -127,7 +133,7 @@ def test_the_roadblock_reads_z_near_after_the_recount(zsim, tmp_path):
     rs2 = json.loads(go(zsim, "step", t / "t8.zsfx", "--ticks", 2, "--through", "undead", "-o", t / "rs.zsfx"))
     assert kinds_at(rs2["events"], "roadblock_overrun") == [8]
     go(sys.executable, "tools/phase3/c1_python.py", t / "t8.zsfx", "--ticks", 2, "--through", "undead", "-o", t / "py.zsfx")
-    assert same(t / "py.zsfx", t / "rs.zsfx")
+    assert same_py(t / "py.zsfx", t / "rs.zsfx")
 
 
 def test_dropped_pressers_stay_outside_and_entry_is_capped_each_tick(zsim, tmp_path):
@@ -162,7 +168,7 @@ def test_dropped_pressers_stay_outside_and_entry_is_capped_each_tick(zsim, tmp_p
         cur = nxt
     go(zsim, "step", inp, "--ticks", 6, "--through", "undead", "-o", t / "whole.zsfx")
     go(sys.executable, "tools/phase3/c1_python.py", inp, "--ticks", 6, "--through", "undead", "-o", t / "py.zsfx")
-    assert same(t / "whole.zsfx", cur) and same(t / "py.zsfx", cur)
+    assert same(t / "whole.zsfx", cur) and same_py(t / "py.zsfx", cur)
     go(sys.executable, "tools/phase3/c1_python.py", inp, "--ticks", 6, "--through", "undead", "--pinned-entry",
        "-o", t / "pinned.zsfx")
     _, p = ex.restore(str(t / "pinned.zsfx"))
@@ -225,7 +231,7 @@ def test_a_later_cue_draws_the_lost_pursuer_to_the_house(zsim, tmp_path):
     go(zsim, "step", t / "t6.zsfx", "--ticks", n, "--through", "undead", "-o", t / "rs.zsfx")
     go(sys.executable, "tools/phase3/c1_python.py", t / "t6.zsfx", "--ticks", n, "--through", "undead",
        "-o", t / "py.zsfx")
-    assert same(t / "small-pursuit_cue-rs.zsfx", t / "rs.zsfx") and same(t / "py.zsfx", t / "rs.zsfx")
+    assert same(t / "small-pursuit_cue-rs.zsfx", t / "rs.zsfx") and same_py(t / "py.zsfx", t / "rs.zsfx")
 
 
 def test_a_save_mid_horde_resumes_exactly(zsim, tmp_path):
@@ -238,7 +244,7 @@ def test_a_save_mid_horde_resumes_exactly(zsim, tmp_path):
     go(zsim, "step", inp, "--ticks", 40, "--through", "undead", "-o", tmp_path / "whole.zsfx")
     go(sys.executable, "tools/phase3/c1_python.py", tmp_path / "a.zsfx", "--ticks", 20, "--through", "undead",
        "-o", tmp_path / "py.zsfx")
-    assert same(tmp_path / "whole.zsfx", tmp_path / "rs.zsfx") and same(tmp_path / "py.zsfx", tmp_path / "rs.zsfx")
+    assert same(tmp_path / "whole.zsfx", tmp_path / "rs.zsfx") and same_py(tmp_path / "py.zsfx", tmp_path / "rs.zsfx")
     _, s = ex.restore(str(tmp_path / "rs.zsfx"))
     assert any(v["ok"] for v in s.hordes.h.values()) and s.hordes.sieges
 
@@ -268,7 +274,9 @@ def test_c2_files_are_read_and_resume_intact(zsim, tmp_path):
     go(zsim, "step", t / "c2.zsfx", "--ticks", 3, "--through", "undead", "-o", t / "rs-new.zsfx")
     go(sys.executable, "tools/phase3/c1_python.py", t / "old.zsfx", "--ticks", 3, "--through", "undead",
        "-o", t / "py.zsfx")
-    assert same(t / "rs-new.zsfx", t / "rs-old.zsfx") and same(t / "py.zsfx", t / "rs-old.zsfx")
+    # the C2 file has no typed ties (kinship unknown: households stand in for family), so who is
+    # grouped with whom may differ from the current file; everything else is the same
+    assert same_py(t / "rs-new.zsfx", t / "rs-old.zsfx") and same_py(t / "py.zsfx", t / "rs-old.zsfx")
     assert zsfx.read(t / "rs-old.zsfx")[0]["schema_hash"] != C2_HASH
     # the C2 hash on a file holding a field C2 never stored is refused
     liar = as_hash(t / "rs-new.zsfx", t / "liar.zsfx", C2_HASH)

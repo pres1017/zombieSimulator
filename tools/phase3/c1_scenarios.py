@@ -105,6 +105,10 @@ def kinds(lines: list[str]) -> dict[str, list[int]]:
     return out
 
 
+def _sans_awareness(events: list) -> list:
+    return [e for e in events if '"k":"aware"' not in e and '"k":"group_formed"' not in e]
+
+
 def run(name: str, zsim: str, out: Path, map_: str, seed: int | None, table: dict | None = None,
         through: str = "world") -> dict:
     sets, patch, ticks, expect = (table or SCENARIOS)[name]
@@ -131,7 +135,9 @@ def run(name: str, zsim: str, out: Path, map_: str, seed: int | None, table: dic
     py_s = time.time() - t
     r = json.loads(sh([zsim, "step", str(inp), "--ticks", str(ticks), "--through", through,
                        "-o", str(out / f"{pre}-rs.zsfx")]))
-    cmp_ = sh([py, "tools/phase3/compare_state.py", str(out / f"{pre}-py.zsfx"), str(out / f"{pre}-rs.zsfx")])
+    # the awareness path is the Rust engine's own since C4a: compared everywhere else
+    cmp_ = sh([py, "tools/phase3/compare_state.py", str(out / f"{pre}-py.zsfx"), str(out / f"{pre}-rs.zsfx"),
+               "--ignore-c4a"])
     same = "IDENTICAL" in cmp_
     got = kinds(r["events"])
     misses = []
@@ -146,7 +152,7 @@ def run(name: str, zsim: str, out: Path, map_: str, seed: int | None, table: dic
     (out / f"{pre}-reports.json").write_text(json.dumps(r, indent=1))
     return {"scenario": name, "map": map_, "sets": sets, "patch": patch, "ticks": ticks,
             "identical": same, "events_py": len(p["events"]), "events_rs": len(r["events"]),
-            "events_same": p["events"] == r["events"], "kinds": got, "misses": misses,
+            "events_same": _sans_awareness(p["events"]) == _sans_awareness(r["events"]), "kinds": got, "misses": misses,
             "compare": cmp_.strip().splitlines()[-1], "start_s": round(start_s, 2), "python_s": round(py_s, 2),
             "rust_step_s": r["run"]["step_s"], "rust_stage_s": r.get("stage_s"),
             "rust_peak_rss_mib": r["run"]["peak_rss_mib"], "rust_per_tick_ms": r["run"]["per_tick_ms"],

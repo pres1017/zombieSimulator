@@ -721,15 +721,19 @@ def inventory_preamble(path=INVENTORY) -> str:
 # while still that alias (export_state.ALIAS_UNTIL_RECOUNT). check_previous (run by
 # gen_rust_state.py) proves each hash is this inventory changed back. Any other hash is refused, and
 # files are always written with the current hash.
+_C4A_ADDED = ("sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how",
+              "sim.cordon_from")
 _C3_ALIASED = {"sim.z_near": "sim.z_cnt3", "sim.z_far": "sim.z_cnt3"}
 PREVIOUS_HASHES: dict[str, dict] = {
     # before C2 (PR #13): the dog warning's weekly log and the group join times; then C3's
     "86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b": {
-        "added": ("sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept"),
+        "added": ("sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept") + _C4A_ADDED,
         "aliased": _C3_ALIASED},
     # C2 (PR #13), before C3: the scent and wall-sweep records, and z_near/z_far of their own
     "0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58": {
-        "added": ("sim.b_scent_tick", "sim._swept"), "aliased": _C3_ALIASED},
+        "added": ("sim.b_scent_tick", "sim._swept") + _C4A_ADDED, "aliased": _C3_ALIASED},
+    # C3 (PR #14), before C4a: typed relationships and each person's evidence (native only)
+    "9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1": {"added": _C4A_ADDED, "aliased": {}},
 }
 
 

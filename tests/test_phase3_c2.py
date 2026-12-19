@@ -102,6 +102,12 @@ def as_hash(src, dst, h, extra_arrays=None, extra_fields=()):
     head, arrays = zsfx.read(src)
     head = {k: v for k, v in head.items() if k != "arrays"}
     head["schema_hash"] = h
+    # fields added since that schema (C4a's ties and evidence) were not in files written under it
+    gone = set(tz._C4A_ADDED) if h in tz.PREVIOUS_HASHES else set()
+    if gone and not extra_fields:
+        head["fields"] = [f for f in head["fields"] if f not in gone]
+        arrays = {k: v for k, v in arrays.items() if not any(k == g or k.startswith(g + "#") or k.startswith(g + ".")
+                                                             or k.startswith(g + "[") for g in gone)}
     if extra_fields:
         head["fields"] = list(head["fields"]) + list(extra_fields)
         arrays = {**arrays, **(extra_arrays or {})}
