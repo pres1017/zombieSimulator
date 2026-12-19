@@ -509,17 +509,23 @@ impl Run {
             crate::bail!("the decision stage runs after the routine stage of the same tick (ran: {:?})", self.ran);
         }
         let n0 = self.snap.meta.events.len();
+        self.stage_deferred.clear();
         self.ensure_b_tree();
         let mut g = Generator::from_state(self.snap.sim.rng.into());
         let res = decide::decide_stage(self, &mut g);
         self.snap.sim.rng = g.state().into();
         let tally = res?;
         self.ran.push("decide");
+        for (k, v) in &tally.deferred {
+            self.defer_note(&format!("decide.{k}"), *v, "residents not decided: C4d.2");
+        }
+        let mut changes = tally.changes();
+        changes.append(&mut self.stage_deferred);
         Ok(StageReport {
             tick: self.snap.sim.tick,
             stage: "decide",
             events: self.snap.meta.events[n0..].to_vec(),
-            changes: tally.changes(),
+            changes,
         })
     }
 

@@ -161,6 +161,39 @@ fn consistent(r: &Run, before: &Snapshot) {
         if h.mode.data[p] == 1 && h.moving.data[p] {
             assert!(h.b.data[p] < 0);
         }
+        // travel links: someone towed has no destination of their own (as in Python) and is kept
+        // with a living traveler on foot, who is towed by nobody; the leader may stop in the street
+        // (hiding there, say): movement keeps the follower at their side
+        let tow = s.actions.tow.data[p];
+        if tow >= 0 && h.moving.data[p] {
+            let l = tow as usize;
+            assert!(
+                h.alive.data[l] && h.mode.data[l] == 1 && h.b.data[l] < 0,
+                "{p} towed by {l}, who is not on foot outside: {} b {} mode {}",
+                action_name(h.action.data[l]),
+                h.b.data[l],
+                h.mode.data[l]
+            );
+            assert!(s.actions.tow.data[l] < 0, "{p} towed by {l}, who is towed in turn");
+            assert!(h.b.data[p] < 0);
+        }
+        // supervision: no young child is left at home because a carer of theirs decided to go
+        let home = h.home.data[p];
+        if h.age.data[p] < 12 && h.dependent.data[p] && home >= 0 && h.b.data[p] == home && b0.b.data[p] == home {
+            let hh = &h.hh_members[h.hh.data[p] as usize];
+            let adult = |m: usize, b: &sim_core::state::generated::Humans| b.age.data[m] >= 18 && b.alive.data[m];
+            let was = hh.iter().any(|&m| adult(m as usize, b0) && b0.b.data[m as usize] == home);
+            let gone_by_choice = hh.iter().any(|&m| {
+                let m = m as usize;
+                adult(m, b0) && b0.b.data[m] == home && h.b.data[m] < 0 && !s.actions.commute.data[m]
+            });
+            if was && gone_by_choice {
+                assert!(
+                    (0..n).any(|m| h.alive.data[m] && h.age.data[m] >= 18 && h.b.data[m] == home),
+                    "child {p} left alone at home {home} by a decision"
+                );
+            }
+        }
     }
     // a leader who set off took every follower who was with them
     for (gid, g) in &s.social.groups.0 {
@@ -374,9 +407,18 @@ fn deferred_situations_wait() {
     let reps = run_checked(&mut r, 1);
     assert_eq!((r.sim().H.action.data[g], r.sim().H.action.data[b]), before);
     assert!(r.sim().H.decide_now.data[g] && r.sim().H.decide_now.data[b], "still to decide");
-    assert!(change(&reps, "deferred.vehicles") >= 1);
-    assert!(change(&reps, "deferred.bites") >= 1);
+    assert!(reps.iter().any(|x| x.changes.iter().any(|c| c.starts_with("deferred decide.vehicles: "))));
     assert!(events(&reps, "decide").iter().all(|e| e["a"] != g as i64 && e["a"] != b as i64));
+    // counted since tick zero in provenance.deferred_work, carried across a save
+    let (v, k) = (r.deferred["decide.vehicles"], r.deferred["decide.bites"]);
+    assert!(v >= 1 && k >= 1);
+    let saved = roundtrip(&mut r);
+    assert_eq!(saved.meta.provenance["deferred_work"]["decide.bites"], k);
+    let mut resumed = attached(saved, &native);
+    run_checked(&mut resumed, 1);
+    run_checked(&mut r, 1);
+    assert_eq!(resumed.deferred, r.deferred);
+    assert!(r.deferred["decide.bites"] > k, "still waiting, still counted");
 }
 
 /// Who decides: only the aware, never the dependent or the asleep (unless urgent), and someone
@@ -427,4 +469,88 @@ fn the_dead_in_town() {
     assert!(aware > 100, "{aware}");
     assert!(picks.len() > 100, "{}", picks.len());
     assert!(!events(&reps, "group_formed").is_empty());
+}
+
+/// Families at home at 21:00 see one of the dead on their floor. Whoever decides to get out
+/// cannot pass it: the plan is kept (target and destination set) but nobody leaves, the
+/// children stay with the adults, occupancy is unchanged, and nothing beyond what they saw is
+/// recorded. The pending exit survives a save: resume is exact, two ticks on.
+#[test]
+fn a_family_held_at_a_blocked_door() {
+    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=21"]);
+    let n = snap.sim.H.n as usize;
+    let families: Vec<(i32, Vec<usize>)> = {
+        let h = &snap.sim.H;
+        let mut by_hh: std::collections::BTreeMap<i32, Vec<usize>> = Default::default();
+        for p in 0..n {
+            if h.alive.data[p] && h.b.data[p] == h.home.data[p] && h.b.data[p] >= 0 {
+                by_hh.entry(snap.sim.H.hh.data[p]).or_default().push(p);
+            }
+        }
+        let mut used = std::collections::BTreeSet::new();
+        by_hh
+            .into_values()
+            .filter(|m| {
+                let b = h.b.data[m[0]];
+                m.iter().all(|&p| h.b.data[p] == b && h.floor.data[p] == h.floor.data[m[0]])
+                    && m.iter().any(|&p| h.age.data[p] >= 25 && h.mobile.data[p])
+                    && m.iter().any(|&p| h.age.data[p] < 12 && h.dependent.data[p])
+            })
+            .filter(|m| used.insert(h.b.data[m[0]]))
+            .take(12)
+            .map(|m| (h.b.data[m[0]], m))
+            .collect()
+    };
+    assert!(families.len() >= 8, "{} families", families.len());
+    for (b, m) in &families {
+        let (x, y) = (snap.sim.world.b.x.data[*b as usize], snap.sim.world.b.y.data[*b as usize]);
+        let f = snap.sim.H.floor.data[m[0]];
+        spawn(&mut snap, x, y, *b, f);
+    }
+    let mut r = attached(snap.clone(), &native);
+    let known0 = snap.sim.H.known.clone();
+    let mut held = 0;
+    for t in 0..2 {
+        let before = r.snapshot().clone();
+        let reps = run_checked(&mut r, 1);
+        let s = r.sim();
+        let h = &s.H;
+        for (b, m) in &families {
+            for &p in m {
+                if t == 0 && p == m[0] {
+                    eprintln!("tick {}: family in building {b}:", s.tick - 1);
+                }
+                if t == 0 {
+                    eprintln!(
+                        "  {p} age {:2} {:>9} b {} floor {} target {} moving {} tow {} group {}",
+                        h.age.data[p],
+                        action_name(h.action.data[p]),
+                        h.b.data[p],
+                        h.floor.data[p],
+                        h.target_b.data[p],
+                        h.moving.data[p],
+                        s.actions.tow.data[p],
+                        h.group.data[p]
+                    );
+                }
+                assert_eq!(h.b.data[p], *b, "{p} got out past the dead");
+                assert!(!h.moving.data[p] || before.sim.H.moving.data[p], "{p} set off");
+                let pending = h.target_b.data[p] != before.sim.H.target_b.data[p]
+                    || h.dest_x.data[p] != before.sim.H.dest_x.data[p];
+                if pending && !h.moving.data[p] {
+                    held += 1;
+                }
+            }
+            // every child is still with an adult of the family
+            assert!(m.iter().any(|&p| h.age.data[p] >= 18 && h.b.data[p] == *b));
+        }
+        // nothing learned of places by being held at the door
+        if change(&reps, "waiting_to_leave") > 0 && events(&reps, "learn").is_empty() {
+            assert_eq!(s.H.known, known0);
+        }
+    }
+    assert!(held > 0, "nobody tried to leave");
+    eprintln!("held at the door: {held} resident-ticks");
+    // the pending exit is saved: resume after the first tick is exact
+    resumes_exactly(&snap, &native, 1);
 }

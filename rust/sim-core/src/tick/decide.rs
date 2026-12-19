@@ -150,7 +150,9 @@ pub(crate) struct Tally {
     following: u64,
     helped: u64,
     left_group: u64,
-    deferred: BTreeMap<&'static str, u64>,
+    /// residents not decided this tick, by the C4d.2 family their situation needs (reported
+    /// and saved as `provenance.deferred_work` `decide.<family>` by the caller)
+    pub(crate) deferred: BTreeMap<&'static str, u64>,
 }
 
 impl Tally {
@@ -179,9 +181,6 @@ impl Tally {
         put("following", self.following);
         put("helped", self.helped);
         put("left_group", self.left_group);
-        for (k, v) in &self.deferred {
-            put(&format!("deferred.{k}"), *v);
-        }
         out
     }
 }

@@ -41,8 +41,31 @@ A resident who sets off is left with a pending trip, exactly as routines leave o
 by the leader). Movement plans and walks the route.
 
 **Leaving past the dead:** when the dead are inside or pressing at the door of the resident's
-building, the resident stays inside with the target set and `moving=false`
-(`decide.waiting_to_leave`). Fighting their way out belongs to combat.
+building, the resident keeps the plan but stays inside, counted there, with the target and
+destination set and `moving=false` (`decide.waiting_to_leave`). Followers stay with them. Being
+held tells the resident nothing new: no scare, place or knowledge is recorded because of the
+block itself. (What the resident already senses comes from the context, as in Python: the dead
+anywhere in their building and pressure at the doors count towards danger.) Movement and combat
+recheck the door before resolving the exit once, taking the followers who are with the leader
+then.
+
+A family trace from `a_family_held_at_a_blocked_door` (small county, Monday 21:00, one of the
+dead placed on their floor; `cargo test --release -p sim-core --test decide
+a_family_held_at_a_blocked_door -- --nocapture`):
+
+```
+tick 0: family in building 69:
+  17 age 33      flee b 69 floor 2 target 1487 moving false tow -1 group 2
+  18 age 33    follow b 69 floor 2 target -1 moving false tow -1 group 2
+  19 age  7    follow b 69 floor 2 target -1 moving false tow -1 group 2
+```
+
+The family saw the dead and formed a group (perception). The leader chose to flee to building
+1487, but the dead are inside, so all three stay in building 69 with the exit pending. The
+next tick and a resume from the save after the first tick are identical.
+
+Someone towed has no destination of their own, as in Python: they are carried along with a
+traveler on foot, who may stop in the street (hiding there, say).
 
 ### Hidden information
 
@@ -55,8 +78,12 @@ because it reads hidden information.
 Raids and enclaves (groups other than family/band), intents, vehicles on the road, known bites
 (isolate/conceal/confess, `know.shrugged`, carers), bunkers, lures, roadblocks with posts, and
 radio rescue. A resident whose situation needs one of these is **not decided at all** this tick:
-they are counted in `decide.deferred.<family>`, and `decide_now`/`next_decide` stay as they were,
-so C4d.2 picks them up unchanged. No other choice is substituted.
+they are counted in the stage report and in `provenance.deferred_work` as `decide.<family>`
+(since tick zero, carried across save and resume), and `decide_now`/`next_decide` stay as they
+were, so C4d.2 picks them up unchanged. No other choice is substituted. Family and band groups
+give nobody new information, physical access to a child or a completed rescue: a leader takes
+only the followers who are in the same building, and help makes people aware only by telling
+them (`HOW_TOLD`, from the helper).
 
 ## Notes
 
@@ -69,11 +96,15 @@ so C4d.2 picks them up unchanged. No other choice is substituted.
 
 ## Tests
 
-- `rust/sim-core/tests/decide.rs` (6): no danger no panic; the dead on their floor; refuges as
-  heard; deferred situations wait; who decides and when; the dead in town (30 ticks). Every
-  scenario checks invariants each tick (departures only through a clear door, leavers moving and
-  outside, towed people leave with their leader, no untowed small dependants, every follower
-  present goes, occupancy equals a recount) and exact save/resume by encoded bytes.
+- `rust/sim-core/tests/decide.rs` (7): no danger no panic; the dead on their floor; refuges as
+  heard; deferred situations wait (and stay counted across a save); who decides and when; a
+  family held at a blocked door (12 families, two ticks, resume exact with the exit pending);
+  the dead in town (30 ticks). Every scenario checks invariants each tick: departures only
+  through a clear door, leavers moving and outside, towed people leave with their leader from
+  the same building, tow links point at a living traveler on foot who is towed by nobody, no
+  untowed small dependants, every follower present goes, no young child left alone at home by
+  a carer's decision, occupancy equals a recount.
+- `rust/sim-core/examples/c4d_smoke.rs`: the same checks on a real start (Navarro below).
 - `tests/test_phase3_c4d.py` (2, CI): the CLI decides for people who see the dead; 20 ticks
   equal 10 + 10.
 
@@ -88,8 +119,11 @@ Smoke run: Monday 06:30 start, 200 of the dead placed in the streets of the bigg
 | all stages, second half | 40 ms/tick |
 | everyone aware at once | 49,344 decisions in about 300 ms |
 | idle tick (nobody due) | under 1 ms |
-| peak RSS through decide (CLI) | 525 MiB (same as through routine) |
+| peak RSS, smoke run (96 ticks, plus the midpoint save in memory) | 458 MiB |
+| peak RSS through decide (CLI, incl. writing the save) | 525 MiB (same as through routine) |
 | resume from the midpoint | identical |
+| left past the dead / broken tow links / children left alone / occupancy errors | 0 / 0 / 0 / 0 |
+| residents deferred to C4d.2 | 0 |
 
 Picks over the 96 ticks: stay 1,383; scavenge 551; reunite 417; flee 310; freeze 293; fortify
 185; approach 171; hide 136; fight 85; evacuate 36. 1,210 departed; 117 waited to leave.
