@@ -842,7 +842,7 @@ fn family_group(r: &mut Run, i: usize, src: Src) {
 }
 
 /// `social.Group(gid, kind, leader, [], base_b, created)` with the dataclass defaults.
-fn new_group(gid: i64, kind: &str, leader: i64, base_b: i64, tick: i64) -> Group {
+pub(crate) fn new_group(gid: i64, kind: &str, leader: i64, base_b: i64, tick: i64) -> Group {
     const NEVER: i64 = -1_000_000_000;
     Group {
         gid,

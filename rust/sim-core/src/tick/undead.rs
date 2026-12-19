@@ -1672,7 +1672,7 @@ fn hold_door(r: &mut Run, b: i64, ppl: &[i64], g: &mut Generator) -> Result<()> 
 }
 
 /// `Social.base_trust`
-fn base_trust(r: &Run, i: i64, j: i64) -> Result<f64> {
+pub(crate) fn base_trust(r: &Run, i: i64, j: i64) -> Result<f64> {
     let h = &r.snap.sim.H;
     let (iu, ju) = (i as usize, j as usize);
     if h.hh.data[iu] == h.hh.data[ju] {
@@ -1688,7 +1688,7 @@ fn base_trust(r: &Run, i: i64, j: i64) -> Result<f64> {
 }
 
 /// `Social.adjust(i, j, delta, why)` for a rise in trust (the only use here: no drop to track).
-fn trust_adjust(r: &mut Run, i: i64, j: i64, delta: f64, why: &str) -> Result<()> {
+pub(crate) fn trust_adjust(r: &mut Run, i: i64, j: i64, delta: f64, why: &str) -> Result<()> {
     if i == j {
         return Ok(());
     }

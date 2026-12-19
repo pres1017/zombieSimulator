@@ -13,6 +13,7 @@
 //! ported so far: a partial tick is never reported as a complete one ([`Run::partial`]).
 
 pub mod cfg;
+pub mod decide;
 mod emit;
 pub mod field;
 mod hordes;
@@ -41,7 +42,7 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 6] = ["world", "fields", "undead", "perceive", "refuge", "routine"];
+pub const STAGES: [&str; 7] = ["world", "fields", "undead", "perceive", "refuge", "routine", "decide"];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
 /// stage) it is the very array `z_cnt3` (absent from the state); after it, its own.
@@ -501,6 +502,27 @@ impl Run {
         })
     }
 
+    /// Decisions (C4d.1): who is due decides, the chosen action starts, and a trip is left
+    /// pending for the movement stage; after routines, before anyone moves.
+    pub fn decide_stage(&mut self) -> Result<StageReport> {
+        if self.ran != ["world", "fields", "undead", "perceive", "refuge", "routine"] {
+            crate::bail!("the decision stage runs after the routine stage of the same tick (ran: {:?})", self.ran);
+        }
+        let n0 = self.snap.meta.events.len();
+        self.ensure_b_tree();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = decide::decide_stage(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        let tally = res?;
+        self.ran.push("decide");
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "decide",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes: tally.changes(),
+        })
+    }
+
     /// One household through the routine stage (needs the weekly plans).
     pub fn household_trace(&self, hh: usize) -> Result<Value> {
         let Some(pl) = self.plans.as_deref() else { crate::bail!("a household trace needs the weekly plans") };
@@ -606,6 +628,9 @@ impl Run {
             }
             if k >= 5 {
                 reps.push(self.routine_stage()?);
+            }
+            if k >= 6 {
+                reps.push(self.decide_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();
