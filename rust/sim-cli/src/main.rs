@@ -956,6 +956,8 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     // this invocation's partial ticks, and all of them since tick zero (resumed runs included)
     v.insert("partial_ticks".into(), json!(run.partial.len()));
     v.insert("partial_ticks_total".into(), json!(run.partial_total()));
+    // work left for a later milestone (deferred actions), since tick zero
+    v.insert("deferred_work".into(), json!(run.deferred));
     v.insert("stages".into(), json!(&tick::STAGES[..=k]));
     let st: Map<String, Value> =
         tick::STAGES[..=k].iter().zip(&stage_s).map(|(n, s)| (n.to_string(), json!(s))).collect();

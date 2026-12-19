@@ -32,6 +32,16 @@ plausibly have seen, heard or been told?*
      before the station goes off, or the phone alert while the network is up;
    - by someone who already has the order passing it on, in person or by phone.
 
+   Delivery is gated by **missing information**, not by being unaware. A resident who already
+   knows something is wrong (from a dog, a noise or a sighting) still gets the order from the
+   alert, a repeat, a phone call from family or a neighbour who has it. Their first record of how
+   they learned stays as it was. Each order carries its own receipt: `sim.evac_how`/`evac_from`
+   and `sim.cordon_how`/`cordon_from` record how it came and from whom.
+   - Each listener hears one person, and only what that person knows. A neighbour with only the
+     evacuation order cannot pass on the cordon.
+   - An aware listener can get each order they lack from someone on the floor who has it, with a
+     separate draw for each order.
+
    The shared awareness path used to grant these orders from the global timers. Now a dog, a
    noise, a sighting or the global timer alone gives no order. Isolated residents with no
    channel learn nothing official until a credible contact reaches them.
@@ -60,6 +70,9 @@ plausibly have seen, heard or been told?*
 
 ## Schema (choice: new fields in the save file)
 
+- `sim.evac_how`, `sim.evac_from`, `sim.cordon_how` and `sim.cordon_from` hold each order's
+  receipt. They are created lazily and use the same codes as `aware_how`. `-1` means no person:
+  the order came from the official channel.
 - `sim.ties` holds the (a, b, relation) triples from population generation. It is written at
   start, is native only, and is kept unchanged through save and resume.
 - `sim.aware_how` (i8) and `sim.aware_from` (i32) are created lazily, the first time anyone
@@ -76,7 +89,25 @@ plausibly have seen, heard or been told?*
 
 ## Correctness and determinism
 
-- New Rust scenarios in `tests/test_phase3_c4a.py` (8 tests, in CI):
+Same tick: threat and other-floor hearing count the dead inside **as they are now**. The undead
+stage's recount (`z_in_b`), which is left intact, was taken before this tick's entries.
+
+Phone calls are capped at 5,000 a tick. When more people want to call, the calls that get through
+rotate deterministically with the tick, so low ids are no longer always first.
+
+The Python comparisons now ignore only the family-group bookkeeping in `sim.social` (`groups`,
+`next_gid`, `joined`). Trust, bonds and the other social fields are compared again.
+
+- New Rust scenarios in `tests/test_phase3_c4a.py` (14 tests, in CI).
+- Review fixes added:
+  - aware first (dog), still gets the order by phone; with the network down, neither gets it;
+    resume across the delivery;
+  - a turn far away does not stop the county; a relative in sight counts as deferred work;
+    resume equivalence;
+  - each order comes from someone who had it on the tick before, in both id orders, with traces
+    of all three people;
+  - a newcomer downstairs does not hide the dead upstairs (threat checked exactly).
+- The original scenarios:
   - no channel: no news, and a noise is not an order;
   - a credible contact brings the order later, with save/resume across the change;
   - told by someone on the floor who heard it;
@@ -89,8 +120,10 @@ plausibly have seen, heard or been told?*
   - no order (evacuation or cordon) without awareness;
   - every aware resident has a kind of evidence;
   - `from` is set exactly for told, phone and family;
-  - the teller was aware no later than the one told.
-- Full Phase 3 suite: 248 passed. `cargo test`: all passed. fmt and clippy `-D warnings` are
+  - the teller was aware no later than the one told;
+  - every order receipt belongs to someone who has the order, and a person named as the source
+    has it too.
+- Full Phase 3 suite: 254 passed. `cargo test`: all passed. fmt and clippy `-D warnings` are
   clean.
 - The local RNG continuation test did not fail again.
 - The historical C1 to C3 Python comparisons still run. They ignore the awareness path
@@ -104,7 +137,7 @@ Perceive stage, ms per tick:
 |---|---|---|
 | small | 0.8–1.3 | 1.3–1.5 |
 | East | 0.6–1.3 | 1.1–1.3 |
-| Navarro | 3.3–5.4 | 8.0–9.5 |
+| Navarro | 3.3–5.4 | 7.6–9.4 |
 
 - Peak RSS of `zsim step` is unchanged from C3: small about 95 MiB, East about 112 MiB, and
   Navarro 504 to 548 MiB, most of it the map.
@@ -130,8 +163,15 @@ Small map, a guardian aged 43 in building 76 and their child, aged 10, in buildi
 ## Limits and deferred work
 
 - `_loved_ones` and `_bites` (going to a turned relative, sitting with a feverish one) start
-  actions. They are part of the decisions milestone. `Know.tick` refuses a state where they
-  would act, rather than skipping them silently.
+  actions. They are part of the decisions milestone.
+  - They are not run, and the rest of `Know.tick` runs as usual.
+  - Whenever one would have had someone to act on, the stage counts it as deferred work:
+    - in the stage report (`changes`);
+    - in `zsim step`'s `deferred_work`;
+    - in the snapshot's `provenance.deferred_work`, cumulative and carried through resume.
+  - For loved ones, that means a relative in sight of the one they lost who has not rolled for
+    them yet.
+  - Nothing is drawn for them.
 - Door-holding and sacrifice, and `base_trust`, still use the household id in `undead.rs` and
   the other modules. They are tracked separately from this PR.
 - Pursuit indoors (C3) uses distance. That does not establish an unobstructed line of sight, so

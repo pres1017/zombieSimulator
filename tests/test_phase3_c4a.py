@@ -94,6 +94,14 @@ def invariants(s, exempt=()) -> None:
     unknown = H.aware & (how == HOW["unknown"])
     unknown[list(exempt)] = False             # made aware by the scenario's patch, not by the engine
     assert not unknown.any(), "aware with no evidence"
+    # each order's receipt: held by the receiver, and a person named as its source had it too
+    for fact, have in (("evac", H.heard_evac), ("cordon", s.cordon_heard)):
+        rh, rf = getattr(s, f"{fact}_how", None), getattr(s, f"{fact}_from", None)
+        if rh is None:
+            continue
+        assert have[rh > 0].all(), f"a {fact} receipt for someone without the order"
+        assert ((rf >= 0) == np.isin(rh, [HOW["told"], HOW["phone"], HOW["family"]])).all(), f"{fact}: source mismatch"
+        assert have[rf[rf >= 0]].all(), f"{fact} passed on by someone who did not have it"
 
 
 def ties(s, rel):
@@ -207,8 +215,9 @@ def test_told_by_someone_on_the_floor_who_heard_it(zsim, start, tmp_path):
 def test_the_radio_repeats_and_the_first_report_stands(zsim, start, tmp_path):
     """No grid, no phones; one resident has a battery radio and the station is on air. They learn
     from the alert (with the order) on some tick and keep that tick and source however often it
-    repeats. A neighbour, aware already but without the order, with a radio too, gets the order
-    only on a repeat (every 6th tick)."""
+    repeats. A neighbour, aware already but without the order, with a radio too, still gets the
+    order from the radio (C4a review: being aware first must not shut out the broadcast), and how
+    they first learned stays as it was."""
     s = load(start)
     p = alone(s)
     b = int(s.H.b[p])
@@ -225,7 +234,8 @@ def test_the_radio_repeats_and_the_first_report_stands(zsim, start, tmp_path):
     out2 = step(zsim, inp, 18, tmp_path / "out2.zsfx", "--trace-resident", r)
     tr2 = out2["resident_trace"]
     flips = [e["tick"] for k, e in enumerate(tr2) if e["heard_evac"] and (k == 0 or not tr2[k - 1]["heard_evac"])]
-    assert flips and all(t % 6 == 0 for t in flips), flips
+    assert len(flips) == 1 and tr2[-1]["evac_how"] == "alert" and tr2[-1]["evac_from"] == -1, flips
+    assert tr2[-1]["how"] == "unknown"       # aware by the scenario's patch: no first record invented
     invariants(load(tmp_path / "out.zsfx"), [r])
     # tracing does not change the run
     plain = step(zsim, inp, 18, tmp_path / "plain.zsfx")
@@ -335,3 +345,152 @@ def test_two_runs_are_the_same(zsim, start, tmp_path):
     b = step(zsim, inp, 12, tmp_path / "b.zsfx")
     assert a["sha256"] == b["sha256"]
     invariants(load(tmp_path / "a.zsfx"))
+
+
+# ------------------------------------------------------------------ C4a review (PR #16, 7857328549)
+
+def head_of(p) -> dict:
+    import zsfx
+    return zsfx.read(str(p))[0]
+
+
+def two_alone(s, k=2):
+    H = s.H
+    ok = H.alive & (H.mode == M_INSIDE) & (H.b == H.home) & ~H.dependent & (H.floor == 0)
+    ok &= s.b_occ[np.maximum(H.b, 0)] == 1
+    return [int(i) for i in np.flatnonzero(ok)[:k]]
+
+
+@pytest.mark.parametrize("phones", [True, False])
+def test_aware_first_still_gets_the_order_by_phone(zsim, start, tmp_path, phones):
+    """Two people at home alone: no power, no radio, the alert and the cordon out. One was already
+    warned by their dog before the alert; the other knows nothing. With the phone network up both
+    get the order and the cordon from the phone alert; the dog stays how the first learned. With the
+    network down, neither gets them. Saved after the first delivery and resumed: the same run."""
+    s = load(start)
+    d, u = two_alone(s)
+    vals = {"sim.util.b_power": False, "sim.H.radio": 0, "sim.world.b.dogs": 0, "sim.alert_tick": 0,
+            "sim.cordon_tick": 0, "sim.traffic.cordon": True, **place(s, d, int(s.H.b[d])),
+            **place(s, u, int(s.H.b[u])), f"sim.H.aware@[{d}]": True, f"sim.H.aware_tick@[{d}]": 0,
+            f"sim.saw@[{d}]": True}
+    if not phones:
+        vals.update({"sim.util.grid_up": False, "sim.util.grid_down_tick": -100})
+    # the dog's warning is the patch (aware, first-hand): a start has no evidence fields to set yet
+    inp = patch(start, tmp_path / "in.zsfx", vals)
+    out = step(zsim, inp, 24, tmp_path / "out.zsfx", "--trace-resident", d)
+    o = load(tmp_path / "out.zsfx")
+    invariants(o, [d])
+    for p in (d, u):
+        assert bool(o.H.heard_evac[p]) == phones and bool(o.cordon_heard[p]) == phones, (p, phones)
+        if phones:
+            assert o.evac_how[p] == HOW["alert"] and o.cordon_how[p] == HOW["alert"]
+    assert o.H.aware_tick[d] == 0 and o.aware_how[d] == HOW["unknown"]     # the first record is kept
+    if phones:
+        tr = out["resident_trace"]
+        k = next(e["tick"] for e in tr if e["heard_evac"])
+        step(zsim, inp, k + 1, tmp_path / "a.zsfx")
+        step(zsim, tmp_path / "a.zsfx", 24 - k - 1, tmp_path / "b.zsfx")
+        assert same(tmp_path / "b.zsfx", tmp_path / "out.zsfx")
+
+
+def test_a_turn_elsewhere_does_not_stop_the_county(zsim, start, tmp_path):
+    """Someone turned at tick 0 at the far side of the map, with nobody of theirs in sight; an
+    unrelated resident is reached by the alert. Every stage runs (no abort) and nothing is deferred.
+    With a relative of theirs awake and aware right next to them, the loved-ones action (ported with
+    decisions) is counted as deferred work in the report and the snapshot, and everything else still
+    runs. Saved and resumed: the same state and the same count of deferred work."""
+    s = load(start)
+    H = s.H
+    x = int(np.flatnonzero(H.alive & (H.mode == M_INSIDE) & (H.b == H.home))[3])
+    kin = sorted(kin_of(s, x))
+    q = next(k for k in kin if not H.dependent[k] and H.mobile[k])
+    zx, zy = float(H.x[x]) + 400.0, float(H.y[x]) + 400.0
+    base = {"sim.world.b.dogs": 0, "sim.alert_tick": 0, f"sim.H.alive@[{x}]": False,
+            **c3.zpatch([{"x": [zx], "y": [zy], "state": c3.Z_IDLE}]), "sim.Z.person@[0]": x}
+    out = step(zsim, patch(start, tmp_path / "far.zsfx", base), 6, tmp_path / "far-out.zsfx")
+    o = load(tmp_path / "far-out.zsfx")
+    invariants(o)
+    assert out["deferred_work"] == {} and (o.evac_how == HOW["alert"]).any()
+    near = {**base, f"sim.H.b@[{q}]": -1, f"sim.H.mode@[{q}]": 1, f"sim.H.x@[{q}]": zx + 5.0, f"sim.H.y@[{q}]": zy,
+            f"sim.H.moving@[{q}]": False, f"sim.H.asleep@[{q}]": False, f"sim.H.aware@[{q}]": True,
+            f"sim.H.aware_tick@[{q}]": 0}
+    inp = patch(start, tmp_path / "near.zsfx", near)
+    out = step(zsim, inp, 6, tmp_path / "near-out.zsfx")
+    assert out["deferred_work"].get("know.loved_ones", 0) >= 1, out["deferred_work"]
+    assert head_of(tmp_path / "near-out.zsfx")["provenance"]["deferred_work"]["know.loved_ones"] == \
+        out["deferred_work"]["know.loved_ones"]
+    step(zsim, inp, 3, tmp_path / "a.zsfx")
+    b = step(zsim, tmp_path / "a.zsfx", 3, tmp_path / "b.zsfx")
+    assert same(tmp_path / "b.zsfx", tmp_path / "near-out.zsfx") and b["deferred_work"] == out["deferred_work"]
+
+
+@pytest.mark.parametrize("evac_first", [True, False])
+def test_each_order_comes_from_someone_who_had_it(zsim, start, tmp_path, evac_first):
+    """On one floor, no channel: A has only the evacuation order, B only the cordon, C knows
+    nothing. Whoever tells C passes on what they themselves know, and each order C ends up with
+    names a source who had it on the tick before. Both id orders of A and B."""
+    s = load(start)
+    p = alone(s)
+    b = int(s.H.b[p])
+    x, y = (int(i) for i in np.flatnonzero(s.H.alive & ~s.H.dependent & (s.H.b != b) & (s.H.hh != s.H.hh[p]))[:2])
+    a_, b_ = (x, y) if evac_first else (y, x)
+    fl = int(s.H.floor[p])
+    vals = {**NO_CHANNEL, "sim.alert_tick": 0, "sim.cordon_tick": 0, "sim.traffic.cordon": True,
+            **place(s, p, b), **place(s, a_, b, floor=fl), **place(s, b_, b, floor=fl)}
+    for t, ev, co in ((a_, True, False), (b_, False, True)):
+        vals.update({f"sim.H.aware@[{t}]": True, f"sim.H.aware_tick@[{t}]": 0, f"sim.H.heard_evac@[{t}]": ev,
+                     f"sim.cordon_heard@[{t}]": co})
+    inp = patch(start, tmp_path / "in.zsfx", vals)
+    tr = {who: step(zsim, inp, 16, tmp_path / f"{who}.zsfx", "--trace-resident", who) for who in (p, a_, b_)}
+    assert len({v["sha256"] for v in tr.values()}) == 1
+    o = load(tmp_path / f"{p}.zsfx")
+    invariants(o, [a_, b_])
+    c = tr[p]["resident_trace"]
+    assert c[-1]["aware"] and c[-1]["how"] == "told" and c[-1]["from"] in (a_, b_)
+    first = next(e for e in c if e["aware"])
+    teller = {e["tick"]: e for e in tr[first["from"]]["resident_trace"]}
+    prev = teller.get(first["tick"] - 1, {"heard_evac": first["from"] == a_, "cordon_heard": first["from"] == b_})
+    # on the tick C was told: nothing the teller did not have
+    assert not first["heard_evac"] or prev["heard_evac"]
+    assert not first["cordon_heard"] or prev["cordon_heard"]
+    for fact, flag in (("evac", "heard_evac"), ("cordon", "cordon_heard")):
+        got = next((e for e in c if e[flag]), None)
+        if got is None:
+            continue
+        src = got[f"{fact}_from"]
+        assert got[f"{fact}_how"] == "told" and src in (a_, b_)
+        before = {e["tick"]: e for e in tr[src]["resident_trace"]}.get(got["tick"] - 1)
+        assert before is None and ((fact == "evac") == (src == a_)) or before[flag], (fact, src)
+
+
+def test_a_newcomer_downstairs_does_not_hide_the_dead_upstairs(zsim, start, tmp_path):
+    """One of the dead is already upstairs; the door gives way this tick and more come in on the
+    ground floor. Everyone inside counts the dead as they are now: the threat of each resident is
+    the dead on their floor, all the dead in the building and the pressure, so the one upstairs
+    still counts for those downstairs."""
+    s = load(start)
+    wb = s.world.b
+    occ = np.flatnonzero((s.b_occ >= 2) & (wb["floors"] >= 2) & (wb["x"] > 1500))
+    b = int(occ[0])
+    ppl = [int(q) for q in np.flatnonzero((s.H.b == b) & (s.H.mode == M_INSIDE) & s.H.alive)]
+    x, y = c3.bxy(s, b)
+    zx, zy = c3.around(x, y, 30, 12, 71)
+    vals = {"sim.world.b.dogs": 0, f"sim.b_hp@[{b}]": 0.01, f"sim.world.b.hold@[{b}]": 5.0,
+            f"sim.b_noise_tick@[{b}]": 0,
+            **c3.zpatch([{"x": [x], "y": [y], "state": c3.Z_INSIDE, "b": b, "floor": 1},
+                         {"x": zx, "y": zy, "state": c3.Z_PRESS, "tb": b}])}
+    for k, q in enumerate(ppl):
+        vals.update(place(s, q, b, 0 if k == 0 else 1))
+    inp = patch(start, tmp_path / "in.zsfx", vals)
+    step(zsim, inp, 1, tmp_path / "out.zsfx")
+    o = load(tmp_path / "out.zsfx")
+    invariants(o)
+    Z = o.Z
+    ins = Z.alive[:Z.n] & (Z.state[:Z.n] == c3.Z_INSIDE) & (Z.b[:Z.n] == b)
+    down, total = int((ins & (Z.floor[:Z.n] == 0)).sum()), int(ins.sum())
+    assert down >= 1 and total == down + 1, (down, total)   # entered this tick, plus the one upstairs
+    press = np.float32(o.b_pressure[b])
+    for q in ppl:
+        here = int((ins & (Z.floor[:Z.n] == o.H.floor[q])).sum())
+        want = np.float32(here) * np.float32(3.0) + np.float32(total) * np.float32(0.3) + press * np.float32(0.04)
+        assert o.threat[q] == want, (q, here, total, o.threat[q], want)

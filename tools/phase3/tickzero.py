@@ -721,7 +721,8 @@ def inventory_preamble(path=INVENTORY) -> str:
 # while still that alias (export_state.ALIAS_UNTIL_RECOUNT). check_previous (run by
 # gen_rust_state.py) proves each hash is this inventory changed back. Any other hash is refused, and
 # files are always written with the current hash.
-_C4A_ADDED = ("sim.ties", "sim.aware_how", "sim.aware_from")
+_C4A_ADDED = ("sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how",
+              "sim.cordon_from")
 _C3_ALIASED = {"sim.z_near": "sim.z_cnt3", "sim.z_far": "sim.z_cnt3"}
 PREVIOUS_HASHES: dict[str, dict] = {
     # before C2 (PR #13): the dog warning's weekly log and the group join times; then C3's

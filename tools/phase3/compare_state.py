@@ -921,9 +921,12 @@ def _entity(row: dict, steps: list, snap: Snapshot) -> str | None:
 # (docs/engine-phase3-c4a.md): the evidence fields, the typed ties, family groups by kinship rather
 # than address, the official word only through a channel. The comparisons of earlier stages keep
 # exact equality everywhere else.
-C4A_IGNORE = ("sim.ties", "sim.aware_how", "sim.aware_from", "sim.H.aware", "sim.H.aware_tick", "sim.H.heard_evac",
-              "sim.cordon_heard", "sim.H.action", "sim.H.group", "sim.H.decide_now", "sim.H.fear", "sim.social",
-              "sim.log", "sim.know")
+# the family group's bookkeeping only (groups, ids, join times): the rest of sim.social (trust,
+# door-holding, ...) is still compared
+C4A_IGNORE = ("sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how",
+              "sim.cordon_from", "sim.H.aware", "sim.H.aware_tick", "sim.H.heard_evac", "sim.cordon_heard",
+              "sim.H.action", "sim.H.group", "sim.H.decide_now", "sim.H.fear", "sim.social.groups",
+              "sim.social.next_gid", "sim.social.joined", "sim.log", "sim.know")
 IGNORED_EVENTS = ("aware", "group_formed")
 
 

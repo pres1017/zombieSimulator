@@ -29,6 +29,7 @@ use crate::rng::Generator;
 use crate::state::codec::Nd;
 
 const M_INSIDE: i8 = 0;
+const M_VEHICLE: i8 = 2;
 const M_ESCAPED: i8 = 3;
 const B_BUNKER: i8 = 22;
 const A_STAY: i8 = 1;
@@ -184,6 +185,9 @@ fn snd(r: &Run, name: &str) -> i16 {
 /// the cordon.
 type Tellers = (usize, Option<usize>, Option<usize>);
 
+/// Calls that go through in one tick (the network's capacity, as the engine had it).
+const MAX_CALLS: usize = 5000;
+
 /// `Sim._perceive`, with the sources of knowledge made explicit (see the module notes).
 fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
     let n = r.snap.sim.H.n as usize;
@@ -194,13 +198,17 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
         s.aware_from.get_or_insert_with(|| Nd { shape: [n], data: vec![-1; n] });
     }
     let alarming = [snd(r, "scream"), snd(r, "gunshot"), snd(r, "siren"), snd(r, "breach")];
-    // the dead inside, by (building, floor)
+    // the dead inside as they are now, by (building, floor) and by building: the undead stage's
+    // recount (`z_in_b`) was taken before this tick's entries, so a newcomer downstairs would
+    // otherwise hide one already upstairs (C4a review)
     let mut zf: HashMap<(i32, i8), i32> = HashMap::new();
+    let mut zb: HashMap<i32, i32> = HashMap::new();
     {
         let z = &r.snap.sim.Z;
         for k in 0..z.n as usize {
             if z.alive.data[k] && z.b.data[k] >= 0 && z.state.data[k] == Z_INSIDE {
                 *zf.entry((z.b.data[k], z.floor.data[k])).or_insert(0) += 1;
+                *zb.entry(z.b.data[k]).or_insert(0) += 1;
             }
         }
     }
@@ -231,9 +239,10 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
             if inside {
                 let bu = b as usize;
                 same[i] = zf.get(&(b, h.floor.data[i])).copied().unwrap_or(0);
-                other_floor[i] = s.z_in_b.data[bu] > same[i];
+                let in_b = zb.get(&b).copied().unwrap_or(0);
+                other_floor[i] = in_b > same[i];
                 press[i] = if s.world.b.r#type.data[bu] != B_BUNKER { s.b_pressure.data[bu] } else { 0 };
-                threat[i] = same[i] as f32 * 3.0 + s.z_in_b.data[bu] as f32 * 0.3 + press[i] as f32 * 0.04;
+                threat[i] = same[i] as f32 * 3.0 + in_b as f32 * 0.3 + press[i] as f32 * 0.04;
             } else if alive {
                 outd[i] = true;
                 threat[i] = cell3[i] * 2.0 + zn.data[c] * 0.15;
@@ -289,10 +298,16 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
             let s = &r.snap.sim;
             s.cordon_tick >= 0 && tick >= s.cordon_tick
         };
+        // reaching anyone awake who is missing an order in force: the unaware, and the aware who
+        // learned of the danger some other way (a dog, a noise) and have not had the word yet
         let mut heard = vec![];
         for i in 0..n {
-            let h = &r.snap.sim.H;
-            if !alive_v[i] || h.asleep.data[i] || h.aware.data[i] {
+            let s = &r.snap.sim;
+            let h = &s.H;
+            if !alive_v[i] || h.asleep.data[i] {
+                continue;
+            }
+            if h.aware.data[i] && h.heard_evac.data[i] && (!cordon_on || s.cordon_heard.data[i]) {
                 continue;
             }
             let p = if has_set(r, i) {
@@ -308,7 +323,11 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
         }
         for i in heard {
             let src = Src { how: HOW_ALERT, from: -1, evac: true, cordon: cordon_on };
-            emit::make_aware_src(r, i, src, Some(g))?;
+            if r.snap.sim.H.aware.data[i] {
+                emit::learn_orders(r, i, src);
+            } else {
+                emit::make_aware_src(r, i, src, Some(g))?;
+            }
         }
         // the phone alert wakes people at night until the network goes
         if phones {
@@ -329,11 +348,10 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
                 if !alive_v[i] || !r.snap.sim.H.aware.data[i] || r.snap.sim.H.asleep.data[i] || !has_set(r, i) {
                     continue;
                 }
-                if !r.snap.sim.H.heard_evac.data[i] && g.random() < 0.25 {
-                    r.snap.sim.H.heard_evac.data[i] = true;
-                }
-                if cordon && !r.snap.sim.cordon_heard.data[i] && g.random() < 0.25 {
-                    r.snap.sim.cordon_heard.data[i] = true;
+                let evac = !r.snap.sim.H.heard_evac.data[i] && g.random() < 0.25;
+                let co = cordon && !r.snap.sim.cordon_heard.data[i] && g.random() < 0.25;
+                if evac || co {
+                    emit::learn_orders(r, i, Src { how: HOW_ALERT, from: -1, evac, cordon: co });
                 }
             }
         }
@@ -352,8 +370,15 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
                     && !h.dependent.data[i]
                     && (alert >= 0 || firsthand(ah.data[i]))
             })
-            .take(5000)
             .collect();
+        // the network carries so many calls a tick: past that, whose call goes through rotates
+        // with the tick (deterministic, and no one is always last in line)
+        let callers: Vec<usize> = if callers.len() > MAX_CALLS {
+            let at = ((tick / 2) as usize).wrapping_mul(MAX_CALLS) % callers.len();
+            callers.iter().cycle().skip(at).take(MAX_CALLS).copied().collect()
+        } else {
+            callers
+        };
         let overload = r.cfg.f("time.phones_overload_hours")? * 60.0 / s.dt_min;
         let p_ok = if alert < 0 {
             0.5
@@ -365,14 +390,24 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
         for i in callers {
             let (evac, cordon) = (r.snap.sim.H.heard_evac.data[i], r.snap.sim.cordon_heard.data[i]);
             for m in family_of(r, i) {
-                let h = &r.snap.sim.H;
-                if !h.alive.data[m] || h.aware.data[m] || h.mode.data[m] == M_ESCAPED {
+                let s = &r.snap.sim;
+                let h = &s.H;
+                if !h.alive.data[m] || h.mode.data[m] == M_ESCAPED {
+                    continue;
+                }
+                // an aware relative is called only if the caller has news for them
+                let news = (evac && !h.heard_evac.data[m]) || (cordon && !s.cordon_heard.data[m]);
+                if h.aware.data[m] && !news {
                     continue;
                 }
                 if g.random() < p_ok {
                     r.snap.sim.H.asleep.data[m] = false;
                     let src = Src { how: HOW_PHONE, from: i as i64, evac, cordon };
-                    emit::make_aware_src(r, m, src, Some(g))?;
+                    if r.snap.sim.H.aware.data[m] {
+                        emit::learn_orders(r, m, src);
+                    } else {
+                        emit::make_aware_src(r, m, src, Some(g))?;
+                    }
                 }
             }
         }
@@ -399,8 +434,9 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
             }
         }
         let p_tell = if alert >= 0 { 0.4 } else { 0.15 };
+        // each listener hears one person, and only what that person knows
         let mut told = vec![];
-        let mut relay = vec![];
+        let mut relay: Vec<(usize, Src)> = vec![];
         for i in 0..n {
             let inside = alive_v[i] && h.b.data[i] >= 0 && h.mode.data[i] == M_INSIDE;
             if !inside || h.asleep.data[i] {
@@ -409,25 +445,28 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
             let Some(&(first, ev, co)) = tellers.get(&(h.b.data[i], h.floor.data[i])) else { continue };
             if !h.aware.data[i] {
                 if g.random() < p_tell {
-                    told.push((i, ev.unwrap_or(first), ev.is_some(), co.is_some()));
+                    let t = ev.unwrap_or(first);
+                    told.push((i, t, h.heard_evac.data[t], s.cordon_heard.data[t]));
                 }
-            } else if ((ev.is_some() && !h.heard_evac.data[i] && ev != Some(i))
-                || (co.is_some() && !s.cordon_heard.data[i] && co != Some(i)))
-                && g.random() < p_tell
-            {
-                relay.push((i, ev.is_some(), co.is_some()));
+                continue;
+            }
+            // already aware: each order they lack, from someone here who has it
+            if let Some(t) = ev.filter(|&t| t != i && !h.heard_evac.data[i]) {
+                if g.random() < p_tell {
+                    relay.push((i, Src { how: HOW_TOLD, from: t as i64, evac: true, cordon: false }));
+                }
+            }
+            if let Some(t) = co.filter(|&t| t != i && !s.cordon_heard.data[i]) {
+                if g.random() < p_tell {
+                    relay.push((i, Src { how: HOW_TOLD, from: t as i64, evac: false, cordon: true }));
+                }
             }
         }
         for (i, from, evac, cordon) in told {
             emit::make_aware_src(r, i, Src { how: HOW_TOLD, from: from as i64, evac, cordon }, Some(g))?;
         }
-        for (i, evac, cordon) in relay {
-            if evac {
-                r.snap.sim.H.heard_evac.data[i] = true;
-            }
-            if cordon {
-                r.snap.sim.cordon_heard.data[i] = true;
-            }
+        for (i, src) in relay {
+            emit::learn_orders(r, i, src);
         }
     }
     // fear, the reaction to rising threat, the day's tally
@@ -496,28 +535,13 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
 /// `Know.tick`, every other tick: putting one down teaches where to hit them; talk on the same
 /// floor; family on the phone; the broadcast on a set that works. `_loved_ones` and `_bites`
 /// start actions (going to a turned loved one, sitting with the feverish): they belong to the
-/// decisions milestone, and nobody has turned or been bitten in a native run until combat is
-/// ported. A state where they would act is refused rather than silently skipped.
+/// decisions milestone. They are not run; when one would have had someone to act on, the stage
+/// counts it as deferred work (the stage report and `provenance.deferred_work`), and everything
+/// else runs as usual.
 fn know_tick(r: &mut Run, g: &mut Generator) -> Result<()> {
     let tick = r.snap.sim.tick;
     if tick % 2 != 0 {
         return Ok(());
-    }
-    {
-        let s = &r.snap.sim;
-        let z = &s.Z;
-        let loved_days = r.cfg.f("know.loved_days")?;
-        let turned = (0..z.n as usize).any(|k| {
-            z.alive.data[k]
-                && z.person.data[k] >= 0
-                && z.state.data[k] != Z_CONTAINED
-                && ((tick - i64::from(z.turned_tick.data[k])) as f64) < loved_days * s.ticks_per_day as f64
-        });
-        if turned || !s.know.shrugged.0.is_empty() || !s.know.carer.0.is_empty() {
-            crate::bail!(
-                "know: someone recently turned or bitten (loved ones, fevers): those actions are ported with decisions"
-            );
-        }
     }
     let n = r.snap.sim.H.n as usize;
     let c = (r.cfg.f("know.talk_p")?, r.cfg.f("know.phone_p")?, r.cfg.f("know.broadcast_p")?);
@@ -603,5 +627,63 @@ fn know_tick(r: &mut Run, g: &mut Generator) -> Result<()> {
             }
         }
     }
+    let loved = loved_ones_pending(r)?;
+    if loved > 0 {
+        r.defer("know.loved_ones", loved);
+    }
+    let bites = (r.snap.sim.know.shrugged.0.len() + r.snap.sim.know.carer.0.len()) as u64;
+    if bites > 0 {
+        r.defer("know.bites", bites);
+    }
     Ok(())
+}
+
+/// `Know._loved_ones` without its action: how many (relative, turned) pairs it would roll for
+/// now: a living, awake, aware, able relative who sees the one they lost (same floor, or within
+/// `know.loved_m` outdoors) and has not rolled for them yet. Draws nothing, changes nothing.
+fn loved_ones_pending(r: &mut Run) -> Result<u64> {
+    let tick = r.snap.sim.tick;
+    let (loved_days, reach) = (r.cfg.f("know.loved_days")?, r.cfg.f("know.loved_m")?);
+    let recent: Vec<usize> = {
+        let s = &r.snap.sim;
+        let z = &s.Z;
+        let span = (loved_days * s.ticks_per_day as f64) as i64;
+        (0..z.n as usize)
+            .filter(|&k| {
+                z.alive.data[k]
+                    && z.person.data[k] >= 0
+                    && z.state.data[k] != Z_CONTAINED
+                    && tick - i64::from(z.turned_tick.data[k]) < span
+            })
+            .collect()
+    };
+    let mut pending = 0;
+    for k in recent {
+        let p = r.snap.sim.Z.person.data[k] as usize;
+        for q in family_of(r, p) {
+            let s = &r.snap.sim;
+            let (h, z) = (&s.H, &s.Z);
+            if s.know.rolled.0.contains(&(q as i64, k as i64))
+                || !h.alive.data[q]
+                || h.asleep.data[q]
+                || !h.aware.data[q]
+                || h.dependent.data[q]
+                || !h.mobile.data[q]
+                || h.mode.data[q] == M_VEHICLE
+                || h.mode.data[q] == M_ESCAPED
+            {
+                continue;
+            }
+            let seen = if z.b.data[k] >= 0 {
+                h.b.data[q] == z.b.data[k] && h.floor.data[q] == z.floor.data[k] && h.mode.data[q] == M_INSIDE
+            } else {
+                h.b.data[q] < 0
+                    && f64::from(h.x.data[q] - z.x.data[k]).hypot(f64::from(h.y.data[q] - z.y.data[k])) < reach
+            };
+            if seen {
+                pending += 1;
+            }
+        }
+    }
+    Ok(pending)
 }

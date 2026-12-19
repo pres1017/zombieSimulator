@@ -74,6 +74,11 @@ pub struct Run {
     /// carried forward so a resumed run counts every partial tick since tick zero
     pub prior_partial: u64,
     prior_stages: Vec<String>,
+    /// work a ported stage left for a later milestone, by kind: how many times it would have
+    /// acted, since tick zero (`provenance.deferred_work`, carried over on resume)
+    pub deferred: BTreeMap<String, u64>,
+    /// this stage's deferred work, for its report
+    stage_deferred: Vec<String>,
     ran: Vec<&'static str>,
     /// the sound emitters the last fields stage built, kept for `sound_trace` (not state)
     pub last_sound: Vec<field::Emitter>,
@@ -153,6 +158,15 @@ impl Run {
                 (n, st)
             }
         };
+        let mut deferred = BTreeMap::new();
+        if let Some(d) = snap.meta.provenance.get("deferred_work") {
+            let bad = || crate::error::Error::new(format!("provenance.deferred_work is malformed: {d}"));
+            for (k, v) in d.as_object().ok_or_else(bad)? {
+                if k != "note" {
+                    deferred.insert(k.clone(), v.as_u64().ok_or_else(bad)?);
+                }
+            }
+        }
         Ok(Run {
             snap,
             cfg,
@@ -160,6 +174,8 @@ impl Run {
             partial: vec![],
             prior_partial,
             prior_stages,
+            deferred,
+            stage_deferred: vec![],
             ran: vec![],
             last_sound: vec![],
             told: BTreeMap::new(),
@@ -300,8 +316,14 @@ impl Run {
             tick: self.snap.sim.tick,
             stage: "perceive",
             events: self.snap.meta.events[n0..].to_vec(),
-            changes: vec![],
+            changes: std::mem::take(&mut self.stage_deferred),
         })
+    }
+
+    /// Work this stage would have done that belongs to a later milestone: counted, reported.
+    pub(crate) fn defer(&mut self, kind: &str, n: u64) {
+        *self.deferred.entry(kind.to_string()).or_insert(0) += n;
+        self.stage_deferred.push(format!("deferred {kind}: {n} (ported with decisions)"));
     }
 
     /// What one resident knows after the perception stage, and how they came to know it: aware
@@ -319,6 +341,10 @@ impl Run {
             "aware": h.aware.data[p], "aware_tick": h.aware_tick.data[p],
             "how": perceive::how_name(how), "from": from,
             "heard_evac": h.heard_evac.data[p], "cordon_heard": s.cordon_heard.data[p],
+            "evac_how": perceive::how_name(s.evac_how.as_ref().map_or(0, |v| v.data[p])),
+            "evac_from": s.evac_from.as_ref().map_or(-1, |v| v.data[p]),
+            "cordon_how": perceive::how_name(s.cordon_how.as_ref().map_or(0, |v| v.data[p])),
+            "cordon_from": s.cordon_from.as_ref().map_or(-1, |v| v.data[p]),
             "know_level": s.know.level.data[p], "fear": f64::from(h.fear.data[p]),
             "threat": f64::from(s.threat.data[p]), "ties_known": s.ties.is_some(),
         })
@@ -444,6 +470,14 @@ impl Run {
                         "note": "harness ticks: only these stages of Sim.step ran; _record_day did not",
                     }),
                 );
+            }
+        }
+        if !self.deferred.is_empty() {
+            let mut m: serde_json::Map<String, Value> =
+                self.deferred.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+            m.insert("note".into(), json!("times a deferred action would have run (not yet ported)"));
+            if let Value::Object(p) = &mut self.snap.meta.provenance {
+                p.insert("deferred_work".into(), Value::Object(m));
             }
         }
         &self.snap

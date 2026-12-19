@@ -635,6 +635,28 @@ impl Src {
     }
 }
 
+/// The official word reaching `i` from `src`: each order they did not have yet (and that is in
+/// force) is learned, with a receipt of how and from whom (`sim.evac_how`/`evac_from`,
+/// `sim.cordon_how`/`cordon_from`). An order they already have keeps its first receipt. Returns
+/// what was new.
+pub(crate) fn learn_orders(r: &mut Run, i: usize, src: Src) -> (bool, bool) {
+    let s = &mut r.snap.sim;
+    let n = s.H.n as usize;
+    let evac = src.evac && s.alert_tick >= 0 && !s.H.heard_evac.data[i];
+    let cordon = src.cordon && s.cordon_tick >= 0 && s.tick >= s.cordon_tick && !s.cordon_heard.data[i];
+    if evac {
+        s.H.heard_evac.data[i] = true;
+        s.evac_how.get_or_insert_with(|| Nd { shape: [n], data: vec![0; n] }).data[i] = src.how;
+        s.evac_from.get_or_insert_with(|| Nd { shape: [n], data: vec![-1; n] }).data[i] = src.from as i32;
+    }
+    if cordon {
+        s.cordon_heard.data[i] = true;
+        s.cordon_how.get_or_insert_with(|| Nd { shape: [n], data: vec![0; n] }).data[i] = src.how;
+        s.cordon_from.get_or_insert_with(|| Nd { shape: [n], data: vec![-1; n] }).data[i] = src.from as i32;
+    }
+    (evac, cordon)
+}
+
 /// [`make_aware`] with its source. `g`: the generator for the belief draw of a confirmed alert
 /// (`Know.on_aware`); without one (the fields stage's dog) nobody learns by alert.
 pub(crate) fn make_aware_src(r: &mut Run, i: usize, src: Src, g: Option<&mut crate::rng::Generator>) -> Result<()> {
@@ -646,7 +668,6 @@ pub(crate) fn make_aware_src(r: &mut Run, i: usize, src: Src, g: Option<&mut cra
             return Ok(());
         }
         let n = sim.H.n as usize;
-        let (alert, cordon) = (sim.alert_tick, sim.cordon_tick);
         let how_v = sim.aware_how.get_or_insert_with(|| Nd { shape: [n], data: vec![0; n] });
         // a direct warning in the tick the family told them replaces the hearsay
         how_v.data[i] = src.how;
@@ -662,16 +683,11 @@ pub(crate) fn make_aware_src(r: &mut Run, i: usize, src: Src, g: Option<&mut cra
             sim.saw.data[i] = true;
         }
         h.fear.data[i] = h.fear.data[i].max(3.0);
-        if src.evac && alert >= 0 {
-            h.heard_evac.data[i] = true;
-        }
-        if src.cordon && cordon >= 0 && tick >= cordon {
-            sim.cordon_heard.data[i] = true;
-        }
         if h.action.data[i] == A_ROUTINE {
             h.action.data[i] = A_STAY;
         }
     }
+    learn_orders(r, i, src);
     if r.cfg.b("know.enabled")? {
         // Know.on_aware: a confirmed alert (believed) says the sick are dangerous and a bite turns
         // you (2); anything else, only that something is wrong (1)
@@ -779,12 +795,7 @@ fn family_group(r: &mut Run, i: usize, src: Src) {
             s.H.aware_tick.data[m] = tick as i32;
             s.aware_how.get_or_insert_with(|| Nd { shape: [n], data: vec![0; n] }).data[m] = perceive::HOW_FAMILY;
             s.aware_from.get_or_insert_with(|| Nd { shape: [n], data: vec![-1; n] }).data[m] = i as i32;
-            if evac {
-                s.H.heard_evac.data[m] = true;
-            }
-            if cordon {
-                s.cordon_heard.data[m] = true;
-            }
+            learn_orders(r, m, Src { how: perceive::HOW_FAMILY, from: i as i64, evac, cordon });
             r.told.insert(m, tick);
         }
     }
