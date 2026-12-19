@@ -106,3 +106,66 @@ def test_the_household_trace_changes_nothing(zsim, start, tmp_path):
     out = step(zsim, tz, 18, tmp_path / "traced.zsfx", "--trace-household", 5)
     assert len(out["household_trace"]) == 18
     assert same(tmp_path / "plain.zsfx", tmp_path / "traced.zsfx")
+
+
+def sha(p) -> str:
+    import hashlib
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def test_a_save_never_overwrites_the_plans(zsim, start, tmp_path):
+    """The plans file is immutable: -o naming it (given, found next to the input, through a
+    symlink or a hard link, or a stage that does not read it) is refused and the file stays
+    byte for byte; a save made before still resumes with it."""
+    tz, native = start
+    d = tmp_path / "run"
+    d.mkdir()
+    shutil.copy(tz, d / "mon.zsfx")
+    plans = d / "mon.native.zsfx"
+    shutil.copy(native, plans)
+    before = sha(plans)
+    step(zsim, d / "mon.zsfx", 3, d / "early.zsfx")
+    (d / "link.zsfx").symlink_to(plans)
+    import os
+    os.link(plans, d / "hard.zsfx")
+    cases = [
+        ("--through", "routine", "--native", plans, "-o", plans),
+        ("--through", "routine", "-o", plans),
+        ("--through", "routine", "-o", d / "link.zsfx"),
+        ("--through", "routine", "-o", d / "hard.zsfx"),
+        ("--through", "routine", "-o", d / ".." / "run" / "mon.native.zsfx"),
+        ("--through", "refuge", "-o", plans),
+    ]
+    for extra in cases:
+        err = fails(zsim, "step", d / "mon.zsfx", "--ticks", 1, *extra)
+        assert "weekly plans file" in err, (extra, err)
+        assert sha(plans) == before, extra
+    out = step(zsim, d / "early.zsfx", 2, d / "later.zsfx")
+    assert out["native_plans"]["sha256"] == before
+
+
+def tamper(src: Path, out: Path, minute=None, array=None) -> Path:
+    import zsfx
+    h, a = zsfx.read(src)
+    if minute is not None:
+        h["start"]["minute"] = minute
+    if array is not None:
+        a[array] = a[array].copy()
+        a[array][0] += 15
+    zsfx.write(out, h, a, bool_as_u1=False)
+    return out
+
+
+def test_altered_plans_are_refused(zsim, start, tmp_path):
+    """Plans whose content differs from the start's (the clock, a block), with the start key and
+    header kept, are refused before any save and after a save made before routines ran."""
+    tz, native = start
+    shifted = tamper(native, tmp_path / "minute.native.zsfx", minute=510)
+    moved = tamper(native, tmp_path / "block.native.zsfx", array="start.v2.ordinary.schedule.block.start")
+    step(zsim, tz, 1, tmp_path / "check.zsfx", "--native", native)     # the untouched file is accepted
+    refuge_save = tmp_path / "r.zsfx"
+    go(zsim, "step", tz, "--ticks", 2, "--through", "refuge", "--quiet", "-o", refuge_save)
+    for bad in (shifted, moved):
+        for src in (tz, refuge_save):
+            err = fails(zsim, "step", src, "--ticks", 1, "--through", "routine", "--native", bad)
+            assert "does not hold the plans this start was built with" in err, err

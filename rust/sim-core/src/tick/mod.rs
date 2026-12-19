@@ -405,8 +405,20 @@ impl Run {
         if !self.is_native_start() {
             crate::bail!("this run is not a native start: it has no weekly plans to attach");
         }
+        let digest = self.snap.meta.provenance.get("plans_digest").and_then(Value::as_str).map(str::to_string);
         let key = self.snap.meta.provenance.get("start_key").and_then(Value::as_str).unwrap_or("");
-        if !key.is_empty() && !plans.native.start_key.is_empty() {
+        if let Some(d) = digest {
+            // what the plans say, recomputed from the file given: any change to what routines
+            // would follow (the clock, a block, a care link, an exception, a stay, a licence) is
+            // refused, whatever the file's header claims
+            let got = crate::start::plans_digest(&plans.pop, &plans.week, &plans.native, &plans.licensed);
+            if got != d {
+                crate::bail!(
+                    "the weekly plans file does not hold the plans this start was built with (plans digest {got}, \
+                     the start's is {d}): it belongs to another start or was changed"
+                );
+            }
+        } else if !key.is_empty() && !plans.native.start_key.is_empty() {
             if key != plans.native.start_key {
                 crate::bail!(
                     "the weekly plans file belongs to another start (start key {}, this run's is {key})",

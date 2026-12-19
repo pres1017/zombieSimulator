@@ -244,6 +244,8 @@ struct Ctx<'a> {
     logged: BTreeSet<usize>,
     /// children whose plan moves them this tick (they leave with an adult, or wait)
     leaving: BTreeSet<usize>,
+    /// riders per vehicle on routine trips (the driver included)
+    seats_used: std::collections::HashMap<i32, usize>,
 }
 
 /// Where a resident is now, if settled: inside a building, or idle on the road. None while
@@ -296,6 +298,7 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
         parked: Default::default(),
         logged: BTreeSet::new(),
         leaving: BTreeSet::new(),
+        seats_used: Default::default(),
     };
     let n = r.snap.sim.H.n as usize;
     {
@@ -304,6 +307,7 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
         for p in 0..n {
             if h.alive.data[p] && h.rode.data[p] >= 0 && h.moving.data[p] && a.commute.data[p] {
                 c.taken.insert(h.rode.data[p]);
+                *c.seats_used.entry(h.rode.data[p]).or_insert(0) += 1;
             }
         }
         let v = &r.snap.sim.V;
@@ -375,7 +379,7 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
             continue;
         }
         if let Loc::In(b) = here {
-            if let Some(child) = left_alone(r, &c, p, b, false) {
+            if let Some(child) = left_alone(r, &c, p, b) {
                 // they wait for the next carer (or to take the child when the child's plan moves)
                 t.handover_wait += 1;
                 if changed {
@@ -386,7 +390,7 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
                 continue;
             }
         }
-        depart(r, &mut c, g, p, here, want, changed, &mut t)?;
+        set_off(r, &mut c, g, p, here, want, &[], changed, &mut t)?;
     }
     super::perceive::recount_occupancy(r);
     Ok(t)
@@ -394,9 +398,8 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
 
 /// Would `a` leaving `b` now leave a child of their household who needs supervision there
 /// with no adult? (Another adult of the household, or the child's carer on the plan, who is
-/// there and staying, is enough.) `with_leaving`: children whose plan moves them this tick go
-/// with `a` (an escort taking one child takes the others on the way).
-fn left_alone(r: &Run, c: &Ctx, a: usize, b: i32, with_leaving: bool) -> Option<usize> {
+/// there, is enough.)
+fn left_alone(r: &Run, c: &Ctx, a: usize, b: i32) -> Option<usize> {
     let pl = c.pl;
     let adult_here = |o: usize| {
         o != a
@@ -408,12 +411,7 @@ fn left_alone(r: &Run, c: &Ctx, a: usize, b: i32, with_leaving: bool) -> Option<
     let hh = &pl.pop.households[pl.pop.people[a].household as usize];
     for &m in &hh.members {
         let m = m as usize;
-        if m == a
-            || (with_leaving && c.leaving.contains(&m))
-            || !r.snap.sim.H.alive.data[m]
-            || !supervised(c, m)
-            || loc_of(r, m) != Some(Loc::In(b))
-        {
+        if m == a || !r.snap.sim.H.alive.data[m] || !supervised(c, m) || loc_of(r, m) != Some(Loc::In(b)) {
             continue;
         }
         let covered = hh.members.iter().any(|&o| adult_here(o as usize))
@@ -486,7 +484,7 @@ fn sleep_and_wake(r: &mut Run, c: &Ctx, t: &mut Tally) {
     }
 }
 
-/// A supervised child whose plan has moved on: with whom do they leave?
+/// A supervised child whose plan has moved on: with whom, and with whom else, do they leave?
 fn child_trip(
     r: &mut Run,
     c: &mut Ctx,
@@ -497,8 +495,16 @@ fn child_trip(
     t: &mut Tally,
 ) -> Result<()> {
     let Loc::In(b) = here else { return Ok(()) };
+    // already taken along by an adult earlier in this stage
+    if loc_of(r, p) != Some(here) || r.snap.sim.actions.tow.data[p] >= 0 {
+        return Ok(());
+    }
     let changed = c.pl.want(p, c.tick - 1).0 != want;
     let pl = c.pl;
+    if let Err(why) = reach(r, c, p, here, want) {
+        log_unreachable(r, c, p, here, want, why, changed, t);
+        return Ok(());
+    }
     let carer_role = |x: Option<(usize, CareKind)>| {
         x.filter(|(_, k)| matches!(k, CareKind::Household | CareKind::Backup)).map(|(a, _)| a)
     };
@@ -507,117 +513,167 @@ fn child_trip(
     let hh = pl.pop.people[p].household as usize;
     let mut cands: Vec<usize> = before.into_iter().chain(now).collect();
     cands.extend(pl.pop.households[hh].members.iter().map(|&m| m as usize));
-    let mut escort = None;
-    for a in cands {
-        if a == p || pl.pop.people[a].age < ESCORT_MIN_AGE || supervised(c, a) || !routine_person(r, a) {
-            continue;
+    let escort = cands.into_iter().find(|&a| {
+        a != p
+            && pl.pop.people[a].age >= ESCORT_MIN_AGE
+            && !supervised(c, a)
+            && routine_person(r, a)
+            && r.snap.sim.H.mobile.data[a]
+            && r.snap.sim.actions.tow.data[a] < 0
+            && loc_of(r, a) == Some(here)
+    });
+    let Some(a) = escort else {
+        t.waiting += 1;
+        if changed {
+            fetch(r, c, g, p, b, want, now, t)?;
         }
-        let h = &r.snap.sim.H;
-        if !h.mobile.data[a] {
-            continue;
+        return Ok(());
+    };
+    // the whole party is settled before anyone moves: the children who go with the adult (to
+    // their own places), those who come along and back, and whether anyone would be left alone
+    let Some(party) = party_of(r, c, a, p, b, want) else {
+        t.waiting += 1;
+        if changed {
+            let ev =
+                Ev::new("child_waiting").i("a", p as i64).i("bld", i64::from(b)).raw("for", want.json().to_string());
+            r.log(ev.i("with", a as i64).s("why", "another child would be left alone"));
         }
-        if loc_of(r, a) == Some(here) && r.snap.sim.actions.tow.data[a] < 0 {
-            escort = Some((a, false));
-            break;
-        }
-        // already setting off from here, this tick: the child is dropped on the way
-        if h.moving.data[a] && r.snap.sim.actions.commute.data[a] && r.departed_from.get(&a) == Some(&b) {
-            escort = Some((a, true));
-            break;
-        }
+        return Ok(());
+    };
+    if !set_off(r, c, g, a, here, want, &party, changed, t)? {
+        // the adult cannot make this trip with them: everyone stays together
+        t.waiting += 1;
+        return Ok(());
     }
-    match escort {
-        Some((a, gone)) => {
-            // younger ones staying here come along when the adult will be back (a school run);
-            // an adult going on elsewhere cannot leave them, and everyone waits for the next carer
-            let mut along = vec![];
-            if !gone && left_alone(r, c, a, b, true).is_some() {
-                if c.pl.want(a, c.tick).0 != here {
-                    t.waiting += 1;
-                    return Ok(());
-                }
-                along = staying_children(r, c, a, b);
-            }
-            if !gone && !depart(r, c, g, a, here, want, changed, t)? {
-                // the adult cannot make the trip: the child stays with them
-                t.waiting += 1;
-                return Ok(());
-            }
-            for k in along {
-                if r.snap.sim.H.mode.data[a] == M_INSIDE {
-                    let ab = r.snap.sim.H.b.data[a];
-                    move_inside(r, g, k, ab)?;
-                    r.snap.sim.H.asleep.data[k] = false;
-                } else {
-                    let (x1, y1) = {
-                        let w = &r.snap.sim.world;
-                        (w.b.x.data[b as usize], w.b.y.data[b as usize])
-                    };
-                    ride_along(r, k, a, b, b, x1, y1);
-                }
-                t.along += 1;
-                r.log(Ev::new("comes_along").i("a", k as i64).i("by", a as i64).i("back_to", i64::from(b)));
-            }
-            // the child travels with the adult, in the same vehicle, to the child's own place
-            if r.snap.sim.H.mode.data[a] == M_INSIDE {
-                // a short hop: both arrive
-                let ab = r.snap.sim.H.b.data[a];
-                move_inside(r, g, p, ab)?;
-                r.snap.sim.H.asleep.data[p] = false;
-                t.arrived += 1;
-            } else {
-                let (x1, y1) = match reach(r, c, p, here, want) {
-                    Ok((_, x, y)) => (x, y),
-                    Err(why) => {
-                        t.unreachable += 1;
-                        if changed && c.logged.insert(p) {
-                            let ev = Ev::new("routine_unreachable")
-                                .i("a", p as i64)
-                                .raw("from", here.json().to_string())
-                                .raw("to", want.json().to_string())
-                                .s("why", why);
-                            r.log(ev);
-                        }
-                        return Ok(());
-                    }
-                };
-                ride_along(r, p, a, b, want_target(want), x1 as f32, y1 as f32);
-            }
+    for &(k, target) in &party {
+        if target == here {
+            t.along += 1;
+            r.log(Ev::new("comes_along").i("a", k as i64).i("by", a as i64).i("back_to", i64::from(b)));
+        } else {
             t.escorted += 1;
-            r.log(Ev::new("escort").i("a", p as i64).i("by", a as i64).raw("to", want.json().to_string()));
-        }
-        None => {
-            t.waiting += 1;
-            if !changed {
-                return Ok(());
-            }
-            // the carer now in charge comes for them
-            if let Some(a) = now {
-                if a != p
-                    && routine_person(r, a)
-                    && r.snap.sim.H.mobile.data[a]
-                    && r.snap.sim.actions.tow.data[a] < 0
-                    && pl.pop.people[a].age >= ESCORT_MIN_AGE
-                {
-                    if let Some(ah) = loc_of(r, a) {
-                        if ah != here && depart(r, c, g, a, ah, here, true, t)? {
-                            t.fetching += 1;
-                            r.log(Ev::new("fetch_child").i("a", a as i64).i("child", p as i64).i("bld", i64::from(b)));
-                            return Ok(());
-                        }
-                    }
-                }
-            }
-            r.log(
-                Ev::new("child_waiting")
-                    .i("a", p as i64)
-                    .i("bld", i64::from(b))
-                    .raw("for", want.json().to_string())
-                    .i("carer", now.map_or(-1, |a| a as i64)),
-            );
+            r.log(Ev::new("escort").i("a", k as i64).i("by", a as i64).raw("to", target.json().to_string()));
         }
     }
     Ok(())
+}
+
+/// The children who leave `b` with `a` when `a` takes `p` to `want`: (child, where they go).
+/// Each child of `a`'s household who needs supervision and is at `b` either goes to their own
+/// new place (routine applies to them, their plan moves them now and they can get there), or
+/// stays: with another adult who is there, or else along for the ride and back when `a` will
+/// return. None when a child would be left without an adult (a child routines do not move,
+/// aware or a patient, or `a` not coming back).
+fn party_of(r: &mut Run, c: &Ctx, a: usize, p: usize, b: i32, want: Loc) -> Option<Vec<(usize, Loc)>> {
+    let pl = c.pl;
+    let here = Loc::In(b);
+    let covered = pl.pop.households[pl.pop.people[a].household as usize]
+        .members
+        .iter()
+        .chain(std::iter::once(&(p as u32)))
+        .map(|&m| m as usize)
+        .any(|o| o != a && adult_at(r, c, o, b));
+    let a_returns = pl.want(a, c.tick).0 == here;
+    let mut kids: Vec<usize> = pl.pop.households[pl.pop.people[a].household as usize]
+        .members
+        .iter()
+        .map(|&m| m as usize)
+        .filter(|&k| {
+            k != a
+                && r.snap.sim.H.alive.data[k]
+                && supervised(c, k)
+                && loc_of(r, k) == Some(here)
+                && r.snap.sim.actions.tow.data[k] < 0
+        })
+        .collect();
+    if !kids.contains(&p) {
+        kids.insert(0, p);
+    }
+    let mut party = vec![(p, want)];
+    for k in kids.into_iter().filter(|&k| k != p) {
+        let eligible = routine_person(r, k);
+        if eligible && c.leaving.contains(&k) {
+            let w = pl.want(k, c.tick).0;
+            if reach(r, c, k, here, w).is_ok() {
+                party.push((k, w));
+                continue;
+            }
+        }
+        // stays here
+        if covered {
+            continue;
+        }
+        if eligible && a_returns {
+            party.push((k, here));
+        } else {
+            return None;
+        }
+    }
+    Some(party)
+}
+
+/// `o` is an adult (not a child in care themselves) inside `b`.
+fn adult_at(r: &Run, c: &Ctx, o: usize, b: i32) -> bool {
+    r.snap.sim.H.alive.data[o]
+        && c.pl.pop.people[o].age >= ESCORT_MIN_AGE
+        && !supervised(c, o)
+        && loc_of(r, o) == Some(Loc::In(b))
+}
+
+/// With no adult there, the carer the plan puts in charge now (household or backup) comes for
+/// the child, unless leaving would leave another child alone.
+#[allow(clippy::too_many_arguments)]
+fn fetch(
+    r: &mut Run,
+    c: &mut Ctx,
+    g: &mut Generator,
+    p: usize,
+    b: i32,
+    want: Loc,
+    now: Option<usize>,
+    t: &mut Tally,
+) -> Result<()> {
+    let pl = c.pl;
+    if let Some(a) = now {
+        if a != p
+            && routine_person(r, a)
+            && r.snap.sim.H.mobile.data[a]
+            && r.snap.sim.actions.tow.data[a] < 0
+            && pl.pop.people[a].age >= ESCORT_MIN_AGE
+        {
+            if let Some(ah) = loc_of(r, a) {
+                let alone = match ah {
+                    Loc::In(ab) => left_alone(r, c, a, ab).is_some(),
+                    Loc::Road => false,
+                };
+                if ah != Loc::In(b) && !alone && set_off(r, c, g, a, ah, Loc::In(b), &[], true, t)? {
+                    t.fetching += 1;
+                    r.log(Ev::new("fetch_child").i("a", a as i64).i("child", p as i64).i("bld", i64::from(b)));
+                    return Ok(());
+                }
+            }
+        }
+    }
+    r.log(
+        Ev::new("child_waiting")
+            .i("a", p as i64)
+            .i("bld", i64::from(b))
+            .raw("for", want.json().to_string())
+            .i("carer", now.map_or(-1, |a| a as i64)),
+    );
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn log_unreachable(r: &mut Run, c: &mut Ctx, p: usize, here: Loc, want: Loc, why: &str, changed: bool, t: &mut Tally) {
+    t.unreachable += 1;
+    if changed && c.logged.insert(p) {
+        let ev = Ev::new("routine_unreachable")
+            .i("a", p as i64)
+            .raw("from", here.json().to_string())
+            .raw("to", want.json().to_string())
+            .s("why", why);
+        r.log(ev);
+    }
 }
 
 /// `k` travels with `a` (towed, in `a`'s vehicle or on foot beside them) from `b` to `target`.
@@ -640,23 +696,6 @@ fn ride_along(r: &mut Run, k: usize, a: usize, b: i32, target: i32, x1: f32, y1:
     r.departed_from.insert(k, b);
 }
 
-/// Children of `a`'s household who need supervision, are at `b` and are not leaving this tick.
-fn staying_children(r: &Run, c: &Ctx, a: usize, b: i32) -> Vec<usize> {
-    let hh = &c.pl.pop.households[c.pl.pop.people[a].household as usize];
-    hh.members
-        .iter()
-        .map(|&m| m as usize)
-        .filter(|&m| {
-            m != a
-                && !c.leaving.contains(&m)
-                && r.snap.sim.H.alive.data[m]
-                && supervised(c, m)
-                && loc_of(r, m) == Some(Loc::In(b))
-                && r.snap.sim.actions.tow.data[m] < 0
-        })
-        .collect()
-}
-
 fn want_target(w: Loc) -> i32 {
     match w {
         Loc::In(b) => b,
@@ -676,6 +715,7 @@ fn move_inside(r: &mut Run, g: &mut Generator, p: usize, b: i32) -> Result<()> {
     h.moving.data[p] = false;
     h.boat.data[p] = false;
     h.target_b.data[p] = -1;
+    h.asleep.data[p] = false;
     h.x.data[p] = (bx + dx) as f32;
     h.y.data[p] = (by + dy) as f32;
     r.snap.sim.H.path.0.retain(|(k, _)| *k != p as i64);
@@ -720,84 +760,112 @@ fn reach(r: &mut Run, c: &Ctx, p: usize, here: Loc, want: Loc) -> std::result::R
     Ok(((x1 - x0).hypot(y1 - y0), x1, y1))
 }
 
-/// Set off from `here` for `want`. Returns false when the trip is not made (no road, no way).
+/// Seats in a vehicle of this kind, the driver's included (Python's `traffic.SEATS`).
+pub fn seats(kind: i8) -> usize {
+    match kind {
+        0 => 5,
+        1 => 3,
+        _ => 2,
+    }
+}
+
+/// Fuel (litres) a vehicle needs before anyone sets off in it (as Python's traffic takes a car).
+pub const MIN_FUEL: f32 = 2.0;
+
+/// Set off from `here` for `want`, with `party`: children who travel with `a`, each to their
+/// own place (reachable: checked by the caller; `here` for those who come along and back).
+/// Everyone goes, or nobody: a car needs a seat for each of them and fuel; on foot, everyone
+/// must be able to walk and the trip be short enough. Returns false when the trip is not made.
 #[allow(clippy::too_many_arguments)]
-fn depart(
+fn set_off(
     r: &mut Run,
     c: &mut Ctx,
     g: &mut Generator,
-    p: usize,
+    a: usize,
     here: Loc,
     want: Loc,
+    party: &[(usize, Loc)],
     changed: bool,
     t: &mut Tally,
 ) -> Result<bool> {
-    let (d, x1, y1) = match reach(r, c, p, here, want) {
+    let (d, x1, y1) = match reach(r, c, a, here, want) {
         Ok(x) => x,
         Err(why) => {
-            t.unreachable += 1;
-            if changed && c.logged.insert(p) {
-                let ev = Ev::new("routine_unreachable")
-                    .i("a", p as i64)
-                    .raw("from", here.json().to_string())
-                    .raw("to", want.json().to_string())
-                    .s("why", why);
-                r.log(ev);
-            }
+            log_unreachable(r, c, a, here, want, why, changed, t);
             return Ok(false);
         }
     };
-    if d < HOP_M {
+    let others: Vec<(usize, Loc)> = party.iter().copied().filter(|&(k, _)| k != a).collect();
+    // a short hop on the same side of the water: everyone going there arrives at once
+    if d < HOP_M && others.iter().all(|&(_, w)| w == want) {
         match want {
-            Loc::In(b) => move_inside(r, g, p, b)?,
+            Loc::In(b) => {
+                move_inside(r, g, a, b)?;
+                for &(k, _) in &others {
+                    move_inside(r, g, k, b)?;
+                }
+            }
             Loc::Road => {
                 let h = &mut r.snap.sim.H;
-                h.b.data[p] = -1;
-                h.mode.data[p] = M_WALK;
-                h.floor.data[p] = 0;
-                h.x.data[p] = x1 as f32;
-                h.y.data[p] = y1 as f32;
+                h.b.data[a] = -1;
+                h.mode.data[a] = M_WALK;
+                h.floor.data[a] = 0;
+                h.asleep.data[a] = false;
+                h.x.data[a] = x1 as f32;
+                h.y.data[a] = y1 as f32;
             }
         }
-        r.snap.sim.H.asleep.data[p] = false;
-        t.arrived += 1;
+        t.arrived += 1 + others.len() as u64;
         return Ok(true);
     }
-    // a household vehicle parked here that no other traveler has taken, if they may drive;
-    // else a seat with a member of the household driving off from here now (dropped on the way)
-    let hh = c.pl.pop.people[p].household as i32;
-    let mut lift = None;
+    let need = 1 + others.len();
+    let hh = c.pl.pop.people[a].household as i32;
+    let v = &r.snap.sim.V;
+    // a household vehicle parked here, with no driver yet, fuel, and a seat for everyone
     let car = match here {
-        Loc::In(b) if c.pl.licensed[p] => c.parked.get(&b).and_then(|vs| {
-            vs.iter().copied().find(|&v| r.snap.sim.V.hh.data[v] == hh && !c.taken.contains(&(v as i32)))
+        Loc::In(b) if c.pl.licensed[a] => c.parked.get(&b).and_then(|vs| {
+            vs.iter().copied().find(|&k| {
+                v.hh.data[k] == hh
+                    && !c.taken.contains(&(k as i32))
+                    && v.fuel.data[k] >= MIN_FUEL
+                    && seats(v.kind.data[k]) >= need
+            })
         }),
         _ => None,
     };
-    if car.is_none() {
-        if let Loc::In(b) = here {
+    // else, alone, a seat with a household member driving off from here now
+    let lift = match (car, here) {
+        (None, Loc::In(b)) if others.is_empty() && want != Loc::Road => {
             let h = &r.snap.sim.H;
-            lift = c.pl.pop.households[hh as usize].members.iter().map(|&m| m as usize).find(|&m| {
-                m != p
+            c.pl.pop.households[hh as usize].members.iter().map(|&m| m as usize).find(|&m| {
+                let rv = h.rode.data[m];
+                m != a
                     && r.departed_from.get(&m) == Some(&b)
                     && h.moving.data[m]
-                    && h.rode.data[m] >= 0
                     && r.snap.sim.actions.commute.data[m]
-                    && want != Loc::Road
-            });
+                    && r.snap.sim.actions.tow.data[m] < 0
+                    && rv >= 0
+                    && c.seats_used.get(&rv).copied().unwrap_or(0) < seats(v.kind.data[rv as usize])
+            })
         }
-    }
-    if car.is_none() && lift.is_none() && d > WALK_MAX_M {
+        _ => None,
+    };
+    let walkers = std::iter::once(a).chain(others.iter().map(|x| x.0)).all(|k| r.snap.sim.H.mobile.data[k]);
+    if car.is_none() && lift.is_none() && !(walkers && d <= WALK_MAX_M) {
         t.no_ride += 1;
-        if changed && c.logged.insert(p) {
-            r.log(Ev::new("routine_no_ride").i("a", p as i64).raw("to", want.json().to_string()).f("m", d));
+        if changed && c.logged.insert(a) {
+            let why = if walkers { "too_far_to_walk" } else { "cannot_walk" };
+            r.log(
+                Ev::new("routine_no_ride").i("a", a as i64).raw("to", want.json().to_string()).f("m", d).s("why", why),
+            );
         }
         return Ok(false);
     }
     let (speed, vehicle) = match (car, lift) {
-        (Some(v), _) => {
-            c.taken.insert(v as i32);
+        (Some(k), _) => {
+            c.taken.insert(k as i32);
             t.driving += 1;
-            (CAR_MPS, v as i32)
+            (CAR_MPS, k as i32)
         }
         (None, Some(m)) => {
             t.riding += 1;
@@ -805,28 +873,48 @@ fn depart(
         }
         (None, None) => {
             t.walking += 1;
-            ((c.walk_base + c.walk_fit * f64::from(r.snap.sim.H.fitness.data[p])) as f32, -1)
+            // the party walks at the pace of its slowest member
+            let pace = |k: usize| c.walk_base + c.walk_fit * f64::from(r.snap.sim.H.fitness.data[k]);
+            let slow = std::iter::once(a).chain(others.iter().map(|x| x.0)).map(pace).fold(f64::INFINITY, f64::min);
+            (slow as f32, -1)
         }
     };
+    if vehicle >= 0 {
+        *c.seats_used.entry(vehicle).or_insert(0) += need;
+    }
     let s = &mut r.snap.sim;
     let h = &mut s.H;
-    h.b.data[p] = -1;
-    h.mode.data[p] = M_WALK;
-    h.floor.data[p] = 0;
-    h.moving.data[p] = true;
-    h.asleep.data[p] = false;
-    h.target_b.data[p] = want_target(want);
-    h.dest_x.data[p] = x1 as f32;
-    h.dest_y.data[p] = y1 as f32;
-    h.speed.data[p] = speed;
-    h.rode.data[p] = vehicle;
-    s.actions.commute.data[p] = true;
+    h.b.data[a] = -1;
+    h.mode.data[a] = M_WALK;
+    h.floor.data[a] = 0;
+    h.moving.data[a] = true;
+    h.asleep.data[a] = false;
+    h.target_b.data[a] = want_target(want);
+    h.dest_x.data[a] = x1 as f32;
+    h.dest_y.data[a] = y1 as f32;
+    h.speed.data[a] = speed;
+    h.rode.data[a] = vehicle;
+    s.actions.commute.data[a] = true;
     if let Some(m) = lift {
-        s.actions.tow.data[p] = m as i32;
+        s.actions.tow.data[a] = m as i32;
     }
-    s.H.path.0.retain(|(k, _)| *k != p as i64);
-    if let Loc::In(b) = here {
-        r.departed_from.insert(p, b);
+    s.H.path.0.retain(|(k, _)| *k != a as i64);
+    let b0 = match here {
+        Loc::In(b) => b,
+        Loc::Road => -1,
+    };
+    if b0 >= 0 {
+        r.departed_from.insert(a, b0);
+    }
+    for &(k, w) in &others {
+        let (xk, yk) = match w {
+            Loc::In(wb) => {
+                let wd = &r.snap.sim.world;
+                (wd.b.x.data[wb as usize], wd.b.y.data[wb as usize])
+            }
+            Loc::Road => (x1 as f32, y1 as f32),
+        };
+        ride_along(r, k, a, b0, want_target(w), xk, yk);
     }
     Ok(true)
 }

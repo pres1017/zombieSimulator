@@ -12,7 +12,7 @@ use sim_core::pop::sched::{self, SchedProfile};
 use sim_core::pop::{self, NameTables, Profile};
 use sim_core::start;
 use sim_core::state::Snapshot;
-use sim_core::tick::routine::{Loc, Plans};
+use sim_core::tick::routine::{seats, Loc, Plans, MIN_FUEL};
 use sim_core::tick::{Run, StageReport};
 
 fn root() -> PathBuf {
@@ -118,6 +118,24 @@ fn consistent(r: &mut Run) {
         }
     }
     assert_eq!(occ, s.b_occ.data, "occupancy is the count of the people inside");
+    // no car carries more than its seats, and none sets off without fuel
+    let mut riders: BTreeMap<i32, usize> = BTreeMap::new();
+    for p in 0..n {
+        if h.alive.data[p] && h.moving.data[p] && s.actions.commute.data[p] && h.rode.data[p] >= 0 {
+            *riders.entry(h.rode.data[p]).or_insert(0) += 1;
+        }
+    }
+    for (&v, &k) in &riders {
+        let cap = seats(s.V.kind.data[v as usize]);
+        assert!(k <= cap, "car {v}: {k} riders, {cap} seats");
+        assert!(s.V.fuel.data[v as usize] >= MIN_FUEL, "car {v} set off without fuel");
+    }
+    // nobody aware is on a routine trip they did not start before they knew
+    for p in 0..n {
+        if h.alive.data[p] && h.moving.data[p] && s.actions.commute.data[p] && h.aware.data[p] {
+            assert!(h.aware_tick.data[p] >= 0, "aware traveler {p}");
+        }
+    }
     for p in 0..n {
         if h.alive.data[p] && sup[p] && h.mode.data[p] == 0 {
             assert!(adults_at.contains(&h.b.data[p]), "child {p} alone in building {}", h.b.data[p]);
@@ -413,4 +431,116 @@ fn plans_must_belong_to_the_run() {
     assert_eq!(r.deferred.get("routine_plans_unknown"), Some(&3));
     assert!(reps.iter().all(|x| x.stage != "routine" || x.changes.iter().all(|c| c.contains("deferred"))));
     let _ = native;
+}
+
+fn run_checked(r: &mut Run, ticks: i64) -> Vec<StageReport> {
+    let mut reps = vec![];
+    for _ in 0..ticks {
+        reps.extend(r.run_ticks(1, "routine").unwrap());
+        consistent(r);
+    }
+    reps
+}
+
+/// Review case: the 4-year-old's centre is made unreachable (an island); the parent was about to
+/// take the 9-year-old to school. Nobody leaves a child who needs supervision without an adult:
+/// the whole party waits. Checked after every tick, and across a resume.
+#[test]
+fn a_failed_sibling_trip_keeps_the_party_together() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    let mut r = attached(snap.clone(), &native);
+    // the household with a 4-year-old bound for a centre while a sibling goes to school at 07:00
+    let pl = r.plans().unwrap();
+    let mut found = None;
+    for hh in &pl.pop.households {
+        let kids: Vec<usize> = hh.members.iter().map(|&m| m as usize).filter(|&m| pl.pop.people[m].age < 12).collect();
+        let adults = hh.members.iter().filter(|&&m| pl.pop.people[m as usize].age >= 18).count();
+        if adults != 1 || kids.len() < 2 {
+            continue;
+        }
+        let dest: Vec<(usize, i32)> = kids
+            .iter()
+            .filter_map(|&k| match pl.want(k, 6).0 {
+                Loc::In(b) if b != hh.home && pl.want(k, 5).0 == Loc::In(hh.home) => Some((k, b)),
+                _ => None,
+            })
+            .collect();
+        if dest.len() >= 2 && dest[0].1 != dest[1].1 && r.sim().H.b.data[kids[0]] == hh.home {
+            found = Some(dest[1].1);
+            break;
+        }
+    }
+    let island = found.expect("a single-adult household with two children leaving for two places at 07:00");
+    r.snap.sim.world.b.island.data[island as usize] = true;
+    let mut cut = r.snapshot().clone();
+    cut.sim.world.b.island.data[island as usize] = true;
+    let reps = run_checked(&mut r, 12);
+    assert!(!events(&reps, "routine_unreachable").is_empty());
+    // resumed half way: still nobody alone
+    let mut s = attached(cut, &native);
+    run_checked(&mut s, 6);
+    let bytes = s.snapshot().encode("t").unwrap();
+    let fx = sim_core::fixture::Fixture::parse(bytes).unwrap();
+    let mut t = attached(Snapshot::from_fixture(&fx).unwrap(), &native);
+    run_checked(&mut t, 6);
+    let _ = snap;
+}
+
+/// Seats: with every vehicle a two-seater, a car never carries more than two; with three seats,
+/// some car is exactly full; with no fuel, nobody drives. Reservations made before a save hold
+/// after the resume (checked by `consistent`).
+#[test]
+fn cars_have_seats_and_need_fuel() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    for kind in [2i8, 1] {
+        let mut s = snap.clone();
+        s.sim.V.kind.data.iter_mut().for_each(|k| *k = kind);
+        let mut r = attached(s, &native);
+        run_checked(&mut r, 10);
+        let bytes = r.snapshot().encode("t").unwrap();
+        let fx = sim_core::fixture::Fixture::parse(bytes).unwrap();
+        let mut r = attached(Snapshot::from_fixture(&fx).unwrap(), &native);
+        run_checked(&mut r, 14);
+        let h = &r.sim().H;
+        let mut riders: BTreeMap<i32, usize> = BTreeMap::new();
+        for p in 0..h.n as usize {
+            if h.moving.data[p] && h.rode.data[p] >= 0 {
+                *riders.entry(h.rode.data[p]).or_insert(0) += 1;
+            }
+        }
+        let full = riders.values().filter(|&&k| k == seats(kind)).count();
+        assert!(full > 0, "kind {kind}: no car filled to its {} seats", seats(kind));
+    }
+    let mut s = snap;
+    s.sim.V.fuel.data.iter_mut().for_each(|f| *f = 0.0);
+    let mut r = attached(s, &native);
+    let reps = run_checked(&mut r, 24);
+    let h = &r.sim().H;
+    assert!((0..h.n as usize).all(|p| !(h.moving.data[p] && h.rode.data[p] >= 0)), "a car set off with no fuel");
+    assert!((0..24).all(|t| change(&reps, t, "departed_driving") == 0));
+}
+
+/// Children routines do not move (aware, or unable to walk with no car) are never put on a trip,
+/// as the one going or as a sibling; nobody is left without an adult because of them.
+#[test]
+fn aware_and_immobile_children_are_not_taken_on_routine_trips() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    let mut s = snap.clone();
+    s.sim.V.fuel.data.iter_mut().for_each(|f| *f = 0.0);
+    let n = s.sim.H.n as usize;
+    let kids: Vec<usize> = (0..n).filter(|&p| s.sim.H.age.data[p] < 12).collect();
+    let (immobile, aware): (Vec<usize>, Vec<usize>) = kids.iter().partition(|&&p| p % 2 == 0);
+    for &p in &immobile {
+        s.sim.H.mobile.data[p] = false;
+    }
+    for &p in &aware {
+        s.sim.H.aware.data[p] = true;
+        s.sim.H.aware_tick.data[p] = 0;
+    }
+    let mut r = attached(s, &native);
+    run_checked(&mut r, 24);
+    let h = &r.sim().H;
+    for &p in &kids {
+        assert!(!h.moving.data[p], "child {p} (immobile or aware) set off");
+    }
 }

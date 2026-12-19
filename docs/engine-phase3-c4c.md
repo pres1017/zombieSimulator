@@ -10,11 +10,20 @@ that starts here stays pending until the movement stage exists.
   the start's companion file, written by `zsim start --native`. The file is immutable campaign
   data. The engine never regenerates it and never edits it. Anything that changes later (a
   discharge, a trip, an escort) is stored in the save.
-- **Linking.** `zsim start` writes a `start_key` into both files: a hash of the seed, config,
-  versions and roster. The first `zsim step` that runs routines checks the companion against the
-  run's `start_key`. Companions written before this change carry no key, so the check falls back
-  to the tick-zero file's hash. The save then records `provenance.native_plans` (the companion's
-  SHA-256 and file name), and every later resume must present that exact file.
+- **Linking.** `zsim start` writes a `plans_digest` into the tick-zero file's provenance. It is a
+  SHA-256 over everything routines read from the companion: the start minute and tick length,
+  ages, households and homes, both weeks' blocks and jobs, the care links, exception ends, stays
+  and driving licences. It is a digest of the content, not of either file, so neither file has
+  to name the other's bytes.
+  - On attaching, `zsim step` recomputes the digest from the companion it was given. A
+    difference is refused, whatever the companion's header claims, both at tick 0 and after a
+    save made by an earlier stage.
+  - The first routine save also records the companion's SHA-256 in `provenance.native_plans`, and
+    every later resume must present that exact file.
+  - Older starts (no digest) fall back to `start_key`, then to the tick-zero file's hash.
+- **The plans are never overwritten.** `-o` naming the companion is refused before anything runs,
+  whether it is named by `--native`, found next to the input, reached through a symlink, a hard
+  link or another spelling, or named in a run that stops before routines.
 - **Finding the file.** `--native FILE` names it. Without it, `zsim step` looks next to the input
   for the recorded file name, then `STEM.native.zsfx`, then `native.zsfx`.
 - **Refusals.**
@@ -26,8 +35,8 @@ that starts here stays pending until the movement stage exists.
 - **Milestone D.** A campaign export packs the save and its companion together; the link above
   is what keeps the pair consistent.
 - **Patched test files.** The C1 Python patch tool (`c1_python.py --ticks 0 --patch`) now carries
-  a native start's identity (`start_version`, `start_key`, `tickzero_sha256`, `native_plans`)
-  through a patch.
+  a native start's identity (`start_version`, `start_key`, `plans_digest`, `tickzero_sha256`,
+  `native_plans`) through a patch.
 
 ## What the stage does each tick
 
@@ -48,23 +57,31 @@ would make people up to an hour late and would depend on the tick length.
 3. **Trips.** These apply to residents who are unaware, alive, not patients, and settled (inside
    a building, or idle on the road) when their plan now puts them somewhere else.
    - **Aware people** are left to `_decide`, and patients to the hospital.
-   - **Who can drive.** A household car parked here, not already taken, with a licensed driver,
-     goes at car speed.
-   - **Lifts.** Failing that, a person can take a seat with a household member driving off from
-     the same building this tick, and is dropped on the way.
-   - **On foot.** Failing both, they walk, up to 5 km.
-   - **No way to go.** Otherwise they stay, and `routine_no_ride` is logged when the plan changes.
-   - **Escorts.**
-     - A child who needs supervision (B3b.2's ages) leaves only with an adult who is with them:
-       the carer handing over, the next household or backup carer, or another adult of the
-       household.
-     - An adult who takes the farthest child drops the nearer ones on the way.
-     - Younger siblings come along when the adult will be back, which covers the school run.
-     - An adult going on elsewhere does not leave a child alone. They wait (`waits_for_carer`),
-       and so does the child.
-     - With nobody there, the household or backup carer named on the plan is sent to fetch the
-       child (`fetch_child`).
-     - Teachers and center staff never take children home.
+   - **One party, decided before anyone moves.** When an adult takes a child, every child of the
+     household at that building who needs supervision is settled first:
+     - children who can go (routines apply to them, their plan moves them now, and their place is
+       reachable) go along, each to their own place, and are dropped on the way;
+     - the rest stay, either with another adult who is there, or along for the ride and back when
+       the adult will return (the school run);
+     - a child who cannot be left (aware, a patient, unreachable, unable to walk on a trip on foot)
+       with no other adult there keeps the adult at home: the whole party waits
+       (`child_waiting`, reason given).
+   - **How they go.**
+     - By car: a household car parked here, with no driver yet, at least 2 litres of fuel (as
+       Python's traffic requires) and a seat for everyone in the party, with a licensed driver.
+       Seats are 5 for a car, 3 for a pickup and 2 for a semi, the driver included, as in
+       `traffic.SEATS`. Seats already taken by pending trips are counted, across resumes too.
+     - A lone traveler can instead take a free seat with a household member driving off from the
+       same building this tick.
+     - On foot, at the slowest member's pace, only if everyone can walk and the trip is within
+       5 km.
+     - Otherwise nobody goes and `routine_no_ride` is logged (`too_far_to_walk` or
+       `cannot_walk`).
+   - **Waiting for cover.** An adult going on elsewhere never leaves a child alone. They wait
+     (`waits_for_carer`).
+   - **Fetching.** A child with no adult there is fetched by the household or backup carer named
+     on the plan (`fetch_child`), unless that would leave another child alone.
+   - Teachers and center staff never take children home.
    - **Barriers.**
      - With no road between the two places, the person stays and `routine_unreachable` is
        logged with the reason `water` (an island at one end only) or `no_road`. Roads are matched
@@ -82,10 +99,11 @@ would make people up to an hour late and would depend on the tick length.
 
 ## Tests
 
-- **Rust scenario tests** (`rust/sim-core/tests/routine.rs`, 9). A consistency check runs after
+- **Rust scenario tests** (`rust/sim-core/tests/routine.rs`, 12). A consistency check runs after
   every tick. It covers: one place per person; occupancy equals a recount; a traveler counted at
   neither end; one driver per car, and only the household's own car; passengers ride in their
-  adult's car; no child who needs supervision is in a building without an adult. The scenarios:
+  adult's car; no car over its seats or without fuel; no child who needs supervision is in a
+  building without an adult. The scenarios:
   - an ordinary school and work morning: departures at the block times, an adult's target is
     their own plan or a child's, or a fetch;
   - an aware housemate stays while an unaware one goes;
@@ -96,31 +114,36 @@ would make people up to an hour late and would depend on the tick length.
   - 10-minute ticks: the same people are away by 07:00;
   - island households with mainland plans (`water`, logged once);
   - resume at 07:20 with trips pending, identical in state and events;
-  - another start's plans refused, a native run without plans refused, a legacy snapshot unknown.
-- **Command-line tests** (`tests/test_phase3_c4c.py`, 6, in CI): the companion found next to the
+  - another start's plans refused, a native run without plans refused, a legacy snapshot unknown;
+  - review cases: a sibling's destination made unreachable keeps the whole party home (checked
+    every tick and across a resume); every car a two-seater, then a three-seater (some exactly
+    full, none over, across a resume); no fuel, so nobody drives; aware and immobile children
+    never set off.
+- **Command-line tests** (`tests/test_phase3_c4c.py`, 8, in CI): the companion found next to the
   start; a save in another folder refused until its companion is beside it, then resumed
   identically; another start's companion refused at tick zero and mid-run; stages before
   routines need no plans; a legacy snapshot reports unknown routines; the household trace
-  changes nothing.
+  changes nothing; `-o` over the plans file refused six ways, with the file byte-identical
+  afterwards and still able to resume an earlier save; a companion with only its start minute
+  changed, or one block moved, refused at tick 0 and after a refuge-stage save.
 
 ## Navarro (seed 1, Monday 06:30)
 
 | | per tick |
 |---|---|
-| routines, a whole day (288 ticks) | 7.0 ms (fields 5.2, perceive 3.0, undead 2.9) |
-| routines, 07:45, the busiest departure tick | 38 ms (about 7 ms of it is a one-off road index) |
-| all ported stages, whole day | 18.3 ms |
+| routines, a whole day (288 ticks) | 6.1 ms (fields 4.2, perceive 2.5, undead 2.4) |
+| routines, 07:45, the busiest departure tick | 42 ms (about 7 ms of it is a one-off road index) |
+| all ported stages, whole day | 15.4 ms |
 
-- The busiest departure tick: 3,936 drivers, 1,768 riding along, 1,549 on foot, 4,575 children
-  escorted.
-- Reading the companion takes 0.17 s. It is 24.6 MB on disk.
-- Peak RSS: 526 MiB with 24 ticks through routines, against 478 MiB through refuges. Holding the
-  plans costs about 48 MiB.
+- Reading and checking the companion takes 0.31 s once per process: 0.17 s to read it and about
+  0.14 s for the digest. It is 24.6 MB on disk.
+- Peak RSS is 525-541 MiB, against 478 MiB through refuges. Holding the plans costs about
+  48 MiB.
 
 ## What it cannot do yet (and is reported, never invented)
 
-- **No school buses, carpools or transit.** At 08:00 on Navarro about 2,270 residents (about
-  4% of 57,200) have no car of their own household where they are and are more than 5 km away,
+- **No school buses, carpools or transit.** At 08:00 on Navarro about 2,700 residents (about
+  4.7% of 57,200) have no car of their own household where they are and are more than 5 km away,
   so they stay. About half are under 19, mostly on the way to school. The start already assumed lifts for some
   workers (`cast.stats.rides`). Making these trips needs real vehicles: buses, with the bus
   drivers B3b.2 already employs, or shared rides. That is a decision for a later stage.

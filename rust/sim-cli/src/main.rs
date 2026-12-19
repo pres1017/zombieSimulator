@@ -847,12 +847,11 @@ fn cmd_start(args: &[String]) -> Result<u8, String> {
     Ok(if bad.is_empty() && sbad.is_empty() && cbad.is_empty() && zbad.is_empty() && roundtrip { 0 } else { 1 })
 }
 
-/// Find the weekly plans companion of a run next to its input: the file an earlier save of the
-/// run followed, else `STEM.native.zsfx` or `native.zsfx`. Each candidate must belong to the run
-/// (checked by `attach_plans`); none found is an error, never a generic schedule.
-fn find_companion(from: &str, run: &sim_core::tick::Run) -> Result<String, String> {
+/// Where a run's weekly plans companion may be: the input's folder, and the file names to try
+/// there in order (the one an earlier save recorded, `STEM.native.zsfx`, `native.zsfx`).
+fn companion_candidates(from: &str, run: &sim_core::tick::Run) -> (std::path::PathBuf, Vec<String>) {
     let p = std::path::Path::new(from);
-    let dir = p.parent().unwrap_or(std::path::Path::new("."));
+    let dir = p.parent().filter(|x| !x.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).to_path_buf();
     let stem = p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
     let mut names = vec![];
     if let Some((_, f)) = run.plans_link() {
@@ -862,6 +861,14 @@ fn find_companion(from: &str, run: &sim_core::tick::Run) -> Result<String, Strin
     }
     names.push(format!("{stem}.native.zsfx"));
     names.push("native.zsfx".into());
+    (dir, names)
+}
+
+/// Find the weekly plans companion of a run next to its input: the file an earlier save of the
+/// run followed, else `STEM.native.zsfx` or `native.zsfx`. Each candidate must belong to the run
+/// (checked by `attach_plans`); none found is an error, never a generic schedule.
+fn find_companion(from: &str, run: &sim_core::tick::Run) -> Result<String, String> {
+    let (dir, names) = companion_candidates(from, run);
     for n in &names {
         let c = dir.join(n);
         if c.is_file() {
@@ -911,6 +918,19 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     let t0 = snap.sim.tick;
     let mut run = tick::Run::new(snap).map_err(|e| e.to_string())?;
     run.note_source(&in_sha);
+    // the plans are immutable campaign data: never write a save over them, under any name or
+    // link, whether or not this run reads them
+    if let Some(o) = a.opts.get("out") {
+        if run.is_native_start() {
+            let (dir, names) = companion_candidates(from, &run);
+            let given = a.opts.get("native").cloned();
+            for c in names.iter().map(|n| dir.join(n).to_string_lossy().to_string()).chain(given) {
+                if std::path::Path::new(&c).exists() && same_destination(o, &c) {
+                    return Err(format!("step: -o {o} is the weekly plans file {c}; nothing written"));
+                }
+            }
+        }
+    }
     // routines follow the start's weekly plans: the companion given, or found next to the input
     let mut plans_info = Value::Null;
     if k >= 5 && run.is_native_start() {
@@ -919,6 +939,12 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
             Some(f) => (f.clone(), "given"),
             None => (find_companion(from, &run)?, "found"),
         };
+        // the plans are immutable campaign data: never write the save over them (any alias)
+        if let Some(o) = a.opts.get("out") {
+            if same_destination(o, &path) {
+                return Err(format!("step: -o {o} is the weekly plans file {path}; nothing written"));
+            }
+        }
         let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
         let name = std::path::Path::new(&path).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
         let plans = tick::routine::Plans::read(bytes, &name).map_err(|e| format!("{path}: {e}"))?;

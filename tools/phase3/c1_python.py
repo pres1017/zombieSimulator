@@ -316,7 +316,8 @@ def main(argv=None) -> int:
             "note": "harness ticks: only these stages of Sim.step ran; _record_day did not"}}
     # a native start keeps its identity through a patch: the weekly plans it follows are linked by
     # these (zsim step checks them before running routines)
-    keep = {k: pv[k] for k in ("start_version", "start_key", "tickzero_sha256", "native_plans", "deferred_work")
+    keep = {k: pv[k] for k in ("start_version", "start_key", "plans_digest", "tickzero_sha256", "native_plans",
+                               "deferred_work")
             if k in pv}
     if keep:
         cap["provenance_extra"] = {**cap.get("provenance_extra", {}), **keep}
