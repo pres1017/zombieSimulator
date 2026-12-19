@@ -314,6 +314,12 @@ def main(argv=None) -> int:
         cap["provenance_extra"] = {"partial_ticks": {
             "count": total, "stages": STAGES[:STAGES.index(a.through) + 1] if a.ticks else list(prior.get("stages", [])),
             "note": "harness ticks: only these stages of Sim.step ran; _record_day did not"}}
+    # a native start keeps its identity through a patch: the weekly plans it follows are linked by
+    # these (zsim step checks them before running routines)
+    keep = {k: pv[k] for k in ("start_version", "start_key", "tickzero_sha256", "native_plans", "deferred_work")
+            if k in pv}
+    if keep:
+        cap["provenance_extra"] = {**cap.get("provenance_extra", {}), **keep}
     ex.export(sim, cap, a.out)
     print(json.dumps({"tick": int(sim.tick), "events": got}))
     return 0

@@ -83,6 +83,10 @@ pub struct Native {
     pub patient_zero: Option<u32>,
     /// why the outbreak did or did not start
     pub outbreak_note: String,
+    /// what the start was built from (seed, config, versions, roster and plan hashes), hashed:
+    /// written into both the tick-zero file's provenance and the companion, so a run (and every
+    /// save of it) can tell its own weekly plans from another start's. Empty in older companions.
+    pub start_key: String,
 }
 
 /// A built start: the tick-zero state and the native facts, with timings per stage.
@@ -697,6 +701,16 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
         .filter(|&&(p, _, always)| always || (walls_on && p == "sim.walls.tree"))
         .map(|&(p, _, _)| p.to_string())
         .collect();
+    let start_key = crate::sha256::hex(
+        serde_json::json!({
+            "seed": seed, "config": sim.cfg.0, "start_version": VERSION,
+            "roster": crate::pop::file::structure_hash(pop),
+            "engine_version": env!("CARGO_PKG_VERSION"),
+            "ordinary": ordinary.profile_hash, "week": sched.profile_hash,
+        })
+        .to_string()
+        .as_bytes(),
+    );
     let meta = Meta {
         seed,
         tick: 0,
@@ -710,6 +724,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
             "writer": "rust",
             "engine_version": env!("CARGO_PKG_VERSION"),
             "start_version": VERSION,
+            "start_key": start_key,
             "world_source": st.world_source,
         }),
     };
@@ -727,6 +742,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
         until,
         patient_zero,
         outbreak_note: note,
+        start_key,
     };
     Ok(Start { snapshot: Snapshot { meta, sim }, native, times })
 }

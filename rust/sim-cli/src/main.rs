@@ -847,7 +847,39 @@ fn cmd_start(args: &[String]) -> Result<u8, String> {
     Ok(if bad.is_empty() && sbad.is_empty() && cbad.is_empty() && zbad.is_empty() && roundtrip { 0 } else { 1 })
 }
 
-/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead|perceive|refuge] [--quiet]`: the
+/// Find the weekly plans companion of a run next to its input: the file an earlier save of the
+/// run followed, else `STEM.native.zsfx` or `native.zsfx`. Each candidate must belong to the run
+/// (checked by `attach_plans`); none found is an error, never a generic schedule.
+fn find_companion(from: &str, run: &sim_core::tick::Run) -> Result<String, String> {
+    let p = std::path::Path::new(from);
+    let dir = p.parent().unwrap_or(std::path::Path::new("."));
+    let stem = p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+    let mut names = vec![];
+    if let Some((_, f)) = run.plans_link() {
+        if !f.is_empty() {
+            names.push(f);
+        }
+    }
+    names.push(format!("{stem}.native.zsfx"));
+    names.push("native.zsfx".into());
+    for n in &names {
+        let c = dir.join(n);
+        if c.is_file() {
+            return Ok(c.to_string_lossy().to_string());
+        }
+    }
+    let want = match run.plans_link() {
+        Some((sha, _)) => format!("the companion with SHA-256 {sha}"),
+        None => format!("the companion written with tick-zero {}", run.lineage().unwrap_or("(unrecorded)")),
+    };
+    Err(format!(
+        "step: routines need this run's weekly plans: pass --native FILE ({want}; looked for {names:?} in {})",
+        dir.display()
+    ))
+}
+
+/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead|perceive|refuge|routine]
+/// [--native PLANS.zsfx] [--trace-household H] [--quiet]`: the
 /// stage harness. Runs the ported stages of `Sim.step` in order up to `--through` (default
 /// `world`, C1: the scratch reset and `_world_events`; `fields`, C2: also `_emit` and the sound,
 /// light and moan fields; `undead`, C3: also the dead, the wall sweep, specials, the recount,
@@ -870,10 +902,32 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
         .ok_or(format!("step: --through {through:?}: ported stages are {:?}", tick::STAGES))?;
     let quiet = a.flags.iter().any(|f| f == "quiet");
     let t = Instant::now();
-    let snap = sim_core::state::Snapshot::read(from).map_err(|e| format!("{from}: {e}"))?;
+    let in_bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
+    let in_sha = sim_core::sha256::hex(&in_bytes);
+    let snap = sim_core::fixture::Fixture::parse(in_bytes)
+        .and_then(|fx| sim_core::state::Snapshot::from_fixture(&fx))
+        .map_err(|e| format!("{from}: {e}"))?;
     let read_s = t.elapsed().as_secs_f64();
     let t0 = snap.sim.tick;
     let mut run = tick::Run::new(snap).map_err(|e| e.to_string())?;
+    run.note_source(&in_sha);
+    // routines follow the start's weekly plans: the companion given, or found next to the input
+    let mut plans_info = Value::Null;
+    if k >= 5 && run.is_native_start() {
+        let t = Instant::now();
+        let (path, how) = match a.opts.get("native") {
+            Some(f) => (f.clone(), "given"),
+            None => (find_companion(from, &run)?, "found"),
+        };
+        let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+        let name = std::path::Path::new(&path).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+        let plans = tick::routine::Plans::read(bytes, &name).map_err(|e| format!("{path}: {e}"))?;
+        let sha = plans.sha256.clone();
+        run.attach_plans(plans).map_err(|e| format!("{path}: {e}"))?;
+        plans_info = json!({"file": path, "sha256": sha, "resolved": how, "read_s": t.elapsed().as_secs_f64()});
+    } else if a.opts.contains_key("native") && k < 5 {
+        return Err("step: --native is read by the routine stage (--through routine)".into());
+    }
     let t = Instant::now();
     let mut reports = vec![];
     let mut reach = None;
@@ -901,6 +955,15 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
         }
     }
     let mut rtraces = vec![];
+    // --trace-household H: one household through each routine stage
+    let trace_h: Option<usize> = a.num("trace-household")?;
+    if trace_h.is_some() && k < 5 {
+        return Err("step: --trace-household needs --through routine".into());
+    }
+    if let Some(hh) = trace_h {
+        run.household_trace(hh).map_err(|e| format!("step: --trace-household {hh}: {e}"))?;
+    }
+    let mut htraces = vec![];
     for _ in 0..ticks {
         let ts = Instant::now();
         let r = run.world_stage().map_err(|e| e.to_string())?;
@@ -940,6 +1003,14 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
             let ts = Instant::now();
             rs.push(run.refuge_stage().map_err(|e| e.to_string())?);
             stage_s[4] += ts.elapsed().as_secs_f64();
+        }
+        if k >= 5 {
+            let ts = Instant::now();
+            rs.push(run.routine_stage().map_err(|e| e.to_string())?);
+            stage_s[5] += ts.elapsed().as_secs_f64();
+            if let Some(hh) = trace_h {
+                htraces.push(run.household_trace(hh).map_err(|e| e.to_string())?);
+            }
         }
         if k >= 3 {
             if let Some(p) = trace_r {
@@ -990,6 +1061,12 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     }
     if trace_r.is_some() {
         v.insert("resident_trace".into(), json!(rtraces));
+    }
+    if trace_h.is_some() {
+        v.insert("household_trace".into(), json!(htraces));
+    }
+    if !plans_info.is_null() {
+        v.insert("native_plans".into(), plans_info);
     }
     if !quiet {
         let rs: Vec<Value> = reports

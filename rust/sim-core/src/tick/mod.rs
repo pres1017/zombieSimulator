@@ -20,6 +20,7 @@ mod moans;
 mod perceive;
 mod refuge;
 pub use refuge::NameCost;
+pub mod routine;
 mod undead;
 pub mod utilities;
 mod walls;
@@ -40,7 +41,7 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 5] = ["world", "fields", "undead", "perceive", "refuge"];
+pub const STAGES: [&str; 6] = ["world", "fields", "undead", "perceive", "refuge", "routine"];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
 /// stage) it is the very array `z_cnt3` (absent from the state); after it, its own.
@@ -97,6 +98,12 @@ pub struct Run {
     pub(crate) walls_tree: Option<crate::geo::kdtree::KdTree>,
     /// family contacts per person from `sim.ties` (an index, rebuilt on first use; not state)
     pub(crate) kin_ix: Option<perceive::KinIndex>,
+    /// the start's weekly plans (the companion file), once attached and checked
+    plans: Option<Box<routine::Plans>>,
+    /// road components and nearest nodes for routine trips (an index; not state)
+    pub(crate) road_ix: Option<routine::RoadIx>,
+    /// who set off from which building in this routine stage (stage scratch, not state)
+    pub(crate) departed_from: HashMap<usize, i32>,
 }
 
 /// An event line as `EventLog.ev` writes it: `{"t": tick, "k": kind, ...}`, None values left out,
@@ -188,6 +195,9 @@ impl Run {
             b_tree: None,
             walls_tree: None,
             kin_ix: None,
+            plans: None,
+            road_ix: None,
+            departed_from: HashMap::new(),
         })
     }
 
@@ -350,8 +360,142 @@ impl Run {
 
     /// Work this stage would have done that belongs to a later milestone: counted, reported.
     pub(crate) fn defer(&mut self, kind: &str, n: u64) {
+        self.defer_note(kind, n, "ported with decisions");
+    }
+
+    /// [`Run::defer`] with its reason.
+    pub(crate) fn defer_note(&mut self, kind: &str, n: u64, why: &str) {
         *self.deferred.entry(kind.to_string()).or_insert(0) += n;
-        self.stage_deferred.push(format!("deferred {kind}: {n} (ported with decisions)"));
+        self.stage_deferred.push(format!("deferred {kind}: {n} ({why})"));
+    }
+
+    /// Was this run started natively (`zsim start`)? Such a run has weekly plans, in its
+    /// companion file; a legacy (Python-made) snapshot has none.
+    pub fn is_native_start(&self) -> bool {
+        self.snap.meta.provenance.get("start_version").is_some()
+    }
+
+    /// The tick-zero file this run descends from (`provenance.tickzero_sha256`), if recorded.
+    pub fn lineage(&self) -> Option<&str> {
+        self.snap.meta.provenance.get("tickzero_sha256").and_then(Value::as_str)
+    }
+
+    /// The companion this run already follows (`provenance.native_plans`): its SHA-256 and the
+    /// file name it was found under.
+    pub fn plans_link(&self) -> Option<(String, String)> {
+        let l = self.snap.meta.provenance.get("native_plans")?;
+        Some((l.get("sha256")?.as_str()?.to_string(), l.get("file").and_then(Value::as_str).unwrap_or("").to_string()))
+    }
+
+    /// Record the SHA-256 of the file this run was read from. An untouched native start (tick
+    /// 0, no partial tick) is the tick-zero file itself: its hash becomes the run's lineage,
+    /// which every later save carries and an older companion (without a start key) must name.
+    pub fn note_source(&mut self, sha256: &str) {
+        if self.is_native_start() && self.lineage().is_none() && self.snap.sim.tick == 0 && self.prior_partial == 0 {
+            if let Value::Object(m) = &mut self.snap.meta.provenance {
+                m.insert("tickzero_sha256".into(), json!(sha256));
+            }
+        }
+    }
+
+    /// Follow these weekly plans. Refused unless they belong to this run: the companion names
+    /// the run's tick-zero file, matches the companion an earlier save of the run followed (if
+    /// any), and has the run's residents and tick length.
+    pub fn attach_plans(&mut self, plans: routine::Plans) -> Result<()> {
+        if !self.is_native_start() {
+            crate::bail!("this run is not a native start: it has no weekly plans to attach");
+        }
+        let key = self.snap.meta.provenance.get("start_key").and_then(Value::as_str).unwrap_or("");
+        if !key.is_empty() && !plans.native.start_key.is_empty() {
+            if key != plans.native.start_key {
+                crate::bail!(
+                    "the weekly plans file belongs to another start (start key {}, this run's is {key})",
+                    plans.native.start_key
+                );
+            }
+        } else {
+            // older starts: the companion names the tick-zero file by its hash
+            let Some(tz) = self.lineage() else {
+                crate::bail!(
+                    "this save records neither a start key nor the tick-zero file it descends from, so no \
+                     companion can be checked against it"
+                );
+            };
+            if plans.tickzero_sha256 != tz {
+                crate::bail!(
+                    "the weekly plans file belongs to another start (it names tick-zero {}, this run descends from {tz})",
+                    plans.tickzero_sha256
+                );
+            }
+        }
+        if let Some((sha, _)) = self.plans_link() {
+            if sha != plans.sha256 {
+                crate::bail!("the weekly plans file differs from the one this run follows ({} != {sha})", plans.sha256);
+            }
+        }
+        if plans.pop.n() != self.snap.sim.H.n as usize {
+            crate::bail!("the weekly plans are for {} residents, the run has {}", plans.pop.n(), self.snap.sim.H.n);
+        }
+        if plans.native.dt_min != self.snap.sim.dt_min {
+            crate::bail!(
+                "the weekly plans assume {}-minute ticks, the run uses {}",
+                plans.native.dt_min,
+                self.snap.sim.dt_min
+            );
+        }
+        if let Value::Object(m) = &mut self.snap.meta.provenance {
+            m.insert(
+                "native_plans".into(),
+                json!({"schema": crate::start::file::SCHEMA, "version": crate::start::file::VERSION,
+                       "sha256": plans.sha256, "file": plans.file,
+                       "note": "immutable weekly plans this run follows; later changes live in the save"}),
+            );
+        }
+        self.plans = Some(Box::new(plans));
+        Ok(())
+    }
+
+    pub fn plans(&self) -> Option<&routine::Plans> {
+        self.plans.as_deref()
+    }
+
+    /// Routines (C4c): discharges, sleep and wake, and the start of planned trips, with the
+    /// clock unchanged; after the refuge stage, before decisions. A native run without its
+    /// weekly plans is refused; a legacy one records that its routines are unknown.
+    pub fn routine_stage(&mut self) -> Result<StageReport> {
+        if self.ran != ["world", "fields", "undead", "perceive", "refuge"] {
+            crate::bail!("the routine stage runs after the refuge stage of the same tick (ran: {:?})", self.ran);
+        }
+        if self.plans.is_none() && self.is_native_start() {
+            crate::bail!("routines need this run's weekly plans (the companion file written by zsim start --native)");
+        }
+        let n0 = self.snap.meta.events.len();
+        self.stage_deferred.clear();
+        self.departed_from.clear();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let pl = self.plans.take();
+        let res = routine::routine_stage(self, pl.as_deref(), &mut g);
+        self.plans = pl;
+        self.snap.sim.rng = g.state().into();
+        let tally = res?;
+        self.ran.push("routine");
+        let mut changes = tally.changes();
+        changes.append(&mut self.stage_deferred);
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "routine",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes,
+        })
+    }
+
+    /// One household through the routine stage (needs the weekly plans).
+    pub fn household_trace(&self, hh: usize) -> Result<Value> {
+        let Some(pl) = self.plans.as_deref() else { crate::bail!("a household trace needs the weekly plans") };
+        if hh >= pl.pop.households.len() {
+            crate::bail!("no household {hh}");
+        }
+        Ok(routine::household_trace(self, pl, hh))
     }
 
     /// What one resident knows after the perception stage, and how they came to know it: aware
@@ -447,6 +591,9 @@ impl Run {
             }
             if k >= 4 {
                 reps.push(self.refuge_stage()?);
+            }
+            if k >= 5 {
+                reps.push(self.routine_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();

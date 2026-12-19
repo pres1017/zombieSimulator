@@ -1,0 +1,884 @@
+//! Phase 3 C4c: ordinary routines, sleep and wake, and the start of a trip.
+//!
+//! Python's `_routine` (sim.py) runs hourly: unaware people inside whose generic workday
+//! (`population.scheduled_building`) puts them elsewhere set off at car speed along a driving
+//! route, or appear at once within 150 m; unaware people at home sleep from 23:00 to 06:00. The
+//! native engine follows each resident's own week instead: the weekly plans, care links and
+//! dated exceptions of the native start (B3b.2/B3b.3/B3c), read from the start's companion file
+//! ([`Plans`]), which a run links by content hash and never regenerates.
+//!
+//! Every tick (plans have 15-minute blocks; an hourly check would make people late by up to an
+//! hour and depend on the tick length), after the refuge stage and before decisions:
+//!
+//! 1. **Discharge**: a hospital stay that has ended lets its patient go (not one carrying the
+//!    infection: patient zero is kept under observation). The stay does not recur next week.
+//! 2. **Sleep and wake**: unaware residents at home fall asleep when their own night begins
+//!    (age, night shifts: `cast::start::sleeps_at_home`) and wake when it ends, wherever they
+//!    are. Only the crossing acts, so someone woken by a noise is not put back to bed, and a
+//!    resumed run decides exactly as an uninterrupted one (nothing is remembered outside the save).
+//! 3. **Trips**: an unaware, mobile resident who is settled (inside a building, or idle on the
+//!    road) and whose plan now puts them somewhere else sets off. Aware residents are left to
+//!    decisions; patients to the hospital. A child who needs supervision leaves only with an
+//!    adult who is responsible for them and with them (the carer handing over, the next
+//!    household or backup carer, or another adult of the household); with none there, the
+//!    household or backup carer now in charge is sent to fetch them. A destination with no road
+//!    from here (an island, a road network that does not join) is not reached: the person stays
+//!    and the plan's change is logged. A trip under 150 m on the same side of the water arrives
+//!    at once (as Python's). Otherwise the trip is **pending**: the traveler leaves the building
+//!    (counted at neither end), `target_b`, `dest_x/y` and `speed` say where and how, the route
+//!    is left for the movement stage to plan (`H.path` empty), `actions.commute` marks a routine
+//!    trip, `actions.tow` names the adult a child travels with, and `H.rode` the household
+//!    vehicle (parked here, not taken by another traveler) that the trip uses. Without one, a
+//!    trip of more than [`WALK_MAX_M`] is not made. The vehicle stays parked until the movement
+//!    stage pulls it out.
+//!
+//! Runs without plans: a native start needs its companion (the run refuses to go on); a legacy
+//! (Python-made) snapshot has none, and the stage records each tick it could not run as
+//! `deferred_work.routine_plans_unknown` instead of inventing a schedule.
+
+use std::collections::BTreeSet;
+
+use serde_json::{json, Value};
+
+use super::{Ev, Run};
+use crate::error::Result;
+use crate::geo::kdtree::KdTree;
+use crate::pop::cast::start::{link_at, sleeps_at_home};
+use crate::pop::sched::{needs_supervision, CareKind, Place, Plan, SchedProfile, Schedule};
+use crate::pop::Population;
+use crate::rng::Generator;
+use crate::start::week::Source;
+use crate::start::Native;
+
+const M_INSIDE: i8 = 0;
+const M_WALK: i8 = 1;
+const V_PARKED: i8 = 0;
+/// A hop shorter than this arrives at once (Python's `_commute`).
+pub const HOP_M: f64 = 150.0;
+/// The longest routine trip made on foot when no vehicle is at hand.
+pub const WALK_MAX_M: f64 = 5000.0;
+/// Car speed of a routine trip (Python's `_commute`), m/s.
+pub const CAR_MPS: f32 = 13.0;
+/// The youngest adult who can take charge of a child on a trip.
+pub const ESCORT_MIN_AGE: u16 = crate::pop::ADULT_AGE;
+
+/// The start's weekly plans, as a run reads them from the companion file. Read once per process
+/// and never changed: whatever happens to a resident later is in the save.
+pub struct Plans {
+    pub pop: Population,
+    /// the start week's schedule (the cast's): exceptions while they hold
+    pub week: Schedule,
+    /// stays, the ordinary week, exception ends
+    pub native: Native,
+    /// SHA-256 of the companion file's bytes
+    pub sha256: String,
+    /// SHA-256 of the tick-zero file the companion was written with
+    pub tickzero_sha256: String,
+    /// the companion's file name, as found (a hint for resolving it again; not checked)
+    pub file: String,
+    /// who holds a driving licence (the cast's; the rest of the cast is not kept)
+    pub licensed: Vec<bool>,
+}
+
+impl Plans {
+    /// Read a companion (`zsim start --native`).
+    pub fn read(bytes: Vec<u8>, file: &str) -> Result<Plans> {
+        let sha256 = crate::sha256::hex(&bytes);
+        let (pop, week, cast, native, tickzero_sha256) = crate::start::file::decode_linked(bytes)?;
+        let licensed = cast.residents.iter().map(|r| r.licensed).collect();
+        drop(cast);
+        Ok(Plans { pop, week, native, sha256, tickzero_sha256, file: file.to_string(), licensed })
+    }
+
+    /// The weekly plan in force for a person at a tick.
+    pub fn plan_of(&self, p: usize, tick: i64) -> &Plan {
+        if self.native.exception_until(p as u32).is_some_and(|u| tick < u) {
+            &self.week.plans[p]
+        } else {
+            &self.native.ordinary.plans[p]
+        }
+    }
+
+    /// The schedule (care links) in force for a child at a tick.
+    pub fn care_of(&self, p: usize, tick: i64) -> &Schedule {
+        if self.native.exception_until(p as u32).is_some_and(|u| tick < u) {
+            &self.week
+        } else {
+            &self.native.ordinary
+        }
+    }
+
+    /// Where the plans put a person at a tick, and which part of them says so.
+    pub fn want(&self, p: usize, tick: i64) -> (Loc, Source) {
+        let now = self.native.now(&self.week, p as u32, tick);
+        let loc = match now.place {
+            Place::Home => Loc::In(self.pop.people[p].home),
+            Place::Building(b) => Loc::In(b),
+            Place::Mobile => Loc::Road,
+        };
+        (loc, now.source)
+    }
+
+    /// The carer the care links name for a child at a tick, with the link's kind.
+    pub fn carer_at(&self, p: usize, tick: i64) -> Option<(usize, CareKind)> {
+        let m = self.native.week_minute_at(tick);
+        link_at(self.care_of(p, tick), p as u32, m).map(|l| (l.carer as usize, l.kind))
+    }
+}
+
+/// Where someone is, or where a plan puts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loc {
+    /// inside a building
+    In(i32),
+    /// out on the road with no building (mobile work)
+    Road,
+}
+
+impl Loc {
+    fn json(self) -> Value {
+        match self {
+            Loc::In(b) => json!(b),
+            Loc::Road => json!("road"),
+        }
+    }
+}
+
+/// Which roads join (components of the whole road graph, closed roads included: an unaware
+/// traveler sets off and meets a closure on the way), the nearest node to each building, and a
+/// tree over the nodes. An index rebuilt on first use; not state.
+pub(crate) struct RoadIx {
+    comp: Vec<u32>,
+    tree: KdTree,
+    b_node: Vec<i32>,
+}
+
+impl RoadIx {
+    fn new(r: &Run) -> RoadIx {
+        let w = &r.snap.sim.world;
+        let n = w.node_x.data.len();
+        let mut parent: Vec<u32> = (0..n as u32).collect();
+        fn find(p: &mut [u32], mut x: u32) -> u32 {
+            while p[x as usize] != x {
+                p[x as usize] = p[p[x as usize] as usize];
+                x = p[x as usize];
+            }
+            x
+        }
+        for (&u, &v) in w.e_u.data.iter().zip(&w.e_v.data) {
+            let (a, b) = (find(&mut parent, u as u32), find(&mut parent, v as u32));
+            if a != b {
+                parent[a.max(b) as usize] = a.min(b);
+            }
+        }
+        let comp = (0..n as u32).map(|x| find(&mut parent, x)).collect();
+        let tree = KdTree::new(
+            w.node_x.data.iter().zip(&w.node_y.data).map(|(&x, &y)| [f64::from(x), f64::from(y)]).collect(),
+        );
+        RoadIx { comp, tree, b_node: vec![-2; w.n_b as usize] }
+    }
+
+    fn node_at(&self, x: f64, y: f64) -> i32 {
+        match self.tree.query([x, y], 1, f64::INFINITY).first() {
+            Some(&(d, k)) if d.is_finite() => k as i32,
+            _ => -1,
+        }
+    }
+}
+
+/// What the stage did in one tick, for its report.
+#[derive(Debug, Default)]
+pub(crate) struct Tally {
+    discharged: u64,
+    fell_asleep: u64,
+    woke: u64,
+    driving: u64,
+    riding: u64,
+    walking: u64,
+    escorted: u64,
+    fetching: u64,
+    arrived: u64,
+    waiting: u64,
+    unreachable: u64,
+    no_ride: u64,
+    cannot_travel: u64,
+    handover_wait: u64,
+    along: u64,
+}
+
+impl Tally {
+    pub(crate) fn changes(&self) -> Vec<String> {
+        let all = [
+            ("discharged", self.discharged),
+            ("fell_asleep", self.fell_asleep),
+            ("woke", self.woke),
+            ("departed_driving", self.driving),
+            ("departed_riding_along", self.riding),
+            ("departed_walking", self.walking),
+            ("children_escorted", self.escorted),
+            ("sent_to_fetch_child", self.fetching),
+            ("arrived_short_hop", self.arrived),
+            ("children_waiting", self.waiting),
+            ("unreachable", self.unreachable),
+            ("no_ride", self.no_ride),
+            ("cannot_travel", self.cannot_travel),
+            ("waiting_for_carer", self.handover_wait),
+            ("children_along_for_the_ride", self.along),
+        ];
+        all.iter().filter(|(_, n)| *n > 0).map(|(k, n)| format!("routine.{k}: {n}")).collect()
+    }
+}
+
+struct Ctx<'a> {
+    pl: &'a Plans,
+    sp: SchedProfile,
+    tick: i64,
+    m1: u32,
+    walk_base: f64,
+    walk_fit: f64,
+    /// vehicles a pending traveler has (H.rode of everyone on a routine trip)
+    taken: BTreeSet<i32>,
+    /// vehicles parked per building, for households
+    parked: std::collections::HashMap<i32, Vec<usize>>,
+    /// people whose failed trip was already logged this tick
+    logged: BTreeSet<usize>,
+    /// children whose plan moves them this tick (they leave with an adult, or wait)
+    leaving: BTreeSet<usize>,
+}
+
+/// Where a resident is now, if settled: inside a building, or idle on the road. None while
+/// traveling, in a vehicle, or gone.
+fn loc_of(r: &Run, p: usize) -> Option<Loc> {
+    let h = &r.snap.sim.H;
+    let (m, b) = (h.mode.data[p], h.b.data[p]);
+    if m == M_INSIDE && b >= 0 {
+        Some(Loc::In(b))
+    } else if m == M_WALK && b < 0 && !h.moving.data[p] && h.target_b.data[p] < 0 && h.veh.data[p] < 0 {
+        Some(Loc::Road)
+    } else {
+        None
+    }
+}
+
+/// Routine applies to this resident (not their own decisions, the hospital, or the dead).
+fn routine_person(r: &Run, p: usize) -> bool {
+    let h = &r.snap.sim.H;
+    h.alive.data[p] && !h.aware.data[p] && !h.patient.data[p]
+}
+
+fn supervised(c: &Ctx, p: usize) -> bool {
+    needs_supervision(&c.sp, c.pl.pop.people[p].age, c.m1)
+}
+
+/// The stage. `plans` is None only for a legacy snapshot (the caller refuses a native one).
+pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) -> Result<Tally> {
+    let mut t = Tally::default();
+    let Some(pl) = pl else {
+        r.defer_note("routine_plans_unknown", 1, "a legacy start has no weekly plans");
+        return Ok(t);
+    };
+    let tick = r.snap.sim.tick;
+    let mut sp = SchedProfile::default();
+    if let Some(v) = r.cfg.get("schedule.supervise_always_below").and_then(Value::as_u64) {
+        sp.supervise_always_below = v as u16;
+    }
+    if let Some(v) = r.cfg.get("schedule.supervise_nights_below").and_then(Value::as_u64) {
+        sp.supervise_nights_below = v as u16;
+    }
+    let mut c = Ctx {
+        pl,
+        sp,
+        tick,
+        m1: pl.native.week_minute_at(tick),
+        walk_base: r.cfg.f("humans.walk_base_mps")?,
+        walk_fit: r.cfg.f("humans.walk_per_fitness")?,
+        taken: BTreeSet::new(),
+        parked: Default::default(),
+        logged: BTreeSet::new(),
+        leaving: BTreeSet::new(),
+    };
+    let n = r.snap.sim.H.n as usize;
+    {
+        let h = &r.snap.sim.H;
+        let a = &r.snap.sim.actions;
+        for p in 0..n {
+            if h.alive.data[p] && h.rode.data[p] >= 0 && h.moving.data[p] && a.commute.data[p] {
+                c.taken.insert(h.rode.data[p]);
+            }
+        }
+        let v = &r.snap.sim.V;
+        for k in 0..v.n as usize {
+            if v.state.data[k] == V_PARKED && v.b.data[k] >= 0 && v.hh.data[k] >= 0 {
+                c.parked.entry(v.b.data[k]).or_default().push(k);
+            }
+        }
+    }
+    discharge(r, &c, &mut t);
+    sleep_and_wake(r, &c, &mut t);
+    if r.road_ix.is_none() {
+        r.road_ix = Some(RoadIx::new(r));
+    }
+    // children first: an adult who takes a child goes where the child goes
+    let mut kids = vec![];
+    let mut adults = vec![];
+    for p in 0..n {
+        if !routine_person(r, p) || r.snap.sim.actions.tow.data[p] >= 0 {
+            continue;
+        }
+        let Some(here) = loc_of(r, p) else { continue };
+        let (want, _) = pl.want(p, tick);
+        if want == here {
+            continue;
+        }
+        if supervised(&c, p) {
+            kids.push((p, here, want));
+        } else {
+            adults.push((p, here, want));
+        }
+    }
+    c.leaving = kids.iter().map(|k| k.0).collect();
+    // per household, the farthest trip first: the adult who takes it drops the nearer ones on the way
+    {
+        let w = &r.snap.sim.world;
+        let h = &r.snap.sim.H;
+        let far = |&(p, _, want): &(usize, Loc, Loc)| -> i64 {
+            match want {
+                Loc::In(b) => {
+                    let (dx, dy) = (
+                        f64::from(w.b.x.data[b as usize] - h.x.data[p]),
+                        f64::from(w.b.y.data[b as usize] - h.y.data[p]),
+                    );
+                    -(dx.hypot(dy) as i64)
+                }
+                Loc::Road => 0,
+            }
+        };
+        kids.sort_by_key(|k| (pl.pop.people[k.0].household, far(k), k.0));
+    }
+    for (p, here, want) in kids {
+        child_trip(r, &mut c, g, p, here, want, &mut t)?;
+    }
+    // drivers before passengers: someone without a car can ride with a household member who left
+    adults.sort_by_key(|&(p, _, _)| (!pl.licensed[p], p));
+    for (p, here, want) in adults {
+        // an adult who already left this tick (with a child) is no longer settled
+        if loc_of(r, p) != Some(here) {
+            continue;
+        }
+        let changed = pl.want(p, tick - 1).0 != want;
+        if !r.snap.sim.H.mobile.data[p] {
+            t.cannot_travel += 1;
+            if changed {
+                let ev = Ev::new("routine_cannot_travel").i("a", p as i64).raw("to", want.json().to_string());
+                r.log(ev);
+            }
+            continue;
+        }
+        if let Loc::In(b) = here {
+            if let Some(child) = left_alone(r, &c, p, b, false) {
+                // they wait for the next carer (or to take the child when the child's plan moves)
+                t.handover_wait += 1;
+                if changed {
+                    let ev =
+                        Ev::new("waits_for_carer").i("a", p as i64).i("child", child as i64).i("bld", i64::from(b));
+                    r.log(ev);
+                }
+                continue;
+            }
+        }
+        depart(r, &mut c, g, p, here, want, changed, &mut t)?;
+    }
+    super::perceive::recount_occupancy(r);
+    Ok(t)
+}
+
+/// Would `a` leaving `b` now leave a child of their household who needs supervision there
+/// with no adult? (Another adult of the household, or the child's carer on the plan, who is
+/// there and staying, is enough.) `with_leaving`: children whose plan moves them this tick go
+/// with `a` (an escort taking one child takes the others on the way).
+fn left_alone(r: &Run, c: &Ctx, a: usize, b: i32, with_leaving: bool) -> Option<usize> {
+    let pl = c.pl;
+    let adult_here = |o: usize| {
+        o != a
+            && r.snap.sim.H.alive.data[o]
+            && pl.pop.people[o].age >= ESCORT_MIN_AGE
+            && !supervised(c, o)
+            && loc_of(r, o) == Some(Loc::In(b))
+    };
+    let hh = &pl.pop.households[pl.pop.people[a].household as usize];
+    for &m in &hh.members {
+        let m = m as usize;
+        if m == a
+            || (with_leaving && c.leaving.contains(&m))
+            || !r.snap.sim.H.alive.data[m]
+            || !supervised(c, m)
+            || loc_of(r, m) != Some(Loc::In(b))
+        {
+            continue;
+        }
+        let covered = hh.members.iter().any(|&o| adult_here(o as usize))
+            || pl.carer_at(m, c.tick).is_some_and(|(o, _)| adult_here(o));
+        if !covered {
+            return Some(m);
+        }
+    }
+    None
+}
+
+fn discharge(r: &mut Run, c: &Ctx, t: &mut Tally) {
+    for s in &c.pl.native.stays {
+        if s.discharged > c.tick {
+            continue;
+        }
+        let p = s.person as usize;
+        let h = &mut r.snap.sim.H;
+        if !(h.alive.data[p] && h.patient.data[p] && h.mode.data[p] == M_INSIDE && h.b.data[p] == s.building) {
+            continue;
+        }
+        if h.infected.data[p] {
+            continue;
+        }
+        h.patient.data[p] = false;
+        h.mobile.data[p] = true;
+        h.asleep.data[p] = false;
+        t.discharged += 1;
+        r.log(Ev::new("discharged").i("a", p as i64).i("bld", i64::from(s.building)));
+    }
+}
+
+/// The minutes of the day at which `sleeps_at_home` can change its answer: children's night
+/// (07:00, 20:00), adults' (06:00, after 22:30), a night-shift worker's day sleep (08:00, 15:00).
+const SLEEP_EDGES: [u32; 6] = [360, 420, 480, 900, 1200, 1351];
+
+fn sleep_and_wake(r: &mut Run, c: &Ctx, t: &mut Tally) {
+    let (m0, m1) = (c.pl.native.week_minute_at(c.tick - 1), c.m1);
+    // nobody's night begins or ends unless a sleep edge passed, or a plan in force changed (an
+    // exception ending now): skip the scan otherwise (the answer is the same)
+    let day = crate::pop::sched::DAY;
+    let passed = |e: u32| {
+        let (a, b) = (m0 % day, m1 % day);
+        if a <= b {
+            a < e && e <= b
+        } else {
+            e > a || e <= b
+        }
+    };
+    let edge = SLEEP_EDGES.iter().any(|&e| passed(e)) || m1 / day != m0 / day;
+    if !edge && !c.pl.native.until.iter().any(|&(_, u)| u == c.tick) {
+        return;
+    }
+    let n = r.snap.sim.H.n as usize;
+    for p in 0..n {
+        if !routine_person(r, p) {
+            continue;
+        }
+        let age = c.pl.pop.people[p].age;
+        let s0 = sleeps_at_home(age, c.pl.plan_of(p, c.tick - 1), m0);
+        let s1 = sleeps_at_home(age, c.pl.plan_of(p, c.tick), m1);
+        let h = &mut r.snap.sim.H;
+        if !s0 && s1 && !h.asleep.data[p] && h.mode.data[p] == M_INSIDE && h.b.data[p] == h.home.data[p] {
+            h.asleep.data[p] = true;
+            t.fell_asleep += 1;
+        } else if s0 && !s1 && h.asleep.data[p] {
+            h.asleep.data[p] = false;
+            t.woke += 1;
+        }
+    }
+}
+
+/// A supervised child whose plan has moved on: with whom do they leave?
+fn child_trip(
+    r: &mut Run,
+    c: &mut Ctx,
+    g: &mut Generator,
+    p: usize,
+    here: Loc,
+    want: Loc,
+    t: &mut Tally,
+) -> Result<()> {
+    let Loc::In(b) = here else { return Ok(()) };
+    let changed = c.pl.want(p, c.tick - 1).0 != want;
+    let pl = c.pl;
+    let carer_role = |x: Option<(usize, CareKind)>| {
+        x.filter(|(_, k)| matches!(k, CareKind::Household | CareKind::Backup)).map(|(a, _)| a)
+    };
+    let before = carer_role(pl.carer_at(p, c.tick - 1));
+    let now = carer_role(pl.carer_at(p, c.tick));
+    let hh = pl.pop.people[p].household as usize;
+    let mut cands: Vec<usize> = before.into_iter().chain(now).collect();
+    cands.extend(pl.pop.households[hh].members.iter().map(|&m| m as usize));
+    let mut escort = None;
+    for a in cands {
+        if a == p || pl.pop.people[a].age < ESCORT_MIN_AGE || supervised(c, a) || !routine_person(r, a) {
+            continue;
+        }
+        let h = &r.snap.sim.H;
+        if !h.mobile.data[a] {
+            continue;
+        }
+        if loc_of(r, a) == Some(here) && r.snap.sim.actions.tow.data[a] < 0 {
+            escort = Some((a, false));
+            break;
+        }
+        // already setting off from here, this tick: the child is dropped on the way
+        if h.moving.data[a] && r.snap.sim.actions.commute.data[a] && r.departed_from.get(&a) == Some(&b) {
+            escort = Some((a, true));
+            break;
+        }
+    }
+    match escort {
+        Some((a, gone)) => {
+            // younger ones staying here come along when the adult will be back (a school run);
+            // an adult going on elsewhere cannot leave them, and everyone waits for the next carer
+            let mut along = vec![];
+            if !gone && left_alone(r, c, a, b, true).is_some() {
+                if c.pl.want(a, c.tick).0 != here {
+                    t.waiting += 1;
+                    return Ok(());
+                }
+                along = staying_children(r, c, a, b);
+            }
+            if !gone && !depart(r, c, g, a, here, want, changed, t)? {
+                // the adult cannot make the trip: the child stays with them
+                t.waiting += 1;
+                return Ok(());
+            }
+            for k in along {
+                if r.snap.sim.H.mode.data[a] == M_INSIDE {
+                    let ab = r.snap.sim.H.b.data[a];
+                    move_inside(r, g, k, ab)?;
+                    r.snap.sim.H.asleep.data[k] = false;
+                } else {
+                    let (x1, y1) = {
+                        let w = &r.snap.sim.world;
+                        (w.b.x.data[b as usize], w.b.y.data[b as usize])
+                    };
+                    ride_along(r, k, a, b, b, x1, y1);
+                }
+                t.along += 1;
+                r.log(Ev::new("comes_along").i("a", k as i64).i("by", a as i64).i("back_to", i64::from(b)));
+            }
+            // the child travels with the adult, in the same vehicle, to the child's own place
+            if r.snap.sim.H.mode.data[a] == M_INSIDE {
+                // a short hop: both arrive
+                let ab = r.snap.sim.H.b.data[a];
+                move_inside(r, g, p, ab)?;
+                r.snap.sim.H.asleep.data[p] = false;
+                t.arrived += 1;
+            } else {
+                let (x1, y1) = match reach(r, c, p, here, want) {
+                    Ok((_, x, y)) => (x, y),
+                    Err(why) => {
+                        t.unreachable += 1;
+                        if changed && c.logged.insert(p) {
+                            let ev = Ev::new("routine_unreachable")
+                                .i("a", p as i64)
+                                .raw("from", here.json().to_string())
+                                .raw("to", want.json().to_string())
+                                .s("why", why);
+                            r.log(ev);
+                        }
+                        return Ok(());
+                    }
+                };
+                ride_along(r, p, a, b, want_target(want), x1 as f32, y1 as f32);
+            }
+            t.escorted += 1;
+            r.log(Ev::new("escort").i("a", p as i64).i("by", a as i64).raw("to", want.json().to_string()));
+        }
+        None => {
+            t.waiting += 1;
+            if !changed {
+                return Ok(());
+            }
+            // the carer now in charge comes for them
+            if let Some(a) = now {
+                if a != p
+                    && routine_person(r, a)
+                    && r.snap.sim.H.mobile.data[a]
+                    && r.snap.sim.actions.tow.data[a] < 0
+                    && pl.pop.people[a].age >= ESCORT_MIN_AGE
+                {
+                    if let Some(ah) = loc_of(r, a) {
+                        if ah != here && depart(r, c, g, a, ah, here, true, t)? {
+                            t.fetching += 1;
+                            r.log(Ev::new("fetch_child").i("a", a as i64).i("child", p as i64).i("bld", i64::from(b)));
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            r.log(
+                Ev::new("child_waiting")
+                    .i("a", p as i64)
+                    .i("bld", i64::from(b))
+                    .raw("for", want.json().to_string())
+                    .i("carer", now.map_or(-1, |a| a as i64)),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `k` travels with `a` (towed, in `a`'s vehicle or on foot beside them) from `b` to `target`.
+fn ride_along(r: &mut Run, k: usize, a: usize, b: i32, target: i32, x1: f32, y1: f32) {
+    let s = &mut r.snap.sim;
+    let h = &mut s.H;
+    h.b.data[k] = -1;
+    h.mode.data[k] = M_WALK;
+    h.floor.data[k] = 0;
+    h.moving.data[k] = true;
+    h.asleep.data[k] = false;
+    h.target_b.data[k] = target;
+    h.dest_x.data[k] = x1;
+    h.dest_y.data[k] = y1;
+    h.speed.data[k] = h.speed.data[a];
+    h.rode.data[k] = h.rode.data[a];
+    s.actions.commute.data[k] = true;
+    s.actions.tow.data[k] = a as i32;
+    s.H.path.0.retain(|(q, _)| *q != k as i64);
+    r.departed_from.insert(k, b);
+}
+
+/// Children of `a`'s household who need supervision, are at `b` and are not leaving this tick.
+fn staying_children(r: &Run, c: &Ctx, a: usize, b: i32) -> Vec<usize> {
+    let hh = &c.pl.pop.households[c.pl.pop.people[a].household as usize];
+    hh.members
+        .iter()
+        .map(|&m| m as usize)
+        .filter(|&m| {
+            m != a
+                && !c.leaving.contains(&m)
+                && r.snap.sim.H.alive.data[m]
+                && supervised(c, m)
+                && loc_of(r, m) == Some(Loc::In(b))
+                && r.snap.sim.actions.tow.data[m] < 0
+        })
+        .collect()
+}
+
+fn want_target(w: Loc) -> i32 {
+    match w {
+        Loc::In(b) => b,
+        Loc::Road => -1,
+    }
+}
+
+/// `Sim.move_inside(p, b, 0)`: in, on the ground floor, a few metres from the centre.
+fn move_inside(r: &mut Run, g: &mut Generator, p: usize, b: i32) -> Result<()> {
+    let w = &r.snap.sim.world;
+    let (bx, by) = (f64::from(w.b.x.data[b as usize]), f64::from(w.b.y.data[b as usize]));
+    let (dx, dy) = (g.uniform(-6.0, 6.0)?, g.uniform(-6.0, 6.0)?);
+    let h = &mut r.snap.sim.H;
+    h.b.data[p] = b;
+    h.mode.data[p] = M_INSIDE;
+    h.floor.data[p] = 0;
+    h.moving.data[p] = false;
+    h.boat.data[p] = false;
+    h.target_b.data[p] = -1;
+    h.x.data[p] = (bx + dx) as f32;
+    h.y.data[p] = (by + dy) as f32;
+    r.snap.sim.H.path.0.retain(|(k, _)| *k != p as i64);
+    Ok(())
+}
+
+/// Can `p` get from `here` to `want` by road, and where exactly is that? (distance, x, y), or
+/// why not ("water": an island at one end only; "no_road": the road networks do not join).
+fn reach(r: &mut Run, c: &Ctx, p: usize, here: Loc, want: Loc) -> std::result::Result<(f64, f64, f64), &'static str> {
+    let (x0, y0) = (f64::from(r.snap.sim.H.x.data[p]), f64::from(r.snap.sim.H.y.data[p]));
+    let w = &r.snap.sim.world;
+    let island = |l: Loc| matches!(l, Loc::In(b) if w.b.island.data[b as usize]);
+    let ix = r.road_ix.as_mut().expect("road index built");
+    let node_of_b = |ix: &mut RoadIx, b: i32| -> i32 {
+        if ix.b_node[b as usize] == -2 {
+            ix.b_node[b as usize] = ix.node_at(f64::from(w.b.x.data[b as usize]), f64::from(w.b.y.data[b as usize]));
+        }
+        ix.b_node[b as usize]
+    };
+    let n0 = match here {
+        Loc::In(b) => node_of_b(ix, b),
+        Loc::Road => ix.node_at(x0, y0),
+    };
+    let home = c.pl.pop.people[p].home;
+    let (n1, x1, y1) = match want {
+        Loc::In(b) => (node_of_b(ix, b), f64::from(w.b.x.data[b as usize]), f64::from(w.b.y.data[b as usize])),
+        Loc::Road => {
+            let k = node_of_b(ix, home);
+            if k < 0 {
+                (-1, x0, y0)
+            } else {
+                (k, f64::from(w.node_x.data[k as usize]), f64::from(w.node_y.data[k as usize]))
+            }
+        }
+    };
+    if island(here) != island(want) {
+        return Err("water");
+    }
+    if !(n0 >= 0 && n1 >= 0 && ix.comp[n0 as usize] == ix.comp[n1 as usize]) {
+        return Err("no_road");
+    }
+    Ok(((x1 - x0).hypot(y1 - y0), x1, y1))
+}
+
+/// Set off from `here` for `want`. Returns false when the trip is not made (no road, no way).
+#[allow(clippy::too_many_arguments)]
+fn depart(
+    r: &mut Run,
+    c: &mut Ctx,
+    g: &mut Generator,
+    p: usize,
+    here: Loc,
+    want: Loc,
+    changed: bool,
+    t: &mut Tally,
+) -> Result<bool> {
+    let (d, x1, y1) = match reach(r, c, p, here, want) {
+        Ok(x) => x,
+        Err(why) => {
+            t.unreachable += 1;
+            if changed && c.logged.insert(p) {
+                let ev = Ev::new("routine_unreachable")
+                    .i("a", p as i64)
+                    .raw("from", here.json().to_string())
+                    .raw("to", want.json().to_string())
+                    .s("why", why);
+                r.log(ev);
+            }
+            return Ok(false);
+        }
+    };
+    if d < HOP_M {
+        match want {
+            Loc::In(b) => move_inside(r, g, p, b)?,
+            Loc::Road => {
+                let h = &mut r.snap.sim.H;
+                h.b.data[p] = -1;
+                h.mode.data[p] = M_WALK;
+                h.floor.data[p] = 0;
+                h.x.data[p] = x1 as f32;
+                h.y.data[p] = y1 as f32;
+            }
+        }
+        r.snap.sim.H.asleep.data[p] = false;
+        t.arrived += 1;
+        return Ok(true);
+    }
+    // a household vehicle parked here that no other traveler has taken, if they may drive;
+    // else a seat with a member of the household driving off from here now (dropped on the way)
+    let hh = c.pl.pop.people[p].household as i32;
+    let mut lift = None;
+    let car = match here {
+        Loc::In(b) if c.pl.licensed[p] => c.parked.get(&b).and_then(|vs| {
+            vs.iter().copied().find(|&v| r.snap.sim.V.hh.data[v] == hh && !c.taken.contains(&(v as i32)))
+        }),
+        _ => None,
+    };
+    if car.is_none() {
+        if let Loc::In(b) = here {
+            let h = &r.snap.sim.H;
+            lift = c.pl.pop.households[hh as usize].members.iter().map(|&m| m as usize).find(|&m| {
+                m != p
+                    && r.departed_from.get(&m) == Some(&b)
+                    && h.moving.data[m]
+                    && h.rode.data[m] >= 0
+                    && r.snap.sim.actions.commute.data[m]
+                    && want != Loc::Road
+            });
+        }
+    }
+    if car.is_none() && lift.is_none() && d > WALK_MAX_M {
+        t.no_ride += 1;
+        if changed && c.logged.insert(p) {
+            r.log(Ev::new("routine_no_ride").i("a", p as i64).raw("to", want.json().to_string()).f("m", d));
+        }
+        return Ok(false);
+    }
+    let (speed, vehicle) = match (car, lift) {
+        (Some(v), _) => {
+            c.taken.insert(v as i32);
+            t.driving += 1;
+            (CAR_MPS, v as i32)
+        }
+        (None, Some(m)) => {
+            t.riding += 1;
+            (CAR_MPS, r.snap.sim.H.rode.data[m])
+        }
+        (None, None) => {
+            t.walking += 1;
+            ((c.walk_base + c.walk_fit * f64::from(r.snap.sim.H.fitness.data[p])) as f32, -1)
+        }
+    };
+    let s = &mut r.snap.sim;
+    let h = &mut s.H;
+    h.b.data[p] = -1;
+    h.mode.data[p] = M_WALK;
+    h.floor.data[p] = 0;
+    h.moving.data[p] = true;
+    h.asleep.data[p] = false;
+    h.target_b.data[p] = want_target(want);
+    h.dest_x.data[p] = x1 as f32;
+    h.dest_y.data[p] = y1 as f32;
+    h.speed.data[p] = speed;
+    h.rode.data[p] = vehicle;
+    s.actions.commute.data[p] = true;
+    if let Some(m) = lift {
+        s.actions.tow.data[p] = m as i32;
+    }
+    s.H.path.0.retain(|(k, _)| *k != p as i64);
+    if let Loc::In(b) = here {
+        r.departed_from.insert(p, b);
+    }
+    Ok(true)
+}
+
+/// One household through the routine stage: per member, where they are and where their plan
+/// puts them (and why), asleep or not, any trip (target, vehicle, the adult a child travels
+/// with), and for a child the carer the care links name now. Reads the state only.
+pub(crate) fn household_trace(r: &Run, pl: &Plans, hh: usize) -> Value {
+    let s = &r.snap.sim;
+    let h = &s.H;
+    let tick = s.tick;
+    let mut c = SchedProfile::default();
+    if let Some(v) = r.cfg.get("schedule.supervise_always_below").and_then(Value::as_u64) {
+        c.supervise_always_below = v as u16;
+    }
+    if let Some(v) = r.cfg.get("schedule.supervise_nights_below").and_then(Value::as_u64) {
+        c.supervise_nights_below = v as u16;
+    }
+    let m = pl.native.week_minute_at(tick);
+    let members: Vec<Value> = pl.pop.households[hh]
+        .members
+        .iter()
+        .map(|&q| {
+            let p = q as usize;
+            let (want, src) = pl.want(p, tick);
+            let sup = needs_supervision(&c, pl.pop.people[p].age, m);
+            let carer = pl.carer_at(p, tick);
+            json!({
+                "p": p, "age": pl.pop.people[p].age, "alive": h.alive.data[p], "aware": h.aware.data[p],
+                "patient": h.patient.data[p], "asleep": h.asleep.data[p], "b": h.b.data[p], "mode": h.mode.data[p],
+                "plan": want.json(), "plan_source": format!("{src:?}"),
+                "trip": if h.moving.data[p] && s.actions.commute.data[p] {
+                    json!({"target_b": h.target_b.data[p], "vehicle": h.rode.data[p], "with": s.actions.tow.data[p],
+                           "speed": f64::from(h.speed.data[p])})
+                } else { Value::Null },
+                "needs_supervision": sup,
+                "carer_on_plan": carer.map(|(a, k)| json!({"carer": a, "kind": k.name()})),
+                "responsible_now": if !sup { Value::Null } else if s.actions.tow.data[p] >= 0 {
+                    json!({"adult": s.actions.tow.data[p], "as": "escort"})
+                } else {
+                    let with = |a: usize| h.alive.data[a] && h.mode.data[a] == M_INSIDE && h.b.data[p] >= 0 && h.b.data[a] == h.b.data[p];
+                    let other = pl.pop.households[hh].members.iter().map(|&m| m as usize).find(|&m| {
+                        m != p && pl.pop.people[m].age >= ESCORT_MIN_AGE && with(m)
+                    });
+                    match (carer, other) {
+                        (Some((a, _)), _) if with(a) => json!({"adult": a, "as": "carer present"}),
+                        (_, Some(o)) => json!({"adult": o, "as": "household adult present (plan's carer is not)"}),
+                        _ => json!({"adult": Value::Null, "as": "no adult of the household or plan present"}),
+                    }
+                },
+            })
+        })
+        .collect();
+    json!({"tick": tick, "week_minute": m, "household": hh, "members": members})
+}
