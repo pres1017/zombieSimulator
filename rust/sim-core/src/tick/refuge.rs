@@ -22,7 +22,7 @@
 //! phone while the network holds. People at a refuge see for themselves how it is. Draws come
 //! from `sim.rng` in this stage's own order.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::emit::{self, Ev};
 use super::perceive::{self, HOW_ALERT, HOW_PHONE, HOW_SAW, HOW_TOLD};
@@ -88,9 +88,6 @@ impl News {
         let hi = self.base.partition_point(|e| e.0 .0 <= p);
         &self.base[lo..hi]
     }
-    fn knew(&self, p: i32) -> bool {
-        !self.known(p).is_empty()
-    }
     fn finish(mut self) -> Vec<((i32, i32), Report)> {
         let mut added = vec![];
         let mut ch: Vec<_> = self.changes.into_iter().collect();
@@ -153,10 +150,13 @@ fn pack(r: &mut Run, news: News) {
     ));
 }
 
-/// `q` hears `rep` of refuge `b`: kept if they had nothing on it or it is newer than theirs.
+/// `q` hears `rep` of refuge `b`: kept if they had nothing on it or it is newer than theirs; of
+/// two reports about the same moment, what they saw for themselves stands.
 fn hear(news: &mut News, heard: &mut [bool], q: usize, b: i32, rep: Report) -> bool {
     let key = (q as i32, b);
-    let newer = news.get(key).is_none_or(|old| rep.as_of > old.as_of);
+    let newer = news.get(key).is_none_or(|old| {
+        rep.as_of > old.as_of || (rep.as_of == old.as_of && rep.how == HOW_SAW && old.how != HOW_SAW)
+    });
     if newer {
         news.changes.insert(key, rep);
         heard[q] = true;
@@ -296,6 +296,7 @@ fn name_places(r: &mut Run) -> Result<NameCost> {
         let before: Vec<i64> = emit::people_in(r, b as i64);
         let mut before = before;
         before.sort_unstable();
+        let n_before = before.len() as i64;
         r.snap.sim.refuge.places.0.push((
             b as i64,
             RefugePlacesVal {
@@ -307,7 +308,8 @@ fn name_places(r: &mut Run) -> Result<NameCost> {
                 before: Set(before),
                 arrived: Set(vec![]),
                 turned: vec![],
-                peak: 0,
+                // the crowd the broadcast found there
+                peak: n_before,
                 toll: false,
                 at_fall: None,
             },
@@ -343,9 +345,12 @@ pub(crate) fn refuge_stage(r: &mut Run, g: &mut Generator) -> Result<Option<Name
     if r.snap.sim.refuge.places.0.is_empty() {
         return Ok(None);
     }
+    // what is so first (a site that closes or falls this tick is not broadcast as open), then
+    // the word, then what those there see
+    places(r)?;
     let mut news = unpack(r);
     spread(r, g, &mut news)?;
-    places(r, &mut news)?;
+    witness(r, &mut news);
     pack(r, news);
     Ok(None)
 }
@@ -372,54 +377,88 @@ fn spread(r: &mut Run, g: &mut Generator, news: &mut News) -> Result<()> {
             }
         }
     }
-    let pass_on = |news: &mut News, heard: &mut [bool], from: usize, to: usize, how: i8| {
-        let what: Vec<(i32, Report)> = news.known(from as i32).iter().map(|e| (e.0 .1, e.1)).collect();
-        for (b, rep) in what {
-            let told = Report { status: rep.status, as_of: rep.as_of, tick, how, from: from as i32 };
-            hear(news, heard, to, b, told);
-        }
+    // someone awake on the same floor: for each refuge, the freshest report anyone there had when
+    // the stage began (ties: the lowest id), passed on by whoever had it
+    let inside = {
+        let h = &r.snap.sim.H;
+        (0..n).map(|i| awake[i] && h.b.data[i] >= 0 && h.mode.data[i] == M_INSIDE).collect::<Vec<bool>>()
     };
-    // someone awake on the same floor who has news: the first of them (by id)
     {
         let h = &r.snap.sim.H;
-        let inside = |i: usize| awake[i] && h.b.data[i] >= 0 && h.mode.data[i] == M_INSIDE;
-        let mut first: HashMap<(i32, i8), usize> = HashMap::new();
+        let mut best: HashMap<(i32, i8), BTreeMap<i32, (Report, usize)>> = HashMap::new();
         for i in 0..n {
-            if inside(i) && news.knew(i as i32) {
-                first.entry((h.b.data[i], h.floor.data[i])).or_insert(i);
+            if !inside[i] {
+                continue;
+            }
+            for &((_, b), rep) in news.known(i as i32) {
+                let e = best.entry((h.b.data[i], h.floor.data[i])).or_default();
+                match e.get(&b) {
+                    Some((old, _)) if old.as_of >= rep.as_of => {}
+                    _ => {
+                        e.insert(b, (rep, i));
+                    }
+                }
             }
         }
         let mut told = vec![];
         for i in 0..n {
-            if !inside(i) {
+            if !inside[i] {
                 continue;
             }
-            if let Some(&t) = first.get(&(h.b.data[i], h.floor.data[i])) {
-                if t != i && g.random() < tp {
-                    told.push((i, t));
-                }
+            let Some(here) = best.get(&(h.b.data[i], h.floor.data[i])) else { continue };
+            // anything here from someone else that is newer than what they have
+            let news_for: Vec<(i32, Report, usize)> = here
+                .iter()
+                .filter(|(&b, (rep, t))| *t != i && news.get((i as i32, b)).is_none_or(|o| rep.as_of > o.as_of))
+                .map(|(&b, &(rep, t))| (b, rep, t))
+                .collect();
+            if !news_for.is_empty() && g.random() < tp {
+                told.push((i, news_for));
             }
         }
-        for (i, t) in told {
-            pass_on(news, &mut heard, t, i, HOW_TOLD);
+        for (i, what) in told {
+            for (b, rep, t) in what {
+                let rep = Report { status: rep.status, as_of: rep.as_of, tick, how: HOW_TOLD, from: t as i32 };
+                hear(news, &mut heard, i, b, rep);
+            }
         }
     }
-    // a relative on the phone (typed ties): the first awake one with news
+    // a relative on the phone (typed ties): for each refuge, the freshest report among the awake
+    // relatives (ties: the lowest id)
     if perceive::phones_ok(r) {
         let mut called = vec![];
         for i in 0..n {
             if !awake[i] {
                 continue;
             }
-            let kin = perceive::family_of(r, i);
-            if let Some(&m) = kin.iter().find(|&&m| awake[m] && news.knew(m as i32)) {
-                if g.random() < pp {
-                    called.push((i, m));
+            let mut fresh: BTreeMap<i32, (Report, usize)> = BTreeMap::new();
+            for m in perceive::family_of(r, i) {
+                if !awake[m] {
+                    continue;
+                }
+                for &((_, b), rep) in news.known(m as i32) {
+                    match fresh.get(&b) {
+                        Some((old, _)) if old.as_of >= rep.as_of => {}
+                        _ => {
+                            fresh.insert(b, (rep, m));
+                        }
+                    }
                 }
             }
+            let what: Vec<(i32, Report, usize)> = fresh
+                .into_iter()
+                .filter(|(b, (rep, _))| news.get((i as i32, *b)).is_none_or(|o| rep.as_of > o.as_of))
+                .map(|(b, (rep, m))| (b, rep, m))
+                .collect();
+            if !what.is_empty() && g.random() < pp {
+                called.push((i, what));
+            }
         }
-        for (i, m) in called {
-            pass_on(news, &mut heard, m, i, HOW_PHONE);
+        for (i, what) in called {
+            for (b, rep, m) in what {
+                let rep = Report { status: rep.status, as_of: rep.as_of, tick, how: HOW_PHONE, from: m as i32 };
+                hear(news, &mut heard, i, b, rep);
+            }
         }
     }
     r.snap.sim.refuge.heard.data = heard;
@@ -428,13 +467,12 @@ fn spread(r: &mut Run, g: &mut Generator, news: &mut News) -> Result<()> {
 
 /// Each place this tick: who has come, the crowd, closure or fall, the toll. Those there see
 /// how it is.
-fn places(r: &mut Run, news: &mut News) -> Result<()> {
+fn places(r: &mut Run) -> Result<()> {
     let tick = r.snap.sim.tick;
     let (fall_z, close_h, toll_h) =
         (r.cfg.i("refuge.fall_z")?, r.cfg.f("refuge.close_hours")?, r.cfg.f("refuge.toll_hours")?);
     let dt = r.snap.sim.dt_min;
     let zin = dead_inside(r);
-    let mut heard = std::mem::take(&mut r.snap.sim.refuge.heard.data);
     for k in 0..r.snap.sim.refuge.places.0.len() {
         let b = r.snap.sim.refuge.places.0[k].0;
         let ppl = emit::people_in(r, b);
@@ -447,18 +485,25 @@ fn places(r: &mut Run, news: &mut News) -> Result<()> {
             // the people sheltering here (by person id), to tell the dead who were theirs
             let p = &mut s.refuge.places.0[k].1;
             if p.open {
-                for &q in &ppl {
-                    let qu = q as usize;
-                    if !p.arrived.0.contains(&q)
-                        && !p.before.0.contains(&q)
-                        && i64::from(h.home.data[qu]) != b
-                        && i64::from(h.work.data[qu]) != b
-                        && h.mode.data[qu] == M_INSIDE
-                    {
-                        p.arrived.0.push(q);
-                        p.arrived.0.sort_unstable();
-                        evs.push(Ev::new("reached_refuge").i("a", q).i("bld", b));
-                    }
+                // `before` and `arrived` are kept sorted: a binary search each, one sort per tick
+                let new: Vec<i64> = ppl
+                    .iter()
+                    .copied()
+                    .filter(|&q| {
+                        let qu = q as usize;
+                        p.arrived.0.binary_search(&q).is_err()
+                            && p.before.0.binary_search(&q).is_err()
+                            && i64::from(h.home.data[qu]) != b
+                            && i64::from(h.work.data[qu]) != b
+                            && h.mode.data[qu] == M_INSIDE
+                    })
+                    .collect();
+                for &q in &new {
+                    evs.push(Ev::new("reached_refuge").i("a", q).i("bld", b));
+                }
+                if !new.is_empty() {
+                    p.arrived.0.extend(new);
+                    p.arrived.0.sort_unstable();
                 }
                 p.peak = p.peak.max(ppl.len() as i64);
                 if i64::from(z_here) >= fall_z || (breached && z_here > 0) {
@@ -472,7 +517,7 @@ fn places(r: &mut Run, news: &mut News) -> Result<()> {
                         .map(|j| i64::from(z.person.data[j]))
                         .collect();
                     let source = p.turned.iter().rev().find(|q| inside_dead.contains(q)).copied();
-                    let ours = |q: &i64| p.before.0.contains(q) || p.arrived.0.contains(q);
+                    let ours = |q: &i64| p.before.0.binary_search(q).is_ok() || p.arrived.0.binary_search(q).is_ok();
                     let how = if source.is_some() {
                         "turned_inside"
                     } else if breached || inside_dead.iter().any(|q| *q < 0 || !ours(q)) {
@@ -503,20 +548,9 @@ fn places(r: &mut Run, news: &mut News) -> Result<()> {
                     );
                 }
             }
-            // those there see how it is
-            let status = if p.fell >= 0 {
-                FELL
-            } else if p.open {
-                OPEN
-            } else {
-                CLOSED
-            };
-            for &q in &ppl {
-                let rep = Report { status, as_of: tick as i32, tick: tick as i32, how: HOW_SAW, from: -1 };
-                hear(news, &mut heard, q as usize, b as i32, rep);
-            }
             // a day after it fell: who came, who is left
-            let came: Vec<i64> = {
+            let due = p.fell >= 0 && !p.toll && (tick - p.fell) as f64 >= toll_h * 60.0 / dt;
+            let came: Vec<i64> = if due {
                 let mut c: Vec<i64> = p.arrived.0.clone();
                 if let Some(af) = &p.at_fall {
                     c.extend(af.0.iter().copied());
@@ -524,8 +558,10 @@ fn places(r: &mut Run, news: &mut News) -> Result<()> {
                 c.sort_unstable();
                 c.dedup();
                 c
+            } else {
+                vec![]
             };
-            if p.fell >= 0 && !p.toll && !came.is_empty() && (tick - p.fell) as f64 >= toll_h * 60.0 / dt {
+            if !came.is_empty() {
                 p.toll = true;
                 let dead: Vec<i64> = came.iter().copied().filter(|&q| !h.alive.data[q as usize]).collect();
                 evs.push(
@@ -543,8 +579,33 @@ fn places(r: &mut Run, news: &mut News) -> Result<()> {
             r.log(ev);
         }
     }
-    r.snap.sim.refuge.heard.data = heard;
     Ok(())
+}
+
+/// Those at a refuge and awake see how it is now (a sleeper keeps what they knew).
+fn witness(r: &mut Run, news: &mut News) {
+    let tick = r.snap.sim.tick as i32;
+    let mut heard = std::mem::take(&mut r.snap.sim.refuge.heard.data);
+    for k in 0..r.snap.sim.refuge.places.0.len() {
+        let b = r.snap.sim.refuge.places.0[k].0;
+        let ppl = emit::people_in(r, b);
+        let p = &r.snap.sim.refuge.places.0[k].1;
+        let status = if p.fell >= 0 {
+            FELL
+        } else if p.open {
+            OPEN
+        } else {
+            CLOSED
+        };
+        for &q in &ppl {
+            if r.snap.sim.H.asleep.data[q as usize] {
+                continue;
+            }
+            let rep = Report { status, as_of: tick, tick, how: HOW_SAW, from: -1 };
+            hear(news, &mut heard, q as usize, b as i32, rep);
+        }
+    }
+    r.snap.sim.refuge.heard.data = heard;
 }
 
 /// What `p` has heard of each refuge, for the resident trace.

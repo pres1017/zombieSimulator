@@ -24,7 +24,7 @@ heard**.
 - **Arrivals and prior occupants.** Whoever was inside when a site was named is recorded in
   `before`. A newcomer is recorded in `arrived` (`reached_refuge`). People who live or work at
   the site do not count as arrivals.
-- **Peak.** The largest crowd seen inside.
+- **Peak.** The largest crowd seen inside, starting from the crowd present at designation.
 - **Fall vs. orderly closure.** A site falls when `fall_z` of the dead are inside, or when the
   doors are broken and any of the dead are in. Both counts are current. It closes in order when
   the broadcast stops naming it, after `close_hours`.
@@ -47,13 +47,27 @@ heard**.
   - **The broadcast**, on a set that works, names the sites still on the air as open.
   - **A contact:** someone awake on the same floor who has news.
   - **A relative** with typed ties, on the phone while the network holds.
-  - **Being there:** people at a site see how it is: open, closed or fallen.
+  - **Being there:** people at a site who are awake see how it is: open, closed or fallen.
+    Sleepers stay in the occupancy and toll records but keep what they knew until they wake.
+- **Order within an update.**
+  1. Status changes come first: a closure or fall that happens this tick is settled before the
+     broadcast, so a site is never announced as open on the tick it closes or falls.
+  2. Then the broadcast, contacts and phone calls.
+  3. Then what people at each site see.
+- **Ties.** Of two reports about the same moment, what the person saw for themselves wins.
+- **Choosing a source.** For each site, a listener hears the freshest report available, from:
+  - anyone awake on their floor, as it stood when the stage began; or
+  - any awake relative, by phone.
+
+  Equal freshness goes to the lowest id. One teller who knows nothing new never shuts out
+  another who does.
 - A report covers one place. Hearing of one shelter from a neighbour says nothing about another
   shelter, and nothing about how that shelter is now.
 - A report is replaced only by a newer one (a later `as_of`). Stale reports stay, with their
   source and time.
 - Tellers pass on what they knew when the stage began, so news never travels two hops in one
-  tick.
+  tick. Each floor gathers its best report per site in one pass over the people there, with no
+  pairwise scans.
 - `sim.refuge.heard`, Python's flag, is set for exactly the people who have a report.
 
 Not in scope here: travel, destination choice and the refuge's pull on decisions (`options`).
@@ -83,7 +97,7 @@ ported, `turned` stays empty and no fall is attributed to a turn.
 
 ## Correctness and determinism
 
-`tests/test_phase3_c4b.py` has 10 tests and runs in CI. Movement is not ported, so arrivals,
+`tests/test_phase3_c4b.py` has 17 tests and runs in CI. Movement is not ported, so arrivals,
 departures and deaths are made by patching the state.
 
 - **Disabled refuges:** nothing is named, heard or logged.
@@ -104,6 +118,14 @@ departures and deaths are made by patching the state.
   save/resume across the fall equals the uninterrupted run.
 - **One household, two pictures:** traced or not, the run is identical.
 - **Two runs are the same.**
+- Review fixes added these tests:
+  - a site closing this tick is not broadcast as open, to a radio at home or one at the site,
+    with resume across the closure;
+  - the same on the tick a site falls;
+  - a sleeper keeps the old report through the closure and sees it closed on waking;
+  - two tellers on one floor with two sites: each passes on their own;
+  - a newer closed report beats an older open one, with both id orders;
+  - the peak counts the crowd present at designation, even after half of them leave.
 
 Invariants run in every scenario:
 
@@ -113,7 +135,7 @@ Invariants run in every scenario:
 - a person-to-person report names someone who has a report of that site at least as recent;
 - `heard` is set for exactly those with a report.
 
-The full Phase 3 suite passes (267), as do fmt and clippy `-D warnings`.
+The full Phase 3 suite passes (274), as do fmt and clippy `-D warnings`.
 
 ## Performance
 
@@ -124,12 +146,15 @@ dead. The refuge stage runs on even ticks.
 |---|---|---|---|---|---|
 | small | 0.5–0.7 | 1.3 ms | 12 | 49 k | 94–103 MiB |
 | East | 0.3–0.7 | 1.2 ms | 17 | 38 k | 110–117 MiB |
-| Navarro | 3.1–4.5 | 61 ms | 124 | 3.6 M | 543–559 MiB |
+| Navarro | 3.6–6.4 | 61 ms | 124 | 3.6 M | 543–559 MiB |
 
 - In the first draft the report table was rebuilt as a tree on every update, which cost Navarro
   about 6 ms per tick. The stage now keeps the saved sorted table and records the tick's changes
   in a hash, then merges them once.
 - The remaining cost is linear in the number of residents: the broadcast, floor and kin passes.
+  Choosing the freshest source per site added about 0.5–2 ms per tick on Navarro.
+- Arrivals are batched: one binary search per person and one sort per tick. The toll list is
+  built only once the toll is due.
 - Raw results are in the project files under `engine-phase3/c4b/`.
 
 ## One household

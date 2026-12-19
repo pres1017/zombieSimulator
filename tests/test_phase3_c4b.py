@@ -45,6 +45,24 @@ def start(zsim, tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
+def chatty(zsim, tmp_path_factory):
+    """Everyone who can pass news on does, every update (talk and phone certain)."""
+    return start_with(zsim, tmp_path_factory, "refuge.talk_p=1", "refuge.phone_p=1")
+
+
+@pytest.fixture(scope="module")
+def closing(zsim, tmp_path_factory):
+    """Every set that works hears the broadcast each update; the refuges close after 30 minutes."""
+    return start_with(zsim, tmp_path_factory, "refuge.broadcast_p=1", "refuge.close_hours=0.5")
+
+
+@pytest.fixture(scope="module")
+def radio(zsim, tmp_path_factory):
+    """Every set that works hears the broadcast each update."""
+    return start_with(zsim, tmp_path_factory, "refuge.broadcast_p=1")
+
+
+@pytest.fixture(scope="module")
 def loud(zsim, tmp_path_factory):
     """The same, with the broadcast heard more often (a busy news day)."""
     return start_with(zsim, tmp_path_factory, "refuge.broadcast_p=0.5")
@@ -185,10 +203,11 @@ def test_the_broadcast_needs_a_working_set(zsim, start, tmp_path):
     assert on["stage_s"]["refuge"] >= 0
 
 
-def test_kin_on_the_phone_not_housemates(zsim, start, tmp_path):
-    """Phones up, no broadcast. A guardian who was at a refuge calls their ward across town; an
+def test_kin_on_the_phone_not_housemates(zsim, chatty, tmp_path):
+    """Phones up, no broadcast, every call made. A guardian who was at a refuge calls their ward across town; an
     unrelated housemate of someone who was there gets no call. With kinship unknown (a start
     without ties) the household stands in and the housemate is called."""
+    start = chatty
     s0 = load(start)
     g, c = guardian_pair(s0)
     u, v = housemates(s0)
@@ -310,3 +329,151 @@ def test_two_runs_are_the_same(zsim, start, tmp_path):
     b = step(zsim, inp, 16, tmp_path / "b.zsfx")
     assert a["sha256"] == b["sha256"]
     invariants(load(tmp_path / "a.zsfx"))
+
+
+# ------------------------------------------------------------------ C4b review (PR #17, 7859231409)
+
+def awake_in(s, b, k=1, exclude=()):
+    H = s.H
+    ok = H.alive & (H.b == b) & (H.mode == 0) & ~H.asleep & ~H.dependent
+    return [int(q) for q in np.flatnonzero(ok) if int(q) not in exclude][:k]
+
+
+def aware(*ps) -> dict:
+    ids = list(ps)
+    return {f"sim.H.aware@{ids}": True, f"sim.H.aware_tick@{ids}": 0, f"sim.H.asleep@{ids}": False}
+
+
+def test_a_site_closing_this_tick_is_not_broadcast_open(zsim, closing, tmp_path):
+    """Every working set hears the broadcast each update; site X closes at tick 6. One resident at
+    home and one at X have battery radios. Neither is told X is open as of the closing tick: the one
+    at home keeps the last open report from before (stale, with its time), the one there sees it
+    closed. Saved the tick before the closure and resumed: the same."""
+    s, (x_b, *_) = witness(zsim, closing, tmp_path, {"sim.radio_off_tick": 9999})
+    rem = alone(s)
+    occ = awake_in(s, x_b)[0]
+    inp = patch(tmp_path / "t1.zsfx", tmp_path / "radios.zsfx",
+                {f"sim.H.radio@[{rem}, {occ}]": 1, **place(s, rem, int(s.H.b[rem])), **aware(rem, occ)})
+    out = step(zsim, inp, 9, tmp_path / "t10.zsfx")
+    closed = next(json.loads(e)["t"] for e in out["events"] if '"k":"refuge_closed"' in e and f'"bld":{x_b}' in e)
+    assert closed == 6
+    o = load(tmp_path / "t10.zsfx")
+    invariants(o)
+    n = news(o)
+    assert n[(rem, x_b)]["status"] == OPEN and n[(rem, x_b)]["how"] == HOW["alert"] and n[(rem, x_b)]["as_of"] < closed
+    assert n[(occ, x_b)]["status"] == CLOSED and n[(occ, x_b)]["how"] == HOW["saw"] and n[(occ, x_b)]["as_of"] >= closed
+    assert not any(b == x_b and v["status"] == OPEN and v["as_of"] >= closed for (p, b), v in n.items())
+    step(zsim, inp, closed - 2, tmp_path / "a.zsfx")
+    step(zsim, tmp_path / "a.zsfx", 9 - (closed - 2), tmp_path / "b.zsfx")
+    assert same(tmp_path / "b.zsfx", tmp_path / "t10.zsfx")
+
+
+def test_a_site_falling_this_tick_is_not_broadcast_open(zsim, radio, tmp_path):
+    """The same with a fall: the dead break into X. On the fall tick nobody is told it is open;
+    the one there with a radio sees it fell. Saved before the fall and resumed: the same."""
+    s, (x_b, *_) = witness(zsim, radio, tmp_path, {"sim.radio_off_tick": 9999})
+    rem = alone(s)
+    occ = awake_in(s, x_b)[0]
+    x, y = c3.bxy(s, x_b)
+    zx, zy = c3.around(x, y, 30, 12, 71)
+    inp = patch(tmp_path / "t1.zsfx", tmp_path / "siege.zsfx", {
+        f"sim.H.radio@[{rem}, {occ}]": 1, **place(s, rem, int(s.H.b[rem])), **aware(rem, occ),
+        f"sim.b_hp@[{x_b}]": 0.01, f"sim.b_noise_tick@[{x_b}]": 1,
+        **c3.zpatch([{"x": zx, "y": zy, "state": c3.Z_PRESS, "tb": x_b}])})
+    out = step(zsim, inp, 11, tmp_path / "t12.zsfx")
+    fell = next(json.loads(e)["t"] for e in out["events"] if '"k":"refuge_fell"' in e and f'"bld":{x_b}' in e)
+    o = load(tmp_path / "t12.zsfx")
+    invariants(o)
+    n = news(o)
+    assert not any(b == x_b and v["status"] == OPEN and v["as_of"] >= fell for (p, b), v in n.items())
+    assert n[(rem, x_b)]["status"] == OPEN and n[(rem, x_b)]["as_of"] < fell
+    if o.H.alive[occ] and o.H.b[occ] == x_b and not o.H.asleep[occ]:
+        assert n[(occ, x_b)]["status"] == FELL and n[(occ, x_b)]["how"] == HOW["saw"]
+    step(zsim, inp, fell - 2, tmp_path / "a.zsfx")
+    step(zsim, tmp_path / "a.zsfx", 11 - (fell - 2), tmp_path / "b.zsfx")
+    assert same(tmp_path / "b.zsfx", tmp_path / "t12.zsfx")
+
+
+def test_a_sleeper_sees_the_change_on_waking(zsim, closing, tmp_path):
+    """Someone at X sees it open (ticks 2 and 4), falls asleep before it closes at 6 and keeps
+    what they knew; they stay in the crowd's records. Woken, they see it closed at the next
+    update. (A shelter: the hospital's backup generator is loud enough to wake people, as it
+    should be.)"""
+    s, (_, x_b, *_) = witness(zsim, closing, tmp_path)
+    assert s.refuge.places[x_b]["kind"] == "shelter"
+    q = awake_in(s, x_b)[0]
+    step(zsim, patch(tmp_path / "t1.zsfx", tmp_path / "aw.zsfx", aware(q)), 4, tmp_path / "t5.zsfx")
+    s5 = load(tmp_path / "t5.zsfx")
+    before = news(s5)[(q, x_b)]
+    assert before["status"] == OPEN and before["how"] == HOW["saw"]
+    step(zsim, patch(tmp_path / "t5.zsfx", tmp_path / "zz.zsfx", {f"sim.H.asleep@[{q}]": True}), 2, tmp_path / "t7.zsfx")
+    s7 = load(tmp_path / "t7.zsfx")
+    assert s7.H.asleep[q] and not s7.refuge.places[x_b]["open"] and news(s7)[(q, x_b)] == before
+    assert q in s7.refuge.places[x_b]["before"]
+    step(zsim, patch(tmp_path / "t7.zsfx", tmp_path / "up.zsfx", {f"sim.H.asleep@[{q}]": False}), 2, tmp_path / "t9.zsfx")
+    after = news(load(tmp_path / "t9.zsfx"))[(q, x_b)]
+    assert after["status"] == CLOSED and after["how"] == HOW["saw"] and after["as_of"] == 8
+
+
+@pytest.fixture(scope="module")
+def chatty_closing(zsim, tmp_path_factory):
+    return start_with(zsim, tmp_path_factory, "refuge.talk_p=1", "refuge.close_hours=0.5")
+
+
+def test_two_tellers_two_sites(zsim, chatty, tmp_path):
+    """Everyone tells, every update; no channel. A has seen X, B has seen Y; both then stand on
+    C's floor. C learns X from A and Y from B, and each of them learns the other's: the first teller
+    by id does not shut out the other."""
+    s, (x_b, y_b, *_) = witness(zsim, chatty, tmp_path)
+    c = alone(s)
+    a_, b_ = sorted(far_alone(s, c, 2))
+    step(zsim, patch(tmp_path / "t1.zsfx", tmp_path / "see.zsfx",
+                     {**place(s, a_, x_b), **place(s, b_, y_b), **aware(a_, b_, c)}), 2, tmp_path / "t3.zsfx")
+    s3 = load(tmp_path / "t3.zsfx")
+    fl = int(s3.H.floor[c])
+    step(zsim, patch(tmp_path / "t3.zsfx", tmp_path / "meet.zsfx",
+                     {**place(s3, a_, int(s3.H.b[c]), fl), **place(s3, b_, int(s3.H.b[c]), fl)}), 6, tmp_path / "t9.zsfx")
+    o = load(tmp_path / "t9.zsfx")
+    invariants(o)
+    n = news(o)
+    assert n[(c, x_b)]["frm"] == a_ and n[(c, y_b)]["frm"] == b_
+    assert n[(a_, y_b)]["frm"] == b_ and n[(b_, x_b)]["frm"] == a_
+
+
+@pytest.mark.parametrize("closed_is_lower", [False, True])
+def test_newer_closed_beats_older_open(zsim, chatty_closing, tmp_path, closed_is_lower):
+    """A saw X open early and went home; B stayed and saw it close. Both then stand on C's floor:
+    C (and A) learn it closed, from B, whichever of A and B has the lower id."""
+    s, (x_b, *_) = witness(zsim, chatty_closing, tmp_path)
+    c = alone(s)
+    lo, hi = sorted([far_alone(s, c, 1)[0], awake_in(s, x_b)[0]])
+    b_, a_ = (lo, hi) if closed_is_lower else (hi, lo)
+    vals = {**aware(a_, b_, c), **place(s, b_, x_b), **place(s, a_, x_b)}
+    step(zsim, patch(tmp_path / "t1.zsfx", tmp_path / "see.zsfx", vals), 2, tmp_path / "t3.zsfx")
+    s3 = load(tmp_path / "t3.zsfx")
+    step(zsim, patch(tmp_path / "t3.zsfx", tmp_path / "home.zsfx", place(s3, a_, int(s3.H.b[c]), int(s3.H.floor[c]))),
+         4, tmp_path / "t7.zsfx")
+    s7 = load(tmp_path / "t7.zsfx")
+    assert news(s7)[(b_, x_b)]["status"] == CLOSED and news(s7)[(a_, x_b)]["status"] == OPEN
+    step(zsim, patch(tmp_path / "t7.zsfx", tmp_path / "meet.zsfx", place(s7, b_, int(s7.H.b[c]), int(s7.H.floor[c]))),
+         4, tmp_path / "t11.zsfx")
+    o = load(tmp_path / "t11.zsfx")
+    invariants(o)
+    n = news(o)
+    assert n[(c, x_b)]["status"] == CLOSED and n[(c, x_b)]["frm"] == b_
+    assert n[(a_, x_b)]["status"] == CLOSED and n[(a_, x_b)]["frm"] == b_
+
+
+def test_peak_counts_the_crowd_at_designation(zsim, start, tmp_path):
+    """The crowd the broadcast found at X counts toward its peak, even if half of them leave
+    before the first update."""
+    s, (x_b, *_) = witness(zsim, start, tmp_path)
+    before = sorted(int(q) for q in s.refuge.places[x_b]["before"])
+    assert before and s.refuge.places[x_b]["peak"] == len(before)
+    gone = before[: len(before) // 2]
+    away = int(s.H.b[far_alone(s, gone[0], 1)[0]])
+    vals = {}
+    for q in gone:
+        vals.update(place(s, q, int(s.H.home[q]) if s.H.home[q] != x_b else away))
+    step(zsim, patch(tmp_path / "t1.zsfx", tmp_path / "leave.zsfx", vals), 3, tmp_path / "t4.zsfx")
+    assert load(tmp_path / "t4.zsfx").refuge.places[x_b]["peak"] == len(before)
