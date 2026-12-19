@@ -149,7 +149,7 @@ pub(crate) fn recount_occupancy(r: &mut Run) {
 
 /// Who can receive the official message here: a TV or radio with power in the building they are
 /// in, or a battery radio while the station is on air.
-fn has_set(r: &Run, i: usize) -> bool {
+pub(crate) fn has_set(r: &Run, i: usize) -> bool {
     let s = &r.snap.sim;
     let h = &s.H;
     let b = h.b.data[i];
@@ -157,7 +157,7 @@ fn has_set(r: &Run, i: usize) -> bool {
         || (h.radio.data[i] > 0 && s.tick < s.radio_off_tick)
 }
 
-fn phones_ok(r: &Run) -> bool {
+pub(crate) fn phones_ok(r: &Run) -> bool {
     let s = &r.snap.sim;
     s.util.grid_down_tick.is_none_or(|g| s.tick < g + 6)
 }

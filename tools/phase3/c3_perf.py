@@ -68,11 +68,17 @@ def main(argv=None) -> int:
                  "peak_rss_mib": round(r["run"]["peak_rss_mib"], 1), "read_s": round(r["run"]["read_s"], 2),
                  "encode_s": round(r["run"]["encode_s"], 2), "sha256": r["sha256"],
                  "events": len(r["events"]),
+                 # C4b: the one tick the refuges are named, apart from the ordinary ticks
+                 "refuge_naming": r.get("refuge_naming"),
+                 "refuge_ms_per_ordinary_tick": round((r["stage_s"].get("refuge", 0.0) * 1000
+                                                       - (r.get("refuge_naming") or {}).get("ms", 0.0)) / a.ticks, 3),
                  "replay": f"zsim start --config {c1.MAPS[a.map]} -o START.zsfx && python tools/phase3/c1_python.py "
                            f"START.zsfx --ticks 0 --patch @{pre.name}.patch.json -o IN.zsfx && zsim step IN.zsfx "
                            f"--ticks {a.ticks} --through {a.through} -o OUT.zsfx"}
             print(f"{a.map:8s} {kind:8s} {n:6d} dead  " + "  ".join(f"{k} {v:6.2f}" for k, v in ms.items())
-                  + f" ms/tick  rss {x['peak_rss_mib']:6.1f} MiB  events {x['events']}", flush=True)
+                  + f" ms/tick  rss {x['peak_rss_mib']:6.1f} MiB  events {x['events']}"
+                  + (f"  naming {x['refuge_naming']['ms']:.1f} ms ({x['refuge_naming']['candidates']} sites,"
+                     f" {x['refuge_naming']['people_checked']} checks)" if x["refuge_naming"] else ""), flush=True)
             res.append(x)
             pre.with_suffix(".in.zsfx").unlink(missing_ok=True)
             pre.with_suffix(".out.zsfx").unlink(missing_ok=True)

@@ -11,7 +11,7 @@ use crate::error::Result;
 
 /// SHA-256 over the inventory's path, kind, presence and type lines: a file written from another
 /// inventory is refused.
-pub const SCHEMA_HASH: &str = "636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be";
+pub const SCHEMA_HASH: &str = "b9d2c77b51a5011ea531985fc4eb02c11284a0e81f92aad6e81c7c13615f9391";
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The stored fields, in inventory order: (path, always present).
@@ -524,6 +524,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.refuge.places", true),
     ("sim.refuge.heard", true),
     ("sim.refuge.named", true),
+    ("sim.refuge.news", false),
     ("sim.interiors.h", true),
     ("sim.interiors.z", true),
     ("sim.interiors._key", true),
@@ -762,9 +763,10 @@ pub const OBJECTS: &[(&str, &str)] = &[
 /// Earlier inventories whose files are still read: (schema hash, fields that inventory did not
 /// store; a file with that hash must hold none of them). Any other hash is refused.
 pub const PREVIOUS_HASHES: &[(&str, &[&str])] = &[
-    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.z_near", "sim.z_far"]),
-    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.z_near", "sim.z_far"]),
-    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from"]),
+    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.z_near", "sim.z_far"]),
+    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.z_near", "sim.z_far"]),
+    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news"]),
+    ("636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be", &["sim.refuge.news"]),
 ];
 
 /// `zombiesim.sim.Sim` (the object at `sim`).
@@ -2758,6 +2760,7 @@ pub struct Refuge {
     pub places: Dict<i64, RefugePlacesVal>,
     pub heard: Nd<bool, 1>,
     pub named: bool,
+    pub news: Option<(Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>, Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>, Nd<i32, 1>,)>,
 }
 
 impl Refuge {
@@ -2767,6 +2770,7 @@ impl Refuge {
             places: one(<Dict<i64, RefugePlacesVal>>::decode(c, &format!("{at}.places"), 1)?),
             heard: one(<Nd<bool, 1>>::decode(c, &format!("{at}.heard"), 1)?),
             named: one(<bool>::decode(c, &format!("{at}.named"), 1)?),
+            news: if have.contains(&format!("{at}.news")) { Some(one(<(Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>, Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>, Nd<i32, 1>,)>::decode(c, &format!("{at}.news"), 1)?)) } else { None },
         })
     }
 
@@ -2775,6 +2779,7 @@ impl Refuge {
         <Dict<i64, RefugePlacesVal>>::encode(&[&self.places], o, &format!("{at}.places")); fields.push(format!("{at}.places"));
         <Nd<bool, 1>>::encode(&[&self.heard], o, &format!("{at}.heard")); fields.push(format!("{at}.heard"));
         <bool>::encode(&[&self.named], o, &format!("{at}.named")); fields.push(format!("{at}.named"));
+        if let Some(v) = &self.news { <(Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>, Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>, Nd<i32, 1>,)>::encode(&[v], o, &format!("{at}.news")); fields.push(format!("{at}.news")); }
     }
 }
 

@@ -18,6 +18,8 @@ pub mod field;
 mod hordes;
 mod moans;
 mod perceive;
+mod refuge;
+pub use refuge::NameCost;
 mod undead;
 pub mod utilities;
 mod walls;
@@ -38,7 +40,7 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 4] = ["world", "fields", "undead", "perceive"];
+pub const STAGES: [&str; 5] = ["world", "fields", "undead", "perceive", "refuge"];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
 /// stage) it is the very array `z_cnt3` (absent from the state); after it, its own.
@@ -79,6 +81,8 @@ pub struct Run {
     pub deferred: BTreeMap<String, u64>,
     /// this stage's deferred work, for its report
     stage_deferred: Vec<String>,
+    /// when the refuges were named in this run: the tick, the time it took and what it looked at
+    pub refuge_naming: Option<(i64, f64, NameCost)>,
     ran: Vec<&'static str>,
     /// the sound emitters the last fields stage built, kept for `sound_trace` (not state)
     pub last_sound: Vec<field::Emitter>,
@@ -176,6 +180,7 @@ impl Run {
             prior_stages,
             deferred,
             stage_deferred: vec![],
+            refuge_naming: None,
             ran: vec![],
             last_sound: vec![],
             told: BTreeMap::new(),
@@ -320,6 +325,29 @@ impl Run {
         })
     }
 
+    /// `Refuge.tick`, with the clock unchanged; after perception and knowledge, before routines
+    /// (C4b).
+    pub fn refuge_stage(&mut self) -> Result<StageReport> {
+        if self.ran != ["world", "fields", "undead", "perceive"] {
+            crate::bail!("the refuge stage runs after the perception stage of the same tick (ran: {:?})", self.ran);
+        }
+        let n0 = self.snap.meta.events.len();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let t0 = std::time::Instant::now();
+        let res = refuge::refuge_stage(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        if let Some(c) = res? {
+            self.refuge_naming = Some((self.snap.sim.tick, t0.elapsed().as_secs_f64(), c));
+        }
+        self.ran.push("refuge");
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "refuge",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes: vec![],
+        })
+    }
+
     /// Work this stage would have done that belongs to a later milestone: counted, reported.
     pub(crate) fn defer(&mut self, kind: &str, n: u64) {
         *self.deferred.entry(kind.to_string()).or_insert(0) += n;
@@ -347,6 +375,7 @@ impl Run {
             "cordon_from": s.cordon_from.as_ref().map_or(-1, |v| v.data[p]),
             "know_level": s.know.level.data[p], "fear": f64::from(h.fear.data[p]),
             "threat": f64::from(s.threat.data[p]), "ties_known": s.ties.is_some(),
+            "refuge_heard": s.refuge.heard.data[p], "refuges": refuge::reports_of(self, p),
         })
     }
 
@@ -415,6 +444,9 @@ impl Run {
             }
             if k >= 3 {
                 reps.push(self.perceive_stage()?);
+            }
+            if k >= 4 {
+                reps.push(self.refuge_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();
