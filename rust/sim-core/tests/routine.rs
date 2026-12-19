@@ -832,3 +832,128 @@ fn a_shared_destination_measures_each_walker() {
         }
     }
 }
+
+/// Resume `snap` at `k` ticks: the run to `k + 1` and the resumed one give the same state and
+/// reports for the last tick.
+fn resumes_exactly(snap: &Snapshot, native: &[u8], k: i64) -> (Run, Vec<StageReport>) {
+    let mut a = attached(snap.clone(), native);
+    run_checked(&mut a, k);
+    let bytes = a.snapshot().encode("t").unwrap();
+    let fx = sim_core::fixture::Fixture::parse(bytes).unwrap();
+    let mut b = attached(Snapshot::from_fixture(&fx).unwrap(), native);
+    let ra = run_checked(&mut a, 1);
+    let rb = run_checked(&mut b, 1);
+    assert_eq!(ra, rb, "resumed at {k}: reports differ");
+    assert!(a.sim() == b.sim(), "resumed at {k}: state differs");
+    (a, ra)
+}
+
+/// Review case (round 5): staff at a school or centre supervise the children there but never
+/// take another family's child anywhere; only the child's household or the household or backup
+/// carer the plan names do. Monday 14:00: at tick 12, 300 sets out to fetch 302 from centre 17
+/// and 3556 leaves with their own children without 302; at tick 15, school staffer 260 leaves
+/// without 7022, who waits for 7021. Over 60 ticks, every escort and every child along for the
+/// ride travels with an adult allowed to take them.
+#[test]
+fn staff_never_take_other_families_children() {
+    let start = ["run.start_day_of_week=0", "run.start_hour=14"];
+    let (snap, native) = start_with(&start);
+    let (r, tick12) = resumes_exactly(&snap, &native, 12);
+    let h = &r.sim().H;
+    let act = &r.sim().actions;
+    assert_ne!(act.tow.data[302], 3556, "3556 took 302");
+    if h.b.data[302] == 17 {
+        let adult_17 = (0..h.n as usize).any(|o| h.age.data[o] >= ADULT && h.b.data[o] == 17);
+        assert!(adult_17, "302 alone at 17 while 300 is on the way");
+    }
+    let fetch = events(&tick12, "fetch_child");
+    assert!(fetch.iter().any(|e| e["a"] == 300 && e["child"] == 302), "{fetch:?}");
+    let (r, _) = resumes_exactly(&snap, &native, 15);
+    let s = r.sim();
+    assert_ne!(s.actions.tow.data[7022], 260, "260 took 7022");
+    let mut r = attached(snap, &native);
+    let reps = run_checked(&mut r, 60);
+    let pl = r.plans().unwrap();
+    let may_take = |a: usize, k: usize, t: i64| {
+        pl.pop.people[a].household == pl.pop.people[k].household
+            || [t - 1, t].iter().any(|&u| {
+                pl.carer_at(k, u).is_some_and(|(o, kind)| {
+                    o == a && matches!(kind, sched::CareKind::Household | sched::CareKind::Backup)
+                })
+            })
+    };
+    let mut n = 0;
+    for kind in ["escort", "comes_along"] {
+        for e in events(&reps, kind) {
+            let (k, a, t) =
+                (e["a"].as_u64().unwrap() as usize, e["by"].as_u64().unwrap() as usize, e["t"].as_i64().unwrap());
+            n += 1;
+            // an escort's sibling travels with the adult the primary child's plan allows
+            let ok = may_take(a, k, t)
+                || events(&reps, "escort").iter().any(|x| {
+                    x["by"] == a as i64
+                        && x["t"] == t
+                        && pl.pop.people[x["a"].as_u64().unwrap() as usize].household == pl.pop.people[k].household
+                        && may_take(a, x["a"].as_u64().unwrap() as usize, t)
+                });
+            assert!(ok, "tick {t}: {a} took {k} ({kind}), not theirs to take");
+        }
+    }
+    assert!(n > 50, "{n} escorts and children along: the check is not empty");
+}
+
+/// Review case (round 5): younger siblings come along on the school run and back. Monday 06:30,
+/// household 2: at 07:45 (tick 15) adult 4 drives 5 and 6 to school 37 in a five-seat car,
+/// with 4- and 2-year-old 7 and 8 along for the ride and back to 1641. Controls: with no car
+/// fuel, 614 m, all five walk; with two-seat cars and the school moved 5.5 km away, nobody goes
+/// and the missed trip is logged. Resume one tick before is exact.
+#[test]
+fn younger_siblings_come_along_on_the_school_run() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    let check = |s: &Snapshot, car: bool| {
+        let (r, tick) = resumes_exactly(s, &native, 15);
+        let h = &r.sim().H;
+        let act = &r.sim().actions;
+        let es = events(&tick, "escort");
+        let ca = events(&tick, "comes_along");
+        for k in [5usize, 6] {
+            assert!(es.iter().any(|e| e["a"] == k as i64 && e["by"] == 4 && e["to"] == 37), "{k}: {es:?}");
+            assert_eq!(h.target_b.data[k], 37);
+        }
+        for k in [7usize, 8] {
+            assert!(ca.iter().any(|e| e["a"] == k as i64 && e["by"] == 4 && e["back_to"] == 1641), "{k}: {ca:?}");
+            assert_eq!(h.target_b.data[k], 1641, "{k} goes back home");
+        }
+        for k in 5..=8usize {
+            assert!(h.moving.data[k] && act.tow.data[k] == 4, "{k} travels with 4");
+            assert_eq!(h.rode.data[k], h.rode.data[4], "{k} rides with 4");
+        }
+        let v = h.rode.data[4];
+        if car {
+            assert!(v >= 0 && seats(r.sim().V.kind.data[v as usize]) >= 5, "a five-seat car");
+        } else {
+            assert_eq!(v, -1, "on foot");
+        }
+    };
+    check(&snap, true);
+    let mut s = snap.clone();
+    s.sim.V.fuel.data.iter_mut().for_each(|f| *f = 0.0);
+    check(&s, false);
+    // no seat for everyone, and too far to walk
+    let mut s = snap;
+    for k in 0..s.sim.V.n as usize {
+        if s.sim.V.hh.data[k] == 2 {
+            s.sim.V.kind.data[k] = 2;
+        }
+    }
+    let (x, y) = (s.sim.world.b.x.data[1641], s.sim.world.b.y.data[1641]);
+    s.sim.world.b.x.data[37] = x + 5500.0;
+    s.sim.world.b.y.data[37] = y;
+    let (r, tick) = resumes_exactly(&s, &native, 15);
+    let h = &r.sim().H;
+    for (k, &b) in h.b.data.iter().enumerate().take(9).skip(4) {
+        assert_eq!(b, 1641, "{k} stays home");
+    }
+    let nr = events(&tick, "routine_no_ride");
+    assert!(nr.iter().any(|e| e["a"] == 4 && e["to"] == 37 && e["why"] == "too_far_to_walk"), "{nr:?}");
+}

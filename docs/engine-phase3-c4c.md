@@ -87,7 +87,10 @@ would make people up to an hour late and would depend on the tick length.
      `stays_for` naming the child when the trip was a school run).
    - **Fetching.** A child with no adult there is fetched by the household or backup carer named
      on the plan (`fetch_child`), unless that would leave another child alone.
-   - Teachers and center staff never take children home.
+   - Teachers and center staff never take children home. Only a child's household, or the
+     household or backup carer their plan names now (or a tick ago), takes them anywhere, as the
+     primary child or as a sibling along for the ride. Staff count as the adult present while
+     they stay, and wait with the children until someone allowed to take them comes.
    - **Barriers.**
      - With no road between the two places, the person stays and `routine_unreachable` is
        logged with the reason `water` (an island at one end only) or `no_road`. Roads are matched
