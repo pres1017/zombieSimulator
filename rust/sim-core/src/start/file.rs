@@ -40,12 +40,19 @@ pub fn encode(pop: &Population, sched: &Schedule, cast: &Cast, native: &Native, 
         "patient_zero": native.patient_zero,
         "outbreak_note": native.outbreak_note,
         "tickzero_sha256": tickzero_sha256,
+        "start_key": native.start_key,
     });
     crate::pop::file::encode_extended(pop, Some(sched), Some(cast), None, vec![("start".into(), head)], out)
 }
 
 /// Read the native companion back: the population, plans and cast, and the start's facts.
 pub fn decode(bytes: Vec<u8>) -> Result<(Population, Schedule, Cast, Native)> {
+    decode_linked(bytes).map(|(p, s, c, n, _)| (p, s, c, n))
+}
+
+/// [`decode`], also giving the SHA-256 of the tick-zero file the companion was written with
+/// (the link a run checks before it follows these plans).
+pub fn decode_linked(bytes: Vec<u8>) -> Result<(Population, Schedule, Cast, Native, String)> {
     let fx = Fixture::parse(bytes.clone())?;
     let head = fx.header.get("start").cloned().ok_or_else(|| Error::new("not a start companion (no start header)"))?;
     if head.get("schema").and_then(Value::as_str) != Some(SCHEMA)
@@ -77,7 +84,11 @@ pub fn decode(bytes: Vec<u8>) -> Result<(Population, Schedule, Cast, Native)> {
             admitted: admitted[i],
             discharged: discharged[i],
         })
-        .collect();
+        .collect::<Vec<Stay>>();
+    if stays.windows(2).any(|w| (w[0].person, w[0].admitted) > (w[1].person, w[1].admitted)) {
+        bail!("start companion: stays not sorted by person and admission");
+    }
+    let tz = head.get("tickzero_sha256").and_then(Value::as_str).unwrap_or_default().to_string();
     let native = Native {
         version: head.get("start_version").and_then(Value::as_str).unwrap_or_default().to_string(),
         minute: head.get("minute").and_then(Value::as_u64).ok_or_else(|| Error::new("start: minute"))? as u32,
@@ -87,6 +98,7 @@ pub fn decode(bytes: Vec<u8>) -> Result<(Population, Schedule, Cast, Native)> {
         until,
         patient_zero: head.get("patient_zero").and_then(Value::as_u64).map(|x| x as u32),
         outbreak_note: head.get("outbreak_note").and_then(Value::as_str).unwrap_or_default().to_string(),
+        start_key: head.get("start_key").and_then(Value::as_str).unwrap_or_default().to_string(),
     };
-    Ok((pop, sched, cast, native))
+    Ok((pop, sched, cast, native, tz))
 }

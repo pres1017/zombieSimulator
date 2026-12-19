@@ -83,6 +83,10 @@ pub struct Native {
     pub patient_zero: Option<u32>,
     /// why the outbreak did or did not start
     pub outbreak_note: String,
+    /// what the start was built from (seed, config, versions, roster and plan hashes), hashed:
+    /// written into both the tick-zero file's provenance and the companion, so a run (and every
+    /// save of it) can tell its own weekly plans from another start's. Empty in older companions.
+    pub start_key: String,
 }
 
 /// A built start: the tick-zero state and the native facts, with timings per stage.
@@ -697,6 +701,16 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
         .filter(|&&(p, _, always)| always || (walls_on && p == "sim.walls.tree"))
         .map(|&(p, _, _)| p.to_string())
         .collect();
+    let start_key = crate::sha256::hex(
+        serde_json::json!({
+            "seed": seed, "config": sim.cfg.0, "start_version": VERSION,
+            "roster": crate::pop::file::structure_hash(pop),
+            "engine_version": env!("CARGO_PKG_VERSION"),
+            "ordinary": ordinary.profile_hash, "week": sched.profile_hash,
+        })
+        .to_string()
+        .as_bytes(),
+    );
     let meta = Meta {
         seed,
         tick: 0,
@@ -710,6 +724,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
             "writer": "rust",
             "engine_version": env!("CARGO_PKG_VERSION"),
             "start_version": VERSION,
+            "start_key": start_key,
             "world_source": st.world_source,
         }),
     };
@@ -727,8 +742,98 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
         until,
         patient_zero,
         outbreak_note: note,
+        start_key,
     };
+    let licensed: Vec<bool> = cast.residents.iter().map(|r| r.licensed).collect();
+    let mut meta = meta;
+    if let serde_json::Value::Object(m) = &mut meta.provenance {
+        m.insert("plans_digest".into(), serde_json::json!(plans_digest(pop, sched, &native, &licensed)));
+    }
     Ok(Start { snapshot: Snapshot { meta, sim }, native, times })
+}
+
+/// A digest of everything the routine stage reads from the companion: the clock (start minute,
+/// tick length), each resident's age, household and home, the households, both weeks' plans
+/// (blocks and jobs) and care links, the exceptions' ends, the stays and the driving licences.
+/// `zsim start` writes it into the tick-zero file; a run recomputes it from the companion it is
+/// given and refuses plans that differ in anything it would follow. Not a hash of either file,
+/// so neither file has to name the other's bytes.
+pub fn plans_digest(pop: &Population, week: &Schedule, native: &Native, licensed: &[bool]) -> String {
+    let mut b: Vec<u8> = Vec::with_capacity(1 << 20);
+    let mut put = |x: i64| b.extend_from_slice(&x.to_le_bytes());
+    put(1); // digest version
+    put(i64::from(native.minute));
+    put(native.dt_min.to_bits() as i64);
+    put(pop.people.len() as i64);
+    for p in &pop.people {
+        put(i64::from(p.age));
+        put(i64::from(p.household));
+        put(i64::from(p.home));
+    }
+    put(pop.households.len() as i64);
+    for h in &pop.households {
+        put(i64::from(h.home));
+        put(h.members.len() as i64);
+        for &m in &h.members {
+            put(i64::from(m));
+        }
+    }
+    for s in [&native.ordinary, week] {
+        put(s.plans.len() as i64);
+        for pl in &s.plans {
+            put(i64::from(pl.activity.code()));
+            match &pl.job {
+                None => put(-1),
+                Some(j) => {
+                    put(i64::from(j.site));
+                    put(i64::from(j.pattern.days));
+                    put(i64::from(j.pattern.start));
+                    put(i64::from(j.pattern.len));
+                    put(place_code(j.place));
+                }
+            }
+            put(pl.blocks.len() as i64);
+            for k in &pl.blocks {
+                put(i64::from(k.start));
+                put(i64::from(k.len));
+                put(place_code(k.place));
+                put(k.doing as i64);
+            }
+        }
+        put(s.care.len() as i64);
+        for l in &s.care {
+            for x in
+                [i64::from(l.child), i64::from(l.start), i64::from(l.len), i64::from(l.carer), i64::from(l.building)]
+            {
+                put(x);
+            }
+            put(i64::from(l.kind.code()));
+        }
+    }
+    put(native.until.len() as i64);
+    for &(p, t) in &native.until {
+        put(i64::from(p));
+        put(t);
+    }
+    put(native.stays.len() as i64);
+    for st in &native.stays {
+        for x in [i64::from(st.person), i64::from(st.building), st.admitted, st.discharged] {
+            put(x);
+        }
+    }
+    put(licensed.len() as i64);
+    for &l in licensed {
+        put(i64::from(l));
+    }
+    crate::sha256::hex(&b)
+}
+
+fn place_code(p: crate::pop::sched::Place) -> i64 {
+    match p {
+        crate::pop::sched::Place::Home => -1,
+        crate::pop::sched::Place::Mobile => -2,
+        crate::pop::sched::Place::Building(b) => i64::from(b),
+    }
 }
 
 /// The minute of the week of a weekday and hour, as the cast fixes it.
