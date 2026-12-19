@@ -796,8 +796,10 @@ fn set_off(
         }
     };
     let others: Vec<(usize, Loc)> = party.iter().copied().filter(|&(k, _)| k != a).collect();
-    // a short hop on the same side of the water: everyone going there arrives at once
-    if d < HOP_M && others.iter().all(|&(_, w)| w == want) {
+    let walkers = std::iter::once(a).chain(others.iter().map(|x| x.0)).all(|k| r.snap.sim.H.mobile.data[k]);
+    // a short hop on the same side of the water, on foot: everyone going there arrives at once
+    // (anyone who cannot walk goes by car, with the seat and fuel checks below, or not at all)
+    if d < HOP_M && walkers && others.iter().all(|&(_, w)| w == want) {
         match want {
             Loc::In(b) => {
                 move_inside(r, g, a, b)?;
@@ -850,7 +852,6 @@ fn set_off(
         }
         _ => None,
     };
-    let walkers = std::iter::once(a).chain(others.iter().map(|x| x.0)).all(|k| r.snap.sim.H.mobile.data[k]);
     if car.is_none() && lift.is_none() && !(walkers && d <= WALK_MAX_M) {
         t.no_ride += 1;
         if changed && c.logged.insert(a) {

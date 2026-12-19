@@ -537,10 +537,65 @@ fn aware_and_immobile_children_are_not_taken_on_routine_trips() {
         s.sim.H.aware.data[p] = true;
         s.sim.H.aware_tick.data[p] = 0;
     }
+    let start: Vec<i32> = kids.iter().map(|&p| s.sim.H.b.data[p]).collect();
     let mut r = attached(s, &native);
     run_checked(&mut r, 24);
     let h = &r.sim().H;
-    for &p in &kids {
+    for (i, &p) in kids.iter().enumerate() {
         assert!(!h.moving.data[p], "child {p} (immobile or aware) set off");
+        assert_eq!(h.b.data[p], start[i], "child {p} (immobile or aware) changed place");
     }
+}
+
+/// Review case: a child who cannot walk, going with their adult to a place under 150 m away,
+/// with no usable car: the short hop is on foot, so neither leaves (the child stays home with
+/// the adult). A child who can walk, the control, arrives at once.
+#[test]
+fn an_immobile_child_does_not_hop() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    let r = attached(snap.clone(), &native);
+    let pl = r.plans().unwrap();
+    let h = &r.sim().H;
+    // one adult and one young child at home; the child's plan moves at 07:00 (tick 6)
+    let (adult, child, home, dest) = pl
+        .pop
+        .households
+        .iter()
+        .find_map(|hh| {
+            let m: Vec<usize> = hh.members.iter().map(|&m| m as usize).collect();
+            let kids: Vec<usize> = m.iter().copied().filter(|&k| pl.pop.people[k].age < 12).collect();
+            let adults: Vec<usize> = m.iter().copied().filter(|&k| pl.pop.people[k].age >= 18).collect();
+            if kids.len() != 1 || adults.is_empty() || m.len() != kids.len() + adults.len() {
+                return None;
+            }
+            let k = kids[0];
+            let all_home = m.iter().all(|&x| h.b.data[x] == hh.home && !h.patient.data[x]);
+            match (pl.want(k, 5).0, pl.want(k, 6).0) {
+                (Loc::In(a), Loc::In(b)) if a == hh.home && b != hh.home && all_home => {
+                    Some((adults[0], k, hh.home, b))
+                }
+                _ => None,
+            }
+        })
+        .expect("a one-child household whose child leaves home at 07:00");
+    let near = |mut s: Snapshot, mobile: bool| -> Run {
+        let w = &mut s.sim.world.b;
+        w.x.data[dest as usize] = w.x.data[home as usize] + 60.0;
+        w.y.data[dest as usize] = w.y.data[home as usize];
+        w.island.data[dest as usize] = w.island.data[home as usize];
+        s.sim.V.fuel.data.iter_mut().for_each(|f| *f = 0.0);
+        s.sim.H.mobile.data[child] = mobile;
+        attached(s, &native)
+    };
+    let mut r = near(snap.clone(), false);
+    run_checked(&mut r, 7);
+    let h = &r.sim().H;
+    assert_eq!(h.b.data[child], home, "the child who cannot walk stays home");
+    assert!(!h.moving.data[child]);
+    let with = (0..h.n as usize).any(|o| h.age.data[o] >= ADULT && h.b.data[o] == home && h.mode.data[o] == 0);
+    assert!(with, "an adult stays with them");
+    let _ = adult;
+    let mut r = near(snap, true);
+    run_checked(&mut r, 7);
+    assert_eq!(r.sim().H.b.data[child], dest, "the control walks the 60 m and arrives");
 }
