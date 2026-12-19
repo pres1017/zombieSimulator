@@ -847,7 +847,7 @@ fn cmd_start(args: &[String]) -> Result<u8, String> {
     Ok(if bad.is_empty() && sbad.is_empty() && cbad.is_empty() && zbad.is_empty() && roundtrip { 0 } else { 1 })
 }
 
-/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead] [--quiet]`: the
+/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead|perceive] [--quiet]`: the
 /// stage harness. Runs the ported stages of `Sim.step` in order up to `--through` (default
 /// `world`, C1: the scratch reset and `_world_events`; `fields`, C2: also `_emit` and the sound,
 /// light and moan fields; `undead`, C3: also the dead, the wall sweep, specials, the recount,
@@ -890,6 +890,17 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
         return Err("step: --trace-zombie needs --through undead".into());
     }
     let mut ztraces = vec![];
+    // --trace-resident P: what P knows, and how, after each perception stage
+    let trace_r: Option<usize> = a.num("trace-resident")?;
+    if trace_r.is_some() && k < 3 {
+        return Err("step: --trace-resident needs --through perceive".into());
+    }
+    if let Some(p) = trace_r {
+        if p >= run.sim().H.n as usize {
+            return Err(format!("step: --trace-resident {p}: no such person"));
+        }
+    }
+    let mut rtraces = vec![];
     for _ in 0..ticks {
         let ts = Instant::now();
         let r = run.world_stage().map_err(|e| e.to_string())?;
@@ -918,6 +929,14 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
             stage_s[2] += ts.elapsed().as_secs_f64();
             if let Some(z) = trace_z {
                 ztraces.push(run.zombie_trace(z).map_err(|e| e.to_string())?);
+            }
+        }
+        if k >= 3 {
+            let ts = Instant::now();
+            rs.push(run.perceive_stage().map_err(|e| e.to_string())?);
+            stage_s[3] += ts.elapsed().as_secs_f64();
+            if let Some(p) = trace_r {
+                rtraces.push(run.person_trace(p));
             }
         }
         reports.extend(rs.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
@@ -953,6 +972,9 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     }
     if trace_z.is_some() {
         v.insert("zombie_trace".into(), json!(ztraces));
+    }
+    if trace_r.is_some() {
+        v.insert("resident_trace".into(), json!(rtraces));
     }
     if !quiet {
         let rs: Vec<Value> = reports

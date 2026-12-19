@@ -113,7 +113,7 @@ def field_check(py: Path, rs: Path) -> dict:
     """Compare two results exactly. On a difference in a field's levels, say how large it is (ulp,
     lit cells, winners) to help find the cause; it still fails."""
     import compare_state as cs
-    res = cs.compare(str(py), str(rs))
+    res = cs.compare(str(py), str(rs), ignore=cs.C4A_IGNORE)   # awareness: the Rust engine's own since C4a
     paths = {d["path"] for d in res["field_diffs"]}
     out = {"identical": res["identical"], "other_diffs": sorted(paths - LEVELS), "header_diffs": res["header_diffs"],
            "levels": {}}

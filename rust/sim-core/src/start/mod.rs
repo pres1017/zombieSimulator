@@ -522,6 +522,9 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
         _recent: Dict(vec![]),
         _zidx: None,
         _swept: None,
+        ties: Some(ties_of(pop)),
+        aware_how: None,
+        aware_from: None,
         power_fail_tick,
         water_fail_tick,
         radio_off_tick,
@@ -745,4 +748,14 @@ pub fn operators(sched: &Schedule) -> Vec<i64> {
         .collect();
     v.sort_unstable();
     v
+}
+
+/// The population's typed relationships for the snapshot (`sim.ties`, C4a): (a, b, rel code) in
+/// the population's edge order. Kept with the state so they survive every save and resume.
+pub fn ties_of(pop: &Population) -> (Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>) {
+    let n = pop.edges.len();
+    let a: Vec<i32> = pop.edges.iter().map(|e| e.a as i32).collect();
+    let b: Vec<i32> = pop.edges.iter().map(|e| e.b as i32).collect();
+    let k: Vec<i8> = pop.edges.iter().map(|e| e.rel.code()).collect();
+    (Nd { shape: [n], data: a }, Nd { shape: [n], data: b }, Nd { shape: [n], data: k })
 }

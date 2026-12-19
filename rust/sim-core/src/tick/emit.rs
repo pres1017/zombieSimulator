@@ -6,10 +6,10 @@
 //! floodlights.
 
 use super::field::{self, Louds};
-use super::{Ev, Run};
+use super::{perceive, Ev, Run};
 use crate::error::Result;
 use crate::rng::Generator;
-use crate::state::codec::Dict;
+use crate::state::codec::{Dict, Nd};
 use crate::state::generated::Group;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -25,7 +25,7 @@ fn dict_set(d: &mut Dict<i64, i64>, ix: &mut HashMap<i64, usize>, k: i64, v: i64
     }
 }
 
-fn index_of(d: &Dict<i64, i64>) -> HashMap<i64, usize> {
+pub(crate) fn index_of(d: &Dict<i64, i64>) -> HashMap<i64, usize> {
     d.0.iter().enumerate().map(|(at, (k, _))| (*k, at)).collect()
 }
 
@@ -613,6 +613,31 @@ fn dogs(r: &mut Run, g: &mut Generator, inside: &[bool]) -> Result<()> {
 /// telling and no direct effects: the `group_formed` event is the record of how they learned.
 /// The Python reference harness (tools/phase3/c1_python.py) applies the same rule.
 pub(crate) fn make_aware(r: &mut Run, i: usize, how: &str) -> Result<()> {
+    make_aware_src(r, i, Src::local(perceive::how_code(how)), None)
+}
+
+/// How someone learned, and what the message carried (C4a). Only an official channel (the
+/// broadcast on a TV or radio, the phone alert) or someone who has heard the official word passes
+/// on the evacuation order and the cordon: a dog, a noise or the sight of the dead tells you
+/// something is wrong, not what the authorities said (C3 re-review; before C4a a global timer
+/// gave everyone who became aware the evacuation order).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Src {
+    pub how: i8,
+    pub from: i64,
+    pub evac: bool,
+    pub cordon: bool,
+}
+
+impl Src {
+    pub fn local(how: i8) -> Src {
+        Src { how, from: -1, evac: false, cordon: false }
+    }
+}
+
+/// [`make_aware`] with its source. `g`: the generator for the belief draw of a confirmed alert
+/// (`Know.on_aware`); without one (the fields stage's dog) nobody learns by alert.
+pub(crate) fn make_aware_src(r: &mut Run, i: usize, src: Src, g: Option<&mut crate::rng::Generator>) -> Result<()> {
     let tick = r.snap.sim.tick;
     let told_now = r.told.remove(&i) == Some(tick);
     {
@@ -620,19 +645,27 @@ pub(crate) fn make_aware(r: &mut Run, i: usize, how: &str) -> Result<()> {
         if sim.H.aware.data[i] && !told_now {
             return Ok(());
         }
+        let n = sim.H.n as usize;
         let (alert, cordon) = (sim.alert_tick, sim.cordon_tick);
+        let how_v = sim.aware_how.get_or_insert_with(|| Nd { shape: [n], data: vec![0; n] });
+        // a direct warning in the tick the family told them replaces the hearsay
+        how_v.data[i] = src.how;
+        let from_v = sim.aware_from.get_or_insert_with(|| Nd { shape: [n], data: vec![-1; n] });
+        from_v.data[i] = src.from as i32;
         let h = &mut sim.H;
         h.aware.data[i] = true;
         h.aware_tick.data[i] = tick as i32;
         h.decide_now.data[i] = true;
-        if how == "saw" || how == "dog" {
+        // `saw`: a first-hand witness (what the authorities' first reports count): seen, heard
+        // or warned by the dog, as the engine has it; being told is not witnessing
+        if perceive::firsthand(src.how) {
             sim.saw.data[i] = true;
         }
         h.fear.data[i] = h.fear.data[i].max(3.0);
-        if alert >= 0 {
+        if src.evac && alert >= 0 {
             h.heard_evac.data[i] = true;
         }
-        if cordon >= 0 && tick >= cordon {
+        if src.cordon && cordon >= 0 && tick >= cordon {
             sim.cordon_heard.data[i] = true;
         }
         if h.action.data[i] == A_ROUTINE {
@@ -640,16 +673,36 @@ pub(crate) fn make_aware(r: &mut Run, i: usize, how: &str) -> Result<()> {
         }
     }
     if r.cfg.b("know.enabled")? {
-        // Know.on_aware: anything but a confirmed alert raises them to "something is wrong"
+        // Know.on_aware: a confirmed alert (believed) says the sick are dangerous and a bite turns
+        // you (2); anything else, only that something is wrong (1)
+        let s = &r.snap.sim;
+        let confirmed =
+            s.alert_tick >= 0 && (s.tick - s.alert_tick) as f64 >= r.cfg.f("know.confirm_hours")? * 60.0 / s.dt_min;
+        let mut lv = 1;
+        if src.how == perceive::HOW_ALERT && confirmed {
+            if let Some(g) = g {
+                let bel = 0.35 + 0.6 * (1.0 - f64::from(s.H.independence.data[i]) / 10.0);
+                if g.random() < bel {
+                    lv = 2;
+                }
+            }
+        }
         let k = &mut r.snap.sim.know;
-        if k.level.data[i] < 1 {
-            k.level.data[i] = 1;
+        if k.level.data[i] < lv {
+            if lv >= 2 {
+                k.fight_only.data[i] = false;
+            }
+            k.level.data[i] = lv;
         }
     }
-    family_group(r, i);
+    let how = perceive::how_name(src.how);
+    family_group(r, i, src);
     if r.cfg.s("run.log_decisions")? != "none" && how != "alert" {
         let b = r.snap.sim.H.b.data[i];
         let mut ev = Ev::new("aware").i("a", i as i64).s("how", how);
+        if src.from >= 0 {
+            ev = ev.i("from", src.from);
+        }
         if b >= 0 {
             ev = ev.i("bld", i64::from(b));
         }
@@ -658,23 +711,37 @@ pub(crate) fn make_aware(r: &mut Run, i: usize, how: &str) -> Result<()> {
     Ok(())
 }
 
-/// `Sim._family_group`: family members together in a building band together when one learns.
-fn family_group(r: &mut Run, i: usize) {
+/// `Sim._family_group`: family together in a building band together when one of them learns.
+///
+/// C4a: "family" is the typed ties (`sim.ties`: partners, parents and children, guardians and
+/// wards, grandparents, siblings), not the address: unrelated housemates are not family. On a
+/// start without ties (older or Python-made) kinship is unknown and the household stands in, as
+/// in the engine. Only those who could hear it from them are told: awake, on the same floor. A
+/// sleeper upstairs or a relative across the building is not told by being family; already-aware
+/// kin there join the group. Those told learn that something is wrong, and the official word only
+/// if the one telling them has it.
+fn family_group(r: &mut Run, i: usize, src: Src) {
     let tick = r.snap.sim.tick;
+    let kin = perceive::family_of(r, i);
     let (here, leader, bi) = {
         let h = &r.snap.sim.H;
         if h.group.data[i] >= 0 || h.b.data[i] < 0 {
             return;
         }
         let bi = h.b.data[i];
-        let here: Vec<i64> = h.hh_members[h.hh.data[i] as usize]
-            .iter()
-            .copied()
+        let fi = h.floor.data[i];
+        let mut here: Vec<i64> = std::iter::once(i)
+            .chain(kin.iter().copied())
             .filter(|&m| {
-                let m = m as usize;
-                h.alive.data[m] && h.b.data[m] == bi && h.mode.data[m] == M_INSIDE && h.group.data[m] < 0
+                h.alive.data[m]
+                    && h.b.data[m] == bi
+                    && h.mode.data[m] == M_INSIDE
+                    && h.group.data[m] < 0
+                    && (m == i || h.aware.data[m] || (!h.asleep.data[m] && h.floor.data[m] == fi))
             })
+            .map(|m| m as i64)
             .collect();
+        here.sort_unstable();
         if here.len() < 2 {
             return;
         }
@@ -697,12 +764,27 @@ fn family_group(r: &mut Run, i: usize) {
         }
         (here, leader, i64::from(bi))
     };
+    let (evac, cordon) = {
+        let s = &r.snap.sim;
+        (s.H.heard_evac.data[i], s.cordon_heard.data[i])
+    };
+    let _ = src;
     for &m in &here {
         let m = m as usize;
         if !r.snap.sim.H.aware.data[m] {
             // told by the one who learned: aware from now, without the direct effects
-            r.snap.sim.H.aware.data[m] = true;
-            r.snap.sim.H.aware_tick.data[m] = tick as i32;
+            let s = &mut r.snap.sim;
+            let n = s.H.n as usize;
+            s.H.aware.data[m] = true;
+            s.H.aware_tick.data[m] = tick as i32;
+            s.aware_how.get_or_insert_with(|| Nd { shape: [n], data: vec![0; n] }).data[m] = perceive::HOW_FAMILY;
+            s.aware_from.get_or_insert_with(|| Nd { shape: [n], data: vec![-1; n] }).data[m] = i as i32;
+            if evac {
+                s.H.heard_evac.data[m] = true;
+            }
+            if cordon {
+                s.cordon_heard.data[m] = true;
+            }
             r.told.insert(m, tick);
         }
     }

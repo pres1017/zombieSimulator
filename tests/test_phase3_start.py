@@ -30,6 +30,8 @@ ZSIM = ROOT / "rust" / "target" / "release" / "zsim"
 # depend on the residents (B3b's own population), or deliberately differ (util.rng: Python draws
 # the water operators there; natively B3b.2 hired them)
 DIFFER = {
+    # C4a: the native start records the population's typed relationships; Python's has none
+    "sim.ties",
     "sim.H.age", "sim.H.ammo", "sim.H.asleep", "sim.H.attachment", "sim.H.b", "sim.H.bitten_tick",
     "sim.H.chronic", "sim.H.chronic_days", "sim.H.compassion", "sim.H.dependent", "sim.H.driving",
     "sim.H.farming", "sim.H.firearm", "sim.H.first", "sim.H.fitness", "sim.H.floor", "sim.H.gear",
@@ -84,6 +86,11 @@ def check_world_columns(py, rs):
                 assert np.array_equal(np.asarray(a[k]), np.asarray(b[k])), k
 
 
+def zsfx_fields(p):
+    import zsfx
+    return zsfx.read(p)[0]["fields"]
+
+
 @pytest.mark.parametrize("scenario", ["small", "small-nostrain", "small-off", "small-restore"])
 def test_start_differs_only_where_the_residents_do(tmp_path, scenario):
     py, rs, out = pair(tmp_path, scenario)
@@ -95,7 +102,8 @@ def test_start_differs_only_where_the_residents_do(tmp_path, scenario):
     assert {"sim.H.home", "sim.V.n", "sim.b_occ", "sim.patient_zero"} <= differ
     check_world_columns(py, rs)
     # the start event names another patient zero; any strain event is Python's exactly
-    assert [h["where"] for h in d["header_diffs"]] == ["events[0]"]
+    assert [h["where"] for h in d["header_diffs"] if h["key"] != "fields"] == ["events[0]"]
+    assert set(zsfx_fields(rs)) - set(zsfx_fields(py)) == {"sim.ties"}
     assert out["summary"]["turn_tick"] >= 1
 
 
@@ -108,7 +116,7 @@ def test_small_start_differs_in_exactly_these_fields(tmp_path):
 def test_no_outbreak_start_event_is_pythons(tmp_path):
     py, rs, _ = pair(tmp_path, "small-nooutbreak")
     d = compare_state.compare(py, rs)
-    assert d["header_diffs"] == []
+    assert [h for h in d["header_diffs"] if h["key"] != "fields"] == []
     differ = {f["path"] for f in d["field_diffs"]}
     # nobody infected on either side. Python still names a patient zero who never comes in;
     # natively there is none (-1), as B3b.3's no-outbreak contract says
