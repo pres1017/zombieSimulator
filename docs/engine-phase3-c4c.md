@@ -89,8 +89,10 @@ would make people up to an hour late and would depend on the tick length.
      plan makes them a child's household or backup carer as the child's plan moves the child on
      from a pickup site (a school, a centre, a backup's home), they set off for that site
      (`fetch_child`) if they are settled, mobile, not there already and leave no child alone.
-     Where the child really is, whether the child knows of the outbreak, and who is with them
-     are never read: a carer elsewhere cannot know them. A child with nobody there allowed to
+     The one thing a carer sees is a child in the building where they both are: that child is
+     not collected (a family that stayed home after a missed school run stays together).
+     Otherwise where the child really is, whether the child knows of the outbreak, and who is
+     with them are never read: a carer elsewhere cannot know them. A child with nobody there allowed to
      take them waits (`child_waiting`). Finding a child who is not at the site is for movement.
    - Teachers and center staff never take children home. Only a child's household, or the
      household or backup carer their plan names now (or a tick ago), takes them anywhere, as the

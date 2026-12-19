@@ -781,9 +781,11 @@ fn adult_at(r: &Run, c: &Ctx, o: usize, b: i32) -> bool {
 /// household or backup carer from this tick, as the child's plan moves the child on from a
 /// pickup site (where it put the child until now: a school, a centre, a backup's home). The
 /// carer sets off for that site if they can (settled, mobile, not already there, leaving no
-/// child alone where they are). Where the child really is, whether they know of the outbreak,
-/// whether anyone is with them: none of it is the carer's to know, and none of it is read.
-/// Finding a child who is not at the site is for movement.
+/// child alone where they are). The one thing the carer can see is a child in the building
+/// where they both are: that child is not collected from anywhere. Otherwise, where the child
+/// really is, whether they know of the outbreak, whether anyone is with them: none of it is
+/// the carer's to know, and none of it is read. Finding a child who is not at the site is for
+/// movement.
 fn pickups(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Result<()> {
     let pl = c.pl;
     let tick = c.tick;
@@ -814,9 +816,15 @@ fn pickups(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Result
             continue;
         }
         let (Loc::In(site), w) = (pl.want(k, tick - 1).0, pl.want(k, tick).0) else { continue };
-        if w != Loc::In(site) {
-            due.push((a, site, k));
+        if w == Loc::In(site) {
+            continue;
         }
+        // a child the carer can see, in the building where they both are, is not collected
+        // from anywhere: what they do next is for the child's side (escorts present)
+        if matches!(loc_of(r, a), Some(Loc::In(_))) && loc_of(r, k) == loc_of(r, a) {
+            continue;
+        }
+        due.push((a, site, k));
     }
     due.sort_unstable();
     let mut i = 0;

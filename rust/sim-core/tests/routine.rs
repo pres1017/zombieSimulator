@@ -1062,3 +1062,82 @@ fn a_pickup_does_not_depend_on_the_child() {
     assert!(seen.windows(2).all(|w| w[0] == w[1]), "the carer's choice follows the child's state: {seen:?}");
     assert_eq!(seen[0].0, 17);
 }
+
+/// Children in the carer's building before the tick, by (carer, child), for the pickups a
+/// report logs.
+fn fetched_beside(before: &[i32], tick: &[StageReport]) -> Vec<(i64, i64)> {
+    events(tick, "fetch_child")
+        .iter()
+        .map(|e| (e["a"].as_i64().unwrap(), e["child"].as_i64().unwrap()))
+        .filter(|&(a, k)| before[a as usize] >= 0 && before[a as usize] == before[k as usize])
+        .collect()
+}
+
+/// Review case (round 8): a carer does not leave to collect a child who is with them. Small,
+/// Monday: starting 15:15, 11 is already home with 9 and nobody is collected (no pickup at
+/// all names a child in the carer's building); starting 15:10, 11 is still at school 56 and 9
+/// sets off for them at the 15:15 tick. Both resume exactly. Navarro at 15:15 the same.
+#[test]
+fn a_carer_does_not_collect_a_child_who_is_with_them() {
+    for (hour, at_school) in [(15.25, false), (15.17, true)] {
+        let (snap, native) = start_with(&["run.start_day_of_week=0", &format!("run.start_hour={hour}")]);
+        let k = if at_school { 1 } else { 0 };
+        let before = {
+            let mut r = attached(snap.clone(), &native);
+            run_checked(&mut r, k);
+            r.sim().H.b.data.clone()
+        };
+        let (r, tick) = resumes_exactly(&snap, &native, k);
+        assert_eq!(fetched_beside(&before, &tick), vec![], "{hour}: pickups of children beside their carer");
+        let f = events(&tick, "fetch_child");
+        let nine = f.iter().any(|e| e["a"] == 9 && e["child"] == 11 && e["bld"] == 56);
+        assert_eq!(nine, at_school, "{hour}: 11 at {}, pickup by 9: {nine}", before[11]);
+        assert_eq!(r.sim().H.moving.data[9], at_school, "{hour}: 9 sets off only to collect");
+    }
+}
+
+/// Review case (round 8): a family that stayed home after a missed school run is not collected
+/// at home. Household 441 from Monday 06:30: 1183 has no ride to 47 at tick 15 and everyone
+/// stays at 3485; at tick 105 (the end of school) 1183 does not drive off to collect 1185-1188.
+/// A pickup still goes for the child who is away: from 14:00, with 227 moved home to 1402 beside
+/// 224 after 12 ticks, 224 sets off for 17 and collects only 228. Each resumes exactly.
+#[test]
+fn a_pickup_skips_the_children_at_home() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    let mut r = attached(snap.clone(), &native);
+    let early = run_checked(&mut r, 16);
+    let nr = events(&early, "routine_no_ride");
+    assert!(nr.iter().any(|e| e["a"] == 1183 && e["to"] == 47), "{nr:?}");
+    let (r, tick) = resumes_exactly(&snap, &native, 105);
+    let h = &r.sim().H;
+    for (k, &b) in h.b.data.iter().enumerate().take(1189).skip(1185) {
+        assert_eq!(b, 3485, "{k} at home");
+    }
+    assert_eq!(h.b.data[1183], 3485, "1183 stays home with them");
+    assert!(events(&tick, "fetch_child").iter().all(|e| e["a"] != 1183), "1183 collects children at home");
+
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=14"]);
+    let mut r = attached(snap, &native);
+    run_checked(&mut r, 12);
+    let fx = sim_core::fixture::Fixture::parse(r.snapshot().encode("t").unwrap()).unwrap();
+    let mut s = Snapshot::from_fixture(&fx).unwrap();
+    assert_eq!(s.sim.H.b.data[224], 1402, "224 at home");
+    let (bx, by) = (s.sim.world.b.x.data[1402], s.sim.world.b.y.data[1402]);
+    s.sim.H.b.data[227] = 1402;
+    s.sim.H.x.data[227] = bx;
+    s.sim.H.y.data[227] = by;
+    let occ = (0..s.sim.H.n as usize).filter(|&o| s.sim.H.b.data[o] >= 0).fold(
+        vec![0i32; s.sim.world.n_b as usize],
+        |mut v, o| {
+            v[s.sim.H.b.data[o] as usize] += 1;
+            v
+        },
+    );
+    s.sim.b_occ.data = occ;
+    let (r, tick) = resumes_exactly(&s, &native, 0);
+    let f: Vec<_> = events(&tick, "fetch_child").into_iter().filter(|e| e["a"] == 224).collect();
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0]["child"] == 228 && f[0]["bld"] == 17, "{f:?}");
+    assert_eq!(r.sim().H.target_b.data[224], 17);
+    assert_eq!(r.sim().H.b.data[227], 1402, "227 stays home");
+}
