@@ -83,8 +83,13 @@ would make people up to an hour late and would depend on the tick length.
    - **Waiting for cover.** An adult leaving a building never leaves a child who needs
      supervision there alone, whoever's child it is: their own, one in their care for the shift,
      another family's child waiting to be fetched (at a school, a centre, a neighbour's). Another
-     adult who stays is enough; otherwise they wait (`waits_for_carer`, or `child_waiting` with
-     `stays_for` naming the child when the trip was a school run).
+     adult who stays is enough at a school, a centre or a hospital, where staff supervise. At a
+     home (a house or an apartment block) only an adult of the child's household or a carer
+     their plan names for that day covers them: a neighbour in another apartment never does.
+     Otherwise they take the child along when they may take them and will come back, or they
+     wait (`waits_for_carer`, or `child_waiting` with `stays_for` naming the child when the trip
+     was a school run). A neighbour's child nobody in the building looks after is not theirs to
+     wait for.
    - **Pickups.** The carer decides, from the plan and their own situation only: when their
      plan makes them a child's household or backup carer as the child's plan moves the child on
      from a pickup site (a school, a centre, a backup's home), they set off for that site
@@ -115,11 +120,12 @@ would make people up to an hour late and would depend on the tick length.
 
 ## Tests
 
-- **Rust scenario tests** (`rust/sim-core/tests/routine.rs`, 12). A consistency check runs after
+- **Rust scenario tests** (`rust/sim-core/tests/routine.rs`, 27). A consistency check runs after
   every tick. It covers: one place per person; occupancy equals a recount; a traveler counted at
   neither end; one driver per car, and only the household's own car; passengers ride in their
   adult's car; no car over its seats or without fuel; no child who needs supervision is in a
-  building without an adult. The scenarios:
+  building without an adult (at a home, without an adult of their household or a carer the
+  plan names that day). The scenarios:
   - an ordinary school and work morning: departures at the block times, an adult's target is
     their own plan or a child's, or a fetch;
   - an aware housemate stays while an unaware one goes;
@@ -134,7 +140,10 @@ would make people up to an hour late and would depend on the tick length.
   - review cases: a sibling's destination made unreachable keeps the whole party home (checked
     every tick and across a resume); every car a two-seater, then a three-seater (some exactly
     full, none over, across a resume); no fuel, so nobody drives; aware and immobile children
-    never set off.
+    never set off; neighbours never cover a child at home (small household 1659; Navarro
+    household 3497 with the outbreak, where 9822 takes two-year-old 9827 along on the school
+    run whether or not the neighbours in block 8220 are home); a backup carer at home lets the
+    parent go, an unrelated adult in their place does not.
 - **Command-line tests** (`tests/test_phase3_c4c.py`, 8, in CI): the companion found next to the
   start; a save in another folder refused until its companion is beside it, then resumed
   identically; another start's companion refused at tick zero and mid-run; stages before

@@ -86,9 +86,33 @@ pub struct Plans {
     /// (start minute, child) of every household or backup care link, in either schedule: a
     /// child's carer can only change when one of these begins (or their exception ends)
     handoffs: Vec<(u32, u32)>,
+    /// the buildings that are some household's home (sorted)
+    homes: Vec<i32>,
 }
 
 impl Plans {
+    /// Is `b` someone's home? There, only a child's own household or a carer their plan names
+    /// looks after them; at a school, a centre or a hospital, the staff present do.
+    pub fn is_home(&self, b: i32) -> bool {
+        self.homes.binary_search(&b).is_ok()
+    }
+
+    /// May adult `o` look after child `k` at home at `tick`: of their household, or a carer
+    /// the child's plan names that day (any kind: a backup who had them this afternoon still
+    /// has them until someone collects them).
+    pub fn responsible_for(&self, o: usize, k: usize, tick: i64) -> bool {
+        if self.pop.people[o].household == self.pop.people[k].household {
+            return true;
+        }
+        let day = self.native.week_minute_at(tick) / crate::pop::sched::DAY;
+        let s = self.care_of(k, tick);
+        let lo = s.care.partition_point(|l| l.child < k as u32);
+        s.care[lo..]
+            .iter()
+            .take_while(|l| l.child == k as u32)
+            .any(|l| l.carer == o as u32 && u32::from(l.start) / crate::pop::sched::DAY == day)
+    }
+
     /// Read a companion (`zsim start --native`).
     pub fn read(bytes: Vec<u8>, file: &str) -> Result<Plans> {
         let sha256 = crate::sha256::hex(&bytes);
@@ -114,7 +138,21 @@ impl Plans {
             .collect();
         handoffs.sort_unstable();
         handoffs.dedup();
-        Ok(Plans { pop, week, native, sha256, tickzero_sha256, file: file.to_string(), licensed, backup_of, handoffs })
+        let mut homes: Vec<i32> = pop.households.iter().map(|h| h.home).collect();
+        homes.sort_unstable();
+        homes.dedup();
+        Ok(Plans {
+            pop,
+            week,
+            native,
+            sha256,
+            tickzero_sha256,
+            file: file.to_string(),
+            licensed,
+            backup_of,
+            handoffs,
+            homes,
+        })
     }
 
     /// The weekly plan in force for a person at a tick.
@@ -523,13 +561,30 @@ fn left_alone(r: &Run, c: &Ctx, a: usize, b: i32, party: &[(usize, Loc)]) -> Opt
             ki += 1;
         }
     }
-    if c.adults_in[b as usize] > ad || c.kids_in[b as usize] <= ki {
+    if c.kids_in[b as usize] <= ki {
+        return None;
+    }
+    if c.pl.is_home(b) {
+        // at a home, a child who stays and is looked after now keeps one of their own adults who
+        // stays (a neighbour's child nobody here looks after is not this adult's to wait for)
+        let here = |o: usize| r.snap.sim.H.alive.data[o] && loc_of(r, o) == Some(Loc::In(b)) && !goes(o);
+        return c.inside(b).find(|&k| {
+            here(k) && supervised(c, k) && !looked_after(r, c, k, b, &goes) && looked_after(r, c, k, b, &|_| false)
+        });
+    }
+    if c.adults_in[b as usize] > ad {
         return None;
     }
     // no adult stays and a child does: which one (counts kept as people leave and arrive)
     let here = |o: usize| r.snap.sim.H.alive.data[o] && loc_of(r, o) == Some(Loc::In(b)) && !goes(o);
     debug_assert!(!c.inside(b).any(|o| here(o) && adult_at(r, c, o, b)), "adult count out of step");
     c.inside(b).find(|&o| here(o) && supervised(c, o))
+}
+
+/// At home, is child `k` with an adult who may look after them (their household, or a carer
+/// their plan names) and who is not among those leaving?
+fn looked_after(r: &Run, c: &Ctx, k: usize, b: i32, goes: &dyn Fn(usize) -> bool) -> bool {
+    c.inside(b).any(|o| !goes(o) && o != k && adult_at(r, c, o, b) && c.pl.responsible_for(o, k, c.tick))
 }
 
 fn discharge(r: &mut Run, c: &Ctx, t: &mut Tally) {
@@ -716,8 +771,11 @@ fn child_trip(
 fn party_of(r: &mut Run, c: &Ctx, a: usize, p: usize, b: i32, want: Loc, walk_only: bool) -> Option<Vec<(usize, Loc)>> {
     let pl = c.pl;
     let here = Loc::In(b);
-    // another adult, of any household (staff too), stays with whoever stays
-    let covered = c.adults_in[b as usize] > i32::from(c.is_adult(a));
+    // another adult stays with whoever stays: any adult (staff) at a school or centre; at a
+    // home, one of the child's own adults or a carer their plan names
+    let at_home = pl.is_home(b);
+    let anyone = c.adults_in[b as usize] > i32::from(c.is_adult(a));
+    let covered = |r: &Run, k: usize| if at_home { looked_after(r, c, k, b, &|o| o == a) } else { anyone };
     let a_returns = pl.want(a, c.tick).0 == here;
     // the children here `a` may take places: their household's, the primary child's (whose
     // household or backup carer `a` is), and those in their care; never a child they only
@@ -757,7 +815,7 @@ fn party_of(r: &mut Run, c: &Ctx, a: usize, p: usize, b: i32, want: Loc, walk_on
             }
         }
         // stays here
-        if covered {
+        if covered(r, k) {
             continue;
         }
         if eligible && a_returns {

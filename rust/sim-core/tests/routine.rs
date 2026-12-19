@@ -24,7 +24,12 @@ fn root() -> PathBuf {
 fn start_with(sets: &[&str]) -> (Snapshot, Vec<u8>) {
     let mut sets: Vec<String> = sets.iter().map(|s| s.to_string()).collect();
     sets.push("run.outbreak=false".into());
-    let st = stage::run(&root(), Some(Path::new("configs/small.yaml")), &sets).unwrap();
+    start_from("configs/small.yaml", &sets)
+}
+
+/// A start from `config` with these overrides, and its companion.
+fn start_from(config: &str, sets: &[String]) -> (Snapshot, Vec<u8>) {
+    let st = stage::run(&root(), Some(Path::new(config)), sets).unwrap();
     let cfg = &st.config_after;
     let n = stage::int_of(cfg.path("county.population"), "county.population").unwrap();
     let pop =
@@ -162,18 +167,35 @@ fn consistent_since(r: &mut Run, before: Option<&Before>) {
             assert!(d <= WALK_MAX_M + 0.01, "{p} walks {d:.0} m to {}", h.target_b.data[p]);
         }
     }
-    // the buildings that had an adult in them before the tick
-    let had_adult: Option<BTreeSet<i32>> = before.map(|bf| {
-        (0..n).filter(|&o| h.alive.data[o] && h.age.data[o] >= ADULT && bf.b[o] >= 0).map(|o| bf.b[o]).collect()
-    });
+    // who looks after a child: any adult present at a school, a centre or a hospital; at a
+    // home, an adult of their household or a carer their plan names (never a neighbour)
+    let pl = r.plans().unwrap();
+    let adults_in = |b: &[i32]| -> BTreeMap<i32, Vec<usize>> {
+        let mut m: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
+        for o in 0..n {
+            if h.alive.data[o] && h.age.data[o] >= ADULT && b[o] >= 0 {
+                m.entry(b[o]).or_default().push(o);
+            }
+        }
+        m
+    };
+    let now = adults_in(&h.b.data);
+    let then = before.map(|bf| adults_in(&bf.b));
+    let covered = |m: &BTreeMap<i32, Vec<usize>>, p: usize, b: i32| {
+        m.get(&b).is_some_and(|v| {
+            !pl.is_home(b) || v.iter().any(|&o| (1..=2).any(|d| pl.responsible_for(o, p, tick - d + 1)))
+        })
+    };
     for p in 0..n {
-        if h.alive.data[p] && sup[p] && h.mode.data[p] == 0 && !adults_at.contains(&h.b.data[p]) {
-            let left_this_tick = had_adult.as_ref().is_none_or(|s| s.contains(&h.b.data[p]));
+        let b = h.b.data[p];
+        if h.alive.data[p] && sup[p] && h.mode.data[p] == 0 && !covered(&now, p, b) {
+            let left_this_tick = then.as_ref().is_none_or(|m| covered(m, p, b));
             // alone only when nobody left them: a 12-15-year-old the nights rule now covers,
             // whose adults set off earlier and are still on the road
-            assert!(!left_this_tick && h.age.data[p] >= 12, "child {p} alone in building {}", h.b.data[p]);
+            assert!(!left_this_tick && h.age.data[p] >= 12, "child {p} without their adults in building {b}");
         }
     }
+    let _ = adults_at;
 }
 
 /// Monday 06:30 to 08:30: everyone with a plan away from home sets off when their block begins.
@@ -836,15 +858,26 @@ fn a_shared_destination_measures_each_walker() {
 /// Resume `snap` at `k` ticks: the run to `k + 1` and the resumed one give the same state and
 /// reports for the last tick.
 fn resumes_exactly(snap: &Snapshot, native: &[u8], k: i64) -> (Run, Vec<StageReport>) {
+    resumes_exactly_as(snap, native, k, true)
+}
+
+/// [`resumes_exactly`]; `checked` false skips [`consistent`], for a setup that itself puts a
+/// child somewhere the stage never would (among strangers, to test what a carer elsewhere
+/// cannot know).
+fn resumes_exactly_as(snap: &Snapshot, native: &[u8], k: i64, checked: bool) -> (Run, Vec<StageReport>) {
+    let step = |r: &mut Run, n: i64| if checked { run_checked(r, n) } else { r.run_ticks(n, "routine").unwrap() };
     let mut a = attached(snap.clone(), native);
-    run_checked(&mut a, k);
+    step(&mut a, k);
     let bytes = a.snapshot().encode("t").unwrap();
     let fx = sim_core::fixture::Fixture::parse(bytes).unwrap();
     let mut b = attached(Snapshot::from_fixture(&fx).unwrap(), native);
-    let ra = run_checked(&mut a, 1);
-    let rb = run_checked(&mut b, 1);
+    let ra = step(&mut a, 1);
+    let rb = step(&mut b, 1);
     assert_eq!(ra, rb, "resumed at {k}: reports differ");
-    assert!(a.sim() == b.sim(), "resumed at {k}: state differs");
+    if a.sim() != b.sim() {
+        let (ea, eb) = (a.snapshot().encode("t").unwrap(), b.snapshot().encode("t").unwrap());
+        assert!(ea == eb, "resumed at {k}: state differs");
+    }
     (a, ra)
 }
 
@@ -1052,7 +1085,8 @@ fn a_pickup_does_not_depend_on_the_child() {
                 v
             });
         s.sim.b_occ.data = occ;
-        let (r, tick) = resumes_exactly(&s, &native, 0);
+        // 302 on the island is among strangers (the setup's doing, not the stage's)
+        let (r, tick) = resumes_exactly_as(&s, &native, 0, b != 3778);
         let h = &r.sim().H;
         assert_eq!(h.b.data[302], b, "302 stays where they were put");
         let f: Vec<_> = events(&tick, "fetch_child").into_iter().filter(|e| e["a"] == 300).collect();
@@ -1140,4 +1174,152 @@ fn a_pickup_skips_the_children_at_home() {
     assert!(f[0]["child"] == 228 && f[0]["bld"] == 17, "{f:?}");
     assert_eq!(r.sim().H.target_b.data[224], 17);
     assert_eq!(r.sim().H.b.data[227], 1402, "227 stays home");
+}
+
+/// Put `p` inside `b` (at its centre) and recount occupancy: a test's own setup.
+fn place(s: &mut Snapshot, p: usize, b: i32) {
+    s.sim.H.b.data[p] = b;
+    s.sim.H.mode.data[p] = 0;
+    s.sim.H.moving.data[p] = false;
+    s.sim.H.x.data[p] = s.sim.world.b.x.data[b as usize];
+    s.sim.H.y.data[p] = s.sim.world.b.y.data[b as usize];
+    let h = &s.sim.H;
+    let occ = (0..h.n as usize).filter(|&o| h.b.data[o] >= 0).fold(vec![0i32; s.sim.world.n_b as usize], |mut v, o| {
+        v[h.b.data[o] as usize] += 1;
+        v
+    });
+    s.sim.b_occ.data = occ;
+}
+
+fn save_after(r: &mut Run) -> Snapshot {
+    let fx = sim_core::fixture::Fixture::parse(r.snapshot().encode("t").unwrap()).unwrap();
+    Snapshot::from_fixture(&fx).unwrap()
+}
+
+/// Review case (round 9): at home, a child is looked after by their own household or a carer
+/// their plan names, never by a neighbour in another apartment. Small, Monday 06:30, household
+/// 1659: at tick 42, after 4592's no-ride to childcare 59, the three children at 65 are not left
+/// without one of their adults (`consistent` after every tick); the resume before is exact.
+#[test]
+fn a_neighbour_does_not_look_after_a_child() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    let (r, _) = resumes_exactly(&snap, &native, 42);
+    let pl = r.plans().unwrap();
+    let h = &r.sim().H;
+    let kids: Vec<usize> =
+        pl.pop.households[1659].members.iter().map(|&m| m as usize).filter(|&k| h.age.data[k] < 12).collect();
+    for &k in &kids {
+        if h.b.data[k] == 65 {
+            let ours = (0..h.n as usize)
+                .any(|o| h.age.data[o] >= ADULT && h.b.data[o] == 65 && pl.responsible_for(o, k, r.sim().tick - 1));
+            assert!(ours, "{k} at 65 without their adults");
+        }
+    }
+}
+
+/// Review case (round 9): the parent of a child who stays home may leave them with the backup
+/// carer the plan names, but not with an unrelated adult. A household whose adult leaves home
+/// while a child with a backup that day stays; in the save before, the other adults are moved
+/// out and the backup (or, as the control, an unrelated adult) is put in the home. With the
+/// backup the parent sets off; with the stranger they wait for a carer. Resumes are exact.
+#[test]
+fn a_backup_at_home_lets_the_parent_go() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    let r = attached(snap.clone(), &native);
+    let pl = r.plans().unwrap();
+    let h = &r.sim().H;
+    let sp = SchedProfile::default();
+    // (tick, parent, child, backup, home)
+    let mut found = None;
+    'search: for t in 1..7 * 96i64 {
+        let m = pl.native.week_minute_at(t);
+        for hh in &pl.pop.households {
+            let home = hh.home;
+            let mem: Vec<usize> = hh.members.iter().map(|&m| m as usize).collect();
+            if mem.iter().any(|&x| h.patient.data[x]) {
+                continue;
+            }
+            for &k in &mem {
+                if !sched::needs_supervision(&sp, pl.pop.people[k].age, m) || pl.want(k, t).0 != Loc::In(home) {
+                    continue;
+                }
+                let day = m / sched::DAY;
+                let s = pl.care_of(k, t);
+                let backup = s.care.iter().find(|l| {
+                    l.child == k as u32 && l.kind == sched::CareKind::Backup && u32::from(l.start) / sched::DAY == day
+                });
+                let Some(bk) = backup.map(|l| l.carer as usize).filter(|b| !mem.contains(b)) else { continue };
+                let parent = mem.iter().copied().find(|&a| {
+                    pl.pop.people[a].age >= 18
+                        && pl.want(a, t - 1).0 == Loc::In(home)
+                        && matches!(pl.want(a, t).0, Loc::In(b) if b != home)
+                });
+                if let Some(a) = parent {
+                    found = Some((t, a, k, bk, home, mem.clone()));
+                    break 'search;
+                }
+            }
+        }
+    }
+    let (t, a, k, bk, home, mem) = found.expect("a parent leaving a child who has a backup that day");
+    let stranger = (0..h.n as usize)
+        .find(|&o| h.age.data[o] >= ADULT && !mem.contains(&o) && !pl.responsible_for(o, k, t) && o != bk)
+        .unwrap();
+    let mut base = attached(snap, &native);
+    base.run_ticks(t, "routine").unwrap();
+    let saved = save_after(&mut base);
+    for (who, goes) in [(bk, true), (stranger, false)] {
+        let mut s = saved.clone();
+        let away = if home == 0 { 1 } else { 0 };
+        for &o in &mem {
+            let there = if o != a && s.sim.H.age.data[o] >= ADULT { away } else { home };
+            place(&mut s, o, there);
+        }
+        if !goes {
+            // the backup may live in the same block: out with them for the control
+            place(&mut s, bk, away);
+        }
+        place(&mut s, who, home);
+        let (r, tick) = resumes_exactly_as(&s, &native, 0, false);
+        let h = &r.sim().H;
+        assert_eq!(h.b.data[k], home, "{k} stays home");
+        assert_eq!(h.moving.data[a], goes, "parent {a} with {who} at home (backup {bk}): sets off {goes}");
+        if !goes {
+            let w = events(&tick, "waits_for_carer");
+            assert!(w.iter().any(|e| e["a"] == a as i64 && e["bld"] == home), "{w:?}");
+        }
+    }
+}
+
+/// Review case (round 9) on Navarro, with the outbreak: at 07:45 (tick 15) guardian 9822 takes
+/// 9825 and 9826 to school 122 and does not leave two-year-old 9827 alone in apartment block
+/// 8220 with the neighbours downstairs; with those neighbours moved out of the block, the same
+/// choice. Each resumes exactly.
+#[test]
+fn navarro_neighbours_do_not_look_after_a_toddler() {
+    let sets: Vec<String> = MONDAY_0630.iter().map(|s| s.to_string()).collect();
+    let (snap, native) = start_from("configs/navarro.yaml", &sets);
+    let mut r = attached(snap, &native);
+    r.run_ticks(15, "routine").unwrap();
+    let saved = save_after(&mut r);
+    let mut seen = vec![];
+    for moved in [false, true] {
+        let mut s = saved.clone();
+        if moved {
+            for o in [2161usize, 42391, 42392] {
+                place(&mut s, o, 8221);
+            }
+        }
+        let (r, _) = resumes_exactly_as(&s, &native, 0, !moved);
+        let h = &r.sim().H;
+        let act = &r.sim().actions;
+        let with = h.b.data[9827] == 8220
+            && (0..h.n as usize).any(|o| {
+                h.b.data[o] == 8220 && h.age.data[o] >= ADULT && r.plans().unwrap().responsible_for(o, 9827, 15)
+            });
+        let along = h.moving.data[9827] && act.tow.data[9827] == 9822;
+        assert!(with || along, "neighbours moved {moved}: 9827 left at 8220 without their adults");
+        seen.push((h.moving.data[9822], h.target_b.data[9822], along, h.b.data[9827]));
+    }
+    assert_eq!(seen[0], seen[1], "the neighbours decide nothing");
 }
