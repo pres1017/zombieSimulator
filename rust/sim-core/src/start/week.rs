@@ -134,8 +134,10 @@ impl Native {
     }
 
     /// The stay a person is in at a tick, if any.
+    /// The stays are sorted by person, then admission ([`super::stays`]; checked on decode).
     pub fn stay_at(&self, person: u32, tick: i64) -> Option<&Stay> {
-        self.stays.iter().find(|s| s.person == person && s.admitted <= tick && tick < s.discharged)
+        let lo = self.stays.partition_point(|s| s.person < person);
+        self.stays[lo..].iter().take_while(|s| s.person == person).find(|s| s.admitted <= tick && tick < s.discharged)
     }
 
     /// Where the plans put a person at a tick (`week`: the start-week schedule, the cast's).

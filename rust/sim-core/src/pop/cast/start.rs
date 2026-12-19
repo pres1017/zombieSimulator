@@ -105,7 +105,7 @@ pub fn admit(
 
 /// Is `a` asleep at home at this minute of the week? Adults between 22:30 and 6:00, children
 /// under 8 from 20:00 to 7:00, and night-shift workers home between 8:00 and 15:00 after a shift.
-fn sleeps_at_home(age: u16, plan: &sched::Plan, minute: u32) -> bool {
+pub fn sleeps_at_home(age: u16, plan: &sched::Plan, minute: u32) -> bool {
     let m = minute % DAY;
     if age < 8 && !(420..1200).contains(&m) {
         return true;
