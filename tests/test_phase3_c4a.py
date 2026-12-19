@@ -361,36 +361,95 @@ def two_alone(s, k=2):
     return [int(i) for i in np.flatnonzero(ok)[:k]]
 
 
+def far_alone(s, p, k=1, dmin=600.0):
+    """Others at home alone, far from p."""
+    H = s.H
+    ok = H.alive & (H.mode == M_INSIDE) & (H.b == H.home) & ~H.dependent & (H.floor == 0)
+    ok &= s.b_occ[np.maximum(H.b, 0)] == 1
+    ok &= np.hypot(H.x - H.x[p], H.y - H.y[p]) > dmin
+    return [int(i) for i in np.flatnonzero(ok)[:k]]
+
+
 @pytest.mark.parametrize("phones", [True, False])
 def test_aware_first_still_gets_the_order_by_phone(zsim, start, tmp_path, phones):
-    """Two people at home alone: no power, no radio, the alert and the cordon out. One was already
-    warned by their dog before the alert; the other knows nothing. With the phone network up both
-    get the order and the cordon from the phone alert; the dog stays how the first learned. With the
-    network down, neither gets them. Saved after the first delivery and resumed: the same run."""
+    """No power anywhere (the grid is down, so the tick's utility pass cannot bring it back), no
+    radios. The dead gather outside a house with a dog and someone at home alone: at tick 1 the dog
+    warns them (a real warning, no alert yet: aware by dog, no order). Someone else, far away,
+    knows nothing. Then the alert and the cordon go out. With the phone network up, both get both
+    orders by the phone alert, and the dog stays how the first one learned; with the network gone,
+    neither gets them. Saved on the tick the order arrives and resumed: the same run."""
     s = load(start)
-    d, u = two_alone(s)
-    vals = {"sim.util.b_power": False, "sim.H.radio": 0, "sim.world.b.dogs": 0, "sim.alert_tick": 0,
-            "sim.cordon_tick": 0, "sim.traffic.cordon": True, **place(s, d, int(s.H.b[d])),
-            **place(s, u, int(s.H.b[u])), f"sim.H.aware@[{d}]": True, f"sim.H.aware_tick@[{d}]": 0,
-            f"sim.saw@[{d}]": True}
+    d = alone(s)
+    u = far_alone(s, d)[0]
+    b = int(s.H.b[d])
+    x, y = c3.bxy(s, b)
+    zx, zy = c3.around(x, y, 4, 40, 5)
+    inp = patch(start, tmp_path / "in.zsfx", {
+        "sim.util.grid_up": False, "sim.util.b_power": False, "sim.H.radio": 0, "sim.world.b.dogs": 0,
+        f"sim.world.b.dogs@[{b}]": 1, **place(s, d, b), **place(s, u, int(s.H.b[u])),
+        **c3.zpatch([{"x": zx, "y": zy, "state": c3.Z_IDLE}])})
+    step(zsim, inp, 2, tmp_path / "t2.zsfx")
+    s2 = load(tmp_path / "t2.zsfx")
+    assert s2.H.aware[d] and s2.aware_how[d] == HOW["dog"] and s2.H.aware_tick[d] == 1
+    assert not s2.H.heard_evac[d] and not s2.cordon_heard[d] and not s2.H.aware[u]
+    more = {"sim.alert_tick": 2, "sim.cordon_tick": 2}
     if not phones:
-        vals.update({"sim.util.grid_up": False, "sim.util.grid_down_tick": -100})
-    # the dog's warning is the patch (aware, first-hand): a start has no evidence fields to set yet
-    inp = patch(start, tmp_path / "in.zsfx", vals)
-    out = step(zsim, inp, 24, tmp_path / "out.zsfx", "--trace-resident", d)
+        more["sim.util.grid_down_tick"] = -100
+    inp = patch(tmp_path / "t2.zsfx", tmp_path / "alert.zsfx", more)
+    out = step(zsim, inp, 22, tmp_path / "out.zsfx", "--trace-resident", d)
     o = load(tmp_path / "out.zsfx")
-    invariants(o, [d])
+    invariants(o)
     for p in (d, u):
         assert bool(o.H.heard_evac[p]) == phones and bool(o.cordon_heard[p]) == phones, (p, phones)
         if phones:
             assert o.evac_how[p] == HOW["alert"] and o.cordon_how[p] == HOW["alert"]
-    assert o.H.aware_tick[d] == 0 and o.aware_how[d] == HOW["unknown"]     # the first record is kept
+    assert o.aware_how[d] == HOW["dog"] and o.H.aware_tick[d] == 1     # the first record is kept
     if phones:
         tr = out["resident_trace"]
-        k = next(e["tick"] for e in tr if e["heard_evac"])
-        step(zsim, inp, k + 1, tmp_path / "a.zsfx")
-        step(zsim, tmp_path / "a.zsfx", 24 - k - 1, tmp_path / "b.zsfx")
+        k = next(e["tick"] for e in tr if e["heard_evac"]) - 2 + 1     # ticks run from 2 to the arrival
+        step(zsim, inp, k, tmp_path / "a.zsfx")
+        step(zsim, tmp_path / "a.zsfx", 22 - k, tmp_path / "b.zsfx")
         assert same(tmp_path / "b.zsfx", tmp_path / "out.zsfx")
+
+
+LIFT = 4
+
+
+@pytest.mark.parametrize("radio_from", [0, LIFT, LIFT + 2])
+def test_a_lifted_cordon_is_no_longer_announced(zsim, start, tmp_path, radio_from):
+    """At home alone, no grid, no phones; the alert and the cordon at tick 0, the cordon lifted at
+    tick LIFT. A battery radio from tick `radio_from` (a resumed run patched then). Before the lift
+    the broadcast carries the cordon; from the tick it is lifted it no longer does, and a receipt
+    taken before stays. The evacuation order comes through either way."""
+    s = load(start)
+    p = alone(s)
+    inp = patch(start, tmp_path / "in.zsfx", {
+        **NO_CHANNEL, "sim.alert_tick": 0, "sim.cordon_tick": 0, "sim.cordon_end_tick": LIFT,
+        "sim.radio_off_tick": 9999, **place(s, p, int(s.H.b[p]))})
+    total = 16
+    if radio_from:
+        step(zsim, inp, radio_from, tmp_path / "pre.zsfx")
+        pre = load(tmp_path / "pre.zsfx")
+        assert not pre.H.aware[p] and pre.traffic.cordon == (radio_from <= LIFT)   # lifted in the world update of tick LIFT
+        src = tmp_path / "pre.zsfx"
+    else:
+        src = inp
+    on = patch(src, tmp_path / "on.zsfx", {f"sim.H.radio@[{p}]": 1})
+    out = step(zsim, on, total - radio_from, tmp_path / "out.zsfx", "--trace-resident", p)
+    o = load(tmp_path / "out.zsfx")
+    invariants(o)
+    assert not o.traffic.cordon
+    tr = out["resident_trace"]
+    assert o.H.heard_evac[p] and o.evac_how[p] == HOW["alert"]
+    if radio_from < LIFT:
+        got = next(e["tick"] for e in tr if e["cordon_heard"])
+        assert got < LIFT and o.cordon_heard[p] and o.cordon_how[p] == HOW["alert"]      # kept after the lift
+    else:
+        assert not any(e["cordon_heard"] for e in tr) and not o.cordon_heard[p]
+    # resumed in the middle: the same
+    step(zsim, on, 3, tmp_path / "a.zsfx")
+    step(zsim, tmp_path / "a.zsfx", total - radio_from - 3, tmp_path / "b.zsfx")
+    assert same(tmp_path / "b.zsfx", tmp_path / "out.zsfx")
 
 
 def test_a_turn_elsewhere_does_not_stop_the_county(zsim, start, tmp_path):

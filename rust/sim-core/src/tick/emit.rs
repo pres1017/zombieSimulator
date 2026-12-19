@@ -639,11 +639,17 @@ impl Src {
 /// force) is learned, with a receipt of how and from whom (`sim.evac_how`/`evac_from`,
 /// `sim.cordon_how`/`cordon_from`). An order they already have keeps its first receipt. Returns
 /// what was new.
+///
+/// The cordon from the official channel only while it is in force (`traffic.cordon`, after this
+/// tick's world update). From a person (told, phone, family) it is what that person heard, and
+/// can be stale: someone who heard of the cordon before it was lifted may still pass it on, and
+/// the receipt says it came from them, not from the authorities.
 pub(crate) fn learn_orders(r: &mut Run, i: usize, src: Src) -> (bool, bool) {
     let s = &mut r.snap.sim;
     let n = s.H.n as usize;
     let evac = src.evac && s.alert_tick >= 0 && !s.H.heard_evac.data[i];
-    let cordon = src.cordon && s.cordon_tick >= 0 && s.tick >= s.cordon_tick && !s.cordon_heard.data[i];
+    let in_force = if src.from < 0 { s.traffic.cordon } else { s.cordon_tick >= 0 && s.tick >= s.cordon_tick };
+    let cordon = src.cordon && in_force && !s.cordon_heard.data[i];
     if evac {
         s.H.heard_evac.data[i] = true;
         s.evac_how.get_or_insert_with(|| Nd { shape: [n], data: vec![0; n] }).data[i] = src.how;

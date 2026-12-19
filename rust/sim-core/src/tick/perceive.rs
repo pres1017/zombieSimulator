@@ -294,10 +294,9 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
     if alert >= 0 {
         // the alert: a TV or radio (0.5 a tick), or only the phone alert (0.3); with neither,
         // nothing (they hear it later from someone who has)
-        let cordon_on = {
-            let s = &r.snap.sim;
-            s.cordon_tick >= 0 && tick >= s.cordon_tick
-        };
+        // the cordon as it stands after this tick's world update: once lifted, no channel
+        // announces it any more (a receipt from before stays)
+        let cordon_on = r.snap.sim.traffic.cordon;
         // reaching anyone awake who is missing an order in force: the unaware, and the aware who
         // learned of the danger some other way (a dog, a noise) and have not had the word yet
         let mut heard = vec![];

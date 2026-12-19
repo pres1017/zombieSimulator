@@ -42,6 +42,11 @@ plausibly have seen, heard or been told?*
    - An aware listener can get each order they lack from someone on the floor who has it, with a
      separate draw for each order.
 
+   The official channel announces the cordon only while it is in force: once the world update has
+   lifted it, the alert and the station stop carrying it. A receipt taken earlier stays. A person
+   who heard of the cordon may still pass it on after the lift; that receipt names them, not the
+   authorities, so stale hearsay stays distinguishable from an official broadcast.
+
    The shared awareness path used to grant these orders from the global timers. Now a dog, a
    noise, a sighting or the global timer alone gives no order. Isolated residents with no
    channel learn nothing official until a credible contact reaches them.
@@ -98,7 +103,7 @@ rotate deterministically with the tick, so low ids are no longer always first.
 The Python comparisons now ignore only the family-group bookkeeping in `sim.social` (`groups`,
 `next_gid`, `joined`). Trust, bonds and the other social fields are compared again.
 
-- New Rust scenarios in `tests/test_phase3_c4a.py` (14 tests, in CI).
+- New Rust scenarios in `tests/test_phase3_c4a.py` (17 tests, in CI).
 - Review fixes added:
   - aware first (dog), still gets the order by phone; with the network down, neither gets it;
     resume across the delivery;
