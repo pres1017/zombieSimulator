@@ -655,7 +655,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
             knows: Dict(vec![]),
             r#where: Dict(vec![]),
         },
-        refuge: g::Refuge { places: Dict(vec![]), heard: nd(n, false), named: false },
+        refuge: g::Refuge { places: Dict(vec![]), heard: nd(n, false), named: false, news: None },
         interiors: g::Interiors {
             h: nd(n, -1),
             z: nd(zcap, -1),

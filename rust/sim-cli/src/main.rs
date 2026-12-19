@@ -847,7 +847,7 @@ fn cmd_start(args: &[String]) -> Result<u8, String> {
     Ok(if bad.is_empty() && sbad.is_empty() && cbad.is_empty() && zbad.is_empty() && roundtrip { 0 } else { 1 })
 }
 
-/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead|perceive] [--quiet]`: the
+/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead|perceive|refuge] [--quiet]`: the
 /// stage harness. Runs the ported stages of `Sim.step` in order up to `--through` (default
 /// `world`, C1: the scratch reset and `_world_events`; `fields`, C2: also `_emit` and the sound,
 /// light and moan fields; `undead`, C3: also the dead, the wall sweep, specials, the recount,
@@ -935,6 +935,13 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
             let ts = Instant::now();
             rs.push(run.perceive_stage().map_err(|e| e.to_string())?);
             stage_s[3] += ts.elapsed().as_secs_f64();
+        }
+        if k >= 4 {
+            let ts = Instant::now();
+            rs.push(run.refuge_stage().map_err(|e| e.to_string())?);
+            stage_s[4] += ts.elapsed().as_secs_f64();
+        }
+        if k >= 3 {
             if let Some(p) = trace_r {
                 rtraces.push(run.person_trace(p));
             }
@@ -958,6 +965,12 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     v.insert("partial_ticks_total".into(), json!(run.partial_total()));
     // work left for a later milestone (deferred actions), since tick zero
     v.insert("deferred_work".into(), json!(run.deferred));
+    if let Some((t, secs, c)) = run.refuge_naming {
+        v.insert(
+            "refuge_naming".into(),
+            json!({"tick": t, "ms": secs * 1000.0, "candidates": c.candidates, "people_checked": c.people_checked}),
+        );
+    }
     v.insert("stages".into(), json!(&tick::STAGES[..=k]));
     let st: Map<String, Value> =
         tick::STAGES[..=k].iter().zip(&stage_s).map(|(n, s)| (n.to_string(), json!(s))).collect();

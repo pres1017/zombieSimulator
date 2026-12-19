@@ -438,6 +438,7 @@ mod tuples {
     tuple_codec!(0 A, 1 B, 2 C, 3 D);
     tuple_codec!(0 A, 1 B, 2 C, 3 D, 4 E);
     tuple_codec!(0 A, 1 B, 2 C, 3 D, 4 E, 5 F);
+    tuple_codec!(0 A, 1 B, 2 C, 3 D, 4 E, 5 F, 6 G);
 }
 
 /// Decode a struct key's values: all n, or (optional key) the present ones with their presence.

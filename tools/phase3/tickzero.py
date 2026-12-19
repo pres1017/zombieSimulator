@@ -722,7 +722,8 @@ def inventory_preamble(path=INVENTORY) -> str:
 # gen_rust_state.py) proves each hash is this inventory changed back. Any other hash is refused, and
 # files are always written with the current hash.
 _C4A_ADDED = ("sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how",
-              "sim.cordon_from")
+              "sim.cordon_from") + ("sim.refuge.news",)
+_C4B_ADDED = ("sim.refuge.news",)
 _C3_ALIASED = {"sim.z_near": "sim.z_cnt3", "sim.z_far": "sim.z_cnt3"}
 PREVIOUS_HASHES: dict[str, dict] = {
     # before C2 (PR #13): the dog warning's weekly log and the group join times; then C3's
@@ -734,6 +735,8 @@ PREVIOUS_HASHES: dict[str, dict] = {
         "added": ("sim.b_scent_tick", "sim._swept") + _C4A_ADDED, "aliased": _C3_ALIASED},
     # C3 (PR #14), before C4a: typed relationships and each person's evidence (native only)
     "9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1": {"added": _C4A_ADDED, "aliased": {}},
+    # C4a (PR #16), before C4b: what each resident has heard about each refuge (native only)
+    "636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be": {"added": _C4B_ADDED, "aliased": {}},
 }
 
 

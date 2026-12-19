@@ -6,7 +6,8 @@
 //! floodlights.
 
 use super::field::{self, Louds};
-use super::{perceive, Ev, Run};
+pub(crate) use super::Ev;
+use super::{perceive, Run};
 use crate::error::Result;
 use crate::rng::Generator;
 use crate::state::codec::{Dict, Nd};

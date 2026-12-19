@@ -589,6 +589,7 @@ sim.refuge.sim	alias	always	alias<sim>
 sim.refuge.places	stored	always	dict<int,struct<kind:str,name:str,t:int,open:bool,fell:int,before:set<int>,arrived:set<int>,turned:list<int>,peak:int,toll:bool,at_fall?:set<int>>>				fell -1 = has not fallen	Refuge.__init__: {} (filled by _name after the alert)	roundtrip	named refuge building -> its record (hospital/shelter, who came, fall)
 sim.refuge.heard	stored	always	nd<b1,1>	[sim.H.n]		flag		Refuge.__init__: zeros	roundtrip	has heard where to go
 sim.refuge.named	stored	always	bool			flag		Refuge.__init__: False	roundtrip	the broadcast has named the refuges
+sim.refuge.news	stored	cond:lazy	tuple<nd<i4,1>,nd<i4,1>,nd<i1,1>,nd<i4,1>,nd<i4,1>,nd<i1,1>,nd<i4,1>>			per report: person, refuge building, status (1 open, 2 closed, 3 fell), as_of tick, heard tick, how (tick::perceive::HOW_*), from person (-1 none)	absent = nobody has heard of a refuge in a native run (or a pre-C4b state: sim.refuge.heard without specifics)	Rust refuge stage (C4b): the first time anyone hears of a refuge	roundtrip	native only: what each resident has heard about each named refuge, from whom and when; one row per (person, refuge), sorted; the latest report by as_of
 sim.interiors	object	always	obj<zombiesim.rooms.Interiors>							
 sim.interiors.sim	alias	always	alias<sim>							
 sim.interiors.h	stored	always	nd<i2,1>	[sim.H.n]		room index	-1 = not inside	Interiors.__init__: full -1	roundtrip	room of each person on their floor
