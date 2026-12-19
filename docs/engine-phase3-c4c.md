@@ -74,13 +74,17 @@ would make people up to an hour late and would depend on the tick length.
      - A lone traveler can instead take a free seat with a household member driving off from the
        same building this tick.
      - On foot, at the slowest member's pace, only if everyone can walk and every member's own
-       walk (a child going on to their own place included) is within 5 km. A short hop under
+       walk, measured from where they stand (a child going on to their own place, or sharing
+       the adult's, included), is within 5 km. A short hop under
        150 m also needs everyone able to walk. When only a sibling's onward place is too far, the
        trip is tried once more without that sibling, who stays with an adult (or everyone waits).
      - Otherwise nobody goes and `routine_no_ride` is logged (`too_far_to_walk` or
        `cannot_walk`).
-   - **Waiting for cover.** An adult going on elsewhere never leaves a child alone. They wait
-     (`waits_for_carer`).
+   - **Waiting for cover.** An adult leaving a building never leaves a child who needs
+     supervision there alone, whoever's child it is: their own, one in their care for the shift,
+     another family's child waiting to be fetched (at a school, a centre, a neighbour's). Another
+     adult who stays is enough; otherwise they wait (`waits_for_carer`, or `child_waiting` with
+     `stays_for` naming the child when the trip was a school run).
    - **Fetching.** A child with no adult there is fetched by the household or backup carer named
      on the plan (`fetch_child`), unless that would leave another child alone.
    - Teachers and center staff never take children home.

@@ -74,6 +74,22 @@ const ADULT: i16 = 18;
 /// household, one driver per car; a passenger rides in the car of the adult they travel with;
 /// no child who needs supervision is somewhere without an adult.
 fn consistent(r: &mut Run) {
+    consistent_since(r, None)
+}
+
+/// Where everyone was before a tick: who was on a routine trip, and in which building.
+struct Before {
+    traveling: Vec<bool>,
+    b: Vec<i32>,
+}
+
+/// [`consistent`], given where everyone was before this tick. With no movement stage, trips
+/// never end: a teenager who left by day with an older sibling is still on the road at 21:00,
+/// and a parent who left at 07:00 is not home when the nights rule starts to want an adult
+/// with their 13-year-old. What the routine stage answers for is that nobody *leaves* a child
+/// alone and no trip *starts* without the adult it needs; under-12s need an adult at any time,
+/// so for them both checks hold whatever the tick.
+fn consistent_since(r: &mut Run, before: Option<&Before>) {
     let plans_hh: Vec<u32> = r.plans().unwrap().pop.people.iter().map(|p| p.household).collect();
     let tick = r.sim().tick;
     let sup: Vec<bool> = {
@@ -109,7 +125,8 @@ fn consistent(r: &mut Run) {
             if tow >= 0 {
                 let a = tow as usize;
                 assert!(h.moving.data[a] && s.actions.commute.data[a], "{p} travels with {a}, who is not traveling");
-                assert!(h.age.data[a] >= ADULT || !sup[p], "{p} travels with {a}, not an adult");
+                let new = before.is_none_or(|b| !b.traveling[p]) || h.age.data[p] < 12;
+                assert!(h.age.data[a] >= ADULT || !sup[p] || !new, "{p} travels with {a}, not an adult");
                 assert_eq!(v, h.rode.data[a], "{p} rides in another vehicle than {a}");
             } else if v >= 0 {
                 assert_eq!(s.V.hh.data[v as usize], plans_hh[p] as i32, "{p} drives another household's car");
@@ -145,9 +162,16 @@ fn consistent(r: &mut Run) {
             assert!(d <= WALK_MAX_M + 0.01, "{p} walks {d:.0} m to {}", h.target_b.data[p]);
         }
     }
+    // the buildings that had an adult in them before the tick
+    let had_adult: Option<BTreeSet<i32>> = before.map(|bf| {
+        (0..n).filter(|&o| h.alive.data[o] && h.age.data[o] >= ADULT && bf.b[o] >= 0).map(|o| bf.b[o]).collect()
+    });
     for p in 0..n {
-        if h.alive.data[p] && sup[p] && h.mode.data[p] == 0 {
-            assert!(adults_at.contains(&h.b.data[p]), "child {p} alone in building {}", h.b.data[p]);
+        if h.alive.data[p] && sup[p] && h.mode.data[p] == 0 && !adults_at.contains(&h.b.data[p]) {
+            let left_this_tick = had_adult.as_ref().is_none_or(|s| s.contains(&h.b.data[p]));
+            // alone only when nobody left them: a 12-15-year-old the nights rule now covers,
+            // whose adults set off earlier and are still on the road
+            assert!(!left_this_tick && h.age.data[p] >= 12, "child {p} alone in building {}", h.b.data[p]);
         }
     }
 }
@@ -445,8 +469,16 @@ fn plans_must_belong_to_the_run() {
 fn run_checked(r: &mut Run, ticks: i64) -> Vec<StageReport> {
     let mut reps = vec![];
     for _ in 0..ticks {
+        let before = {
+            let s = r.sim();
+            let n = s.H.n as usize;
+            Before {
+                traveling: (0..n).map(|p| s.H.moving.data[p] && s.actions.commute.data[p]).collect(),
+                b: s.H.b.data.clone(),
+            }
+        };
         reps.extend(r.run_ticks(1, "routine").unwrap());
-        consistent(r);
+        consistent_since(r, Some(&before));
     }
     reps
 }
@@ -732,4 +764,71 @@ fn the_reviewed_household_does_not_walk_its_children_away() {
     let tick6: Vec<StageReport> = reps.into_iter().filter(|x| x.tick == 6).collect();
     let no_ride = events(&tick6, "routine_no_ride");
     assert!(no_ride.iter().any(|e| e["a"] == 5987 && e["to"] == 56), "{no_ride:?}");
+}
+
+/// Review case (round 4): nobody leaves a child who needs supervision without an adult, whoever's
+/// child it is (a backup carer's charges, a child waiting at school for a parent). A whole day
+/// from 06:30 and from 14:00, checked after every tick (`consistent`), and a resume halfway gives
+/// the same state and reports. The reviewed children by name: 894 at 1445 (tick 13), 1686-1687
+/// at 884 (tick 24), and the schools 17, 40 and 50 at the end of the day (tick 54).
+#[test]
+fn no_child_is_left_without_an_adult_all_day() {
+    for start in [MONDAY_0630, ["run.start_day_of_week=0", "run.start_hour=14"]] {
+        let (snap, native) = start_with(&start);
+        let mut a = attached(snap.clone(), &native);
+        let ra = run_checked(&mut a, 288);
+        let mut b = attached(snap, &native);
+        let mut rb = run_checked(&mut b, 144);
+        let bytes = b.snapshot().encode("t").unwrap();
+        let fx = sim_core::fixture::Fixture::parse(bytes).unwrap();
+        let mut c = attached(Snapshot::from_fixture(&fx).unwrap(), &native);
+        rb.extend(run_checked(&mut c, 144));
+        assert!(c.sim() == a.sim(), "{start:?}: resumed state differs");
+        assert_eq!(ra, rb, "{start:?}");
+    }
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=14"]);
+    let mut r = attached(snap, &native);
+    for tick in 0..56 {
+        run_checked(&mut r, 1);
+        let h = &r.sim().H;
+        let adult_in =
+            |b: i32| (0..h.n as usize).any(|o| h.alive.data[o] && h.age.data[o] >= ADULT && h.b.data[o] == b);
+        for (k, b) in [(894usize, 1445), (1686, 884), (1687, 884)] {
+            if h.b.data[k] == b {
+                assert!(adult_in(b), "tick {tick}: child {k} alone in {b}");
+            }
+        }
+        for b in [17, 40, 50] {
+            let kids = (0..h.n as usize).filter(|&o| h.alive.data[o] && h.age.data[o] < 12 && h.b.data[o] == b).count();
+            assert!(kids == 0 || adult_in(b), "tick {tick}: {kids} children alone in {b}");
+        }
+    }
+}
+
+/// Review case (round 4): a child sharing the adult's destination walks from where they stand.
+/// Building 47 put 4,999 m east of adult 323 (the child, a few metres away, is farther than
+/// 5 km): nobody in the party walks over 5 km, and the trip is a visible no-ride. At 4,994 m
+/// (the control) they walk.
+#[test]
+fn a_shared_destination_measures_each_walker() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    for (dx, walks) in [(4999.0f32, false), (4994.0, true)] {
+        let mut s = snap.clone();
+        let (x, y) = (s.sim.H.x.data[323], s.sim.H.y.data[323]);
+        s.sim.world.b.x.data[47] = x + dx;
+        s.sim.world.b.y.data[47] = y;
+        s.sim.V.fuel.data.iter_mut().for_each(|f| *f = 0.0);
+        let mut r = attached(s, &native);
+        let reps = run_checked(&mut r, 7);
+        let h = &r.sim().H;
+        let tick6: Vec<StageReport> = reps.into_iter().filter(|x| x.tick == 6).collect();
+        let to47 = |k: usize| h.moving.data[k] && h.target_b.data[k] == 47;
+        if walks {
+            assert!(to47(323) && to47(325), "+{dx} m: they walk");
+        } else {
+            assert!(!to47(323) && !to47(325), "+{dx} m: nobody walks to 47");
+            let nr = events(&tick6, "routine_no_ride");
+            assert!(nr.iter().any(|e| e["a"] == 323 && e["to"] == 47 && e["why"] == "too_far_to_walk"), "{nr:?}");
+        }
+    }
 }

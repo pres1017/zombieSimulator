@@ -849,6 +849,14 @@ fn cmd_start(args: &[String]) -> Result<u8, String> {
 
 /// Where a run's weekly plans companion may be: the input's folder, and the file names to try
 /// there in order (the one an earlier save recorded, `STEM.native.zsfx`, `native.zsfx`).
+/// Does `path` hold a start companion (whatever it is called)? Read only when it exists.
+fn is_companion_file(path: &str) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => sim_core::fixture::Fixture::parse(bytes).is_ok_and(|fx| fx.header.get("start").is_some()),
+        Err(_) => false,
+    }
+}
+
 fn companion_candidates(from: &str, run: &sim_core::tick::Run) -> (std::path::PathBuf, Vec<String>) {
     let p = std::path::Path::new(from);
     let dir = p.parent().filter(|x| !x.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).to_path_buf();
@@ -919,16 +927,17 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
     let mut run = tick::Run::new(snap).map_err(|e| e.to_string())?;
     run.note_source(&in_sha);
     // the plans are immutable campaign data: never write a save over them, under any name or
-    // link, whether or not this run reads them
+    // link (legacy or native input alike), and never over any file that is a start companion
     if let Some(o) = a.opts.get("out") {
-        if run.is_native_start() {
-            let (dir, names) = companion_candidates(from, &run);
-            let given = a.opts.get("native").cloned();
-            for c in names.iter().map(|n| dir.join(n).to_string_lossy().to_string()).chain(given) {
-                if std::path::Path::new(&c).exists() && same_destination(o, &c) {
-                    return Err(format!("step: -o {o} is the weekly plans file {c}; nothing written"));
-                }
+        let (dir, names) = companion_candidates(from, &run);
+        let given = a.opts.get("native").cloned();
+        for c in names.iter().map(|n| dir.join(n).to_string_lossy().to_string()).chain(given) {
+            if (std::path::Path::new(&c).exists() || a.opts.get("native") == Some(&c)) && same_destination(o, &c) {
+                return Err(format!("step: -o {o} is the weekly plans file {c}; nothing written"));
             }
+        }
+        if is_companion_file(o) {
+            return Err(format!("step: -o {o} is a weekly plans file (a start companion); nothing written"));
         }
     }
     // routines follow the start's weekly plans: the companion given, or found next to the input

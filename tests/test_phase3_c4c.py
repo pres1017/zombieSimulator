@@ -144,6 +144,41 @@ def test_a_save_never_overwrites_the_plans(zsim, start, tmp_path):
     assert out["native_plans"]["sha256"] == before
 
 
+def test_no_input_writes_over_plans(zsim, start, tmp_path):
+    """Whatever the input (a Python-made legacy snapshot, or a native save), -o never names a
+    plans file: the one given with --native (directly or through a link), or any file that is a
+    start companion under another name. Refused, the file byte for byte, and a native save made
+    before still resumes with it."""
+    tz, native = start
+    legacy = tmp_path / "legacy.zsfx"
+    go(sys.executable, "tools/phase3/export_state.py", "export", "--config", "configs/small.yaml",
+       "--set", "run.start_hour=6.5", "-o", legacy)
+    d = tmp_path / "plans"
+    d.mkdir()
+    copy = d / "copy.zsfx"
+    shutil.copy(native, copy)
+    renamed = d / "renamed.zsfx"
+    shutil.copy(native, renamed)
+    (d / "link.zsfx").symlink_to(copy)
+    before = sha(copy)
+    early = tmp_path / "early.zsfx"
+    step(zsim, tz, 3, early, "--native", copy)
+    cases = [
+        (legacy, "--native", copy, "-o", copy),
+        (legacy, "--native", copy, "-o", d / "link.zsfx"),
+        (legacy, "--native", d / "link.zsfx", "-o", copy),
+        (legacy, "-o", renamed),
+        (tz, "--native", copy, "-o", renamed),
+        (early, "--native", copy, "-o", d / "link.zsfx"),
+    ]
+    for src, *extra in cases:
+        err = fails(zsim, "step", src, "--ticks", 1, "--through", "routine", *extra)
+        assert "weekly plans file" in err, (src, extra, err)
+        assert sha(copy) == before and sha(renamed) == before, (src, extra)
+    out = step(zsim, early, 2, tmp_path / "later.zsfx", "--native", copy)
+    assert out["native_plans"]["sha256"] == before
+
+
 def tamper(src: Path, out: Path, minute=None, array=None) -> Path:
     import zsfx
     h, a = zsfx.read(src)

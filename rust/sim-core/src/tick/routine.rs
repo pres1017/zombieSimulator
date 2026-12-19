@@ -248,6 +248,10 @@ struct Ctx<'a> {
     leaving: BTreeSet<usize>,
     /// riders per vehicle on routine trips (the driver included)
     seats_used: std::collections::HashMap<i32, usize>,
+    /// who was inside each building when the stage began, and who arrived in it since: whoever
+    /// is still there (`loc_of`) is present. Supervision is checked over everyone present, of
+    /// any household
+    inside: std::collections::HashMap<i32, Vec<usize>>,
 }
 
 /// Where a resident is now, if settled: inside a building, or idle on the road. None while
@@ -301,6 +305,7 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
         logged: BTreeSet::new(),
         leaving: BTreeSet::new(),
         seats_used: Default::default(),
+        inside: Default::default(),
     };
     let n = r.snap.sim.H.n as usize;
     {
@@ -310,6 +315,11 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
             if h.alive.data[p] && h.rode.data[p] >= 0 && h.moving.data[p] && a.commute.data[p] {
                 c.taken.insert(h.rode.data[p]);
                 *c.seats_used.entry(h.rode.data[p]).or_insert(0) += 1;
+            }
+        }
+        for p in 0..n {
+            if h.alive.data[p] && h.b.data[p] >= 0 {
+                c.inside.entry(h.b.data[p]).or_default().push(p);
             }
         }
         let v = &r.snap.sim.V;
@@ -381,7 +391,7 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
             continue;
         }
         if let Loc::In(b) = here {
-            if let Some(child) = left_alone(r, &c, p, b) {
+            if let Some(child) = left_alone(r, &c, p, b, &[]) {
                 // they wait for the next carer (or to take the child when the child's plan moves)
                 t.handover_wait += 1;
                 if changed {
@@ -398,31 +408,19 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
     Ok(t)
 }
 
-/// Would `a` leaving `b` now leave a child of their household who needs supervision there
-/// with no adult? (Another adult of the household, or the child's carer on the plan, who is
-/// there, is enough.)
-fn left_alone(r: &Run, c: &Ctx, a: usize, b: i32) -> Option<usize> {
-    let pl = c.pl;
-    let adult_here = |o: usize| {
-        o != a
-            && r.snap.sim.H.alive.data[o]
-            && pl.pop.people[o].age >= ESCORT_MIN_AGE
-            && !supervised(c, o)
-            && loc_of(r, o) == Some(Loc::In(b))
-    };
-    let hh = &pl.pop.households[pl.pop.people[a].household as usize];
-    for &m in &hh.members {
-        let m = m as usize;
-        if m == a || !r.snap.sim.H.alive.data[m] || !supervised(c, m) || loc_of(r, m) != Some(Loc::In(b)) {
-            continue;
-        }
-        let covered = hh.members.iter().any(|&o| adult_here(o as usize))
-            || pl.carer_at(m, c.tick).is_some_and(|(o, _)| adult_here(o));
-        if !covered {
-            return Some(m);
-        }
+/// Would `a` leaving `b` now, with `party` (who leave with them), leave a child who needs
+/// supervision there, of any household (theirs, one in their care, one waiting to be fetched),
+/// with no adult? Any other adult present who stays is enough; one who leaves later in the
+/// stage asks the same question then.
+fn left_alone(r: &Run, c: &Ctx, a: usize, b: i32, party: &[(usize, Loc)]) -> Option<usize> {
+    let goes = |o: usize| o == a || party.iter().any(|&(k, w)| k == o && w != Loc::In(b));
+    let here: Vec<usize> = c.inside.get(&b).map_or(vec![], |v| {
+        v.iter().copied().filter(|&o| r.snap.sim.H.alive.data[o] && loc_of(r, o) == Some(Loc::In(b))).collect()
+    });
+    if here.iter().any(|&o| !goes(o) && adult_at(r, c, o, b)) {
+        return None;
     }
-    None
+    here.into_iter().find(|&o| !goes(o) && supervised(c, o))
 }
 
 fn discharge(r: &mut Run, c: &Ctx, t: &mut Tally) {
@@ -548,12 +546,31 @@ fn child_trip(
             }
             return Ok(());
         };
+        // any other child here (another household's, waiting for their own carer) keeps them
+        if let Some(k) = left_alone(r, c, a, b, &party) {
+            t.waiting += 1;
+            if changed {
+                let ev = Ev::new("child_waiting").i("a", p as i64).i("bld", i64::from(b));
+                r.log(ev.raw("for", want.json().to_string()).i("with", a as i64).i("stays_for", k as i64));
+            }
+            return Ok(());
+        }
         match set_off(r, c, g, a, here, want, &party, changed, t)? {
             Trip::Off => break party,
             // on foot, without the siblings whose own places are too far (they stay, supervised)
             Trip::MemberTooFar if !walk_only => walk_only = true,
+            // even so, the child's own walk (from where they stand) is too far: a visible no-ride
+            Trip::MemberTooFar => {
+                t.waiting += 1;
+                t.no_ride += 1;
+                if changed && c.logged.insert(a) {
+                    let ev = Ev::new("routine_no_ride").i("a", a as i64).raw("to", want.json().to_string());
+                    r.log(ev.i("with", p as i64).s("why", "too_far_to_walk"));
+                }
+                return Ok(());
+            }
             // the adult cannot make this trip with them: everyone stays together
-            Trip::MemberTooFar | Trip::Stays => {
+            Trip::Stays => {
                 t.waiting += 1;
                 return Ok(());
             }
@@ -582,23 +599,23 @@ fn child_trip(
 fn party_of(r: &mut Run, c: &Ctx, a: usize, p: usize, b: i32, want: Loc, walk_only: bool) -> Option<Vec<(usize, Loc)>> {
     let pl = c.pl;
     let here = Loc::In(b);
-    let covered = pl.pop.households[pl.pop.people[a].household as usize]
-        .members
-        .iter()
-        .chain(std::iter::once(&(p as u32)))
-        .map(|&m| m as usize)
-        .any(|o| o != a && adult_at(r, c, o, b));
+    let present: Vec<usize> = c.inside.get(&b).map_or(vec![], |v| {
+        v.iter().copied().filter(|&o| r.snap.sim.H.alive.data[o] && loc_of(r, o) == Some(here)).collect()
+    });
+    // another adult, of any household, stays with whoever stays
+    let covered = present.iter().any(|&o| o != a && adult_at(r, c, o, b));
     let a_returns = pl.want(a, c.tick).0 == here;
-    let mut kids: Vec<usize> = pl.pop.households[pl.pop.people[a].household as usize]
-        .members
+    // the children `a` answers for here: of their household or the child's, or in their care
+    let (ha, hp) = (pl.pop.people[a].household, pl.pop.people[p].household);
+    let in_care = |k: usize| [c.tick - 1, c.tick].iter().any(|&t| pl.carer_at(k, t).is_some_and(|(o, _)| o == a));
+    let mut kids: Vec<usize> = present
         .iter()
-        .map(|&m| m as usize)
+        .copied()
         .filter(|&k| {
             k != a
-                && r.snap.sim.H.alive.data[k]
                 && supervised(c, k)
-                && loc_of(r, k) == Some(here)
                 && r.snap.sim.actions.tow.data[k] < 0
+                && (pl.pop.people[k].household == ha || pl.pop.people[k].household == hp || in_care(k))
         })
         .collect();
     if !kids.contains(&p) {
@@ -610,7 +627,7 @@ fn party_of(r: &mut Run, c: &Ctx, a: usize, p: usize, b: i32, want: Loc, walk_on
         if eligible && c.leaving.contains(&k) {
             let w = pl.want(k, c.tick).0;
             if let Ok((dk, _, _)) = reach(r, c, k, here, w) {
-                if !(walk_only && w != want && dk > WALK_MAX_M) {
+                if !(walk_only && dk > WALK_MAX_M) {
                     party.push((k, w));
                     continue;
                 }
@@ -660,7 +677,7 @@ fn fetch(
         {
             if let Some(ah) = loc_of(r, a) {
                 let alone = match ah {
-                    Loc::In(ab) => left_alone(r, c, a, ab).is_some(),
+                    Loc::In(ab) => left_alone(r, c, a, ab, &[]).is_some(),
                     Loc::Road => false,
                 };
                 if ah != Loc::In(b) && !alone && set_off(r, c, g, a, ah, Loc::In(b), &[], true, t)? == Trip::Off {
@@ -824,6 +841,7 @@ fn set_off(
                 for &(k, _) in &others {
                     move_inside(r, g, k, b)?;
                 }
+                c.inside.entry(b).or_default().extend(std::iter::once(a).chain(others.iter().map(|x| x.0)));
             }
             Loc::Road => {
                 let h = &mut r.snap.sim.H;
@@ -838,13 +856,13 @@ fn set_off(
         t.arrived += 1 + others.len() as u64;
         return Ok(Trip::Off);
     }
-    // on foot, every member walks to their own place: the longest of those walks decides
+    // on foot, every member walks from where they stand to their own place (or with the adult,
+    // and back): the longest of those walks decides
     let mut far = d;
     for &(k, w) in &others {
-        if w != here && w != want {
-            // reachable: checked by the caller
-            far = far.max(reach(r, c, k, here, w).map_or(f64::INFINITY, |x| x.0));
-        }
+        let to = if w == here { want } else { w };
+        // reachable: checked by the caller
+        far = far.max(reach(r, c, k, here, to).map_or(f64::INFINITY, |x| x.0));
     }
     let need = 1 + others.len();
     let hh = c.pl.pop.people[a].household as i32;
