@@ -257,8 +257,8 @@ struct Ctx {
 struct World {
     /// the dead inside, now, by (building, floor) and by building
     zf: HashMap<(i32, i8), i64>,
-    /// places each resident has heard of (`H.known`), by person
-    known: HashMap<i64, BTreeSet<i64>>,
+    /// `H.known` (places each resident has heard of) by person: an index into the saved dict
+    known_ix: HashMap<i64, usize>,
     base_known: HashMap<i64, BTreeSet<i64>>,
     safe_places: BTreeMap<i64, f64>,
     /// doors each resident keeps away from for now (`sim._shun`): person -> (building, until)
@@ -341,7 +341,6 @@ impl World {
             }
         }
         let set = |v: &crate::state::codec::Set<i64>| v.0.iter().copied().collect::<BTreeSet<i64>>();
-        let known = s.H.known.0.iter().map(|(k, v)| (*k, set(v))).collect();
         let base_known = s.social.base_known.0.iter().map(|(k, v)| (*k, set(v))).collect();
         let safe_places = s.social.safe_places.0.iter().map(|(k, v)| (*k, v.gate)).collect();
         let dmap = |d: &crate::state::codec::Dict<i64, crate::state::codec::Dict<i64, i64>>| {
@@ -370,7 +369,7 @@ impl World {
         let farms = (0..nb).filter(|&b| s.world.b.r#type.data[b] == B_FARMHOUSE).collect();
         Ok(World {
             zf,
-            known,
+            known_ix: s.H.known.0.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect(),
             base_known,
             safe_places,
             shun: dmap(&s._shun),
@@ -397,6 +396,10 @@ impl World {
                 m
             },
         })
+    }
+
+    fn known<'a>(&self, r: &'a Run, i: usize) -> &'a [i64] {
+        self.known_ix.get(&(i as i64)).map_or(&[], |&k| r.snap.sim.H.known.0[k].1 .0.as_slice())
     }
 
     fn people_in(&self, b: i32) -> Vec<usize> {
@@ -428,9 +431,7 @@ impl World {
         if h.work.data[i] >= 0 {
             out.insert(i64::from(h.work.data[i]));
         }
-        if let Some(k) = self.known.get(&(i as i64)) {
-            out.extend(k.iter().copied());
-        }
+        out.extend(self.known(r, i).iter().copied());
         out
     }
 
@@ -1649,7 +1650,7 @@ fn best_safe_place(r: &Run, w: &mut World, i: usize) -> (i32, f64) {
     let s = &r.snap.sim;
     let h = &s.H;
     let wb = &s.world.b;
-    let Some(known) = w.known.get(&(i as i64)).cloned() else { return (-1, 0.0) };
+    let known: BTreeSet<i64> = w.known(r, i).iter().copied().collect();
     if known.is_empty() {
         return (-1, 0.0);
     }
@@ -1984,14 +1985,16 @@ fn learn(r: &mut Run, w: &mut World, i: usize, b: i64, via: &str) {
     if b == i64::from(r.snap.sim.H.home.data[i]) {
         return;
     }
-    let set = w.known.entry(i as i64).or_default();
-    if !set.insert(b) {
+    if w.known(r, i).contains(&b) {
         return;
     }
     let known = &mut r.snap.sim.H.known.0;
-    match known.iter_mut().find(|(k, _)| *k == i as i64) {
-        Some((_, s)) => s.0.push(b),
-        None => known.push((i as i64, crate::state::codec::Set(vec![b]))),
+    match w.known_ix.get(&(i as i64)) {
+        Some(&k) => known[k].1 .0.push(b),
+        None => {
+            w.known_ix.insert(i as i64, known.len());
+            known.push((i as i64, crate::state::codec::Set(vec![b])));
+        }
     }
     r.log(Ev::new("learn").i("a", i as i64).i("bld", b).s("via", via));
 }

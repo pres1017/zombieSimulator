@@ -162,6 +162,29 @@ fn consistent(r: &Run, before: &Snapshot) {
             assert!(h.b.data[p] < 0);
         }
     }
+    // a leader who set off took every follower who was with them
+    for (gid, g) in &s.social.groups.0 {
+        let l = g.leader as usize;
+        let left = b0.b.data[l] >= 0 && h.b.data[l] < 0 && h.moving.data[l] && !s.actions.commute.data[l];
+        if !left {
+            continue;
+        }
+        for &m in &g.members {
+            let m = m as usize;
+            if m != l
+                && h.alive.data[m]
+                && h.action.data[m] == A_FOLLOW
+                && b0.action.data[m] == A_FOLLOW
+                && b0.b.data[m] == b0.b.data[l]
+                && b0.mode.data[m] == b0.mode.data[l]
+            {
+                assert!(
+                    h.b.data[m] < 0 && s.actions.tow.data[m] == l as i32,
+                    "group {gid}: {l} set off without follower {m}"
+                );
+            }
+        }
+    }
     let occ =
         (0..n).filter(|&p| h.alive.data[p] && h.b.data[p] >= 0).fold(vec![0i32; s.world.n_b as usize], |mut v, p| {
             v[h.b.data[p] as usize] += 1;
@@ -380,4 +403,28 @@ fn who_decides_and_when() {
         assert!(i64::from(h.next_decide.data[p as usize]) > r.sim().tick - 1, "{p} will never think again");
     }
     assert!(change(&reps, "due") as usize <= aware.len());
+}
+
+/// The dead in the streets of the biggest town at 10:00 on a Monday: those who see them learn,
+/// families gather into groups, and people decide. Over 30 ticks every invariant holds (a
+/// leader who sets off takes the followers with them; nobody walks out past the dead), and a
+/// resume at tick 15 is exact.
+#[test]
+fn the_dead_in_town() {
+    let (mut snap, native) = start_with(&MONDAY_10);
+    let t = snap.sim.world.towns.iter().max_by(|a, b| a.r.partial_cmp(&b.r).unwrap()).unwrap().clone();
+    for k in 0..40 {
+        let ang = k as f64 * 2.399;
+        let rr = t.r * 0.6 * ((k % 10) as f64 + 1.0) / 10.0;
+        spawn(&mut snap, (t.x + rr * ang.cos()) as f32, (t.y + rr * ang.sin()) as f32, -1, 0);
+    }
+    resumes_exactly(&snap, &native, 15);
+    let mut a = attached(snap, &native);
+    let reps = run_checked(&mut a, 30);
+    let aware = a.sim().H.aware.data.iter().filter(|&&x| x).count();
+    let picks = events(&reps, "decide");
+    eprintln!("aware {aware}, decisions {}, groups {}", picks.len(), events(&reps, "group_formed").len());
+    assert!(aware > 100, "{aware}");
+    assert!(picks.len() > 100, "{}", picks.len());
+    assert!(!events(&reps, "group_formed").is_empty());
 }
