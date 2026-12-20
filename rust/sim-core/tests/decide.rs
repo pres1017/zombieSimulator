@@ -1532,3 +1532,100 @@ fn unseen_stock_does_not_steer() {
     assert_eq!(a, b, "what was out of sight changed a choice");
     assert!(gone_far > 0, "nobody went further than they could see: the test shows nothing");
 }
+
+/// Thanks for being led out come once they are out (Astra's repro: the dead on the floor in 600
+/// houses at 21:00). Someone who offers to lead the vulnerable out past the dead cannot leave
+/// (the way out is a fight, not ported): the band forms and the others are told, but nobody
+/// owes them "led us out" yet. Once the dead are gone and they actually leave together, each
+/// one led out trusts them for it, once: not again on later ticks, and not again after a save.
+#[test]
+fn thanks_once_out() {
+    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=21"]);
+    let h = &snap.sim.H;
+    let n = h.n as usize;
+    let home: Vec<usize> = (0..n)
+        .filter(|&p| {
+            h.age.data[p] >= 25
+                && h.mobile.data[p]
+                && h.b.data[p] == h.home.data[p]
+                && h.floor.data[p] == 0
+                && snap.sim.world.b.r#type.data[h.b.data[p] as usize] == 0
+        })
+        .take(600)
+        .collect();
+    for &p in &home {
+        let b = snap.sim.H.b.data[p];
+        let (x, y) = (snap.sim.world.b.x.data[b as usize], snap.sim.world.b.y.data[b as usize]);
+        spawn(&mut snap, x, y, b, 0);
+    }
+    alert(&mut snap, home.iter().copied());
+    let mut r = attached(snap.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let helps = events(&reps, "help");
+    eprintln!("{} offered to lead others out", helps.len());
+    assert!(!helps.is_empty(), "nobody offered help");
+    assert!(events(&reps, "led_out").is_empty(), "thanked before anyone got out");
+    let trust = |s: &Snapshot, v: usize, a: usize| {
+        s.sim
+            .social
+            .trust
+            .rows
+            .0
+            .iter()
+            .find(|(k, _)| *k == v as i64)
+            .and_then(|(_, (js, vs))| js.0.binary_search(&(a as i32)).ok().map(|k| vs.0[k]))
+    };
+    let mut owed = std::collections::BTreeSet::new();
+    let mut base = std::collections::BTreeMap::new();
+    for e in &helps {
+        let a = e["a"].as_u64().unwrap() as usize;
+        for v in e["people"].as_array().unwrap() {
+            let v = v.as_u64().unwrap() as usize;
+            assert_eq!(trust(&snap, v, a), trust(r.snapshot(), v, a), "{v} trusts {a} more, still inside");
+        }
+    }
+    for e in &helps {
+        let a = e["a"].as_u64().unwrap() as usize;
+        assert!(r.sim().H.b.data[a] >= 0, "{a} got out past the dead");
+        base.insert(a, e["bld"].as_i64().unwrap() as i32);
+        for v in e["people"].as_array().unwrap() {
+            owed.insert((a, v.as_u64().unwrap() as usize));
+        }
+    }
+    // the way out is fought through (as combat will): each leader and those still with them
+    // step outside together. The thanks follow on the next decision stage, once each, and a
+    // save in between changes nothing.
+    let mut snap2 = r.snapshot().clone();
+    for (&a, &b) in &base {
+        let g = snap2.sim.H.group.data[a];
+        let h = &mut snap2.sim.H;
+        for p in 0..n {
+            if p == a || (g >= 0 && h.group.data[p] == g && h.b.data[p] == b) {
+                h.b.data[p] = -1;
+                h.mode.data[p] = 1;
+                h.moving.data[p] = true;
+                h.target_b.data[p] = h.home.data[p];
+                if p != a {
+                    snap2.sim.actions.tow.data[p] = a as i32;
+                }
+            }
+        }
+    }
+    // saved with the thanks still owed, and resumed: the same
+    resumes_exactly(&snap2, &native, 0);
+    let mut r2 = attached(snap2, &native);
+    let mut paid = std::collections::BTreeSet::new();
+    for _ in 0..4 {
+        let reps = run_checked(&mut r2, 1);
+        let s = r2.sim();
+        for e in events(&reps, "led_out") {
+            let (a, v) = (e["a"].as_u64().unwrap() as usize, e["b"].as_u64().unwrap() as usize);
+            assert!(owed.contains(&(a, v)), "{v} thanked {a}, who never offered");
+            assert!(paid.insert((a, v)), "{v} thanked {a} twice");
+            assert_ne!(s.H.b.data[a], base[&a], "{a} thanked while still inside");
+            assert_ne!(s.H.b.data[v], base[&a], "{v} thanked {a} without getting out");
+        }
+    }
+    eprintln!("{} of {} thanked once out", paid.len(), owed.len());
+    assert!(!paid.is_empty(), "nobody got out to thank anyone");
+}

@@ -164,6 +164,7 @@ pub(crate) struct Tally {
     on_a_raid: u64,
     rerouted: u64,
     party_cannot_walk: u64,
+    led_out: u64,
     party_back_in: u64,
     car_called_off: u64,
     errands: u64,
@@ -199,6 +200,7 @@ impl Tally {
         put("on_a_raid", self.on_a_raid);
         put("rerouted", self.rerouted);
         put("party_cannot_walk", self.party_cannot_walk);
+        put("led_out", self.led_out);
         put("party_back_in", self.party_back_in);
         put("car_called_off", self.car_called_off);
         put("errands", self.errands);
@@ -578,8 +580,46 @@ pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
         .collect();
     r.snap.sim._shun.0.sort_by_key(|x| x.0);
     keep_parties_together(r, &w, &mut t);
+    led_out(r, &mut w, &mut t)?;
     super::perceive::recount_occupancy(r);
     Ok(t)
+}
+
+/// A band's thanks, once each is out: whoever someone offered to lead out (`help`) trusts them
+/// for it ("led us out") when both have actually left the building, together, and only then;
+/// once (the band's party0 is who is still owed, saved with the band). Someone who died, left
+/// the band or is no longer with the leader is owed nothing.
+fn led_out(r: &mut Run, w: &mut World, t: &mut Tally) -> Result<()> {
+    let mut paid = vec![];
+    for (gid, grp) in &mut r.snap.sim.social.groups.0 {
+        if grp.kind != "band" || grp.party0.is_empty() {
+            continue;
+        }
+        let h = &r.snap.sim.H;
+        let (l, base) = (grp.leader as usize, grp.base_b as i32);
+        let out = |p: usize| h.alive.data[p] && h.b.data[p] != base;
+        if !h.alive.data[l] || h.group.data[l] != *gid as i32 {
+            grp.party0.clear();
+            continue;
+        }
+        if !out(l) {
+            continue;
+        }
+        for &v in &grp.party0 {
+            let vu = v as usize;
+            if h.group.data[vu] == *gid as i32 && out(vu) && (h.b.data[vu] == h.b.data[l] || h.b.data[vu] < 0) {
+                paid.push((v, l as i64));
+            }
+        }
+        grp.party0.clear();
+    }
+    for (v, l) in paid {
+        super::undead::trust_adjust(r, v, l, 1.5, "led us out")?;
+        r.log(Ev::new("led_out").i("a", l).i("b", v));
+        t.led_out += 1;
+    }
+    w.trust_ix = r.snap.sim.social.trust.rows.0.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect();
+    Ok(())
 }
 
 /// After everyone has decided: each party still travels as one. A leader who stopped in the
@@ -3272,6 +3312,9 @@ fn help(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally) 
             r.snap.sim.H.action.data[m] = A_FOLLOW;
         }
     }
+    // the thanks ("led us out") are owed, not given: paid once each is actually out with them
+    // (`led_out`); a band's party0 holds who is still owed, so a save keeps it
+    r.snap.sim.social.groups.0[w.gix[&gid]].1.party0 = vuln.iter().map(|&v| v as i64).collect();
     let members: Vec<String> =
         r.snap.sim.social.groups.0[w.gix[&gid]].1.members.iter().map(|m| m.to_string()).collect();
     r.log(
@@ -3295,8 +3338,6 @@ fn help(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally) 
             s.aware_from.get_or_insert_with(|| crate::state::codec::Nd { shape: [n], data: vec![-1; n] }).data[v] =
                 i as i32;
         }
-        super::undead::trust_adjust(r, v as i64, i as i64, 1.5, "led us out")?;
-        w.trust_ix = r.snap.sim.social.trust.rows.0.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect();
         if r.snap.sim.H.b.data[v] == b {
             r.snap.sim.H.floor.data[v] = fl;
         }
