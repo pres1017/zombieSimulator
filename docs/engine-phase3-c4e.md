@@ -139,6 +139,34 @@ Over the 96 ticks: 10,918 routes, 2,513 arrivals, 2,204 commutes in, 532 followe
 scavenging stops, 134 taken in and 99 refused at a door, 8 left behind and 91 waited for, 5
 turned back from a door. About 10,000 people a tick wait for a car (C4e.2).
 
+## C4e.2 plan (cars and traffic)
+
+Stage `traffic` after `walk` (`zsim step --through traffic`), `rust/sim-core/src/tick/traffic.rs`:
+
+- Boarding: a pending car trip (leader on foot with `rode = v`, the car still parked where they
+  set out) boards as `Traffic.depart` does: the leader and the party they tow (to the car's
+  seats) take their seats (mode vehicle, `veh = v`, tow cleared), the car leaves its parking
+  spot with a drive route to the building, the exit, or the building nearest the place they
+  were going. No drive route: the party walks instead (the pending trip becomes a walk).
+- `Traffic.step`: entering the network, each edge's queue front to back (density slows it,
+  the car ahead limits it), moving on to the next edge (room, flow per lane, a crash blocking
+  it, roadblock throughput and inspection), arrival and parking (`arrive_at_building` for each
+  rider, as C4e.1 ported it), the county line (cordon and screening, then out together),
+  `stuck`, fuel burned driving and idling, out of fuel and siphoning, off-road cars across the
+  fields back to a road, positions of cars and riders.
+- Crashes: in dense, panicked, fast traffic; the wreck blocks the edge (and the router's
+  closures), a car alarm, the utilities' chance of a downed pole, the crash event and counter.
+  What happens to the people inside (a death, wounds) needs `Sim.kill` and wounds, which come
+  with outcomes: the draws are made, the outcomes are counted as deferred work
+  (`traffic.crash_death`, `traffic.crash_injury`) and everyone stays alive and unhurt.
+- `Sim.inspect_vehicle` at roadblocks (deputies find a bite: everyone out).
+
+Checks after every tick: every car's riders are in it and nobody else is; a car on an edge is
+in that edge's queue exactly once and queues hold only moving or stuck cars; queues never
+exceed capacity; parked cars are in `parked_at` and nowhere else; riders stand where their car
+is; occupancy a recount. Exact resume mid-drive, a Navarro rush hour and outbreak smoke, and a
+county-line exodus with a jam.
+
 ## Open items carried from C4d (end-of-C audit)
 
 Urgent decision bursts above the 6,000 cap; care handoffs for households 3497 and 1659 once
