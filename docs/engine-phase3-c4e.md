@@ -139,33 +139,94 @@ Over the 96 ticks: 10,918 routes, 2,513 arrivals, 2,204 commutes in, 532 followe
 scavenging stops, 134 taken in and 99 refused at a door, 8 left behind and 91 waited for, 5
 turned back from a door. About 10,000 people a tick wait for a car (C4e.2).
 
-## C4e.2 plan (cars and traffic)
+## C4e.2 as built (cars)
 
-Stage `traffic` after `walk` (`zsim step --through traffic`), `rust/sim-core/src/tick/traffic.rs`:
+`rust/sim-core/src/tick/traffic.rs` (stage `traffic`, after `walk`; `zsim step --through
+traffic`).
 
-- Boarding: a pending car trip (leader on foot with `rode = v`, the car still parked where they
-  set out) boards as `Traffic.depart` does: the leader and the party they tow (to the car's
-  seats) take their seats (mode vehicle, `veh = v`, tow cleared), the car leaves its parking
-  spot with a drive route to the building, the exit, or the building nearest the place they
-  were going. No drive route: the party walks instead (the pending trip becomes a walk).
-- `Traffic.step`: entering the network, each edge's queue front to back (density slows it,
-  the car ahead limits it), moving on to the next edge (room, flow per lane, a crash blocking
-  it, roadblock throughput and inspection), arrival and parking (`arrive_at_building` for each
-  rider, as C4e.1 ported it), the county line (cordon and screening, then out together),
-  `stuck`, fuel burned driving and idling, out of fuel and siphoning, off-road cars across the
-  fields back to a road, positions of cars and riders.
-- Crashes: in dense, panicked, fast traffic; the wreck blocks the edge (and the router's
-  closures), a car alarm, the utilities' chance of a downed pole, the crash event and counter.
-  What happens to the people inside (a death, wounds) needs `Sim.kill` and wounds, which come
-  with outcomes: the draws are made, the outcomes are counted as deferred work
-  (`traffic.crash_death`, `traffic.crash_injury`) and everyone stays alive and unhurt.
-- `Sim.inspect_vehicle` at roadblocks (deputies find a bite: everyone out).
+- **Boarding.** A pending car trip (on foot in the street, moving, `rode = v`, the car parked
+  where they set out) boards: the leader drives, the party they tow (tow chain order, to the
+  car's seats) rides along (mode vehicle, `veh = v`; `tow` is kept, so the party arrives as one
+  and a band's leader is credited only for those who came with them). The car leaves
+  `parked_at` with a drive route to the target building, the exit (a destination exactly on an
+  exit node, not for a commute) or the building nearest the place. No drive route, or the car
+  is gone: the party walks (`rode = -1`, the slowest member's pace; the walk stage routes it).
+  The routes for a tick's departures are asked for grouped by destination (same answers, the
+  router keeps the tree).
+- **`Traffic.step`** as Python has it: entering the network behind the last car (held while
+  the first edge is full or wrecked), each edge's queue front to back (density slows it, the
+  car ahead limits it, a decoy's horn crawls), moving on to the next edge (room, flow per lane,
+  a wreck, roadblock throughput and inspection), `stuck`, fuel driving and idling, out of fuel
+  (`out_of_fuel`) and `_siphon`, off-road cars across the fields and back onto a road (a new
+  route, or the nearest building), positions of cars and riders.
+- **The end of the route.** A car parks at its destination (±10 m), leaves the active set and
+  its riders get out and arrive as the walk stage has it (`arrive_at_building`: the driver
+  first, with the party they lead). A car headed for the line crosses it (unless the cordon or
+  the screening holds it in the queue): everyone in it escapes together (`Evacuation.leave`
+  with the riders as the party), `traffic.exited` counts them, an errand closes "left".
+- **Crashes.** In dense, panicked, fast traffic (`crash_base × panic × density × driver
+  skill`): the car is wrecked where it stands, the edge is blocked for traffic and for the
+  router (`router.blocked`, `version`), the crash event and counter, a car alarm (sound field
+  emitter, next tick's fields), `Utilities.on_crash` (its own rng; a pole down faults the
+  feeder). The riders' rolls are made; what they mean (`Sim.kill`, `wounds.hurt`) comes with
+  outcomes and is counted as deferred work (`traffic.crash_death`, `traffic.crash_injury`):
+  everyone stays alive and in the car, and thinks again (`decide_now`).
+- **Roadblocks** (`Sim.inspect_vehicle`): an infected rider found (0.45, or 0.25 concealed):
+  `turned_back`, the car is pulled over (abandoned, off the road and out of the queue),
+  everyone gets out on foot and thinks again.
+- **Rerouting** (decisions, C4d): a rider choosing a new destination now gets a new route at
+  once (`Traffic.reroute`: from the end of the car's edge, or from where it waits to pull out;
+  none: the old route is kept), where C4d cleared the route for this stage to fill in.
 
-Checks after every tick: every car's riders are in it and nobody else is; a car on an edge is
-in that edge's queue exactly once and queues hold only moving or stuck cars; queues never
-exceed capacity; parked cars are in `parked_at` and nowhere else; riders stand where their car
-is; occupancy a recount. Exact resume mid-drive, a Navarro rush hour and outbreak smoke, and a
-county-line exodus with a jam.
+Deliberate changes from Python (each with a test; Python is a baseline only):
+
+| Python | Here | Why |
+|---|---|---|
+| A car moves on one edge a tick | A car alone at the front keeps going while the tick lasts (≤ 64 links) | Short junction links (1 m) held an ordinary commuter for an hour on an empty road: the small county's 08:30 had 253 cars "stuck" 15+ minutes; commutes in 4,203 → 5,597 |
+| A commute by car runs `arrive_at_building` | Goes in as a commute on foot does (`move_inside`) | A family car at the school gate formed a family group there and made everyone in it aware: 49 people aware on an ordinary morning |
+| (walk stage) a child walked in by a commuting parent arrived | Goes in as a commute | the same: the aware families above came from here (C4e.1 fix, `walk.rs` followers) |
+| A drive to work out on the road ending on an exit node crossed the line | Only a car headed for the line crosses; a mobile worker stops at their road spot | Two truckers left Navarro on an ordinary Monday at 08:00 |
+| A car bound for a building whose road node is a crossing left the county | It parks there | the same |
+| A car whose route to the line is empty from the start parked next door | It crosses | a house on the county line |
+| An out-of-gas car drove on (fuel 0, engine off) | It stops in its lane (the cars behind wait) until someone siphons | a dead engine |
+| Leaving a car kept `rode` (the car they came in) | `rode = -1` on foot (C4d's `leave_vehicle` too) | `rode` on someone in the street marks a car trip yet to pull out |
+
+Not here (later): `Sim.kill` and wounds (outcomes); the viewer's route bends (`snap.bend`);
+`V_STUCK` is never set (as in Python).
+
+Tests: `rust/sim-core/tests/traffic.rs` (7): the_morning_drive (resume mid-drive; nobody made
+aware, no family group, nobody leaves the county), the_road_out (1,000 cars for the line: a
+67-car queue, 742 out in 40 ticks; with the cordon nobody gets out and cars wait at the line;
+resume), a_wreck_blocks_the_road (resume with wrecks), a_roadblock_finds_the_bite, out_of_gas,
+no_road_for_the_car, a_party_rides_together. Checked after every tick: riders in their car,
+in vehicle mode, standing where it is, in one car only, and everyone in a car among its riders;
+a car on the road in its edge's queue exactly once and only there; parked cars listed once
+where they are parked (a car left at the roadside at the start, `b = -1`, is parked nowhere);
+the active set sorted and holding every moving or off-road car; no trip still waiting for its
+car; occupancy a recount. CLI: `tests/test_phase3_c4e.py` (+2: cars drive and park, resume
+mid-drive). Negative controls: the morning test fails on the old walk commute (49 aware), the
+party test on the old line rule (the car left the county), the road-out test on the old empty
+route (a driver parked next door).
+
+Navarro smoke (`examples/c4e2_smoke.rs`, Monday 06:30, 36 ticks, all stages):
+
+| Measure | no outbreak | 200 of the dead in town |
+|---|---|---|
+| cars boarded / riders | 15,329 / 22,905 | 13,174 / 19,673 |
+| parked / commuted in / out on the road | 7,712 / 11,372 / 393 | 5,847 / 7,775 / 431 |
+| peak cars on the road at once | 9,477 | 7,847 |
+| crashes / escaped by car | 4 / 0 | 1 / 16 |
+| traffic stage, ms/tick: median / average / max | 57 / 101 / 1,021 | 54 / 88 / 812 |
+| peak RSS, one run | 523 MiB | 603 MiB |
+| resume from the midpoint / BAD checks | identical / all 0 | identical / all 0 |
+| aware at the end | 0 | 17,865 |
+
+The busiest ticks are the 07:00-08:00 departures: each new destination is a whole-map drive
+search (as in Python; Python's worst Phase 2 tick was 8.6 s). Bounding drive searches (as walks
+are bounded) or a per-tick batch with a larger tree cache is the next speed step; not done here.
+Cars wait at the network's entry when the first edge is full (10,820 waits in the rush hour):
+a short link holds only its jam capacity (2 cars on a 1 m link) and a car that has just moved
+onto an edge behind another stops there for the tick, so short links are bottlenecks.
 
 ## Open items carried from C4d (end-of-C audit)
 

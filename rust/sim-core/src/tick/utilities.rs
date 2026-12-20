@@ -169,6 +169,29 @@ fn zombies_per_feeder(r: &mut Run) {
     }
 }
 
+/// `Utilities.on_crash`: a car crash may take out a pole (the modelled grid only; its own rng).
+pub(crate) fn on_crash(r: &mut Run, x: f64, y: f64) -> Result<()> {
+    if r.snap.sim.util.mode != "model" {
+        return Ok(());
+    }
+    let p = r.cfg.f("power.crash_fault")?;
+    let mut g = Generator::from_state(r.snap.sim.util.rng.into());
+    let res = (|| {
+        if g.random() >= p {
+            return Ok(());
+        }
+        let u = &r.snap.sim.util;
+        let key = (y / u.cell).floor() as i64 * u.nxc + (x / u.cell).floor() as i64;
+        let f = u.keys.data.partition_point(|&k| k < key);
+        if f < u.nf as usize && u.keys.data[f] == key && u.f_on.data[f] {
+            fault(r, &mut g, &[f], "a car hit a power pole")?;
+        }
+        Ok(())
+    })();
+    r.snap.sim.util.rng = g.state().into();
+    res
+}
+
 fn fault(r: &mut Run, g: &mut Generator, fs: &[usize], cause: &str) -> Result<()> {
     let (lo, hi) = r.cfg.pair("power.repair_hours")?;
     let t = r.snap.sim.tick;

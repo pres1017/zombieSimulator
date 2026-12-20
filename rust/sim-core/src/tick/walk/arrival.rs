@@ -485,7 +485,7 @@ fn hand_over(r: &mut Run, p: usize, b: usize, k: usize) {
 
 /// `Intents.close` for a run that ended at its base ("back" or "empty") or out of the county
 /// ("left"); no errand, nothing.
-pub(super) fn close_errand(r: &mut Run, p: usize, outcome: &str) -> Result<()> {
+pub(crate) fn close_errand(r: &mut Run, p: usize, outcome: &str) -> Result<()> {
     let s = &mut r.snap.sim;
     let Some(k) = s.intents.of.0.iter().position(|(q, _)| *q == p as i64) else { return Ok(()) };
     let e = s.intents.of.0.remove(k).1;

@@ -2440,7 +2440,7 @@ pub(super) fn travel_x(
             Dest::Xy(x, y) => (x, y, -1),
         }
     };
-    // already in a car: change where it is going (the traffic stage routes it again)
+    // already in a car: change where it is going, and the way there
     if mode == M_VEHICLE {
         let v = r.snap.sim.H.veh.data[i] as usize;
         let exit = if let Dest::Exit(k) = dest { k as i32 } else { -1 };
@@ -2452,11 +2452,9 @@ pub(super) fn travel_x(
         let s = &mut r.snap.sim;
         s.V.dest_b.data[v] = db;
         s.V.dest_exit.data[v] = exit;
-        match s.V.route.0.iter_mut().find(|(k, _)| *k == v as i64) {
-            Some(x) => x.1.clear(),
-            None => s.V.route.0.push((v as i64, Default::default())),
-        }
-        s.H.moving.data[i] = true;
+        // a new way from where the car is (`Traffic.reroute`; none: the old one is kept)
+        super::traffic::reroute(r, v)?;
+        r.snap.sim.H.moving.data[i] = true;
         t.rerouted += 1;
         return Ok(());
     }
@@ -3663,6 +3661,8 @@ fn leave_vehicle(r: &mut Run, g: &mut Generator, p: usize, v: usize) -> Result<(
     }
     s.H.veh.data[p] = -1;
     s.H.mode.data[p] = M_WALK;
+    // on foot now: `rode` set on someone in the street marks a car trip yet to pull out
+    s.H.rode.data[p] = -1;
     s.H.x.data[p] = s.V.x.data[v];
     s.H.y.data[p] = s.V.y.data[v];
     if empty {
