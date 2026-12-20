@@ -55,6 +55,75 @@ commute and an outbreak in town over a day), and per-stage timings and peak memo
 
 Python remains a behavioral baseline only (docs/rust-migration-priorities.md).
 
+## C4e.1 as built (on foot)
+
+`rust/sim-core/src/tick/walk.rs` (stage `walk`: walkers, then followers, then the look ahead)
+and `tick/walk/arrival.rs` (what arriving sets off). CLI: `zsim step --through walk`.
+
+- Routes are planned on a walker's first step (`plan`/`route`/`land_route`/`walk_roads`) with
+  the milestone A router, held in `Run.nav` (not state; synced to the road closures when
+  `router.version` changes). Island and marina legs, boats (`take_boat`; no boat = that door
+  shut for good).
+- A trip to the county line is recognised by its last waypoint being an exit node, so no
+  `exit_target` field is needed. Python's permanent `_refused` is kept in `sim._shun` with
+  "until" = i64::MAX (Python's `refused_for` unites the two anyway).
+- Arrival: an enclave's gate (`Social.gate`: family, skill, what they bring, under 13, the
+  leader's compassion; turned away = grudge, shut out, that door shut for good), no room, a host
+  at a home's door (`_host`/`_admit`: owes them for taking them in, or a grudge), in at a random
+  floor with whoever they lead, visited kinds, places learned, then by purpose: scavenging
+  (`_loot`: drink, room for water, what fits on their back and in the car they came in, guns and
+  ammunition, medicine, a bare place remembered as dry), medicine at a clinic (`_loot` meds
+  only), an errand's stop (`Intents.arrived` for food and water runs: collect, on to another
+  place if bare, home, hand it over, `errand_end`, trust of those who waited). Then a band
+  reaching safety ends, the family group here is joined or formed, a bitten member is locked away
+  on arrival.
+- The county line: cordon roll, screening with the evacuation rng, then out (departures queue,
+  an open errand closed as "left").
+- `_slowest` every third tick: a leader running from the dead with someone too slow either
+  leaves them (stopped, grudge, shut out) or waits (`waited_for`), once a day per pair
+  (`actions._chose`).
+- `_look_ahead`: turning back from a door the dead are around (`_shun`, 12 hours).
+- `Stealth.stop_at_hordes` (stealth is on by default): no walking through a 100 m cell as
+  thick with the dead as `stealth.horde_cell_n` between one tick's looks; those fleeing, or who
+  set out inside such a crowd, are not held (`walk.horde_stops`).
+- New lazy save fields: `sim.social._drops` (trust falls from their peak, for
+  `max_trust_drop` and broken bonds) and `sim.actions._chose`. Schema b5e4781b; b9d2c77b is read
+  via PREVIOUS_HASHES.
+
+Deliberate differences from Python:
+- An errand runner sent on (to the next place, or home) keeps that trip: Python clears the
+  target right after sending them, so the runner only got home via the errand watcher.
+- Car trips wait for C4e.2 (`walk.awaiting_car`).
+
+Deferred (counted in `provenance.deferred_work`): wound care on arrival (`walk.treat`, with
+wounds), a raid's fight and its return (`walk.raid`, `walk.raid_returned`, with combat).
+Trade and scout errands are not opened by any ported stage yet. Stealth's door check
+(`at_the_door`) is part of leaving a building past the dead, which waits for combat.
+
+Fixed on the way: `decide::learn` appended to a resident's known places without keeping the set
+sorted, so a save could hold an unsorted set (the Python comparator rejects it); the walk
+tests now check sets are sorted after every tick.
+
+Tests: `rust/sim-core/tests/walk.rs` (8: the morning walk, the dead in town, food runs that
+come home, scavenging, the county line, leaving the slow behind, an enclave gate, a horde in
+the way; invariants
+after every tick and exact resume mid-walk), `tests/test_phase3_c4e.py` (2, CI),
+`rust/sim-core/examples/c4e_smoke.rs`.
+
+Navarro (57,200 residents; Monday 06:30, 200 of the dead in the biggest town, 96 ticks):
+
+| Measure | Value |
+|---|---|
+| walk stage | 12.9 ms/tick average, 62.8 ms max |
+| all stages, second half | 51 ms/tick |
+| peak RSS, first run (walk router built) | 514 MiB (C4d: 458) |
+| resume from the midpoint | identical |
+| BAD: occupancy / inside nowhere / walker inside / route destination / tow link / tow far / too fast | all 0 |
+
+Over the 96 ticks: 10,918 routes, 2,513 arrivals, 2,204 commutes in, 532 followers in, 449
+scavenging stops, 134 taken in and 99 refused at a door, 8 left behind and 91 waited for, 5
+turned back from a door. About 10,000 people a tick wait for a car (C4e.2).
+
 ## Open items carried from C4d (end-of-C audit)
 
 Urgent decision bursts above the 6,000 cap; care handoffs for households 3497 and 1659 once

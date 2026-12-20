@@ -99,6 +99,7 @@ pub(crate) struct Tally {
     stranded: u64,
     left_behind: u64,
     waited_for: u64,
+    horde_stops: u64,
     gate_ok: u64,
     gate_shut: u64,
     scavenged: u64,
@@ -135,6 +136,7 @@ impl Tally {
         put("stranded", self.stranded);
         put("left_behind", self.left_behind);
         put("waited_for", self.waited_for);
+        put("horde_stops", self.horde_stops);
         put("gate_ok", self.gate_ok);
         put("gate_shut", self.gate_shut);
         put("scavenged", self.scavenged);
@@ -184,6 +186,12 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
         walk.push(p);
     }
     t.walked += walk.len() as u64;
+    let stealth = r.cfg.b_opt("stealth.enabled", false)?;
+    let start: Vec<(usize, f32, f32)> = if stealth {
+        walk.iter().map(|&p| (p, r.snap.sim.H.x.data[p], r.snap.sim.H.y.data[p])).collect()
+    } else {
+        vec![]
+    };
     let mut remaining: Vec<f64> = walk
         .iter()
         .map(|&p| {
@@ -225,7 +233,50 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
         walk = nw;
         remaining = nr;
     }
+    if stealth {
+        t.horde_stops += stop_at_hordes(r, &start)?;
+    }
     Ok(())
+}
+
+/// `Stealth.stop_at_hordes`: no walking through a horde between one tick's looks. Along the
+/// way each walker went this tick (every ~50 m), the first point in a cell as thick with the
+/// dead as `stealth.horde_cell_n` is where they stop, and meet them. Those running for their
+/// lives, and anyone who set out from inside such a crowd, are not held.
+fn stop_at_hordes(r: &mut Run, start: &[(usize, f32, f32)]) -> Result<u64> {
+    let thick = r.cfg.f_opt("stealth.horde_cell_n", 15.0)?;
+    let s = &mut r.snap.sim;
+    let mut stops = 0;
+    for &(p, x0, y0) in start {
+        let (x0, y0) = (ftf(x0), ftf(y0));
+        let (x1, y1) = (ftf(s.H.x.data[p]), ftf(s.H.y.data[p]));
+        let dist = (x1 - x0).hypot(y1 - y0);
+        if !(dist > 50.0 && s.H.alive.data[p] && s.H.mode.data[p] == M_WALK && s.H.action.data[p] != decide::A_FLEE) {
+            continue;
+        }
+        let cnt = |x: f64, y: f64| f64::from(s.z_cnt1.data[super::field::cell_of(&s.sound, x, y)]);
+        if cnt(x0, y0) >= thick {
+            continue;
+        }
+        let ns = (dist / 50.0).ceil().clamp(1.0, 8.0);
+        for k in 1..=8 {
+            if f64::from(k) > ns {
+                break;
+            }
+            let frac = (f64::from(k) / ns).min(1.0);
+            let (px, py) = (x0 + (x1 - x0) * frac, y0 + (y1 - y0) * frac);
+            if cnt(px, py) >= thick {
+                s.H.x.data[p] = px as f32;
+                s.H.y.data[p] = py as f32;
+                stops += 1;
+                break;
+            }
+        }
+    }
+    if stops > 0 {
+        super::undead::counter_add(r, "horde_stops", stops as i64);
+    }
+    Ok(stops)
 }
 
 /// `Actions._walk`'s route for a pending trip, from where they stand: (waypoints, boat leg).

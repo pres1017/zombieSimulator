@@ -105,6 +105,13 @@ fn consistent(r: &Run, before: &Snapshot) {
         }
     }
     assert_eq!(occ, s.b_occ.data, "occupancy is not a recount");
+    // sets are saved sorted (the comparator and Python read them so)
+    for (p, set) in &h.known.0 {
+        assert!(set.0.windows(2).all(|w| w[0] < w[1]), "{p}'s known places are not a sorted set");
+    }
+    for (p, set) in &h.visited.0 {
+        assert!(set.0.windows(2).all(|w| w[0] < w[1]), "{p}'s visited kinds are not a sorted set");
+    }
     let b0 = &before.sim.H;
     let dt = s.dt_s;
     for p in 0..n {
@@ -648,4 +655,54 @@ fn an_enclave_gate() {
     } else {
         eprintln!("no relative outside the group to try");
     }
+}
+
+/// No walking through a horde (stealth on, as by default): someone walking a long way whose way
+/// this tick crosses a 100 m cell thick with the dead stops there; with stealth off they walk
+/// on through.
+#[test]
+fn a_horde_in_the_way() {
+    let on = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let off = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "stealth.enabled=false"]);
+    let who = at_home_adults(&on.0, 4000);
+    let p = who[100];
+    let far = on.0.sim.H.b.data[who[3000]];
+    let run = |(snap, native): &(Snapshot, Vec<u8>)| {
+        let mut s = snap.clone();
+        send(&mut s, p, far);
+        let (x, y) = (s.sim.H.x.data[p], s.sim.H.y.data[p]);
+        // straight across country from here: a route of one leg toward the building
+        let (tx, ty) = (s.sim.world.b.x.data[far as usize], s.sim.world.b.y.data[far as usize]);
+        let d = (tx - x).hypot(ty - y);
+        let (ux, uy) = ((tx - x) / d, (ty - y) / d);
+        s.sim.H.dest_x.data[p] = x + ux * 2000.0;
+        s.sim.H.dest_y.data[p] = y + uy * 2000.0;
+        s.sim.H.target_b.data[p] = -1;
+        s.sim.H.action.data[p] = 1; // A_STAY: not running for their life
+        s.sim.H.path.0.push((
+            p as i64,
+            std::collections::VecDeque::from(vec![(
+                f64::from(s.sim.H.dest_x.data[p]),
+                f64::from(s.sim.H.dest_y.data[p]),
+            )]),
+        ));
+        s.sim.H.path.0.sort_by_key(|x| x.0);
+        // a horde 150 m along the way
+        let (hx, hy) = (x + ux * 150.0, y + uy * 150.0);
+        for k in 0..25 {
+            spawn(&mut s, hx + (k % 5) as f32 * 3.0, hy + (k / 5) as f32 * 3.0);
+        }
+        let mut r = attached(s, native);
+        let reps = run_checked(&mut r, 1);
+        let h = &r.sim().H;
+        let moved = (h.x.data[p] - x).hypot(h.y.data[p] - y);
+        (change(&reps, "horde_stops"), moved)
+    };
+    let (stops, moved) = run(&on);
+    let (stops_off, moved_off) = run(&off);
+    eprintln!("stealth on: {stops} stops, {moved:.0} m; off: {stops_off} stops, {moved_off:.0} m");
+    assert!(stops >= 1, "nobody was held by the horde");
+    assert!(moved < 260.0, "walked {moved} m through a horde");
+    assert_eq!(stops_off, 0);
+    assert!(moved_off > moved);
 }

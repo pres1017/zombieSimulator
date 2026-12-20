@@ -2324,7 +2324,12 @@ pub(super) fn learn(r: &mut Run, w: &mut World, i: usize, b: i64, via: &str) {
     }
     let known = &mut r.snap.sim.H.known.0;
     match w.known_ix.get(&(i as i64)) {
-        Some(&k) => known[k].1 .0.push(b),
+        Some(&k) => {
+            // a set: kept sorted, as the save writes it
+            let set = &mut known[k].1 .0;
+            let at = set.partition_point(|&x| x < b);
+            set.insert(at, b);
+        }
         None => {
             w.known_ix.insert(i as i64, known.len());
             known.push((i as i64, crate::state::codec::Set(vec![b])));
