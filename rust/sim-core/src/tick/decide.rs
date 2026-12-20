@@ -163,6 +163,7 @@ pub(crate) struct Tally {
     left_group: u64,
     on_a_raid: u64,
     rerouted: u64,
+    reroute_failed: u64,
     party_cannot_walk: u64,
     led_out: u64,
     party_back_in: u64,
@@ -199,6 +200,7 @@ impl Tally {
         put("left_group", self.left_group);
         put("on_a_raid", self.on_a_raid);
         put("rerouted", self.rerouted);
+        put("reroute_failed", self.reroute_failed);
         put("party_cannot_walk", self.party_cannot_walk);
         put("led_out", self.led_out);
         put("party_back_in", self.party_back_in);
@@ -2449,13 +2451,14 @@ pub(super) fn travel_x(
         } else {
             dest_b
         };
-        let s = &mut r.snap.sim;
-        s.V.dest_b.data[v] = db;
-        s.V.dest_exit.data[v] = exit;
-        // a new way from where the car is (`Traffic.reroute`; none: the old one is kept)
-        super::traffic::reroute(r, v)?;
+        // a new way from where the car is (`Traffic.reroute`): the new destination only with a
+        // way there; none, and the car keeps its old destination and route together
+        if super::traffic::reroute(r, v, db, exit)? {
+            t.rerouted += 1;
+        } else {
+            t.reroute_failed += 1;
+        }
         r.snap.sim.H.moving.data[i] = true;
-        t.rerouted += 1;
         return Ok(());
     }
     // already on the way in a car that has not pulled out yet (a pending trip): the same party,

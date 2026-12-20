@@ -20,6 +20,7 @@ const V_STUCK: i8 = 2;
 const V_OFFROAD: i8 = 3;
 const V_ABANDONED: i8 = 4;
 const V_CRASHED: i8 = 5;
+const V_EXITED: i8 = 6;
 const M_INSIDE: i8 = 0;
 const M_WALK: i8 = 1;
 const M_VEHICLE: i8 = 2;
@@ -89,6 +90,7 @@ fn deferred(reps: &[StageReport], kind: &str) -> u64 {
 ///   that are on the road (moving, stuck, wrecked or left there), never more than the edge's
 ///   capacity of cars that drove onto it;
 /// - parked cars are in `parked_at` at their building exactly once, and no other car is there;
+/// - fuel is never below empty; parked, left, wrecked and gone cars have speed 0;
 /// - the active set is sorted and holds the cars on the road, every moving or off-road one;
 /// - no trip is left waiting for its car after the traffic stage;
 /// - occupancy is a recount.
@@ -173,6 +175,13 @@ fn consistent(r: &Run) {
     for c in 0..nv {
         let at_b = v.state.data[c] == V_PARKED && v.b.data[c] >= 0;
         assert_eq!(parked[c], u32::from(at_b), "car {c} (b {}) listed {} times as parked", v.b.data[c], parked[c]);
+    }
+    // fuel is never below empty, and a car that is not driving stands still
+    for c in 0..nv {
+        assert!(v.fuel.data[c] >= 0.0, "car {c} has {} litres", v.fuel.data[c]);
+        if [V_PARKED, V_ABANDONED, V_CRASHED, V_EXITED].contains(&v.state.data[c]) {
+            assert_eq!(v.speed.data[c], 0.0, "car {c} in state {} moves at {}", v.state.data[c], v.speed.data[c]);
+        }
     }
     let a = &s.traffic.active.0;
     assert!(a.windows(2).all(|w| w[0] < w[1]), "the active set is not sorted");
@@ -541,4 +550,253 @@ fn a_party_rides_together() {
     assert_eq!(r.sim().V.b.data[c], far);
     assert_eq!(h.b.data[p], far);
     assert_eq!(h.b.data[f], far, "the passenger did not come in");
+}
+
+fn route_of(r: &Run, v: usize) -> Vec<i64> {
+    r.sim().V.route.0.iter().find(|x| x.0 == v as i64).map(|x| x.1.iter().copied().collect()).unwrap_or_default()
+}
+
+/// Close every road into `node` for route finding.
+fn close_roads_into(s: &mut Snapshot, node: i64) {
+    for e in 0..s.sim.world.e_v.data.len() {
+        if i64::from(s.sim.world.e_v.data[e]) == node {
+            s.sim.router.blocked.data[e] = true;
+        }
+    }
+    s.sim.router.version += 1;
+}
+
+/// Drive cars until `c` stops driving (parked or gone), at most `n` ticks.
+fn until_stopped(r: &mut Run, c: usize, n: usize) -> Vec<StageReport> {
+    let mut reps = vec![];
+    for _ in 0..n {
+        reps.extend(run_checked(r, 1));
+        if ![V_MOVING, V_STUCK].contains(&r.sim().V.state.data[c]) {
+            break;
+        }
+    }
+    reps
+}
+
+/// A rider changes their mind mid-trip to somewhere the car cannot get to: the car keeps its
+/// destination and its route together, nothing counts as rerouted, and it gets where it was
+/// going (a car for a building does not leave the county from a house; a car for the line does
+/// not park at a building it has no route to).
+#[test]
+fn a_failed_reroute_keeps_the_trip() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let (p, c) = drivers(&snap, 1)[0];
+    let ex = 0usize;
+    let exit_node = snap.sim.world.exits[ex].node;
+    // to a building, then (unreachable) to the line
+    let mut s = snap.clone();
+    let far = far_from(&s, s.sim.H.b.data[p], 3000.0);
+    assert_ne!(i64::from(s.sim.world.b.node.data[far as usize]), exit_node);
+    drive(&mut s, p, c, far, None);
+    let mut r = attached(s, &native);
+    run_checked(&mut r, 1);
+    assert_eq!(r.sim().V.state.data[c], V_MOVING, "not on the road after a tick");
+    let mut s2 = roundtrip(&mut r);
+    close_roads_into(&mut s2, exit_node);
+    let mut r = attached(s2, &native);
+    let before = route_of(&r, c);
+    assert!(!r.reroute_car(c, -1, ex as i32).unwrap(), "a route to a closed crossing");
+    assert_eq!((r.sim().V.dest_b.data[c], r.sim().V.dest_exit.data[c]), (far, -1), "the destination changed");
+    assert_eq!(route_of(&r, c), before, "the route changed");
+    let reps = until_stopped(&mut r, c, 40);
+    assert_eq!(r.sim().V.state.data[c], V_PARKED, "never got there");
+    assert_eq!(r.sim().V.b.data[c], far, "parked somewhere else");
+    assert!(events(&reps, "escaped").is_empty(), "left the county");
+    assert_eq!(r.sim().traffic.exited, 0);
+    // to the line, then (unreachable) to a building
+    let node = snap.sim.world.exits[ex].node as usize;
+    let xy = (snap.sim.world.node_x.data[node], snap.sim.world.node_y.data[node]);
+    let mut s = snap.clone();
+    drive(&mut s, p, c, -1, Some(xy));
+    let mut r = attached(s, &native);
+    run_checked(&mut r, 1);
+    assert_eq!(r.sim().V.dest_exit.data[c], ex as i32);
+    let mut s2 = roundtrip(&mut r);
+    let far_node = i64::from(s2.sim.world.b.node.data[far as usize]);
+    close_roads_into(&mut s2, far_node);
+    let mut r = attached(s2, &native);
+    let before = route_of(&r, c);
+    assert!(!r.reroute_car(c, far, -1).unwrap(), "a route to a building behind closed roads");
+    assert_eq!((r.sim().V.dest_b.data[c], r.sim().V.dest_exit.data[c]), (-1, ex as i32), "the destination changed");
+    assert_eq!(route_of(&r, c), before, "the route changed");
+    let reps = until_stopped(&mut r, c, 60);
+    assert_eq!(events(&reps, "escaped").len(), 1, "the driver did not leave the county");
+    assert_ne!(r.sim().V.state.data[c], V_PARKED, "parked instead of crossing");
+}
+
+/// A wreck happens where the car got to this tick, not where it started it: the car, its
+/// riders, the logged wreck and the car alarm are all at the point on the road.
+#[test]
+fn a_wreck_happens_where_the_car_is() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "traffic.crash_base=1000000"]);
+    let (p, c) = drivers(&snap, 1)[0];
+    let mut s = snap.clone();
+    s.sim.panic_level = 1.0;
+    let far = far_from(&s, s.sim.H.b.data[p], 4000.0);
+    let start = (s.sim.V.x.data[c], s.sim.V.y.data[c]);
+    drive(&mut s, p, c, far, None);
+    let mut r = attached(s, &native);
+    let reps = until_stopped(&mut r, c, 10);
+    // (every car on the road wrecks at this rate: this one's)
+    let crash: Vec<_> = events(&reps, "crash").into_iter().filter(|e| e["v"] == c as u64).collect();
+    assert_eq!(crash.len(), 1, "no wreck");
+    let st = r.sim();
+    assert_eq!(st.V.state.data[c], V_CRASHED);
+    let (e, off) = (st.V.edge.data[c] as usize, f64::from(st.V.off.data[c]));
+    let w = &st.world;
+    let (u, v) = (w.e_u.data[e] as usize, w.e_v.data[e] as usize);
+    let t = (off / f64::from(w.e_len.data[e])).clamp(0.0, 1.0) as f32;
+    let at = (
+        w.node_x.data[u] + (w.node_x.data[v] - w.node_x.data[u]) * t,
+        w.node_y.data[u] + (w.node_y.data[v] - w.node_y.data[u]) * t,
+    );
+    assert!(off > 0.0, "wrecked at the start of its road");
+    assert_eq!((st.V.x.data[c], st.V.y.data[c]), at, "the wreck is not where the car got to");
+    assert_ne!((st.V.x.data[c], st.V.y.data[c]), start, "the wreck is at home");
+    assert_eq!((st.H.x.data[p], st.H.y.data[p]), at, "the driver is not in the wreck");
+    let rd = |f: f32| sim_core::init::py::py_round(f64::from(f), 0) as i64;
+    assert_eq!(
+        (crash[0]["x"].as_i64().unwrap(), crash[0]["y"].as_i64().unwrap()),
+        (rd(at.0), rd(at.1)),
+        "the wreck is logged somewhere else"
+    );
+    let snd = &st.sound;
+    let k = (0..snd.ex.len()).rev().find(|&k| snd.er[k] == 500.0).expect("no car alarm");
+    assert_eq!((snd.ex[k], snd.ey[k]), (f64::from(at.0), f64::from(at.1)), "the alarm sounds somewhere else");
+}
+
+/// A car held at the line tries once a tick and waits one tick a tick: pulling out from a house
+/// on the line (the route is empty from the start) and at the front of the queue.
+#[test]
+fn one_try_at_the_line_a_tick() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let (p, c) = drivers(&snap, 1)[0];
+    let cordon = |s: &mut Snapshot| {
+        s.sim.traffic.cordon = true;
+        s.sim.cordon_tick = 0;
+        s.sim.cordon_end_tick = i64::MAX / 2;
+    };
+    // a house on the line
+    let mut s = snap.clone();
+    let home_node = s.sim.world.b.node.data[s.sim.H.b.data[p] as usize];
+    s.sim.world.exits[0].node = i64::from(home_node);
+    let xy = (s.sim.world.node_x.data[home_node as usize], s.sim.world.node_y.data[home_node as usize]);
+    cordon(&mut s);
+    drive(&mut s, p, c, -1, Some(xy));
+    let mut r = attached(s, &native);
+    for k in 1..=3 {
+        let reps = run_checked(&mut r, 1);
+        assert_eq!(change(&reps, "held_at_line"), 1, "tick {k}: held {} times", change(&reps, "held_at_line"));
+        assert_eq!(r.sim().V.stuck.data[c], k, "tick {k}: waited {} ticks", r.sim().V.stuck.data[c]);
+    }
+    // the front of the queue
+    let mut s = snap.clone();
+    let node = s.sim.world.exits[0].node as usize;
+    let xy = (s.sim.world.node_x.data[node], s.sim.world.node_y.data[node]);
+    cordon(&mut s);
+    drive(&mut s, p, c, -1, Some(xy));
+    let mut r = attached(s, &native);
+    let mut first = None;
+    for k in 0..60 {
+        let reps = run_checked(&mut r, 1);
+        if change(&reps, "held_at_line") > 0 {
+            first = Some(k);
+            break;
+        }
+    }
+    assert!(first.is_some(), "never reached the line");
+    let w0 = r.sim().V.stuck.data[c];
+    for k in 1..=3 {
+        let reps = run_checked(&mut r, 1);
+        assert_eq!(change(&reps, "held_at_line"), 1, "held {} times in a tick", change(&reps, "held_at_line"));
+        assert_eq!(r.sim().V.stuck.data[c], w0 + k, "waited {} ticks in {k}", r.sim().V.stuck.data[c] - w0);
+        assert_eq!(r.sim().V.speed.data[c], 0.0);
+    }
+}
+
+/// A car with a few drops of fuel gets where it was going on its last tick (a car on the road
+/// finishes its tick): parked, standing still, an empty tank (not a negative one).
+#[test]
+fn a_low_fuel_arrival_stops() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let (p, c) = drivers(&snap, 1)[0];
+    let mut s = snap.clone();
+    // a building down the road, reached in the first tick
+    let home = s.sim.H.b.data[p] as usize;
+    let wb = &s.sim.world.b;
+    let far = (0..wb.x.data.len())
+        .find(|&k| {
+            let d = (wb.x.data[k] - wb.x.data[home]).hypot(wb.y.data[k] - wb.y.data[home]);
+            (400.0..800.0).contains(&d) && !wb.island.data[k] && wb.node.data[k] != wb.node.data[home]
+        })
+        .expect("a building down the road") as i32;
+    s.sim.V.fuel.data[c] = 0.01;
+    // (nobody in the car can siphon)
+    s.sim.H.mechanic.data[p] = 0.0;
+    s.sim.H.survival.data[p] = 0.0;
+    drive(&mut s, p, c, far, None);
+    let mut r = attached(s, &native);
+    run_checked(&mut r, 1);
+    let v = &r.sim().V;
+    assert_eq!(v.state.data[c], V_PARKED, "never got there");
+    assert_eq!(v.b.data[c], far);
+    assert_eq!(v.speed.data[c], 0.0, "parked at {} m/s", v.speed.data[c]);
+    assert_eq!(v.fuel.data[c], 0.0, "{} litres left", v.fuel.data[c]);
+}
+
+/// Off the road with almost nothing in the tank and nobody who can siphon: the car goes as far
+/// as its fuel takes it, the engine dies once, and it does not move again.
+#[test]
+fn an_offroad_car_runs_dry() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let (p, c) = drivers(&snap, 1)[0];
+    let mut s = snap.clone();
+    let far = far_from(&s, s.sim.H.b.data[p], 3000.0);
+    s.sim.H.mechanic.data[p] = 0.0;
+    s.sim.H.survival.data[p] = 0.0;
+    drive(&mut s, p, c, far, None);
+    let mut r = attached(s, &native);
+    run_checked(&mut r, 1);
+    assert_eq!(r.sim().V.state.data[c], V_MOVING, "not on the road after a tick");
+    // into the fields, as a driver's decision takes it, toward a road 10 km off
+    let mut s = roundtrip(&mut r);
+    let e = s.sim.V.edge.data[c];
+    for q in s.sim.traffic.q.0.iter_mut().filter(|x| x.0 == i64::from(e)) {
+        q.1.retain(|&x| x != c as i64);
+    }
+    let v = &mut s.sim.V;
+    v.edge.data[c] = -1;
+    v.state.data[c] = V_OFFROAD;
+    v.ox.data[c] = v.x.data[c] + 10_000.0;
+    v.oy.data[c] = v.y.data[c];
+    v.fuel.data[c] = 0.05;
+    v.engine.data[c] = true;
+    for x in v.route.0.iter_mut().filter(|x| x.0 == c as i64) {
+        x.1.clear();
+    }
+    let (x0, y0) = (v.x.data[c], v.y.data[c]);
+    let mut r = attached(s, &native);
+    let reps = run_checked(&mut r, 1);
+    let v = &r.sim().V;
+    let gone = f64::from(v.x.data[c] - x0).hypot(f64::from(v.y.data[c] - y0));
+    // 0.05 litres at twice the road burn (car 0.08, pickup 0.12, other 0.35 litres a km)
+    let burn = [0.08, 0.12, 0.35][(v.kind.data[c].max(0) as usize).min(2)] * 2.0;
+    let range = 0.05 * 1000.0 / burn;
+    assert!((gone - range).abs() < 1.0, "went {gone:.0} m on 0.05 litres (range {range:.0} m)");
+    assert_eq!(v.fuel.data[c], 0.0);
+    assert!(!v.engine.data[c], "the engine still runs");
+    assert_eq!(events(&reps, "out_of_fuel").len(), 1);
+    let at = (v.x.data[c], v.y.data[c]);
+    let reps = run_checked(&mut r, 3);
+    let v = &r.sim().V;
+    assert_eq!((v.x.data[c], v.y.data[c]), at, "drove on an empty tank");
+    assert_eq!(v.speed.data[c], 0.0);
+    assert_eq!(v.fuel.data[c], 0.0);
+    assert!(events(&reps, "out_of_fuel").is_empty(), "ran dry again");
+    assert_eq!((r.sim().H.x.data[p], r.sim().H.y.data[p]), at, "the driver is not in the car");
 }

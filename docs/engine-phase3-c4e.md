@@ -176,7 +176,18 @@ traffic`).
   everyone gets out on foot and thinks again.
 - **Rerouting** (decisions, C4d): a rider choosing a new destination now gets a new route at
   once (`Traffic.reroute`: from the end of the car's edge, or from where it waits to pull out;
-  none: the old route is kept), where C4d cleared the route for this stage to fill in.
+  none: the car keeps its old destination and route, and the decision counts as
+  `decide.reroute_failed`, not `rerouted`), where C4d cleared the route for this stage to fill
+  in. The destination changes only together with a route to it.
+- **One tick, once** (review of 2339601): incidents (crash event, car alarm, power fault,
+  where a roadblock drops its riders, where a dry car's driver looks for a car to siphon) use
+  the point the car reached this tick (its edge and offset), not where it started the tick. A
+  car held at the line (pulling out from a house on it, or at the front of the queue) tries
+  once a tick and waits one tick a tick. Fuel for the distance driven is taken once and never
+  below empty; a car that parked, crossed the line or was pulled over stands still (speed 0,
+  no `stuck`). An off-road car burns fuel too: it goes as far as the tank takes it (twice the
+  road burn), the engine dies once (`out_of_fuel`, a siphon if someone can) and it moves no
+  further. A car on the road finishes the tick it runs dry in (fuel is taken per tick).
 
 Deliberate changes from Python (each with a test; Python is a baseline only):
 
@@ -194,19 +205,30 @@ Deliberate changes from Python (each with a test; Python is a baseline only):
 Not here (later): `Sim.kill` and wounds (outcomes); the viewer's route bends (`snap.bend`);
 `V_STUCK` is never set (as in Python).
 
-Tests: `rust/sim-core/tests/traffic.rs` (7): the_morning_drive (resume mid-drive; nobody made
+Tests: `rust/sim-core/tests/traffic.rs` (12): the_morning_drive (resume mid-drive; nobody made
 aware, no family group, nobody leaves the county), the_road_out (1,000 cars for the line: a
 67-car queue, 742 out in 40 ticks; with the cordon nobody gets out and cars wait at the line;
 resume), a_wreck_blocks_the_road (resume with wrecks), a_roadblock_finds_the_bite, out_of_gas,
-no_road_for_the_car, a_party_rides_together. Checked after every tick: riders in their car,
+no_road_for_the_car, a_party_rides_together, and from the review of 2339601:
+a_failed_reroute_keeps_the_trip (both ways: a car for a building told to go to a closed
+crossing still parks there, nobody escapes; a car for the line told to go to a building behind
+closed roads still crosses), a_wreck_happens_where_the_car_is (car, driver, event and alarm at
+the interpolated point), one_try_at_the_line_a_tick (one hold and one tick of waiting a tick,
+from a house on the line and at the front of the queue), a_low_fuel_arrival_stops (parked,
+speed 0, empty tank), an_offroad_car_runs_dry (as far as 0.05 litres goes, one `out_of_fuel`,
+then still). Checked after every tick: riders in their car,
 in vehicle mode, standing where it is, in one car only, and everyone in a car among its riders;
 a car on the road in its edge's queue exactly once and only there; parked cars listed once
 where they are parked (a car left at the roadside at the start, `b = -1`, is parked nowhere);
 the active set sorted and holding every moving or off-road car; no trip still waiting for its
-car; occupancy a recount. CLI: `tests/test_phase3_c4e.py` (+2: cars drive and park, resume
+car; occupancy a recount; fuel never below empty; parked, left, wrecked and gone cars at speed
+0. CLI: `tests/test_phase3_c4e.py` (+2: cars drive and park, resume
 mid-drive). Negative controls: the morning test fails on the old walk commute (49 aware), the
 party test on the old line rule (the car left the county), the road-out test on the old empty
-route (a driver parked next door).
+route (a driver parked next door). Each of the five review tests fails on 2339601's
+traffic stage (destination changed; wreck logged at the old point; held twice in a tick;
+parked at 3.6 m/s; 1,800 m off-road on 0.05 litres), and the new every-tick checks fail all
+12 (negative fuel, parked cars moving).
 
 Navarro smoke (`examples/c4e2_smoke.rs`, Monday 06:30, 36 ticks, all stages):
 
@@ -232,3 +254,6 @@ onto an edge behind another stops there for the tick, so short links are bottlen
 
 Urgent decision bursts above the 6,000 cap; care handoffs for households 3497 and 1659 once
 trips end; separate versus shared exits for rescue credit (`led_out`).
+
+From the C4e.2 review: short-link congestion. Before changing capacity or flow, compare commute
+completion and wait times by link length on the same ordinary and outbreak seeds.

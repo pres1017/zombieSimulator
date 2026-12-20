@@ -123,6 +123,8 @@ struct Ix {
     occ: HashMap<i64, usize>,
     /// the context arrivals need (built on the first arrival of the stage)
     w: Option<World>,
+    /// cars that tried the county line this tick and were held (one attempt a tick)
+    held: HashSet<usize>,
 }
 
 impl Ix {
@@ -135,6 +137,7 @@ impl Ix {
             parked: pos(&mut s.V.parked_at.0.iter().map(|x| x.0)),
             occ: pos(&mut s.V.occ.0.iter().map(|x| x.0)),
             w: None,
+            held: HashSet::new(),
         }
     }
 
@@ -471,12 +474,19 @@ fn depart(
     Ok(true)
 }
 
-/// `Traffic.reroute`, for a car whose destination changed (a rider's decision): a new way from
-/// where it is (the end of its edge, or the start of its route while it waits to pull out).
-/// Off-road cars find theirs when they rejoin the road. False when there is none (the old route
-/// is kept).
-pub(super) fn reroute(r: &mut Run, v: usize) -> Result<bool> {
+/// `Traffic.reroute`, for a car whose riders chose a new destination (`dest_b`, or the exit
+/// `dest_exit`): a new way from where it is (the end of its edge, or the start of its route
+/// while it waits to pull out). The destination and the route change together, or not at all:
+/// with no way there the car keeps both (false). An off-road car takes the new destination and
+/// finds the way when it rejoins the road.
+pub(crate) fn reroute(r: &mut Run, v: usize, dest_b: i32, dest_exit: i32) -> Result<bool> {
     let s = &r.snap.sim;
+    if s.V.state.data[v] == V_OFFROAD {
+        let vv = &mut r.snap.sim.V;
+        vv.dest_b.data[v] = dest_b;
+        vv.dest_exit.data[v] = dest_exit;
+        return Ok(true);
+    }
     let e = s.V.edge.data[v];
     let here = if e >= 0 {
         i64::from(s.world.e_v.data[e as usize])
@@ -486,9 +496,12 @@ pub(super) fn reroute(r: &mut Run, v: usize) -> Result<bool> {
             None => return Ok(false),
         }
     };
-    let dn = dest_node(r, v);
+    let dn = node_of(r, dest_b, dest_exit);
     let Some(route) = drive_path(r, here, dn)? else { return Ok(false) };
-    let d = &mut r.snap.sim.V.route.0;
+    let vv = &mut r.snap.sim.V;
+    vv.dest_b.data[v] = dest_b;
+    vv.dest_exit.data[v] = dest_exit;
+    let d = &mut vv.route.0;
     match d.iter_mut().find(|x| x.0 == v as i64) {
         Some(x) => x.1 = route,
         None => d.push((v as i64, route)),
@@ -579,16 +592,27 @@ fn step(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<()
             if vv.state.data[v] == V_MOVING && i64::from(vv.edge.data[v]) == e {
                 limit_ahead = Some(ftf(vv.off.data[v]) - CAR_LEN);
             }
+            // the distance driven this tick burns fuel once (never below empty), whatever the
+            // car did at the end of it
+            let k = kind_ix(vv.kind.data[v]);
+            vv.fuel.data[v] = (vv.fuel.data[v] - (progressed / 1000.0) as f32 * BURN_KM[k]).max(0.0);
+            if vv.state.data[v] != V_MOVING {
+                // parked, across the line or pulled over: stopped
+                vv.speed.data[v] = 0.0;
+                continue;
+            }
             vv.speed.data[v] = (progressed / dt) as f32;
-            if progressed < 30.0 {
+            if ix.held.contains(&v) {
+                // held at the line: its tick of waiting is counted there
+            } else if progressed < 30.0 {
                 vv.stuck.data[v] += 1;
             } else {
                 vv.stuck.data[v] = 0;
             }
-            let k = kind_ix(vv.kind.data[v]);
-            vv.fuel.data[v] -= (progressed / 1000.0) as f32 * BURN_KM[k];
+            // where it got to this tick: incidents happen there
+            sync_pos(r, v);
             // crashes happen in dense, panicked, fast traffic
-            if vv.state.data[v] == V_MOVING && progressed > 50.0 {
+            if progressed > 50.0 {
                 let driver = ix.driver(r, v);
                 let skill = driver.map_or(1.0, |d| 1.5 - ftf(r.snap.sim.H.driving.data[d]) / 10.0);
                 let p = crash_base * panic * (dens * 3.0).min(1.5) * skill;
@@ -602,33 +626,47 @@ fn step(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<()
     let act: Vec<usize> = r.snap.sim.traffic.active.0.iter().map(|&v| v as usize).collect();
     for v in act {
         let st = r.snap.sim.V.state.data[v];
+        // (where the car is first: siphoning looks around it)
+        sync_pos(r, v);
         if (st == V_MOVING || st == V_STUCK) && r.snap.sim.V.engine.data[v] {
             let vv = &mut r.snap.sim.V;
             if vv.speed.data[v] < 1.0 {
                 vv.fuel.data[v] -= BURN_IDLE_H[kind_ix(vv.kind.data[v])] * (dt / 3600.0) as f32;
             }
             if vv.fuel.data[v] <= 0.0 {
-                vv.fuel.data[v] = 0.0;
-                vv.engine.data[v] = false;
-                let a = ix.driver(r, v).map(|p| p as i64);
-                let mut ev = Ev::new("out_of_fuel").i("v", v as i64);
-                if let Some(a) = a {
-                    ev = ev.i("a", a);
-                }
-                r.log(ev);
-                t.out_of_fuel += 1;
-                if siphon(r, ix, v)? {
-                    t.siphoned += 1;
-                }
+                run_dry(r, ix, v, t)?;
             }
         }
-        let (e, sp) = (r.snap.sim.V.edge.data[v], r.snap.sim.V.speed.data[v]);
-        if e >= 0 && st != V_OFFROAD && (sp > 0.0 || moved.contains(&v)) {
-            let (x, y) = pos_on_edge(r, e as usize, ftf(r.snap.sim.V.off.data[v]));
-            r.snap.sim.V.x.data[v] = x;
-            r.snap.sim.V.y.data[v] = y;
-        }
         ix.place_riders(r, v);
+    }
+    Ok(())
+}
+
+/// The car on its edge stands where its offset puts it (an off-road car keeps its own place).
+fn sync_pos(r: &mut Run, v: usize) {
+    let (e, st) = (r.snap.sim.V.edge.data[v], r.snap.sim.V.state.data[v]);
+    if e >= 0 && st != V_OFFROAD {
+        let (x, y) = pos_on_edge(r, e as usize, ftf(r.snap.sim.V.off.data[v]));
+        r.snap.sim.V.x.data[v] = x;
+        r.snap.sim.V.y.data[v] = y;
+    }
+}
+
+/// The tank is empty: the engine dies (logged), and someone who knows how may siphon from a
+/// car left nearby.
+fn run_dry(r: &mut Run, ix: &mut Ix, v: usize, t: &mut Tally) -> Result<()> {
+    let vv = &mut r.snap.sim.V;
+    vv.fuel.data[v] = 0.0;
+    vv.engine.data[v] = false;
+    let a = ix.driver(r, v).map(|p| p as i64);
+    let mut ev = Ev::new("out_of_fuel").i("v", v as i64);
+    if let Some(a) = a {
+        ev = ev.i("a", a);
+    }
+    r.log(ev);
+    t.out_of_fuel += 1;
+    if siphon(r, ix, v)? {
+        t.siphoned += 1;
     }
     Ok(())
 }
@@ -697,13 +735,20 @@ fn end_of_route(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, e: i64, t
     if !to_line {
         return arrive(r, g, ix, v, e, t);
     }
+    // one try at the line a tick: a car held there (pulling out from a house on the line, or
+    // at the front of the queue) waits for the next tick, one tick of waiting counted once
+    if !ix.held.insert(v) {
+        return Ok(());
+    }
     let name = exit_k.map_or("county line".to_string(), |k| r.snap.sim.world.exits[k].name.clone());
     let occ = ix.occ(r, v);
     if r.snap.sim.traffic.cordon || walk::blocked(r, &name, &occ)? {
         r.snap.sim.V.stuck.data[v] += 1;
+        r.snap.sim.V.speed.data[v] = 0.0;
         t.held_at_line += 1;
         return Ok(());
     }
+    ix.held.remove(&v);
     exit(r, ix, v, e, node as usize, &name, t)
 }
 
@@ -925,6 +970,8 @@ fn inspect_vehicle(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, e: i64
                 .i("v", v as i64)
                 .s("note", "a deputy finds the bite at the roadblock"),
         );
+        // pulled over where it stands: at the end of its edge
+        sync_pos(r, v);
         unqueue(r, ix, v, e);
         {
             let vv = &mut r.snap.sim.V;
@@ -1061,15 +1108,27 @@ fn offroad_step(r: &mut Run, ix: &mut Ix, v: usize, dt: f64, t: &mut Tally) -> R
     }
     let (dx, dy) = (ox - x, oy - y);
     let d = dx.hypot(dy);
-    let stepd = d.min(6.0 * dt);
+    // across the fields as far as the tank takes it (twice the burn of a road)
+    let burn = f64::from(BURN_KM[kind_ix(r.snap.sim.V.kind.data[v])]) * 2.0;
+    let range = f64::from(r.snap.sim.V.fuel.data[v].max(0.0)) * 1000.0 / burn;
+    let stepd = d.min(6.0 * dt).min(range);
     {
         let vv = &mut r.snap.sim.V;
         if d > 1.0 {
             vv.x.data[v] = (x + dx / d * stepd) as f32;
             vv.y.data[v] = (y + dy / d * stepd) as f32;
         }
-        vv.fuel.data[v] -= (stepd / 1000.0) as f32 * BURN_KM[kind_ix(vv.kind.data[v])] * 2.0;
+        vv.fuel.data[v] =
+            if stepd >= range { 0.0 } else { (f64::from(vv.fuel.data[v]) - stepd / 1000.0 * burn) as f32 };
         vv.speed.data[v] = (stepd / dt) as f32;
+    }
+    // ran dry crossing the fields: it stops here (a siphon may start it again)
+    if r.snap.sim.V.fuel.data[v] <= 0.0 {
+        run_dry(r, ix, v, t)?;
+        if dry(r, v) {
+            ix.place_riders(r, v);
+            return Ok(());
+        }
     }
     if d - stepd < 5.0 {
         let (cx, cy) = (ftf(r.snap.sim.V.x.data[v]), ftf(r.snap.sim.V.y.data[v]));

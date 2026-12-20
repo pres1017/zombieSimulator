@@ -576,6 +576,13 @@ impl Run {
         })
     }
 
+    /// Give car `v` a new destination as a rider's decision does (`Traffic.reroute`): the
+    /// building `dest_b`, or the exit `dest_exit`. False when there is no way there (the car
+    /// keeps its destination and route). For tests and traces.
+    pub fn reroute_car(&mut self, v: usize, dest_b: i32, dest_exit: i32) -> Result<bool> {
+        traffic::reroute(self, v, dest_b, dest_exit)
+    }
+
     /// One household through the routine stage (needs the weekly plans).
     pub fn household_trace(&self, hh: usize) -> Result<Value> {
         let Some(pl) = self.plans.as_deref() else { crate::bail!("a household trace needs the weekly plans") };
