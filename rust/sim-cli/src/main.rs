@@ -1047,6 +1047,11 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
                 htraces.push(run.household_trace(hh).map_err(|e| e.to_string())?);
             }
         }
+        if k >= 6 {
+            let ts = Instant::now();
+            rs.push(run.decide_stage().map_err(|e| e.to_string())?);
+            stage_s[6] += ts.elapsed().as_secs_f64();
+        }
         if k >= 3 {
             if let Some(p) = trace_r {
                 rtraces.push(run.person_trace(p));

@@ -103,7 +103,7 @@ pub(crate) fn pairwise_sum(a: &[f64]) -> f64 {
     }
 }
 
-fn snd(r: &Run, kind: &str) -> i64 {
+pub(crate) fn snd(r: &Run, kind: &str) -> i64 {
     r.snap.sim.SND.0.iter().find(|(k, _)| k == kind).map(|(_, v)| *v).unwrap_or(0)
 }
 
@@ -842,7 +842,7 @@ fn family_group(r: &mut Run, i: usize, src: Src) {
 }
 
 /// `social.Group(gid, kind, leader, [], base_b, created)` with the dataclass defaults.
-fn new_group(gid: i64, kind: &str, leader: i64, base_b: i64, tick: i64) -> Group {
+pub(crate) fn new_group(gid: i64, kind: &str, leader: i64, base_b: i64, tick: i64) -> Group {
     const NEVER: i64 = -1_000_000_000;
     Group {
         gid,
