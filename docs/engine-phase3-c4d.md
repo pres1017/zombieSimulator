@@ -150,6 +150,31 @@ With C4d.2 nothing is deferred any more: `decide.deferred.*` is gone, and so are
 - Python keeps `_refused` as an unsaved lazy attribute; Rust saves `_shun` (sorted) and prunes
   expired entries when read, so resume is exact.
 
+## Review fixes (C4d.1 blockers)
+
+- A party travels as one. A pending car trip that is re-decided keeps its party and car
+  (`decide.rerouted`); a car is taken only if the whole party fits; on foot, a member who cannot
+  walk keeps the party in place (`party_cannot_walk`). After the stage every tow follower shares
+  the leader's car and destination, a leader back indoors brings the party in
+  (`party_back_in`), and someone stopped in the street has no car waiting (`car_called_off`).
+  Checked after every test tick and in the Navarro smoke (`BAD:tow_rode`).
+- Reunions by kin and expectation. Only household members with a typed kin tie (or the
+  partner) count as family apart; apart means not seen with them (same building, car or
+  group). The meeting point is where the weekly plans put a child now (or home), never their
+  unseen building. Legacy starts without typed ties: the household stands in.
+- Unseen places do not steer. Supplies are judged by what anyone would expect (a shop's usual
+  shelves from the start's `Supplies`, a household pantry, visible water), never actual stock;
+  crowding, breaches and the dead at a place count only within sight (900 m) for supplies,
+  medical help (remote: staff and medicine by kind of place), shelters, safe places and finding
+  people. A place found bare is still remembered dry.
+- Thanks once out. `help` forms the band and warns the others, but "led us out" trust is owed,
+  not given: a band's `party0` (otherwise a raid field) holds who is still owed and is saved
+  with the band; it is paid once both are actually out together (`led_out` event), and dropped
+  for anyone who died, left the band or stayed behind. Intentional divergence: Python credits
+  at the offer.
+- Regressions: `a_party_travels_as_one`, `reunions_by_ties_and_plans`,
+  `unseen_stock_does_not_steer`, `thanks_once_out` (each fails on the code before its fix).
+
 ## Tests
 
 - `rust/sim-core/tests/decide.rs` (14), every scenario checked after each tick (below) and
@@ -183,14 +208,14 @@ Smoke run: Monday 06:30 start, 200 of the dead placed in the streets of the bigg
 
 | Measure | Value |
 |---|---|
-| decide stage (C4d.1 + C4d.2) | 9.0 ms/tick average, 27.8 ms max |
+| decide stage (C4d.1 + C4d.2, after the review fixes) | 10.4 ms/tick average, 32.0 ms max |
 | all stages, second half | 40 ms/tick |
 | everyone aware at once | 49,344 decisions in about 300 ms |
 | idle tick (nobody due) | under 1 ms |
 | peak RSS, smoke run (96 ticks, plus the midpoint save in memory) | 458 MiB (same with C4d.2) |
 | peak RSS through decide (CLI, incl. writing the save) | 525 MiB (same as through routine) |
 | resume from the midpoint | identical |
-| left past the dead / broken tow links / children left alone / occupancy errors | 0 / 0 / 0 / 0 |
+| left past the dead / broken tow links / tow follower in another car than the leader / children left alone / occupancy errors | 0 / 0 / 0 / 0 / 0 |
 
 The smoke run's picks are the same with C4d.2 (none of its situations arise there: no raids,
 cars on the road, bites or calls without the stages that make them). Picks over the 96 ticks:
