@@ -807,6 +807,7 @@ pub fn social(world: &World, cfg: &Py, n: usize) -> Result<g::Social> {
         _enclave_types: Set(enclave),
         radio_pairs: Set(vec![]),
         joined: None,
+        _drops: None,
     })
 }
 

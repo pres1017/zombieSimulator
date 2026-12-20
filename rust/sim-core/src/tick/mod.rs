@@ -24,6 +24,7 @@ pub use refuge::NameCost;
 pub mod routine;
 mod undead;
 pub mod utilities;
+mod walk;
 mod walls;
 mod world;
 
@@ -42,7 +43,7 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 7] = ["world", "fields", "undead", "perceive", "refuge", "routine", "decide"];
+pub const STAGES: [&str; 8] = ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk"];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
 /// stage) it is the very array `z_cnt3` (absent from the state); after it, its own.
@@ -103,6 +104,8 @@ pub struct Run {
     plans: Option<Box<routine::Plans>>,
     /// road components and nearest nodes for routine trips (an index; not state)
     pub(crate) road_ix: Option<routine::RoadIx>,
+    /// the router and road indexes for walkers (C4e; an index, not state)
+    pub(crate) nav: Option<Box<walk::Nav>>,
     /// who set off from which building in this routine stage (stage scratch, not state)
     pub(crate) departed_from: HashMap<usize, i32>,
 }
@@ -198,6 +201,7 @@ impl Run {
             kin_ix: None,
             plans: None,
             road_ix: None,
+            nav: None,
             departed_from: HashMap::new(),
         })
     }
@@ -522,6 +526,27 @@ impl Run {
         })
     }
 
+    /// On foot (C4e.1): routes for pending walks, walkers and their followers, arrivals, the
+    /// county line, and the look ahead at a door; after decisions.
+    pub fn walk_stage(&mut self) -> Result<StageReport> {
+        if self.ran != ["world", "fields", "undead", "perceive", "refuge", "routine", "decide"] {
+            crate::bail!("the walk stage runs after the decision stage of the same tick (ran: {:?})", self.ran);
+        }
+        let n0 = self.snap.meta.events.len();
+        self.ensure_b_tree();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = walk::walk_stage(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        let tally = res?;
+        self.ran.push("walk");
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "walk",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes: tally.changes(),
+        })
+    }
+
     /// One household through the routine stage (needs the weekly plans).
     pub fn household_trace(&self, hh: usize) -> Result<Value> {
         let Some(pl) = self.plans.as_deref() else { crate::bail!("a household trace needs the weekly plans") };
@@ -630,6 +655,9 @@ impl Run {
             }
             if k >= 6 {
                 reps.push(self.decide_stage()?);
+            }
+            if k >= 7 {
+                reps.push(self.walk_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();

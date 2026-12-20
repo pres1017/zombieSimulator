@@ -743,7 +743,7 @@ pub(crate) fn make_aware_src(r: &mut Run, i: usize, src: Src, g: Option<&mut cra
 /// sleeper upstairs or a relative across the building is not told by being family; already-aware
 /// kin there join the group. Those told learn that something is wrong, and the official word only
 /// if the one telling them has it.
-fn family_group(r: &mut Run, i: usize, src: Src) {
+pub(crate) fn family_group(r: &mut Run, i: usize, src: Src) {
     let tick = r.snap.sim.tick;
     let kin = perceive::family_of(r, i);
     let (here, leader, bi) = {

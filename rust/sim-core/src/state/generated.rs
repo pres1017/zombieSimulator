@@ -11,7 +11,7 @@ use crate::error::Result;
 
 /// SHA-256 over the inventory's path, kind, presence and type lines: a file written from another
 /// inventory is refused.
-pub const SCHEMA_HASH: &str = "b9d2c77b51a5011ea531985fc4eb02c11284a0e81f92aad6e81c7c13615f9391";
+pub const SCHEMA_HASH: &str = "b5e4781b05834d4eb8736cbd1bc66634eaf7373e2c8be74ffbe8b9a4badfa307";
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The stored fields, in inventory order: (path, always present).
@@ -433,6 +433,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.social._enclave_types", true),
     ("sim.social.radio_pairs", true),
     ("sim.social.joined", false),
+    ("sim.social._drops", false),
     ("sim.scarcity.ration", true),
     ("sim.scarcity.ration_g", true),
     ("sim.scarcity.ration_b", true),
@@ -481,6 +482,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.actions.last_help", true),
     ("sim.actions.until", true),
     ("sim.actions.boat_leg", true),
+    ("sim.actions._chose", false),
     ("sim.ai.last_b", true),
     ("sim.ai.last_bucket", true),
     ("sim.ai.last_log", true),
@@ -763,10 +765,11 @@ pub const OBJECTS: &[(&str, &str)] = &[
 /// Earlier inventories whose files are still read: (schema hash, fields that inventory did not
 /// store; a file with that hash must hold none of them). Any other hash is refused.
 pub const PREVIOUS_HASHES: &[(&str, &[&str])] = &[
-    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.z_near", "sim.z_far"]),
-    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.z_near", "sim.z_far"]),
-    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news"]),
-    ("636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be", &["sim.refuge.news"]),
+    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.z_near", "sim.z_far"]),
+    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.z_near", "sim.z_far"]),
+    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose"]),
+    ("636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be", &["sim.refuge.news", "sim.social._drops", "sim.actions._chose"]),
+    ("b9d2c77b51a5011ea531985fc4eb02c11284a0e81f92aad6e81c7c13615f9391", &["sim.social._drops", "sim.actions._chose"]),
 ];
 
 /// `zombiesim.sim.Sim` (the object at `sim`).
@@ -2244,6 +2247,7 @@ pub struct Social {
     pub _enclave_types: Set<i64>,
     pub radio_pairs: Set<(i64, i64,)>,
     pub joined: Option<Dict<i64, i64>>,
+    pub _drops: Option<Dict<(i64, i64,), f64>>,
 }
 
 impl Social {
@@ -2261,6 +2265,7 @@ impl Social {
             _enclave_types: one(<Set<i64>>::decode(c, &format!("{at}._enclave_types"), 1)?),
             radio_pairs: one(<Set<(i64, i64,)>>::decode(c, &format!("{at}.radio_pairs"), 1)?),
             joined: if have.contains(&format!("{at}.joined")) { Some(one(<Dict<i64, i64>>::decode(c, &format!("{at}.joined"), 1)?)) } else { None },
+            _drops: if have.contains(&format!("{at}._drops")) { Some(one(<Dict<(i64, i64,), f64>>::decode(c, &format!("{at}._drops"), 1)?)) } else { None },
         })
     }
 
@@ -2277,6 +2282,7 @@ impl Social {
         <Set<i64>>::encode(&[&self._enclave_types], o, &format!("{at}._enclave_types")); fields.push(format!("{at}._enclave_types"));
         <Set<(i64, i64,)>>::encode(&[&self.radio_pairs], o, &format!("{at}.radio_pairs")); fields.push(format!("{at}.radio_pairs"));
         if let Some(v) = &self.joined { <Dict<i64, i64>>::encode(&[v], o, &format!("{at}.joined")); fields.push(format!("{at}.joined")); }
+        if let Some(v) = &self._drops { <Dict<(i64, i64,), f64>>::encode(&[v], o, &format!("{at}._drops")); fields.push(format!("{at}._drops")); }
     }
 }
 
@@ -2501,6 +2507,7 @@ pub struct Actions {
     pub last_help: Nd<i32, 1>,
     pub until: Nd<i32, 1>,
     pub boat_leg: Dict<i64, i64>,
+    pub _chose: Option<Dict<(i64, i64,), i64>>,
 }
 
 impl Actions {
@@ -2524,6 +2531,7 @@ impl Actions {
             last_help: one(<Nd<i32, 1>>::decode(c, &format!("{at}.last_help"), 1)?),
             until: one(<Nd<i32, 1>>::decode(c, &format!("{at}.until"), 1)?),
             boat_leg: one(<Dict<i64, i64>>::decode(c, &format!("{at}.boat_leg"), 1)?),
+            _chose: if have.contains(&format!("{at}._chose")) { Some(one(<Dict<(i64, i64,), i64>>::decode(c, &format!("{at}._chose"), 1)?)) } else { None },
         })
     }
 
@@ -2546,6 +2554,7 @@ impl Actions {
         <Nd<i32, 1>>::encode(&[&self.last_help], o, &format!("{at}.last_help")); fields.push(format!("{at}.last_help"));
         <Nd<i32, 1>>::encode(&[&self.until], o, &format!("{at}.until")); fields.push(format!("{at}.until"));
         <Dict<i64, i64>>::encode(&[&self.boat_leg], o, &format!("{at}.boat_leg")); fields.push(format!("{at}.boat_leg"));
+        if let Some(v) = &self._chose { <Dict<(i64, i64,), i64>>::encode(&[v], o, &format!("{at}._chose")); fields.push(format!("{at}._chose")); }
     }
 }
 

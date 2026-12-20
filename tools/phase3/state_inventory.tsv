@@ -474,6 +474,7 @@ sim.social.default	stored	always	float			0-10 scale		cfg.social.default_trust	ro
 sim.social._enclave_types	stored	always	set<int>			enum B_*		cfg.social.enclave_buildings mapped to B_* codes	roundtrip	building types an enclave may settle in PORT: derivable from cfg; membership tests only
 sim.social.radio_pairs	stored	always	set<tuple<int,int>>					Social.__init__: set()	roundtrip	(a,b) a<b family members paired over two-way radio PORT: walked sorted (social.py:981); Social also grows lazy attrs not in inventory: _drops dict<tuple<int,int>,float>, _silent set<tuple<int,int>>, _quiet_leaders bool
 sim.social.joined	stored	cond:lazy	dict<int,int>			tick		Social.join: created on the first join (absent until then)	roundtrip	keys are person ids: person -> tick they last threw in with a group (mood.together) PORT: lazy attribute (C2, family groups from a dog warning); insertion order is first-join order
+sim.social._drops	stored	cond:lazy	dict<tuple<int,int>,float>			trust		Social.adjust: created on the first fall in trust (absent until then)	roundtrip	(person, other) -> the highest trust person had in other before it started falling (H.max_trust_drop measures from it) PORT: lazy attribute (C4e); was not in the inventory before
 sim.scarcity	object	always	obj<zombiesim.scarcity.Scarcity>							
 sim.scarcity.sim	alias	always	alias<sim>							
 sim.scarcity.ration	stored	always	nd<f4,1>	[sim.H.n]		0-1		Scarcity.__init__: ones	roundtrip	share of a meal taken from the group stores (1, 0.75, 0.5, halved if leader eats last) PORT: only honoured while ration_g/ration_b still match the person's group and building (stale values stay)
@@ -534,6 +535,7 @@ sim.actions.commute	stored	always	nd<b1,1>	[sim.H.n]		flag		Actions.__init__: ze
 sim.actions.last_help	stored	always	nd<i4,1>	[sim.H.n]		tick	-10**6 = never	Actions.__init__: full -10**6	roundtrip	last time they led vulnerable people out
 sim.actions.until	stored	always	nd<i4,1>	[sim.H.n]		tick	0 = none set	Actions.__init__: zeros	roundtrip	end tick of timed actions (fortify, forage, harvest)
 sim.actions.boat_leg	stored	always	dict<int,int>			count		Actions.__init__: {}	roundtrip	walker -> path waypoints left before the boat crossing PORT: Actions grows lazy attrs not in inventory: exit_target dict<int,int>, band_origin dict<int,int>, _chose dict<tuple<int,int>,int>, _zi (tick, ZombieIndex) cache
+sim.actions._chose	stored	cond:lazy	dict<tuple<int,int>,int>			tick		Actions._slowest: created on the first choice (absent until then)	roundtrip	(leader, follower) -> tick the leader last chose whether to wait for a slow follower (once a day each) PORT: lazy attribute (C4e); was not in the inventory before
 sim.ai	object	always	obj<zombiesim.ai.AI>							
 sim.ai.sim	alias	always	alias<sim>							
 sim.ai.last_b	stored	always	nd<i4,1>	[sim.H.n]	building,-1,-2	id	-2 = never decided; -1 = outdoors	AI.__init__: full -2	roundtrip	building at their last full decision
