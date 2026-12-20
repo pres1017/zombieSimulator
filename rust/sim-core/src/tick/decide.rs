@@ -341,7 +341,7 @@ fn nerve_eff(r: &Run, i: usize) -> f64 {
     (nv - ftf(h.fear.data[i]) * (1.0 - nv / 12.0)).max(0.0)
 }
 
-fn has_water(r: &Run, b: usize) -> bool {
+pub(super) fn has_water(r: &Run, b: usize) -> bool {
     let s = &r.snap.sim;
     let wb = &s.world.b;
     if wb.well.data[b] || wb.lakeside.data[b] || wb.island.data[b] || s.b_near_water.data[b] {
@@ -2030,7 +2030,7 @@ fn resolve(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: Tgt) -> R
 }
 
 /// `Sim.find_supplies`
-fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds: bool) -> i32 {
+pub(super) fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds: bool) -> i32 {
     let s = &r.snap.sim;
     let h = &s.H;
     let wb = &s.world.b;
@@ -2349,22 +2349,7 @@ pub(super) fn walk_speed(r: &Run, i: usize) -> Result<f64> {
     if h.dependent.data[i] {
         s = s.min(0.9);
     }
-    let cap = {
-        let kg = ftf(h.weight.data[i])
-            * (r.cfg.f("humans.carry.base_frac")?
-                + r.cfg.f("humans.carry.frac_per_strength")? * ftf(h.strength.data[i]));
-        (kg * (1.0 - ftf(h.injury.data[i]) / 10.0).max(0.2)).min(r.cfg.f("humans.carry.max_kg")?)
-    };
-    let gun_kg = r
-        .cfg
-        .get("humans.carry.gun_kg")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|v| v.get(h.gun.data[i] as usize).and_then(serde_json::Value::as_f64));
-    let load = ftf(h.food.data[i]) * r.cfg.f("humans.carry.food_kg")?
-        + ftf(h.water.data[i]) * r.cfg.f("humans.carry.water_kg")?
-        + gun_kg.unwrap_or(0.0)
-        + f64::from(h.ammo.data[i]) * r.cfg.f("humans.carry.round_kg")?;
-    let ratio = load / cap.max(1.0);
+    let ratio = load_kg(r, i)? / carry_kg(r, i)?.max(1.0);
     if ratio > 0.2 {
         let (floor, full) = (r.cfg.f("humans.carry.slow_floor")?, r.cfg.f("humans.carry.slow_at_full")?);
         s *= floor.max(if ratio <= 1.0 { 1.0 - full * ratio } else { 1.0 - full - 0.5 * (ratio - 1.0) });
@@ -2372,9 +2357,31 @@ pub(super) fn walk_speed(r: &Run, i: usize) -> Result<f64> {
     Ok(s)
 }
 
+/// `Sim.carry_kg`: what person i can carry on foot all day, in kg.
+pub(super) fn carry_kg(r: &Run, i: usize) -> Result<f64> {
+    let h = &r.snap.sim.H;
+    let kg = ftf(h.weight.data[i])
+        * (r.cfg.f("humans.carry.base_frac")? + r.cfg.f("humans.carry.frac_per_strength")? * ftf(h.strength.data[i]));
+    Ok((kg * (1.0 - ftf(h.injury.data[i]) / 10.0).max(0.2)).min(r.cfg.f("humans.carry.max_kg")?))
+}
+
+/// `Sim.load_kg`: what person i carries now.
+pub(super) fn load_kg(r: &Run, i: usize) -> Result<f64> {
+    let h = &r.snap.sim.H;
+    let gun_kg = r
+        .cfg
+        .get("humans.carry.gun_kg")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|v| v.get(h.gun.data[i] as usize).and_then(serde_json::Value::as_f64));
+    Ok(ftf(h.food.data[i]) * r.cfg.f("humans.carry.food_kg")?
+        + ftf(h.water.data[i]) * r.cfg.f("humans.carry.water_kg")?
+        + gun_kg.unwrap_or(0.0)
+        + f64::from(h.ammo.data[i]) * r.cfg.f("humans.carry.round_kg")?)
+}
+
 /// Where a trip leads.
 #[derive(Clone, Copy)]
-enum Dest {
+pub(super) enum Dest {
     B(i32),
     Exit(usize),
     Xy(f64, f64),
@@ -2396,7 +2403,7 @@ fn travel(
 
 /// [`travel`], `alone` (nobody they lead comes along: an errand's runner).
 #[allow(clippy::too_many_arguments)]
-fn travel_x(
+pub(super) fn travel_x(
     r: &mut Run,
     w: &mut World,
     i: usize,
@@ -3139,7 +3146,7 @@ pub(super) fn move_inside(r: &mut Run, g: &mut Generator, i: usize, b: i32, floo
 type Group = crate::state::generated::Group;
 
 /// The group `i` is in, if any.
-fn group_of<'a>(r: &'a Run, w: &World, i: usize) -> Option<&'a Group> {
+pub(super) fn group_of<'a>(r: &'a Run, w: &World, i: usize) -> Option<&'a Group> {
     let gid = i64::from(r.snap.sim.H.group.data[i]);
     if gid < 0 {
         return None;

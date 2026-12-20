@@ -1689,6 +1689,11 @@ pub(crate) fn base_trust(r: &Run, i: i64, j: i64) -> Result<f64> {
 
 /// `Social.adjust(i, j, delta, why)` for a rise in trust (the only use here: no drop to track).
 pub(crate) fn trust_adjust(r: &mut Run, i: i64, j: i64, delta: f64, why: &str) -> Result<()> {
+    trust_adjust_x(r, i, j, delta, why, false)
+}
+
+/// [`trust_adjust`]; `quiet`: no "trust" event (another event already says it).
+pub(crate) fn trust_adjust_x(r: &mut Run, i: i64, j: i64, delta: f64, why: &str, quiet: bool) -> Result<()> {
     if i == j {
         return Ok(());
     }
@@ -1743,7 +1748,7 @@ pub(crate) fn trust_adjust(r: &mut Run, i: i64, j: i64, delta: f64, why: &str) -
             *md = (peak - new) as f32;
         }
     }
-    if (new - old).abs() >= 0.5 || new.trunc() as i64 != old.trunc() as i64 {
+    if !quiet && ((new - old).abs() >= 0.5 || new.trunc() as i64 != old.trunc() as i64) {
         r.log(Ev::new("trust").i("a", i).i("b", j).f("v", round1(new)).f("d", new - old).s("why", why));
     }
     let bonded = r.snap.sim.social.bonds.0.iter().find(|(k, _)| *k == i).is_some_and(|(_, s)| s.0.contains(&j));

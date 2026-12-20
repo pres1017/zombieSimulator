@@ -19,6 +19,8 @@
 use std::collections::HashMap;
 
 use super::decide::{self, ftf, World};
+
+mod arrival;
 use super::Ev;
 use super::Run;
 use crate::error::Result;
@@ -97,6 +99,12 @@ pub(crate) struct Tally {
     stranded: u64,
     left_behind: u64,
     waited_for: u64,
+    gate_ok: u64,
+    gate_shut: u64,
+    scavenged: u64,
+    errand_on: u64,
+    errand_back: u64,
+    errand_done: u64,
 }
 
 impl Tally {
@@ -127,6 +135,12 @@ impl Tally {
         put("stranded", self.stranded);
         put("left_behind", self.left_behind);
         put("waited_for", self.waited_for);
+        put("gate_ok", self.gate_ok);
+        put("gate_shut", self.gate_shut);
+        put("scavenged", self.scavenged);
+        put("errand_on", self.errand_on);
+        put("errand_back", self.errand_back);
+        put("errand_done", self.errand_done);
         out
     }
 }
@@ -389,7 +403,13 @@ fn slowest(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
     // in the order Python's dict meets them: their first follower's id)
     let mut slow_by: Vec<(usize, Vec<(usize, f64)>)> = vec![];
     for (fi, li) in pairs {
-        let last = r.snap.sim.actions._chose.as_ref().and_then(|d| d.0.iter().find(|(k, _)| *k == (li as i64, fi as i64)).map(|x| x.1));
+        let last = r
+            .snap
+            .sim
+            .actions
+            ._chose
+            .as_ref()
+            .and_then(|d| d.0.iter().find(|(k, _)| *k == (li as i64, fi as i64)).map(|x| x.1));
         if last.is_some_and(|l| tick - l < tpd) {
             continue;
         }
@@ -412,7 +432,13 @@ fn slowest(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
         slow.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         let who: Vec<i64> = slow.iter().map(|x| x.0 as i64).collect();
         let sc = super::undead::sacrifice(r, li as i64, &who);
-        let also = |v: &[i64]| if v.is_empty() { None } else { Some(format!("[{}]", v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))) };
+        let also = |v: &[i64]| {
+            if v.is_empty() {
+                None
+            } else {
+                Some(format!("[{}]", v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")))
+            }
+        };
         let slow0 = crate::init::py::py_round(slow[0].1, 2);
         if g.random() < ((5.5 - sc) / 8.0).clamp(0.0, 0.6) {
             for &fi in &who {
@@ -731,8 +757,21 @@ fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &m
     }
     r.snap.sim.H.boat.data[p] = false;
     let bu = b as usize;
+    let raiding = arrival::raiding(r, w, p, b);
+    // an enclave's gate: the leader's rule
+    let enclave = !raiding && r.snap.sim.social.safe_places.0.iter().any(|(k, _)| *k == i64::from(b));
+    if enclave {
+        match arrival::at_gate(r, w, g, p, b)? {
+            Some(true) => t.gate_ok += 1,
+            Some(false) => {
+                t.gate_shut += 1;
+                return left_outside(r, g, p, b);
+            }
+            None => {}
+        }
+    }
     // no room: a farmhouse can't hold a hundred people (unless family is inside)
-    let full = r.snap.sim.b_occ.data[bu] >= 2 * r.snap.sim.world.b.cap.data[bu];
+    let full = !raiding && r.snap.sim.b_occ.data[bu] >= 2 * r.snap.sim.world.b.cap.data[bu];
     if full {
         let fam = people_in(r, w, b).iter().take(40).any(|&q| r.snap.sim.H.hh.data[q] == r.snap.sim.H.hh.data[p]);
         if !fam {
@@ -742,7 +781,7 @@ fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &m
             return left_outside(r, g, p, b);
         }
     }
-    if let Some(hq) = host(r, w, b, p) {
+    if let Some(hq) = host(r, w, b, p).filter(|_| !raiding && !enclave) {
         if !admit(r, w, g, hq, p, b, t)? {
             return left_outside(r, g, p, b);
         }
@@ -783,6 +822,11 @@ fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &m
     if b != r.snap.sim.H.home.data[p] {
         decide::learn(r, w, p, i64::from(b), "visited");
     }
+    // the errand's stop, or what they came for
+    if !arrival::effects(r, w, g, p, b, t)? {
+        t.arrived += 1;
+        return Ok(());
+    }
     // a band someone led out ends when they reach safety
     let gid = r.snap.sim.H.group.data[p];
     if gid >= 0 {
@@ -821,7 +865,9 @@ fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &m
         super::emit::family_group(r, p, super::emit::Src::local(super::perceive::HOW_TOLD));
         w.gix = r.snap.sim.social.groups.0.iter().enumerate().map(|(k, (gg, _))| (*gg, k)).collect();
     }
-    {
+    // (Python clears the target here even when an errand just sent them on: the runner then
+    // only gets home through the errand watcher. Here a runner sent on keeps the new trip.)
+    if r.snap.sim.H.mode.data[p] == M_INSIDE {
         let h = &mut r.snap.sim.H;
         h.target_b.data[p] = -1;
         h.decide_now.data[p] = true;
@@ -870,6 +916,7 @@ fn reach_county_line(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, ex
     for &f in &group {
         escape(r, w, f, &name, &group, t)?;
     }
+    arrival::close_errand(r, i, "left")?;
     Ok(())
 }
 
