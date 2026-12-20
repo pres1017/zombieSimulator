@@ -1041,6 +1041,9 @@ fn crash(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, t: &mut Tally) -
     super::undead::counter_add(r, "crashes", 1);
     t.crashes += 1;
     super::utilities::on_crash(r, x, y)?;
+    // the riders are where the wreck is before anything happens to them (the active-car pass
+    // that places riders comes later)
+    ix.place_riders(r, v);
     let mut deaths = 0u64;
     for p in ix.occ(r, v) {
         let roll = g.random();

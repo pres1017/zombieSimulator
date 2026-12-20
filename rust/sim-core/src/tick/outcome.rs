@@ -17,6 +17,7 @@ use crate::init::py::py_round;
 use crate::rng::Generator;
 
 const M_INSIDE: i8 = 0;
+const M_WALK: i8 = 1;
 const M_VEHICLE: i8 = 2;
 const M_ESCAPED: i8 = 3;
 const M_DEAD: i8 = 4;
@@ -728,13 +729,16 @@ fn watching_turn(r: &mut Run, g: &mut Generator, p: usize, b: i32, fl: i8, x: f3
         let h = &r.snap.sim.H;
         ppl.into_iter().map(|q| q as usize).filter(|&q| q != p && h.floor.data[q] == fl).collect()
     } else {
+        // in the street only someone on foot there can reach it (not from behind a wall or a
+        // window, nor from a car: a fight in a car is C5.2's)
         let out_m = r.cfg.f_opt("watch_turn.out_m", 20.0)?;
         let h = &r.snap.sim.H;
         (0..h.n as usize)
             .filter(|&q| {
                 q != p
                     && h.alive.data[q]
-                    && h.mode.data[q] != M_ESCAPED
+                    && h.mode.data[q] == M_WALK
+                    && h.b.data[q] < 0
                     && f64::from((h.x.data[q] - x).hypot(h.y.data[q] - y)) < out_m
             })
             .collect()
@@ -890,8 +894,11 @@ fn turning(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally)
             let h = &r.snap.sim.H;
             (0..h.n as usize)
                 .filter(|&q| {
+                    // in the street: those out there (on foot or in a car); nobody indoors sees
+                    // it without a line of sight, which is not modelled here
                     h.alive.data[q]
                         && h.mode.data[q] != M_ESCAPED
+                        && h.mode.data[q] != M_INSIDE
                         && !h.asleep.data[q]
                         && (h.x.data[q] - x).hypot(h.y.data[q] - y) < 60.0
                 })

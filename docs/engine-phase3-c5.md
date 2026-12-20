@@ -129,6 +129,9 @@ scratch turn someone; Python's lazy attribute). The C4e schema (b5e4781b) is sti
 | What | Python | Rust | Why |
 |---|---|---|---|
 | A due person already dead this tick | spawns another of the undead | skipped | can only happen once the car fight exists; one body, one rising |
+| Putting down a turn in the street (review 6433208506) | anyone within 20 m, indoors too | only someone on foot outdoors | it must be within reach: not from behind a wall or a window; a car's fight is C5.2's |
+| Witnesses of a turn in the street (review 6433208506) | everyone within 60 m, indoors too | those outdoors (on foot or in a car) | no line of sight from indoors is modelled |
+| Crash casualties' place (review 6433208506) | the riders stand at the wreck (Python moves them with the car) | the riders are placed at the wreck before the casualty rolls | the active-car pass that places riders runs later in the Rust tick; a rider died (and was logged, and would rise) back where they set off |
 | The room in `turned` | `interiors.room_of` | left out | rooms come with C5.4 (interiors) |
 | A turn in a car | fight, then the survivors get out | the others get out; fight deferred | C5.2 |
 | `drowned` line | after `_social` | at the end of the turning stage | moves after the social stage in C5.4; never fires (the engine never fills `drowned_this_tick`) |

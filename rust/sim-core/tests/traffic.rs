@@ -460,11 +460,23 @@ fn wrecks_kill_and_hurt() {
     assert!(nd > 0 && ni > 0, "no one hurt or killed in {} wrecks", events(&reps, "crash").len());
     assert_eq!(deaths.len() as u64, nd);
     let st = r.sim();
+    let rd = |f: f32| sim_core::init::py::py_round(f64::from(f), 0) as i64;
+    let mut at_wreck = 0;
     for d in &deaths {
         let p = d["a"].as_u64().unwrap() as usize;
         assert_eq!(d["cause"], "car crash");
         assert!(!st.H.alive.data[p] && st.H.veh.data[p] < 0);
+        // a driver died in their wreck, not back where they set off
+        if let Some(&(_, c)) = ds.iter().find(|x| x.0 == p) {
+            let (cx, cy) = (st.V.x.data[c], st.V.y.data[c]);
+            assert_eq!((st.H.x.data[p], st.H.y.data[p]), (cx, cy), "{p} died away from their wreck");
+            assert_eq!((d["x"].as_i64().unwrap(), d["y"].as_i64().unwrap()), (rd(cx), rd(cy)), "logged away from it");
+            let home = st.world.b.x.data[snap.sim.H.b.data[p] as usize];
+            assert_ne!(cx, home, "the wreck is at home");
+            at_wreck += 1;
+        }
     }
+    assert!(at_wreck > 0, "no driver among the dead");
     // (every car on the road wrecks: theirs, their passengers' and everyone else's)
     let hurt = (0..st.H.n as usize).filter(|&p| st.H.alive.data[p] && st.H.injury.data[p] > injury0[p]).count() as u64;
     assert_eq!(hurt, ni, "the hurt and the tally differ");

@@ -279,6 +279,45 @@ fn ready_to_put_it_down() {
     let rep = r.turning_alone().unwrap();
     assert!(parse(&rep.events, "put_down_turning").is_empty());
     assert!(r.sim().Z.alive.data[z0]);
+    // in the street by their door: those still inside (within reach, ready) cannot get at it,
+    // and do not see it happen; one of them out on the step with them does both
+    let street = |s: &mut Snapshot, who: &[usize]| {
+        let b = s.sim.H.b.data[p] as usize;
+        for &q in who {
+            s.sim.b_occ.data[b] -= 1;
+            s.sim.H.mode.data[q] = M_WALK;
+            s.sim.H.b.data[q] = -1;
+            s.sim.H.x.data[q] += 3.0;
+        }
+        s.sim._pidx = None;
+    };
+    for out in [vec![p], vec![p, mem[1]]] {
+        let mut s = snap.clone();
+        ready(&mut s, true);
+        street(&mut s, &out);
+        let inside: Vec<usize> = mem.iter().copied().filter(|q| !out.contains(q)).collect();
+        for &q in &inside {
+            let d = (s.sim.H.x.data[q] - s.sim.H.x.data[p]).hypot(s.sim.H.y.data[q] - s.sim.H.y.data[p]);
+            assert!(d < 20.0, "{q} is {d} m away: not within reach");
+        }
+        let mut r = attached(s, &native);
+        let z0 = r.sim().Z.n as usize;
+        let rep = r.turning_alone().unwrap();
+        consistent(&r);
+        let pd = parse(&rep.events, "put_down_turning");
+        let st = r.sim();
+        for &q in &inside {
+            assert!(!st.saw_turn.data[q], "{q} saw it through the wall");
+        }
+        if out.len() == 1 {
+            assert!(pd.is_empty(), "put down from indoors: {pd:?}");
+            assert!(st.Z.alive.data[z0] && st.Z.b.data[z0] == -1);
+        } else {
+            assert_eq!(pd.len(), 1, "the one on the step did nothing");
+            assert_eq!(pd[0]["a"].as_u64(), Some(mem[1] as u64));
+            assert!(!st.Z.alive.data[z0] && st.saw_turn.data[mem[1]]);
+        }
+    }
 }
 
 /// Locked away when the time comes: it rises contained, where it was.
