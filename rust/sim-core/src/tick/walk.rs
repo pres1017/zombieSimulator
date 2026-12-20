@@ -92,6 +92,7 @@ pub(crate) struct Tally {
     screened_back: u64,
     boats: u64,
     no_boat: u64,
+    no_way: u64,
     followers_in: u64,
     followers_released: u64,
     turned_from_door: u64,
@@ -129,6 +130,7 @@ impl Tally {
         put("screened_back", self.screened_back);
         put("boats", self.boats);
         put("no_boat", self.no_boat);
+        put("no_way", self.no_way);
         put("followers_in", self.followers_in);
         put("followers_released", self.followers_released);
         put("turned_from_door", self.turned_from_door);
@@ -180,18 +182,28 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
             t.awaiting_car += 1;
             continue;
         }
-        if !r.snap.sim.H.path.0.iter().any(|(k, _)| *k == p as i64) && !plan(r, p, t)? {
+        if !r.snap.sim.H.path.0.iter().any(|(k, _)| *k == p as i64) && !plan(r, w, p, t)? {
             continue;
         }
         walk.push(p);
     }
     t.walked += walk.len() as u64;
-    let stealth = r.cfg.b_opt("stealth.enabled", false)?;
-    let start: Vec<(usize, f32, f32)> = if stealth {
-        walk.iter().map(|&p| (p, r.snap.sim.H.x.data[p], r.snap.sim.H.y.data[p])).collect()
-    } else {
-        vec![]
-    };
+    // a horde in the way (`Stealth.stop_at_hordes`, stealth on): each leg of the way walked this
+    // tick is looked along every ~50 m before it is walked, so nobody passes through one, nor
+    // reaches a door, loots or leaves the county beyond it. Those running for their lives, and
+    // anyone who set out from inside such a crowd, are not held.
+    let thick =
+        if r.cfg.b_opt("stealth.enabled", false)? { Some(r.cfg.f_opt("stealth.horde_cell_n", 15.0)?) } else { None };
+    let held: Vec<bool> = walk
+        .iter()
+        .map(|&p| {
+            let s = &r.snap.sim;
+            thick.is_some_and(|th| {
+                s.H.action.data[p] != decide::A_FLEE && horde_count(r, ftf(s.H.x.data[p]), ftf(s.H.y.data[p])) < th
+            })
+        })
+        .collect();
+    let mut held: std::collections::HashSet<usize> = walk.iter().zip(&held).filter(|x| *x.1).map(|x| *x.0).collect();
     let mut remaining: Vec<f64> = walk
         .iter()
         .map(|&p| {
@@ -206,16 +218,37 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
         }
         let mut reached = vec![];
         for (k, &p) in walk.iter().enumerate() {
-            let h = &mut r.snap.sim.H;
-            let (x, y) = (ftf(h.x.data[p]), ftf(h.y.data[p]));
-            let (dx, dy) = (ftf(h.dest_x.data[p]) - x, ftf(h.dest_y.data[p]) - y);
+            let (x, y, tx, ty) = {
+                let h = &r.snap.sim.H;
+                (ftf(h.x.data[p]), ftf(h.y.data[p]), ftf(h.dest_x.data[p]), ftf(h.dest_y.data[p]))
+            };
+            let (dx, dy) = (tx - x, ty - y);
             let d = dx.hypot(dy) + 1e-6;
-            let st = d.min(remaining[k]);
+            let mut st = d.min(remaining[k]);
+            let mut stopped = false;
+            if let (Some(th), true) = (thick, held.contains(&p)) {
+                let n = (st / 50.0).ceil().max(1.0);
+                for j in 1..=(n as i64) {
+                    let a = st * j as f64 / n;
+                    if horde_count(r, x + dx / d * a, y + dy / d * a) >= th {
+                        st = a;
+                        stopped = true;
+                        break;
+                    }
+                }
+            }
+            let h = &mut r.snap.sim.H;
             h.x.data[p] = (x + dx / d * st) as f32;
             h.y.data[p] = (y + dy / d * st) as f32;
             h.dist.data[p] += st as f32;
             remaining[k] -= st;
-            if d - st < 1.0 {
+            if stopped {
+                // they meet the horde here: no further this tick, not in at the door
+                remaining[k] = 0.0;
+                held.remove(&p);
+                t.horde_stops += 1;
+                super::undead::counter_add(r, "horde_stops", 1);
+            } else if d - st < 1.0 {
                 reached.push(k);
             }
         }
@@ -233,55 +266,18 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
         walk = nw;
         remaining = nr;
     }
-    if stealth {
-        t.horde_stops += stop_at_hordes(r, &start)?;
-    }
     Ok(())
 }
 
-/// `Stealth.stop_at_hordes`: no walking through a horde between one tick's looks. Along the
-/// way each walker went this tick (every ~50 m), the first point in a cell as thick with the
-/// dead as `stealth.horde_cell_n` is where they stop, and meet them. Those running for their
-/// lives, and anyone who set out from inside such a crowd, are not held.
-fn stop_at_hordes(r: &mut Run, start: &[(usize, f32, f32)]) -> Result<u64> {
-    let thick = r.cfg.f_opt("stealth.horde_cell_n", 15.0)?;
-    let s = &mut r.snap.sim;
-    let mut stops = 0;
-    for &(p, x0, y0) in start {
-        let (x0, y0) = (ftf(x0), ftf(y0));
-        let (x1, y1) = (ftf(s.H.x.data[p]), ftf(s.H.y.data[p]));
-        let dist = (x1 - x0).hypot(y1 - y0);
-        if !(dist > 50.0 && s.H.alive.data[p] && s.H.mode.data[p] == M_WALK && s.H.action.data[p] != decide::A_FLEE) {
-            continue;
-        }
-        let cnt = |x: f64, y: f64| f64::from(s.z_cnt1.data[super::field::cell_of(&s.sound, x, y)]);
-        if cnt(x0, y0) >= thick {
-            continue;
-        }
-        let ns = (dist / 50.0).ceil().clamp(1.0, 8.0);
-        for k in 1..=8 {
-            if f64::from(k) > ns {
-                break;
-            }
-            let frac = (f64::from(k) / ns).min(1.0);
-            let (px, py) = (x0 + (x1 - x0) * frac, y0 + (y1 - y0) * frac);
-            if cnt(px, py) >= thick {
-                s.H.x.data[p] = px as f32;
-                s.H.y.data[p] = py as f32;
-                stops += 1;
-                break;
-            }
-        }
-    }
-    if stops > 0 {
-        super::undead::counter_add(r, "horde_stops", stops as i64);
-    }
-    Ok(stops)
+/// The dead counted in the 100 m cell holding (x, y) at the last recount (`sim.z_cnt1`).
+fn horde_count(r: &Run, x: f64, y: f64) -> f64 {
+    let s = &r.snap.sim;
+    f64::from(s.z_cnt1.data[super::field::cell_of(&s.sound, x, y)])
 }
 
 /// `Actions._walk`'s route for a pending trip, from where they stand: (waypoints, boat leg).
 /// False if they cannot go (nothing to walk to).
-fn plan(r: &mut Run, p: usize, t: &mut Tally) -> Result<bool> {
+fn plan(r: &mut Run, w: &mut World, p: usize, t: &mut Tally) -> Result<bool> {
     let (x0, y0, tx, ty, tb, act, ksr) = {
         let h = &r.snap.sim.H;
         (
@@ -298,7 +294,28 @@ fn plan(r: &mut Run, p: usize, t: &mut Tally) -> Result<bool> {
     let mut nv = r.nav.take().expect("nav built");
     let res = route(r, &mut nv, x0, y0, tx, ty, tb, act, ksr);
     r.nav = Some(nv);
-    let (pts, boat_idx) = res?;
+    let Some((pts, boat_idx)) = res? else {
+        // no way there on foot (water between, no road around it): they stop and think again,
+        // and keep away from that place for a day
+        let tick = r.snap.sim.tick;
+        let tpd = r.snap.sim.ticks_per_day;
+        let s = &mut r.snap.sim;
+        s.H.moving.data[p] = false;
+        s.H.decide_now.data[p] = true;
+        if tb >= 0 {
+            w.shun.entry(p as i64).or_default().insert(i64::from(tb), tick + tpd);
+        }
+        r.log(Ev::new("no_way").i("a", p as i64).i("bld", i64::from(tb)));
+        t.no_way += 1;
+        return Ok(false);
+    };
+    // leaving the island: the first leg is by boat, from here (none at the dock, no trip)
+    if boat_idx == 0 && !take_boat(r, w, p, t) {
+        let s = &mut r.snap.sim;
+        s.H.moving.data[p] = false;
+        s.H.decide_now.data[p] = true;
+        return Ok(false);
+    }
     let s = &mut r.snap.sim;
     s.H.dest_x.data[p] = pts[0].0 as f32;
     s.H.dest_y.data[p] = pts[0].1 as f32;
@@ -306,7 +323,7 @@ fn plan(r: &mut Run, p: usize, t: &mut Tally) -> Result<bool> {
     s.H.path.0.push((p as i64, pts.into_iter().collect()));
     s.H.path.0.sort_by_key(|x| x.0);
     s.actions.boat_leg.0.retain(|(k, _)| *k != p as i64);
-    if boat_idx >= 0 {
+    if boat_idx > 0 {
         s.actions.boat_leg.0.push((p as i64, boat_idx));
         s.actions.boat_leg.0.sort_by_key(|x| x.0);
     }
@@ -327,7 +344,7 @@ fn route(
     tb: i32,
     act: i8,
     ksr: bool,
-) -> Result<(Vec<(f64, f64)>, i64)> {
+) -> Result<Option<Route>> {
     let s = &r.snap.sim;
     let wb = &s.world.b;
     let marina = s.world.pois.0.iter().find(|(k, _)| k == "marina").map_or(-1, |x| x.1);
@@ -345,17 +362,19 @@ fn route(
     if dst_island && marina >= 0 {
         let m = marina as usize;
         let (mx, my) = (ftf(r.snap.sim.world.b.x.data[m]), ftf(r.snap.sim.world.b.y.data[m]));
-        pts.extend(land_route(r, nv, sx, sy, mx, my, false)?);
+        let Some(way) = land_route(r, nv, sx, sy, mx, my, false)? else { return Ok(None) };
+        pts.extend(way);
         boat_idx = pts.len() as i64;
         pts.push((tx, ty));
     } else {
         let cross = act == decide::A_FLEE || (act == decide::A_GO_RURAL && ksr);
-        pts.extend(land_route(r, nv, sx, sy, tx, ty, cross)?);
+        let Some(way) = land_route(r, nv, sx, sy, tx, ty, cross)? else { return Ok(None) };
+        pts.extend(way);
     }
     if pts.is_empty() {
         pts.push((tx, ty));
     }
-    Ok((pts, boat_idx))
+    Ok(Some((pts, boat_idx)))
 }
 
 /// `Actions._on_island`
@@ -364,33 +383,45 @@ fn on_island(r: &Run, x: f64, y: f64) -> bool {
     (x - lk.island_x.unwrap_or(-1e9)).hypot(y - lk.island_y.unwrap_or(-1e9)) < 260.0
 }
 
-/// `Actions._land_route` on foot: waypoints from (x0, y0) to (x1, y1).
-fn land_route(r: &Run, nv: &mut Nav, x0: f64, y0: f64, x1: f64, y1: f64, cross: bool) -> Result<Vec<(f64, f64)>> {
+/// `Actions._land_route` on foot: waypoints from (x0, y0) to (x1, y1), or None when water lies
+/// between and no road leads around it (Python walks straight across; nobody wades a lake).
+fn land_route(
+    r: &Run,
+    nv: &mut Nav,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    cross: bool,
+) -> Result<Option<Vec<(f64, f64)>>> {
     let d = (x1 - x0).hypot(y1 - y0);
     if !decide::line_crosses_water(r, x0, y0, x1, y1) {
         let in_town = decide::town_at(r, x0, y0) >= 0 || decide::town_at(r, x1, y1) >= 0;
         if d < 250.0 || cross {
-            return Ok(vec![(x1, y1)]);
+            return Ok(Some(vec![(x1, y1)]));
         }
-        let Some((pts, road)) = walk_roads(r, nv, x0, y0, x1, y1)? else { return Ok(vec![(x1, y1)]) };
+        let Some((pts, road)) = walk_roads(r, nv, x0, y0, x1, y1)? else { return Ok(Some(vec![(x1, y1)])) };
         if !in_town {
             let detour = r.cfg.f_or("humans.country_road_detour", 0.0)?;
             if detour <= 0.0 || d < r.cfg.f_or("humans.country_short_m", 400.0)? || road >= detour * d {
-                return Ok(vec![(x1, y1)]);
+                return Ok(Some(vec![(x1, y1)]));
             }
         }
-        return Ok(pts);
+        return Ok(Some(pts));
     }
     // water in the way: the road network around it
     let a = nv.nodes.query([x0, y0], 1, f64::INFINITY)[0].1 as u32;
     let b = nv.nodes.query([x1, y1], 1, f64::INFINITY)[0].1 as u32;
-    let Some(nodes) = nv.router.path(a, b, false, MAX_NODES) else { return Ok(vec![(x1, y1)]) };
+    let Some(nodes) = nv.router.path(a, b, false, MAX_NODES) else { return Ok(None) };
     let w = &r.snap.sim.world;
     let mut pts: Vec<(f64, f64)> =
         nodes.iter().map(|&n| (ftf(w.node_x.data[n as usize]), ftf(w.node_y.data[n as usize]))).collect();
     pts.push((x1, y1));
-    Ok(pts)
+    Ok(Some(pts))
 }
+
+/// Waypoints, and the index of the waypoint reached by boat (or -1).
+type Route = (Vec<(f64, f64)>, i64);
 
 /// Waypoints, and the length of the way in metres.
 type Walk = (Vec<(f64, f64)>, f64);
@@ -445,6 +476,8 @@ fn slowest(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
             .filter(|&f| s.H.alive.data[f] && s.actions.tow.data[f] >= 0)
             .map(|f| (f, s.actions.tow.data[f] as usize))
             .filter(|&(_, l)| s.threat.data[l] >= 1.0 && s.H.mode.data[l] == M_WALK)
+            // a party waiting for its car is the traffic's, not left on the road on foot
+            .filter(|&(f, l)| s.H.rode.data[l] < 0 && s.H.rode.data[f] < 0)
             .collect()
     };
     if pairs.is_empty() {
@@ -580,6 +613,8 @@ fn next_waypoint(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, t: &mu
             if let Some((_, bl)) = s.actions.boat_leg.0.iter_mut().find(|(k, _)| *k == pk) {
                 *bl -= 1;
             }
+            // (a boat leg already behind them is done with)
+            s.actions.boat_leg.0.retain(|(k, v)| *k != pk || *v >= 0);
         }
     }
     let next = r.snap.sim.H.path.0.iter().find(|(k, _)| *k == pk).and_then(|(_, q)| q.front().copied());
@@ -844,6 +879,7 @@ fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &m
     // whoever they led here comes inside with them: a family isn't split at the door
     let party: Vec<usize> =
         (0..r.snap.sim.H.n as usize).filter(|&f| r.snap.sim.actions.tow.data[f] == p as i32).collect();
+    let mut came = vec![];
     for f in party {
         let s = &mut r.snap.sim;
         s.actions.tow.data[f] = -1;
@@ -852,6 +888,7 @@ fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &m
         if s.H.alive.data[f] && s.H.mode.data[f] == M_WALK {
             move_in(r, w, g, f, b, floor)?;
             t.followers_in += 1;
+            came.push(f);
         }
     }
     {
@@ -885,8 +922,13 @@ fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &m
             let grp = &r.snap.sim.social.groups.0[k].1;
             if grp.kind == "band" && grp.leader == p as i64 {
                 let h = &r.snap.sim.H;
-                let saved: Vec<i64> =
-                    grp.members.iter().copied().filter(|&m| m != p as i64 && h.alive.data[m as usize]).collect();
+                // only those who got here with them: someone left behind on the way wasn't saved
+                let saved: Vec<i64> = grp
+                    .members
+                    .iter()
+                    .copied()
+                    .filter(|&m| came.contains(&(m as usize)) && h.alive.data[m as usize])
+                    .collect();
                 r.snap.sim.H.saves.data[p] += saved.len() as i32;
                 let people: Vec<String> = saved.iter().map(|m| m.to_string()).collect();
                 r.log(
@@ -1095,19 +1137,43 @@ fn followers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Re
             t.followers_released += 1;
         }
     }
-    let walking: Vec<(usize, usize)> =
-        ok.iter().copied().filter(|&(_, l)| r.snap.sim.H.mode.data[l] == M_WALK).collect();
+    // (a party waiting for its car stays where it is with the leader: the traffic's, C4e.2)
+    let walking: Vec<(usize, usize)> = ok
+        .iter()
+        .copied()
+        .filter(|&(f, l)| {
+            let h = &r.snap.sim.H;
+            h.mode.data[l] == M_WALK && h.rode.data[f] < 0
+        })
+        .collect();
     let mut jx = vec![0.0; walking.len()];
     let mut jy = vec![0.0; walking.len()];
     if !walking.is_empty() {
         g.uniform_fill(-4.0, 4.0, &mut jx)?;
         g.uniform_fill(-4.0, 4.0, &mut jy)?;
     }
-    for (k, &(f, l)) in walking.iter().enumerate() {
+    // someone following a follower (a family behind a parent who follows a band's leader) is
+    // placed after the one they follow: a chain is placed from its head down
+    let depth = |f: usize| {
+        let tow = &r.snap.sim.actions.tow.data;
+        let (mut d, mut q) = (0, f);
+        while tow[q] >= 0 && d < 16 {
+            q = tow[q] as usize;
+            d += 1;
+        }
+        d
+    };
+    let mut order: Vec<usize> = (0..walking.len()).collect();
+    order.sort_by_key(|&k| depth(walking[k].0));
+    for k in order {
+        let (f, l) = walking[k];
         let h = &mut r.snap.sim.H;
         h.x.data[f] = (f64::from(h.x.data[l]) + jx[k]) as f32;
         h.y.data[f] = (f64::from(h.y.data[l]) + jy[k]) as f32;
-        h.dist.data[f] += (ftf(h.speed.data[l]) * dt * 0.5) as f32;
+        // (they only cover ground when the leader walks: not while the leader waits for a car)
+        if h.moving.data[l] && h.rode.data[l] < 0 {
+            h.dist.data[f] += (ftf(h.speed.data[l]) * dt * 0.5) as f32;
+        }
     }
     let inside: Vec<(usize, usize)> =
         ok.iter().copied().filter(|&(_, l)| r.snap.sim.H.mode.data[l] != M_WALK).collect();
