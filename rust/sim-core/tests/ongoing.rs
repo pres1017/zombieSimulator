@@ -539,6 +539,25 @@ fn a_decoy_leads_them_away() {
     assert!(st.V.horn.data[c]);
     assert_eq!((st.V.dest_exit.data[c], st.V.dest_b.data[c]), (ex as i32, -1));
     assert!(st.V.speed.data[c] <= 1.5, "a decoy at {} m/s", st.V.speed.data[c]);
+    // a tick of driving on the horn, from a metre short of a junction: the car crosses onto
+    // the next road but covers no more than a decoy's crawl (1.4 m/s) for the whole tick
+    let fx = sim_core::fixture::Fixture::parse(r.snapshot().encode("t").unwrap()).unwrap();
+    let mut sj = Snapshot::from_fixture(&fx).unwrap();
+    let e0 = sj.sim.V.edge.data[c] as usize;
+    let len = |s: &Snapshot, e: usize| f64::from(s.sim.world.e_len.data[e]);
+    sj.sim.V.off.data[c] = (len(&sj, e0) - 1.0) as f32;
+    let route: Vec<i64> = sj.sim.V.route.0.iter().find(|x| x.0 == c as i64).unwrap().1.iter().copied().collect();
+    let dt = sj.sim.dt_s;
+    let mut rj = attached(sj.clone(), &native);
+    rj.run_ticks(1, "traffic").unwrap();
+    let st = rj.sim();
+    assert!(st.V.horn.data[c] && st.V.state.data[c] == V_MOVING, "the decoy stopped");
+    let e1 = st.V.edge.data[c] as i64;
+    assert_ne!(e1, e0 as i64, "the decoy did not cross the junction");
+    let k = route.iter().position(|&e| e == e1).expect("off its route");
+    let gone = 1.0 + route[..k].iter().map(|&e| len(&sj, e as usize)).sum::<f64>() + f64::from(st.V.off.data[c]);
+    eprintln!("decoy covered {gone:.1} m across {} junctions in {dt} s", k + 1);
+    assert!(gone <= 1.4 * dt + 1e-6, "a decoy covered {gone:.0} m in a tick ({:.0} m at a crawl)", 1.4 * dt);
     // the car stops: the horn too
     let fx = sim_core::fixture::Fixture::parse(r.snapshot().encode("t").unwrap()).unwrap();
     let mut s2 = Snapshot::from_fixture(&fx).unwrap();

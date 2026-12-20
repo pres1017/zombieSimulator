@@ -285,7 +285,11 @@ ongoing`), with the dice of a fight in `tick/arms.rs` (`body.Arms`, `Weapon`, `c
   from, with a big horde about (`z_far` over 30 in the car's cell), leans on the horn and leads
   it toward the major crossing farthest from that place (`decoy`); a car on the horn crawls at
   1.5 m/s (traffic already holds it to 1.4) until it stops or runs dry. A car on the horn is a
-  decoy: `V.horn` is the set Python also keeps as `sim.decoys` (no new state).
+  decoy: `V.horn` is the set Python also keeps as `sim.decoys` (no new state). The crawl holds
+  across junctions too (review of 142d937): a car on the horn goes through a junction no
+  faster than 1.4 m/s and its time is counted at that speed, so a tick covers at most
+  1.4 m/s x 300 s (Python, and this stage before the fix, capped only the first road: 3,742 m in
+  a tick across five junctions in the test).
 
 Deliberate change from Python (with a test):
 
@@ -302,7 +306,8 @@ floor for eight shooters; a gun and its rounds from the rack instead of firing),
 the_street_from_a_window (45 m: hit by day, out of reach at night, no clear line with heavy
 clutter), fortifying_a_house, foraging_by_day (farm by day, not at night, half from a house),
 bringing_in_the_crop, deputies_hold_the_roadblock (at the post, moved off, walking past,
-overrun), a_decoy_leads_them_away (the far crossing, the horn, the crawl; the horn stops with
+overrun), a_decoy_leads_them_away (the far crossing, the horn, the crawl, also across a
+junction in a traffic tick; the horn stops with
 the car; no road there: no decoy, course kept), the_dead_at_the_walls (30 armed households at
 night through every stage: counts agree, no negative rounds, resume exact). CLI:
 `tests/test_phase3_c4e.py` (+1: the stage runs and resumes exactly). Negative controls: each of

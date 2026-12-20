@@ -44,6 +44,8 @@ const V_ABANDONED: i8 = 4;
 const V_CRASHED: i8 = 5;
 const V_EXITED: i8 = 6;
 
+/// a decoy's crawl, m/s (so the dead keep up)
+const DECOY_MPS: f64 = 1.4;
 const BURN_KM: [f32; 3] = [0.08, 0.12, 0.35];
 const BURN_IDLE_H: [f32; 3] = [0.8, 1.1, 2.5];
 const CAR_LEN: f64 = 7.5;
@@ -580,7 +582,7 @@ fn step(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<()
             let end = limit_ahead.unwrap_or(len);
             let old = ftf(r.snap.sim.V.off.data[v]);
             // a decoy crawls so the dead keep up
-            let vs = if r.snap.sim.V.horn.data[v] { spd.min(1.4) } else { spd };
+            let vs = if r.snap.sim.V.horn.data[v] { spd.min(DECOY_MPS) } else { spd };
             let adv = (vs * dt).min((end - old).max(0.0));
             r.snap.sim.V.off.data[v] = (old + adv) as f32;
             let time_left = dt - adv / vs.max(0.1);
@@ -772,16 +774,26 @@ fn try_transfer(
     for _ in 0..MAX_HOPS {
         let Some((adv, nxt, alone)) = hop(r, g, ix, v, e, time_left, moved, t)? else { break };
         total += adv;
-        let w = &r.snap.sim.world;
-        let (len, spd) = (ftf(w.e_len.data[nxt as usize]), ftf(w.e_speed.data[nxt as usize]));
-        // (through the junction at half speed, as the first hop's distance has it)
-        time_left -= 2.0 * adv / spd.max(0.1);
+        let len = ftf(r.snap.sim.world.e_len.data[nxt as usize]);
+        // (through the junction at the speed the hop's distance was worked out at)
+        time_left -= adv / hop_speed(r, v, nxt as usize).max(0.05);
         if !alone || adv < len - 0.5 || time_left <= 0.0 {
             break;
         }
         e = nxt;
     }
     Ok(total)
+}
+
+/// How fast car `v` goes through the junction onto edge `e`: half the road's speed, and a decoy
+/// on the horn no faster than it crawls on the road (so the dead keep up across junctions too).
+fn hop_speed(r: &Run, v: usize, e: usize) -> f64 {
+    let spd = ftf(r.snap.sim.world.e_speed.data[e]) * 0.5;
+    if r.snap.sim.V.horn.data[v] {
+        spd.min(DECOY_MPS)
+    } else {
+        spd
+    }
 }
 
 /// One step of [`try_transfer`]: Some((distance onto the next edge, that edge, alone on it))
@@ -829,8 +841,7 @@ fn hop(
         Some(b) => ftf(r.snap.sim.V.off.data[b as usize]) - CAR_LEN,
         None => ftf(r.snap.sim.world.e_len.data[nu]),
     };
-    let spd = ftf(r.snap.sim.world.e_speed.data[nu]);
-    let adv = back.min(spd * time_left.max(0.0) * 0.5).max(0.0);
+    let adv = back.min(hop_speed(r, v, nu) * time_left.max(0.0)).max(0.0);
     ix.q(r, nxt).push_back(v as i64);
     let vv = &mut r.snap.sim.V;
     vv.edge.data[v] = nxt as i32;
