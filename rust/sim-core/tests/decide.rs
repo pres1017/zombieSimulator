@@ -105,6 +105,22 @@ fn spawn(s: &mut Snapshot, x: f32, y: f32, b: i32, floor: i8) -> usize {
     i
 }
 
+/// No car is about to carry more people than it has seats.
+fn seats_hold(r: &Run) {
+    let s = r.sim();
+    let h = &s.H;
+    let mut riders: std::collections::BTreeMap<i32, usize> = Default::default();
+    for p in 0..h.n as usize {
+        if h.alive.data[p] && h.mode.data[p] == 1 && h.b.data[p] < 0 && h.moving.data[p] && h.rode.data[p] >= 0 {
+            *riders.entry(h.rode.data[p]).or_insert(0) += 1;
+        }
+    }
+    for (v, k) in riders {
+        let cap = sim_core::tick::routine::seats(s.V.kind.data[v as usize]);
+        assert!(k <= cap, "car {v}: {k} about to ride, {cap} seats");
+    }
+}
+
 /// After every tick: a resident who left a building this tick did so through a clear door; a
 /// traveler is counted at neither end and knows where they are going; a child who left went with
 /// an adult who left the same building; nobody picked an action this stage cannot start.
@@ -150,14 +166,28 @@ fn consistent(r: &Run, before: &Snapshot) {
         if !h.alive.data[p] {
             continue;
         }
-        let left = b0.b.data[p] >= 0 && h.b.data[p] < 0;
+        // (a routine block "on the road" puts someone in the street without a trip: not a decision)
+        let left = b0.b.data[p] >= 0 && h.b.data[p] < 0 && h.action.data[p] != 0;
         if left && !s.actions.commute.data[p] {
             let b = b0.b.data[p] as usize;
             assert!(
                 before.sim.z_in_b.data[b] == 0 && before.sim.b_pressure.data[b] == 0 || s.z_in_b.data[b] == 0,
                 "{p} walked out of {b} past the dead"
             );
-            assert!(h.moving.data[p], "{p} left {b} and is going nowhere");
+            assert!(
+                h.moving.data[p],
+                "tick {}: {p} left {b} and is going nowhere: {} tow {} rode {} mode {} commute before {} target {} age {} dest {} {}",
+                s.tick,
+                action_name(h.action.data[p]),
+                s.actions.tow.data[p],
+                h.rode.data[p],
+                h.mode.data[p],
+                before.sim.actions.commute.data[p],
+                h.target_b.data[p],
+                h.age.data[p],
+                h.dest_x.data[p],
+                h.dest_y.data[p]
+            );
             let tow = s.actions.tow.data[p];
             if tow >= 0 {
                 assert_eq!(b0.b.data[tow as usize], b as i32, "{p} left {b} with {tow}, who was elsewhere");
@@ -190,6 +220,15 @@ fn consistent(r: &Run, before: &Snapshot) {
             );
             assert!(s.actions.tow.data[l] < 0, "{p} towed by {l}, who is towed in turn");
             assert!(h.b.data[p] < 0);
+        }
+        // a party shares one car or none (Astra's check, as tests/routine.rs does for trips), and
+        // nobody standing still in the street still has a car waiting
+        if tow >= 0 {
+            let l = tow as usize;
+            assert_eq!(h.rode.data[p], h.rode.data[l], "{p} (age {}) towed by {l} in a different car", h.age.data[p]);
+        } else if h.mode.data[p] == 1 && h.b.data[p] < 0 && !h.moving.data[p] {
+            let leads = (0..n).any(|f| h.alive.data[f] && s.actions.tow.data[f] == p as i32);
+            assert!(leads || h.rode.data[p] < 0, "{p} stopped in the street with car {} still waiting", h.rode.data[p]);
         }
         // supervision: no young child is left at home because a carer of theirs decided to go
         let home = h.home.data[p];
@@ -289,6 +328,7 @@ fn run_checked(r: &mut Run, n: i64) -> Vec<StageReport> {
         let before = r.snapshot().clone();
         out.extend(r.run_ticks(1, "decide").unwrap());
         consistent(r, &before);
+        seats_hold(r);
     }
     out
 }
@@ -1224,4 +1264,64 @@ fn going_to_a_turned_loved_one() {
         assert_eq!(r.sim().H.hh.data[q], r.sim().H.hh.data[p], "{q} went to {z}, not theirs");
     }
     resumes_exactly(&snap, &native, 1);
+}
+
+/// Monday 06:30, the dead in the streets of the biggest town while families set off for work
+/// and school (Astra's county repro, at small scale): a party leaves together, in one car or on
+/// foot, never split between the two. A driver who changes their mind before pulling out keeps
+/// the whole party in the car; one who stops in the street calls the car off; one who goes back
+/// indoors takes the party in. With every vehicle a two-seater, a bigger party walks (or waits
+/// if one of them cannot) and no car is overfilled. Checked after every tick (`consistent`,
+/// `seats_hold`) and across a resume taken while parties are on their way.
+#[test]
+fn a_party_travels_as_one() {
+    for two_seaters in [false, true] {
+        let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=6.5"]);
+        if two_seaters {
+            for k in snap.sim.V.kind.data.iter_mut() {
+                *k = 2;
+            }
+        }
+        let t = snap.sim.world.towns.iter().max_by(|a, b| a.r.partial_cmp(&b.r).unwrap()).unwrap().clone();
+        for k in 0..60 {
+            let ang = k as f64 * 2.399;
+            let rr = t.r * 0.6 * ((k % 10) as f64 + 1.0) / 10.0;
+            spawn(&mut snap, (t.x + rr * ang.cos()) as f32, (t.y + rr * ang.sin()) as f32, -1, 0);
+        }
+        for k in [1, 7] {
+            resumes_exactly(&snap, &native, k);
+        }
+        let mut a = attached(snap, &native);
+        let mut in_cars = 0;
+        let mut walking = 0;
+        let mut reps = vec![];
+        for _ in 0..24 {
+            reps.extend(run_checked(&mut a, 1));
+            let s = a.sim();
+            let h = &s.H;
+            for p in 0..h.n as usize {
+                let l = s.actions.tow.data[p];
+                if l >= 0 && h.alive.data[p] && h.moving.data[p] {
+                    if h.rode.data[p] >= 0 {
+                        in_cars += 1;
+                    } else {
+                        walking += 1;
+                    }
+                }
+            }
+        }
+        let rerouted = change(&reps, "rerouted");
+        eprintln!(
+            "two-seaters {two_seaters}: towed in cars {in_cars}, on foot {walking}, rerouted {rerouted}, \
+             called off {}, back in {}, cannot walk {}",
+            change(&reps, "car_called_off"),
+            change(&reps, "party_back_in"),
+            change(&reps, "party_cannot_walk")
+        );
+        assert!(walking > 0);
+        assert!(rerouted > 0, "no driver changed their mind before pulling out");
+        if !two_seaters {
+            assert!(in_cars > 0);
+        }
+    }
 }

@@ -163,6 +163,9 @@ pub(crate) struct Tally {
     left_group: u64,
     on_a_raid: u64,
     rerouted: u64,
+    party_cannot_walk: u64,
+    party_back_in: u64,
+    car_called_off: u64,
     errands: u64,
     on_an_errand: u64,
 }
@@ -195,6 +198,9 @@ impl Tally {
         put("left_group", self.left_group);
         put("on_a_raid", self.on_a_raid);
         put("rerouted", self.rerouted);
+        put("party_cannot_walk", self.party_cannot_walk);
+        put("party_back_in", self.party_back_in);
+        put("car_called_off", self.car_called_off);
         put("errands", self.errands);
         put("on_an_errand", self.on_an_errand);
         out
@@ -295,6 +301,8 @@ pub(crate) struct World {
     /// the road nodes' tree and `out_ptr`/`out_edges_sorted`, built when a car first goes
     /// off-road in a stage
     roads: Option<(crate::geo::kdtree::KdTree, Vec<i64>, Vec<i64>)>,
+    /// who each traveler tows (filtered by `actions.tow` when read)
+    towed: HashMap<usize, Vec<usize>>,
     shrugged: BTreeSet<i64>,
     /// `social.trust.rows` by person (rows are only ever appended)
     trust_ix: HashMap<i64, usize>,
@@ -405,6 +413,15 @@ impl World {
             mind_on: r.cfg.get("mind.enabled").and_then(serde_json::Value::as_bool).unwrap_or(false),
             rule_on: r.cfg.get("rule.enabled").and_then(serde_json::Value::as_bool).unwrap_or(false),
             roads: None,
+            towed: {
+                let mut m: HashMap<usize, Vec<usize>> = HashMap::new();
+                for (f, &l) in s.actions.tow.data.iter().enumerate() {
+                    if l >= 0 {
+                        m.entry(l as usize).or_default().push(f);
+                    }
+                }
+                m
+            },
             shrugged: s.know.shrugged.0.iter().map(|(k, _)| *k).collect(),
             trust_ix: s.social.trust.rows.0.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect(),
             gix: s.social.groups.0.iter().enumerate().map(|(k, (g, _))| (*g, k)).collect(),
@@ -559,8 +576,77 @@ pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
         .map(|(k, v)| (*k, crate::state::codec::Dict(v.iter().map(|(a, b)| (*a, *b)).collect())))
         .collect();
     r.snap.sim._shun.0.sort_by_key(|x| x.0);
+    keep_parties_together(r, &w, &mut t);
     super::perceive::recount_occupancy(r);
     Ok(t)
+}
+
+/// After everyone has decided: each party still travels as one. A leader who stopped in the
+/// street calls off the car they were about to take; a leader who went back indoors brings
+/// their party in with them (as movement does in Python); everyone towed shares the leader's
+/// car or lack of one, and destination.
+fn keep_parties_together(r: &mut Run, w: &World, t: &mut Tally) {
+    let _ = w;
+    let s = &r.snap.sim;
+    let n = s.H.n as usize;
+    let mut parties: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+    for p in 0..n {
+        let l = s.actions.tow.data[p];
+        if l >= 0 && s.H.alive.data[p] {
+            parties.entry(l as usize).or_default().push(p);
+        }
+    }
+    // someone on foot who is going nowhere has no car waiting for them
+    let s = &mut r.snap.sim;
+    for p in 0..n {
+        let h = &mut s.H;
+        if h.alive.data[p]
+            && h.mode.data[p] == M_WALK
+            && h.b.data[p] < 0
+            && !h.moving.data[p]
+            && h.rode.data[p] >= 0
+            && s.actions.tow.data[p] < 0
+            && !parties.contains_key(&p)
+        {
+            h.rode.data[p] = -1;
+            t.car_called_off += 1;
+        }
+    }
+    for (l, party) in parties {
+        let s = &mut r.snap.sim;
+        let (lb, lmode, lmove, lrode) = (s.H.b.data[l], s.H.mode.data[l], s.H.moving.data[l], s.H.rode.data[l]);
+        if lb >= 0 && lmode == M_INSIDE {
+            for &f in &party {
+                let fl = s.H.floor.data[l];
+                let (x, y) = (s.H.x.data[l], s.H.y.data[l]);
+                let h = &mut s.H;
+                h.b.data[f] = lb;
+                h.mode.data[f] = M_INSIDE;
+                h.floor.data[f] = fl;
+                h.x.data[f] = x;
+                h.y.data[f] = y;
+                h.moving.data[f] = false;
+                h.rode.data[f] = -1;
+                h.target_b.data[f] = -1;
+                s.actions.tow.data[f] = -1;
+                s.actions.commute.data[f] = false;
+                t.party_back_in += 1;
+            }
+            continue;
+        }
+        if lmode == M_WALK && !lmove && lrode >= 0 {
+            s.H.rode.data[l] = -1;
+            t.car_called_off += 1;
+        }
+        let (lrode, tb, dx, dy) = (s.H.rode.data[l], s.H.target_b.data[l], s.H.dest_x.data[l], s.H.dest_y.data[l]);
+        for &f in &party {
+            let h = &mut s.H;
+            h.rode.data[f] = lrode;
+            h.target_b.data[f] = tb;
+            h.dest_x.data[f] = dx;
+            h.dest_y.data[f] = dy;
+        }
+    }
 }
 
 /// `AI.decide` for one resident.
@@ -2244,11 +2330,30 @@ fn travel_x(
         t.rerouted += 1;
         return Ok(());
     }
+    // already on the way in a car that has not pulled out yet (a pending trip): the same party,
+    // the same car, a new destination
+    {
+        let h = &r.snap.sim.H;
+        if mode == M_WALK && h.b.data[i] < 0 && h.moving.data[i] && h.rode.data[i] >= 0 {
+            let party = towed_by(r, w, i);
+            set_out(r, i, &party, dest_b, tx, ty, f64::from(h.speed.data[i]), h.rode.data[i]);
+            t.rerouted += 1;
+            return Ok(());
+        }
+    }
     let s = &r.snap.sim;
     let h = &s.H;
     let wb = &s.world.b;
     let dist = (tx - ftf(h.x.data[i])).hypot(ty - ftf(h.y.data[i]));
-    let followers = if alone { vec![] } else { followers_here(r, w, i) };
+    // the party: those they lead out of here, and those already on the way with them
+    let mut party = if alone { vec![] } else { followers_here(r, w, i) };
+    if !alone {
+        for f in towed_by(r, w, i) {
+            if !party.contains(&f) {
+                party.push(f);
+            }
+        }
+    }
     let no_engines = group_of(r, w, i).is_some_and(|gr| gr.no_engines);
     if mode == M_INSIDE && b0 >= 0 && (s.z_in_b.data[b0 as usize] > 0 || s.b_pressure.data[b0 as usize] > 0) {
         // the dead inside or at the doors: getting out is a fight (combat), not ported yet
@@ -2272,50 +2377,40 @@ fn travel_x(
         && !(night_walk && h.knows_sound_rule.data[i])
         && h.age.data[i] >= 15
     {
-        car = w.parked_vehicle(r, b0, i);
+        // the whole party rides, or nobody does: no child is put on the road on foot beside a
+        // car (Python sends whoever has no seat walking alone)
+        car = w.parked_vehicle(r, b0, i).filter(|&v| party.len() < super::routine::seats(r.snap.sim.V.kind.data[v]));
     }
-    let mut walkers = followers.clone();
     let speed = match car {
         Some(v) => {
-            let seats = super::routine::seats(r.snap.sim.V.kind.data[v]);
-            walkers = followers.iter().copied().skip(seats.saturating_sub(1)).collect();
             if let Some(list) = w.parked.get_mut(&b0) {
                 list.retain(|&k| k != v);
             }
             f64::from(super::routine::CAR_MPS)
         }
         None => {
+            // on foot: someone who cannot walk is not left behind, and is not walked out either
+            if let Some(&f) = party.iter().find(|&&f| !r.snap.sim.H.mobile.data[f]) {
+                let h = &mut r.snap.sim.H;
+                h.target_b.data[i] = dest_b;
+                h.dest_x.data[i] = tx as f32;
+                h.dest_y.data[i] = ty as f32;
+                h.moving.data[i] = false;
+                t.party_cannot_walk += 1;
+                let _ = f;
+                return Ok(());
+            }
             let mut sp = walk_speed(r, i)?;
-            for &f in &followers {
+            for &f in &party {
                 sp = sp.min(walk_speed(r, f)?);
             }
             sp
         }
     };
-    let riders: Vec<usize> = followers.iter().copied().filter(|f| !walkers.contains(f)).collect();
     let rode = car.map_or(-1, |v| v as i32);
-    let s = &mut r.snap.sim;
-    let h = &mut s.H;
-    h.b.data[i] = -1;
-    h.mode.data[i] = M_WALK;
-    h.floor.data[i] = 0;
-    h.moving.data[i] = true;
-    h.asleep.data[i] = false;
-    h.target_b.data[i] = dest_b;
-    h.dest_x.data[i] = tx as f32;
-    h.dest_y.data[i] = ty as f32;
-    h.speed.data[i] = speed as f32;
-    h.rode.data[i] = rode;
-    s.H.path.0.retain(|(k, _)| *k != i as i64);
-    for &f in &followers {
-        let h = &mut s.H;
-        h.b.data[f] = -1;
-        h.mode.data[f] = M_WALK;
-        h.floor.data[f] = 0;
-        h.moving.data[f] = true;
-        h.asleep.data[f] = false;
-        h.rode.data[f] = if riders.contains(&f) { rode } else { -1 };
-        s.actions.tow.data[f] = i as i32;
+    set_out(r, i, &party, dest_b, tx, ty, speed, rode);
+    for &f in &party {
+        w.towed.entry(i).or_default().push(f);
     }
     t.departed += 1;
     if car.is_some() {
@@ -2325,9 +2420,47 @@ fn travel_x(
             Dest::Exit(k) => ev.i("exit", k as i64),
             Dest::Xy(..) => ev,
         };
-        r.log(ev.i("n", 1 + riders.len() as i64));
+        r.log(ev.i("n", 1 + party.len() as i64));
     }
     Ok(())
+}
+
+/// Those `i` tows now (a pending party: on the way with them, not set off on their own).
+fn towed_by(r: &Run, w: &World, i: usize) -> Vec<usize> {
+    let s = &r.snap.sim;
+    let mut out: Vec<usize> = w
+        .towed
+        .get(&i)
+        .map(|v| v.iter().copied().filter(|&f| s.actions.tow.data[f] == i as i32 && s.H.alive.data[f]).collect())
+        .unwrap_or_default();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// `i` and the party set out together (or, already out, go on to somewhere new): one
+/// destination, one pace, one car or none; the party towed by `i`, as routines leave theirs.
+#[allow(clippy::too_many_arguments)]
+fn set_out(r: &mut Run, i: usize, party: &[usize], dest_b: i32, tx: f64, ty: f64, speed: f64, rode: i32) {
+    let s = &mut r.snap.sim;
+    for (k, &p) in std::iter::once(&i).chain(party).enumerate() {
+        let h = &mut s.H;
+        h.b.data[p] = -1;
+        h.mode.data[p] = M_WALK;
+        h.floor.data[p] = 0;
+        h.moving.data[p] = true;
+        h.asleep.data[p] = false;
+        h.target_b.data[p] = dest_b;
+        h.dest_x.data[p] = tx as f32;
+        h.dest_y.data[p] = ty as f32;
+        h.speed.data[p] = speed as f32;
+        h.rode.data[p] = rode;
+        s.H.path.0.retain(|(q, _)| *q != p as i64);
+        if k > 0 {
+            s.actions.tow.data[p] = i as i32;
+            s.actions.commute.data[p] = false;
+        }
+    }
 }
 
 /// `Sim.nearest_shelter`

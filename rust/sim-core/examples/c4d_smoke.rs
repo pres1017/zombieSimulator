@@ -82,6 +82,12 @@ fn main() {
                     *tot.entry("BAD:tow_link".into()).or_insert(0) += 1;
                 }
             }
+            if tow >= 0 && h.alive.data[p] && h.rode.data[p] != h.rode.data[tow as usize] {
+                *tot.entry("BAD:tow_rode".into()).or_insert(0) += 1;
+                if h.age.data[p] < 12 {
+                    *tot.entry("BAD:tow_rode_under_12".into()).or_insert(0) += 1;
+                }
+            }
             let home = h.home.data[p];
             if h.alive.data[p]
                 && h.age.data[p] < 12
@@ -116,8 +122,12 @@ fn main() {
             }
             if rep.stage == "decide" {
                 for c in &rep.changes {
-                    let (k2, n) = c.rsplit_once(": ").unwrap();
-                    *tot.entry(k2.to_string()).or_insert(0) += n.parse::<i64>().unwrap();
+                    // "name: N" or "name: N (why)"
+                    let Some((k2, rest)) = c.split_once(": ") else { continue };
+                    let Some(n) = rest.split_whitespace().next().and_then(|v| v.parse::<i64>().ok()) else {
+                        continue;
+                    };
+                    *tot.entry(k2.to_string()).or_insert(0) += n;
                 }
             }
         }
