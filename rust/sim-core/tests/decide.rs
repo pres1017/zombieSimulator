@@ -1470,3 +1470,65 @@ fn reunions_by_ties_and_plans() {
     }
     assert!(picks > 100, "{picks}");
 }
+
+/// What is inside a place out of sight does not steer anyone (Astra's repro: food at a shop
+/// 16.9 km away). Monday 10:00, hungry residents at home with nothing left in the house are
+/// told; the same tick is run twice, the second time with every building out of everyone's
+/// sight emptied of food, water and medicine. Their choices and destinations are the same: they
+/// go by what they expect of a place (a shop's usual shelves, a pantry), and some go further
+/// than they can see.
+#[test]
+fn unseen_stock_does_not_steer() {
+    let (mut snap, native) = start_with(&MONDAY_10);
+    let who: Vec<usize> = at_home_adults(&snap, 3000).into_iter().step_by(40).take(40).collect();
+    assert!(who.len() >= 20, "{}", who.len());
+    for &p in &who {
+        let s = &mut snap.sim;
+        s.H.hunger.data[p] = 3.5;
+        s.H.thirst.data[p] = 0.2;
+        let b = s.H.b.data[p] as usize;
+        s.world.b.food.data[b] = 0.0;
+    }
+    alert(&mut snap, who.iter().copied());
+    const SEE_M: f64 = 900.0;
+    let wb = &snap.sim.world.b;
+    let far = |b: usize| {
+        who.iter().all(|&p| {
+            let h = &snap.sim.H;
+            (f64::from(wb.x.data[b]) - f64::from(h.x.data[p])).hypot(f64::from(wb.y.data[b]) - f64::from(h.y.data[p]))
+                > SEE_M
+        })
+    };
+    let hidden: Vec<usize> = (0..snap.sim.world.n_b as usize).filter(|&b| far(b)).collect();
+    let mut bare = snap.clone();
+    for &b in &hidden {
+        let wb = &mut bare.sim.world.b;
+        wb.food.data[b] = 0.0;
+        wb.water.data[b] = 0.0;
+        wb.chronic.data[b] = 0.0;
+        wb.meds.data[b] = 0.0;
+    }
+    let picks = |s: &Snapshot| {
+        let mut r = attached(s.clone(), &native);
+        let reps = run_checked(&mut r, 1);
+        let out: Vec<(usize, String, i32)> = events(&reps, "decide")
+            .iter()
+            .map(|e| {
+                let p = e["a"].as_u64().unwrap() as usize;
+                (p, e["pick"].as_str().unwrap().to_string(), r.sim().H.target_b.data[p])
+            })
+            .collect();
+        out
+    };
+    let (a, b) = (picks(&snap), picks(&bare));
+    let gone_far = a.iter().filter(|(_, k, t)| k == "scavenge" && *t >= 0 && hidden.contains(&(*t as usize))).count();
+    eprintln!(
+        "{} decisions, {} scavenge, {} of them out of sight; {} buildings hidden",
+        a.len(),
+        a.iter().filter(|x| x.1 == "scavenge").count(),
+        gone_far,
+        hidden.len()
+    );
+    assert_eq!(a, b, "what was out of sight changed a choice");
+    assert!(gone_far > 0, "nobody went further than they could see: the test shows nothing");
+}

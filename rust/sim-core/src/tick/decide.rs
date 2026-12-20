@@ -1916,7 +1916,7 @@ fn best_safe_place(r: &Run, w: &mut World, i: usize) -> (i32, f64) {
         }
         let d = (ftf(wb.x.data[bu] - h.x.data[i])).hypot(ftf(wb.y.data[bu] - h.y.data[i]));
         appeal /= 1.0 + d / 15000.0;
-        if s.b_breached.data[bu] {
+        if s.b_breached.data[bu] && d <= SEE_M {
             appeal *= 0.1;
         }
         if appeal > ba {
@@ -1931,7 +1931,6 @@ fn best_safe_place(r: &Run, w: &mut World, i: usize) -> (i32, f64) {
         && known.contains(&isl)
         && i64::from(h.b.data[i]) != isl
         && wb.boats.data[marina as usize] > 0
-        && s.b_occ.data[isl as usize] < wb.cap.data[isl as usize]
         && !refused.contains(&isl)
     {
         let mu = marina as usize;
@@ -1989,7 +1988,7 @@ fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds: bool) -> i
     let h = &s.H;
     let wb = &s.world.b;
     let mut cand: BTreeSet<i64> = w.known_places(r, i);
-    let near = near_ids(r, i, 900.0);
+    let near = near_ids(r, i, SEE_M);
     cand.extend(near.iter().map(|&b| b as i64));
     if water && !s.util.water_on {
         for b in near_ids(r, i, 4000.0) {
@@ -2009,41 +2008,74 @@ fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds: bool) -> i
     let mut best: Option<(i32, f64)> = None;
     for &b in &cand {
         let bu = b as usize;
+        let d = (ftf(wb.x.data[bu]) - x).hypot(ftf(wb.y.data[bu]) - y);
+        // what they can tell from where they are: crowds and the dead only within sight
+        let seen = d <= SEE_M;
         if b == i64::from(h.b.data[i])
             || wb.r#type.data[bu] == B_BUNKER
-            || s.b_occ.data[bu] >= 2 * wb.cap.data[bu]
+            || (seen && s.b_occ.data[bu] >= 2 * wb.cap.data[bu])
             || refused.contains(&b)
             || dry.contains(&b)
         {
             continue;
         }
-        let supply = if meds {
-            ftf(wb.chronic.data[bu])
-        } else if water {
-            let mut v = ftf(wb.water.data[bu])
-                + if wb.well.data[bu] || wb.lakeside.data[bu] || s.b_near_water.data[bu] { 50.0 } else { 0.0 };
-            if s.util.water_on {
-                v += 30.0;
-            }
-            v
-        } else {
-            ftf(wb.food.data[bu])
-        };
-        let occupied_home = RESIDENTIAL.contains(&wb.r#type.data[bu]) && s.b_occ.data[bu] > 0;
+        // what they expect to find there (a shop's usual shelves, a household's pantry, visible
+        // water), never what is actually inside: a place found bare is reported dry above
+        let supply = expected_stock(r, bu, water, meds);
+        let occupied_home = seen && RESIDENTIAL.contains(&wb.r#type.data[bu]) && s.b_occ.data[bu] > 0;
         if supply.partial_cmp(&2.0) != Some(std::cmp::Ordering::Greater)
             || occupied_home
             || w.safe_places.contains_key(&b)
         {
             continue;
         }
-        let d = (ftf(wb.x.data[bu]) - x).hypot(ftf(wb.y.data[bu]) - y);
-        let danger = zc(r, bu) + f64::from(s.z_in_b.data[bu]) * 0.5;
+        let danger = if seen { zc(r, bu) + f64::from(s.z_in_b.data[bu]) * 0.5 } else { 0.0 };
         let score = supply.min(60.0) / (1.0 + d / 1500.0) / (1.0 + danger);
         if best.is_none_or(|(_, v)| score > v) {
             best = Some((b as i32, score));
         }
     }
     best.map_or(-1, |x| x.0)
+}
+
+/// How far a resident can tell, from where they stand, how crowded a place is and whether the
+/// dead are about it (the neighbourhood they search on foot).
+const SEE_M: f64 = 900.0;
+
+/// What anyone would expect to find at `b` (food, water or chronic medicine), from what kind of
+/// place it is: a shop's or pharmacy's usual shelves (as the map stocked them), a household's
+/// ordinary pantry (more in the country), water by a well, a lake or a running tap. Never the
+/// actual stock, which is learned by going there.
+fn expected_stock(r: &Run, b: usize, water: bool, meds: bool) -> f64 {
+    let s = &r.snap.sim;
+    let wb = &s.world.b;
+    let sup = &s.supplies;
+    let shelf = |ids: &[i64], vals: &[f64]| ids.binary_search(&(b as i64)).map_or(0.0, |k| vals[k]);
+    let home = RESIDENTIAL.contains(&wb.r#type.data[b]) && wb.r#type.data[b] != B_NURSING;
+    let rural = wb.town.data[b] < 0;
+    if meds {
+        return shelf(&sup.pharm.data, &sup.shelf_chronic.data);
+    }
+    if water {
+        let mut v = shelf(&sup.shops.data, &sup.shelf_water.data) + if home { 5.0 } else { 0.0 };
+        if wb.well.data[b] || wb.lakeside.data[b] || s.b_near_water.data[b] {
+            v += 50.0;
+        }
+        if s.util.water_on {
+            v += 30.0;
+        }
+        return v;
+    }
+    shelf(&sup.shops.data, &sup.shelf_food.data)
+        + if home {
+            if rural {
+                60.0
+            } else {
+                20.0
+            }
+        } else {
+            0.0
+        }
 }
 
 /// `Sim.find_medical`
@@ -2058,23 +2090,30 @@ fn find_medical(r: &Run, w: &mut World, i: usize) -> i32 {
     let mut best: Option<(i32, f64)> = None;
     for &b in &cand {
         let bu = b as usize;
-        if refused.contains(&b) || s.b_occ.data[bu] >= 2 * wb.cap.data[bu] {
+        let d = (ftf(wb.x.data[bu]) - x).hypot(ftf(wb.y.data[bu]) - y);
+        // up close they can tell who is there and whether the dead are; further off, they go by
+        // what kind of place it is (a clinic or a hospital has staff; a pharmacy, medicine)
+        let here = b == i64::from(h.b.data[i]);
+        let seen = here || d <= SEE_M;
+        if refused.contains(&b) || (seen && s.b_occ.data[bu] >= 2 * wb.cap.data[bu]) {
             continue;
         }
-        let mut medic = w.medics[bu] > 0;
-        if h.b.data[i] >= 0 && h.medical.data[i] >= 6.0 && b == i64::from(h.b.data[i]) && w.medics[bu] <= 1 {
+        let t = wb.r#type.data[bu];
+        let mut medic = if here { w.medics[bu] > 0 } else { [B_CLINIC, B_HOSPITAL].contains(&t) };
+        if here && h.medical.data[i] >= 6.0 && w.medics[bu] <= 1 {
             medic = false;
         }
-        let t = wb.r#type.data[bu];
-        let stock = ftf(wb.meds.data[bu]) + ftf(wb.chronic.data[bu]) / 100.0;
+        let stock = if here {
+            ftf(wb.meds.data[bu]) + ftf(wb.chronic.data[bu]) / 100.0
+        } else {
+            1.0 + expected_stock(r, bu, false, true) / 100.0
+        };
         let shop = [B_PHARMACY, B_CLINIC, B_HOSPITAL].contains(&t) && stock > 0.5;
         if !(medic || shop) {
             continue;
         }
-        let d = (ftf(wb.x.data[bu]) - x).hypot(ftf(wb.y.data[bu]) - y);
-        let sc = if medic { 3.0 } else { 1.0 }
-            / (1.0 + d / 3000.0)
-            / (1.0 + f64::from(s.z_in_b.data[bu]) + f64::from(s.b_pressure.data[bu]) / 10.0);
+        let danger = if seen { f64::from(s.z_in_b.data[bu]) + f64::from(s.b_pressure.data[bu]) / 10.0 } else { 0.0 };
+        let sc = if medic { 3.0 } else { 1.0 } / (1.0 + d / 3000.0) / (1.0 + danger);
         if best.is_none_or(|(_, v)| sc > v) {
             best = Some((b as i32, sc));
         }
@@ -2092,25 +2131,29 @@ fn better_shelter(r: &Run, w: &mut World, i: usize) -> Result<i32> {
     let better_by = r.cfg.f("shelter.better_by")?;
     let cand = near_ids(r, i, r.cfg.f("shelter.move_m")?);
     let refused = w.refused(i);
+    let (x, y) = (ftf(h.x.data[i]), ftf(h.y.data[i]));
+    // the state of a place (broken in, the dead at it, full) only within sight
+    let seen = |b: usize| (ftf(wb.x.data[b]) - x).hypot(ftf(wb.y.data[b]) - y) <= SEE_M;
     let cand: Vec<usize> = cand
         .into_iter()
         .filter(|&b| {
             b as i32 != b0
                 && ftf(s.b_shelter_q.data[b]) >= q0 + better_by
-                && !s.b_breached.data[b]
-                && s.z_in_b.data[b] == 0
-                && s.b_pressure.data[b] == 0
+                && !(seen(b)
+                    && (s.b_breached.data[b]
+                        || s.z_in_b.data[b] != 0
+                        || s.b_pressure.data[b] != 0
+                        || s.b_occ.data[b] >= wb.cap.data[b]))
                 && wb.r#type.data[b] != B_BUNKER
                 && !wb.island.data[b]
-                && s.b_occ.data[b] < wb.cap.data[b]
                 && !refused.contains(&(b as i64))
         })
         .collect();
-    let (x, y) = (ftf(h.x.data[i]), ftf(h.y.data[i]));
     Ok(argmin_by(&cand, |b| {
+        let near = seen(b);
         (ftf(wb.x.data[b]) - x).hypot(ftf(wb.y.data[b]) - y)
-            + 300.0 * zc(r, b)
-            + if RESIDENTIAL.contains(&wb.r#type.data[b]) && s.b_occ.data[b] > 0 { 600.0 } else { 0.0 }
+            + if near { 300.0 * zc(r, b) } else { 0.0 }
+            + if near && RESIDENTIAL.contains(&wb.r#type.data[b]) && s.b_occ.data[b] > 0 { 600.0 } else { 0.0 }
     })
     .map_or(-1, |b| b as i32))
 }
@@ -2125,7 +2168,7 @@ fn find_people(r: &Run, w: &mut World, i: usize) -> i32 {
     let h = &s.H;
     let wb = &s.world.b;
     let refused = w.refused(i);
-    let near: Vec<usize> = near_ids(r, i, 1500.0)
+    let near: Vec<usize> = near_ids(r, i, SEE_M)
         .into_iter()
         .filter(|&b| {
             s.b_occ.data[b] >= 2
@@ -2506,13 +2549,16 @@ fn nearest_shelter(r: &Run, w: &mut World, i: usize, away: bool) -> Result<i32> 
     let mut cand: Vec<usize> = cand
         .into_iter()
         .filter(|&b| {
+            // (a far fallback's state is not known from here: only within sight)
+            let seen = (ftf(wb.x.data[b]) - x).hypot(ftf(wb.y.data[b]) - y) <= SEE_M;
             b as i32 != h.b.data[i]
-                && !s.b_breached.data[b]
-                && s.z_in_b.data[b] == 0
+                && !(seen
+                    && (s.b_breached.data[b]
+                        || s.z_in_b.data[b] != 0
+                        || s.b_pressure.data[b] != 0
+                        || s.b_occ.data[b] >= 2 * wb.cap.data[b]))
                 && wb.r#type.data[b] != B_BUNKER
                 && !wb.island.data[b]
-                && s.b_pressure.data[b] == 0
-                && s.b_occ.data[b] < 2 * wb.cap.data[b]
                 && !refused.contains(&(b as i64))
         })
         .collect();
