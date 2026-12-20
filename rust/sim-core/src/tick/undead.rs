@@ -1479,7 +1479,7 @@ fn buildings_step(r: &mut Run, c: &ZCfg, g: &mut Generator) -> Result<()> {
     Ok(())
 }
 
-fn counter_add(r: &mut Run, k: &str, v: i64) {
+pub(crate) fn counter_add(r: &mut Run, k: &str, v: i64) {
     let c = &mut r.snap.sim.counters.0;
     match c.iter_mut().find(|(x, _)| x == k) {
         Some(e) => e.1 += v,
@@ -1560,7 +1560,7 @@ fn specials_breach(r: &mut Run, b: usize, pressers: &[usize]) {
 }
 
 /// `Intents.sacrifice(i, for_whom)`: 0-10, how far i would go for these people.
-fn sacrifice(r: &Run, i: i64, for_whom: &[i64]) -> f64 {
+pub(crate) fn sacrifice(r: &Run, i: i64, for_whom: &[i64]) -> f64 {
     let s = &r.snap.sim;
     let h = &s.H;
     let iu = i as usize;
@@ -1689,6 +1689,11 @@ pub(crate) fn base_trust(r: &Run, i: i64, j: i64) -> Result<f64> {
 
 /// `Social.adjust(i, j, delta, why)` for a rise in trust (the only use here: no drop to track).
 pub(crate) fn trust_adjust(r: &mut Run, i: i64, j: i64, delta: f64, why: &str) -> Result<()> {
+    trust_adjust_x(r, i, j, delta, why, false)
+}
+
+/// [`trust_adjust`]; `quiet`: no "trust" event (another event already says it).
+pub(crate) fn trust_adjust_x(r: &mut Run, i: i64, j: i64, delta: f64, why: &str, quiet: bool) -> Result<()> {
     if i == j {
         return Ok(());
     }
@@ -1725,9 +1730,25 @@ pub(crate) fn trust_adjust(r: &mut Run, i: i64, j: i64, delta: f64, why: &str) -
     }
     let drop = old - new;
     if drop > 0.0 {
-        crate::bail!("trust_adjust is only ported for rises (held the door)");
+        // how far it has fallen from where it stood before it started falling (social._drops)
+        let drops = r.snap.sim.social._drops.get_or_insert_with(|| crate::state::codec::Dict(vec![]));
+        let k = (i, j);
+        let peak = match drops.0.iter_mut().find(|(kk, _)| *kk == k) {
+            Some(e) => {
+                e.1 = e.1.max(old);
+                e.1
+            }
+            None => {
+                drops.0.push((k, old));
+                old
+            }
+        };
+        let md = &mut r.snap.sim.H.max_trust_drop.data[i as usize];
+        if peak - new > f64::from(*md) {
+            *md = (peak - new) as f32;
+        }
     }
-    if (new - old).abs() >= 0.5 || new.trunc() as i64 != old.trunc() as i64 {
+    if !quiet && ((new - old).abs() >= 0.5 || new.trunc() as i64 != old.trunc() as i64) {
         r.log(Ev::new("trust").i("a", i).i("b", j).f("v", round1(new)).f("d", new - old).s("why", why));
     }
     let bonded = r.snap.sim.social.bonds.0.iter().find(|(k, _)| *k == i).is_some_and(|(_, s)| s.0.contains(&j));
@@ -1757,6 +1778,13 @@ pub(crate) fn trust_adjust(r: &mut Run, i: i64, j: i64, delta: f64, why: &str) -
             }
             r.log(Ev::new("bond").i("a", i).i("b", j).s("why", why));
         }
+    } else if new < 5.0 && 5.0 <= old && bonded {
+        for (a, bb) in [(i, j), (j, i)] {
+            if let Some((_, s)) = r.snap.sim.social.bonds.0.iter_mut().find(|(k, _)| *k == a) {
+                s.0.retain(|&x| x != bb);
+            }
+        }
+        r.log(Ev::new("bond_broken").i("a", i).i("b", j).s("why", why));
     }
     Ok(())
 }

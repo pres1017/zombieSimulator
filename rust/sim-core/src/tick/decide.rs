@@ -49,7 +49,7 @@ const B_NURSING: i8 = 16;
 const B_BUNKER: i8 = 22;
 const B_SHED: i8 = 23;
 const B_DOCK: i8 = 24;
-const RESIDENTIAL: [i8; 5] = [B_HOUSE, B_APARTMENT, B_FARMHOUSE, B_CABIN, B_NURSING];
+pub(super) const RESIDENTIAL: [i8; 5] = [B_HOUSE, B_APARTMENT, B_FARMHOUSE, B_CABIN, B_NURSING];
 const J_GUNSHOP: i8 = 13;
 const V_PARKED: i8 = 0;
 const V_MOVING: i8 = 1;
@@ -282,40 +282,40 @@ struct Ctx {
 /// What the stage reads over and over, built once per stage.
 pub(crate) struct World {
     /// the dead inside, now, by (building, floor) and by building
-    zf: HashMap<(i32, i8), i64>,
+    pub(super) zf: HashMap<(i32, i8), i64>,
     /// `H.known` (places each resident has heard of) by person: an index into the saved dict
-    known_ix: HashMap<i64, usize>,
-    base_known: HashMap<i64, BTreeSet<i64>>,
-    safe_places: BTreeMap<i64, f64>,
+    pub(super) known_ix: HashMap<i64, usize>,
+    pub(super) base_known: HashMap<i64, BTreeSet<i64>>,
+    pub(super) safe_places: BTreeMap<i64, f64>,
     /// doors each resident keeps away from for now (`sim._shun`): person -> (building, until)
-    shun: HashMap<i64, BTreeMap<i64, i64>>,
-    dry: HashMap<i64, BTreeMap<i64, i64>>,
-    parked: HashMap<i32, Vec<usize>>,
-    medics: Vec<i32>,
-    farms: Vec<usize>,
-    night: bool,
-    tick: i64,
-    shelter_on: bool,
-    know_on: bool,
-    mind_on: bool,
+    pub(super) shun: HashMap<i64, BTreeMap<i64, i64>>,
+    pub(super) dry: HashMap<i64, BTreeMap<i64, i64>>,
+    pub(super) parked: HashMap<i32, Vec<usize>>,
+    pub(super) medics: Vec<i32>,
+    pub(super) farms: Vec<usize>,
+    pub(super) night: bool,
+    pub(super) tick: i64,
+    pub(super) shelter_on: bool,
+    pub(super) know_on: bool,
+    pub(super) mind_on: bool,
     /// how a group is run (`rule.enabled`)
-    rule_on: bool,
+    pub(super) rule_on: bool,
     /// the road nodes' tree and `out_ptr`/`out_edges_sorted`, built when a car first goes
     /// off-road in a stage
-    roads: Option<(crate::geo::kdtree::KdTree, Vec<i64>, Vec<i64>)>,
+    pub(super) roads: Option<(crate::geo::kdtree::KdTree, Vec<i64>, Vec<i64>)>,
     /// who each traveler tows (filtered by `actions.tow` when read)
-    towed: HashMap<usize, Vec<usize>>,
-    shrugged: BTreeSet<i64>,
+    pub(super) towed: HashMap<usize, Vec<usize>>,
+    pub(super) shrugged: BTreeSet<i64>,
     /// `social.trust.rows` by person (rows are only ever appended)
-    trust_ix: HashMap<i64, usize>,
+    pub(super) trust_ix: HashMap<i64, usize>,
     /// `social.groups` by id (rebuilt when a group forms or ends)
-    gix: HashMap<i64, usize>,
+    pub(super) gix: HashMap<i64, usize>,
     /// who was inside each building when the stage began, by id (`Sim.people_in`, which drops
     /// anyone no longer there)
-    in_b: HashMap<i32, Vec<usize>>,
+    pub(super) in_b: HashMap<i32, Vec<usize>>,
 }
 
-fn ftf(v: f32) -> f64 {
+pub(super) fn ftf(v: f32) -> f64 {
     f64::from(v)
 }
 
@@ -341,7 +341,7 @@ fn nerve_eff(r: &Run, i: usize) -> f64 {
     (nv - ftf(h.fear.data[i]) * (1.0 - nv / 12.0)).max(0.0)
 }
 
-fn has_water(r: &Run, b: usize) -> bool {
+pub(super) fn has_water(r: &Run, b: usize) -> bool {
     let s = &r.snap.sim;
     let wb = &s.world.b;
     if wb.well.data[b] || wb.lakeside.data[b] || wb.island.data[b] || s.b_near_water.data[b] {
@@ -353,7 +353,7 @@ fn has_water(r: &Run, b: usize) -> bool {
     s.util.b_power.data[b] && wb.r#type.data[b] != B_BUNKER && wb.r#type.data[b] != B_DOCK
 }
 
-fn town_at(r: &Run, x: f64, y: f64) -> i64 {
+pub(super) fn town_at(r: &Run, x: f64, y: f64) -> i64 {
     for (k, t) in r.snap.sim.world.towns.iter().enumerate() {
         if (x - t.x).hypot(y - t.y) < t.r {
             return k as i64;
@@ -363,7 +363,7 @@ fn town_at(r: &Run, x: f64, y: f64) -> i64 {
 }
 
 impl World {
-    fn new(r: &Run) -> Result<Self> {
+    pub(super) fn new(r: &Run) -> Result<Self> {
         let s = &r.snap.sim;
         let mut zf = HashMap::new();
         for k in 0..s.Z.n as usize {
@@ -439,6 +439,17 @@ impl World {
         })
     }
 
+    /// The doors people keep away from (`sim._shun`), with those that ran out pruned where
+    /// someone asked, back into the state.
+    pub(super) fn save_shun(&self, r: &mut Run) {
+        r.snap.sim._shun.0 = self
+            .shun
+            .iter()
+            .map(|(k, v)| (*k, crate::state::codec::Dict(v.iter().map(|(a, b)| (*a, *b)).collect())))
+            .collect();
+        r.snap.sim._shun.0.sort_by_key(|x| x.0);
+    }
+
     fn known<'a>(&self, r: &'a Run, i: usize) -> &'a [i64] {
         self.known_ix.get(&(i as i64)).map_or(&[], |&k| r.snap.sim.H.known.0[k].1 .0.as_slice())
     }
@@ -459,7 +470,7 @@ impl World {
 
     /// `Sim.refused_for`: the doors `i` keeps away from for now (expired ones pruned, as Python
     /// prunes them when it asks).
-    fn refused(&mut self, i: usize) -> BTreeSet<i64> {
+    pub(super) fn refused(&mut self, i: usize) -> BTreeSet<i64> {
         let tick = self.tick;
         let Some(m) = self.shun.get_mut(&(i as i64)) else { return BTreeSet::new() };
         m.retain(|_, t| *t > tick);
@@ -572,13 +583,7 @@ pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
             decide(r, &mut w, g, i, &mut t)?;
         }
     }
-    // the doors people keep away from, with those that ran out pruned where someone asked
-    r.snap.sim._shun.0 = w
-        .shun
-        .iter()
-        .map(|(k, v)| (*k, crate::state::codec::Dict(v.iter().map(|(a, b)| (*a, *b)).collect())))
-        .collect();
-    r.snap.sim._shun.0.sort_by_key(|x| x.0);
+    w.save_shun(r);
     keep_parties_together(r, &w, &mut t);
     led_out(r, &mut w, &mut t)?;
     super::perceive::recount_occupancy(r);
@@ -2025,7 +2030,7 @@ fn resolve(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: Tgt) -> R
 }
 
 /// `Sim.find_supplies`
-fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds: bool) -> i32 {
+pub(super) fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds: bool) -> i32 {
     let s = &r.snap.sim;
     let h = &s.H;
     let wb = &s.world.b;
@@ -2310,7 +2315,7 @@ fn rural_target(r: &mut Run, w: &mut World, g: &mut Generator, i: usize) -> Resu
 }
 
 /// `Social.learn`: a place they now know of.
-fn learn(r: &mut Run, w: &mut World, i: usize, b: i64, via: &str) {
+pub(super) fn learn(r: &mut Run, w: &mut World, i: usize, b: i64, via: &str) {
     if b == i64::from(r.snap.sim.H.home.data[i]) {
         return;
     }
@@ -2319,7 +2324,12 @@ fn learn(r: &mut Run, w: &mut World, i: usize, b: i64, via: &str) {
     }
     let known = &mut r.snap.sim.H.known.0;
     match w.known_ix.get(&(i as i64)) {
-        Some(&k) => known[k].1 .0.push(b),
+        Some(&k) => {
+            // a set: kept sorted, as the save writes it
+            let set = &mut known[k].1 .0;
+            let at = set.partition_point(|&x| x < b);
+            set.insert(at, b);
+        }
         None => {
             w.known_ix.insert(i as i64, known.len());
             known.push((i as i64, crate::state::codec::Set(vec![b])));
@@ -2329,7 +2339,7 @@ fn learn(r: &mut Run, w: &mut World, i: usize, b: i64, via: &str) {
 }
 
 /// `Sim.walk_speed`
-fn walk_speed(r: &Run, i: usize) -> Result<f64> {
+pub(super) fn walk_speed(r: &Run, i: usize) -> Result<f64> {
     let h = &r.snap.sim.H;
     let mut s = r.cfg.f("humans.walk_base_mps")? + r.cfg.f("humans.walk_per_fitness")? * ftf(h.fitness.data[i]);
     s *= (1.0 - ftf(h.injury.data[i]) / 12.0).max(0.25);
@@ -2344,22 +2354,7 @@ fn walk_speed(r: &Run, i: usize) -> Result<f64> {
     if h.dependent.data[i] {
         s = s.min(0.9);
     }
-    let cap = {
-        let kg = ftf(h.weight.data[i])
-            * (r.cfg.f("humans.carry.base_frac")?
-                + r.cfg.f("humans.carry.frac_per_strength")? * ftf(h.strength.data[i]));
-        (kg * (1.0 - ftf(h.injury.data[i]) / 10.0).max(0.2)).min(r.cfg.f("humans.carry.max_kg")?)
-    };
-    let gun_kg = r
-        .cfg
-        .get("humans.carry.gun_kg")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|v| v.get(h.gun.data[i] as usize).and_then(serde_json::Value::as_f64));
-    let load = ftf(h.food.data[i]) * r.cfg.f("humans.carry.food_kg")?
-        + ftf(h.water.data[i]) * r.cfg.f("humans.carry.water_kg")?
-        + gun_kg.unwrap_or(0.0)
-        + f64::from(h.ammo.data[i]) * r.cfg.f("humans.carry.round_kg")?;
-    let ratio = load / cap.max(1.0);
+    let ratio = load_kg(r, i)? / carry_kg(r, i)?.max(1.0);
     if ratio > 0.2 {
         let (floor, full) = (r.cfg.f("humans.carry.slow_floor")?, r.cfg.f("humans.carry.slow_at_full")?);
         s *= floor.max(if ratio <= 1.0 { 1.0 - full * ratio } else { 1.0 - full - 0.5 * (ratio - 1.0) });
@@ -2367,9 +2362,31 @@ fn walk_speed(r: &Run, i: usize) -> Result<f64> {
     Ok(s)
 }
 
+/// `Sim.carry_kg`: what person i can carry on foot all day, in kg.
+pub(super) fn carry_kg(r: &Run, i: usize) -> Result<f64> {
+    let h = &r.snap.sim.H;
+    let kg = ftf(h.weight.data[i])
+        * (r.cfg.f("humans.carry.base_frac")? + r.cfg.f("humans.carry.frac_per_strength")? * ftf(h.strength.data[i]));
+    Ok((kg * (1.0 - ftf(h.injury.data[i]) / 10.0).max(0.2)).min(r.cfg.f("humans.carry.max_kg")?))
+}
+
+/// `Sim.load_kg`: what person i carries now.
+pub(super) fn load_kg(r: &Run, i: usize) -> Result<f64> {
+    let h = &r.snap.sim.H;
+    let gun_kg = r
+        .cfg
+        .get("humans.carry.gun_kg")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|v| v.get(h.gun.data[i] as usize).and_then(serde_json::Value::as_f64));
+    Ok(ftf(h.food.data[i]) * r.cfg.f("humans.carry.food_kg")?
+        + ftf(h.water.data[i]) * r.cfg.f("humans.carry.water_kg")?
+        + gun_kg.unwrap_or(0.0)
+        + f64::from(h.ammo.data[i]) * r.cfg.f("humans.carry.round_kg")?)
+}
+
 /// Where a trip leads.
 #[derive(Clone, Copy)]
-enum Dest {
+pub(super) enum Dest {
     B(i32),
     Exit(usize),
     Xy(f64, f64),
@@ -2391,7 +2408,7 @@ fn travel(
 
 /// [`travel`], `alone` (nobody they lead comes along: an errand's runner).
 #[allow(clippy::too_many_arguments)]
-fn travel_x(
+pub(super) fn travel_x(
     r: &mut Run,
     w: &mut World,
     i: usize,
@@ -3116,7 +3133,7 @@ fn approach(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tal
 }
 
 /// `Sim.move_inside`, within the building they are in: another floor.
-fn move_inside(r: &mut Run, g: &mut Generator, i: usize, b: i32, floor: i8) -> Result<()> {
+pub(super) fn move_inside(r: &mut Run, g: &mut Generator, i: usize, b: i32, floor: i8) -> Result<()> {
     let (bx, by) = (ftf(r.snap.sim.world.b.x.data[b as usize]), ftf(r.snap.sim.world.b.y.data[b as usize]));
     let (dx, dy) = (g.uniform(-6.0, 6.0)?, g.uniform(-6.0, 6.0)?);
     let h = &mut r.snap.sim.H;
@@ -3134,7 +3151,7 @@ fn move_inside(r: &mut Run, g: &mut Generator, i: usize, b: i32, floor: i8) -> R
 type Group = crate::state::generated::Group;
 
 /// The group `i` is in, if any.
-fn group_of<'a>(r: &'a Run, w: &World, i: usize) -> Option<&'a Group> {
+pub(super) fn group_of<'a>(r: &'a Run, w: &World, i: usize) -> Option<&'a Group> {
     let gid = i64::from(r.snap.sim.H.group.data[i]);
     if gid < 0 {
         return None;
@@ -3149,7 +3166,7 @@ impl World {
 }
 
 /// `Social.get`: how much `i` trusts `j`.
-fn trust(r: &Run, w: &World, i: usize, j: usize) -> Result<f64> {
+pub(super) fn trust(r: &Run, w: &World, i: usize, j: usize) -> Result<f64> {
     let rows = &r.snap.sim.social.trust.rows.0;
     let row = match w.trust_ix.get(&(i as i64)) {
         Some(&k) => Some(&rows[k]),
@@ -3176,7 +3193,7 @@ fn youth(age: i16) -> f64 {
 }
 
 /// `Social.leave`
-fn leave_group(r: &mut Run, w: &mut World, i: usize, quiet: bool, why: &str) -> Result<()> {
+pub(super) fn leave_group(r: &mut Run, w: &mut World, i: usize, quiet: bool, why: &str) -> Result<()> {
     let gid = i64::from(r.snap.sim.H.group.data[i]);
     if gid < 0 {
         return Ok(());
@@ -3264,7 +3281,7 @@ fn pick_leader(r: &mut Run, w: &mut World, gid: i64) -> Result<()> {
 }
 
 /// `Social.dissolve` (family and band groups: no raid to end, no enclave to close)
-fn dissolve(r: &mut Run, w: &mut World, gid: i64) {
+pub(super) fn dissolve(r: &mut Run, w: &mut World, gid: i64) {
     let Some(&k) = w.gix.get(&gid) else { return };
     let members = std::mem::take(&mut r.snap.sim.social.groups.0[k].1.members);
     for m in members {
@@ -3281,6 +3298,70 @@ fn dissolve(r: &mut Run, w: &mut World, gid: i64) {
     r.snap.sim.social.groups.0.remove(k);
     w.reindex_groups(r);
     r.log(Ev::new("group_end").i("g", gid));
+}
+
+/// `Social.join`: `i` throws in with group `gid` (leaving any other), logged.
+pub(super) fn join_group(r: &mut Run, w: &mut World, gid: i64, i: usize) -> Result<()> {
+    join_quiet(r, w, gid, i)?;
+    let leader = r.snap.sim.social.groups.0[w.gix[&gid]].1.leader;
+    r.log(Ev::new("group_join").i("g", gid).i("a", i as i64).i("leader", leader));
+    Ok(())
+}
+
+fn join_quiet(r: &mut Run, w: &mut World, gid: i64, i: usize) -> Result<()> {
+    let tick = r.snap.sim.tick;
+    let old = i64::from(r.snap.sim.H.group.data[i]);
+    if old == gid {
+        return Ok(());
+    }
+    if old >= 0 {
+        leave_group(r, w, i, true, "")?;
+    }
+    let k = w.gix[&gid];
+    let s = &mut r.snap.sim;
+    s.social.groups.0[k].1.members.push(i as i64);
+    s.H.group.data[i] = gid as i32;
+    let joined = s.social.joined.get_or_insert_with(|| crate::state::codec::Dict(vec![]));
+    match joined.0.iter_mut().find(|(k, _)| *k == i as i64) {
+        Some((_, v)) => *v = tick,
+        None => joined.0.push((i as i64, tick)),
+    }
+    if i as i64 != s.social.groups.0[k].1.leader {
+        s.H.action.data[i] = A_FOLLOW;
+    }
+    Ok(())
+}
+
+/// `Social.new_group`: a group led by `leader` with `members`, logged; its id.
+pub(super) fn form_group(
+    r: &mut Run,
+    w: &mut World,
+    kind: &str,
+    leader: usize,
+    members: &[usize],
+    base_b: i64,
+) -> Result<i64> {
+    let tick = r.snap.sim.tick;
+    let gid = r.snap.sim.social.next_gid;
+    r.snap.sim.social.next_gid += 1;
+    let grp = super::emit::new_group(gid, kind, leader as i64, base_b, tick);
+    r.snap.sim.social.groups.0.push((gid, grp));
+    w.reindex_groups(r);
+    for m in std::iter::once(leader).chain(members.iter().copied().filter(|&m| m != leader)) {
+        join_quiet(r, w, gid, m)?;
+    }
+    let members: Vec<String> =
+        r.snap.sim.social.groups.0[w.gix[&gid]].1.members.iter().map(|m| m.to_string()).collect();
+    let mut ev = Ev::new("group_formed")
+        .i("g", gid)
+        .s("kind", kind)
+        .i("a", leader as i64)
+        .raw("members", format!("[{}]", members.join(",")));
+    if base_b >= 0 {
+        ev = ev.i("bld", base_b);
+    }
+    r.log(ev);
+    Ok(gid)
 }
 
 /// `Actions._help`: lead the vulnerable on their floor out, as a band.
@@ -3550,7 +3631,7 @@ fn confess(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tall
 }
 
 /// `Actions.lock_away`: shut a bitten person in a room of the building they are in.
-fn lock_away(r: &mut Run, i: usize, by: usize) {
+pub(super) fn lock_away(r: &mut Run, i: usize, by: usize) {
     let s = &mut r.snap.sim;
     s.actions.lock_on_arrival.data[i] = false;
     if s.actions.isolated.data[i] {
@@ -3680,7 +3761,7 @@ fn walk_to(r: &mut Run, i: usize, b: i32) -> Result<()> {
 }
 
 /// `World.water_at` for one point.
-fn water_at(r: &Run, x: f64, y: f64) -> bool {
+pub(super) fn water_at(r: &Run, x: f64, y: f64) -> bool {
     let w = &r.snap.sim.world;
     let wc = crate::geo::map::water_cell(w);
     let ix = ((x / wc) as i64).clamp(0, w.nx - 1) as usize;
@@ -3689,7 +3770,7 @@ fn water_at(r: &Run, x: f64, y: f64) -> bool {
 }
 
 /// `World.line_crosses_water` (a point every 25 m)
-fn line_crosses_water(r: &Run, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
+pub(super) fn line_crosses_water(r: &Run, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
     let d = (x1 - x0).hypot(y1 - y0);
     let n = ((d / 25.0) as usize).max(2);
     (0..n).any(|k| {
@@ -3698,12 +3779,12 @@ fn line_crosses_water(r: &Run, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
     })
 }
 
-/// `Traffic.start_offroad`: across the fields to a quieter road (a pickup or a truck).
 /// Who is at the wheel of `v`: the first of its riders (as Python's traffic has it), or -1.
 fn driver_of(r: &Run, v: usize) -> i64 {
     r.snap.sim.V.occ.0.iter().find(|(k, _)| *k == v as i64).and_then(|x| x.1.first().copied()).unwrap_or(-1)
 }
 
+/// `Traffic.start_offroad`: across the fields to a quieter road (a pickup or a truck).
 fn start_offroad(r: &mut Run, w: &mut World, v: usize) -> bool {
     let e = r.snap.sim.V.edge.data[v];
     if e < 0 {

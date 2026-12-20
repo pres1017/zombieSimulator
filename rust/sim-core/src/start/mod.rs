@@ -614,6 +614,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
             last_help: i32m(-1_000_000),
             until: i32m(0),
             boat_leg: Dict(vec![]),
+            _chose: None,
         },
         ai: g::AI {
             last_b: i32m(-2),

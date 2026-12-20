@@ -1052,6 +1052,11 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
             rs.push(run.decide_stage().map_err(|e| e.to_string())?);
             stage_s[6] += ts.elapsed().as_secs_f64();
         }
+        if k >= 7 {
+            let ts = Instant::now();
+            rs.push(run.walk_stage().map_err(|e| e.to_string())?);
+            stage_s[7] += ts.elapsed().as_secs_f64();
+        }
         if k >= 3 {
             if let Some(p) = trace_r {
                 rtraces.push(run.person_trace(p));

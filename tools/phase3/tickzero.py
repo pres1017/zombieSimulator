@@ -721,9 +721,10 @@ def inventory_preamble(path=INVENTORY) -> str:
 # while still that alias (export_state.ALIAS_UNTIL_RECOUNT). check_previous (run by
 # gen_rust_state.py) proves each hash is this inventory changed back. Any other hash is refused, and
 # files are always written with the current hash.
+_C4E_ADDED = ("sim.social._drops", "sim.actions._chose")
 _C4A_ADDED = ("sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how",
-              "sim.cordon_from") + ("sim.refuge.news",)
-_C4B_ADDED = ("sim.refuge.news",)
+              "sim.cordon_from") + ("sim.refuge.news",) + _C4E_ADDED
+_C4B_ADDED = ("sim.refuge.news",) + _C4E_ADDED
 _C3_ALIASED = {"sim.z_near": "sim.z_cnt3", "sim.z_far": "sim.z_cnt3"}
 PREVIOUS_HASHES: dict[str, dict] = {
     # before C2 (PR #13): the dog warning's weekly log and the group join times; then C3's
@@ -737,6 +738,8 @@ PREVIOUS_HASHES: dict[str, dict] = {
     "9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1": {"added": _C4A_ADDED, "aliased": {}},
     # C4a (PR #16), before C4b: what each resident has heard about each refuge (native only)
     "636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be": {"added": _C4B_ADDED, "aliased": {}},
+    # C4b-C4d (PRs #17-#19), before C4e: falls in trust from their peak, and a leader's waits
+    "b9d2c77b51a5011ea531985fc4eb02c11284a0e81f92aad6e81c7c13615f9391": {"added": _C4E_ADDED, "aliased": {}},
 }
 
 

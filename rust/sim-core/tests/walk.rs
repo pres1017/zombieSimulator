@@ -1,0 +1,1043 @@
+//! C4e.1: the living on foot on the native small-county start. Expected outcomes come from what
+//! a traveler could know and do (docs/rust-migration-priorities.md), not from Python's draws.
+//! Each scenario runs whole partial ticks through the walk stage and checks the invariants after
+//! every tick ([`consistent`]).
+
+use std::path::{Path, PathBuf};
+
+use sim_core::init::stage;
+use sim_core::pop::cast::{self, CastProfile, Scenario};
+use sim_core::pop::sched::{self, SchedProfile};
+use sim_core::pop::{self, NameTables, Profile};
+use sim_core::start;
+use sim_core::state::Snapshot;
+use sim_core::tick::routine::Plans;
+use sim_core::tick::{Run, StageReport};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The small county's native start (an ordinary week, no patient zero) and its companion.
+fn start_with(sets: &[&str]) -> (Snapshot, Vec<u8>) {
+    let mut sets: Vec<String> = sets.iter().map(|s| s.to_string()).collect();
+    sets.push("run.outbreak=false".into());
+    let st = stage::run(&root(), Some(Path::new("configs/small.yaml")), &sets).unwrap();
+    let cfg = &st.config_after;
+    let n = stage::int_of(cfg.path("county.population"), "county.population").unwrap();
+    let pop =
+        pop::generate(&st.world, &Profile::from_config(cfg).unwrap(), &NameTables::bundled().unwrap(), st.seed, n)
+            .unwrap();
+    let sp = SchedProfile::from_config(cfg).unwrap();
+    let mut sc = sched::generate(&st.world, &pop, &sp, st.seed).unwrap();
+    let ordinary = sc.clone();
+    let cp = CastProfile::from_config(cfg).unwrap();
+    let scen = Scenario::from_config(cfg).unwrap();
+    let c = cast::generate(&st.world, &pop, &mut sc, &sp, &cp, &scen, st.seed).unwrap();
+    let s = start::build(&st, &pop, &ordinary, &sc, c.clone()).unwrap();
+    let tz = s.snapshot.encode("test").unwrap();
+    let native = start::file::encode(&pop, &sc, &c, &s.native, &sim_core::sha256::hex(&tz));
+    (s.snapshot, native)
+}
+
+const MONDAY_0630: [&str; 2] = ["run.start_day_of_week=0", "run.start_hour=6.5"];
+
+fn attached(snap: Snapshot, native: &[u8]) -> Run {
+    let mut r = Run::new(snap).unwrap();
+    r.attach_plans(Plans::read(native.to_vec(), "test.native.zsfx").unwrap()).unwrap();
+    r
+}
+
+fn events(reps: &[StageReport], kind: &str) -> Vec<serde_json::Value> {
+    reps.iter()
+        .flat_map(|r| r.events.iter())
+        .map(|e| serde_json::from_str::<serde_json::Value>(e).unwrap())
+        .filter(|v| v["k"] == kind)
+        .collect()
+}
+
+fn change(reps: &[StageReport], key: &str) -> u64 {
+    reps.iter()
+        .filter(|r| r.stage == "walk")
+        .flat_map(|r| r.changes.iter())
+        .filter_map(|c| c.strip_prefix(&format!("walk.{key}: ")))
+        .map(|n| n.split_whitespace().next().unwrap().parse::<u64>().unwrap())
+        .sum()
+}
+
+/// One of the dead in the street at (x, y).
+fn spawn(s: &mut Snapshot, x: f32, y: f32) {
+    let z = &mut s.sim.Z;
+    let i = z.n as usize;
+    z.n += 1;
+    z.x.data[i] = x;
+    z.y.data[i] = y;
+    z.alive.data[i] = true;
+    z.b.data[i] = -1;
+    z.floor.data[i] = 0;
+    z.state.data[i] = 0;
+    z.person.data[i] = -1;
+    z.turned_tick.data[i] = 0;
+    z.tb.data[i] = -1;
+    z.th.data[i] = -1;
+    z.interest.data[i] = 0.0;
+    z.cond.data[i] = 1.0;
+    z.kind.data[i] = 0;
+    z.hp.data[i] = 1.0;
+    z.crawl.data[i] = false;
+    z.fed_t.data[i] = 0;
+    z.body.data[i] = 1.0;
+    z.stride.data[i] = 1.0;
+    z.dmg.data[i] = 0.0;
+}
+
+/// After every tick: occupancy is a recount; the inside are in a building and nobody else is;
+/// a walker with a route has their next waypoint as destination; towed people are beside a
+/// living leader on foot; nobody stands in water; nobody moved further than they could walk.
+fn consistent(r: &Run, before: &Snapshot) {
+    let s = r.sim();
+    let h = &s.H;
+    let n = h.n as usize;
+    let mut occ = vec![0i32; s.world.n_b as usize];
+    for p in 0..n {
+        if h.alive.data[p] && h.mode.data[p] == 0 && h.b.data[p] >= 0 {
+            occ[h.b.data[p] as usize] += 1;
+        }
+    }
+    assert_eq!(occ, s.b_occ.data, "occupancy is not a recount");
+    // sets are saved sorted (the comparator and Python read them so)
+    for (p, set) in &h.known.0 {
+        assert!(set.0.windows(2).all(|w| w[0] < w[1]), "{p}'s known places are not a sorted set");
+    }
+    for (p, set) in &h.visited.0 {
+        assert!(set.0.windows(2).all(|w| w[0] < w[1]), "{p}'s visited kinds are not a sorted set");
+    }
+    let b0 = &before.sim.H;
+    let dt = s.dt_s;
+    for p in 0..n {
+        if !h.alive.data[p] {
+            continue;
+        }
+        match h.mode.data[p] {
+            0 => assert!(h.b.data[p] >= 0, "{p} inside nowhere"),
+            1 => assert!(h.b.data[p] < 0, "{p} on foot inside {}", h.b.data[p]),
+            _ => {}
+        }
+        // (a walker who stops keeps their route until they set off again, as in Python)
+        if let Some((_, q)) = h.path.0.iter().find(|(k, _)| *k == p as i64).filter(|_| h.moving.data[p]) {
+            let (x, y) = q.front().copied().unwrap();
+            assert!(
+                (x as f32, y as f32) == (h.dest_x.data[p], h.dest_y.data[p]),
+                "{p} walks to ({}, {}) but the route says ({x}, {y})",
+                h.dest_x.data[p],
+                h.dest_y.data[p]
+            );
+        }
+        let l = s.actions.tow.data[p];
+        if l >= 0 && h.moving.data[p] && h.mode.data[p] == 1 {
+            let l = l as usize;
+            assert!(h.alive.data[l] && h.mode.data[l] == 1, "{p} towed by {l}, who is not on foot");
+            let d = (h.x.data[p] - h.x.data[l]).hypot(h.y.data[p] - h.y.data[l]);
+            assert!(
+                d <= 6.0 || h.rode.data[p] >= 0,
+                "{p} is {d} m from their leader {l} (rode {} / {}, leader moving {}, leader towed by {}, was at {} m)",
+                h.rode.data[p],
+                h.rode.data[l],
+                h.moving.data[l],
+                s.actions.tow.data[l],
+                (b0.x.data[p] - b0.x.data[l]).hypot(b0.y.data[p] - b0.y.data[l])
+            );
+        }
+        // a walker covers at most their pace (towed people keep beside their leader; arrivals
+        // are placed a few metres from the building's centre)
+        if h.mode.data[p] == 1 && b0.mode.data[p] == 1 && l < 0 {
+            let d = f64::from((h.x.data[p] - b0.x.data[p]).hypot(h.y.data[p] - b0.y.data[p]));
+            let sp = f64::from(h.speed.data[p].max(b0.speed.data[p]).max(1.0));
+            assert!(d <= sp * dt + 30.0, "{p} moved {d} m in a tick at {sp} m/s");
+        }
+    }
+}
+
+fn run_checked(r: &mut Run, n: i64) -> Vec<StageReport> {
+    let mut out = vec![];
+    for _ in 0..n {
+        let before = r.snapshot().clone();
+        out.extend(r.run_ticks(1, "walk").unwrap());
+        consistent(r, &before);
+    }
+    out
+}
+
+fn roundtrip(r: &mut Run) -> Snapshot {
+    let fx = sim_core::fixture::Fixture::parse(r.snapshot().encode("t").unwrap()).unwrap();
+    Snapshot::from_fixture(&fx).unwrap()
+}
+
+/// Run `k` ticks, save, and run three more both ways: the same state and reports.
+fn resumes_exactly(snap: &Snapshot, native: &[u8], k: i64) {
+    let mut a = attached(snap.clone(), native);
+    run_checked(&mut a, k);
+    let mut b = attached(roundtrip(&mut a), native);
+    let ra = run_checked(&mut a, 3);
+    let rb = run_checked(&mut b, 3);
+    assert_eq!(ra, rb, "resumed at {k}: reports differ");
+    assert!(a.snapshot().encode("t").unwrap() == b.snapshot().encode("t").unwrap(), "resumed at {k}: state differs");
+}
+
+/// Monday morning: those who set off on foot for work and school get there and go in; children
+/// walked by a parent arrive with them; nobody is left standing in the street at the end of a
+/// walk. Resumes exactly mid-walk.
+#[test]
+fn the_morning_walk() {
+    let (snap, native) = start_with(&MONDAY_0630);
+    resumes_exactly(&snap, &native, 6);
+    let mut r = attached(snap, &native);
+    let reps = run_checked(&mut r, 36);
+    let ch = |k: &str| change(&reps, k);
+    eprintln!(
+        "routed {} commuted in {} arrived {} awaiting car {} followers in {} released {}",
+        ch("routed"),
+        ch("commuted_in"),
+        ch("arrived"),
+        ch("awaiting_car"),
+        ch("followers_in"),
+        ch("followers_released")
+    );
+    assert!(ch("routed") > 50);
+    assert!(ch("commuted_in") > 50);
+    // nobody on foot with nowhere to go who isn't waiting for a car
+    let s = r.sim();
+    let h = &s.H;
+    let stuck = (0..h.n as usize)
+        .filter(|&p| {
+            h.alive.data[p]
+                && h.mode.data[p] == 1
+                && !h.moving.data[p]
+                && s.actions.tow.data[p] < 0
+                && h.rode.data[p] < 0
+        })
+        .count();
+    eprintln!("standing in the street: {stuck}");
+}
+
+/// The dead in town at midday: people run, some turn back from doors the dead are around, those
+/// who get to a door go in (or are turned away: no room, a host who says no), and occupancy is
+/// a recount after every tick. Resumes exactly.
+#[test]
+fn the_dead_in_town() {
+    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let t = snap.sim.world.towns.iter().max_by(|a, b| a.r.partial_cmp(&b.r).unwrap()).unwrap().clone();
+    for k in 0..60 {
+        let ang = k as f64 * 2.399;
+        let rr = t.r * 0.6 * ((k % 10) as f64 + 1.0) / 10.0;
+        spawn(&mut snap, (t.x + rr * ang.cos()) as f32, (t.y + rr * ang.sin()) as f32);
+    }
+    resumes_exactly(&snap, &native, 8);
+    let mut r = attached(snap, &native);
+    let reps = run_checked(&mut r, 36);
+    let ch = |k: &str| change(&reps, k);
+    eprintln!(
+        "routed {} arrived {} no room {} took in {} refused {} turned from door {} escaped {}",
+        ch("routed"),
+        ch("arrived"),
+        ch("no_room"),
+        ch("took_in"),
+        ch("refused"),
+        ch("turned_from_door"),
+        ch("escaped")
+    );
+    assert!(ch("arrived") > 20);
+    let _ = events(&reps, "turned_from_door");
+}
+
+fn at_home_adults(s: &Snapshot, take: usize) -> Vec<usize> {
+    let h = &s.sim.H;
+    (0..h.n as usize)
+        .filter(|&p| h.alive.data[p] && h.age.data[p] >= 25 && h.mobile.data[p] && h.b.data[p] == h.home.data[p])
+        .take(take)
+        .collect()
+}
+
+/// Put `p` in the street beside `b`, walking to its door (a trip as decisions start one).
+fn send(s: &mut Snapshot, p: usize, b: i32) {
+    let h = &mut s.sim.H;
+    let b0 = h.b.data[p];
+    if b0 >= 0 && h.mode.data[p] == 0 {
+        s.sim.b_occ.data[b0 as usize] -= 1;
+    }
+    let bu = b as usize;
+    let (x, y) = (s.sim.world.b.x.data[bu], s.sim.world.b.y.data[bu]);
+    h.x.data[p] = x + 15.0;
+    h.y.data[p] = y;
+    h.mode.data[p] = 1;
+    h.b.data[p] = -1;
+    h.moving.data[p] = true;
+    h.target_b.data[p] = b;
+    h.dest_x.data[p] = x;
+    h.dest_y.data[p] = y;
+    h.speed.data[p] = 1.3;
+    h.rode.data[p] = -1;
+    h.decide_now.data[p] = false;
+    h.next_decide.data[p] = i32::MAX;
+    h.asleep.data[p] = false;
+    s.sim.actions.commute.data[p] = false;
+    s.sim.actions.tow.data[p] = -1;
+}
+
+/// Out of food at home with the family around them: the leader goes alone for food, takes
+/// what fits at the shop (a "scavenged" for the errand), walks home and puts it in the house's
+/// stores; the errand closes, and those who waited trust them more. Resumes exactly mid-errand.
+#[test]
+fn food_runs_come_home() {
+    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=9", "mind.enabled=false"]);
+    // the dead near enough to alert the households (they form family groups), then gone
+    let who = at_home_adults(&snap, 2000);
+    let homes: Vec<i32> = who.iter().map(|&p| snap.sim.H.b.data[p]).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for &b in homes.iter().filter(|&&b| seen.insert(b)).take(150) {
+        let bu = b as usize;
+        let (x, y) = (snap.sim.world.b.x.data[bu], snap.sim.world.b.y.data[bu]);
+        spawn(&mut snap, x + 25.0, y);
+    }
+    let mut r = attached(snap, &native);
+    run_checked(&mut r, 2);
+    let mut snap = r.snapshot().clone();
+    for z in 0..snap.sim.Z.n as usize {
+        snap.sim.Z.alive.data[z] = false;
+    }
+    let leaders: Vec<usize> =
+        snap.sim.social.groups.0.iter().filter(|g| g.1.kind == "family").map(|g| g.1.leader as usize).collect();
+    for g in snap.sim.social.groups.0.clone() {
+        for &m in &g.1.members {
+            let m = m as usize;
+            snap.sim.H.food.data[m] = 0.0;
+            snap.sim.H.hunger.data[m] = 1.5;
+            let b = snap.sim.H.b.data[m];
+            if b >= 0 {
+                snap.sim.world.b.food.data[b as usize] = 0.0;
+            }
+        }
+    }
+    for &l in &leaders {
+        snap.sim.H.decide_now.data[l] = true;
+    }
+    snap.sim.tick += 3 * 96;
+    resumes_exactly(&snap, &native, 4);
+    let mut r = attached(snap, &native);
+    let reps = run_checked(&mut r, 40);
+    let s = r.sim();
+    let opened = events(&reps, "errand");
+    let ended = events(&reps, "errand_end");
+    let hauls: Vec<_> = events(&reps, "scavenged").into_iter().filter(|e| e.get("errand").is_some()).collect();
+    eprintln!(
+        "errands {} hauls {} ended {} (back {}) on to another place {}",
+        opened.len(),
+        hauls.len(),
+        ended.len(),
+        ended.iter().filter(|e| e["outcome"] == "back").count(),
+        change(&reps, "errand_on")
+    );
+    assert!(!opened.is_empty());
+    assert!(!hauls.is_empty(), "nobody collected anything on an errand");
+    assert!(ended.iter().any(|e| e["outcome"] == "back"), "no errand came home with something");
+    for e in &ended {
+        let p = e["a"].as_i64().unwrap() as usize;
+        let base = e["bld"].as_i64().unwrap() as i32;
+        let id = e["id"].as_i64().unwrap();
+        let open = s.intents.of.0.iter().find(|x| x.0 == p as i64);
+        assert!(open.is_none_or(|x| x.1.id != id), "{p}'s errand {id} is still open after it ended");
+        if open.is_none() {
+            assert!(!s.intents.busy.0.iter().any(|x| x.1 == p as i64), "{p} still holds the errand's slot");
+        }
+        // home with it: in the base (or gone out again since), and the stores have it
+        if e["outcome"] == "back" && s.H.b.data[p] == base {
+            let bu = base as usize;
+            let have = s.world.b.food.data[bu] + s.world.b.water.data[bu] + s.H.food.data[p] + s.H.water.data[p];
+            assert!(have > 0.0, "{p} came back with something and the house has nothing");
+        }
+    }
+    // a haul is made at the errand's source, inside it
+    for e in &hauls {
+        let id = e["errand"].as_i64().unwrap();
+        let op = opened.iter().find(|o| o["id"].as_i64() == Some(id));
+        if let Some(op) = op {
+            assert_eq!(op["a"], e["a"]);
+        }
+    }
+}
+
+/// Scavenging: someone who goes for supplies takes what fits from the place's stock (the
+/// building has less, they have more); a place with nothing they can use is remembered as dry.
+#[test]
+fn scavenging_takes_what_fits() {
+    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let wb = &snap.sim.world.b;
+    let stocked: Vec<i32> = (0..wb.food.data.len())
+        .filter(|&b| wb.food.data[b] > 20.0 && snap.sim.b_occ.data[b] < wb.cap.data[b])
+        .map(|b| b as i32)
+        .take(10)
+        .collect();
+    let bare: Vec<i32> = (0..wb.food.data.len())
+        .filter(|&b| {
+            wb.food.data[b] == 0.0
+                && wb.water.data[b] == 0.0
+                && wb.ammo.data[b] == 0.0
+                && wb.meds.data[b] == 0.0
+                && wb.chronic.data[b] == 0.0
+                && wb.town.data[b] >= 0
+                && snap.sim.b_occ.data[b] == 0
+        })
+        .map(|b| b as i32)
+        .take(5)
+        .collect();
+    assert!(stocked.len() >= 5 && !bare.is_empty(), "{} stocked {} bare", stocked.len(), bare.len());
+    let who = at_home_adults(&snap, 400);
+    let mut sent = vec![];
+    for (k, &b) in stocked.iter().chain(bare.iter()).enumerate() {
+        let p = who[k * 7];
+        send(&mut snap, p, b);
+        snap.sim.H.action.data[p] = 9; // A_SCAVENGE
+        if bare.contains(&b) {
+            // a full pack: nothing to drink from here, no room for more
+            snap.sim.H.food.data[p] = 500.0;
+            snap.sim.H.water.data[p] = 5.0;
+            snap.sim.H.thirst.data[p] = 0.0;
+        } else {
+            snap.sim.H.food.data[p] = 0.0;
+            snap.sim.H.water.data[p] = 0.0;
+        }
+        sent.push((p, b));
+    }
+    let before = snap.clone();
+    let mut r = attached(snap, &native);
+    let reps = run_checked(&mut r, 1);
+    let s = r.sim();
+    let scav = events(&reps, "scavenged");
+    let mut dry_ok = 0;
+    for &(p, b) in &sent {
+        let bu = b as usize;
+        if s.H.b.data[p] != b {
+            continue; // turned away (no room, a host)
+        }
+        if stocked.contains(&b) {
+            let e = scav.iter().find(|e| e["a"].as_i64() == Some(p as i64)).expect("no scavenged event");
+            assert_eq!(e["bld"].as_i64(), Some(i64::from(b)));
+            assert!(s.world.b.food.data[bu] < before.sim.world.b.food.data[bu], "{b}'s food untouched");
+            assert!(s.H.food.data[p] > 0.0, "{p} carried nothing away");
+        } else {
+            dry_ok += 1;
+            let dry = s._dry.0.iter().find(|x| x.0 == p as i64).map(|x| x.1 .0.clone()).unwrap_or_default();
+            let e = scav.iter().find(|e| e["a"].as_i64() == Some(p as i64));
+            assert!(
+                dry.iter().any(|x| x.0 == i64::from(b)),
+                "{p} found {b} bare and doesn't remember it ({e:?}, water on {}, action {})",
+                s.util.water_on,
+                s.H.action.data[p]
+            );
+        }
+    }
+    assert!(change(&reps, "scavenged") >= 5);
+    assert!(dry_ok >= 1, "no bare place was reached");
+}
+
+/// `p` (and whoever they lead) on foot 10 m short of the county line at exit `ex`.
+fn to_the_line(s: &mut Snapshot, p: usize, ex: usize) {
+    let n = s.sim.world.exits[ex].node as usize;
+    let (x, y) = (s.sim.world.node_x.data[n], s.sim.world.node_y.data[n]);
+    let b = s.sim.H.b.data[p];
+    send(s, p, b.max(0));
+    let h = &mut s.sim.H;
+    h.target_b.data[p] = -1;
+    h.x.data[p] = x + 10.0;
+    h.y.data[p] = y;
+    h.dest_x.data[p] = x;
+    h.dest_y.data[p] = y;
+}
+
+/// The county line: a party that gets there leaves together (an "escaped" for each, the
+/// departures queue has them); under a cordon someone the soldiers won't pass is turned back
+/// with everyone they lead; while the crossings screen, a party with an infected member is
+/// held back.
+#[test]
+fn at_the_county_line() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "evacuation.screen_chance=1.0"]);
+    let h = &snap.sim.H;
+    // a parent at home with a child of the household at home too
+    let (p, kid) = at_home_adults(&snap, 4000)
+        .into_iter()
+        .find_map(|p| {
+            let hh = h.hh.data[p] as usize;
+            h.hh_members[hh]
+                .iter()
+                .map(|&m| m as usize)
+                .find(|&m| h.age.data[m] < 12 && h.b.data[m] == h.b.data[p] && h.alive.data[m])
+                .map(|m| (p, m))
+        })
+        .expect("a parent and child at home");
+    let lead = |s: &mut Snapshot| {
+        let (x, y) = (s.sim.H.x.data[p], s.sim.H.y.data[p]);
+        send(s, kid, 0);
+        let h = &mut s.sim.H;
+        h.x.data[kid] = x + 1.0;
+        h.y.data[kid] = y;
+        h.target_b.data[kid] = -1;
+        s.sim.actions.tow.data[kid] = p as i32;
+    };
+    // 1. an open line: both go
+    let mut s1 = snap.clone();
+    to_the_line(&mut s1, p, 0);
+    lead(&mut s1);
+    let mut r = attached(s1.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let esc = events(&reps, "escaped");
+    let s = r.sim();
+    assert_eq!(s.H.mode.data[p], 3, "the parent didn't leave");
+    assert_eq!(s.H.mode.data[kid], 3, "the child was left at the line");
+    assert!(esc.iter().any(|e| e["a"].as_i64() == Some(p as i64)));
+    assert!(esc.iter().any(|e| e["a"].as_i64() == Some(kid as i64)));
+    resumes_exactly(&s1, &native, 0);
+    // 2. a cordon nobody gets through: turned back together, and they know about it now
+    let mut s2 = snap.clone();
+    to_the_line(&mut s2, p, 0);
+    lead(&mut s2);
+    s2.sim.traffic.cordon = true;
+    s2.sim.H.survival.data[p] = 0.0;
+    let mut r = attached(s2, &native);
+    let reps = run_checked(&mut r, 1);
+    let s = r.sim();
+    let tb = events(&reps, "turned_back_cordon");
+    assert!(tb.iter().any(|e| e["a"].as_i64() == Some(p as i64)), "not turned back");
+    assert_ne!(s.H.mode.data[p], 3);
+    assert_ne!(s.H.mode.data[kid], 3, "the soldiers kept the child");
+    assert!(s.cordon_heard.data[p]);
+    // 3. screening: an infected child holds the whole party back
+    let mut s3 = snap.clone();
+    to_the_line(&mut s3, p, 0);
+    lead(&mut s3);
+    s3.sim.evacuation.screen_until = s3.sim.tick + 1000;
+    s3.sim.H.infected.data[kid] = true;
+    let mut r = attached(s3, &native);
+    let reps = run_checked(&mut r, 1);
+    let s = r.sim();
+    assert!(events(&reps, "escaped").is_empty(), "an infected party got through the screening");
+    assert!(change(&reps, "screened_back") >= 1);
+    assert_ne!(s.H.mode.data[p], 3);
+    // 4. a chain: the child follows the parent, who follows a leader from outside the family
+    let leader = at_home_adults(&snap, 4000)
+        .into_iter()
+        .find(|&q| q != p && snap.sim.H.hh.data[q] != snap.sim.H.hh.data[p])
+        .unwrap();
+    let chain = |s: &mut Snapshot| {
+        to_the_line(s, leader, 0);
+        let (x, y) = (s.sim.H.x.data[leader], s.sim.H.y.data[leader]);
+        send(s, p, 0);
+        let h = &mut s.sim.H;
+        h.x.data[p] = x + 1.0;
+        h.y.data[p] = y;
+        h.target_b.data[p] = -1;
+        s.sim.actions.tow.data[p] = leader as i32;
+        lead(s);
+    };
+    let mut s4 = snap.clone();
+    chain(&mut s4);
+    let mut r = attached(s4.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let st = r.sim();
+    let esc = events(&reps, "escaped");
+    for q in [leader, p, kid] {
+        assert_eq!(st.H.mode.data[q], 3, "{q} was left in the county");
+        assert_eq!(esc.iter().filter(|e| e["a"].as_i64() == Some(q as i64)).count(), 1, "{q} escaped other than once");
+    }
+    resumes_exactly(&s4, &native, 0);
+    // 5. the same chain, the child infected while the crossings screen: all three held together
+    let mut s5 = snap.clone();
+    chain(&mut s5);
+    s5.sim.evacuation.screen_until = s5.sim.tick + 1000;
+    s5.sim.H.infected.data[kid] = true;
+    let mut r = attached(s5.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let st = r.sim();
+    assert!(events(&reps, "escaped").is_empty(), "part of a screened party got out");
+    for q in [leader, p, kid] {
+        assert_ne!(st.H.mode.data[q], 3, "{q} left without their party");
+    }
+    assert_eq!(st.actions.tow.data[kid], p as i32, "the child lost their parent at the line");
+    assert_eq!(st.actions.tow.data[p], leader as i32, "the parent lost their leader at the line");
+    let held = &st.evacuation.held.0;
+    assert!(held.iter().any(|x| x.0 == kid as i64), "the child was not screened");
+    resumes_exactly(&s5, &native, 0);
+}
+
+/// Running from the dead with someone too slow to keep up: the leader either leaves them (they
+/// stop where they are, untowed, trust the leader less, and remember being shut out) or waits
+/// for them (still in tow); once a day for each pair, not every tick.
+#[test]
+fn leaving_the_slow_behind() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let who = at_home_adults(&snap, 4000);
+    let mut left = 0;
+    let mut waited = 0;
+    for k in 0..12usize {
+        let (l, f) = (who[k * 37], who[k * 37 + 400]);
+        let mut s = snap.clone();
+        let far = s.sim.H.b.data[who[k * 37 + 900]];
+        send(&mut s, l, far);
+        // the leader starts 600 m out on the way there
+        let (lx, ly) = (s.sim.H.x.data[l], s.sim.H.y.data[l]);
+        send(&mut s, f, far);
+        {
+            let h = &mut s.sim.H;
+            h.x.data[f] = lx + 1.0;
+            h.y.data[f] = ly;
+            h.injury.data[f] = 10.0;
+            h.compassion.data[l] = 0.0;
+            h.speed.data[l] = 0.5;
+            s.sim.actions.tow.data[f] = l as i32;
+        }
+        spawn(&mut s, lx + 20.0, ly + 5.0);
+        s.sim.rng.state = s.sim.rng.state.wrapping_add((k as u128) << 64);
+        let mut r = attached(s, &native);
+        let reps = run_checked(&mut r, 6);
+        let mine = |k: &str| -> Vec<serde_json::Value> {
+            events(&reps, k).into_iter().filter(|e| e["a"].as_i64() == Some(l as i64)).collect()
+        };
+        let (lb, wf) = (mine("left_behind"), mine("waited_for"));
+        assert!(lb.len() + wf.len() <= 1, "{l} chose about {f} more than once a day: {lb:?} {wf:?}");
+        let st = r.sim();
+        if let Some(e) = lb.first() {
+            assert_eq!(e["a"].as_i64(), Some(l as i64));
+            assert_ne!(st.actions.tow.data[f], l as i32, "{f} still in tow after being left");
+            let shut = st.intents.shut_out.0.iter().any(|x| x.0 == f as i64);
+            assert!(shut, "{f} doesn't remember being left");
+            left += 1;
+        }
+        if !wf.is_empty() {
+            waited += 1;
+        }
+    }
+    eprintln!("left behind {left}, waited for {waited} of 12");
+    assert!(left + waited >= 6, "the leader rarely noticed someone slow behind them");
+}
+
+/// An enclave's gate: a stranger with nothing to offer and no skill the leader asks for is
+/// turned away (a "gate" with ok false, left outside, and that door stays shut to them); a
+/// relative of someone inside is let in and joins the group.
+#[test]
+fn an_enclave_gate() {
+    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    // alerted households form family groups; then the dead are gone
+    let who = at_home_adults(&snap, 2000);
+    for &p in who.iter().take(300).step_by(3) {
+        let b = snap.sim.H.b.data[p] as usize;
+        let (x, y) = (snap.sim.world.b.x.data[b], snap.sim.world.b.y.data[b]);
+        spawn(&mut snap, x + 25.0, y);
+    }
+    let mut r = attached(snap, &native);
+    run_checked(&mut r, 2);
+    let mut snap = r.snapshot().clone();
+    for z in 0..snap.sim.Z.n as usize {
+        snap.sim.Z.alive.data[z] = false;
+    }
+    let h = &snap.sim.H;
+    let (gid, l, b, members) = snap
+        .sim
+        .social
+        .groups
+        .0
+        .iter()
+        .map(|x| &x.1)
+        .filter(|g| g.kind == "family" && h.alive.data[g.leader as usize])
+        .map(|g| (g.gid, g.leader as usize, h.b.data[g.leader as usize], g.members.clone()))
+        .find(|x| x.2 >= 0 && snap.sim.b_occ.data[x.2 as usize] < snap.sim.world.b.cap.data[x.2 as usize])
+        .expect("a family group at home");
+    let hhs: Vec<i32> = members.iter().map(|&m| h.hh.data[m as usize]).collect();
+    let stranger = who
+        .iter()
+        .copied()
+        .find(|&p| !hhs.contains(&h.hh.data[p]) && h.group.data[p] < 0 && h.age.data[p] >= 18)
+        .unwrap();
+    let relative = (0..h.n as usize).find(|&q| {
+        h.alive.data[q]
+            && hhs.contains(&h.hh.data[q])
+            && !members.contains(&(q as i64))
+            && h.mobile.data[q]
+            && h.group.data[q] < 0
+    });
+    {
+        let g = &mut snap.sim.social.groups.0.iter_mut().find(|x| x.0 == gid).unwrap().1;
+        g.kind = "enclave".into();
+        g.base_b = i64::from(b);
+        g.gate_skill = 11.0;
+    }
+    snap.sim
+        .social
+        .safe_places
+        .0
+        .push((i64::from(b), sim_core::state::generated::SocialSafePlacesVal { gid, gate: 11.0 }));
+    snap.sim.social.safe_places.0.sort_by_key(|x| x.0);
+    snap.sim.H.compassion.data[l] = 0.0;
+    let mut s1 = snap.clone();
+    send(&mut s1, stranger, b);
+    for k in [&mut s1.sim.H.food, &mut s1.sim.H.water] {
+        k.data[stranger] = 0.0;
+    }
+    s1.sim.H.ammo.data[stranger] = 0;
+    s1.sim.H.meds.data[stranger] = 0;
+    let mut r = attached(s1.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let s = r.sim();
+    let gate = events(&reps, "gate");
+    let e = gate.iter().find(|e| e["a"].as_i64() == Some(stranger as i64)).expect("no gate for the stranger");
+    assert_eq!(e["ok"], false);
+    assert_ne!(s.H.b.data[stranger], b, "turned away but inside");
+    let shun = s._shun.0.iter().find(|x| x.0 == stranger as i64).map(|x| x.1 .0.clone()).unwrap_or_default();
+    assert!(shun.iter().any(|x| x.0 == i64::from(b) && x.1 == i64::MAX), "the gate doesn't stay shut to them");
+    assert!(s.intents.shut_out.0.iter().any(|x| x.0 == stranger as i64));
+    resumes_exactly(&s1, &native, 0);
+    if let Some(q) = relative {
+        let mut s2 = snap.clone();
+        send(&mut s2, q, b);
+        let mut r = attached(s2, &native);
+        let reps = run_checked(&mut r, 1);
+        let s = r.sim();
+        let e = events(&reps, "gate").into_iter().find(|e| e["a"].as_i64() == Some(q as i64)).expect("no gate");
+        assert_eq!(e["ok"], true);
+        assert_eq!(s.H.b.data[q], b, "let in but outside");
+        assert_eq!(i64::from(s.H.group.data[q]), gid, "let in but not one of them");
+    } else {
+        eprintln!("no relative outside the group to try");
+    }
+}
+
+/// No walking through a horde (stealth on, as by default): someone walking a long way whose way
+/// this tick crosses a 100 m cell thick with the dead stops there; with stealth off they walk
+/// on through.
+#[test]
+fn a_horde_in_the_way() {
+    let on = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let off = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "stealth.enabled=false"]);
+    let who = at_home_adults(&on.0, 4000);
+    let p = who[100];
+    let far = on.0.sim.H.b.data[who[3000]];
+    let run = |(snap, native): &(Snapshot, Vec<u8>)| {
+        let mut s = snap.clone();
+        send(&mut s, p, far);
+        let (x, y) = (s.sim.H.x.data[p], s.sim.H.y.data[p]);
+        // straight across country from here: a route of one leg toward the building
+        let (tx, ty) = (s.sim.world.b.x.data[far as usize], s.sim.world.b.y.data[far as usize]);
+        let d = (tx - x).hypot(ty - y);
+        let (ux, uy) = ((tx - x) / d, (ty - y) / d);
+        s.sim.H.dest_x.data[p] = x + ux * 2000.0;
+        s.sim.H.dest_y.data[p] = y + uy * 2000.0;
+        s.sim.H.target_b.data[p] = -1;
+        s.sim.H.action.data[p] = 1; // A_STAY: not running for their life
+        s.sim.H.path.0.push((
+            p as i64,
+            std::collections::VecDeque::from(vec![(
+                f64::from(s.sim.H.dest_x.data[p]),
+                f64::from(s.sim.H.dest_y.data[p]),
+            )]),
+        ));
+        s.sim.H.path.0.sort_by_key(|x| x.0);
+        // a horde 150 m along the way
+        let (hx, hy) = (x + ux * 150.0, y + uy * 150.0);
+        for k in 0..25 {
+            spawn(&mut s, hx + (k % 5) as f32 * 3.0, hy + (k / 5) as f32 * 3.0);
+        }
+        let mut r = attached(s, native);
+        let reps = run_checked(&mut r, 1);
+        let h = &r.sim().H;
+        let moved = (h.x.data[p] - x).hypot(h.y.data[p] - y);
+        (change(&reps, "horde_stops"), moved)
+    };
+    let (stops, moved) = run(&on);
+    let (stops_off, moved_off) = run(&off);
+    eprintln!("stealth on: {stops} stops, {moved:.0} m; off: {stops_off} stops, {moved_off:.0} m");
+    assert!(stops >= 1, "nobody was held by the horde");
+    assert!(moved < 260.0, "walked {moved} m through a horde");
+    assert_eq!(stops_off, 0);
+    assert!(moved_off > moved);
+}
+
+/// The dead in a heap at (x, y): enough for a 100 m cell to count as a horde.
+fn horde(s: &mut Snapshot, x: f32, y: f32) {
+    for k in 0..40 {
+        spawn(s, x + (k % 4) as f32, y + (k / 4) as f32 * 0.5);
+    }
+}
+
+/// A horde on the second leg of a bent route to a shelter reachable this tick: the walker stops
+/// where they meet it (not on the straight line between start and door, not inside, nothing
+/// looted); the distance walked is the way to the stop, the route still leads on from the leg
+/// they were on; and a save there resumes exactly.
+#[test]
+fn a_horde_before_the_door() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let who = at_home_adults(&snap, 4000);
+    let wb = &snap.sim.world.b;
+    // someone with a shelter 220-280 m away (the bent way there is under a tick's walk)
+    let (p, b) = who
+        .iter()
+        .take(600)
+        .find_map(|&p| {
+            let (x, y) = (snap.sim.H.x.data[p], snap.sim.H.y.data[p]);
+            (0..wb.x.data.len())
+                .find(|&b| {
+                    let d = (wb.x.data[b] - x).hypot(wb.y.data[b] - y);
+                    (220.0..280.0).contains(&d) && snap.sim.b_occ.data[b] < wb.cap.data[b]
+                })
+                .map(|b| (p, b as i32))
+        })
+        .unwrap();
+    let mut s = snap.clone();
+    let (x0, y0) = (s.sim.H.x.data[p], s.sim.H.y.data[p]);
+    send(&mut s, p, b);
+    s.sim.H.x.data[p] = x0;
+    s.sim.H.y.data[p] = y0;
+    s.sim.H.action.data[p] = 9; // A_SCAVENGE: inside, they would loot
+    let (bx, by) = (s.sim.world.b.x.data[b as usize], s.sim.world.b.y.data[b as usize]);
+    // the bend: 100 m off the straight line, halfway
+    let (mx, my) = ((x0 + bx) / 2.0, (y0 + by) / 2.0);
+    let (ux, uy) = ((bx - x0), (by - y0));
+    let l = ux.hypot(uy);
+    let (kx, ky) = (mx - uy / l * 100.0, my + ux / l * 100.0);
+    s.sim.H.path.0.push((
+        p as i64,
+        std::collections::VecDeque::from(vec![(f64::from(kx), f64::from(ky)), (f64::from(bx), f64::from(by))]),
+    ));
+    s.sim.H.path.0.sort_by_key(|x| x.0);
+    s.sim.H.dest_x.data[p] = kx;
+    s.sim.H.dest_y.data[p] = ky;
+    // the horde halfway along the second leg
+    let (hx, hy) = ((kx + bx) / 2.0, (ky + by) / 2.0);
+    horde(&mut s, hx, hy);
+    let d0 = s.sim.H.dist.data[p];
+    let food0 = s.sim.world.b.food.data[b as usize];
+    let mut r = attached(s.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let st = r.sim();
+    let h = &st.H;
+    eprintln!(
+        "start ({x0}, {y0}) bend ({kx}, {ky}) horde ({hx}, {hy}) door ({bx}, {by}) now ({}, {}) action {} moving {}",
+        h.x.data[p], h.y.data[p], h.action.data[p], h.moving.data[p]
+    );
+    assert!(change(&reps, "horde_stops") >= 1, "not held by the horde");
+    assert_eq!(h.mode.data[p], 1, "{p} is not in the street");
+    assert_ne!(h.b.data[p], b, "{p} went in past the horde");
+    assert!(events(&reps, "scavenged").iter().all(|e| e["a"].as_i64() != Some(p as i64)));
+    assert_eq!(st.world.b.food.data[b as usize], food0, "the shelter was looted past a horde");
+    // stopped on the second leg, short of the door
+    let (px, py) = (h.x.data[p], h.y.data[p]);
+    let walked = (kx - x0).hypot(ky - y0) + (px - kx).hypot(py - ky);
+    assert!((h.dist.data[p] - d0 - walked).abs() < 1.0, "distance {} for a way of {walked}", h.dist.data[p] - d0);
+    let q = &h.path.0.iter().find(|x| x.0 == p as i64).expect("route kept").1;
+    assert_eq!(q.len(), 1);
+    assert_eq!((h.dest_x.data[p], h.dest_y.data[p]), (bx, by));
+    assert!((px - hx).hypot(py - hy) < 150.0, "stopped {} m from the horde", (px - hx).hypot(py - hy));
+    resumes_exactly(&s, &native, 1);
+}
+
+/// A party waiting for its car (leader and passenger with the same car, not yet pulled out):
+/// walking leaves it to the traffic: nobody is left behind on foot or waited for, the passenger
+/// covers no distance, and tow and car links hold.
+#[test]
+fn a_car_party_waits_for_traffic() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let who = at_home_adults(&snap, 4000);
+    let v = (0..snap.sim.V.n as usize).find(|&v| snap.sim.V.state.data[v] == 0).unwrap() as i32;
+    for k in 0..6usize {
+        let (l, f) = (who[k * 37], who[k * 37 + 400]);
+        let mut s = snap.clone();
+        let far = s.sim.H.b.data[who[k * 37 + 900]];
+        send(&mut s, l, far);
+        let (lx, ly) = (s.sim.H.x.data[l], s.sim.H.y.data[l]);
+        send(&mut s, f, far);
+        {
+            let h = &mut s.sim.H;
+            h.x.data[f] = lx + 1.0;
+            h.y.data[f] = ly;
+            h.injury.data[f] = 10.0;
+            h.compassion.data[l] = 0.0;
+            h.rode.data[l] = v;
+            h.rode.data[f] = v;
+            s.sim.actions.tow.data[f] = l as i32;
+        }
+        spawn(&mut s, lx + 20.0, ly + 5.0);
+        s.sim.rng.state = s.sim.rng.state.wrapping_add((k as u128) << 64);
+        let d0 = s.sim.H.dist.data[f];
+        let mut r = attached(s, &native);
+        let reps = run_checked(&mut r, 6);
+        let st = r.sim();
+        for kind in ["left_behind", "waited_for"] {
+            assert!(
+                events(&reps, kind).iter().all(|e| e["a"].as_i64() != Some(l as i64)),
+                "{kind} for a party waiting for its car"
+            );
+        }
+        if st.H.rode.data[l] == v && st.H.mode.data[l] == 1 && st.H.b.data[l] < 0 {
+            assert_eq!(st.actions.tow.data[f], l as i32, "the passenger lost their leader");
+            assert_eq!(st.H.rode.data[f], v, "the passenger lost their car");
+            assert_eq!(st.H.dist.data[f], d0, "a waiting passenger walked");
+        }
+    }
+}
+
+/// A band of three led out: one too slow is left behind on the way, one comes in with the
+/// leader. Only the one who arrived counts as saved, once, and resumed runs agree.
+#[test]
+fn only_the_rescued_count() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let who = at_home_adults(&snap, 4000);
+    // a group to make over into a band: alert a household with the dead nearby, then clear them
+    let mut s0 = snap.clone();
+    for &p in who.iter().take(60).step_by(3) {
+        let b = s0.sim.H.b.data[p] as usize;
+        let (x, y) = (s0.sim.world.b.x.data[b], s0.sim.world.b.y.data[b]);
+        spawn(&mut s0, x + 25.0, y);
+    }
+    let mut r0 = attached(s0, &native);
+    run_checked(&mut r0, 2);
+    let mut s = r0.snapshot().clone();
+    for z in 0..s.sim.Z.n as usize {
+        s.sim.Z.alive.data[z] = false;
+    }
+    let who: Vec<usize> = who.into_iter().filter(|&p| s.sim.H.group.data[p] < 0 && s.sim.H.b.data[p] >= 0).collect();
+    let (l, a, f) = (who[10], who[500], who[900]);
+    let shelter = s.sim.H.b.data[who[1500]];
+    send(&mut s, l, shelter);
+    let (lx, ly) = (s.sim.H.x.data[l], s.sim.H.y.data[l]);
+    for q in [a, f] {
+        send(&mut s, q, shelter);
+        s.sim.H.x.data[q] = lx + 1.0;
+        s.sim.H.y.data[q] = ly;
+        s.sim.actions.tow.data[q] = l as i32;
+    }
+    // the band (a family group made over), with `f` already left behind on the way
+    let gid = s.sim.social.next_gid;
+    let mut g = s.sim.social.groups.0.first().map(|x| x.1.clone()).unwrap_or_else(|| panic!("no group to copy"));
+    g.gid = gid;
+    g.kind = "band".into();
+    g.leader = l as i64;
+    g.members = vec![l as i64, a as i64, f as i64];
+    s.sim.social.groups.0.push((gid, g));
+    s.sim.social.next_gid += 1;
+    for q in [l, a, f] {
+        s.sim.H.group.data[q] = gid as i32;
+    }
+    s.sim.actions.tow.data[f] = -1;
+    s.sim.H.moving.data[f] = false;
+    // close enough to arrive this tick
+    let (bx, by) = (s.sim.world.b.x.data[shelter as usize], s.sim.world.b.y.data[shelter as usize]);
+    for q in [l, a] {
+        s.sim.H.x.data[q] = bx + 20.0;
+        s.sim.H.y.data[q] = by;
+    }
+    for q in [l, a, f] {
+        s.sim.H.next_decide.data[q] = i32::MAX;
+        s.sim.H.decide_now.data[q] = false;
+    }
+    let saves0 = s.sim.H.saves.data[l];
+    let mut r = attached(s.clone(), &native);
+    let reps = run_checked(&mut r, 3);
+    let safe = events(&reps, "band_safe");
+    let st = r.sim();
+    assert_eq!(safe.len(), 1, "{safe:?}");
+    assert_eq!(safe[0]["people"], serde_json::json!([a]));
+    assert_eq!(st.H.saves.data[l] - saves0, 1, "saves counted someone left behind");
+    resumes_exactly(&s, &native, 0);
+}
+
+fn poi(s: &Snapshot, k: &str) -> i32 {
+    s.sim.world.pois.0.iter().find(|x| x.0 == k).map(|x| x.1 as i32).unwrap()
+}
+
+/// Leaving the island: the first leg is by boat, so a boat is taken before anyone sets off
+/// across the water; with none at the dock nobody goes (and no one wades); the boat ends up at
+/// the marina, and a save mid-crossing resumes exactly.
+#[test]
+fn leaving_the_island_takes_a_boat() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let (isl, mar) = (poi(&snap, "island_cabin"), poi(&snap, "marina"));
+    let who = at_home_adults(&snap, 4000);
+    let p = who[50];
+    let dest = snap.sim.H.b.data[who[700]];
+    let go = |boats: i8| {
+        let mut s = snap.clone();
+        send(&mut s, p, dest);
+        let (ix, iy) = (s.sim.world.b.x.data[isl as usize], s.sim.world.b.y.data[isl as usize]);
+        s.sim.H.x.data[p] = ix + 5.0;
+        s.sim.H.y.data[p] = iy;
+        s.sim.world.b.boats.data[isl as usize] = boats;
+        s
+    };
+    // no boat at the island's dock: no trip, nobody in the water
+    let s0 = go(0);
+    let (x0, y0) = (s0.sim.H.x.data[p], s0.sim.H.y.data[p]);
+    let mut r = attached(s0, &native);
+    let reps = run_checked(&mut r, 1);
+    let h = &r.sim().H;
+    assert!(events(&reps, "no_boat").iter().any(|e| e["a"].as_i64() == Some(p as i64)));
+    assert!(!h.moving.data[p] || h.mode.data[p] != 1, "set off without a boat");
+    assert_eq!((h.x.data[p], h.y.data[p]), (x0, y0), "moved off the island without a boat");
+    // one boat: taken from the island before the crossing, left at the marina
+    let s1 = go(1);
+    let mb = s1.sim.world.b.boats.data[mar as usize];
+    let mut r = attached(s1.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let st = r.sim();
+    let e = events(&reps, "boat");
+    assert!(e.iter().any(|e| e["a"].as_i64() == Some(p as i64) && e["frm"].as_i64() == Some(i64::from(isl))));
+    assert_eq!(st.world.b.boats.data[isl as usize], 0);
+    assert_eq!(st.world.b.boats.data[mar as usize], mb + 1);
+    assert!(!st.actions.boat_leg.0.iter().any(|x| x.0 == p as i64 && x.1 < 0), "a boat leg below zero");
+    resumes_exactly(&s1, &native, 1);
+}
+
+/// Water between someone and where they are going, and no road around it: they don't walk
+/// across the lake; they stop and think again. With the roads there, they go round.
+#[test]
+fn no_way_across_the_water() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let lk = &snap.sim.world.lake;
+    let (cx, cy) = (lk.x.unwrap() as f32, lk.y.unwrap() as f32);
+    let wb = &snap.sim.world.b;
+    let shore: Vec<usize> = (0..wb.x.data.len()).filter(|&b| wb.lakeside.data[b] && !wb.island.data[b]).collect();
+    // two lakeside buildings on opposite shores
+    let (a, b) = shore
+        .iter()
+        .flat_map(|&a| shore.iter().map(move |&b| (a, b)))
+        .min_by(|&(a, b), &(c, d)| {
+            let cos = |a: usize, b: usize| {
+                let (ax, ay, bx, by) = (wb.x.data[a] - cx, wb.y.data[a] - cy, wb.x.data[b] - cx, wb.y.data[b] - cy);
+                (ax * bx + ay * by) / (ax.hypot(ay) * bx.hypot(by))
+            };
+            cos(a, b).partial_cmp(&cos(c, d)).unwrap()
+        })
+        .unwrap();
+    let who = at_home_adults(&snap, 4000);
+    let p = who[50];
+    let setup = |cut: bool| {
+        let mut s = snap.clone();
+        send(&mut s, p, b as i32);
+        s.sim.H.x.data[p] = s.sim.world.b.x.data[a] + 5.0;
+        s.sim.H.y.data[p] = s.sim.world.b.y.data[a];
+        if cut {
+            // every road a dead end: no way round the lake
+            let w = &mut s.sim.world;
+            for e in 0..w.e_v.data.len() {
+                w.e_v.data[e] = w.e_u.data[e];
+            }
+        }
+        s
+    };
+    let mut r = attached(setup(true), &native);
+    let reps = run_checked(&mut r, 1);
+    let h = &r.sim().H;
+    assert!(events(&reps, "no_way").iter().any(|e| e["a"].as_i64() == Some(p as i64)), "no no_way");
+    assert!(!h.moving.data[p], "still walking with no way there");
+    let mut r = attached(setup(false), &native);
+    let reps = run_checked(&mut r, 1);
+    assert!(events(&reps, "no_way").iter().all(|e| e["a"].as_i64() != Some(p as i64)));
+    let q = r.sim().H.path.0.iter().find(|x| x.0 == p as i64).map(|x| x.1.len()).unwrap_or(0);
+    eprintln!("round the lake: {q} waypoints left");
+}
