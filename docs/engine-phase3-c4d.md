@@ -172,6 +172,10 @@ With C4d.2 nothing is deferred any more: `decide.deferred.*` is gone, and so are
   with the band; it is paid once both are actually out together (`led_out` event), and dropped
   for anyone who died, left the band or stayed behind. Intentional divergence: Python credits
   at the offer.
+- Off-road only at the wheel. Only the driver (first rider, as in Python's traffic) is offered
+  taking a stuck pickup or semi across the fields, on their own skill and cooldown, and the
+  event names them; a passenger who picked it before this fix waits instead. Python lets any
+  occupant choose it (a deliberate divergence). Test `only_the_driver_goes_offroad`.
 - Regressions: `a_party_travels_as_one`, `reunions_by_ties_and_plans`,
   `unseen_stock_does_not_steer`, `thanks_once_out` (each fails on the code before its fix).
 

@@ -1510,7 +1510,9 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
                 0.0,
                 Tgt::None,
             );
+            // only the one at the wheel can take it across the fields, on their own skill
             if [V_PICKUP, V_SEMI].contains(&s.V.kind.data[v])
+                && driver_of(r, v) == i as i64
                 && h.driving.data[i] >= 6.0
                 && tick - i64::from(s.actions.offroad_tick.data[i]) > s.ticks_per_day / 2
             {
@@ -2793,10 +2795,15 @@ fn start(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, a: i8, tgt: i3
         A_LURE => lure(r, g, i)?,
         A_BUNKER => bunker(r, w, g, i, tgt)?,
         A_OFFROAD => {
-            r.snap.sim.actions.offroad_tick.data[i] = tick as i32;
             let v = r.snap.sim.H.veh.data[i];
-            if v >= 0 && !start_offroad(r, w, v as usize) {
+            if v < 0 || driver_of(r, v as usize) != i as i64 {
+                // not at the wheel (never offered): sit tight
                 r.snap.sim.H.action.data[i] = A_WAIT_CAR;
+            } else {
+                r.snap.sim.actions.offroad_tick.data[i] = tick as i32;
+                if !start_offroad(r, w, v as usize) {
+                    r.snap.sim.H.action.data[i] = A_WAIT_CAR;
+                }
             }
         }
         A_ABANDON_CAR => abandon(r, w, g, i, t)?,
@@ -3692,6 +3699,11 @@ fn line_crosses_water(r: &Run, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
 }
 
 /// `Traffic.start_offroad`: across the fields to a quieter road (a pickup or a truck).
+/// Who is at the wheel of `v`: the first of its riders (as Python's traffic has it), or -1.
+fn driver_of(r: &Run, v: usize) -> i64 {
+    r.snap.sim.V.occ.0.iter().find(|(k, _)| *k == v as i64).and_then(|x| x.1.first().copied()).unwrap_or(-1)
+}
+
 fn start_offroad(r: &mut Run, w: &mut World, v: usize) -> bool {
     let e = r.snap.sim.V.edge.data[v];
     if e < 0 {
@@ -3746,7 +3758,7 @@ fn start_offroad(r: &mut Run, w: &mut World, v: usize) -> bool {
         None => s.V.route.0.push((v as i64, Default::default())),
     }
     s.V.stuck.data[v] = 0;
-    let a = s.V.occ.0.iter().find(|(k2, _)| *k2 == v as i64).and_then(|x| x.1.first().copied()).unwrap_or(-1);
+    let a = driver_of(r, v);
     let rd = |f: f64| crate::init::py::py_round(f, 0) as i64;
     r.log(
         Ev::new("offroad")

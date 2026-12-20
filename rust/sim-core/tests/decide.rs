@@ -1629,3 +1629,114 @@ fn thanks_once_out() {
     eprintln!("{} of {} thanked once out", paid.len(), owed.len());
     assert!(!paid.is_empty(), "nobody got out to thank anyone");
 }
+
+/// Put car `v` stuck on road edge `e` with `riders` aboard (the first at the wheel).
+fn strand(snap: &mut Snapshot, v: usize, riders: &[usize], e: usize, kind: i8) {
+    let nd = snap.sim.world.e_u.data[e] as usize;
+    let (x, y) = (snap.sim.world.node_x.data[nd], snap.sim.world.node_y.data[nd]);
+    let s = &mut snap.sim;
+    for (_, list) in s.V.parked_at.0.iter_mut() {
+        list.retain(|&q| q != v as i64);
+    }
+    s.V.state.data[v] = 2;
+    s.V.edge.data[v] = e as i32;
+    s.V.x.data[v] = x;
+    s.V.y.data[v] = y;
+    s.V.stuck.data[v] = 12;
+    s.V.speed.data[v] = 0.0;
+    s.V.kind.data[v] = kind;
+    s.V.b.data[v] = -1;
+    s.V.occ.0.push((v as i64, riders.iter().map(|&p| p as i64).collect()));
+    match s.traffic.q.0.iter_mut().find(|(q, _)| *q == e as i64) {
+        Some(q) => q.1.push_back(v as i64),
+        None => s.traffic.q.0.push((e as i64, std::iter::once(v as i64).collect())),
+    }
+    s.traffic.active.0.push(v as i64);
+    for &p in riders {
+        let h = &mut s.H;
+        h.mode.data[p] = 2;
+        h.veh.data[p] = v as i32;
+        h.b.data[p] = -1;
+        h.x.data[p] = x;
+        h.y.data[p] = y;
+        h.moving.data[p] = true;
+        h.asleep.data[p] = false;
+    }
+}
+
+/// Only the one at the wheel takes a stuck pickup across the fields, on their own skill and
+/// their own cooldown, and is named for it. A skilled passenger beside an unskilled driver is
+/// never offered it; with the skills the other way round, the driver goes, the event names
+/// them, their cooldown (not the passenger's) is set, and a save before or after changes
+/// nothing.
+#[test]
+fn only_the_driver_goes_offroad() {
+    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=21", "mind.enabled=false"]);
+    let n = snap.sim.H.n as usize;
+    // pairs of grown-ups at home, each with a car of theirs parked
+    let pairs: Vec<(usize, usize, usize)> = {
+        let s = &snap.sim;
+        let h = &s.H;
+        (0..s.V.n as usize)
+            .filter(|&v| s.V.state.data[v] == 0 && s.V.owner.data[v] >= 0)
+            .filter_map(|v| {
+                let o = s.V.owner.data[v] as usize;
+                if !(h.alive.data[o] && h.age.data[o] >= 25 && h.mobile.data[o] && h.b.data[o] >= 0) {
+                    return None;
+                }
+                let q = (0..n).find(|&q| {
+                    q != o && h.hh.data[q] == h.hh.data[o] && h.alive.data[q] && h.age.data[q] >= 18 && h.b.data[q] >= 0
+                })?;
+                Some((v, o, q))
+            })
+            .step_by(2)
+            .take(40)
+            .collect()
+    };
+    assert!(pairs.len() >= 30, "{}", pairs.len());
+    let ne = snap.sim.world.e_u.data.len();
+    let mut due = vec![];
+    // the first half: an unskilled driver, a skilled passenger who alone is due to decide;
+    // the second half: the other way round
+    let half = pairs.len() / 2;
+    for (k, &(v, d, p)) in pairs.iter().enumerate() {
+        strand(&mut snap, v, &[d, p], (k * 97) % ne, 1);
+        let unskilled_driver = k < half;
+        let h = &mut snap.sim.H;
+        h.driving.data[d] = if unskilled_driver { 2.0 } else { 8.0 };
+        h.driving.data[p] = if unskilled_driver { 8.0 } else { 2.0 };
+        due.push(if unskilled_driver { p } else { d });
+    }
+    alert(&mut snap, due.iter().copied());
+    let before = snap.sim.actions.offroad_tick.clone();
+    for k in [0, 1] {
+        resumes_exactly(&snap, &native, k);
+    }
+    let mut r = attached(snap.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let s = r.sim();
+    let tick = s.tick - 1;
+    let mut went = 0;
+    for (k, &(v, d, p)) in pairs.iter().enumerate() {
+        let who = due[k];
+        for e in evs_of(&reps, "decide", who) {
+            assert!(
+                k >= half || !e["opts"].to_string().contains("offroad"),
+                "passenger {p} offered to take car {v} off-road: {e}"
+            );
+        }
+        assert_eq!(s.actions.offroad_tick.data[p], before.data[p], "passenger {p}'s cooldown set");
+        let off = events(&reps, "offroad").into_iter().filter(|e| e["v"] == v as i64).collect::<Vec<_>>();
+        if k < half {
+            assert!(off.is_empty(), "car {v} went off-road with {d} (skill 2) at the wheel");
+            assert_ne!(s.V.state.data[v], 3);
+        } else if !off.is_empty() {
+            assert_eq!(off[0]["a"], d as i64, "car {v}: someone else named for the driving");
+            assert_eq!(i64::from(s.actions.offroad_tick.data[d]), tick, "driver {d}'s cooldown not set");
+            assert_eq!(s.V.state.data[v], 3);
+            went += 1;
+        }
+    }
+    eprintln!("{went} of {} skilled drivers went off-road", pairs.len() - half);
+    assert!(went > 0, "no skilled driver went off-road");
+}
