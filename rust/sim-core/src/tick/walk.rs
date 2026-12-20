@@ -983,9 +983,7 @@ fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &m
 fn reach_county_line(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, ex: usize, t: &mut Tally) -> Result<()> {
     t.reached_line += 1;
     let name = r.snap.sim.world.exits[ex].name.clone();
-    let party: Vec<usize> = (0..r.snap.sim.H.n as usize)
-        .filter(|&f| r.snap.sim.actions.tow.data[f] == i as i32 && r.snap.sim.H.alive.data[f])
-        .collect();
+    let party = tow_chain(r, i);
     // one roll for the whole party: soldiers don't let the parents through and keep the children
     if r.snap.sim.traffic.cordon && g.random() > ftf(r.snap.sim.H.survival.data[i]) / 25.0 {
         r.snap.sim.cordon_heard.data[i] = true;
@@ -1011,6 +1009,32 @@ fn reach_county_line(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, ex
     }
     arrival::close_errand(r, i, "left")?;
     Ok(())
+}
+
+/// Everyone alive in `i`'s tow chain (those they lead, those who follow them, ...), once each,
+/// nearest first and in id order within each step: the party that reaches the line with them.
+/// Collected before anyone leaves, so a child behind a parent behind the leader goes too.
+fn tow_chain(r: &Run, i: usize) -> Vec<usize> {
+    let s = &r.snap.sim;
+    let n = s.H.n as usize;
+    let mut seen = vec![false; n];
+    seen[i] = true;
+    let mut out = vec![];
+    let mut level = vec![i];
+    while !level.is_empty() {
+        let next: Vec<usize> = (0..n)
+            .filter(|&f| {
+                let l = s.actions.tow.data[f];
+                !seen[f] && l >= 0 && level.contains(&(l as usize)) && s.H.alive.data[f]
+            })
+            .collect();
+        for &f in &next {
+            seen[f] = true;
+        }
+        out.extend(&next);
+        level = next;
+    }
+    out
 }
 
 /// `Evacuation.blocked`: a closed crossing, or an infected member caught by the screening.

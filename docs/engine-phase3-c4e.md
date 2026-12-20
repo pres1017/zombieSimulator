@@ -78,7 +78,9 @@ and `tick/walk/arrival.rs` (what arriving sets off). CLI: `zsim step --through w
   reaching safety ends, the family group here is joined or formed, a bitten member is locked away
   on arrival.
 - The county line: cordon roll, screening with the evacuation rng, then out (departures queue,
-  an open errand closed as "left").
+  an open errand closed as "left"). The party is the leader's whole living tow chain (a child
+  behind a parent behind a band's leader), collected once before anyone leaves, nearest first
+  and in id order: one roll, one screening and one escape for all of them.
 - `_slowest` every third tick: a leader running from the dead with someone too slow either
   leaves them (stopped, grudge, shut out) or waits (`waited_for`), once a day per pair
   (`actions._chose`).

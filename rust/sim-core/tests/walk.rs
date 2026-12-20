@@ -522,6 +522,50 @@ fn at_the_county_line() {
     assert!(events(&reps, "escaped").is_empty(), "an infected party got through the screening");
     assert!(change(&reps, "screened_back") >= 1);
     assert_ne!(s.H.mode.data[p], 3);
+    // 4. a chain: the child follows the parent, who follows a leader from outside the family
+    let leader = at_home_adults(&snap, 4000)
+        .into_iter()
+        .find(|&q| q != p && snap.sim.H.hh.data[q] != snap.sim.H.hh.data[p])
+        .unwrap();
+    let chain = |s: &mut Snapshot| {
+        to_the_line(s, leader, 0);
+        let (x, y) = (s.sim.H.x.data[leader], s.sim.H.y.data[leader]);
+        send(s, p, 0);
+        let h = &mut s.sim.H;
+        h.x.data[p] = x + 1.0;
+        h.y.data[p] = y;
+        h.target_b.data[p] = -1;
+        s.sim.actions.tow.data[p] = leader as i32;
+        lead(s);
+    };
+    let mut s4 = snap.clone();
+    chain(&mut s4);
+    let mut r = attached(s4.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let st = r.sim();
+    let esc = events(&reps, "escaped");
+    for q in [leader, p, kid] {
+        assert_eq!(st.H.mode.data[q], 3, "{q} was left in the county");
+        assert_eq!(esc.iter().filter(|e| e["a"].as_i64() == Some(q as i64)).count(), 1, "{q} escaped other than once");
+    }
+    resumes_exactly(&s4, &native, 0);
+    // 5. the same chain, the child infected while the crossings screen: all three held together
+    let mut s5 = snap.clone();
+    chain(&mut s5);
+    s5.sim.evacuation.screen_until = s5.sim.tick + 1000;
+    s5.sim.H.infected.data[kid] = true;
+    let mut r = attached(s5.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let st = r.sim();
+    assert!(events(&reps, "escaped").is_empty(), "part of a screened party got out");
+    for q in [leader, p, kid] {
+        assert_ne!(st.H.mode.data[q], 3, "{q} left without their party");
+    }
+    assert_eq!(st.actions.tow.data[kid], p as i32, "the child lost their parent at the line");
+    assert_eq!(st.actions.tow.data[p], leader as i32, "the parent lost their leader at the line");
+    let held = &st.evacuation.held.0;
+    assert!(held.iter().any(|x| x.0 == kid as i64), "the child was not screened");
+    resumes_exactly(&s5, &native, 0);
 }
 
 /// Running from the dead with someone too slow to keep up: the leader either leaves them (they
