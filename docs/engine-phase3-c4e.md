@@ -39,7 +39,7 @@ naming the car for a car trip, party members towed by the leader) is the hand-of
   car (`leave_vehicle`). Rerouting from decisions (`V.dest_b`/`dest_exit` with the route
   cleared) is already the hand-off.
 
-**C4e.3 · Ongoing actions and rescuers** (`--through living`, the end of stage 4)
+**C4e.3 · Ongoing actions and rescuers** (`--through ongoing`, the end of stage 4)
 - `tick_ongoing`: shooting from windows at the dead pressing the walls (and taking ammunition
   from the house), fortifying (hit points, hammering noise), foraging, harvesting, deputies
   outdoors at roadblocks (`update_roadblocks`).
@@ -249,6 +249,81 @@ are bounded) or a per-tick batch with a larger tree cache is the next speed step
 Cars wait at the network's entry when the first edge is full (10,820 waits in the rush hour):
 a short link holds only its jam capacity (2 cars on a 1 m link) and a car that has just moved
 onto an edge behind another stops there for the tick, so short links are bottlenecks.
+
+## C4e.3 as built (ongoing actions, rescuers)
+
+`rust/sim-core/src/tick/ongoing.rs` (stage `ongoing`, after `traffic`; `zsim step --through
+ongoing`), with the dice of a fight in `tick/arms.rs` (`body.Arms`, `Weapon`, `combat.Target`,
+`strike`, `put_down`; encounters in outcomes will use the same) and line of sight in
+`tick/sight.rs` (`Sight.p_clear` on the grid the start already stores in `sim.watch.sight`).
+
+- **Window fire** (`_shoot_from_building`): someone fighting from a building with the dead
+  pressing its walls fires a volley every `window.every_ticks` (3): two rounds of fire, never
+  more than the magazine or the rounds they carry, so many shooters a floor
+  (`window.per_floor`). The dead at the walls first (shuffled, point blank), then those out in
+  the street within `window.street_m` (60 m; `night_m` 40 at night; the gun's reach), each only
+  with a clear line from the window (`p_clear`, from their floor's height; a crawler is low).
+  To hit by skill, light, a bad arm and nerves (`arms.nerves`), the head pulled by skill and
+  range, through the armor, damage to that part: the head (or the torso with
+  `arms.torso_downs`) puts one down, a leg or the spine leaves it crawling. A gunshot at the
+  building, remembered as theirs (`noises`, `b_noise_tick`), rounds counted (`rounds_fired`,
+  `rounds_window`, `shots`), the dead put down counted (`zombies_destroyed`, `kill`,
+  `special_down` for a special's story), a little more skill. Out of rounds: a gun and rounds
+  from the house (`b_ammo_take`, the gun's kind by the building as when arming in decisions),
+  else they stop and think again.
+- **Fortifying**: the walls gain 1.2 + 0.25 x mechanic + 0.1 x fitness a tick, up to 2.5 times
+  what they were built with, to hammering (a noise remembered every half hour), until built up
+  or the time set runs out.
+- **Foraging** by day: 0.01 x (survival + farming) / 2 food a tick (a house's yard at
+  `humans.forage_house`, 0.5; not on an island or the lake), none at night; when the time is
+  up they stop, a little better at it (`farming` +0.03). **Harvesting**: the standing crop comes
+  in over the time set, into the building's food, to the combine's noise in the field;
+  `harvest_end`.
+- **Roadblocks** (`update_roadblocks`): a post is closed while a deputy stands within 80 m of
+  it (on foot, not going anywhere) and the posts were not overrun.
+- **Rescuers** (`_rescuers`): a rescuer in a car within 3.5 km of the place they answered a call
+  from, with a big horde about (`z_far` over 30 in the car's cell), leans on the horn and leads
+  it toward the major crossing farthest from that place (`decoy`); a car on the horn crawls at
+  1.5 m/s (traffic already holds it to 1.4) until it stops or runs dry. A car on the horn is a
+  decoy: `V.horn` is the set Python also keeps as `sim.decoys` (no new state). The crawl holds
+  across junctions too (review of 142d937): a car on the horn goes through a junction no
+  faster than 1.4 m/s and its time is counted at that speed, so a tick covers at most
+  1.4 m/s x 300 s (Python, and this stage before the fix, capped only the first road: 3,742 m in
+  a tick across five junctions in the test).
+
+Deliberate change from Python (with a test):
+
+| Python | Here | Why |
+|---|---|---|
+| A rescuer leans on the horn and sets the far crossing as the destination even with no road there (the route stays the old one, toward the horde) | Only with a route to the far crossing; otherwise they keep on as they were (`ongoing.decoy_no_route`) | The C4e.2 rule: a destination changes only together with a way there |
+
+Tests: `rust/sim-core/tests/ongoing.rs` (9). Most run the stage alone on a prepared state
+(`Run::ongoing_alone`) so decisions cannot change the action under test:
+window_fire_at_the_walls (a volley every third tick, at most two rounds, the gunshot where they
+stand and remembered as theirs, kills logged = the dead put down = the counter, out of rounds
+with none in the house: stop and think again), windows_and_the_gun_rack (three windows on one
+floor for eight shooters; a gun and its rounds from the rack instead of firing),
+the_street_from_a_window (45 m: hit by day, out of reach at night, no clear line with heavy
+clutter), fortifying_a_house, foraging_by_day (farm by day, not at night, half from a house),
+bringing_in_the_crop, deputies_hold_the_roadblock (at the post, moved off, walking past,
+overrun), a_decoy_leads_them_away (the far crossing, the horn, the crawl, also across a
+junction in a traffic tick; the horn stops with
+the car; no road there: no decoy, course kept), the_dead_at_the_walls (30 armed households at
+night through every stage: counts agree, no negative rounds, resume exact). CLI:
+`tests/test_phase3_c4e.py` (+1: the stage runs and resumes exactly). Negative controls: each of
+seven mutations (no volley spacing, no window cap, foraging at night, roadblocks held after the
+overrun, a decoy with no route, the horn left on, street fire past the gun's reach at night)
+fails its test.
+
+Navarro smoke (`examples/c4e3_smoke.rs`, Monday 06:30, 36 ticks, all stages through
+`ongoing`, 200 of the dead in the biggest town): 27 volleys, 109 rounds, 26 put down, 13
+crippled; 5,572 ticks of fortifying (107 finished); resume from the midpoint identical; BAD
+checks (negative rounds, put-down count, horn on a stopped car, roadblock against its post) all
+0. The stage takes 0.5 ms a tick (max 0.8). Peak RSS 703 MiB against 547 MiB for the same run
+through `traffic`; the high-water mark is set by the smoke's own midpoint save (the encoded
+state is the same size, 124 MB, in both), and before that save the runs stand at 426 and
+416 MiB; without the dead in town the run through `ongoing` peaks at 523 MiB, as through
+`traffic`. Allocator behaviour around the save, not stage data; not chased further.
 
 ## Open items carried from C4d (end-of-C audit)
 

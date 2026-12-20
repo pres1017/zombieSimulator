@@ -1164,24 +1164,10 @@ fn arm(r: &mut Run, g: &mut Generator, i: usize, t: &mut Tally) -> Result<()> {
     {
         return Ok(());
     }
-    let p: [f64; 4] = match ty {
-        B_SHERIFF => [0.3, 0.05, 0.35, 0.3],
-        B_GUNSHOP => [0.35, 0.2, 0.2, 0.25],
-        B_FARMHOUSE | B_CABIN => [0.25, 0.4, 0.25, 0.1],
-        _ => [0.42, 0.18, 0.25, 0.15],
-    };
+    r.snap.sim.world.b.guns.data[bu] -= 1;
+    let gun = pick_gun(ty, g);
     let s = &mut r.snap.sim;
-    s.world.b.guns.data[bu] -= 1;
-    // rng.choice([1, 2, 3, 4], p=p): one draw against the cumulative weights
-    let mut cdf = [0.0; 4];
-    let mut acc = 0.0;
-    for k in 0..4 {
-        acc += p[k];
-        cdf[k] = acc;
-    }
-    let u = g.random() * cdf[3];
-    let k = cdf.iter().position(|&c| u < c).unwrap_or(3);
-    s.H.gun.data[i] = (k + 1) as i8;
+    s.H.gun.data[i] = gun;
     if s.world.b.ammo.data[bu] > 0.0 {
         let take = f64::from(s.world.b.ammo.data[bu]).min(300.0);
         s.world.b.ammo.data[bu] -= take as f32;
@@ -1191,6 +1177,25 @@ fn arm(r: &mut Run, g: &mut Generator, i: usize, t: &mut Tally) -> Result<()> {
     let ev = Ev::new("armed").i("a", i as i64).i("bld", i64::from(b));
     r.log(ev);
     Ok(())
+}
+
+/// `Sim.pick_gun`: what kind of gun a building of type `ty` has on its racks (one draw).
+pub(super) fn pick_gun(ty: i8, g: &mut Generator) -> i8 {
+    let p: [f64; 4] = match ty {
+        B_SHERIFF => [0.3, 0.05, 0.35, 0.3],
+        B_GUNSHOP => [0.35, 0.2, 0.2, 0.25],
+        B_FARMHOUSE | B_CABIN => [0.25, 0.4, 0.25, 0.1],
+        _ => [0.42, 0.18, 0.25, 0.15],
+    };
+    // rng.choice([1, 2, 3, 4], p=p): one draw against the cumulative weights
+    let mut cdf = [0.0; 4];
+    let mut acc = 0.0;
+    for k in 0..4 {
+        acc += p[k];
+        cdf[k] = acc;
+    }
+    let u = g.random() * cdf[3];
+    (cdf.iter().position(|&c| u < c).unwrap_or(3) + 1) as i8
 }
 
 fn danger_now(c: &Ctx) -> bool {

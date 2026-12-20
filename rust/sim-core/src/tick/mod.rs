@@ -12,16 +12,19 @@
 //! the clock exactly where `Sim.step` does, and records that the tick ran only the stages
 //! ported so far: a partial tick is never reported as a complete one ([`Run::partial`]).
 
+mod arms;
 pub mod cfg;
 pub mod decide;
 mod emit;
 pub mod field;
 mod hordes;
 mod moans;
+mod ongoing;
 mod perceive;
 mod refuge;
 pub use refuge::NameCost;
 pub mod routine;
+mod sight;
 mod traffic;
 mod undead;
 pub mod utilities;
@@ -44,8 +47,8 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 9] =
-    ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk", "traffic"];
+pub const STAGES: [&str; 10] =
+    ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk", "traffic", "ongoing"];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
 /// stage) it is the very array `z_cnt3` (absent from the state); after it, its own.
@@ -53,7 +56,6 @@ pub(crate) fn z_near(sim: &Sim) -> &Nd<f32, 1> {
     sim.z_near.as_ref().unwrap_or(&sim.z_cnt3)
 }
 
-#[allow(dead_code)] // read by later stages (perception), not ported yet
 /// `sim.z_far`: within 17x17 sound cells; the same alias rule as [`z_near`].
 pub(crate) fn z_far(sim: &Sim) -> &Nd<f32, 1> {
     sim.z_far.as_ref().unwrap_or(&sim.z_cnt3)
@@ -576,6 +578,47 @@ impl Run {
         })
     }
 
+    /// The end of stage 4: `Actions.tick_ongoing` (window fire, fortifying, foraging,
+    /// harvesting, deputies at the roadblocks) and `Sim._rescuers` (decoys).
+    pub fn ongoing_stage(&mut self) -> Result<StageReport> {
+        if self.ran != ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk", "traffic"] {
+            crate::bail!("the ongoing stage runs after the traffic stage of the same tick (ran: {:?})", self.ran);
+        }
+        let n0 = self.snap.meta.events.len();
+        self.stage_deferred.clear();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = ongoing::ongoing_stage(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        let tally = res?;
+        self.ran.push("ongoing");
+        let mut changes = tally.changes();
+        changes.append(&mut self.stage_deferred);
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "ongoing",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes,
+        })
+    }
+
+    /// The ongoing stage alone, on the state as it stands (no other stage this tick, and the
+    /// tick is not closed): for tests that pin what one ongoing action does.
+    pub fn ongoing_alone(&mut self) -> Result<StageReport> {
+        let n0 = self.snap.meta.events.len();
+        self.stage_deferred.clear();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = ongoing::ongoing_stage(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        let mut changes = res?.changes();
+        changes.append(&mut self.stage_deferred);
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "ongoing",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes,
+        })
+    }
+
     /// Give car `v` a new destination as a rider's decision does (`Traffic.reroute`): the
     /// building `dest_b`, or the exit `dest_exit`. False when there is no way there (the car
     /// keeps its destination and route). For tests and traces.
@@ -697,6 +740,9 @@ impl Run {
             }
             if k >= 8 {
                 reps.push(self.traffic_stage()?);
+            }
+            if k >= 9 {
+                reps.push(self.ongoing_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();

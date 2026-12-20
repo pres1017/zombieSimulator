@@ -8,6 +8,11 @@ C4e.2: cars (`--through traffic`): the morning's drives board, park and go in, a
 resume mid-drive; the scenarios (the morning drive, the road out, a wreck, a roadblock, out of
 gas, no road, a party riding together) are in rust/sim-core/tests/traffic.rs.
 
+C4e.3: ongoing actions and rescuers (`--through ongoing`, the end of stage 4): the stage runs
+after traffic and resumes exactly; the scenarios (window fire, the gun rack, the street from a
+window, fortifying, foraging, the harvest, deputies at a roadblock, a decoy, the dead at the
+walls through every stage) are in rust/sim-core/tests/ongoing.rs.
+
 Needs the zsim binary (cargo build --release in rust/); skips without it unless ZSIM_REQUIRED=1.
 """
 from __future__ import annotations
@@ -67,4 +72,13 @@ def test_drives_resume_exactly(zsim, town, tmp_path):
     step(zsim, town, 6, tmp_path / "six.zsfx", through="traffic")
     shutil.copy(town.with_name("town.native.zsfx"), tmp_path / "six.native.zsfx")
     step(zsim, tmp_path / "six.zsfx", 6, tmp_path / "two.zsfx", through="traffic")
+    assert same(tmp_path / "one.zsfx", tmp_path / "two.zsfx")
+
+
+def test_ongoing_runs_and_resumes_exactly(zsim, town, tmp_path):
+    out = step(zsim, town, 12, tmp_path / "one.zsfx", quiet=False, through="ongoing")
+    assert "ongoing" in out["stage_s"]
+    step(zsim, town, 6, tmp_path / "six.zsfx", through="ongoing")
+    shutil.copy(town.with_name("town.native.zsfx"), tmp_path / "six.native.zsfx")
+    step(zsim, tmp_path / "six.zsfx", 6, tmp_path / "two.zsfx", through="ongoing")
     assert same(tmp_path / "one.zsfx", tmp_path / "two.zsfx")

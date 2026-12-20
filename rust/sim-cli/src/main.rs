@@ -893,7 +893,7 @@ fn find_companion(from: &str, run: &sim_core::tick::Run) -> Result<String, Strin
     ))
 }
 
-/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead|perceive|refuge|routine|decide|walk|traffic]
+/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead|perceive|refuge|routine|decide|walk|traffic|ongoing]
 /// [--native PLANS.zsfx] [--trace-household H] [--quiet]`: the
 /// stage harness. Runs the ported stages of `Sim.step` in order up to `--through` (default
 /// `world`, C1: the scratch reset and `_world_events`; `fields`, C2: also `_emit` and the sound,
@@ -1061,6 +1061,11 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
             let ts = Instant::now();
             rs.push(run.traffic_stage().map_err(|e| e.to_string())?);
             stage_s[8] += ts.elapsed().as_secs_f64();
+        }
+        if k >= 9 {
+            let ts = Instant::now();
+            rs.push(run.ongoing_stage().map_err(|e| e.to_string())?);
+            stage_s[9] += ts.elapsed().as_secs_f64();
         }
         if k >= 3 {
             if let Some(p) = trace_r {
