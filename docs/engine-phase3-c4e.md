@@ -84,8 +84,20 @@ and `tick/walk/arrival.rs` (what arriving sets off). CLI: `zsim step --through w
   (`actions._chose`).
 - `_look_ahead`: turning back from a door the dead are around (`_shun`, 12 hours).
 - `Stealth.stop_at_hordes` (stealth is on by default): no walking through a 100 m cell as
-  thick with the dead as `stealth.horde_cell_n` between one tick's looks; those fleeing, or who
-  set out inside such a crowd, are not held (`walk.horde_stops`).
+  thick with the dead as `stealth.horde_cell_n`. Each leg is looked along every ~50 m before it
+  is walked, so a walker stops where they meet the horde, before any waypoint, door, scavenging
+  or county line beyond it, and the distance walked is the way to the stop. Those fleeing, or
+  who set out inside such a crowd, are not held (`walk.horde_stops`). (Python checks the
+  straight line from the tick's start to its end, after arrivals have run.)
+- A party waiting for its car (leader and passengers with `rode` set, not yet pulled out) is
+  the traffic's: no slow-member choice, passengers stay put and cover no distance.
+- Followers of followers are placed from the head of the chain down.
+- Water: leaving the island the first leg is by boat, so the boat is taken when the trip is
+  planned (none at the dock: no trip); a boat leg behind them is dropped. Water in the way with
+  no road around it is no way at all (`no_way`): they stop, decide again, and keep away from
+  that place for a day (Python walks straight across).
+- A band reaching safety: only those who came in with the leader are saved (`band_safe`,
+  `saves`); someone left behind on the way is not.
 - New lazy save fields: `sim.social._drops` (trust falls from their peak, for
   `max_trust_drop` and broken bonds) and `sim.actions._chose`. Schema b5e4781b; b9d2c77b is read
   via PREVIOUS_HASHES.
@@ -104,9 +116,10 @@ Fixed on the way: `decide::learn` appended to a resident's known places without 
 sorted, so a save could hold an unsorted set (the Python comparator rejects it); the walk
 tests now check sets are sorted after every tick.
 
-Tests: `rust/sim-core/tests/walk.rs` (8: the morning walk, the dead in town, food runs that
+Tests: `rust/sim-core/tests/walk.rs` (13: the morning walk, the dead in town, food runs that
 come home, scavenging, the county line, leaving the slow behind, an enclave gate, a horde in
-the way; invariants
+the way, a horde before the door on a bent route, a car party waiting for traffic, only the
+rescued count, leaving the island takes a boat, no way across the water; invariants
 after every tick and exact resume mid-walk), `tests/test_phase3_c4e.py` (2, CI),
 `rust/sim-core/examples/c4e_smoke.rs`.
 
@@ -114,8 +127,8 @@ Navarro (57,200 residents; Monday 06:30, 200 of the dead in the biggest town, 96
 
 | Measure | Value |
 |---|---|
-| walk stage | 12.9 ms/tick average, 62.8 ms max |
-| all stages, second half | 51 ms/tick |
+| walk stage (after the review fixes) | 14.7 ms/tick average, 69.7 ms max (before: 11.7 / 61.7) |
+| all stages, second half | 58 ms/tick |
 | peak RSS, first run (walk router built) | 514 MiB (C4d: 458) |
 | resume from the midpoint | identical |
 | BAD: occupancy / inside nowhere / walker inside / route destination / tow link / tow far / too fast | all 0 |
