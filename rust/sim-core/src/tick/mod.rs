@@ -20,6 +20,7 @@ pub mod field;
 mod hordes;
 mod moans;
 mod ongoing;
+mod outcome;
 mod perceive;
 mod refuge;
 pub use refuge::NameCost;
@@ -47,8 +48,8 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 10] =
-    ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk", "traffic", "ongoing"];
+pub const STAGES: [&str; 11] =
+    ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk", "traffic", "ongoing", "turning"];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
 /// stage) it is the very array `z_cnt3` (absent from the state); after it, its own.
@@ -601,6 +602,58 @@ impl Run {
         })
     }
 
+    /// The start of stage 5 (C5.1): the recount after everyone has moved, then the bitten whose
+    /// time has come die and get up (`Sim._turning`) and the dead the dead killed rise; after
+    /// the ongoing stage. Watch and encounters (C5.2) will come before the turning.
+    pub fn turning_stage(&mut self) -> Result<StageReport> {
+        if self.ran
+            != ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk", "traffic", "ongoing"]
+        {
+            crate::bail!("the turning stage runs after the ongoing stage of the same tick (ran: {:?})", self.ran);
+        }
+        let rep = self.turning_alone()?;
+        self.ran.push("turning");
+        Ok(rep)
+    }
+
+    /// The turning stage alone, on the state as it stands (no other stage this tick, and the
+    /// tick is not closed): for tests that pin what a turn does.
+    pub fn turning_alone(&mut self) -> Result<StageReport> {
+        let n0 = self.snap.meta.events.len();
+        self.stage_deferred.clear();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = outcome::turning_stage(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        let mut changes = res?.changes();
+        changes.append(&mut self.stage_deferred);
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "turning",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes,
+        })
+    }
+
+    /// `Sim.kill` on its own, mid-tick (`cause`: a D_ code), returning the events it logged.
+    /// For tests and traces.
+    pub fn kill(&mut self, p: usize, cause: i8) -> Result<Vec<String>> {
+        let n0 = self.snap.meta.events.len();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let mut w = None;
+        let res = outcome::kill(self, &mut g, &mut w, p, cause, -1);
+        self.snap.sim.rng = g.state().into();
+        res?;
+        Ok(self.snap.meta.events[n0..].to_vec())
+    }
+
+    /// `Wounds.hurt` on its own (`part` 0-5, or a likely one): the part hurt, or -1.
+    pub fn hurt(&mut self, p: usize, amount: f64, part: Option<usize>, dirty: f64) -> Result<i64> {
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = outcome::hurt(self, &mut g, p, amount, part, dirty);
+        self.snap.sim.rng = g.state().into();
+        res
+    }
+
     /// The ongoing stage alone, on the state as it stands (no other stage this tick, and the
     /// tick is not closed): for tests that pin what one ongoing action does.
     pub fn ongoing_alone(&mut self) -> Result<StageReport> {
@@ -743,6 +796,9 @@ impl Run {
             }
             if k >= 9 {
                 reps.push(self.ongoing_stage()?);
+            }
+            if k >= 10 {
+                reps.push(self.turning_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();

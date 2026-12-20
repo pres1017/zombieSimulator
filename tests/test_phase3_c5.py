@@ -1,0 +1,61 @@
+"""Phase 3 C5.1: deaths and turning in Rust (`zsim step --through turning`) as the command line
+runs them: patient zero turns in the emergency room at the time the start set, is logged as
+dead (turned) and rises there as one of the undead, those in the hospital see it, and a run
+resumed from a save midway is the same. The scenarios (a bite at home, someone ready to put it
+down, locked away, the killed get up, death lets go of a car, a partner and a group, a wound,
+a turn in a car, bites through whole ticks) are Rust tests: rust/sim-core/tests/turning.rs;
+crash deaths and injuries: rust/sim-core/tests/traffic.rs.
+
+Needs the zsim binary (cargo build --release in rust/); skips without it unless ZSIM_REQUIRED=1.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from test_phase3_c4a import go, load, same, zsim  # noqa: E402,F401  (zsim: the fixture)
+
+
+@pytest.fixture(scope="module")
+def outbreak(zsim, tmp_path_factory):
+    """The small county's native start with its patient zero (in the emergency room)."""
+    d = tmp_path_factory.mktemp("c5")
+    go(zsim, "start", "--config", "configs/small.yaml", "-o", d / "pz.zsfx", "--native", d / "pz.native.zsfx")
+    return d / "pz.zsfx"
+
+
+def step(zsim, src, ticks, out, quiet=True) -> dict:
+    q = ["--quiet"] if quiet else []
+    return json.loads(go(zsim, "step", src, "--ticks", ticks, "--through", "turning", *q, "-o", out))
+
+
+def test_patient_zero_turns_and_rises(zsim, outbreak, tmp_path):
+    s0 = load(outbreak)
+    pz, due, b = int(s0.patient_zero), int(s0.H.turn_tick[s0.patient_zero]), int(s0.H.b[s0.patient_zero])
+    out = step(zsim, outbreak, due + 2, tmp_path / "a.zsfx", quiet=False)
+    assert "turning" in out["stage_s"]
+    evs = [json.loads(e) for e in out["events"]]
+    turned = [e for e in evs if e["k"] == "turned"]
+    assert [e["a"] for e in turned] == [pz] and turned[0]["t"] == due
+    death = [e for e in evs if e["k"] == "death" and e["a"] == pz]
+    assert len(death) == 1 and death[0]["cause"] == "turned"
+    s = load(tmp_path / "a.zsfx")
+    assert not s.H.alive[pz] and int(s.H.death[pz]) == 1
+    z = int(turned[0]["z"])
+    assert int(s.Z.person[z]) == pz and int(s.Z.b[z]) == b
+    assert s.counters["turned"] == 1
+    assert s.saw_turn.sum() > 0, "nobody in the hospital saw it"
+
+
+def test_turning_resumes_exactly(zsim, outbreak, tmp_path):
+    step(zsim, outbreak, 8, tmp_path / "one.zsfx")
+    step(zsim, outbreak, 2, tmp_path / "two.zsfx")
+    shutil.copy(outbreak.with_name("pz.native.zsfx"), tmp_path / "two.native.zsfx")
+    step(zsim, tmp_path / "two.zsfx", 6, tmp_path / "three.zsfx")
+    assert same(tmp_path / "one.zsfx", tmp_path / "three.zsfx")

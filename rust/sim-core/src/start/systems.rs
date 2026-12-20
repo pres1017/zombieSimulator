@@ -300,18 +300,25 @@ pub fn zombies(cap: usize, g: &mut Generator) -> Result<g::Zombies> {
     })
 }
 
+/// `Specials._brute_w`: how likely `p`'s body is to come back a brute (before the population's
+/// average divides it): big, strong, fit working-age adults.
+pub(crate) fn brute_w(h: &g::Humans, p: usize) -> f64 {
+    let j = h.job.data[p];
+    let big = if matches!(j, J_FARMER | J_FIREFIGHTER | J_DEPUTY | J_FACTORY) { 1.5 } else { 1.0 };
+    let heft = (0.5f32 * h.fitness.data[p] + 0.5f32 * h.strength.data[p]) / 5.0f32;
+    let a = h.age.data[p];
+    let ok = (16..=65).contains(&a) && h.mobile.data[p];
+    if ok {
+        f64::from(heft).powf(2.5) * big
+    } else {
+        0.0
+    }
+}
+
 /// `Specials(sim)`: its two generators and the brute weight norm.
 pub fn specials(h: &g::Humans, seed: u64) -> g::Specials {
     let n = h.n as usize;
-    let mut sum = 0.0f64;
-    for p in 0..n {
-        let j = h.job.data[p];
-        let big = if matches!(j, J_FARMER | J_FIREFIGHTER | J_DEPUTY | J_FACTORY) { 1.5 } else { 1.0 };
-        let heft = (0.5f32 * h.fitness.data[p] + 0.5f32 * h.strength.data[p]) / 5.0f32;
-        let a = h.age.data[p];
-        let ok = (16..=65).contains(&a) && h.mobile.data[p];
-        sum += if ok { f64::from(heft).powf(2.5) * big } else { 0.0 };
-    }
+    let sum: f64 = (0..n).map(|p| brute_w(h, p)).sum();
     let mean = if n > 0 { sum / n as f64 } else { f64::NAN };
     g::Specials {
         rng: Generator::new(&[seed, 55]).state().into(),

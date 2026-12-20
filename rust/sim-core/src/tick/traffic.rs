@@ -19,10 +19,9 @@
 //! happen in dense, panicked, fast traffic: the wreck blocks the edge (and the router), a car
 //! alarm sounds, a pole may come down.
 //!
-//! Not yet: what a crash does to the people inside (`Sim.kill`, `wounds.hurt`) comes with the
-//! outcomes stage; the draws are made and the outcomes counted as deferred work
-//! (`traffic.crash_death`, `traffic.crash_injury`). The viewer's route bends (`snap.bend`) are
-//! not kept.
+//! A crash kills (`Sim.kill`) or hurts (`Wounds.hurt`) those inside where it happens (C5.1;
+//! before that, deferred work `traffic.crash_death`/`traffic.crash_injury`). The viewer's route
+//! bends (`snap.bend`) are not kept.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -76,6 +75,8 @@ pub(crate) struct Tally {
     held_at_line: u64,
     turned_back: u64,
     crashes: u64,
+    crash_deaths: u64,
+    crash_injuries: u64,
     out_of_fuel: u64,
     siphoned: u64,
     offroad_rejoined: u64,
@@ -106,6 +107,8 @@ impl Tally {
         put("held_at_line", self.held_at_line);
         put("turned_back", self.turned_back);
         put("crashes", self.crashes);
+        put("crash_deaths", self.crash_deaths);
+        put("crash_injuries", self.crash_injuries);
         put("out_of_fuel", self.out_of_fuel);
         put("siphoned", self.siphoned);
         put("offroad_rejoined", self.offroad_rejoined);
@@ -141,6 +144,10 @@ impl Ix {
             w: None,
             held: HashSet::new(),
         }
+    }
+
+    fn reindex_occ(&mut self, r: &Run) {
+        self.occ = r.snap.sim.V.occ.0.iter().enumerate().map(|(k, x)| (x.0, k)).collect();
     }
 
     fn world(&mut self, r: &Run) -> Result<&mut World> {
@@ -1034,22 +1041,25 @@ fn crash(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, t: &mut Tally) -
     super::undead::counter_add(r, "crashes", 1);
     t.crashes += 1;
     super::utilities::on_crash(r, x, y)?;
-    let (mut deaths, mut hurt) = (0u64, 0u64);
+    let mut deaths = 0u64;
     for p in ix.occ(r, v) {
         let roll = g.random();
         if roll < 0.04 {
-            deaths += 1;
+            if super::outcome::kill(r, g, &mut ix.w, p, super::outcome::D_CRASH, -1)? {
+                deaths += 1;
+            }
         } else if roll < 0.35 {
-            g.uniform(1.0, 5.0)?;
-            hurt += 1;
+            let amount = g.uniform(1.0, 5.0)?;
+            if super::outcome::hurt(r, g, p, amount, None, 0.0)? >= 0 {
+                t.crash_injuries += 1;
+            }
         }
         r.snap.sim.H.decide_now.data[p] = true;
     }
     if deaths > 0 {
-        r.defer_note("traffic.crash_death", deaths, "Sim.kill comes with outcomes");
-    }
-    if hurt > 0 {
-        r.defer_note("traffic.crash_injury", hurt, "wounds come with outcomes");
+        // a death may have emptied the car out of `V.occ`
+        ix.reindex_occ(r);
+        t.crash_deaths += deaths;
     }
     let kind = super::emit::snd(r, "car_alarm");
     super::field::emit(&mut r.snap.sim.sound, x, y, 500.0, 0.8, kind, -1);
