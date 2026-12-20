@@ -28,6 +28,7 @@ use crate::geo::kdtree::KdTree;
 use crate::geo::roadindex::RoadIndex;
 use crate::rng::Generator;
 use crate::router::{Router, TreeStore, BLOCKED_COST};
+pub(super) use arrival::close_errand;
 
 const M_INSIDE: i8 = 0;
 const M_WALK: i8 = 1;
@@ -42,13 +43,13 @@ pub(crate) const FOR_GOOD: i64 = i64::MAX;
 /// nearest-road index and the nodes' tree. Built on first use, not state; the router's cached
 /// trees never change an answer (milestone A).
 pub(crate) struct Nav {
-    router: Router,
+    pub(super) router: Router,
     road: RoadIndex,
-    nodes: KdTree,
+    pub(super) nodes: KdTree,
     blocked_version: i64,
 }
 
-fn nav(r: &mut Run) -> Result<&mut Nav> {
+pub(super) fn nav(r: &mut Run) -> Result<&mut Nav> {
     if r.nav.is_none() {
         let w = &r.snap.sim.world;
         let roads = crate::roads::Roads {
@@ -659,7 +660,7 @@ fn next_waypoint(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, t: &mu
 
 /// The exit whose node is exactly this destination (a trip to the county line ends there; Python
 /// keeps the exit in `actions.exit_target`, the route's last point is the same thing).
-fn exit_at(r: &Run, x: f32, y: f32) -> Option<usize> {
+pub(super) fn exit_at(r: &Run, x: f32, y: f32) -> Option<usize> {
     let w = &r.snap.sim.world;
     w.exits.iter().position(|e| {
         let n = e.node as usize;
@@ -702,7 +703,7 @@ fn take_boat(r: &mut Run, w: &mut World, p: usize, t: &mut Tally) -> bool {
 }
 
 /// `Sim.move_inside`, keeping the stage's index of who is inside where.
-fn move_in(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, floor: i8) -> Result<()> {
+pub(super) fn move_in(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, floor: i8) -> Result<()> {
     let old = r.snap.sim.H.b.data[p];
     if old >= 0 {
         if let Some(v) = w.in_b.get_mut(&old) {
@@ -837,7 +838,7 @@ fn admit(r: &mut Run, w: &mut World, g: &mut Generator, host: usize, p: usize, b
 }
 
 /// `Sim.arrive_at_building`: in at the door (or turned away), the party with them.
-fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &mut Tally) -> Result<()> {
+pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &mut Tally) -> Result<()> {
     if !r.snap.sim.H.alive.data[p] || b < 0 {
         return Ok(());
     }
@@ -1038,7 +1039,7 @@ fn tow_chain(r: &Run, i: usize) -> Vec<usize> {
 }
 
 /// `Evacuation.blocked`: a closed crossing, or an infected member caught by the screening.
-fn blocked(r: &mut Run, name: &str, party: &[usize]) -> Result<bool> {
+pub(super) fn blocked(r: &mut Run, name: &str, party: &[usize]) -> Result<bool> {
     let tick = r.snap.sim.tick;
     let ev = &r.snap.sim.evacuation;
     if ev.closed.0.iter().find(|(k, _)| k == name).is_some_and(|x| x.1 > tick) {
@@ -1077,7 +1078,7 @@ fn blocked(r: &mut Run, name: &str, party: &[usize]) -> Result<bool> {
 }
 
 /// `Sim.escape` (with `Evacuation.leave`): out of the county.
-fn escape(r: &mut Run, w: &mut World, p: usize, name: &str, party: &[usize], t: &mut Tally) -> Result<()> {
+pub(super) fn escape(r: &mut Run, w: &mut World, p: usize, name: &str, party: &[usize], t: &mut Tally) -> Result<()> {
     if !r.snap.sim.H.alive.data[p] || r.snap.sim.H.mode.data[p] == M_ESCAPED {
         return Ok(());
     }
@@ -1207,6 +1208,14 @@ fn followers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Re
         s.H.moving.data[f] = false;
         if s.H.mode.data[f] == M_WALK {
             let lb = s.H.b.data[l];
+            // a child walked to school or work with a commuting parent goes in as a commute
+            // does: an ordinary morning is not an arrival (no family group, nobody made aware)
+            if s.actions.commute.data[f] {
+                s.actions.commute.data[f] = false;
+                move_in(r, w, g, f, lb, 0)?;
+                t.commuted_in += 1;
+                continue;
+            }
             arrive(r, w, g, f, lb, t)?;
         }
     }

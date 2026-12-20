@@ -163,6 +163,7 @@ pub(crate) struct Tally {
     left_group: u64,
     on_a_raid: u64,
     rerouted: u64,
+    reroute_failed: u64,
     party_cannot_walk: u64,
     led_out: u64,
     party_back_in: u64,
@@ -199,6 +200,7 @@ impl Tally {
         put("left_group", self.left_group);
         put("on_a_raid", self.on_a_raid);
         put("rerouted", self.rerouted);
+        put("reroute_failed", self.reroute_failed);
         put("party_cannot_walk", self.party_cannot_walk);
         put("led_out", self.led_out);
         put("party_back_in", self.party_back_in);
@@ -2440,7 +2442,7 @@ pub(super) fn travel_x(
             Dest::Xy(x, y) => (x, y, -1),
         }
     };
-    // already in a car: change where it is going (the traffic stage routes it again)
+    // already in a car: change where it is going, and the way there
     if mode == M_VEHICLE {
         let v = r.snap.sim.H.veh.data[i] as usize;
         let exit = if let Dest::Exit(k) = dest { k as i32 } else { -1 };
@@ -2449,15 +2451,14 @@ pub(super) fn travel_x(
         } else {
             dest_b
         };
-        let s = &mut r.snap.sim;
-        s.V.dest_b.data[v] = db;
-        s.V.dest_exit.data[v] = exit;
-        match s.V.route.0.iter_mut().find(|(k, _)| *k == v as i64) {
-            Some(x) => x.1.clear(),
-            None => s.V.route.0.push((v as i64, Default::default())),
+        // a new way from where the car is (`Traffic.reroute`): the new destination only with a
+        // way there; none, and the car keeps its old destination and route together
+        if super::traffic::reroute(r, v, db, exit)? {
+            t.rerouted += 1;
+        } else {
+            t.reroute_failed += 1;
         }
-        s.H.moving.data[i] = true;
-        t.rerouted += 1;
+        r.snap.sim.H.moving.data[i] = true;
         return Ok(());
     }
     // already on the way in a car that has not pulled out yet (a pending trip): the same party,
@@ -3663,6 +3664,8 @@ fn leave_vehicle(r: &mut Run, g: &mut Generator, p: usize, v: usize) -> Result<(
     }
     s.H.veh.data[p] = -1;
     s.H.mode.data[p] = M_WALK;
+    // on foot now: `rode` set on someone in the street marks a car trip yet to pull out
+    s.H.rode.data[p] = -1;
     s.H.x.data[p] = s.V.x.data[v];
     s.H.y.data[p] = s.V.y.data[v];
     if empty {

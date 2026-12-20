@@ -4,6 +4,10 @@ residents walking, arriving and going in, and an exact resume mid-walk. The scen
 (the morning walk, food runs, scavenging, the county line, slow followers, an enclave gate)
 are Rust tests: rust/sim-core/tests/walk.rs.
 
+C4e.2: cars (`--through traffic`): the morning's drives board, park and go in, and an exact
+resume mid-drive; the scenarios (the morning drive, the road out, a wreck, a roadblock, out of
+gas, no road, a party riding together) are in rust/sim-core/tests/traffic.rs.
+
 Needs the zsim binary (cargo build --release in rust/); skips without it unless ZSIM_REQUIRED=1.
 """
 from __future__ import annotations
@@ -19,15 +23,15 @@ from test_phase3_c4a import go, same, zsim  # noqa: E402,F401  (zsim: the fixtur
 from test_phase3_c4d import town  # noqa: E402,F401  (the fixture)
 
 
-def step(zsim, src, ticks, out, quiet=True) -> dict:
+def step(zsim, src, ticks, out, quiet=True, through="walk") -> dict:
     q = ["--quiet"] if quiet else []
-    return json.loads(go(zsim, "step", src, "--ticks", ticks, "--through", "walk", *q, "-o", out))
+    return json.loads(go(zsim, "step", src, "--ticks", ticks, "--through", through, *q, "-o", out))
 
 
-def changes(out: dict) -> dict:
+def changes(out: dict, stage="walk") -> dict:
     tot: dict = {}
     for rep in out["reports"]:
-        for c in rep["changes"] if rep["stage"] == "walk" else []:
+        for c in rep["changes"] if rep["stage"] == stage else []:
             k, _, rest = c.partition(": ")
             if rest.split()[0].isdigit():
                 tot[k] = tot.get(k, 0) + int(rest.split()[0])
@@ -47,4 +51,20 @@ def test_walks_resume_exactly(zsim, town, tmp_path):
     step(zsim, town, 6, tmp_path / "six.zsfx")
     shutil.copy(town.with_name("town.native.zsfx"), tmp_path / "six.native.zsfx")
     step(zsim, tmp_path / "six.zsfx", 6, tmp_path / "two.zsfx")
+    assert same(tmp_path / "one.zsfx", tmp_path / "two.zsfx")
+
+
+def test_cars_drive_and_park(zsim, town, tmp_path):
+    out = step(zsim, town, 20, tmp_path / "a.zsfx", quiet=False, through="traffic")
+    assert "traffic" in out["stage_s"]
+    ch = changes(out, "traffic")
+    assert ch.get("traffic.boarded", 0) > 20, ch
+    assert ch.get("traffic.parked", 0) > 20, ch
+
+
+def test_drives_resume_exactly(zsim, town, tmp_path):
+    step(zsim, town, 12, tmp_path / "one.zsfx", through="traffic")
+    step(zsim, town, 6, tmp_path / "six.zsfx", through="traffic")
+    shutil.copy(town.with_name("town.native.zsfx"), tmp_path / "six.native.zsfx")
+    step(zsim, tmp_path / "six.zsfx", 6, tmp_path / "two.zsfx", through="traffic")
     assert same(tmp_path / "one.zsfx", tmp_path / "two.zsfx")

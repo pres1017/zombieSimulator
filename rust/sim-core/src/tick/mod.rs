@@ -22,6 +22,7 @@ mod perceive;
 mod refuge;
 pub use refuge::NameCost;
 pub mod routine;
+mod traffic;
 mod undead;
 pub mod utilities;
 mod walk;
@@ -43,7 +44,8 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 8] = ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk"];
+pub const STAGES: [&str; 9] =
+    ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk", "traffic"];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
 /// stage) it is the very array `z_cnt3` (absent from the state); after it, its own.
@@ -550,6 +552,37 @@ impl Run {
         })
     }
 
+    /// Cars (C4e.2): pending car trips board and pull out, then the roads (`Traffic.step`):
+    /// queues, jams, parking and arrivals, the county line, fuel, crashes; after the walk stage.
+    pub fn traffic_stage(&mut self) -> Result<StageReport> {
+        if self.ran != ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk"] {
+            crate::bail!("the traffic stage runs after the walk stage of the same tick (ran: {:?})", self.ran);
+        }
+        let n0 = self.snap.meta.events.len();
+        self.stage_deferred.clear();
+        self.ensure_b_tree();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = traffic::traffic_stage(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        let tally = res?;
+        self.ran.push("traffic");
+        let mut changes = tally.changes();
+        changes.append(&mut self.stage_deferred);
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "traffic",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes,
+        })
+    }
+
+    /// Give car `v` a new destination as a rider's decision does (`Traffic.reroute`): the
+    /// building `dest_b`, or the exit `dest_exit`. False when there is no way there (the car
+    /// keeps its destination and route). For tests and traces.
+    pub fn reroute_car(&mut self, v: usize, dest_b: i32, dest_exit: i32) -> Result<bool> {
+        traffic::reroute(self, v, dest_b, dest_exit)
+    }
+
     /// One household through the routine stage (needs the weekly plans).
     pub fn household_trace(&self, hh: usize) -> Result<Value> {
         let Some(pl) = self.plans.as_deref() else { crate::bail!("a household trace needs the weekly plans") };
@@ -661,6 +694,9 @@ impl Run {
             }
             if k >= 7 {
                 reps.push(self.walk_stage()?);
+            }
+            if k >= 8 {
+                reps.push(self.traffic_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();
