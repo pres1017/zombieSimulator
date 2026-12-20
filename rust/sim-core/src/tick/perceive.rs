@@ -533,10 +533,8 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
 
 /// `Know.tick`, every other tick: putting one down teaches where to hit them; talk on the same
 /// floor; family on the phone; the broadcast on a set that works. `_loved_ones` and `_bites`
-/// start actions (going to a turned loved one, sitting with the feverish): they belong to the
-/// decisions milestone. They are not run; when one would have had someone to act on, the stage
-/// counts it as deferred work (the stage report and `provenance.deferred_work`), and everything
-/// else runs as usual.
+/// start actions: going to a turned loved one, sitting with the feverish (ported with decisions,
+/// C4d.2).
 fn know_tick(r: &mut Run, g: &mut Generator) -> Result<()> {
     let tick = r.snap.sim.tick;
     if tick % 2 != 0 {
@@ -626,23 +624,20 @@ fn know_tick(r: &mut Run, g: &mut Generator) -> Result<()> {
             }
         }
     }
-    let loved = loved_ones_pending(r)?;
-    if loved > 0 {
-        r.defer("know.loved_ones", loved);
-    }
-    let bites = (r.snap.sim.know.shrugged.0.len() + r.snap.sim.know.carer.0.len()) as u64;
-    if bites > 0 {
-        r.defer("know.bites", bites);
-    }
+    loved_ones(r, g)?;
+    bites(r, g)?;
     Ok(())
 }
 
-/// `Know._loved_ones` without its action: how many (relative, turned) pairs it would roll for
-/// now: a living, awake, aware, able relative who sees the one they lost (same floor, or within
-/// `know.loved_m` outdoors) and has not rolled for them yet. Draws nothing, changes nothing.
-fn loved_ones_pending(r: &mut Run) -> Result<u64> {
+/// `Know._loved_ones`: someone who sees a husband, a wife, a child, a parent who has turned may
+/// go to them: not knowing, to help; knowing a bite turns you, only the most attached, and
+/// rarely. One roll per (relative, turned) pair.
+fn loved_ones(r: &mut Run, g: &mut Generator) -> Result<()> {
     let tick = r.snap.sim.tick;
-    let (loved_days, reach) = (r.cfg.f("know.loved_days")?, r.cfg.f("know.loved_m")?);
+    let (loved_days, reach, loved_p) =
+        (r.cfg.f("know.loved_days")?, r.cfg.f("know.loved_m")?, r.cfg.f("know.loved_p")?);
+    let f = |k: &str| r.cfg.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.6);
+    let (k_danger, k_rules) = (f("know.loved_knows_danger"), f("know.loved_knows_rules"));
     let recent: Vec<usize> = {
         let s = &r.snap.sim;
         let z = &s.Z;
@@ -656,9 +651,14 @@ fn loved_ones_pending(r: &mut Run) -> Result<u64> {
             })
             .collect()
     };
-    let mut pending = 0;
+    if recent.is_empty() {
+        return Ok(());
+    }
+    let mut w = None;
+    let mut moved = false;
     for k in recent {
         let p = r.snap.sim.Z.person.data[k] as usize;
+        let (zb, zf) = (r.snap.sim.Z.b.data[k], r.snap.sim.Z.floor.data[k]);
         for q in family_of(r, p) {
             let s = &r.snap.sim;
             let (h, z) = (&s.H, &s.Z);
@@ -673,16 +673,181 @@ fn loved_ones_pending(r: &mut Run) -> Result<u64> {
             {
                 continue;
             }
-            let seen = if z.b.data[k] >= 0 {
-                h.b.data[q] == z.b.data[k] && h.floor.data[q] == z.floor.data[k] && h.mode.data[q] == M_INSIDE
+            let seen = if zb >= 0 {
+                h.b.data[q] == zb && h.floor.data[q] == zf && h.mode.data[q] == M_INSIDE
             } else {
                 h.b.data[q] < 0
                     && f64::from(h.x.data[q] - z.x.data[k]).hypot(f64::from(h.y.data[q] - z.y.data[k])) < reach
             };
-            if seen {
-                pending += 1;
+            if !seen {
+                continue;
+            }
+            r.snap.sim.know.rolled.0.push((q as i64, k as i64));
+            let lv = r.snap.sim.know.level.data[q];
+            let pr = loved_p * f64::from(r.snap.sim.H.attachment.data[q]) / 10.0
+                * match lv {
+                    ..=1 => 1.6,
+                    2 => k_danger,
+                    _ => k_rules,
+                };
+            if g.random() >= pr {
+                continue;
+            }
+            super::decide::go_to(r, g, &mut w, q, k)?;
+            moved = true;
+            let mut ev = super::Ev::new("went_to_turned").i("a", q as i64).i("b", p as i64).i("z", k as i64);
+            if zb >= 0 {
+                ev = ev.i("bld", i64::from(zb));
+            }
+            if r.snap.sim.know.level.data[q] >= 2 {
+                ev = ev.raw("knew", "true".into());
+            }
+            r.log(ev);
+        }
+    }
+    if moved {
+        recount_occupancy(r);
+    }
+    Ok(())
+}
+
+/// `Know.fatal_known`: do they know a bite turns you?
+fn fatal_known(r: &Run, i: usize) -> bool {
+    r.snap.sim.know.level.data[i] >= 2 && !r.snap.sim.know.fight_only.data[i]
+}
+
+/// `Know._bites`: the ones who think it's only a bite: the fever, who sits with them, and who
+/// sees it for what it is.
+fn bites(r: &mut Run, g: &mut Generator) -> Result<()> {
+    let tick = r.snap.sim.tick;
+    {
+        let s = &mut r.snap.sim;
+        let h = &s.H;
+        s.know.carer.0.retain(|&(q, p)| {
+            let (q, p) = (q as usize, p as usize);
+            h.alive.data[p] && h.alive.data[q] && h.b.data[q] == h.b.data[p]
+        });
+    }
+    if r.snap.sim.know.shrugged.0.is_empty() {
+        return Ok(());
+    }
+    let fever_at = r.cfg.f("know.fever_at")?;
+    let mut moved = false;
+    let ids: Vec<i64> = r.snap.sim.know.shrugged.0.iter().map(|x| x.0).collect();
+    for p64 in ids {
+        let p = p64 as usize;
+        {
+            let s = &mut r.snap.sim;
+            if !s.H.alive.data[p] || s.H.mode.data[p] == M_ESCAPED || !s.H.infected.data[p] {
+                s.know.shrugged.0.retain(|x| x.0 != p64);
+                s.know.fever.0.retain(|&x| x != p64);
+                continue;
+            }
+        }
+        let b = r.snap.sim.H.b.data[p];
+        let here: Vec<usize> = if r.snap.sim.H.mode.data[p] == M_INSIDE {
+            let kin = family_of(r, p);
+            let h = &r.snap.sim.H;
+            kin.into_iter()
+                .filter(|&q| {
+                    b >= 0
+                        && h.b.data[q] == b
+                        && h.alive.data[q]
+                        && h.mode.data[q] == M_INSIDE
+                        && !h.asleep.data[q]
+                        && h.aware.data[q]
+                        && !h.dependent.data[q]
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        let in_fever = r.snap.sim.know.fever.0.contains(&p64);
+        if in_fever {
+            // someone who knows what a bite means sees the fever for what it is
+            if let Some(&by) = here.iter().find(|&&q| fatal_known(r, q)) {
+                realise(r, p, by as i64);
+                continue;
+            }
+            if r.snap.sim.H.mode.data[p] == M_INSIDE && r.snap.sim.threat.data[p] == 0.0 {
+                r.snap.sim.H.asleep.data[p] = true; // drifting in and out
+            }
+        }
+        if fatal_known(r, p) {
+            realise(r, p, -1);
+            continue;
+        }
+        let feverish = {
+            let s = &r.snap.sim;
+            let t0 = s.know.shrugged.0.iter().find(|x| x.0 == p64).map_or(-1, |x| x.1);
+            t0 >= 0 && (tick - t0) as f64 >= fever_at * (i64::from(s.H.turn_tick.data[p]) - t0).max(1) as f64
+        };
+        if !in_fever && feverish {
+            r.snap.sim.know.fever.0.push(p64);
+            let mut ev = super::Ev::new("fever").i("a", p64);
+            if b >= 0 {
+                ev = ev.i("bld", i64::from(b));
+                if b == r.snap.sim.H.home.data[p] {
+                    ev = ev.raw("home", "true".into());
+                }
+            }
+            r.log(ev);
+            let free: Vec<usize> = here
+                .iter()
+                .copied()
+                .filter(|&q| !r.snap.sim.know.carer.0.iter().any(|x| x.0 == q as i64) && !fatal_known(r, q))
+                .collect();
+            if !free.is_empty() {
+                let h = &r.snap.sim.H;
+                let score = |q: usize| f64::from(h.attachment.data[q]) + f64::from(h.compassion.data[q]);
+                let q = free.iter().copied().fold(free[0], |a, x| if score(x) > score(a) { x } else { a });
+                r.snap.sim.know.carer.0.push((q as i64, p64));
+                if r.snap.sim.H.floor.data[q] != r.snap.sim.H.floor.data[p] {
+                    let fl = r.snap.sim.H.floor.data[p];
+                    super::decide::move_inside_pub(r, g, q, b, fl)?;
+                    moved = true;
+                }
+                // actions.start(q, A_STAY): inside, nothing more to it
+                let s = &mut r.snap.sim;
+                s.actions.commute.data[q] = false;
+                if s.H.action.data[q] != super::decide::A_STAY {
+                    s.H.action_tick.data[q] = tick as i32;
+                }
+                s.H.action.data[q] = super::decide::A_STAY;
+                s.H.target_b.data[q] = -1;
+                s.H.next_decide.data[q] = (tick + 24) as i32;
+                r.log(super::Ev::new("sat_with").i("a", q as i64).i("b", p64).i("bld", i64::from(b)));
             }
         }
     }
-    Ok(pending)
+    if moved {
+        recount_occupancy(r);
+    }
+    Ok(())
+}
+
+/// `Know._realise`: now they know what the bite means.
+fn realise(r: &mut Run, p: usize, by: i64) {
+    let s = &mut r.snap.sim;
+    let p64 = p as i64;
+    s.know.shrugged.0.retain(|x| x.0 != p64);
+    s.know.fever.0.retain(|&x| x != p64);
+    s.H.knows_bitten.data[p] = true;
+    s.H.asleep.data[p] = false;
+    s.H.decide_now.data[p] = true;
+    let b = s.H.b.data[p];
+    let mut ev = if by >= 0 {
+        // raise_to(p, 2, "told")
+        s.know.fight_only.data[p] = false;
+        if s.know.level.data[p] < 2 {
+            s.know.level.data[p] = 2;
+        }
+        super::Ev::new("recognised_bite").i("a", by).i("b", p64)
+    } else {
+        super::Ev::new("realises_bite").i("a", p64)
+    };
+    if b >= 0 {
+        ev = ev.i("bld", i64::from(b));
+    }
+    r.log(ev);
 }

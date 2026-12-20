@@ -103,7 +103,7 @@ pub(crate) fn pairwise_sum(a: &[f64]) -> f64 {
     }
 }
 
-fn snd(r: &Run, kind: &str) -> i64 {
+pub(crate) fn snd(r: &Run, kind: &str) -> i64 {
     r.snap.sim.SND.0.iter().find(|(k, _)| k == kind).map(|(_, v)| *v).unwrap_or(0)
 }
 

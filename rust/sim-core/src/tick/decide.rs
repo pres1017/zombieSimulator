@@ -1,18 +1,19 @@
-//! C4d.1: resident decisions (`Sim._decide`, `AI.decide`), after routines and before anyone
+//! C4d: resident decisions (`Sim._decide`, `AI.decide`), after routines and before anyone
 //! moves. Python's `zombiesim/ai.py` is the design reference, not the specification
 //! (docs/rust-migration-priorities.md).
 //!
-//! The decision core: who decides this tick, the short cuts (immobile, locked away, quiet,
-//! unchanged), the situation each resident sees, the options open to them, the nerve cut and the
-//! weighted pick, the plan they keep through running and hiding (the `mind` block), and when they
-//! think again. The chosen action starts here; a trip is left pending for the movement stage
-//! (target, destination and speed; no route), as routines leave theirs.
+//! C4d.1, the decision core: who decides this tick, the short cuts (immobile, locked away,
+//! following, quiet, unchanged), the situation each resident sees, the options open to them, the
+//! nerve cut and the weighted pick, the plan they keep through running and hiding (the `mind`
+//! block), and when they think again; family and band groups (following, leaving, helping) and the
+//! confused going up to one of the dead. The chosen action starts here; a trip is left pending
+//! for the movement stage (target, destination and speed; no route), as routines leave theirs.
 //!
-//! Not yet ported (C4d.2): groups and following, intents (errands, scouts), bites (isolate,
-//! conceal, confess, sitting with the fevered), vehicles on the road, helping, lures, bunkers,
-//! guarding roadblocks, radio rescues, and the confused going up to one of the dead. A resident
-//! whose situation calls for one of those is not decided for at all: nothing else is chosen in
-//! its place. The stage counts them by family (`decide.deferred.<family>`).
+//! C4d.2, people and crises: raids and enclaves (a raid leader on the road, a clearing party,
+//! an enclave's own place), errands and scouts (food and water runs, `intents.py`), bites
+//! (isolate, conceal, confess, and the bite thought to be only a bite), cars on the road (wait,
+//! off-road, abandon; a new destination for a car under way), bunkers, lures, deputies at the
+//! roadblocks and radio rescues. Movement, traffic and combat carry them out later.
 //!
 //! Leaving a building with the dead inside or pressing at the doors needs a fight on the way out
 //! (combat, not ported): such a resident keeps the decision, stays inside and waits to leave
@@ -24,6 +25,7 @@ use super::Ev;
 use super::Run;
 use crate::error::Result;
 use crate::rng::Generator;
+use crate::state::generated::{IntentsOfVal, IntentsOfValKeyUnion};
 
 // modes
 const M_INSIDE: i8 = 0;
@@ -50,6 +52,13 @@ const B_DOCK: i8 = 24;
 const RESIDENTIAL: [i8; 5] = [B_HOUSE, B_APARTMENT, B_FARMHOUSE, B_CABIN, B_NURSING];
 const J_GUNSHOP: i8 = 13;
 const V_PARKED: i8 = 0;
+const V_MOVING: i8 = 1;
+const V_STUCK: i8 = 2;
+const V_OFFROAD: i8 = 3;
+const V_ABANDONED: i8 = 4;
+const V_PICKUP: i8 = 1;
+const V_SEMI: i8 = 2;
+const J_DEPUTY: i8 = 5;
 
 // actions
 pub const A_STAY: i8 = 1;
@@ -68,10 +77,12 @@ pub const A_HELP: i8 = 13;
 pub const A_JOIN: i8 = 14;
 pub const A_FORAGE: i8 = 15;
 pub const A_LURE: i8 = 16;
+pub const A_OFFROAD: i8 = 17;
 pub const A_ABANDON_CAR: i8 = 18;
 pub const A_WAIT_CAR: i8 = 19;
 pub const A_ISOLATE: i8 = 20;
 pub const A_CONCEAL: i8 = 21;
+pub const A_CONFESS: i8 = 22;
 pub const A_FOLLOW: i8 = 23;
 pub const A_LEAVE_GROUP: i8 = 24;
 pub const A_RAID: i8 = 25;
@@ -150,9 +161,10 @@ pub(crate) struct Tally {
     following: u64,
     helped: u64,
     left_group: u64,
-    /// residents not decided this tick, by the C4d.2 family their situation needs (reported
-    /// and saved as `provenance.deferred_work` `decide.<family>` by the caller)
-    pub(crate) deferred: BTreeMap<&'static str, u64>,
+    on_a_raid: u64,
+    rerouted: u64,
+    errands: u64,
+    on_an_errand: u64,
 }
 
 impl Tally {
@@ -181,6 +193,10 @@ impl Tally {
         put("following", self.following);
         put("helped", self.helped);
         put("left_group", self.left_group);
+        put("on_a_raid", self.on_a_raid);
+        put("rerouted", self.rerouted);
+        put("errands", self.errands);
+        put("on_an_errand", self.on_an_errand);
         out
     }
 }
@@ -244,6 +260,9 @@ struct Ctx {
     leader: bool,
     gsize: usize,
     gquiet: bool,
+    /// in an enclave (`group.kind == "enclave"`), and the group's base building
+    in_enclave: bool,
+    gbase: i64,
     family_apart: bool,
     child_apart: bool,
     home: i32,
@@ -253,7 +272,7 @@ struct Ctx {
 }
 
 /// What the stage reads over and over, built once per stage.
-struct World {
+pub(crate) struct World {
     /// the dead inside, now, by (building, floor) and by building
     zf: HashMap<(i32, i8), i64>,
     /// `H.known` (places each resident has heard of) by person: an index into the saved dict
@@ -271,8 +290,11 @@ struct World {
     shelter_on: bool,
     know_on: bool,
     mind_on: bool,
-    /// residents in an intent (errand, scout): C4d.2
-    intents: BTreeSet<i64>,
+    /// how a group is run (`rule.enabled`)
+    rule_on: bool,
+    /// the road nodes' tree and `out_ptr`/`out_edges_sorted`, built when a car first goes
+    /// off-road in a stage
+    roads: Option<(crate::geo::kdtree::KdTree, Vec<i64>, Vec<i64>)>,
     shrugged: BTreeSet<i64>,
     /// `social.trust.rows` by person (rows are only ever appended)
     trust_ix: HashMap<i64, usize>,
@@ -381,7 +403,8 @@ impl World {
             shelter_on: s.shelter_on,
             know_on: r.cfg.b("know.enabled")?,
             mind_on: r.cfg.get("mind.enabled").and_then(serde_json::Value::as_bool).unwrap_or(false),
-            intents: s.intents.of.0.iter().map(|(k, _)| *k).collect(),
+            rule_on: r.cfg.get("rule.enabled").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            roads: None,
             shrugged: s.know.shrugged.0.iter().map(|(k, _)| *k).collect(),
             trust_ix: s.social.trust.rows.0.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect(),
             gix: s.social.groups.0.iter().enumerate().map(|(k, (g, _))| (*g, k)).collect(),
@@ -403,6 +426,12 @@ impl World {
 
     fn people_in(&self, b: i32) -> Vec<usize> {
         self.in_b.get(&b).cloned().unwrap_or_default()
+    }
+
+    /// `Sim.people_in(b)` as it stands now (rare callers: a scan)
+    fn people_in_now(&self, r: &Run, b: i32) -> Vec<usize> {
+        let h = &r.snap.sim.H;
+        (0..h.n as usize).filter(|&p| h.alive.data[p] && h.b.data[p] == b && h.mode.data[p] == M_INSIDE).collect()
     }
 
     fn on_floor(&self, b: i32, floor: i8) -> i64 {
@@ -534,60 +563,6 @@ pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     Ok(t)
 }
 
-/// Why `i`'s decision waits for C4d.2, if it does: their situation calls for an option family
-/// not ported yet. Read-only.
-fn later(r: &Run, w: &World, c: &Ctx, i: usize) -> Option<&'static str> {
-    let s = &r.snap.sim;
-    let h = &s.H;
-    if let Some(g) = group_of(r, w, i) {
-        if g.kind != "family" && g.kind != "band" {
-            return Some("groups");
-        }
-    }
-    if w.intents.contains(&(i as i64)) {
-        return Some("intents");
-    }
-    if h.mode.data[i] == M_VEHICLE {
-        return Some("vehicles");
-    }
-    if h.knows_bitten.data[i] && h.infected.data[i] {
-        return Some("bites");
-    }
-    if w.know_on && (w.shrugged.contains(&(i as i64)) || s.know.carer.0.iter().any(|(k, _)| *k == i as i64)) {
-        return Some("bites");
-    }
-    let wb = &s.world.b;
-    let danger_here = c.close > 0 || (c.inside && c.z_bld > 0 && c.z_floor > 0);
-    if c.inside
-        && (danger_here || (c.pressure > 0 && c.close == 0))
-        && wb.child.data[c.b as usize] >= 0
-        && w.on_floor(c.b, 0) == 0
-    {
-        return Some("bunkers");
-    }
-    if c.inside
-        && c.pressure > 0
-        && c.close == 0
-        && h.knows_sound_rule.data[i]
-        && h.survival.data[i] >= 4.0
-        && c.pressure < 30
-    {
-        return Some("lures");
-    }
-    if h.job.data[i] == 5
-        && !s.posts.is_empty()
-        && !s.posts_overrun
-        && s.posts.iter().any(|p| p.staff < 3)
-        && c.days < 3.0
-    {
-        return Some("roadblocks");
-    }
-    if !s.help_calls.is_empty() && (h.radio.data[i] >= 2 || (c.inside && wb.radio.data[c.b as usize] >= 1)) {
-        return Some("rescue");
-    }
-    None
-}
-
 /// `AI.decide` for one resident.
 fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally) -> Result<()> {
     let tick = r.snap.sim.tick;
@@ -608,16 +583,43 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
         t.isolated += 1;
         return Ok(());
     }
-    // raids, enclaves, intents and scouts hold someone to what they set out to do: C4d.2
-    if let Some(gr) = group_of(r, w, i) {
-        if gr.kind != "family" && gr.kind != "band" {
-            *t.deferred.entry("groups").or_insert(0) += 1;
-            return Ok(());
+    // a raid leader on the road keeps going unless the dead are right there
+    {
+        let s = &r.snap.sim;
+        let h = &s.H;
+        if h.group.data[i] >= 0 && h.action.data[i] == A_RAID && s.threat.data[i] < 1.0 {
+            let lead = group_of(r, w, i).is_some_and(|gr| {
+                gr.kind == "raid" && gr.leader == i as i64 && (h.moving.data[i] || h.mode.data[i] == M_VEHICLE)
+            });
+            if lead {
+                let h = &mut r.snap.sim.H;
+                h.decide_now.data[i] = false;
+                h.next_decide.data[i] = (tick + 12) as i32;
+                t.on_a_raid += 1;
+                return Ok(());
+            }
         }
     }
-    if w.intents.contains(&(i as i64)) {
-        *t.deferred.entry("intents").or_insert(0) += 1;
-        return Ok(());
+    // someone fetching for others keeps going unless the dead are right there (intents steer
+    // them); a scout stays on what they went out for, stopped or not
+    if let Some(e) = r.snap.sim.intents.of.0.iter().find(|(k, _)| *k == i as i64).map(|x| &x.1) {
+        let s = &r.snap.sim;
+        let h = &s.H;
+        let calm = s.threat.data[i] < 1.0;
+        let next = if calm && (h.moving.data[i] || h.mode.data[i] == M_VEHICLE) {
+            Some(12)
+        } else if calm && e.walk {
+            Some(6)
+        } else {
+            None
+        };
+        if let Some(k) = next {
+            let h = &mut r.snap.sim.H;
+            h.decide_now.data[i] = false;
+            h.next_decide.data[i] = (tick + k) as i32;
+            t.on_an_errand += 1;
+            return Ok(());
+        }
     }
     // a follower with nothing threatening them just keeps following
     {
@@ -654,11 +656,6 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
         perf(r, "sticky");
         return Ok(());
     }
-    let c = context(r, w, i);
-    if let Some(f) = later(r, w, &c, i) {
-        *t.deferred.entry(f).or_insert(0) += 1;
-        return Ok(());
-    }
     let now = r.snap.sim.H.decide_now.data[i];
     if now {
         t.full_now += 1;
@@ -670,6 +667,7 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     r.snap.sim.ai.last_b.data[i] = r.snap.sim.H.b.data[i];
     r.snap.sim.ai.last_bucket.data[i] = bucket as i8;
     arm(r, g, i, t)?;
+    let c = context(r, w, i);
     let mut opts = options(r, w, &c, i)?;
     r.snap.sim.H.decide_now.data[i] = false;
     if opts.is_empty() {
@@ -684,6 +682,27 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     for o in &mut opts {
         if o.a == inc && (o.t.lazy() || o.t.b() < 0 || o.t.b() == inc_t) {
             o.s *= bonus;
+        }
+    }
+    // out on a clearing party: they came to fight, unless the crowd is far bigger than they
+    // bargained for
+    if let Some(gr) = group_of(r, w, i) {
+        if gr.kind == "raid" && gr.mission == "clear" && c.close > 0 && c.close < 4 * (gr.members.len().max(1) as i64) {
+            let h = &r.snap.sim.H;
+            let fight = h.gun.data[i] > 0 && h.ammo.data[i] > 0 || h.melee.data[i] >= 4.0;
+            for o in &mut opts {
+                o.s *= match o.a {
+                    A_FIGHT => 2.5,
+                    A_FLEE => 0.5,
+                    _ => 1.0,
+                };
+                if o.a == A_FIGHT {
+                    o.req *= 0.7;
+                }
+            }
+            if fight && !opts.iter().any(|o| o.a == A_FIGHT) {
+                opts.push(Opt { a: A_FIGHT, s: 6.0, req: 3.5, t: Tgt::None });
+            }
         }
     }
     let mut avail: Vec<Opt> = opts.iter().copied().filter(|o| o.req <= ne + 1e-6).collect();
@@ -856,7 +875,7 @@ fn quiet(r: &Run, w: &World, g: &mut Generator, i: usize) -> Result<bool> {
     Ok(g.random() < 0.67)
 }
 
-/// `AI.context` (groups are C4d.2: nobody deciding here is in one).
+/// `AI.context`
 fn context(r: &Run, w: &World, i: usize) -> Ctx {
     let s = &r.snap.sim;
     let h = &s.H;
@@ -908,6 +927,8 @@ fn context(r: &Run, w: &World, i: usize) -> Ctx {
         leader: grp.is_none_or(|g| g.leader == i as i64),
         gsize: grp.map_or(1, |g| g.members.len()),
         gquiet: grp.is_some_and(|g| g.quiet),
+        in_enclave: grp.is_some_and(|g| g.kind == "enclave"),
+        gbase: grp.map_or(-1, |g| g.base_b),
         b,
         inside,
         btype,
@@ -1116,7 +1137,7 @@ fn settle(r: &Run, w: &mut World, c: &Ctx, i: usize, opts: Vec<Opt>, may_wait: b
     let wait = r.cfg.f("mind.wait_out")?;
     let n = f64::from(ai.scare_n.data[i].max(1));
     let mut left = if tick - i64::from(ai.left_t.data[i]) < s.ticks_per_day / 2 { ai.left_b.data[i] } else { -1 };
-    if left >= 0 && left == c.home {
+    if left >= 0 && (left == c.home || (c.gleader >= 0 && i64::from(left) == c.gbase)) {
         left = -1;
     }
     let mut out = Vec::with_capacity(opts.len() + 1);
@@ -1297,6 +1318,70 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
     let kills = ftf(h.recent_kills.data[i]);
     let age = i64::from(h.age.data[i]);
 
+    // -------------------------------------------- bitten, and knowing what it means
+    if h.knows_bitten.data[i] && h.infected.data[i] && bite_is_fatal_known(r, w, i) {
+        let comp = ftf(h.compassion.data[i]);
+        // facing it takes nerve; most people tell themselves it's just a bite
+        let seen = if s.alert_tick >= 0 {
+            1.0 + ((tick - s.alert_tick) as f64 / s.ticks_per_day as f64).min(2.0)
+        } else {
+            1.0
+        };
+        add(A_ISOLATE, 1.4 * comp / 5.0 * (1.0 + ftf(h.medical.data[i]) / 5.0) * seen, 4.5, Tgt::None);
+        if !s.actions.concealed.data[i] {
+            add(A_CONCEAL, 2.4 * (11.0 - comp) / 5.0 * (1.0 + ftf(h.fear.data[i]) / 10.0), 0.0, Tgt::None);
+        }
+        if c.gleader >= 0 && c.gsize > 1 && !s.actions.confessed.data[i] {
+            let tl = if !c.leader { trust(r, w, i, c.gleader as usize)? } else { 6.0 };
+            add(A_CONFESS, 1.4 * tl / 5.0, 0.0, Tgt::None);
+        }
+    }
+    // a bite they think is only a bite; or sitting with someone who has one (know.py)
+    if w.know_on {
+        if w.shrugged.contains(&(i as i64)) {
+            bite_options(r, w, c, i, &mut add)?;
+        } else if sitting(r, i) {
+            add(A_STAY, 8.0, 0.0, Tgt::None);
+        }
+    }
+    // -------------------------------------------- in a vehicle
+    if h.mode.data[i] == M_VEHICLE {
+        let v = h.veh.data[i] as usize;
+        let stuck_v = i64::from(s.V.stuck.data[v]);
+        let thirst = ftf(h.thirst.data[i]) + ftf(h.hunger.data[i]) * 0.3;
+        if stuck_v >= 2 {
+            add(
+                A_WAIT_CAR,
+                3.0 * (1.0 - stuck_v as f64 / 40.0).max(0.15) * if c.close == 0 { 1.3 } else { 0.4 },
+                0.0,
+                Tgt::None,
+            );
+            if [V_PICKUP, V_SEMI].contains(&s.V.kind.data[v])
+                && h.driving.data[i] >= 6.0
+                && tick - i64::from(s.actions.offroad_tick.data[i]) > s.ticks_per_day / 2
+            {
+                add(A_OFFROAD, 2.2 * ftf(h.driving.data[i]) / 6.0 * (1.0 + stuck_v as f64 / 10.0), 3.5, Tgt::None);
+            }
+            add(
+                A_ABANDON_CAR,
+                0.4 + stuck_v as f64 / 30.0 + c.close as f64 * 3.0 + c.near as f64 * 0.15 + thirst * 4.0,
+                (2.0 - thirst).max(0.0),
+                Tgt::None,
+            );
+        } else {
+            add(A_WAIT_CAR, 3.0, 0.0, Tgt::None);
+            // a jam that creeps along never counts as stuck, but nobody sits in one until they die of thirst
+            if thirst > 0.75 {
+                add(A_ABANDON_CAR, 0.4 + thirst * 4.0, (2.0 - thirst).max(0.0), Tgt::None);
+            }
+        }
+        // a car that is moving just drives on; bailing out is for a car going nowhere
+        if c.close > 0 && (stuck_v >= 1 || s.V.speed.data[v] < 2.0) {
+            add(A_FLEE, 3.0 + c.close as f64, 1.5, Tgt::None);
+        }
+        drop(add);
+        return Ok(opts);
+    }
     // -------------------------------------------- follower in a group
     if c.gleader >= 0 && !c.leader {
         let l = c.gleader as usize;
@@ -1389,6 +1474,10 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
                 Tgt::None,
             );
         }
+        let bunker = if c.inside { wb.child.data[c.b as usize] } else { -1 };
+        if bunker >= 0 && w.on_floor(c.b, 0) == 0 {
+            add(A_BUNKER, 3.0 * bravado * (1.4 - nerve / 15.0), 1.5, Tgt::B(bunker));
+        }
         // help others get out
         if c.inside {
             let vuln = vulnerable(r, w, i).len();
@@ -1415,9 +1504,15 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
         }
         let sound = if h.knows_sound_rule.data[i] { 1.5 } else { 1.0 };
         add(A_HIDE, 3.0 * (1.0 + (6.0 - ne).max(0.0) / 4.0) * bravado * sound, 1.0, Tgt::None);
+        if wb.child.data[bu] >= 0 && w.on_floor(c.b, 0) == 0 {
+            add(A_BUNKER, 3.5 * bravado, 1.5, Tgt::B(wb.child.data[bu]));
+        }
         let hp_frac = ftf(s.b_hp.data[bu]) / ftf(wb.hp.data[bu]).max(1.0);
         if c.pressure as f64 > ftf(wb.hold.data[bu]) * 0.6 || hp_frac < 0.4 {
             add(A_FLEE, 2.5 * (0.5 + fit / 10.0) * (1.6 - hp_frac), 4.0, Tgt::None);
+        }
+        if h.knows_sound_rule.data[i] && h.survival.data[i] >= 4.0 && c.pressure < 30 {
+            add(A_LURE, 3.5 * ftf(h.survival.data[i]) / 6.0, 4.0, Tgt::None);
         }
     }
     // -------------------------------------------- calm, planning
@@ -1426,6 +1521,7 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
         let mut sc = 3.0 * (1.0 + (5.0 - ne).max(0.0) / 5.0);
         sc *= if c.food_days > 3.0 && c.water_days > 2.0 { 1.3 } else { 0.35 };
         sc *= if c.at_home { 1.35 } else { 1.0 };
+        sc *= if c.in_enclave && (i64::from(c.b) == c.gbase || !w.rule_on) { 1.5 } else { 1.0 };
         sc *= bravado;
         if c.at_home && c.family_apart && c.days < 3.0 {
             sc *= 1.6;
@@ -1442,7 +1538,14 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
         }
         add(A_STAY, sc, 0.0, Tgt::None);
         let move_below = r.cfg.f("shelter.move_below")?;
-        if w.shelter_on && q < move_below && c.close == 0 && c.pressure == 0 && c.z_bld == 0 && age >= 13 {
+        if w.shelter_on
+            && q < move_below
+            && c.close == 0
+            && c.pressure == 0
+            && c.z_bld == 0
+            && !c.in_enclave
+            && age >= 13
+        {
             let sc = 4.0 * (move_below - q) / move_below * if c.night { 0.5 } else { 1.0 };
             add(A_SEEK_SAFE, sc, req_out - 0.5, Tgt::Shelter);
         }
@@ -1462,9 +1565,14 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
     }
     // where the broadcast said to go, as they heard it
     refuge_options(r, w, c, i, req_out, &mut add)?;
+    // an enclave's leader away from it heads back to their people (rule.py)
+    if c.in_enclave && c.leader && c.gbase >= 0 && i64::from(c.b) != c.gbase && w.rule_on {
+        add(A_SEEK_SAFE, 8.0 * if c.danger < 3.0 { 1.0 } else { 0.5 }, req_out - 1.0, Tgt::B(c.gbase as i32));
+    }
     // all clear: home, if it is still standing and empty of the dead
     if s.recovery.on_tick >= 0
         && c.home >= 0
+        && !(c.in_enclave && c.leader)
         && !c.at_home
         && !s.b_breached.data[c.home as usize]
         && s.z_in_b.data[c.home as usize] == 0
@@ -1502,10 +1610,22 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
             sc *= 0.5;
         }
         add(A_EVACUATE, sc, req_out, Tgt::None);
-    } else if leave_ok && c.days >= 4.0 && s.line_open_heard.data[i] && !s.traffic.cordon && !h.patient.data[i] {
+    } else if leave_ok
+        && c.days >= 4.0
+        && s.line_open_heard.data[i]
+        && !s.traffic.cordon
+        && !h.patient.data[i]
+        && !(c.in_enclave && c.leader)
+    {
         let mut sc = 2.4 * (1.0 + c.danger * 0.2) * if has_car { 1.3 } else { 0.5 + fit / 12.0 };
         sc *= (1.0 - ftf(h.attachment.data[i]) / 12.0).max(0.1);
-        sc *= if c.food_days < 3.0 || c.water_days < 2.0 { 1.4 } else { 1.0 };
+        sc *= if c.food_days < 3.0 || c.water_days < 2.0 {
+            1.4
+        } else if c.in_enclave {
+            0.8
+        } else {
+            1.0
+        };
         sc *= if age > 70 { 0.4 } else { 1.0 };
         sc *= if s.recovery.on_tick >= 0 { 0.15 } else { 1.0 };
         if c.inside && c.food_days >= 10.0 && (c.water_ok || c.water_days >= 5.0) && c.danger < 1.0 && c.btype != B_SHED
@@ -1544,12 +1664,12 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
     }
     // my own stronghold: the shop with a bunker under it, the prepper's farm
     let sh = stronghold_of(r, i);
-    if sh >= 0 && sh != c.b {
+    if sh >= 0 && sh != c.b && !c.in_enclave {
         let sc = 3.2 * (0.5 + nerve / 10.0) * if c.danger >= 1.0 { 1.3 } else { 1.0 };
         add(A_SEEK_SAFE, sc, req_out - 1.0, Tgt::B(sh));
     }
     // safe places heard about
-    if c.days >= 1.0 {
+    if !c.in_enclave && c.days >= 1.0 {
         let (tgt, appeal) = best_safe_place(r, w, i);
         if tgt >= 0 && tgt != c.b {
             let alone = if c.gsize <= 1 && c.people_here <= 1 { 1.0 } else { 0.0 };
@@ -1557,7 +1677,7 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
         }
     }
     // leave town for the country
-    if !c.rural && c.days >= 0.5 {
+    if !c.rural && c.days >= 0.5 && !c.in_enclave {
         let mut sc = 2.2 * (1.0 + (ftf(h.survival.data[i]) + ftf(h.farming.data[i])) / 10.0) * (1.0 + c.danger * 0.35);
         sc *= if c.night && h.knows_sound_rule.data[i] { 1.4 } else { 1.0 };
         sc *= if need > 0.3 { 1.5 } else { 1.0 };
@@ -1600,6 +1720,17 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
                 add(A_HARVEST, sc, 4.0, Tgt::None);
             }
         }
+    }
+    // deputies: man the roadblocks
+    if h.job.data[i] == J_DEPUTY && roadblock_needs_staff(r) && c.days < 3.0 {
+        let post = roadblock_post(r);
+        add(A_GUARD, 4.5 * (0.5 + nerve / 10.0) * if c.child_apart { 0.5 } else { 1.0 }, 4.0, Tgt::B(post as i32));
+    }
+    // someone called for help on the radio
+    if let Some((caller, tb)) = help_call_for(r, w, i)? {
+        let tr = trust(r, w, i, caller as usize)?;
+        let sc = 1.8 * ftf(h.compassion.data[i]) / 5.0 * (0.4 + tr / 5.0);
+        add(A_RESCUE, sc, 5.0, Tgt::B(tb as i32));
     }
     drop(add);
     if w.mind_on {
@@ -2056,6 +2187,21 @@ fn travel(
     night_walk: bool,
     t: &mut Tally,
 ) -> Result<()> {
+    travel_x(r, w, i, dest, drive_ok, night_walk, false, t)
+}
+
+/// [`travel`], `alone` (nobody they lead comes along: an errand's runner).
+#[allow(clippy::too_many_arguments)]
+fn travel_x(
+    r: &mut Run,
+    w: &mut World,
+    i: usize,
+    dest: Dest,
+    drive_ok: bool,
+    night_walk: bool,
+    alone: bool,
+    t: &mut Tally,
+) -> Result<()> {
     let tick = r.snap.sim.tick;
     let (b0, mode) = (r.snap.sim.H.b.data[i], r.snap.sim.H.mode.data[i]);
     if let Dest::B(b) = dest {
@@ -2078,11 +2224,32 @@ fn travel(
             Dest::Xy(x, y) => (x, y, -1),
         }
     };
+    // already in a car: change where it is going (the traffic stage routes it again)
+    if mode == M_VEHICLE {
+        let v = r.snap.sim.H.veh.data[i] as usize;
+        let exit = if let Dest::Exit(k) = dest { k as i32 } else { -1 };
+        let db = if dest_b < 0 && exit < 0 {
+            r.b_tree.as_ref().expect("b_tree").query([tx, ty], 1, f64::INFINITY)[0].1 as i32
+        } else {
+            dest_b
+        };
+        let s = &mut r.snap.sim;
+        s.V.dest_b.data[v] = db;
+        s.V.dest_exit.data[v] = exit;
+        match s.V.route.0.iter_mut().find(|(k, _)| *k == v as i64) {
+            Some(x) => x.1.clear(),
+            None => s.V.route.0.push((v as i64, Default::default())),
+        }
+        s.H.moving.data[i] = true;
+        t.rerouted += 1;
+        return Ok(());
+    }
     let s = &r.snap.sim;
     let h = &s.H;
     let wb = &s.world.b;
     let dist = (tx - ftf(h.x.data[i])).hypot(ty - ftf(h.y.data[i]));
-    let followers = followers_here(r, w, i);
+    let followers = if alone { vec![] } else { followers_here(r, w, i) };
+    let no_engines = group_of(r, w, i).is_some_and(|gr| gr.no_engines);
     if mode == M_INSIDE && b0 >= 0 && (s.z_in_b.data[b0 as usize] > 0 || s.b_pressure.data[b0 as usize] > 0) {
         // the dead inside or at the doors: getting out is a fight (combat), not ported yet
         let h = &mut r.snap.sim.H;
@@ -2098,6 +2265,7 @@ fn travel(
     let mut car = None;
     if mode == M_INSIDE
         && drive_ok
+        && !no_engines
         && !island
         && dist > 1500.0
         && !recent_jam
@@ -2345,7 +2513,11 @@ fn start(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, a: i8, tgt: i3
         }
         A_FLEE => {
             r.snap.sim.actions.fled_tick.data[i] = tick as i32;
-            flee(r, w, g, i, t)?;
+            if mode == M_VEHICLE {
+                abandon(r, w, g, i, t)?;
+            } else {
+                flee(r, w, g, i, t)?;
+            }
         }
         A_APPROACH => approach(r, w, g, i, t)?,
         A_HELP => help(r, w, g, i, t)?,
@@ -2354,9 +2526,55 @@ fn start(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, a: i8, tgt: i3
             r.snap.sim.actions.tow.data[i] = -1;
             t.left_group += 1;
         }
-        A_SCAVENGE | A_SEEK_MEDICAL | A_SEEK_SAFE | A_GO_RURAL | A_JOIN if tgt >= 0 => {
+        A_SCAVENGE if tgt >= 0 && food_run(r, w, i, tgt, t)? => {}
+        A_SCAVENGE | A_SEEK_MEDICAL | A_SEEK_SAFE | A_GO_RURAL | A_JOIN | A_RESCUE | A_ERRAND | A_RAID if tgt >= 0 => {
             travel(r, w, i, Dest::B(tgt), true, a == A_GO_RURAL, t)?;
         }
+        A_GUARD if tgt >= 0 => {
+            let (x, y) = post_xy(r, g, tgt as usize)?;
+            travel(r, w, i, Dest::Xy(x, y), true, false, t)?;
+        }
+        A_LURE => lure(r, g, i)?,
+        A_BUNKER => bunker(r, w, g, i, tgt)?,
+        A_OFFROAD => {
+            r.snap.sim.actions.offroad_tick.data[i] = tick as i32;
+            let v = r.snap.sim.H.veh.data[i];
+            if v >= 0 && !start_offroad(r, w, v as usize) {
+                r.snap.sim.H.action.data[i] = A_WAIT_CAR;
+            }
+        }
+        A_ABANDON_CAR => abandon(r, w, g, i, t)?,
+        A_WAIT_CAR => {
+            let v = r.snap.sim.H.veh.data[i];
+            let s = &mut r.snap.sim;
+            if v >= 0 {
+                let v = v as usize;
+                if s.H.knows_sound_rule.data[i] && s.V.engine.data[v] && s.V.stuck.data[v] > 3 {
+                    s.V.engine.data[v] = false;
+                }
+            }
+        }
+        A_ISOLATE => {
+            if prev != A_ISOLATE {
+                isolate(r, w, i)?;
+            }
+        }
+        A_CONCEAL => {
+            if !r.snap.sim.actions.concealed.data[i] {
+                r.snap.sim.actions.concealed.data[i] = true;
+                r.log(Ev::new("conceal").i("a", i as i64));
+            }
+            // ...and carry on as before: with the group, or wherever they were
+            let follower = group_of(r, w, i).is_some_and(|gr| gr.leader != i as i64);
+            r.snap.sim.H.action.data[i] = if follower {
+                A_FOLLOW
+            } else if prev != A_CONCEAL {
+                prev
+            } else {
+                A_STAY
+            };
+        }
+        A_CONFESS => confess(r, w, g, i, t)?,
         _ => {}
     }
     Ok(())
@@ -2580,7 +2798,13 @@ fn log_decision(
             crate::init::py::py_round(ftf(h.thirst.data[i]), 1),
             crate::init::py::py_round(ftf(h.injury.data[i]), 1),
             fam,
-            0,
+            match (c.gleader >= 0, c.in_enclave, c.leader) {
+                (false, _, _) => 0,
+                (true, true, true) => 4,
+                (true, true, false) => 3,
+                (true, false, true) => 2,
+                (true, false, false) => 1,
+            },
             c.people_here,
             i64::from(c.night),
             i64::from(h.knows_sound_rule.data[i]),
@@ -2944,4 +3168,656 @@ fn followers_here(r: &Run, w: &World, i: usize) -> Vec<usize> {
         }
     }
     out
+}
+
+// ------------------------------------------------------------------ C4d.2: bites
+
+/// `Sim.bite_is_fatal_known`: does this person know that a bite means you turn?
+fn bite_is_fatal_known(r: &Run, w: &World, i: usize) -> bool {
+    let s = &r.snap.sim;
+    if w.know_on {
+        return s.know.level.data[i] >= 2 && !s.know.fight_only.data[i];
+    }
+    s.saw_turn.data[i] || (s.alert_tick >= 0 && s.tick - s.alert_tick > 6)
+}
+
+/// `Know.bite_options`: what someone does with a bite they think is only a bite.
+fn bite_options(r: &Run, w: &World, c: &Ctx, i: usize, add: &mut dyn FnMut(i8, f64, f64, Tgt)) -> Result<()> {
+    let s = &r.snap.sim;
+    let h = &s.H;
+    let home_ok = |b: i32| b >= 0 && !s.b_breached.data[b as usize] && s.z_in_b.data[b as usize] == 0;
+    if s.know.fever.0.contains(&(i as i64)) {
+        if c.inside {
+            add(A_STAY, 9.0, 0.0, Tgt::None); // lie down, it'll pass
+        } else if home_ok(c.home) {
+            add(A_SEEK_SAFE, 7.0, 0.5, Tgt::B(c.home)); // get home to bed
+        }
+        return Ok(());
+    }
+    let t0 = s.know.shrugged.0.iter().find(|(k, _)| *k == i as i64).map_or(-1, |x| x.1);
+    if i64::from(s.last_treated.data[i]) < t0 && !(c.inside && medic_present(r, w, c.b, i)) {
+        let sc = r.cfg.f("know.bite_medical")? * (1.2 - ftf(h.independence.data[i]) / 12.0);
+        add(A_SEEK_MEDICAL, sc, 1.0, Tgt::Medical);
+    }
+    if !c.at_home && home_ok(c.home) {
+        let sc = r.cfg.f("know.bite_home")? * (0.5 + ftf(h.attachment.data[i]) / 10.0);
+        add(A_SEEK_SAFE, sc, 1.0, Tgt::B(c.home));
+    }
+    Ok(())
+}
+
+/// `Know.sitting`: sitting with someone who has the fever, in the same building.
+fn sitting(r: &Run, i: usize) -> bool {
+    let s = &r.snap.sim;
+    let h = &s.H;
+    let p = s.know.carer.0.iter().find(|(k, _)| *k == i as i64).map_or(-1, |x| x.1);
+    p >= 0 && h.alive.data[p as usize] && h.b.data[p as usize] >= 0 && h.b.data[p as usize] == h.b.data[i]
+}
+
+/// `Actions.start(A_ISOLATE)`: shut themselves away, telling those around them.
+fn isolate(r: &mut Run, w: &World, i: usize) -> Result<()> {
+    r.snap.sim.actions.isolated.data[i] = true;
+    let b = r.snap.sim.H.b.data[i];
+    let here: Vec<usize> = if b >= 0 { w.people_in_now(r, b) } else { vec![] };
+    let mut ev = Ev::new("isolate").i("a", i as i64).i("bld", i64::from(b));
+    if b >= 0 {
+        let told: Vec<i64> = here.iter().take(12).map(|&p| p as i64).collect();
+        ev = ev.raw("told", serde_json::json!(told).to_string());
+    }
+    r.log(ev);
+    for p in here {
+        if p != i {
+            super::undead::trust_adjust(r, p as i64, i as i64, 1.0, "honest about the bite")?;
+        }
+    }
+    Ok(())
+}
+
+/// `Actions._confess`: tell the group about the bite; the group's answer stands.
+fn confess(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally) -> Result<()> {
+    let Some(gr) = group_of(r, w, i).cloned() else {
+        return start(r, w, g, i, A_ISOLATE, -1, t);
+    };
+    {
+        let a = &mut r.snap.sim.actions;
+        a.confessed.data[i] = true;
+        a.concealed.data[i] = false;
+    }
+    let h = &r.snap.sim.H;
+    let l = if gr.leader != i as i64 {
+        gr.leader as usize
+    } else {
+        let mut best: Option<usize> = None;
+        for &m in &gr.members {
+            let m = m as usize;
+            if m != i && best.is_none_or(|b| h.leadership.data[m] > h.leadership.data[b]) {
+                best = Some(m);
+            }
+        }
+        best.unwrap_or(i)
+    };
+    r.log(Ev::new("confess").i("a", i as i64).i("b", l as i64).i("g", gr.gid));
+    let kept = l == i || r.snap.sim.H.compassion.data[l] >= 4.5 || trust(r, w, l, i)? >= 6.0;
+    if kept {
+        for &m in &gr.members {
+            if m != i as i64 {
+                super::undead::trust_adjust(r, m, i as i64, 1.0, "told us")?;
+            }
+        }
+        if r.snap.sim.H.mode.data[i] == M_INSIDE && r.snap.sim.H.b.data[i] >= 0 {
+            lock_away(r, i, l);
+        } else {
+            // in a car or on foot there is no door to lock: it waits for the next building
+            r.snap.sim.actions.lock_on_arrival.data[i] = true;
+            r.snap.sim.H.action.data[i] = if gr.leader != i as i64 { A_FOLLOW } else { A_STAY };
+        }
+    } else {
+        leave_group(r, w, i, false, "sent away after a bite")?;
+        r.log(Ev::new("exiled").i("a", i as i64).i("b", l as i64));
+        if r.snap.sim.H.mode.data[i] == M_INSIDE {
+            let dest = nearest_shelter(r, w, i, true)?;
+            if dest >= 0 {
+                travel(r, w, i, Dest::B(dest), true, false, t)?;
+            }
+        }
+        r.snap.sim.H.action.data[i] = A_STAY;
+    }
+    Ok(())
+}
+
+/// `Actions.lock_away`: shut a bitten person in a room of the building they are in.
+fn lock_away(r: &mut Run, i: usize, by: usize) {
+    let s = &mut r.snap.sim;
+    s.actions.lock_on_arrival.data[i] = false;
+    if s.actions.isolated.data[i] {
+        return;
+    }
+    s.actions.isolated.data[i] = true;
+    s.H.action.data[i] = A_ISOLATE;
+    let b = s.H.b.data[i];
+    r.log(Ev::new("locked_away").i("a", i as i64).i("b", by as i64).i("bld", i64::from(b)));
+}
+
+// ------------------------------------------------------------------ C4d.2: cars on the road
+
+/// `Traffic.leave_vehicle`: `p` gets out of `v` where it stands.
+fn leave_vehicle(r: &mut Run, g: &mut Generator, p: usize, v: usize) -> Result<()> {
+    let s = &mut r.snap.sim;
+    let mut empty = false;
+    if let Some(k) = s.V.occ.0.iter().position(|(k, _)| *k == v as i64) {
+        let occ = &mut s.V.occ.0[k].1;
+        if let Some(j) = occ.iter().position(|&q| q == p as i64) {
+            occ.remove(j);
+        }
+        if occ.is_empty() {
+            s.V.occ.0.remove(k);
+            empty = true;
+        }
+    } else {
+        empty = true;
+    }
+    s.H.veh.data[p] = -1;
+    s.H.mode.data[p] = M_WALK;
+    s.H.x.data[p] = s.V.x.data[v];
+    s.H.y.data[p] = s.V.y.data[v];
+    if empty {
+        let st = s.V.state.data[v];
+        if st == V_MOVING || st == V_STUCK {
+            s.V.state.data[v] = V_ABANDONED;
+            s.V.engine.data[v] = g.random() < 0.3; // some leave it running
+            s.V.speed.data[v] = 0.0;
+        }
+        if s.V.state.data[v] == V_OFFROAD {
+            s.V.state.data[v] = V_ABANDONED;
+        }
+        s.traffic.active.0.retain(|&x| x != v as i64);
+    }
+    Ok(())
+}
+
+/// `Actions._abandon`: everyone out of the car, and on foot to the nearest shelter away from
+/// the dead (the group's own walk with the driver; anyone else thinks for themselves).
+fn abandon(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally) -> Result<()> {
+    let v = r.snap.sim.H.veh.data[i];
+    if v < 0 {
+        return Ok(());
+    }
+    let v = v as usize;
+    let occ: Vec<usize> = r
+        .snap
+        .sim
+        .V
+        .occ
+        .0
+        .iter()
+        .find(|(k, _)| *k == v as i64)
+        .map(|x| x.1.iter().map(|&p| p as usize).collect())
+        .unwrap_or_default();
+    let tick = r.snap.sim.tick;
+    for &p in &occ {
+        leave_vehicle(r, g, p, v)?;
+        r.snap.sim.actions.abandon_tick.data[p] = tick as i32;
+    }
+    {
+        let h = &r.snap.sim.H;
+        let (x, y) = (crate::init::py::py_round(ftf(h.x.data[i]), 0), crate::init::py::py_round(ftf(h.y.data[i]), 0));
+        r.log(
+            Ev::new("abandon_car")
+                .i("a", i as i64)
+                .i("v", v as i64)
+                .i("n", occ.len() as i64)
+                .i("x", x as i64)
+                .i("y", y as i64),
+        );
+    }
+    let followers: Vec<usize> = occ.iter().copied().filter(|&p| p != i && r.snap.sim.H.alive.data[p]).collect();
+    for &f in &followers {
+        let same = {
+            let h = &r.snap.sim.H;
+            h.group.data[f] >= 0 && h.group.data[f] == h.group.data[i]
+        };
+        if same {
+            r.snap.sim.actions.tow.data[f] = i as i32;
+        } else {
+            r.snap.sim.H.decide_now.data[f] = true;
+        }
+    }
+    let dest = nearest_shelter(r, w, i, true)?;
+    if dest >= 0 {
+        walk_to(r, i, dest)?;
+        for &f in &followers {
+            if r.snap.sim.actions.tow.data[f] == i as i32 {
+                r.snap.sim.H.mode.data[f] = M_WALK;
+                r.snap.sim.H.moving.data[f] = true;
+            }
+        }
+        t.departed += 1;
+    }
+    r.snap.sim.H.decide_now.data[i] = false;
+    Ok(())
+}
+
+/// `Actions._walk` for someone already outside: a pending walk to building `b` (movement plans
+/// the route).
+fn walk_to(r: &mut Run, i: usize, b: i32) -> Result<()> {
+    let speed = walk_speed(r, i)?;
+    let s = &mut r.snap.sim;
+    let (tx, ty) = (s.world.b.x.data[b as usize], s.world.b.y.data[b as usize]);
+    let h = &mut s.H;
+    h.dest_x.data[i] = tx;
+    h.dest_y.data[i] = ty;
+    h.target_b.data[i] = b;
+    h.mode.data[i] = M_WALK;
+    h.moving.data[i] = true;
+    h.b.data[i] = -1;
+    h.speed.data[i] = speed as f32;
+    s.H.path.0.retain(|(k, _)| *k != i as i64);
+    Ok(())
+}
+
+/// `World.water_at` for one point.
+fn water_at(r: &Run, x: f64, y: f64) -> bool {
+    let w = &r.snap.sim.world;
+    let wc = crate::geo::map::water_cell(w);
+    let ix = ((x / wc) as i64).clamp(0, w.nx - 1) as usize;
+    let iy = ((y / wc) as i64).clamp(0, w.ny - 1) as usize;
+    w.water.data[iy * w.water.shape[1] + ix]
+}
+
+/// `World.line_crosses_water` (a point every 25 m)
+fn line_crosses_water(r: &Run, x0: f64, y0: f64, x1: f64, y1: f64) -> bool {
+    let d = (x1 - x0).hypot(y1 - y0);
+    let n = ((d / 25.0) as usize).max(2);
+    (0..n).any(|k| {
+        let t = k as f64 / (n - 1) as f64;
+        water_at(r, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+    })
+}
+
+/// `Traffic.start_offroad`: across the fields to a quieter road (a pickup or a truck).
+fn start_offroad(r: &mut Run, w: &mut World, v: usize) -> bool {
+    let e = r.snap.sim.V.edge.data[v];
+    if e < 0 {
+        return false;
+    }
+    if w.roads.is_none() {
+        let wd = &r.snap.sim.world;
+        let tree = crate::geo::kdtree::KdTree::new(
+            wd.node_x.data.iter().zip(&wd.node_y.data).map(|(&a, &b)| [f64::from(a), f64::from(b)]).collect(),
+        );
+        let (order, ptr) = crate::geo::derived::out_edges(&wd.e_u.data, wd.node_x.data.len());
+        w.roads = Some((tree, order, ptr));
+    }
+    let (tree, order, ptr) = w.roads.as_ref().unwrap();
+    let s = &r.snap.sim;
+    let wd = &s.world;
+    let n_nodes = wd.node_x.data.len();
+    let (x, y) = (ftf(s.V.x.data[v]), ftf(s.V.y.data[v]));
+    let mut best: Option<(usize, f64)> = None;
+    for (dist, k) in tree.query([x, y], 60, 3000.0) {
+        if !dist.is_finite() || dist < 300.0 || k >= n_nodes {
+            continue;
+        }
+        let outs = &order[ptr[k] as usize..ptr[k + 1] as usize];
+        if outs.iter().any(|&o| wd.e_class.data[o as usize] <= 1) {
+            continue; // stay off the highways
+        }
+        let load: usize =
+            outs.iter().map(|&o| s.traffic.q.0.iter().find(|(qe, _)| *qe == o).map_or(0, |x| x.1.len())).sum();
+        if load > 3 || line_crosses_water(r, x, y, ftf(wd.node_x.data[k]), ftf(wd.node_y.data[k])) {
+            continue;
+        }
+        let score = dist + load as f64 * 500.0;
+        if best.is_none_or(|(_, b)| score < b) {
+            best = Some((k, score));
+        }
+    }
+    let Some((k, _)) = best else { return false };
+    let (nx, ny) = (r.snap.sim.world.node_x.data[k], r.snap.sim.world.node_y.data[k]);
+    let s = &mut r.snap.sim;
+    if let Some(q) = s.traffic.q.0.iter_mut().find(|(qe, _)| *qe == i64::from(e)) {
+        if let Some(j) = q.1.iter().position(|&x| x == v as i64) {
+            q.1.remove(j);
+        }
+    }
+    s.V.edge.data[v] = -1;
+    s.V.state.data[v] = V_OFFROAD;
+    s.V.ox.data[v] = nx;
+    s.V.oy.data[v] = ny;
+    match s.V.route.0.iter_mut().find(|(k2, _)| *k2 == v as i64) {
+        Some(x) => x.1.clear(),
+        None => s.V.route.0.push((v as i64, Default::default())),
+    }
+    s.V.stuck.data[v] = 0;
+    let a = s.V.occ.0.iter().find(|(k2, _)| *k2 == v as i64).and_then(|x| x.1.first().copied()).unwrap_or(-1);
+    let rd = |f: f64| crate::init::py::py_round(f, 0) as i64;
+    r.log(
+        Ev::new("offroad")
+            .i("v", v as i64)
+            .i("a", a)
+            .i("x", rd(x))
+            .i("y", rd(y))
+            .i("to_x", rd(f64::from(nx)))
+            .i("to_y", rd(f64::from(ny))),
+    );
+    true
+}
+
+// ------------------------------------------------------------------ C4d.2: bunkers, lures
+
+/// `Actions._bunker`: down into the bunker under the building, with the followers here.
+fn bunker(r: &mut Run, w: &World, g: &mut Generator, i: usize, bunker: i32) -> Result<()> {
+    if bunker < 0 {
+        return Ok(());
+    }
+    let parent = r.snap.sim.world.b.parent.data[bunker as usize];
+    if r.snap.sim.H.b.data[i] != parent || w.on_floor(parent, 0) > 0 {
+        r.snap.sim.H.decide_now.data[i] = true;
+        return Ok(());
+    }
+    let followers = followers_here(r, w, i);
+    move_inside(r, g, i, bunker, 0)?;
+    for f in followers {
+        move_inside(r, g, f, bunker, 0)?;
+    }
+    r.log(Ev::new("bunker").i("a", i as i64).i("bld", i64::from(bunker)));
+    Ok(())
+}
+
+/// `Actions._lure`: tin cans thrown away from where the dead are coming from.
+fn lure(r: &mut Run, g: &mut Generator, i: usize) -> Result<()> {
+    let (b, x, y) = {
+        let h = &r.snap.sim.H;
+        (h.b.data[i], ftf(h.x.data[i]), ftf(h.y.data[i]))
+    };
+    let ang = match zombie_centroid(r, x, y, 600.0) {
+        None => g.uniform(0.0, 2.0 * std::f64::consts::PI)?,
+        Some((cx, cy)) => {
+            let jit = g.normal(0.0, 0.6)?;
+            let side = if g.integers(0, 2)? == 0 { -1.0 } else { 1.0 };
+            (y - cy).atan2(x - cx) + jit + std::f64::consts::FRAC_PI_2 * side
+        }
+    };
+    let (lx, ly) = (x + 380.0 * ang.cos(), y + 380.0 * ang.sin());
+    let tc = r.cfg.get("sound.tin_cans").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let (rng_m, loud) = (
+        tc.first().and_then(serde_json::Value::as_f64).unwrap_or(350.0),
+        tc.get(1).and_then(serde_json::Value::as_f64).unwrap_or(0.7),
+    );
+    let kind = super::emit::snd(r, "tin_cans");
+    super::field::emit(&mut r.snap.sim.sound, lx, ly, rng_m, loud, kind, -1);
+    let tick = r.snap.sim.tick;
+    r.snap.sim.noises.push((tick, lx, ly, kind, i as i64, i64::from(b)));
+    r.snap.sim.pending_lures.push((lx, ly));
+    let rd = |f: f64| crate::init::py::py_round(f, 0) as i64;
+    r.log(Ev::new("lure").i("a", i as i64).i("bld", i64::from(b)).i("x", rd(lx)).i("y", rd(ly)));
+    r.snap.sim.H.next_decide.data[i] = (tick + 2) as i32;
+    Ok(())
+}
+
+// ------------------------------------------------------------------ C4d.2: roadblocks, rescue
+
+/// `Sim.roadblock_needs_staff`
+fn roadblock_needs_staff(r: &Run) -> bool {
+    let s = &r.snap.sim;
+    !s.posts.is_empty() && !s.posts_overrun && s.posts.iter().any(|p| p.staff < 3)
+}
+
+/// `Sim.roadblock_post`: the post with the fewest on it (the first of equals).
+fn roadblock_post(r: &Run) -> usize {
+    let p = &r.snap.sim.posts;
+    (0..p.len()).fold(0, |b, k| if p[k].staff < p[b].staff { k } else { b })
+}
+
+/// `Sim.help_call_for`: a call for help on the radio this resident would answer (caller,
+/// building), if any: they hear it, have a car here, and it is recent, near enough, and from
+/// someone outside their group they trust enough (or they are that kind of person).
+fn help_call_for(r: &Run, w: &World, i: usize) -> Result<Option<(i64, i64)>> {
+    let s = &r.snap.sim;
+    if s.help_calls.is_empty() {
+        return Ok(None);
+    }
+    let h = &s.H;
+    let wb = &s.world.b;
+    let b = h.b.data[i];
+    if h.radio.data[i] < 2 && !(b >= 0 && wb.radio.data[b as usize] >= 1) {
+        return Ok(None);
+    }
+    if h.mode.data[i] != M_INSIDE || w.parked_vehicle(r, b, i).is_none() {
+        return Ok(None);
+    }
+    let gi = h.group.data[i];
+    let (xi, yi) = (h.x.data[i], h.y.data[i]);
+    let doubting = h.compassion.data[i] < 7.5;
+    // (Python bisects to the first call young enough when the list is in tick order: the same
+    // calls as skipping the old ones here)
+    for c in &s.help_calls {
+        if s.tick - c.tick > 24 {
+            continue;
+        }
+        let caller = c.caller;
+        if caller == i as i64 || (gi >= 0 && gi == h.group.data[caller as usize]) {
+            continue;
+        }
+        if doubting && trust(r, w, i, caller as usize)? < 3.5 {
+            continue;
+        }
+        let cb = c.b as usize;
+        if ftf(wb.x.data[cb] - xi).hypot(ftf(wb.y.data[cb] - yi)) > 20000.0 {
+            continue;
+        }
+        return Ok(Some((caller, c.b)));
+    }
+    Ok(None)
+}
+
+/// `Sim.post_xy`: somewhere at roadblock post `k`.
+fn post_xy(r: &Run, g: &mut Generator, k: usize) -> Result<(f64, f64)> {
+    let p = &r.snap.sim.posts[k];
+    let dx = g.uniform(-20.0, 20.0)?;
+    let dy = g.uniform(-20.0, 20.0)?;
+    Ok((p.x + dx, p.y + dy))
+}
+
+// ------------------------------------------------------------------ C4d.2: errands
+
+/// `ERRAND_DAYS`: an errand that takes longer than this is given up
+const ERRAND_DAYS: f64 = 1.5;
+
+/// `Actions._food_run`: a leader with their people around them in a shelter that is holding
+/// doesn't march everyone to the store: they go alone and bring it back (an errand), and the
+/// others mind the place. False if this is no such case: they go as they always did.
+fn food_run(r: &mut Run, w: &mut World, i: usize, src: i32, t: &mut Tally) -> Result<bool> {
+    if !r.cfg.get("humans.food_run_alone").and_then(serde_json::Value::as_bool).unwrap_or(false) {
+        return Ok(false);
+    }
+    let s = &r.snap.sim;
+    let h = &s.H;
+    let b = h.b.data[i];
+    if b < 0
+        || h.mode.data[i] != M_INSIDE
+        || s.b_breached.data[b as usize]
+        || s.z_in_b.data[b as usize] > 0
+        || s.intents.of.0.iter().any(|(k, _)| *k == i as i64)
+    {
+        return Ok(false);
+    }
+    let Some(gr) = group_of(r, w, i) else { return Ok(false) };
+    if gr.leader != i as i64 {
+        return Ok(false);
+    }
+    let ppl: Vec<usize> = w
+        .people_in_now(r, b)
+        .into_iter()
+        .filter(|&q| q != i && (h.group.data[q] == h.group.data[i] || h.hh.data[q] == h.hh.data[i]))
+        .collect();
+    // (Python counts 16 as grown; here, as for routines, an adult is 18: `pop::ADULT_AGE`)
+    if !ppl.iter().any(|&q| !h.dependent.data[q] && grown(h, q) && h.mobile.data[q]) {
+        return Ok(false); // nobody grown to leave the children with: they all go
+    }
+    let wb = &s.world.b;
+    let heads = (ppl.len() + 1) as f64;
+    let water_days = (ftf(wb.water.data[b as usize])
+        + ppl.iter().map(|&q| ftf(h.water.data[q])).sum::<f64>()
+        + ftf(h.water.data[i]))
+        / heads;
+    let food_days =
+        (ftf(wb.food.data[b as usize]) + ppl.iter().map(|&q| ftf(h.food.data[q])).sum::<f64>() + ftf(h.food.data[i]))
+            / heads;
+    let what = if !has_water(r, b as usize) && water_days < food_days { "water" } else { "food" };
+    let key = IntentsOfValKeyUnion::V0(what.to_string());
+    let busy = s.intents.busy.0.iter().any(|((bb, k), _)| *bb == i64::from(b) && *k == key);
+    if busy {
+        r.snap.sim.H.action.data[i] = A_STAY; // someone is already out for it
+        return Ok(true);
+    }
+    let mut src = src;
+    if what == "water" {
+        src = find_supplies(r, w, i, true, false);
+        if src < 0 || src == b {
+            return Ok(false);
+        }
+    }
+    let left = if what == "water" { water_days } else { food_days };
+    open_errand(r, w, i, what, b, src, &ppl, left, t)?;
+    Ok(true)
+}
+
+/// `Intents.open` for a food or water run.
+#[allow(clippy::too_many_arguments)]
+fn open_errand(
+    r: &mut Run,
+    w: &mut World,
+    p: usize,
+    what: &str,
+    base: i32,
+    src: i32,
+    for_people: &[usize],
+    left: f64,
+    t: &mut Tally,
+) -> Result<()> {
+    let tick = r.snap.sim.tick;
+    let sent_by = match group_of(r, w, p) {
+        Some(gr)
+            if gr.leader != p as i64
+                && r.snap.sim.H.b.data[gr.leader as usize] == base
+                && r.snap.sim.H.alive.data[gr.leader as usize] =>
+        {
+            gr.leader
+        }
+        _ => -1,
+    };
+    let fr: Vec<i64> = for_people.iter().filter(|&&q| q != p).map(|&q| q as i64).collect();
+    let tpd = r.snap.sim.ticks_per_day;
+    let it = &mut r.snap.sim.intents;
+    let id = it.next_id;
+    let key = IntentsOfValKeyUnion::V0(what.to_string());
+    let e = IntentsOfVal {
+        id,
+        what: what.to_string(),
+        key: key.clone(),
+        base: i64::from(base),
+        src: i64::from(src),
+        r#for: fr.clone(),
+        patient: -1,
+        stage: "out".into(),
+        since: tick,
+        until: tick + (ERRAND_DAYS * tpd as f64) as i64,
+        got: 0.0,
+        tries: 0,
+        detours: 0,
+        offer: None,
+        partner: -1,
+        walk: false,
+        why: None,
+        about: None,
+        what_got: None,
+        end: None,
+    };
+    it.next_id += 1;
+    match it.of.0.iter_mut().find(|(k, _)| *k == p as i64) {
+        Some(x) => x.1 = e,
+        None => it.of.0.push((p as i64, e)),
+    }
+    let bk = (i64::from(base), key);
+    match it.busy.0.iter_mut().find(|(k, _)| *k == bk) {
+        Some(x) => x.1 = p as i64,
+        None => it.busy.0.push((bk, p as i64)),
+    }
+    match it.counts.0.iter_mut().find(|(k, _)| k == "errands") {
+        Some(x) => x.1 += 1,
+        None => it.counts.0.push(("errands".into(), 1)),
+    }
+    for f in r.snap.sim.actions.tow.data.iter_mut() {
+        if *f == p as i32 {
+            *f = -1;
+        }
+    }
+    let people: Vec<i64> = fr.iter().take(12).copied().collect();
+    let mut ev = Ev::new("errand")
+        .i("a", p as i64)
+        .i("id", id)
+        .s("what", what)
+        .i("bld", i64::from(base))
+        .i("to", i64::from(src))
+        .i("n", fr.len() as i64)
+        .raw("people", serde_json::json!(people).to_string());
+    if sent_by >= 0 {
+        ev = ev.i("sent_by", sent_by);
+    }
+    ev = ev.f("days_left", crate::init::py::py_round(left, 1));
+    r.log(ev);
+    let h = &mut r.snap.sim.H;
+    h.action.data[p] = A_ERRAND;
+    h.action_tick.data[p] = tick as i32;
+    h.target_b.data[p] = src;
+    // whoever stays behind minds the place: an errand is one person's walk, not the group's
+    let alone = minded(r, w, p, base);
+    t.errands += 1;
+    travel_x(r, w, p, Dest::B(src), true, false, alone, t)
+}
+
+/// `Intents._minded`: someone grown, of p's group or family, stays at `base`.
+fn minded(r: &Run, w: &World, p: usize, base: i32) -> bool {
+    let h = &r.snap.sim.H;
+    w.people_in_now(r, base).into_iter().any(|q| {
+        q != p
+            && ((h.group.data[q] == h.group.data[p] && h.group.data[p] >= 0) || h.hh.data[q] == h.hh.data[p])
+            && !h.dependent.data[q]
+            && grown(h, q)
+            && h.mobile.data[q]
+    })
+}
+
+/// Old enough to be left minding the others (`pop::ADULT_AGE`, as routines count adults).
+fn grown(h: &crate::state::generated::Humans, q: usize) -> bool {
+    h.age.data[q] as u16 >= crate::pop::ADULT_AGE
+}
+
+// ------------------------------------------------------------------ for perception (know.py)
+
+/// `Know.go_to`: someone goes to a turned loved one (`actions.start(A_APPROACH)`); `w` is built
+/// on first use and kept for the rest of the perception stage.
+pub(crate) fn go_to(r: &mut Run, g: &mut Generator, w: &mut Option<World>, i: usize, z: usize) -> Result<()> {
+    let tick = r.snap.sim.tick;
+    {
+        let tz = &mut r.snap.sim.know.target_z.0;
+        match tz.iter_mut().find(|(k, _)| *k == i as i64) {
+            Some(x) => x.1 = z as i64,
+            None => tz.push((i as i64, z as i64)),
+        }
+    }
+    if w.is_none() {
+        r.ensure_b_tree();
+        *w = Some(World::new(r)?);
+    }
+    let mut t = Tally::default();
+    start(r, w.as_mut().unwrap(), g, i, A_APPROACH, -1, &mut t)?;
+    r.snap.sim.H.next_decide.data[i] = (tick + 3) as i32;
+    Ok(())
+}
+
+/// `Sim.move_inside`, for perception
+pub(crate) fn move_inside_pub(r: &mut Run, g: &mut Generator, i: usize, b: i32, floor: i8) -> Result<()> {
+    move_inside(r, g, i, b, floor)
 }

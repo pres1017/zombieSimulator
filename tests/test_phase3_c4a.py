@@ -455,9 +455,9 @@ def test_a_lifted_cordon_is_no_longer_announced(zsim, start, tmp_path, radio_fro
 def test_a_turn_elsewhere_does_not_stop_the_county(zsim, start, tmp_path):
     """Someone turned at tick 0 at the far side of the map, with nobody of theirs in sight; an
     unrelated resident is reached by the alert. Every stage runs (no abort) and nothing is deferred.
-    With a relative of theirs awake and aware right next to them, the loved-ones action (ported with
-    decisions) is counted as deferred work in the report and the snapshot, and everything else still
-    runs. Saved and resumed: the same state and the same count of deferred work."""
+    With a relative of theirs awake and aware right next to them, the relative rolls once for
+    them (`know.rolled`: going to them is ported with decisions, C4d.2), nothing is deferred, and
+    everything else still runs. Saved and resumed: the same state."""
     s = load(start)
     H = s.H
     x = int(np.flatnonzero(H.alive & (H.mode == M_INSIDE) & (H.b == H.home))[3])
@@ -475,12 +475,12 @@ def test_a_turn_elsewhere_does_not_stop_the_county(zsim, start, tmp_path):
             f"sim.H.aware_tick@[{q}]": 0}
     inp = patch(start, tmp_path / "near.zsfx", near)
     out = step(zsim, inp, 6, tmp_path / "near-out.zsfx")
-    assert out["deferred_work"].get("know.loved_ones", 0) >= 1, out["deferred_work"]
-    assert head_of(tmp_path / "near-out.zsfx")["provenance"]["deferred_work"]["know.loved_ones"] == \
-        out["deferred_work"]["know.loved_ones"]
+    assert out["deferred_work"] == {}, out["deferred_work"]
+    o = load(tmp_path / "near-out.zsfx")
+    assert (q, 0) in set(map(tuple, o.know.rolled)), "the relative never rolled for them"
     step(zsim, inp, 3, tmp_path / "a.zsfx")
     b = step(zsim, tmp_path / "a.zsfx", 3, tmp_path / "b.zsfx")
-    assert same(tmp_path / "b.zsfx", tmp_path / "near-out.zsfx") and b["deferred_work"] == out["deferred_work"]
+    assert same(tmp_path / "b.zsfx", tmp_path / "near-out.zsfx") and b["deferred_work"] == {}
 
 
 @pytest.mark.parametrize("evac_first", [True, False])

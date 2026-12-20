@@ -359,12 +359,8 @@ impl Run {
         })
     }
 
-    /// Work this stage would have done that belongs to a later milestone: counted, reported.
-    pub(crate) fn defer(&mut self, kind: &str, n: u64) {
-        self.defer_note(kind, n, "ported with decisions");
-    }
-
-    /// [`Run::defer`] with its reason.
+    /// Work this stage would have done that belongs to a later milestone, and why: counted,
+    /// reported.
     pub(crate) fn defer_note(&mut self, kind: &str, n: u64, why: &str) {
         *self.deferred.entry(kind.to_string()).or_insert(0) += n;
         self.stage_deferred.push(format!("deferred {kind}: {n} ({why})"));
@@ -516,9 +512,6 @@ impl Run {
         self.snap.sim.rng = g.state().into();
         let tally = res?;
         self.ran.push("decide");
-        for (k, v) in &tally.deferred {
-            self.defer_note(&format!("decide.{k}"), *v, "residents not decided: C4d.2");
-        }
         let mut changes = tally.changes();
         changes.append(&mut self.stage_deferred);
         Ok(StageReport {
