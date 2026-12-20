@@ -132,6 +132,28 @@ pub(crate) fn family_of(r: &mut Run, i: usize) -> Vec<usize> {
     out
 }
 
+/// Build the family index now (if the start has typed ties), so that `is_kin` can read it.
+pub(crate) fn kin_ready(r: &mut Run) {
+    if r.kin_ix.is_none() {
+        if let Some(t) = &r.snap.sim.ties {
+            r.kin_ix = Some(KinIndex::build(r.snap.sim.H.n as usize, t));
+        }
+    }
+}
+
+/// Is `m` family of `i` by a typed tie (or their partner)? Without typed ties (a legacy start,
+/// kinship unknown), the household stands in: anyone asked about is taken as family.
+pub(crate) fn is_kin(r: &Run, i: usize, m: usize) -> bool {
+    if r.snap.sim.mood.partner.data[i] == m as i32 {
+        return true;
+    }
+    match (&r.snap.sim.ties, &r.kin_ix) {
+        (Some(_), Some(ix)) => ix.of(i).binary_search(&(m as u32)).is_ok(),
+        (Some(_), None) => panic!("kin_ready first"),
+        (None, _) => true,
+    }
+}
+
 /// `Sim._recount_occupancy`: the living inside each building, as they stand now.
 pub(crate) fn recount_occupancy(r: &mut Run) {
     let s = &mut r.snap.sim;

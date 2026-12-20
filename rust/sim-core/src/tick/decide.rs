@@ -502,6 +502,7 @@ impl World {
 /// The stage: everyone due decides, urgent first under load, in id order.
 pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     let mut t = Tally::default();
+    super::perceive::kin_ready(r);
     let tick = r.snap.sim.tick;
     let ids: Vec<usize> = {
         let h = &r.snap.sim.H;
@@ -1042,24 +1043,22 @@ fn context(r: &Run, w: &World, i: usize) -> Ctx {
     }
 }
 
-/// `Sim.family_apart`: is anyone of the household elsewhere, and is a child of theirs?
+/// `Sim.family_apart`: is anyone of the family they live with elsewhere, and is a child of
+/// theirs? Family by typed kin ties (an unrelated housemate is not family); apart means not seen
+/// here: not in the same building or car, not in the same group. Where the others are is not
+/// known from this (see `family_meeting_point`).
 fn family_apart(r: &Run, i: usize) -> (bool, bool) {
     let h = &r.snap.sim.H;
     let (mut apart, mut child) = (false, false);
-    let (here_b, here_v) = (h.b.data[i], h.veh.data[i]);
     for &m in &h.hh_members[h.hh.data[i] as usize] {
         let m = m as usize;
         if m == i
             || !h.alive.data[m]
             || h.mode.data[m] == M_ESCAPED
             || (h.infected.data[m] && h.knows_bitten.data[m] && !h.aware.data[i])
+            || !super::perceive::is_kin(r, i, m)
+            || seen_with(r, i, m)
         {
-            continue;
-        }
-        if (here_b >= 0 && h.b.data[m] == here_b) || (here_v >= 0 && h.veh.data[m] == here_v) {
-            continue;
-        }
-        if h.group.data[m] >= 0 && h.group.data[m] == h.group.data[i] {
             continue;
         }
         apart = true;
@@ -1068,6 +1067,35 @@ fn family_apart(r: &Run, i: usize) -> (bool, bool) {
         }
     }
     (apart, child)
+}
+
+/// `m` is with `i`, as `i` can see: the same building, the same car, the same group.
+fn seen_with(r: &Run, i: usize, m: usize) -> bool {
+    let h = &r.snap.sim.H;
+    let (b, v) = (h.b.data[i], h.veh.data[i]);
+    (b >= 0 && h.b.data[m] == b)
+        || (v >= 0 && h.veh.data[m] == v)
+        || (h.group.data[m] >= 0 && h.group.data[m] == h.group.data[i])
+}
+
+/// Where `i` expects to find `m` now: where the weekly plans put them (school, work, a carer's),
+/// or home when the plans have them on the road or the run has none; and not where `i` is
+/// standing, since `m` is plainly not there (then home, or nowhere if that is here too).
+fn expected_at(r: &Run, i: usize, m: usize) -> i32 {
+    let s = &r.snap.sim;
+    let home = s.H.home.data[m];
+    let want = match r.plans.as_deref().map(|p| p.want(m, s.tick).0) {
+        Some(super::routine::Loc::In(b)) => b,
+        _ => home,
+    };
+    let here = s.H.b.data[i];
+    if want >= 0 && want != here {
+        want
+    } else if home != here {
+        home
+    } else {
+        -1
+    }
 }
 
 /// Arm yourself from what's in the house (`Sim.b_ammo_take`, `Sim.pick_gun`).
@@ -2564,22 +2592,31 @@ fn evac_exit(r: &Run, i: usize) -> usize {
     .unwrap_or(e)
 }
 
-/// `Sim.family_meeting_point`: a young child elsewhere first, else where they are, else home.
+/// `Sim.family_meeting_point`: a young child of theirs not with them first, where they expect
+/// the child to be; else where the children are with them; else home. Never anyone's actual
+/// whereabouts unseen.
 fn family_meeting_point(r: &Run, i: usize) -> i32 {
     let h = &r.snap.sim.H;
     let mut near = -1;
     for &m in &h.hh_members[h.hh.data[i] as usize] {
         let m = m as usize;
-        if m != i
-            && h.alive.data[m]
-            && h.mode.data[m] != M_ESCAPED
-            && (h.dependent.data[m] || h.age.data[m] < 14)
-            && h.b.data[m] >= 0
+        if m == i
+            || !h.alive.data[m]
+            || h.mode.data[m] == M_ESCAPED
+            || !(h.dependent.data[m] || h.age.data[m] < 14)
+            || !super::perceive::is_kin(r, i, m)
         {
-            if h.b.data[m] != h.b.data[i] {
-                return h.b.data[m];
+            continue;
+        }
+        if seen_with(r, i, m) {
+            if h.b.data[i] >= 0 {
+                near = h.b.data[i];
             }
-            near = h.b.data[m];
+            continue;
+        }
+        let b = expected_at(r, i, m);
+        if b >= 0 {
+            return b;
         }
     }
     if near >= 0 {

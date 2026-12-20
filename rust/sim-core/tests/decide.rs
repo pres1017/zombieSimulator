@@ -755,10 +755,20 @@ fn only_a_bite() {
         (e["a"].as_i64().unwrap() as usize, e["b"].as_i64().unwrap() as usize)
     };
     snap2.sim.know.level.data[q] = 2;
+    snap2.sim.H.asleep.data[q] = false; // awake at the bedside
     let mut r2 = attached(snap2, &native);
     let reps = run_checked(&mut r2, 2);
     let rec = events(&reps, "recognised_bite");
-    assert!(rec.iter().any(|e| e["a"] == q as i64 && e["b"] == p as i64), "{rec:?}");
+    assert!(
+        rec.iter().any(|e| e["a"] == q as i64 && e["b"] == p as i64),
+        "{rec:?} {q} b {} {} {:?} / {p} b {} alive {} knows {}",
+        r2.sim().H.b.data[q],
+        action_name(r2.sim().H.action.data[q]),
+        evs_of(&reps, "decide", q),
+        r2.sim().H.b.data[p],
+        r2.sim().H.alive.data[p],
+        r2.sim().H.knows_bitten.data[p]
+    );
     assert!(r2.sim().H.knows_bitten.data[p]);
     resumes_exactly(&snap, &native, 26);
 }
@@ -1324,4 +1334,139 @@ fn a_party_travels_as_one() {
             assert!(in_cars > 0);
         }
     }
+}
+
+/// Family by typed ties (partner, parent, guardian, grandparent, siblings), or a partner.
+fn kin(s: &Snapshot, i: usize, m: usize) -> bool {
+    if s.sim.mood.partner.data[i] == m as i32 {
+        return true;
+    }
+    let t = s.sim.ties.as_ref().expect("native start has typed ties");
+    (0..t.0.data.len()).any(|k| {
+        (0..=6).contains(&t.2.data[k])
+            && ((t.0.data[k] as usize == i && t.1.data[k] as usize == m)
+                || (t.0.data[k] as usize == m && t.1.data[k] as usize == i))
+    })
+}
+
+/// Reunions look for family where they are expected to be, by typed ties (Astra's repro).
+/// Monday 14:00, parents told while their children are at school: the children are secretly
+/// moved to one far building (the dead have not been seen anywhere). Parents who go for them go
+/// to the school or the centre the plans name, or home, never to where the children really are.
+/// Then the whole town told at 10:00: everyone who picks reunite has a family member by a typed
+/// tie in their household who is not with them (an unrelated housemate is nobody to reunite
+/// with). Resumes exactly.
+#[test]
+fn reunions_by_ties_and_plans() {
+    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=14"]);
+    let n = snap.sim.H.n as usize;
+    let plans = Plans::read(native.clone(), "test.native.zsfx").unwrap();
+    let tick = snap.sim.tick;
+    // the far building: the one furthest from the town centre that nobody is in
+    let far = {
+        let w = &snap.sim.world;
+        let t = w.towns.iter().max_by(|a, b| a.r.partial_cmp(&b.r).unwrap()).unwrap();
+        (0..w.n_b as usize)
+            .filter(|&b| snap.sim.b_occ.data[b] == 0)
+            .max_by(|&a, &b| {
+                let d = |k: usize| (f64::from(w.b.x.data[k]) - t.x).hypot(f64::from(w.b.y.data[k]) - t.y);
+                d(a).partial_cmp(&d(b)).unwrap()
+            })
+            .unwrap() as i32
+    };
+    let mut parents = vec![];
+    let mut moved = vec![];
+    {
+        let h = &snap.sim.H;
+        for c in 0..n {
+            if !(h.alive.data[c] && h.age.data[c] < 12 && h.b.data[c] >= 0 && h.b.data[c] != h.home.data[c]) {
+                continue;
+            }
+            let sim_core::tick::routine::Loc::In(at) = plans.want(c, tick).0 else { continue };
+            if at != h.b.data[c] {
+                continue;
+            }
+            for &m in &h.hh_members[h.hh.data[c] as usize] {
+                let m = m as usize;
+                if h.age.data[m] >= 25 && h.alive.data[m] && h.mobile.data[m] && h.b.data[m] != at && kin(&snap, m, c) {
+                    parents.push(m);
+                }
+            }
+            moved.push((c, at));
+        }
+    }
+    parents.sort_unstable();
+    parents.dedup();
+    assert!(moved.len() > 50 && parents.len() > 30, "{} children, {} parents", moved.len(), parents.len());
+    for &(c, _) in &moved {
+        snap.sim.H.b.data[c] = far;
+        snap.sim.H.x.data[c] = snap.sim.world.b.x.data[far as usize];
+        snap.sim.H.y.data[c] = snap.sim.world.b.y.data[far as usize];
+    }
+    sim_core::tick::Run::new(snap.clone()).unwrap(); // still a valid state
+    alert(&mut snap, parents.iter().copied());
+    resumes_exactly(&snap, &native, 2);
+    let mut r = attached(snap.clone(), &native);
+    let mut went = 0;
+    for _ in 0..4 {
+        let reps = run_checked(&mut r, 1);
+        let h = &r.sim().H;
+        for e in events(&reps, "decide") {
+            if e["pick"] != "reunite" {
+                continue;
+            }
+            let p = e["a"].as_u64().unwrap() as usize;
+            let to = h.target_b.data[p];
+            assert_ne!(to, far, "{p} went straight to where the children secretly are");
+            let now = r.sim().tick;
+            let ok = to == h.home.data[p]
+                || to < 0
+                || h.hh_members[h.hh.data[p] as usize].iter().any(|&c| {
+                    let c = c as usize;
+                    kin(&snap, p, c)
+                        && (plans.want(c, now).0 == sim_core::tick::routine::Loc::In(to) || h.home.data[c] == to)
+                });
+            assert!(ok, "{p} went to {to}: not a school or carer the plans name, nor home");
+            went += 1;
+        }
+    }
+    assert!(went > 20, "{went} parents went for their children");
+
+    // the whole town told at 10:00: reunions only with family by typed ties
+    let (mut snap, native) = start_with(&MONDAY_10);
+    let n = snap.sim.H.n as usize;
+    alert(&mut snap, 0..n);
+    let mut r = attached(snap.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    let before = &snap.sim.H;
+    let mut picks = 0;
+    for e in events(&reps, "decide") {
+        if e["pick"] != "reunite" {
+            continue;
+        }
+        let p = e["a"].as_u64().unwrap() as usize;
+        let apart = before.hh_members[before.hh.data[p] as usize].iter().any(|&m| {
+            let m = m as usize;
+            let with = (before.b.data[p] >= 0 && before.b.data[m] == before.b.data[p])
+                || (before.veh.data[p] >= 0 && before.veh.data[m] == before.veh.data[p])
+                || (before.group.data[p] >= 0 && before.group.data[m] == before.group.data[p]);
+            m != p && before.alive.data[m] && kin(&snap, p, m) && !with
+        });
+        assert!(
+            apart,
+            "{p} (age {}, b {}) set out to reunite with no family apart: {:?} now {:?}",
+            before.age.data[p],
+            before.b.data[p],
+            before.hh_members[before.hh.data[p] as usize]
+                .iter()
+                .map(|&m| (m, before.age.data[m as usize], before.b.data[m as usize], kin(&snap, p, m as usize)))
+                .collect::<Vec<_>>(),
+            before.hh_members[before.hh.data[p] as usize]
+                .iter()
+                .map(|&m| (r.sim().H.b.data[m as usize], r.sim().H.group.data[m as usize]))
+                .collect::<Vec<_>>()
+        );
+        picks += 1;
+    }
+    assert!(picks > 100, "{picks}");
 }
