@@ -95,6 +95,8 @@ pub(crate) struct Tally {
     turned_from_door: u64,
     awaiting_car: u64,
     stranded: u64,
+    left_behind: u64,
+    waited_for: u64,
 }
 
 impl Tally {
@@ -123,6 +125,8 @@ impl Tally {
         put("turned_from_door", self.turned_from_door);
         put("awaiting_car", self.awaiting_car);
         put("stranded", self.stranded);
+        put("left_behind", self.left_behind);
+        put("waited_for", self.waited_for);
         out
     }
 }
@@ -143,6 +147,9 @@ pub(crate) fn walk_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
 fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Result<()> {
     let dt = r.snap.sim.dt_s;
     let night = super::emit::is_night(r);
+    if r.snap.sim.tick % 3 == 0 {
+        slowest(r, g, t)?;
+    }
     let ids: Vec<usize> = {
         let s = &r.snap.sim;
         let h = &s.H;
@@ -362,6 +369,130 @@ fn walk_roads(r: &Run, nv: &mut Nav, x0: f64, y0: f64, x1: f64, y1: f64) -> Resu
     Ok(Some((pts, on + dist + off)))
 }
 
+/// `Actions._slowest`: with the dead close, a leader walking at a slow follower's pace waits
+/// for them or leaves them (one choice a day per leader and follower).
+fn slowest(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
+    let tick = r.snap.sim.tick;
+    let tpd = r.snap.sim.ticks_per_day;
+    let pairs: Vec<(usize, usize)> = {
+        let s = &r.snap.sim;
+        (0..s.H.n as usize)
+            .filter(|&f| s.H.alive.data[f] && s.actions.tow.data[f] >= 0)
+            .map(|f| (f, s.actions.tow.data[f] as usize))
+            .filter(|&(_, l)| s.threat.data[l] >= 1.0 && s.H.mode.data[l] == M_WALK)
+            .collect()
+    };
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    // one choice per leader: everyone too slow to keep up, left or waited for together (leaders
+    // in the order Python's dict meets them: their first follower's id)
+    let mut slow_by: Vec<(usize, Vec<(usize, f64)>)> = vec![];
+    for (fi, li) in pairs {
+        let last = r.snap.sim.actions._chose.as_ref().and_then(|d| d.0.iter().find(|(k, _)| *k == (li as i64, fi as i64)).map(|x| x.1));
+        if last.is_some_and(|l| tick - l < tpd) {
+            continue;
+        }
+        let (own, fs) = (decide::walk_speed(r, li)?, decide::walk_speed(r, fi)?);
+        if fs >= 0.8 * own {
+            continue;
+        }
+        let ch = r.snap.sim.actions._chose.get_or_insert_with(|| crate::state::codec::Dict(vec![]));
+        match ch.0.iter_mut().find(|(k, _)| *k == (li as i64, fi as i64)) {
+            Some(e) => e.1 = tick,
+            None => ch.0.push(((li as i64, fi as i64), tick)),
+        }
+        match slow_by.iter_mut().find(|(l, _)| *l == li) {
+            Some((_, v)) => v.push((fi, fs / own)),
+            None => slow_by.push((li, vec![(fi, fs / own)])),
+        }
+    }
+    let mut left = vec![];
+    for (li, mut slow) in slow_by {
+        slow.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let who: Vec<i64> = slow.iter().map(|x| x.0 as i64).collect();
+        let sc = super::undead::sacrifice(r, li as i64, &who);
+        let also = |v: &[i64]| if v.is_empty() { None } else { Some(format!("[{}]", v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))) };
+        let slow0 = crate::init::py::py_round(slow[0].1, 2);
+        if g.random() < ((5.5 - sc) / 8.0).clamp(0.0, 0.6) {
+            for &fi in &who {
+                let f = fi as usize;
+                let s = &mut r.snap.sim;
+                s.actions.tow.data[f] = -1;
+                s.H.moving.data[f] = false;
+                s.H.decide_now.data[f] = true;
+                left_out(r, f, li, "left them behind");
+                super::undead::trust_adjust(r, fi, li as i64, -3.0, "left me behind")?;
+            }
+            let mut ev = Ev::new("left_behind").i("a", li as i64).i("b", who[0]);
+            if let Some(a) = also(&who[1..]) {
+                ev = ev.raw("also", a);
+            }
+            r.log(ev.f("slow", slow0));
+            t.left_behind += 1;
+            left.push(li);
+        } else {
+            let waited: Vec<i64> = slow.iter().filter(|x| x.1 < 0.65).map(|x| x.0 as i64).collect();
+            if !waited.is_empty() {
+                let mut ev = Ev::new("waited_for").i("a", li as i64).i("b", waited[0]);
+                if let Some(a) = also(&waited[1..]) {
+                    ev = ev.raw("also", a);
+                }
+                r.log(ev.f("slow", slow0));
+                t.waited_for += 1;
+            }
+        }
+    }
+    for li in left {
+        let mut sp = decide::walk_speed(r, li)?;
+        for q in 0..r.snap.sim.H.n as usize {
+            if r.snap.sim.actions.tow.data[q] == li as i32 {
+                sp = sp.min(decide::walk_speed(r, q)?);
+            }
+        }
+        r.snap.sim.H.speed.data[li] = sp as f32;
+    }
+    Ok(())
+}
+
+/// `Intents.owe`: `debtor` owes `creditor` (family doesn't keep score).
+fn owe(r: &mut Run, debtor: usize, creditor: usize, why: &str) {
+    let tick = r.snap.sim.tick;
+    let h = &r.snap.sim.H;
+    if debtor == creditor || h.hh.data[debtor] == h.hh.data[creditor] {
+        return;
+    }
+    let debt = &mut r.snap.sim.intents.debt.0;
+    let d = match debt.iter().position(|(k, _)| *k == debtor as i64) {
+        Some(k) => &mut debt[k].1 .0,
+        None => {
+            debt.push((debtor as i64, crate::state::codec::Dict(vec![])));
+            &mut debt.last_mut().unwrap().1 .0
+        }
+    };
+    let new = !d.iter().any(|(k, _)| *k == creditor as i64);
+    match d.iter_mut().find(|(k, _)| *k == creditor as i64) {
+        Some(e) => e.1 = (tick, why.to_string()),
+        None => d.push((creditor as i64, (tick, why.to_string()))),
+    }
+    if new {
+        r.log(Ev::new("owe").i("a", debtor as i64).i("b", creditor as i64).s("why", why));
+    }
+}
+
+/// `Intents.left_out`: p was turned away or left behind by `by`; if p dies soon, `by` carries it.
+fn left_out(r: &mut Run, p: usize, by: usize, why: &str) {
+    if by == p {
+        return;
+    }
+    let tick = r.snap.sim.tick;
+    let so = &mut r.snap.sim.intents.shut_out.0;
+    match so.iter_mut().find(|(k, _)| *k == p as i64) {
+        Some(e) => e.1 = (tick, by as i64, why.to_string()),
+        None => so.push((p as i64, (tick, by as i64, why.to_string()))),
+    }
+}
+
 /// `Actions._next_waypoint`: reached a waypoint; true if there is another to walk to.
 fn next_waypoint(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, t: &mut Tally) -> Result<bool> {
     let pk = p as i64;
@@ -571,6 +702,7 @@ fn admit(r: &mut Run, w: &mut World, g: &mut Generator, host: usize, p: usize, b
     r.log(Ev::new(if ok { "took_in" } else { "refused" }).i("a", host as i64).i("b", p as i64).i("bld", i64::from(b)));
     if ok {
         super::undead::trust_adjust(r, p as i64, host as i64, 2.0, "took me in")?;
+        owe(r, p, host, "took me in");
         super::undead::trust_adjust(r, host as i64, p as i64, 0.5, "took them in")?;
         t.took_in += 1;
         // the guest joins the household's group (a new one if they have none)
@@ -585,6 +717,7 @@ fn admit(r: &mut Run, w: &mut World, g: &mut Generator, host: usize, p: usize, b
     } else {
         w.shun.entry(p as i64).or_default().insert(i64::from(b), FOR_GOOD);
         super::undead::trust_adjust(r, p as i64, host as i64, -1.5, "shut the door on me")?;
+        left_out(r, p, host, "shut the door on them");
         t.refused += 1;
     }
     w.trust_ix = r.snap.sim.social.trust.rows.0.iter().enumerate().map(|(k, (q, _))| (*q, k)).collect();

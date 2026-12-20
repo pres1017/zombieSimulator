@@ -1560,7 +1560,7 @@ fn specials_breach(r: &mut Run, b: usize, pressers: &[usize]) {
 }
 
 /// `Intents.sacrifice(i, for_whom)`: 0-10, how far i would go for these people.
-fn sacrifice(r: &Run, i: i64, for_whom: &[i64]) -> f64 {
+pub(crate) fn sacrifice(r: &Run, i: i64, for_whom: &[i64]) -> f64 {
     let s = &r.snap.sim;
     let h = &s.H;
     let iu = i as usize;
