@@ -1,12 +1,15 @@
-//! C5.1 smoke run on a real start (e.g. Navarro): bites N residents across the county (every
-//! k-th one aged 16 or over, at home or anywhere), due to turn over the first T ticks, runs
-//! every ported stage through `turning` for T ticks, and checks after each tick that the dead
+//! C5 smoke run on a real start (e.g. Navarro): bites N residents across the county (every
+//! k-th one aged 16 or over, at home or anywhere), due to turn over the first T ticks, looses Z
+//! of the dead in the streets (beside every k-th house, the alert raised), runs every ported
+//! stage through `turning` for T ticks, and checks after each tick that the dead
 //! are dead everywhere (dead mode, no car, no tow, no group, no seat in any car), that the
 //! living inside are a recount, that every turned person is one of the undead made from them,
-//! and that the counters agree with the log (BAD:* counters); then times the stage, reports peak
-//! memory and checks a resume from the midpoint.
+//! that nobody's ammunition went below zero, that every bite has its clock, that none of the dead
+//! is left marked as in a fight, and that the counters agree with the log (BAD:* counters);
+//! then times the encounters and turning stages, reports peak memory and checks a resume from
+//! the midpoint.
 //!
-//! `cargo run --release -p sim-core --example c5_smoke -- START.zsfx START.native.zsfx T N`
+//! `cargo run --release -p sim-core --example c5_smoke -- START.zsfx START.native.zsfx T N [Z]`
 
 use sim_core::state::Snapshot;
 use sim_core::tick::routine::Plans;
@@ -19,6 +22,42 @@ fn main() {
     let native = std::fs::read(&a[2]).unwrap();
     let ticks: i64 = a[3].parse().unwrap();
     let nb: usize = a[4].parse().unwrap();
+    let nz: usize = a.get(5).map_or(0, |v| v.parse().unwrap());
+    if let Some(per) = {
+        let s = &snap.sim;
+        (0..s.world.n_b as usize).filter(|&b| s.world.b.r#type.data[b] == 0).count().checked_div(nz)
+    } {
+        let s = &mut snap.sim;
+        s.alert_tick = s.tick;
+        let houses: Vec<usize> = (0..s.world.n_b as usize).filter(|&b| s.world.b.r#type.data[b] == 0).collect();
+        let step = per.max(1);
+        for &b in houses.iter().step_by(step).take(nz) {
+            let z = &mut s.Z;
+            let i = z.n as usize;
+            z.n += 1;
+            z.x.data[i] = s.world.b.x.data[b] + 30.0;
+            z.y.data[i] = s.world.b.y.data[b];
+            z.alive.data[i] = true;
+            z.b.data[i] = -1;
+            z.floor.data[i] = 0;
+            z.state.data[i] = 0;
+            z.person.data[i] = -1;
+            z.turned_tick.data[i] = 0;
+            z.tb.data[i] = -1;
+            z.th.data[i] = -1;
+            z.interest.data[i] = 0.0;
+            z.cond.data[i] = 1.0;
+            z.kind.data[i] = 0;
+            z.hp.data[i] = 1.0;
+            z.crawl.data[i] = false;
+            z.fed_t.data[i] = 0;
+            z.body.data[i] = 1.0;
+            z.stride.data[i] = 1.0;
+            for k in 0..6 {
+                z.dmg.data[i * 6 + k] = 0.0;
+            }
+        }
+    }
     {
         let h = &mut snap.sim.H;
         let adults: Vec<usize> = (0..h.n as usize).filter(|&p| h.alive.data[p] && h.age.data[p] >= 16).collect();
@@ -32,6 +71,7 @@ fn main() {
     let mut r = Run::new(snap).unwrap();
     r.attach_plans(Plans::read(native.clone(), "n").unwrap()).unwrap();
     let mut stage_ms: Vec<f64> = vec![];
+    let mut enc_ms: Vec<f64> = vec![];
     let mut tot = std::collections::BTreeMap::new();
     let half = ticks / 2;
     let mut mid = None;
@@ -54,6 +94,9 @@ fn main() {
             r.traffic_stage().unwrap(),
             r.ongoing_stage().unwrap(),
         ];
+        let ts = std::time::Instant::now();
+        reps.push(r.encounters_stage().unwrap());
+        enc_ms.push(ts.elapsed().as_secs_f64() * 1e3);
         let ts = std::time::Instant::now();
         reps.push(r.turning_stage().unwrap());
         stage_ms.push(ts.elapsed().as_secs_f64() * 1e3);
@@ -88,7 +131,16 @@ fn main() {
                 risen[s.Z.person.data[z] as usize] += 1;
             }
         }
+        if s.scratch_used.data.iter().any(|&u| u) {
+            bad("dead_still_in_a_fight");
+        }
         for p in 0..n {
+            if h.ammo.data[p] < 0 {
+                bad("ammo_below_zero");
+            }
+            if h.alive.data[p] && h.infected.data[p] && h.turn_tick.data[p] <= h.bitten_tick.data[p] {
+                bad("bite_without_clock");
+            }
             if h.alive.data[p] || h.mode.data[p] == 3 {
                 continue;
             }
@@ -118,12 +170,29 @@ fn main() {
                 let kind = ev["k"].as_str().unwrap();
                 if matches!(
                     kind,
-                    "death" | "turned" | "rose" | "special" | "put_down_turning" | "grief" | "understands"
+                    "death"
+                        | "turned"
+                        | "rose"
+                        | "special"
+                        | "put_down_turning"
+                        | "grief"
+                        | "understands"
+                        | "bitten"
+                        | "scratched"
+                        | "kill"
+                        | "fight"
+                        | "slipped_past"
+                        | "broke_away"
+                        | "sniped"
+                        | "mistaken"
+                        | "warned_off"
+                        | "shot_stranger"
+                        | "held_off"
                 ) {
                     *tot.entry(format!("ev:{kind}")).or_insert(0) += 1;
                 }
             }
-            if rep.stage == "turning" {
+            if rep.stage == "turning" || rep.stage == "encounters" {
                 for c in &rep.changes {
                     let Some((k2, rest)) = c.split_once(": ") else { continue };
                     let Some(n) = rest.split_whitespace().next().and_then(|v| v.parse::<i64>().ok()) else { continue };
@@ -133,6 +202,9 @@ fn main() {
         }
         if tot.get("ev:turned").copied().unwrap_or(0) != counter(&r, "turned") {
             *tot.entry("BAD:turned_count".into()).or_insert(0) += 1;
+        }
+        if tot.get("ev:bitten").copied().unwrap_or(0) != counter(&r, "bites") {
+            *tot.entry("BAD:bite_count".into()).or_insert(0) += 1;
         }
     }
     let st = std::fs::read_to_string("/proc/self/status").unwrap();
@@ -151,6 +223,14 @@ fn main() {
         stage_ms.iter().sum::<f64>() / stage_ms.len() as f64,
         sorted[sorted.len() / 2],
         sorted[sorted.len() - 1]
+    );
+    let mut se = enc_ms.clone();
+    se.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    println!(
+        "encounters stage: {:.3} ms/tick avg, median {:.3}, max {:.2} ms",
+        enc_ms.iter().sum::<f64>() / enc_ms.len() as f64,
+        se[se.len() / 2],
+        se[se.len() - 1]
     );
     println!("resume identical: {}", end == end2);
 }

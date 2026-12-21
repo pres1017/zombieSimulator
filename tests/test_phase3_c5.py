@@ -1,7 +1,8 @@
-"""Phase 3 C5.1: deaths and turning in Rust (`zsim step --through turning`) as the command line
-runs them: patient zero turns in the emergency room at the time the start set, is logged as
-dead (turned) and rises there as one of the undead, those in the hospital see it, and a run
-resumed from a save midway is the same. The scenarios (a bite at home, someone ready to put it
+"""Phase 3 C5.1 and C5.2: deaths, turning and encounters in Rust (`zsim step --through turning`)
+as the command line runs them: patient zero turns in the emergency room at the time the start
+set, is logged as dead (turned) and rises there as one of the undead, those in the hospital see
+it, and those on its floor fight it from the next tick (the encounters stage); a run resumed
+from a save midway is the same. Encounters and the watch: rust/sim-core/tests/encounters.rs. The scenarios (a bite at home, someone ready to put it
 down, locked away, the killed get up, death lets go of a car, a partner and a group, a wound,
 a turn in a car, bites through whole ticks) are Rust tests: rust/sim-core/tests/turning.rs;
 crash deaths and injuries: rust/sim-core/tests/traffic.rs.
@@ -59,3 +60,18 @@ def test_turning_resumes_exactly(zsim, outbreak, tmp_path):
     shutil.copy(outbreak.with_name("pz.native.zsfx"), tmp_path / "two.native.zsfx")
     step(zsim, tmp_path / "two.zsfx", 6, tmp_path / "three.zsfx")
     assert same(tmp_path / "one.zsfx", tmp_path / "three.zsfx")
+
+
+def test_the_emergency_room_fights_it(zsim, outbreak, tmp_path):
+    s0 = load(outbreak)
+    pz, due, b = int(s0.patient_zero), int(s0.H.turn_tick[s0.patient_zero]), int(s0.H.b[s0.patient_zero])
+    out = step(zsim, outbreak, due + 3, tmp_path / "a.zsfx", quiet=False)
+    assert "encounters" in out["stage_s"] and "turning" in out["stage_s"]
+    evs = [json.loads(e) for e in out["events"]]
+    fights = [e for e in evs if e["k"] == "combat" and e.get("bld") == b]
+    assert fights, "nobody in the emergency room fought it"
+    assert all(e["t"] > due for e in fights), "a fight before it rose"
+    z = [e["z"] for e in evs if e["k"] == "turned"][0]
+    assert any(any(row[0] == z for row in e["z"]) for e in fights)
+    s = load(tmp_path / "a.zsfx")
+    assert not s.scratch_used.any()

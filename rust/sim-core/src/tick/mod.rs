@@ -16,6 +16,7 @@ mod arms;
 pub mod cfg;
 pub mod decide;
 mod emit;
+mod encounter;
 pub mod field;
 mod hordes;
 mod moans;
@@ -31,6 +32,7 @@ mod undead;
 pub mod utilities;
 mod walk;
 mod walls;
+mod watch;
 mod world;
 
 use std::collections::{BTreeMap, HashMap};
@@ -48,8 +50,20 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 11] =
-    ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk", "traffic", "ongoing", "turning"];
+pub const STAGES: [&str; 12] = [
+    "world",
+    "fields",
+    "undead",
+    "perceive",
+    "refuge",
+    "routine",
+    "decide",
+    "walk",
+    "traffic",
+    "ongoing",
+    "encounters",
+    "turning",
+];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
 /// stage) it is the very array `z_cnt3` (absent from the state); after it, its own.
@@ -602,27 +616,75 @@ impl Run {
         })
     }
 
-    /// The start of stage 5 (C5.1): the recount after everyone has moved, then the bitten whose
-    /// time has come die and get up (`Sim._turning`) and the dead the dead killed rise; after
-    /// the ongoing stage. Watch and encounters (C5.2) will come before the turning.
-    pub fn turning_stage(&mut self) -> Result<StageReport> {
+    /// The start of stage 5: the recount after everyone has moved, then those keeping watch
+    /// look out (`Watch.step`) and the living and the dead meet (`combat.encounters`); after
+    /// the ongoing stage.
+    pub fn encounters_stage(&mut self) -> Result<StageReport> {
         if self.ran
             != ["world", "fields", "undead", "perceive", "refuge", "routine", "decide", "walk", "traffic", "ongoing"]
         {
-            crate::bail!("the turning stage runs after the ongoing stage of the same tick (ran: {:?})", self.ran);
+            crate::bail!("the encounters stage runs after the ongoing stage of the same tick (ran: {:?})", self.ran);
         }
-        let rep = self.turning_alone()?;
+        let rep = self.encounters_alone()?;
+        self.ran.push("encounters");
+        Ok(rep)
+    }
+
+    /// The encounters stage alone, on the state as it stands (no other stage this tick, and
+    /// the tick is not closed): for tests that pin what a fight does.
+    pub fn encounters_alone(&mut self) -> Result<StageReport> {
+        let n0 = self.snap.meta.events.len();
+        self.stage_deferred.clear();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = encounter::encounter_stage(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        let mut changes = res?.changes();
+        changes.append(&mut self.stage_deferred);
+        Ok(StageReport {
+            tick: self.snap.sim.tick,
+            stage: "encounters",
+            events: self.snap.meta.events[n0..].to_vec(),
+            changes,
+        })
+    }
+
+    /// The rest of stage 5 so far (C5.1): the bitten whose time has come die and get up
+    /// (`Sim._turning`) and the dead the dead killed rise; after the encounters stage.
+    pub fn turning_stage(&mut self) -> Result<StageReport> {
+        if self.ran
+            != [
+                "world",
+                "fields",
+                "undead",
+                "perceive",
+                "refuge",
+                "routine",
+                "decide",
+                "walk",
+                "traffic",
+                "ongoing",
+                "encounters",
+            ]
+        {
+            crate::bail!("the turning stage runs after the encounters stage of the same tick (ran: {:?})", self.ran);
+        }
+        let rep = self.turning_run(false)?;
         self.ran.push("turning");
         Ok(rep)
     }
 
     /// The turning stage alone, on the state as it stands (no other stage this tick, and the
-    /// tick is not closed): for tests that pin what a turn does.
+    /// tick is not closed; it recounts first, as the encounters stage would have): for tests
+    /// that pin what a turn does.
     pub fn turning_alone(&mut self) -> Result<StageReport> {
+        self.turning_run(true)
+    }
+
+    fn turning_run(&mut self, recount: bool) -> Result<StageReport> {
         let n0 = self.snap.meta.events.len();
         self.stage_deferred.clear();
         let mut g = Generator::from_state(self.snap.sim.rng.into());
-        let res = outcome::turning_stage(self, &mut g);
+        let res = outcome::turning_stage(self, &mut g, recount);
         self.snap.sim.rng = g.state().into();
         let mut changes = res?.changes();
         changes.append(&mut self.stage_deferred);
@@ -644,6 +706,11 @@ impl Run {
         self.snap.sim.rng = g.state().into();
         res?;
         Ok(self.snap.meta.events[n0..].to_vec())
+    }
+
+    /// `Social.get`: what `i` thinks of `j` now. For tests and traces.
+    pub fn trust(&self, i: usize, j: usize) -> f64 {
+        watch::trust_get(self, i, j).unwrap_or(f64::NAN)
     }
 
     /// `Wounds.hurt` on its own (`part` 0-5, or a likely one): the part hurt, or -1.
@@ -798,6 +865,9 @@ impl Run {
                 reps.push(self.ongoing_stage()?);
             }
             if k >= 10 {
+                reps.push(self.encounters_stage()?);
+            }
+            if k >= 11 {
                 reps.push(self.turning_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));

@@ -545,6 +545,35 @@ pub(crate) fn hurt(
     Ok(k as i64)
 }
 
+/// `body.PARTS`: how each part reads in the log.
+pub(crate) const PARTS: [&str; 6] = ["head", "torso", "left arm", "right arm", "left leg", "right leg"];
+
+/// `Wounds.strike`: weapon damage `dmg` on one part of person `p`. Returns "dead", "down" (out
+/// of the fight), "maimed" (a limb), or "".
+pub(crate) fn strike_person(r: &mut Run, a: &super::arms::Arms, p: usize, part: usize, dmg: f64) -> &'static str {
+    let mx = a.h_part_max(r, p, part);
+    let d = {
+        let h = &mut r.snap.sim.H;
+        let i = p * 6 + part;
+        h.part.data[i] = (f64::from(h.part.data[i]) + dmg / mx).min(1.0) as f32;
+        if h.pstage.data[i] == W_OK {
+            h.pstage.data[i] = W_OPEN;
+        }
+        h.part.data[i]
+    };
+    sync_wounds(r, p);
+    let vital = part == HEAD || part == TORSO;
+    if vital && d >= 1.0 {
+        "dead"
+    } else if vital && d >= 0.6 {
+        "down"
+    } else if !vital && d >= 1.0 {
+        "maimed"
+    } else {
+        ""
+    }
+}
+
 // ------------------------------------------------------------------ the dead get up
 
 /// `Zombies.spawn`: a new one of the dead in the next slot.
@@ -698,7 +727,7 @@ fn on_rise_with(r: &mut Run, g: &mut Generator, u: &mut Generator, z: usize, p: 
 }
 
 /// `Know.raise_to`
-fn raise_to(r: &mut Run, i: usize, lv: i8, via: &str, log: bool) {
+pub(crate) fn raise_to(r: &mut Run, i: usize, lv: i8, via: &str, log: bool) {
     let k = &mut r.snap.sim.know;
     if lv >= 2 && via != "fight" {
         k.fight_only.data[i] = false;
@@ -783,6 +812,13 @@ fn watching_turn(r: &mut Run, g: &mut Generator, p: usize, b: i32, fl: i8, x: f3
         }
     }
     Ok(best as i64)
+}
+
+/// Stage 5's recount, after everyone has moved: who is inside where, and the dead outdoors by
+/// cell (`_recount_zombies(full=False)`).
+pub(crate) fn recount_stage5(r: &mut Run) {
+    perceive::recount_occupancy(r);
+    super::undead::recount_zombies_with(r, false);
 }
 
 /// `Sim._turning`: the bitten whose time has come die and get up; then the bodies due rise.
@@ -913,8 +949,7 @@ fn turning(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally)
             }
         }
         if v >= 0 {
-            // turned in a car: the others are in there with it. The fight is C5.2's
-            // (`combat.resolve`); until then they get out where the car is and think again.
+            // turned in a car: the others are in there with it (`combat.resolve`, one by one)
             let riders: Vec<usize> = r
                 .snap
                 .sim
@@ -927,13 +962,16 @@ fn turning(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally)
                 .unwrap_or_default();
             if !riders.is_empty() {
                 t.car_fights += 1;
-                r.defer_note("turning.car_fight", 1, "a fight in the car comes with encounters (C5.2)");
-            }
-            for q in riders {
-                if r.snap.sim.H.alive.data[q] && r.snap.sim.H.veh.data[q] == v {
-                    decide::leave_vehicle(r, g, q, v as usize)?;
-                    r.snap.sim.H.decide_now.data[q] = true;
+                let mut c = super::encounter::Ctx::new(r)?;
+                c.w = w.take();
+                for q in riders {
+                    super::encounter::resolve(r, g, &mut c, q, &[z])?;
+                    if r.snap.sim.H.alive.data[q] && r.snap.sim.H.veh.data[q] == v {
+                        decide::leave_vehicle(r, g, q, v as usize)?;
+                        r.snap.sim.H.decide_now.data[q] = true;
+                    }
                 }
+                *w = c.w.take();
             }
         }
     }
@@ -980,10 +1018,11 @@ fn drowned_log(r: &mut Run) {
 /// The stage: stage 5's recount (the living inside, the dead per cell; z_near and z_far keep
 /// the undead stage's), then `_turning`. Watch and encounters come before `_turning` in
 /// `Sim.step`; they are C5.2's.
-pub(crate) fn turning_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
+pub(crate) fn turning_stage(r: &mut Run, g: &mut Generator, recount: bool) -> Result<Tally> {
     let mut t = Tally::default();
-    perceive::recount_occupancy(r);
-    super::undead::recount_zombies_with(r, false);
+    if recount {
+        recount_stage5(r);
+    }
     let mut w: Option<World> = None;
     turning(r, g, &mut w, &mut t)?;
     drowned_log(r);

@@ -47,7 +47,7 @@ pub(crate) struct ZCfg {
     moan_ignore_frac: f64,
     moan_interest: f64,
     shamble: f64,
-    pursue: f64,
+    pub(crate) pursue: f64,
     drift: f64,
     arrive: f64,
     follow_prob: f64,
@@ -186,7 +186,7 @@ fn fresh(r: &Run, z: usize) -> Option<f64> {
 }
 
 /// `zombies.gait`: share of a whole body's pace.
-fn gait(r: &Run, c: &ZCfg, z: usize) -> f64 {
+pub(crate) fn gait(r: &Run, c: &ZCfg, z: usize) -> f64 {
     let zz = &r.snap.sim.Z;
     let mut floor = f(c.speed_floor);
     for &(kid, v) in &c.kind_floor {
@@ -204,7 +204,7 @@ fn gait(r: &Run, c: &ZCfg, z: usize) -> f64 {
 }
 
 /// `zombies.pace`: a runner's or a brute's own pace; a crawler's.
-fn pace(r: &Run, c: &ZCfg, ids: &[usize]) -> Vec<f64> {
+pub(crate) fn pace(r: &Run, c: &ZCfg, ids: &[usize]) -> Vec<f64> {
     let zz = &r.snap.sim.Z;
     let crawl_any = ids.iter().any(|&z| zz.crawl.data[z]);
     ids.iter()
@@ -427,7 +427,7 @@ fn hearing(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], night: bool) 
 
 /// `Sim.visible_humans`: people outdoors on foot (not on a boat, not commuting), and those in
 /// cars going under 3 m/s.
-fn visible_humans(r: &Run) -> Vec<usize> {
+pub(crate) fn visible_humans(r: &Run) -> Vec<usize> {
     let s = &r.snap.sim;
     let h = &s.H;
     (0..h.n as usize)
@@ -523,18 +523,33 @@ fn sight(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], night: bool) ->
 }
 
 /// `Stealth.level`, float64.
-fn st_level(r: &Run, c: &ZCfg, i: usize) -> f64 {
+pub(crate) fn st_level(r: &Run, c: &ZCfg, i: usize) -> f64 {
     let st = &r.snap.sim.stealth;
     let trips = i64::from(st.trips.data[i]).min(c.st_max_trips);
     (f64::from(st.base.data[i]) + c.st_per_trip * trips as f64).min(10.0)
 }
 
 /// `Stealth.careful`
-fn st_careful(r: &Run, i: usize) -> bool {
+pub(crate) fn st_careful(r: &Run, i: usize) -> bool {
     let s = &r.snap.sim;
     let h = &s.H;
     s.stealth.scouting.data[i]
         || (h.aware.data[i] && h.knows_sound_rule.data[i] && h.mode.data[i] == M_WALK && h.action.data[i] != A_FLEE)
+}
+
+/// `Stealth.mult` for one person: how far out the undead notice them, as a share of the usual
+/// range (1 for the careless); `company`: how many others are with them.
+pub(crate) fn st_mult(r: &Run, c: &ZCfg, i: usize, company: i64) -> f64 {
+    if !st_careful(r, i) {
+        return 1.0;
+    }
+    let h = &r.snap.sim.H;
+    let mut v = 1.15 - 0.06 * st_level(r, c, i);
+    v += f64::from(f(c.st_wound) * h.injury.data[i].min(10.0) / 10.0f32);
+    v += f64::from(f(c.st_panic) * ((h.fear.data[i] - 6.0) / 4.0).clamp(0.0, 1.0));
+    v += if h.food.data[i] + h.water.data[i] > f(c.st_load_days) { c.st_load } else { 0.0 };
+    v += c.st_company * company.clamp(0, 4) as f64;
+    v.clamp(0.35, 1.5)
 }
 
 /// `_sight_stealth`: each candidate looks at the nearest few people in view and goes after the

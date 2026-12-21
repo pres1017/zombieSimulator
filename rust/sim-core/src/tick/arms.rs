@@ -5,7 +5,7 @@
 //! when the head is destroyed (or the torso, with `arms.torso_downs`); a destroyed leg or spine
 //! leaves one crawling.
 //!
-//! Window fire (the ongoing stage) uses it now; encounters (outcomes) will use the same dice.
+//! Window fire (the ongoing stage), encounters and the watch (outcomes) use the same dice.
 
 use std::collections::HashMap;
 
@@ -31,6 +31,7 @@ const GEAR_PARTS: [(i8, &[usize]); 4] = [(1, &[HEAD]), (2, &[HEAD]), (4, &[TORSO
 /// `body.Weapon`
 #[derive(Debug, Clone)]
 pub(crate) struct Weapon {
+    pub name: String,
     pub gun: bool,
     pub dmg: f64,
     pub pen: f64,
@@ -38,6 +39,8 @@ pub(crate) struct Weapon {
     pub shots: i64,
     pub per_skill: f64,
     pub mag: i64,
+    /// rounds lost thumbing in a fresh magazine
+    pub reload: i64,
     pub cq: f64,
     pub knock: bool,
     pub spread: i64,
@@ -49,7 +52,7 @@ pub(crate) struct Weapon {
 }
 
 impl Weapon {
-    fn from(v: Option<&Value>) -> Result<Weapon> {
+    fn from(name: &str, v: Option<&Value>) -> Result<Weapon> {
         let empty = serde_json::Map::new();
         let d = v.and_then(Value::as_object).unwrap_or(&empty);
         let num = |k: &str, dflt: f64| -> Result<f64> {
@@ -71,6 +74,7 @@ impl Weapon {
         }
         // (Python's `int(d.get(k, 0) or 0)`: a missing or zero value is 0)
         Ok(Weapon {
+            name: name.to_string(),
             gun,
             dmg: num("dmg", 2.0)?,
             pen: num("pen", 0.0)?,
@@ -78,6 +82,7 @@ impl Weapon {
             shots: num("shots", 1.0)? as i64,
             per_skill: num("per_skill", 0.0)?,
             mag: num("mag", 0.0)? as i64,
+            reload: num("reload", 1.0)? as i64,
             cq: num("cq", 0.0)?,
             knock: flag("knock"),
             spread: num("spread", 1.0)? as i64,
@@ -96,6 +101,7 @@ pub(crate) struct Arms {
     loc: [f64; 6],
     z_hp: [f64; 6],
     brute_hp: [f64; 6],
+    h_hp: [f64; 6],
     z_armor: f64,
     brute_armor: f64,
     brute_armor_fresh: f64,
@@ -139,18 +145,19 @@ impl Arms {
         let mut w = HashMap::new();
         if let Some(Value::Object(ws)) = c.get("arms.weapons") {
             for (name, d) in ws {
-                w.insert(name.clone(), Weapon::from(Some(d))?);
+                w.insert(name.clone(), Weapon::from(name, Some(d))?);
             }
         }
         if !w.contains_key("fists") {
             let d = serde_json::json!({"dmg": 2, "pen": 0, "blunt": true});
-            w.insert("fists".into(), Weapon::from(Some(&d))?);
+            w.insert("fists".into(), Weapon::from("fists", Some(&d))?);
         }
         let loc = nums(c, "arms.loc", &[0.08, 0.42, 0.125, 0.125, 0.125, 0.125])?;
         let z_hp = nums(c, "arms.zombie_hp", &[6.0, 30.0, 10.0, 10.0, 12.0, 12.0])?;
         let bh = nums(c, "arms.brute_hp", &[2.5, 2.2, 2.0])?;
-        if loc.len() != 6 || z_hp.len() != 6 || bh.len() < 3 {
-            crate::bail!("arms.loc and arms.zombie_hp need six numbers, arms.brute_hp three");
+        let h_hp = nums(c, "arms.human_hp", &[8.0, 25.0, 10.0, 10.0, 12.0, 12.0])?;
+        if loc.len() != 6 || z_hp.len() != 6 || h_hp.len() != 6 || bh.len() < 3 {
+            crate::bail!("arms.loc, arms.zombie_hp and arms.human_hp need six numbers, arms.brute_hp three");
         }
         let total: f64 = loc.iter().sum();
         let six = |v: &[f64]| [v[0], v[1], v[2], v[3], v[4], v[5]];
@@ -164,6 +171,7 @@ impl Arms {
             loc: l,
             z_hp: six(&z_hp),
             brute_hp: [bh[0], bh[1], bh[2], bh[2], bh[2], bh[2]],
+            h_hp: six(&h_hp),
             z_armor: c.f_opt("arms.zombie_armor", 20.0)?,
             brute_armor: c.f_opt("arms.brute_armor", 105.0)?,
             brute_armor_fresh: c.f_opt("arms.brute_armor_fresh", 10.0)?,
@@ -198,6 +206,20 @@ impl Arms {
             _ => return None,
         };
         self.w.get(name)
+    }
+
+    /// `Arms.melee`: what's in their hands up close (`H.melee_w`: 0 fists, 1 knife, 2 bat, 3 pipe,
+    /// 4 axe, 5 machete), fists for anything unknown.
+    pub fn melee(&self, m: i8) -> &Weapon {
+        let name = match m {
+            1 => "knife",
+            2 => "bat",
+            3 => "pipe",
+            4 => "axe",
+            5 => "machete",
+            _ => "fists",
+        };
+        self.w.get(name).unwrap_or_else(|| &self.w["fists"])
     }
 
     pub fn band(&self, d: f64) -> usize {
@@ -310,6 +332,30 @@ impl Arms {
         }
         hp
     }
+
+    /// `Arms.h_armor_of`: what person `p` has on over `part`.
+    pub fn h_armor_of(&self, r: &Run, p: usize, part: usize) -> f64 {
+        let gb = r.snap.sim.H.gear.data[p];
+        let mut a = 0.0;
+        if gb != 0 {
+            for (k, (flag, parts)) in GEAR_PARTS.iter().enumerate() {
+                if gb & flag != 0 && parts.contains(&part) {
+                    a += self.gear[k];
+                }
+            }
+        }
+        a
+    }
+
+    /// `Arms.h_part_max`: how much `part` of person `p` can take.
+    pub fn h_part_max(&self, r: &Run, p: usize, part: usize) -> f64 {
+        let h = &r.snap.sim.H;
+        let mut size = 0.75 + 0.05 * f64::from(h.strength.data[p]);
+        if h.age.data[p] < 14 {
+            size *= 0.6;
+        }
+        self.h_hp[part] * size
+    }
 }
 
 /// `body.Wounds.limbs_out`: (arms, legs) that are useless: shattered, gone black, or gone.
@@ -322,7 +368,7 @@ pub(crate) fn limbs_out(r: &Run, p: usize) -> (u32, u32) {
 /// `combat.Target`: one of the dead's armor and what each part can take, worked out once.
 pub(crate) struct Target {
     pub z: usize,
-    brute: bool,
+    pub brute: bool,
     armor: [f64; 6],
     cap: [f64; 6],
     out: [bool; 6],
@@ -339,12 +385,16 @@ impl Target {
         }
         t
     }
+
+    /// `Target.arms_gone`: how many of its arms are destroyed.
+    pub fn arms_gone(&self) -> u32 {
+        u32::from(self.out[LARM]) + u32::from(self.out[RARM])
+    }
 }
 
 /// What a landed hit did: (down for good, staggered, crippled, got through).
 pub(crate) struct Struck {
     pub down: bool,
-    #[allow(dead_code)] // read by encounters (outcomes)
     pub stag: bool,
     pub crip: bool,
     pub through: bool,
