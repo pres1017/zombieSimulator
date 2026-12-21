@@ -117,9 +117,8 @@ behavioural baseline only (docs/rust-migration-priorities.md).
   they are all family; `put_down_turning`, a kill); a refuge records who turned there; whoever
   is there and awake watches (the building, or 60 m outdoors): `saw_turn`, aware ("saw"), and
   `know.saw_turn` (.5 it clicks: `understands`). Then the queued dead rise when due (`rose`).
-- **A turn in a car:** the fight in the car is C5.2's (`combat.resolve`), counted as deferred
-  work `turning.car_fight`; until then the others get out where the car is and think again
-  (`leave_vehicle`, as after the fight in Python).
+- **A turn in a car:** each of the others fights it in the car (`combat.resolve`, since C5.2),
+  then whoever still can gets out where the car is and thinks again (`leave_vehicle`).
 
 New save field (lazy, absent until first used): `sim.seen_scratch_turn` (who has watched a
 scratch turn someone; Python's lazy attribute). The C4e schema (b5e4781b) is still read.
@@ -133,7 +132,7 @@ scratch turn someone; Python's lazy attribute). The C4e schema (b5e4781b) is sti
 | Witnesses of a turn in the street (review 6433208506) | everyone within 60 m, indoors too | those outdoors (on foot or in a car) | no line of sight from indoors is modelled |
 | Crash casualties' place (review 6433208506) | the riders stand at the wreck (Python moves them with the car) | the riders are placed at the wreck before the casualty rolls | the active-car pass that places riders runs later in the Rust tick; a rider died (and was logged, and would rise) back where they set off |
 | The room in `turned` | `interiors.room_of` | left out | rooms come with C5.4 (interiors) |
-| A turn in a car | fight, then the survivors get out | the others get out; fight deferred | C5.2 |
+| A turn in a car | fight, then the survivors get out | the same since C5.2 (was: fight deferred) | |
 | `drowned` line | after `_social` | at the end of the turning stage | moves after the social stage in C5.4; never fires (the engine never fills `drowned_this_tick`) |
 | A scout's errand ending "died" | `scout.closed` | event only | scouts come with the social stage (C5.4); no scout errand exists before it |
 
@@ -165,3 +164,107 @@ scratch turn someone; Python's lazy attribute). The C4e schema (b5e4781b) is sti
   dies). Peak memory 522 MiB without the bites and 808 MiB with them, of which the midpoint
   save is the same transient as before; before that save, 400 vs 540 MiB: the other stages'
   reaction to 294 new undead in the buildings (decisions, routes), noted for the end-of-C audit.
+
+## C5.2 as built: encounters and the watch
+
+A new stage, **encounters** (`zsim step --through encounters`), between the ongoing stage and
+the turning, does what `Sim.step` does at the start of stage 5: the recount after everyone has
+moved (moved here from the turning stage), `Watch.step`, then `combat.encounters`. The turning
+stage follows it. `Run::encounters_alone` runs it on a prepared state for tests;
+`Run::turning_alone` recounts on its own.
+
+- **tick/encounter.rs** (`combat.py`, `Sim.bite`/`_infect`, `Know.on_bitten`, the stealth that
+  bears on a fight):
+  - outdoors: everyone in view (on foot, not commuting; cars under 3 m/s) with the dead in the
+    3x3 sound cells around them, in shuffled order; the people standing with them (same cell,
+    within twice contact range) fight together; the careful may go unnoticed by the dead in
+    contact range that aren't after them (`_unseen`: `Stealth.notices` with the side's worst
+    multiplier) and slip past (`slipped_past`), or walk away from one or two of the slow ones
+    (`Stealth.break_away`: 40 m on, `broke_away`); the armed shoot at the dead coming across
+    open ground (`approach`: a round of fire per ~40 m, fewer at night); the rest is a close
+    fight, capped at `max_attackers` a person; a near miss when the dead were close but not on
+    them;
+  - indoors: every floor with the dead on it and people (`people_in`), everyone on the floor
+    against all the dead there;
+  - `fight`: four rounds; `_Side` per person (who fights, with what, how likely a lunge lands:
+    asleep, unaware, in a car, fleeing, fighting, frail, seasoned); the sight of a brute breaks
+    the faint-hearted; the living strike first (guns with magazines and reloads, a dry gun
+    becomes a club; melee picks a target first so people can gang up on a brute), then every
+    one of the dead not staggered lunges (the easiest to reach first, spread over the rest);
+    a free fighter may pull one off, two or more together a brute; a grab kills outright (more
+    likely with more of them on you, asleep, or a brute) or bites or scratches; the bitten
+    already are torn worse; what's left (crippled, put down, gunshots heard, the kills
+    credited, near misses and `survived_threat` for those still on their feet, the dead left
+    standing go after whoever got away), the `combat` line for every fight and a `fight` line
+    for the big ones;
+  - `Sim.bite`: a scratch (shallow, dirty, sometimes carries it; a nurse or a doctor or anyone
+    who has watched a scratch turn someone knows better) or a bite (clean now and then); the
+    infection's clock (lognormal, clamped, in ticks); `Know.on_bitten` (most who don't know
+    what a bite means shrug it off);
+  - `combat.resolve` for one person: the fight in a car when someone turns in it (C5.1's
+    deferral, resolved).
+- **tick/watch.rs** (`watch.py`, `gunfight.exchange`/`_attack`): who keeps watch (on guard, an
+  enclave's riflemen at its base, a steady hand with a rifle in a house with the dead about;
+  two a building, the best shots, on a flat roof where there is one); shots at the dead
+  (specials first, then those coming for the building, then the nearest; a line on each from
+  the stored sight grid; never into the last `ammo_reserve` rounds; `sniped` at range); a hard
+  enclave's sentry and a stranger at the gate (a warning shot and a shunned door, or not a
+  warning); a jumpy guard taking a limping figure for one of the dead (worse at night and at
+  dusk, less the longer since they last saw one, less after the first time), what their
+  people think of it, and being taken off the watch for a death.
+- **tick/arms.rs**: `Weapon.name` and `reload`, `Arms.melee`, `h_armor_of`, `h_part_max`
+  (`arms.human_hp`), `Target.arms_gone`; **tick/outcome.rs**: `Wounds.strike` (weapon damage on
+  a person's part: dead, down, maimed).
+
+No new save fields: `Z.bites_this_tick`, `scratch_used`, `bite_seen`, `stealth.slipped_t`,
+`know.shrugged`, `watch._seen/_last_dead/_mistakes/_benched` and `_shun` were all stored
+already.
+
+### Divergences and gaps
+
+| What | Python | Rust | Why |
+|---|---|---|---|
+| The recount at the start of stage 5 | before the watch | the same, in the encounters stage; `turning_alone` recounts for itself | one recount a tick |
+| Rooms in an indoor fight and in `bitten` | `interiors.gather`, `room` | left out | rooms come with C5.4; they change nothing that happens |
+| Fighting out of a door (`actions.exit_building`) | the dead inside on the way and at the door fight whoever leaves | still the C4d behaviour: the resident waits inside to leave | the decision stage has no dice to hand for it; asked on the PR whether to fold it into C5.3 |
+| `gunfight.exchange` options | cover, non-lethal, indoors | open ground, lethal only | the watch uses only those; the social stage (C5.4) brings the rest with `skirmish` |
+| Order of approach shooters' gunshots | set order | by person id | sets have no order worth keeping |
+| The watch's targets and people in range | `cKDTree.query_ball_point` order (then sorted for targets) | by index (then the same sort) | only ties could differ |
+| Stage tally `encounters.bitten` | (no tally) | counts teeth, clean bites included; the `bitten` event and the `bites` counter count infections | a tally of what happened in fights |
+
+### Checks
+
+- rust/sim-core/tests/encounters.rs (9): a street fight (one combat line with everyone in it,
+  the dead free again after, survived threat and understanding, the dead left standing go
+  after them, the counters), shots on the approach (rounds from their ammunition, heard and
+  remembered as theirs, kills credited, no close fight), indoors floor by floor (the one
+  upstairs is not in it), the bite starts the clock (thirty caught unaware: every bite on
+  someone in a fight, the clock within bounds and known, scratches marked, counters agree), slipping
+  past (the stealthiest, 24 m off), walking away (odds set to certain: 40 m on, no fight), the
+  watch shoots (never into the reserve; the put down counted), a jumpy guard (mistakes made
+  certain: logged, remembered, the one shot at trusts them less), and an outbreak through 24
+  whole ticks with every stage (fights, bites, the bitten turning when due) with the invariants
+  after every tick and an exact resume. Invariants: occupancy a recount; none of the dead left
+  marked as in a fight; no ammunition below zero; the dead dead everywhere; every bite has a
+  clock.
+- rust/sim-core/tests/turning.rs: `turning_in_a_car` now checks the fight in the car (the other
+  rider and the new dead in one combat line) and that nothing is deferred.
+- tests/test_phase3_c5.py (+1, CI): the emergency room fights patient zero from the tick after
+  it rises (combat lines in the hospital, with it in them).
+- Negative controls: 15 mutations of the port (the dead not freed after a fight, the dead left
+  standing not pursuing, no survived threat, approach shots not taken from the ammunition, no
+  approach fire, the indoor fight ignoring floors, no infection clock, a bite not known, the
+  bites counter, stealth noticing at twice the range, no step away, the watch shooting into its
+  reserve, no trust lost by a mistaken shot, mistakes not remembered, no fight in the car) each
+  fail their test.
+- examples/c5_smoke.rs on Navarro (57,200 residents; a fresh native start at 20:00 with a slow,
+  soft strain; 300 bitten due over 48 ticks and 400 of the dead loosed beside houses across the
+  county, the alert raised; every stage through `turning`, 48 ticks): 2,046 street fights and
+  4,419 floor fights (most are the same few households fighting the dead in their house tick
+  after tick), 618 infecting bites, 310 scratches, 22 killed outright, 139 put down in fights
+  and 46 by the watch (783 watch turns, 518 shots, one mistaken shot), 1,306 near misses, 13
+  fights in a car; 363 turned. Every BAD check 0 (occupancy, the dead everywhere, ammunition,
+  bite clocks, the dead left marked in a fight, bites and turns against the log); resume from
+  the midpoint identical. The encounters stage: 9.4 ms/tick average, 8.1 median, 20 ms at most
+  (the turning stage 7.9 ms/tick with these turns). Peak memory 413 MiB before the midpoint save
+  and 708 MiB with it (the save's transient, as before).
