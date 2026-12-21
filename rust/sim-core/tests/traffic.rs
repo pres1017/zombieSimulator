@@ -379,7 +379,8 @@ fn the_road_out() {
 
 /// Reckless, panicked drivers in heavy traffic: wrecks happen. A wreck blocks its edge (the
 /// traffic's and the router's), sounds a car alarm and is logged; the people inside are told to
-/// think again; what it does to them is counted as deferred work. Resumes exactly after a wreck.
+/// think again, and some are hurt or killed there (C5.1: no longer deferred). Resumes exactly
+/// after a wreck.
 #[test]
 fn a_wreck_blocks_the_road() {
     let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "traffic.crash_base=0.05"]);
@@ -400,14 +401,14 @@ fn a_wreck_blocks_the_road() {
     let reps = run_checked(&mut r, 30);
     let crashes = events(&reps, "crash");
     eprintln!(
-        "crashes {} deferred deaths {} injuries {}",
+        "crashes {} deaths {} injuries {}",
         crashes.len(),
-        deferred(&reps, "traffic.crash_death"),
-        deferred(&reps, "traffic.crash_injury")
+        change(&reps, "crash_deaths"),
+        change(&reps, "crash_injuries")
     );
     assert!(!crashes.is_empty(), "no wreck");
     let st = r.sim();
-    for c in crashes {
+    for c in &crashes {
         let v = c["v"].as_u64().unwrap() as usize;
         assert_eq!(st.V.state.data[v], V_CRASHED);
         let e = st.V.edge.data[v] as usize;
@@ -417,16 +418,73 @@ fn a_wreck_blocks_the_road() {
         r.sim().counters.0.iter().find(|x| x.0 == "crashes").map_or(0, |x| x.1),
         events(&reps, "crash").len() as i64
     );
-    // what the wrecks did to their riders waits for outcomes: everyone is still alive, and the
-    // wrecks' riders are still in their cars
-    assert!(r.sim().H.alive.data.iter().all(|&a| a), "someone died before outcomes exist");
-    let in_wrecks: usize =
-        r.sim().V.occ.0.iter().filter(|x| r.sim().V.state.data[x.0 as usize] == V_CRASHED).map(|x| x.1.len()).sum();
-    let outcomes = deferred(&reps, "traffic.crash_death") + deferred(&reps, "traffic.crash_injury");
-    eprintln!("riders still in wrecks {in_wrecks}, outcomes deferred {outcomes}");
+    // what the wrecks did to their riders happens there: the dead died in a crash, are out of
+    // their cars and were drivers or riders of one; nothing is deferred any more
+    assert_eq!(deferred(&reps, "traffic.crash_death") + deferred(&reps, "traffic.crash_injury"), 0);
+    let deaths = events(&reps, "death");
+    assert_eq!(deaths.len() as u64, change(&reps, "crash_deaths"), "deaths and the tally differ");
+    let riders: std::collections::HashSet<usize> = ds.iter().map(|x| x.0).collect();
+    for d in &deaths {
+        let p = d["a"].as_u64().unwrap() as usize;
+        assert_eq!(d["cause"], "car crash");
+        assert!(riders.contains(&p), "{p} died in a crash without driving");
+        assert!(!st.H.alive.data[p] && st.H.veh.data[p] < 0 && st.H.mode.data[p] == 4, "{p} is half dead");
+        assert!(st.V.occ.0.iter().all(|x| !x.1.contains(&(p as i64))), "{p} still rides dead");
+    }
+    let hurt = (0..st.H.n as usize).filter(|&p| st.H.alive.data[p] && st.H.injury.data[p] > 0.0).count() as u64;
+    assert!(hurt >= change(&reps, "crash_injuries"), "fewer hurt ({hurt}) than injured in wrecks");
     // resumes exactly with wrecks on the road
     let k = reps.iter().position(|x| x.events.iter().any(|e| e.contains("\"crash\""))).unwrap_or(0) as i64;
     resumes_exactly(&s, &native, (k / 9).clamp(3, 25));
+}
+
+/// Every car on the road wrecks: some of those inside die there (a car crash), more are hurt
+/// (an injury on one part of the body), and everyone else is still where their car is; a car
+/// whose only rider died is no longer among the occupied. The invariants hold every tick.
+#[test]
+fn wrecks_kill_and_hurt() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "traffic.crash_base=1000000"]);
+    let ds = drivers(&snap, 120);
+    let mut s = snap.clone();
+    s.sim.panic_level = 1.0;
+    for &(p, c) in &ds {
+        let far = far_from(&s, s.sim.H.b.data[p], 3000.0);
+        drive(&mut s, p, c, far, None);
+    }
+    let injury0: Vec<f32> = s.sim.H.injury.data.clone();
+    let mut r = attached(s, &native);
+    let reps = run_checked(&mut r, 6);
+    let deaths = events(&reps, "death");
+    let (nd, ni) = (change(&reps, "crash_deaths"), change(&reps, "crash_injuries"));
+    eprintln!("crashes {} deaths {nd} injuries {ni}", events(&reps, "crash").len());
+    assert!(nd > 0 && ni > 0, "no one hurt or killed in {} wrecks", events(&reps, "crash").len());
+    assert_eq!(deaths.len() as u64, nd);
+    let st = r.sim();
+    let rd = |f: f32| sim_core::init::py::py_round(f64::from(f), 0) as i64;
+    let mut at_wreck = 0;
+    for d in &deaths {
+        let p = d["a"].as_u64().unwrap() as usize;
+        assert_eq!(d["cause"], "car crash");
+        assert!(!st.H.alive.data[p] && st.H.veh.data[p] < 0);
+        // a driver died in their wreck, not back where they set off
+        if let Some(&(_, c)) = ds.iter().find(|x| x.0 == p) {
+            let (cx, cy) = (st.V.x.data[c], st.V.y.data[c]);
+            assert_eq!((st.H.x.data[p], st.H.y.data[p]), (cx, cy), "{p} died away from their wreck");
+            assert_eq!((d["x"].as_i64().unwrap(), d["y"].as_i64().unwrap()), (rd(cx), rd(cy)), "logged away from it");
+            let home = st.world.b.x.data[snap.sim.H.b.data[p] as usize];
+            assert_ne!(cx, home, "the wreck is at home");
+            at_wreck += 1;
+        }
+    }
+    assert!(at_wreck > 0, "no driver among the dead");
+    // (every car on the road wrecks: theirs, their passengers' and everyone else's)
+    let hurt = (0..st.H.n as usize).filter(|&p| st.H.alive.data[p] && st.H.injury.data[p] > injury0[p]).count() as u64;
+    assert_eq!(hurt, ni, "the hurt and the tally differ");
+    for (v, riders) in &st.V.occ.0 {
+        for &p in riders {
+            assert!(st.H.alive.data[p as usize], "car {v} carries the dead {p}");
+        }
+    }
 }
 
 /// Deputies at a roadblock find a bite: the car is pulled over, everyone gets out on foot and

@@ -68,3 +68,5 @@ jobs:
       # C4d.1: decisions (the dead in town, exact resume); scenarios in rust/sim-core/tests/decide.rs
       - run: OPENBLAS_NUM_THREADS=1 ZSIM_REQUIRED=1 python -m pytest -q tests/test_phase3_c4d.py
       - run: OPENBLAS_NUM_THREADS=1 ZSIM_REQUIRED=1 python -m pytest -q tests/test_phase3_c4e.py
+      # C5.1: deaths and turning (patient zero turns, exact resume); scenarios in rust/sim-core/tests/turning.rs
+      - run: OPENBLAS_NUM_THREADS=1 ZSIM_REQUIRED=1 python -m pytest -q tests/test_phase3_c5.py

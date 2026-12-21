@@ -3652,7 +3652,7 @@ pub(super) fn lock_away(r: &mut Run, i: usize, by: usize) {
 // ------------------------------------------------------------------ C4d.2: cars on the road
 
 /// `Traffic.leave_vehicle`: `p` gets out of `v` where it stands.
-fn leave_vehicle(r: &mut Run, g: &mut Generator, p: usize, v: usize) -> Result<()> {
+pub(super) fn leave_vehicle(r: &mut Run, g: &mut Generator, p: usize, v: usize) -> Result<()> {
     let s = &mut r.snap.sim;
     let mut empty = false;
     if let Some(k) = s.V.occ.0.iter().position(|(k, _)| *k == v as i64) {

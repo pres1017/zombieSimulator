@@ -18,7 +18,7 @@ pub mod check;
 pub mod file;
 pub mod pyops;
 pub mod report;
-mod systems;
+pub(crate) mod systems;
 pub mod week;
 
 use std::time::Instant;
@@ -565,6 +565,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
         posts_overrun: false,
         reanimate: vec![],
         drowned_this_tick: vec![],
+        seen_scratch_turn: None,
         curve: vec![],
         z_cnt3: nd(ncell, 0.0),
         z_cnt1: nd(ncell, 0.0),

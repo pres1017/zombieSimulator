@@ -20,7 +20,7 @@ use std::collections::HashMap;
 
 use super::decide::{self, ftf, World};
 
-mod arrival;
+pub(crate) mod arrival;
 use super::Ev;
 use super::Run;
 use crate::error::Result;

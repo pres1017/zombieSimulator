@@ -1265,6 +1265,12 @@ pub(crate) fn round_half_even(x: f64) -> i64 {
 /// `Sim._recount_zombies(full=True)`: the dead in each building, and outdoors per sound cell with
 /// its 3x3, 7x7 and 17x17 neighbourhoods. From here z_near and z_far are arrays of their own.
 pub(crate) fn recount_zombies(r: &mut Run) {
+    recount_zombies_with(r, true);
+}
+
+/// `Sim._recount_zombies(full)`: with `full` false (stage 5), only the counts in buildings, per
+/// cell and in each 3x3; z_near and z_far keep the stage-3 counts.
+pub(crate) fn recount_zombies_with(r: &mut Run, full: bool) {
     let s = &mut r.snap.sim;
     let n = s.Z.n as usize;
     let nb = s.world.n_b as usize;
@@ -1314,6 +1320,23 @@ pub(crate) fn recount_zombies(r: &mut Run) {
     };
     let k = nx * ny;
     // reuse the arrays' buffers (z_near and z_far get theirs at the first recount)
+    if !full && s.z_near.is_none() {
+        // (before the first full recount z_near and z_far are the very array z_cnt3: keep them so)
+        let c3 = boxed(1, Vec::new());
+        s.z_near = Some(Nd { shape: [k], data: s.z_cnt3.data.clone() });
+        s.z_far = Some(Nd { shape: [k], data: s.z_cnt3.data.clone() });
+        s.z_cnt3 = Nd { shape: [k], data: c3 };
+    } else if !full {
+        let c3 = boxed(1, std::mem::take(&mut s.z_cnt3.data));
+        s.z_cnt3 = Nd { shape: [k], data: c3 };
+    }
+    if !full {
+        let mut c1 = std::mem::take(&mut s.z_cnt1.data);
+        c1.clear();
+        c1.extend(cnt.iter().map(|&v| v as f32));
+        s.z_cnt1 = Nd { shape: [k], data: c1 };
+        return;
+    }
     let c3 = boxed(1, std::mem::take(&mut s.z_cnt3.data));
     let near = boxed(3, s.z_near.take().map_or_else(Vec::new, |a| a.data));
     let far = boxed(8, s.z_far.take().map_or_else(Vec::new, |a| a.data));
