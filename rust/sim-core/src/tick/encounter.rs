@@ -720,13 +720,6 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                 if near.is_empty() {
                     continue;
                 }
-                let (mut zs, mut d): (Vec<usize>, Vec<f64>) = {
-                    let s = &r.snap.sim;
-                    let zs: Vec<usize> =
-                        near.into_iter().filter(|&z| s.Z.alive.data[z] && !s.scratch_used.data[z]).collect();
-                    let d = zs.iter().map(|&z| f64::from((s.Z.x.data[z] - hx).hypot(s.Z.y.data[z] - hy))).collect();
-                    (zs, d)
-                };
                 // the people with them: within twice contact range, on foot, not already in a fight
                 let side: Vec<usize> = {
                     let s = &r.snap.sim;
@@ -744,6 +737,26 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                         }
                     }
                     side
+                };
+                // how far each of the dead is from the nearest of them: contact with any one of
+                // the side is contact for the side (Python measures from `i` alone, so someone
+                // standing with `i` could be taken out of the tick's fights by `i`'s turn with
+                // the dead on them unfought; review of #24)
+                let (mut zs, mut d): (Vec<usize>, Vec<f64>) = {
+                    let s = &r.snap.sim;
+                    let zs: Vec<usize> =
+                        near.into_iter().filter(|&z| s.Z.alive.data[z] && !s.scratch_used.data[z]).collect();
+                    let d = zs
+                        .iter()
+                        .map(|&z| {
+                            side.iter()
+                                .map(|&q| {
+                                    f64::from((s.Z.x.data[z] - s.H.x.data[q]).hypot(s.Z.y.data[z] - s.H.y.data[q]))
+                                })
+                                .fold(f64::INFINITY, f64::min)
+                        })
+                        .collect();
+                    (zs, d)
                 };
                 let close_of = |zs: &[usize], d: &[f64]| -> Vec<usize> {
                     zs.iter().zip(d).filter(|(_, &x)| x <= contact).map(|(&z, _)| z).collect()

@@ -568,3 +568,156 @@ fn an_outbreak_through_whole_ticks() {
     assert_eq!(ra, rb, "reports differ after resume");
     assert!(a.snapshot().encode("t").unwrap() == b.snapshot().encode("t").unwrap(), "state differs after resume");
 }
+
+/// Two walkers 45 m apart (1.5 x contact) in the same cell, unarmed, stealth off, one of the
+/// dead on B and within approach range of A: whoever's turn comes first in the shuffle, B
+/// fights it, together with A, once (review of #24: when A went first, B was counted as in a
+/// fight and the dead on B never attacked). Eight such pairs in one tick, so both orders occur.
+#[test]
+fn contact_with_anyone_on_the_side() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14", "stealth.enabled=false"]);
+    let ppl = adults_at_home(&snap, 400);
+    let mut s = snap.clone();
+    // pairs at houses at least 500 m apart
+    let mut used: Vec<(f32, f32)> = vec![];
+    let mut pairs = vec![];
+    for w in ppl.chunks(2) {
+        let (a, b) = (w[0], w[1]);
+        let hb = s.sim.H.b.data[a] as usize;
+        let (x, y) = (s.sim.world.b.x.data[hb], s.sim.world.b.y.data[hb]);
+        if used.iter().any(|&(u, v)| (u - x).hypot(v - y) < 500.0) {
+            continue;
+        }
+        used.push((x, y));
+        let (ax, ay) = out_on_foot(&mut s, a, 60.0);
+        out_on_foot(&mut s, b, 60.0);
+        for &q in &[a, b] {
+            let h = &mut s.sim.H;
+            h.gun.data[q] = 0;
+            h.ammo.data[q] = 0;
+        }
+        // B 45 m on from A, in the same sound cell
+        s.sim.H.x.data[b] = ax + 45.0 * if (ax / 100.0).fract() < 0.5 { 1.0 } else { -1.0 };
+        s.sim.H.y.data[b] = ay;
+        let bx = s.sim.H.x.data[b];
+        let z = spawn(&mut s, bx + 1.0, ay);
+        s.sim.Z.state.data[z] = Z_PURSUE;
+        s.sim.Z.th.data[z] = b as i32;
+        pairs.push((a, b, z));
+        if pairs.len() == 8 {
+            break;
+        }
+    }
+    assert_eq!(pairs.len(), 8);
+    let mut r = attached(s, &native);
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let close: Vec<serde_json::Value> = events(&[rep], "combat").into_iter().filter(|e| e["ph"] == "close").collect();
+    let mut times: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for e in &close {
+        for p in ids(&e["people"]) {
+            *times.entry(p).or_default() += 1;
+        }
+    }
+    for &(a, b, z) in &pairs {
+        let fights: Vec<&serde_json::Value> = close.iter().filter(|e| ids(&e["people"]).contains(&b)).collect();
+        assert_eq!(fights.len(), 1, "{b} (the one it is on) fought it {} times", fights.len());
+        assert!(fights[0]["z"].as_array().unwrap().iter().any(|row| row[0].as_u64() == Some(z as u64)));
+        assert!(ids(&fights[0]["people"]).contains(&a), "{a} stood beside {b} and was not in it");
+        assert!(times.get(&a).copied().unwrap_or(0) <= 1, "{a} fought twice");
+    }
+}
+
+/// A hard enclave's sentry with one round left (no reserve) and two strangers walking up to the
+/// gate, warnings made certain: one warning shot, the round spent, the gun empty; nothing for
+/// the second (review of #24: the second warning took the ammunition to -1).
+#[test]
+fn a_sentry_with_one_round() {
+    let (mut snap, native) = start_with(&[
+        "run.start_day_of_week=0",
+        "run.start_hour=10",
+        "watch.every_ticks=1",
+        "watch.ammo_reserve=0",
+        "watch.warn=10",
+        "watch.mistake=0",
+    ]);
+    // alerted households form family groups; then the dead are gone
+    let who = adults_at_home(&snap, 600);
+    for &p in who.iter().take(300).step_by(3) {
+        let b = snap.sim.H.b.data[p] as usize;
+        let (x, y) = (snap.sim.world.b.x.data[b], snap.sim.world.b.y.data[b]);
+        spawn(&mut snap, x + 25.0, y);
+    }
+    let mut r = attached(snap, &native);
+    r.run_ticks(2, "perceive").unwrap();
+    let mut s = r.snapshot().clone();
+    for z in 0..s.sim.Z.n as usize {
+        s.sim.Z.alive.data[z] = false;
+    }
+    let h = &s.sim.H;
+    let (gid, l, b) = s
+        .sim
+        .social
+        .groups
+        .0
+        .iter()
+        .map(|x| &x.1)
+        .filter(|g| g.kind == "family" && h.alive.data[g.leader as usize])
+        .map(|g| (g.gid, g.leader as usize, h.b.data[g.leader as usize]))
+        .find(|x| x.2 >= 0 && h.mode.data[x.1] == M_INSIDE)
+        .expect("a family group at home");
+    let hhl = h.hh.data[l];
+    let strangers: Vec<usize> = who
+        .iter()
+        .copied()
+        .filter(|&p| {
+            h.alive.data[p]
+                && h.hh.data[p] != hhl
+                && h.group.data[p] < 0
+                && h.job.data[p] != 2
+                && (h.work.data[p] < 0 || h.work.data[p] != h.work.data[l])
+                && h.mode.data[p] == M_INSIDE
+        })
+        .take(2)
+        .collect();
+    {
+        let g = &mut s.sim.social.groups.0.iter_mut().find(|x| x.0 == gid).unwrap().1;
+        g.kind = "enclave".into();
+        g.base_b = i64::from(b);
+    }
+    let bu = b as usize;
+    let (bx, by) = (s.sim.world.b.x.data[bu], s.sim.world.b.y.data[bu]);
+    let sim = &mut s.sim;
+    sim.alert_tick = 0;
+    sim.H.violence.data[l] = 9.0;
+    sim.H.nerve.data[l] = 9.0;
+    sim.H.fear.data[l] = 0.0;
+    sim.H.aware.data[l] = true;
+    sim.H.asleep.data[l] = false;
+    sim.H.action.data[l] = 29; // on guard
+    sim.H.gun.data[l] = 2;
+    sim.H.ammo.data[l] = 1;
+    sim.H.firearm.data[l] = 8.0;
+    for (k, &q) in strangers.iter().enumerate() {
+        let hb = sim.H.b.data[q] as usize;
+        sim.b_occ.data[hb] -= 1;
+        sim.H.mode.data[q] = M_WALK;
+        sim.H.b.data[q] = -1;
+        sim.H.floor.data[q] = 0;
+        sim.H.x.data[q] = bx + 6.0 + 2.0 * k as f32;
+        sim.H.y.data[q] = by;
+        sim.H.target_b.data[q] = b;
+        sim.H.moving.data[q] = true;
+    }
+    sim._pidx = None;
+    let mut r = attached(s, &native);
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let reps = [rep];
+    let warned = events(&reps, "warned_off");
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(events(&reps, "shot_stranger").is_empty());
+    assert_eq!(r.sim().H.ammo.data[l], 0);
+    assert_eq!(counter(&r, "rounds_people"), 1);
+    assert_eq!(r.sim().noises.iter().filter(|n| n.4 == l as i64).count(), 1, "a shot from an empty gun");
+}

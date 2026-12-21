@@ -230,6 +230,8 @@ already.
 | `gunfight.exchange` options | cover, non-lethal, indoors | open ground, lethal only | the watch uses only those; the social stage (C5.4) brings the rest with `skirmish` |
 | Order of approach shooters' gunshots | set order | by person id | sets have no order worth keeping |
 | The watch's targets and people in range | `cKDTree.query_ball_point` order (then sorted for targets) | by index (then the same sort) | only ties could differ |
+| Who is in contact outdoors (review of #24) | the dead within contact of the person whose turn it is | the dead within contact of anyone standing with them | someone beside them was counted as in a fight while the dead on them never attacked, depending on the shuffle |
+| A sentry's empty gun (review of #24) | eligibility checked once a watch turn | no warning shot, stranger shot or mistaken shot without a round; a shot heard only when fired | the second of two warnings took the ammunition to -1 |
 | Stage tally `encounters.bitten` | (no tally) | counts teeth, clean bites included; the `bitten` event and the `bites` counter count infections | a tally of what happened in fights |
 
 ### Checks
@@ -247,6 +249,10 @@ already.
   after every tick and an exact resume. Invariants: occupancy a recount; none of the dead left
   marked as in a fight; no ammunition below zero; the dead dead everywhere; every bite has a
   clock.
+- Review of #24 (+2): contact with anyone on the side (eight pairs 45 m apart, the dead on B:
+  B fights it with A exactly once, whichever goes first), a sentry with one round (two
+  strangers at the gate, certain warnings: one warning, one round, an empty gun, one shot
+  heard); undoing either fix fails its test.
 - rust/sim-core/tests/turning.rs: `turning_in_a_car` now checks the fight in the car (the other
   rider and the new dead in one combat line) and that nothing is deferred.
 - tests/test_phase3_c5.py (+1, CI): the emergency room fights patient zero from the tick after

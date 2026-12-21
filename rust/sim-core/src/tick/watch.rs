@@ -523,6 +523,9 @@ fn stranger(
     d: f64,
     gk: usize,
 ) -> Result<()> {
+    if r.snap.sim.H.ammo.data[i] <= 0 {
+        return Ok(()); // the gun is empty: no warning shot, and no other (review of #24)
+    }
     let warn = g.random() < r.cfg.f_opt("watch.warn", 0.65)? + f64::from(r.snap.sim.H.compassion.data[i]) / 30.0;
     let (xi, yi) = (f64::from(r.snap.sim.H.x.data[i]), f64::from(r.snap.sim.H.y.data[i]));
     let (xj, yj) = (f64::from(r.snap.sim.H.x.data[j]), f64::from(r.snap.sim.H.y.data[j]));
@@ -594,7 +597,8 @@ fn maybe_mistake(
     key: (i64, i64),
 ) -> Result<()> {
     let mut p = r.cfg.f_opt("watch.mistake", 0.004)?;
-    if p <= 0.0 {
+    // a gun gone dry takes nobody for one of the dead (review of #24)
+    if p <= 0.0 || r.snap.sim.H.ammo.data[i] <= 0 {
         return Ok(());
     }
     let night = emit::is_night(r);
@@ -630,8 +634,11 @@ fn maybe_mistake(
         return Ok(());
     }
     seen_set(r, key);
+    let before = r.snap.sim.H.ammo.data[i];
     let st = exchange(r, g, c, i, j, 2, d)?;
-    encounter::gunshot(r, xi, yi, b, i as i64)?;
+    if r.snap.sim.H.ammo.data[i] < before {
+        encounter::gunshot(r, xi, yi, b, i as i64)?;
+    }
     counter_add(r, "mistaken", 1);
     c.t.mistaken += 1;
     let mut ev = Ev::new("mistaken")
