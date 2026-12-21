@@ -23,11 +23,14 @@ fn main() {
     let ticks: i64 = a[3].parse().unwrap();
     let nb: usize = a[4].parse().unwrap();
     let nz: usize = a.get(5).map_or(0, |v| v.parse().unwrap());
-    if nz > 0 {
+    if let Some(per) = {
+        let s = &snap.sim;
+        (0..s.world.n_b as usize).filter(|&b| s.world.b.r#type.data[b] == 0).count().checked_div(nz)
+    } {
         let s = &mut snap.sim;
         s.alert_tick = s.tick;
         let houses: Vec<usize> = (0..s.world.n_b as usize).filter(|&b| s.world.b.r#type.data[b] == 0).collect();
-        let step = (houses.len() / nz).max(1);
+        let step = per.max(1);
         for &b in houses.iter().step_by(step).take(nz) {
             let z = &mut s.Z;
             let i = z.n as usize;
