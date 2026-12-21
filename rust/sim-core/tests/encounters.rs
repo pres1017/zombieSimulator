@@ -1,0 +1,570 @@
+//! C5.2: encounters and the watch, on the native small-county start. Most tests run the
+//! encounters stage alone on a prepared state ([`Run::encounters_alone`]: stage 5's recount, the
+//! watch, then the fights), so one encounter is pinned without decisions changing it;
+//! [`an_outbreak_through_whole_ticks`] runs every stage with the invariants checked after each
+//! tick, and resumes exactly.
+
+use std::path::{Path, PathBuf};
+
+use sim_core::init::stage;
+use sim_core::pop::cast::{self, CastProfile, Scenario};
+use sim_core::pop::sched::{self, SchedProfile};
+use sim_core::pop::{self, NameTables, Profile};
+use sim_core::start;
+use sim_core::state::Snapshot;
+use sim_core::tick::routine::Plans;
+use sim_core::tick::{Run, StageReport};
+
+const M_INSIDE: i8 = 0;
+const M_WALK: i8 = 1;
+const M_DEAD: i8 = 4;
+const A_STAY: i8 = 1;
+const Z_PURSUE: i8 = 2;
+const Z_INSIDE: i8 = 5;
+const D_TURNED: i8 = 1;
+const B_HOUSE: i8 = 0;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The small county's native start (an ordinary week, no patient zero) and its companion.
+fn start_with(sets: &[&str]) -> (Snapshot, Vec<u8>) {
+    let mut sets: Vec<String> = sets.iter().map(|s| s.to_string()).collect();
+    sets.push("run.outbreak=false".into());
+    let st = stage::run(&root(), Some(Path::new("configs/small.yaml")), &sets).unwrap();
+    let cfg = &st.config_after;
+    let n = stage::int_of(cfg.path("county.population"), "county.population").unwrap();
+    let pop =
+        pop::generate(&st.world, &Profile::from_config(cfg).unwrap(), &NameTables::bundled().unwrap(), st.seed, n)
+            .unwrap();
+    let sp = SchedProfile::from_config(cfg).unwrap();
+    let mut sc = sched::generate(&st.world, &pop, &sp, st.seed).unwrap();
+    let ordinary = sc.clone();
+    let cp = CastProfile::from_config(cfg).unwrap();
+    let scen = Scenario::from_config(cfg).unwrap();
+    let c = cast::generate(&st.world, &pop, &mut sc, &sp, &cp, &scen, st.seed).unwrap();
+    let s = start::build(&st, &pop, &ordinary, &sc, c.clone()).unwrap();
+    let tz = s.snapshot.encode("test").unwrap();
+    let native = start::file::encode(&pop, &sc, &c, &s.native, &sim_core::sha256::hex(&tz));
+    (s.snapshot, native)
+}
+
+fn attached(snap: Snapshot, native: &[u8]) -> Run {
+    let mut r = Run::new(snap).unwrap();
+    r.attach_plans(Plans::read(native.to_vec(), "test.native.zsfx").unwrap()).unwrap();
+    r
+}
+
+fn parse(evs: &[String], kind: &str) -> Vec<serde_json::Value> {
+    evs.iter().map(|e| serde_json::from_str::<serde_json::Value>(e).unwrap()).filter(|v| v["k"] == kind).collect()
+}
+
+fn events(reps: &[StageReport], kind: &str) -> Vec<serde_json::Value> {
+    let all: Vec<String> = reps.iter().flat_map(|r| r.events.iter().cloned()).collect();
+    parse(&all, kind)
+}
+
+fn counter(r: &Run, k: &str) -> i64 {
+    r.sim().counters.0.iter().find(|x| x.0 == k).map_or(0, |x| x.1)
+}
+
+fn ids(v: &serde_json::Value) -> Vec<usize> {
+    v.as_array().map_or(vec![], |a| a.iter().map(|x| x.as_u64().unwrap() as usize).collect())
+}
+
+/// One of the dead in the street at (x, y).
+fn spawn(s: &mut Snapshot, x: f32, y: f32) -> usize {
+    let z = &mut s.sim.Z;
+    let i = z.n as usize;
+    z.n += 1;
+    z.x.data[i] = x;
+    z.y.data[i] = y;
+    z.alive.data[i] = true;
+    z.b.data[i] = -1;
+    z.floor.data[i] = 0;
+    z.state.data[i] = 0;
+    z.person.data[i] = -1;
+    z.turned_tick.data[i] = 0;
+    z.tb.data[i] = -1;
+    z.th.data[i] = -1;
+    z.interest.data[i] = 0.0;
+    z.cond.data[i] = 1.0;
+    z.kind.data[i] = 0;
+    z.hp.data[i] = 1.0;
+    z.crawl.data[i] = false;
+    z.fed_t.data[i] = 0;
+    z.body.data[i] = 1.0;
+    z.stride.data[i] = 1.0;
+    for k in 0..6 {
+        z.dmg.data[i * 6 + k] = 0.0;
+    }
+    i
+}
+
+/// Adults at home in one-floor houses, one per house, the first `take` in id order.
+fn adults_at_home(s: &Snapshot, take: usize) -> Vec<usize> {
+    let h = &s.sim.H;
+    let wb = &s.sim.world.b;
+    let mut seen = std::collections::HashSet::new();
+    (0..h.n as usize)
+        .filter(|&p| {
+            let b = h.b.data[p];
+            h.alive.data[p]
+                && h.age.data[p] >= 25
+                && h.age.data[p] <= 55
+                && h.mobile.data[p]
+                && !h.dependent.data[p]
+                && h.mode.data[p] == M_INSIDE
+                && b >= 0
+                && wb.r#type.data[b as usize] == B_HOUSE
+                && wb.floors.data[b as usize] == 1
+                && h.group.data[p] < 0
+                && seen.insert(b)
+        })
+        .take(take)
+        .collect()
+}
+
+/// Person `p` aware, awake, steady, and out on foot `dx` m east of home.
+fn out_on_foot(s: &mut Snapshot, p: usize, dx: f32) -> (f32, f32) {
+    let sim = &mut s.sim;
+    let b = sim.H.b.data[p] as usize;
+    sim.b_occ.data[b] -= 1;
+    let (x, y) = (sim.world.b.x.data[b] + dx, sim.world.b.y.data[b]);
+    let h = &mut sim.H;
+    h.mode.data[p] = M_WALK;
+    h.b.data[p] = -1;
+    h.floor.data[p] = 0;
+    h.x.data[p] = x;
+    h.y.data[p] = y;
+    h.asleep.data[p] = false;
+    h.aware.data[p] = true;
+    h.aware_tick.data[p] = 0;
+    sim._pidx = None;
+    (x, y)
+}
+
+fn steady(s: &mut Snapshot, p: usize) {
+    let h = &mut s.sim.H;
+    h.asleep.data[p] = false;
+    h.aware.data[p] = true;
+    h.aware_tick.data[p] = 0;
+    h.nerve.data[p] = 9.0;
+    h.fear.data[p] = 0.0;
+    h.fitness.data[p] = 7.0;
+    h.injury.data[p] = 0.0;
+}
+
+fn rifle(s: &mut Snapshot, p: usize, ammo: i32) {
+    let h = &mut s.sim.H;
+    h.gun.data[p] = 2;
+    h.ammo.data[p] = ammo;
+    h.firearm.data[p] = 8.0;
+}
+
+/// The world as it should be after any stage: the dead are dead everywhere (no car, no group,
+/// counted nowhere); no one of the undead is left marked as in this tick's fight; nobody has
+/// fired rounds they did not have; every bite has its clock.
+fn consistent(r: &Run) {
+    let s = r.sim();
+    let h = &s.H;
+    let n = h.n as usize;
+    let mut occ = vec![0i32; s.world.n_b as usize];
+    for p in 0..n {
+        if h.alive.data[p] && h.mode.data[p] == M_INSIDE && h.b.data[p] >= 0 {
+            occ[h.b.data[p] as usize] += 1;
+        }
+    }
+    assert_eq!(occ, s.b_occ.data, "occupancy is not a recount");
+    assert!(s.scratch_used.data.iter().all(|&u| !u), "one of the dead is still marked as in a fight");
+    for p in 0..n {
+        assert!(h.ammo.data[p] >= 0, "{p} has {} rounds", h.ammo.data[p]);
+        if !h.alive.data[p] {
+            if h.mode.data[p] != 3 {
+                assert_eq!(h.mode.data[p], M_DEAD, "{p} is dead in mode {}", h.mode.data[p]);
+                assert!(h.veh.data[p] < 0 && h.group.data[p] < 0, "{p} is dead and still in a car or a group");
+            }
+            continue;
+        }
+        if h.infected.data[p] {
+            assert!(
+                h.bitten_tick.data[p] >= 0 && h.turn_tick.data[p] > h.bitten_tick.data[p],
+                "{p}: a bite with no clock"
+            );
+        }
+    }
+}
+
+/// Someone on foot with two of the dead on them in the street: one fight, everyone in it in the
+/// combat line, the undead free again afterward; whoever comes out of it on their feet has
+/// lived through one (and knows what they are now), and the dead left standing keep after them.
+#[test]
+fn a_street_fight() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14"]);
+    let p = adults_at_home(&snap, 1)[0];
+    let mut s = snap.clone();
+    let (x, y) = out_on_foot(&mut s, p, 60.0);
+    steady(&mut s, p);
+    let zs = [spawn(&mut s, x + 5.0, y), spawn(&mut s, x - 4.0, y + 3.0)];
+    let mut r = attached(s, &native);
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let reps = [rep];
+    let combat = events(&reps, "combat");
+    assert_eq!(combat.len(), 1, "{combat:?}");
+    assert_eq!(combat[0]["ph"], "close");
+    assert_eq!(ids(&combat[0]["people"]), vec![p]);
+    let zl: Vec<usize> = combat[0]["z"].as_array().unwrap().iter().map(|e| e[0].as_u64().unwrap() as usize).collect();
+    assert_eq!(zl, zs.to_vec());
+    let how = combat[0]["p"][0][5].as_str().unwrap_or("").to_string();
+    let st = r.sim();
+    match how.as_str() {
+        "killed" => assert!(!st.H.alive.data[p]),
+        "bitten" | "scratched" => {
+            assert!(st.H.alive.data[p] && (st.H.scratched_tick.data[p] == 0 || st.H.infected.data[p]));
+            assert_eq!(events(&reps, if how == "bitten" { "bitten" } else { "scratched" }).len(), 1);
+        }
+        _ => {
+            assert!(st.H.alive.data[p]);
+            assert_eq!(st.H.threats_survived.data[p], 1.0, "came through it, and it counts");
+            assert!(st.know.level.data[p] >= 2, "living through one teaches them");
+            for &z in &zs {
+                if st.Z.alive.data[z] {
+                    assert_eq!((st.Z.state.data[z], st.Z.th.data[z]), (Z_PURSUE, p as i32), "{z} lets them go");
+                }
+            }
+        }
+    }
+    let down = zs.iter().filter(|&&z| !st.Z.alive.data[z]).count() as i64;
+    assert_eq!(counter(&r, "zombies_destroyed"), down);
+}
+
+/// A steady hand with a rifle and three of the dead coming for them across open ground: they
+/// shoot as the dead close (a round of fire for every ~40 m), the rounds come out of their
+/// ammunition, the shots are heard and remembered as theirs; with nothing in reach, no close
+/// fight this tick.
+#[test]
+fn shots_on_the_approach() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14"]);
+    let p = adults_at_home(&snap, 1)[0];
+    let mut s = snap.clone();
+    let (x, y) = out_on_foot(&mut s, p, 60.0);
+    steady(&mut s, p);
+    rifle(&mut s, p, 30);
+    let zs: Vec<usize> = [70.0f32, 80.0, 90.0]
+        .iter()
+        .map(|&d| {
+            let z = spawn(&mut s, x + d, y);
+            s.sim.Z.state.data[z] = Z_PURSUE;
+            s.sim.Z.th.data[z] = p as i32;
+            z
+        })
+        .collect();
+    let mut r = attached(s, &native);
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let reps = [rep];
+    let fired = counter(&r, "rounds_approach");
+    assert!(fired > 0, "no shots at the dead coming");
+    assert_eq!(i64::from(r.sim().H.ammo.data[p]), 30 - fired);
+    let shoot = events(&reps, "combat");
+    assert_eq!(shoot.len(), 1, "{shoot:?}");
+    assert_eq!(shoot[0]["ph"], "shoot");
+    assert_eq!(shoot[0]["p"][0][2].as_i64().unwrap(), fired);
+    assert!(r.sim().noises.iter().any(|n| n.4 == p as i64), "the shots are not theirs");
+    let down = zs.iter().filter(|&&z| !r.sim().Z.alive.data[z]).count();
+    assert_eq!(shoot[0]["p"][0][4].as_u64().unwrap() as usize, down);
+    assert_eq!(r.sim().H.kills.data[p] as usize, down);
+}
+
+/// One of the dead inside a house: the people on its floor fight it; someone upstairs is not in
+/// it. The fight is logged with the building and the floor.
+#[test]
+fn indoors_floor_by_floor() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14"]);
+    let h = &snap.sim.H;
+    let (b, mem) = h
+        .hh_members
+        .iter()
+        .map(|m| m.iter().map(|&q| q as usize).collect::<Vec<_>>())
+        .find_map(|m| {
+            let b = h.b.data[m[0]];
+            (m.len() >= 3
+                && b >= 0
+                && m.iter().all(|&q| h.alive.data[q] && h.mode.data[q] == M_INSIDE && h.b.data[q] == b))
+            .then_some((b as usize, m))
+        })
+        .unwrap();
+    let mut s = snap.clone();
+    for &q in &mem {
+        steady(&mut s, q);
+        s.sim.H.floor.data[q] = 0;
+    }
+    let up = mem[mem.len() - 1];
+    s.sim.H.floor.data[up] = 1;
+    let (bx, by) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
+    let z = spawn(&mut s, bx, by);
+    s.sim.Z.b.data[z] = b as i32;
+    s.sim.Z.state.data[z] = Z_INSIDE;
+    s.sim.z_in_b.data[b] += 1;
+    let mut r = attached(s, &native);
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let combat = events(&[rep], "combat");
+    assert_eq!(combat.len(), 1, "{combat:?}");
+    assert_eq!((combat[0]["bld"].as_u64(), combat[0]["fl"].as_u64()), (Some(b as u64), Some(0)));
+    let mut got = ids(&combat[0]["people"]);
+    got.sort_unstable();
+    let mut want: Vec<usize> = mem.iter().copied().filter(|&q| q != up).collect();
+    want.sort_unstable();
+    assert_eq!(got, want, "the one upstairs was in it, or someone downstairs was not");
+}
+
+/// Caught unaware in the street, one after another: every bite and scratch is on the person
+/// who was in the fight; a bite starts the clock (within the configured bounds) and they know
+/// it, a scratch is marked as a scratch; the counters agree with the log.
+#[test]
+fn the_bite_starts_the_clock() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14"]);
+    let ppl = adults_at_home(&snap, 30);
+    let mut s = snap.clone();
+    for &p in &ppl {
+        let (x, y) = out_on_foot(&mut s, p, 60.0);
+        s.sim.H.aware.data[p] = false;
+        s.sim.H.aware_tick.data[p] = -1;
+        for k in 0..3 {
+            spawn(&mut s, x + 2.0 + k as f32, y);
+        }
+    }
+    let mut r = attached(s, &native);
+    let tick = r.sim().tick;
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let reps = [rep];
+    let bitten = events(&reps, "bitten");
+    let scratched = events(&reps, "scratched");
+    let deaths = events(&reps, "death");
+    eprintln!("bitten {} scratched {} killed {}", bitten.len(), scratched.len(), deaths.len());
+    assert!(!bitten.is_empty(), "thirty people caught unaware and nobody bitten");
+    let dt = r.sim().dt_min;
+    let lo = (15.0 / dt).round() as i64;
+    let hi = (1080.0 / dt).round() as i64;
+    let st = r.sim();
+    for e in &bitten {
+        let p = e["a"].as_u64().unwrap() as usize;
+        assert!(ppl.contains(&p));
+        assert!(st.H.infected.data[p] && st.H.knows_bitten.data[p] && st.H.aware.data[p]);
+        assert_eq!(i64::from(st.H.bitten_tick.data[p]), tick);
+        let t = i64::from(st.H.turn_tick.data[p]) - tick;
+        assert!(t >= lo.max(1) && t <= hi, "{p} turns in {t} ticks");
+    }
+    for e in &scratched {
+        let p = e["a"].as_u64().unwrap() as usize;
+        assert_eq!(i64::from(st.H.scratched_tick.data[p]), tick);
+    }
+    assert_eq!(counter(&r, "bites"), bitten.len() as i64);
+    assert_eq!(counter(&r, "scratches"), scratched.len() as i64);
+    for e in &deaths {
+        assert_eq!(e["cause"], "killed by the undead");
+    }
+}
+
+/// Someone careful (aware, knowing the dead follow sound, the stealthiest there is) walking by
+/// one of the dead 24 m off: it never notices them, and they slip past; no fight.
+#[test]
+fn slipping_past() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14"]);
+    let p = adults_at_home(&snap, 1)[0];
+    let mut s = snap.clone();
+    let (x, y) = out_on_foot(&mut s, p, 60.0);
+    steady(&mut s, p);
+    s.sim.H.knows_sound_rule.data[p] = true;
+    s.sim.H.food.data[p] = 1.0;
+    s.sim.H.water.data[p] = 1.0;
+    s.sim.stealth.base.data[p] = 10.0;
+    spawn(&mut s, x + 24.0, y);
+    let mut r = attached(s, &native);
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let reps = [rep];
+    assert!(events(&reps, "combat").is_empty(), "a fight with one that never saw them");
+    let sl = events(&reps, "slipped_past");
+    assert_eq!(sl.len(), 1);
+    assert_eq!(sl[0]["a"].as_u64(), Some(p as u64));
+    assert_eq!(counter(&r, "slipped_past"), 1);
+}
+
+/// Noticed by one slow one of the dead, someone careful and able walks away instead of
+/// fighting (with the odds set to certain): a step of `step_m` away from it, no fight, logged.
+#[test]
+fn walking_away() {
+    let (snap, native) =
+        start_with(&["run.start_day_of_week=2", "run.start_hour=14", "stealth.evade.base=5", "stealth.evade.max_p=1"]);
+    let p = adults_at_home(&snap, 1)[0];
+    let mut s = snap.clone();
+    let (x, y) = out_on_foot(&mut s, p, 60.0);
+    steady(&mut s, p);
+    s.sim.H.knows_sound_rule.data[p] = true;
+    s.sim.H.food.data[p] = 1.0;
+    s.sim.H.water.data[p] = 1.0;
+    let z = spawn(&mut s, x + 4.0, y);
+    s.sim.Z.cond.data[z] = 0.3; // slow on its feet
+    let mut r = attached(s, &native);
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let reps = [rep];
+    assert!(events(&reps, "combat").is_empty(), "they fought instead");
+    assert_eq!(events(&reps, "broke_away").len(), 1);
+    let st = r.sim();
+    let moved = (st.H.x.data[p] - x).hypot(st.H.y.data[p] - y);
+    assert!((moved - 40.0).abs() < 0.5, "moved {moved} m");
+    let gap = (st.H.x.data[p] - st.Z.x.data[z]).hypot(st.H.y.data[p] - st.Z.y.data[z]);
+    assert!(gap > 40.0, "stepped toward it");
+}
+
+/// A steady hand with a rifle at home, the dead about in the street: they keep watch and shoot,
+/// never into their last `ammo_reserve` rounds; the dead they put down are counted.
+#[test]
+fn the_watch_shoots() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14", "watch.every_ticks=1"]);
+    let p = adults_at_home(&snap, 1)[0];
+    let mut s = snap.clone();
+    steady(&mut s, p);
+    rifle(&mut s, p, 12);
+    s.sim.H.action.data[p] = A_STAY;
+    s.sim.alert_tick = 0;
+    let b = s.sim.H.b.data[p] as usize;
+    let (bx, by) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
+    let zs: Vec<usize> = (0..8).map(|k| spawn(&mut s, bx + 15.0 + 6.0 * k as f32, by + 10.0)).collect();
+    let mut r = attached(s, &native);
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let shots = counter(&r, "watch_shots");
+    assert!(shots > 0, "no shots from the window");
+    assert_eq!(i64::from(r.sim().H.ammo.data[p]), 12 - shots);
+    assert!(r.sim().H.ammo.data[p] >= 10, "shot into the reserve");
+    let down = zs.iter().filter(|&&z| !r.sim().Z.alive.data[z]).count() as i64;
+    assert_eq!(counter(&r, "sniped"), down);
+    assert!(rep.changes.iter().any(|c| c.starts_with("encounters.watchers")));
+}
+
+/// A jumpy guard (mistakes made certain) at home with a rifle and strangers walking by in the
+/// street: they take one for the dead and fire; it is logged with how it went, the guard is
+/// remembered as having done it (they look twice next time), and the one shot at, if alive,
+/// trusts them less.
+#[test]
+fn a_jumpy_guard() {
+    let (snap, native) =
+        start_with(&["run.start_day_of_week=2", "run.start_hour=14", "watch.every_ticks=1", "watch.mistake=1000"]);
+    let ppl = adults_at_home(&snap, 6);
+    let p = ppl[0];
+    let mut s = snap.clone();
+    steady(&mut s, p);
+    s.sim.H.fear.data[p] = 6.0;
+    rifle(&mut s, p, 30);
+    s.sim.H.action.data[p] = A_STAY;
+    s.sim.alert_tick = 0;
+    let b = s.sim.H.b.data[p] as usize;
+    let (bx, by) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
+    // the dead about (somewhere in the next cells), and strangers walking by
+    spawn(&mut s, bx + 90.0, by + 90.0);
+    let walkers: Vec<usize> = ppl[1..].to_vec();
+    for (k, &q) in walkers.iter().enumerate() {
+        let hb = s.sim.H.b.data[q] as usize;
+        s.sim.b_occ.data[hb] -= 1;
+        let h = &mut s.sim.H;
+        h.mode.data[q] = M_WALK;
+        h.b.data[q] = -1;
+        h.x.data[q] = bx + 20.0 + 8.0 * k as f32;
+        h.y.data[q] = by - 25.0;
+        h.injury.data[q] = 5.0;
+    }
+    s.sim._pidx = None;
+    let mut r = attached(s, &native);
+    let trust0: Vec<f64> = walkers.iter().map(|&q| r.trust(q, p)).collect();
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let mis = events(&[rep], "mistaken");
+    assert!(!mis.is_empty(), "nobody taken for one of the dead");
+    assert_eq!(counter(&r, "mistaken"), mis.len() as i64);
+    let st = r.sim();
+    let made = st.watch._mistakes.0.iter().find(|e| e.0 == p as i64).map_or(0, |e| e.1);
+    assert_eq!(made, mis.len() as i64);
+    for e in &mis {
+        assert_eq!(e["a"].as_u64(), Some(p as u64));
+        let q = e["b"].as_u64().unwrap() as usize;
+        let k = walkers.iter().position(|&w| w == q).unwrap();
+        if st.H.alive.data[q] {
+            assert!(r.trust(q, p) < trust0[k], "{q} shot at and trusts them as before");
+        } else {
+            assert_eq!(e["outcome"], "dead");
+        }
+    }
+}
+
+/// The dead loose in a town in the evening, every stage running: fights, bites, the bitten
+/// turning when their time comes, the watch; the invariants hold after every tick, the counters
+/// agree with the log, and resumed from a save midway, the run is the same.
+#[test]
+fn an_outbreak_through_whole_ticks() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=17"]);
+    let mut s = snap.clone();
+    s.sim.alert_tick = 0;
+    let home: Vec<usize> = adults_at_home(&s, 40);
+    for &p in &home[..20] {
+        out_on_foot(&mut s, p, 40.0);
+    }
+    for &p in &home {
+        let b = s.sim.H.home.data[p] as usize;
+        let (bx, by) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
+        spawn(&mut s, bx + 45.0, by + 3.0);
+        spawn(&mut s, bx - 30.0, by - 20.0);
+    }
+    for &p in home.iter().step_by(4) {
+        rifle(&mut s, p, 25);
+    }
+    let mut r = attached(s.clone(), &native);
+    let mut reps = vec![];
+    for _ in 0..24 {
+        reps.extend(r.run_ticks(1, "turning").unwrap());
+        consistent(&r);
+    }
+    let fights = events(&reps, "combat");
+    let bitten = events(&reps, "bitten");
+    let turned = events(&reps, "turned");
+    eprintln!(
+        "fights {} bitten {} scratched {} deaths {} turned {} kills {} slipped {} broke away {}",
+        fights.len(),
+        bitten.len(),
+        events(&reps, "scratched").len(),
+        events(&reps, "death").len(),
+        turned.len(),
+        events(&reps, "kill").len(),
+        events(&reps, "slipped_past").len(),
+        events(&reps, "broke_away").len()
+    );
+    assert!(!fights.is_empty() && !bitten.is_empty(), "no fights, or no bites");
+    assert_eq!(counter(&r, "bites"), bitten.len() as i64);
+    let st = r.sim();
+    for e in &turned {
+        let p = e["a"].as_u64().unwrap() as usize;
+        assert_eq!(st.H.death.data[p], D_TURNED);
+    }
+    let bit: Vec<usize> = bitten.iter().map(|e| e["a"].as_u64().unwrap() as usize).collect();
+    for &p in &bit {
+        let due = i64::from(st.H.turn_tick.data[p]) < st.tick;
+        if due {
+            assert!(!st.H.alive.data[p], "{p} was due to turn and is still alive");
+        }
+    }
+    // resumed from a save midway: the same run
+    let mut a = attached(s.clone(), &native);
+    a.run_ticks(12, "turning").unwrap();
+    let fx = sim_core::fixture::Fixture::parse(a.snapshot().encode("t").unwrap()).unwrap();
+    let mut b = attached(Snapshot::from_fixture(&fx).unwrap(), &native);
+    let ra = a.run_ticks(12, "turning").unwrap();
+    let rb = b.run_ticks(12, "turning").unwrap();
+    assert_eq!(ra, rb, "reports differ after resume");
+    assert!(a.snapshot().encode("t").unwrap() == b.snapshot().encode("t").unwrap(), "state differs after resume");
+}

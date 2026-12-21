@@ -1,0 +1,1648 @@
+//! Phase 3 C5.2: encounters between the living and the dead (`zombiesim/combat.py`), the
+//! bite itself (`Sim.bite`, `Sim._infect`, `Know.on_bitten`), what a fight leaves behind
+//! (`Sim.near_miss`, `Sim.survived_threat`, the "kill" line) and the stealth that lets the
+//! careful get past or walk away (`Stealth.notices`, `slipped`, `break_away`).
+//!
+//! A fight is everyone in the scene against all the dead in it: outdoors, the people within
+//! contact range of the same dead (and anyone standing with them); indoors, everyone on the
+//! floor. Before contact, out in the open, the armed shoot at the dead coming for them
+//! (`approach`). Each tick of contact is four rounds: the living strike (the dice in arms.rs),
+//! then every one of the dead still standing and not staggered lunges, and a lunge that lands
+//! is a grab: someone free may pull it off, otherwise it bites or scratches, or with enough of
+//! them on one person, kills. See docs/engine-phase3-c5.md.
+
+use std::collections::HashMap;
+
+use super::arms::{self, Arms, Target, Weapon};
+use super::decide::{self, World};
+use super::emit;
+use super::field;
+use super::outcome::{self, D_KILLED, PARTS};
+use super::undead::{self, counter_add, ZCfg};
+use super::{Ev, Run};
+use crate::error::Result;
+use crate::init::py::py_round;
+use crate::rng::Generator;
+
+pub(crate) const M_INSIDE: i8 = 0;
+pub(crate) const M_WALK: i8 = 1;
+pub(crate) const M_VEHICLE: i8 = 2;
+const V_MOVING: i8 = 1;
+const Z_PURSUE: i8 = 2;
+const Z_INSIDE: i8 = 5;
+const Z_CONTAINED: i8 = 6;
+
+const A_FLEE: i8 = 5;
+const A_FIGHT: i8 = 6;
+const A_HIDE: i8 = 7;
+const A_FREEZE: i8 = 8;
+const A_HELP: i8 = 13;
+const A_RAID: i8 = 25;
+const A_GUARD: i8 = 29;
+const A_APPROACH: i8 = 32;
+
+pub(crate) const BRUTE: i8 = 1;
+const HOWLER: i8 = 2;
+const LURKER: i8 = 3;
+const RUNNER: i8 = 4;
+
+/// rounds of a fight in one tick of contact
+const ROUNDS: usize = 4;
+/// the least chance, per round, that a brute gets hold of whoever it goes for
+const BRUTE_LUNGE: f64 = 0.25;
+
+pub(crate) fn kind_name(k: i8) -> Option<&'static str> {
+    match k {
+        BRUTE => Some("brute"),
+        HOWLER => Some("howler"),
+        LURKER => Some("lurker"),
+        RUNNER => Some("runner"),
+        _ => None,
+    }
+}
+
+fn rd(v: f64) -> i64 {
+    py_round(v, 0) as i64
+}
+
+fn f32min10(v: f32, add: f32) -> f32 {
+    (v + add).min(10.0)
+}
+
+/// A JSON list of already-encoded items.
+pub(crate) fn jl<I: IntoIterator<Item = String>>(items: I) -> String {
+    format!("[{}]", items.into_iter().collect::<Vec<_>>().join(","))
+}
+
+fn jopt_i(v: Option<i64>) -> String {
+    v.map_or("null".into(), |x| x.to_string())
+}
+
+fn jopt_s(v: Option<&str>) -> String {
+    v.map_or("null".into(), |x| format!("\"{x}\""))
+}
+
+/// What the stage did, for its report.
+#[derive(Default)]
+pub(crate) struct Tally {
+    pub fights: u64,
+    pub indoor_fights: u64,
+    pub approaches: u64,
+    pub put_down: u64,
+    pub bitten: u64,
+    pub scratched: u64,
+    pub killed: u64,
+    pub slipped: u64,
+    pub broke_away: u64,
+    pub near_misses: u64,
+    pub car_fights: u64,
+    pub exit_fights: u64,
+    pub watchers: u64,
+    pub watch_shots: u64,
+    pub sniped: u64,
+    pub warned_off: u64,
+    pub strangers_shot: u64,
+    pub mistaken: u64,
+}
+
+impl Tally {
+    pub fn changes(&self) -> Vec<String> {
+        let mut out = vec![];
+        let mut put = |k: &str, v: u64| {
+            if v > 0 {
+                out.push(format!("encounters.{k}: {v}"));
+            }
+        };
+        put("fights", self.fights);
+        put("indoor_fights", self.indoor_fights);
+        put("approaches", self.approaches);
+        put("put_down", self.put_down);
+        put("bitten", self.bitten);
+        put("scratched", self.scratched);
+        put("killed", self.killed);
+        put("slipped", self.slipped);
+        put("broke_away", self.broke_away);
+        put("near_misses", self.near_misses);
+        put("car_fights", self.car_fights);
+        put("exit_fights", self.exit_fights);
+        put("watchers", self.watchers);
+        put("watch_shots", self.watch_shots);
+        put("sniped", self.sniped);
+        put("warned_off", self.warned_off);
+        put("strangers_shot", self.strangers_shot);
+        put("mistaken", self.mistaken);
+        out
+    }
+}
+
+/// The stage's working set: the dice, the undead's config, and the decision context a death
+/// may need (built on first need).
+pub(crate) struct Ctx {
+    pub a: Arms,
+    pub zc: ZCfg,
+    pub w: Option<World>,
+    pub t: Tally,
+}
+
+impl Ctx {
+    pub fn new(r: &Run) -> Result<Ctx> {
+        Ok(Ctx { a: Arms::new(&r.cfg)?, zc: ZCfg::read(&r.cfg)?, w: None, t: Tally::default() })
+    }
+}
+
+// ------------------------------------------------------------------ noise and counters
+
+/// `Sim.fired`: rounds fired (counters rounds_fired and rounds_<kind>).
+pub(crate) fn fired(r: &mut Run, kind: &str, n: i64) {
+    counter_add(r, "rounds_fired", n);
+    counter_add(r, &format!("rounds_{kind}"), n);
+}
+
+fn noise(r: &mut Run, what: &str, x: f64, y: f64, b: i64, who: i64) -> Result<()> {
+    let (rr, loud) = r.cfg.pair(&format!("sound.{what}"))?;
+    let kind = emit::snd(r, what);
+    field::emit(&mut r.snap.sim.sound, x, y, rr, loud, kind, b);
+    let tick = r.snap.sim.tick;
+    // `Sim.note_noise`: who made it, where (a horde it draws can be traced back to them)
+    r.snap.sim.noises.push((tick, x, y, kind, who, b));
+    if b >= 0 {
+        r.snap.sim.b_noise_tick.data[b as usize] = tick as i32;
+    }
+    Ok(())
+}
+
+/// `Sim.gunshot`
+pub(crate) fn gunshot(r: &mut Run, x: f64, y: f64, b: i64, who: i64) -> Result<()> {
+    let (rr, loud) = r.cfg.pair("sound.gunshot")?;
+    let kind = emit::snd(r, "gunshot");
+    field::emit(&mut r.snap.sim.sound, x, y, rr, loud, kind, b);
+    counter_add(r, "shots", 1);
+    let tick = r.snap.sim.tick;
+    r.snap.sim.noises.push((tick, x, y, kind, who, b));
+    if b >= 0 {
+        r.snap.sim.b_noise_tick.data[b as usize] = tick as i32;
+    }
+    Ok(())
+}
+
+/// `Sim.scream`
+pub(crate) fn scream(r: &mut Run, x: f64, y: f64, b: i64, who: i64) -> Result<()> {
+    noise(r, "scream", x, y, b, who)
+}
+
+fn xy(r: &Run, i: usize) -> (f64, f64) {
+    (f64::from(r.snap.sim.H.x.data[i]), f64::from(r.snap.sim.H.y.data[i]))
+}
+
+/// `Sim.near_miss`
+pub(crate) fn near_miss(r: &mut Run, i: usize, n: usize) {
+    r.snap.sim.H.near_miss.data[i] += 1;
+    counter_add(r, "near_misses", 1);
+    if r.snap.sim.H.aware.data[i] && n >= 3 {
+        r.log(Ev::new("near_miss").i("a", i as i64).i("n", n as i64));
+    }
+}
+
+/// `Sim.survived_threat` (and `Know.survived`: living through one teaches where to hit them).
+pub(crate) fn survived_threat(r: &mut Run, i: usize) -> Result<()> {
+    {
+        let h = &mut r.snap.sim.H;
+        h.threats_survived.data[i] += 1.0;
+        h.fear.data[i] = (f64::from(h.fear.data[i]) + 1.0).min(10.0) as f32;
+        h.aware.data[i] = true;
+    }
+    if know_on(r)? {
+        let h = &r.snap.sim.H;
+        let lv = if h.threats_survived.data[i] >= 2.0 || h.kills.data[i] > 0 { 3 } else { 2 };
+        outcome::raise_to(r, i, lv, "fight", true);
+    }
+    Ok(())
+}
+
+/// `Sim.on_zombies_destroyed`: the "kill" line, and the tallies on the one who did it.
+pub(crate) fn credit_kills(r: &mut Run, i: usize, n: usize) {
+    {
+        let h = &mut r.snap.sim.H;
+        h.kills.data[i] += n as i32;
+        h.recent_kills.data[i] += n as f32;
+    }
+    let b = r.snap.sim.H.b.data[i];
+    let mut ev = Ev::new("kill").i("a", i as i64).i("n", n as i64);
+    if b >= 0 {
+        ev = ev.i("bld", i64::from(b));
+    }
+    r.log(ev);
+}
+
+// ------------------------------------------------------------------ what each knows
+
+pub(crate) fn know_on(r: &Run) -> Result<bool> {
+    r.cfg.b("know.enabled")
+}
+
+/// `Know.head`: they know to go for the head.
+fn know_head(r: &Run, i: usize) -> bool {
+    r.snap.sim.know.level.data[i] >= 3
+}
+
+/// Whether they go for the head: what they know, or (without `know`) a day of everyone knowing.
+pub(crate) fn goes_for_head(r: &Run, i: usize) -> Result<bool> {
+    if know_on(r)? {
+        Ok(know_head(r, i))
+    } else {
+        let s = &r.snap.sim;
+        Ok(s.alert_tick >= 0 && s.tick - s.alert_tick > 24)
+    }
+}
+
+/// `Know.frail`
+fn frail(r: &Run, i: usize) -> Result<bool> {
+    let h = &r.snap.sim.H;
+    Ok(f64::from(h.age.data[i]) >= r.cfg.f("know.frail_age")?
+        || f64::from(h.fitness.data[i]) < r.cfg.f("know.frail_fitness")?)
+}
+
+/// `Know.on_bitten`: a bite, before they know what a bite means: most tell themselves it's
+/// only a bite.
+fn on_bitten(r: &mut Run, g: &mut Generator, p: usize) -> Result<()> {
+    let k = &r.snap.sim.know;
+    if k.level.data[p] >= 2 && !k.fight_only.data[p] {
+        return Ok(());
+    }
+    if g.random() >= r.cfg.f("know.shrug_p")? {
+        return Ok(());
+    }
+    let tick = r.snap.sim.tick;
+    let sh = &mut r.snap.sim.know.shrugged.0;
+    match sh.iter_mut().find(|(q, _)| *q == p as i64) {
+        Some(e) => e.1 = tick,
+        None => sh.push((p as i64, tick)),
+    }
+    let b = r.snap.sim.H.b.data[p];
+    let mut ev = Ev::new("shrugs_off").i("a", p as i64);
+    if b >= 0 {
+        ev = ev.i("bld", i64::from(b));
+    }
+    r.log(ev);
+    Ok(())
+}
+
+// ------------------------------------------------------------------ the bite
+
+fn zp_of(r: &Run, z: i64) -> Option<i64> {
+    if z < 0 {
+        return None;
+    }
+    let p = r.snap.sim.Z.person.data[z as usize];
+    (p >= 0).then_some(i64::from(p))
+}
+
+/// `Sim.bite`: the dead's teeth (or nails, `scratch`) in person `p`.
+pub(crate) fn bite(r: &mut Run, g: &mut Generator, p: usize, z: i64, scratch: bool) -> Result<()> {
+    if r.snap.sim.H.infected.data[p] {
+        return Ok(());
+    }
+    let tick = r.snap.sim.tick;
+    if scratch {
+        // nails, not teeth: a shallower wound, dirtier, and it only sometimes carries it. They
+        // know they were scratched; they don't know what that means yet.
+        r.snap.sim.H.scratched_tick.data[p] = tick as i32;
+        let amount = g.uniform(0.4, 1.2)?;
+        let part = g.choice_p(&[0.08, 0.22, 0.3, 0.3, 0.05, 0.05])?;
+        let dirty = r.cfg.f_opt("infection.scratch_dirty", 0.4)?;
+        let k = outcome::hurt(r, g, p, amount, Some(part), dirty)?;
+        counter_add(r, "scratches", 1);
+        let carries = g.random() < r.cfg.f_opt("infection.scratch_infect_prob", 0.5)?;
+        // who knows better: a nurse or a doctor, or anyone who has watched a scratch turn someone
+        let wise = r.cfg.b_opt("infection.scratch_wise", false)?
+            && (f64::from(r.snap.sim.H.medical.data[p]) >= r.cfg.f_opt("infection.scratch_wise_medical", 7.0)?
+                || r.snap.sim.seen_scratch_turn.as_ref().is_some_and(|s| s.0.contains(&(p as i64))));
+        let (x, y) = xy(r, p);
+        let b = r.snap.sim.H.b.data[p];
+        let mut ev = Ev::new("scratched").i("a", p as i64).i("z", z);
+        if b >= 0 {
+            ev = ev.i("bld", i64::from(b));
+        }
+        ev = ev.s("part", PARTS[k.max(0) as usize]).i("x", rd(x)).i("y", rd(y));
+        if let Some(zp) = zp_of(r, z) {
+            ev = ev.i("zp", zp);
+        }
+        if wise {
+            ev = ev.raw("wise", "true".into());
+        }
+        r.log(ev);
+        let h = &mut r.snap.sim.H;
+        h.fear.data[p] = f32min10(h.fear.data[p], 3.0);
+        h.aware.data[p] = true;
+        h.decide_now.data[p] = true;
+        if carries {
+            infect(r, g, p, z, wise, true)?;
+        }
+        return Ok(());
+    }
+    let dirty = r.cfg.f_opt("infection.bite_dirty", 0.2)?;
+    if g.random() >= r.cfg.f_opt("infection.bite_infect_prob", 1.0)? {
+        // torn skin and blood, but this one doesn't carry it: they won't know that for hours
+        let part = bite_part(g)?;
+        outcome::hurt(r, g, p, 1.5, Some(part), dirty)?;
+        let h = &mut r.snap.sim.H;
+        h.fear.data[p] = f32min10(h.fear.data[p], 4.0);
+        h.aware.data[p] = true;
+        h.decide_now.data[p] = true;
+        counter_add(r, "clean_bites", 1);
+        let b = r.snap.sim.H.b.data[p];
+        let mut ev = Ev::new("bite_clean").i("a", p as i64).i("z", z);
+        if b >= 0 {
+            ev = ev.i("bld", i64::from(b));
+        }
+        if let Some(zp) = zp_of(r, z) {
+            ev = ev.i("zp", zp);
+        }
+        r.log(ev);
+        return Ok(());
+    }
+    let part = bite_part(g)?;
+    outcome::hurt(r, g, p, 1.5, Some(part), dirty)?;
+    let knows = !r.snap.sim.H.asleep.data[p];
+    infect(r, g, p, z, knows, false)
+}
+
+/// `Sim._bite_part`: where the teeth go: a forearm held up, the neck and shoulder, a calf.
+fn bite_part(g: &mut Generator) -> Result<usize> {
+    g.choice_p(&[0.12, 0.3, 0.2, 0.2, 0.09, 0.09])
+}
+
+/// `Sim._infect`: it's in them; the timer starts.
+fn infect(r: &mut Run, g: &mut Generator, p: usize, z: i64, knows: bool, scratch: bool) -> Result<()> {
+    let tick = r.snap.sim.tick;
+    let (med, sigma) = (r.cfg.f("infection.timer_median_min")?, r.cfg.f("infection.timer_sigma")?);
+    let (lo, hi) = (r.cfg.f("infection.timer_min_min")?, r.cfg.f("infection.timer_max_min")?);
+    let m = g.lognormal(med.ln(), sigma)?.clamp(lo, hi);
+    let dt = r.snap.sim.dt_min;
+    {
+        let h = &mut r.snap.sim.H;
+        h.infected.data[p] = true;
+        h.bitten_tick.data[p] = tick as i32;
+        h.turn_tick.data[p] = (tick + (py_round(m / dt, 0) as i64).max(1)) as i32;
+        // a bite they know what it means; a scratch they tell themselves is only a scratch
+        h.knows_bitten.data[p] = knows;
+        h.aware.data[p] = true;
+        h.fear.data[p] = f32min10(h.fear.data[p], 4.0);
+        h.decide_now.data[p] = true;
+    }
+    if scratch {
+        counter_add(r, "scratch_infections", 1);
+        return Ok(());
+    }
+    counter_add(r, "bites", 1);
+    let (x, y) = xy(r, p);
+    let b = r.snap.sim.H.b.data[p];
+    let mut ev = Ev::new("bitten").i("a", p as i64).i("z", z);
+    if b >= 0 {
+        ev = ev.i("bld", i64::from(b));
+    }
+    ev = ev.i("timer_min", rd(m)).i("x", rd(x)).i("y", rd(y));
+    if z >= 0 {
+        let h = r.snap.sim.Z.horde.data[z as usize];
+        if h >= 0 {
+            ev = ev.i("h", i64::from(h));
+        }
+        let zp = r.snap.sim.Z.person.data[z as usize];
+        if zp >= 0 {
+            ev = ev.i("zp", i64::from(zp));
+        }
+    }
+    r.log(ev);
+    if know_on(r)? {
+        on_bitten(r, g, p)?;
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ stealth
+
+/// `Stealth.slipped`: log a careful person getting past the undead unseen (once in a few hours
+/// each); `key` is the person (or -1 - person for walking away, `broke_away`).
+fn slip_gap_ok(r: &mut Run, key: i64) -> Result<bool> {
+    let tick = r.snap.sim.tick;
+    let gap = r.cfg.f_opt("stealth.log_gap_ticks", 36.0)? as i64;
+    let st = &mut r.snap.sim.stealth.slipped_t.0;
+    let t = st.iter().find(|(k, _)| *k == key).map_or(-1_000_000_000, |e| e.1);
+    if tick - t < gap {
+        return Ok(false);
+    }
+    match st.iter_mut().find(|(k, _)| *k == key) {
+        Some(e) => e.1 = tick,
+        None => st.push((key, tick)),
+    }
+    Ok(true)
+}
+
+fn slipped(r: &mut Run, c: &mut Ctx, i: usize, n: usize) -> Result<()> {
+    c.t.slipped += 1;
+    if !slip_gap_ok(r, i as i64)? {
+        return Ok(());
+    }
+    counter_add(r, "slipped_past", 1);
+    let (x, y) = xy(r, i);
+    let mut ev = Ev::new("slipped_past").i("a", i as i64).i("n", n as i64).i("x", rd(x)).i("y", rd(y));
+    if r.snap.sim.stealth.scouting.data[i] {
+        ev = ev.raw("scout", "true".into());
+    }
+    if emit::is_night(r) {
+        ev = ev.raw("night", "true".into());
+    }
+    r.log(ev);
+    Ok(())
+}
+
+/// `combat._unseen`: if everyone in `side` is moving carefully, the dead within contact range
+/// that aren't already after them may not notice them at all (`Stealth.notices`, with the
+/// side's worst multiplier: company counts against them). Drops those from `zs`/`d`; returns
+/// how many missed them.
+fn unseen(
+    r: &Run,
+    c: &Ctx,
+    g: &mut Generator,
+    side: &[usize],
+    zs: &mut Vec<usize>,
+    d: &mut Vec<f64>,
+    contact: f64,
+) -> Result<usize> {
+    if !side.iter().all(|&q| undead::st_careful(r, q)) {
+        return Ok(0);
+    }
+    let company = side.len() as i64 - 1;
+    let m = side.iter().map(|&q| undead::st_mult(r, &c.zc, q, company)).fold(f64::NEG_INFINITY, f64::max);
+    let near: Vec<bool> = d.iter().map(|&x| x <= contact).collect();
+    let n_near = near.iter().filter(|&&x| x).count();
+    if n_near == 0 || n_near as f64 >= r.cfg.f_opt("stealth.crowd_n", 5.0)? {
+        return Ok(0); // a crowd that close: some of them see you
+    }
+    let zz = &r.snap.sim.Z;
+    let cand: Vec<usize> = (0..zs.len())
+        .filter(|&k| {
+            let (z, th) = (zs[k], zz.th.data[zs[k]]);
+            let after = th >= 0 && side.contains(&(th as usize)) && zz.state.data[z] == Z_PURSUE;
+            near[k] && !after
+        })
+        .collect();
+    if cand.is_empty() {
+        return Ok(0);
+    }
+    // `Stealth.notices`, every one graded: certain within half the reach, fading to none at it
+    let reach = contact * m;
+    let mut miss = vec![];
+    for &k in &cand {
+        let dk = d[k];
+        let sees = dk <= reach && g.random() < ((reach - dk) / (0.5 * reach).max(1e-6)).clamp(0.0, 1.0);
+        if !sees {
+            miss.push(k);
+        }
+    }
+    if miss.is_empty() {
+        return Ok(0);
+    }
+    let n = miss.len();
+    let mut k = 0;
+    zs.retain(|_| {
+        let keep = !miss.contains(&k);
+        k += 1;
+        keep
+    });
+    let mut k = 0;
+    d.retain(|_| {
+        let keep = !miss.contains(&k);
+        k += 1;
+        keep
+    });
+    Ok(n)
+}
+
+/// `Stealth.break_away`: noticed by one or two of the slow undead, out in the open, someone
+/// careful and able walks away instead of fighting (`stealth.evade`).
+fn break_away(r: &mut Run, c: &mut Ctx, g: &mut Generator, side: &[usize], close: &[usize]) -> Result<bool> {
+    let cf = &r.cfg;
+    if !cf.b_opt("stealth.evade.enabled", false)? || close.is_empty() {
+        return Ok(false);
+    }
+    if close.len() as f64 > cf.f_opt("stealth.evade.max_n", 2.0)? {
+        return Ok(false);
+    }
+    let fleeing_ok = cf.b_opt("stealth.evade.fleeing", false)?;
+    let load_days = cf.f_opt("stealth.load_days", 6.0)?;
+    let laden_p = match cf.get("stealth.evade.laden_p") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(super::cfg::CfgView::num_of(v, "stealth.evade.laden_p")?),
+    };
+    let (min_fit, max_inj) = (cf.f_opt("stealth.evade.min_fitness", 3.0)?, cf.f_opt("stealth.evade.max_injury", 4.0)?);
+    let s = &r.snap.sim;
+    let h = &s.H;
+    let ok = side.iter().all(|&q| {
+        let fleeing = h.action.data[q] == A_FLEE && fleeing_ok;
+        h.aware.data[q]
+            && h.mode.data[q] == M_WALK
+            && (h.knows_sound_rule.data[q] || s.stealth.scouting.data[q] || fleeing)
+    });
+    if !ok {
+        return Ok(false);
+    }
+    if side.iter().any(|&q| matches!(h.action.data[q], A_FIGHT | A_GUARD | A_HELP | A_APPROACH | A_RAID)) {
+        return Ok(false);
+    }
+    let laden = side.iter().any(|&q| f64::from(h.food.data[q] + h.water.data[q]) > load_days);
+    if side.iter().any(|&q| f64::from(h.fitness.data[q]) < min_fit || f64::from(h.injury.data[q]) >= max_inj)
+        || (laden && laden_p.is_none())
+    {
+        return Ok(false);
+    }
+    // someone to carry or lead along: no slipping off
+    let tow = &s.actions.tow.data;
+    if side.iter().any(|&q| tow[q] >= 0) || tow.iter().any(|&t| t >= 0 && side.contains(&(t as usize))) {
+        return Ok(false);
+    }
+    if close.iter().any(|&z| s.Z.kind.data[z] == RUNNER) {
+        return Ok(false); // a runner: nobody walks away from that
+    }
+    let pace = undead::pace(r, &c.zc, close);
+    let zmax =
+        close.iter().zip(&pace).map(|(&z, &p)| c.zc.pursue * p * undead::gait(r, &c.zc, z)).fold(f64::MIN, f64::max);
+    let mut mine = f64::INFINITY;
+    for &q in side {
+        mine = mine.min(decide::walk_speed(r, q)?);
+    }
+    let ev = |k: &str, d: f64| r.cfg.f_opt(&format!("stealth.evade.{k}"), d);
+    if zmax >= ev("pace_ratio", 1.1)? * mine {
+        return Ok(false);
+    }
+    let h = &r.snap.sim.H;
+    let fit_min = side.iter().map(|&q| f64::from(h.fitness.data[q])).fold(f64::INFINITY, f64::min);
+    let lv_min = side.iter().map(|&q| undead::st_level(r, &c.zc, q)).fold(f64::INFINITY, f64::min);
+    let mut p = ev("base", 0.45)? + ev("fit_w", 0.03)? * fit_min + ev("stealth_w", 0.02)? * lv_min
+        - ev("per_extra", 0.2)? * (close.len() as f64 - 1.0)
+        - ev("per_person", 0.1)? * (side.len() as f64 - 1.0);
+    if laden {
+        p -= laden_p.unwrap_or(0.0);
+    }
+    if side.iter().map(|&q| h.fear.data[q]).fold(f32::MIN, f32::max) >= 8.0 {
+        p -= ev("panic", 0.15)?; // blind panic: they run, but not well
+    }
+    let night = emit::is_night(r);
+    if night {
+        p += ev("night", 0.1)?;
+    }
+    if g.random() >= p.clamp(0.0, ev("max_p", 0.85)?) {
+        return Ok(false);
+    }
+    // a step away from them, and on with where they were going
+    let zz = &r.snap.sim.Z;
+    let n = close.len() as f64;
+    let cx = close.iter().map(|&z| f64::from(zz.x.data[z])).sum::<f64>() / n;
+    let cy = close.iter().map(|&z| f64::from(zz.y.data[z])).sum::<f64>() / n;
+    let step = ev("step_m", 40.0)?;
+    for &q in side {
+        let h = &mut r.snap.sim.H;
+        let (dx, dy) = (f64::from(h.x.data[q]) - cx, f64::from(h.y.data[q]) - cy);
+        let nn = dx.hypot(dy).max(1.0);
+        h.x.data[q] = (f64::from(h.x.data[q]) + dx / nn * step) as f32;
+        h.y.data[q] = (f64::from(h.y.data[q]) + dy / nn * step) as f32;
+    }
+    counter_add(r, "broke_away", 1);
+    c.t.broke_away += 1;
+    let i0 = side[0];
+    if slip_gap_ok(r, -1 - i0 as i64)? {
+        let (x, y) = xy(r, i0);
+        let mut e = Ev::new("broke_away").i("a", i0 as i64);
+        if side.len() > 1 {
+            e = e.raw("people", jl(side[1..].iter().map(|q| q.to_string())));
+        }
+        e = e.i("n", close.len() as i64).i("x", rd(x)).i("y", rd(y));
+        if night {
+            e = e.raw("night", "true".into());
+        }
+        if r.snap.sim.stealth.scouting.data[i0] {
+            e = e.raw("scout", "true".into());
+        }
+        r.log(e);
+    }
+    Ok(true)
+}
+
+// ------------------------------------------------------------------ the stage
+
+/// The encounters stage: stage 5's recount, then the watch looks out, then the living and the
+/// dead meet.
+pub(crate) fn encounter_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
+    outcome::recount_stage5(r);
+    let mut c = Ctx::new(r)?;
+    super::watch::step(r, g, &mut c)?;
+    encounters(r, g, &mut c)?;
+    Ok(c.t)
+}
+
+// ------------------------------------------------------------------ encounters
+
+/// `combat.ZombieIndex`: the outdoor dead by sound cell, (cell, id) in order.
+pub(crate) struct ZIndex(Vec<(usize, usize)>);
+
+impl ZIndex {
+    pub fn new(r: &Run) -> ZIndex {
+        let f = &r.snap.sim.sound;
+        let z = &r.snap.sim.Z;
+        let mut v: Vec<(usize, usize)> = (0..z.n as usize)
+            .filter(|&k| z.alive.data[k] && z.b.data[k] < 0 && z.state.data[k] != Z_CONTAINED)
+            .map(|k| (field::cell_of_f32(f, z.x.data[k], z.y.data[k]), k))
+            .collect();
+        v.sort();
+        ZIndex(v)
+    }
+
+    /// The dead in the 3x3 cells around (x, y), in index order.
+    pub fn near(&self, r: &Run, x: f64, y: f64) -> Vec<usize> {
+        let f = &r.snap.sim.sound;
+        let cell = f.cell as f64;
+        let (cx, cy) = ((x / cell) as i64, (y / cell) as i64);
+        let mut out = vec![];
+        for dy in -1..=1 {
+            let yy = cy + dy;
+            if yy < 0 || yy >= f.ny {
+                continue;
+            }
+            let lo_c = (yy * f.nx + (cx - 1).max(0)) as usize;
+            let hi_c = (yy * f.nx + (cx + 1).min(f.nx - 1)) as usize;
+            let lo = self.0.partition_point(|e| e.0 < lo_c);
+            let hi = self.0.partition_point(|e| e.0 <= hi_c);
+            out.extend(self.0[lo..hi.max(lo)].iter().map(|e| e.1));
+        }
+        out
+    }
+}
+
+/// `combat.encounters`: every fight this tick, outdoors then indoors floor by floor.
+pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<()> {
+    let zn = r.snap.sim.Z.n as usize;
+    r.snap.sim.Z.bites_this_tick.data[..zn].iter_mut().for_each(|x| *x = 0);
+    let nh = r.snap.sim.H.n as usize;
+    let mut in_fight = vec![false; nh];
+    let mut used_list: Vec<usize> = vec![];
+    let contact = r.cfg.f("encounter.contact_m")?;
+    let reach = r.cfg.f_opt("encounter.approach_m", 150.0)?;
+    let near_miss_m = r.cfg.f("story.near_miss_m")?;
+    let max_att = r.cfg.f("encounter.max_attackers")? as usize;
+    let stealth_on = r.snap.sim.stealth.on;
+
+    // ------------------------------------------------------------ outdoors
+    let vis = undead::visible_humans(r);
+    if !vis.is_empty() {
+        let cells: Vec<usize> = {
+            let s = &r.snap.sim;
+            vis.iter().map(|&i| field::cell_of_f32(&s.sound, s.H.x.data[i], s.H.y.data[i])).collect()
+        };
+        let mut cand: Vec<usize> =
+            vis.iter().zip(&cells).filter(|(_, &cc)| r.snap.sim.z_cnt3.data[cc] > 0.0).map(|(&i, _)| i).collect();
+        if !cand.is_empty() {
+            let zi = ZIndex::new(r);
+            g.shuffle(&mut cand);
+            // who else is standing nearby: people in the same cell can join a fight
+            let mut by_cell: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (&i, &cc) in vis.iter().zip(&cells) {
+                by_cell.entry(cc).or_default().push(i);
+            }
+            for i in cand {
+                {
+                    let h = &r.snap.sim.H;
+                    if !h.alive.data[i] || h.b.data[i] >= 0 || in_fight[i] {
+                        continue;
+                    }
+                }
+                let (hx, hy) = (r.snap.sim.H.x.data[i], r.snap.sim.H.y.data[i]);
+                let near = zi.near(r, f64::from(hx), f64::from(hy));
+                if near.is_empty() {
+                    continue;
+                }
+                let (mut zs, mut d): (Vec<usize>, Vec<f64>) = {
+                    let s = &r.snap.sim;
+                    let zs: Vec<usize> =
+                        near.into_iter().filter(|&z| s.Z.alive.data[z] && !s.scratch_used.data[z]).collect();
+                    let d = zs.iter().map(|&z| f64::from((s.Z.x.data[z] - hx).hypot(s.Z.y.data[z] - hy))).collect();
+                    (zs, d)
+                };
+                // the people with them: within twice contact range, on foot, not already in a fight
+                let side: Vec<usize> = {
+                    let s = &r.snap.sim;
+                    let cc = field::cell_of_f32(&s.sound, hx, hy);
+                    let mut side = vec![i];
+                    for &q in by_cell.get(&cc).map_or(&[][..], |v| &v[..]) {
+                        let h = &s.H;
+                        if q != i
+                            && !in_fight[q]
+                            && h.alive.data[q]
+                            && h.b.data[q] < 0
+                            && f64::from((h.x.data[q] - hx).hypot(h.y.data[q] - hy)) <= 2.0 * contact
+                        {
+                            side.push(q);
+                        }
+                    }
+                    side
+                };
+                let close_of = |zs: &[usize], d: &[f64]| -> Vec<usize> {
+                    zs.iter().zip(d).filter(|(_, &x)| x <= contact).map(|(&z, _)| z).collect()
+                };
+                let mut close = close_of(&zs, &d);
+                // moving carefully, they may get past the undead that haven't seen them
+                let mut slip = 0;
+                if stealth_on {
+                    slip = unseen(r, c, g, &side, &mut zs, &mut d, contact)?;
+                    if slip > 0 {
+                        close = close_of(&zs, &d);
+                        if zs.is_empty() {
+                            slipped(r, c, i, slip)?;
+                            continue;
+                        }
+                    }
+                }
+                // one or two of the slow undead, and someone careful and able simply walks away
+                if stealth_on && !close.is_empty() {
+                    let within2: Vec<usize> =
+                        zs.iter().zip(&d).filter(|(_, &x)| x <= 2.0 * contact).map(|(&z, _)| z).collect();
+                    if break_away(r, c, g, &side, &within2)? {
+                        side.iter().for_each(|&q| in_fight[q] = true);
+                        continue;
+                    }
+                }
+                // the dead coming at them across open ground: the armed get to shoot first
+                let far: Vec<usize> = (0..zs.len()).filter(|&k| d[k] > contact && d[k] <= reach).collect();
+                if !far.is_empty() {
+                    let coming: Vec<usize> = far.iter().map(|&k| zs[k]).collect();
+                    let after = {
+                        let zz = &r.snap.sim.Z;
+                        coming.iter().any(|&z| {
+                            let th = zz.th.data[z];
+                            (th >= 0 && side.contains(&(th as usize))) || zz.state.data[z] == Z_PURSUE
+                        })
+                    };
+                    if after || !close.is_empty() {
+                        let dist: Vec<f64> = far.iter().map(|&k| d[k]).collect();
+                        approach(r, g, c, &side, &coming, &dist)?;
+                        if close.is_empty() {
+                            side.iter().for_each(|&q| in_fight[q] = true);
+                            continue;
+                        }
+                    }
+                }
+                close.retain(|&z| r.snap.sim.Z.alive.data[z]);
+                if close.is_empty() {
+                    let nm = (0..zs.len()).filter(|&k| d[k] > contact && d[k] <= near_miss_m + contact).count();
+                    if slip > 0 {
+                        slipped(r, c, i, slip)?;
+                    } else if nm > 0 && r.snap.sim.H.aware.data[i] {
+                        near_miss(r, i, nm);
+                        c.t.near_misses += 1;
+                    }
+                    continue;
+                }
+                close.truncate(max_att * side.len());
+                for &z in &close {
+                    r.snap.sim.scratch_used.data[z] = true;
+                }
+                used_list.extend(&close);
+                side.iter().for_each(|&q| in_fight[q] = true);
+                c.t.fights += 1;
+                fight(r, g, c, &side, &close, false)?;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ indoors, per floor
+    let groups: Vec<(i32, i8, Vec<usize>)> = {
+        let s = &r.snap.sim;
+        let zz = &s.Z;
+        let mut zin: Vec<(i64, usize)> = (0..zn)
+            .filter(|&z| zz.alive.data[z] && zz.b.data[z] >= 0 && zz.state.data[z] == Z_INSIDE)
+            .filter(|&z| s.b_occ.data[zz.b.data[z] as usize] > 0)
+            .map(|z| (i64::from(zz.b.data[z]) * 8 + i64::from(zz.floor.data[z]), z))
+            .collect();
+        zin.sort(); // by key, then id: numpy's stable argsort of ids in order
+        let mut out: Vec<(i32, i8, Vec<usize>)> = vec![];
+        for (k, z) in zin {
+            let (b, fl) = ((k / 8) as i32, (k % 8) as i8);
+            match out.last_mut() {
+                Some(e) if e.0 == b && e.1 == fl => e.2.push(z),
+                _ => out.push((b, fl, vec![z])),
+            }
+        }
+        out
+    };
+    for (b, fl, zs) in groups {
+        let people: Vec<usize> = emit::people_in(r, i64::from(b))
+            .into_iter()
+            .map(|p| p as usize)
+            .filter(|&p| r.snap.sim.H.floor.data[p] == fl && !in_fight[p])
+            .collect();
+        if people.is_empty() {
+            continue;
+        }
+        let mut zs: Vec<usize> = zs.into_iter().filter(|&z| r.snap.sim.Z.alive.data[z]).collect();
+        zs.truncate(max_att * people.len());
+        if !zs.is_empty() {
+            people.iter().for_each(|&q| in_fight[q] = true);
+            c.t.indoor_fights += 1;
+            fight(r, g, c, &people, &zs, true)?;
+        }
+    }
+    for z in used_list {
+        r.snap.sim.scratch_used.data[z] = false;
+    }
+    Ok(())
+}
+
+/// `combat.resolve`: one person and the dead on them (stepping out of a door, a turn in a car).
+pub(crate) fn resolve(r: &mut Run, g: &mut Generator, c: &mut Ctx, i: usize, attackers: &[usize]) -> Result<()> {
+    fight(r, g, c, &[i], attackers, true)
+}
+
+/// `combat.approach`: the dead are coming across open ground: whoever has a gun and the nerve
+/// shoots while they close, a round of fire for every ~40 m they still have to cover (fewer at
+/// night, and not past what they can see). The rest are met up close.
+fn approach(r: &mut Run, g: &mut Generator, c: &mut Ctx, people: &[usize], zs: &[usize], dist: &[f64]) -> Result<()> {
+    let night = emit::is_night(r);
+    let see = if night { r.cfg.f_opt("encounter.approach_see_night_m", 40.0)? } else { 1e9 };
+    let mut shooters: Vec<(usize, Weapon)> = vec![];
+    for &i in people {
+        let h = &r.snap.sim.H;
+        if !(h.alive.data[i] && h.gun.data[i] > 0 && h.ammo.data[i] > 0 && h.aware.data[i] && !h.asleep.data[i]) {
+            continue;
+        }
+        if matches!(h.action.data[i], A_HIDE | A_FREEZE) || decide::nerve_eff(r, i) < 4.5 {
+            continue;
+        }
+        if let Some(w) = c.a.gun(h.gun.data[i]) {
+            shooters.push((i, w.clone()));
+        }
+    }
+    if shooters.is_empty() {
+        return Ok(());
+    }
+    c.t.approaches += 1;
+    let tough = r.cfg.f_opt("encounter.zombie_toughness", 1.0)?;
+    let contact = r.cfg.f("encounter.contact_m")?;
+    let per_round = r.cfg.f_opt("encounter.approach_m_per_round", 40.0)?;
+    let mut order: Vec<usize> = (0..zs.len()).collect();
+    order.sort_by(|&a, &b| dist[a].partial_cmp(&dist[b]).unwrap());
+    let zs: Vec<usize> = order.iter().map(|&k| zs[k]).collect();
+    let dist: Vec<f64> = order.iter().map(|&k| dist[k]).collect();
+    let mut targets: Vec<(usize, Target)> = vec![];
+    let mut down: Vec<usize> = vec![];
+    let mut by: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut fired_by: Vec<usize> = vec![];
+    let mut got: Vec<(usize, usize)> = vec![];
+    let mut n_shot: HashMap<usize, i64> = HashMap::new();
+    let mut n_thr: HashMap<usize, i64> = HashMap::new();
+    for (i, w) in &shooters {
+        let i = *i;
+        let known = goes_for_head(r, i)?;
+        let fa = f64::from(r.snap.sim.H.firearm.data[i]);
+        let (shaky, steady_aim) =
+            if c.a.nerves { c.a.steady(r, i) } else { (if r.snap.sim.H.fear.data[i] > 6.0 { 0.8 } else { 1.0 }, 1.0) };
+        let arms_out = f64::from(arms::limbs_out(r, i).0);
+        let mut mag = (if w.mag > 0 { w.mag } else { 999 }).min(i64::from(r.snap.sim.H.ammo.data[i]));
+        let shots = w.shots + if w.per_skill > 0.0 { (fa / w.per_skill).floor() as i64 } else { 0 };
+        for k in 0..zs.len() {
+            let (z, d) = (zs[k], dist[k]);
+            if !r.snap.sim.Z.alive.data[z] || down.contains(&z) || d > see.min(w.max_m) {
+                continue;
+            }
+            let aim = c.a.aim(w, fa, if known { 1.0 } else { 0.3 }, d, night) * steady_aim;
+            let rounds = ((((d - contact) / per_round) as i64) + 1).clamp(1, 4);
+            let p_hit = c.a.to_hit(w, fa, d, false) * shaky * (1.0 - 0.3 * arms_out);
+            let ti = match targets.iter().position(|e| e.0 == z) {
+                Some(t) => t,
+                None => {
+                    targets.push((z, Target::new(r, &c.a, z, tough)));
+                    targets.len() - 1
+                }
+            };
+            'rounds: for _ in 0..rounds {
+                for _ in 0..shots {
+                    if r.snap.sim.H.ammo.data[i] <= 0 || mag <= 0 {
+                        break;
+                    }
+                    r.snap.sim.H.ammo.data[i] -= 1;
+                    fired(r, "approach", 1);
+                    mag -= 1;
+                    if !fired_by.contains(&i) {
+                        fired_by.push(i);
+                    }
+                    *n_shot.entry(i).or_default() += 1;
+                    if g.random() < p_hit {
+                        let pen = c.a.pen_at(w, d);
+                        let s = arms::strike(r, g, &c.a, &mut targets[ti].1, w, aim, pen, 1.0)?;
+                        if s.through {
+                            by.entry(z).or_default().push(i);
+                            *n_thr.entry(i).or_default() += 1;
+                        }
+                        if s.crip && !r.snap.sim.Z.crawl.data[z] {
+                            r.snap.sim.Z.crawl.data[z] = true;
+                            counter_add(r, "crippled", 1);
+                        }
+                        if s.down {
+                            down.push(z);
+                            match got.iter_mut().find(|e| e.0 == i) {
+                                Some(e) => e.1 += 1,
+                                None => got.push((i, 1)),
+                            }
+                            break;
+                        }
+                    }
+                }
+                if down.contains(&z) || mag <= 0 || r.snap.sim.H.ammo.data[i] <= 0 {
+                    break 'rounds;
+                }
+            }
+            if mag <= 0 || r.snap.sim.H.ammo.data[i] <= 0 {
+                break;
+            }
+        }
+    }
+    fired_by.sort_unstable();
+    for &i in &fired_by {
+        let (x, y) = xy(r, i);
+        let b = i64::from(r.snap.sim.H.b.data[i]);
+        gunshot(r, x, y, b, i as i64)?;
+    }
+    arms::put_down(r, &down, &by, fired_by.len(), -1);
+    c.t.put_down += down.len() as u64;
+    for &(i, k) in &got {
+        credit_kills(r, i, k);
+    }
+    let (x0, y0) = xy(r, people[0]);
+    if !fired_by.is_empty() {
+        let guns: HashMap<usize, &str> = shooters.iter().map(|(i, w)| (*i, w.name.as_str())).collect();
+        let s = &r.snap.sim;
+        let p = jl(fired_by.iter().map(|&i| {
+            let k = got.iter().find(|e| e.0 == i).map_or(0, |e| e.1);
+            let gear = s.H.gear.data[i];
+            format!(
+                "[{i},\"{}\",{},{},{},null,{}]",
+                guns[&i],
+                n_shot.get(&i).copied().unwrap_or(0),
+                n_thr.get(&i).copied().unwrap_or(0),
+                k,
+                jopt_i((gear != 0).then_some(i64::from(gear)))
+            )
+        }));
+        let zl = jl(targets.iter().map(|(z, _)| zline(r, *z, down.contains(z), s.Z.crawl.data[*z], &by, None)));
+        let mut ev = Ev::new("combat")
+            .s("ph", "shoot")
+            .raw("people", jl(fired_by.iter().map(|i| i.to_string())))
+            .raw("p", p)
+            .raw("z", zl);
+        if night {
+            ev = ev.raw("night", "true".into());
+        }
+        r.log(ev.i("x", rd(x0)).i("y", rd(y0)));
+    }
+    if !down.is_empty() && (down.len() >= 3 || down.iter().any(|&z| r.snap.sim.Z.kind.data[z] != 0)) {
+        let ppl = jl(people.iter().take(8).map(|p| p.to_string()));
+        r.log(
+            Ev::new("held_off")
+                .raw("people", ppl)
+                .i("down", down.len() as i64)
+                .i("n", zs.len() as i64)
+                .i("x", rd(x0))
+                .i("y", rd(y0)),
+        );
+    }
+    Ok(())
+}
+
+/// One of the dead in a combat line: [z, kind, "down"/"crippled", who got through, who it got
+/// hold of, gear].
+fn zline(r: &Run, z: usize, down: bool, crip: bool, by: &HashMap<usize, Vec<usize>>, held: Option<usize>) -> String {
+    let zz = &r.snap.sim.Z;
+    let mut who: Vec<usize> = by.get(&z).cloned().unwrap_or_default();
+    who.sort_unstable();
+    who.dedup();
+    let state = if down {
+        Some("down")
+    } else if crip {
+        Some("crippled")
+    } else {
+        None
+    };
+    let gear = zz.gear.data[z];
+    format!(
+        "[{z},{},{},{},{},{}]",
+        jopt_s(kind_name(zz.kind.data[z])),
+        jopt_s(state),
+        if who.is_empty() { "null".into() } else { jl(who.iter().map(|p| p.to_string())) },
+        jopt_i(held.map(|p| p as i64)),
+        jopt_i((gear != 0).then_some(i64::from(gear)))
+    )
+}
+
+/// `combat._Side`: one person in a fight: what they do and how well, worked out once.
+struct Side {
+    i: usize,
+    fights: bool,
+    gun: bool,
+    w: Weapon,
+    shots: i64,
+    p_hit: f64,
+    aim: f64,
+    p_lunge: f64,
+    pull: f64,
+    out: bool,
+    kills: usize,
+    was_aware: bool,
+    awake: bool,
+    fired: i64,
+    focus: bool,
+    mag: i64,
+    reloading: i64,
+    skill: f64,
+    dark: f64,
+    shaky: f64,
+    arms_out: f64,
+    hits: i64,
+    how: &'static str,
+    used: Option<String>,
+}
+
+impl Side {
+    fn new(r: &mut Run, c: &Ctx, i: usize, vig: f64) -> Result<Side> {
+        let act = r.snap.sim.H.action.data[i];
+        let nerve = decide::nerve_eff(r, i);
+        let awake = !r.snap.sim.H.asleep.data[i];
+        r.snap.sim.H.asleep.data[i] = false;
+        let tick = r.snap.sim.tick;
+        let night = emit::is_night(r);
+        let h = &r.snap.sim.H;
+        let was_aware = h.aware.data[i];
+        let mut fights = matches!(act, A_FIGHT | A_GUARD | A_APPROACH)
+            || (awake && was_aware && nerve >= 5.0 && !matches!(act, A_HIDE | A_FREEZE | A_FLEE));
+        if h.dependent.data[i] || !h.mobile.data[i] {
+            fights = false;
+        }
+        // people who have never faced one try to restrain it, or shoot it in the chest; after
+        // living through one (or a day of everyone knowing) they go for the head
+        let kn = know_on(r)?;
+        let known = goes_for_head(r, i)?;
+        let skill = if known {
+            1.0
+        } else {
+            (r.cfg.f("encounter.first_contact_kill_mult")? + 0.2 * f64::from(h.threats_survived.data[i])).min(1.0)
+        };
+        let shaky = if h.fear.data[i] > 6.0 { 0.8 } else { 1.0 };
+        let dark = if night { 0.75 } else { 1.0 };
+        let arms_out = f64::from(arms::limbs_out(r, i).0);
+        let gun = fights && h.gun.data[i] > 0 && h.ammo.data[i] > 0;
+        let fights = (fights && skill >= 0.5) || gun;
+        let mut s = Side {
+            i,
+            fights,
+            gun,
+            w: c.a.melee(0).clone(),
+            shots: 1,
+            p_hit: 0.0,
+            aim: 0.0,
+            p_lunge: 0.0,
+            pull: 0.0,
+            out: false,
+            kills: 0,
+            was_aware,
+            awake,
+            fired: 0,
+            focus: false,
+            mag: 0,
+            reloading: 0,
+            skill,
+            dark,
+            shaky,
+            arms_out,
+            hits: 0,
+            how: "",
+            used: None,
+        };
+        s.arm(r, c);
+        // who turns on the brute when there is one: the steady, and anyone holding a heavy gun
+        s.focus = nerve >= 5.0 || (s.gun && s.w.pen >= 50.0);
+        s.used = s.fights.then(|| s.w.name.clone());
+        let h = &r.snap.sim.H;
+        let me = f64::from(h.melee.data[i]);
+        let cf = |k: &str| r.cfg.f(&format!("encounter.{k}"));
+        // how likely a lunge at them lands: the same situations as always, per round now
+        let mode = h.mode.data[i];
+        let mut p = if !awake {
+            cf("bite_asleep")?
+        } else if mode == M_VEHICLE && r.snap.sim.V.state.data[h.veh.data[i].max(0) as usize] == V_MOVING {
+            cf("bite_vehicle")?
+        } else if mode == M_VEHICLE {
+            cf("bite_vehicle")? * 3.0
+        } else if !was_aware {
+            cf("bite_unaware")?
+        } else if s.fights {
+            cf("bite_fight")? * (1.35 - me / 12.0)
+        } else if act == A_FLEE || mode == M_WALK {
+            cf("bite_flee")? * (1.45 - f64::from(h.fitness.data[i]) / 9.0)
+        } else if act == A_FREEZE {
+            cf("bite_flee")? * 1.6
+        } else if act == A_HIDE {
+            cf("bite_flee")?
+        } else {
+            cf("bite_flee")? * 1.2
+        };
+        if !h.mobile.data[i] || h.dependent.data[i] {
+            p = p.max(0.5);
+        }
+        if kn {
+            if act == A_APPROACH {
+                p = p.max(r.cfg.f("know.restrain_bite")?); // arms around one, trying to hold it down
+            }
+            if frail(r, i)? {
+                p *= r.cfg.f("know.frail_mult")?;
+            }
+        }
+        p *= r.cfg.f_opt("encounter.bite_mult", 1.0)? * vig;
+        // weeks of it: they keep something between them and it, never turn their back in a
+        // doorway, don't let it get a hand on them. Not when asleep, or caught unaware.
+        let k = r.cfg.f_opt("encounter.seasoned_k", 0.0)?;
+        if k > 0.0 && awake && was_aware && h.aware_tick.data[i] >= 0 {
+            let days = r
+                .cfg
+                .f_opt("encounter.seasoned_cap_days", 60.0)?
+                .min((tick - i64::from(h.aware_tick.data[i])) as f64 / r.snap.sim.ticks_per_day as f64);
+            p /= 1.0 + k * days / 10.0;
+        }
+        let p = p.clamp(0.01, 0.95);
+        s.p_lunge = 1.0 - (1.0 - p).powf(1.0 / ROUNDS as f64);
+        // a free fighter beside them pulls one off: strength and nerve
+        s.pull = if s.fights { (0.08 + 0.04 * me + 0.02 * f64::from(h.fitness.data[i])).min(0.6) } else { 0.0 };
+        if s.arms_out > 0.0 {
+            s.pull *= 0.5f64.powf(s.arms_out);
+        }
+        Ok(s)
+    }
+
+    /// `_Side.arm`: what's in their hands, and how well they use it up close.
+    fn arm(&mut self, r: &Run, c: &Ctx) {
+        let h = &r.snap.sim.H;
+        let i = self.i;
+        let gun_w = if self.gun { c.a.gun(h.gun.data[i]) } else { None };
+        let sk = if let Some(w) = gun_w {
+            self.w = w.clone();
+            let sk = f64::from(h.firearm.data[i]);
+            self.shots = w.shots + if w.per_skill > 0.0 { (sk / w.per_skill).floor() as i64 } else { 0 };
+            self.mag = (if w.mag > 0 { w.mag } else { 999 }).min(i64::from(h.ammo.data[i]));
+            sk
+        } else {
+            self.gun = false;
+            // the unaware fight with whatever is in their hands: nothing
+            self.w = c.a.melee(if self.was_aware { h.melee_w.data[i] } else { 0 }).clone();
+            self.shots = 1;
+            self.mag = 0;
+            f64::from(h.melee.data[i])
+        };
+        let (mut shaky, mut steady_aim) = (self.shaky, 1.0);
+        if self.gun && c.a.nerves {
+            // a gun in shaking hands (arms.nerves)
+            (shaky, steady_aim) = c.a.steady(r, i);
+        }
+        self.p_hit = c.a.to_hit(&self.w, sk, 0.0, true) * self.dark * shaky * (1.0 - 0.3 * self.arms_out);
+        self.aim = c.a.aim(&self.w, sk, self.skill, 0.0, emit::is_night(r)) * steady_aim;
+    }
+}
+
+/// `combat.fight`: the people against the dead on them, four rounds.
+pub(crate) fn fight(
+    r: &mut Run,
+    g: &mut Generator,
+    c: &mut Ctx,
+    people: &[usize],
+    attackers: &[usize],
+    indoors: bool,
+) -> Result<()> {
+    let people: Vec<usize> = people.iter().copied().filter(|&p| r.snap.sim.H.alive.data[p]).collect();
+    let zs: Vec<usize> = attackers.iter().copied().filter(|&z| r.snap.sim.Z.alive.data[z]).collect();
+    if people.is_empty() || zs.is_empty() {
+        return Ok(());
+    }
+    let vig = zs.iter().map(|&z| undead::vigor(r, z)).sum::<f64>() / zs.len() as f64;
+    let tough = r.cfg.f_opt("encounter.zombie_toughness", 1.0)?;
+    let mut sides: Vec<Side> = vec![];
+    for &p in &people {
+        sides.push(Side::new(r, c, p, vig)?);
+    }
+    // those who fight go first; the rest are who the dead reach first
+    {
+        let h = &r.snap.sim.H;
+        sides.sort_by(|a, b| (!a.fights, -h.melee.data[a.i]).partial_cmp(&(!b.fights, -h.melee.data[b.i])).unwrap());
+    }
+    let mut tg: HashMap<usize, Target> = zs.iter().map(|&z| (z, Target::new(r, &c.a, z, tough))).collect();
+    let kind: HashMap<usize, i8> = zs.iter().map(|&z| (z, r.snap.sim.Z.kind.data[z])).collect();
+    let brutes: Vec<usize> = zs.iter().copied().filter(|z| kind[z] == BRUTE).collect();
+    let mut gone: Vec<usize> = vec![];
+    let mut hit_by: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut broke: Vec<usize> = vec![];
+    if !brutes.is_empty() {
+        // the sight of one: people without much nerve drop what they're doing and run, unless
+        // they have a gun in their hands and people beside them
+        let company = sides.iter().filter(|s| s.fights).count() >= 3;
+        for s in sides.iter_mut() {
+            let ne = decide::nerve_eff(r, s.i);
+            if !s.fights || ne >= 6.5 {
+                continue;
+            }
+            let p_break = (if company && s.gun { 0.15 } else { 0.5 }) + if ne < 4.0 { 0.2 } else { 0.0 };
+            if g.random() < p_break {
+                s.fights = false;
+                s.gun = false;
+                s.p_lunge = (s.p_lunge * 1.3).min(0.9);
+                broke.push(s.i);
+            }
+        }
+    }
+    let focus_p = r.cfg.f_opt("encounter.focus_brute", 0.75)?;
+    let brute_pin = r.cfg.f_opt("encounter.brute_pin", 0.3)?;
+    let bite_share = r.cfg.f_opt("encounter.bite_share", 0.6)?;
+    let team = r.cfg.f_opt("encounter.brute_team_pull", 0.7)?;
+    let kill_extra = r.cfg.f("encounter.kill_outright_per_extra")?;
+    let pick = |g: &mut Generator, s: &Side, standing: &[usize]| -> Result<usize> {
+        if !brutes.is_empty() && s.focus {
+            if let Some(&b) = standing.iter().find(|z| kind[*z] == BRUTE) {
+                if g.random() < focus_p {
+                    return Ok(b);
+                }
+            }
+        }
+        Ok(standing[g.integers(0, standing.len() as i64)? as usize])
+    };
+    let mut staggered: Vec<usize> = vec![];
+    let mut crippled: Vec<usize> = vec![];
+    let (mut bitten, mut scratched, mut killed): (Vec<usize>, Vec<usize>, Vec<usize>) = (vec![], vec![], vec![]);
+    let mut got_hold: HashMap<usize, usize> = HashMap::new();
+    for round in 0..ROUNDS {
+        let standing: Vec<usize> = zs.iter().copied().filter(|z| !gone.contains(z)).collect();
+        if standing.is_empty() {
+            break;
+        }
+        // ---- the living attack
+        // hand to hand: everyone picks who to go for first, so the ones on the same brute can
+        // help each other
+        let mut swing_at: HashMap<usize, usize> = HashMap::new();
+        for s in &sides {
+            if !s.out && s.fights && !s.gun {
+                swing_at.insert(s.i, pick(g, s, &standing)?);
+            }
+        }
+        let mut on_brute: HashMap<usize, usize> = HashMap::new();
+        for z in swing_at.values() {
+            if kind[z] == BRUTE {
+                *on_brute.entry(*z).or_default() += 1;
+            }
+        }
+        #[allow(clippy::needless_range_loop)] // sides[k].arm needs the run alongside
+        for k in 0..sides.len() {
+            if sides[k].out || !sides[k].fights {
+                continue;
+            }
+            if sides[k].gun && sides[k].reloading > 0 {
+                sides[k].reloading -= 1; // thumbing rounds in while they come
+                continue;
+            }
+            for _ in 0..sides[k].shots {
+                let standing: Vec<usize> = zs.iter().copied().filter(|z| !gone.contains(z)).collect();
+                if standing.is_empty() {
+                    break;
+                }
+                let si = sides[k].i;
+                let z = if sides[k].gun {
+                    if r.snap.sim.H.ammo.data[si] <= 0 {
+                        // dry: club them with it, or whatever's to hand
+                        sides[k].gun = false;
+                        sides[k].arm(r, c);
+                        break;
+                    }
+                    if sides[k].mag <= 0 {
+                        let s = &mut sides[k];
+                        s.mag = (if s.w.mag > 0 { s.w.mag } else { 999 }).min(i64::from(r.snap.sim.H.ammo.data[si]));
+                        s.reloading = (s.w.reload - 1).max(0);
+                        break;
+                    }
+                    let z = pick(g, &sides[k], &standing)?;
+                    r.snap.sim.H.ammo.data[si] -= 1;
+                    fired(r, "close", 1);
+                    sides[k].mag -= 1;
+                    sides[k].fired += 1;
+                    z
+                } else {
+                    match swing_at.get(&si) {
+                        Some(&z) if !gone.contains(&z) => z,
+                        _ => pick(g, &sides[k], &standing)?,
+                    }
+                };
+                if g.random() >= sides[k].p_hit {
+                    continue;
+                }
+                let (w, aim) = (sides[k].w.clone(), sides[k].aim);
+                let st = arms::strike(r, g, &c.a, tg.get_mut(&z).unwrap(), &w, aim, w.pen, 1.0)?;
+                if st.through {
+                    hit_by.entry(z).or_default().push(si);
+                    sides[k].hits += 1;
+                }
+                if st.stag && !staggered.contains(&z) {
+                    staggered.push(z);
+                }
+                if st.crip && !crippled.contains(&z) {
+                    crippled.push(z);
+                }
+                if st.down {
+                    gone.push(z);
+                    sides[k].kills += 1;
+                }
+            }
+        }
+        // ---- the dead attack
+        let standing: Vec<usize> = zs.iter().copied().filter(|z| !gone.contains(z) && !staggered.contains(z)).collect();
+        staggered.clear();
+        let mut targets: Vec<usize> = (0..sides.len()).filter(|&k| !sides[k].out).collect();
+        if standing.is_empty() || targets.is_empty() {
+            continue;
+        }
+        // the dead go for whoever is easiest to reach first, then spread out over the rest
+        targets.sort_by(|&a, &b| sides[b].p_lunge.partial_cmp(&sides[a].p_lunge).unwrap());
+        let mut on: Vec<(usize, Vec<usize>)> = vec![];
+        for (k, &z) in standing.iter().enumerate() {
+            let who = sides[targets[k % targets.len()]].i;
+            match on.iter_mut().find(|e| e.0 == who) {
+                Some(e) => e.1.push(z),
+                None => on.push((who, vec![z])),
+            }
+        }
+        let on_list = |who: usize| -> Vec<usize> { on.iter().find(|e| e.0 == who).map_or(vec![], |e| e.1.clone()) };
+        for &ks in &targets {
+            let si = sides[ks].i;
+            let mut grabs = vec![];
+            for z in on_list(si) {
+                let mut p = sides[ks].p_lunge;
+                if r.snap.sim.Z.crawl.data[z] || crippled.contains(&z) {
+                    p *= 0.6; // from the floor: ankles, if you're careless
+                }
+                let ag = tg[&z].arms_gone();
+                if ag > 0 {
+                    p *= 1.0 - 0.3 * f64::from(ag); // fewer hands to get hold of you with
+                }
+                if kind[&z] == BRUTE {
+                    p = (p * 1.5).max(BRUTE_LUNGE); // skill doesn't keep it off you...
+                    if let Some(&nb) = on_brute.get(&z) {
+                        if nb >= 2 {
+                            // ...but several people hanging off it do
+                            p *= (1.0 - brute_pin * (nb as f64 - 1.0)).max(0.3);
+                        }
+                    }
+                } else if kind[&z] == LURKER && round == 0 {
+                    p *= 3.0; // nobody saw it there
+                }
+                if g.random() < p.min(0.9) {
+                    grabs.push(z);
+                }
+            }
+            if grabs.is_empty() {
+                continue;
+            }
+            grabs.sort_by_key(|z| kind[z] != BRUTE); // a brute first; nobody pulls one of those off
+                                                     // someone beside them pulls it off
+            let helpers: Vec<usize> = (0..sides.len())
+                .filter(|&k| k != ks && !sides[k].out && sides[k].fights && !on.iter().any(|e| e.0 == sides[k].i))
+                .collect();
+            for &hk in &helpers {
+                if let Some(&last) = grabs.last() {
+                    if kind[&last] != BRUTE && g.random() < sides[hk].pull {
+                        grabs.pop();
+                    }
+                }
+            }
+            if !grabs.is_empty() && helpers.len() >= 2 && grabs.iter().all(|z| kind[z] == BRUTE) {
+                // nobody pulls one of those off alone; two or three together might
+                let mut miss = 1.0;
+                for &hk in helpers.iter().take(4) {
+                    miss *= 1.0 - team * sides[hk].pull;
+                }
+                if g.random() < 1.0 - miss {
+                    grabs.pop();
+                }
+            }
+            let Some(&biter) = grabs.first() else { continue };
+            got_hold.insert(biter, si);
+            r.snap.sim.Z.kills.data[biter] += 1;
+            let n_on = on_list(si).len();
+            sides[ks].out = true;
+            let was_bitten = r.snap.sim.H.infected.data[si];
+            let (x, y) = xy(r, si);
+            let b = i64::from(r.snap.sim.H.b.data[si]);
+            scream(r, x, y, b, si as i64)?;
+            let mut p_dead = 1.0 - (1.0 - kill_extra).powi(n_on.saturating_sub(2) as i32);
+            if !r.snap.sim.H.mobile.data[si] || !sides[ks].awake {
+                p_dead = p_dead.max(0.35);
+            }
+            if kind[&biter] == BRUTE {
+                p_dead = p_dead.max(0.85); // what it gets hold of, it crushes
+            }
+            let mut was_killed = false;
+            if g.random() < p_dead {
+                outcome::kill(r, g, &mut c.w, si, D_KILLED, biter as i64)?;
+                killed.push(si);
+                was_killed = true;
+                sides[ks].how = "killed";
+                c.t.killed += 1;
+            } else {
+                // teeth or nails: the more of them on you, the more it holds you still, the
+                // likelier the teeth; one with no arms left can only bite
+                let h = &r.snap.sim.H;
+                let mut p_bite = bite_share
+                    + 0.12 * n_on.saturating_sub(1) as f64
+                    + if !sides[ks].awake || !h.mobile.data[si] { 0.3 } else { 0.0 }
+                    - 0.03 * (f64::from(h.melee.data[si]) - 5.0);
+                if tg[&biter].arms_gone() >= 2 {
+                    p_bite = 1.0;
+                }
+                let scratch = g.random() >= p_bite.clamp(0.2, 0.97);
+                if !was_bitten {
+                    bite(r, g, si, biter as i64, scratch)?;
+                    let seen = sides.iter().any(|o| o.i != si && !o.out && o.awake && r.snap.sim.H.alive.data[o.i]);
+                    if !scratch && seen {
+                        r.snap.sim.bite_seen.data[si] = true; // the others saw the teeth go in (watch_turn)
+                    }
+                    if scratch {
+                        scratched.push(si);
+                        c.t.scratched += 1;
+                        sides[ks].how = "scratched";
+                    } else {
+                        bitten.push(si);
+                        c.t.bitten += 1;
+                        sides[ks].how = "bitten";
+                    }
+                } else {
+                    sides[ks].how = "torn";
+                    // bitten already: torn up worse
+                    outcome::hurt(r, g, si, if scratch { 0.8 } else { 2.0 }, None, 0.2)?;
+                }
+            }
+            if matches!(kind[&biter], BRUTE | HOWLER) {
+                // `Specials.struck`
+                if let Some((_, rc)) = r.snap.sim.specials.rec.0.iter_mut().find(|(k, _)| *k == biter as i64) {
+                    if was_killed {
+                        rc.kills += 1;
+                    } else {
+                        rc.bitten += 1;
+                    }
+                }
+            }
+        }
+    }
+    // ---- what's left
+    let dead_z: Vec<usize> = zs.iter().copied().filter(|z| gone.contains(z)).collect();
+    let new_crawl: Vec<usize> =
+        crippled.iter().copied().filter(|z| !gone.contains(z) && !r.snap.sim.Z.crawl.data[*z]).collect();
+    if !new_crawl.is_empty() {
+        for &z in &new_crawl {
+            r.snap.sim.Z.crawl.data[z] = true;
+        }
+        counter_add(r, "crippled", new_crawl.len() as i64);
+    }
+    let shooters: Vec<usize> = sides.iter().filter(|s| s.fired > 0).map(|s| s.i).collect();
+    let in_b = if indoors { r.snap.sim.H.b.data[people[0]] } else { -1 };
+    arms::put_down(r, &dead_z, &hit_by, shooters.len(), in_b);
+    c.t.put_down += dead_z.len() as u64;
+    let shots: i64 = sides.iter().map(|s| s.fired).sum();
+    for &i in &shooters {
+        let (x, y) = xy(r, i);
+        let b = i64::from(r.snap.sim.H.b.data[i]);
+        gunshot(r, x, y, b, i as i64)?;
+    }
+    let left: Vec<usize> = zs.iter().copied().filter(|z| !gone.contains(z)).collect();
+    for s in &sides {
+        let i = s.i;
+        if s.kills > 0 {
+            credit_kills(r, i, s.kills);
+        }
+        if !r.snap.sim.H.alive.data[i] || s.out {
+            continue;
+        }
+        if !left.is_empty() {
+            if g.random() < 0.15 {
+                let amount = g.uniform(0.5, 3.0)?;
+                outcome::hurt(r, g, i, amount, None, 0.05)?;
+            }
+            near_miss(r, i, left.len());
+        }
+        survived_threat(r, i)?;
+    }
+    if !left.is_empty() && !indoors {
+        // the ones still standing keep after whoever got away
+        if let Some(free) = sides.iter().find(|s| r.snap.sim.H.alive.data[s.i] && !s.out) {
+            for &z in &left {
+                r.snap.sim.Z.state.data[z] = Z_PURSUE;
+                r.snap.sim.Z.th.data[z] = free.i as i32;
+            }
+        }
+    }
+    // every fight, blow by blow in sum, for the combat histories (logging rolls no dice)
+    for s in sides.iter_mut() {
+        if s.how.is_empty() && broke.contains(&s.i) {
+            s.how = "broke";
+        }
+    }
+    let night = emit::is_night(r);
+    let (x0, y0) = xy(r, people[0]);
+    {
+        let h = &r.snap.sim.H;
+        let nz = |v: i64| jopt_i((v != 0).then_some(v));
+        let p = jl(sides.iter().map(|s| {
+            format!(
+                "[{},{},{},{},{},{},{}]",
+                s.i,
+                jopt_s(s.used.as_deref()),
+                nz(s.fired),
+                nz(s.hits),
+                nz(s.kills as i64),
+                jopt_s((!s.how.is_empty()).then_some(s.how)),
+                nz(i64::from(h.gear.data[s.i]))
+            )
+        }));
+        let zl = jl(zs
+            .iter()
+            .map(|&z| zline(r, z, gone.contains(&z), crippled.contains(&z), &hit_by, got_hold.get(&z).copied())));
+        let mut ev = Ev::new("combat")
+            .s("ph", "close")
+            .raw("people", jl(sides.iter().map(|s| s.i.to_string())))
+            .raw("p", p)
+            .raw("z", zl);
+        if in_b >= 0 {
+            ev = ev.i("bld", i64::from(in_b)).i("fl", i64::from(h.floor.data[people[0]]));
+        }
+        if night {
+            ev = ev.raw("night", "true".into());
+        }
+        r.log(ev.i("x", rd(x0)).i("y", rd(y0)));
+    }
+    // a fight worth a line of its own: several people standing together against a crowd, or a
+    // lot of the dead put down
+    let fought = sides.iter().filter(|s| s.fights).count();
+    let mut sp: Vec<(&str, i64)> = vec![];
+    for z in &zs {
+        if let Some(nm) = kind_name(kind[z]) {
+            match sp.iter_mut().find(|e| e.0 == nm) {
+                Some(e) => e.1 += 1,
+                None => sp.push((nm, 1)),
+            }
+        }
+    }
+    let lurked = sp.iter().any(|e| e.0 == "lurker") && (!bitten.is_empty() || !killed.is_empty());
+    if (fought >= 2 && zs.len() >= 6) || dead_z.len() >= 6 || !brutes.is_empty() || lurked {
+        let mut arms_n: Vec<(String, i64)> = vec![];
+        for s in sides.iter().filter(|s| s.fights) {
+            match arms_n.iter_mut().find(|e| e.0 == s.w.name) {
+                Some(e) => e.1 += 1,
+                None => arms_n.push((s.w.name.clone(), 1)),
+            }
+        }
+        let ids = |v: &[usize]| jl(v.iter().map(|p| p.to_string()));
+        let obj = |v: Vec<(String, i64)>| {
+            format!("{{{}}}", v.iter().map(|(k, n)| format!("\"{k}\":{n}")).collect::<Vec<_>>().join(","))
+        };
+        let mut ev = Ev::new("fight")
+            .raw("people", ids(&people[..people.len().min(12)]))
+            .i("n", zs.len() as i64)
+            .i("down", dead_z.len() as i64)
+            .i("shots", shots);
+        if !bitten.is_empty() {
+            ev = ev.raw("bitten", ids(&bitten));
+        }
+        if !scratched.is_empty() {
+            ev = ev.raw("scratched", ids(&scratched));
+        }
+        if !killed.is_empty() {
+            ev = ev.raw("dead", ids(&killed));
+        }
+        if !sp.is_empty() {
+            ev = ev.raw("specials", obj(sp.iter().map(|(k, n)| (k.to_string(), *n)).collect()));
+        }
+        if !broke.is_empty() {
+            ev = ev.raw("broke", ids(&broke));
+        }
+        if !arms_n.is_empty() {
+            ev = ev.raw("arms", obj(arms_n));
+        }
+        let kills: Vec<(String, i64)> =
+            sides.iter().filter(|s| s.kills > 0).map(|s| (s.i.to_string(), s.kills as i64)).collect();
+        if !kills.is_empty() {
+            ev = ev.raw("kills", obj(kills));
+        }
+        if indoors && in_b >= 0 {
+            ev = ev.i("bld", i64::from(in_b));
+        }
+        r.log(ev.i("x", rd(x0)).i("y", rd(y0)));
+    }
+    Ok(())
+}

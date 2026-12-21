@@ -337,7 +337,7 @@ fn days_elapsed(r: &Run) -> f64 {
     r.snap.sim.tick as f64 / r.snap.sim.ticks_per_day as f64
 }
 
-fn nerve_eff(r: &Run, i: usize) -> f64 {
+pub(super) fn nerve_eff(r: &Run, i: usize) -> f64 {
     let h = &r.snap.sim.H;
     let nv = ftf(h.nerve.data[i]);
     (nv - ftf(h.fear.data[i]) * (1.0 - nv / 12.0)).max(0.0)

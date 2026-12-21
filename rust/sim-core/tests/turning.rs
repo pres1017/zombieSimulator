@@ -513,10 +513,20 @@ fn turning_in_a_car() {
     let st = r.sim();
     assert_eq!((st.Z.b.data[z0], st.Z.state.data[z0]), (-1, Z_IDLE));
     assert_eq!((st.Z.x.data[z0], st.Z.y.data[z0]), (st.V.x.data[v], st.V.y.data[v]));
-    assert_eq!((st.H.mode.data[q], st.H.veh.data[q]), (M_WALK, -1));
-    assert!(st.H.decide_now.data[q] && st.saw_turn.data[q]);
+    // the one beside it fights it in there, then gets out (if they still can)
+    let reps = [rep];
+    let combat = events(&reps, "combat");
+    assert_eq!(combat.len(), 1, "{combat:?}");
+    assert_eq!(combat[0]["p"][0][0].as_u64(), Some(q as u64));
+    assert_eq!(combat[0]["z"][0][0].as_u64(), Some(z0 as u64));
+    assert!(st.saw_turn.data[q]);
+    if st.H.alive.data[q] {
+        assert_eq!((st.H.mode.data[q], st.H.veh.data[q]), (M_WALK, -1));
+        assert!(st.H.decide_now.data[q]);
+    }
     assert_eq!(st.V.state.data[v], V_ABANDONED);
-    assert_eq!(deferred(&[rep], "turning.car_fight"), 1);
+    assert!(reps[0].changes.iter().any(|c| c == "turning.car_fights: 1"));
+    assert_eq!(deferred(&reps, "turning.car_fight"), 0);
 }
 
 /// Bites run their course through whole ticks: twenty of the bitten across the county turn
