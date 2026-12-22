@@ -340,7 +340,12 @@ waits by link length before capacity or flow changes; it is not changed here.
 - tests/traffic.rs (+4): an ordinary breakdown clears the lane (and an aware one does not),
   filling up, a ring of full roads comes undone, going round a wreck.
 - tests/test_phase3_c5.py (+1, CI): a morning through `needs`, resumed just before 06:00.
-- Negative controls: NEGATIVE_CONTROLS
+- Negative controls: 17 mutations (stealth off at the door, occupancy kept, the party leaving
+  without its dead leader, a void trip still counting, nobody bitten on the way, no share for
+  children, a hoarder sharing, no death of thirst, stopping in near the dead, no necrosis, no
+  lunch, the stale target, never pulling over, the passenger left behind, no filling up, no
+  turns in a gridlock, no way round a wreck) each fail their test. Three passed at first; the
+  stopping-in, wound and breakdown tests were tightened until they caught theirs.
 - examples/c5_smoke.rs on Navarro (05:00 start, 300 bitten, 200 of the dead loosed, every stage
   through `needs`, 24 ticks): every BAD check 0, resume identical; evacuation under 0.01 ms/tick,
   needs 0.85 ms/tick on average, 14 ms at 06:00; peak memory 298 MiB before the midpoint save and

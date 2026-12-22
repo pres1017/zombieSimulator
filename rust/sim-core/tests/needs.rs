@@ -416,25 +416,37 @@ fn stopping_in() {
     let shop = (0..snap.sim.world.n_b as usize)
         .find(|&b| snap.sim.world.b.r#type.data[b] == 4 && snap.sim.world.b.food.data[b] > 100.0)
         .unwrap();
-    for dead in [false, true] {
+    // none of the dead; all about; only where they stand, 300 m from the shop
+    for (dead, off) in [(None, 20.0f32), (Some(false), 20.0), (Some(true), 300.0), (None, 300.0)] {
         let mut s = snap.clone();
         let sim = &mut s.sim;
         sim.b_occ.data[sim.H.b.data[p] as usize] -= 1;
         let h = &mut sim.H;
         (h.mode.data[p], h.b.data[p]) = (M_WALK, -1);
-        (h.x.data[p], h.y.data[p]) = (sim.world.b.x.data[shop] + 20.0, sim.world.b.y.data[shop]);
+        (h.x.data[p], h.y.data[p]) = (sim.world.b.x.data[shop] + off, sim.world.b.y.data[shop]);
         h.aware.data[p] = true; // (an ordinary day would bring its own lunch)
         (h.food.data[p], h.water.data[p]) = (0.0, 0.0);
         (h.hunger.data[p], h.thirst.data[p]) = (2.0, 1.5);
-        if dead {
+        if let Some(only_here) = dead {
             let far = sim.z_cnt3.data.len();
-            let z = sim_core::state::codec::Nd { shape: [far], data: vec![1.0f32; far] };
+            let mut z = sim_core::state::codec::Nd { shape: [far], data: vec![1.0f32; far] };
+            if only_here {
+                let cell = |x: f32, y: f32| {
+                    let c = sim.sound.cell as f32;
+                    ((y / c) as i64 * sim.sound.nx + (x / c) as i64) as usize
+                };
+                let (here, there) =
+                    (cell(sim.H.x.data[p], sim.H.y.data[p]), cell(sim.world.b.x.data[shop], sim.world.b.y.data[shop]));
+                assert_ne!(here, there, "the setup: one cell");
+                z.data.fill(0.0);
+                z.data[here] = 1.0;
+            }
             sim.z_far = Some(z);
         }
         let mut r = attached(s, &native);
         let rep = r.needs_alone().unwrap();
         let (hungry, thirsty) = (r.sim().H.hunger.data[p], r.sim().H.thirst.data[p]);
-        if dead {
+        if dead.is_some() {
             assert!(hungry > 2.0 && thirsty > 1.5, "{:?}", rep.changes);
         } else {
             assert!(hungry < 0.1 && thirsty == 0.0, "hunger {hungry} thirst {thirsty}: {:?}", rep.changes);
@@ -449,7 +461,7 @@ fn stopping_in() {
 /// days and gets into the blood in the end.
 #[test]
 fn a_wound_and_a_medic() {
-    let (snap, native) = start_with(&MORNING);
+    let (snap, native) = start_with(&[MORNING[0], MORNING[1], "wounds.fight_off_per_day=0"]);
     let (a, b) = (family(&snap, 0), family(&snap, 1));
     let mut s = snap.clone();
     let medic = a[0];
@@ -496,12 +508,10 @@ fn a_wound_and_a_medic() {
     }
     stages.dedup();
     eprintln!("left alone, the arm went {stages:?}, alive {}", r.sim().H.alive.data[q]);
-    if stages.contains(&3) {
-        let d = events(&reps, "death");
-        assert!(d.iter().any(|e| e["a"] == q as u64 && e["cause"] == "infected wound"), "{d:?}");
-    } else {
-        assert!(stages.contains(&1), "neither fought off nor gone bad: {stages:?}");
-    }
+    // (no fighting it off here: it runs its whole course)
+    assert!(stages.contains(&3), "never went black: {stages:?}");
+    let d = events(&reps, "death");
+    assert!(d.iter().any(|e| e["a"] == q as u64 && e["cause"] == "infected wound"), "{d:?}");
 }
 
 /// The dead rot: half their condition a month (each at its own rate); some lose their legs,

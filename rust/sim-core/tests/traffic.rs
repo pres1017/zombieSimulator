@@ -562,8 +562,9 @@ fn an_ordinary_breakdown_clears_the_lane() {
         .expect("a driver with someone at home");
     for aware in [false, true] {
         let mut s = snap.clone();
-        let far = far_from(&s, s.sim.H.b.data[p], 2500.0);
-        s.sim.V.fuel.data[c] = 0.05;
+        let far = far_from(&s, s.sim.H.b.data[p], 9000.0);
+        // (enough for a few ticks: the walk stage lets go of a rider's hand meanwhile)
+        s.sim.V.fuel.data[c] = 0.7;
         for q in [p, f] {
             drive(&mut s, q, c, far, None);
             s.sim.actions.commute.data[q] = true;
@@ -578,6 +579,7 @@ fn an_ordinary_breakdown_clears_the_lane() {
             reps.extend(run_checked(&mut r, 1));
         }
         assert_eq!(events(&reps, "out_of_fuel").len(), 1);
+        assert!(r.sim().tick >= s.sim.tick + 2, "dry at once");
         let q_has = |r: &Run| r.sim().traffic.q.0.iter().any(|x| x.1.contains(&(c as i64)));
         if aware {
             assert_eq!(change(&reps, "pulled_over"), 0);
@@ -598,7 +600,7 @@ fn an_ordinary_breakdown_clears_the_lane() {
             together |= h.b.data[p] == far && h.b.data[f] == far;
         }
         assert!(together, "they never got there");
-        resumes_exactly(&s, &native, 3);
+        resumes_exactly(&s, &native, 2);
     }
 }
 
