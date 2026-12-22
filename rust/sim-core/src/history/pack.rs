@@ -194,7 +194,7 @@ fn get_rows(b: &[u8], who: usize, from: i64) -> Option<Vec<Row>> {
 
 /// Where each one's rows are, among rows of many: their places in `rows`, one after another, and
 /// where each one's begin.
-fn by_who<T>(n: usize, rows: &[T], who: impl Fn(&T) -> usize) -> (Vec<u32>, Vec<u32>) {
+pub(crate) fn by_who<T>(n: usize, rows: &[T], who: impl Fn(&T) -> usize) -> (Vec<u32>, Vec<u32>) {
     let mut at = vec![0u32; n + 1];
     rows.iter().for_each(|r| at[who(r) + 1] += 1);
     (0..n).for_each(|k| at[k + 1] += at[k]);

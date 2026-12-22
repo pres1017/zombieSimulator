@@ -1,4 +1,4 @@
-//! Read NumPy `.npz` archives (the county maps' `world.npz`) without Python.
+//! Read and write NumPy `.npz` archives (the county maps' `world.npz`) without Python.
 //!
 //! An `.npz` is a zip of `.npy` files; `np.savez_compressed` deflates each member. This reads
 //! the zip's central directory, inflates the members asked for (miniz_oxide), checks their
@@ -11,6 +11,7 @@ use std::path::Path;
 
 use crate::bail;
 use crate::error::{Error, Result};
+use crate::fixture::Array;
 
 /// One array from an archive: its NumPy dtype string (`<f4`, `|b1`, ...), shape and raw bytes.
 #[derive(Debug, Clone)]
@@ -206,6 +207,87 @@ pub fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(!0u32, |c, &b| TABLE[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8))
 }
 
+/// An array to write: its name, its values and its shape.
+pub struct Item<'a> {
+    pub name: String,
+    pub data: Array<'a>,
+    pub shape: Vec<usize>,
+}
+
+impl<'a> Item<'a> {
+    /// A list.
+    pub fn list(name: impl Into<String>, data: Array<'a>) -> Item<'a> {
+        let shape = vec![data.len()];
+        Item { name: name.into(), data, shape }
+    }
+
+    /// Rows of `cols` each.
+    pub fn rows(name: impl Into<String>, data: Array<'a>, cols: usize) -> Item<'a> {
+        let shape = vec![data.len() / cols, cols];
+        Item { name: name.into(), data, shape }
+    }
+}
+
+/// An archive as `np.savez_compressed` makes one.
+pub fn write(items: &[Item]) -> Result<Vec<u8>> {
+    let (mut out, mut index) = (vec![], vec![]);
+    for it in items {
+        if it.shape.iter().product::<usize>() != it.data.len() {
+            bail!("{}: {} values are not of shape {:?}", it.name, it.data.len(), it.shape);
+        }
+        let shape: String = it.shape.iter().map(|n| format!("{n},")).collect();
+        let descr = it.data.dtype().as_str();
+        let head = format!("{{'descr': '{descr}', 'fortran_order': False, 'shape': ({shape}), }}");
+        let pad = (64 - (10 + head.len() + 1) % 64) % 64;
+        let mut npy = b"\x93NUMPY\x01\x00".to_vec();
+        npy.extend(((head.len() + pad + 1) as u16).to_le_bytes());
+        npy.extend(format!("{head}{}\n", " ".repeat(pad)).bytes());
+        it.data.write_le(&mut npy);
+        let (crc, size) = (crc32(&npy), npy.len());
+        let packed = miniz_oxide::deflate::compress_to_vec(&npy, 1);
+        let file = format!("{}.npy", it.name);
+        let at = out.len();
+        if at.max(size) >= u32::MAX as usize || index.len() >= 0xFFFF {
+            bail!("too much for one archive (zip64 is not supported)");
+        }
+        // version 2.0, no flags, deflate, 1 January 1980
+        let mut desc = vec![20, 0, 0, 0, 8, 0, 0, 0, 0x21, 0];
+        [crc, packed.len() as u32, size as u32].iter().for_each(|v| desc.extend(v.to_le_bytes()));
+        desc.extend((file.len() as u16).to_le_bytes());
+        desc.extend([0, 0]);
+        out.extend(b"PK\x03\x04");
+        out.extend(&desc);
+        out.extend(file.bytes());
+        out.extend(packed);
+        index.push((desc, file, at as u32));
+    }
+    let start = out.len() as u32;
+    for (desc, file, at) in &index {
+        out.extend(b"PK\x01\x02\x14\x00");
+        out.extend(desc);
+        out.extend([0; 10]); // no comment, first disk, no attributes
+        out.extend(at.to_le_bytes());
+        out.extend(file.bytes());
+    }
+    let size = out.len() as u32 - start;
+    out.extend(b"PK\x05\x06\0\0\0\0");
+    out.extend((index.len() as u16).to_le_bytes());
+    out.extend((index.len() as u16).to_le_bytes());
+    out.extend(size.to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend([0, 0]);
+    Ok(out)
+}
+
+/// One member of a gzip file. Members written one after another read as one.
+pub fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    out.extend(miniz_oxide::deflate::compress_to_vec(data, 1));
+    out.extend(crc32(data).to_le_bytes());
+    out.extend((data.len() as u32).to_le_bytes());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +312,22 @@ mod tests {
         assert_eq!(a.shape, vec![3]);
         assert_eq!(a.to_i64("x").unwrap(), vec![1, -2, 3]);
         assert!(a.to_f32("x").is_err());
+    }
+
+    #[test]
+    fn what_is_written_reads_back() {
+        let (a, b): (Vec<i32>, Vec<f32>) = ((0..3000).collect(), vec![1.5, -2.0, f32::MAX]);
+        let items = [
+            Item::rows("a", Array::I32(&a), 10),
+            Item::list("b", Array::F32(&b)),
+            Item::rows("none", Array::I32(&[]), 4),
+            Item::list("c", Array::B1(&[true, false])),
+        ];
+        let z = read_bytes(&write(&items).unwrap(), &["a", "b", "none", "c"]).unwrap();
+        assert_eq!((z["a"].shape.clone(), z["a"].to_i64("a").unwrap()), (vec![300, 10], (0..3000).collect()));
+        assert_eq!(z["b"].to_f32("b").unwrap(), b);
+        assert_eq!((z["none"].shape.clone(), z["c"].to_i64("c").unwrap()), (vec![0, 4], vec![1, 0]));
+        assert!(write(&[Item { name: "x".into(), data: Array::B1(&[true]), shape: vec![2] }]).is_err());
     }
 
     #[test]
