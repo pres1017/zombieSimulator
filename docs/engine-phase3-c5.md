@@ -60,6 +60,8 @@ and finally closes whole ticks: no more partial ticks.
   together, talk), door holders, restoration, intents, scouts, news, the radio hour, calls
   for help.
 - `interiors.tick` (rooms).
+- Two PRs: groups first (enclaves, raids, food rules, leadership, the hourly stage and radio),
+  then mood, errands sent out, scouts, news and rooms.
 
 **C5.5 · Whole ticks** (`--through day`)
 - The tick closes as `Sim.step` closes it: `tick += 1`, `_record_day` (census, curve,
@@ -357,3 +359,88 @@ outbreak-free Navarro seed before and after.
   through `needs`, 24 ticks): every BAD check 0, resume identical; evacuation under 0.01 ms/tick,
   needs 0.85 ms/tick on average, 14 ms at 06:00; peak memory 298 MiB before the midpoint save and
   574 MiB with it.
+
+## C5.4 as built, first half: groups and how they live
+
+New stage `social`, last of 15 (`zsim step --through social`). The hourly part runs there; the
+06:00 part (`Social.daily`) runs inside the needs stage, where Python has it.
+
+| File | What |
+|---|---|
+| `tick/social.rs` | the hour: gossip, strays, children taken in, nights in cars, door holders, restoration (opt-in), the radio at 20:00, calls for help |
+| `tick/enclave.rs` | 06:00: enclaves form or move, gate and quiet rules, who is sent to trade, clear or raid |
+| `tick/raids.rs` | a party from setting out to its one end: the way, the raid or the clearing, the way home |
+| `tick/scarcity.rs` | rations, strain, theft and blame, people turned out, splits |
+| `tick/rule.rs` | style (one leader, fear, council), rivals, challenges, votes, succession, leaders away |
+| `tick/gunfight.rs` | firefights between people (cover, indoors, breaking off) |
+
+Not yet, and counted as deferred work: `needs.mood_daily` and `social.second_half` (mood, errands
+sent out by the hour, scouts, news). Rooms come with them.
+
+### What residents can know
+
+- A raid's target is a place one of them has heard of, weighed by what such places usually hold
+  and how long ago the shops would have been emptied. Its real stock and who is inside are never read.
+- A trade partner is chosen by distance and by how the leader feels about theirs. Python read the
+  partner's stores. Many more runners are therefore turned down (below).
+- A clearing party goes for a crowd within sight of the walls (900 m), sized by eye.
+- Gossip recommends places by reputation: the same words whether or not a place has been emptied.
+- `radio_silent` gives the reason in the log; the person listening doesn't learn it.
+
+### Deliberate differences
+
+| What | Python | Here | Why |
+|---|---|---|---|
+| A raid's haul | on the enclave's shelves the moment the raid is won | carried by the party (`social.raid_loads`), on the shelves when they are home, as much as those who get back can bring; shared among the survivors if the party breaks up | the food was home before the people |
+| How a party ends | a party that broke up or died out on the way could leave no line | exactly one `raid_end` or `clear_end` for each | stories need an ending |
+| Trade goods | moved between stores at the gate | leave the shelf with the runner; come home if there is no deal | nothing is in two places |
+| Who goes out | could be everyone, a leader too ill to walk | a fit leader leads or stays in charge; an adult stays with those who can't look after themselves | children were left alone |
+| A leader who isn't there | still made policy | policy, rations and votes wait till they are home; someone minds the place | nobody rules from the road |
+| An enclave whose people have moved | the old place kept the name, a new enclave formed | the enclave moves with most of its people | one group, one history |
+| Whoever holds a door | could think better of it and walk off (48 of 57 "lived" in one run) | stays until their time is up; then the dice (last run: 21 died, 6 bitten, 15 lived) | the sacrifice cost nothing |
+
+### Older faults that long runs exposed
+
+Runs of up to 20 days on the small county are possible now. They showed three:
+
+| Fault | Now |
+|---|---|
+| Someone who ran into the lake shallows was taken for an islander: they waited in the water for a boat for good (up to 148,000 `no_boat` lines in a run) | only the island is the island; they walk out |
+| Trips back and forth for a place's last mouthful of water | less than 0.05 of a day is not taken; a place with nothing useful, or no water for someone who has none, is remembered as such |
+| A runner sent every day to the enclave that had just said no | not asked again for 14 days |
+
+### Checks
+
+- tests/social.rs (22): an enclave forms (and five reasons it doesn't) and moves; rations and who
+  eats last; stolen food (conserved); people turned out and kept out; a split's share; a contested
+  succession; challenges; a raid there and back (saved on the road, resumed to the byte), fought
+  off, and wiped out; clearing what can be seen; trade both ways; gossip; the radio; calls for
+  help; a child alone; children taken in; a night in a car; the door; a door rehung; two ordinary
+  days with no social event at all. Group, enclave, party and load invariants after each step.
+- tests/walk.rs (+2): out of the shallows; crumbs. tests/test_phase3_c5.py (+1, CI): an ordinary
+  evening through `social`, resumed just before 20:00.
+- Negative controls: 30 rules broken one at a time; each fails its test. Two mutations changed
+  nothing as first written and were rewritten.
+- examples/c5_smoke.rs, every BAD check 0 and resume identical in each:
+
+| Run | Social, ms/tick (avg / max) | Needs, ms/tick (avg / max) |
+|---|---|---|
+| Small county, 12 days, seeds 1 to 3 | 0.8 to 1.0 / 14 | 0.2 / 49 |
+| Navarro, an ordinary day | 0.03 / 0.3 | 0.5 / 27 |
+| Navarro, a day with 300 bitten and 200 of the dead loosed | 6.3 / 50 | 0.7 / 74 |
+
+What happened in those 12 days (small county, 10,000 people):
+
+| | Seed 1 | Seed 2 | Seed 3 |
+|---|---|---|---|
+| Enclaves formed | 55 | 16 | 64 |
+| Raids planned / carried out / fought off | 18 / 7 / 2 | 0 / 0 / 0 | 9 / 6 / 1 |
+| Clearing parties | 3 | 7 | 1 |
+| Splits, people cast out | 17, 24 | 4, 3 | 21, 14 |
+| Challenges to a leader | 5 | 1 | 2 |
+| Trades made / turned down | 0 / 81 | 0 / 3 | 1 / 59 |
+
+**Open: trade almost never succeeds.** An enclave only sells what it has beyond 45 days of food a
+head (Python's rule), and few have that in the first two weeks; now that runners can't know who
+does, nearly all are turned down. Options: lower the 45 days, or let word of a well-stocked
+enclave travel by gossip and radio, which fits the news part of the second half better.

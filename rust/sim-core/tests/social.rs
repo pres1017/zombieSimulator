@@ -822,6 +822,16 @@ fn trade_goods_are_carried() {
         } else {
             assert_eq!(got, "turned_down");
             assert_eq!((s.world.b.meds.data[a], s.world.b.meds.data[b]), (10.0, 0.0));
+            // and they don't ask the same people again within the fortnight
+            for d in [6, 20] {
+                edit(&mut r, |s| {
+                    tick_to(s, DAY11 + d * 288);
+                    s.sim.H.compassion.data[pa[0]] = 8.0;
+                    s.sim.world.b.food.data[a] = 16.0;
+                });
+                let rep = r.social_daily_alone().unwrap();
+                assert_eq!(events(&[rep], "errand").len(), usize::from(d == 20), "day {d}");
+            }
         }
     }
 }
@@ -1095,6 +1105,19 @@ fn whoever_holds_the_door() {
         assert_eq!(out == "bitten", h.alive.data[p] && h.infected.data[p]);
         out
     };
+    // called on to think again, they don't: not till it is over
+    for held in [true, false] {
+        let mut s = s.clone();
+        tick_to(&mut s, 300);
+        s.sim.H.decide_now.data[p] = true;
+        if held {
+            s.sim.b_hold_until.data[b] = 303;
+            s.sim.door_holders.0 = vec![(b as i64, (p as i64, 298, vec![q as i64]))];
+        }
+        let mut r = attached(s, &native);
+        r.run_ticks(1, "decide").unwrap();
+        assert_eq!(r.sim().H.next_decide.data[p] == 1_000_000, held, "holding: {held}");
+    }
     let seen: std::collections::BTreeSet<String> = (0..12).map(|k| dead_at_door(k, true)).collect();
     assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["bitten", "died", "lived"]);
     assert!((0..6).all(|k| dead_at_door(k, false) == "lived"));
@@ -1117,7 +1140,7 @@ fn a_door_rehung() {
             places.push(b);
         }
         let day = (0..288).find(|t| (s.sim.start_min + *t as f64 * 5.0) % 1440.0 == 505.0).unwrap();
-        let main = s.sim.rng.clone();
+        let main = s.sim.rng;
         let mut r = attached(s, &native);
         let mut reps = vec![];
         for k in 0..6 {

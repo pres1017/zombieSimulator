@@ -10,6 +10,7 @@ use sim_core::pop::cast::{self, CastProfile, Scenario};
 use sim_core::pop::sched::{self, SchedProfile};
 use sim_core::pop::{self, NameTables, Profile};
 use sim_core::start;
+use sim_core::state::generated::WorldWaterCellUnion;
 use sim_core::state::Snapshot;
 use sim_core::tick::routine::Plans;
 use sim_core::tick::{Run, StageReport};
@@ -951,6 +952,41 @@ fn poi(s: &Snapshot, k: &str) -> i32 {
     s.sim.world.pois.0.iter().find(|x| x.0 == k).map(|x| x.1 as i32).unwrap()
 }
 
+/// A place with a mouthful left and nothing else: nobody carries off crumbs, and it is not worth
+/// coming back to; nor is one with food and no water to someone who is out of water.
+#[test]
+fn crumbs_are_not_worth_a_trip() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "water.storage_hours=0"]);
+    let wb = &snap.sim.world.b;
+    let b = (0..wb.food.data.len())
+        .find(|&b| {
+            wb.food.data[b] > 20.0 && !wb.well.data[b] && !snap.sim.b_near_water.data[b] && snap.sim.b_occ.data[b] == 0
+        })
+        .unwrap();
+    let p = at_home_adults(&snap, 400)[7];
+    let run = |food: f32, water: f32| {
+        let mut s = snap.clone();
+        send(&mut s, p, b as i32);
+        s.sim.util.water_on = false;
+        let h = &mut s.sim.H;
+        (h.action.data[p], h.food.data[p], h.water.data[p], h.thirst.data[p]) = (9, 0.0, 0.0, 0.0);
+        (h.gun.data[p], h.injury.data[p]) = (0, 0.0);
+        let w = &mut s.sim.world.b;
+        (w.food.data[b], w.water.data[b], w.ammo.data[b], w.guns.data[b]) = (food, water, 0.0, 0);
+        (w.meds.data[b], w.chronic.data[b]) = (0.0, 0.0);
+        let mut r = attached(s, &native);
+        let reps = run_checked(&mut r, 1);
+        let s = r.sim();
+        assert_eq!(s.H.b.data[p], b as i32, "never got there");
+        let dry = s._dry.0.iter().any(|x| x.0 == p as i64 && x.1 .0.iter().any(|y| y.0 == b as i64));
+        let took = events(&reps, "scavenged").iter().any(|e| e["a"].as_i64() == Some(p as i64));
+        (took, dry)
+    };
+    assert_eq!(run(0.03, 0.03), (false, true), "crumbs");
+    assert_eq!(run(30.0, 0.0), (true, true), "food, and still nothing to drink");
+    assert_eq!(run(30.0, 10.0), (true, false), "food and water");
+}
+
 /// Leaving the island: the first leg is by boat, so a boat is taken before anyone sets off
 /// across the water; with none at the dock nobody goes (and no one wades); the boat ends up at
 /// the marina, and a save mid-crossing resumes exactly.
@@ -991,6 +1027,38 @@ fn leaving_the_island_takes_a_boat() {
     assert_eq!(st.world.b.boats.data[mar as usize], mb + 1);
     assert!(!st.actions.boat_leg.0.iter().any(|x| x.0 == p as i64 && x.1 < 0), "a boat leg below zero");
     resumes_exactly(&s1, &native, 1);
+}
+
+/// Someone who ran into the shallows walks out again on their own feet: they are not on the
+/// island, and need no boat.
+#[test]
+fn out_of_the_shallows() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let w = &snap.sim.world;
+    let cell = match w.water_cell {
+        WorldWaterCellUnion::V0(i) => i as f32,
+        WorldWaterCellUnion::V1(f) => f as f32,
+    };
+    let in_water = |x: f32, y: f32| w.water.data[(y / cell) as usize * w.water.shape[1] + (x / cell) as usize];
+    let (cx, cy) = (w.lake.x.unwrap() as f32, w.lake.y.unwrap() as f32);
+    let door = (0..w.b.x.data.len()).find(|&b| w.b.lakeside.data[b] && !w.b.island.data[b]).unwrap();
+    let (bx, by) = (w.b.x.data[door], w.b.y.data[door]);
+    let p = at_home_adults(&snap, 4000)[50];
+    // the first water from the door out towards the middle of the lake
+    let d = (cx - bx).hypot(cy - by);
+    let (x, y) = (1..200)
+        .map(|k| (bx + (cx - bx) * 10.0 * k as f32 / d, by + (cy - by) * 10.0 * k as f32 / d))
+        .find(|&(x, y)| in_water(x, y))
+        .unwrap();
+    let mut s = snap.clone();
+    send(&mut s, p, door as i32);
+    (s.sim.H.x.data[p], s.sim.H.y.data[p]) = (x, y);
+    let mut r = attached(s, &native);
+    let reps = r.run_ticks(3, "walk").unwrap();
+    let mine = |k| events(&reps, k).iter().any(|e| e["a"].as_i64() == Some(p as i64));
+    assert!(!mine("no_boat") && !mine("boat"), "waits for a boat");
+    let h = &r.sim().H;
+    assert!(h.mode.data[p] == 0 || !in_water(h.x.data[p], h.y.data[p]), "still in the water");
 }
 
 /// Water between someone and where they are going, and no road around it: they don't walk
