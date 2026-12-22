@@ -80,6 +80,9 @@ pub struct Plans {
     pub file: String,
     /// who holds a driving licence (the cast's; the rest of the cast is not kept)
     pub licensed: Vec<bool>,
+    /// a save's folder has already checked, by its checksum, that this is the very file the run was
+    /// made with: no need to work out again what it says
+    pub(crate) vouched: bool,
     /// the children each adult is ever a backup carer for, in either schedule (whether the
     /// link holds at a tick is the plan's to say)
     backup_of: std::collections::HashMap<u32, Vec<u32>>,
@@ -122,7 +125,19 @@ impl Plans {
     /// Read a companion (`zsim start --native`).
     pub fn read(bytes: Vec<u8>, file: &str) -> Result<Plans> {
         let sha256 = crate::sha256::hex(&bytes);
-        let (pop, week, cast, native, tickzero_sha256) = crate::start::file::decode_linked(bytes)?;
+        let fx = crate::fixture::Fixture::parse(bytes)?;
+        Plans::from_source(&fx.header, &fx, sha256, file)
+    }
+
+    /// The plans from their header and wherever their columns are; `sha256` is of the companion
+    /// file they came from.
+    pub fn from_source(
+        header: &serde_json::Value,
+        src: &dyn crate::state::codec::Source,
+        sha256: String,
+        file: &str,
+    ) -> Result<Plans> {
+        let (pop, week, cast, native, tickzero_sha256) = crate::start::file::decode_from(header, src)?;
         let licensed = cast.residents.iter().map(|r| r.licensed).collect();
         drop(cast);
         let mut backup_of: std::collections::HashMap<u32, Vec<u32>> = Default::default();
@@ -154,6 +169,7 @@ impl Plans {
             sha256,
             tickzero_sha256,
             file: file.to_string(),
+            vouched: false,
             licensed,
             backup_of,
             handoffs,

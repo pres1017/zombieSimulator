@@ -62,6 +62,7 @@ use crate::state::codec::Nd;
 use crate::state::generated::Sim;
 use crate::state::Snapshot;
 use cfg::CfgView;
+pub(crate) use day::census;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
@@ -269,6 +270,11 @@ impl Run {
         &self.snap.sim
     }
 
+    /// Between two ticks: the only time a run can be saved.
+    pub fn between_ticks(&self) -> bool {
+        self.ran.is_empty()
+    }
+
     /// `Sim._make_aware(i, how)` on its own, mid-tick, returning the events it logged. The fields
     /// stage uses it for the dog's warning; perception will when it is ported. Public for tests.
     pub fn make_aware(&mut self, i: usize, how: &str) -> Result<Vec<String>> {
@@ -467,7 +473,9 @@ impl Run {
         }
         let digest = self.snap.meta.provenance.get("plans_digest").and_then(Value::as_str).map(str::to_string);
         let key = self.snap.meta.provenance.get("start_key").and_then(Value::as_str).unwrap_or("");
-        if let Some(d) = digest {
+        if plans.vouched {
+            // checked when the run was made, and the file is the same
+        } else if let Some(d) = digest {
             // what the plans say, recomputed from the file given: any change to what routines
             // would follow (the clock, a block, a care link, an exception, a stay, a licence) is
             // refused, whatever the file's header claims

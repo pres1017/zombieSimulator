@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 use crate::bail;
 use crate::error::{Error, Result};
 use crate::fixture::{self, Fixture};
-use codec::{Cols, Out};
+use codec::{Cols, Out, Source};
 pub use generated::Sim;
 
 pub const SCHEMA: &str = "tickzero";
@@ -123,7 +123,11 @@ impl Snapshot {
     }
 
     pub fn from_fixture(fx: &Fixture) -> Result<Snapshot> {
-        let h = &fx.header;
+        Snapshot::from_source(&fx.header, fx)
+    }
+
+    /// The state from its header and wherever its columns are (a fixture, or a save on disk).
+    pub fn from_source(h: &Value, src: &dyn Source) -> Result<Snapshot> {
         let schema = h.get("schema").and_then(Value::as_str).unwrap_or("");
         let version = h.get("schema_version").and_then(Value::as_u64);
         if schema != SCHEMA || version != Some(u64::from(generated::SCHEMA_VERSION)) {
@@ -183,7 +187,7 @@ impl Snapshot {
             bail!("header classes name objects this schema does not have");
         }
         // the state, typed
-        let mut cols = Cols::new(fx);
+        let mut cols = Cols::new(src);
         let sim = Sim::decode(&mut cols, &have, "sim")?;
         let unused = cols.unused();
         if !unused.is_empty() {
@@ -221,10 +225,23 @@ impl Snapshot {
 
     /// Serialize from the typed state (checked against the inventory's rules first).
     pub fn encode(&self, writer: &str) -> Result<Vec<u8>> {
-        generated::check_rules(&self.sim)?;
         let mut out = Out::default();
+        let h = self.encode_into(&mut out, writer)?;
+        let mut arrays = BTreeMap::new();
+        for (name, col) in &out.cols {
+            if arrays.insert(name.as_str(), col.as_array()).is_some() {
+                bail!("column {name} written twice");
+            }
+        }
+        Ok(fixture::encode(&h, &arrays))
+    }
+
+    /// Hand the state's columns to `out` one by one (checked against the inventory's rules
+    /// first), and give back the header that goes with them.
+    pub fn encode_into(&self, out: &mut Out, writer: &str) -> Result<Map<String, Value>> {
+        generated::check_rules(&self.sim)?;
         let mut fields = Vec::new();
-        self.sim.encode(&mut out, "sim", &mut fields);
+        self.sim.encode(out, "sim", &mut fields);
         let have: BTreeSet<&str> =
             fields.iter().map(String::as_str).chain(self.meta.others.iter().map(String::as_str)).collect();
         let classes: Map<String, Value> = generated::OBJECTS
@@ -256,13 +273,7 @@ impl Snapshot {
         h.insert("others".into(), m.others.clone().into());
         h.insert("classes".into(), Value::Object(classes));
         h.insert("provenance".into(), Value::Object(prov));
-        let mut arrays = BTreeMap::new();
-        for (name, col) in &out.cols {
-            if arrays.insert(name.as_str(), col.as_array()).is_some() {
-                bail!("column {name} written twice");
-            }
-        }
-        Ok(fixture::encode(&h, &arrays))
+        Ok(h)
     }
 
     pub fn write(&self, path: impl AsRef<Path>, writer: &str) -> Result<()> {

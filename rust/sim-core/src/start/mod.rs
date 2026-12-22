@@ -875,3 +875,32 @@ pub fn ties_of(pop: &Population) -> (Nd<i32, 1>, Nd<i32, 1>, Nd<i8, 1>) {
     let k: Vec<i8> = pop.edges.iter().map(|e| e.rel.code()).collect();
     (Nd { shape: [n], data: a }, Nd { shape: [n], data: b }, Nd { shape: [n], data: k })
 }
+
+/// A run's start from a configuration, all of it: the state at tick 0 and the companion file with
+/// the residents' weekly plans. `root` is where the maps are; `sets` are `key=value` overrides.
+pub fn from_config(
+    root: &std::path::Path,
+    config: Option<&std::path::Path>,
+    sets: &[String],
+) -> Result<(Snapshot, Vec<u8>)> {
+    use crate::init::stage;
+    use crate::pop::{self, cast, sched};
+    let st = stage::run(root, config, sets)?;
+    let cfg = &st.config_after;
+    let n = stage::int_of(cfg.path("county.population"), "county.population")?;
+    let mut pop = pop::generate(&st.world, &pop::Profile::from_config(cfg)?, &pop::NameTables::bundled()?, st.seed, n)?;
+    pop.provenance.overrides =
+        st.config.overrides.iter().map(|(k, v)| format!("{k}={}", crate::init::py::to_json(v))).collect();
+    pop.provenance.map_sha256 = st.map_sha256.clone();
+    let sp = sched::SchedProfile::from_config(cfg)?;
+    let mut week = sched::generate(&st.world, &pop, &sp, st.seed)?;
+    let ordinary = week.clone();
+    let cp = cast::CastProfile::from_config(cfg)?;
+    let scen = cast::Scenario::from_config(cfg)?;
+    let c = cast::generate(&st.world, &pop, &mut week, &sp, &cp, &scen, st.seed)?;
+    let s = build(&st, &pop, &ordinary, &week, c.clone())?;
+    drop(ordinary);
+    // the two belong together by their start key and the digest of the plans
+    let native = file::encode(&pop, &week, &c, &s.native, "");
+    Ok((s.snapshot, native))
+}
