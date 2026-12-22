@@ -74,6 +74,11 @@ pub fn now() -> Mark {
     Mark { wall: Instant::now(), cpu: cpu_seconds(), allocs: ALLOCS.load(Relaxed), bytes: ALLOC_BYTES.load(Relaxed) }
 }
 
+/// Heap held now, in MiB.
+pub fn live_mib() -> f64 {
+    LIVE.load(Relaxed) as f64 / 1048576.0
+}
+
 /// Since `m`; the heap peak is the most held at once since `m`.
 pub fn since(m: Mark) -> Span {
     Span {

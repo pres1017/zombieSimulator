@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 use super::{Edge, GenStats, Household, Kind, Person, Population, Provenance, Rel, Relations, Sex, ADULT_AGE};
 use crate::error::Result;
 use crate::fixture::{self, Fixture};
-use crate::state::codec::{Codec, Cols, Out};
+use crate::state::codec::{Codec, Cols, Out, Source};
 use crate::{bail, Error};
 
 pub const SCHEMA: &str = "zsim-population";
@@ -192,17 +192,25 @@ pub fn decode_with(bytes: Vec<u8>) -> Result<(Population, Option<super::sched::S
 #[allow(clippy::type_complexity)]
 pub fn decode_full(bytes: Vec<u8>) -> Result<(Population, Option<super::sched::Schedule>, Option<super::cast::Cast>)> {
     let fx = Fixture::parse(bytes)?;
-    if fx.header.get("schema").and_then(Value::as_str) != Some(SCHEMA) {
+    decode_from(&fx.header, &fx)
+}
+
+/// [`decode_full`] from a header and wherever its columns are.
+#[allow(clippy::type_complexity)]
+pub fn decode_from(
+    header: &Value,
+    src: &dyn Source,
+) -> Result<(Population, Option<super::sched::Schedule>, Option<super::cast::Cast>)> {
+    if header.get("schema").and_then(Value::as_str) != Some(SCHEMA) {
         bail!("not a {SCHEMA} file");
     }
-    if fx.header.get("version").and_then(Value::as_i64) != Some(VERSION) {
+    if header.get("version").and_then(Value::as_i64) != Some(VERSION) {
         bail!("{SCHEMA}: unsupported version");
     }
-    let n =
-        fx.header.get("residents").and_then(Value::as_u64).ok_or_else(|| Error::new("no residents count"))? as usize;
+    let n = header.get("residents").and_then(Value::as_u64).ok_or_else(|| Error::new("no residents count"))? as usize;
     let nh =
-        fx.header.get("households").and_then(Value::as_u64).ok_or_else(|| Error::new("no households count"))? as usize;
-    let mut c = Cols::new(&fx);
+        header.get("households").and_then(Value::as_u64).ok_or_else(|| Error::new("no households count"))? as usize;
+    let mut c = Cols::new(src);
     let first = String::decode(&mut c, "sim.H.first", n)?;
     let last = String::decode(&mut c, "sim.H.last", n)?;
     let age: Vec<i16> = c.take("sim.H.age", Some(n))?;
@@ -240,11 +248,11 @@ pub fn decode_full(bytes: Vec<u8>) -> Result<(Population, Option<super::sched::S
             })
         })
         .collect::<Result<_>>()?;
-    pop.relations = match fx.header.get("relationships").and_then(Value::as_str) {
+    pop.relations = match header.get("relationships").and_then(Value::as_str) {
         Some("known") => Relations::Known,
         _ => Relations::Unknown,
     };
-    let pv = fx.header.get("provenance").cloned().unwrap_or(Value::Null);
+    let pv = header.get("provenance").cloned().unwrap_or(Value::Null);
     let s = |k: &str| pv.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
     pop.provenance = Provenance {
         generator: s("generator"),
@@ -269,7 +277,7 @@ pub fn decode_full(bytes: Vec<u8>) -> Result<(Population, Option<super::sched::S
             .map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as u32)).collect())
             .unwrap_or_default(),
     };
-    let st = fx.header.get("stats").cloned().unwrap_or(Value::Null);
+    let st = header.get("stats").cloned().unwrap_or(Value::Null);
     let u = |k: &str| st.get(k).and_then(Value::as_u64).unwrap_or(0);
     pop.stats = GenStats {
         sibling_name_retries: u("sibling_name_retries"),
@@ -278,11 +286,11 @@ pub fn decode_full(bytes: Vec<u8>) -> Result<(Population, Option<super::sched::S
         age_window_fallbacks: u("age_window_fallbacks"),
         size_moves: u("size_moves"),
     };
-    let sched = match fx.header.get("schedule") {
+    let sched = match header.get("schedule") {
         Some(head) => Some(super::sched::file::get(&mut c, head, n)?),
         None => None,
     };
-    let cast = match fx.header.get("cast") {
+    let cast = match header.get("cast") {
         Some(head) => Some(super::cast::file::get(&mut c, head, n)?),
         None => None,
     };

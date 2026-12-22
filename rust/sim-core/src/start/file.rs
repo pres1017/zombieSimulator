@@ -12,7 +12,7 @@ use crate::fixture::Fixture;
 use crate::pop::cast::Cast;
 use crate::pop::sched::Schedule;
 use crate::pop::Population;
-use crate::state::codec::{Cols, Out};
+use crate::state::codec::{Cols, Out, Source};
 
 pub const SCHEMA: &str = "start-native";
 pub const VERSION: i64 = 2;
@@ -53,19 +53,24 @@ pub fn decode(bytes: Vec<u8>) -> Result<(Population, Schedule, Cast, Native)> {
 /// [`decode`], also giving the SHA-256 of the tick-zero file the companion was written with
 /// (the link a run checks before it follows these plans).
 pub fn decode_linked(bytes: Vec<u8>) -> Result<(Population, Schedule, Cast, Native, String)> {
-    let fx = Fixture::parse(bytes.clone())?;
-    let head = fx.header.get("start").cloned().ok_or_else(|| Error::new("not a start companion (no start header)"))?;
+    let fx = Fixture::parse(bytes)?;
+    decode_from(&fx.header, &fx)
+}
+
+/// [`decode_linked`] from a header and wherever its columns are.
+pub fn decode_from(header: &Value, src: &dyn Source) -> Result<(Population, Schedule, Cast, Native, String)> {
+    let head = header.get("start").cloned().ok_or_else(|| Error::new("not a start companion (no start header)"))?;
     if head.get("schema").and_then(Value::as_str) != Some(SCHEMA)
         || head.get("version").and_then(Value::as_i64) != Some(VERSION)
     {
         bail!("start companion: unsupported schema or version");
     }
-    let (pop, sched, cast) = crate::pop::file::decode_full(bytes)?;
+    let (pop, sched, cast) = crate::pop::file::decode_from(header, src)?;
     let (Some(sched), Some(cast)) = (sched, cast) else { bail!("start companion without plans or cast") };
     let n = pop.n();
     let ohead = head.get("ordinary_schedule").ok_or_else(|| Error::new("start companion: no ordinary week"))?;
-    let ordinary = crate::pop::sched::file::get_prefixed(&fx, ohead, n, ORDINARY)?;
-    let mut c = Cols::new(&fx);
+    let ordinary = crate::pop::sched::file::get_prefixed(src, ohead, n, ORDINARY)?;
+    let mut c = Cols::new(src);
     let up: Vec<u32> = c.take("start.v2.until.person", None)?;
     let ut: Vec<i64> = c.take("start.v2.until.tick", Some(up.len()))?;
     if up.windows(2).any(|w| w[0] >= w[1]) || up.iter().any(|&p| p as usize >= n) {

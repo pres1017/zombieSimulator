@@ -218,7 +218,7 @@ pub fn put_prefixed(out: &mut Out, pop: &Population, s: &Schedule, prefix: &str)
 }
 
 /// Read back a schedule written by [`put_prefixed`].
-pub fn get_prefixed(fx: &crate::fixture::Fixture, head: &Value, n: usize, prefix: &str) -> Result<Schedule> {
+pub fn get_prefixed(fx: &dyn crate::state::codec::Source, head: &Value, n: usize, prefix: &str) -> Result<Schedule> {
     let (h, sc) = (format!("{prefix}H."), format!("{prefix}schedule."));
     let mut c = Cols::with_alias(fx, &[("sim.H.", h.as_str()), ("schedule.v1.", sc.as_str())]);
     get(&mut c, head, n)

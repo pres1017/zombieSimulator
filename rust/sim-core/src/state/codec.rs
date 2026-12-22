@@ -5,15 +5,36 @@
 //! column path, or encode items under it. Containers encode all their items' children together, so a
 //! column holds the values of every item at that position.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, VecDeque};
 
 use crate::bail;
 use crate::error::Result;
 use crate::fixture::{Array, Dtype, Fixture};
 
+/// Where columns come from: a fixture held in memory, or a save read from disk a column at a time.
+pub trait Source {
+    fn has(&self, name: &str) -> bool;
+    /// A column's dtype and raw little-endian bytes.
+    fn column(&self, name: &str) -> Result<(Dtype, Cow<'_, [u8]>)>;
+    fn names(&self) -> Vec<String>;
+}
+
+impl Source for Fixture {
+    fn has(&self, name: &str) -> bool {
+        Fixture::has(self, name)
+    }
+    fn column(&self, name: &str) -> Result<(Dtype, Cow<'_, [u8]>)> {
+        Fixture::column(self, name).map(|(d, b)| (d, Cow::Borrowed(b)))
+    }
+    fn names(&self) -> Vec<String> {
+        Fixture::names(self).map(str::to_string).collect()
+    }
+}
+
 /// The columns of a snapshot, handed out by name; each must be read exactly once.
 pub struct Cols<'a> {
-    fx: &'a Fixture,
+    fx: &'a dyn Source,
     used: BTreeSet<String>,
     /// (logical prefix, stored prefix): a column asked for under the first is read from the
     /// second (a second copy of a structure stored under its own prefix)
@@ -21,12 +42,12 @@ pub struct Cols<'a> {
 }
 
 impl<'a> Cols<'a> {
-    pub fn new(fx: &'a Fixture) -> Self {
+    pub fn new(fx: &'a dyn Source) -> Self {
         Cols { fx, used: BTreeSet::new(), alias: vec![] }
     }
 
     /// Read columns asked for under each logical prefix from its stored prefix instead.
-    pub fn with_alias(fx: &'a Fixture, alias: &[(&str, &str)]) -> Self {
+    pub fn with_alias(fx: &'a dyn Source, alias: &[(&str, &str)]) -> Self {
         Cols { fx, used: BTreeSet::new(), alias: alias.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() }
     }
 
@@ -38,7 +59,10 @@ impl<'a> Cols<'a> {
             .find_map(|(a, b)| name.strip_prefix(a.as_str()).map(|rest| format!("{b}{rest}")))
             .unwrap_or_else(|| name.to_string());
         let name = stored.as_str();
-        let (dt, raw) = self.fx.column(name).map_err(|_| crate::Error::new(format!("missing column {name}")))?;
+        if !self.fx.has(name) {
+            bail!("missing column {name}");
+        }
+        let (dt, raw) = self.fx.column(name)?;
         if !self.used.insert(name.to_string()) {
             bail!("column {name} read twice");
         }
@@ -51,7 +75,11 @@ impl<'a> Cols<'a> {
                 bail!("column {name}: {len} values, expected {n}");
             }
         }
-        raw.chunks_exact(T::DT.size()).map(|b| T::from_le(b, name)).collect()
+        let mut v = Vec::with_capacity(len);
+        for b in raw.chunks_exact(T::DT.size()) {
+            v.push(T::from_le(b, name)?);
+        }
+        Ok(v)
     }
 
     /// Offsets of n variable-length items: n + 1 values from 0, never decreasing.
@@ -65,7 +93,7 @@ impl<'a> Cols<'a> {
 
     /// Columns present in the file that no field read.
     pub fn unused(&self) -> Vec<String> {
-        self.fx.names().filter(|n| !self.used.contains(*n)).map(str::to_string).collect()
+        self.fx.names().into_iter().filter(|n| !self.used.contains(n)).collect()
     }
 }
 
@@ -102,15 +130,26 @@ impl Column {
     }
 }
 
-/// The columns being written, in the order they were made.
+/// The columns being written, in the order they were made: kept in `cols`, or handed one at a
+/// time to a sink, so that a save never holds a second copy of the whole state.
 #[derive(Default)]
-pub struct Out {
+pub struct Out<'s> {
     pub cols: Vec<(String, Column)>,
+    #[allow(clippy::type_complexity)]
+    sink: Option<Box<dyn FnMut(String, Column) + 's>>,
 }
 
-impl Out {
+impl<'s> Out<'s> {
+    /// Hand each column to `sink` as soon as it is made, and keep none.
+    pub fn to_sink(sink: impl FnMut(String, Column) + 's) -> Out<'s> {
+        Out { cols: vec![], sink: Some(Box::new(sink)) }
+    }
+
     pub fn put<T: Prim>(&mut self, name: String, v: Vec<T>) {
-        self.cols.push((name, T::column(v)));
+        match &mut self.sink {
+            Some(f) => f(name, T::column(v)),
+            None => self.cols.push((name, T::column(v))),
+        }
     }
 
     fn offsets(&mut self, name: String, lens: impl Iterator<Item = usize>) {

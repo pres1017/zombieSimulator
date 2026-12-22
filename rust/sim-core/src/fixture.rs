@@ -39,7 +39,7 @@ pub enum Dtype {
 }
 
 impl Dtype {
-    fn parse(s: &str) -> Result<Dtype> {
+    pub fn parse(s: &str) -> Result<Dtype> {
         Ok(match s {
             "|u1" => Dtype::U8,
             "<i4" => Dtype::I32,
@@ -207,7 +207,7 @@ pub enum Array<'a> {
 }
 
 impl Array<'_> {
-    fn dtype(&self) -> Dtype {
+    pub fn dtype(&self) -> Dtype {
         match self {
             Array::U8(_) => Dtype::U8,
             Array::I32(_) => Dtype::I32,
@@ -223,7 +223,8 @@ impl Array<'_> {
         }
     }
 
-    fn len(&self) -> usize {
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
         match self {
             Array::U8(a) => a.len(),
             Array::I32(a) => a.len(),
@@ -239,19 +240,46 @@ impl Array<'_> {
         }
     }
 
+    /// Append the values `at` (a range of indexes) as little-endian bytes.
+    pub fn write_le_range(&self, at: std::ops::Range<usize>, out: &mut Vec<u8>) {
+        match self {
+            Array::U8(a) => Array::U8(&a[at]).write_le(out),
+            Array::I32(a) => Array::I32(&a[at]).write_le(out),
+            Array::I64(a) => Array::I64(&a[at]).write_le(out),
+            Array::F32(a) => Array::F32(&a[at]).write_le(out),
+            Array::F64(a) => Array::F64(&a[at]).write_le(out),
+            Array::B1(a) => Array::B1(&a[at]).write_le(out),
+            Array::I8(a) => Array::I8(&a[at]).write_le(out),
+            Array::I16(a) => Array::I16(&a[at]).write_le(out),
+            Array::U16(a) => Array::U16(&a[at]).write_le(out),
+            Array::U32(a) => Array::U32(&a[at]).write_le(out),
+            Array::U64(a) => Array::U64(&a[at]).write_le(out),
+        }
+    }
+
     fn write_le(&self, out: &mut Vec<u8>) {
+        // fixed-size copies into room made beforehand compile to a plain memory copy
+        macro_rules! copy {
+            ($a:expr, $n:literal) => {{
+                let at = out.len();
+                out.resize(at + $a.len() * $n, 0);
+                for (to, v) in out[at..].chunks_exact_mut($n).zip($a.iter()) {
+                    to.copy_from_slice(&v.to_le_bytes());
+                }
+            }};
+        }
         match self {
             Array::U8(a) => out.extend_from_slice(a),
-            Array::I32(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
-            Array::I64(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
-            Array::F32(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
-            Array::F64(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
-            Array::B1(a) => a.iter().for_each(|&v| out.push(u8::from(v))),
-            Array::I8(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
-            Array::I16(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
-            Array::U16(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
-            Array::U32(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
-            Array::U64(a) => a.iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes())),
+            Array::B1(a) => out.extend(a.iter().map(|&v| u8::from(v))),
+            Array::I8(a) => out.extend(a.iter().map(|&v| v as u8)),
+            Array::I16(a) => copy!(a, 2),
+            Array::U16(a) => copy!(a, 2),
+            Array::I32(a) => copy!(a, 4),
+            Array::U32(a) => copy!(a, 4),
+            Array::F32(a) => copy!(a, 4),
+            Array::I64(a) => copy!(a, 8),
+            Array::U64(a) => copy!(a, 8),
+            Array::F64(a) => copy!(a, 8),
         }
     }
 }
@@ -285,7 +313,9 @@ pub fn encode(header: &Map<String, Value>, arrays: &BTreeMap<&str, Array<'_>>) -
         }
         room += 64;
     };
-    let mut out = Vec::with_capacity(start);
+    // the whole file at once: growing it by doubling held up to three copies for a moment
+    let total = arrays.values().fold(start, |n, a| align8(n + a.len() * a.dtype().size()));
+    let mut out = Vec::with_capacity(total);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
     out.extend_from_slice(&((start - 16) as u64).to_le_bytes());

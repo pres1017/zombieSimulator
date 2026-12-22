@@ -9,6 +9,9 @@
 //! zsim rng-check GOLDEN.zsfx [--snapshots DIR] [--json OUT.json]
 //!                                               NumPy's recorded draws, replayed in Rust
 //! zsim rng-bench [--n N]                         nanoseconds per draw for the common methods
+//! zsim run DIR [--new --config C ..] --ticks N   play a run in its folder, saving as it goes (run.rs)
+//! zsim saves DIR                                 list a run's saves, check or delete them
+//! zsim save-bench DIR                            what saving and restoring it costs
 //! ```
 //!
 //! `rng-check` replays every case of an rng-golden file (tools/phase3/rng_golden.py) and on
@@ -25,6 +28,7 @@
 //! answer differs, 2 on bad input.
 
 mod measure;
+mod run;
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -52,8 +56,11 @@ fn main() -> ExitCode {
         Some("population") => cmd_population(&args[1..]),
         Some("start") => cmd_start(&args[1..]),
         Some("step") => cmd_step(&args[1..]),
+        Some("run") => run::cmd_run(&args[1..]),
+        Some("saves") => run::cmd_saves(&args[1..]),
+        Some("save-bench") => run::cmd_save_bench(&args[1..]),
         _ => Err(format!(
-            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population|start|step ...  (see {} docs)",
+            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population|start|step|run|saves|save-bench ...  (see {} docs)",
             env!("CARGO_PKG_NAME")
         )),
     };
