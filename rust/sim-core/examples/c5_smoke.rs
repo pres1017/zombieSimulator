@@ -1,7 +1,7 @@
 //! C5 smoke run on a real start (e.g. Navarro): bites N residents across the county (every
 //! k-th one aged 16 or over, at home or anywhere), due to turn over the first T ticks, looses Z
 //! of the dead in the streets (beside every k-th house, the alert raised), runs every ported
-//! stage through `interiors` for T ticks, and checks after each tick that the dead
+//! stage of whole ticks for T ticks, and checks after each tick that the dead
 //! are dead everywhere (dead mode, no car, no tow, no group, no seat in any car), that the
 //! living inside are a recount, that every turned person is one of the undead made from them,
 //! that nobody's ammunition went below zero, that every bite has its clock, that none of the dead
@@ -239,7 +239,7 @@ fn main() {
                 bad("rose_twice");
             }
         }
-        r.close_partial_tick();
+        r.day_stage().unwrap();
         for rep in &reps {
             for e in &rep.events {
                 if let Some(f) = &mut dump {
@@ -335,7 +335,7 @@ fn main() {
     let fx = sim_core::fixture::Fixture::parse(mid.unwrap()).unwrap();
     let mut r2 = Run::new(Snapshot::from_fixture(&fx).unwrap()).unwrap();
     r2.attach_plans(Plans::read(native, "n").unwrap()).unwrap();
-    r2.run_ticks(ticks - half, "interiors").unwrap();
+    r2.run_ticks(ticks - half, "day").unwrap();
     let end2 = r2.snapshot().encode("t").unwrap();
     println!("{tot:#?}");
     for (stage, ms) in [

@@ -23,8 +23,12 @@ pub fn root() -> PathBuf {
 
 /// The small county's native start (an ordinary week, no patient zero) and its companion.
 pub fn start_with(sets: &[&str]) -> (Snapshot, Vec<u8>) {
-    let mut sets: Vec<String> = sets.iter().map(|s| s.to_string()).collect();
-    sets.push("run.outbreak=false".into());
+    start_as(&[sets, &["run.outbreak=false"]].concat())
+}
+
+/// The small county's native start as configured, with its patient zero, and its companion.
+pub fn start_as(sets: &[&str]) -> (Snapshot, Vec<u8>) {
+    let sets: Vec<String> = sets.iter().map(|s| s.to_string()).collect();
     let st = stage::run(&root(), Some(Path::new("configs/small.yaml")), &sets).unwrap();
     let cfg = &st.config_after;
     let n = stage::int_of(cfg.path("county.population"), "county.population").unwrap();

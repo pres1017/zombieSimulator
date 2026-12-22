@@ -57,7 +57,7 @@ fn main() {
         r.needs_stage().unwrap();
         r.social_stage().unwrap();
         r.interiors_stage().unwrap();
-        r.close_partial_tick();
+        r.day_stage().unwrap();
         let s = r.sim();
         let dt = s.dt_s as f32;
         let (mut going, mut still, mut long) = (0, 0, 0);

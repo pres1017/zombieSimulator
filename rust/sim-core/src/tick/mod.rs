@@ -1,4 +1,4 @@
-//! Phase 3 C1: the first stage of a tick, on the native state.
+//! A tick of the simulation on the native state, stage by stage (Phase 3 C1 to C5).
 //!
 //! `Sim.step` (zombiesim/sim.py) runs, in this order: reset the tick's scratch
 //! (`drowned_this_tick`, `_vis`), **`_world_events`** (the clock-driven world: utilities, the radio
@@ -7,13 +7,14 @@
 //! and only at the very end `tick += 1` (and `_record_day` on a day boundary). See
 //! docs/engine-phase3-c1.md for the full trace and who owns what.
 //!
-//! This module ports the stage up to the boundary immediately before field emission
-//! ([`Run::world_stage`]). Until the later stages exist, [`Run::close_partial_tick`] advances
-//! the clock exactly where `Sim.step` does, and records that the tick ran only the stages
-//! ported so far: a partial tick is never reported as a complete one ([`Run::partial`]).
+//! A whole tick is every stage in the order of [`STAGES`], the last of which closes it
+//! ([`Run::day_stage`]). A harness that stops earlier closes with [`Run::close_partial_tick`],
+//! which advances the clock exactly where `Sim.step` does and records which stages the tick ran:
+//! a partial tick is never reported as a complete one ([`Run::partial`]).
 
 mod arms;
 pub mod cfg;
+mod day;
 pub mod decide;
 mod emit;
 mod enclave;
@@ -64,7 +65,7 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 16] = [
+pub const STAGES: [&str; 17] = [
     "world",
     "fields",
     "undead",
@@ -81,6 +82,7 @@ pub const STAGES: [&str; 16] = [
     "needs",
     "social",
     "interiors",
+    "day",
 ];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
@@ -796,6 +798,25 @@ impl Run {
         Ok(rep)
     }
 
+    /// The end of a whole tick: the clock moves on and, at the end of a day, the county is counted
+    /// (`Sim._record_day`) and the outcome decided if there is one.
+    pub fn day_stage(&mut self) -> Result<StageReport> {
+        if self.ran[..] != STAGES[..STAGES.len() - 1] {
+            crate::bail!("a whole tick runs every stage, in order (ran: {:?})", self.ran);
+        }
+        self.ran.clear();
+        let n0 = self.snap.meta.events.len();
+        day::close(self)?;
+        let events = self.snap.meta.events[n0..].to_vec();
+        Ok(StageReport { tick: self.snap.sim.tick, stage: "day", events, changes: vec![] })
+    }
+
+    /// Is there nothing left to run: nobody on either side, or the outcome known and
+    /// `run.stop_when_decided` set?
+    pub fn over(&self) -> Result<bool> {
+        day::over(self)
+    }
+
     /// The interiors stage alone, on the state as it stands: for tests.
     pub fn interiors_alone(&mut self) -> Result<StageReport> {
         let (people, dead) = rooms::step(self)?;
@@ -988,8 +1009,8 @@ impl Run {
         self.b_tree = Some(crate::geo::kdtree::KdTree::new(pts));
     }
 
-    /// `n` ticks of the ported stages through `through` ("world" or "fields"), each closed as
-    /// a partial tick. Reports with nothing in them are left out.
+    /// `n` ticks through the stage `through`: whole ticks through "day", else each closed as a
+    /// partial one. Reports with nothing in them are left out.
     pub fn run_ticks(&mut self, n: i64, through: &str) -> Result<Vec<StageReport>> {
         let k = match STAGES.iter().position(|s| *s == through) {
             Some(k) => k,
@@ -1043,8 +1064,12 @@ impl Run {
             if k >= 15 {
                 reps.push(self.interiors_stage()?);
             }
+            if k >= 16 {
+                reps.push(self.day_stage()?);
+            } else {
+                self.close_partial_tick();
+            }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
-            self.close_partial_tick();
         }
         Ok(out)
     }

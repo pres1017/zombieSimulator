@@ -1049,7 +1049,7 @@ fn turning(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally)
 
 /// The `drowned` line at the end of `Sim.step` (the engine never fills `drowned_this_tick`: the
 /// dead don't drown; kept so a filled list is counted and told).
-fn drowned_log(r: &mut Run) {
+pub(crate) fn drowned_log(r: &mut Run) {
     let ids: Vec<i64> = r.snap.sim.drowned_this_tick.iter().flat_map(|a| a.data.iter().copied()).collect();
     if ids.is_empty() {
         return;
@@ -1070,6 +1070,5 @@ pub(crate) fn turning_stage(r: &mut Run, g: &mut Generator, recount: bool) -> Re
     }
     let mut w: Option<World> = None;
     turning(r, g, &mut w, &mut t)?;
-    drowned_log(r);
     Ok(t)
 }
