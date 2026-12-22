@@ -226,7 +226,7 @@ already.
 |---|---|---|---|
 | The recount at the start of stage 5 | before the watch | the same, in the encounters stage; `turning_alone` recounts for itself | one recount a tick |
 | Rooms in an indoor fight and in `bitten` | `interiors.gather`, `room` | left out | rooms come with C5.4; they change nothing that happens |
-| Fighting out of a door (`actions.exit_building`) | the dead inside on the way and at the door fight whoever leaves | still the C4d behaviour: the resident waits inside to leave | the decision stage has no dice to hand for it; asked on the PR whether to fold it into C5.3 |
+| Fighting out of a door (`actions.exit_building`) | the dead inside on the way and at the door fight whoever leaves | the resident waited inside to leave (C4d) until C5.3, which ports it | agreed on the PR of C5.2: see "C5.3 as built" |
 | `gunfight.exchange` options | cover, non-lethal, indoors | open ground, lethal only | the watch uses only those; the social stage (C5.4) brings the rest with `skirmish` |
 | Order of approach shooters' gunshots | set order | by person id | sets have no order worth keeping |
 | The watch's targets and people in range | `cKDTree.query_ball_point` order (then sorted for targets) | by index (then the same sort) | only ties could differ |
@@ -274,3 +274,74 @@ already.
   the midpoint identical. The encounters stage: 9.4 ms/tick average, 8.1 median, 20 ms at most
   (the turning stage 7.9 ms/tick with these turns). Peak memory 413 MiB before the midpoint save
   and 708 MiB with it (the save's transient, as before).
+
+## C5.3 as built: the way out, evacuation and needs
+
+`zsim step --through evacuation|needs`: two stages after `turning` (tick/evacuation.rs,
+tick/needs.rs; `Run::evacuation_alone`, `Run::needs_alone`, `Run::leave_for` are test hooks).
+
+- **The door** (`actions.exit_building`, tick/encounter.rs, used by tick/decide.rs): leaving a
+  building with the dead inside or at the door is a fight on the way out, or a quiet step past
+  them (stealth). The leader goes first, then each of the party still inside; those who die drop
+  out; if the leader dies the rest stay in. Nobody waits behind a blocked door any more.
+- **Those who got out** (`Evacuation.step`): the bitten turn outside, companions on the road may
+  be bitten, an incident closes the route and has the others screen, one displaced party may
+  come back to the line. Its own dice; a second departure voids what was due from the first.
+- **Hunger and thirst** (`_needs`): every tick; a meal every six hours (sharing within a
+  household and with children, own food, the building's stores split evenly, rations, the tap,
+  stored water), stopping in at a calm store, the bath filled, deaths of thirst and hunger.
+- **06:00** (`_daily`): shelves restocked by the supply level, shopping, prescriptions and
+  untreated illness, wounds (healing, infection, necrosis, amputation, sepsis, treatment by a
+  medic), decay of the dead, the all clear and relief, radio batteries and pairs. Its social half
+  (`Social.daily`, `rule.daily`, `scarcity.daily`, `Mood.daily`) is deferred to C5.4
+  (`needs.social_daily`).
+- **Save format:** one new field, `sim.radio_batt` (absent until the power fails). Files written
+  by C5.1 and C5.2 are still read.
+
+### An ordinary week
+
+The first run of several whole days showed faults no shorter run could:
+
+| Fault | Now |
+|---|---|
+| A car out of fuel stopped in its lane (C4e.2) and nobody unaware ever gets out: one empty tank shut a road for good, the drivers behind it at the wheel for days | An ordinary driver who parks below a quarter of a tank has filled up, while a gas station has power. A breakdown pushes the car onto the shoulder and the party goes on on foot. Those who know of the dead still decide for themselves |
+| Full roads in a ring, each front car waiting for the next road (Navarro: 38 roads, 4,660 cars behind them the next morning) | The front cars of the ring move on together, at most 30 a tick, until one wants out of it. Capacities and flow are unchanged |
+| An ordinary driver behind a wreck waited for good | They go round it; with no way round, after two hours they walk |
+| Someone who stepped out to a spot on the road kept their last trip's target, looked as if still travelling, and was never fetched in | The target is cleared |
+| An ordinary walk home with no way on foot (water) ended in the street for good | Someone gives them a lift |
+| Meals only indoors: a road crew missed two a day and starved slowly | An ordinary day out, or at a workplace with nothing stocked, comes with a lunch, while the water runs (the services' sign) |
+
+**Still open: short roads.** On an ordinary Navarro Monday (no outbreak) about 9,300 cars are
+still on the road at 05:00 on Tuesday, 7,900 of them hardly moving for over two hours. No
+deadlock is left: every queue leads to a road with room. A road takes only as many cars a tick as
+the next has room for when its turn comes, so a 100 m block (13 cars) passes a few cars every five
+minutes where a lane should pass hundreds an hour, and roads with low ids wait on those with high
+ones where they merge. This is the short-link item of the end-of-C audit, which is to compare
+waits by link length before capacity or flow changes; it is not changed here.
+
+### Deliberate differences
+
+| What | Python | Here | Why |
+|---|---|---|---|
+| Drivers leaving past the dead | walk to the car untouched | fight or slip out like anyone | the car is outside the same door |
+| `stop_in` | any building in reach, in tree order | the nearest first | no meaning in tree order |
+| Eating and drinking | could pass below nothing | clamped at zero | hunger below zero is a store of meals |
+| Fuel, breakdowns, gridlock, lunch, lifts | (above) | (above) | ordinary days must run as ordinary days |
+
+### Checks
+
+- tests/needs.rs (11): a bite carried out, a void trip, sharing (food conserved), short commons,
+  thirst and hunger, stopping in, wounds and a medic, rot and the all clear, the Guard, radio
+  batteries, and an ordinary week through every stage (nobody starves or is left in the street or
+  in a car overnight, resume from the third day exact).
+- tests/encounters.rs (+3): a blocked exit, a careful one slips out, the party stays if the
+  leader falls. tests/decide.rs: a family fights its way out; "walked out past the dead" is now
+  counted against the door fights of the tick.
+- tests/traffic.rs (+4): an ordinary breakdown clears the lane (and an aware one does not),
+  filling up, a ring of full roads comes undone, going round a wreck.
+- tests/test_phase3_c5.py (+1, CI): a morning through `needs`, resumed just before 06:00.
+- Negative controls: NEGATIVE_CONTROLS
+- examples/c5_smoke.rs on Navarro (05:00 start, 300 bitten, 200 of the dead loosed, every stage
+  through `needs`, 24 ticks): every BAD check 0, resume identical; evacuation under 0.01 ms/tick,
+  needs 0.85 ms/tick on average, 14 ms at 06:00; peak memory 298 MiB before the midpoint save and
+  574 MiB with it.
