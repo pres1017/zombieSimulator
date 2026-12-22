@@ -368,7 +368,7 @@ fn food_runs_come_home() {
 }
 
 /// Scavenging: someone who goes for supplies takes what fits from the place's stock (the
-/// building has less, they have more); a place with nothing they can use is remembered as dry.
+/// building has less, they have more); a place with nothing to eat is remembered as such.
 #[test]
 fn scavenging_takes_what_fits() {
     let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
@@ -427,10 +427,10 @@ fn scavenging_takes_what_fits() {
             assert!(s.H.food.data[p] > 0.0, "{p} carried nothing away");
         } else {
             dry_ok += 1;
-            let dry = s._dry.0.iter().find(|x| x.0 == p as i64).map(|x| x.1 .0.clone()).unwrap_or_default();
+            let dry = s.bare.iter().flat_map(|d| &d.0).find(|x| x.0 == p as i64);
             let e = scav.iter().find(|e| e["a"].as_i64() == Some(p as i64));
             assert!(
-                dry.iter().any(|x| x.0 == i64::from(b)),
+                dry.is_some_and(|x| x.1 .0.iter().any(|x| x.0 == (i64::from(b), 1))),
                 "{p} found {b} bare and doesn't remember it ({e:?}, water on {}, action {})",
                 s.util.water_on,
                 s.H.action.data[p]
@@ -1007,13 +1007,15 @@ fn crumbs_are_not_worth_a_trip() {
         let reps = run_checked(&mut r, 1);
         let s = r.sim();
         assert_eq!(s.H.b.data[p], b as i32, "never got there");
-        let dry = s._dry.0.iter().any(|x| x.0 == p as i64 && x.1 .0.iter().any(|y| y.0 == b as i64));
+        // (what they know it to be out of: water, food)
+        let bare = s.bare.iter().flat_map(|d| &d.0).find(|x| x.0 == p as i64);
+        let dry = [0, 1].map(|what| bare.is_some_and(|x| x.1 .0.iter().any(|y| y.0 == (b as i64, what))));
         let took = events(&reps, "scavenged").iter().any(|e| e["a"].as_i64() == Some(p as i64));
         (took, dry)
     };
-    assert_eq!(run(0.03, 0.03), (false, true), "crumbs");
-    assert_eq!(run(30.0, 0.0), (true, true), "food, and still nothing to drink");
-    assert_eq!(run(30.0, 10.0), (true, false), "food and water");
+    assert_eq!(run(0.03, 0.03), (false, [true, true]), "crumbs");
+    assert_eq!(run(30.0, 0.0), (true, [true, false]), "food, and still nothing to drink");
+    assert_eq!(run(30.0, 10.0), (true, [false, false]), "food and water");
 }
 
 /// Leaving the island: the first leg is by boat, so a boat is taken before anyone sets off

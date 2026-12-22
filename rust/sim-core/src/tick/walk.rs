@@ -864,6 +864,10 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
         return Ok(());
     }
     r.snap.sim.H.boat.data[p] = false;
+    // a scout come to look, or to ask after someone, gets no further than the door
+    if super::scout::from_the_door(r, p, i64::from(b)) {
+        return super::scout::arrived(r, w, g, p);
+    }
     let bu = b as usize;
     // (a runner with something to trade is met at the gate, and goes no further than the yard)
     let raiding = arrival::raiding(r, w, p, b) || arrival::trading(r, p, b);
@@ -882,7 +886,11 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
     // no room: a farmhouse can't hold a hundred people (unless family is inside)
     let full = !raiding && r.snap.sim.b_occ.data[bu] >= 2 * r.snap.sim.world.b.cap.data[bu];
     if full {
-        let fam = people_in(r, w, b).iter().take(40).any(|&q| r.snap.sim.H.hh.data[q] == r.snap.sim.H.hh.data[p]);
+        // (family there, or their own people: whoever went out for them comes back in)
+        let h = &r.snap.sim.H;
+        let theirs =
+            |q: usize| h.hh.data[q] == h.hh.data[p] || (h.group.data[p] >= 0 && h.group.data[q] == h.group.data[p]);
+        let fam = people_in(r, w, b).into_iter().any(theirs);
         if !fam {
             r.log(Ev::new("no_room").i("a", p as i64).i("bld", i64::from(b)));
             w.shun.entry(p as i64).or_default().insert(i64::from(b), FOR_GOOD);
@@ -996,7 +1004,7 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
             .map(|&k| r.snap.sim.social.groups.0[k].1.leader as usize)
             .filter(|&l| l != p && r.snap.sim.H.b.data[l] == b)
             .unwrap_or(p);
-        decide::lock_away(r, p, by);
+        decide::lock_away(r, p, by)?;
     }
     t.arrived += 1;
     Ok(())

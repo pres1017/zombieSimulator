@@ -813,6 +813,7 @@ fn bites(r: &mut Run, g: &mut Generator) -> Result<()> {
                     ev = ev.raw("home", "true".into());
                 }
             }
+            let ev = ev.room(super::rooms::sick_room(r, p)?);
             r.log(ev);
             let free: Vec<usize> = here
                 .iter()

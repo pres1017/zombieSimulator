@@ -942,9 +942,11 @@ def scout_sentence(e: dict, k: str, bld, nm, gz) -> str:
         return f"{a} goes out scouting and leaves the county instead of coming back."
     if e.get("why") == "family":
         txt = {"alive": f"{a} comes back with {about}", "turned": f"{a} comes back alone: {about} is one of the undead now",
-               "dead": f"{a} comes back alone: {about} is dead", "gone": f"{a} comes back alone: {about} wasn't there"}.get(f)
+               "dead": f"{a} comes back alone: {about} is dead", "gone": f"{a} comes back alone: {about} wasn't there",
+               "safe": f"{a} comes back alone: {about} is alive at {to_} and staying there"}.get(f)
     elif e.get("why") == "refuge":
         txt = (f"{a} comes back: nobody at {to_} is alive" if f == "fallen"
+               else f"{a} comes back: {to} has closed" if f == "closed"
                else f"{a} comes back: {to} still holds, {e.get('n', 0)} people inside")
     elif e.get("why") == "supplies":
         txt = f"{a} comes back with {e.get('got')} days of food" if e.get("got") else f"{a} comes back with nothing"
@@ -989,6 +991,8 @@ def new_sentence(e: dict, nm, gz) -> str | None:
             return f"At {at}, {nm(other)} trades: {e.get('food')} days of food for {TRADE_OFFER.get(e.get('offer'), 'what was offered')}."
         if o == "turned_down":
             return f"At {at}, {nm(other)} won't trade with {nm(e['a'])}."
+        if o == "no_surplus":
+            return f"At {at}, {nm(other)} has no food to spare, and {nm(e['a'])} goes home with what they brought."
         if o == "no_room":
             return f"At {at}, {nm(other)} would trade, but {nm(e['a'])} can't carry any more and keeps what they brought."
         if o == "robbed":

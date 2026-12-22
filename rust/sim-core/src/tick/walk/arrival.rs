@@ -9,7 +9,8 @@ use crate::init::py::py_round;
 use crate::rng::Generator;
 use crate::state::codec::Dict;
 use crate::tick::decide::{self, ftf, World, A_ERRAND, A_RAID, A_SCAVENGE, A_SEEK_MEDICAL, A_STAY};
-use crate::tick::{Ev, Run};
+use crate::tick::errands::count;
+use crate::tick::{surplus, Ev, Run};
 
 const B_FARMHOUSE: i8 = 2;
 const B_CABIN: i8 = 3;
@@ -207,8 +208,71 @@ pub(crate) fn vehicle_kg(r: &Run, v: usize) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// `p` found nothing (more) worth taking at `b`: they don't come straight back for it.
-pub(crate) fn mark_dry(r: &mut Run, w: &mut World, p: usize, b: usize) {
+/// Home again, a runner tells those there which places were out of what, and since when, so that
+/// nobody else walks there for it.
+fn say_what_was_bare(r: &mut Run, w: &mut World, p: usize, k: usize) {
+    let e = &r.snap.sim.intents.of.0[k].1;
+    let Some(bare) = w.bare.get(&(p as i64)) else { return };
+    let bare: Vec<((i64, i64), i64)> =
+        bare.iter().filter(|x| *x.1 >= e.since && x.0 .1 != decide::TRADE).map(|x| (*x.0, *x.1)).collect();
+    let h = &r.snap.sim.H;
+    let told: Vec<usize> = e
+        .r#for
+        .iter()
+        .map(|&q| q as usize)
+        .filter(|&q| i64::from(h.b.data[q]) == e.base && h.alive.data[q] && !h.dependent.data[q])
+        .take(30)
+        .collect();
+    for q in told {
+        for &((b, what), when) in &bare {
+            bare_since(r, w, q, b, what, when);
+        }
+    }
+}
+
+/// Days of food `p` could carry away from `b`.
+pub(crate) fn food_room(r: &Run, p: usize, b: i32) -> Result<f64> {
+    days_fit(r, room_kg(r, p, b)?, "food")
+}
+
+/// Is `p` a scout on the way out?
+fn scouting(r: &Run, p: usize) -> bool {
+    r.snap.sim.intents.of.0.iter().any(|(q, e)| *q == p as i64 && e.what == "scout" && e.stage == "out")
+}
+
+/// `p` found no `what` (more) at `b`.
+pub(crate) fn mark_bare(r: &mut Run, w: &mut World, p: usize, b: usize, what: i64) {
+    let tick = r.snap.sim.tick;
+    bare_since(r, w, p, b as i64, what, tick);
+}
+
+/// `p` knows `b` had no `what` at `when`: they don't go back for it for some days
+/// (`decide::BARE_DAYS`), and for anything else they may.
+fn bare_since(r: &mut Run, w: &mut World, p: usize, b: i64, what: i64, when: i64) {
+    let old = r.snap.sim.tick - crate::tick::enclave::BARE_DAYS * r.snap.sim.ticks_per_day;
+    let m = w.bare.entry(p as i64).or_default();
+    m.retain(|_, t| *t > old);
+    let t = m.entry((b, what)).or_insert(when);
+    *t = when.max(*t);
+    let kept = Dict(m.iter().map(|(k, t)| (*k, *t)).collect());
+    let d = &mut r.snap.sim.bare.get_or_insert_with(|| Dict(vec![])).0;
+    match d.binary_search_by_key(&(p as i64), |x| x.0) {
+        Ok(k) => d[k].1 = kept,
+        Err(k) => d.insert(k, (p as i64, kept)),
+    }
+}
+
+/// `p`, on an errand, has been to `b`: not there again before it ends.
+fn been_to(r: &mut Run, p: usize, b: i64) {
+    let d = &mut r.snap.sim.intents.stops.get_or_insert_with(|| Dict(vec![])).0;
+    match d.binary_search_by_key(&(p as i64), |x| x.0) {
+        Ok(k) => d[k].1.push(b),
+        Err(k) => d.insert(k, (p as i64, vec![b])),
+    }
+}
+
+/// `p` had no room for the food there is at `b`: they don't come straight back for it.
+fn mark_dry(r: &mut Run, w: &mut World, p: usize, b: usize) {
     let tick = r.snap.sim.tick;
     let dry = &mut r.snap.sim._dry.0;
     let at = match dry.iter().position(|(k, _)| *k == p as i64) {
@@ -325,9 +389,13 @@ fn loot(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, meds_
             s.H.food.data[p] = (ftf(s.H.food.data[p]) + want) as f32;
             put(&mut took, "food", round1(want).into());
         }
-        if (got_w <= SCRAP && want <= SCRAP) || (got_w <= SCRAP && r.snap.sim.H.water.data[p] < 0.5) {
-            // nothing here they could use or carry, or no water when that is what they are out of:
-            // don't come straight back for it
+        // what there is none of (left): don't come straight back for that
+        if !tap && ftf(r.snap.sim.world.b.water.data[b]) <= SCRAP {
+            mark_bare(r, w, p, b, decide::WATER);
+        }
+        if ftf(r.snap.sim.world.b.food.data[b]) <= SCRAP {
+            mark_bare(r, w, p, b, decide::FOOD);
+        } else if want <= SCRAP {
             mark_dry(r, w, p, b);
         }
         let (ammo, guns, gun) =
@@ -391,6 +459,10 @@ fn eat_drink(r: &mut Run, p: usize) {
 /// handled the arrival (no ordinary looting).
 fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &mut Tally) -> Result<bool> {
     let Some(k) = r.snap.sim.intents.of.0.iter().position(|(q, _)| *q == p as i64) else { return Ok(false) };
+    if i64::from(b) == r.snap.sim.intents.of.0[k].1.src && scouting(r, p) {
+        crate::tick::scout::arrived(r, w, g, p)?;
+        return Ok(true);
+    }
     let (stage, src, base, what, tries) = {
         let e = &r.snap.sim.intents.of.0[k].1;
         (e.stage.clone(), e.src, e.base, e.what.clone(), e.tries)
@@ -408,6 +480,20 @@ fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i3
     }
     if stage == "out" && i64::from(b) == src {
         let got = collect(r, p, b as usize, k)?;
+        let left = match what.as_str() {
+            "food" => ftf(r.snap.sim.world.b.food.data[b as usize]),
+            "water" if decide::has_water(r, b as usize) => 1.0,
+            "water" => ftf(r.snap.sim.world.b.water.data[b as usize]),
+            _ => ftf(r.snap.sim.world.b.chronic.data[b as usize]),
+        };
+        if left < SCRAP {
+            let kind = match what.as_str() {
+                "food" => decide::FOOD,
+                "water" => decide::WATER,
+                _ => decide::MEDS,
+            };
+            mark_bare(r, w, p, b as usize, kind);
+        }
         let min_haul = r.cfg.f_opt("humans.run_min_haul", 0.0)?;
         let (short, stops) = {
             let e = &mut r.snap.sim.intents.of.0[k].1;
@@ -424,7 +510,7 @@ fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i3
         };
         if short && tries < stops - 1 {
             r.snap.sim.intents.of.0[k].1.tries += 1;
-            w.shun.entry(p as i64).or_default().insert(i64::from(b), FOR_GOOD);
+            been_to(r, p, i64::from(b));
             let nxt = decide::find_supplies(r, w, p, what == "water", what == "meds");
             if nxt >= 0 && i64::from(nxt) != base {
                 r.snap.sim.intents.of.0[k].1.src = i64::from(nxt);
@@ -442,8 +528,18 @@ fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i3
     }
     if stage == "back" && i64::from(b) == base {
         hand_over(r, p, b as usize, k);
-        let got = r.snap.sim.intents.of.0[k].1.got;
-        close_errand(r, p, if got > 0.0 { "back" } else { "empty" })?;
+        let (got, brought) = {
+            let e = &r.snap.sim.intents.of.0[k].1;
+            let alive = e.end.as_ref().filter(|x| x.found.as_deref() == Some("alive"));
+            (e.got, alive.and_then(|x| x.about))
+        };
+        say_what_was_bare(r, w, p, k);
+        close_errand(r, p, if got > 0.0 || what == "scout" { "back" } else { "empty" })?;
+        // whoever a scout found and brought home is one of them now
+        let gid = i64::from(r.snap.sim.H.group.data[p]);
+        if let Some(q) = brought.filter(|&q| gid >= 0 && crate::tick::rule::at(r, q as usize, base)) {
+            decide::join_group(r, w, gid, q as usize)?;
+        }
         r.snap.sim.H.action.data[p] = A_STAY;
         t.errand_done += 1;
         return Ok(true);
@@ -467,12 +563,13 @@ fn trade(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, k: u
         (g2.base_b == bi && crate::tick::rule::at(r, l, bi)).then_some((l, g2.members.clone()))
     });
     let Some((l2, members)) = host else {
-        mark_dry(r, w, p, b);
+        count(r, "trade_nobody", 1);
+        mark_bare(r, w, p, b, decide::TRADE);
         r.log(ev.i("bld", bi).s("outcome", "nobody").i("g2", partner));
         return Ok(0.0);
     };
     let heads = members.iter().filter(|&&m| r.snap.sim.H.alive.data[m as usize]).count().max(1) as f64;
-    let surplus = ftf(r.snap.sim.world.b.food.data[b]) - 45.0 * heads;
+    let surplus = ftf(r.snap.sim.world.b.food.data[b]) - surplus::KEEP_DAYS * heads;
     let (kind, amount) = offer.unwrap_or(("work".into(), 0.0));
     let h = &r.snap.sim.H;
     let worth = match kind.as_str() {
@@ -493,7 +590,11 @@ fn trade(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, k: u
             adjust(r, q, li, -2.0, "robbed us")?;
         }
         "robbed"
-    } else if surplus <= 0.0 || g.random() > (0.2 + worth + kindness / 25.0 + trust / 25.0).min(0.9) {
+    } else if surplus <= 0.0 {
+        // nothing beyond what they keep for their own: they say so, and nobody is the worse for it
+        theirs = false;
+        "no_surplus"
+    } else if g.random() > (0.2 + worth + kindness / 25.0 + trust / 25.0).min(0.9) {
         adjust(r, pi, li, -1.0, "wouldn't trade")?;
         theirs = false;
         "turned_down"
@@ -514,8 +615,17 @@ fn trade(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, k: u
             "traded"
         }
     };
-    if outcome == "robbed" || outcome == "turned_down" {
-        mark_dry(r, w, p, b);
+    count(r, &format!("trade_{outcome}"), 1);
+    if outcome == "robbed" || outcome == "turned_down" || outcome == "no_surplus" {
+        mark_bare(r, w, p, b, decide::TRADE);
+    }
+    // what they were told at the gate, or saw of it: the word they take home
+    if outcome != "robbed" && outcome != "turned_down" {
+        let left = (surplus - food).max(0.0) as i64;
+        surplus::hear(r, p, bi, (r.snap.sim.tick, left, -1));
+        // and what each side has heard of the others
+        surplus::pass_on(r, w, l2, p);
+        surplus::pass_on(r, w, p, l2);
     }
     if theirs {
         put_goods(r, b, &kind, amount);
@@ -604,7 +714,7 @@ fn hand_over(r: &mut Run, p: usize, b: usize, k: usize) {
         let give = (ftf(s.H.water.data[p]) - 1.0).max(0.0);
         s.H.water.data[p] = (ftf(s.H.water.data[p]) - give) as f32;
         s.world.b.water.data[b] = (ftf(s.world.b.water.data[b]) + give) as f32;
-    } else if what == "food" || what == "trade" {
+    } else if what == "food" || what == "trade" || (what == "scout" && got > 0.0) {
         let give = (ftf(s.H.food.data[p]) - 2.0).max(0.0);
         s.H.food.data[p] = (ftf(s.H.food.data[p]) - give) as f32;
         s.world.b.food.data[b] = (ftf(s.world.b.food.data[b]) + give) as f32;
@@ -622,15 +732,42 @@ fn hand_over(r: &mut Run, p: usize, b: usize, k: usize) {
 pub(crate) fn close_errand(r: &mut Run, p: usize, outcome: &str) -> Result<()> {
     let s = &mut r.snap.sim;
     let Some(k) = s.intents.of.0.iter().position(|(q, _)| *q == p as i64) else { return Ok(()) };
+    if let Some(d) = &mut s.intents.stops {
+        d.0.retain(|x| x.0 != p as i64);
+    }
     let e = s.intents.of.0.remove(k).1;
     s.intents.busy.0.retain(|(bk, _)| !(bk.0 == e.base && bk.1 == e.key));
     let days = (s.tick - e.since) as f64 / s.ticks_per_day as f64;
+    let scout = e.what == "scout";
+    // (home again, with the dead at their heels)
+    let chasers = if scout && outcome == "back" { crate::tick::scout::chasers(r, p) } else { 0 };
+    let outcome = if chasers > 0 { "chased" } else { outcome };
     let mut ev =
         Ev::new("errand_end").i("a", p as i64).i("id", e.id).s("what", &e.what).s("outcome", outcome).i("bld", e.base);
     if round1(e.got) != 0.0 {
         ev = ev.f("got", round1(e.got));
     }
-    r.log(ev.f("days", round1(days)));
+    ev = ev.f("days", round1(days));
+    if scout {
+        ev = ev.s("why", e.why.as_deref().unwrap_or(""));
+        if let Some(end) = &e.end {
+            ev = ev.i("to", end.to);
+            for (k, v) in [("about", end.about), ("n", end.n)] {
+                if let Some(v) = v {
+                    ev = ev.i(k, v);
+                }
+            }
+            if let Some(found) = &end.found {
+                ev = ev.s("found", found);
+            }
+        }
+        if chasers > 0 {
+            ev = ev.i("chasers", chasers);
+        }
+        r.log(ev);
+        return crate::tick::scout::closed(r, p, &e, outcome);
+    }
+    r.log(ev);
     let h = &r.snap.sim.H;
     let waiting: Vec<i64> = e
         .r#for

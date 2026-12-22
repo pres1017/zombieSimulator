@@ -441,6 +441,7 @@ sim.seen_scratch_turn	stored	cond:lazy	set<int>			person ids		Sim._turning: crea
 sim.radio_batt	stored	cond:lazy	nd<f4,1>	[sim.H.n]		days		Sim._radio_batteries: created at the first 06:00 with any of the power out (absent until then)	roundtrip	days of battery left in each person's radio PORT: lazy attribute (C5.3); was not in the inventory before
 sim._last_call	stored	cond:lazy	dict<int,int>			tick		Sim._social: created at the first radio call for help (absent until then)	roundtrip	building -> tick someone there last called for help on the radio (once in three days) PORT: lazy attribute (C5.4); was not in the inventory before
 sim._unanswered	stored	cond:lazy	dict<int,int>			count		Sim._social: created at the first radio call for help (absent until then)	roundtrip	building -> calls for help since someone last came PORT: lazy attribute (C5.4); was not in the inventory before
+sim.bare	stored	cond:lazy	dict<int,dict<tuple<int,int>,int>>			tick		Rust arrivals (C5 review): created when anyone first finds a place out of something (absent until then)	roundtrip	native only: person -> (building, what: 0 water, 1 food, 2 medicine, 3 trade) -> tick it was found to have none (their own visit, or the runner's who told them); old entries dropped on write; keys sorted
 sim.curve	stored	always	list<struct<day:int,tick:int,living:int,infected:int,dead:int,escaped:int,escaped_healthy:int,escaped_infected:int,turned_outside:int,returned:int,outside_incidents:int,zombies:int,groups:int,enclaves:int,aware:int>>			count		Sim.__init__: []	roundtrip	one record per sim day (census at the day boundary) PORT: type tightened from list<dict<str,int>> to a struct (fixed keys from _record_day + census + evacuation.counts)
 sim.z_cnt3	stored	always	nd<f4,1>	[sim.sound.nx*sim.sound.ny]		count		Sim.__init__: zeros (no _recount_zombies at init)	roundtrip	outdoor dead in each sound cell and its 8 neighbours (3x3 box sum) PORT: cache rebuilt mid-tick (reassigned) by _recount_zombies, read before the next rebuild; not derivable from end-of-tick Z. z_near/z_far alias it only until the first full recount
 sim.z_cnt1	stored	always	nd<f4,1>	[sim.sound.nx*sim.sound.ny]		count		Sim.__init__: zeros	roundtrip	outdoor dead in each sound cell (stealth crowds) PORT: same lagged-cache situation as z_cnt3
@@ -481,6 +482,7 @@ sim.social.joined	stored	cond:lazy	dict<int,int>			tick		Social.join: created on
 sim.social._drops	stored	cond:lazy	dict<tuple<int,int>,float>			trust		Social.adjust: created on the first fall in trust (absent until then)	roundtrip	(person, other) -> the highest trust person had in other before it started falling (H.max_trust_drop measures from it) PORT: lazy attribute (C4e); was not in the inventory before
 sim.social._silent	stored	cond:lazy	set<tuple<int,int>>					Social.radio_hour: created at the first 20:00 (absent until a voice is missed)	roundtrip	(listener, silent one): radio partners already missed, so it is said once PORT: lazy attribute (C5.4); was not in the inventory before
 sim.social.raid_loads	stored	cond:lazy	dict<int,tuple<float,float,float,float>>			person-days, person-days (from hens), doses, days		Rust raids (C5.4): created when a party first takes something (absent until then)	roundtrip	native only: raid party gid -> what it carries home (food, food from hens, medicine, chronic medicine); in the stores once they are back (Python puts it there the moment it is taken)
+sim.social.stocked	stored	cond:lazy	dict<int,dict<int,tuple<int,int,int>>>			tick, person-days		Rust social stage (C5.4): created when anyone first hears an enclave has food to spare (absent until then)	roundtrip	native only: person -> enclave building -> what they last heard of its food to spare (as of tick, person-days beyond what it keeps back, from whom; -1 = saw it or was told at the gate); keys sorted
 sim.scarcity	object	always	obj<zombiesim.scarcity.Scarcity>							
 sim.scarcity.sim	alias	always	alias<sim>							
 sim.scarcity.ration	stored	always	nd<f4,1>	[sim.H.n]		0-1		Scarcity.__init__: ones	roundtrip	share of a meal taken from the group stores (1, 0.75, 0.5, halved if leader eats last) PORT: only honoured while ration_g/ration_b still match the person's group and building (stale values stay)
@@ -500,6 +502,7 @@ sim.mood.broke	stored	always	nd<i4,1>	[sim.H.n]		tick	-1000000 = never broke	Moo
 sim.mood.shut_until	stored	always	nd<i4,1>	[sim.H.n]		tick	-1 = not shut down	Mood.__init__: full -1	roundtrip	shut down (unresponsive) until this tick PORT: set as tick + int(hrs*12): hard-codes 12 ticks/hour
 sim.mood.drawn_to	stored	always	nd<i1,1>	[sim.H.n]		enum (0 other sex, 1 own, 2 either)		Mood.__init__ rng [seed,31]: choice(3, p=[.93,.035,.035]) as int8	roundtrip	who they could fall for; fixed for the run
 sim.mood.fights	stored	always	int			count		0	roundtrip	brawls so far PORT: write-only counter (never read)
+sim.mood.rejoined	stored	cond:lazy	dict<int,int>			tick		Mood.together: created on the first pass (absent until a couple comes back together)	roundtrip	lower id of a couple -> tick one last went to the other (once a day at most) PORT: lazy attribute (C5.4); was not in the inventory before
 sim.hordes	object	always	obj<zombiesim.hordes.Hordes>							
 sim.hordes.sim	alias	always	alias<sim>							
 sim.hordes.min_size	stored	always	int			count		Hordes.__init__: cfg.zombies.horde_min_size	roundtrip	crowd size that makes a horde PORT: derivable from cfg
@@ -522,6 +525,7 @@ sim.intents.debt	stored	always	dict<int,dict<int,tuple<int,str>>>			tick		Intent
 sim.intents.guilt	stored	always	dict<int,tuple<int,int,str>>			tick		Intents.__init__: {}	roundtrip	person -> (tick, who died, why) guilt for someone shut out who died
 sim.intents.shut_out	stored	always	dict<int,tuple<int,int,str>>			tick		Intents.__init__: {}	roundtrip	person turned away/left -> (tick, by whom, why)
 sim.intents.counts	stored	always	dict<str,int>			count		Intents.__init__: {errands:0, back:0}	roundtrip	errand tallies for the summary PORT: fixed keys errands, back
+sim.intents.stops	stored	cond:lazy	dict<int,list<int>>					Rust errands (C5 review): created at the first errand that goes on to another place (absent until then)	roundtrip	native only: runner -> buildings already tried on the errand they are on; removed when it ends; keys sorted
 sim.actions	object	always	obj<zombiesim.actions.Actions>							
 sim.actions.sim	alias	always	alias<sim>							
 sim.actions.tow	stored	always	nd<i4,1>	[sim.H.n]	person,-1	id	-1 = not following anyone	Actions.__init__: full -1	roundtrip	leader each person is walking with PORT: written from many modules (sim, intents, scout, evacuation, actions)
@@ -671,7 +675,7 @@ sim.util.water_fail_tick	stored	always	opt<int>			tick	None = water never failed
 sim.util.water_back	stored	always	int			count		Utilities.__init__: 0	roundtrip	times the water came back on
 sim.util.water_off	stored	always	list<list<opt<int>>>			tick	t1 None = still off	Utilities.__init__: []	roundtrip	[t0, t1] spans with dry taps
 sim.util.daily	stored	always	list<struct<day:int,stress:float,grid:bool,powered:float,water:bool,plant:bool,fuel:float,operators:int>>					Utilities.__init__: []	roundtrip	one record per day of the outside and the utilities PORT: output log only
-sim._dry	stored	always	dict<int,dict<int,int>>			tick		Sim.__init__: {}	roundtrip	person -> {building: tick} where they found nothing to take PORT: never pruned (stale entries filtered on read)
+sim._dry	stored	always	dict<int,dict<int,int>>			tick		Sim.__init__: {}	roundtrip	person -> {building: tick} whose food they had no room for PORT: a place that has run out of something is in sim.bare (native); never pruned (stale entries filtered on read)
 sim.supplies	object	always	obj<zombiesim.supplies.Supplies>							
 sim.supplies.sim	alias	always	alias<sim>							
 sim.supplies.rng	stored	always	rng					Supplies.__init__: default_rng([seed,77])	roundtrip	supplies stream (shopping order)

@@ -566,6 +566,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
         reanimate: vec![],
         drowned_this_tick: vec![],
         seen_scratch_turn: None,
+        bare: None,
         radio_batt: None,
         _last_call: None,
         _unanswered: None,
@@ -599,6 +600,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
             guilt: Dict(vec![]),
             shut_out: Dict(vec![]),
             counts: Dict(vec![("errands".into(), 0), ("back".into(), 0)]),
+            stops: None,
         },
         actions: g::Actions {
             tow: i32m(-1),

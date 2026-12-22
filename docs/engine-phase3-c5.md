@@ -24,7 +24,11 @@ destruction of the dead is window fire (C4e.3). C5 brings death into the engine,
 fights, then the slow causes (evacuation's consequences, hunger and thirst, the social stage),
 and finally closes whole ticks: no more partial ticks.
 
-## Proposed split (stop for review after each)
+## Split
+
+C5.1 to C5.3 and the first half of C5.4 were reviewed one by one (#23 to #26). From 22 December
+2026 there is one pull request per milestone: the rest of C5.4, the short roads, C5.5 and the
+end-of-C audit are one.
 
 **C5.1 · Deaths and turning** (`zsim step --through turning`)
 - `Sim.kill` with what a death sets off: occupancy, a car left without a driver, tow released,
@@ -133,10 +137,10 @@ scratch turn someone; Python's lazy attribute). The C4e schema (b5e4781b) is sti
 | Putting down a turn in the street (review 6433208506) | anyone within 20 m, indoors too | only someone on foot outdoors | it must be within reach: not from behind a wall or a window; a car's fight is C5.2's |
 | Witnesses of a turn in the street (review 6433208506) | everyone within 60 m, indoors too | those outdoors (on foot or in a car) | no line of sight from indoors is modelled |
 | Crash casualties' place (review 6433208506) | the riders stand at the wreck (Python moves them with the car) | the riders are placed at the wreck before the casualty rolls | the active-car pass that places riders runs later in the Rust tick; a rider died (and was logged, and would rise) back where they set off |
-| The room in `turned` | `interiors.room_of` | left out | rooms come with C5.4 (interiors) |
+| The room in `turned`, `bitten` | `interiors.room_of` | the same since C5.4 | |
 | A turn in a car | fight, then the survivors get out | the same since C5.2 (was: fight deferred) | |
-| `drowned` line | after `_social` | at the end of the turning stage | moves after the social stage in C5.4; never fires (the engine never fills `drowned_this_tick`) |
-| A scout's errand ending "died" | `scout.closed` | event only | scouts come with the social stage (C5.4); no scout errand exists before it |
+| `drowned` line | after `_social` | when the tick closes (C5.5), after the rooms | never fires (the engine never fills `drowned_this_tick`) |
+| A scout's errand ending "died" | `scout.closed` | the same since C5.4 | |
 
 ### Checks
 
@@ -313,15 +317,7 @@ The first run of several whole days showed faults no shorter run could:
 | An ordinary walk home with no way on foot (water) ended in the street for good | Someone gives them a lift |
 | Meals only indoors: a road crew missed two a day and starved slowly | An ordinary day out, or at a workplace with nothing stocked, comes with a lunch, while the water runs (the services' sign) |
 
-**Still open: short roads.** On an ordinary Navarro Monday (no outbreak) about 9,300 cars are
-still on the road at 05:00 on Tuesday, 7,900 of them hardly moving for over two hours. No
-deadlock is left: every queue leads to a road with room. A road takes only as many cars a tick as
-the next has room for when its turn comes, so a 100 m block (13 cars) passes a few cars every five
-minutes where a lane should pass hundreds an hour, and roads with low ids wait on those with high
-ones where they merge. This is the short-link item of the end-of-C audit, which is to compare
-waits by link length before capacity or flow changes; it is not changed here. Agreed on #25: its own
-PR before C5.5, with waits by link length, morning arrivals and the overnight backlog on the same
-outbreak-free Navarro seed before and after.
+**Short roads** were left for a change of their own: see "Short roads" below.
 
 ### Deliberate differences
 
@@ -443,9 +439,133 @@ What happened in those 12 days (small county, 10,000 people):
 | Challenges to a leader | 1 | 1 | 2 |
 | Trades made / turned down | 1 / 60 | 0 / 1 | 2 / 62 |
 
-**Open: trade almost never succeeds.** An enclave only sells what it has beyond 45 days of food a
-head (Python's rule), and few have that in the first two weeks; now that runners can't know who
-does, nearly all are turned down. Decided in the review of #26: keep the 45 days, and in the second
-half let dated reports of a surplus travel by gossip and radio. Count at dispatch how many
-reachable sellers really have a surplus, and tell apart at arrival no surplus, no host, a refusal
-and a robbery, to see whether word can help or there are simply too few sellers.
+**Trade almost never succeeds** here: see "Word of a surplus" below.
+
+## C5.4 as built, second half: strain, errands, news, scouts and rooms
+
+New last working stage `interiors` (`--through interiors`); the rest runs inside `social` and, at
+06:00, `needs`.
+
+| File | What |
+|---|---|
+| `tick/mood.rs` | strain by the hour, breakdowns (walking off, a binge, a brawl, talked down), talk, couples |
+| `tick/errands.rs` | who goes for food, water and medicine on behalf of the others, and how it ends |
+| `tick/scout.rs` | going to look: for family, a refuge, supplies; what they bring back is what they saw |
+| `tick/news.rs` | who hears of a death, from whom; grief waits for word |
+| `tick/surplus.rs` | dated reports of who has food to spare, passed on by talk and radio |
+| `tick/rooms.rs` | rooms inside buildings; who is in which; locked rooms, sickrooms, fights in one room |
+
+Residents act on what they could know. A scout looks where family would be, not where they are; a
+couple needs word of each other; a death is grieved when it is seen or told.
+
+### Word of a surplus
+
+An enclave still sells only beyond 45 days of food a head (review of #26). A leader now sends
+someone on a dated report of a surplus, or, with less than 10 days left, blind. At dispatch the
+event counts the sellers in reach, how many of them really have a surplus, and how many of those
+they had not heard of (for the log only). Arrival tells apart `no_surplus`, `nobody`, a refusal
+and a robbery.
+
+**Result: there are too few sellers.** Over 12 days on three seeds, 12 trips had 101
+seller-choices between them and 4 of those had a surplus; one trip ended in a trade. Better word
+stops pointless trips (179 before) but cannot make food that isn't there. 45 days stays for now
+(review of #27); it is the number to lower if trade should matter more in the story.
+
+### Deliberate differences
+
+| What | Python | Here | Why |
+|---|---|---|---|
+| The dead shut in a room | wandered between rooms | stay in it | it is why they were locked in |
+| Someone back from an errand to a full base | turned away | let in: their household or group is inside | shut out of their own home |
+| A place found bare | the same shelves tried again next morning | known at home, for 3 days, to be out of that one thing (`sim.bare`: food, water, medicine or trade goods, each with its date); on one errand, no place twice (`sim.intents.stops`) | runs to nowhere, day after day; a farm with no food may still have a well (review of #27) |
+| Medicine runs | the first patients by number | only patients someone could go for, fewest whole days left first, equals by lot | 200 people nobody can help took every turn (review of #27) |
+| A car that won't move, on an errand | waited in it | they get out in the morning | |
+| A runner for a child (audit) | whoever leads, a 10-year-old too | someone grown, if one can go | |
+
+New save fields (lazy, native only): `sim.bare` and `sim.intents.stops`. `sim._dry` now only holds
+places whose food someone had no room for. Files of the schema before (dff2303c) are still read.
+
+One fault in C4 code showed under load: a new row of trust rebuilt a whole index. The worst social
+tick in Navarro fell from 1,286 ms to under 110, with the same event log to the byte.
+
+## Short roads
+
+**Before:** a road took only as many cars a tick as the next had room for at its turn, so a 100 m
+block passed a few cars every five minutes. **Now** the tick's five minutes run in ten turns of half
+a minute, the order of roads reversed every other turn. Capacities and the flow limit (140 cars a
+lane in five minutes) are unchanged.
+
+The same outbreak-free Navarro seed, Monday 05:00 to Tuesday 05:00 (`examples/c5_roads.rs`):
+
+| | Before | After |
+|---|---|---|
+| On the road at 05:00 on Tuesday | 9,568 | 0 |
+| Trips ended by 09:00 | 6,449 | 13,995 |
+| Trips ended in the day | 18,110 | 34,092 |
+| Set off 05:00 to 09:00 and never arrived | 4,239 | 0 |
+| Median / 90% of those trips, minutes | 50 / 885 | 20 / 50 |
+
+Share of car-ticks spent waiting, by length of road:
+
+| | <25 m | 25-75 m | 75-150 m | 150-300 m | 300-1000 m | 1 km + |
+|---|---|---|---|---|---|---|
+| Before | 95.8% | 92.1% | 92.0% | 86.0% | 67.5% | 4.3% |
+| After | 6.7% | 8.7% | 7.8% | 3.5% | 1.0% | 0% |
+
+The traffic stage took 83 ms a tick on average before and 35 after, run alone, partly from one search
+for all of a tick's drives to the same place. Ordinary drivers stuck behind a wreck on their own road
+now walk after two hours too. Wrecks are still never towed away.
+
+## C5.5 as built: whole ticks
+
+`zsim step --through day` runs all 17 stages and closes the tick as `Sim.step` does
+(`tick/day.rs`). Such ticks are not recorded as partial. At midnight:
+
+- a line of the curve (`sim.curve`, event `day`): the living, the infected, the dead, those who got
+  out and what became of them, the undead, groups, enclaves, the aware;
+- `understanding`: how many people are at each level of knowing what this is;
+- `outcome`, once: `wiped_out`, or `zombies_gone` when none are left and nobody is infected.
+
+`zsim step` stops early when nobody is left on either side, or on an outcome with
+`run.stop_when_decided`. Frames and live output stay with milestone D.
+
+**The plan's exit is met:** tests/whole.rs runs an outbreak for 1, 12, 288 and 1,440 consecutive
+ticks. Each is the same, to the byte, as a run saved and resumed at the mark before. No tick is
+partial, nothing is deferred, and everybody is in every day's count.
+
+## End-of-C audit
+
+| Item | Result |
+|---|---|
+| Urgent bursts above the 6,000 a tick | Urgent decisions are never held back: all 49,344 people in Navarro who can decide, at once, take one tick of 0.5 s. The rest wait at most 9 ticks. **Fixed:** they went in order of number; now whoever has waited longest goes first |
+| Care handoffs, households 3497 and 1659 | Both run a whole day correctly. Following every child under ten through a day found two faults. **Fixed:** a grandparent went home at midnight because the plan's day had changed (two sisters alone for seven hours); a sitter who heard the news went home without the child (a three-year-old alone for eight). On outbreak days of seeds 1 to 3 the longest is now 20 minutes, down from 7 h 45. One ordinary lapse of 25 minutes is left in 8 days |
+| Separate or shared exits (`led_out`) | **Fixed:** thanks only for getting out together (one party, or within 60 m outside) |
+| Short roads | Above |
+| Navarro memory | A day with an outbreak peaks at 366 MB, an ordinary one at 283 MB; a save in the middle of it takes that to 744 and 491 MB for a moment. To follow in device profiling (milestone D) |
+| Cost of witnesses | About 1 ms of the turning stage's 7.5 ms (Navarro, six deaths a tick). The rest is the decision index built when a member of a group dies; left as it is |
+
+### Checks
+
+- New or changed tests: tests/living.rs (10), tests/whole.rs (4), tests/decide.rs (+3),
+  tests/traffic.rs (+2), tests/test_phase3_c5.py (+1). The Rust suite and the Python tests for
+  every stage pass.
+- Negative controls: 18 rules of the second half, 5 of the audit, 5 of whole ticks, 3 of
+  traffic and 8 of supply planning, broken one at a time, each fail a test. A fourth traffic one (sharing the flow limit out over the
+  ten turns, rather than all of it in the first) fails none: it changes when cars pass, not how many.
+- examples/c5_smoke.rs in whole ticks, every BAD check 0 and resume identical: Navarro, an ordinary
+  day and one with 300 bitten and 200 of the dead loosed; the small county for 12 days, seeds 1 to 3.
+
+| After 12 days (small county, 10,000 people) | Seed 1 | Seed 2 | Seed 3 |
+|---|---|---|---|
+| Living / dead / got out | 8,995 / 63 / 942 | 3,312 / 5,600 / 979 | 8,961 / 170 / 869 |
+| Undead left | 0 (gone on day 9) | 3,114 | 0 (gone on day 10) |
+| Food runs: back / empty / died or bitten | 520 / 509 / 0 | 471 / 152 / 350 | 573 / 422 / 1 |
+| The same before the review of #27 | 442 / 700 / 1 | 429 / 231 / 397 | 608 / 883 / 55 |
+| Scouts sent / died or bitten | 465 / 0 | 708 / 116 | 517 / 1 |
+| Breakdowns / brawls | 1 / 15 | 97 / 32 | 2 / 12 |
+
+**Empty food runs:** of all food runs, 49%, 12% and 42% now come home empty (61%, 17% and 54%
+before), and fewer set out. A changed run takes its own course, so the deaths of seed 3 (884 before,
+170 now) say nothing about the fix. Shops are bare within days, and restocking stops with the
+services, which likely explains most of what is left (not measured). Stock levels are not tuned. Left for later: wreck clearance, and
+the one 25-minute care gap.

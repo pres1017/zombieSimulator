@@ -8,21 +8,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::decide::{self, ftf, World, A_ISOLATE, A_RAID};
+use super::decide::{self, ftf, Errand, World, A_ISOLATE, A_RAID};
+use super::errands::count;
 use super::raids::{street_dead, PATCH_M};
 use super::rule::{self, alive_members, at, grp, grp_mut, Motion};
 use super::scarcity;
 use super::social::{f1, food_days, kf, trust_now, Tally};
 use super::undead::{trust_adjust, Z_PRESS};
-use super::{Ev, Run};
+use super::{surplus, Ev, Run};
 use crate::error::Result;
 use crate::init::py::py_round;
 use crate::rng::Generator;
 use crate::state::generated::SocialSafePlacesVal;
 
 const J_DEPUTY: i8 = 5;
+/// as far as anyone goes to trade, m
+const FAR_TO_TRADE: f64 = 25_000.0;
 /// days before a place someone found bare is thought of again
-const BARE_DAYS: i64 = 14;
+pub(crate) const BARE_DAYS: i64 = 14;
 /// what a raid needs to expect to find, person-days
 const WORTH_RAIDING: f64 = 150.0;
 /// what anyone supposes an enclave has put by, person-days
@@ -259,7 +262,7 @@ fn policy(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, t: &mut Tally
 }
 
 /// Fit for work outside the walls (`Intents._able`): grown, well, and not already out.
-fn able(r: &Run, p: usize) -> bool {
+pub(crate) fn able(r: &Run, p: usize) -> bool {
     let s = &r.snap.sim;
     let h = &s.H;
     !h.dependent.data[p]
@@ -278,13 +281,13 @@ fn heard_of(r: &Run, w: &World, people: &[usize]) -> BTreeSet<i64> {
     people.iter().flat_map(|&m| w.known(r, m).iter().copied()).collect()
 }
 
-/// Places one of `people` has been to lately for nothing.
-fn no_luck_at(r: &Run, w: &World, people: &[usize]) -> BTreeSet<i64> {
+/// Places where one of `people` lately found (or heard there was) no `what`.
+fn no_luck_at(r: &Run, w: &World, people: &[usize], what: i64) -> BTreeSet<i64> {
     let since = r.snap.sim.tick - BARE_DAYS * r.snap.sim.ticks_per_day;
     people
         .iter()
-        .filter_map(|&m| w.dry.get(&(m as i64)))
-        .flat_map(|d| d.iter().filter(|x| *x.1 > since).map(|x| *x.0))
+        .filter_map(|&m| w.bare.get(&(m as i64)))
+        .flat_map(|d| d.iter().filter(|x| x.0 .1 == what && *x.1 > since).map(|x| x.0 .0))
         .collect()
 }
 
@@ -464,6 +467,10 @@ fn plan_clearing(
     Ok(true)
 }
 
+/// with less than this left, someone goes to ask at the nearest enclave without having heard that it
+/// has anything
+const BLIND_DAYS: f64 = 10.0;
+
 /// `Social._plan_trade`: someone goes to another enclave with what can be spared (ammunition,
 /// medicine, clean water, a skill). The goods leave the stores with them.
 fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[usize], days: f64) -> Result<bool> {
@@ -471,21 +478,40 @@ fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[u
     let tpd = r.snap.sim.ticks_per_day;
     let gr = grp(r, w, gid).unwrap();
     let (l, b) = (gr.leader as usize, gr.base_b);
-    grp_mut(r, w, gid).next_trade_tick = Some(tick + 3 * tpd);
     // another enclave they have heard of: the nearer, and the better the leader thinks of its
     // leader, the likelier (Python compared their stores)
-    let tried = no_luck_at(r, w, here);
+    let tried = no_luck_at(r, w, here, decide::TRADE);
     let mut best: Option<(i64, i64, f64)> = None;
-    for c in heard_of(r, w, here).difference(&tried).copied() {
+    // (for the log: how many of those they could go to have anything to sell, whatever anyone has
+    // heard; and how many they haven't heard of do)
+    let (mut sellers, mut stocked) = (0, 0);
+    let known = heard_of(r, w, here);
+    for c in known.difference(&tried).copied() {
         let Some(g2) = r.snap.sim.social.safe_places.0.iter().find(|x| x.0 == c).map(|x| x.1.gid) else { continue };
         let Some(l2) = grp(r, w, g2).filter(|x| x.kind == "enclave" && g2 != gid).map(|x| x.leader as usize) else {
             continue;
         };
         let d = dist_b(r, c, b);
-        if d > 25_000.0 {
+        if d > FAR_TO_TRADE {
             continue;
         }
-        let s = (1.0 + trust_now(r, l, l2)?) / (1.0 + d / 5000.0);
+        sellers += 1;
+        stocked += i64::from(surplus::spare(r, w, g2) > 0.0);
+        let mut s = (1.0 + trust_now(r, l, l2)?) / (1.0 + d / 5000.0);
+        // the latest anyone here has heard of what they have: worth the walk, more so when it is
+        // fresh; or nothing to spare, and nobody goes for a while
+        if let Some(rep) = surplus::latest(r, here, c) {
+            let age = (tick - rep.0) as f64 / tpd as f64;
+            if rep.1 > 0 {
+                s *= 1.0 + 5.0 * 0.5f64.powf(age / 7.0);
+            } else if age < 7.0 {
+                continue;
+            }
+        }
+        // on nobody's word it is a long walk to a door that likely has nothing: only for the desperate
+        if days >= BLIND_DAYS && surplus::latest(r, here, c).is_none_or(|x| x.1 <= 0) {
+            continue;
+        }
         if best.is_none_or(|x| s > x.2) {
             best = Some((c, g2, s));
         }
@@ -495,13 +521,14 @@ fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[u
         let h = &r.snap.sim.H;
         here.iter()
             .copied()
-            .filter(|&m| m != l && able(r, m))
+            .filter(|&m| m != l && able(r, m) && decide::can_leave(r, w, here, m))
             .map(|m| (m, f1(&h.sociability, m) + 0.5 * f1(&h.nerve, m) + g.random()))
             .collect()
     };
     if cand.is_empty() {
         return Ok(false);
     }
+    grp_mut(r, w, gid).next_trade_tick = Some(tick + 3 * tpd);
     let runner = decide::first_max(&cand);
     let bu = b as usize;
     let wb = &r.snap.sim.world.b;
@@ -525,7 +552,39 @@ fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[u
     }
     let others: Vec<usize> = here.iter().copied().filter(|&m| m != runner).collect();
     let offer = Some((kind.to_string(), amount));
-    decide::open_trade(r, w, g, runner, b as i32, to as i32, &others, days, offer, partner)?;
+    let unheard: Vec<i64> =
+        r.snap.sim.social.safe_places.0.iter().filter(|x| !known.contains(&x.0)).map(|x| x.1.gid).collect();
+    let unheard = unheard
+        .into_iter()
+        .filter(|&g2| {
+            grp(r, w, g2).is_some_and(|x| x.kind == "enclave" && dist_b(r, x.base_b, b) <= FAR_TO_TRADE)
+                && surplus::spare(r, w, g2) > 0.0
+        })
+        .count() as i64;
+    let mut note = vec![("sellers", sellers), ("stocked", stocked), ("unheard", unheard)];
+    count(r, "trade_sent", 1);
+    count(r, "trade_sellers", sellers);
+    count(r, "trade_stocked", stocked);
+    count(r, "trade_unheard", unheard);
+    if let Some(rep) = surplus::latest(r, here, to).filter(|x| x.1 > 0) {
+        count(r, "trade_on_word", 1);
+        note.extend([("word", rep.1), ("word_days", (tick - rep.0) / tpd)]);
+        if rep.2 >= 0 {
+            note.push(("word_from", rep.2));
+        }
+    }
+    let e = Errand {
+        what: "trade",
+        base: b as i32,
+        src: to as i32,
+        people: &others,
+        left: days,
+        offer,
+        partner: Some(partner),
+        note,
+        ..Default::default()
+    };
+    decide::open_errand(r, w, g, runner, e, &mut decide::Tally::default())?;
     Ok(true)
 }
 
@@ -537,7 +596,7 @@ fn plan_raid(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[us
     let (l, base) = (gr.leader as usize, gr.base_b);
     // what such places usually hold, picked over as the days go by; not where one of them has
     // been and found nothing left
-    let bare = no_luck_at(r, w, here);
+    let bare = no_luck_at(r, w, here, decide::FOOD);
     let left = (-decide::days_elapsed(r) / 7.0).exp();
     let mut best: Option<(i64, f64)> = None;
     for c in heard_of(r, w, here) {

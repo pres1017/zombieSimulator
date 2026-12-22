@@ -1,14 +1,14 @@
 //! C5 smoke run on a real start (e.g. Navarro): bites N residents across the county (every
 //! k-th one aged 16 or over, at home or anywhere), due to turn over the first T ticks, looses Z
 //! of the dead in the streets (beside every k-th house, the alert raised), runs every ported
-//! stage through `social` for T ticks, and checks after each tick that the dead
+//! stage of whole ticks for T ticks, and checks after each tick that the dead
 //! are dead everywhere (dead mode, no car, no tow, no group, no seat in any car), that the
 //! living inside are a recount, that every turned person is one of the undead made from them,
 //! that nobody's ammunition went below zero, that every bite has its clock, that none of the dead
 //! is left marked as in a fight, and that the counters agree with the log (BAD:* counters);
 //! that nobody eats or drinks below nothing and no pantry is
 //! overdrawn; that groups, their members, enclaves and parties out agree with each other; then
-//! times the encounters, turning, evacuation, needs and social stages, reports peak memory and checks a resume from
+//! times the encounters, turning, evacuation, needs, social and interiors stages, reports peak memory and checks a resume from
 //! the midpoint.
 //!
 //! `EVENTS=FILE` writes the log there.
@@ -81,6 +81,7 @@ fn main() {
     let mut evac_ms: Vec<f64> = vec![];
     let mut needs_ms: Vec<f64> = vec![];
     let mut social_ms: Vec<f64> = vec![];
+    let mut interiors_ms: Vec<f64> = vec![];
     let mut parties: std::collections::BTreeSet<i64> = Default::default();
     let mut party_ends = 0;
     let mut dump = std::env::var("EVENTS").ok().map(|p| std::io::BufWriter::new(std::fs::File::create(p).unwrap()));
@@ -121,6 +122,19 @@ fn main() {
         let ts = std::time::Instant::now();
         reps.push(r.social_stage().unwrap());
         social_ms.push(ts.elapsed().as_secs_f64() * 1e3);
+        let ts = std::time::Instant::now();
+        reps.push(r.interiors_stage().unwrap());
+        interiors_ms.push(ts.elapsed().as_secs_f64() * 1e3);
+        if r.sim().tick % 12 == 0 {
+            // everyone inside is in a room, nobody outside is
+            for p in 0..r.sim().H.alive.data.len() {
+                let h = &r.sim().H;
+                let inside = h.alive.data[p] && h.mode.data[p] == 0 && h.b.data[p] >= 0;
+                if inside != r.room_of(p).unwrap().is_some() || inside != (r.sim().interiors.h.data[p] >= 0) {
+                    *tot.entry("BAD:room".into()).or_insert(0) += 1;
+                }
+            }
+        }
         let mut bad = |k: &str| *tot.entry(format!("BAD:{k}")).or_insert(0) += 1;
         let s = r.sim();
         let h = &s.H;
@@ -225,8 +239,8 @@ fn main() {
                 bad("rose_twice");
             }
         }
-        r.close_partial_tick();
-        for rep in &reps {
+        let day = r.day_stage().unwrap();
+        for rep in reps.iter().chain(&[day]) {
             for e in &rep.events {
                 if let Some(f) = &mut dump {
                     writeln!(f, "{e}").unwrap();
@@ -297,7 +311,7 @@ fn main() {
                     party_ends += 1;
                 }
             }
-            if ["encounters", "turning", "evacuation", "needs", "social"].contains(&rep.stage) {
+            if ["encounters", "turning", "evacuation", "needs", "social", "interiors"].contains(&rep.stage) {
                 for c in &rep.changes {
                     let Some((k2, rest)) = c.split_once(": ") else { continue };
                     let Some(n) = rest.split_whitespace().next().and_then(|v| v.parse::<i64>().ok()) else { continue };
@@ -321,7 +335,7 @@ fn main() {
     let fx = sim_core::fixture::Fixture::parse(mid.unwrap()).unwrap();
     let mut r2 = Run::new(Snapshot::from_fixture(&fx).unwrap()).unwrap();
     r2.attach_plans(Plans::read(native, "n").unwrap()).unwrap();
-    r2.run_ticks(ticks - half, "social").unwrap();
+    r2.run_ticks(ticks - half, "day").unwrap();
     let end2 = r2.snapshot().encode("t").unwrap();
     println!("{tot:#?}");
     for (stage, ms) in [
@@ -330,6 +344,7 @@ fn main() {
         ("evacuation", evac_ms),
         ("needs", needs_ms),
         ("social", social_ms),
+        ("interiors", interiors_ms),
     ] {
         let mut sorted = ms.clone();
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());

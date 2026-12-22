@@ -893,7 +893,7 @@ fn find_companion(from: &str, run: &sim_core::tick::Run) -> Result<String, Strin
     ))
 }
 
-/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead|perceive|refuge|routine|decide|walk|traffic|ongoing|encounters|turning|evacuation|needs|social]
+/// `zsim step FROM.zsfx --ticks N [-o OUT.zsfx] [--through world|fields|undead|perceive|refuge|routine|decide|walk|traffic|ongoing|encounters|turning|evacuation|needs|social|interiors|day]
 /// [--native PLANS.zsfx] [--trace-household H] [--quiet]`: the
 /// stage harness. Runs the ported stages of `Sim.step` in order up to `--through` (default
 /// `world`, C1: the scratch reset and `_world_events`; `fields`, C2: also `_emit` and the sound,
@@ -1092,13 +1092,27 @@ fn cmd_step(args: &[String]) -> Result<u8, String> {
             rs.push(run.social_stage().map_err(|e| e.to_string())?);
             stage_s[14] += ts.elapsed().as_secs_f64();
         }
+        if k >= 15 {
+            let ts = Instant::now();
+            rs.push(run.interiors_stage().map_err(|e| e.to_string())?);
+            stage_s[15] += ts.elapsed().as_secs_f64();
+        }
         if k >= 3 {
             if let Some(p) = trace_r {
                 rtraces.push(run.person_trace(p));
             }
         }
+        if k >= 16 {
+            let ts = Instant::now();
+            rs.push(run.day_stage().map_err(|e| e.to_string())?);
+            stage_s[16] += ts.elapsed().as_secs_f64();
+        } else {
+            run.close_partial_tick();
+        }
         reports.extend(rs.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
-        run.close_partial_tick();
+        if k >= 16 && run.over().map_err(|e| e.to_string())? {
+            break;
+        }
     }
     let step_s = t.elapsed().as_secs_f64();
     let t = Instant::now();

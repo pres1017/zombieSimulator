@@ -1759,6 +1759,7 @@ pub(crate) fn trust_adjust_x(r: &mut Run, i: i64, j: i64, delta: f64, why: &str,
             Some(at) => at,
             None => {
                 t.rows.0.push((i, (crate::state::codec::PyArr(vec![]), crate::state::codec::PyArr(vec![]))));
+                r.trust_ix.insert(i, t.rows.0.len() - 1);
                 t.rows.0.len() - 1
             }
         };
@@ -1788,6 +1789,7 @@ pub(crate) fn trust_adjust_x(r: &mut Run, i: i64, j: i64, delta: f64, why: &str,
             }
             None => {
                 drops.0.push((k, old));
+                r.drops_ix.insert(k, drops.0.len() - 1);
                 old
             }
         };

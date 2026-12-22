@@ -625,3 +625,54 @@ pub(crate) fn reports_of(r: &Run, p: usize) -> Vec<serde_json::Value> {
     }
     out
 }
+
+/// Of the refuges `people` have heard of, those the latest word any of them has says are open:
+/// (building, the tick that word is about).
+pub(crate) fn thought_open(r: &Run, people: &[usize]) -> Vec<(i64, i64)> {
+    let Some((pp, b, st, asof, ..)) = &r.snap.sim.refuge.news else { return vec![] };
+    let mut last: BTreeMap<i32, (i32, i8)> = BTreeMap::new();
+    for &p in people {
+        let lo = pp.data.partition_point(|&x| x < p as i32);
+        for k in (lo..pp.data.len()).take_while(|&k| pp.data[k] == p as i32) {
+            let e = last.entry(b.data[k]).or_insert((i32::MIN, 0));
+            if asof.data[k] > e.0 {
+                *e = (asof.data[k], st.data[k]);
+            }
+        }
+    }
+    last.into_iter().filter(|x| x.1 .1 == OPEN).map(|(b, (t, _))| (i64::from(b), i64::from(t))).collect()
+}
+
+/// `p`, at the door of refuge `b`, sees how it is. Returns "held", "closed" or "fallen", and how
+/// many of the living are inside.
+pub(crate) fn looks_at(r: &mut Run, p: usize, b: i64) -> (&'static str, i64) {
+    let n = emit::people_in(r, b).len() as i64;
+    let Some(pl) = r.snap.sim.refuge.places.0.iter().find(|x| x.0 == b).map(|x| &x.1) else { return ("fallen", n) };
+    let (status, found) = if pl.fell >= 0 || (pl.open && n == 0) {
+        (FELL, "fallen")
+    } else if pl.open {
+        (OPEN, "held")
+    } else {
+        (CLOSED, "closed")
+    };
+    let tick = r.snap.sim.tick as i32;
+    learn(r, &[p], b, Report { status, as_of: tick, tick, how: HOW_SAW, from: -1 });
+    (found, n)
+}
+
+/// `p` tells `people` what they know of refuge `b`.
+pub(crate) fn tell(r: &mut Run, p: usize, people: &[usize], b: i64) {
+    let Some(rep) = unpack(r).get((p as i32, b as i32)) else { return };
+    let tick = r.snap.sim.tick as i32;
+    learn(r, people, b, Report { tick, how: HOW_TOLD, from: p as i32, ..rep });
+}
+
+fn learn(r: &mut Run, people: &[usize], b: i64, rep: Report) {
+    let mut news = unpack(r);
+    let mut heard = std::mem::take(&mut r.snap.sim.refuge.heard.data);
+    for &q in people {
+        hear(&mut news, &mut heard, q, b as i32, rep);
+    }
+    r.snap.sim.refuge.heard.data = heard;
+    pack(r, news);
+}

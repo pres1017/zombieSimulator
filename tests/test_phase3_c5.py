@@ -66,7 +66,8 @@ def test_turning_resumes_exactly(zsim, outbreak, tmp_path):
 def test_the_emergency_room_fights_it(zsim, outbreak, tmp_path):
     s0 = load(outbreak)
     pz, due, b = int(s0.patient_zero), int(s0.H.turn_tick[s0.patient_zero]), int(s0.H.b[s0.patient_zero])
-    out = step(zsim, outbreak, due + 3, tmp_path / "a.zsfx", quiet=False)
+    # (most run at once and meet it on the way out; it gets to those who stay within the hour)
+    out = step(zsim, outbreak, due + 12, tmp_path / "a.zsfx", quiet=False)
     assert "encounters" in out["stage_s"] and "turning" in out["stage_s"]
     evs = [json.loads(e) for e in out["events"]]
     fights = [e for e in evs if e["k"] == "combat" and e.get("bld") == b]
@@ -96,18 +97,36 @@ def test_a_morning_of_needs(zsim, tmp_path):
 
 
 def test_an_ordinary_evening_in_company(zsim, tmp_path):
-    """19:30 to 20:30 through the social stage on a day with nothing wrong: the stage runs, the
+    """19:30 to 20:30 in whole ticks on a day with nothing wrong: every stage runs, the
     hour of the broadcasts passes with no enclave on the air and no group formed, and a run
     resumed from a save just before 20:00 is the same."""
     go(zsim, "start", "--config", "configs/small.yaml", "--set", "run.outbreak=false", "--set", "run.start_hour=19.5",
        "-o", tmp_path / "s.zsfx", "--native", tmp_path / "s.native.zsfx")
-    out = step(zsim, tmp_path / "s.zsfx", 12, tmp_path / "one.zsfx", quiet=False, through="social")
-    assert "social" in out["stage_s"]
+    out = step(zsim, tmp_path / "s.zsfx", 12, tmp_path / "one.zsfx", quiet=False, through="day")
+    assert {"social", "interiors", "day"} <= set(out["stage_s"])
+    assert out["partial_ticks_total"] == 0 and out["deferred_work"] == {}
     kinds = {e["k"] for e in map(json.loads, out["events"])}
     assert not kinds & {"enclave", "broadcast", "radio_help", "radio_silent", "took_in", "raid_planned"}
     s = load(tmp_path / "one.zsfx")
     assert not s.social.groups and not s.social.safe_places
-    step(zsim, tmp_path / "s.zsfx", 5, tmp_path / "two.zsfx", through="social")
+    step(zsim, tmp_path / "s.zsfx", 5, tmp_path / "two.zsfx", through="day")
     shutil.copy(tmp_path / "s.native.zsfx", tmp_path / "two.native.zsfx")
-    step(zsim, tmp_path / "two.zsfx", 7, tmp_path / "three.zsfx", through="social")
+    step(zsim, tmp_path / "two.zsfx", 7, tmp_path / "three.zsfx", through="day")
     assert same(tmp_path / "one.zsfx", tmp_path / "three.zsfx")
+
+
+def test_midnight_in_the_curve(zsim, tmp_path):
+    """The first day, in whole ticks: the day's line is counted once, is in the
+    log and the curve alike, and everybody is in it."""
+    go(zsim, "start", "--config", "configs/small.yaml", "--set", "run.start_hour=0",
+       "-o", tmp_path / "s.zsfx", "--native", tmp_path / "s.native.zsfx")
+    s = load(tmp_path / "s.zsfx")
+    per_day = s.ticks_per_day
+    out = step(zsim, tmp_path / "s.zsfx", per_day, tmp_path / "one.zsfx", quiet=False, through="day")
+    day = [e for e in map(json.loads, out["events"]) if e["k"] == "day"]
+    assert [e["t"] for e in day] == [per_day]
+    s = load(tmp_path / "one.zsfx")
+    assert len(s.curve) == 1
+    c = s.curve[0]
+    assert all(day[0][k] == v for k, v in c.items())
+    assert c["living"] + c["infected"] + c["dead"] + c["escaped"] == s.H.n

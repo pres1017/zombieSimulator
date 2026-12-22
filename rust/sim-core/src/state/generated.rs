@@ -11,7 +11,7 @@ use crate::error::Result;
 
 /// SHA-256 over the inventory's path, kind, presence and type lines: a file written from another
 /// inventory is refused.
-pub const SCHEMA_HASH: &str = "aa83fa63ce28d3f8d37ab9ccb386c68b322696fee1b36c9f82cdd3247a23f492";
+pub const SCHEMA_HASH: &str = "969e6cc8359756f363704c14376727067a919510c189e38a0822af00c39c6709";
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The stored fields, in inventory order: (path, always present).
@@ -416,6 +416,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.radio_batt", false),
     ("sim._last_call", false),
     ("sim._unanswered", false),
+    ("sim.bare", false),
     ("sim.curve", true),
     ("sim.z_cnt3", true),
     ("sim.z_cnt1", true),
@@ -440,6 +441,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.social._drops", false),
     ("sim.social._silent", false),
     ("sim.social.raid_loads", false),
+    ("sim.social.stocked", false),
     ("sim.scarcity.ration", true),
     ("sim.scarcity.ration_g", true),
     ("sim.scarcity.ration_b", true),
@@ -453,6 +455,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.mood.shut_until", true),
     ("sim.mood.drawn_to", true),
     ("sim.mood.fights", true),
+    ("sim.mood.rejoined", false),
     ("sim.hordes.min_size", true),
     ("sim.hordes.cell", true),
     ("sim.hordes.min_cell", true),
@@ -471,6 +474,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.intents.guilt", true),
     ("sim.intents.shut_out", true),
     ("sim.intents.counts", true),
+    ("sim.intents.stops", false),
     ("sim.actions.tow", true),
     ("sim.actions.walked_out", true),
     ("sim.actions.isolated", true),
@@ -771,14 +775,16 @@ pub const OBJECTS: &[(&str, &str)] = &[
 /// Earlier inventories whose files are still read: (schema hash, fields that inventory did not
 /// store; a file with that hash must hold none of them). Any other hash is refused.
 pub const PREVIOUS_HASHES: &[(&str, &[&str])] = &[
-    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.z_near", "sim.z_far"]),
-    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.z_near", "sim.z_far"]),
-    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads"]),
-    ("636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be", &["sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads"]),
-    ("b9d2c77b51a5011ea531985fc4eb02c11284a0e81f92aad6e81c7c13615f9391", &["sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads"]),
-    ("b5e4781b05834d4eb8736cbd1bc66634eaf7373e2c8be74ffbe8b9a4badfa307", &["sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads"]),
-    ("43d9f521b2f8247faa6949da57a7a819c57d9d9ace080b861abc4b51dbfd5523", &["sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads"]),
-    ("32538c4f883aca545fa3074aabb8aa5ec911d5af3d24f7274b6064aad81e874e", &["sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads"]),
+    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.z_near", "sim.z_far"]),
+    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.z_near", "sim.z_far"]),
+    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
+    ("636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be", &["sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
+    ("b9d2c77b51a5011ea531985fc4eb02c11284a0e81f92aad6e81c7c13615f9391", &["sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
+    ("b5e4781b05834d4eb8736cbd1bc66634eaf7373e2c8be74ffbe8b9a4badfa307", &["sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
+    ("43d9f521b2f8247faa6949da57a7a819c57d9d9ace080b861abc4b51dbfd5523", &["sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
+    ("32538c4f883aca545fa3074aabb8aa5ec911d5af3d24f7274b6064aad81e874e", &["sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
+    ("aa83fa63ce28d3f8d37ab9ccb386c68b322696fee1b36c9f82cdd3247a23f492", &["sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
+    ("dff2303c16c961654f072e2bd97e2323f00bee4f4e34ff456a6582ace8abc746", &["sim.bare", "sim.intents.stops"]),
 ];
 
 /// `zombiesim.sim.Sim` (the object at `sim`).
@@ -877,6 +883,7 @@ pub struct Sim {
     pub radio_batt: Option<Nd<f32, 1>>,
     pub _last_call: Option<Dict<i64, i64>>,
     pub _unanswered: Option<Dict<i64, i64>>,
+    pub bare: Option<Dict<i64, Dict<(i64, i64,), i64>>>,
     pub curve: Vec<SimCurveItem>,
     pub z_cnt3: Nd<f32, 1>,
     pub z_cnt1: Nd<f32, 1>,
@@ -1005,6 +1012,7 @@ impl Sim {
             radio_batt: if have.contains(&format!("{at}.radio_batt")) { Some(one(<Nd<f32, 1>>::decode(c, &format!("{at}.radio_batt"), 1)?)) } else { None },
             _last_call: if have.contains(&format!("{at}._last_call")) { Some(one(<Dict<i64, i64>>::decode(c, &format!("{at}._last_call"), 1)?)) } else { None },
             _unanswered: if have.contains(&format!("{at}._unanswered")) { Some(one(<Dict<i64, i64>>::decode(c, &format!("{at}._unanswered"), 1)?)) } else { None },
+            bare: if have.contains(&format!("{at}.bare")) { Some(one(<Dict<i64, Dict<(i64, i64,), i64>>>::decode(c, &format!("{at}.bare"), 1)?)) } else { None },
             curve: one(<Vec<SimCurveItem>>::decode(c, &format!("{at}.curve"), 1)?),
             z_cnt3: one(<Nd<f32, 1>>::decode(c, &format!("{at}.z_cnt3"), 1)?),
             z_cnt1: one(<Nd<f32, 1>>::decode(c, &format!("{at}.z_cnt1"), 1)?),
@@ -1132,6 +1140,7 @@ impl Sim {
         if let Some(v) = &self.radio_batt { <Nd<f32, 1>>::encode(&[v], o, &format!("{at}.radio_batt")); fields.push(format!("{at}.radio_batt")); }
         if let Some(v) = &self._last_call { <Dict<i64, i64>>::encode(&[v], o, &format!("{at}._last_call")); fields.push(format!("{at}._last_call")); }
         if let Some(v) = &self._unanswered { <Dict<i64, i64>>::encode(&[v], o, &format!("{at}._unanswered")); fields.push(format!("{at}._unanswered")); }
+        if let Some(v) = &self.bare { <Dict<i64, Dict<(i64, i64,), i64>>>::encode(&[v], o, &format!("{at}.bare")); fields.push(format!("{at}.bare")); }
         <Vec<SimCurveItem>>::encode(&[&self.curve], o, &format!("{at}.curve")); fields.push(format!("{at}.curve"));
         <Nd<f32, 1>>::encode(&[&self.z_cnt3], o, &format!("{at}.z_cnt3")); fields.push(format!("{at}.z_cnt3"));
         <Nd<f32, 1>>::encode(&[&self.z_cnt1], o, &format!("{at}.z_cnt1")); fields.push(format!("{at}.z_cnt1"));
@@ -2271,6 +2280,7 @@ pub struct Social {
     pub _drops: Option<Dict<(i64, i64,), f64>>,
     pub _silent: Option<Set<(i64, i64,)>>,
     pub raid_loads: Option<Dict<i64, (f64, f64, f64, f64,)>>,
+    pub stocked: Option<Dict<i64, Dict<i64, (i64, i64, i64,)>>>,
 }
 
 impl Social {
@@ -2291,6 +2301,7 @@ impl Social {
             _drops: if have.contains(&format!("{at}._drops")) { Some(one(<Dict<(i64, i64,), f64>>::decode(c, &format!("{at}._drops"), 1)?)) } else { None },
             _silent: if have.contains(&format!("{at}._silent")) { Some(one(<Set<(i64, i64,)>>::decode(c, &format!("{at}._silent"), 1)?)) } else { None },
             raid_loads: if have.contains(&format!("{at}.raid_loads")) { Some(one(<Dict<i64, (f64, f64, f64, f64,)>>::decode(c, &format!("{at}.raid_loads"), 1)?)) } else { None },
+            stocked: if have.contains(&format!("{at}.stocked")) { Some(one(<Dict<i64, Dict<i64, (i64, i64, i64,)>>>::decode(c, &format!("{at}.stocked"), 1)?)) } else { None },
         })
     }
 
@@ -2310,6 +2321,7 @@ impl Social {
         if let Some(v) = &self._drops { <Dict<(i64, i64,), f64>>::encode(&[v], o, &format!("{at}._drops")); fields.push(format!("{at}._drops")); }
         if let Some(v) = &self._silent { <Set<(i64, i64,)>>::encode(&[v], o, &format!("{at}._silent")); fields.push(format!("{at}._silent")); }
         if let Some(v) = &self.raid_loads { <Dict<i64, (f64, f64, f64, f64,)>>::encode(&[v], o, &format!("{at}.raid_loads")); fields.push(format!("{at}.raid_loads")); }
+        if let Some(v) = &self.stocked { <Dict<i64, Dict<i64, (i64, i64, i64,)>>>::encode(&[v], o, &format!("{at}.stocked")); fields.push(format!("{at}.stocked")); }
     }
 }
 
@@ -2398,6 +2410,7 @@ pub struct Mood {
     pub shut_until: Nd<i32, 1>,
     pub drawn_to: Nd<i8, 1>,
     pub fights: i64,
+    pub rejoined: Option<Dict<i64, i64>>,
 }
 
 impl Mood {
@@ -2411,6 +2424,7 @@ impl Mood {
             shut_until: one(<Nd<i32, 1>>::decode(c, &format!("{at}.shut_until"), 1)?),
             drawn_to: one(<Nd<i8, 1>>::decode(c, &format!("{at}.drawn_to"), 1)?),
             fights: one(<i64>::decode(c, &format!("{at}.fights"), 1)?),
+            rejoined: if have.contains(&format!("{at}.rejoined")) { Some(one(<Dict<i64, i64>>::decode(c, &format!("{at}.rejoined"), 1)?)) } else { None },
         })
     }
 
@@ -2423,6 +2437,7 @@ impl Mood {
         <Nd<i32, 1>>::encode(&[&self.shut_until], o, &format!("{at}.shut_until")); fields.push(format!("{at}.shut_until"));
         <Nd<i8, 1>>::encode(&[&self.drawn_to], o, &format!("{at}.drawn_to")); fields.push(format!("{at}.drawn_to"));
         <i64>::encode(&[&self.fights], o, &format!("{at}.fights")); fields.push(format!("{at}.fights"));
+        if let Some(v) = &self.rejoined { <Dict<i64, i64>>::encode(&[v], o, &format!("{at}.rejoined")); fields.push(format!("{at}.rejoined")); }
     }
 }
 
@@ -2484,6 +2499,7 @@ pub struct Intents {
     pub guilt: Dict<i64, (i64, i64, String,)>,
     pub shut_out: Dict<i64, (i64, i64, String,)>,
     pub counts: Dict<String, i64>,
+    pub stops: Option<Dict<i64, Vec<i64>>>,
 }
 
 impl Intents {
@@ -2498,6 +2514,7 @@ impl Intents {
             guilt: one(<Dict<i64, (i64, i64, String,)>>::decode(c, &format!("{at}.guilt"), 1)?),
             shut_out: one(<Dict<i64, (i64, i64, String,)>>::decode(c, &format!("{at}.shut_out"), 1)?),
             counts: one(<Dict<String, i64>>::decode(c, &format!("{at}.counts"), 1)?),
+            stops: if have.contains(&format!("{at}.stops")) { Some(one(<Dict<i64, Vec<i64>>>::decode(c, &format!("{at}.stops"), 1)?)) } else { None },
         })
     }
 
@@ -2511,6 +2528,7 @@ impl Intents {
         <Dict<i64, (i64, i64, String,)>>::encode(&[&self.guilt], o, &format!("{at}.guilt")); fields.push(format!("{at}.guilt"));
         <Dict<i64, (i64, i64, String,)>>::encode(&[&self.shut_out], o, &format!("{at}.shut_out")); fields.push(format!("{at}.shut_out"));
         <Dict<String, i64>>::encode(&[&self.counts], o, &format!("{at}.counts")); fields.push(format!("{at}.counts"));
+        if let Some(v) = &self.stops { <Dict<i64, Vec<i64>>>::encode(&[v], o, &format!("{at}.stops")); fields.push(format!("{at}.stops")); }
     }
 }
 

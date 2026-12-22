@@ -49,6 +49,8 @@ const BURN_KM: [f32; 3] = [0.08, 0.12, 0.35];
 const BURN_IDLE_H: [f32; 3] = [0.8, 1.1, 2.5];
 const CAR_LEN: f64 = 7.5;
 const FLOW_PER_LANE_TICK: i32 = 140;
+/// turns a tick: half a minute each, about as long as the front of a queue takes to clear a block
+const ROUNDS: usize = 10;
 const MAX_NODES: usize = 4000;
 /// an ordinary driver fills up below this share of a tank
 const LOW_TANK: f64 = 0.25;
@@ -145,6 +147,8 @@ struct Ix {
     w: Option<World>,
     /// cars that tried the county line this tick and were held (one attempt a tick)
     held: HashSet<usize>,
+    /// which of the tick's turns it is
+    round: usize,
 }
 
 impl Ix {
@@ -158,6 +162,7 @@ impl Ix {
             occ: pos(&mut s.V.occ.0.iter().map(|x| x.0)),
             w: None,
             held: HashSet::new(),
+            round: 0,
         }
     }
 
@@ -347,8 +352,7 @@ fn board(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<(
     };
     let trips: Vec<(usize, Vec<usize>)> =
         pending(r).into_iter().flat_map(|(v, m)| seat_order(r, &m).into_iter().map(move |p| (v, p))).collect();
-    // the routes, asked for by destination (one road search answers every car going there,
-    // while the router keeps its tree); the answers do not depend on the order asked
+    // the routes, by destination: one road search answers every car going there
     let mut legs: Vec<(i64, i64)> = trips
         .iter()
         .filter(|(v, _)| usable(r, *v))
@@ -360,9 +364,13 @@ fn board(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<(
     legs.sort_unstable();
     legs.dedup();
     let mut routes: HashMap<(i64, i64), Option<VecDeque<i64>>> = HashMap::new();
-    for (dn, src) in legs {
-        let rt = drive_path(r, src, dn)?;
-        routes.insert((src, dn), rt);
+    for to in legs.chunk_by(|a, b| a.0 == b.0) {
+        let dn = to[0].0;
+        let srcs: Vec<u32> = to.iter().map(|x| x.1 as u32).collect();
+        let ways = walk::nav(r)?.router.drives_to(&srcs, dn as u32, MAX_NODES);
+        for (src, nodes) in srcs.into_iter().zip(ways) {
+            routes.insert((i64::from(src), dn), nodes.map(|n| edges_of(r, &n)));
+        }
     }
     for (v, party) in trips {
         if !usable(r, v) {
@@ -429,7 +437,11 @@ fn node_of(r: &Run, dest_b: i32, dest_exit: i32) -> i64 {
 fn drive_path(r: &mut Run, src: i64, dest: i64) -> Result<Option<VecDeque<i64>>> {
     let nv = walk::nav(r)?;
     let Some(nodes) = nv.router.path(src as u32, dest as u32, true, MAX_NODES) else { return Ok(None) };
-    Ok(Some(nodes.windows(2).map(|w| r.edge_of[&(w[0] as i32, w[1] as i32)]).collect()))
+    Ok(Some(edges_of(r, &nodes)))
+}
+
+fn edges_of(r: &Run, nodes: &[u32]) -> VecDeque<i64> {
+    nodes.windows(2).map(|w| r.edge_of[&(w[0] as i32, w[1] as i32)]).collect()
 }
 
 /// `Traffic.depart`: into the car and away. False when no road leads there.
@@ -535,114 +547,58 @@ pub(crate) fn reroute(r: &mut Run, v: usize, dest_b: i32, dest_exit: i32) -> Res
 
 // ------------------------------------------------------------------ Traffic.step
 
+/// The tick's five minutes in [`ROUNDS`] turns: in each, cars pull onto the road where there is
+/// room, and every road moves up and passes on the cars the next has room for. (In one turn a tick
+/// a road passed only as many cars as the next had room for at that moment: a 100 m block, 13 cars,
+/// where a lane passes over a hundred.)
 fn step(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<()> {
     let dt = r.snap.sim.dt_s;
     r.snap.sim.traffic.flow_used.data.fill(0);
     if r.snap.sim.traffic.active.0.is_empty() {
         return Ok(());
     }
-    let crash_base = r.cfg.f_or("traffic.crash_base", 0.00004)?;
-    let panic = 1.0 + 3.0 * r.snap.sim.panic_level;
-    let mut moved: HashSet<usize> = HashSet::new();
-    // cars that have not yet pulled onto the road, and cars off-road
     let act: Vec<usize> = r.snap.sim.traffic.active.0.iter().map(|&v| v as usize).collect();
     for &v in &act {
-        let st = r.snap.sim.V.state.data[v];
-        if st == V_MOVING && r.snap.sim.V.edge.data[v] < 0 {
-            enter_network(r, g, ix, v, t)?;
-        } else if st == V_OFFROAD {
+        if r.snap.sim.V.state.data[v] == V_OFFROAD {
             offroad_step(r, ix, v, dt, t)?;
         }
     }
-    // each edge with a car still trying to move, front to back
-    let live: Vec<i64> = {
-        let s = &r.snap.sim;
-        let mut e: Vec<i64> = s
-            .traffic
-            .active
-            .0
-            .iter()
-            .map(|&v| v as usize)
-            .filter(|&v| s.V.state.data[v] == V_MOVING && s.V.edge.data[v] >= 0)
-            .map(|v| i64::from(s.V.edge.data[v]))
-            .collect();
-        e.sort_unstable();
-        e.dedup();
-        e
-    };
-    for e in live {
-        let cars: Vec<usize> = ix.q(r, e).iter().map(|&v| v as usize).collect();
-        if cars.is_empty() {
+    // how far each car gets this tick, m
+    let mut gone = vec![0.0; r.snap.sim.V.state.data.len()];
+    for round in 0..ROUNDS {
+        ix.round = round;
+        for &v in &act {
+            if r.snap.sim.V.state.data[v] == V_MOVING && r.snap.sim.V.edge.data[v] < 0 {
+                enter_network(r, g, ix, v, t)?;
+            }
+        }
+        advance(r, g, ix, dt / ROUNDS as f64, &act, &mut gone, t)?;
+    }
+    let crash_base = r.cfg.f_or("traffic.crash_base", 0.00004)?;
+    let panic = 1.0 + 3.0 * r.snap.sim.panic_level;
+    for &v in &act {
+        if r.snap.sim.V.state.data[v] != V_MOVING {
             continue;
         }
-        let eu = e as usize;
-        let (len, spd, cap) = {
-            let w = &r.snap.sim.world;
-            (ftf(w.e_len.data[eu]), ftf(w.e_speed.data[eu]), f64::from(r.snap.sim.traffic.cap.data[eu]))
-        };
-        let dens = cars.len() as f64 / cap;
-        let spd = spd * (1.0 - dens * dens).max(0.06);
-        let mut limit_ahead: Option<f64> = None;
-        for v in cars {
-            if moved.contains(&v) {
-                limit_ahead = Some(ftf(r.snap.sim.V.off.data[v]) - CAR_LEN);
-                continue;
-            }
-            if r.snap.sim.V.state.data[v] != V_MOVING {
-                limit_ahead = Some(ftf(r.snap.sim.V.off.data[v]) - CAR_LEN);
-                r.snap.sim.V.speed.data[v] = 0.0;
-                continue;
-            }
-            // out of gas: it stops where it is, and the cars behind wait (Python drives on)
-            if dry(r, v) {
-                let vv = &mut r.snap.sim.V;
-                limit_ahead = Some(ftf(vv.off.data[v]) - CAR_LEN);
-                vv.speed.data[v] = 0.0;
-                vv.stuck.data[v] += 1;
-                continue;
-            }
-            let end = limit_ahead.unwrap_or(len);
-            let old = ftf(r.snap.sim.V.off.data[v]);
-            // a decoy crawls so the dead keep up
-            let vs = if r.snap.sim.V.horn.data[v] { spd.min(DECOY_MPS) } else { spd };
-            let adv = (vs * dt).min((end - old).max(0.0));
-            r.snap.sim.V.off.data[v] = (old + adv) as f32;
-            let time_left = dt - adv / vs.max(0.1);
-            let mut progressed = adv;
-            if ftf(r.snap.sim.V.off.data[v]) >= len - 0.5 && limit_ahead.is_none() {
-                progressed += try_transfer(r, g, ix, v, e, time_left, &mut moved, t)?;
-            }
-            let vv = &mut r.snap.sim.V;
-            if vv.state.data[v] == V_MOVING && i64::from(vv.edge.data[v]) == e {
-                limit_ahead = Some(ftf(vv.off.data[v]) - CAR_LEN);
-            }
-            // the distance driven this tick burns fuel once (never below empty), whatever the
-            // car did at the end of it
-            let k = kind_ix(vv.kind.data[v]);
-            vv.fuel.data[v] = (vv.fuel.data[v] - (progressed / 1000.0) as f32 * BURN_KM[k]).max(0.0);
-            if vv.state.data[v] != V_MOVING {
-                // parked, across the line or pulled over: stopped
-                vv.speed.data[v] = 0.0;
-                continue;
-            }
-            vv.speed.data[v] = (progressed / dt) as f32;
-            if ix.held.contains(&v) {
-                // held at the line: its tick of waiting is counted there
-            } else if progressed < 30.0 {
-                vv.stuck.data[v] += 1;
-            } else {
-                vv.stuck.data[v] = 0;
-            }
-            // where it got to this tick: incidents happen there
-            sync_pos(r, v);
-            // crashes happen in dense, panicked, fast traffic
-            if progressed > 50.0 {
-                let driver = ix.driver(r, v);
-                let skill = driver.map_or(1.0, |d| 1.5 - ftf(r.snap.sim.H.driving.data[d]) / 10.0);
-                let p = crash_base * panic * (dens * 3.0).min(1.5) * skill;
-                if g.random() < p {
-                    crash(r, g, ix, v, t)?;
-                }
+        let vv = &mut r.snap.sim.V;
+        let (e, far) = (i64::from(vv.edge.data[v]), gone[v]);
+        vv.speed.data[v] = (far / dt) as f32;
+        t.held_at_entry += u64::from(e < 0 && !ix.held.contains(&v));
+        if ix.held.contains(&v) {
+            // held at the line: its tick of waiting is counted there
+        } else if far < 30.0 {
+            vv.stuck.data[v] += 1;
+        } else {
+            vv.stuck.data[v] = 0;
+        }
+        // where it got to this tick: incidents happen there, in dense, panicked, fast traffic
+        sync_pos(r, v);
+        if e >= 0 && far > 50.0 {
+            let dens = ix.q_len(r, e) as f64 / f64::from(r.snap.sim.traffic.cap.data[e as usize]);
+            let driver = ix.driver(r, v);
+            let skill = driver.map_or(1.0, |d| 1.5 - ftf(r.snap.sim.H.driving.data[d]) / 10.0);
+            if g.random() < crash_base * panic * (dens * 3.0).min(1.5) * skill {
+                crash(r, g, ix, v, t)?;
             }
         }
     }
@@ -665,6 +621,77 @@ fn step(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<()
         ix.place_riders(r, v);
         if going_nowhere(r, ix, v) {
             pull_over(r, g, ix, v, t)?;
+        }
+    }
+    Ok(())
+}
+
+/// One turn of `dt` seconds: every road with a car still trying to move, front to back.
+fn advance(
+    r: &mut Run,
+    g: &mut Generator,
+    ix: &mut Ix,
+    dt: f64,
+    act: &[usize],
+    gone: &mut [f64],
+    t: &mut Tally,
+) -> Result<()> {
+    let mut live: Vec<i64> = {
+        let v = &r.snap.sim.V;
+        let on = act.iter().filter(|&&c| v.state.data[c] == V_MOVING && v.edge.data[c] >= 0);
+        on.map(|&c| i64::from(v.edge.data[c])).collect()
+    };
+    live.sort_unstable();
+    live.dedup();
+    // (where roads merge neither goes first every time)
+    if ix.round % 2 == 1 {
+        live.reverse();
+    }
+    let mut moved: HashSet<usize> = HashSet::new();
+    for e in live {
+        let cars: Vec<usize> = ix.q(r, e).iter().map(|&v| v as usize).collect();
+        if cars.is_empty() {
+            continue;
+        }
+        let eu = e as usize;
+        let (len, spd, cap) = {
+            let w = &r.snap.sim.world;
+            (ftf(w.e_len.data[eu]), ftf(w.e_speed.data[eu]), f64::from(r.snap.sim.traffic.cap.data[eu]))
+        };
+        let dens = cars.len() as f64 / cap;
+        let spd = spd * (1.0 - dens * dens).max(0.06);
+        let mut limit_ahead: Option<f64> = None;
+        for v in cars {
+            // (one that has moved on already, or stands; out of gas, it stops where it is and the
+            // cars behind wait: Python drives on)
+            if moved.contains(&v) || r.snap.sim.V.state.data[v] != V_MOVING || dry(r, v) {
+                limit_ahead = Some(ftf(r.snap.sim.V.off.data[v]) - CAR_LEN);
+                continue;
+            }
+            let end = limit_ahead.unwrap_or(len);
+            let old = ftf(r.snap.sim.V.off.data[v]);
+            // a decoy crawls so the dead keep up
+            let vs = if r.snap.sim.V.horn.data[v] { spd.min(DECOY_MPS) } else { spd };
+            let adv = (vs * dt).min((end - old).max(0.0));
+            r.snap.sim.V.off.data[v] = (old + adv) as f32;
+            let time_left = dt - adv / vs.max(0.1);
+            let mut progressed = adv;
+            if ftf(r.snap.sim.V.off.data[v]) >= len - 0.5 && limit_ahead.is_none() {
+                progressed += try_transfer(r, g, ix, v, e, time_left, &mut moved, t)?;
+            }
+            let vv = &mut r.snap.sim.V;
+            if vv.state.data[v] == V_MOVING && i64::from(vv.edge.data[v]) == e {
+                limit_ahead = Some(ftf(vv.off.data[v]) - CAR_LEN);
+            }
+            gone[v] += progressed;
+            // the distance driven burns fuel once (never below empty), whatever the car did at
+            // the end of it
+            let k = kind_ix(vv.kind.data[v]);
+            vv.fuel.data[v] = (vv.fuel.data[v] - (progressed / 1000.0) as f32 * BURN_KM[k]).max(0.0);
+            if vv.state.data[v] != V_MOVING {
+                // parked, across the line or pulled over: stopped
+                vv.speed.data[v] = 0.0;
+            }
         }
     }
     Ok(())
@@ -766,7 +793,7 @@ fn gridlock(r: &mut Run, ix: &mut Ix, dt: f64, t: &mut Tally) {
 /// when they reach it and once an hour after that.
 fn go_round(r: &mut Run, ix: &Ix, v: usize, t: &mut Tally) -> Result<bool> {
     let vv = &r.snap.sim.V;
-    if vv.stuck.data[v] % 12 != 0 || ix.occ(r, v).iter().any(|&p| r.snap.sim.H.aware.data[p]) {
+    if ix.round > 0 || vv.stuck.data[v] % 12 != 0 || ix.occ(r, v).iter().any(|&p| r.snap.sim.H.aware.data[p]) {
         return Ok(false);
     }
     let (b, x) = (vv.dest_b.data[v], vv.dest_exit.data[v]);
@@ -784,6 +811,8 @@ fn going_nowhere(r: &Run, ix: &Ix, v: usize) -> bool {
     if s.V.state.data[v] != V_MOVING {
         return false;
     }
+    // (on the road ahead, or on the one they are on: nobody gets past it there either)
+    let on = Some(i64::from(s.V.edge.data[v])).filter(|&e| e >= 0);
     let behind_a_wreck = || {
         s.V.stuck.data[v] >= GIVE_UP
             && s.V.dest_exit.data[v] < 0
@@ -791,7 +820,9 @@ fn going_nowhere(r: &Run, ix: &Ix, v: usize) -> bool {
                 .route
                 .get(&(v as i64))
                 .and_then(|&k| s.V.route.0[k].1.front())
-                .is_some_and(|&e| s.traffic.blocked.data[e as usize])
+                .into_iter()
+                .chain(&on)
+                .any(|&e| s.traffic.blocked.data[e as usize])
     };
     if !dry(r, v) && !behind_a_wreck() {
         return false;
@@ -893,9 +924,6 @@ fn pos_on_edge(r: &Run, e: usize, off: f64) -> (f32, f32) {
 /// `Traffic._enter_network`: onto the first edge of the route, behind the last car on it.
 fn enter_network(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, t: &mut Tally) -> Result<()> {
     if dry(r, v) {
-        let vv = &mut r.snap.sim.V;
-        vv.stuck.data[v] += 1;
-        vv.speed.data[v] = 0.0;
         return Ok(());
     }
     if ix.route_is_empty(r, v) {
@@ -909,10 +937,6 @@ fn enter_network(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, t: &mut 
     let n = ix.q(r, e).len();
     let eu = e as usize;
     if r.snap.sim.traffic.blocked.data[eu] || n as i64 >= i64::from(r.snap.sim.traffic.cap.data[eu]) {
-        let vv = &mut r.snap.sim.V;
-        vv.stuck.data[v] += 1;
-        vv.speed.data[v] = 0.0;
-        t.held_at_entry += 1;
         return Ok(());
     }
     ix.route(r, v).pop_front();
@@ -1031,7 +1055,9 @@ fn hop(
     let s = &r.snap.sim;
     let lanes = i32::from(s.world.e_lanes.data[eu]);
     let used = s.traffic.flow_used.data[eu];
-    if s.traffic.blocked.data[nu] || used >= FLOW_PER_LANE_TICK * lanes {
+    // (its flow for the tick, a turn's share at a time)
+    let flow = FLOW_PER_LANE_TICK * lanes * (ix.round as i32 + 1) / ROUNDS as i32;
+    if s.traffic.blocked.data[nu] || used >= flow {
         return Ok(None);
     }
     let roadblock = s.traffic.roadblock.data[eu];

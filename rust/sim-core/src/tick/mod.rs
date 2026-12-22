@@ -1,4 +1,4 @@
-//! Phase 3 C1: the first stage of a tick, on the native state.
+//! A tick of the simulation on the native state, stage by stage (Phase 3 C1 to C5).
 //!
 //! `Sim.step` (zombiesim/sim.py) runs, in this order: reset the tick's scratch
 //! (`drowned_this_tick`, `_vis`), **`_world_events`** (the clock-driven world: utilities, the radio
@@ -7,34 +7,41 @@
 //! and only at the very end `tick += 1` (and `_record_day` on a day boundary). See
 //! docs/engine-phase3-c1.md for the full trace and who owns what.
 //!
-//! This module ports the stage up to the boundary immediately before field emission
-//! ([`Run::world_stage`]). Until the later stages exist, [`Run::close_partial_tick`] advances
-//! the clock exactly where `Sim.step` does, and records that the tick ran only the stages
-//! ported so far: a partial tick is never reported as a complete one ([`Run::partial`]).
+//! A whole tick is every stage in the order of [`STAGES`], the last of which closes it
+//! ([`Run::day_stage`]). A harness that stops earlier closes with [`Run::close_partial_tick`],
+//! which advances the clock exactly where `Sim.step` does and records which stages the tick ran:
+//! a partial tick is never reported as a complete one ([`Run::partial`]).
 
 mod arms;
 pub mod cfg;
+mod day;
 pub mod decide;
 mod emit;
 mod enclave;
 mod encounter;
+mod errands;
 mod evacuation;
 pub mod field;
 mod gunfight;
 mod hordes;
 mod moans;
+mod mood;
 mod needs;
+mod news;
 mod ongoing;
 mod outcome;
 mod perceive;
 mod raids;
 mod refuge;
 pub use refuge::NameCost;
+mod rooms;
 pub mod routine;
 mod rule;
 mod scarcity;
+mod scout;
 mod sight;
 mod social;
+mod surplus;
 mod traffic;
 mod undead;
 pub mod utilities;
@@ -58,7 +65,7 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 15] = [
+pub const STAGES: [&str; 17] = [
     "world",
     "fields",
     "undead",
@@ -74,6 +81,8 @@ pub const STAGES: [&str; 15] = [
     "evacuation",
     "needs",
     "social",
+    "interiors",
+    "day",
 ];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
@@ -145,6 +154,8 @@ pub struct Run {
     /// (indexes, not state: both are only ever appended to)
     pub(crate) trust_ix: HashMap<i64, usize>,
     pub(crate) drops_ix: HashMap<(i64, i64), usize>,
+    /// the rooms of each kind of building: type, floors, capacity, residents (an index, not state)
+    pub(crate) layouts: HashMap<(i64, i64, i64, i64), std::sync::Arc<rooms::Layout>>,
 }
 
 /// An event line as `EventLog.ev` writes it: `{"t": tick, "k": kind, ...}`, None values left out,
@@ -170,6 +181,13 @@ impl Ev {
         self
     }
     /// a value already in the log's JSON form (lists of ints)
+    /// The room it happened in, where that is known.
+    pub fn room(self, name: Option<String>) -> Ev {
+        match name {
+            Some(n) => self.s("room", &n),
+            None => self,
+        }
+    }
     pub fn raw(mut self, k: &str, v: String) -> Ev {
         self.fields.push((k.into(), v));
         self
@@ -243,6 +261,7 @@ impl Run {
             hush_leaders: false,
             trust_ix: HashMap::new(),
             drops_ix: HashMap::new(),
+            layouts: HashMap::new(),
         })
     }
 
@@ -769,6 +788,51 @@ impl Run {
         })
     }
 
+    /// Everyone's room (`Interiors.tick`), the last thing in a tick.
+    pub fn interiors_stage(&mut self) -> Result<StageReport> {
+        if self.ran.last() != Some(&"social") {
+            crate::bail!("the interiors stage runs after the social stage of the same tick (ran: {:?})", self.ran);
+        }
+        let rep = self.interiors_alone()?;
+        self.ran.push("interiors");
+        Ok(rep)
+    }
+
+    /// The end of a whole tick: the clock moves on and, at the end of a day, the county is counted
+    /// (`Sim._record_day`) and the outcome decided if there is one.
+    pub fn day_stage(&mut self) -> Result<StageReport> {
+        if self.ran[..] != STAGES[..STAGES.len() - 1] {
+            crate::bail!("a whole tick runs every stage, in order (ran: {:?})", self.ran);
+        }
+        self.ran.clear();
+        let n0 = self.snap.meta.events.len();
+        day::close(self)?;
+        let events = self.snap.meta.events[n0..].to_vec();
+        Ok(StageReport { tick: self.snap.sim.tick, stage: "day", events, changes: vec![] })
+    }
+
+    /// Is there nothing left to run: nobody on either side, or the outcome known and
+    /// `run.stop_when_decided` set?
+    pub fn over(&self) -> Result<bool> {
+        day::over(self)
+    }
+
+    /// The interiors stage alone, on the state as it stands: for tests.
+    pub fn interiors_alone(&mut self) -> Result<StageReport> {
+        let (people, dead) = rooms::step(self)?;
+        let changes = [("moved", people), ("moved_dead", dead)]
+            .iter()
+            .filter(|x| x.1 > 0)
+            .map(|(k, v)| format!("interiors.{k}: {v}"))
+            .collect();
+        Ok(StageReport { tick: self.snap.sim.tick, stage: "interiors", events: vec![], changes })
+    }
+
+    /// The name of the room `p` is in, if they are inside and settled.
+    pub fn room_of(&mut self, p: usize) -> Result<Option<String>> {
+        rooms::room_of(self, p)
+    }
+
     fn social_run(
         &mut self,
         stage: &'static str,
@@ -945,8 +1009,8 @@ impl Run {
         self.b_tree = Some(crate::geo::kdtree::KdTree::new(pts));
     }
 
-    /// `n` ticks of the ported stages through `through` ("world" or "fields"), each closed as
-    /// a partial tick. Reports with nothing in them are left out.
+    /// `n` ticks through the stage `through`: whole ticks through "day", else each closed as a
+    /// partial one. Reports with nothing in them are left out.
     pub fn run_ticks(&mut self, n: i64, through: &str) -> Result<Vec<StageReport>> {
         let k = match STAGES.iter().position(|s| *s == through) {
             Some(k) => k,
@@ -997,8 +1061,15 @@ impl Run {
             if k >= 14 {
                 reps.push(self.social_stage()?);
             }
+            if k >= 15 {
+                reps.push(self.interiors_stage()?);
+            }
+            if k >= 16 {
+                reps.push(self.day_stage()?);
+            } else {
+                self.close_partial_tick();
+            }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
-            self.close_partial_tick();
         }
         Ok(out)
     }
