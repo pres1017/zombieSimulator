@@ -235,6 +235,7 @@ fn everything(v: View) -> Vec<String> {
         let path = v.path(p, 0).unwrap();
         say("path", p, format!("{path:?}"));
         say("path from", p, format!("{:?}", v.path(p, v.tick() / 2).unwrap()));
+        say("path now", p, format!("{:?}", v.path(p, v.tick()).unwrap()));
         say("about", p, format!("{:?}", v.about(What::Person, p, 0).unwrap()));
         say("known", p, format!("{:?}", v.known_to(p, 0).unwrap()));
         say("beliefs", p, format!("{:?}", v.beliefs(p).unwrap()));
@@ -251,6 +252,7 @@ fn everything(v: View) -> Vec<String> {
     }
     for b in (0..f.b_x.len() as i64).step_by(1201) {
         say("visits", b, format!("{:?}", v.visits(b, 0).unwrap()));
+        say("visits now", b, format!("{:?}", v.visits(b, v.tick()).unwrap()));
         say("house", b, format!("{:?}", v.about(What::Building, b, 0).unwrap()));
     }
     let (_, x, y, r) = f.towns().next().unwrap();
@@ -281,6 +283,62 @@ fn nothing_later_shows() {
     }
 }
 
+/// Asked from the view's own moment on, people (and the undead) are where they are then, not where
+/// the day began; asked from later than that, there is nothing to tell.
+fn from_this_moment(v: View) {
+    let (now, day) = (v.tick(), (v.tick() - 1).div_euclid(288) * 288);
+    let mut moved = 0;
+    for p in 0..whole().facts.people() as i64 {
+        let there = v.standing(p).unwrap().unwrap().place;
+        if whole().at(day).standing(p).unwrap().unwrap().place == there {
+            continue;
+        }
+        let path = v.path(p, now).unwrap();
+        assert_eq!(
+            path.iter().map(|s| (s.from, s.to, s.place)).collect::<Vec<_>>(),
+            [(now, None, there)],
+            "{p} at {now}"
+        );
+        if let Place::Building(b) = there {
+            let in_it = v.visits(b, now).unwrap();
+            assert!(in_it.iter().any(|x| (x.who, x.from, x.to) == (p, now, None)), "{p} in {b} at {now}");
+        }
+        let hh = i64::from(whole().facts.hh[p as usize]);
+        assert_eq!(v.together(p, p, now).unwrap().is_empty(), !v.standing(p).unwrap().unwrap().alive);
+        for later in [now + 1, now + 12, now + 300] {
+            assert!(v.path(p, later).unwrap().is_empty() && v.together(p, p, later).unwrap().is_empty());
+            assert!(v.apart(hh, later).unwrap().is_empty() && v.known_to(p, later).unwrap().is_empty());
+            assert!(v.visits(whole().facts.home[p as usize].into(), later).unwrap().is_empty());
+        }
+        moved += 1;
+        if moved == 150 {
+            break;
+        }
+    }
+    assert!(moved == 150, "only {moved} had moved by {now}");
+    for z in 0..v.frame().unwrap().unwrap().undead.len() as i64 {
+        let all = v.path_of_undead(z, 0).unwrap();
+        let last = v.path_of_undead(z, now).unwrap();
+        assert_eq!(last.iter().map(|s| (s.from, s.place)).collect::<Vec<_>>(), [(now, all.last().unwrap().place)]);
+        assert!(v.path_of_undead(z, now + 1).unwrap().is_empty());
+    }
+}
+
+/// The same, in the middle of a day, where one day meets the next, and in runs that end there.
+#[test]
+fn asked_from_the_moment_itself() {
+    for t in [100, 288, 400, 576, TICKS] {
+        from_this_moment(whole().at(t));
+    }
+    past().then.iter().filter(|h| h.end() >= 150).for_each(|h| from_this_moment(h.now()));
+    // at the very start there is only how it began
+    let v = whole().at(0);
+    for p in some_people(20) {
+        assert_eq!(v.path(p, 0).unwrap()[0].place, v.standing(p).unwrap().unwrap().place);
+        assert!(v.path(p, 1).unwrap().is_empty());
+    }
+}
+
 /// While a run is played its past is there up to the last tick, saved or not, and is the same.
 #[test]
 fn the_run_in_play_has_its_past() {
@@ -302,11 +360,18 @@ fn the_run_in_play_has_its_past() {
     assert!(everything(live.at(60)) == everything(whole().at(60)));
     // and a day played in one go, saved at other moments, is the same file as one stopped and
     // carried on halfway
-    for _ in 150..289 {
+    for _ in 150..288 {
         r.run_ticks(1, "day").unwrap();
         s.after_tick(&mut r).unwrap();
     }
+    let still_in_parts = s.history_of(&r).unwrap();
+    r.run_ticks(1, "day").unwrap();
     s.checkpoint(&mut r, None).unwrap();
+    let joined = s.history(s.head().unwrap()).unwrap();
+    for t in [100, 200, 288] {
+        from_this_moment(still_in_parts.at(t));
+        assert!(everything(still_in_parts.at(t)) == everything(joined.at(t)), "at {t}");
+    }
     let day = &s.head().unwrap().history[0];
     assert_eq!(day.whole, Some((0, 288)));
     assert!(fs::read(d.0.join("hist").join(&day.file)).unwrap() == past().day);

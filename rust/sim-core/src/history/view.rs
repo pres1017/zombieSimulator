@@ -308,11 +308,16 @@ impl<'h> View<'h> {
         &self.h.facts
     }
 
-    /// The parts that say everything of some of the ticks from `from` up to the view.
+    /// The parts that say everything of some of the ticks from `from` up to the view; none if
+    /// `from` is later than that. The one the view's own moment is in ([`View::part_at`]) is always
+    /// among them: asked from this very moment on, there is still how things stand.
     fn whole(&self, from: i64) -> impl Iterator<Item = (usize, i64, i64)> + 'h {
         let now = self.now;
+        let last = self.part_at(now).map(|x| x.0);
         let parts = self.h.parts.iter().enumerate();
-        parts.filter_map(move |(k, p)| p.0.whole.map(|w| (k, w.0, w.1))).filter(move |x| x.2 > from && x.1 < now)
+        parts
+            .filter_map(move |(k, p)| p.0.whole.map(|w| (k, w.0, w.1)))
+            .filter(move |x| from <= now && (x.2 > from && x.1 < now || Some(x.0) == last))
     }
 
     /// The part a moment is in: the one whose ticks lead up to it, or the first, at the start.
@@ -340,13 +345,6 @@ impl<'h> View<'h> {
                 } else {
                     out.push(r);
                 }
-            }
-        }
-        // (at the very start, or right where a part begins, no tick lies between)
-        if out.is_empty() {
-            if let Some((k, a, _)) = self.part_at(from) {
-                let r = self.h.ask(k, |r, _| pack::rows_of(r, dead, who as usize, a))?;
-                out.extend(r.and_then(|x| x.0).map(|r| Row { t: from as i32, ..r }));
             }
         }
         Ok(out)
@@ -707,7 +705,7 @@ impl<'h> View<'h> {
     pub fn members(&self, g: i64) -> Result<Vec<Membership>> {
         let mut out: Vec<Membership> = vec![];
         let mut end = None;
-        for (k, a, z) in self.whole(-1).chain(self.part_at(self.now).filter(|x| x.1 == self.now)) {
+        for (k, a, z) in self.whole(-1) {
             let Some(rows) = self.h.ask(k, |r, _| pack::groups(r))? else { continue };
             // as it stood when the record began, or began again
             if end != Some(a) {

@@ -263,11 +263,13 @@ Asked at 19:40 on day 3 (between two saves), the same questions say that Cristia
 
 ### Checks
 
-- `sim-core/tests/history.rs` (16), on two days of a bad outbreak in the small county, closed and opened again four times,
+- `sim-core/tests/history.rs` (17), on two days of a bad outbreak in the small county, closed and opened again four times,
   with where everyone really was written down beside it every few ticks:
   - everyone's place, state and group at 97 moments is what it really was; so are who was in a building and in a
     group, the undead at the end and who they had been;
   - every answer about an earlier moment is that of a run that got no further;
+  - asked from the moment itself on, people are where they are then, and asked from later than that there is no answer,
+    in the middle of a day and where two days meet, before and after a day's parts are joined;
   - the run is the same recorded, not recorded, or recorded from the middle on; a day played in one go is the same file as one
     interrupted;
   - whoever was awake on the same floor is named as a witness, and nobody who slept or was elsewhere;
