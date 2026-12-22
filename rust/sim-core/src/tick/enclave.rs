@@ -182,8 +182,8 @@ fn policy(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, t: &mut Tally
         return Ok(());
     }
     let (l, b) = (gr.leader as usize, gr.base_b);
-    if !at(r, l, b) {
-        return Ok(()); // nobody to decide anything
+    if !at(r, l, b) || gr.away_leader >= 0 {
+        return Ok(()); // nobody to decide anything: whoever minds the place keeps things as they are
     }
     let here: Vec<usize> = members.iter().copied().filter(|&m| at(r, m, b)).collect();
     let days = food_days(r, &members, b);
@@ -305,11 +305,12 @@ fn party_lead(r: &Run, l: usize, party: &[usize]) -> usize {
     decide::first_max(&sc)
 }
 
-/// Somebody grown and able stays with those who can't look after themselves.
+/// Somebody grown and able stays: with those who can't look after themselves, and to keep the
+/// place theirs (an enclave whose last member goes out with a party is no more).
 fn leaves_someone(r: &Run, here: &[usize], party: &[usize]) -> bool {
     let h = &r.snap.sim.H;
     let grown = |m: usize| h.age.data[m] >= 18 && !h.dependent.data[m] && h.mobile.data[m];
-    here.iter().all(|m| party.contains(m)) || here.iter().any(|&m| !party.contains(&m) && grown(m))
+    here.iter().any(|&m| !party.contains(&m) && grown(m))
 }
 
 /// The party leaves as a group of its own; whoever minds the place meanwhile isn't news.
@@ -504,15 +505,16 @@ fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[u
     let runner = decide::first_max(&cand);
     let bu = b as usize;
     let wb = &r.snap.sim.world.b;
-    let water = decide::has_water(r, bu) && !decide::has_water(r, to as usize);
+    // jugs, as many as one back carries
+    let kg = (decide::carry_kg(r, runner)? - decide::load_kg(r, runner)?).max(0.0);
+    let jugs = (kg / r.cfg.f("humans.carry.water_kg")?).min(40.0).floor();
+    let water = jugs >= 1.0 && decide::has_water(r, bu) && !decide::has_water(r, to as usize);
     let (kind, amount) = if wb.ammo.data[bu] >= 150.0 {
         ("ammo", 100.0)
     } else if wb.meds.data[bu] >= 8.0 {
         ("meds", 6.0)
     } else if water {
-        // jugs, as many as one back carries
-        let kg = (decide::carry_kg(r, runner)? - decide::load_kg(r, runner)?).max(0.0);
-        ("water", (kg / r.cfg.f("humans.carry.water_kg")?).min(40.0).floor())
+        ("water", jugs)
     } else {
         ("work", 0.0)
     };
@@ -578,7 +580,11 @@ fn plan_raid(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[us
         party.extend(src);
     }
     while party.len() > 2 && !leaves_someone(r, here, &party) {
-        party.pop();
+        // (whoever knows the way goes)
+        let last = party.len() - 1;
+        let guide = party.iter().filter(|&&m| w.known(r, m).contains(&tgt)).count() == 1
+            && w.known(r, party[last]).contains(&tgt);
+        party.remove(if guide { last - 1 } else { last });
     }
     if party.len() < 2 || !leaves_someone(r, here, &party) {
         return Ok(false);

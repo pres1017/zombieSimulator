@@ -123,7 +123,8 @@ fn gate(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, k: usize) -> Re
                 decide::join_group(r, w, gid, q)?;
             }
         }
-        let members: Vec<i64> = r.snap.sim.social.groups.0[k].1.members.clone();
+        // (by id: joining may have ended the group they were in, and moved the others up)
+        let members = w.gix.get(&gid).map_or(vec![], |&k| r.snap.sim.social.groups.0[k].1.members.clone());
         for m in members {
             if m != i as i64 {
                 crate::tick::undead::trust_adjust_x(r, i as i64, m, 0.3, "let me in", true)?;
@@ -499,14 +500,21 @@ fn trade(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, k: u
     } else {
         let need = 4.0 * (people.len() as f64 + 1.0);
         food = (surplus * 0.3).min(need * 4.0).min(days_fit(r, room_kg(r, p, b as i32)?, "food")?);
-        let s = &mut r.snap.sim;
-        s.world.b.food.data[b] = (ftf(s.world.b.food.data[b]) - food) as f32;
-        s.H.food.data[p] = (ftf(s.H.food.data[p]) + food) as f32;
-        adjust(r, pi, li, 1.5, "traded fairly")?;
-        adjust(r, li, pi, 1.0, "traded fairly")?;
-        "traded"
+        if food <= SCRAP {
+            // a deal, but nothing the runner could carry away: they keep what they brought
+            food = 0.0;
+            theirs = false;
+            "no_room"
+        } else {
+            let s = &mut r.snap.sim;
+            s.world.b.food.data[b] = (ftf(s.world.b.food.data[b]) - food) as f32;
+            s.H.food.data[p] = (ftf(s.H.food.data[p]) + food) as f32;
+            adjust(r, pi, li, 1.5, "traded fairly")?;
+            adjust(r, li, pi, 1.0, "traded fairly")?;
+            "traded"
+        }
     };
-    if outcome != "traded" {
+    if outcome == "robbed" || outcome == "turned_down" {
         mark_dry(r, w, p, b);
     }
     if theirs {

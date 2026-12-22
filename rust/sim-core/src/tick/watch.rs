@@ -360,6 +360,8 @@ fn at_people(
     let gate_m = r.cfg.f_opt("watch.gate_m", 250.0)?;
     let tpd = r.snap.sim.ticks_per_day;
     for j in idx.into_iter().map(|k| vis[k]) {
+        // (looked up again for each: a shot may have ended the victim's group and moved the others up)
+        let gk = group_idx(r, r.snap.sim.H.group.data[i]);
         {
             let h = &r.snap.sim.H;
             if j == i || !h.alive.data[j] || h.mode.data[j] != M_WALK {
@@ -481,7 +483,8 @@ fn stranger(
         halt(r, j);
         shun(r, j, b, tick + 30 * tpd);
     }
-    let members = r.snap.sim.social.groups.0[gk].1.members.clone();
+    // (by id: the one shot may have been the last of a group listed before this one)
+    let members = group_idx(r, gid as i32).map_or(vec![], |k| r.snap.sim.social.groups.0[k].1.members.clone());
     for m in members {
         let m = m as usize;
         if m != i && r.snap.sim.H.alive.data[m] && r.snap.sim.H.compassion.data[m] >= 7.0 {

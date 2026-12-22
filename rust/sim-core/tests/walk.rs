@@ -695,6 +695,35 @@ fn an_enclave_gate() {
     assert!(shun.iter().any(|x| x.0 == i64::from(b) && x.1 == i64::MAX), "the gate doesn't stay shut to them");
     assert!(s.intents.shut_out.0.iter().any(|x| x.0 == stranger as i64));
     resumes_exactly(&s1, &native, 0);
+    // let in with something to give: the last of another group (listed before this one) joins,
+    // that group ends, and it is these members they think better of
+    {
+        let mut s3 = s1.clone();
+        s3.sim.H.food.data[stranger] = 20.0;
+        s3.sim.H.group.data[stranger] = 9999;
+        let mut own = s3.sim.social.groups.0.iter().find(|x| x.0 == gid).unwrap().1.clone();
+        (own.gid, own.leader, own.members, own.kind) = (9999, stranger as i64, vec![stranger as i64], "band".into());
+        own.base_b = -1;
+        let at = s3.sim.social.groups.0.iter().position(|x| x.0 == gid).unwrap();
+        s3.sim.social.groups.0.truncate(at + 1);
+        s3.sim.social.groups.0.insert(0, (9999, own));
+        let left: Vec<i64> = s3.sim.social.groups.0.iter().map(|x| x.0).collect();
+        for g in &mut s3.sim.H.group.data {
+            if !left.contains(&i64::from(*g)) {
+                *g = -1;
+            }
+        }
+        let mut r = attached(s3, &native);
+        let before: Vec<f64> = members.iter().map(|&m| r.trust(stranger, m as usize)).collect();
+        let reps = r.run_ticks(1, "walk").unwrap();
+        let e = events(&reps, "gate").into_iter().find(|e| e["a"].as_i64() == Some(stranger as i64)).expect("no gate");
+        assert_eq!(e["ok"], true);
+        assert_eq!(i64::from(r.sim().H.group.data[stranger]), gid);
+        assert!(r.sim().social.groups.0.iter().all(|x| x.0 != 9999), "a group of nobody");
+        for (&m, t) in members.iter().zip(before) {
+            assert!(r.trust(stranger, m as usize) > t, "{m} let them in and gets no thanks");
+        }
+    }
     if let Some(q) = relative {
         let mut s2 = snap.clone();
         send(&mut s2, q, b);

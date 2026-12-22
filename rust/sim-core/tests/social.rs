@@ -703,6 +703,100 @@ fn a_raid_there_and_back() {
     assert!(state(&mut r) == state(&mut r2), "resumed on the road: a different raid");
 }
 
+/// Plan a raid, a day at a time, till a party is out.
+fn send_a_raid(r: &mut Run) {
+    for d in 0..20 {
+        edit(r, |s| tick_to(s, DAY11 + d * 288));
+        r.social_daily_alone().unwrap();
+        if !no_party(r) {
+            return;
+        }
+    }
+    panic!("no raid in twenty days");
+}
+
+/// Eight people, every one of them fit to go: one stays. The enclave is the same enclave at the
+/// same place while the party is out and after they are all home.
+#[test]
+fn someone_always_stays_home() {
+    let (mut r, native, [a, _], [pa, _]) = two_enclaves(&[]);
+    let gid = enclave_at(&r, a).gid;
+    edit(&mut r, |s| {
+        // (half of them have moved out)
+        let elsewhere = (0..s.sim.world.n_b as usize).find(|&q| s.sim.world.b.r#type.data[q] == 0).unwrap();
+        for &p in &pa[8..] {
+            put_in(s, p, elsewhere);
+            s.sim.H.group.data[p] = -1;
+        }
+        let g = &mut s.sim.social.groups.0.iter_mut().find(|x| x.0 == gid).unwrap().1;
+        g.members.retain(|&m| pa[..8].contains(&(m as usize)));
+    });
+    send_a_raid(&mut r);
+    groups_agree(&r);
+    let home = enclave_at(&r, a);
+    assert_eq!((home.gid, home.members.len()), (gid, 1));
+    let ends = events(&go_on(&mut r, &native, 300, no_party), "raid_end");
+    assert_eq!((ends.len(), ends[0]["outcome"].as_str()), (1, Some("home")));
+    assert!(ends[0].get("home_gone").is_none());
+    let home = enclave_at(&r, a);
+    let mut back: Vec<usize> = home.members.iter().map(|&m| m as usize).filter(|m| pa.contains(m)).collect();
+    back.sort_unstable();
+    let mut all = pa[..8].to_vec();
+    all.sort_unstable();
+    assert_eq!((home.gid, home.leader, back), (gid, pa[0] as i64, all));
+}
+
+/// The leader is out with a raid over several mornings, with everything ripe for another party,
+/// a trade, and shorter rations: whoever minds the place decides none of it, and the leader
+/// leads again on coming home.
+#[test]
+fn nobody_rules_for_a_leader_who_is_out() {
+    let sets = ["scarcity.enabled=true", "social.clearing=true", "social.raid_gap_days=0", "scarcity.theft_base=0"];
+    let (mut r, native, [a, b], [pa, pb]) = two_enclaves(&sets);
+    edit(&mut r, |s| {
+        for &p in &pa {
+            let h = &mut s.sim.H;
+            (h.nerve.data[p], h.violence.data[p], h.compassion.data[p]) = (9.0, 6.0, 0.0);
+            (h.gun.data[p], h.ammo.data[p]) = (3, 60);
+        }
+        // the others are bare-handed and few by the time anyone gets there
+        pb.iter().for_each(|&p| s.sim.H.nerve.data[p] = 1.0);
+    });
+    send_a_raid(&mut r);
+    let before = enclave_at(&r, a);
+    assert_eq!(before.away_leader, pa[0] as i64);
+    let (x, y) = (r.sim().world.b.x.data[a], r.sim().world.b.y.data[a]);
+    let t0 = r.sim().tick;
+    let mut later = Run::new(r.snapshot().clone()).unwrap();
+    let mut reps = vec![];
+    for d in 1..6 {
+        edit(&mut later, |s| {
+            tick_to(s, t0 + d * 288);
+            if d == 1 {
+                (0..15).for_each(|k| {
+                    spawn(s, x + 400.0, y + k as f32);
+                });
+            }
+            s.sim.world.b.food.data[a] = 1.0;
+        });
+        reps.push(later.social_daily_alone().unwrap());
+        groups_agree(&later);
+    }
+    for k in ["raid_planned", "clear_planned", "errand", "rations", "cast_out", "split", "vote", "gate_policy"] {
+        let of_them: Vec<_> = events(&reps, k).into_iter().filter(|e| e["bld"].as_u64() != Some(b as u64)).collect();
+        assert!(of_them.is_empty(), "{of_them:?}");
+    }
+    let now = enclave_at(&later, a);
+    assert_eq!((now.away_leader, now.leader, now.ration), (before.away_leader, before.leader, before.ration));
+    // and home again
+    go_on(&mut r, &native, 300, no_party);
+    let home = enclave_at(&r, a);
+    assert!(home.away_leader == -1);
+    if r.sim().H.alive.data[pa[0]] {
+        assert_eq!(home.leader, pa[0] as i64);
+    }
+}
+
 /// Met at the door by steady people with guns: the raiders break or are killed, nothing is
 /// taken, and a party with nobody left ends once all the same.
 #[test]
@@ -794,7 +888,8 @@ fn a_clearing_party_goes_for_what_it_can_see() {
 /// shelves, and food comes back. The runner joins nobody.
 #[test]
 fn trade_goods_are_carried() {
-    for (deal, stock) in [(true, 60_000.0f32), (false, 100.0)] {
+    // (a deal, with a runner who can't carry another bag: no deal)
+    for (deal, stock, full) in [(true, 60_000.0f32, false), (false, 100.0, false), (false, 60_000.0, true)] {
         let (mut r, native, [a, b], [pa, pb]) = two_enclaves(&["social.raid_food_days_threshold=0"]);
         edit(&mut r, |s| {
             s.sim.H.compassion.data[pa[0]] = 8.0;
@@ -804,7 +899,13 @@ fn trade_goods_are_carried() {
             set_trust(s, pb[0], pa[1], 10.0);
             // (the one who goes is the best talker)
             s.sim.H.sociability.data[pa[1]] = 10.0;
+            if full {
+                s.sim.H.food.data[pa[1]] = 100.0;
+                s.sim.V.fuel.data.iter_mut().for_each(|f| *f = 0.0); // on foot
+            }
         });
+        let (pack, sold) = (r.sim().H.food.data[pa[1]], r.sim().world.b.food.data[b]);
+        let trust = r.trust(pb[0], pa[1]);
         let rep = r.social_daily_alone().unwrap();
         let ev = events(&[rep], "errand");
         assert_eq!((ev.len(), ev[0]["what"].as_str(), ev[0]["to"].as_u64()), (1, Some("trade"), Some(b as u64)));
@@ -819,6 +920,12 @@ fn trade_goods_are_carried() {
             assert_eq!(got, "traded");
             assert_eq!((s.world.b.meds.data[a], s.world.b.meds.data[b]), (4.0, 6.0));
             assert!(s.world.b.food.data[a] > shelf - 20.0 + 10.0, "nothing came back");
+        } else if full {
+            assert_eq!(got, "no_room");
+            assert_eq!((s.world.b.meds.data[a], s.world.b.meds.data[b]), (10.0, 0.0), "gave it away for nothing");
+            assert!(r.trust(pb[0], pa[1]) <= trust && s.H.food.data[pa[1]] <= pack);
+            assert!(sold - s.world.b.food.data[b] < 40.0, "food gone from the seller");
+        // (they eat)
         } else {
             assert_eq!(got, "turned_down");
             assert_eq!((s.world.b.meds.data[a], s.world.b.meds.data[b]), (10.0, 0.0));

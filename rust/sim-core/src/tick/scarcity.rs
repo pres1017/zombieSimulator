@@ -50,8 +50,8 @@ fn group_day(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, t: &mut Ta
     let l = gr.leader as usize;
     let members = alive_members(r, gr);
     let b = place(r, gr);
-    if members.len() < 4 || b < 0 {
-        return Ok(());
+    if members.len() < 4 || b < 0 || gr.away_leader >= 0 {
+        return Ok(()); // (a leader out with a party: the food is shared as they left it)
     }
     let here: Vec<usize> = members.iter().copied().filter(|&m| at(r, m, b)).collect();
     if here.len() < 4 || !here.contains(&l) {
