@@ -566,6 +566,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
         reanimate: vec![],
         drowned_this_tick: vec![],
         seen_scratch_turn: None,
+        radio_batt: None,
         curve: vec![],
         z_cnt3: nd(ncell, 0.0),
         z_cnt1: nd(ncell, 0.0),

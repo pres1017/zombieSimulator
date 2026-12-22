@@ -1,8 +1,8 @@
 //! What arriving sets off (`Sim.arrive_at_building` after the door): an enclave's gate, an
 //! errand's stop (`Intents.arrived`), scavenging (`Sim._loot`), medicine taken where someone
-//! went for treatment. The fights a raid ends in (`Social.resolve_raid`, `resolve_clearing`,
-//! `raid_returned`) and wound care (`Sim._treat_here`) wait for combat and wounds: counted as
-//! deferred work.
+//! went for treatment, and the care itself (`Sim._treat_here`). The fights a raid ends in
+//! (`Social.resolve_raid`, `resolve_clearing`, `raid_returned`) wait for the social stage: counted
+//! as deferred work.
 
 use super::{left_out, owe, Tally, FOR_GOOD};
 use crate::error::Result;
@@ -129,10 +129,11 @@ fn gate(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, k: usize) -> Re
 }
 
 /// After the door: the errand's stop, or what they came for. False if nothing more of the
-/// arrival happens (a raid reaching its target: the fight is the whole of it).
+/// arrival happens (a raid reaching its target: the fight is the whole of it; or a patient who
+/// died of the amputation).
 pub(super) fn effects(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &mut Tally) -> Result<bool> {
     let mut a = r.snap.sim.H.action.data[p];
-    if errand_arrived(r, w, p, b, t)? {
+    if errand_arrived(r, w, g, p, b, t)? {
         a = -1;
     }
     match a {
@@ -141,7 +142,13 @@ pub(super) fn effects(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b
             t.scavenged += 1;
         }
         A_SEEK_MEDICAL => {
-            r.defer_note("walk.treat", 1, "wound care is ported with wounds");
+            let mut lent = Some(std::mem::take(w));
+            let res = crate::tick::needs::treat_here(r, g, &mut lent, p, b);
+            *w = lent.unwrap_or_default();
+            res?;
+            if !r.snap.sim.H.alive.data[p] {
+                return Ok(false); // under the saw
+            }
             loot(r, w, g, p, b as usize, true)?;
         }
         A_RAID => {
@@ -359,7 +366,7 @@ fn eat_drink(r: &mut Run, p: usize) {
 /// `Intents.arrived` for the errands residents open (food and water runs): collect at the
 /// source (on to another if it was bare), hand it over at the base. True if the errand
 /// handled the arrival (no ordinary looting).
-fn errand_arrived(r: &mut Run, w: &mut World, p: usize, b: i32, t: &mut Tally) -> Result<bool> {
+fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &mut Tally) -> Result<bool> {
     let Some(k) = r.snap.sim.intents.of.0.iter().position(|(q, _)| *q == p as i64) else { return Ok(false) };
     let (stage, src, base, what, tries) = {
         let e = &r.snap.sim.intents.of.0[k].1;
@@ -388,14 +395,14 @@ fn errand_arrived(r: &mut Run, w: &mut World, p: usize, b: i32, t: &mut Tally) -
             if nxt >= 0 && i64::from(nxt) != base {
                 r.snap.sim.intents.of.0[k].1.src = i64::from(nxt);
                 r.snap.sim.H.target_b.data[p] = nxt;
-                go(r, w, p, nxt)?;
+                go(r, w, g, p, nxt)?;
                 t.errand_on += 1;
                 return Ok(true);
             }
         }
         r.snap.sim.intents.of.0[k].1.stage = "back".into();
         r.snap.sim.H.target_b.data[p] = base as i32;
-        go(r, w, p, base as i32)?;
+        go(r, w, g, p, base as i32)?;
         t.errand_back += 1;
         return Ok(true);
     }
@@ -411,9 +418,9 @@ fn errand_arrived(r: &mut Run, w: &mut World, p: usize, b: i32, t: &mut Tally) -
 }
 
 /// `Actions.travel` from the stop (a pending trip, as decisions start one).
-fn go(r: &mut Run, w: &mut World, p: usize, b: i32) -> Result<()> {
+fn go(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32) -> Result<()> {
     let mut dt = decide::Tally::default();
-    decide::travel_x(r, w, p, decide::Dest::B(b), true, false, false, &mut dt)?;
+    decide::travel_x(r, w, g, p, decide::Dest::B(b), true, false, false, &mut dt)?;
     if r.snap.sim.H.action.data[p] != A_ERRAND {
         r.snap.sim.H.action.data[p] = A_ERRAND;
     }

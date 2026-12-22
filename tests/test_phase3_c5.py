@@ -1,11 +1,11 @@
-"""Phase 3 C5.1 and C5.2: deaths, turning and encounters in Rust (`zsim step --through turning`)
+"""Phase 3 C5.1 to C5.3: deaths, turning and encounters in Rust (`zsim step --through turning`)
 as the command line runs them: patient zero turns in the emergency room at the time the start
 set, is logged as dead (turned) and rises there as one of the undead, those in the hospital see
 it, and those on its floor fight it from the next tick (the encounters stage); a run resumed
 from a save midway is the same. Encounters and the watch: rust/sim-core/tests/encounters.rs. The scenarios (a bite at home, someone ready to put it
 down, locked away, the killed get up, death lets go of a car, a partner and a group, a wound,
 a turn in a car, bites through whole ticks) are Rust tests: rust/sim-core/tests/turning.rs;
-crash deaths and injuries: rust/sim-core/tests/traffic.rs.
+those who got out, hunger, thirst and the 06:00 upkeep: rust/sim-core/tests/needs.rs; crash deaths and injuries: rust/sim-core/tests/traffic.rs.
 
 Needs the zsim binary (cargo build --release in rust/); skips without it unless ZSIM_REQUIRED=1.
 """
@@ -31,9 +31,9 @@ def outbreak(zsim, tmp_path_factory):
     return d / "pz.zsfx"
 
 
-def step(zsim, src, ticks, out, quiet=True) -> dict:
+def step(zsim, src, ticks, out, quiet=True, through="turning") -> dict:
     q = ["--quiet"] if quiet else []
-    return json.loads(go(zsim, "step", src, "--ticks", ticks, "--through", "turning", *q, "-o", out))
+    return json.loads(go(zsim, "step", src, "--ticks", ticks, "--through", through, *q, "-o", out))
 
 
 def test_patient_zero_turns_and_rises(zsim, outbreak, tmp_path):
@@ -75,3 +75,20 @@ def test_the_emergency_room_fights_it(zsim, outbreak, tmp_path):
     assert any(any(row[0] == z for row in e["z"]) for e in fights)
     s = load(tmp_path / "a.zsfx")
     assert not s.scratch_used.any()
+
+
+def test_a_morning_of_needs(zsim, tmp_path):
+    """05:00 to 06:15 through every ported stage: breakfast and the 06:00 upkeep happen once, and
+    a run resumed from a save just before 06:00 is the same."""
+    go(zsim, "start", "--config", "configs/small.yaml", "--set", "run.start_hour=5",
+       "-o", tmp_path / "s.zsfx", "--native", tmp_path / "s.native.zsfx")
+    out = step(zsim, tmp_path / "s.zsfx", 15, tmp_path / "one.zsfx", quiet=False, through="needs")
+    assert {"evacuation", "needs"} <= set(out["stage_s"])
+    sup = [e for e in map(json.loads, out["events"]) if e["k"] == "supply"]
+    assert [e["t"] for e in sup] == [12]
+    s = load(tmp_path / "one.zsfx")
+    assert (s.H.hunger[s.H.alive] >= 0).all() and s.H.hunger[s.H.alive].max() < 1.0
+    step(zsim, tmp_path / "s.zsfx", 11, tmp_path / "two.zsfx", through="needs")
+    shutil.copy(tmp_path / "s.native.zsfx", tmp_path / "two.native.zsfx")
+    step(zsim, tmp_path / "two.zsfx", 4, tmp_path / "three.zsfx", through="needs")
+    assert same(tmp_path / "one.zsfx", tmp_path / "three.zsfx")

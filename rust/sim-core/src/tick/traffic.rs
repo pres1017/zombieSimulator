@@ -50,6 +50,13 @@ const BURN_IDLE_H: [f32; 3] = [0.8, 1.1, 2.5];
 const CAR_LEN: f64 = 7.5;
 const FLOW_PER_LANE_TICK: i32 = 140;
 const MAX_NODES: usize = 4000;
+/// an ordinary driver fills up below this share of a tank
+const LOW_TANK: f64 = 0.25;
+/// ticks (two hours) an ordinary party sits in a car going nowhere before they walk
+const GIVE_UP: i32 = 24;
+const B_GAS: i8 = 17;
+/// cars a tick each road of a gridlocked ring lets through (one every ten seconds)
+const TURNS: usize = 30;
 /// edges a car may cross in one tick (a guard; time runs out long before)
 const MAX_HOPS: usize = 64;
 
@@ -79,6 +86,10 @@ pub(crate) struct Tally {
     crash_injuries: u64,
     out_of_fuel: u64,
     siphoned: u64,
+    filled_up: u64,
+    pulled_over: u64,
+    gridlocks: u64,
+    turned_around: u64,
     offroad_rejoined: u64,
     /// what arrivals and exits set off, as the walk stage counts it
     on_arrival: walk::Tally,
@@ -111,6 +122,10 @@ impl Tally {
         put("crash_injuries", self.crash_injuries);
         put("out_of_fuel", self.out_of_fuel);
         put("siphoned", self.siphoned);
+        put("filled_up", self.filled_up);
+        put("pulled_over", self.pulled_over);
+        put("gridlocks", self.gridlocks);
+        put("turned_around", self.turned_around);
         put("offroad_rejoined", self.offroad_rejoined);
         for c in self.on_arrival.changes() {
             out.push(c.replacen("walk.", "traffic.arrival.", 1));
@@ -631,6 +646,7 @@ fn step(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<()
             }
         }
     }
+    gridlock(r, ix, dt, t);
     // idling, fuel, positions (in id order: who runs dry first is logged first)
     let act: Vec<usize> = r.snap.sim.traffic.active.0.iter().map(|&v| v as usize).collect();
     for v in act {
@@ -647,8 +663,186 @@ fn step(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<()
             }
         }
         ix.place_riders(r, v);
+        if going_nowhere(r, ix, v) {
+            pull_over(r, g, ix, v, t)?;
+        }
     }
     Ok(())
+}
+
+/// Full roads in a ring, each front car waiting for room on the next: nobody can ever move, and
+/// the jam behind them grows for days. Drivers inch round it instead: the front car of every
+/// road in the ring moves on at the same moment, a few cars a tick, until one of them wants out
+/// of the ring (the ordinary step takes it from there). Capacities and flow are untouched.
+fn gridlock(r: &mut Run, ix: &mut Ix, dt: f64, t: &mut Tally) {
+    let next = |r: &Run, ix: &Ix, e: i64| -> Option<i64> {
+        let s = &r.snap.sim;
+        let q = &s.traffic.q.0[*ix.q.get(&e)?].1;
+        if q.is_empty() || (q.len() as i64) < i64::from(s.traffic.cap.data[e as usize]) {
+            return None;
+        }
+        let v = q[0] as usize;
+        if s.V.state.data[v] != V_MOVING || dry(r, v) || s.traffic.roadblock.data[e as usize] {
+            return None;
+        }
+        let n = *s.V.route.0[*ix.route.get(&(v as i64))?].1.front()?;
+        (!s.traffic.blocked.data[n as usize]).then_some(n)
+    };
+    let mut full: Vec<i64> = r.snap.sim.traffic.q.0.iter().map(|x| x.0).collect();
+    full.sort_unstable();
+    let ahead: BTreeMap<i64, i64> = full.into_iter().filter_map(|e| next(r, ix, e).map(|n| (e, n))).collect();
+    let mut done: HashSet<i64> = HashSet::new();
+    for &start in ahead.keys() {
+        let mut way = vec![];
+        let mut e = start;
+        while done.insert(e) {
+            way.push(e);
+            match ahead.get(&e) {
+                Some(&n) => e = n,
+                None => break,
+            }
+        }
+        // (a ring closes on this walk; anything else ends at a road already looked at)
+        let Some(k) = way.iter().position(|&x| x == e).filter(|&k| ahead.get(way.last().unwrap()) == Some(&way[k]))
+        else {
+            continue;
+        };
+        let ring = &way[k..];
+        // (a turn is a car through each junction of the ring: it counts in the road's flow)
+        let flows = |r: &Run, e: i64| {
+            let s = &r.snap.sim;
+            let lanes = i32::from(s.world.e_lanes.data[e as usize]);
+            s.traffic.flow_used.data[e as usize] < FLOW_PER_LANE_TICK * lanes
+        };
+        let mut turns = 0;
+        while turns < TURNS
+            && ring.iter().all(|&e| flows(r, e))
+            && ring.iter().all(|&e| next(r, ix, e) == ahead.get(&e).copied())
+        {
+            let fronts: Vec<(usize, i64)> =
+                ring.iter().map(|&e| (ix.q(r, e).pop_front().expect("a full road") as usize, ahead[&e])).collect();
+            for &e in ring {
+                r.snap.sim.traffic.flow_used.data[e as usize] += 1;
+                let cars: Vec<usize> = ix.q(r, e).iter().map(|&v| v as usize).collect();
+                let mut room = ftf(r.snap.sim.world.e_len.data[e as usize]);
+                for v in cars {
+                    let off = &mut r.snap.sim.V.off.data[v];
+                    *off = off.max((ftf(*off) + CAR_LEN).min(room) as f32);
+                    room = ftf(*off) - CAR_LEN;
+                }
+            }
+            for (v, n) in fronts {
+                ix.route(r, v).pop_front();
+                let len = ftf(r.snap.sim.world.e_len.data[n as usize]);
+                let back = ix.q(r, n).back().map(|&b| b as usize);
+                let off = back.map_or(len, |b| ftf(r.snap.sim.V.off.data[b]) - CAR_LEN).max(0.0);
+                ix.q(r, n).push_back(v as i64);
+                let vv = &mut r.snap.sim.V;
+                vv.edge.data[v] = n as i32;
+                vv.off.data[v] = off as f32;
+            }
+            turns += 1;
+        }
+        if turns == 0 {
+            continue;
+        }
+        t.gridlocks += 1;
+        let crept = CAR_LEN * turns as f64;
+        for &e in ring {
+            let cars: Vec<usize> = ix.q(r, e).iter().map(|&v| v as usize).collect();
+            let vv = &mut r.snap.sim.V;
+            for v in cars.into_iter().filter(|&v| vv.state.data[v] == V_MOVING && !vv.horn.data[v]) {
+                vv.speed.data[v] = vv.speed.data[v].max((crept / dt) as f32);
+                if crept >= 30.0 {
+                    vv.stuck.data[v] = 0;
+                }
+            }
+        }
+    }
+}
+
+/// An ordinary driver who finds the way ahead closed by a wreck goes round it, if there is a
+/// way round (those who know of the dead think about it: `A_WAIT_CAR` and the rest). Looked for
+/// when they reach it and once an hour after that.
+fn go_round(r: &mut Run, ix: &Ix, v: usize, t: &mut Tally) -> Result<bool> {
+    let vv = &r.snap.sim.V;
+    if vv.stuck.data[v] % 12 != 0 || ix.occ(r, v).iter().any(|&p| r.snap.sim.H.aware.data[p]) {
+        return Ok(false);
+    }
+    let (b, x) = (vv.dest_b.data[v], vv.dest_exit.data[v]);
+    let round = reroute(r, v, b, x)?;
+    t.turned_around += u64::from(round);
+    Ok(round)
+}
+
+/// An ordinary party's car with an empty tank, or two hours at the back of a wreck. Someone who
+/// knows of the dead decides about the car themselves (`A_ABANDON_CAR`); nobody else ever would,
+/// and one dead engine then shut its road for good, with the drivers behind it at the wheel for
+/// days. (A jam alone clears by itself, and nobody walks away from it.)
+fn going_nowhere(r: &Run, ix: &Ix, v: usize) -> bool {
+    let s = &r.snap.sim;
+    if s.V.state.data[v] != V_MOVING {
+        return false;
+    }
+    let behind_a_wreck = || {
+        s.V.stuck.data[v] >= GIVE_UP
+            && s.V.dest_exit.data[v] < 0
+            && ix
+                .route
+                .get(&(v as i64))
+                .and_then(|&k| s.V.route.0[k].1.front())
+                .is_some_and(|&e| s.traffic.blocked.data[e as usize])
+    };
+    if !dry(r, v) && !behind_a_wreck() {
+        return false;
+    }
+    let occ = ix.occ(r, v);
+    !occ.is_empty() && occ.iter().all(|&p| !s.H.aware.data[p])
+}
+
+/// They push the car onto the shoulder, out of the lane, and go on to where they were going on
+/// foot, the party behind the driver.
+fn pull_over(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, t: &mut Tally) -> Result<()> {
+    let party = ix.occ(r, v);
+    let e = i64::from(r.snap.sim.V.edge.data[v]);
+    if e >= 0 {
+        unqueue(r, ix, v, e);
+        r.snap.sim.V.edge.data[v] = -1;
+    }
+    for &p in &party {
+        super::decide::leave_vehicle(r, g, p, v)?;
+    }
+    ix.reindex_occ(r);
+    r.snap.sim.V.engine.data[v] = false;
+    on_foot(r, &party)?;
+    // (the walk stage lets go of followers while their leader is in a car: take them up again)
+    let lead = party[0];
+    let s = &mut r.snap.sim;
+    s.actions.tow.data[lead] = -1;
+    for &p in &party {
+        s.H.moving.data[p] = true;
+        s.H.path.0.retain(|(k, _)| *k != p as i64);
+        if p != lead {
+            s.actions.tow.data[p] = lead as i32;
+        }
+    }
+    t.pulled_over += 1;
+    Ok(())
+}
+
+/// An ordinary driver who parks low on fuel stopped for some on the way, while a station still
+/// has power for its pumps.
+fn fill_up(r: &mut Run, driver: Option<usize>, v: usize, t: &mut Tally) {
+    let s = &mut r.snap.sim;
+    let tank = crate::start::systems::TANK[kind_ix(s.V.kind.data[v])];
+    let ordinary = driver.is_some_and(|p| !s.H.aware.data[p]);
+    if !ordinary || ftf(s.V.fuel.data[v]) >= LOW_TANK * tank {
+        return;
+    }
+    if s.world.b.r#type.data.iter().zip(&s.util.b_power.data).any(|(&k, &on)| k == B_GAS && on) {
+        s.V.fuel.data[v] = tank as f32;
+        t.filled_up += 1;
+    }
 }
 
 /// The car on its edge stands where its offset puts it (an off-road car keeps its own place).
@@ -705,6 +899,10 @@ fn enter_network(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, t: &mut 
         return Ok(());
     }
     if ix.route_is_empty(r, v) {
+        return end_of_route(r, g, ix, v, -1, t);
+    }
+    let e = ix.route(r, v)[0];
+    if r.snap.sim.traffic.blocked.data[e as usize] && go_round(r, ix, v, t)? && ix.route_is_empty(r, v) {
         return end_of_route(r, g, ix, v, -1, t);
     }
     let e = ix.route(r, v)[0];
@@ -821,7 +1019,14 @@ fn hop(
         end_of_route(r, g, ix, v, e, t)?;
         return Ok(None);
     }
-    let nxt = ix.route(r, v)[0];
+    let mut nxt = ix.route(r, v)[0];
+    if r.snap.sim.traffic.blocked.data[nxt as usize] && go_round(r, ix, v, t)? {
+        if ix.route_is_empty(r, v) {
+            end_of_route(r, g, ix, v, e, t)?;
+            return Ok(None);
+        }
+        nxt = ix.route(r, v)[0];
+    }
     let nu = nxt as usize;
     let s = &r.snap.sim;
     let lanes = i32::from(s.world.e_lanes.data[eu]);
@@ -896,6 +1101,7 @@ fn arrive(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, e: i64, t: &mut
     ix.world(r)?;
     ix.park(r, b, v);
     let occ = ix.pop_occ(r, v);
+    fill_up(r, occ.first().copied(), v, t);
     set_active(r, v, false);
     t.parked += 1;
     let riders: Vec<usize> =

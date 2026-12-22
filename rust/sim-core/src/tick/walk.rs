@@ -94,6 +94,7 @@ pub(crate) struct Tally {
     boats: u64,
     no_boat: u64,
     no_way: u64,
+    lifts: u64,
     followers_in: u64,
     followers_released: u64,
     turned_from_door: u64,
@@ -132,6 +133,7 @@ impl Tally {
         put("boats", self.boats);
         put("no_boat", self.no_boat);
         put("no_way", self.no_way);
+        put("lifts", self.lifts);
         put("followers_in", self.followers_in);
         put("followers_released", self.followers_released);
         put("turned_from_door", self.turned_from_door);
@@ -184,6 +186,12 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
             continue;
         }
         if !r.snap.sim.H.path.0.iter().any(|(k, _)| *k == p as i64) && !plan(r, w, p, t)? {
+            let (tb, ordinary) = (r.snap.sim.H.target_b.data[p], ordinary_trip(r, p));
+            if ordinary && tb >= 0 && !r.snap.sim.H.moving.data[p] {
+                r.snap.sim.actions.commute.data[p] = false;
+                move_in(r, w, g, p, tb, 0)?;
+                t.lifts += 1;
+            }
             continue;
         }
         walk.push(p);
@@ -270,6 +278,11 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
     Ok(())
 }
 
+/// On an ordinary trip (work, school, home) and unaware: nothing to rethink on the way.
+fn ordinary_trip(r: &Run, p: usize) -> bool {
+    r.snap.sim.actions.commute.data[p] && !r.snap.sim.H.aware.data[p]
+}
+
 /// The dead counted in the 100 m cell holding (x, y) at the last recount (`sim.z_cnt1`).
 fn horde_count(r: &Run, x: f64, y: f64) -> f64 {
     let s = &r.snap.sim;
@@ -296,6 +309,12 @@ fn plan(r: &mut Run, w: &mut World, p: usize, t: &mut Tally) -> Result<bool> {
     let res = route(r, &mut nv, x0, y0, tx, ty, tb, act, ksr);
     r.nav = Some(nv);
     let Some((pts, boat_idx)) = res? else {
+        if tb >= 0 && ordinary_trip(r, p) {
+            // an ordinary trip home: someone gives them a lift round the water (they never think
+            // again, not knowing of anything, and stood there for good)
+            r.snap.sim.H.moving.data[p] = false;
+            return Ok(false);
+        }
         // no way there on foot (water between, no road around it): they stop and think again,
         // and keep away from that place for a day
         let tick = r.snap.sim.tick;
@@ -567,7 +586,7 @@ fn slowest(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
 }
 
 /// `Intents.owe`: `debtor` owes `creditor` (family doesn't keep score).
-fn owe(r: &mut Run, debtor: usize, creditor: usize, why: &str) {
+pub(super) fn owe(r: &mut Run, debtor: usize, creditor: usize, why: &str) {
     let tick = r.snap.sim.tick;
     let h = &r.snap.sim.H;
     if debtor == creditor || h.hh.data[debtor] == h.hh.data[creditor] {
@@ -1124,7 +1143,7 @@ pub(super) fn escape(r: &mut Run, w: &mut World, p: usize, name: &str, party: &[
 }
 
 /// `heapq.heappush` on Python tuples (int, str, int, int), compared field by field.
-fn heappush(q: &mut Vec<(i64, String, i64, i64)>, item: (i64, String, i64, i64)) {
+pub(super) fn heappush(q: &mut Vec<(i64, String, i64, i64)>, item: (i64, String, i64, i64)) {
     q.push(item);
     let mut pos = q.len() - 1;
     while pos > 0 {

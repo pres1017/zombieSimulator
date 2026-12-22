@@ -21,7 +21,7 @@ const J_FACTORY: i8 = 11;
 const J_FIREFIGHTER: i8 = 18;
 
 /// Python's `TANK` (litres) by vehicle kind.
-const TANK: [f64; 3] = [45.0, 70.0, 450.0];
+pub(crate) const TANK: [f64; 3] = [45.0, 70.0, 450.0];
 /// `sight.FLOOR_M`
 const FLOOR_M: f64 = 3.2;
 

@@ -1,12 +1,13 @@
 //! C5 smoke run on a real start (e.g. Navarro): bites N residents across the county (every
 //! k-th one aged 16 or over, at home or anywhere), due to turn over the first T ticks, looses Z
 //! of the dead in the streets (beside every k-th house, the alert raised), runs every ported
-//! stage through `turning` for T ticks, and checks after each tick that the dead
+//! stage through `needs` for T ticks, and checks after each tick that the dead
 //! are dead everywhere (dead mode, no car, no tow, no group, no seat in any car), that the
 //! living inside are a recount, that every turned person is one of the undead made from them,
 //! that nobody's ammunition went below zero, that every bite has its clock, that none of the dead
 //! is left marked as in a fight, and that the counters agree with the log (BAD:* counters);
-//! then times the encounters and turning stages, reports peak memory and checks a resume from
+//! that nobody eats or drinks below nothing and no pantry is
+//! overdrawn; then times the encounters, turning, evacuation and needs stages, reports peak memory and checks a resume from
 //! the midpoint.
 //!
 //! `cargo run --release -p sim-core --example c5_smoke -- START.zsfx START.native.zsfx T N [Z]`
@@ -72,6 +73,8 @@ fn main() {
     r.attach_plans(Plans::read(native.clone(), "n").unwrap()).unwrap();
     let mut stage_ms: Vec<f64> = vec![];
     let mut enc_ms: Vec<f64> = vec![];
+    let mut evac_ms: Vec<f64> = vec![];
+    let mut needs_ms: Vec<f64> = vec![];
     let mut tot = std::collections::BTreeMap::new();
     let half = ticks / 2;
     let mut mid = None;
@@ -100,6 +103,12 @@ fn main() {
         let ts = std::time::Instant::now();
         reps.push(r.turning_stage().unwrap());
         stage_ms.push(ts.elapsed().as_secs_f64() * 1e3);
+        let ts = std::time::Instant::now();
+        reps.push(r.evacuation_stage().unwrap());
+        evac_ms.push(ts.elapsed().as_secs_f64() * 1e3);
+        let ts = std::time::Instant::now();
+        reps.push(r.needs_stage().unwrap());
+        needs_ms.push(ts.elapsed().as_secs_f64() * 1e3);
         let mut bad = |k: &str| *tot.entry(format!("BAD:{k}")).or_insert(0) += 1;
         let s = r.sim();
         let h = &s.H;
@@ -125,6 +134,9 @@ fn main() {
                 grouped[m as usize] = true;
             }
         }
+        if s.world.b.food.data.iter().chain(&s.world.b.water.data).any(|&f| f < 0.0) {
+            bad("pantry_overdrawn");
+        }
         let mut risen = vec![0u32; n];
         for z in 0..s.Z.n as usize {
             if s.Z.person.data[z] >= 0 {
@@ -137,6 +149,12 @@ fn main() {
         for p in 0..n {
             if h.ammo.data[p] < 0 {
                 bad("ammo_below_zero");
+            }
+            if h.hunger.data[p] < 0.0 || h.thirst.data[p] < 0.0 || h.food.data[p] < 0.0 || h.water.data[p] < 0.0 {
+                bad("fed_below_nothing");
+            }
+            if h.mode.data[p] == 1 && !h.moving.data[p] && h.target_b.data[p] >= 0 && !h.aware.data[p] {
+                bad("left_in_the_street");
             }
             if h.alive.data[p] && h.infected.data[p] && h.turn_tick.data[p] <= h.bitten_tick.data[p] {
                 bad("bite_without_clock");
@@ -188,11 +206,15 @@ fn main() {
                         | "warned_off"
                         | "shot_stranger"
                         | "held_off"
+                        | "supply"
+                        | "treated"
+                        | "stop_in"
+                        | "returned"
                 ) {
                     *tot.entry(format!("ev:{kind}")).or_insert(0) += 1;
                 }
             }
-            if rep.stage == "turning" || rep.stage == "encounters" {
+            if ["encounters", "turning", "evacuation", "needs"].contains(&rep.stage) {
                 for c in &rep.changes {
                     let Some((k2, rest)) = c.split_once(": ") else { continue };
                     let Some(n) = rest.split_whitespace().next().and_then(|v| v.parse::<i64>().ok()) else { continue };
@@ -213,24 +235,18 @@ fn main() {
     let fx = sim_core::fixture::Fixture::parse(mid.unwrap()).unwrap();
     let mut r2 = Run::new(Snapshot::from_fixture(&fx).unwrap()).unwrap();
     r2.attach_plans(Plans::read(native, "n").unwrap()).unwrap();
-    r2.run_ticks(ticks - half, "turning").unwrap();
+    r2.run_ticks(ticks - half, "needs").unwrap();
     let end2 = r2.snapshot().encode("t").unwrap();
     println!("{tot:#?}");
-    let mut sorted = stage_ms.clone();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    println!(
-        "turning stage: {:.3} ms/tick avg, median {:.3}, max {:.2} ms",
-        stage_ms.iter().sum::<f64>() / stage_ms.len() as f64,
-        sorted[sorted.len() / 2],
-        sorted[sorted.len() - 1]
-    );
-    let mut se = enc_ms.clone();
-    se.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    println!(
-        "encounters stage: {:.3} ms/tick avg, median {:.3}, max {:.2} ms",
-        enc_ms.iter().sum::<f64>() / enc_ms.len() as f64,
-        se[se.len() / 2],
-        se[se.len() - 1]
-    );
+    for (stage, ms) in [("encounters", enc_ms), ("turning", stage_ms), ("evacuation", evac_ms), ("needs", needs_ms)] {
+        let mut sorted = ms.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!(
+            "{stage} stage: {:.3} ms/tick avg, median {:.3}, max {:.2} ms",
+            ms.iter().sum::<f64>() / ms.len() as f64,
+            sorted[sorted.len() / 2],
+            sorted[sorted.len() - 1]
+        );
+    }
     println!("resume identical: {}", end == end2);
 }

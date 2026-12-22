@@ -11,7 +11,7 @@ use crate::error::Result;
 
 /// SHA-256 over the inventory's path, kind, presence and type lines: a file written from another
 /// inventory is refused.
-pub const SCHEMA_HASH: &str = "43d9f521b2f8247faa6949da57a7a819c57d9d9ace080b861abc4b51dbfd5523";
+pub const SCHEMA_HASH: &str = "32538c4f883aca545fa3074aabb8aa5ec911d5af3d24f7274b6064aad81e874e";
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The stored fields, in inventory order: (path, always present).
@@ -413,6 +413,7 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.reanimate", true),
     ("sim.drowned_this_tick", true),
     ("sim.seen_scratch_turn", false),
+    ("sim.radio_batt", false),
     ("sim.curve", true),
     ("sim.z_cnt3", true),
     ("sim.z_cnt1", true),
@@ -766,12 +767,13 @@ pub const OBJECTS: &[(&str, &str)] = &[
 /// Earlier inventories whose files are still read: (schema hash, fields that inventory did not
 /// store; a file with that hash must hold none of them). Any other hash is refused.
 pub const PREVIOUS_HASHES: &[(&str, &[&str])] = &[
-    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.z_near", "sim.z_far"]),
-    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.z_near", "sim.z_far"]),
-    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn"]),
-    ("636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be", &["sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn"]),
-    ("b9d2c77b51a5011ea531985fc4eb02c11284a0e81f92aad6e81c7c13615f9391", &["sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn"]),
-    ("b5e4781b05834d4eb8736cbd1bc66634eaf7373e2c8be74ffbe8b9a4badfa307", &["sim.seen_scratch_turn"]),
+    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim.z_near", "sim.z_far"]),
+    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim.z_near", "sim.z_far"]),
+    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt"]),
+    ("636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be", &["sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt"]),
+    ("b9d2c77b51a5011ea531985fc4eb02c11284a0e81f92aad6e81c7c13615f9391", &["sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt"]),
+    ("b5e4781b05834d4eb8736cbd1bc66634eaf7373e2c8be74ffbe8b9a4badfa307", &["sim.seen_scratch_turn", "sim.radio_batt"]),
+    ("43d9f521b2f8247faa6949da57a7a819c57d9d9ace080b861abc4b51dbfd5523", &["sim.radio_batt"]),
 ];
 
 /// `zombiesim.sim.Sim` (the object at `sim`).
@@ -867,6 +869,7 @@ pub struct Sim {
     pub reanimate: Vec<(i64, i64, f64, f64, i64, i64,)>,
     pub drowned_this_tick: Vec<Nd<i64, 1>>,
     pub seen_scratch_turn: Option<Set<i64>>,
+    pub radio_batt: Option<Nd<f32, 1>>,
     pub curve: Vec<SimCurveItem>,
     pub z_cnt3: Nd<f32, 1>,
     pub z_cnt1: Nd<f32, 1>,
@@ -992,6 +995,7 @@ impl Sim {
             reanimate: one(<Vec<(i64, i64, f64, f64, i64, i64,)>>::decode(c, &format!("{at}.reanimate"), 1)?),
             drowned_this_tick: one(<Vec<Nd<i64, 1>>>::decode(c, &format!("{at}.drowned_this_tick"), 1)?),
             seen_scratch_turn: if have.contains(&format!("{at}.seen_scratch_turn")) { Some(one(<Set<i64>>::decode(c, &format!("{at}.seen_scratch_turn"), 1)?)) } else { None },
+            radio_batt: if have.contains(&format!("{at}.radio_batt")) { Some(one(<Nd<f32, 1>>::decode(c, &format!("{at}.radio_batt"), 1)?)) } else { None },
             curve: one(<Vec<SimCurveItem>>::decode(c, &format!("{at}.curve"), 1)?),
             z_cnt3: one(<Nd<f32, 1>>::decode(c, &format!("{at}.z_cnt3"), 1)?),
             z_cnt1: one(<Nd<f32, 1>>::decode(c, &format!("{at}.z_cnt1"), 1)?),
@@ -1116,6 +1120,7 @@ impl Sim {
         <Vec<(i64, i64, f64, f64, i64, i64,)>>::encode(&[&self.reanimate], o, &format!("{at}.reanimate")); fields.push(format!("{at}.reanimate"));
         <Vec<Nd<i64, 1>>>::encode(&[&self.drowned_this_tick], o, &format!("{at}.drowned_this_tick")); fields.push(format!("{at}.drowned_this_tick"));
         if let Some(v) = &self.seen_scratch_turn { <Set<i64>>::encode(&[v], o, &format!("{at}.seen_scratch_turn")); fields.push(format!("{at}.seen_scratch_turn")); }
+        if let Some(v) = &self.radio_batt { <Nd<f32, 1>>::encode(&[v], o, &format!("{at}.radio_batt")); fields.push(format!("{at}.radio_batt")); }
         <Vec<SimCurveItem>>::encode(&[&self.curve], o, &format!("{at}.curve")); fields.push(format!("{at}.curve"));
         <Nd<f32, 1>>::encode(&[&self.z_cnt3], o, &format!("{at}.z_cnt3")); fields.push(format!("{at}.z_cnt3"));
         <Nd<f32, 1>>::encode(&[&self.z_cnt1], o, &format!("{at}.z_cnt1")); fields.push(format!("{at}.z_cnt1"));
@@ -4809,6 +4814,7 @@ pub fn check_rules(s: &Sim) -> Result<()> {
     check_shape("sim.bite_seen", s.bite_seen.extents(), &[(s.H.n as i64)])?;
     check_shape("sim.threat_prev", s.threat_prev.extents(), &[(s.H.n as i64)])?;
     check_shape("sim.threats_today", s.threats_today.extents(), &[(s.H.n as i64)])?;
+    if let Some(x0) = &s.radio_batt { check_shape("sim.radio_batt", x0.extents(), &[(s.H.n as i64)])?; }
     check_shape("sim.z_cnt3", s.z_cnt3.extents(), &[(s.sound.nx as i64) * (s.sound.ny as i64)])?;
     check_shape("sim.z_cnt1", s.z_cnt1.extents(), &[(s.sound.nx as i64) * (s.sound.ny as i64)])?;
     if let Some(x0) = &s.z_near { check_shape("sim.z_near", x0.extents(), &[(s.sound.nx as i64) * (s.sound.ny as i64)])?; }

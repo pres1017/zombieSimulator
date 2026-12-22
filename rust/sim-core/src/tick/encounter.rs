@@ -29,8 +29,11 @@ pub(crate) const M_WALK: i8 = 1;
 pub(crate) const M_VEHICLE: i8 = 2;
 const V_MOVING: i8 = 1;
 const Z_PURSUE: i8 = 2;
+const Z_PRESS: i8 = 4;
 const Z_INSIDE: i8 = 5;
 const Z_CONTAINED: i8 = 6;
+
+const B_BUNKER: i8 = 22;
 
 const A_FLEE: i8 = 5;
 const A_FIGHT: i8 = 6;
@@ -872,6 +875,143 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
 /// `combat.resolve`: one person and the dead on them (stepping out of a door, a turn in a car).
 pub(crate) fn resolve(r: &mut Run, g: &mut Generator, c: &mut Ctx, i: usize, attackers: &[usize]) -> Result<()> {
     fight(r, g, c, &[i], attackers, true)
+}
+
+/// `Actions.exit_building`: `i` leaves building `b` on foot. The dead inside on the way down
+/// (everyone below or on their floor; someone who knows the building meets only those on
+/// their own floor, and from an upper floor a third of them, by the back stairs), up to six, and
+/// some of those pressing at the walls (fewer at night, half for someone who knows the sound
+/// rule or the building, or as stealth lets a careful one slip out) are met at the door. They
+/// step out beside it and fight whoever is there. True if they come through alive.
+pub(crate) fn exit_building(r: &mut Run, g: &mut Generator, c: &mut Ctx, i: usize) -> Result<DoorFight> {
+    let mut out = DoorFight::default();
+    let mut b = r.snap.sim.H.b.data[i];
+    if b < 0 {
+        out.alive = true;
+        return Ok(out);
+    }
+    // out of the count where they were (`move_inside` to the floor above, then out the door)
+    r.snap.sim.b_occ.data[b as usize] -= 1;
+    if r.snap.sim.world.b.r#type.data[b as usize] == B_BUNKER {
+        // up the hatch into the building above first
+        b = r.snap.sim.world.b.parent.data[b as usize];
+        r.snap.sim.H.b.data[i] = b;
+        r.snap.sim.H.floor.data[i] = 0;
+    }
+    let bu = b as usize;
+    let fl = r.snap.sim.H.floor.data[i];
+    let knows = {
+        let h = &r.snap.sim.H;
+        h.work.data[i] == b || h.home.data[i] == b
+    };
+    let mut attackers: Vec<usize> = vec![];
+    if r.snap.sim.z_in_b.data[bu] > 0 {
+        let s = &r.snap.sim;
+        let z = &s.Z;
+        let mut on_path: Vec<usize> = (0..z.n as usize)
+            .filter(|&k| z.alive.data[k] && z.b.data[k] == b && z.state.data[k] != Z_CONTAINED)
+            .filter(|&k| if knows { z.floor.data[k] == fl } else { z.floor.data[k] <= fl })
+            .collect();
+        if knows && fl > 0 && s.world.b.floors.data[bu] > 1 {
+            on_path.truncate(on_path.len() / 3); // the back stairwell
+        }
+        on_path.truncate(6);
+        out.inside = on_path.len();
+        attackers = on_path;
+        r.snap.sim.b_open.data[bu] = true;
+    }
+    let press = i64::from(r.snap.sim.b_pressure.data[bu]);
+    if press > 0 {
+        let pz: Vec<usize> = {
+            let z = &r.snap.sim.Z;
+            (0..z.n as usize).filter(|&k| z.alive.data[k] && z.state.data[k] == Z_PRESS && z.tb.data[k] == b).collect()
+        };
+        let per = if emit::is_night(r) { 8 } else { 4 };
+        let mut k = (pz.len() as i64).min((press / per).max(1)).min(6) as usize;
+        let mut pz = pz;
+        if r.snap.sim.stealth.on {
+            let there = !pz.is_empty() && k > 0;
+            pz = at_the_door(r, g, c, i, pz, k, knows)?;
+            k = pz.len();
+            out.slipped = there && k == 0;
+        } else if r.snap.sim.H.knows_sound_rule.data[i] || knows {
+            k /= 2;
+        }
+        out.at_door = k.min(pz.len());
+        attackers.extend(pz.into_iter().take(k));
+    }
+    let (bx, by) = {
+        let wb = &r.snap.sim.world.b;
+        (f64::from(wb.x.data[bu]), f64::from(wb.y.data[bu]))
+    };
+    let (dx, dy) = (g.uniform(-15.0, 15.0)?, g.uniform(-15.0, 15.0)?);
+    {
+        let h = &mut r.snap.sim.H;
+        h.b.data[i] = -1;
+        h.mode.data[i] = M_WALK;
+        h.floor.data[i] = 0;
+        h.x.data[i] = (bx + dx) as f32;
+        h.y.data[i] = (by + dy) as f32;
+    }
+    if !attackers.is_empty() {
+        out.fought = true;
+        resolve(r, g, c, i, &attackers)?;
+    }
+    out.alive = r.snap.sim.H.alive.data[i];
+    Ok(out)
+}
+
+/// What happened at the door ([`exit_building`]).
+#[derive(Default, Debug, Clone, Copy)]
+pub(crate) struct DoorFight {
+    /// came out alive
+    pub alive: bool,
+    /// met anyone at all
+    pub fought: bool,
+    /// the dead met on the way down, and at the door
+    pub inside: usize,
+    pub at_door: usize,
+    /// slipped past the dead at the walls (stealth)
+    pub slipped: bool,
+}
+
+/// `Stealth.at_the_door`: of the `pz` pressing at the walls, which (`k` at most) get to `i` as
+/// they step out. Surrounded (`stealth.wall_crowd` or more) there is no slipping out: the door
+/// opens into them (half, for someone who knows the building). With one or two there, someone
+/// careful may get out unnoticed: each of them notices as it would at a few meters.
+fn at_the_door(
+    r: &mut Run,
+    g: &mut Generator,
+    c: &mut Ctx,
+    i: usize,
+    pz: Vec<usize>,
+    k: usize,
+    knows: bool,
+) -> Result<Vec<usize>> {
+    if pz.is_empty() || k == 0 {
+        return Ok(vec![]);
+    }
+    let careful = {
+        let s = &r.snap.sim;
+        s.stealth.scouting.data[i] || (s.H.aware.data[i] && s.H.knows_sound_rule.data[i])
+    };
+    if pz.len() as f64 >= r.cfg.f_opt("stealth.wall_crowd", 3.0)?.trunc() || !careful {
+        let k2 = if knows { (k / 2).max(1) } else { k };
+        return Ok(pz.into_iter().take(k2).collect());
+    }
+    let m = (1.15 - 0.06 * undead::st_level(r, &c.zc, i)).clamp(0.35, 1.5);
+    let q = (1.4 * m - 0.4).clamp(0.15, 1.0);
+    let n = k.min(pz.len());
+    let mut seen = vec![];
+    for &z in &pz[..n] {
+        if g.random() < q {
+            seen.push(z);
+        }
+    }
+    if seen.is_empty() {
+        slipped(r, c, i, pz.len())?;
+    }
+    Ok(seen)
 }
 
 /// `combat.approach`: the dead are coming across open ground: whoever has a gun and the nerve

@@ -543,6 +543,222 @@ fn out_of_gas() {
     }
 }
 
+/// On an ordinary day an empty tank does not shut the road: the party push the car out of the
+/// lane and go on on foot together, and get there. Those who know of the dead keep their place
+/// in the lane until they decide for themselves.
+#[test]
+fn an_ordinary_breakdown_clears_the_lane() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let h = &snap.sim.H;
+    let (p, c, f) = drivers(&snap, 400)
+        .into_iter()
+        .find_map(|(p, c)| {
+            h.hh_members[h.hh.data[p] as usize]
+                .iter()
+                .map(|&m| m as usize)
+                .find(|&m| m != p && h.alive.data[m] && h.b.data[m] == h.b.data[p] && h.mobile.data[m])
+                .map(|m| (p, c, m))
+        })
+        .expect("a driver with someone at home");
+    for aware in [false, true] {
+        let mut s = snap.clone();
+        let far = far_from(&s, s.sim.H.b.data[p], 9000.0);
+        // (enough for a few ticks: the walk stage lets go of a rider's hand meanwhile)
+        s.sim.V.fuel.data[c] = 0.7;
+        for q in [p, f] {
+            drive(&mut s, q, c, far, None);
+            s.sim.actions.commute.data[q] = true;
+            s.sim.H.mechanic.data[q] = 0.0;
+            s.sim.H.survival.data[q] = 0.0;
+            s.sim.H.aware.data[q] = aware;
+        }
+        s.sim.actions.tow.data[f] = p as i32;
+        let mut r = attached(s.clone(), &native);
+        let mut reps = vec![];
+        while events(&reps, "out_of_fuel").is_empty() && reps.len() < 200 {
+            reps.extend(run_checked(&mut r, 1));
+        }
+        assert_eq!(events(&reps, "out_of_fuel").len(), 1);
+        assert!(r.sim().tick >= s.sim.tick + 2, "dry at once");
+        let q_has = |r: &Run| r.sim().traffic.q.0.iter().any(|x| x.1.contains(&(c as i64)));
+        if aware {
+            assert_eq!(change(&reps, "pulled_over"), 0);
+            assert!(q_has(&r) && r.sim().H.veh.data[p] == c as i32);
+            continue;
+        }
+        assert_eq!(change(&reps, "pulled_over"), 1);
+        assert!(!q_has(&r), "still in the lane");
+        assert_eq!(r.sim().V.state.data[c], V_ABANDONED);
+        assert_eq!((r.sim().V.edge.data[c], r.sim().V.engine.data[c]), (-1, false));
+        let h = &r.sim().H;
+        assert!(h.mode.data[p] == M_WALK && h.moving.data[p] && h.target_b.data[p] == far);
+        assert_eq!(r.sim().actions.tow.data[f], p as i32, "the passenger is left behind");
+        let mut together = false;
+        for _ in 0..60 {
+            run_checked(&mut r, 1);
+            let h = &r.sim().H;
+            together |= h.b.data[p] == far && h.b.data[f] == far;
+        }
+        assert!(together, "they never got there");
+        resumes_exactly(&s, &native, 2);
+    }
+}
+
+/// Three roads in a ring, each full, each front car wanting the next: nobody could ever move.
+/// They inch round it, and every car gets out to where it was going. Exact on resume.
+#[test]
+fn a_ring_of_full_roads_comes_undone() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "traffic.crash_base=0"]);
+    let mut s = snap.clone();
+    let w = &s.sim.world;
+    let ne = w.e_u.data.len();
+    let cap = s.sim.traffic.cap.data.clone();
+    let mut out: std::collections::HashMap<i32, Vec<usize>> = Default::default();
+    for (e, &u) in w.e_u.data.iter().enumerate() {
+        out.entry(u).or_default().push(e);
+    }
+    let none = vec![];
+    let from = |n: i32| out.get(&n).unwrap_or(&none);
+    // a block: e0 -> e1 -> e2 -> e3 -> e0, no turning back on the same road
+    let ring = (0..ne)
+        .find_map(|a| {
+            let (n0, n1) = (w.e_u.data[a], w.e_v.data[a]);
+            for &b in from(n1).iter().filter(|&&b| w.e_v.data[b] != n0) {
+                for &c in from(w.e_v.data[b]).iter().filter(|&&c| w.e_v.data[c] != n1 && w.e_v.data[c] != n0) {
+                    for &d in from(w.e_v.data[c]).iter().filter(|&&d| w.e_v.data[d] == n0) {
+                        let r = [a, b, c, d];
+                        if r.iter().map(|&e| cap[e]).sum::<i32>() <= 80 {
+                            return Some(r);
+                        }
+                    }
+                }
+            }
+            None
+        })
+        .expect("a block to drive round");
+    let need: usize = ring.iter().map(|&e| cap[e] as usize).sum();
+    let mut ds = drivers(&snap, need).into_iter();
+    let mut cars = vec![];
+    for (k, &e) in ring.iter().enumerate() {
+        let len = s.sim.world.e_len.data[e];
+        let mut q = std::collections::VecDeque::new();
+        for j in 0..cap[e] {
+            let (p, c) = ds.next().expect("enough drivers");
+            let b0 = s.sim.H.b.data[p];
+            // to a building by the road three on, all the way round the ring
+            let route: std::collections::VecDeque<i64> = (1..4).map(|m| ring[(k + m) % 4] as i64).collect();
+            let dest = s.sim.world.e_v.data[ring[(k + 3) % 4]];
+            let bs = &s.sim.world.b;
+            let home = (0..bs.x.data.len()).find(|&b| i64::from(bs.node.data[b]) == i64::from(dest));
+            let home = home.unwrap_or(b0 as usize) as i32;
+            drive(&mut s, p, c, home, None);
+            let sim = &mut s.sim;
+            sim.actions.commute.data[p] = true;
+            for (_, l) in sim.V.parked_at.0.iter_mut() {
+                l.retain(|&x| x != c as i64);
+            }
+            sim.V.state.data[c] = V_MOVING;
+            sim.V.engine.data[c] = true;
+            sim.V.fuel.data[c] = 40.0;
+            sim.V.b.data[c] = -1;
+            sim.V.edge.data[c] = e as i32;
+            sim.V.off.data[c] = (len - 7.5 * j as f32).max(0.0);
+            sim.V.dest_b.data[c] = home;
+            sim.V.dest_exit.data[c] = -1;
+            sim.V.occ.0.push((c as i64, vec![p as i64]));
+            match sim.V.route.0.iter_mut().find(|x| x.0 == c as i64) {
+                Some(x) => x.1 = route,
+                None => sim.V.route.0.push((c as i64, route)),
+            }
+            let h = &mut sim.H;
+            (h.mode.data[p], h.veh.data[p]) = (M_VEHICLE, c as i32);
+            sim.traffic.active.0.push(c as i64);
+            q.push_back(c as i64);
+            cars.push(c);
+        }
+        match s.sim.traffic.q.0.iter_mut().find(|x| x.0 == e as i64) {
+            Some(x) => x.1 = q,
+            None => s.sim.traffic.q.0.push((e as i64, q)),
+        }
+    }
+    s.sim.traffic.active.0.sort_unstable();
+    let mut r = attached(s.clone(), &native);
+    let reps = run_checked(&mut r, 1);
+    assert_eq!(change(&reps, "gridlocks"), 1, "no gridlock to undo");
+    // every turn round the ring is a car through each junction, in the road's flow
+    let used = ring.map(|e| r.sim().traffic.flow_used.data[e]);
+    assert!(used[0] > 0 && used.iter().all(|&u| u == used[0]), "the ring's flow: {used:?}");
+    run_checked(&mut r, 23);
+    let left: Vec<usize> = cars.iter().copied().filter(|&c| r.sim().V.edge.data[c] >= 0).collect();
+    assert!(left.is_empty(), "{} of {} cars still in the ring after two hours", left.len(), cars.len());
+    resumes_exactly(&s, &native, 1);
+}
+
+/// A wreck on the way: an ordinary driver goes round it and gets there; with no way round, they
+/// leave the car after two hours and walk.
+#[test]
+fn going_round_a_wreck() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "traffic.crash_base=0"]);
+    let (p, c) = drivers(&snap, 1)[0];
+    for way_round in [true, false] {
+        let mut s = snap.clone();
+        let far = far_from(&s, s.sim.H.b.data[p], 6000.0);
+        drive(&mut s, p, c, far, None);
+        s.sim.actions.commute.data[p] = true;
+        let mut r = attached(s, &native);
+        run_checked(&mut r, 1);
+        // the road three ahead closes (and, with no way round, every road into its far end)
+        let route = route_of(&r, c);
+        assert!(route.len() > 4, "nearly there already");
+        let shut = if way_round { route[2] } else { *route.last().unwrap() } as usize;
+        let mut s = r.snapshot().clone();
+        let into = s.sim.world.e_v.data[shut];
+        for e in 0..s.sim.world.e_v.data.len() {
+            if e == shut || !way_round && s.sim.world.e_v.data[e] == into {
+                s.sim.traffic.blocked.data[e] = true;
+                s.sim.router.blocked.data[e] = true;
+            }
+        }
+        s.sim.router.version += 1;
+        let mut r = attached(s, &native);
+        let t0 = r.sim().tick;
+        let reps = until_stopped(&mut r, c, 60);
+        let took = r.sim().tick - t0;
+        let (round, over) = (change(&reps, "turned_around"), change(&reps, "pulled_over"));
+        if way_round {
+            assert!(round >= 1 && over == 0, "round {round}, over {over}");
+            assert_eq!((r.sim().V.state.data[c], r.sim().V.b.data[c]), (V_PARKED, far));
+        } else {
+            assert!(over == 1 && took >= 24, "round {round}, over {over}, {took} ticks");
+            assert_eq!(r.sim().V.state.data[c], V_ABANDONED);
+            assert!(r.sim().H.moving.data[p] && r.sim().H.target_b.data[p] == far);
+        }
+    }
+}
+
+/// An ordinary driver who parks low on fuel has filled up on the way; with the stations dark,
+/// or knowing of the dead, nobody has.
+#[test]
+fn filling_up() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let (p, c) = drivers(&snap, 1)[0];
+    for (aware, dark, filled) in [(false, false, true), (true, false, false), (false, true, false)] {
+        let mut s = snap.clone();
+        let far = far_from(&s, s.sim.H.b.data[p], 2500.0);
+        s.sim.V.fuel.data[c] = 6.0;
+        s.sim.H.aware.data[p] = aware;
+        drive(&mut s, p, c, far, None);
+        s.sim.actions.commute.data[p] = true;
+        if dark {
+            s.sim.util.grid_up = false;
+        }
+        let mut r = attached(s, &native);
+        until_stopped(&mut r, c, 40);
+        let fuel = r.sim().V.fuel.data[c];
+        assert_eq!(fuel > 40.0, filled, "aware {aware} dark {dark}: {fuel} litres");
+    }
+}
+
 /// No road for the car (every road from home closed): the trip goes on foot, at walking pace,
 /// and the walk stage routes it.
 #[test]
@@ -794,6 +1010,8 @@ fn a_low_fuel_arrival_stops() {
         })
         .expect("a building down the road") as i32;
     s.sim.V.fuel.data[c] = 0.01;
+    // (an ordinary driver would have filled up on the way)
+    s.sim.H.aware.data[p] = true;
     // (nobody in the car can siphon)
     s.sim.H.mechanic.data[p] = 0.0;
     s.sim.H.survival.data[p] = 0.0;
