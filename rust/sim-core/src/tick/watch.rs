@@ -11,12 +11,12 @@
 
 use std::collections::HashMap;
 
-use super::arms::{self, Target, Weapon};
+use super::arms::{self, Target};
 use super::decide::{self, RESIDENTIAL};
 use super::emit;
 use super::encounter::{self, Ctx, M_INSIDE, M_VEHICLE, M_WALK};
 use super::field;
-use super::outcome;
+use super::gunfight;
 use super::sight::{self, EYE_M};
 use super::undead::{self, counter_add, trust_adjust_x};
 use super::{Ev, Run};
@@ -34,7 +34,6 @@ const Z_PRESS: i8 = 4;
 const Z_CONTAINED: i8 = 6;
 const BRUTE: i8 = 1;
 const HOWLER: i8 = 2;
-const D_HUMAN: i8 = 8;
 const RIFLES: [i8; 2] = [2, 4];
 
 fn rd(v: f64) -> i64 {
@@ -72,10 +71,10 @@ pub(crate) fn trust_get(r: &Run, i: usize, j: usize) -> Result<f64> {
 }
 
 /// `Social.set`
-fn trust_set(r: &mut Run, i: usize, j: usize, value: f64, why: &str) -> Result<()> {
+pub(crate) fn trust_set(r: &mut Run, i: usize, j: usize, value: f64, why: &str, quiet: bool) -> Result<()> {
     let rate = f64::from(r.snap.sim.H.trust_rate.data[i]).max(0.05);
     let d = (value - trust_get(r, i, j)?) / rate;
-    trust_adjust_x(r, i as i64, j as i64, d, why, false)
+    trust_adjust_x(r, i as i64, j as i64, d, why, quiet)
 }
 
 /// `Sim._shun`: person `j` keeps away from building `b` until `until`.
@@ -89,96 +88,6 @@ fn shun(r: &mut Run, j: usize, b: i64, until: i64) {
 
 fn group_idx(r: &Run, gid: i32) -> Option<usize> {
     (gid >= 0).then(|| r.snap.sim.social.groups.0.iter().position(|(k, _)| *k == i64::from(gid))).flatten()
-}
-
-// ------------------------------------------------------------------ the living at the living
-
-/// `gunfight._Fighter`: what's in their hands.
-struct Fighter {
-    i: usize,
-    w: Weapon,
-    skill: f64,
-}
-
-impl Fighter {
-    fn new(r: &Run, c: &Ctx, i: usize) -> Fighter {
-        let h = &r.snap.sim.H;
-        match (h.ammo.data[i] > 0).then(|| c.a.gun(h.gun.data[i])).flatten() {
-            Some(w) => Fighter { i, w: w.clone(), skill: f64::from(h.firearm.data[i]) },
-            None => Fighter { i, w: c.a.melee(h.melee_w.data[i]).clone(), skill: f64::from(h.melee.data[i]) },
-        }
-    }
-}
-
-/// `gunfight.exchange`: `a` gets `n` attacks at `v` (a fight already decided, played out on the
-/// body). Returns `v`'s worst state: "", "hit", "maimed", "down" or "dead".
-pub(crate) fn exchange(
-    r: &mut Run,
-    g: &mut Generator,
-    c: &mut Ctx,
-    a: usize,
-    v: usize,
-    n: usize,
-    d: f64,
-) -> Result<&'static str> {
-    let mut f = Fighter::new(r, c, a);
-    let mut worst = "";
-    for _ in 0..n {
-        if !r.snap.sim.H.alive.data[v] {
-            break;
-        }
-        if f.w.gun {
-            if r.snap.sim.H.ammo.data[a] <= 0 {
-                f = Fighter::new(r, c, a);
-            } else {
-                r.snap.sim.H.ammo.data[a] -= 1;
-                encounter::fired(r, "people", 1);
-            }
-        }
-        let st = attack(r, g, c, &f, v, d)?;
-        if st == "dead" {
-            return Ok("dead");
-        }
-        if !st.is_empty() && worst.is_empty() {
-            worst = st;
-        }
-    }
-    Ok(worst)
-}
-
-/// `gunfight._attack`: one shot or blow from `f` at `v` (out in the open, full cover off).
-fn attack(r: &mut Run, g: &mut Generator, c: &mut Ctx, f: &Fighter, v: usize, d: f64) -> Result<&'static str> {
-    let w = &f.w;
-    if !w.gun && d > 3.0 {
-        return Ok("");
-    }
-    let mut p = c.a.to_hit(w, f.skill, d, false);
-    if emit::is_night(r) && d > 20.0 {
-        p *= 0.5;
-    }
-    let mut steady_aim = 1.0;
-    if w.gun && c.a.nerves {
-        let (hm, am) = c.a.steady(r, f.i);
-        p *= hm;
-        steady_aim = am;
-    } else if r.snap.sim.H.fear.data[f.i] > 6.0 {
-        p *= 0.8;
-    }
-    if g.random() >= p {
-        return Ok("");
-    }
-    // people shoot center mass; only the very good aim higher
-    let aim = if w.gun { ((f.skill - 7.0) * 0.04).max(0.0) * steady_aim } else { 0.05 };
-    let part = c.a.locate(g, aim);
-    if !arms::Arms::through(g, c.a.pen_at(w, d), c.a.h_armor_of(r, v, part))? {
-        return Ok("hit"); // the vest stopped it: a cracked rib and a bruise
-    }
-    let dmg = arms::Arms::damage(g, w)?;
-    let st = outcome::strike_person(r, &c.a, v, part, dmg);
-    if st == "dead" {
-        outcome::kill(r, g, &mut c.w, v, D_HUMAN, -1)?;
-    }
-    Ok(if st.is_empty() { "hit" } else { st })
 }
 
 // ------------------------------------------------------------------ the watch
@@ -550,7 +459,7 @@ fn stranger(
         r.log(Ev::new("warned_off").i("a", i as i64).i("b", j as i64).i("g", gid).i("bld", b).i("d", rd(d)));
         return Ok(());
     }
-    let st = exchange(r, g, c, i, j, 3, d)?;
+    let st = gunfight::exchange(r, g, c, i, j, 3, d, true)?;
     counter_add(r, "strangers_shot", 1);
     c.t.strangers_shot += 1;
     r.log(
@@ -568,7 +477,7 @@ fn stranger(
             .i("ty", rd(yj)),
     );
     if r.snap.sim.H.alive.data[j] {
-        trust_set(r, j, i, 0.0, "shot me")?;
+        trust_set(r, j, i, 0.0, "shot me", false)?;
         halt(r, j);
         shun(r, j, b, tick + 30 * tpd);
     }
@@ -635,7 +544,7 @@ fn maybe_mistake(
     }
     seen_set(r, key);
     let before = r.snap.sim.H.ammo.data[i];
-    let st = exchange(r, g, c, i, j, 2, d)?;
+    let st = gunfight::exchange(r, g, c, i, j, 2, d, true)?;
     if r.snap.sim.H.ammo.data[i] < before {
         encounter::gunshot(r, xi, yi, b, i as i64)?;
     }

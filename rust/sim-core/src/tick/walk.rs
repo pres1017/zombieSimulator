@@ -611,7 +611,7 @@ pub(super) fn owe(r: &mut Run, debtor: usize, creditor: usize, why: &str) {
 }
 
 /// `Intents.left_out`: p was turned away or left behind by `by`; if p dies soon, `by` carries it.
-fn left_out(r: &mut Run, p: usize, by: usize, why: &str) {
+pub(super) fn left_out(r: &mut Run, p: usize, by: usize, why: &str) {
     if by == p {
         return;
     }
@@ -752,7 +752,7 @@ fn people_in(r: &Run, w: &World, b: i32) -> Vec<usize> {
 }
 
 /// `Sim._left_outside`: turned away at the door, they stand outside it and think again.
-fn left_outside(r: &mut Run, g: &mut Generator, p: usize, b: i32) -> Result<()> {
+pub(super) fn left_outside(r: &mut Run, g: &mut Generator, p: usize, b: i32) -> Result<()> {
     let (bx, by) = (ftf(r.snap.sim.world.b.x.data[b as usize]), ftf(r.snap.sim.world.b.y.data[b as usize]));
     let (dx, dy) = (g.uniform(-25.0, 25.0)?, g.uniform(-25.0, 25.0)?);
     let h = &mut r.snap.sim.H;
@@ -863,7 +863,8 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
     }
     r.snap.sim.H.boat.data[p] = false;
     let bu = b as usize;
-    let raiding = arrival::raiding(r, w, p, b);
+    // (a runner with something to trade is met at the gate, and goes no further than the yard)
+    let raiding = arrival::raiding(r, w, p, b) || arrival::trading(r, p, b);
     // an enclave's gate: the leader's rule
     let enclave = !raiding && r.snap.sim.social.safe_places.0.iter().any(|(k, _)| *k == i64::from(b));
     if enclave {

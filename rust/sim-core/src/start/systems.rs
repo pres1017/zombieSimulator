@@ -815,6 +815,8 @@ pub fn social(world: &World, cfg: &Py, n: usize) -> Result<g::Social> {
         radio_pairs: Set(vec![]),
         joined: None,
         _drops: None,
+        _silent: None,
+        raid_loads: None,
     })
 }
 

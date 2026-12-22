@@ -16,19 +16,25 @@ mod arms;
 pub mod cfg;
 pub mod decide;
 mod emit;
+mod enclave;
 mod encounter;
 mod evacuation;
 pub mod field;
+mod gunfight;
 mod hordes;
 mod moans;
 mod needs;
 mod ongoing;
 mod outcome;
 mod perceive;
+mod raids;
 mod refuge;
 pub use refuge::NameCost;
 pub mod routine;
+mod rule;
+mod scarcity;
 mod sight;
+mod social;
 mod traffic;
 mod undead;
 pub mod utilities;
@@ -52,7 +58,7 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 14] = [
+pub const STAGES: [&str; 15] = [
     "world",
     "fields",
     "undead",
@@ -67,6 +73,7 @@ pub const STAGES: [&str; 14] = [
     "turning",
     "evacuation",
     "needs",
+    "social",
 ];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
@@ -131,6 +138,13 @@ pub struct Run {
     pub(crate) nav: Option<Box<walk::Nav>>,
     /// who set off from which building in this routine stage (stage scratch, not state)
     pub(crate) departed_from: HashMap<usize, i32>,
+    /// while a raid is sent out or a leader is brought down: a change of leader isn't news of its
+    /// own (`social._quiet_leaders`); scratch, not state
+    pub(crate) hush_leaders: bool,
+    /// where each person's row is in `social.trust.rows`, and each pair's in `social._drops`
+    /// (indexes, not state: both are only ever appended to)
+    pub(crate) trust_ix: HashMap<i64, usize>,
+    pub(crate) drops_ix: HashMap<(i64, i64), usize>,
 }
 
 /// An event line as `EventLog.ev` writes it: `{"t": tick, "k": kind, ...}`, None values left out,
@@ -226,6 +240,9 @@ impl Run {
             road_ix: None,
             nav: None,
             departed_from: HashMap::new(),
+            hush_leaders: false,
+            trust_ix: HashMap::new(),
+            drops_ix: HashMap::new(),
         })
     }
 
@@ -727,6 +744,47 @@ impl Run {
         Ok(StageReport { tick: self.snap.sim.tick, stage: "needs", events, changes })
     }
 
+    /// Life among the living (`Sim._social`), after the needs stage. Enclaves, rations and rule
+    /// have their day at 06:00, in the needs stage (`Social.daily`).
+    pub fn social_stage(&mut self) -> Result<StageReport> {
+        if self.ran.last() != Some(&"needs") {
+            crate::bail!("the social stage runs after the needs stage of the same tick (ran: {:?})", self.ran);
+        }
+        let rep = self.social_alone()?;
+        self.ran.push("social");
+        Ok(rep)
+    }
+
+    /// The social stage alone, on the state as it stands: for tests.
+    pub fn social_alone(&mut self) -> Result<StageReport> {
+        self.social_run("social", social::step)
+    }
+
+    /// The social half of 06:00 alone (`Social.daily`: enclaves, rule, rations): for tests.
+    pub fn social_daily_alone(&mut self) -> Result<StageReport> {
+        self.social_run("needs", |r, g| {
+            let mut t = social::Tally::default();
+            enclave::daily(r, g, &mut t)?;
+            Ok(t)
+        })
+    }
+
+    fn social_run(
+        &mut self,
+        stage: &'static str,
+        f: impl FnOnce(&mut Run, &mut Generator) -> Result<social::Tally>,
+    ) -> Result<StageReport> {
+        let n0 = self.snap.meta.events.len();
+        self.stage_deferred.clear();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = f(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        let mut changes = res?.changes();
+        changes.append(&mut self.stage_deferred);
+        let events = self.snap.meta.events[n0..].to_vec();
+        Ok(StageReport { tick: self.snap.sim.tick, stage, events, changes })
+    }
+
     fn turning_run(&mut self, recount: bool) -> Result<StageReport> {
         let n0 = self.snap.meta.events.len();
         self.stage_deferred.clear();
@@ -935,6 +993,9 @@ impl Run {
             }
             if k >= 13 {
                 reps.push(self.needs_stage()?);
+            }
+            if k >= 14 {
+                reps.push(self.social_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();

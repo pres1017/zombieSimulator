@@ -1111,13 +1111,16 @@ fn arrive(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, e: i64, t: &mut
         h.veh.data[p] = -1;
         h.rode.data[p] = v as i32;
         h.mode.data[p] = M_WALK;
+        h.moving.data[p] = false;
         h.x.data[p] = r.snap.sim.V.x.data[v];
         h.y.data[p] = r.snap.sim.V.y.data[v];
     }
     let w = ix.w.as_mut().unwrap();
     for p in riders {
-        // brought in already by the one they came with
-        if r.snap.sim.H.mode.data[p] == M_INSIDE {
+        // brought in already by the one they came with; or in, and off again with them (a raid,
+        // an errand's next stop); or killed there
+        let h = &r.snap.sim.H;
+        if !h.alive.data[p] || h.mode.data[p] == M_INSIDE || h.moving.data[p] {
             continue;
         }
         // an ordinary drive to work, school or home goes in, as a commute on foot does (Python
