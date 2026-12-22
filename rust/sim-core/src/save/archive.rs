@@ -128,6 +128,15 @@ impl Packer {
     }
 }
 
+/// Write one block; gives its entry in the index.
+fn block(w: &mut dyn Write, pos: &mut u64, pack: &mut Packer, b: &[u8]) -> Result<(u8, u64, u64)> {
+    let (codec, z) = pack.pack(b);
+    w.write_all(z)?;
+    let at = *pos;
+    *pos += z.len() as u64;
+    Ok((codec, at, z.len() as u64))
+}
+
 fn le_blocks(d: &Data, mut f: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
     let a = match d {
         Data::Bytes(b) => return b.chunks(BLOCK).try_for_each(f),
@@ -195,14 +204,44 @@ impl<'w> Writer<'w> {
         let mut blocks = vec![];
         le_blocks(a, |b| {
             sum.update(b);
-            let (codec, z) = self.pack.pack(b);
-            self.w.write_all(z)?;
-            blocks.push((codec, self.pos, z.len() as u64));
-            self.pos += z.len() as u64;
+            blocks.push(block(self.w, &mut self.pos, &mut self.pack, b)?);
             Ok(())
         })?;
         let col = Col { dtype, len, sum: sum.digest128(), blocks: Some(blocks) };
         self.cols.insert(name, col);
+        Ok(())
+    }
+
+    /// A column of bytes handed over piece by piece, of any size, and never held whole.
+    pub fn put_pieces(
+        &mut self,
+        name: &str,
+        fill: impl FnOnce(&mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()>,
+    ) -> Result<()> {
+        if self.cols.contains_key(name) {
+            return Err(SaveError::new(Kind::Refused, format!("column {name} written twice")));
+        }
+        let (mut sum, mut len, mut blocks) = (Xxh3Default::new(), 0, vec![]);
+        let mut held = Vec::with_capacity(BLOCK);
+        fill(&mut |mut piece| {
+            sum.update(piece);
+            len += piece.len();
+            while !piece.is_empty() {
+                let (now, rest) = piece.split_at(piece.len().min(BLOCK - held.len()));
+                held.extend_from_slice(now);
+                piece = rest;
+                if held.len() == BLOCK {
+                    blocks.push(block(self.w, &mut self.pos, &mut self.pack, &held)?);
+                    held.clear();
+                }
+            }
+            Ok(())
+        })?;
+        if !held.is_empty() {
+            blocks.push(block(self.w, &mut self.pos, &mut self.pack, &held)?);
+        }
+        let col = Col { dtype: Dtype::U8, len, sum: sum.digest128(), blocks: Some(blocks) };
+        self.cols.insert(name.to_string(), col);
         Ok(())
     }
 
@@ -335,23 +374,38 @@ impl Reader {
     }
 
     fn read(&self, name: &str) -> Result<(Dtype, Vec<u8>)> {
-        let c = self.cols.get(name).ok_or_else(|| damaged(format!("no column {name}")))?;
+        let c = self.cols.get(name).ok_or_else(|| damaged(format!("no column {name}")).at(&self.path))?;
+        let mut out = Vec::with_capacity(c.nbytes());
+        self.pieces(name, |b| {
+            out.extend_from_slice(b);
+            Ok(())
+        })?;
+        Ok((c.dtype, out))
+    }
+
+    /// Hand over a column's bytes a block at a time. Its checksum is known to be right only when
+    /// this comes back without an error: until then nothing may be done that cannot be undone.
+    pub fn pieces(&self, name: &str, mut f: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
         let bad = |what: &str| damaged(format!("column {name} {what}")).at(&self.path);
+        let c = self.cols.get(name).ok_or_else(|| bad("is missing"))?;
         let Some(blocks) = &c.blocks else {
             let base = self.base.as_ref().ok_or_else(|| bad("is in the run's base file, which is not open"))?;
             match base.cols.get(name) {
-                Some(b) if b.sum == c.sum && b.dtype == c.dtype && b.len == c.len => return base.read(name),
+                Some(b) if b.sum == c.sum && b.dtype == c.dtype && b.len == c.len => {}
                 _ => return Err(bad("is not in the base file as it was")),
             }
+            return base.pieces(name, f);
         };
         let total = c.nbytes();
-        let mut out = vec![0u8; total];
-        let mut f = self.file.lock().expect("no reader panics while reading");
+        let mut sum = Xxh3Default::new();
+        let mut room = vec![0u8; total.min(BLOCK)];
         let mut z = vec![];
-        for (room, &(codec, at, n)) in out.chunks_mut(BLOCK).zip(blocks) {
+        let mut file = self.file.lock().expect("no reader panics while reading");
+        for (k, &(codec, at, n)) in blocks.iter().enumerate() {
+            let room = &mut room[..(total - k * BLOCK).min(BLOCK)];
             z.resize(n as usize, 0);
-            f.seek(SeekFrom::Start(at))?;
-            f.read_exact(&mut z)?;
+            file.seek(SeekFrom::Start(at))?;
+            file.read_exact(&mut z)?;
             let whole = match codec {
                 RAW if z.len() == room.len() => {
                     room.copy_from_slice(&z);
@@ -366,11 +420,13 @@ impl Reader {
             if !whole {
                 return Err(bad("has a block that does not decompress"));
             }
+            sum.update(room);
+            f(room)?;
         }
-        if xxh3_128(&out) != c.sum {
+        if sum.digest128() != c.sum {
             return Err(bad("does not match its checksum"));
         }
-        Ok((c.dtype, out))
+        Ok(())
     }
 
     /// A column of bytes.
@@ -383,7 +439,7 @@ impl Reader {
 
     /// Read everything once and check it.
     pub fn verify(&self) -> Result<()> {
-        self.cols.keys().try_for_each(|n| self.read(n).map(drop))
+        self.cols.keys().try_for_each(|n| self.pieces(n, |_| Ok(())))
     }
 
     /// (columns, of them left to the base, bytes uncompressed, of them left to the base)

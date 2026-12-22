@@ -29,11 +29,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
+use xxhash_rust::xxh3::Xxh3Default;
 
 use super::archive::{Base, Reader, Writer};
 use super::disk::{Disk, TMP};
 use super::error::{Kind, Result, SaveError};
-use crate::fixture::{Array, Fixture};
+use crate::fixture::Fixture;
 use crate::state::codec::Out;
 use crate::state::{generated, Snapshot};
 use crate::tick::routine::Plans;
@@ -115,7 +116,8 @@ pub struct Restored {
     pub from: Option<Checkpoint>,
     /// Newer checkpoints that could not be read, and why.
     pub skipped: Vec<(PathBuf, SaveError)>,
-    /// Parts of the past that cannot be read. The run itself is whole and can be played on.
+    /// Parts of the past that are missing or not what was saved (not every damage: see
+    /// [`Store::check_history`]). The run itself is whole and can be played on.
     pub lost_history: Vec<(Part, SaveError)>,
     /// The save was made by an engine that plays differently: from here on this is not what a
     /// fresh run of the same seed would give.
@@ -148,17 +150,29 @@ fn put_state(w: &mut Writer, snap: &Snapshot) -> Result<Value> {
     h.map(Value::Object).map_err(|e| refused(format!("the state breaks its own rules: {e}")))
 }
 
+/// Is a save for this engine to play? Not one of a newer engine, even if its state is laid out the
+/// same: people in it have done what this engine's never would, and playing on here would take
+/// that back. And not one laid out as this engine cannot read.
+fn for_us(r: &Reader) -> Result<()> {
+    let Some(rev) = r.meta["engine"].as_u64() else {
+        return Err(damaged("it does not say which engine wrote it").at(&r.path));
+    };
+    if rev > u64::from(ENGINE_REV) {
+        let what = format!("written by engine {rev}; this is engine {ENGINE_REV}");
+        return Err(SaveError::new(Kind::Newer, what).at(&r.path));
+    }
+    let hash = r.meta["state"]["schema_hash"].as_str().unwrap_or_default();
+    if hash != generated::SCHEMA_HASH && !generated::PREVIOUS_HASHES.iter().any(|(p, _)| *p == hash) {
+        let what = format!("its state is laid out as engine {rev} had it; this is engine {ENGINE_REV}");
+        return Err(SaveError::new(Kind::Unsupported, what).at(&r.path));
+    }
+    Ok(())
+}
+
 /// Read a snapshot back from a save's columns and the header kept in its `meta`.
 fn get_state(r: &Reader) -> Result<Snapshot> {
-    let h = &r.meta["state"];
-    let hash = h["schema_hash"].as_str().unwrap_or_default();
-    if hash != generated::SCHEMA_HASH && !generated::PREVIOUS_HASHES.iter().any(|(p, _)| *p == hash) {
-        let rev = r.meta["engine"].as_u64().unwrap_or(0);
-        let kind = if rev > u64::from(ENGINE_REV) { Kind::Newer } else { Kind::Unsupported };
-        let what = format!("its state is laid out as engine {rev} had it; this is engine {ENGINE_REV}");
-        return Err(SaveError::new(kind, what).at(&r.path));
-    }
-    Snapshot::from_source(h, r).map_err(|e| damaged(e).at(&r.path))
+    for_us(r)?;
+    Snapshot::from_source(&r.meta["state"], r).map_err(|e| damaged(e).at(&r.path))
 }
 
 impl Store {
@@ -278,14 +292,17 @@ impl Store {
         self.dir.join("ck").join(format!("{seq:08}.zsav"))
     }
 
-    /// Every save, oldest first, with those that cannot be read and why. Reads only what the
-    /// list shows; [`Store::restore`] checks the rest.
+    /// Every save, oldest first, with those that cannot be played and why. Reads only what the
+    /// list shows; [`Store::restore`] checks the state, [`Store::check_history`] the past.
     pub fn list(&self) -> Result<Vec<(PathBuf, Result<Checkpoint>)>> {
         Ok(self.numbered()?.into_iter().map(|(_, f)| (f.clone(), self.look(&f).map(|x| x.1))).collect())
     }
 
+    /// A checkpoint's index. One that is not for this engine is an error that is not hopeless,
+    /// here as everywhere: it is shown as such, never played, and never tidied away.
     fn look(&self, f: &Path) -> Result<(Reader, Checkpoint)> {
         let r = Reader::open(f)?.with_base(&self.base)?;
+        for_us(&r)?;
         let c = checkpoint_of(&r).ok_or_else(|| damaged("it does not say what it is").at(f))?;
         Ok((r, c))
     }
@@ -314,7 +331,9 @@ impl Store {
         }
     }
 
-    /// The run at one of its saves. The next save goes on from there.
+    /// The run at one of its saves. The next save goes on from there. All of the state is checked.
+    /// Of the history only that every part is there and is the one that was saved: reading a
+    /// hundred days of log would keep the player waiting. [`Store::check_history`] reads it all.
     pub fn restore(&mut self, seq: u64) -> Result<Restored> {
         let (r, ck) = self.look(&self.file_of(seq))?;
         let run = self.run_from(&r)?;
@@ -409,7 +428,7 @@ impl Store {
             parts.push(self.write_part(day, at, lines)?);
             at += lines.len() as u64;
         }
-        let parts = self.join_days(parts, tick / per_day)?;
+        let parts = self.join_days(parts, tick / per_day);
         let c = crate::tick::census(run);
         let mut engines = self.head.as_ref().map_or(vec![], |h| h.engines.clone());
         if engines.is_empty() {
@@ -448,28 +467,65 @@ impl Store {
     fn write_part(&self, day: i64, first: u64, lines: &[String]) -> Result<Part> {
         let tick = |l: &String| tick_of(l).ok_or_else(|| refused(format!("a log line without its tick: {l}")));
         let (t0, t1) = (tick(&lines[0])?, tick(&lines[lines.len() - 1])?);
-        let text = lines.join("\n");
-        // named by what is in it: playing the same ticks again gives the same file
-        let file = format!("{day:05}-{first:010}-{:016x}.zsav", xxhash_rust::xxh3::xxh3_64(text.as_bytes()));
-        let (id, _) = write_file(&self.disk, &self.dir.join("hist").join(&file), None, |w| {
-            w.put_array(LOG.into(), &Array::U8(text.as_bytes()));
-            Ok(json!({"kind": "history", "day": day, "first": first, "n": lines.len()}))
-        })?;
-        Ok(Part { file, id, day, first, n: lines.len() as u64, t0, t1 })
+        let text = || lines.iter().enumerate().flat_map(|(k, l)| [if k > 0 { "\n" } else { "" }, l]);
+        let mut sum = Xxh3Default::new();
+        text().for_each(|t| sum.update(t.as_bytes()));
+        let part = Part { file: String::new(), id: String::new(), day, first, n: lines.len() as u64, t0, t1 };
+        self.put_part(part, sum.digest(), |put| text().try_for_each(|t| put(t.as_bytes())))
     }
 
-    /// Make one part of each day that is over. A day with a part that cannot be read stays as it is.
-    fn join_days(&self, parts: Vec<Part>, today: i64) -> Result<Vec<Part>> {
+    /// One part of several that follow each other, copied a block at a time: a day of Navarro is
+    /// 16 MB of lines, and midnight should cost no more memory than any other save.
+    fn join(&self, parts: &[Part]) -> Result<Part> {
+        let mut sum = Xxh3Default::new();
+        parts.iter().for_each(|p| sum.update(p.id.as_bytes()));
+        let n = parts.iter().map(|p| p.n).sum();
+        let whole = Part { n, t1: parts[parts.len() - 1].t1, ..parts[0].clone() };
+        self.put_part(whole, sum.digest(), |put| {
+            for (k, p) in parts.iter().enumerate() {
+                if k > 0 {
+                    put(b"\n")?;
+                }
+                self.part(p)?.pieces(LOG, &mut *put)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Write a part under a name that says what is in it (`key`): the same ticks played again
+    /// give the same file.
+    fn put_part(
+        &self,
+        mut p: Part,
+        key: u64,
+        fill: impl FnOnce(&mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()>,
+    ) -> Result<Part> {
+        p.file = format!("{:05}-{:010}-{key:016x}.zsav", p.day, p.first);
+        let path = self.dir.join("hist").join(&p.file);
+        p.id = write_file(&self.disk, &path, None, |w| {
+            w.put_pieces(LOG, fill)?;
+            Ok(json!({"kind": "history", "day": p.day, "first": p.first, "n": p.n}))
+        })?
+        .0;
+        Ok(p)
+    }
+
+    /// Make one part of each day that is over. A day that cannot be joined (a damaged part, no
+    /// room) stays in the parts it is in: that is no reason not to save.
+    fn join_days(&self, parts: Vec<Part>, today: i64) -> Vec<Part> {
         let mut out: Vec<Part> = vec![];
         for day in parts.chunk_by(|a, b| a.day == b.day) {
-            let whole = day[0].day < today && day.len() > 1;
-            let lines = if whole { day.iter().map(|p| self.lines(p)).collect::<Result<Vec<_>>>().ok() } else { None };
-            match lines {
-                Some(l) => out.push(self.write_part(day[0].day, day[0].first, &l.concat())?),
-                None => out.extend_from_slice(day),
+            match (day[0].day < today && day.len() > 1).then(|| self.join(day)) {
+                Some(Ok(p)) => out.push(p),
+                _ => out.extend_from_slice(day),
             }
         }
-        Ok(out)
+        out
+    }
+
+    /// Read these parts of the history through and give back those that are damaged.
+    pub fn check_history<'p>(&self, parts: impl IntoIterator<Item = &'p Part>) -> Vec<(Part, SaveError)> {
+        parts.into_iter().filter_map(|p| Some((p.clone(), self.lines(p).err()?))).collect()
     }
 
     fn part(&self, p: &Part) -> Result<Reader> {
@@ -509,7 +565,8 @@ impl Store {
         self.sweep_history()
     }
 
-    /// Automatic checkpoints the policy does not keep go, and so do damaged ones once there are
+    /// Automatic checkpoints the policy does not keep go (but none that is for another version of
+    /// the engine), and so do damaged ones once there are
     /// enough good ones after them; then the history nothing needs any more.
     fn tidy(&self) -> Result<()> {
         let keep = self.policy.keep.max(2);

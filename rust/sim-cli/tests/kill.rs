@@ -51,5 +51,17 @@ fn killed_at_any_moment() {
     assert_eq!(after["opened"]["skipped"], serde_json::json!([]));
     assert_eq!((&alone["tick"], &alone["digest"]), (&after["tick"], &after["digest"]));
     assert!(std::fs::read(la).unwrap() == std::fs::read(lb).unwrap(), "the logs differ");
+
+    // one bit of its past goes bad: it still plays, and a full check fails and names the part
+    let part = std::fs::read_dir(Path::new(&b).join("hist")).unwrap().next().unwrap().unwrap().path();
+    let mut bytes = std::fs::read(&part).unwrap();
+    bytes[40] ^= 1;
+    std::fs::write(&part, bytes).unwrap();
+    done(&["run", &b, "--ticks", "0"]);
+    done(&["saves", &b]);
+    let o = zsim(&["saves", &b, "--check"]).output().unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(said.contains(part.file_name().unwrap().to_str().unwrap()), "{said}");
     let _ = std::fs::remove_dir_all(&d);
 }

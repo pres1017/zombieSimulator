@@ -31,9 +31,13 @@ fn cost<T>(f: impl FnOnce() -> T) -> (T, f64, f64) {
     (v, s.wall_s * 1e3, s.heap_peak_mib - live)
 }
 
-fn ms(v: &[f64]) -> Value {
-    let max = v.iter().copied().fold(0.0, f64::max);
-    json!({"n": v.len(), "mean_ms": v.iter().sum::<f64>() / v.len().max(1) as f64, "max_ms": max})
+/// The saves of a run: (tick, log lines written, ms, MiB held on top of the run and that log).
+fn costs(v: &[(i64, usize, f64, f64)]) -> Value {
+    let most = |f: fn(&(i64, usize, f64, f64)) -> f64| v.iter().map(f).fold(0.0, f64::max);
+    let each: Vec<Value> =
+        v.iter().map(|s| json!({"tick": s.0, "log_lines": s.1, "ms": s.2, "extra_mib": s.3})).collect();
+    json!({"n": v.len(), "mean_ms": v.iter().map(|s| s.2).sum::<f64>() / v.len().max(1) as f64,
+           "max_ms": most(|s| s.2), "max_extra_mib": most(|s| s.3), "each": each})
 }
 
 /// `zsim run DIR [--new --config C [--set k=v].. [--root R]] [--from SEQ] [--ticks N] [--every N]
@@ -101,17 +105,19 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
         run.run_ticks(1, "day").map_err(|e| e.to_string())?;
         step_s += t.elapsed().as_secs_f64();
         done += 1;
-        let t = Instant::now();
-        match store.after_tick(&mut run) {
-            Ok(Some(_)) => saves.push(t.elapsed().as_secs_f64() * 1e3),
-            Ok(None) => {}
+        let lines = run.snap.meta.events.len();
+        let (saved, ms, mib) = cost(|| store.after_tick(&mut run).map(|c| c.is_some()));
+        match saved {
+            Ok(true) => saves.push((run.sim().tick, lines, ms, mib)),
+            Ok(false) => {}
             Err(e) => failed.push(e.to_string()), // it plays on, and tries again when next due
         }
     }
     if name.is_some() || store.head().is_none_or(|h| h.tick != run.sim().tick) {
-        let t = Instant::now();
-        store.checkpoint(&mut run, name.as_deref()).map_err(say)?;
-        saves.push(t.elapsed().as_secs_f64() * 1e3);
+        let lines = run.snap.meta.events.len();
+        let (saved, ms, mib) = cost(|| store.checkpoint(&mut run, name.as_deref()).map(drop));
+        saved.map_err(say)?;
+        saves.push((run.sim().tick, lines, ms, mib));
     }
     let head = store.head().expect("just saved");
     if let Some(f) = log {
@@ -123,7 +129,7 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     }
     let mut out = json!({
         "opened": opened, "ticks": done, "tick": run.sim().tick,
-        "ms_per_tick": step_s * 1e3 / done.max(1) as f64, "saves": ms(&saves), "failed_saves": failed,
+        "ms_per_tick": step_s * 1e3 / done.max(1) as f64, "saves": costs(&saves), "failed_saves": failed,
         "head": show(head), "peak_rss_mib": measure::peak_rss_mib(),
     });
     if digest {
@@ -133,8 +139,9 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
-/// `zsim saves DIR [--check] [--delete SEQ]`: the run's saves, oldest first; `--check` reads each
-/// one through as a restore would. Exit 1 if one cannot be read.
+/// `zsim saves DIR [--check] [--delete SEQ]`: the run's saves, oldest first. `--check` reads each
+/// one through: its state, as a restore would, and every line of its history, which a restore
+/// does not. Exit 1 if a save cannot be played or a part of its history cannot be read.
 pub fn cmd_saves(args: &[String]) -> Result<u8, String> {
     let (mut dir, mut check, mut delete) = (None, false, None);
     let mut a = args.iter();
@@ -156,10 +163,24 @@ pub fn cmd_saves(args: &[String]) -> Result<u8, String> {
     let mut store = Store::open_read_only(Path::new(&dir)).map_err(say)?;
     let mut bad = 0;
     let mut out = vec![];
+    // saves share most of their history: each part is read once
+    let mut read = std::collections::BTreeMap::<String, Option<String>>::new();
     for (f, c) in store.list().map_err(say)? {
         let c = c.and_then(|c| if check { store.restore(c.seq).map(|_| c) } else { Ok(c) });
         out.push(match c {
-            Ok(c) => show(&c),
+            Ok(c) => {
+                let mut v = show(&c);
+                if check {
+                    let mut lost = vec![];
+                    for p in &c.history {
+                        let look = || store.check_history([p]).pop().map(|x| x.1.to_string());
+                        lost.extend(read.entry(p.id.clone()).or_insert_with(look).clone());
+                    }
+                    bad += usize::from(!lost.is_empty());
+                    v["lost_history"] = json!(lost);
+                }
+                v
+            }
             Err(e) => {
                 bad += 1;
                 json!({"file": f.display().to_string(), "error": e.to_string()})

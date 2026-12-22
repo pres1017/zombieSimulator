@@ -344,6 +344,7 @@ fn other_versions() {
     play(&mut s, &mut r, 20);
     drop((s, r));
     let good = fs::read(d.ck(2)).unwrap();
+    let first = fs::read(d.ck(1)).unwrap();
 
     rewrite(&d.ck(2), |m| m["engines"] = json!([[0, 0]]));
     let mut s = Store::open(&d.0).unwrap();
@@ -364,6 +365,27 @@ fn other_versions() {
         assert_eq!(s.restore_latest().err().unwrap().kind, kind);
     }
 
+    // its layout has not changed, only what it does: still not for us to play or to tidy away
+    fs::write(d.ck(2), &good).unwrap();
+    rewrite(&d.ck(2), |m| m["engine"] = json!(sim_core::ENGINE_REV + 1));
+    let theirs = fs::read(d.ck(2)).unwrap();
+    let past: Vec<_> = Reader::open(&d.ck(2)).unwrap().meta["history"].as_array().unwrap().clone();
+    let past: Vec<PathBuf> = past.iter().map(|p| d.0.join("hist").join(p[0].as_str().unwrap())).collect();
+    assert_eq!(s.restore_latest().err().unwrap().kind, Kind::Newer);
+    assert_eq!(s.restore(2).err().unwrap().kind, Kind::Newer);
+    assert_eq!(s.list().unwrap()[1].1.as_ref().unwrap_err().kind, Kind::Newer);
+    let mut r = s.restore(1).unwrap().run;
+    s.policy = Policy { every: 1, keep: 2, keep_days: 0 };
+    play(&mut s, &mut r, 12);
+    let ticks: Vec<_> = s.list().unwrap().iter().map(|c| c.1.as_ref().ok().map(|c| c.tick)).collect();
+    assert_eq!(ticks, [None, Some(21), Some(22)], "past what is kept");
+    assert!(fs::read(d.ck(2)).unwrap() == theirs && past.iter().all(|f| f.exists()));
+    // the first save is tidied away by now: back to where it was for what follows
+    fs::write(d.ck(1), &first).unwrap();
+    for seq in [13, 14] {
+        s.delete(seq).unwrap();
+    }
+
     let mut newer = good.clone();
     let n = newer.len();
     newer[8] = 2;
@@ -377,6 +399,22 @@ fn other_versions() {
     assert!(d.ck(2).exists() && files(&d.0.join("hist")).len() >= parts);
     fs::write(d.ck(2), &good).unwrap();
     assert!(s.restore(2).unwrap().lost_history.is_empty(), "the past of a save it could not read is gone");
+
+    drop(s);
+    let d = Dir::new("versions-base");
+    drop(made(&d, 0));
+    let base = Reader::open(&d.0.join("base.zsav")).unwrap();
+    let mut out = vec![];
+    let mut w = Writer::new(&mut out, None).unwrap();
+    for n in base.names() {
+        let (dt, b) = base.column(&n).unwrap();
+        w.put_bytes(n, dt, &b);
+    }
+    let mut m = base.meta.clone();
+    m["engine"] = json!(sim_core::ENGINE_REV + 1);
+    w.finish(m).unwrap();
+    fs::write(d.0.join("base.zsav"), out).unwrap();
+    assert_eq!(Store::open(&d.0).unwrap().restore_latest().err().unwrap().kind, Kind::Newer);
 }
 
 /// Going back to a named save and playing on: the save made later keeps its own past and can
@@ -460,6 +498,31 @@ fn a_hole_in_the_past() {
     });
     let h = s.head().unwrap().clone();
     assert!(s.log(&h, 0, 10).is_err() && !s.log(&h, 10, 20).unwrap().is_empty());
+}
+
+/// One bit wrong inside the packed lines of a part, with its index whole: the run is played as
+/// ever, a restore does not notice, a full check does and says which part.
+#[test]
+fn a_full_check_reads_the_past() {
+    let d = Dir::new("check");
+    let (mut s, mut r) = made(&d, 10);
+    play(&mut s, &mut r, 20);
+    let ck = s.head().unwrap().clone();
+    assert!(ck.history.len() == 2 && s.check_history(&ck.history).is_empty());
+    drop((s, r));
+    let f = d.0.join("hist").join(&ck.history[0].file);
+    let mut b = fs::read(&f).unwrap();
+    b[40] ^= 1; // the head is 16 bytes, then the lines
+    fs::write(&f, &b).unwrap();
+    assert_eq!(Reader::open(&f).unwrap().id, ck.history[0].id, "the index was hit, not the lines");
+    let mut s = Store::open(&d.0).unwrap();
+    let back = s.restore_latest().unwrap();
+    assert!(back.from.unwrap().tick == 20 && back.skipped.is_empty() && back.lost_history.is_empty());
+    let bad = s.check_history(&ck.history);
+    assert_eq!(bad.iter().map(|x| (&x.0, x.1.kind)).collect::<Vec<_>>(), [(&ck.history[0], Kind::Damaged)]);
+    let mut r = back.run;
+    r.run_ticks(280, "day").unwrap();
+    assert!(s.checkpoint(&mut r, None).unwrap().history.iter().any(|p| *p == ck.history[0]), "joined over a hole");
 }
 
 /// What is refused: a run open twice, saving in the middle of a tick, saving another run here,
