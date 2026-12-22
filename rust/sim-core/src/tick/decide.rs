@@ -3719,6 +3719,7 @@ fn isolate(r: &mut Run, w: &World, i: usize) -> Result<()> {
         let told: Vec<i64> = here.iter().take(12).map(|&p| p as i64).collect();
         ev = ev.raw("told", serde_json::json!(told).to_string());
     }
+    ev = ev.room(super::rooms::lock_room(r, i)?);
     r.log(ev);
     for p in here {
         if p != i {
@@ -3760,7 +3761,7 @@ fn confess(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tall
             }
         }
         if r.snap.sim.H.mode.data[i] == M_INSIDE && r.snap.sim.H.b.data[i] >= 0 {
-            lock_away(r, i, l);
+            lock_away(r, i, l)?;
         } else {
             // in a car or on foot there is no door to lock: it waits for the next building
             r.snap.sim.actions.lock_on_arrival.data[i] = true;
@@ -3781,16 +3782,18 @@ fn confess(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tall
 }
 
 /// `Actions.lock_away`: shut a bitten person in a room of the building they are in.
-pub(super) fn lock_away(r: &mut Run, i: usize, by: usize) {
+pub(super) fn lock_away(r: &mut Run, i: usize, by: usize) -> Result<()> {
     let s = &mut r.snap.sim;
     s.actions.lock_on_arrival.data[i] = false;
     if s.actions.isolated.data[i] {
-        return;
+        return Ok(());
     }
     s.actions.isolated.data[i] = true;
     s.H.action.data[i] = A_ISOLATE;
     let b = s.H.b.data[i];
-    r.log(Ev::new("locked_away").i("a", i as i64).i("b", by as i64).i("bld", i64::from(b)));
+    let room = super::rooms::lock_room(r, i)?;
+    r.log(Ev::new("locked_away").i("a", i as i64).i("b", by as i64).i("bld", i64::from(b)).room(room));
+    Ok(())
 }
 
 // ------------------------------------------------------------------ C4d.2: cars on the road

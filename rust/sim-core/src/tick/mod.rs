@@ -38,6 +38,7 @@ mod rule;
 mod scarcity;
 mod scout;
 mod sight;
+mod rooms;
 mod social;
 mod surplus;
 mod traffic;
@@ -63,7 +64,7 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 15] = [
+pub const STAGES: [&str; 16] = [
     "world",
     "fields",
     "undead",
@@ -79,6 +80,7 @@ pub const STAGES: [&str; 15] = [
     "evacuation",
     "needs",
     "social",
+    "interiors",
 ];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
@@ -150,6 +152,8 @@ pub struct Run {
     /// (indexes, not state: both are only ever appended to)
     pub(crate) trust_ix: HashMap<i64, usize>,
     pub(crate) drops_ix: HashMap<(i64, i64), usize>,
+    /// the rooms of each kind of building: type, floors, capacity, residents (an index, not state)
+    pub(crate) layouts: HashMap<(i64, i64, i64, i64), std::sync::Arc<rooms::Layout>>,
 }
 
 /// An event line as `EventLog.ev` writes it: `{"t": tick, "k": kind, ...}`, None values left out,
@@ -175,6 +179,13 @@ impl Ev {
         self
     }
     /// a value already in the log's JSON form (lists of ints)
+    /// The room it happened in, where that is known.
+    pub fn room(self, name: Option<String>) -> Ev {
+        match name {
+            Some(n) => self.s("room", &n),
+            None => self,
+        }
+    }
     pub fn raw(mut self, k: &str, v: String) -> Ev {
         self.fields.push((k.into(), v));
         self
@@ -248,6 +259,7 @@ impl Run {
             hush_leaders: false,
             trust_ix: HashMap::new(),
             drops_ix: HashMap::new(),
+            layouts: HashMap::new(),
         })
     }
 
@@ -774,6 +786,32 @@ impl Run {
         })
     }
 
+    /// Everyone's room (`Interiors.tick`), the last thing in a tick.
+    pub fn interiors_stage(&mut self) -> Result<StageReport> {
+        if self.ran.last() != Some(&"social") {
+            crate::bail!("the interiors stage runs after the social stage of the same tick (ran: {:?})", self.ran);
+        }
+        let rep = self.interiors_alone()?;
+        self.ran.push("interiors");
+        Ok(rep)
+    }
+
+    /// The interiors stage alone, on the state as it stands: for tests.
+    pub fn interiors_alone(&mut self) -> Result<StageReport> {
+        let (people, dead) = rooms::step(self)?;
+        let changes = [("moved", people), ("moved_dead", dead)]
+            .iter()
+            .filter(|x| x.1 > 0)
+            .map(|(k, v)| format!("interiors.{k}: {v}"))
+            .collect();
+        Ok(StageReport { tick: self.snap.sim.tick, stage: "interiors", events: vec![], changes })
+    }
+
+    /// The name of the room `p` is in, if they are inside and settled.
+    pub fn room_of(&mut self, p: usize) -> Result<Option<String>> {
+        rooms::room_of(self, p)
+    }
+
     fn social_run(
         &mut self,
         stage: &'static str,
@@ -1001,6 +1039,9 @@ impl Run {
             }
             if k >= 14 {
                 reps.push(self.social_stage()?);
+            }
+            if k >= 15 {
+                reps.push(self.interiors_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();

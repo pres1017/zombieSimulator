@@ -902,6 +902,7 @@ fn turning(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally)
             )
         };
         let watcher = if iso { -1 } else { watching_turn(r, g, p, if was_inside { b } else { -1 }, fl, x, y)? };
+        let room = super::rooms::room_of(r, p)?;
         kill(r, g, w, p, D_TURNED, -1)?;
         t.deaths += 1;
         t.turned += 1;
@@ -926,8 +927,7 @@ fn turning(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally)
         if iso {
             ev = ev.raw("contained", "true".into());
         }
-        // (the room it happens in comes with the interiors, C5.4)
-        ev = ev.i("x", rd(f64::from(x))).i("y", rd(f64::from(y))).i("bitten_at", i64::from(bitten_at));
+        ev = ev.i("x", rd(f64::from(x))).i("y", rd(f64::from(y))).i("bitten_at", i64::from(bitten_at)).room(room);
         if watcher >= 0 {
             ev = ev.i("put_down_by", watcher);
         }

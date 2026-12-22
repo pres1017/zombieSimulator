@@ -404,7 +404,7 @@ fn infect(r: &mut Run, g: &mut Generator, p: usize, z: i64, knows: bool, scratch
     if b >= 0 {
         ev = ev.i("bld", i64::from(b));
     }
-    ev = ev.i("timer_min", rd(m)).i("x", rd(x)).i("y", rd(y));
+    ev = ev.i("timer_min", rd(m)).i("x", rd(x)).i("y", rd(y)).room(super::rooms::room_of(r, p)?);
     if z >= 0 {
         let h = r.snap.sim.Z.horde.data[z as usize];
         if h >= 0 {
@@ -1379,6 +1379,9 @@ pub(crate) fn fight(
     let zs: Vec<usize> = attackers.iter().copied().filter(|&z| r.snap.sim.Z.alive.data[z]).collect();
     if people.is_empty() || zs.is_empty() {
         return Ok(());
+    }
+    if indoors {
+        super::rooms::gather(r, &people, &zs)?;
     }
     let vig = zs.iter().map(|&z| undead::vigor(r, z)).sum::<f64>() / zs.len() as f64;
     let tough = r.cfg.f_opt("encounter.zombie_toughness", 1.0)?;

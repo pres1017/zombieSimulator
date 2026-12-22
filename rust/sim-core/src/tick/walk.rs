@@ -1005,7 +1005,7 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
             .map(|&k| r.snap.sim.social.groups.0[k].1.leader as usize)
             .filter(|&l| l != p && r.snap.sim.H.b.data[l] == b)
             .unwrap_or(p);
-        decide::lock_away(r, p, by);
+        decide::lock_away(r, p, by)?;
     }
     t.arrived += 1;
     Ok(())
