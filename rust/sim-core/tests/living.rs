@@ -1,0 +1,376 @@
+//! Phase 3 C5.4, second half: strain and breakdowns, errands sent out, scouts, word of deaths and of
+//! food to spare, and the rooms everyone is in (tick/mood.rs, errands.rs, scout.rs, news.rs,
+//! surplus.rs, rooms.rs): scenarios on the small county's native start.
+
+mod common;
+
+use common::*;
+use sim_core::state::Snapshot;
+use sim_core::tick::Run;
+
+/// The enclave at a stronghold, `n` strangers and food for `days`, the social stage about to run at
+/// `tick % 72 == at`, by day.
+fn holdout(sets: &[&str], n: usize, days: f32, at: i64) -> (Run, Vec<u8>, usize, Vec<usize>) {
+    let mut all = vec!["scarcity.enabled=false", "social.clearing=false", "rule.enabled=false"];
+    all.extend(sets);
+    let (mut r, native, b, ppl) = enclave(&all, n, days);
+    edit(&mut r, |s| {
+        s.sim.alert_tick = 0;
+        tick_to(s, 11 * 288 + at);
+    });
+    (r, native, b, ppl)
+}
+
+fn food_at(r: &Run, b: usize) -> f32 {
+    r.sim().world.b.food.data[b]
+}
+
+/// A mother or father alone with a small child, and that child.
+fn parent_and_child(s: &Snapshot, not: &[usize]) -> (usize, usize) {
+    let h = &s.sim.H;
+    let fam = h.hh_members.iter().find_map(|m| {
+        let kid = m.iter().map(|&q| q as usize).find(|&q| h.alive.data[q] && h.age.data[q] < 10)?;
+        let up = m.iter().map(|&q| q as usize).find(|&q| h.alive.data[q] && (25..60).contains(&h.age.data[q]))?;
+        (!not.contains(&up)).then_some((up, kid))
+    });
+    fam.expect("a family")
+}
+
+// ------------------------------------------------------------------ mood
+
+/// People at the end of their strength break, each in their own way and once in days; nobody
+/// leaves a child with no one of theirs, and what a binge eats comes off the shelf.
+#[test]
+fn breaking_down() {
+    let (mut r, _, b, ppl) = holdout(&["mood.break_prob_per_hour=1"], 24, 20.0, 4);
+    let (up, kid) = parent_and_child(r.snapshot(), &ppl);
+    edit(&mut r, |s| {
+        for p in [up, kid] {
+            plain(s, p);
+            put_in(s, p, b);
+        }
+        s.sim.H.dependent.data[kid] = true;
+        for &p in ppl.iter().chain([&up]) {
+            s.sim.mood.strain.data[p] = 10.0;
+            s.sim.mood.broke.data[p] = -10_000;
+            (s.sim.H.hunger.data[p], s.sim.H.independence.data[p]) = (2.0, 10.0);
+        }
+    });
+    let shelf = food_at(&r, b);
+    let first = r.social_alone().unwrap();
+    let ev = events(&[first], "breakdown");
+    assert_eq!(ev.len(), ppl.len() + 1, "someone held up");
+    let how = |k: &str| ev.iter().filter(|e| e["how"] == k).collect::<Vec<_>>();
+    assert!(!how("walk_off").is_empty() && !how("binge").is_empty() && !how("shut_down").is_empty());
+    let ate: f64 = how("binge").iter().map(|e| e["food"].as_f64().unwrap()).sum();
+    assert!((f64::from(shelf - food_at(&r, b)) - ate).abs() < 0.1 * ev.len() as f64, "{ate} off the shelf");
+    let gid = enclave_at(&r, b).gid;
+    for e in how("walk_off") {
+        let p = e["a"].as_u64().unwrap() as usize;
+        assert!(p != up, "left the child behind");
+        assert_ne!(i64::from(r.sim().H.group.data[p]), gid);
+    }
+    for e in how("shut_down") {
+        let p = e["a"].as_u64().unwrap() as usize;
+        let until = r.sim().mood.shut_until.data[p];
+        assert!(i64::from(until) > r.sim().tick + 100 && r.sim().H.next_decide.data[p] == until);
+    }
+    groups_agree(&r);
+    // an hour later: nobody again
+    edit(&mut r, |s| {
+        s.sim.tick += 12;
+        s.meta.tick = s.sim.tick;
+        ppl.iter().for_each(|&p| s.sim.mood.strain.data[p] = 10.0);
+    });
+    assert!(events(&[r.social_alone().unwrap()], "breakdown").is_empty(), "twice in a day");
+}
+
+/// A couple in different groups find each other only if one could know where the other is.
+#[test]
+fn a_couple_needs_word_of_each_other() {
+    let (mut r, _, _, [pa, pb]) = two_enclaves(&["mood.together=true", "mood.break_prob_per_hour=0"]);
+    let (i, j) = (pa[4].min(pb[4]), pa[4].max(pb[4]));
+    edit(&mut r, |s| {
+        tick_to(s, 11 * 288 + 3);
+        s.sim.util.grid_down_tick = Some(288); // (the phones are long dead)
+        s.sim.mood.partner.data[i] = j as i32;
+        s.sim.mood.partner.data[j] = i as i32;
+        s.sim.H.radio.data[i] = 0;
+        s.sim.H.radio.data[j] = 0;
+    });
+    let mut on_air = Run::new(r.snapshot().clone()).unwrap();
+    assert!(events(&[r.social_alone().unwrap()], "with_partner").is_empty(), "knew without word");
+    edit(&mut on_air, |s| {
+        s.sim.H.radio.data[i] = 2;
+        s.sim.H.radio.data[j] = 2;
+    });
+    let ev = events(&[on_air.social_alone().unwrap()], "with_partner");
+    assert_eq!(ev.len(), 1);
+    assert_eq!(on_air.sim().H.group.data[i], on_air.sim().H.group.data[j]);
+    groups_agree(&on_air);
+}
+
+// ------------------------------------------------------------------ news of a death
+
+/// Word of a death travels with people: family elsewhere grieve only when someone who knows is
+/// awake under the same roof, or when they come to where it happened.
+#[test]
+fn grief_waits_for_word() {
+    let (mut s, native) = start_with(&["mood.break_prob_per_hour=0"]);
+    let (far, near) = (stronghold(&mut s, 0), stronghold(&mut s, 1));
+    let (dead, kin) = {
+        let h = &s.sim.H;
+        let m = h.hh_members.iter().find(|m| m.iter().filter(|&&q| h.age.data[q as usize] >= 25).count() >= 2);
+        let v: Vec<usize> = m.unwrap().iter().map(|&q| q as usize).filter(|&q| h.age.data[q] >= 25).take(2).collect();
+        (v[0], v[1])
+    };
+    let teller = strangers(&s, 0, 3).into_iter().find(|&p| p != dead && p != kin).unwrap();
+    for (p, b) in [(dead, far), (teller, far), (kin, near)] {
+        plain(&mut s, p);
+        put_in(&mut s, p, b);
+    }
+    tick_to(&mut s, 600);
+    let mut r = attached(s, &native);
+    r.kill(dead, 2).unwrap();
+    let grieving = |r: &mut Run| events(&[r.social_alone().unwrap()], "grief").iter().any(|e| e["a"] == kin as u64);
+    assert!(!grieving(&mut r), "knew at once");
+    // someone who was there comes, asleep on their feet: nothing yet; then they wake
+    edit(&mut r, |s| {
+        put_in(s, teller, near);
+        s.sim.H.asleep.data[teller] = true;
+    });
+    assert!(!grieving(&mut r), "told in their sleep");
+    let mut goes = Run::new(r.snapshot().clone()).unwrap();
+    edit(&mut r, |s| s.sim.H.asleep.data[teller] = false);
+    assert!(grieving(&mut r), "never told");
+    assert!(!grieving(&mut r), "told twice");
+    // or they go there and find out for themselves
+    edit(&mut goes, |s| put_in(s, kin, far));
+    assert!(grieving(&mut goes), "didn't find out where it happened");
+}
+
+// ------------------------------------------------------------------ errands
+
+/// When the food runs down one person goes for more, not a parent whose child nobody else minds;
+/// what they bring back comes off a shelf somewhere; and a place found bare is known to be bare
+/// at home. Saved with the runner out and resumed, the same to the byte.
+#[test]
+fn someone_goes_for_food() {
+    for bare in [false, true] {
+        let (mut r, native, b, ppl) = holdout(&["mood.break_prob_per_hour=0"], 16, 1.0, 41);
+        let (up, kid) = parent_and_child(r.snapshot(), &ppl);
+        edit(&mut r, |s| {
+            for p in [up, kid] {
+                plain(s, p);
+                put_in(s, p, b);
+            }
+            // (too young to come along)
+            (s.sim.H.dependent.data[kid], s.sim.H.mobile.data[kid]) = (true, false);
+            s.sim.H.fitness.data[up] = 10.0;
+            s.sim.H.nerve.data[up] = 10.0;
+            // (nobody else goes anywhere of their own accord)
+            s.sim.H.next_decide.data.iter_mut().for_each(|x| *x = 1_000_000);
+            s.sim.H.decide_now.data.iter_mut().for_each(|x| *x = false);
+            if bare {
+                let shops = s.sim.supplies.shops.data.clone();
+                shops.iter().for_each(|&q| s.sim.world.b.food.data[q as usize] = 0.0);
+            }
+        });
+        let ev = events(&[r.social_alone().unwrap()], "errand");
+        assert_eq!((ev.len(), ev[0]["what"].as_str()), (1, Some("food")));
+        let p = ev[0]["a"].as_u64().unwrap() as usize;
+        let to = ev[0]["to"].as_i64().unwrap();
+        assert!(p != up, "left the child behind");
+        r = attached(r.snapshot().clone(), &native);
+        let mut reps = r.run_ticks(2, "interiors").unwrap();
+        let mut twin = resumed(&mut r, &native);
+        let there = food(&r);
+        reps.extend(go_on(&mut r, &native, 300, |r| r.sim().intents.of.0.iter().all(|x| x.0 != p as i64)));
+        let n = r.sim().tick - twin.sim().tick;
+        twin.run_ticks(n, "interiors").unwrap();
+        assert!(state(&mut r) == state(&mut twin), "a resumed run went another way");
+        let end = events(&reps, "errand_end");
+        let end = end.iter().find(|e| e["a"] == p as u64).unwrap_or_else(|| panic!("{p}: {end:?}"));
+        assert!(food(&r) <= there + 1e-3, "food from nowhere");
+        if bare {
+            assert_eq!(end["outcome"], "empty");
+            let dry = &r.sim()._dry.0;
+            let told = ppl
+                .iter()
+                .filter(|&&q| q != p && dry.iter().any(|x| x.0 == q as i64 && x.1 .0.iter().any(|y| y.0 == to)));
+            assert!(told.count() >= 4, "they'd walk to the same shelves");
+        } else {
+            assert_eq!(end["outcome"], "back");
+            assert!(end["got"].as_f64().unwrap() > 0.0);
+        }
+    }
+}
+
+/// A base filled up by others while they were out does not shut out its own.
+#[test]
+fn home_is_never_full_to_its_own() {
+    let (mut r, native, b, ppl) = holdout(&["mood.break_prob_per_hour=0"], 16, 1.0, 41);
+    edit(&mut r, |s| {
+        s.sim.H.next_decide.data.iter_mut().for_each(|x| *x = 1_000_000);
+        s.sim.H.decide_now.data.iter_mut().for_each(|x| *x = false);
+    });
+    let ev = events(&[r.social_alone().unwrap()], "errand");
+    let p = ev[0]["a"].as_u64().unwrap() as usize;
+    edit(&mut r, |s| {
+        s.sim.world.b.cap.data[b] = 3;
+        assert!(!s.sim.H.moving.data[p] || s.sim.H.b.data[p] != b as i32 || ppl.contains(&p));
+    });
+    let reps = go_on(&mut r, &native, 300, |r| r.sim().intents.of.0.iter().all(|x| x.0 != p as i64));
+    assert!(events(&reps, "no_room").iter().all(|e| e["a"] != p as u64), "shut out of their own home");
+    assert_eq!(r.sim().H.b.data[p], b as i32);
+}
+
+// ------------------------------------------------------------------ scouts
+
+/// A scout goes to where family would expect the missing one to be, which has nothing to do with
+/// where they are; finds them there or doesn't; and comes back to say so.
+#[test]
+fn a_scout_looks_where_family_would() {
+    let sets =
+        ["scout.p_family=5", "scout.min_stealth=0", "scout.min_nerve=0", "scout.range_m=60000", "mood.enabled=false"];
+    let trip = |elsewhere: bool| {
+        let (mut r, native, b, ppl) = holdout(&sets, 16, 40.0, 53);
+        let (one, other) = {
+            let h = &r.sim().H;
+            let m = h.hh_members.iter().find(|m| {
+                let up = m.iter().filter(|&&q| (25..60).contains(&h.age.data[q as usize]) && h.alive.data[q as usize]);
+                up.count() == 2 && m.iter().all(|q| !ppl.contains(&(*q as usize)))
+            });
+            let v: Vec<usize> = m.unwrap().iter().map(|&q| q as usize).filter(|&q| h.age.data[q] >= 25).collect();
+            (v[0], v[1])
+        };
+        edit(&mut r, |s| {
+            let home = s.sim.H.home.data[one] as usize;
+            plain(s, one);
+            plain(s, other);
+            put_in(s, one, b);
+            // (the others' own people have been looked for already)
+            s.sim.scout.sought.0 = (0..s.sim.H.n).filter(|&q| q != other as i64).map(|q| (q, 9)).collect();
+            let at = if elsewhere { stronghold(s, 3) } else { home };
+            put_in(s, other, at);
+            s.sim.H.next_decide.data.iter_mut().for_each(|x| *x = 1_000_000);
+            s.sim.H.decide_now.data.iter_mut().for_each(|x| *x = false);
+        });
+        let ev = events(&[r.social_alone().unwrap()], "errand");
+        let e = ev.iter().find(|e| e["bld"] == b as u64 && e["what"] == "scout").expect("a scout").clone();
+        assert_eq!((e["why"].as_str(), e["about"].as_u64()), (Some("family"), Some(other as u64)));
+        let p = e["a"].as_u64().unwrap() as usize;
+        let reps = go_on(&mut r, &native, 400, |r| r.sim().intents.of.0.iter().all(|x| x.0 != p as i64));
+        let end = events(&reps, "errand_end").into_iter().find(|x| x["a"] == e["a"]).expect("an end");
+        (e["to"].clone(), end["found"].as_str().unwrap_or("").to_string(), end["outcome"].clone())
+    };
+    let (there, gone) = (trip(false), trip(true));
+    assert_eq!(there.0, gone.0, "went by where they really were");
+    assert!(["alive", "safe"].contains(&there.1.as_str()), "{there:?}");
+    assert_eq!(gone.1, "gone");
+    assert_eq!((there.2.as_str(), gone.2.as_str()), (Some("back"), Some("back")));
+}
+
+// ------------------------------------------------------------------ word of food to spare
+
+/// Nobody goes to trade on nothing unless they are nearly out; word that an enclave has food to
+/// spare, a few days old, sends someone, and says how old it is and whose it is. What the other
+/// place really has decides nothing until they get there.
+#[test]
+fn trade_goes_by_word() {
+    let set_out = |days: f32, word: Option<i64>, stock: f32| {
+        let (mut r, _, [a, b], [pa, pb]) = two_enclaves(&["social.raid_food_days_threshold=0"]);
+        edit(&mut r, |s| {
+            s.sim.H.compassion.data[pa[0]] = 8.0;
+            s.sim.world.b.food.data[a] = days * 16.0;
+            s.sim.world.b.food.data[b] = stock;
+            if let Some(n) = word {
+                use sim_core::state::codec::Dict;
+                let rep = (DAY11 - 2 * 288, n, pb[2] as i64);
+                s.sim.social.stocked = Some(Dict(vec![(pa[3] as i64, Dict(vec![(b as i64, rep)]))]));
+            }
+        });
+        let ev = events(&[r.social_daily_alone().unwrap()], "errand");
+        ev.into_iter().find(|e| e["what"] == "trade" && e["to"] == b as u64)
+    };
+    assert!(set_out(20.0, None, 60_000.0).is_none(), "how did they know?");
+    let desperate = set_out(1.0, None, 60_000.0).expect("someone goes to ask");
+    assert!(desperate.get("word").is_none() && desperate["stocked"] == 1);
+    let e = set_out(20.0, Some(500), 0.0).expect("someone goes on the word of it");
+    assert_eq!((e["word"].as_i64(), e["word_days"].as_i64(), e["stocked"].as_i64()), (Some(500), Some(2), Some(0)));
+    assert!(e["word_from"].is_u64());
+    assert!(set_out(1.0, Some(0), 60_000.0).is_none(), "went where there was nothing two days ago");
+}
+
+// ------------------------------------------------------------------ rooms
+
+/// Everyone inside is in a room and nobody outside is: the sick in a bedroom with whoever sits
+/// with them, the locked away behind the smallest lock, and the dead in with the people, but not
+/// one shut in, nor through a lock. Nothing but the rooms changes.
+#[test]
+fn everyone_has_a_room() {
+    let (mut s, native) = start_with(&[]);
+    let house = (0..s.sim.world.n_b as usize)
+        .find(|&b| {
+            let (h, wb) = (&s.sim.H, &s.sim.world.b);
+            wb.r#type.data[b] == 0
+                && wb.floors.data[b] == 1
+                && (0..h.n as usize).filter(|&p| h.home.data[p] == b as i32 && h.age.data[p] >= 25).count() >= 2
+                && (0..h.n as usize).filter(|&p| h.home.data[p] == b as i32).count() >= 4
+        })
+        .unwrap();
+    let live: Vec<usize> = (0..s.sim.H.n as usize).filter(|&p| s.sim.H.home.data[p] == house as i32).collect();
+    for &p in &live {
+        put_in(&mut s, p, house);
+        s.sim.H.asleep.data[p] = false;
+    }
+    let guest = strangers(&s, 5, 1)[0];
+    put_in(&mut s, guest, house);
+    tick_to(&mut s, 60); // (nobody is at table)
+    let mut r = attached(s, &native);
+    let (sick, carer) = (live[0], live[1]);
+    edit(&mut r, |s| {
+        s.sim.know.fever.0 = vec![sick as i64];
+        s.sim.know.carer.0 = vec![(carer as i64, sick as i64)];
+        s.sim.actions.isolated.data[guest] = true;
+    });
+    let before = r.snapshot().clone();
+    r.interiors_alone().unwrap();
+    let room = |r: &mut Run, p: usize| r.room_of(p).unwrap().unwrap_or_default();
+    assert!(room(&mut r, sick).contains("bedroom"));
+    assert_eq!(room(&mut r, carer), room(&mut r, sick));
+    assert_eq!(room(&mut r, guest), "bathroom");
+    assert_eq!(room(&mut r, live[2]), "living room");
+    for p in 0..r.sim().H.n as usize {
+        let h = &r.sim().H;
+        let inside = h.alive.data[p] && h.mode.data[p] == M_INSIDE && h.b.data[p] >= 0;
+        assert_eq!(inside, r.room_of(p).unwrap().is_some(), "{p}");
+    }
+    let mut after = r.snapshot().clone();
+    after.sim.interiors = before.sim.interiors.clone();
+    assert!(after.encode("t").unwrap() == before.encode("t").unwrap(), "the rooms changed something else");
+    // one of the dead comes in by the front, and goes for the living room, not the bathroom; one shut
+    // in stays where it is
+    edit(&mut r, |s| {
+        s.sim.H.asleep.data[live[2]] = false;
+        for (k, st) in [(0, 5), (1, 6)] {
+            let z = spawn(s, 0.0, 0.0);
+            (s.sim.Z.b.data[z], s.sim.Z.state.data[z]) = (house as i32, st);
+            assert_eq!(z as i64 + 1, s.sim.Z.n, "{k}");
+        }
+        s.sim.know.carer.0.clear();
+        s.sim.know.fever.0.clear();
+        // everyone awake is in the kitchen: it is noon
+        tick_to(s, (12.0 * 12.0 - s.sim.start_min / 5.0) as i64 + 288);
+        while s.sim.tick % 3 != 0 {
+            s.sim.tick += 1;
+            s.meta.tick += 1;
+        }
+    });
+    r.interiors_alone().unwrap();
+    assert_eq!(room(&mut r, live[2]), "kitchen");
+    let (x, n) = (&r.sim().interiors, r.sim().Z.n as usize);
+    let kitchen = x.h.data[live[2]];
+    assert_eq!(x.z.data[n - 2], kitchen);
+    assert_ne!(x.z.data[n - 1], kitchen, "walked out of where it was shut in");
+}

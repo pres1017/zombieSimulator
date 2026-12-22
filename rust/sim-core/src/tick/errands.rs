@@ -102,9 +102,7 @@ fn plan(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) ->
     let mut dt = decide::Tally::default();
     for (b, wd, fd) in short.into_iter().take(MOST_BUILDINGS) {
         for (what, left, low) in [("water", wd, WATER_LOW), ("food", fd, FOOD_LOW)] {
-            if left >= low
-                || (what == "water" && decide::has_water(r, b as usize))
-                || busy(r, b, &Key::V0(what.into()))
+            if left >= low || (what == "water" && decide::has_water(r, b as usize)) || busy(r, b, &Key::V0(what.into()))
             {
                 continue;
             }

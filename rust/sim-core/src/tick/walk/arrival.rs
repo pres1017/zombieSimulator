@@ -582,6 +582,9 @@ fn trade(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, k: u
     if outcome != "robbed" && outcome != "turned_down" {
         let left = (surplus - food).max(0.0) as i64;
         surplus::hear(r, p, bi, (r.snap.sim.tick, left, -1));
+        // and what each side has heard of the others
+        surplus::pass_on(r, w, l2, p);
+        surplus::pass_on(r, w, p, l2);
     }
     if theirs {
         put_goods(r, b, &kind, amount);

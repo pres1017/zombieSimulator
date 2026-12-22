@@ -77,8 +77,11 @@ fn rm(name: &str, weight: f64, flags: u8) -> Spec {
 
 fn home(floors: usize, residents: i64, cabin: bool, farm: bool) -> Vec<Vec<Spec>> {
     let beds = if cabin || residents <= 2 { 1 } else { (1 + (residents - 1) / 2).min(4) as usize };
-    let names: &[&str] =
-        if beds == 1 { &["bedroom"] } else { &["main bedroom", "back bedroom", "small bedroom", "spare bedroom"][..beds] };
+    let names: &[&str] = if beds == 1 {
+        &["bedroom"]
+    } else {
+        &["main bedroom", "back bedroom", "small bedroom", "spare bedroom"][..beds]
+    };
     let bedrooms =
         names.iter().enumerate().map(|(k, n)| rm(n, if k == 0 { 2.2 } else { 1.8 }, BED | LOCK)).collect::<Vec<_>>();
     let mut day = vec![rm("living room", 3.2, HUB | HOME | BIG), rm("kitchen", 2.2, MEAL | HOME)];
@@ -121,9 +124,12 @@ fn spec(btype: i64, floors: usize, cap: i64, residents: i64) -> Vec<Vec<Spec>> {
             (0..floors)
                 .map(|f| {
                     let mut v = vec![rm("hallway", 1.5, HUB | BIG)];
-                    v.extend("ABCDEFGH".chars().take(per).map(|c| {
-                        rm(&format!("apartment {}{c}", f + 1), 2.0, BED | LOCK | HOME | MEAL)
-                    }));
+                    v.extend(
+                        "ABCDEFGH"
+                            .chars()
+                            .take(per)
+                            .map(|c| rm(&format!("apartment {}{c}", f + 1), 2.0, BED | LOCK | HOME | MEAL)),
+                    );
                     v.push(rm("stairwell", 0.6, LOCK));
                     v
                 })

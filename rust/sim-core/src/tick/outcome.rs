@@ -306,7 +306,8 @@ pub(crate) fn grieve(r: &mut Run, q: usize, p: usize, kinds: u8, teller: Option<
         }
         if let Some(by) = teller {
             let s = &r.snap.sim;
-            let (t0, turned) = s.news.r#where.0.iter().find(|x| x.0 == p as i64).map_or((s.tick, false), |x| (x.1 .0, x.1 .2));
+            let (t0, turned) =
+                s.news.r#where.0.iter().find(|x| x.0 == p as i64).map_or((s.tick, false), |x| (x.1 .0, x.1 .2));
             ev = ev.i("heard", by).i("late", s.tick - t0).s("news", if turned { "turned" } else { "dead" });
             let b = s.H.b.data[q];
             if b >= 0 {

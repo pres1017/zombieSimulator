@@ -888,9 +888,8 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
     if full {
         // (family there, or their own people: whoever went out for them comes back in)
         let h = &r.snap.sim.H;
-        let theirs = |q: usize| {
-            h.hh.data[q] == h.hh.data[p] || (h.group.data[p] >= 0 && h.group.data[q] == h.group.data[p])
-        };
+        let theirs =
+            |q: usize| h.hh.data[q] == h.hh.data[p] || (h.group.data[p] >= 0 && h.group.data[q] == h.group.data[p]);
         let fam = people_in(r, w, b).into_iter().any(theirs);
         if !fam {
             r.log(Ev::new("no_room").i("a", p as i64).i("bld", i64::from(b)));

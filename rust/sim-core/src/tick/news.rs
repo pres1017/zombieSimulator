@@ -52,9 +52,7 @@ pub(crate) fn step(r: &mut Run, t: &mut Tally) -> Result<()> {
             let Some(by) = teller else { continue };
             hears(r, k, p as usize, by)?;
             t.heard_of_death += 1;
-            if !at.contains_key(&p) {
-                at.insert(p, r.snap.sim.news.knows.0.len() - 1);
-            }
+            at.entry(p).or_insert(r.snap.sim.news.knows.0.len() - 1);
         }
         if r.snap.sim.news.pending.0[k].1 .0.is_empty() {
             r.snap.sim.news.pending.0.remove(k);

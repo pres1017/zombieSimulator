@@ -279,9 +279,7 @@ fn missing_from(r: &Run, b: i32, here: &[usize]) -> Vec<(usize, i32)> {
 /// they have to get inside.)
 pub(crate) fn from_the_door(r: &Run, p: usize, b: i64) -> bool {
     let e = r.snap.sim.intents.of.0.iter().find(|x| x.0 == p as i64).map(|x| &x.1);
-    e.is_some_and(|e| {
-        e.what == "scout" && e.stage == "out" && e.src == b && e.why.as_deref() != Some("supplies")
-    })
+    e.is_some_and(|e| e.what == "scout" && e.stage == "out" && e.src == b && e.why.as_deref() != Some("supplies"))
 }
 
 /// `Scout.arrived`: at the place they set out for: look, and turn for home.
@@ -311,7 +309,8 @@ pub(crate) fn arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize) -
             let inside = i64::from(r.snap.sim.H.b.data[p]) == b;
             let room = super::walk::arrival::food_room(r, p, b as i32)?;
             let s = &mut r.snap.sim;
-            let got = if inside { f1(&s.world.b.food, bu).min(c(r, "pack_days", 5.0)?).min(room).max(0.0) } else { 0.0 };
+            let got =
+                if inside { f1(&s.world.b.food, bu).min(c(r, "pack_days", 5.0)?).min(room).max(0.0) } else { 0.0 };
             let s = &mut r.snap.sim;
             s.world.b.food.data[bu] = (f1(&s.world.b.food, bu) - got) as f32;
             s.H.food.data[p] = (f1(&s.H.food, p) + got) as f32;
@@ -338,13 +337,7 @@ pub(crate) fn arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize) -
 
 /// `p` has come to `b` looking for `q`: what they find ("alive": they come back together; "safe":
 /// there, and staying; "turned", "dead", or "gone"), and how many come back with them.
-fn look_for(
-    r: &mut Run,
-    w: &mut World,
-    p: usize,
-    q: usize,
-    b: i64,
-) -> Result<(&'static str, Option<i64>)> {
+fn look_for(r: &mut Run, w: &mut World, p: usize, q: usize, b: i64) -> Result<(&'static str, Option<i64>)> {
     let (pi, qi) = (p as i64, q as i64);
     let here: Vec<usize> = emit::people_in(r, b).into_iter().map(|x| x as usize).collect();
     let s = &r.snap.sim;
@@ -422,8 +415,9 @@ fn who_comes(r: &Run, w: &World, q: usize, here: &[usize]) -> Vec<usize> {
             || (h.infected.data[k] && h.knows_bitten.data[k])
             || s.intents.of.0.iter().any(|x| x.0 == k as i64)
     };
-    let led = decide::group_of(r, w, q)
-        .is_some_and(|gr| gr.kind == "enclave" || (gr.leader == q as i64 && others.iter().any(|&k| gr.members.contains(&(k as i64)))));
+    let led = decide::group_of(r, w, q).is_some_and(|gr| {
+        gr.kind == "enclave" || (gr.leader == q as i64 && others.iter().any(|&k| gr.members.contains(&(k as i64))))
+    });
     let and_q: Vec<usize> = others.iter().copied().chain([q]).collect();
     if led || own.iter().any(|&k| stuck(k)) || !super::mood::left_unminded(r, &and_q, q).is_empty() {
         return vec![];

@@ -40,11 +40,7 @@ pub(crate) fn on(r: &Run) -> Result<bool> {
 /// `Mood._able`: old enough and aware enough to be strained, and still in the county.
 fn able(r: &Run, i: usize) -> bool {
     let h = &r.snap.sim.H;
-    h.alive.data[i]
-        && h.aware.data[i]
-        && !h.dependent.data[i]
-        && h.age.data[i] >= 12
-        && h.mode.data[i] != M_ESCAPED
+    h.alive.data[i] && h.aware.data[i] && !h.dependent.data[i] && h.age.data[i] >= 12 && h.mode.data[i] != M_ESCAPED
 }
 
 fn indoors(r: &Run, i: usize) -> bool {
@@ -66,8 +62,7 @@ fn breaking_point(r: &Run, i: usize) -> Result<f64> {
 pub(crate) fn left_unminded(r: &Run, people: &[usize], p: usize) -> Vec<usize> {
     let s = &r.snap.sim;
     let h = &s.H;
-    let ours =
-        |q: usize| h.hh.data[q] == h.hh.data[p] || (h.group.data[p] >= 0 && h.group.data[q] == h.group.data[p]);
+    let ours = |q: usize| h.hh.data[q] == h.hh.data[p] || (h.group.data[p] >= 0 && h.group.data[q] == h.group.data[p]);
     let minder = |q: usize| {
         !h.dependent.data[q] && h.age.data[q] >= 18 && h.mobile.data[q] && !s.actions.isolated.data[q] && ours(q)
     };
@@ -297,11 +292,9 @@ pub(crate) fn talk(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mu
 /// `Mood.affinity`: how well two people get on, -1..1: fixed for the pair, the same both ways.
 pub(crate) fn affinity(seed: i64, i: usize, j: usize) -> f64 {
     let (a, b) = (i.min(j) as u64, i.max(j) as u64);
-    let h = a
-        .wrapping_mul(2_654_435_761)
-        .wrapping_add(b.wrapping_mul(40_503))
-        .wrapping_add((seed as u64).wrapping_mul(97))
-        & 0xFFFF_FFFF;
+    let h =
+        a.wrapping_mul(2_654_435_761).wrapping_add(b.wrapping_mul(40_503)).wrapping_add((seed as u64).wrapping_mul(97))
+            & 0xFFFF_FFFF;
     let h = ((h ^ (h >> 15)) * 2_246_822_519) & 0xFFFF_FFFF;
     (h % 2001) as f64 / 1000.0 - 1.0
 }
@@ -330,11 +323,8 @@ fn conversation(
         * (1.6 - kind / 10.0)
         * (1.0 + (5.0 - tij).max(0.0) / 2.0)
         * (1.0 - 0.7 * aff);
-    let love = if could_love(r, i, j) && tij >= c(r, "love_trust", 6.5)? {
-        c(r, "love", 0.06)? * (tij - 5.5)
-    } else {
-        0.0
-    };
+    let love =
+        if could_love(r, i, j) && tij >= c(r, "love_trust", 6.5)? { c(r, "love", 0.06)? * (tij - 5.5) } else { 0.0 };
     let ws = [1.0, deep, kindness, slight, love];
     let sum: f64 = ws.iter().sum();
     t.talks += 1;
@@ -527,9 +517,8 @@ pub(crate) fn together(r: &mut Run, w: &mut Option<World>, t: &mut Tally) -> Res
         let h = &r.snap.sim.H;
         let (gi, gj) = (i64::from(h.group.data[i]), i64::from(h.group.data[j]));
         let gone = h.mode.data[i] == M_ESCAPED || h.mode.data[j] == M_ESCAPED;
-        let busy = |p: usize| {
-            r.snap.sim.intents.of.0.iter().any(|x| x.0 == p as i64) || r.snap.sim.actions.isolated.data[p]
-        };
+        let busy =
+            |p: usize| r.snap.sim.intents.of.0.iter().any(|x| x.0 == p as i64) || r.snap.sim.actions.isolated.data[p];
         let last = r.snap.sim.mood.rejoined.as_ref();
         let last = last.and_then(|d| d.0.iter().find(|x| x.0 == i as i64)).map_or(i64::MIN / 2, |x| x.1);
         if gi == gj || gone || busy(i) || busy(j) || tick - last < tpd || !in_touch(r, i, j) {
@@ -541,9 +530,8 @@ pub(crate) fn together(r: &mut Run, w: &mut Option<World>, t: &mut Tally) -> Res
             continue; // out on a raid or a clearing: back soon
         }
         let leads = |gid: i64, p: usize| of(gid).is_some_and(|x| x.leader == p as i64);
-        let shut_to = |p: usize, gid: i64| {
-            of(gid).is_some_and(|x| x.base_b >= 0 && super::scarcity::barred_from(r, p, x.base_b))
-        };
+        let shut_to =
+            |p: usize, gid: i64| of(gid).is_some_and(|x| x.base_b >= 0 && super::scarcity::barred_from(r, p, x.base_b));
         let joined = |p: usize| {
             let d = r.snap.sim.social.joined.as_ref();
             d.and_then(|d| d.0.iter().find(|x| x.0 == p as i64)).map_or(-1, |x| x.1)

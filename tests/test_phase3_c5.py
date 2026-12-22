@@ -96,18 +96,18 @@ def test_a_morning_of_needs(zsim, tmp_path):
 
 
 def test_an_ordinary_evening_in_company(zsim, tmp_path):
-    """19:30 to 20:30 through the social stage on a day with nothing wrong: the stage runs, the
+    """19:30 to 20:30 through the last stage (interiors) on a day with nothing wrong: the stage runs, the
     hour of the broadcasts passes with no enclave on the air and no group formed, and a run
     resumed from a save just before 20:00 is the same."""
     go(zsim, "start", "--config", "configs/small.yaml", "--set", "run.outbreak=false", "--set", "run.start_hour=19.5",
        "-o", tmp_path / "s.zsfx", "--native", tmp_path / "s.native.zsfx")
-    out = step(zsim, tmp_path / "s.zsfx", 12, tmp_path / "one.zsfx", quiet=False, through="social")
-    assert "social" in out["stage_s"]
+    out = step(zsim, tmp_path / "s.zsfx", 12, tmp_path / "one.zsfx", quiet=False, through="interiors")
+    assert "social" in out["stage_s"] and "interiors" in out["stage_s"]
     kinds = {e["k"] for e in map(json.loads, out["events"])}
     assert not kinds & {"enclave", "broadcast", "radio_help", "radio_silent", "took_in", "raid_planned"}
     s = load(tmp_path / "one.zsfx")
     assert not s.social.groups and not s.social.safe_places
-    step(zsim, tmp_path / "s.zsfx", 5, tmp_path / "two.zsfx", through="social")
+    step(zsim, tmp_path / "s.zsfx", 5, tmp_path / "two.zsfx", through="interiors")
     shutil.copy(tmp_path / "s.native.zsfx", tmp_path / "two.native.zsfx")
-    step(zsim, tmp_path / "two.zsfx", 7, tmp_path / "three.zsfx", through="social")
+    step(zsim, tmp_path / "two.zsfx", 7, tmp_path / "three.zsfx", through="interiors")
     assert same(tmp_path / "one.zsfx", tmp_path / "three.zsfx")

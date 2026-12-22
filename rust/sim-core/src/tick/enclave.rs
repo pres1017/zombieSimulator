@@ -467,6 +467,10 @@ fn plan_clearing(
     Ok(true)
 }
 
+/// with less than this left, someone goes to ask at the nearest enclave without having heard that it
+/// has anything
+const BLIND_DAYS: f64 = 10.0;
+
 /// `Social._plan_trade`: someone goes to another enclave with what can be spared (ammunition,
 /// medicine, clean water, a skill). The goods leave the stores with them.
 fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[usize], days: f64) -> Result<bool> {
@@ -474,7 +478,6 @@ fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[u
     let tpd = r.snap.sim.ticks_per_day;
     let gr = grp(r, w, gid).unwrap();
     let (l, b) = (gr.leader as usize, gr.base_b);
-    grp_mut(r, w, gid).next_trade_tick = Some(tick + 3 * tpd);
     // another enclave they have heard of: the nearer, and the better the leader thinks of its
     // leader, the likelier (Python compared their stores)
     let tried = no_luck_at(r, w, here);
@@ -505,6 +508,10 @@ fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[u
                 continue;
             }
         }
+        // on nobody's word it is a long walk to a door that likely has nothing: only for the desperate
+        if days >= BLIND_DAYS && surplus::latest(r, here, c).is_none_or(|x| x.1 <= 0) {
+            continue;
+        }
         if best.is_none_or(|x| s > x.2) {
             best = Some((c, g2, s));
         }
@@ -521,6 +528,7 @@ fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[u
     if cand.is_empty() {
         return Ok(false);
     }
+    grp_mut(r, w, gid).next_trade_tick = Some(tick + 3 * tpd);
     let runner = decide::first_max(&cand);
     let bu = b as usize;
     let wb = &r.snap.sim.world.b;
@@ -544,7 +552,8 @@ fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[u
     }
     let others: Vec<usize> = here.iter().copied().filter(|&m| m != runner).collect();
     let offer = Some((kind.to_string(), amount));
-    let unheard: Vec<i64> = r.snap.sim.social.safe_places.0.iter().filter(|x| !known.contains(&x.0)).map(|x| x.1.gid).collect();
+    let unheard: Vec<i64> =
+        r.snap.sim.social.safe_places.0.iter().filter(|x| !known.contains(&x.0)).map(|x| x.1.gid).collect();
     let unheard = unheard
         .into_iter()
         .filter(|&g2| {
