@@ -543,6 +543,88 @@ fn out_of_gas() {
     }
 }
 
+/// On an ordinary day an empty tank does not shut the road: the party push the car out of the
+/// lane and go on on foot together, and get there. Those who know of the dead keep their place
+/// in the lane until they decide for themselves.
+#[test]
+fn an_ordinary_breakdown_clears_the_lane() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let h = &snap.sim.H;
+    let (p, c, f) = drivers(&snap, 400)
+        .into_iter()
+        .find_map(|(p, c)| {
+            h.hh_members[h.hh.data[p] as usize]
+                .iter()
+                .map(|&m| m as usize)
+                .find(|&m| m != p && h.alive.data[m] && h.b.data[m] == h.b.data[p] && h.mobile.data[m])
+                .map(|m| (p, c, m))
+        })
+        .expect("a driver with someone at home");
+    for aware in [false, true] {
+        let mut s = snap.clone();
+        let far = far_from(&s, s.sim.H.b.data[p], 2500.0);
+        s.sim.V.fuel.data[c] = 0.05;
+        for q in [p, f] {
+            drive(&mut s, q, c, far, None);
+            s.sim.actions.commute.data[q] = true;
+            s.sim.H.mechanic.data[q] = 0.0;
+            s.sim.H.survival.data[q] = 0.0;
+            s.sim.H.aware.data[q] = aware;
+        }
+        s.sim.actions.tow.data[f] = p as i32;
+        let mut r = attached(s.clone(), &native);
+        let mut reps = vec![];
+        while events(&reps, "out_of_fuel").is_empty() && reps.len() < 200 {
+            reps.extend(run_checked(&mut r, 1));
+        }
+        assert_eq!(events(&reps, "out_of_fuel").len(), 1);
+        let q_has = |r: &Run| r.sim().traffic.q.0.iter().any(|x| x.1.contains(&(c as i64)));
+        if aware {
+            assert_eq!(change(&reps, "pulled_over"), 0);
+            assert!(q_has(&r) && r.sim().H.veh.data[p] == c as i32);
+            continue;
+        }
+        assert_eq!(change(&reps, "pulled_over"), 1);
+        assert!(!q_has(&r), "still in the lane");
+        assert_eq!(r.sim().V.state.data[c], V_ABANDONED);
+        assert_eq!((r.sim().V.edge.data[c], r.sim().V.engine.data[c]), (-1, false));
+        let h = &r.sim().H;
+        assert!(h.mode.data[p] == M_WALK && h.moving.data[p] && h.target_b.data[p] == far);
+        assert_eq!(r.sim().actions.tow.data[f], p as i32, "the passenger is left behind");
+        let mut together = false;
+        for _ in 0..60 {
+            run_checked(&mut r, 1);
+            let h = &r.sim().H;
+            together |= h.b.data[p] == far && h.b.data[f] == far;
+        }
+        assert!(together, "they never got there");
+        resumes_exactly(&s, &native, 3);
+    }
+}
+
+/// An ordinary driver who parks low on fuel has filled up on the way; with the stations dark,
+/// or knowing of the dead, nobody has.
+#[test]
+fn filling_up() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let (p, c) = drivers(&snap, 1)[0];
+    for (aware, dark, filled) in [(false, false, true), (true, false, false), (false, true, false)] {
+        let mut s = snap.clone();
+        let far = far_from(&s, s.sim.H.b.data[p], 2500.0);
+        s.sim.V.fuel.data[c] = 6.0;
+        s.sim.H.aware.data[p] = aware;
+        drive(&mut s, p, c, far, None);
+        s.sim.actions.commute.data[p] = true;
+        if dark {
+            s.sim.util.grid_up = false;
+        }
+        let mut r = attached(s, &native);
+        until_stopped(&mut r, c, 40);
+        let fuel = r.sim().V.fuel.data[c];
+        assert_eq!(fuel > 40.0, filled, "aware {aware} dark {dark}: {fuel} litres");
+    }
+}
+
 /// No road for the car (every road from home closed): the trip goes on foot, at walking pace,
 /// and the walk stage routes it.
 #[test]
@@ -794,6 +876,8 @@ fn a_low_fuel_arrival_stops() {
         })
         .expect("a building down the road") as i32;
     s.sim.V.fuel.data[c] = 0.01;
+    // (an ordinary driver would have filled up on the way)
+    s.sim.H.aware.data[p] = true;
     // (nobody in the car can siphon)
     s.sim.H.mechanic.data[p] = 0.0;
     s.sim.H.survival.data[p] = 0.0;

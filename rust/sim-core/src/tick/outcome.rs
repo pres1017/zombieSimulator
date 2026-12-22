@@ -31,6 +31,10 @@ const Z_CONTAINED: i8 = 6;
 
 pub(crate) const D_TURNED: i8 = 1;
 pub(crate) const D_KILLED: i8 = 2;
+pub(crate) const D_STARVED: i8 = 3;
+pub(crate) const D_THIRST: i8 = 4;
+pub(crate) const D_WOUND: i8 = 5;
+pub(crate) const D_ILLNESS: i8 = 6;
 pub(crate) const D_CRASH: i8 = 7;
 
 /// `D_NAMES`: how each cause of death reads in the log.
@@ -499,11 +503,28 @@ fn injury_level(r: &Run, p: usize) -> f32 {
 }
 
 /// `Wounds.sync`
-fn sync_wounds(r: &mut Run, p: usize) {
+pub(crate) fn sync_wounds(r: &mut Run, p: usize) {
     let lv = injury_level(r, p);
     let h = &mut r.snap.sim.H;
     h.injury.data[p] = lv;
     h.wound_inf.data[p] = h.pstage.data[p * 6..p * 6 + 6].iter().any(|&s| s == W_INFECTED || s == W_NECROTIC);
+}
+
+/// `Wounds.absorb`: an injury or an infection noted on the summary only: put it on the body.
+pub(crate) fn absorb(r: &mut Run, g: &mut Generator, p: usize) -> Result<()> {
+    let extra = f64::from(r.snap.sim.H.injury.data[p]) - f64::from(injury_level(r, p));
+    let inf = r.snap.sim.H.wound_inf.data[p];
+    if extra > 0.05 {
+        hurt(r, g, p, extra, None, 0.0)?;
+    }
+    let h = &mut r.snap.sim.H;
+    let range = p * 6..p * 6 + 6;
+    if inf && !h.pstage.data[range.clone()].iter().any(|&s| s == W_INFECTED || s == W_NECROTIC) {
+        let k = range.clone().find(|&i| h.part.data[i] > 0.0 && h.pstage.data[i] < W_LOST).unwrap_or(p * 6 + TORSO);
+        h.pstage.data[k] = W_INFECTED;
+    }
+    sync_wounds(r, p);
+    Ok(())
 }
 
 /// `Wounds.hurt`: harm on the 0-10 scale (a crash, a beating, a fall) on one part (`part`, or a

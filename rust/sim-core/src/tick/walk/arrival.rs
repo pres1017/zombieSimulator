@@ -1,8 +1,8 @@
 //! What arriving sets off (`Sim.arrive_at_building` after the door): an enclave's gate, an
 //! errand's stop (`Intents.arrived`), scavenging (`Sim._loot`), medicine taken where someone
-//! went for treatment. The fights a raid ends in (`Social.resolve_raid`, `resolve_clearing`,
-//! `raid_returned`) and wound care (`Sim._treat_here`) wait for combat and wounds: counted as
-//! deferred work.
+//! went for treatment, and the care itself (`Sim._treat_here`). The fights a raid ends in
+//! (`Social.resolve_raid`, `resolve_clearing`, `raid_returned`) wait for the social stage: counted
+//! as deferred work.
 
 use super::{left_out, owe, Tally, FOR_GOOD};
 use crate::error::Result;
@@ -129,7 +129,8 @@ fn gate(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, k: usize) -> Re
 }
 
 /// After the door: the errand's stop, or what they came for. False if nothing more of the
-/// arrival happens (a raid reaching its target: the fight is the whole of it).
+/// arrival happens (a raid reaching its target: the fight is the whole of it; or a patient who
+/// died of the amputation).
 pub(super) fn effects(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i32, t: &mut Tally) -> Result<bool> {
     let mut a = r.snap.sim.H.action.data[p];
     if errand_arrived(r, w, g, p, b, t)? {
@@ -141,7 +142,13 @@ pub(super) fn effects(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b
             t.scavenged += 1;
         }
         A_SEEK_MEDICAL => {
-            r.defer_note("walk.treat", 1, "wound care is ported with wounds");
+            let mut lent = Some(std::mem::take(w));
+            let res = crate::tick::needs::treat_here(r, g, &mut lent, p, b);
+            *w = lent.unwrap_or_default();
+            res?;
+            if !r.snap.sim.H.alive.data[p] {
+                return Ok(false); // under the saw
+            }
             loot(r, w, g, p, b as usize, true)?;
         }
         A_RAID => {

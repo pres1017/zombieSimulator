@@ -1089,6 +1089,10 @@ fn set_off(
                 h.mode.data[a] = M_WALK;
                 h.floor.data[a] = 0;
                 h.asleep.data[a] = false;
+                // settled here: the last trip's target would read as one still under way, and
+                // nobody would ever fetch them in off the road
+                h.moving.data[a] = false;
+                h.target_b.data[a] = -1;
                 h.x.data[a] = x1 as f32;
                 h.y.data[a] = y1 as f32;
             }

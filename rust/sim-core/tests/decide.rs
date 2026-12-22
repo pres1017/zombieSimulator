@@ -121,10 +121,11 @@ fn seats_hold(r: &Run) {
     }
 }
 
-/// After every tick: a resident who left a building this tick did so through a clear door; a
-/// traveler is counted at neither end and knows where they are going; a child who left went with
+/// After every tick: a resident who left a building with the dead in it this tick fought or
+/// slipped their way out (`exits`, the door fights of the tick); a traveler is counted at neither end and knows where they are going; a child who left went with
 /// an adult who left the same building; nobody picked an action this stage cannot start.
-fn consistent(r: &Run, before: &Snapshot) {
+fn consistent(r: &Run, before: &Snapshot, exits: u64) {
+    let mut past_the_dead = 0u64;
     let s = r.sim();
     let h = &s.H;
     let n = h.n as usize;
@@ -170,10 +171,8 @@ fn consistent(r: &Run, before: &Snapshot) {
         let left = b0.b.data[p] >= 0 && h.b.data[p] < 0 && h.action.data[p] != 0;
         if left && !s.actions.commute.data[p] {
             let b = b0.b.data[p] as usize;
-            assert!(
-                before.sim.z_in_b.data[b] == 0 && before.sim.b_pressure.data[b] == 0 || s.z_in_b.data[b] == 0,
-                "{p} walked out of {b} past the dead"
-            );
+            past_the_dead +=
+                u64::from((before.sim.z_in_b.data[b] > 0 || before.sim.b_pressure.data[b] > 0) && s.z_in_b.data[b] > 0);
             assert!(
                 h.moving.data[p],
                 "tick {}: {p} left {b} and is going nowhere: {} tow {} rode {} mode {} commute before {} target {} age {} dest {} {}",
@@ -289,10 +288,15 @@ fn consistent(r: &Run, before: &Snapshot) {
             continue;
         }
         if h.action.data[l] == A_ERRAND {
-            // a food or water run is one person's: a grown-up of theirs stays minding the place
+            // a food or water run is one person's: a grown-up of theirs (group or household)
+            // stays minding the place
             let b = b0.b.data[l];
             assert!(
-                g.members.iter().any(|&m| m != l as i64 && h.b.data[m as usize] == b && h.age.data[m as usize] >= 18),
+                (0..n).any(|m| m != l
+                    && h.alive.data[m]
+                    && h.b.data[m] == b
+                    && h.age.data[m] >= 18
+                    && (g.members.contains(&(m as i64)) || h.hh.data[m] == h.hh.data[l])),
                 "group {gid}: {l} went on an errand leaving nobody grown at {b}"
             );
             continue;
@@ -319,6 +323,7 @@ fn consistent(r: &Run, before: &Snapshot) {
             v
         });
     assert_eq!(s.b_occ.data, occ, "occupancy is a recount");
+    assert!(past_the_dead <= exits, "{past_the_dead} walked out past the dead, {exits} fought their way out");
 }
 
 /// `n` ticks through the decision stage, checked after each.
@@ -326,8 +331,9 @@ fn run_checked(r: &mut Run, n: i64) -> Vec<StageReport> {
     let mut out = vec![];
     for _ in 0..n {
         let before = r.snapshot().clone();
-        out.extend(r.run_ticks(1, "decide").unwrap());
-        consistent(r, &before);
+        let reps = r.run_ticks(1, "decide").unwrap();
+        consistent(r, &before, change(&reps, "door_exits"));
+        out.extend(reps);
         seats_hold(r);
     }
     out
@@ -1544,10 +1550,9 @@ fn unseen_stock_does_not_steer() {
 }
 
 /// Thanks for being led out come once they are out (Astra's repro: the dead on the floor in 600
-/// houses at 21:00). Someone who offers to lead the vulnerable out past the dead cannot leave
-/// (the way out is a fight, not ported): the band forms and the others are told, but nobody
-/// owes them "led us out" yet. Once the dead are gone and they actually leave together, each
-/// one led out trusts them for it, once: not again on later ticks, and not again after a save.
+/// houses at 21:00). Someone who offers to lead the vulnerable out fights a way past the dead at
+/// the door. Whoever they got out trusts them for it, once: not while either is still inside,
+/// not again on later ticks, and not again after a save. Those who did not get out owe nothing.
 #[test]
 fn thanks_once_out() {
     let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=21"]);
@@ -1574,70 +1579,29 @@ fn thanks_once_out() {
     let helps = events(&reps, "help");
     eprintln!("{} offered to lead others out", helps.len());
     assert!(!helps.is_empty(), "nobody offered help");
-    assert!(events(&reps, "led_out").is_empty(), "thanked before anyone got out");
-    let trust = |s: &Snapshot, v: usize, a: usize| {
-        s.sim
-            .social
-            .trust
-            .rows
-            .0
-            .iter()
-            .find(|(k, _)| *k == v as i64)
-            .and_then(|(_, (js, vs))| js.0.binary_search(&(a as i32)).ok().map(|k| vs.0[k]))
-    };
-    let mut owed = std::collections::BTreeSet::new();
-    let mut base = std::collections::BTreeMap::new();
-    for e in &helps {
-        let a = e["a"].as_u64().unwrap() as usize;
-        for v in e["people"].as_array().unwrap() {
-            let v = v.as_u64().unwrap() as usize;
-            assert_eq!(trust(&snap, v, a), trust(r.snapshot(), v, a), "{v} trusts {a} more, still inside");
-        }
-    }
-    for e in &helps {
-        let a = e["a"].as_u64().unwrap() as usize;
-        assert!(r.sim().H.b.data[a] >= 0, "{a} got out past the dead");
-        base.insert(a, e["bld"].as_i64().unwrap() as i32);
-        for v in e["people"].as_array().unwrap() {
-            owed.insert((a, v.as_u64().unwrap() as usize));
-        }
-    }
-    // the way out is fought through (as combat will): each leader and those still with them
-    // step outside together. The thanks follow on the next decision stage, once each, and a
-    // save in between changes nothing.
-    let mut snap2 = r.snapshot().clone();
-    for (&a, &b) in &base {
-        let g = snap2.sim.H.group.data[a];
-        let h = &mut snap2.sim.H;
-        for p in 0..n {
-            if p == a || (g >= 0 && h.group.data[p] == g && h.b.data[p] == b) {
-                h.b.data[p] = -1;
-                h.mode.data[p] = 1;
-                h.moving.data[p] = true;
-                h.target_b.data[p] = h.home.data[p];
-                if p != a {
-                    snap2.sim.actions.tow.data[p] = a as i32;
-                }
+    let mut owed = std::collections::BTreeMap::new();
+    let mut paid = std::collections::BTreeSet::new();
+    let mut reps = reps;
+    for _ in 0..4 {
+        for e in events(&reps, "help") {
+            let a = e["a"].as_u64().unwrap() as usize;
+            for v in e["people"].as_array().unwrap() {
+                owed.insert((a, v.as_u64().unwrap() as usize), e["bld"].as_i64().unwrap() as i32);
             }
         }
-    }
-    // saved with the thanks still owed, and resumed: the same
-    resumes_exactly(&snap2, &native, 0);
-    let mut r2 = attached(snap2, &native);
-    let mut paid = std::collections::BTreeSet::new();
-    for _ in 0..4 {
-        let reps = run_checked(&mut r2, 1);
-        let s = r2.sim();
         for e in events(&reps, "led_out") {
             let (a, v) = (e["a"].as_u64().unwrap() as usize, e["b"].as_u64().unwrap() as usize);
-            assert!(owed.contains(&(a, v)), "{v} thanked {a}, who never offered");
+            let b = owed.get(&(a, v)).unwrap_or_else(|| panic!("{v} thanked {a}, who never offered"));
             assert!(paid.insert((a, v)), "{v} thanked {a} twice");
-            assert_ne!(s.H.b.data[a], base[&a], "{a} thanked while still inside");
-            assert_ne!(s.H.b.data[v], base[&a], "{v} thanked {a} without getting out");
+            let h = &r.sim().H;
+            assert_ne!(h.b.data[a], *b, "{a} thanked while still inside");
+            assert_ne!(h.b.data[v], *b, "{v} thanked {a} without getting out");
         }
+        reps = run_checked(&mut r, 1);
     }
     eprintln!("{} of {} thanked once out", paid.len(), owed.len());
     assert!(!paid.is_empty(), "nobody got out to thank anyone");
+    resumes_exactly(&snap, &native, 1);
 }
 
 /// Put car `v` stuck on road edge `e` with `riders` aboard (the first at the wheel).

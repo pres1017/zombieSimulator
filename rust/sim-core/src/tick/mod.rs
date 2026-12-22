@@ -17,9 +17,11 @@ pub mod cfg;
 pub mod decide;
 mod emit;
 mod encounter;
+mod evacuation;
 pub mod field;
 mod hordes;
 mod moans;
+mod needs;
 mod ongoing;
 mod outcome;
 mod perceive;
@@ -50,7 +52,7 @@ use cfg::CfgView;
 
 /// The stages of `Sim.step` ported so far, in order: C1 the world, C2 the fields (sound, light
 /// and moans, up to `zombies.step`), C3 the undead (up to `_recount_occupancy`).
-pub const STAGES: [&str; 12] = [
+pub const STAGES: [&str; 14] = [
     "world",
     "fields",
     "undead",
@@ -63,6 +65,8 @@ pub const STAGES: [&str; 12] = [
     "ongoing",
     "encounters",
     "turning",
+    "evacuation",
+    "needs",
 ];
 
 /// `sim.z_near`: the outdoor dead within 7x7 sound cells. Until the first full recount (the undead
@@ -680,6 +684,49 @@ impl Run {
         self.turning_run(true)
     }
 
+    /// What happens to those who got out (`Evacuation.step`), after the turning stage.
+    pub fn evacuation_stage(&mut self) -> Result<StageReport> {
+        if self.ran.last() != Some(&"turning") {
+            crate::bail!("the evacuation stage runs after the turning stage of the same tick (ran: {:?})", self.ran);
+        }
+        let rep = self.evacuation_alone()?;
+        self.ran.push("evacuation");
+        Ok(rep)
+    }
+
+    /// The evacuation stage alone, on the state as it stands: for tests.
+    pub fn evacuation_alone(&mut self) -> Result<StageReport> {
+        let n0 = self.snap.meta.events.len();
+        self.stage_deferred.clear();
+        let mut changes = evacuation::step(self)?.changes();
+        changes.append(&mut self.stage_deferred);
+        let events = self.snap.meta.events[n0..].to_vec();
+        Ok(StageReport { tick: self.snap.sim.tick, stage: "evacuation", events, changes })
+    }
+
+    /// Hunger, thirst and the day's upkeep (`Sim._needs`), after the evacuation stage.
+    pub fn needs_stage(&mut self) -> Result<StageReport> {
+        if self.ran.last() != Some(&"evacuation") {
+            crate::bail!("the needs stage runs after the evacuation stage of the same tick (ran: {:?})", self.ran);
+        }
+        let rep = self.needs_alone()?;
+        self.ran.push("needs");
+        Ok(rep)
+    }
+
+    /// The needs stage alone, on the state as it stands: for tests.
+    pub fn needs_alone(&mut self) -> Result<StageReport> {
+        let n0 = self.snap.meta.events.len();
+        self.stage_deferred.clear();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = needs::step(self, &mut g);
+        self.snap.sim.rng = g.state().into();
+        let mut changes = res?.changes();
+        changes.append(&mut self.stage_deferred);
+        let events = self.snap.meta.events[n0..].to_vec();
+        Ok(StageReport { tick: self.snap.sim.tick, stage: "needs", events, changes })
+    }
+
     fn turning_run(&mut self, recount: bool) -> Result<StageReport> {
         let n0 = self.snap.meta.events.len();
         self.stage_deferred.clear();
@@ -882,6 +929,12 @@ impl Run {
             }
             if k >= 11 {
                 reps.push(self.turning_stage()?);
+            }
+            if k >= 12 {
+                reps.push(self.evacuation_stage()?);
+            }
+            if k >= 13 {
+                reps.push(self.needs_stage()?);
             }
             out.extend(reps.into_iter().filter(|r| !r.events.is_empty() || !r.changes.is_empty()));
             self.close_partial_tick();

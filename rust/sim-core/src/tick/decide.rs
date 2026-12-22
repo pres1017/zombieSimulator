@@ -2407,6 +2407,7 @@ pub(super) enum Dest {
 
 /// `Actions.travel`, up to the start of the trip: the trip itself is the movement stage's. A
 /// way out past the dead is a fight at the door ([`door_fight`]).
+#[allow(clippy::too_many_arguments)]
 fn travel(
     r: &mut Run,
     w: &mut World,

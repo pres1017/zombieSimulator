@@ -567,7 +567,7 @@ fn slowest(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
 }
 
 /// `Intents.owe`: `debtor` owes `creditor` (family doesn't keep score).
-fn owe(r: &mut Run, debtor: usize, creditor: usize, why: &str) {
+pub(super) fn owe(r: &mut Run, debtor: usize, creditor: usize, why: &str) {
     let tick = r.snap.sim.tick;
     let h = &r.snap.sim.H;
     if debtor == creditor || h.hh.data[debtor] == h.hh.data[creditor] {
@@ -1124,7 +1124,7 @@ pub(super) fn escape(r: &mut Run, w: &mut World, p: usize, name: &str, party: &[
 }
 
 /// `heapq.heappush` on Python tuples (int, str, int, int), compared field by field.
-fn heappush(q: &mut Vec<(i64, String, i64, i64)>, item: (i64, String, i64, i64)) {
+pub(super) fn heappush(q: &mut Vec<(i64, String, i64, i64)>, item: (i64, String, i64, i64)) {
     q.push(item);
     let mut pos = q.len() - 1;
     while pos > 0 {

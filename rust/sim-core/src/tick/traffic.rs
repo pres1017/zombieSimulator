@@ -50,6 +50,11 @@ const BURN_IDLE_H: [f32; 3] = [0.8, 1.1, 2.5];
 const CAR_LEN: f64 = 7.5;
 const FLOW_PER_LANE_TICK: i32 = 140;
 const MAX_NODES: usize = 4000;
+/// an ordinary driver fills up below this share of a tank
+const LOW_TANK: f64 = 0.25;
+/// ticks (two hours) an ordinary party sits in a car going nowhere before they walk
+const GIVE_UP: i32 = 24;
+const B_GAS: i8 = 17;
 /// edges a car may cross in one tick (a guard; time runs out long before)
 const MAX_HOPS: usize = 64;
 
@@ -79,6 +84,8 @@ pub(crate) struct Tally {
     crash_injuries: u64,
     out_of_fuel: u64,
     siphoned: u64,
+    filled_up: u64,
+    pulled_over: u64,
     offroad_rejoined: u64,
     /// what arrivals and exits set off, as the walk stage counts it
     on_arrival: walk::Tally,
@@ -111,6 +118,8 @@ impl Tally {
         put("crash_injuries", self.crash_injuries);
         put("out_of_fuel", self.out_of_fuel);
         put("siphoned", self.siphoned);
+        put("filled_up", self.filled_up);
+        put("pulled_over", self.pulled_over);
         put("offroad_rejoined", self.offroad_rejoined);
         for c in self.on_arrival.changes() {
             out.push(c.replacen("walk.", "traffic.arrival.", 1));
@@ -647,8 +656,83 @@ fn step(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<()
             }
         }
         ix.place_riders(r, v);
+        if going_nowhere(r, ix, v) {
+            pull_over(r, g, ix, v, t)?;
+        }
     }
     Ok(())
+}
+
+/// An ordinary party's car with an empty tank, or two hours at the back of a wreck. Someone who
+/// knows of the dead decides about the car themselves (`A_ABANDON_CAR`); nobody else ever would,
+/// and one dead engine then shut its road for good, with the drivers behind it at the wheel for
+/// days. (A jam alone clears by itself, and nobody walks away from it.)
+fn going_nowhere(r: &Run, ix: &mut Ix, v: usize) -> bool {
+    let s = &r.snap.sim;
+    if s.V.state.data[v] != V_MOVING {
+        return false;
+    }
+    let behind_a_wreck = || {
+        s.V.stuck.data[v] >= GIVE_UP
+            && s.V.dest_exit.data[v] < 0
+            && s.V
+                .route
+                .0
+                .iter()
+                .find(|x| x.0 == v as i64)
+                .and_then(|x| x.1.front())
+                .is_some_and(|&e| s.traffic.blocked.data[e as usize])
+    };
+    if !dry(r, v) && !behind_a_wreck() {
+        return false;
+    }
+    let occ = ix.occ(r, v);
+    !occ.is_empty() && occ.iter().all(|&p| !s.H.aware.data[p])
+}
+
+/// They push the car onto the shoulder, out of the lane, and go on to where they were going on
+/// foot, the party behind the driver.
+fn pull_over(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, t: &mut Tally) -> Result<()> {
+    let party = ix.occ(r, v);
+    let e = i64::from(r.snap.sim.V.edge.data[v]);
+    if e >= 0 {
+        unqueue(r, ix, v, e);
+        r.snap.sim.V.edge.data[v] = -1;
+    }
+    for &p in &party {
+        super::decide::leave_vehicle(r, g, p, v)?;
+    }
+    ix.reindex_occ(r);
+    r.snap.sim.V.engine.data[v] = false;
+    on_foot(r, &party)?;
+    // (the walk stage lets go of followers while their leader is in a car: take them up again)
+    let lead = party[0];
+    let s = &mut r.snap.sim;
+    s.actions.tow.data[lead] = -1;
+    for &p in &party {
+        s.H.moving.data[p] = true;
+        s.H.path.0.retain(|(k, _)| *k != p as i64);
+        if p != lead {
+            s.actions.tow.data[p] = lead as i32;
+        }
+    }
+    t.pulled_over += 1;
+    Ok(())
+}
+
+/// An ordinary driver who parks low on fuel stopped for some on the way, while a station still
+/// has power for its pumps.
+fn fill_up(r: &mut Run, driver: Option<usize>, v: usize, t: &mut Tally) {
+    let s = &mut r.snap.sim;
+    let tank = crate::start::systems::TANK[kind_ix(s.V.kind.data[v])];
+    let ordinary = driver.is_some_and(|p| !s.H.aware.data[p]);
+    if !ordinary || ftf(s.V.fuel.data[v]) >= LOW_TANK * tank {
+        return;
+    }
+    if s.world.b.r#type.data.iter().zip(&s.util.b_power.data).any(|(&k, &on)| k == B_GAS && on) {
+        s.V.fuel.data[v] = tank as f32;
+        t.filled_up += 1;
+    }
 }
 
 /// The car on its edge stands where its offset puts it (an off-road car keeps its own place).
@@ -896,6 +980,7 @@ fn arrive(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, e: i64, t: &mut
     ix.world(r)?;
     ix.park(r, b, v);
     let occ = ix.pop_occ(r, v);
+    fill_up(r, occ.first().copied(), v, t);
     set_active(r, v, false);
     t.parked += 1;
     let riders: Vec<usize> =
