@@ -239,8 +239,8 @@ fn main() {
                 bad("rose_twice");
             }
         }
-        r.day_stage().unwrap();
-        for rep in &reps {
+        let day = r.day_stage().unwrap();
+        for rep in reps.iter().chain(&[day]) {
             for e in &rep.events {
                 if let Some(f) = &mut dump {
                     writeln!(f, "{e}").unwrap();
