@@ -5,7 +5,8 @@
 //! plans.zsav          the residents' weekly plans; never written again
 //! ck/00000012.zsav    a checkpoint: the state at the end of a tick, less what is as in the base,
 //!                     and which parts of the history lead up to it
-//! hist/*.zsav         the log, in parts of at most a day; a part is never changed
+//! hist/*.zsav         the past, in parts of at most a day: the log, and where everyone was
+//!                     (`history`); a part is never changed
 //! lock                held while a process has the run open
 //! ```
 //!
@@ -22,11 +23,11 @@
 //! **Going back.** Restoring an older checkpoint and playing on starts another branch from it.
 //! Both branches keep their own parts, so a later save made before going back still has its past.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::{json, Map, Value};
 use xxhash_rust::xxh3::Xxh3Default;
@@ -34,7 +35,9 @@ use xxhash_rust::xxh3::Xxh3Default;
 use super::archive::{Base, Reader, Writer};
 use super::disk::{Disk, TMP};
 use super::error::{Kind, Result, SaveError};
-use crate::fixture::Fixture;
+use crate::fixture::{Array, Fixture};
+use crate::history::record::Day;
+use crate::history::{pack, Facts, History};
 use crate::state::codec::Out;
 use crate::state::{generated, Snapshot};
 use crate::tick::routine::Plans;
@@ -42,7 +45,9 @@ use crate::tick::Run;
 use crate::ENGINE_REV;
 
 const WRITER: &str = "zombiesim";
-const LOG: &str = "log";
+pub(crate) const LOG: &str = "log";
+/// Where every [`pack::LINES`]th line of the log begins, and where it ends.
+pub(crate) const MARKS: &str = "log.at";
 
 /// When to save by itself, and what to keep. A named save is kept until it is deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +78,8 @@ pub struct Part {
     /// The ticks of its first and last line.
     pub t0: i64,
     pub t1: i64,
+    /// The ticks `from..to` it says everything of (`history::Recorder`); None for the log alone.
+    pub whole: Option<(i64, i64)>,
 }
 
 /// A checkpoint, as the list of saves shows it.
@@ -135,6 +142,7 @@ pub struct Store {
     next: u64,
     /// Checkpoints written or read through since the folder was opened: can they be played?
     sound: HashMap<u64, bool>,
+    facts: OnceLock<Arc<Facts>>,
 }
 
 fn refused(what: impl Into<String>) -> SaveError {
@@ -209,6 +217,7 @@ impl Store {
         })?
         .0;
         drop(fx);
+        run.record();
         write_file(&disk, &base, None, |w| {
             let state = put_state(w, run.snapshot())?;
             Ok(json!({"kind": "base", "engine": ENGINE_REV, "plans": plans_id, "state": state}))
@@ -251,6 +260,7 @@ impl Store {
             head: None,
             next: 0,
             sound: HashMap::new(),
+            facts: OnceLock::new(),
         };
         let writable = lock.is_some();
         s.lock = lock.flatten();
@@ -387,6 +397,7 @@ impl Store {
             run.attach_plans(x)
         });
         attached.map_err(|e| damaged(e).at(&p.path))?;
+        run.record();
         Ok(run)
     }
 
@@ -423,6 +434,9 @@ impl Store {
                 self.next = ck.seq + 1;
                 self.sound.insert(ck.seq, true);
                 self.head = Some(ck);
+                if let Some(rec) = &mut run.recorder {
+                    rec.written();
+                }
                 // the save is made: failing to tidy up only leaves something for the next time
                 let _ = self.tidy();
                 Ok(self.head.as_ref().unwrap())
@@ -438,8 +452,8 @@ impl Store {
         let (tick, per_day) = (run.sim().tick, run.sim().ticks_per_day.max(1));
         let mut parts = self.head.as_ref().map_or(vec![], |h| h.history.clone());
         let mut at = parts.last().map_or(0, |p| p.first + p.n);
-        for (day, lines) in by_day(log, per_day)? {
-            parts.push(self.write_part(day, at, lines)?);
+        for (day, lines, whole) in pending(run, log)? {
+            parts.push(self.write_part(day, at, lines, whole.as_ref())?);
             at += lines.len() as u64;
         }
         let parts = self.join_days(parts, tick / per_day);
@@ -478,14 +492,12 @@ impl Store {
         Ok(ck)
     }
 
-    fn write_part(&self, day: i64, first: u64, lines: &[String]) -> Result<Part> {
-        let tick = |l: &String| tick_of(l).ok_or_else(|| refused(format!("a log line without its tick: {l}")));
-        let (t0, t1) = (tick(&lines[0])?, tick(&lines[lines.len() - 1])?);
-        let text = || lines.iter().enumerate().flat_map(|(k, l)| [if k > 0 { "\n" } else { "" }, l]);
+    fn write_part(&self, day: i64, first: u64, lines: &[String], whole: Option<&Day>) -> Result<Part> {
         let mut sum = Xxh3Default::new();
-        text().for_each(|t| sum.update(t.as_bytes()));
-        let part = Part { file: String::new(), id: String::new(), day, first, n: lines.len() as u64, t0, t1 };
-        self.put_part(part, sum.digest(), |put| text().try_for_each(|t| put(t.as_bytes())))
+        text_of(lines).for_each(|t| sum.update(t.as_bytes()));
+        whole.iter().for_each(|d| d.sum(&mut sum));
+        let part = part_of(day, first, lines, whole)?;
+        self.put_part(part, sum.digest(), whole, |put| text_of(lines).try_for_each(|t| put(t.as_bytes())))
     }
 
     /// One part of several that follow each other, copied a block at a time: a day of Navarro is
@@ -494,9 +506,23 @@ impl Store {
         let mut sum = Xxh3Default::new();
         parts.iter().for_each(|p| sum.update(p.id.as_bytes()));
         let n = parts.iter().map(|p| p.n).sum();
-        let whole = Part { n, t1: parts[parts.len() - 1].t1, ..parts[0].clone() };
-        self.put_part(whole, sum.digest(), |put| {
-            for (k, p) in parts.iter().enumerate() {
+        let noted: Vec<&Part> = parts.iter().filter(|p| p.whole.is_some()).collect();
+        let day = match &noted[..] {
+            [] => None,
+            v => {
+                let open = |p: &&Part| Ok((self.part(p)?, p.whole.unwrap(), p.n));
+                let mut d = pack::join(&v.iter().map(open).collect::<Result<Vec<_>>>()?)?;
+                // (lines logged as the day began, before anything was noted of it)
+                let before: u64 = parts.iter().take_while(|p| p.whole.is_none()).map(|p| p.n).sum();
+                d.refs.iter_mut().for_each(|r| r.line += before as u32);
+                d.seen.iter_mut().for_each(|r| r.line += before as u32);
+                Some(d)
+            }
+        };
+        let whole = day.as_ref().map(|d| (d.from, d.to));
+        let joined = Part { n, t1: parts[parts.len() - 1].t1, whole, ..parts[0].clone() };
+        self.put_part(joined, sum.digest(), day.as_ref(), |put| {
+            for (k, p) in parts.iter().filter(|p| p.n > 0).enumerate() {
                 if k > 0 {
                     put(b"\n")?;
                 }
@@ -512,12 +538,13 @@ impl Store {
         &self,
         mut p: Part,
         key: u64,
+        whole: Option<&Day>,
         fill: impl FnOnce(&mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()>,
     ) -> Result<Part> {
         p.file = format!("{:05}-{:010}-{key:016x}.zsav", p.day, p.first);
         let path = self.dir.join("hist").join(&p.file);
         p.id = write_file(&self.disk, &path, None, |w| {
-            w.put_pieces(LOG, fill)?;
+            fill_part(w, whole, fill)?;
             Ok(json!({"kind": "history", "day": p.day, "first": p.first, "n": p.n}))
         })?
         .0;
@@ -529,7 +556,7 @@ impl Store {
     fn join_days(&self, parts: Vec<Part>, today: i64) -> Vec<Part> {
         let mut out: Vec<Part> = vec![];
         for day in parts.chunk_by(|a, b| a.day == b.day) {
-            match (day[0].day < today && day.len() > 1).then(|| self.join(day)) {
+            match (day[0].day < today && day.len() > 1 && one_after_another(day)).then(|| self.join(day)) {
                 Some(Ok(p)) => out.push(p),
                 _ => out.extend_from_slice(day),
             }
@@ -539,10 +566,11 @@ impl Store {
 
     /// Read these parts of the history through and give back those that are damaged.
     pub fn check_history<'p>(&self, parts: impl IntoIterator<Item = &'p Part>) -> Vec<(Part, SaveError)> {
-        parts.into_iter().filter_map(|p| Some((p.clone(), self.lines(p).err()?))).collect()
+        let look = |p: &Part| self.lines(p).and_then(|_| self.part(p)?.verify());
+        parts.into_iter().filter_map(|p| Some((p.clone(), look(p).err()?))).collect()
     }
 
-    fn part(&self, p: &Part) -> Result<Reader> {
+    pub(crate) fn part(&self, p: &Part) -> Result<Reader> {
         let f = self.dir.join("hist").join(&p.file);
         let r = Reader::open(&f)?;
         if r.id != p.id {
@@ -552,13 +580,7 @@ impl Store {
     }
 
     fn lines(&self, p: &Part) -> Result<Vec<String>> {
-        let r = self.part(p)?;
-        let text = String::from_utf8(r.bytes(LOG)?).map_err(|e| damaged(e).at(&r.path))?;
-        let v: Vec<String> = text.split('\n').map(str::to_string).collect();
-        if v.len() as u64 != p.n {
-            return Err(damaged("lines are missing").at(&r.path));
-        }
-        Ok(v)
+        lines_in(&self.part(p)?, p)
     }
 
     /// The log up to a checkpoint, of the ticks `from..to`. Reads only the days it needs.
@@ -568,6 +590,38 @@ impl Store {
             out.extend(self.lines(p)?.into_iter().filter(|l| tick_of(l).is_some_and(|t| (from..to).contains(&t))));
         }
         Ok(out)
+    }
+
+    /// The past up to a checkpoint, to ask about ([`History::at`]).
+    pub fn history(&self, ck: &Checkpoint) -> Result<History> {
+        Ok(History::new(self.facts()?, self.dir.join("hist"), ck.history.clone(), vec![], ck.tick))
+    }
+
+    /// The past of the run in play up to now, what is not saved yet included.
+    pub fn history_of(&self, run: &Run) -> Result<History> {
+        let log = &run.snap.meta.events;
+        let saved = self.head.as_ref().map_or(vec![], |h| h.history.clone());
+        let mut first = saved.last().map_or(0, |p| p.first + p.n);
+        let mut held = vec![];
+        for (day, lines, whole) in pending(run, log)? {
+            let part = part_of(day, first, lines, whole.as_ref())?;
+            first += part.n;
+            let mut file = vec![];
+            let mut w = Writer::new(&mut file, None)?;
+            w.plain();
+            fill_part(&mut w, whole.as_ref(), |put| text_of(lines).try_for_each(|t| put(t.as_bytes())))?;
+            w.finish(Value::Null)?;
+            held.push((part, Reader::of("the ticks since the last save", file)?));
+        }
+        Ok(History::new(self.facts()?, self.dir.join("hist"), saved, held, run.sim().tick))
+    }
+
+    fn facts(&self) -> Result<Arc<Facts>> {
+        if let Some(f) = self.facts.get() {
+            return Ok(f.clone());
+        }
+        let f = Arc::new(Facts::read(&*self.base).map_err(|e| damaged(e).at(&self.base.path))?);
+        Ok(self.facts.get_or_init(|| f).clone())
     }
 
     /// Delete a save. What only it needed of the history goes with it.
@@ -654,6 +708,84 @@ pub fn tick_of(line: &str) -> Option<i64> {
     s[..s.find([',', '}'])?].parse().ok()
 }
 
+/// The lines of a part.
+pub(crate) fn lines_in(r: &Reader, p: &Part) -> Result<Vec<String>> {
+    let text = String::from_utf8(r.bytes(LOG)?).map_err(|e| damaged(e).at(&r.path))?;
+    let v: Vec<String> = text.split('\n').filter(|_| p.n > 0).map(str::to_string).collect();
+    if v.len() as u64 != p.n {
+        return Err(damaged("lines are missing").at(&r.path));
+    }
+    Ok(v)
+}
+
+/// A day (or what there is of it): which, its lines and what was noted of it.
+type Pending<'l> = (i64, &'l [String], Option<Day>);
+
+/// What a run holds of its history that no save has yet, a day at a time.
+pub(crate) fn pending<'l>(run: &Run, log: &'l [String]) -> Result<Vec<Pending<'l>>> {
+    let per_day = run.sim().ticks_per_day.max(1);
+    let mut at = 0;
+    let mut lines = vec![];
+    let mut out: BTreeMap<i64, (&[String], Option<Day>)> = BTreeMap::new();
+    for (day, l) in by_day(log, per_day)? {
+        lines.push((day, at..at + l.len() as u32));
+        at += l.len() as u32;
+        out.insert(day, (l, None));
+    }
+    for (day, d) in run.recorder.iter().flat_map(|r| r.days(per_day, &lines)) {
+        out.entry(day).or_default().1 = Some(d);
+    }
+    Ok(out.into_iter().map(|(day, (l, d))| (day, l, d)).collect())
+}
+
+pub(crate) fn part_of(day: i64, first: u64, lines: &[String], whole: Option<&Day>) -> Result<Part> {
+    let tick = |l: &String| tick_of(l).ok_or_else(|| refused(format!("a log line without its tick: {l}")));
+    let whole = whole.map(|d| (d.from, d.to));
+    let (t0, t1) = match (lines, whole) {
+        ([a, .., z], _) => (tick(a)?, tick(z)?),
+        ([a], _) => (tick(a)?, tick(a)?),
+        ([], w) => w.map_or((0, 0), |w| (w.0, w.1 - 1)),
+    };
+    Ok(Part { file: String::new(), id: String::new(), day, first, n: lines.len() as u64, t0, t1, whole })
+}
+
+pub(crate) fn text_of(lines: &[String]) -> impl Iterator<Item = &str> {
+    lines.iter().enumerate().flat_map(|(k, l)| [if k > 0 { "\n" } else { "" }, l])
+}
+
+/// A part's columns: the log, a mark at every few lines of it, and the day.
+pub(crate) fn fill_part(
+    w: &mut Writer,
+    whole: Option<&Day>,
+    fill: impl FnOnce(&mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()>,
+) -> Result<()> {
+    let (mut marks, mut n, mut at) = (vec![0u32], 0, 0u32);
+    w.put_pieces(LOG, |put| {
+        fill(&mut |b| {
+            for (k, _) in b.iter().enumerate().filter(|x| *x.1 == b'\n') {
+                n += 1;
+                if n % pack::LINES == 0 {
+                    marks.push(at + k as u32 + 1);
+                }
+            }
+            at += b.len() as u32;
+            put(b)
+        })
+    })?;
+    marks.push(at);
+    w.put_fine(MARKS.into(), &Array::U32(&marks));
+    whole.map_or(Ok(()), |d| pack::put_day(w, d))
+}
+
+/// Do these parts of a day follow on each other, so that they can be one? Where the recording was
+/// off for a while they do not. (The lines of midnight itself come before the day's first tick.)
+fn one_after_another(day: &[Part]) -> bool {
+    let noted: Vec<&Part> = day.iter().skip_while(|p| p.whole.is_none() && p.t0 == p.t1).collect();
+    noted.iter().all(|p| p.whole.is_none())
+        || noted.iter().all(|p| p.whole.is_some())
+            && noted.windows(2).all(|w| w[0].whole.unwrap().1 == w[1].whole.unwrap().0)
+}
+
 fn by_day(log: &[String], per_day: i64) -> Result<Vec<(i64, &[String])>> {
     let day = |l: &String| tick_of(l).map(|t| t.div_euclid(per_day));
     let v: Vec<(Option<i64>, &[String])> = log.chunk_by(|a, b| day(a) == day(b)).map(|c| (day(&c[0]), c)).collect();
@@ -689,7 +821,8 @@ fn lock(dir: &Path) -> Result<Option<File>> {
 }
 
 fn meta_of(c: &Checkpoint) -> Map<String, Value> {
-    let parts: Vec<Value> = c.history.iter().map(|p| json!([p.file, p.id, p.day, p.first, p.n, p.t0, p.t1])).collect();
+    let parts: Vec<Value> =
+        c.history.iter().map(|p| json!([p.file, p.id, p.day, p.first, p.n, p.t0, p.t1, p.whole])).collect();
     let v = json!({
         "kind": "checkpoint", "engine": ENGINE_REV, "engines": c.engines, "seq": c.seq, "parent": c.parent,
         "name": c.name, "tick": c.tick, "saved_at": c.saved_at, "day": c.day, "minute": c.minute,
@@ -716,6 +849,7 @@ fn checkpoint_of(r: &Reader) -> Option<Checkpoint> {
             n: p[4].as_u64()?,
             t0: p[5].as_i64()?,
             t1: p[6].as_i64()?,
+            whole: serde_json::from_value(p[7].clone()).ok()?,
         })
     });
     Some(Checkpoint {

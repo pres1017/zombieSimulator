@@ -441,6 +441,7 @@ fn brawl(
         ev = ev.i("seen", saw.len() as i64);
     }
     r.log(ev.i("x", x.round() as i64).i("y", y.round() as i64));
+    r.seen(i, &[ji]);
     Ok(())
 }
 

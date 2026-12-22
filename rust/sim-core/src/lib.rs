@@ -12,6 +12,7 @@ pub mod dijkstra;
 pub mod error;
 pub mod fixture;
 pub mod geo;
+pub mod history;
 pub mod init;
 pub mod npz;
 pub mod pop;

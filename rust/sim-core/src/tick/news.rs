@@ -75,7 +75,7 @@ fn hears(r: &mut Run, k: usize, p: usize, by: i64) -> Result<()> {
 /// `News.told` (`by` >= 0) and `News.learn` (`by` = -1, they saw for themselves): `q` learns of
 /// `p`'s death outside the usual rounds, and grieves if they were waiting to.
 pub(crate) fn told(r: &mut Run, q: usize, p: usize, by: i64) -> Result<()> {
-    knows_now(r, q, p);
+    knows_now(r, q, p, by);
     let Some(k) = r.snap.sim.news.pending.0.iter().position(|x| x.0 == q as i64) else { return Ok(()) };
     hears(r, k, p, by)?;
     if r.snap.sim.news.pending.0[k].1 .0.is_empty() {

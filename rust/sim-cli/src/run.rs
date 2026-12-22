@@ -41,14 +41,15 @@ fn costs(v: &[(i64, usize, f64, f64)]) -> Value {
 }
 
 /// `zsim run DIR [--new --config C [--set k=v].. [--root R]] [--from SEQ] [--ticks N] [--every N]
-/// [--keep N] [--keep-days N] [--save NAME] [--log FILE] [--digest]`: make a run (`--new`) or
+/// [--keep N] [--keep-days N] [--save NAME] [--log FILE] [--digest]
+/// [--no-record]`: make a run (`--new`) or
 /// open the one in DIR as it was last saved (or at save SEQ), play N ticks with a checkpoint
 /// every `--every` ticks (0: none on the way), save at the end, and print what happened as JSON.
 /// `--log` writes the whole log since the start there; `--digest` adds what the state is, for
-/// comparing two runs.
+/// comparing two runs; `--no-record` leaves out what `zsim history` needs beyond the log.
 pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     let mut a = args.iter();
-    let (mut dir, mut new, mut digest) = (None, false, false);
+    let (mut dir, mut new, mut digest, mut record) = (None, false, false, true);
     let (mut config, mut sets, mut root) = (None, vec![], ".".to_string());
     let (mut from, mut ticks, mut name, mut log) = (None, 0i64, None, None);
     let mut policy = save::Policy::default();
@@ -58,6 +59,7 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
         match x.as_str() {
             "--new" => new = true,
             "--digest" => digest = true,
+            "--no-record" => record = false,
             "--config" => config = Some(val()?),
             "--set" => sets.push(val()?),
             "--root" => root = val()?,
@@ -98,6 +100,9 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     opened["ms"] = json!(t.elapsed().as_secs_f64() * 1e3);
     opened["peak_rss_mib"] = json!(measure::peak_rss_mib());
     store.policy = policy;
+    if !record {
+        run.recorder = None;
+    }
     let (mut saves, mut failed) = (vec![], vec![]);
     let (mut step_s, mut done) = (0.0, 0);
     while done < ticks && !run.over().map_err(|e| e.to_string())? {

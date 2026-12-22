@@ -13,6 +13,7 @@ use super::emit::{self, Src};
 use super::undead::counter_add;
 use super::{perceive, Ev, Run};
 use crate::error::Result;
+use crate::history::WAS_THERE;
 use crate::init::py::py_round;
 use crate::rng::Generator;
 
@@ -283,7 +284,7 @@ fn sorted_insert(v: &mut Vec<i64>, x: i64) {
 /// `News._grieve`: `q` knows of `p`'s death now: the shock, the fear and the line in their story.
 /// `teller`: who told them (-1: they found out where it happened); None for those who were there.
 pub(crate) fn grieve(r: &mut Run, q: usize, p: usize, kinds: u8, teller: Option<i64>) -> Result<()> {
-    knows_now(r, q, p);
+    knows_now(r, q, p, teller.unwrap_or(i64::from(WAS_THERE)));
     let (hq, hp) = (r.snap.sim.H.hh.data[q], r.snap.sim.H.hh.data[p]);
     if mood_on(r)? {
         if kinds & G_FAMILY != 0 && r.snap.sim.H.aware.data[q] {
@@ -319,12 +320,22 @@ pub(crate) fn grieve(r: &mut Run, q: usize, p: usize, kinds: u8, teller: Option<
     Ok(())
 }
 
-/// `q` knows `p` is dead, and can tell others.
-pub(crate) fn knows_now(r: &mut Run, q: usize, p: usize) {
+/// `q` knows `p` is dead, and can tell others. `by`: who told them, or how they know.
+pub(crate) fn knows_now(r: &mut Run, q: usize, p: usize, by: i64) {
     let kn = &mut r.snap.sim.news.knows.0;
-    match kn.iter_mut().find(|(k, _)| *k == p as i64) {
-        Some((_, s)) => sorted_insert(&mut s.0, q as i64),
-        None => kn.push((p as i64, crate::state::codec::Set(vec![q as i64]))),
+    let new = match kn.iter_mut().find(|(k, _)| *k == p as i64) {
+        Some((_, s)) => {
+            let n = s.0.len();
+            sorted_insert(&mut s.0, q as i64);
+            s.0.len() > n
+        }
+        None => {
+            kn.push((p as i64, crate::state::codec::Set(vec![q as i64])));
+            true
+        }
+    };
+    if let (true, Some(rec)) = (new, &mut r.recorder) {
+        rec.learned(r.snap.sim.tick, q as i64, p, by as i32);
     }
 }
 
@@ -369,6 +380,9 @@ fn news_died(r: &mut Run, p: usize, griefs: &[(usize, u8)]) -> Result<()> {
     let mut there: Vec<i64> = witnesses(r, p)?.into_iter().map(|q| q as i64).collect();
     there.sort_unstable();
     there.dedup();
+    if let Some(rec) = &mut r.recorder {
+        there.iter().for_each(|&q| rec.learned(tick, q, p, WAS_THERE));
+    }
     {
         let kn = &mut r.snap.sim.news.knows.0;
         let set = crate::state::codec::Set(there.clone());
@@ -496,6 +510,7 @@ pub(crate) fn kill(
         }
     }
     r.log(ev);
+    r.seen(p, &[]);
     // the infected, and most of those the dead kill, get up again
     if cause != D_TURNED {
         let infected = r.snap.sim.H.infected.data[p];
@@ -936,6 +951,7 @@ fn turning(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally)
             ev = ev.raw("scratch", "true".into());
         }
         r.log(ev);
+        r.seen(p, &[]);
         if scratch && b >= 0 && scratch_wise {
             // they won't call one "only a scratch" again
             let ppl = emit::people_in(r, i64::from(b));
@@ -958,6 +974,7 @@ fn turning(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally)
                 ev = ev.i("bld", i64::from(b));
             }
             r.log(ev.i("x", rd(f64::from(x))).i("y", rd(f64::from(y))));
+            r.seen(p, &[watcher]);
         }
         if refuge_on && b >= 0 && was_inside {
             if let Some((_, pl)) = r.snap.sim.refuge.places.0.iter_mut().find(|(k, _)| *k == i64::from(b)) {
@@ -1038,6 +1055,7 @@ fn turning(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally)
                     ev = ev.i("bld", b);
                 }
                 r.log(ev.i("x", rd(x)).i("y", rd(y)));
+                r.seen(p as usize, &[]);
             } else {
                 keep.push(item);
             }

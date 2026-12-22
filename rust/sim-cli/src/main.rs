@@ -12,6 +12,8 @@
 //! zsim run DIR [--new --config C ..] --ticks N   play a run in its folder, saving as it goes (run.rs)
 //! zsim saves DIR                                 list a run's saves, check or delete them
 //! zsim save-bench DIR                            what saving and restoring it costs
+//! zsim history DIR person|household|...          its past, as it could be told at any moment
+//! zsim history-bench DIR                         what asking about it costs
 //! ```
 //!
 //! `rng-check` replays every case of an rng-golden file (tools/phase3/rng_golden.py) and on
@@ -27,6 +29,7 @@
 //! Python's, and prints one JSON object (also written with `--json`). Exit status 1 when an
 //! answer differs, 2 on bad input.
 
+mod history;
 mod measure;
 mod run;
 
@@ -59,8 +62,10 @@ fn main() -> ExitCode {
         Some("run") => run::cmd_run(&args[1..]),
         Some("saves") => run::cmd_saves(&args[1..]),
         Some("save-bench") => run::cmd_save_bench(&args[1..]),
+        Some("history") => history::cmd_history(&args[1..]),
+        Some("history-bench") => history::cmd_history_bench(&args[1..]),
         _ => Err(format!(
-            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population|start|step|run|saves|save-bench ...  (see {} docs)",
+            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population|start|step|run|saves|save-bench|history|history-bench ...  (see {} docs)",
             env!("CARGO_PKG_NAME")
         )),
     };
