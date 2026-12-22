@@ -721,3 +721,178 @@ fn a_sentry_with_one_round() {
     assert_eq!(counter(&r, "rounds_people"), 1);
     assert_eq!(r.sim().noises.iter().filter(|n| n.4 == l as i64).count(), 1, "a shot from an empty gun");
 }
+
+// ------------------------------------------------------------------ C5.3: the door
+
+/// `n` of the dead pressing at the walls of building `b` (`Z_PRESS` on it).
+fn press_at(s: &mut Snapshot, b: usize, n: usize) -> Vec<usize> {
+    let (bx, by) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
+    let zs: Vec<usize> = (0..n)
+        .map(|k| {
+            let z = spawn(s, bx + 6.0 + k as f32, by - 6.0);
+            s.sim.Z.state.data[z] = 4;
+            s.sim.Z.tb.data[z] = b as i32;
+            z
+        })
+        .collect();
+    s.sim.b_pressure.data[b] = n as _;
+    zs
+}
+
+/// Adults alone at home (nobody to lead out), the first `take`.
+fn alone_at_home(s: &Snapshot, take: usize) -> Vec<usize> {
+    let h = &s.sim.H;
+    let mut n_in = std::collections::HashMap::new();
+    for p in 0..h.n as usize {
+        if h.alive.data[p] && h.b.data[p] >= 0 {
+            *n_in.entry(h.b.data[p]).or_insert(0) += 1;
+        }
+    }
+    adults_at_home(s, usize::MAX).into_iter().filter(|&p| n_in[&h.b.data[p]] == 1).take(take).collect()
+}
+
+fn moved(ch: &[String], key: &str) -> u64 {
+    ch.iter().find_map(|c| c.strip_prefix(&format!("decide.{key}: "))).map_or(0, |n| n.parse().unwrap())
+}
+
+/// Leaving home alone by day with sixteen of the dead at the walls: the door opens into some of them
+/// (a quarter of the crowd, half that for someone who knows the house). Every one of them steps
+/// out and fights there: out on the way, or dead on the doorstep; nobody slips past a crowd.
+#[test]
+fn a_blocked_exit() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14"]);
+    let who = alone_at_home(&snap, 12);
+    assert_eq!(who.len(), 12);
+    let mut s = snap.clone();
+    for &p in &who {
+        steady(&mut s, p);
+        let b = s.sim.H.b.data[p] as usize;
+        press_at(&mut s, b, 16);
+    }
+    let mut r = attached(s, &native);
+    let n0 = r.snapshot().meta.events.len();
+    let mut fights = 0;
+    for (k, &p) in who.iter().enumerate() {
+        let dest = r.sim().H.home.data[who[(k + 1) % who.len()]];
+        let ch = r.leave_for(p, dest).unwrap();
+        assert_eq!(moved(&ch, "door_exits"), 1, "{p}: {ch:?}");
+        assert_eq!(moved(&ch, "door_slipped"), 0, "{p} slipped past a crowd");
+        fights += moved(&ch, "door_fights");
+        let h = &r.sim().H;
+        if h.alive.data[p] {
+            assert!(h.b.data[p] < 0 && h.mode.data[p] == M_WALK && h.moving.data[p], "{p} not on the way");
+            assert_eq!(h.target_b.data[p], dest);
+        } else {
+            assert_eq!(moved(&ch, "door_deaths"), 1);
+        }
+    }
+    assert_eq!(fights, who.len() as u64);
+    let evs = r.snapshot().meta.events[n0..].to_vec();
+    let combat = parse(&evs, "combat");
+    assert!(combat.len() >= who.len(), "{} fights logged", combat.len());
+    consistent(&r);
+}
+
+/// One of the dead at the walls, and someone careful at the door, alone (aware, knowing the dead go by
+/// sound, as stealthy as anyone gets): often it never notices them leave, and the slip is
+/// logged; when it does, they fight it. The same people without the sound rule always meet it.
+#[test]
+fn a_careful_one_slips_out() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14"]);
+    let who = alone_at_home(&snap, 30);
+    assert_eq!(who.len(), 30);
+    let run = |careful: bool| {
+        let mut s = snap.clone();
+        for &p in &who {
+            steady(&mut s, p);
+            s.sim.H.knows_sound_rule.data[p] = careful;
+            s.sim.stealth.base.data[p] = 10.0;
+            let b = s.sim.H.b.data[p] as usize;
+            press_at(&mut s, b, 1);
+        }
+        let mut r = attached(s, &native);
+        let n0 = r.snapshot().meta.events.len();
+        let (mut slipped, mut fought) = (0, 0);
+        for (k, &p) in who.iter().enumerate() {
+            let dest = r.sim().H.home.data[who[(k + 1) % who.len()]];
+            let ch = r.leave_for(p, dest).unwrap();
+            assert_eq!(moved(&ch, "door_exits"), 1);
+            let (sl, fo) = (moved(&ch, "door_slipped"), moved(&ch, "door_fights"));
+            assert_eq!(sl + fo, 1, "{p}: slipped and fought, or neither: {ch:?}");
+            slipped += sl;
+            fought += fo;
+        }
+        let evs = r.snapshot().meta.events[n0..].to_vec();
+        consistent(&r);
+        (slipped, fought, parse(&evs, "slipped_past").len())
+    };
+    let (sl, fo, logged) = run(true);
+    eprintln!("careful: {sl} slipped out, {fo} fought, {logged} logged");
+    assert!(sl >= 10 && fo >= 3, "careful: {sl} slipped, {fo} fought");
+    assert!(logged > 0 && logged as u64 <= sl);
+    let (sl, fo, _) = run(false);
+    assert_eq!((sl, fo), (0, 30), "careless");
+}
+
+/// Parents leading a child out, the house full of the dead (six on the ground floor, two dozen
+/// at the walls) and the parent in no shape to fight: the one leading goes first, and if they
+/// fall at the door the child stays inside (nobody walks out behind a body). Whoever does come
+/// through leaves with the child, or the child dies at the door after them.
+#[test]
+fn the_party_stays_if_the_leader_falls() {
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14"]);
+    let mut s = snap.clone();
+    let wb = &snap.sim.world.b;
+    let h = &snap.sim.H;
+    let mut used = std::collections::HashSet::new();
+    let pairs: Vec<(usize, usize)> = adults_at_home(&snap, usize::MAX)
+        .into_iter()
+        .filter_map(|p| {
+            let b = h.b.data[p];
+            let kid = h.hh_members[h.hh.data[p] as usize]
+                .iter()
+                .map(|&m| m as usize)
+                .find(|&m| h.alive.data[m] && h.age.data[m] < 12 && h.b.data[m] == b && h.floor.data[m] == 0)?;
+            let others = (0..h.n as usize).filter(|&q| h.b.data[q] == b).count();
+            (others == 2 && wb.floors.data[b as usize] == 1 && used.insert(b)).then_some((p, kid))
+        })
+        .take(16)
+        .collect();
+    assert!(pairs.len() >= 8, "{} pairs", pairs.len());
+    for &(p, _) in &pairs {
+        steady(&mut s, p);
+        s.sim.H.fitness.data[p] = 0.0;
+        s.sim.H.injury.data[p] = 6.0;
+        s.sim.H.nerve.data[p] = 1.0;
+        let b = s.sim.H.b.data[p] as usize;
+        let (bx, by) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
+        for _ in 0..6 {
+            let z = spawn(&mut s, bx, by);
+            s.sim.Z.b.data[z] = b as i32;
+            s.sim.Z.state.data[z] = 5;
+        }
+        s.sim.z_in_b.data[b] = 6;
+        press_at(&mut s, b, 24);
+    }
+    let mut r = attached(s, &native);
+    let (mut fell, mut out_together) = (0, 0);
+    for (k, &(p, kid)) in pairs.iter().enumerate() {
+        let home = r.sim().H.b.data[p];
+        let dest = r.sim().H.home.data[pairs[(k + 1) % pairs.len()].0];
+        let ch = r.leave_for(p, dest).unwrap();
+        let h = &r.sim().H;
+        if !h.alive.data[p] {
+            fell += 1;
+            assert_eq!(moved(&ch, "door_exits"), 1, "the child went out behind a body: {ch:?}");
+            assert!(h.alive.data[kid] && h.b.data[kid] == home, "child {kid} not left inside");
+        } else if h.alive.data[kid] {
+            assert_eq!(moved(&ch, "door_exits"), 2);
+            assert!(h.b.data[kid] < 0 && r.sim().actions.tow.data[kid] == p as i32, "child {kid} not with {p}");
+            out_together += 1;
+        }
+    }
+    eprintln!("{} pairs: {fell} leaders fell at the door, {out_together} got out with the child", pairs.len());
+    assert!(fell > 0, "nobody fell");
+    assert!(out_together > 0, "nobody got through");
+    consistent(&r);
+}

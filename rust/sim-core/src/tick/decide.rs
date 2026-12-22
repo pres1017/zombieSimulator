@@ -15,9 +15,8 @@
 //! off-road, abandon; a new destination for a car under way), bunkers, lures, deputies at the
 //! roadblocks and radio rescues. Movement, traffic and combat carry them out later.
 //!
-//! Leaving a building with the dead inside or pressing at the doors needs a fight on the way out
-//! (combat, not ported): such a resident keeps the decision, stays inside and waits to leave
-//! (`decide.waiting_to_leave`).
+//! Leaving a building with the dead inside or pressing at the doors is a fight on the way out
+//! (`encounter::exit_building`, `decide.door_*` counters): whoever comes through goes on.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -156,7 +155,10 @@ pub(crate) struct Tally {
     changed: u64,
     on_the_way: u64,
     departed: u64,
-    waiting_to_leave: u64,
+    door_exits: u64,
+    door_fights: u64,
+    door_slipped: u64,
+    door_deaths: u64,
     nowhere: u64,
     following: u64,
     helped: u64,
@@ -193,7 +195,10 @@ impl Tally {
         put("changed", self.changed);
         put("on_the_way", self.on_the_way);
         put("departed", self.departed);
-        put("waiting_to_leave", self.waiting_to_leave);
+        put("door_exits", self.door_exits);
+        put("door_fights", self.door_fights);
+        put("door_slipped", self.door_slipped);
+        put("door_deaths", self.door_deaths);
         put("nowhere_to_go", self.nowhere);
         put("following", self.following);
         put("helped", self.helped);
@@ -282,6 +287,7 @@ struct Ctx {
 }
 
 /// What the stage reads over and over, built once per stage.
+#[derive(Default)]
 pub(crate) struct World {
     /// the dead inside, now, by (building, floor) and by building
     pub(super) zf: HashMap<(i32, i8), i64>,
@@ -2400,17 +2406,18 @@ pub(super) enum Dest {
 }
 
 /// `Actions.travel`, up to the start of the trip: the trip itself is the movement stage's. A
-/// way out past the dead needs a fight (combat): until then the resident waits inside.
+/// way out past the dead is a fight at the door ([`door_fight`]).
 fn travel(
     r: &mut Run,
     w: &mut World,
+    g: &mut Generator,
     i: usize,
     dest: Dest,
     drive_ok: bool,
     night_walk: bool,
     t: &mut Tally,
 ) -> Result<()> {
-    travel_x(r, w, i, dest, drive_ok, night_walk, false, t)
+    travel_x(r, w, g, i, dest, drive_ok, night_walk, false, t)
 }
 
 /// [`travel`], `alone` (nobody they lead comes along: an errand's runner).
@@ -2418,6 +2425,7 @@ fn travel(
 pub(super) fn travel_x(
     r: &mut Run,
     w: &mut World,
+    g: &mut Generator,
     i: usize,
     dest: Dest,
     drive_ok: bool,
@@ -2491,16 +2499,6 @@ pub(super) fn travel_x(
         }
     }
     let no_engines = group_of(r, w, i).is_some_and(|gr| gr.no_engines);
-    if mode == M_INSIDE && b0 >= 0 && (s.z_in_b.data[b0 as usize] > 0 || s.b_pressure.data[b0 as usize] > 0) {
-        // the dead inside or at the doors: getting out is a fight (combat), not ported yet
-        let h = &mut r.snap.sim.H;
-        h.target_b.data[i] = dest_b;
-        h.dest_x.data[i] = tx as f32;
-        h.dest_y.data[i] = ty as f32;
-        h.moving.data[i] = false;
-        t.waiting_to_leave += 1;
-        return Ok(());
-    }
     let island = (dest_b >= 0 && wb.island.data[dest_b as usize]) || (b0 >= 0 && wb.island.data[b0 as usize]);
     let recent_jam = tick - i64::from(s.actions.abandon_tick.data[i]) < s.ticks_per_day / 2;
     let mut car = None;
@@ -2517,6 +2515,33 @@ pub(super) fn travel_x(
         // car (Python sends whoever has no seat walking alone)
         car = w.parked_vehicle(r, b0, i).filter(|&v| party.len() < super::routine::seats(r.snap.sim.V.kind.data[v]));
     }
+    // on foot: someone who cannot walk is not left behind, and is not walked out either
+    if car.is_none() && party.iter().any(|&f| !r.snap.sim.H.mobile.data[f]) {
+        let h = &mut r.snap.sim.H;
+        h.target_b.data[i] = dest_b;
+        h.dest_x.data[i] = tx as f32;
+        h.dest_y.data[i] = ty as f32;
+        h.moving.data[i] = false;
+        t.party_cannot_walk += 1;
+        return Ok(());
+    }
+    // the dead inside or at the doors: getting out is a fight (`Actions.exit_building`), for
+    // the one leading and then each of the party still inside with them. Python lets drivers
+    // reach the car untouched; here the door is the door, car or not.
+    if mode == M_INSIDE && b0 >= 0 && {
+        let s = &r.snap.sim;
+        let bu = b0 as usize;
+        let bb = if s.world.b.r#type.data[bu] == B_BUNKER { s.world.b.parent.data[bu] as usize } else { bu };
+        s.z_in_b.data[bb] > 0 || s.b_pressure.data[bb] > 0
+    } {
+        let mut c = super::encounter::Ctx::new(r)?;
+        c.w = Some(std::mem::take(w));
+        let res = door_fight(r, g, &mut c, i, b0, &mut party, t);
+        *w = c.w.take().expect("world");
+        if !res? {
+            return Ok(());
+        }
+    }
     let speed = match car {
         Some(v) => {
             if let Some(list) = w.parked.get_mut(&b0) {
@@ -2525,17 +2550,6 @@ pub(super) fn travel_x(
             f64::from(super::routine::CAR_MPS)
         }
         None => {
-            // on foot: someone who cannot walk is not left behind, and is not walked out either
-            if let Some(&f) = party.iter().find(|&&f| !r.snap.sim.H.mobile.data[f]) {
-                let h = &mut r.snap.sim.H;
-                h.target_b.data[i] = dest_b;
-                h.dest_x.data[i] = tx as f32;
-                h.dest_y.data[i] = ty as f32;
-                h.moving.data[i] = false;
-                t.party_cannot_walk += 1;
-                let _ = f;
-                return Ok(());
-            }
             let mut sp = walk_speed(r, i)?;
             for &f in &party {
                 sp = sp.min(walk_speed(r, f)?);
@@ -2559,6 +2573,51 @@ pub(super) fn travel_x(
         r.log(ev.i("n", 1 + party.len() as i64));
     }
     Ok(())
+}
+
+/// The way out of `b0` past the dead (`Actions.exit_building`): `i` first; if they make it,
+/// each of the party still in there after them. Those who die drop out of the party. False if
+/// `i` did not come out alive (the party stays inside).
+#[allow(clippy::too_many_arguments)]
+fn door_fight(
+    r: &mut Run,
+    g: &mut Generator,
+    c: &mut super::encounter::Ctx,
+    i: usize,
+    b0: i32,
+    party: &mut Vec<usize>,
+    t: &mut Tally,
+) -> Result<bool> {
+    let log = |d: super::encounter::DoorFight, t: &mut Tally| {
+        t.door_exits += 1;
+        t.door_fights += u64::from(d.fought);
+        t.door_slipped += u64::from(d.slipped);
+        t.door_deaths += u64::from(!d.alive);
+    };
+    let d = super::encounter::exit_building(r, g, c, i)?;
+    log(d, t);
+    if !d.alive {
+        return Ok(false);
+    }
+    let mut kept = Vec::with_capacity(party.len());
+    for &f in party.iter() {
+        let (alive, mode, fb) = {
+            let h = &r.snap.sim.H;
+            (h.alive.data[f], h.mode.data[f], h.b.data[f])
+        };
+        if alive && mode == M_INSIDE && fb == b0 {
+            let d = super::encounter::exit_building(r, g, c, f)?;
+            log(d, t);
+            if !d.alive {
+                continue;
+            }
+        }
+        if r.snap.sim.H.alive.data[f] {
+            kept.push(f);
+        }
+    }
+    *party = kept;
+    Ok(true)
 }
 
 /// Those `i` tows now (a pending party: on the way with them, not set off on their own).
@@ -2755,7 +2814,7 @@ fn start(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, a: i8, tgt: i3
         A_STAY => {
             if mode == M_WALK && !r.snap.sim.H.moving.data[i] {
                 let b = nearest_shelter(r, w, i, false)?;
-                travel(r, w, i, Dest::B(b), true, false, t)?;
+                travel(r, w, g, i, Dest::B(b), true, false, t)?;
             }
         }
         A_HIDE => {
@@ -2771,7 +2830,7 @@ fn start(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, a: i8, tgt: i3
         }
         A_REUNITE => {
             let b = family_meeting_point(r, i);
-            travel(r, w, i, Dest::B(b), true, false, t)?;
+            travel(r, w, g, i, Dest::B(b), true, false, t)?;
         }
         A_EVACUATE => {
             let ex = evac_exit(r, i);
@@ -2790,7 +2849,7 @@ fn start(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, a: i8, tgt: i3
                 }
                 r.log(ev);
             }
-            travel(r, w, i, Dest::Exit(ex), true, false, t)?;
+            travel(r, w, g, i, Dest::Exit(ex), true, false, t)?;
         }
         A_FLEE => {
             r.snap.sim.actions.fled_tick.data[i] = tick as i32;
@@ -2807,13 +2866,13 @@ fn start(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, a: i8, tgt: i3
             r.snap.sim.actions.tow.data[i] = -1;
             t.left_group += 1;
         }
-        A_SCAVENGE if tgt >= 0 && food_run(r, w, i, tgt, t)? => {}
+        A_SCAVENGE if tgt >= 0 && food_run(r, w, g, i, tgt, t)? => {}
         A_SCAVENGE | A_SEEK_MEDICAL | A_SEEK_SAFE | A_GO_RURAL | A_JOIN | A_RESCUE | A_ERRAND | A_RAID if tgt >= 0 => {
-            travel(r, w, i, Dest::B(tgt), true, a == A_GO_RURAL, t)?;
+            travel(r, w, g, i, Dest::B(tgt), true, a == A_GO_RURAL, t)?;
         }
         A_GUARD if tgt >= 0 => {
             let (x, y) = post_xy(r, g, tgt as usize)?;
-            travel(r, w, i, Dest::Xy(x, y), true, false, t)?;
+            travel(r, w, g, i, Dest::Xy(x, y), true, false, t)?;
         }
         A_LURE => lure(r, g, i)?,
         A_BUNKER => bunker(r, w, g, i, tgt)?,
@@ -2896,7 +2955,7 @@ fn flee(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally) 
     };
     if dest >= 0 {
         let drive_ok = b >= 0 && r.snap.sim.z_in_b.data[b as usize] == 0;
-        return travel(r, w, i, Dest::B(dest), drive_ok, false, t);
+        return travel(r, w, g, i, Dest::B(dest), drive_ok, false, t);
     }
     if r.snap.sim.H.mode.data[i] == M_WALK {
         // no door to run for: straight away from them
@@ -2909,7 +2968,7 @@ fn flee(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally) 
         } else {
             g.uniform(0.0, 2.0 * std::f64::consts::PI)?
         };
-        return travel(r, w, i, Dest::Xy(x + 400.0 * ang.cos(), y + 400.0 * ang.sin()), true, false, t);
+        return travel(r, w, g, i, Dest::Xy(x + 400.0 * ang.cos(), y + 400.0 * ang.sin()), true, false, t);
     }
     Ok(())
 }
@@ -3125,7 +3184,7 @@ fn approach(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tal
         }
         if s.Z.b.data[zu] < 0 {
             let (x, y) = (ftf(s.Z.x.data[zu]), ftf(s.Z.y.data[zu]));
-            return travel(r, w, i, Dest::Xy(x, y), true, false, t);
+            return travel(r, w, g, i, Dest::Xy(x, y), true, false, t);
         }
     }
     if b >= 0 {
@@ -3133,7 +3192,7 @@ fn approach(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tal
     }
     let (x, y) = (ftf(s.H.x.data[i]), ftf(s.H.y.data[i]));
     if let Some((cx, cy)) = zombie_centroid(r, x, y, 150.0) {
-        return travel(r, w, i, Dest::Xy(cx, cy), true, false, t);
+        return travel(r, w, g, i, Dest::Xy(cx, cy), true, false, t);
     }
     Ok(())
 }
@@ -3628,7 +3687,7 @@ fn confess(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tall
         if r.snap.sim.H.mode.data[i] == M_INSIDE {
             let dest = nearest_shelter(r, w, i, true)?;
             if dest >= 0 {
-                travel(r, w, i, Dest::B(dest), true, false, t)?;
+                travel(r, w, g, i, Dest::B(dest), true, false, t)?;
             }
         }
         r.snap.sim.H.action.data[i] = A_STAY;
@@ -3985,7 +4044,7 @@ const ERRAND_DAYS: f64 = 1.5;
 /// `Actions._food_run`: a leader with their people around them in a shelter that is holding
 /// doesn't march everyone to the store: they go alone and bring it back (an errand), and the
 /// others mind the place. False if this is no such case: they go as they always did.
-fn food_run(r: &mut Run, w: &mut World, i: usize, src: i32, t: &mut Tally) -> Result<bool> {
+fn food_run(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, src: i32, t: &mut Tally) -> Result<bool> {
     if !r.cfg.get("humans.food_run_alone").and_then(serde_json::Value::as_bool).unwrap_or(false) {
         return Ok(false);
     }
@@ -4037,7 +4096,7 @@ fn food_run(r: &mut Run, w: &mut World, i: usize, src: i32, t: &mut Tally) -> Re
         }
     }
     let left = if what == "water" { water_days } else { food_days };
-    open_errand(r, w, i, what, b, src, &ppl, left, t)?;
+    open_errand(r, w, g, i, what, b, src, &ppl, left, t)?;
     Ok(true)
 }
 
@@ -4046,6 +4105,7 @@ fn food_run(r: &mut Run, w: &mut World, i: usize, src: i32, t: &mut Tally) -> Re
 fn open_errand(
     r: &mut Run,
     w: &mut World,
+    g: &mut Generator,
     p: usize,
     what: &str,
     base: i32,
@@ -4132,7 +4192,7 @@ fn open_errand(
     // whoever stays behind minds the place: an errand is one person's walk, not the group's
     let alone = minded(r, w, p, base);
     t.errands += 1;
-    travel_x(r, w, p, Dest::B(src), true, false, alone, t)
+    travel_x(r, w, g, p, Dest::B(src), true, false, alone, t)
 }
 
 /// `Intents._minded`: someone grown, of p's group or family, stays at `base`.

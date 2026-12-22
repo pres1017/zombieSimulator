@@ -374,8 +374,8 @@ fn no_danger_no_panic() {
 }
 
 /// The dead on their floor: a resident at home runs, hides, freezes or fights. Running from a
-/// building with one of them inside is a fight on the way out (combat, not ported): they stay in,
-/// waiting to leave, with where they are running to set.
+/// building with one of them inside is a fight on the way out (`exit_building`): a runner either
+/// gets out the door or dies there; nobody else leaves.
 #[test]
 fn the_dead_on_their_floor() {
     let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=21"]);
@@ -402,7 +402,7 @@ fn the_dead_on_their_floor() {
     let mut r = attached(snap.clone(), &native);
     let reps = run_checked(&mut r, 1);
     let h = &r.sim().H;
-    let mut waiting = 0;
+    let mut ran = 0;
     for &p in &home {
         let a = h.action.data[p];
         // a follower may keep with their leader; only someone who takes it for a sick man sits
@@ -413,17 +413,18 @@ fn the_dead_on_their_floor() {
             "{p} chose {}",
             action_name(a)
         );
-        assert!(h.b.data[p] >= 0, "{p} got out past the dead");
         if a == A_FLEE {
-            waiting += 1;
-            assert!(!h.moving.data[p]);
+            ran += 1;
+            assert!(!h.alive.data[p] || (h.b.data[p] < 0 && h.moving.data[p]), "{p} ran but is still inside");
             // remembered as a scare: they keep away from the doors around here
             assert!(i64::from(r.sim().ai.scare_t.data[p]) == r.sim().tick - 1);
+        } else {
+            assert!(h.b.data[p] >= 0, "{p} got out without running");
         }
     }
     // (others in those houses, the ones they lead out among them, may run too)
-    assert!(change(&reps, "waiting_to_leave") >= waiting);
-    assert!(waiting > 0, "nobody ran");
+    assert!(change(&reps, "door_fights") >= ran);
+    assert!(ran > 0, "nobody ran");
     resumes_exactly(&snap, &native, 1);
 }
 
@@ -534,12 +535,13 @@ fn the_dead_in_town() {
     assert!(!events(&reps, "group_formed").is_empty());
 }
 
-/// Families at home at 21:00 see one of the dead on their floor. Whoever decides to get out
-/// cannot pass it: the plan is kept (target and destination set) but nobody leaves, the
-/// children stay with the adults, occupancy is unchanged, and nothing beyond what they saw is
-/// recorded. The pending exit survives a save: resume is exact, two ticks on.
+/// Families at home at 21:00 see one of the dead on their floor. Whoever leads the family out
+/// fights it at the door, then the party comes out after them, each meeting what is left there
+/// (`exit_building`, leader then followers). A party leaves together or not at all: no living
+/// child is anywhere but with a living adult of the family (inside with them, or out on the
+/// way, towed by them); if the leader dies at the door the rest stay in. Resume is exact.
 #[test]
-fn a_family_held_at_a_blocked_door() {
+fn a_family_fights_its_way_out() {
     let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=21"]);
     let n = snap.sim.H.n as usize;
     let families: Vec<(i32, Vec<usize>)> = {
@@ -571,11 +573,10 @@ fn a_family_held_at_a_blocked_door() {
         spawn(&mut snap, x, y, *b, f);
     }
     let mut r = attached(snap.clone(), &native);
-    let known0 = snap.sim.H.known.clone();
-    let mut held = 0;
+    let mut out_together = 0;
+    let mut reps = vec![];
     for t in 0..2 {
-        let before = r.snapshot().clone();
-        let reps = run_checked(&mut r, 1);
+        reps.extend(run_checked(&mut r, 1));
         let s = r.sim();
         let h = &s.H;
         for (b, m) in &families {
@@ -585,36 +586,45 @@ fn a_family_held_at_a_blocked_door() {
                 }
                 if t == 0 {
                     eprintln!(
-                        "  {p} age {:2} {:>9} b {} floor {} target {} moving {} tow {} group {}",
+                        "  {p} age {:2} {:>9} alive {} b {} target {} moving {} tow {}",
                         h.age.data[p],
                         action_name(h.action.data[p]),
+                        h.alive.data[p],
                         h.b.data[p],
-                        h.floor.data[p],
                         h.target_b.data[p],
                         h.moving.data[p],
                         s.actions.tow.data[p],
-                        h.group.data[p]
                     );
                 }
-                assert_eq!(h.b.data[p], *b, "{p} got out past the dead");
-                assert!(!h.moving.data[p] || before.sim.H.moving.data[p], "{p} set off");
-                let pending = h.target_b.data[p] != before.sim.H.target_b.data[p]
-                    || h.dest_x.data[p] != before.sim.H.dest_x.data[p];
-                if pending && !h.moving.data[p] {
-                    held += 1;
+                // out the door only, or still at home
+                assert!(h.b.data[p] == *b || h.b.data[p] < 0, "{p} somewhere else");
+            }
+            let adults: Vec<usize> = m.iter().copied().filter(|&p| h.age.data[p] >= 18 && h.alive.data[p]).collect();
+            for &k in m.iter().filter(|&&p| h.age.data[p] < 12 && h.alive.data[p]) {
+                if h.b.data[k] >= 0 {
+                    // inside: an adult of the family is in there with them, or none is left alive
+                    // anywhere to be with
+                    assert!(adults.iter().any(|&a| h.b.data[a] == *b) || adults.is_empty(), "child {k} left inside");
+                } else {
+                    let lead = s.actions.tow.data[k];
+                    assert!(lead >= 0, "child {k} out alone");
+                    let lead = lead as usize;
+                    assert!(h.alive.data[lead] && h.b.data[lead] < 0, "child {k} towed by {lead}, not out with them");
+                    if t == 0 && m.contains(&lead) {
+                        out_together += 1;
+                    }
                 }
             }
-            // every child is still with an adult of the family
-            assert!(m.iter().any(|&p| h.age.data[p] >= 18 && h.b.data[p] == *b));
-        }
-        // nothing learned of places by being held at the door
-        if change(&reps, "waiting_to_leave") > 0 && events(&reps, "learn").is_empty() {
-            assert_eq!(s.H.known, known0);
         }
     }
-    assert!(held > 0, "nobody tried to leave");
-    eprintln!("held at the door: {held} resident-ticks");
-    // the pending exit is saved: resume after the first tick is exact
+    let n_exit = change(&reps, "door_exits");
+    eprintln!(
+        "door: {n_exit} exits, {} fights, {} deaths; {out_together} children out with their family",
+        change(&reps, "door_fights"),
+        change(&reps, "door_deaths")
+    );
+    assert!(n_exit > 0, "nobody tried to leave");
+    assert!(out_together > 0, "no family got out together");
     resumes_exactly(&snap, &native, 1);
 }
 

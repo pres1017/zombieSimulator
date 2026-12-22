@@ -742,6 +742,19 @@ impl Run {
     /// Give car `v` a new destination as a rider's decision does (`Traffic.reroute`): the
     /// building `dest_b`, or the exit `dest_exit`. False when there is no way there (the car
     /// keeps its destination and route). For tests and traces.
+    /// `Actions.travel` for one resident to building `dest_b` on foot (as a decision starts a
+    /// trip: the party they lead comes along), past whatever is at the door; the decide
+    /// stage's counters it moved.
+    pub fn leave_for(&mut self, i: usize, dest_b: i32) -> Result<Vec<String>> {
+        let mut w = decide::World::new(self)?;
+        let mut t = decide::Tally::default();
+        let mut g = Generator::from_state(self.snap.sim.rng.into());
+        let res = decide::travel_x(self, &mut w, &mut g, i, decide::Dest::B(dest_b), false, false, false, &mut t);
+        self.snap.sim.rng = g.state().into();
+        res?;
+        Ok(t.changes())
+    }
+
     pub fn reroute_car(&mut self, v: usize, dest_b: i32, dest_exit: i32) -> Result<bool> {
         traffic::reroute(self, v, dest_b, dest_exit)
     }
