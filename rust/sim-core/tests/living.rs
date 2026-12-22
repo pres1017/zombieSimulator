@@ -27,13 +27,19 @@ fn food_at(r: &Run, b: usize) -> f32 {
 
 /// A mother or father alone with a small child, and that child.
 fn parent_and_child(s: &Snapshot, not: &[usize]) -> (usize, usize) {
+    families(s, not, 1)[0]
+}
+
+fn families(s: &Snapshot, not: &[usize], n: usize) -> Vec<(usize, usize)> {
     let h = &s.sim.H;
-    let fam = h.hh_members.iter().find_map(|m| {
+    let fam = h.hh_members.iter().filter_map(|m| {
         let kid = m.iter().map(|&q| q as usize).find(|&q| h.alive.data[q] && h.age.data[q] < 10)?;
         let up = m.iter().map(|&q| q as usize).find(|&q| h.alive.data[q] && (25..60).contains(&h.age.data[q]))?;
         (!not.contains(&up)).then_some((up, kid))
     });
-    fam.expect("a family")
+    let fam: Vec<_> = fam.take(n).collect();
+    assert_eq!(fam.len(), n);
+    fam
 }
 
 // ------------------------------------------------------------------ mood
@@ -43,14 +49,17 @@ fn parent_and_child(s: &Snapshot, not: &[usize]) -> (usize, usize) {
 #[test]
 fn breaking_down() {
     let (mut r, _, b, ppl) = holdout(&["mood.break_prob_per_hour=1"], 24, 20.0, 4);
-    let (up, kid) = parent_and_child(r.snapshot(), &ppl);
+    let fams = families(r.snapshot(), &ppl, 10);
+    let parents: Vec<usize> = fams.iter().map(|x| x.0).collect();
     edit(&mut r, |s| {
-        for p in [up, kid] {
-            plain(s, p);
-            put_in(s, p, b);
+        for &(up, kid) in &fams {
+            for p in [up, kid] {
+                plain(s, p);
+                put_in(s, p, b);
+            }
+            s.sim.H.dependent.data[kid] = true;
         }
-        s.sim.H.dependent.data[kid] = true;
-        for &p in ppl.iter().chain([&up]) {
+        for &p in ppl.iter().chain(&parents) {
             s.sim.mood.strain.data[p] = 10.0;
             s.sim.mood.broke.data[p] = -10_000;
             (s.sim.H.hunger.data[p], s.sim.H.independence.data[p]) = (2.0, 10.0);
@@ -59,7 +68,7 @@ fn breaking_down() {
     let shelf = food_at(&r, b);
     let first = r.social_alone().unwrap();
     let ev = events(&[first], "breakdown");
-    assert_eq!(ev.len(), ppl.len() + 1, "someone held up");
+    assert_eq!(ev.len(), ppl.len() + parents.len(), "someone held up");
     let how = |k: &str| ev.iter().filter(|e| e["how"] == k).collect::<Vec<_>>();
     assert!(!how("walk_off").is_empty() && !how("binge").is_empty() && !how("shut_down").is_empty());
     let ate: f64 = how("binge").iter().map(|e| e["food"].as_f64().unwrap()).sum();
@@ -67,7 +76,7 @@ fn breaking_down() {
     let gid = enclave_at(&r, b).gid;
     for e in how("walk_off") {
         let p = e["a"].as_u64().unwrap() as usize;
-        assert!(p != up, "left the child behind");
+        assert!(!parents.contains(&p), "left the child behind");
         assert_ne!(i64::from(r.sim().H.group.data[p]), gid);
     }
     for e in how("shut_down") {
@@ -80,7 +89,7 @@ fn breaking_down() {
     edit(&mut r, |s| {
         s.sim.tick += 12;
         s.meta.tick = s.sim.tick;
-        ppl.iter().for_each(|&p| s.sim.mood.strain.data[p] = 10.0);
+        ppl.iter().chain(&parents).for_each(|&p| s.sim.mood.strain.data[p] = 10.0);
     });
     assert!(events(&[r.social_alone().unwrap()], "breakdown").is_empty(), "twice in a day");
 }
@@ -349,6 +358,11 @@ fn everyone_has_a_room() {
     let mut after = r.snapshot().clone();
     after.sim.interiors = before.sim.interiors.clone();
     assert!(after.encode("t").unwrap() == before.encode("t").unwrap(), "the rooms changed something else");
+    // outside, nobody is in a room
+    let mut out = Run::new(r.snapshot().clone()).unwrap();
+    edit(&mut out, |s| put_out(s, guest, 0.0, 0.0));
+    out.interiors_alone().unwrap();
+    assert_eq!(out.sim().interiors.h.data[guest], -1);
     // one of the dead comes in by the front, and goes for the living room, not the bathroom; one shut
     // in stays where it is
     edit(&mut r, |s| {

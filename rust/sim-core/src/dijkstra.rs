@@ -48,6 +48,8 @@ pub struct Search {
     heap: BinaryHeap<u128>,
     generation: u32,
     reached: Vec<u32>,
+    /// nodes a search that stops early still waits for
+    want: Vec<bool>,
     /// Edges relaxed and heap entries popped, summed over all searches (for profiles).
     pub relaxed: u64,
     pub popped: u64,
@@ -61,6 +63,7 @@ impl Search {
             heap: BinaryHeap::new(),
             generation: 0,
             reached: Vec::new(),
+            want: vec![false; n_nodes],
             relaxed: 0,
             popped: 0,
         }
@@ -85,6 +88,19 @@ impl Search {
     /// Shortest distances from `source` over `g`, no further than `limit` (`f64::INFINITY` for
     /// the whole graph). Read the answer with `dist`, `pred` and `reached`.
     pub fn run(&mut self, g: &Csr, source: u32, limit: f64) {
+        self.run_for(g, source, limit, &[]);
+    }
+
+    /// As [`Search::run`] over the whole graph, but done as soon as every one of `wanted` (each
+    /// named once) is settled. For those, and every node on their way back to `source`, the
+    /// answers are the whole search's; what else it reached is not to be read.
+    pub fn run_until(&mut self, g: &Csr, source: u32, wanted: &[u32]) {
+        if !wanted.is_empty() {
+            self.run_for(g, source, f64::INFINITY, wanted);
+        }
+    }
+
+    fn run_for(&mut self, g: &Csr, source: u32, limit: f64, wanted: &[u32]) {
         assert_eq!(g.n_nodes(), self.n_nodes(), "graph and search sizes differ");
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
@@ -94,6 +110,8 @@ impl Search {
         }
         self.reached.clear();
         self.heap.clear();
+        wanted.iter().for_each(|&v| self.want[v as usize] = true);
+        let mut left = wanted.len();
         self.touch(source).dist = 0.0;
         self.heap.push(pack(0.0, source));
         while let Some(k) = self.heap.pop() {
@@ -101,6 +119,12 @@ impl Search {
             self.popped += 1;
             if self.st[v as usize].dist < d {
                 continue; // a stale entry: v was settled at a smaller distance
+            }
+            if left > 0 && std::mem::take(&mut self.want[v as usize]) {
+                left -= 1;
+                if left == 0 {
+                    return;
+                }
             }
             let (to, w) = g.row(v);
             self.relaxed += to.len() as u64;
@@ -116,6 +140,8 @@ impl Search {
                 }
             }
         }
+        // (those never reached)
+        wanted.iter().for_each(|&v| self.want[v as usize] = false);
     }
 
     /// The distance to `v` from the last search's source (`inf` if not reached).
@@ -263,6 +289,25 @@ mod tests {
                     }
                 }
                 assert!(cut.reached().iter().all(|&v| full.dist(v) <= limit));
+                // stopped early, the way back from each node waited for is the same
+                let mut wanted: Vec<u32> = (0..1 + rng.below(4)).map(|_| rng.below(n as u64) as u32).collect();
+                wanted.sort_unstable();
+                wanted.dedup();
+                cut.run_until(&g, src, &wanted);
+                for &v in &wanted {
+                    let mut at = v;
+                    loop {
+                        assert_eq!(
+                            (cut.dist(at), cut.pred(at)),
+                            (full.dist(at), full.pred(at)),
+                            "case {case} from {v}"
+                        );
+                        if full.pred(at) < 0 {
+                            break;
+                        }
+                        at = full.pred(at) as u32;
+                    }
+                }
             }
         }
     }

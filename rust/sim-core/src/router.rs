@@ -462,6 +462,15 @@ impl Router {
         self.walk_back(at, src, dest, max_nodes)
     }
 
+    /// The drives to `dest` from each of `srcs` (sorted, each once), as [`Router::path`] gives them
+    /// one by one, from one search that goes no further than the farthest of them. The cache is
+    /// neither used nor changed.
+    pub fn drives_to(&mut self, srcs: &[u32], dest: u32, max_nodes: usize) -> Vec<Option<Vec<u32>>> {
+        self.search.run_until(&self.drive_rev, dest, srcs);
+        self.stats.searches += 1;
+        srcs.iter().map(|&s| self.walk_back(At::Search, s, dest, max_nodes)).collect()
+    }
+
     /// Travel cost from `src` to `dest`: seconds driving, metres walking; `inf` if no way.
     /// A closed road on the way shows as a cost of 1e9 or more.
     pub fn distance(&mut self, src: u32, dest: u32, drive: bool) -> f32 {

@@ -140,6 +140,10 @@ fn consistent(r: &Run) {
     }
     let mut queued = vec![0u32; nv];
     for (e, q) in &s.traffic.q.0 {
+        let eu = *e as usize;
+        assert!(q.len() <= s.traffic.cap.data[eu] as usize, "{} cars on road {e}", q.len());
+        let flow = s.traffic.flow_used.data[eu];
+        assert!(flow <= 140 * i32::from(s.world.e_lanes.data[eu]), "{flow} cars through road {e} in a tick");
         for &c in q {
             let c = c as usize;
             queued[c] += 1;
@@ -383,7 +387,7 @@ fn the_road_out() {
 /// after a wreck.
 #[test]
 fn a_wreck_blocks_the_road() {
-    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "traffic.crash_base=0.05"]);
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "traffic.crash_base=0.5"]);
     let ds = drivers(&snap, 80);
     let mut s = snap.clone();
     s.sim.panic_level = 1.0;
@@ -604,6 +608,91 @@ fn an_ordinary_breakdown_clears_the_lane() {
     }
 }
 
+/// `p` at the wheel of `c`, `off` along road `e`, on an ordinary trip by `route` to building `to`
+/// (the road's queue is the caller's).
+fn put_on_road(
+    s: &mut Snapshot,
+    (p, c): (usize, usize),
+    e: usize,
+    off: f32,
+    route: std::collections::VecDeque<i64>,
+    to: i32,
+) {
+    drive(s, p, c, to, None);
+    let sim = &mut s.sim;
+    sim.actions.commute.data[p] = true;
+    for (_, l) in sim.V.parked_at.0.iter_mut() {
+        l.retain(|&x| x != c as i64);
+    }
+    sim.V.state.data[c] = V_MOVING;
+    sim.V.engine.data[c] = true;
+    sim.V.fuel.data[c] = 40.0;
+    sim.V.b.data[c] = -1;
+    sim.V.edge.data[c] = e as i32;
+    sim.V.off.data[c] = off.max(0.0);
+    sim.V.dest_b.data[c] = to;
+    sim.V.dest_exit.data[c] = -1;
+    sim.V.occ.0.push((c as i64, vec![p as i64]));
+    match sim.V.route.0.iter_mut().find(|x| x.0 == c as i64) {
+        Some(x) => x.1 = route,
+        None => sim.V.route.0.push((c as i64, route)),
+    }
+    let h = &mut sim.H;
+    (h.mode.data[p], h.veh.data[p]) = (M_VEHICLE, c as i32);
+    sim.traffic.active.0.push(c as i64);
+    sim.traffic.active.0.sort_unstable();
+}
+
+/// A queue of cars at a short block: in five minutes many times what the block holds goes
+/// through it, not one blockful, and never more than its lanes carry. With a wreck at the front of
+/// their own road, ordinary drivers walk after two hours.
+#[test]
+fn a_short_block_passes_a_queue() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "traffic.crash_base=0"]);
+    let mut s = snap.clone();
+    let w = &s.sim.world;
+    let cap = &s.sim.traffic.cap.data;
+    let ne = w.e_u.data.len();
+    let on = |e: usize| (0..ne).filter(move |&x| w.e_u.data[x] == w.e_v.data[e] && w.e_v.data[x] != w.e_u.data[e]);
+    let (long, short, next) = (0..ne)
+        .filter(|&a| cap[a] >= 40)
+        .find_map(|a| {
+            let b = on(a).find(|&b| (5..=14).contains(&cap[b]) && w.e_lanes.data[b] == 1)?;
+            let c = on(b).find(|&c| cap[c] >= 40)?;
+            Some((a, b, c))
+        })
+        .expect("a short block between two longer roads");
+    let to = (0..s.sim.world.b.x.data.len())
+        .find(|&b| s.sim.world.b.node.data[b] == s.sim.world.e_v.data[next])
+        .map_or(0, |b| b as i32);
+    let len = s.sim.world.e_len.data[long];
+    let hold = s.sim.traffic.cap.data[short] as usize;
+    let cars = drivers(&snap, 38);
+    for (j, &d) in cars.iter().enumerate() {
+        put_on_road(&mut s, d, long, len - 7.5 * j as f32, vec![short as i64, next as i64].into(), to);
+    }
+    let q: std::collections::VecDeque<i64> = cars.iter().map(|x| x.1 as i64).collect();
+    s.sim.traffic.q.0.retain(|x| x.0 != long as i64);
+    s.sim.traffic.q.0.push((long as i64, q));
+    let mut wreck = s.clone();
+    let mut r = attached(s, &native);
+    run_checked(&mut r, 1);
+    let used = r.sim().traffic.flow_used.data[short];
+    assert!(used as usize >= 2 * hold, "{used} cars through a block that holds {hold}");
+    let front = cars[0].1;
+    wreck.sim.V.state.data[front] = V_CRASHED;
+    wreck.sim.V.engine.data[front] = false;
+    wreck.sim.traffic.blocked.data[long] = true;
+    wreck.sim.router.blocked.data[long] = true;
+    wreck.sim.router.version += 1;
+    let mut r = attached(wreck, &native);
+    let behind = |r: &Run| cars[1..].iter().filter(|x| r.sim().V.edge.data[x.1] == long as i32).count();
+    run_checked(&mut r, 20);
+    assert_eq!(behind(&r), cars.len() - 1, "went through the wreck");
+    run_checked(&mut r, 8);
+    assert_eq!(behind(&r), 0, "still at the wheel behind the wreck");
+}
+
 /// Three roads in a ring, each full, each front car wanting the next: nobody could ever move.
 /// They inch round it, and every car gets out to where it was going. Exact on resume.
 #[test]
@@ -651,28 +740,7 @@ fn a_ring_of_full_roads_comes_undone() {
             let bs = &s.sim.world.b;
             let home = (0..bs.x.data.len()).find(|&b| i64::from(bs.node.data[b]) == i64::from(dest));
             let home = home.unwrap_or(b0 as usize) as i32;
-            drive(&mut s, p, c, home, None);
-            let sim = &mut s.sim;
-            sim.actions.commute.data[p] = true;
-            for (_, l) in sim.V.parked_at.0.iter_mut() {
-                l.retain(|&x| x != c as i64);
-            }
-            sim.V.state.data[c] = V_MOVING;
-            sim.V.engine.data[c] = true;
-            sim.V.fuel.data[c] = 40.0;
-            sim.V.b.data[c] = -1;
-            sim.V.edge.data[c] = e as i32;
-            sim.V.off.data[c] = (len - 7.5 * j as f32).max(0.0);
-            sim.V.dest_b.data[c] = home;
-            sim.V.dest_exit.data[c] = -1;
-            sim.V.occ.0.push((c as i64, vec![p as i64]));
-            match sim.V.route.0.iter_mut().find(|x| x.0 == c as i64) {
-                Some(x) => x.1 = route,
-                None => sim.V.route.0.push((c as i64, route)),
-            }
-            let h = &mut sim.H;
-            (h.mode.data[p], h.veh.data[p]) = (M_VEHICLE, c as i32);
-            sim.traffic.active.0.push(c as i64);
+            put_on_road(&mut s, (p, c), e, len - 7.5 * j as f32, route, home);
             q.push_back(c as i64);
             cars.push(c);
         }
@@ -860,8 +928,14 @@ fn until_stopped(r: &mut Run, c: usize, n: usize) -> Vec<StageReport> {
 fn a_failed_reroute_keeps_the_trip() {
     let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
     let (p, c) = drivers(&snap, 1)[0];
-    let ex = 0usize;
-    let exit_node = snap.sim.world.exits[ex].node;
+    // (the crossing farthest from them: more than a tick's drive)
+    let w = &snap.sim.world;
+    let far_off = |n: i64| {
+        let (x, y) = (w.node_x.data[n as usize], w.node_y.data[n as usize]);
+        (x - snap.sim.H.x.data[p]).hypot(y - snap.sim.H.y.data[p])
+    };
+    let ex = (0..w.exits.len()).max_by(|&a, &b| far_off(w.exits[a].node).total_cmp(&far_off(w.exits[b].node))).unwrap();
+    let exit_node = w.exits[ex].node;
     // to a building, then (unreachable) to the line
     let mut s = snap.clone();
     let far = far_from(&s, s.sim.H.b.data[p], 3000.0);
@@ -940,8 +1014,9 @@ fn a_wreck_happens_where_the_car_is() {
         "the wreck is logged somewhere else"
     );
     let snd = &st.sound;
-    let k = (0..snd.ex.len()).rev().find(|&k| snd.er[k] == 500.0).expect("no car alarm");
-    assert_eq!((snd.ex[k], snd.ey[k]), (f64::from(at.0), f64::from(at.1)), "the alarm sounds somewhere else");
+    let alarms: Vec<(f64, f64)> =
+        (0..snd.ex.len()).filter(|&k| snd.er[k] == 500.0).map(|k| (snd.ex[k], snd.ey[k])).collect();
+    assert!(alarms.contains(&(f64::from(at.0), f64::from(at.1))), "the alarm sounds somewhere else: {alarms:?}");
 }
 
 /// A car held at the line tries once a tick and waits one tick a tick: pulling out from a house

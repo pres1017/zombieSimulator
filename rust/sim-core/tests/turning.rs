@@ -557,7 +557,11 @@ fn bites_run_their_course() {
         events(&reps, "put_down_turning").len(),
         r.sim().saw_turn.data.iter().filter(|&&x| x).count()
     );
-    assert_eq!(turned.len(), picks.len(), "not all the bitten turned");
+    // (and whoever they bit in turn, if their time came)
+    let bites = events(&reps, "bitten");
+    let late = turned.iter().filter(|e| !picks.contains(&(e["a"].as_u64().unwrap() as usize)));
+    assert!(late.clone().all(|e| bites.iter().any(|b| b["a"] == e["a"])), "someone turned without a bite");
+    assert_eq!(turned.len() - late.count(), picks.len(), "not all the bitten turned");
     assert_eq!(counter(&r, "turned"), turned.len() as i64);
     let st = r.sim();
     for &p in &picks {
