@@ -98,19 +98,25 @@ impl Plans {
     }
 
     /// May adult `o` look after child `k` at home at `tick`: of their household, or a carer
-    /// the child's plan names that day (any kind: a backup who had them this afternoon still
-    /// has them until someone collects them).
+    /// the child's plan names that day or the day before (any kind: a backup who had them this
+    /// afternoon still has them until someone collects them, past midnight too).
     pub fn responsible_for(&self, o: usize, k: usize, tick: i64) -> bool {
         if self.pop.people[o].household == self.pop.people[k].household {
             return true;
         }
         let day = self.native.week_minute_at(tick) / crate::pop::sched::DAY;
+        let yesterday = (day + 6) % 7;
         let s = self.care_of(k, tick);
         let lo = s.care.partition_point(|l| l.child < k as u32);
         s.care[lo..]
             .iter()
             .take_while(|l| l.child == k as u32)
-            .any(|l| l.carer == o as u32 && u32::from(l.start) / crate::pop::sched::DAY == day)
+            .any(|l| l.carer == o as u32 && [day, yesterday].contains(&(u32::from(l.start) / crate::pop::sched::DAY)))
+    }
+
+    /// The children `o` is ever a backup carer for ([`Self::responsible_for`] says when).
+    pub(crate) fn charges(&self, o: usize) -> &[u32] {
+        self.backup_of.get(&(o as u32)).map_or(&[], Vec::as_slice)
     }
 
     /// Read a companion (`zsim start --native`).
@@ -363,8 +369,48 @@ impl Ctx<'_> {
     /// The children `a` may be a backup carer for (checked against the plan's tick by
     /// [`Ctx::may_take`]); household carers are of the household.
     fn charges_of(&self, a: usize) -> &[u32] {
-        self.pl.backup_of.get(&(a as u32)).map_or(&[], Vec::as_slice)
+        self.pl.charges(a)
     }
+}
+
+/// Other people's children in the care of `a`'s household (their plan names one of them) who are
+/// here among `people` with `a`, with nobody else there who would look after them.
+pub(crate) fn in_care_of(r: &Run, people: &[usize], a: usize) -> Vec<usize> {
+    let Some(pl) = r.plans.as_deref() else { return vec![] };
+    let s = &r.snap.sim;
+    let (h, tick) = (&s.H, s.tick);
+    let home_of = |o: usize| h.hh_members[h.hh.data[o] as usize].iter().map(|&q| q as usize);
+    let mut kids: Vec<usize> = home_of(a).flat_map(|q| pl.charges(q)).map(|&k| k as usize).collect();
+    if kids.is_empty() {
+        return kids;
+    }
+    kids.sort_unstable();
+    kids.dedup();
+    // (someone whose household was asked to have them minds them as well as the one who was asked)
+    let minds = |o: usize, k: usize| {
+        o != k
+            && h.alive.data[o]
+            && !h.dependent.data[o]
+            && h.mobile.data[o]
+            && h.age.data[o] as u16 >= crate::pop::ADULT_AGE
+            && !s.actions.isolated.data[o]
+            && home_of(o).any(|q| pl.responsible_for(q, k, tick))
+    };
+    kids.retain(|&k| {
+        h.alive.data[k]
+            && people.contains(&k)
+            && (h.dependent.data[k] || h.age.data[k] < 13)
+            && !s.actions.isolated.data[k]
+            && minds(a, k)
+            && !people.iter().any(|&o| o != a && minds(o, k))
+    });
+    // a child who follows someone here goes where they go: with `a` only if they both do
+    let leads = |k: usize| {
+        let gid = i64::from(h.group.data[k]);
+        let gr = s.social.groups.0.iter().find(|x| x.0 == gid)?;
+        Some(gr.1.leader as usize).filter(|&l| l != a && l != k && people.contains(&l))
+    };
+    kids.iter().copied().filter(|&k| leads(k).is_none_or(|l| kids.contains(&l))).collect()
 }
 
 /// Where a resident is now, if settled: inside a building, or idle on the road. None while

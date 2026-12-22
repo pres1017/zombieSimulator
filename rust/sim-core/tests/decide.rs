@@ -310,8 +310,15 @@ fn consistent(r: &Run, before: &Snapshot, exits: u64) {
                 && b0.b.data[m] == b0.b.data[l]
                 && b0.mode.data[m] == b0.mode.data[l]
             {
+                // (a child the others look to may be taken along by someone grown, and the small
+                // ones with them; the rest think for themselves)
+                let taken = h.age.data[l] < 13 && s.actions.tow.data[l] >= 0;
+                if taken && h.age.data[m] >= 13 {
+                    continue;
+                }
+                let by = if taken { s.actions.tow.data[l] } else { l as i32 };
                 assert!(
-                    h.b.data[m] < 0 && s.actions.tow.data[m] == l as i32,
+                    h.b.data[m] < 0 && s.actions.tow.data[m] == by,
                     "group {gid}: {l} set off without follower {m}"
                 );
             }
@@ -515,6 +522,28 @@ fn who_decides_and_when() {
         assert!(i64::from(h.next_decide.data[p as usize]) > r.sim().tick - 1, "{p} will never think again");
     }
     assert!(change(&reps, "due") as usize <= aware.len());
+}
+
+/// More people due than a tick takes: whoever has waited longest goes first, whatever their number.
+#[test]
+fn the_longest_waiting_decide_first() {
+    let (mut snap, native) = start_with(&MONDAY_10);
+    let n = snap.sim.H.n as usize;
+    let late = |p: usize| p >= n - n / 3;
+    let h = &mut snap.sim.H;
+    for p in 0..n {
+        h.aware.data[p] = true;
+        h.asleep.data[p] = false;
+        h.next_decide.data[p] = if late(p) { -20 } else { -1 };
+    }
+    let mut r = attached(snap, &native);
+    let reps = run_checked(&mut r, 1);
+    assert!(change(&reps, "over_cap") > 0, "no rush");
+    let h = &r.sim().H;
+    let kept: Vec<usize> =
+        (0..n).filter(|&p| late(p) && !h.dependent.data[p] && h.next_decide.data[p] == -20).collect();
+    // (those on the road decide when they get there)
+    assert!(kept.iter().all(|&p| h.mode.data[p] != 0), "still waiting: {kept:?}");
 }
 
 /// The dead in the streets of the biggest town at 10:00 on a Monday: those who see them learn,
@@ -1042,6 +1071,11 @@ fn roadblocks_and_radio_calls() {
     assert!((0..n).all(|p| r.sim().H.action.data[p] != A_RESCUE));
 }
 
+/// Any group at all, to make another of.
+fn a_group(r: &Run) -> Group {
+    r.sim().social.groups.0.first().expect("a group").1.clone()
+}
+
 /// A group of the people who form at home: the first family group with a grown-up follower.
 fn a_family_group(r: &Run) -> Group {
     let s = r.sim();
@@ -1175,7 +1209,8 @@ fn raids_enclaves_and_a_confession() {
 
 /// Out of food at home with the family around them: a group's leader who goes for supplies
 /// goes alone and leaves the others minding the place (an errand, `intents.py`), unless
-/// someone is already out for it; nobody is towed along.
+/// someone is already out for it; nobody is towed along. When it is a child the others look to,
+/// someone grown goes.
 #[test]
 fn a_food_run() {
     let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=21", "mind.enabled=false"]);
@@ -1208,8 +1243,11 @@ fn a_food_run() {
             }
         }
     }
-    for &l in &leaders {
+    for (k, &l) in leaders.iter().enumerate() {
         snap.sim.H.decide_now.data[l] = true;
+        if k % 2 == 1 {
+            snap.sim.H.age.data[l] = 12;
+        }
     }
     snap.sim.tick += 3 * 96;
     let mut r = attached(snap.clone(), &native);
@@ -1217,20 +1255,27 @@ fn a_food_run() {
     let s = r.sim();
     let runs = events(&reps, "errand");
     eprintln!("leaders {}, errands {}", leaders.len(), runs.len());
+    let (mut for_a_child, mut minded) = (0, 0);
     for e in &runs {
         let p = e["a"].as_i64().unwrap() as usize;
-        assert!(leaders.contains(&p));
+        assert!(s.H.age.data[p] >= 18, "{p}, {}, sent out for food", s.H.age.data[p]);
+        let by = e.get("sent_by").and_then(|x| x.as_u64()).map(|l| l as usize);
+        assert!(leaders.contains(&by.unwrap_or(p)));
+        for_a_child += usize::from(by.is_some_and(|l| s.H.age.data[l] == 12));
         assert_eq!(s.H.action.data[p], A_ERRAND);
         let it = s.intents.of.0.iter().find(|x| x.0 == p as i64).expect("the errand is kept").1.clone();
         assert_eq!(it.what, e["what"].as_str().unwrap());
         assert_eq!(i64::from(s.H.target_b.data[p]), it.src);
         assert!(s.actions.tow.data.iter().all(|&t| t != p as i32), "{p} took someone along on a food run");
         assert!(s.intents.busy.0.iter().any(|x| x.1 == p as i64));
-        // whoever stays behind minds the place
+        // whoever stays behind minds the place (or, later in the tick, took the children along)
         let base = it.base as i32;
-        assert!(it.r#for.iter().any(|&q| s.H.b.data[q as usize] == base && s.H.age.data[q as usize] >= 16));
+        let there: Vec<usize> = it.r#for.iter().map(|&q| q as usize).filter(|&q| s.H.b.data[q] == base).collect();
+        let age = |q: usize| s.H.age.data[q];
+        assert!(there.iter().all(|&q| age(q) >= 13) || there.iter().any(|&q| age(q) >= 16), "{there:?} left at {base}");
+        minded += usize::from(!there.is_empty());
     }
-    assert!(!runs.is_empty());
+    assert!(for_a_child > 0 && minded + 3 > runs.len(), "{for_a_child} for a child, {minded} minded");
     // the runner keeps on with it while the dead are not on them
     let reps2 = run_checked(&mut r, 1);
     for e in &runs {
@@ -1240,6 +1285,71 @@ fn a_food_run() {
         }
     }
     resumes_exactly(&snap, &native, 1);
+}
+
+/// Someone with a neighbour's child in the house for the afternoon, and nothing to eat: they do
+/// not walk out on the child because it isn't theirs.
+#[test]
+fn a_sitter_takes_the_child_along() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=15", "mind.enabled=false"]);
+    let mut r = attached(snap, &native);
+    let mut asked = std::collections::BTreeSet::new();
+    for _ in 0..36 {
+        let reps = r.run_ticks(1, "traffic").unwrap();
+        for (kind, by, child) in [("fetch_child", "a", "child"), ("escort", "by", "a")] {
+            for e in events(&reps, kind) {
+                asked.insert((e[by].as_u64().unwrap() as usize, e[child].as_u64().unwrap() as usize));
+            }
+        }
+    }
+    let mut snap = r.snapshot().clone();
+    // the two of them in the child's home, everybody else round at the sitter's
+    let mut pairs = vec![];
+    let mut used = std::collections::BTreeSet::new();
+    let w = snap.sim.world.b.clone();
+    let h = &mut snap.sim.H;
+    for (a, k) in asked {
+        let (b, other) = (h.home.data[k], h.home.data[a]);
+        let house = |b: i32| w.r#type.data[b as usize] == 0;
+        if h.hh.data[a] == h.hh.data[k] || h.age.data[k] >= 13 || !house(b) || !house(other) || !used.insert(b) {
+            continue;
+        }
+        for p in 0..h.n as usize {
+            if p != k && h.hh.data[p] == h.hh.data[k] {
+                h.mobile.data[p] = false; // (whoever of them gets home this minute is laid up)
+            }
+            let to = if p == a || p == k {
+                b
+            } else if h.b.data[p] == b {
+                other
+            } else {
+                continue;
+            };
+            (h.b.data[p], h.floor.data[p], h.mode.data[p], h.moving.data[p]) = (to, 0, 0, false);
+            (h.x.data[p], h.y.data[p]) = (w.x.data[to as usize], w.y.data[to as usize]);
+            snap.sim.actions.tow.data[p] = -1;
+        }
+        pairs.push((a, k, b));
+    }
+    for &(a, k, b) in &pairs {
+        for p in [a, k] {
+            (h.aware.data[p], h.asleep.data[p]) = (true, false);
+            (h.food.data[p], h.hunger.data[p]) = (0.0, 1.5);
+            h.next_decide.data[p] = 1_000_000;
+        }
+        h.decide_now.data[a] = true;
+        snap.sim.world.b.food.data[b as usize] = 0.0;
+    }
+    let mut r = attached(snap, &native);
+    r.run_ticks(1, "decide").unwrap();
+    let h = &r.sim().H;
+    let gone: Vec<_> = pairs.iter().filter(|x| h.b.data[x.0] != x.2).collect();
+    eprintln!("{} sitters, {} went out", pairs.len(), gone.len());
+    assert!(!gone.is_empty());
+    for &&(a, k, b) in &gone {
+        assert_ne!(h.b.data[k], b, "{a} left {k}, {}, by themselves", h.age.data[k]);
+        assert_eq!(r.sim().actions.tow.data[k], a as i32);
+    }
 }
 
 /// A husband, a wife, a child, a parent who has just turned, seen on the same floor: those who
@@ -1602,6 +1712,53 @@ fn thanks_once_out() {
     eprintln!("{} of {} thanked once out", paid.len(), owed.len());
     assert!(!paid.is_empty(), "nobody got out to thank anyone");
     resumes_exactly(&snap, &native, 1);
+}
+
+/// Thanks are for getting out together: someone who got out another way, streets from whoever
+/// offered to lead them, owes nothing.
+#[test]
+fn out_by_another_way() {
+    for apart in [10.0f32, 400.0] {
+        let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=21"]);
+        let who = at_home_adults(&snap, 2);
+        let (l, v) = (who[0], who[1]);
+        let base = snap.sim.H.b.data[l];
+        // (families gather when the dead are near)
+        for &p in &at_home_adults(&snap, 100) {
+            let b = snap.sim.H.b.data[p] as usize;
+            let (x, y) = (snap.sim.world.b.x.data[b], snap.sim.world.b.y.data[b]);
+            spawn(&mut snap, x + 25.0, y, -1, 0);
+        }
+        let mut r = attached(snap, &native);
+        run_checked(&mut r, 2);
+        let mut s = r.snapshot().clone();
+        s.sim.Z.alive.data.fill(false);
+        let mut g = a_group(&r);
+        g.kind = "band".into();
+        g.leader = l as i64;
+        g.members = vec![l as i64, v as i64];
+        g.base_b = i64::from(base);
+        g.party0 = vec![v as i64];
+        let gid = g.gid;
+        s.sim.social.groups.0.retain(|x| x.0 == gid || !x.1.members.iter().any(|&m| m == l as i64 || m == v as i64));
+        for x in s.sim.H.group.data.iter_mut().filter(|x| **x == gid as i32) {
+            *x = -1;
+        }
+        match s.sim.social.groups.0.iter_mut().find(|x| x.0 == gid) {
+            Some(x) => x.1 = g,
+            None => s.sim.social.groups.0.push((gid, g)),
+        }
+        let (x, y) = (s.sim.world.b.x.data[base as usize], s.sim.world.b.y.data[base as usize]);
+        for (p, dx) in [(l, 0.0), (v, apart)] {
+            let h = &mut s.sim.H;
+            (h.group.data[p], h.b.data[p], h.mode.data[p]) = (gid as i32, -1, 1);
+            (h.x.data[p], h.y.data[p], h.moving.data[p]) = (x + dx, y, false);
+            (h.next_decide.data[p], h.decide_now.data[p]) = (1_000_000, false);
+        }
+        let mut r = attached(s, &native);
+        let thanked = !events(&r.run_ticks(1, "decide").unwrap(), "led_out").is_empty();
+        assert_eq!(thanked, apart < 60.0, "{apart} m apart");
+    }
 }
 
 /// Put car `v` stuck on road edge `e` with `riders` aboard (the first at the wheel).

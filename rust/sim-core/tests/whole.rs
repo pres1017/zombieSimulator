@@ -45,6 +45,29 @@ fn five_whole_days() {
     assert!(c[4].dead > 0 && c[4].aware > 0 && c[4].zombies > 0, "no outbreak: {:?}", c[4]);
 }
 
+/// The first day of an outbreak, for the small: a grandparent who has them for the evening does not
+/// go home at midnight because the date has changed, and a sitter who hears what is happening
+/// takes a child along rather than leave them. Nobody under ten is by themselves for an hour.
+/// (Before, a three-year-old was alone for eight hours, and two sisters for seven.)
+#[test]
+fn nobody_small_is_left_alone() {
+    let (s, native) = start_as(&[]);
+    let n = s.sim.H.n as usize;
+    let mut r = attached(s, &native);
+    let mut alone = vec![0; n];
+    for _ in 0..288 {
+        r.run_ticks(1, "day").unwrap();
+        let h = &r.sim().H;
+        let mut minded = std::collections::HashSet::new();
+        minded.extend((0..n).filter(|&p| h.alive.data[p] && h.age.data[p] >= 13).map(|p| h.b.data[p]));
+        for p in (0..n).filter(|&p| h.age.data[p] < 10) {
+            let by_themselves = h.alive.data[p] && h.b.data[p] >= 0 && !minded.contains(&h.b.data[p]);
+            alone[p] = if by_themselves { alone[p] + 1 } else { 0 };
+            assert!(alone[p] < 12, "{p}, {}, alone at {} for an hour at {}", h.age.data[p], h.b.data[p], r.sim().tick);
+        }
+    }
+}
+
 /// The stages of a tick only close as a whole tick when all of them ran.
 #[test]
 fn a_tick_with_a_stage_missing_is_not_whole() {

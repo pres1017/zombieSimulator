@@ -58,7 +58,8 @@ fn breaking_point(r: &Run, i: usize) -> Result<f64> {
 }
 
 /// Children (and others who can't look after themselves) of `p`'s household or group at `b`, if
-/// nobody else grown of theirs is there to mind them; empty when someone is.
+/// nobody else grown of theirs is there to mind them; and the children `p` is looking after for
+/// others, if nobody else there would.
 pub(crate) fn left_unminded(r: &Run, people: &[usize], p: usize) -> Vec<usize> {
     let s = &r.snap.sim;
     let h = &s.H;
@@ -66,14 +67,14 @@ pub(crate) fn left_unminded(r: &Run, people: &[usize], p: usize) -> Vec<usize> {
     let minder = |q: usize| {
         !h.dependent.data[q] && h.age.data[q] >= 18 && h.mobile.data[q] && !s.actions.isolated.data[q] && ours(q)
     };
-    if people.iter().any(|&q| q != p && minder(q)) {
-        return vec![];
+    let mut left = super::routine::in_care_of(r, people, p);
+    if !people.iter().any(|&q| q != p && minder(q)) {
+        let young = |q: usize| h.dependent.data[q] || h.age.data[q] < 13;
+        left.extend(people.iter().filter(|&&q| q != p && ours(q) && young(q) && !s.actions.isolated.data[q]));
+        left.sort_unstable();
+        left.dedup();
     }
-    people
-        .iter()
-        .copied()
-        .filter(|&q| q != p && ours(q) && (h.dependent.data[q] || h.age.data[q] < 13) && !s.actions.isolated.data[q])
-        .collect()
+    left
 }
 
 // ------------------------------------------------------------------ every hour: strain

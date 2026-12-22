@@ -98,6 +98,8 @@ const OUTDOOR_MOVES: [i8; 9] =
 const REACTIVE: [i8; 8] = [A_FLEE, A_FIGHT, A_HIDE, A_FREEZE, A_LURE, A_HELP, A_BUNKER, A_APPROACH];
 
 const SHAKEN_TICKS: i64 = 24;
+/// out of the same building and no further apart than this: they came out together
+const SAME_WAY_OUT_M: f64 = 60.0;
 const MAX_PER_TICK: usize = 6000;
 
 pub fn action_name(a: i8) -> &'static str {
@@ -543,9 +545,11 @@ pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
         if all.len() > MAX_PER_TICK {
             let urgent: Vec<usize> = all.iter().copied().filter(|&p| h.decide_now.data[p]).collect();
             let room = MAX_PER_TICK.saturating_sub(urgent.len());
-            let rest = all.iter().copied().filter(|&p| !h.decide_now.data[p]).take(room);
+            // whoever has waited longest first: under a long rush nobody waits for ever
+            let mut rest: Vec<usize> = all.iter().copied().filter(|&p| !h.decide_now.data[p]).collect();
+            rest.sort_by_key(|&p| h.next_decide.data[p]);
             let mut ids = urgent;
-            ids.extend(rest);
+            ids.extend(rest.into_iter().take(room));
             t.capped = (all.len() - ids.len()) as u64;
             ids
         } else {
@@ -589,7 +593,19 @@ pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
             }
         }
     }
+    let tow0 = r.snap.sim.actions.tow.data.clone();
     for i in ids {
+        // (a child the others look to, whom someone has just taken by the hand, goes where they go
+        // and thinks again there: they do not lead the others off somewhere else meanwhile)
+        let tow = r.snap.sim.actions.tow.data[i];
+        if tow >= 0
+            && tow != tow0[i]
+            && r.snap.sim.H.age.data[i] < 13
+            && group_of(r, &w, i).is_some_and(|gr| gr.leader == i as i64)
+        {
+            r.snap.sim.H.decide_now.data[i] = false;
+            continue;
+        }
         if r.snap.sim.H.alive.data[i] {
             decide(r, &mut w, g, i, &mut t)?;
         }
@@ -602,7 +618,9 @@ pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
 }
 
 /// A band's thanks, once each is out: whoever someone offered to lead out (`help`) trusts them
-/// for it ("led us out") when both have actually left the building, together, and only then;
+/// for it ("led us out") when both have actually left the building, together (one party, or in
+/// sight of each other outside: someone who got out by themselves another way owes nothing), and
+/// only then;
 /// once (the band's party0 is who is still owed, saved with the band). Someone who died, left
 /// the band or is no longer with the leader is owed nothing.
 fn led_out(r: &mut Run, w: &mut World, t: &mut Tally) -> Result<()> {
@@ -623,7 +641,10 @@ fn led_out(r: &mut Run, w: &mut World, t: &mut Tally) -> Result<()> {
         }
         for &v in &grp.party0 {
             let vu = v as usize;
-            if h.group.data[vu] == *gid as i32 && out(vu) && (h.b.data[vu] == h.b.data[l] || h.b.data[vu] < 0) {
+            let near = f64::from((h.x.data[vu] - h.x.data[l]).hypot(h.y.data[vu] - h.y.data[l])) <= SAME_WAY_OUT_M;
+            let together = r.snap.sim.actions.tow.data[vu] == l as i32
+                || (h.b.data[vu] == h.b.data[l] && (h.b.data[l] >= 0 || near));
+            if h.group.data[vu] == *gid as i32 && out(vu) && together {
                 paid.push((v, l as i64));
             }
         }
@@ -3661,6 +3682,14 @@ fn followers_here(r: &Run, w: &World, i: usize) -> Vec<usize> {
                 out.push(m);
             }
         }
+        // and the children they are looking after for someone who isn't there
+        if h.b.data[i] >= 0 {
+            for m in super::routine::in_care_of(r, &w.people_in_now(r, h.b.data[i]), i) {
+                if !out.contains(&m) {
+                    out.push(m);
+                }
+            }
+        }
     }
     out
 }
@@ -4184,7 +4213,39 @@ fn food_run(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, src: i32, t
         }
     }
     let left = if what == "water" { water_days } else { food_days };
-    open_errand(r, w, g, i, Errand { what, base: b, src, people: &ppl, left, ..Default::default() }, t)?;
+    // a child is nobody's first choice to send, whoever the others look to: someone grown goes
+    // if one of them can (the fittest and steadiest)
+    let mut runner = (i, ppl);
+    if !grown(&r.snap.sim.H, i) {
+        let s = &r.snap.sim;
+        let h = &s.H;
+        let able = |q: usize| {
+            grown(h, q)
+                && h.aware.data[q]
+                && h.mobile.data[q]
+                && !h.dependent.data[q]
+                && !h.asleep.data[q]
+                && !(h.infected.data[q] && h.knows_bitten.data[q])
+                && h.group.data[q] == h.group.data[i]
+                && !s.actions.isolated.data[q]
+                && !s.intents.of.0.iter().any(|(k, _)| *k == q as i64)
+        };
+        let up_to_it = |q: usize| h.fitness.data[q] + h.nerve.data[q];
+        let best = runner.1.iter().copied().filter(|&q| able(q));
+        if let Some(q) = best.max_by(|&a, &b| up_to_it(a).total_cmp(&up_to_it(b)).then(b.cmp(&a))) {
+            runner.1.retain(|&o| o != q);
+            runner.1.insert(0, i);
+            runner.0 = q;
+        }
+    }
+    let (who, people) = runner;
+    if !super::mood::left_unminded(r, &w.people_in_now(r, b), who).is_empty() {
+        return Ok(false); // a neighbour's child is theirs to mind tonight: they all go
+    }
+    open_errand(r, w, g, who, Errand { what, base: b, src, people: &people, left, ..Default::default() }, t)?;
+    if who != i {
+        r.snap.sim.H.action.data[i] = A_STAY;
+    }
     Ok(true)
 }
 

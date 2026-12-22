@@ -713,9 +713,7 @@ fn a_lane_carries_what_it_carries() {
     let (road, next) = (0..ne)
         .filter(|&a| cap[a] >= 200 && w.e_lanes.data[a] == 1)
         .find_map(|a| {
-            let ahead = |&b: &usize| {
-                w.e_u.data[b] == w.e_v.data[a] && w.e_v.data[b] != w.e_u.data[a] && cap[b] >= 200
-            };
+            let ahead = |&b: &usize| w.e_u.data[b] == w.e_v.data[a] && w.e_v.data[b] != w.e_u.data[a] && cap[b] >= 200;
             (0..ne).find(ahead).map(|b| (a, b))
         })
         .expect("a long one-lane road into another long road");
