@@ -442,6 +442,12 @@ impl Reader {
         self.cols.keys().try_for_each(|n| self.pieces(n, |_| Ok(())))
     }
 
+    /// [`Reader::verify`], but only what is in this file and not in the base.
+    pub fn verify_own(&self) -> Result<()> {
+        let own = self.cols.iter().filter(|c| c.1.blocks.is_some());
+        own.map(|c| c.0).try_for_each(|n| self.pieces(n, |_| Ok(())))
+    }
+
     /// (columns, of them left to the base, bytes uncompressed, of them left to the base)
     pub fn tally(&self) -> (usize, usize, usize, usize) {
         let base = self.cols.values().filter(|c| c.blocks.is_none());

@@ -42,7 +42,8 @@ start in one call, for an app that has no command line.
 |---|---|
 | The process dies between checkpoints | The ticks since the last one are played again. The engine being deterministic, they come out the same, log included |
 | It dies while saving, or the disk is full | The checkpoint before is untouched. The leftovers are swept up at the next opening. If the process lives, the run goes on and the log not yet written goes with the next save |
-| The newest checkpoint is damaged | It is passed over for the one before (two automatic ones are always kept), and the caller is told |
+| The newest checkpoint is damaged | It is passed over for the one before (two automatic ones are always kept), and the caller is told. The damaged one does not count towards what is kept, so the one gone back to stays until enough good ones follow it |
+| An older checkpoint is damaged and nobody has noticed | Before a save is tidied away, the newer ones that stand in for it must have been written, restored or read through since the run was opened. Once per opening, about 100 ms more at the first save that has something to remove on Navarro, and no more memory |
 | Every checkpoint is damaged | An error, not a new game begun over the old one. `restore_start` is there for a player who wants that |
 | The newest save is from a newer engine | An error, whether or not its state is laid out as this engine has it (`ENGINE_REV` is compared, not only the layout): playing on from an older one unasked would lose what was done since. The player can still open an older one by choice; the newer save is never tidied away, nor, while it is there, is any history |
 | It is from an older engine | State layouts back to B1 are read (`PREVIOUS_HASHES`). The save records every engine it was played on, and says so when that is not this one: from there it is no longer the run a fresh start would give. `ENGINE_REV` is to be raised by any change that makes the same seed play out differently |
@@ -113,16 +114,18 @@ default policy (three automatic checkpoints), the whole folder is 81 MB.
 
 ### Checks
 
-- `sim-core/tests/save.rs` (11): two days with the app closed ten times at odd moments, against a run
+- `sim-core/tests/save.rs` (12): two days with the app closed ten times at odd moments, against a run
   never saved (state and every log line); a save stopped at each single operation it does to the
   disk, then opened again, and also carried on by the same process; making a run stopped the same
   way; six kinds of damage to the newest checkpoint; every byte of a small file changed and the file
   cut at every length; other versions, a newer engine
   with the same layout among them; a bit wrong in the lines of the history; going back, named saves and what is tidied away; a hole in the
   history; what is refused.
+- `sim-cli/tests/saves.rs`: two branches with the same day in a file each; damage to either is
+  reported for that branch, by file, and for no other.
 - `sim-cli/tests/kill.rs`: a real process saving after every tick, killed over and over until it has
   got through 200 ticks, then played to 400: state and log as a run left alone.
-- Deliberate breakages: 20 rules broken one at a time (written in place, older saves removed first,
+- Deliberate breakages: 25 rules broken one at a time (written in place, older saves removed first,
   the log not given back after a failed save, checksums or the end mark not looked at, a newer save
   passed over, another run saved here, and so on). Each fails a test. One more, a flag for whether
   a run had been opened, failed none: the other checks already cover it, and it is gone.

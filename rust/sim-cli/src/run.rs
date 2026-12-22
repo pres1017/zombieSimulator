@@ -163,8 +163,9 @@ pub fn cmd_saves(args: &[String]) -> Result<u8, String> {
     let mut store = Store::open_read_only(Path::new(&dir)).map_err(say)?;
     let mut bad = 0;
     let mut out = vec![];
-    // saves share most of their history: each part is read once
-    let mut read = std::collections::BTreeMap::<String, Option<String>>::new();
+    // saves share most of their history: each file is read once. The file, not what is in it: two
+    // branches can each have their own copy of the same lines
+    let mut read = std::collections::BTreeMap::<(String, String), Option<String>>::new();
     for (f, c) in store.list().map_err(say)? {
         let c = c.and_then(|c| if check { store.restore(c.seq).map(|_| c) } else { Ok(c) });
         out.push(match c {
@@ -174,7 +175,7 @@ pub fn cmd_saves(args: &[String]) -> Result<u8, String> {
                     let mut lost = vec![];
                     for p in &c.history {
                         let look = || store.check_history([p]).pop().map(|x| x.1.to_string());
-                        lost.extend(read.entry(p.id.clone()).or_insert_with(look).clone());
+                        lost.extend(read.entry((p.file.clone(), p.id.clone())).or_insert_with(look).clone());
                     }
                     bad += usize::from(!lost.is_empty());
                     v["lost_history"] = json!(lost);

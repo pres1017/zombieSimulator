@@ -273,6 +273,66 @@ fn a_damaged_save_is_passed_over() {
     assert_eq!(s.restore_start().unwrap().run.sim().tick, 0);
 }
 
+/// The save that was gone back to because a newer one is damaged stays until there are enough
+/// good ones after it, whether the damage was found by a restore or nobody has met it yet, and
+/// with the app closed in between.
+#[test]
+fn the_last_good_save_stays() {
+    let d = Dir::new("fallback");
+    let (mut s, mut r) = made(&d, 10);
+    play(&mut s, &mut r, 20);
+    drop((s, r));
+    let flip = |f: PathBuf| {
+        let mut b = fs::read(&f).unwrap();
+        b[40] ^= 1; // the state, not the index: the list still shows it
+        fs::write(&f, b).unwrap();
+    };
+    let ticks = |s: &Store| s.list().unwrap().iter().map(|c| c.1.as_ref().unwrap().tick).collect::<Vec<_>>();
+    let keep = |keep| Policy { every: 10, keep, keep_days: 0 };
+    // wrong in its bytes, or every byte as written but no state that can be played
+    let wrong = |f: PathBuf| rewrite(&f, |m| m["tick"] = json!(19));
+
+    for (met, bytes) in [(true, true), (false, true), (true, false)] {
+        let d = d.copy("fallback-2");
+        if bytes {
+            flip(d.ck(2))
+        } else {
+            wrong(d.ck(2))
+        };
+        let mut s = Store::open(&d.0).unwrap();
+        s.policy = keep(2);
+        let back = if met { s.restore_latest() } else { s.restore(1) }.unwrap();
+        assert_eq!((back.skipped.len(), back.from.unwrap().seq), (usize::from(met), 1));
+        let mut r = back.run;
+        play(&mut s, &mut r, 10);
+        let listed = if bytes { 20 } else { 19 };
+        assert_eq!(ticks(&s), [10, listed, 20], "met: {met}");
+        drop((s, r));
+        // the new one goes bad too: there is still one to play
+        let new = fs::read(d.ck(3)).unwrap();
+        flip(d.ck(3));
+        let mut s = Store::open(&d.0).unwrap();
+        let back = s.restore_latest().unwrap();
+        assert_eq!((back.skipped.len(), back.from.as_ref().unwrap().seq), (2, 1));
+        assert!(whole(&s, &back.run) == straight(10));
+        drop(s);
+
+        // opened again, three to keep: the damaged one still does not count
+        fs::write(d.ck(3), new).unwrap();
+        let mut s = Store::open(&d.0).unwrap();
+        s.policy = keep(3);
+        let mut r = s.restore_latest().unwrap().run;
+        play(&mut s, &mut r, 10);
+        if bytes {
+            assert_eq!(ticks(&s), [10, 20, 20, 30]);
+        }
+        assert!(whole(&s, &r) == straight(30));
+        // enough good ones: both go
+        play(&mut s, &mut r, 10);
+        assert_eq!(ticks(&s), [20, 30, 40]);
+    }
+}
+
 /// Every byte of a small file changed, one at a time, and the file cut off at every length: it is
 /// refused, or what is read is what was written; nothing panics.
 #[test]

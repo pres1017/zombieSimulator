@@ -22,7 +22,7 @@
 //! **Going back.** Restoring an older checkpoint and playing on starts another branch from it.
 //! Both branches keep their own parts, so a later save made before going back still has its past.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -49,8 +49,8 @@ const LOG: &str = "log";
 pub struct Policy {
     /// Ticks between automatic checkpoints, counted on the clock (0: none).
     pub every: i64,
-    /// The newest automatic checkpoints to keep. At least two are, however low this is: one to
-    /// go back to if the other is damaged.
+    /// The newest automatic checkpoints to keep, damaged ones not counted. At least two are,
+    /// however low this is: one to go back to if the other is damaged.
     pub keep: usize,
     /// And the last one of each of this many days.
     pub keep_days: usize,
@@ -133,6 +133,8 @@ pub struct Store {
     /// The checkpoint the run in play stands on.
     head: Option<Checkpoint>,
     next: u64,
+    /// Checkpoints written or read through since the folder was opened: can they be played?
+    sound: HashMap<u64, bool>,
 }
 
 fn refused(what: impl Into<String>) -> SaveError {
@@ -248,6 +250,7 @@ impl Store {
             policy: Policy::default(),
             head: None,
             next: 0,
+            sound: HashMap::new(),
         };
         let writable = lock.is_some();
         s.lock = lock.flatten();
@@ -335,6 +338,16 @@ impl Store {
     /// Of the history only that every part is there and is the one that was saved: reading a
     /// hundred days of log would keep the player waiting. [`Store::check_history`] reads it all.
     pub fn restore(&mut self, seq: u64) -> Result<Restored> {
+        let back = self.read_back(seq);
+        match &back {
+            Ok(_) => drop(self.sound.insert(seq, true)),
+            Err(e) if e.hopeless() => drop(self.sound.insert(seq, false)),
+            Err(_) => {}
+        }
+        back
+    }
+
+    fn read_back(&mut self, seq: u64) -> Result<Restored> {
         let (r, ck) = self.look(&self.file_of(seq))?;
         let run = self.run_from(&r)?;
         if run.sim().log.n != ck.events() as i64 || run.sim().tick != ck.tick {
@@ -408,6 +421,7 @@ impl Store {
         match self.save(run, name, &log) {
             Ok(ck) => {
                 self.next = ck.seq + 1;
+                self.sound.insert(ck.seq, true);
                 self.head = Some(ck);
                 // the save is made: failing to tidy up only leaves something for the next time
                 let _ = self.tidy();
@@ -566,20 +580,40 @@ impl Store {
     }
 
     /// Automatic checkpoints the policy does not keep go (but none that is for another version of
-    /// the engine), and so do damaged ones once there are
-    /// enough good ones after them; then the history nothing needs any more.
-    fn tidy(&self) -> Result<()> {
+    /// the engine), and so do damaged ones once there are enough good ones after them; then the
+    /// history nothing needs any more.
+    ///
+    /// An older save goes only because newer ones can stand in for it, so those must be good: each
+    /// that counts has been written, restored or read through since the folder was opened. That
+    /// is one reading of a few files, at the first save after opening that has any to remove.
+    fn tidy(&mut self) -> Result<()> {
         let keep = self.policy.keep.max(2);
         let mut recent = 0;
         let mut days: Vec<i64> = vec![];
-        for (seq, f) in self.numbered()?.into_iter().rev() {
-            let gone = match self.look(&f) {
-                Err(e) => e.hopeless() && recent >= keep,
-                Ok((_, c)) if c.name.is_some() => false,
-                Ok((_, c)) => {
-                    let last_of_day = days.last() != Some(&c.day);
+        let all = self.numbered()?;
+        let excess = all.len() > keep;
+        for (seq, f) in all.into_iter().rev().filter(|_| excess) {
+            let day = match self.look(&f) {
+                Err(e) if e.hopeless() => None,
+                Err(_) => continue,
+                Ok((_, c)) if c.name.is_some() => continue,
+                Ok((r, c)) => {
+                    if recent < keep && !self.sound.contains_key(&seq) {
+                        match r.verify_own() {
+                            // unreadable just now, which says nothing about the file
+                            Err(e) if !e.hopeless() => continue,
+                            v => drop(self.sound.insert(seq, v.is_ok())),
+                        }
+                    }
+                    (self.sound.get(&seq) != Some(&false)).then_some(c.day)
+                }
+            };
+            let gone = match day {
+                None => recent >= keep,
+                Some(day) => {
+                    let last_of_day = days.last() != Some(&day);
                     if last_of_day {
-                        days.push(c.day);
+                        days.push(day);
                     }
                     recent += 1;
                     recent > keep && !(last_of_day && days.len() <= self.policy.keep_days)
