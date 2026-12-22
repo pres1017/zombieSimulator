@@ -172,7 +172,7 @@ pub struct Update {
     pub tick: i64,
     /// Everything in sight; otherwise only what has changed.
     pub whole: bool,
-    /// Nothing was noted of this moment, or it cannot be read: there is nothing in the lists.
+    /// Nobody's place was noted at this moment, or it cannot be read: there is only what happened.
     pub blank: bool,
     /// Of the whole county, whatever the lens is on.
     pub census: Census,

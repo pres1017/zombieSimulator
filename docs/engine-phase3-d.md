@@ -367,7 +367,7 @@ In an update, a person or one of the undead is `[id, at, x, y, how, doing, floor
 
 A building is `[id, how, living, undead, pressing, doors]` (`how`: 1 has power, 2 broken into, 4 a generator; the last two are live only). Whoever
 goes out of the lens is in `people_left`, `undead_left`, `houses_left`. `"whole":true` says to forget what was drawn. `"blank":true` says that
-nothing was recorded there.
+nobody's place was recorded there; what happened is still told.
 
 ### On the desktop
 
@@ -401,7 +401,7 @@ Same machine as above, one core. A step tells of what changed; a jump tells of e
 | A tick back | 0.3 ms | 5.3 ms |
 | A day back | 9 ms | 46 ms |
 | A jump anywhere | 5 ms (worst 10) | 43 ms (worst 71) |
-| The same, seeing only 500 m around one person | 0.5 to 8 ms | 3 to 47 ms |
+| The same, seeing only 500 m around one person | 0.5 to 8 ms | 3 to 56 ms |
 | The next event that concerns the county | 15 ms | 73 ms |
 | Next event of one person | 0.4 ms | 1.2 ms |
 | Everyone counted, each day | 21 ms for 3 days | 264 ms for 6 days |
@@ -437,16 +437,17 @@ Navarro, seed 1, exported from the record of the six-day run and opened with `vi
 
 ### Checks
 
-- `sim-core/tests/observe.rs` (8), on a bad outbreak in the small county: the run is the same unseen or under several observers;
+- `sim-core/tests/observe.rs` (10), on a bad outbreak in the small county: the run is the same unseen or under several observers;
   played back it is what was seen live; a moment is the same reached by a jump, by steps, backward or across a day; a lens shows its own part and says who
-  left it; the counts are the engine's; nothing past the limit is shown or found; the JSON says the same and answers nonsense with an error.
-- `sim-cli/tests/export.rs` (3): the same state and the same log for a run played plain, unrecorded, exported each tick, seldom or without
+  left it; the counts are the engine's; nothing past the limit is shown or found; along with
+  someone who drives across the county the events are those near them at the time, in one step of an hour, in twelve, and live; the JSON says the same and answers nonsense with an error.
+- `sim-cli/tests/export.rs` (3), and one in `export.rs`, where nobody looks when no frames are wanted: the same state and the same log for a run played plain, unrecorded, exported each tick, seldom or without
   frames, and watched; an export made beside the run is byte for byte the one made afterwards by playing it again; a run is played back over a pipe.
 - `tests/test_phase3_d.py` (8, in CI): the Python tools have words for every kind of line; in the frames the dead are gone and the risen are up
   at the tick the log says and where it says; every page the viewer asks for is there; a story comes out.
 - Navarro, 150 ticks: the same state plain, unrecorded, exported each tick, each hour, and watched.
 - In a browser: the small county, six days of Navarro, and a run still being played, with no error on the page.
-- 12 rules broken on purpose, one at a time; each fails a test. One did not at first (corners of a route given up counted as passed), and a test was added.
+- 18 rules broken on purpose, one at a time; each fails a test. One did not at first (corners of a route given up counted as passed), and a test was added.
 
 ### Left for later
 

@@ -611,7 +611,8 @@ fn power(s: &Sim) -> Value {
 /// What `zsim run --export` does beside the run.
 pub struct Beside {
     out: Export,
-    eyes: Observer,
+    /// From the moment frames are wanted; without them there is nothing to look out for.
+    eyes: Option<Observer>,
     lines: i64,
     ticks: i64,
 }
@@ -627,9 +628,17 @@ impl Beside {
         }
         let mut out = Export::begin(dir, run, frames)?;
         run.snap.meta.events.iter().for_each(|l| out.line(l.clone()));
-        let b = Beside { eyes: Observer::new(run, out.lens()), out, lines: run.sim().log.n, ticks };
+        let mut b = Beside { eyes: None, out, lines: run.sim().log.n, ticks };
+        b.open_eyes(run);
         b.out.progress(run, ticks, true)?;
         Ok(b)
+    }
+
+    /// The first frame wanted is of the next tick or a later one: watch from here on.
+    fn open_eyes(&mut self, run: &Run) {
+        if self.eyes.is_none() && self.out.every > 0 && run.sim().tick >= self.out.from {
+            self.eyes = Some(Observer::new(run, self.out.lens()));
+        }
     }
 
     /// After each tick, before the run is saved.
@@ -637,14 +646,17 @@ impl Beside {
         let held = &run.snap.meta.events;
         let n = (run.sim().log.n - std::mem::replace(&mut self.lines, run.sim().log.n)) as usize;
         held[held.len() - n..].iter().for_each(|l| self.out.line(l.clone()));
-        self.eyes.note(run);
         let tick = run.sim().tick;
-        if self.out.wants(tick) {
-            if self.out.wants_whole(tick) {
-                self.eyes.afresh();
+        if let Some(eyes) = &mut self.eyes {
+            eyes.note(run);
+            if self.out.wants(tick) {
+                if self.out.wants_whole(tick) {
+                    eyes.afresh();
+                }
+                self.out.frame(&eyes.look(run))?;
             }
-            self.out.frame(&self.eyes.look(run))?;
         }
+        self.open_eyes(run);
         if self.out.clock.hour(tick) != self.out.clock.hour(tick - 1) {
             self.out.show(run, self.ticks)?;
         }
@@ -758,4 +770,39 @@ pub fn cmd_export(args: &[String]) -> Result<u8, String> {
         })
     );
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever wants no frames, or none yet, has nobody looking: nothing is gathered for them.
+    #[test]
+    fn nobody_looks_out_for_frames_that_are_not_wanted() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let config = root.join("configs/small.yaml");
+        let (snap, native) = sim_core::start::from_config(&root, Some(&config), &[]).unwrap();
+        let d = std::env::temp_dir().join(format!("zsim-beside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (mut store, mut run) = Store::create(&d.join("run"), snap, native).unwrap();
+        let mut none = Beside::new(&d.join("none"), &run, (0, 0), 60).unwrap();
+        let mut late = Beside::new(&d.join("late"), &run, (12, 40), 60).unwrap();
+        for t in 1..=60 {
+            run.run_ticks(1, "day").unwrap();
+            none.after_tick(&run).unwrap();
+            late.after_tick(&run).unwrap();
+            store.after_tick(&mut run).unwrap();
+            assert!(none.eyes.is_none());
+            assert_eq!(late.eyes.is_some(), t >= 40, "tick {t}");
+        }
+        assert_eq!((none.out.count, late.out.count), (0, 1)); // (the frame of tick 48)
+                                                              // the log and how far it has got are written all the same
+        none.finish(&run).unwrap();
+        late.finish(&run).unwrap();
+        let log = |x: &str| fs::read(d.join(x).join("events.jsonl.gz")).unwrap();
+        assert!(log("none").len() > 1000 && log("none") == log("late"));
+        let told: Value = serde_json::from_slice(&fs::read(d.join("none/progress.json")).unwrap()).unwrap();
+        assert_eq!(told["tick"], 59);
+        fs::remove_dir_all(&d).unwrap();
+    }
 }

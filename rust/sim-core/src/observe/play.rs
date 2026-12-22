@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{centre, Event, Figure, Lens, Told, Update, Weight, World, NOT_NOTED};
+use super::{centre, Event, Figure, Lens, Scope, Told, Update, Weight, World, NOT_NOTED};
 use crate::history::kinds::weight;
 use crate::history::record::{Frame, Row, CELL_M};
 use crate::history::{Cursor, Facts, History, View, What};
@@ -151,19 +151,37 @@ impl Player {
     /// back, nothing does).
     pub fn step(&mut self, n: i64) -> Result<Update> {
         let from = self.tick();
-        self.go(from.saturating_add(n))?;
-        let mut events = vec![];
-        if n > 0 && self.at.frame().is_some() {
-            if let Some(w) = self.lens.events {
-                let v = self.view();
-                let facts = v.facts();
-                let place = |b: usize| Some((*facts.b_x.get(b)?, *facts.b_y.get(b)?));
-                let at = self.then().and_then(|w| centre(&w, &self.lens.scope));
-                events = v.since(from, |k| weight(k) >= w)?;
-                events.retain(|e| self.lens.shows(e, at, place));
+        let to = from.saturating_add(n).clamp(0, self.limit);
+        let events = if n > 0 { self.happen(from, to)? } else { vec![] };
+        self.at.go(to)?;
+        Ok(self.look(events))
+    }
+
+    /// What the lens shows from `from`, where we are, to `to`. Going along with someone it is, for
+    /// each event, where they were then: as a run in play is watched, whatever the step.
+    fn happen(&mut self, from: i64, to: i64) -> Result<Vec<Event>> {
+        let Some(w) = self.lens.events else { return Ok(vec![]) };
+        let h = self.history().clone();
+        let place = |b: usize| Some((*h.facts.b_x.get(b)?, *h.facts.b_y.get(b)?));
+        let mut at = match self.lens.scope {
+            Scope::Area(a) => Some(a),
+            _ => None,
+        };
+        let goes_along = matches!(self.lens.scope, Scope::Around(..));
+        let mut then = None;
+        let mut shown = vec![];
+        for e in h.at(to).since(from, |k| weight(k) >= w)? {
+            // (events come in the order of their ticks: one way through them)
+            if goes_along && then != Some(after(&e)) {
+                then = Some(after(&e));
+                self.at.go(after(&e))?;
+                at = self.then().and_then(|w| centre(&w, &self.lens.scope));
+            }
+            if self.lens.shows(&e, at, place) {
+                shown.push(e);
             }
         }
-        Ok(self.look(events))
+        Ok(shown)
     }
 
     /// `seconds` of watching at the speed set: an update when it is time for one ([`Lens::every`]).
@@ -193,10 +211,7 @@ impl Player {
             let (v, from) = if back { (h.at(now), 0) } else { (h.at(self.limit), now) };
             let mut all = v.about_any(&[of], from)?;
             all.retain(|e| what.takes(&e.kind));
-            // (what the clock had not reached when this moment was shown: the lines of its midnight
-            // carry its tick and were)
-            let seen = |e: &Event| e.t < now || self.shown(e);
-            return Ok(if back { all.pop() } else { all.into_iter().find(|e| !seen(e)) });
+            return Ok(if back { all.pop() } else { all.into_iter().find(|e| after(e) > now) });
         }
         let mut t = now;
         while if back { t > 0 } else { t < self.limit } {
@@ -208,10 +223,6 @@ impl Player {
             t = to;
         }
         Ok(None)
-    }
-
-    fn shown(&self, e: &Event) -> bool {
-        e.t == self.tick() && matches!(e.kind.as_str(), "day" | "understanding" | "outcome")
     }
 
     fn go(&mut self, t: i64) -> Result<()> {
@@ -232,6 +243,12 @@ impl Player {
         self.told = told;
         Update { events, ..u }
     }
+}
+
+/// The moment an event is first there to be seen: the end of its tick (the lines of midnight carry
+/// the tick that begins).
+fn after(e: &Event) -> i64 {
+    e.t + i64::from(!matches!(e.kind.as_str(), "day" | "understanding" | "outcome"))
 }
 
 /// How everyone fared from tick `from` to `to`, counted every `every` ticks and at the end. What

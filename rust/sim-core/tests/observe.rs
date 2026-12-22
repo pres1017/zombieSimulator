@@ -425,3 +425,126 @@ fn lines_gone_unseen_are_counted() {
     let u = o.look(&run);
     assert!(u.whole && u.people.is_empty() && u.census.healthy > 0);
 }
+
+/// Going along with someone who drives across the county, what happens near them is told by where
+/// they were at the time: in one step of an hour as in twelve, and as it was live.
+#[test]
+fn along_with_someone_it_is_what_happened_near_them_then() {
+    const NEAR: f64 = 500.0;
+    let w = watched();
+    // someone who goes far within an hour, with things happening near both ends
+    let mut p = Player::new(w.past.clone(), detail(1, Scope::All)).unwrap();
+    let mut was = Drawn::default();
+    was.take(&p.seek(0).unwrap());
+    let mut trips = vec![];
+    while p.tick() + 12 <= TICKS {
+        let mut now = was.clone();
+        now.take(&p.step(12).unwrap());
+        let far = |f: &&Figure| (f.x - was.people[&f.who].x).hypot(f.y - was.people[&f.who].y) > 5000.0;
+        let went = now.people.values().filter(|f| f.s & (state::DEAD | state::GONE) == 0).filter(far);
+        trips.extend(went.map(|f| (now.tick, f.who)));
+        was = now;
+    }
+    let xy = |e: &sim_core::observe::Event| {
+        let f = &w.past.facts;
+        let b = e.says["bld"].as_u64().map(|b| (f64::from(f.b_x[b as usize]), f64::from(f.b_y[b as usize])));
+        e.says["x"].as_f64().zip(e.says["y"].as_f64()).or(b)
+    };
+    let numbers = |v: &[sim_core::observe::Event]| v.iter().map(|e| e.n).collect::<Vec<_>>();
+    // by the end of the hour some of it is out of reach, and at its start some was
+    let (mut gone, mut ahead, mut checked) = (0, 0, vec![]);
+    for (to, who) in trips {
+        if checked.len() == 12 {
+            break;
+        }
+        let mut p = Player::new(w.past.clone(), detail(1, Scope::Around(who, NEAR))).unwrap();
+        let mut places = BTreeMap::new();
+        p.seek(to - 12).unwrap();
+        let mut singly = vec![];
+        let place = |u: &Update| u.people.iter().find(|f| f.who == who).map(|f| (f64::from(f.x), f64::from(f.y)));
+        for _ in 0..12 {
+            singly.extend(p.step(1).unwrap().events);
+            places.insert(p.tick(), place(&p.seek(p.tick()).unwrap()).unwrap());
+        }
+        p.seek(to - 12).unwrap();
+        let u = p.step(12).unwrap();
+        assert_eq!(numbers(&u.events), numbers(&singly), "with {who} up to {to}");
+        assert_eq!(u.tick, to);
+        let off = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+        let others = |e: &&sim_core::observe::Event| !e.names(&[(What::Person, who.into())]) && xy(e).is_some();
+        let (first, last) = (places[&(to - 11)], places[&to]);
+        let told: Vec<_> = u.events.iter().filter(others).collect();
+        assert!(told.iter().all(|e| off(xy(e).unwrap(), places[&(e.t + 1)]) <= NEAR), "{who} up to {to}");
+        let lost = told.iter().filter(|e| off(xy(e).unwrap(), last) > 2.0 * NEAR).count();
+        // what the end alone would have shown, and was not near them at its time
+        p.turn(detail(1, Scope::All)).unwrap();
+        p.seek(to - 12).unwrap();
+        let all = p.step(12).unwrap().events;
+        let early = |e: &&sim_core::observe::Event| {
+            off(xy(e).unwrap(), last) <= NEAR && off(xy(e).unwrap(), places[&(e.t + 1)]) > 2.0 * NEAR
+        };
+        let early: Vec<u64> = all.iter().filter(others).filter(early).map(|e| e.n).collect();
+        assert!(early.iter().all(|n| !numbers(&u.events).contains(n)), "{who} up to {to}");
+        if lost > 0 && !early.is_empty() && off(first, last) > 2.0 * NEAR {
+            (gone, ahead) = (gone + lost, ahead + early.len());
+            checked.push((to, who, u.events));
+        }
+    }
+    assert!(gone > 0 && ahead > 0, "nobody went from one thing to another");
+    // and live, on the same run played once more, but for what is at the very edge (a place played
+    // back is known to 10 m)
+    let (to, who, told) = checked.iter().min_by_key(|c| c.0).unwrap();
+    let (snap, native) = county();
+    let mut run: Run = common::attached(snap, &native);
+    run.run_ticks(to - 12, "day").unwrap();
+    let mut eyes = Observer::new(&run, detail(12, Scope::Around(*who, NEAR)));
+    let mut seen = vec![];
+    let mut edge = BTreeSet::new();
+    for _ in 0..12 {
+        run.run_ticks(1, "day").unwrap();
+        eyes.note(&run);
+        let h = &run.sim().H;
+        let me = (f64::from(h.x.data[*who as usize]), f64::from(h.y.data[*who as usize]));
+        let l = &run.snap.meta.events;
+        let first = run.sim().log.n - l.len() as i64;
+        for (k, l) in l.iter().enumerate() {
+            let e = sim_core::observe::Event::read((first + k as i64) as u64, l).unwrap();
+            if e.t == run.sim().tick - 1
+                && xy(&e).is_some_and(|(x, y)| ((x - me.0).hypot(y - me.1) - NEAR).abs() < 20.0)
+            {
+                edge.insert(e.n);
+            }
+        }
+    }
+    seen.extend(numbers(&eyes.look(&run).events));
+    let inner = |v: Vec<u64>| v.into_iter().filter(|n| !edge.contains(n)).collect::<Vec<_>>();
+    assert_eq!(inner(seen), inner(numbers(told)), "with {who} up to {to}");
+}
+
+/// Of a run that was played without noting places there is still what happened.
+#[test]
+fn what_happened_is_told_where_nobody_was_noted() {
+    let d = Dir::new("unnoted");
+    let (snap, native) = county();
+    let (mut store, mut run) = Store::create(&d.0.join("run"), snap, native).unwrap();
+    run.recorder = None;
+    run.run_ticks(24, "day").unwrap();
+    store.checkpoint(&mut run, None).unwrap();
+    let past = Arc::new(store.history(store.head().unwrap()).unwrap());
+    let log = store.log(store.head().unwrap(), 0, i64::MAX).unwrap();
+    let mut p = Player::new(past.clone(), detail(1, Scope::All)).unwrap();
+    let e = p.find(&Find { kinds: vec!["bitten".into()], ..Find::default() }, false).unwrap().unwrap();
+    let u = p.step(e.t + 1).unwrap();
+    assert!(u.blank && u.people.is_empty() && u.events.contains(&e));
+    let u = p.step(100).unwrap();
+    assert_eq!(p.tick(), 24);
+    let start = log.iter().filter(|l| sim_core::save::store::tick_of(l).unwrap() <= e.t).count();
+    assert_eq!(start + u.events.len(), log.len());
+    // near a place, and near someone (of whom only what names them can be told)
+    let (x, y) = (e.says["x"].as_f64().unwrap(), e.says["y"].as_f64().unwrap());
+    let who = e.says["a"].as_i64().unwrap() as i32;
+    for scope in [Scope::Area(Area { x, y, r: 50.0 }), Scope::Around(who, 50.0), Scope::People([who].into())] {
+        let mut p = Player::new(past.clone(), detail(1, scope)).unwrap();
+        assert!(p.step(24).unwrap().events.contains(&e));
+    }
+}

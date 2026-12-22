@@ -105,6 +105,7 @@ fn a_run_is_the_same_however_it_is_watched_and_written_down() {
 fn an_export_is_the_same_made_beside_the_run_or_afterwards() {
     let d = Dir::new("export");
     let (live, again, record, part) = (d.at("live"), d.at("again"), d.at("record"), d.at("part"));
+    let late = d.at("late");
     let (_, _, log) = play(&d, "run", &["--export", &live]);
     let dir = d.at("run");
     let said: Vec<(bool, String)> = std::thread::scope(|s| {
@@ -112,6 +113,7 @@ fn an_export_is_the_same_made_beside_the_run_or_afterwards() {
             vec!["export", &dir, &again, "--again"],
             vec!["export", &dir, &record],
             vec!["export", &dir, &part, "--from", "100"],
+            vec!["export", &dir, &late, "--from", "100", "--again"],
         ]
         .map(|a| s.spawn(move || zsim(&a)))
         .into_iter()
@@ -128,6 +130,16 @@ fn an_export_is_the_same_made_beside_the_run_or_afterwards() {
         // (these two say how long it took)
         assert!(
             std::fs::read(d.0.join("live").join(f)).unwrap() == std::fs::read(d.0.join("again").join(f)).unwrap(),
+            "{f}"
+        );
+    }
+    // from a later tick on, the frames are the same ones (but the first, which has everything in it)
+    assert_eq!(files(&part), files(&late).into_iter().filter(|f| f != "progress.json").collect());
+    let hours: Vec<String> = files(&late).into_iter().filter(|f| f.starts_with("frames/")).skip(1).collect();
+    assert!(hours.len() > 2);
+    for f in hours {
+        assert!(
+            std::fs::read(d.0.join("late").join(&f)).unwrap() == std::fs::read(d.0.join("live").join(&f)).unwrap(),
             "{f}"
         );
     }
