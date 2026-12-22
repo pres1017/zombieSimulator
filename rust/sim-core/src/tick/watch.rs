@@ -478,6 +478,7 @@ fn stranger(
             .i("tx", rd(xj))
             .i("ty", rd(yj)),
     );
+    r.seen(j, &[i as i64]);
     if r.snap.sim.H.alive.data[j] {
         trust_set(r, j, i, 0.0, "shot me", false)?;
         halt(r, j);
@@ -563,6 +564,7 @@ fn maybe_mistake(
         ev = ev.raw("night", "true".into());
     }
     r.log(ev.f("h", py_round(eye, 1)).i("x", rd(xi)).i("y", rd(yi)).i("tx", rd(xj)).i("ty", rd(yj)));
+    r.seen(j, &[i as i64]);
     dict_set(&mut r.snap.sim.watch._mistakes.0, i as i64, mistakes + 1);
     let j_alive = r.snap.sim.H.alive.data[j];
     if j_alive {

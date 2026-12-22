@@ -55,6 +55,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::{json, Value};
 
 use crate::error::Result;
+use crate::history::Recorder;
 use crate::init::py::{float_repr, py_round};
 use crate::rng::Generator;
 use crate::start::json_str;
@@ -157,6 +158,8 @@ pub struct Run {
     pub(crate) drops_ix: HashMap<(i64, i64), usize>,
     /// the rooms of each kind of building: type, floors, capacity, residents (an index, not state)
     pub(crate) layouts: HashMap<(i64, i64, i64, i64), std::sync::Arc<rooms::Layout>>,
+    /// writes down what happens, if the run is recorded; nothing here ever reads it
+    pub recorder: Option<Box<Recorder>>,
 }
 
 /// An event line as `EventLog.ev` writes it: `{"t": tick, "k": kind, ...}`, None values left out,
@@ -263,7 +266,27 @@ impl Run {
             trust_ix: HashMap::new(),
             drops_ix: HashMap::new(),
             layouts: HashMap::new(),
+            recorder: None,
         })
+    }
+
+    /// Write the history down from here on (`history::Recorder`). A run in a folder
+    /// (`save::Store`) is recorded from its start.
+    pub fn record(&mut self) {
+        self.recorder = Some(Box::new(Recorder::new(&self.snap.sim, &self.snap.meta.events)));
+    }
+
+    fn note(&mut self) {
+        if let Some(rec) = &mut self.recorder {
+            rec.after_tick(&self.snap.sim, &self.snap.meta.events);
+        }
+    }
+
+    /// What the line just logged tells of happened to `p`: note who saw it.
+    pub(crate) fn seen(&mut self, p: usize, not: &[i64]) {
+        if let Some(rec) = &mut self.recorder {
+            rec.seen(&self.snap.sim, p, not);
+        }
     }
 
     pub fn sim(&self) -> &Sim {
@@ -815,6 +838,7 @@ impl Run {
         self.ran.clear();
         let n0 = self.snap.meta.events.len();
         day::close(self)?;
+        self.note();
         let events = self.snap.meta.events[n0..].to_vec();
         Ok(StageReport { tick: self.snap.sim.tick, stage: "day", events, changes: vec![] })
     }
@@ -1090,6 +1114,7 @@ impl Run {
         self.partial.push((self.snap.sim.tick, ran));
         self.snap.sim.tick += 1;
         self.snap.meta.tick = self.snap.sim.tick;
+        self.note();
     }
 
     /// The C1 harness: `n` ticks of the world stage, each closed as a partial tick.

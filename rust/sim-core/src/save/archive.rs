@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use miniz_oxide::deflate::core::{self as deflate, CompressorOxide, TDEFLFlush, TDEFLStatus};
 use miniz_oxide::inflate;
 use serde_json::{json, Map, Value};
-use xxhash_rust::xxh3::{xxh3_128, Xxh3Default};
+use xxhash_rust::xxh3::{xxh3_128, xxh3_64, Xxh3Default};
 
 use super::error::{Kind, Result, SaveError};
 use crate::fixture::{Array, Dtype};
@@ -31,11 +31,17 @@ use crate::state::codec::{Column, Source};
 
 const MAGIC: &[u8; 8] = b"ZSAV\r\n\x1a\n";
 const END: &[u8; 8] = b"ZSAVEND\n";
-pub const VERSION: u32 = 1;
+/// 2: columns in small blocks, each with a checksum of its own (the history's), so that a part of one
+/// can be read alone.
+pub const VERSION: u32 = 2;
 const HEAD: u64 = 16;
 const TAIL: u64 = 56;
 /// Uncompressed bytes a block; what a reader or writer holds beside the column itself.
 const BLOCK: usize = 1 << 20;
+/// The same for a column that is read in parts: small enough to unpack for a few rows.
+const FINE: usize = 1 << 16;
+/// Blocks of such columns kept unpacked: the next question is mostly about what is beside the last.
+const KEPT: usize = 24;
 /// Deflate's fastest level: most of a county is zeros, and more effort buys 15% for 4x the time.
 const LEVEL: u8 = 1;
 
@@ -51,7 +57,7 @@ pub fn digest(snap: &crate::state::Snapshot) -> crate::error::Result<String> {
         all.update(name.as_bytes());
         all.update(a.dtype().as_str().as_bytes());
         all.update(&(a.len() as u64).to_le_bytes());
-        let _ = le_blocks(&Data::Values(&a), |b| {
+        let _ = le_blocks(&Data::Values(&a), BLOCK, |b| {
             all.update(b);
             Ok(())
         });
@@ -72,11 +78,20 @@ struct Col {
     sum: u128,
     /// (codec, offset, stored bytes) of each block, or None: the base has it
     blocks: Option<Vec<(u8, u64, u64)>>,
+    /// of a column in small blocks, the checksum of each: it can be read in parts
+    fine: Option<Vec<u64>>,
 }
 
 impl Col {
     fn nbytes(&self) -> usize {
         self.len * self.dtype.size()
+    }
+    fn block(&self) -> usize {
+        if self.fine.is_some() {
+            FINE
+        } else {
+            BLOCK
+        }
     }
 }
 
@@ -106,17 +121,19 @@ enum Data<'a> {
 struct Packer {
     z: Box<CompressorOxide>,
     room: Vec<u8>,
+    /// leave everything as it is: for a file that stays in memory
+    plain: bool,
 }
 
 impl Packer {
     fn new() -> Packer {
         let flags = deflate::create_comp_flags_from_zip_params(LEVEL.into(), 0, 0);
-        Packer { z: Box::new(CompressorOxide::new(flags)), room: vec![] }
+        Packer { z: Box::new(CompressorOxide::new(flags)), room: vec![], plain: false }
     }
 
     /// The block compressed, or as it is when that makes it no smaller.
     fn pack<'a>(&'a mut self, b: &'a [u8]) -> (u8, &'a [u8]) {
-        if b.len() < 64 {
+        if b.len() < 64 || self.plain {
             return (RAW, b);
         }
         self.room.resize(b.len().max(self.room.len()), 0);
@@ -137,13 +154,13 @@ fn block(w: &mut dyn Write, pos: &mut u64, pack: &mut Packer, b: &[u8]) -> Resul
     Ok((codec, at, z.len() as u64))
 }
 
-fn le_blocks(d: &Data, mut f: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+fn le_blocks(d: &Data, block: usize, mut f: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
     let a = match d {
-        Data::Bytes(b) => return b.chunks(BLOCK).try_for_each(f),
+        Data::Bytes(b) => return b.chunks(block).try_for_each(f),
         Data::Values(a) => a,
     };
-    let step = BLOCK / a.dtype().size();
-    let mut buf = Vec::with_capacity((a.len() * a.dtype().size()).min(BLOCK));
+    let step = block / a.dtype().size();
+    let mut buf = Vec::with_capacity((a.len() * a.dtype().size()).min(block));
     let mut at = 0;
     while at < a.len() {
         let end = (at + step).min(a.len());
@@ -163,6 +180,11 @@ impl<'w> Writer<'w> {
         Ok(Writer { w, pos: HEAD, cols: BTreeMap::new(), base, err: None, pack: Packer::new() })
     }
 
+    /// Compress nothing from here on: for a file that is made to be read at once and let go.
+    pub fn plain(&mut self) {
+        self.pack.plain = true;
+    }
+
     /// Write a column. An error is kept, and given by [`Writer::finish`]: the state hands its
     /// columns over through a callback that has nowhere to return one.
     pub fn put(&mut self, name: String, col: &Column) {
@@ -170,28 +192,33 @@ impl<'w> Writer<'w> {
     }
 
     pub fn put_array(&mut self, name: String, a: &Array) {
-        self.put_data(name, a.dtype(), a.len(), Data::Values(a));
+        self.put_data(name, a.dtype(), a.len(), Data::Values(a), false);
     }
 
     /// A column already in little-endian bytes.
     pub fn put_bytes(&mut self, name: String, dtype: Dtype, b: &[u8]) {
-        self.put_data(name, dtype, b.len() / dtype.size(), Data::Bytes(b));
+        self.put_data(name, dtype, b.len() / dtype.size(), Data::Bytes(b), false);
     }
 
-    fn put_data(&mut self, name: String, dtype: Dtype, len: usize, d: Data) {
+    /// A column that can be read in parts ([`Reader::range`]).
+    pub fn put_fine(&mut self, name: String, a: &Array) {
+        self.put_data(name, a.dtype(), a.len(), Data::Values(a), true);
+    }
+
+    fn put_data(&mut self, name: String, dtype: Dtype, len: usize, d: Data, fine: bool) {
         if self.err.is_none() {
-            self.err = self.try_put(name, dtype, len, &d).err();
+            self.err = self.try_put(name, dtype, len, &d, fine).err();
         }
     }
 
-    fn try_put(&mut self, name: String, dtype: Dtype, len: usize, a: &Data) -> Result<()> {
+    fn try_put(&mut self, name: String, dtype: Dtype, len: usize, a: &Data, fine: bool) -> Result<()> {
         if self.cols.contains_key(&name) {
             return Err(SaveError::new(Kind::Refused, format!("column {name} written twice")));
         }
         let old = self.base.as_ref().and_then(|b| b.cols.get(&name));
         if let Some(old) = old.filter(|c| c.dtype == dtype && c.len == len) {
             let mut sum = Xxh3Default::new();
-            le_blocks(a, |b| {
+            le_blocks(a, BLOCK, |b| {
                 sum.update(b);
                 Ok(())
             })?;
@@ -201,18 +228,22 @@ impl<'w> Writer<'w> {
             }
         }
         let mut sum = Xxh3Default::new();
-        let mut blocks = vec![];
-        le_blocks(a, |b| {
+        let (mut blocks, mut sums) = (vec![], vec![]);
+        le_blocks(a, if fine { FINE } else { BLOCK }, |b| {
             sum.update(b);
+            if fine {
+                sums.push(xxh3_64(b));
+            }
             blocks.push(block(self.w, &mut self.pos, &mut self.pack, b)?);
             Ok(())
         })?;
-        let col = Col { dtype, len, sum: sum.digest128(), blocks: Some(blocks) };
+        let col = Col { dtype, len, sum: sum.digest128(), blocks: Some(blocks), fine: fine.then_some(sums) };
         self.cols.insert(name, col);
         Ok(())
     }
 
-    /// A column of bytes handed over piece by piece, of any size, and never held whole.
+    /// A column of bytes handed over piece by piece, of any size, and never held whole. It can be
+    /// read in parts.
     pub fn put_pieces(
         &mut self,
         name: &str,
@@ -222,15 +253,17 @@ impl<'w> Writer<'w> {
             return Err(SaveError::new(Kind::Refused, format!("column {name} written twice")));
         }
         let (mut sum, mut len, mut blocks) = (Xxh3Default::new(), 0, vec![]);
-        let mut held = Vec::with_capacity(BLOCK);
+        let mut sums = vec![];
+        let mut held = Vec::with_capacity(FINE);
         fill(&mut |mut piece| {
             sum.update(piece);
             len += piece.len();
             while !piece.is_empty() {
-                let (now, rest) = piece.split_at(piece.len().min(BLOCK - held.len()));
+                let (now, rest) = piece.split_at(piece.len().min(FINE - held.len()));
                 held.extend_from_slice(now);
                 piece = rest;
-                if held.len() == BLOCK {
+                if held.len() == FINE {
+                    sums.push(xxh3_64(&held));
                     blocks.push(block(self.w, &mut self.pos, &mut self.pack, &held)?);
                     held.clear();
                 }
@@ -238,9 +271,10 @@ impl<'w> Writer<'w> {
             Ok(())
         })?;
         if !held.is_empty() {
+            sums.push(xxh3_64(&held));
             blocks.push(block(self.w, &mut self.pos, &mut self.pack, &held)?);
         }
-        let col = Col { dtype: Dtype::U8, len, sum: sum.digest128(), blocks: Some(blocks) };
+        let col = Col { dtype: Dtype::U8, len, sum: sum.digest128(), blocks: Some(blocks), fine: Some(sums) };
         self.cols.insert(name.to_string(), col);
         Ok(())
     }
@@ -256,6 +290,7 @@ impl<'w> Writer<'w> {
             .map(|(k, c)| {
                 let mut v = vec![json!(c.dtype.as_str()), json!(c.len), json!(format!("{:032x}", c.sum))];
                 v.extend(c.blocks.as_ref().map(|b| json!(b)));
+                v.extend(c.fine.as_ref().map(|s| json!(s)));
                 (k.clone(), Value::Array(v))
             })
             .collect();
@@ -279,6 +314,13 @@ impl<'w> Writer<'w> {
     }
 }
 
+/// Where a file's bytes are: on disk, or in memory.
+trait Bytes: Read + Seek + Send {}
+impl<T: Read + Seek + Send> Bytes for T {}
+
+/// A block kept unpacked: which column's, which of its blocks.
+type Kept = (String, usize, Arc<Vec<u8>>);
+
 /// A save file, open: the index in memory, the columns read (and checked) when asked for.
 pub struct Reader {
     pub path: PathBuf,
@@ -288,21 +330,28 @@ pub struct Reader {
     pub size: u64,
     /// The id of the base file some columns are in.
     pub base_id: Option<String>,
-    file: Mutex<File>,
+    file: Mutex<Box<dyn Bytes>>,
+    kept: Mutex<Vec<Kept>>,
     cols: Arc<BTreeMap<String, Col>>,
     base: Option<Arc<Reader>>,
 }
 
 impl Reader {
     pub fn open(path: &Path) -> Result<Reader> {
-        Reader::open_(path).map_err(|e| e.at(path))
+        let file = File::open(path).map_err(|e| SaveError::from(e).at(path))?;
+        let size = file.metadata()?.len();
+        Reader::open_(path, Box::new(file), size).map_err(|e| e.at(path))
     }
 
-    fn open_(path: &Path) -> Result<Reader> {
-        let mut file = File::open(path)?;
-        let size = file.metadata()?.len();
+    /// A file that is only in memory; `name` is what errors call it.
+    pub fn of(name: &str, bytes: Vec<u8>) -> Result<Reader> {
+        let size = bytes.len() as u64;
+        Reader::open_(Path::new(name), Box::new(std::io::Cursor::new(bytes)), size).map_err(|e| e.at(Path::new(name)))
+    }
+
+    fn open_(path: &Path, mut file: Box<dyn Bytes>, size: u64) -> Result<Reader> {
         let mut head = [0u8; HEAD as usize];
-        let n = read_up_to(&mut file, &mut head)?;
+        let n = read_up_to(&mut *file, &mut head)?;
         if n < 8 && MAGIC.starts_with(&head[..n]) {
             return Err(SaveError::new(Kind::Incomplete, "the file stops at its start"));
         }
@@ -353,6 +402,7 @@ impl Reader {
             size,
             base_id,
             file: Mutex::new(file),
+            kept: Mutex::new(vec![]),
             cols: Arc::new(cols),
             base: None,
         })
@@ -398,26 +448,12 @@ impl Reader {
         };
         let total = c.nbytes();
         let mut sum = Xxh3Default::new();
-        let mut room = vec![0u8; total.min(BLOCK)];
+        let mut room = vec![0u8; total.min(c.block())];
         let mut z = vec![];
         let mut file = self.file.lock().expect("no reader panics while reading");
-        for (k, &(codec, at, n)) in blocks.iter().enumerate() {
-            let room = &mut room[..(total - k * BLOCK).min(BLOCK)];
-            z.resize(n as usize, 0);
-            file.seek(SeekFrom::Start(at))?;
-            file.read_exact(&mut z)?;
-            let whole = match codec {
-                RAW if z.len() == room.len() => {
-                    room.copy_from_slice(&z);
-                    true
-                }
-                DEFLATE => {
-                    let n = inflate::decompress_slice_iter_to_slice(room, std::iter::once(z.as_slice()), false, true);
-                    n == Ok(room.len())
-                }
-                _ => false,
-            };
-            if !whole {
+        for (k, &b) in blocks.iter().enumerate() {
+            let room = &mut room[..(total - k * c.block()).min(c.block())];
+            if !unpack(&mut **file, b, &mut z, room)? {
                 return Err(bad("has a block that does not decompress"));
             }
             sum.update(room);
@@ -427,6 +463,51 @@ impl Reader {
             return Err(bad("does not match its checksum"));
         }
         Ok(())
+    }
+
+    /// Bytes `at` of a column in small blocks, unpacking and checking only the blocks they are in.
+    pub fn range(&self, name: &str, at: std::ops::Range<usize>) -> Result<Vec<u8>> {
+        let bad = |what: &str| damaged(format!("column {name} {what}")).at(&self.path);
+        let c = self.cols.get(name).ok_or_else(|| bad("is missing"))?;
+        let (Some(blocks), Some(sums)) = (&c.blocks, &c.fine) else { return Err(bad("cannot be read in parts")) };
+        if at.start > at.end || at.end > c.nbytes() {
+            return Err(bad("is shorter than what is asked of it"));
+        }
+        let mut out = Vec::with_capacity(at.len());
+        let mut kept = self.kept.lock().expect("no reader panics while reading");
+        for k in at.start / FINE..at.end.div_ceil(FINE) {
+            let b = match kept.iter().position(|x| x.1 == k && x.0 == name) {
+                Some(i) => {
+                    let x = kept.remove(i);
+                    kept.push(x);
+                    kept[kept.len() - 1].2.clone()
+                }
+                None => {
+                    let mut room = vec![0u8; (c.nbytes() - k * FINE).min(FINE)];
+                    let mut file = self.file.lock().expect("no reader panics while reading");
+                    if !unpack(&mut **file, blocks[k], &mut vec![], &mut room)? {
+                        return Err(bad("has a block that does not decompress"));
+                    }
+                    if xxh3_64(&room) != sums[k] {
+                        return Err(bad("does not match its checksum"));
+                    }
+                    if kept.len() == KEPT {
+                        kept.remove(0);
+                    }
+                    let b = Arc::new(room);
+                    kept.push((name.to_string(), k, b.clone()));
+                    b
+                }
+            };
+            let from = at.start.saturating_sub(k * FINE);
+            out.extend_from_slice(&b[from..(at.end - k * FINE).min(b.len())]);
+        }
+        Ok(out)
+    }
+
+    /// A column's length, if the file has it.
+    pub fn len_of(&self, name: &str) -> Option<usize> {
+        self.cols.get(name).map(|c| c.len)
     }
 
     /// A column of bytes.
@@ -456,7 +537,25 @@ impl Reader {
     }
 }
 
-fn read_up_to(f: &mut File, b: &mut [u8]) -> Result<usize> {
+/// Read one block into `room` (as long as it is unpacked); false if it cannot be.
+fn unpack(f: &mut dyn Bytes, (codec, at, n): (u8, u64, u64), z: &mut Vec<u8>, room: &mut [u8]) -> Result<bool> {
+    z.resize(n as usize, 0);
+    f.seek(SeekFrom::Start(at))?;
+    f.read_exact(z)?;
+    Ok(match codec {
+        RAW if z.len() == room.len() => {
+            room.copy_from_slice(z);
+            true
+        }
+        DEFLATE => {
+            let n = inflate::decompress_slice_iter_to_slice(room, std::iter::once(z.as_slice()), false, true);
+            n == Ok(room.len())
+        }
+        _ => false,
+    })
+}
+
+fn read_up_to(f: &mut dyn Bytes, b: &mut [u8]) -> Result<usize> {
     let mut n = 0;
     while n < b.len() {
         match f.read(&mut b[n..])? {
@@ -477,18 +576,26 @@ fn columns(v: &Value, end: u64) -> Result<BTreeMap<String, Col>> {
         let len = e[1].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(bad)?;
         let nbytes = len.checked_mul(dtype.size()).ok_or_else(bad)?;
         let sum = e[2].as_str().and_then(|s| u128::from_str_radix(s, 16).ok()).ok_or_else(bad)?;
+        let fine: Option<Vec<u64>> = match e.get(4) {
+            None => None,
+            Some(s) => Some(serde_json::from_value(s.clone()).map_err(|_| bad())?),
+        };
+        let block = if fine.is_some() { FINE } else { BLOCK };
         let blocks = match e.get(3) {
             None => None,
             Some(b) => {
                 let b: Vec<(u8, u64, u64)> = serde_json::from_value(b.clone()).map_err(|_| bad())?;
                 let inside = |&(_, at, n): &(u8, u64, u64)| at >= HEAD && at.checked_add(n).is_some_and(|x| x <= end);
-                if b.len() != nbytes.div_ceil(BLOCK) || !b.iter().all(inside) {
+                if b.len() != nbytes.div_ceil(block) || !b.iter().all(inside) {
                     return Err(bad());
                 }
                 Some(b)
             }
         };
-        cols.insert(name.clone(), Col { dtype, len, sum, blocks });
+        if fine.as_ref().is_some_and(|s| blocks.as_ref().map(Vec::len) != Some(s.len())) {
+            return Err(bad());
+        }
+        cols.insert(name.clone(), Col { dtype, len, sum, blocks, fine });
     }
     Ok(cols)
 }

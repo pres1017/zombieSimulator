@@ -81,6 +81,11 @@ fn play(s: &mut Store, r: &mut Run, ticks: i64) {
 fn whole(s: &Store, r: &Run) -> (String, Vec<String>) {
     let mut log = s.head().map_or(vec![], |h| s.log(h, i64::MIN, i64::MAX).unwrap());
     log.extend(r.snap.meta.events.iter().cloned());
+    // where everyone was is there too, without a gap or a tick told twice
+    let past = s.history_of(r).unwrap();
+    assert_eq!(past.recorded(), [(0, r.sim().tick)]);
+    let there = past.now().frame().unwrap().unwrap();
+    assert!(there.people.iter().zip(&r.sim().H.b.data).all(|(p, &b)| p.at == b || p.at < 0 && (b < 0 || p.at < -1)));
     (digest(&r.snap).unwrap(), log)
 }
 
@@ -448,8 +453,8 @@ fn other_versions() {
 
     let mut newer = good.clone();
     let n = newer.len();
-    newer[8] = 2;
-    newer[n - 16] = 2;
+    newer[8] += 1;
+    newer[n - 16] += 1;
     fs::write(d.ck(2), &newer).unwrap();
     assert_eq!(s.restore_latest().err().unwrap().kind, Kind::Newer);
     let parts = files(&d.0.join("hist")).len();

@@ -334,6 +334,7 @@ pub(crate) fn bite(r: &mut Run, g: &mut Generator, p: usize, z: i64, scratch: bo
             ev = ev.raw("wise", "true".into());
         }
         r.log(ev);
+        r.seen(p, &[]);
         let h = &mut r.snap.sim.H;
         h.fear.data[p] = f32min10(h.fear.data[p], 3.0);
         h.aware.data[p] = true;
@@ -362,6 +363,7 @@ pub(crate) fn bite(r: &mut Run, g: &mut Generator, p: usize, z: i64, scratch: bo
             ev = ev.i("zp", zp);
         }
         r.log(ev);
+        r.seen(p, &[]);
         return Ok(());
     }
     let part = bite_part(g)?;
@@ -416,6 +418,7 @@ fn infect(r: &mut Run, g: &mut Generator, p: usize, z: i64, knows: bool, scratch
         }
     }
     r.log(ev);
+    r.seen(p, &[]);
     if know_on(r)? {
         on_bitten(r, g, p)?;
     }
