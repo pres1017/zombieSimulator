@@ -504,11 +504,8 @@ fn doors(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) -
         }
         r.snap.sim.door_holders.0.retain(|x| x.0 != b);
         let h = &r.snap.sim.H;
-        let got_out: Vec<usize> = others
-            .iter()
-            .map(|&q| q as usize)
-            .filter(|&q| h.alive.data[q] && i64::from(h.b.data[q]) != b)
-            .collect();
+        let got_out: Vec<usize> =
+            others.iter().map(|&q| q as usize).filter(|&q| h.alive.data[q] && i64::from(h.b.data[q]) != b).collect();
         // the dead at the door, or in already; none any more, and they walk away from it
         let z = &r.snap.sim.Z;
         let near = |at_door: bool| {
@@ -592,9 +589,7 @@ fn restore(r: &mut Run, t: &mut Tally) -> Result<()> {
             continue;
         }
         let lead = handiest(r, &crew);
-        if f1(&h.mechanic, lead) >= re.min_skill
-            && f1(&s.world.b.food, b) >= re.min_food_days * here.len() as f64
-        {
+        if f1(&h.mechanic, lead) >= re.min_skill && f1(&s.world.b.food, b) >= re.min_food_days * here.len() as f64 {
             starts.push((bi, lead, crew));
         }
     }
@@ -684,16 +679,8 @@ fn two_way(r: &Run, p: usize) -> bool {
 
 /// `Social.radio_hour`, at 20:00: enclaves broadcast, and those apart check in with each other.
 fn radio_hour(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) -> Result<()> {
-    let on_air: Vec<i64> = r
-        .snap
-        .sim
-        .social
-        .groups
-        .0
-        .iter()
-        .filter(|(_, x)| x.kind == "enclave" && x.broadcast)
-        .map(|x| x.0)
-        .collect();
+    let on_air: Vec<i64> =
+        r.snap.sim.social.groups.0.iter().filter(|(_, x)| x.kind == "enclave" && x.broadcast).map(|x| x.0).collect();
     let listeners: Vec<usize> = if on_air.is_empty() {
         vec![]
     } else {
@@ -740,17 +727,14 @@ fn radio_hour(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tal
         }
         if n > 0 {
             t.broadcasts += 1;
-            r.log(
-                Ev::new("broadcast").i("g", gid).i("a", l as i64).i("bld", b).i("heard", n).f("gate", gate),
-            );
+            r.log(Ev::new("broadcast").i("g", gid).i("a", l as i64).i("bld", b).i("heard", n).f("gate", gate));
         }
     }
     // two-way pairs: family or trusted contacts apart from each other
     for (a, b) in r.snap.sim.social.radio_pairs.0.clone() {
         let (au, bu) = (a as usize, b as usize);
-        let there = |r: &Run, p: usize| {
-            r.snap.sim.H.alive.data[p] && r.snap.sim.H.mode.data[p] != M_ESCAPED && two_way(r, p)
-        };
+        let there =
+            |r: &Run, p: usize| r.snap.sim.H.alive.data[p] && r.snap.sim.H.mode.data[p] != M_ESCAPED && two_way(r, p);
         if !there(r, au) || !there(r, bu) {
             // one end stops answering: the other is left listening to static, and doesn't know why
             // (`why` is the log's, not theirs)

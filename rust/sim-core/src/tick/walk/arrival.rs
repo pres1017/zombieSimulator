@@ -16,6 +16,8 @@ const B_CABIN: i8 = 3;
 const B_GUNSHOP: i8 = 7;
 const B_SHERIFF: i8 = 15;
 const V_PARKED: i8 = 0;
+/// less than this of a day's food or water isn't worth picking up
+const SCRAP: f64 = 0.05;
 /// `social.STAT_KEYS`
 const STATS: usize = 6;
 
@@ -296,7 +298,7 @@ fn loot(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, meds_
         let n_eat = 1.0 + towed.len() as f64;
         let ww = ftf(r.snap.sim.world.b.water.data[b]).min(days_fit(r, room * 0.4, "water")?).min(6.0 * n_eat);
         let mut got_w = 0.0;
-        if ww > 0.0 {
+        if ww > SCRAP {
             let s = &mut r.snap.sim;
             s.world.b.water.data[b] = (ftf(s.world.b.water.data[b]) - ww) as f32;
             s.H.water.data[p] = (ftf(s.H.water.data[p]) + ww) as f32;
@@ -306,7 +308,7 @@ fn loot(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, meds_
         if tap && ftf(r.snap.sim.H.water.data[p]) < 4.0 * n_eat {
             // a pond, a well, a tap that still runs: fill every jug they can carry
             let fill = (4.0 * n_eat - ftf(r.snap.sim.H.water.data[p])).min(days_fit(r, room * 0.4, "water")? - ww);
-            if fill > 0.0 {
+            if fill > SCRAP {
                 let s = &mut r.snap.sim;
                 s.H.water.data[p] = (ftf(s.H.water.data[p]) + fill) as f32;
                 got_w += fill;
@@ -316,14 +318,15 @@ fn loot(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, meds_
         }
         let room = party_room(r)?.max(0.0);
         let want = ftf(r.snap.sim.world.b.food.data[b]).min(days_fit(r, room, "food")?);
-        if want > 0.05 {
+        if want > SCRAP {
             let s = &mut r.snap.sim;
             s.world.b.food.data[b] = (ftf(s.world.b.food.data[b]) - want) as f32;
             s.H.food.data[p] = (ftf(s.H.food.data[p]) + want) as f32;
             put(&mut took, "food", round1(want).into());
         }
-        if took.is_empty() {
-            // nothing here they could use or carry: don't come straight back for it
+        if (got_w <= SCRAP && want <= SCRAP) || (got_w <= SCRAP && r.snap.sim.H.water.data[p] < 0.5) {
+            // nothing here they could use or carry, or no water when that is what they are out of:
+            // don't come straight back for it
             mark_dry(r, w, p, b);
         }
         let (ammo, guns, gun) =
@@ -450,7 +453,7 @@ fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i3
 /// `Intents._trade`: at the other enclave's gate, their leader trades, says no, or takes what was
 /// brought. The runner has the goods with them (`offer`): traded or taken, they are the other
 /// enclave's; turned down, they go home again. Returns the food got.
-fn trade(r: &mut Run, w: &World, g: &mut Generator, p: usize, b: usize, k: usize) -> Result<f64> {
+fn trade(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, k: usize) -> Result<f64> {
     let (offer, partner, people, base) = {
         let e = &r.snap.sim.intents.of.0[k].1;
         (e.offer.clone(), e.partner, e.r#for.clone(), e.base)
@@ -463,6 +466,7 @@ fn trade(r: &mut Run, w: &World, g: &mut Generator, p: usize, b: usize, k: usize
         (g2.base_b == bi && crate::tick::rule::at(r, l, bi)).then_some((l, g2.members.clone()))
     });
     let Some((l2, members)) = host else {
+        mark_dry(r, w, p, b);
         r.log(ev.i("bld", bi).s("outcome", "nobody").i("g2", partner));
         return Ok(0.0);
     };
@@ -502,6 +506,9 @@ fn trade(r: &mut Run, w: &World, g: &mut Generator, p: usize, b: usize, k: usize
         adjust(r, li, pi, 1.0, "traded fairly")?;
         "traded"
     };
+    if outcome != "traded" {
+        mark_dry(r, w, p, b);
+    }
     if theirs {
         put_goods(r, b, &kind, amount);
         r.snap.sim.intents.of.0[k].1.offer = Some((kind.clone(), 0.0));

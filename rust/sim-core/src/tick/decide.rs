@@ -527,8 +527,11 @@ pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     let tick = r.snap.sim.tick;
     let ids: Vec<usize> = {
         let h = &r.snap.sim.H;
+        // whoever has their back to a broken door stays there till their time is up (`hold_door`)
+        let holding: Vec<(i64, i64)> = r.snap.sim.door_holders.0.iter().map(|(b, x)| (*b, x.0)).collect();
         let due = |p: usize| {
             h.alive.data[p]
+                && !holding.contains(&(i64::from(h.b.data[p]), p as i64))
                 && h.aware.data[p]
                 && !h.dependent.data[p]
                 && h.mode.data[p] != M_ESCAPED
@@ -2806,7 +2809,15 @@ fn family_meeting_point(r: &Run, i: usize) -> i32 {
 }
 
 /// `Actions.start` for the actions ported here.
-pub(super) fn start(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, a: i8, tgt: i32, t: &mut Tally) -> Result<()> {
+pub(super) fn start(
+    r: &mut Run,
+    w: &mut World,
+    g: &mut Generator,
+    i: usize,
+    a: i8,
+    tgt: i32,
+    t: &mut Tally,
+) -> Result<()> {
     let tick = r.snap.sim.tick;
     let prev = r.snap.sim.H.action.data[i];
     {

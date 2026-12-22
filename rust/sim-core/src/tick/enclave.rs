@@ -35,8 +35,7 @@ pub(crate) fn daily(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()>
     form(r, &mut w, t)?;
     rule::daily(r, &mut w, g, t)?;
     scarcity::daily(r, &mut w, g, t)?;
-    let ids: Vec<i64> =
-        r.snap.sim.social.groups.0.iter().filter(|(_, x)| x.kind == "enclave").map(|x| x.0).collect();
+    let ids: Vec<i64> = r.snap.sim.social.groups.0.iter().filter(|(_, x)| x.kind == "enclave").map(|x| x.0).collect();
     for gid in ids {
         if w.gix.contains_key(&gid) {
             policy(r, &mut w, g, gid, t)?;
@@ -195,10 +194,11 @@ fn policy(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, t: &mut Tally
         gr.quiet = true;
         gr.no_engines = no_engines;
         r.log(
-            Ev::new("rules").i("g", gid).i("a", l as i64).raw("quiet", "true".into()).raw(
-                "no_engines",
-                no_engines.to_string(),
-            ),
+            Ev::new("rules")
+                .i("g", gid)
+                .i("a", l as i64)
+                .raw("quiet", "true".into())
+                .raw("no_engines", no_engines.to_string()),
         );
     }
     // the gate tightens as food per head drops (with some give either side, and no loosening
@@ -226,7 +226,7 @@ fn policy(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, t: &mut Tally
         sp.1.gate = gate;
         w.safe_places.insert(b, gate);
     }
-    let day = tick / tpd + 1;
+    let day = r.day();
     let h = &r.snap.sim.H;
     // running short: a leader who'd rather not fight sends someone to trade with another first
     if days < r.cfg.f_opt("social.trade_food_days_threshold", 30.0)?
@@ -276,6 +276,16 @@ fn able(r: &Run, p: usize) -> bool {
 /// Every place one of `people` has heard of.
 fn heard_of(r: &Run, w: &World, people: &[usize]) -> BTreeSet<i64> {
     people.iter().flat_map(|&m| w.known(r, m).iter().copied()).collect()
+}
+
+/// Places one of `people` has been to lately for nothing.
+fn no_luck_at(r: &Run, w: &World, people: &[usize]) -> BTreeSet<i64> {
+    let since = r.snap.sim.tick - BARE_DAYS * r.snap.sim.ticks_per_day;
+    people
+        .iter()
+        .filter_map(|&m| w.dry.get(&(m as i64)))
+        .flat_map(|d| d.iter().filter(|x| *x.1 > since).map(|x| *x.0))
+        .collect()
 }
 
 fn dist_b(r: &Run, a: i64, b: i64) -> f64 {
@@ -455,14 +465,7 @@ fn plan_clearing(
 
 /// `Social._plan_trade`: someone goes to another enclave with what can be spared (ammunition,
 /// medicine, clean water, a skill). The goods leave the stores with them.
-fn plan_trade(
-    r: &mut Run,
-    w: &mut World,
-    g: &mut Generator,
-    gid: i64,
-    here: &[usize],
-    days: f64,
-) -> Result<bool> {
+fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[usize], days: f64) -> Result<bool> {
     let tick = r.snap.sim.tick;
     let tpd = r.snap.sim.ticks_per_day;
     let gr = grp(r, w, gid).unwrap();
@@ -470,8 +473,9 @@ fn plan_trade(
     grp_mut(r, w, gid).next_trade_tick = Some(tick + 3 * tpd);
     // another enclave they have heard of: the nearer, and the better the leader thinks of its
     // leader, the likelier (Python compared their stores)
+    let tried = no_luck_at(r, w, here);
     let mut best: Option<(i64, i64, f64)> = None;
-    for c in heard_of(r, w, here) {
+    for c in heard_of(r, w, here).difference(&tried).copied() {
         let Some(g2) = r.snap.sim.social.safe_places.0.iter().find(|x| x.0 == c).map(|x| x.1.gid) else { continue };
         let Some(l2) = grp(r, w, g2).filter(|x| x.kind == "enclave" && g2 != gid).map(|x| x.leader as usize) else {
             continue;
@@ -524,34 +528,25 @@ fn plan_trade(
 }
 
 /// `Social._plan_raid`: hungry, and someone knows of a place that ought to have food.
-fn plan_raid(
-    r: &mut Run,
-    w: &mut World,
-    g: &mut Generator,
-    gid: i64,
-    here: &[usize],
-    days: f64,
-) -> Result<bool> {
+fn plan_raid(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[usize], days: f64) -> Result<bool> {
     let tick = r.snap.sim.tick;
     let tpd = r.snap.sim.ticks_per_day;
     let gr = grp(r, w, gid).unwrap();
     let (l, base) = (gr.leader as usize, gr.base_b);
     // what such places usually hold, picked over as the days go by; not where one of them has
     // been and found nothing left
-    let bare: BTreeSet<i64> = here
-        .iter()
-        .filter_map(|&m| w.dry.get(&(m as i64)))
-        .flat_map(|d| d.iter().filter(|x| tick - x.1 < BARE_DAYS * tpd).map(|x| *x.0))
-        .collect();
+    let bare = no_luck_at(r, w, here);
     let left = (-decide::days_elapsed(r) / 7.0).exp();
     let mut best: Option<(i64, f64)> = None;
     for c in heard_of(r, w, here) {
-        if c == base || bare.contains(&c) {
+        // (people who wouldn't trade may well have something)
+        let known_enclave = w.safe_places.contains_key(&c);
+        if c == base || (!known_enclave && bare.contains(&c)) {
             continue;
         }
-        let known_enclave = w.safe_places.contains_key(&c);
-        let food = if known_enclave { ENCLAVE_STORES } else { decide::expected_stock(r, c as usize, false, false) * left }
-            + 30.0 * f64::from(r.snap.sim.world.b.hens.data[c as usize]);
+        let food =
+            if known_enclave { ENCLAVE_STORES } else { decide::expected_stock(r, c as usize, false, false) * left }
+                + 30.0 * f64::from(r.snap.sim.world.b.hens.data[c as usize]);
         let d = dist_b(r, c, base);
         if food < WORTH_RAIDING || d > 30_000.0 {
             continue;

@@ -458,8 +458,7 @@ fn repelled(
     counter_add(r, "raids_repelled", 1);
     let killed: Vec<usize> = f.dead.iter().copied().filter(|p| defenders.contains(p)).collect();
     let lost: Vec<usize> = party.iter().copied().filter(|&m| !r.snap.sim.H.alive.data[m]).collect();
-    let mut ev =
-        Ev::new("raid_repelled").i("g", gid).i("a", l as i64).i("bld", b).raw("defenders", ids(defenders));
+    let mut ev = Ev::new("raid_repelled").i("g", gid).i("a", l as i64).i("bld", b).raw("defenders", ids(defenders));
     for (k, v) in [("killed", &killed), ("lost", &lost), ("down", &f.down)] {
         if !v.is_empty() {
             ev = ev.raw(k, ids(v));
@@ -500,8 +499,7 @@ fn resolve_clearing(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, b: 
         *store = (ftf(*store) - took) as f32;
         put_load(r, gid, (took, 0.0, 0.0, 0.0));
     }
-    let mut ev =
-        Ev::new("clear").i("g", gid).i("a", l).i("bld", b).i("kills", kills).i("left", left as i64);
+    let mut ev = Ev::new("clear").i("g", gid).i("a", l).i("bld", b).i("kills", kills).i("left", left as i64);
     if took >= 0.5 {
         ev = ev.i("food", took.round() as i64);
     }

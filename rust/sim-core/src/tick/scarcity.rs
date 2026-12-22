@@ -93,12 +93,8 @@ fn rations(r: &mut Run, w: &World, a: &Home) -> Result<f64> {
         gr.eats_last = eats_last;
     }
     if level != old {
-        let mut ev = Ev::new("rations")
-            .i("g", a.gid)
-            .i("a", a.l as i64)
-            .i("bld", a.b)
-            .f("level", level)
-            .f("food_days", a.days);
+        let mut ev =
+            Ev::new("rations").i("g", a.gid).i("a", a.l as i64).i("bld", a.b).f("level", level).f("food_days", a.days);
         if eats_last {
             ev = ev.raw("eats_last", "true".into());
         }
@@ -168,10 +164,8 @@ fn theft(r: &mut Run, w: &mut World, g: &mut Generator, a: &Home, t: &mut Tally)
         }
         let h = &r.snap.sim.H;
         let child = a.here.iter().copied().find(|&k| h.age.data[k] < 13 && h.hh.data[k] == h.hh.data[m]);
-        let temper = 0.5
-            + (10.0 - f1(&h.compassion, m)) / 10.0
-            + f1(&h.independence, m) / 20.0
-            + f1(&h.violence, m) / 20.0;
+        let temper =
+            0.5 + (10.0 - f1(&h.compassion, m)) / 10.0 + f1(&h.independence, m) / 20.0 + f1(&h.violence, m) / 20.0;
         let p = base * (1.0 + f1(&h.hunger, m).min(3.0)) * temper * if child.is_some() { 2.0 } else { 1.0 };
         if g.random() >= p {
             continue;
@@ -225,10 +219,8 @@ fn theft(r: &mut Run, w: &mut World, g: &mut Generator, a: &Home, t: &mut Tally)
     let council = rule::style(r, w.gix[&a.gid]) == "council";
     let kind = f1(&r.snap.sim.H.compassion, l);
     let own = r.snap.sim.H.hh.data[blamed] == r.snap.sim.H.hh.data[l];
-    let mut cast = !council
-        && !own
-        && kind < kf(r, "scarcity.harsh_compassion")?
-        && g.random() < 0.5 + (5.0 - kind) / 10.0;
+    let mut cast =
+        !council && !own && kind < kf(r, "scarcity.harsh_compassion")? && g.random() < 0.5 + (5.0 - kind) / 10.0;
     let mut ev = Ev::new("food_missing")
         .i("g", a.gid)
         .i("a", l as i64)
@@ -437,8 +429,7 @@ fn split(r: &mut Run, w: &mut World, g: &mut Generator, a: &Home, level: f64, t:
         return Ok(());
     }
     let support = standing(r, l, &adults)?;
-    let hunger =
-        adults.iter().map(|&m| f1(&r.snap.sim.H.hunger, m).min(3.0)).sum::<f64>() / adults.len() as f64;
+    let hunger = adults.iter().map(|&m| f1(&r.snap.sim.H.hunger, m).min(3.0)).sum::<f64>() / adults.len() as f64;
     let strain = (1.0 - level) * 2.0 + (5.0 - support).max(0.0) / 3.0 + hunger / 3.0;
     if strain < 0.5 {
         return Ok(());

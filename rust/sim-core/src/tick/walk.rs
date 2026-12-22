@@ -368,7 +368,9 @@ fn route(
     let s = &r.snap.sim;
     let wb = &s.world.b;
     let marina = s.world.pois.0.iter().find(|(k, _)| k == "marina").map_or(-1, |x| x.1);
-    let src_island = decide::water_at(r, x0, y0) || on_island(r, x0, y0);
+    // (someone who ran into the shallows walks out again: Python took them for an islander, who
+    // can only leave by a boat from the dock, and they stood in the water for good)
+    let src_island = on_island(r, x0, y0);
     let dst_island = tb >= 0 && wb.island.data[tb as usize];
     let mut pts: Vec<(f64, f64)> = vec![];
     let mut boat_idx = -1i64;

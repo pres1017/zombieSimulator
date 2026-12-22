@@ -63,10 +63,7 @@ pub(crate) fn place(r: &Run, g: &Group) -> i64 {
 
 fn adults(r: &Run, g: &Group, b: i64) -> Vec<usize> {
     let h = &r.snap.sim.H;
-    alive_members(r, g)
-        .into_iter()
-        .filter(|&m| !h.dependent.data[m] && h.age.data[m] >= 16 && at(r, m, b))
-        .collect()
+    alive_members(r, g).into_iter().filter(|&m| !h.dependent.data[m] && h.age.data[m] >= 16 && at(r, m, b)).collect()
 }
 
 /// `k` of them, or all.
@@ -471,11 +468,8 @@ fn challenge(r: &mut Run, w: &mut World, g: &mut Generator, a: &Room, l: usize, 
         let gr = grp_mut(r, w, gid);
         gr.style = "fear".into();
         gr.style_tick = tick;
-        let (sore, why) = if won == rv {
-            (&loyal_l, "killed our leader")
-        } else {
-            (&loyal_r, "killed the one who stood up")
-        };
+        let (sore, why) =
+            if won == rv { (&loyal_l, "killed our leader") } else { (&loyal_r, "killed the one who stood up") };
         for &m in sore {
             trust_adjust(r, m as i64, won as i64, -2.5, why)?;
         }
@@ -698,9 +692,8 @@ pub(crate) fn succession(
 fn after_succession(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, t: &mut Tally) -> Result<()> {
     let Some((lose, win, backers, _)) = grp_mut(r, w, gid).pending_split.take() else { return Ok(()) };
     let gr = grp(r, w, gid).unwrap();
-    let mine = |r: &Run, m: i64| {
-        r.snap.sim.H.alive.data[m as usize] && i64::from(r.snap.sim.H.group.data[m as usize]) == gid
-    };
+    let mine =
+        |r: &Run, m: i64| r.snap.sim.H.alive.data[m as usize] && i64::from(r.snap.sim.H.group.data[m as usize]) == gid;
     let b = place(r, gr);
     if gr.leader != win || !mine(r, lose) || b < 0 || !at(r, lose as usize, b) {
         return Ok(());
@@ -754,10 +747,7 @@ fn successor(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, a: usize) 
     for &m in &alive {
         let st = standing(r, m, judges)?;
         let h = &r.snap.sim.H;
-        scores.push((
-            m,
-            f1(&h.leadership, m) + 0.5 * f1(&h.nerve, m) + 0.3 * st - decide::youth(h.age.data[m]),
-        ));
+        scores.push((m, f1(&h.leadership, m) + 0.5 * f1(&h.nerve, m) + 0.3 * st - decide::youth(h.age.data[m])));
     }
     let best = first_max(&scores);
     let (new, said) = succession(r, w, g, gid, a, &scores, best)?;
