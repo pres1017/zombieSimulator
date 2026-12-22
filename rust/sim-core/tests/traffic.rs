@@ -657,7 +657,8 @@ fn a_short_block_passes_a_queue() {
     let (long, short, next) = (0..ne)
         .filter(|&a| cap[a] >= 40)
         .find_map(|a| {
-            let b = on(a).find(|&b| (5..=14).contains(&cap[b]) && w.e_lanes.data[b] == 1)?;
+            // (the roads take their turns in order: the long one comes first and finds it full)
+            let b = on(a).find(|&b| b > a && (5..=14).contains(&cap[b]) && w.e_lanes.data[b] == 1)?;
             let c = on(b).find(|&c| cap[c] >= 40)?;
             Some((a, b, c))
         })
@@ -672,9 +673,16 @@ fn a_short_block_passes_a_queue() {
         put_on_road(&mut s, d, long, len - 7.5 * j as f32, vec![short as i64, next as i64].into(), to);
     }
     let q: std::collections::VecDeque<i64> = cars.iter().map(|x| x.1 as i64).collect();
-    s.sim.traffic.q.0.retain(|x| x.0 != long as i64);
+    s.sim.traffic.q.0.retain(|x| x.0 != long as i64 && x.0 != short as i64);
     s.sim.traffic.q.0.push((long as i64, q));
     let mut wreck = s.clone();
+    // the block is full to begin with
+    let full: Vec<(usize, usize)> = drivers(&snap, 38 + hold).split_off(38);
+    let len = s.sim.world.e_len.data[short];
+    for (j, &d) in full.iter().enumerate() {
+        put_on_road(&mut s, d, short, len - 7.5 * j as f32, vec![next as i64].into(), to);
+    }
+    s.sim.traffic.q.0.push((short as i64, full.iter().map(|x| x.1 as i64).collect()));
     let mut r = attached(s, &native);
     run_checked(&mut r, 1);
     let used = r.sim().traffic.flow_used.data[short];
@@ -691,6 +699,38 @@ fn a_short_block_passes_a_queue() {
     assert_eq!(behind(&r), cars.len() - 1, "went through the wreck");
     run_checked(&mut r, 8);
     assert_eq!(behind(&r), 0, "still at the wheel behind the wreck");
+}
+
+/// A long queue on a one-lane road with an open road ahead: as many go through in five minutes as a
+/// lane carries, and no more.
+#[test]
+fn a_lane_carries_what_it_carries() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "traffic.crash_base=0"]);
+    let mut s = snap.clone();
+    let w = &s.sim.world;
+    let cap = &s.sim.traffic.cap.data;
+    let ne = w.e_u.data.len();
+    let (road, next) = (0..ne)
+        .filter(|&a| cap[a] >= 200 && w.e_lanes.data[a] == 1)
+        .find_map(|a| {
+            let ahead = |&b: &usize| {
+                w.e_u.data[b] == w.e_v.data[a] && w.e_v.data[b] != w.e_u.data[a] && cap[b] >= 200
+            };
+            (0..ne).find(ahead).map(|b| (a, b))
+        })
+        .expect("a long one-lane road into another long road");
+    let len = w.e_len.data[road];
+    let to = w.b.node.data.iter().position(|&n| n == w.e_v.data[next]).unwrap_or(0) as i32;
+    let cars = drivers(&snap, 190);
+    for (j, &d) in cars.iter().enumerate() {
+        put_on_road(&mut s, d, road, len - 7.5 * j as f32, vec![next as i64].into(), to);
+    }
+    let q: std::collections::VecDeque<i64> = cars.iter().map(|x| x.1 as i64).collect();
+    s.sim.traffic.q.0.retain(|x| x.0 != road as i64);
+    s.sim.traffic.q.0.push((road as i64, q));
+    let mut r = attached(s, &native);
+    run_checked(&mut r, 1);
+    assert_eq!(r.sim().traffic.flow_used.data[road], 140);
 }
 
 /// Three roads in a ring, each full, each front car wanting the next: nobody could ever move.

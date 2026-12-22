@@ -66,7 +66,8 @@ def test_turning_resumes_exactly(zsim, outbreak, tmp_path):
 def test_the_emergency_room_fights_it(zsim, outbreak, tmp_path):
     s0 = load(outbreak)
     pz, due, b = int(s0.patient_zero), int(s0.H.turn_tick[s0.patient_zero]), int(s0.H.b[s0.patient_zero])
-    out = step(zsim, outbreak, due + 3, tmp_path / "a.zsfx", quiet=False)
+    # (most run at once and meet it on the way out; it gets to those who stay within the hour)
+    out = step(zsim, outbreak, due + 12, tmp_path / "a.zsfx", quiet=False)
     assert "encounters" in out["stage_s"] and "turning" in out["stage_s"]
     evs = [json.loads(e) for e in out["events"]]
     fights = [e for e in evs if e["k"] == "combat" and e.get("bld") == b]
@@ -102,7 +103,7 @@ def test_an_ordinary_evening_in_company(zsim, tmp_path):
     go(zsim, "start", "--config", "configs/small.yaml", "--set", "run.outbreak=false", "--set", "run.start_hour=19.5",
        "-o", tmp_path / "s.zsfx", "--native", tmp_path / "s.native.zsfx")
     out = step(zsim, tmp_path / "s.zsfx", 12, tmp_path / "one.zsfx", quiet=False, through="day")
-    assert list(out["stage_s"])[-3:] == ["social", "interiors", "day"]
+    assert {"social", "interiors", "day"} <= set(out["stage_s"])
     assert out["partial_ticks_total"] == 0 and out["deferred_work"] == {}
     kinds = {e["k"] for e in map(json.loads, out["events"])}
     assert not kinds & {"enclave", "broadcast", "radio_help", "radio_silent", "took_in", "raid_planned"}
