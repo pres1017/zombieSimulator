@@ -118,7 +118,7 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     let (mut saves, mut failed) = (vec![], vec![]);
     let (mut step_s, mut done) = (0.0, 0);
     let mut eyes: Vec<Observer> = watch.into_iter().map(|l| Observer::new(&run, l)).collect();
-    let mut beside = export.map(|to| Beside::new(Path::new(&to), &run, frames, ticks)).transpose()?;
+    let mut beside = export.map(|to| Beside::new(Path::new(&to), &run, (frames, 0), ticks)).transpose()?;
     let mut watch_s = 0.0;
     while done < ticks && !run.over().map_err(|e| e.to_string())? {
         let t = Instant::now();

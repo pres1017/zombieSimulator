@@ -178,7 +178,15 @@ impl Session {
         let now = p.tick();
         Ok(match q["do"].as_str().unwrap_or_default() {
             "info" => self.info(),
-            "lens" => p.turn(Lens::from_json(q)?)?.to_json(),
+            "lens" => {
+                let (lens, n) = (Lens::from_json(q)?, p.history().facts.people());
+                match &lens.scope {
+                    Scope::People(of) => of.iter().try_for_each(|&p| some(p.into(), n, "person").map(drop))?,
+                    Scope::Around(p, _) => drop(some((*p).into(), n, "person")?),
+                    _ => {}
+                }
+                p.turn(lens)?.to_json()
+            }
             "seek" => p.seek(int(q, "tick")?)?.to_json(),
             "step" => p.step(int(q, "ticks")?)?.to_json(),
             "speed" => {
@@ -228,8 +236,8 @@ impl Session {
                         household(&v, hh, from)?
                     }
                     "building" => building(&v, some(int(q, "id")?, v.facts().b_x.len(), "building")?, from)?,
-                    "group" => group(&v, int(q, "id")?, from)?,
-                    "undead" => undead(&v, int(q, "id")?, from)?,
+                    "group" => group(&v, some(int(q, "id")?, usize::MAX, "group")?, from)?,
+                    "undead" => undead(&v, some(int(q, "id")?, usize::MAX, "undead")?, from)?,
                     _ => part(&v, area(&q["area"])?, from)?,
                 }
             }

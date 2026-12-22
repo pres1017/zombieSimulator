@@ -171,14 +171,14 @@ impl Player {
     pub fn play(&mut self, seconds: f64) -> Result<Option<Update>> {
         self.owed += seconds * self.speed;
         let every = self.lens.every.max(1);
-        let n = (self.owed / every as f64).trunc() as i64 * every;
+        let n = ((self.owed / every as f64).trunc() as i64).saturating_mul(every);
         if n == 0 {
             return Ok(None);
         }
         self.owed -= n as f64;
         let from = self.tick();
         let u = self.step(n)?;
-        if self.tick() != from + n {
+        if self.tick() != from.saturating_add(n) {
             (self.speed, self.owed) = (0.0, 0.0);
         }
         Ok((self.tick() != from).then_some(u))
@@ -245,7 +245,7 @@ pub fn population(h: &Arc<History>, from: i64, to: i64, every: i64) -> Result<Ve
     while t <= to {
         let u = p.seek(t)?;
         out.extend((!u.blank).then_some(u.census));
-        t = if t < to { (t + every.max(1)).min(to) } else { to + 1 };
+        t = if t < to { t.saturating_add(every.max(1)).min(to) } else { to + 1 };
     }
     Ok(out)
 }

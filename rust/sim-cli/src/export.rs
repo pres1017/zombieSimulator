@@ -113,7 +113,9 @@ impl Clock {
 pub struct Export {
     dir: PathBuf,
     /// Ticks from one frame to the next.
+    /// A frame every so many ticks (0: none), of those after `from`.
     every: i64,
+    from: i64,
     clock: Clock,
     log: File,
     index: File,
@@ -139,7 +141,7 @@ pub struct Export {
 
 impl Export {
     /// Make the folder, with what does not change. `start`: the run at its start.
-    pub fn begin(dir: &Path, start: &Run, every: i64) -> Done<Export> {
+    pub fn begin(dir: &Path, start: &Run, (every, from): (i64, i64)) -> Done<Export> {
         if dir.join("events.jsonl.gz").exists() || dir.join("world.json").exists() {
             return Err(format!("{}: there is a run in it already", dir.display()));
         }
@@ -151,7 +153,8 @@ impl Export {
         let make = |name: &str| File::create(dir.join(name)).map_err(at(dir));
         Ok(Export {
             dir: dir.to_path_buf(),
-            every: every.max(1),
+            every,
+            from,
             clock: Clock { start_min: s.start_min, tick_min: s.dt_min },
             log: make("events.jsonl.gz")?,
             index: make("events.idx")?,
@@ -171,12 +174,19 @@ impl Export {
 
     /// What to look at a run through for this.
     pub fn lens(&self) -> Lens {
-        Lens { every: self.every, grain: GRAIN, events: None, sounds: Some(LOUD), corners: true, ..Lens::default() }
+        Lens {
+            every: self.every.max(1),
+            grain: GRAIN,
+            events: None,
+            sounds: Some(LOUD),
+            corners: true,
+            ..Lens::default()
+        }
     }
 
     /// The moments a frame is made of: the end of every `every`th tick, called by that tick.
     pub fn wants(&self, tick: i64) -> bool {
-        tick > 0 && (tick - 1) % self.every == 0
+        self.every > 0 && tick > self.from && (tick - 1) % self.every == 0
     }
 
     /// Must the update of this moment have everything in it? (Each day can be read alone.)
@@ -184,7 +194,14 @@ impl Export {
         self.last.is_none_or(|t| self.clock.day(t) != self.clock.day(tick - 1))
     }
 
+    /// A line of the log, in the words those tools know.
     pub fn line(&mut self, l: String) {
+        // to them `led_out` is a whole band brought to safety; here it is one of them who got out
+        let l = match () {
+            _ if l.contains("\"k\":\"led_out\"") => l.replacen("led_out", "led_by", 1),
+            _ if l.contains("\"k\":\"band_safe\"") => l.replacen("band_safe", "led_out", 1),
+            _ => l,
+        };
         let kind = l.split("\"k\":\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or_default();
         *self.kinds.entry(kind.to_string()).or_default() += 1;
         self.lines.push(l);
@@ -601,14 +618,14 @@ pub struct Beside {
 
 impl Beside {
     /// `run`: at its start. `ticks`: how many it is to be played.
-    pub fn new(dir: &Path, run: &Run, every: i64, ticks: i64) -> Done<Beside> {
+    pub fn new(dir: &Path, run: &Run, frames: (i64, i64), ticks: i64) -> Done<Beside> {
         if run.sim().tick != 0 {
             return Err(
                 "only a run watched from its start can be exported as it is played; `zsim export` has the past of any"
                     .into(),
             );
         }
-        let mut out = Export::begin(dir, run, every)?;
+        let mut out = Export::begin(dir, run, frames)?;
         run.snap.meta.events.iter().for_each(|l| out.line(l.clone()));
         let b = Beside { eyes: Observer::new(run, out.lens()), out, lines: run.sim().log.n, ticks };
         b.out.progress(run, ticks, true)?;
@@ -681,7 +698,7 @@ pub fn cmd_export(args: &[String]) -> Result<u8, String> {
     let mut drawn = json!("the record");
     if again {
         let mut run = start;
-        let mut b = Beside::new(to, &run, every, ck.tick)?;
+        let mut b = Beside::new(to, &run, (every, from), ck.tick)?;
         while run.sim().tick < ck.tick {
             run.run_ticks(1, "day").map_err(|e| e.to_string())?;
             b.after_tick(&run)?;
@@ -699,7 +716,7 @@ pub fn cmd_export(args: &[String]) -> Result<u8, String> {
         }
         drawn = json!("the run, played again");
     } else {
-        let mut out = Export::begin(to, &start, every)?;
+        let mut out = Export::begin(to, &start, (every, from))?;
         drop(start);
         let h = Arc::new(store.history(&ck).map_err(say)?);
         let mut lines = store.log(&ck, i64::MIN, i64::MAX).map_err(say)?.into_iter().peekable();
@@ -709,7 +726,7 @@ pub fn cmd_export(args: &[String]) -> Result<u8, String> {
             while lines.peek().and_then(|l| tick_of(l)).is_some_and(|at| at < t) {
                 lines.next().into_iter().for_each(|l| out.line(l));
             }
-            if every == 0 || t <= from || !out.wants(t) {
+            if !out.wants(t) {
                 continue;
             }
             let u = if out.wants_whole(t) { p.seek(t) } else { p.step(t - p.tick()) }.map_err(say)?;

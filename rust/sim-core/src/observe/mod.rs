@@ -334,7 +334,10 @@ fn centre(w: &impl World, scope: &Scope) -> Option<Area> {
         Scope::All | Scope::People(_) => None,
         Scope::Area(a) => Some(a),
         Scope::Around(p, r) => {
-            let mut f = w.person(usize::try_from(p).ok().filter(|&p| p < w.people())?);
+            let Some(k) = usize::try_from(p).ok().filter(|&p| p < w.people()) else {
+                return Some(Area { x: 0.0, y: 0.0, r: -1.0 }); // near nobody is nowhere
+            };
+            let mut f = w.person(k);
             if f.is(state::DEAD) {
                 // (the last of them, as they rise only once)
                 let up = (0..w.undead()).rev().find(|&z| w.was(z) == p).map(|z| w.one_of_undead(z));

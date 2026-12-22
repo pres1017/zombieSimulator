@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 22 December 2026 · Current focus · Phase 3, milestone D ([saves, history, replay](engine-phase3-d.md)) · Next design review · D2, the past as it was
+Updated 22 December 2026 · Current focus · Phase 3, milestone D ([saves, history, replay](engine-phase3-d.md)) · Next design review · D3, watching and playing back a run
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 

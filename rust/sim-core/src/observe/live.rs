@@ -1,6 +1,6 @@
 //! Watching a run while it is played.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use super::{centre, Corner, Event, Figure, Lens, Sound, Told, Update, World, CRAWLS, NOT_NOTED};
 use crate::history::record::{at_of, bits_of, house_of};
@@ -71,8 +71,8 @@ pub struct Observer {
     /// Noted since the last update, of what will be gone by the next tick.
     next: Update,
     /// What was ahead of people on foot after the last tick (points), and of cars (roads).
-    walks: HashMap<i64, VecDeque<(f64, f64)>>,
-    drives: HashMap<i64, VecDeque<i64>>,
+    walks: BTreeMap<i64, VecDeque<(f64, f64)>>,
+    drives: BTreeMap<i64, VecDeque<i64>>,
 }
 
 impl Observer {
@@ -84,8 +84,8 @@ impl Observer {
             told: Told::default(),
             lines: run.sim().log.n - first as i64,
             next: Update::default(),
-            walks: HashMap::new(),
-            drives: HashMap::new(),
+            walks: BTreeMap::new(),
+            drives: BTreeMap::new(),
         };
         o.ways(run);
         o
@@ -151,8 +151,8 @@ impl Observer {
         }
         let s = run.sim();
         let t = s.tick - 1;
-        let walks: HashMap<_, _> = s.H.path.0.iter().cloned().collect();
-        let drives: HashMap<_, _> = s.V.route.0.iter().cloned().collect();
+        let walks: BTreeMap<_, _> = s.H.path.0.iter().cloned().collect();
+        let drives: BTreeMap<_, _> = s.V.route.0.iter().cloned().collect();
         let out = &mut self.next.corners;
         for (p, was) in &self.walks {
             let there = s.H.alive.data[*p as usize] && s.H.b.data[*p as usize] >= 0;
@@ -178,5 +178,22 @@ fn passed<T: PartialEq>(was: &VecDeque<T>, left: Option<&VecDeque<T>>, there: bo
         Some(l) if l.len() <= was.len() && was.iter().skip(was.len() - l.len()).eq(l) => was.len() - l.len(),
         None if there => was.len(),
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_passed_is_what_is_no_longer_ahead() {
+        let way = |x: &[i64]| x.iter().copied().collect::<VecDeque<_>>();
+        let was = way(&[1, 2, 3, 4]);
+        assert_eq!(passed(&was, Some(&way(&[3, 4])), false), 2);
+        assert_eq!(passed(&was, Some(&was), false), 0);
+        assert_eq!(passed(&was, None, true), 4, "they are there");
+        assert_eq!(passed(&was, None, false), 0, "they stopped on the way");
+        assert_eq!(passed(&was, Some(&way(&[7, 8])), false), 0, "they turned to go elsewhere");
+        assert_eq!(passed(&was, Some(&way(&[0, 1, 2, 3, 4])), false), 0, "they go back a way first");
     }
 }

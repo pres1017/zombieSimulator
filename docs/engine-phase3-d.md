@@ -306,3 +306,152 @@ These are in the engine as it was, and would alter outcomes. They are for the ev
 - `why` gives what was logged around someone leaving. It does not work out reasons that nobody logged.
 - The history is of the run's own past. Going back to an older save and playing on starts another, and
   each save opens with its own.
+
+## D3 as built: watching, playing back, exporting
+
+An app watches a run in play or plays back a recorded one, and is told the same things in the same form either way
+(rust/sim-core/src/observe/).
+
+```rust
+let mut eyes = Observer::new(&run, Lens { every: 12, ..Lens::default() });
+run.run_ticks(1, "day")?;
+if let Some(u) = eyes.after_tick(&run) { draw(u) }        // a run in play: it is only read
+
+let mut p = Player::new(Arc::new(store.history(&save)?), Lens::default())?;
+draw(p.seek(600)?);                                       // everything in sight at the start of tick 600
+draw(p.step(12)?);                                        // on (or back): what is different, what happened
+p.speed = 2.0;                                            // ticks a second; below zero, backward
+if let Some(u) = p.play(1.0 / 60.0)? { draw(u) }          // each frame of the screen
+let next = p.find(&Find { weight: Some(Weight::County), ..Find::default() }, false)?;
+p.view().why(person, t)?;                                 // every question of D2, as of the moment shown
+```
+
+| Part | What it does |
+|---|---|
+| `observe/mod.rs` | `Lens`: how often, which part of the world (all of it, an area, some people, around someone), what of it, and events from which weight up. `Update`: what there is to see, or what is different since the last one, with a count of everyone |
+| `observe/live.rs` | `Observer`: beside a run in play. Any number of them, each with its own lens. It takes `&Run`, so it cannot change it |
+| `observe/play.rs` | `Player`: a place in a recorded run, a speed, a lens, and a limit past which nothing is shown or found. `population` |
+| `observe/session.rs` | `Session`: the same player asked in JSON, for an app that is not written in Rust |
+| `history/cursor.rs` | everyone's place, moved along a day by its changes instead of read afresh |
+
+An event weighs `County` (the power goes out, a refuge falls), `Life` (a death, a bite, someone taken in) or `Detail` (each
+decision, each shot). What the bitten do not know of themselves (when they will turn) is in no update, as in D2.
+
+A run is played with `run_ticks`, by whoever holds it. Neither the observer nor the player starts, stops or slows it. An app can watch
+once a day, or not at all.
+
+### For an app that is not written in Rust
+
+`Session::answer(text) -> text` takes one JSON object and gives one back. Flutter can call it over one FFI function;
+`zsim play DIR` does it over a pipe, a line each.
+
+| Ask | Answer |
+|---|---|
+| `{"do":"info"}` | days, minutes to a tick, people, towns, which ticks were recorded |
+| `{"do":"lens","every":12,"around":[7,500],"events":"life","show":["people","undead","houses"]}` | an update with all there is to see. Or `"area":[x,y,r]`, or `"people":[7,8]` |
+| `{"do":"seek","tick":600}`, `{"do":"step","ticks":-12}` | an update |
+| `{"do":"speed","ticks_per_s":2}`, then `{"do":"play","seconds":0.5}` | an update when one is due, else `null` |
+| `{"do":"limit","tick":900}` | from here on, nothing after that tick |
+| `{"do":"next","weight":"county"}` | the next event (`"back":true`: the last). Also `"kinds":[...]`, `"person":7`, `"building"`, `"group"`, `"undead"` |
+| `{"do":"population","every":288}` | counts up to now |
+| `{"do":"who","name":"Ada Boone"}` | their numbers |
+| `{"do":"person","id":7,"from":0}` | how they are, where they went, with whom and why, their family and what they believe of each, what happened, what they knew. Also `household`, `building`, `group`, `undead`, `"area":[x,y,r]` |
+| anything else | `{"error":"..."}` |
+
+In an update, a person or one of the undead is `[id, at, x, y, how, doing, floor, room]`:
+
+- `at` is a building, -1 outdoors, or -2 less the vehicle's number.
+- `how` adds up 1 dead, 2 out of the county, 4 infected, 8 knows of their bite, 16 aware, 32 on an ordinary day's round, 64 locked away; of the
+  undead, 128 crawls.
+- `doing`, `floor` and `room` are known live and are -1 played back.
+
+A building is `[id, how, living, undead, pressing, doors]` (`how`: 1 has power, 2 broken into, 4 a generator; the last two are live only). Whoever
+goes out of the lens is in `people_left`, `undead_left`, `houses_left`. `"whole":true` says to forget what was drawn. `"blank":true` says that
+nothing was recorded there.
+
+### On the desktop
+
+The Python viewer, story miner and director work on a run the Rust engine made. None of them was changed.
+
+```
+zsim run runs/r1 --new --config configs/navarro.yaml --ticks 1728 --export runs/r1x    # beside the run
+zsim export runs/r1 runs/r1x                                                           # afterwards, from the record
+zsim export runs/r1 runs/r1x --again                                                   # afterwards, all of it
+python -m zombiesim view runs/r1x        # also mine, direct, map
+```
+
+| | Beside the run, or `--again` | From the record |
+|---|---|---|
+| How long | 11 ms a tick, or the whole run once more | 11 s for six days of Navarro |
+| Where people are | to the meter, with floor, room and the corners they turned | the building, or the 10 m they were in outdoors (50 m for the undead) |
+| Sounds, doors holding, what someone is doing | yes | no |
+| The log, with the reasons for every decision | yes | yes |
+
+`view` can be opened while the run is played and follows it. `--again` also checks that it comes to the same state as the save. The export
+only uses `Observer` and `Player`: the format is known to `sim-cli/src/export.rs` and to nothing in the engine.
+
+### What it costs
+
+Same machine as above, one core. A step tells of what changed; a jump tells of everyone.
+
+| Played back | Small county, 10,000 people | Navarro, 57,200 people |
+|---|---|---|
+| A tick on, the whole county | 0.4 ms (worst 9, the first of a day) | 2.1 ms (worst 41) |
+| An hour on | 1.6 ms | 7.8 ms |
+| A tick back | 0.3 ms | 5.3 ms |
+| A day back | 9 ms | 46 ms |
+| A jump anywhere | 5 ms (worst 10) | 43 ms (worst 71) |
+| The same, seeing only 500 m around one person | 0.5 to 8 ms | 3 to 47 ms |
+| The next event that concerns the county | 15 ms | 73 ms |
+| Next event of one person | 0.4 ms | 1.2 ms |
+| Everyone counted, each day | 21 ms for 3 days | 264 ms for 6 days |
+| Memory held, a day open | 12 MiB | 62 MiB |
+| The process at its peak | 23 MiB | 92 MiB |
+
+| Watching Navarro live | On top of each tick |
+|---|---|
+| The whole county each tick, as JSON | 7 ms |
+| Exporting a frame each tick, first evening (150 ticks) | 6 ms |
+| Exporting a frame each hour, same evening | 4 ms |
+| Exporting a frame each tick, two whole days | 11 ms (a tick took 335 ms with other work on the machine) |
+
+Recording was measured in D2: 1.3 to 2.1 MB a day and no measurable time. An export of Navarro is 11 MB a day from the
+record and 27 MB a day live. The viewer adds an index of its own, 220 MB for six days.
+
+### An example
+
+Navarro, seed 1, exported from the record of the six-day run and opened with `view` and `direct`. The director picked Deanna Davis, 24, a nurse.
+
+- At 03:20 on the first night she is in a factory in Corsicana with 29 people, one of the undead in there and five more near. She
+  chooses to help over running (9.0 against 7.8) and leads 14 people out. Ten minutes later they reach the Barajas house.
+- Naomi Leggett, 100, is one of them, with a scratch on the arm from the hospital. It never turns her. On day 5 Ari Morris turns her
+  away at the door. That night she is bitten in a store, and three hours later she is dead. The log has Ari Morris carrying it.
+- Erika Mendez, another of the 14, is bitten in the bathroom of the house Deanna brought them to, and gets back up there three hours later.
+
+### Deliberate changes
+
+- None to any outcome. Navarro's log of the first two days, played with an export beside it, is line for line that of D2's run.
+- To the Python tools `led_out` is a band brought to safety, which the engine calls `band_safe`; its own `led_out` is one
+  person who got out behind someone. The export writes the first as theirs and the second as `led_by`, which they pass over.
+- Exports are never written over: a folder with a run in it is refused.
+
+### Checks
+
+- `sim-core/tests/observe.rs` (8), on a bad outbreak in the small county: the run is the same unseen or under several observers;
+  played back it is what was seen live; a moment is the same reached by a jump, by steps, backward or across a day; a lens shows its own part and says who
+  left it; the counts are the engine's; nothing past the limit is shown or found; the JSON says the same and answers nonsense with an error.
+- `sim-cli/tests/export.rs` (3): the same state and the same log for a run played plain, unrecorded, exported each tick, seldom or without
+  frames, and watched; an export made beside the run is byte for byte the one made afterwards by playing it again; a run is played back over a pipe.
+- `tests/test_phase3_d.py` (8, in CI): the Python tools have words for every kind of line; in the frames the dead are gone and the risen are up
+  at the tick the log says and where it says; every page the viewer asks for is there; a story comes out.
+- Navarro, 150 ticks: the same state plain, unrecorded, exported each tick, each hour, and watched.
+- In a browser: the small county, six days of Navarro, and a run still being played, with no error on the page.
+- 12 rules broken on purpose, one at a time; each fails a test. One did not at first (corners of a route given up counted as passed), and a test was added.
+
+### Left for later
+
+- The record does not have what someone was doing at each moment, their room, or places to the meter. An app that wants them for a past
+  moment can play on from the nearest save with an `Observer` beside it, as `--again` does from the start.
+- A first look at a day reads and sorts the whole of it (40 to 70 ms on Navarro on this machine; a phone was not measured). An app that plays
+  across midnight will want to open the next day ahead of time, on another thread.
+- `next` for the whole county reads a day of the log at a time. Quiet stretches of a long run will take a few of those.

@@ -78,9 +78,9 @@ impl Drawn {
         for b in &u.houses_left {
             assert!(self.houses.remove(b).is_some(), "building {b} left without having been there");
         }
-        u.people.iter().for_each(|f| drop(self.people.insert(f.who, *f)));
-        u.undead.iter().for_each(|f| drop(self.undead.insert(f.who, *f)));
-        u.houses.iter().for_each(|h| drop(self.houses.insert(h.b, (h.s, h.living, h.undead))));
+        self.people.extend(u.people.iter().map(|f| (f.who, *f)));
+        self.undead.extend(u.undead.iter().map(|f| (f.who, *f)));
+        self.houses.extend(u.houses.iter().map(|h| (h.b, (h.s, h.living, h.undead))));
     }
 }
 
@@ -391,10 +391,16 @@ fn whoever_is_not_rust_gets_the_same() {
         json!({"do": "lens", "evry": 3}),
         json!({"do": "area", "area": [1]}),
         json!({"do": "lens", "around": [99999999999i64, 1]}),
+        json!({"do": "lens", "around": [-1, 500]}),
+        json!({"do": "lens", "people": [7, -1]}),
+        json!({"do": "group", "id": -1}),
     ] {
         assert!(ask(q.clone())["error"].is_string(), "{q}");
     }
     assert!(s.answer("{").contains("not JSON"));
+    // near nobody, asked from Rust, is nowhere
+    let u = s.player.turn(Lens { scope: Scope::Around(-1, 1e9), ..Lens::default() }).unwrap();
+    assert!(u.people.is_empty() && u.houses.is_empty());
 }
 
 /// Who asks for updates only now and then is told what they missed.
