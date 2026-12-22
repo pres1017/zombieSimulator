@@ -1,16 +1,21 @@
 //! C5 smoke run on a real start (e.g. Navarro): bites N residents across the county (every
 //! k-th one aged 16 or over, at home or anywhere), due to turn over the first T ticks, looses Z
 //! of the dead in the streets (beside every k-th house, the alert raised), runs every ported
-//! stage through `needs` for T ticks, and checks after each tick that the dead
+//! stage through `social` for T ticks, and checks after each tick that the dead
 //! are dead everywhere (dead mode, no car, no tow, no group, no seat in any car), that the
 //! living inside are a recount, that every turned person is one of the undead made from them,
 //! that nobody's ammunition went below zero, that every bite has its clock, that none of the dead
 //! is left marked as in a fight, and that the counters agree with the log (BAD:* counters);
 //! that nobody eats or drinks below nothing and no pantry is
-//! overdrawn; then times the encounters, turning, evacuation and needs stages, reports peak memory and checks a resume from
+//! overdrawn; that groups, their members, enclaves and parties out agree with each other; then
+//! times the encounters, turning, evacuation, needs and social stages, reports peak memory and checks a resume from
 //! the midpoint.
 //!
+//! `EVENTS=FILE` writes the log there.
+//!
 //! `cargo run --release -p sim-core --example c5_smoke -- START.zsfx START.native.zsfx T N [Z]`
+
+use std::io::Write;
 
 use sim_core::state::Snapshot;
 use sim_core::tick::routine::Plans;
@@ -75,6 +80,10 @@ fn main() {
     let mut enc_ms: Vec<f64> = vec![];
     let mut evac_ms: Vec<f64> = vec![];
     let mut needs_ms: Vec<f64> = vec![];
+    let mut social_ms: Vec<f64> = vec![];
+    let mut parties: std::collections::BTreeSet<i64> = Default::default();
+    let mut party_ends = 0;
+    let mut dump = std::env::var("EVENTS").ok().map(|p| std::io::BufWriter::new(std::fs::File::create(p).unwrap()));
     let mut tot = std::collections::BTreeMap::new();
     let half = ticks / 2;
     let mut mid = None;
@@ -109,6 +118,9 @@ fn main() {
         let ts = std::time::Instant::now();
         reps.push(r.needs_stage().unwrap());
         needs_ms.push(ts.elapsed().as_secs_f64() * 1e3);
+        let ts = std::time::Instant::now();
+        reps.push(r.social_stage().unwrap());
+        social_ms.push(ts.elapsed().as_secs_f64() * 1e3);
         let mut bad = |k: &str| *tot.entry(format!("BAD:{k}")).or_insert(0) += 1;
         let s = r.sim();
         let h = &s.H;
@@ -129,9 +141,41 @@ fn main() {
             }
         }
         let mut grouped = vec![false; n];
-        for (_, g) in &s.social.groups.0 {
+        let mut out = 0;
+        for (gid, g) in &s.social.groups.0 {
             for &m in &g.members {
+                if grouped[m as usize] || i64::from(h.group.data[m as usize]) != *gid {
+                    bad("member_of_two_groups");
+                }
                 grouped[m as usize] = true;
+            }
+            if g.members.is_empty() || !g.members.contains(&g.leader) {
+                bad("group_without_leader");
+            }
+            if g.kind == "raid" {
+                parties.insert(*gid);
+                out += 1;
+                if !["out", "returning"].contains(&g.raid_state.as_str()) {
+                    bad("party_done_and_still_out");
+                }
+            }
+            if g.kind == "enclave" && !s.social.safe_places.0.iter().any(|(b, x)| *b == g.base_b && x.gid == *gid) {
+                bad("enclave_without_its_place");
+            }
+        }
+        for (b, x) in &s.social.safe_places.0 {
+            if !s.social.groups.0.iter().any(|(gid, g)| *gid == x.gid && g.base_b == *b) {
+                bad("place_without_its_enclave");
+            }
+        }
+        for (gid, _) in s.social.raid_loads.iter().flat_map(|d| &d.0) {
+            if !s.social.groups.0.iter().any(|(g, _)| g == gid) {
+                bad("load_without_a_party");
+            }
+        }
+        for p in 0..n {
+            if h.group.data[p] >= 0 && !grouped[p] {
+                bad("in_a_group_that_lost_them");
             }
         }
         if s.world.b.food.data.iter().chain(&s.world.b.water.data).any(|&f| f < 0.0) {
@@ -184,6 +228,9 @@ fn main() {
         r.close_partial_tick();
         for rep in &reps {
             for e in &rep.events {
+                if let Some(f) = &mut dump {
+                    writeln!(f, "{e}").unwrap();
+                }
                 let ev: serde_json::Value = serde_json::from_str(e).unwrap();
                 let kind = ev["k"].as_str().unwrap();
                 if matches!(
@@ -210,17 +257,56 @@ fn main() {
                         | "treated"
                         | "stop_in"
                         | "returned"
+                        | "enclave"
+                        | "rule"
+                        | "rations"
+                        | "stole_food"
+                        | "food_missing"
+                        | "cast_out"
+                        | "split"
+                        | "challenge"
+                        | "courting"
+                        | "succession"
+                        | "new_leader"
+                        | "vote"
+                        | "raid_planned"
+                        | "raid"
+                        | "raid_repelled"
+                        | "raid_turn_back"
+                        | "raid_end"
+                        | "clear_planned"
+                        | "clear"
+                        | "clear_end"
+                        | "trade"
+                        | "gate"
+                        | "stranded"
+                        | "found_child"
+                        | "took_in"
+                        | "car_shelter"
+                        | "held_door"
+                        | "held_door_end"
+                        | "broadcast"
+                        | "radio_silent"
+                        | "radio_help"
+                        | "learn"
+                        | "learn_rule"
                 ) {
                     *tot.entry(format!("ev:{kind}")).or_insert(0) += 1;
                 }
+                if (kind == "raid_end" || kind == "clear_end") && ev["outcome"] != "called_off" {
+                    party_ends += 1;
+                }
             }
-            if ["encounters", "turning", "evacuation", "needs"].contains(&rep.stage) {
+            if ["encounters", "turning", "evacuation", "needs", "social"].contains(&rep.stage) {
                 for c in &rep.changes {
                     let Some((k2, rest)) = c.split_once(": ") else { continue };
                     let Some(n) = rest.split_whitespace().next().and_then(|v| v.parse::<i64>().ok()) else { continue };
                     *tot.entry(k2.to_string()).or_insert(0) += n;
                 }
             }
+        }
+        if parties.len() as i64 != party_ends + out {
+            *tot.entry("BAD:party_without_one_end".into()).or_insert(0) += 1;
         }
         if tot.get("ev:turned").copied().unwrap_or(0) != counter(&r, "turned") {
             *tot.entry("BAD:turned_count".into()).or_insert(0) += 1;
@@ -235,10 +321,16 @@ fn main() {
     let fx = sim_core::fixture::Fixture::parse(mid.unwrap()).unwrap();
     let mut r2 = Run::new(Snapshot::from_fixture(&fx).unwrap()).unwrap();
     r2.attach_plans(Plans::read(native, "n").unwrap()).unwrap();
-    r2.run_ticks(ticks - half, "needs").unwrap();
+    r2.run_ticks(ticks - half, "social").unwrap();
     let end2 = r2.snapshot().encode("t").unwrap();
     println!("{tot:#?}");
-    for (stage, ms) in [("encounters", enc_ms), ("turning", stage_ms), ("evacuation", evac_ms), ("needs", needs_ms)] {
+    for (stage, ms) in [
+        ("encounters", enc_ms),
+        ("turning", stage_ms),
+        ("evacuation", evac_ms),
+        ("needs", needs_ms),
+        ("social", social_ms),
+    ] {
         let mut sorted = ms.clone();
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
         println!(

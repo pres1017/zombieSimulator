@@ -1,11 +1,12 @@
-"""Phase 3 C5.1 to C5.3: deaths, turning and encounters in Rust (`zsim step --through turning`)
+"""Phase 3 C5.1 to C5.4: deaths, turning and encounters in Rust (`zsim step --through turning`)
 as the command line runs them: patient zero turns in the emergency room at the time the start
 set, is logged as dead (turned) and rises there as one of the undead, those in the hospital see
 it, and those on its floor fight it from the next tick (the encounters stage); a run resumed
 from a save midway is the same. Encounters and the watch: rust/sim-core/tests/encounters.rs. The scenarios (a bite at home, someone ready to put it
 down, locked away, the killed get up, death lets go of a car, a partner and a group, a wound,
 a turn in a car, bites through whole ticks) are Rust tests: rust/sim-core/tests/turning.rs;
-those who got out, hunger, thirst and the 06:00 upkeep: rust/sim-core/tests/needs.rs; crash deaths and injuries: rust/sim-core/tests/traffic.rs.
+those who got out, hunger, thirst and the 06:00 upkeep: rust/sim-core/tests/needs.rs; enclaves, raids, rations, leadership
+and the hourly social stage: rust/sim-core/tests/social.rs; crash deaths and injuries: rust/sim-core/tests/traffic.rs.
 
 Needs the zsim binary (cargo build --release in rust/); skips without it unless ZSIM_REQUIRED=1.
 """
@@ -91,4 +92,22 @@ def test_a_morning_of_needs(zsim, tmp_path):
     step(zsim, tmp_path / "s.zsfx", 11, tmp_path / "two.zsfx", through="needs")
     shutil.copy(tmp_path / "s.native.zsfx", tmp_path / "two.native.zsfx")
     step(zsim, tmp_path / "two.zsfx", 4, tmp_path / "three.zsfx", through="needs")
+    assert same(tmp_path / "one.zsfx", tmp_path / "three.zsfx")
+
+
+def test_an_ordinary_evening_in_company(zsim, tmp_path):
+    """19:30 to 20:30 through the social stage on a day with nothing wrong: the stage runs, the
+    hour of the broadcasts passes with no enclave on the air and no group formed, and a run
+    resumed from a save just before 20:00 is the same."""
+    go(zsim, "start", "--config", "configs/small.yaml", "--set", "run.outbreak=false", "--set", "run.start_hour=19.5",
+       "-o", tmp_path / "s.zsfx", "--native", tmp_path / "s.native.zsfx")
+    out = step(zsim, tmp_path / "s.zsfx", 12, tmp_path / "one.zsfx", quiet=False, through="social")
+    assert "social" in out["stage_s"]
+    kinds = {e["k"] for e in map(json.loads, out["events"])}
+    assert not kinds & {"enclave", "broadcast", "radio_help", "radio_silent", "took_in", "raid_planned"}
+    s = load(tmp_path / "one.zsfx")
+    assert not s.social.groups and not s.social.safe_places
+    step(zsim, tmp_path / "s.zsfx", 5, tmp_path / "two.zsfx", through="social")
+    shutil.copy(tmp_path / "s.native.zsfx", tmp_path / "two.native.zsfx")
+    step(zsim, tmp_path / "two.zsfx", 7, tmp_path / "three.zsfx", through="social")
     assert same(tmp_path / "one.zsfx", tmp_path / "three.zsfx")

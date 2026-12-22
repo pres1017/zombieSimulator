@@ -628,19 +628,10 @@ fn contact_with_anyone_on_the_side() {
     }
 }
 
-/// A hard enclave's sentry with one round left (no reserve) and two strangers walking up to the
-/// gate, warnings made certain: one warning shot, the round spent, the gun empty; nothing for
-/// the second (review of #24: the second warning took the ammunition to -1).
-#[test]
-fn a_sentry_with_one_round() {
-    let (mut snap, native) = start_with(&[
-        "run.start_day_of_week=0",
-        "run.start_hour=10",
-        "watch.every_ticks=1",
-        "watch.ammo_reserve=0",
-        "watch.warn=10",
-        "watch.mistake=0",
-    ]);
+/// A hard enclave (a family's home) with its leader on guard, and two strangers walking up to it.
+/// The start, its companion, the guard, the enclave and the strangers.
+fn hard_gate(sets: &[&str]) -> (Snapshot, Vec<u8>, usize, i64, Vec<usize>) {
+    let (mut snap, native) = start_with(sets);
     // alerted households form family groups; then the dead are gone
     let who = adults_at_home(&snap, 600);
     for &p in who.iter().take(300).step_by(3) {
@@ -710,6 +701,22 @@ fn a_sentry_with_one_round() {
         sim.H.moving.data[q] = true;
     }
     sim._pidx = None;
+    (s, native, l, gid, strangers)
+}
+
+/// A hard enclave's sentry with one round left (no reserve) and two strangers walking up to the
+/// gate, warnings made certain: one warning shot, the round spent, the gun empty; nothing for
+/// the second (review of #24: the second warning took the ammunition to -1).
+#[test]
+fn a_sentry_with_one_round() {
+    let (s, native, l, ..) = hard_gate(&[
+        "run.start_day_of_week=0",
+        "run.start_hour=10",
+        "watch.every_ticks=1",
+        "watch.ammo_reserve=0",
+        "watch.warn=10",
+        "watch.mistake=0",
+    ]);
     let mut r = attached(s, &native);
     let rep = r.encounters_alone().unwrap();
     consistent(&r);
@@ -720,6 +727,57 @@ fn a_sentry_with_one_round() {
     assert_eq!(r.sim().H.ammo.data[l], 0);
     assert_eq!(counter(&r, "rounds_people"), 1);
     assert_eq!(r.sim().noises.iter().filter(|n| n.4 == l as i64).count(), 1, "a shot from an empty gun");
+}
+
+/// The sentry shoots to kill, and the first stranger is the last of a group listed before the
+/// enclave: their group ends with them, and it is still the enclave's own who think of it, and
+/// the enclave whose gate the next one is at.
+#[test]
+fn a_stranger_who_was_the_last_of_theirs() {
+    let (s0, native, l, gid, strangers) = hard_gate(&[
+        "run.start_day_of_week=0",
+        "run.start_hour=10",
+        "watch.every_ticks=1",
+        "watch.ammo_reserve=0",
+        "watch.warn=-9",
+        "watch.mistake=0",
+    ]);
+    let mut died = 0;
+    for k in 0..40 {
+        let mut s = s0.clone();
+        let mut dice = sim_core::rng::Generator::from_state(s.sim.rng.into());
+        (0..k).for_each(|_| {
+            dice.random();
+        });
+        s.sim.rng = dice.state().into();
+        s.sim.H.ammo.data[l] = 60;
+        let own = s.sim.social.groups.0.iter().find(|x| x.0 == gid).unwrap().clone();
+        let mut last = own.1.clone();
+        (last.gid, last.leader, last.kind) = (9999, strangers[0] as i64, "band".into());
+        last.members = vec![strangers[0] as i64];
+        last.base_b = -1;
+        for g in &mut s.sim.H.group.data {
+            if i64::from(*g) != gid {
+                *g = -1;
+            }
+        }
+        s.sim.H.group.data[strangers[0]] = 9999;
+        let members = own.1.members.clone();
+        let friend = members.iter().map(|&m| m as usize).find(|&m| m != l).expect("someone else in the family");
+        s.sim.H.compassion.data[friend] = 9.0;
+        s.sim.social.groups.0 = vec![(9999, last), own];
+        let mut r = attached(s, &native);
+        let before = r.trust(friend, l);
+        let rep = r.encounters_alone().unwrap();
+        let shot = events(&[rep], "shot_stranger");
+        assert!(shot.iter().all(|e| e["g"].as_i64() == Some(gid)), "{shot:?}");
+        if !r.sim().H.alive.data[strangers[0]] {
+            died += 1;
+            assert!(r.sim().social.groups.0.iter().all(|x| x.0 == gid));
+            assert!(r.trust(friend, l) < before, "nobody at home minded");
+        }
+    }
+    assert!(died > 0, "never killed one");
 }
 
 // ------------------------------------------------------------------ C5.3: the door

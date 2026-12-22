@@ -327,7 +327,7 @@ pub(super) fn ftf(v: f32) -> f64 {
     f64::from(v)
 }
 
-fn cell(r: &Run, x: f64, y: f64) -> usize {
+pub(super) fn cell(r: &Run, x: f64, y: f64) -> usize {
     super::field::cell_of(&r.snap.sim.sound, x, y)
 }
 
@@ -335,11 +335,11 @@ fn z_near(r: &Run, c: usize) -> i64 {
     super::z_near(&r.snap.sim).data[c] as i64
 }
 
-fn z_far(r: &Run, c: usize) -> i64 {
+pub(super) fn z_far(r: &Run, c: usize) -> i64 {
     super::z_far(&r.snap.sim).data[c] as i64
 }
 
-fn days_elapsed(r: &Run) -> f64 {
+pub(super) fn days_elapsed(r: &Run) -> f64 {
     r.snap.sim.tick as f64 / r.snap.sim.ticks_per_day as f64
 }
 
@@ -458,16 +458,16 @@ impl World {
         r.snap.sim._shun.0.sort_by_key(|x| x.0);
     }
 
-    fn known<'a>(&self, r: &'a Run, i: usize) -> &'a [i64] {
+    pub(super) fn known<'a>(&self, r: &'a Run, i: usize) -> &'a [i64] {
         self.known_ix.get(&(i as i64)).map_or(&[], |&k| r.snap.sim.H.known.0[k].1 .0.as_slice())
     }
 
-    fn people_in(&self, b: i32) -> Vec<usize> {
+    pub(super) fn people_in(&self, b: i32) -> Vec<usize> {
         self.in_b.get(&b).cloned().unwrap_or_default()
     }
 
     /// `Sim.people_in(b)` as it stands now (rare callers: a scan)
-    fn people_in_now(&self, r: &Run, b: i32) -> Vec<usize> {
+    pub(super) fn people_in_now(&self, r: &Run, b: i32) -> Vec<usize> {
         let h = &r.snap.sim.H;
         (0..h.n as usize).filter(|&p| h.alive.data[p] && h.b.data[p] == b && h.mode.data[p] == M_INSIDE).collect()
     }
@@ -527,8 +527,11 @@ pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     let tick = r.snap.sim.tick;
     let ids: Vec<usize> = {
         let h = &r.snap.sim.H;
+        // whoever has their back to a broken door stays there till their time is up (`hold_door`)
+        let holding: Vec<(i64, i64)> = r.snap.sim.door_holders.0.iter().map(|(b, x)| (*b, x.0)).collect();
         let due = |p: usize| {
             h.alive.data[p]
+                && !holding.contains(&(i64::from(h.b.data[p]), p as i64))
                 && h.aware.data[p]
                 && !h.dependent.data[p]
                 && h.mode.data[p] != M_ESCAPED
@@ -1544,6 +1547,10 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
             );
         } else {
             add(A_WAIT_CAR, 3.0, 0.0, Tgt::None);
+            // a night locked in a car somebody left (`social::car_shelter`): out of it by day
+            if s.V.state.data[v] == V_ABANDONED && !c.night && c.near == 0 {
+                add(A_ABANDON_CAR, 6.0, 0.5, Tgt::None);
+            }
             // a jam that creeps along never counts as stuck, but nobody sits in one until they die of thirst
             if thirst > 0.75 {
                 add(A_ABANDON_CAR, 0.4 + thirst * 4.0, (2.0 - thirst).max(0.0), Tgt::None);
@@ -1950,7 +1957,7 @@ fn stronghold_of(r: &Run, i: usize) -> i32 {
 
 /// `Sim.best_safe_place`: the most appealing enclave they have heard of (groups' enclaves are
 /// C4d.2, but places already named in the save are read), or the island cabin by boat.
-fn best_safe_place(r: &Run, w: &mut World, i: usize) -> (i32, f64) {
+pub(super) fn best_safe_place(r: &Run, w: &mut World, i: usize) -> (i32, f64) {
     let s = &r.snap.sim;
     let h = &s.H;
     let wb = &s.world.b;
@@ -2100,13 +2107,13 @@ pub(super) fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds:
 
 /// How far a resident can tell, from where they stand, how crowded a place is and whether the
 /// dead are about it (the neighbourhood they search on foot).
-const SEE_M: f64 = 900.0;
+pub(super) const SEE_M: f64 = 900.0;
 
 /// What anyone would expect to find at `b` (food, water or chronic medicine), from what kind of
 /// place it is: a shop's or pharmacy's usual shelves (as the map stocked them), a household's
 /// ordinary pantry (more in the country), water by a well, a lake or a running tap. Never the
 /// actual stock, which is learned by going there.
-fn expected_stock(r: &Run, b: usize, water: bool, meds: bool) -> f64 {
+pub(super) fn expected_stock(r: &Run, b: usize, water: bool, meds: bool) -> f64 {
     let s = &r.snap.sim;
     let wb = &s.world.b;
     let sup = &s.supplies;
@@ -2243,7 +2250,7 @@ fn find_people(r: &Run, w: &mut World, i: usize) -> i32 {
 }
 
 /// `Sim.rural_target`: a country place they know; chimney smoke by day; else a remote farm.
-fn rural_target(r: &mut Run, w: &mut World, g: &mut Generator, i: usize) -> Result<i32> {
+pub(super) fn rural_target(r: &mut Run, w: &mut World, g: &mut Generator, i: usize) -> Result<i32> {
     let refused = w.refused(i);
     let known = w.known_places(r, i);
     let found = {
@@ -2329,11 +2336,15 @@ fn rural_target(r: &mut Run, w: &mut World, g: &mut Generator, i: usize) -> Resu
 
 /// `Social.learn`: a place they now know of.
 pub(super) fn learn(r: &mut Run, w: &mut World, i: usize, b: i64, via: &str) {
-    if b == i64::from(r.snap.sim.H.home.data[i]) {
-        return;
+    if learn_quiet(r, w, i, b) {
+        r.log(Ev::new("learn").i("a", i as i64).i("bld", b).s("via", via));
     }
-    if w.known(r, i).contains(&b) {
-        return;
+}
+
+/// [`learn`] without the line in the log; whether it was news to them.
+pub(super) fn learn_quiet(r: &mut Run, w: &mut World, i: usize, b: i64) -> bool {
+    if b == i64::from(r.snap.sim.H.home.data[i]) || w.known(r, i).contains(&b) {
+        return false;
     }
     let known = &mut r.snap.sim.H.known.0;
     match w.known_ix.get(&(i as i64)) {
@@ -2348,7 +2359,7 @@ pub(super) fn learn(r: &mut Run, w: &mut World, i: usize, b: i64, via: &str) {
             known.push((i as i64, crate::state::codec::Set(vec![b])));
         }
     }
-    r.log(Ev::new("learn").i("a", i as i64).i("bld", b).s("via", via));
+    true
 }
 
 /// `Sim.walk_speed`
@@ -2408,7 +2419,7 @@ pub(super) enum Dest {
 /// `Actions.travel`, up to the start of the trip: the trip itself is the movement stage's. A
 /// way out past the dead is a fight at the door ([`door_fight`]).
 #[allow(clippy::too_many_arguments)]
-fn travel(
+pub(super) fn travel(
     r: &mut Run,
     w: &mut World,
     g: &mut Generator,
@@ -2660,7 +2671,7 @@ fn set_out(r: &mut Run, i: usize, party: &[usize], dest_b: i32, tx: f64, ty: f64
 }
 
 /// `Sim.nearest_shelter`
-fn nearest_shelter(r: &Run, w: &mut World, i: usize, away: bool) -> Result<i32> {
+pub(super) fn nearest_shelter(r: &Run, w: &mut World, i: usize, away: bool) -> Result<i32> {
     let s = &r.snap.sim;
     let h = &s.H;
     let wb = &s.world.b;
@@ -2798,7 +2809,15 @@ fn family_meeting_point(r: &Run, i: usize) -> i32 {
 }
 
 /// `Actions.start` for the actions ported here.
-fn start(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, a: i8, tgt: i32, t: &mut Tally) -> Result<()> {
+pub(super) fn start(
+    r: &mut Run,
+    w: &mut World,
+    g: &mut Generator,
+    i: usize,
+    a: i8,
+    tgt: i32,
+    t: &mut Tally,
+) -> Result<()> {
     let tick = r.snap.sim.tick;
     let prev = r.snap.sim.H.action.data[i];
     {
@@ -3214,7 +3233,7 @@ pub(super) fn move_inside(r: &mut Run, g: &mut Generator, i: usize, b: i32, floo
     Ok(())
 }
 
-type Group = crate::state::generated::Group;
+pub(super) type Group = crate::state::generated::Group;
 
 /// The group `i` is in, if any.
 pub(super) fn group_of<'a>(r: &'a Run, w: &World, i: usize) -> Option<&'a Group> {
@@ -3226,7 +3245,7 @@ pub(super) fn group_of<'a>(r: &'a Run, w: &World, i: usize) -> Option<&'a Group>
 }
 
 impl World {
-    fn reindex_groups(&mut self, r: &Run) {
+    pub(super) fn reindex_groups(&mut self, r: &Run) {
         self.gix = r.snap.sim.social.groups.0.iter().enumerate().map(|(k, (g, _))| (*g, k)).collect();
     }
 }
@@ -3236,7 +3255,8 @@ pub(super) fn trust(r: &Run, w: &World, i: usize, j: usize) -> Result<f64> {
     let rows = &r.snap.sim.social.trust.rows.0;
     let row = match w.trust_ix.get(&(i as i64)) {
         Some(&k) => Some(&rows[k]),
-        None => rows.iter().find(|(p, _)| *p == i as i64),
+        // (rows are only ever appended: one not in the index is one of those added since)
+        None => rows[w.trust_ix.len().min(rows.len())..].iter().find(|(p, _)| *p == i as i64),
     };
     if let Some((_, (js, vs))) = row {
         if let Ok(k) = js.0.binary_search(&(j as i32)) {
@@ -3246,7 +3266,7 @@ pub(super) fn trust(r: &Run, w: &World, i: usize, j: usize) -> Result<f64> {
     super::undead::base_trust(r, i as i64, j as i64)
 }
 
-fn youth(age: i16) -> f64 {
+pub(super) fn youth(age: i16) -> f64 {
     if age < 16 {
         6.0
     } else if age < 18 {
@@ -3260,6 +3280,18 @@ fn youth(age: i16) -> f64 {
 
 /// `Social.leave`
 pub(super) fn leave_group(r: &mut Run, w: &mut World, i: usize, quiet: bool, why: &str) -> Result<()> {
+    leave_group_g(r, w, None, i, quiet, why)
+}
+
+/// [`leave_group`]; `g`, when a leader has died: the dice for who takes over (`rule::succession`).
+pub(super) fn leave_group_g(
+    r: &mut Run,
+    w: &mut World,
+    g: Option<&mut Generator>,
+    i: usize,
+    quiet: bool,
+    why: &str,
+) -> Result<()> {
     let gid = i64::from(r.snap.sim.H.group.data[i]);
     if gid < 0 {
         return Ok(());
@@ -3282,7 +3314,7 @@ pub(super) fn leave_group(r: &mut Run, w: &mut World, i: usize, quiet: bool, why
         r.log(Ev::new("group_leave").i("g", gid).i("a", i as i64).i("leader", leader).s("why", why));
     }
     if leader == i as i64 {
-        pick_leader(r, w, gid)?;
+        pick_leader(r, w, g, gid)?;
     }
     let k = w.gix.get(&gid).copied();
     if let Some(k) = k {
@@ -3293,8 +3325,9 @@ pub(super) fn leave_group(r: &mut Run, w: &mut World, i: usize, quiet: bool, why
     Ok(())
 }
 
-/// `Social.pick_leader` (the rule system, for enclaves, is C4d.2)
-fn pick_leader(r: &mut Run, w: &mut World, gid: i64) -> Result<()> {
+/// `Social.pick_leader`: who leads now. A leader's death with two near-equal heirs is contested
+/// (`rule::succession`). `Run::hush_leaders`: who minds the place is not news.
+fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) -> Result<()> {
     let k = w.gix[&gid];
     let members = r.snap.sim.social.groups.0[k].1.members.clone();
     let old = r.snap.sim.social.groups.0[k].1.leader;
@@ -3309,7 +3342,7 @@ fn pick_leader(r: &mut Run, w: &mut World, gid: i64) -> Result<()> {
         dissolve(r, w, gid);
         return Ok(());
     }
-    let mut best: Option<(usize, f64)> = None;
+    let mut scores: Vec<(usize, f64)> = vec![];
     for &m in &alive {
         let mut tsum = 0.0;
         for &o in &alive {
@@ -3322,18 +3355,24 @@ fn pick_leader(r: &mut Run, w: &mut World, gid: i64) -> Result<()> {
             + if h.job.data[m] == 5 { 1.5 } else { 0.0 }
             + tsum / (alive.len().max(2) - 1) as f64 * 0.3
             - youth(h.age.data[m]);
-        if best.is_none_or(|(_, v)| sc > v) {
-            best = Some((m, sc));
+        scores.push((m, sc));
+    }
+    let hush = r.hush_leaders;
+    let mut new = first_max(&scores);
+    let mut said = false;
+    if let Some(g) = g {
+        if !hush && old >= 0 && !r.snap.sim.H.alive.data[old as usize] {
+            (new, said) = super::rule::succession(r, w, g, gid, old as usize, &scores, new)?;
         }
     }
-    let new = best.unwrap().0;
+    let k = w.gix[&gid];
     r.snap.sim.social.groups.0[k].1.leader = new as i64;
     let h = &mut r.snap.sim.H;
     if h.action.data[new] == A_FOLLOW {
         h.action.data[new] = A_STAY;
     }
     h.decide_now.data[new] = true;
-    if new as i64 != old {
+    if new as i64 != old && !hush && !said {
         let mut ev = Ev::new("new_leader").i("g", gid).i("a", new as i64).i("old", old);
         if old >= 0 {
             ev = ev.s("why", if r.snap.sim.H.alive.data[old as usize] { "left" } else { "died" });
@@ -3346,9 +3385,27 @@ fn pick_leader(r: &mut Run, w: &mut World, gid: i64) -> Result<()> {
     Ok(())
 }
 
-/// `Social.dissolve` (family and band groups: no raid to end, no enclave to close)
+/// The first of the best (`max` with a key).
+pub(super) fn first_max(xs: &[(usize, f64)]) -> usize {
+    let mut best = xs[0];
+    for &x in &xs[1..] {
+        if x.1 > best.1 {
+            best = x;
+        }
+    }
+    best.0
+}
+
+/// `Social.dissolve`: a raid still out ends with it; an enclave's place is nobody's.
 pub(super) fn dissolve(r: &mut Run, w: &mut World, gid: i64) {
+    super::raids::fell_apart(r, w, gid);
     let Some(&k) = w.gix.get(&gid) else { return };
+    let base = r.snap.sim.social.groups.0[k].1.base_b;
+    let places = &mut r.snap.sim.social.safe_places.0;
+    if let Some(j) = places.iter().position(|(b, p)| *b == base && p.gid == gid) {
+        places.remove(j);
+        w.safe_places.remove(&base);
+    }
     let members = std::mem::take(&mut r.snap.sim.social.groups.0[k].1.members);
     for m in members {
         let m = m as usize;
@@ -3374,7 +3431,7 @@ pub(super) fn join_group(r: &mut Run, w: &mut World, gid: i64, i: usize) -> Resu
     Ok(())
 }
 
-fn join_quiet(r: &mut Run, w: &mut World, gid: i64, i: usize) -> Result<()> {
+pub(super) fn join_quiet(r: &mut Run, w: &mut World, gid: i64, i: usize) -> Result<()> {
     let tick = r.snap.sim.tick;
     let old = i64::from(r.snap.sim.H.group.data[i]);
     if old == gid {
@@ -3407,10 +3464,26 @@ pub(super) fn form_group(
     members: &[usize],
     base_b: i64,
 ) -> Result<i64> {
+    form_group_x(r, w, kind, leader, members, base_b, "", "")
+}
+
+/// [`form_group`] with a name, and `what` it is in the log.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn form_group_x(
+    r: &mut Run,
+    w: &mut World,
+    kind: &str,
+    leader: usize,
+    members: &[usize],
+    base_b: i64,
+    name: &str,
+    what: &str,
+) -> Result<i64> {
     let tick = r.snap.sim.tick;
     let gid = r.snap.sim.social.next_gid;
     r.snap.sim.social.next_gid += 1;
-    let grp = super::emit::new_group(gid, kind, leader as i64, base_b, tick);
+    let mut grp = super::emit::new_group(gid, kind, leader as i64, base_b, tick);
+    grp.name = name.into();
     r.snap.sim.social.groups.0.push((gid, grp));
     w.reindex_groups(r);
     for m in std::iter::once(leader).chain(members.iter().copied().filter(|&m| m != leader)) {
@@ -3425,6 +3498,9 @@ pub(super) fn form_group(
         .raw("members", format!("[{}]", members.join(",")));
     if base_b >= 0 {
         ev = ev.i("bld", base_b);
+    }
+    if !what.is_empty() {
+        ev = ev.s("what", what);
     }
     r.log(ev);
     Ok(gid)
@@ -3495,6 +3571,10 @@ fn help(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally) 
         if r.snap.sim.H.b.data[v] == b {
             r.snap.sim.H.floor.data[v] = fl;
         }
+    }
+    // someone came: the calls for help from here were heard
+    if let Some(u) = &mut r.snap.sim._unanswered {
+        u.0.retain(|(k, _)| *k != i64::from(b));
     }
     let people: Vec<String> = vuln.iter().map(|v| v.to_string()).collect();
     r.log(
@@ -4097,11 +4177,29 @@ fn food_run(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, src: i32, t
         }
     }
     let left = if what == "water" { water_days } else { food_days };
-    open_errand(r, w, g, i, what, b, src, &ppl, left, t)?;
+    open_errand(r, w, g, i, what, b, src, &ppl, left, None, t)?;
     Ok(true)
 }
 
-/// `Intents.open` for a food or water run.
+/// `Intents.open` for a runner sent to trade: `offer` (what, how much) with enclave `partner`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn open_trade(
+    r: &mut Run,
+    w: &mut World,
+    g: &mut Generator,
+    p: usize,
+    base: i32,
+    to: i32,
+    for_people: &[usize],
+    left: f64,
+    offer: Option<(String, f64)>,
+    partner: i64,
+) -> Result<()> {
+    let mut t = Tally::default();
+    open_errand(r, w, g, p, "trade", base, to, for_people, left, Some((offer, partner)), &mut t)
+}
+
+/// `Intents.open` for a food or water run, or a trade.
 #[allow(clippy::too_many_arguments)]
 fn open_errand(
     r: &mut Run,
@@ -4113,9 +4211,11 @@ fn open_errand(
     src: i32,
     for_people: &[usize],
     left: f64,
+    trade: Option<(Option<(String, f64)>, i64)>,
     t: &mut Tally,
 ) -> Result<()> {
     let tick = r.snap.sim.tick;
+    let (offer, partner) = trade.unwrap_or((None, -1));
     let sent_by = match group_of(r, w, p) {
         Some(gr)
             if gr.leader != p as i64
@@ -4145,8 +4245,8 @@ fn open_errand(
         got: 0.0,
         tries: 0,
         detours: 0,
-        offer: None,
-        partner: -1,
+        offer: offer.clone(),
+        partner,
         walk: false,
         why: None,
         about: None,
@@ -4185,6 +4285,9 @@ fn open_errand(
         ev = ev.i("sent_by", sent_by);
     }
     ev = ev.f("days_left", crate::init::py::py_round(left, 1));
+    if let Some((kind, amount)) = &offer {
+        ev = ev.raw("offer", serde_json::json!([kind, amount]).to_string());
+    }
     r.log(ev);
     let h = &mut r.snap.sim.H;
     h.action.data[p] = A_ERRAND;

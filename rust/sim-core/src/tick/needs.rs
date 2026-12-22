@@ -736,7 +736,13 @@ fn daily(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally) -
     lived_through(r, g, t);
     radio_pairs(r);
     r.snap.sim.help_calls.retain(|c| tick - c.tick < tpd);
-    r.defer_note("needs.social_daily", 1, "enclaves, rations and couples come with the social stage (C5.4)");
+    // the enclaves' day (`Social.daily`), and a fresh context for whatever dies after it: groups
+    // have formed, split and ended
+    let mut st = super::social::Tally::default();
+    super::enclave::daily(r, g, &mut st)?;
+    r.stage_deferred.extend(st.changes());
+    *w = None;
+    r.defer_note("needs.mood_daily", 1, "couples and settled strain come with the second half of C5.4");
     Ok(())
 }
 

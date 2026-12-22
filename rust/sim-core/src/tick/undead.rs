@@ -1730,26 +1730,32 @@ pub(crate) fn trust_adjust(r: &mut Run, i: i64, j: i64, delta: f64, why: &str) -
     trust_adjust_x(r, i, j, delta, why, false)
 }
 
+/// `Social.get(i, j)`, with the run's own index of the rows (kept up as rows are added).
+pub(crate) fn trust_of(r: &mut Run, i: i64, j: i64) -> Result<f64> {
+    let rows = &r.snap.sim.social.trust.rows.0;
+    if r.trust_ix.len() != rows.len() {
+        r.trust_ix = rows.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect();
+    }
+    if let Some(&k) = r.trust_ix.get(&i) {
+        let (js, vs) = &rows[k].1;
+        if let Ok(k) = js.0.binary_search(&(j as i32)) {
+            return Ok(vs.0[k]);
+        }
+    }
+    base_trust(r, i, j)
+}
+
 /// [`trust_adjust`]; `quiet`: no "trust" event (another event already says it).
 pub(crate) fn trust_adjust_x(r: &mut Run, i: i64, j: i64, delta: f64, why: &str, quiet: bool) -> Result<()> {
     if i == j {
         return Ok(());
     }
-    let old = {
-        let rows = &r.snap.sim.social.trust.rows.0;
-        match rows.iter().find(|(k, _)| *k == i) {
-            Some((_, (js, vs))) => match js.0.binary_search(&(j as i32)) {
-                Ok(k) => vs.0[k],
-                Err(_) => base_trust(r, i, j)?,
-            },
-            None => base_trust(r, i, j)?,
-        }
-    };
+    let old = trust_of(r, i, j)?;
     let rate = f64::from(r.snap.sim.H.trust_rate.data[i as usize]);
     let new = (old + delta * rate).clamp(0.0, 10.0);
     {
         let t = &mut r.snap.sim.social.trust;
-        let at = match t.rows.0.iter().position(|(k, _)| *k == i) {
+        let at = match r.trust_ix.get(&i).copied() {
             Some(at) => at,
             None => {
                 t.rows.0.push((i, (crate::state::codec::PyArr(vec![]), crate::state::codec::PyArr(vec![]))));
@@ -1771,8 +1777,12 @@ pub(crate) fn trust_adjust_x(r: &mut Run, i: i64, j: i64, delta: f64, why: &str,
         // how far it has fallen from where it stood before it started falling (social._drops)
         let drops = r.snap.sim.social._drops.get_or_insert_with(|| crate::state::codec::Dict(vec![]));
         let k = (i, j);
-        let peak = match drops.0.iter_mut().find(|(kk, _)| *kk == k) {
-            Some(e) => {
+        if r.drops_ix.len() != drops.0.len() {
+            r.drops_ix = drops.0.iter().enumerate().map(|(at, (kk, _))| (*kk, at)).collect();
+        }
+        let peak = match r.drops_ix.get(&k) {
+            Some(&at) => {
+                let e = &mut drops.0[at];
                 e.1 = e.1.max(old);
                 e.1
             }
@@ -1792,16 +1802,7 @@ pub(crate) fn trust_adjust_x(r: &mut Run, i: i64, j: i64, delta: f64, why: &str,
     let bonded = r.snap.sim.social.bonds.0.iter().find(|(k, _)| *k == i).is_some_and(|(_, s)| s.0.contains(&j));
     let hh_diff = r.snap.sim.H.hh.data[i as usize] != r.snap.sim.H.hh.data[j as usize];
     if new >= 7.0 && 7.0 > old && !bonded && hh_diff {
-        let back = {
-            let rows = &r.snap.sim.social.trust.rows.0;
-            match rows.iter().find(|(k, _)| *k == j) {
-                Some((_, (js, vs))) => match js.0.binary_search(&(i as i32)) {
-                    Ok(k) => vs.0[k],
-                    Err(_) => base_trust(r, j, i)?,
-                },
-                None => base_trust(r, j, i)?,
-            }
-        };
+        let back = trust_of(r, j, i)?;
         if back >= 6.0 {
             for (a, bb) in [(i, j), (j, i)] {
                 let bonds = &mut r.snap.sim.social.bonds.0;

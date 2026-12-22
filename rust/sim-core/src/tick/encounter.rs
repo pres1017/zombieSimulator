@@ -161,7 +161,7 @@ pub(crate) fn fired(r: &mut Run, kind: &str, n: i64) {
     counter_add(r, &format!("rounds_{kind}"), n);
 }
 
-fn noise(r: &mut Run, what: &str, x: f64, y: f64, b: i64, who: i64) -> Result<()> {
+pub(crate) fn noise(r: &mut Run, what: &str, x: f64, y: f64, b: i64, who: i64) -> Result<()> {
     let (rr, loud) = r.cfg.pair(&format!("sound.{what}"))?;
     let kind = emit::snd(r, what);
     field::emit(&mut r.snap.sim.sound, x, y, rr, loud, kind, b);

@@ -989,6 +989,8 @@ def new_sentence(e: dict, nm, gz) -> str | None:
             return f"At {at}, {nm(other)} trades: {e.get('food')} days of food for {TRADE_OFFER.get(e.get('offer'), 'what was offered')}."
         if o == "turned_down":
             return f"At {at}, {nm(other)} won't trade with {nm(e['a'])}."
+        if o == "no_room":
+            return f"At {at}, {nm(other)} would trade, but {nm(e['a'])} can't carry any more and keeps what they brought."
         if o == "robbed":
             return f"At {at}, {nm(other)}'s people take what {nm(e['a'])} brought and send them away with nothing."
         return f"Nobody at {at} to trade with."

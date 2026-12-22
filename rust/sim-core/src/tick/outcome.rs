@@ -450,7 +450,7 @@ pub(crate) fn kill(
         if w.is_none() {
             *w = Some(World::new(r)?);
         }
-        decide::leave_group(r, w.as_mut().unwrap(), p, true, "")?;
+        decide::leave_group_g(r, w.as_mut().unwrap(), Some(g), p, true, "")?;
     }
     intents_on_death(r, p, news)?;
     mood_on_death(r, p, news)?;
