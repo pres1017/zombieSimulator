@@ -708,11 +708,21 @@ fn gridlock(r: &mut Run, ix: &mut Ix, dt: f64, t: &mut Tally) {
             continue;
         };
         let ring = &way[k..];
+        // (a turn is a car through each junction of the ring: it counts in the road's flow)
+        let flows = |r: &Run, e: i64| {
+            let s = &r.snap.sim;
+            let lanes = i32::from(s.world.e_lanes.data[e as usize]);
+            s.traffic.flow_used.data[e as usize] < FLOW_PER_LANE_TICK * lanes
+        };
         let mut turns = 0;
-        while turns < TURNS && ring.iter().all(|&e| next(r, ix, e) == ahead.get(&e).copied()) {
+        while turns < TURNS
+            && ring.iter().all(|&e| flows(r, e))
+            && ring.iter().all(|&e| next(r, ix, e) == ahead.get(&e).copied())
+        {
             let fronts: Vec<(usize, i64)> =
                 ring.iter().map(|&e| (ix.q(r, e).pop_front().expect("a full road") as usize, ahead[&e])).collect();
             for &e in ring {
+                r.snap.sim.traffic.flow_used.data[e as usize] += 1;
                 let cars: Vec<usize> = ix.q(r, e).iter().map(|&v| v as usize).collect();
                 let mut room = ftf(r.snap.sim.world.e_len.data[e as usize]);
                 for v in cars {
@@ -769,7 +779,7 @@ fn go_round(r: &mut Run, ix: &Ix, v: usize, t: &mut Tally) -> Result<bool> {
 /// knows of the dead decides about the car themselves (`A_ABANDON_CAR`); nobody else ever would,
 /// and one dead engine then shut its road for good, with the drivers behind it at the wheel for
 /// days. (A jam alone clears by itself, and nobody walks away from it.)
-fn going_nowhere(r: &Run, ix: &mut Ix, v: usize) -> bool {
+fn going_nowhere(r: &Run, ix: &Ix, v: usize) -> bool {
     let s = &r.snap.sim;
     if s.V.state.data[v] != V_MOVING {
         return false;
@@ -777,12 +787,10 @@ fn going_nowhere(r: &Run, ix: &mut Ix, v: usize) -> bool {
     let behind_a_wreck = || {
         s.V.stuck.data[v] >= GIVE_UP
             && s.V.dest_exit.data[v] < 0
-            && s.V
+            && ix
                 .route
-                .0
-                .iter()
-                .find(|x| x.0 == v as i64)
-                .and_then(|x| x.1.front())
+                .get(&(v as i64))
+                .and_then(|&k| s.V.route.0[k].1.front())
                 .is_some_and(|&e| s.traffic.blocked.data[e as usize])
     };
     if !dry(r, v) && !behind_a_wreck() {

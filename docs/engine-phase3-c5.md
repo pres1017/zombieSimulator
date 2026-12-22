@@ -305,7 +305,7 @@ The first run of several whole days showed faults no shorter run could:
 | Fault | Now |
 |---|---|
 | A car out of fuel stopped in its lane (C4e.2) and nobody unaware ever gets out: one empty tank shut a road for good, the drivers behind it at the wheel for days | An ordinary driver who parks below a quarter of a tank has filled up, while a gas station has power. A breakdown pushes the car onto the shoulder and the party goes on on foot. Those who know of the dead still decide for themselves |
-| Full roads in a ring, each front car waiting for the next road (Navarro: 38 roads, 4,660 cars behind them the next morning) | The front cars of the ring move on together, at most 30 a tick, until one wants out of it. Capacities and flow are unchanged |
+| Full roads in a ring, each front car waiting for the next road (Navarro: 38 roads, 4,660 cars behind them the next morning) | The front cars of the ring move on together, at most 30 a tick, until one wants out of it; each counts in its road's flow and stops at its limit. Capacities and flow limits are unchanged |
 | An ordinary driver behind a wreck waited for good | They go round it; with no way round, after two hours they walk |
 | Someone who stepped out to a spot on the road kept their last trip's target, looked as if still travelling, and was never fetched in | The target is cleared |
 | An ordinary walk home with no way on foot (water) ended in the street for good | Someone gives them a lift |
@@ -317,7 +317,9 @@ deadlock is left: every queue leads to a road with room. A road takes only as ma
 the next has room for when its turn comes, so a 100 m block (13 cars) passes a few cars every five
 minutes where a lane should pass hundreds an hour, and roads with low ids wait on those with high
 ones where they merge. This is the short-link item of the end-of-C audit, which is to compare
-waits by link length before capacity or flow changes; it is not changed here.
+waits by link length before capacity or flow changes; it is not changed here. Agreed on #25: its own
+PR before C5.5, with waits by link length, morning arrivals and the overnight backlog on the same
+outbreak-free Navarro seed before and after.
 
 ### Deliberate differences
 
@@ -326,11 +328,14 @@ waits by link length before capacity or flow changes; it is not changed here.
 | Drivers leaving past the dead | walk to the car untouched | fight or slip out like anyone | the car is outside the same door |
 | `stop_in` | any building in reach, in tree order | the nearest first | no meaning in tree order |
 | Eating and drinking | could pass below nothing | clamped at zero | hunger below zero is a store of meals |
+| Less than a meal in the pack (review of #25) | left uneaten: a share of too little helped nobody | eaten and drunk as far as it goes, with that much relief; the stores make up the rest of one meal, never a second | people died with water in their packs |
+| Care for an old loss (review of #25) | a lost limb was "treated" every morning, with skill and trust for it | credit only when something was done for a wound | nothing was treated |
 | Fuel, breakdowns, gridlock, lunch, lifts | (above) | (above) | ordinary days must run as ordinary days |
 
 ### Checks
 
-- tests/needs.rs (11): a bite carried out, a void trip, sharing (food conserved), short commons,
+- tests/needs.rs (13): a bite carried out, a void trip, sharing (food conserved), a share of too
+  little (against no aid, amounts counted), an old loss is no care, short commons,
   thirst and hunger, stopping in, wounds and a medic, rot and the all clear, the Guard, radio
   batteries, and an ordinary week through every stage (nobody starves or is left in the street or
   in a car overnight, resume from the third day exact).
@@ -340,7 +345,9 @@ waits by link length before capacity or flow changes; it is not changed here.
 - tests/traffic.rs (+4): an ordinary breakdown clears the lane (and an aware one does not),
   filling up, a ring of full roads comes undone, going round a wreck.
 - tests/test_phase3_c5.py (+1, CI): a morning through `needs`, resumed just before 06:00.
-- Negative controls: 17 mutations (stealth off at the door, occupancy kept, the party leaving
+- Negative controls: 23 mutations (six for the review of #25: small shares left in the pack, a second
+  meal from the shelf, sips ignored, the shelf's drink not counted, credit for no care, the ring's
+  flow not counted; and stealth off at the door, occupancy kept, the party leaving
   without its dead leader, a void trip still counting, nobody bitten on the way, no share for
   children, a hoarder sharing, no death of thirst, stopping in near the dead, no necrosis, no
   lunch, the stale target, never pulling over, the passenger left behind, no filling up, no

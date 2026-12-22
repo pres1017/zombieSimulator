@@ -683,8 +683,12 @@ fn a_ring_of_full_roads_comes_undone() {
     }
     s.sim.traffic.active.0.sort_unstable();
     let mut r = attached(s.clone(), &native);
-    let reps = run_checked(&mut r, 24);
-    assert!(change(&reps, "gridlocks") > 0, "no gridlock to undo");
+    let reps = run_checked(&mut r, 1);
+    assert_eq!(change(&reps, "gridlocks"), 1, "no gridlock to undo");
+    // every turn round the ring is a car through each junction, in the road's flow
+    let used = ring.map(|e| r.sim().traffic.flow_used.data[e]);
+    assert!(used[0] > 0 && used.iter().all(|&u| u == used[0]), "the ring's flow: {used:?}");
+    run_checked(&mut r, 23);
     let left: Vec<usize> = cars.iter().copied().filter(|&c| r.sim().V.edge.data[c] >= 0).collect();
     assert!(left.is_empty(), "{} of {} cars still in the ring after two hours", left.len(), cars.len());
     resumes_exactly(&s, &native, 1);

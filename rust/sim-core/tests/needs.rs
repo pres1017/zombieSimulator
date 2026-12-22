@@ -384,6 +384,112 @@ fn short_commons() {
     assert!(st.world.b.food.data.iter().chain(&st.world.b.water.data).all(|&x| x >= 0.0));
 }
 
+/// Too little to go round: one of four has three quarters of a day's food and water, the others
+/// nothing, no stores and no tap. Each gets a sixth of a day and has the good of it at once;
+/// without the aid they get none. With a crumb in the building the meal is topped up, never
+/// eaten twice; and what is eaten and drunk is what is gone.
+#[test]
+fn a_share_of_too_little() {
+    let (snap, native) = start_with(&["run.start_day_of_week=5", "run.start_hour=12", "supplies.enabled=false"]);
+    let hh = snap
+        .sim
+        .H
+        .hh_members
+        .iter()
+        .map(|m| m.iter().map(|&p| p as usize).collect::<Vec<_>>())
+        .find(|m| m.len() >= 4)
+        .expect("a household of four");
+    let (giver, takers) = (hh[0], [hh[1], hh[2], hh[3]]);
+    let run = |aid: bool, stores: f32| {
+        let mut s = snap.clone();
+        let b = (0..s.sim.world.n_b as usize)
+            .find(|&b| s.sim.b_occ.data[b] == 0 && s.sim.world.b.r#type.data[b] == 0)
+            .expect("an empty house");
+        s.sim.util.water_on = false;
+        s.sim.b_near_water.data[b] = false;
+        let wb = &mut s.sim.world.b;
+        (wb.well.data[b], wb.lakeside.data[b]) = (false, false);
+        (wb.food.data[b], wb.water.data[b]) = (stores, stores);
+        for &p in &hh[..4] {
+            let h = &mut s.sim.H;
+            if h.mode.data[p] == 0 {
+                s.sim.b_occ.data[h.b.data[p] as usize] -= 1;
+            }
+            s.sim.b_occ.data[b] += 1;
+            (h.mode.data[p], h.b.data[p], h.group.data[p]) = (0, b as i32, -1);
+            (h.x.data[p], h.y.data[p]) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
+            (h.aware.data[p], h.age.data[p]) = (true, 30);
+            (h.food.data[p], h.water.data[p]) = (0.0, 0.0);
+            (h.hunger.data[p], h.thirst.data[p]) = (1.0, 1.0);
+        }
+        if aid {
+            (s.sim.H.food.data[giver], s.sim.H.water.data[giver]) = (0.75, 0.75);
+        }
+        let mut r = attached(s, &native);
+        r.needs_alone().unwrap();
+        let (h, wb) = (&r.sim().H, &r.sim().world.b);
+        let up = 1.0 / 288.0;
+        let packs = [&h.food.data, &h.water.data].map(|have| hh[..4].iter().map(|&p| have[p]).sum::<f32>());
+        let eaten = hh[..4].iter().map(|&p| 1.0 + up - h.hunger.data[p]).sum::<f32>();
+        (
+            takers.map(|p| (h.hunger.data[p] - up, h.thirst.data[p])),
+            (h.hunger.data[giver] - up, h.thirst.data[giver]),
+            packs,
+            (wb.food.data[b], wb.water.data[b]),
+            eaten,
+        )
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 5e-3;
+    // nobody helps: as hungry and thirsty as before
+    let (t, _, _, _, eaten) = run(false, 0.0);
+    assert!(t.iter().all(|x| near(x.0, 1.0) && near(x.1, 1.0)) && near(eaten, 0.0), "{t:?}");
+    // a sixth of a day each: that much less hunger, two thirds of a drink; the packs are empty
+    let (t, g, packs, _, eaten) = run(true, 0.0);
+    assert!(t.iter().all(|x| near(x.0, 1.0 - 1.0 / 6.0) && near(x.1, 1.0 / 3.0)), "{t:?}");
+    assert!(near(g.0, 0.75) && near(g.1, 0.0), "the giver: {g:?}");
+    assert!(near(packs[0], 0.0) && near(packs[1], 0.0), "left in the packs: {packs:?}");
+    assert!(near(eaten, 0.75), "ate {eaten} of 0.75");
+    // a full pantry tops the share up to one meal: a day's food in all, 0.25 from the shelf
+    let (t, _, packs, left, eaten) = run(true, 10.0);
+    assert!(t.iter().all(|x| near(x.0, 0.75)), "more or less than a meal: {t:?}");
+    assert!(near(eaten, 1.0) && near(packs[0], 0.0) && near(left.0, 9.75), "ate {eaten}, {packs:?}, {left:?}");
+    // the shelf's water first (a full drink each), and the packs keep theirs
+    assert!(near(left.1, 9.0) && near(packs[1], 0.75), "drank {left:?}, {packs:?}");
+    // half a drink each on the shelf: the pack gives the other half at most
+    let (_, _, packs, left, eaten) = run(true, 0.5);
+    assert!(near(left.1, 0.0) && near(packs[1], 0.75 - 0.125 - 3.0 * 0.125), "{packs:?} {left:?}");
+    assert!(near(left.0, 0.25) && near(eaten, 1.0), "ate {eaten}, {left:?}");
+}
+
+/// A limb long gone needs no more care: the morning it comes off counts, the next does not.
+#[test]
+fn an_old_loss_is_no_care() {
+    let (snap, native) = start_with(&[MORNING[0], MORNING[1], "wounds.amputation_death=0"]);
+    let a = family(&snap, 0);
+    let (medic, p) = (a[0], a[1]);
+    let mut s = snap.clone();
+    let h = &mut s.sim.H;
+    for &x in &a {
+        h.medical.data[x] = 0.0;
+    }
+    (h.medical.data[medic], h.aware.data[medic]) = (8.0, true);
+    (h.part.data[p * 6 + 4], h.pstage.data[p * 6 + 4]) = (0.9, 3);
+    h.injury.data[p] = 10.0 * 0.22 * 0.9 + 2.5;
+    let mut r = attached(s, &native);
+    let first = r.needs_alone().unwrap();
+    assert_eq!(events(&[first], "amputation").len(), 1);
+    let after = |r: &Run| (r.sim().H.medical.data[medic], r.sim().last_treated.data[p]);
+    let one = after(&r);
+    assert!(one.0 > 8.0, "no credit for the care given");
+    assert!(r.sim().H.pstage.data[p * 6..p * 6 + 6].iter().all(|&k| k == 0 || k == 4), "other wounds in the setup");
+    edit(&mut r, sated);
+    let next = r.sim().tick + 288;
+    at_tick(&mut r, next);
+    let second = r.needs_alone().unwrap();
+    assert_eq!(after(&r), one, "credited again for a limb long gone");
+    assert!(!second.changes.iter().any(|c| c.starts_with("needs.treated")), "{:?}", second.changes);
+}
+
 /// No food or water at all: thirst kills after three and a half days, hunger after twenty-four,
 /// at the tick each runs out, and the dead are off the building's count.
 #[test]

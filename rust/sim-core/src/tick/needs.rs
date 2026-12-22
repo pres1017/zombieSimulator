@@ -238,7 +238,8 @@ fn eat_drink(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
     let nb = r.snap.sim.world.n_b as usize;
     let meal = MEAL as f32;
     // eat: what they carry first, then the building's stores, short commons shared evenly
-    let mut rest: Vec<(usize, f64)> = vec![];
+    // (who, what the pack gave, what they want from the stores on top)
+    let mut rest: Vec<(usize, f64, f64)> = vec![];
     let mut demand = vec![0.0f64; nb];
     let rations = r.cfg.b_or("scarcity.enabled", false)?;
     for p in 0..n {
@@ -252,35 +253,48 @@ fn eat_drink(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
             h.hunger.data[p] = (h.hunger.data[p] - meal).max(0.0);
             h.thirst.data[p] = 0.0;
             t.fed += 1;
-        } else if r.snap.sim.H.food.data[p] >= meal {
+            continue;
+        }
+        if r.snap.sim.H.food.data[p] >= meal {
             let h = &mut r.snap.sim.H;
             h.food.data[p] -= meal;
             h.hunger.data[p] = (h.hunger.data[p] - meal).max(0.0);
             t.fed += 1;
-        } else if inside(r, p) {
+            continue;
+        }
+        // less than a meal in the pack (a share of too little) is eaten as far as it goes, and
+        // the stores make up the rest of this meal, never a second one (Python left it uneaten)
+        let bite = f64::from(r.snap.sim.H.food.data[p]).max(0.0);
+        if bite > 0.0 {
+            let h = &mut r.snap.sim.H;
+            h.food.data[p] = 0.0;
+            h.hunger.data[p] = (f64::from(h.hunger.data[p]) - bite).max(0.0) as f32;
+        }
+        if inside(r, p) {
             let s = &r.snap.sim;
             let b = s.H.b.data[p];
             // a rationed group takes less from its stores
             let c = &s.scarcity;
             let rationed = rations && c.ration_g.data[p] == s.H.group.data[p] && c.ration_b.data[p] == b;
             let part = if rationed { f64::from(c.ration.data[p]) } else { 1.0 };
-            demand[b as usize] += part * MEAL;
-            rest.push((p, part));
+            let want = (part * MEAL - bite).max(0.0);
+            demand[b as usize] += want;
+            rest.push((p, bite, want));
         } else {
-            t.hungry += 1;
+            *(if bite > MEAL / 2.0 { &mut t.fed } else { &mut t.hungry }) += 1;
         }
     }
     let frac = |have: &[f32], demand: &[f64]| -> Vec<f64> {
         demand.iter().zip(have).map(|(&d, &h)| if d > 0.0 { (f64::from(h) / d).clamp(0.0, 1.0) } else { 0.0 }).collect()
     };
     let fr = frac(&r.snap.sim.world.b.food.data, &demand);
-    for (p, part) in rest {
+    for (p, bite, want) in rest {
         // (at work where nothing is stocked, they bring or buy their lunch)
         let lunch = ordinary(r, p);
         let h = &mut r.snap.sim.H;
         let f = if lunch { 1.0 } else { fr[h.b.data[p] as usize] };
-        h.hunger.data[p] = (f64::from(h.hunger.data[p]) - f * MEAL * part).max(0.0) as f32;
-        *(if f > 0.5 { &mut t.fed } else { &mut t.hungry }) += 1;
+        h.hunger.data[p] = (f64::from(h.hunger.data[p]) - f * want).max(0.0) as f32;
+        *(if bite + f * want > (bite + want) / 2.0 { &mut t.fed } else { &mut t.hungry }) += 1;
     }
     take(&mut r.snap.sim.world.b.food.data, &demand, &fr);
 
@@ -302,9 +316,12 @@ fn eat_drink(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
         }
     }
     let fr = frac(&r.snap.sim.world.b.water.data, &demand);
+    // the part of this drink the stores have given
+    let mut had = vec![0.0f64; n];
     for p in stored {
         let h = &mut r.snap.sim.H;
         let f = fr[h.b.data[p] as usize];
+        had[p] = f;
         h.thirst.data[p] = (f64::from(h.thirst.data[p]) - f * MEAL * 4.0).max(0.0) as f32;
     }
     take(&mut r.snap.sim.world.b.water.data, &demand, &fr);
@@ -313,9 +330,19 @@ fn eat_drink(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
             continue;
         }
         let h = &mut r.snap.sim.H;
-        if h.thirst.data[p] > 0.0 && h.water.data[p] >= meal {
-            h.water.data[p] -= meal;
-            h.thirst.data[p] = 0.0;
+        if h.thirst.data[p] > 0.0 && h.water.data[p] > 0.0 {
+            // a full drink ends the thirst, part of one that part of it (Python left less than a
+            // full drink in the pack). What the stores gave counts towards this drink; if they
+            // gave a full one and it was not enough, the pack gives what the rest is worth
+            let thirst = f64::from(h.thirst.data[p]);
+            let (left, all) = if had[p] < 1.0 {
+                ((1.0 - had[p]) * MEAL, MEAL)
+            } else {
+                (MEAL * thirst.min(1.0), MEAL * thirst.min(1.0))
+            };
+            let sip = f64::from(h.water.data[p]).min(left);
+            h.water.data[p] = (f64::from(h.water.data[p]) - sip) as f32;
+            h.thirst.data[p] = (thirst * (1.0 - sip / all)).max(0.0) as f32;
         }
         t.dry += u64::from(h.thirst.data[p] > 1.0);
     }
@@ -1111,8 +1138,6 @@ fn treat(r: &mut Run, g: &mut Generator, w: &mut Option<World>, medic: usize, p:
     if tick - last < r.snap.sim.ticks_per_day / 4 && !r.snap.sim.H.wound_inf.data[p] {
         return Ok(());
     }
-    r.snap.sim.last_treated.data[p] = tick as i32;
-    t.treated += 1;
     outcome::absorb(r, g, p)?;
     let b = r.snap.sim.H.b.data[medic];
     let (infected, meds) = {
@@ -1137,22 +1162,27 @@ fn treat(r: &mut Run, g: &mut Generator, w: &mut Option<World>, medic: usize, p:
         r.cfg.f_opt("wounds.amputation_death", 0.08)? * if infected && meds { 0.5 } else { 1.5 } * (1.4 - skill / 10.0);
     let mut lost = vec![];
     let mut died = false;
+    // what was done for a wound: a limb long gone, or an infection with no medicine, is no care
+    let mut cared = false;
     for k in 0..6 {
         let i = p * 6 + k;
         let h = &mut r.snap.sim.H;
         match h.pstage.data[i] {
             W_OPEN => {
+                cared = true;
                 h.part.data[i] = (h.part.data[i] - 0.15).max(0.0);
                 if h.part.data[i] <= 0.0 {
                     h.pstage.data[i] = W_OK;
                 }
             }
             W_INFECTED if meds => {
+                cared = true;
                 h.pstage.data[i] = W_OPEN;
                 h.pclock.data[i] = 0.0;
                 h.part.data[i] = (h.part.data[i] - 0.1).max(0.0);
             }
             W_NECROTIC if skill >= able => {
+                cared = true;
                 h.pstage.data[i] = W_LOST;
                 h.part.data[i] = 1.0;
                 h.pclock.data[i] = 0.0;
@@ -1166,6 +1196,11 @@ fn treat(r: &mut Run, g: &mut Generator, w: &mut Option<World>, medic: usize, p:
         }
     }
     outcome::sync_wounds(r, p);
+    if !cared {
+        return Ok(());
+    }
+    r.snap.sim.last_treated.data[p] = tick as i32;
+    t.treated += 1;
     for k in lost {
         counter_add(r, "amputations", 1);
         let ev = Ev::new("amputation").i("a", medic as i64).i("b", p as i64).s("part", PARTS[k]);
