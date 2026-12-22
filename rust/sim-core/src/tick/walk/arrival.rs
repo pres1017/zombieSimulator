@@ -208,12 +208,13 @@ pub(crate) fn vehicle_kg(r: &Run, v: usize) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Home again, a runner tells those there which places had nothing left, so that nobody else walks
-/// there for it.
+/// Home again, a runner tells those there which places were out of what, and since when, so that
+/// nobody else walks there for it.
 fn say_what_was_bare(r: &mut Run, w: &mut World, p: usize, k: usize) {
     let e = &r.snap.sim.intents.of.0[k].1;
-    let Some(dry) = w.dry.get(&(p as i64)) else { return };
-    let bare: Vec<usize> = dry.iter().filter(|x| *x.1 >= e.since).map(|x| *x.0 as usize).collect();
+    let Some(bare) = w.bare.get(&(p as i64)) else { return };
+    let bare: Vec<((i64, i64), i64)> =
+        bare.iter().filter(|x| *x.1 >= e.since && x.0 .1 != decide::TRADE).map(|x| (*x.0, *x.1)).collect();
     let h = &r.snap.sim.H;
     let told: Vec<usize> = e
         .r#for
@@ -223,8 +224,8 @@ fn say_what_was_bare(r: &mut Run, w: &mut World, p: usize, k: usize) {
         .take(30)
         .collect();
     for q in told {
-        for &b in &bare {
-            mark_dry(r, w, q, b);
+        for &((b, what), when) in &bare {
+            bare_since(r, w, q, b, what, when);
         }
     }
 }
@@ -239,8 +240,39 @@ fn scouting(r: &Run, p: usize) -> bool {
     r.snap.sim.intents.of.0.iter().any(|(q, e)| *q == p as i64 && e.what == "scout" && e.stage == "out")
 }
 
-/// `p` found nothing (more) worth taking at `b`: they don't come straight back for it.
-pub(crate) fn mark_dry(r: &mut Run, w: &mut World, p: usize, b: usize) {
+/// `p` found no `what` (more) at `b`.
+pub(crate) fn mark_bare(r: &mut Run, w: &mut World, p: usize, b: usize, what: i64) {
+    let tick = r.snap.sim.tick;
+    bare_since(r, w, p, b as i64, what, tick);
+}
+
+/// `p` knows `b` had no `what` at `when`: they don't go back for it for some days
+/// (`decide::BARE_DAYS`), and for anything else they may.
+fn bare_since(r: &mut Run, w: &mut World, p: usize, b: i64, what: i64, when: i64) {
+    let old = r.snap.sim.tick - crate::tick::enclave::BARE_DAYS * r.snap.sim.ticks_per_day;
+    let m = w.bare.entry(p as i64).or_default();
+    m.retain(|_, t| *t > old);
+    let t = m.entry((b, what)).or_insert(when);
+    *t = when.max(*t);
+    let kept = Dict(m.iter().map(|(k, t)| (*k, *t)).collect());
+    let d = &mut r.snap.sim.bare.get_or_insert_with(|| Dict(vec![])).0;
+    match d.binary_search_by_key(&(p as i64), |x| x.0) {
+        Ok(k) => d[k].1 = kept,
+        Err(k) => d.insert(k, (p as i64, kept)),
+    }
+}
+
+/// `p`, on an errand, has been to `b`: not there again before it ends.
+fn been_to(r: &mut Run, p: usize, b: i64) {
+    let d = &mut r.snap.sim.intents.stops.get_or_insert_with(|| Dict(vec![])).0;
+    match d.binary_search_by_key(&(p as i64), |x| x.0) {
+        Ok(k) => d[k].1.push(b),
+        Err(k) => d.insert(k, (p as i64, vec![b])),
+    }
+}
+
+/// `p` had no room for the food there is at `b`: they don't come straight back for it.
+fn mark_dry(r: &mut Run, w: &mut World, p: usize, b: usize) {
     let tick = r.snap.sim.tick;
     let dry = &mut r.snap.sim._dry.0;
     let at = match dry.iter().position(|(k, _)| *k == p as i64) {
@@ -357,9 +389,13 @@ fn loot(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, meds_
             s.H.food.data[p] = (ftf(s.H.food.data[p]) + want) as f32;
             put(&mut took, "food", round1(want).into());
         }
-        if (got_w <= SCRAP && want <= SCRAP) || (got_w <= SCRAP && r.snap.sim.H.water.data[p] < 0.5) {
-            // nothing here they could use or carry, or no water when that is what they are out of:
-            // don't come straight back for it
+        // what there is none of (left): don't come straight back for that
+        if !tap && ftf(r.snap.sim.world.b.water.data[b]) <= SCRAP {
+            mark_bare(r, w, p, b, decide::WATER);
+        }
+        if ftf(r.snap.sim.world.b.food.data[b]) <= SCRAP {
+            mark_bare(r, w, p, b, decide::FOOD);
+        } else if want <= SCRAP {
             mark_dry(r, w, p, b);
         }
         let (ammo, guns, gun) =
@@ -451,7 +487,12 @@ fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i3
             _ => ftf(r.snap.sim.world.b.chronic.data[b as usize]),
         };
         if left < SCRAP {
-            mark_dry(r, w, p, b as usize);
+            let kind = match what.as_str() {
+                "food" => decide::FOOD,
+                "water" => decide::WATER,
+                _ => decide::MEDS,
+            };
+            mark_bare(r, w, p, b as usize, kind);
         }
         let min_haul = r.cfg.f_opt("humans.run_min_haul", 0.0)?;
         let (short, stops) = {
@@ -469,7 +510,7 @@ fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i3
         };
         if short && tries < stops - 1 {
             r.snap.sim.intents.of.0[k].1.tries += 1;
-            w.shun.entry(p as i64).or_default().insert(i64::from(b), FOR_GOOD);
+            been_to(r, p, i64::from(b));
             let nxt = decide::find_supplies(r, w, p, what == "water", what == "meds");
             if nxt >= 0 && i64::from(nxt) != base {
                 r.snap.sim.intents.of.0[k].1.src = i64::from(nxt);
@@ -523,7 +564,7 @@ fn trade(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, k: u
     });
     let Some((l2, members)) = host else {
         count(r, "trade_nobody", 1);
-        mark_dry(r, w, p, b);
+        mark_bare(r, w, p, b, decide::TRADE);
         r.log(ev.i("bld", bi).s("outcome", "nobody").i("g2", partner));
         return Ok(0.0);
     };
@@ -576,7 +617,7 @@ fn trade(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, k: u
     };
     count(r, &format!("trade_{outcome}"), 1);
     if outcome == "robbed" || outcome == "turned_down" || outcome == "no_surplus" {
-        mark_dry(r, w, p, b);
+        mark_bare(r, w, p, b, decide::TRADE);
     }
     // what they were told at the gate, or saw of it: the word they take home
     if outcome != "robbed" && outcome != "turned_down" {
@@ -691,6 +732,9 @@ fn hand_over(r: &mut Run, p: usize, b: usize, k: usize) {
 pub(crate) fn close_errand(r: &mut Run, p: usize, outcome: &str) -> Result<()> {
     let s = &mut r.snap.sim;
     let Some(k) = s.intents.of.0.iter().position(|(q, _)| *q == p as i64) else { return Ok(()) };
+    if let Some(d) = &mut s.intents.stops {
+        d.0.retain(|x| x.0 != p as i64);
+    }
     let e = s.intents.of.0.remove(k).1;
     s.intents.busy.0.retain(|(bk, _)| !(bk.0 == e.base && bk.1 == e.key));
     let days = (s.tick - e.since) as f64 / s.ticks_per_day as f64;

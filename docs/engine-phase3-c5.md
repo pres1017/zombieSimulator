@@ -466,10 +466,10 @@ event counts the sellers in reach, how many of them really have a surplus, and h
 they had not heard of (for the log only). Arrival tells apart `no_surplus`, `nobody`, a refusal
 and a robbery.
 
-**Result: there are too few sellers.** Over 12 days on three seeds, 33 trips had 556
-seller-choices between them and 2 of those had a surplus. 31 arrivals found none, 2 found nobody
-there; nothing was traded. Better word stops pointless trips (179 before, 33 now) but cannot
-make food that isn't there. If trade should matter in the story, 45 days is the number to lower.
+**Result: there are too few sellers.** Over 12 days on three seeds, 12 trips had 101
+seller-choices between them and 4 of those had a surplus; one trip ended in a trade. Better word
+stops pointless trips (179 before) but cannot make food that isn't there. 45 days stays for now
+(review of #27); it is the number to lower if trade should matter more in the story.
 
 ### Deliberate differences
 
@@ -477,9 +477,13 @@ make food that isn't there. If trade should matter in the story, 45 days is the 
 |---|---|---|---|
 | The dead shut in a room | wandered between rooms | stay in it | it is why they were locked in |
 | Someone back from an errand to a full base | turned away | let in: their household or group is inside | shut out of their own home |
-| A place found bare | the same shelves tried again next morning | known to be bare at home for 3 days | runs to nowhere, day after day |
+| A place found bare | the same shelves tried again next morning | known at home, for 3 days, to be out of that one thing (`sim.bare`: food, water, medicine or trade goods, each with its date); on one errand, no place twice (`sim.intents.stops`) | runs to nowhere, day after day; a farm with no food may still have a well (review of #27) |
+| Medicine runs | the first patients by number | only patients someone could go for, fewest whole days left first, equals by lot | 200 people nobody can help took every turn (review of #27) |
 | A car that won't move, on an errand | waited in it | they get out in the morning | |
 | A runner for a child (audit) | whoever leads, a 10-year-old too | someone grown, if one can go | |
+
+New save fields (lazy, native only): `sim.bare` and `sim.intents.stops`. `sim._dry` now only holds
+places whose food someone had no room for. Files of the schema before (dff2303c) are still read.
 
 One fault in C4 code showed under load: a new row of trust rebuilt a whole index. The worst social
 tick in Navarro fell from 1,286 ms to under 110, with the same event log to the byte.
@@ -537,27 +541,31 @@ partial, nothing is deferred, and everybody is in every day's count.
 | Care handoffs, households 3497 and 1659 | Both run a whole day correctly. Following every child under ten through a day found two faults. **Fixed:** a grandparent went home at midnight because the plan's day had changed (two sisters alone for seven hours); a sitter who heard the news went home without the child (a three-year-old alone for eight). On outbreak days of seeds 1 to 3 the longest is now 20 minutes, down from 7 h 45. One ordinary lapse of 25 minutes is left in 8 days |
 | Separate or shared exits (`led_out`) | **Fixed:** thanks only for getting out together (one party, or within 60 m outside) |
 | Short roads | Above |
-| Navarro memory | A day with an outbreak peaks at 366 MB, an ordinary one at 283 MB; a save in the middle of it takes that to 744 and 491 MB for a moment |
+| Navarro memory | A day with an outbreak peaks at 366 MB, an ordinary one at 283 MB; a save in the middle of it takes that to 744 and 491 MB for a moment. To follow in device profiling (milestone D) |
 | Cost of witnesses | About 1 ms of the turning stage's 7.5 ms (Navarro, six deaths a tick). The rest is the decision index built when a member of a group dies; left as it is |
 
 ### Checks
 
-- New or changed tests: tests/living.rs (8), tests/whole.rs (4), tests/decide.rs (+3),
+- New or changed tests: tests/living.rs (10), tests/whole.rs (4), tests/decide.rs (+3),
   tests/traffic.rs (+2), tests/test_phase3_c5.py (+1). The Rust suite and the Python tests for
   every stage pass.
-- Negative controls: 18 rules of the second half, 5 of the audit, 5 of whole ticks and 3 of traffic,
-  broken one at a time, each fail a test. A fourth traffic one (sharing the flow limit out over the
+- Negative controls: 18 rules of the second half, 5 of the audit, 5 of whole ticks, 3 of
+  traffic and 8 of supply planning, broken one at a time, each fail a test. A fourth traffic one (sharing the flow limit out over the
   ten turns, rather than all of it in the first) fails none: it changes when cars pass, not how many.
 - examples/c5_smoke.rs in whole ticks, every BAD check 0 and resume identical: Navarro, an ordinary
   day and one with 300 bitten and 200 of the dead loosed; the small county for 12 days, seeds 1 to 3.
 
 | After 12 days (small county, 10,000 people) | Seed 1 | Seed 2 | Seed 3 |
 |---|---|---|---|
-| Living / dead / got out | 8,993 / 65 / 942 | 3,164 / 5,820 / 942 | 8,228 / 884 / 879 |
-| Undead left | 0 (gone on day 9) | 3,268 | 154 |
-| Food runs: back / empty / died or bitten | 442 / 700 / 1 | 429 / 231 / 397 | 608 / 883 / 55 |
-| Scouts sent / died or bitten | 483 / 0 | 786 / 111 | 706 / 6 |
-| Breakdowns / brawls | 3 / 16 | 89 / 27 | 28 / 25 |
+| Living / dead / got out | 8,995 / 63 / 942 | 3,312 / 5,600 / 979 | 8,961 / 170 / 869 |
+| Undead left | 0 (gone on day 9) | 3,114 | 0 (gone on day 10) |
+| Food runs: back / empty / died or bitten | 520 / 509 / 0 | 471 / 152 / 350 | 573 / 422 / 1 |
+| The same before the review of #27 | 442 / 700 / 1 | 429 / 231 / 397 | 608 / 883 / 55 |
+| Scouts sent / died or bitten | 465 / 0 | 708 / 116 | 517 / 1 |
+| Breakdowns / brawls | 1 / 15 | 97 / 32 | 2 / 12 |
 
-**To judge in the evaluation:** more than half of food runs come home empty in the two quiet
-seeds. Shops are bare within days, and restocking stops with the services.
+**Empty food runs:** of all food runs, 49%, 12% and 42% now come home empty (61%, 17% and 54%
+before), and fewer set out. A changed run takes its own course, so the deaths of seed 3 (884 before,
+170 now) say nothing about the fix. What is left is mostly real: shops are bare within days, and
+restocking stops with the services. Stock levels are not tuned. Left for later: wreck clearance, and
+the one 25-minute care gap.

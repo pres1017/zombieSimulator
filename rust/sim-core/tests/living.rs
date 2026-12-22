@@ -203,14 +203,188 @@ fn someone_goes_for_food() {
         assert!(food(&r) <= there + 1e-3, "food from nowhere");
         if bare {
             assert_eq!(end["outcome"], "empty");
-            let dry = &r.sim()._dry.0;
+            let dry = &r.sim().bare.as_ref().unwrap().0;
             let told = ppl
                 .iter()
-                .filter(|&&q| q != p && dry.iter().any(|x| x.0 == q as i64 && x.1 .0.iter().any(|y| y.0 == to)));
+                .filter(|&&q| q != p && dry.iter().any(|x| x.0 == q as i64 && x.1 .0.iter().any(|y| y.0 == (to, 1))));
             assert!(told.count() >= 4, "they'd walk to the same shelves");
         } else {
             assert_eq!(end["outcome"], "back");
             assert!(end["got"].as_f64().unwrap() > 0.0);
+        }
+    }
+}
+
+/// What the errands sent out now by `ppl` would be: (what, who goes, where to).
+fn sent_now(
+    r: &mut Run,
+    native: &[u8],
+    ppl: &[usize],
+    tick: i64,
+    f: impl FnOnce(&mut Snapshot),
+) -> Vec<(String, usize, usize)> {
+    let mut s = r.snapshot().clone();
+    tick_to(&mut s, tick);
+    f(&mut s);
+    let ev = events(&[attached(s, native).social_alone().unwrap()], "errand");
+    let n = |e: &serde_json::Value, k: &str| e[k].as_u64().unwrap() as usize;
+    let run = |e: &serde_json::Value| (e["what"].as_str().unwrap().to_string(), n(e, "a"), n(e, "to"));
+    ev.iter().map(run).filter(|x| ppl.contains(&x.1)).collect()
+}
+
+/// A farm with nothing to eat and a working well: word that there is no food there is no word about
+/// the water, which the others still go there for; and no food today is not no food for good, not
+/// for the runner either. (review of #27)
+#[test]
+fn no_food_there_but_a_well() {
+    let (mut r, native, b, ppl) = holdout(&["mood.break_prob_per_hour=0"], 16, 1.0, 41);
+    edit(&mut r, |s| {
+        s.sim.H.next_decide.data.iter_mut().for_each(|x| *x = 1_000_000);
+        s.sim.H.decide_now.data.iter_mut().for_each(|x| *x = false);
+    });
+    let ev = events(&[r.social_alone().unwrap()], "errand");
+    let (p, farm) = (ev[0]["a"].as_u64().unwrap() as usize, ev[0]["to"].as_u64().unwrap() as usize);
+    edit(&mut r, |s| {
+        // nothing to eat anywhere (so they go on from the farm), and the only well is the farm's
+        let w = &mut s.sim.world.b;
+        w.food.data.iter_mut().for_each(|x| *x = 0.0);
+        w.well.data.iter_mut().for_each(|x| *x = false);
+        w.lakeside.data.iter_mut().for_each(|x| *x = false);
+        w.well.data[farm] = true;
+        s.sim.b_near_water.data.iter_mut().for_each(|x| *x = false);
+        s.sim.supplies.shelf_water.data.iter_mut().for_each(|x| *x = 0.0);
+        s.sim.util.water_on = false;
+    });
+    r = attached(r.snapshot().clone(), &native);
+    let reps = go_on(&mut r, &native, 300, |r| r.sim().intents.of.0.iter().all(|x| x.0 != p as i64));
+    let end = events(&reps, "errand_end");
+    let end = end.iter().find(|e| e["a"] == p as u64).unwrap();
+    assert_eq!(end["outcome"], "empty");
+    let went: Vec<u64> =
+        events(&reps, "scavenged").iter().filter(|e| e["a"] == p as u64).map(|e| e["bld"].as_u64().unwrap()).collect();
+    assert!(went.len() > 1 && went[0] == farm as u64, "went straight home: {went:?}");
+    assert!(went[1..].iter().all(|&x| x != farm as u64), "the same shelves twice: {went:?}");
+    let stops = &r.sim().intents.stops.as_ref().unwrap().0;
+    assert!(stops.iter().all(|x| x.0 != p as i64), "still shut out after the errand: {stops:?}");
+    // resumed here, they remember the same
+    assert!(state(&mut r) == state(&mut resumed(&mut r, &native)));
+
+    let now = r.sim().tick;
+    let at = |days: i64| (now / 72 + 1) * 72 + 41 + days * 288;
+    let only = |s: &mut Snapshot, who: &[usize], what: &str| {
+        // (every other household has plenty: only so many are seen to at a time)
+        s.sim.H.food.data.iter_mut().chain(s.sim.H.water.data.iter_mut()).for_each(|x| *x = 20.0);
+        s.sim.world.b.water.data[b] = 0.0;
+        for &q in &ppl {
+            s.sim.H.mobile.data[q] = who.contains(&q);
+            s.sim.H.asleep.data[q] = false;
+            let short = |k: &str| if k == what { 0.0 } else { 20.0 };
+            (s.sim.H.food.data[q], s.sim.H.water.data[q]) = (short("food"), short("water"));
+        }
+    };
+    let others: Vec<usize> = ppl.iter().copied().filter(|&q| q != p).collect();
+    assert_eq!(r.sim().H.b.data[p], b as i32);
+    for who in [&others[..], &[p]] {
+        let runs = sent_now(&mut r, &native, &ppl, at(0), |s| only(s, who, "water"));
+        assert_eq!((runs[0].0.as_str(), runs[0].2), ("water", farm), "they forgot the well: {runs:?}");
+        let runs = sent_now(&mut r, &native, &ppl, at(1), |s| only(s, who, "food"));
+        assert!(runs.iter().all(|x| x.2 != farm), "back to the same shelves: {runs:?}");
+        let runs = sent_now(&mut r, &native, &ppl, at(4), |s| only(s, who, "food"));
+        assert_eq!((runs[0].0.as_str(), runs[0].2), ("food", farm), "never again: {runs:?}");
+    }
+
+    // two wells, and more people than anyone can carry water for: from one to the other, and then
+    // on or home rather than round again, though neither ran out
+    edit(&mut r, |s| {
+        only(s, &[p], "water");
+        let w = &mut s.sim.world.b;
+        let far = |x: usize| (w.x.data[x] - w.x.data[farm]).hypot(w.y.data[x] - w.y.data[farm]);
+        let other = |&x: &usize| x != farm && x != b && w.food.data[x] == 0.0 && (100.0..1500.0).contains(&far(x));
+        let next = s.sim.supplies.shops.data.iter().map(|&x| x as usize).find(other).unwrap();
+        w.well.data[next] = true;
+        tick_to(s, at(0));
+    });
+    r = attached(r.snapshot().clone(), &native);
+    let mut reps = r.run_ticks(1, "interiors").unwrap();
+    assert!(events(&reps, "errand").iter().any(|e| e["a"] == p as u64 && e["what"] == "water"));
+    reps.extend(go_on(&mut r, &native, 300, |r| r.sim().intents.of.0.iter().all(|x| x.0 != p as i64)));
+    let mut went: Vec<u64> =
+        events(&reps, "scavenged").iter().filter(|e| e["a"] == p as u64).map(|e| e["bld"].as_u64().unwrap()).collect();
+    let n = went.len();
+    went.sort();
+    went.dedup();
+    assert!(n > 1 && went.len() == n, "to the same well twice: {n} stops at {went:?}");
+}
+
+/// Hundreds of people out of medicine, whom nobody can do anything for, and after them (by number,
+/// and by the little they have left) one whose husband or wife could go: they go. 200 who live off
+/// what is in the house don't hold them up at all; 400 whose own has been to every pharmacy, for a
+/// few passes at most. (review of #27: the first 200 took every turn there was)
+#[test]
+fn every_patient_gets_a_turn() {
+    for helpless in [200usize, 400] {
+        let (mut s, native) = start_with(&["mood.break_prob_per_hour=0"]);
+        s.sim.alert_tick = 0;
+        let h = &s.sim.H;
+        let two = |m: &Vec<i64>| {
+            let up = |&&q: &&i64| {
+                let q = q as usize;
+                h.alive.data[q] && (20..60).contains(&h.age.data[q]) && h.mobile.data[q] && !h.dependent.data[q]
+            };
+            let v: Vec<usize> = m.iter().filter(up).map(|&q| q as usize).take(2).collect();
+            (v.len() == 2).then(|| (v[0], v[1]))
+        };
+        let couples: Vec<(usize, usize)> = h.hh_members.iter().filter_map(two).take(helpless + 1).collect();
+        assert_eq!(couples.len(), helpless + 1);
+        assert!(couples.windows(2).all(|x| x[0].0 < x[1].0));
+        s.sim.H.chronic.data.fill(false);
+        let pharm: Vec<i64> = s.sim.supplies.pharm.data.clone();
+        let mut been = vec![];
+        let mut homes = std::collections::BTreeSet::new();
+        for (k, &(q, mate)) in couples.iter().enumerate() {
+            let b = s.sim.H.home.data[q] as usize;
+            for p in [q, mate] {
+                plain(&mut s, p);
+                put_in(&mut s, p, b);
+                s.sim.H.aware.data[p] = true;
+                s.sim.H.asleep.data[p] = false;
+                (s.sim.H.food.data[p], s.sim.H.water.data[p]) = (30.0, 30.0);
+            }
+            s.sim.H.chronic.data[q] = true;
+            s.sim.H.chronic_days.data[q] = match k {
+                _ if k < helpless => 0.0,
+                200 => 1.5,
+                _ => 0.9,
+            };
+            s.sim.world.b.chronic.data[b] = 0.0;
+            homes.insert(b);
+            if k < helpless {
+                if helpless == 200 {
+                    s.sim.world.b.chronic.data[b] = 30.0;
+                } else {
+                    let dry = pharm.iter().map(|&b| ((b, 2), 0)).collect();
+                    been.push((mate as i64, sim_core::state::codec::Dict(dry)));
+                }
+            }
+        }
+        let (q, mate) = couples[helpless];
+        s.sim.world.b.chronic.data[s.sim.H.home.data[q] as usize] = 0.0;
+        been.sort_by_key(|x| x.0);
+        s.sim.bare = Some(sim_core::state::codec::Dict(been));
+        s.sim.H.next_decide.data.iter_mut().for_each(|x| *x = 1_000_000);
+        let mut sent = vec![];
+        for pass in 0..11 {
+            tick_to(&mut s, 41 + 72 * pass);
+            let mut r = attached(s.clone(), &native);
+            let ev = events(&[r.social_alone().unwrap()], "errand");
+            sent.extend(ev.iter().filter(|e| e["what"] == "meds").map(|e| (pass, e["a"].as_u64().unwrap() as usize)));
+            s = r.snapshot().clone();
+        }
+        eprintln!("{helpless} others: {sent:?}");
+        assert!(sent.iter().any(|x| x.1 == mate), "{q}'s medicine: nobody ever went, of {helpless} others");
+        assert!(sent.iter().all(|x| x.1 == mate), "sent where there was nothing to be had");
+        if helpless == 200 {
+            assert_eq!(sent[0].0, 0, "kept waiting by people who need nothing");
         }
     }
 }

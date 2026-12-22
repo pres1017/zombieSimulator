@@ -128,9 +128,37 @@ fn plan(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) ->
             }
         }
     }
-    // someone's medicine runs out: family or a group-mate goes for it, the soonest out first
+    medicine_runs(r, w, g, &at, &mut dt, t)
+}
+
+/// Family or group-mates of `q`, there with them (`at`), who could go for their medicine: nobody if
+/// someone already has, or there is some in the house.
+fn could_go_for(r: &Run, w: &World, at: &BTreeMap<i32, Vec<usize>>, q: usize) -> Vec<usize> {
     let h = &r.snap.sim.H;
-    let mut sick: Vec<(usize, f64)> = (0..h.n as usize)
+    let b = h.b.data[q];
+    let Some(there) = at.get(&b) else { return vec![] };
+    if busy(r, b, &Key::V1(("meds".into(), q as i64))) || f1(&r.snap.sim.world.b.chronic, b as usize) > 1.0 {
+        return vec![];
+    }
+    let here: Vec<usize> = there.iter().copied().filter(|&p| h.b.data[p] == b).collect();
+    let close = |p: usize| h.hh.data[p] == h.hh.data[q] || (h.group.data[p] >= 0 && h.group.data[p] == h.group.data[q]);
+    here.iter().copied().filter(|&p| p != q && close(p) && !h.asleep.data[p] && can_go(r, w, &here, p)).collect()
+}
+
+/// Someone's medicine runs out: family or a group-mate goes for it, whoever has the fewest whole
+/// days left first. A pass looks for a pharmacy for [`MOST_SICK`] patients at most, counting only
+/// those someone could go for; among equals the draw is by lot, so that patients nobody can find
+/// anything for don't take every other one's turn, pass after pass.
+fn medicine_runs(
+    r: &mut Run,
+    w: &mut Option<World>,
+    g: &mut Generator,
+    at: &BTreeMap<i32, Vec<usize>>,
+    dt: &mut decide::Tally,
+    t: &mut Tally,
+) -> Result<()> {
+    let h = &r.snap.sim.H;
+    let mut sick: Vec<usize> = (0..h.n as usize)
         .filter(|&p| {
             h.alive.data[p]
                 && h.aware.data[p]
@@ -139,25 +167,19 @@ fn plan(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) ->
                 && h.mode.data[p] == M_INSIDE
                 && h.b.data[p] >= 0
         })
-        .map(|p| (p, f1(&h.chronic_days, p)))
         .collect();
-    sick.sort_by(|a, b| a.1.total_cmp(&b.1));
-    for (q, left) in sick.into_iter().take(MOST_SICK) {
+    if sick.is_empty() {
+        return Ok(());
+    }
+    let w = world(r, w)?;
+    sick.retain(|&q| !could_go_for(r, w, at, q).is_empty());
+    g.shuffle(&mut sick);
+    sick.sort_by_key(|&q| f1(&r.snap.sim.H.chronic_days, q).max(0.0) as i64);
+    for q in sick.into_iter().take(MOST_SICK) {
+        // (someone may have gone since, for another patient)
         let h = &r.snap.sim.H;
-        let b = h.b.data[q];
-        if b < 0 || busy(r, b, &Key::V1(("meds".into(), q as i64))) || f1(&r.snap.sim.world.b.chronic, b as usize) > 1.0
-        {
-            continue;
-        }
-        let w = world(r, w)?;
-        let h = &r.snap.sim.H;
-        let here: Vec<usize> = at[&b].iter().copied().filter(|&p| h.b.data[p] == b).collect();
-        let close =
-            |p: usize| h.hh.data[p] == h.hh.data[q] || (h.group.data[p] >= 0 && h.group.data[p] == h.group.data[q]);
-        let fit: Vec<(usize, f64)> = here
-            .iter()
-            .copied()
-            .filter(|&p| p != q && close(p) && !h.asleep.data[p] && can_go(r, w, &here, p))
+        let fit: Vec<(usize, f64)> = could_go_for(r, w, at, q)
+            .into_iter()
             .map(|p| {
                 let own = if h.hh.data[p] == h.hh.data[q] { 2.0 } else { 0.0 };
                 (p, own + f1(&h.fitness, p) + 0.5 * f1(&h.nerve, p) + g.random())
@@ -166,11 +188,12 @@ fn plan(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) ->
         if fit.is_empty() {
             continue;
         }
+        let (b, left) = (h.b.data[q], f1(&h.chronic_days, q));
         let p = decide::first_max(&fit);
         let src = decide::find_supplies(r, w, p, false, true);
         if src >= 0 && src != b {
             let e = Errand { what: "meds", base: b, src, people: &[q], left, patient: Some(q), ..Default::default() };
-            decide::open_errand(r, w, g, p, e, &mut dt)?;
+            decide::open_errand(r, w, g, p, e, dt)?;
             t.sent_out += 1;
         }
     }

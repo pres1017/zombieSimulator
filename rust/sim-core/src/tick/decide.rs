@@ -299,7 +299,10 @@ pub(crate) struct World {
     pub(super) safe_places: BTreeMap<i64, f64>,
     /// doors each resident keeps away from for now (`sim._shun`): person -> (building, until)
     pub(super) shun: HashMap<i64, BTreeMap<i64, i64>>,
+    /// places whose food they lately had no room for (`sim._dry`): person -> (building, when)
     pub(super) dry: HashMap<i64, BTreeMap<i64, i64>>,
+    /// places that had none of something (`sim.bare`): person -> ((building, what), when)
+    pub(super) bare: HashMap<i64, BTreeMap<(i64, i64), i64>>,
     pub(super) parked: HashMap<i32, Vec<usize>>,
     pub(super) medics: Vec<i32>,
     pub(super) farms: Vec<usize>,
@@ -415,6 +418,7 @@ impl World {
             safe_places,
             shun: dmap(&s._shun),
             dry: dmap(&s._dry),
+            bare: s.bare.iter().flat_map(|d| &d.0).map(|(p, m)| (*p, m.0.iter().copied().collect())).collect(),
             parked,
             medics,
             farms,
@@ -2070,6 +2074,13 @@ fn resolve(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: Tgt) -> R
     })
 }
 
+/// What a place can be out of (`sim.bare`).
+pub(crate) const WATER: i64 = 0;
+pub(crate) const FOOD: i64 = 1;
+pub(crate) const MEDS: i64 = 2;
+/// (an enclave with nobody to deal with, or nothing for them)
+pub(crate) const TRADE: i64 = 3;
+
 /// days before anyone goes back to a place they found bare, or were told was
 const BARE_DAYS: i64 = 3;
 
@@ -2090,11 +2101,25 @@ pub(super) fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds:
     }
     let refused = w.refused(i);
     let tick = s.tick;
-    let dry: BTreeSet<i64> = w
-        .dry
-        .get(&(i as i64))
-        .map(|d| d.iter().filter(|(_, &t)| tick - t < BARE_DAYS * s.ticks_per_day).map(|(&b, _)| b).collect())
-        .unwrap_or_default();
+    // not where there lately was none of this (a farm with nothing to eat may still have a well) or
+    // they had no room for its food, nor where they have been on this errand
+    let what = if meds {
+        MEDS
+    } else if water {
+        WATER
+    } else {
+        FOOD
+    };
+    let lately = |t: i64| tick - t < BARE_DAYS * s.ticks_per_day;
+    let mut dry: BTreeSet<i64> = BTreeSet::new();
+    if let Some(d) = w.dry.get(&(i as i64)).filter(|_| what == FOOD) {
+        dry.extend(d.iter().filter(|x| lately(*x.1)).map(|x| *x.0));
+    }
+    if let Some(d) = w.bare.get(&(i as i64)) {
+        dry.extend(d.iter().filter(|(k, &t)| k.1 == what && lately(t)).map(|(k, _)| k.0));
+    }
+    let stops = s.intents.stops.as_ref().and_then(|d| d.0.iter().find(|x| x.0 == i as i64));
+    dry.extend(stops.iter().flat_map(|x| &x.1));
     let (x, y) = (ftf(h.x.data[i]), ftf(h.y.data[i]));
     let mut best: Option<(i32, f64)> = None;
     for &b in &cand {

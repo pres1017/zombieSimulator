@@ -416,7 +416,7 @@ fn resolve_raid(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, b: i64)
             trust_adjust(r, m as i64, boss as i64, -2.5, "made me raid")?;
         }
         // they know what they left behind
-        super::walk::arrival::mark_dry(r, w, m, bu);
+        super::walk::arrival::mark_bare(r, w, m, bu, decide::FOOD);
     }
     counter_add(r, "raids", 1);
     turn_home(r, w, gid, "");
