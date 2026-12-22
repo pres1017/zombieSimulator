@@ -566,6 +566,6 @@ partial, nothing is deferred, and everybody is in every day's count.
 
 **Empty food runs:** of all food runs, 49%, 12% and 42% now come home empty (61%, 17% and 54%
 before), and fewer set out. A changed run takes its own course, so the deaths of seed 3 (884 before,
-170 now) say nothing about the fix. What is left is mostly real: shops are bare within days, and
-restocking stops with the services. Stock levels are not tuned. Left for later: wreck clearance, and
+170 now) say nothing about the fix. Shops are bare within days, and restocking stops with the
+services, which likely explains most of what is left (not measured). Stock levels are not tuned. Left for later: wreck clearance, and
 the one 25-minute care gap.
