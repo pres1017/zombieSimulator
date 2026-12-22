@@ -817,6 +817,7 @@ pub fn social(world: &World, cfg: &Py, n: usize) -> Result<g::Social> {
         _drops: None,
         _silent: None,
         raid_loads: None,
+        stocked: None,
     })
 }
 
@@ -833,6 +834,7 @@ pub fn mood(n: usize, seed: u64) -> Result<g::Mood> {
         shut_until: nd(n, -1),
         drawn_to: nd_of(d.into_iter().map(|x| x as i8).collect()),
         fights: 0,
+        rejoined: None,
     })
 }
 

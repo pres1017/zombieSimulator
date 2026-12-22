@@ -12,7 +12,7 @@ use super::outcome;
 use super::raids;
 use super::undead::{trust_adjust, trust_of, Z_CONTAINED, Z_PRESS};
 use super::walk::owe;
-use super::{Ev, Run};
+use super::{errands, mood, news, scout, surplus, Ev, Run};
 use crate::error::Result;
 use crate::rng::Generator;
 use crate::state::codec::{Dict, Nd, Set};
@@ -25,6 +25,8 @@ const TALKERS: usize = 20;
 /// how far a grown-up takes in a child alone, and how far a child gets to a door, m
 const FOUND_M: f64 = 300.0;
 const CHILD_WALK_M: f64 = 1500.0;
+/// a leader at least this kind tells strangers on the air what there is to trade for
+const OPEN_HANDED: f64 = 4.0;
 /// the dead in the cells around a building before its people call for help
 const CALL_AT: i64 = 250;
 
@@ -54,6 +56,19 @@ pub(crate) struct Tally {
     pub cast_out: u64,
     pub turned_out: u64,
     pub splits: u64,
+    pub breakdowns: u64,
+    pub talks: u64,
+    pub talked_down: u64,
+    pub brawls: u64,
+    pub brawl_shots: u64,
+    pub couples: u64,
+    pub rejoined: u64,
+    pub sent_out: u64,
+    pub back_on_course: u64,
+    pub gave_up: u64,
+    pub scouts: u64,
+    pub heard_of_death: u64,
+    pub told_of_surplus: u64,
 }
 
 impl Tally {
@@ -82,6 +97,19 @@ impl Tally {
             ("cast_out", self.cast_out),
             ("turned_out", self.turned_out),
             ("splits", self.splits),
+            ("breakdowns", self.breakdowns),
+            ("talks", self.talks),
+            ("talked_down", self.talked_down),
+            ("brawls", self.brawls),
+            ("brawl_shots", self.brawl_shots),
+            ("couples", self.couples),
+            ("rejoined", self.rejoined),
+            ("sent_out", self.sent_out),
+            ("back_on_course", self.back_on_course),
+            ("gave_up", self.gave_up),
+            ("scouts", self.scouts),
+            ("heard_of_death", self.heard_of_death),
+            ("told_of_surplus", self.told_of_surplus),
         ];
         all.iter().filter(|x| x.1 > 0).map(|(k, v)| format!("social.{k}: {v}")).collect()
     }
@@ -111,7 +139,7 @@ pub(crate) fn food_days(r: &Run, people: &[usize], b: i64) -> f64 {
 // ------------------------------------------------------------------ the stage
 
 /// The decision context, built when something this tick needs it.
-fn world<'a>(r: &mut Run, w: &'a mut Option<World>) -> Result<&'a mut World> {
+pub(crate) fn world<'a>(r: &mut Run, w: &'a mut Option<World>) -> Result<&'a mut World> {
     if w.is_none() {
         r.ensure_b_tree();
         *w = Some(World::new(r)?);
@@ -119,7 +147,7 @@ fn world<'a>(r: &mut Run, w: &'a mut Option<World>) -> Result<&'a mut World> {
     Ok(w.as_mut().unwrap())
 }
 
-/// `Sim._social`, but for mood, errands, scouts and news (the second half of C5.4).
+/// `Sim._social`
 pub(crate) fn step(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     let mut t = Tally::default();
     let mut w = None;
@@ -140,20 +168,33 @@ pub(crate) fn step(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     if tick % 12 == 7 && super::emit::is_night(r) {
         car_shelter(r, &mut w, &mut t)?;
     }
+    if mood::on(r)? {
+        if tick % 12 == 4 {
+            mood::hourly(r, &mut w, g, &mut t)?;
+        }
+        if tick % 6 == 3 {
+            mood::together(r, &mut w, &mut t)?;
+        }
+        if tick % 36 == 20 {
+            mood::talk(r, &mut w, g, &mut t)?;
+        }
+    }
     if !r.snap.sim.door_holders.0.is_empty() {
         doors(r, &mut w, g, &mut t)?;
     }
     if r.snap.sim.restore.on && tick % 12 == 5 && !super::emit::is_night(r) {
         restore(r, &mut t)?;
     }
+    errands::step(r, &mut w, g, &mut t)?;
+    scout::step(r, &mut w, g, &mut t)?;
+    if r.snap.sim.news.on && tick % (r.cfg.f_opt("news.every_ticks", 6.0)? as i64).max(1) == 0 {
+        news::step(r, &mut t)?;
+    }
     if (r.snap.sim.start_min + tick as f64 * r.snap.sim.dt_min).rem_euclid(1440.0) == 20.0 * 60.0 {
         radio_hour(r, &mut w, g, &mut t)?;
     }
     if tick % 12 == 6 {
         calls_for_help(r, &mut t);
-    }
-    if tick % 12 == 4 {
-        r.defer_note("social.second_half", 1, "mood, errands sent out, scouts and news come in the next part of C5.4");
     }
     if let Some(w) = w {
         w.save_shun(r);
@@ -188,6 +229,7 @@ fn gossip(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) 
             if i != j {
                 let w = world(r, w)?;
                 tell(r, w, g, i, j, "talk", t)?;
+                t.told_of_surplus += surplus::pass_on(r, w, i, j);
             }
         }
     }
@@ -672,13 +714,14 @@ fn restore_work(r: &mut Run, g: &mut Generator, b: i64, t: &mut Tally) -> Result
 // ------------------------------------------------------------------ radio
 
 /// Someone who can talk as well as listen: a two-way of their own, or the building's.
-fn two_way(r: &Run, p: usize) -> bool {
+pub(crate) fn two_way(r: &Run, p: usize) -> bool {
     let h = &r.snap.sim.H;
     h.radio.data[p] >= 2 || (h.b.data[p] >= 0 && r.snap.sim.world.b.radio.data[h.b.data[p] as usize] >= 2)
 }
 
 /// `Social.radio_hour`, at 20:00: enclaves broadcast, and those apart check in with each other.
 fn radio_hour(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) -> Result<()> {
+    let tick = r.snap.sim.tick;
     let on_air: Vec<i64> =
         r.snap.sim.social.groups.0.iter().filter(|(_, x)| x.kind == "enclave" && x.broadcast).map(|x| x.0).collect();
     let listeners: Vec<usize> = if on_air.is_empty() {
@@ -717,17 +760,30 @@ fn radio_hour(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tal
         if !voice {
             continue;
         }
-        let mut n = 0;
+        // a leader who would deal with strangers says what there is to trade for (one who means
+        // to rob whoever comes says so too: nobody can hear the difference)
+        let open = f1(&s.H.compassion, l) >= OPEN_HANDED || f1(&s.H.violence, l) >= 7.5;
+        let spare = surplus::spare(r, w, gid).max(0.0) as i64;
+        let (mut n, mut first) = (0, 0);
         for &p in &listeners {
             // not everyone is tuned in on a given night
-            let tuned = g.random() < 0.25;
-            if tuned && i64::from(r.snap.sim.H.group.data[p]) != gid && decide::learn_quiet(r, w, p, b) {
-                n += 1;
+            if g.random() >= 0.25 || i64::from(r.snap.sim.H.group.data[p]) == gid {
+                continue;
+            }
+            n += i64::from(decide::learn_quiet(r, w, p, b));
+            let knew = surplus::heard(r, p, b).is_some_and(|x| x.1 > 0);
+            if open && surplus::hear(r, p, b, (tick, spare, l as i64)) {
+                t.told_of_surplus += 1;
+                first += i64::from(!knew && spare > 0);
             }
         }
-        if n > 0 {
+        if n + first > 0 {
             t.broadcasts += 1;
-            r.log(Ev::new("broadcast").i("g", gid).i("a", l as i64).i("bld", b).i("heard", n).f("gate", gate));
+            let mut ev = Ev::new("broadcast").i("g", gid).i("a", l as i64).i("bld", b).i("heard", n).f("gate", gate);
+            if first > 0 {
+                ev = ev.i("spare", spare).i("told", first);
+            }
+            r.log(ev);
         }
     }
     // two-way pairs: family or trusted contacts apart from each other

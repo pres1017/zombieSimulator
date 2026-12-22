@@ -170,14 +170,14 @@ fn griefs(r: &Run, p: usize) -> Result<Vec<(usize, u8)>> {
     Ok(out)
 }
 
-fn add_shock(r: &mut Run, q: usize, key: &str, dflt: f64) -> Result<()> {
+pub(crate) fn add_shock(r: &mut Run, q: usize, key: &str, dflt: f64) -> Result<()> {
     let c = r.cfg.f_opt(&format!("mood.{key}"), dflt)?;
     let s = &mut r.snap.sim.mood.shock.data[q];
     *s = (f64::from(*s) + c).min(10.0) as f32;
     Ok(())
 }
 
-fn add_fear(r: &mut Run, q: usize, v: f64) {
+pub(crate) fn add_fear(r: &mut Run, q: usize, v: f64) {
     let f = &mut r.snap.sim.H.fear.data[q];
     *f = (f64::from(*f) + v).min(10.0) as f32;
 }
@@ -280,16 +280,10 @@ fn sorted_insert(v: &mut Vec<i64>, x: i64) {
     }
 }
 
-/// `News._grieve` for someone who is there (no teller): the shock, the fear and the line in their
-/// story.
-fn grieve_here(r: &mut Run, q: usize, p: usize, kinds: u8) -> Result<()> {
-    {
-        let kn = &mut r.snap.sim.news.knows.0;
-        match kn.iter_mut().find(|(k, _)| *k == p as i64) {
-            Some((_, s)) => sorted_insert(&mut s.0, q as i64),
-            None => kn.push((p as i64, crate::state::codec::Set(vec![q as i64]))),
-        }
-    }
+/// `News._grieve`: `q` knows of `p`'s death now: the shock, the fear and the line in their story.
+/// `teller`: who told them (-1: they found out where it happened); None for those who were there.
+pub(crate) fn grieve(r: &mut Run, q: usize, p: usize, kinds: u8, teller: Option<i64>) -> Result<()> {
+    knows_now(r, q, p);
     let (hq, hp) = (r.snap.sim.H.hh.data[q], r.snap.sim.H.hh.data[p]);
     if mood_on(r)? {
         if kinds & G_FAMILY != 0 && r.snap.sim.H.aware.data[q] {
@@ -305,14 +299,43 @@ fn grieve_here(r: &mut Run, q: usize, p: usize, kinds: u8) -> Result<()> {
     if kinds & G_BOND != 0 {
         add_fear(r, q, 2.0);
     }
-    if kinds & (G_BOND | G_PARTNER) != 0 {
+    if kinds & (G_BOND | G_PARTNER) != 0 || (kinds & G_FAMILY != 0 && teller.is_some()) {
         let mut ev = Ev::new("grief").i("a", q as i64).i("b", p as i64);
         if kinds & G_PARTNER != 0 && kinds & G_BOND == 0 {
             ev = ev.raw("partner", "true".into());
         }
+        if let Some(by) = teller {
+            let s = &r.snap.sim;
+            let (t0, turned) = s.news.r#where.0.iter().find(|x| x.0 == p as i64).map_or((s.tick, false), |x| (x.1 .0, x.1 .2));
+            ev = ev.i("heard", by).i("late", s.tick - t0).s("news", if turned { "turned" } else { "dead" });
+            let b = s.H.b.data[q];
+            if b >= 0 {
+                ev = ev.i("bld", i64::from(b));
+            }
+        }
         r.log(ev);
     }
     Ok(())
+}
+
+/// `q` knows `p` is dead, and can tell others.
+pub(crate) fn knows_now(r: &mut Run, q: usize, p: usize) {
+    let kn = &mut r.snap.sim.news.knows.0;
+    match kn.iter_mut().find(|(k, _)| *k == p as i64) {
+        Some((_, s)) => sorted_insert(&mut s.0, q as i64),
+        None => kn.push((p as i64, crate::state::codec::Set(vec![q as i64]))),
+    }
+}
+
+/// The kinds of tie a save names ([`kind_names`]), back again.
+pub(crate) fn kinds_of(names: &[String]) -> u8 {
+    names.iter().fold(0, |k, x| {
+        k | match x.as_str() {
+            "bond" => G_BOND,
+            "partner" => G_PARTNER,
+            _ => G_FAMILY,
+        }
+    })
 }
 
 fn kind_names(kinds: u8) -> Vec<String> {
@@ -363,7 +386,7 @@ fn news_died(r: &mut Run, p: usize, griefs: &[(usize, u8)]) -> Result<()> {
     }
     for (q, kinds) in by_q {
         if there.binary_search(&(q as i64)).is_ok() {
-            grieve_here(r, q, p, kinds)?;
+            grieve(r, q, p, kinds, None)?;
         } else {
             let pend = &mut r.snap.sim.news.pending.0;
             let k = match pend.iter().position(|(x, _)| *x == q as i64) {

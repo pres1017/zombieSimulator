@@ -321,6 +321,13 @@ fn mouths(r: &mut Run, w: &mut World, g: &mut Generator, a: &Home, t: &mut Tally
     Ok(true)
 }
 
+/// Is the gate at `b` shut to `p` for now?
+pub(crate) fn barred_from(r: &Run, p: usize, b: i64) -> bool {
+    let d = &r.snap.sim.scarcity.barred.0;
+    let until = d.iter().find(|x| x.0 == p as i64).and_then(|x| x.1 .0.iter().find(|x| x.0 == b)).map(|x| x.1);
+    until.is_some_and(|t| t > r.snap.sim.tick)
+}
+
 /// The gate stays shut to `people` for `days`, and they know better than to ask.
 fn bar(r: &mut Run, w: &mut World, people: &[usize], b: i64, days: f64) {
     let until = r.snap.sim.tick + (days * r.snap.sim.ticks_per_day as f64) as i64;

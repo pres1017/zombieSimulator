@@ -481,6 +481,7 @@ sim.social.joined	stored	cond:lazy	dict<int,int>			tick		Social.join: created on
 sim.social._drops	stored	cond:lazy	dict<tuple<int,int>,float>			trust		Social.adjust: created on the first fall in trust (absent until then)	roundtrip	(person, other) -> the highest trust person had in other before it started falling (H.max_trust_drop measures from it) PORT: lazy attribute (C4e); was not in the inventory before
 sim.social._silent	stored	cond:lazy	set<tuple<int,int>>					Social.radio_hour: created at the first 20:00 (absent until a voice is missed)	roundtrip	(listener, silent one): radio partners already missed, so it is said once PORT: lazy attribute (C5.4); was not in the inventory before
 sim.social.raid_loads	stored	cond:lazy	dict<int,tuple<float,float,float,float>>			person-days, person-days (from hens), doses, days		Rust raids (C5.4): created when a party first takes something (absent until then)	roundtrip	native only: raid party gid -> what it carries home (food, food from hens, medicine, chronic medicine); in the stores once they are back (Python puts it there the moment it is taken)
+sim.social.stocked	stored	cond:lazy	dict<int,dict<int,tuple<int,int,int>>>			tick, person-days		Rust social stage (C5.4): created when anyone first hears an enclave has food to spare (absent until then)	roundtrip	native only: person -> enclave building -> what they last heard of its food to spare (as of tick, person-days beyond what it keeps back, from whom; -1 = saw it or was told at the gate); keys sorted
 sim.scarcity	object	always	obj<zombiesim.scarcity.Scarcity>							
 sim.scarcity.sim	alias	always	alias<sim>							
 sim.scarcity.ration	stored	always	nd<f4,1>	[sim.H.n]		0-1		Scarcity.__init__: ones	roundtrip	share of a meal taken from the group stores (1, 0.75, 0.5, halved if leader eats last) PORT: only honoured while ration_g/ration_b still match the person's group and building (stale values stay)
@@ -500,6 +501,7 @@ sim.mood.broke	stored	always	nd<i4,1>	[sim.H.n]		tick	-1000000 = never broke	Moo
 sim.mood.shut_until	stored	always	nd<i4,1>	[sim.H.n]		tick	-1 = not shut down	Mood.__init__: full -1	roundtrip	shut down (unresponsive) until this tick PORT: set as tick + int(hrs*12): hard-codes 12 ticks/hour
 sim.mood.drawn_to	stored	always	nd<i1,1>	[sim.H.n]		enum (0 other sex, 1 own, 2 either)		Mood.__init__ rng [seed,31]: choice(3, p=[.93,.035,.035]) as int8	roundtrip	who they could fall for; fixed for the run
 sim.mood.fights	stored	always	int			count		0	roundtrip	brawls so far PORT: write-only counter (never read)
+sim.mood.rejoined	stored	cond:lazy	dict<int,int>			tick		Mood.together: created on the first pass (absent until a couple comes back together)	roundtrip	lower id of a couple -> tick one last went to the other (once a day at most) PORT: lazy attribute (C5.4); was not in the inventory before
 sim.hordes	object	always	obj<zombiesim.hordes.Hordes>							
 sim.hordes.sim	alias	always	alias<sim>							
 sim.hordes.min_size	stored	always	int			count		Hordes.__init__: cfg.zombies.horde_min_size	roundtrip	crowd size that makes a horde PORT: derivable from cfg

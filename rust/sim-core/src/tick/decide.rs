@@ -1137,7 +1137,7 @@ fn seen_with(r: &Run, i: usize, m: usize) -> bool {
 /// Where `i` expects to find `m` now: where the weekly plans put them (school, work, a carer's),
 /// or home when the plans have them on the road or the run has none; and not where `i` is
 /// standing, since `m` is plainly not there (then home, or nowhere if that is here too).
-fn expected_at(r: &Run, i: usize, m: usize) -> i32 {
+pub(super) fn expected_at(r: &Run, i: usize, m: usize) -> i32 {
     let s = &r.snap.sim;
     let home = s.H.home.data[m];
     let want = match r.plans.as_deref().map(|p| p.want(m, s.tick).0) {
@@ -1218,7 +1218,7 @@ fn scare_hold(r: &Run, i: usize) -> Result<i64> {
 }
 
 /// `AI.lying_low`: the dead that drove them off are still about.
-fn lying_low(r: &Run, i: usize) -> Result<bool> {
+pub(super) fn lying_low(r: &Run, i: usize) -> Result<bool> {
     let ai = &r.snap.sim.ai;
     if r.snap.sim.tick - i64::from(ai.scare_t.data[i]) >= scare_hold(r, i)? {
         return Ok(false);
@@ -2049,6 +2049,9 @@ fn resolve(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: Tgt) -> R
     })
 }
 
+/// days before anyone goes back to a place they found bare, or were told was
+const BARE_DAYS: i64 = 3;
+
 /// `Sim.find_supplies`
 pub(super) fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds: bool) -> i32 {
     let s = &r.snap.sim;
@@ -2069,7 +2072,7 @@ pub(super) fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds:
     let dry: BTreeSet<i64> = w
         .dry
         .get(&(i as i64))
-        .map(|d| d.iter().filter(|(_, &t)| tick - t < s.ticks_per_day).map(|(&b, _)| b).collect())
+        .map(|d| d.iter().filter(|(_, &t)| tick - t < BARE_DAYS * s.ticks_per_day).map(|(&b, _)| b).collect())
         .unwrap_or_default();
     let (x, y) = (ftf(h.x.data[i]), ftf(h.y.data[i]));
     let mut best: Option<(i32, f64)> = None;
@@ -3296,6 +3299,7 @@ pub(super) fn leave_group_g(
     if gid < 0 {
         return Ok(());
     }
+    super::surplus::leaving(r, w, i, gid);
     {
         let h = &mut r.snap.sim.H;
         h.group.data[i] = -1;
@@ -4177,79 +4181,73 @@ fn food_run(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, src: i32, t
         }
     }
     let left = if what == "water" { water_days } else { food_days };
-    open_errand(r, w, g, i, what, b, src, &ppl, left, None, t)?;
+    open_errand(r, w, g, i, Errand { what, base: b, src, people: &ppl, left, ..Default::default() }, t)?;
     Ok(true)
 }
 
-/// `Intents.open` for a runner sent to trade: `offer` (what, how much) with enclave `partner`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn open_trade(
-    r: &mut Run,
-    w: &mut World,
-    g: &mut Generator,
-    p: usize,
-    base: i32,
-    to: i32,
-    for_people: &[usize],
-    left: f64,
-    offer: Option<(String, f64)>,
-    partner: i64,
-) -> Result<()> {
-    let mut t = Tally::default();
-    open_errand(r, w, g, p, "trade", base, to, for_people, left, Some((offer, partner)), &mut t)
+/// What someone sets out for on behalf of the people they leave at `base`.
+#[derive(Default)]
+pub(super) struct Errand<'a> {
+    /// water, food, meds, trade or scout
+    pub what: &'a str,
+    pub base: i32,
+    pub src: i32,
+    pub people: &'a [usize],
+    /// days of it left when they go
+    pub left: f64,
+    /// whose medicine it is
+    pub patient: Option<usize>,
+    /// what is offered in trade (what, how much), and to which enclave
+    pub offer: Option<(String, f64)>,
+    pub partner: Option<i64>,
+    /// a scout's: what they go out to learn, and about whom
+    pub why: Option<&'a str>,
+    pub about: Option<usize>,
+    /// more for the log
+    pub note: Vec<(&'a str, i64)>,
 }
 
-/// `Intents.open` for a food or water run, or a trade.
-#[allow(clippy::too_many_arguments)]
-fn open_errand(
+/// `Intents.open`
+pub(super) fn open_errand(
     r: &mut Run,
     w: &mut World,
     g: &mut Generator,
     p: usize,
-    what: &str,
-    base: i32,
-    src: i32,
-    for_people: &[usize],
-    left: f64,
-    trade: Option<(Option<(String, f64)>, i64)>,
+    x: Errand,
     t: &mut Tally,
 ) -> Result<()> {
     let tick = r.snap.sim.tick;
-    let (offer, partner) = trade.unwrap_or((None, -1));
-    let sent_by = match group_of(r, w, p) {
-        Some(gr)
-            if gr.leader != p as i64
-                && r.snap.sim.H.b.data[gr.leader as usize] == base
-                && r.snap.sim.H.alive.data[gr.leader as usize] =>
-        {
-            gr.leader
-        }
-        _ => -1,
-    };
-    let fr: Vec<i64> = for_people.iter().filter(|&&q| q != p).map(|&q| q as i64).collect();
+    let (base, scout) = (x.base, x.what == "scout");
+    let sent_by = group_of(r, w, p)
+        .map(|gr| gr.leader)
+        .filter(|&l| l != p as i64 && super::rule::at(r, l as usize, i64::from(base)));
+    let fr: Vec<i64> = x.people.iter().filter(|&&q| q != p).map(|&q| q as i64).collect();
     let tpd = r.snap.sim.ticks_per_day;
     let it = &mut r.snap.sim.intents;
     let id = it.next_id;
-    let key = IntentsOfValKeyUnion::V0(what.to_string());
+    let key = match x.patient {
+        Some(q) => IntentsOfValKeyUnion::V1((x.what.to_string(), q as i64)),
+        None => IntentsOfValKeyUnion::V0(x.what.to_string()),
+    };
     let e = IntentsOfVal {
         id,
-        what: what.to_string(),
+        what: x.what.to_string(),
         key: key.clone(),
         base: i64::from(base),
-        src: i64::from(src),
+        src: i64::from(x.src),
         r#for: fr.clone(),
-        patient: -1,
+        patient: x.patient.map_or(-1, |q| q as i64),
         stage: "out".into(),
         since: tick,
         until: tick + (ERRAND_DAYS * tpd as f64) as i64,
         got: 0.0,
         tries: 0,
         detours: 0,
-        offer: offer.clone(),
-        partner,
-        walk: false,
-        why: None,
-        about: None,
+        offer: x.offer.clone(),
+        partner: x.partner.unwrap_or(-1),
+        walk: scout,
+        why: x.why.map(String::from),
+        about: scout.then_some(x.about.map(|q| q as i64)),
         what_got: None,
         end: None,
     };
@@ -4263,52 +4261,61 @@ fn open_errand(
         Some(x) => x.1 = p as i64,
         None => it.busy.0.push((bk, p as i64)),
     }
-    match it.counts.0.iter_mut().find(|(k, _)| k == "errands") {
-        Some(x) => x.1 += 1,
-        None => it.counts.0.push(("errands".into(), 1)),
-    }
+    super::errands::count(r, "errands", 1);
     for f in r.snap.sim.actions.tow.data.iter_mut() {
         if *f == p as i32 {
             *f = -1;
         }
     }
+    r.snap.sim.actions.tow.data[p] = -1;
     let people: Vec<i64> = fr.iter().take(12).copied().collect();
     let mut ev = Ev::new("errand")
         .i("a", p as i64)
         .i("id", id)
-        .s("what", what)
+        .s("what", x.what)
         .i("bld", i64::from(base))
-        .i("to", i64::from(src))
+        .i("to", i64::from(x.src))
         .i("n", fr.len() as i64)
         .raw("people", serde_json::json!(people).to_string());
-    if sent_by >= 0 {
-        ev = ev.i("sent_by", sent_by);
+    if let Some(q) = x.patient {
+        ev = ev.i("patient", q as i64);
     }
-    ev = ev.f("days_left", crate::init::py::py_round(left, 1));
-    if let Some((kind, amount)) = &offer {
+    if let Some(l) = sent_by {
+        ev = ev.i("sent_by", l);
+    }
+    ev = ev.f("days_left", crate::init::py::py_round(x.left, 1));
+    if let Some((kind, amount)) = &x.offer {
         ev = ev.raw("offer", serde_json::json!([kind, amount]).to_string());
+    }
+    if let Some(why) = x.why {
+        ev = ev.s("why", why);
+    }
+    if let Some(q) = x.about {
+        ev = ev.i("about", q as i64);
+    }
+    for (k, v) in x.note {
+        ev = ev.i(k, v);
     }
     r.log(ev);
     let h = &mut r.snap.sim.H;
     h.action.data[p] = A_ERRAND;
     h.action_tick.data[p] = tick as i32;
-    h.target_b.data[p] = src;
-    // whoever stays behind minds the place: an errand is one person's walk, not the group's
-    let alone = minded(r, w, p, base);
+    h.target_b.data[p] = x.src;
+    // whoever stays behind minds the place: an errand is one person's walk, not the group's; only
+    // children nobody else there would mind come along. A scout goes on foot, and alone.
+    let alone = scout || super::mood::left_unminded(r, &w.people_in_now(r, base), p).is_empty();
     t.errands += 1;
-    travel_x(r, w, g, p, Dest::B(src), true, false, alone, t)
+    travel_x(r, w, g, p, Dest::B(x.src), !scout, false, alone, t)
 }
 
-/// `Intents._minded`: someone grown, of p's group or family, stays at `base`.
-fn minded(r: &Run, w: &World, p: usize, base: i32) -> bool {
-    let h = &r.snap.sim.H;
-    w.people_in_now(r, base).into_iter().any(|q| {
-        q != p
-            && ((h.group.data[q] == h.group.data[p] && h.group.data[p] >= 0) || h.hh.data[q] == h.hh.data[p])
-            && !h.dependent.data[q]
-            && grown(h, q)
-            && h.mobile.data[q]
-    })
+/// Could `p` go out from `here` (everyone in the building) and leave no child behind unminded:
+/// someone of theirs stays, or the children can come along.
+pub(super) fn can_leave(r: &Run, w: &World, here: &[usize], p: usize) -> bool {
+    let kids = super::mood::left_unminded(r, here, p);
+    kids.is_empty() || {
+        let with = followers_here(r, w, p);
+        kids.iter().all(|&k| with.contains(&k)) && with.iter().all(|&f| r.snap.sim.H.mobile.data[f])
+    }
 }
 
 /// Old enough to be left minding the others (`pop::ADULT_AGE`, as routines count adults).

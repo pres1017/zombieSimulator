@@ -742,7 +742,7 @@ fn daily(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally) -
     super::enclave::daily(r, g, &mut st)?;
     r.stage_deferred.extend(st.changes());
     *w = None;
-    r.defer_note("needs.mood_daily", 1, "couples and settled strain come with the second half of C5.4");
+    super::mood::daily(r)?;
     Ok(())
 }
 

@@ -721,7 +721,8 @@ def inventory_preamble(path=INVENTORY) -> str:
 # while still that alias (export_state.ALIAS_UNTIL_RECOUNT). check_previous (run by
 # gen_rust_state.py) proves each hash is this inventory changed back. Any other hash is refused, and
 # files are always written with the current hash.
-_C54_ADDED = ("sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads")
+_C54B_ADDED = ("sim.social.stocked", "sim.mood.rejoined")
+_C54_ADDED = ("sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads") + _C54B_ADDED
 _C53_ADDED = ("sim.radio_batt",) + _C54_ADDED
 _C5_ADDED = ("sim.seen_scratch_turn",) + _C53_ADDED
 _C4E_ADDED = ("sim.social._drops", "sim.actions._chose") + _C5_ADDED
@@ -749,6 +750,8 @@ PREVIOUS_HASHES: dict[str, dict] = {
     "43d9f521b2f8247faa6949da57a7a819c57d9d9ace080b861abc4b51dbfd5523": {"added": _C53_ADDED, "aliased": {}},
     # C5.3 (PR #25), before C5.4: calls for help, radio partners missed, what raiders carry home
     "32538c4f883aca545fa3074aabb8aa5ec911d5af3d24f7274b6064aad81e874e": {"added": _C54_ADDED, "aliased": {}},
+    # C5.4 first half (PR #26), before the second: word of food to spare, couples come back together
+    "aa83fa63ce28d3f8d37ab9ccb386c68b322696fee1b36c9f82cdd3247a23f492": {"added": _C54B_ADDED, "aliased": {}},
 }
 
 
