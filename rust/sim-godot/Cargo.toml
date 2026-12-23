@@ -1,0 +1,15 @@
+[package]
+name = "sim-godot"
+description = "sim-host as a Godot extension: the only crate that knows Godot"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version = "1.94"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sim-host = { path = "../sim-host" }
+godot = { version = "0.5.6", features = ["api-4-6"] }
