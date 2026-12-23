@@ -139,7 +139,14 @@ Over the 28 samples of ten seconds before and during it, no sample had a p95 abo
 | Memory | about 400 MiB | 262 to 277 MiB, 98 swapped out |
 | Battery | 41% | 22% |
 
-Drawing never suffered: the worst ten seconds of the whole session had a p95 of 19.3 ms. The run became half as fast, and that is the county, not the phone: the same run on the cloud computer goes from 34 to 91 ms a tick over the same two stretches (2.6 times), the phone from 23 to 53 (2.3 times). Light heat and a worn battery at 22% left no mark that can be seen. A second Severe seed doubles too (38 to 80 ms); Hard-won runs stay between 26 and 48. **Why a Severe county costs more the longer it lasts, with fewer people alive, is not known yet.** It is the first thing to look at for speed.
+Drawing never suffered: the worst ten seconds of the whole session had a p95 of 19.3 ms. The run became half as fast, and that is the county, not the phone: the same run on the cloud computer goes from 34 to 91 ms a tick over the same two stretches (2.6 times), the phone from 23 to 53 (2.3 times). Light heat and a worn battery at 22% left no mark that can be seen. A second Severe seed doubles too (38 to 80 ms); Hard-won runs stay between 26 and 48. **Why a Severe county cost more the longer it lasted, with fewer people alive:** everyone remembers which places had no food, water or medicine, and every stage that decides anything copied all of these notes, about three times a tick. There were 3,000 on day 5 and 96,000 on day 53 (Hard-won stops at 6,400, when the scavenging ends). They are now read where they are kept. The phone has not been measured since. On the cloud computer, with nothing else running:
+
+| Day | 5 | 20 | 40 | 53 |
+|---|---|---|---|---|
+| Before, ms a tick | 20 | 32 | 59 | 66 |
+| After, ms a tick | 17 | 19 | 20 | 25 |
+
+(The first three "after" figures are from a trial of the same change.)
 
 **The phone tells the same story as the computer.** After 15,304 ticks both have 4,673 living, 296 undead, 2,427 dead and 1,822 who left. The digests were not compared.
 
