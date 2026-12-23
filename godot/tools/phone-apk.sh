@@ -15,13 +15,17 @@ adb push "$apk" /data/local/tmp/z.apk >/dev/null
 adb shell pm install --abi arm64-v8a -i com.google.android.packageinstaller /data/local/tmp/z.apk
 adb shell dumpsys package $app | grep -E "primaryCpuAbi|versionName|targetSdk"
 echo "ok   the phone's APK installs"
-adb logcat -c
+adb logcat -b all -c || adb logcat -c
 adb shell monkey -p $app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
 for _ in $(seq 120); do
 	adb logcat -d -s godot:V | grep -q "ZOMSIM ready" && break
 	sleep 1
 done
 adb logcat -d -s godot:V AndroidRuntime:E DEBUG:F libc:F | tail -40
-adb logcat -d -s godot:V | grep -q "ZOMSIM ready" || { echo "FAIL the phone's APK does not start"; exit 1; }
+if ! adb logcat -d -s godot:V | grep -q "ZOMSIM ready"; then
+	echo "FAIL the phone's APK does not start"
+	adb logcat -d -b main,system,crash,events | grep -iE "zomsim|godot|am_proc|am_kill|wm_|configuration|Fatal|SIG" | tail -150
+	exit 1
+fi
 echo "ok   and starts"
 adb uninstall $app
