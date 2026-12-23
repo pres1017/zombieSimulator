@@ -140,9 +140,13 @@ The rest. The last one is the fix without a test of its own.
 
 ### 1. Recovery isn't lived
 
+*Fixed since, in [Phase 3D.1](engine-phase3-d1-recovery.md).*
+
 After the all-clear on day 8 of the contained outbreak, 8,812 people are safe. On day 100 nobody has gone back to work or school. They stay in, send out scouts, look for shelter, and 2,165 are hungry. The Kisers haven't left the farm in 100 days. The all-clear sends people home and brings the Guard, relief and restocked shops, but nothing in the engine gives anyone their ordinary days back. So the calm ending has no story.
 
 ### 2. Outcomes are all or nothing
+
+*Since found: at strain virulence -1 the small county loses about 1,120 people and recovers ([Phase 3D.1](engine-phase3-d1-recovery.md)).*
 
 In the small county the strain decides everything. A county that nearly falls and comes back would be the best story of all. Navarro looks closer to that, which suggests size matters as much as the strain.
 
