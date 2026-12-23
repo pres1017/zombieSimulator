@@ -24,7 +24,8 @@ done
 adb logcat -d -s godot:V AndroidRuntime:E DEBUG:F libc:F | tail -40
 if ! adb logcat -d -s godot:V | grep -q "ZOMSIM ready"; then
 	echo "FAIL the phone's APK does not start"
-	adb logcat -d -b main,system,crash,events | grep -iE "zomsim|godot|am_proc|am_kill|wm_|configuration|Fatal|SIG" | tail -150
+	adb logcat -d -b main,system,crash,events | grep -E "zomsim| godot |wm_(relaunch|destroy|finish|pause|stop|create)|am_(kill|proc_died|crash)|Config changes|Fatal signal|DEBUG  " |
+		grep -v AppsFilter | head -120
 	exit 1
 fi
 echo "ok   and starts"
