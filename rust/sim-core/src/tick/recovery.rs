@@ -401,18 +401,26 @@ fn morning(r: &mut Run, w: &mut Option<World>, g: &mut Generator) -> Result<()> 
             now
         };
     }
-    // the young live as the grown-ups of their household do, and never ahead of them
+    // the young live as the grown-ups of their household do: never ahead of them, and not long
+    // behind (they have to be fetched from where they are)
     for p in 0..n {
         let s = &r.snap.sim;
         let h = &s.H;
-        if next[p] != ORDINARY || !(h.dependent.data[p] || h.age.data[p] < GROWN) {
+        let heard = s.recovery.did.as_ref().unwrap().data[p] & did::HEARD != 0;
+        if !heard || !here(s, p) || !(h.dependent.data[p] || h.age.data[p] < GROWN) {
             continue;
         }
         let with = h.hh_members[h.hh.data[p] as usize].iter().map(|&q| q as usize).any(|q| {
             h.age.data[q] >= 18 && !h.dependent.data[q] && here(s, q) && next[q] == ORDINARY && s.H.aware.data[q]
         });
         if !with {
-            next[p] = EASING;
+            next[p] = next[p].min(EASING);
+        } else if can_be_moved(s, p)
+            && !h.moving.data[p]
+            && quiet_about(r, p)
+            && (settled(r, p).is_some() || goes_home(r, p))
+        {
+            next[p] = ORDINARY;
         }
     }
     let mut came_home: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
@@ -468,6 +476,14 @@ fn well(s: &Sim, p: usize) -> bool {
         || h.injury.data[p] > 2.5
         || h.hunger.data[p] > 2.0
         || h.thirst.data[p] > 1.0)
+}
+
+/// A child nobody keeps in a bed or behind a locked door can be brought home, hurt or not.
+fn can_be_moved(s: &Sim, p: usize) -> bool {
+    let h = &s.H;
+    !(h.patient.data[p] || s.actions.isolated.data[p] || s.actions.concealed.data[p] || h.infected.data[p])
+        && h.hunger.data[p] <= 3.0
+        && h.thirst.data[p] <= 1.5
 }
 
 /// Nothing of the dead near where they are.

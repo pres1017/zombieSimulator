@@ -24,6 +24,8 @@ struct Cast {
     /// lost one of theirs, and it weighs on them
     bereaved: Vec<usize>,
     dead: usize,
+    /// a small child the outbreak left at a stranger's, both parents at home
+    child: usize,
 }
 
 struct Week {
@@ -91,6 +93,20 @@ fn aftermath(sets: &[&str]) -> (Snapshot, Vec<u8>, Cast) {
         let b = s.sim.H.home.data[with] as usize;
         who.iter().for_each(|&p| put_in(&mut s, p, b));
     }
+    let child = {
+        let h = &s.sim.H;
+        let at_home = |q: usize| h.alive.data[q] && h.b.data[q] == h.home.data[q] && !h.patient.data[q];
+        let m = h.hh_members.iter().find(|m| {
+            let ages: Vec<i16> = m.iter().map(|&q| h.age.data[q as usize]).collect();
+            ages.len() == 3
+                && ages[..2].iter().all(|&a| a >= 22)
+                && ages[2] < 6
+                && m.iter().all(|&q| at_home(q as usize))
+        });
+        m.expect("no such family")[2] as usize
+    };
+    let b = s.sim.H.home.data[hhs[2][0]] as usize;
+    put_in(&mut s, child, b);
     let home = s.sim.H.home.data[homeless[0]] as usize;
     s.sim.b_breached.data[home] = true;
     let dead = bereaved[2];
@@ -102,7 +118,7 @@ fn aftermath(sets: &[&str]) -> (Snapshot, Vec<u8>, Cast) {
     for &p in &bereaved[..2] {
         s.sim.mood.shock.data[p] = 5.0;
     }
-    (s, native, Cast { displaced, homeless, bereaved, dead })
+    (s, native, Cast { displaced, homeless, bereaved, dead, child })
 }
 
 /// The week, played once.
@@ -210,6 +226,21 @@ fn home_when_it_is_safe() {
     for &p in &w.cast.displaced {
         assert!(h.b.data[p] == h.home.data[p] || recovery::life(r.sim(), p) == ORDINARY, "{p} is at {}", h.b.data[p]);
     }
+}
+
+/// A small child left at a stranger's across town: a parent goes for them, and it is told.
+#[test]
+fn a_child_is_brought_home() {
+    let w = week();
+    let k = w.cast.child as i64;
+    let went = parse(&w.events, "fetch_child");
+    let went = went.iter().find(|e| e["child"] == k).expect("nobody went for the child");
+    let r = load(&w.end, &w.native);
+    let h = &r.sim().H;
+    assert_eq!(h.hh.data[went["a"].as_i64().unwrap() as usize], h.hh.data[k as usize]);
+    let told = parse(&w.events, "home_again");
+    let home = told.iter().any(|e| e["people"].as_array().unwrap().contains(&k.into()));
+    assert!(home, "{k} is at {}, home {}", h.b.data[k as usize], h.home.data[k as usize]);
 }
 
 /// The dead stay dead, and grief is carried into ordinary days: the bereaved come back later than
