@@ -508,3 +508,51 @@ fn a_car_next_door_is_brought_round() {
     assert_eq!(r.sim().V.b.data[v], home);
     assert_eq!(told, 0);
 }
+
+/// Parents who fetch their only child from school in the afternoon, and what they do on a day
+/// when that child is dead: they don't stand at the gate.
+#[test]
+fn nobody_waits_for_a_dead_child() {
+    let w = week();
+    let mut r = load(&w.end, &w.native);
+    let pairs: Vec<(usize, usize, i32)> = {
+        let (s, pl) = (r.sim(), r.plans().unwrap());
+        let at = |p: usize, t: i64| match pl.want(p, t).0 {
+            sim_core::tick::routine::Loc::In(b) => b,
+            _ => -1,
+        };
+        let day = s.tick..s.tick + 10 * 12;
+        let fetched = |k: usize| {
+            let (h, m) = (&s.H, &s.H.hh_members[s.H.hh.data[k] as usize]);
+            let site = h.b.data[k];
+            if !(4..11).contains(&h.age.data[k]) || recovery::life(s, k) != ORDINARY || site == h.home.data[k] {
+                return None;
+            }
+            let end = day.clone().find(|&t| at(k, t) != site)?;
+            let (a, _) = pl.carer_at(k, end)?;
+            let only = m.iter().filter(|&&q| h.age.data[q as usize] < 16).count() == 1;
+            let ours = h.hh.data[a] == h.hh.data[k] && recovery::life(s, a) == ORDINARY;
+            (only && ours && day.clone().all(|t| at(a, t) != site)).then_some((a, k, site))
+        };
+        here(&r).into_iter().filter_map(fetched).collect()
+    };
+    let gone = |r: &mut Run| {
+        let mut went = std::collections::BTreeSet::new();
+        for _ in 0..10 * 12 {
+            r.run_ticks(1, "day").unwrap();
+            went.extend(pairs.iter().filter(|x| r.sim().H.b.data[x.0] == x.2).map(|x| x.0));
+        }
+        went.len()
+    };
+    let alive = gone(&mut load(&w.end, &w.native));
+    edit(&mut r, |s| {
+        for &(_, k, site) in &pairs {
+            s.sim.b_occ.data[site as usize] -= 1;
+            let h = &mut s.sim.H;
+            (h.alive.data[k], h.mode.data[k], h.b.data[k]) = (false, M_DEAD, -1);
+        }
+    });
+    let dead = gone(&mut load(&state(&mut r), &w.native));
+    eprintln!("{alive} of {} went; {dead} for a dead child", pairs.len());
+    assert!(alive >= 20 && dead == 0, "{alive} of {} went; {dead} for a dead child", pairs.len());
+}

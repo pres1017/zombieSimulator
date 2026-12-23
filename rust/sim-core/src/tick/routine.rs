@@ -1202,7 +1202,8 @@ fn adult_at(r: &Run, c: &Ctx, o: usize, b: i32) -> bool {
 /// pickup site (where it put the child until now: a school, a centre, a backup's home). The
 /// carer sets off for that site if they can (settled, mobile, not already there, leaving no
 /// child alone where they are). The one thing the carer can see is a child in the building
-/// where they both are: that child is not collected from anywhere. Otherwise, where the child
+/// where they both are: that child is not collected from anywhere. After an outbreak they also
+/// know whether the child has gone back to their days at all. Otherwise, where the child
 /// really is, whether they know of the outbreak, whether anyone is with them: none of it is
 /// the carer's to know, and none of it is read. Finding a child who is not at the site is for
 /// movement.
@@ -1237,6 +1238,11 @@ fn pickups(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Result
         }
         let (Loc::In(site), w) = (c.want(k, tick - 1), c.want(k, tick)) else { continue };
         if w == Loc::In(site) {
+            continue;
+        }
+        // after an outbreak nobody waits at the gate for a child who died, is missing or hasn't
+        // gone back yet: whoever has lived through it knows who went off this morning
+        if r.snap.sim.H.aware.data[a] && !(r.snap.sim.H.alive.data[k] && routine_person(r, k)) {
             continue;
         }
         // a child the carer can see, in the building where they both are, is not collected
