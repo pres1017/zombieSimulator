@@ -297,7 +297,7 @@ fn standing(v: &View, p: i64) -> Said {
                          "home": f.home[k], "work": f.work[k]});
     if let Some(s) = v.standing(p)? {
         out["now"] = json!({"alive": s.alive, "gone": s.gone, "infected": s.infected, "knows_bitten": s.knows_bitten,
-                            "aware": s.aware, "group": s.group, "place": place(v, s.place)});
+                            "aware": s.aware, "recovered": s.recovered, "group": s.group, "place": place(v, s.place)});
     }
     if let Some((z, t)) = v.undead_of(p)? {
         out["undead"] = json!({"id": z, "since": t});

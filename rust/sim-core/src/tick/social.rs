@@ -12,7 +12,7 @@ use super::outcome;
 use super::raids;
 use super::undead::{trust_adjust, trust_of, Z_CONTAINED, Z_PRESS};
 use super::walk::owe;
-use super::{errands, mood, news, perceive, scout, surplus, Ev, Run};
+use super::{errands, mood, news, perceive, recovery, scout, surplus, Ev, Run};
 use crate::error::Result;
 use crate::rng::Generator;
 use crate::state::codec::{Dict, Nd, Set};
@@ -415,7 +415,7 @@ fn guardians(r: &mut Run, w: &mut Option<World>, t: &mut Tally) -> Result<()> {
             let Some(at) = place(p) else { continue };
             // (a child who knows nothing of all this is where they always are at this hour)
             if h.age.data[p] < 13 {
-                if h.aware.data[p] {
+                if h.aware.data[p] && recovery::life(s, p) != recovery::ORDINARY {
                     kids.push((p, at));
                 }
             } else if h.age.data[p] >= 16 && !h.dependent.data[p] {

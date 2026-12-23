@@ -32,6 +32,7 @@ mod ongoing;
 mod outcome;
 mod perceive;
 mod raids;
+pub mod recovery;
 mod refuge;
 pub use refuge::NameCost;
 mod rooms;
@@ -158,6 +159,8 @@ pub struct Run {
     pub(crate) drops_ix: HashMap<(i64, i64), usize>,
     /// the rooms of each kind of building: type, floors, capacity, residents (an index, not state)
     pub(crate) layouts: HashMap<(i64, i64, i64, i64), std::sync::Arc<rooms::Layout>>,
+    /// the town each building belongs to (`recovery`; an index, not state)
+    pub(crate) town_of: Vec<i32>,
     /// writes down what happens, if the run is recorded; nothing here ever reads it
     pub recorder: Option<Box<Recorder>>,
 }
@@ -266,6 +269,7 @@ impl Run {
             trust_ix: HashMap::new(),
             drops_ix: HashMap::new(),
             layouts: HashMap::new(),
+            town_of: vec![],
             recorder: None,
         })
     }

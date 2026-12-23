@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::recovery;
 use super::Ev;
 use super::Run;
 use crate::error::Result;
@@ -542,6 +543,7 @@ impl World {
 pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     let mut t = Tally::default();
     super::perceive::kin_ready(r);
+    recovery::interrupted(r);
     let tick = r.snap.sim.tick;
     let ids: Vec<usize> = {
         let h = &r.snap.sim.H;
@@ -550,7 +552,7 @@ pub(crate) fn decide_stage(r: &mut Run, g: &mut Generator) -> Result<Tally> {
         let due = |p: usize| {
             h.alive.data[p]
                 && !holding.contains(&(i64::from(h.b.data[p]), p as i64))
-                && h.aware.data[p]
+                && !recovery::ordinary(&r.snap.sim, p)
                 && !h.dependent.data[p]
                 && h.mode.data[p] != M_ESCAPED
                 && (h.decide_now.data[p] || (i64::from(h.next_decide.data[p]) <= tick && !h.asleep.data[p]))
@@ -807,6 +809,15 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
         leave_group(r, w, i, false, "lost them")?;
         t.lost_them += 1;
     }
+    // the danger is past and their own home is safe: a grown follower of someone else's takes
+    // their leave and goes home (their own family goes together, where its leader goes)
+    if recovery::should_go_home(r, i) && r.snap.sim.H.age.data[i] >= 18 {
+        let hh = &r.snap.sim.H.hh.data;
+        let other = |l: i64| l != i as i64 && hh[l as usize] != hh[i];
+        if group_of(r, w, i).is_some_and(|gr| gr.kind != "raid" && other(gr.leader)) {
+            leave_group(r, w, i, false, "went home")?;
+        }
+    }
     // a follower with nothing threatening them just keeps following
     {
         let s = &r.snap.sim;
@@ -856,6 +867,7 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     arm(r, g, i, t)?;
     let c = context(r, w, i);
     let mut opts = options(r, w, &c, i)?;
+    ease_off(r, &c, i, &mut opts);
     if c.inside && opts.iter().any(|o| OUTDOOR_MOVES.contains(&o.a)) && kept_here(r, w, i).is_some() {
         // someone with them can't walk and there is no car for them all: nobody moves house. For
         // food or help one of them goes alone, and comes back.
@@ -979,6 +991,23 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
         remember(r, w, &c, i, a, tgt)?;
     }
     next_time(r, g, &c, i, a)
+}
+
+/// On the way back to ordinary life, with nothing of the dead about: no more moving on, digging in
+/// or searching ruins. The shops bring food to a home (`needs::shopping`); only real want, or a
+/// home that isn't safe, still sends them out.
+fn ease_off(r: &Run, c: &Ctx, i: usize, opts: &mut Vec<Opt>) {
+    let s = &r.snap.sim;
+    if recovery::life(s, i) != recovery::EASING || c.danger > 0.0 || !c.inside {
+        return;
+    }
+    let fed = s.H.hunger.data[i] <= 1.5 && s.H.thirst.data[i] <= 1.0 && s.supplies.level > 0.0;
+    opts.retain(|o| match o.a {
+        A_GO_RURAL | A_JOIN | A_EVACUATE | A_FORTIFY | A_HARVEST | A_FORAGE => false,
+        A_SEEK_SAFE => o.t.b() == c.home || c.breached,
+        A_SCAVENGE => !fed || matches!(o.t, Tgt::Supplies { meds: true, .. }),
+        _ => true,
+    });
 }
 
 fn same_opt(a: &Opt, b: &Opt) -> bool {
@@ -1177,6 +1206,8 @@ fn family_apart(r: &Run, i: usize) -> (bool, bool) {
             || (h.infected.data[m] && h.knows_bitten.data[m] && !h.aware.data[i])
             || !super::perceive::is_kin(r, i, m)
             || seen_with(r, i, m)
+            // (out for the day, at work or at school: they'll be back)
+            || (h.aware.data[m] && recovery::life(&r.snap.sim, m) == recovery::ORDINARY)
         {
             continue;
         }

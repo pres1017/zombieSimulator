@@ -731,6 +731,42 @@ fn a_lane_carries_what_it_carries() {
     assert_eq!(r.sim().traffic.flow_used.data[road], 140);
 }
 
+/// Someone left their car in the lane and is gone. A driver on an ordinary day, held up behind it,
+/// pushes it onto the shoulder and drives on; one in the middle of the outbreak doesn't get out.
+#[test]
+fn an_empty_car_is_pushed_aside() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10", "traffic.crash_base=0"]);
+    for (aware, clears) in [(false, true), (true, false)] {
+        let mut s = snap.clone();
+        let w = &s.sim.world;
+        let road = (0..w.e_u.data.len()).find(|&e| w.e_len.data[e] > 600.0).expect("a long road");
+        let to = w.b.node.data.iter().position(|&n| n == w.e_v.data[road]);
+        let cars = drivers(&snap, 2);
+        let len = w.e_len.data[road];
+        let to = to.map_or(s.sim.H.b.data[cars[1].0], |b| b as i32);
+        for (j, &d) in cars.iter().enumerate() {
+            put_on_road(&mut s, d, road, len / 2.0 - 7.5 * j as f32, vec![].into(), to);
+        }
+        let (gone, left) = cars[0];
+        s.sim.V.occ.0.retain(|x| x.0 != left as i64);
+        s.sim.V.state.data[left] = 4;
+        s.sim.V.engine.data[left] = false;
+        s.sim.traffic.active.0.retain(|&v| v != left as i64);
+        let h = &mut s.sim.H;
+        (h.alive.data[gone], h.mode.data[gone], h.veh.data[gone]) = (false, 4, -1);
+        h.aware.data[cars[1].0] = aware;
+        h.next_decide.data[cars[1].0] = 1_000_000;
+        s.sim.traffic.q.0.retain(|x| x.0 != road as i64);
+        s.sim.traffic.q.0.push((road as i64, cars.iter().map(|x| x.1 as i64).collect()));
+        let mut r = attached(s, &native);
+        run_checked(&mut r, 9);
+        let in_lane = r.sim().traffic.q.0.iter().any(|q| q.1.contains(&(left as i64)));
+        assert_eq!(!in_lane, clears, "aware {aware}");
+        let there = (r.sim().V.state.data[cars[1].1], r.sim().V.edge.data[cars[1].1]);
+        assert_eq!(there != (1, road as i32), clears, "aware {aware}: {there:?}");
+    }
+}
+
 /// Three roads in a ring, each full, each front car wanting the next: nobody could ever move.
 /// They inch round it, and every car gets out to where it was going. Exact on resume.
 #[test]

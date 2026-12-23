@@ -13,6 +13,7 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 use super::kinds::{self, What};
 use crate::state::generated::Sim;
+use crate::tick::recovery;
 
 const M_INSIDE: i8 = 0;
 const M_ESCAPED: i8 = 3;
@@ -36,6 +37,8 @@ pub mod state {
     /// On the way of an ordinary day: to work, to school, home.
     pub const ROUND: u8 = 32;
     pub const ISOLATED: u8 = 64;
+    /// Knows of the outbreak and lives ordinary days again.
+    pub const RECOVERED: u8 = 128;
 }
 /// How a building is, as bits.
 pub mod house {
@@ -201,6 +204,7 @@ pub(crate) fn bits_of(s: &Sim, p: usize) -> u8 {
         (state::AWARE, h.aware.data[p]),
         (state::ROUND, h.moving.data[p] && s.actions.commute.data[p]),
         (state::ISOLATED, s.actions.isolated.data[p]),
+        (state::RECOVERED, h.aware.data[p] && recovery::life(s, p) == recovery::ORDINARY),
     ];
     flags.iter().fold(0, |a, f| if f.1 { a | f.0 } else { a })
 }

@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::decide::{self, World};
 use super::outcome::{self, D_ILLNESS, D_STARVED, D_THIRST, D_WOUND, PARTS};
 use super::undead::{self, counter_add};
-use super::{arms, field, Ev, Run};
+use super::{arms, field, recovery, Ev, Run};
 use crate::error::Result;
 use crate::geo::kdtree::KdTree;
 use crate::init::py::py_round;
@@ -46,6 +46,8 @@ const PART_WEIGHT: [f64; 6] = [9.0, 7.0, 2.2, 2.2, 2.2, 2.2];
 
 /// a meal, in days of food or water
 const MEAL: f64 = 0.25;
+/// Days of food a head in a building from which the hungry eat their fill.
+const PLENTY: f64 = 3.0;
 
 #[derive(Default)]
 pub(crate) struct Tally {
@@ -125,6 +127,9 @@ pub(crate) fn step(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     if (m - 360.0).abs() < dt / 2.0 {
         daily(r, g, &mut w, &mut t)?;
     }
+    if r.snap.sim.tick % 12 == 6 {
+        recovery::hourly(r)?;
+    }
     let (dry, starved) = (r.cfg.f("humans.thirst_death_days")?, r.cfg.f("humans.hunger_death_days")?);
     for (cause, limit) in [(D_THIRST, dry), (D_STARVED, starved)] {
         let h = &r.snap.sim.H;
@@ -147,9 +152,10 @@ enum What {
     Water,
 }
 
-/// Someone whose day is still an ordinary one: they have not heard, and the services run.
+/// Someone whose day is an ordinary one: they have not heard, or have put it behind them, and the
+/// services run.
 fn ordinary(r: &Run, p: usize) -> bool {
-    !r.snap.sim.H.aware.data[p] && r.snap.sim.util.water_on
+    recovery::ordinary(&r.snap.sim, p) && r.snap.sim.util.water_on
 }
 
 /// `Sim._share`: those with plenty give to those who need a meal and have none, within the same
@@ -277,7 +283,14 @@ fn eat_drink(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
             let c = &s.scarcity;
             let rationed = rations && c.ration_g.data[p] == s.H.group.data[p] && c.ration_b.data[p] == b;
             let part = if rationed { f64::from(c.ration.data[p]) } else { 1.0 };
-            let want = (part * MEAL - bite).max(0.0);
+            // whoever has gone short eats up to twice as much while the stores are far from low
+            // (one meal each time only keeps hunger where it is: people stayed as hungry for good
+            // in a full house as the day they came to it)
+            let plenty = part >= 1.0
+                && f64::from(s.world.b.food.data[b as usize]) > PLENTY * f64::from(s.b_occ.data[b as usize].max(1));
+            let short = f64::from(s.H.hunger.data[p]) - (MEAL - bite);
+            let more = if plenty { short.clamp(0.0, MEAL) } else { 0.0 };
+            let want = (part * MEAL - bite).max(0.0) + more;
             demand[b as usize] += want;
             rest.push((p, bite, want));
         } else {
@@ -375,7 +388,7 @@ fn take(have: &mut [f32], demand: &[f64], frac: &[f64]) {
 // ------------------------------------------------------------------ the supply line
 
 /// `Supplies._calm`: none of the dead within ~800 m of the building, its doors whole, none inside.
-fn calm(r: &Run, b: usize) -> bool {
+pub(crate) fn calm(r: &Run, b: usize) -> bool {
     let s = &r.snap.sim;
     let wb = &s.world.b;
     let c = field::cell_of_f32(&s.sound, wb.x.data[b], wb.y.data[b]);
@@ -552,10 +565,10 @@ fn lived_in(r: &Run) -> Vec<usize> {
     let home = |b: usize| HOMES.contains(&s.world.b.r#type.data[b]);
     let mut out: BTreeSet<usize> =
         (0..s.world.n_b as usize).filter(|&b| s.b_occ.data[b] > 0 && (relief || home(b))).collect();
-    for p in 0..h.n as usize {
+    for (p, &b) in h.home.data.iter().enumerate() {
         // a household still going to work and back
-        if h.home.data[p] >= 0 && !h.aware.data[p] && here(r, p) && home(h.home.data[p] as usize) {
-            out.insert(h.home.data[p] as usize);
+        if b >= 0 && recovery::ordinary(s, p) && here(r, p) && home(b as usize) {
+            out.insert(b as usize);
         }
     }
     out.into_iter().filter(|&b| calm(r, b)).collect()
@@ -671,6 +684,7 @@ fn daily(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally) -
     r.snap.sim.noises.retain(|x| x.0 > tick - 2 * tpd);
     decay(r, t)?;
     recovery_daily(r, w)?;
+    recovery::daily(r, w)?;
     supplies_daily(r)?;
     radio_batteries(r, g)?;
     line_open_news(r, g);

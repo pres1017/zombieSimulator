@@ -278,9 +278,9 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
     Ok(())
 }
 
-/// On an ordinary trip (work, school, home) and unaware: nothing to rethink on the way.
+/// On an ordinary trip (work, school, home) of an ordinary day: nothing to rethink on the way.
 fn ordinary_trip(r: &Run, p: usize) -> bool {
-    r.snap.sim.actions.commute.data[p] && !r.snap.sim.H.aware.data[p]
+    r.snap.sim.actions.commute.data[p] && super::recovery::ordinary(&r.snap.sim, p)
 }
 
 /// The dead counted in the 100 m cell holding (x, y) at the last recount (`sim.z_cnt1`).

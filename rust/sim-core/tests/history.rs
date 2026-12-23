@@ -262,7 +262,9 @@ fn everything(v: View) -> Vec<String> {
     let days = v.standings(a).unwrap();
     say("standings", 0, format!("{days:?}"));
     for e in v.about(What::Person, people[3], 0).unwrap() {
-        say("witnesses", e.n as i64, format!("{:?}", v.witnesses(&e).unwrap()));
+        // (`line` counts from where that stretch of the log was cut, which differs between the two)
+        let who: Vec<_> = v.witnesses(&e).unwrap().iter().map(|w| (w.who, w.saw)).collect();
+        say("witnesses", e.n as i64, format!("{who:?}"));
     }
     out
 }

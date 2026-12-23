@@ -56,6 +56,8 @@ const MAX_NODES: usize = 4000;
 const LOW_TANK: f64 = 0.25;
 /// ticks (two hours) an ordinary party sits in a car going nowhere before they walk
 const GIVE_UP: i32 = 24;
+/// Ticks a driver waits behind an empty car before pushing it out of the way.
+const HELD_UP: i32 = 3;
 const B_GAS: i8 = 17;
 /// cars a tick each road of a gridlocked ring lets through (one every ten seconds)
 const TURNS: usize = 30;
@@ -92,6 +94,7 @@ pub(crate) struct Tally {
     pulled_over: u64,
     gridlocks: u64,
     turned_around: u64,
+    pushed_aside: u64,
     offroad_rejoined: u64,
     /// what arrivals and exits set off, as the walk stage counts it
     on_arrival: walk::Tally,
@@ -128,6 +131,7 @@ impl Tally {
         put("pulled_over", self.pulled_over);
         put("gridlocks", self.gridlocks);
         put("turned_around", self.turned_around);
+        put("pushed_aside", self.pushed_aside);
         put("offroad_rejoined", self.offroad_rejoined);
         for c in self.on_arrival.changes() {
             out.push(c.replacen("walk.", "traffic.arrival.", 1));
@@ -605,7 +609,7 @@ fn step(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<()
     gridlock(r, ix, dt, t);
     // idling, fuel, positions (in id order: who runs dry first is logged first)
     let act: Vec<usize> = r.snap.sim.traffic.active.0.iter().map(|&v| v as usize).collect();
-    for v in act {
+    for &v in &act {
         let st = r.snap.sim.V.state.data[v];
         // (where the car is first: siphoning looks around it)
         sync_pos(r, v);
@@ -623,7 +627,43 @@ fn step(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<()
             pull_over(r, g, ix, v, t)?;
         }
     }
+    clear_lanes(r, ix, &act, t);
     Ok(())
+}
+
+/// Ordinary drivers held up behind cars nobody is in, left where they stood in the lane, get out
+/// and push them onto the shoulder. (Nobody else ever would: one empty car shut its road for good,
+/// long after the last of the dead, with the drivers behind it at the wheel for weeks.) A wreck
+/// takes more than that, and nobody gets out with the dead about.
+fn clear_lanes(r: &mut Run, ix: &mut Ix, act: &[usize], t: &mut Tally) {
+    let s = &r.snap.sim;
+    let mut held: Vec<(i64, usize)> = act
+        .iter()
+        .filter(|&&v| s.V.state.data[v] == V_MOVING && s.V.stuck.data[v] >= HELD_UP && s.V.edge.data[v] >= 0)
+        .filter(|&&v| {
+            let occ = ix.occ(r, v);
+            !occ.is_empty() && occ.iter().all(|&p| super::recovery::ordinary(s, p) && s.threat.data[p] <= 0.0)
+        })
+        .map(|&v| (i64::from(s.V.edge.data[v]), v))
+        .collect();
+    held.sort_unstable();
+    held.dedup_by_key(|x| x.0);
+    for (e, _) in held {
+        let cars: Vec<i64> = ix.q(r, e).iter().copied().collect();
+        let s = &r.snap.sim;
+        // (up to the last of those held up: the road ahead of them)
+        let last = cars.iter().rposition(|&v| s.V.state.data[v as usize] == V_MOVING).unwrap_or(0);
+        let left: Vec<i64> = cars[..last]
+            .iter()
+            .copied()
+            .filter(|&v| s.V.state.data[v as usize] == V_ABANDONED && ix.occ(r, v as usize).is_empty())
+            .collect();
+        for v in left {
+            unqueue(r, ix, v as usize, e);
+            r.snap.sim.V.edge.data[v as usize] = -1;
+            t.pushed_aside += 1;
+        }
+    }
 }
 
 /// One turn of `dt` seconds: every road with a car still trying to move, front to back.
@@ -793,7 +833,10 @@ fn gridlock(r: &mut Run, ix: &mut Ix, dt: f64, t: &mut Tally) {
 /// when they reach it and once an hour after that.
 fn go_round(r: &mut Run, ix: &Ix, v: usize, t: &mut Tally) -> Result<bool> {
     let vv = &r.snap.sim.V;
-    if ix.round > 0 || vv.stuck.data[v] % 12 != 0 || ix.occ(r, v).iter().any(|&p| r.snap.sim.H.aware.data[p]) {
+    if ix.round > 0
+        || vv.stuck.data[v] % 12 != 0
+        || ix.occ(r, v).iter().any(|&p| !super::recovery::ordinary(&r.snap.sim, p))
+    {
         return Ok(false);
     }
     let (b, x) = (vv.dest_b.data[v], vv.dest_exit.data[v]);
@@ -828,7 +871,7 @@ fn going_nowhere(r: &Run, ix: &Ix, v: usize) -> bool {
         return false;
     }
     let occ = ix.occ(r, v);
-    !occ.is_empty() && occ.iter().all(|&p| !s.H.aware.data[p])
+    !occ.is_empty() && occ.iter().all(|&p| super::recovery::ordinary(s, p))
 }
 
 /// They push the car onto the shoulder, out of the lane, and go on to where they were going on
@@ -861,16 +904,43 @@ fn pull_over(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, t: &mut Tall
     Ok(())
 }
 
+/// Some station has power for its pumps.
+pub(super) fn pumps(s: &crate::state::Sim) -> bool {
+    s.world.b.r#type.data.iter().zip(&s.util.b_power.data).any(|(&k, &on)| k == B_GAS && on)
+}
+
+/// A car left near building `b` is parked there by someone it belongs to.
+pub(super) fn park_left(r: &mut Run, v: usize, b: i32) {
+    let s = &mut r.snap.sim;
+    let vv = &mut s.V;
+    // (out of the lane it stood in, for those behind it)
+    let e = i64::from(vv.edge.data[v]);
+    if let Some(q) = s.traffic.q.0.iter_mut().find(|x| x.0 == e) {
+        q.1.retain(|&x| x != v as i64);
+    }
+    vv.state.data[v] = V_PARKED;
+    vv.edge.data[v] = -1;
+    vv.b.data[v] = b;
+    vv.x.data[v] = s.world.b.x.data[b as usize];
+    vv.y.data[v] = s.world.b.y.data[b as usize];
+    let at = &mut vv.parked_at.0;
+    at.iter_mut().for_each(|x| x.1.retain(|&o| o != v as i64));
+    match at.iter_mut().find(|x| x.0 == i64::from(b)) {
+        Some(l) => l.1.push(v as i64),
+        None => at.push((i64::from(b), vec![v as i64])),
+    }
+}
+
 /// An ordinary driver who parks low on fuel stopped for some on the way, while a station still
 /// has power for its pumps.
 fn fill_up(r: &mut Run, driver: Option<usize>, v: usize, t: &mut Tally) {
     let s = &mut r.snap.sim;
     let tank = crate::start::systems::TANK[kind_ix(s.V.kind.data[v])];
-    let ordinary = driver.is_some_and(|p| !s.H.aware.data[p]);
+    let ordinary = driver.is_some_and(|p| super::recovery::ordinary(s, p));
     if !ordinary || ftf(s.V.fuel.data[v]) >= LOW_TANK * tank {
         return;
     }
-    if s.world.b.r#type.data.iter().zip(&s.util.b_power.data).any(|(&k, &on)| k == B_GAS && on) {
+    if pumps(s) {
         s.V.fuel.data[v] = tank as f32;
         t.filled_up += 1;
     }
