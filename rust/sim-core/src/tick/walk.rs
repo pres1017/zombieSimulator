@@ -323,7 +323,7 @@ fn plan(r: &mut Run, w: &mut World, p: usize, t: &mut Tally) -> Result<bool> {
         s.H.moving.data[p] = false;
         s.H.decide_now.data[p] = true;
         if tb >= 0 {
-            w.shun.entry(p as i64).or_default().insert(i64::from(tb), tick + tpd);
+            w.shut(r, p as i64, i64::from(tb), tick + tpd);
         }
         r.log(Ev::new("no_way").i("a", p as i64).i("bld", i64::from(tb)));
         t.no_way += 1;
@@ -702,7 +702,7 @@ fn take_boat(r: &mut Run, w: &mut World, p: usize, t: &mut Tally) -> bool {
         r.log(Ev::new("no_boat").i("a", p as i64).i("bld", src));
         // don't come back for a boat that isn't there
         if dst >= 0 {
-            w.shun.entry(p as i64).or_default().insert(dst, FOR_GOOD);
+            w.shut(r, p as i64, dst, FOR_GOOD);
         }
         t.no_boat += 1;
         return false;
@@ -894,7 +894,7 @@ fn admit(r: &mut Run, w: &mut World, g: &mut Generator, host: usize, p: usize, b
             decide::join_group(r, w, gid, q)?;
         }
     } else {
-        w.shun.entry(p as i64).or_default().insert(i64::from(b), FOR_GOOD);
+        w.shut(r, p as i64, i64::from(b), FOR_GOOD);
         super::undead::trust_adjust(r, p as i64, host as i64, -1.5, "shut the door on me")?;
         left_out(r, p, host, "shut the door on them");
         t.refused += 1;
@@ -938,7 +938,7 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
         let fam = people_in(r, w, b).into_iter().any(theirs);
         if !fam {
             r.log(Ev::new("no_room").i("a", p as i64).i("bld", i64::from(b)));
-            w.shun.entry(p as i64).or_default().insert(i64::from(b), FOR_GOOD);
+            w.shut(r, p as i64, i64::from(b), FOR_GOOD);
             t.no_room += 1;
             return left_outside(r, g, p, b);
         }
@@ -1384,7 +1384,7 @@ fn look_ahead(r: &mut Run, w: &mut World, t: &mut Tally) -> Result<()> {
             }
             n
         };
-        w.shun.entry(p as i64).or_default().insert(i64::from(b), tick + shun_ticks);
+        w.shut(r, p as i64, i64::from(b), tick + shun_ticks);
         let s = &mut r.snap.sim;
         if s.actions.flee_to.data[p] == b {
             s.actions.flee_to.data[p] = -1;

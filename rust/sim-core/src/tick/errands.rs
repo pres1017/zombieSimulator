@@ -281,7 +281,7 @@ fn watch(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Result
         if decide::lying_low(r, p)? {
             continue;
         }
-        if w.refused(p).contains(&to) {
+        if w.refused(r, p).contains(&to) {
             if !out {
                 continue; // (their own door, shut to them: they wait, until they give it up)
             }

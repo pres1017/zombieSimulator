@@ -139,7 +139,7 @@ fn gate(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, k: usize) -> Re
         crate::tick::undead::trust_adjust(r, i as i64, leader as i64, -2.0, "turned away")?;
         left_out(r, i, leader, "turned them away at the gate");
         crate::tick::undead::counter_add(r, "turned_away", 1);
-        w.shun.entry(i as i64).or_default().insert(base, FOR_GOOD);
+        w.shut(r, i as i64, base, FOR_GOOD);
     }
     Ok(ok)
 }
@@ -171,7 +171,7 @@ pub(super) fn effects(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b
             let staffed = (0..r.snap.sim.H.n as usize)
                 .any(|q| q != p && r.snap.sim.H.b.data[q] == b && crate::tick::needs::is_medic(r, q));
             if !staffed && r.snap.sim.last_treated.data[p] != r.snap.sim.tick as i32 {
-                mark_bare(r, w, p, b as usize, decide::CARE);
+                mark_bare(r, p, b as usize, decide::CARE);
             }
         }
         A_RAID => {
@@ -219,11 +219,11 @@ pub(crate) fn vehicle_kg(r: &Run, v: usize) -> f64 {
 
 /// Home again, a runner tells those there which places were out of what, and since when, so that
 /// nobody else walks there for it.
-fn say_what_was_bare(r: &mut Run, w: &mut World, p: usize, k: usize) {
+fn say_what_was_bare(r: &mut Run, p: usize, k: usize) {
     let e = &r.snap.sim.intents.of.0[k].1;
-    let Some(bare) = w.bare.get(&(p as i64)) else { return };
+    let Some(bare) = decide::bare_of(r, p) else { return };
     let bare: Vec<((i64, i64), i64)> =
-        bare.iter().filter(|x| *x.1 >= e.since && x.0 .1 != decide::TRADE).map(|x| (*x.0, *x.1)).collect();
+        bare.iter().filter(|x| x.1 >= e.since && x.0 .1 != decide::TRADE).copied().collect();
     let h = &r.snap.sim.H;
     let told: Vec<usize> = e
         .r#for
@@ -234,7 +234,7 @@ fn say_what_was_bare(r: &mut Run, w: &mut World, p: usize, k: usize) {
         .collect();
     for q in told {
         for &((b, what), when) in &bare {
-            bare_since(r, w, q, b, what, when);
+            bare_since(r, q, b, what, when);
         }
     }
 }
@@ -250,24 +250,25 @@ fn scouting(r: &Run, p: usize) -> bool {
 }
 
 /// `p` found no `what` (more) at `b`.
-pub(crate) fn mark_bare(r: &mut Run, w: &mut World, p: usize, b: usize, what: i64) {
+pub(crate) fn mark_bare(r: &mut Run, p: usize, b: usize, what: i64) {
     let tick = r.snap.sim.tick;
-    bare_since(r, w, p, b as i64, what, tick);
+    bare_since(r, p, b as i64, what, tick);
 }
 
 /// `p` knows `b` had no `what` at `when`: they don't go back for it for some days
 /// (`decide::BARE_DAYS`), and for anything else they may.
-fn bare_since(r: &mut Run, w: &mut World, p: usize, b: i64, what: i64, when: i64) {
+fn bare_since(r: &mut Run, p: usize, b: i64, what: i64, when: i64) {
     let old = r.snap.sim.tick - crate::tick::enclave::BARE_DAYS * r.snap.sim.ticks_per_day;
-    let m = w.bare.entry(p as i64).or_default();
-    m.retain(|_, t| *t > old);
-    let t = m.entry((b, what)).or_insert(when);
-    *t = when.max(*t);
-    let kept = Dict(m.iter().map(|(k, t)| (*k, *t)).collect());
-    let d = &mut r.snap.sim.bare.get_or_insert_with(|| Dict(vec![])).0;
-    match d.binary_search_by_key(&(p as i64), |x| x.0) {
-        Ok(k) => d[k].1 = kept,
-        Err(k) => d.insert(k, (p as i64, kept)),
+    let all = &mut r.snap.sim.bare.get_or_insert_with(|| Dict(vec![])).0;
+    let k = all.binary_search_by_key(&(p as i64), |x| x.0).unwrap_or_else(|k| {
+        all.insert(k, (p as i64, Dict(vec![])));
+        k
+    });
+    let m = &mut all[k].1 .0;
+    m.retain(|x| x.1 > old);
+    match m.binary_search_by_key(&(b, what), |x| x.0) {
+        Ok(k) => m[k].1 = when.max(m[k].1),
+        Err(k) => m.insert(k, ((b, what), when)),
     }
 }
 
@@ -400,10 +401,10 @@ fn loot(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, meds_
         }
         // what there is none of (left): don't come straight back for that
         if !tap && ftf(r.snap.sim.world.b.water.data[b]) <= SCRAP {
-            mark_bare(r, w, p, b, decide::WATER);
+            mark_bare(r, p, b, decide::WATER);
         }
         if ftf(r.snap.sim.world.b.food.data[b]) <= SCRAP {
-            mark_bare(r, w, p, b, decide::FOOD);
+            mark_bare(r, p, b, decide::FOOD);
         } else if want <= SCRAP {
             mark_dry(r, w, p, b);
         }
@@ -501,7 +502,7 @@ fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i3
                 "water" => decide::WATER,
                 _ => decide::MEDS,
             };
-            mark_bare(r, w, p, b as usize, kind);
+            mark_bare(r, p, b as usize, kind);
         } else if what == "food" && got < SCRAP {
             mark_dry(r, w, p, b as usize); // (no room for any of it)
         }
@@ -544,7 +545,7 @@ fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i3
             let alive = e.end.as_ref().filter(|x| x.found.as_deref() == Some("alive"));
             (e.got, alive.and_then(|x| x.about))
         };
-        say_what_was_bare(r, w, p, k);
+        say_what_was_bare(r, p, k);
         close_errand(r, p, if got >= SCRAP || what == "scout" { "back" } else { "empty" })?;
         // whoever a scout found and brought home is one of them now
         let gid = i64::from(r.snap.sim.H.group.data[p]);
@@ -575,7 +576,7 @@ fn trade(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, k: u
     });
     let Some((l2, members)) = host else {
         count(r, "trade_nobody", 1);
-        mark_bare(r, w, p, b, decide::TRADE);
+        mark_bare(r, p, b, decide::TRADE);
         r.log(ev.i("bld", bi).s("outcome", "nobody").i("g2", partner));
         return Ok(0.0);
     };
@@ -628,7 +629,7 @@ fn trade(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: usize, k: u
     };
     count(r, &format!("trade_{outcome}"), 1);
     if outcome == "robbed" || outcome == "turned_down" || outcome == "no_surplus" {
-        mark_bare(r, w, p, b, decide::TRADE);
+        mark_bare(r, p, b, decide::TRADE);
     }
     // what they were told at the gate, or saw of it: the word they take home
     if outcome != "robbed" && outcome != "turned_down" {

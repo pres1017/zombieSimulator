@@ -282,12 +282,12 @@ fn heard_of(r: &Run, w: &World, people: &[usize]) -> BTreeSet<i64> {
 }
 
 /// Places where one of `people` lately found (or heard there was) no `what`.
-fn no_luck_at(r: &Run, w: &World, people: &[usize], what: i64) -> BTreeSet<i64> {
+fn no_luck_at(r: &Run, people: &[usize], what: i64) -> BTreeSet<i64> {
     let since = r.snap.sim.tick - BARE_DAYS * r.snap.sim.ticks_per_day;
     people
         .iter()
-        .filter_map(|&m| w.bare.get(&(m as i64)))
-        .flat_map(|d| d.iter().filter(|x| x.0 .1 == what && *x.1 > since).map(|x| x.0 .0))
+        .filter_map(|&m| decide::bare_of(r, m))
+        .flat_map(|d| d.iter().filter(|x| x.0 .1 == what && x.1 > since).map(|x| x.0 .0))
         .collect()
 }
 
@@ -480,7 +480,7 @@ fn plan_trade(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[u
     let (l, b) = (gr.leader as usize, gr.base_b);
     // another enclave they have heard of: the nearer, and the better the leader thinks of its
     // leader, the likelier (Python compared their stores)
-    let tried = no_luck_at(r, w, here, decide::TRADE);
+    let tried = no_luck_at(r, here, decide::TRADE);
     let mut best: Option<(i64, i64, f64)> = None;
     // (for the log: how many of those they could go to have anything to sell, whatever anyone has
     // heard; and how many they haven't heard of do)
@@ -596,7 +596,7 @@ fn plan_raid(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, here: &[us
     let (l, base) = (gr.leader as usize, gr.base_b);
     // what such places usually hold, picked over as the days go by; not where one of them has
     // been and found nothing left
-    let bare = no_luck_at(r, w, here, decide::FOOD);
+    let bare = no_luck_at(r, here, decide::FOOD);
     let left = (-decide::days_elapsed(r) / 7.0).exp();
     let mut best: Option<(i64, f64)> = None;
     for c in heard_of(r, w, here) {

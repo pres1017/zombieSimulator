@@ -331,8 +331,8 @@ pub(crate) fn barred_from(r: &Run, p: usize, b: i64) -> bool {
 /// The gate stays shut to `people` for `days`, and they know better than to ask.
 fn bar(r: &mut Run, w: &mut World, people: &[usize], b: i64, days: f64) {
     let until = r.snap.sim.tick + (days * r.snap.sim.ticks_per_day as f64) as i64;
-    let barred = &mut r.snap.sim.scarcity.barred.0;
     for &m in people {
+        let barred = &mut r.snap.sim.scarcity.barred.0;
         let at = match barred.iter().position(|x| x.0 == m as i64) {
             Some(k) => k,
             None => {
@@ -345,7 +345,7 @@ fn bar(r: &mut Run, w: &mut World, people: &[usize], b: i64, days: f64) {
             Some(x) => x.1 = until,
             None => d.push((b, until)),
         }
-        w.shun.entry(m as i64).or_default().insert(b, FOR_GOOD);
+        w.shut(r, m as i64, b, FOR_GOOD);
     }
 }
 
