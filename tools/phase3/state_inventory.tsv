@@ -699,6 +699,13 @@ sim.recovery.swept	stored	always	int			count		Recovery.__init__: 0	roundtrip	fre
 sim.recovery.houses	stored	always	int			count		Recovery.__init__: 0	roundtrip	shut-in dead put down by the guard
 sim.recovery.treated	stored	always	int			count		Recovery.__init__: 0	roundtrip	infected wounds treated by relief
 sim.recovery.stood_down	stored	always	int			count		Recovery.__init__: 0	roundtrip	enclaves that stood down
+sim.recovery.places	stored	cond:lazy	dict<int,struct<calm:int,opened:int,back:bool>>			days; tick	opened: -1 = not (or no longer)	Rust recovery (D.1): created at the first 06:00 after the alert (absent until then)	roundtrip	native only: town (index in world.towns; every building belongs to the nearest) -> quiet days in a row, since when it is safe to go about again, and whether most people there have ordinary days again; keys sorted
+sim.recovery.life	stored	cond:lazy	nd<i1,1>	[sim.H.n]		enum tick::recovery (0 emergency, 1 easing, 2 ordinary days)		Rust recovery (D.1): created when a community first gets back to ordinary life (absent until then)	roundtrip	native only: how each person who knows of the outbreak lives now
+sim.recovery.ease	stored	cond:lazy	nd<f4,1>	[sim.H.n]		0-1 scale		Rust recovery (D.1): created when a community first gets back to ordinary life (absent until then)	roundtrip	native only: how far each person has come back to ordinary life; danger puts it back to 0
+sim.recovery.setbacks	stored	cond:lazy	nd<i1,1>	[sim.H.n]		count		Rust recovery (D.1): created when a community first gets back to ordinary life (absent until then)	roundtrip	native only: times danger has thrown each person back; each makes the next return slower
+sim.recovery.did	stored	cond:lazy	nd<u1,1>	[sim.H.n]		bits of tick::recovery::did		Rust recovery (D.1): created when a community first gets back to ordinary life (absent until then)	roundtrip	native only: what of coming back each person has behind them: knows it is over, was away from home, is home, at work, at school again
+sim.recovery.base	stored	cond:lazy	nd<i4,1>	[sim.H.n]		id	-1 = their own home	Rust recovery (D.1): created when a community first gets back to ordinary life (absent until then)	roundtrip	native only: the building someone whose own home is unsafe lives ordinary days from
+sim.recovery.open	stored	cond:lazy	set<int>					Rust recovery (D.1): created when a community first gets back to ordinary life (absent until then)	roundtrip	native only: workplaces, schools and carers' homes open today (decided at 06:00)
 sim.restore	object	always	obj<zombiesim.restore.Restore>							
 sim.restore.sim	alias	always	alias<sim>							
 sim.restore.on	stored	always	bool			flag		cfg.restore.on	roundtrip	restoring breached buildings is enabled PORT: derivable from cfg

@@ -11,7 +11,7 @@ use crate::error::Result;
 
 /// SHA-256 over the inventory's path, kind, presence and type lines: a file written from another
 /// inventory is refused.
-pub const SCHEMA_HASH: &str = "969e6cc8359756f363704c14376727067a919510c189e38a0822af00c39c6709";
+pub const SCHEMA_HASH: &str = "7de33a6bdad98332bd7306450b2d0049011e86186190496952c2f6afbe3bf673";
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The stored fields, in inventory order: (path, always present).
@@ -619,6 +619,13 @@ pub const STORED: &[(&str, bool)] = &[
     ("sim.recovery.houses", true),
     ("sim.recovery.treated", true),
     ("sim.recovery.stood_down", true),
+    ("sim.recovery.places", false),
+    ("sim.recovery.life", false),
+    ("sim.recovery.ease", false),
+    ("sim.recovery.setbacks", false),
+    ("sim.recovery.did", false),
+    ("sim.recovery.base", false),
+    ("sim.recovery.open", false),
     ("sim.restore.on", true),
     ("sim.restore.min_hands", true),
     ("sim.restore.min_skill", true),
@@ -775,16 +782,17 @@ pub const OBJECTS: &[(&str, &str)] = &[
 /// Earlier inventories whose files are still read: (schema hash, fields that inventory did not
 /// store; a file with that hash must hold none of them). Any other hash is refused.
 pub const PREVIOUS_HASHES: &[(&str, &[&str])] = &[
-    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.z_near", "sim.z_far"]),
-    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.z_near", "sim.z_far"]),
-    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
-    ("636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be", &["sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
-    ("b9d2c77b51a5011ea531985fc4eb02c11284a0e81f92aad6e81c7c13615f9391", &["sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
-    ("b5e4781b05834d4eb8736cbd1bc66634eaf7373e2c8be74ffbe8b9a4badfa307", &["sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
-    ("43d9f521b2f8247faa6949da57a7a819c57d9d9ace080b861abc4b51dbfd5523", &["sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
-    ("32538c4f883aca545fa3074aabb8aa5ec911d5af3d24f7274b6064aad81e874e", &["sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
-    ("aa83fa63ce28d3f8d37ab9ccb386c68b322696fee1b36c9f82cdd3247a23f492", &["sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops"]),
-    ("dff2303c16c961654f072e2bd97e2323f00bee4f4e34ff456a6582ace8abc746", &["sim.bare", "sim.intents.stops"]),
+    ("86218afc31e8430a5beb67ac2b393dc1d7a62de0d0079b59a5044f3900ab923b", &["sim.b_dog_logged", "sim.social.joined", "sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open", "sim.z_near", "sim.z_far"]),
+    ("0777d585f7159c9ead5fe2a4393a20572f09222b82759f07f2e094a165223b58", &["sim.b_scent_tick", "sim._swept", "sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open", "sim.z_near", "sim.z_far"]),
+    ("9e265eed1226e67d8cbef58f1fb09477749d0ed5c34bc095d97699bb981b8eb1", &["sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "sim.evac_from", "sim.cordon_how", "sim.cordon_from", "sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open"]),
+    ("636dc44befddcda4ea1d27a4401b07b13a4b8690d3e26c683ba94c85ab5aa8be", &["sim.refuge.news", "sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open"]),
+    ("b9d2c77b51a5011ea531985fc4eb02c11284a0e81f92aad6e81c7c13615f9391", &["sim.social._drops", "sim.actions._chose", "sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open"]),
+    ("b5e4781b05834d4eb8736cbd1bc66634eaf7373e2c8be74ffbe8b9a4badfa307", &["sim.seen_scratch_turn", "sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open"]),
+    ("43d9f521b2f8247faa6949da57a7a819c57d9d9ace080b861abc4b51dbfd5523", &["sim.radio_batt", "sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open"]),
+    ("32538c4f883aca545fa3074aabb8aa5ec911d5af3d24f7274b6064aad81e874e", &["sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads", "sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open"]),
+    ("aa83fa63ce28d3f8d37ab9ccb386c68b322696fee1b36c9f82cdd3247a23f492", &["sim.social.stocked", "sim.mood.rejoined", "sim.bare", "sim.intents.stops", "sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open"]),
+    ("dff2303c16c961654f072e2bd97e2323f00bee4f4e34ff456a6582ace8abc746", &["sim.bare", "sim.intents.stops", "sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open"]),
+    ("969e6cc8359756f363704c14376727067a919510c189e38a0822af00c39c6709", &["sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks", "sim.recovery.did", "sim.recovery.base", "sim.recovery.open"]),
 ];
 
 /// `zombiesim.sim.Sim` (the object at `sim`).
@@ -3137,6 +3145,13 @@ pub struct Recovery {
     pub houses: i64,
     pub treated: i64,
     pub stood_down: i64,
+    pub places: Option<Dict<i64, RecoveryPlacesVal>>,
+    pub life: Option<Nd<i8, 1>>,
+    pub ease: Option<Nd<f32, 1>>,
+    pub setbacks: Option<Nd<i8, 1>>,
+    pub did: Option<Nd<u8, 1>>,
+    pub base: Option<Nd<i32, 1>>,
+    pub open: Option<Set<i64>>,
 }
 
 impl Recovery {
@@ -3150,6 +3165,13 @@ impl Recovery {
             houses: one(<i64>::decode(c, &format!("{at}.houses"), 1)?),
             treated: one(<i64>::decode(c, &format!("{at}.treated"), 1)?),
             stood_down: one(<i64>::decode(c, &format!("{at}.stood_down"), 1)?),
+            places: if have.contains(&format!("{at}.places")) { Some(one(<Dict<i64, RecoveryPlacesVal>>::decode(c, &format!("{at}.places"), 1)?)) } else { None },
+            life: if have.contains(&format!("{at}.life")) { Some(one(<Nd<i8, 1>>::decode(c, &format!("{at}.life"), 1)?)) } else { None },
+            ease: if have.contains(&format!("{at}.ease")) { Some(one(<Nd<f32, 1>>::decode(c, &format!("{at}.ease"), 1)?)) } else { None },
+            setbacks: if have.contains(&format!("{at}.setbacks")) { Some(one(<Nd<i8, 1>>::decode(c, &format!("{at}.setbacks"), 1)?)) } else { None },
+            did: if have.contains(&format!("{at}.did")) { Some(one(<Nd<u8, 1>>::decode(c, &format!("{at}.did"), 1)?)) } else { None },
+            base: if have.contains(&format!("{at}.base")) { Some(one(<Nd<i32, 1>>::decode(c, &format!("{at}.base"), 1)?)) } else { None },
+            open: if have.contains(&format!("{at}.open")) { Some(one(<Set<i64>>::decode(c, &format!("{at}.open"), 1)?)) } else { None },
         })
     }
 
@@ -3162,6 +3184,13 @@ impl Recovery {
         <i64>::encode(&[&self.houses], o, &format!("{at}.houses")); fields.push(format!("{at}.houses"));
         <i64>::encode(&[&self.treated], o, &format!("{at}.treated")); fields.push(format!("{at}.treated"));
         <i64>::encode(&[&self.stood_down], o, &format!("{at}.stood_down")); fields.push(format!("{at}.stood_down"));
+        if let Some(v) = &self.places { <Dict<i64, RecoveryPlacesVal>>::encode(&[v], o, &format!("{at}.places")); fields.push(format!("{at}.places")); }
+        if let Some(v) = &self.life { <Nd<i8, 1>>::encode(&[v], o, &format!("{at}.life")); fields.push(format!("{at}.life")); }
+        if let Some(v) = &self.ease { <Nd<f32, 1>>::encode(&[v], o, &format!("{at}.ease")); fields.push(format!("{at}.ease")); }
+        if let Some(v) = &self.setbacks { <Nd<i8, 1>>::encode(&[v], o, &format!("{at}.setbacks")); fields.push(format!("{at}.setbacks")); }
+        if let Some(v) = &self.did { <Nd<u8, 1>>::encode(&[v], o, &format!("{at}.did")); fields.push(format!("{at}.did")); }
+        if let Some(v) = &self.base { <Nd<i32, 1>>::encode(&[v], o, &format!("{at}.base")); fields.push(format!("{at}.base")); }
+        if let Some(v) = &self.open { <Set<i64>>::encode(&[v], o, &format!("{at}.open")); fields.push(format!("{at}.open")); }
     }
 }
 
@@ -3248,6 +3277,33 @@ impl Codec for RestoreJobsVal {
         encode_key::<i64>(items.iter().map(|x| Some(&x.t0)).collect(), o, p, "t0", false);
         encode_key::<i64>(items.iter().map(|x| Some(&x.lead)).collect(), o, p, "lead", false);
         encode_key::<Vec<i64>>(items.iter().map(|x| Some(&x.crew)).collect(), o, p, "crew", false);
+    }
+}
+
+/// A record (a dict with these keys): `struct<calm:int,opened:int,back:bool>`
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecoveryPlacesVal {
+    pub calm: i64,
+    pub opened: i64,
+    pub back: bool,
+}
+
+impl Codec for RecoveryPlacesVal {
+    fn decode(c: &mut Cols, p: &str, n: usize) -> Result<Vec<Self>> {
+        let mut f0 = decode_key::<i64>(c, p, "calm", n, false)?.into_iter();
+        let mut f1 = decode_key::<i64>(c, p, "opened", n, false)?.into_iter();
+        let mut f2 = decode_key::<bool>(c, p, "back", n, false)?.into_iter();
+        Ok((0..n).map(|_| RecoveryPlacesVal {
+            calm: f0.next().unwrap().unwrap(),
+            opened: f1.next().unwrap().unwrap(),
+            back: f2.next().unwrap().unwrap(),
+        }).collect())
+    }
+
+    fn encode(items: &[&Self], o: &mut Out, p: &str) {
+        encode_key::<i64>(items.iter().map(|x| Some(&x.calm)).collect(), o, p, "calm", false);
+        encode_key::<i64>(items.iter().map(|x| Some(&x.opened)).collect(), o, p, "opened", false);
+        encode_key::<bool>(items.iter().map(|x| Some(&x.back)).collect(), o, p, "back", false);
     }
 }
 
@@ -4941,6 +4997,11 @@ pub fn check_rules(s: &Sim) -> Result<()> {
     check_ref("sim.supplies.pharm", &s.supplies.pharm, "building", (s.world.n_b as i64), &[])?;
     check_shape("sim.supplies.shelf_chronic", s.supplies.shelf_chronic.extents(), &[(s.supplies.pharm.extents()[0] as i64)])?;
     check_shape("sim.supplies.empty", s.supplies.empty.extents(), &[(s.supplies.shops.extents()[0] as i64)])?;
+    if let Some(x0) = &s.recovery.life { check_shape("sim.recovery.life", x0.extents(), &[(s.H.n as i64)])?; }
+    if let Some(x0) = &s.recovery.ease { check_shape("sim.recovery.ease", x0.extents(), &[(s.H.n as i64)])?; }
+    if let Some(x0) = &s.recovery.setbacks { check_shape("sim.recovery.setbacks", x0.extents(), &[(s.H.n as i64)])?; }
+    if let Some(x0) = &s.recovery.did { check_shape("sim.recovery.did", x0.extents(), &[(s.H.n as i64)])?; }
+    if let Some(x0) = &s.recovery.base { check_shape("sim.recovery.base", x0.extents(), &[(s.H.n as i64)])?; }
     check_ref("sim.patient_zero", &s.patient_zero, "person", (s.H.n as i64), &[-1])?;
     Ok(())
 }

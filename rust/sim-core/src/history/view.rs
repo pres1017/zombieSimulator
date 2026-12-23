@@ -94,6 +94,8 @@ pub struct Standing {
     pub knows_bitten: bool,
     /// They know something is wrong.
     pub aware: bool,
+    /// ...and live ordinary days again.
+    pub recovered: bool,
     pub group: Option<i64>,
 }
 
@@ -396,6 +398,7 @@ impl<'h> View<'h> {
             infected: is(state::INFECTED),
             knows_bitten: is(state::KNOWS_BITTEN),
             aware: is(state::AWARE),
+            recovered: is(state::RECOVERED),
             group: (g >= 0).then_some(i64::from(g)),
         }))
     }

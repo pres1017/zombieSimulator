@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 
 use super::emit::{self, Src};
-use super::{field, Run};
+use super::{field, recovery, Run};
 use crate::error::Result;
 use crate::rng::Generator;
 use crate::state::codec::Nd;
@@ -538,12 +538,15 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
     // the aware sleep at night when it is calm, and get up in the morning
     let hr = r.hour();
     let night = !(5.5..22.5).contains(&hr);
+    // (whoever lives ordinary days again keeps their own hours: `routine`)
+    let back: Vec<bool> = (0..n).map(|i| recovery::life(&r.snap.sim, i) == recovery::ORDINARY).collect();
     let h = &mut r.snap.sim.H;
     if night {
         for i in 0..n {
             let inside = alive_v[i] && h.b.data[i] >= 0 && h.mode.data[i] == M_INSIDE;
             if inside
                 && h.aware.data[i]
+                && !back[i]
                 && !h.asleep.data[i]
                 && threat[i] == 0.0
                 && h.fear.data[i] < 5.0
@@ -555,7 +558,7 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
         }
     } else if (5.5..7.5).contains(&hr) {
         for i in 0..n {
-            if h.asleep.data[i] && h.aware.data[i] && g.random() < 0.3 {
+            if h.asleep.data[i] && h.aware.data[i] && !back[i] && g.random() < 0.3 {
                 h.asleep.data[i] = false;
             }
         }

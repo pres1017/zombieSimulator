@@ -109,7 +109,7 @@ impl Weight {
     }
 }
 
-const COUNTY: [&str; 38] = [
+const COUNTY: [&str; 41] = [
     "alert",
     "all_clear",
     "blackouts",
@@ -124,6 +124,9 @@ const COUNTY: [&str; 38] = [
     "outcome",
     "outside",
     "outside_staff",
+    "place_opens",
+    "place_resumes",
+    "place_set_back",
     "plant_off",
     "plant_on",
     "power_out",
@@ -150,8 +153,10 @@ const COUNTY: [&str; 38] = [
     "water_out",
 ];
 
-const LIFE: [&str; 81] = [
+const LIFE: [&str; 86] = [
     "amputation",
+    "back_to_school",
+    "back_to_work",
     "bitten",
     "bitten_outside",
     "bond",
@@ -185,6 +190,7 @@ const LIFE: [&str; 81] = [
     "guilt",
     "held_off",
     "help",
+    "home_again",
     "isolate",
     "led_out",
     "left_behind",
@@ -207,7 +213,9 @@ const LIFE: [&str; 81] = [
     "rose",
     "rule",
     "rules",
+    "school_reopens",
     "scratched",
+    "set_back",
     "shelves_empty",
     "shot_stranger",
     "sniped",

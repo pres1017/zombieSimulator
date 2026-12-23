@@ -11,11 +11,11 @@ use std::collections::BTreeMap;
 
 use super::decide::{self, Errand, World, A_ERRAND};
 use super::encounter::{M_INSIDE, M_VEHICLE, M_WALK};
-use super::scout;
 use super::social::{f1, world, Tally};
 use super::undead::{trust_adjust, trust_adjust_x};
 use super::walk::arrival::close_errand;
 use super::Run;
+use super::{recovery, scout};
 use crate::error::Result;
 use crate::rng::Generator;
 use crate::state::generated::IntentsOfValKeyUnion as Key;
@@ -55,12 +55,14 @@ pub(crate) fn step(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mu
     Ok(())
 }
 
-/// Everyone who knows what is going on and has a roof over them, by building, in id order.
+/// Everyone who knows what is going on, has a roof over them and isn't on the way back to ordinary
+/// life (who shops, and sends nobody out), by building, in id order.
 pub(crate) fn holed_up(r: &Run) -> BTreeMap<i32, Vec<usize>> {
     let h = &r.snap.sim.H;
     let mut out: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
     for p in 0..h.n as usize {
-        if h.alive.data[p] && h.aware.data[p] && h.mode.data[p] == M_INSIDE && h.b.data[p] >= 0 {
+        let waits = h.aware.data[p] && recovery::life(&r.snap.sim, p) == recovery::EMERGENCY;
+        if h.alive.data[p] && waits && h.mode.data[p] == M_INSIDE && h.b.data[p] >= 0 {
             out.entry(h.b.data[p]).or_default().push(p);
         }
     }

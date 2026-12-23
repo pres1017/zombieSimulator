@@ -425,14 +425,16 @@ fn hearing(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], night: bool) 
     Ok(())
 }
 
-/// `Sim.visible_humans`: people outdoors on foot (not on a boat, not commuting), and those in
+/// `Sim.visible_humans`: people outdoors on foot (not on a boat, not on the way of a day nothing
+/// has disturbed yet), and those in
 /// cars going under 3 m/s.
 pub(crate) fn visible_humans(r: &Run) -> Vec<usize> {
     let s = &r.snap.sim;
     let h = &s.H;
     (0..h.n as usize)
         .filter(|&i| {
-            let walk = h.alive.data[i] && h.mode.data[i] == M_WALK && !h.boat.data[i] && !s.actions.commute.data[i];
+            let round = s.actions.commute.data[i] && !h.aware.data[i];
+            let walk = h.alive.data[i] && h.mode.data[i] == M_WALK && !h.boat.data[i] && !round;
             let slow = h.alive.data[i]
                 && h.mode.data[i] == M_VEHICLE
                 && s.V.speed.data[emit_idx(h.veh.data[i], s.V.speed.data.len())] < 3.0;

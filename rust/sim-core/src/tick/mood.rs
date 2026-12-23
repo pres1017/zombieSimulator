@@ -19,7 +19,7 @@ use super::encounter::{self, Ctx, M_INSIDE};
 use super::rule::grp;
 use super::social::{f1, trust_now, world, Tally};
 use super::undead::trust_adjust_x;
-use super::{emit, gunfight, outcome, perceive, Ev, Run};
+use super::{emit, gunfight, outcome, perceive, recovery, Ev, Run};
 use crate::error::Result;
 use crate::init::py::py_round;
 use crate::rng::Generator;
@@ -523,7 +523,9 @@ pub(crate) fn together(r: &mut Run, w: &mut Option<World>, t: &mut Tally) -> Res
             |p: usize| r.snap.sim.intents.of.0.iter().any(|x| x.0 == p as i64) || r.snap.sim.actions.isolated.data[p];
         let last = r.snap.sim.mood.rejoined.as_ref();
         let last = last.and_then(|d| d.0.iter().find(|x| x.0 == i as i64)).map_or(i64::MIN / 2, |x| x.1);
-        if gi == gj || gone || busy(i) || busy(j) || tick - last < tpd || !in_touch(r, i, j) {
+        // (couples who live ordinary days again see each other at home)
+        let back = [i, j].iter().any(|&p| recovery::life(&r.snap.sim, p) == recovery::ORDINARY);
+        if gi == gj || gone || back || busy(i) || busy(j) || tick - last < tpd || !in_touch(r, i, j) {
             continue;
         }
         let w = world(r, w)?;
