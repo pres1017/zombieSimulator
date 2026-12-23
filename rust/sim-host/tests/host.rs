@@ -129,7 +129,9 @@ fn a_run_is_the_same_however_it_is_watched() {
                 h.dev(frame % 100 > 50);
                 h.question(json!({"do": "person", "id": frame % 1000}).to_string());
             }
-            40 => h.save(None),
+            40 => {
+                h.save(None);
+            }
             _ => {}
         }
         std::thread::sleep(Duration::from_millis(1));

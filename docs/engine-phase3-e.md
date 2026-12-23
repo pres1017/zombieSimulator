@@ -67,11 +67,11 @@ GitHub builds it on every push (`.github/workflows/godot.yml`). The artifacts ar
 
 | Command | What must hold |
 |---|---|
-| `cargo test -p sim-host` | same digest watched, asked, saved, sped up and stopped; no unknown bite told; damaged and missing saves |
-| `godot/tools/check.sh` | the same through the app, at 12, 30, 60 and unlimited frames a second; leaving and coming back; 12 openings with no thread, node or memory left behind; three runs killed with SIGKILL while playing and saving, against one that was not |
+| `cargo test -p sim-host` | same digest watched, asked, saved, sped up and stopped; no unknown bite told; a save answered only when it is made or has failed; nothing kept of a trial; damaged and missing saves |
+| `godot/tools/check.sh` | the same through the app, at 12, 30, 60 and unlimited frames a second; leaving and coming back; 12 openings with no thread, node or memory left behind; three runs killed with SIGKILL while playing and saving, against one that was not; "Saved" only when that save is on the disk, also after another save or a failed one; measuring leaves the run as it was |
 | `godot/tools/shoot.sh --tour=DIR` | nothing; it takes pictures of the same places at the same moments, by day and night |
 | `godot/tools/shoot.sh --bench=FILE` | nothing; it measures drawing at four closenesses, paused and playing |
-| `godot/tools/emulator.sh APK DIR` | a session by touch on an Android emulator: begin, play, home, back, lock, force-stop, continue |
+| `godot/tools/emulator.sh APK DIR` | a session by touch on an Android emulator: begin, play, home, back, lock, force-stop, continue, save, measure |
 
 | Tested on | What |
 |---|---|
@@ -160,11 +160,12 @@ On the Pixel 7a, about 20 minutes:
 2. **New simulation**, Little Tallis, Hard-won, Begin. Note how long it takes.
 3. Play at 5 min/s, then Fastest. Drag, pinch, tap a building, tap a person, Follow, County.
 4. **Leave and return:** home button, screen lock, then swipe the app away from the recent apps and open it again. Continue. The day should be the one you left, or at most a minute of play before it if it was killed.
-5. **Menu, Developer, Measure drawing.** Hands off for 40 seconds. The result is on the clipboard: paste it anywhere.
-6. Play at Fastest for ten minutes. Then **Menu, Developer, Copy report**. It has frames, ms a tick, memory, heat (`thermal`, 0 is cool, 3 is severe) and battery.
-7. If you have time, the same with Navarro County, five minutes.
+5. Press **Save**. It says "Saving…", then "Saved" once the save is on the disk.
+6. **Menu, Developer, Measure drawing, Measure.** Hands off for 40 seconds. It saves the run, plays it at full speed to measure, throws that away and puts you back at the same moment. No save is made while it measures, so the cost of saving is not in its numbers. The result is on the clipboard: paste it anywhere.
+7. Play at Fastest for ten minutes without leaving the app. Then **Menu, Developer, Copy report**. Below the report is a table with a line for every ten seconds: frames, ms a tick, memory, heat and battery. Heat is `thermal` (0 is cool, 3 is severe) and, where the phone tells, `headroom` (1 is where it starts to slow down).
+8. If you have time, the same with Navarro County, five minutes.
 
-Good: `frame_ms` p95 under 33 at all four closenesses, `thermal` at most 1, `rss_mib` under 400 for Little Tallis. If the app closes by itself, `adb logcat -s godot AndroidRuntime DEBUG` says why.
+Good: `frame_ms` p95 under 33 at all four closenesses, `samples_p95_over_33` near 0 and `peak_thermal` at most 1 over the ten minutes, `rss_mib` under 400 for Little Tallis. Heat is read every ten seconds, so a shorter peak can be missed. `frame_ms` in the report itself covers only the last 20 seconds; the table covers the last hour. If the app closes by itself, `adb logcat -s godot AndroidRuntime DEBUG` says why.
 
 ## What could go wrong on a phone
 
@@ -172,7 +173,7 @@ Good: `frame_ms` p95 under 33 at all four closenesses, `thermal` at most 1, `rss
 |---|---|---|
 | Ticks too slow for a large county | certain for Navarro. If a phone core is two to three times slower, a day takes 5 to 10 minutes | keep phones at about 10,000 people. Then make ticks cheaper: they use one core |
 | Heat | likely at Fastest: one core is always busy | cap the speed when `thermal` reaches 2. Not built |
-| Shaders behave differently on the phone's graphics chip | possible: only software drawing has been tried | step 5 of the phone test |
+| Shaders behave differently on the phone's graphics chip | possible: only software drawing has been tried | step 6 of the phone test |
 | Android ends the app before a save is done | possible for Navarro, where a tick and a save may take more than four seconds | costs at most a minute of play. The save before it stands |
 | Outcomes differ between phone and computer | possible: the math library differs | saves open on either; the same seed may tell another story. Not measured |
 | Old saves after an engine change | certain, by design | they open, with a notice, and go on under the new rules |

@@ -103,9 +103,25 @@ echo "ok   killed at tick $c or later, goes on from $d"
 [ "$d" -ge "$b" ] || fail "lost more than it may"
 sleep 2
 shot 7-continued
+n=$(lines "saved by hand")
+touch_ "Save"
+after "saved by hand: ok" "$n" 30
+echo "ok   saved, and said so when it was"
+# measuring: asked first, and the run is where it was afterwards
+touch_ "Menu"
+touch_ "Developer"
+touch_ "Measure drawing"
+shot 8-measure
+n=$(lines "ZOMSIM measured")
+touch_ "Measure"
+after "ZOMSIM measured" "$n" 240
+m=$(log | grep "ZOMSIM measured" | tail -1)
+echo "$m" | grep -qE "true, from tick ([0-9]+), back at \1\s*$" || fail "measuring moved the run: $m"
+echo "ok   ${m##*ZOMSIM }"
+[ "$(lines "ZOMSIM sample .*battery")" -gt 0 ] || fail "no sample of heat and battery"
 touch_ "Find"
 sleep 2
-shot 8-find
+shot 9-find
 adb shell input keyevent KEYCODE_BACK
 sleep 1
 w=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
@@ -126,7 +142,7 @@ for dx in 0 -40 40 -80 80 -120; do
 done
 where | grep -q "card 4" || fail "no town was touched"
 sleep 1
-shot 9-touched
+shot 10-touched
 adb shell dumpsys meminfo $app >"$out/meminfo.txt" || true
 log >"$out/log.txt"
 if grep -E "SCRIPT ERROR|panicked|FATAL|Fatal signal" "$out/log.txt"; then fail "errors in the log"; fi

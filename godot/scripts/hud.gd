@@ -21,6 +21,7 @@ var news := Sheet.new("News")
 var find := Sheet.new("Find someone", "A name")
 var device := Sheet.new("Developer")
 var device_text := Callable()
+var device_samples := Callable()
 
 var _clock := Look.label("", 18)
 var _counts := RichTextLabel.new()
@@ -35,7 +36,7 @@ var _bottom := HFlowContainer.new()
 var _said: Array[Dictionary] = []
 var _asked := -1
 var _dev := false
-var _notice_until := 0
+var _notice_until := 0.0
 var _foot := 0.0
 
 
@@ -92,7 +93,7 @@ func _ready() -> void:
 	device.buttons.add_child(dev)
 	device.buttons.add_child(Look.button("Measure drawing", func() -> void: bench_wanted.emit()))
 	device.buttons.add_child(Look.button("Copy report", func() -> void:
-		DisplayServer.clipboard_set(device_text.call())
+		DisplayServer.clipboard_set(device_text.call() + "\n\n" + device_samples.call())
 		notice("Copied")))
 	_notice_box.add_child(_notice)
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -154,6 +155,10 @@ func back() -> bool:
 	return false
 
 
+func said() -> String:
+	return _notice.text if _notice_box.visible else ""
+
+
 ## How much of the middle a panel takes: to the right, or below.
 func covered() -> Vector2:
 	if not [card, news, find, device].any(func(o: Control) -> bool: return o.visible):
@@ -166,7 +171,7 @@ func notice(text: String, seconds := 5.0) -> void:
 	_notice_box.visible = true
 	_notice_box.reset_size()
 	arrange()
-	_notice_until = Time.get_ticks_msec() + int(seconds * 1000)
+	_notice_until = Time.get_ticks_msec() + seconds * 1000.0
 
 
 func _process(_d: float) -> void:

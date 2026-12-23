@@ -45,6 +45,9 @@ func run() -> void:
 			await _same()
 			await _by_touch()
 			await _comings_and_goings()
+			await _saving()
+			await _measuring()
+			await _sampling()
 			await _over_and_over()
 			await _damaged()
 			print("CHECK ", "all hold" if _bad == 0 else "%d FAILED" % _bad)
@@ -164,6 +167,103 @@ func _comings_and_goings() -> void:
 	hold("opened again at the same tick", main.sim.tick() == tick, [main.sim.tick(), tick])
 	var again: Dictionary = await ask({"do": "building", "id": 9})
 	hold("with the same past", not who.events.is_empty() and JSON.stringify(who.events) == JSON.stringify(again.events), who.events.size())
+
+
+func _press(text: String) -> void:
+	for b: Button in main.get_tree().root.find_children("*", "Button", true, false):
+		if b.text == text and b.is_visible_in_tree() and not b.is_queued_for_deletion():
+			b.pressed.emit()
+			return
+	hold("a button \"%s\"" % text, false)
+
+
+## "Saved" is not said before that very save is on the disk.
+func _saving() -> void:
+	var ck := main.run_dir.path_join("ck")
+	var count := func() -> int: return DirAccess.get_files_at(ck).size()
+	var heard: Array = []
+	var hear := func(n: int, why: String) -> void: heard.append([n, why, main.hud.said(), count.call()])
+	main.save_done.connect(hear)
+	# the run is busy, and has another save to make first
+	main.speed = Main.SPEEDS.size() - 1
+	main.set_playing(true)
+	await until(func() -> bool: return main.status.get("phase") == "playing")
+	var other := main.sim.save("another")
+	var before: int = count.call()
+	_press("Save")
+	hold("a save asked for: \"Saving…\", and no more", main.hud.said() == "Saving…", main.hud.said())
+	await until(func() -> bool: return heard.size() == 2, 60.0)
+	hold("another save does not answer for it", heard[0][0] == other and heard[0][2] == "Saving…", heard)
+	hold("\"Saved\" once it is on the disk", heard[1][1] == "" and heard[1][2] == "Saved" and heard[1][3] > before, heard)
+	main.set_playing(false)
+	await until(func() -> bool: return main.status.get("phase") == "paused")
+	# nowhere to write to
+	heard.clear()
+	DirAccess.rename_absolute(ck, ck + "-away")
+	FileAccess.open(ck, FileAccess.WRITE).store_string("in the way")
+	_press("Save")
+	hold("again \"Saving…\"", main.hud.said() == "Saving…", main.hud.said())
+	await until(func() -> bool: return heard.size() == 1, 60.0)
+	hold("a save that fails is said to have failed", heard[0][1] != "" and heard[0][2].begins_with("Not saved"), heard)
+	DirAccess.remove_absolute(ck)
+	DirAccess.rename_absolute(ck + "-away", ck)
+	_press("Save")
+	await until(func() -> bool: return heard.size() == 2, 60.0)
+	hold("and the next one is made", heard[1][2] == "Saved", heard)
+	main.save_done.disconnect(hear)
+
+
+## Measuring says what it will do, and leaves the run as it was.
+func _measuring() -> void:
+	load("res://scripts/tools/bench.gd").seconds = 0.4
+	var dir := main.run_dir
+	var was := await _digest()
+	main.hud.bench_wanted.emit()
+	await frames(3)
+	hold("it asks before it measures", main.measuring and main.status.get("phase") == "paused")
+	_press("Not now")
+	await frames(3)
+	hold("and does nothing if told not to", not main.measuring and was == await _digest())
+	for stop: bool in [false, true]:
+		main.hud.bench_wanted.emit()
+		await frames(3)
+		_press("Measure")
+		var from := main.sim.tick()
+		var most := [from]
+		if stop:
+			await until(func() -> bool: return main.sim.tick() > from + 2, 60.0)
+			_press("Stop measuring")
+		await until(func() -> bool:
+			most[0] = maxi(most[0], main.sim.tick())
+			return not main.measuring)
+		hold("it played on meanwhile", most[0] > from, [from, most[0]])
+		var now := await _digest()
+		hold("stopped halfway, the run is where it was" if stop else "measured, the run is where it was",
+				now == was and main.run_dir == dir and main.world != null, [was, now, main.hud.said()])
+		hold("and is an ordinary run again", (await _save_works()) == "")
+	var out: Variant = JSON.parse_string(FileAccess.get_file_as_string("user://bench.json"))
+	hold("it found something", out is Dictionary and out.stages.size() == 8)
+
+
+func _save_works() -> String:
+	var said: Array = []
+	var hear := func(_n: int, why: String) -> void: said.append(why)
+	main.save_done.connect(hear)
+	main.sim.save("after measuring")
+	await until(func() -> bool: return not said.is_empty(), 60.0)
+	main.save_done.disconnect(hear)
+	return said[0] if not said.is_empty() else "no answer"
+
+
+## A bad stretch early on is still told of after a long good one.
+func _sampling() -> void:
+	var d := Device.new()
+	for k in 40000:
+		d.sample(0.1 if k > 1000 and k < 1100 else 1.0 / 60.0, main.sim, main.status)
+	var w := d.worst()
+	var rows := d.table().split("\n")
+	hold("ten minutes of frames, a line each ten seconds", w.samples > 60 and rows.size() == w.samples + 1, w)
+	hold("with the bad stretch in it", w.worst_p95 > 99.0 and w.samples_p95_over_33 in [1, 2] and d.frames().max == 0.0, w)
 
 
 func _over_and_over() -> void:

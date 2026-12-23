@@ -5,6 +5,8 @@ extends Node
 
 ## An answer nobody on the screen waited for.
 signal answered(number: int, json: String)
+## A save that was asked for is on the disk (`why` is empty), or failed.
+signal save_done(number: int, why: String)
 
 ## Ticks (five minutes) a second, and what the button says.
 const SPEEDS: Array = [[0.5, "2 min/s"], [1.0, "5 min/s"], [3.0, "15 min/s"], [8.0, "40 min/s"], [0.0, "Fastest"]]
@@ -24,6 +26,10 @@ var playing := false
 var speed := 1
 ## What finding out what is in view and handing it over took, for the last frame.
 var draw_us := 0
+## The run is only being tried out (tools/bench.gd): the player's keys wait.
+var measuring := false
+## How often the app went out of sight.
+var away := 0
 
 var _names: Names
 var _about := {}
@@ -37,6 +43,8 @@ var _share := 1.0
 var _stale := true
 var _was_size := Vector2.ZERO
 var _tool: Node
+## The save the player asked for and has not heard of yet.
+var _saving := -1
 
 
 func _ready() -> void:
@@ -113,6 +121,7 @@ func open(dir: String, save := -1) -> void:
 ## Save the run, let go of it, and clear the screen.
 func leave() -> void:
 	playing = false
+	_saving = -1
 	sim.close()
 	status = {}
 	for n: Node in [world, rig, hud, _names]:
@@ -152,8 +161,8 @@ func _arrive() -> void:
 	hud.play_pressed.connect(func() -> void: set_playing(not playing))
 	hud.speed_pressed.connect(func() -> void: set_speed((speed + 1) % SPEEDS.size()))
 	hud.save_pressed.connect(func() -> void:
-		sim.save(Hud.clock(sim.minute()))
-		hud.notice("Saved"))
+		_saving = sim.save(Hud.clock(sim.minute()))
+		hud.notice("Saving…", INF))
 	hud.overview.connect(func() -> void:
 		rig.overview()
 		hud.card.set_following(false))
@@ -169,6 +178,7 @@ func _arrive() -> void:
 		b.main = self
 		add_child(b))
 	hud.device_text = func() -> String: return Device.text(device.report(sim, status))
+	hud.device_samples = device.table
 	hud.card.wanted.connect(show_one)
 	hud.card.closed.connect(func() -> void:
 		sim.choose(-1, -1)
@@ -179,6 +189,7 @@ func _arrive() -> void:
 	set_speed(speed)
 	menu.visible = false
 	menu.in_play = true
+	device.skip()
 	print("ZOMSIM in play at tick ", status.get("tick"))
 	for n: String in status.get("notices", []):
 		hud.notice(n, 12.0)
@@ -259,6 +270,8 @@ func follow(on: bool) -> void:
 
 func _process(delta: float) -> void:
 	device.frame(delta)
+	if world != null:
+		device.sample(delta, sim, status)
 	_wait_status -= delta
 	if _wait_status <= 0.0:
 		_wait_status = 0.25
@@ -272,8 +285,8 @@ func _process(delta: float) -> void:
 			menu.trouble(why, dir)
 			return
 		if hud != null:
-			if status.get("save_error") != null:
-				hud.notice("The last save failed: %s. The one before it stands." % status.save_error)
+			if status.get("save_error") != null and _saving < 0:
+				hud.notice("The last save failed: %s. The one before it stands." % status.save_error.replace(run_dir + "/", ""))
 			if hud.device.visible:
 				hud.device.text.text = Look.plain(hud.device_text.call())
 	if world == null:
@@ -283,6 +296,12 @@ func _process(delta: float) -> void:
 	for a: Array in sim.answers():
 		if not hud.card.take(a[0], a[1]) and not hud.take(a[0], a[1]):
 			answered.emit(a[0], a[1])
+	for a: Array in sim.saves():
+		if a[0] == _saving:
+			_saving = -1
+			hud.notice("Saved" if a[1] == "" else "Not saved: %s" % a[1].replace(run_dir + "/", ""), 5.0 if a[1] == "" else 15.0)
+			print("ZOMSIM saved by hand: ", a[1] if a[1] != "" else "ok")
+		save_done.emit(a[0], a[1])
 	_card_due -= delta
 	_arrived += delta
 	if sim.poll():
@@ -335,6 +354,7 @@ func _notification(what: int) -> void:
 		NOTIFICATION_APPLICATION_PAUSED:
 			# out of sight: Android may end the app at any time from here on. All is saved when this
 			# is over, or at least the save before it stands.
+			away += 1
 			if world != null:
 				playing = false
 				var done := sim.rest(4000)
@@ -345,9 +365,12 @@ func _notification(what: int) -> void:
 				hud.set_playing(false, SPEEDS[speed][1])
 				_stale = true
 				device.forget()
+				device.skip()
 				print("ZOMSIM back in sight at tick ", sim.tick())
 		NOTIFICATION_WM_GO_BACK_REQUEST:
-			if menu.visible and world != null:
+			if measuring:
+				away += 1 # enough of it
+			elif menu.visible and world != null:
 				menu.visible = false
 			elif menu.visible:
 				quit()
@@ -377,7 +400,7 @@ func _tell_buttons() -> void:
 func _unhandled_key_input(e: InputEvent) -> void:
 	if e.pressed and e.keycode == KEY_F9:
 		_tell_buttons()
-	if hud == null or not e.pressed or e.is_echo():
+	if hud == null or measuring or not e.pressed or e.is_echo():
 		return
 	match e.keycode:
 		KEY_SPACE:

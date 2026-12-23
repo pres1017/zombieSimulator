@@ -105,7 +105,9 @@ enum Ask {
     Pause,
     /// Go to this tick and pause there.
     Until(i64),
-    Save(Option<String>),
+    Save(u64, Option<String>),
+    /// Save, and from then on play without keeping anything.
+    Trial(u64),
     /// Pause, save and say when it is done.
     Rest(Sender<bool>),
     Question(u64, String),
@@ -122,6 +124,7 @@ struct Shared {
     spare: Mutex<Vec<Snap>>,
     answers: Mutex<VecDeque<(u64, String)>>,
     news: Mutex<VecDeque<News>>,
+    saves: Mutex<VecDeque<(u64, Result<(), String>)>>,
     /// Stop after the tick in hand, whatever else was asked.
     quit: AtomicBool,
 }
@@ -195,8 +198,26 @@ impl Host {
         self.send(Ask::Until(tick));
     }
 
-    pub fn save(&self, name: Option<String>) {
-        self.send(Ask::Save(name));
+    /// Asks for a save. What became of it comes in [`Host::saves`] under the number given back:
+    /// only then is it on the disk, or not.
+    pub fn save(&mut self, name: Option<String>) -> u64 {
+        self.asked += 1;
+        self.send(Ask::Save(self.asked, name));
+        self.asked
+    }
+
+    /// Save, then go on without keeping anything: no save is made any more, whoever asks. For
+    /// measuring. Opened again, the run is where it was at this moment. If that first save fails
+    /// ([`Host::saves`] says so) the run stays as it is, with its saves.
+    pub fn trial(&mut self) -> u64 {
+        self.asked += 1;
+        self.send(Ask::Trial(self.asked));
+        self.asked
+    }
+
+    /// The saves asked for that were made, or failed and why. (Not those the run makes by itself.)
+    pub fn saves(&self) -> Vec<(u64, Result<(), String>)> {
+        hold(&self.shared.saves).drain(..).collect()
     }
 
     /// The app is going out of sight: pause and save, and wait for it up to `most`. False if it was
@@ -291,6 +312,8 @@ struct Worker<'a> {
     asker: Asker,
     /// The tick of the last save, and when it was made.
     saved: (i64, Instant),
+    /// Nothing is kept from here on.
+    trial: bool,
 }
 
 /// What it is doing.
@@ -335,7 +358,7 @@ impl<'a> Worker<'a> {
         let eyes = Eyes::new(&run, &map);
         let asker = Asker::new(&store, &run, map.clone()).map_err(|e| e.to_string())?;
         *hold(&shared.map) = Some(map);
-        let w = Worker { shared, saved: (run.sim().tick, Instant::now()), store, run, eyes, asker };
+        let w = Worker { shared, saved: (run.sim().tick, Instant::now()), store, run, eyes, asker, trial: false };
         w.show();
         let mut st = hold(&shared.status);
         (st.phase, st.tick, st.notices, st.start_ms) = (Phase::Paused, w.run.sim().tick, notices, ms(t));
@@ -430,6 +453,9 @@ impl<'a> Worker<'a> {
     }
 
     fn save(&mut self, name: Option<String>) -> bool {
+        if self.trial {
+            return true; // what is to be kept has been
+        }
         let t = Instant::now();
         let done = self.store.checkpoint(&mut self.run, name.as_deref()).map(drop);
         self.saved = (self.run.sim().tick, Instant::now()); // (if it failed: not again at once)
@@ -486,12 +512,20 @@ impl<'a> Worker<'a> {
                     hold(&self.shared.status).phase = Phase::Playing;
                 }
                 Some(Ask::Pause) => self.still(&mut pace),
-                Some(Ask::Save(name)) => {
-                    if name.is_some() {
-                        self.save(name);
-                    } else {
-                        self.save_new();
-                    }
+                Some(Ask::Save(n, name)) => {
+                    let done = match name {
+                        _ if self.trial => Err("only trying: nothing is kept".into()),
+                        None if self.save_new() => Ok(()),
+                        Some(name) if self.save(Some(name.clone())) => Ok(()),
+                        _ => Err(self.why_not()),
+                    };
+                    self.answer_save(n, done);
+                }
+                Some(Ask::Trial(n)) => {
+                    // (a new save even if there is one of this moment: the newest is what is opened)
+                    self.trial = self.save(None);
+                    let done = if self.trial { Ok(()) } else { Err(self.why_not()) };
+                    self.answer_save(n, done);
                 }
                 Some(Ask::Rest(done)) => {
                     self.still(&mut pace);
@@ -508,7 +542,7 @@ impl<'a> Worker<'a> {
                 Some(Ask::Dev(on)) => self.asker.dev = on,
                 Some(Ask::Stop(save)) => {
                     if save && !self.save_new() {
-                        return Err(hold(&self.shared.status).save_error.clone().unwrap_or_default());
+                        return Err(self.why_not());
                     }
                     return Ok(());
                 }
@@ -529,6 +563,18 @@ impl<'a> Worker<'a> {
                 }
             }
         }
+    }
+
+    fn why_not(&self) -> String {
+        hold(&self.shared.status).save_error.clone().unwrap_or_default()
+    }
+
+    fn answer_save(&self, n: u64, done: Result<(), String>) {
+        let mut all = hold(&self.shared.saves);
+        if all.len() == ANSWERS {
+            all.pop_front();
+        }
+        all.push_back((n, done));
     }
 
     fn still(&self, pace: &mut Pace) {
@@ -553,5 +599,106 @@ impl Status {
             "tick_ms": self.tick_ms, "tick_ms_max": self.tick_ms_max, "look_ms": self.look_ms, "copy_ms": self.copy_ms,
             "snaps": self.snaps, "unseen": self.unseen, "start_ms": self.start_ms,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait(what: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !what() {
+            assert!(t.elapsed() < Duration::from_secs(60), "nothing came of it");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn names(dir: &std::path::Path) -> Vec<Option<String>> {
+        let all = Store::open_read_only(dir).unwrap().list().unwrap();
+        all.into_iter().filter_map(|c| c.1.ok()).map(|c| c.name).collect()
+    }
+
+    fn begin(name: &str) -> (PathBuf, PathBuf, Host) {
+        let root = std::env::temp_dir().join(format!("zsim-host-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::runs::lay_out(&root).unwrap();
+        let dir = root.join("r");
+        let setup = Setup::New {
+            dir: dir.clone(),
+            root: root.clone(),
+            config: Some("configs/small.yaml".into()),
+            sets: vec!["run.seed=3".into()],
+        };
+        // (it saves by itself after every tick: none of these answers for one that was asked for)
+        let h = Host::start_with(setup, save::Policy { every: 1, ..Default::default() }, SAVE_EVERY);
+        wait(|| h.status().phase == Phase::Paused);
+        (root, dir, h)
+    }
+
+    #[test]
+    fn a_save_is_told_of_once_it_is_on_the_disk() {
+        let (root, dir, mut h) = begin("told");
+        // hold the run up in the middle of a tick: it cannot get to the save
+        let shared = h.shared.clone();
+        let held = hold(&shared.snap);
+        h.play(0.0);
+        std::thread::sleep(Duration::from_millis(300));
+        let n = h.save(Some("by hand".into()));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(h.saves().is_empty(), "told of before it was made");
+        assert!(!names(&dir).contains(&Some("by hand".into())));
+        drop(held);
+        wait(|| !hold(&h.shared.saves).is_empty());
+        assert_eq!(h.saves(), [(n, Ok(()))]);
+        assert!(names(&dir).contains(&Some("by hand".into())));
+        wait(|| h.status().tick > 5);
+        assert!(h.status().saved.is_some_and(|s| s.2 > 3), "it saved by itself too");
+        assert!(h.saves().is_empty(), "and that is no answer");
+
+        // no room for a save: said, with the reason, and the run goes on
+        h.pause();
+        wait(|| h.status().phase == Phase::Paused);
+        std::fs::rename(dir.join("ck"), dir.join("away")).unwrap();
+        std::fs::write(dir.join("ck"), "in the way").unwrap();
+        let n = h.save(Some("lost".into()));
+        wait(|| !hold(&h.shared.saves).is_empty());
+        let said = h.saves();
+        assert!(matches!(&said[..], [(m, Err(why))] if *m == n && !why.is_empty()), "{said:?}");
+        std::fs::remove_file(dir.join("ck")).unwrap();
+        std::fs::rename(dir.join("away"), dir.join("ck")).unwrap();
+        let n = h.save(Some("found".into()));
+        wait(|| !hold(&h.shared.saves).is_empty());
+        assert_eq!(h.saves(), [(n, Ok(()))]);
+        drop(h);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn nothing_of_a_trial_is_kept() {
+        let (root, dir, mut h) = begin("trial");
+        h.until(12);
+        wait(|| h.status().tick == 12 && h.status().phase == Phase::Paused);
+        let n = h.trial();
+        wait(|| !hold(&h.shared.saves).is_empty());
+        assert_eq!(h.saves(), [(n, Ok(()))]);
+        let files = |d: &str| {
+            let mut all: Vec<_> = std::fs::read_dir(dir.join(d)).unwrap().map(|f| f.unwrap()).collect();
+            all.sort_by_key(|f| f.file_name());
+            all.iter().map(|f| (f.file_name(), std::fs::read(f.path()).unwrap())).collect::<Vec<_>>()
+        };
+        let before = (files("ck"), files("hist"));
+        h.until(40);
+        wait(|| h.status().tick == 40 && h.status().phase == Phase::Paused);
+        h.save(Some("no".into()));
+        assert!(h.rest(Duration::from_secs(10)));
+        assert!(matches!(&h.saves()[..], [(_, Err(_))]));
+        drop(h);
+        assert!(before == (files("ck"), files("hist")), "something was written");
+        let h = Host::start(Setup::Open { dir, save: None });
+        wait(|| h.status().phase == Phase::Paused);
+        assert_eq!(h.status().tick, 12);
+        drop(h);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

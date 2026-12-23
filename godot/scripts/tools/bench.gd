@@ -1,31 +1,136 @@
 extends Steps
 ## Measures drawing at each closeness, with the run paused and playing as fast as it can. In the
 ## app: Menu, Developer, "Measure drawing"; the result goes to the clipboard and user://bench.json.
+## The run is saved first and nothing after that is kept, so no save is made while it measures.
 ## On a computer: -- --bench=FILE [--county=navarro] [--severity=0] [--seed=1] [--at=TICK]
 ## or [--open=FOLDER OF A RUN]; --free=1 for as many frames as it can
 
-const SECONDS := 4.0
+## How long at each closeness, twice: standing still and playing.
+static var seconds := 4.0
+const CLOSE: Array[float] = [0.0, 0.2, 0.8, 3.0]
+
+var _ui := Control.new()
+var _panel := PanelContainer.new()
+var _stop := false
+var _away := 0
 
 
 func run() -> void:
 	var file := Main.arg("bench")
-	var alone := file != ""
-	if alone:
-		if Main.arg("free") != "":
-			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-			Engine.max_fps = 0
-		await frames(5)
-		if Main.arg("open") != "":
-			main.open(Main.arg("open"))
-			await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
-		elif not await begin(Main.arg("county", "small"), int(Main.arg("severity", "0")), int(Main.arg("seed", "1"))):
-			printerr("BENCH the run did not start: ", main.status)
-			main.quit(1)
-			return
-		if int(Main.arg("at", "0")) > 0:
-			await play_to(int(Main.arg("at")), 3000.0)
-	main.hud.notice("Measuring: about 40 seconds. Hands off", 6.0)
+	if file == "":
+		_warn()
+		return
+	if Main.arg("free") != "":
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = 0
+	await frames(5)
+	if Main.arg("open") != "":
+		main.open(Main.arg("open"))
+		await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
+	elif not await begin(Main.arg("county", "small"), int(Main.arg("severity", "0")), int(Main.arg("seed", "1"))):
+		printerr("BENCH the run did not start: ", main.status)
+		main.quit(1)
+		return
+	if int(Main.arg("at", "0")) > 0:
+		await play_to(int(Main.arg("at")), 3000.0)
+	if not await _keep():
+		main.quit(1)
+		return
+	var f := FileAccess.open(file, FileAccess.WRITE)
+	f.store_string(await _measure())
+	f.close()
+	main.quit()
+
+
+# --- in the app ---------------------------------------------------------------
+
+## Say what it does to the run before it does it. Nothing else can be touched from here on.
+func _warn() -> void:
+	main.measuring = true
+	main.set_playing(false)
 	main.hud.show_panel(null)
+	_away = main.away
+	_ui.theme = Look.theme()
+	main.hud.add_child(_ui)
+	_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var text := Look.label("This takes about %d seconds. The run is saved, then played at full speed to see how the phone keeps up. What happens in that time is thrown away: afterwards you are back at this moment." % (seconds * CLOSE.size() * 2 + 8))
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text.custom_minimum_size.x = minf(420.0, main.hud.size.x - 60.0)
+	_box([Look.label("Measure drawing?", 20), text,
+			Look.button("Measure", _go), Look.button("Not now", _end)], Control.PRESET_CENTER)
+
+
+func _box(what: Array[Control], where: Control.LayoutPreset) -> void:
+	_panel.queue_free()
+	_panel = PanelContainer.new()
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	for c in what:
+		v.add_child(c)
+	_panel.add_child(v)
+	_ui.add_child(_panel)
+	_panel.set_anchors_and_offsets_preset(where, Control.PRESET_MODE_MINSIZE, 24)
+	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_panel.grow_vertical = Control.GROW_DIRECTION_BOTH if where == Control.PRESET_CENTER else Control.GROW_DIRECTION_BEGIN
+
+
+func _go() -> void:
+	_box([Look.button("Stop measuring", func() -> void: _stop = true)], Control.PRESET_CENTER_BOTTOM)
+	if not await _keep():
+		main.hud.notice("Not measured: the run could not be saved first. It is as it was", 12.0)
+		_end()
+		return
+	var dir := main.run_dir
+	var tick := main.sim.tick()
+	var at := main.rig.position
+	var ppm := main.rig.ppm()
+	var text := await _measure()
+	# (what was played meanwhile was never kept)
+	main.open(dir)
+	await until(func() -> bool: return main.world != null or main.status.get("phase") == "failed" or main.run_dir != dir)
+	if main.world != null and main.run_dir == dir:
+		main.rig.go(at, ppm, true)
+		if text == "":
+			main.hud.notice("Stopped measuring. The run is where you left it", 10.0)
+		else:
+			DisplayServer.clipboard_set(text)
+			var f := FileAccess.open("user://bench.json", FileAccess.WRITE)
+			if f != null:
+				f.store_string(text)
+				f.close()
+			main.hud.notice("Measured, and on the clipboard. The run is where you left it", 10.0)
+		print("ZOMSIM measured: ", text != "", ", from tick ", tick, ", back at ", main.sim.tick())
+	_end()
+
+
+func _end() -> void:
+	main.measuring = false
+	if is_instance_valid(_ui):
+		_ui.queue_free()
+	queue_free()
+
+
+# --- measuring ----------------------------------------------------------------
+
+## Save the run, and keep nothing of what comes after. False if it could not be saved.
+func _keep() -> bool:
+	var said: Array = []
+	var hear := func(n: int, why: String) -> void: said.append([n, why])
+	main.save_done.connect(hear)
+	var mine := main.sim.trial()
+	var is_it := func(a: Array) -> bool: return a[0] == mine
+	await until(func() -> bool: return said.any(is_it))
+	main.save_done.disconnect(hear)
+	return said.any(func(a: Array) -> bool: return a[0] == mine and a[1] == "")
+
+
+func _over() -> bool:
+	return _stop or main.away != _away or main.world == null
+
+
+## What it found, or nothing if it was stopped or the app went out of sight.
+func _measure() -> String:
+	_away = main.away
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	var seat: Dictionary = main.world.towns.filter(func(t: Dictionary) -> bool: return t.rank == 2)[0]
 	var out := {"device": main.device.report(main.sim, main.status), "stages": []}
@@ -33,23 +138,21 @@ func run() -> void:
 		if playing:
 			main.sim.play(0.0)
 			main.playing = true
-		for ppm: float in [main.rig.widest(), 0.2, 0.8, 3.0]:
+		for close: float in CLOSE:
+			if _over():
+				return ""
+			var ppm := maxf(close, main.rig.widest())
 			main.rig.follow = Callable()
-			main.rig.go(seat.at if ppm > main.rig.widest() else main.world.size * Vector2(0.5, -0.5), ppm, true)
+			main.rig.go(seat.at if close > 0.0 else main.world.size * Vector2(0.5, -0.5), ppm, true)
 			await frames(10)
+			if _over():
+				return ""
 			out.stages.append(await _stage(playing, ppm))
+	if _over():
+		return ""
 	main.set_playing(false)
 	out.after = main.device.report(main.sim, main.status)
-	var text := JSON.stringify(out, "  ")
-	var f := FileAccess.open(file if alone else "user://bench.json", FileAccess.WRITE)
-	f.store_string(text)
-	f.close()
-	if alone:
-		main.quit()
-	else:
-		DisplayServer.clipboard_set(text)
-		main.hud.notice("Measured. The result is on the clipboard", 10.0)
-		queue_free()
+	return JSON.stringify(out, "  ")
 
 
 func _stage(playing: bool, ppm: float) -> Dictionary:
@@ -59,11 +162,13 @@ func _stage(playing: bool, ppm: float) -> Dictionary:
 	var draw := PackedFloat32Array()
 	var gpu := 0.0
 	var way := 0.0
-	while Time.get_ticks_msec() - t < SECONDS * 1000:
+	while Time.get_ticks_msec() - t < seconds * 1000 and not _over():
 		# (a slow pan, so that each frame shows something else)
 		way += 1.0
 		main.rig.position += Vector2.from_angle(way / 60.0) * 2.0 / ppm
 		await get_tree().process_frame
+		if main.world == null:
+			return {}
 		draw.append(main.draw_us / 1000.0)
 		gpu = maxf(gpu, RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()))
 	draw.sort()

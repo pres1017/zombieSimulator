@@ -117,10 +117,25 @@ impl SimHost {
         self.host.iter().for_each(|h| h.until(tick));
     }
 
-    /// Save now. One with a name is kept until it is deleted by hand.
+    /// Ask for a save. One with a name is kept until it is deleted by hand. It is on the disk once
+    /// `saves` says so under this number.
     #[func]
-    fn save(&self, name: String) {
-        self.host.iter().for_each(|h| h.save(Some(name.clone()).filter(|n| !n.is_empty())));
+    fn save(&mut self, name: String) -> i64 {
+        self.host.as_mut().map_or(-1, |h| h.save(Some(name).filter(|n| !n.is_empty())) as i64)
+    }
+
+    /// Save, and keep nothing of what follows: opened again, the run is where it is now. Told of in
+    /// `saves` too.
+    #[func]
+    fn trial(&mut self) -> i64 {
+        self.host.as_mut().map_or(-1, |h| h.trial() as i64)
+    }
+
+    /// What became of the saves asked for: `[[number, "" or why it failed], ...]`.
+    #[func]
+    fn saves(&self) -> Array<VarArray> {
+        let all = self.host.as_ref().map(Host::saves).unwrap_or_default();
+        all.into_iter().map(|(n, r)| varray![n as i64, r.err().unwrap_or_default()]).collect()
     }
 
     /// The app goes out of sight: pause, save, and wait for it up to `ms`. Whether it was done.
