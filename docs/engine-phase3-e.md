@@ -4,7 +4,7 @@
 
 **The Rust engine runs inside a Godot app, on the desktop and in an Android APK.** You can begin a run, watch it on a map, look into any person or building, leave the app, and go on later. The run is the same whether anyone watches or not, and a run killed in the middle goes on as if it had not been.
 
-**No physical phone has run it.** Everything here was measured on a cloud computer without a graphics card. The [phone test](#the-phone-test) is the next thing to do, and its results decide what this document can only estimate.
+**It runs on a Pixel 7a**, at 60 frames a second in a county of 10,000 ([measured](#measured)). The rest was measured on a cloud computer without a graphics card. Ten minutes on end at full speed are still to be tried on the phone ([phone test](#the-phone-test)).
 
 | Question | Answer |
 |---|---|
@@ -79,7 +79,7 @@ GitHub builds it on every push (`.github/workflows/godot.yml`). The artifacts ar
 | Linux, no screen | all checks above |
 | Linux, software drawing | tour, bench |
 | Android emulator on GitHub (x86_64, Android 14, 1080 x 2400) | the whole session above, with 300 MiB resident at the end |
-| A physical phone | **nothing yet** |
+| Pixel 7a, by Preston | installing, playing, Measure drawing. **Not yet reported:** leaving and coming back, ten minutes at Fastest |
 
 ## Measured
 
@@ -115,7 +115,18 @@ The Navarro runs shared the computer with other work, except the 680. One tick i
 | Noting how everyone stands after a tick | 0.5 ms | 3.4 ms |
 | Frame, all pixels drawn by the processor, mean | 15 to 38 ms | 21 to 74 ms |
 
-The last line says nothing about a graphics card. **The targets of 60 frames a second on a desktop and 30 on a phone are therefore not confirmed.** What the app itself does in a frame leaves most of 16 ms free, and playing the run does not slow it noticeably.
+The last line says nothing about a graphics card. The phone does:
+
+**On a Pixel 7a** (Preston, 2026-12-23, Measure drawing in Little Tallis on day 11, 8 stages of 4 s)
+
+| | Paused | Playing at Fastest |
+|---|---|---|
+| Frames a second, at all four closenesses | 60 | 60 |
+| Finding what is in view and handing it over, mean / p99 | 0.7 to 1.2 / 2.2 ms | 0.6 to 0.9 / 1.9 ms |
+| Ticks a second | | 39 to 46, so a day in about 7 s |
+| Current from the battery | 0.5 to 0.7 A | 1.2 to 1.6 A |
+
+Over the 28 samples of ten seconds before and during it, no sample had a p95 above 19.3 ms, and the longest single frame took 134 ms. Memory was about 400 MiB, 428 at most. `thermal` stayed 0 and `headroom` reached 0.77. A save took 0.2 to 0.45 s, on the run's own thread. **The target of 30 frames a second on a phone is met with room to spare.** Ten minutes on end at Fastest, all of Navarro, and a desktop with a graphics card have not been measured. Frame times are Godot's own, which it evens out to the screen's rhythm; the 60 comes from counting 240 frames in 4 s.
 
 A card takes 7 ms just after a save. In Navarro it takes up to 0.9 s after a day without one, on the run's thread. The app then asks less often.
 
@@ -172,9 +183,9 @@ Good: `frame_ms` p95 under 33 at all four closenesses, `samples_p95_over_33` nea
 
 | Risk | How likely, how bad | What to do |
 |---|---|---|
-| Ticks too slow for a large county | certain for Navarro. If a phone core is two to three times slower, a day takes 5 to 10 minutes | keep phones at about 10,000 people. Then make ticks cheaper: they use one core |
+| Ticks too slow for a large county | certain for Navarro. The Pixel 7a needs about as long for a tick of Little Tallis as the cloud computer, so a day of Navarro should take some 1 to 4 minutes (estimated) | keep phones at about 10,000 people. Then make ticks cheaper: they use one core |
 | Heat | likely at Fastest: one core is always busy | cap the speed when `thermal` reaches 2. Not built |
-| Shaders behave differently on the phone's graphics chip | possible: only software drawing has been tried | step 6 of the phone test |
+| Shaders behave differently on the phone's graphics chip | not seen on the Pixel 7a (Mali-G710). Other chips are untried | the same test on another phone |
 | Android ends the app before a save is done | possible for Navarro, where a tick and a save may take more than four seconds | costs at most a minute of play. The save before it stands |
 | Outcomes differ between phone and computer | possible: the math library differs | saves open on either; the same seed may tell another story. Not measured |
 | A change of the phone's theme or wallpaper colors closes the app | was certain: Android 12 and later restart an app's screen for it, and Godot 4.6 does not survive that | fixed: `godot/tools/keep_open.py` adds one flag to Godot's Android template. A newer Godot must go through the same script |
