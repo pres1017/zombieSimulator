@@ -556,3 +556,26 @@ fn nobody_waits_for_a_dead_child() {
     eprintln!("{alive} of {} went; {dead} for a dead child", pairs.len());
     assert!(alive >= 20 && dead == 0, "{alive} of {} went; {dead} for a dead child", pairs.len());
 }
+
+/// Whoever goes for a car goes from the house they live at: nobody at work walks home in the
+/// middle of the day for the second car, which stands where it belongs.
+#[test]
+fn a_car_at_home_is_not_missing() {
+    let w = week();
+    let mut r = load(&w.end, &w.native);
+    let mut seen = 0;
+    for _ in 0..DAY {
+        let (at, home, base) = {
+            let s = r.sim();
+            (s.H.b.data.to_vec(), s.H.home.data.to_vec(), s.recovery.base.as_ref().map(|b| b.data.to_vec()))
+        };
+        let evs: Vec<_> = r.run_ticks(1, "day").unwrap().into_iter().flat_map(|x| x.events).collect();
+        for e in parse(&evs, "fetches_car") {
+            let p = e["a"].as_i64().unwrap() as usize;
+            let house = base.as_ref().map_or(-1, |b| b[p]);
+            assert_eq!(at[p], if house >= 0 { house } else { home[p] }, "{e}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 0, "nobody went for a car");
+}

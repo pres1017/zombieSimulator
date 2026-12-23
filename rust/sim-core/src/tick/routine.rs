@@ -767,6 +767,8 @@ const CHILD: i16 = 16;
 const HOMEWARD_M: f64 = 20_000.0;
 /// How far they walk for it.
 const FETCH_M: f64 = 8000.0;
+/// This far from home nobody takes the car, once the outbreak is behind them.
+const STROLL_M: f64 = 400.0;
 /// A car this near the building they are at is one they can get to.
 const LEFT_M: f64 = 300.0;
 /// A car this near someone at work out on the road is the one they came in.
@@ -806,7 +808,11 @@ fn fetch_cars(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Res
             }
             let goer = members.iter().map(|&q| q as usize).find_map(|p| {
                 let here = loc_of(r, p)?;
+                // (from the house they live at: at work, a car that stands at home isn't missing)
+                let home = Loc::In(c.pl.pop.people[p].home);
+                let house = c.back.as_ref().map_or(home, |b| b.place(p, c.pl.pop.people[p].home, home));
                 let free = c.pl.licensed[p]
+                    && here == house
                     && routine_person(r, p)
                     && h.aware.data[p]
                     && h.mobile.data[p]
@@ -1504,8 +1510,11 @@ fn set_off(
         }),
         _ => None,
     };
+    // (a few hundred metres from home are walked: driven, the car is left there when the way back
+    // is on foot, with more children than it seats)
+    let near_home = here == Loc::In(c.pl.pop.people[a].home) && want != Loc::Road && walkers && far <= STROLL_M;
     let car = match here {
-        _ if c.going_for == Some(For::Car) => None,
+        _ if c.going_for == Some(For::Car) || near_home && r.snap.sim.H.aware.data[a] => None,
         Loc::In(b) if car.is_none() && c.pl.licensed[a] => left_car(r, c, a, b, need),
         // done with work out on the road: home in the car they came in, parked close by
         Loc::Road if c.pl.licensed[a] => {
