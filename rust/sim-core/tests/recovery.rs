@@ -400,31 +400,32 @@ fn not_while_it_goes_on() {
     assert_eq!(play(&["recovery.ordinary_life=false"], false), 0);
 }
 
+/// Couples past working age, at home and living ordinary days, and the one car they have there.
+fn families(r: &Run) -> impl Iterator<Item = (usize, i32)> + '_ {
+    let s = r.sim();
+    let busy = |v: usize| s.V.occ.0.iter().any(|x| x.0 == v as i64);
+    (0..s.V.n as usize).filter_map(move |v| {
+        let hh = usize::try_from(s.V.hh.data[v]).ok()?;
+        let m = &s.H.hh_members[hh];
+        let home = s.H.home.data[m[0] as usize];
+        let alone = s.V.hh.data.iter().filter(|&&h| h == hh as i32).count() == 1;
+        let fit = |&q: &i64| {
+            let q = q as usize;
+            let ok = s.H.alive.data[q] && s.H.mobile.data[q];
+            ok && s.H.age.data[q] >= 62 && recovery::life(s, q) == ORDINARY && s.H.b.data[q] == home
+        };
+        let ok = alone && !busy(v) && s.V.state.data[v] == V_PARKED && s.V.b.data[v] == home;
+        (ok && m.len() == 2 && m.iter().all(fit)).then_some((v, home))
+    })
+}
+
 /// The car a family left across town in the outbreak, its tank dry: one of them walks there with a
 /// can, and it stands at home again. (And it is out of the lane it was left in.)
 #[test]
 fn the_car_is_fetched() {
     let w = week();
     let mut r = load(&w.end, &w.native);
-    let (v, home) = {
-        let s = r.sim();
-        let busy = |v: usize| s.V.occ.0.iter().any(|x| x.0 == v as i64);
-        (0..s.V.n as usize)
-            .find_map(|v| {
-                let hh = usize::try_from(s.V.hh.data[v]).ok()?;
-                let m = &s.H.hh_members[hh];
-                let home = s.H.home.data[m[0] as usize];
-                let alone = s.V.hh.data.iter().filter(|&&h| h == hh as i32).count() == 1;
-                let fit = |&q: &i64| {
-                    let q = q as usize;
-                    let ok = s.H.alive.data[q] && s.H.mobile.data[q];
-                    ok && s.H.age.data[q] >= 62 && recovery::life(s, q) == ORDINARY && s.H.b.data[q] == home
-                };
-                let ok = alone && !busy(v) && s.V.state.data[v] == V_PARKED && s.V.b.data[v] == home;
-                (ok && m.len() == 2 && m.iter().all(fit)).then_some((v, home))
-            })
-            .expect("no such family")
-    };
+    let (v, home) = families(&r).next().expect("no such family");
     let e = {
         let s = r.sim();
         let wb = &s.world.b;
@@ -470,4 +471,40 @@ fn the_car_is_fetched() {
     assert!(s.V.fuel.data[v] > 2.0);
     assert!(parse(&evs, "fetches_car").iter().any(|e| e["v"] == v as i64));
     assert!(!s.traffic.q.0.iter().any(|q| q.1.contains(&(v as i64))), "still in a lane");
+}
+
+/// The car stands at the house next door, a little way off it. That is no journey, and going there
+/// and back on foot again and again would never bring it: it is simply back at home.
+#[test]
+fn a_car_next_door_is_brought_round() {
+    let w = week();
+    let mut r = load(&w.end, &w.native);
+    let near = |s: &sim_core::state::Sim, v: usize| {
+        let (wb, home) = (&s.world.b, s.V.b.data[v] as usize);
+        let far = |b: usize| (wb.x.data[b] - wb.x.data[home]).hypot(wb.y.data[b] - wb.y.data[home]);
+        (0..wb.x.data.len()).find(|&b| b != home && !s.b_breached.data[b] && far(b) < 60.0)
+    };
+    let (v, home, next) = families(&r).find_map(|(v, home)| Some((v, home, near(r.sim(), v)?))).expect("no neighbours");
+    edit(&mut r, |s| {
+        let (wb, vv) = (&s.sim.world.b, &mut s.sim.V);
+        (vv.x.data[v], vv.y.data[v]) = (wb.x.data[home as usize] + 200.0, wb.y.data[home as usize]);
+        vv.b.data[v] = next as i32;
+        let lot = &mut vv.parked_at.0;
+        lot.iter_mut().for_each(|x| x.1.retain(|&o| o != v as i64));
+        match lot.iter_mut().find(|x| x.0 == next as i64) {
+            Some(x) => x.1.push(v as i64),
+            None => lot.push((next as i64, vec![v as i64])),
+        }
+    });
+    let mut r = load(&state(&mut r), &w.native);
+    let mut told = 0;
+    for _ in 0..5 * DAY {
+        let evs: Vec<_> = r.run_ticks(1, "day").unwrap().into_iter().flat_map(|x| x.events).collect();
+        told += parse(&evs, "fetches_car").iter().filter(|e| e["v"] == v as i64).count();
+        if r.sim().V.b.data[v] == home {
+            break;
+        }
+    }
+    assert_eq!(r.sim().V.b.data[v], home);
+    assert_eq!(told, 0);
 }

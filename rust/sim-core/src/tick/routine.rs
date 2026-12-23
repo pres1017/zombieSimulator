@@ -747,7 +747,11 @@ fn bring_home(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Res
             c.going_for = None;
             if off? == Trip::Off {
                 t.fetching += 1;
-                r.log(Ev::new("fetch_child").i("a", a as i64).i("child", k as i64).i("bld", i64::from(b)));
+                // (from school or a sitter, where today had them: that is any afternoon)
+                let hour = (60.0 / r.snap.sim.dt_min) as i64;
+                if !(1..=10).any(|h| c.tick >= h * hour && c.want(k, c.tick - h * hour) == Loc::In(b)) {
+                    r.log(Ev::new("fetch_child").i("a", a as i64).i("child", k as i64).i("bld", i64::from(b)));
+                }
                 break;
             }
         }
@@ -824,15 +828,18 @@ fn fetch_cars(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Res
         if g.random() >= 0.3 {
             continue;
         }
-        let far = |s: &crate::state::Sim| (s.V.x.data[k] - s.H.x.data[p]).hypot(s.V.y.data[k] - s.H.y.data[p]);
-        if let (Loc::In(home), true) = (here, f64::from(far(&r.snap.sim)) < HOP_M) {
+        let b = if b >= 0 { b } else { building_by(r, k) };
+        let s = &r.snap.sim;
+        let far = f64::from((s.V.x.data[k] - s.H.x.data[p]).hypot(s.V.y.data[k] - s.H.y.data[p]));
+        // (or its building is next door: that hop is made on foot both ways, car or no car)
+        let next_door = b >= 0 && reach(r, c, p, here, Loc::In(b)).is_ok_and(|x| x.0 < HOP_M);
+        if let (Loc::In(home), true) = (here, far < HOP_M || next_door) {
             // around the corner: nothing to tell
             if r.snap.sim.V.fuel.data[k] >= MIN_FUEL || super::traffic::pumps(&r.snap.sim) {
                 bring_round(r, k, home);
             }
             continue;
         }
-        let b = if b >= 0 { b } else { building_by(r, k) };
         if b < 0 || r.snap.sim.b_breached.data[b as usize] || here == Loc::In(b) {
             continue;
         }
