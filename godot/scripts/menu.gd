@@ -14,6 +14,8 @@ const SEVERITIES: Array = [["Contained", -2], ["Hard-won", -1], ["Severe", 0], [
 var sim: SimHost
 ## A run is open behind the menu.
 var in_play := false
+## What that run is: its county, how bad, its seed.
+var run_name := ""
 var last_choice := {}
 
 var _box := VBoxContainer.new()
@@ -76,6 +78,7 @@ func first(note := "") -> void:
 		_box.add_child(l)
 	if in_play:
 		_box.add_child(Look.button("Back to the map", func() -> void: resume.emit()))
+		_box.add_child(Look.label(run_name, 13, Look.FAINT))
 	else:
 		var good := _runs().filter(func(r: Dictionary) -> bool: return not r.saves.is_empty())
 		if not good.is_empty():

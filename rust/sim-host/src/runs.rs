@@ -54,8 +54,9 @@ pub fn lay_out(root: &Path) -> Result<(), String> {
 }
 
 fn save(c: &Checkpoint) -> Value {
+    // (the infected live, and nobody knows of all of them: counted in, as on the map)
     json!({"seq": c.seq, "name": c.name, "tick": c.tick, "day": c.day, "minute": c.minute as i64,
-           "living": c.living, "dead": c.dead, "undead": c.undead, "saved_at": c.saved_at})
+           "living": c.living + c.infected, "dead": c.dead, "undead": c.undead, "saved_at": c.saved_at})
 }
 
 /// Every run under `dir`, the last played first, with its saves, newest first. One that cannot be
