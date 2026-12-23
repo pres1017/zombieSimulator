@@ -154,6 +154,13 @@ func back() -> bool:
 	return false
 
 
+## How much of the middle a panel takes: to the right, or below.
+func covered() -> Vector2:
+	if not [card, news, find, device].any(func(o: Control) -> bool: return o.visible):
+		return Vector2.ZERO
+	return Vector2(174, 0) if size.x > 656 else Vector2(0, size.y / 4)
+
+
 func notice(text: String, seconds := 5.0) -> void:
 	_notice.text = text
 	_notice_box.visible = true

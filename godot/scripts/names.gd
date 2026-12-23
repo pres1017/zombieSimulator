@@ -4,6 +4,8 @@ extends Control
 
 var world: World
 var rig: Rig
+## Where the one whose card is open is.
+var chosen := Vector2.INF
 
 
 func _ready() -> void:
@@ -41,6 +43,10 @@ func _draw() -> void:
 		if mood > 0:
 			draw_circle(at + Vector2(-w.x / 2 - 8, 0), 4.5, Color(0.05, 0.05, 0.05, 0.8))
 			draw_circle(at + Vector2(-w.x / 2 - 8, 0), 3.5, Look.MOODS[mood])
+	if chosen.is_finite():
+		var at := (chosen - rig.position) * ppm + mid
+		draw_arc(at, 17, 0, TAU, 32, Color(0.05, 0.05, 0.05, 0.7), 5, true)
+		draw_arc(at, 17, 0, TAU, 32, Color(1.0, 0.93, 0.6), 2.5, true)
 	if world.lake != "" and ppm > 0.012 and ppm < 0.4:
 		var at: Vector2 = (world.lake_at - rig.position) * ppm + mid
 		draw_string(font, at - Vector2(70, 0), world.lake, HORIZONTAL_ALIGNMENT_CENTER, 140, 12, Color(0.75, 0.87, 0.93, 0.8))

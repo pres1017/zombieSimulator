@@ -233,6 +233,8 @@ func _open_card(kind: int, id: int) -> void:
 ## Tell of someone or something, and go there.
 func show_one(kind: int, id: int) -> void:
 	_open_card(kind, id)
+	hud.card.visible = true
+	rig.lean = hud.covered()
 	var at := sim.place(kind, id, _share)
 	if at.is_finite():
 		rig.go(at, maxf(rig.ppm(), 2.0 if kind <= 1 else 0.8))
@@ -284,6 +286,7 @@ func _process(delta: float) -> void:
 	if sim.poll():
 		_renew()
 	var share := clampf(_arrived / _between, 0.0, 1.0)
+	rig.lean = hud.covered()
 	var moved := rig.step(delta)
 	var size := get_window().get_visible_rect().size
 	if moved or share != _share or _stale or size != _was_size:
@@ -296,6 +299,7 @@ func _process(delta: float) -> void:
 func redraw() -> void:
 	var t := Time.get_ticks_usec()
 	world.show_view(rig.view(), rig.ppm(), _share)
+	_names.chosen = sim.place(hud.card.kind, hud.card.id, _share) if hud.card.kind >= 0 else Vector2.INF
 	draw_us = Time.get_ticks_usec() - t
 	_names.queue_redraw()
 

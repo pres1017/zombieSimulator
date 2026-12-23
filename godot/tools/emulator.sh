@@ -6,7 +6,7 @@ set -euo pipefail
 apk=$1 out=$2 app=com.zomsim.prototype
 mkdir -p "$out"
 log() { adb logcat -d -s godot:V AndroidRuntime:E DEBUG:F libc:F; }
-fail() { echo "FAIL $1"; shot failed; log | tail -60; exit 1; }
+fail() { echo "FAIL $1"; shot failed; adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp"; log | tail -60; exit 1; }
 shot() { adb exec-out screencap -p >"$out/$1.png"; }
 lines() { log | grep -c "$1" || true; }
 # wait until the log has one more line like this
@@ -39,6 +39,8 @@ tick() {
 start() { adb shell monkey -p $app -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; }
 
 adb logcat -c
+# (or Android's own word about full screens lies over the app and takes the keys)
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb install -r "$apk"
 start
 after "ZOMSIM ready" 0 120
@@ -114,3 +116,13 @@ adb shell dumpsys meminfo $app >"$out/meminfo.txt" || true
 log >"$out/log.txt"
 if grep -E "SCRIPT ERROR|panicked|FATAL|Fatal signal" "$out/log.txt"; then fail "errors in the log"; fi
 echo "ok   no errors in the log"
+# each picture shows something
+python3 - "$out" <<'PY'
+import glob, sys
+for f in sorted(glob.glob(sys.argv[1] + "/*.png")):
+    n = len(open(f, "rb").read())
+    print(f"     {f}: {n} bytes")
+    assert n > 20_000, f + " looks empty"
+PY
+grep -E "TOTAL PSS|TOTAL RSS" "$out/meminfo.txt" || true
+log | grep "ZOMSIM tick" | tail -3

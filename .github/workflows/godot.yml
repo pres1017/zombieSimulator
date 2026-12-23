@@ -28,7 +28,6 @@ jobs:
 
   emulator:
     runs-on: ubuntu-latest
-    strategy: {fail-fast: false, matrix: {gpu: [swangle, host]}}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/godot
@@ -45,16 +44,16 @@ jobs:
           image="system-images;android-34;google_apis;x86_64"
           yes | "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
           echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
-          sudo apt-get update > /dev/null && sudo apt-get install -y xvfb libgl1-mesa-dri libegl1 > /dev/null
-          nohup xvfb-run -a -s "-screen 0 1280x1024x24" "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu ${{ matrix.gpu }} -memory 4096 -cores 4 > emulator.log 2>&1 &
+          # (swangle: the plain software renderer has too few shader uniforms for Godot)
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swangle -memory 4096 -cores 4 > emulator.log 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
             'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -50 emulator.log; exit 1; }
       - run: godot/tools/emulator.sh godot/build/android/zomsim-emulator.apk emulator
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "emulator-${{ matrix.gpu }}", path: emulator}
+        with: {name: emulator, path: emulator}
 
   android:
     runs-on: ubuntu-latest

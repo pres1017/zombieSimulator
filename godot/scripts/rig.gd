@@ -11,6 +11,8 @@ const CLOSEST := 14.0
 const STILL := 12.0
 const REACH := 22.0
 
+## How far from the middle of the screen, pixels, whatever is looked at is put: clear of a panel.
+var lean := Vector2.ZERO
 ## What to go along with: gives a place, or one that is not finite.
 var follow := Callable()
 
@@ -44,7 +46,7 @@ func overview(at_once := false) -> void:
 func go(place: Vector2, ppm: float, at_once := false) -> void:
 	_goal = clampf(ppm, widest() * 0.8, CLOSEST)
 	_pivot = Vector2.INF
-	position = place
+	position = place + (lean / _goal if ppm > widest() else Vector2.ZERO)
 	if at_once:
 		zoom = Vector2.ONE * _goal
 	force_update_scroll()
@@ -68,6 +70,7 @@ func step(delta: float) -> bool:
 	if follow.is_valid():
 		var p: Vector2 = follow.call()
 		if p.is_finite():
+			p += lean / zoom.x
 			position = p if position.distance_to(p) * zoom.x < 1.0 else position.lerp(p, 1.0 - exp(-delta * 8.0))
 	position = position.clamp(_county.position, _county.end)
 	var now := [position, zoom.x]
