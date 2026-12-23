@@ -24,7 +24,7 @@ macro_rules! put {
 type Done = Result<(), String>;
 
 /// The history up to a save (the latest, unless one is named), and how long opening it took.
-fn open(dir: &str, seq: Option<u64>) -> Result<(History, f64), String> {
+pub fn open(dir: &str, seq: Option<u64>) -> Result<(History, f64), String> {
     let store = Store::open_read_only(Path::new(dir)).map_err(say)?;
     let t = Instant::now();
     let saves = store.list().map_err(say)?.into_iter().filter_map(|c| c.1.ok());

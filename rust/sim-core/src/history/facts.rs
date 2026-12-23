@@ -73,6 +73,11 @@ fn words(r: Rel) -> (&'static str, &'static str) {
     }
 }
 
+/// What a building of type `t` is called.
+pub fn building_kind(t: i64) -> &'static str {
+    usize::try_from(t).ok().and_then(|t| B_NAMES.get(t)).copied().unwrap_or("building")
+}
+
 impl Facts {
     pub fn read(src: &dyn Source) -> Result<Facts> {
         let mut c = Cols::new(src);

@@ -14,6 +14,9 @@
 //! zsim save-bench DIR                            what saving and restoring it costs
 //! zsim history DIR person|household|...          its past, as it could be told at any moment
 //! zsim history-bench DIR                         what asking about it costs
+//! zsim play DIR                                  it played back: JSON asked and answered, line by line (play.rs)
+//! zsim play-bench DIR                            what that costs
+//! zsim export DIR OUT                            it as the Python viewer and story tools read one (export.rs)
 //! ```
 //!
 //! `rng-check` replays every case of an rng-golden file (tools/phase3/rng_golden.py) and on
@@ -29,8 +32,10 @@
 //! Python's, and prints one JSON object (also written with `--json`). Exit status 1 when an
 //! answer differs, 2 on bad input.
 
+mod export;
 mod history;
 mod measure;
+mod play;
 mod run;
 
 use std::collections::BTreeMap;
@@ -63,9 +68,12 @@ fn main() -> ExitCode {
         Some("saves") => run::cmd_saves(&args[1..]),
         Some("save-bench") => run::cmd_save_bench(&args[1..]),
         Some("history") => history::cmd_history(&args[1..]),
+        Some("export") => export::cmd_export(&args[1..]),
+        Some("play") => play::cmd_play(&args[1..]),
+        Some("play-bench") => play::cmd_play_bench(&args[1..]),
         Some("history-bench") => history::cmd_history_bench(&args[1..]),
         _ => Err(format!(
-            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population|start|step|run|saves|save-bench|history|history-bench ...  (see {} docs)",
+            "usage: zsim replay|check-map|check-hypot|snapshot|rng-check|rng-bench|init|population|start|step|run|saves|save-bench|history|history-bench|play|play-bench|export ...  (see {} docs)",
             env!("CARGO_PKG_NAME")
         )),
     };

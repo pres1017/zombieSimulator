@@ -87,6 +87,162 @@ pub(super) fn happened_there(kind: &str, key: &str) -> bool {
     key == "bld" && kind != "learn"
 }
 
+/// How far what a line tells of reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Weight {
+    /// One step of a day: a drive, a decision, a blow in a fight.
+    Detail,
+    /// A turn in someone's life.
+    Life,
+    /// News to the whole county.
+    County,
+}
+
+impl Weight {
+    pub fn named(name: &str) -> Option<Weight> {
+        Some(match name {
+            "detail" => Weight::Detail,
+            "life" => Weight::Life,
+            "county" => Weight::County,
+            _ => return None,
+        })
+    }
+}
+
+const COUNTY: [&str; 38] = [
+    "alert",
+    "all_clear",
+    "blackouts",
+    "bunker",
+    "cordon",
+    "cordon_lifted",
+    "day",
+    "enclave",
+    "fuel_delivery",
+    "harvest_start",
+    "horde_siege",
+    "outcome",
+    "outside",
+    "outside_staff",
+    "plant_off",
+    "plant_on",
+    "power_out",
+    "quit_post",
+    "radio_station_silent",
+    "raid",
+    "raid_end",
+    "raid_repelled",
+    "refuge_closed",
+    "refuge_fell",
+    "refuge_named",
+    "refuge_toll",
+    "reports",
+    "returned",
+    "roadblock_overrun",
+    "roadblocks",
+    "route_incident",
+    "start",
+    "storm",
+    "strain",
+    "sweep",
+    "turned_outside",
+    "water_back",
+    "water_out",
+];
+
+const LIFE: [&str; 81] = [
+    "amputation",
+    "bitten",
+    "bitten_outside",
+    "bond",
+    "bond_broken",
+    "brawl",
+    "breach",
+    "breakdown",
+    "breakup",
+    "broke_away",
+    "cast_out",
+    "challenge",
+    "comes_along",
+    "conceal",
+    "confess",
+    "courting",
+    "crash",
+    "death",
+    "decoy",
+    "discharged",
+    "drowned",
+    "escaped",
+    "exiled",
+    "fetch_child",
+    "fever",
+    "found_child",
+    "grief",
+    "group_end",
+    "group_formed",
+    "group_join",
+    "group_leave",
+    "guilt",
+    "held_off",
+    "help",
+    "isolate",
+    "led_out",
+    "left_behind",
+    "locked_away",
+    "mistaken",
+    "new_leader",
+    "no_way",
+    "offroad",
+    "out_of_fuel",
+    "put_down_turning",
+    "radio_help",
+    "raid_planned",
+    "raid_turn_back",
+    "rations",
+    "reached_refuge",
+    "realises_bite",
+    "recognised_bite",
+    "restore_failed",
+    "restored",
+    "rose",
+    "rule",
+    "rules",
+    "scratched",
+    "shelves_empty",
+    "shot_stranger",
+    "sniped",
+    "special_down",
+    "split",
+    "stole_food",
+    "stranded",
+    "succession",
+    "supply",
+    "talked_down",
+    "together",
+    "took_in",
+    "turned",
+    "turned_back",
+    "turned_back_cordon",
+    "turned_from_door",
+    "understands",
+    "vote",
+    "waited_for",
+    "walk_out",
+    "walked_out",
+    "warned_off",
+    "went_to_turned",
+    "with_partner",
+];
+
+/// How far a kind of line reaches: what to show of a county, of a life, and only on asking.
+pub fn weight(kind: &str) -> Weight {
+    match () {
+        _ if COUNTY.binary_search(&kind).is_ok() => Weight::County,
+        _ if LIFE.binary_search(&kind).is_ok() => Weight::Life,
+        _ => Weight::Detail,
+    }
+}
+
 /// What a line gives away of the future or of what nobody saw: never shown in any view.
 pub fn secret(kind: &str, key: &str) -> bool {
     matches!((kind, key), ("bitten", "timer_min"))
@@ -193,6 +349,24 @@ mod tests {
             }
         }
         assert!(n > 500, "{n}");
+    }
+
+    /// Every kind given a weight is one the engine writes, and is found.
+    #[test]
+    fn weights_are_of_kinds_there_are() {
+        let src = |d: &str| {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(d);
+            let files = std::fs::read_dir(dir).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok());
+            files.collect::<String>()
+        };
+        let all = src("src/tick") + &src("src/start");
+        for (kinds, w) in [(&COUNTY[..], Weight::County), (&LIFE[..], Weight::Life)] {
+            for k in kinds {
+                assert!(all.contains(&format!("\"{k}\"")), "no line is a {k:?}");
+                assert_eq!(weight(k), w, "{k}");
+            }
+        }
+        assert_eq!(weight("decide"), Weight::Detail);
     }
 
     #[test]

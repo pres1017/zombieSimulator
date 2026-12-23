@@ -684,6 +684,9 @@ Then open http://127.0.0.1:8765/. The first open of a run indexes its event
 log into `runs/<run>/viewer.db` (about 1.5 minutes and ~450 MB for a
 57,200-person run) and converts the frames in the background.
 
+**A run of the Rust engine** opens the same way once it is exported: `zsim export RUN OUT`, or
+`--export OUT` while it is played ([docs/engine-phase3-d.md](docs/engine-phase3-d.md)).
+
 **Watching a run as it goes.** `view` works on a run that is still going: start `run` in one
 terminal and `view` on its folder in another. The viewer indexes each hour of the log as it's
 written and the timeline grows; **Live** jumps to the newest data and stays with it, about two

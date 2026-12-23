@@ -257,7 +257,7 @@ impl Array<'_> {
         }
     }
 
-    fn write_le(&self, out: &mut Vec<u8>) {
+    pub(crate) fn write_le(&self, out: &mut Vec<u8>) {
         // fixed-size copies into room made beforehand compile to a plain memory copy
         macro_rules! copy {
             ($a:expr, $n:literal) => {{

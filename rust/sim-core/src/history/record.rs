@@ -63,7 +63,7 @@ impl Row {
     /// As it is kept from tick to tick: what alone makes no new row left out. A frame made from
     /// the state is then the frame the rows lead up to, and a run carried on from a save goes on
     /// writing the same history.
-    fn settled(self) -> Row {
+    pub(crate) fn settled(self) -> Row {
         Row { t: 0, s: self.s & !state::ROUND, act: 0, ..self }
     }
 }
@@ -181,14 +181,18 @@ fn cell(x: f32) -> i16 {
     (f64::from(x) / CELL_M).floor() as i16
 }
 
-fn person(s: &Sim, p: usize, t: i32) -> Row {
-    let h = &s.H;
-    let v = h.veh.data[p];
-    let at = match h.mode.data[p] {
-        _ if v >= 0 => -2 - v,
-        _ if h.b.data[p] >= 0 => h.b.data[p],
+/// Where someone is: a building, [`OUT`], or -2 - their vehicle.
+pub(crate) fn at_of(s: &Sim, p: usize) -> i32 {
+    match (s.H.veh.data[p], s.H.b.data[p]) {
+        (v, _) if v >= 0 => -2 - v,
+        (_, b) if b >= 0 => b,
         _ => OUT,
-    };
+    }
+}
+
+/// How someone is, as the bits of [`state`].
+pub(crate) fn bits_of(s: &Sim, p: usize) -> u8 {
+    let h = &s.H;
     let flags = [
         (state::DEAD, !h.alive.data[p]),
         (state::GONE, h.mode.data[p] == M_ESCAPED),
@@ -198,10 +202,15 @@ fn person(s: &Sim, p: usize, t: i32) -> Row {
         (state::ROUND, h.moving.data[p] && s.actions.commute.data[p]),
         (state::ISOLATED, s.actions.isolated.data[p]),
     ];
-    let bits = flags.iter().fold(0, |a, f| if f.1 { a | f.0 } else { a });
+    flags.iter().fold(0, |a, f| if f.1 { a | f.0 } else { a })
+}
+
+fn person(s: &Sim, p: usize, t: i32) -> Row {
+    let h = &s.H;
+    let at = at_of(s, p);
     let act = h.action.data[p].max(0) as u8;
     let (x, y) = if at >= 0 { (0, 0) } else { (cell(h.x.data[p]), cell(h.y.data[p])) };
-    Row { t, who: p as i32, at, x, y, s: bits, act }
+    Row { t, who: p as i32, at, x, y, s: bits_of(s, p), act }
 }
 
 fn undead(s: &Sim, z: usize, t: i32) -> Row {
@@ -215,7 +224,7 @@ fn undead(s: &Sim, z: usize, t: i32) -> Row {
     Row { t, who: z as i32, at, x, y, s, act: 0 }
 }
 
-fn house_of(s: &Sim, b: usize) -> u8 {
+pub(crate) fn house_of(s: &Sim, b: usize) -> u8 {
     u8::from(s.util.b_power.data[b]) * house::POWER
         + u8::from(s.b_breached.data[b]) * house::BREACHED
         + u8::from(s.b_gen_on.data[b]) * house::GENERATOR

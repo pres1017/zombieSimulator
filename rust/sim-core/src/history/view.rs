@@ -21,7 +21,7 @@ use super::pack;
 use super::record::{square, state, Frame, Learned, Row, Witness, CELL_M, OUT};
 use crate::save::archive::Reader;
 use crate::save::error::{Result, SaveError};
-use crate::save::store::{lines_in, Part, LOG, MARKS};
+use crate::save::store::{lines_in, tick_of, Part, LOG, MARKS};
 use crate::tick::decide::action_name;
 
 /// People outdoors this near each other are together, in cells.
@@ -45,6 +45,31 @@ pub struct Event {
     pub t: i64,
     pub kind: String,
     pub says: Value,
+}
+
+impl Event {
+    /// Line `n` of a log, without what nobody could know yet; None if it is no such line.
+    pub fn read(n: u64, line: &str) -> Option<Event> {
+        let mut says: Value = serde_json::from_str(line).ok()?;
+        let m = says.as_object_mut()?;
+        let t = m.remove("t")?.as_i64()?;
+        let kind = m.remove("k")?.as_str()?.to_string();
+        m.retain(|k, _| !kinds::secret(&kind, k));
+        Some(Event { n, t, kind, says })
+    }
+
+    /// Does it name any of these?
+    pub fn names(&self, of: &[(What, i64)]) -> bool {
+        self.says.as_object().into_iter().flatten().any(|(k, v)| {
+            let Some(Some(what)) = kinds::role(&self.kind, k) else { return false };
+            let mut wanted = of.iter().filter(|x| x.0 == what).map(|x| x.1).peekable();
+            // (of a list of lists, the first in each: `kinds::numbers`)
+            wanted.peek().is_some() && {
+                let ids: Vec<i64> = kinds::numbers(&v.to_string()).collect();
+                wanted.any(|id| ids.contains(&id))
+            }
+        })
+    }
 }
 
 /// Where someone is.
@@ -271,7 +296,7 @@ impl History {
     }
 
     /// Ask one part something. A damaged one has no answer, and is noted as lost.
-    fn ask<T>(&self, k: usize, f: impl FnOnce(&Reader, &Part) -> Result<T>) -> Result<Option<T>> {
+    pub(super) fn ask<T>(&self, k: usize, f: impl FnOnce(&Reader, &Part) -> Result<T>) -> Result<Option<T>> {
         let lost = |e: SaveError| {
             if !e.hopeless() {
                 return Err(e);
@@ -321,7 +346,7 @@ impl<'h> View<'h> {
     }
 
     /// The part a moment is in: the one whose ticks lead up to it, or the first, at the start.
-    fn part_at(&self, t: i64) -> Option<(usize, i64, i64)> {
+    pub(super) fn part_at(&self, t: i64) -> Option<(usize, i64, i64)> {
         let mut parts = self.h.parts.iter().enumerate().filter_map(|(k, p)| p.0.whole.map(|w| (k, w.0, w.1)));
         parts.find(|x| x.1 < t && t <= x.2 || t == x.1)
     }
@@ -421,12 +446,7 @@ impl<'h> View<'h> {
     // ------------------------------------------------------------ the log
 
     fn event(&self, n: u64, line: &str) -> Option<Event> {
-        let mut says: Value = serde_json::from_str(line).ok()?;
-        let m = says.as_object_mut()?;
-        let t = m.remove("t")?.as_i64()?;
-        let kind = m.remove("k")?.as_str()?.to_string();
-        m.retain(|k, _| !kinds::secret(&kind, k));
-        before(t, &kind, self.now).then_some(Event { n, t, kind, says })
+        Event::read(n, line).filter(|e| before(e.t, &e.kind, self.now))
     }
 
     /// These lines of a part (counted from its first), in order.
@@ -485,6 +505,65 @@ impl<'h> View<'h> {
             out.extend(found.unwrap_or_default());
         }
         out.retain(|e| e.t >= from);
+        Ok(out)
+    }
+
+    /// What happened between the moment `from` and this one that a line of a kind `keep` accepts
+    /// tells of. Reads the few lines around it, not the day.
+    pub fn since(&self, from: i64, keep: impl Fn(&str) -> bool) -> Result<Vec<Event>> {
+        let mut out = vec![];
+        for (k, p) in self.h.parts.iter().enumerate() {
+            if p.0.n == 0 || p.0.t1 < from || p.0.t0 > self.now {
+                continue;
+            }
+            let bad = |r: &Reader| pack::damaged(r, "its lines are not where they should be");
+            let found = self.h.ask(k, |r, p| {
+                let mut out = vec![];
+                let mut take = |n: u64, l: &str| {
+                    let t = tick_of(l)?;
+                    if t < from {
+                        return Some(true);
+                    }
+                    let kind = kind_of(l)?;
+                    if keep(kind) && !before(t, kind, from) && before(t, kind, self.now) {
+                        out.push(Event::read(n, l)?);
+                    }
+                    Some(t <= self.now)
+                };
+                let Some(marks) = r.len_of(MARKS) else {
+                    for (i, l) in lines_in(r, p)?.iter().enumerate() {
+                        take(p.first + i as u64, l).ok_or_else(|| bad(r))?;
+                    }
+                    return Ok(out);
+                };
+                let block = |m: usize| -> Result<String> {
+                    let at = r.range(MARKS, m * 4..m * 4 + 8)?;
+                    let at = |k: usize| u32::from_le_bytes(at[k..k + 4].try_into().unwrap()) as usize;
+                    String::from_utf8(r.range(LOG, at(0)..at(4))?).map_err(|_| bad(r))
+                };
+                // the last block that begins before `from`: what was then starts in it
+                let (mut lo, mut hi) = (0, marks.saturating_sub(1));
+                while hi - lo > 1 {
+                    let mid = (lo + hi) / 2;
+                    if tick_of(&block(mid)?).ok_or_else(|| bad(r))? < from {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                for m in lo..marks.saturating_sub(1) {
+                    let first = p.first + (m * pack::LINES) as u64;
+                    let lines = block(m)?;
+                    for (i, l) in lines.split('\n').filter(|l| !l.is_empty()).enumerate() {
+                        if !take(first + i as u64, l).ok_or_else(|| bad(r))? {
+                            return Ok(out);
+                        }
+                    }
+                }
+                Ok(out)
+            })?;
+            out.extend(found.unwrap_or_default());
+        }
         Ok(out)
     }
 
@@ -886,6 +965,12 @@ impl<'h> View<'h> {
         });
         Ok(out)
     }
+}
+
+/// The kind of a log line (`{"t":123,"k":"bitten",...`).
+pub(crate) fn kind_of(line: &str) -> Option<&str> {
+    let s = &line[line.find("\"k\":\"")? + 5..];
+    s.split('"').next()
 }
 
 fn names_any(line: &str, ids: &HashSet<(What, i64)>, width: f64) -> bool {

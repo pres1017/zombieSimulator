@@ -6,8 +6,10 @@ use std::path::Path;
 use std::time::Instant;
 
 use serde_json::{json, Value};
+use sim_core::observe::{Lens, Observer};
 use sim_core::save::{self, Checkpoint, Restored, SaveError, Store};
 
+use crate::export::Beside;
 use crate::measure;
 
 fn say(e: SaveError) -> String {
@@ -42,16 +44,20 @@ fn costs(v: &[(i64, usize, f64, f64)]) -> Value {
 
 /// `zsim run DIR [--new --config C [--set k=v].. [--root R]] [--from SEQ] [--ticks N] [--every N]
 /// [--keep N] [--keep-days N] [--save NAME] [--log FILE] [--digest]
-/// [--no-record]`: make a run (`--new`) or
+/// [--no-record] [--export OUT [--frames N]] [--watch LENS]`: make a run (`--new`) or
 /// open the one in DIR as it was last saved (or at save SEQ), play N ticks with a checkpoint
 /// every `--every` ticks (0: none on the way), save at the end, and print what happened as JSON.
 /// `--log` writes the whole log since the start there; `--digest` adds what the state is, for
 /// comparing two runs; `--no-record` leaves out what `zsim history` needs beyond the log.
+/// `--export`, of a run watched from its start, writes the folder the Python viewer opens, which
+/// can follow it while it is played (`export.rs`). `--watch` prints an update a line, seen through
+/// a lens in JSON (sim-core `observe`); neither changes anything.
 pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     let mut a = args.iter();
     let (mut dir, mut new, mut digest, mut record) = (None, false, false, true);
     let (mut config, mut sets, mut root) = (None, vec![], ".".to_string());
     let (mut from, mut ticks, mut name, mut log) = (None, 0i64, None, None);
+    let (mut export, mut frames, mut watch) = (None, 1, vec![]);
     let mut policy = save::Policy::default();
     while let Some(x) = a.next() {
         let mut val = || a.next().cloned().ok_or(format!("run: {x} needs a value"));
@@ -70,6 +76,12 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
             "--keep-days" => policy.keep_days = int(val()?)? as usize,
             "--save" => name = Some(val()?),
             "--log" => log = Some(val()?),
+            "--export" => export = Some(val()?),
+            "--frames" => frames = int(val()?)?,
+            "--watch" => {
+                let q = serde_json::from_str(&val()?).map_err(|e| format!("--watch: {e}"))?;
+                watch.push(Lens::from_json(&q).map_err(|e| format!("--watch: {e}"))?);
+            }
             s if s.starts_with('-') || dir.is_some() => return Err(format!("run: unknown argument {s:?}")),
             s => dir = Some(s.to_string()),
         }
@@ -105,11 +117,22 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     }
     let (mut saves, mut failed) = (vec![], vec![]);
     let (mut step_s, mut done) = (0.0, 0);
+    let mut eyes: Vec<Observer> = watch.into_iter().map(|l| Observer::new(&run, l)).collect();
+    let mut beside = export.map(|to| Beside::new(Path::new(&to), &run, (frames, 0), ticks)).transpose()?;
+    let mut watch_s = 0.0;
     while done < ticks && !run.over().map_err(|e| e.to_string())? {
         let t = Instant::now();
         run.run_ticks(1, "day").map_err(|e| e.to_string())?;
         step_s += t.elapsed().as_secs_f64();
         done += 1;
+        let t = Instant::now();
+        for (k, o) in eyes.iter_mut().enumerate() {
+            if let Some(u) = o.after_tick(&run) {
+                println!("{}", json!({"lens": k, "update": u.to_json()}));
+            }
+        }
+        beside.as_mut().map_or(Ok(()), |b| b.after_tick(&run))?;
+        watch_s += t.elapsed().as_secs_f64();
         let lines = run.snap.meta.events.len();
         let (saved, ms, mib) = cost(|| store.after_tick(&mut run).map(|c| c.is_some()));
         match saved {
@@ -124,6 +147,7 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
         saved.map_err(say)?;
         saves.push((run.sim().tick, lines, ms, mib));
     }
+    beside.map_or(Ok(()), |b| b.finish(&run))?;
     let head = store.head().expect("just saved");
     if let Some(f) = log {
         let mut w = std::io::BufWriter::new(std::fs::File::create(&f).map_err(|e| format!("{f}: {e}"))?);
@@ -134,7 +158,8 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     }
     let mut out = json!({
         "opened": opened, "ticks": done, "tick": run.sim().tick,
-        "ms_per_tick": step_s * 1e3 / done.max(1) as f64, "saves": costs(&saves), "failed_saves": failed,
+        "ms_per_tick": step_s * 1e3 / done.max(1) as f64, "watch_ms_per_tick": watch_s * 1e3 / done.max(1) as f64,
+        "saves": costs(&saves), "failed_saves": failed,
         "head": show(head), "peak_rss_mib": measure::peak_rss_mib(),
     });
     if digest {

@@ -15,6 +15,7 @@ pub mod geo;
 pub mod history;
 pub mod init;
 pub mod npz;
+pub mod observe;
 pub mod pop;
 pub mod replay;
 pub mod rng;
