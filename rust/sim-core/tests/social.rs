@@ -755,13 +755,19 @@ fn a_night_in_a_car() {
             s.sim.actions.tow.data[p] = ppl[0] as i32;
         }
         let doors = (0..refused as i64).map(|b| (b, 1_000_000)).collect();
-        s.sim._shun.0.push((ppl[0] as i64, sim_core::state::codec::Dict(doors)));
+        // (someone else's doors, long since open again, stand before theirs: the watch adds people
+        // in the order they are turned away)
+        let others = (s.sim.H.n - 1, sim_core::state::codec::Dict(vec![(7, 1), (3, 2)]));
+        s.sim._shun.0 = vec![others.clone(), (ppl[0] as i64, sim_core::state::codec::Dict(doors))];
         for &p in &ppl[n..] {
             put_in(&mut s, p, b);
         }
         let mut r = attached(s, &native);
         r.social_alone().unwrap();
         consistent(&r);
+        let shun = &r.sim()._shun.0;
+        assert!(shun.iter().any(|x| x.0 == others.0 && x.1 .0 == others.1 .0), "nobody asked about them");
+        assert!(shun.is_sorted_by_key(|x| x.0));
         ppl[..n].iter().filter(|&&p| r.sim().H.veh.data[p] == v as i32).count()
     };
     assert_eq!(run(3, 5), 3);

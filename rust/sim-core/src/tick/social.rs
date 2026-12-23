@@ -500,7 +500,7 @@ fn car_shelter(r: &mut Run, w: &mut Option<World>, t: &mut Tally) -> Result<()> 
             let wb = &r.snap.sim.world.b;
             (f1(&wb.x, b as usize) - x).hypot(f1(&wb.y, b as usize) - y) < 400.0
         };
-        if door && w.refused(p).len() < 3 {
+        if door && w.refused(r, p).len() < 3 {
             continue;
         }
         let s = &r.snap.sim;

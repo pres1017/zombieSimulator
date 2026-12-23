@@ -199,7 +199,7 @@ fn break_down(r: &mut Run, w: &mut Option<World>, g: &mut Generator, i: usize, t
             let w = world(r, w)?;
             decide::leave_group(r, w, i, true, "")?;
             let shut = tick + r.snap.sim.ticks_per_day;
-            w.shun.entry(ii).or_default().insert(b, shut);
+            w.shut(r, ii, b, shut);
             let to = decide::rural_target(r, w, g, i)?;
             r.snap.sim.H.asleep.data[i] = false;
             if to >= 0 && i64::from(to) != b {

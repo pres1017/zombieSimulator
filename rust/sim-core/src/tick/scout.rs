@@ -319,7 +319,7 @@ pub(crate) fn arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize) -
             if got > 0.0 {
                 r.log(Ev::new("scavenged").i("a", pi).i("bld", b).f("food", py_round(got, 1)).i("errand", id));
             } else {
-                super::walk::arrival::mark_bare(r, w, p, bu, decide::FOOD);
+                super::walk::arrival::mark_bare(r, p, bu, decide::FOOD);
             }
         }
         _ => {

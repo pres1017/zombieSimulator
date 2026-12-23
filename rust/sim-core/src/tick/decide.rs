@@ -310,12 +310,13 @@ pub(crate) struct World {
     pub(super) known_ix: HashMap<i64, usize>,
     pub(super) base_known: HashMap<i64, BTreeSet<i64>>,
     pub(super) safe_places: BTreeMap<i64, f64>,
-    /// doors each resident keeps away from for now (`sim._shun`): person -> (building, until)
-    pub(super) shun: HashMap<i64, BTreeMap<i64, i64>>,
+    /// doors those asked about so far keep away from for now: person -> (building, until), taken
+    /// from `sim._shun` when first asked (`World::doors`); none: they keep away from nowhere
+    shun: HashMap<i64, Option<BTreeMap<i64, i64>>>,
+    /// where each resident's doors are in `sim._shun`
+    shun_ix: HashMap<i64, usize>,
     /// places whose food they lately had no room for (`sim._dry`): person -> (building, when)
     pub(super) dry: HashMap<i64, BTreeMap<i64, i64>>,
-    /// places that had none of something (`sim.bare`): person -> ((building, what), when)
-    pub(super) bare: HashMap<i64, BTreeMap<(i64, i64), i64>>,
     pub(super) parked: HashMap<i32, Vec<usize>>,
     pub(super) medics: Vec<i32>,
     pub(super) farms: Vec<usize>,
@@ -339,6 +340,13 @@ pub(crate) struct World {
     /// who was inside each building when the stage began, by id (`Sim.people_in`, which drops
     /// anyone no longer there)
     pub(super) in_b: HashMap<i32, Vec<usize>>,
+}
+
+/// Places `p` found (or heard) had none of something (`sim.bare`): ((building, what), when). Read
+/// where they are kept: a county that scavenges for weeks has a hundred thousand of these.
+pub(super) fn bare_of(r: &Run, p: usize) -> Option<&[((i64, i64), i64)]> {
+    let all = &r.snap.sim.bare.as_ref()?.0;
+    all.binary_search_by_key(&(p as i64), |x| x.0).ok().map(|k| all[k].1 .0.as_slice())
 }
 
 pub(super) fn ftf(v: f32) -> f64 {
@@ -429,9 +437,9 @@ impl World {
             known_ix: s.H.known.0.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect(),
             base_known,
             safe_places,
-            shun: dmap(&s._shun),
+            shun: HashMap::new(),
+            shun_ix: s._shun.0.iter().enumerate().map(|(k, x)| (x.0, k)).collect(),
             dry: dmap(&s._dry),
-            bare: s.bare.iter().flat_map(|d| &d.0).map(|(p, m)| (*p, m.0.iter().copied().collect())).collect(),
             parked,
             medics,
             farms,
@@ -466,15 +474,38 @@ impl World {
         })
     }
 
-    /// The doors people keep away from (`sim._shun`), with those that ran out pruned where
-    /// someone asked, back into the state.
+    /// The doors `i` keeps away from, to read or to change; `save_shun` puts them back.
+    fn doors(&mut self, r: &Run, i: i64) -> &mut Option<BTreeMap<i64, i64>> {
+        self.shun.entry(i).or_insert_with(|| {
+            let all = &r.snap.sim._shun.0;
+            // (someone may have been added or taken out since this began)
+            let at = self.shun_ix.get(&i).and_then(|&k| all.get(k)).filter(|x| x.0 == i);
+            at.or_else(|| all.iter().find(|x| x.0 == i)).map(|x| x.1 .0.iter().copied().collect())
+        })
+    }
+
+    /// `i` keeps away from building `b` until `until`.
+    pub(super) fn shut(&mut self, r: &Run, i: i64, b: i64, until: i64) {
+        self.doors(r, i).get_or_insert_with(BTreeMap::new).insert(b, until);
+    }
+
+    /// The doors that were asked about or shut (`sim._shun`), with those that ran out pruned, back
+    /// into the state. Nobody else's are touched: with thousands of them, copying all of them there
+    /// and back several times a tick was a good part of a long run's time.
     pub(super) fn save_shun(&self, r: &mut Run) {
-        r.snap.sim._shun.0 = self
-            .shun
-            .iter()
-            .map(|(k, v)| (*k, crate::state::codec::Dict(v.iter().map(|(a, b)| (*a, *b)).collect())))
-            .collect();
-        r.snap.sim._shun.0.sort_by_key(|x| x.0);
+        let all = &mut r.snap.sim._shun.0;
+        all.sort_by_key(|x| x.0);
+        for (i, doors) in &self.shun {
+            let doors = doors.as_ref().map(|d| crate::state::codec::Dict(d.iter().map(|(b, t)| (*b, *t)).collect()));
+            match (all.binary_search_by_key(i, |x| x.0), doors) {
+                (Ok(k), Some(d)) => all[k].1 = d,
+                (Ok(k), None) => {
+                    all.remove(k);
+                }
+                (Err(k), Some(d)) => all.insert(k, (*i, d)),
+                (Err(_), None) => {}
+            }
+        }
     }
 
     pub(super) fn known<'a>(&self, r: &'a Run, i: usize) -> &'a [i64] {
@@ -497,13 +528,14 @@ impl World {
 
     /// `Sim.refused_for`: the doors `i` keeps away from for now (expired ones pruned, as Python
     /// prunes them when it asks).
-    pub(super) fn refused(&mut self, i: usize) -> BTreeSet<i64> {
+    pub(super) fn refused(&mut self, r: &Run, i: usize) -> BTreeSet<i64> {
         let tick = self.tick;
-        let Some(m) = self.shun.get_mut(&(i as i64)) else { return BTreeSet::new() };
+        let doors = self.doors(r, i as i64);
+        let Some(m) = doors else { return BTreeSet::new() };
         m.retain(|_, t| *t > tick);
         let out = m.keys().copied().collect();
         if m.is_empty() {
-            self.shun.remove(&(i as i64));
+            *doors = None;
         }
         out
     }
@@ -1360,7 +1392,7 @@ fn keep(r: &Run, w: &mut World, c: &Ctx, i: usize, avail: &[Opt], inc_a: i8, inc
         ratio = r.cfg.f("mind.keep_ratio")?;
     }
     ratio /= r.cfg.f("humans.commitment")?;
-    let refused = w.refused(i);
+    let refused = w.refused(r, i);
     let mut mine: Option<Opt> = None;
     let mut other = 0.0f64;
     for o in avail {
@@ -1389,7 +1421,7 @@ fn settle(r: &Run, w: &mut World, c: &Ctx, i: usize, opts: Vec<Opt>, may_wait: b
     let safe_here = c.z_bld == 0 && !c.breached;
     let shaken = tick - i64::from(s.actions.fled_tick.data[i]) < SHAKEN_TICKS && safe_here;
     let lowv = low(r, c, i)?;
-    let refused = w.refused(i);
+    let refused = w.refused(r, i);
     let dire = h.thirst.data[i] > 1.2 || h.hunger.data[i] > 3.0;
     let ret = r.cfg.f("mind.return_hours")? * 60.0 / s.dt_min;
     let back =
@@ -2069,7 +2101,7 @@ pub(super) fn best_safe_place(r: &Run, w: &mut World, i: usize) -> (i32, f64) {
         .iter()
         .map(|a| ftf(a.data[i]))
         .fold(f64::NEG_INFINITY, f64::max);
-    let refused = w.refused(i);
+    let refused = w.refused(r, i);
     let (mut best, mut ba) = (-1i32, 0.0f64);
     let (x, y) = (ftf(h.x.data[i]), ftf(h.y.data[i]));
     for (&b, &gate) in &w.safe_places {
@@ -2177,7 +2209,7 @@ pub(super) fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds:
             }
         }
     }
-    let refused = w.refused(i);
+    let refused = w.refused(r, i);
     let tick = s.tick;
     // not where there lately was none of this (a farm with nothing to eat may still have a well) or
     // they had no room for its food, nor where they have been on this errand
@@ -2193,8 +2225,8 @@ pub(super) fn find_supplies(r: &Run, w: &mut World, i: usize, water: bool, meds:
     if let Some(d) = w.dry.get(&(i as i64)).filter(|_| what == FOOD) {
         dry.extend(d.iter().filter(|x| lately(*x.1)).map(|x| *x.0));
     }
-    if let Some(d) = w.bare.get(&(i as i64)) {
-        dry.extend(d.iter().filter(|(k, &t)| k.1 == what && lately(t)).map(|(k, _)| k.0));
+    if let Some(d) = bare_of(r, i) {
+        dry.extend(d.iter().filter(|(k, t)| k.1 == what && lately(*t)).map(|(k, _)| k.0));
     }
     let stops = s.intents.stops.as_ref().and_then(|d| d.0.iter().find(|x| x.0 == i as i64));
     dry.extend(stops.iter().flat_map(|x| &x.1));
@@ -2279,11 +2311,11 @@ fn find_medical(r: &Run, w: &mut World, i: usize) -> i32 {
     let wb = &s.world.b;
     let mut cand = w.known_places(r, i);
     cand.extend(near_ids(r, i, 3000.0).into_iter().map(|b| b as i64));
-    let refused = w.refused(i);
+    let refused = w.refused(r, i);
     // where they lately found nobody to help them and nothing to take
     let no_care = |b: i64| {
-        let found = w.bare.get(&(i as i64)).and_then(|d| d.get(&(b, CARE)));
-        found.is_some_and(|&t| s.tick - t < BARE_DAYS * s.ticks_per_day)
+        let found = bare_of(r, i).and_then(|d| d.iter().find(|x| x.0 == (b, CARE)));
+        found.is_some_and(|&(_, t)| s.tick - t < BARE_DAYS * s.ticks_per_day)
     };
     let (x, y) = (ftf(h.x.data[i]), ftf(h.y.data[i]));
     let mut best: Option<(i32, f64)> = None;
@@ -2332,7 +2364,7 @@ fn better_shelter(r: &Run, w: &mut World, i: usize) -> Result<i32> {
     let q0 = if b0 >= 0 { ftf(s.b_shelter_q.data[b0 as usize]) } else { 0.0 };
     let better_by = r.cfg.f("shelter.better_by")?;
     let cand = near_ids(r, i, r.cfg.f("shelter.move_m")?);
-    let refused = w.refused(i);
+    let refused = w.refused(r, i);
     let (x, y) = (ftf(h.x.data[i]), ftf(h.y.data[i]));
     // the state of a place (broken in, the dead at it, full) only within sight
     let seen = |b: usize| (ftf(wb.x.data[b]) - x).hypot(ftf(wb.y.data[b]) - y) <= SEE_M;
@@ -2369,7 +2401,7 @@ fn find_people(r: &Run, w: &mut World, i: usize) -> i32 {
     let s = &r.snap.sim;
     let h = &s.H;
     let wb = &s.world.b;
-    let refused = w.refused(i);
+    let refused = w.refused(r, i);
     let near: Vec<usize> = near_ids(r, i, SEE_M)
         .into_iter()
         .filter(|&b| {
@@ -2386,7 +2418,7 @@ fn find_people(r: &Run, w: &mut World, i: usize) -> i32 {
 
 /// `Sim.rural_target`: a country place they know; chimney smoke by day; else a remote farm.
 pub(super) fn rural_target(r: &mut Run, w: &mut World, g: &mut Generator, i: usize) -> Result<i32> {
-    let mut refused = w.refused(i);
+    let mut refused = w.refused(r, i);
     // not straight back to the one they have just left for good reason
     let ai = &r.snap.sim.ai;
     if r.snap.sim.tick - i64::from(ai.left_t.data[i]) < LEFT_DAYS * r.snap.sim.ticks_per_day {
@@ -2859,7 +2891,7 @@ pub(super) fn nearest_shelter(r: &Run, w: &mut World, i: usize, away: bool) -> R
         let tree = r.b_tree.as_ref().expect("b_tree");
         cand = tree.query([x, y], 8, f64::INFINITY).into_iter().map(|x| x.1).filter(|&b| b < wb.x.data.len()).collect();
     }
-    let refused = w.refused(i);
+    let refused = w.refused(r, i);
     let mut cand: Vec<usize> = cand
         .into_iter()
         .filter(|&b| {
@@ -3163,7 +3195,7 @@ fn whereabouts(r: &Run, w: &mut World, i: usize) -> Option<Whereabouts> {
         return Some(Whereabouts::Beside(l));
     }
     let at = i64::from(h.b.data[l]);
-    let refused = w.refused(i);
+    let refused = w.refused(r, i);
     let open = |b: i64| b >= 0 && !refused.contains(&b) && !super::scarcity::barred_from(r, i, b);
     if h.mode.data[l] == M_INSIDE && d <= SEE_M && open(at) {
         return Some(Whereabouts::At(at as i32));
@@ -3258,7 +3290,7 @@ fn shelter_ok(r: &Run, w: &mut World, i: usize, b: usize) -> bool {
     {
         return false;
     }
-    !w.refused(i).contains(&(b as i64))
+    !w.refused(r, i).contains(&(b as i64))
 }
 
 /// Someone out for a place whom the dead turn back for the second time gives that place up for the
@@ -3275,7 +3307,7 @@ fn turned_back(r: &Run, w: &mut World, c: &Ctx, i: usize, was: (i8, i32), now: (
     if !(REACTIVE.contains(&now.0) || now.0 == A_STAY || OUTDOOR_MOVES.contains(&now.0)) {
         return;
     }
-    let shun = w.shun.entry(i as i64).or_default();
+    let shun = w.doors(r, i as i64).get_or_insert_with(BTreeMap::new);
     // (that they were turned back once is kept under the place's negative)
     let (once, until) = (-1 - b, s.tick + s.ticks_per_day / 3);
     if shun.get(&once).is_some_and(|&t| t > s.tick) {
@@ -3355,7 +3387,7 @@ fn scared(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<()> {
             doors.push(i64::from(pt));
         }
     }
-    let shun = w.shun.entry(i as i64).or_default();
+    let shun = w.doors(r, i as i64).get_or_insert_with(BTreeMap::new);
     for b in doors {
         if b != keep && shun.get(&b).copied().unwrap_or(0) < until {
             shun.insert(b, until);
