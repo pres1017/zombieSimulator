@@ -55,7 +55,9 @@ settings() { # what the editor would ask for once: where the SDK is, and a throw
 
 app() { # preset, file, debug or release
 	mkdir -p "$(dirname "$here/$2")"
-	"$godot" --headless --path "$here" --import
+	# (the editor now and then falls over as it closes after a first import, with all of it done:
+	# the second has nothing left to do and must end well)
+	"$godot" --headless --path "$here" --import || "$godot" --headless --path "$here" --import
 	"$godot" --headless --path "$here" "--export-$3" "$1" "$here/$2"
 	test -s "$here/$2"
 	ls -l "$here/$2"

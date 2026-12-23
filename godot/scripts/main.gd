@@ -59,7 +59,7 @@ func _ready() -> void:
 	if bad != "":
 		menu.trouble("The maps could not be written: " + bad, "")
 	for a in OS.get_cmdline_user_args():
-		for t: String in ["tour", "bench", "check"]:
+		for t: String in ["tour", "bench", "check", "memory"]:
 			if a.trim_prefix("--").get_slice("=", 0) == t:
 				_tool = load("res://scripts/tools/%s.gd" % t).new()
 				_tool.main = self

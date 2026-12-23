@@ -142,6 +142,8 @@ pub struct Scene {
     prev: Option<Arc<Snap>>,
     now: Option<Arc<Snap>>,
     drives: HashMap<u32, Track>,
+    /// Where each car is, at the tick before and now.
+    berths: [Vec<(f32, f32)>; 2],
     hits: Vec<Hit>,
     /// The county from above, for one tick and size of square.
     blobs: Option<(i64, i32, Vec<f32>)>,
@@ -206,6 +208,19 @@ impl Pen<'_> {
     }
 }
 
+/// Where a car is: parked ones beside their building.
+fn berth(map: &Map, s: &Snap, k: usize) -> (f32, f32) {
+    let c = &s.cars;
+    let home = usize::try_from(c.b[k]).ok().filter(|_| c.s[k] == 0).and_then(|b| map.houses.get(b));
+    match home {
+        Some(h) => {
+            let (row, u) = ((dice(k as u32, 7) * 2.0).floor(), dice(k as u32, 8) - 0.5);
+            h.at(u * 0.9, -0.5 - (3.0 + row * 5.0) / h.d)
+        }
+        None => (c.x[k], c.y[k]),
+    }
+}
+
 impl Scene {
     pub fn new(map: Arc<Map>) -> Scene {
         Scene {
@@ -213,6 +228,7 @@ impl Scene {
             prev: None,
             now: None,
             drives: HashMap::new(),
+            berths: [vec![], vec![]],
             hits: vec![],
             blobs: None,
             chosen: None,
@@ -234,6 +250,13 @@ impl Scene {
         self.drives.clear();
         // (a jump, back or far ahead: nobody walks through what was left out)
         let near = self.now.as_ref().is_some_and(|n| (0..=3).contains(&(s.tick - n.tick)));
+        let [was, is] = &mut self.berths;
+        std::mem::swap(was, is);
+        is.clear();
+        is.extend((0..s.cars.x.len()).map(|k| berth(&self.map, &s, k)));
+        if !near {
+            was.clone_from(is);
+        }
         let last = self.now.replace(s);
         std::mem::replace(&mut self.prev, if near { last } else { None })
     }
@@ -248,19 +271,6 @@ impl Scene {
         }
     }
 
-    /// Where a car is: parked ones beside their building.
-    fn berth(&self, s: &Snap, k: usize) -> (f32, f32) {
-        let c = &s.cars;
-        let home = usize::try_from(c.b[k]).ok().filter(|_| c.s[k] == 0).and_then(|b| self.map.houses.get(b));
-        match home {
-            Some(h) => {
-                let (row, u) = ((dice(k as u32, 7) * 2.0).floor(), dice(k as u32, 8) - 0.5);
-                h.at(u * 0.9, -0.5 - (3.0 + row * 5.0) / h.d)
-            }
-            None => (c.x[k], c.y[k]),
-        }
-    }
-
     /// What is in view at `share` of the way from the last tick to this one. `to` is written over.
     pub fn frame(&mut self, w: Window, share: f32, to: &mut Vec<f32>) -> Drawn {
         to.clear();
@@ -272,7 +282,7 @@ impl Scene {
             d.blobs = self.county(&now, w.ppm, to);
         }
         let mut pen = Pen { to };
-        d.cars = self.cars(&now, &prev, w, share, &mut pen);
+        d.cars = self.cars(&now, w, share, &mut pen);
         if d.level > Level::County {
             let (n, out) = self.walkers(Kind::Undead, (&now, &prev), w, share, &mut pen);
             (d.undead, d.left_out) = (n, out);
@@ -282,7 +292,7 @@ impl Scene {
         d
     }
 
-    fn cars(&mut self, now: &Snap, prev: &Snap, w: Window, share: f32, pen: &mut Pen) -> usize {
+    fn cars(&mut self, now: &Snap, w: Window, share: f32, pen: &mut Pen) -> usize {
         let level = Level::of(w.ppm);
         let size = |kind: i8| {
             let (l, b) = [(4.8, 2.1), (5.6, 2.3), (14.0, 2.8)][kind.clamp(0, 2) as usize];
@@ -292,8 +302,8 @@ impl Scene {
         let (mut n, mut worked) = (0, 0);
         for k in 0..now.cars.x.len() {
             let st = now.cars.s[k];
-            let b = self.berth(now, k);
-            let a = if k < prev.cars.x.len() { self.berth(prev, k) } else { b };
+            let b = self.berths[1][k];
+            let a = self.berths[0].get(k).copied().unwrap_or(b);
             let moved = far(a, b) > 12.0;
             if !moved && (st == 0 && level < Level::Block || level == Level::County) {
                 continue;
@@ -490,7 +500,7 @@ impl Scene {
             Kind::Building => self.map.houses.get(k).map(|h| (h.x, h.y)),
             Kind::Town => self.map.towns.get(k).map(|t| (t.x, t.y)),
             Kind::Undead => between(kind, (k < now.undead.x.len()).then_some(k)?, 21),
-            Kind::Car => now.cars.x.get(k).map(|_| self.berth(now, k)),
+            Kind::Car => self.berths[1].get(k).copied(),
             Kind::Person => {
                 if k >= now.people.x.len() {
                     return None;
