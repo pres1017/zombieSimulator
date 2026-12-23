@@ -4,7 +4,7 @@
 
 **The Rust engine runs inside a Godot app, on the desktop and in an Android APK.** You can begin a run, watch it on a map, look into any person or building, leave the app, and go on later. The run is the same whether anyone watches or not, and a run killed in the middle goes on as if it had not been.
 
-**It runs on a Pixel 7a**, at 60 frames a second in a county of 10,000 ([measured](#measured)). The rest was measured on a cloud computer without a graphics card. Ten minutes on end at full speed are still to be tried on the phone ([phone test](#the-phone-test)).
+**It runs on a Pixel 7a**, at 60 frames a second in a county of 10,000 ([measured](#measured)). The rest was measured on a cloud computer without a graphics card. After some nine minutes at full speed it still drew 60, though the run went half as fast by day 53, as it does on a computer.
 
 | Question | Answer |
 |---|---|
@@ -79,7 +79,7 @@ GitHub builds it on every push (`.github/workflows/godot.yml`). The artifacts ar
 | Linux, no screen | all checks above |
 | Linux, software drawing | tour, bench |
 | Android emulator on GitHub (x86_64, Android 14, 1080 x 2400) | the whole session above, with 300 MiB resident at the end |
-| Pixel 7a, by Preston | installing, playing, Measure drawing. **Not yet reported:** leaving and coming back, ten minutes at Fastest |
+| Pixel 7a, by Preston | installing, playing, Measure drawing. **Not yet reported:** swiping the app away and going on |
 
 ## Measured
 
@@ -117,7 +117,7 @@ The Navarro runs shared the computer with other work, except the 680. One tick i
 
 The last line says nothing about a graphics card. The phone does:
 
-**On a Pixel 7a** (Preston, 2026-12-23, Measure drawing in Little Tallis on day 11, 8 stages of 4 s)
+**On a Pixel 7a** (Preston, 2026-12-23, Measure drawing in East Navarro, Severe, seed 6096, on day 11, 8 stages of 4 s)
 
 | | Paused | Playing at Fastest |
 |---|---|---|
@@ -126,7 +126,22 @@ The last line says nothing about a graphics card. The phone does:
 | Ticks a second | | 39 to 46, so a day in about 7 s |
 | Current from the battery | 0.5 to 0.7 A | 1.2 to 1.6 A |
 
-Over the 28 samples of ten seconds before and during it, no sample had a p95 above 19.3 ms, and the longest single frame took 134 ms. Memory was about 400 MiB, 428 at most. `thermal` stayed 0 and `headroom` reached 0.77. A save took 0.2 to 0.45 s, on the run's own thread. **The target of 30 frames a second on a phone is met with room to spare.** Ten minutes on end at Fastest, all of Navarro, and a desktop with a graphics card have not been measured. Frame times are Godot's own, which it evens out to the screen's rhythm; the 60 comes from counting 240 frames in 4 s.
+Over the 28 samples of ten seconds before and during it, no sample had a p95 above 19.3 ms, and the longest single frame took 134 ms. Memory was about 400 MiB, 428 at most. `thermal` stayed 0 and `headroom` reached 0.77. A save took 0.2 to 0.45 s, on the run's own thread. **The target of 30 frames a second on a phone is met with room to spare.** All of Navarro and a desktop with a graphics card have not been measured. Frame times are Godot's own, which it evens out to the screen's rhythm; the 60 comes from counting 240 frames in 4 s.
+
+**The same phone about nine minutes of play later** (day 53, same process, first APK)
+
+| | Day 11 | Day 53 |
+|---|---|---|
+| Frames a second, all eight stages | 60 | 60 |
+| Ticks a second at Fastest | 39 to 46 (a day in about 7 s) | 17 to 21 (a day in about 15 s) |
+| Current while playing | 1.2 to 1.6 A | 1.0 to 1.3 A |
+| `thermal` / highest `headroom` | 0 / 0.77 | 1 (light) / 0.87 |
+| Memory | about 400 MiB | 262 to 277 MiB, 98 swapped out |
+| Battery | 41% | 22% |
+
+Drawing never suffered: the worst ten seconds of the whole session had a p95 of 19.3 ms. The run became half as fast, and that is the county, not the phone: the same run on the cloud computer goes from 34 to 91 ms a tick over the same two stretches (2.6 times), the phone from 23 to 53 (2.3 times). Light heat and a worn battery at 22% left no mark that can be seen. A second Severe seed doubles too (38 to 80 ms); Hard-won runs stay between 26 and 48. **Why a Severe county costs more the longer it lasts, with fewer people alive, is not known yet.** It is the first thing to look at for speed.
+
+**The phone tells the same story as the computer.** After 15,304 ticks both have 4,673 living, 296 undead, 2,427 dead and 1,822 who left. The digests were not compared.
 
 A card takes 7 ms just after a save. In Navarro it takes up to 0.9 s after a day without one, on the run's thread. The app then asks less often.
 
@@ -183,11 +198,11 @@ Good: `frame_ms` p95 under 33 at all four closenesses, `samples_p95_over_33` nea
 
 | Risk | How likely, how bad | What to do |
 |---|---|---|
-| Ticks too slow for a large county | certain for Navarro. The Pixel 7a needs about as long for a tick of Little Tallis as the cloud computer, so a day of Navarro should take some 1 to 4 minutes (estimated) | keep phones at about 10,000 people. Then make ticks cheaper: they use one core |
-| Heat | likely at Fastest: one core is always busy | cap the speed when `thermal` reaches 2. Not built |
+| Ticks too slow for a large county | certain for Navarro. The Pixel 7a needs about two thirds of the cloud computer's time for a tick of East Navarro, so a day of Navarro should take some 1 to 4 minutes (estimated) | keep phones at about 10,000 people. Then make ticks cheaper: they use one core |
+| Heat | seen: light heat (`thermal` 1) after about nine minutes at Fastest, with no loss of speed that can be told | cap the speed when `thermal` reaches 2. Not built |
 | Shaders behave differently on the phone's graphics chip | not seen on the Pixel 7a (Mali-G710). Other chips are untried | the same test on another phone |
 | Android ends the app before a save is done | possible for Navarro, where a tick and a save may take more than four seconds | costs at most a minute of play. The save before it stands |
-| Outcomes differ between phone and computer | possible: the math library differs | saves open on either; the same seed may tell another story. Not measured |
+| Outcomes differ between phone and computer | not seen: the same totals after 53 days on a Pixel 7a and on Linux | saves open on either |
 | A change of the phone's theme or wallpaper colors closes the app | was certain: Android 12 and later restart an app's screen for it, and Godot 4.6 does not survive that | fixed: `godot/tools/keep_open.py` adds one flag to Godot's Android template. A newer Godot must go through the same script |
 | Old saves after an engine change | certain, by design | they open, with a notice, and go on under the new rules |
 | Runs fill the phone | slow: 10 to 35 MB for 50 days of a small county, up to 500 MB for 100 days of Navarro | the app can delete runs |

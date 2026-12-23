@@ -7,6 +7,8 @@ const KEPT := 1200
 const EVERY := 10.0
 const LINES := 360
 
+## The run in play, by name.
+var run := ""
 var _frames := PackedFloat32Array()
 var _next := 0
 var _lines: Array[Dictionary] = []
@@ -139,7 +141,7 @@ func heat() -> Dictionary:
 func report(sim: SimHost, status: Dictionary, more := {}) -> Dictionary:
 	var m := sim.memory()
 	var d := {
-		"app": ProjectSettings.get_setting("application/config/version"), "engine": sim.engine_rev(),
+		"app": ProjectSettings.get_setting("application/config/version"), "engine": sim.engine_rev(), "run": run,
 		"device": OS.get_model_name(), "system": "%s %s" % [OS.get_name(), OS.get_version()],
 		"gpu": RenderingServer.get_video_adapter_name(), "screen": str(DisplayServer.window_get_size()),
 		"fps": Engine.get_frames_per_second(), "frame_ms": frames(),

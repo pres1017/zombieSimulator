@@ -142,6 +142,9 @@ func _arrive() -> void:
 			f.store_string(JSON.stringify(_about))
 			f.close()
 		_about = {}
+	var about: Variant = JSON.parse_string(FileAccess.get_file_as_string(run_dir.path_join("about.json")))
+	menu.run_name = about.get("name", "") if about is Dictionary else ""
+	device.run = menu.run_name
 	world = World.new(sim)
 	add_child(world)
 	rig = Rig.new()

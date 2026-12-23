@@ -150,6 +150,7 @@ func _comings_and_goings() -> void:
 	var s: Dictionary = JSON.parse_string(main.sim.status())
 	var newest: Dictionary = main.menu._runs()[0].saves[0]
 	hold("out of sight: paused and saved at that tick", s.phase == "paused" and newest.tick == s.tick, [s.tick, newest.tick])
+	hold("the list of saves counts the living as the map does", newest.living == main.sim.census().living, [newest.living, main.sim.census().living])
 	await frames(30)
 	var later: Dictionary = JSON.parse_string(main.sim.status())
 	hold("nothing happens out of sight", later.tick == s.tick)
@@ -159,6 +160,8 @@ func _comings_and_goings() -> void:
 	hold("and it goes on", await until(func() -> bool: return main.sim.tick() > s.tick + 3, 30.0))
 	main.to_menu()
 	hold("the menu offers to go on", main.menu.visible and main.menu.in_play)
+	hold("and says which run it is", main.get_tree().root.find_children("*", "Label", true, false).any(
+			func(l: Label) -> bool: return l.text == main.menu.run_name and l.text.ends_with("seed 3") and l.is_visible_in_tree()), main.menu.run_name)
 	# back by the save, with its past
 	var who: Dictionary = (await ask({"do": "building", "id": 9}))
 	var tick: int = JSON.parse_string(main.sim.status()).tick
