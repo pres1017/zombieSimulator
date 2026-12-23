@@ -113,7 +113,7 @@ fn gate(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, k: usize) -> Re
             .f("skill", round1(skill)),
     );
     if ok {
-        for q in super::brought(r, w, i).into_iter().chain([i]) {
+        for q in super::brought(r, w, i, base as i32).into_iter().chain([i]) {
             decide::join_group(r, w, gid, q)?;
         }
         // their partner, at the gate with them, comes in too

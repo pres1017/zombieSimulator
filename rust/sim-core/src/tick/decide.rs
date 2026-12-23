@@ -3233,6 +3233,7 @@ fn shelter_ok(r: &Run, w: &mut World, i: usize, b: usize) -> bool {
 /// Someone out for a place whom the dead turn back for the second time gives that place up for the
 /// rest of the day, and thinks of another or stays where they are. (Python's people went for the
 /// same door, or for two in turn, every quarter of an hour until they were caught.)
+/// Nobody gives up their own home that way, or the place they were sent out from.
 fn turned_back(r: &Run, w: &mut World, c: &Ctx, i: usize, was: (i8, i32), now: (i8, i32)) {
     let (out, b) = (OUT_FOR.contains(&was.0), i64::from(was.1));
     let s = &r.snap.sim;

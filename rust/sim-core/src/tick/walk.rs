@@ -798,21 +798,36 @@ fn host(r: &Run, w: &World, b: i32, p: usize) -> Option<usize> {
 /// How far off the rest of a family may still be when the first of them knocks (they ran for it).
 const COMING_M: f64 = 150.0;
 
-/// The family (or whoever has become it) that comes to a door with `p`: led there by them, out of
-/// the same car, or close behind. They are asked once and taken in together, or not at all.
-pub(super) fn brought(r: &Run, w: &World, p: usize) -> Vec<usize> {
+/// The family (or whoever has become it) that comes with `p` to the door of `b`: led there by them,
+/// out of the same car, or close behind on the way to the same door. They are asked once and taken
+/// in together, or not at all. One of them out nearby on business of their own (an errand, or on
+/// the way to another place) is not at the door, and has no part in the answer.
+pub(super) fn brought(r: &Run, w: &World, p: usize, b: i32) -> Vec<usize> {
     let s = &r.snap.sim;
     let h = &s.H;
     let gid = i64::from(h.group.data[p]);
     let Some(gr) = w.gix.get(&gid).map(|&k| &s.social.groups.0[k].1).filter(|gr| gr.kind == "family") else {
         return vec![];
     };
-    let near = |q: usize| {
+    let with_them = |q: usize| {
+        // (nobody is led in a circle, so the way up from them ends)
+        let mut l = s.actions.tow.data[q];
+        while l >= 0 && l != p as i32 {
+            l = s.actions.tow.data[l as usize];
+        }
+        if l == p as i32 {
+            return true;
+        }
+        if h.mode.data[q] != M_WALK {
+            return false;
+        }
         let d = (ftf(h.x.data[q]) - ftf(h.x.data[p])).hypot(ftf(h.y.data[q]) - ftf(h.y.data[p]));
-        s.actions.tow.data[q] == p as i32 || (h.mode.data[q] == M_WALK && d <= COMING_M)
+        let same_car = h.rode.data[p] >= 0 && h.rode.data[q] == h.rode.data[p] && d == 0.0 && !h.moving.data[q];
+        let errand = s.intents.of.0.iter().any(|x| x.0 == q as i64);
+        same_car || (d <= COMING_M && h.target_b.data[q] == b && !errand)
     };
     let mut out: Vec<usize> =
-        gr.members.iter().map(|&q| q as usize).filter(|&q| q != p && h.alive.data[q] && near(q)).collect();
+        gr.members.iter().map(|&q| q as usize).filter(|&q| q != p && h.alive.data[q] && with_them(q)).collect();
     out.sort_unstable();
     out
 }
@@ -826,7 +841,7 @@ fn admit(r: &mut Run, w: &mut World, g: &mut Generator, host: usize, p: usize, b
         return Ok(false);
     }
     let tr = decide::trust(r, w, host, p)?;
-    let family = brought(r, w, p);
+    let family = brought(r, w, p, b);
     let (p_ok, knows_bite) = {
         let s = &r.snap.sim;
         let h = &s.H;

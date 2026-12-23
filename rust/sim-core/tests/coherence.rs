@@ -529,19 +529,24 @@ fn a_family_wakes_before_it_goes() {
     assert!(asked > 4, "{asked}");
 }
 
-/// A father at a stranger's door with his two children, all three let in: they are all of that
-/// household's group now, not he alone with the children left to lead themselves.
+/// A father at a stranger's door with two children he leads and a brother close behind on the way to
+/// the same door: all of them are let in, or none is. Two more of the family, as near to the door
+/// as the brother, are out for something at another house, one sent there and one of his own accord:
+/// whatever the host says, they keep their group and go on, and nobody has turned them away.
 #[test]
 fn whoever_opens_the_door_takes_in_the_family() {
     let (snap, native) = start_with(&["mood.break_prob_per_hour=0", "run.start_day_of_week=0", "run.start_hour=10"]);
-    let mut taken = 0;
-    for k in 0..12 {
+    let (mut taken, mut refused) = (0, 0);
+    for k in 0..24 {
         let mut s = snap.clone();
-        let ppl = strangers(&s, 10 * k, 4);
-        let (he, she, son, host) = (ppl[0], ppl[1], ppl[2], ppl[3]);
+        let ppl = strangers(&s, 5 * k, 7);
+        let (he, she, son, brother) = (ppl[0], ppl[1], ppl[2], ppl[3]);
+        let (host, out) = (ppl[4], [ppl[5], ppl[6]]);
         let b = s.sim.H.home.data[host] as usize;
+        let elsewhere = s.sim.H.home.data[out[0]] as usize;
+        assert_ne!(b, elsewhere);
         let mut g = group(1, he, b);
-        g.members = vec![he as i64, she as i64, son as i64];
+        g.members = [he, she, son, brother, out[0], out[1]].map(|p| p as i64).to_vec();
         g.base_b = -1;
         hold_still(&mut s);
         for p in ppl.iter().copied() {
@@ -550,43 +555,75 @@ fn whoever_opens_the_door_takes_in_the_family() {
         for q in s.sim.H.hh_members[s.sim.H.hh.data[host] as usize].clone() {
             put_in(&mut s, q as usize, b);
         }
-        s.sim.H.compassion.data[host] = 10.0;
-        let (x, y) = (s.sim.H.x.data[host] + 40.0, s.sim.H.y.data[host]);
-        for p in [he, she, son] {
-            put_out(&mut s, p, x, y);
+        s.sim.H.compassion.data[host] = if k % 2 == 0 { 10.0 } else { 0.0 };
+        let (x, y) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
+        for (p, off, to) in [
+            (he, 20.0, b),
+            (she, 20.0, b),
+            (son, 20.0, b),
+            (brother, 120.0, b),
+            (out[0], 100.0, elsewhere),
+            (out[1], 100.0, elsewhere),
+        ] {
+            put_out(&mut s, p, x + off, y);
+            s.sim.H.aware.data[p] = true;
             s.sim.H.group.data[p] = 1;
             s.sim.H.moving.data[p] = true;
-            s.sim.H.target_b.data[p] = b as i32;
-            (s.sim.H.dest_x.data[p], s.sim.H.dest_y.data[p]) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
-            if p != he {
+            s.sim.H.target_b.data[p] = to as i32;
+            (s.sim.H.dest_x.data[p], s.sim.H.dest_y.data[p]) = (s.sim.world.b.x.data[to], s.sim.world.b.y.data[to]);
+            s.sim.H.action.data[p] = 11;
+            if p == she || p == son {
                 s.sim.actions.tow.data[p] = he as i32;
                 s.sim.H.action.data[p] = 23;
             }
         }
+        s.sim.H.action.data[out[0]] = 31; // (an errand)
+        s.sim.H.action.data[out[1]] = 9; // (after food)
         s.sim.social.groups.0.push((1, g));
         s.sim.social.next_gid = 2;
         tick_to(&mut s, 24);
         let mut r = attached(s, &native);
-        let reps = r.run_ticks(3, "interiors").unwrap();
-        consistent(&r);
-        if !events(&reps, "took_in").iter().any(|e| e["b"] == he as u64) {
+        let reps = r.run_ticks(1, "walk").unwrap();
+        let answer = |what: &str| events(&reps, what).iter().any(|e| e["a"] == host as u64 && e["b"] == he as u64);
+        let (yes, no) = (answer("took_in"), answer("refused"));
+        if !yes && !no {
             continue;
         }
-        taken += 1;
+        let s = r.sim();
+        let h = &s.H;
+        let turned_away = |p: usize| s._host_refused.0.iter().any(|(key, _)| *key == (host as i64, p as i64));
+        for p in [he, she, son, brother] {
+            assert_eq!(h.group.data[p] == h.group.data[host], yes, "{p}, one of the family at the door");
+            assert_eq!(turned_away(p), no, "{p}, one of the family at the door");
+        }
+        for (p, action) in out.into_iter().zip([31, 9]) {
+            assert_eq!((h.group.data[p], h.action.data[p]), (1, action), "{p} was only passing");
+            assert_eq!(h.target_b.data[p], elsewhere as i32, "{p} was only passing");
+            assert!(!turned_away(p), "{p} never knocked");
+        }
+        taken += usize::from(yes);
+        refused += usize::from(no);
+        // and the brother, who reaches the door after them, comes in to them
+        r.run_ticks(3, "interiors").unwrap();
+        consistent(&r);
         let h = &r.sim().H;
-        for p in [she, son] {
-            assert_eq!((h.b.data[p], h.group.data[p]), (b as i32, h.group.data[he]), "{p} was left out");
+        if yes && h.alive.data[brother] {
+            for p in [she, son, brother] {
+                assert_eq!((h.b.data[p], h.group.data[p]), (b as i32, h.group.data[he]), "{p} was left out");
+            }
         }
     }
-    assert!(taken > 2, "{taken}");
+    assert!(taken > 2 && refused > 2, "{taken} {refused}");
 }
 
 /// Two days and a half of a bad outbreak, everyone's choices written down: whoever the dead turn
 /// back on the way to a place may try it again, but not a third time that afternoon. (Eleven people
-/// went for the same door four to seven times in a row in these hours, in again and out again.)
+/// went for the same door four to seven times in a row in these hours, in again and out again.) Their
+/// own home is another matter: nobody gives up getting back there.
 #[test]
 fn nobody_keeps_going_for_a_door_they_cant_reach() {
     let (s, native) = start_as(&["run.seed=1", "strain.virulence=2"]);
+    let home = s.sim.H.home.data.clone();
     let mut r = attached(s, &native);
     let reps = r.run_ticks(700, "interiors").unwrap();
     // of each person: what they went for last, when, how often again, and if they were driven off it
@@ -598,7 +635,7 @@ fn nobody_keeps_going_for_a_door_they_cant_reach() {
             if let Some(x) = last.get_mut(&p).filter(|_| e["danger"].as_f64().unwrap() >= 2.0) {
                 x.3 = true;
             }
-        } else if let Some(b) = e["tgt"].as_u64() {
+        } else if let Some(b) = e["tgt"].as_u64().filter(|&b| home[p as usize] as u64 != b) {
             let key = (pick.to_string(), b);
             match last.get_mut(&p) {
                 Some(x) if x.0 == key && x.3 && t - x.1 <= 36 => {

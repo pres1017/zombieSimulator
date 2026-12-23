@@ -163,6 +163,26 @@ In a town full of undead, 15% of food runs still duck into shelter twelve times 
 2.  **Can happen during E:** tuning severity for a middle outcome, and the food runners.
 3.  **First thing to measure in E:** Navarro on a real phone. 340 ms per tick and 715 MiB and rising were measured on a server, and no phone has been tested. Its memory should be brought down before anyone relies on it on Android. The small county looks comfortable.
 
+## After the review
+
+The review of the pull request found that a family's answer at a door reached too far: a relative who happened to walk past on an errand of their own was taken in, or turned away, with the rest. Now only people on the same trip count: those being led, those out of the same car, and those close behind on the way to the same door.
+
+That changes every run, so I ran the three outbreaks to day 100 again. The picture is the same, but three gains are smaller: more families are still split at a door, more people return to a clinic that couldn't help them, and long walks without a break fell only from 59 to 42. The maps, charts, speeds and stories above are from the runs before this change. The figures below are for the prolonged outbreak unless noted, with the old engine's in brackets.
+
+| | Before the review | After |
+|---|---|---|
+| Alive at day 100, contained / prolonged / catastrophic | 8,812 / 38 / 0 | 8,764 / 14 / 0 |
+| Most switches between clinics by one person in a day (79 on the old engine) | 9 | 10 |
+| Returned four or more times in a day to a clinic they'd given up on (91) | 13 | 30 |
+| Relatives under one roof but in different groups, day 1 (1,969) | 0 | 4 |
+| The same, day 10 (1,100) | 16 | 8 |
+| Rest of the family left outside at a door (744) | 127 | 171 |
+| The same, with a child under 16 leading them (130) | 10 | 9 |
+| Set out five or more times running for a door the undead kept them from (78) | 4 | 0 |
+| At home, but first heard of the outbreak by phone from a housemate (2,982) | 177 | 177 |
+| Families who left the county without waking or telling someone (220 of 466) | 97 of 511 | 89 of 495 |
+| On foot for 24 hours or more without a break (59) | 15 | 42 |
+
 ## Repeating the measurements
 
 In `rust/`, `cargo run --release -p sim-core --example audit -- RUN_FOLDER` reads a finished run and prints how many relatives never heard of a death, who is in which group under one roof, and who walked for days. `zsim run --daily FILE` writes population, memory and sizes once a day. The regression tests are in `rust/sim-core/tests/coherence.rs`.
