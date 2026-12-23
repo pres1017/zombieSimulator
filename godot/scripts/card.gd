@@ -118,6 +118,10 @@ func _written() -> String:
 			t.append(("[b]%s[/b]" if e.big else "%s") % Look.plain(e.text))
 		if shown.get("more", 0) > 0:
 			t.append("[color=#a9a493]and %d earlier[/color]" % shown.more)
+	if not shown.get("been", []).is_empty():
+		t.append("\n[b]Where they have been[/b]")
+		for k in range(shown.been.size() - 1, -1, -1):
+			t.append("[color=#a9a493]%s[/color]  %s" % [shown.been[k].clock, Look.plain(shown.been[k].text)])
 	return "\n".join(t)
 
 

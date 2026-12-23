@@ -189,6 +189,8 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "special_down" => format!("{} put down a {}{}.", s.names(&s.all("people")), s.s("kind"), s.at()),
         "put_down_turning" => format!("{a} puts {b} down as they turn{}.", s.at()),
         "went_to_turned" => format!("{a} sees {b} among the undead, and goes to them."),
+        // (a toddler takes nothing away from it)
+        "understands" if s.n("a").is_some_and(|p| f.age[p as usize] < 4) => return None,
         "understands" => match (s.n("level"), s.s("via")) {
             (Some(3), _) => format!("{a} learns where to hit them: the head, nothing else stops them."),
             (_, "saw_turn") => format!("{a} watches someone die and get up again, and understands."),
@@ -209,8 +211,10 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "exiled" => format!("{b} sends {a} away because of the bite."),
         "sat_with" => format!("{a} sits with {b}, who is burning up."),
         "turned_back" => format!("A deputy finds the bite on {a} at the roadblock."),
-        "amputation" => format!("{a} takes off {b}'s {} to stop the bite.", s.s("part")),
+        "amputation" => format!("{a} takes off {b}'s {}: the wound had gone too far.", s.s("part")),
         "treated" => format!("{a} treats {b}'s wounds at {}.", bld()),
+        "necrosis" => format!("{a}'s {} is dying from the wound.", s.s("part")),
+        "gate" if s.yes("ok") => format!("{a} is let in at {}.", bld()),
         "wound_infected" => format!("{a}'s wound in the {} goes bad.", s.s("part")),
         "discharged" => format!("{a} is well enough to leave {}.", bld()),
 

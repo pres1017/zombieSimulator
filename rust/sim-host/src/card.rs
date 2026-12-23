@@ -31,6 +31,8 @@ use crate::tell::{doing, sentence};
 const PARTS: [&str; 6] = ["head", "body", "left arm", "right arm", "left leg", "right leg"];
 /// The newest of what happened to someone; older than that is counted, not told.
 const MOST: usize = 80;
+/// And of where they were.
+const STAYS: usize = 20;
 
 pub struct Asker {
     pub map: Arc<Map>,
@@ -74,7 +76,8 @@ impl Asker {
     fn ask(&mut self, store: &Store, run: &Run, q: &Value) -> Said {
         let f = self.facts.clone();
         let id = |n: usize| {
-            let k = q["id"].as_u64().map(|k| k as usize).filter(|k| *k < n);
+            // (Godot's numbers come as 7.0)
+            let k = q["id"].as_f64().filter(|k| *k >= 0.0).map(|k| k as usize).filter(|k| *k < n);
             k.ok_or(format!("there is no {} {}", q["do"].as_str().unwrap_or("such thing"), q["id"]))
         };
         match q["do"].as_str().unwrap_or_default() {
@@ -250,11 +253,20 @@ impl Cards<'_> {
                 || e.kind == "decide" && matches!(e.says["pick"].as_str(), Some("stay" | "hide" | "flee"))
         };
         let (events, more) = self.told(self.v.about(What::Person, p, 0).map_err(bad)?, &hidden);
-        let job = JOBS.get(h.job.data[k] as usize).copied().unwrap_or("");
+        let job = match h.age.data[k] {
+            0..=4 => "a small child",
+            _ => JOBS.get(h.job.data[k] as usize).copied().unwrap_or(""),
+        };
+        // the places they stayed at, but for the rounds of an ordinary day
+        let been = self.v.path(p, 0).map_err(bad)?;
+        let been = been.iter().filter(|s| !s.routine && matches!(s.place, Place::Building(_)));
+        let mut been: Vec<Value> =
+            been.map(|s| json!({"clock": clock(f, s.from), "text": self.place(s.place)})).collect();
+        let been = been.split_off(been.len().saturating_sub(STAYS));
         let mut out = json!({
             "kind": "person", "id": p, "title": f.person(p), "sub": format!("{}, {job}", h.age.data[k]),
             "lines": lines, "people": people, "events": events, "more": more,
-            "alive": alive, "gone": gone,
+            "been": been, "alive": alive, "gone": gone,
         });
         if let Some((z, _)) = undead {
             out["undead"] = json!(z);

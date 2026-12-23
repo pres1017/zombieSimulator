@@ -21,7 +21,7 @@ told() { # the buttons and the tick, asked anew
 	local n
 	n=$(lines "ZOMSIM tick")
 	adb shell input keyevent KEYCODE_F9
-	after "ZOMSIM tick" "$n" 20
+	after "ZOMSIM tick" "$n" 60
 }
 touch_() { # a button by its text
 	local at
@@ -41,7 +41,8 @@ start() { adb shell monkey -p $app -c android.intent.category.LAUNCHER 1 >/dev/n
 adb logcat -c
 adb install -r "$apk"
 start
-sleep 8
+after "ZOMSIM ready" 0 120
+sleep 3
 shot 1-menu
 n=$(lines "in play at")
 touch_ "New simulation"
@@ -87,8 +88,10 @@ sleep 12
 c=$(tick)
 adb shell am force-stop $app
 sleep 2
+r=$(lines "ZOMSIM ready")
 start
-sleep 8
+after "ZOMSIM ready" "$r" 60
+sleep 3
 shot 6-again
 n=$(lines "in play at")
 touch_ "Continue"

@@ -3,6 +3,9 @@ extends Node
 ## Holds the run and the screens together, and minds the app's comings and goings.
 ## With `-- --tour=DIR`, `--bench=FILE` or `--check` it drives itself (scripts/tools).
 
+## An answer nobody on the screen waited for.
+signal answered(number: int, json: String)
+
 ## Ticks (five minutes) a second, and what the button says.
 const SPEEDS: Array = [[0.5, "2 min/s"], [1.0, "5 min/s"], [3.0, "15 min/s"], [8.0, "40 min/s"], [0.0, "Fastest"]]
 ## The engine keeps the ways it has worked out: with fewer of them the same things happen, in a
@@ -58,8 +61,9 @@ func _ready() -> void:
 	_ui.add_child(menu)
 	if bad != "":
 		menu.trouble("The maps could not be written: " + bad, "")
+	print("ZOMSIM ready, engine ", sim.engine_rev())
 	for a in OS.get_cmdline_user_args():
-		for t: String in ["tour", "bench", "check", "memory"]:
+		for t: String in ["tour", "bench", "check", "memory", "story"]:
 			if a.trim_prefix("--").get_slice("=", 0) == t:
 				_tool = load("res://scripts/tools/%s.gd" % t).new()
 				_tool.main = self
@@ -273,8 +277,8 @@ func _process(delta: float) -> void:
 			_arrive()
 		return
 	for a: Array in sim.answers():
-		if not hud.card.take(a[0], a[1]):
-			hud.take(a[0], a[1])
+		if not hud.card.take(a[0], a[1]) and not hud.take(a[0], a[1]):
+			answered.emit(a[0], a[1])
 	_card_due -= delta
 	_arrived += delta
 	if sim.poll():

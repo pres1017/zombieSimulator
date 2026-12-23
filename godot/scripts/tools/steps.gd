@@ -43,11 +43,12 @@ func play_to(tick: int, seconds := 600.0) -> bool:
 
 
 func ask(q: Dictionary) -> Variant:
-	var n := main.sim.ask(JSON.stringify(q))
 	var got: Array = []
-	await until(func() -> bool:
-		for a: Array in main.sim.answers():
-			if a[0] == n:
-				got.append(JSON.parse_string(a[1]))
-		return not got.is_empty(), 60.0)
+	var n := main.sim.ask(JSON.stringify(q))
+	var hear := func(number: int, json: String) -> void:
+		if number == n:
+			got.append(JSON.parse_string(json))
+	main.answered.connect(hear)
+	await until(func() -> bool: return not got.is_empty(), 60.0)
+	main.answered.disconnect(hear)
 	return got[0] if not got.is_empty() else null
