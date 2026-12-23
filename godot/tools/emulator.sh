@@ -6,7 +6,11 @@ set -euo pipefail
 apk=$1 out=$2 app=com.zomsim.prototype
 mkdir -p "$out"
 log() { adb logcat -d -s godot:V AndroidRuntime:E DEBUG:F libc:F; }
-fail() { echo "FAIL $1"; shot failed; adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp"; log | tail -60; exit 1; }
+fail() { echo "FAIL $1"; shot failed; adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp"; log | tail -60; trace; exit 1; }
+trace() { # why it fell over, where the emulator lets one see
+	adb root >/dev/null 2>&1 && sleep 3 && adb wait-for-device
+	adb shell 't=$(ls -t /data/tombstones 2>/dev/null | grep -v pb | head -1); [ -n "$t" ] && head -70 /data/tombstones/$t' || true
+}
 shot() { adb exec-out screencap -p >"$out/$1.png"; }
 lines() { log | grep -c "$1" || true; }
 # wait until the log has one more line like this
