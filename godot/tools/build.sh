@@ -5,6 +5,10 @@
 #   godot/tools/build.sh desktop          and the Linux app: godot/build/linux/
 #   godot/tools/build.sh android          the phone's APK (arm64): godot/build/android/zomsim-debug.apk
 #   godot/tools/build.sh emulator         the same for an x86_64 emulator
+#   godot/tools/build.sh version          the version of what it would build
+#
+# A version is 0.2.N: 0.2 is config/version in project.godot, N is $ZOMSIM_BUILD, which on GitHub is
+# the number of the run (0 for a build made by hand). Android takes only a higher N over a lower one.
 #
 # Needs: Rust (rustup), Godot 4.6.3 as $GODOT (default: godot) with its export templates. For Android
 # also ANDROID_HOME (platform-tools, build-tools), ANDROID_NDK_HOME and a JDK 17 (docs/engine-phase3-e.md).
@@ -14,6 +18,20 @@ rust=$here/../rust
 godot=${GODOT:-godot}
 target=${CARGO_TARGET_DIR:-$rust/target}
 api=24 # Android 7: Godot 4.6's own minimum
+
+build=${ZOMSIM_BUILD:-0}
+[[ $build =~ ^[0-9]+$ ]] || { echo "ZOMSIM_BUILD is not a number: $build" >&2; exit 1; }
+version=$(sed -nE 's|^config/version="([0-9]+\.[0-9]+)\.[0-9]+"$|\1|p' "$here/project.godot").$build
+
+stamp() { # the version into the project while it is exported, and out again
+	local was
+	was=$(mktemp -d)
+	cp "$here/project.godot" "$here/export_presets.cfg" "$was/"
+	# shellcheck disable=SC2064
+	trap "cp '$was/project.godot' '$was/export_presets.cfg' '$here/' && rm -r '$was'" EXIT
+	sed -i "s|^config/version=.*|config/version=\"$version\"|" "$here/project.godot"
+	sed -i "s|^version/code=.*|version/code=$((build > 0 ? build : 1))|" "$here/export_presets.cfg"
+}
 
 lib() { # rust target, folder under extensions/bin
 	(cd "$rust" && cargo build --locked --release -p sim-godot ${1:+--target "$1"})
@@ -58,6 +76,7 @@ settings() { # what the editor would ask for once: where the SDK is, and a throw
 
 app() { # preset, file, debug or release
 	mkdir -p "$(dirname "$here/$2")"
+	stamp
 	# (with only a phone's library built, the editor says it does not know SimHost: the app will)
 	# (the editor now and then falls over as it closes after a first import, with all of it done:
 	# the second has nothing left to do and must end well)
@@ -68,6 +87,7 @@ app() { # preset, file, debug or release
 }
 
 case ${1:-lib} in
+version) echo "$version" ;;
 lib) lib "" linux.x86_64 ;;
 desktop)
 	lib "" linux.x86_64
@@ -85,7 +105,7 @@ emulator)
 	app "Android emulator" build/android/zomsim-emulator.apk debug
 	;;
 *)
-	sed -n '2,11p' "$0"
+	sed -n '2,15p' "$0"
 	exit 1
 	;;
 esac
