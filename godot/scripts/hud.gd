@@ -96,6 +96,7 @@ func _ready() -> void:
 		DisplayServer.clipboard_set(device_text.call() + "\n\n" + device_samples.call())
 		notice("Copied")))
 	_notice_box.add_child(_notice)
+	_notice_box.mouse_filter = MOUSE_FILTER_IGNORE # (it lies over the map: it must not take touches)
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice_box.visible = false
 	add_child(_notice_box)
@@ -128,6 +129,9 @@ func arrange() -> void:
 	_ticker.position.x = safe.position.x + 4
 	_foot = safe.end.y - 52
 	_notice_box.position = Vector2(safe.position.x, safe.position.y + (52 if wide else 78))
+	# (wrapped text asks for its height by the width it has: that comes first)
+	_notice.custom_minimum_size.x = minf(safe.size.x, 420) - 20
+	_notice.size.x = _notice.custom_minimum_size.x
 	_notice_box.size = Vector2(minf(safe.size.x, 420), 0)
 
 

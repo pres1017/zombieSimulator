@@ -240,6 +240,7 @@ func _measuring() -> void:
 		var now := await _digest()
 		hold("stopped halfway, the run is where it was" if stop else "measured, the run is where it was",
 				now == was and main.run_dir == dir and main.world != null, [was, now, main.hud.said()])
+		hold("told of in a few lines, not over the whole screen", main.hud._notice_box.size.y < 120.0, main.hud._notice_box.size)
 		hold("and is an ordinary run again", (await _save_works()) == "")
 	var out: Variant = JSON.parse_string(FileAccess.get_file_as_string("user://bench.json"))
 	hold("it found something", out is Dictionary and out.stages.size() == 8)
