@@ -43,6 +43,7 @@ func run() -> void:
 			main.quit()
 		_:
 			await _same()
+			await _by_touch()
 			await _comings_and_goings()
 			await _over_and_over()
 			await _damaged()
@@ -87,6 +88,55 @@ func _same() -> void:
 	await play_to(TICKS)
 	var watched := await _digest()
 	hold("a run is the same however it is watched", plain == watched, [plain, watched])
+
+
+func _finger(index: int, at: Vector2, down: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = index
+	e.position = at
+	e.pressed = down
+	get_viewport().push_input(e)
+
+
+func _slide(index: int, from: Vector2, to: Vector2) -> void:
+	var e := InputEventScreenDrag.new()
+	e.index = index
+	e.position = to
+	e.relative = to - from
+	get_viewport().push_input(e)
+
+
+func _by_touch() -> void:
+	# (without a screen the window is 64 pixels wide, all of it buttons)
+	get_window().size = Vector2i(1280, 720)
+	await frames(3)
+	main.hud.back()
+	main.rig.overview(true)
+	await frames(3)
+	var town: Dictionary = main.world.towns[0]
+	var mid := get_viewport().get_visible_rect().size / 2
+	var at: Vector2 = (town.at - main.rig.position) * main.rig.ppm() + mid
+	_finger(0, at, true)
+	_finger(0, at, false)
+	await until(func() -> bool: return main.hud.card.visible, 10.0)
+	hold("a tap on a town opens its card", main.hud.card.visible and main.hud.card.kind == 4, main.hud.card.shown.get("title"))
+	main.hud.back()
+	main.rig.go(town.at, 0.5, true)
+	await frames(3)
+	var was := main.rig.position
+	_finger(0, mid, true)
+	_slide(0, mid, mid + Vector2(100, 0))
+	_finger(0, mid + Vector2(100, 0), false)
+	await frames(3)
+	hold("a finger drags the map along", absf(was.x - main.rig.position.x - 200.0) < 1.0, was - main.rig.position)
+	_finger(0, mid - Vector2(50, 0), true)
+	_finger(1, mid + Vector2(50, 0), true)
+	_slide(1, mid + Vector2(50, 0), mid + Vector2(150, 0))
+	await frames(20)
+	_finger(0, mid, false)
+	_finger(1, mid, false)
+	hold("two fingers zoom", absf(main.rig.ppm() - 1.0) < 0.02, main.rig.ppm())
+	hold("and open nothing", not main.hud.card.visible)
 
 
 func _comings_and_goings() -> void:

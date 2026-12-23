@@ -55,6 +55,7 @@ settings() { # what the editor would ask for once: where the SDK is, and a throw
 
 app() { # preset, file, debug or release
 	mkdir -p "$(dirname "$here/$2")"
+	# (with only a phone's library built, the editor says it does not know SimHost: the app will)
 	# (the editor now and then falls over as it closes after a first import, with all of it done:
 	# the second has nothing left to do and must end well)
 	"$godot" --headless --path "$here" --import || "$godot" --headless --path "$here" --import
@@ -67,6 +68,7 @@ case ${1:-lib} in
 lib) lib "" linux.x86_64 ;;
 desktop)
 	lib "" linux.x86_64
+	strip --strip-debug "$here/extensions/bin/linux.x86_64/libsim_godot.so"
 	app Linux build/linux/zomsim.x86_64 release
 	;;
 android)

@@ -109,8 +109,23 @@ shot 8-find
 adb shell input keyevent KEYCODE_BACK
 sleep 1
 w=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
-adb shell input tap $((${w%x*} / 2)) $((${w#*x} / 2))
-sleep 2
+x=$((${w%x*} / 2)) y=$((${w#*x} / 2))
+where() { told; log | grep "ZOMSIM tick" | tail -1; }
+e=$(where)
+adb shell input swipe $x $y $((x - x / 2)) $y 400
+sleep 1
+f=$(where)
+[ "${e#* at }" != "${f#* at }" ] || fail "a finger does not move the map: $f"
+echo "ok   a finger moves the map"
+touch_ "County"
+# Ashford, the middle of the made-up county, or whatever town is nearest
+for dx in 0 -40 40 -80 80 -120; do
+	adb shell input tap $((x + dx)) $y
+	sleep 1
+	case $(where) in *"card 4"*) echo "ok   a touch on a town opens its card"; break ;; esac
+done
+where | grep -q "card 4" || fail "no town was touched"
+sleep 1
 shot 9-touched
 adb shell dumpsys meminfo $app >"$out/meminfo.txt" || true
 log >"$out/log.txt"

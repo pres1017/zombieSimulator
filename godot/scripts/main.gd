@@ -209,11 +209,13 @@ func to_menu() -> void:
 # --- looking ----------------------------------------------------------------
 
 func _tapped(place: Vector2, reach: float) -> void:
-	var hit := sim.at(place, reach)
-	if hit.x < 0:
+	# from far away it is a town that is meant; from nearby whoever or whatever is there
+	var far := rig.ppm() < World.BUILDINGS_FROM
+	var hit := Vector2i(-1, -1) if far else sim.at(place, reach)
+	if hit.x < 0 and rig.ppm() < 0.3:
 		for k in world.towns.size():
 			var t: Dictionary = world.towns[k]
-			if rig.ppm() < 0.3 and t.at.distance_to(place) < maxf(t.r, reach * 1.5):
+			if t.at.distance_to(place) < maxf(t.r, reach * 1.5):
 				hit = Vector2i(4, k)
 	if hit.x < 0:
 		hud.back()
@@ -321,7 +323,8 @@ func _renew() -> void:
 		n.clock = Hud.clock(sim.minute() - (sim.tick() - n.tick) * 5.0)
 	hud.tell(all)
 	if _card_due <= 0.0 and hud.card.visible:
-		_card_due = 1.0
+		# (a large county's past takes a while to read: not at the cost of the run)
+		_card_due = maxf(1.0, hud.card.took * 6.0)
 		hud.card.ask()
 
 
@@ -367,7 +370,8 @@ func _tell_buttons() -> void:
 		if b.is_visible_in_tree() and not (menu.visible and hud != null and hud.is_ancestor_of(b)):
 			var at := b.get_global_rect().get_center() * k
 			print("ZOMSIM button %d %d %s" % [at.x, at.y, b.text])
-	print("ZOMSIM tick ", sim.tick(), " ", status.get("phase", "none"), " drawn ", sim.drawn())
+	print("ZOMSIM tick ", sim.tick(), " ", status.get("phase", "none"), " drawn ", sim.drawn(),
+			" card ", hud.card.kind if hud != null else -1, " at ", rig.position.round() if rig != null else Vector2.ZERO)
 
 
 func _unhandled_key_input(e: InputEvent) -> void:

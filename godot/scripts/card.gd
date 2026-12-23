@@ -15,7 +15,11 @@ var kind := -1
 var id := -1
 var shown := {}
 
+## How long the last answer took, seconds.
+var took := 0.0
+
 var _asked := -1
+var _asked_at := 0
 var _title := Look.label("", 19)
 var _sub := Look.label("", 13, Look.FAINT)
 var _text := RichTextLabel.new()
@@ -63,6 +67,7 @@ func open(what: int, which: int) -> void:
 
 func ask() -> void:
 	if kind >= 0:
+		_asked_at = Time.get_ticks_msec()
 		_asked = sim.ask(JSON.stringify({"do": KINDS[kind], "id": id}))
 
 
@@ -80,6 +85,7 @@ func set_following(on: bool) -> void:
 func take(number: int, json: String) -> bool:
 	if number != _asked or kind < 0:
 		return false
+	took = (Time.get_ticks_msec() - _asked_at) / 1000.0
 	shown = JSON.parse_string(json)
 	visible = true
 	if shown.has("error"):
