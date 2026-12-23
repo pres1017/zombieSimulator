@@ -61,7 +61,7 @@ export ANDROID_HOME=... ANDROID_NDK_HOME=...
 godot/tools/build.sh android       # godot/build/android/zomsim-debug.apk (arm64)
 ```
 
-GitHub builds it on every push (`.github/workflows/godot.yml`). The artifacts are `zomsim-apk`, `zomsim-linux`, `tour` (pictures) and `emulator` (pictures and log). The APK needs Android 7, asks for no permissions and never uses the internet. It is signed with a throwaway key kept in the build cache. If GitHub drops that cache, the next APK will not install over the last one, and uninstalling deletes the runs on the phone.
+GitHub builds it on every push (`.github/workflows/godot.yml`). The artifacts are `zomsim-debug.apk` (from the runs of a push, not zipped), `zomsim-linux`, `tour` (pictures) and `emulator` (pictures and log). The APK needs Android 7, asks for no permissions and never uses the internet. It is signed with a throwaway key kept in the build cache. If GitHub drops that cache, the next APK will not install over the last one, and uninstalling deletes the runs on the phone.
 
 ## Checks
 
@@ -71,6 +71,7 @@ GitHub builds it on every push (`.github/workflows/godot.yml`). The artifacts ar
 | `godot/tools/check.sh` | the same through the app, at 12, 30, 60 and unlimited frames a second; leaving and coming back; 12 openings with no thread, node or memory left behind; three runs killed with SIGKILL while playing and saving, against one that was not; "Saved" only when that save is on the disk, also after another save or a failed one; measuring leaves the run as it was |
 | `godot/tools/shoot.sh --tour=DIR` | nothing; it takes pictures of the same places at the same moments, by day and night |
 | `godot/tools/shoot.sh --bench=FILE` | nothing; it measures drawing at four closenesses, paused and playing |
+| `godot/tools/phone-apk.sh APK` | the phone's own APK is signed and aligned, and installs and starts on an emulator that translates arm64 |
 | `godot/tools/emulator.sh APK DIR` | a session by touch on an Android emulator: begin, play, home, back, lock, force-stop, continue, save, measure |
 
 | Tested on | What |
@@ -156,7 +157,7 @@ All of this can be read in the app. I compared the cards of Ryan and Eleanor wit
 
 On the Pixel 7a, about 20 minutes:
 
-1. On GitHub open the newest `godot` run of the pull request and download `zomsim-apk`. Unzip it, open the APK and allow the install.
+1. On GitHub open the newest `godot` run of the pull request and started by a push, and download `zomsim-debug.apk`. Open it and allow the install. If Play Protect asks: More details, Install anyway.
 2. **New simulation**, Little Tallis, Hard-won, Begin. Note how long it takes.
 3. Play at 5 min/s, then Fastest. Drag, pinch, tap a building, tap a person, Follow, County.
 4. **Leave and return:** home button, screen lock, then swipe the app away from the recent apps and open it again. Continue. The day should be the one you left, or at most a minute of play before it if it was killed.

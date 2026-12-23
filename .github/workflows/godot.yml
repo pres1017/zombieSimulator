@@ -1,4 +1,4 @@
-# Phase 3E: the Godot app. An APK to install (artifact zomsim-apk), the app for Linux, its checks
+# Phase 3E: the Godot app. An APK to install (artifact zomsim-debug.apk), the app for Linux, its checks
 # without a screen, pictures of a tour, and a session by touch on an Android emulator.
 name: godot
 on:
@@ -27,6 +27,7 @@ jobs:
         with: {name: tour, path: tour}
 
   emulator:
+    needs: android
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +51,9 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
             'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -50 emulator.log; exit 1; }
+      - uses: actions/download-artifact@v4
+        with: {name: phone-apk-for-checks, path: phone}
+      - run: godot/tools/phone-apk.sh phone/zomsim-debug.apk
       - run: godot/tools/emulator.sh godot/build/android/zomsim-emulator.apk emulator
       - uses: actions/upload-artifact@v4
         if: always()
@@ -69,6 +73,9 @@ jobs:
       - run: godot/tools/build.sh android
       - run: unzip -l godot/build/android/zomsim-debug.apk | grep -E 'lib/|total'
       - uses: actions/upload-artifact@v4
-        with:
-          name: zomsim-apk
-          path: godot/build/android/zomsim-debug.apk
+        with: {name: phone-apk-for-checks, path: godot/build/android/zomsim-debug.apk, retention-days: 1}
+      # The one to install: not zipped, so a phone can open what it downloads. From pushes only: a
+      # pull request's run may not have the same key.
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with: {path: godot/build/android/zomsim-debug.apk, archive: false}
