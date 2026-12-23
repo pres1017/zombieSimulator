@@ -1,0 +1,71 @@
+class_name Look
+## Colors and controls that look the same everywhere.
+
+const PAPER := Color(0.93, 0.91, 0.85)
+const FAINT := Color(0.93, 0.91, 0.85, 0.62)
+const LIVING := Color(0.93, 0.90, 0.80)
+const UNDEAD := Color(0.95, 0.45, 0.36)
+const GOOD := Color(0.62, 0.86, 0.62)
+const LINK := "#f2c879"
+const MOODS: Array[Color] = [PAPER, UNDEAD, GOOD]
+
+
+static func box(color: Color, margin := 10, round := 8) -> StyleBoxFlat:
+	var b := StyleBoxFlat.new()
+	b.bg_color = color
+	b.set_content_margin_all(margin)
+	b.set_corner_radius_all(round)
+	return b
+
+
+static func theme() -> Theme:
+	var t := Theme.new()
+	t.default_font_size = 15
+	t.set_stylebox("panel", "PanelContainer", box(Color(0.075, 0.085, 0.09, 0.88)))
+	for c: String in ["Button", "OptionButton"]:
+		t.set_stylebox("normal", c, box(Color(0.20, 0.225, 0.235, 0.92), 9))
+		t.set_stylebox("hover", c, box(Color(0.26, 0.29, 0.30, 0.95), 9))
+		t.set_stylebox("pressed", c, box(Color(0.42, 0.34, 0.19, 0.95), 9))
+		t.set_stylebox("disabled", c, box(Color(0.15, 0.16, 0.17, 0.6), 9))
+		t.set_stylebox("focus", c, StyleBoxEmpty.new())
+		t.set_color("font_color", c, PAPER)
+	t.set_stylebox("normal", "LineEdit", box(Color(0.13, 0.145, 0.15, 0.95), 9))
+	t.set_color("font_color", "Label", PAPER)
+	t.set_color("default_color", "RichTextLabel", PAPER)
+	t.set_font_size("normal_font_size", "RichTextLabel", 14)
+	t.set_font_size("bold_font_size", "RichTextLabel", 14)
+	t.set_font_size("font_size", "PopupMenu", 17)
+	t.set_constant("v_separation", "PopupMenu", 14)
+	return t
+
+
+static func button(text: String, done: Callable, wide := 0.0) -> Button:
+	var b := Button.new()
+	b.text = text
+	# (a finger's breadth)
+	b.custom_minimum_size = Vector2(maxf(wide, 44), 42)
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(done)
+	return b
+
+
+static func label(text: String, size := 15, color := PAPER) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	return l
+
+
+## "57,200"
+static func number(n: int) -> String:
+	var s := str(absi(n))
+	var k := s.length() - 3
+	while k > 0:
+		s = s.insert(k, ",")
+		k -= 3
+	return ("-" if n < 0 else "") + s
+
+
+static func plain(text: String) -> String:
+	return text.replace("[", "[lb]")

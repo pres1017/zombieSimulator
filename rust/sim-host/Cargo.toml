@@ -1,0 +1,12 @@
+[package]
+name = "sim-host"
+description = "A run in play for an app to show: a worker thread, snapshots, saves, questions. Knows no app"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sim-core = { path = "../sim-core" }
+serde_json.workspace = true

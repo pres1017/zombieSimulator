@@ -1,0 +1,435 @@
+//! What there is to tell of someone or somewhere, now and of the past, ready to be shown.
+//!
+//! ```text
+//! {"do":"person","id":7}     who they are, how they are, whom they have, what happened
+//! {"do":"building","id":7}   {"do":"undead","id":7}   {"do":"town","id":0}
+//! {"do":"find","name":"Boone"}   people of that name
+//! {"do":"suggest"}           some families worth following
+//! {"do":"digest"}            what the state is, for comparing two runs
+//! ```
+//!
+//! Every card is `{"kind","id","title","sub","lines":[[what, how]],"people":[...],"events":[...]}`.
+//! It tells what happened up to now and nothing of what is to come. What someone does not know of
+//! themselves (a bite in their sleep) it leaves out, unless everything is asked for (`dev`).
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use sim_core::history::facts::{building_kind, DEATHS, JOBS};
+use sim_core::history::record::house;
+use sim_core::history::view::{Area, Belief, Event, Place};
+use sim_core::history::{Facts, History, View, What, FOUND_OUT, WAS_THERE};
+use sim_core::save::{SaveError, Store};
+use sim_core::tick::decide::action_name;
+use sim_core::tick::Run;
+
+use crate::map::Map;
+use crate::runs::clock;
+use crate::tell::{doing, sentence};
+
+const PARTS: [&str; 6] = ["head", "body", "left arm", "right arm", "left leg", "right leg"];
+/// The newest of what happened to someone; older than that is counted, not told.
+const MOST: usize = 80;
+/// And of where they were.
+const STAYS: usize = 20;
+
+pub struct Asker {
+    pub map: Arc<Map>,
+    /// Tell everything.
+    pub dev: bool,
+    facts: Arc<Facts>,
+    /// The past up to now, once somebody has asked, until the next tick.
+    past: Option<History>,
+}
+
+type Said = Result<Value, String>;
+
+fn bad(e: SaveError) -> String {
+    e.to_string()
+}
+
+impl Asker {
+    pub fn new(store: &Store, run: &Run, map: Arc<Map>) -> Result<Asker, SaveError> {
+        let h = store.history_of(run)?;
+        Ok(Asker { map, dev: false, facts: h.facts.clone(), past: Some(h) })
+    }
+
+    pub fn facts(&self) -> &Facts {
+        &self.facts
+    }
+
+    /// The run went on, or was saved: what was opened of its past is no longer all of it.
+    pub fn stale(&mut self) {
+        self.past = None;
+    }
+
+    pub fn answer(&mut self, store: &Store, run: &mut Run, q: &str) -> Value {
+        let q = serde_json::from_str::<Value>(q).map_err(|e| format!("not JSON: {e}"));
+        let said = q.and_then(|q| if q["do"] == "digest" { digest(run) } else { self.ask(store, run, &q) });
+        match said {
+            Ok(v) => v,
+            Err(e) => json!({ "error": e }),
+        }
+    }
+
+    fn ask(&mut self, store: &Store, run: &Run, q: &Value) -> Said {
+        let f = self.facts.clone();
+        let id = |n: usize| {
+            // (Godot's numbers come as 7.0)
+            let k = q["id"].as_f64().filter(|k| *k >= 0.0).map(|k| k as usize).filter(|k| *k < n);
+            k.ok_or(format!("there is no {} {}", q["do"].as_str().unwrap_or("such thing"), q["id"]))
+        };
+        match q["do"].as_str().unwrap_or_default() {
+            "find" => return Ok(find(&f, run, q["name"].as_str().unwrap_or_default())),
+            "suggest" => return Ok(suggest(&f, run)),
+            _ => {}
+        }
+        if self.past.is_none() {
+            self.past = Some(store.history_of(run).map_err(bad)?);
+        }
+        let v = self.past.as_ref().expect("just opened").now();
+        let c = Cards { f: &f, v, run, map: &self.map, dev: self.dev };
+        match q["do"].as_str().unwrap_or_default() {
+            "person" => c.person(id(f.people())?),
+            "building" => c.building(id(f.b_x.len())?),
+            "undead" => c.undead(id(run.sim().Z.n as usize)?),
+            "town" => c.town(id(self.map.towns.len())?),
+            x => Err(format!("nothing to ask called {x:?}")),
+        }
+    }
+}
+
+fn digest(run: &mut Run) -> Said {
+    let d = sim_core::save::digest(run.snapshot()).map_err(|e| e.to_string())?;
+    Ok(json!({"tick": run.sim().tick, "digest": d, "log": run.sim().log.n}))
+}
+
+/// People whose name has this in it, those whose name begins with it first.
+fn find(f: &Facts, run: &Run, name: &str) -> Value {
+    let name = name.trim().to_lowercase();
+    if name.is_empty() {
+        return json!([]);
+    }
+    let all = (0..f.people() as i64).map(|p| (f.person(p).to_lowercase(), p));
+    let mut hits: Vec<(usize, String, i64)> = all.filter_map(|(n, p)| Some((n.find(&name)?.min(1), n, p))).collect();
+    hits.sort();
+    hits.iter().take(30).map(|h| short(f, run, h.2)).collect()
+}
+
+/// Someone in a list.
+fn short(f: &Facts, run: &Run, p: i64) -> Value {
+    let (h, k) = (&run.sim().H, p as usize);
+    json!({"id": p, "name": f.person(p), "age": h.age.data[k], "job": JOBS.get(h.job.data[k] as usize),
+           "home": f.building(h.home.data[k].into()), "alive": h.alive.data[k]})
+}
+
+/// Families with children and more than one grown-up, from all over the county.
+fn suggest(f: &Facts, run: &Run) -> Value {
+    let grown = |p: &i64| f.age[*p as usize] >= 18;
+    let good = |m: &&Vec<i64>| {
+        let n = m.iter().filter(|p| grown(p)).count();
+        let same = m.iter().filter(|&&p| f.person(p).split(' ').next_back() == f.person(m[0]).split(' ').next_back());
+        (4..=6).contains(&m.len()) && (2..=3).contains(&n) && same.count() * 2 > m.len()
+    };
+    let all: Vec<&Vec<i64>> = f.members.iter().filter(good).collect();
+    let step = (all.len() / 8).max(1);
+    all.iter()
+        .step_by(step)
+        .take(8)
+        .map(|m| {
+            let who = m.iter().copied().find(grown).unwrap_or(m[0]);
+            let mut v = short(f, run, who);
+            v["family"] = json!(m.iter().map(|&p| f.person(p)).collect::<Vec<_>>());
+            v
+        })
+        .collect()
+}
+
+struct Cards<'a> {
+    f: &'a Facts,
+    v: View<'a>,
+    run: &'a Run,
+    map: &'a Map,
+    dev: bool,
+}
+
+impl Cards<'_> {
+    fn place(&self, p: Place) -> String {
+        match p {
+            Place::Building(b) => self.f.building(b),
+            Place::Outside(x, y) => near(&self.f.place(x, y), "outdoors"),
+            Place::Vehicle(_, x, y) => near(&self.f.place(x, y), "in a car"),
+        }
+    }
+
+    /// What happened, in words, the newest last; a line said twice running once.
+    fn told(&self, all: Vec<Event>, skip: &dyn Fn(&Event) -> bool) -> (Vec<Value>, usize) {
+        let mut out: Vec<Value> = vec![];
+        for e in all.iter().filter(|e| !skip(e)) {
+            let Some(text) = sentence(self.f, e, self.dev) else { continue };
+            if out.iter().rev().take(3).any(|l| l["text"] == text.as_str()) {
+                continue;
+            }
+            let big = sim_core::observe::weight(&e.kind) >= sim_core::observe::Weight::Life;
+            out.push(json!({"tick": e.t, "clock": clock(self.f, e.t), "text": text, "big": big}));
+        }
+        let more = out.len().saturating_sub(MOST);
+        (out.split_off(more), more)
+    }
+
+    fn person(&self, k: usize) -> Said {
+        let (f, s, p) = (self.f, self.run.sim(), k as i64);
+        let h = &s.H;
+        let st = self.v.standing(p).map_err(bad)?;
+        let (alive, gone) = (h.alive.data[k], st.as_ref().is_some_and(|s| s.gone));
+        let bitten = h.infected.data[k] && (self.dev || h.knows_bitten.data[k]);
+        let undead = self.v.undead_of(p).map_err(bad)?;
+        let mut lines: Vec<[String; 2]> = vec![];
+        let mut say = |a: &str, b: String| lines.push([a.into(), b]);
+        let death = usize::try_from(h.death.data[k]).ok().and_then(|d| DEATHS.get(d));
+        let fate = match (alive, gone, undead) {
+            (_, _, Some((_, t))) => format!("Dead, and got back up on {}", clock(f, t)),
+            (false, ..) => {
+                let of = death.map_or(String::new(), |d| format!(": {d}"));
+                format!("Dead since {}{of}", clock(f, h.death_tick.data[k].into()))
+            }
+            (true, true, _) => "Left the county".into(),
+            (true, false, _) if bitten && h.knows_bitten.data[k] => "Alive, bitten, and knows it".into(),
+            (true, false, _) if bitten => "Alive, bitten, and does not know".into(),
+            _ => "Alive".into(),
+        };
+        say("Fate", fate);
+        if let Some(s) = &st {
+            say(if alive && !gone { "Where" } else { "Last seen" }, self.place(s.place));
+        }
+        if alive && !gone {
+            let now = if h.asleep.data[k] { "Asleep" } else { doing(action_name(h.action.data[k])) };
+            if !now.is_empty() {
+                say("Doing", now.into());
+            }
+            say("Body", self.body(k));
+            let st = st.as_ref();
+            say(
+                "Outbreak",
+                match st.map(|s| (s.aware, s.recovered)) {
+                    Some((_, true)) => "Knows, and lives ordinary days again",
+                    Some((true, _)) => "Knows that something is very wrong",
+                    _ => "Has not heard of it",
+                }
+                .into(),
+            );
+            if let Some(Some(who)) = st.and_then(|s| s.group).and_then(|g| self.group(g)) {
+                say("With", who);
+            }
+        }
+        say("Home", f.building(h.home.data[k].into()));
+        if h.work.data[k] >= 0 {
+            say(if h.job.data[k] == 2 { "School" } else { "Work" }, f.building(h.work.data[k].into()));
+        }
+        let mut people = vec![];
+        for (q, tie, b) in self.v.beliefs(p).map_err(bad)? {
+            // what they believe; of the dead, what everyone at home can see
+            let note = match b {
+                Belief::With => "with them".to_string(),
+                Belief::NotSeen => "not seen since it began".into(),
+                Belief::LastSeen { t, place } => format!("last seen {}, {}", clock(f, t), self.place(place)),
+                Belief::Dead { since, by } if by == i64::from(WAS_THERE) => {
+                    format!("dead: they were there, {}", clock(f, since))
+                }
+                Belief::Dead { since, by } if by == i64::from(FOUND_OUT) => {
+                    format!("dead: they found out {}", clock(f, since))
+                }
+                Belief::Dead { since, by } => format!("dead: {} told them, {}", f.person(by), clock(f, since)),
+            };
+            let note = if alive || matches!(b, Belief::Dead { .. }) { note } else { String::new() };
+            people.push(json!({"kind": "person", "id": q, "name": f.person(q), "tie": tie, "note": note,
+                               "age": h.age.data[q as usize]}));
+        }
+        let knew: HashSet<u64> = self.v.known_to(p, 0).map_err(bad)?.iter().map(|e| e.n).collect();
+        let hidden = |e: &Event| {
+            !self.dev && matches!(e.kind.as_str(), "bitten" | "bite_clean") && e.says["a"] == p && !knew.contains(&e.n)
+                || e.kind == "aware" && e.says["a"] != p
+                || e.kind == "decide" && matches!(e.says["pick"].as_str(), Some("stay" | "hide" | "flee"))
+        };
+        let (events, more) = self.told(self.v.about(What::Person, p, 0).map_err(bad)?, &hidden);
+        let job = match h.age.data[k] {
+            0..=4 => "a small child",
+            _ => JOBS.get(h.job.data[k] as usize).copied().unwrap_or(""),
+        };
+        // the places they stayed at, but for the rounds of an ordinary day
+        let been = self.v.path(p, 0).map_err(bad)?;
+        let been = been.iter().filter(|s| !s.routine && matches!(s.place, Place::Building(_)));
+        let mut been: Vec<Value> =
+            been.map(|s| json!({"clock": clock(f, s.from), "text": self.place(s.place)})).collect();
+        let been = been.split_off(been.len().saturating_sub(STAYS));
+        let mut out = json!({
+            "kind": "person", "id": p, "title": f.person(p), "sub": format!("{}, {job}", h.age.data[k]),
+            "lines": lines, "people": people, "events": events, "more": more,
+            "been": been, "alive": alive, "gone": gone,
+        });
+        if let Some((z, _)) = undead {
+            out["undead"] = json!(z);
+        }
+        if self.dev {
+            out["raw"] = json!({"infected": h.infected.data[k], "turn_tick": h.turn_tick.data[k], "fear": h.fear.data[k],
+                                "hunger": h.hunger.data[k], "thirst": h.thirst.data[k], "injury": h.injury.data[k],
+                                "action": action_name(h.action.data[k]), "group": h.group.data[k]});
+        }
+        Ok(out)
+    }
+
+    fn body(&self, k: usize) -> String {
+        let h = &self.run.sim().H;
+        let mut out: Vec<String> = vec![];
+        for (j, part) in PARTS.iter().enumerate() {
+            let how = match h.pstage.data[k * PARTS.len() + j] {
+                1 => "wounded",
+                2 => "infected wound",
+                3 => "rotting wound",
+                4.. => "lost",
+                _ => continue,
+            };
+            out.push(format!("{part}: {how}"));
+        }
+        if out.is_empty() && h.injury.data[k] > 0.5 {
+            out.push("hurt".into());
+        }
+        let (hungry, dry) = (h.hunger.data[k], h.thirst.data[k]);
+        out.extend((hungry > 1.0).then(|| if hungry > 5.0 { "starving" } else { "hungry" }.into()));
+        out.extend((dry > 0.5).then(|| if dry > 1.5 { "badly dehydrated" } else { "thirsty" }.into()));
+        out.extend((h.fear.data[k] > 6.0).then(|| "terrified".into()));
+        if out.is_empty() {
+            "well".into()
+        } else {
+            out.join(", ")
+        }
+    }
+
+    /// Whom someone is with, by their group; None for a group nobody knows of.
+    fn group(&self, g: i64) -> Option<Option<String>> {
+        let groups = &self.run.sim().social.groups.0;
+        let g = &groups.iter().find(|x| x.0 == g)?.1;
+        let n = g.members.len();
+        Some((n > 1).then(|| {
+            let what = if g.kind == "family" { "family" } else { "a group" };
+            format!("{what} of {n}, led by {}", self.f.person(g.leader))
+        }))
+    }
+
+    fn building(&self, b: usize) -> Said {
+        let (f, s) = (self.f, self.run.sim());
+        let h = &s.H;
+        let at = |p: &usize| h.alive.data[*p] && h.b.data[*p] == b as i32;
+        let inside: Vec<i64> = (0..h.n as usize).filter(at).map(|p| p as i64).collect();
+        let z = &s.Z;
+        let dead = (0..z.n as usize).filter(|&k| z.alive.data[k] && z.b.data[k] == b as i32).count();
+        let live = |p: &usize| h.home.data[*p] == b as i32;
+        let homes: Vec<i64> = (0..h.n as usize).filter(live).map(|p| p as i64).collect();
+        let how = sim_core::history::record::house_of(s, b);
+        let mut lines = vec![[
+            "Inside".to_string(),
+            if inside.is_empty() { "nobody living".into() } else { format!("{} living", inside.len()) },
+        ]];
+        let mut say = |a: &str, b: String| lines.push([a.into(), b]);
+        if dead > 0 {
+            say("Undead inside", dead.to_string());
+        }
+        if s.b_pressure.data[b] > 0 {
+            say("Undead at the doors", s.b_pressure.data[b].to_string());
+        }
+        let power = match how {
+            h if h & house::POWER != 0 => "on",
+            h if h & house::GENERATOR != 0 => "a generator",
+            _ => "none",
+        };
+        say("Power", power.into());
+        if how & house::BREACHED != 0 {
+            say("Doors", "broken in".into());
+        }
+        let mut people = vec![];
+        for &p in inside.iter().take(40) {
+            let tie = if h.home.data[p as usize] == b as i32 { "lives here" } else { "" };
+            people.push(json!({"kind": "person", "id": p, "name": f.person(p), "tie": tie, "note": "inside", "age": h.age.data[p as usize]}));
+        }
+        for &p in homes.iter().filter(|p| !inside.contains(p)).take(40) {
+            let note = match () {
+                _ if !h.alive.data[p as usize] => "dead",
+                _ if h.mode.data[p as usize] == 3 => "left the county",
+                _ => "away",
+            };
+            people.push(json!({"kind": "person", "id": p, "name": f.person(p), "tie": "lives here", "note": note, "age": h.age.data[p as usize]}));
+        }
+        let skip = |e: &Event| matches!(e.kind.as_str(), "scavenged" | "drive" | "decide" | "aware" | "group_formed");
+        let (events, more) = self.told(self.v.about(What::Building, b as i64, 0).map_err(bad)?, &skip);
+        let kind = building_kind(i64::from(self.map.houses[b].kind));
+        let title = f.building(b as i64);
+        let sub = if title.contains(kind) { String::new() } else { kind.to_string() };
+        Ok(json!({"kind": "building", "id": b, "title": title, "sub": sub, "lines": lines, "people": people,
+                  "crowd": inside.len(), "events": events, "more": more}))
+    }
+
+    fn undead(&self, k: usize) -> Said {
+        let (f, z) = (self.f, &self.run.sim().Z);
+        let was = i64::from(z.person.data[k]);
+        let up = z.alive.data[k];
+        let mut lines = vec![["Fate".to_string(), if up { "Undead" } else { "Put down" }.to_string()]];
+        let mut say = |a: &str, b: String| lines.push([a.into(), b]);
+        say("Up since", clock(f, z.turned_tick.data[k].into()));
+        let at = match z.b.data[k] {
+            b if b >= 0 => f.building(b.into()),
+            _ => near(&f.place(z.x.data[k].into(), z.y.data[k].into()), "outdoors"),
+        };
+        say("Where", at);
+        if z.crawl.data[k] {
+            say("Body", "drags itself along".into());
+        }
+        if z.kills.data[k] > 0 {
+            say("Has killed", z.kills.data[k].to_string());
+        }
+        let mut people = vec![];
+        if was >= 0 {
+            people.push(json!({"kind": "person", "id": was, "name": f.person(was), "tie": "used to be", "note": "",
+                               "age": f.age[was as usize]}));
+        }
+        let (events, more) = self.told(self.v.about(What::Undead, k as i64, 0).map_err(bad)?, &|_| false);
+        let title = if was >= 0 { format!("What had been {}", f.person(was)) } else { "One of the undead".into() };
+        Ok(json!({"kind": "undead", "id": k, "title": title, "sub": "", "lines": lines, "people": people,
+                  "events": events, "more": more, "alive": up}))
+    }
+
+    /// How a town fares, day by day.
+    fn town(&self, k: usize) -> Said {
+        let t = &self.map.towns[k];
+        let a = Area { x: t.x.into(), y: t.y.into(), r: f64::from(t.r).max(400.0) };
+        let days = self.v.standings(a).map_err(bad)?;
+        let mut lines = vec![];
+        if let Some(d) = days.last() {
+            let of = |n, all| format!("{n} of {all}");
+            lines = vec![
+                ["At home".to_string(), of(d.at_home, d.residents)],
+                ["Elsewhere".into(), d.elsewhere.to_string()],
+                ["Left the county".into(), d.gone.to_string()],
+                ["Dead".into(), d.dead.to_string()],
+                ["Undead here".into(), d.undead.to_string()],
+                ["Homes lived in".into(), of(d.lived_in, d.homes)],
+                ["Buildings with power".into(), of(d.powered, d.buildings)],
+                ["Broken into".into(), d.breached.to_string()],
+            ];
+        }
+        let each = days.iter().map(|d| json!([clock(self.f, d.t), d.at_home, d.elsewhere, d.gone, d.dead, d.undead]));
+        let mut all = self.v.happened_in(a, 0).map_err(bad)?;
+        all.retain(|e| sim_core::observe::weight(&e.kind) == sim_core::observe::Weight::County);
+        let (events, more) = self.told(all, &|_| false);
+        Ok(json!({"kind": "town", "id": k, "title": t.name, "sub": "", "lines": lines, "people": [],
+                  "days": each.collect::<Vec<_>>(), "events": events, "more": more}))
+    }
+}
+
+fn near(place: &str, how: &str) -> String {
+    if place.contains(" km ") {
+        format!("{how}, {place}")
+    } else {
+        format!("{how} in {place}")
+    }
+}

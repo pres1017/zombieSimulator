@@ -1,0 +1,31 @@
+name: Godot
+description: Godot and its export templates (checked against the sums Godot publishes), and Rust
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: ~/godot-dl
+        key: godot-${{ env.GODOT_VERSION }}
+    - shell: bash
+      run: |
+        mkdir -p ~/godot-dl && cd ~/godot-dl
+        from=https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable
+        for f in "Godot_v$GODOT_VERSION-stable_linux.x86_64.zip" "Godot_v$GODOT_VERSION-stable_export_templates.tpz"; do
+          test -f "$f" || curl -fsSL --retry 3 -o "$f" "$from/$f"
+        done
+        curl -fsSL --retry 3 "$from/SHA512-SUMS.txt" | grep -F -e "stable_linux.x86_64.zip" -e "stable_export_templates.tpz" | grep -v mono | sha512sum -c
+        to=~/.local/share/godot/export_templates/$GODOT_VERSION.stable
+        mkdir -p "$to" ~/godot-bin
+        unzip -qo "Godot_v$GODOT_VERSION-stable_linux.x86_64.zip" -d ~/godot-bin
+        unzip -qjo "Godot_v$GODOT_VERSION-stable_export_templates.tpz" templates/version.txt templates/android_debug.apk 'templates/linux_*.x86_64' -d "$to"
+        mv ~/godot-bin/Godot_v* ~/godot-bin/godot
+        echo ~/godot-bin >> "$GITHUB_PATH"
+    - shell: bash
+      run: rustup toolchain install stable --profile minimal
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: cargo-${{ hashFiles('rust/Cargo.lock') }}

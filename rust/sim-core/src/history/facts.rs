@@ -37,6 +37,44 @@ const B_NAMES: [&str; 25] = [
     "boat dock",
 ];
 
+/// What someone does for a living, by `sim.H.job`.
+pub const JOBS: [&str; 22] = [
+    "unemployed",
+    "retired",
+    "student",
+    "nurse",
+    "doctor",
+    "sheriff's deputy",
+    "truck driver",
+    "farmer",
+    "teacher",
+    "store clerk",
+    "mechanic",
+    "factory worker",
+    "office worker",
+    "gun shop owner",
+    "pharmacist",
+    "warehouse worker",
+    "radio host",
+    "cook",
+    "firefighter",
+    "hospital orderly",
+    "caregiver",
+    "water plant operator",
+];
+/// What someone died of, by `sim.H.death`.
+pub const DEATHS: [&str; 9] = [
+    "alive",
+    "turned",
+    "killed by the undead",
+    "starved",
+    "dehydration",
+    "infected wound",
+    "untreated illness",
+    "car crash",
+    "killed by the living",
+];
+
 pub struct Facts {
     first: Vec<String>,
     last: Vec<String>,
