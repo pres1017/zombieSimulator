@@ -51,6 +51,9 @@ settings() { # what the editor would ask for once: where the SDK is, and a throw
 		printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "%s"\n' \
 			"$java" "$ANDROID_HOME" >"$f"
 	fi
+	mkdir -p "$here/build/android"
+	python3 "$here/tools/keep_open.py" "$("$godot" --headless --version | grep -oE '^[0-9.]+[0-9]\.[a-z]+[0-9]*' |
+		sed "s|^|${XDG_DATA_HOME:-$HOME/.local/share}/godot/export_templates/|")/android_debug.apk" "$here/build/android/template.apk"
 }
 
 app() { # preset, file, debug or release

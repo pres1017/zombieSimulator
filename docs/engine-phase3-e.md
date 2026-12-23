@@ -72,7 +72,7 @@ GitHub builds it on every push (`.github/workflows/godot.yml`). The artifacts ar
 | `godot/tools/shoot.sh --tour=DIR` | nothing; it takes pictures of the same places at the same moments, by day and night |
 | `godot/tools/shoot.sh --bench=FILE` | nothing; it measures drawing at four closenesses, paused and playing |
 | `godot/tools/phone-apk.sh APK` | the phone's own APK is signed and aligned, and installs and starts on an emulator that translates arm64 |
-| `godot/tools/emulator.sh APK DIR` | a session by touch on an Android emulator: begin, play, home, back, lock, force-stop, continue, save, measure |
+| `godot/tools/emulator.sh APK DIR` | a session by touch on an Android emulator: begin, play, a change of the phone's theme, home, back, lock, force-stop, continue, save, measure |
 
 | Tested on | What |
 |---|---|
@@ -177,6 +177,7 @@ Good: `frame_ms` p95 under 33 at all four closenesses, `samples_p95_over_33` nea
 | Shaders behave differently on the phone's graphics chip | possible: only software drawing has been tried | step 6 of the phone test |
 | Android ends the app before a save is done | possible for Navarro, where a tick and a save may take more than four seconds | costs at most a minute of play. The save before it stands |
 | Outcomes differ between phone and computer | possible: the math library differs | saves open on either; the same seed may tell another story. Not measured |
+| A change of the phone's theme or wallpaper colors closes the app | was certain: Android 12 and later restart an app's screen for it, and Godot 4.6 does not survive that | fixed: `godot/tools/keep_open.py` adds one flag to Godot's Android template. A newer Godot must go through the same script |
 | Old saves after an engine change | certain, by design | they open, with a notice, and go on under the new rules |
 | Runs fill the phone | slow: 10 to 35 MB for 50 days of a small county, up to 500 MB for 100 days of Navarro | the app can delete runs |
 

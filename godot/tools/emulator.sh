@@ -65,6 +65,22 @@ a=$(tick)
 echo "ok   it plays: tick $a"
 [ "$a" -gt 5 ] || fail "it does not play"
 
+# the phone's theme changes while it plays (here: its row of buttons): the app must not be begun anew
+bars=com.android.internal.systemui.navbar
+bar=$(adb shell cmd overlay list | tr -d '\r' | grep -oE "^\[x\] $bars.*" | head -1 | cut -c5-)
+p=$(adb shell pidof $app)
+for to in gestural threebutton; do
+	adb shell cmd overlay enable-exclusive --category $bars.$to
+	sleep 4
+done
+[ -z "$bar" ] || adb shell cmd overlay enable-exclusive --category "$bar"
+sleep 4
+adb logcat -d -b system | grep -qE "Config changes=[89a-f][0-9a-f]{7} " || fail "the theme did not change: nothing was tested"
+[ "$(adb shell pidof $app)" = "$p" ] || fail "a change of theme closes it"
+t=$(tick)
+[ "$t" -gt "$a" ] || fail "a change of theme stops it"
+echo "ok   it plays on through a change of theme: tick $t"
+
 n=$(lines "out of sight")
 adb shell input keyevent KEYCODE_HOME
 after "out of sight, saved: true" "$n" 20
