@@ -8,6 +8,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use sim_core::observe::{Lens, Observer};
 use sim_core::save::{self, Checkpoint, Restored, SaveError, Store};
+use sim_core::tick::Run;
 
 use crate::export::Beside;
 use crate::measure;
@@ -42,22 +43,64 @@ fn costs(v: &[(i64, usize, f64, f64)]) -> Value {
            "max_ms": most(|s| s.2), "max_extra_mib": most(|s| s.3), "each": each})
 }
 
+/// What a day of a run cost.
+#[derive(Default)]
+struct Day {
+    ms: Vec<f64>,
+    saves: Vec<(f64, f64)>,
+}
+
+impl Day {
+    fn tick(&mut self, ms: f64) {
+        self.ms.push(ms);
+    }
+
+    fn save(&mut self, ms: f64, mib: f64) {
+        self.saves.push((ms, mib));
+    }
+
+    fn write(mut self, to: &Path, dir: &Path, run: &Run) -> Result<(), String> {
+        let bytes = |d: &str| -> u64 {
+            let all = std::fs::read_dir(dir.join(d)).into_iter().flatten().flatten();
+            all.filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum()
+        };
+        let newest = std::fs::read_dir(dir.join("ck")).into_iter().flatten().flatten().map(|f| f.path()).max();
+        let none = Lens { people: false, undead: false, houses: false, events: None, ..Lens::default() };
+        let c = Observer::new(run, none).look(run).census;
+        self.ms.sort_by(f64::total_cmp);
+        let (n, most) = (self.ms.len(), |f: fn(&(f64, f64)) -> f64| self.saves.iter().map(f).fold(0.0, f64::max));
+        let line = json!({
+            "tick": c.tick, "ticks": n, "ms_per_tick": self.ms.iter().sum::<f64>() / n.max(1) as f64,
+            "ms_p95": self.ms.get(n * 95 / 100), "ms_max": self.ms.last(),
+            "heap_mib": measure::live_mib(), "rss_mib": measure::rss_mib(), "peak_rss_mib": measure::peak_rss_mib(),
+            "save_ms_max": most(|s| s.0), "save_extra_mib_max": most(|s| s.1),
+            "save_bytes": newest.and_then(|p| p.metadata().ok()).map(|m| m.len()),
+            "history_bytes": bytes("hist"), "saves_bytes": bytes("ck"), "log_lines": run.sim().log.n,
+            "everyone": c.to_json(),
+        });
+        let f = std::fs::OpenOptions::new().create(true).append(true).open(to);
+        f.and_then(|mut f| writeln!(f, "{line}")).map_err(|e| format!("{}: {e}", to.display()))
+    }
+}
+
 /// `zsim run DIR [--new --config C [--set k=v].. [--root R]] [--from SEQ] [--ticks N] [--every N]
 /// [--keep N] [--keep-days N] [--save NAME] [--log FILE] [--digest]
-/// [--no-record] [--export OUT [--frames N]] [--watch LENS]`: make a run (`--new`) or
+/// [--no-record] [--export OUT [--frames N]] [--watch LENS] [--daily FILE]`: make a run (`--new`) or
 /// open the one in DIR as it was last saved (or at save SEQ), play N ticks with a checkpoint
 /// every `--every` ticks (0: none on the way), save at the end, and print what happened as JSON.
 /// `--log` writes the whole log since the start there; `--digest` adds what the state is, for
 /// comparing two runs; `--no-record` leaves out what `zsim history` needs beyond the log.
 /// `--export`, of a run watched from its start, writes the folder the Python viewer opens, which
 /// can follow it while it is played (`export.rs`). `--watch` prints an update a line, seen through
-/// a lens in JSON (sim-core `observe`); neither changes anything.
+/// a lens in JSON (sim-core `observe`); neither changes anything. `--daily` adds a line to a file
+/// each midnight: what the day cost in time, memory and disk, and how everyone fared.
 pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     let mut a = args.iter();
     let (mut dir, mut new, mut digest, mut record) = (None, false, false, true);
     let (mut config, mut sets, mut root) = (None, vec![], ".".to_string());
     let (mut from, mut ticks, mut name, mut log) = (None, 0i64, None, None);
     let (mut export, mut frames, mut watch) = (None, 1, vec![]);
+    let mut daily = None;
     let mut policy = save::Policy::default();
     while let Some(x) = a.next() {
         let mut val = || a.next().cloned().ok_or(format!("run: {x} needs a value"));
@@ -78,6 +121,7 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
             "--log" => log = Some(val()?),
             "--export" => export = Some(val()?),
             "--frames" => frames = int(val()?)?,
+            "--daily" => daily = Some(val()?),
             "--watch" => {
                 let q = serde_json::from_str(&val()?).map_err(|e| format!("--watch: {e}"))?;
                 watch.push(Lens::from_json(&q).map_err(|e| format!("--watch: {e}"))?);
@@ -120,11 +164,14 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     let mut eyes: Vec<Observer> = watch.into_iter().map(|l| Observer::new(&run, l)).collect();
     let mut beside = export.map(|to| Beside::new(Path::new(&to), &run, (frames, 0), ticks)).transpose()?;
     let mut watch_s = 0.0;
+    let mut day = Day::default();
     while done < ticks && !run.over().map_err(|e| e.to_string())? {
         let t = Instant::now();
         run.run_ticks(1, "day").map_err(|e| e.to_string())?;
-        step_s += t.elapsed().as_secs_f64();
+        let s = t.elapsed().as_secs_f64();
+        step_s += s;
         done += 1;
+        day.tick(s * 1e3);
         let t = Instant::now();
         for (k, o) in eyes.iter_mut().enumerate() {
             if let Some(u) = o.after_tick(&run) {
@@ -136,9 +183,15 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
         let lines = run.snap.meta.events.len();
         let (saved, ms, mib) = cost(|| store.after_tick(&mut run).map(|c| c.is_some()));
         match saved {
-            Ok(true) => saves.push((run.sim().tick, lines, ms, mib)),
+            Ok(true) => {
+                saves.push((run.sim().tick, lines, ms, mib));
+                day.save(ms, mib);
+            }
             Ok(false) => {}
             Err(e) => failed.push(e.to_string()), // it plays on, and tries again when next due
+        }
+        if let Some(f) = daily.as_ref().filter(|_| done == ticks || run.hour() == 0.0) {
+            std::mem::take(&mut day).write(Path::new(f), dir, &run)?;
         }
     }
     if name.is_some() || store.head().is_none_or(|h| h.tick != run.sim().tick) {

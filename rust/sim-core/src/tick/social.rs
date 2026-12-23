@@ -12,7 +12,7 @@ use super::outcome;
 use super::raids;
 use super::undead::{trust_adjust, trust_of, Z_CONTAINED, Z_PRESS};
 use super::walk::owe;
-use super::{errands, mood, news, scout, surplus, Ev, Run};
+use super::{errands, mood, news, perceive, scout, surplus, Ev, Run};
 use crate::error::Result;
 use crate::rng::Generator;
 use crate::state::codec::{Dict, Nd, Set};
@@ -25,6 +25,8 @@ const TALKERS: usize = 20;
 /// how far a grown-up takes in a child alone, and how far a child gets to a door, m
 const FOUND_M: f64 = 300.0;
 const CHILD_WALK_M: f64 = 1500.0;
+/// how far relatives must trust each other to throw in together
+const KIN_TRUST: f64 = 4.0;
 /// a leader at least this kind tells strangers on the air what there is to trade for
 const OPEN_HANDED: f64 = 4.0;
 /// the dead in the cells around a building before its people call for help
@@ -68,6 +70,8 @@ pub(crate) struct Tally {
     pub gave_up: u64,
     pub scouts: u64,
     pub heard_of_death: u64,
+    pub word_by_phone: u64,
+    pub families_joined: u64,
     pub told_of_surplus: u64,
 }
 
@@ -109,6 +113,8 @@ impl Tally {
             ("gave_up", self.gave_up),
             ("scouts", self.scouts),
             ("heard_of_death", self.heard_of_death),
+            ("word_by_phone", self.word_by_phone),
+            ("families_joined", self.families_joined),
             ("told_of_surplus", self.told_of_surplus),
         ];
         all.iter().filter(|x| x.1 > 0).map(|(k, v)| format!("social.{k}: {v}")).collect()
@@ -168,6 +174,9 @@ pub(crate) fn step(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     if tick % 12 == 7 && super::emit::is_night(r) {
         car_shelter(r, &mut w, &mut t)?;
     }
+    if tick % 12 == 9 {
+        families(r, &mut w, &mut t)?;
+    }
     if mood::on(r)? {
         if tick % 12 == 4 {
             mood::hourly(r, &mut w, g, &mut t)?;
@@ -188,7 +197,11 @@ pub(crate) fn step(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     errands::step(r, &mut w, g, &mut t)?;
     scout::step(r, &mut w, g, &mut t)?;
     if r.snap.sim.news.on && tick % (r.cfg.f_opt("news.every_ticks", 6.0)? as i64).max(1) == 0 {
-        news::step(r, &mut t)?;
+        news::step(r, g, &mut t)?;
+        // (whoever learned only now that something is wrong may have gathered their family)
+        if let Some(w) = &mut w {
+            w.reindex_groups(r);
+        }
     }
     if (r.snap.sim.start_min + tick as f64 * r.snap.sim.dt_min).rem_euclid(1440.0) == 20.0 * 60.0 {
         radio_hour(r, &mut w, g, &mut t)?;
@@ -343,7 +356,6 @@ fn strays(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) 
         *load.entry(p as i32).or_default() += 1;
         {
             let s = &mut r.snap.sim;
-            s.actions.tow.data[c] = p as i32;
             let h = &mut s.H;
             h.moving.data[c] = true;
             h.rode.data[c] = -1;
@@ -351,6 +363,7 @@ fn strays(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) 
             h.dest_x.data[c] = h.dest_x.data[p];
             h.dest_y.data[c] = h.dest_y.data[p];
         }
+        decide::lead(r, p, c);
         let gid = i64::from(r.snap.sim.H.group.data[p]);
         if gid >= 0 && gid != i64::from(r.snap.sim.H.group.data[c]) {
             let w = world(r, w)?;
@@ -895,4 +908,77 @@ fn calls_for_help(r: &mut Run, t: &mut Tally) {
             }
         }
     }
+}
+
+/// Relatives under one roof who trust each other keep one group: the one that is on its own, or
+/// whose own few are all here, joins the family's larger one. (Those who learned of the outbreak
+/// minutes apart, or found each other days later, stayed strangers to each other's plans.)
+fn families(r: &mut Run, w: &mut Option<World>, t: &mut Tally) -> Result<()> {
+    let mut pairs: Vec<(usize, usize)> = vec![];
+    for p in 0..r.snap.sim.H.n as usize {
+        let here = |r: &Run, q: usize| {
+            let h = &r.snap.sim.H;
+            h.alive.data[q] && h.aware.data[q] && h.b.data[q] >= 0 && h.mode.data[q] == M_INSIDE
+        };
+        if !here(r, p) || r.snap.sim.H.group.data[p] < 0 {
+            continue;
+        }
+        for q in perceive::family_of(r, p) {
+            let h = &r.snap.sim.H;
+            let (gp, gq) = (h.group.data[p], h.group.data[q]);
+            if here(r, q) && h.b.data[p] == h.b.data[q] && gp != gq && (gq < 0 || p < q) {
+                pairs.push((p, q));
+            }
+        }
+    }
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let w = world(r, w)?;
+    for (p, q) in pairs {
+        // (an earlier pair may have brought these two together, or ended a group)
+        let group = |r: &Run, x: usize| i64::from(r.snap.sim.H.group.data[x]);
+        let (gp, gq) = (group(r, p), group(r, q));
+        let kind = |gid: i64| super::rule::grp(r, w, gid).is_some_and(|x| x.kind == "family");
+        if gp == gq || gp < 0 || !kind(gp) || (gq >= 0 && !kind(gq)) {
+            continue;
+        }
+        let members = |gid: i64, x: usize| match super::rule::grp(r, w, gid) {
+            Some(g) => g.members.iter().map(|&m| m as usize).filter(|&m| r.snap.sim.H.alive.data[m]).collect(),
+            None => vec![x],
+        };
+        let (of_p, of_q) = (members(gp, p), members(gq, q));
+        // (the smaller moves; of two alike, the one that formed later)
+        let q_moves = gq < 0 || (of_q.len(), -gq) < (of_p.len(), -gp);
+        let (movers, to) = if q_moves { (of_q, gp) } else { (of_p, gq) };
+        let grp = super::rule::grp(r, w, to).expect("a group");
+        let (leader, base) = (grp.leader as usize, grp.base_b);
+        let b = r.snap.sim.H.b.data[p];
+        let tied = |m: usize| {
+            let s = &r.snap.sim;
+            s.H.b.data[m] != b
+                || s.actions.isolated.data[m]
+                || s.intents.of.0.iter().any(|x| x.0 == m as i64)
+                || (base >= 0 && super::scarcity::barred_from(r, m, base))
+        };
+        if movers.iter().any(|&m| tied(m)) {
+            continue;
+        }
+        let (mover, kin) = if q_moves { (q, p) } else { (p, q) };
+        let mut trusted = true;
+        for (a, c) in [(mover, leader), (leader, mover), (mover, kin), (kin, mover)] {
+            trusted &= a == c || decide::trust(r, w, a, c)? >= KIN_TRUST;
+        }
+        if !trusted {
+            continue;
+        }
+        // (whoever led them comes last: nobody takes over for a moment)
+        let led = if q_moves { gq } else { gp };
+        let old = super::rule::grp(r, w, led).map(|g| g.leader as usize);
+        for m in movers.iter().copied().filter(|&m| Some(m) != old).chain(old) {
+            decide::join_group(r, w, to, m)?;
+        }
+        t.families_joined += 1;
+    }
+    Ok(())
 }

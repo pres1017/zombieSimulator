@@ -184,6 +184,20 @@ pub(crate) fn phones_ok(r: &Run) -> bool {
     s.util.grid_down_tick.is_none_or(|g| s.tick < g + 6)
 }
 
+/// The odds that a call gets through while the phones work: before the alert not every call is
+/// answered, and some hours after it the network is swamped.
+pub(crate) fn call_goes_through(r: &Run) -> Result<f64> {
+    let s = &r.snap.sim;
+    let overload = r.cfg.f("time.phones_overload_hours")? * 60.0 / s.dt_min;
+    Ok(if s.alert_tick < 0 {
+        0.5
+    } else if ((s.tick - s.alert_tick) as f64) < overload {
+        0.9
+    } else {
+        0.25
+    })
+}
+
 /// The stage: occupancy, perception, then knowledge (when `know.enabled`).
 pub(crate) fn perceive_stage(r: &mut Run, g: &mut Generator) -> Result<()> {
     recount_occupancy(r);
@@ -400,14 +414,7 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
         } else {
             callers
         };
-        let overload = r.cfg.f("time.phones_overload_hours")? * 60.0 / s.dt_min;
-        let p_ok = if alert < 0 {
-            0.5
-        } else if ((tick - alert) as f64) < overload {
-            0.9
-        } else {
-            0.25
-        };
+        let p_ok = call_goes_through(r)?;
         for i in callers {
             let (evac, cordon) = (r.snap.sim.H.heard_evac.data[i], r.snap.sim.cordon_heard.data[i]);
             for m in family_of(r, i) {
@@ -423,7 +430,10 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
                 }
                 if g.random() < p_ok {
                     r.snap.sim.H.asleep.data[m] = false;
-                    let src = Src { how: HOW_PHONE, from: i as i64, evac, cordon };
+                    // (nobody rings someone in the same building: they go and tell them)
+                    let h = &r.snap.sim.H;
+                    let near = h.b.data[i] >= 0 && h.b.data[m] == h.b.data[i];
+                    let src = Src { how: if near { HOW_TOLD } else { HOW_PHONE }, from: i as i64, evac, cordon };
                     if r.snap.sim.H.aware.data[m] {
                         emit::learn_orders(r, m, src);
                     } else {

@@ -456,3 +456,7 @@ Navarro, seed 1, exported from the record of the six-day run and opened with `vi
 - A first look at a day reads and sorts the whole of it (40 to 70 ms on Navarro on this machine; a phone was not measured). An app that plays
   across midnight will want to open the next day ahead of time, on another thread.
 - `next` for the whole county reads a day of the log at a time. Quiet stretches of a long run will take a few of those.
+
+## The audit after D3
+
+Three 100-day runs, the defects they showed and what is still open: [engine-phase3-d-audit.md](engine-phase3-d-audit.md).

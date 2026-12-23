@@ -96,9 +96,18 @@ fn cpu_seconds() -> Option<f64> {
     s.split_whitespace().next()?.parse::<f64>().ok().map(|ns| ns / 1e9)
 }
 
-/// The process's peak resident memory (`VmHWM`), in MiB.
+/// The process's peak resident memory, in MiB.
 pub fn peak_rss_mib() -> Option<f64> {
+    status_mib("VmHWM:")
+}
+
+/// Its resident memory now, in MiB.
+pub fn rss_mib() -> Option<f64> {
+    status_mib("VmRSS:")
+}
+
+fn status_mib(key: &str) -> Option<f64> {
     let s = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = s.lines().find(|l| l.starts_with("VmHWM:"))?;
+    let line = s.lines().find(|l| l.starts_with(key))?;
     line.split_whitespace().nth(1)?.parse::<f64>().ok().map(|kb| kb / 1024.0)
 }

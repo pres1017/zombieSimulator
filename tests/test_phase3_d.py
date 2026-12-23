@@ -63,7 +63,7 @@ def drawn(run):
     people, dead = {}, {}
     f = load_frames([p for ps in run.frames.values() for p in ps])
     for t in range(TICKS):
-        if t in (0, 48):  # midnight: 20:00 and four hours
+        if t == 0 or t % 288 == 48:  # midnight: 20:00 and four hours
             people, dead = {}, {}
         for shown, rows, up in ((people, f[f"h_{t}"], 5), (dead, f[f"z_{t}"], 4)):
             for r in rows:

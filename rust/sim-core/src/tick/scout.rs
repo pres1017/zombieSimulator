@@ -366,7 +366,6 @@ fn look_for(r: &mut Run, w: &mut World, p: usize, q: usize, b: i64) -> Result<(&
             if s.H.mode.data[f] == M_INSIDE {
                 s.b_occ.data[b as usize] -= 1;
             }
-            s.actions.tow.data[f] = p as i32;
             let h = &mut s.H;
             h.mode.data[f] = M_WALK;
             h.b.data[f] = -1;
@@ -375,6 +374,7 @@ fn look_for(r: &mut Run, w: &mut World, p: usize, q: usize, b: i64) -> Result<(&
             h.moving.data[f] = true;
             h.rode.data[f] = -1;
             h.action.data[f] = A_SEEK_SAFE;
+            decide::lead(r, p, f);
             w.towed.entry(p).or_default().push(f);
             if let Some(v) = w.in_b.get_mut(&(b as i32)) {
                 v.retain(|&x| x != f);

@@ -106,7 +106,7 @@ def kinds(lines: list[str]) -> dict[str, list[int]]:
 
 
 def _sans_awareness(events: list) -> list:
-    return [e for e in events if '"k":"aware"' not in e and '"k":"group_formed"' not in e]
+    return [e for e in events if not any(f'"k":"{k}"' in e for k in ("aware", "group_formed", "group_join"))]
 
 
 def run(name: str, zsim: str, out: Path, map_: str, seed: int | None, table: dict | None = None,

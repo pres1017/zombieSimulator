@@ -237,7 +237,7 @@ fn sent_now(
 /// for the runner either. (review of #27)
 #[test]
 fn no_food_there_but_a_well() {
-    let (mut r, native, b, ppl) = holdout(&["mood.break_prob_per_hour=0"], 16, 1.0, 41);
+    let (mut r, native, b, ppl) = holdout(&["mood.break_prob_per_hour=0", "humans.run_min_haul=0.5"], 16, 1.0, 41);
     edit(&mut r, |s| {
         s.sim.H.next_decide.data.iter_mut().for_each(|x| *x = 1_000_000);
         s.sim.H.decide_now.data.iter_mut().for_each(|x| *x = false);
@@ -302,7 +302,7 @@ fn no_food_there_but_a_well() {
         let other = |&x: &usize| x != farm && x != b && w.food.data[x] == 0.0 && (100.0..1500.0).contains(&far(x));
         let next = s.sim.supplies.shops.data.iter().map(|&x| x as usize).find(other).unwrap();
         w.well.data[next] = true;
-        tick_to(s, at(0));
+        tick_to(s, at(0) + 72); // (by day, with everyone up)
     });
     r = attached(r.snapshot().clone(), &native);
     let mut reps = r.run_ticks(1, "interiors").unwrap();

@@ -592,6 +592,7 @@ fn leaving_the_slow_behind() {
             h.y.data[f] = ly;
             h.injury.data[f] = 10.0;
             h.compassion.data[l] = 0.0;
+            h.dependent.data[f] = true; // (going along: no plans of their own)
             h.speed.data[l] = 0.5;
             s.sim.actions.tow.data[f] = l as i32;
         }
@@ -888,6 +889,7 @@ fn a_car_party_waits_for_traffic() {
             h.y.data[f] = ly;
             h.injury.data[f] = 10.0;
             h.compassion.data[l] = 0.0;
+            h.dependent.data[f] = true; // (going along: no plans of their own)
             h.rode.data[l] = v;
             h.rode.data[f] = v;
             s.sim.actions.tow.data[f] = l as i32;

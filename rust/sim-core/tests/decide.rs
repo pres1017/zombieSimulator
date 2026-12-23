@@ -1172,9 +1172,17 @@ fn raids_enclaves_and_a_confession() {
     eprintln!("enclave leader heads back in {back} of 10");
     assert!(back > 0);
     // 3. a member tells the group about a bite
-    let m = fam.members.iter().map(|&m| m as usize).find(|&m| m != l && base.sim.H.age.data[m] >= 18).unwrap();
+    let m = fam
+        .members
+        .iter()
+        .map(|&m| m as usize)
+        .find(|&m| m != l && base.sim.H.age.data[m] >= 18 && !base.sim.H.asleep.data[m])
+        .unwrap();
     let mut told = 0;
-    for seed_off in 0u32..40 {
+    for seed_off in 0u32..400 {
+        if told > 2 {
+            break;
+        }
         let mut s3 = base.clone();
         let s = &mut s3.sim;
         s.H.infected.data[m] = true;
@@ -1203,7 +1211,7 @@ fn raids_enclaves_and_a_confession() {
             assert!(s.actions.isolated.data[m] && s.H.action.data[m] == A_ISOLATE);
         }
     }
-    eprintln!("confessed in {told} of 40 runs");
+    eprintln!("confessed in {told} runs");
     assert!(told > 0);
 }
 

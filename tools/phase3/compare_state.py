@@ -927,7 +927,7 @@ C4A_IGNORE = ("sim.ties", "sim.aware_how", "sim.aware_from", "sim.evac_how", "si
               "sim.cordon_from", "sim.H.aware", "sim.H.aware_tick", "sim.H.heard_evac", "sim.cordon_heard",
               "sim.H.action", "sim.H.group", "sim.H.decide_now", "sim.H.fear", "sim.social.groups",
               "sim.social.next_gid", "sim.social.joined", "sim.log", "sim.know")
-IGNORED_EVENTS = ("aware", "group_formed")
+IGNORED_EVENTS = ("aware", "group_formed", "group_join")
 
 
 def _drop_ignored(k, v, ignore):
