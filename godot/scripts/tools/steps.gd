@@ -1,0 +1,53 @@
+class_name Steps
+extends Node
+## What the tools that drive the app have in common.
+
+var main: Main
+
+
+func _ready() -> void:
+	main.process_mode = Node.PROCESS_MODE_ALWAYS
+	run()
+
+
+func run() -> void:
+	pass
+
+
+func frames(n: int) -> void:
+	for k in n:
+		await get_tree().process_frame
+
+
+## Wait for something, at most this long. False if it did not come.
+func until(what: Callable, seconds := 120.0) -> bool:
+	var end := Time.get_ticks_msec() + int(seconds * 1000)
+	while not what.call():
+		if Time.get_ticks_msec() > end:
+			return false
+		await get_tree().process_frame
+	return true
+
+
+func begin(county: String, severity: int, seed_value: int, more := PackedStringArray()) -> bool:
+	main.begin(county, severity, seed_value, more)
+	return await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
+
+
+## Go on to a tick as fast as it can.
+func play_to(tick: int, seconds := 600.0) -> bool:
+	main.sim.until(tick)
+	var there := await until(func() -> bool: return main.sim.tick() >= tick, seconds)
+	await frames(2)
+	return there
+
+
+func ask(q: Dictionary) -> Variant:
+	var n := main.sim.ask(JSON.stringify(q))
+	var got: Array = []
+	await until(func() -> bool:
+		for a: Array in main.sim.answers():
+			if a[0] == n:
+				got.append(JSON.parse_string(a[1]))
+		return not got.is_empty(), 60.0)
+	return got[0] if not got.is_empty() else null

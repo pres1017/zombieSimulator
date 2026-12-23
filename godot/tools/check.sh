@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# The app's own checks, without a screen, in a folder of their own; then a run killed in the middle
+# of playing and saving, opened again, against one that was left alone.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+app() { XDG_DATA_HOME=$home/$1 timeout "${LIMIT:-900}" "${GODOT:-godot}" --headless --path "$here" -- "${@:2}" 2>&1; }
+
+app main --check | tee "$home/log" | grep -E "CHECK|SCRIPT ERROR|panicked" -A2 || true
+grep -q "CHECK all hold" "$home/log"
+if grep -qE "SCRIPT ERROR|panicked" "$home/log"; then exit 1; fi
+
+to=400
+app whole --check=whole --to=$to | grep DIGEST >"$home/digest.0" &
+for k in 1 2 3; do
+	(
+		# (whatever it is doing after a while: a tick, a save, a frame)
+		XDG_DATA_HOME=$home/kill$k "${GODOT:-godot}" --headless --path "$here" -- --check=play >"$home/play$k" 2>&1 &
+		pid=$!
+		sleep $((k + 3)).$((RANDOM % 10))
+		kill -9 $pid
+		wait $pid 2>/dev/null || true
+		app kill$k --check=again --to=$to >"$home/again$k"
+		echo "killed at tick $(grep AT "$home/play$k" | tail -1 | cut -c4-), $(grep AGAIN "$home/again$k")"
+		grep DIGEST "$home/again$k" >"$home/digest.$k"
+	) &
+done
+wait
+sort "$home"/digest.? | uniq -c
+test "$(cat "$home"/digest.? | wc -l)" = 4
+test "$(sort -u "$home"/digest.? | wc -l)" = 1
+echo "CHECK ok   a killed run goes on as one that never was"

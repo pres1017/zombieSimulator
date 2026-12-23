@@ -1,0 +1,225 @@
+//! What of the county never changes while a run is played: read once, shared by everyone.
+
+use std::collections::HashMap;
+
+use sim_core::state::generated::{Sim, WorldFootValUnion, WorldWaterCellUnion};
+
+use crate::way::Ways;
+
+/// How big a building of each type is where the map does not say, m (`viewer/layout.py`'s sizes,
+/// roughly): width along the road, depth.
+const SIZES: [(f32, f32); 25] = [
+    (13.0, 10.0),
+    (30.0, 16.0),
+    (15.0, 11.0),
+    (9.0, 7.0),
+    (46.0, 32.0),
+    (22.0, 15.0),
+    (24.0, 17.0),
+    (18.0, 13.0),
+    (72.0, 44.0),
+    (26.0, 17.0),
+    (66.0, 38.0),
+    (28.0, 17.0),
+    (30.0, 20.0),
+    (64.0, 42.0),
+    (58.0, 38.0),
+    (30.0, 20.0),
+    (26.0, 20.0),
+    (22.0, 14.0),
+    (20.0, 14.0),
+    (20.0, 13.0),
+    (40.0, 14.0),
+    (44.0, 24.0),
+    (7.0, 5.0),
+    (7.0, 5.0),
+    (6.0, 12.0),
+];
+
+/// Which buildings look alike on the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Class {
+    Home,
+    Farm,
+    Shop,
+    Medical,
+    School,
+    Church,
+    Work,
+    Emergency,
+    Other,
+}
+
+pub fn class(building_type: i8) -> Class {
+    match building_type {
+        0 | 1 | 20 => Class::Home,
+        2 | 3 | 23 => Class::Farm,
+        4..=7 | 17 | 18 => Class::Shop,
+        8 | 9 | 21 => Class::Medical,
+        10 => Class::School,
+        11 => Class::Church,
+        12..=14 | 19 => Class::Work,
+        15 | 16 => Class::Emergency,
+        _ => Class::Other,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct House {
+    pub x: f32,
+    pub y: f32,
+    /// Along its front, and away from the road, m.
+    pub w: f32,
+    pub d: f32,
+    /// Of its front, radians from east, counterclockwise (north is up).
+    pub angle: f32,
+    pub kind: i8,
+}
+
+impl House {
+    /// `u`, `v` (-0.5 to 0.5 across it) as a place on the map.
+    pub fn at(&self, u: f32, v: f32) -> (f32, f32) {
+        let (s, c) = self.angle.sin_cos();
+        let (a, b) = (u * self.w, v * self.d);
+        (self.x + a * c - b * s, self.y + a * s + b * c)
+    }
+
+    fn holds(&self, x: f32, y: f32, slack: f32) -> bool {
+        let (s, c) = self.angle.sin_cos();
+        let (dx, dy) = (x - self.x, y - self.y);
+        (dx * c + dy * s).abs() <= self.w / 2.0 + slack && (dy * c - dx * s).abs() <= self.d / 2.0 + slack
+    }
+}
+
+pub struct Town {
+    pub name: String,
+    pub x: f32,
+    pub y: f32,
+    pub r: f32,
+    /// People, and how much the name matters: 2 the seat, 1 a town, 0 a hamlet.
+    pub rank: u8,
+}
+
+pub struct Map {
+    pub name: String,
+    /// m; the origin is the southwest corner.
+    pub width: f32,
+    pub height: f32,
+    /// Each road once: from, to, and what kind (0 interstate, 1 highway, 2 county road, 3 street, 4 track).
+    pub roads: Vec<([f32; 4], u8)>,
+    pub houses: Vec<House>,
+    pub towns: Vec<Town>,
+    /// Rows from the south: 0 land, 1 water, 2 deep water.
+    pub water: Vec<u8>,
+    pub water_nx: usize,
+    pub water_ny: usize,
+    pub water_cell: f32,
+    pub lake: Option<(String, f32, f32)>,
+    pub attribution: String,
+    pub ways: Ways,
+    /// The buildings in each square of [`CELL`] m.
+    grid: HashMap<(i32, i32), Vec<u32>>,
+}
+
+const CELL: f32 = 200.0;
+
+impl Map {
+    pub fn read(s: &Sim) -> Map {
+        let w = &s.world;
+        let xy = |n: i32| (w.node_x.data[n as usize], w.node_y.data[n as usize]);
+        let mut roads = vec![];
+        let mut seen = std::collections::HashSet::new();
+        // which way the road runs at each node, for the fronts of the buildings on it
+        let mut runs = vec![f32::NAN; w.node_x.data.len()];
+        for e in 0..w.e_u.data.len() {
+            let (u, v) = (w.e_u.data[e], w.e_v.data[e]);
+            let ((x1, y1), (x2, y2)) = (xy(u), xy(v));
+            for n in [u, v] {
+                if runs[n as usize].is_nan() {
+                    runs[n as usize] = (y2 - y1).atan2(x2 - x1);
+                }
+            }
+            if seen.insert((u.min(v), u.max(v))) {
+                roads.push(([x1, y1, x2, y2], w.e_class.data[e].max(0) as u8));
+            }
+        }
+        // (the big roads last, on top)
+        roads.sort_by_key(|r| std::cmp::Reverse(r.1));
+        let foot = |key: &str| {
+            let v = w.foot.as_ref()?.0.iter().find(|(k, _)| k == key)?;
+            match &v.1 {
+                WorldFootValUnion::V0(a) => Some(&a.data),
+                _ => None,
+            }
+        };
+        let (fw, fd, fang) = (foot("fw"), foot("fd"), foot("fang"));
+        let b = &w.b;
+        let houses: Vec<House> = (0..b.x.data.len())
+            .map(|k| {
+                let size = SIZES.get(b.r#type.data[k].max(0) as usize).copied().unwrap_or((12.0, 10.0));
+                let of = |a: Option<&Vec<f32>>, none: f32| a.map(|a| a[k]).filter(|x| *x > 0.5).unwrap_or(none);
+                let road = runs.get(b.node.data[k].max(0) as usize).copied().unwrap_or(0.0);
+                let angle = fang.map_or(road, |a| a[k]);
+                House {
+                    x: b.x.data[k],
+                    y: b.y.data[k],
+                    w: of(fw, size.0),
+                    d: of(fd, size.1),
+                    angle: if angle.is_nan() { 0.0 } else { angle },
+                    kind: b.r#type.data[k],
+                }
+            })
+            .collect();
+        let mut grid: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        for (k, h) in houses.iter().enumerate() {
+            grid.entry(square(h.x, h.y)).or_default().push(k as u32);
+        }
+        let [water_ny, water_nx] = w.water.shape;
+        let towns = w.towns.iter().map(|t| Town {
+            name: t.name.clone(),
+            x: t.x as f32,
+            y: t.y as f32,
+            r: t.r as f32,
+            rank: if t.seat { 2 } else { u8::from(t.hamlet != Some(true)) },
+        });
+        Map {
+            name: w.name.clone(),
+            width: w.width as f32,
+            height: w.height as f32,
+            roads,
+            houses,
+            towns: towns.collect(),
+            water: w.water.data.iter().zip(&w.deep.data).map(|(&w, &d)| u8::from(w) + u8::from(w && d)).collect(),
+            water_nx,
+            water_ny,
+            water_cell: match w.water_cell {
+                WorldWaterCellUnion::V0(c) => c as f32,
+                WorldWaterCellUnion::V1(c) => c as f32,
+            },
+            lake: match (&w.lake.name, w.lake.x, w.lake.y) {
+                (Some(n), Some(x), Some(y)) => Some((n.clone(), x as f32, y as f32)),
+                _ => None,
+            },
+            attribution: w.attribution.clone().unwrap_or_default(),
+            ways: Ways::read(w),
+            grid,
+        }
+    }
+
+    /// The building at a place, or the nearest whose walls are within `slack` m.
+    pub fn house_at(&self, x: f32, y: f32, slack: f32) -> Option<u32> {
+        let far = slack + 60.0;
+        let (a, b) = (square(x - far, y - far), square(x + far, y + far));
+        let near = (a.0..=b.0).flat_map(|i| (a.1..=b.1).map(move |j| (i, j)));
+        let all = near.filter_map(|k| self.grid.get(&k)).flatten().copied();
+        let dist = |k: u32| (self.houses[k as usize].x - x).hypot(self.houses[k as usize].y - y);
+        let here = all.filter(|&k| self.houses[k as usize].holds(x, y, slack));
+        // (a shed beside its house: the one whose middle is nearest)
+        here.min_by(|&a, &b| dist(a).total_cmp(&dist(b)))
+    }
+}
+
+fn square(x: f32, y: f32) -> (i32, i32) {
+    ((x / CELL).floor() as i32, (y / CELL).floor() as i32)
+}

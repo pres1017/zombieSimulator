@@ -1,0 +1,414 @@
+//! A line of the log as a sentence. What it says is what the log says (`zombiesim/viewer/server.py`
+//! is where most of the wording comes from); a line that is only of use to whoever tunes the
+//! engine has no sentence.
+
+use serde_json::Value;
+use sim_core::history::Facts;
+use sim_core::observe::Event;
+
+/// Kinds whose `note` is the sentence.
+const NOTED: [&str; 14] = [
+    "alert",
+    "blackouts",
+    "cordon",
+    "cordon_lifted",
+    "fuel_delivery",
+    "generator_dry",
+    "outside",
+    "outside_staff",
+    "plant_off",
+    "plant_on",
+    "power_out",
+    "reports",
+    "roadblocks",
+    "storm",
+];
+
+struct Say<'a> {
+    f: &'a Facts,
+    e: &'a Event,
+}
+
+impl Say<'_> {
+    fn n(&self, k: &str) -> Option<i64> {
+        self.e.says[k].as_i64().or_else(|| self.e.says[k].as_f64().map(|x| x.round() as i64))
+    }
+    fn s(&self, k: &str) -> &str {
+        self.e.says[k].as_str().unwrap_or_default()
+    }
+    fn yes(&self, k: &str) -> bool {
+        self.e.says[k] == true
+    }
+    /// Whoever `k` names.
+    fn p(&self, k: &str) -> String {
+        self.n(k).filter(|&p| p >= 0).map_or("someone".into(), |p| self.f.person(p))
+    }
+    fn all(&self, k: &str) -> Vec<i64> {
+        self.e.says[k].as_array().into_iter().flatten().filter_map(Value::as_i64).collect()
+    }
+    fn names(&self, who: &[i64]) -> String {
+        names(self.f, who, 3)
+    }
+    fn b(&self, k: &str) -> String {
+        self.n(k).filter(|&b| b >= 0).map_or(self.near(), |b| self.f.building(b))
+    }
+    /// Where it was, by what is near.
+    fn near(&self) -> String {
+        match (self.e.says["x"].as_f64(), self.e.says["y"].as_f64()) {
+            (Some(x), Some(y)) => self.f.place(x, y),
+            _ => "a place nobody noted".into(),
+        }
+    }
+    /// " in the kitchen at a house in Drane", as far as it is known.
+    fn at(&self) -> String {
+        let room = self.s("room");
+        let room = if room.is_empty() { String::new() } else { format!(" in the {room}") };
+        if self.n("bld").is_some_and(|b| b >= 0) {
+            return format!("{room} at {}", self.b("bld"));
+        }
+        if self.e.says["x"].is_number() {
+            let near = self.near();
+            return if near.contains(" km ") { format!(", {near}") } else { format!(" in {near}") };
+        }
+        room
+    }
+    /// By one of the undead: by whom, if it is known who that was.
+    fn biter(&self) -> String {
+        let known = self.n("zp").filter(|&p| p >= 0);
+        known.map_or("one of the undead".into(), |p| format!("what had been {}", self.f.person(p)))
+    }
+}
+
+/// "Ada Boone, Tom Boone and 3 others".
+pub fn names(f: &Facts, who: &[i64], most: usize) -> String {
+    let of = |p: &[i64]| p.iter().map(|&p| f.person(p)).collect::<Vec<_>>();
+    match who {
+        [] => "nobody".into(),
+        [one] => f.person(*one),
+        _ if who.len() <= most + 1 => {
+            let (last, rest) = who.split_last().expect("two or more");
+            format!("{} and {}", of(rest).join(", "), f.person(*last))
+        }
+        _ => format!("{} and {} others", of(&who[..most]).join(", "), who.len() - most),
+    }
+}
+
+fn upper(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |a| a.to_uppercase().chain(c).collect())
+}
+
+fn many(n: i64, one: &str, more: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {more}")
+    }
+}
+
+/// `all`: also what gives away more than anyone in the story knows.
+pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
+    let s = Say { f, e };
+    let (a, b) = (s.p("a"), s.p("b"));
+    let bld = || s.b("bld");
+    let name = || if s.s("name").is_empty() { bld() } else { s.s("name").to_string() };
+    let people = s.all("people");
+    let one = people.len() < 2;
+    let crowd = || if people.is_empty() { a.clone() } else { s.names(&people) };
+    let (are, go) = (|| if one { "is" } else { "are" }, || if one { "goes" } else { "go" });
+    let text = match e.kind.as_str() {
+        "strain" if all => format!("The strain: {}", s.s("text")),
+        k if NOTED.contains(&k) && !s.s("note").is_empty() => format!("{}.", s.s("note").trim_end_matches('.')),
+
+        // the county
+        "start" => format!("An ambulance brings {a} into {} with a fever and a bite on the forearm.", bld()),
+        "all_clear" => "The state calls the outbreak contained. The Guard and the relief trucks come in.".into(),
+        "sweep" => {
+            let n = s.n("streets").unwrap_or(0) + s.n("houses").unwrap_or(0);
+            if n == 0 {
+                return None;
+            }
+            format!("Guard patrols put down {n} of the undead.")
+        }
+        "water_out" => "The taps run dry.".into(),
+        "water_back" => "The water is back on.".into(),
+        "radio_station_silent" => "The radio station goes silent.".into(),
+        "roadblock_overrun" => format!("A roadblock is overrun after {} hours.", s.n("held_hours").unwrap_or(0)),
+        "refuge_named" => format!("The broadcasts name {} as a refuge.", name()),
+        "refuge_fell" => {
+            format!("{} falls with {} still inside.", name(), many(s.n("n_inside").unwrap_or(0), "person", "people"))
+        }
+        "refuge_closed" => format!("{} closes as a refuge.", name()),
+        "refuge_toll" => format!(
+            "Of the {} who came to {}, {} died and {} survived.",
+            s.n("came")?,
+            name(),
+            s.n("dead")?,
+            s.n("alive")?
+        ),
+        "horde_siege" => format!("{} of the undead lay siege to {}.", s.n("n")?, name()),
+        "place_opens" => format!("After quiet days, people in {} begin to go out again.", s.s("place")),
+        "place_resumes" => format!("Most people in {} live ordinary days again.", s.s("place")),
+        "place_set_back" => format!("{} shuts its doors again: the danger is back.", s.s("place")),
+        "school_reopens" => format!("{} opens again.", bld()),
+        "enclave" => format!("{a} ends up in charge of {} people at {}.", s.n("size")?, bld()),
+        "raid" => {
+            let dead = s.all("killed").len();
+            let toll = if dead > 0 { format!(" {dead} killed.") } else { String::new() };
+            format!("Raiders hit {}.{toll}", bld())
+        }
+        "raid_repelled" => format!("The people at {} fight off a raid.", bld()),
+        "raid_planned" => format!("{a} plans a raid on {}.", bld()),
+        "raid_turn_back" => format!("The raid on {} turns back.", bld()),
+        "bunker" => format!("{a} climbs down into {} and closes the hatch.", bld()),
+        "harvest_start" => format!("{a} starts the combine at {}. It can be heard for miles.", bld()),
+        "screened" => format!("Screeners find signs of infection on {a} at {}. The party cannot leave.", s.s("exit")),
+        "returned" => format!("{a} comes back on foot by {}.", s.s("exit")),
+        "turned_outside" => format!("{a} turns, beyond the county line ({}).", s.s("exit")),
+        "bitten_outside" => format!("{a} is bitten on the journey beyond {}.", s.s("exit")),
+
+        // the undead
+        "bitten" => format!("{a} is bitten by {}{}.", s.biter(), s.at()),
+        // (that it carries nothing nobody knows yet)
+        "bite_clean" if !all => format!("{a} is bitten by {}{}.", s.biter(), s.at()),
+        "bite_clean" => format!("{a} is bitten by {}{}. It carries nothing.", s.biter(), s.at()),
+        "scratched" => format!("{a} is scratched on the {} by {}.", s.s("part"), s.biter()),
+        "turned" | "rose" => format!("{a} dies{} and gets back up.", s.at()),
+        // (told by "turned")
+        "death" if s.s("cause") == "turned" => return None,
+        "death" => format!("{a} dies{}: {}.", s.at(), s.s("cause")),
+        "drowned" => format!("{} drown{}.", many(s.n("n")?, "person", "people"), s.at()),
+        "breach" => {
+            let n = s.n("n_inside").unwrap_or(0);
+            if n == 0 {
+                return None;
+            }
+            format!("The undead break into {} with {} inside.", name(), many(n, "person", "people"))
+        }
+        "held_off" => format!("{} hold off {} of the undead{}.", s.names(&s.all("people")), s.n("n")?, s.at()),
+        "special_down" => format!("{} put down a {}{}.", s.names(&s.all("people")), s.s("kind"), s.at()),
+        "put_down_turning" => format!("{a} puts {b} down as they turn{}.", s.at()),
+        "went_to_turned" => format!("{a} sees {b} among the undead, and goes to them."),
+        "understands" => match (s.n("level"), s.s("via")) {
+            (Some(3), _) => format!("{a} learns where to hit them: the head, nothing else stops them."),
+            (_, "saw_turn") => format!("{a} watches someone die and get up again, and understands."),
+            _ => format!("{a} knows now to keep well clear of them."),
+        },
+        "learn_rule" => format!("{a} works out that the undead follow sound."),
+
+        // a bite and what comes of it
+        "conceal" => format!("{a} hides the bite."),
+        "confess" => format!("{a} tells {b} about the bite."),
+        "fever" => format!("A fever comes over {a}{}.", s.at()),
+        "shrugs_off" => format!("{a} tells themselves it's only a bite."),
+        "realises_bite" => format!("{a} understands what the bite means."),
+        "recognised_bite" => format!("{a} sees the fever in {b}, and knows the bite for what it is."),
+        "isolate" => format!("{a} knows what the bite means, and shuts themselves away{}.", s.at()),
+        "locked_away" if s.n("a") == s.n("b") => format!("{a} locks themselves away{}.", s.at()),
+        "locked_away" => format!("{b} locks {a} away{}.", s.at()),
+        "exiled" => format!("{b} sends {a} away because of the bite."),
+        "sat_with" => format!("{a} sits with {b}, who is burning up."),
+        "turned_back" => format!("A deputy finds the bite on {a} at the roadblock."),
+        "amputation" => format!("{a} takes off {b}'s {} to stop the bite.", s.s("part")),
+        "treated" => format!("{a} treats {b}'s wounds at {}.", bld()),
+        "wound_infected" => format!("{a}'s wound in the {} goes bad.", s.s("part")),
+        "discharged" => format!("{a} is well enough to leave {}.", bld()),
+
+        // coming and going
+        "aware" => match (s.s("how"), s.n("from").filter(|&p| p >= 0)) {
+            ("saw", _) => format!("{a} sees it happen, and knows that something is very wrong."),
+            ("heard", _) => format!("{a} hears it, and knows that something is very wrong."),
+            ("alert", _) => format!("{a} gets the emergency alert."),
+            (_, Some(p)) => format!("{a} hears from {} that something is very wrong.", f.person(p)),
+            _ => format!("{a} learns that something is very wrong."),
+        },
+        "escaped" => format!("{a} crosses the county line by {}.", s.s("exit")),
+        "walk_out" | "walked_out" => format!("{a} sets out to leave the county on foot."),
+        "turned_back_cordon" => format!("{a} reaches the county line ({}) and is turned back.", s.s("exit")),
+        "offroad" => format!("{a} turns off the jammed road and drives across the fields."),
+        "abandon_car" => format!("{a} leaves the car and goes on foot."),
+        "out_of_fuel" => format!("{a}'s car runs out of fuel."),
+        "crash" => format!("Two cars collide{}.", s.at()),
+        "boat" => format!("{a} takes a boat across the lake."),
+        "drive" => {
+            let with = s.n("n").unwrap_or(1) - 1;
+            let with = if with > 0 { format!(" with {}", many(with, "other", "others")) } else { String::new() };
+            let to = s.n("to").map_or("for the county line".into(), |b| format!("to {}", f.building(b)));
+            format!("{a} drives {to}{with}.")
+        }
+        "reached_refuge" => format!("{a} reaches {}, where the broadcast said to go.", bld()),
+        "stranded" => format!("{a} is stranded{}.", s.at()),
+        "left_behind" => format!("{a} leaves {b} behind: too slow."),
+        "waited_for" => format!("{a} waits for {b}, who can't keep up."),
+        "help" => format!("{a} gathers {} and leads them out of {}.", s.names(&s.all("people")), bld()),
+        "led_out" => format!("{a} leads {b} out."),
+        "band_safe" => format!("{a} gets {} people to safety at {}.", s.n("n")?, bld()),
+        "broke_away" => format!("{a} breaks out through the undead{}.", s.at()),
+        "decoy" => format!("{a} drives at the horde with the horn down, to lead it away."),
+        "no_way" => format!("{a} finds no way through."),
+        "radio_help" => format!("{a} calls for help on the radio from {}.", bld()),
+        "fetch_child" => format!("{a} sets out to fetch {}.", s.p("child")),
+        "found_child" => format!("{a} finds {b}."),
+        "waits_for_carer" | "child_waiting" => return None,
+        "comes_along" => format!("{a} goes along with {}.", s.p("by")),
+
+        // at the door
+        "took_in" if s.n("a").is_none() => format!("{b} is taken in at {}.", bld()),
+        "took_in" => format!("{a} takes {b} in at {}.", bld()),
+        "refused" => format!("{a} turns {b} away from {}.", bld()),
+        "turned_from_door" => format!("The undead keep {a} from the door of {}.", bld()),
+        "warned_off" => format!("{a} warns {b} off from {}.", bld()),
+        "shot_stranger" => format!("{a} shoots at {b} from {}: {}.", bld(), shot(s.s("outcome"))),
+        "mistaken" => format!("{a} takes {b} for one of the undead and fires: {}.", shot(s.s("outcome"))),
+        "sniped" => return None,
+
+        // a group and its people
+        "group_formed" => {
+            let n = s.all("members").len() as i64;
+            if n < 3 || s.s("kind") == "family" {
+                return None;
+            }
+            format!("{a} leads a group of {n}.")
+        }
+        "new_leader" => match (s.n("old"), s.s("why")) {
+            (Some(o), "died") => format!("{a} takes charge: {} is dead.", f.person(o)),
+            (Some(o), "left") => format!("{a} takes the lead from {}.", f.person(o)),
+            _ => format!("{a} takes charge."),
+        },
+        "group_leave" => format!("{a} leaves the group."),
+        "rations" => format!("{a} puts everyone at {} on rations.", bld()),
+        "stole_food" => format!("{a} takes food from the stores at {}.", bld()),
+        "cast_out" => {
+            let who = s.all("people");
+            let who = if who.is_empty() { a.clone() } else { s.names(&who) };
+            format!("{b} throws {who} out of {}.", bld())
+        }
+        "split" => format!("{a} breaks with {b} and leaves with others."),
+        "challenge" => format!("{a} challenges {b} for the lead."),
+        "succession" => format!("{a} takes over from {}.", s.p("old")),
+        "vote" => format!("The group at {} votes.", bld()),
+        "rules" => format!("{a} sets rules: no talking after dark, lamps out."),
+        "breakdown" => match s.s("how") {
+            "scream" => format!("{a} can't take any more, and starts screaming."),
+            "walk_off" => format!("{a} can't take any more, and walks out alone."),
+            "binge" => format!("{a} breaks into the stores in the night."),
+            _ => format!("{a} breaks down."),
+        },
+        "brawl" => format!("{a} and {b} come to blows{}.", s.at()),
+        "talked_down" => format!("{a} talks {b} down."),
+        "shelves_empty" => format!("The shelves are bare{}.", s.at()),
+
+        // the heart
+        "grief" => {
+            let dear = if s.yes("partner") { ", their partner" } else { "" };
+            match s.n("heard").filter(|&p| p >= 0) {
+                Some(by) => format!("{a} hears from {} that {b}{dear} is dead.", f.person(by)),
+                None => format!("{a} loses {b}{dear}."),
+            }
+        }
+        "guilt" => format!("{a} can't forgive themselves over {b}."),
+        "bond" => format!("{a} and {b} have become close."),
+        "bond_broken" => format!("{a} no longer trusts {b}."),
+        "together" => format!("{a} and {b} are together now."),
+        "with_partner" => format!("{a} goes to be with {b}."),
+        "breakup" => format!("{a} and {b} have parted."),
+
+        // ordinary days
+        "home_again" => format!("{} {} home again.", crowd(), are()),
+        "back_to_work" => format!("{} {} back to work at {}.", crowd(), go(), bld()),
+        "back_to_school" => format!("{} {} back to school.", crowd(), go()),
+        "set_back" => format!("{} {} indoors again: the danger is back.", crowd(), if one { "stays" } else { "stay" }),
+        "scavenged" if s.s("source") == "well" => format!("{a} fills jugs at the well by {}.", bld()),
+        "scavenged" => {
+            let got: Vec<&str> =
+                ["food", "water", "meds", "ammo"].into_iter().filter(|k| s.n(k).is_some_and(|n| n > 0)).collect();
+            if got.is_empty() {
+                return None;
+            }
+            format!("{a} takes {} from {}.", got.join(" and ").replace("meds", "medicine"), bld())
+        }
+        "decide" => format!("{a} decides to {}.", choice(s.s("pick"))?),
+        k if all => format!("[{k}] {}", e.says),
+        _ => return None,
+    };
+    Some(upper(&text))
+}
+
+fn shot(outcome: &str) -> &'static str {
+    match outcome {
+        "dead" => "dead",
+        "down" => "badly hurt",
+        "maimed" => "a limb shattered",
+        "hit" => "wounded",
+        _ => "missed",
+    }
+}
+
+/// A choice (`decide::action_name`) as what someone decides to do.
+fn choice(pick: &str) -> Option<&'static str> {
+    Some(match pick {
+        "stay" => "stay where they are",
+        "fortify" => "bar the doors",
+        "reunite" => "find their family",
+        "evacuate" => "leave the county",
+        "flee" => "run",
+        "fight" => "fight",
+        "hide" => "hide",
+        "scavenge" | "forage" => "look for supplies",
+        "seek_medical" => "get medical help",
+        "seek_safe" => "look for somewhere safe",
+        "go_rural" => "head for the country",
+        "help" => "help the others out",
+        "join" => "join others",
+        "offroad" => "leave the road",
+        "abandon_car" => "leave the car",
+        "conceal" => "hide the bite",
+        "confess" => "tell of the bite",
+        "isolate" => "shut themselves away",
+        "leave_group" => "go their own way",
+        "raid" => "raid others",
+        "treat" => "treat the wounded",
+        "rescue" => "go to someone's rescue",
+        "lure" => "draw the undead away",
+        _ => return None,
+    })
+}
+
+/// What someone is doing now (`decide::action_name`).
+pub fn doing(action: &str) -> &'static str {
+    match action {
+        "routine" => "Going about an ordinary day",
+        "stay" => "Staying put",
+        "fortify" => "Barring the doors",
+        "reunite" => "Looking for family",
+        "evacuate" => "Trying to leave the county",
+        "flee" => "Running",
+        "fight" => "Fighting",
+        "hide" => "Hiding",
+        "freeze" => "Frozen with fear",
+        "scavenge" | "forage" => "Looking for supplies",
+        "seek_medical" => "Looking for medical help",
+        "seek_safe" => "Looking for somewhere safe",
+        "go_rural" => "Heading for the country",
+        "help" => "Helping others out",
+        "join" => "Going to join others",
+        "lure" => "Drawing the undead away",
+        "offroad" => "Driving across the fields",
+        "abandon_car" => "Leaving the car",
+        "wait_car" => "Waiting in the car",
+        "isolate" => "Shut away, bitten",
+        "conceal" => "Hiding a bite",
+        "confess" => "Telling of a bite",
+        "follow" => "Following others",
+        "leave_group" => "Going their own way",
+        "raid" => "Out on a raid",
+        "bunker" => "Down in a bunker",
+        "treat" => "Treating the wounded",
+        "harvest" => "Bringing in the harvest",
+        "guard" => "Standing guard",
+        "rescue" => "Going to someone's rescue",
+        "errand" => "On an errand",
+        "approach" => "Coming to a door",
+        _ => "",
+    }
+}

@@ -1,4 +1,5 @@
-# Phase 3E: the Godot app. An APK to install (artifact zomsim-apk).
+# Phase 3E: the Godot app. An APK to install (artifact zomsim-apk), the app for Linux, its checks
+# without a screen, pictures of a tour, and a session by touch on an Android emulator.
 name: godot
 on:
   push:
@@ -8,6 +9,50 @@ on:
 env:
   GODOT_VERSION: 4.6.3
 jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    env: {GODOT: godot}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/godot
+      - run: rustup component add clippy
+      - run: cd rust && cargo clippy --locked --release -p sim-godot -- -D warnings
+      - run: godot/tools/build.sh desktop
+      - run: godot/tools/check.sh
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri
+      - run: godot/tools/shoot.sh --tour="$PWD/tour"
+      - uses: actions/upload-artifact@v4
+        with: {name: zomsim-linux, path: godot/build/linux}
+      - uses: actions/upload-artifact@v4
+        with: {name: tour, path: tour}
+
+  emulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/godot
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - run: echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" >> "$GITHUB_ENV"
+      - run: godot/tools/build.sh emulator
+      - name: Start an emulator the size of a Pixel 7a
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | tail -1)
+          image="system-images;android-34;google_apis;x86_64"
+          yes | "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator.log 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
+            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -50 emulator.log; exit 1; }
+      - run: godot/tools/emulator.sh godot/build/android/zomsim-emulator.apk emulator
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: emulator, path: emulator}
+
   android:
     runs-on: ubuntu-latest
     steps:
@@ -16,6 +61,9 @@ jobs:
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: "17"}
       - run: echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" >> "$GITHUB_ENV"
+      # (the same throwaway key each time, or a phone would not take one build over another)
+      - uses: actions/cache@v4
+        with: {path: ~/.android/debug.keystore, key: debug-key-1}
       - run: godot/tools/build.sh android
       - run: unzip -l godot/build/android/zomsim-debug.apk | grep -E 'lib/|total'
       - uses: actions/upload-artifact@v4

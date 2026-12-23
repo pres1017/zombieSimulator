@@ -228,7 +228,7 @@ fn undead(s: &Sim, z: usize, t: i32) -> Row {
     Row { t, who: z as i32, at, x, y, s, act: 0 }
 }
 
-pub(crate) fn house_of(s: &Sim, b: usize) -> u8 {
+pub fn house_of(s: &Sim, b: usize) -> u8 {
     u8::from(s.util.b_power.data[b]) * house::POWER
         + u8::from(s.b_breached.data[b]) * house::BREACHED
         + u8::from(s.b_gen_on.data[b]) * house::GENERATOR

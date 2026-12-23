@@ -1,0 +1,126 @@
+class_name Card
+extends PanelContainer
+## Who or what was touched: what the engine's side tells of it (sim-host `card`), as text with
+## links to others. Asked again while the run goes on.
+
+signal closed
+signal followed(on: bool)
+signal wanted(kind: int, id: int)
+
+## As SimHost.at numbers them.
+const KINDS: Array[String] = ["person", "undead", "car", "building", "town"]
+
+var sim: SimHost
+var kind := -1
+var id := -1
+var shown := {}
+
+var _asked := -1
+var _title := Look.label("", 19)
+var _sub := Look.label("", 13, Look.FAINT)
+var _text := RichTextLabel.new()
+var _follow: Button
+
+
+func _init(host: SimHost) -> void:
+	sim = host
+	visible = false
+
+
+func _ready() -> void:
+	var all := VBoxContainer.new()
+	add_child(all)
+	var head := HBoxContainer.new()
+	all.add_child(head)
+	var names := VBoxContainer.new()
+	names.size_flags_horizontal = SIZE_EXPAND_FILL
+	head.add_child(names)
+	for l: Label in [_title, _sub]:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		names.add_child(l)
+	_follow = Look.button("Follow", func() -> void: followed.emit(_follow.button_pressed))
+	_follow.toggle_mode = true
+	_follow.size_flags_vertical = SIZE_SHRINK_BEGIN
+	head.add_child(_follow)
+	var close := Look.button("X", close_card)
+	close.size_flags_vertical = SIZE_SHRINK_BEGIN
+	head.add_child(close)
+	_text.bbcode_enabled = true
+	_text.size_flags_vertical = SIZE_EXPAND_FILL
+	_text.scroll_active = true
+	_text.meta_underlined = false
+	_text.meta_clicked.connect(_link)
+	all.add_child(_text)
+
+
+func open(what: int, which: int) -> void:
+	if what != kind or which != id:
+		_text.scroll_to_line(0)
+	kind = what
+	id = which
+	ask()
+
+
+func ask() -> void:
+	if kind >= 0:
+		_asked = sim.ask(JSON.stringify({"do": KINDS[kind], "id": id}))
+
+
+func close_card() -> void:
+	kind = -1
+	visible = false
+	closed.emit()
+
+
+func set_following(on: bool) -> void:
+	_follow.set_pressed_no_signal(on)
+
+
+## Whether the answer was this card's.
+func take(number: int, json: String) -> bool:
+	if number != _asked or kind < 0:
+		return false
+	shown = JSON.parse_string(json)
+	visible = true
+	if shown.has("error"):
+		_title.text = "Nothing to tell"
+		_sub.text = shown.error
+		_text.text = ""
+		return true
+	_title.text = shown.title
+	_sub.text = shown.sub
+	_follow.visible = kind <= 1
+	var at := _text.get_v_scroll_bar().value
+	_text.text = _written()
+	_text.get_v_scroll_bar().set_value.call_deferred(at)
+	return true
+
+
+func _written() -> String:
+	var t := PackedStringArray()
+	for l: Array in shown.lines:
+		t.append("[color=#a9a493]%s[/color]  %s" % [l[0], Look.plain(l[1])])
+	if not shown.people.is_empty():
+		t.append("\n[b]People[/b]")
+		for p: Dictionary in shown.people:
+			var tie: String = p.get("tie", "")
+			var note: String = p.get("note", "")
+			t.append("[url=%s:%d][color=%s]%s[/color][/url]%s%s" % [p.kind, p.id, Look.LINK, Look.plain(p.name),
+					", " + tie if tie != "" else "", "  [color=#a9a493]%s[/color]" % Look.plain(note) if note != "" else ""])
+	if not shown.events.is_empty():
+		t.append("\n[b]What happened[/b]  [color=#a9a493]newest first[/color]")
+		var last := ""
+		for k in range(shown.events.size() - 1, -1, -1):
+			var e: Dictionary = shown.events[k]
+			if e.clock != last:
+				t.append("[color=#a9a493]%s[/color]" % e.clock)
+				last = e.clock
+			t.append(("[b]%s[/b]" if e.big else "%s") % Look.plain(e.text))
+		if shown.get("more", 0) > 0:
+			t.append("[color=#a9a493]and %d earlier[/color]" % shown.more)
+	return "\n".join(t)
+
+
+func _link(meta: Variant) -> void:
+	var p := str(meta).split(":")
+	wanted.emit(KINDS.find(p[0]), int(p[1]))

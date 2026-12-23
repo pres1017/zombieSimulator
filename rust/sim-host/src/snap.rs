@@ -1,0 +1,182 @@
+//! How everyone stands after a tick, copied out for the screen: whole, so that any may be left
+//! out, and in plain columns, so that a copy costs next to nothing.
+
+use sim_core::history::record::state;
+use sim_core::observe::{Census, Lens, Observer, Update, CRAWLS};
+use sim_core::tick::Run;
+
+use crate::map::Map;
+
+/// People or the undead, by number.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Figures {
+    pub x: Vec<f32>,
+    pub y: Vec<f32>,
+    /// A building, -1 outdoors, or -2 - the vehicle.
+    pub at: Vec<i32>,
+    /// `sim_core::history::record::state` and `observe::CRAWLS`.
+    pub s: Vec<u8>,
+}
+
+impl Figures {
+    fn put(&mut self, k: usize, (x, y): (f32, f32), at: i32, s: u8) {
+        if k >= self.x.len() {
+            self.x.resize(k + 1, 0.0);
+            self.y.resize(k + 1, 0.0);
+            self.at.resize(k + 1, -1);
+            self.s.resize(k + 1, state::DEAD);
+        }
+        (self.x[k], self.y[k], self.at[k], self.s[k]) = (x, y, at, s);
+    }
+
+    fn copy(&mut self, o: &Figures) {
+        self.x.clone_from(&o.x);
+        self.y.clone_from(&o.y);
+        self.at.clone_from(&o.at);
+        self.s.clone_from(&o.s);
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cars {
+    pub x: Vec<f32>,
+    pub y: Vec<f32>,
+    /// 0 parked, 1 moving, 2 stuck, 3 off the road, 4 abandoned.
+    pub s: Vec<i8>,
+    /// 0 a car, 1 a pickup, 2 a truck.
+    pub kind: Vec<i8>,
+    /// The building it is parked at, or -1.
+    pub b: Vec<i32>,
+}
+
+/// The state of the county at the start of `tick`.
+#[derive(Debug, Clone, Default)]
+pub struct Snap {
+    pub tick: i64,
+    /// Minutes since midnight of day 0.
+    pub minute: f64,
+    pub census: Census,
+    pub people: Figures,
+    /// `s` has DEAD for those that are no more.
+    pub undead: Figures,
+    /// Whom each of the undead was, or -1.
+    pub was: Vec<i32>,
+    pub cars: Cars,
+    /// Four bytes a building: how it is (`record::house`), the living, the undead in it, the
+    /// undead at its doors (255: that many or more).
+    pub houses: Vec<u8>,
+    /// How each town fares: 0 ordinary life, 1 the outbreak is known, 2 recovering.
+    pub towns: Vec<u8>,
+}
+
+/// Follows a run and keeps its state as a [`Snap`] has it.
+pub struct Eyes {
+    observer: Observer,
+    now: Snap,
+}
+
+impl Eyes {
+    pub fn new(run: &Run, map: &Map) -> Eyes {
+        let lens = Lens { events: Some(sim_core::observe::Weight::Life), ..Lens::default() };
+        let mut e = Eyes { observer: Observer::new(run, lens), now: Snap::default() };
+        e.now.houses = vec![0; map.houses.len() * 4];
+        e.now.towns = vec![0; map.towns.len()];
+        e.look(run);
+        e
+    }
+
+    /// After every tick, before the run is saved. What happened in it is in the answer.
+    pub fn look(&mut self, run: &Run) -> Update {
+        self.observer.note(run);
+        let u = self.observer.look(run);
+        let s = run.sim();
+        let n = &mut self.now;
+        (n.tick, n.minute, n.census) = (u.tick, run.minute(), u.census);
+        for f in &u.people {
+            n.people.put(f.who as usize, (f.x, f.y), f.at, f.s);
+        }
+        for f in &u.undead {
+            n.undead.put(f.who as usize, (f.x, f.y), f.at, f.s);
+        }
+        for &z in &u.undead_left {
+            n.undead.s[z as usize] |= state::DEAD;
+        }
+        let some = |k: i32| k.clamp(0, 255) as u8;
+        for h in &u.houses {
+            let b = h.b as usize * 4;
+            n.houses[b..b + 4].copy_from_slice(&[h.s, some(h.living), some(h.undead), some(h.pressing)]);
+        }
+        let z = &s.Z;
+        n.was.extend_from_slice(&z.person.data[n.was.len().min(z.n as usize)..z.n as usize]);
+        let v = &s.V;
+        n.cars.x.clone_from(&v.x.data);
+        n.cars.y.clone_from(&v.y.data);
+        n.cars.s.clone_from(&v.state.data);
+        n.cars.b.clone_from(&v.b.data);
+        if n.cars.kind.len() != v.kind.data.len() {
+            n.cars.kind.clone_from(&v.kind.data);
+        }
+        self.moods(run);
+        u
+    }
+
+    /// What most of those at home in each town make of things.
+    fn moods(&mut self, run: &Run) {
+        let s = run.sim();
+        let mut of = vec![[0u32; 3]; self.now.towns.len()];
+        for (p, &how) in self.now.people.s.iter().enumerate() {
+            if how & (state::DEAD | state::GONE) != 0 {
+                continue;
+            }
+            let Ok(home) = usize::try_from(s.H.home.data[p]) else { continue };
+            let Some(t) = usize::try_from(s.world.b.town.data[home]).ok().and_then(|t| of.get_mut(t)) else {
+                continue;
+            };
+            let how = match () {
+                _ if how & state::RECOVERED != 0 => 2,
+                _ if how & state::AWARE != 0 => 1,
+                _ => 0,
+            };
+            t[how] += 1;
+        }
+        for (t, n) in self.now.towns.iter_mut().zip(of) {
+            // (the first who know do not make it an outbreak for a town)
+            *t = match n {
+                [_, known, back] if back > known => 2,
+                [calm, known, _] if known * 4 > calm => 1,
+                _ => 0,
+            };
+        }
+    }
+
+    /// A copy for the screen, into an old one if there is one to spare.
+    pub fn copy(&self, into: Option<Snap>) -> Snap {
+        let mut c = into.unwrap_or_default();
+        let n = &self.now;
+        (c.tick, c.minute, c.census) = (n.tick, n.minute, n.census);
+        c.people.copy(&n.people);
+        c.undead.copy(&n.undead);
+        c.was.clone_from(&n.was);
+        c.cars.x.clone_from(&n.cars.x);
+        c.cars.y.clone_from(&n.cars.y);
+        c.cars.s.clone_from(&n.cars.s);
+        c.cars.b.clone_from(&n.cars.b);
+        c.cars.kind.clone_from(&n.cars.kind);
+        c.houses.clone_from(&n.houses);
+        c.towns.clone_from(&n.towns);
+        c
+    }
+}
+
+/// What the player may see of how someone is: a bite only once they know of it themselves.
+pub fn shown(s: u8, dev: bool) -> u8 {
+    if dev || s & state::KNOWS_BITTEN != 0 {
+        s
+    } else {
+        s & !state::INFECTED
+    }
+}
+
+pub fn crawls(s: u8) -> bool {
+    s & CRAWLS != 0
+}

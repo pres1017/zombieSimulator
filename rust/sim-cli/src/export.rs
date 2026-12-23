@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 use sim_core::fixture::Array;
+use sim_core::history::facts::{DEATHS, JOBS};
 use sim_core::history::record::{house, state, CELL_M, OUT};
 use sim_core::npz::{self, Item};
 use sim_core::observe::{Figure, Lens, Observer, Player, Update, CRAWLS};
@@ -32,41 +33,6 @@ const GRAIN: f32 = 3.0;
 /// Sounds heard this far away are drawn, m.
 const LOUD: f32 = 300.0;
 
-const JOBS: [&str; 22] = [
-    "unemployed",
-    "retired",
-    "student",
-    "nurse",
-    "doctor",
-    "sheriff's deputy",
-    "truck driver",
-    "farmer",
-    "teacher",
-    "store clerk",
-    "mechanic",
-    "factory worker",
-    "office worker",
-    "gun shop owner",
-    "pharmacist",
-    "warehouse worker",
-    "radio host",
-    "cook",
-    "firefighter",
-    "hospital orderly",
-    "caregiver",
-    "water plant operator",
-];
-const DEATHS: [&str; 9] = [
-    "alive",
-    "turned",
-    "killed by the undead",
-    "starved",
-    "dehydration",
-    "infected wound",
-    "untreated illness",
-    "car crash",
-    "killed by the living",
-];
 const SKILLS: [&str; 10] =
     ["nerve", "fitness", "firearm", "melee", "medical", "driving", "farming", "mechanic", "leadership", "survival"];
 
