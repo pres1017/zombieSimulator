@@ -1036,7 +1036,7 @@ fn wounds(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally) 
     Ok(())
 }
 
-fn is_medic(r: &Run, q: usize) -> bool {
+pub(crate) fn is_medic(r: &Run, q: usize) -> bool {
     let h = &r.snap.sim.H;
     h.medical.data[q] >= 6.0 && h.aware.data[q] && h.alive.data[q] && inside(r, q)
 }

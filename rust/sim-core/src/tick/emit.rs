@@ -739,13 +739,28 @@ pub(crate) fn make_aware_src(r: &mut Run, i: usize, src: Src, g: Option<&mut cra
 /// C4a: "family" is the typed ties (`sim.ties`: partners, parents and children, guardians and
 /// wards, grandparents, siblings), not the address: unrelated housemates are not family. On a
 /// start without ties (older or Python-made) kinship is unknown and the household stands in, as
-/// in the engine. Only those who could hear it from them are told: awake, on the same floor. A
-/// sleeper upstairs or a relative across the building is not told by being family; already-aware
-/// kin there join the group. Those told learn that something is wrong, and the official word only
-/// if the one telling them has it.
+/// in the engine. Only those who could hear it from them are told: awake, on the same floor; and in
+/// their own home, everyone, woken if need be (nobody drives out of the county with one child and
+/// rings the wife they left asleep upstairs from the road). Elsewhere a relative across the
+/// building is not told by being family; already-aware kin there join the group. Those told learn
+/// that something is wrong, and the official word only if the one telling them has it.
 pub(crate) fn family_group(r: &mut Run, i: usize, src: Src) {
     let tick = r.snap.sim.tick;
     let kin = perceive::family_of(r, i);
+    // relatives here who already gathered (they learned a few minutes earlier): the same family
+    let gathered = {
+        let h = &r.snap.sim.H;
+        let groups = &r.snap.sim.social.groups.0;
+        kin.iter().find_map(|&m| {
+            let gid = i64::from(h.group.data[m]);
+            if gid < 0 || !h.alive.data[m] || h.b.data[m] != h.b.data[i] || h.mode.data[m] != M_INSIDE {
+                return None;
+            }
+            // (groups are kept in the order they formed)
+            let k = groups.binary_search_by_key(&gid, |x| x.0).ok()?;
+            (groups[k].1.kind == "family").then_some(k)
+        })
+    };
     let (here, leader, bi) = {
         let h = &r.snap.sim.H;
         if h.group.data[i] >= 0 || h.b.data[i] < 0 {
@@ -760,16 +775,19 @@ pub(crate) fn family_group(r: &mut Run, i: usize, src: Src) {
                     && h.b.data[m] == bi
                     && h.mode.data[m] == M_INSIDE
                     && h.group.data[m] < 0
-                    && (m == i || h.aware.data[m] || (!h.asleep.data[m] && h.floor.data[m] == fi))
+                    && (m == i
+                        || h.aware.data[m]
+                        || (!h.asleep.data[m] && h.floor.data[m] == fi)
+                        || (h.home.data[i] == bi && h.home.data[m] == bi))
             })
             .map(|m| m as i64)
             .collect();
         here.sort_unstable();
-        if here.len() < 2 {
+        if here.len() < 2 && gathered.is_none() {
             return;
         }
         let adults: Vec<i64> = here.iter().copied().filter(|&m| !h.dependent.data[m as usize]).collect();
-        if adults.is_empty() {
+        if adults.is_empty() && gathered.is_none() {
             return;
         }
         let score = |m: i64| {
@@ -779,8 +797,8 @@ pub(crate) fn family_group(r: &mut Run, i: usize, src: Src) {
                 + if h.age.data[m] >= 18 { 3.0 } else { 0.0 }
         };
         // max() keeps the first of equal keys
-        let mut leader = adults[0];
-        for &m in &adults[1..] {
+        let mut leader = adults.first().copied().unwrap_or(-1);
+        for &m in adults.iter().skip(1) {
             if score(m) > score(leader) {
                 leader = m;
             }
@@ -798,6 +816,7 @@ pub(crate) fn family_group(r: &mut Run, i: usize, src: Src) {
             // told by the one who learned: aware from now, without the direct effects
             let s = &mut r.snap.sim;
             let n = s.H.n as usize;
+            s.H.asleep.data[m] = false;
             s.H.aware.data[m] = true;
             s.H.aware_tick.data[m] = tick as i32;
             s.aware_how.get_or_insert_with(|| Nd { shape: [n], data: vec![0; n] }).data[m] = perceive::HOW_FAMILY;
@@ -806,13 +825,23 @@ pub(crate) fn family_group(r: &mut Run, i: usize, src: Src) {
             r.told.insert(m, tick);
         }
     }
-    // Social.new_group("family", leader, here, base_b) and join(..., log=False) for each
-    let gid = r.snap.sim.social.next_gid;
-    r.snap.sim.social.next_gid += 1;
-    let mut g = new_group(gid, "family", leader, bi, tick);
-    let order: Vec<i64> = std::iter::once(leader).chain(here.iter().copied().filter(|&m| m != leader)).collect();
+    // Social.new_group("family", leader, here, base_b) and join(..., log=False) for each; or into
+    // the group their family has here already
+    let (gid, leader, mut g) = match gathered {
+        Some(k) => {
+            let (gid, g) = &mut r.snap.sim.social.groups.0[k];
+            (*gid, g.leader, std::mem::take(&mut g.members))
+        }
+        None => {
+            let gid = r.snap.sim.social.next_gid;
+            r.snap.sim.social.next_gid += 1;
+            (gid, leader, vec![])
+        }
+    };
+    let first = if gathered.is_none() { Some(leader) } else { None };
+    let order: Vec<i64> = first.into_iter().chain(here.iter().copied().filter(|&m| m != leader)).collect();
     for &m in &order {
-        g.members.push(m);
+        g.push(m);
         r.snap.sim.H.group.data[m as usize] = gid as i32;
         let joined = r.snap.sim.social.joined.get_or_insert_with(|| Dict(vec![]));
         // inside a batch the index is kept in step; a lone call indexes the dict afresh
@@ -829,8 +858,17 @@ pub(crate) fn family_group(r: &mut Run, i: usize, src: Src) {
             r.snap.sim.H.action.data[m as usize] = A_FOLLOW;
         }
     }
-    let members = g.members.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(",");
-    r.snap.sim.social.groups.0.push((gid, g));
+    if let Some(k) = gathered {
+        r.snap.sim.social.groups.0[k].1.members = g;
+        for m in order {
+            r.log(Ev::new("group_join").i("g", gid).i("a", m).i("leader", leader));
+        }
+        return;
+    }
+    let mut new = new_group(gid, "family", leader, bi, tick);
+    let members = g.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(",");
+    new.members = g;
+    r.snap.sim.social.groups.0.push((gid, new));
     r.log(
         Ev::new("group_formed")
             .i("g", gid)

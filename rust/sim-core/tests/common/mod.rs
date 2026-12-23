@@ -93,7 +93,8 @@ pub fn spawn(s: &mut Snapshot, x: f32, y: f32) -> usize {
 
 /// The world as it should be after any stage: the dead are dead everywhere (no car, no group,
 /// counted nowhere); no one of the undead is left marked as in this tick's fight; nobody has
-/// fired rounds they did not have; every bite has its clock.
+/// fired rounds they did not have; every bite has its clock; nobody follows, straight or through
+/// others, someone who follows them.
 pub fn consistent(r: &Run) {
     let s = r.sim();
     let h = &s.H;
@@ -115,6 +116,7 @@ pub fn consistent(r: &Run) {
             }
             continue;
         }
+        assert!(!led_in_a_circle(s, p), "{p} follows someone who follows them");
         if h.infected.data[p] {
             assert!(
                 h.bitten_tick.data[p] >= 0 && h.turn_tick.data[p] > h.bitten_tick.data[p],
@@ -122,6 +124,21 @@ pub fn consistent(r: &Run) {
             );
         }
     }
+}
+
+pub fn led_in_a_circle(s: &sim_core::state::generated::Sim, p: usize) -> bool {
+    let tow = &s.actions.tow.data;
+    let mut q = p;
+    for _ in 0..tow.len() {
+        if tow[q] < 0 {
+            return false;
+        }
+        q = tow[q] as usize;
+        if q == p {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn resumed(r: &mut Run, native: &[u8]) -> Run {

@@ -47,7 +47,21 @@ impl Drop for Dir {
 /// Plays the small county into `d/name`: the last line it prints, all the others, and its log.
 fn play(d: &Dir, name: &str, more: &[&str]) -> (Value, Vec<String>, String) {
     let (dir, log) = (d.at(name), d.at(&format!("{name}.log")));
-    let run = ["run", &dir, "--new", "--config", "configs/small.yaml", "--ticks", TICKS, "--digest", "--log", &log];
+    let seed = "run.seed=4"; // (someone leads a band to safety early on)
+    let run = [
+        "run",
+        &dir,
+        "--new",
+        "--config",
+        "configs/small.yaml",
+        "--set",
+        seed,
+        "--ticks",
+        TICKS,
+        "--digest",
+        "--log",
+        &log,
+    ];
     let (ok, out) = zsim(&[&run, more].concat());
     assert!(ok, "{more:?}: {out}");
     let mut lines: Vec<String> = out.lines().map(String::from).collect();

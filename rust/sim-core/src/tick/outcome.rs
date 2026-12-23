@@ -20,7 +20,7 @@ use crate::rng::Generator;
 const M_INSIDE: i8 = 0;
 const M_WALK: i8 = 1;
 const M_VEHICLE: i8 = 2;
-const M_ESCAPED: i8 = 3;
+pub(crate) const M_ESCAPED: i8 = 3;
 const M_DEAD: i8 = 4;
 const V_MOVING: i8 = 1;
 const V_STUCK: i8 = 2;
@@ -143,20 +143,24 @@ fn household(r: &Run, p: usize) -> Vec<i64> {
     h.hh_members.get(hh as usize).cloned().unwrap_or_default()
 }
 
-/// `Sim._griefs`: who will grieve `p`, and as what, in the log's order (family, bonds by id, the
-/// partner). Family only counts those who know something is wrong.
-fn griefs(r: &Run, p: usize) -> Result<Vec<(usize, u8)>> {
-    let h = &r.snap.sim.H;
+/// `Sim._griefs`: who will grieve `p`, and as what, in the log's order (the household, relatives
+/// living elsewhere, bonds by id, the partner). All of the family counts: also those who don't
+/// know yet that anything is wrong (Python forgot them, and nobody ever told them), and a mother
+/// or a brother in another house.
+fn griefs(r: &mut Run, p: usize) -> Result<Vec<(usize, u8)>> {
     let mood = mood_on(r)?;
     let mut out = vec![];
     if mood {
-        for m in household(r, p) {
-            let m = m as usize;
-            if m != p && h.alive.data[m] && h.aware.data[m] {
-                out.push((m, G_FAMILY));
+        let mut family: Vec<usize> = household(r, p).into_iter().map(|m| m as usize).collect();
+        for m in super::perceive::family_of(r, p) {
+            if !family.contains(&m) {
+                family.push(m);
             }
         }
+        let h = &r.snap.sim.H;
+        out.extend(family.into_iter().filter(|&m| m != p && h.alive.data[m]).map(|m| (m, G_FAMILY)));
     }
+    let h = &r.snap.sim.H;
     for q in bonds_of(r, p) {
         if h.alive.data[q as usize] {
             out.push((q as usize, G_BOND));
@@ -283,11 +287,12 @@ fn sorted_insert(v: &mut Vec<i64>, x: i64) {
 
 /// `News._grieve`: `q` knows of `p`'s death now: the shock, the fear and the line in their story.
 /// `teller`: who told them (-1: they found out where it happened); None for those who were there.
-pub(crate) fn grieve(r: &mut Run, q: usize, p: usize, kinds: u8, teller: Option<i64>) -> Result<()> {
+/// `phone`: word came by phone.
+pub(crate) fn grieve(r: &mut Run, q: usize, p: usize, kinds: u8, teller: Option<i64>, phone: bool) -> Result<()> {
     knows_now(r, q, p, teller.unwrap_or(i64::from(WAS_THERE)));
     let (hq, hp) = (r.snap.sim.H.hh.data[q], r.snap.sim.H.hh.data[p]);
     if mood_on(r)? {
-        if kinds & G_FAMILY != 0 && r.snap.sim.H.aware.data[q] {
+        if kinds & G_FAMILY != 0 {
             add_shock(r, q, "grief_family", 3.0)?;
         }
         if kinds & G_BOND != 0 && hq != hp {
@@ -313,6 +318,9 @@ pub(crate) fn grieve(r: &mut Run, q: usize, p: usize, kinds: u8, teller: Option<
             let b = s.H.b.data[q];
             if b >= 0 {
                 ev = ev.i("bld", i64::from(b));
+            }
+            if phone {
+                ev = ev.raw("phone", "true".into());
             }
         }
         r.log(ev);
@@ -401,7 +409,7 @@ fn news_died(r: &mut Run, p: usize, griefs: &[(usize, u8)]) -> Result<()> {
     }
     for (q, kinds) in by_q {
         if there.binary_search(&(q as i64)).is_ok() {
-            grieve(r, q, p, kinds, None)?;
+            grieve(r, q, p, kinds, None, false)?;
         } else {
             let pend = &mut r.snap.sim.news.pending.0;
             let k = match pend.iter().position(|(x, _)| *x == q as i64) {

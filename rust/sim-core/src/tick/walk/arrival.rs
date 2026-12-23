@@ -113,7 +113,9 @@ fn gate(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, k: usize) -> Re
             .f("skill", round1(skill)),
     );
     if ok {
-        decide::join_group(r, w, gid, i)?;
+        for q in super::brought(r, w, i).into_iter().chain([i]) {
+            decide::join_group(r, w, gid, q)?;
+        }
         // their partner, at the gate with them, comes in too
         let together = r.cfg.b_opt("mood.enabled", true)? && r.cfg.b_opt("mood.together", false)?;
         let q = if together { r.snap.sim.mood.partner.data[i] } else { -1 };
@@ -164,6 +166,13 @@ pub(super) fn effects(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b
                 return Ok(false); // under the saw
             }
             loot(r, w, g, p, b as usize, true)?;
+            // nobody there to treat them, and what medicine there was they have now: no use coming
+            // back soon (one pharmacy was visited ten times in a morning, six packs each time)
+            let staffed = (0..r.snap.sim.H.n as usize)
+                .any(|q| q != p && r.snap.sim.H.b.data[q] == b && crate::tick::needs::is_medic(r, q));
+            if !staffed && r.snap.sim.last_treated.data[p] != r.snap.sim.tick as i32 {
+                mark_bare(r, w, p, b as usize, decide::CARE);
+            }
         }
         A_RAID => {
             if let Some(gr) = decide::group_of(r, w, p).filter(|gr| gr.kind == "raid") {
@@ -493,6 +502,8 @@ fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i3
                 _ => decide::MEDS,
             };
             mark_bare(r, w, p, b as usize, kind);
+        } else if what == "food" && got < SCRAP {
+            mark_dry(r, w, p, b as usize); // (no room for any of it)
         }
         let min_haul = r.cfg.f_opt("humans.run_min_haul", 0.0)?;
         let (short, stops) = {
@@ -534,7 +545,7 @@ fn errand_arrived(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b: i3
             (e.got, alive.and_then(|x| x.about))
         };
         say_what_was_bare(r, w, p, k);
-        close_errand(r, p, if got > 0.0 || what == "scout" { "back" } else { "empty" })?;
+        close_errand(r, p, if got >= SCRAP || what == "scout" { "back" } else { "empty" })?;
         // whoever a scout found and brought home is one of them now
         let gid = i64::from(r.snap.sim.H.group.data[p]);
         if let Some(q) = brought.filter(|&q| gid >= 0 && crate::tick::rule::at(r, q as usize, base)) {

@@ -795,6 +795,28 @@ fn host(r: &Run, w: &World, b: i32, p: usize) -> Option<usize> {
     Some(best)
 }
 
+/// How far off the rest of a family may still be when the first of them knocks (they ran for it).
+const COMING_M: f64 = 150.0;
+
+/// The family (or whoever has become it) that comes to a door with `p`: led there by them, out of
+/// the same car, or close behind. They are asked once and taken in together, or not at all.
+pub(super) fn brought(r: &Run, w: &World, p: usize) -> Vec<usize> {
+    let s = &r.snap.sim;
+    let h = &s.H;
+    let gid = i64::from(h.group.data[p]);
+    let Some(gr) = w.gix.get(&gid).map(|&k| &s.social.groups.0[k].1).filter(|gr| gr.kind == "family") else {
+        return vec![];
+    };
+    let near = |q: usize| {
+        let d = (ftf(h.x.data[q]) - ftf(h.x.data[p])).hypot(ftf(h.y.data[q]) - ftf(h.y.data[p]));
+        s.actions.tow.data[q] == p as i32 || (h.mode.data[q] == M_WALK && d <= COMING_M)
+    };
+    let mut out: Vec<usize> =
+        gr.members.iter().map(|&q| q as usize).filter(|&q| q != p && h.alive.data[q] && near(q)).collect();
+    out.sort_unstable();
+    out
+}
+
 /// `Sim._admit`: does the host let them in? A day's refusal stands.
 fn admit(r: &mut Run, w: &mut World, g: &mut Generator, host: usize, p: usize, b: i32, t: &mut Tally) -> Result<bool> {
     let tick = r.snap.sim.tick;
@@ -804,6 +826,7 @@ fn admit(r: &mut Run, w: &mut World, g: &mut Generator, host: usize, p: usize, b
         return Ok(false);
     }
     let tr = decide::trust(r, w, host, p)?;
+    let family = brought(r, w, p);
     let (p_ok, knows_bite) = {
         let s = &r.snap.sim;
         let h = &s.H;
@@ -815,7 +838,7 @@ fn admit(r: &mut Run, w: &mut World, g: &mut Generator, host: usize, p: usize, b
         let food_ok = ftf(s.world.b.food.data[b as usize]) / f64::from((s.b_occ.data[b as usize] + 1).max(1)) > 10.0;
         let mut p_ok =
             0.15 + comp / 12.0 + (tr - 3.0) / 10.0 + (skill - 5.0) / 20.0 + if food_ok { 0.15 } else { -0.2 };
-        if h.age.data[p] < 13 {
+        if h.age.data[p] < 13 || family.iter().any(|&q| h.age.data[q] < 13) {
             p_ok += 0.5; // a child at the door
         }
         (p_ok, h.infected.data[p] && h.knows_bitten.data[p])
@@ -827,10 +850,12 @@ fn admit(r: &mut Run, w: &mut World, g: &mut Generator, host: usize, p: usize, b
     let ok = g.random() < p_ok;
     let s = &mut r.snap.sim;
     if !ok {
-        let key = (host as i64, p as i64);
-        match s._host_refused.0.iter_mut().find(|(k, _)| *k == key) {
-            Some(x) => x.1 = tick,
-            None => s._host_refused.0.push((key, tick)),
+        for &q in std::iter::once(&p).chain(&family) {
+            let key = (host as i64, q as i64);
+            match s._host_refused.0.iter_mut().find(|(k, _)| *k == key) {
+                Some(x) => x.1 = tick,
+                None => s._host_refused.0.push((key, tick)),
+            }
         }
     }
     r.log(Ev::new(if ok { "took_in" } else { "refused" }).i("a", host as i64).i("b", p as i64).i("bld", i64::from(b)));
@@ -839,14 +864,19 @@ fn admit(r: &mut Run, w: &mut World, g: &mut Generator, host: usize, p: usize, b
         owe(r, p, host, "took me in");
         super::undead::trust_adjust(r, host as i64, p as i64, 0.5, "took them in")?;
         t.took_in += 1;
-        // the guest joins the household's group (a new one if they have none)
+        // the guest joins the household's group (a new one if they have none), and so do the people
+        // they brought (in Python only whoever knocked: a father taken in with his daughters was in
+        // the hosts' group, and the girls, 13 and 9, were left to themselves)
         let hg = r.snap.sim.H.group.data[host];
-        if hg >= 0 {
-            decide::join_group(r, w, i64::from(hg), p)?;
+        let gid = if hg >= 0 {
+            i64::from(hg)
         } else {
             let home: Vec<usize> = people_in(r, w, b).into_iter().filter(|&q| r.snap.sim.H.home.data[q] == b).collect();
-            let gid = decide::form_group(r, w, "family", host, &home, i64::from(b))?;
-            decide::join_group(r, w, gid, p)?;
+            decide::form_group(r, w, "family", host, &home, i64::from(b))?
+        };
+        // (whoever led them last: the children don't get a leader of their own for a moment)
+        for q in family.into_iter().chain([p]) {
+            decide::join_group(r, w, gid, q)?;
         }
     } else {
         w.shun.entry(p as i64).or_default().insert(i64::from(b), FOR_GOOD);
