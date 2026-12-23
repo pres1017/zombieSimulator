@@ -116,7 +116,7 @@ These are all from seed 1. I haven't repeated the finished engine on other seeds
 | A family let in one at a time, the rest left outside                    | 744        | 127       |
 | The same, with a child under 16 leading them                            | 130        | 10        |
 | Set out five or more times running for a door the undead kept them from | 78         | 4         |
-| Phoned with bad news by someone in the same house                       | 2,982      | 177       |
+| At home, but first heard of the outbreak by phone from a housemate                       | 2,982      | 177       |
 | Families who left the county without waking or telling someone          | 220 of 466 | 97 of 511 |
 | On foot for 24 hours or more without a break                            | 59         | 15        |
 
