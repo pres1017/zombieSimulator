@@ -27,6 +27,10 @@ func run() -> void:
 		await opened()
 		main.quit()
 		return
+	if Main.arg("staged") != "":
+		await staged()
+		main.quit()
+		return
 	for l in Main.arg("look", "6:7:10").split(","):
 		var p := l.split(":")
 		var place := main.world.size * Vector2(0.5, -0.5)
@@ -125,6 +129,28 @@ func opened() -> void:
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(_dir.path_join("open_%s.png" % l.replace(":", "_")))
 		print("SCENE open ", l, " building ", b, " ", t.counts, " ", main.sim.stage_inside_cost())
+
+
+## Staged scenes, a picture of the end of each step: --staged=0,1,...
+func staged() -> void:
+	var m := main as TownMain
+	for l in Main.arg("staged").split(","):
+		var k := int(l)
+		m.play_scene(k)
+		if m._staged.is_empty():
+			print("SCENE staged ", k, " none")
+			continue
+		print("SCENE staged ", k, " building ", m._staged.b, " steps ", m._staged.steps)
+		var last := false
+		while not last:
+			await until(func() -> bool: return m._next < 0.4, 60.0)
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(_dir.path_join("staged_%d_%d.png" % [k, m._staged.step]))
+			print("SCENE staged ", k, " step ", m._staged.step, " ", (m.world as Town).counts)
+			last = m._staged.step + 1 >= m._staged.steps
+			var was: int = m._staged.step
+			await until(func() -> bool: return m._staged.step != was or last, 30.0)
+	m.end_scene()
 
 
 ## The nth in view who is on the way somewhere on foot, once somebody is: the run plays for that.

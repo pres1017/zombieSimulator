@@ -16,6 +16,11 @@ var _wait := -1.0
 var _tick := -1
 ## The floor chosen to be seen.
 var _floor := 0
+## The staged scene that is shown instead of the run: its step as the engine's side tells it, which one,
+## and s until the next step.
+var _staged := {}
+var _scene := 0
+var _next := 0.0
 ## Ticks may come faster than people can walk: when that stops, they still walk to where they are, s.
 var _settling := 0.0
 
@@ -52,8 +57,25 @@ func make_names() -> Names:
 	return TownNames.new()
 
 
+func make_menu() -> Menu:
+	var m := TownMenu.new(sim)
+	m.place.connect(func(b: int) -> void:
+		menu.visible = false
+		show_one(3, b))
+	m.scene.connect(func(k: int) -> void:
+		menu.visible = false
+		play_scene(k))
+	return m
+
+
 func make_hud() -> Hud:
 	var h := TownHud.new(sim)
+	h.floor_wanted.connect(func(by: int) -> void:
+		var t := world as Town
+		if hud.card.kind == 3 or not _staged.is_empty():
+			_floor = clampi(t.floor_ + by, 0, t.floors - 1))
+	h.scene_again.connect(func() -> void: play_scene(_scene))
+	h.scene_over.connect(end_scene)
 	h.turned.connect(func() -> void: (rig as TownRig).turn())
 	h.slower_pressed.connect(func() -> void: set_speed(maxi(speed - 1, 0)))
 	h.speed_pressed.connect(func() -> void:
@@ -73,6 +95,8 @@ func make_hud() -> Hud:
 ## A tick is five minutes and at the slowest takes most of a minute to be shown. So to pause is to
 ## stand still in the middle of one, and to go on, at whatever pace, goes on from there.
 func set_playing(on: bool) -> void:
+	if on:
+		end_scene()
 	var pace: float = speeds[speed][0]
 	playing = on
 	sim.pause()
@@ -105,7 +129,9 @@ func _process(delta: float) -> void:
 		_stale = true
 	elif world != null and not (world as Town).settled():
 		_stale = true
-	if world != null:
+	if world != null and not _staged.is_empty():
+		_act(delta)
+	elif world != null:
 		_open_up()
 	super(delta)
 
@@ -121,13 +147,81 @@ func _open_up() -> void:
 			b = hud.card.id
 			floor_wanted = _floor
 		elif kind == 0 or kind == 1:
-			var at := sim.stage_place(kind, hud.card.id)
-			if is_finite(at.x) and at.w >= 0.0:
-				b = int(at.w)
-				floor_wanted = sim.stage_floor(kind, hud.card.id)
+			b = sim.stage_about(kind, hud.card.id)
+			floor_wanted = maxi(sim.stage_floor(kind, hud.card.id), 0) if b >= 0 else 0
 	t.open(b, floor_wanted)
 	if t.is_opening():
 		_stale = true
+	(hud as TownHud).show_floors(t.floor_ if t.opened >= 0 and kind == 3 else -1, t.floors)
+
+
+# --- staged scenes ------------------------------------------------------------
+
+## Show one of the made-up scenes (sim_host::proto::staged) in place of the run, which stands still.
+func play_scene(k: int) -> void:
+	end_scene()
+	set_playing(false)
+	hud.back()
+	var d := sim.stage_play(k)
+	if d.is_empty():
+		hud.notice("This county has no building for that scene.")
+		return
+	_staged = d
+	_scene = k
+	_floor = 0
+	_next = d.holds
+	rig.follow = Callable()
+	_show_staged()
+	var t := world as Town
+	t.held = d.hour
+	t.set_hour(0.0)
+	t.renew()
+
+
+func _show_staged() -> void:
+	(hud as TownHud).show_scene(sim.stage_scenes()[_scene], _staged.text, _staged.step + 1, _staged.steps)
+	rig.lean = hud.covered()
+	rig.go(_staged.at, _whole(_staged.b) * 0.92 * _staged.close)
+
+
+func end_scene() -> void:
+	if _staged.is_empty():
+		return
+	_staged = {}
+	sim.stage_end()
+	var t := world as Town
+	t.held = -1.0
+	t.open(-1)
+	t.renew()
+	t.set_hour(fmod(sim.minute() / 60.0, 24.0))
+	(hud as TownHud).show_scene("", "", 0, 0)
+	_stale = true
+
+
+func _act(delta: float) -> void:
+	var t := world as Town
+	t.time += delta
+	_stale = true
+	# (it begins when the roof is off)
+	t.open(_staged.b, _floor)
+	if t.is_opening() or menu.visible:
+		return
+	_next -= delta
+	if _next <= 0.0 and _staged.step + 1 < _staged.steps:
+		_staged = sim.stage_next()
+		_next = _staged.holds
+		_show_staged()
+		t.renew()
+
+
+func leave() -> void:
+	_staged = {}
+	super()
+
+
+func to_menu() -> void:
+	end_scene()
+	super()
 
 
 func drawn() -> Array:
@@ -136,7 +230,7 @@ func drawn() -> Array:
 
 func redraw() -> void:
 	var t := Time.get_ticks_usec()
-	(world as Town).lasts = _between
+	(world as Town).lasts = _between if _staged.is_empty() else float(_staged.lasts)
 	var who := sim.stage_place(hud.card.kind, hud.card.id) if rig.follow.is_valid() and hud.card.kind <= 1 else Vector4(NAN, 0, 0, 0)
 	(world as Town).watched = Vector2(who.x, who.z) if is_finite(who.x) and who.w == -1.0 else Vector2.INF
 	world.show_view(rig.view(), rig.ppm(), _share)
@@ -151,6 +245,8 @@ func redraw() -> void:
 
 
 func _tapped(place: Vector2, reach: float) -> void:
+	if not _staged.is_empty():
+		return # (nobody in it has a story to tell)
 	var r := rig as TownRig
 	var hit := Vector2i(-1, -1)
 	if r.zoom.x >= Town.FAR_FROM:
@@ -167,8 +263,10 @@ func _tapped(place: Vector2, reach: float) -> void:
 
 
 func _open_card(kind: int, id: int) -> void:
+	end_scene()
+	if hud.card.kind != kind or hud.card.id != id:
+		_floor = 0
 	super(kind, id)
-	_floor = 0
 	sim.stage_choose(kind, id)
 
 

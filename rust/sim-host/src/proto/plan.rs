@@ -429,13 +429,14 @@ impl Storey {
             }
             goals.extend(self.stairs.map(|p| (hub, p)));
             let lost = |g: &&(usize, P)| !seen[self.cell(lot, g.1)];
-            let Some(k) = goals.iter().filter(lost).map(|g| g.0).find(|&k| self.rooms[k].things.iter().any(|t| t.what.moves())) else {
-                return;
+            // (what is nearest to the door that cannot be reached is what stands before it)
+            let far = |t: &Thing, p: P| dist(t.at, p);
+            let blocks = |&(k, p): &(usize, P)| {
+                let all = self.rooms[k].things.iter().enumerate().filter(|(_, t)| t.what.moves());
+                all.min_by(|a, b| far(a.1, p).total_cmp(&far(b.1, p))).map(|(n, _)| (k, n))
             };
-            let things = &mut self.rooms[k].things;
-            if let Some(last) = things.iter().rposition(|t| t.what.moves()) {
-                things.remove(last);
-            }
+            let Some((k, n)) = goals.iter().filter(lost).find_map(blocks) else { return };
+            self.rooms[k].things.remove(n);
         }
     }
 

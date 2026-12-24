@@ -175,6 +175,8 @@ pub struct Live {
     /// Where each stands about a place of the map, found once.
     stands: RefCell<HashMap<(u32, u32, u32, u32), Stand>>,
     hits: Vec<Hit>,
+    /// The undead (true) and people who have gone in at a door since the last tick came.
+    went_in: HashSet<(bool, u32)>,
     /// The building that is open, and who is in it.
     pub inside: Indoors,
     /// The lamps of the squares that are there.
@@ -210,6 +212,7 @@ impl Live {
             paving: RefCell::default(),
             stands: RefCell::default(),
             hits: vec![],
+            went_in: HashSet::new(),
             inside: Indoors::default(),
             lamps: HashMap::new(),
             chosen: None,
@@ -233,6 +236,34 @@ impl Live {
         // where they were when last looked at)
         self.prev = if near { last } else { None };
         self.fresh = true;
+    }
+
+    /// Lets go of everybody: what is taken next has nothing to do with what was.
+    pub fn forget(&mut self) {
+        (self.now, self.prev) = (None, None);
+        for c in [&mut self.people, &mut self.undead, &mut self.drives] {
+            c.clear();
+        }
+        self.hits.clear();
+        self.chosen = None;
+        self.inside.open(&self.map, &self.land, None);
+    }
+
+    /// The building that somebody is in, comes to or has just come out of, if one sees them there: what
+    /// the engine says, or the open one while they are still between its walls.
+    pub fn about(&self, kind: Kind, id: i64) -> Option<u32> {
+        let ((x, y), at) = self.place(kind, id)?;
+        if at >= 0 {
+            return u32::try_from(at).ok();
+        }
+        let near = |b: u32, by: f32| {
+            let l = self.land.lots.get(b as usize)?;
+            let (u, v) = l.inward(x, y);
+            (u.abs() < l.w / 2.0 + by && v.abs() < l.d / 2.0 + by).then_some(b)
+        };
+        let f = if kind == Kind::Undead { &self.now.as_ref()?.undead } else { &self.now.as_ref()?.people };
+        let goes = f.at.get(usize::try_from(id).ok()?).and_then(|b| u32::try_from(*b).ok()).and_then(|b| near(b, 12.0));
+        goes.or_else(|| near(self.inside.building()?, 1.5))
     }
 
     /// Where every car stands. One keeps its place for as long as it stays.
@@ -479,6 +510,10 @@ impl Live {
             self.undead.clear();
             self.county(&now, e);
         } else {
+            if fresh {
+                self.went_in.clear();
+                self.inside.news(&now);
+            }
             self.draw_figures(Kind::Undead, &now, &prev, e, dt);
             self.draw_figures(Kind::Person, &now, &prev, e, dt);
             self.draw_inside(&now, &prev, fresh, e, dt);
@@ -787,7 +822,7 @@ impl Live {
             let there = k < was.x.len() && was.s[k] & away == 0 && was.at[k] >= -1;
             let moved = there && (was.at[k] != f.at[k] || (x, y) != (was.x[k], was.y[k]));
             let new = on.is_none();
-            if new && inside && !moved {
+            if new && inside && (!moved || self.went_in.contains(&(undead, id)) || self.inside.has(kind, id)) {
                 continue;
             }
             // (the undead get up where whoever they were went down)
@@ -922,6 +957,7 @@ impl Live {
                 m.rest = e.time + if undead { 5.0 + 24.0 * own } else { 14.0 + 40.0 * own } / b.quick();
             }
             if f.at[k] >= 0 && m.trip.is_none() && m.aim == Some((f.x[k], f.y[k], f.at[k])) {
+                self.went_in.insert((undead, m.id));
                 lost.push(m.id);
                 continue;
             }
@@ -929,10 +965,11 @@ impl Live {
                 self.stroll(m, undead, crawls(f.s[k]), b);
             }
         }
+        // (whoever has just gone in at an open building's door is in there from this frame on)
         let seen: Vec<usize> = (0..crowd.all.len())
             .filter(|&i| {
                 let m = &crowd.all[i];
-                m.gone < 0.98 && e.sees(m.at.0, m.at.1, 2.5)
+                m.gone < 0.98 && !lost.contains(&m.id) && e.sees(m.at.0, m.at.1, 2.5)
             })
             .collect();
         let keep = if seen.len() > MOST { MOST as f32 / seen.len() as f32 } else { 1.0 };
@@ -979,16 +1016,24 @@ impl Live {
             return;
         }
         let mut inside = std::mem::take(&mut self.inside);
+        let b = inside.building().map_or(-1, |b| b as i32);
         let coming = |kind: Kind, id: u32| {
             let crowd = if kind == Kind::Undead { &self.undead } else { &self.people };
-            crowd.get(id).is_some_and(|m| m.trip.as_ref().is_some_and(|t| !t.hidden))
+            // (or still about something else, before they set out for here)
+            crowd.get(id).is_some_and(|m| match &m.trip {
+                Some(t) => !t.hidden,
+                None => m.left.is_none() && m.aim.is_none_or(|a| a.2 != b),
+            })
         };
         inside.frame(now, prev, fresh, self.beat, dt, &coming);
-        let b = inside.building().map_or(-1, |b| b as i32);
         for v in inside.seen() {
             let undead = v.kind == Kind::Undead;
             let f = if undead { &now.undead } else { &now.people };
             let k = v.id as usize;
+            // (who died on the way in is still seen going)
+            if v.dead && if undead { &self.undead } else { &self.people }.find(v.id).is_some() {
+                continue;
+            }
             let who = Live::who(now, undead, v.id);
             let guest = inside.guests.iter().find(|g| !v.dead && g.kind == v.kind && g.m.id == v.id);
             let p = match (v.how, guest) {
@@ -1002,7 +1047,10 @@ impl Live {
                 _ => pick(&pose::CORPSE, who, 43),
             };
             let high = v.high + if v.dead { 0.02 } else { 0.0 };
-            self.figure(v.kind, now, v.id, v.at, v.heading, p, v.gone, e);
+            // (whoever lies is drawn in the middle of a picture whose foot is on the spot)
+            let down = if v.how == How::InBed { 0.72 } else { 0.0 };
+            let at = (v.at.0 + e.yaw.sin() * down, v.at.1 - e.yaw.cos() * down);
+            self.figure(v.kind, now, v.id, at, v.heading, p, v.gone, e);
             if let Some(y) = self.figures.len().checked_sub(FLOATS - 7) {
                 self.figures[y] = high;
             }

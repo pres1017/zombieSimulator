@@ -83,6 +83,8 @@ pub struct Indoors {
     new: bool,
     /// Somebody is still on the way to the door.
     waits: bool,
+    /// A window of a building that is the one broken there, whatever [`broken_way`] says (staged scenes).
+    pub forced: Option<(u32, usize)>,
     /// ms that the last plan took.
     pub took: f32,
 }
@@ -138,6 +140,11 @@ impl Indoors {
         self.bodies.clear();
         self.fell.clear();
         self.state = State::default();
+    }
+
+    /// Whether somebody is drawn in here.
+    pub fn has(&self, kind: Kind, id: u32) -> bool {
+        self.guests.iter().any(|g| g.kind == kind && g.m.id == id)
     }
 
     pub fn building(&self) -> Option<u32> {
@@ -213,6 +220,19 @@ impl Indoors {
         });
     }
 
+    fn broken(&self, p: &Plan, breached: bool) -> Option<usize> {
+        let forced = self.forced.filter(|f| f.0 == p.b).map(|f| f.1);
+        forced.or_else(|| broken_way(p)).filter(|_| breached)
+    }
+
+    /// There is a newer snapshot: who comes in now does so by what is broken now.
+    pub fn news(&mut self, now: &Snap) {
+        if let Some(p) = self.plan.clone() {
+            let breached = now.houses.get(p.b as usize * 4).is_some_and(|h| h & house::BREACHED != 0);
+            self.state.broken = self.broken(&p, breached);
+        }
+    }
+
     fn look(&mut self, p: &Plan, now: &Snap) {
         let b = p.b as usize;
         let n = p.storeys[self.floor].rooms.len();
@@ -226,9 +246,7 @@ impl Indoors {
             fallen: vec![],
             broken: None,
         };
-        if st.breached {
-            st.broken = broken_way(p);
-        }
+        st.broken = self.broken(p, st.breached);
         let dead = now.undead.at.iter().zip(&now.undead.s).any(|(&at, s)| at == b as i32 && s & state::DEAD == 0);
         let rooms = &p.storeys[self.floor].rooms;
         for (k, r) in self.there(p, now, Kind::Person) {
@@ -518,7 +536,7 @@ impl Indoors {
         let home = matches!(p.kind, 0..=3 | 22..=24);
         on[hub] |= !home;
         let all = !home && now.houses[p.b as usize * 4 + 1] > 0;
-        let glow = |k: f32| if home { [k, 0.80 * k, 0.52 * k] } else { [0.70 * k, 0.70 * k, 0.60 * k] };
+        let glow = |k: f32| if home { [k, 0.80 * k, 0.52 * k] } else { [0.46 * k, 0.47 * k, 0.42 * k] };
         let lit = s.rooms.iter().zip(on).filter(|x| x.1 || all);
         lit.map(|(r, on)| Lit { at: p.lot.outward(r.r.mid()), w: r.r.w(), d: r.r.d(), light: glow(if on { 1.0 } else { 0.55 }) }).collect()
     }

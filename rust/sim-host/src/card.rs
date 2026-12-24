@@ -21,8 +21,8 @@ use sim_core::history::record::house;
 use sim_core::history::view::{Area, Belief, Event, Place};
 use sim_core::history::{Facts, History, View, What, FOUND_OUT, WAS_THERE};
 use sim_core::save::{SaveError, Store};
-use sim_core::tick::decide::action_name;
-use sim_core::tick::Run;
+use sim_core::tick::decide::{action_name, A_BUNKER, A_HIDE, A_ISOLATE};
+use sim_core::tick::{rooms, Run};
 
 use crate::map::Map;
 use crate::runs::clock;
@@ -146,6 +146,17 @@ fn suggest(f: &Facts, run: &Run) -> Value {
         .collect()
 }
 
+/// A room's name with its floor, where that is not said by it.
+fn upstairs(name: &str, floor: usize, floors: usize) -> String {
+    let told = name.contains("upstairs") || name.chars().any(|c| c.is_ascii_digit()) || name == "attic";
+    match floor {
+        0 => name.into(),
+        _ if told => name.into(),
+        1 if floors == 2 => format!("{name} upstairs"),
+        f => format!("{name} on floor {}", f + 1),
+    }
+}
+
 struct Cards<'a> {
     f: &'a Facts,
     v: View<'a>,
@@ -161,6 +172,52 @@ impl Cards<'_> {
             Place::Outside(x, y) => near(&self.f.place(x, y), "outdoors"),
             Place::Vehicle(_, x, y) => near(&self.f.place(x, y), "in a car"),
         }
+    }
+
+    /// A building's rooms, as the engine has them.
+    fn layout(&self, b: usize) -> rooms::Layout {
+        let (cap, lived) = self.map.fits[b];
+        rooms::layout(self.map.houses[b].kind.into(), self.map.floors[b].into(), cap.into(), lived.into())
+    }
+
+    /// The room somebody is in, before the building it is of: "kitchen, ".
+    fn room(&self, b: i32, floor: i8, room: i16) -> String {
+        let named = || {
+            let l = self.layout(usize::try_from(b).ok()?);
+            let f = usize::try_from(floor).unwrap_or(0).min(l.len() - 1);
+            Some(format!("{}, ", upstairs(&l[f].get(usize::try_from(room).ok()?)?.name, f, l.len())))
+        };
+        named().unwrap_or_default()
+    }
+
+    /// Who is in which room of a building: the rooms where somebody is, or all if there are few.
+    fn rooms(&self, b: usize) -> Vec<Value> {
+        let s = self.run.sim();
+        let (h, z, x) = (&s.H, &s.Z, &s.interiors);
+        let l = self.layout(b);
+        let of = |f: i8| usize::try_from(f).unwrap_or(0).min(l.len() - 1);
+        let people: Vec<usize> = (0..h.n as usize).filter(|&p| h.alive.data[p] && h.b.data[p] == b as i32).collect();
+        let undead: Vec<usize> = (0..z.n as usize).filter(|&k| z.alive.data[k] && z.b.data[k] == b as i32).collect();
+        let all: usize = l.iter().map(Vec::len).sum();
+        let mut out = vec![];
+        for (f, on) in l.iter().enumerate() {
+            for (k, r) in on.iter().enumerate() {
+                let here = |fl: i8, room: Option<&i16>| of(fl) == f && room == Some(&(k as i16));
+                let who: Vec<usize> =
+                    people.iter().copied().filter(|&p| here(h.floor.data[p], x.h.data.get(p))).collect();
+                let dead = undead.iter().filter(|&&q| here(z.floor.data[q], x.z.data.get(q))).count();
+                if who.is_empty() && dead == 0 && all > 8 {
+                    continue;
+                }
+                let hides = |p: &usize| [A_HIDE, A_BUNKER, A_ISOLATE].contains(&h.action.data[*p]);
+                out.push(json!({
+                    "name": upstairs(&r.name, f, l.len()), "floor": f, "undead": dead, "crowd": who.len(),
+                    "shut": r.flags & rooms::LOCK != 0 && who.iter().any(hides),
+                    "people": who.iter().take(6).map(|&p| json!({"id": p, "name": self.f.person(p as i64)})).collect::<Vec<_>>(),
+                }));
+            }
+        }
+        out
     }
 
     /// What happened, in words, the newest last; a line said twice running once.
@@ -201,7 +258,13 @@ impl Cards<'_> {
         };
         say("Fate", fate);
         if let Some(s) = &st {
-            say(if alive && !gone { "Where" } else { "Last seen" }, self.place(s.place));
+            let room = match s.place {
+                Place::Building(b) if alive && !gone && b == i64::from(h.b.data[k]) => {
+                    self.room(h.b.data[k], h.floor.data[k], self.run.sim().interiors.h.data.get(k).copied().unwrap_or(-1))
+                }
+                _ => String::new(),
+            };
+            say(if alive && !gone { "Where" } else { "Last seen" }, room + &self.place(s.place));
         }
         if alive && !gone {
             let now = if h.asleep.data[k] { "Asleep" } else { doing(action_name(h.action.data[k])) };
@@ -366,7 +429,7 @@ impl Cards<'_> {
         let title = f.building(b as i64);
         let sub = if title.contains(kind) { String::new() } else { kind.to_string() };
         Ok(json!({"kind": "building", "id": b, "title": title, "sub": sub, "lines": lines, "people": people,
-                  "crowd": inside.len(), "events": events, "more": more}))
+                  "crowd": inside.len(), "rooms": self.rooms(b), "events": events, "more": more}))
     }
 
     fn undead(&self, k: usize) -> Said {
@@ -377,7 +440,10 @@ impl Cards<'_> {
         let mut say = |a: &str, b: String| lines.push([a.into(), b]);
         say("Up since", clock(f, z.turned_tick.data[k].into()));
         let at = match z.b.data[k] {
-            b if b >= 0 => f.building(b.into()),
+            b if b >= 0 => {
+                let room = self.run.sim().interiors.z.data.get(k).copied().unwrap_or(-1);
+                self.room(b, z.floor.data[k], room) + &f.building(b.into())
+            }
             _ => near(&f.place(z.x.data[k].into(), z.y.data[k].into()), "outdoors"),
         };
         say("Where", at);

@@ -62,7 +62,7 @@ func _ready() -> void:
 	_ui.layer = 2
 	add_child(_ui)
 	var bad := sim.lay_out(ProjectSettings.globalize_path("user://county"))
-	menu = Menu.new(sim)
+	menu = make_menu()
 	menu.begin.connect(begin)
 	menu.open.connect(open)
 	menu.resume.connect(func() -> void: menu.visible = false)
@@ -152,6 +152,10 @@ func make_rig() -> Rig:
 
 func make_names() -> Names:
 	return Names.new()
+
+
+func make_menu() -> Menu:
+	return Menu.new(sim)
 
 
 func make_hud() -> Hud:

@@ -13,7 +13,7 @@ use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live, FLOATS, LIGHT};
 use sim_host::proto::loader::Loader;
 use sim_host::proto::mesh::Mesh;
-use sim_host::proto::{build, folk, inside, models};
+use sim_host::proto::{build, folk, inside, models, staged};
 use sim_host::{Kind, Map};
 
 use crate::{kind, SimHost};
@@ -30,6 +30,21 @@ pub struct Stage {
     drawn: Option<(u32, usize, inside::State, [bool; 4])>,
     /// ms that its mesh took.
     drew: f32,
+    /// A made-up scene that is shown in place of the run.
+    play: Option<staged::Play>,
+}
+
+impl Stage {
+    /// The step of the staged scene that is shown.
+    fn scene(&self) -> VarDictionary {
+        let Some(p) = &self.play else { return VarDictionary::new() };
+        let s = p.step();
+        vdict! {
+            "b" => i64::from(p.scene.b), "hour" => p.scene.hour, "text" => s.text.as_str(), "holds" => s.holds,
+            "lasts" => staged::PACE, "step" => p.at as i64, "steps" => p.scene.steps.len() as i64,
+            "at" => Vector2::new(s.at.0, -s.at.1), "close" => s.close,
+        }
+    }
 }
 
 fn v3(a: &[[f32; 3]]) -> PackedVector3Array {
@@ -134,7 +149,7 @@ impl SimHost {
                 live.take(s.clone());
             }
             self.stage =
-                Some(Stage { loader: Loader::new(map.clone(), land.clone()), map, land, live, made: (0.0, 0.0, 0), drawn: None, drew: 0.0 });
+                Some(Stage { loader: Loader::new(map.clone(), land.clone()), map, land, live, made: (0.0, 0.0, 0), drawn: None, drew: 0.0, play: None });
         }
         true
     }
@@ -352,6 +367,59 @@ impl SimHost {
         s.live.floor(k, id).map_or(-1, i64::from)
     }
 
+    /// The building to be open for whoever is followed, or -1 (`Live::about`).
+    #[func]
+    fn stage_about(&self, what: i64, id: i64) -> i64 {
+        let Some((s, k)) = self.stage.as_ref().zip(kind(what)) else { return -1 };
+        s.live.about(k, id).map_or(-1, i64::from)
+    }
+
+    /// Buildings worth a look inside: `[what, number]` each.
+    #[func]
+    fn stage_examples(&self) -> VarArray {
+        let Some(s) = &self.stage else { return VarArray::new() };
+        staged::examples(&s.map, &s.land).into_iter().map(|(n, b)| varray![n, i64::from(b)].to_variant()).collect()
+    }
+
+    /// What the staged scenes are called.
+    #[func]
+    fn stage_scenes(&self) -> PackedStringArray {
+        staged::SCENES.iter().map(|s| GString::from(*s)).collect()
+    }
+
+    /// Show one of them in place of the run, which goes on standing as it stands. Empty if this county
+    /// has no building for it.
+    #[func]
+    fn stage_play(&mut self, which: i64) -> VarDictionary {
+        self.stage_end();
+        let Some(s) = &mut self.stage else { return VarDictionary::new() };
+        let made = s.live.now().cloned().and_then(|now| staged::scene(&s.map, &s.land, &now, usize::try_from(which).ok()?));
+        let Some(made) = made else { return VarDictionary::new() };
+        s.play = Some(staged::Play::begin(made, &mut s.live));
+        s.drawn = None;
+        s.scene()
+    }
+
+    /// The scene's next step; empty when that was the last.
+    #[func]
+    fn stage_next(&mut self) -> VarDictionary {
+        let Some(s) = &mut self.stage else { return VarDictionary::new() };
+        let more = s.play.as_mut().is_some_and(|p| p.next(&mut s.live));
+        if more { s.scene() } else { VarDictionary::new() }
+    }
+
+    /// Back to the run.
+    #[func]
+    fn stage_end(&mut self) {
+        let real = self.scene.as_ref().and_then(|s| s.now()).cloned();
+        if let Some(s) = &mut self.stage {
+            if let Some(p) = s.play.take() {
+                p.end(&mut s.live, real);
+                s.drawn = None;
+            }
+        }
+    }
+
     /// What the last plan and the last mesh of a building took, ms, and the bytes of the plans kept.
     #[func]
     fn stage_inside_cost(&self) -> Vector3 {
@@ -404,6 +472,9 @@ impl SimHost {
 /// A newer snapshot for the stage too.
 pub fn follow(stage: &mut Option<Stage>, s: Option<&Arc<sim_host::Snap>>) {
     if let (Some(stage), Some(s)) = (stage, s) {
-        stage.live.take(s.clone());
+        // (a scene is not to be interrupted: when it is over the newest is shown)
+        if stage.play.is_none() {
+            stage.live.take(s.clone());
+        }
     }
 }

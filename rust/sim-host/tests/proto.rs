@@ -1,11 +1,9 @@
 //! The prototype's town (Phase 3F): the same square of the county is always the same, whoever is
 //! drawn can be touched and found again, and none of it makes any difference to the run.
 
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use serde_json::{json, Value};
 use sim_core::history::record::{house, state};
 use sim_host::proto::chunk::{make, Grain, Key, WIDTH};
 use sim_host::proto::land::Land;
@@ -13,83 +11,10 @@ use sim_host::proto::live::{Eye, Live};
 use sim_host::proto::mesh::Mesh;
 use sim_host::proto::parking::Paving;
 use sim_host::snap::DARK;
-use sim_host::{Host, Kind, Phase, Setup};
+use sim_host::Kind;
 
-struct Dir(PathBuf);
-
-impl Dir {
-    fn new(name: &str) -> Dir {
-        let d = std::env::temp_dir().join(format!("zsim-proto-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        Dir(d)
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-const TICKS: i64 = 160;
-
-fn begin(d: &Dir, name: &str) -> Host {
-    begin_in(d, name, "configs/small.yaml")
-}
-
-fn begin_in(d: &Dir, name: &str, config: &str) -> Host {
-    sim_host::runs::lay_out(&d.0).unwrap();
-    let h = Host::start(Setup::New {
-        dir: d.0.join(name),
-        root: d.0.clone(),
-        config: Some(config.into()),
-        sets: vec!["run.seed=3".into(), "strain.virulence=1".into()],
-    });
-    wait(&h, |h| h.status().phase != Phase::Starting);
-    h
-}
-
-fn wait(h: &Host, what: impl Fn(&Host) -> bool) {
-    let t = Instant::now();
-    while !what(h) {
-        let s = h.status();
-        assert!(s.phase != Phase::Failed && t.elapsed() < Duration::from_secs(300), "{s:?}");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-fn digest(h: &mut Host) -> Value {
-    h.until(TICKS);
-    wait(h, |h| h.status().tick >= TICKS && h.status().phase == Phase::Paused);
-    let n = h.question(json!({"do": "digest"}).to_string());
-    loop {
-        if let Some(a) = h.answers().into_iter().find(|a| a.0 == n) {
-            return serde_json::from_str(&a.1).unwrap();
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-fn eye(x: f32, y: f32, ppm: f32, time: f32) -> Eye {
-    let r = 500.0 / ppm;
-    Eye { x0: x - r, y0: y - r, x1: x + r, y1: y + r, ppm, yaw: -0.6, time, lasts: 0.2, night: 0.7, hour: 20.0 }
-}
-
-/// The last ticks of a run, kept to be shown at different speeds.
-fn ticks(h: &mut Host, from: i64, to: i64) -> Vec<Arc<sim_host::Snap>> {
-    (from..to)
-        .map(|t| {
-            h.until(t);
-            loop {
-                if let Some(s) = h.snap().filter(|s| s.tick == t) {
-                    return s;
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        })
-        .collect()
-}
+mod common;
+use common::{begin, begin_in, digest, eye, ticks, Dir, TICKS};
 
 fn whole(m: &Mesh, what: &str) {
     let n = m.pos.len();

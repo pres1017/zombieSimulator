@@ -106,6 +106,10 @@ func _written() -> String:
 	var t := PackedStringArray()
 	for l: Array in shown.lines:
 		t.append("[color=#a9a493]%s[/color]  %s" % [l[0], Look.plain(l[1])])
+	if not shown.get("rooms", []).is_empty():
+		t.append("\n[b]Rooms[/b]")
+		for r: Dictionary in shown.rooms:
+			t.append(_room(r))
 	if not shown.people.is_empty():
 		t.append("\n[b]People[/b]")
 		for p: Dictionary in shown.people:
@@ -129,6 +133,20 @@ func _written() -> String:
 		for k in range(shown.been.size() - 1, -1, -1):
 			t.append("[color=#a9a493]%s[/color]  %s" % [shown.been[k].clock, Look.plain(shown.been[k].text)])
 	return "\n".join(t)
+
+
+## A room, and who is in it.
+static func _room(r: Dictionary) -> String:
+	var who: Array = r.people.map(func(p: Dictionary) -> String:
+		return "[url=person:%d][color=%s]%s[/color][/url]" % [p.id, Look.LINK, Look.plain(p.name)])
+	if r.crowd > r.people.size():
+		who.append("%d more" % (r.crowd - r.people.size()))
+	var said := ", ".join(who)
+	if r.undead > 0:
+		said += "%s[color=#f2735c]%d undead[/color]" % ["; " if said != "" else "", r.undead]
+	if r.shut:
+		said += "  [color=#a9a493]hiding, the door shut[/color]"
+	return "[color=#a9a493]%s[/color]  %s" % [Look.plain(r.name), said if said != "" else "[color=#6f6c62]empty[/color]"]
 
 
 func _link(meta: Variant) -> void:

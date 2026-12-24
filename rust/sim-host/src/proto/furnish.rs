@@ -388,8 +388,11 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
     let area = room.r.area();
     let mut f = Fit { room, keep, salt, n: 0 };
     let stairs = up.and_then(|_| {
-        let long = f.any(Stairs, 2.8, 1.1).or_else(|| f.any(Stairs, 1.8, 0.9));
-        long.map(|t| t.at(t.wide / 2.0 - 0.4, t.deep + 0.35))
+        let all = f.any(Stairs, 2.8, 1.1).or_else(|| f.any(Stairs, 1.8, 0.9)).or_else(|| f.any(Stairs, 1.4, 0.6));
+        // (where there is no room for any they are beyond the end of the hall)
+        let (r, end) = (f.room.r, 0.5);
+        let beyond = if r.w() > r.d() { (r.a0 + end, r.mid().1) } else { (r.mid().0, r.b0 + end) };
+        Some(all.map_or(beyond, |t| t.at(t.wide / 2.0 - 0.4, t.deep + 0.35)))
     });
     let home = matches!(kind, 0..=3 | 20);
     match name.as_str() {
@@ -428,11 +431,12 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
         "emergency room" | "patient rooms" | "operating room" => {
             f.beds(WardBed, 1.0, 2.1, ((area / 14.0) as usize).clamp(2, 14));
             f.any(Medicine, 2.0, 0.5);
-            f.rows(WardBed, 1.0, 2.1, 1.8, 1.6, 0, 16);
+            f.rows(WardBed, 1.0, 2.1, 2.0, 2.2, 0, 24);
         }
         n if n.starts_with("ward") => {
             f.beds(WardBed, 1.0, 2.1, ((area / 9.0) as usize).clamp(2, 24));
             f.any(Medicine, 1.6, 0.5);
+            f.rows(WardBed, 1.0, 2.1, 1.8, 1.6, 0, 24);
         }
         n if n.starts_with("exam") => {
             f.any(WardBed, 1.0, 2.1);

@@ -86,7 +86,7 @@ void fragment() {
 		c = mix(c, vec3(0.40, 0.06, 0.05) * s.r * 1.2, blood * 0.85);
 		vec3 lamp = lamp_light(vec3(foot.x, 1.0, foot.z), vec3(0.0));
 		// (by night the moon on heads and shoulders, or they are lost against the ground)
-		vec3 l = ambient * (1.08 + 1.05 * night) + sun_color * 0.62 + lamp * 1.45
+		vec3 l = ambient * (1.08 + 1.05 * night) + sun_color * 0.62 + min(lamp * 1.45, vec3(0.90, 0.82, 0.70))
 				+ vec3(0.20, 0.25, 0.36) * night * smoothstep(0.62, 0.95, s.r);
 		ALBEDO = out_of_screen(c * l);
 	}
