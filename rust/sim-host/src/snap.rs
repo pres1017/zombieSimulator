@@ -16,16 +16,20 @@ pub struct Figures {
     pub at: Vec<i32>,
     /// `sim_core::history::record::state` and `observe::CRAWLS`.
     pub s: Vec<u8>,
+    /// What each is doing (`decide::action_name`; for the undead how they are).
+    pub act: Vec<i8>,
 }
 
 impl Figures {
-    fn put(&mut self, k: usize, (x, y): (f32, f32), at: i32, s: u8) {
+    fn put(&mut self, k: usize, (x, y): (f32, f32), at: i32, s: u8, act: i8) {
         if k >= self.x.len() {
             self.x.resize(k + 1, 0.0);
             self.y.resize(k + 1, 0.0);
             self.at.resize(k + 1, -1);
             self.s.resize(k + 1, state::DEAD);
+            self.act.resize(k + 1, 0);
         }
+        self.act[k] = act;
         (self.x[k], self.y[k], self.at[k], self.s[k]) = (x, y, at, s);
     }
 
@@ -34,6 +38,7 @@ impl Figures {
         self.y.clone_from(&o.y);
         self.at.clone_from(&o.at);
         self.s.clone_from(&o.s);
+        self.act.clone_from(&o.act);
     }
 }
 
@@ -62,12 +67,15 @@ pub struct Snap {
     /// Whom each of the undead was, or -1.
     pub was: Vec<i32>,
     pub cars: Cars,
-    /// Four bytes a building: how it is (`record::house`), the living, the undead in it, the
+    /// Four bytes a building: how it is (`record::house`, and [`BOARDED`]), the living, the undead in it, the
     /// undead at its doors (255: that many or more).
     pub houses: Vec<u8>,
     /// How each town fares: 0 ordinary life, 1 the outbreak is known, 2 recovering.
     pub towns: Vec<u8>,
 }
+
+/// Its people have made it stronger than it was built.
+pub const BOARDED: u8 = 128;
 
 /// Follows a run and keeps its state as a [`Snap`] has it.
 pub struct Eyes {
@@ -93,10 +101,10 @@ impl Eyes {
         let n = &mut self.now;
         (n.tick, n.minute, n.census) = (u.tick, run.minute(), u.census);
         for f in &u.people {
-            n.people.put(f.who as usize, (f.x, f.y), f.at, f.s);
+            n.people.put(f.who as usize, (f.x, f.y), f.at, f.s, f.act);
         }
         for f in &u.undead {
-            n.undead.put(f.who as usize, (f.x, f.y), f.at, f.s);
+            n.undead.put(f.who as usize, (f.x, f.y), f.at, f.s, f.act);
         }
         for &z in &u.undead_left {
             n.undead.s[z as usize] |= state::DEAD;
@@ -105,6 +113,9 @@ impl Eyes {
         for h in &u.houses {
             let b = h.b as usize * 4;
             n.houses[b..b + 4].copy_from_slice(&[h.s, some(h.living), some(h.undead), some(h.pressing)]);
+        }
+        for (b, (hp, built)) in s.b_hp.data.iter().zip(&s.world.b.hp.data).enumerate() {
+            n.houses[b * 4] = n.houses[b * 4] & !BOARDED | if *hp > built * 1.02 { BOARDED } else { 0 };
         }
         let z = &s.Z;
         n.was.extend_from_slice(&z.person.data[n.was.len().min(z.n as usize)..z.n as usize]);

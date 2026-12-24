@@ -12,6 +12,8 @@ use sim_host::ground::{self, Tile};
 use sim_host::scene::{Drawn, Window, FLOATS};
 use sim_host::{runs, Host, Kind, Phase, Scene, Setup};
 
+mod proto;
+
 struct Zsim;
 
 #[gdextension]
@@ -23,6 +25,8 @@ unsafe impl ExtensionLibrary for Zsim {}
 struct SimHost {
     host: Option<Host>,
     scene: Option<Scene>,
+    /// Only while the Phase 3F prototype shows the run.
+    stage: Option<proto::Stage>,
     buffer: Vec<f32>,
     drawn: Drawn,
     dev: bool,
@@ -108,6 +112,7 @@ impl SimHost {
     /// Save the run and let go of it. Waits for the tick in hand and the save.
     #[func]
     fn close(&mut self) {
+        self.stage = None;
         self.scene = None;
         self.host = None;
         self.drawn = Drawn::default();
@@ -200,6 +205,7 @@ impl SimHost {
         self.dev = on;
         self.host.iter().for_each(|h| h.dev(on));
         self.scene.iter_mut().for_each(|s| s.dev = on);
+        self.stage.iter_mut().for_each(|s| s.live.dev = on);
     }
 
     /// How the run is doing, as JSON (`host::Status`); "" without one.
@@ -264,7 +270,9 @@ impl SimHost {
     fn poll(&mut self) -> bool {
         let (Some(h), Some(s)) = (&self.host, &mut self.scene) else { return false };
         let Some(new) = h.snap() else { return false };
-        if let Some(old) = s.take(new) {
+        let old = s.take(new);
+        proto::follow(&mut self.stage, s.now());
+        if let Some(old) = old {
             h.done_with(old);
         }
         true

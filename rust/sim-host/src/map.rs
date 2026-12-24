@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use sim_core::state::generated::{Sim, WorldFootValUnion, WorldWaterCellUnion};
 
+use crate::proto::folk::Folk;
 use crate::way::Ways;
 
 /// How big a building of each type is where the map does not say, m (`viewer/layout.py`'s sizes,
@@ -118,6 +119,12 @@ pub struct Map {
     pub lake: Option<(String, f32, f32)>,
     pub attribution: String,
     pub ways: Ways,
+    /// How many floors each building has.
+    pub floors: Vec<i8>,
+    /// How each person looks.
+    pub folk: Vec<Folk>,
+    /// Who owns each car: what they do (`history::facts::JOBS`), or -1.
+    pub drivers: Vec<i8>,
     /// The buildings in each square of [`CELL`] m.
     grid: HashMap<(i32, i32), Vec<u32>>,
 }
@@ -203,8 +210,18 @@ impl Map {
             },
             attribution: w.attribution.clone().unwrap_or_default(),
             ways: Ways::read(w),
+            floors: b.floors.data.clone(),
+            folk: (0..s.H.n as usize).map(|p| Folk::of(s, p)).collect(),
+            drivers: s.V.owner.data.iter().map(|&p| usize::try_from(p).map_or(-1, |p| s.H.job.data[p])).collect(),
             grid,
         }
+    }
+
+    /// The buildings whose middles may lie in a square, by its southwest corner and side (m).
+    pub fn houses_in(&self, x: f32, y: f32, size: f32) -> Vec<u32> {
+        let (a, b) = (square(x, y), square(x + size, y + size));
+        let all = (a.0..=b.0).flat_map(|i| (a.1..=b.1).map(move |j| (i, j)));
+        all.filter_map(|k| self.grid.get(&k)).flatten().copied().collect()
     }
 
     /// The building at a place, or the nearest whose walls are within `slack` m.
