@@ -42,9 +42,9 @@ pub const SEVERITIES: [Severity; 4] = [
     Severity {
         key: "severe",
         name: "Severe",
-        about: "The same undead, and no help comes. Most are lost, and it does not end.",
+        about: "No help comes. Most are lost, and the dead keep the county.",
         virulence: 0.5,
-        in_a_town: -0.5,
+        in_a_town: -0.25,
         sets: &[],
     },
     Severity {
