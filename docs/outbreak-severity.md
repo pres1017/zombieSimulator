@@ -32,7 +32,7 @@ A strain still has a character of its own, but it strays a third as far from its
 
 **Life afterwards.** Two rules from the recovery work assumed most people had survived. Shops were never supplied again in a county that had lost over a third of its people, so no town reopened. Supplies from outside now have a floor after the all-clear. Towns the Guard holds reopen after two quiet days, not eight.
 
-**In the history:** `guard_in`, `sweep` (place, how many volunteers), `town_retaken`, `guard_out`.
+**In the history:** `guard_in`, `sweep` (one for each town: what was put down there, and how many of its people went out), `town_retaken`, `guard_out`.
 
 **A fault found on the way.** A family minding a neighbour's child drove out of the county and left the two-year-old asleep in the house: each of them counted on the others to stay. They now take the child along.
 
@@ -62,7 +62,7 @@ Living, dead and undead at the end, with seeds 1 to 7 and 6096 for the middle tw
 ## Correctness and determinism
 
 - A Hard-won run (Little Tallis, seed 1) killed without warning on the evening of day 11, the day the Guard came in, and resumed from its last save ends day 24 in exactly the state of one never interrupted.
-- New tests: experience (5), named outbreaks (2), the comeback (5, including stopping and resuming half way), and the family that took the child along.
+- New tests: experience (5), named outbreaks (2), the comeback (6, including stopping and resuming half way), and the family that took the child along.
 - Two older tests were made more exact. "Nobody small is left alone" no longer counts a child who has been bitten or is in a building with the dead. The app's reopening test looks for anything that happened before the stop, because the hospital's first event no longer fits on its card.
 - The state has three new optional fields. Older saves open.
 - The full Rust suite, clippy, the Python-side checks and the app's checks (desktop and Android emulator) pass.

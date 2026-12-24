@@ -14,7 +14,7 @@
 //! It ends with the all-clear (`needs::all_clear`), whose patrols take over, or when the state
 //! outside starts to come apart and wants its soldiers back.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::encounter::lived;
 use super::social::f1;
@@ -77,8 +77,8 @@ fn nearest_to_exit(r: &Run) -> i64 {
     i64::from(recovery::nearest_town(&r.snap.sim, f1(&w.node_x, at), f1(&w.node_y, at)))
 }
 
-/// Who goes out with the Guard, in the towns it holds.
-fn volunteers(r: &Run) -> usize {
+/// How many go out with the Guard, in each of the towns it holds.
+fn volunteers(r: &Run) -> BTreeMap<i64, i64> {
     let s = &r.snap.sim;
     let h = &s.H;
     let fit = |p: usize| {
@@ -92,8 +92,14 @@ fn volunteers(r: &Run) -> usize {
             && h.nerve.data[p] >= 4.0
             && (h.gun.data[p] > 0 || lived(s, p) > 0)
     };
-    let near = |p: usize| held(r, i64::from(recovery::nearest_town(s, f1(&h.x, p), f1(&h.y, p))));
-    (0..h.n as usize).filter(|&p| fit(p) && near(p)).count()
+    let mut out = BTreeMap::new();
+    for p in (0..h.n as usize).filter(|&p| fit(p)) {
+        let town = i64::from(recovery::nearest_town(s, f1(&h.x, p), f1(&h.y, p)));
+        if held(r, town) {
+            *out.entry(town).or_default() += 1;
+        }
+    }
+    out
 }
 
 /// A morning's patrols. The state sends more to a bigger county: what is set is one company, for
@@ -113,7 +119,8 @@ fn patrols(r: &mut Run, g: &mut Generator) -> Result<()> {
 /// The towns they hold, with what is left of the day after putting down `out`. How many more, if
 /// the streets are clear and they are going on.
 fn sweep(r: &mut Run, g: &mut Generator, size: f64, out: usize) -> Result<Option<usize>> {
-    let with = volunteers(r);
+    let from_towns = volunteers(r);
+    let with = from_towns.values().sum::<i64>() as usize;
     let most = (c(r, "guard_per_day", 60.0)? * size + c(r, "guard_volunteer", 0.3)? * with as f64) as usize;
     let most = most.saturating_sub(out);
     let in_houses = (most as f64 * c(r, "guard_houses", 0.35)?) as usize;
@@ -128,11 +135,17 @@ fn sweep(r: &mut Run, g: &mut Generator, size: f64, out: usize) -> Result<Option
     }
     let clear = streets.len() < most;
     let mut done = [0i64; 2];
+    let mut by_town: BTreeMap<i64, [i64; 2]> = BTreeMap::new();
     for (n, (from, most)) in [(&streets, most), (&houses, in_houses)].into_iter().enumerate() {
         let k = from.len().min(most);
         if k > 0 {
             let zs: Vec<usize> =
                 g.choice_without_replacement(from.len(), k, true)?.into_iter().map(|j| from[j as usize]).collect();
+            for &k in &zs {
+                let z = &r.snap.sim.Z;
+                let town = i64::from(recovery::nearest_town(&r.snap.sim, f1(&z.x, k), f1(&z.y, k)));
+                by_town.entry(town).or_default()[n] += 1;
+            }
             arms::put_down(r, &zs, &HashMap::new(), 0, -1);
             done[n] = k as i64;
         }
@@ -140,11 +153,12 @@ fn sweep(r: &mut Run, g: &mut Generator, size: f64, out: usize) -> Result<Option
     r.snap.sim.recovery.swept += done[0];
     r.snap.sim.recovery.houses += done[1];
     let front = *r.snap.sim.recovery.front.as_ref().expect("they are here").1.last().expect("somewhere");
-    if done[0] + done[1] > 0 {
-        let z = &r.snap.sim.Z;
-        let left = z.alive.data[..z.n as usize].iter().filter(|&&a| a).count() as i64;
-        let ev = recovery::said(r, "sweep", front).i("streets", done[0]).i("houses", done[1]);
-        r.log(ev.i("volunteers", with as i64).i("left", left));
+    // told town by town: what was done there, and who of that town went out
+    let z = &r.snap.sim.Z;
+    let left = z.alive.data[..z.n as usize].iter().filter(|&&a| a).count() as i64;
+    for (town, [streets, houses]) in by_town {
+        let ev = recovery::said(r, "sweep", town).i("streets", streets).i("houses", houses);
+        r.log(ev.i("volunteers", from_towns.get(&town).copied().unwrap_or(0)).i("left", left));
     }
     if !clear {
         return Ok(None);

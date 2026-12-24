@@ -108,6 +108,40 @@ fn survivors_join_in() {
     assert!(n > 50 && with == 30 + (0.3 * n as f64) as i64, "{with} with {n} volunteers");
 }
 
+/// Each morning's work is told where it was done: a town the Guard has only just come to is not
+/// given what was put down in the one before it.
+#[test]
+fn sweeps_are_told_where_they_happened() {
+    let told = |in_each: [usize; 2]| {
+        let (mut s, native) = overrun(0, &[]);
+        let towns: Vec<(f64, f64)> = s.sim.world.towns.iter().map(|t| (t.x, t.y)).collect();
+        for (n, (x, y)) in in_each.into_iter().zip(&towns) {
+            for k in 0..n {
+                spawn(&mut s, *x as f32 + k as f32, *y as f32);
+            }
+        }
+        s.sim.recovery.front = Some((0, vec![0, 1]));
+        let mut r = attached(s, &native);
+        let ev = parse(&morning(&mut r, &native, 2), "sweep");
+        let down: Vec<usize> = (0..2).map(|t| in_each[t] - dead_near(&r, t as i64)).collect();
+        assert_eq!(down.iter().sum::<usize>(), 30);
+        let w = &r.sim().world.towns;
+        let want: Vec<_> = (0..2)
+            .filter(|&t| down[t] > 0)
+            .map(|t| (w[t].name.clone(), w[t].x.round() as i64, w[t].y.round() as i64, down[t] as i64))
+            .collect();
+        let n = |e: &serde_json::Value, k: &str| e[k].as_i64().unwrap();
+        let got: Vec<_> = ev
+            .iter()
+            .map(|e| (e["place"].as_str().unwrap().to_string(), n(e, "x"), n(e, "y"), n(e, "streets") + n(e, "houses")))
+            .collect();
+        assert_eq!(got, want);
+        got.len()
+    };
+    assert_eq!(told([40, 0]), 1, "all of it in the first town, though they are at the second");
+    assert_eq!(told([40, 40]), 2, "some in each");
+}
+
 /// A county of several companies' size gets that many, and they do not stop for the day at the
 /// first town that is clear.
 #[test]
