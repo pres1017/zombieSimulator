@@ -36,7 +36,7 @@ A strain still has a character of its own, but it strays a third as far from its
 
 **A fault found on the way.** A family minding a neighbour's child drove out of the county and left the two-year-old asleep in the house: each of them counted on the others to stay. They now take the child along.
 
-Every number is a setting (`encounter.lived_*`, `recovery.guard_*`, `recovery.relief_level`, `strain.trait_noise`). The engine revision is 4.
+Every number is a setting (`encounter.lived_*`, `recovery.guard_*`, `recovery.relief_level`, `strain.trait_noise`). The engine revision is 4 (5 since the infection rule below).
 
 ## Results
 
@@ -58,6 +58,41 @@ Living, dead and undead at the end, with seeds 1 to 7 and 6096 for the middle tw
 **Severe.** It is the slow loss of a county: about half the people of East Navarro are still there on day 20, and most of the rest are lost by day 45. Little Tallis seed 3 is the outlier, with 2,304 living on day 55 and falling.
 
 **All of Navarro County** (57,200 people, Hard-won, seed 1) was run once. The first try stalled: a Guard meant for 10,000 people took one hamlet a day while Corsicana fell. That is why it now grows with the county. Replayed from day 10 with that change, the undead peak at 6,962 on day 13, Corsicana is clear on day 15 and the all-clear comes on day 26. 22,349 people are living on day 32 and 30,769 are dead, over half the county. By then 730 have gone back to work.
+
+## After the infection rule (engine 5)
+
+The table above is engine 4. Preston's rule of 24 December: **a bite in combat always infects, a scratch one time in four, and the ordinary undead fight with teeth and nails.** Before, the strain moved both odds (99% and 50% in the ordinary one), and 75% of those killed outright rose, whatever had killed them, with the strain moving that too.
+
+- The strain no longer touches either (`infection.scratch_carries`, 0.25). Its `infectious` trait is still drawn, so the other traits of a seed are as they were, but it does nothing in Rust.
+- Whoever the undead kill outright was bitten or scratched to death, by the same odds of teeth over nails as anyone they get hold of, and rises by the same rule. The `death` line says which (`how`).
+- A brute crushes, which is neither: who it kills outright still rises by `infection.reanimate_prob` (75%, moved by the strain). In the 40 runs that is 505 deaths of the 78,000 or so killed outright.
+
+The same 40 runs, lowest to highest with the median in brackets:
+
+| | Dead, engine 4 | Dead, engine 5 | Living, engine 4 | Living, engine 5 |
+|---|---|---|---|---|
+| East Navarro, Contained | 63 to 107 | 228 to 252 | 8,230 to 8,297 | 8,066 to 8,125 |
+| East Navarro, Hard-won | 3,052 to 5,440 (3,997) | 2,687 to 4,335 (3,261) | 2,999 to 5,231 (4,334) | 4,156 to 5,744 (5,006) |
+| East Navarro, Severe | 6,785 to 8,047 (7,230) | 5,911 to 7,529 (6,606) | 157 to 848 (599) | 407 to 1,327 (1,072) |
+| East Navarro, Catastrophic | 8,290 to 8,301 | 8,307 to 8,371 | 3 to 12 | 1 to 6 |
+| Little Tallis, Contained | 90 to 258 | 10 to 42 | 8,742 to 8,939 | 8,726 to 9,232 |
+| Little Tallis, Hard-won | 1,318 to 5,704 (2,316) | 814 to 4,665 (1,696) | 3,367 to 7,854 (6,518) | 4,484 to 8,525 (7,234) |
+| Little Tallis, Severe | 5,745 to 8,757 (8,288) | 7,791 to 9,018 (8,516) | 177 to 2,304 (396) | 36 to 774 (243) |
+| Little Tallis, Catastrophic | 9,031 to 9,071 | 8,955 to 9,061 | 5 to 12 | 16 to 24 |
+
+Every Contained and Hard-won run still ends with no undead, and no Severe or Catastrophic run ends at all. It is milder where the outbreak spreads person to person, but not everywhere: people held by three or more at once are nearly always bitten (96% of those killed outright), so nearly all of them now rise where a quarter used to stay down.
+
+**Hard-won in Little Tallis is now too mild for its name:** half its runs lose under 1,400 of 10,000 people. Tried over the same eight seeds:
+
+| Strain | Dead | Living |
+|---|---|---|
+| −0.5 (as it is) | 814 to 4,665 (1,696) | 4,484 to 8,525 |
+| −0.4 | 1,223 to 4,887 (3,468) | 4,167 to 7,872 |
+| −0.25 | 1,616 to 7,089 (3,458) | 1,905 to 7,455 |
+
+−0.4 stays inside what engine 4 gave and is closest to East Navarro. Not changed here: it is Preston's to decide.
+
+**One household** (Hard-won, East Navarro, seed 1). On the morning of day 9 the undead break into a house a kilometer west of Kerens with sixteen people inside. Amanda Brothers, 38, holds the door while others get out. She is scratched to death there and stays down. Anita Roberts, 8, is bitten to death ten minutes later in the same house, and gets up again 35 minutes after that. Her sister Ashley, 13, was bitten as the door gave. She hides it, gets out, admits it three hours later, lets herself be shut in a bathroom, and turns there half an hour on.
 
 ## Correctness and determinism
 
