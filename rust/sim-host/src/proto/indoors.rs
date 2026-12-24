@@ -1,0 +1,525 @@
+//! Those who are in the building that is open: each in the room that the engine has them in, at a
+//! place of their own in it, and on foot through the doors when that changes.
+//!
+//! The engine knows the room and nothing finer. Where in it somebody stands, by which door they
+//! leave, and that the undead stand at the door of a room somebody hides in (and not among those who
+//! hide there) is made up here, from what it does know, and never goes back to it.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use sim_core::history::record::{house, state};
+use sim_core::tick::decide::{A_BUNKER, A_HIDE, A_ISOLATE, A_STAY};
+use sim_core::tick::rooms::{HUB, LOCK, WORK};
+
+use super::gait::{dist, plan as schedule, Beat, Mover, Pace, Track, Trip, P};
+use super::inside::{broken_way, State};
+use super::land::Land;
+use super::mesh::dice;
+use super::plan::{Plan, Storey, OUT};
+use crate::map::Map;
+use crate::scene::Kind;
+use crate::snap::{Figures, Snap, BOARDED, DARK};
+
+const FIGHT: i8 = 6;
+const FREEZE: i8 = 8;
+/// Of the undead: shut in.
+const CONTAINED: i8 = 6;
+
+/// How somebody is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum How {
+    Up,
+    InBed,
+    Sits,
+    /// Outside of a shut door, or before somebody.
+    At,
+}
+
+pub struct Guest {
+    pub kind: Kind,
+    pub m: Mover,
+    pub room: usize,
+    pub how: How,
+    spot: P,
+    /// Goes out of this floor by the stairs.
+    leaves: bool,
+}
+
+/// Somebody to be drawn.
+#[derive(Debug, Clone, Copy)]
+pub struct Seen {
+    pub kind: Kind,
+    pub id: u32,
+    pub at: P,
+    /// m up.
+    pub high: f32,
+    pub heading: f32,
+    pub gone: f32,
+    pub how: How,
+    pub dead: bool,
+}
+
+/// A room that is lit: its middle, along and across, m.
+pub struct Lit {
+    pub at: P,
+    pub w: f32,
+    pub d: f32,
+    pub light: [f32; 3],
+}
+
+#[derive(Default)]
+pub struct Indoors {
+    pub plan: Option<Rc<Plan>>,
+    pub floor: usize,
+    pub guests: Vec<Guest>,
+    pub state: State,
+    /// Where those lie who fell while one looked on.
+    fell: HashMap<(bool, u32), P>,
+    bodies: Vec<Seen>,
+    /// Plans worked out lately: the latest last.
+    kept: Vec<Rc<Plan>>,
+    /// Just opened, or on another floor: nobody comes, everybody is there.
+    new: bool,
+    /// Somebody is still on the way to the door.
+    waits: bool,
+    /// ms that the last plan took.
+    pub took: f32,
+}
+
+/// So many plans are kept: whoever goes to and fro between two houses.
+const KEPT: usize = 6;
+
+fn both(s: &Snap, kind: Kind) -> &Figures {
+    if kind == Kind::Undead {
+        &s.undead
+    } else {
+        &s.people
+    }
+}
+
+/// Whether somebody hides from what may come in, or is shut in.
+fn hides(f: &Figures, k: usize) -> bool {
+    [A_HIDE, A_BUNKER, A_ISOLATE].contains(&f.act[k]) || f.s[k] & state::ISOLATED != 0
+}
+
+impl Indoors {
+    /// Opens a floor of a building, or closes what is open.
+    pub fn open(&mut self, map: &Map, land: &Land, b: Option<(u32, i8)>) {
+        let Some((b, floor)) = b.filter(|b| (b.0 as usize) < map.houses.len()) else {
+            self.close();
+            return;
+        };
+        if self.plan.as_ref().is_none_or(|p| p.b != b) {
+            self.close();
+            let t = std::time::Instant::now();
+            let k = self.kept.iter().position(|p| p.b == b);
+            let p = k.map_or_else(|| Rc::new(Plan::new(map, land, b)), |k| self.kept.remove(k));
+            self.took = t.elapsed().as_secs_f32() * 1e3;
+            self.kept.push(p.clone());
+            if self.kept.len() > KEPT {
+                self.kept.remove(0);
+            }
+            self.plan = Some(p);
+            self.new = true;
+        }
+        let floor = self.plan.as_ref().map_or(0, |p| p.floor(floor));
+        if floor != self.floor {
+            self.floor = floor;
+            self.guests.clear();
+            self.new = true;
+        }
+    }
+
+    fn close(&mut self) {
+        self.plan = None;
+        self.floor = 0;
+        self.guests.clear();
+        self.bodies.clear();
+        self.fell.clear();
+        self.state = State::default();
+    }
+
+    pub fn building(&self) -> Option<u32> {
+        self.plan.as_ref().map(|p| p.b)
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.kept.iter().map(|p| p.bytes()).sum()
+    }
+
+    /// Where the undead come in: the window or the door that was broken, inside and before it.
+    pub fn way_in(&self, b: i32, undead: bool) -> Option<[P; 2]> {
+        let p = self.plan.as_ref().filter(|p| p.b as i32 == b)?;
+        let s = &p.storeys[0];
+        let to = |i: P, o: P| Some([p.lot.outward(i), p.lot.outward(o)]);
+        if let Some(w) = self.state.broken.filter(|_| undead).and_then(|k| s.windows.get(k)) {
+            let (u, v) = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)][usize::from(w.side)];
+            return to((w.at.0 - u * 0.5, w.at.1 - v * 0.5), (w.at.0 + u * 0.8, w.at.1 + v * 0.8));
+        }
+        let d = s.doors.iter().find(|d| d.to == OUT)?;
+        to(d.sides(0.5)[1], d.sides(0.8)[0])
+    }
+
+    /// How somebody gets out who has just left: from where they are through a door, without passing a
+    /// room with the undead in it if there is another way. The last place is outside.
+    pub fn way_out(&self, kind: Kind, id: u32) -> Option<Vec<P>> {
+        let p = self.plan.as_ref()?;
+        let g = self.guests.iter().find(|g| g.kind == kind && g.m.id == id)?;
+        let s = &p.storeys[self.floor];
+        if self.floor > 0 {
+            return None;
+        }
+        let from = p.lot.inward(g.m.at.0, g.m.at.1);
+        let bad: HashSet<usize> = self
+            .guests
+            .iter()
+            .filter(|o| o.kind == Kind::Undead && kind == Kind::Person)
+            .filter_map(|o| s.room_at(p.lot.inward(o.m.at.0, o.m.at.1)))
+            .collect();
+        let here = s.room_at(from);
+        let mut best: Option<(f32, Vec<P>)> = None;
+        for d in s.doors.iter().filter(|d| d.to == OUT) {
+            let sides = d.sides(0.8);
+            let outside = if p.storeys[0].room_at(sides[0]).is_some() { sides[1] } else { sides[0] };
+            let mut way = s.way(&p.lot, from, d.at);
+            let long: f32 = way.windows(2).map(|w| dist(w[0], w[1])).sum();
+            let past = way.windows(2).flat_map(|w| [w[1], ((w[0].0 + w[1].0) / 2.0, (w[0].1 + w[1].1) / 2.0)]);
+            let past = past.filter_map(|q| s.room_at(q)).filter(|r| Some(*r) != here && bad.contains(r)).count();
+            let cost = long + 40.0 * past as f32;
+            if best.as_ref().is_none_or(|b| cost < b.0) {
+                way.push(outside);
+                best = Some((cost, way));
+            }
+        }
+        Some(best?.1.into_iter().map(|q| p.lot.outward(q)).collect())
+    }
+
+    /// The pace has changed ([`Mover::retime`]).
+    pub fn retime(&mut self, now: f32, by: f32) {
+        self.guests.iter_mut().for_each(|g| g.m.retime(now, by));
+    }
+
+    /// `fresh`: there is a newer snapshot. `coming`: whether somebody is still outside, on the way in.
+    pub fn frame(&mut self, now: &Snap, prev: &Snap, fresh: bool, beat: Beat, dt: f32, coming: &dyn Fn(Kind, u32) -> bool) {
+        let Some(p) = self.plan.clone() else { return };
+        if fresh || self.new || self.waits {
+            self.settle(&p, now, prev, beat, coming);
+            self.new = false;
+        }
+        self.guests.retain_mut(|g| {
+            let walked = g.m.trip.is_some();
+            g.m.go(beat.time, dt) && !(g.leaves && walked && g.m.trip.is_none())
+        });
+    }
+
+    fn look(&mut self, p: &Plan, now: &Snap) {
+        let b = p.b as usize;
+        let n = p.storeys[self.floor].rooms.len();
+        let bits = now.houses.get(b * 4).copied().unwrap_or(0);
+        let mut st = State {
+            boarded: bits & BOARDED != 0,
+            breached: bits & house::BREACHED != 0,
+            shut: vec![false; n],
+            barred: vec![false; n],
+            stock: now.stock.get(b).copied().unwrap_or(255) / 32 * 32 + 31,
+            fallen: vec![],
+            broken: None,
+        };
+        if st.breached {
+            st.broken = broken_way(p);
+        }
+        let dead = now.undead.at.iter().zip(&now.undead.s).any(|(&at, s)| at == b as i32 && s & state::DEAD == 0);
+        let rooms = &p.storeys[self.floor].rooms;
+        for (k, r) in self.there(p, now, Kind::Person) {
+            if rooms[r].is(LOCK) && !rooms[r].is(HUB) && hides(&now.people, k) {
+                st.shut[r] = true;
+                st.barred[r] |= dead || st.boarded || now.houses[b * 4 + 3] > 0;
+            }
+        }
+        st.fallen = self.bodies.iter().map(|s| p.lot.inward(s.at.0, s.at.1)).collect();
+        self.state = st;
+    }
+
+    /// Who is on this floor, alive or up, and in which room.
+    fn there<'a>(&self, p: &'a Plan, s: &'a Snap, kind: Kind) -> impl Iterator<Item = (usize, usize)> + 'a {
+        let f = both(s, kind);
+        let gone = if kind == Kind::Undead { state::DEAD } else { state::DEAD | state::GONE };
+        let floor = self.floor;
+        let rooms = &p.storeys[floor].rooms;
+        let hub = rooms.iter().position(|r| r.is(HUB)).unwrap_or(0);
+        (0..f.at.len())
+            .filter(move |&k| f.at[k] == p.b as i32 && f.s[k] & gone == 0 && p.floor(f.floor[k]) == floor)
+            .map(move |k| (k, usize::try_from(f.room[k]).ok().filter(|&r| r < rooms.len()).unwrap_or(hub)))
+    }
+
+    fn settle(&mut self, p: &Plan, now: &Snap, prev: &Snap, beat: Beat, coming: &dyn Fn(Kind, u32) -> bool) {
+        let s = &p.storeys[self.floor];
+        self.lay_out(p, now);
+        self.look(p, now);
+        self.waits = false;
+        let people: Vec<(usize, usize)> = self.there(p, now, Kind::Person).collect();
+        let undead: Vec<(usize, usize)> = self.there(p, now, Kind::Undead).collect();
+        // whoever is here no more: down the stairs, or gone in the moment that others see them outside
+        let on: HashSet<(bool, u32)> = people.iter().map(|x| (false, x.0 as u32)).chain(undead.iter().map(|x| (true, x.0 as u32))).collect();
+        let mut kept = vec![];
+        for mut g in std::mem::take(&mut self.guests) {
+            let k = g.m.id as usize;
+            let z = g.kind == Kind::Undead;
+            if on.contains(&(z, g.m.id)) {
+                g.leaves = false;
+                kept.push(g);
+                continue;
+            }
+            let f = both(now, g.kind);
+            let elsewhere = f.at[k] == p.b as i32 && f.s[k] & state::DEAD == 0;
+            if let Some(to) = s.stairs.filter(|_| elsewhere && !g.leaves) {
+                self.walk(p, &mut g, to, beat, 1.0);
+                g.leaves = true;
+                kept.push(g);
+            } else if g.leaves && elsewhere {
+                kept.push(g);
+            }
+        }
+        self.guests = kept;
+        let mut taken: Vec<P> = self.guests.iter().filter(|g| !g.leaves).map(|g| g.spot).collect();
+        taken.extend(self.bodies.iter().map(|b| p.lot.inward(b.at.0, b.at.1)));
+        for (z, all) in [(false, &people), (true, &undead)] {
+            let kind = if z { Kind::Undead } else { Kind::Person };
+            let f = both(now, kind);
+            for &(k, room) in all {
+                let id = k as u32;
+                let (how, spot, face) = self.spot(p, s, now, z, k, room, &taken);
+                let at = self.guests.iter().position(|g| g.kind == kind && g.m.id == id);
+                if let Some(i) = at {
+                    let g = &self.guests[i];
+                    let turned = |a: Option<f32>| a.zip(face).is_none_or(|(a, b)| super::gait::turn(a, b).abs() > 0.3);
+                    if g.room == room && g.how == how && (how == How::Up || dist(g.spot, spot) < 0.1) {
+                        if face.is_some() && turned(g.m.wall) {
+                            self.guests[i].m.wall = face;
+                        }
+                        continue;
+                    }
+                } else if coming(kind, id) {
+                    self.waits = true;
+                    continue;
+                }
+                let was = both(prev, kind);
+                let before = was.at.get(k).copied().filter(|_| !self.new);
+                let pace = match () {
+                    _ if z => 0.4 + 0.25 * dice(id, 92),
+                    _ if f.act[k] == 5 => 1.5,
+                    _ => 0.75 + 0.25 * dice(id, 92),
+                };
+                taken.push(spot);
+                match at {
+                    Some(i) => {
+                        let mut g = self.guests.swap_remove(i);
+                        (g.room, g.how, g.spot, g.leaves) = (room, how, spot, false);
+                        g.m.wall = face;
+                        self.walk(p, &mut g, spot, beat, pace);
+                        self.guests.push(g);
+                    }
+                    None => {
+                        let from = match before {
+                            // (nobody saw where they come from)
+                            None => None,
+                            Some(a) if a != p.b as i32 => self.way_in(p.b as i32, z).filter(|_| self.floor == 0).map(|w| p.lot.inward(w[0].0, w[0].1)),
+                            Some(_) if was.floor[k] != f.floor[k] => s.stairs,
+                            // the undead get up where whoever they were went down
+                            Some(_) => None,
+                        };
+                        let up = usize::try_from(now.was.get(k).copied().unwrap_or(-1)).ok().filter(|_| z);
+                        let up = up.and_then(|w| self.fell.get(&(false, w as u32)).copied());
+                        let from = up.or(from);
+                        let start = from.unwrap_or(spot);
+                        let w = p.lot.outward(start);
+                        let mut m = Mover::new(id, w, face.unwrap_or(dice(id, 45) * std::f32::consts::TAU));
+                        m.wall = face;
+                        let mut g = Guest { kind, m, room, how, spot, leaves: false };
+                        if from.is_some() {
+                            self.walk(p, &mut g, spot, beat, pace);
+                        }
+                        self.guests.push(g);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Those who lie on this floor.
+    fn lay_out(&mut self, p: &Plan, now: &Snap) {
+        let s = &p.storeys[self.floor];
+        // (whoever one saw fall lies where they fell)
+        for g in &self.guests {
+            let f = both(now, g.kind);
+            if f.s[g.m.id as usize] & state::DEAD != 0 {
+                self.fell.insert((g.kind == Kind::Undead, g.m.id), p.lot.inward(g.m.at.0, g.m.at.1));
+            }
+        }
+        let up: HashSet<i32> = now.was.iter().copied().collect();
+        self.bodies.clear();
+        for kind in [Kind::Person, Kind::Undead] {
+            let f = both(now, kind);
+            let z = kind == Kind::Undead;
+            for k in 0..f.at.len() {
+                if f.at[k] != p.b as i32 || f.s[k] & (state::DEAD | state::GONE) != state::DEAD || p.floor(f.floor[k]) != self.floor {
+                    continue;
+                }
+                if !z && up.contains(&(k as i32)) {
+                    continue;
+                }
+                let id = k as u32;
+                let hub = s.rooms.iter().position(|r| r.is(HUB)).unwrap_or(0);
+                let room = usize::try_from(f.room[k]).ok().filter(|&r| r < s.rooms.len()).unwrap_or(hub);
+                let spots = &s.rooms[room].spots;
+                let at = self.fell.get(&(z, id)).copied().unwrap_or_else(|| {
+                    let k = (dice(id, 270) * spots.len() as f32) as usize;
+                    spots[spots.len() - 1 - k.min(spots.len() - 1)]
+                });
+                self.bodies.push(Seen {
+                    kind,
+                    id,
+                    at: p.lot.outward(at),
+                    high: p.level(self.floor),
+                    heading: dice(id, 44) * std::f32::consts::TAU,
+                    gone: 0.0,
+                    how: How::Up,
+                    dead: true,
+                });
+            }
+        }
+    }
+
+    /// Where somebody is in a room: how, the place, and which way they look if that matters.
+    #[allow(clippy::too_many_arguments)]
+    fn spot(&self, p: &Plan, s: &Storey, now: &Snap, z: bool, k: usize, room: usize, taken: &[P]) -> (How, P, Option<f32>) {
+        let id = k as u32;
+        let r = &s.rooms[room];
+        let kind = if z { Kind::Undead } else { Kind::Person };
+        let own = self.guests.iter().find(|g| g.kind == kind && g.m.id == id);
+        let free = |q: P| !taken.iter().any(|t| dist(*t, q) < 0.45);
+        let mine = |q: P| own.is_some_and(|g| dist(g.spot, q) < 0.05);
+        let near = |q: P, least: f32| {
+            let c = r.spots.iter().filter(|t| (free(**t) || mine(**t)) && dist(**t, q) >= least);
+            c.min_by(|a, b| dist(**a, q).total_cmp(&dist(**b, q))).copied()
+        };
+        let toward = |a: P, b: P| {
+            let (a, b) = (p.lot.outward(a), p.lot.outward(b));
+            (b.1 - a.1).atan2(b.0 - a.0)
+        };
+        if z {
+            if self.state.shut.get(room) == Some(&true) && now.undead.act[k] != CONTAINED {
+                // somebody holds that door: it is before it
+                let doors = s.doors.iter().filter(|d| d.to != OUT && (d.from == room || d.to == room));
+                if let Some(d) = doors.into_iter().next() {
+                    let inner = d.sides(0.6).into_iter().position(|q| r.r.holds(q)).unwrap_or(0);
+                    if let Some(g) = own.filter(|g| g.how == How::At && dist(g.spot, d.at) < 2.4) {
+                        return (How::At, g.spot, Some(toward(g.spot, d.at)));
+                    }
+                    for n in 0..14 {
+                        let side = [0.0, -0.55, 0.55, -1.1, 1.1][n % 5];
+                        let back = 0.55 + 0.6 * (n / 5) as f32;
+                        let q = d.sides(back)[1 - inner];
+                        let q = if d.upright { (q.0, q.1 + side) } else { (q.0 + side, q.1) };
+                        if s.walkable(&p.lot, q) && free(q) {
+                            return (How::At, q, Some(toward(q, d.at)));
+                        }
+                    }
+                }
+            }
+            // before one of those who are there
+            let prey: Vec<&Guest> = self.guests.iter().filter(|g| g.kind == Kind::Person && g.room == room && !g.leaves).collect();
+            if !prey.is_empty() {
+                let g = prey[(dice(id, 271) * prey.len() as f32) as usize % prey.len()];
+                if let Some(q) = near(g.spot, 0.55) {
+                    return (How::At, q, Some(toward(q, g.spot)));
+                }
+            }
+        } else if now.asleep.get(k) == Some(&true) {
+            let first = (dice(id, 272) * r.beds.len().max(1) as f32) as usize;
+            let beds = (0..r.beds.len()).map(|n| r.beds[(first + n) % r.beds.len()]);
+            if let Some((q, head)) = beds.into_iter().find(|b| free(b.0) || mine(b.0)) {
+                return (How::InBed, q, Some(p.lot.angle + head));
+            }
+        }
+        // an ordinary evening is spent sitting down
+        let quiet = !z && now.people.act[k] <= A_STAY && !self.guests.iter().any(|g| g.kind == Kind::Undead && g.room == room);
+        if quiet && dice(id, 276) < 0.7 {
+            let first = (dice(id, 277) * r.seats.len().max(1) as f32) as usize;
+            let seats = (0..r.seats.len()).map(|n| r.seats[(first + n) % r.seats.len()]);
+            if let Some((q, face)) = seats.into_iter().find(|b| free(b.0) || mine(b.0)) {
+                return (How::Sits, q, Some(p.lot.angle + face));
+            }
+        }
+        let face = (!z && [FIGHT, FREEZE].contains(&now.people.act[k]))
+            .then(|| self.guests.iter().find(|g| g.kind == Kind::Undead && g.room == room))
+            .flatten()
+            .map(|g| toward(own.map_or(r.r.mid(), |o| o.spot), g.spot));
+        if let Some(g) = own.filter(|g| g.room == room && g.how == How::Up) {
+            return (How::Up, g.spot, face);
+        }
+        // the first free ones by the middle, a family together; at work anywhere
+        let n = r.spots.len();
+        let skip = if r.is(WORK) { (dice(id, 273) * n as f32) as usize } else { (dice(id, 274) * 2.99) as usize };
+        let q = (0..n).map(|j| r.spots[(skip + j) % n]).find(|q| free(*q));
+        (How::Up, q.unwrap_or_else(|| r.spots[(dice(id, 275) * n as f32) as usize % n]), face)
+    }
+
+    fn walk(&self, p: &Plan, g: &mut Guest, to: P, beat: Beat, pace: f32) {
+        let s = &p.storeys[self.floor];
+        let from = p.lot.inward(g.m.at.0, g.m.at.1);
+        let way: Vec<P> = s.way(&p.lot, from, to).into_iter().map(|q| p.lot.outward(q)).collect();
+        let track = Track::new(way);
+        let id = g.m.id;
+        let least = beat.least() * (1.0 + 0.4 * dice(id, 90));
+        let pace = Pace { usual: pace, late: 0.5 * dice(id, 91), least };
+        let (t0, t1) = schedule(track.long(), pace, beat, false);
+        g.m.home = p.lot.outward(to);
+        g.m.trip = Some(Trip { track, t0, t1, hidden: false, appears: false, vanishes: false, stroll: false, wheels: false });
+    }
+
+    /// Everyone on the open floor as they are now.
+    pub fn seen(&self) -> Vec<Seen> {
+        let Some(p) = &self.plan else { return vec![] };
+        let y = p.level(self.floor);
+        let mut all = self.bodies.clone();
+        all.extend(self.guests.iter().map(|g| {
+            let still = g.m.trip.is_none();
+            let how = if still || g.how == How::Up { g.how } else { How::Up };
+            Seen {
+                kind: g.kind,
+                id: g.m.id,
+                at: g.m.at,
+                high: y + if how == How::InBed { 0.62 } else { 0.0 },
+                heading: if how == How::InBed { g.m.wall.unwrap_or(g.m.heading) } else { g.m.heading },
+                gone: g.m.gone,
+                how,
+                dead: false,
+            }
+        }));
+        all
+    }
+
+    /// The rooms with a light on: where somebody is up who does not hide.
+    pub fn lit(&self, now: &Snap) -> Vec<Lit> {
+        let Some(p) = &self.plan else { return vec![] };
+        let bits = now.houses.get(p.b as usize * 4).copied().unwrap_or(0);
+        if bits & (house::POWER | house::GENERATOR) == 0 || bits & DARK != 0 {
+            return vec![];
+        }
+        let s = &p.storeys[self.floor];
+        let mut on = vec![false; s.rooms.len()];
+        for (k, r) in self.there(p, now, Kind::Person) {
+            on[r] |= now.asleep.get(k) != Some(&true) && !hides(&now.people, k);
+        }
+        // (a business with somebody in it is lit throughout, and leaves one on where one comes in)
+        let hub = s.rooms.iter().position(|r| r.is(HUB)).unwrap_or(0);
+        let home = matches!(p.kind, 0..=3 | 22..=24);
+        on[hub] |= !home;
+        let all = !home && now.houses[p.b as usize * 4 + 1] > 0;
+        let glow = |k: f32| if home { [k, 0.80 * k, 0.52 * k] } else { [0.70 * k, 0.70 * k, 0.60 * k] };
+        let lit = s.rooms.iter().zip(on).filter(|x| x.1 || all);
+        lit.map(|(r, on)| Lit { at: p.lot.outward(r.r.mid()), w: r.r.w(), d: r.r.d(), light: glow(if on { 1.0 } else { 0.55 }) }).collect()
+    }
+}

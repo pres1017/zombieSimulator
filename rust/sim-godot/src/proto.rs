@@ -13,7 +13,7 @@ use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live, FLOATS, LIGHT};
 use sim_host::proto::loader::Loader;
 use sim_host::proto::mesh::Mesh;
-use sim_host::proto::{build, folk, models};
+use sim_host::proto::{build, folk, inside, models};
 use sim_host::{Kind, Map};
 
 use crate::{kind, SimHost};
@@ -26,6 +26,10 @@ pub struct Stage {
     loader: Loader,
     /// ms: the slowest square yet, and all of them, and how many.
     made: (f32, f32, u32),
+    /// The open floor as last handed over: which, how things stood, and from which side.
+    drawn: Option<(u32, usize, inside::State, [bool; 4])>,
+    /// ms that its mesh took.
+    drew: f32,
 }
 
 fn v3(a: &[[f32; 3]]) -> PackedVector3Array {
@@ -130,7 +134,7 @@ impl SimHost {
                 live.take(s.clone());
             }
             self.stage =
-                Some(Stage { loader: Loader::new(map.clone(), land.clone()), map, land, live, made: (0.0, 0.0, 0) });
+                Some(Stage { loader: Loader::new(map.clone(), land.clone()), map, land, live, made: (0.0, 0.0, 0), drawn: None, drew: 0.0 });
         }
         true
     }
@@ -272,13 +276,13 @@ impl SimHost {
         let Some(s) = &self.stage else { return Vector2i::new(-1, -1) };
         let p = |h: f32| ((at.x + up.x * h), -(at.y + up.y * h));
         // (one touches the middle of someone, and that is not where their feet are)
-        if let Some((k, id)) = s.live.touch(p(0.8), reach as f32) {
+        if let Some((k, id)) = s.live.touch(p(0.8), (up.x, -up.y), reach as f32) {
             return Vector2i::new(k as i32, id as i32);
         }
         // from above down: the first building whose roof or wall is there
         for h in (0..=40).rev().map(|h| h as f32 * 0.5) {
             let (x, y) = p(h);
-            if let Some(b) = s.land.house_at(x, y, 0.0) {
+            if let Some(b) = s.land.house_at(x, y, 0.0).filter(|b| h < 1.2 || s.live.inside.building() != Some(*b)) {
                 if build::top(&s.map.houses[b as usize], s.map.floors[b as usize]) >= h {
                     return Vector2i::new(Kind::Building as i32, b as i32);
                 }
@@ -295,7 +299,65 @@ impl SimHost {
         let Some((s, k)) = self.stage.as_ref().zip(kind(what)) else { return none };
         let Some(((x, y), at)) = s.live.place(k, id) else { return none };
         let high = usize::try_from(at).ok().and_then(|b| s.map.houses.get(b).map(|h| build::top(h, s.map.floors[b])));
+        let high = s.live.high(k, id).map(|y| y + 1.8).or(high);
         Vector4::new(x, high.unwrap_or(if k == Kind::Town { 0.0 } else { 1.8 }), -y, at as f32)
+    }
+
+    /// Take the roof off a building, down to this floor (0 the ground); -1 for none.
+    #[func]
+    fn stage_open(&mut self, building: i64, floor: i64) {
+        let Some(s) = &mut self.stage else { return };
+        let b = u32::try_from(building).ok().map(|b| (b, floor.clamp(0, 100) as i8));
+        s.live.inside.open(&s.map, &s.land, b);
+        if s.live.inside.plan.is_none() {
+            s.drawn = None;
+        }
+    }
+
+    /// The open floor if it looks otherwise than when last asked: the mesh, where it goes, how high its
+    /// walls are cut, the floor, how many there are, how large the building is.
+    #[func]
+    fn stage_inside(&mut self, yaw: f64) -> VarDictionary {
+        let Some(s) = &mut self.stage else { return VarDictionary::new() };
+        let Some(p) = s.live.inside.plan.clone() else { return VarDictionary::new() };
+        let (floor, behind) = (s.live.inside.floor, inside::behind(&p, yaw as f32));
+        let now = Some((p.b, floor, s.live.inside.state.clone(), behind));
+        if s.drawn == now {
+            return VarDictionary::new();
+        }
+        let t = std::time::Instant::now();
+        let m = inside::draw(&p, floor, &s.live.inside.state, behind);
+        s.drew = t.elapsed().as_secs_f32() * 1e3;
+        s.drawn = now;
+        let mut d = vdict! {
+            "b" => p.b as i64, "floor" => floor as i64, "floors" => p.storeys.len() as i64,
+            "at" => Vector3::new(p.lot.x, 0.0, -p.lot.y), "cut" => p.level(floor) + inside::LOW,
+            "size" => Vector2::new(p.lot.w, p.lot.d), "level" => p.level(floor),
+        };
+        d.set("mesh", &mesh(&m).to_variant());
+        d
+    }
+
+    /// Along a building's front, and to its back, m.
+    #[func]
+    fn stage_size(&self, building: i64) -> Vector2 {
+        let lot = self.stage.as_ref().zip(usize::try_from(building).ok()).and_then(|(s, b)| s.land.lots.get(b));
+        lot.map_or(Vector2::ZERO, |l| Vector2::new(l.w, l.d))
+    }
+
+    /// The floor somebody is on, as the engine has it; -1 out of doors.
+    #[func]
+    fn stage_floor(&self, what: i64, id: i64) -> i64 {
+        let Some((s, k)) = self.stage.as_ref().zip(kind(what)) else { return -1 };
+        s.live.floor(k, id).map_or(-1, i64::from)
+    }
+
+    /// What the last plan and the last mesh of a building took, ms, and the bytes of the plans kept.
+    #[func]
+    fn stage_inside_cost(&self) -> Vector3 {
+        self.stage.as_ref().map_or(Vector3::ZERO, |s| {
+            Vector3::new(s.live.inside.took, s.drew, s.live.inside.bytes() as f32)
+        })
     }
 
     /// The chosen one as last drawn: which picture of `figures_parts.png`, and how large. -1 if as none.
@@ -319,6 +381,17 @@ impl SimHost {
             .collect();
         all.sort_by_key(|x| (std::cmp::Reverse(x.0), x.1));
         all.into_iter().map(|x| x.1).collect()
+    }
+
+    /// The buildings where the living and the undead are under one roof, most of them first; then those
+    /// with undead at the doors.
+    #[func]
+    fn stage_beset(&self) -> PackedInt32Array {
+        let Some(now) = self.stage.as_ref().and_then(|s| s.live.now()) else { return PackedInt32Array::new() };
+        let all = now.houses.as_chunks::<4>().0.iter().enumerate().filter(|(_, h)| h[1] > 0 && (h[2] > 0 || h[3] > 0));
+        let mut all: Vec<(u8, u8, i32)> = all.map(|(b, h)| (h[1].min(h[2]), h[3], b as i32)).collect();
+        all.sort_by_key(|x| std::cmp::Reverse(*x));
+        all.into_iter().map(|x| x.2).collect()
     }
 
     /// How many street lamps are known.

@@ -23,6 +23,10 @@ func run() -> void:
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
 	await frames(3)
 	(main.rig as TownRig).turn(int(Main.arg("turn", "0")), true)
+	if Main.arg("open") != "":
+		await opened()
+		main.quit()
+		return
 	for l in Main.arg("look", "6:7:10").split(","):
 		var p := l.split(":")
 		var place := main.world.size * Vector2(0.5, -0.5)
@@ -85,6 +89,42 @@ func run() -> void:
 			get_viewport().get_texture().get_image().save_png(_dir.path_join("follow_%02d.png" % k))
 			print("SCENE follow ", main.sim.tick(), " share ", snappedf(main._share, 0.01), " at ", main._where(int(p[0]), id), " ", (main.world as Town).counts)
 	main.quit()
+
+
+## Buildings with their roofs off: --open=TYPE.NTH:FLOOR:HOUR[:PPM],...  (or b1234 for one by number)
+func opened() -> void:
+	for l in Main.arg("open").split(","):
+		var p := l.split(":")
+		var b := int(p[0].substr(1))
+		if p[0].begins_with("z"):
+			var all := main.sim.stage_beset()
+			print("SCENE beset: ", all.size())
+			if all.is_empty():
+				continue
+			b = all[mini(b, all.size() - 1)]
+		elif not p[0].begins_with("b"):
+			var all := main.sim.stage_buildings(int(p[0]))
+			b = all[mini(int(p[0].get_slice(".", 1)) if "." in p[0] else 0, all.size() - 1)]
+		var t := main.world as Town
+		if p.size() > 2:
+			t.held = float(p[2])
+			t.set_hour(0.0)
+			t.renew()
+		main.show_one(3, b)
+		(main as TownMain)._floor = int(p[1]) if p.size() > 1 else 0
+		var near: float = float(p[3]) if p.size() > 3 else (main as TownMain)._whole(b)
+		main.rig.go(main._where(3, b), near, true)
+		await frames(3)
+		await until(func() -> bool:
+			main._stale = true
+			return t.settled() and not t.is_opening(), 40.0)
+		for n in 4:
+			t.time += 1.0
+			main._stale = true
+			await frames(2)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_dir.path_join("open_%s.png" % l.replace(":", "_")))
+		print("SCENE open ", l, " building ", b, " ", t.counts, " ", main.sim.stage_inside_cost())
 
 
 ## The nth in view who is on the way somewhere on foot, once somebody is: the run plays for that.

@@ -16,6 +16,7 @@ use super::chunk::{Key, Lamp, WIDTH};
 use super::folk::Folk;
 use super::gait::{beside, clear_of_walls, dist, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P};
 use super::land::{deep, Land, Lot};
+use super::indoors::{How, Indoors, Seen};
 use super::mesh::{dice, pick};
 use super::models;
 use super::parking::Grounds;
@@ -61,7 +62,10 @@ const ROADS_FROM: f32 = 0.35;
 mod pose {
     pub const STAND: [f32; 4] = [0.0, 11.0, 12.0, 13.0];
     pub const WALK: f32 = 1.0;
+    pub const SIT: f32 = 7.0;
     pub const CROUCH: f32 = 8.0;
+    pub const LIE: f32 = 9.0;
+    pub const WORK: f32 = 10.0;
     pub const RUN: f32 = 14.0;
     /// Four gaits of the undead, six steps each.
     pub const SHAMBLE: [f32; 4] = [20.0, 26.0, 32.0, REEL];
@@ -113,6 +117,9 @@ struct Hit {
     kind: Kind,
     id: u32,
     at: P,
+    /// The building they are seen in, or -1, and how high.
+    b: i32,
+    high: f32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -168,6 +175,8 @@ pub struct Live {
     /// Where each stands about a place of the map, found once.
     stands: RefCell<HashMap<(u32, u32, u32, u32), Stand>>,
     hits: Vec<Hit>,
+    /// The building that is open, and who is in it.
+    pub inside: Indoors,
     /// The lamps of the squares that are there.
     pub lamps: HashMap<Key, Vec<Lamp>>,
     pub chosen: Option<(Kind, i64)>,
@@ -201,6 +210,7 @@ impl Live {
             paving: RefCell::default(),
             stands: RefCell::default(),
             hits: vec![],
+            inside: Indoors::default(),
             lamps: HashMap::new(),
             chosen: None,
             dev: false,
@@ -454,7 +464,7 @@ impl Live {
         let prev = self.prev.clone().unwrap_or_else(|| now.clone());
         let dt = (e.time - self.beat.time).clamp(0.0, 0.25);
         self.beat = Beat { time: e.time, came: if self.fresh { e.time } else { self.beat.came }, lasts: e.lasts };
-        self.fresh = false;
+        let fresh = std::mem::take(&mut self.fresh);
         self.trails = 0;
         self.portrait = None;
         self.pan =
@@ -471,6 +481,7 @@ impl Live {
         } else {
             self.draw_figures(Kind::Undead, &now, &prev, e, dt);
             self.draw_figures(Kind::Person, &now, &prev, e, dt);
+            self.draw_inside(&now, &prev, fresh, e, dt);
         }
         if e.night > 0.02 && e.ppm > 0.12 {
             self.shine(&now, e);
@@ -491,6 +502,7 @@ impl Live {
             for c in [&mut self.people, &mut self.undead, &mut self.drives] {
                 c.all.iter_mut().for_each(|m| m.retime(e.time, by));
             }
+            self.inside.retime(e.time, by);
             self.beat.came = e.time + (self.beat.came - e.time) * by;
         }
         self.lasts = e.lasts;
@@ -653,7 +665,7 @@ impl Live {
                 self.light((at.0 + cs * 8.5, at.1 + s * 8.5), 9.0, [1.0, 0.90, 0.66], 0.62 * e.night * there);
                 self.light((at.0 - cs * 3.4, at.1 - s * 3.4), 3.6, [1.0, 0.14, 0.10], 0.42 * e.night * there);
             }
-            self.hits.push(Hit { kind: Kind::Car, id, at });
+            self.hits.push(Hit { kind: Kind::Car, id, at, b: -1, high: 0.0 });
         }
         let chosen = self.chosen;
         self.drives.retain(|m| {
@@ -780,12 +792,16 @@ impl Live {
             }
             // (the undead get up where whoever they were went down)
             let up = if there { None } else { self.up_from(now, undead, k) };
-            let (spot, wall) = match boards.or_else(|| self.door(aim.2)) {
+            let gate = self.inside.way_in(aim.2, undead).map(|w| w[1]);
+            let (spot, wall) = match boards.or(gate).or_else(|| self.door(aim.2)) {
                 Some(d) => (d, None),
                 None => self.stand(x, y, who, 11, 6.0),
             };
+            // (out of an open building one sees them go, from where they were in it)
+            let out = if new && moved && !inside { self.inside.way_out(kind, id) } else { None };
             let from = match on {
                 Some(i) => crowd.all[i].at,
+                None if out.is_some() => out.as_ref().and_then(|w| w.last().copied()).unwrap_or(spot),
                 None if moved => self.door(was.at[k]).unwrap_or_else(|| self.stand(was.x[k], was.y[k], who, 11, 6.0).0),
                 None => out_of.or(up).unwrap_or(spot),
             };
@@ -829,6 +845,11 @@ impl Live {
             let mut way = if undead { road } else { beside(&road, side) };
             if e.ppm > ROADS_FROM && !hidden {
                 way = clear_of_walls(&self.land, &way, 0.35);
+            }
+            let walked = out.as_ref().map(|w| w.windows(2).map(|w| dist(w[0], w[1])).sum::<f32>());
+            if let Some(mut w) = out {
+                w.extend(way.into_iter().skip(1));
+                way = w;
             }
             let track = Track::new(way);
             // those who go to the same place in the same tick go together, more or less
@@ -878,8 +899,8 @@ impl Live {
             }
             m.left = None;
             m.trip = Some(Trip {
-                appears: new && (there && was.at[k] >= 0 || out_of.is_some() || comes && up.is_none()),
-                vanishes: inside || boards.is_some(),
+                appears: walked.is_none() && new && (there && was.at[k] >= 0 || out_of.is_some() || comes && up.is_none()),
+                vanishes: inside && !self.inside.building().is_some_and(|b| b as i32 == aim.2) || boards.is_some(),
                 track,
                 t0,
                 t1,
@@ -930,7 +951,7 @@ impl Live {
             }
             self.figure(kind, now, id, m.at, m.heading, p, m.gone, e);
             if m.gone < 0.6 {
-                self.hits.push(Hit { kind, id, at: m.at });
+                self.hits.push(Hit { kind, id, at: m.at, b: -1, high: 0.0 });
             }
             if undead {
                 self.shown.undead += 1;
@@ -950,6 +971,61 @@ impl Live {
             stays && !lost.contains(&m.id)
         });
         *(if undead { &mut self.undead } else { &mut self.people }) = crowd;
+    }
+
+    /// Those in the building that is open.
+    fn draw_inside(&mut self, now: &Snap, prev: &Snap, fresh: bool, e: Eye, dt: f32) {
+        if self.inside.plan.is_none() {
+            return;
+        }
+        let mut inside = std::mem::take(&mut self.inside);
+        let coming = |kind: Kind, id: u32| {
+            let crowd = if kind == Kind::Undead { &self.undead } else { &self.people };
+            crowd.get(id).is_some_and(|m| m.trip.as_ref().is_some_and(|t| !t.hidden))
+        };
+        inside.frame(now, prev, fresh, self.beat, dt, &coming);
+        let b = inside.building().map_or(-1, |b| b as i32);
+        for v in inside.seen() {
+            let undead = v.kind == Kind::Undead;
+            let f = if undead { &now.undead } else { &now.people };
+            let k = v.id as usize;
+            let who = Live::who(now, undead, v.id);
+            let guest = inside.guests.iter().find(|g| !v.dead && g.kind == v.kind && g.m.id == v.id);
+            let p = match (v.how, guest) {
+                (How::InBed, _) => pose::LIE,
+                (How::Sits, _) => pose::SIT,
+                (_, Some(g)) => match f.act[k] {
+                    // (boards a window up)
+                    2 if !undead && !g.m.moving => pose::WORK,
+                    a => posture(&g.m, undead, f.s[k], a, self.beat),
+                },
+                _ => pick(&pose::CORPSE, who, 43),
+            };
+            let high = v.high + if v.dead { 0.02 } else { 0.0 };
+            self.figure(v.kind, now, v.id, v.at, v.heading, p, v.gone, e);
+            if let Some(y) = self.figures.len().checked_sub(FLOATS - 7) {
+                self.figures[y] = high;
+            }
+            self.hits.push(Hit { kind: v.kind, id: v.id, at: v.at, b, high });
+            match () {
+                _ if v.dead => self.shown.bodies += 1,
+                _ if undead => self.shown.undead += 1,
+                _ => self.shown.people += 1,
+            }
+        }
+        self.inside = inside;
+    }
+
+    /// The floor somebody is on in a building.
+    pub fn floor(&self, kind: Kind, id: i64) -> Option<i8> {
+        let (now, k) = (self.now.as_ref()?, usize::try_from(id).ok()?);
+        let f = if kind == Kind::Undead { &now.undead } else { &now.people };
+        f.floor.get(k).copied().filter(|_| kind != Kind::Car && f.at[k] >= 0)
+    }
+
+    /// How high somebody in the open building is, m: the floor they are on.
+    pub fn high(&self, kind: Kind, id: i64) -> Option<f32> {
+        self.hits.iter().find(|h| h.kind == kind && i64::from(h.id) == id && h.b >= 0).map(|h| h.high)
     }
 
     /// A few steps about where they belong, and not into anything.
@@ -1021,7 +1097,7 @@ impl Live {
         let row = f32::from(folk.body) * pose::ALL + p;
         let blood = match () {
             _ if undead => 0.45 + 0.55 * dice(id, 52),
-            _ if pose::CORPSE.contains(&p) => 0.9,
+            _ if s & state::DEAD != 0 && pose::CORPSE.contains(&p) => 0.9,
             _ if s & state::INFECTED != 0 => 0.35,
             _ => 0.0,
         };
@@ -1057,6 +1133,26 @@ impl Live {
             Ok(b) => now.houses.get(b * 4).is_some_and(|h| h & (house::POWER) != 0),
             Err(_) => false,
         };
+        for r in self.inside.lit(now) {
+            // (a room is lit to its walls: `lamp.gdshader` knows it by the last number)
+            let angle = self.inside.plan.as_ref().map_or(0.0, |p| p.lot.angle);
+            let (s, c) = angle.sin_cos();
+            let k = 0.92 * e.night;
+            self.lights.extend_from_slice(&[
+                c * r.w,
+                -s * r.d,
+                0.0,
+                r.at.0,
+                -s * r.w,
+                -c * r.d,
+                0.0,
+                -r.at.1,
+                r.light[0] * k,
+                r.light[1] * k,
+                r.light[2] * k,
+                0.5,
+            ]);
+        }
         let mut lit = vec![];
         let mut seen: std::collections::HashSet<(i32, i32)> = Default::default();
         for l in self.lamps.values().flatten() {
@@ -1123,18 +1219,25 @@ impl Live {
         self.berths[1].iter().enumerate().map(body).collect()
     }
 
+    /// Who is drawn in the open building, and how.
+    pub fn indoors(&self) -> Vec<Seen> {
+        self.inside.seen()
+    }
+
     /// Everyone and everything drawn, and where.
     pub fn seen(&self) -> impl Iterator<Item = (Kind, u32, P)> + '_ {
         self.hits.iter().map(|h| (h.kind, h.id, h.at))
     }
 
     /// The person, undead or car drawn nearest to a place, within `reach` m.
-    pub fn touch(&self, at: P, reach: f32) -> Option<(Kind, i64)> {
-        let rank = |h: &Hit| dist(h.at, at) * if h.kind == Kind::Person { 0.6 } else { 1.0 };
+    /// `up`: how that place moves for each meter one goes up along the line of sight.
+    pub fn touch(&self, at: P, up: P, reach: f32) -> Option<(Kind, i64)> {
+        let far = |h: &Hit| dist(h.at, (at.0 + up.0 * h.high, at.1 + up.1 * h.high));
+        let rank = |h: &Hit| far(h) * if h.kind == Kind::Person { 0.6 } else { 1.0 };
         let mut near: Vec<&Hit> = self
             .hits
             .iter()
-            .filter(|h| dist(h.at, at) <= if h.kind == Kind::Car { reach.max(2.0) } else { reach })
+            .filter(|h| far(h) <= if h.kind == Kind::Car { reach.max(2.0) } else { reach })
             .collect();
         near.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
         for h in near {
@@ -1164,6 +1267,7 @@ impl Live {
         let k = usize::try_from(id).ok()?;
         let now = self.now.as_ref()?;
         let hit = |kind: Kind, id: u32| self.hits.iter().find(|h| h.kind == kind && h.id == id).map(|h| h.at);
+        let within = |kind: Kind, id: u32| self.hits.iter().find(|h| h.kind == kind && h.id == id).map_or(-1, |h| h.b);
         // (on its way out of view, or where it stands)
         let car = |id: u32| {
             let way = || self.drives.get(id).map(|m| m.at);
@@ -1181,7 +1285,7 @@ impl Live {
                 }
                 // (whoever is still seen falling is where they fall, also if they got up in the same tick)
                 if let Some(p) = hit(kind, k as u32) {
-                    return Some((p, -1));
+                    return Some((p, within(kind, k as u32)));
                 }
                 if kind == Kind::Person && f.s[k] & state::DEAD != 0 {
                     if let Some(z) = now.was.iter().rposition(|&w| i64::from(w) == id) {

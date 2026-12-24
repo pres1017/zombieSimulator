@@ -36,7 +36,7 @@ mod raids;
 pub mod recovery;
 mod refuge;
 pub use refuge::NameCost;
-mod rooms;
+pub mod rooms;
 pub mod routine;
 mod rule;
 mod scarcity;

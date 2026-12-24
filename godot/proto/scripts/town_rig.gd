@@ -5,6 +5,8 @@ extends Rig
 ## the ground in the middle of the screen, `zoom` the pixels to a meter across it.
 
 const PITCH := deg_to_rad(38.0)
+## Into an open building it looks from higher up, or its walls would hide the half of every room.
+const PITCH_IN := deg_to_rad(53.0)
 const YAW := deg_to_rad(-34.0)
 const NEAREST := 46.0
 ## Between these it leans over, pixels to the meter.
@@ -12,6 +14,8 @@ const FLAT_TO := 0.07
 const LEANT_FROM := 0.55
 
 
+## Whether a building is open, by degrees: 0 to 1.
+var within := 0.0
 ## How far it was turned by hand, radians: everything has a far side.
 var turned := 0.0
 var _turn_to := 0.0
@@ -32,7 +36,7 @@ func leant(z := zoom.x) -> float:
 
 
 func pitch(z := zoom.x) -> float:
-	return lerpf(PI / 2, PITCH, leant(z))
+	return lerpf(PI / 2, lerpf(PITCH, PITCH_IN, within), leant(z))
 
 
 ## Counterclockwise from north.
@@ -110,7 +114,7 @@ func step(delta: float) -> bool:
 	else:
 		_seen = Vector2.INF
 	position = position.clamp(_county.position, _county.end)
-	var now := [position, zoom.x, turned]
+	var now := [position, zoom.x, turned, within]
 	var moved := now != _was
 	_was = now
 	return moved

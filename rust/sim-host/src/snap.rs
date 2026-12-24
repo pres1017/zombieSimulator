@@ -2,7 +2,7 @@
 //! out, and in plain columns, so that a copy costs next to nothing.
 
 use sim_core::history::record::state;
-use sim_core::observe::{Census, Lens, Observer, Update, CRAWLS};
+use sim_core::observe::{Census, Figure, Lens, Observer, Update, CRAWLS};
 use sim_core::tick::Run;
 
 use crate::map::Map;
@@ -18,19 +18,29 @@ pub struct Figures {
     pub s: Vec<u8>,
     /// What each is doing (`decide::action_name`; for the undead how they are).
     pub act: Vec<i8>,
+    /// The floor they are on, and which of its rooms they are in (`sim_core::tick::rooms`), or -1.
+    /// Whoever died indoors keeps the room they died in.
+    pub floor: Vec<i8>,
+    pub room: Vec<i16>,
 }
 
 impl Figures {
-    fn put(&mut self, k: usize, (x, y): (f32, f32), at: i32, s: u8, act: i8) {
+    fn put(&mut self, f: &Figure) {
+        let k = f.who as usize;
         if k >= self.x.len() {
             self.x.resize(k + 1, 0.0);
             self.y.resize(k + 1, 0.0);
             self.at.resize(k + 1, -1);
             self.s.resize(k + 1, state::DEAD);
             self.act.resize(k + 1, 0);
+            self.floor.resize(k + 1, 0);
+            self.room.resize(k + 1, -1);
         }
-        self.act[k] = act;
-        (self.x[k], self.y[k], self.at[k], self.s[k]) = (x, y, at, s);
+        if f.room >= 0 || f.s & state::DEAD == 0 || f.at != self.at[k] {
+            self.room[k] = f.room;
+        }
+        (self.act[k], self.floor[k]) = (f.act, f.floor);
+        (self.x[k], self.y[k], self.at[k], self.s[k]) = (f.x, f.y, f.at, f.s);
     }
 
     fn copy(&mut self, o: &Figures) {
@@ -39,6 +49,8 @@ impl Figures {
         self.at.clone_from(&o.at);
         self.s.clone_from(&o.s);
         self.act.clone_from(&o.act);
+        self.floor.clone_from(&o.floor);
+        self.room.clone_from(&o.room);
     }
 }
 
@@ -62,6 +74,7 @@ pub struct Snap {
     pub minute: f64,
     pub census: Census,
     pub people: Figures,
+    pub asleep: Vec<bool>,
     /// `s` has DEAD for those that are no more.
     pub undead: Figures,
     /// Whom each of the undead was, or -1.
@@ -70,6 +83,9 @@ pub struct Snap {
     /// Four bytes a building: how it is (`record::house`, [`BOARDED`] and [`DARK`]), the living, the undead in it, the
     /// undead at its doors (255: that many or more).
     pub houses: Vec<u8>,
+    /// How much is left on the shelves of each shop: 255 as on an ordinary day. In other buildings
+    /// whether there is anything to eat.
+    pub stock: Vec<u8>,
     /// How each town fares: 0 ordinary life, 1 the outbreak is known, 2 recovering.
     pub towns: Vec<u8>,
 }
@@ -106,6 +122,10 @@ fn dark(run: &Run) -> Vec<usize> {
     how.iter().enumerate().filter(|(_, k)| **k == 1 || **k == 3).map(|(b, _)| b).collect()
 }
 
+fn share(left: f64, full: f64) -> u8 {
+    (left / full.max(1e-6) * 255.0).clamp(0.0, 255.0) as u8
+}
+
 /// Follows a run and keeps its state as a [`Snap`] has it.
 pub struct Eyes {
     observer: Observer,
@@ -130,10 +150,10 @@ impl Eyes {
         let n = &mut self.now;
         (n.tick, n.minute, n.census) = (u.tick, run.minute(), u.census);
         for f in &u.people {
-            n.people.put(f.who as usize, (f.x, f.y), f.at, f.s, f.act);
+            n.people.put(f);
         }
         for f in &u.undead {
-            n.undead.put(f.who as usize, (f.x, f.y), f.at, f.s, f.act);
+            n.undead.put(f);
         }
         for &z in &u.undead_left {
             n.undead.s[z as usize] |= state::DEAD;
@@ -148,6 +168,16 @@ impl Eyes {
         }
         for b in dark(run) {
             n.houses[b * 4] |= DARK;
+        }
+        n.asleep.clone_from(&s.H.asleep.data);
+        n.stock.clear();
+        n.stock.extend(s.world.b.food.data.iter().map(|&f| if f > 1.0 { 255 } else { 0 }));
+        let shelves = &s.supplies;
+        for (&b, &full) in shelves.shops.data.iter().zip(&shelves.shelf_food.data) {
+            n.stock[b as usize] = share(s.world.b.food.data[b as usize].into(), full);
+        }
+        for (&b, &full) in shelves.pharm.data.iter().zip(&shelves.shelf_chronic.data) {
+            n.stock[b as usize] = share(s.world.b.chronic.data[b as usize].into(), full);
         }
         let z = &s.Z;
         n.was.extend_from_slice(&z.person.data[n.was.len().min(z.n as usize)..z.n as usize]);
@@ -206,6 +236,8 @@ impl Eyes {
         c.cars.b.clone_from(&n.cars.b);
         c.cars.kind.clone_from(&n.cars.kind);
         c.houses.clone_from(&n.houses);
+        c.stock.clone_from(&n.stock);
+        c.asleep.clone_from(&n.asleep);
         c.towns.clone_from(&n.towns);
         c
     }

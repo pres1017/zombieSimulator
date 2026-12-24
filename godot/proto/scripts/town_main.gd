@@ -7,11 +7,15 @@ extends Main
 const PACES: Array = [[1.0 / 75.0, "4\u00d7"], [0.04, "12\u00d7"], [0.2, "1 min/s"], [1.0, "5 min/s"], [6.0, "30 min/s"], [0.0, "Fastest"]]
 
 
+## A building opens from so many pixels to the meter on.
+const OPEN_FROM := 7.0
 const SIZES: Array[String] = ["large", "medium", "small"]
 var _quality := 1
 ## Until the engine is to go on, s: what the last tick brought is shown to its end first.
 var _wait := -1.0
 var _tick := -1
+## The floor chosen to be seen.
+var _floor := 0
 ## Ticks may come faster than people can walk: when that stops, they still walk to where they are, s.
 var _settling := 0.0
 
@@ -101,7 +105,29 @@ func _process(delta: float) -> void:
 		_stale = true
 	elif world != null and not (world as Town).settled():
 		_stale = true
+	if world != null:
+		_open_up()
 	super(delta)
+
+
+## Which building is open: the one that was chosen, or the one that whoever is followed is in.
+func _open_up() -> void:
+	var t := world as Town
+	var kind := hud.card.kind
+	var b := -1
+	var floor_wanted := 0
+	if rig.zoom.x >= OPEN_FROM:
+		if kind == 3:
+			b = hud.card.id
+			floor_wanted = _floor
+		elif kind == 0 or kind == 1:
+			var at := sim.stage_place(kind, hud.card.id)
+			if is_finite(at.x) and at.w >= 0.0:
+				b = int(at.w)
+				floor_wanted = sim.stage_floor(kind, hud.card.id)
+	t.open(b, floor_wanted)
+	if t.is_opening():
+		_stale = true
 
 
 func drawn() -> Array:
@@ -117,6 +143,8 @@ func redraw() -> void:
 	draw_us = Time.get_ticks_usec() - t
 	var n := _names as TownNames
 	n.mark = sim.stage_place(hud.card.kind, hud.card.id) if hud.card.kind >= 0 else Vector4(NAN, 0, 0, 0)
+	if hud.card.kind == 3 and (world as Town).opened == hud.card.id:
+		n.mark.x = NAN # (one sees which)
 	n.portrait = sim.stage_portrait()
 	n.larger = (world as Town).larger
 	n.queue_redraw()
@@ -140,6 +168,7 @@ func _tapped(place: Vector2, reach: float) -> void:
 
 func _open_card(kind: int, id: int) -> void:
 	super(kind, id)
+	_floor = 0
 	sim.stage_choose(kind, id)
 
 
@@ -154,9 +183,16 @@ func show_one(kind: int, id: int) -> void:
 	rig.lean = hud.covered()
 	var at := _where(kind, id)
 	if at.is_finite():
-		rig.go(at, maxf(rig.ppm(), 20.0 if kind <= 1 else (7.0 if kind == 3 else 0.8)))
+		rig.go(at, maxf(rig.ppm(), 20.0 if kind <= 1 else (_whole(id) if kind == 3 else 0.8)))
 	if kind <= 1:
 		follow(true)
+
+
+## So close that all of a building is in view.
+func _whole(b: int) -> float:
+	var s := sim.stage_size(b)
+	var room := get_viewport().get_visible_rect().size
+	return clampf(minf(room.x * 1.45 / (s.x + s.y), room.y * 1.1 / (s.x + s.y)), OPEN_FROM + 0.5, 30.0)
 
 
 func follow(on: bool) -> void:

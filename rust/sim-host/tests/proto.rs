@@ -155,9 +155,9 @@ fn watching_from_the_street_changes_nothing_and_shows_who_is_there() {
         if frame / 24 % 4 >= 2 && live.shown.people > 0 {
             // whoever is touched is where they are said to be
             let found = (0..now.people.x.len() as i64)
-                .find_map(|id| live.place(Kind::Person, id).filter(|p| p.1 == -1 && live.touch(p.0, 0.5).is_some()));
+                .find_map(|id| live.place(Kind::Person, id).filter(|p| p.1 == -1 && live.touch(p.0, (0.0, 0.0), 0.5).is_some()));
             if let Some((at, _)) = found {
-                let (kind, id) = live.touch(at, 0.5).unwrap();
+                let (kind, id) = live.touch(at, (0.0, 0.0), 0.5).unwrap();
                 live.chosen = Some((kind, id));
                 let (again, _) = live.place(kind, id).unwrap();
                 let far = |p: (f32, f32)| (p.0 - at.0).hypot(p.1 - at.1);

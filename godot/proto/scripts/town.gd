@@ -49,6 +49,16 @@ var _network: MeshInstance3D
 var _behind: MultiMeshInstance3D
 ## Whoever is followed, and how far what stands before them is opened.
 var watched := Vector2.INF
+## The building whose roof is off (-1: none), the floor that is seen, how many it has.
+var opened := -1
+var floor_ := 0
+var floors := 1
+var _wants := Vector2i(-1, 0)
+var _inner := MeshInstance3D.new()
+## How far the roof is off, 0 to 1.
+var _off := 0.0
+var _cut := 0.0
+var _half := 0.0
 ## How much larger than life figures are drawn.
 var larger := 1.0
 var _open := 0.0
@@ -172,6 +182,11 @@ func _ready() -> void:
 	for k in colors.size():
 		pal.set_pixel(k, 0, colors[k])
 	figure.set_shader_parameter("palette", ImageTexture.create_from_image(pal))
+	var rooms := _mat("rooms", "solid")
+	rooms.set_shader_parameter("rooms", true)
+	_inner.material_override = rooms
+	_inner.visible = false
+	_root.add_child(_inner)
 	_mat("network")
 	_mat("shadow")
 	_mat("plant_shadow", "sprite_shadow").set_shader_parameter("pic", plants)
@@ -207,7 +222,7 @@ func _ready() -> void:
 	_behind.multimesh = _figures
 	_behind.material_override = behind
 	_root.add_child(_behind)
-	for n: String in ["earth", "solid", "plant", "network"]:
+	for n: String in ["earth", "solid", "rooms", "plant", "network"]:
 		_mats[n].render_priority = -2
 	behind.render_priority = -1
 	_plain_cars = sim.stage_vehicles(false)
@@ -310,6 +325,46 @@ func settled() -> bool:
 	return _wanted(near, 1.0).all(func(k: Vector2i) -> bool: return (_near if near else _far).has(k))
 
 
+## Take the roof off a building down to a floor, or put it back on (-1).
+func open(b: int, floor_wanted := 0) -> void:
+	_wants = Vector2i(b, floor_wanted if b >= 0 else 0)
+
+
+func is_opening() -> bool:
+	return _wants != Vector2i(opened, floor_) or opened >= 0 and _off < 1.0
+
+
+## One building at a time: the roof goes on again before another one comes off.
+func _rooms(yaw: float) -> void:
+	var d := get_process_delta_time()
+	if _wants.x != opened:
+		_off = move_toward(_off, 0.0, d * 5.0)
+		if _off == 0.0:
+			opened = _wants.x
+			floor_ = _wants.y
+			sim.stage_open(opened, floor_)
+			_inner.visible = opened >= 0
+			if opened < 0:
+				_inner.mesh = null
+	else:
+		if _wants.y != floor_:
+			floor_ = _wants.y
+			sim.stage_open(opened, floor_)
+		_off = move_toward(_off, 1.0 if opened >= 0 else 0.0, d * 2.5)
+	if opened >= 0:
+		var got := sim.stage_inside(yaw)
+		if not got.is_empty():
+			_inner.mesh = got.mesh
+			_inner.position = got.at
+			floors = got.floors
+			floor_ = got.floor
+			_wants.y = floor_
+			_cut = got.cut
+			_half = (got.size as Vector2).length() / 2.0
+	_all("opened", Vector3(opened, _cut, smoothstep(0.0, 1.0, _off)))
+	rig.within = smoothstep(0.0, 1.0, _off)
+
+
 func _squares() -> void:
 	var z := rig.zoom.x
 	var lacking := PackedInt32Array()
@@ -391,6 +446,7 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_cam.rotation = Vector3(-pitch, yaw, 0)
 	_cam.position = Vector3(mid.x, 0, mid.y) + _cam.basis.z * deep
 	_squares()
+	_rooms(yaw)
 
 	var r := rig.view().grow(26.0)
 	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars)
@@ -407,10 +463,16 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_all("rise", sin(pitch))
 	_all("behind", away)
 	_all("slope", Vector2(cos(pitch), sin(pitch)))
-	if watched.is_finite():
-		_peep = watched
-	_open = move_toward(_open, 1.0 if watched.is_finite() and z > 5.0 else 0.0, get_process_delta_time() * 3.0)
-	_all("peep", Vector4(_peep.x, _peep.y, clampf(110.0 / z, 3.2, 9.0), _open))
+	# what stands before whoever is followed, or before an open building, is thinned out
+	var about := watched
+	var wide := clampf(110.0 / z, 3.2, 9.0)
+	if opened >= 0 and _off > 0.0:
+		about = Vector2(_inner.position.x, _inner.position.z)
+		wide = _half * 1.25 + 2.0
+	if about.is_finite():
+		_peep = about
+	_open = move_toward(_open, 1.0 if about.is_finite() and z > 5.0 else 0.0, get_process_delta_time() * 3.0)
+	_all("peep", Vector4(_peep.x, _peep.y, wide, _open))
 	_behind.visible = z > 5.0
 	_all("lift", 1.0 + (0.12 + 0.75 * _night) * (1.0 - rig.leant()))
 	_all("time", time)

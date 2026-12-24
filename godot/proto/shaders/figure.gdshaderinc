@@ -36,10 +36,10 @@ void vertex() {
 		float size = length(MODEL_MATRIX[0].xyz) * larger;
 		vec2 q = vec2(VERTEX.x * 1.6, (VERTEX.y + 0.5) * 2.1333 - 0.4666);
 		p += vec3(across.x, 0.0, across.y) * q.x * size;
-		p.y = q.y * size * stretch;
+		p.y = foot.y + q.y * size * stretch;
 		// the feet of the picture lie a little before the place itself
 		p += vec3(-across.y, 0.0, across.x) * 0.45 * step(q.y, 0.0) * size;
-		p.y = max(p.y, 0.03);
+		p.y = max(p.y, foot.y + 0.03);
 		float k = who.x;
 		UV = (vec2(mod(k, 32.0), floor(k / 32.0)) + UV) / vec2(32.0, 56.0);
 		skin = dye(COLOR.x);
@@ -84,7 +84,7 @@ void fragment() {
 		c = mix(c, vec3(0.09, 0.075, 0.085), s.b);
 		float blood = smoothstep(1.0 - who.y, 1.15 - who.y * 0.4, s.g) * (1.0 - s.b);
 		c = mix(c, vec3(0.40, 0.06, 0.05) * s.r * 1.2, blood * 0.85);
-		vec3 lamp = lamp_light(foot + vec3(0.0, 1.0, 0.0), vec3(0.0));
+		vec3 lamp = lamp_light(vec3(foot.x, 1.0, foot.z), vec3(0.0));
 		// (by night the moon on heads and shoulders, or they are lost against the ground)
 		vec3 l = ambient * (1.08 + 1.05 * night) + sun_color * 0.62 + lamp * 1.45
 				+ vec3(0.20, 0.25, 0.36) * night * smoothstep(0.62, 0.95, s.r);

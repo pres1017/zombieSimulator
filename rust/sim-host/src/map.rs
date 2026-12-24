@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use sim_core::tick::rooms;
 use sim_core::state::generated::{Sim, WorldFootValUnion, WorldWaterCellUnion};
 
 use crate::proto::folk::Folk;
@@ -122,6 +123,10 @@ pub struct Map {
     pub ways: Ways,
     /// How many floors each building has.
     pub floors: Vec<i8>,
+    /// What the engine's rooms go by beside a building's type and floors: how many fit in, and how many lived there.
+    pub fits: Vec<(i32, u16)>,
+    /// Where each person lives, or -1.
+    pub homes: Vec<i32>,
     /// How each person looks.
     pub folk: Vec<Folk>,
     /// Who owns each car: what they do (`history::facts::JOBS`), or -1.
@@ -213,6 +218,8 @@ impl Map {
             attribution: w.attribution.clone().unwrap_or_default(),
             ways: Ways::read(w),
             floors: b.floors.data.clone(),
+            fits: (b.cap.data.iter().zip(rooms::residents(s))).map(|(&c, n)| (c, n.clamp(0, 65535) as u16)).collect(),
+            homes: s.H.home.data[..s.H.n as usize].to_vec(),
             folk: (0..s.H.n as usize).map(|p| Folk::of(s, p)).collect(),
             drivers: s.V.owner.data.iter().map(|&p| usize::try_from(p).map_or(-1, |p| s.H.job.data[p])).collect(),
             grid,
