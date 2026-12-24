@@ -76,6 +76,15 @@ func _ready() -> void:
 	_left.add_child(IconButton.make("news", "News", func() -> void: show_panel(news)))
 	_right.add_child(IconButton.make("turn", "Turn the view", func() -> void: turned.emit()))
 	_right.add_child(IconButton.make("county", "The whole county", func() -> void: overview.emit()))
+	# dark glass behind the news, soft at its edge: legible on noon grass and on a black street
+	var glass := Look.box(Color(0.03, 0.035, 0.045, 0.58), 0, 9)
+	glass.content_margin_left = 12
+	glass.content_margin_right = 12
+	glass.content_margin_top = 5
+	glass.content_margin_bottom = 6
+	glass.shadow_color = Color(0.03, 0.035, 0.045, 0.30)
+	glass.shadow_size = 9
+	_ticker.add_theme_stylebox_override("normal", glass)
 	add_child(_left)
 	add_child(_right)
 	for p: Control in [card, news, find, device]:
@@ -107,6 +116,7 @@ func arrange() -> void:
 			p.position.y = at.y + 50
 			p.size.y = end.y - 56 - p.position.y
 	_foot = end.y - 56
+	_fit()
 
 
 func show_counts(on: bool) -> void:
@@ -120,9 +130,10 @@ func covered() -> Vector2:
 
 
 func _process(d: float) -> void:
+	_ticker.size.y = 0 # (no taller than what is said)
 	super(d)
 	_told += d
-	_ticker.modulate.a = 1.0 - smoothstep(STAYS - 1.5, STAYS, _told)
+	_ticker.modulate.a = 1.0 - smoothstep(STAYS - 1.5, STAYS, _told) if _ticker.text != "" else 0.0
 
 
 func set_time(minute: float) -> void:
@@ -155,3 +166,13 @@ func tell(all: Array) -> void:
 		return
 	_ticker.text = Look.plain((big if not big.is_empty() else all)[-1].text)
 	_told = 0.0
+	_fit()
+
+
+## As wide as what is said, at most as wide as there is room.
+func _fit() -> void:
+	var line := _ticker.get_parsed_text()
+	var wide := (load(FONT) as Font).get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x + 34.0
+	var most := size.x - (78.0 if size.x <= 656 else 368.0)
+	_ticker.autowrap_mode = TextServer.AUTOWRAP_OFF if wide <= most else TextServer.AUTOWRAP_WORD_SMART
+	_ticker.size = Vector2(minf(wide, most), 0)

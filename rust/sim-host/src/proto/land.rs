@@ -344,11 +344,24 @@ impl Land {
     }
 
     /// The roads within about `r` m.
-    fn roads_by(&self, x: f32, y: f32, r: f32) -> Vec<u32> {
+    pub fn roads_by(&self, x: f32, y: f32, r: f32) -> Vec<u32> {
         let mut near = vec![];
         for i in ((x - r) / ROADS).floor() as i32..=((x + r) / ROADS).floor() as i32 {
             for j in ((y - r) / ROADS).floor() as i32..=((y + r) / ROADS).floor() as i32 {
                 near.extend(self.roads.get(&(i, j)).into_iter().flatten().copied());
+            }
+        }
+        near.sort_unstable();
+        near.dedup();
+        near
+    }
+
+    /// The buildings that reach within about `r` m.
+    pub fn stands_by(&self, x: f32, y: f32, r: f32) -> Vec<u32> {
+        let mut near = vec![];
+        for i in ((x - r) / ROADS).floor() as i32..=((x + r) / ROADS).floor() as i32 {
+            for j in ((y - r) / ROADS).floor() as i32..=((y + r) / ROADS).floor() as i32 {
+                near.extend(self.stand.get(&(i, j)).into_iter().flatten().copied());
             }
         }
         near.sort_unstable();

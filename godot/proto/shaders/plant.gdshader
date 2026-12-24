@@ -3,11 +3,14 @@ render_mode unshaded, cull_disabled;
 // Trees and undergrowth. What each is comes with it: which, how light, turned over.
 #include "res://proto/shaders/air.gdshaderinc"
 #include "res://proto/shaders/sprite.gdshaderinc"
+#include "res://proto/shaders/grille.gdshaderinc"
+#include "res://proto/shaders/peep.gdshaderinc"
 uniform sampler2D pic : filter_nearest_mipmap, repeat_disable;
 uniform float time = 0.0;
 varying flat vec4 it;
 varying flat vec3 foot;
 varying float up;
+varying vec3 at;
 
 void vertex() {
 	it = INSTANCE_CUSTOM;
@@ -17,6 +20,7 @@ void vertex() {
 	up = q.y;
 	vec3 p = foot + vec3(across.x, 0.0, across.y) * q.x * size;
 	p.y = q.y * size * stretch;
+	at = p;
 	UV = clamp(vec2(it.z > 0.5 ? 1.0 - UV.x : UV.x, UV.y), 0.012, 0.988); // (none of the next picture)
 	float k = it.x;
 	UV = (vec2(mod(k, 4.0), floor(k / 4.0)) + UV) * 0.25;
@@ -26,7 +30,7 @@ void vertex() {
 
 void fragment() {
 	vec4 c = texture(pic, UV);
-	if (c.a < 0.5) {
+	if (c.a < 0.5 || unveiled(at) < grille(FRAGCOORD.xy)) {
 		discard;
 	}
 	vec3 lamp = lamp_light(vec3(foot.x, up * 5.0, foot.z), vec3(0.0));

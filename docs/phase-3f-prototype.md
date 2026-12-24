@@ -31,9 +31,9 @@ All pictures are the prototype at work: East Navarro, hard-won, seed 1, at the h
 
 ![The neighborhood by day on a wide screen](phase-3f/neighborhood-day.jpg)
 
-**Following Justin Fisher, 76**, on the way to a store in Kerens with his partner, at 12 times real time.
+**Following Alvaro Moreno, 33**, walking into Kerens with his parents, at 12 times real time.
 
-![Three moments of an old man walking along a street](phase-3f/follow.jpg)
+![Three moments of a man walking with his family beside a road](phase-3f/follow.jpg)
 
 ## After the first look on the phone
 
@@ -43,11 +43,59 @@ The first build (0.3.48) was judged on a Pixel 7a on 2026-12-24. What was wrong,
 
 ![Church, store and hospital before and after](phase-3f/before-after-buildings.jpg)
 
-**The undead went through walls and all stood alike.** They keep clear of walls now and walk around buildings. They had 8 pictures; now there are 34, in 11 manners: three gaits, four ways to stand about, four at a wall. Each keeps its own.
+**The undead went through walls and all stood alike.** They keep clear of walls now and walk around buildings. They had 8 pictures; then 34, in 11 manners: three gaits, four ways to stand about, four at a wall. Each keeps its own.
 
 ![A crowd around a house before and after](phase-3f/before-after-undead.jpg)
 
-**Everyone stood still and then shot to the next place, like a swarm.** A tick is five minutes, in which someone can walk 400 m, and all of them set out at the tick and arrived with it. Now each sets out in their own time and goes no faster than legs do. A way that is too long for that is walked at both ends and the middle left out: they fade away and in. At the fast paces some ticks are passed over. On the street, the fastest hundredth of the undead went 17 to 85 m/s before, depending on the pace, and goes at most 2.7 m/s now. There is a slower pace, 4×.
+**Everyone stood still and then shot to the next place, like a swarm.** A tick is five minutes, in which someone can walk 400 m, and all of them set out at the tick and arrived with it. The first answer was a walking pace with the middle of long ways left out, fading out and in. The fading was worse than speed, so the refinement below replaced it.
+
+## The refinement (2026-12-24, evening)
+
+After the look was approved in principle, with a list of what to mend before the next step.
+
+**Movement without fading.** Everyone who is out of doors goes all of their way in sight, as fast as the pace demands: at 60× an ordinary walk looks like a run, at Fastest they streak past. Each sets out in their own time and slows for nothing until the next tick has them go on. The way leads along roads and around every wall, through yards if it must. They fade only at a door, at a car, or when they come from more than 700 m away (2,100 m at Fastest). People walk to the car they board and get out of it where it stands. Whoever falls gets there first, and whoever gets up does so where they fell. A test follows everybody in the middle of Kerens over 60 ticks at six paces: nobody in a wall, no jump, nobody gone from open ground.
+
+**Speed one can see.** Steps go with the ground covered, so nobody slides. There are pictures for running, for the undead lurching after somebody, for reeling, fighting and cowering: 74 in all. Cars speed up, brake and lean into corners. From about a third of the screen a second on, three fainter pictures trail behind. The camera keeps up with whoever it follows, and with a car all the way.
+
+![A street at the fastest pace: figures with faint trails](phase-3f/fastest.jpg)
+
+**No more four-armed corpses.** The lying and crawling pictures had reaching arms drawn on top of hanging ones. All of them were drawn again with two, and the program that draws them now stops if a limb would be cut off by the frame. Checked at full size: man, woman and child, eight sides each.
+
+**Parking lots.** One piece of code (`parking.rs`) now says what is paved before a building, where the marked places are, and where vehicles stand. It goes out from the front wall only as far as the ground is this building's own, and ends before the sidewalk, at whatever angle the road runs. Only whole places with room to turn in are marked. In East Navarro that makes 10,874 places and 1,788 drives. Tested for all of them: no paving in a road or under another building (a drive's end lies up to 1.5 m under the road's own surface, where nobody sees it), no car in a wall. Of 4,152 vehicles 6 still overlap another.
+
+![A store's lot between two streets, and houses with their drives](phase-3f/lots.jpg)
+
+**Things in things.** Bodies and people keep off marked places, drives and lanes. Poles, lamps and hydrants keep out of crossing roads, drives and walls, and wires run only between poles that are there. Fences leave drives and walks open. Trees keep off everything paved. School buses, ambulances, fire engines and playgrounds stand only where all of them fits.
+
+**Behind buildings.** A soft window opens in roofs, walls and treetops before whoever is followed, and moves with them. Everyone else behind something shows through it faintly, only from close by. Rooms are still for the second pull request.
+
+![One of the undead followed behind a house, seen through a window in its roof](phase-3f/behind-walls.jpg)
+
+**People and undead.** The undead are paler and grayer, in dull, torn and dirty clothes, and lean, drag and lurch. The living stand upright in clearer colors, run when they flee and cower when they hide.
+
+**Night and captions.** The moon lights roofs, heads and shoulders a little; streets without power stay much darker than lit ones. The news stands on dark glass that is as wide as the words.
+
+### Films
+
+`godot/proto/tools/film.sh DIR` makes twelve MP4s from the running app and a manifest with seed, ticks, pace and commit. On GitHub the workflow `films` makes them when `godot/proto/films-wanted.txt` changes, or by hand once the workflow is on the default branch. Every frame is 1/30 s of play after the last, however long it took to draw, and no frame is made up between two. So they show the app's true timing at 30 frames a second, and say nothing about how fast the app is. "Fastest" in them is 45 ticks a second, which is what the phone reached.
+
+### For the third pull request: the outbreak in the environment
+
+Written down now, not built. Each should follow from what the run holds about the place, grow by steps, and stay where it happened:
+
+| What one sees | What it would follow from |
+|---|---|
+| Cars left askew, doors open, some run into each other | Cars left behind and crashes (there already as vehicles, upright and whole) |
+| Blood where somebody was bitten or fell, trails to where they went | Bites, deaths and those who turned, by place and age |
+| Dropped bags, shoes, suitcases | Flights, departures of households, deaths on the way |
+| Broken storefronts, doors off their hinges | Breached buildings (windows are drawn broken already) |
+| Damaged fences, trampled yards | Crowds at a building for hours |
+| Barricades, boards, blocked streets | Boarded homes, shelters and roadblocks |
+| Litter and debris | Days since services stopped, looted stores |
+| Smoke and fire | Fires, if the engine has them by then; else none |
+| Overgrown lawns and lots | Weeks without anybody living there |
+| Signs, painted messages, empty drives | Evacuations and shelters |
+| Casings, piles of bodies, burnt patches | Fights with many dead in one place |
 
 ## Trying it
 
@@ -111,7 +159,17 @@ East Navarro was measured on day 4, all of Navarro from its first evening. The s
 | Ticks a second at Fastest | 42 to 52 |
 | Heat | no throttling |
 
-The changes since then have been measured on a desktop only: moving everyone in view costs the same as before (0.1 to 0.4 ms). All of Navarro has not been measured on a phone.
+The changes since then have been measured on a desktop only (a street in Kerens, the engine's part of a frame, before and after the refinement):
+
+| | Before | After |
+|---|---|---|
+| Moving all in view, 4× to 5 min/s | 0.16 to 0.20 ms | 0.10 to 0.13 ms |
+| The same at 30 min/s and at Fastest | 0.23 and 0.25 ms | 0.19 and 0.38 ms |
+| Longest single frame of it | 1.9 ms | 2.0 ms |
+| Taking in a tick | 0.21 to 0.27 ms | 0.03 to 0.06 ms |
+| A square of town, built off the main thread | 1.5 ms | 3.5 ms |
+
+The faint figures behind walls are one more draw call from close by. All of Navarro has not been measured on a phone.
 
 **Against the goals**
 
@@ -125,14 +183,16 @@ The changes since then have been measured on a desktop only: moving everyone in 
 ## What I would judge it by, and what is missing
 
 - **Works:** the storefronts at dusk, the town from above, the water tower and the pharmacy as landmarks from every distance, a crowd at a door.
-- **A tick is five minutes.** Between two ticks people walk a route that is made up. At 12× that takes up to 25 seconds, at the fast paces the middle of it is left out, and whoever arrived by car is out of sight until they step out. Street-level watching would gain most from finer movement in the engine.
+- **A tick is five minutes.** Between two ticks people walk a route that is made up. At 12× that takes up to 25 seconds; at Fastest it is far quicker than anyone runs, and many ticks pass within one way. Street-level watching would gain most from finer movement in the engine.
 - **Large roofs hide a lot.** Real footprints are big, and most of the story is indoors. Opening roofs is the second pull request.
 - **Streets are emptier than on the boards.** The map's lots are far apart, and few people are out.
 - **People are small** at neighborhood zoom, about 20 pixels. Undead differ by stance, step, pallor and blood, best seen from the street.
 - **Houses are too large and too plain.** Half of them cover more than 260 m² on the map, sheds and barns included, so they look like halls, with long blank walls and roofs. Extra wings, porches and roof shapes would help; so would guessing which outlines are really two buildings.
 - **Crowds in the open are spread evenly.** They have no knots, no front and no stragglers, since a tick only says that they are about there.
-- **In the woods, trees cover whoever is under them.** They could thin out over a crowd or over whoever is followed.
-- **Shops can face away from the main road,** and where a front is not parallel to its street a wedge of paving is left.
+- **In the woods, trees cover whoever is under them.** Those who are followed are seen, the others only faintly from close by.
+- **Where a building has more vehicles than places,** they stand in the lanes of the road before it, also on both sides.
+- **A car at rest in a lane** can have somebody walk through it, since ways go around walls and not around cars.
+- **Shops can face away from the main road,** and some have no room for a lot at all.
 - **Field edges are stepped,** and single plowed squares lie among houses.
 - **No smoke, fire, wrecks, blood on the ground or overgrowth.** That is the third.
 - **No ordinary day to watch before the outbreak.** The run begins on its first evening, as in 3E.

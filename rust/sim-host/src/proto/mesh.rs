@@ -221,6 +221,11 @@ impl Frame {
         m.face(c.map(|c| self.at(c.0, c.1, h)), c.map(|c| [c.0, c.1]), WHOLE, UP, l, self.id);
     }
 
+    /// Flat, `h` up, between any four corners.
+    pub fn sheet(&self, m: &mut Mesh, c: [(f32, f32); 4], h: f32, l: Look) {
+        m.face(c.map(|c| self.at(c.0, c.1, h)), c.map(|c| [c.0, c.1]), WHOLE, UP, l, self.id);
+    }
+
     /// Any four corners (a, b, h), facing up or towards `out`.
     pub fn slab(&self, m: &mut Mesh, c: [V3; 4], out: Option<(f32, f32)>, l: Look) {
         let p = c.map(|c| self.at(c[0], c[1], c[2]));

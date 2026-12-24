@@ -26,8 +26,9 @@ POSES = [("stand", 0)] + [("walk", k) for k in range(6)] + [("sit", 0), ("crouch
     + [(p, k) for p in ("drag", "stiff", "stoop") for k in range(6)] \
     + [(p, k) for p in ("slack", "aside", "sag", "gape") for k in range(2)] \
     + [(p, k) for p in ("beat", "pound", "claw", "lean") for k in range(2)] \
-    + [("crawl", 0), ("crawl", 1), ("corpse", 0), ("back", 0), ("curl", 0)]
-DEAD = {"drag", "stiff", "stoop", "slack", "aside", "sag", "gape", "beat", "pound", "claw", "lean", "crawl", "corpse", "back", "curl"}
+    + [("crawl", 0), ("crawl", 1), ("corpse", 0), ("back", 0), ("curl", 0)] \
+    + [(p, k) for p in ("lurch", "reel") for k in range(6)] + [("fight", 0), ("fight", 1), ("cower", 0)]
+DEAD = {"drag", "stiff", "stoop", "slack", "aside", "sag", "gape", "beat", "pound", "claw", "lean", "crawl", "corpse", "back", "curl", "lurch", "reel"}
 LAID = ("lie", "corpse", "crawl", "back", "curl")
 
 
@@ -104,6 +105,34 @@ def skeleton(body, pose, k):
         lsh, rsh = .55 + .22 * np.sin(ph), .55 - .22 * np.sin(ph)
         lel, rel, lsp, rsp = .10, .25, .12, .18
         hip[1] -= .10
+    elif pose == "lurch":                                # after somebody: it all but falls forward, arms out
+        a = .62
+        la, ra = a * np.sin(ph) + .18, -.8 * a * np.sin(ph) + .10
+        lk, rk = .25 + .8 * max(0, np.cos(ph)), .15 + .45 * max(0, -np.cos(ph))
+        lean, side, look, turn = .50, .10 * np.sin(ph) + .05, -.42, .18
+        lsh, rsh = 1.25 + .20 * np.sin(ph), .95 - .25 * np.sin(ph)
+        lel, rel, lsp, rsp = .20, .45, .05, .14
+        hip[1] -= .05
+    elif pose == "reel":                                 # wide-legged, from one side to the other
+        a = .36
+        la, ra = a * np.sin(ph), -a * np.sin(ph)
+        lk, rk = .12 + .35 * max(0, np.cos(ph)), .30
+        lean, side, look, turn = .12 + .10 * np.cos(ph), .30 * np.sin(ph), .55, -.8 * np.sin(ph)
+        lsh, rsh = -.10 - .30 * np.sin(ph), .45 + .25 * np.sin(ph)
+        lel, rel, lsp, rsp = .10, .70, .42, .30
+        hip[1] -= .04
+    elif pose == "fight":                                # both hands on something, over the shoulder and down
+        lean, look = (.32, .05) if k else (-.05, .0)
+        lsh, rsh = (1.05, 1.15) if k else (2.35, 2.25)
+        lel, rel = (.25, .30) if k else (1.25, 1.35)
+        lsp, rsp = -.22, -.22
+        la, ra, lk, rk = .45, -.40, .35, .12
+    elif pose == "cower":                                # small, the arms over the head
+        hip[1] = .52 * s
+        la, ra, lk, rk = 1.25, 1.05, 1.95, 1.85
+        lean, look = .62, .55
+        lsh, rsh, lel, rel = 2.10, 2.20, 1.95, 1.85
+        lsp, rsp = .10, .10
     elif pose == "slack":                                # the head on the chest
         lean, look, side = .16 + .03 * k, .95, .03 - .06 * k
         lsh, rsh, lel, rel = .10, .16, .08, .10
@@ -181,6 +210,7 @@ def skeleton(body, pose, k):
     out.append((top + back * .035 + np.array([0, .05, 0]), top + back * .03 + np.array([0, .065, 0]), head * .98, head * .96, HAIR, .3))
     if body == "woman":
         out.append((top + back * .07, top + back * .11 - np.array([0, .24, 0]), head * .8, head * .55, HAIR, .3))
+    arms = len(out)                                      # (three to an arm, left then right)
     for sx, sh, el, sp in ((-1, lsh, lel, lsp), (1, rsh, rel, rsp)):
         a = chest + rot(np.array([sx * sw, .03, 0]), side, "z")
         d = rot(fwd(down, lean * .3 + sh), sx * sp, "z")
@@ -204,34 +234,47 @@ def skeleton(body, pose, k):
             if pose == "curl":                           # on its side, drawn up
                 return np.array([.35 * q[2] * q[2] - .75 * q[1], .17 + .8 * q[0], q[2] * .82])
             return np.array([q[0], .15 - .6 * q[1], q[2]])
-        if pose == "back":                               # one arm over the head, a leg bent out
-            out = [(a, b, r, q, part, bl) for a, b, r, q, part, bl in out]
-            out = [(tip(a) + np.array([.16 * np.sin(tip(a)[2] * 4), 0, 0]), tip(b) + np.array([.16 * np.sin(tip(b)[2] * 4), 0, 0]), r, q, part, bl)
-                   for a, b, r, q, part, bl in out]
-            a = np.array([.18, .14, .52 * s])
-            b = a + np.array([.22, -.03, .10])
-            out += [(a, b, .05, .045, TOP, .6), (b, b + np.array([.02, -.03, .26]), .042, .038, SKIN, 1.)]
+        if pose == "back":                               # one leg turned out
+            bend = lambda p: tip(p) + np.array([.16 * np.sin(tip(p)[2] * 4), 0, 0])
         elif pose in ("lie", "curl"):
-            out = [(tip(a), tip(b), r, q, part, bl) for a, b, r, q, part, bl in out]
+            bend = tip
+        elif pose == "crawl":                            # the chest off the ground, the legs behind it
+            def bend(p):
+                q = tip(p)
+                return q + np.array([(.10 if k else -.02) * np.sign(p[0]) * (q[2] < -.2), .32 * max(0, q[2] - .1), 0])
         else:
-            new = []
-            for n, (a, b, r, q, part, bl) in enumerate(out):
-                a, b = tip(a), tip(b)
-                if pose == "crawl":
-                    f = lambda p: p + np.array([0, .32 * max(0, p[2] - .1), (0.10 if k else -.02) * (1 if p[0] > 0 else -1) * (p[2] > .2)])
-                    a, b = f(a), f(b)
-                else:
-                    f = lambda p: p + np.array([.22 * np.sin(p[2] * 3), 0, 0])
-                    a, b = f(a), f(b)
-                new.append((a, b, r, q, part, bl))
-            out = new
-            # arms thrown out
-            if pose == "crawl":
-                for sx, reach in ((-1, .42 - .22 * k), (1, .20 + .22 * k)):
-                    a = np.array([sx * .16, .20, .50 * s])
-                    b = a + np.array([sx * .10, -.02, reach * .6])
-                    c = b + np.array([-sx * .04, -.10, reach * .7])
-                    out += [(a, b, .05, .045, TOP, .6), (b, c, .042, .038, SKIN, 1.)]
+            bend = lambda p: tip(p) + np.array([.22 * np.sin(tip(p)[2] * 3), 0, 0])
+        out = [(bend(a), bend(b), r, q, part, bl) for a, b, r, q, part, bl in out]
+        # an arm that lies otherwise than it hung is put in the other's place: two arms, whatever they do
+        def arm(n, elbow, hand):
+            a, _, r0, r1, pt, bl = out[arms + 3 * n]
+            out[arms + 3 * n] = (a, elbow, r0, r1, pt, bl)
+            _, _, r0, r1, pt, bl = out[arms + 3 * n + 1]
+            out[arms + 3 * n + 1] = (elbow, hand, r0, r1, pt, bl)
+            _, _, r0, r1, pt, bl = out[arms + 3 * n + 2]
+            out[arms + 3 * n + 2] = (hand, hand + (hand - elbow) * .16, r0, r1, pt, bl)
+        def reach(n, up_, fore_):                        # from the shoulder, as long as arms are
+            a = out[arms + 3 * n][0]
+            b = a + np.array(up_) / np.linalg.norm(up_) * up
+            b[1] = max(b[1], .06)
+            c = b + np.array(fore_) / np.linalg.norm(fore_) * fore
+            c[1] = max(c[1], .05)
+            arm(n, b, c)
+        if pose == "crawl":                              # one pulls while the other reaches
+            far, near = ((.50, -.30, .80), (.30, -.45, .84)), ((.80, -.50, -.10), (.10, -.55, .75))
+            for n, sx in ((0, -1), (1, 1)):
+                u_, f_ = far if (n == 0) == (k == 0) else near
+                reach(n, (sx * u_[0], u_[1], u_[2]), (-sx * f_[0], f_[1], f_[2]))
+        elif pose == "back":                             # one over the head, one beside it
+            reach(1, (.90, -.10, .30), (.20, -.10, .95))
+            reach(0, (-.80, -.10, -.55), (-.25, -.05, -.95))
+        elif pose == "corpse":                           # under it, and thrown out
+            reach(0, (-.90, -.08, .40), (.10, -.05, .95))
+            reach(1, (.60, -.08, -.75), (.35, -.05, -.90))
+        # in the middle of its frame, arms and all
+        ends = np.array([p + e * q for a, b, r0, r1, *_ in out for p, q in ((a, r0), (b, r1)) for e in (-1, 1)])
+        mid = (ends.min(0) + ends.max(0)) / 2 * np.array([1, 0, 1])
+        out = [(a - mid, b - mid, *rest) for a, b, *rest in out]
     return out
 
 
@@ -252,7 +295,11 @@ def draw(job):
     part = np.full((H, W), -1)
     blood = np.zeros((H, W))
     nrm = np.zeros((H, W, 3))
-    small = .86 if pose in LAID else 1.   # (a frame is 1.6 m wide)
+    small = 1.
+    if pose in LAID:                                     # as large as fits, the same at every step
+        far = max(np.hypot(p[0], p[2]) + q for n in range(2) for a, b, r0, r1, *_ in skeleton(body, pose, n)
+                  for p, q in ((a, r0), (b, r1)))
+        small = min(.86, (W / 2 - 1) / PX / far)
     for a, b, r0, r1, pt, bl in caps:
         a, b, r0, r1 = a * small, b * small, r0 * small, r1 * small
         a, b = rot(a, ang, "y"), rot(b, ang, "y")
@@ -270,6 +317,7 @@ def draw(job):
         blood = np.where(hit, bl, blood)
         nrm = np.where(hit[..., None], q / (np.linalg.norm(q, axis=-1, keepdims=True) + 1e-9), nrm)
     solid = part >= 0
+    assert not (solid[0].any() or solid[-1].any() or solid[:, 0].any() or solid[:, -1].any()), f"cut off: {body} {pose} {k} {d}"
     light = np.array([-.55, .74, .38])
     light /= np.linalg.norm(light)
     lum = .46 + .54 * np.clip(nrm @ light, -.35, 1)
@@ -283,11 +331,20 @@ def draw(job):
     seedp = np.random.default_rng(BODIES.index(body) + 5).random((8, 6))
     spots = seedp[(yy // 5) % 8, (xx // 4) % 6]
     bl = np.where(solid, np.clip((spots * blood - .28) * 2.6, 0, 1), 0)
+    if pose in DEAD:                                     # days in the same clothes: torn, and filthy
+        tears = np.random.default_rng(BODIES.index(body) + 11).random((9, 7))
+        rent = tears[(yy // 3) % 9, (xx // 3) % 7]
+        part = np.where((part == TOP) & (rent > .91), SKIN, part)
+        part = np.where((part == BOTTOM) & (rent > .95), SKIN, part)
+        lum = np.where((part == SKIN) & (rent > .91), lum * .85, lum)
+        lum = np.where(((part == TOP) | (part == BOTTOM)) & (rent < .22), lum * .80, lum)
     dark = (part == DARK).astype(float)
     # an outline, a pixel wide, outside the body
     ring = np.zeros_like(solid)
-    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        ring |= np.roll(np.roll(solid, dy, 0), dx, 1)
+    ring[1:] |= solid[:-1]
+    ring[:-1] |= solid[1:]
+    ring[:, 1:] |= solid[:, :-1]
+    ring[:, :-1] |= solid[:, 1:]
     ring &= ~solid
     # eyes
     if pose not in LAID and d in (0, 1, 7):

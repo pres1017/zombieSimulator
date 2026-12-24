@@ -46,6 +46,11 @@ var _near := {}
 var _finer := false
 var _plain := false
 var _network: MeshInstance3D
+var _behind: MultiMeshInstance3D
+## Whoever is followed, and how far what stands before them is opened.
+var watched := Vector2.INF
+var _open := 0.0
+var _peep := Vector2.ZERO
 ## Seen against the street they hang over, and fainter from farther away: or they look like its lines.
 var _wire := StandardMaterial3D.new()
 var _night := 0.0
@@ -171,6 +176,9 @@ func _ready() -> void:
 	var fs := _mat("figure_shadow", "sprite_shadow")
 	fs.set_shader_parameter("pic", shades)
 	fs.set_shader_parameter("figures", true)
+	var behind := _mat("behind")
+	for n: String in ["shades", "parts", "palette"]:
+		behind.set_shader_parameter(n, figure.get_shader_parameter(n))
 	_all("surfaces", surfaces)
 	_all("openings", openings)
 	_all("glass", glass)
@@ -192,6 +200,14 @@ func _ready() -> void:
 	_root.add_child(_network)
 
 	_figures = _movers_of(_upright(), _mats.figure, _mats.figure_shadow)
+	# whoever stands behind something shows through it faintly: after all that stands, before all that moves
+	_behind = MultiMeshInstance3D.new()
+	_behind.multimesh = _figures
+	_behind.material_override = behind
+	_root.add_child(_behind)
+	for n: String in ["earth", "solid", "plant", "network"]:
+		_mats[n].render_priority = -2
+	behind.render_priority = -1
 	_plain_cars = sim.stage_vehicles(false)
 	_fine_cars = sim.stage_vehicles(true)
 	for m in _fine_cars:
@@ -385,6 +401,13 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_all("across", right)
 	_all("stretch", stretch)
 	_all("rise", sin(pitch))
+	_all("behind", away)
+	_all("slope", Vector2(cos(pitch), sin(pitch)))
+	if watched.is_finite():
+		_peep = watched
+	_open = move_toward(_open, 1.0 if watched.is_finite() and z > 5.0 else 0.0, get_process_delta_time() * 3.0)
+	_all("peep", Vector4(_peep.x, _peep.y, clampf(110.0 / z, 3.2, 9.0), _open))
+	_behind.visible = z > 5.0
 	_all("lift", 1.0 + (0.12 + 0.75 * _night) * (1.0 - rig.leant()))
 	_all("time", time)
 	_all("blink", 1.0 if fmod(time * 2.2, 1.0) < 0.5 else 0.0)
@@ -411,8 +434,8 @@ func set_hour(h: float) -> void:
 	hour = h
 	# hour, the sun's color, the sky's, how much it is night
 	const KEYS: Array = [
-		[0.0, Vector3(0.05, 0.06, 0.11), Vector3(0.30, 0.34, 0.53), 1.0],
-		[4.8, Vector3(0.05, 0.06, 0.11), Vector3(0.30, 0.34, 0.53), 1.0],
+		[0.0, Vector3(0.13, 0.16, 0.24), Vector3(0.31, 0.35, 0.54), 1.0],
+		[4.8, Vector3(0.13, 0.16, 0.24), Vector3(0.31, 0.35, 0.54), 1.0],
 		[6.2, Vector3(0.52, 0.32, 0.24), Vector3(0.40, 0.38, 0.50), 0.55],
 		[7.3, Vector3(0.74, 0.56, 0.38), Vector3(0.44, 0.45, 0.52), 0.06],
 		[9.5, Vector3(0.74, 0.68, 0.56), Vector3(0.44, 0.47, 0.52), 0.0],
@@ -420,8 +443,8 @@ func set_hour(h: float) -> void:
 		[17.0, Vector3(0.78, 0.64, 0.45), Vector3(0.43, 0.45, 0.51), 0.0],
 		[19.0, Vector3(0.80, 0.53, 0.34), Vector3(0.44, 0.42, 0.53), 0.22],
 		[20.2, Vector3(0.38, 0.24, 0.22), Vector3(0.39, 0.375, 0.54), 0.66],
-		[21.3, Vector3(0.05, 0.06, 0.11), Vector3(0.31, 0.345, 0.53), 1.0],
-		[24.0, Vector3(0.05, 0.06, 0.11), Vector3(0.30, 0.34, 0.53), 1.0]]
+		[21.3, Vector3(0.13, 0.16, 0.24), Vector3(0.32, 0.355, 0.54), 1.0],
+		[24.0, Vector3(0.13, 0.16, 0.24), Vector3(0.31, 0.35, 0.54), 1.0]]
 	var a: Array = KEYS[0]
 	var b: Array = KEYS[1]
 	for k in KEYS.size() - 1:

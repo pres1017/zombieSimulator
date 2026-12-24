@@ -2,10 +2,15 @@
 //! about, made when the camera comes near and let go when it leaves. The same square is always
 //! the same, whoever looks and whenever.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use super::build;
-use super::land::{cover, noise, trades, Land, Lot};
+use super::land::{cover, deep, noise, trades, Land, Lot};
 use super::mesh::{dice, hex, mode, pick, plain, surface as sf, Frame, Look, Mesh};
 use super::models;
+use super::parking::{Grounds, Paving, ACROSS, LONG};
 use crate::map::{class, Class, Map};
 
 pub const PICKETS: f32 = 24.0;
@@ -86,6 +91,9 @@ pub fn network(map: &Map) -> Mesh {
     m
 }
 
+/// Buildings, each with what is paved about it.
+type Paved = Rc<Vec<(u32, Rc<Grounds>)>>;
+
 struct Maker<'a> {
     map: &'a Map,
     land: &'a Land,
@@ -93,12 +101,15 @@ struct Maker<'a> {
     k: Key,
     c: Chunk,
     size: f32,
+    paving: RefCell<HashMap<u32, Rc<Grounds>>>,
+    /// The buildings with paving in each square of 16 m.
+    paved_by: RefCell<HashMap<(i32, i32), Paved>>,
 }
 
 pub fn make(map: &Map, land: &Land, floors: &[i8], k: Key) -> Chunk {
     let size = k.grain.size();
     let c = Chunk { x: k.i as f32 * size, y: k.j as f32 * size, ..Chunk::default() };
-    let mut m = Maker { map, land, floors, k, c, size };
+    let mut m = Maker { map, land, floors, k, c, size, paving: RefCell::default(), paved_by: RefCell::default() };
     m.roads();
     m.buildings();
     m.towers();
@@ -265,7 +276,10 @@ impl Maker<'_> {
             let n = (l / 46.0).round() as i32;
             for j in 0..n {
                 let at = -h + (j as f32 + 0.5) * l / n as f32;
-                self.lamp(f, at, side * (w + 0.7), side);
+                let b = side * (w + 0.7);
+                if let Some(at) = [0.0, 3.0, -3.0].map(|d| at + d).into_iter().find(|&a| self.clear(f, a, b, k)) {
+                    self.lamp(f, at, b, side);
+                }
             }
         }
         // the poles go down the other side, and out along the county roads
@@ -273,11 +287,18 @@ impl Maker<'_> {
             return;
         }
         let gap = 44.0;
-        let n = (l / gap).round().max(1.0);
+        let n = (l / gap).round();
         let b = -side * (w + if town { 1.7 } else { 3.6 });
         let wood = plain(sf::BOARDS, [0.42, 0.33, 0.26]);
+        let mut before = None;
         for j in 0..n as i32 {
+            // where one would stand in a drive, a crossing road or a wall it is set a little aside
             let at = -h + (j as f32 + 0.5) * l / n;
+            let Some(at) = [0.0, 3.5, -3.5, 7.0, -7.0].map(|d| at + d).into_iter().find(|&a| self.clear(f, a, b, k))
+            else {
+                before = None;
+                continue;
+            };
             let g = f.within(at, b, 0.0);
             let s = &mut self.c.solid;
             g.block(s, (0.0, 0.0), (0.26, 0.26), 0.0, 9.0, wood);
@@ -285,24 +306,40 @@ impl Maker<'_> {
             if dice(k * 7 + j as u32, 13) < 0.3 {
                 g.block(s, (0.0, 0.42), (0.5, 0.5), 6.4, 7.4, plain(sf::PLAIN, [0.56, 0.58, 0.58]));
             }
-            // wires to the next, sagging
-            let (p, q) = (at, at + l / n);
+            // wires from the one before, sagging
+            let Some(p) = before.replace(at) else { continue };
             for side in [-1.0, 0.0, 1.0] {
                 let mut last = f.at(p, b + side, 8.35);
                 for t in 1..=5 {
                     let t = t as f32 / 5.0;
-                    let next = f.at((p + (q - p) * t).min(h + l / n / 2.0), b + side, 8.35 - 4.0 * 0.9 * t * (1.0 - t));
+                    let next = f.at(p + (at - p) * t, b + side, 8.35 - 4.0 * 0.9 * t * (1.0 - t));
                     self.c.wires.extend([last, next]);
                     last = next;
                 }
             }
         }
-        if town && dice(k, 14) < 0.35 {
+        if town && dice(k, 14) < 0.35 && self.clear(f, h * 0.4, side * (w + 1.0), k) {
             let g = f.within(h * 0.4, side * (w + 1.0), 0.0);
             let red = plain(sf::PLAIN, hex(0xb0402e));
             g.block(&mut self.c.solid, (0.0, 0.0), (0.34, 0.34), 0.0, 0.75, red);
             g.block(&mut self.c.solid, (0.0, 0.0), (0.6, 0.18), 0.4, 0.58, red);
         }
+    }
+
+    /// Whether something may stand beside a road: not in another road, a wall, a drive or a way in.
+    fn clear(&self, f: &Frame, a: f32, b: f32, road: u32) -> bool {
+        let p = f.at(a, b, 0.0);
+        let (x, y) = (p[0] + self.c.x, self.c.y - p[2]);
+        let in_road = |k: &u32| {
+            let (r, kind) = &self.map.roads[*k as usize];
+            let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
+            let t = (((x - r[0]) * dx + (y - r[1]) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+            let far = (r[0] + dx * t - x).hypot(r[1] + dy * t - y);
+            *k != road && far < WIDTH[usize::from((*kind).min(4))] / 2.0 + 0.4
+        };
+        !self.land.roads_by(x, y, 14.0).iter().any(in_road)
+            && self.land.house_at(x, y, 0.4).is_none()
+            && !self.paved(x, y, 0.8)
     }
 
     fn lamp(&mut self, f: &Frame, a: f32, b: f32, side: f32) {
@@ -402,133 +439,88 @@ impl Maker<'_> {
         self.land.house_at(x, y, slack).is_none_or(|b| b == but)
     }
 
-    /// Where the walk to a house's door runs, in its own frame, if it has one: in town, when the road
-    /// is not far.
-    fn walk(&self, k: u32) -> Option<f32> {
-        let (kind, lot) = (self.map.houses[k as usize].kind, &self.land.lots[k as usize]);
-        let home = matches!(class(kind), Class::Home | Class::Farm) && kind != 23;
-        (home && lot.far < 32.0 && self.land.town(lot.x, lot.y)).then(|| (dice(k, 9) - 0.5) * lot.w * 0.4)
-    }
-
     /// What belongs to a building outside of it: a drive, a walk, a place to park, a fence.
     fn grounds(&mut self, k: u32) {
         let (h, lot) = (self.map.houses[k as usize], self.land.lots[k as usize]);
         let f = self.frame(lot.x, lot.y, lot.angle);
         let town = self.land.town(lot.x, lot.y);
         let (a, b) = (lot.w / 2.0, lot.d / 2.0);
-        let edge = WIDTH[usize::from(lot.road_kind.min(4))] / 2.0;
         // the road, seen from the front door
-        let (s, c) = lot.angle.sin_cos();
-        let (dx, dy) = (lot.road.0 - lot.x, lot.road.1 - lot.y);
-        let rb = dy * c - dx * s;
-        let gap = (-rb - b).max(0.0);
+        let gap = (-lot.inward(lot.road.0, lot.road.1).1 - b).max(0.0);
+        let g = self.grounds_of(k);
+        for t in &g.strips {
+            let (look, h) = match t.paving {
+                Paving::Lot => (plain(sf::ASPHALT, [0.46, 0.45, 0.46]), layer::LOT - 0.004),
+                Paving::Mouth => (plain(sf::ASPHALT, [0.46, 0.45, 0.46]), layer::LOT - 0.002),
+                Paving::Yard => (plain(sf::DIRT, [0.58, 0.55, 0.50]), layer::YARD),
+                Paving::Drive if town && dice(k, 22) < 0.7 => (plain(sf::SLABS, [0.62, 0.60, 0.56]), layer::LOT),
+                Paving::Drive => (plain(sf::DIRT, [0.62, 0.55, 0.44]), layer::LOT),
+                Paving::Walk => (plain(sf::SLABS, [0.68, 0.66, 0.61]), layer::LOT - 0.002),
+            };
+            let c = [(t.x.0, t.end.0), (t.x.1, t.end.1), (t.x.1, t.y0), (t.x.0, t.y0)];
+            f.sheet(&mut self.c.ground, c, h, look);
+        }
         match class(h.kind) {
             Class::Home | Class::Farm if h.kind != 23 => {
-                if lot.far < 70.0 && gap > 1.0 {
-                    let side = if dice(k, 21) < 0.5 { -1.0 } else { 1.0 };
-                    let x = side * (a + 2.2);
-                    let look = if town && dice(k, 22) < 0.7 {
-                        plain(sf::SLABS, [0.62, 0.60, 0.56])
-                    } else {
-                        plain(sf::DIRT, [0.62, 0.55, 0.44])
-                    };
-                    let end = rb + edge * 0.6;
-                    let mid = f.at(x, (end - b) / 2.0, 0.0);
-                    if self.free(mid[0] + self.c.x, self.c.y - mid[2], 0.5, k) {
-                        f.flat(&mut self.c.ground, (x - 1.5, end), (x + 1.5, b * 0.2), layer::LOT, look);
-                    }
-                    if let Some(x) = self.walk(k) {
-                        f.flat(
-                            &mut self.c.ground,
-                            (x - 0.6, end),
-                            (x + 0.6, -b),
-                            layer::LOT - 0.002,
-                            plain(sf::SLABS, [0.68, 0.66, 0.61]),
-                        );
-                        if self.near() && dice(k, 23) < 0.6 {
-                            let y = rb + edge + 1.2;
-                            let g = f.within(x + 1.4, y, 0.0);
-                            g.block(
-                                &mut self.c.solid,
-                                (0.0, 0.0),
-                                (0.1, 0.1),
-                                0.0,
-                                1.0,
-                                plain(sf::BOARDS, [0.5, 0.4, 0.3]),
-                            );
-                            g.block(
-                                &mut self.c.solid,
-                                (0.0, 0.0),
-                                (0.26, 0.5),
-                                1.0,
-                                1.28,
-                                plain(sf::PLAIN, pick(&[[0.32, 0.36, 0.40], [0.76, 0.74, 0.70]], k, 24)),
-                            );
+                if !self.near() {
+                    return;
+                }
+                if let Some(w) = g.strips.iter().find(|t| t.paving == Paving::Walk).filter(|_| dice(k, 23) < 0.6) {
+                    // the mailbox, at the walk's end, behind the sidewalk
+                    let g = f.within(w.x.1 + 0.8, w.end.1 + 2.7, 0.0);
+                    let s = &mut self.c.solid;
+                    g.block(s, (0.0, 0.0), (0.1, 0.1), 0.0, 1.0, plain(sf::BOARDS, [0.5, 0.4, 0.3]));
+                    let c = pick(&[[0.32, 0.36, 0.40], [0.76, 0.74, 0.70]], k, 24);
+                    g.block(s, (0.0, 0.0), (0.26, 0.5), 1.0, 1.28, plain(sf::PLAIN, c));
+                }
+                self.fence(k, &f, a, b, town, gap);
+                self.yard(k, &f, a, b, town);
+            }
+            _ if trades(h.kind) => {
+                for t in g.strips.iter().filter(|t| t.paving == Paving::Lot && t.x.0 < a && t.x.1 > -a) {
+                    let end = (t.end.0.max(-b - 2.3), t.end.1.max(-b - 2.3));
+                    let c = [(t.x.0, end.0), (t.x.1, end.1), (t.x.1, -b), (t.x.0, -b)];
+                    f.sheet(&mut self.c.ground, c, layer::LOT, plain(sf::SLABS, CONCRETE));
+                }
+                if self.near() {
+                    for s in g.stalls.iter().filter(|s| s.marked) {
+                        let (y0, y1) = (s.at.1 - LONG / 2.0, s.at.1 + LONG / 2.0);
+                        for x in [s.at.0 - ACROSS / 2.0, s.at.0 + ACROSS / 2.0] {
+                            let g = &mut self.c.ground;
+                            f.flat(g, (x - 0.06, y0), (x + 0.06, y1), layer::LOT + 0.002, plain(sf::PLAIN, WHITE));
                         }
                     }
                 }
-                if self.near() {
-                    self.fence(k, &f, a, b, town, gap);
-                    self.yard(k, &f, a, b, town);
-                }
-            }
-            _ if trades(h.kind) => {
-                // paved from the building to the road, and marked for cars
-                let deep = gap.clamp(7.0, 26.0);
-                let wide = a + if matches!(h.kind, 4 | 5 | 6 | 7 | 18) { 3.0 } else { 7.0 };
-                f.flat(
-                    &mut self.c.ground,
-                    (-wide, -b - deep),
-                    (wide, -b - 2.2),
-                    layer::LOT - 0.004,
-                    plain(sf::ASPHALT, [0.46, 0.45, 0.46]),
-                );
-                f.flat(&mut self.c.ground, (-a - 0.4, -b - 2.3), (a + 0.4, -b), layer::LOT, plain(sf::SLABS, CONCRETE));
-                if self.near() && deep > 8.0 && h.kind != 17 {
-                    let n = (wide * 2.0 / 2.9) as i32;
-                    for j in 0..=n {
-                        let x = -wide + 0.4 + j as f32 * 2.9;
-                        f.flat(
-                            &mut self.c.ground,
-                            (x - 0.06, -b - 7.6),
-                            (x + 0.06, -b - 2.8),
-                            layer::LOT + 0.002,
-                            plain(sf::PLAIN, WHITE),
-                        );
-                    }
-                }
                 if h.kind == 10 {
-                    self.playground(&f, a, b);
-                    let n = ((a / 7.0) as i32).clamp(1, 5);
-                    for j in 0..n {
-                        self.standing(&f, 6, a * 0.5 + 3.0 + j as f32 * 4.2, b + 12.0, 1.57);
-                    }
+                    self.playground(k, &f, a, b);
                 }
-                let (kerb, side) = (-b - 12.0, std::f32::consts::FRAC_PI_2);
-                match h.kind {
-                    8 => {
-                        self.standing(&f, 5, a * 0.3, kerb, 0.0);
-                        self.standing(&f, 5, a * 0.3 - 8.0, kerb, 0.0);
-                    }
-                    16 => self.standing(&f, 7, 0.0, -b - 8.0, side),
-                    _ => {}
+                for &(which, at, turn) in &g.standing {
+                    self.standing(&f, which, at.0, at.1, turn);
                 }
-            }
-            _ if class(h.kind) == Class::Work => {
-                f.flat(
-                    &mut self.c.ground,
-                    (-a - 5.0, -b - 14.0),
-                    (a + 5.0, b + 4.0),
-                    layer::YARD,
-                    plain(sf::DIRT, [0.58, 0.55, 0.50]),
-                );
             }
             _ => {}
         }
     }
 
-    fn playground(&mut self, f: &Frame, a: f32, b: f32) {
+    /// What is paved about a building: worked out once for a square.
+    fn grounds_of(&self, k: u32) -> Rc<Grounds> {
+        let mut all = self.paving.borrow_mut();
+        all.entry(k).or_insert_with(|| Rc::new(self.land.grounds(self.map, k))).clone()
+    }
+
+    fn playground(&mut self, k: u32, f: &Frame, a: f32, b: f32) {
         let (y0, y1) = (b + 4.0, b + 22.0);
+        // (only where the whole of it is off the roads and nobody else's)
+        let lot = self.land.lots[k as usize];
+        let (x, y) = lot.outward((0.0, b + 13.0));
+        let it = Lot { x, y, w: a, d: 18.0, ..lot };
+        let roads = self.land.roads_by(x, y, a.hypot(18.0));
+        let others = self.land.stands_by(x, y, a.hypot(18.0));
+        if roads.iter().any(|&r| self.land.on_road(self.map, &it, r).is_some())
+            || others.iter().any(|&j| j != k && deep(&it, &self.land.lots[j as usize]).is_some())
+        {
+            return;
+        }
         f.flat(&mut self.c.ground, (-a * 0.5, y0), (a * 0.5, y1), layer::YARD, plain(sf::ASPHALT, [0.44, 0.44, 0.47]));
         for (p, q) in [
             ((-a * 0.45, y0 + 1.0), (a * 0.45, y0 + 1.12)),
@@ -572,9 +564,7 @@ impl Maker<'_> {
             road.is_none_or(|r| r.2 > WIDTH[usize::from(self.map.roads[r.0 as usize].1.min(4))] / 2.0 + 2.6)
                 && near.iter().all(|&j| {
                     let l = &self.land.lots[j as usize];
-                    let (u, v) = l.inward(x, y);
-                    let crosses = |w: f32| v < 0.0 && v > -l.d / 2.0 - l.far - 4.0 && (u - w).abs() < 2.2;
-                    off(l, x, y) > own.max(1.6) && !self.walk(j).is_some_and(crosses)
+                    off(l, x, y) > own.max(1.6)
                 })
         };
         let mut all = 0;
@@ -586,7 +576,8 @@ impl Maker<'_> {
                 let m = at(j as f32 + 0.5);
                 let g = f.at(m.0, m.1, 0.0);
                 all += 1;
-                if clear(g[0] + self.c.x, self.c.y - g[2]) {
+                let (x, y) = (g[0] + self.c.x, self.c.y - g[2]);
+                if clear(x, y) && !self.paved(x, y, 2.6) {
                     stand.push((at(j as f32), at(j as f32 + 1.0)));
                 }
             }
@@ -731,21 +722,22 @@ impl Maker<'_> {
         self.plant(x, y, which, high, id);
     }
 
+    /// On or beside what is paved about a building.
     fn paved(&self, x: f32, y: f32, room: f32) -> bool {
-        let near = self.map.houses_in(x - 40.0, y - 40.0, 80.0);
-        near.into_iter().any(|k| {
-            let (h, lot) = (&self.map.houses[k as usize], &self.land.lots[k as usize]);
-            let (s, c) = lot.angle.sin_cos();
-            let (dx, dy) = (x - lot.x, y - lot.y);
-            let (u, v) = (dx * c + dy * s, dy * c - dx * s);
-            let (a, b) = (lot.w / 2.0, lot.d / 2.0);
-            if trades(h.kind) {
-                u.abs() < a + 7.0 + room * 0.5 && v < 0.0 && v > -b - 26.0
-            } else {
-                // the drive and the walk
-                v < b * 0.3 && v > -b - 25.0 && (u.abs() < 1.6 || (u.abs() - a - 2.2).abs() < 2.0)
-            }
-        })
+        const CELL: f32 = 16.0;
+        let c = ((x / CELL).floor() as i32, (y / CELL).floor() as i32);
+        let by = self.paved_by.borrow().get(&c).cloned();
+        let by = by.unwrap_or_else(|| {
+            let mid = ((c.0 as f32 + 0.5) * CELL, (c.1 as f32 + 0.5) * CELL);
+            let all = self.land.stands_by(mid.0, mid.1, 48.0).into_iter().map(|k| (k, self.grounds_of(k)));
+            let reach = |(k, g): &(u32, Rc<Grounds>)| {
+                g.holds(self.land.lots[*k as usize].inward(mid.0, mid.1), CELL * 0.71 + 3.0)
+            };
+            let all: Rc<Vec<_>> = Rc::new(all.filter(reach).collect());
+            self.paved_by.borrow_mut().insert(c, all.clone());
+            all
+        });
+        by.iter().any(|(k, g)| g.holds(self.land.lots[*k as usize].inward(x, y), room * 0.5))
     }
 }
 

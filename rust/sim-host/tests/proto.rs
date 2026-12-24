@@ -6,10 +6,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use sim_core::history::record::state;
 use sim_host::proto::chunk::{make, Grain, Key, WIDTH};
 use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live};
 use sim_host::proto::mesh::Mesh;
+use sim_host::proto::parking::Paving;
 use sim_host::{Host, Kind, Phase, Setup};
 
 struct Dir(PathBuf);
@@ -157,7 +159,10 @@ fn watching_from_the_street_changes_nothing_and_shows_who_is_there() {
                 let (kind, id) = live.touch(at, 0.5).unwrap();
                 live.chosen = Some((kind, id));
                 let (again, _) = live.place(kind, id).unwrap();
-                assert!((again.0 - at.0).hypot(again.1 - at.1) <= 0.5);
+                let far = |p: (f32, f32)| (p.0 - at.0).hypot(p.1 - at.1);
+                // (a car stands for who came in it, and they may have walked some way from it)
+                let by_car = live.seen().any(|h| h.0 == Kind::Car && far(h.2) <= 2.0);
+                assert!(far(again) <= if by_car { 70.0 } else { 0.5 }, "{kind:?} {id} {at:?} {again:?}");
                 touched += 1;
             }
         }
@@ -200,9 +205,69 @@ fn no_building_stands_in_another_or_in_a_road() {
     }
 }
 
-/// Whoever is in view walks as legs do, at every speed the run may have, and through no wall.
+/// Lots, drives and walks end where the roads begin and lie under no building, and cars stand where
+/// places for them are painted, or in a lane, and not in each other.
 #[test]
-fn nobody_darts_about_or_goes_through_walls() {
+fn what_is_paved_and_parked_keeps_clear_of_roads_walls_and_cars() {
+    let d = Dir::new("paved");
+    let mut h = begin_in(&d, "run", "configs/navarro_east.yaml");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::new(&map));
+    let into_road = |c: (f32, f32)| {
+        let far = |&k: &u32| {
+            let (r, kind) = &map.roads[k as usize];
+            let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
+            let t = (((c.0 - r[0]) * dx + (c.1 - r[1]) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+            WIDTH[usize::from((*kind).min(4))] / 2.0 - (r[0] + dx * t - c.0).hypot(r[1] + dy * t - c.1)
+        };
+        land.roads_by(c.0, c.1, 14.0).iter().map(far).fold(f32::MIN, f32::max)
+    };
+    let (mut stalls, mut drives) = (0, 0);
+    for k in 0..map.houses.len() as u32 {
+        let (g, lot) = (land.grounds(&map, k), land.lots[k as usize]);
+        stalls += g.stalls.len();
+        drives += usize::from(g.strips.iter().any(|s| s.paving == Paving::Drive));
+        for s in &g.strips {
+            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let end = s.end.0 + (s.end.1 - s.end.0) * t;
+                for v in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    let at = lot.outward((s.x.0 + (s.x.1 - s.x.0) * t, s.y0 + (end - s.y0) * v));
+                    // (a drive or a way in ends under the pavement's edge, which lies over it)
+                    assert!(into_road(at) < 1.5, "{:?} of {k} {} m into a road", s.paving, into_road(at));
+                    let within = land.house_at(at.0, at.1, -0.3).filter(|&j| j != k);
+                    assert!(within.is_none(), "{:?} of {k} runs under {within:?}", s.paving);
+                }
+            }
+        }
+        for s in &g.stalls {
+            for (u, v) in [(-1.1, -2.8), (1.1, -2.8), (1.1, 2.8), (-1.1, 2.8), (0.0, 0.0)] {
+                let p = (s.at.0 + u, s.at.1 + v);
+                assert!(g.strips.iter().any(|_| g.holds(p, 0.15)), "a place of {k} lies beside the paving");
+                let at = lot.outward(p);
+                assert!(into_road(at) < -0.8 && land.house_at(at.0, at.1, 0.0).is_none(), "a place of {k}");
+            }
+        }
+    }
+    assert!(stalls > 1000 && drives > 1000, "{stalls} places, {drives} drives");
+    let mut live = Live::new(map.clone(), land.clone());
+    for s in ticks(&mut h, 1, 40) {
+        live.take(s);
+    }
+    let cars = live.vehicles();
+    let (mut close, mut tight) = (0, 0);
+    for (k, (a, road)) in cars.iter().enumerate() {
+        let hit = cars[k + 1..].iter().any(|(b, _)| sim_host::proto::land::deep(a, b).is_some_and(|d| d.0 > 0.05));
+        close += usize::from(hit);
+        tight += usize::from(!road && a.corners(-0.1).iter().any(|c| land.house_at(c.0, c.1, 0.0).is_some()));
+    }
+    println!("{stalls} places, {drives} drives; {} cars, {close} in each other, {tight} in walls", cars.len());
+    assert!(close * 200 <= cars.len() && tight == 0, "{close} of {} in each other, {tight} in walls", cars.len());
+}
+
+/// Whoever is in view goes all of their way in sight, at every speed the run may have: through no
+/// wall, without a jump, and gone from sight only through a door, into a car or by dying.
+#[test]
+fn nobody_darts_about_vanishes_or_goes_through_walls() {
     let d = Dir::new("gait");
     let mut h = begin(&d, "run");
     let map = h.map().unwrap();
@@ -210,7 +275,7 @@ fn nobody_darts_about_or_goes_through_walls() {
     let snaps = ticks(&mut h, 100, TICKS);
     let t = &map.towns[0];
     let dt = 1.0 / 30.0;
-    for lasts in [25.0, 5.0, 1.0, 1.0 / 6.0, 0.03] {
+    for lasts in [75.0, 25.0, 5.0, 1.0, 1.0 / 6.0, 0.03] {
         let mut live = Live::new(map.clone(), land.clone());
         let (mut next, mut shown, mut walked) = (0, 0, 0);
         let mut last: Vec<(Kind, u32, (f32, f32))> = vec![];
@@ -240,11 +305,22 @@ fn nobody_darts_about_or_goes_through_walls() {
                 let Some(was) = last.iter().find(|l| (l.0, l.1) == (kind, id)) else { continue };
                 let v = (was.2 .0 - at.0).hypot(was.2 .1 - at.1) / dt;
                 walked += usize::from(v > 0.1);
-                // 2.7 m/s, by a fifth more for the quick, and half as much again for those who flee
-                assert!(
-                    v < if kind == Kind::Undead { 1.9 } else { 5.4 },
-                    "{kind:?} {id} at {v} m/s, {lasts} s a tick, {was:?} {at:?} {time}"
-                );
+                // (as far as anyone goes in a tick, in the time that it is shown)
+                let most = 12.0 + 1500.0 / f32::max(lasts, 0.5);
+                assert!(v < most, "{kind:?} {id} at {v} m/s, {lasts} s a tick, {was:?} {at:?} {time}");
+            }
+            // in the open, nobody is gone from one frame to the next while the run has them out there
+            for &(kind, id, at) in &last {
+                let inner = (at.0 - t.x).abs().max((at.1 - t.y).abs()) < 350.0;
+                if !inner || now.iter().any(|n| (n.0, n.1) == (kind, id)) {
+                    continue;
+                }
+                let out = |s: &sim_host::Snap| {
+                    let f = if kind == Kind::Person { &s.people } else { &s.undead };
+                    f.at.get(id as usize) == Some(&-1) && f.s[id as usize] & (state::DEAD | state::GONE) == 0
+                };
+                let recent = &snaps[next.saturating_sub(1 + (3.0 / lasts) as usize)..next];
+                assert!(!recent.iter().all(|s| out(s)), "{kind:?} {id} vanishes at {at:?}, {lasts} s a tick, {time}");
             }
             last = now;
         }

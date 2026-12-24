@@ -4,8 +4,10 @@
 //! ([`super::gait`]): along the road for those who go somewhere, a few steps to and fro for those who
 //! stay. It is never told as a fact and never goes back to the engine.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use sim_core::history::record::{house, state};
@@ -13,8 +15,10 @@ use sim_core::history::record::{house, state};
 use super::chunk::{Key, Lamp, WIDTH};
 use super::folk::Folk;
 use super::gait::{beside, clear_of_walls, dist, plan, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P};
-use super::land::{trades, Land};
+use super::land::{deep, Land, Lot};
 use super::mesh::{dice, pick};
+use super::models;
+use super::parking::Grounds;
 use crate::map::{class, Class, Map};
 use crate::scene::Kind;
 use crate::snap::{crawls, shown, Snap, BOARDED};
@@ -35,7 +39,16 @@ const MOST_CARS: usize = 2500;
 const MOST_LAMPS: usize = 2000;
 const MOST: usize = 6000;
 /// Ways worked out in a frame at most.
-const WAYS: usize = 16;
+const WAYS: usize = 48;
+/// From so many pixels a second on something leaves a trail: each of these s behind, how faint.
+const TRAIL_FROM: f32 = 330.0;
+const TRAIL: [(f32, f32); 3] = [(0.018, 0.50), (0.036, 0.68), (0.054, 0.82)];
+/// Trails for so many in a frame at most.
+const TRAILS: usize = 400;
+/// This near to where they stand in the street somebody walks to a car, or from it, m.
+const TO_CAR: f32 = 70.0;
+/// m along the squares by which cars are found.
+const PATCH: f32 = 16.0;
 /// Ways follow the roads from this close, pixels to the meter: a dot may go straight.
 const ROADS_FROM: f32 = 0.35;
 
@@ -45,15 +58,20 @@ mod pose {
     pub const WALK: f32 = 1.0;
     pub const CROUCH: f32 = 8.0;
     pub const RUN: f32 = 14.0;
-    /// Three gaits of the undead, six steps each.
-    pub const SHAMBLE: [f32; 3] = [20.0, 26.0, 32.0];
+    /// Four gaits of the undead, six steps each.
+    pub const SHAMBLE: [f32; 4] = [20.0, 26.0, 32.0, REEL];
     /// How they stand about, two moments each.
     pub const SLACK: [f32; 4] = [38.0, 40.0, 42.0, 44.0];
     /// At a wall: beating, clawing, leaning on it; two moments each.
     pub const REACH: [f32; 4] = [46.0, 48.0, 50.0, 52.0];
     pub const CRAWL: f32 = 54.0;
     pub const CORPSE: [f32; 3] = [56.0, 57.0, 58.0];
-    pub const ALL: f32 = 59.0;
+    /// After somebody: falling forward, arms out.
+    pub const LURCH: f32 = 59.0;
+    pub const REEL: f32 = 65.0;
+    pub const FIGHT: f32 = 71.0;
+    pub const COWER: f32 = 73.0;
+    pub const ALL: f32 = 74.0;
 }
 
 /// What is looked at: the ground in view, m, and from where.
@@ -73,6 +91,10 @@ pub struct Eye {
     /// 0 by day to 1 by night.
     pub night: f32,
     pub hour: f32,
+}
+
+fn patch(p: P) -> (i32, i32) {
+    ((p.0 / PATCH).floor() as i32, (p.1 / PATCH).floor() as i32)
 }
 
 impl Eye {
@@ -98,15 +120,16 @@ pub struct Shown {
     pub left_out: usize,
 }
 
-/// A car's place: where, which way it points (radians from east), whether it is on a road, and which
-/// of its building's places it has.
+/// A car's place: where, which way it points (radians from east), and whether it is on a road.
 #[derive(Clone, Copy, PartialEq, Default)]
 struct Berth {
     at: P,
     angle: f32,
     road: bool,
-    slot: Option<u32>,
 }
+
+/// Where somebody stands, and which way the wall is if it is a building's.
+type Stand = (P, Option<f32>);
 
 pub struct Live {
     map: Arc<Map>,
@@ -118,13 +141,23 @@ pub struct Live {
     undead: Crowd,
     drives: Crowd,
     beat: Beat,
+    /// What was looked at in the last frame.
+    was: Option<Eye>,
+    /// s to a tick that all who move reckon with.
+    lasts: f32,
+    /// Trails drawn in this frame.
+    trails: usize,
     /// A snapshot has come that no frame has shown yet.
     fresh: bool,
     berths: [Vec<Berth>; 2],
     /// Cars that came in the other way round than they usually stand.
     backed: HashSet<u32>,
-    /// Places to park found so far, by building and number.
-    spots: HashMap<(u32, u32), Option<Berth>>,
+    /// Which cars stand in each square of [`PATCH`] m.
+    stood: HashMap<(i32, i32), Vec<u32>>,
+    /// What is paved about the buildings looked at so far.
+    paving: RefCell<HashMap<u32, Rc<Grounds>>>,
+    /// Where each stands about a place of the map, found once.
+    stands: RefCell<HashMap<(u32, u32, u32, u32), Stand>>,
     hits: Vec<Hit>,
     /// The lamps of the squares that are there.
     pub lamps: HashMap<Key, Vec<Lamp>>,
@@ -147,10 +180,15 @@ impl Live {
             undead: Crowd::default(),
             drives: Crowd::default(),
             beat: Beat::default(),
+            was: None,
+            lasts: 0.0,
+            trails: 0,
             fresh: false,
             berths: [vec![], vec![]],
             backed: HashSet::new(),
-            spots: HashMap::new(),
+            stood: HashMap::new(),
+            paving: RefCell::default(),
+            stands: RefCell::default(),
             hits: vec![],
             lamps: HashMap::new(),
             chosen: None,
@@ -179,118 +217,145 @@ impl Live {
     /// Where every car stands. One keeps its place for as long as it stays.
     fn park(&mut self, s: &Snap, last: Option<&Snap>) -> Vec<Berth> {
         let c = &s.cars;
-        let mut taken: HashSet<(u32, u32)> = HashSet::new();
         let stays = |k: usize| {
             last.is_some_and(|l| {
                 let l = &l.cars;
                 k < l.x.len() && (l.x[k], l.y[k], l.b[k], l.s[k]) == (c.x[k], c.y[k], c.b[k], c.s[k])
             })
         };
-        let old = std::mem::take(&mut self.berths[1]);
-        let was = |k: usize| self.berths[0].get(k).filter(|_| stays(k)).copied();
-        for (k, b) in c.b.iter().enumerate() {
-            if let Some(j) = was(k).and_then(|b| b.slot) {
-                taken.insert((*b as u32, j));
+        let mut out = std::mem::take(&mut self.berths[1]);
+        out.clear();
+        out.extend_from_slice(&self.berths[0]);
+        out.truncate(c.x.len());
+        let had = out.len();
+        out.resize(c.x.len(), Berth::default());
+        let moved: Vec<usize> = (0..c.x.len()).filter(|&k| k >= had || !stays(k)).collect();
+        for &k in moved.iter().filter(|&&k| k < had) {
+            if let Some(v) = self.stood.get_mut(&patch(out[k].at)) {
+                v.retain(|&j| j != k as u32);
             }
         }
-        let mut out = old;
-        out.clear();
-        for k in 0..c.x.len() {
-            if let Some(b) = self.berths[0].get(k).filter(|_| stays(k)) {
-                out.push(*b);
-                continue;
-            }
+        for k in moved {
             let id = k as u32;
+            let model = self.model(s, k);
             let home = usize::try_from(c.b[k]).ok().filter(|b| c.s[k] == 0 && *b < self.map.houses.len());
-            out.push(match home {
-                Some(b) => self.parked(b as u32, id, &mut taken),
-                None => self.on_road((c.x[k], c.y[k]), id, c.s[k] == 4),
+            let at = (c.x[k], c.y[k]);
+            let b = home.and_then(|b| self.parked(b as u32, id, model, s, &out)).unwrap_or_else(|| {
+                let at = home.map_or(at, |b| self.land.lots[b].road);
+                self.on_road(at, id, model, c.s[k] == 4, s, &out)
             });
+            out[k] = b;
+            self.stood.entry(patch(b.at)).or_default().push(id);
         }
         out
     }
 
-    /// On or beside a road, along it.
-    fn on_road(&self, at: P, id: u32, left: bool) -> Berth {
-        let Some((r, p, far)) = self.land.road(&self.map, at.0, at.1, 40.0) else {
-            return Berth { at, angle: dice(id, 9) * TAU, road: false, slot: None };
-        };
-        let (r, kind) = self.map.roads[r as usize];
-        let mut a = (r[3] - r[1]).atan2(r[2] - r[0]);
-        if dice(id, 10) < 0.5 {
-            a += PI;
-        }
-        let lane = WIDTH[usize::from(kind.min(4))] * 0.24;
-        let (sn, cs) = a.sin_cos();
-        let (skew, wide) =
-            if left { (0.5 * (dice(id, 11) - 0.5), lane * (0.4 + 1.2 * dice(id, 12))) } else { (0.0, lane) };
-        let on = if far < 12.0 { p } else { at };
-        // (many share a node of the map: they stand one behind the other, as far as the road goes)
-        let back = (dice(id, 13) - 0.5) * 34.0;
-        let along = |p: P| (p.0 - r[0]) * cs + (p.1 - r[1]) * sn;
-        let (e0, e1) = (0.0f32.min(along((r[2], r[3]))), 0.0f32.max(along((r[2], r[3]))));
-        let back = if far < 12.0 { (along(on) + back).clamp(e0, e1) - along(on) } else { back };
-        Berth {
-            at: (on.0 + sn * wide + cs * back, on.1 - cs * wide + sn * back),
-            angle: a + skew,
-            road: true,
-            slot: None,
+    /// Which of the models a car is.
+    fn model(&self, s: &Snap, k: usize) -> usize {
+        match (s.cars.kind[k], self.map.drivers.get(k).copied().unwrap_or(-1)) {
+            (2, _) => 3,
+            (_, 5) => 4,
+            (1, _) => 2,
+            _ if dice(k as u32, 17) < 0.45 => 1,
+            _ => 0,
         }
     }
 
-    /// At a building: the first of its places that is free. When all are taken, at the curb.
-    fn parked(&mut self, b: u32, id: u32, taken: &mut HashSet<(u32, u32)>) -> Berth {
-        let (h, lot) = (self.map.houses[b as usize], self.land.lots[b as usize]);
-        let many = trades(h.kind) || class(h.kind) == Class::Work;
-        let wide = lot.w / 2.0 + if matches!(h.kind, 4..=7 | 18) { 3.0 } else { 7.0 };
-        let row = ((wide * 2.0 / 2.9) as u32).max(1);
-        let all = if many { row * 3 } else { 9 };
-        let first = if many { (dice(id, 14) * row as f32) as u32 } else { 0 };
-        for j in (0..all).map(|j| (first + j) % all) {
-            if taken.contains(&(b, j)) {
-                continue;
+    /// Whether no other vehicle stands where one would.
+    fn room(&self, b: &Berth, model: usize, id: u32, s: &Snap, all: &[Berth]) -> bool {
+        let body = |b: &Berth, model: usize| {
+            let (long, wide) = models::SIZE[model];
+            Lot { x: b.at.0, y: b.at.1, w: long, d: wide, angle: b.angle, ..self.land.lots[0] }
+        };
+        let mine = body(b, model);
+        let (i, j) = patch(b.at);
+        (i - 1..=i + 1).flat_map(|i| (j - 1..=j + 1).map(move |j| (i, j))).all(|c| {
+            self.stood.get(&c).into_iter().flatten().all(|&o| {
+                let other = &all[o as usize];
+                o == id
+                    || dist(other.at, b.at) > (models::SIZE[model].0 + 14.4) * 0.6
+                    || deep(&mine, &body(other, self.model(s, o as usize))).is_none()
+            })
+        })
+    }
+
+    /// In a lane of a road, along it, behind or before whoever stands there already.
+    fn on_road(&self, at: P, id: u32, model: usize, left: bool, s: &Snap, all: &[Berth]) -> Berth {
+        let Some((first, _, far)) = self.land.road(&self.map, at.0, at.1, 40.0) else {
+            return Berth { at, angle: dice(id, 9) * TAU, road: false };
+        };
+        let long = models::SIZE[model].0 + 1.6;
+        let place = |k: u32, back: f32, lane: f32| {
+            let (r, kind) = self.map.roads[k as usize];
+            let l = (r[2] - r[0]).hypot(r[3] - r[1]).max(0.1);
+            let (cs, sn) = ((r[2] - r[0]) / l, (r[3] - r[1]) / l);
+            // (many share a node of the map: they stand one behind the other, as far as the road goes)
+            let t = (at.0 - r[0]) * cs + (at.1 - r[1]) * sn + back;
+            if back != 0.0 && (t < long / 2.0 || t > l - long / 2.0) {
+                return None;
             }
-            let spot = match self.spots.get(&(b, j)) {
-                Some(s) => *s,
-                None => {
-                    let s = self.spot(b, j, many, wide, row);
-                    self.spots.insert((b, j), s);
-                    s
+            let t = t.clamp(0.0, l);
+            let wide = WIDTH[usize::from(kind.min(4))] * 0.24 * lane;
+            let skew = if left { 0.5 * (dice(id, 11) - 0.5) } else { 0.0 };
+            // (on the right of the way it points)
+            Some(Berth {
+                at: (r[0] + cs * t + sn * wide, r[1] + sn * t - cs * wide),
+                angle: sn.atan2(cs) + if lane < 0.0 { PI } else { 0.0 } + skew,
+                road: true,
+            })
+        };
+        let side = if dice(id, 10) < 0.5 { 1.0 } else { -1.0 };
+        let start = if far < 12.0 { (dice(id, 13) - 0.5) * 34.0 } else { 0.0 };
+        let mut roads = vec![first];
+        roads.extend(self.land.roads_by(at.0, at.1, 60.0).into_iter().filter(|&k| k != first).take(12));
+        for k in roads {
+            for j in 0..14 {
+                let back = start + (if j % 2 == 0 { j / 2 } else { -(j + 1) / 2 }) as f32 * long;
+                for side in [side, -side] {
+                    let lane = if left { side * (0.4 + 1.2 * dice(id, 12)) } else { side };
+                    if let Some(b) = place(k, back, lane).filter(|b| self.room(b, model, id, s, all)) {
+                        return b;
+                    }
                 }
-            };
-            if let Some(s) = spot {
-                taken.insert((b, j));
-                let nose = if dice(id, 15) < 0.8 { 0.0 } else { PI };
-                return Berth { angle: s.angle + nose + 0.10 * (dice(id, 16) - 0.5), ..s };
             }
         }
-        self.on_road(lot.road, id, false)
+        place(first, 0.0, side).unwrap_or(Berth { at, angle: 0.0, road: true })
     }
 
-    /// The nth place to park at a building, if nothing stands there.
-    fn spot(&self, b: u32, j: u32, many: bool, wide: f32, row: u32) -> Option<Berth> {
+    /// At a building: the first of the places that are painted there which is free, if any is.
+    fn parked(&mut self, b: u32, id: u32, model: usize, s: &Snap, all: &[Berth]) -> Option<Berth> {
+        // (a long truck fits none of them)
+        if models::SIZE[model].0 > 7.0 {
+            return None;
+        }
+        let g = self.grounds(b);
         let lot = &self.land.lots[b as usize];
-        let (a, d) = (lot.w / 2.0, lot.d / 2.0);
-        let (u, v) = if many {
-            (-wide + 1.85 + (j % row) as f32 * 2.9, -d - 5.2 - (j / row) as f32 * 7.5)
-        } else {
-            // on the drive, one behind the other, then beside it
-            let side = if dice(b, 21) < 0.5 { -1.0 } else { 1.0 };
-            (side * (a + 2.2 + (j / 3) as f32 * 2.6), -d + 1.2 - (j % 3) as f32 * 5.6)
-        };
-        let angle = lot.angle + PI / 2.0;
-        let at = lot.outward((u, v));
-        let (s, c) = angle.sin_cos();
-        // its nose, middle and tail: clear of walls and off the road
-        let free = [-2.1, 0.0, 2.1].iter().all(|t| {
-            let p = (at.0 + c * t, at.1 + s * t);
-            self.land.house_at(p.0, p.1, 1.0).is_none()
-                && self
-                    .land
-                    .road(&self.map, p.0, p.1, 14.0)
-                    .is_none_or(|r| r.2 > WIDTH[usize::from(self.map.roads[r.0 as usize].1.min(4))] / 2.0 + 2.0)
+        let n = g.stalls.len();
+        let first = if n > 3 { (dice(id, 14) * n.min(12) as f32) as usize } else { 0 };
+        let nose = if dice(id, 15) < 0.8 { 0.0 } else { PI };
+        (0..n).map(|j| g.stalls[(first + j) % n].at).find_map(|p| {
+            let angle = lot.angle + PI / 2.0 + nose + 0.05 * (dice(id, 16) - 0.5);
+            let at = lot.outward((p.0 + 0.2 * (dice(id, 19) - 0.5), p.1));
+            Some(Berth { at, angle, road: false }).filter(|b| self.room(b, model, id, s, all))
+        })
+    }
+
+    /// What is paved about a building, worked out when first asked for.
+    fn grounds(&self, b: u32) -> Rc<Grounds> {
+        self.paving.borrow_mut().entry(b).or_insert_with(|| Rc::new(self.land.grounds(&self.map, b))).clone()
+    }
+
+    /// Whether a place is one where cars stand or go: a marked place, a drive or a lane.
+    fn for_cars(&self, p: P) -> bool {
+        let stalls = self.land.stands_by(p.0, p.1, 26.0).into_iter().any(|b| {
+            let g = self.grounds(b);
+            !g.stalls.is_empty() && g.stall_at(self.land.lots[b as usize].inward(p.0, p.1), 0.25)
         });
-        free.then_some(Berth { at, angle, road: false, slot: Some(j) })
+        stalls
+            || self.land.road(&self.map, p.0, p.1, 12.0).is_some_and(|(k, _, far)| {
+                let kind = self.map.roads[k as usize].1.min(4);
+                kind != 4 && (far - WIDTH[usize::from(kind)] * 0.24).abs() < 1.35
+            })
     }
 
     /// From one place to another on foot or by car: out to the road, along it, and in again.
@@ -320,7 +385,22 @@ impl Live {
     /// Somewhere of their own about a place, and which way the wall is if it is a building's:
     /// never inside of one.
     fn stand(&self, x: f32, y: f32, id: u32, salt: u32, loose: f32) -> (P, Option<f32>) {
-        let free = |p: P| self.land.house_at(p.0, p.1, 0.45).is_none();
+        let key = (id, x.to_bits(), y.to_bits(), salt);
+        if let Some(s) = self.stands.borrow().get(&key) {
+            return *s;
+        }
+        let s = self.stand_new(x, y, id, salt, loose);
+        let mut all = self.stands.borrow_mut();
+        if all.len() > 30_000 {
+            all.clear();
+        }
+        all.insert(key, s);
+        s
+    }
+
+    fn stand_new(&self, x: f32, y: f32, id: u32, salt: u32, loose: f32) -> (P, Option<f32>) {
+        // (the last tries take a place among cars if there is no other)
+        let free = |t: u32, p: P| self.land.house_at(p.0, p.1, 0.45).is_none() && (t > 5 || !self.for_cars(p));
         let at = self.land.house_at(x, y, 1.0).or_else(|| self.map.house_at(x, y, 1.0));
         let mut last = ((x, y), None);
         for t in 0..8 {
@@ -329,7 +409,7 @@ impl Live {
             let Some(b) = at else {
                 let k = loose * (1.0 + t as f32 * 0.4);
                 last = ((x + u * k, y + v * k), None);
-                if free(last.0) {
+                if free(t, last.0) {
                     return last;
                 }
                 continue;
@@ -346,7 +426,7 @@ impl Live {
                 _ => ((u * 2.0 * a, d + deep), -PI / 2.0),
             };
             last = (lot.outward(p), Some(lot.angle + wall));
-            if free(last.0) {
+            if free(t, last.0) {
                 return last;
             }
         }
@@ -364,6 +444,8 @@ impl Live {
         let dt = (e.time - self.beat.time).clamp(0.0, 0.25);
         self.beat = Beat { time: e.time, came: if self.fresh { e.time } else { self.beat.came }, lasts: e.lasts };
         self.fresh = false;
+        self.trails = 0;
+        self.keep_pace(e);
         self.draw_cars(&now, e, dt);
         if e.ppm < COUNTY_TO {
             self.people.clear();
@@ -376,7 +458,25 @@ impl Live {
         if e.night > 0.02 && e.ppm > 0.12 {
             self.shine(&now, e);
         }
+        self.was = Some(e);
         self.shown.lights = self.lights.len() / LIGHT;
+    }
+
+    /// At another pace everybody goes on from where they are, faster or slower.
+    fn keep_pace(&mut self, e: Eye) {
+        let least = self.beat.least();
+        let by = e.lasts.max(least) / self.lasts.max(least);
+        // (at the fastest a tick takes now a little more, now a little less)
+        if self.lasts > 0.0 && (0.75..1.35).contains(&by) {
+            return;
+        }
+        if self.lasts > 0.0 {
+            for c in [&mut self.people, &mut self.undead, &mut self.drives] {
+                c.all.iter_mut().for_each(|m| m.retime(e.time, by));
+            }
+            self.beat.came = e.time + (self.beat.came - e.time) * by;
+        }
+        self.lasts = e.lasts;
     }
 
     fn put(to: &mut Vec<f32>, at: P, angle: f32, size: f32, c: [f32; 4], n: [f32; 4]) {
@@ -435,14 +535,10 @@ impl Live {
             if on_way.is_none() && !chosen && (roads_only && !a.road && !b.road || keep < 1.0 && dice(id, 32) > keep) {
                 continue;
             }
-            let pace = Pace {
-                usual: 9.0,
-                most: (130.0 / e.ppm).max(15.0),
-                late: 0.8 * dice(id, 90),
-                least: 1.6 + 1.2 * dice(id, 91),
-            };
+            let least = self.beat.least() * (1.0 + 0.5 * dice(id, 91));
+            let pace = Pace { usual: 5.0, late: 0.8 * dice(id, 90), least };
             let far = dist(a.at, b.at);
-            let news = far > 14.0 && self.beat.time < self.beat.came + self.beat.lasts.max(pace.least) + 6.0;
+            let news = far > 14.0 && self.beat.time < self.beat.came + self.beat.lasts.max(least) + 6.0;
             if on_way.is_none() && news && (chosen || crosses(&e, a.at, b.at, 40.0)) {
                 on_way = Some(self.drives.add(Mover::new(id, a.at, self.nose(id, a.angle))));
             }
@@ -451,23 +547,22 @@ impl Live {
                 let aim = Some((b.at.0, b.at.1, 0));
                 let m = &self.drives.all[i];
                 let fresh = m.aim.is_none();
-                let hurry = m.trip.as_ref().is_some_and(|t| t.t1 - e.time > 1.5 * e.lasts.max(3.0) + 5.0);
-                if (m.trip.is_none() || hurry) && m.aim != aim && worked < WAYS {
+                if m.trip.is_none() && m.aim != aim && worked < WAYS {
                     worked += 1;
                     let way = beside(&self.way(m.at, b.at), 1.9, 0.0, id);
+                    let way = if e.ppm > ROADS_FROM { clear_of_walls(&self.land, &way, 1.1) } else { way };
                     let track = Track::new(way);
-                    let (t0, t1, cut) = plan(track.long(), pace, self.beat, fresh, chosen);
+                    let (t0, t1) = plan(track.long(), pace, self.beat, fresh);
                     let m = &mut self.drives.all[i];
                     m.trip = Some(Trip {
                         track,
                         t0,
                         t1,
-                        cut,
                         hidden: false,
                         appears: false,
                         vanishes: false,
-                        whole: chosen,
                         stroll: false,
+                        wheels: true,
                     });
                     m.aim = aim;
                 }
@@ -492,14 +587,7 @@ impl Live {
             if !e.sees(at.0, at.1, 12.0) {
                 continue;
             }
-            let job = self.map.drivers.get(k).copied().unwrap_or(-1);
-            let model = match (now.cars.kind[k], job) {
-                (2, _) => 3,
-                (_, 5) => 4,
-                (1, _) => 2,
-                _ if dice(id, 17) < 0.45 => 1,
-                _ => 0,
-            };
+            let model = self.model(now, k);
             let mut c = if model == 4 {
                 [0.16, 0.19, 0.26]
             } else {
@@ -537,6 +625,12 @@ impl Live {
                 );
                 self.shown.cars += 1;
             }
+            if let Some(m) = on_way.map(|i| &self.drives.all[i]).filter(|_| going) {
+                for (p, h, faint) in trail(m, e, &mut self.trails) {
+                    let n = [c[0], c[1], c[2], 0.0];
+                    Live::put(&mut self.cars[model], p, h, 1.0, [1.0, 1.0, 1.0, 1.0 - faint], n);
+                }
+            }
             if lit > 0.0 && e.night > 0.15 && e.ppm > 0.6 {
                 let (s, cs) = angle.sin_cos();
                 self.light((at.0 + cs * 8.5, at.1 + s * 8.5), 9.0, [1.0, 0.90, 0.66], 0.62 * e.night * there);
@@ -572,6 +666,12 @@ impl Live {
         }
     }
 
+    /// Where whoever one of the undead was until now is seen.
+    fn up_from(&self, now: &Snap, undead: bool, k: usize) -> Option<P> {
+        let who = *now.was.get(k).filter(|_| undead)?;
+        self.people.get(u32::try_from(who).ok()?).map(|m| m.at)
+    }
+
     fn draw_figures(&mut self, kind: Kind, now: &Arc<Snap>, prev: &Arc<Snap>, e: Eye, dt: f32) {
         let undead = kind == Kind::Undead;
         let (f, was) = if undead { (&now.undead, &prev.undead) } else { (&now.people, &prev.people) };
@@ -597,7 +697,10 @@ impl Live {
             Some((*t.track.at.first()?, *t.track.at.last()?, t.t0, t.t1))
         });
         let mut worked = 0;
-        let born = if dt > 0.0 { e.time } else { f32::MIN };
+        // (whoever comes to be in the middle of what was already looked at does so by degrees)
+        let looked = self.was.filter(|_| dt > 0.0);
+        let born = |p: P| if looked.is_some_and(|w| w.sees(p.0, p.1, -1.5)) { e.time } else { f32::MIN };
+        let margin = 6.0 + 60.0 / e.ppm;
         let first = chosen.filter(|&k| k < f.x.len());
         for k in first.into_iter().chain((0..f.x.len()).filter(|&k| Some(k) != first)) {
             let id = k as u32;
@@ -608,13 +711,27 @@ impl Live {
                 continue;
             }
             let who = Live::who(now, undead, id);
-            if f.s[k] & away != 0 || f.at[k] < -1 {
+            let up = walks_on.get(k).copied().unwrap_or(false);
+            let lies = f.s[k] & away == state::DEAD && f.at[k] == -1 && (x, y) != (0.0, 0.0) && !up;
+            // whoever falls does so where the tick has them: they get there first
+            let falls = lies
+                && on.is_some_and(|i| {
+                    let m = &crowd.all[i];
+                    m.left.is_none() && (m.trip.as_ref().is_some_and(|t| !t.stroll) || m.aim != Some((x, y, -1)))
+                });
+            // and whoever gets into a car walks up to it
+            let car = (f.s[k] & away == 0 && f.at[k] < -1).then(|| (-2 - f.at[k]) as usize);
+            let boards = car
+                .and_then(|c| self.berths[0].get(c).map(|b| b.at))
+                .filter(|c| on.is_some_and(|i| crowd.all[i].left.is_none() && dist(crowd.all[i].at, *c) < TO_CAR));
+            if (f.s[k] & away != 0 || f.at[k] < -1) && !falls && boards.is_none() {
                 // no more, or in a car
                 if let Some(i) = on {
-                    crowd.all[i].left.get_or_insert(e.time);
+                    // (one lies there in the same moment, or gets up)
+                    let at_once = lies || up;
+                    crowd.all[i].left.get_or_insert(if at_once { f32::MIN } else { e.time });
                 }
-                let lies = close && f.s[k] & state::DEAD != 0 && f.s[k] & gone == 0 && f.at[k] == -1;
-                if lies && !walks_on.get(k).copied().unwrap_or(false) && (x, y) != (0.0, 0.0) {
+                if lies && close {
                     let (at, _) = self.stand(x, y, who, 11, 6.0);
                     if e.sees(at.0, at.1, 3.0) {
                         self.shown.bodies += 1;
@@ -629,98 +746,102 @@ impl Live {
             // what they need no more than: nothing has changed, and they are where they belong
             if let Some(i) = on {
                 let m = &crowd.all[i];
-                let hurry = m.trip.as_ref().is_some_and(|t| {
-                    !t.stroll
-                        && (t.t1 - e.time > 1.5 * b.lasts.max(3.0) + 5.0
-                            || t.cut.is_none()
-                                && !t.hidden
-                                && !(t.whole && chosen.is_some())
-                                && t.speed() > 2.2 * most(undead, id, &e))
-                });
-                if hurry {
-                    let m = &mut crowd.all[i];
-                    (m.trip, m.aim) = (None, None);
-                }
-                let m = &crowd.all[i];
                 if m.aim == Some(aim) || m.trip.as_ref().is_some_and(|t| !t.stroll) {
                     continue;
                 }
             }
+            // (who was in a car a tick ago gets out of it, if it stopped near)
+            let out_of = (k < was.x.len() && was.s[k] & away == 0 && was.at[k] < -1 && !inside)
+                .then(|| self.berths[1].get((-2 - was.at[k]) as usize).map(|b| b.at))
+                .flatten()
+                .filter(|c| dist(*c, (x, y)) < TO_CAR);
             let there = k < was.x.len() && was.s[k] & away == 0 && was.at[k] >= -1;
             let moved = there && (was.at[k] != f.at[k] || (x, y) != (was.x[k], was.y[k]));
             let new = on.is_none();
             if new && inside && !moved {
                 continue;
             }
-            let (spot, wall) = match self.door(aim.2) {
+            // (the undead get up where whoever they were went down)
+            let up = if there { None } else { self.up_from(now, undead, k) };
+            let (spot, wall) = match boards.or_else(|| self.door(aim.2)) {
                 Some(d) => (d, None),
                 None => self.stand(x, y, who, 11, 6.0),
             };
             let from = match on {
                 Some(i) => crowd.all[i].at,
                 None if moved => self.door(was.at[k]).unwrap_or_else(|| self.stand(was.x[k], was.y[k], who, 11, 6.0).0),
-                None => spot,
+                None => out_of.or(up).unwrap_or(spot),
             };
             let long = dist(from, spot);
             // not in view, nor on a way through it
             if new
                 && !is_chosen
-                && !if moved && long < WALK { crosses(&e, from, spot, 30.0) } else { e.sees(spot.0, spot.1, 6.0) }
+                && !if moved && long < WALK { crosses(&e, from, spot, 30.0) } else { e.sees(spot.0, spot.1, margin) }
             {
                 continue;
             }
-            let least = 2.4 + 1.6 * dice(id, 90);
+            let least = b.least() * (1.0 + 0.5 * dice(id, 90));
             let news = b.time < b.came + b.lasts.max(least) + 6.0;
             if new && (!news || there && !moved) {
                 if !inside {
                     let mut m = Mover::new(id, spot, wall.unwrap_or(dice(who, 45) * TAU));
                     (m.aim, m.wall) = (Some(aim), wall);
-                    m.rest = e.time + 12.0 * dice(id, 48);
-                    m.born = born;
+                    m.rest = e.time + 30.0 * dice(id, 48) / b.quick();
+                    m.born = born(spot);
                     crowd.add(m);
                 }
                 continue;
             }
             // a way has to be worked out: not too many at once, the others wait a frame or two
-            let by_road = e.ppm > ROADS_FROM && long > 30.0 && long < WALK;
+            // (nobody walks that far in a tick; at the fastest several may lie between)
+            let hidden = long >= if b.lasts > 0.8 { WALK } else { 3.0 * WALK };
+            let by_road = e.ppm > ROADS_FROM && long > 30.0 && !hidden;
             if by_road {
                 if worked >= WAYS && !is_chosen {
                     continue;
                 }
                 worked += 1;
             }
-            let hidden = long >= WALK;
-            let way = if by_road || hidden && is_chosen {
-                let way = self.way(from, spot);
-                let side = match () {
-                    _ if undead => (dice(id, 47) - 0.5) * 9.0,
-                    _ if dice(id, 47) < 0.5 => 5.2 + 1.6 * (dice(id, 46) - 0.5),
-                    _ => -5.2 + 1.6 * (dice(id, 46) - 0.5),
-                };
-                beside(&way, side, if undead { 1.1 } else { 0.0 }, id)
-            } else {
-                vec![from, spot]
+            let road = if by_road || hidden && is_chosen { self.way(from, spot) } else { vec![from, spot] };
+            let side = match () {
+                _ if undead => (dice(id, 47) - 0.5) * 9.0,
+                _ if dice(id, 47) < 0.5 => 5.2 + 1.6 * (dice(id, 46) - 0.5),
+                _ => -5.2 + 1.6 * (dice(id, 46) - 0.5),
             };
-            let way = if e.ppm > ROADS_FROM && !hidden { clear_of_walls(&self.land, &way).0 } else { way };
+            let mut way = beside(&road, side, if undead { 1.1 } else { 0.0 }, id);
+            if e.ppm > ROADS_FROM && !hidden {
+                way = clear_of_walls(&self.land, &way, 0.35);
+            }
             let track = Track::new(way);
             // those who go to the same place in the same tick go together, more or less
             let party = ((spot.0 / 12.0) as u32).wrapping_mul(31) ^ ((spot.1 / 12.0) as u32).wrapping_mul(17);
             let pace = Pace {
-                usual: if undead { 0.55 + 0.4 * dice(id, 92) } else { 1.35 + 0.3 * dice(id, 92) },
-                most: most(undead, id, &e) * if f.act[k] == 5 { 1.6 } else { 1.0 },
+                usual: match f.act[k] {
+                    2 if undead => 0.75 + 0.3 * dice(id, 92),
+                    _ if undead => 0.30 + 0.25 * dice(id, 92),
+                    5 => 1.5 + 0.4 * dice(id, 92),
+                    _ => 0.65 + 0.25 * dice(id, 92),
+                },
                 late: if undead { dice(id, 91) } else { 0.8 * dice(party, 91) + 0.12 * dice(id, 91) },
                 least,
             };
             let with = lead.filter(|l| dist(l.0, from) < 25.0 && dist(l.1, spot) < 25.0);
-            let (mut t0, mut t1, cut) = plan(track.long(), pace, b, new, is_chosen || hidden);
-            let mut cut = cut;
+            let (mut t0, mut t1) = plan(track.long(), pace, b, new);
             if let Some(l) = with {
-                (t0, t1, cut) = (l.2 + 0.4 * dice(id, 93), l.3 + 0.6 * dice(id, 94), None);
+                let d = 0.12 * (l.3 - l.2).min(4.0);
+                (t0, t1) = (l.2 + d * dice(id, 93), l.3 + d * dice(id, 94));
             }
             // out of a car, or up from the ground
             let comes = !there && self.prev.is_some();
-            if new && comes {
-                (t0, t1) = (b.came + pace.late * 0.4 * b.lasts, b.came + pace.late * 0.4 * b.lasts + 0.6);
+            if out_of.is_some() {
+                // (once it stands)
+                let all = b.lasts.max(b.least());
+                (t0, t1) = (b.came + all * 0.9, b.came + all * (1.1 + 0.3 * dice(id, 93)));
+            } else if boards.is_some() {
+                t0 = b.time;
+                t1 = t0 + (long / (1.6 * b.quick())).clamp(0.3, (0.35 * b.lasts).max(0.3));
+            } else if new && comes && long < 0.5 {
+                (t0, t1) = (b.came, b.came + 0.4);
             }
             if is_chosen && !hidden {
                 lead = Some((from, spot, t0, t1));
@@ -735,19 +856,18 @@ impl Live {
             let m = &mut crowd.all[i];
             (m.aim, m.home, m.wall) = (Some(aim), spot, wall);
             if new {
-                m.born = born;
+                m.born = if out_of.is_some() || moved || up.is_some() { f32::MIN } else { born(spot) };
             }
             m.left = None;
             m.trip = Some(Trip {
-                appears: new,
-                vanishes: inside,
+                appears: new && (there && was.at[k] >= 0 || out_of.is_some() || comes && up.is_none()),
+                vanishes: inside || boards.is_some(),
                 track,
                 t0,
                 t1,
-                cut,
                 hidden,
-                whole: is_chosen || with.is_some(),
                 stroll: false,
+                wheels: false,
             });
         }
         let mut lost = vec![];
@@ -759,19 +879,15 @@ impl Live {
             }
             let k = m.id as usize;
             if trip && m.trip.is_none() {
-                m.rest = e.time
-                    + if undead {
-                        2.0 + 9.0 * dice(m.id ^ m.strolls, 48)
-                    } else {
-                        5.0 + 14.0 * dice(m.id ^ m.strolls, 48)
-                    };
+                let own = dice(m.id ^ m.strolls, 48);
+                m.rest = e.time + if undead { 5.0 + 24.0 * own } else { 14.0 + 40.0 * own } / b.quick();
             }
             if f.at[k] >= 0 && m.trip.is_none() && m.aim == Some((f.x[k], f.y[k], f.at[k])) {
                 lost.push(m.id);
                 continue;
             }
             if close && m.trip.is_none() && m.left.is_none() && e.time > m.rest && e.sees(m.at.0, m.at.1, 2.0) {
-                self.stroll(m, undead, crawls(f.s[k]), e.time);
+                self.stroll(m, undead, crawls(f.s[k]), b);
             }
         }
         let seen: Vec<usize> = (0..crowd.all.len())
@@ -788,7 +904,12 @@ impl Live {
                 self.shown.left_out += 1;
                 continue;
             }
-            let p = if close { posture(m, undead, f.s[k], f.act[k], e.time) } else { 0.0 };
+            let p = if close { posture(m, undead, f.s[k], f.act[k], b) } else { 0.0 };
+            if close && m.moving {
+                for (at, h, faint) in trail(m, e, &mut self.trails) {
+                    self.figure(kind, now, id, at, h, p, faint.max(m.gone), e);
+                }
+            }
             self.figure(kind, now, id, m.at, m.heading, p, m.gone, e);
             if m.gone < 0.6 {
                 self.hits.push(Hit { kind, id, at: m.at });
@@ -814,7 +935,8 @@ impl Live {
     }
 
     /// A few steps about where they belong, and not into anything.
-    fn stroll(&self, m: &mut Mover, undead: bool, lies: bool, time: f32) {
+    fn stroll(&self, m: &mut Mover, undead: bool, lies: bool, b: Beat) {
+        let time = b.time;
         m.strolls += 1;
         let salt = m.id ^ m.strolls.wrapping_mul(7919);
         let reach = match () {
@@ -833,25 +955,25 @@ impl Live {
             if l < 0.4 || !hit.is_empty() {
                 continue;
             }
-            let v = match () {
-                _ if lies => 0.16,
-                _ if undead => 0.35 + 0.3 * dice(m.id, 92),
-                _ => 0.95,
-            };
+            let v = b.quick()
+                * match () {
+                    _ if lies => 0.08,
+                    _ if undead => 0.18 + 0.15 * dice(m.id, 92),
+                    _ => 0.45,
+                };
             m.trip = Some(Trip {
                 track: Track::new(vec![m.at, to]),
                 t0: time,
                 t1: time + l / v,
-                cut: None,
                 hidden: false,
                 appears: false,
                 vanishes: false,
-                whole: false,
                 stroll: true,
+                wheels: false,
             });
             return;
         }
-        m.rest = time + 3.0;
+        m.rest = time + 12.0 / b.quick();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -969,6 +1091,16 @@ impl Live {
         self.now.as_ref()
     }
 
+    /// The ground that each vehicle at rest takes, and whether it stands on a road.
+    pub fn vehicles(&self) -> Vec<(Lot, bool)> {
+        let Some(now) = &self.now else { return vec![] };
+        let body = |(k, b): (usize, &Berth)| {
+            let (long, wide) = models::SIZE[self.model(now, k)];
+            (Lot { x: b.at.0, y: b.at.1, w: long, d: wide, angle: b.angle, ..self.land.lots[0] }, b.road)
+        };
+        self.berths[1].iter().enumerate().map(body).collect()
+    }
+
     /// Everyone and everything drawn, and where.
     pub fn seen(&self) -> impl Iterator<Item = (Kind, u32, P)> + '_ {
         self.hits.iter().map(|h| (h.kind, h.id, h.at))
@@ -986,7 +1118,15 @@ impl Live {
         for h in near {
             if h.kind == Kind::Car {
                 let of = |s: &Snap| s.people.at.iter().position(|&a| a == -2 - h.id as i32);
-                let who = self.now.as_deref().and_then(of).or_else(|| self.prev.as_deref().and_then(of));
+                let who = self.now.as_deref().and_then(of);
+                // (or who drove it, if both are still seen arriving)
+                let came = || {
+                    self.prev
+                        .as_deref()
+                        .and_then(of)
+                        .filter(|&p| self.place(Kind::Person, p as i64).is_some_and(|q| dist(q.0, h.at) < TO_CAR))
+                };
+                let who = who.or_else(came);
                 if let Some(p) = who {
                     return Some((Kind::Person, p as i64));
                 }
@@ -1002,23 +1142,29 @@ impl Live {
         let k = usize::try_from(id).ok()?;
         let now = self.now.as_ref()?;
         let hit = |kind: Kind, id: u32| self.hits.iter().find(|h| h.kind == kind && h.id == id).map(|h| h.at);
+        // (on its way out of view, or where it stands)
+        let car = |id: u32| {
+            let way = || self.drives.get(id).map(|m| m.at);
+            hit(Kind::Car, id).or_else(way).or_else(|| self.berths[1].get(id as usize).map(|b| b.at))
+        };
         match kind {
             Kind::Building => self.land.lots.get(k).map(|h| ((h.x, h.y), id as i32)),
             Kind::Town => self.map.towns.get(k).map(|t| ((t.x, t.y), -1)),
-            Kind::Car => hit(kind, k as u32).or_else(|| self.berths[1].get(k).map(|b| b.at)).map(|p| (p, -1)),
+            Kind::Car => car(k as u32).map(|p| (p, -1)),
             Kind::Person | Kind::Undead => {
                 let f = if kind == Kind::Person { &now.people } else { &now.undead };
                 // (gone from the county, or never there)
                 if k >= f.x.len() || f.s[k] & state::GONE != 0 || (f.x[k] == 0.0 && f.y[k] == 0.0) {
                     return None;
                 }
+                // (whoever is still seen falling is where they fall, also if they got up in the same tick)
+                if let Some(p) = hit(kind, k as u32) {
+                    return Some((p, -1));
+                }
                 if kind == Kind::Person && f.s[k] & state::DEAD != 0 {
                     if let Some(z) = now.was.iter().rposition(|&w| i64::from(w) == id) {
                         return self.place(Kind::Undead, z as i64);
                     }
-                }
-                if let Some(p) = hit(kind, k as u32) {
-                    return Some((p, -1));
                 }
                 let at = f.at[k];
                 // on the way, in something or too far off to be drawn
@@ -1027,10 +1173,7 @@ impl Live {
                     return Some((m.at, if m.trip.as_ref().is_some_and(|t| t.hidden) { -2 } else { -1 }));
                 }
                 if at <= -2 {
-                    let car = (-2 - at) as u32;
-                    return hit(Kind::Car, car)
-                        .or_else(|| self.berths[1].get(car as usize).map(|b| b.at))
-                        .map(|p| (p, at));
+                    return car((-2 - at) as u32).map(|p| (p, at));
                 }
                 if let Some(h) = usize::try_from(at).ok().and_then(|b| self.land.lots.get(b)) {
                     return Some(((h.x, h.y), at));
@@ -1042,12 +1185,13 @@ impl Live {
     }
 }
 
-/// The most that is shown of how fast they go, m/s: near by what legs can do, from afar what the
-/// eye can follow.
-fn most(undead: bool, id: u32, e: &Eye) -> f32 {
-    let far = ((8.0 - e.ppm) / 6.0).clamp(0.0, 1.0);
-    let (legs, pixels) = if undead { (1.5, 16.0 + 26.0 * far) } else { (2.7, 32.0 + 36.0 * far) };
-    (pixels / e.ppm).max(legs) * (0.8 + 0.4 * dice(id, 92))
+/// What is drawn behind whoever goes faster than the eye follows: where, which way, how faint.
+fn trail(m: &Mover, e: Eye, drawn: &mut usize) -> Vec<(P, f32, f32)> {
+    let fast = |t: &&Trip| !t.stroll && !t.hidden && t.speed() * e.ppm > TRAIL_FROM;
+    let Some(t) = m.trip.as_ref().filter(fast).filter(|_| *drawn < TRAILS) else { return vec![] };
+    *drawn += 1;
+    let back = TRAIL.iter().filter(|b| e.time - b.0 > t.t0).map(|b| (t.at(e.time - b.0), b.1));
+    back.filter(|(s, _)| e.sees(s.at.0, s.at.1, 2.5)).map(|(s, faint)| (s.at, s.heading, faint)).collect()
 }
 
 /// Whether a stretch of ground from one place to another touches what is in view.
@@ -1058,18 +1202,24 @@ fn crosses(e: &Eye, a: P, b: P, slack: f32) -> bool {
         && a.1.max(b.1) >= e.y0 - slack
 }
 
+/// Steps of a walk (six to two paces) a second that can be seen as steps: beyond, the paces get longer.
+const STEPS: f32 = 21.0;
+
 /// The row of the figures' picture: everyone stands, walks and beats on walls in their own way.
-fn posture(m: &Mover, undead: bool, s: u8, act: i8, time: f32) -> f32 {
+fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
     let own = dice(m.id, 51);
-    let two = |every: f32| ((time / every + own * 9.0) as i64 % 2) as f32;
-    // the legs go as far as the ground does (and no faster than can be seen)
+    // (what they do where they stand is quicker at a quicker pace too, but nobody flickers)
+    let quick = (b.quick() / 3.5).clamp(0.6, 2.6);
+    let two = |every: f32| ((b.time * quick / every + own * 9.0) as i64 % 2) as f32;
+    // the legs go as far as the ground does
     let step = |stride: f32| {
         let v = m.trip.as_ref().map_or(1.0, Trip::speed);
-        ((m.walked / (stride * (v * 0.10 / stride).max(1.0)) + own * 6.0) as i64).rem_euclid(6) as f32
+        ((m.walked / stride.max(v / STEPS) + own * 6.0) as i64).rem_euclid(6) as f32
     };
     if undead {
         return match () {
             _ if crawls(s) => pose::CRAWL + if m.moving { step(0.3) % 2.0 } else { two(1.7) },
+            _ if m.moving && act == 2 => pose::LURCH + step(0.19),
             _ if m.moving => pick(&pose::SHAMBLE, m.id, 53) + step(0.13),
             _ if m.wall.is_some() => {
                 // not all of them all the time
@@ -1083,9 +1233,12 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, time: f32) -> f32 {
         };
     }
     match act {
-        _ if m.moving && (act == 5 || m.trip.as_ref().is_some_and(|t| t.speed() > 2.4)) => pose::RUN + step(0.34),
+        // (in flight, luring them away, to somebody's rescue)
+        5 | 16 | 30 if m.moving => pose::RUN + step(0.34),
         _ if m.moving => pose::WALK + step(0.24),
+        6 => pose::FIGHT + two(0.5 + 0.2 * own),
         7 => pose::CROUCH,
+        8 => pose::COWER,
         _ => pick(&pose::STAND, m.id ^ (m.strolls / 2), 57),
     }
 }

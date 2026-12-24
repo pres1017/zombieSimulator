@@ -80,6 +80,9 @@ impl Car {
     }
 }
 
+/// How long and wide each of those that people drive is, m.
+pub const SIZE: [(f32, f32); 5] = [(4.75, 1.9), (4.75, 2.0), (5.65, 2.05), (14.0, 2.55), (4.75, 1.9)];
+
 /// The same, made once.
 pub fn shared(which: usize) -> &'static Mesh {
     static ALL: std::sync::OnceLock<Vec<Mesh>> = std::sync::OnceLock::new();

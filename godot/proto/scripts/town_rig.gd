@@ -15,6 +15,8 @@ const LEANT_FROM := 0.55
 ## How far it was turned by hand, radians: everything has a far side.
 var turned := 0.0
 var _turn_to := 0.0
+## Where whoever is followed was in the last frame.
+var _seen := Vector2.INF
 
 
 ## A quarter turn, to see what the houses hide.
@@ -100,7 +102,13 @@ func step(delta: float) -> bool:
 		var p: Vector2 = follow.call()
 		if p.is_finite():
 			p += ground(lean)
+			# as fast as they go, however fast that is; what is left between closes softly
+			if _seen.is_finite() and p.distance_to(_seen) < 1200.0 * delta:
+				position += p - _seen
+			_seen = p
 			position = p if position.distance_to(p) * zoom.x < 0.5 else position.lerp(p, 1.0 - exp(-delta * 8.0))
+	else:
+		_seen = Vector2.INF
 	position = position.clamp(_county.position, _county.end)
 	var now := [position, zoom.x, turned]
 	var moved := now != _was

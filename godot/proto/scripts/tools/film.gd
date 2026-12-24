@@ -1,0 +1,275 @@
+extends Steps
+## Films for an audit of what moves: frame by frame, each 1/30 s of play after the last however long
+## it took to draw, and no tick shown before it is worked out. So a film has the times and the
+## movement of the app at 30 frames a second, on any machine; it does not tell how fast the app is.
+##   godot --path godot --fixed-fps 30 --resolution 1920x1080 res://proto/town.tscn -- \
+##       --film=DIR --name=NAME [--short=1]     (needs ffmpeg; tools/film.sh makes them all)
+## Beside each film NAME.json tells what is in it.
+
+const FPS := 30
+## Ticks a second: as the app's paces, and for Fastest what the Pixel 7a was measured to reach.
+const FASTEST := 45.0
+
+## Name: what is at the middle, m on the screen's height, pace, seconds, what else happens.
+## The first four are of one place and one moment. `at` is the tick each begins with.
+const FILMS := {
+	"01-speed-4x": {at = 468, look = "street", ppm = 40.0, pace = 0, lasts = 30},
+	"02-speed-12x": {at = 468, look = "street", ppm = 40.0, pace = 1, lasts = 30},
+	"03-speed-60x": {at = 468, look = "street", ppm = 40.0, pace = 2, lasts = 30},
+	"04-speed-fastest": {at = 468, look = "street", ppm = 40.0, pace = 5, lasts = 30},
+	"05-follow-civilian": {at = 456, look = "p0", ppm = 26.0, pace = 2, lasts = 45, follow = 0, portrait = true},
+	"06-follow-undead": {at = 456, look = "z0", ppm = 26.0, pace = 2, lasts = 45, follow = 1, portrait = true},
+	"07-dense-outbreak": {at = 750, look = "street", ppm = 14.0, pace = 2, lasts = 45},
+	"08-vehicles": {at = 200, look = "t0", ppm = 9.0, pace = 1, lasts = 30, drives = true},
+	"09-zoom": {at = 488, look = "z0", ppm = 26.0, pace = 2, lasts = 30, zoom = true, portrait = true},
+	"10-day-to-night": {at = 490, look = "t0", ppm = 7.0, pace = 3, lasts = 45, portrait = true},
+	"11-late-outbreak": {at = 4214, look = "street", ppm = 14.0, pace = 2, lasts = 45, portrait = true},
+	"12-turning": {at = 2296, look = "t0", ppm = 6.0, pace = 2, lasts = 30, turning = true},
+}
+
+var _dir := ""
+var _label := Label.new()
+var _on := false
+var _due := 0.0
+var _goal := 0
+var _rate := 0.0
+## The vehicle that is followed, where it was, for how many frames it stood, and where all stood.
+var _car := -1
+var _car_at := Vector2.INF
+var _still := 0
+var _car_tick := -1
+var _parked := {}
+
+
+func run() -> void:
+	_dir = Main.arg("film")
+	DirAccess.make_dir_recursive_absolute(_dir)
+	process_priority = -10 # (before the app: it finds the tick there when its time has come)
+	await frames(3)
+	if not await begin("navarro_east", "catastrophic", 7587):
+		printerr("FILM it did not start: ", main.status)
+		main.quit(1)
+		return
+	var layer := CanvasLayer.new()
+	layer.layer = 90
+	add_child(layer)
+	_label.add_theme_font_override("font", load(TownHud.BOLD))
+	_label.add_theme_font_size_override("font_size", 15)
+	var glass := Look.box(Color(0.03, 0.035, 0.045, 0.6), 6, 6)
+	_label.add_theme_stylebox_override("normal", glass)
+	layer.add_child(_label)
+	# (one to a run of the app: a county does not go back to the moment another film began with)
+	var n := Main.arg("name")
+	await _film(n, FILMS[n])
+	main.quit()
+
+
+func _process(delta: float) -> void:
+	if not _on:
+		return
+	_say.call_deferred()
+	_due += delta * _rate
+	if _due >= 1.0:
+		_goal += int(_due)
+		_due -= int(_due)
+		main.sim.until(_goal)
+		# (what the engine has done; the app takes it up later in this frame)
+		while JSON.parse_string(main.sim.status()).tick < _goal:
+			OS.delay_usec(200)
+
+
+## The clock and the pace, once the app has taken up this frame's ticks.
+func _say() -> void:
+	_label.text = "%s   %s   offline render, true timing" % [Hud.clock(main.sim.minute()), _pace_text(main.speed)]
+	_label.reset_size()
+	var wide := get_viewport().get_visible_rect().size.x
+	_label.position = Vector2((wide - _label.size.x) / 2, 8 if wide > 656 else 62)
+
+
+func _film(name_: String, f: Dictionary) -> void:
+	var portrait: bool = f.get("portrait", false)
+	get_window().size = Vector2i(1080, 1920) if portrait else Vector2i(1920, 1080)
+	get_window().content_scale_factor = 2.625 if portrait else 1.6
+	main.follow(false)
+	main.hud.back()
+	main.playing = false
+	await play_to(f.at)
+	var rig := main.rig as TownRig
+	var place: Vector2
+	var who := -1
+	if f.look.begins_with("t"):
+		place = main.world.towns[0].at
+	elif f.look == "street":
+		place = _street()
+	else:
+		place = _thick(_outside(0 if f.look[0] == "p" else 1).values())
+	rig.go(place, f.ppm, true)
+	main.set_speed(f.pace)
+	_rate = _rate_of(f.pace)
+	_goal = int(main.sim.tick())
+	_due = 0.0
+	(main.world as Town).time += 5.0
+	await _there()
+	if f.has("follow"):
+		_play()
+		who = await _walker(f.follow)
+		main.show_one(f.follow, who)
+		rig.go(main._where(f.follow, who), f.ppm, true)
+	if f.get("drives", false):
+		while not _ride():
+			await play_to(main.sim.tick() + 1)
+		_goal = main.sim.tick()
+		_play()
+		await frames(3)
+		rig.position = main._where(2, _car)
+	else:
+		await frames(20)
+	await _there()
+	if not _on:
+		_play()
+	var size := get_window().size
+	var out := _dir.path_join(name_ + ".mp4")
+	var pipe := OS.execute_with_pipe("ffmpeg", ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+			"-s", "%dx%d" % [size.x, size.y], "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "21",
+			"-pix_fmt", "yuv420p", "-movflags", "+faststart", out])
+	var seconds: float = f.lasts * (0.2 if Main.arg("short") != "" else 1.0)
+	var told := {file = name_ + ".mp4", county = "East Navarro", scenario = "catastrophic", seed = 7587,
+			first_tick = main.sim.tick(), playback = main.speeds[f.pace][1], ticks_per_second = _rate,
+			simulated_seconds_per_second = _rate * 300.0, seconds = seconds, frames_per_second = FPS,
+			size = "%dx%d" % [size.x, size.y], place = [place.x, -place.y], pixels_per_meter = f.ppm,
+			follows = who, commit = OS.get_environment("FILM_COMMIT"),
+			made = "Rendered offline: every frame is 1/30 s of play after the last, however long it took to draw. "
+				+ "Timing and movement are the app's; no frame is interpolated; this is not a measure of speed."}
+	var began := Time.get_ticks_msec()
+	var most := 0
+	for n in int(seconds * FPS):
+		var t := n / (seconds * FPS)
+		if f.get("zoom", false):
+			# from the street to the whole county and back
+			var far: float = log(main.rig.widest())
+			rig.go(rig.position, exp(lerpf(log(f.ppm), far, smoothstep(0.05, 0.95, 1.0 - absf(1.0 - 2.0 * t)))), true)
+		if f.get("drives", false):
+			_ride()
+		if f.get("turning", false) and n % (int(seconds * FPS) / 8) == 12:
+			rig.turn()
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		img.convert(Image.FORMAT_RGB8)
+		pipe.stdio.store_buffer(img.get_data())
+		most = maxi(most, (main.world as Town).counts[0] + (main.world as Town).counts[1])
+		await get_tree().process_frame
+	pipe.stdio.close()
+	await until(func() -> bool: return not OS.is_process_running(pipe.pid), 120.0)
+	_on = false
+	main.playing = false
+	told.last_tick = main.sim.tick()
+	told.most_figures_in_view = most
+	told.offline_milliseconds_a_frame = snappedf(float(Time.get_ticks_msec() - began) / (seconds * FPS), 0.1)
+	var j := FileAccess.open(_dir.path_join(name_ + ".json"), FileAccess.WRITE)
+	j.store_string(JSON.stringify(told, "  ", false))
+	print("FILM ", name_, " ", told.first_tick, " to ", told.last_tick, ", ", told.offline_milliseconds_a_frame, " ms a frame")
+
+
+func _pace_text(k: int) -> String:
+	return "4×" if k == 0 else ("12×" if k == 1 else ("60× (1 min/s)" if k == 2 else ("300× (5 min/s)" if k == 3 else
+			("1800× (30 min/s)" if k == 4 else "Fastest (%d ticks/s, as on a Pixel 7a)" % FASTEST))))
+
+
+func _rate_of(k: int) -> float:
+	return main.speeds[k][0] if main.speeds[k][0] > 0.0 else FASTEST
+
+
+## As when Play is pressed, but the ticks come by the film's clock.
+func _play() -> void:
+	main.set_playing(true)
+	main._wait = -1.0
+	main._between = 1.0 / _rate
+	_on = true
+
+
+func _there() -> void:
+	await until(func() -> bool:
+		main._stale = true
+		return (main.world as Town).settled(), 60.0)
+
+
+## The living or the undead who are out of doors, and where. (The dead who got up are found as both.)
+func _outside(kind: int) -> Dictionary:
+	var risen := {}
+	if kind == 0:
+		for at: Vector2 in _outside(1).values():
+			risen[at] = true
+	var out := {}
+	for id in 12000:
+		var p := main.sim.stage_place(kind, id)
+		if is_finite(p.x) and p.w == -1.0 and not risen.has(Vector2(p.x, p.z)):
+			out[id] = Vector2(p.x, p.z)
+	return out
+
+
+## Where the most of them are within 25 m.
+func _thick(all: Array) -> Vector2:
+	var best := main.world.towns[0].at as Vector2
+	var most := 0
+	for a: Vector2 in all:
+		var n := 0
+		for b: Vector2 in all:
+			n += int(a.distance_squared_to(b) < 625.0)
+		if n > most:
+			most = n
+			best = a
+	print("FILM ", most, " together at ", best, " of ", all.size())
+	return best
+
+
+## The same, of all who are in the streets of a town.
+func _street() -> Vector2:
+	var in_town := func(at: Vector2) -> bool:
+		return main.world.towns.any(func(t: Dictionary) -> bool: return t.at.distance_to(at) < 260.0)
+	return _thick((_outside(0).values() + _outside(1).values()).filter(in_town))
+
+
+## Somebody out of doors who is on the way somewhere: of those that walk now, who goes farthest.
+func _walker(kind: int) -> int:
+	var was := {}
+	for n in 40:
+		var now := _outside(kind)
+		var best := -1
+		var most := 0.25
+		for id: int in now:
+			var far: float = now[id].distance_to(was.get(id, now[id]))
+			if far > most and far < 20.0:
+				most = far
+				best = id
+		if best >= 0:
+			return best
+		was = now
+		await frames(30)
+	return was.keys()[0] if not was.is_empty() else 0
+
+
+## Goes along with a vehicle on its way: when it has come to stand, with the next that sets out some
+## way off in the tick that comes. Whether there is a new one.
+func _ride() -> bool:
+	var at: Vector2 = main._where(2, _car) if _car >= 0 else Vector2.INF
+	_still = _still + 1 if at.distance_to(_car_at) < 0.02 else 0
+	_car_at = at
+	if _car >= 0 and _still < 45 or main.sim.tick() == _car_tick:
+		return false
+	_car_tick = main.sim.tick()
+	var best := -1
+	for id in 12000:
+		var p: Vector2 = main._where(2, id)
+		if not p.is_finite():
+			continue
+		var far: float = p.distance_to(_parked.get(id, p))
+		if best < 0 and far > 500.0 and far < 2500.0 and id != _car:
+			best = id
+		_parked[id] = p
+	if best < 0:
+		return false
+	_car = best
+	_still = 0
+	main.sim.stage_choose(2, best)
+	main.rig.follow = func() -> Vector2: return main._where(2, best)
+	return true

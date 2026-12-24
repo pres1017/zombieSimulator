@@ -22,8 +22,8 @@ func _ready() -> void:
 	closeness = [0.0, 0.2, 0.8, 3.0, 9.0, 24.0]
 	super()
 	for a in OS.get_cmdline_user_args():
-		if a.begins_with("--scene="):
-			_tool = load("res://proto/scripts/tools/scene.gd").new()
+		if a.begins_with("--scene=") or a.begins_with("--film="):
+			_tool = load("res://proto/scripts/tools/%s.gd" % a.trim_prefix("--").get_slice("=", 0)).new()
 			_tool.main = self
 			add_child(_tool)
 
@@ -111,6 +111,8 @@ func drawn() -> Array:
 func redraw() -> void:
 	var t := Time.get_ticks_usec()
 	(world as Town).lasts = _between
+	var who := sim.stage_place(hud.card.kind, hud.card.id) if rig.follow.is_valid() and hud.card.kind <= 1 else Vector4(NAN, 0, 0, 0)
+	(world as Town).watched = Vector2(who.x, who.z) if is_finite(who.x) and who.w == -1.0 else Vector2.INF
 	world.show_view(rig.view(), rig.ppm(), _share)
 	draw_us = Time.get_ticks_usec() - t
 	var n := _names as TownNames
