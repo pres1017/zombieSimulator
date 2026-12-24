@@ -419,10 +419,11 @@ fn the_dead_on_their_floor() {
     for &p in &home {
         let a = h.action.data[p];
         // a follower may keep with their leader; only someone who takes it for a sick man sits
-        // tight with one of them in the room
+        // tight, or sees to the doors and windows, with one of them in the room
         let confused = r.sim().know.level.data[p] <= 1;
         assert!(
-            [A_FLEE, A_FIGHT, A_HIDE, A_FREEZE, A_APPROACH, A_FOLLOW, A_HELP].contains(&a) || (confused && a == A_STAY),
+            [A_FLEE, A_FIGHT, A_HIDE, A_FREEZE, A_APPROACH, A_FOLLOW, A_HELP].contains(&a)
+                || (confused && [A_STAY, A_FORTIFY].contains(&a)),
             "{p} chose {}",
             action_name(a)
         );

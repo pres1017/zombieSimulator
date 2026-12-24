@@ -326,7 +326,7 @@ fn indoors_floor_by_floor() {
 /// it, a scratch is marked as a scratch; the counters agree with the log.
 #[test]
 fn the_bite_starts_the_clock() {
-    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14"]);
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14", "strain.fix.incubation=0"]);
     let ppl = adults_at_home(&snap, 30);
     let mut s = snap.clone();
     for &p in &ppl {
@@ -368,6 +368,82 @@ fn the_bite_starts_the_clock() {
     for e in &deaths {
         assert_eq!(e["cause"], "killed by the undead");
     }
+}
+
+/// Six hundred people caught unaware out in the open, each with `n` of the dead on them (of this
+/// kind), under these settings: what the encounters stage did to them.
+fn caught(sets: &[&str], n: usize, kind: i8) -> (Run, StageReport) {
+    let mut all = vec!["run.start_day_of_week=2", "run.start_hour=14"];
+    all.extend(sets);
+    let (mut s, native) = start_with(&all);
+    let ppl = adults_at_home(&s, 600);
+    assert_eq!(ppl.len(), 600);
+    for (k, &p) in ppl.iter().enumerate() {
+        out_on_foot(&mut s, p, 0.0);
+        // (far enough apart that nobody is in anybody else's fight)
+        let (x, y) = ((k % 25) as f32 * 300.0, (k / 25) as f32 * 300.0);
+        let h = &mut s.sim.H;
+        (h.x.data[p], h.y.data[p]) = (x, y);
+        h.aware.data[p] = false;
+        h.aware_tick.data[p] = -1;
+        for j in 0..n {
+            let z = spawn(&mut s, x + 2.0 + j as f32, y);
+            s.sim.Z.kind.data[z] = kind;
+        }
+    }
+    let mut r = attached(s, &native);
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    (r, rep)
+}
+
+/// Whatever the strain, teeth always carry it, and a quarter of scratches do.
+#[test]
+fn a_bite_always_takes_and_a_scratch_one_time_in_four() {
+    for v in ["strain.virulence=-3", "strain.virulence=3"] {
+        let (r, rep) = caught(&[v], 2, 0);
+        let bitten = parse(&rep.events, "bitten");
+        assert!(bitten.len() > 50, "{v}: {} bitten", bitten.len());
+        assert!(parse(&rep.events, "bite_clean").is_empty(), "{v}: a bite that carries nothing");
+        let h = &r.sim().H;
+        assert!(bitten.iter().all(|e| h.infected.data[e["a"].as_u64().unwrap() as usize]));
+        let scratched = parse(&rep.events, "scratched");
+        let took = scratched.iter().filter(|e| h.infected.data[e["a"].as_u64().unwrap() as usize]).count();
+        let (n, share) = (scratched.len() as f64, took as f64 / scratched.len() as f64);
+        assert!(n > 40.0, "{v}: {n} scratched");
+        assert!((share - 0.25).abs() < 3.0 * (0.25 * 0.75 / n).sqrt(), "{v}: {took} of {n} scratches took");
+    }
+}
+
+/// Who the dead kill outright, never bitten before, gets up again by what killed them: always
+/// after teeth, as often as a scratch carries it after nails. What a brute crushes is neither, and
+/// goes by `reanimate_prob`, which says nothing about the others.
+#[test]
+fn the_killed_rise_by_the_wound_that_killed_them() {
+    let rising = |sets: &[&str], kind: i8| {
+        let (r, rep) = caught(sets, 6, kind);
+        let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
+        let mut by = std::collections::BTreeMap::<String, (usize, usize)>::new();
+        for e in parse(&rep.events, "death") {
+            let n = by.entry(e["how"].as_str().unwrap().to_string()).or_default();
+            n.0 += 1;
+            n.1 += usize::from(up.contains(&e["a"].as_i64().unwrap()));
+        }
+        by
+    };
+    let mild = ["strain.virulence=-3", "infection.reanimate_prob=0", "encounter.bite_share=0"];
+    let by = rising(&[&mild[..], &["infection.scratch_carries=0"]].concat(), 0);
+    let ((nb, ub), (ns, us)) = (by["bitten"], by["scratched"]);
+    assert!(nb > 50 && ns > 3, "{by:?}");
+    assert_eq!((ub, us), (nb, 0), "{by:?}");
+    let by = rising(&[&mild[..], &["infection.scratch_carries=1"]].concat(), 0);
+    assert!(by.values().all(|n| n.0 == n.1), "{by:?}");
+    // a brute
+    let strain_off = "strain.enabled=false";
+    let by = rising(&[strain_off, "infection.reanimate_prob=0"], 1);
+    assert!(by.len() == 1 && by["crushed"].0 > 50 && by["crushed"].1 == 0, "{by:?}");
+    let by = rising(&[strain_off, "infection.reanimate_prob=1"], 1);
+    assert_eq!(by["crushed"].0, by["crushed"].1, "{by:?}");
 }
 
 /// Someone careful (aware, knowing the dead follow sound, the stealthiest there is) walking by

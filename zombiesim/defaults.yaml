@@ -310,11 +310,12 @@ infection:
   timer_sigma: 0.75
   timer_min_min: 15
   timer_max_min: 1080
-  reanimate_prob: 0.75          # killed outright by zombies -> rises again
+  reanimate_prob: 0.75          # killed outright by zombies -> rises again (Rust engine: only if a brute crushed them)
   reanimate_delay_min: [10, 60]
   patient_zero_timer_min: 15
   bite_infect_prob: 0.99        # a bite that doesn't carry it: hurt, terrified, and fine
   scratch_infect_prob: 0.5      # nails rather than teeth: carries it half the time...
+  scratch_carries: 0.25         # Rust engine: every bite carries it and a scratch this often, whatever the strain (the two above are the Python engine's)
   scratch_dirty: 0.3            # ...and goes bad (an ordinary infection) this often
   scratch_wise: true            # medics, and anyone who has seen a scratch turn someone, know a scratch can carry it...
   scratch_wise_medical: 7       # ...medical skill this high
