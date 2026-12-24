@@ -63,7 +63,7 @@ Living, dead and undead at the end, with seeds 1 to 7 and 6096 for the middle tw
 
 The table above is engine 4. Preston's rule of 24 December: **a bite in combat always infects, a scratch one time in four, and the ordinary undead fight with teeth and nails.** Before, the strain moved both odds (99% and 50% in the ordinary one), and 75% of those killed outright rose, whatever had killed them, with the strain moving that too.
 
-- The strain no longer touches either (`infection.scratch_carries`, 0.25). Its `infectious` trait is still drawn, so the other traits of a seed are as they were, but it does nothing in Rust.
+- **The odds are settings:** `infection.bite_infect_prob` (1.0) and `infection.scratch_carries` (0.25), the same for a wound that is survived and one that kills. No strain moves them; the `infectious` trait is still drawn, so a seed's other traits are as they were, but it does nothing in Rust. A run saved before engine 5 goes on with 1.0 and 0.25, not with what its strain had made of them.
 - Whoever the undead kill outright was bitten or scratched to death, by the same odds of teeth over nails as anyone they get hold of, and rises by the same rule. The `death` line says which (`how`).
 - **A brute's crushing carries nothing and rolls nothing.** Whoever it kills gets up again if they were infected already, by a bite or by a scratch that took, and otherwise stays dead. In the 24 runs below, 226 people were crushed: the 63 who were infected rose, and the other 163, 15 of them scratched without its taking, did not. `infection.reanimate_prob` decides nothing in a run any more.
 

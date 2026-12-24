@@ -442,7 +442,7 @@ fn news_died(r: &mut Run, p: usize, griefs: &[(usize, u8)]) -> Result<()> {
 /// How one of the dead killed someone: it decides whether they get up again.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Wound {
-    /// Teeth: they always rise.
+    /// Teeth: they rise as often as a bite carries it.
     Bitten,
     /// Nails: they rise as often as a scratch carries it.
     Scratched,
@@ -573,8 +573,9 @@ fn die(
         let rises = infected
             || cause == D_KILLED
                 && match how {
-                    Some(Wound::Bitten) => true,
-                    Some(Wound::Scratched) => super::encounter::scratch_carries(r, g)?,
+                    Some(w @ (Wound::Bitten | Wound::Scratched)) => {
+                        super::encounter::carries(r, g, w == Wound::Scratched)?
+                    }
                     Some(Wound::Crushed) => false,
                     // (killed by them, but nothing says how)
                     None => g.random() < r.cfg.f("infection.reanimate_prob")?,

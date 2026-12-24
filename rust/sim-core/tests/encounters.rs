@@ -415,6 +415,54 @@ fn a_bite_always_takes_and_a_scratch_one_time_in_four() {
     }
 }
 
+/// Everyone the undead got hold of, by the wound (teeth or not) and whether they lived through it: how
+/// many, and how many of them it infected (or who rise from it).
+fn took(sets: &[&str], n: usize) -> std::collections::BTreeMap<(bool, bool), (usize, usize)> {
+    let (r, rep) = caught(sets, n, 0);
+    let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
+    let mut by = std::collections::BTreeMap::<_, (usize, usize)>::new();
+    for (kind, teeth, lives) in
+        [("bitten", true, true), ("bite_clean", true, true), ("scratched", false, true), ("death", true, false)]
+    {
+        for e in parse(&rep.events, kind) {
+            let p = e["a"].as_u64().unwrap() as usize;
+            let teeth = if lives { teeth } else { e["how"] == "bitten" };
+            let took = if lives { r.sim().H.infected.data[p] } else { up.contains(&(p as i64)) };
+            assert!(kind != "bitten" || took);
+            let c = by.entry((teeth, lives)).or_default();
+            c.0 += 1;
+            c.1 += usize::from(took);
+        }
+    }
+    by
+}
+
+/// The odds are settings, and mean what they say under a mild strain and a harsh one, whether the
+/// wound is survived or kills: left alone, every bite and a quarter of scratches; at 0, none; at 1, all.
+#[test]
+fn how_often_a_wound_takes_is_as_set() {
+    for v in ["strain.virulence=-3", "strain.virulence=3"] {
+        // (enough of both wounds, survived and not)
+        let base = [v, "encounter.bite_share=0.1", "encounter.kill_outright_per_extra=0.3"];
+        for (bite, scratch) in [(None, None), (Some(0), Some(1)), (Some(1), Some(0)), (Some(0), Some(0))] {
+            let set = |k: &str, x: Option<i32>| x.map(|x| format!("infection.{k}={x}"));
+            let own = [set("bite_infect_prob", bite), set("scratch_carries", scratch)];
+            let sets: Vec<&str> = base.into_iter().chain(own.iter().flatten().map(String::as_str)).collect();
+            let by = took(&sets, 4);
+            assert!(by.len() == 4 && by.values().all(|n| n.0 >= 30), "{sets:?}: {by:?}");
+            for ((teeth, _), (n, took)) in &by {
+                match if *teeth { bite.or(Some(1)) } else { scratch } {
+                    Some(all) => assert_eq!(*took, n * all as usize, "{sets:?}: {by:?}"),
+                    None => {
+                        let (n, share) = (*n as f64, *took as f64 / *n as f64);
+                        assert!((share - 0.25).abs() < 3.0 * (0.25 * 0.75 / n).sqrt(), "{sets:?}: {by:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Who the dead kill outright, never bitten before, gets up again by what killed them: always
 /// after teeth, as often as a scratch carries it after nails.
 #[test]

@@ -354,13 +354,22 @@ fn zp_of(r: &Run, z: i64) -> Option<i64> {
     (p >= 0).then_some(i64::from(p))
 }
 
-/// Whether a scratch carries it.
-pub(crate) fn scratch_carries(r: &Run, g: &mut Generator) -> Result<bool> {
-    Ok(g.random() < r.cfg.f_opt("infection.scratch_carries", 0.25)?)
+/// Whether a bite, or a scratch, carries it: the same odds whether they live through it or not, and
+/// whatever the strain.
+pub(crate) fn carries(r: &Run, g: &mut Generator, scratch: bool) -> Result<bool> {
+    let scratches = r.cfg.f_opt("infection.scratch_carries", f64::NAN)?;
+    let p = match (scratch, scratches.is_nan()) {
+        // (a run from before the rule has no such setting, and a bite's odds as its strain had them)
+        (true, true) => 0.25,
+        (false, true) => 1.0,
+        (true, false) => scratches,
+        (false, false) => r.cfg.f_opt("infection.bite_infect_prob", 1.0)?,
+    };
+    Ok(p >= 1.0 || g.random() < p)
 }
 
-/// `Sim.bite`: the dead's teeth (or nails, `scratch`) in person `p`. Teeth always carry it, whatever
-/// the strain; nails only sometimes.
+/// `Sim.bite`: the dead's teeth (or nails, `scratch`) in person `p`. [`carries`] says
+/// whether they are infected.
 pub(crate) fn bite(r: &mut Run, g: &mut Generator, p: usize, z: i64, scratch: bool) -> Result<()> {
     if r.snap.sim.H.infected.data[p] {
         return Ok(());
@@ -375,7 +384,7 @@ pub(crate) fn bite(r: &mut Run, g: &mut Generator, p: usize, z: i64, scratch: bo
         let dirty = r.cfg.f_opt("infection.scratch_dirty", 0.4)?;
         let k = outcome::hurt(r, g, p, amount, Some(part), dirty)?;
         counter_add(r, "scratches", 1);
-        let carries = scratch_carries(r, g)?;
+        let carries = carries(r, g, true)?;
         // who knows better: a nurse or a doctor, or anyone who has watched a scratch turn someone
         let wise = r.cfg.b_opt("infection.scratch_wise", false)?
             && (f64::from(r.snap.sim.H.medical.data[p]) >= r.cfg.f_opt("infection.scratch_wise_medical", 7.0)?
@@ -405,6 +414,27 @@ pub(crate) fn bite(r: &mut Run, g: &mut Generator, p: usize, z: i64, scratch: bo
         return Ok(());
     }
     let dirty = r.cfg.f_opt("infection.bite_dirty", 0.2)?;
+    if !carries(r, g, false)? {
+        // torn skin and blood, but this one doesn't carry it: they won't know that for hours
+        let part = bite_part(g)?;
+        outcome::hurt(r, g, p, 1.5, Some(part), dirty)?;
+        let h = &mut r.snap.sim.H;
+        h.fear.data[p] = f32min10(h.fear.data[p], 4.0);
+        h.aware.data[p] = true;
+        h.decide_now.data[p] = true;
+        counter_add(r, "clean_bites", 1);
+        let b = r.snap.sim.H.b.data[p];
+        let mut ev = Ev::new("bite_clean").i("a", p as i64).i("z", z);
+        if b >= 0 {
+            ev = ev.i("bld", i64::from(b));
+        }
+        if let Some(zp) = zp_of(r, z) {
+            ev = ev.i("zp", zp);
+        }
+        r.log(ev);
+        r.seen(p, &[]);
+        return Ok(());
+    }
     let part = bite_part(g)?;
     outcome::hurt(r, g, p, 1.5, Some(part), dirty)?;
     let knows = !r.snap.sim.H.asleep.data[p];

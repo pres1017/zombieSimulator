@@ -305,8 +305,8 @@ watch:
 # p_danger if they only know a bite turns you, times kin_mult when everyone watching is family.
 watch_turn: {enabled: true, p_rules: 0.75, p_danger: 0.4, kin_mult: 0.6, out_m: 20}
 
-# (The Rust engine: every bite carries it and a scratch one time in four, infection.scratch_carries, whatever
-# the strain, a wound that kills included, and a brute's crushing carries nothing; bite_infect_prob and scratch_infect_prob are the Python engine's.)
+# (The Rust engine has its own defaults, rust/sim-core/src/init/config.rs: bite_infect_prob 1.0 and scratch_carries 0.25, whatever
+# the strain, a wound that kills included, and a brute's crushing carries nothing; the values here and scratch_infect_prob are the Python engine's.)
 infection:
   timer_median_min: 170
   timer_sigma: 0.75
