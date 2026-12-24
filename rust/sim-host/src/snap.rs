@@ -67,7 +67,7 @@ pub struct Snap {
     /// Whom each of the undead was, or -1.
     pub was: Vec<i32>,
     pub cars: Cars,
-    /// Four bytes a building: how it is (`record::house`, and [`BOARDED`]), the living, the undead in it, the
+    /// Four bytes a building: how it is (`record::house`, [`BOARDED`] and [`DARK`]), the living, the undead in it, the
     /// undead at its doors (255: that many or more).
     pub houses: Vec<u8>,
     /// How each town fares: 0 ordinary life, 1 the outbreak is known, 2 recovering.
@@ -76,6 +76,35 @@ pub struct Snap {
 
 /// Its people have made it stronger than it was built.
 pub const BOARDED: u8 = 128;
+/// No light in it by night: whoever is there hides, or keeps it dark, or all of them sleep. As the
+/// engine reckons what the undead can see of it (`emit.rs`).
+pub const DARK: u8 = 64;
+
+/// The buildings with people in them that show no light by night.
+fn dark(run: &Run) -> Vec<usize> {
+    use sim_core::tick::decide::{A_BUNKER, A_FREEZE, A_HIDE};
+    let s = run.sim();
+    let h = &s.H;
+    // (0: nobody there; 1: somebody asleep; 2: somebody up; 3: somebody hides)
+    let mut how = vec![0u8; s.world.b.x.data.len()];
+    for i in 0..h.n as usize {
+        let Ok(b) = usize::try_from(h.b.data[i]) else { continue };
+        if h.alive.data[i] && h.mode.data[i] == 0 {
+            let one = match () {
+                _ if [A_HIDE, A_BUNKER, A_FREEZE].contains(&h.action.data[i]) => 3,
+                _ if h.asleep.data[i] => 1,
+                _ => 2,
+            };
+            how[b] = how[b].max(one);
+        }
+    }
+    for (_, g) in &s.social.groups.0 {
+        if let Some(k) = usize::try_from(g.base_b).ok().and_then(|b| how.get_mut(b)).filter(|k| g.quiet && **k > 0) {
+            *k = 3;
+        }
+    }
+    how.iter().enumerate().filter(|(_, k)| **k == 1 || **k == 3).map(|(b, _)| b).collect()
+}
 
 /// Follows a run and keeps its state as a [`Snap`] has it.
 pub struct Eyes {
@@ -115,7 +144,10 @@ impl Eyes {
             n.houses[b..b + 4].copy_from_slice(&[h.s, some(h.living), some(h.undead), some(h.pressing)]);
         }
         for (b, (hp, built)) in s.b_hp.data.iter().zip(&s.world.b.hp.data).enumerate() {
-            n.houses[b * 4] = n.houses[b * 4] & !BOARDED | if *hp > built * 1.02 { BOARDED } else { 0 };
+            n.houses[b * 4] = n.houses[b * 4] & !(BOARDED | DARK) | if *hp > built * 1.02 { BOARDED } else { 0 };
+        }
+        for b in dark(run) {
+            n.houses[b * 4] |= DARK;
         }
         let z = &s.Z;
         n.was.extend_from_slice(&z.person.data[n.was.len().min(z.n as usize)..z.n as usize]);

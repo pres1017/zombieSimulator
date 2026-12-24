@@ -11,13 +11,15 @@ const FPS := 30
 const FASTEST := 45.0
 
 ## Name: what is at the middle, m on the screen's height, pace, seconds, what else happens.
-## The first four are of one place and one moment. `at` is the tick each begins with. `who` is somebody
+## The first four and the last are of one crowd from one moment on: 47 of the undead who set out
+## together 3 s into the film (`among` is one of them, and the camera keeps up), in the open for six
+## ticks. `at` is the tick each begins with. `who` is somebody
 ## known to be on foot all the while (the run is the same each time).
 const FILMS := {
-	"01-speed-4x": {at = 468, look = "street", ppm = 40.0, pace = 0, lasts = 30},
-	"02-speed-12x": {at = 468, look = "street", ppm = 40.0, pace = 1, lasts = 30},
-	"03-speed-60x": {at = 468, look = "street", ppm = 40.0, pace = 2, lasts = 30},
-	"04-speed-fastest": {at = 468, look = "street", ppm = 40.0, pace = 5, lasts = 30},
+	"01-speed-4x": {at = 1075, look = "z0", ppm = 17.0, pace = 0, lasts = 30, among = 48},
+	"02-speed-12x": {at = 1075, look = "z0", ppm = 17.0, pace = 1, lasts = 30, among = 48},
+	"03-speed-60x": {at = 1075, look = "z0", ppm = 17.0, pace = 2, lasts = 30, among = 48},
+	"04-speed-fastest": {at = 1075, look = "z0", ppm = 17.0, pace = 5, lasts = 30, among = 48},
 	"05-follow-civilian": {at = 190, look = "t0", ppm = 26.0, pace = 2, lasts = 45, follow = 0, who = 3664, portrait = true},
 	"06-follow-undead": {at = 456, look = "z0", ppm = 26.0, pace = 2, lasts = 45, follow = 1, portrait = true},
 	"07-dense-outbreak": {at = 488, look = "z0", ppm = 16.0, pace = 2, lasts = 45},
@@ -26,6 +28,7 @@ const FILMS := {
 	"10-day-to-night": {at = 546, look = "shops", ppm = 7.0, pace = 3, lasts = 45, portrait = true},
 	"11-late-outbreak": {at = 4214, look = "outskirts", ppm = 14.0, pace = 2, lasts = 45, portrait = true},
 	"12-turning": {at = 500, look = "shops", ppm = 7.0, pace = 2, lasts = 30, turning = true},
+	"13-speed-300x": {at = 1075, look = "z0", ppm = 17.0, pace = 3, lasts = 30, among = 48},
 }
 
 var _dir := ""
@@ -40,6 +43,8 @@ var _car_at := Vector2.INF
 var _still := 0
 var _car_tick := -1
 var _parked := {}
+## Seconds that the label still tells of a cut to another vehicle.
+var _cut := 0.0
 
 
 func run() -> void:
@@ -82,6 +87,8 @@ func _process(delta: float) -> void:
 ## The clock and the pace, once the app has taken up this frame's ticks.
 func _say() -> void:
 	_label.text = "%s   %s   offline render, true timing" % [Hud.clock(main.sim.minute()), _pace_text(main.speed)]
+	if _cut > 0.0:
+		_label.text += "   CUT: another vehicle from here"
 	_label.reset_size()
 	var wide := get_viewport().get_visible_rect().size.x
 	_label.position = Vector2((wide - _label.size.x) / 2, 8 if wide > 656 else 62)
@@ -121,6 +128,11 @@ func _film(name_: String, f: Dictionary) -> void:
 		who = f.who if f.has("who") else await _walker(f.follow)
 		main.show_one(f.follow, who)
 		rig.go(main._where(f.follow, who), f.ppm, true)
+	if f.has("among"):
+		who = f.among
+		main.sim.stage_choose(1, who)
+		rig.follow = func() -> Vector2: return main._where(1, who)
+		rig.position = main._where(1, who)
 	if f.get("drives", false):
 		while not _ride():
 			await play_to(main.sim.tick() + 1)
@@ -133,6 +145,8 @@ func _film(name_: String, f: Dictionary) -> void:
 	await _there()
 	if not _on:
 		_play()
+	if f.has("among"):
+		_due = maxf(1.0 - 3.0 * _rate, 0.0)
 	var size := get_window().size
 	var out := _dir.path_join(name_ + ".mp4")
 	var pipe := OS.execute_with_pipe("ffmpeg", ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
@@ -154,8 +168,11 @@ func _film(name_: String, f: Dictionary) -> void:
 			# from the street to the whole county and back
 			var far: float = log(main.rig.widest())
 			rig.go(rig.position, exp(lerpf(log(f.ppm), far, smoothstep(0.05, 0.95, 1.0 - absf(1.0 - 2.0 * t)))), true)
-		if f.get("drives", false):
-			_ride()
+		_cut -= 1.0 / FPS
+		if f.get("drives", false) and _ride():
+			_cut = 2.5
+			told.cuts = told.get("cuts", []) + [snappedf(float(n) / FPS, 0.1)]
+			rig.position = main._where(2, _car)
 		if f.get("turning", false) and n % (int(seconds * FPS) / 8) == 12:
 			rig.turn()
 		await RenderingServer.frame_post_draw

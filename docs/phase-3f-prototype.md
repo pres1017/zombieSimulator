@@ -53,11 +53,11 @@ The first build (0.3.48) was judged on a Pixel 7a on 2026-12-24. What was wrong,
 
 After the look was approved in principle, with a list of what to mend before the next step.
 
-**Movement without fading.** Everyone who is out of doors goes all of their way in sight, as fast as the pace demands: at 60× an ordinary walk looks like a run, at Fastest they streak past. Each sets out in their own time and slows for nothing until the next tick has them go on. The way leads along roads and around every wall, through yards if it must. They fade only at a door, at a car, or when they come from more than 700 m away (2,100 m at Fastest). People walk to the car they board and get out of it where it stands. Whoever falls gets there first, and whoever gets up does so where they fell. A test follows everybody in the middle of Kerens over 60 ticks at six paces: nobody in a wall, no jump, nobody gone from open ground.
+**Movement without fading.** Everyone who is out of doors goes all of their way in sight, as fast as the pace demands: at 60× an ordinary walk looks like a run, at Fastest they streak past. Each sets out in their own time and slows for nothing until the next tick has them go on. People keep to roads and go around every wall, through yards if they must; the undead head more or less straight for what they are after, around walls but over streets, yards and fields. They fade only at a door, at a car, or when they come from more than 700 m away (2,100 m at Fastest). People walk to the car they board and get out of it where it stands. Whoever falls gets there first, and whoever gets up does so where they fell. A test follows everybody in the middle of Kerens over 60 ticks at six paces: nobody in a wall, no jump, nobody gone from open ground.
 
-**Speed one can see.** Steps go with the ground covered, so nobody slides. There are pictures for running, for the undead lurching after somebody, for reeling, fighting and cowering: 74 in all. Cars speed up, brake and lean into corners. From about a third of the screen a second on, three fainter pictures trail behind. The camera keeps up with whoever it follows, and with a car all the way.
+**Speed one can see.** Steps go with the ground covered, so nobody slides. There are pictures for running, for the undead lurching after somebody, for reeling, fighting and cowering: 74 in all. Cars speed up, brake and lean into corners. One faint picture trails close behind whoever crosses the screen faster than 900 pixels a second; it goes by what is seen, so nobody has one beside a camera that keeps up with them, and whoever is followed never does. (There were three, from a third of that speed on. They read as more people.) The camera keeps up with whoever it follows, and with a car all the way.
 
-![A street at the fastest pace: figures with faint trails](phase-3f/fastest.jpg)
+![The same crowd at one minute a second, with three trails each and without](phase-3f/fastest.jpg)
 
 **No more four-armed corpses.** The lying and crawling pictures had reaching arms drawn on top of hanging ones. All of them were drawn again with two, and the program that draws them now stops if a limb would be cut off by the frame. Checked at full size: man, woman and child, eight sides each.
 
@@ -67,7 +67,7 @@ After the look was approved in principle, with a list of what to mend before the
 
 **Things in things.** Bodies and people keep off marked places, drives and lanes. Poles, lamps and hydrants keep out of crossing roads, drives and walls, and wires run only between poles that are there. Fences leave drives and walks open. Trees keep off everything paved. School buses, ambulances, fire engines and playgrounds stand only where all of them fits.
 
-**Behind buildings.** A soft window opens in roofs, walls and treetops before whoever is followed, and moves with them. Everyone else behind something shows through it faintly, only from close by. Rooms are still for the second pull request.
+**Behind buildings.** A soft window opens in roofs, walls and treetops before whoever is followed, and moves with them. Everyone else behind something shows through it faintly, only from close by. The mark over whoever is chosen sits just above their head, child or adult, upright or crawling. Rooms are still for the second pull request.
 
 ![One of the undead followed behind a house, seen through a window in its roof](phase-3f/behind-walls.jpg)
 
@@ -75,9 +75,15 @@ After the look was approved in principle, with a list of what to mend before the
 
 **Night and captions.** The moon lights roofs, heads and shoulders a little; streets without power stay much darker than lit ones. The news stands on dark glass that is as wide as the words.
 
+**Lights tell the truth.** Windows, signs and porch lights are lit only where there is power (or a generator) and somebody up who does not hide. They are dark where people hide, where a group keeps its home dark, and where all are asleep, as the engine reckons what the undead can see. A street lamp goes with the power of the nearest building; those more than 60 m from any used to burn on through a power cut. Shops with power leave a light on, which the engine does not count.
+
+What the undead see in the engine: people out of doors within 35 m by day and 12 m by night (less for the careful), and by night lit homes within 250 m and floodlights within 900 m. Buildings do not block their view of people, and street lamps do not help it.
+
+**Roads out of the county.** The map is a rectangle about the county, and I-45 and the other ways out ended at the county's line, in a field. They are now drawn on to the edge of the map (`beyond.rs`). Only drawn: the run does not know of them, and who drives out is gone at the line.
+
 ### Films
 
-`godot/proto/tools/film.sh DIR` makes twelve MP4s from the running app and a manifest with seed, ticks, pace and commit. On GitHub the workflow `films` makes them when `godot/proto/films-wanted.txt` changes, or by hand once the workflow is on the default branch. Every frame is 1/30 s of play after the last, however long it took to draw, and no frame is made up between two. So they show the app's true timing at 30 frames a second, and say nothing about how fast the app is. "Fastest" in them is 45 ticks a second, which is what the phone reached.
+`godot/proto/tools/film.sh DIR` makes thirteen MP4s from the running app and a manifest with seed, ticks, pace and commit. On GitHub the workflow `films` makes them when `godot/proto/films-wanted.txt` changes, or by hand once the workflow is on the default branch. Every frame is 1/30 s of play after the last, however long it took to draw, and no frame is made up between two. So they show the app's true timing at 30 frames a second, and say nothing about how fast the app is. "Fastest" in them is 45 ticks a second, which is what the phone reached. The five films of speeds show one crowd of the undead from the same moment, 3 s before it sets out. In the film of vehicles a line says where the camera changes cars.
 
 ### For the third pull request: the outbreak in the environment
 
@@ -164,20 +170,30 @@ The changes since then have been measured on a desktop only (a street in Kerens,
 | | Before | After |
 |---|---|---|
 | Moving all in view, 4× to 5 min/s | 0.16 to 0.20 ms | 0.10 to 0.13 ms |
-| The same at 30 min/s and at Fastest | 0.23 and 0.25 ms | 0.19 and 0.38 ms |
-| Longest single frame of it | 1.9 ms | 2.0 ms |
+| The same at 30 min/s and at Fastest | 0.23 and 0.25 ms | 0.19 and 0.40 ms |
+| Longest single frame of it | 1.9 ms | 2.2 ms (4.8 ms at 30 min/s) |
 | Taking in a tick | 0.21 to 0.27 ms | 0.03 to 0.06 ms |
-| A square of town, built off the main thread | 1.5 ms | 3.5 ms |
+| A square of town, built off the main thread | 1.5 ms | 3.5 to 5 ms |
 
-The faint figures behind walls are one more draw call from close by. All of Navarro has not been measured on a phone.
+The faint figures behind walls are one more draw call from close by. 
+**All of Navarro on the same phone, build 0.3.60**, catastrophic, seed 4298, day 2 to 3 (2026-12-24):
+
+| | |
+|---|---|
+| Frames a second, all 12 stages | 60 (99 of 100 frames under 30.5 ms in the worst stage; longest single frame 150 ms) |
+| Preparing a frame | 3.2 to 7.7 ms, 18.5 ms for 1 in 100 at worst |
+| Memory at most | 942 MiB |
+| Ready to play | 3.6 s |
+| Ticks a second at Fastest | about 2 (440 to 700 ms each), 10 minutes a second |
+| Heat | light, no throttling seen |
 
 **Against the goals**
 
 | | |
 |---|---|
-| 30 frames a second, better 60 | **Met on the phone: 60** in East Navarro |
-| Under 1 GB | **Met on the phone** for East Navarro (597 MiB). **Missed for all of Navarro** on a desktop (1,049 MiB, with a software renderer) |
-| Ready in under 15 s | **Met on the phone** (0.6 s) |
+| 30 frames a second, better 60 | **Met on the phone: 60** in East Navarro and in all of Navarro |
+| Under 1 GB | **Met on the phone** for East Navarro (597 MiB). **Met there for all of Navarro too** (942 MiB), with little to spare; a desktop with a software renderer took 1,049 MiB |
+| Ready in under 15 s | **Met on the phone** (0.6 s, all of Navarro 3.6 s) |
 | At least 10× real time | Met: every pace but the new 4×, which is there for watching a street |
 
 ## What I would judge it by, and what is missing

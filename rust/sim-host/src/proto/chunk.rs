@@ -345,7 +345,8 @@ impl Maker<'_> {
     fn lamp(&mut self, f: &Frame, a: f32, b: f32, side: f32) {
         let p = f.at(a, b, 0.0);
         let (x, y) = (p[0] + self.c.x, self.c.y - p[2]);
-        let id = self.map.house_at(x, y, 60.0);
+        // (it goes out with the power of whoever is nearest, however far out in the country)
+        let id = [60.0, 250.0, 1000.0, 4000.0].iter().find_map(|far| self.map.house_at(x, y, *far));
         let g = Frame { id: id.map_or(-1.0, |k| k as f32), ..f.within(a, b, 0.0) };
         let s = &mut self.c.solid;
         let iron = plain(sf::PLAIN, [0.24, 0.27, 0.27]);
@@ -358,7 +359,8 @@ impl Maker<'_> {
             (0.40, 0.74),
             5.78,
             5.97,
-            Look { mode: mode::GLOW, ..plain(sf::PLAIN, [1.0, 0.80, 0.46]) },
+            // (opening 1: on the grid, whatever those in the building do)
+            Look { mode: mode::GLOW, opening: 1.0, ..plain(sf::PLAIN, [1.0, 0.80, 0.46]) },
         );
         let p = g.at(0.0, -side * 1.6, 0.0);
         self.c.lamps.push(Lamp { x: p[0] + self.c.x, y: self.c.y - p[2], b: id.map_or(-1, |k| k as i32) });

@@ -7,6 +7,18 @@ const CHROME := Color(0.055, 0.065, 0.075, 0.86)
 
 ## Of the chosen: x, how high, z, the building they are in (or less than 0).
 var mark := Vector4(NAN, 0, 0, 0)
+## The picture they are drawn with (less than 0 if as a dot or not at all) and their size; and how much
+## larger than life figures are drawn.
+var portrait := Vector2(-1, 1)
+var larger := 1.0
+## A picture of the figures' sheet: 48 by 64 pixels, 30 to the meter, the feet 14 from below.
+const CELL := Vector2i(48, 64)
+const TO_METER := 30.0
+const FEET := 14.0
+var _parts: Image
+var _heads := {}
+## From their feet to the top of their head as drawn now, pixels; it follows softly, steps do not shake it.
+var _head := Vector2.INF
 
 
 func _draw() -> void:
@@ -42,7 +54,38 @@ func _draw() -> void:
 		var at := r.on_screen(world.lake_at) + mid
 		draw_string(font, at - Vector2(90, 0), world.lake, HORIZONTAL_ALIGNMENT_CENTER, 180, 15, Color(0.75, 0.87, 0.93, 0.8))
 	if is_finite(mark.x):
-		_diamond(r.on_screen(Vector2(mark.x, mark.z), mark.y) + mid, mark.w != -1.0)
+		_diamond(_top(r) + mid, mark.w != -1.0)
+
+
+## The top of whoever is chosen, from the middle of the screen: of their head if they are drawn as a figure.
+func _top(r: TownRig) -> Vector2:
+	var place := Vector2(mark.x, mark.z)
+	if portrait.x < 0.0:
+		_head = Vector2.INF
+		return r.on_screen(place, mark.y)
+	var to := _crown(int(portrait.x)) * portrait.y * larger * r.ppm()
+	var near := _head.is_finite() and _head.distance_to(to) < 60.0
+	_head = _head.lerp(to, 1.0 - exp(-get_process_delta_time() * 10.0)) if near else to
+	return r.on_screen(place) + _head
+
+
+## Where the top of the head is in a picture, m from the feet, down the screen.
+func _crown(cell: int) -> Vector2:
+	if not _heads.has(cell):
+		if _parts == null:
+			_parts = (load("res://proto/figures_parts.png") as Texture2D).get_image()
+			if _parts.is_compressed():
+				_parts.decompress()
+		var from := Vector2i(cell % 32, cell / 32) * CELL
+		var top := -1
+		var sum := Vector2.ZERO # (of the hair, in its uppermost rows)
+		for y in CELL.y:
+			for x in CELL.x:
+				if (top < 0 or y < top + 6) and _parts.get_pixel(from.x + x, from.y + y).g > 0.5:
+					top = y if top < 0 else top
+					sum += Vector2(x + 0.5, 1.0)
+		_heads[cell] = Vector2(sum.x / sum.y - CELL.x / 2.0, top - (CELL.y - FEET)) / TO_METER if top >= 0 else Vector2(0, -1.7)
+	return _heads[cell]
 
 
 ## Open where they are to be seen, filled where they are indoors; at the edge if out of sight.

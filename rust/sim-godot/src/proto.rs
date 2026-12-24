@@ -210,9 +210,9 @@ impl SimHost {
 
     /// Four bytes a building (`Live::states`), then zeros to fill a picture of this many.
     #[func]
-    fn stage_states(&self, pixels: i64, hour: f64) -> PackedByteArray {
+    fn stage_states(&self, pixels: i64) -> PackedByteArray {
         let Some(s) = &self.stage else { return PackedByteArray::new() };
-        let mut v = s.live.states(hour as f32);
+        let mut v = s.live.states();
         v.resize(pixels.max(0) as usize * 4, 0);
         PackedByteArray::from(v)
     }
@@ -287,6 +287,12 @@ impl SimHost {
         let Some(((x, y), at)) = s.live.place(k, id) else { return none };
         let high = usize::try_from(at).ok().and_then(|b| s.map.houses.get(b).map(|h| build::top(h, s.map.floors[b])));
         Vector4::new(x, high.unwrap_or(if k == Kind::Town { 0.0 } else { 1.8 }), -y, at as f32)
+    }
+
+    /// The chosen one as last drawn: which picture of `figures_parts.png`, and how large. -1 if as none.
+    #[func]
+    fn stage_portrait(&self) -> Vector2 {
+        self.stage.as_ref().and_then(|s| s.live.portrait).map_or(Vector2::new(-1.0, 1.0), |(k, l)| Vector2::new(k, l))
     }
 
     #[func]

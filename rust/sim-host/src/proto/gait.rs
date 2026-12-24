@@ -334,9 +334,8 @@ pub fn clear_of_walls(land: &Land, way: &[P], wide: f32) -> Vec<P> {
     out
 }
 
-/// Beside the middle of the road: every corner but the ends moved `side` m to the right. With
-/// `sway`, nobody walks a straight line.
-pub fn beside(way: &[P], side: f32, sway: f32, id: u32) -> Vec<P> {
+/// Beside the middle of the road: every corner but the ends moved `side` m to the right.
+pub fn beside(way: &[P], side: f32) -> Vec<P> {
     let n = way.len();
     if n < 3 {
         return way.to_vec();
@@ -346,7 +345,6 @@ pub fn beside(way: &[P], side: f32, sway: f32, id: u32) -> Vec<P> {
         ((b.0 - a.0) / l, (b.1 - a.1) / l)
     };
     let mut out: Vec<P> = vec![way[0]];
-    let mut last = way[0];
     for k in 1..n - 1 {
         // (from one road point to the next: at the ends one comes in from the yard)
         let u = if k > 1 { dir(way[k - 1], way[k]) } else { dir(way[k], way[k + 1]) };
@@ -356,20 +354,29 @@ pub fn beside(way: &[P], side: f32, sway: f32, id: u32) -> Vec<P> {
         let (nx, ny) = if l > 0.4 { (my / l, -mx / l) } else { (u.1, -u.0) };
         let miter = (2.0 / l.max(1.3)).min(1.5);
         let p = (way[k].0 + nx * side * miter, way[k].1 + ny * side * miter);
-        if sway > 0.0 && k > 1 {
-            let (l, d) = (dist(last, p), dir(last, p));
-            let m = (l / 7.0) as u32;
-            for j in 1..m {
-                let off = (dice(id ^ (k as u32 * 977 + j), 95) - 0.5) * 2.0 * sway;
-                let q = mix(last, p, j as f32 / m as f32);
-                out.push((q.0 + d.1 * off, q.1 - d.0 * off));
-            }
-        }
         out.push(p);
-        last = p;
     }
     out.push(way[n - 1]);
     out
+}
+
+/// How the undead go: straight for it, more or less. Each bends a little to one side and staggers, so
+/// that many who go the same way are a crowd and not a line.
+pub fn straying(a: P, b: P, id: u32) -> Vec<P> {
+    let l = dist(a, b);
+    let n = (l / 14.0) as u32;
+    if n < 2 {
+        return vec![a, b];
+    }
+    let (ux, uy) = ((b.0 - a.0) / l, (b.1 - a.1) / l);
+    let bend = (dice(id, 47) - 0.5) * (0.12 * l).min(16.0);
+    let on = |k: u32| {
+        let t = k as f32 / n as f32;
+        let off = bend * (t * std::f32::consts::PI).sin() + (dice(id ^ (k * 977), 95) - 0.5) * 2.2;
+        let p = mix(a, b, t);
+        (p.0 + uy * off, p.1 - ux * off)
+    };
+    std::iter::once(a).chain((1..n).map(on)).chain([b]).collect()
 }
 
 /// What the engine said of someone: where, and in which building (-1: none).
@@ -564,5 +571,18 @@ mod tests {
         m.retime(110.0, 0.2);
         m.go(110.0, 0.0);
         assert!(dist(was, m.at) < 1e-2 && (m.trip.as_ref().unwrap().speed() / v - 5.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn the_undead_go_straight_for_it_and_not_in_a_line() {
+        let (a, b) = ((0.0, 0.0), (300.0, 120.0));
+        let long = |w: &[P]| w.windows(2).map(|p| dist(p[0], p[1])).sum::<f32>();
+        let ways: Vec<Vec<P>> = (0..200).map(|id| straying(a, b, id)).collect();
+        for w in &ways {
+            assert_eq!((w[0], w[w.len() - 1]), (a, b));
+            assert!(long(w) < 1.06 * dist(a, b), "{} for {}", long(w), dist(a, b));
+        }
+        let mid: Vec<P> = ways.iter().map(|w| w[w.len() / 2]).collect();
+        assert!(mid.iter().any(|p| dist(*p, mid[0]) > 8.0));
     }
 }

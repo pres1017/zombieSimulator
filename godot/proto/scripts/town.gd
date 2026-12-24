@@ -49,6 +49,8 @@ var _network: MeshInstance3D
 var _behind: MultiMeshInstance3D
 ## Whoever is followed, and how far what stands before them is opened.
 var watched := Vector2.INF
+## How much larger than life figures are drawn.
+var larger := 1.0
 var _open := 0.0
 var _peep := Vector2.ZERO
 ## Seen against the street they hang over, and fainter from farther away: or they look like its lines.
@@ -350,7 +352,7 @@ func _squares() -> void:
 
 func renew() -> void:
 	_states.update(Image.create_from_data(256, _state_rows, false, Image.FORMAT_RGBA8,
-			sim.stage_states(256 * _state_rows, hour)))
+			sim.stage_states(256 * _state_rows)))
 	moods = sim.towns()
 
 
@@ -412,7 +414,8 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_all("time", time)
 	_all("blink", 1.0 if fmod(time * 2.2, 1.0) < 0.5 else 0.0)
 	# (small and far away people are drawn a little larger than they are, or they are lost)
-	_all("larger", clampf(1.0 + (18.0 - z) * 0.032, 1.12, 1.5))
+	larger = clampf(1.0 + (18.0 - z) * 0.032, 1.12, 1.5)
+	_all("larger", larger)
 	var lit := _night > 0.02 and z > 0.12
 	if lit:
 		var s := Vector2(LAMPS, LAMPS) / r.size

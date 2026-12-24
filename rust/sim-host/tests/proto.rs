@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use sim_core::history::record::state;
+use sim_core::history::record::{house, state};
 use sim_host::proto::chunk::{make, Grain, Key, WIDTH};
 use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live};
 use sim_host::proto::mesh::Mesh;
 use sim_host::proto::parking::Paving;
+use sim_host::snap::DARK;
 use sim_host::{Host, Kind, Phase, Setup};
 
 struct Dir(PathBuf);
@@ -166,7 +167,7 @@ fn watching_from_the_street_changes_nothing_and_shows_who_is_there() {
                 touched += 1;
             }
         }
-        assert_eq!(live.states(20.0).len(), map.houses.len() * 4);
+        assert_eq!(live.states().len(), map.houses.len() * 4);
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(people > 0 && undead > 0 && touched > 0, "{people} {undead} {touched}");
@@ -326,4 +327,75 @@ fn nobody_darts_about_vanishes_or_goes_through_walls() {
         }
         assert!(shown > 0 && walked > 0, "{lasts}: {shown} {walked}");
     }
+}
+
+/// Nobody in the run knows of the map's edge, but whoever looks does: no highway ends in a field.
+#[test]
+fn highways_go_on_to_the_edge_of_the_map() {
+    let d = Dir::new("edge");
+    let map = begin_in(&d, "run", "configs/navarro.yaml").map().unwrap();
+    let mut ends: std::collections::HashMap<(u32, u32), Vec<u8>> = Default::default();
+    for (r, kind) in &map.roads {
+        for p in [(r[0], r[1]), (r[2], r[3])] {
+            ends.entry((p.0.to_bits(), p.1.to_bits())).or_default().push(*kind);
+        }
+    }
+    let loose =
+        ends.iter().filter(|(_, k)| k.len() == 1 && k[0] <= 1).map(|(p, _)| (f32::from_bits(p.0), f32::from_bits(p.1)));
+    let mut n = 0;
+    for (x, y) in loose {
+        n += 1;
+        let inside = x.min(y).min(map.width - x).min(map.height - y);
+        assert!(inside <= 0.0, "a highway ends at ({x}, {y}), {inside} m from the edge");
+    }
+    assert!(n >= 8, "{n}");
+}
+
+/// No light without power, and none where somebody hides or all are asleep: what is drawn is what
+/// the undead can see.
+#[test]
+fn lights_go_out_with_the_power_and_where_people_hide() {
+    let d = Dir::new("lights");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::new(&map));
+    let snaps = ticks(&mut h, 1, 60);
+    let t = &map.towns[0];
+    let lamps = |live: &mut Live| {
+        for i in -1..=1 {
+            for j in -1..=1 {
+                let g = Grain::Near.size();
+                let k = Key { i: (t.x / g) as i32 + i, j: (t.y / g) as i32 + j, grain: Grain::Near };
+                live.lamps.insert(k, make(&map, &land, &map.floors, k).lamps);
+            }
+        }
+    };
+    let lit = |s: Arc<sim_host::Snap>| {
+        let mut live = Live::new(map.clone(), land.clone());
+        lamps(&mut live);
+        live.take(s);
+        live.frame(eye(t.x, t.y, 4.0, 1.0));
+        (live.shown.lights, live.states())
+    };
+    let mut hid = 0;
+    for s in &snaps {
+        for (k, &b) in s.people.at.iter().enumerate().filter(|(_, b)| **b >= 0) {
+            if s.people.act[k] == 7 && s.people.s[k] & (state::DEAD | state::GONE) == 0 {
+                hid += 1;
+                assert!(s.houses[b as usize * 4] & DARK != 0, "{k} hides in {b}, tick {}", s.tick);
+            }
+        }
+    }
+    let last = snaps.last().unwrap();
+    let (n, how) = lit(last.clone());
+    assert!(n > 0 && how.as_chunks::<4>().0.iter().any(|h| h[1] > 0));
+    for (b, h) in how.as_chunks::<4>().0.iter().enumerate() {
+        assert!(last.houses[b * 4] & DARK == 0 || h[1] == 0, "{b} is dark, and lit");
+    }
+    let mut out = (**last).clone();
+    out.houses.as_chunks_mut::<4>().0.iter_mut().for_each(|h| h[0] &= !(house::POWER | house::GENERATOR));
+    let (n, how) = lit(Arc::new(out));
+    assert_eq!(n, 0, "lights in a power cut");
+    assert!(how.as_chunks::<4>().0.iter().all(|h| h[1] == 0));
+    assert!(hid > 0, "nobody hid");
 }

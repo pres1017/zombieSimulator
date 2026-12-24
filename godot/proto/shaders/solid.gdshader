@@ -43,7 +43,7 @@ void fragment() {
 	vec3 c = base * COLOR.rgb;
 	vec3 shine = vec3(0.0);
 	int bits = int(state.r * 255.0 + 0.5);
-	bool power = (bits & 5) != 0;
+	bool power = (bits & 5) != 0 && (bits & 16) == 0; // (and nobody there hides)
 	if (mode == 5) {
 		c = base * COLOR.rgb * paint.rgb;
 	}
@@ -105,7 +105,7 @@ void fragment() {
 	}
 	vec3 done = in_air(c, at, facing);
 	if (mode == 4) {
-		float on = vehicles ? mod(paint.a, 2.0) : (power ? 1.0 : 0.0);
+		float on = vehicles ? mod(paint.a, 2.0) : (what.y > 0.5 ? float(bits & 1) : (power ? 1.0 : 0.0)); // (a street lamp is on the grid)
 		done += COLOR.rgb * on * smoothstep(0.03, 0.4, night) * 1.1;
 	} else if (mode == 6) {
 		bool red = COLOR.r > COLOR.b;

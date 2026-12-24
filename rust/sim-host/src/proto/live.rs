@@ -14,14 +14,14 @@ use sim_core::history::record::{house, state};
 
 use super::chunk::{Key, Lamp, WIDTH};
 use super::folk::Folk;
-use super::gait::{beside, clear_of_walls, dist, plan, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P};
+use super::gait::{beside, clear_of_walls, dist, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P};
 use super::land::{deep, Land, Lot};
 use super::mesh::{dice, pick};
 use super::models;
 use super::parking::Grounds;
 use crate::map::{class, Class, Map};
 use crate::scene::Kind;
-use crate::snap::{crawls, shown, Snap, BOARDED};
+use crate::snap::{crawls, shown, Snap, BOARDED, DARK};
 
 /// Floats to a figure or a car: a transform (12), a color (4), four numbers.
 pub const FLOATS: usize = 20;
@@ -40,9 +40,14 @@ const MOST_LAMPS: usize = 2000;
 const MOST: usize = 6000;
 /// Ways worked out in a frame at most.
 const WAYS: usize = 48;
-/// From so many pixels a second on something leaves a trail: each of these s behind, how faint.
-const TRAIL_FROM: f32 = 330.0;
-const TRAIL: [(f32, f32); 3] = [(0.018, 0.50), (0.036, 0.68), (0.054, 0.82)];
+/// From so many pixels a second on across the screen something leaves a trail: one faint picture so
+/// many s behind, but so near (m, for a figure and for a car) that it is never taken for another one.
+const TRAIL_FROM: f32 = 900.0;
+const TRAIL: f32 = 0.016;
+const TRAIL_LONG: [f32; 2] = [0.45, 2.2];
+const TRAIL_FAINT: f32 = 0.72;
+/// How much less a way counts on the screen that leads away from the camera (it looks down at 38 degrees).
+const DEEP: f32 = 0.62;
 /// Trails for so many in a frame at most.
 const TRAILS: usize = 400;
 /// This near to where they stand in the street somebody walks to a car, or from it, m.
@@ -147,6 +152,10 @@ pub struct Live {
     lasts: f32,
     /// Trails drawn in this frame.
     trails: usize,
+    /// m a second that the camera goes over the ground; nothing while it turns or comes nearer.
+    pan: Option<P>,
+    /// The chosen one as drawn in this frame: which picture, and how large.
+    pub portrait: Option<(f32, f32)>,
     /// A snapshot has come that no frame has shown yet.
     fresh: bool,
     berths: [Vec<Berth>; 2],
@@ -183,6 +192,8 @@ impl Live {
             was: None,
             lasts: 0.0,
             trails: 0,
+            pan: None,
+            portrait: None,
             fresh: false,
             berths: [vec![], vec![]],
             backed: HashSet::new(),
@@ -445,6 +456,12 @@ impl Live {
         self.beat = Beat { time: e.time, came: if self.fresh { e.time } else { self.beat.came }, lasts: e.lasts };
         self.fresh = false;
         self.trails = 0;
+        self.portrait = None;
+        self.pan =
+            self.was.filter(|w| e.time > w.time && (e.ppm / w.ppm - 1.0).abs() < 1e-3 && e.yaw == w.yaw).map(|w| {
+                let by = 0.5 / (e.time - w.time);
+                ((e.x0 + e.x1 - w.x0 - w.x1) * by, (e.y0 + e.y1 - w.y0 - w.y1) * by)
+            });
         self.keep_pace(e);
         self.draw_cars(&now, e, dt);
         if e.ppm < COUNTY_TO {
@@ -500,7 +517,7 @@ impl Live {
             .0
             .iter()
             .enumerate()
-            .filter(|(_, h)| h[1] > 0 && h[0] & (house::POWER | house::GENERATOR) != 0);
+            .filter(|(_, h)| h[1] > 0 && h[0] & (house::POWER | house::GENERATOR) != 0 && h[0] & DARK == 0);
         let n = now.houses.len() / 4;
         for (b, _) in homes {
             let h = &self.map.houses[b];
@@ -549,7 +566,7 @@ impl Live {
                 let fresh = m.aim.is_none();
                 if m.trip.is_none() && m.aim != aim && worked < WAYS {
                     worked += 1;
-                    let way = beside(&self.way(m.at, b.at), 1.9, 0.0, id);
+                    let way = beside(&self.way(m.at, b.at), 1.9);
                     let way = if e.ppm > ROADS_FROM { clear_of_walls(&self.land, &way, 1.1) } else { way };
                     let track = Track::new(way);
                     let (t0, t1) = plan(track.long(), pace, self.beat, fresh);
@@ -625,10 +642,10 @@ impl Live {
                 );
                 self.shown.cars += 1;
             }
-            if let Some(m) = on_way.map(|i| &self.drives.all[i]).filter(|_| going) {
-                for (p, h, faint) in trail(m, e, &mut self.trails) {
+            if let Some(m) = on_way.map(|i| &self.drives.all[i]).filter(|_| going && !chosen) {
+                if let Some((p, h)) = trail(m, e, self.pan, &mut self.trails) {
                     let n = [c[0], c[1], c[2], 0.0];
-                    Live::put(&mut self.cars[model], p, h, 1.0, [1.0, 1.0, 1.0, 1.0 - faint], n);
+                    Live::put(&mut self.cars[model], p, h, 1.0, [1.0, 1.0, 1.0, 1.0 - TRAIL_FAINT], n);
                 }
             }
             if lit > 0.0 && e.night > 0.15 && e.ppm > 0.6 {
@@ -802,13 +819,14 @@ impl Live {
                 }
                 worked += 1;
             }
-            let road = if by_road || hidden && is_chosen { self.way(from, spot) } else { vec![from, spot] };
-            let side = match () {
-                _ if undead => (dice(id, 47) - 0.5) * 9.0,
-                _ if dice(id, 47) < 0.5 => 5.2 + 1.6 * (dice(id, 46) - 0.5),
-                _ => -5.2 + 1.6 * (dice(id, 46) - 0.5),
+            let road = match () {
+                // (they go for what they are after, through yards and over fields, streets or none)
+                _ if undead && by_road => straying(from, spot, id),
+                _ if !undead && by_road || hidden && is_chosen => self.way(from, spot),
+                _ => vec![from, spot],
             };
-            let mut way = beside(&road, side, if undead { 1.1 } else { 0.0 }, id);
+            let side = if dice(id, 47) < 0.5 { 5.2 } else { -5.2 } + 1.6 * (dice(id, 46) - 0.5);
+            let mut way = if undead { road } else { beside(&road, side) };
             if e.ppm > ROADS_FROM && !hidden {
                 way = clear_of_walls(&self.land, &way, 0.35);
             }
@@ -905,9 +923,9 @@ impl Live {
                 continue;
             }
             let p = if close { posture(m, undead, f.s[k], f.act[k], b) } else { 0.0 };
-            if close && m.moving {
-                for (at, h, faint) in trail(m, e, &mut self.trails) {
-                    self.figure(kind, now, id, at, h, p, faint.max(m.gone), e);
+            if close && m.moving && Some(k) != chosen {
+                if let Some((at, h)) = trail(m, e, self.pan, &mut self.trails) {
+                    self.figure(kind, now, id, at, h, p, TRAIL_FAINT.max(m.gone), e);
                 }
             }
             self.figure(kind, now, id, m.at, m.heading, p, m.gone, e);
@@ -1010,6 +1028,9 @@ impl Live {
         let c = [folk.skin, folk.hair, folk.top, folk.bottom].map(f32::from);
         // (whether they are undead, and how much there is not of them, in one number)
         let how = if undead { 2.0 } else { 0.0 } + gone * 0.98;
+        if mark > 0.0 {
+            self.portrait = Some((row * 8.0 + side, folk.size));
+        }
         Live::put(&mut self.figures, at, 0.0, folk.size, c, [row * 8.0 + side, blood, mark, how]);
     }
 
@@ -1034,7 +1055,7 @@ impl Live {
     fn shine(&mut self, now: &Snap, e: Eye) {
         let on = |b: i32| match usize::try_from(b) {
             Ok(b) => now.houses.get(b * 4).is_some_and(|h| h & (house::POWER) != 0),
-            Err(_) => true,
+            Err(_) => false,
         };
         let mut lit = vec![];
         let mut seen: std::collections::HashSet<(i32, i32)> = Default::default();
@@ -1057,7 +1078,7 @@ impl Live {
             if dice(b, 34) > keep {
                 continue;
             }
-            let how = glow(now, b as usize, self.map.houses[b as usize].kind, e.hour);
+            let how = glow(now, b as usize, self.map.houses[b as usize].kind);
             if how == 0.0 {
                 continue;
             }
@@ -1074,14 +1095,15 @@ impl Live {
 
     /// Four bytes a building for the shader: how it is, how much of it is lit, how badly it was
     /// hurt, and 0 for now.
-    pub fn states(&self, hour: f32) -> Vec<u8> {
+    pub fn states(&self) -> Vec<u8> {
         let Some(now) = &self.now else { return vec![] };
         let mut out = Vec::with_capacity(now.houses.len());
         for (b, h) in now.houses.as_chunks::<4>().0.iter().enumerate() {
-            let how = glow(now, b, self.map.houses[b].kind, hour);
+            let how = glow(now, b, self.map.houses[b].kind);
             let hurt = if h[0] & house::BREACHED != 0 { 200 } else { 0 };
-            let bits =
-                h[0] & (house::POWER | house::BREACHED | house::GENERATOR) | if h[0] & BOARDED != 0 { 8 } else { 0 };
+            let bits = h[0] & (house::POWER | house::BREACHED | house::GENERATOR)
+                | if h[0] & BOARDED != 0 { 8 } else { 0 }
+                | if h[0] & DARK != 0 { 16 } else { 0 };
             out.extend([bits, (how * 255.0) as u8, hurt, 0]);
         }
         out
@@ -1185,13 +1207,20 @@ impl Live {
     }
 }
 
-/// What is drawn behind whoever goes faster than the eye follows: where, which way, how faint.
-fn trail(m: &Mover, e: Eye, drawn: &mut usize) -> Vec<(P, f32, f32)> {
-    let fast = |t: &&Trip| !t.stroll && !t.hidden && t.speed() * e.ppm > TRAIL_FROM;
-    let Some(t) = m.trip.as_ref().filter(fast).filter(|_| *drawn < TRAILS) else { return vec![] };
+/// What is drawn behind whoever crosses the screen faster than the eye follows: where, and which way.
+/// It goes by what is seen: beside a camera that keeps up with them nobody is fast.
+fn trail(m: &Mover, e: Eye, pan: Option<P>, drawn: &mut usize) -> Option<(P, f32)> {
+    let (t, pan) = (m.trip.as_ref().filter(|t| !t.stroll && !t.hidden && e.time - TRAIL > t.t0)?, pan?);
+    let was = t.at(e.time - TRAIL);
+    let by = (m.at.0 - was.at.0 - pan.0 * TRAIL, m.at.1 - was.at.1 - pan.1 * TRAIL);
+    let (s, c) = e.yaw.sin_cos();
+    let seen = (by.0 * c + by.1 * s).hypot((by.1 * c - by.0 * s) * DEEP) * e.ppm / TRAIL;
+    if seen < TRAIL_FROM || *drawn >= TRAILS {
+        return None;
+    }
     *drawn += 1;
-    let back = TRAIL.iter().filter(|b| e.time - b.0 > t.t0).map(|b| (t.at(e.time - b.0), b.1));
-    back.filter(|(s, _)| e.sees(s.at.0, s.at.1, 2.5)).map(|(s, faint)| (s.at, s.heading, faint)).collect()
+    let back = (TRAIL_LONG[usize::from(t.wheels)] / by.0.hypot(by.1)).min(1.0);
+    Some(((m.at.0 - by.0 * back, m.at.1 - by.1 * back), was.heading))
 }
 
 /// Whether a stretch of ground from one place to another touches what is in view.
@@ -1243,26 +1272,17 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
     }
 }
 
-/// How much of a building is lit, 0 to 1: with power (or a generator) and somebody in it, by the
-/// hour; shops leave a light on.
-fn glow(now: &Snap, b: usize, kind: i8, hour: f32) -> f32 {
+/// How much of a building is lit, 0 to 1: with power (or a generator) and somebody up in it who does
+/// not hide; shops leave a light on.
+fn glow(now: &Snap, b: usize, kind: i8) -> f32 {
     let Some(h) = now.houses.get(b * 4..b * 4 + 2) else { return 0.0 };
-    if h[0] & (house::POWER | house::GENERATOR) == 0 || kind == 23 {
+    if h[0] & (house::POWER | house::GENERATOR) == 0 || h[0] & DARK != 0 || kind == 23 {
         return 0.0;
     }
     let home = matches!(class(kind), Class::Home | Class::Farm);
-    let late = !(5.5..22.5).contains(&hour);
     let own = dice(b as u32, 61);
     match (home, h[1] > 0) {
-        (true, true) if late => {
-            if own < 0.34 {
-                0.30
-            } else {
-                0.0
-            }
-        }
         (true, true) => 0.45 + 0.5 * own,
-        (true, false) => 0.0,
         (false, true) => 0.9,
         (false, false) if own < 0.55 => 0.45,
         _ => 0.0,

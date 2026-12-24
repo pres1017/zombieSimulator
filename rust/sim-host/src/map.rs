@@ -108,6 +108,7 @@ pub struct Map {
     pub width: f32,
     pub height: f32,
     /// Each road once: from, to, and what kind (0 interstate, 1 highway, 2 county road, 3 street, 4 track).
+    /// Those that lead out of the county go on to the edge of the map ([`crate::beyond`]).
     pub roads: Vec<([f32; 4], u8)>,
     pub houses: Vec<House>,
     pub towns: Vec<Town>,
@@ -151,6 +152,7 @@ impl Map {
                 roads.push(([x1, y1, x2, y2], w.e_class.data[e].max(0) as u8));
             }
         }
+        roads.extend(crate::beyond::roads(w));
         // (the big roads last, on top)
         roads.sort_by_key(|r| std::cmp::Reverse(r.1));
         let foot = |key: &str| {

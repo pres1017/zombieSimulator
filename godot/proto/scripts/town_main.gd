@@ -117,6 +117,8 @@ func redraw() -> void:
 	draw_us = Time.get_ticks_usec() - t
 	var n := _names as TownNames
 	n.mark = sim.stage_place(hud.card.kind, hud.card.id) if hud.card.kind >= 0 else Vector4(NAN, 0, 0, 0)
+	n.portrait = sim.stage_portrait()
+	n.larger = (world as Town).larger
 	n.queue_redraw()
 
 
