@@ -9,6 +9,7 @@ extends Steps
 const FPS := 30
 ## Ticks a second: as the app's paces, and for Fastest what the Pixel 7a was measured to reach.
 const FASTEST := 45.0
+const INDOORS := ["severe", 6096]
 
 ## Name: what is at the middle, m on the screen's height, pace, seconds, what else happens.
 ## The first four and the last are of one crowd from one moment on: 47 of the undead who set out
@@ -29,6 +30,11 @@ const FILMS := {
 	"11-late-outbreak": {at = 4214, look = "outskirts", ppm = 14.0, pace = 2, lasts = 45, portrait = true},
 	"12-turning": {at = 500, look = "shops", ppm = 7.0, pace = 2, lasts = 30, turning = true},
 	"13-speed-300x": {at = 1075, look = "z0", ppm = 17.0, pace = 3, lasts = 30, among = 48},
+	# (indoors: a severe outbreak, seed 6096. An orderly flees a kitchen for a house down the street)
+	"14-follow-indoors": {of = INDOORS, at = 33, look = "t0", ppm = 18.0, pace = 2, lasts = 30, follow = 0, who = 8168, portrait = true},
+	"15-county-to-room": {of = INDOORS, at = 37, look = "t0", ppm = 18.0, pace = 1, lasts = 30, zoom = true, follow = 0, who = 8168, portrait = true},
+	"16-hospital": {of = INDOORS, at = 182, look = "t0", ppm = 13.0, pace = 2, lasts = 45, building = 3207, floor = 1},
+	"17-staged-scenes": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 240, staged = true, portrait = true},
 }
 
 var _dir := ""
@@ -52,7 +58,9 @@ func run() -> void:
 	DirAccess.make_dir_recursive_absolute(_dir)
 	process_priority = -10 # (before the app: it finds the tick there when its time has come)
 	await frames(3)
-	if not await begin("navarro_east", "catastrophic", 7587):
+	var n := Main.arg("name")
+	var of: Array = FILMS[n].get("of", ["catastrophic", 7587])
+	if not await begin("navarro_east", of[0], of[1]):
 		printerr("FILM it did not start: ", main.status)
 		main.quit(1)
 		return
@@ -65,7 +73,6 @@ func run() -> void:
 	_label.add_theme_stylebox_override("normal", glass)
 	layer.add_child(_label)
 	# (one to a run of the app: a county does not go back to the moment another film began with)
-	var n := Main.arg("name")
 	await _film(n, FILMS[n])
 	main.quit()
 
@@ -87,6 +94,8 @@ func _process(delta: float) -> void:
 ## The clock and the pace, once the app has taken up this frame's ticks.
 func _say() -> void:
 	_label.text = "%s   %s   offline render, true timing" % [Hud.clock(main.sim.minute()), _pace_text(main.speed)]
+	if not (main as TownMain)._staged.is_empty():
+		_label.text = "staged example, not a run   offline render, true timing"
 	if _cut > 0.0:
 		_label.text += "   CUT: another vehicle from here"
 	_label.reset_size()
@@ -128,6 +137,13 @@ func _film(name_: String, f: Dictionary) -> void:
 		who = f.who if f.has("who") else await _walker(f.follow)
 		main.show_one(f.follow, who)
 		rig.go(main._where(f.follow, who), f.ppm, true)
+	if f.has("building"):
+		main.show_one(3, f.building)
+		(main as TownMain)._floor = f.floor
+		rig.go(main._where(3, f.building), f.ppm, true)
+		await until(func() -> bool:
+			main._stale = true
+			return not (main.world as Town).is_opening(), 60.0)
 	if f.has("among"):
 		who = f.among
 		main.sim.stage_choose(1, who)
@@ -143,7 +159,10 @@ func _film(name_: String, f: Dictionary) -> void:
 	else:
 		await frames(20)
 	await _there()
-	if not _on:
+	if f.get("staged", false):
+		(main as TownMain).play_scene(0)
+		_say()
+	elif not _on:
 		_play()
 	if f.has("among"):
 		_due = maxf(1.0 - 3.0 * _rate, 0.0)
@@ -153,13 +172,18 @@ func _film(name_: String, f: Dictionary) -> void:
 			"-s", "%dx%d" % [size.x, size.y], "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "21",
 			"-pix_fmt", "yuv420p", "-movflags", "+faststart", out])
 	var seconds: float = f.lasts * (0.2 if Main.arg("short") != "" else 1.0)
-	var told := {file = name_ + ".mp4", county = "East Navarro", scenario = "catastrophic", seed = 7587,
+	var told := {file = name_ + ".mp4", county = "East Navarro", scenario = "", seed = 0,
 			first_tick = main.sim.tick(), playback = main.speeds[f.pace][1], ticks_per_second = _rate,
 			simulated_seconds_per_second = _rate * 300.0, seconds = seconds, frames_per_second = FPS,
 			size = "%dx%d" % [size.x, size.y], place = [place.x, -place.y], pixels_per_meter = f.ppm,
 			follows = who, commit = OS.get_environment("FILM_COMMIT"),
 			made = "Rendered offline: every frame is 1/30 s of play after the last, however long it took to draw. "
 				+ "Timing and movement are the app's; no frame is interpolated; this is not a measure of speed."}
+	var of: Array = f.get("of", ["catastrophic", 7587])
+	told.scenario = of[0]
+	told.seed = of[1]
+	if f.get("staged", false):
+		told.staged = "Made-up scenes in buildings of this county; nothing in them happened in the run."
 	var began := Time.get_ticks_msec()
 	var most := 0
 	for n in int(seconds * FPS):
@@ -167,12 +191,16 @@ func _film(name_: String, f: Dictionary) -> void:
 		if f.get("zoom", false):
 			# from the street to the whole county and back
 			var far: float = log(main.rig.widest())
-			rig.go(rig.position, exp(lerpf(log(f.ppm), far, smoothstep(0.05, 0.95, 1.0 - absf(1.0 - 2.0 * t)))), true)
+			rig.go(main._where(f.follow, who) if who >= 0 else rig.position, exp(lerpf(log(f.ppm), far, smoothstep(0.05, 0.95, 1.0 - absf(1.0 - 2.0 * t)))), true)
 		_cut -= 1.0 / FPS
 		if f.get("drives", false) and _ride():
 			_cut = 2.5
 			told.cuts = told.get("cuts", []) + [snappedf(float(n) / FPS, 0.1)]
 			rig.position = main._where(2, _car)
+		if f.get("staged", false) and not _next_scene():
+			seconds = float(n) / FPS
+			told.seconds = snappedf(seconds, 0.1)
+			break
 		if f.get("turning", false) and n % (int(seconds * FPS) / 8) == 12:
 			rig.turn()
 		await RenderingServer.frame_post_draw
@@ -191,6 +219,16 @@ func _film(name_: String, f: Dictionary) -> void:
 	var j := FileAccess.open(_dir.path_join(name_ + ".json"), FileAccess.WRITE)
 	j.store_string(JSON.stringify(told, "  ", false))
 	print("FILM ", name_, " ", told.first_tick, " to ", told.last_tick, ", ", told.offline_milliseconds_a_frame, " ms a frame")
+
+
+## Scene after scene, each held for a while at its end; false after the last.
+func _next_scene() -> bool:
+	var m := main as TownMain
+	if m._staged.is_empty() or (m._staged.step + 1 >= m._staged.steps and m._next < -0.5):
+		if m._scene + 1 >= main.sim.stage_scenes().size():
+			return false
+		m.play_scene(m._scene + 1)
+	return true
 
 
 func _pace_text(k: int) -> String:

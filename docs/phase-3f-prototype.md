@@ -4,12 +4,106 @@ An experiment between Phase 3E and Phase 4: the same Rust runs, watched as detai
 
 | | |
 |---|---|
-| **1 · The look and the zoom** (this one) | One convincing town and neighborhood tied to the county view, day and night, touching and following a survivor |
-| 2 · Interiors | Rooms for a small and a larger home, a store and a hospital, and seven scenes indoors |
-| 3 · Outbreak progression | One place from ordinary life through collapse to recovery |
-| 4 · Performance | Benchmark mode, population limits, engine experiments, final report |
+| 1 · The look and the zoom ([PR 38](https://github.com/pres1017/zombieSimulator/pull/38), merged) | One convincing town and neighborhood tied to the county view, day and night, touching and following a survivor |
+| **2 · Interiors** (this one) | The engine's own rooms in every building, following somebody from room to street to room, and seven staged scenes |
+| 3 · The outbreak in the environment | Lasting traces of what happened in a place, and its way from ordinary life through collapse to recovery |
+| 4 · Performance | Benchmark mode, population limits, integration, final report |
 
-Work stops after the first until the look has been judged. Nothing here replaces the 3E app: the prototype is an app of its own (`zomSim look`, version 0.3.N) and installs beside it.
+Work stops after each until it has been reviewed. Nothing here replaces the 3E app: the prototype is an app of its own (`zomSim look`, version 0.3.N) and installs beside it.
+
+## Interiors
+
+**Every building opens.** Touch one and come close, or follow somebody who goes in, and the roof comes off. The rooms are the ones the engine already reckons with (`sim_core::tick::rooms`), and everybody is drawn in the room the engine has them in. Pictures: East Navarro, severe, seed 6096. In the first the run stands at day 1, 11:35, and the light was set by hand to show evening and day; nothing else is staged.
+
+![A house, apartments, a grocery store and a pharmacy with their roofs off, and who is in which room](phase-3f/interiors.jpg)
+
+**Following Tonia Burt, 38, an orderly at the hospital in Kerens.** She runs out of a kitchen with the undead in the house, down the street and into another, where she falls in with another family. One film goes from her room out to the whole county and back, with her still chosen.
+
+![Five moments of a woman fleeing from one house to another](phase-3f/follow-indoors.jpg)
+
+**The hospital, day 1, 11:15.** Upstairs people hold ward B while 15 of the undead are in the supply room below. The card tells who is where, who hides, and behind which doors. Buttons on the left change floors.
+
+![The upper floor of the hospital, with the rooms and people on the card](phase-3f/hospital.jpg)
+
+**Explore interiors,** in the menu during a run, leads to a building under attack right now, to a few of every sort, and to seven staged scenes:
+
+![Four of the staged scenes](phase-3f/staged.jpg)
+
+| Scene | What it shows |
+|---|---|
+| Behind the bedroom door | A family shuts itself in with the undead in the house |
+| Through the kitchen window | Somebody is caught alone, another gets away |
+| Out by the other door | Leaving by the back while they come in at the front |
+| A hospital, room by room | Room after room is lost, and its dead get up |
+| In the next room | Hiding while they search the house, and being missed |
+| Out into the street | They have to leave, are seen, and bring the undead back to their own door |
+| One door for all | Many people, one way out |
+
+They play in buildings of the run's own county, with a cast made up for them, under a label that says so for as long as they last. The run stands still meanwhile and is untouched.
+
+### What is known and what is made up
+
+| From the engine | Worked out from the building, always the same | Only for looks |
+|---|---|---|
+| Which rooms there are, on which floor, and which lie side by side | How the rooms fill the outline, where doors, windows and stairs are | Furniture, wallpaper, floors, goods |
+| Who is in which room, what they do, who hides behind a shut door | Which door leads where | Where in the room somebody stands or sits, and the way they take through it |
+| The dead and where they lie, by room | | Which entrance was broken: the engine only knows that one was |
+| How strong the walls and doors still are, boarded windows, empty shelves, power | | Furniture pushed against a door |
+
+A room has a stable identity: building, floor and number. So has a door: the two rooms it joins, or a room and the outside. The same building has the same plan in every run and on every device. A plan is made when a building is opened, from the map alone. **Opening one creates no goods, changes no exits, draws no random numbers of the run and sends nothing back.** A test opens hundreds of buildings and plays staged scenes during a run, and the run ends with the same digest as one nobody watched.
+
+### What it costs
+
+On a desktop with a software renderer (`--rooms=4`, `proto/scripts/tools/rooms.gd`). The times to plan are upper bounds, since the drawing kept all four processors busy.
+
+| | |
+|---|---|
+| Planning a house | 0.4 to 2 ms, once |
+| Planning the largest (a school, a factory, the hospital) | 12 to 64 ms while drawing; 8 ms with the processor to itself |
+| Making the walls and furniture to draw | under 1.1 ms, when opened, turned or changed |
+| Preparing a frame in play, a house open or the same place closed | 1.7 ms and 1.7 ms |
+| The same with the hospital open | 3.2 ms (closer view of more people, not only the rooms) |
+| Kept of a plan | 2 to 80 KiB, a school or factory up to 640 KiB. At most six are kept |
+| Memory after opening 60 buildings of all types four times over | 564, 565, 565, 565 MiB: nothing piles up |
+| All 6,316 buildings of East Navarro planned at once | at most 72 MiB and 6 s. Not needed: only the open one is |
+
+The 45 MiB between the first building (520 MiB) and the end of the first round are mostly squares of town, up to their fixed limit, since the test travels all over the county.
+
+**Not measured on the phone yet.** "Measure drawing" under Developer now ends with a street, a house, the hospital, one house after another, and the street again, and reports frame times and memory for each. It takes about half a minute longer.
+
+### Less memory for the town as well
+
+The review of PR 38 suspected that squares of town pile up when one travels fast. They did. The app asked for squares and never took a wish back, so it built and kept places long out of view. Now it says each frame which squares it lacks, and only those are made (`--pan=1`, a flight low over six towns, twice; the same desktop):
+
+| | Before | After |
+|---|---|---|
+| East Navarro: until the view is whole | 28 to 38 s | at most 0.6 s |
+| East Navarro: memory at most | 866 MiB | 516 MiB |
+| All of Navarro: until the view is whole | | at most 0.9 s |
+| All of Navarro: memory at most | 1,607 MiB | 790 MiB |
+
+### Also mended
+
+- Everybody leaned backward when they walked, ran or worked. They lean forward now.
+- Lamps no longer bleach people who stand under them.
+
+### For Phase 3G: what the rooms show that the engine does not have
+
+Written down, not built. **The main finding: rooms do not decide anything yet.** The engine settles who meets whom by building and floor, and only then, as the last thing in a tick, puts everybody into a room that suits what they are doing. So a wall between two people is true in the picture and in the record of where somebody died, but it saved nobody. A door that makes a difference is the first thing 3G could give to these pictures. Until then the picture fills the gaps with something plausible, which can be wrong in detail.
+
+| What one sees | What the engine has | What it would need |
+|---|---|---|
+| Somebody crosses a room in seconds and then stands for minutes | A place is a room, a step is five minutes | Short ordered actions while something urgent happens |
+| Undead in the room with somebody they do not attack | Chances per tick and floor, not distances | Distance and sight within a room |
+| Someone leaves by the front, past the undead there | A building has no exits; one is chosen by the picture, the safer one when there is one | Exits with a state, and a choice among them |
+| Undead come in by a door that looks whole | One strength for the whole building, no word on where it gave way | Strength by entrance, and which one broke |
+| A shut door that opens the next moment | Hiding belongs to the person, not to the door | Doors that are open, shut, barred or broken |
+| No crush at a door | Any number go through at once | Room for so many at a time |
+| Nobody holds a door or a hallway for others | Fights are reckoned by floor | Fights by room, and who stands between whom |
+| Furniture stands against a door without having been moved | Fortifying is one number | Barricades as things with a place |
+| Everybody is in the main room in a run's first moment | Rooms are given out at the end of the first tick | Rooms from the start |
+
+The seams for it are there. The picture asks for a building's rooms, doors and who is where in one place (`plan.rs`, `indoors.rs`), so positions or door states from the engine can replace the made-up ones without a change to the drawing.
 
 ## What it looks like
 
@@ -67,7 +161,7 @@ After the look was approved in principle, with a list of what to mend before the
 
 **Things in things.** Bodies and people keep off marked places, drives and lanes. Poles, lamps and hydrants keep out of crossing roads, drives and walls, and wires run only between poles that are there. Fences leave drives and walks open. Trees keep off everything paved. School buses, ambulances, fire engines and playgrounds stand only where all of them fits.
 
-**Behind buildings.** A soft window opens in roofs, walls and treetops before whoever is followed, and moves with them. Everyone else behind something shows through it faintly, only from close by. The mark over whoever is chosen sits just above their head, child or adult, upright or crawling. Rooms are still for the second pull request.
+**Behind buildings.** A soft window opens in roofs, walls and treetops before whoever is followed, and moves with them. Everyone else behind something shows through it faintly, only from close by. The mark over whoever is chosen sits just above their head, child or adult, upright or crawling. With rooms (above), a building that whoever is followed enters is opened instead.
 
 ![One of the undead followed behind a house, seen through a window in its roof](phase-3f/behind-walls.jpg)
 
@@ -83,7 +177,7 @@ What the undead see in the engine: people out of doors within 35 m by day and 12
 
 ### Films
 
-`godot/proto/tools/film.sh DIR` makes thirteen MP4s from the running app and a manifest with seed, ticks, pace and commit. On GitHub the workflow `films` makes them when `godot/proto/films-wanted.txt` changes, or by hand once the workflow is on the default branch. Every frame is 1/30 s of play after the last, however long it took to draw, and no frame is made up between two. So they show the app's true timing at 30 frames a second, and say nothing about how fast the app is. "Fastest" in them is 45 ticks a second, which is what the phone reached. The five films of speeds show one crowd of the undead from the same moment, 3 s before it sets out. In the film of vehicles a line says where the camera changes cars.
+`godot/proto/tools/film.sh DIR` makes seventeen MP4s from the running app and a manifest with seed, ticks, pace and commit. On GitHub the workflow `films` makes them when `godot/proto/films-wanted.txt` changes, or by hand once the workflow is on the default branch. Every frame is 1/30 s of play after the last, however long it took to draw, and no frame is made up between two. So they show the app's true timing at 30 frames a second, and say nothing about how fast the app is. "Fastest" in them is 45 ticks a second, which is what the phone reached. The five films of speeds show one crowd of the undead from the same moment, 3 s before it sets out. In the film of vehicles a line says where the camera changes cars. Films 14 to 17 are of interiors; the last is of the staged scenes and says so throughout.
 
 ### For the third pull request: the outbreak in the environment
 
@@ -112,11 +206,12 @@ Written down now, not built. Each should follow from what the run holds about th
 | | |
 |---|---|
 | Drag, pinch or wheel | Move and zoom |
-| Tap | Open whoever or whatever is there. Follow is on their card |
+| Tap | Open whoever or whatever is there. Follow is on their card. A building tapped from close by opens, with buttons for its floors |
 | The day and hour | The counts, and Save |
 | Below, left | Find someone, news |
 | Below, middle | Slower, play or pause, faster: 4×, 12×, 1 min/s, 5 min/s, 30 min/s, fastest |
 | Below, right | A quarter turn, to see what a house hides; back to the whole county |
+| ··· then Explore interiors | Buildings to look into, and the staged scenes |
 | ··· then Developer | Frame times, Measure drawing, the size of the pixels |
 
 ## What is real and what is made up for the eye
@@ -175,7 +270,8 @@ The changes since then have been measured on a desktop only (a street in Kerens,
 | Taking in a tick | 0.21 to 0.27 ms | 0.03 to 0.06 ms |
 | A square of town, built off the main thread | 1.5 ms | 3.5 to 5 ms |
 
-The faint figures behind walls are one more draw call from close by. 
+The faint figures behind walls are one more draw call from close by.
+
 **All of Navarro on the same phone, build 0.3.60**, catastrophic, seed 4298, day 2 to 3 (2026-12-24):
 
 | | |
@@ -200,7 +296,8 @@ The faint figures behind walls are one more draw call from close by.
 
 - **Works:** the storefronts at dusk, the town from above, the water tower and the pharmacy as landmarks from every distance, a crowd at a door.
 - **A tick is five minutes.** Between two ticks people walk a route that is made up. At 12× that takes up to 25 seconds; at Fastest it is far quicker than anyone runs, and many ticks pass within one way. Street-level watching would gain most from finer movement in the engine.
-- **Large roofs hide a lot.** Real footprints are big, and most of the story is indoors. Opening roofs is the second pull request.
+- **Only one building is open at a time,** and one floor of it. Whoever goes upstairs takes the view along when followed.
+- **Large buildings look bare.** The engine gives a hospital a handful of rooms, and the map gives it a big outline, so its wards are halls. A guess at more walls would no longer be the engine's rooms.
 - **Streets are emptier than on the boards.** The map's lots are far apart, and few people are out.
 - **People are small** at neighborhood zoom, about 20 pixels. Undead differ by stance, step, pallor and blood, best seen from the street.
 - **Houses are too large and too plain.** Half of them cover more than 260 m² on the map, sheds and barns included, so they look like halls, with long blank walls and roofs. Extra wings, porches and roof shapes would help; so would guessing which outlines are really two buildings.

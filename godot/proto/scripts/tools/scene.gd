@@ -23,6 +23,10 @@ func run() -> void:
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
 	await frames(3)
 	(main.rig as TownRig).turn(int(Main.arg("turn", "0")), true)
+	if Main.arg("page") != "":
+		await page()
+		main.quit()
+		return
 	if Main.arg("open") != "":
 		await opened()
 		main.quit()
@@ -95,6 +99,16 @@ func run() -> void:
 	main.quit()
 
 
+## The menu's way into the buildings: --page=1
+func page() -> void:
+	main.menu.visible = true
+	main.menu.first()
+	(main.menu as TownMenu).interiors()
+	await frames(5)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(_dir.path_join("page.png"))
+
+
 ## Buildings with their roofs off: --open=TYPE.NTH:FLOOR:HOUR[:PPM],...  (or b1234 for one by number)
 func opened() -> void:
 	for l in Main.arg("open").split(","):
@@ -112,7 +126,7 @@ func opened() -> void:
 		var t := main.world as Town
 		if p.size() > 2:
 			t.held = float(p[2])
-			t.set_hour(0.0)
+			t.set_hour(fmod(main.sim.minute() / 60.0, 24.0))
 			t.renew()
 		main.show_one(3, b)
 		(main as TownMain)._floor = int(p[1]) if p.size() > 1 else 0
