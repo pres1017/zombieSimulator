@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Looks over the phone's own APK (arm64), then installs and opens it on a running emulator that can
 # translate arm64 (Android 11 on, Google's x86_64 images). It takes the app off again afterwards.
-#   godot/tools/phone-apk.sh zomsim-debug.apk
+#   godot/tools/phone-apk.sh zomsim-debug.apk [VERSION]      the version it must say it is
 set -euo pipefail
 apk=$1 app=com.zomsim.prototype
 tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 "$tools/aapt" dump badging "$apk" | grep -E "^package|sdkVersion|targetSdk|native-code|testOnly|debuggable|launchable|uses-permission|uses-feature"
+if [ -n "${2:-}" ]; then
+	"$tools/aapt" dump badging "$apk" | grep -q "versionCode='${2##*.}' versionName='$2'" || { echo "FAIL it is not version $2"; exit 1; }
+	echo "ok   it is version $2"
+fi
 "$tools/apksigner" verify --verbose --print-certs "$apk" | grep -vE "public key|WARNING"
 "$tools/zipalign" -c -P 16 4 "$apk" && echo "ok   aligned, also for 16 KB pages"
 adb shell getprop ro.product.cpu.abilist
