@@ -84,14 +84,14 @@ Nothing of it goes back to the engine. A run watched from the street, touched an
 
 East Navarro was measured on day 4, all of Navarro from its first evening. The simulation runs as fast under the prototype as under the 3E app.
 
-**On a phone: not measured yet.** An emulator runs it on GitHub, which shows that it starts and draws on Android and no more. On the Pixel 7a, *Measure drawing* gives frame times at six closenesses and copies them.
+**On a phone: not measured yet.** An emulator runs it on GitHub: it starts, plays and draws at all six closenesses without errors. That emulator has no graphics card and translates the phone's code, so its frame times mean nothing (about 1 to 6 frames a second). Its memory is a warning, though: 960 MiB when measuring began and 1,083 MiB at the end, against 300 MiB for the 3E app, which ran there without translation. On the Pixel 7a, *Measure drawing* gives frame times at six closenesses and copies them.
 
 **Against the goals**
 
 | | |
 |---|---|
 | 30 frames a second, better 60 | Open until the phone has been measured |
-| Under 1 GB | Met for East Navarro. **Missed for all of Navarro**, by 25 MiB over 1,024 (the figure includes the desktop's software renderer) |
+| Under 1 GB | Met on a desktop for East Navarro, **missed for all of Navarro** (1,049 MiB) **and on the emulator** (1,083 MiB). All three include a software renderer. Open on the phone |
 | Ready in under 15 s | Met on a desktop. Open on the phone |
 | At least 10× real time | Met: the slowest pace is 12× |
 
