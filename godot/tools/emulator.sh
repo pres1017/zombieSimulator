@@ -3,7 +3,7 @@
 # begin, play, leave it, come back, have it killed, go on. Pictures and the log go to a folder.
 #   godot/tools/emulator.sh build/android/zomsim-emulator.apk OUT
 set -euo pipefail
-apk=$1 out=$2 app=com.zomsim.prototype
+apk=$1 out=$2 app=${APP:-com.zomsim.prototype}
 mkdir -p "$out"
 log() { adb logcat -d -s godot:V AndroidRuntime:E DEBUG:F libc:F; }
 fail() { echo "FAIL $1"; shot failed; adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp"; log | tail -60; trace; exit 1; }
@@ -57,6 +57,29 @@ touch_ "Begin"
 after "in play at" "$n" 120
 sleep 2
 shot 3-county
+if [ "$app" = com.zomsim.look ]; then
+	# the prototype of Phase 3F: that it draws on Android at every closeness, and what it measures
+	touch_ "Play"
+	sleep 20
+	shot 4-playing
+	a=$(tick)
+	[ "$a" -gt 1 ] || fail "it does not play"
+	echo "ok   it plays: tick $a"
+	touch_ "Menu"
+	touch_ "Developer"
+	touch_ "Measure drawing"
+	n=$(lines "ZOMSIM measured")
+	touch_ "Measure"
+	for k in $(seq 10 25); do
+		sleep 4
+		[ "$(lines "ZOMSIM measured")" -gt "$n" ] && break
+		shot "$k-measuring"
+	done
+	after "ZOMSIM measured" "$n" 240
+	log | grep -E "BENCH|SHADER|ERROR" | cut -c1-600
+	if log | grep -qE "SHADER ERROR|SCRIPT ERROR|panicked"; then fail "something is wrong with it"; fi
+	exit 0
+fi
 touch_ "5 min/s"
 touch_ "Play"
 sleep 15

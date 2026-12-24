@@ -1,0 +1,388 @@
+"""The people and the undead of the 3F prototype: small jointed bodies, posed and drawn offline
+from eight sides as the game's camera sees them. Run `python3 godot/proto/art/figures.py`.
+
+figures_shade.png  R how light, G blood (more of it on the undead), B a fixed dark part (shoes,
+                   outline, eyes), A whether there is anything
+figures_parts.png  R skin, G hair, B what is worn above, A 255 minus what is worn below (so that
+                   nothing is lost where alpha is 0)
+
+One body thus serves everybody: the colors of skin, hair and clothes come with each person, and
+stay theirs when they get up again. A row is a body and a pose, a column a side.
+"""
+import os
+from multiprocessing import Pool
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+W, H = 48, 64
+PX = 30.0                       # pixels to the meter
+PITCH = np.radians(38)
+SKIN, HAIR, TOP, BOTTOM, DARK = range(5)
+BODIES = ["man", "woman", "child"]
+# (rust proto/live.rs `pose` knows them by their place in this list)
+POSES = [("stand", 0)] + [("walk", k) for k in range(6)] + [("sit", 0), ("crouch", 0), ("lie", 0), ("work", 0)] \
+    + [("hips", 0), ("arms", 0), ("look", 0)] + [("run", k) for k in range(6)] \
+    + [(p, k) for p in ("drag", "stiff", "stoop") for k in range(6)] \
+    + [(p, k) for p in ("slack", "aside", "sag", "gape") for k in range(2)] \
+    + [(p, k) for p in ("beat", "pound", "claw", "lean") for k in range(2)] \
+    + [("crawl", 0), ("crawl", 1), ("corpse", 0), ("back", 0), ("curl", 0)] \
+    + [(p, k) for p in ("lurch", "reel") for k in range(6)] + [("fight", 0), ("fight", 1), ("cower", 0)]
+DEAD = {"drag", "stiff", "stoop", "slack", "aside", "sag", "gape", "beat", "pound", "claw", "lean", "crawl", "corpse", "back", "curl", "lurch", "reel"}
+LAID = ("lie", "corpse", "crawl", "back", "curl")
+
+
+def rot(v, a, axis):
+    c, s = np.cos(a), np.sin(a)
+    x, y, z = v
+    return np.array({"x": (x, y * c - z * s, y * s + z * c), "y": (x * c + z * s, y, -x * s + z * c), "z": (x * c - y * s, x * s + y * c, z)}[axis])
+
+
+def skeleton(body, pose, k):
+    """Capsules (from, to, radius, radius, part, blood), y up, facing +z, meters."""
+    s = {"man": 1.0, "woman": .94, "child": .66}[body]
+    bulk = {"man": 1.0, "woman": .86, "child": .84}[body]
+    head = {"man": .125, "woman": .12, "child": .125}[body]
+    dead = pose in DEAD
+    ph = k / 6 * 2 * np.pi
+    hip = np.array([0, .90 * s, 0.])
+    lean, side, look, turn = .05, 0., 0., 0.
+    thigh, shin = .43 * s, .43 * s
+    up, fore = .29 * s, .27 * s
+    la, ra, lk, rk = 0., 0., .05, .05                    # hips forward, knees back
+    lsh, rsh, lel, rel = .12, .12, .15, .15              # shoulders forward, elbows
+    spread = .10
+    lsp = rsp = spread
+    if pose == "walk":
+        a = .52
+        la, ra = a * np.sin(ph), -a * np.sin(ph)
+        lk, rk = .15 + .75 * max(0, np.cos(ph)), .15 + .75 * max(0, -np.cos(ph))
+        lsh, rsh = -.55 * np.sin(ph), .55 * np.sin(ph)
+        lel = rel = .5
+        lean = .10
+        hip[1] -= .02 * abs(np.sin(ph))
+    elif pose == "run":
+        a = .85
+        la, ra = a * np.sin(ph), -a * np.sin(ph)
+        lk, rk = .35 + 1.25 * max(0, np.cos(ph)), .35 + 1.25 * max(0, -np.cos(ph))
+        lsh, rsh = -.95 * np.sin(ph), .95 * np.sin(ph)
+        lel = rel = 1.5
+        lean = .30
+        hip[1] += .03 * abs(np.cos(ph))
+    elif pose == "hips":
+        lsh = rsh = -.35
+        lel = rel = 1.25
+        lsp = rsp = .62
+        la, ra, side = .08, -.06, .04
+    elif pose == "arms":                                 # crossed before the chest
+        lsh = rsh = .55
+        lel = rel = 1.75
+        lsp, rsp = -.35, -.30
+        look = .08
+    elif pose == "look":                                 # a hand over the eyes
+        rsh, rel, rsp = 1.55, 1.85, .30
+        la, ra, look, turn = .16, -.12, -.10, .30
+    elif pose == "drag":                                 # one leg comes after, one shoulder hangs
+        a = .34
+        la, ra = a * np.sin(ph) + .05, -.5 * a * np.sin(ph) - .05
+        lk, rk = .2 + .4 * max(0, np.cos(ph)), .10
+        lean, side, look, turn = .34, .14 + .07 * np.sin(ph), .40, .35
+        lsh, rsh = .75 + .12 * np.sin(ph), .20 - .12 * np.sin(ph)
+        lel, rel, lsp, rsp = .35, .12, .16, .24
+        hip[1] -= .05
+    elif pose == "stiff":                                # upright, on knees that will not bend
+        a = .30
+        la, ra = a * np.sin(ph), -a * np.sin(ph)
+        lk, rk = .06, .06
+        lean, side, look, turn = .02, -.13 * np.sin(ph), -.32, -.45
+        lsh, rsh = .12 + .10 * np.sin(ph), 1.05 + .08 * np.cos(ph)
+        lel, rel, lsp, rsp = .05, .55, .20, .10
+    elif pose == "stoop":                                # bent double, both arms to the ground
+        a = .42
+        la, ra = a * np.sin(ph) + .25, -a * np.sin(ph) + .25
+        lk, rk = .55 + .3 * max(0, np.cos(ph)), .55 + .3 * max(0, -np.cos(ph))
+        lean, side, look = .85, -.08 + .05 * np.sin(ph), -.25
+        lsh, rsh = .55 + .22 * np.sin(ph), .55 - .22 * np.sin(ph)
+        lel, rel, lsp, rsp = .10, .25, .12, .18
+        hip[1] -= .10
+    elif pose == "lurch":                                # after somebody: it all but falls forward, arms out
+        a = .62
+        la, ra = a * np.sin(ph) + .18, -.8 * a * np.sin(ph) + .10
+        lk, rk = .25 + .8 * max(0, np.cos(ph)), .15 + .45 * max(0, -np.cos(ph))
+        lean, side, look, turn = .50, .10 * np.sin(ph) + .05, -.42, .18
+        lsh, rsh = 1.25 + .20 * np.sin(ph), .95 - .25 * np.sin(ph)
+        lel, rel, lsp, rsp = .20, .45, .05, .14
+        hip[1] -= .05
+    elif pose == "reel":                                 # wide-legged, from one side to the other
+        a = .36
+        la, ra = a * np.sin(ph), -a * np.sin(ph)
+        lk, rk = .12 + .35 * max(0, np.cos(ph)), .30
+        lean, side, look, turn = .12 + .10 * np.cos(ph), .30 * np.sin(ph), .55, -.8 * np.sin(ph)
+        lsh, rsh = -.10 - .30 * np.sin(ph), .45 + .25 * np.sin(ph)
+        lel, rel, lsp, rsp = .10, .70, .42, .30
+        hip[1] -= .04
+    elif pose == "fight":                                # both hands on something, over the shoulder and down
+        lean, look = (.32, .05) if k else (-.05, .0)
+        lsh, rsh = (1.05, 1.15) if k else (2.35, 2.25)
+        lel, rel = (.25, .30) if k else (1.25, 1.35)
+        lsp, rsp = -.22, -.22
+        la, ra, lk, rk = .45, -.40, .35, .12
+    elif pose == "cower":                                # small, the arms over the head
+        hip[1] = .52 * s
+        la, ra, lk, rk = 1.25, 1.05, 1.95, 1.85
+        lean, look = .62, .55
+        lsh, rsh, lel, rel = 2.10, 2.20, 1.95, 1.85
+        lsp, rsp = .10, .10
+    elif pose == "slack":                                # the head on the chest
+        lean, look, side = .16 + .03 * k, .95, .03 - .06 * k
+        lsh, rsh, lel, rel = .10, .16, .08, .10
+        la, ra, lk, rk = .06, -.10, .10, .05
+    elif pose == "aside":                                # the neck will not hold it
+        lean, side, look, turn = .08, .16 + .04 * k, .05, 1.10
+        lsh, rsh, lel, rel = .42, -.08, .75, .05
+        lsp, rsp = .12, .26
+        la, ra, lk, rk = -.12, .16, .02, .30
+    elif pose == "sag":                                  # arms before it, as if it had forgotten them
+        lean, side, look = .52, -.10 + .05 * k, .15
+        lsh, rsh, lel, rel = .95 + .08 * k, .60, .25, .55
+        la, ra, lk, rk = .35, .10, .50, .35
+        hip[1] -= .07
+    elif pose == "gape":                                 # looks up at nothing
+        lean, side, look, turn = -.10, -.06, -.62 - .08 * k, -.30
+        lsh, rsh, lel, rel = -.10, .05, .05, .15
+        lsp, rsp = .22, .18
+        la, ra, lk, rk = .10, -.06, .04, .12
+    elif pose == "beat":                                 # both fists, one after the other
+        lean, side, look, turn = .22, .05 - .10 * k, .10, -.15
+        lsh, rsh = (2.45, 1.35) if k else (1.35, 2.45)
+        lel, rel = (.65, .20) if k else (.20, .65)
+        la, ra, lk, rk = .35, -.35, .25, .15
+        lsp = rsp = .08
+    elif pose == "pound":                                # one arm, the other hangs
+        lean, side, look, turn = .30 + .10 * k, .10, .35, .20
+        rsh, rel, rsp = (1.55, .15, .05) if k else (2.30, 1.10, .22)
+        lsh, lel, lsp = .20, .15, .20
+        la, ra, lk, rk = -.20, .30, .10, .30
+    elif pose == "claw":                                 # down the boards, from above to below
+        lean, look = .48, -.35
+        lsh, rsh = (1.15, 1.95) if k else (1.95, 1.15)
+        lel, rel = .45, .45
+        la, ra, lk, rk = .45, -.25, .55, .30
+        lsp = rsp = .12
+        hip[1] -= .06
+    elif pose == "lean":                                 # its whole weight, the face to the wall
+        lean, side, look, turn = .42, .04 - .08 * k, .22, .55 - .20 * k
+        lsh, rsh, lel, rel = 2.15, .35, 1.55, .20
+        la, ra, lk, rk = -.42, -.22, .05, .20
+        lsp, rsp = .30, .16
+        hip[1] -= .03
+    elif pose == "sit":
+        hip[1] = .46 * s
+        la = ra = 1.45
+        lk = rk = 1.45
+        lsh = rsh = .65
+        lel = rel = .9
+    elif pose == "crouch":
+        hip[1] = .34 * s
+        la, ra, lk, rk = 1.75, 1.55, 2.3, 2.2
+        lean, look = .55, .25
+        lsh = rsh = 1.25
+        lel = rel = 1.1
+    elif pose == "work":
+        lsh = rsh = .95
+        lel = rel = .7
+        lean = .18
+    out = []
+    fwd = lambda v, a: rot(v, -a, "x")                   # turn towards +z
+    down = np.array([0, -1., 0])
+    sw = .17 * s * bulk + .02
+    hw = .085 * s * bulk + .01
+    spine = rot(fwd(np.array([0, 1., 0]), lean), side, "z")
+    chest = hip + spine * .42 * s
+    neck = hip + spine * .52 * s
+    top = neck + rot(fwd(np.array([0, 1., 0]), lean + look), side * 2.2 + turn * .5, "z") * (head * 1.15)
+    out.append((hip + spine * .05, chest, .135 * s * bulk, .155 * s * bulk, TOP, .9))
+    out.append((hip - spine * .03, hip + spine * .06, .13 * s * bulk, .13 * s * bulk, BOTTOM, .3))
+    out.append((neck - spine * .04, top, .055 * s, .055 * s, SKIN, .8))
+    out.append((top + np.array([0, .0, .01]), top + np.array([0, .035, 0]), head * .93, head * .9, SKIN, .7))
+    # hair: a cap that sits back, and for some it falls to the shoulders
+    back = fwd(np.array([0, 0, -1.]), lean)
+    out.append((top + back * .035 + np.array([0, .05, 0]), top + back * .03 + np.array([0, .065, 0]), head * .98, head * .96, HAIR, .3))
+    if body == "woman":
+        out.append((top + back * .07, top + back * .11 - np.array([0, .24, 0]), head * .8, head * .55, HAIR, .3))
+    arms = len(out)                                      # (three to an arm, left then right)
+    for sx, sh, el, sp in ((-1, lsh, lel, lsp), (1, rsh, rel, rsp)):
+        a = chest + rot(np.array([sx * sw, .03, 0]), side, "z")
+        d = rot(fwd(down, lean * .3 + sh), sx * sp, "z")
+        b = a + d * up
+        c = b + rot(fwd(down, lean * .3 + sh + el), sx * sp * .6, "z") * fore
+        out.append((a, b, .052 * s * bulk + .008, .046 * s, TOP, .5))
+        out.append((b, c, .042 * s, .036 * s, SKIN if not body == "man" or dead else TOP, 1.))
+        out.append((c, c + (c - b) * .16, .044 * s, .040 * s, SKIN, 1.))
+    for sx, ang, kn in ((-1, la, lk), (1, ra, rk)):
+        a = hip + np.array([sx * hw, -.03, 0])
+        b = a + fwd(down, ang) * thigh
+        c = b + fwd(down, ang - kn) * shin
+        out.append((a, b, .082 * s * bulk, .062 * s * bulk, BOTTOM, .5))
+        out.append((b, c, .060 * s * bulk, .048 * s, BOTTOM, .6))
+        out.append((c, c + fwd(np.array([0, 0, 1.]), (ang - kn) * .4) * .13 * s + np.array([0, .005, 0]), .052 * s, .045 * s, DARK, .2))
+    if pose in LAID:                                     # laid down: the same body, tipped over
+        def tip(p):
+            q = np.array([p[0], p[2], p[1] - .85 * s])   # y (up) becomes along the ground
+            if pose in ("lie", "back"):
+                return np.array([q[0], .16 + .7 * q[1], q[2]])
+            if pose == "curl":                           # on its side, drawn up
+                return np.array([.35 * q[2] * q[2] - .75 * q[1], .17 + .8 * q[0], q[2] * .82])
+            return np.array([q[0], .15 - .6 * q[1], q[2]])
+        if pose == "back":                               # one leg turned out
+            bend = lambda p: tip(p) + np.array([.16 * np.sin(tip(p)[2] * 4), 0, 0])
+        elif pose in ("lie", "curl"):
+            bend = tip
+        elif pose == "crawl":                            # the chest off the ground, the legs behind it
+            def bend(p):
+                q = tip(p)
+                return q + np.array([(.10 if k else -.02) * np.sign(p[0]) * (q[2] < -.2), .32 * max(0, q[2] - .1), 0])
+        else:
+            bend = lambda p: tip(p) + np.array([.22 * np.sin(tip(p)[2] * 3), 0, 0])
+        out = [(bend(a), bend(b), r, q, part, bl) for a, b, r, q, part, bl in out]
+        # an arm that lies otherwise than it hung is put in the other's place: two arms, whatever they do
+        def arm(n, elbow, hand):
+            a, _, r0, r1, pt, bl = out[arms + 3 * n]
+            out[arms + 3 * n] = (a, elbow, r0, r1, pt, bl)
+            _, _, r0, r1, pt, bl = out[arms + 3 * n + 1]
+            out[arms + 3 * n + 1] = (elbow, hand, r0, r1, pt, bl)
+            _, _, r0, r1, pt, bl = out[arms + 3 * n + 2]
+            out[arms + 3 * n + 2] = (hand, hand + (hand - elbow) * .16, r0, r1, pt, bl)
+        def reach(n, up_, fore_):                        # from the shoulder, as long as arms are
+            a = out[arms + 3 * n][0]
+            b = a + np.array(up_) / np.linalg.norm(up_) * up
+            b[1] = max(b[1], .06)
+            c = b + np.array(fore_) / np.linalg.norm(fore_) * fore
+            c[1] = max(c[1], .05)
+            arm(n, b, c)
+        if pose == "crawl":                              # one pulls while the other reaches
+            far, near = ((.50, -.30, .80), (.30, -.45, .84)), ((.80, -.50, -.10), (.10, -.55, .75))
+            for n, sx in ((0, -1), (1, 1)):
+                u_, f_ = far if (n == 0) == (k == 0) else near
+                reach(n, (sx * u_[0], u_[1], u_[2]), (-sx * f_[0], f_[1], f_[2]))
+        elif pose == "back":                             # one over the head, one beside it
+            reach(1, (.90, -.10, .30), (.20, -.10, .95))
+            reach(0, (-.80, -.10, -.55), (-.25, -.05, -.95))
+        elif pose == "corpse":                           # under it, and thrown out
+            reach(0, (-.90, -.08, .40), (.10, -.05, .95))
+            reach(1, (.60, -.08, -.75), (.35, -.05, -.90))
+        # in the middle of its frame, arms and all
+        ends = np.array([p + e * q for a, b, r0, r1, *_ in out for p, q in ((a, r0), (b, r1)) for e in (-1, 1)])
+        mid = (ends.min(0) + ends.max(0)) / 2 * np.array([1, 0, 1])
+        out = [(a - mid, b - mid, *rest) for a, b, *rest in out]
+    return out
+
+
+def draw(job):
+    body, pose, k, d = job
+    caps = skeleton(body, pose, k)
+    ang = -d * np.pi / 4
+    # the camera looks along -v; u to the right, w up on the screen
+    u = np.array([1., 0, 0])
+    w = np.array([0, np.cos(PITCH), -np.sin(PITCH)])
+    v = np.array([0, np.sin(PITCH), np.cos(PITCH)])     # towards the camera
+    feet = 14 if pose not in LAID else 24
+    yy, xx = np.mgrid[0:H, 0:W]
+    ox = (xx - W / 2 + .5) / PX
+    oy = (H - feet - yy - .5) / PX
+    o = ox[..., None] * u + oy[..., None] * w + 3 * v
+    best = np.full((H, W), 1e9)
+    part = np.full((H, W), -1)
+    blood = np.zeros((H, W))
+    nrm = np.zeros((H, W, 3))
+    small = 1.
+    if pose in LAID:                                     # as large as fits, the same at every step
+        far = max(np.hypot(p[0], p[2]) + q for n in range(2) for a, b, r0, r1, *_ in skeleton(body, pose, n)
+                  for p, q in ((a, r0), (b, r1)))
+        small = min(.86, (W / 2 - 1) / PX / far)
+    for a, b, r0, r1, pt, bl in caps:
+        a, b, r0, r1 = a * small, b * small, r0 * small, r1 * small
+        a, b = rot(a, ang, "y"), rot(b, ang, "y")
+        t = np.full((H, W), 1.2)
+        for _ in range(26):                              # walk each ray up to the capsule
+            p = o - v * t[..., None]
+            ab = b - a
+            h = np.clip(((p - a) @ ab) / max(1e-9, ab @ ab), 0, 1)
+            q = p - a - h[..., None] * ab
+            dist = np.linalg.norm(q, axis=-1) - (r0 + (r1 - r0) * h)
+            t = t + np.clip(dist, -.05, 1)
+        hit = (np.abs(dist) < .008) & (t < best)
+        best = np.where(hit, t, best)
+        part = np.where(hit, pt, part)
+        blood = np.where(hit, bl, blood)
+        nrm = np.where(hit[..., None], q / (np.linalg.norm(q, axis=-1, keepdims=True) + 1e-9), nrm)
+    solid = part >= 0
+    assert not (solid[0].any() or solid[-1].any() or solid[:, 0].any() or solid[:, -1].any()), f"cut off: {body} {pose} {k} {d}"
+    light = np.array([-.55, .74, .38])
+    light /= np.linalg.norm(light)
+    lum = .46 + .54 * np.clip(nrm @ light, -.35, 1)
+    # a fold of shadow where something lies behind something nearer
+    for dy, dx in ((1, 0), (0, 1), (0, -1)):
+        near = np.roll(np.roll(best, dy, 0), dx, 1)
+        lum = np.where(solid & (best - near > .07) & (near < 1e8), lum * .74, lum)
+    lum = np.round(lum * 6) / 6
+    r = np.random.default_rng(d * 7 + k + len(pose) * 31 + BODIES.index(body))
+    # blood in spots that belong to the body, not to the noise of a frame
+    seedp = np.random.default_rng(BODIES.index(body) + 5).random((8, 6))
+    spots = seedp[(yy // 5) % 8, (xx // 4) % 6]
+    bl = np.where(solid, np.clip((spots * blood - .28) * 2.6, 0, 1), 0)
+    if pose in DEAD:                                     # days in the same clothes: torn, and filthy
+        tears = np.random.default_rng(BODIES.index(body) + 11).random((9, 7))
+        rent = tears[(yy // 3) % 9, (xx // 3) % 7]
+        part = np.where((part == TOP) & (rent > .91), SKIN, part)
+        part = np.where((part == BOTTOM) & (rent > .95), SKIN, part)
+        lum = np.where((part == SKIN) & (rent > .91), lum * .85, lum)
+        lum = np.where(((part == TOP) | (part == BOTTOM)) & (rent < .22), lum * .80, lum)
+    dark = (part == DARK).astype(float)
+    # an outline, a pixel wide, outside the body
+    ring = np.zeros_like(solid)
+    ring[1:] |= solid[:-1]
+    ring[:-1] |= solid[1:]
+    ring[:, 1:] |= solid[:, :-1]
+    ring[:, :-1] |= solid[:, 1:]
+    ring &= ~solid
+    # eyes
+    if pose not in LAID and d in (0, 1, 7):
+        head = caps[3]
+        c = rot(head[0], ang, "y")
+        for sx in (-1, 1):
+            e = rot(head[0] + np.array([sx * .045, .012, .11]), ang, "y")
+            if (e - c) @ v > .03:
+                px = int(round(e @ u * PX + W / 2 - .5))
+                py = int(round(H - feet - .5 - (e @ w) * PX))
+                if part[py, px] == SKIN:
+                    dark[py, px] = 1
+    shade = np.zeros((H, W, 4))
+    shade[..., 0] = np.where(solid, lum, .10)
+    shade[..., 1] = bl
+    shade[..., 2] = np.where(ring, 1, dark)
+    shade[..., 3] = solid | ring
+    parts = np.zeros((H, W, 4))
+    for ch, pt in enumerate((SKIN, HAIR, TOP)):
+        parts[..., ch] = (part == pt) & (dark == 0)
+    parts[..., 3] = 1 - ((part == BOTTOM) & (dark == 0))
+    # let the colors run out under the outline, so that shrinking it takes no black from nowhere
+    return shade, parts
+
+
+if __name__ == "__main__":
+    jobs = [(b, p, k, d) for b in BODIES for p, k in POSES for d in range(8)]
+    with Pool() as pool:
+        got = pool.map(draw, jobs, chunksize=8)
+    # 16 across: two poses to a row
+    rows = -(-len(BODIES) * len(POSES) // 4)
+    for which, name in ((0, "shade"), (1, "parts")):
+        sheet = np.zeros((rows * H, 32 * W, 4))
+        if which:
+            sheet[..., 3] = 1
+        for n, g in enumerate(got):
+            f, d = n // 8, n % 8
+            y, x = f // 4 * H, (f % 4 * 8 + d) * W
+            sheet[y:y + H, x:x + W] = g[which]
+        Image.fromarray((sheet * 255 + .5).astype(np.uint8), "RGBA").save(os.path.join(HERE, "..", f"figures_{name}.png"))
+    print(len(POSES), "poses", sheet.shape)

@@ -1,0 +1,473 @@
+class_name Town
+extends World
+## The county as a place (Phase 3F). A small picture is drawn in three dimensions, looked at from
+## afar without perspective, and shown large with hard pixels. What stands still comes in squares
+## made by the engine's side when the camera comes near; all that moves is a few buffers a frame.
+
+## A pixel of the picture on the screen, by quality: low, medium, high. (On the Pixel 7a 4, 3 and 2
+## of its own; on a desktop screen 3, 2 and 1.)
+const COARSE: Array[float] = [1.6, 1.2, 0.8]
+## From this many pixels to the meter there are squares, and from this many the finer ones.
+const FAR_FROM := 0.17
+const NEAR_FROM := 1.0
+const KEEP_NEAR := 64
+const KEEP_FAR := 36
+const LAMPS := 384
+
+var rig: TownRig
+var quality := 1
+## Seconds of play, for steps and shuffling.
+var time := 0.0
+## Seconds that a tick is on the screen.
+var lasts := 1.0
+var hour := 12.0
+## Tools for judging the look hold the light at an hour. Never in play.
+var held := -1.0
+## People, undead, bodies, cars, lights, left out: as last drawn.
+var counts := PackedInt32Array()
+var shadows := true
+
+var _view := SubViewport.new()
+var _cam := Camera3D.new()
+var _screen := TextureRect.new()
+var _layer := CanvasLayer.new()
+var _root := Node3D.new()
+var _lamps := SubViewport.new()
+var _lamp_mm: MultiMesh
+var _figures: MultiMesh
+var _cars: Array[MultiMesh] = []
+## Each vehicle with all it has, and as from far away.
+var _fine_cars: Array[ArrayMesh] = []
+var _plain_cars: Array[ArrayMesh] = []
+## By what it is: ground, solid, plant, figure, car, earth, network; and the shadows.
+var _mats := {}
+var _far := {}
+var _near := {}
+var _finer := false
+var _plain := false
+var _network: MeshInstance3D
+var _behind: MultiMeshInstance3D
+## Whoever is followed, and how far what stands before them is opened.
+var watched := Vector2.INF
+## How much larger than life figures are drawn.
+var larger := 1.0
+var _open := 0.0
+var _peep := Vector2.ZERO
+## Seen against the street they hang over, and fainter from farther away: or they look like its lines.
+var _wire := StandardMaterial3D.new()
+var _night := 0.0
+var _fall := Vector2(0.6, 0.4)
+var _sun_up := 1.0
+
+
+static func _array(path: String) -> Texture2DArray:
+	var img := (load(path) as Texture2D).get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	var all: Array[Image] = []
+	for y in range(0, img.get_height(), 64):
+		var one := img.get_region(Rect2i(0, y, 64, 64))
+		one.generate_mipmaps()
+		all.append(one)
+	var t := Texture2DArray.new()
+	t.create_from_images(all)
+	return t
+
+
+static func _picture(path: String) -> ImageTexture:
+	var img := (load(path) as Texture2D).get_image()
+	if img.is_compressed():
+		img.decompress()
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _mat(name_: String, shader := "") -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://proto/shaders/%s.gdshader" % (shader if shader != "" else name_))
+	_mats[name_] = m
+	return m
+
+
+func _all(name_: String, value: Variant) -> void:
+	for m: ShaderMaterial in _mats.values():
+		m.set_shader_parameter(name_, value)
+
+
+func _ready() -> void:
+	sim.stage_up()
+	var c := sim.county()
+	size = c.size
+	towns = c.towns
+	lake = c.lake
+	lake_at = c.lake_at
+	_layer.layer = 0
+	add_child(_layer)
+	_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_screen.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_screen.stretch_mode = TextureRect.STRETCH_SCALE
+	_screen.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://proto/shaders/screen.gdshader")
+	_screen.material = sm
+	_layer.add_child(_screen)
+
+	_view.own_world_3d = true
+	_view.msaa_3d = Viewport.MSAA_DISABLED
+	_view.positional_shadow_atlas_size = 0
+	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_view)
+	_view.add_child(_root)
+	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.03, 0.04, 0.05)
+	_cam.environment = env
+	_view.add_child(_cam)
+	_screen.texture = _view.get_texture()
+
+	# the lamps, from above
+	_lamps.size = Vector2i(LAMPS, LAMPS)
+	_lamps.disable_3d = true
+	_lamps.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_lamps)
+	var dark := ColorRect.new()
+	dark.color = Color.BLACK
+	dark.position = Vector2(-1e6, -1e6)
+	dark.size = Vector2(2e6, 2e6)
+	_lamps.add_child(dark)
+	_lamp_mm = MultiMesh.new()
+	_lamp_mm.use_colors = true
+	_lamp_mm.mesh = QuadMesh.new()
+	_lamp_mm.custom_aabb = AABB(Vector3(-1e6, -1e6, -1), Vector3(2e6, 2e6, 2))
+	var li := MultiMeshInstance2D.new()
+	li.multimesh = _lamp_mm
+	var lm := ShaderMaterial.new()
+	lm.shader = load("res://proto/shaders/lamp.gdshader")
+	li.material = lm
+	_lamps.add_child(li)
+
+	var surfaces := _array("res://proto/surfaces.png")
+	var earth := _mat("earth")
+	var cover := sim.stage_cover()
+	earth.set_shader_parameter("cover", ImageTexture.create_from_image(
+			Image.create_from_data(cover.size.x, cover.size.y, false, Image.FORMAT_L8, cover.bytes)))
+	earth.set_shader_parameter("size", size)
+	var solid := _mat("solid")
+	var car := _mat("car", "solid")
+	car.set_shader_parameter("vehicles", true)
+	var openings := _array("res://proto/openings.png")
+	var glass := _array("res://proto/glass.png")
+	_state_rows = maxi(1, ceili(c.buildings / 256.0))
+	_states = ImageTexture.create_from_image(Image.create_empty(256, _state_rows, false, Image.FORMAT_RGBA8))
+	var plants := _picture("res://proto/plants.png")
+	var shades := _picture("res://proto/figures_shade.png")
+	_mat("plant").set_shader_parameter("pic", plants)
+	var figure := _mat("figure")
+	figure.set_shader_parameter("shades", shades)
+	figure.set_shader_parameter("parts", _picture("res://proto/figures_parts.png"))
+	var colors := sim.stage_palette()
+	var pal := Image.create_empty(colors.size(), 1, false, Image.FORMAT_RGB8)
+	for k in colors.size():
+		pal.set_pixel(k, 0, colors[k])
+	figure.set_shader_parameter("palette", ImageTexture.create_from_image(pal))
+	_mat("network")
+	_mat("shadow")
+	_mat("plant_shadow", "sprite_shadow").set_shader_parameter("pic", plants)
+	var fs := _mat("figure_shadow", "sprite_shadow")
+	fs.set_shader_parameter("pic", shades)
+	fs.set_shader_parameter("figures", true)
+	var behind := _mat("behind")
+	for n: String in ["shades", "parts", "palette"]:
+		behind.set_shader_parameter(n, figure.get_shader_parameter(n))
+	_all("surfaces", surfaces)
+	_all("openings", openings)
+	_all("glass", glass)
+	_all("states", _states)
+	_all("lamps", _lamps.get_texture())
+
+	var plane := PlaneMesh.new()
+	plane.size = size * 3.0
+	var ground := MeshInstance3D.new()
+	ground.mesh = plane
+	ground.material_override = earth
+	ground.position = Vector3(size.x / 2, 0, -size.y / 2)
+	_root.add_child(ground)
+	_wire.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wire.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_network = MeshInstance3D.new()
+	_network.mesh = sim.stage_roads()
+	_network.material_override = _mats.network
+	_root.add_child(_network)
+
+	_figures = _movers_of(_upright(), _mats.figure, _mats.figure_shadow)
+	# whoever stands behind something shows through it faintly: after all that stands, before all that moves
+	_behind = MultiMeshInstance3D.new()
+	_behind.multimesh = _figures
+	_behind.material_override = behind
+	_root.add_child(_behind)
+	for n: String in ["earth", "solid", "plant", "network"]:
+		_mats[n].render_priority = -2
+	behind.render_priority = -1
+	_plain_cars = sim.stage_vehicles(false)
+	_fine_cars = sim.stage_vehicles(true)
+	for m in _fine_cars:
+		_cars.append(_movers_of(m, car, _mats.shadow))
+
+
+static func _upright() -> QuadMesh:
+	return QuadMesh.new()
+
+
+func _movers_of(mesh: Mesh, material: Material, shadow: Material) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = mesh
+	mm.custom_aabb = AABB(Vector3(-size.x, -10, -2 * size.y), Vector3(3 * size.x, 100, 3 * size.y))
+	for m: Material in [material, shadow]:
+		var n := MultiMeshInstance3D.new()
+		n.multimesh = mm
+		n.material_override = m
+		_root.add_child(n)
+		if m == shadow:
+			n.add_to_group("shadow")
+	return mm
+
+
+# --- squares ------------------------------------------------------------------
+
+func _wanted(near: bool, margin: float) -> Array[Vector2i]:
+	var side := sim.stage_square(near)
+	var s := get_viewport_rect().size / 2 * margin
+	# the ground in view is a rectangle turned: go over it row by row
+	var out: Array[Vector2i] = []
+	var r := Rect2(rig.position, Vector2.ZERO)
+	for c: Vector2 in [s, -s, Vector2(s.x, -s.y), Vector2(-s.x, s.y)]:
+		r = r.expand(rig.position + rig.ground(c))
+	var half := side * 0.72
+	for j in range(floori(-r.end.y / side), floori(-r.position.y / side) + 1):
+		for i in range(floori(r.position.x / side), floori(r.end.x / side) + 1):
+			var mid := Vector2((i + 0.5) * side, -(j + 0.5) * side)
+			if mid.x < -half or mid.y > half or mid.x > size.x + half or mid.y < -size.y - half:
+				continue
+			var d := mid - rig.position
+			var k := rig.zoom.x
+			if absf(d.dot(rig.right())) * k < s.x + half * k and absf(d.dot(rig.away())) * k * sin(rig.pitch()) < s.y + half * k:
+				out.append(Vector2i(i, j))
+	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return (Vector2((a.x + 0.5) * side, -(a.y + 0.5) * side) - rig.position).length_squared() \
+				< (Vector2((b.x + 0.5) * side, -(b.y + 0.5) * side) - rig.position).length_squared())
+	return out
+
+
+func _put(d: Dictionary) -> void:
+	var node := Node3D.new()
+	node.position = d.at
+	var side := sim.stage_square(d.near)
+	var add := func(mesh: Mesh, material: Material, shadow: bool) -> void:
+		if mesh == null:
+			return
+		var n := MeshInstance3D.new()
+		n.mesh = mesh
+		n.material_override = material
+		if shadow:
+			n.add_to_group("shadow")
+			n.extra_cull_margin = 40.0
+		node.add_child(n)
+	add.call(d.ground, _mats.solid, false)
+	add.call(d.solid, _mats.solid, false)
+	add.call(d.solid, _mats.shadow, true)
+	if d.wires != null:
+		var n := MeshInstance3D.new()
+		n.mesh = d.wires
+		n.material_override = _wire
+		n.add_to_group("wire")
+		node.add_child(n)
+	if d.plants != null:
+		var mm: MultiMesh = d.plants
+		mm.mesh = _upright()
+		mm.custom_aabb = AABB(Vector3(-20, 0, -side - 20), Vector3(side + 40, 30, side + 40))
+		for m: Material in [_mats.plant, _mats.plant_shadow]:
+			var n := MultiMeshInstance3D.new()
+			n.multimesh = mm
+			n.material_override = m
+			if m == _mats.plant_shadow:
+				n.add_to_group("shadow")
+			node.add_child(n)
+	_root.add_child(node)
+	(_near if d.near else _far)[Vector2i(d.i, d.j)] = node
+
+
+## Whether all that is in view is there.
+func settled() -> bool:
+	var z := rig.zoom.x
+	if z < FAR_FROM:
+		return true
+	var near := z >= NEAR_FROM
+	return _wanted(near, 1.0).all(func(k: Vector2i) -> bool: return (_near if near else _far).has(k))
+
+
+func _squares() -> void:
+	var z := rig.zoom.x
+	for near: bool in [false, true]:
+		var have: Dictionary = _near if near else _far
+		var from := NEAR_FROM if near else FAR_FROM
+		if z < from * 0.8 or (not near and z > NEAR_FROM * 1.6 and _finer):
+			continue
+		var want := _wanted(near, 1.15)
+		for k in want:
+			if not have.has(k):
+				sim.stage_want(k.x, k.y, near)
+		var most := KEEP_NEAR if near else KEEP_FAR
+		if have.size() > maxi(most, want.size() + 8):
+			var side := sim.stage_square(near)
+			var far := func(k: Vector2i) -> float:
+				return (Vector2((k.x + 0.5) * side, -(k.y + 0.5) * side) - rig.position).length_squared()
+			var all: Array = have.keys()
+			all.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return far.call(a) > far.call(b))
+			for k: Vector2i in all.slice(0, have.size() - most):
+				if k not in want:
+					have[k].queue_free()
+					have.erase(k)
+					sim.stage_drop(k.x, k.y, near)
+	# one or two a frame: each has to go to the graphics card
+	for n in 2:
+		var d := sim.stage_got()
+		if d.is_empty():
+			break
+		_put(d)
+	var finer := z >= NEAR_FROM and (_finer or _wanted(true, 1.0).all(func(k: Vector2i) -> bool: return _near.has(k)))
+	_finer = finer
+	for k: Vector2i in _near:
+		_near[k].visible = finer
+	for k: Vector2i in _far:
+		_far[k].visible = not finer and z >= FAR_FROM
+	_network.visible = z < FAR_FROM * 1.6 or (not finer and not settled())
+
+
+# --- each frame ---------------------------------------------------------------
+
+func renew() -> void:
+	_states.update(Image.create_from_data(256, _state_rows, false, Image.FORMAT_RGBA8,
+			sim.stage_states(256 * _state_rows)))
+	moods = sim.towns()
+
+
+func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
+	if rig == null:
+		return
+	var k := get_window().content_scale_factor
+	var coarse := maxi(1, roundi(COARSE[quality] * maxf(k, 1.6)))
+	var win := get_viewport_rect().size * k
+	var px := Vector2i((win / coarse).ceil()) + Vector2i(2, 2)
+	px += px % 2
+	if _view.size != px:
+		_view.size = px
+	var z := rig.zoom.x
+	var ppm := z * k / coarse
+	var pitch := rig.pitch()
+	var yaw := rig.yaw()
+	var right := rig.right()
+	var away := rig.away()
+	# the camera goes by whole pixels of the small picture, and the large one makes up the rest:
+	# or every edge would crawl
+	var u := rig.position.dot(right) * ppm
+	var v := rig.position.dot(away) * sin(pitch) * ppm
+	var su := roundf(u)
+	var sv := roundf(v)
+	var mid := right * (su / ppm) + away * (sv / ppm / sin(pitch))
+	var off := Vector2(su - u, v - sv) * coarse / k
+	_screen.size = Vector2(px * coarse) / k
+	_screen.position = ((win / k - _screen.size) / 2 + off)
+	var deep := px.y / ppm * 1.4 + 120.0
+	_cam.size = px.y / ppm
+	_cam.far = deep * 2.2
+	_cam.near = 1.0
+	_cam.rotation = Vector3(-pitch, yaw, 0)
+	_cam.position = Vector3(mid.x, 0, mid.y) + _cam.basis.z * deep
+	_squares()
+
+	var r := rig.view().grow(26.0)
+	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars)
+	var plain := ppm < 5.0
+	if plain != _plain:
+		_plain = plain
+		for n in _cars.size():
+			_cars[n].mesh = (_plain_cars if plain else _fine_cars)[n]
+	var stretch := 1.0 / maxf(cos(pitch), 0.2)
+	_all("ppm", ppm)
+	_all("pixel", 1.0 / ppm)
+	_all("across", right)
+	_all("stretch", stretch)
+	_all("rise", sin(pitch))
+	_all("behind", away)
+	_all("slope", Vector2(cos(pitch), sin(pitch)))
+	if watched.is_finite():
+		_peep = watched
+	_open = move_toward(_open, 1.0 if watched.is_finite() and z > 5.0 else 0.0, get_process_delta_time() * 3.0)
+	_all("peep", Vector4(_peep.x, _peep.y, clampf(110.0 / z, 3.2, 9.0), _open))
+	_behind.visible = z > 5.0
+	_all("lift", 1.0 + (0.12 + 0.75 * _night) * (1.0 - rig.leant()))
+	_all("time", time)
+	_all("blink", 1.0 if fmod(time * 2.2, 1.0) < 0.5 else 0.0)
+	# (small and far away people are drawn a little larger than they are, or they are lost)
+	larger = clampf(1.0 + (18.0 - z) * 0.032, 1.12, 1.5)
+	_all("larger", larger)
+	var lit := _night > 0.02 and z > 0.12
+	if lit:
+		var s := Vector2(LAMPS, LAMPS) / r.size
+		_lamps.canvas_transform = Transform2D(0, s, 0, -r.position * s)
+		_lamps.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_all("lamps_rect", Vector4(r.position.x, r.position.y, 1.0 / r.size.x, 1.0 / r.size.y))
+	elif _lamps.render_target_update_mode == SubViewport.UPDATE_DISABLED:
+		_lamp_mm.visible_instance_count = 0
+	get_tree().set_group("shadow", "visible", shadows and _sun_up > 0.05 and z > 0.5)
+	_wire.albedo_color = Color(0.10, 0.10, 0.12, 0.55 * smoothstep(6.0, 16.0, z))
+	get_tree().set_group("wire", "visible", z > 6.5)
+	_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## By the clock: colors keyed to the hour, a low sun morning and evening, blue nights.
+func set_hour(h: float) -> void:
+	if held >= 0.0:
+		h = held
+	hour = h
+	# hour, the sun's color, the sky's, how much it is night
+	const KEYS: Array = [
+		[0.0, Vector3(0.13, 0.16, 0.24), Vector3(0.31, 0.35, 0.54), 1.0],
+		[4.8, Vector3(0.13, 0.16, 0.24), Vector3(0.31, 0.35, 0.54), 1.0],
+		[6.2, Vector3(0.52, 0.32, 0.24), Vector3(0.40, 0.38, 0.50), 0.55],
+		[7.3, Vector3(0.74, 0.56, 0.38), Vector3(0.44, 0.45, 0.52), 0.06],
+		[9.5, Vector3(0.74, 0.68, 0.56), Vector3(0.44, 0.47, 0.52), 0.0],
+		[13.0, Vector3(0.74, 0.70, 0.60), Vector3(0.46, 0.49, 0.53), 0.0],
+		[17.0, Vector3(0.78, 0.64, 0.45), Vector3(0.43, 0.45, 0.51), 0.0],
+		[19.0, Vector3(0.80, 0.53, 0.34), Vector3(0.44, 0.42, 0.53), 0.22],
+		[20.2, Vector3(0.38, 0.24, 0.22), Vector3(0.39, 0.375, 0.54), 0.66],
+		[21.3, Vector3(0.13, 0.16, 0.24), Vector3(0.32, 0.355, 0.54), 1.0],
+		[24.0, Vector3(0.13, 0.16, 0.24), Vector3(0.31, 0.35, 0.54), 1.0]]
+	var a: Array = KEYS[0]
+	var b: Array = KEYS[1]
+	for k in KEYS.size() - 1:
+		if h >= KEYS[k][0]:
+			a = KEYS[k]
+			b = KEYS[k + 1]
+	var t := clampf((h - a[0]) / (b[0] - a[0]), 0.0, 1.0)
+	_night = lerpf(a[3], b[3], t)
+	# the sun goes from the east by the south to the west, never lower than makes sense of a shadow
+	var day := clampf((h - 6.0) / 13.8, 0.0, 1.0)
+	var high := maxf(sin(day * PI) * 1.05, 0.36)
+	var turn := lerpf(deg_to_rad(78), deg_to_rad(-78), day)
+	var flat := Vector2(sin(turn), cos(turn)) # east, south
+	var dir := Vector3(flat.x * cos(high), sin(high), flat.y * cos(high)).normalized()
+	_sun_up = 1.0 - smoothstep(0.55, 0.85, _night)
+	_fall = -flat * minf(cos(high) / sin(high), 2.4)
+	_all("sun_dir", dir)
+	_all("sun_color", a[1].lerp(b[1], t))
+	_all("ambient", a[2].lerp(b[2], t))
+	_all("night", _night)
+	_all("fall", _fall)
+	_all("shade", Color(0.03, 0.04, 0.09, 0.44 * _sun_up))
+	(_screen.material as ShaderMaterial).set_shader_parameter("night", _night)

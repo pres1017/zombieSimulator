@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 23 December 2026 · Current focus · Phase 3, milestone E ([the Godot app and its Android build](engine-phase3-e.md)) · Next design review · E, with a first test on a Pixel 7a, before Phase 4 starts
+Updated 24 December 2026 · Current focus · 3F, visual world and mobile performance · Next review · Follow a survivor indoors on a Pixel 7a. Behavioral realism (3G) follows the prototype.
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
@@ -14,14 +14,63 @@ At kickoff, copy the relevant row below into the implementation prompt, together
 | **3C · Live behavior** | Can we explain a choice from what the person knew and could reach? | Once movement, danger and social decisions interact, follow a separated household through a day and night. Check a search for a displaced child, a refusal and an act of help where they occur. Flag impossible knowledge. |
 | **3D · History and saves** | Can we reconstruct what happened without spoiling the outcome? | Trace one incident across save and resume. Verify who was there, when the outcome became known and whether the same person reappears. Compare uninterrupted and resumed Rust runs. |
 | **3E · Android app in Godot** | Can the phone preserve the story across interruptions? | Built: map, cards, saves, pause and restart, checked on a desktop. Still open: [the test on a phone](engine-phase3-e.md#the-phone-test). |
-| **4 · Narrative presentation and playtesting** | Can a player recognize the direction of the outbreak without opening a chart? | Revisit one street and household by day and night. Hide settings and totals. Ask what changed, who is missing and what made the player think things were improving or worsening. |
-| **After the first playable build** | Which moments do players remember or misunderstand? | Revisit earlier code using mobile observations. Prioritize the smallest change that addresses a specific missed event or misleading cue. |
+| **3F · Visual world and mobile performance** | Can I follow a family from county to room and back without losing my bearings? | Show a continuous trip on the phone, revisit the block after events and measure the cost. See the four reviews below. |
+| **3G · Behavioral realism and physical interactions** | Does the encounter still make sense when watched closely? | Trace a pursuit through a bottleneck and a household evacuation. Compare the event sequence, visible motion, cost and resumed result. |
+| **4 · Narrative and observation** | Can I explain what happened to this family and their town? | Give a player the observer controls with totals and settings hidden. Ask who separated, why, what remains unknown and whether the town is recovering. |
+| **5 · Audiovisual atmosphere** | Can I sense a change before reading a report? | Compare the same street during ordinary life, danger and partial recovery, by day and night, with sound on and off. |
+| **6 · Customization and replayability** | Do choices create different pressures while leaving room for surprises? | Replay a preset across seeds, then change one setting on a shared seed. Ask what the player expected and what actually happened. |
+| **7 · Scaling and platforms** | What county and session length can each device sustain? | Report sustained speed, heat, battery, memory and save reliability by device and population. |
+| **8 · Alpha and release** | Can new players discover and retell a story without coaching? | Bring external playtest accounts, narrative and balance audits, device failures and a release recommendation. |
+
+## Remaining work in Phase 3
+
+### 3F · Four experimental pull requests
+
+1. **Look and zoom** ([PR #38](https://github.com/pres1017/zombieSimulator/pull/38)). Keep the detailed pixel art, night lighting, selection and tracking as the baseline. Check continuity from county to storefront at different speeds.
+2. **Interiors.** Follow one person through a doorway, reveal the roof, identify who is separated by which door, then zoom back out with selection intact. Test connected rooms in small and large homes, a business and a hospital or similar complex building. Give rooms and exits stable identities. Separate simulation facts from decorative placement. Label staged encounters and record missing engine support.
+3. **The outbreak in the environment.** Revisit one block during ordinary activity, flight, collapse and recovery. Build up persistent evidence such as abandoned vehicles, broken entrances, blood, belongings and barricades where events support it. Show renewed activity alongside old damage. Distinguish an artistic inference from a recorded event. Never imply a fire or collision solely because the outbreak is severe.
+4. **Mobile performance and prototype decision.** Deliver a playable APK, captures, repeatable workloads and a report in `docs/phase-3f-prototype.md`. Compare contained, peak and recovering runs. Test roughly 5k, 10k, 25k and full Navarro where feasible. Identify synthetic loads and untested sizes. Recommend what to keep, change or discard before 3G and what Phase 4 can use.
+
+For each increment, compare the same Pixel 7a route and workload with the previous build. Record peak memory, frame times and stalls, tick cost and simulated time per real minute. Repeat entry and exit across buildings to detect retained resources. Aim for sustained 30 fps or better, preferably 60, and under 1 GB total app memory. Report sustained heat and slowdown where measurable. Smooth rendering alone says little about how fast the outbreak advances.
+
+Opening a roof, moving the camera or following a person must leave the outcome unchanged. Compare watched and unwatched Rust runs. Keep gameplay randomness independent of rendering. Use small experiments to expose missing behavior and keep production changes to movement, combat and timing in 3G.
+
+### 3G · Behavioral realism and physical interactions
+
+- **People.** Let injury, exhaustion, hesitation and nearby disturbances affect flight and pursuit. Check whether families wait, help, separate or attempt rescue based on what they know and can reach.
+- **Undead.** Stagger reactions to noise and other distractions. Watch stragglers, crowd compression at doors, movement around obstacles and hordes splitting and rejoining.
+- **Physical consequences.** Connect doors, windows, barricades, vehicles, collisions and blocked exits to actual routes and evacuation choices. Trace infection, collapse and reanimation in order. Prioritize interactions that change a decision or outcome.
+- **Timing.** Test short, ordered actions during combat and emergencies within the current coarse simulation steps. Keep quiet actors cheap to update. Compare cost and believable action sequences before changing the global tick rate. Preserve deterministic ordering, save/resume and identical outcomes off camera.
+
+At review, replay one incident at normal speed, accelerated and across a save. Explain the cause of each consequential action from the record. Carry unresolved presentation issues into Phase 4.
+
+## From observation to release
+
+### Phase 4 · Narrative and observation
+
+Connect individual histories, relationships, motivations, injuries, infection, last known locations and reunions into a household timeline. Revisit the Dawsons from 3E. Show the moment people parted and the evidence for their choices. Link household events to service failures, evacuations, collapse and recovery in a community history. Give players a cinematic observer with manual control, bookmarks for people and places, configurable alerts, timelines, comparisons and summaries. Keep live accounts free of future knowledge.
+
+### Phase 5 · Audiovisual atmosphere
+
+Add environmental animation, spatial sound and neighborhood changes driven by local events. Offer an ordinary day before infection so players can learn familiar routines. Let quiet returns, missing neighbors and continuing damage coexist. Include reduced gore and readable visual equivalents for important sounds.
+
+### Phase 6 · Customization and replayability
+
+Offer scenario presets and pre-run controls starting with infection severity and regional spread. Explain likely effects without predicting the ending. Let players choose what to follow, how often to receive updates and how the camera responds. Support repeatable comparisons with saved settings and seeds.
+
+### Phase 7 · Scaling and platforms
+
+Profile longer simulations and larger counties. Adapt rendering detail to device capacity while preserving simulation outcomes. Test memory, battery, thermals, interruptions and large saves. Keep reliable foreground pause and resume as the baseline. Evaluate background play and catch-up separately. Assess desktop controls, larger workloads and Steam feasibility using the same Rust engine.
+
+### Phase 8 · Alpha and release
+
+Run external playtests, audit narratives across severity settings and tune balance. Check onboarding, accessibility, crash recovery and stability across Android devices. Use those findings to decide Android release readiness and whether to proceed with desktop and Steam.
 
 ### Current engineering decisions
 
 [Rust migration priorities](rust-migration-priorities.md) (18 Dec 2026) govern all remaining Rust work and supersede earlier parity rules. In short: narrative coherence first, then correctness and deterministic native replay, then performance and scalability. Python is a reference, not a specification; exact Python parity is optional and capped at about 10% of a milestone's effort. Rust may produce different people, events and endings from Python on the same seed. Keep deterministic native replay and exact native save/resume. The [Phase 3 routing contract](engine-phase3.md) records milestone A's exact comparisons; the [story roadmap](story-roadmap.md) covers existing narrative work.
 
-**Godot 4 replaces the planned Flutter frontend** (23 Dec 2026, provisional until the phone test). The engine stays independent of it: everything an app needs is in `rust/sim-host`, and only `rust/sim-godot` knows Godot. Phones get counties of up to about 15,000 people until ticks are cheaper.
+**Godot 4 replaces the planned Flutter frontend** (23 Dec 2026, provisional until the phone test). The engine stays independent of it: everything an app needs is in `rust/sim-host`, and only `rust/sim-godot` knows Godot. Keep the provisional 3E phone limit of about 15,000 residents under review. Full Navarro is a prototype stress test until sustained simulation speed and memory support a higher limit.
 
 ## Future focus · How an outbreak feels
 
@@ -36,7 +85,7 @@ Let setup choices affect the simulation. Derive tone from what happens in each n
 
 Use motion, occupancy and persistent changes alongside lighting. Tie every cue to observed state. An empty house alone cannot establish a death. An official all-clear can be followed by another attack.
 
-### Proposed work in priority order
+### Cross-phase playtest priorities
 
 1. **Make recovery visible in the story.** Connect announcements, sweeps, treatment and stand-downs in a county thread. Preserve later reversals. Give the resolution of a search enough prominence to correct an earlier impression.
 2. **Make individual stories trustworthy.** Tell a death once, distinguish attempted and completed actions, and withhold future outcomes in live views. Use “overdue” until a fate is known. Keep a child's outcome connected to the people looking for them.
@@ -59,5 +108,5 @@ The Little Tallis audit at [da41a4e](https://github.com/pres1017/zombieSimulator
 |---|---|---|
 | 17 Dec 2026 · Python audit | Similar losses produced different recoveries. Track danger, capacity, loss and direction separately. Defer presentation changes during the port. | 3C household read-through, 3D history review, Phase 4 blind visual test |
 | 23 Dec 2026 · 3E, one family followed in the app | The Dawsons' story can be read and agrees with the record. Missing: an ordinary day before the outbreak, reasons for decisions, the moment a family is parted, and one thread for a household. [Details](engine-phase3-e.md#one-family-followed) | Start of Phase 4 |
-| Next review · B3b | Pending household examples from the native generator | Record the PR, finding and any follow-up here |
+| 24 Dec 2026 · 3F, PR #38 | Pixel 7a reports at 60 fps reached 597 MiB in East Navarro (0.3.48) and 942 MiB in full Navarro (0.3.60). Full Navarro advanced about two ticks per second at Fastest. | Repeat with rooms and environmental effects. Check memory after leaving interiors and distinguish rendering speed from simulation speed. |
 

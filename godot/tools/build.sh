@@ -4,8 +4,12 @@
 #   godot/tools/build.sh lib              the engine for this machine (Linux), for the editor and tests
 #   godot/tools/build.sh desktop          and the Linux app: godot/build/linux/
 #   godot/tools/build.sh android          the phone's APK (arm64): godot/build/android/zomsim-debug.apk
+#   godot/tools/build.sh look             the same with the prototype of Phase 3F in it (proto/), under a
+#                                         name of its own, to stand beside it: .../zomsim-look.apk
 #   godot/tools/build.sh emulator         the same for an x86_64 emulator
 #   godot/tools/build.sh version          the version of what it would build
+#
+# (`version look` for that one: 0.3.N, where the app itself is 0.2.N)
 #
 # A version is 0.2.N: 0.2 is config/version in project.godot, N is $ZOMSIM_BUILD, which on GitHub is
 # the number of the run (0 for a build made by hand). Android takes only a higher N over a lower one.
@@ -22,6 +26,7 @@ api=24 # Android 7: Godot 4.6's own minimum
 build=${ZOMSIM_BUILD:-0}
 [[ $build =~ ^[0-9]+$ ]] || { echo "ZOMSIM_BUILD is not a number: $build" >&2; exit 1; }
 version=$(sed -nE 's|^config/version="([0-9]+\.[0-9]+)\.[0-9]+"$|\1|p' "$here/project.godot").$build
+[[ " $* " == *" look "* ]] && version=0.3.$build
 
 stamp() { # the version into the project while it is exported, and out again
 	local was
@@ -99,13 +104,18 @@ android)
 	settings
 	app Android build/android/zomsim-debug.apk debug
 	;;
+look)
+	ndk aarch64-linux-android android.arm64
+	settings
+	app "Android look" build/android/zomsim-look.apk debug
+	;;
 emulator)
 	ndk x86_64-linux-android android.x86_64
 	settings
 	app "Android emulator" build/android/zomsim-emulator.apk debug
 	;;
 *)
-	sed -n '2,15p' "$0"
+	sed -n '2,20p' "$0"
 	exit 1
 	;;
 esac

@@ -3,7 +3,7 @@
 # translate arm64 (Android 11 on, Google's x86_64 images). It takes the app off again afterwards.
 #   godot/tools/phone-apk.sh zomsim-debug.apk [VERSION]      the version it must say it is
 set -euo pipefail
-apk=$1 app=com.zomsim.prototype
+apk=$1 app=${APP:-com.zomsim.prototype}
 tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 "$tools/aapt" dump badging "$apk" | grep -E "^package|sdkVersion|targetSdk|native-code|testOnly|debuggable|launchable|uses-permission|uses-feature"
 if [ -n "${2:-}" ]; then

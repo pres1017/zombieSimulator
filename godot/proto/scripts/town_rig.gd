@@ -1,0 +1,141 @@
+class_name TownRig
+extends Rig
+## The camera of the prototype. From far away it looks straight down with north up, as a map does;
+## coming nearer it leans over and turns, until it looks at streets from a rooftop. `position` stays
+## the ground in the middle of the screen, `zoom` the pixels to a meter across it.
+
+const PITCH := deg_to_rad(38.0)
+const YAW := deg_to_rad(-34.0)
+const NEAREST := 46.0
+## Between these it leans over, pixels to the meter.
+const FLAT_TO := 0.07
+const LEANT_FROM := 0.55
+
+
+## How far it was turned by hand, radians: everything has a far side.
+var turned := 0.0
+var _turn_to := 0.0
+## Where whoever is followed was in the last frame.
+var _seen := Vector2.INF
+
+
+## A quarter turn, to see what the houses hide.
+func turn(by := 1, at_once := false) -> void:
+	_turn_to += by * PI / 2
+	if at_once:
+		turned = _turn_to
+
+
+## 0 straight down to 1 leant over.
+func leant(z := zoom.x) -> float:
+	return smoothstep(log(FLAT_TO), log(LEANT_FROM), log(z))
+
+
+func pitch(z := zoom.x) -> float:
+	return lerpf(PI / 2, PITCH, leant(z))
+
+
+## Counterclockwise from north.
+func yaw(z := zoom.x) -> float:
+	return (YAW + wrapf(turned, -PI, PI)) * leant(z)
+
+
+## To the right on the screen, and away from the camera, both along the ground (y is south).
+func right(z := zoom.x) -> Vector2:
+	return Vector2(cos(yaw(z)), -sin(yaw(z)))
+
+
+func away(z := zoom.x) -> Vector2:
+	return Vector2(-sin(yaw(z)), -cos(yaw(z)))
+
+
+## The ground at so many pixels from the middle of the screen.
+func ground(off: Vector2, z := zoom.x) -> Vector2:
+	return (right(z) * off.x - away(z) * off.y / sin(pitch(z))) / z
+
+
+## Where on the screen a place is, `high` m up; from the middle.
+func on_screen(place: Vector2, high := 0.0) -> Vector2:
+	var d := place - position
+	return Vector2(d.dot(right()), -d.dot(away()) * sin(pitch()) - high * cos(pitch())) * zoom.x
+
+
+func at_pixel(p: Vector2) -> Vector2:
+	return position + ground(p - get_viewport_rect().size / 2)
+
+
+## How the ground under a finger moves for each meter one goes up along the line of sight.
+func up() -> Vector2:
+	return -away() / tan(pitch())
+
+
+## All the ground in view, north up.
+func view() -> Rect2:
+	var s := get_viewport_rect().size / 2
+	var r := Rect2(position, Vector2.ZERO)
+	for c: Vector2 in [s, -s, Vector2(s.x, -s.y), Vector2(-s.x, s.y)]:
+		r = r.expand(position + ground(c))
+	return r
+
+
+func closest() -> float:
+	return NEAREST
+
+
+func go(place: Vector2, ppm_: float, at_once := false) -> void:
+	_goal = clampf(ppm_, widest() * 0.8, closest())
+	_pivot = Vector2.INF
+	position = place + (ground(lean, _goal) if ppm_ > widest() else Vector2.ZERO)
+	if at_once:
+		zoom = Vector2.ONE * _goal
+	force_update_scroll()
+
+
+func step(delta: float) -> bool:
+	if absf(_goal / zoom.x - 1.0) > 0.001:
+		_zoom_to(zoom.x * pow(_goal / zoom.x, 1.0 - exp(-delta * 9.0)))
+	elif zoom.x != _goal:
+		_zoom_to(_goal)
+	if turned != _turn_to:
+		turned = _turn_to if absf(_turn_to - turned) < 0.004 else lerpf(turned, _turn_to, 1.0 - exp(-delta * 7.0))
+	if follow.is_valid():
+		var p: Vector2 = follow.call()
+		if p.is_finite():
+			p += ground(lean)
+			# as fast as they go, however fast that is; what is left between closes softly
+			if _seen.is_finite() and p.distance_to(_seen) < 1200.0 * delta:
+				position += p - _seen
+			_seen = p
+			position = p if position.distance_to(p) * zoom.x < 0.5 else position.lerp(p, 1.0 - exp(-delta * 8.0))
+	else:
+		_seen = Vector2.INF
+	position = position.clamp(_county.position, _county.end)
+	var now := [position, zoom.x, turned]
+	var moved := now != _was
+	_was = now
+	return moved
+
+
+func _zoom_to(z: float) -> void:
+	if _pivot.is_finite():
+		# what is under the fingers stays there, though the camera leans over meanwhile
+		var off := _pivot - get_viewport_rect().size / 2
+		position += ground(off) - ground(off, z)
+	zoom = Vector2.ONE * z
+
+
+func _pan(by: Vector2) -> void:
+	position -= ground(by)
+	if follow.is_valid() and _moved > STILL:
+		follow = Callable()
+		held.emit()
+
+
+func _press(at: Vector2, down: bool) -> void:
+	if down:
+		_moved = 0.0
+		_down_at = at
+	elif _down_at.is_finite():
+		_down_at = Vector2.INF
+		if _moved <= STILL:
+			tapped.emit(at_pixel(at), REACH / zoom.x)

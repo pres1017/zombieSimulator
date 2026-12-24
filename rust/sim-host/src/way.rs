@@ -75,6 +75,15 @@ impl Ways {
         all.min_by(|&a, &b| d(a).total_cmp(&d(b)))
     }
 
+    /// How many roads lead away from the crossing at a place (0: none within a meter).
+    pub fn meets(&self, x: f32, y: f32) -> usize {
+        let Some(n) = self.nearest(x, y).map(|n| n as usize) else { return 0 };
+        if (self.x[n] - x).hypot(self.y[n] - y) > 1.0 {
+            return 0;
+        }
+        (self.at[n + 1] - self.at[n]) as usize
+    }
+
     /// The corners on the way from one place to another, both included.
     pub fn between(&self, a: (f32, f32), b: (f32, f32)) -> Vec<(f32, f32)> {
         let straight = vec![a, b];
