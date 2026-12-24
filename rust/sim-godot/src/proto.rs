@@ -73,7 +73,7 @@ fn plants(p: &[f32]) -> Option<Gd<MultiMesh>> {
         return None;
     }
     let mut buffer = Vec::with_capacity(p.len() / PLANT * FLOATS);
-    for q in p.chunks_exact(PLANT) {
+    for q in p.as_chunks::<PLANT>().0 {
         let h = q[3];
         buffer.extend_from_slice(&[h, 0.0, 0.0, q[0], 0.0, h, 0.0, q[1], 0.0, 0.0, h, q[2], 1.0, 1.0, 1.0, 1.0, q[4], q[5], q[6], q[7]]);
     }
@@ -151,8 +151,8 @@ impl SimHost {
 
     /// Every kind of vehicle, by number.
     #[func]
-    fn stage_vehicles(&self) -> Array<Gd<ArrayMesh>> {
-        (0..models::VEHICLES.len()).filter_map(|k| mesh(&models::vehicle(k))).collect()
+    fn stage_vehicles(&self, fine: bool) -> Array<Gd<ArrayMesh>> {
+        (0..models::VEHICLES.len()).filter_map(|k| mesh(&models::vehicle(k, fine))).collect()
     }
 
     /// m along a square's side.

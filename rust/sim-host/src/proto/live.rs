@@ -27,6 +27,11 @@ pub const FIGURES_FROM: f32 = 2.2;
 /// Up to this close it is the county that is looked at: the undead wherever they are, and homes.
 pub const COUNTY_TO: f32 = 0.10;
 const WALK: f32 = 700.0;
+/// Pixels to the meter from which cars at rest are drawn, and how many cars at once at most.
+const PARKED_FROM: f32 = 0.5;
+const MOST_CARS: usize = 2500;
+/// Street lamps drawn at once at most: beyond that they are a glow, and fewer and brighter make the same.
+const MOST_LAMPS: usize = 2000;
 const MOST: usize = 6000;
 /// Ways worked out in a frame at most.
 const WAYS: usize = 16;
@@ -325,7 +330,7 @@ impl Live {
         let dots = (0..z.x.len()).filter(|&k| z.s[k] & state::DEAD == 0 && e.sees(z.x[k], z.y[k], 0.0));
         let dots: Vec<usize> = dots.collect();
         let keep = MOST as f32 / dots.len().max(1) as f32;
-        let homes = now.houses.chunks_exact(4).enumerate().filter(|(_, h)| h[1] > 0 && h[0] & (house::POWER | house::GENERATOR) != 0);
+        let homes = now.houses.as_chunks::<4>().0.iter().enumerate().filter(|(_, h)| h[1] > 0 && h[0] & (house::POWER | house::GENERATOR) != 0);
         let n = now.houses.len() / 4;
         for (b, _) in homes {
             let h = &self.map.houses[b];
@@ -346,10 +351,17 @@ impl Live {
             return;
         }
         let mut worked = 0;
+        // (from far away a car is less than a pixel: those on the road alone, and not too many)
+        let roads_only = e.ppm < PARKED_FROM;
+        let count = |b: &&Berth| (b.road || !roads_only) && e.sees(b.at.0, b.at.1, 12.0);
+        let keep = MOST_CARS as f32 / self.berths[1].iter().filter(count).count().max(1) as f32;
         for k in 0..now.cars.x.len() {
             let id = k as u32;
             let b = self.berths[1][k];
             let a = self.berths[0].get(k).copied().unwrap_or(b);
+            if roads_only && !a.road && !b.road || keep < 1.0 && dice(id, 32) > keep && self.chosen != Some((Kind::Car, id.into())) {
+                continue;
+            }
             let moved = dist(a.at, b.at) > 14.0;
             let slack = if moved { 60.0 + dist(a.at, b.at) * 0.25 } else { 12.0 };
             let near = |p: P| e.sees(p.0, p.1, slack);
@@ -622,11 +634,19 @@ impl Live {
                 lit.push((l.x, l.y));
             }
         }
+        let keep = (MOST_LAMPS as f32 / lit.len().max(1) as f32).min(1.0);
         for at in lit {
-            self.light(at, 12.5, [1.0, 0.74, 0.40], 0.80 * e.night);
+            if keep == 1.0 || dice((at.0 * 8.0) as u32 ^ ((at.1 * 8.0) as u32).rotate_left(16), 33) < keep {
+                self.light(at, 12.5 / keep.sqrt(), [1.0, 0.74, 0.40], 0.80 * e.night);
+            }
         }
         let size = (e.x1 - e.x0).max(e.y1 - e.y0);
-        for b in self.map.houses_in(e.x0, e.y0, size) {
+        let near = self.map.houses_in(e.x0, e.y0, size);
+        let keep = (3.0 * MOST_LAMPS as f32 / near.len().max(1) as f32).min(1.0);
+        for b in near {
+            if dice(b, 34) > keep {
+                continue;
+            }
             let how = glow(now, b as usize, self.map.houses[b as usize].kind, e.hour);
             if how == 0.0 {
                 continue;
@@ -647,7 +667,7 @@ impl Live {
     pub fn states(&self, hour: f32) -> Vec<u8> {
         let Some(now) = &self.now else { return vec![] };
         let mut out = Vec::with_capacity(now.houses.len());
-        for (b, h) in now.houses.chunks_exact(4).enumerate() {
+        for (b, h) in now.houses.as_chunks::<4>().0.iter().enumerate() {
             let how = glow(now, b, self.map.houses[b].kind, hour);
             let hurt = if h[0] & house::BREACHED != 0 { 200 } else { 0 };
             let bits = h[0] & (house::POWER | house::BREACHED | house::GENERATOR) | if h[0] & BOARDED != 0 { 8 } else { 0 };

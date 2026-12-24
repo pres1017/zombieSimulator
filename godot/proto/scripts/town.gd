@@ -10,8 +10,8 @@ const COARSE: Array[float] = [1.6, 1.2, 0.8]
 ## From this many pixels to the meter there are squares, and from this many the finer ones.
 const FAR_FROM := 0.17
 const NEAR_FROM := 1.0
-const KEEP_NEAR := 110
-const KEEP_FAR := 70
+const KEEP_NEAR := 64
+const KEEP_FAR := 36
 const LAMPS := 384
 
 var rig: TownRig
@@ -34,11 +34,15 @@ var _lamps := SubViewport.new()
 var _lamp_mm: MultiMesh
 var _figures: MultiMesh
 var _cars: Array[MultiMesh] = []
+## Each vehicle with all it has, and as from far away.
+var _fine_cars: Array[ArrayMesh] = []
+var _plain_cars: Array[ArrayMesh] = []
 ## By what it is: ground, solid, plant, figure, car, earth, network; and the shadows.
 var _mats := {}
 var _far := {}
 var _near := {}
 var _finer := false
+var _plain := false
 var _network: MeshInstance3D
 var _night := 0.0
 var _fall := Vector2(0.6, 0.4)
@@ -182,7 +186,9 @@ func _ready() -> void:
 	_root.add_child(_network)
 
 	_figures = _movers_of(_upright(), _mats.figure, _mats.figure_shadow)
-	for m: ArrayMesh in sim.stage_vehicles():
+	_plain_cars = sim.stage_vehicles(false)
+	_fine_cars = sim.stage_vehicles(true)
+	for m in _fine_cars:
 		_cars.append(_movers_of(m, car, _mats.shadow))
 
 
@@ -365,6 +371,11 @@ func show_view(_view_: Rect2, _ppm: float, share: float) -> void:
 
 	var r := rig.view().grow(26.0)
 	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, share, _figures, _lamp_mm, _cars)
+	var plain := ppm < 5.0
+	if plain != _plain:
+		_plain = plain
+		for n in _cars.size():
+			_cars[n].mesh = (_plain_cars if plain else _fine_cars)[n]
 	var stretch := 1.0 / maxf(cos(pitch), 0.2)
 	_all("ppm", ppm)
 	_all("pixel", 1.0 / ppm)

@@ -13,6 +13,8 @@ fn paint(k: f32) -> Look {
 }
 
 struct Car {
+    /// With wheels and lamps, or for looking from far away.
+    fine: bool,
     m: Mesh,
     f: Frame,
 }
@@ -34,6 +36,9 @@ impl Car {
     }
 
     fn wheels(&mut self, at: &[f32], b: f32, r: f32) {
+        if !self.fine {
+            return;
+        }
         for &a in at {
             for s in [-1.0, 1.0] {
                 self.f.block(&mut self.m, (a, s * (b - 0.08)), (r * 1.7, 0.24), 0.0, r * 2.0, plain(sf::PLAIN, RUBBER));
@@ -43,6 +48,9 @@ impl Car {
     }
 
     fn lights(&mut self, front: f32, back: f32, b: f32, h: f32) {
+        if !self.fine {
+            return;
+        }
         for s in [-1.0, 1.0] {
             let y = s * (b - 0.28);
             self.f.block(&mut self.m, (front, y), (0.08, 0.36), h, h + 0.2, Look { mode: mode::GLOW, ..plain(sf::PLAIN, [1.0, 0.94, 0.74]) });
@@ -54,12 +62,12 @@ impl Car {
 /// The same, made once.
 pub fn shared(which: usize) -> &'static Mesh {
     static ALL: std::sync::OnceLock<Vec<Mesh>> = std::sync::OnceLock::new();
-    &ALL.get_or_init(|| (0..VEHICLES.len()).map(vehicle).collect())[which]
+    &ALL.get_or_init(|| (0..VEHICLES.len()).map(|k| vehicle(k, true)).collect())[which]
 }
 
 /// Along +x (east), its middle at the origin.
-pub fn vehicle(which: usize) -> Mesh {
-    let mut c = Car { m: Mesh::default(), f: Frame { x: 0.0, y: 0.0, angle: 0.0, id: -1.0 } };
+pub fn vehicle(which: usize, fine: bool) -> Mesh {
+    let mut c = Car { fine, m: Mesh::default(), f: Frame { x: 0.0, y: 0.0, angle: 0.0, id: -1.0 } };
     let glass = plain(sf::PLAIN, GLASS);
     let dark = plain(sf::PLAIN, [0.22, 0.22, 0.24]);
     match which {
