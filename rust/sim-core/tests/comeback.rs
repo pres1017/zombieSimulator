@@ -108,6 +108,21 @@ fn survivors_join_in() {
     assert!(n > 50 && with == 30 + (0.3 * n as f64) as i64, "{with} with {n} volunteers");
 }
 
+/// A county of several companies' size gets that many, and they do not stop for the day at the
+/// first town that is clear.
+#[test]
+fn a_bigger_county_gets_a_bigger_guard() {
+    let first = |sets: &[&str]| {
+        let (s, native) = overrun(50, &[&["recovery.guard_day=0"], sets].concat());
+        let mut r = attached(s, &native);
+        let ev = parse(&morning(&mut r, &native, 0), "sweep");
+        let down: i64 = ev.iter().map(|e| e["streets"].as_i64().unwrap()).sum();
+        (down, r.sim().recovery.front.as_ref().unwrap().1.len())
+    };
+    assert_eq!(first(&[]), (30, 1), "a county of 10,000: one company");
+    assert_eq!(first(&["recovery.guard_company=2500"]), (120, 3), "two towns cleared, and on to a third");
+}
+
 /// When the state itself starts to go, it wants its soldiers back.
 #[test]
 fn called_away() {

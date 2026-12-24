@@ -96,9 +96,26 @@ fn volunteers(r: &Run) -> usize {
     (0..h.n as usize).filter(|&p| fit(p) && near(p)).count()
 }
 
+/// A morning's patrols. The state sends more to a bigger county: what is set is one company, for
+/// up to `guard_company` people. With several they go on the same morning from a town that is clear.
 fn patrols(r: &mut Run, g: &mut Generator) -> Result<()> {
+    let size = (r.snap.sim.H.n as f64 / c(r, "guard_company", 10_000.0)?).max(1.0);
+    let mut out = 0;
+    for _ in 0..size as usize {
+        match sweep(r, g, size, out)? {
+            Some(n) => out += n,
+            None => break,
+        }
+    }
+    Ok(())
+}
+
+/// The towns they hold, with what is left of the day after putting down `out`. How many more, if
+/// the streets are clear and they are going on.
+fn sweep(r: &mut Run, g: &mut Generator, size: f64, out: usize) -> Result<Option<usize>> {
     let with = volunteers(r);
-    let most = (c(r, "guard_per_day", 60.0)? + c(r, "guard_volunteer", 0.3)? * with as f64) as usize;
+    let most = (c(r, "guard_per_day", 60.0)? * size + c(r, "guard_volunteer", 0.3)? * with as f64) as usize;
+    let most = most.saturating_sub(out);
     let in_houses = (most as f64 * c(r, "guard_houses", 0.35)?) as usize;
     // the dead where the Guard is: in the streets, and behind doors
     let (mut streets, mut houses) = (vec![], vec![]);
@@ -129,10 +146,11 @@ fn patrols(r: &mut Run, g: &mut Generator) -> Result<()> {
         let ev = recovery::said(r, "sweep", front).i("streets", done[0]).i("houses", done[1]);
         r.log(ev.i("volunteers", with as i64).i("left", left));
     }
-    if clear {
-        go_on(r, front, with);
+    if !clear {
+        return Ok(None);
     }
-    Ok(())
+    go_on(r, front, with);
+    Ok(Some((done[0] + done[1]) as usize))
 }
 
 /// The streets here are clear: on to the nearest town that is not theirs yet.
