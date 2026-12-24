@@ -11,20 +11,21 @@ const FPS := 30
 const FASTEST := 45.0
 
 ## Name: what is at the middle, m on the screen's height, pace, seconds, what else happens.
-## The first four are of one place and one moment. `at` is the tick each begins with.
+## The first four are of one place and one moment. `at` is the tick each begins with. `who` is somebody
+## known to be on foot all the while (the run is the same each time).
 const FILMS := {
 	"01-speed-4x": {at = 468, look = "street", ppm = 40.0, pace = 0, lasts = 30},
 	"02-speed-12x": {at = 468, look = "street", ppm = 40.0, pace = 1, lasts = 30},
 	"03-speed-60x": {at = 468, look = "street", ppm = 40.0, pace = 2, lasts = 30},
 	"04-speed-fastest": {at = 468, look = "street", ppm = 40.0, pace = 5, lasts = 30},
-	"05-follow-civilian": {at = 456, look = "p0", ppm = 26.0, pace = 2, lasts = 45, follow = 0, portrait = true},
+	"05-follow-civilian": {at = 190, look = "t0", ppm = 26.0, pace = 2, lasts = 45, follow = 0, who = 3664, portrait = true},
 	"06-follow-undead": {at = 456, look = "z0", ppm = 26.0, pace = 2, lasts = 45, follow = 1, portrait = true},
-	"07-dense-outbreak": {at = 750, look = "street", ppm = 14.0, pace = 2, lasts = 45},
+	"07-dense-outbreak": {at = 488, look = "z0", ppm = 16.0, pace = 2, lasts = 45},
 	"08-vehicles": {at = 200, look = "t0", ppm = 9.0, pace = 1, lasts = 30, drives = true},
 	"09-zoom": {at = 488, look = "z0", ppm = 26.0, pace = 2, lasts = 30, zoom = true, portrait = true},
-	"10-day-to-night": {at = 490, look = "t0", ppm = 7.0, pace = 3, lasts = 45, portrait = true},
-	"11-late-outbreak": {at = 4214, look = "street", ppm = 14.0, pace = 2, lasts = 45, portrait = true},
-	"12-turning": {at = 2296, look = "t0", ppm = 6.0, pace = 2, lasts = 30, turning = true},
+	"10-day-to-night": {at = 546, look = "shops", ppm = 7.0, pace = 3, lasts = 45, portrait = true},
+	"11-late-outbreak": {at = 4214, look = "outskirts", ppm = 14.0, pace = 2, lasts = 45, portrait = true},
+	"12-turning": {at = 500, look = "shops", ppm = 7.0, pace = 2, lasts = 30, turning = true},
 }
 
 var _dir := ""
@@ -99,8 +100,13 @@ func _film(name_: String, f: Dictionary) -> void:
 	var who := -1
 	if f.look.begins_with("t"):
 		place = main.world.towns[0].at
+	elif f.look == "shops": # (the pharmacy in Kerens and its neighbors, from the front)
+		place = main._where(3, main.sim.stage_buildings(6)[0])
+		rig.turn(2, true)
 	elif f.look == "street":
 		place = _street()
+	elif f.look == "outskirts":
+		place = _street(1500.0)
 	else:
 		place = _thick(_outside(0 if f.look[0] == "p" else 1).values())
 	rig.go(place, f.ppm, true)
@@ -112,7 +118,7 @@ func _film(name_: String, f: Dictionary) -> void:
 	await _there()
 	if f.has("follow"):
 		_play()
-		who = await _walker(f.follow)
+		who = f.who if f.has("who") else await _walker(f.follow)
 		main.show_one(f.follow, who)
 		rig.go(main._where(f.follow, who), f.ppm, true)
 	if f.get("drives", false):
@@ -222,10 +228,10 @@ func _thick(all: Array) -> Vector2:
 	return best
 
 
-## The same, of all who are in the streets of a town.
-func _street() -> Vector2:
+## The same, of all who are in the streets of a town, or `near` m from its middle.
+func _street(near := 260.0) -> Vector2:
 	var in_town := func(at: Vector2) -> bool:
-		return main.world.towns.any(func(t: Dictionary) -> bool: return t.at.distance_to(at) < 260.0)
+		return main.world.towns.any(func(t: Dictionary) -> bool: return t.at.distance_to(at) < near)
 	return _thick((_outside(0).values() + _outside(1).values()).filter(in_town))
 
 
