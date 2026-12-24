@@ -16,7 +16,7 @@ At kickoff, copy the relevant row below into the implementation prompt, together
 | **3E · Android app in Godot** | Can the phone preserve the story across interruptions? | Built: map, cards, saves, pause and restart, checked on a desktop. Still open: [the test on a phone](engine-phase3-e.md#the-phone-test). |
 | **3F · Visual world and mobile performance** | Can I follow a family from county to room and back without losing my bearings? | Show a continuous trip on the phone, revisit the block after events and measure the cost. See the four reviews below. |
 | **3G · Behavioral realism and physical interactions** | Does the encounter still make sense when watched closely? | Trace a pursuit through a bottleneck and a household evacuation. Compare the event sequence, visible motion, cost and resumed result. |
-| **4 · Narrative and observation** | Can I explain what happened to this family and their town? | Give a player the observer controls with totals and settings hidden. Ask who separated, why, what remains unknown and whether the town is recovering. |
+| **4 · Narrative and observation** | Can I explain what happened to this family and their town? | Start a preset or custom run, then observe with totals and settings hidden. Ask who separated, why, what remains unknown and whether the town is recovering. |
 | **5 · Audiovisual atmosphere** | Can I sense a change before reading a report? | Compare the same street during ordinary life, danger and partial recovery, by day and night, with sound on and off. |
 | **6 · Customization and replayability** | Do choices create different pressures while leaving room for surprises? | Replay a preset across seeds, then change one setting on a shared seed. Ask what the player expected and what actually happened. |
 | **7 · Scaling and platforms** | What county and session length can each device sustain? | Report sustained speed, heat, battery, memory and save reliability by device and population. |
@@ -42,6 +42,10 @@ Opening a roof, moving the camera or following a person must leave the outcome u
 - **Physical consequences.** Connect doors, windows, barricades, vehicles, collisions and blocked exits to actual routes and evacuation choices. Trace infection, collapse and reanimation in order. Prioritize interactions that change a decision or outcome.
 - **Timing.** Test short, ordered actions during combat and emergencies within the current coarse simulation steps. Keep quiet actors cheap to update. Compare cost and believable action sequences before changing the global tick rate. Preserve deterministic ordering, save/resume and identical outcomes off camera.
 
+**Configurable outbreak rules.** Build on the transmission settings requested in [PR #39](https://github.com/pres1017/zombieSimulator/pull/39). Default to 100% for bites and 25% for scratches. Apply the configured chances to both survivable and fatal wounds. Crushing only reanimates someone already infected. Never reroll a prior scratch. Test 0% and 100% overrides across strains.
+
+Resolve presets, strain variation and explicit player choices before the first tick. Player overrides win. Keep durability, variant availability and per-variant frequencies configurable independently of transmission, societal response and graphics. Save the seed, engine version and complete resolved settings with a schema version. Verify that loading a save preserves the rules even if preset defaults change.
+
 At review, replay one incident at normal speed, accelerated and across a save. Explain the cause of each consequential action from the record. Carry unresolved presentation issues into Phase 4.
 
 ## From observation to release
@@ -50,13 +54,28 @@ At review, replay one incident at normal speed, accelerated and across a save. E
 
 Connect individual histories, relationships, motivations, injuries, infection, last known locations and reunions into a household timeline. Revisit the Dawsons from 3E. Show the moment people parted and the evidence for their choices. Link household events to service failures, evacuations, collapse and recovery in a community history. Give players a cinematic observer with manual control, bookmarks for people and places, configurable alerts, timelines, comparisons and summaries. Keep live accounts free of future knowledge.
 
+#### New simulation
+
+- Start with location and a severity preset (Contained, Hard-won, Severe or Catastrophic). Explain the likely pressures while leaving the outcome open. Allow a quick start with defaults.
+- Under **Customize infection**, expose bite chance, scratch chance, zombie durability and a master switch for variants. When enabled, let players choose each variant and its frequency. Show the remainder as standard zombies. Reject negative shares or totals over 100%. With variants off, all zombies are standard. Mark edited presets as Custom and offer a reset.
+- Generate a fresh random seed for every new run, including runs using a saved preset. Keep the seed field collapsed under **Advanced options** unless opened. Allow an explicit seed for comparisons and show the actual seed in run details for copying. Resuming a save keeps its seed.
+
+At review, start twice with the same preset and check that seeds differ. Replay a saved configuration and seed on the same engine version, then change one rule and verify it in the event record.
+
 ### Phase 5 · Audiovisual atmosphere
 
 Add environmental animation, spatial sound and neighborhood changes driven by local events. Offer an ordinary day before infection so players can learn familiar routines. Let quiet returns, missing neighbors and continuing damage coexist. Include reduced gore and readable visual equivalents for important sounds.
 
 ### Phase 6 · Customization and replayability
 
-Offer scenario presets and pre-run controls starting with infection severity and regional spread. Explain likely effects without predicting the ending. Let players choose what to follow, how often to receive updates and how the camera responds. Support repeatable comparisons with saved settings and seeds.
+Expand Phase 4 setup with named presets that players can save, export and import. Share the seed separately for exact replay on a compatible engine. Explain incompatible versions and warn about costly combinations while allowing valid extreme scenarios.
+
+- **Infection and behavior.** Explore incubation and reanimation windows, immunity, reanimation after any death, movement, senses, decay and delayed variant emergence.
+- **Starting conditions.** Vary the number, location and regional spread of initial cases, their infection stage, start time and public awareness.
+- **Societal response.** Let players vary preparedness, emergency response, military intervention and infrastructure resilience independently of infection rules.
+- **Observation.** Let players save who to follow, update frequency and camera behavior separately from simulation settings.
+
+Compare one shared seed under two response policies with identical infection settings. Check that changing observation preferences alone leaves outcomes unchanged.
 
 ### Phase 7 · Scaling and platforms
 
