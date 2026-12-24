@@ -22,7 +22,7 @@ func _ready() -> void:
 	closeness = [0.0, 0.2, 0.8, 3.0, 9.0, 24.0]
 	super()
 	for a in OS.get_cmdline_user_args():
-		if a.begins_with("--scene=") or a.begins_with("--film="):
+		if a.begins_with("--scene=") or a.begins_with("--film=") or a.begins_with("--pan="):
 			_tool = load("res://proto/scripts/tools/%s.gd" % a.trim_prefix("--").get_slice("=", 0)).new()
 			_tool.main = self
 			add_child(_tool)

@@ -312,15 +312,16 @@ func settled() -> bool:
 
 func _squares() -> void:
 	var z := rig.zoom.x
+	var lacking := PackedInt32Array()
 	for near: bool in [false, true]:
 		var have: Dictionary = _near if near else _far
 		var from := NEAR_FROM if near else FAR_FROM
-		if z < from * 0.8 or (not near and z > NEAR_FROM * 1.6 and _finer):
-			continue
-		var want := _wanted(near, 1.15)
+		# (a closeness at which these are not shown wants none, but still lets go of those left over)
+		var used := z >= from * 0.8 and (near or z <= NEAR_FROM * 1.6 or not _finer)
+		var want: Array[Vector2i] = _wanted(near, 1.15) if used else ([] as Array[Vector2i])
 		for k in want:
 			if not have.has(k):
-				sim.stage_want(k.x, k.y, near)
+				lacking.append_array([k.x, k.y, 1 if near else 0])
 		var most := KEEP_NEAR if near else KEEP_FAR
 		if have.size() > maxi(most, want.size() + 8):
 			var side := sim.stage_square(near)
@@ -333,6 +334,7 @@ func _squares() -> void:
 					have[k].queue_free()
 					have.erase(k)
 					sim.stage_drop(k.x, k.y, near)
+	sim.stage_want(lacking)
 	# one or two a frame: each has to go to the graphics card
 	for n in 2:
 		var d := sim.stage_got()

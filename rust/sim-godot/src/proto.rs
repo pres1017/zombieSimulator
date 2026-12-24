@@ -167,10 +167,19 @@ impl SimHost {
         if near { Grain::Near } else { Grain::Far }.size().into()
     }
 
-    /// Ask for a square of the county.
+    /// The squares that the screen lacks, the most wanted first, in place of those said before:
+    /// three numbers each, across, up, and 1 for a fine one.
     #[func]
-    fn stage_want(&mut self, i: i64, j: i64, near: bool) {
-        self.stage.iter_mut().for_each(|s| s.loader.want(key(i, j, near)));
+    fn stage_want(&mut self, squares: PackedInt32Array) {
+        let Some(s) = &mut self.stage else { return };
+        let keys: Vec<Key> = squares
+            .as_slice()
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|q| key(q[0].into(), q[1].into(), q[2] != 0))
+            .collect();
+        s.loader.want(&keys);
     }
 
     /// A square that is ready, or an empty dictionary.
@@ -204,7 +213,7 @@ impl SimHost {
     #[func]
     fn stage_made(&self) -> Vector4 {
         self.stage.as_ref().map_or(Vector4::ZERO, |s| {
-            Vector4::new(s.loader.waiting.len() as f32, s.made.2 as f32, s.made.0, s.made.1 / s.made.2.max(1) as f32)
+            Vector4::new(s.loader.waiting() as f32, s.made.2 as f32, s.made.0, s.made.1 / s.made.2.max(1) as f32)
         })
     }
 

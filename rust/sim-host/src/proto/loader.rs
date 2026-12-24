@@ -1,49 +1,96 @@
-//! Squares of the county, made on a thread of their own: the screen asks for those it is about to
-//! need, and takes them when they are there.
+//! Squares of the county, made on a thread of their own. Each frame the screen says which squares it
+//! lacks, nearest first, and that takes the place of what it said before: whoever flies over ten
+//! towns leaves no work behind for places nobody looks at any more.
 
 use std::collections::HashSet;
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::mpsc::{sync_channel, Receiver};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use super::chunk::{make, Chunk, Key};
 use super::land::Land;
 use crate::map::Map;
 
+/// Squares made and not taken yet: past these the thread waits.
+const READY: usize = 3;
+
+#[derive(Default)]
+struct Wish {
+    /// The first to be made is last.
+    list: Vec<Key>,
+    /// Being made, or made and not taken yet.
+    out: HashSet<Key>,
+    over: bool,
+}
+
 /// The thread that makes squares. It ends when this is let go of.
 pub struct Loader {
-    ask: Sender<Key>,
+    wish: Arc<(Mutex<Wish>, Condvar)>,
     done: Receiver<(Key, Chunk, f32)>,
-    /// Asked for and not taken yet.
-    pub waiting: HashSet<Key>,
+    wanted: HashSet<Key>,
+    /// Made, and by then wanted no longer.
+    pub in_vain: u32,
 }
 
 impl Loader {
     pub fn new(map: Arc<Map>, land: Arc<Land>) -> Loader {
-        let (ask, asked) = channel::<Key>();
-        let (tell, done) = channel();
-        let work = move || {
-            for k in asked {
-                let t = std::time::Instant::now();
-                let c = make(&map, &land, &map.floors, k);
-                if tell.send((k, c, t.elapsed().as_secs_f32() * 1e3)).is_err() {
+        let wish = Arc::new((Mutex::new(Wish::default()), Condvar::new()));
+        let (tell, done) = sync_channel(READY);
+        let asked = wish.clone();
+        let work = move || loop {
+            let (lock, bell) = &*asked;
+            let mut w = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let k = loop {
+                if w.over {
                     return;
                 }
+                if let Some(k) = w.list.pop() {
+                    break k;
+                }
+                w = bell.wait(w).unwrap_or_else(PoisonError::into_inner);
+            };
+            w.out.insert(k);
+            drop(w);
+            let t = std::time::Instant::now();
+            let c = make(&map, &land, &map.floors, k);
+            if tell.send((k, c, t.elapsed().as_secs_f32() * 1e3)).is_err() {
+                return;
             }
         };
         let _ = std::thread::Builder::new().name("squares".into()).spawn(work);
-        Loader { ask, done, waiting: HashSet::new() }
+        Loader { wish, done, wanted: HashSet::new(), in_vain: 0 }
     }
 
-    pub fn want(&mut self, k: Key) {
-        if self.waiting.insert(k) {
-            let _ = self.ask.send(k);
+    /// The squares that are lacking now, the most wanted first. All asked for before is forgotten.
+    pub fn want(&mut self, keys: &[Key]) {
+        self.wanted = keys.iter().copied().collect();
+        let (lock, bell) = &*self.wish;
+        let mut w = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        w.list = keys.iter().rev().filter(|k| !w.out.contains(k)).copied().collect();
+        drop(w);
+        bell.notify_one();
+    }
+
+    /// One that is ready and still wanted, and how long it took, ms.
+    pub fn take(&mut self) -> Option<(Key, Chunk, f32)> {
+        loop {
+            let got = self.done.try_recv().ok()?;
+            self.wish.0.lock().unwrap_or_else(PoisonError::into_inner).out.remove(&got.0);
+            if self.wanted.remove(&got.0) {
+                return Some(got);
+            }
+            self.in_vain += 1;
         }
     }
 
-    /// One that is ready, and how long it took, ms.
-    pub fn take(&mut self) -> Option<(Key, Chunk, f32)> {
-        let got = self.done.try_recv().ok()?;
-        self.waiting.remove(&got.0);
-        Some(got)
+    /// How many are wanted and not there.
+    pub fn waiting(&self) -> usize {
+        self.wanted.len()
+    }
+}
+
+impl Drop for Loader {
+    fn drop(&mut self) {
+        self.wish.0.lock().unwrap_or_else(PoisonError::into_inner).over = true;
+        self.wish.1.notify_one();
     }
 }
