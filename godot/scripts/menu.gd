@@ -87,6 +87,7 @@ func first(note := "") -> void:
 	_box.add_child(Look.button("Saved simulations", saved))
 	if in_play:
 		_box.add_child(Look.button("Developer", func() -> void: developer.emit()))
+	_box.add_child(Look.label("Version " + ProjectSettings.get_setting("application/config/version"), 13, Look.FAINT))
 
 
 func choose() -> void:

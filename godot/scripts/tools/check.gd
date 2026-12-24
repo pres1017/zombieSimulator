@@ -162,6 +162,9 @@ func _comings_and_goings() -> void:
 	hold("the menu offers to go on", main.menu.visible and main.menu.in_play)
 	hold("and says which run it is", main.get_tree().root.find_children("*", "Label", true, false).any(
 			func(l: Label) -> bool: return l.text == main.menu.run_name and l.text.ends_with("seed 3") and l.is_visible_in_tree()), main.menu.run_name)
+	var version: String = ProjectSettings.get_setting("application/config/version")
+	hold("and which version of the app", main.get_tree().root.find_children("*", "Label", true, false).any(
+			func(l: Label) -> bool: return l.text == "Version " + version and l.is_visible_in_tree()), version)
 	# back by the save, with its past
 	var who: Dictionary = (await ask({"do": "building", "id": 9}))
 	var tick: int = JSON.parse_string(main.sim.status()).tick
