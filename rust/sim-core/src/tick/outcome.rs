@@ -446,7 +446,7 @@ pub(crate) enum Wound {
     Bitten,
     /// Nails: they rise as often as a scratch carries it.
     Scratched,
-    /// A brute's grip: neither (`infection.reanimate_prob`, which the strain moves).
+    /// A brute's grip, which carries nothing: they rise only if they were infected already.
     Crushed,
 }
 
@@ -575,7 +575,9 @@ fn die(
                 && match how {
                     Some(Wound::Bitten) => true,
                     Some(Wound::Scratched) => super::encounter::scratch_carries(r, g)?,
-                    Some(Wound::Crushed) | None => g.random() < r.cfg.f("infection.reanimate_prob")?,
+                    Some(Wound::Crushed) => false,
+                    // (killed by them, but nothing says how)
+                    None => g.random() < r.cfg.f("infection.reanimate_prob")?,
                 };
         if rises {
             let (lo, hi) = r.cfg.pair("infection.reanimate_delay_min")?;

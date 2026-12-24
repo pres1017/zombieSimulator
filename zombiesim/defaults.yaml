@@ -306,13 +306,13 @@ watch:
 watch_turn: {enabled: true, p_rules: 0.75, p_danger: 0.4, kin_mult: 0.6, out_m: 20}
 
 # (The Rust engine: every bite carries it and a scratch one time in four, infection.scratch_carries, whatever
-# the strain; bite_infect_prob and scratch_infect_prob are the Python engine's.)
+# the strain, a wound that kills included, and a brute's crushing carries nothing; bite_infect_prob and scratch_infect_prob are the Python engine's.)
 infection:
   timer_median_min: 170
   timer_sigma: 0.75
   timer_min_min: 15
   timer_max_min: 1080
-  reanimate_prob: 0.75          # killed outright by zombies -> rises again (Rust engine: only if a brute crushed them)
+  reanimate_prob: 0.75          # killed outright by zombies -> rises again (the Rust engine goes by the wound: see above)
   reanimate_delay_min: [10, 60]
   patient_zero_timer_min: 15
   bite_infect_prob: 0.99        # a bite that doesn't carry it: hurt, terrified, and fine
