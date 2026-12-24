@@ -249,7 +249,7 @@ func _measuring() -> void:
 		hold("told of in a few lines, not over the whole screen", main.hud._notice_box.size.y < 120.0, main.hud._notice_box.size)
 		hold("and is an ordinary run again", (await _save_works()) == "")
 	var out: Variant = JSON.parse_string(FileAccess.get_file_as_string("user://bench.json"))
-	hold("it found something", out is Dictionary and out.stages.size() == 8)
+	hold("it found something", out is Dictionary and out.stages.size() == main.closeness.size() * 2)
 
 
 func _save_works() -> String:

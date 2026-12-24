@@ -32,6 +32,11 @@ func start(size: Vector2) -> void:
 	overview(true)
 
 
+## The closest it goes, pixels to the meter.
+func closest() -> float:
+	return CLOSEST
+
+
 func widest() -> float:
 	var v := get_viewport_rect().size
 	return minf(v.x / _county.size.x, v.y / _county.size.y) * 0.95
@@ -44,7 +49,7 @@ func overview(at_once := false) -> void:
 
 ## Look at a place this closely (pixels to the meter).
 func go(place: Vector2, ppm: float, at_once := false) -> void:
-	_goal = clampf(ppm, widest() * 0.8, CLOSEST)
+	_goal = clampf(ppm, widest() * 0.8, closest())
 	_pivot = Vector2.INF
 	position = place + (lean / _goal if ppm > widest() else Vector2.ZERO)
 	if at_once:
@@ -101,7 +106,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			if e.pressed:
 				var by := 1.25 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 0.8
-				_goal = clampf(_goal * by, widest() * 0.8, CLOSEST)
+				_goal = clampf(_goal * by, widest() * 0.8, closest())
 				_pivot = Vector2.INF if follow.is_valid() else e.position
 		elif e.button_index == MOUSE_BUTTON_LEFT:
 			_press(e.position, e.pressed)
@@ -131,7 +136,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			var from: Vector2 = _fingers[e.index]
 			var by: float = maxf(e.position.distance_to(other), 1.0) / maxf(from.distance_to(other), 1.0)
 			_pivot = (e.position + other) / 2
-			_goal = clampf(zoom.x * by, widest() * 0.8, CLOSEST)
+			_goal = clampf(zoom.x * by, widest() * 0.8, closest())
 			_zoom_to(_goal)
 			_pan(e.relative / 2)
 		_fingers[e.index] = e.position

@@ -24,6 +24,9 @@ var hud: Hud
 var menu: Menu
 var playing := false
 var speed := 1
+var speeds: Array = SPEEDS
+## Where tools/bench.gd measures: pixels to the meter, 0 for the whole county.
+var closeness: Array[float] = [0.0, 0.2, 0.8, 3.0]
 ## What finding out what is in view and handing it over took, for the last frame.
 var draw_us := 0
 ## The run is only being tried out (tools/bench.gd): the player's keys wait.
@@ -73,9 +76,13 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		for t: String in ["tour", "bench", "check", "memory", "story"]:
 			if a.trim_prefix("--").get_slice("=", 0) == t:
-				_tool = load("res://scripts/tools/%s.gd" % t).new()
+				_tool = load(tool_script(t)).new()
 				_tool.main = self
 				add_child(_tool)
+
+
+func tool_script(name_: String) -> String:
+	return "res://scripts/tools/%s.gd" % name_
 
 
 static func arg(name_: String, other := "") -> String:
@@ -134,6 +141,23 @@ func leave() -> void:
 	menu.in_play = false
 
 
+# What the screen is made of. The Phase 3F prototype (proto/) puts others in their place.
+func make_world() -> World:
+	return World.new(sim)
+
+
+func make_rig() -> Rig:
+	return Rig.new()
+
+
+func make_names() -> Names:
+	return Names.new()
+
+
+func make_hud() -> Hud:
+	return Hud.new(sim)
+
+
 func _arrive() -> void:
 	if not _about.is_empty():
 		var f := FileAccess.open(run_dir.path_join("about.json"), FileAccess.WRITE)
@@ -144,24 +168,24 @@ func _arrive() -> void:
 	var about: Variant = JSON.parse_string(FileAccess.get_file_as_string(run_dir.path_join("about.json")))
 	menu.run_name = about.get("name", "") if about is Dictionary else ""
 	device.run = menu.run_name
-	world = World.new(sim)
+	world = make_world()
 	add_child(world)
-	rig = Rig.new()
+	rig = make_rig()
 	add_child(rig)
 	rig.make_current()
 	rig.start(world.size)
-	_names = Names.new()
+	_names = make_names()
 	_names.world = world
 	_names.rig = rig
 	_maps.add_child(_names)
-	hud = Hud.new(sim)
+	hud = make_hud()
 	_ui.add_child(hud)
 	_ui.move_child(hud, 0)
 	rig.tapped.connect(_tapped)
 	rig.held.connect(func() -> void: hud.card.set_following(false))
 	hud.menu.connect(to_menu)
 	hud.play_pressed.connect(func() -> void: set_playing(not playing))
-	hud.speed_pressed.connect(func() -> void: set_speed((speed + 1) % SPEEDS.size()))
+	hud.speed_pressed.connect(func() -> void: set_speed((speed + 1) % speeds.size()))
 	hud.save_pressed.connect(func() -> void:
 		_saving = sim.save(Hud.clock(sim.minute()))
 		hud.notice("Saving…", INF))
@@ -201,10 +225,10 @@ func _arrive() -> void:
 func set_playing(on: bool) -> void:
 	playing = on
 	if on:
-		sim.play(SPEEDS[speed][0])
+		sim.play(speeds[speed][0])
 	else:
 		sim.pause()
-	hud.set_playing(on, SPEEDS[speed][1])
+	hud.set_playing(on, speeds[speed][1])
 
 
 func set_speed(k: int) -> void:
@@ -319,6 +343,11 @@ func _process(delta: float) -> void:
 		redraw()
 
 
+## How many of each were drawn last, for tools/bench.gd.
+func drawn() -> Array:
+	return Array(sim.drawn())
+
+
 func redraw() -> void:
 	var t := Time.get_ticks_usec()
 	world.show_view(rig.view(), rig.ppm(), _share)
@@ -331,8 +360,8 @@ func _renew() -> void:
 	# as long as ticks take to come, so long the last one takes to be shown
 	if playing:
 		_between = clampf(lerpf(_between, _arrived, 0.3), 0.02, 4.0)
-		if SPEEDS[speed][0] > 0.0:
-			_between = maxf(_between, 1.0 / SPEEDS[speed][0])
+		if speeds[speed][0] > 0.0:
+			_between = maxf(_between, 1.0 / speeds[speed][0])
 	_arrived = 0.0
 	_stale = true
 	world.renew()
@@ -364,7 +393,7 @@ func _notification(what: int) -> void:
 		NOTIFICATION_APPLICATION_RESUMED:
 			if rig != null:
 				rig.let_go()
-				hud.set_playing(false, SPEEDS[speed][1])
+				hud.set_playing(false, speeds[speed][1])
 				_stale = true
 				device.forget()
 				device.skip()
@@ -394,7 +423,7 @@ func _tell_buttons() -> void:
 	for b: Button in get_tree().root.find_children("*", "Button", true, false):
 		if b.is_visible_in_tree() and not (menu.visible and hud != null and hud.is_ancestor_of(b)):
 			var at := b.get_global_rect().get_center() * k
-			print("ZOMSIM button %d %d %s" % [at.x, at.y, b.text])
+			print("ZOMSIM button %d %d %s" % [at.x, at.y, b.text if b.text != "" else b.tooltip_text])
 	print("ZOMSIM tick ", sim.tick(), " ", status.get("phase", "none"), " drawn ", sim.drawn(),
 			" card ", hud.card.kind if hud != null else -1, " at ", rig.position.round() if rig != null else Vector2.ZERO)
 
