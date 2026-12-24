@@ -2,14 +2,12 @@ class_name Menu
 extends Control
 ## The first screen: go on, begin anew, or open an older save.
 
-signal begin(county: String, severity: int, seed_value: int)
+signal begin(county: String, severity: String, seed_value: int)
 signal open(dir: String, save: int)
 signal resume
 signal developer
 
 const RUNS := "user://runs"
-## What is called what, and how the strain differs from the ordinary (strain.virulence).
-const SEVERITIES: Array = [["Contained", -2], ["Hard-won", -1], ["Severe", 0], ["Catastrophic", 2]]
 
 var sim: SimHost
 ## A run is open behind the menu.
@@ -102,12 +100,17 @@ func choose() -> void:
 	var tell := func(k: int) -> void: about.text = all[k][2]
 	county.item_selected.connect(tell)
 	var how := OptionButton.new()
-	for s: Array in SEVERITIES:
-		how.add_item(s[0])
-	how.select(1)
+	var bad := Look.label("", 13, Look.FAINT)
+	bad.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var outbreaks := sim.severities()
+	for s: PackedStringArray in outbreaks:
+		how.add_item(s[1])
+	var warn := func(k: int) -> void: bad.text = outbreaks[k][2]
+	how.item_selected.connect(warn)
 	county.select(last_choice.get("county", 0))
 	tell.call(county.selected)
 	how.select(last_choice.get("how", 1))
+	warn.call(how.selected)
 	var number := LineEdit.new()
 	number.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
 	number.text = str(randi() % 9999 + 1)
@@ -119,6 +122,7 @@ func choose() -> void:
 	_box.add_child(about)
 	_box.add_child(Look.label("The outbreak", 13, Look.FAINT))
 	_box.add_child(how)
+	_box.add_child(bad)
 	_box.add_child(Look.label("Seed: the same number tells the same story", 13, Look.FAINT))
 	var row := HBoxContainer.new()
 	row.add_child(number)
@@ -126,7 +130,7 @@ func choose() -> void:
 	_box.add_child(row)
 	_box.add_child(Look.button("Begin", func() -> void:
 		last_choice = {"county": county.selected, "how": how.selected}
-		begin.emit(all[county.selected][0], SEVERITIES[how.selected][1], maxi(0, number.text.to_int()))))
+		begin.emit(all[county.selected][0], outbreaks[how.selected][0], maxi(0, number.text.to_int()))))
 	_box.add_child(Look.button("Back", first))
 
 

@@ -8,7 +8,7 @@ The core writes a log; a story miner and a map viewer only read it.
 
 See the [product roadmap](docs/product-roadmap.md) for design priorities and review checkpoints across the Rust port and mobile playtesting.
 
-**The app** (Godot, desktop and Android) plays the Rust engine on a map: [how to build and test it](docs/engine-phase3-e.md).
+**The app** (Godot, desktop and Android) plays the Rust engine on a map: [how to build and test it](docs/engine-phase3-e.md). [What each severity means](docs/outbreak-severity.md) and how a county comes back.
 
 ```
                  config + seed

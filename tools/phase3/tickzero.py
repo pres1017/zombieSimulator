@@ -721,8 +721,9 @@ def inventory_preamble(path=INVENTORY) -> str:
 # while still that alias (export_state.ALIAS_UNTIL_RECOUNT). check_previous (run by
 # gen_rust_state.py) proves each hash is this inventory changed back. Any other hash is refused, and
 # files are always written with the current hash.
+_MET_ADDED = ("sim.met", "sim.met_tick", "sim.recovery.front")
 _D1R_ADDED = ("sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks",
-              "sim.recovery.did", "sim.recovery.base", "sim.recovery.open")
+              "sim.recovery.did", "sim.recovery.base", "sim.recovery.open") + _MET_ADDED
 _C5R_ADDED = ("sim.bare", "sim.intents.stops") + _D1R_ADDED
 _C54B_ADDED = ("sim.social.stocked", "sim.mood.rejoined") + _C5R_ADDED
 _C54_ADDED = ("sim._last_call", "sim._unanswered", "sim.social._silent", "sim.social.raid_loads") + _C54B_ADDED
@@ -759,6 +760,8 @@ PREVIOUS_HASHES: dict[str, dict] = {
     "dff2303c16c961654f072e2bd97e2323f00bee4f4e34ff456a6582ace8abc746": {"added": _C5R_ADDED, "aliased": {}},
     # C5 to the Phase D audit (PRs #27-#31), before the return to ordinary life (native only)
     "969e6cc8359756f363704c14376727067a919510c189e38a0822af00c39c6709": {"added": _D1R_ADDED, "aliased": {}},
+    # 3D.1 to 3E (PRs #32-#35), before experience from encounters and the Guard coming in (native only)
+    "7de33a6bdad98332bd7306450b2d0049011e86186190496952c2f6afbe3bf673": {"added": _MET_ADDED, "aliased": {}},
 }
 
 

@@ -1092,6 +1092,19 @@ fn a_family_group(r: &Run) -> Group {
         .expect("a family group")
 }
 
+/// A family group as the engine makes one: they gather when the dead are at the door.
+fn a_family() -> Group {
+    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=21"]);
+    for &p in &at_home_adults(&snap, 100) {
+        let b = snap.sim.H.b.data[p] as usize;
+        let (x, y) = (snap.sim.world.b.x.data[b], snap.sim.world.b.y.data[b]);
+        spawn(&mut snap, x + 25.0, y, -1, 0);
+    }
+    let mut r = attached(snap, &native);
+    run_checked(&mut r, 2);
+    a_group(&r)
+}
+
 /// Raids and enclaves: a raid leader on the road keeps going while the dead are not on them;
 /// an enclave's leader away from it heads back to their people; a member who tells the group
 /// about a bite is either locked away or sent off, and their group knows.
@@ -1299,7 +1312,24 @@ fn a_food_run() {
 /// not walk out on the child because it isn't theirs.
 #[test]
 fn a_sitter_takes_the_child_along() {
-    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=15", "mind.enabled=false"]);
+    sitters_go_out(false);
+}
+
+/// Nor when the sitter's whole family is there and leaves together: each of them could have minded
+/// the child, and none of them stays to. (A family once drove off to another county from beside a
+/// sleeping two-year-old.)
+#[test]
+fn a_sitters_family_takes_the_child_along() {
+    sitters_go_out(true);
+}
+
+fn sitters_go_out(family: bool) {
+    let (snap, native) = start_with(&[
+        "run.start_day_of_week=0",
+        "run.start_hour=15",
+        "mind.enabled=false",
+        "humans.food_run_alone=false", // (nobody goes for the others: whoever goes, all go)
+    ]);
     let mut r = attached(snap, &native);
     let mut asked = std::collections::BTreeSet::new();
     for _ in 0..36 {
@@ -1326,7 +1356,8 @@ fn a_sitter_takes_the_child_along() {
             if p != k && h.hh.data[p] == h.hh.data[k] {
                 h.mobile.data[p] = false; // (whoever of them gets home this minute is laid up)
             }
-            let to = if p == a || p == k {
+            let theirs = family && h.hh.data[p] == h.hh.data[a] && h.alive.data[p];
+            let to = if p == a || p == k || theirs {
                 b
             } else if h.b.data[p] == b {
                 other
@@ -1339,24 +1370,47 @@ fn a_sitter_takes_the_child_along() {
         }
         pairs.push((a, k, b));
     }
+    let any = a_family(); // (to fill in)
     for &(a, k, b) in &pairs {
-        for p in [a, k] {
+        let theirs = h.hh_members[h.hh.data[a] as usize].iter().map(|&p| p as usize);
+        let with: Vec<usize> = theirs.filter(|&p| p != a && h.b.data[p] == b).collect();
+        for p in [a, k].into_iter().chain(with.iter().copied()) {
             (h.aware.data[p], h.asleep.data[p]) = (true, false);
             (h.food.data[p], h.hunger.data[p]) = (0.0, 1.5);
             h.next_decide.data[p] = 1_000_000;
         }
         h.decide_now.data[a] = true;
+        if family {
+            // the others look to the sitter, and go where the sitter goes
+            let gid = snap.sim.social.next_gid;
+            snap.sim.social.next_gid += 1;
+            let mut g = any.clone();
+            (g.gid, g.kind, g.leader, g.base_b, g.name) = (gid, "family".into(), a as i64, i64::from(b), String::new());
+            g.members = with.iter().chain([&a]).map(|&p| p as i64).collect();
+            for &p in &g.members {
+                h.group.data[p as usize] = gid as i32;
+            }
+            for &p in &with {
+                h.action.data[p] = A_FOLLOW;
+            }
+            snap.sim.social.groups.0.push((gid, g));
+        }
         snap.sim.world.b.food.data[b as usize] = 0.0;
     }
     let mut r = attached(snap, &native);
     r.run_ticks(1, "decide").unwrap();
     let h = &r.sim().H;
-    let gone: Vec<_> = pairs.iter().filter(|x| h.b.data[x.0] != x.2).collect();
+    // (of a family: those who all went, more than one of them grown)
+    let all_went = |a: usize, b: i32| {
+        let theirs = || h.hh_members[h.hh.data[a] as usize].iter().map(|&p| p as usize);
+        theirs().all(|p| h.b.data[p] != b) && theirs().any(|p| p != a && h.age.data[p] >= 18)
+    };
+    let gone: Vec<_> = pairs.iter().filter(|&&(a, _, b)| h.b.data[a] != b && (!family || all_went(a, b))).collect();
     eprintln!("{} sitters, {} went out", pairs.len(), gone.len());
     assert!(!gone.is_empty());
     for &&(a, k, b) in &gone {
         assert_ne!(h.b.data[k], b, "{a} left {k}, {}, by themselves", h.age.data[k]);
-        assert_eq!(r.sim().actions.tow.data[k], a as i32);
+        assert!(h.hh.data[r.sim().actions.tow.data[k] as usize] == h.hh.data[a], "{k} went with somebody else");
     }
 }
 

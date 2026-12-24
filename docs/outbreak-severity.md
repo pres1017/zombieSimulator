@@ -1,0 +1,96 @@
+# How bad an outbreak is, and how a county comes back
+
+24 December 2026. Small county (Little Tallis, 10,000 people) and East Navarro (8,922).
+
+**Hard-won is now a surge and then a comeback, and Severe leaves few people.** Over eight seeds in each county, every Hard-won run ended with the undead gone and people back at work, and no Severe run ended at all. Preston's own run (East Navarro, Severe, seed 6096) has 612 people living on day 55, where it had 4,672 on day 53.
+
+## What was wrong
+
+Preston's East Navarro run on Severe (seed 6096) had 4,672 people living on day 53 and 296 undead. Two things held it there:
+
+- **Everybody became a veteran by the calendar.** `encounter.seasoned_k` cut each person's risk of a bite by the days since they had heard of the outbreak, down to about a quarter, whether or not they had ever met one of the dead.
+- **The name said little about the strain.** Each trait of a strain strayed so far from the chosen severity that a Severe seed could have a mild strain. His had a bite at two thirds of the usual strength.
+
+Hard-won did not do what it says either. It was a mild outbreak that died out by itself.
+
+## What was built
+
+**Experience comes from encounters** (`tick/encounter.rs`). Living through contact with the dead counts once, and contact within an hour of the last is the same encounter. The first few teach the most: after 15 encounters someone is bitten 2.5 times less often in the same situation, and never more than 4 times less. A child is as safe as the most practised grown-up beside them. Experience counts only for someone awake who knows the dead are there.
+
+**Outbreaks have names in the engine** (`init/severity.rs`, `zsim run --severity NAME`, and the app's menu, which now says what to expect):
+
+| Name | What the player is told | Strain, East Navarro and Navarro | Strain, Little Tallis |
+|---|---|---|---|
+| Contained | A bad week, put down before it spreads. | −1.5 | −2 |
+| Hard-won | It takes much of the county before the Guard comes in. Then those who are left take it back. | 0.5, with help from outside | −0.5, with help from outside |
+| Severe | No help comes. Most are lost, and the dead keep the county. | 0.5 | −0.25 |
+| Catastrophic | The county falls within weeks. | 2 | 1 |
+
+A strain still has a character of its own, but it strays a third as far from its name. Little Tallis needs milder strains because most of its people live in one town, where the same undead do far more harm.
+
+**The comeback** (`tick/comeback.rs`). Survivors alone clear hardly anything, so a surge followed by a recovery needed something new. In Hard-won the rest of the state holds. Ten days after the alert (`recovery.guard_day`) the Guard comes in by the evacuation road and takes the county back one town at a time, streets first, then house by house. Survivors in the towns it holds go out with it: grown-ups who are fit and steady, and who carry a gun or have lived through an encounter. The more of them there are, the faster it goes. If the state outside starts to fall apart, the Guard is called away. A county of more than 10,000 people gets a bigger Guard, which can clear several towns in a morning.
+
+**Life afterwards.** Two rules from the recovery work assumed most people had survived. Shops were never supplied again in a county that had lost over a third of its people, so no town reopened. Supplies from outside now have a floor after the all-clear. Towns the Guard holds reopen after two quiet days, not eight.
+
+**In the history:** `guard_in`, `sweep` (one for each town: what was put down there, and how many of its people went out), `town_retaken`, `guard_out`.
+
+**A fault found on the way.** A family minding a neighbour's child drove out of the county and left the two-year-old asleep in the house: each of them counted on the others to stay. They now take the child along.
+
+Every number is a setting (`encounter.lived_*`, `recovery.guard_*`, `recovery.relief_level`, `strain.trait_noise`). The engine revision is 4.
+
+## Results
+
+Living, dead and undead at the end, with seeds 1 to 7 and 6096 for the middle two and seeds 1 and 2 for the others. The rest left the county.
+
+| | Undead at most | Dead | Living | Undead at the end |
+|---|---|---|---|---|
+| East Navarro, Contained, day 25 | 13 to 29 | 63 to 107 | 8,230 to 8,297 | 0 |
+| East Navarro, Hard-won, day 36 to 45 | 855 to 2,709, day 15 to 18 | 3,052 to 5,440 | 2,999 to 5,231 | 0 |
+| East Navarro, Severe, day 55 | 2,130 to 4,026 | 6,785 to 8,047 | 157 to 848 | 2,130 to 4,012 |
+| East Navarro, Catastrophic, day 40 | 5,825 to 5,892 | 8,290 to 8,301 | 3 to 12 | 5,819 to 5,889 |
+| Little Tallis, Contained, day 25 | 20 to 49 | 90 to 258 | 8,742 to 8,939 | 0 |
+| Little Tallis, Hard-won, day 36 to 45 | 301 to 1,953, day 5 to 12 | 1,318 to 5,704 | 3,367 to 7,854 | 0 |
+| Little Tallis, Severe, day 55 | 1,177 to 3,435 | 5,745 to 8,757 | 177 to 2,304 | 1,142 to 2,836 |
+| Little Tallis, Catastrophic, day 40 | 5,573 to 5,782 | 9,031 to 9,071 | 5 to 12 | 5,573 to 5,782 |
+
+**Hard-won.** The Guard arrives on the morning of day 11. The all-clear comes between days 26 and 30 in East Navarro and days 15 and 20 in Little Tallis, and the last towns open two days later. In the 16 runs, 95 to 1,819 people went back to their jobs by the end. Little Tallis seed 2 is the mildest: 1,318 dead, and never more than 301 undead.
+
+**Severe.** It is the slow loss of a county: about half the people of East Navarro are still there on day 20, and most of the rest are lost by day 45. Little Tallis seed 3 is the outlier, with 2,304 living on day 55 and falling.
+
+**All of Navarro County** (57,200 people, Hard-won, seed 1) was run once. The first try stalled: a Guard meant for 10,000 people took one hamlet a day while Corsicana fell. That is why it now grows with the county. Replayed from day 10 with that change, the undead peak at 6,962 on day 13, Corsicana is clear on day 15 and the all-clear comes on day 26. 22,349 people are living on day 32 and 30,769 are dead, over half the county. By then 730 have gone back to work.
+
+## Correctness and determinism
+
+- A Hard-won run (Little Tallis, seed 1) killed without warning on the evening of day 11, the day the Guard came in, and resumed from its last save ends day 24 in exactly the state of one never interrupted.
+- New tests: experience (5), named outbreaks (2), the comeback (6, including stopping and resuming half way), and the family that took the child along.
+- Two older tests were made more exact. "Nobody small is left alone" no longer counts a child who has been bitten or is in a building with the dead. The app's reopening test looks for anything that happened before the stop, because the hospital's first event no longer fits on its card.
+- The state has three new optional fields. Older saves open.
+- The full Rust suite, clippy, the Python-side checks and the app's checks (desktop and Android emulator) pass.
+
+## Speed and memory
+
+East Navarro, seed 6096, 12 days, nothing else running, same strain in both:
+
+| | Before | After |
+|---|---|---|
+| Milliseconds a tick, day 3 / 7 / 12 | 29.3 / 24.5 / 23.9 | 29.2 / 27.0 / 25.1 |
+| Undead by day 12 | 432 | 1,373 |
+| Peak memory | 87 MiB | 88 MiB |
+
+There are three times as many undead for almost the same time. Navarro took 230 to 435 ms a tick, with a peak of 462 MiB. The phone has not been measured with this.
+
+## One household
+
+Hard-won, Little Tallis, seed 1: `zsim history DIR person 241`.
+
+**Maryann Gilbert-Anderson, 44, of Ashford**, her husband John and their five children leave home on the morning of day 1. She puts down three of the undead on the way, and Mikhail McGuire takes the family in at a farm north-east of town. At 06:00 on day 9 she and John go out with a clearing party. While they are gone the undead get into the farm. At 08:30 their daughter Erika phones: her brother Aleksey is dead. Five minutes later so is Erika. That afternoon Maryann puts down Mary Crook, one of the party, as she turns, and within the hour John has turned too. The party is out for 35 hours and puts down 17. Maryann gets back to the farm on day 10 and finds out about Erika, Margaret, Jace and Cherie.
+
+She breaks down the next morning and stays at the farm until day 16, when an infected wound sends her to town. By then the Guard and the people who joined it have cleared Ashford, and she gets there without trouble. Two groups take her in. She goes home on day 24, alone, and back to her job at the sheriff's office on day 28.
+
+## Risks and limits
+
+- **An older save carries on under the new rules.** Its people keep what they have lived through, estimated from the contact on record, but lose the calendar's protection, so an old run gets deadlier from there. It does not get the Guard.
+- **The same seed plays out differently than before.**
+- **Volunteers are counted, not moved.** They add to what a patrol gets done, but nobody in particular goes out and nobody is hurt doing it. A player who follows one of them will not see it.
+- **The strains were set by hand for two counties.** Navarro as a whole uses East Navarro's, and only Hard-won has been played there, once. A new county would need a look.
+- Whether someone freezes, and how fast they fight, still go by minutes of contact, as before.

@@ -3971,13 +3971,12 @@ fn followers_here(r: &Run, w: &World, i: usize) -> Vec<usize> {
                 out.push(m);
             }
         }
-        // and the children they are looking after for someone who isn't there
+        // and the children they are looking after for someone who isn't there, unless one of the
+        // household who stays will
         if h.b.data[i] >= 0 {
-            for m in super::routine::in_care_of(r, &w.people_in_now(r, h.b.data[i]), i) {
-                if !out.contains(&m) {
-                    out.push(m);
-                }
-            }
+            let mut staying = w.people_in_now(r, h.b.data[i]);
+            staying.retain(|q| !out.contains(q));
+            out.extend(super::routine::in_care_of(r, &staying, i));
         }
     }
     out

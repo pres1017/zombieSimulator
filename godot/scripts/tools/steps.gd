@@ -29,7 +29,7 @@ func until(what: Callable, seconds := 120.0) -> bool:
 	return true
 
 
-func begin(county: String, severity: int, seed_value: int, more := PackedStringArray()) -> bool:
+func begin(county: String, severity: String, seed_value: int, more := PackedStringArray()) -> bool:
 	main.begin(county, severity, seed_value, more)
 	return await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
 

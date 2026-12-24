@@ -67,21 +67,34 @@ impl SimHost {
         runs::COUNTIES.iter().map(|c| [c.0, c.1, c.2].iter().map(|s| GString::from(*s)).collect()).collect()
     }
 
+    /// The outbreaks one can ask for, mildest first: `[[key, name, about], ...]`.
+    #[func]
+    fn severities(&self) -> Array<PackedStringArray> {
+        let all = sim_host::severity::SEVERITIES.iter();
+        all.map(|s| [s.key, s.name, s.about].iter().map(|x| GString::from(*x)).collect()).collect()
+    }
+
     /// The runs under a folder, as JSON (`runs::list`).
     #[func]
     fn runs(&self, dir: String) -> String {
         runs::list(&PathBuf::from(dir)).to_string()
     }
 
-    /// Begin a new run in a new folder. `status` tells when it is there.
+    /// Begin a new run in a new folder: a county, an outbreak (`severities`), and settings over
+    /// both. `status` tells when it is there.
     #[func]
-    fn begin(&mut self, dir: String, root: String, county: String, sets: PackedStringArray) {
+    fn begin(&mut self, dir: String, root: String, county: String, severity: String, sets: PackedStringArray) {
         self.close();
+        let sets: Vec<String> = sets.as_slice().iter().map(ToString::to_string).collect();
+        let sets = sim_host::severity::with(&severity, &county, sets.clone()).unwrap_or_else(|why| {
+            godot_error!("{why}");
+            sets
+        });
         self.host = Some(Host::start(Setup::New {
             dir: dir.into(),
             root: root.into(),
             config: Some(format!("configs/{county}.yaml").into()),
-            sets: sets.as_slice().iter().map(ToString::to_string).collect(),
+            sets,
         }));
     }
 

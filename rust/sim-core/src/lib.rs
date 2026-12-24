@@ -30,6 +30,6 @@ pub mod tick;
 /// Bump when a change makes the same seed and config play out differently. A save says which
 /// engine wrote it, so a run carried on by another one is known not to be the run a fresh start
 /// would give (docs/engine-phase3-d.md).
-pub const ENGINE_REV: u32 = 3;
+pub const ENGINE_REV: u32 = 4;
 
 pub use error::Error;

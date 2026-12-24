@@ -2,7 +2,7 @@ extends Steps
 ## Measures drawing at each closeness, with the run paused and playing as fast as it can. In the
 ## app: Menu, Developer, "Measure drawing"; the result goes to the clipboard and user://bench.json.
 ## The run is saved first and nothing after that is kept, so no save is made while it measures.
-## On a computer: -- --bench=FILE [--county=navarro] [--severity=0] [--seed=1] [--at=TICK]
+## On a computer: -- --bench=FILE [--county=navarro] [--severity=severe] [--seed=1] [--at=TICK]
 ## or [--open=FOLDER OF A RUN]; --free=1 for as many frames as it can
 
 ## How long at each closeness, twice: standing still and playing.
@@ -27,7 +27,7 @@ func run() -> void:
 	if Main.arg("open") != "":
 		main.open(Main.arg("open"))
 		await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
-	elif not await begin(Main.arg("county", "small"), int(Main.arg("severity", "0")), int(Main.arg("seed", "1"))):
+	elif not await begin(Main.arg("county", "small"), Main.arg("severity", "severe"), int(Main.arg("seed", "1"))):
 		printerr("BENCH the run did not start: ", main.status)
 		main.quit(1)
 		return

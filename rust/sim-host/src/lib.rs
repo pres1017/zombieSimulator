@@ -23,5 +23,6 @@ pub mod way;
 pub use host::{Host, Phase, Setup, Status};
 pub use map::Map;
 pub use scene::{Kind, Scene};
+pub use sim_core::init::severity;
 pub use sim_core::ENGINE_REV;
 pub use snap::Snap;

@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::decide::{self, World};
 use super::outcome::{self, D_ILLNESS, D_STARVED, D_THIRST, D_WOUND, PARTS};
 use super::undead::{self, counter_add};
-use super::{arms, field, recovery, Ev, Run};
+use super::{arms, comeback, field, recovery, Ev, Run};
 use crate::error::Result;
 use crate::geo::kdtree::KdTree;
 use crate::init::py::py_round;
@@ -468,7 +468,7 @@ fn stop_in(r: &mut Run, t: &mut Tally) -> Result<()> {
 }
 
 /// `Supplies._level`: how well trucks still get through (0-1): the rest of Texas, times the
-/// people left to run the shops, halved by a sealed county line.
+/// people left to run the shops (or, after the all-clear, relief), halved by a sealed county line.
 fn supply_level(r: &Run) -> Result<f64> {
     let s = &r.snap.sim;
     let outside = if s.util.mode == "collapse" {
@@ -486,7 +486,11 @@ fn supply_level(r: &Run) -> Result<f64> {
     let gone =
         (0..n).filter(|&p| (!h.alive.data[p] || h.infected.data[p]) && h.mode.data[p] != M_ESCAPED).count() as f64;
     let closes = r.cfg.f_opt("supplies.county_loss_closes", 0.35)?;
-    let local = (1.0 - gone / (n.max(1) as f64) / closes).clamp(0.0, 1.0);
+    let mut local = (1.0 - gone / (n.max(1) as f64) / closes).clamp(0.0, 1.0);
+    if s.recovery.on_tick >= 0 {
+        // relief brings its own hands: it doesn't take shopkeepers to unload the Guard's trucks
+        local = local.max(r.cfg.f_opt("recovery.relief_level", 0.6)?);
+    }
     let sealed = s.cordon_tick >= 0 && s.cordon_tick <= s.tick && s.tick < s.cordon_end_tick;
     Ok(outside * local * if sealed { 0.5 } else { 1.0 })
 }
@@ -683,6 +687,7 @@ fn daily(r: &mut Run, g: &mut Generator, w: &mut Option<World>, t: &mut Tally) -
     let (tick, tpd) = (r.snap.sim.tick, r.snap.sim.ticks_per_day);
     r.snap.sim.noises.retain(|x| x.0 > tick - 2 * tpd);
     decay(r, t)?;
+    comeback::daily(r)?;
     recovery_daily(r, w)?;
     recovery::daily(r, w)?;
     supplies_daily(r)?;
@@ -903,7 +908,7 @@ fn all_clear(r: &mut Run) -> Result<()> {
         Ev::new("all_clear")
             .i("free", free as i64)
             .i("living", living as i64)
-            .s("note", "the state calls the outbreak contained: the Guard and the relief trucks come in"),
+            .s("note", "the state calls the outbreak contained: the relief trucks come in"),
     );
     if r.snap.sim.traffic.cordon {
         r.snap.sim.traffic.cordon = false;

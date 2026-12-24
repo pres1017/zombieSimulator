@@ -14,6 +14,7 @@
 
 mod arms;
 pub mod cfg;
+mod comeback;
 mod day;
 pub mod decide;
 mod emit;
@@ -50,6 +51,8 @@ mod walk;
 mod walls;
 mod watch;
 mod world;
+
+pub use encounter::{lived, practice};
 
 use std::collections::{BTreeMap, HashMap};
 

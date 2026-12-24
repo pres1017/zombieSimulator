@@ -4,7 +4,7 @@
 //! **A community** is a town with the country nearest to it. Every morning those in charge there
 //! count: hardly any of the dead in the open, nobody bitten since yesterday, shops still supplied.
 //! After enough such days running (few once the state has called the all-clear, many more where
-//! nobody has), people are told it is safe to go about (`place_opens`). The dead or bites
+//! nobody has and the Guard isn't there, `comeback`), people are told it is safe to go about (`place_opens`). The dead or bites
 //! coming back close it again within the hour (`place_set_back`).
 //!
 //! **A person** takes that word in when it reaches them (a set, a phone, the people they are
@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::decide::{self, World, A_STAY, RESIDENTIAL};
 use super::routine::{Loc, Plans};
 use super::social::{f1, world};
-use super::{perceive, Ev, Run};
+use super::{comeback, perceive, Ev, Run};
 use crate::error::Result;
 use crate::pop::sched::Doing;
 use crate::rng::Generator;
@@ -102,14 +102,14 @@ fn inside(s: &Sim, p: usize) -> bool {
 }
 
 /// The town (index) a point belongs to: the nearest.
-fn nearest_town(s: &Sim, x: f64, y: f64) -> i32 {
+pub(crate) fn nearest_town(s: &Sim, x: f64, y: f64) -> i32 {
     let d = |t: &crate::state::generated::WorldTownsItem| (t.x - x).hypot(t.y - y);
     let near = s.world.towns.iter().enumerate().min_by(|a, b| d(a.1).total_cmp(&d(b.1)));
     near.map_or(0, |x| x.0 as i32)
 }
 
 /// Each building's community (an index over the map, not state).
-fn town_ix(r: &mut Run) {
+pub(crate) fn town_ix(r: &mut Run) {
     if r.town_of.is_empty() {
         let s = &r.snap.sim;
         let wb = &s.world.b;
@@ -188,8 +188,8 @@ fn quiet_free(r: &Run, n: &Count) -> Result<f64> {
 fn communities(r: &mut Run) -> Result<()> {
     let counts = count(r);
     let on = services(r)?;
-    let days =
-        if r.snap.sim.recovery.on_tick >= 0 { c(r, "place_days", 2.0)? } else { c(r, "place_days_alone", 8.0)? } as i64;
+    let (soon, alone) = (c(r, "place_days", 2.0)? as i64, c(r, "place_days_alone", 8.0)? as i64);
+    let over = r.snap.sim.recovery.on_tick >= 0;
     let least = c(r, "place_min_living", 25.0)? as i64;
     let tick = r.snap.sim.tick;
     let mut places = r.snap.sim.recovery.places.take().unwrap_or(Dict(vec![]));
@@ -200,6 +200,7 @@ fn communities(r: &mut Run) -> Result<()> {
     let mut evs = vec![];
     let most = c(r, "place_back_share", 0.6)?;
     for (k, v) in &mut places.0 {
+        let days = if over || comeback::held(r, *k) { soon } else { alone };
         let n = &counts[*k as usize];
         let quiet = on && n.bitten == 0 && n.free as f64 <= quiet_free(r, n)?;
         v.calm = if quiet { v.calm + 1 } else { 0 };
@@ -218,7 +219,7 @@ fn communities(r: &mut Run) -> Result<()> {
     Ok(())
 }
 
-fn said(r: &Run, kind: &str, town: i64) -> Ev {
+pub(crate) fn said(r: &Run, kind: &str, town: i64) -> Ev {
     let name = r.snap.sim.world.towns.get(town as usize).map_or("the county", |t| t.name.as_str());
     let ev = Ev::new(kind).s("place", name);
     match r.snap.sim.world.towns.get(town as usize) {
