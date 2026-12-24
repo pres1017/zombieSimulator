@@ -35,7 +35,7 @@ pub const SEVERITIES: [Severity; 4] = [
         name: "Hard-won",
         about: "It takes much of the county before the Guard comes in. Then those who are left take it back.",
         virulence: 0.5,
-        in_a_town: -0.5,
+        in_a_town: -0.4,
         // (the rest of the state holds, so there is help to send)
         sets: &["outside.presence=0", "recovery.guard_day=10"],
     },

@@ -22,7 +22,7 @@ Hard-won did not do what it says either. It was a mild outbreak that died out by
 | Name | What the player is told | Strain, East Navarro and Navarro | Strain, Little Tallis |
 |---|---|---|---|
 | Contained | A bad week, put down before it spreads. | −1.5 | −2 |
-| Hard-won | It takes much of the county before the Guard comes in. Then those who are left take it back. | 0.5, with help from outside | −0.5, with help from outside |
+| Hard-won | It takes much of the county before the Guard comes in. Then those who are left take it back. | 0.5, with help from outside | −0.4 (−0.5 until engine 5), with help from outside |
 | Severe | No help comes. Most are lost, and the dead keep the county. | 0.5 | −0.25 |
 | Catastrophic | The county falls within weeks. | 2 | 1 |
 
@@ -65,9 +65,9 @@ The table above is engine 4. Preston's rule of 24 December: **a bite in combat a
 
 - The strain no longer touches either (`infection.scratch_carries`, 0.25). Its `infectious` trait is still drawn, so the other traits of a seed are as they were, but it does nothing in Rust.
 - Whoever the undead kill outright was bitten or scratched to death, by the same odds of teeth over nails as anyone they get hold of, and rises by the same rule. The `death` line says which (`how`).
-- A brute crushes, which is neither: who it kills outright still rises by `infection.reanimate_prob` (75%, moved by the strain). In the 40 runs that is 505 deaths of the 78,000 or so killed outright.
+- **A brute's crushing carries nothing and rolls nothing.** Whoever it kills gets up again if they were infected already, by a bite or by a scratch that took, and otherwise stays dead. In the 24 runs below, 226 people were crushed: the 63 who were infected rose, and the other 163, 15 of them scratched without its taking, did not. `infection.reanimate_prob` decides nothing in a run any more.
 
-The same 40 runs, lowest to highest with the median in brackets:
+The same 40 runs, lowest to highest with the median in brackets. They were played before the rule for brutes, when 75% of the crushed still rose; that was 505 of the 78,000 or so killed outright, and Hard-won is played again below:
 
 | | Dead, engine 4 | Dead, engine 5 | Living, engine 4 | Living, engine 5 |
 |---|---|---|---|---|
@@ -82,17 +82,17 @@ The same 40 runs, lowest to highest with the median in brackets:
 
 Every Contained and Hard-won run still ends with no undead, and no Severe or Catastrophic run ends at all. It is milder where the outbreak spreads person to person, but not everywhere: people held by three or more at once are nearly always bitten (96% of those killed outright), so nearly all of them now rise where a quarter used to stay down.
 
-**Hard-won in Little Tallis is now too mild for its name:** half its runs lose under 1,400 of 10,000 people. Tried over the same eight seeds:
+**Hard-won in Little Tallis goes from −0.5 to −0.4.** It had become too mild for its name: half its runs lost under 1,400 of 10,000 people, and in one the outbreak died out before the Guard came. Hard-won again, with the rule for brutes, eight seeds each:
 
-| Strain | Dead | Living |
-|---|---|---|
-| −0.5 (as it is) | 814 to 4,665 (1,696) | 4,484 to 8,525 |
-| −0.4 | 1,223 to 4,887 (3,468) | 4,167 to 7,872 |
-| −0.25 | 1,616 to 7,089 (3,458) | 1,905 to 7,455 |
+| | Undead at most | Dead | Living at the end | All-clear |
+|---|---|---|---|---|
+| East Navarro, 0.5 (unchanged) | 903 to 1,887 | 2,891 to 4,485 (3,535) | 3,750 to 5,385 | day 25 to 28 |
+| Little Tallis, −0.5 | 151 to 1,618 | 814 to 4,665 (1,696) | 4,484 to 8,525 | day 7 to 18 |
+| Little Tallis, −0.4 (now) | 252 to 1,916 | 1,224 to 5,329 (3,446) | 3,725 to 7,653 | day 13 to 19 |
 
-−0.4 stays inside what engine 4 gave and is closest to East Navarro. Not changed here: it is Preston's to decide.
+All 24 recover: no undead and nobody infected at the end, the all-clear given, and every town retaken wherever the Guard was needed. The other presets are as they were.
 
-**One household** (Hard-won, East Navarro, seed 1). On the morning of day 9 the undead break into a house a kilometer west of Kerens with sixteen people inside. Amanda Brothers, 38, holds the door while others get out. She is scratched to death there and stays down. Anita Roberts, 8, is bitten to death ten minutes later in the same house, and gets up again 35 minutes after that. Her sister Ashley, 13, was bitten as the door gave. She hides it, gets out, admits it three hours later, lets herself be shut in a bathroom, and turns there half an hour on.
+**One household** (Hard-won, Little Tallis at −0.4, seed 2). The Hoovers of Ashford are at a farm south of Kemper on day 3 when a brute gets in. At 12:30 it crushes Shelley, 56, then her son Drew, 25, and ten minutes after her Chase, 65, outside. None of the three had been touched before, and they stay down. Mary, 19, is bitten in the kitchen by another of the undead, and ten minutes later the brute kills her too. She gets up within the hour.
 
 ## Correctness and determinism
 
