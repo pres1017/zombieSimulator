@@ -63,7 +63,13 @@ fn a_building_has_the_engines_rooms_and_one_gets_into_all_of_them() {
             let same = s.rooms.iter().zip(rooms).all(|(a, b)| a.name == b.name && a.flags == b.flags);
             assert!(same && s.rooms.len() == rooms.len(), "{what}");
             // from the way in (or the stairs) to where anybody may stand
-            let from = if f == 0 { p.entry() } else { s.stairs.unwrap_or_else(|| panic!("{what}: no stairs, hub {:?}", s.rooms.iter().find(|r| r.is(HUB)).map(|r| r.r))) };
+            let from = if f == 0 {
+                p.entry()
+            } else {
+                s.stairs.unwrap_or_else(|| {
+                    panic!("{what}: no stairs, hub {:?}", s.rooms.iter().find(|r| r.is(HUB)).map(|r| r.r))
+                })
+            };
             assert_eq!(f == 0, s.doors.iter().any(|d| d.to == OUT), "{what}: a way out");
             for r in &s.rooms {
                 let at = r.spots[0];
@@ -71,7 +77,11 @@ fn a_building_has_the_engines_rooms_and_one_gets_into_all_of_them() {
                 let way = s.way(&p.lot, from, at);
                 assert!(dist(*way.last().unwrap(), at) < 0.01);
                 let steps = way.windows(2).skip(1);
-                assert!(steps.clone().all(|w| s.clear(&p.lot, w[0], w[1])), "{what}: the way to the {} {way:?}", r.name);
+                assert!(
+                    steps.clone().all(|w| s.clear(&p.lot, w[0], w[1])),
+                    "{what}: the way to the {} {way:?}",
+                    r.name
+                );
                 assert!(r.beds.iter().chain(&r.seats).all(|x| r.r.grown(0.3).holds(x.0)), "{what}: {}", r.name);
             }
             let m = draw(&p, f, &State::default(), behind(&p, 0.4));
@@ -117,8 +127,16 @@ fn everybody_is_in_the_room_the_engine_has_them_in_and_goes_there_on_foot() {
         let drawn: HashSet<_> = live.seen().filter(|s| s.0 != Kind::Car).map(|s| (s.0 as u8, s.1)).collect();
         let mut once = HashSet::new();
         for (kind, id, p) in live.seen().filter(|s| s.0 != Kind::Car) {
-            let g = live.inside.guests.iter().find(|g| (g.kind, g.m.id) == (kind, id)).map(|g| (g.room, g.how, g.m.trip.is_some()));
-            assert!(once.insert((kind as u8, id)), "{kind:?} {id} is in two places, {p:?} the second, {g:?}, frame {f}");
+            let g = live
+                .inside
+                .guests
+                .iter()
+                .find(|g| (g.kind, g.m.id) == (kind, id))
+                .map(|g| (g.room, g.how, g.m.trip.is_some()));
+            assert!(
+                once.insert((kind as u8, id)),
+                "{kind:?} {id} is in two places, {p:?} the second, {g:?}, frame {f}"
+            );
         }
         for &(kind, id, p) in &now {
             let Some(was) = last.iter().find(|l| (l.0, l.1) == (kind, id)) else { continue };
@@ -137,7 +155,16 @@ fn everybody_is_in_the_room_the_engine_has_them_in_and_goes_there_on_foot() {
                 in_all += 1;
                 let Some(g) = live.inside.guests.iter().find(|g| g.kind == kind && g.m.id == id) else {
                     // (still outside, on the way in)
-                    assert!(drawn.contains(&(kind as u8, id)), "{kind:?} {id} is not to be seen, tick {}, before in {:?}", s.tick, snaps.get((f / frames).wrapping_sub(1)).map(|s| (s.people.at.get(id as usize), s.people.floor.get(id as usize), s.people.act[id as usize])));
+                    assert!(
+                        drawn.contains(&(kind as u8, id)),
+                        "{kind:?} {id} is not to be seen, tick {}, before in {:?}",
+                        s.tick,
+                        snaps.get((f / frames).wrapping_sub(1)).map(|s| (
+                            s.people.at.get(id as usize),
+                            s.people.floor.get(id as usize),
+                            s.people.act[id as usize]
+                        ))
+                    );
                     continue;
                 };
                 sat += usize::from(matches!(g.how, How::Sits | How::InBed));
@@ -145,12 +172,17 @@ fn everybody_is_in_the_room_the_engine_has_them_in_and_goes_there_on_foot() {
                 let p = plan.lot.inward(g.m.at.0, g.m.at.1);
                 let before_a_door = g.how == How::At && live.inside.state.shut[room];
                 if g.m.trip.is_none() && !before_a_door {
-                    assert!(plan.storeys[0].rooms[room].r.grown(0.3).holds(p), "{kind:?} {id} is not in room {room}: {p:?}");
+                    assert!(
+                        plan.storeys[0].rooms[room].r.grown(0.3).holds(p),
+                        "{kind:?} {id} is not in room {room}: {p:?}"
+                    );
                 }
             }
         }
-        let here: HashSet<_> =
-            [Kind::Person, Kind::Undead].into_iter().flat_map(|k| there(s, &plan, 0, k).into_iter().map(move |x| (k as u8, x.0))).collect();
+        let here: HashSet<_> = [Kind::Person, Kind::Undead]
+            .into_iter()
+            .flat_map(|k| there(s, &plan, 0, k).into_iter().map(move |x| (k as u8, x.0)))
+            .collect();
         assert!(live.inside.guests.iter().all(|g| here.contains(&(g.kind as u8, g.m.id)) || g.m.trip.is_some()));
     }
     println!("building {b}: {in_all} stays, {sat} sitting or lying, {crossed} steps");
@@ -175,7 +207,7 @@ fn opening_buildings_changes_nothing_and_keeps_nothing() {
             continue;
         }
         let b = (frame / 7 * 131 % map.houses.len()) as u32;
-        let to = Some((b, (frame % 3) as i8)).filter(|_| frame % 41 > 5);
+        let to = (frame % 41 > 5).then_some((b, (frame % 3) as i8));
         live.inside.open(&map, &land, to);
         let p = &map.houses[b as usize];
         live.frame(eye(p.x, p.y, 14.0, frame as f32 * 0.03));
@@ -230,7 +262,12 @@ fn staged_scenes_show_their_cast_and_nobody_else() {
             let whole = cast(&s.people) + cast(&s.undead);
             // (who died and got up is one)
             let risen = s.was.iter().filter(|w| **w >= 0).count();
-            assert!(all > 0 && all <= whole - risen, "{}: {all} of {whole}: {:?}", staged::SCENES[which], live.seen().filter(|s| s.0 != Kind::Car).collect::<Vec<_>>());
+            assert!(
+                all > 0 && all <= whole - risen,
+                "{}: {all} of {whole}: {:?}",
+                staged::SCENES[which],
+                live.seen().filter(|s| s.0 != Kind::Car).collect::<Vec<_>>()
+            );
             if !play.next(&mut live) {
                 break;
             }
@@ -244,7 +281,11 @@ fn the_newest_wish_is_the_only_one() {
     let d = Dir::new("wishes");
     let (_h, map, land) = county(&d, "run");
     let mut l = Loader::new(map.clone(), land);
-    let at = |x: f32, y: f32| Key { i: (x / Grain::Near.size()) as i32, j: (y / Grain::Near.size()) as i32, grain: Grain::Near };
+    let at = |x: f32, y: f32| Key {
+        i: (x / Grain::Near.size()) as i32,
+        j: (y / Grain::Near.size()) as i32,
+        grain: Grain::Near,
+    };
     let far: Vec<Key> = (0..40).map(|k| at(map.width * k as f32 / 40.0, map.height / 2.0)).collect();
     let near = vec![at(map.towns[0].x, map.towns[0].y), at(map.towns[0].x + 200.0, map.towns[0].y)];
     l.want(&far);

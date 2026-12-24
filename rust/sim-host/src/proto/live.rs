@@ -15,8 +15,8 @@ use sim_core::history::record::{house, state};
 use super::chunk::{Key, Lamp, WIDTH};
 use super::folk::Folk;
 use super::gait::{beside, clear_of_walls, dist, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P};
-use super::land::{deep, Land, Lot};
 use super::indoors::{How, Indoors, Seen};
+use super::land::{deep, Land, Lot};
 use super::mesh::{dice, pick};
 use super::models;
 use super::parking::Grounds;
@@ -934,7 +934,9 @@ impl Live {
             }
             m.left = None;
             m.trip = Some(Trip {
-                appears: walked.is_none() && new && (there && was.at[k] >= 0 || out_of.is_some() || comes && up.is_none()),
+                appears: walked.is_none()
+                    && new
+                    && (there && was.at[k] >= 0 || out_of.is_some() || comes && up.is_none()),
                 vanishes: inside && !self.inside.building().is_some_and(|b| b as i32 == aim.2) || boards.is_some(),
                 track,
                 t0,
@@ -1282,11 +1284,8 @@ impl Live {
     pub fn touch(&self, at: P, up: P, reach: f32) -> Option<(Kind, i64)> {
         let far = |h: &Hit| dist(h.at, (at.0 + up.0 * h.high, at.1 + up.1 * h.high));
         let rank = |h: &Hit| far(h) * if h.kind == Kind::Person { 0.6 } else { 1.0 };
-        let mut near: Vec<&Hit> = self
-            .hits
-            .iter()
-            .filter(|h| far(h) <= if h.kind == Kind::Car { reach.max(2.0) } else { reach })
-            .collect();
+        let mut near: Vec<&Hit> =
+            self.hits.iter().filter(|h| far(h) <= if h.kind == Kind::Car { reach.max(2.0) } else { reach }).collect();
         near.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
         for h in near {
             if h.kind == Kind::Car {

@@ -43,6 +43,7 @@ func _by_touch() -> void:
 	hold("two fingers zoom", absf(rig.ppm() - 1.0) < 0.02, rig.ppm())
 	hold("and open nothing", not main.hud.card.visible)
 	await _followed()
+	await _indoors()
 
 
 ## Whoever is out on foot can be touched, and followed: they stay where the eye is.
@@ -78,6 +79,40 @@ func _followed() -> void:
 	main.set_playing(false)
 	main.hud.back()
 	await until(func() -> bool: return main.status.get("phase") == "paused")
+
+
+## A building opens when it is chosen from close by, with its rooms on the card; a staged scene takes
+## the place of the run and gives it back.
+func _indoors() -> void:
+	var m := main as TownMain
+	var t := main.world as Town
+	var b := main.sim.stage_buildings(0)[0]
+	main.show_one(3, b)
+	await until(func() -> bool: return t.opened == b and not t.is_opening(), 10.0)
+	hold("the roof comes off a chosen building", t.opened == b and t._inner.mesh != null, t.opened)
+	hold("and its card tells of its rooms", not main.hud.card.shown.get("rooms", []).is_empty(), main.hud.card.shown.get("rooms"))
+	main.rig.go(main.rig.position, 1.0, true)
+	await until(func() -> bool: return t.opened < 0, 10.0)
+	hold("it closes when one goes away, and stays chosen", t.opened < 0 and t._inner.mesh == null and main.hud.card.id == b, t.opened)
+	main.hud.back()
+	var tick := main.sim.tick()
+	var names := main.sim.stage_scenes()
+	hold("seven staged scenes", names.size() == 7, names.size())
+	var played := 0
+	for k in names.size():
+		m.play_scene(k)
+		if m._staged.is_empty():
+			continue
+		await until(func() -> bool: return not t.is_opening(), 10.0)
+		while m._staged.step + 1 < m._staged.steps:
+			m._next = 0.0
+			await frames(2)
+		played += 1
+	m.end_scene()
+	await until(func() -> bool: return t.opened < 0, 10.0)
+	hold("each plays to its end or has no building here", played > 0 and m._staged.is_empty(), played)
+	hold("and the run is where it was", main.sim.tick() == tick and t.held < 0.0, main.sim.tick())
+	main.hud.back()
 
 
 func _saving() -> void:

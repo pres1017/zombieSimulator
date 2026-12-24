@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use sim_core::tick::rooms;
 use sim_core::state::generated::{Sim, WorldFootValUnion, WorldWaterCellUnion};
+use sim_core::tick::rooms;
 
 use crate::proto::folk::Folk;
 use crate::way::Ways;

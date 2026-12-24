@@ -186,7 +186,8 @@ impl Plan {
         let door = build::front_door(h.kind, lot.w, b);
         // the way in leads to the room that the engine lets people come in by, if either way round does
         let u = door / lot.w + 0.5;
-        let into = |u: f64| all[0].iter().any(|r| r.flags & HUB != 0 && r.rect[1] < 1e-6 && r.rect[0] < u && u < r.rect[2]);
+        let into =
+            |u: f64| all[0].iter().any(|r| r.flags & HUB != 0 && r.rect[1] < 1e-6 && r.rect[0] < u && u < r.rect[2]);
         let turned = match (into(u.into()), into(1.0 - f64::from(u))) {
             (true, false) => false,
             (false, true) => true,
@@ -214,19 +215,38 @@ impl Plan {
 
     pub fn bytes(&self) -> usize {
         let of = |s: &Storey| {
-            let rooms: usize = s.rooms.iter().map(|r| {
-                std::mem::size_of::<Room>() + r.name.capacity() + r.things.capacity() * std::mem::size_of::<Thing>()
-                    + r.spots.capacity() * 8 + (r.beds.capacity() + r.seats.capacity()) * 12
-            }).sum();
-            rooms + s.free.capacity() + s.doors.capacity() * std::mem::size_of::<Door>()
-                + s.windows.capacity() * std::mem::size_of::<Window>() + s.walls.capacity() * 32
+            let rooms: usize = s
+                .rooms
+                .iter()
+                .map(|r| {
+                    std::mem::size_of::<Room>()
+                        + r.name.capacity()
+                        + r.things.capacity() * std::mem::size_of::<Thing>()
+                        + r.spots.capacity() * 8
+                        + (r.beds.capacity() + r.seats.capacity()) * 12
+                })
+                .sum();
+            rooms
+                + s.free.capacity()
+                + s.doors.capacity() * std::mem::size_of::<Door>()
+                + s.windows.capacity() * std::mem::size_of::<Window>()
+                + s.walls.capacity() * 32
         };
         self.storeys.iter().map(of).sum()
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn storey(kind: i8, lot: &Lot, b: u32, floor: usize, floors: usize, all: &[rooms::Room], turned: bool, door: f32) -> Storey {
+fn storey(
+    kind: i8,
+    lot: &Lot,
+    b: u32,
+    floor: usize,
+    floors: usize,
+    all: &[rooms::Room],
+    turned: bool,
+    door: f32,
+) -> Storey {
     let (w, d) = (lot.w, lot.d);
     let salt = b.wrapping_mul(31).wrapping_add(floor as u32 * 7919);
     let mut rooms: Vec<Room> = all
@@ -235,7 +255,15 @@ fn storey(kind: i8, lot: &Lot, b: u32, floor: usize, floors: usize, all: &[rooms
             let [x0, y0, x1, y1] = r.rect.map(|v| v as f32);
             let (x0, x1) = if turned { (1.0 - x1, 1.0 - x0) } else { (x0, x1) };
             let r0 = Rect { a0: (x0 - 0.5) * w, b0: (y0 - 0.5) * d, a1: (x1 - 0.5) * w, b1: (y1 - 0.5) * d };
-            Room { name: r.name.clone(), flags: r.flags, r: r0, things: vec![], spots: vec![], beds: vec![], seats: vec![] }
+            Room {
+                name: r.name.clone(),
+                flags: r.flags,
+                r: r0,
+                things: vec![],
+                spots: vec![],
+                beds: vec![],
+                seats: vec![],
+            }
         })
         .collect();
     let n = rooms.len();
@@ -264,7 +292,8 @@ fn storey(kind: i8, lot: &Lot, b: u32, floor: usize, floors: usize, all: &[rooms
         let (i, j) = (&rooms[w.0], &rooms[w.1]);
         // (where people live the kitchen is open to the day room, as a ward is to its hall)
         let day = |r: &Room| r.is(HOME) && !r.is(BED) || r.is(HUB) && !r.is(LOCK);
-        let open = !i.is(LOCK) && !j.is(LOCK) && day(i) && (day(j) || j.is(MEAL)) || l > 6.0 && !i.is(LOCK) && !j.is(LOCK);
+        let open =
+            !i.is(LOCK) && !j.is(LOCK) && day(i) && (day(j) || j.is(MEAL)) || l > 6.0 && !i.is(LOCK) && !j.is(LOCK);
         let wide = if open { (l * 0.45).clamp(1.0, 2.6) } else { 1.0f32.min(l - 0.2) };
         let t = 0.3 + 0.4 * dice(salt, 210 + (w.0 * 16 + w.1) as u32);
         let from = (l * t).clamp(wide / 2.0 + 0.1, (l - wide / 2.0 - 0.1).max(wide / 2.0 + 0.1));
@@ -369,7 +398,8 @@ impl Storey {
     fn survey(&mut self, lot: &Lot) {
         self.free = vec![false; self.nx * self.ny];
         let mut mark = |r: Rect, v: bool| {
-            let (i0, j0) = (((r.a0 + lot.w / 2.0) / CELL).ceil().max(0.0), ((r.b0 + lot.d / 2.0) / CELL).ceil().max(0.0));
+            let (i0, j0) =
+                (((r.a0 + lot.w / 2.0) / CELL).ceil().max(0.0), ((r.b0 + lot.d / 2.0) / CELL).ceil().max(0.0));
             let (i1, j1) = (((r.a1 + lot.w / 2.0) / CELL).floor(), ((r.b1 + lot.d / 2.0) / CELL).floor());
             for j in j0 as usize..(j1.max(0.0) as usize).min(self.ny) {
                 for i in i0 as usize..(i1.max(0.0) as usize).min(self.nx) {
@@ -381,7 +411,10 @@ impl Storey {
             mark(r.r.grown(-0.13), true);
             for t in r.things.iter().filter(|t| !t.what.flat()) {
                 let g = t.ground().grown(0.12);
-                mark(Rect { a0: g.a0.max(r.r.a0), b0: g.b0.max(r.r.b0), a1: g.a1.min(r.r.a1), b1: g.b1.min(r.r.b1) }, false);
+                mark(
+                    Rect { a0: g.a0.max(r.r.a0), b0: g.b0.max(r.r.b0), a1: g.a1.min(r.r.a1), b1: g.b1.min(r.r.b1) },
+                    false,
+                );
             }
         }
         for d in &self.doors {
@@ -527,7 +560,8 @@ impl Storey {
         let mut out = vec![from];
         let mut at = 0;
         while at + 1 < all.len() {
-            let next = (at + 2..all.len().min(at + 60)).rev().find(|&n| self.clear(lot, all[at], all[n])).unwrap_or(at + 1);
+            let next =
+                (at + 2..all.len().min(at + 60)).rev().find(|&n| self.clear(lot, all[at], all[n])).unwrap_or(at + 1);
             out.push(all[next]);
             at = next;
         }

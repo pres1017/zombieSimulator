@@ -1,9 +1,9 @@
 //! What stands in a room, by what the engine calls it. Things are only looked at: nobody uses them,
 //! and how much is on a shelf is the engine's to say.
 
+use super::gait::P;
 use super::mesh::dice;
 use super::plan::{Rect, Room, WALL};
-use super::gait::P;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum What {
@@ -111,7 +111,10 @@ impl Fit<'_> {
     fn fits(&self, t: &Thing, room: f32) -> bool {
         let g = t.ground();
         let r = self.room.r.grown(-WALL + 0.005);
-        g.a0 >= r.a0 && g.b0 >= r.b0 && g.a1 <= r.a1 && g.b1 <= r.b1
+        g.a0 >= r.a0
+            && g.b0 >= r.b0
+            && g.a1 <= r.a1
+            && g.b1 <= r.b1
             && !self.keep.iter().any(|k| k.meets(&g))
             && !self.room.things.iter().any(|o| !o.what.flat() && o.ground().grown(room).meets(&g))
     }
@@ -193,8 +196,7 @@ impl Fit<'_> {
         let mut left = most;
         for j in 0..m as i32 {
             for i in 0..n as i32 {
-                let (u, v) =
-                    (u0 + i as f32 * (wide + gap) + wide / 2.0, v0 + j as f32 * (deep + aisle) + deep / 2.0);
+                let (u, v) = (u0 + i as f32 * (wide + gap) + wide / 2.0, v0 + j as f32 * (deep + aisle) + deep / 2.0);
                 let at = if side.is_multiple_of(2) { (r.a0 + u, r.b0 + v) } else { (r.a0 + v, r.b0 + u) };
                 let t = Thing { what, at, wide, deep, side };
                 if left > 0 && self.fits(&t, 0.02) {
@@ -387,12 +389,12 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
     let name = room.name.clone();
     let area = room.r.area();
     let mut f = Fit { room, keep, salt, n: 0 };
-    let stairs = up.and_then(|_| {
+    let stairs = up.map(|_| {
         let all = f.any(Stairs, 2.8, 1.1).or_else(|| f.any(Stairs, 1.8, 0.9)).or_else(|| f.any(Stairs, 1.4, 0.6));
         // (where there is no room for any they are beyond the end of the hall)
         let (r, end) = (f.room.r, 0.5);
         let beyond = if r.w() > r.d() { (r.a0 + end, r.mid().1) } else { (r.mid().0, r.b0 + end) };
-        Some(all.map_or(beyond, |t| t.at(t.wide / 2.0 - 0.4, t.deep + 0.35)))
+        all.map_or(beyond, |t| t.at(t.wide / 2.0 - 0.4, t.deep + 0.35))
     });
     let home = matches!(kind, 0..=3 | 20);
     match name.as_str() {
@@ -584,9 +586,11 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
         match t.what {
             Sofa => seats.extend([-w * 0.2, w * 0.2].map(|x| (t.at(x, 0.52), out))),
             Armchair => seats.push((t.at(0.0, 0.52), out)),
-            Dining => seats.extend([-w * 0.25, w * 0.25].iter().flat_map(|&x| {
-                [(t.at(x, d / 2.0 + 0.72), into), (t.at(x, d / 2.0 - 0.72), out)]
-            })),
+            Dining => seats.extend(
+                [-w * 0.25, w * 0.25]
+                    .iter()
+                    .flat_map(|&x| [(t.at(x, d / 2.0 + 0.72), into), (t.at(x, d / 2.0 - 0.72), out)]),
+            ),
             Desk => seats.push((t.at(0.0, d - 0.3), into)),
             Seats => {
                 let n = (w / 0.6).floor().max(1.0);

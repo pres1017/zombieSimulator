@@ -148,12 +148,19 @@ impl Set {
     /// This is how things stand now.
     fn show(&mut self, holds: f32, text: &str) {
         let b = self.plan.b as i32;
-        let there = |f: &Figures| f.at.iter().zip(&f.s).filter(|x| *x.0 == b && x.1 & (state::DEAD | state::GONE) == 0).count();
+        let there =
+            |f: &Figures| f.at.iter().zip(&f.s).filter(|x| *x.0 == b && x.1 & (state::DEAD | state::GONE) == 0).count();
         let k = b as usize * 4;
         let now = &mut self.now;
         (now.houses[k + 1], now.houses[k + 2]) = (there(&now.people).min(255) as u8, there(&now.undead).min(255) as u8);
         now.tick += 1;
-        self.steps.push(Step { snap: Arc::new(now.clone()), text: text.into(), holds, at: self.look.0, close: self.look.1 });
+        self.steps.push(Step {
+            snap: Arc::new(now.clone()),
+            text: text.into(),
+            holds,
+            at: self.look.0,
+            close: self.look.1,
+        });
     }
 
     /// From now on look there: m from the building's middle, and how close.
@@ -197,7 +204,9 @@ fn family(map: &Map, b: u32) -> Vec<u32> {
 fn neighbors(map: &Map, b: u32, n: usize, like: impl Fn(&Folk) -> bool) -> Vec<u32> {
     let h = &map.houses[b as usize];
     let far = |p: &u32| {
-        usize::try_from(map.homes[*p as usize]).ok().map_or(f32::MAX, |k| dist((map.houses[k].x, map.houses[k].y), (h.x, h.y)))
+        usize::try_from(map.homes[*p as usize])
+            .ok()
+            .map_or(f32::MAX, |k| dist((map.houses[k].x, map.houses[k].y), (h.x, h.y)))
     };
     let mut all: Vec<u32> = (0..map.homes.len() as u32).filter(|&p| like(&map.folk[p as usize])).collect();
     all.sort_by(|p, q| far(p).total_cmp(&far(q)).then(p.cmp(q)));
@@ -339,13 +348,17 @@ pub fn scene(map: &Map, land: &Land, real: &Snap, which: usize) -> Option<Scene>
                 let name = s.plan.storeys[0].rooms[k].name.clone();
                 let name = if name.starts_with("ward") { name } else { format!("the {name}") };
                 let (r, h) = (s.plan.storeys[0].rooms[k].r, s.plan.storeys[0].rooms[hall].r);
-                s.look(((r.mid().0 + r.mid().0.clamp(h.a0, h.a1)) / 2.0, (r.mid().1 + r.mid().1.clamp(h.b0, h.b1)) / 2.0), 1.9);
+                s.look(
+                    ((r.mid().0 + r.mid().0.clamp(h.a0, h.a1)) / 2.0, (r.mid().1 + r.mid().1.clamp(h.b0, h.b1)) / 2.0),
+                    1.9,
+                );
                 for q in last.drain(..) {
                     s.rises(q, z);
                     s.undead(z, At::Room(0, k), ROAM);
                     z += 1;
                 }
-                let here: Vec<u32> = all.iter().copied().enumerate().filter(|(i, _)| far[i % far.len()] == k).map(|x| x.1).collect();
+                let here: Vec<u32> =
+                    all.iter().copied().enumerate().filter(|(i, _)| far[i % far.len()] == k).map(|x| x.1).collect();
                 (0..5).for_each(|z| s.undead(z, At::Room(0, k), HUNT));
                 // (one gets away to the room after, if there is one)
                 for (i, &p) in here.iter().enumerate() {

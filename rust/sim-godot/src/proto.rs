@@ -148,8 +148,16 @@ impl SimHost {
             if let Some(s) = self.scene.as_ref().and_then(|s| s.now()) {
                 live.take(s.clone());
             }
-            self.stage =
-                Some(Stage { loader: Loader::new(map.clone(), land.clone()), map, land, live, made: (0.0, 0.0, 0), drawn: None, drew: 0.0, play: None });
+            self.stage = Some(Stage {
+                loader: Loader::new(map.clone(), land.clone()),
+                map,
+                land,
+                live,
+                made: (0.0, 0.0, 0),
+                drawn: None,
+                drew: 0.0,
+                play: None,
+            });
         }
         true
     }
@@ -191,13 +199,8 @@ impl SimHost {
     #[func]
     fn stage_want(&mut self, squares: PackedInt32Array) {
         let Some(s) = &mut self.stage else { return };
-        let keys: Vec<Key> = squares
-            .as_slice()
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|q| key(q[0].into(), q[1].into(), q[2] != 0))
-            .collect();
+        let keys: Vec<Key> =
+            squares.as_slice().as_chunks::<3>().0.iter().map(|q| key(q[0].into(), q[1].into(), q[2] != 0)).collect();
         s.loader.want(&keys);
     }
 
@@ -393,7 +396,8 @@ impl SimHost {
     fn stage_play(&mut self, which: i64) -> VarDictionary {
         self.stage_end();
         let Some(s) = &mut self.stage else { return VarDictionary::new() };
-        let made = s.live.now().cloned().and_then(|now| staged::scene(&s.map, &s.land, &now, usize::try_from(which).ok()?));
+        let made =
+            s.live.now().cloned().and_then(|now| staged::scene(&s.map, &s.land, &now, usize::try_from(which).ok()?));
         let Some(made) = made else { return VarDictionary::new() };
         s.play = Some(staged::Play::begin(made, &mut s.live));
         s.drawn = None;
@@ -405,7 +409,11 @@ impl SimHost {
     fn stage_next(&mut self) -> VarDictionary {
         let Some(s) = &mut self.stage else { return VarDictionary::new() };
         let more = s.play.as_mut().is_some_and(|p| p.next(&mut s.live));
-        if more { s.scene() } else { VarDictionary::new() }
+        if more {
+            s.scene()
+        } else {
+            VarDictionary::new()
+        }
     }
 
     /// Back to the run.
@@ -423,9 +431,9 @@ impl SimHost {
     /// What the last plan and the last mesh of a building took, ms, and the bytes of the plans kept.
     #[func]
     fn stage_inside_cost(&self) -> Vector3 {
-        self.stage.as_ref().map_or(Vector3::ZERO, |s| {
-            Vector3::new(s.live.inside.took, s.drew, s.live.inside.bytes() as f32)
-        })
+        self.stage
+            .as_ref()
+            .map_or(Vector3::ZERO, |s| Vector3::new(s.live.inside.took, s.drew, s.live.inside.bytes() as f32))
     }
 
     /// The chosen one as last drawn: which picture of `figures_parts.png`, and how large. -1 if as none.

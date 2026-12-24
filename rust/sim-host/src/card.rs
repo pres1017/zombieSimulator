@@ -259,9 +259,11 @@ impl Cards<'_> {
         say("Fate", fate);
         if let Some(s) = &st {
             let room = match s.place {
-                Place::Building(b) if alive && !gone && b == i64::from(h.b.data[k]) => {
-                    self.room(h.b.data[k], h.floor.data[k], self.run.sim().interiors.h.data.get(k).copied().unwrap_or(-1))
-                }
+                Place::Building(b) if alive && !gone && b == i64::from(h.b.data[k]) => self.room(
+                    h.b.data[k],
+                    h.floor.data[k],
+                    self.run.sim().interiors.h.data.get(k).copied().unwrap_or(-1),
+                ),
                 _ => String::new(),
             };
             say(if alive && !gone { "Where" } else { "Last seen" }, room + &self.place(s.place));
