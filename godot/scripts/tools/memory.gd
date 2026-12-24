@@ -15,7 +15,7 @@ func run() -> void:
 		main.open(Main.arg("open"))
 		await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
 	else:
-		await begin(Main.arg("county", "small"), int(Main.arg("severity", "0")), int(Main.arg("seed", "1")))
+		await begin(Main.arg("county", "small"), Main.arg("severity", "severe"), int(Main.arg("seed", "1")))
 	await frames(10)
 	said("a run open")
 	var some: Array = await ask({"do": "suggest"})

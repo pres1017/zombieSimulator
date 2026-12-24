@@ -87,25 +87,24 @@ static func arg(name_: String, other := "") -> String:
 
 # --- runs -------------------------------------------------------------------
 
-func begin(county: String, severity: int, seed_value: int, more := PackedStringArray()) -> void:
+func begin(county: String, severity: String, seed_value: int, more := PackedStringArray()) -> void:
 	var name_ := ""
 	for c: PackedStringArray in sim.counties():
 		if c[0] == county:
 			name_ = c[1]
 	var how := ""
-	for s: Array in Menu.SEVERITIES:
-		if s[1] == severity:
-			how = s[0].to_lower()
+	for s: PackedStringArray in sim.severities():
+		if s[0] == severity:
+			how = s[1].to_lower()
 	leave()
 	var dir := ProjectSettings.globalize_path(Menu.RUNS).path_join(
 			"%s-%d-%d" % [county, seed_value, int(Time.get_unix_time_from_system() * 1000)])
 	_about = {"name": "%s, %s, seed %d" % [name_, how, seed_value], "county": county, "severity": severity,
 			"seed": seed_value, "begun": Time.get_datetime_string_from_system()}
-	var sets := PackedStringArray(["run.seed=%d" % seed_value, "strain.virulence=%d" % severity,
-			"run.routing_cache_trees=%d" % ROUTES_KEPT])
+	var sets := PackedStringArray(["run.seed=%d" % seed_value, "run.routing_cache_trees=%d" % ROUTES_KEPT])
 	sets.append_array(more)
 	run_dir = dir
-	sim.begin(dir, ProjectSettings.globalize_path("user://county"), county, sets)
+	sim.begin(dir, ProjectSettings.globalize_path("user://county"), county, severity, sets)
 	menu.visible = true
 	menu.wait("Peopling the county")
 

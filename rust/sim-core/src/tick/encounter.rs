@@ -23,6 +23,8 @@ use super::{Ev, Run};
 use crate::error::Result;
 use crate::init::py::py_round;
 use crate::rng::Generator;
+use crate::state::generated::Sim;
+use crate::state::codec::Nd;
 
 pub(crate) const M_INSIDE: i8 = 0;
 pub(crate) const M_WALK: i8 = 1;
@@ -49,6 +51,8 @@ const HOWLER: i8 = 2;
 const LURKER: i8 = 3;
 const RUNNER: i8 = 4;
 
+/// a grown-up this near a child outdoors has them behind their back
+const BESIDE_M: f32 = 15.0;
 /// rounds of a fight in one tick of contact
 const ROUNDS: usize = 4;
 /// the least chance, per round, that a brute gets hold of whoever it goes for
@@ -214,12 +218,61 @@ pub(crate) fn survived_threat(r: &mut Run, i: usize) -> Result<()> {
         h.fear.data[i] = (f64::from(h.fear.data[i]) + 1.0).min(10.0) as f32;
         h.aware.data[i] = true;
     }
+    lived_through(r, i)?;
     if know_on(r)? {
         let h = &r.snap.sim.H;
         let lv = if h.threats_survived.data[i] >= 2.0 || h.kills.data[i] > 0 { 3 } else { 2 };
         outcome::raise_to(r, i, lv, "fight", true);
     }
     Ok(())
+}
+
+/// One more encounter behind them, unless it is still the one they were in: contact has to have
+/// been broken off for a while (`encounter.lived_gap_min`), so a night at a besieged door is one.
+fn lived_through(r: &mut Run, i: usize) -> Result<()> {
+    let gap = r.cfg.f_opt("encounter.lived_gap_min", 60.0)?;
+    let s = &mut r.snap.sim;
+    let n = s.H.n as usize;
+    if s.met.is_none() {
+        // a run from before these were counted knows only the ticks of contact: about two hours each
+        let of = |t: &f32| if *t > 1.0 { 1 + (*t / 24.0) as i32 } else { 0 };
+        s.met = Some(Nd { shape: [n], data: s.H.threats_survived.data.iter().map(of).collect() });
+        s.met_tick = Some(Nd { shape: [n], data: vec![-1; n] });
+    }
+    let last = &mut s.met_tick.as_mut().expect("made with met").data[i];
+    if *last < 0 || (s.tick - i64::from(*last)) as f64 * s.dt_min >= gap {
+        s.met.as_mut().expect("made above").data[i] += 1;
+    }
+    *last = s.tick as i32;
+    Ok(())
+}
+
+/// How many separate encounters with the dead `i` has lived through.
+pub fn lived(s: &Sim, i: usize) -> i32 {
+    s.met.as_ref().map_or(0, |m| m.data[i])
+}
+
+/// What living through encounters is worth: a lunge lands 1/this as often. Each teaches less than
+/// the one before. A small child has only what the most practised of its household beside it does.
+pub fn practice(r: &Run, i: usize) -> Result<f64> {
+    let s = &r.snap.sim;
+    let mut n = lived(s, i);
+    if s.H.dependent.data[i] {
+        let with = |q: usize| {
+            let h = &s.H;
+            let grown = h.alive.data[q] && !h.dependent.data[q] && !h.asleep.data[q] && h.mode.data[q] == h.mode.data[i];
+            grown
+                && h.b.data[q] == h.b.data[i]
+                && (h.b.data[i] >= 0 || (h.x.data[q] - h.x.data[i]).hypot(h.y.data[q] - h.y.data[i]) <= BESIDE_M)
+        };
+        let kin = s.H.hh_members.get(s.H.hh.data[i].max(0) as usize).map_or(&[][..], |v| &v[..]);
+        n = kin.iter().map(|&q| q as usize).filter(|&q| with(q)).map(|q| lived(s, q)).max().unwrap_or(0);
+    }
+    if n <= 0 {
+        return Ok(1.0);
+    }
+    let (most, half) = (r.cfg.f_opt("encounter.lived_k", 3.0)?, r.cfg.f_opt("encounter.lived_half", 15.0)?);
+    Ok(1.0 + most * f64::from(n) / (f64::from(n) + half))
 }
 
 /// `Sim.on_zombies_destroyed`: the "kill" line, and the tallies on the one who did it.
@@ -1231,7 +1284,6 @@ impl Side {
         let nerve = decide::nerve_eff(r, i);
         let awake = !r.snap.sim.H.asleep.data[i];
         r.snap.sim.H.asleep.data[i] = false;
-        let tick = r.snap.sim.tick;
         let night = emit::is_night(r);
         let h = &r.snap.sim.H;
         let was_aware = h.aware.data[i];
@@ -1320,15 +1372,10 @@ impl Side {
             }
         }
         p *= r.cfg.f_opt("encounter.bite_mult", 1.0)? * vig;
-        // weeks of it: they keep something between them and it, never turn their back in a
-        // doorway, don't let it get a hand on them. Not when asleep, or caught unaware.
-        let k = r.cfg.f_opt("encounter.seasoned_k", 0.0)?;
-        if k > 0.0 && awake && was_aware && h.aware_tick.data[i] >= 0 {
-            let days = r
-                .cfg
-                .f_opt("encounter.seasoned_cap_days", 60.0)?
-                .min((tick - i64::from(h.aware_tick.data[i])) as f64 / r.snap.sim.ticks_per_day as f64);
-            p /= 1.0 + k * days / 10.0;
+        // they have lived through this before: they keep something between them and it, never turn
+        // their back in a doorway, don't let it get a hand on them. Not when asleep, or caught unaware.
+        if awake && was_aware {
+            p /= practice(r, i)?;
         }
         let p = p.clamp(0.01, 0.95);
         s.p_lunge = 1.0 - (1.0 - p).powf(1.0 / ROUNDS as f64);

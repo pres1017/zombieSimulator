@@ -7,13 +7,14 @@ use sim_core::history::Facts;
 use sim_core::observe::Event;
 
 /// Kinds whose `note` is the sentence.
-const NOTED: [&str; 14] = [
+const NOTED: [&str; 15] = [
     "alert",
     "blackouts",
     "cordon",
     "cordon_lifted",
     "fuel_delivery",
     "generator_dry",
+    "guard_out",
     "outside",
     "outside_staff",
     "plant_off",
@@ -128,8 +129,17 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
             if n == 0 {
                 return None;
             }
-            format!("Guard patrols put down {n} of the undead.")
+            match (s.n("volunteers").unwrap_or(0), s.s("place")) {
+                (_, "") => format!("Guard patrols put down {n} of the undead."),
+                (0, at) => format!("Guard patrols put down {n} of the undead in and around {at}."),
+                (v, at) => format!(
+                    "Guard patrols and {} put down {n} of the undead in and around {at}.",
+                    many(v, "volunteer", "volunteers")
+                ),
+            }
         }
+        "guard_in" => format!("The Guard crosses the county line at {} to take the county back.", s.s("place")),
+        "town_retaken" => format!("The streets of {} are clear. The Guard goes on to {}.", s.s("place"), s.s("to")),
         "water_out" => "The taps run dry.".into(),
         "water_back" => "The water is back on.".into(),
         "radio_station_silent" => "The radio station goes silent.".into(),

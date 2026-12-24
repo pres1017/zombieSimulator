@@ -83,7 +83,7 @@ impl Day {
     }
 }
 
-/// `zsim run DIR [--new --config C [--set k=v].. [--root R]] [--from SEQ] [--ticks N] [--every N]
+/// `zsim run DIR [--new --config C [--severity NAME] [--set k=v].. [--root R]] [--from SEQ] [--ticks N] [--every N]
 /// [--keep N] [--keep-days N] [--save NAME] [--log FILE] [--digest]
 /// [--no-record] [--export OUT [--frames N]] [--watch LENS] [--daily FILE]`: make a run (`--new`) or
 /// open the one in DIR as it was last saved (or at save SEQ), play N ticks with a checkpoint
@@ -98,6 +98,7 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     let mut a = args.iter();
     let (mut dir, mut new, mut digest, mut record) = (None, false, false, true);
     let (mut config, mut sets, mut root) = (None, vec![], ".".to_string());
+    let mut severity = None;
     let (mut from, mut ticks, mut name, mut log) = (None, 0i64, None, None);
     let (mut export, mut frames, mut watch) = (None, 1, vec![]);
     let mut daily = None;
@@ -111,6 +112,7 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
             "--no-record" => record = false,
             "--config" => config = Some(val()?),
             "--set" => sets.push(val()?),
+            "--severity" => severity = Some(val()?),
             "--root" => root = val()?,
             "--from" => from = Some(int(val()?)? as u64),
             "--ticks" => ticks = int(val()?)?,
@@ -134,6 +136,10 @@ pub fn cmd_run(args: &[String]) -> Result<u8, String> {
     let dir = Path::new(&dir);
     let t = Instant::now();
     let mut opened = json!({});
+    if let Some(s) = &severity {
+        let county = config.as_deref().and_then(|c| Path::new(c).file_stem()?.to_str()).unwrap_or_default();
+        sets = sim_core::init::severity::with(s, county, sets)?;
+    }
     let (mut store, mut run) = if new {
         let (snap, native) = sim_core::start::from_config(Path::new(&root), config.as_deref().map(Path::new), &sets)
             .map_err(|e| e.to_string())?;

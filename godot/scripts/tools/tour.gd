@@ -1,6 +1,6 @@
 extends Steps
 ## Goes to the same places at the same moments of one known run and takes pictures:
-##   godot --path godot -- --tour=DIR [--county=small] [--seed=1] [--severity=-1]
+##   godot --path godot -- --tour=DIR [--county=small] [--seed=1] [--severity=hard_won]
 
 var _dir := ""
 
@@ -25,7 +25,7 @@ func run() -> void:
 	await shot("00-menu")
 	main.menu.choose()
 	await shot("01-new")
-	if not await begin(Main.arg("county", "small"), int(Main.arg("severity", "-1")), int(Main.arg("seed", "1"))):
+	if not await begin(Main.arg("county", "small"), Main.arg("severity", "hard_won"), int(Main.arg("seed", "1"))):
 		printerr("TOUR the run did not start: ", main.status)
 		main.quit(1)
 		return
