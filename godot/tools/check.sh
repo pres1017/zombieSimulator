@@ -5,11 +5,18 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 home=$(mktemp -d)
 trap 'rm -rf "$home"' EXIT
-app() { XDG_DATA_HOME=$home/$1 timeout "${LIMIT:-900}" "${GODOT:-godot}" --headless --path "$here" -- "${@:2}" 2>&1; }
+app() { XDG_DATA_HOME=$home/$1 timeout "${LIMIT:-900}" "${GODOT:-godot}" --headless --path "$here" ${SCENE:-} -- "${@:2}" 2>&1; }
 
-app main --check | tee "$home/log" | grep -E "CHECK|SCRIPT ERROR|panicked" -A2 || true
-grep -q "CHECK all hold" "$home/log"
-if grep -qE "SCRIPT ERROR|panicked" "$home/log"; then exit 1; fi
+# (the app, and the prototype of Phase 3F at the same time)
+SCENE=res://proto/town.tscn app look --check >"$home/look.log" &
+app main --check >"$home/main.log" || true
+wait $! || true
+for one in main look; do
+	echo "== $one"
+	grep -E "CHECK|SCRIPT ERROR|SHADER ERROR|panicked" -A2 "$home/$one.log" || true
+	grep -q "CHECK all hold" "$home/$one.log"
+	if grep -qE "SCRIPT ERROR|SHADER ERROR|panicked" "$home/$one.log"; then exit 1; fi
+done
 
 to=400
 app whole --check=whole --to=$to | grep DIGEST >"$home/digest.0" &

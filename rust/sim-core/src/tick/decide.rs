@@ -2961,7 +2961,7 @@ fn zombie_centroid(r: &Run, x: f64, y: f64, rad: f64) -> Option<(f64, f64)> {
             n += 1;
         }
     }
-    (n > 0).then(|| (sx / n as f64, sy / n as f64))
+    (n > 0).then_some((sx / n as f64, sy / n as f64))
 }
 
 /// `Sim.evac_exit`: the exit they were told of, unless closed; else the nearest major one open.

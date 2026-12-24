@@ -7,7 +7,6 @@ extends Steps
 
 ## How long at each closeness, twice: standing still and playing.
 static var seconds := 4.0
-const CLOSE: Array[float] = [0.0, 0.2, 0.8, 3.0]
 
 var _ui := Control.new()
 var _panel := PanelContainer.new()
@@ -53,7 +52,7 @@ func _warn() -> void:
 	_ui.theme = Look.theme()
 	main.hud.add_child(_ui)
 	_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var text := Look.label("This takes about %d seconds. The run is saved, then played at full speed to see how the phone keeps up. What happens in that time is thrown away: afterwards you are back at this moment." % (seconds * CLOSE.size() * 2 + 8))
+	var text := Look.label("This takes about %d seconds. The run is saved, then played at full speed to see how the phone keeps up. What happens in that time is thrown away: afterwards you are back at this moment." % (seconds * main.closeness.size() * 2 + 8))
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.custom_minimum_size.x = minf(420.0, main.hud.size.x - 60.0)
 	_box([Look.label("Measure drawing?", 20), text,
@@ -138,7 +137,7 @@ func _measure() -> String:
 		if playing:
 			main.sim.play(0.0)
 			main.playing = true
-		for close: float in CLOSE:
+		for close: float in main.closeness:
 			if _over():
 				return ""
 			var ppm := maxf(close, main.rig.widest())
@@ -160,6 +159,7 @@ func _stage(playing: bool, ppm: float) -> Dictionary:
 	var from := main.sim.tick()
 	var t := Time.get_ticks_msec()
 	var draw := PackedFloat32Array()
+	var calls := 0
 	var gpu := 0.0
 	var way := 0.0
 	while Time.get_ticks_msec() - t < seconds * 1000 and not _over():
@@ -170,13 +170,14 @@ func _stage(playing: bool, ppm: float) -> Dictionary:
 		if main.world == null:
 			return {}
 		draw.append(main.draw_us / 1000.0)
+		calls = maxi(calls, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
 		gpu = maxf(gpu, RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()))
 	draw.sort()
 	var d := {"playing": playing, "ppm": snappedf(ppm, 0.001), "frame_ms": main.device.frames(),
 			"fill_ms_mean": snappedf(Array(draw).reduce(func(a: float, b: float) -> float: return a + b) / draw.size(), 0.01),
 			"fill_ms_p99": snappedf(draw[int(draw.size() * 0.99)], 0.01), "gpu_ms_max": snappedf(gpu, 0.01),
-			"drawn": main.sim.drawn(),
-			"draw_calls": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+			"drawn": main.drawn(),
+			"draw_calls": calls,
 			"ticks": main.sim.tick() - from, "rss_mib": snappedf(main.sim.memory().get("VmRSS", 0) / 1024.0, 0.1)}
 	d.merge(main.device.heat())
 	print("BENCH ", JSON.stringify(d))

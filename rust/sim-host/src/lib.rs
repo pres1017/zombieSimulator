@@ -5,15 +5,18 @@
 //! - [`map`]: what of the county never changes, and [`way`]: how a car gets from one place to another;
 //! - [`scene`]: what of a snapshot is in view, as a buffer the graphics card can take;
 //! - [`card`]: what there is to tell of a person, a building, one of the undead; [`tell`]: in words;
+//! - [`proto`]: the county as streets, houses and people one can recognize (Phase 3 F, a prototype);
 //! - [`runs`]: the runs kept on this device.
 //!
 //! Nothing here knows Godot, and nothing in the engine knows of this. The screen only ever sees
 //! copies, so it cannot change a run (`tests/host.rs` holds it to that).
 
+mod beyond;
 pub mod card;
 pub mod ground;
 pub mod host;
 pub mod map;
+pub mod proto;
 pub mod runs;
 pub mod scene;
 pub mod snap;

@@ -21,7 +21,7 @@ func run() -> void:
 	match Main.arg("check"):
 		"play":
 			await begin("small", "hard_won", 5)
-			main.speed = Main.SPEEDS.size() - 1
+			main.speed = main.speeds.size() - 1
 			main.set_playing(true)
 			while true:
 				await frames(1)
@@ -67,7 +67,7 @@ func _same() -> void:
 	await begin("small", "hard_won", 3)
 	var k := 0
 	var looked := 0
-	for speed: int in [4, 2, 3, 4]:
+	for speed: int in [main.speeds.size() - 1, 2, 3, main.speeds.size() - 1]:
 		Engine.max_fps = [12, 60, 30, 0][looked % 4]
 		looked += 1
 		main.set_speed(speed)
@@ -191,7 +191,7 @@ func _saving() -> void:
 	var hear := func(n: int, why: String) -> void: heard.append([n, why, main.hud.said(), count.call()])
 	main.save_done.connect(hear)
 	# the run is busy, and has another save to make first
-	main.speed = Main.SPEEDS.size() - 1
+	main.speed = main.speeds.size() - 1
 	main.set_playing(true)
 	await until(func() -> bool: return main.status.get("phase") == "playing")
 	var other := main.sim.save("another")
@@ -249,7 +249,7 @@ func _measuring() -> void:
 		hold("told of in a few lines, not over the whole screen", main.hud._notice_box.size.y < 120.0, main.hud._notice_box.size)
 		hold("and is an ordinary run again", (await _save_works()) == "")
 	var out: Variant = JSON.parse_string(FileAccess.get_file_as_string("user://bench.json"))
-	hold("it found something", out is Dictionary and out.stages.size() == 8)
+	hold("it found something", out is Dictionary and out.stages.size() == main.closeness.size() * 2)
 
 
 func _save_works() -> String:
@@ -281,7 +281,7 @@ func _over_and_over() -> void:
 	for k in 12:
 		main.open(dir)
 		await until(func() -> bool: return main.sim.tick() >= 0)
-		main.speed = 4
+		main.speed = main.speeds.size() - 1
 		main.set_playing(true)
 		await until(func() -> bool: return main.status.get("tick", 0) > main.sim.tick() - 1 and main.sim.tick() % 5 == 4)
 		main.leave()

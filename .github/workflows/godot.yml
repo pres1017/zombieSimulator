@@ -26,6 +26,9 @@ jobs:
         with: {name: zomsim-linux, path: godot/build/linux}
       - uses: actions/upload-artifact@v4
         with: {name: tour, path: tour}
+      - run: godot/proto/tools/shoot.sh "$PWD/look"
+      - uses: actions/upload-artifact@v4
+        with: {name: look, path: look}
 
   emulator:
     needs: android
@@ -56,6 +59,11 @@ jobs:
         with: {name: phone-apk-for-checks, path: phone}
       - run: godot/tools/phone-apk.sh phone/zomsim-debug.apk "$(godot/tools/build.sh version)"
       - run: godot/tools/emulator.sh godot/build/android/zomsim-emulator.apk emulator
+      # (its APK is for arm64 alone, which this emulator translates: slow, but the graphics are Android's)
+      - uses: actions/download-artifact@v4
+        with: {name: look-apk-for-checks, path: phone}
+      - run: APP=com.zomsim.look godot/tools/phone-apk.sh phone/zomsim-look.apk "$(godot/tools/build.sh version look)"
+      - run: APP=com.zomsim.look godot/tools/emulator.sh phone/zomsim-look.apk emulator/look
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: emulator, path: emulator}
@@ -76,6 +84,14 @@ jobs:
       - run: cd godot/build/android && cp zomsim-debug.apk "zomsim-$(../../tools/build.sh version).apk"
       - uses: actions/upload-artifact@v4
         with: {name: phone-apk-for-checks, path: godot/build/android/zomsim-debug.apk, retention-days: 1}
+      # The prototype of Phase 3F, an app of its own beside it (version 0.3.N)
+      - run: godot/tools/build.sh look
+      - run: cd godot/build/android && cp zomsim-look.apk "zomsim-look-$(../../tools/build.sh version look).apk"
+      - uses: actions/upload-artifact@v4
+        with: {name: look-apk-for-checks, path: godot/build/android/zomsim-look.apk, retention-days: 1}
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with: {path: "godot/build/android/zomsim-look-0.*.apk", archive: false}
       # The one to install: not zipped, so a phone can open what it downloads. From pushes only: a
       # pull request's run may not have the same key.
       - uses: actions/upload-artifact@v7

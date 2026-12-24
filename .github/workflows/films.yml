@@ -1,0 +1,56 @@
+# The films of the prototype for an audit of what moves (godot/proto/tools/film.sh): thirteen MP4s, each
+# to be downloaded by itself, and one archive with all of them and their manifest. Not part of the
+# checks. It runs when asked for: by hand on the Actions page (once this file is on the default
+# branch), or by a push that changes godot/proto/films-wanted.txt.
+name: films
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [godot/proto/films-wanted.txt]
+env:
+  GODOT_VERSION: 4.6.3
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs: {names: "${{ steps.names.outputs.names }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - id: names
+        run: echo "names=$(godot/proto/tools/film.sh --list | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+
+  film:
+    needs: list
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: {name: "${{ fromJson(needs.list.outputs.names) }}"}
+    env: {GODOT: godot}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/godot
+      - run: godot/tools/build.sh lib
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri ffmpeg
+      - run: godot --headless --path godot --import
+      - run: godot/proto/tools/film.sh "$PWD/films" "${{ matrix.name }}"
+        env: {FILM_COMMIT: "${{ github.sha }}"}
+      # (by itself and not zipped: it plays in the browser)
+      - uses: actions/upload-artifact@v7
+        with: {path: "films/${{ matrix.name }}.mp4", archive: false}
+      - uses: actions/upload-artifact@v4
+        with: {name: "part-${{ matrix.name }}", path: films, retention-days: 1}
+
+  all:
+    needs: film
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: part-*, merge-multiple: true, path: films}
+      - run: |
+          cd films
+          jq -s '{films: .}' [0-9]*.json > manifest.json
+          jq -r '.films[] | "- \(.file): \(.seconds) s, ticks \(.first_tick) to \(.last_tick), \(.playback)"' manifest.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: {name: films-all, path: films}

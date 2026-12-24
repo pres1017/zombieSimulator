@@ -1,0 +1,327 @@
+//! The Phase 3F prototype's side of `SimHost` (`sim_host::proto`): squares of the county as meshes,
+//! and each frame's figures, cars and lights. The app before it uses none of this.
+
+use std::sync::Arc;
+
+use godot::classes::mesh::{ArrayCustomFormat, ArrayFormat, ArrayType, PrimitiveType};
+use godot::classes::multi_mesh::TransformFormat;
+use godot::classes::{ArrayMesh, MultiMesh};
+use godot::obj::EngineBitfield;
+use godot::prelude::*;
+use sim_host::proto::chunk::{Chunk, Grain, Key, PLANT};
+use sim_host::proto::land::Land;
+use sim_host::proto::live::{Eye, Live, FLOATS, LIGHT};
+use sim_host::proto::loader::Loader;
+use sim_host::proto::mesh::Mesh;
+use sim_host::proto::{build, folk, models};
+use sim_host::{Kind, Map};
+
+use crate::{kind, SimHost};
+
+/// What the prototype knows beside the run.
+pub struct Stage {
+    map: Arc<Map>,
+    land: Arc<Land>,
+    pub live: Live,
+    loader: Loader,
+    /// ms: the slowest square yet, and all of them, and how many.
+    made: (f32, f32, u32),
+}
+
+fn v3(a: &[[f32; 3]]) -> PackedVector3Array {
+    a.iter().map(|p| Vector3::new(p[0], p[1], p[2])).collect()
+}
+
+fn v2(a: &[[f32; 2]]) -> PackedVector2Array {
+    a.iter().map(|p| Vector2::new(p[0], p[1])).collect()
+}
+
+fn mesh(m: &Mesh) -> Option<Gd<ArrayMesh>> {
+    if m.is_empty() {
+        return None;
+    }
+    let mut a = VarArray::new();
+    a.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    let mut set = |t: ArrayType, v: Variant| a.set(t.ord() as usize, &v);
+    set(ArrayType::VERTEX, v3(&m.pos).to_variant());
+    set(ArrayType::NORMAL, v3(&m.nrm).to_variant());
+    set(
+        ArrayType::COLOR,
+        m.col.iter().map(|c| Color::from_rgba(c[0], c[1], c[2], c[3])).collect::<PackedColorArray>().to_variant(),
+    );
+    set(ArrayType::TEX_UV, v2(&m.uv).to_variant());
+    set(ArrayType::TEX_UV2, v2(&m.bay).to_variant());
+    set(ArrayType::CUSTOM0, m.what.iter().flatten().copied().collect::<PackedFloat32Array>().to_variant());
+    set(ArrayType::INDEX, PackedInt32Array::from(m.idx.as_slice()).to_variant());
+    let mut out = ArrayMesh::new_gd();
+    let flags = ArrayFormat::from_ord((ArrayCustomFormat::RGBA_FLOAT.ord() as u64) << ArrayFormat::CUSTOM0_SHIFT.ord());
+    out.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &a).flags(flags).done();
+    Some(out)
+}
+
+fn lines(w: &[[f32; 3]]) -> Option<Gd<ArrayMesh>> {
+    if w.is_empty() {
+        return None;
+    }
+    let mut a = VarArray::new();
+    a.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    a.set(ArrayType::VERTEX.ord() as usize, &v3(w).to_variant());
+    let mut out = ArrayMesh::new_gd();
+    out.add_surface_from_arrays(PrimitiveType::LINES, &a);
+    Some(out)
+}
+
+fn plants(p: &[f32]) -> Option<Gd<MultiMesh>> {
+    if p.is_empty() {
+        return None;
+    }
+    let mut buffer = Vec::with_capacity(p.len() / PLANT * FLOATS);
+    for q in p.as_chunks::<PLANT>().0 {
+        let h = q[3];
+        buffer.extend_from_slice(&[
+            h, 0.0, 0.0, q[0], 0.0, h, 0.0, q[1], 0.0, 0.0, h, q[2], 1.0, 1.0, 1.0, 1.0, q[4], q[5], q[6], q[7],
+        ]);
+    }
+    let mut m = figures();
+    m.set_instance_count((p.len() / PLANT) as i32);
+    m.set_buffer(&PackedFloat32Array::from(buffer));
+    Some(m)
+}
+
+fn figures() -> Gd<MultiMesh> {
+    let mut m = MultiMesh::new_gd();
+    m.set_transform_format(TransformFormat::TRANSFORM_3D);
+    m.set_use_colors(true);
+    m.set_use_custom_data(true);
+    m
+}
+
+fn fill(m: &mut Gd<MultiMesh>, buffer: &mut Vec<f32>, each: usize) {
+    let n = buffer.len() / each;
+    let mut room = m.get_instance_count().max(0) as usize;
+    if n > room || n * 8 < room {
+        room = n.next_power_of_two().max(64);
+        if room != m.get_instance_count() as usize {
+            m.set_instance_count(room as i32);
+        }
+    }
+    if n > 0 {
+        buffer.resize(room * each, 0.0);
+        m.set_buffer(&PackedFloat32Array::from(buffer.as_slice()));
+    }
+    m.set_visible_instance_count(n as i32);
+}
+
+fn key(i: i64, j: i64, near: bool) -> Key {
+    Key { i: i as i32, j: j as i32, grain: if near { Grain::Near } else { Grain::Far } }
+}
+
+#[godot_api(secondary)]
+impl SimHost {
+    /// Make ready to show the county as a place. Whether it is.
+    #[func]
+    fn stage_up(&mut self) -> bool {
+        if self.stage.is_none() {
+            let Some(map) = self.scene.as_ref().map(|s| s.map().clone()) else { return false };
+            let land = Arc::new(Land::new(&map));
+            let mut live = Live::new(map.clone(), land.clone());
+            live.dev = self.dev;
+            if let Some(s) = self.scene.as_ref().and_then(|s| s.now()) {
+                live.take(s.clone());
+            }
+            self.stage =
+                Some(Stage { loader: Loader::new(map.clone(), land.clone()), map, land, live, made: (0.0, 0.0, 0) });
+        }
+        true
+    }
+
+    /// What grows where (`proto::land::cover`), a byte each, from the northernmost row.
+    #[func]
+    fn stage_cover(&self) -> VarDictionary {
+        let Some(s) = &self.stage else { return VarDictionary::new() };
+        let l = &s.land;
+        let rows: Vec<u8> = l.cover.chunks(l.nx).rev().flatten().map(|c| c * 32).collect();
+        vdict! { "size" => Vector2i::new(l.nx as i32, l.ny as i32), "cell" => sim_host::proto::land::CELL, "bytes" => &PackedByteArray::from(rows) }
+    }
+
+    #[func]
+    fn stage_palette(&self) -> PackedColorArray {
+        folk::palette().iter().map(|c| Color::from_rgb(c[0], c[1], c[2])).collect()
+    }
+
+    /// All the county's roads, for looking from far away.
+    #[func]
+    fn stage_roads(&self) -> Option<Gd<ArrayMesh>> {
+        mesh(&sim_host::proto::chunk::network(&self.stage.as_ref()?.map))
+    }
+
+    /// Every kind of vehicle, by number.
+    #[func]
+    fn stage_vehicles(&self, fine: bool) -> Array<Gd<ArrayMesh>> {
+        (0..models::VEHICLES.len()).filter_map(|k| mesh(&models::vehicle(k, fine))).collect()
+    }
+
+    /// m along a square's side.
+    #[func]
+    fn stage_square(&self, near: bool) -> f64 {
+        if near { Grain::Near } else { Grain::Far }.size().into()
+    }
+
+    /// Ask for a square of the county.
+    #[func]
+    fn stage_want(&mut self, i: i64, j: i64, near: bool) {
+        self.stage.iter_mut().for_each(|s| s.loader.want(key(i, j, near)));
+    }
+
+    /// A square that is ready, or an empty dictionary.
+    #[func]
+    fn stage_got(&mut self) -> VarDictionary {
+        let Some(s) = &mut self.stage else { return VarDictionary::new() };
+        let Some((k, c, ms)) = s.loader.take() else { return VarDictionary::new() };
+        s.made = (s.made.0.max(ms), s.made.1 + ms, s.made.2 + 1);
+        let Chunk { x, y, ground, solid, wires, plants: p, lamps } = c;
+        s.live.lamps.insert(k, lamps);
+        let mut d = vdict! {
+            "i" => k.i, "j" => k.j, "near" => k.grain == Grain::Near, "at" => Vector3::new(x, 0.0, -y),
+            "corners" => (ground.pos.len() + solid.pos.len()) as i64,
+        };
+        d.set("ground", &mesh(&ground).to_variant());
+        d.set("solid", &mesh(&solid).to_variant());
+        d.set("wires", &lines(&wires).to_variant());
+        d.set("plants", &plants(&p).to_variant());
+        d
+    }
+
+    /// A square has been let go of.
+    #[func]
+    fn stage_drop(&mut self, i: i64, j: i64, near: bool) {
+        self.stage.iter_mut().for_each(|s| {
+            s.live.lamps.remove(&key(i, j, near));
+        });
+    }
+
+    /// Squares waited for, made, and what they took (ms: longest, mean).
+    #[func]
+    fn stage_made(&self) -> Vector4 {
+        self.stage.as_ref().map_or(Vector4::ZERO, |s| {
+            Vector4::new(s.loader.waiting.len() as f32, s.made.2 as f32, s.made.0, s.made.1 / s.made.2.max(1) as f32)
+        })
+    }
+
+    /// Four bytes a building (`Live::states`), then zeros to fill a picture of this many.
+    #[func]
+    fn stage_states(&self, pixels: i64) -> PackedByteArray {
+        let Some(s) = &self.stage else { return PackedByteArray::new() };
+        let mut v = s.live.states();
+        v.resize(pixels.max(0) as usize * 4, 0);
+        PackedByteArray::from(v)
+    }
+
+    /// Who and what is in view, written into `figures`, `lights` and `cars` (one for each kind).
+    /// `view`: the ground in view, south down. `how`: pixels to the meter, the camera's turn,
+    /// seconds of play, how much it is night. `lasts`: seconds that a tick is shown. Gives back how many of each were drawn.
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn stage_draw(
+        &mut self,
+        view: Rect2,
+        how: Vector4,
+        hour: f64,
+        lasts: f64,
+        mut figures: Gd<MultiMesh>,
+        mut lights: Gd<MultiMesh>,
+        cars: Array<Gd<MultiMesh>>,
+    ) -> PackedInt32Array {
+        let Some(s) = &mut self.stage else { return PackedInt32Array::new() };
+        let (a, b) = (view.position, view.end());
+        let e = Eye {
+            x0: a.x,
+            y0: -b.y,
+            x1: b.x,
+            y1: -a.y,
+            ppm: how.x,
+            yaw: how.y,
+            time: how.z,
+            night: how.w,
+            hour: hour as f32,
+            lasts: lasts as f32,
+        };
+        s.live.frame(e);
+        fill(&mut figures, &mut s.live.figures, FLOATS);
+        fill(&mut lights, &mut s.live.lights, LIGHT);
+        for (k, mut m) in cars.iter_shared().enumerate() {
+            fill(&mut m, &mut s.live.cars[k], FLOATS);
+        }
+        let d = s.live.shown;
+        [d.people, d.undead, d.bodies, d.cars, d.lights, d.left_out].iter().map(|&n| n as i32).collect()
+    }
+
+    /// What was touched. `at`: the ground under the finger; `up`: how that place moves for each
+    /// meter one goes up along the line of sight. Kind and number as `at` gives them.
+    #[func]
+    fn stage_touch(&self, at: Vector2, up: Vector2, reach: f64) -> Vector2i {
+        let Some(s) = &self.stage else { return Vector2i::new(-1, -1) };
+        let p = |h: f32| ((at.x + up.x * h), -(at.y + up.y * h));
+        // (one touches the middle of someone, and that is not where their feet are)
+        if let Some((k, id)) = s.live.touch(p(0.8), reach as f32) {
+            return Vector2i::new(k as i32, id as i32);
+        }
+        // from above down: the first building whose roof or wall is there
+        for h in (0..=40).rev().map(|h| h as f32 * 0.5) {
+            let (x, y) = p(h);
+            if let Some(b) = s.land.house_at(x, y, 0.0) {
+                if build::top(&s.map.houses[b as usize], s.map.floors[b as usize]) >= h {
+                    return Vector2i::new(Kind::Building as i32, b as i32);
+                }
+            }
+        }
+        Vector2i::new(-1, -1)
+    }
+
+    /// Where someone or something is: x, how high, z, and the building (0 on), -1 outdoors or
+    /// -2 - the car they are in. Not finite if nowhere.
+    #[func]
+    fn stage_place(&self, what: i64, id: i64) -> Vector4 {
+        let none = Vector4::new(f32::NAN, 0.0, f32::NAN, -1.0);
+        let Some((s, k)) = self.stage.as_ref().zip(kind(what)) else { return none };
+        let Some(((x, y), at)) = s.live.place(k, id) else { return none };
+        let high = usize::try_from(at).ok().and_then(|b| s.map.houses.get(b).map(|h| build::top(h, s.map.floors[b])));
+        Vector4::new(x, high.unwrap_or(if k == Kind::Town { 0.0 } else { 1.8 }), -y, at as f32)
+    }
+
+    /// The chosen one as last drawn: which picture of `figures_parts.png`, and how large. -1 if as none.
+    #[func]
+    fn stage_portrait(&self) -> Vector2 {
+        self.stage.as_ref().and_then(|s| s.live.portrait).map_or(Vector2::new(-1.0, 1.0), |(k, l)| Vector2::new(k, l))
+    }
+
+    #[func]
+    fn stage_choose(&mut self, what: i64, id: i64) {
+        self.stage.iter_mut().for_each(|s| s.live.chosen = kind(what).map(|k| (k, id)));
+    }
+
+    /// The buildings of a type, by number, the one with most others around it first.
+    #[func]
+    fn stage_buildings(&self, of: i64) -> PackedInt32Array {
+        let Some(s) = &self.stage else { return PackedInt32Array::new() };
+        let mut all: Vec<(u8, i32)> = (s.map.houses.iter().enumerate())
+            .filter(|(_, h)| i64::from(h.kind) == of)
+            .map(|(k, h)| (s.land.dense(h.x, h.y), k as i32))
+            .collect();
+        all.sort_by_key(|x| (std::cmp::Reverse(x.0), x.1));
+        all.into_iter().map(|x| x.1).collect()
+    }
+
+    /// How many street lamps are known.
+    #[func]
+    fn stage_lamps(&self) -> i64 {
+        self.stage.as_ref().map_or(0, |s| s.live.lamps.values().map(|v| v.len() as i64).sum())
+    }
+}
+
+/// A newer snapshot for the stage too.
+pub fn follow(stage: &mut Option<Stage>, s: Option<&Arc<sim_host::Snap>>) {
+    if let (Some(stage), Some(s)) = (stage, s) {
+        stage.live.take(s.clone());
+    }
+}
