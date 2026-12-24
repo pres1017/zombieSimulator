@@ -109,15 +109,28 @@ impl Land {
 
     /// Room for a water tower, as near as there is to the middle of a town, off the main street.
     fn tower(&self, map: &Map, x: f32, y: f32) -> Option<(f32, f32)> {
-        (6..60).flat_map(|r| (0..24).map(move |k| (r as f32 * 12.0, k as f32 * std::f32::consts::TAU / 24.0))).find_map(|(r, a)| {
-            let p = (x + r * a.cos(), y + r * a.sin());
-            let free = map.house_at(p.0, p.1, 11.0).is_none() && self.road(map, p.0, p.1, 40.0).is_none_or(|q| q.2 > 14.0);
-            (free && self.dense(p.0, p.1) >= 7).then_some(p)
-        })
+        (6..60).flat_map(|r| (0..24).map(move |k| (r as f32 * 12.0, k as f32 * std::f32::consts::TAU / 24.0))).find_map(
+            |(r, a)| {
+                let p = (x + r * a.cos(), y + r * a.sin());
+                let free =
+                    map.house_at(p.0, p.1, 11.0).is_none() && self.road(map, p.0, p.1, 40.0).is_none_or(|q| q.2 > 14.0);
+                (free && self.dense(p.0, p.1) >= 7).then_some(p)
+            },
+        )
     }
 
     fn lot(&self, map: &Map, h: &crate::map::House) -> Lot {
-        let mut lot = Lot { x: h.x, y: h.y, w: h.w, d: h.d, angle: h.angle, turn: 0, road: (h.x, h.y - 30.0), far: 999.0, road_kind: 9 };
+        let mut lot = Lot {
+            x: h.x,
+            y: h.y,
+            w: h.w,
+            d: h.d,
+            angle: h.angle,
+            turn: 0,
+            road: (h.x, h.y - 30.0),
+            far: 999.0,
+            road_kind: 9,
+        };
         if let Some((k, at, far)) = self.road(map, h.x, h.y, 200.0) {
             (lot.road, lot.far, lot.road_kind) = (at, far, map.roads[k as usize].1);
             // the side that looks to the road is its front
@@ -209,7 +222,8 @@ impl Land {
             return cover::LAWN;
         }
         // timber keeps to the wet ground and to where nobody ever plowed
-        let shore = [(110.0, 0.0), (-110.0, 0.0), (0.0, 110.0), (0.0, -110.0)].iter().any(|d| wet(x + d.0, y + d.1) > 0);
+        let shore =
+            [(110.0, 0.0), (-110.0, 0.0), (0.0, 110.0), (0.0, -110.0)].iter().any(|d| wet(x + d.0, y + d.1) > 0);
         let creek = noise(x, y, 2600.0, 5) + 0.35 * noise(x, y, 700.0, 6) - 0.675;
         let timber = noise(x, y, 1500.0, 7) * 0.6 + noise(x, y, 420.0, 8) * 0.4;
         if (creek > -0.022 && creek < 0.085) || timber > 0.69 || (shore && timber > 0.36) {
@@ -244,5 +258,6 @@ impl Land {
 
 /// Whether customers come and park here.
 pub fn trades(kind: i8) -> bool {
-    matches!(class(kind), Class::Shop | Class::Medical | Class::Emergency | Class::Church | Class::School) || matches!(kind, 12 | 20)
+    matches!(class(kind), Class::Shop | Class::Medical | Class::Emergency | Class::Church | Class::School)
+        || matches!(kind, 12 | 20)
 }

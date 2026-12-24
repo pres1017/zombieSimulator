@@ -45,7 +45,10 @@ fn mesh(m: &Mesh) -> Option<Gd<ArrayMesh>> {
     let mut set = |t: ArrayType, v: Variant| a.set(t.ord() as usize, &v);
     set(ArrayType::VERTEX, v3(&m.pos).to_variant());
     set(ArrayType::NORMAL, v3(&m.nrm).to_variant());
-    set(ArrayType::COLOR, m.col.iter().map(|c| Color::from_rgba(c[0], c[1], c[2], c[3])).collect::<PackedColorArray>().to_variant());
+    set(
+        ArrayType::COLOR,
+        m.col.iter().map(|c| Color::from_rgba(c[0], c[1], c[2], c[3])).collect::<PackedColorArray>().to_variant(),
+    );
     set(ArrayType::TEX_UV, v2(&m.uv).to_variant());
     set(ArrayType::TEX_UV2, v2(&m.bay).to_variant());
     set(ArrayType::CUSTOM0, m.what.iter().flatten().copied().collect::<PackedFloat32Array>().to_variant());
@@ -75,7 +78,9 @@ fn plants(p: &[f32]) -> Option<Gd<MultiMesh>> {
     let mut buffer = Vec::with_capacity(p.len() / PLANT * FLOATS);
     for q in p.as_chunks::<PLANT>().0 {
         let h = q[3];
-        buffer.extend_from_slice(&[h, 0.0, 0.0, q[0], 0.0, h, 0.0, q[1], 0.0, 0.0, h, q[2], 1.0, 1.0, 1.0, 1.0, q[4], q[5], q[6], q[7]]);
+        buffer.extend_from_slice(&[
+            h, 0.0, 0.0, q[0], 0.0, h, 0.0, q[1], 0.0, 0.0, h, q[2], 1.0, 1.0, 1.0, 1.0, q[4], q[5], q[6], q[7],
+        ]);
     }
     let mut m = figures();
     m.set_instance_count((p.len() / PLANT) as i32);
@@ -124,7 +129,8 @@ impl SimHost {
             if let Some(s) = self.scene.as_ref().and_then(|s| s.now()) {
                 live.take(s.clone());
             }
-            self.stage = Some(Stage { loader: Loader::new(map.clone(), land.clone()), map, land, live, made: (0.0, 0.0, 0) });
+            self.stage =
+                Some(Stage { loader: Loader::new(map.clone(), land.clone()), map, land, live, made: (0.0, 0.0, 0) });
         }
         true
     }
@@ -216,10 +222,29 @@ impl SimHost {
     /// seconds of play, how much it is night. Gives back how many of each were drawn.
     #[func]
     #[allow(clippy::too_many_arguments)]
-    fn stage_draw(&mut self, view: Rect2, how: Vector4, hour: f64, share: f64, mut figures: Gd<MultiMesh>, mut lights: Gd<MultiMesh>, cars: Array<Gd<MultiMesh>>) -> PackedInt32Array {
+    fn stage_draw(
+        &mut self,
+        view: Rect2,
+        how: Vector4,
+        hour: f64,
+        share: f64,
+        mut figures: Gd<MultiMesh>,
+        mut lights: Gd<MultiMesh>,
+        cars: Array<Gd<MultiMesh>>,
+    ) -> PackedInt32Array {
         let Some(s) = &mut self.stage else { return PackedInt32Array::new() };
         let (a, b) = (view.position, view.end());
-        let e = Eye { x0: a.x, y0: -b.y, x1: b.x, y1: -a.y, ppm: how.x, yaw: how.y, time: how.z, night: how.w, hour: hour as f32 };
+        let e = Eye {
+            x0: a.x,
+            y0: -b.y,
+            x1: b.x,
+            y1: -a.y,
+            ppm: how.x,
+            yaw: how.y,
+            time: how.z,
+            night: how.w,
+            hour: hour as f32,
+        };
         s.live.frame(e, share as f32);
         fill(&mut figures, &mut s.live.figures, FLOATS);
         fill(&mut lights, &mut s.live.lights, LIGHT);

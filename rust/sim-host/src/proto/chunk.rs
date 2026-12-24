@@ -4,8 +4,8 @@
 
 use super::build;
 use super::land::{cover, noise, trades, Land};
-use super::models;
 use super::mesh::{dice, hex, mode, pick, plain, surface as sf, Frame, Look, Mesh};
+use super::models;
 use crate::map::{class, Class, Map};
 
 pub const PICKETS: f32 = 24.0;
@@ -315,7 +315,14 @@ impl Maker<'_> {
         g.block(s, (0.0, 0.0), (0.18, 0.18), 0.0, 6.2, iron);
         g.block(s, (0.0, -side * 0.8), (0.12, 1.7), 6.1, 6.24, iron);
         g.block(s, (0.0, -side * 1.6), (0.36, 0.7), 5.95, 6.18, iron);
-        g.block(s, (0.0, -side * 1.6), (0.40, 0.74), 5.78, 5.97, Look { mode: mode::GLOW, ..plain(sf::PLAIN, [1.0, 0.80, 0.46]) });
+        g.block(
+            s,
+            (0.0, -side * 1.6),
+            (0.40, 0.74),
+            5.78,
+            5.97,
+            Look { mode: mode::GLOW, ..plain(sf::PLAIN, [1.0, 0.80, 0.46]) },
+        );
         let p = g.at(0.0, -side * 1.6, 0.0);
         self.c.lamps.push(Lamp { x: p[0] + self.c.x, y: self.c.y - p[2], b: id.map_or(-1, |k| k as i32) });
     }
@@ -348,7 +355,12 @@ impl Maker<'_> {
                 f.block(s, (a, b), (0.4, 0.4), 0.0, 19.0, steel);
             }
             for h in [6.0, 12.5] {
-                for (p, q) in [((0.0, -3.2), (6.4, 0.16)), ((0.0, 3.2), (6.4, 0.16)), ((-3.2, 0.0), (0.16, 6.4)), ((3.2, 0.0), (0.16, 6.4))] {
+                for (p, q) in [
+                    ((0.0, -3.2), (6.4, 0.16)),
+                    ((0.0, 3.2), (6.4, 0.16)),
+                    ((-3.2, 0.0), (0.16, 6.4)),
+                    ((3.2, 0.0), (0.16, 6.4)),
+                ] {
                     f.block(s, p, q, h, h + 0.22, steel);
                 }
             }
@@ -369,7 +381,12 @@ impl Maker<'_> {
             ] {
                 for k in 0..n {
                     let t = (k as f32 + 0.5) * std::f32::consts::TAU / n as f32;
-                    f.slab(s, [round(k, r0, h0), round(k + 1, r0, h0), round(k + 1, r1, h1), round(k, r1, h1)], Some((t.cos(), t.sin())), l);
+                    f.slab(
+                        s,
+                        [round(k, r0, h0), round(k + 1, r0, h0), round(k + 1, r1, h1), round(k, r1, h1)],
+                        Some((t.cos(), t.sin())),
+                        l,
+                    );
                 }
             }
         }
@@ -402,7 +419,11 @@ impl Maker<'_> {
                 if lot.far < 70.0 && gap > 1.0 {
                     let side = if dice(k, 21) < 0.5 { -1.0 } else { 1.0 };
                     let x = side * (a + 2.2);
-                    let look = if town && dice(k, 22) < 0.7 { plain(sf::SLABS, [0.62, 0.60, 0.56]) } else { plain(sf::DIRT, [0.62, 0.55, 0.44]) };
+                    let look = if town && dice(k, 22) < 0.7 {
+                        plain(sf::SLABS, [0.62, 0.60, 0.56])
+                    } else {
+                        plain(sf::DIRT, [0.62, 0.55, 0.44])
+                    };
                     let end = rb + edge * 0.6;
                     let mid = f.at(x, (end - b) / 2.0, 0.0);
                     if self.free(mid[0] + self.c.x, self.c.y - mid[2], 0.5, k) {
@@ -410,12 +431,32 @@ impl Maker<'_> {
                     }
                     if town {
                         let x = (dice(k, 9) - 0.5) * lot.w * 0.4;
-                        f.flat(&mut self.c.ground, (x - 0.6, end), (x + 0.6, -b), layer::LOT - 0.002, plain(sf::SLABS, [0.68, 0.66, 0.61]));
+                        f.flat(
+                            &mut self.c.ground,
+                            (x - 0.6, end),
+                            (x + 0.6, -b),
+                            layer::LOT - 0.002,
+                            plain(sf::SLABS, [0.68, 0.66, 0.61]),
+                        );
                         if self.near() && dice(k, 23) < 0.6 {
                             let y = rb + edge + 1.2;
                             let g = f.within(x + 1.4, y, 0.0);
-                            g.block(&mut self.c.solid, (0.0, 0.0), (0.1, 0.1), 0.0, 1.0, plain(sf::BOARDS, [0.5, 0.4, 0.3]));
-                            g.block(&mut self.c.solid, (0.0, 0.0), (0.26, 0.5), 1.0, 1.28, plain(sf::PLAIN, pick(&[[0.32, 0.36, 0.40], [0.76, 0.74, 0.70]], k, 24)));
+                            g.block(
+                                &mut self.c.solid,
+                                (0.0, 0.0),
+                                (0.1, 0.1),
+                                0.0,
+                                1.0,
+                                plain(sf::BOARDS, [0.5, 0.4, 0.3]),
+                            );
+                            g.block(
+                                &mut self.c.solid,
+                                (0.0, 0.0),
+                                (0.26, 0.5),
+                                1.0,
+                                1.28,
+                                plain(sf::PLAIN, pick(&[[0.32, 0.36, 0.40], [0.76, 0.74, 0.70]], k, 24)),
+                            );
                         }
                     }
                 }
@@ -428,13 +469,25 @@ impl Maker<'_> {
                 // paved from the building to the road, and marked for cars
                 let deep = gap.clamp(7.0, 26.0);
                 let wide = a + if matches!(h.kind, 4 | 5 | 6 | 7 | 18) { 3.0 } else { 7.0 };
-                f.flat(&mut self.c.ground, (-wide, -b - deep), (wide, -b - 2.2), layer::LOT - 0.004, plain(sf::ASPHALT, [0.46, 0.45, 0.46]));
+                f.flat(
+                    &mut self.c.ground,
+                    (-wide, -b - deep),
+                    (wide, -b - 2.2),
+                    layer::LOT - 0.004,
+                    plain(sf::ASPHALT, [0.46, 0.45, 0.46]),
+                );
                 f.flat(&mut self.c.ground, (-a - 0.4, -b - 2.3), (a + 0.4, -b), layer::LOT, plain(sf::SLABS, CONCRETE));
                 if self.near() && deep > 8.0 && h.kind != 17 {
                     let n = (wide * 2.0 / 2.9) as i32;
                     for j in 0..=n {
                         let x = -wide + 0.4 + j as f32 * 2.9;
-                        f.flat(&mut self.c.ground, (x - 0.06, -b - 7.6), (x + 0.06, -b - 2.8), layer::LOT + 0.002, plain(sf::PLAIN, WHITE));
+                        f.flat(
+                            &mut self.c.ground,
+                            (x - 0.06, -b - 7.6),
+                            (x + 0.06, -b - 2.8),
+                            layer::LOT + 0.002,
+                            plain(sf::PLAIN, WHITE),
+                        );
                     }
                 }
                 if h.kind == 10 {
@@ -455,7 +508,13 @@ impl Maker<'_> {
                 }
             }
             _ if class(h.kind) == Class::Work => {
-                f.flat(&mut self.c.ground, (-a - 5.0, -b - 14.0), (a + 5.0, b + 4.0), layer::YARD, plain(sf::DIRT, [0.58, 0.55, 0.50]));
+                f.flat(
+                    &mut self.c.ground,
+                    (-a - 5.0, -b - 14.0),
+                    (a + 5.0, b + 4.0),
+                    layer::YARD,
+                    plain(sf::DIRT, [0.58, 0.55, 0.50]),
+                );
             }
             _ => {}
         }
@@ -464,7 +523,11 @@ impl Maker<'_> {
     fn playground(&mut self, f: &Frame, a: f32, b: f32) {
         let (y0, y1) = (b + 4.0, b + 22.0);
         f.flat(&mut self.c.ground, (-a * 0.5, y0), (a * 0.5, y1), layer::YARD, plain(sf::ASPHALT, [0.44, 0.44, 0.47]));
-        for (p, q) in [((-a * 0.45, y0 + 1.0), (a * 0.45, y0 + 1.12)), ((-a * 0.45, y1 - 1.12), (a * 0.45, y1 - 1.0)), ((-0.06, y0 + 1.0), (0.06, y1 - 1.0))] {
+        for (p, q) in [
+            ((-a * 0.45, y0 + 1.0), (a * 0.45, y0 + 1.12)),
+            ((-a * 0.45, y1 - 1.12), (a * 0.45, y1 - 1.0)),
+            ((-0.06, y0 + 1.0), (0.06, y1 - 1.0)),
+        ] {
             f.flat(&mut self.c.ground, p, q, layer::WALK, plain(sf::PLAIN, WHITE));
         }
     }
@@ -475,7 +538,9 @@ impl Maker<'_> {
             return;
         }
         let (look, high) = match () {
-            _ if how < 0.20 && town => (Look { opening: PICKETS, mode: mode::CUT, ..plain(sf::PLAIN, [0.90, 0.88, 0.82]) }, 1.05),
+            _ if how < 0.20 && town => {
+                (Look { opening: PICKETS, mode: mode::CUT, ..plain(sf::PLAIN, [0.90, 0.88, 0.82]) }, 1.05)
+            }
             _ if town => (Look { opening: CHAIN_LINK, mode: mode::CUT, ..plain(sf::PLAIN, [0.62, 0.64, 0.62]) }, 1.3),
             _ => (Look { opening: RUNGS, mode: mode::CUT, ..plain(sf::BOARDS, [0.52, 0.42, 0.32]) }, 1.2),
         };
@@ -493,7 +558,10 @@ impl Maker<'_> {
                 let (u, v, m) = (at(j as f32), at(j as f32 + 1.0), at(j as f32 + 0.5));
                 let g = f.at(m.0, m.1, 0.0);
                 let (x, y) = (g[0] + self.c.x, self.c.y - g[2]);
-                let clear = self.land.road(self.map, x, y, 14.0).is_none_or(|r| r.2 > WIDTH[usize::from(self.map.roads[r.0 as usize].1.min(4))] / 2.0 + 2.6);
+                let clear = self
+                    .land
+                    .road(self.map, x, y, 14.0)
+                    .is_none_or(|r| r.2 > WIDTH[usize::from(self.map.roads[r.0 as usize].1.min(4))] / 2.0 + 2.6);
                 if !clear || self.map.house_at(x, y, 1.6).is_some() {
                     continue;
                 }
@@ -520,7 +588,11 @@ impl Maker<'_> {
             }
             for j in 0..4 {
                 let x = -1.9 + j as f32 * 1.0;
-                let c = pick(&[[0.86, 0.85, 0.80], [0.44, 0.52, 0.64], [0.66, 0.34, 0.30], [0.80, 0.72, 0.52]], k * 5 + j, 30);
+                let c = pick(
+                    &[[0.86, 0.85, 0.80], [0.44, 0.52, 0.64], [0.66, 0.34, 0.30], [0.80, 0.72, 0.52]],
+                    k * 5 + j,
+                    30,
+                );
                 for (p, q) in [((x, 0.0), (x + 0.8, 0.0)), ((x + 0.8, 0.02), (x, 0.02))] {
                     g.wall(s, p, q, 0.9 + 0.3 * dice(k + j, 31), 1.9, (1.0, 1.0), plain(sf::CLOTH, c));
                 }
@@ -594,9 +666,15 @@ impl Maker<'_> {
             cover::PASTURE | cover::DRY => {
                 let lone = noise(x, y, 260.0, 21);
                 match () {
-                    _ if roll < 0.012 + 0.03 * (lone - 0.6).max(0.0) => (pick(&[0, 1, 2, 5], id, 5), 8.0 + 5.0 * dice(id, 4), 3.0),
+                    _ if roll < 0.012 + 0.03 * (lone - 0.6).max(0.0) => {
+                        (pick(&[0, 1, 2, 5], id, 5), 8.0 + 5.0 * dice(id, 4), 3.0)
+                    }
                     _ if roll < 0.04 => (pick(&[8, 9, 13], id, 5), 2.6 + 1.2 * dice(id, 4), 1.2),
-                    _ if roll < 0.20 => (if c == cover::DRY { 12 } else { pick(&[13, 13, 12, 14], id, 5) }, 2.4 + 1.0 * dice(id, 4), 0.6),
+                    _ if roll < 0.20 => (
+                        if c == cover::DRY { 12 } else { pick(&[13, 13, 12, 14], id, 5) },
+                        2.4 + 1.0 * dice(id, 4),
+                        0.6,
+                    ),
                     _ if roll < 0.203 && c == cover::DRY => (15, 2.2, 0.8),
                     _ => return,
                 }

@@ -4,8 +4,8 @@
 //! along the road for those who go somewhere, a few steps to and fro for those who stay. It is
 //! never told as a fact and never goes back to the engine.
 
-use std::f32::consts::TAU;
 use std::collections::HashMap;
+use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use sim_core::history::record::{house, state};
@@ -210,7 +210,11 @@ impl Live {
                     }
                     let lane = WIDTH[usize::from(kind.min(4))] * 0.24;
                     let (sn, cs) = a.sin_cos();
-                    let (skew, wide) = if c.s[k] == 4 { (0.5 * (dice(id, 11) - 0.5), lane * (0.4 + 1.2 * dice(id, 12))) } else { (0.0, lane) };
+                    let (skew, wide) = if c.s[k] == 4 {
+                        (0.5 * (dice(id, 11) - 0.5), lane * (0.4 + 1.2 * dice(id, 12)))
+                    } else {
+                        (0.0, lane)
+                    };
                     let on = if far < 12.0 { p } else { at };
                     // (many share a node of the map: they stand one behind the other)
                     let back = (dice(id, 13) - 0.5) * 34.0;
@@ -330,7 +334,13 @@ impl Live {
         let dots = (0..z.x.len()).filter(|&k| z.s[k] & state::DEAD == 0 && e.sees(z.x[k], z.y[k], 0.0));
         let dots: Vec<usize> = dots.collect();
         let keep = MOST as f32 / dots.len().max(1) as f32;
-        let homes = now.houses.as_chunks::<4>().0.iter().enumerate().filter(|(_, h)| h[1] > 0 && h[0] & (house::POWER | house::GENERATOR) != 0);
+        let homes = now
+            .houses
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h[1] > 0 && h[0] & (house::POWER | house::GENERATOR) != 0);
         let n = now.houses.len() / 4;
         for (b, _) in homes {
             let h = &self.map.houses[b];
@@ -359,13 +369,18 @@ impl Live {
             let id = k as u32;
             let b = self.berths[1][k];
             let a = self.berths[0].get(k).copied().unwrap_or(b);
-            if roads_only && !a.road && !b.road || keep < 1.0 && dice(id, 32) > keep && self.chosen != Some((Kind::Car, id.into())) {
+            if roads_only && !a.road && !b.road
+                || keep < 1.0 && dice(id, 32) > keep && self.chosen != Some((Kind::Car, id.into()))
+            {
                 continue;
             }
             let moved = dist(a.at, b.at) > 14.0;
             let slack = if moved { 60.0 + dist(a.at, b.at) * 0.25 } else { 12.0 };
             let near = |p: P| e.sees(p.0, p.1, slack);
-            if !near(a.at) && !near(b.at) && !(moved && e.sees((a.at.0 + b.at.0) / 2.0, (a.at.1 + b.at.1) / 2.0, slack + dist(a.at, b.at) / 2.0)) {
+            if !near(a.at)
+                && !near(b.at)
+                && !(moved && e.sees((a.at.0 + b.at.0) / 2.0, (a.at.1 + b.at.1) / 2.0, slack + dist(a.at, b.at) / 2.0))
+            {
                 continue;
             }
             let (mut at, mut angle) = (b.at, b.angle);
@@ -401,8 +416,16 @@ impl Live {
             } else {
                 pick(
                     &[
-                        [0.80, 0.79, 0.75], [0.66, 0.67, 0.68], [0.34, 0.36, 0.40], [0.20, 0.21, 0.24], [0.60, 0.22, 0.18],
-                        [0.26, 0.36, 0.52], [0.62, 0.54, 0.40], [0.28, 0.38, 0.32], [0.72, 0.70, 0.64], [0.48, 0.26, 0.22],
+                        [0.80, 0.79, 0.75],
+                        [0.66, 0.67, 0.68],
+                        [0.34, 0.36, 0.40],
+                        [0.20, 0.21, 0.24],
+                        [0.60, 0.22, 0.18],
+                        [0.26, 0.36, 0.52],
+                        [0.62, 0.54, 0.40],
+                        [0.28, 0.38, 0.32],
+                        [0.72, 0.70, 0.64],
+                        [0.48, 0.26, 0.22],
                     ],
                     id,
                     18,
@@ -413,7 +436,14 @@ impl Live {
                 c = c.map(|v| v * 0.72 + 0.04);
             }
             let lit = if going && e.night > 0.15 || going && model == 4 { 1.0 } else { 0.0 };
-            Live::put(&mut self.cars[model], at, angle, 1.0, [1.0; 4], [c[0], c[1], c[2], lit + 2.0 * f32::from(u8::from(left))]);
+            Live::put(
+                &mut self.cars[model],
+                at,
+                angle,
+                1.0,
+                [1.0; 4],
+                [c[0], c[1], c[2], lit + 2.0 * f32::from(u8::from(left))],
+            );
             if lit > 0.0 && e.night > 0.15 && e.ppm > 0.6 {
                 let (s, cs) = angle.sin_cos();
                 self.light((at.0 + cs * 8.5, at.1 + s * 8.5), 9.0, [1.0, 0.90, 0.66], 0.62 * e.night);
@@ -450,7 +480,13 @@ impl Live {
             }
             if f.s[k] & away != 0 {
                 // a body, where they fell in the open
-                if close && f.s[k] & state::DEAD != 0 && f.s[k] & gone == 0 && f.at[k] == -1 && !walks_on.get(k).copied().unwrap_or(false) && (x, y) != (0.0, 0.0) {
+                if close
+                    && f.s[k] & state::DEAD != 0
+                    && f.s[k] & gone == 0
+                    && f.at[k] == -1
+                    && !walks_on.get(k).copied().unwrap_or(false)
+                    && (x, y) != (0.0, 0.0)
+                {
                     let (at, _) = self.stand(x, y, id, salt + 40, 5.0);
                     if e.sees(at.0, at.1, 3.0) {
                         self.shown.bodies += 1;
@@ -507,7 +543,13 @@ impl Live {
                     if let Some(t) = self.walks.get(&key) {
                         let (p, h, end) = t.along(share);
                         let wide = if t.at.len() > 2 { 5.2 + 1.6 * (dice(id, 46) - 0.5) } else { 0.0 };
-                        let side = if undead { (dice(id, 47) - 0.5) * 9.0 } else if dice(id, 47) < 0.5 { wide } else { -wide };
+                        let side = if undead {
+                            (dice(id, 47) - 0.5) * 9.0
+                        } else if dice(id, 47) < 0.5 {
+                            wide
+                        } else {
+                            -wide
+                        };
                         let side = side * (end / 10.0).min(1.0);
                         at = (p.0 + h.sin() * side, p.1 - h.cos() * side);
                         heading = h;
@@ -529,10 +571,19 @@ impl Live {
                 let every = if undead { 9.0 } else { 14.0 };
                 let t = e.time / every + dice(id, 48) * 97.0;
                 let (n, t) = (t.floor(), t.fract());
-                let reach = if facing.is_some() { 0.5 } else if undead { 3.4 } else { 1.8 };
+                let reach = if facing.is_some() {
+                    0.5
+                } else if undead {
+                    3.4
+                } else {
+                    1.8
+                };
                 let spot = |n: f32| {
                     let s = n as i64 as u32;
-                    ((dice(id ^ s.wrapping_mul(7919), 49) - 0.5) * 2.0 * reach, (dice(id ^ s.wrapping_mul(7919), 50) - 0.5) * 2.0 * reach)
+                    (
+                        (dice(id ^ s.wrapping_mul(7919), 49) - 0.5) * 2.0 * reach,
+                        (dice(id ^ s.wrapping_mul(7919), 50) - 0.5) * 2.0 * reach,
+                    )
                 };
                 let (a, b) = (spot(n), spot(n + 1.0));
                 let l = dist(a, b);
@@ -556,7 +607,11 @@ impl Live {
             } else if undead && facing.is_some() && !going {
                 p = pose::REACH + ((e.time * 1.4 + dice(id, 51) * 2.0) as i64 % 2) as f32;
             } else if going {
-                p = if undead { pose::SHAMBLE + step(5.0) } else { pose::WALK + step(if f.act[k] == 5 { 14.0 } else { 9.0 }) };
+                p = if undead {
+                    pose::SHAMBLE + step(5.0)
+                } else {
+                    pose::WALK + step(if f.act[k] == 5 { 14.0 } else { 9.0 })
+                };
             } else if undead {
                 p = pose::SHAMBLE;
             } else if f.act[k] == 7 {
@@ -618,7 +673,20 @@ impl Live {
 
     fn light(&mut self, at: P, r: f32, c: [f32; 3], how: f32) {
         // (a flat picture of the ground, south down)
-        self.lights.extend_from_slice(&[r * 2.0, 0.0, 0.0, at.0, 0.0, r * 2.0, 0.0, -at.1, c[0] * how, c[1] * how, c[2] * how, 1.0]);
+        self.lights.extend_from_slice(&[
+            r * 2.0,
+            0.0,
+            0.0,
+            at.0,
+            0.0,
+            r * 2.0,
+            0.0,
+            -at.1,
+            c[0] * how,
+            c[1] * how,
+            c[2] * how,
+            1.0,
+        ]);
     }
 
     fn shine(&mut self, now: &Snap, e: Eye) {
@@ -670,7 +738,8 @@ impl Live {
         for (b, h) in now.houses.as_chunks::<4>().0.iter().enumerate() {
             let how = glow(now, b, self.map.houses[b].kind, hour);
             let hurt = if h[0] & house::BREACHED != 0 { 200 } else { 0 };
-            let bits = h[0] & (house::POWER | house::BREACHED | house::GENERATOR) | if h[0] & BOARDED != 0 { 8 } else { 0 };
+            let bits =
+                h[0] & (house::POWER | house::BREACHED | house::GENERATOR) | if h[0] & BOARDED != 0 { 8 } else { 0 };
             out.extend([bits, (how * 255.0) as u8, hurt, 0]);
         }
         out
@@ -683,7 +752,11 @@ impl Live {
     /// The person, undead or car drawn nearest to a place, within `reach` m.
     pub fn touch(&self, at: P, reach: f32) -> Option<(Kind, i64)> {
         let rank = |h: &Hit| dist(h.at, at) * if h.kind == Kind::Person { 0.6 } else { 1.0 };
-        let mut near: Vec<&Hit> = self.hits.iter().filter(|h| dist(h.at, at) <= if h.kind == Kind::Car { reach.max(2.0) } else { reach }).collect();
+        let mut near: Vec<&Hit> = self
+            .hits
+            .iter()
+            .filter(|h| dist(h.at, at) <= if h.kind == Kind::Car { reach.max(2.0) } else { reach })
+            .collect();
         near.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
         for h in near {
             if h.kind == Kind::Car {
@@ -725,7 +798,9 @@ impl Live {
                 let at = f.at[k];
                 if at <= -2 {
                     let car = (-2 - at) as u32;
-                    return hit(Kind::Car, car).or_else(|| self.berths[1].get(car as usize).map(|b| b.at)).map(|p| (p, at));
+                    return hit(Kind::Car, car)
+                        .or_else(|| self.berths[1].get(car as usize).map(|b| b.at))
+                        .map(|p| (p, at));
                 }
                 if let Some(h) = usize::try_from(at).ok().and_then(|b| self.map.houses.get(b)) {
                     return Some(((h.x, h.y), at));

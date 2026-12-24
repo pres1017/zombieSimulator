@@ -42,7 +42,14 @@ impl Car {
         for &a in at {
             for s in [-1.0, 1.0] {
                 self.f.block(&mut self.m, (a, s * (b - 0.08)), (r * 1.7, 0.24), 0.0, r * 2.0, plain(sf::PLAIN, RUBBER));
-                self.f.block(&mut self.m, (a, s * (b + 0.02)), (r * 0.8, 0.08), r * 0.55, r * 1.45, plain(sf::PLAIN, [0.55; 3]));
+                self.f.block(
+                    &mut self.m,
+                    (a, s * (b + 0.02)),
+                    (r * 0.8, 0.08),
+                    r * 0.55,
+                    r * 1.45,
+                    plain(sf::PLAIN, [0.55; 3]),
+                );
             }
         }
     }
@@ -53,8 +60,22 @@ impl Car {
         }
         for s in [-1.0, 1.0] {
             let y = s * (b - 0.28);
-            self.f.block(&mut self.m, (front, y), (0.08, 0.36), h, h + 0.2, Look { mode: mode::GLOW, ..plain(sf::PLAIN, [1.0, 0.94, 0.74]) });
-            self.f.block(&mut self.m, (back, y), (0.08, 0.36), h, h + 0.2, Look { mode: mode::GLOW, ..plain(sf::PLAIN, [0.92, 0.16, 0.12]) });
+            self.f.block(
+                &mut self.m,
+                (front, y),
+                (0.08, 0.36),
+                h,
+                h + 0.2,
+                Look { mode: mode::GLOW, ..plain(sf::PLAIN, [1.0, 0.94, 0.74]) },
+            );
+            self.f.block(
+                &mut self.m,
+                (back, y),
+                (0.08, 0.36),
+                h,
+                h + 0.2,
+                Look { mode: mode::GLOW, ..plain(sf::PLAIN, [0.92, 0.16, 0.12]) },
+            );
         }
     }
 }
@@ -81,8 +102,22 @@ pub fn vehicle(which: usize, fine: bool) -> Mesh {
                 for s in [-1.0, 1.0] {
                     c.f.block(&mut c.m, (-0.2, s * 0.92), (1.9, 0.06), 0.42, 0.92, white);
                 }
-                c.f.block(&mut c.m, (-0.25, -0.32), (0.28, 0.56), 1.45, 1.6, Look { mode: mode::FLAME, ..plain(sf::PLAIN, [1.0, 0.16, 0.12]) });
-                c.f.block(&mut c.m, (-0.25, 0.32), (0.28, 0.56), 1.45, 1.6, Look { mode: mode::FLAME, ..plain(sf::PLAIN, [0.20, 0.36, 1.0]) });
+                c.f.block(
+                    &mut c.m,
+                    (-0.25, -0.32),
+                    (0.28, 0.56),
+                    1.45,
+                    1.6,
+                    Look { mode: mode::FLAME, ..plain(sf::PLAIN, [1.0, 0.16, 0.12]) },
+                );
+                c.f.block(
+                    &mut c.m,
+                    (-0.25, 0.32),
+                    (0.28, 0.56),
+                    1.45,
+                    1.6,
+                    Look { mode: mode::FLAME, ..plain(sf::PLAIN, [0.20, 0.36, 1.0]) },
+                );
             }
         }
         1 => {
@@ -105,7 +140,16 @@ pub fn vehicle(which: usize, fine: bool) -> Mesh {
         }
         3 => {
             c.wheels(&[-6.0, -4.8, 3.2, 5.4], 1.2, 0.5);
-            c.hull(-7.0, 3.2, 1.25, 1.1, 3.9, (0.0, 0.0, 0.0), plain(sf::CORRUGATED, [0.82, 0.82, 0.79]), plain(sf::SEAMED, [0.86, 0.86, 0.83]));
+            c.hull(
+                -7.0,
+                3.2,
+                1.25,
+                1.1,
+                3.9,
+                (0.0, 0.0, 0.0),
+                plain(sf::CORRUGATED, [0.82, 0.82, 0.79]),
+                plain(sf::SEAMED, [0.86, 0.86, 0.83]),
+            );
             c.hull(3.5, 6.9, 1.2, 0.6, 1.9, (0.0, 0.1, 0.03), paint(0.92), paint(1.0));
             c.hull(3.5, 5.6, 1.15, 1.9, 2.9, (0.0, 0.4, 0.08), glass, paint(1.05));
             c.lights(6.85, -7.0, 1.2, 0.95);
@@ -122,9 +166,23 @@ pub fn vehicle(which: usize, fine: bool) -> Mesh {
                 c.f.block(&mut c.m, (-1.2, s * 1.13), (0.7, 0.05), 1.78, 2.02, plain(sf::PLAIN, hex(0x3a5a9a)));
             }
             for (a, r) in [(1.0, 1.0), (-2.9, 0.0)] {
-                c.f.block(&mut c.m, (a, -0.6), (0.25, 0.6), 2.65, 2.85, Look { mode: mode::FLAME, ..plain(sf::PLAIN, [1.0, 0.16, 0.12]) });
+                c.f.block(
+                    &mut c.m,
+                    (a, -0.6),
+                    (0.25, 0.6),
+                    2.65,
+                    2.85,
+                    Look { mode: mode::FLAME, ..plain(sf::PLAIN, [1.0, 0.16, 0.12]) },
+                );
                 let b = if r > 0.0 { [0.20, 0.36, 1.0] } else { [1.0, 0.16, 0.12] };
-                c.f.block(&mut c.m, (a, 0.6), (0.25, 0.6), 2.65, 2.85, Look { mode: mode::FLAME, ..plain(sf::PLAIN, b) });
+                c.f.block(
+                    &mut c.m,
+                    (a, 0.6),
+                    (0.25, 0.6),
+                    2.65,
+                    2.85,
+                    Look { mode: mode::FLAME, ..plain(sf::PLAIN, b) },
+                );
             }
             c.lights(3.05, -3.1, 1.0, 0.8);
         }
@@ -153,7 +211,14 @@ pub fn vehicle(which: usize, fine: bool) -> Mesh {
             for s in [-1.0, 1.0] {
                 c.f.block(&mut c.m, (-1.2, s * 1.23), (6.2, 0.04), 1.15, 1.3, plain(sf::PLAIN, [0.92, 0.90, 0.82]));
             }
-            c.f.block(&mut c.m, (3.0, 0.0), (0.3, 1.8), 2.6, 2.8, Look { mode: mode::FLAME, ..plain(sf::PLAIN, [1.0, 0.16, 0.12]) });
+            c.f.block(
+                &mut c.m,
+                (3.0, 0.0),
+                (0.3, 1.8),
+                2.6,
+                2.8,
+                Look { mode: mode::FLAME, ..plain(sf::PLAIN, [1.0, 0.16, 0.12]) },
+            );
             c.lights(4.35, -4.4, 1.15, 0.9);
         }
     }

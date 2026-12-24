@@ -31,7 +31,8 @@ use opening as op;
 pub const STOREY: f32 = 3.0;
 
 const SIDING: [u32; 12] = [
-    0xe6e0d0, 0xe2d9c2, 0xd9dcd6, 0xb9c4c4, 0xb4bfa4, 0xd6c6a0, 0xc9b18c, 0xcfc9bd, 0xa9b4bd, 0xe0d2b4, 0xc4a690, 0xdedccf,
+    0xe6e0d0, 0xe2d9c2, 0xd9dcd6, 0xb9c4c4, 0xb4bfa4, 0xd6c6a0, 0xc9b18c, 0xcfc9bd, 0xa9b4bd, 0xe0d2b4, 0xc4a690,
+    0xdedccf,
 ];
 const BRICKS: [u32; 6] = [0xa0604a, 0x9a5442, 0xb07a5c, 0xb89470, 0x8c5648, 0xa86a50];
 const ROOFS: [u32; 9] = [0x6e6a6c, 0x5c5a60, 0x7c7068, 0x6a5a50, 0x84786c, 0x58606a, 0x74625a, 0x68706c, 0x8a8078];
@@ -131,7 +132,8 @@ impl Site<'_> {
             let (p, q) = (c[k], c[(k + 1) % 4]);
             let l = (q.0 - p.0).hypot(q.1 - p.1);
             let n = (l / bay).round().max(1.0);
-            let look = Look { opening: windows[k], mode: if windows[k] > 0.0 { mode::WINDOWS } else { mode::NONE }, ..skin };
+            let look =
+                Look { opening: windows[k], mode: if windows[k] > 0.0 { mode::WINDOWS } else { mode::NONE }, ..skin };
             self.f.wall(self.m, p, q, 0.0, h, (n, floors), look);
         }
     }
@@ -147,7 +149,12 @@ impl Site<'_> {
         let (row, layer) = (which % 4.0, (which / 4.0).floor());
         let b = -self.d / 2.0 - out;
         let (p, q) = ((at - wide / 2.0, b), (at + wide / 2.0, b));
-        let c = [self.f.at(p.0, p.1, h), self.f.at(q.0, q.1, h), self.f.at(q.0, q.1, h + wide / 4.0), self.f.at(p.0, p.1, h + wide / 4.0)];
+        let c = [
+            self.f.at(p.0, p.1, h),
+            self.f.at(q.0, q.1, h),
+            self.f.at(q.0, q.1, h + wide / 4.0),
+            self.f.at(p.0, p.1, h + wide / 4.0),
+        ];
         let (y0, y1) = (1.0 - row / 4.0 - 0.25, 1.0 - row / 4.0);
         let l = Look { opening: op::SIGNS + layer, mode: mode::ONE, ..plain(sf::PLAIN, [1.0; 3]) };
         let out = super::mesh::sub(self.f.at(0.0, -1.0, 0.0), self.f.at(0.0, 0.0, 0.0));
@@ -165,21 +172,41 @@ impl Site<'_> {
         let ridge = if hip { (a - b * 0.8).max(0.0) } else { ea };
         let (lo, hi) = (h - drop, h + rise);
         for s in [-1.0, 1.0] {
-            f.slab(self.m, [[-ea * s, eb * s, lo], [ea * s, eb * s, lo], [ridge * s, 0.0, hi], [-ridge * s, 0.0, hi]], None, l);
+            f.slab(
+                self.m,
+                [[-ea * s, eb * s, lo], [ea * s, eb * s, lo], [ridge * s, 0.0, hi], [-ridge * s, 0.0, hi]],
+                None,
+                l,
+            );
             // the eaves' edge
             if self.detail {
                 let trim = plain(sf::PLAIN, shade(TRIM, 0.92));
-                f.slab(self.m, [[-ea, eb * s, lo - 0.18], [ea, eb * s, lo - 0.18], [ea, eb * s, lo], [-ea, eb * s, lo]], Some((0.0, s)), trim);
+                f.slab(
+                    self.m,
+                    [[-ea, eb * s, lo - 0.18], [ea, eb * s, lo - 0.18], [ea, eb * s, lo], [-ea, eb * s, lo]],
+                    Some((0.0, s)),
+                    trim,
+                );
             }
             if hip {
-                f.slab(self.m, [[ea * s, -eb * s, lo], [ea * s, eb * s, lo], [ridge * s, 0.0, hi], [ridge * s, 0.0, hi]], None, l);
+                f.slab(
+                    self.m,
+                    [[ea * s, -eb * s, lo], [ea * s, eb * s, lo], [ridge * s, 0.0, hi], [ridge * s, 0.0, hi]],
+                    None,
+                    l,
+                );
             } else {
                 let (p, q) = if s > 0.0 { ((a, -b), (a, b)) } else { ((-a, b), (-a, -b)) };
                 f.gable(self.m, p, q, h, h + rise, wall);
                 if self.detail {
                     let trim = plain(sf::PLAIN, shade(TRIM, 0.95));
                     for t in [-1.0, 1.0] {
-                        let e = [[ea * s, eb * t, lo - 0.2], [ea * s, eb * t, lo], [ea * s, 0.0, hi], [ea * s, 0.0, hi - 0.2]];
+                        let e = [
+                            [ea * s, eb * t, lo - 0.2],
+                            [ea * s, eb * t, lo],
+                            [ea * s, 0.0, hi],
+                            [ea * s, 0.0, hi - 0.2],
+                        ];
                         f.slab(self.m, e, Some((s, 0.0)), trim);
                     }
                 }
@@ -210,10 +237,19 @@ impl Site<'_> {
             };
             let much = self.w * self.d;
             for k in 0..((much / 90.0) as u32).clamp(1, 9) {
-                let (w, d) = ((1.5 + 4.0 * self.dice(360 + k)).min(self.w * 0.4), (1.2 + 2.6 * self.dice(380 + k)).min(self.d * 0.4));
+                let (w, d) = (
+                    (1.5 + 4.0 * self.dice(360 + k)).min(self.w * 0.4),
+                    (1.2 + 2.6 * self.dice(380 + k)).min(self.d * 0.4),
+                );
                 let at = on(self, k, w, d);
                 let c = shade(tar, 0.74 + 0.40 * self.dice(400 + k));
-                self.f.flat(self.m, (at.0 - w / 2.0, at.1 - d / 2.0), (at.0 + w / 2.0, at.1 + d / 2.0), h + 0.03 + 0.004 * k as f32, plain(sf::TAR, c));
+                self.f.flat(
+                    self.m,
+                    (at.0 - w / 2.0, at.1 - d / 2.0),
+                    (at.0 + w / 2.0, at.1 + d / 2.0),
+                    h + 0.03 + 0.004 * k as f32,
+                    plain(sf::TAR, c),
+                );
             }
             for k in 0..((much / 110.0) as u32).clamp(1, 8) {
                 let at = on(self, 12 + k, 0.4, 0.4);
@@ -223,15 +259,30 @@ impl Site<'_> {
                 for k in 0..((much / 260.0) as u32).min(5) {
                     let at = on(self, 22 + k, 2.4, 1.4);
                     self.f.block(self.m, at, (2.2, 1.2), h, h + 0.35, plain(sf::PLAIN, [0.60, 0.61, 0.60]));
-                    self.f.flat(self.m, (at.0 - 0.95, at.1 - 0.45), (at.0 + 0.95, at.1 + 0.45), h + 0.37, plain(sf::PLAIN, [0.42, 0.54, 0.60]));
+                    self.f.flat(
+                        self.m,
+                        (at.0 - 0.95, at.1 - 0.45),
+                        (at.0 + 0.95, at.1 + 0.45),
+                        h + 0.37,
+                        plain(sf::PLAIN, [0.42, 0.54, 0.60]),
+                    );
                 }
             }
             let n = ((self.w * self.d / 160.0) as u32).clamp(1, 7);
             for k in 0..n {
-                let at = ((self.dice(40 + k) - 0.5) * (self.w - 4.0).max(0.0), (self.dice(50 + k) - 0.5) * (self.d - 4.0).max(0.0));
+                let at = (
+                    (self.dice(40 + k) - 0.5) * (self.w - 4.0).max(0.0),
+                    (self.dice(50 + k) - 0.5) * (self.d - 4.0).max(0.0),
+                );
                 let gray = shade([0.66, 0.67, 0.66], 0.85 + 0.25 * self.dice(60 + k));
                 self.f.block(self.m, at, (1.8, 1.4), h, h + 1.1, plain(sf::CORRUGATED, gray));
-                self.f.flat(self.m, (at.0 - 0.5, at.1 - 0.5), (at.0 + 0.5, at.1 + 0.5), h + 1.12, plain(sf::PLAIN, [0.24, 0.25, 0.27]));
+                self.f.flat(
+                    self.m,
+                    (at.0 - 0.5, at.1 - 0.5),
+                    (at.0 + 0.5, at.1 + 0.5),
+                    h + 1.12,
+                    plain(sf::PLAIN, [0.24, 0.25, 0.27]),
+                );
             }
         }
     }
@@ -272,7 +323,14 @@ impl Site<'_> {
         let patch = Look { ..skin };
         if garage {
             self.front(slot(bays - 1.0), bay, 0.0, 3.0, 0.02, patch);
-            self.front(slot(bays - 1.0), bay.min(3.4), 0.0, 2.7, 0.05, Look { opening: op::GARAGE, mode: mode::ONE, ..skin });
+            self.front(
+                slot(bays - 1.0),
+                bay.min(3.4),
+                0.0,
+                2.7,
+                0.05,
+                Look { opening: op::GARAGE, mode: mode::ONE, ..skin },
+            );
         }
         let last = if garage { bays - 1.0 } else { bays };
         let door = (self.dice(9) * last).floor().min(last - 1.0).max(0.0);
@@ -286,11 +344,23 @@ impl Site<'_> {
             let wide = (bay * (1.0 + (self.dice(11) * 2.2).floor())).clamp(3.0, self.w * 0.8);
             let mid = at.clamp(-self.w / 2.0 + wide / 2.0, self.w / 2.0 - wide / 2.0);
             let deep = 2.1;
-            self.f.block(self.m, (mid, b - deep / 2.0), (wide, deep), 0.0, 0.32, plain(sf::FLOORBOARDS, shade(WOOD, 1.25)));
+            self.f.block(
+                self.m,
+                (mid, b - deep / 2.0),
+                (wide, deep),
+                0.0,
+                0.32,
+                plain(sf::FLOORBOARDS, shade(WOOD, 1.25)),
+            );
             let eave = 2.45;
             let l = Look { ..roof };
             let (p, q) = (mid - wide / 2.0 - 0.3, mid + wide / 2.0 + 0.3);
-            self.f.slab(self.m, [[p, b - deep - 0.3, eave], [q, b - deep - 0.3, eave], [q, b, eave + 0.75], [p, b, eave + 0.75]], None, l);
+            self.f.slab(
+                self.m,
+                [[p, b - deep - 0.3, eave], [q, b - deep - 0.3, eave], [q, b, eave + 0.75], [p, b, eave + 0.75]],
+                None,
+                l,
+            );
             let trim = plain(sf::PLAIN, paint);
             self.f.wall(self.m, (p, b - deep - 0.3), (q, b - deep - 0.3), eave - 0.2, eave, (1.0, 1.0), trim);
             self.f.wall(self.m, (q, b - deep - 0.3), (q, b), eave - 0.2, eave, (1.0, 1.0), trim);
@@ -305,12 +375,27 @@ impl Site<'_> {
                     if at < y || at > x {
                         self.f.wall(self.m, (y, b - deep + 0.1), (x, b - deep + 0.1), 0.95, 1.05, (1.0, 1.0), trim);
                         let l = Look { opening: super::chunk::PICKETS, mode: mode::CUT, ..trim };
-                        self.f.wall(self.m, (y, b - deep + 0.1), (x, b - deep + 0.1), 0.32, 1.0, ((x - y) / 1.5, 1.0), l);
+                        self.f.wall(
+                            self.m,
+                            (y, b - deep + 0.1),
+                            (x, b - deep + 0.1),
+                            0.32,
+                            1.0,
+                            ((x - y) / 1.5, 1.0),
+                            l,
+                        );
                     }
                 }
             }
             // the lantern by the door
-            self.front(at + 0.95, 0.2, 1.75, 2.1, 0.12, Look { mode: mode::GLOW, ..plain(sf::PLAIN, [1.0, 0.82, 0.48]) });
+            self.front(
+                at + 0.95,
+                0.2,
+                1.75,
+                2.1,
+                0.12,
+                Look { mode: mode::GLOW, ..plain(sf::PLAIN, [1.0, 0.82, 0.48]) },
+            );
         } else {
             self.f.block(self.m, (at, b - 0.6), (1.8, 1.2), 0.0, 0.25, plain(sf::SLABS, [0.70, 0.68, 0.64]));
             let hood = [[at - 1.0, b - 1.0, 2.45], [at + 1.0, b - 1.0, 2.45], [at + 1.0, b, 2.85], [at - 1.0, b, 2.85]];
@@ -320,11 +405,25 @@ impl Site<'_> {
             let x = (self.dice(14) - 0.5) * self.w * 0.6;
             let c = plain(sf::BRICK, hex(pick(&BRICKS, self.id, 15)));
             self.f.block(self.m, (x, self.d * 0.18), (0.8, 0.7), h * 0.9, h + rise + 0.7, c);
-            self.f.block(self.m, (x, self.d * 0.18), (0.95, 0.85), h + rise + 0.6, h + rise + 0.8, plain(sf::STONE, [0.5, 0.48, 0.46]));
+            self.f.block(
+                self.m,
+                (x, self.d * 0.18),
+                (0.95, 0.85),
+                h + rise + 0.6,
+                h + rise + 0.8,
+                plain(sf::STONE, [0.5, 0.48, 0.46]),
+            );
         }
         if self.dice(16) < 0.5 {
             // the air conditioner, behind
-            self.f.block(self.m, (self.w * 0.3, self.d / 2.0 + 0.7), (0.9, 0.9), 0.0, 0.9, plain(sf::CORRUGATED, [0.70, 0.71, 0.69]));
+            self.f.block(
+                self.m,
+                (self.w * 0.3, self.d / 2.0 + 0.7),
+                (0.9, 0.9),
+                0.0,
+                0.9,
+                plain(sf::CORRUGATED, [0.70, 0.71, 0.69]),
+            );
         }
     }
 
@@ -337,7 +436,14 @@ impl Site<'_> {
         let n = f32::from(floors.max(1));
         self.walls(h, n, skin, [op::SASH; 4], 3.0);
         if pitched(kind) {
-            self.roof(h, (self.w.min(self.d) * 0.22).min(3.5), 0.6, plain(sf::SHINGLE, hex(pick(&ROOFS, self.id, 5))), skin, true);
+            self.roof(
+                h,
+                (self.w.min(self.d) * 0.22).min(3.5),
+                0.6,
+                plain(sf::SHINGLE, hex(pick(&ROOFS, self.id, 5))),
+                skin,
+                true,
+            );
         } else {
             self.flat_roof(h, skin);
         }
@@ -353,7 +459,15 @@ impl Site<'_> {
                 let y = f32::from(k) * STOREY;
                 if k > 0 {
                     self.f.block(self.m, (0.0, b - 0.8), (self.w, 1.6), y - 0.15, y, deck);
-                    self.f.wall(self.m, (-self.w / 2.0, b - 1.55), (self.w / 2.0, b - 1.55), y, y + 1.0, (self.w / 1.5, 1.0), rail);
+                    self.f.wall(
+                        self.m,
+                        (-self.w / 2.0, b - 1.55),
+                        (self.w / 2.0, b - 1.55),
+                        y,
+                        y + 1.0,
+                        (self.w / 1.5, 1.0),
+                        rail,
+                    );
                 }
                 let doors = (self.w / 6.0).floor().max(1.0);
                 for j in 0..doors as i32 {
@@ -419,7 +533,14 @@ impl Site<'_> {
             for k in 0..bays as i32 {
                 let x = (k as f32 + 0.5) * bay - self.w / 2.0;
                 if (x - at).abs() > 1.0 {
-                    self.front(x, bay.min(4.2), 0.0, 4.2, 0.06, Look { opening: op::ENGINE_BAY, mode: mode::ONE, ..skin });
+                    self.front(
+                        x,
+                        bay.min(4.2),
+                        0.0,
+                        4.2,
+                        0.06,
+                        Look { opening: op::ENGINE_BAY, mode: mode::ONE, ..skin },
+                    );
                 }
             }
         }
@@ -434,8 +555,21 @@ impl Site<'_> {
             for k in 0..stripes as i32 {
                 let x = k as f32 * step - self.w / 2.0;
                 let l = plain(sf::CLOTH, if k % 2 == 0 { c } else { [0.88, 0.85, 0.76] });
-                self.f.slab(self.m, [[x, b - 1.5, 2.55], [x + step, b - 1.5, 2.55], [x + step, b, 3.25], [x, b, 3.25]], None, l);
-                self.f.wall(self.m, (x, b - 1.5), (x + step, b - 1.5), 2.25, 2.55, (1.0, 1.0), Look { col: shade(l.col, 0.9), ..l });
+                self.f.slab(
+                    self.m,
+                    [[x, b - 1.5, 2.55], [x + step, b - 1.5, 2.55], [x + step, b, 3.25], [x, b, 3.25]],
+                    None,
+                    l,
+                );
+                self.f.wall(
+                    self.m,
+                    (x, b - 1.5),
+                    (x + step, b - 1.5),
+                    2.25,
+                    2.55,
+                    (1.0, 1.0),
+                    Look { col: shade(l.col, 0.9), ..l },
+                );
             }
         }
         if let Some(s) = sign(kind) {
@@ -455,20 +589,40 @@ impl Site<'_> {
             let (deep, wide) = (5.0, 8.0f32.min(self.w));
             self.f.block(self.m, (at, b - deep / 2.0), (wide, deep), 3.2, 3.6, plain(sf::PLAIN, [0.86, 0.86, 0.82]));
             for (x, y) in [(-1.0, 0.95), (1.0, 0.95)] {
-                self.f.block(self.m, (at + x * (wide / 2.0 - 0.3), b - deep * y), (0.35, 0.35), 0.0, 3.2, plain(sf::PLAIN, [0.7, 0.7, 0.68]));
+                self.f.block(
+                    self.m,
+                    (at + x * (wide / 2.0 - 0.3), b - deep * y),
+                    (0.35, 0.35),
+                    0.0,
+                    3.2,
+                    plain(sf::PLAIN, [0.7, 0.7, 0.68]),
+                );
             }
         }
         if kind == 17 {
             // pumps under a roof of their own
             let (y, wide) = (b - 8.5, 11.0);
             self.f.block(self.m, (0.0, y), (wide, 6.5), 4.4, 5.1, plain(sf::PLAIN, hex(0xc84a3c)));
-            self.f.flat(self.m, (-wide / 2.0 + 0.2, y - 3.05), (wide / 2.0 - 0.2, y + 3.05), 5.12, plain(sf::TAR, [0.80, 0.79, 0.76]));
+            self.f.flat(
+                self.m,
+                (-wide / 2.0 + 0.2, y - 3.05),
+                (wide / 2.0 - 0.2, y + 3.05),
+                5.12,
+                plain(sf::TAR, [0.80, 0.79, 0.76]),
+            );
             for x in [-3.6, 3.6] {
                 self.f.block(self.m, (x, y), (0.4, 0.4), 0.0, 4.4, plain(sf::PLAIN, [0.78; 3]));
                 self.f.block(self.m, (x, y), (1.0, 3.6), 0.0, 0.2, plain(sf::SLABS, [0.7; 3]));
                 for z in [-1.1, 1.1] {
                     self.f.block(self.m, (x, y + z), (0.6, 0.8), 0.2, 1.75, plain(sf::PLAIN, hex(0xd8d4c8)));
-                    self.f.block(self.m, (x, y + z), (0.62, 0.5), 1.1, 1.5, Look { mode: mode::GLOW, ..plain(sf::PLAIN, [0.5, 0.6, 0.62]) });
+                    self.f.block(
+                        self.m,
+                        (x, y + z),
+                        (0.62, 0.5),
+                        1.1,
+                        1.5,
+                        Look { mode: mode::GLOW, ..plain(sf::PLAIN, [0.5, 0.6, 0.62]) },
+                    );
                 }
             }
         }
@@ -489,7 +643,11 @@ impl Site<'_> {
     }
 
     fn church(&mut self, h: f32) {
-        let skin = if self.dice(1) < 0.55 { plain(sf::SIDING, hex(0xeae6da)) } else { plain(sf::BRICK, hex(pick(&BRICKS, self.id, 2))) };
+        let skin = if self.dice(1) < 0.55 {
+            plain(sf::SIDING, hex(0xeae6da))
+        } else {
+            plain(sf::BRICK, hex(pick(&BRICKS, self.id, 2)))
+        };
         self.walls(h, 1.0, skin, [0.0, op::CHURCH, 0.0, op::CHURCH], 3.4);
         let rise = (self.w.min(self.d) * 0.42).min(6.0);
         let roof = plain(sf::SHINGLE, hex(pick(&ROOFS, self.id, 5)));
@@ -501,14 +659,35 @@ impl Site<'_> {
         for k in 0..4 {
             let g = self.f.within(0.0, b + 0.9, k as f32 * std::f32::consts::FRAC_PI_2);
             let e = wide / 2.0 + 0.15;
-            g.slab(self.m, [[-e, -e, t], [e, -e, t], [0.0, 0.0, t + 5.0], [0.0, 0.0, t + 5.0]], Some((0.0, -1.0)), roof);
+            g.slab(
+                self.m,
+                [[-e, -e, t], [e, -e, t], [0.0, 0.0, t + 5.0], [0.0, 0.0, t + 5.0]],
+                Some((0.0, -1.0)),
+                roof,
+            );
         }
         let c = plain(sf::PLAIN, [0.92, 0.90, 0.82]);
         self.f.block(self.m, (0.0, b + 0.9), (0.12, 0.12), t + 4.8, t + 6.4, c);
         self.f.block(self.m, (0.0, b + 0.9), (0.8, 0.12), t + 5.6, t + 5.75, c);
         let y = b + 0.9 - wide / 2.0 - 0.05;
-        self.f.wall(self.m, (-1.4, y), (1.4, y), 0.0, 2.9, (1.0, 1.0), Look { opening: op::FRONT_DOOR, mode: mode::ONE, ..skin });
-        self.f.wall(self.m, (-1.4, y), (1.4, y), 3.6, 6.4, (1.0, 1.0), Look { opening: op::CHURCH, mode: mode::ONE, ..skin });
+        self.f.wall(
+            self.m,
+            (-1.4, y),
+            (1.4, y),
+            0.0,
+            2.9,
+            (1.0, 1.0),
+            Look { opening: op::FRONT_DOOR, mode: mode::ONE, ..skin },
+        );
+        self.f.wall(
+            self.m,
+            (-1.4, y),
+            (1.4, y),
+            3.6,
+            6.4,
+            (1.0, 1.0),
+            Look { opening: op::CHURCH, mode: mode::ONE, ..skin },
+        );
     }
 
     /// Sheds, barns, and with `works` factories and depots.
@@ -524,7 +703,14 @@ impl Site<'_> {
         let win = if works { op::HIGH } else { 0.0 };
         self.walls(h, 1.0, skin, [0.0, win, win, win], 5.0);
         let short = self.w.min(self.d);
-        self.roof(h, (short * if barn { 0.36 } else { 0.2 }).min(4.5), 0.3, plain(sf::SEAMED, hex(pick(&METAL, self.id, 5))), skin, false);
+        self.roof(
+            h,
+            (short * if barn { 0.36 } else { 0.2 }).min(4.5),
+            0.3,
+            plain(sf::SEAMED, hex(pick(&METAL, self.id, 5))),
+            skin,
+            false,
+        );
         if works {
             let n = (self.w / 9.0).floor().max(1.0);
             for k in 0..n as i32 {
