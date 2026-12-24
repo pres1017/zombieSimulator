@@ -71,6 +71,7 @@ struct Site<'a> {
     d: f32,
     /// Close enough for porches, vents and doors.
     detail: bool,
+    canopy: Option<(f32, f32)>,
 }
 
 /// How high the walls of a building are, m.
@@ -103,9 +104,20 @@ fn pitched(kind: i8) -> bool {
     matches!(kind, 0 | 2 | 3 | 11 | 13 | 14 | 21 | 23)
 }
 
-pub fn build(m: &mut Mesh, h: &House, lot: &Lot, floors: i8, id: u32, origin: (f32, f32), detail: bool) {
+/// `canopy`: where a roof of its own has room ([`super::land::Land::canopy`]).
+#[allow(clippy::too_many_arguments)]
+pub fn build(
+    m: &mut Mesh,
+    h: &House,
+    lot: &Lot,
+    floors: i8,
+    id: u32,
+    origin: (f32, f32),
+    detail: bool,
+    canopy: Option<(f32, f32)>,
+) {
     let f = Frame { x: lot.x - origin.0, y: lot.y - origin.1, angle: lot.angle, id: id as f32 };
-    let mut s = Site { m, f, id, w: lot.w.max(3.0), d: lot.d.max(3.0), detail };
+    let mut s = Site { m, f, id, w: lot.w.max(3.0), d: lot.d.max(3.0), detail, canopy };
     let tall = height(h, floors);
     match h.kind {
         0 | 2 | 3 => s.house(tall, floors, h.kind),
@@ -584,7 +596,7 @@ impl Site<'_> {
             self.f.wall(self.m, (a, -2.4), (a, 2.4), 0.4, 4.0, (1.0, 1.0), l);
             self.f.wall(self.m, (-a, 2.4), (-a, -2.4), 0.4, 4.0, (1.0, 1.0), l);
         }
-        if matches!(kind, 8 | 9) {
+        if matches!(kind, 8 | 9) && self.canopy.is_some() {
             // a roof over the drive to the emergency door
             let (deep, wide) = (5.0, 8.0f32.min(self.w));
             self.f.block(self.m, (at, b - deep / 2.0), (wide, deep), 3.2, 3.6, plain(sf::PLAIN, [0.86, 0.86, 0.82]));
@@ -599,18 +611,18 @@ impl Site<'_> {
                 );
             }
         }
-        if kind == 17 {
+        if let Some((x0, y)) = self.canopy.filter(|_| kind == 17) {
             // pumps under a roof of their own
-            let (y, wide) = (b - 8.5, 11.0);
-            self.f.block(self.m, (0.0, y), (wide, 6.5), 4.4, 5.1, plain(sf::PLAIN, hex(0xc84a3c)));
+            let wide = 11.0;
+            self.f.block(self.m, (x0, y), (wide, 6.5), 4.4, 5.1, plain(sf::PLAIN, hex(0xc84a3c)));
             self.f.flat(
                 self.m,
-                (-wide / 2.0 + 0.2, y - 3.05),
-                (wide / 2.0 - 0.2, y + 3.05),
+                (x0 - wide / 2.0 + 0.2, y - 3.05),
+                (x0 + wide / 2.0 - 0.2, y + 3.05),
                 5.12,
                 plain(sf::TAR, [0.80, 0.79, 0.76]),
             );
-            for x in [-3.6, 3.6] {
+            for x in [x0 - 3.6, x0 + 3.6] {
                 self.f.block(self.m, (x, y), (0.4, 0.4), 0.0, 4.4, plain(sf::PLAIN, [0.78; 3]));
                 self.f.block(self.m, (x, y), (1.0, 3.6), 0.0, 0.2, plain(sf::SLABS, [0.7; 3]));
                 for z in [-1.1, 1.1] {

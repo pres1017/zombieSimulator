@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_back;
 // Buildings, streets, vehicles, furniture: whatever is made of faces (rust proto/mesh.rs).
 #include "res://proto/shaders/air.gdshaderinc"
+#include "res://proto/shaders/grille.gdshaderinc"
 
 uniform sampler2DArray surfaces : filter_nearest_mipmap, repeat_enable;
 uniform sampler2DArray openings : filter_nearest_mipmap, repeat_disable;
@@ -30,6 +31,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (vehicles && COLOR.a < grille(FRAGCOORD.xy)) {
+		discard;
+	}
 	int mode = int(what.w + 0.5);
 	vec3 base = texture(surfaces, vec3(UV * 0.25, what.x)).rgb;
 	vec3 c = base * COLOR.rgb;

@@ -219,7 +219,7 @@ impl SimHost {
 
     /// Who and what is in view, written into `figures`, `lights` and `cars` (one for each kind).
     /// `view`: the ground in view, south down. `how`: pixels to the meter, the camera's turn,
-    /// seconds of play, how much it is night. Gives back how many of each were drawn.
+    /// seconds of play, how much it is night. `lasts`: seconds that a tick is shown. Gives back how many of each were drawn.
     #[func]
     #[allow(clippy::too_many_arguments)]
     fn stage_draw(
@@ -227,7 +227,7 @@ impl SimHost {
         view: Rect2,
         how: Vector4,
         hour: f64,
-        share: f64,
+        lasts: f64,
         mut figures: Gd<MultiMesh>,
         mut lights: Gd<MultiMesh>,
         cars: Array<Gd<MultiMesh>>,
@@ -244,8 +244,9 @@ impl SimHost {
             time: how.z,
             night: how.w,
             hour: hour as f32,
+            lasts: lasts as f32,
         };
-        s.live.frame(e, share as f32);
+        s.live.frame(e);
         fill(&mut figures, &mut s.live.figures, FLOATS);
         fill(&mut lights, &mut s.live.lights, LIGHT);
         for (k, mut m) in cars.iter_shared().enumerate() {
@@ -268,7 +269,7 @@ impl SimHost {
         // from above down: the first building whose roof or wall is there
         for h in (0..=40).rev().map(|h| h as f32 * 0.5) {
             let (x, y) = p(h);
-            if let Some(b) = s.map.house_at(x, y, 0.0) {
+            if let Some(b) = s.land.house_at(x, y, 0.0) {
                 if build::top(&s.map.houses[b as usize], s.map.floors[b as usize]) >= h {
                     return Vector2i::new(Kind::Building as i32, b as i32);
                 }
@@ -280,10 +281,10 @@ impl SimHost {
     /// Where someone or something is: x, how high, z, and the building (0 on), -1 outdoors or
     /// -2 - the car they are in. Not finite if nowhere.
     #[func]
-    fn stage_place(&self, what: i64, id: i64, share: f64) -> Vector4 {
+    fn stage_place(&self, what: i64, id: i64) -> Vector4 {
         let none = Vector4::new(f32::NAN, 0.0, f32::NAN, -1.0);
         let Some((s, k)) = self.stage.as_ref().zip(kind(what)) else { return none };
-        let Some(((x, y), at)) = s.live.place(k, id, share as f32) else { return none };
+        let Some(((x, y), at)) = s.live.place(k, id) else { return none };
         let high = usize::try_from(at).ok().and_then(|b| s.map.houses.get(b).map(|h| build::top(h, s.map.floors[b])));
         Vector4::new(x, high.unwrap_or(if k == Kind::Town { 0.0 } else { 1.8 }), -y, at as f32)
     }

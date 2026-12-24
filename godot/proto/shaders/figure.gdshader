@@ -3,6 +3,7 @@ render_mode unshaded, cull_disabled;
 // People and the undead (from close by), and dots for them (from far away).
 #include "res://proto/shaders/air.gdshaderinc"
 #include "res://proto/shaders/sprite.gdshaderinc"
+#include "res://proto/shaders/grille.gdshaderinc"
 uniform sampler2D shades : filter_nearest_mipmap, repeat_disable;
 uniform sampler2D parts : filter_nearest_mipmap, repeat_disable;
 uniform sampler2D palette : filter_nearest, repeat_disable;
@@ -15,6 +16,7 @@ varying flat vec3 hair;
 varying flat vec3 top;
 varying flat vec3 below;
 varying flat vec3 foot;
+varying flat float there;
 
 vec3 dye(float k) {
 	return texelFetch(palette, ivec2(int(k + 0.5), 0), 0).rgb;
@@ -22,6 +24,9 @@ vec3 dye(float k) {
 
 void vertex() {
 	who = INSTANCE_CUSTOM;
+	// (two numbers in one: whether undead, and how much there is not of them)
+	bool undead = who.w > 1.5;
+	there = 1.0 - (undead ? who.w - 2.0 : who.w);
 	foot = MODEL_MATRIX[3].xyz;
 	vec3 p = foot;
 	if (who.x < 0.0) {
@@ -38,24 +43,28 @@ void vertex() {
 		p += vec3(-across.y, 0.0, across.x) * 0.45 * step(q.y, 0.0) * size;
 		p.y = max(p.y, 0.03);
 		float k = who.x;
-		UV = (vec2(mod(k, 32.0), floor(k / 32.0)) + UV) / vec2(32.0, 17.0);
+		UV = (vec2(mod(k, 32.0), floor(k / 32.0)) + UV) / vec2(32.0, 45.0);
 		skin = dye(COLOR.x);
 		hair = dye(COLOR.y);
 		top = dye(COLOR.z);
 		below = dye(COLOR.w);
-		if (who.w > 0.5) { // no blood goes round in them any more
+		if (undead) { // no blood goes round in them any more
 			float g = dot(skin, vec3(0.3, 0.5, 0.2));
 			skin = mix(vec3(g), vec3(0.60, 0.66, 0.54), 0.55) * 0.92;
-			top = mix(top, vec3(dot(top, vec3(0.33))) * vec3(0.95, 0.9, 0.8), 0.45) * 0.78;
-			below = below * 0.72;
+			top = mix(top, vec3(dot(top, vec3(0.33))) * vec3(0.95, 0.9, 0.8), 0.45) * 0.94;
+			below = below * 0.88;
 			hair *= 0.8;
 		}
 	}
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
+	VERTEX.z += 0.7; // (nearer, which without perspective is the same place: no arm sticks in a wall)
 	POSITION = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 }
 
 void fragment() {
+	if (there < grille(FRAGCOORD.xy)) {
+		discard;
+	}
 	if (who.x < 0.0) {
 		vec3 c = who.y == 1.0 ? vec3(0.93, 0.20, 0.13) : (who.y == 2.0 ? vec3(0.95, 0.42, 0.72)
 				: (who.y == 3.0 ? mix(vec3(0.80, 0.70, 0.46), vec3(1.0, 0.76, 0.34), night) : vec3(0.96, 0.90, 0.74)));
@@ -72,7 +81,7 @@ void fragment() {
 		float blood = smoothstep(1.0 - who.y, 1.15 - who.y * 0.4, s.g) * (1.0 - s.b);
 		c = mix(c, vec3(0.40, 0.06, 0.05) * s.r * 1.2, blood * 0.85);
 		vec3 lamp = lamp_light(foot + vec3(0.0, 1.0, 0.0), vec3(0.0));
-		vec3 l = ambient * (1.08 + 0.42 * night) + sun_color * 0.62 + lamp * 1.45;
+		vec3 l = ambient * (1.08 + 0.85 * night) + sun_color * 0.62 + lamp * 1.45;
 		ALBEDO = out_of_screen(c * l);
 	}
 }

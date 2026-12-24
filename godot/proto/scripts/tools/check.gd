@@ -49,15 +49,14 @@ func _by_touch() -> void:
 func _followed() -> void:
 	var rig := main.rig as TownRig
 	var mid := get_viewport().get_visible_rect().size / 2
-	var share := 0.5
 	var found := -1
 	for id in 12000:
-		var p := main.sim.stage_place(0, id, share)
+		var p := main.sim.stage_place(0, id)
 		if is_finite(p.x) and p.w == -1.0:
 			rig.go(Vector2(p.x, p.z), 20.0, true)
 			main._stale = true
 			await frames(3)
-			var now := main.sim.stage_place(0, id, main._share)
+			var now := main.sim.stage_place(0, id)
 			if (main.world as Town).counts[0] > 0 and now.w == -1.0:
 				var at := rig.on_screen(Vector2(now.x, now.z)) + mid
 				_finger(0, at, true)
@@ -70,10 +69,10 @@ func _followed() -> void:
 	if found < 0:
 		return
 	main.show_one(0, found)
-	main.set_speed(1)
+	main.set_speed(2)
 	main.set_playing(true)
 	await get_tree().create_timer(3.0).timeout
-	var lies := main.sim.stage_place(0, found, main._share)
+	var lies := main.sim.stage_place(0, found)
 	var off := rig.on_screen(Vector2(lies.x, lies.z)) + main.hud.covered()
 	hold("and followed, played on", off.length() < 90.0 and rig.follow.is_valid(), off)
 	main.set_playing(false)

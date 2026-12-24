@@ -13,9 +13,9 @@ app main --check >"$home/main.log" || true
 wait $! || true
 for one in main look; do
 	echo "== $one"
-	grep -E "CHECK|SCRIPT ERROR|panicked" -A2 "$home/$one.log" || true
+	grep -E "CHECK|SCRIPT ERROR|SHADER ERROR|panicked" -A2 "$home/$one.log" || true
 	grep -q "CHECK all hold" "$home/$one.log"
-	if grep -qE "SCRIPT ERROR|panicked" "$home/$one.log"; then exit 1; fi
+	if grep -qE "SCRIPT ERROR|SHADER ERROR|panicked" "$home/$one.log"; then exit 1; fi
 done
 
 to=400

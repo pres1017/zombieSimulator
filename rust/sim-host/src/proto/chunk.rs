@@ -3,7 +3,7 @@
 //! the same, whoever looks and whenever.
 
 use super::build;
-use super::land::{cover, noise, trades, Land};
+use super::land::{cover, noise, trades, Land, Lot};
 use super::mesh::{dice, hex, mode, pick, plain, surface as sf, Frame, Look, Mesh};
 use super::models;
 use crate::map::{class, Class, Map};
@@ -336,7 +336,7 @@ impl Maker<'_> {
             }
             let floors = self.floors.get(k as usize).copied().unwrap_or(1);
             let near = self.near();
-            build::build(&mut self.c.solid, h, lot, floors, k, (self.c.x, self.c.y), near);
+            build::build(&mut self.c.solid, h, lot, floors, k, (self.c.x, self.c.y), near, land.canopy(map, k));
             self.grounds(k);
         }
     }
@@ -399,7 +399,15 @@ impl Maker<'_> {
     }
 
     fn free(&self, x: f32, y: f32, slack: f32, but: u32) -> bool {
-        self.map.house_at(x, y, slack).is_none_or(|b| b == but)
+        self.land.house_at(x, y, slack).is_none_or(|b| b == but)
+    }
+
+    /// Where the walk to a house's door runs, in its own frame, if it has one: in town, when the road
+    /// is not far.
+    fn walk(&self, k: u32) -> Option<f32> {
+        let (kind, lot) = (self.map.houses[k as usize].kind, &self.land.lots[k as usize]);
+        let home = matches!(class(kind), Class::Home | Class::Farm) && kind != 23;
+        (home && lot.far < 32.0 && self.land.town(lot.x, lot.y)).then(|| (dice(k, 9) - 0.5) * lot.w * 0.4)
     }
 
     /// What belongs to a building outside of it: a drive, a walk, a place to park, a fence.
@@ -429,8 +437,7 @@ impl Maker<'_> {
                     if self.free(mid[0] + self.c.x, self.c.y - mid[2], 0.5, k) {
                         f.flat(&mut self.c.ground, (x - 1.5, end), (x + 1.5, b * 0.2), layer::LOT, look);
                     }
-                    if town {
-                        let x = (dice(k, 9) - 0.5) * lot.w * 0.4;
+                    if let Some(x) = self.walk(k) {
                         f.flat(
                             &mut self.c.ground,
                             (x - 0.6, end),
@@ -550,24 +557,47 @@ impl Maker<'_> {
         if how < 0.20 {
             lines.extend([((l, front), (-1.3, front)), ((1.3, front), (r, front))]);
         }
+        // in pieces: a neighbor's ground or walk, a drive or a road leaves a gap
+        let lot = &self.land.lots[k as usize];
+        let r = lot.w.max(lot.d) + 45.0;
+        let mut near = self.map.houses_in(lot.x - r, lot.y - r, r * 2.0);
+        near.retain(|&j| j != k);
+        let off = |l: &Lot, x: f32, y: f32| {
+            let (u, v) = l.inward(x, y);
+            (u.abs() - l.w / 2.0).max(0.0).hypot((v.abs() - l.d / 2.0).max(0.0))
+        };
+        let clear = |x: f32, y: f32| {
+            let road = self.land.road(self.map, x, y, 14.0);
+            let own = off(lot, x, y);
+            road.is_none_or(|r| r.2 > WIDTH[usize::from(self.map.roads[r.0 as usize].1.min(4))] / 2.0 + 2.6)
+                && near.iter().all(|&j| {
+                    let l = &self.land.lots[j as usize];
+                    let (u, v) = l.inward(x, y);
+                    let crosses = |w: f32| v < 0.0 && v > -l.d / 2.0 - l.far - 4.0 && (u - w).abs() < 2.2;
+                    off(l, x, y) > own.max(1.6) && !self.walk(j).is_some_and(crosses)
+                })
+        };
+        let mut all = 0;
+        let mut stand = vec![];
         for (p, q) in lines {
-            // in pieces: a neighbor's wall, a drive or a road leaves a gap
             let n = ((q.0 - p.0).hypot(q.1 - p.1) / 3.0).ceil().max(1.0);
             for j in 0..n as i32 {
                 let at = |t: f32| (p.0 + (q.0 - p.0) * t / n, p.1 + (q.1 - p.1) * t / n);
-                let (u, v, m) = (at(j as f32), at(j as f32 + 1.0), at(j as f32 + 0.5));
+                let m = at(j as f32 + 0.5);
                 let g = f.at(m.0, m.1, 0.0);
-                let (x, y) = (g[0] + self.c.x, self.c.y - g[2]);
-                let clear = self
-                    .land
-                    .road(self.map, x, y, 14.0)
-                    .is_none_or(|r| r.2 > WIDTH[usize::from(self.map.roads[r.0 as usize].1.min(4))] / 2.0 + 2.6);
-                if !clear || self.map.house_at(x, y, 1.6).is_some() {
-                    continue;
+                all += 1;
+                if clear(g[0] + self.c.x, self.c.y - g[2]) {
+                    stand.push((at(j as f32), at(j as f32 + 1.0)));
                 }
-                f.wall(&mut self.c.solid, u, v, 0.0, high, (2.0, 1.0), look);
-                f.wall(&mut self.c.solid, v, u, 0.0, high, (2.0, 1.0), look);
             }
+        }
+        // (a few stray lengths are no fence)
+        if stand.len() * 5 < all * 3 {
+            return;
+        }
+        for (u, v) in stand {
+            f.wall(&mut self.c.solid, u, v, 0.0, high, (2.0, 1.0), look);
+            f.wall(&mut self.c.solid, v, u, 0.0, high, (2.0, 1.0), look);
         }
     }
 
@@ -685,7 +715,7 @@ impl Maker<'_> {
         if !self.near() && (small || c == cover::WOODS && even) {
             return;
         }
-        if self.map.house_at(x, y, room.min(if small { 1.0 } else { 2.2 })).is_some() {
+        if self.land.house_at(x, y, room.min(if small { 1.0 } else { 2.2 })).is_some() {
             return;
         }
         if let Some((k, _, far)) = self.land.road(self.map, x, y, 18.0) {
@@ -695,7 +725,7 @@ impl Maker<'_> {
             }
         }
         // not in front of a shop, nor on a drive
-        if c == cover::LAWN && self.paved(x, y, room) {
+        if self.paved(x, y, room) {
             return;
         }
         self.plant(x, y, which, high, id);

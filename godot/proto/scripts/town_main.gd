@@ -4,7 +4,7 @@ extends Main
 ## at, another camera and quieter controls. Runs, saves and the engine are the same.
 
 ## Ticks (five minutes) a second.
-const PACES: Array = [[0.04, "12\u00d7"], [0.2, "1 min/s"], [1.0, "5 min/s"], [6.0, "30 min/s"], [0.0, "Fastest"]]
+const PACES: Array = [[1.0 / 75.0, "4\u00d7"], [0.04, "12\u00d7"], [0.2, "1 min/s"], [1.0, "5 min/s"], [6.0, "30 min/s"], [0.0, "Fastest"]]
 
 
 const SIZES: Array[String] = ["large", "medium", "small"]
@@ -12,10 +12,13 @@ var _quality := 1
 ## Until the engine is to go on, s: what the last tick brought is shown to its end first.
 var _wait := -1.0
 var _tick := -1
+## Ticks may come faster than people can walk: when that stops, they still walk to where they are, s.
+var _settling := 0.0
 
 
 func _ready() -> void:
 	speeds = PACES
+	speed = 2
 	closeness = [0.0, 0.2, 0.8, 3.0, 9.0, 24.0]
 	super()
 	for a in OS.get_cmdline_user_args():
@@ -70,6 +73,7 @@ func set_playing(on: bool) -> void:
 	playing = on
 	sim.pause()
 	_wait = -1.0
+	_settling = 4.5 if not on and _between < 1.5 else 0.0
 	if on:
 		_between = 1.0 / pace if pace > 0.0 else 0.05
 		_arrived = _share * _between
@@ -89,8 +93,12 @@ func _process(delta: float) -> void:
 			sim.play(speeds[speed][0])
 	if world != null and playing:
 		(world as Town).time += delta
-		if rig.zoom.x > 1.8:
+		if rig.zoom.x > 0.1:
 			_stale = true
+	elif world != null and _settling > 0.0:
+		_settling -= delta
+		(world as Town).time += delta
+		_stale = true
 	elif world != null and not (world as Town).settled():
 		_stale = true
 	super(delta)
@@ -102,10 +110,11 @@ func drawn() -> Array:
 
 func redraw() -> void:
 	var t := Time.get_ticks_usec()
+	(world as Town).lasts = _between
 	world.show_view(rig.view(), rig.ppm(), _share)
 	draw_us = Time.get_ticks_usec() - t
 	var n := _names as TownNames
-	n.mark = sim.stage_place(hud.card.kind, hud.card.id, _share) if hud.card.kind >= 0 else Vector4(NAN, 0, 0, 0)
+	n.mark = sim.stage_place(hud.card.kind, hud.card.id) if hud.card.kind >= 0 else Vector4(NAN, 0, 0, 0)
 	n.queue_redraw()
 
 
@@ -131,7 +140,7 @@ func _open_card(kind: int, id: int) -> void:
 
 
 func _where(kind: int, id: int) -> Vector2:
-	var p := sim.stage_place(kind, id, _share)
+	var p := sim.stage_place(kind, id)
 	return Vector2(p.x, p.z)
 
 

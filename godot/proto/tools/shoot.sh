@@ -22,7 +22,7 @@ wide="1920x1080 1.5"
 	shoot phone-dusk $phone --at=572 --turn=2 --look=county,6:7,6:16 &
 	shoot phone-night $phone --at=600 --turn=2 --look=6:3,6:12,z0:18 &
 	wait
-	shoot phone-follow $phone --at=228 --look=t0:3 --follow=0:2:24:m --shots=3 --every=5 &
+	shoot phone-follow $phone --at=228 --look=t0:3 --follow=0:2:24:m --shots=3 --every=1.2 &
 	shoot wide-dusk $wide --at=572 --turn=2 --look=6:6,6:14 &
 	shoot wide-crowd $wide --at=1104 --turn=1 --look=z0:16,z6:26 &
 	shoot wide-day $wide --at=516 --turn=2 --look=6:3 &

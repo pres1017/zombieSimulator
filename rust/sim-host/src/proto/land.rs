@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use super::chunk::WIDTH;
 use super::mesh::dice;
 use crate::map::{class, Class, Map};
 
@@ -20,6 +21,15 @@ pub mod cover {
 /// m to a square of the ground's picture.
 pub const CELL: f32 = 32.0;
 const ROADS: f32 = 64.0;
+/// How far from the pavement a building keeps: a sidewalk in town, the shoulder out of it, m.
+const SIDEWALK: f32 = 2.4;
+const SHOULDER: f32 = 1.4;
+/// Between two buildings, m.
+const APART: f32 = 0.12;
+/// No building is cut to less than this, m.
+const LEAST: f32 = 5.0;
+/// Within this many m a building is found from the squares it stands in.
+const ABOUT: f32 = 4.0;
 
 /// A building as it stands on its lot, its front to the road.
 #[derive(Debug, Clone, Copy)]
@@ -48,6 +58,102 @@ pub struct Land {
     dense: Vec<u8>,
     dense_nx: usize,
     roads: HashMap<(i32, i32), Vec<u32>>,
+    /// The buildings as they stand, in each square of [`ROADS`] m that one reaches into or comes near to.
+    stand: HashMap<(i32, i32), Vec<u32>>,
+}
+
+type P = (f32, f32);
+
+impl Lot {
+    /// A place on the map as seen from the building: along its front, and away from it.
+    pub fn inward(&self, x: f32, y: f32) -> P {
+        let (s, c) = self.angle.sin_cos();
+        let (dx, dy) = (x - self.x, y - self.y);
+        (dx * c + dy * s, dy * c - dx * s)
+    }
+
+    pub fn outward(&self, (a, b): P) -> P {
+        let (s, c) = self.angle.sin_cos();
+        (self.x + a * c - b * s, self.y + a * s + b * c)
+    }
+
+    pub fn holds(&self, x: f32, y: f32, slack: f32) -> bool {
+        let (a, b) = self.inward(x, y);
+        a.abs() <= self.w / 2.0 + slack && b.abs() <= self.d / 2.0 + slack
+    }
+
+    pub fn corners(&self, slack: f32) -> [P; 4] {
+        let (a, b) = (self.w / 2.0 + slack, self.d / 2.0 + slack);
+        [(-a, -b), (a, -b), (a, b), (-a, b)].map(|p| self.outward(p))
+    }
+
+    /// How far it reaches from its middle in a direction.
+    fn reach(&self, n: P) -> f32 {
+        let (s, c) = self.angle.sin_cos();
+        (n.0 * c + n.1 * s).abs() * self.w / 2.0 + (n.1 * c - n.0 * s).abs() * self.d / 2.0
+    }
+
+    /// Whether the walls could give way by `by` m against `n` (which points from what is in the way to
+    /// the building), and for what share of its size: the side that looks there moves in.
+    fn gives(&self, n: P, by: f32) -> (bool, f32) {
+        let (s, c) = self.angle.sin_cos();
+        let (a, b) = ((n.0 * c + n.1 * s).abs(), (n.1 * c - n.0 * s).abs());
+        let (size, cut) = if a > b { (self.w, by / a) } else { (self.d, by / b) };
+        (size - cut >= LEAST, cut / size)
+    }
+
+    /// Whether a straight walk goes through it, or nearer to it than `slack` m.
+    pub fn crossed(&self, a: P, b: P, slack: f32) -> bool {
+        let (p, q) = (self.inward(a.0, a.1), self.inward(b.0, b.1));
+        let (mut t0, mut t1) = (0.0f32, 1.0f32);
+        for (u, v, half) in [(p.0, q.0, self.w / 2.0 + slack), (p.1, q.1, self.d / 2.0 + slack)] {
+            let d = v - u;
+            if d.abs() < 1e-6 {
+                if u.abs() >= half {
+                    return false;
+                }
+                continue;
+            }
+            let (s, e) = ((-half - u) / d, (half - u) / d);
+            (t0, t1) = (t0.max(s.min(e)), t1.min(s.max(e)));
+        }
+        t0 < t1
+    }
+
+    fn give(&mut self, n: P, by: f32) {
+        let (s, c) = self.angle.sin_cos();
+        let (a, b) = (n.0 * c + n.1 * s, n.1 * c - n.0 * s);
+        if a.abs() > b.abs() {
+            let cut = by / a.abs();
+            self.w -= cut;
+            (self.x, self.y) = self.outward((cut / 2.0 * a.signum(), 0.0));
+        } else {
+            let cut = by / b.abs();
+            self.d -= cut;
+            (self.x, self.y) = self.outward((0.0, cut / 2.0 * b.signum()));
+        }
+    }
+}
+
+/// How deep two buildings stand in each other, and the way out for the first.
+pub fn deep(p: &Lot, q: &Lot) -> Option<(f32, P)> {
+    let away = (p.x - q.x, p.y - q.y);
+    let mut best: Option<(f32, P)> = None;
+    for a in [p.angle, q.angle] {
+        let (s, c) = a.sin_cos();
+        for n in [(c, s), (-s, c)] {
+            let along = away.0 * n.0 + away.1 * n.1;
+            let d = p.reach(n) + q.reach(n) - along.abs();
+            if d <= 0.0 {
+                return None;
+            }
+            if best.is_none_or(|b| d < b.0) {
+                let k = if along < 0.0 { -1.0 } else { 1.0 };
+                best = Some((d, (n.0 * k, n.1 * k)));
+            }
+        }
+    }
+    best
 }
 
 fn lattice(i: i32, j: i32, salt: u32) -> f32 {
@@ -98,13 +204,204 @@ impl Land {
         }
         let dense = count.iter().map(|&c| c.min(255) as u8).collect();
         let (nx, ny) = ((map.width / CELL).ceil() as usize, (map.height / CELL).ceil() as usize);
-        let mut l = Land { nx, ny, cover: vec![], lots: vec![], towers: vec![], dense, dense_nx, roads };
+        let mut l =
+            Land { nx, ny, cover: vec![], lots: vec![], towers: vec![], dense, dense_nx, roads, stand: HashMap::new() };
         l.cover = (0..nx * ny)
             .map(|k| l.grows(map, ((k % nx) as f32 + 0.5) * CELL, ((k / nx) as f32 + 0.5) * CELL))
             .collect();
         l.lots = map.houses.iter().map(|h| l.lot(map, h)).collect();
+        l.settle(map);
+        for (k, lot) in l.lots.iter().enumerate() {
+            let (rx, ry) = (lot.reach((1.0, 0.0)) + ABOUT, lot.reach((0.0, 1.0)) + ABOUT);
+            for i in ((lot.x - rx) / ROADS).floor() as i32..=((lot.x + rx) / ROADS).floor() as i32 {
+                for j in ((lot.y - ry) / ROADS).floor() as i32..=((lot.y + ry) / ROADS).floor() as i32 {
+                    l.stand.entry((i, j)).or_default().push(k as u32);
+                }
+            }
+        }
         l.towers = map.towns.iter().filter(|t| t.rank > 0).filter_map(|t| l.tower(map, t.x, t.y)).collect();
         l
+    }
+
+    /// On the map each building is a rectangle about its outline, and some of these lie across each
+    /// other or reach into a street. Walls are drawn back until none do; what cannot be cut is moved.
+    fn settle(&mut self, map: &Map) {
+        let mut lots = std::mem::take(&mut self.lots);
+        // (docks reach into the water, and bunkers lie below)
+        let stands = |k: usize| !matches!(map.houses[k].kind, 22 | 24);
+        let round: Vec<f32> = lots.iter().map(|l| l.w.hypot(l.d) / 2.0).collect();
+        let most = round.iter().copied().fold(0.0, f32::max);
+        // whoever may ever touch: found once
+        let mut pairs = vec![];
+        for (k, l) in lots.iter().enumerate().filter(|(k, _)| stands(*k)) {
+            // (the few very large ones look for the others, not the others for them)
+            let far = round[k] + if round[k] > 60.0 { most } else { 60.0 } + 8.0;
+            for j in map.houses_in(l.x - far, l.y - far, far * 2.0) {
+                let j = j as usize;
+                if j != k && stands(j) && (j > k || round[k] > 60.0 && round[j] <= 60.0) {
+                    let o = &lots[j];
+                    if (o.x - l.x).hypot(o.y - l.y) < round[k] + round[j] + 8.0
+                        && !(j > k && round[j] > 60.0 && round[k] <= 60.0)
+                    {
+                        pairs.push((k, j));
+                    }
+                }
+            }
+        }
+        let mut stirred = vec![true; lots.len()];
+        for pass in 0..24 {
+            let mut next = vec![false; lots.len()];
+            for k in 0..lots.len() {
+                if stirred[k] && stands(k) && self.off_road(map, &mut lots[k], pass) {
+                    next[k] = true;
+                }
+            }
+            for &(a, b) in &pairs {
+                if !(stirred[a] || stirred[b] || next[a] || next[b]) {
+                    continue;
+                }
+                let Some((d, n)) = deep(&lots[a], &lots[b]) else { continue };
+                let (d, back) = (d + APART, (-n.0, -n.1));
+                let (ga, gb) = (lots[a].gives(n, d), lots[b].gives(back, d));
+                // whoever loses the smaller share; and if it is much for both, they part
+                if pass < 12 && (ga.0 && ga.1 < 0.5 || gb.0 && gb.1 < 0.5) {
+                    if gb.0 && (!ga.0 || gb.1 < ga.1) {
+                        lots[b].give(back, d);
+                    } else {
+                        lots[a].give(n, d);
+                    }
+                } else {
+                    let k = if round[a] < round[b] { a } else { b };
+                    let n = if k == a { n } else { back };
+                    lots[k].x += n.0 * d;
+                    lots[k].y += n.1 * d;
+                }
+                (next[a], next[b]) = (true, true);
+            }
+            if !next.contains(&true) {
+                break;
+            }
+            stirred = next;
+        }
+        // a bunker's hatch is in the yard of the house it belongs to
+        for k in (0..lots.len()).filter(|&k| map.houses[k].kind == 22) {
+            let (x, y) = (lots[k].x, lots[k].y);
+            let near: Vec<Lot> = map
+                .houses_in(x - 90.0, y - 90.0, 180.0)
+                .iter()
+                .filter(|&&j| j as usize != k)
+                .map(|&j| lots[j as usize])
+                .collect();
+            let free = |l: &Lot| {
+                near.iter().all(|o| deep(l, o).is_none()) && self.road(map, l.x, l.y, 40.0).is_none_or(|r| r.2 > 12.0)
+            };
+            let spots = (0..12).flat_map(|r| {
+                (0..12).map(move |a| (r as f32 * 3.0, (a as f32 * 5.0 + k as f32) * std::f32::consts::TAU / 12.0))
+            });
+            if let Some(l) = spots.map(|(r, a)| Lot { x: x + r * a.cos(), y: y + r * a.sin(), ..lots[k] }).find(free) {
+                lots[k] = l;
+            }
+        }
+        self.lots = lots;
+    }
+
+    /// Takes a building off the roads by it. Whether it had to give.
+    fn off_road(&self, map: &Map, l: &mut Lot, pass: u32) -> bool {
+        let mut gave = false;
+        for k in self.roads_by(l.x, l.y, l.w.hypot(l.d) / 2.0 + 14.0) {
+            let Some((d, n)) = self.on_road(map, l, k) else { continue };
+            let d = d + 0.05;
+            let (can, share) = l.gives(n, d);
+            if can && share < 0.6 && pass < 12 {
+                l.give(n, d);
+            } else {
+                (l.x, l.y) = (l.x + n.0 * d, l.y + n.1 * d);
+            }
+            gave = true;
+        }
+        gave
+    }
+
+    /// Where the roof over a gas station's pumps or before an emergency door stands, from the middle of
+    /// the building: before it, or where else there is room.
+    pub fn canopy(&self, map: &Map, k: u32) -> Option<P> {
+        let lot = &self.lots[k as usize];
+        let (a, b) = (lot.w / 2.0, lot.d / 2.0);
+        let (size, at) = match map.houses[k as usize].kind {
+            17 => ((11.0, 6.5), vec![(0.0, -b - 8.5), (a + 7.0, 0.0), (-a - 7.0, 0.0), (0.0, b + 5.0)]),
+            8 | 9 => ((lot.w, 5.0), vec![(0.0, -b - 2.6)]),
+            _ => return None,
+        };
+        let free = |p: &P| {
+            let (x, y) = lot.outward(*p);
+            let roof = Lot { x, y, w: size.0, d: size.1, ..*lot };
+            let r = size.0.hypot(size.1) / 2.0;
+            let all = map.houses_in(x - r - 60.0, y - r - 60.0, (r + 60.0) * 2.0);
+            all.iter().all(|&j| j == k || deep(&roof, &self.lots[j as usize]).is_none())
+                && self.roads_by(x, y, r + 14.0).iter().all(|&j| self.on_road(map, &roof, j).is_none())
+        };
+        at.into_iter().find(free)
+    }
+
+    /// The roads within about `r` m.
+    fn roads_by(&self, x: f32, y: f32, r: f32) -> Vec<u32> {
+        let mut near = vec![];
+        for i in ((x - r) / ROADS).floor() as i32..=((x + r) / ROADS).floor() as i32 {
+            for j in ((y - r) / ROADS).floor() as i32..=((y + r) / ROADS).floor() as i32 {
+                near.extend(self.roads.get(&(i, j)).into_iter().flatten().copied());
+            }
+        }
+        near.sort_unstable();
+        near.dedup();
+        near
+    }
+
+    /// How deep a building stands in a road, and the way out.
+    pub fn on_road(&self, map: &Map, l: &Lot, road: u32) -> Option<(f32, P)> {
+        let (r, kind) = &map.roads[road as usize];
+        let long = (r[2] - r[0]).hypot(r[3] - r[1]);
+        if long < 0.5 {
+            return None;
+        }
+        let town = self.town(l.x, l.y);
+        let half = WIDTH[usize::from((*kind).min(4))] / 2.0 + if town && *kind != 4 { SIDEWALK } else { SHOULDER };
+        let strip = Lot {
+            x: (r[0] + r[2]) / 2.0,
+            y: (r[1] + r[3]) / 2.0,
+            // (a road's ends are round)
+            w: long + 1.7 * half,
+            d: half * 2.0,
+            angle: (r[3] - r[1]).atan2(r[2] - r[0]),
+            ..*l
+        };
+        deep(l, &strip)
+    }
+
+    /// The building that is drawn at a place, or the nearest whose walls are within `slack` (at most
+    /// [`ABOUT`]) m.
+    pub fn house_at(&self, x: f32, y: f32, slack: f32) -> Option<u32> {
+        let all = self.stand.get(&((x / ROADS).floor() as i32, (y / ROADS).floor() as i32))?;
+        let dist = |k: u32| (self.lots[k as usize].x - x).hypot(self.lots[k as usize].y - y);
+        let here = all.iter().copied().filter(|&k| self.lots[k as usize].holds(x, y, slack.min(ABOUT)));
+        here.min_by(|&a, &b| dist(a).total_cmp(&dist(b)))
+    }
+
+    /// The buildings whose walls a straight walk comes nearer to than `slack` m.
+    pub fn between(&self, a: P, b: P, slack: f32, out: &mut Vec<u32>) {
+        out.clear();
+        let n = (((b.0 - a.0).hypot(b.1 - a.1)) / (ROADS * 0.5)).ceil().max(1.0) as i32;
+        for j in 0..=n {
+            let t = j as f32 / n as f32;
+            let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            let Some(all) = self.stand.get(&((p.0 / ROADS).floor() as i32, (p.1 / ROADS).floor() as i32)) else {
+                continue;
+            };
+            for &k in all {
+                if !out.contains(&k) && self.lots[k as usize].crossed(a, b, slack) {
+                    out.push(k);
+                }
+            }
+        }
     }
 
     /// Room for a water tower, as near as there is to the middle of a town, off the main street.

@@ -18,6 +18,8 @@ var rig: TownRig
 var quality := 1
 ## Seconds of play, for steps and shuffling.
 var time := 0.0
+## Seconds that a tick is on the screen.
+var lasts := 1.0
 var hour := 12.0
 ## Tools for judging the look hold the light at an hour. Never in play.
 var held := -1.0
@@ -44,6 +46,8 @@ var _near := {}
 var _finer := false
 var _plain := false
 var _network: MeshInstance3D
+## Seen against the street they hang over, and fainter from farther away: or they look like its lines.
+var _wire := StandardMaterial3D.new()
 var _night := 0.0
 var _fall := Vector2(0.6, 0.4)
 var _sun_up := 1.0
@@ -180,6 +184,8 @@ func _ready() -> void:
 	ground.material_override = earth
 	ground.position = Vector3(size.x / 2, 0, -size.y / 2)
 	_root.add_child(ground)
+	_wire.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wire.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_network = MeshInstance3D.new()
 	_network.mesh = sim.stage_roads()
 	_network.material_override = _mats.network
@@ -259,10 +265,7 @@ func _put(d: Dictionary) -> void:
 	if d.wires != null:
 		var n := MeshInstance3D.new()
 		n.mesh = d.wires
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.albedo_color = Color(0.10, 0.10, 0.12)
-		n.material_override = m
+		n.material_override = _wire
 		n.add_to_group("wire")
 		node.add_child(n)
 	if d.plants != null:
@@ -335,7 +338,7 @@ func renew() -> void:
 	moods = sim.towns()
 
 
-func show_view(_view_: Rect2, _ppm: float, share: float) -> void:
+func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	if rig == null:
 		return
 	var k := get_window().content_scale_factor
@@ -370,7 +373,7 @@ func show_view(_view_: Rect2, _ppm: float, share: float) -> void:
 	_squares()
 
 	var r := rig.view().grow(26.0)
-	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, share, _figures, _lamp_mm, _cars)
+	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars)
 	var plain := ppm < 5.0
 	if plain != _plain:
 		_plain = plain
@@ -396,7 +399,8 @@ func show_view(_view_: Rect2, _ppm: float, share: float) -> void:
 	elif _lamps.render_target_update_mode == SubViewport.UPDATE_DISABLED:
 		_lamp_mm.visible_instance_count = 0
 	get_tree().set_group("shadow", "visible", shadows and _sun_up > 0.05 and z > 0.5)
-	get_tree().set_group("wire", "visible", z > 4.0)
+	_wire.albedo_color = Color(0.10, 0.10, 0.12, 0.55 * smoothstep(6.0, 16.0, z))
+	get_tree().set_group("wire", "visible", z > 6.5)
 	_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
