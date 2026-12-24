@@ -1,0 +1,244 @@
+"""The people and the undead of the 3F prototype: small jointed bodies, posed and drawn offline
+from eight sides as the game's camera sees them. Run `python3 godot/proto/art/figures.py`.
+
+figures_shade.png  R how light, G blood (more of it on the undead), B a fixed dark part (shoes,
+                   outline, eyes), A whether there is anything
+figures_parts.png  R skin, G hair, B what is worn above, A 255 minus what is worn below (so that
+                   nothing is lost where alpha is 0)
+
+One body thus serves everybody: the colors of skin, hair and clothes come with each person, and
+stay theirs when they get up again. A row is a body and a pose, a column a side.
+"""
+import os
+from multiprocessing import Pool
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+W, H = 48, 64
+PX = 30.0                       # pixels to the meter
+PITCH = np.radians(38)
+SKIN, HAIR, TOP, BOTTOM, DARK = range(5)
+BODIES = ["man", "woman", "child"]
+POSES = [("stand", 0)] + [("walk", k) for k in range(6)] + [("sit", 0), ("crouch", 0), ("lie", 0), ("work", 0)] \
+    + [("shamble", k) for k in range(6)] + [("reach", 0), ("reach", 1), ("crawl", 0), ("crawl", 1), ("corpse", 0)]
+
+
+def rot(v, a, axis):
+    c, s = np.cos(a), np.sin(a)
+    x, y, z = v
+    return np.array({"x": (x, y * c - z * s, y * s + z * c), "y": (x * c + z * s, y, -x * s + z * c), "z": (x * c - y * s, x * s + y * c, z)}[axis])
+
+
+def skeleton(body, pose, k):
+    """Capsules (from, to, radius, radius, part, blood), y up, facing +z, meters."""
+    s = {"man": 1.0, "woman": .94, "child": .66}[body]
+    bulk = {"man": 1.0, "woman": .86, "child": .84}[body]
+    head = {"man": .125, "woman": .12, "child": .125}[body]
+    dead = pose in ("shamble", "reach", "crawl", "corpse")
+    ph = k / 6 * 2 * np.pi
+    hip = np.array([0, .90 * s, 0.])
+    lean, side, look, turn = .05, 0., 0., 0.
+    thigh, shin = .43 * s, .43 * s
+    up, fore = .29 * s, .27 * s
+    la, ra, lk, rk = 0., 0., .05, .05                    # hips forward, knees back
+    lsh, rsh, lel, rel = .12, .12, .15, .15              # shoulders forward, elbows
+    spread = .10
+    lsp = rsp = spread
+    if pose == "walk":
+        a = .52
+        la, ra = a * np.sin(ph), -a * np.sin(ph)
+        lk, rk = .15 + .75 * max(0, np.cos(ph)), .15 + .75 * max(0, -np.cos(ph))
+        lsh, rsh = -.55 * np.sin(ph), .55 * np.sin(ph)
+        lel = rel = .5
+        lean = .10
+        hip[1] -= .02 * abs(np.sin(ph))
+    elif pose == "shamble":
+        a = .34
+        la, ra = a * np.sin(ph) + .05, -.5 * a * np.sin(ph) - .05
+        lk, rk = .2 + .4 * max(0, np.cos(ph)), .10            # one leg drags
+        lean, side, look, turn = .38, .13 + .07 * np.sin(ph), .40, .35
+        lsh, rsh = .75 + .12 * np.sin(ph), .25 - .12 * np.sin(ph)
+        lel, rel = .35, .12
+        lsp, rsp = .16, .24
+        hip[1] -= .05
+    elif pose == "reach":
+        lean, side, look, turn = .42, .08, .10, -.15
+        lsh, rsh = 1.45 + .15 * k, 1.60 - .2 * k
+        lel, rel = .25, .15
+        la, ra, lk, rk = .45, -.35, .35, .2
+        hip[1] -= .06
+        lsp = rsp = .05
+    elif pose == "sit":
+        hip[1] = .46 * s
+        la = ra = 1.45
+        lk = rk = 1.45
+        lsh = rsh = .65
+        lel = rel = .9
+    elif pose == "crouch":
+        hip[1] = .34 * s
+        la, ra, lk, rk = 1.75, 1.55, 2.3, 2.2
+        lean, look = .55, .25
+        lsh = rsh = 1.25
+        lel = rel = 1.1
+    elif pose == "work":
+        lsh = rsh = .95
+        lel = rel = .7
+        lean = .18
+    out = []
+    fwd = lambda v, a: rot(v, -a, "x")                   # turn towards +z
+    down = np.array([0, -1., 0])
+    sw = .17 * s * bulk + .02
+    hw = .085 * s * bulk + .01
+    spine = rot(fwd(np.array([0, 1., 0]), lean), side, "z")
+    chest = hip + spine * .42 * s
+    neck = hip + spine * .52 * s
+    top = neck + rot(fwd(np.array([0, 1., 0]), lean + look), side * 2.2 + turn * .5, "z") * (head * 1.15)
+    out.append((hip + spine * .05, chest, .135 * s * bulk, .155 * s * bulk, TOP, .9))
+    out.append((hip - spine * .03, hip + spine * .06, .13 * s * bulk, .13 * s * bulk, BOTTOM, .3))
+    out.append((neck - spine * .04, top, .055 * s, .055 * s, SKIN, .8))
+    out.append((top + np.array([0, .0, .01]), top + np.array([0, .035, 0]), head * .93, head * .9, SKIN, .7))
+    # hair: a cap that sits back, and for some it falls to the shoulders
+    back = fwd(np.array([0, 0, -1.]), lean)
+    out.append((top + back * .035 + np.array([0, .05, 0]), top + back * .03 + np.array([0, .065, 0]), head * .98, head * .96, HAIR, .3))
+    if body == "woman":
+        out.append((top + back * .07, top + back * .11 - np.array([0, .24, 0]), head * .8, head * .55, HAIR, .3))
+    for sx, sh, el, sp in ((-1, lsh, lel, lsp), (1, rsh, rel, rsp)):
+        a = chest + rot(np.array([sx * sw, .03, 0]), side, "z")
+        d = rot(fwd(down, lean * .3 + sh), sx * sp, "z")
+        b = a + d * up
+        c = b + rot(fwd(down, lean * .3 + sh + el), sx * sp * .6, "z") * fore
+        out.append((a, b, .052 * s * bulk + .008, .046 * s, TOP, .5))
+        out.append((b, c, .042 * s, .036 * s, SKIN if not body == "man" or dead else TOP, 1.))
+        out.append((c, c + (c - b) * .16, .044 * s, .040 * s, SKIN, 1.))
+    for sx, ang, kn in ((-1, la, lk), (1, ra, rk)):
+        a = hip + np.array([sx * hw, -.03, 0])
+        b = a + fwd(down, ang) * thigh
+        c = b + fwd(down, ang - kn) * shin
+        out.append((a, b, .082 * s * bulk, .062 * s * bulk, BOTTOM, .5))
+        out.append((b, c, .060 * s * bulk, .048 * s, BOTTOM, .6))
+        out.append((c, c + fwd(np.array([0, 0, 1.]), (ang - kn) * .4) * .13 * s + np.array([0, .005, 0]), .052 * s, .045 * s, DARK, .2))
+    if pose in ("lie", "corpse", "crawl"):               # laid down: the same body, tipped over
+        def tip(p):
+            q = np.array([p[0], p[2], p[1] - .85 * s])   # y (up) becomes along the ground
+            if pose == "lie":
+                return np.array([q[0], .16 + .7 * q[1], q[2]])
+            return np.array([q[0], .15 - .6 * q[1], q[2]])
+        if pose == "lie":
+            out = [(tip(a), tip(b), r, q, part, bl) for a, b, r, q, part, bl in out]
+        else:
+            new = []
+            for n, (a, b, r, q, part, bl) in enumerate(out):
+                a, b = tip(a), tip(b)
+                if pose == "crawl":
+                    f = lambda p: p + np.array([0, .32 * max(0, p[2] - .1), (0.10 if k else -.02) * (1 if p[0] > 0 else -1) * (p[2] > .2)])
+                    a, b = f(a), f(b)
+                else:
+                    f = lambda p: p + np.array([.22 * np.sin(p[2] * 3), 0, 0])
+                    a, b = f(a), f(b)
+                new.append((a, b, r, q, part, bl))
+            out = new
+            # arms thrown out
+            if pose == "crawl":
+                for sx, reach in ((-1, .42 - .22 * k), (1, .20 + .22 * k)):
+                    a = np.array([sx * .16, .20, .50 * s])
+                    b = a + np.array([sx * .10, -.02, reach * .6])
+                    c = b + np.array([-sx * .04, -.10, reach * .7])
+                    out += [(a, b, .05, .045, TOP, .6), (b, c, .042, .038, SKIN, 1.)]
+    return out
+
+
+def draw(job):
+    body, pose, k, d = job
+    caps = skeleton(body, pose, k)
+    ang = -d * np.pi / 4
+    # the camera looks along -v; u to the right, w up on the screen
+    u = np.array([1., 0, 0])
+    w = np.array([0, np.cos(PITCH), -np.sin(PITCH)])
+    v = np.array([0, np.sin(PITCH), np.cos(PITCH)])     # towards the camera
+    feet = 14 if pose not in ("lie", "corpse", "crawl") else 24
+    yy, xx = np.mgrid[0:H, 0:W]
+    ox = (xx - W / 2 + .5) / PX
+    oy = (H - feet - yy - .5) / PX
+    o = ox[..., None] * u + oy[..., None] * w + 3 * v
+    best = np.full((H, W), 1e9)
+    part = np.full((H, W), -1)
+    blood = np.zeros((H, W))
+    nrm = np.zeros((H, W, 3))
+    small = .86 if pose in ("lie", "corpse", "crawl") else 1.   # (a frame is 1.6 m wide)
+    for a, b, r0, r1, pt, bl in caps:
+        a, b, r0, r1 = a * small, b * small, r0 * small, r1 * small
+        a, b = rot(a, ang, "y"), rot(b, ang, "y")
+        t = np.full((H, W), 1.2)
+        for _ in range(26):                              # walk each ray up to the capsule
+            p = o - v * t[..., None]
+            ab = b - a
+            h = np.clip(((p - a) @ ab) / max(1e-9, ab @ ab), 0, 1)
+            q = p - a - h[..., None] * ab
+            dist = np.linalg.norm(q, axis=-1) - (r0 + (r1 - r0) * h)
+            t = t + np.clip(dist, -.05, 1)
+        hit = (np.abs(dist) < .008) & (t < best)
+        best = np.where(hit, t, best)
+        part = np.where(hit, pt, part)
+        blood = np.where(hit, bl, blood)
+        nrm = np.where(hit[..., None], q / (np.linalg.norm(q, axis=-1, keepdims=True) + 1e-9), nrm)
+    solid = part >= 0
+    light = np.array([-.55, .74, .38])
+    light /= np.linalg.norm(light)
+    lum = .46 + .54 * np.clip(nrm @ light, -.35, 1)
+    # a fold of shadow where something lies behind something nearer
+    for dy, dx in ((1, 0), (0, 1), (0, -1)):
+        near = np.roll(np.roll(best, dy, 0), dx, 1)
+        lum = np.where(solid & (best - near > .07) & (near < 1e8), lum * .74, lum)
+    lum = np.round(lum * 6) / 6
+    r = np.random.default_rng(d * 7 + k + len(pose) * 31 + BODIES.index(body))
+    # blood in spots that belong to the body, not to the noise of a frame
+    seedp = np.random.default_rng(BODIES.index(body) + 5).random((8, 6))
+    spots = seedp[(yy // 5) % 8, (xx // 4) % 6]
+    bl = np.where(solid, np.clip((spots * blood - .28) * 2.6, 0, 1), 0)
+    dark = (part == DARK).astype(float)
+    # an outline, a pixel wide, outside the body
+    ring = np.zeros_like(solid)
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        ring |= np.roll(np.roll(solid, dy, 0), dx, 1)
+    ring &= ~solid
+    # eyes
+    if pose not in ("lie", "corpse", "crawl") and d in (0, 1, 7):
+        head = caps[3]
+        c = rot(head[0], ang, "y")
+        for sx in (-1, 1):
+            e = rot(head[0] + np.array([sx * .045, .012, .11]), ang, "y")
+            if (e - c) @ v > .03:
+                px = int(round(e @ u * PX + W / 2 - .5))
+                py = int(round(H - feet - .5 - (e @ w) * PX))
+                if part[py, px] == SKIN:
+                    dark[py, px] = 1
+    shade = np.zeros((H, W, 4))
+    shade[..., 0] = np.where(solid, lum, .10)
+    shade[..., 1] = bl
+    shade[..., 2] = np.where(ring, 1, dark)
+    shade[..., 3] = solid | ring
+    parts = np.zeros((H, W, 4))
+    for ch, pt in enumerate((SKIN, HAIR, TOP)):
+        parts[..., ch] = (part == pt) & (dark == 0)
+    parts[..., 3] = 1 - ((part == BOTTOM) & (dark == 0))
+    # let the colors run out under the outline, so that shrinking it takes no black from nowhere
+    return shade, parts
+
+
+if __name__ == "__main__":
+    jobs = [(b, p, k, d) for b in BODIES for p, k in POSES for d in range(8)]
+    with Pool() as pool:
+        got = pool.map(draw, jobs, chunksize=8)
+    # 16 across: two poses to a row
+    rows = -(-len(BODIES) * len(POSES) // 4)
+    for which, name in ((0, "shade"), (1, "parts")):
+        sheet = np.zeros((rows * H, 32 * W, 4))
+        if which:
+            sheet[..., 3] = 1
+        for n, g in enumerate(got):
+            f, d = n // 8, n % 8
+            y, x = f // 4 * H, (f % 4 * 8 + d) * W
+            sheet[y:y + H, x:x + W] = g[which]
+        Image.fromarray((sheet * 255 + .5).astype(np.uint8), "RGBA").save(os.path.join(HERE, "..", f"figures_{name}.png"))
+    print(len(POSES), "poses", sheet.shape)
