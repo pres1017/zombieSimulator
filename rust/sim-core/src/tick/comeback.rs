@@ -141,12 +141,10 @@ fn go_on(r: &mut Run, front: i64, with: usize) {
     let t = &s.world.towns;
     let mine = &s.recovery.front.as_ref().expect("they are here").1;
     let far = |a: i64, b: usize| (t[a as usize].x - t[b].x).hypot(t[a as usize].y - t[b].y);
-    let next = (0..t.len())
-        .filter(|&b| !mine.contains(&(b as i64)))
-        .min_by(|&a, &b| {
-            let d = |b: usize| mine.iter().map(|&m| far(m, b)).fold(f64::MAX, f64::min);
-            d(a).total_cmp(&d(b))
-        });
+    let next = (0..t.len()).filter(|&b| !mine.contains(&(b as i64))).min_by(|&a, &b| {
+        let d = |b: usize| mine.iter().map(|&m| far(m, b)).fold(f64::MAX, f64::min);
+        d(a).total_cmp(&d(b))
+    });
     let Some(next) = next else { return };
     let ev = recovery::said(r, "town_retaken", front).i("volunteers", with as i64);
     r.log(ev.s("to", &r.snap.sim.world.towns[next].name));

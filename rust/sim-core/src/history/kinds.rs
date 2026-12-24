@@ -76,7 +76,9 @@ pub fn role(kind: &str, key: &str) -> Option<Option<What>> {
         | "spare" | "strength" | "streets" | "stress" | "support" | "tick" | "timer_min" | "to_x" | "to_y"
         | "travelling" | "trust" | "turned_outside" | "tx" | "ty" | "until" | "virulence" | "wise" | "witnesses"
         | "phone" | "post" | "yes" | "young" | "zombies" | "zombies_near" | "held_hours" | "minutes" | "km"
-        | "rival" | "volunteers" | "phase" | "sellers" | "stocked" | "unheard" | "word" | "word_days" => return Some(None),
+        | "rival" | "volunteers" | "phase" | "sellers" | "stocked" | "unheard" | "word" | "word_days" => {
+            return Some(None)
+        }
         _ => return None,
     }))
 }

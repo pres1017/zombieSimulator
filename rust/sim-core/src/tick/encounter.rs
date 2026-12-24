@@ -23,8 +23,8 @@ use super::{Ev, Run};
 use crate::error::Result;
 use crate::init::py::py_round;
 use crate::rng::Generator;
-use crate::state::generated::Sim;
 use crate::state::codec::Nd;
+use crate::state::generated::Sim;
 
 pub(crate) const M_INSIDE: i8 = 0;
 pub(crate) const M_WALK: i8 = 1;
@@ -260,7 +260,8 @@ pub fn practice(r: &Run, i: usize) -> Result<f64> {
     if s.H.dependent.data[i] {
         let with = |q: usize| {
             let h = &s.H;
-            let grown = h.alive.data[q] && !h.dependent.data[q] && !h.asleep.data[q] && h.mode.data[q] == h.mode.data[i];
+            let grown =
+                h.alive.data[q] && !h.dependent.data[q] && !h.asleep.data[q] && h.mode.data[q] == h.mode.data[i];
             grown
                 && h.b.data[q] == h.b.data[i]
                 && (h.b.data[i] >= 0 || (h.x.data[q] - h.x.data[i]).hypot(h.y.data[q] - h.y.data[i]) <= BESIDE_M)
