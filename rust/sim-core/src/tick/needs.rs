@@ -908,7 +908,7 @@ fn all_clear(r: &mut Run) -> Result<()> {
         Ev::new("all_clear")
             .i("free", free as i64)
             .i("living", living as i64)
-            .s("note", "the state calls the outbreak contained: the Guard and the relief trucks come in"),
+            .s("note", "the state calls the outbreak contained: the relief trucks come in"),
     );
     if r.snap.sim.traffic.cordon {
         r.snap.sim.traffic.cordon = false;

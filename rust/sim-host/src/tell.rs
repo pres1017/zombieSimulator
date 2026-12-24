@@ -123,7 +123,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
 
         // the county
         "start" => format!("An ambulance brings {a} into {} with a fever and a bite on the forearm.", bld()),
-        "all_clear" => "The state calls the outbreak contained. The Guard and the relief trucks come in.".into(),
+        "all_clear" => "The state calls the outbreak contained. The relief trucks come in.".into(),
         "sweep" => {
             let n = s.n("streets").unwrap_or(0) + s.n("houses").unwrap_or(0);
             if n == 0 {

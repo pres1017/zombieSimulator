@@ -176,11 +176,10 @@ fn a_run_stopped_and_opened_again_goes_on_as_if_it_had_not_been() {
     assert_eq!(digest(&mut h), alone);
     // (other tests come and go beside this one: no more than a few)
     assert!(threads() <= before + 4, "threads left behind: {before} then {}", threads());
-    // what happened before the stops is still told
+    // what happened before the stops is still told (a card has room for the latest, and the hospital sees a lot)
     let c = ask(&mut h, json!({"do": "building", "id": 9}));
-    assert!(c["events"]
-        .as_array()
-        .is_some_and(|e| e.iter().any(|e| e["text"].as_str().unwrap().contains("ambulance"))));
+    let told = c["events"].as_array().unwrap();
+    assert!(told.iter().any(|e| e["tick"].as_i64().unwrap() < 97 && !e["text"].as_str().unwrap().is_empty()));
 }
 
 #[test]
