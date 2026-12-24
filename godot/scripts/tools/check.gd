@@ -20,7 +20,7 @@ func run() -> void:
 	await frames(3)
 	match Main.arg("check"):
 		"play":
-			await begin("small", 1, 5)
+			await begin("small", "hard_won", 5)
 			main.speed = Main.SPEEDS.size() - 1
 			main.set_playing(true)
 			while true:
@@ -29,7 +29,7 @@ func run() -> void:
 					main.sim.save("")
 				print("AT ", main.sim.tick())
 		"whole":
-			await begin("small", 1, 5)
+			await begin("small", "hard_won", 5)
 			await play_to(int(Main.arg("to")))
 			print("DIGEST ", await _digest())
 			main.quit()
@@ -60,11 +60,11 @@ func _digest() -> String:
 
 
 func _same() -> void:
-	await begin("small", 1, 3)
+	await begin("small", "hard_won", 3)
 	await play_to(TICKS)
 	var plain := await _digest()
 	# the same run, looked at from everywhere at changing speeds, few frames a second, then many
-	await begin("small", 1, 3)
+	await begin("small", "hard_won", 3)
 	var k := 0
 	var looked := 0
 	for speed: int in [4, 2, 3, 4]:

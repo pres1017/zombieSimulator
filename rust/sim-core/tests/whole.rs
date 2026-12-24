@@ -49,6 +49,8 @@ fn five_whole_days() {
 /// go home at midnight because the date has changed, and a sitter who hears what is happening
 /// takes a child along rather than leave them. Nobody under ten is by themselves for an hour.
 /// (Before, a three-year-old was alone for eight hours, and two sisters for seven.)
+/// (A child who was bitten, or is in a building with the dead, was not left: those they were with
+/// died or were driven out.)
 #[test]
 fn nobody_small_is_left_alone() {
     let (s, native) = start_as(&[]);
@@ -58,10 +60,11 @@ fn nobody_small_is_left_alone() {
     for _ in 0..288 {
         r.run_ticks(1, "day").unwrap();
         let h = &r.sim().H;
+        let lost = |p: usize| h.infected.data[p] || r.sim().z_in_b.data[h.b.data[p] as usize] > 0;
         let mut minded = std::collections::HashSet::new();
         minded.extend((0..n).filter(|&p| h.alive.data[p] && h.age.data[p] >= 13).map(|p| h.b.data[p]));
         for p in (0..n).filter(|&p| h.age.data[p] < 10) {
-            let by_themselves = h.alive.data[p] && h.b.data[p] >= 0 && !minded.contains(&h.b.data[p]);
+            let by_themselves = h.alive.data[p] && h.b.data[p] >= 0 && !minded.contains(&h.b.data[p]) && !lost(p);
             alone[p] = if by_themselves { alone[p] + 1 } else { 0 };
             assert!(alone[p] < 12, "{p}, {}, alone at {} for an hour at {}", h.age.data[p], h.b.data[p], r.sim().tick);
         }
