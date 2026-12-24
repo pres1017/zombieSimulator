@@ -48,6 +48,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: {pattern: part-*, merge-multiple: true, path: films}
-      - run: cd films && jq -s '{films: .}' [0-9]*.json > manifest.json && jq -r '.films[] | "\(.file) \(.seconds) s, ticks \(.first_tick)-\(.last_tick), \(.playback)"' manifest.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: |
+          cd films
+          jq -s '{films: .}' [0-9]*.json > manifest.json
+          jq -r '.films[] | "- \(.file): \(.seconds) s, ticks \(.first_tick) to \(.last_tick), \(.playback)"' manifest.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with: {name: films-all, path: films}
