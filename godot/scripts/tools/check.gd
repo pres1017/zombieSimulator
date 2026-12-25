@@ -61,6 +61,8 @@ func _digest() -> String:
 
 func _same() -> void:
 	await begin("small", "hard_won", 3)
+	await frames(3)
+	hold("a run opens at the time it is", main._told == int(main.sim.minute()), [main._told, main.sim.minute()])
 	await play_to(TICKS)
 	var plain := await _digest()
 	# the same run, looked at from everywhere at changing speeds, few frames a second, then many

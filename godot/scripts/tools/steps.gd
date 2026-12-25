@@ -38,6 +38,8 @@ func begin(county: String, severity: String, seed_value: int, more := PackedStri
 func play_to(tick: int, seconds := 600.0) -> bool:
 	main.sim.until(tick)
 	var there := await until(func() -> bool: return main.sim.tick() >= tick, seconds)
+	# (all of them where that tick has them)
+	main._arrived = main._between
 	await frames(2)
 	return there
 

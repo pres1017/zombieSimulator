@@ -43,6 +43,11 @@ var _card_due := 0.0
 var _arrived := 0.0
 var _between := 1.0
 var _share := 1.0
+## The minute that the clock shows.
+var _told := -1
+## What happened in the step that is being played, and how things stand after it: told when it is over.
+var _news: Array[Dictionary] = []
+var _census := {}
 var _stale := true
 var _was_size := Vector2.ZERO
 var _tool: Node
@@ -62,7 +67,7 @@ func _ready() -> void:
 	_ui.layer = 2
 	add_child(_ui)
 	var bad := sim.lay_out(ProjectSettings.globalize_path("user://county"))
-	menu = Menu.new(sim)
+	menu = make_menu()
 	menu.begin.connect(begin)
 	menu.open.connect(open)
 	menu.resume.connect(func() -> void: menu.visible = false)
@@ -154,6 +159,10 @@ func make_names() -> Names:
 	return Names.new()
 
 
+func make_menu() -> Menu:
+	return Menu.new(sim)
+
+
 func make_hud() -> Hud:
 	return Hud.new(sim)
 
@@ -197,10 +206,10 @@ func _arrive() -> void:
 	hud.dev_toggled.connect(func(on: bool) -> void:
 		sim.set_dev(on)
 		hud.card.ask()
-		hud.set_counts(sim.census())
+		_census = sim.census()
 		_stale = true)
 	hud.bench_wanted.connect(func() -> void:
-		var b: Node = load("res://scripts/tools/bench.gd").new()
+		var b: Node = load(tool_script("bench")).new()
 		b.main = self
 		add_child(b))
 	hud.device_text = func() -> String: return Device.text(device.report(sim, status))
@@ -212,6 +221,8 @@ func _arrive() -> void:
 		_stale = true)
 	hud.card.followed.connect(follow)
 	_share = 1.0
+	_told = -1
+	_news = []
 	set_speed(speed)
 	menu.visible = false
 	menu.in_play = true
@@ -340,7 +351,50 @@ func _process(delta: float) -> void:
 		_share = share
 		_was_size = size
 		_stale = false
+		_tell_time()
 		redraw()
+	_tell()
+
+
+## The time of what is seen: everybody is on the way from the last tick but one to the last, and so
+## is the clock. It reaches the engine's when they do.
+func minute() -> float:
+	return sim.minute() - 5.0 * (1.0 - _share)
+
+
+## The tick that all have come to who are seen: the last one, or the one before while they move.
+func seen_tick() -> int:
+	return sim.tick() - (1 if _share < 1.0 else 0)
+
+
+## How far somebody is on the way there: 0 has not set out, 1 is on the way, 2 has come. The map of
+## this app does not tell.
+func going(_kind: int, _id: int) -> int:
+	return 0 if _share < 1.0 else 2
+
+
+## The floor that one looks at, of the building on the card.
+func on_floor() -> int:
+	return -1
+
+
+func _tell() -> void:
+	var at := seen_tick()
+	hud.card.keep_up(at, going(hud.card.kind, hud.card.id) if at < sim.tick() and hud.card.kind in [0, 1] else 2, on_floor())
+	if at >= sim.tick() and not _census.is_empty():
+		hud.set_counts(_census)
+		_census = {}
+	var due := _news.filter(func(n: Dictionary) -> bool: return n.seen <= at)
+	if not due.is_empty():
+		_news = _news.filter(func(n: Dictionary) -> bool: return n.seen > at)
+		hud.tell(due)
+
+
+func _tell_time() -> void:
+	var m := int(minute())
+	if m != _told:
+		_told = m
+		hud.set_time(m)
 
 
 ## How many of each were drawn last, for tools/bench.gd.
@@ -362,16 +416,18 @@ func _renew() -> void:
 		_between = clampf(lerpf(_between, _arrived, 0.3), 0.02, 4.0)
 		if speeds[speed][0] > 0.0:
 			_between = maxf(_between, 1.0 / speeds[speed][0])
-	_arrived = 0.0
+	# (what a run is opened with has nothing before it to come from)
+	_arrived = 0.0 if _told >= 0 else _between
 	_stale = true
 	world.renew()
 	world.set_hour(fmod(sim.minute() / 60.0, 24.0))
-	hud.set_time(sim.minute())
-	hud.set_counts(sim.census())
-	var all := sim.news()
-	for n: Dictionary in all:
+	if not _census.is_empty():
+		hud.set_counts(_census)
+	_census = sim.census()
+	for n: Dictionary in sim.news():
+		n.seen = sim.tick()
+		_news.append(n)
 		n.clock = Hud.clock(sim.minute() - (sim.tick() - n.tick) * 5.0)
-	hud.tell(all)
 	if _card_due <= 0.0 and hud.card.visible:
 		# (a large county's past takes a while to read: not at the cost of the run)
 		_card_due = maxf(1.0, hud.card.took * 6.0)

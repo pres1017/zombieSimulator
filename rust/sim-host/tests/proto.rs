@@ -1,11 +1,9 @@
 //! The prototype's town (Phase 3F): the same square of the county is always the same, whoever is
 //! drawn can be touched and found again, and none of it makes any difference to the run.
 
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use serde_json::{json, Value};
 use sim_core::history::record::{house, state};
 use sim_host::proto::chunk::{make, Grain, Key, WIDTH};
 use sim_host::proto::land::Land;
@@ -13,83 +11,10 @@ use sim_host::proto::live::{Eye, Live};
 use sim_host::proto::mesh::Mesh;
 use sim_host::proto::parking::Paving;
 use sim_host::snap::DARK;
-use sim_host::{Host, Kind, Phase, Setup};
+use sim_host::Kind;
 
-struct Dir(PathBuf);
-
-impl Dir {
-    fn new(name: &str) -> Dir {
-        let d = std::env::temp_dir().join(format!("zsim-proto-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        Dir(d)
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-const TICKS: i64 = 160;
-
-fn begin(d: &Dir, name: &str) -> Host {
-    begin_in(d, name, "configs/small.yaml")
-}
-
-fn begin_in(d: &Dir, name: &str, config: &str) -> Host {
-    sim_host::runs::lay_out(&d.0).unwrap();
-    let h = Host::start(Setup::New {
-        dir: d.0.join(name),
-        root: d.0.clone(),
-        config: Some(config.into()),
-        sets: vec!["run.seed=3".into(), "strain.virulence=1".into()],
-    });
-    wait(&h, |h| h.status().phase != Phase::Starting);
-    h
-}
-
-fn wait(h: &Host, what: impl Fn(&Host) -> bool) {
-    let t = Instant::now();
-    while !what(h) {
-        let s = h.status();
-        assert!(s.phase != Phase::Failed && t.elapsed() < Duration::from_secs(300), "{s:?}");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-fn digest(h: &mut Host) -> Value {
-    h.until(TICKS);
-    wait(h, |h| h.status().tick >= TICKS && h.status().phase == Phase::Paused);
-    let n = h.question(json!({"do": "digest"}).to_string());
-    loop {
-        if let Some(a) = h.answers().into_iter().find(|a| a.0 == n) {
-            return serde_json::from_str(&a.1).unwrap();
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-fn eye(x: f32, y: f32, ppm: f32, time: f32) -> Eye {
-    let r = 500.0 / ppm;
-    Eye { x0: x - r, y0: y - r, x1: x + r, y1: y + r, ppm, yaw: -0.6, time, lasts: 0.2, night: 0.7, hour: 20.0 }
-}
-
-/// The last ticks of a run, kept to be shown at different speeds.
-fn ticks(h: &mut Host, from: i64, to: i64) -> Vec<Arc<sim_host::Snap>> {
-    (from..to)
-        .map(|t| {
-            h.until(t);
-            loop {
-                if let Some(s) = h.snap().filter(|s| s.tick == t) {
-                    return s;
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        })
-        .collect()
-}
+mod common;
+use common::{begin, begin_in, digest, eye, ticks, Dir, TICKS};
 
 fn whole(m: &Mesh, what: &str) {
     let n = m.pos.len();
@@ -154,10 +79,11 @@ fn watching_from_the_street_changes_nothing_and_shows_who_is_there() {
         (people, undead) = (people + live.shown.people, undead + live.shown.undead);
         if frame / 24 % 4 >= 2 && live.shown.people > 0 {
             // whoever is touched is where they are said to be
-            let found = (0..now.people.x.len() as i64)
-                .find_map(|id| live.place(Kind::Person, id).filter(|p| p.1 == -1 && live.touch(p.0, 0.5).is_some()));
+            let found = (0..now.people.x.len() as i64).find_map(|id| {
+                live.place(Kind::Person, id).filter(|p| p.1 == -1 && live.touch(p.0, (0.0, 0.0), 0.5).is_some())
+            });
             if let Some((at, _)) = found {
-                let (kind, id) = live.touch(at, 0.5).unwrap();
+                let (kind, id) = live.touch(at, (0.0, 0.0), 0.5).unwrap();
                 live.chosen = Some((kind, id));
                 let (again, _) = live.place(kind, id).unwrap();
                 let far = |p: (f32, f32)| (p.0 - at.0).hypot(p.1 - at.1);
@@ -400,4 +326,27 @@ fn lights_go_out_with_the_power_and_where_people_hide() {
     assert_eq!(n, 0, "lights in a power cut");
     assert!(how.as_chunks::<4>().0.iter().all(|h| h[1] == 0));
     assert!(hid > 0, "nobody hid");
+}
+
+/// Boards go up as they are nailed on: as much in a tick as those who work at it there get done.
+#[test]
+fn boards_go_up_no_faster_than_people_work() {
+    let d = Dir::new("boards");
+    let mut h = begin(&d, "run");
+    let snaps = ticks(&mut h, 0, TICKS);
+    assert!(snaps[0].boards.iter().all(|&b| b == 0));
+    let mut done = 0;
+    for w in snaps.windows(2) {
+        for (b, (was, is)) in w[0].boards.iter().zip(&w[1].boards).enumerate() {
+            if is > was {
+                // (also who has just come or gone)
+                let at = |s: &sim_host::Snap| s.people.at.iter().filter(|&&at| at == b as i32).count();
+                let hands = at(&w[0]) + at(&w[1]);
+                assert!(hands > 0 && usize::from(is - was) <= 12 * hands + 1, "{b}: {was} to {is} by {hands}");
+                done += 1;
+            }
+        }
+    }
+    println!("{done} times");
+    assert!(done > 0);
 }

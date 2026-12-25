@@ -13,7 +13,7 @@ use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live, FLOATS, LIGHT};
 use sim_host::proto::loader::Loader;
 use sim_host::proto::mesh::Mesh;
-use sim_host::proto::{build, folk, models};
+use sim_host::proto::{build, folk, inside, models, staged};
 use sim_host::{Kind, Map};
 
 use crate::{kind, SimHost};
@@ -26,6 +26,25 @@ pub struct Stage {
     loader: Loader,
     /// ms: the slowest square yet, and all of them, and how many.
     made: (f32, f32, u32),
+    /// The open floor as last handed over: which, how things stood, and from which side.
+    drawn: Option<(u32, usize, inside::State, [bool; 4])>,
+    /// ms that its mesh took.
+    drew: f32,
+    /// A made-up scene that is shown in place of the run.
+    play: Option<staged::Play>,
+}
+
+impl Stage {
+    /// The step of the staged scene that is shown.
+    fn scene(&self) -> VarDictionary {
+        let Some(p) = &self.play else { return VarDictionary::new() };
+        let s = p.step();
+        vdict! {
+            "b" => i64::from(p.scene.b), "hour" => p.scene.hour, "text" => s.text.as_str(), "holds" => s.holds,
+            "lasts" => staged::PACE, "step" => p.at as i64, "steps" => p.scene.steps.len() as i64,
+            "at" => Vector2::new(s.at.0, -s.at.1), "close" => s.close,
+        }
+    }
 }
 
 fn v3(a: &[[f32; 3]]) -> PackedVector3Array {
@@ -129,8 +148,16 @@ impl SimHost {
             if let Some(s) = self.scene.as_ref().and_then(|s| s.now()) {
                 live.take(s.clone());
             }
-            self.stage =
-                Some(Stage { loader: Loader::new(map.clone(), land.clone()), map, land, live, made: (0.0, 0.0, 0) });
+            self.stage = Some(Stage {
+                loader: Loader::new(map.clone(), land.clone()),
+                map,
+                land,
+                live,
+                made: (0.0, 0.0, 0),
+                drawn: None,
+                drew: 0.0,
+                play: None,
+            });
         }
         true
     }
@@ -167,10 +194,14 @@ impl SimHost {
         if near { Grain::Near } else { Grain::Far }.size().into()
     }
 
-    /// Ask for a square of the county.
+    /// The squares that the screen lacks, the most wanted first, in place of those said before:
+    /// three numbers each, across, up, and 1 for a fine one.
     #[func]
-    fn stage_want(&mut self, i: i64, j: i64, near: bool) {
-        self.stage.iter_mut().for_each(|s| s.loader.want(key(i, j, near)));
+    fn stage_want(&mut self, squares: PackedInt32Array) {
+        let Some(s) = &mut self.stage else { return };
+        let keys: Vec<Key> =
+            squares.as_slice().as_chunks::<3>().0.iter().map(|q| key(q[0].into(), q[1].into(), q[2] != 0)).collect();
+        s.loader.want(&keys);
     }
 
     /// A square that is ready, or an empty dictionary.
@@ -204,7 +235,7 @@ impl SimHost {
     #[func]
     fn stage_made(&self) -> Vector4 {
         self.stage.as_ref().map_or(Vector4::ZERO, |s| {
-            Vector4::new(s.loader.waiting.len() as f32, s.made.2 as f32, s.made.0, s.made.1 / s.made.2.max(1) as f32)
+            Vector4::new(s.loader.waiting() as f32, s.made.2 as f32, s.made.0, s.made.1 / s.made.2.max(1) as f32)
         })
     }
 
@@ -263,13 +294,13 @@ impl SimHost {
         let Some(s) = &self.stage else { return Vector2i::new(-1, -1) };
         let p = |h: f32| ((at.x + up.x * h), -(at.y + up.y * h));
         // (one touches the middle of someone, and that is not where their feet are)
-        if let Some((k, id)) = s.live.touch(p(0.8), reach as f32) {
+        if let Some((k, id)) = s.live.touch(p(0.8), (up.x, -up.y), reach as f32) {
             return Vector2i::new(k as i32, id as i32);
         }
         // from above down: the first building whose roof or wall is there
         for h in (0..=40).rev().map(|h| h as f32 * 0.5) {
             let (x, y) = p(h);
-            if let Some(b) = s.land.house_at(x, y, 0.0) {
+            if let Some(b) = s.land.house_at(x, y, 0.0).filter(|b| h < 1.2 || s.live.inside.building() != Some(*b)) {
                 if build::top(&s.map.houses[b as usize], s.map.floors[b as usize]) >= h {
                     return Vector2i::new(Kind::Building as i32, b as i32);
                 }
@@ -286,7 +317,130 @@ impl SimHost {
         let Some((s, k)) = self.stage.as_ref().zip(kind(what)) else { return none };
         let Some(((x, y), at)) = s.live.place(k, id) else { return none };
         let high = usize::try_from(at).ok().and_then(|b| s.map.houses.get(b).map(|h| build::top(h, s.map.floors[b])));
+        let high = s.live.high(k, id).map(|y| y + 1.8).or(high);
         Vector4::new(x, high.unwrap_or(if k == Kind::Town { 0.0 } else { 1.8 }), -y, at as f32)
+    }
+
+    /// Take the roof off a building, down to this floor (0 the ground); -1 for none.
+    #[func]
+    fn stage_open(&mut self, building: i64, floor: i64) {
+        let Some(s) = &mut self.stage else { return };
+        let b = u32::try_from(building).ok().map(|b| (b, floor.clamp(0, 100) as i8));
+        s.live.inside.open(&s.map, &s.land, b);
+        if s.live.inside.plan.is_none() {
+            s.drawn = None;
+        }
+    }
+
+    /// The open floor if it looks otherwise than when last asked: the mesh, where it goes, how high its
+    /// walls are cut, the floor, how many there are, how large the building is.
+    #[func]
+    fn stage_inside(&mut self, yaw: f64) -> VarDictionary {
+        let Some(s) = &mut self.stage else { return VarDictionary::new() };
+        let Some(p) = s.live.inside.plan.clone() else { return VarDictionary::new() };
+        let (floor, behind) = (s.live.inside.floor, inside::behind(&p, yaw as f32));
+        let now = Some((p.b, floor, s.live.inside.state.clone(), behind));
+        if s.drawn == now {
+            return VarDictionary::new();
+        }
+        let t = std::time::Instant::now();
+        let m = inside::draw(&p, floor, &s.live.inside.state, behind);
+        s.drew = t.elapsed().as_secs_f32() * 1e3;
+        s.drawn = now;
+        let mut d = vdict! {
+            "b" => p.b as i64, "floor" => floor as i64, "floors" => p.storeys.len() as i64,
+            "at" => Vector3::new(p.lot.x, 0.0, -p.lot.y), "cut" => p.level(floor) + inside::LOW,
+            "size" => Vector2::new(p.lot.w, p.lot.d), "level" => p.level(floor),
+        };
+        d.set("mesh", &mesh(&m).to_variant());
+        d
+    }
+
+    /// Along a building's front, and to its back, m.
+    #[func]
+    fn stage_size(&self, building: i64) -> Vector2 {
+        let lot = self.stage.as_ref().zip(usize::try_from(building).ok()).and_then(|(s, b)| s.land.lots.get(b));
+        lot.map_or(Vector2::ZERO, |l| Vector2::new(l.w, l.d))
+    }
+
+    /// The floor somebody is on, as the engine has it; -1 out of doors.
+    #[func]
+    fn stage_floor(&self, what: i64, id: i64) -> i64 {
+        let Some((s, k)) = self.stage.as_ref().zip(kind(what)) else { return -1 };
+        s.live.floor(k, id).map_or(-1, i64::from)
+    }
+
+    /// Whether somebody is still where they were (0), on the way (1) or where the last tick has them (2).
+    #[func]
+    fn stage_going(&self, what: i64, id: i64) -> i64 {
+        let Some((s, k)) = self.stage.as_ref().zip(kind(what)) else { return 2 };
+        s.live.going(k, id)
+    }
+
+    /// The building to be open for whoever is followed, or -1 (`Live::about`).
+    #[func]
+    fn stage_about(&self, what: i64, id: i64) -> i64 {
+        let Some((s, k)) = self.stage.as_ref().zip(kind(what)) else { return -1 };
+        s.live.about(k, id).map_or(-1, i64::from)
+    }
+
+    /// Buildings worth a look inside: `[what, number]` each.
+    #[func]
+    fn stage_examples(&self) -> VarArray {
+        let Some(s) = &self.stage else { return VarArray::new() };
+        staged::examples(&s.map, &s.land).into_iter().map(|(n, b)| varray![n, i64::from(b)].to_variant()).collect()
+    }
+
+    /// What the staged scenes are called.
+    #[func]
+    fn stage_scenes(&self) -> PackedStringArray {
+        staged::SCENES.iter().map(|s| GString::from(*s)).collect()
+    }
+
+    /// Show one of them in place of the run, which goes on standing as it stands. Empty if this county
+    /// has no building for it.
+    #[func]
+    fn stage_play(&mut self, which: i64) -> VarDictionary {
+        self.stage_end();
+        let Some(s) = &mut self.stage else { return VarDictionary::new() };
+        let made =
+            s.live.now().cloned().and_then(|now| staged::scene(&s.map, &s.land, &now, usize::try_from(which).ok()?));
+        let Some(made) = made else { return VarDictionary::new() };
+        s.play = Some(staged::Play::begin(made, &mut s.live));
+        s.drawn = None;
+        s.scene()
+    }
+
+    /// The scene's next step; empty when that was the last.
+    #[func]
+    fn stage_next(&mut self) -> VarDictionary {
+        let Some(s) = &mut self.stage else { return VarDictionary::new() };
+        let more = s.play.as_mut().is_some_and(|p| p.next(&mut s.live));
+        if more {
+            s.scene()
+        } else {
+            VarDictionary::new()
+        }
+    }
+
+    /// Back to the run.
+    #[func]
+    fn stage_end(&mut self) {
+        let real = self.scene.as_ref().and_then(|s| s.now()).cloned();
+        if let Some(s) = &mut self.stage {
+            if let Some(p) = s.play.take() {
+                p.end(&mut s.live, real);
+                s.drawn = None;
+            }
+        }
+    }
+
+    /// What the last plan and the last mesh of a building took, ms, and the bytes of the plans kept.
+    #[func]
+    fn stage_inside_cost(&self) -> Vector3 {
+        self.stage
+            .as_ref()
+            .map_or(Vector3::ZERO, |s| Vector3::new(s.live.inside.took, s.drew, s.live.inside.bytes() as f32))
     }
 
     /// The chosen one as last drawn: which picture of `figures_parts.png`, and how large. -1 if as none.
@@ -312,6 +466,17 @@ impl SimHost {
         all.into_iter().map(|x| x.1).collect()
     }
 
+    /// The buildings where the living and the undead are under one roof, most of them first; then those
+    /// with undead at the doors.
+    #[func]
+    fn stage_beset(&self) -> PackedInt32Array {
+        let Some(now) = self.stage.as_ref().and_then(|s| s.live.now()) else { return PackedInt32Array::new() };
+        let all = now.houses.as_chunks::<4>().0.iter().enumerate().filter(|(_, h)| h[1] > 0 && (h[2] > 0 || h[3] > 0));
+        let mut all: Vec<(u8, u8, i32)> = all.map(|(b, h)| (h[1].min(h[2]), h[3], b as i32)).collect();
+        all.sort_by_key(|x| std::cmp::Reverse(*x));
+        all.into_iter().map(|x| x.2).collect()
+    }
+
     /// How many street lamps are known.
     #[func]
     fn stage_lamps(&self) -> i64 {
@@ -322,6 +487,9 @@ impl SimHost {
 /// A newer snapshot for the stage too.
 pub fn follow(stage: &mut Option<Stage>, s: Option<&Arc<sim_host::Snap>>) {
     if let (Some(stage), Some(s)) = (stage, s) {
-        stage.live.take(s.clone());
+        // (a scene is not to be interrupted: when it is over the newest is shown)
+        if stage.play.is_none() {
+            stage.live.take(s.clone());
+        }
     }
 }

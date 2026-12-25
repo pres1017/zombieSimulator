@@ -1,0 +1,750 @@
+//! One floor of a building with its roof off: floors, walls, doors, windows and what stands about,
+//! as a mesh. Walls that would hide the rooms are cut low; those behind stand as high as they are.
+
+use sim_core::tick::rooms::{BED, HUB};
+
+use super::build::opening as op;
+use super::furnish::{Thing, What};
+use super::gait::{dist, P};
+use super::mesh::{dice, hex, mode, pick, plain, shade, surface as sf, Frame, Look, Mesh, Rgb};
+use super::plan::{Plan, Rect, Room, OUT, WALL};
+
+/// How high walls are left that would hide what is behind them, m.
+pub const LOW: f32 = 1.05;
+const TALL: f32 = 2.7;
+const BOARDS: f32 = 16.0;
+const BROKEN: f32 = 17.0;
+const CAP: Rgb = [0.90, 0.86, 0.78];
+const WOOD: Rgb = [0.56, 0.40, 0.27];
+const METAL: Rgb = [0.62, 0.65, 0.66];
+const WHITE: Rgb = [0.90, 0.90, 0.87];
+
+/// How things stand in there, as the engine has it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct State {
+    /// Its people have made it stronger; somebody or something has broken in.
+    pub boards: u8,
+    pub breached: bool,
+    /// Each room of the floor: its doors are shut, and something is pushed against them.
+    pub shut: Vec<bool>,
+    pub barred: Vec<bool>,
+    /// 255 as on an ordinary day to 0 for nothing left.
+    pub stock: u8,
+    /// Where somebody lies.
+    pub fallen: Vec<P>,
+    /// Which way in was broken: a window (by its number), or the front door.
+    pub broken: Option<usize>,
+}
+
+fn floor_of(kind: i8, r: &Room, b: u32) -> Look {
+    let wood = [0xb98a5e, 0xa87850, 0xc49a6c, 0x94683f];
+    let rug = [0x8d8474, 0x7a8290, 0x94786c, 0x7d8a78, 0xa3957c];
+    let name = r.name.as_str();
+    match () {
+        _ if matches!(name, "bathroom" | "half bath" | "restroom") => plain(sf::TILES, hex(0xd2d8d4)),
+        _ if name == "walk-in cooler" || name == "cold store" => plain(sf::TILES, hex(0xb8c4cc)),
+        _ if matches!(kind, 0..=3 | 20) => match () {
+            _ if name == "kitchen" => plain(sf::CHECKS, hex(pick(&[0xd8c4a0, 0xc9cfc8, 0xd6b8a0], b, 251))),
+            _ if name == "mudroom" => plain(sf::SLABS, hex(0xa89c8a)),
+            _ if name == "stairwell" || name == "walkway" => plain(sf::SLABS, hex(0xb0aaa0)),
+            _ if r.flags & BED != 0 && dice(b, 252) < 0.6 => plain(sf::CARPET, hex(pick(&rug, b, 253))),
+            _ => plain(sf::FLOORBOARDS, hex(pick(&wood, b, 254))),
+        },
+        _ if matches!(kind, 8..=10 | 21) => match name {
+            "gym" => plain(sf::FLOORBOARDS, hex(0xd0a468)),
+            _ => plain(sf::VINYL, hex(if kind == 10 { 0xcfc3a4 } else { 0xc4d0cc })),
+        },
+        _ if kind == 11 => plain(sf::FLOORBOARDS, hex(0xa9764a)),
+        _ if matches!(kind, 13 | 14 | 16 | 22) || matches!(name, "stockroom" | "storage" | "loading dock") => {
+            plain(sf::SLABS, hex(0x9c9a94))
+        }
+        _ if kind == 23 => plain(sf::DIRT, hex(0x9a7c5c)),
+        _ if kind == 24 => plain(sf::FLOORBOARDS, hex(0x94714c)),
+        _ if name == "kitchen" => plain(sf::TILES, hex(0xc8c4b8)),
+        _ if name.contains("office") => plain(sf::CARPET, hex(0x7f8794)),
+        _ if kind == 18 => plain(sf::CHECKS, hex(0xd0b8a0)),
+        _ => plain(sf::VINYL, hex(pick(&[0xd2c8b0, 0xc6c8bc, 0xccbca4], b, 255))),
+    }
+}
+
+fn wall_of(kind: i8, r: &Room, b: u32, k: usize) -> Look {
+    let home = [0xd9cdb4, 0xc4ccb8, 0xd8c0a8, 0xb8c6cc, 0xd6cfa8, 0xcdb6b0];
+    let c = match () {
+        _ if matches!(r.name.as_str(), "bathroom" | "half bath" | "restroom") => 0xc4d4d2,
+        _ if matches!(kind, 0..=3 | 20) => pick(&home, b.wrapping_add(k as u32 * 97), 256),
+        _ if matches!(kind, 8 | 9 | 21) => 0xcfdad4,
+        _ if kind == 10 => 0xd8ccaa,
+        _ if matches!(kind, 13 | 14 | 16) => 0xb4b2aa,
+        _ => pick(&[0xd8d0bc, 0xcdd0c6, 0xd2c4b0], b, 257),
+    };
+    plain(if matches!(kind, 23 | 24) { sf::BOARDS } else { sf::PLASTER }, hex(c))
+}
+
+struct Maker<'a> {
+    m: Mesh,
+    /// The building, not of the shader's concern (its own windows are drawn as they are here).
+    f: Frame,
+    p: &'a Plan,
+    st: &'a State,
+    /// The height of the floor.
+    y: f32,
+    salt: u32,
+}
+
+/// Which sides of a building have their backs to a camera turned by `yaw`, front first: they
+/// stand behind the rooms.
+pub fn behind(p: &Plan, yaw: f32) -> [bool; 4] {
+    let away = (-yaw.sin(), yaw.cos());
+    let (s, c) = p.lot.angle.sin_cos();
+    [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)]
+        .map(|(a, b): (f32, f32)| (a * c - b * s) * away.0 + (a * s + b * c) * away.1 > 0.0)
+}
+
+/// A floor of a building; its middle is the mesh's origin.
+pub fn draw(p: &Plan, floor: usize, st: &State, behind: [bool; 4]) -> Mesh {
+    let f = Frame { x: 0.0, y: 0.0, angle: p.lot.angle, id: -1.0 };
+    let mut d = Maker { m: Mesh::default(), f, p, st, y: p.level(floor), salt: p.b ^ (floor as u32) << 20 };
+    d.floors(floor);
+    d.partitions(floor);
+    d.outer(floor, behind);
+    for (k, r) in p.storeys[floor].rooms.iter().enumerate() {
+        for (n, t) in r.things.iter().enumerate() {
+            d.thing(t, (k * 64 + n) as u32);
+        }
+    }
+    d.m
+}
+
+impl Maker<'_> {
+    fn flat(&mut self, r: Rect, h: f32, l: Look) {
+        self.f.flat(&mut self.m, (r.a0, r.b0), (r.a1, r.b1), self.y + h, l);
+    }
+
+    fn floors(&mut self, floor: usize) {
+        let s = &self.p.storeys[floor];
+        for r in &s.rooms {
+            let l = floor_of(self.p.kind, r, self.p.b);
+            self.flat(r.r, 0.0, l);
+            // shade along the walls, and under what stands there
+            for t in r.things.iter().filter(|t| !t.what.flat() && t.what != What::Bars && t.what != What::Board) {
+                let g = t.ground().grown(0.10);
+                let g = Rect { a0: g.a0.max(r.r.a0), b0: g.b0.max(r.r.b0), a1: g.a1.min(r.r.a1), b1: g.b1.min(r.r.b1) };
+                self.flat(g, 0.008, Look { col: shade(l.col, 0.62), ..l });
+            }
+        }
+        for (k, at) in self.st.fallen.iter().enumerate() {
+            let own = self.salt ^ (k as u32 * 7);
+            let c = [0.30, 0.06, 0.05];
+            for n in 0..5 {
+                let r = 0.62 - 0.1 * n as f32;
+                let (u, v) = (dice(own, 260 + n) - 0.5, dice(own, 270 + n) - 0.5);
+                let g = Rect::about((at.0 + u * 0.9, at.1 + v * 0.9), r * 1.5, r);
+                self.flat(g, 0.012 + 0.001 * n as f32, plain(sf::STUCCO, shade(c, 0.9 + 0.05 * n as f32)));
+            }
+        }
+    }
+
+    /// A piece of wall as thick as walls are, from `p` to `q`, `h0` to `h1`, a side in each room's paint.
+    fn slab(&mut self, p: P, q: P, h0: f32, h1: f32, right: Look, left: Look) {
+        let l = dist(p, q);
+        if l < 0.02 {
+            return;
+        }
+        let (x, y) = ((q.1 - p.1) / l * WALL, (p.0 - q.0) / l * WALL);
+        let (a, b, c, d) = ((p.0 + x, p.1 + y), (q.0 + x, q.1 + y), (q.0 - x, q.1 - y), (p.0 - x, p.1 - y));
+        let (h0, h1) = (self.y + h0, self.y + h1);
+        let one = (1.0, 1.0);
+        let cap = plain(sf::PLAIN, CAP);
+        self.f.wall(&mut self.m, a, b, h0, h1, one, right);
+        self.f.wall(&mut self.m, c, d, h0, h1, one, left);
+        self.f.wall(&mut self.m, b, c, h0, h1, one, cap);
+        self.f.wall(&mut self.m, d, a, h0, h1, one, cap);
+        self.f.sheet(&mut self.m, [a, b, c, d], h1, cap);
+    }
+
+    fn partitions(&mut self, floor: usize) {
+        let s = &self.p.storeys[floor];
+        let paint: Vec<Look> = s.rooms.iter().enumerate().map(|(k, r)| wall_of(self.p.kind, r, self.p.b, k)).collect();
+        for &(i, j, p, q) in &s.walls {
+            let l = dist(p, q);
+            let on = |t: f32| (p.0 + (q.0 - p.0) * t / l, p.1 + (q.1 - p.1) * t / l);
+            // (to the right of a wall that runs to the back is the room with the greater a)
+            let upright = p.0 == q.0;
+            let (ri, rj) = (s.rooms[i].r.mid(), s.rooms[j].r.mid());
+            let i_right = if upright { ri.0 > rj.0 } else { ri.1 < rj.1 };
+            let (right, left) = if i_right { (paint[i], paint[j]) } else { (paint[j], paint[i]) };
+            let mut at = 0.0;
+            for d in s.doors.iter().filter(|d| (d.from, d.to) == (i, j)) {
+                let t = dist(p, d.at);
+                self.slab(on(at), on(t - d.wide / 2.0), 0.0, LOW, right, left);
+                at = t + d.wide / 2.0;
+                if !d.open {
+                    let (shut, barred) = [i, j].iter().fold((false, false), |a, &k| {
+                        (a.0 || self.st.shut.get(k) == Some(&true), a.1 || self.st.barred.get(k) == Some(&true))
+                    });
+                    self.leaf(on(t - d.wide / 2.0), on(at), shut, [0.60, 0.44, 0.30]);
+                    if barred {
+                        // on the side of whoever is in there
+                        let k = if self.st.barred.get(i) == Some(&true) { i } else { j };
+                        let m = s.rooms[k].r.mid();
+                        let sides = d.sides(0.42);
+                        let [u, v] = sides;
+                        self.barricade(if dist(u, m) < dist(v, m) { u } else { v }, d.upright);
+                    }
+                }
+            }
+            self.slab(on(at), q, 0.0, LOW, right, left);
+        }
+    }
+
+    /// A door in its frame from `p` to `q`: shut, or open against the wall.
+    fn leaf(&mut self, p: P, q: P, shut: bool, c: Rgb) {
+        let l = dist(p, q).max(0.1);
+        let (u, v) = ((q.0 - p.0) / l, (q.1 - p.1) / l);
+        let look = plain(sf::BOARDS, c);
+        let knob = plain(sf::PLAIN, [0.85, 0.70, 0.35]);
+        for e in [p, q] {
+            self.f.block(
+                &mut self.m,
+                e,
+                (0.12 + v.abs() * 0.12, 0.12 + u.abs() * 0.12),
+                self.y,
+                self.y + LOW + 0.05,
+                plain(sf::PLAIN, [0.80, 0.74, 0.64]),
+            );
+        }
+        let (a, b) = if shut { (p, q) } else { (p, (p.0 - v * l * 0.92 + u * 0.1, p.1 + u * l * 0.92 + v * 0.1)) };
+        let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        let size = if (a.0 - b.0).abs() > (a.1 - b.1).abs() { (l, 0.07) } else { (0.07, l) };
+        self.f.block(&mut self.m, mid, size, self.y + 0.02, self.y + LOW - 0.02, look);
+        let k = (b.0 + (a.0 - b.0) * 0.14, b.1 + (a.1 - b.1) * 0.14);
+        self.f.block(&mut self.m, k, (0.16, 0.16), self.y + 0.88, self.y + 0.98, knob);
+    }
+
+    /// A chest of drawers and a chair wedged against a door.
+    fn barricade(&mut self, at: P, upright: bool) {
+        let size = if upright { (0.5, 1.25) } else { (1.25, 0.5) };
+        let (y, m) = (self.y, &mut self.m);
+        self.f.block(m, at, size, y, y + 0.95, plain(sf::BOARDS, [0.46, 0.31, 0.20]));
+        let up = if upright { (0.42, 0.7) } else { (0.7, 0.42) };
+        self.f.block(m, at, up, y + 0.95, y + 1.3, plain(sf::CLOTH, [0.52, 0.36, 0.30]));
+    }
+
+    fn outer(&mut self, floor: usize, behind: [bool; 4]) {
+        let s = &self.p.storeys[floor];
+        let (hw, hd) = (self.p.lot.w / 2.0, self.p.lot.d / 2.0);
+        let tall = (self.p.high - 0.15).min(TALL);
+        for (side, behind) in behind.into_iter().enumerate() {
+            let h = if behind { tall } else { LOW };
+            // (from the corner on its right to that on its left, as seen from in there: walls face the right)
+            let line = |t: f32| match side {
+                0 => (t, -hd + WALL),
+                1 => (hw - WALL, t),
+                2 => (t, hd - WALL),
+                _ => (-hw + WALL, t),
+            };
+            let turned = matches!(side, 0 | 1);
+            for (k, r) in s.rooms.iter().enumerate() {
+                let (on, t0, t1) = match side {
+                    0 => (r.r.b0 < -hd + 0.01, r.r.a0, r.r.a1),
+                    1 => (r.r.a1 > hw - 0.01, r.r.b0, r.r.b1),
+                    2 => (r.r.b1 > hd - 0.01, r.r.a0, r.r.a1),
+                    _ => (r.r.a0 < -hw + 0.01, r.r.b0, r.r.b1),
+                };
+                if !on {
+                    continue;
+                }
+                let l = wall_of(self.p.kind, r, self.p.b, k);
+                // the wall seen from the room
+                let (a, b) = if turned { (line(t1), line(t0)) } else { (line(t0), line(t1)) };
+                self.f.wall(&mut self.m, a, b, self.y, self.y + h, (1.0, 1.0), l);
+                let skirting = plain(sf::PLAIN, shade(l.col, 1.18));
+                self.f.wall(&mut self.m, a, b, self.y, self.y + 0.12, (1.0, 1.0), skirting);
+            }
+            let cap = plain(sf::PLAIN, CAP);
+            let (lo, hi) = match side {
+                0 => ((-hw, -hd), (hw, -hd + WALL)),
+                1 => ((hw - WALL, -hd), (hw, hd)),
+                2 => ((-hw, hd - WALL), (hw, hd)),
+                _ => ((-hw, -hd), (-hw + WALL, hd)),
+            };
+            self.f.flat(&mut self.m, lo, hi, self.y + h + 0.004 * side as f32, cap);
+        }
+        for (n, w) in s.windows.iter().enumerate() {
+            let side = usize::from(w.side);
+            let broken = self.st.broken == Some(n) && floor == 0;
+            if behind[side] {
+                let glass = Look { opening: w.look, mode: mode::CUT, ..plain(sf::PLAIN, [1.0; 3]) };
+                self.on_wall(w.at, side, w.wide, 0.03, glass);
+                if broken {
+                    self.on_wall(w.at, side, w.wide, 0.05, Look { opening: BROKEN, ..glass });
+                } else if self.nailed(n, w.side) {
+                    self.on_wall(w.at, side, w.wide, 0.05, Look { opening: BOARDS, ..glass });
+                } else if matches!(self.p.kind, 0..=3 | 20) && w.look == op::SASH {
+                    self.curtains(w.at, side, w.wide);
+                }
+            }
+            if broken {
+                self.shards(w.at, side);
+            }
+        }
+        for d in s.doors.iter().filter(|d| d.to == OUT) {
+            let side = match () {
+                _ if d.upright => {
+                    if d.at.0 > 0.0 {
+                        1
+                    } else {
+                        3
+                    }
+                }
+                _ if d.at.1 < 0.0 => 0,
+                _ => 2,
+            };
+            let front = d == &s.doors[0];
+            let broken = front && self.st.breached && self.st.broken.is_none();
+            let h = if behind[side] { 2.15 } else { LOW + 0.04 };
+            let (long, thick) = (d.wide, 0.26);
+            let size = if d.upright { (thick, long) } else { (long, thick) };
+            let c = if front { [0.46, 0.28, 0.18] } else { [0.50, 0.44, 0.38] };
+            if broken {
+                // off its hinges, and nothing where it was
+                self.f.block(&mut self.m, d.at, size, self.y, self.y + h, plain(sf::PLAIN, [0.05, 0.05, 0.06]));
+                let inward = d.sides(0.95);
+                let at = if inward[0].0.abs() + inward[0].1.abs() < inward[1].0.abs() + inward[1].1.abs() {
+                    inward[0]
+                } else {
+                    inward[1]
+                };
+                let g = self.f.within(at.0, at.1, 0.5 + if d.upright { 1.57 } else { 0.0 });
+                g.block(&mut self.m, (0.0, 0.0), (1.0, 1.9), self.y, self.y + 0.09, plain(sf::BOARDS, c));
+                self.shards(d.at, side);
+            } else {
+                self.f.block(&mut self.m, d.at, size, self.y, self.y + h, plain(sf::BOARDS, c));
+                if self.st.boards > 24 {
+                    let inside = d.sides(0.2);
+                    let at = if inside[0].0.abs() + inside[0].1.abs() < inside[1].0.abs() + inside[1].1.abs() {
+                        inside[0]
+                    } else {
+                        inside[1]
+                    };
+                    for y in [0.35, 0.75].into_iter().take(1 + usize::from(self.st.boards > 96)) {
+                        let bar = if d.upright { (0.08, long + 0.5) } else { (long + 0.5, 0.08) };
+                        self.f.block(
+                            &mut self.m,
+                            at,
+                            bar,
+                            self.y + y,
+                            self.y + y + 0.16,
+                            plain(sf::BOARDS, [0.72, 0.55, 0.36]),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A picture on the inner side of an outer wall, `out` m before it.
+    fn on_wall(&mut self, at: P, side: usize, wide: f32, out: f32, l: Look) {
+        let k = WALL + out;
+        let w = wide / 2.0;
+        let (p, q) = match side {
+            0 => ((at.0 + w, at.1 + k), (at.0 - w, at.1 + k)),
+            1 => ((at.0 - k, at.1 + w), (at.0 - k, at.1 - w)),
+            2 => ((at.0 - w, at.1 - k), (at.0 + w, at.1 - k)),
+            _ => ((at.0 + k, at.1 - w), (at.0 + k, at.1 + w)),
+        };
+        // (the walls behind face the rooms: to the left of the way round the building)
+        self.f.wall(&mut self.m, p, q, self.y - 0.1, self.y + 2.75, (1.0, 1.0), l);
+    }
+
+    fn curtains(&mut self, at: P, side: usize, wide: f32) {
+        let c = hex(pick(&[0xc9b48c, 0x9aa88c, 0xb07c68, 0x8ca0b0, 0xd2cbb8], self.p.b, 258));
+        let step = |t: f32| if side.is_multiple_of(2) { (at.0 + t, at.1) } else { (at.0, at.1 + t) };
+        for t in [-1.0, 1.0] {
+            let l = plain(sf::CORRUGATED, c);
+            let p = step(t * wide * 0.27);
+            let k = WALL + 0.09;
+            let size = if side.is_multiple_of(2) { (0.36, 0.1) } else { (0.1, 0.36) };
+            let q = match side {
+                0 => (p.0, p.1 + k),
+                1 => (p.0 - k, p.1),
+                2 => (p.0, p.1 - k),
+                _ => (p.0 + k, p.1),
+            };
+            self.f.block(&mut self.m, q, size, self.y + 0.75, self.y + 2.35, l);
+        }
+    }
+
+    /// Glass and splinters on the floor inside of a way in.
+    fn shards(&mut self, at: P, side: usize) {
+        let into: P = [(0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)][side];
+        for k in 0..14 {
+            let (u, v) = (dice(self.salt, 500 + k) - 0.5, dice(self.salt, 520 + k));
+            let (along, deep) = (u * 1.9, 0.3 + 1.2 * v);
+            let p = (at.0 + into.0 * deep + into.1.abs() * along, at.1 + into.1 * deep + into.0.abs() * along);
+            let c = if k % 3 == 0 { [0.70, 0.54, 0.36] } else { [0.78, 0.88, 0.92] };
+            let l = 0.08 + 0.16 * dice(self.salt, 540 + k);
+            self.f.block(&mut self.m, p, (l, 0.09), self.y, self.y + 0.03, plain(sf::PLAIN, c));
+        }
+    }
+
+    /// Whether a window is boarded up already: one after another as the work goes on.
+    fn nailed(&self, window: usize, side: u8) -> bool {
+        f32::from(self.st.boards) / 255.0 > 0.08 + 0.84 * dice(self.p.b ^ (window as u32 * 977 + u32::from(side)), 77)
+    }
+
+    /// Goods on shelves: the picture has four boards to 4 m, here they are some 40 cm apart.
+    fn goods(&mut self, g: &Frame, (p, q): (P, P), h0: f32, h1: f32, full: bool, tint: Rgb) {
+        let l = if full { plain(sf::SHELF, tint) } else { plain(sf::CORRUGATED, [0.30, 0.28, 0.26]) };
+        g.wall(&mut self.m, p, q, h0, h1, (1.0, 1.0), l);
+        if full {
+            let n = self.m.uv.len();
+            for uv in &mut self.m.uv[n - 4..] {
+                *uv = [uv[0] * 1.6, (uv[1] + h0) * 2.4];
+            }
+        }
+    }
+
+    fn thing(&mut self, t: &Thing, n: u32) {
+        use What::*;
+        let g = self.f.within(t.at.0, t.at.1, t.turn());
+        let y = self.y;
+        let own = self.salt ^ n.wrapping_mul(2_654_435);
+        let (w, d) = (t.wide, t.deep);
+        // (its back is at +d/2)
+        let b = |m: &mut Mesh, at: P, size: P, h0: f32, h1: f32, l: Look| g.block(m, at, size, y + h0, y + h1, l);
+        let m = &mut self.m;
+        let wood = plain(sf::BOARDS, shade(WOOD, 0.8 + 0.5 * dice(own, 600)));
+        let cloth =
+            plain(sf::CLOTH, hex(pick(&[0x6e7f58, 0x7c5a48, 0x5c6c84, 0x9a7a50, 0x84544c, 0x8c8a80], own, 601)));
+        let white = plain(sf::PLAIN, WHITE);
+        let metal = plain(sf::PLAIN, METAL);
+        let dark = plain(sf::PLAIN, [0.16, 0.16, 0.18]);
+        let left = f32::from(self.st.stock) / 255.0;
+        let full = dice(own, 602) < left;
+        match t.what {
+            Bed | Cot => {
+                b(m, (0.0, d / 2.0 - 0.05), (w, 0.1), 0.0, 1.05, wood);
+                b(m, (0.0, -0.05), (w - 0.06, d - 0.1), 0.12, 0.46, wood);
+                b(m, (0.0, -0.05), (w - 0.10, d - 0.16), 0.46, 0.58, white);
+                b(m, (0.0, -d * 0.17), (w - 0.02, d * 0.60), 0.50, 0.64, cloth);
+                b(
+                    m,
+                    (0.0, -d * 0.17 + d * 0.26),
+                    (w - 0.02, 0.22),
+                    0.52,
+                    0.665,
+                    Look { col: shade(cloth.col, 1.35), ..cloth },
+                );
+                let two: &[f32] = if t.what == Bed { &[-0.36, 0.36] } else { &[0.0] };
+                for &x in two {
+                    b(m, (x, d / 2.0 - 0.36), (0.58, 0.36), 0.58, 0.70, plain(sf::CLOTH, [0.97, 0.96, 0.92]));
+                }
+            }
+            Bunk => {
+                for h in [0.35, 1.35] {
+                    b(m, (0.0, 0.0), (w, d), h, h + 0.12, metal);
+                    b(m, (0.0, -0.1), (w - 0.1, d - 0.3), h + 0.12, h + 0.24, cloth);
+                }
+                for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    b(m, (x * (w / 2.0 - 0.04), z * (d / 2.0 - 0.04)), (0.08, 0.08), 0.0, 1.7, metal);
+                }
+            }
+            WardBed => {
+                b(m, (0.0, 0.0), (w * 0.86, d - 0.1), 0.35, 0.55, metal);
+                b(m, (0.0, 0.0), (w * 0.88, d - 0.16), 0.55, 0.70, white);
+                b(m, (0.0, -d * 0.16), (w * 0.9, d * 0.62), 0.6, 0.74, plain(sf::CLOTH, hex(0x9cc0bc)));
+                b(m, (0.0, d / 2.0 - 0.35), (0.6, 0.36), 0.70, 0.80, white);
+                b(m, (0.0, d / 2.0 - 0.04), (w * 0.86, 0.07), 0.2, 1.1, metal);
+                b(m, (w / 2.0 - 0.03, d / 2.0 - 0.3), (0.05, 0.05), 0.0, 1.75, metal);
+                b(m, (w / 2.0 - 0.03, d / 2.0 - 0.3), (0.16, 0.10), 1.45, 1.75, plain(sf::PLAIN, [0.80, 0.90, 0.92]));
+            }
+            Dresser | Nightstand => {
+                let h = if t.what == Dresser { 0.95 } else { 0.55 };
+                b(m, (0.0, 0.0), (w, d), 0.0, h, wood);
+                for k in 1..(h / 0.28) as i32 {
+                    b(m, (0.0, -d / 2.0), (w * 0.88, 0.03), k as f32 * 0.28 - 0.02, k as f32 * 0.28 + 0.01, dark);
+                }
+                if dice(own, 603) < 0.6 {
+                    b(m, (w * 0.25, 0.0), (0.14, 0.14), h, h + 0.22, plain(sf::PLAIN, [0.42, 0.36, 0.30]));
+                    b(m, (w * 0.25, 0.0), (0.30, 0.30), h + 0.22, h + 0.46, plain(sf::CLOTH, [0.93, 0.86, 0.68]));
+                }
+            }
+            Wardrobe => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 1.9, wood);
+                b(m, (0.0, -d / 2.0), (0.04, 0.03), 0.1, 1.8, dark);
+            }
+            Sofa | Armchair => {
+                b(m, (0.0, 0.0), (w, d), 0.1, 0.42, Look { col: shade(cloth.col, 0.8), ..cloth });
+                b(m, (0.0, d / 2.0 - 0.13), (w, 0.26), 0.1, 0.92, cloth);
+                for x in [-1.0, 1.0] {
+                    b(m, (x * (w / 2.0 - 0.12), -0.02), (0.24, d - 0.04), 0.1, 0.66, cloth);
+                }
+                let n = if t.what == Sofa { 2 } else { 1 };
+                let each = (w - 0.52) / n as f32;
+                for k in 0..n {
+                    let x = (k as f32 + 0.5) * each - (w - 0.52) / 2.0;
+                    b(
+                        m,
+                        (x, -0.12),
+                        (each - 0.04, d - 0.32),
+                        0.42,
+                        0.54,
+                        Look { col: shade(cloth.col, 1.16), ..cloth },
+                    );
+                }
+                if dice(own, 604) < 0.6 {
+                    let c = plain(sf::CHECKS, hex(pick(&[0xd8c49c, 0xb86a4c, 0x88a0a8], own, 605)));
+                    b(m, (w * 0.22, d / 2.0 - 0.33), (0.4, 0.16), 0.54, 0.86, c);
+                }
+            }
+            LowTable => {
+                b(m, (0.0, 0.0), (w, d), 0.34, 0.42, wood);
+                b(m, (0.0, 0.0), (w * 0.8, d * 0.7), 0.0, 0.34, Look { col: shade(wood.col, 0.55), ..wood });
+                b(m, (0.2, 0.05), (0.26, 0.2), 0.42, 0.46, plain(sf::PLAIN, hex(0xb0503c)));
+            }
+            Tv => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.5, wood);
+                b(m, (0.0, 0.05), (0.98, 0.10), 0.58, 1.18, dark);
+                b(m, (0.0, -0.01), (0.88, 0.03), 0.63, 1.13, plain(sf::PLAIN, [0.24, 0.30, 0.36]));
+            }
+            Books | Shelves | Medicine => {
+                let h = 1.85;
+                let frame = match t.what {
+                    Books => wood,
+                    Medicine => white,
+                    _ => plain(sf::PLAIN, [0.55, 0.52, 0.47]),
+                };
+                b(m, (0.0, 0.0), (w, d), 0.0, h, frame);
+                let tint = if t.what == Medicine { [1.15, 1.25, 1.25] } else { [1.0; 3] };
+                self.goods(
+                    &g,
+                    ((-w / 2.0 + 0.04, -d / 2.0 - 0.015), (w / 2.0 - 0.04, -d / 2.0 - 0.015)),
+                    y + 0.08,
+                    y + h - 0.05,
+                    full || t.what == Books,
+                    tint,
+                );
+            }
+            Rack => {
+                let h = 1.35;
+                b(m, (0.0, 0.0), (w, d * 0.5), 0.0, h, plain(sf::PLAIN, [0.66, 0.64, 0.58]));
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.18, plain(sf::PLAIN, [0.45, 0.44, 0.42]));
+                for (k, s) in [-1.0f32, 1.0].into_iter().enumerate() {
+                    let full = dice(own, 606 + k as u32) < left;
+                    let e = s * (d * 0.25 + 0.015);
+                    let (p, q) = ((s * w / 2.0, e), (-s * w / 2.0, e));
+                    self.goods(&g, (p, q), y + 0.18, y + h - 0.03, full, [1.0; 3]);
+                    if full {
+                        g.block(
+                            &mut self.m,
+                            (0.0, s * d * 0.36),
+                            (w * 0.94, d * 0.24),
+                            y + 0.18,
+                            y + 0.42,
+                            plain(sf::SHELF, [1.05; 3]),
+                        );
+                    }
+                }
+            }
+            Guns => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 1.9, plain(sf::BOARDS, shade(WOOD, 0.6)));
+                for k in 0..if full { 7 } else { 1 } {
+                    let x = (k as f32 + 0.5) / 7.0 * w - w / 2.0;
+                    b(m, (x, -d / 2.0 - 0.02), (0.06, 0.05), 0.6, 1.6, dark);
+                    b(m, (x, -d / 2.0 - 0.02), (0.09, 0.06), 0.5, 0.85, wood);
+                }
+            }
+            Dining => {
+                b(m, (0.0, 0.0), (w, 0.9), 0.68, 0.76, wood);
+                b(m, (0.0, 0.0), (w * 0.7, 0.5), 0.0, 0.68, Look { col: shade(wood.col, 0.5), ..wood });
+                for x in [-w * 0.25, w * 0.25] {
+                    for s in [-1.0, 1.0] {
+                        b(m, (x, s * 0.72), (0.42, 0.42), 0.06, 0.46, wood);
+                        b(m, (x, s * 0.92), (0.42, 0.06), 0.46, 0.95, wood);
+                    }
+                    b(m, (x, 0.18), (0.22, 0.22), 0.76, 0.78, white);
+                }
+            }
+            Counter | Sink => {
+                b(
+                    m,
+                    (0.0, 0.0),
+                    (w, d),
+                    0.0,
+                    0.86,
+                    plain(sf::BOARDS, hex(pick(&[0xc8c0a8, 0x8a9a80, 0xb08a60], self.p.b, 607))),
+                );
+                b(m, (0.0, 0.0), (w + 0.03, d + 0.03), 0.86, 0.92, plain(sf::STONE, [0.72, 0.70, 0.66]));
+                if t.what == Sink {
+                    b(m, (0.0, -0.02), (0.62, 0.42), 0.92, 0.935, plain(sf::PLAIN, [0.42, 0.46, 0.48]));
+                    b(m, (0.0, d / 2.0 - 0.12), (0.06, 0.06), 0.92, 1.2, metal);
+                } else {
+                    b(
+                        m,
+                        (w * 0.2, 0.1),
+                        (0.3, 0.2),
+                        0.92,
+                        1.14,
+                        plain(sf::PLAIN, hex(pick(&[0xb8503c, 0xd8d4c8, 0x486a78], own, 608))),
+                    );
+                }
+            }
+            Stove => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.92, white);
+                b(m, (0.0, -0.02), (w * 0.9, d * 0.82), 0.92, 0.935, dark);
+                b(m, (0.0, -d / 2.0), (w * 0.72, 0.03), 0.25, 0.62, dark);
+                for (x, z) in [(-0.18, -0.15), (0.18, -0.15), (-0.18, 0.13), (0.18, 0.13)] {
+                    b(m, (x, z), (0.17, 0.17), 0.935, 0.95, plain(sf::PLAIN, [0.42, 0.40, 0.40]));
+                }
+            }
+            Fridge => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 1.75, white);
+                b(m, (0.0, -d / 2.0), (w * 0.96, 0.02), 1.12, 1.15, dark);
+                b(m, (-w * 0.36, -d / 2.0 - 0.02), (0.05, 0.05), 0.7, 1.05, metal);
+            }
+            Toilet => {
+                b(m, (0.0, d / 2.0 - 0.1), (0.46, 0.2), 0.0, 0.85, white);
+                b(m, (0.0, -0.08), (0.36, 0.46), 0.0, 0.42, white);
+                b(m, (0.0, -0.08), (0.22, 0.28), 0.42, 0.43, plain(sf::PLAIN, [0.62, 0.72, 0.76]));
+            }
+            Bath => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.52, white);
+                b(m, (0.0, 0.0), (w - 0.2, d - 0.2), 0.52, 0.53, plain(sf::PLAIN, [0.66, 0.76, 0.80]));
+            }
+            Basin => {
+                b(m, (0.0, 0.0), (0.18, 0.18), 0.0, 0.7, white);
+                b(m, (0.0, 0.0), (w, d), 0.7, 0.88, white);
+                b(m, (0.0, -0.02), (w * 0.6, d * 0.55), 0.88, 0.89, plain(sf::PLAIN, [0.56, 0.66, 0.70]));
+            }
+            Desk => {
+                b(m, (0.0, d / 2.0 - 0.38), (w, 0.72), 0.66, 0.74, wood);
+                for x in [-1.0, 1.0] {
+                    b(
+                        m,
+                        (x * (w / 2.0 - 0.2), d / 2.0 - 0.38),
+                        (0.36, 0.62),
+                        0.0,
+                        0.66,
+                        Look { col: shade(wood.col, 0.75), ..wood },
+                    );
+                }
+                b(m, (0.1, d / 2.0 - 0.25), (0.5, 0.08), 0.84, 1.18, dark);
+                b(m, (-0.42, d / 2.0 - 0.4), (0.24, 0.32), 0.74, 0.77, white);
+                b(m, (0.0, -d / 2.0 + 0.3), (0.46, 0.46), 0.08, 0.48, dark);
+                b(m, (0.0, -d / 2.0 + 0.08), (0.44, 0.08), 0.48, 0.95, dark);
+            }
+            Files => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 1.3, plain(sf::PLAIN, [0.52, 0.55, 0.53]));
+                for k in 1..4 {
+                    b(m, (0.0, -d / 2.0), (w * 0.96, 0.02), k as f32 * 0.32, k as f32 * 0.32 + 0.03, dark);
+                }
+            }
+            Till => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.95, plain(sf::BOARDS, [0.60, 0.46, 0.32]));
+                b(m, (0.0, 0.0), (w + 0.05, d + 0.05), 0.95, 1.02, plain(sf::STONE, [0.70, 0.68, 0.64]));
+                b(m, (w * 0.25, 0.0), (0.36, 0.32), 1.02, 1.3, dark);
+            }
+            Cooler => b(m, (0.0, 0.0), (w, d), 0.0, 1.9, white),
+            Seats => {
+                let n = (w / 0.6).floor().max(1.0);
+                for k in 0..n as i32 {
+                    let x = (k as f32 + 0.5) / n * w - w / 2.0;
+                    let c = plain(sf::PLAIN, hex(pick(&[0x4c7480, 0x54708c, 0x8a6a4c], self.p.b, 609)));
+                    b(m, (x, -0.04), (0.5, 0.46), 0.2, 0.44, c);
+                    b(m, (x, d / 2.0 - 0.06), (0.5, 0.08), 0.44, 0.9, c);
+                }
+            }
+            Crates => {
+                let n = 1 + (dice(own, 610) * 2.99) as i32;
+                let n = if full || self.p.kind < 4 { n } else { 1 };
+                for k in 0..n {
+                    let s = 0.96 - 0.1 * k as f32;
+                    let off = (dice(own, 611 + k as u32) - 0.5) * 0.14;
+                    let c = plain(sf::BOARDS, hex(pick(&[0xb8925c, 0xa07a4c, 0xc4a070], own, 615 + k as u32)));
+                    b(m, (off, -off), (w * s, d * s), k as f32 * 0.62, k as f32 * 0.62 + 0.60, c);
+                }
+            }
+            Machine => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.5, plain(sf::PLAIN, [0.34, 0.37, 0.38]));
+                b(
+                    m,
+                    (-w * 0.2, 0.0),
+                    (w * 0.5, d * 0.8),
+                    0.5,
+                    1.7,
+                    plain(sf::CORRUGATED, hex(pick(&[0x6f8a80, 0x9a8450, 0x70808e], self.p.b, 616))),
+                );
+                b(m, (w * 0.28, 0.0), (w * 0.3, d * 0.6), 0.5, 0.95, metal);
+                b(m, (w * 0.28, 0.0), (0.12, 0.12), 0.95, 1.5, plain(sf::PLAIN, hex(0xc06a34)));
+            }
+            Pew => {
+                b(m, (0.0, -0.06), (w, 0.42), 0.36, 0.46, wood);
+                b(m, (0.0, -d / 2.0 + 0.08), (w, 0.08), 0.0, 0.95, wood);
+                for x in [-1.0, 1.0] {
+                    b(m, (x * (w / 2.0 - 0.04), 0.0), (0.08, d * 0.9), 0.0, 0.7, wood);
+                }
+            }
+            Altar => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 1.0, plain(sf::CLOTH, [0.93, 0.90, 0.82]));
+                b(m, (0.0, d * 0.3), (0.1, 0.1), 1.0, 1.9, plain(sf::PLAIN, hex(0xc89a48)));
+                b(m, (0.0, d * 0.3), (0.55, 0.1), 1.5, 1.62, plain(sf::PLAIN, hex(0xc89a48)));
+            }
+            Pupil => {
+                b(m, (0.0, 0.2), (w * 0.9, 0.46), 0.60, 0.68, plain(sf::BOARDS, hex(0xc8a468)));
+                b(m, (0.0, 0.2), (0.4, 0.3), 0.0, 0.60, metal);
+                b(m, (0.0, -0.28), (0.4, 0.4), 0.1, 0.42, plain(sf::PLAIN, hex(0x486a88)));
+                b(m, (0.0, -0.46), (0.4, 0.06), 0.42, 0.8, plain(sf::PLAIN, hex(0x486a88)));
+            }
+            Board => {
+                b(m, (0.0, 0.0), (w, d), 0.85, 1.95, plain(sf::BOARDS, [0.52, 0.38, 0.24]));
+                b(m, (0.0, -d / 2.0), (w - 0.14, 0.03), 0.92, 1.88, plain(sf::PLAIN, hex(0x2f5044)));
+            }
+            Bars => {
+                for k in 0..=(w / 0.25) as i32 {
+                    b(m, (k as f32 * 0.25 - w / 2.0, -1.9), (0.05, 0.05), 0.0, 1.9, dark);
+                }
+                b(m, (0.0, -1.9), (w, 0.07), 1.9, 1.96, dark);
+            }
+            Engine => {
+                b(m, (0.0, 0.0), (w * 0.94, d), 0.45, 1.5, plain(sf::PLAIN, hex(0xb02c22)));
+                b(m, (0.0, -d * 0.34), (w * 0.92, d * 0.28), 1.5, 2.5, plain(sf::PLAIN, hex(0xb83428)));
+                b(m, (0.0, -d * 0.34), (w * 0.95, d * 0.2), 1.75, 2.2, plain(sf::PLAIN, [0.22, 0.28, 0.33]));
+                b(m, (0.0, d * 0.16), (w * 0.86, d * 0.62), 1.5, 2.1, plain(sf::CORRUGATED, hex(0xa82a20)));
+                b(m, (0.0, d * 0.16), (0.7, d * 0.6), 2.1, 2.25, metal);
+                for (x, z) in [(-1.0, -0.32), (1.0, -0.32), (-1.0, 0.30), (1.0, 0.30)] {
+                    b(m, (x * w * 0.42, z * d), (0.4, 1.0), 0.0, 1.0, dark);
+                }
+            }
+            Stairs => {
+                let n = 8;
+                for k in 0..n {
+                    let x = w / 2.0 - (k as f32 + 0.5) / n as f32 * w;
+                    b(m, (x, 0.0), (w / n as f32, d), 0.0, 0.2 + k as f32 * 0.19, wood);
+                }
+                b(m, (0.0, -d / 2.0 + 0.04), (w, 0.05), 1.0, 1.08, wood);
+            }
+            Plant => {
+                b(m, (0.0, 0.0), (0.34, 0.34), 0.0, 0.34, plain(sf::PLAIN, hex(0xa45c3c)));
+                b(m, (0.0, 0.0), (0.42, 0.42), 0.34, 0.75, plain(sf::GRASS, hex(0x5c8a48)));
+                b(m, (0.05, 0.03), (0.28, 0.28), 0.75, 1.05, plain(sf::GRASS, hex(0x6c9a54)));
+            }
+            Rug => {
+                let c = hex(pick(&[0x9a4a3c, 0x54708c, 0x8a7a4c, 0x6c5a70], own, 617));
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.012, plain(sf::CLOTH, c));
+                b(m, (0.0, 0.0), (w - 0.3, d - 0.3), 0.0, 0.018, plain(sf::CHECKS, shade(c, 1.3)));
+                b(m, (0.0, 0.0), (w - 0.8, d - 0.8), 0.0, 0.024, plain(sf::CLOTH, shade(c, 0.85)));
+            }
+        }
+    }
+}
+
+/// Which way in was broken: the engine says that a building was, and that the dead come into the room
+/// everyone goes through, not by what. So it is a window or the door of that room, always the same.
+pub fn broken_way(p: &Plan) -> Option<usize> {
+    let s = &p.storeys[0];
+    let hub = s.rooms.iter().position(|r| r.is(HUB))?;
+    let glass: Vec<usize> = (0..s.windows.len()).filter(|&k| s.windows[k].room == hub).collect();
+    let k = (dice(p.b, 262) * (glass.len() + 1) as f32) as usize;
+    glass.get(k).copied()
+}

@@ -23,6 +23,18 @@ func run() -> void:
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
 	await frames(3)
 	(main.rig as TownRig).turn(int(Main.arg("turn", "0")), true)
+	if Main.arg("page") != "":
+		await page()
+		main.quit()
+		return
+	if Main.arg("open") != "":
+		await opened()
+		main.quit()
+		return
+	if Main.arg("staged") != "":
+		await staged()
+		main.quit()
+		return
 	for l in Main.arg("look", "6:7:10").split(","):
 		var p := l.split(":")
 		var place := main.world.size * Vector2(0.5, -0.5)
@@ -85,6 +97,74 @@ func run() -> void:
 			get_viewport().get_texture().get_image().save_png(_dir.path_join("follow_%02d.png" % k))
 			print("SCENE follow ", main.sim.tick(), " share ", snappedf(main._share, 0.01), " at ", main._where(int(p[0]), id), " ", (main.world as Town).counts)
 	main.quit()
+
+
+## The menu's way into the buildings: --page=1
+func page() -> void:
+	main.menu.visible = true
+	main.menu.first()
+	(main.menu as TownMenu).interiors()
+	await frames(5)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(_dir.path_join("page.png"))
+
+
+## Buildings with their roofs off: --open=TYPE.NTH:FLOOR:HOUR[:PPM],...  (or b1234 for one by number)
+func opened() -> void:
+	for l in Main.arg("open").split(","):
+		var p := l.split(":")
+		var b := int(p[0].substr(1))
+		if p[0].begins_with("z"):
+			var all := main.sim.stage_beset()
+			print("SCENE beset: ", all.size())
+			if all.is_empty():
+				continue
+			b = all[mini(b, all.size() - 1)]
+		elif not p[0].begins_with("b"):
+			var all := main.sim.stage_buildings(int(p[0]))
+			b = all[mini(int(p[0].get_slice(".", 1)) if "." in p[0] else 0, all.size() - 1)]
+		var t := main.world as Town
+		if p.size() > 2:
+			t.held = float(p[2])
+			t.set_hour(fmod(main.sim.minute() / 60.0, 24.0))
+			t.renew()
+		main.show_one(3, b)
+		(main as TownMain)._floor = int(p[1]) if p.size() > 1 else 0
+		var near: float = float(p[3]) if p.size() > 3 else (main as TownMain)._whole(b)
+		main.rig.go(main._where(3, b), near, true)
+		await frames(3)
+		await until(func() -> bool:
+			main._stale = true
+			return t.settled() and not t.is_opening(), 40.0)
+		for n in 4:
+			t.time += 1.0
+			main._stale = true
+			await frames(2)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_dir.path_join("open_%s.png" % l.replace(":", "_")))
+		print("SCENE open ", l, " building ", b, " ", t.counts, " ", main.sim.stage_inside_cost())
+
+
+## Staged scenes, a picture of the end of each step: --staged=0,1,...
+func staged() -> void:
+	var m := main as TownMain
+	for l in Main.arg("staged").split(","):
+		var k := int(l)
+		m.play_scene(k)
+		if m._staged.is_empty():
+			print("SCENE staged ", k, " none")
+			continue
+		print("SCENE staged ", k, " building ", m._staged.b, " steps ", m._staged.steps)
+		var last := false
+		while not last:
+			await until(func() -> bool: return m._next < 0.4, 60.0)
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(_dir.path_join("staged_%d_%d.png" % [k, m._staged.step]))
+			print("SCENE staged ", k, " step ", m._staged.step, " ", (m.world as Town).counts)
+			last = m._staged.step + 1 >= m._staged.steps
+			var was: int = m._staged.step
+			await until(func() -> bool: return m._staged.step != was or last, 30.0)
+	m.end_scene()
 
 
 ## The nth in view who is on the way somewhere on foot, once somebody is: the run plays for that.

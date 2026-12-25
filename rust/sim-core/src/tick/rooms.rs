@@ -19,22 +19,23 @@ use super::Run;
 use crate::error::Result;
 use crate::init::py::py_round;
 use crate::state::codec::Nd;
+use crate::state::generated::Sim;
 
 /// What a room is for.
 /// the way in and through: the dead come in here
-const HUB: u8 = 1;
+pub const HUB: u8 = 1;
 /// a door that locks
-const LOCK: u8 = 2;
+pub const LOCK: u8 = 2;
 /// somewhere to lie down
-const BED: u8 = 4;
+pub const BED: u8 = 4;
 /// where a crowd goes
-const BIG: u8 = 8;
+pub const BIG: u8 = 8;
 /// where the people who work here are
-const WORK: u8 = 16;
+pub const WORK: u8 = 16;
 /// the family's day room
-const HOME: u8 = 32;
+pub const HOME: u8 = 32;
 /// the kitchen
-const MEAL: u8 = 64;
+pub const MEAL: u8 = 64;
 
 const A_ROUTINE: i8 = 0;
 const A_FLEE: i8 = 5;
@@ -53,7 +54,7 @@ const IN_A_FIGHT: i64 = DOING - 1;
 const ROOM_EVERY: i64 = 3;
 
 /// One room of a floor: its name, what it is for, and its share of the floor's area.
-pub(crate) struct Room {
+pub struct Room {
     pub name: String,
     pub flags: u8,
     /// x along the street front, y from the front to the back, on a unit square
@@ -67,7 +68,7 @@ impl Room {
 }
 
 /// A building's rooms, floor by floor, ground first.
-pub(crate) type Layout = Vec<Vec<Room>>;
+pub type Layout = Vec<Vec<Room>>;
 
 type Spec = (String, f64, u8);
 
@@ -369,8 +370,18 @@ fn pack(rooms: Vec<Spec>) -> Vec<Room> {
 }
 
 /// Every floor's rooms, the same for the same inputs (`rooms.layout`).
-pub(crate) fn layout(btype: i64, floors: i64, cap: i64, residents: i64) -> Layout {
+pub fn layout(btype: i64, floors: i64, cap: i64, residents: i64) -> Layout {
     spec(btype, floors.max(1) as usize, cap, residents).into_iter().map(pack).collect()
+}
+
+/// How many live in each building, as the layouts reckon with it: counted once in a run.
+pub fn residents(s: &Sim) -> Vec<i64> {
+    if let Some(n) = &s.interiors._res {
+        return n.data.clone();
+    }
+    let mut n = vec![0i64; s.world.b.r#type.data.len()];
+    s.H.home.data.iter().filter(|&&b| b >= 0).for_each(|&b| n[b as usize] += 1);
+    n
 }
 
 /// A fixed hash: the same people in the same place get the same room, without the sim's dice.
@@ -386,14 +397,12 @@ pub(crate) fn on(r: &Run) -> Result<bool> {
 fn rooms_of(r: &mut Run, b: usize) -> Arc<Layout> {
     let s = &mut r.snap.sim;
     let n_b = s.world.b.r#type.data.len();
-    let homes = &s.H.home.data;
-    let res = s.interiors._res.get_or_insert_with(|| {
-        let mut n = vec![0i64; n_b];
-        homes.iter().filter(|&&b| b >= 0).for_each(|&b| n[b as usize] += 1);
-        Nd { data: n, shape: [n_b] }
-    });
+    if s.interiors._res.is_none() {
+        s.interiors._res = Some(Nd { data: residents(s), shape: [n_b] });
+    }
+    let res = s.interiors._res.as_ref().map_or(0, |n| n.data[b]);
     let wb = &s.world.b;
-    let kind = (i64::from(wb.r#type.data[b]), i64::from(wb.floors.data[b]), i64::from(wb.cap.data[b]), res.data[b]);
+    let kind = (i64::from(wb.r#type.data[b]), i64::from(wb.floors.data[b]), i64::from(wb.cap.data[b]), res);
     r.layouts.entry(kind).or_insert_with(|| Arc::new(layout(kind.0, kind.1, kind.2, kind.3))).clone()
 }
 

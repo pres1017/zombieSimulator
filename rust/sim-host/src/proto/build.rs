@@ -100,6 +100,32 @@ pub fn top(h: &House, floors: i8) -> f32 {
     height(h, floors) + if pitched(h.kind) { (h.w.min(h.d) * 0.3).min(4.0) } else { 0.8 }
 }
 
+/// Whether a house has a garage door at the right end of its front.
+pub fn garage(kind: i8, w: f32, id: u32) -> bool {
+    kind == 0 && w > 13.0 && dice(id, 8) < 0.6
+}
+
+/// Where the front door is, m from the middle of the front to the right.
+pub fn front_door(kind: i8, w: f32, id: u32) -> f32 {
+    let at = |bays: f32, k: f32| (k + 0.5) * w / bays - w / 2.0;
+    match kind {
+        0 | 2 | 3 => {
+            let bays = (w / 3.0).round().max(1.0);
+            let last = if garage(kind, w, id) { bays - 1.0 } else { bays };
+            at(bays, (dice(id, 9) * last).floor().min(last - 1.0).max(0.0))
+        }
+        1 | 20 => {
+            let doors = (w / 6.0).floor().max(1.0);
+            at(doors, (doors / 2.0).floor())
+        }
+        11 | 13 | 14 | 21..=24 => 0.0,
+        _ => {
+            let bays = (w / 3.4).round().max(1.0);
+            at(bays, (bays / 2.0).floor())
+        }
+    }
+}
+
 fn pitched(kind: i8) -> bool {
     matches!(kind, 0 | 2 | 3 | 11 | 13 | 14 | 21 | 23)
 }
@@ -331,7 +357,7 @@ impl Site<'_> {
         let half = self.w / 2.0;
         let slot = |k: f32| (k + 0.5) * bay - half;
         // a garage takes the end of a wide house
-        let garage = kind == 0 && self.w > 13.0 && self.dice(8) < 0.6;
+        let garage = garage(kind, self.w, self.id);
         let patch = Look { ..skin };
         if garage {
             self.front(slot(bays - 1.0), bay, 0.0, 3.0, 0.02, patch);
@@ -344,9 +370,7 @@ impl Site<'_> {
                 Look { opening: op::GARAGE, mode: mode::ONE, ..skin },
             );
         }
-        let last = if garage { bays - 1.0 } else { bays };
-        let door = (self.dice(9) * last).floor().min(last - 1.0).max(0.0);
-        let at = slot(door);
+        let at = front_door(kind, self.w, self.id);
         self.front(at, bay, 0.0, 3.0, 0.02, patch);
         self.front(at, 2.9, 0.0, 2.9, 0.05, Look { opening: op::FRONT_DOOR, mode: mode::ONE, ..skin });
         // the porch: a step, or a deck with a roof on posts
@@ -533,7 +557,7 @@ impl Site<'_> {
                 self.front(x, bay, 0.0, 3.4, 0.04, Look { opening: op::SHOP, mode: mode::ONE, ..skin });
             }
         }
-        let at = ((bays / 2.0).floor() + 0.5) * bay - self.w / 2.0;
+        let at = front_door(kind, self.w, self.id);
         self.front(at, bay, 0.0, 3.5, 0.06, skin);
         let door = match kind {
             8 | 9 => op::EMERGENCY,

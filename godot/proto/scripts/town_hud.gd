@@ -5,6 +5,10 @@ extends Hud
 
 signal turned
 signal slower_pressed
+## One up or down in the building that is open.
+signal floor_wanted(by: int)
+signal scene_again
+signal scene_over
 
 const FONT := "res://proto/fonts/BarlowCondensed-Medium.ttf"
 const BOLD := "res://proto/fonts/BarlowCondensed-SemiBold.ttf"
@@ -19,6 +23,15 @@ var _pace := Look.label("", 17)
 var _left := HBoxContainer.new()
 var _right := HBoxContainer.new()
 var _told := 0.0
+var _floors := PanelContainer.new()
+var _floor := Look.label("", 16)
+var _higher := Look.button("\u25b2", func() -> void: floor_wanted.emit(1))
+var _lower := Look.button("\u25bc", func() -> void: floor_wanted.emit(-1))
+## Over a staged scene: that it is one, what it is called, what one sees.
+var _staged := PanelContainer.new()
+var _staged_what := Look.label("", 15, Color(0.10, 0.09, 0.06))
+var _staged_name := Look.label("", 22)
+var _staged_text := Look.label("", 18)
 
 
 static func edge(b: StyleBoxFlat) -> StyleBoxFlat:
@@ -87,9 +100,76 @@ func _ready() -> void:
 	_ticker.add_theme_stylebox_override("normal", glass)
 	add_child(_left)
 	add_child(_right)
+	var in_floors := VBoxContainer.new()
+	in_floors.add_child(_higher)
+	in_floors.add_child(_floor)
+	in_floors.add_child(_lower)
+	_floor.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_floors.add_theme_stylebox_override("panel", edge(Look.box(TownNames.CHROME, 4, 9)))
+	_floors.add_child(in_floors)
+	_floors.visible = false
+	add_child(_floors)
+	_make_staged()
 	for p: Control in [card, news, find, device]:
 		move_child(p, -1)
 	arrange()
+
+
+func _make_staged() -> void:
+	var all := VBoxContainer.new()
+	_staged.add_child(all)
+	var tag := PanelContainer.new()
+	tag.add_theme_stylebox_override("panel", Look.box(Color(0.93, 0.72, 0.28), 6, 4))
+	_staged_what.add_theme_font_override("font", load(BOLD))
+	tag.add_child(_staged_what)
+	tag.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	all.add_child(tag)
+	_staged_name.add_theme_font_override("font", load(BOLD))
+	all.add_child(_staged_name)
+	_staged_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_staged_text.custom_minimum_size.y = 48
+	all.add_child(_staged_text)
+	var row := HBoxContainer.new()
+	row.add_child(Look.button("Again", func() -> void: scene_again.emit()))
+	row.add_child(Look.button("Back to the run", func() -> void: scene_over.emit()))
+	all.add_child(row)
+	_staged.visible = false
+	add_child(_staged)
+
+
+## A staged scene is on the screen: nothing of the run's is shown meanwhile. "" for name_: it is over.
+func show_scene(name_: String, text: String, step: int, steps: int) -> void:
+	_staged.visible = name_ != ""
+	for c: Control in [_chip, _more, _pill, _left, _right]:
+		c.visible = name_ == ""
+	_ticker.self_modulate.a = 1.0 if name_ == "" else 0.0
+	if name_ != "":
+		_stats.visible = false
+		_floors.visible = false
+		_staged_what.text = "STAGED EXAMPLE, NOT PART OF YOUR RUN   %d/%d" % [step, steps]
+		_staged_name.text = name_
+		_staged_text.text = text
+	arrange()
+
+
+## The floor of the open building that is seen; -1 for none.
+func show_floors(floor_: int, floors: int) -> void:
+	var on := floor_ >= 0 and floors > 1
+	var says := "%d/%d" % [floor_ + 1, floors]
+	if on == _floors.visible and says == _floor.text:
+		return
+	_floors.visible = on
+	_floor.text = says
+	_higher.disabled = floor_ + 1 >= floors
+	_lower.disabled = floor_ <= 0
+	arrange()
+
+
+func back() -> bool:
+	if _staged.visible:
+		scene_over.emit()
+		return true
+	return super()
 
 
 func arrange() -> void:
@@ -116,6 +196,13 @@ func arrange() -> void:
 			p.position.y = at.y + 50
 			p.size.y = end.y - 56 - p.position.y
 	_foot = end.y - 56
+	_floors.reset_size()
+	_floors.position = Vector2(at.x, size.y * 0.36)
+	var wide := minf(end.x - at.x, 440.0)
+	_staged_text.custom_minimum_size.x = wide - 26
+	_staged.reset_size()
+	_staged.size.x = wide
+	_staged.position = Vector2(at.x + (end.x - at.x - wide) / 2, end.y - _staged.size.y)
 	_fit()
 
 
@@ -125,6 +212,8 @@ func show_counts(on: bool) -> void:
 
 
 func covered() -> Vector2:
+	if _staged.visible:
+		return Vector2(0, _staged.size.y / 2)
 	var c := super()
 	return Vector2(0, size.y * 0.17) if c.y > 0.0 else c
 

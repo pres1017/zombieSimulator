@@ -185,28 +185,31 @@ def skeleton(body, pose, k):
     elif pose == "crouch":
         hip[1] = .34 * s
         la, ra, lk, rk = 1.75, 1.55, 2.3, 2.2
-        lean, look = .55, .25
-        lsh = rsh = 1.25
-        lel = rel = 1.1
+        lean, look = .55, .05
+        lsh = rsh = .60
+        lel = rel = 1.0
     elif pose == "work":
         lsh = rsh = .95
         lel = rel = .7
         lean = .18
     out = []
     fwd = lambda v, a: rot(v, -a, "x")                   # turn towards +z
+    if pose not in LAID:                                 # (who bends far forward stands with the feet behind)
+        hip[2] -= .36 * s * np.sin(max(lean - .25, 0))
+    tilt = lambda v, a: rot(v, a if pose not in LAID else -a, "x")  # (what is up goes towards +z the other way round)
     down = np.array([0, -1., 0])
     sw = .17 * s * bulk + .02
     hw = .085 * s * bulk + .01
-    spine = rot(fwd(np.array([0, 1., 0]), lean), side, "z")
+    spine = rot(tilt(np.array([0, 1., 0]), lean), side, "z")
     chest = hip + spine * .42 * s
     neck = hip + spine * .52 * s
-    top = neck + rot(fwd(np.array([0, 1., 0]), lean + look), side * 2.2 + turn * .5, "z") * (head * 1.15)
+    top = neck + rot(tilt(np.array([0, 1., 0]), lean + look), side * 2.2 + turn * .5, "z") * (head * 1.15)
     out.append((hip + spine * .05, chest, .135 * s * bulk, .155 * s * bulk, TOP, .9))
     out.append((hip - spine * .03, hip + spine * .06, .13 * s * bulk, .13 * s * bulk, BOTTOM, .3))
     out.append((neck - spine * .04, top, .055 * s, .055 * s, SKIN, .8))
     out.append((top + np.array([0, .0, .01]), top + np.array([0, .035, 0]), head * .93, head * .9, SKIN, .7))
     # hair: a cap that sits back, and for some it falls to the shoulders
-    back = fwd(np.array([0, 0, -1.]), lean)
+    back = tilt(np.array([0, 0, -1.]), lean)
     out.append((top + back * .035 + np.array([0, .05, 0]), top + back * .03 + np.array([0, .065, 0]), head * .98, head * .96, HAIR, .3))
     if body == "woman":
         out.append((top + back * .07, top + back * .11 - np.array([0, .24, 0]), head * .8, head * .55, HAIR, .3))
@@ -300,6 +303,14 @@ def draw(job):
         far = max(np.hypot(p[0], p[2]) + q for n in range(2) for a, b, r0, r1, *_ in skeleton(body, pose, n)
                   for p, q in ((a, r0), (b, r1)))
         small = min(.86, (W / 2 - 1) / PX / far)
+    else:                                                # and who reaches far out steps back, the same at every step
+        ends = [(p, q) for n in range(6 if k or (pose, 1) in POSES else 1) for a, b, r0, r1, *_ in skeleton(body, pose, n)
+                for p, q in ((a, r0), (b, r1))]
+        most = (W / 2 - 1.5) / PX
+        by = min(0, most - max(p[2] + q for p, q in ends)) + max(0, max(q - p[2] for p, q in ends) - most)
+        # (seen from behind, what is before them is higher in the picture)
+        by = min(by, min((H - feet - 2) / PX - p[1] * w[1] + p[2] * w[2] - q for p, q in ends) / -w[2])
+        caps = [(a + np.array([0, 0, by]), b + np.array([0, 0, by]), *rest) for a, b, *rest in caps]
     for a, b, r0, r1, pt, bl in caps:
         a, b, r0, r1 = a * small, b * small, r0 * small, r1 * small
         a, b = rot(a, ang, "y"), rot(b, ang, "y")

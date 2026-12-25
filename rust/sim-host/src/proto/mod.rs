@@ -6,6 +6,9 @@
 //! - [`chunk`]: a square of the county with all that stands in it; [`loader`]: made on a thread;
 //! - [`folk`]: how each person looks, for good;
 //! - [`gait`]: how someone gets from one tick's place to the next, at a pace that legs have;
+//! - [`plan`], [`furnish`]: a building's rooms as a place, with doors, windows and furniture, worked out
+//!   when it is opened; [`inside`]: that as a mesh, and [`indoors`]: those who are in it;
+//! - [`staged`]: scenes made up to show what rooms can show, never part of a run;
 //! - [`live`]: who and what moves in view, as buffers for the graphics card, and the lights.
 //!
 //! All of it follows from the map and from snapshots. Nothing here is told to the engine.
@@ -13,10 +16,15 @@
 pub mod build;
 pub mod chunk;
 pub mod folk;
+pub mod furnish;
 pub mod gait;
+pub mod indoors;
+pub mod inside;
 pub mod land;
 pub mod live;
 pub mod loader;
 pub mod mesh;
 pub mod models;
 pub mod parking;
+pub mod plan;
+pub mod staged;

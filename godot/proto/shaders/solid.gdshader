@@ -12,6 +12,10 @@ uniform sampler2DArray glass : filter_nearest_mipmap, repeat_disable;
 uniform sampler2D states : filter_nearest, repeat_disable;
 uniform float blink = 0.0;
 uniform bool vehicles = false;
+// the building whose roof is off: which, how high its walls are left (m), how far it is open (0 to 1)
+uniform vec3 opened = vec3(-1.0, 0.0, 0.0);
+// this is what is in it
+uniform bool rooms = false;
 
 varying flat vec4 what;
 varying flat vec4 paint;
@@ -35,7 +39,14 @@ void fragment() {
 	if (vehicles && COLOR.a < grille(FRAGCOORD.xy)) {
 		discard;
 	}
-	if (!vehicles && unveiled(at) < grille(FRAGCOORD.xy)) {
+	bool own = abs(what.z - opened.x) < 0.5 && what.z >= 0.0;
+	if (own && at.y > opened.y && 1.0 - opened.z < grille(FRAGCOORD.xy)) {
+		discard;
+	}
+	if (rooms && opened.z < grille(FRAGCOORD.xy)) {
+		discard;
+	}
+	if (!vehicles && !rooms && !own && unveiled(at) < grille(FRAGCOORD.xy)) {
 		discard;
 	}
 	int mode = int(what.w + 0.5);
@@ -93,7 +104,7 @@ void fragment() {
 					c = mix(c, b.rgb, step(0.5, b.a));
 					shine *= 1.0 - step(0.5, b.a) * 0.8;
 				}
-				if ((bits & 8) != 0 && fate > 0.25) {
+				if (state.a > 0.08 + 0.84 * hash(one + 23.1)) { // (one after another, as the work goes on)
 					vec4 b = textureGrad(openings, vec3(uv, 16.0), dx, dy);
 					c = mix(c, b.rgb, step(0.5, b.a));
 					shine *= 1.0 - step(0.5, b.a);

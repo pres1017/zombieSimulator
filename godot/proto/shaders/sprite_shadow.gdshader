@@ -25,8 +25,10 @@ void vertex() {
 		UV = (vec2(mod(k, 4.0), floor(k / 4.0)) + UV) * 0.25;
 	}
 	vec3 p = foot;
-	p.xz += side * q.x * size + fall * q.y * size;
-	p.y = 0.095;
+	// (indoors a small one, on the floor they stand on)
+	bool inside = figures && foot.y > 0.05;
+	p.xz += side * q.x * size + fall * q.y * size * (inside ? 0.25 : 1.0);
+	p.y = inside ? foot.y + 0.03 : 0.095;
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
 	POSITION = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 }

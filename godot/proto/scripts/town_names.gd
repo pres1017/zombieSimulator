@@ -66,7 +66,7 @@ func _top(r: TownRig) -> Vector2:
 	var to := _crown(int(portrait.x)) * portrait.y * larger * r.ppm()
 	var near := _head.is_finite() and _head.distance_to(to) < 60.0
 	_head = _head.lerp(to, 1.0 - exp(-get_process_delta_time() * 10.0)) if near else to
-	return r.on_screen(place) + _head
+	return r.on_screen(place, maxf(mark.y - 1.8, 0.0)) + _head
 
 
 ## Where the top of the head is in a picture, m from the feet, down the screen.
