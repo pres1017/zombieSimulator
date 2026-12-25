@@ -269,8 +269,9 @@ impl Scars {
         let lot = b.map(|b| self.land.lots[b as usize]);
         // (whoever is lost is lost to where they lived, and once: the log tells of who died of a bite
         // twice, as a death and as somebody who turned)
+        let died = matches!(m.what, What::Died | What::Turned | What::Perished);
         let first = m.who < 0 || !self.gone.contains_key(&m.who);
-        if matches!(m.what, What::Died | What::Turned | What::Lost) && first {
+        if (died || m.what == What::Left) && first {
             self.gone.insert(m.who, m.t);
             let home = usize::try_from(m.who).ok().and_then(|p| self.map.homes.get(p)).copied().unwrap_or(-1);
             if let Some(h) = usize::try_from(home).ok().and_then(|h| self.homes.get_mut(h)) {
@@ -278,12 +279,13 @@ impl Scars {
                 h.since = m.t;
             }
         }
-        if matches!(m.what, What::Died | What::Turned) && (m.who < 0 || self.fell.insert(m.who)) {
+        if died && (m.who < 0 || self.fell.insert(m.who)) {
             self.lost.push((k, (m.x, m.y)));
         }
         let at = lot.map_or((m.x, m.y), |l| (l.x, l.y));
         match m.what {
-            What::Lost => return,
+            // (no blood: nothing says that any was shed)
+            What::Perished | What::Left => return,
             What::Storm => return self.storms.push((k, m.t)),
             What::AllClear => return self.over = self.over.or(Some(k)),
             What::Overrun => self.overrun.push((k, (m.x, m.y))),
@@ -593,7 +595,7 @@ impl Scars {
                     scar(Kind::Scorch, pic::ASH, p, round(j), 5.0);
                 }
             }
-            What::Storm | What::Cleared | What::Lost | What::AllClear => {}
+            What::Storm | What::Cleared | What::Perished | What::Left | What::AllClear => {}
         }
     }
 

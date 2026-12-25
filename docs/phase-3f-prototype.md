@@ -42,10 +42,10 @@ East Navarro, seed 1, day 21, nothing staged; only the light was set to 17:00. T
 | Chimney smoke | The engine says that people there keep a stove, and somebody is home | |
 | Pale stains, bodies gone, trash bags, a few panes missing | People came home, went back to work, or crews or the Guard cleared the town, after it happened | That they scrubbed and took the dead away: **an inference**, the engine does not record it |
 | Blood that has faded | A storm crossed the county since | How much one storm takes |
-| Red dots from far away | One for each who died, where they died | |
+| Red dots from far away, and the list of the places where most happened | One for each who died, where they died, once and whatever the cause: also of thirst, hunger, an illness or a wound gone bad. Such a death leaves a dot but no blood. Whoever got out of the county is not among them | |
 | **A house on fire, a burnt house** | **Nothing: in the staged street alone.** The engine has no fire | All of it |
 
-Time alone does nothing. A county in which nothing happened shows no mark after a hundred days, and that is a test. The other tests: every mark has an event near it, marks are the same after closing and opening a run, whoever was taken away stays away, whatever happens there afterwards, a fight that put nobody down leaves no blood of the undead, a scrubbed place keeps a stain, a yard goes wild only when the last of its people is gone, and a staged street gives the run back untouched. The last test but one came from a mistake: the engine's log tells twice of whoever dies of a bite, and one overgrown yard in twelve still had somebody of the family alive.
+Time alone does nothing. A county in which nothing happened shows no mark after a hundred days, and that is a test. The other tests: every mark has an event near it, marks are the same after closing and opening a run, whoever was taken away stays away, whatever happens there afterwards, a fight that put nobody down leaves no blood of the undead, a scrubbed place keeps a stain, a yard goes wild only when the last of its people is gone, as many are counted as died and each once (at the end of the three 21-day runs of East Navarro 3,734, 3,519 and 228, the same as the engine says), and a staged street gives the run back untouched. The test of the yards came from a mistake: the engine's log tells twice of whoever dies of a bite, and one overgrown yard in twelve still had somebody of the family alive.
 
 ### What it costs
 
@@ -55,8 +55,8 @@ Measured on a desktop at the end of 21 severe days in East Navarro (14,473 marks
 |---|---|
 | Working out one frame | 0.16 to 0.51 ms with the marks, 0.15 to 0.22 ms without, by zoom |
 | Memory | 1.6 MB; 0.3 MB in the contained run. It grows with what happens, not with time |
-| Drawn at once | Firm limits: 2,600 marks outdoors, 3,000 with long grass and leaves, 3,200 with what is in open rooms; 1,500 weeds, 420 puffs of smoke, 400 of each kind of thing. Farther out some of each place are left out, always the same ones |
-| A town seen for the first time | Spread over frames, at most 250 pieces of work in one, also within a dense block; the longest took 10 ms (at first it was one of 156 ms). It goes on by itself while the run is paused and the camera stands |
+| Drawn at once | At most 3,200 marks on the ground and on floors: this one is firm. On the way to it, marks outdoors aim at 2,600 and long grass and leaves at 3,000, and those two can be passed by a few. 1,500 weeds, 420 puffs of smoke, 400 of each kind of thing. Farther out some of each place are left out, always the same ones |
+| A town seen for the first time | Spread over frames, about 250 pieces of work in one, also within a dense block (one event is never split, so the last one can take it to about 261); the longest took 10 ms (at first it was one of 156 ms). It goes on by itself while the run is paused and the camera stands |
 | Saves and results | Unchanged: marks are read from the log that is there anyway. Same digests as before |
 
 **For the phone audit in part four:** open a dense hospital late in a severe run while the run is paused, do not touch the camera, and write down how long the view takes until nothing in it changes, the longest frame, and memory.

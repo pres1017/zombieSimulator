@@ -33,12 +33,16 @@ pub fn begin(d: &Dir, name: &str) -> Host {
 }
 
 pub fn begin_in(d: &Dir, name: &str, config: &str) -> Host {
+    begin_with(d, name, config, &[])
+}
+
+pub fn begin_with(d: &Dir, name: &str, config: &str, more: &[&str]) -> Host {
     sim_host::runs::lay_out(&d.0).unwrap();
     let h = Host::start(Setup::New {
         dir: d.0.join(name),
         root: d.0.clone(),
         config: Some(config.into()),
-        sets: vec!["run.seed=3".into(), "strain.virulence=1".into()],
+        sets: ["run.seed=3", "strain.virulence=1"].iter().chain(more).map(|s| s.to_string()).collect(),
     });
     wait(&h, |h| h.status().phase != Phase::Starting);
     h

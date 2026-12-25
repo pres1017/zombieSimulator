@@ -110,7 +110,7 @@ impl Street<'_> {
 
     fn gone(&mut self, p: u32) {
         self.now.people.s[p as usize] = state::GONE;
-        self.mark(What::Lost, self.mid, -1, p as i32, 1);
+        self.mark(What::Left, self.mid, -1, p as i32, 1);
     }
 
     fn dies(&mut self, p: u32, at: P) {
