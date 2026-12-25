@@ -3,11 +3,18 @@
 
 use std::sync::Arc;
 
-use sim_host::marks::{tally, What};
+use sim_core::history::record::state;
+use sim_host::marks::{tally, Mark, Marks, What};
+use sim_host::proto::gait::dist;
+use sim_host::proto::land::Land;
+use sim_host::proto::live::Live;
+use sim_host::proto::scars::{thing, BESIEGED, BURNT, GIVEN_UP};
+use sim_host::proto::staged::Play;
+use sim_host::proto::street::{self, STREETS};
 use sim_host::{Host, Phase, Setup, Snap};
 
 mod common;
-use common::{begin, digest, wait, Dir, TICKS};
+use common::{begin, digest, eye, wait, Dir, TICKS};
 
 fn at(h: &mut Host, t: i64) -> Arc<Snap> {
     h.until(t);
@@ -54,4 +61,158 @@ fn marks_are_the_same_after_opening_the_run_again_and_none_goes() {
         (0..u.s.len()).map(|k| (u.s[k] & 1, u.at[k], u.x[k].to_bits(), u.y[k].to_bits())).collect::<Vec<_>>()
     };
     assert_eq!(lie(&again), lie(&whole));
+}
+
+/// Where the pictures on the ground, the weeds and the things lie that are drawn about a place.
+fn drawn(live: &mut Live, p: (f32, f32), ppm: f32) -> [Vec<(f32, f32)>; 3] {
+    // (a view that is new takes a few frames)
+    (0..40).for_each(|_| live.frame(eye(p.0, p.1, ppm, 1.0)));
+    let d = &live.scars().drawn;
+    let at = |v: &Vec<f32>| v.as_chunks::<20>().0.iter().map(|c| (c[3], -c[11])).collect::<Vec<_>>();
+    let things = d.things.iter().enumerate().filter(|t| t.0 != thing::CHIMNEY).flat_map(|t| at(t.1));
+    [at(&d.decals), at(&d.weeds), things.collect()]
+}
+
+fn made(real: &Snap, days: i64, marks: &[Mark]) -> Arc<Snap> {
+    let mut s = real.clone();
+    s.tick += days * 288;
+    s.marks = Marks::default();
+    s.marks.add(marks);
+    Arc::new(s)
+}
+
+#[test]
+fn a_place_shows_what_happened_there_and_time_alone_does_nothing() {
+    let d = Dir::new("scars");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::new(&map));
+    let real = (*at(&mut h, 3)).clone();
+    let new = || Live::new(map.clone(), land.clone());
+    let mut live = new();
+
+    // a hundred days on and nothing happened: nothing to see, all over the county
+    live.take(made(&real, 100, &[]));
+    for v in map.houses.iter().step_by(40) {
+        let all = drawn(&mut live, (v.x, v.y), 4.0);
+        assert!(all.iter().all(Vec::is_empty), "{all:?}");
+    }
+    let worn = |live: &Live| live.states().chunks(4).filter(|s| s[0] & (BESIEGED | GIVEN_UP | BURNT) != 0).count();
+    assert_eq!(worn(&live), 0);
+
+    // people died in a street, and the undead who did it are long gone
+    let t = &map.towns[0];
+    let (p, now) = ((t.x + 9.0, t.y - 4.0), real.tick as i32);
+    let mark = |what, x: f32, days: i32| Mark { t: now + days * 288, what, x, y: p.1, b: -1, room: 0, who: -1, n: 3 };
+    let mut row: Vec<Mark> = (0..6).map(|k| mark(What::Died, p.0 + 2.0 * k as f32, 0)).collect();
+    let mut live = new();
+    live.take(made(&real, 60, &row));
+    let here = drawn(&mut live, p, 12.0);
+    assert!(here[0].len() >= 6 && here[0].iter().all(|a| dist(*a, p) < 25.0), "{here:?}");
+    assert!(drawn(&mut live, (p.0 + 200.0, p.1), 12.0)[0].is_empty());
+    // rain and people who came back take some of it away, but not all
+    row.extend([mark(What::Storm, 0.0, 5), mark(What::CameBack, p.0, 9)]);
+    row.sort_by_key(|m| m.t);
+    let mut live = new();
+    live.take(made(&real, 60, &row));
+    let after = drawn(&mut live, p, 12.0);
+    assert!(!after[0].is_empty() && after[0].len() <= here[0].len(), "{here:?} {after:?}");
+}
+
+#[test]
+fn a_yard_goes_wild_only_when_the_last_of_the_house_is_gone() {
+    let d = Dir::new("yard");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::new(&map));
+    let mut real = (*at(&mut h, 3)).clone();
+    let of = |b: i32| (0..map.homes.len()).filter(|&k| map.homes[k] == b).map(|k| k as i32).collect::<Vec<_>>();
+    let b = (0..map.houses.len() as i32).find(|&b| of(b).len() == 2).unwrap();
+    real.houses[b as usize * 4 + 1] = 0;
+    let v = &map.houses[b as usize];
+    let mark = |what, who: i32| Mark { t: real.tick as i32, what, x: v.x, y: v.y, b, room: 0, who, n: 1 };
+    let wild = |row: &[Mark]| {
+        let mut live = Live::new(map.clone(), land.clone());
+        live.take(made(&real, 30, row));
+        live.states()[b as usize * 4] & GIVEN_UP != 0
+    };
+    // (the log tells twice of who dies of a bite)
+    let one = [mark(What::Lost, of(b)[0]), mark(What::Turned, of(b)[0])];
+    assert!(!wild(&one));
+    assert!(wild(&[one[0], one[1], mark(What::Lost, of(b)[1])]));
+}
+
+#[test]
+fn all_that_is_drawn_comes_from_something_that_happened_near() {
+    let d = Dir::new("causes");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let mut live = Live::new(map.clone(), Arc::new(Land::new(&map)));
+    let now = at(&mut h, TICKS);
+    live.take(now.clone());
+    let row = now.marks.since(0);
+    assert!(!tally(&now.marks).contains_key(&What::Burnt), "the engine knows no fire");
+    // (what of it is about a building may lie all around that)
+    let near = |p: (f32, f32)| {
+        row.iter().any(|m| {
+            let about = usize::try_from(m.b).ok().map(|b| &map.houses[b]);
+            let r = about.map_or(24.0, |v| 24.0 + v.w.max(v.d));
+            dist((m.x, m.y), p) < r || about.is_some_and(|v| dist((v.x, v.y), p) < r)
+        })
+    };
+    let cars: Vec<_> = (0..now.cars.x.len()).map(|k| (now.cars.x[k], now.cars.y[k])).collect();
+    let gone = |k: usize| now.people.s[k] & (state::DEAD | state::GONE) != 0;
+    let (mut all, mut wild) = (0, 0);
+    for (b, v) in map.houses.iter().enumerate() {
+        let [marks, weeds, things] = drawn(&mut live, (v.x, v.y), 14.0);
+        all += marks.len();
+        assert!(marks.len() <= 2600 + weeds.len() && weeds.len() <= 1500);
+        for p in things {
+            assert!(near(p) || cars.iter().any(|c| dist(*c, p) < 12.0), "a thing at {p:?}");
+        }
+        if weeds.is_empty() {
+            assert!(marks.iter().all(|p| near(*p)), "about building {b}");
+        }
+        // a yard goes wild only if nobody of those who lived there is left, and nobody else is in it
+        if live.states()[b * 4] & GIVEN_UP != 0 {
+            wild += 1;
+            let lived: Vec<_> = (0..map.homes.len()).filter(|&k| map.homes[k] == b as i32).collect();
+            assert!(!lived.is_empty() && lived.iter().all(|&k| gone(k)) && now.houses[b * 4 + 1] == 0, "{b}");
+        }
+    }
+    assert!(all > 20, "{all}");
+    println!("{all} marks, {wild} yards gone wild, {} events", row.len());
+}
+
+#[test]
+fn the_staged_street_changes_by_what_is_told_and_gives_the_run_back() {
+    let d = Dir::new("street-scene");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::new(&map));
+    let real = at(&mut h, 40);
+    let mut live = Live::new(map.clone(), land.clone());
+    live.take(real.clone());
+    let was = live.states();
+    let mut ends = vec![];
+    for which in 0..STREETS.len() {
+        let s = street::scene(&map, &land, &real, which).expect("a street in every county");
+        let from = s.steps[0].at;
+        assert!(s.steps.len() >= 5 && s.steps.iter().all(|s| s.at == from), "seen from one place");
+        assert!(s.steps.windows(2).all(|w| w[1].snap.tick >= w[0].snap.tick));
+        let mut play = Play::begin(s, &mut live);
+        let mut n = 0.0;
+        while play.next(&mut live) {
+            n += 60.0;
+            live.frame(eye(from.0, from.1, 8.0, 1000.0 * which as f32 + n));
+        }
+        live.frame(eye(from.0, from.1, 8.0, 1000.0 * which as f32 + n + 60.0));
+        let [marks, weeds, _] = drawn(&mut live, from, 8.0);
+        let bits = |b: u8| live.states().chunks(4).filter(|s| s[0] & b != 0).count();
+        ends.push((marks.len(), weeds.len(), bits(BURNT)));
+        play.end(&mut live, Some(real.clone()));
+        assert_eq!(live.states(), was);
+    }
+    let (lost, held) = (ends[0], ends[1]);
+    assert!(lost.0 > held.0 && lost.1 > 50 && held.1 == 0 && lost.2 == 1 && held.2 == 0 && held.0 > 0, "{ends:?}");
 }

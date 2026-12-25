@@ -5,11 +5,69 @@ An experiment between Phase 3E and Phase 4: the same Rust runs, watched as detai
 | | |
 |---|---|
 | 1 · The look and the zoom ([PR 38](https://github.com/pres1017/zombieSimulator/pull/38), merged) | One convincing town and neighborhood tied to the county view, day and night, touching and following a survivor |
-| **2 · Interiors** (this one) | The engine's own rooms in every building, following somebody from room to street to room, and seven staged scenes |
-| 3 · The outbreak in the environment | Lasting traces of what happened in a place, and its way from ordinary life through collapse to recovery |
+| 2 · Interiors ([PR 40](https://github.com/pres1017/zombieSimulator/pull/40), merged) | The engine's own rooms in every building, following somebody from room to street to room, and seven staged scenes |
+| **3 · The outbreak in the environment** (this one) | Lasting traces of what happened in a place, and its way from ordinary life through collapse to recovery |
 | 4 · Performance | Benchmark mode, population limits, integration, final report |
 
 Work stops after each until it has been reviewed. Nothing here replaces the 3E app: the prototype is an app of its own (`zomSim look`, version 0.3.N) and installs beside it.
+
+## What the outbreak leaves behind
+
+**A place keeps what happened to it.** Blood, broken glass, trodden ground, cars left with a door open, roadblocks and yards nobody mows come from events of the run at that place and stay after the undead have moved on. Two runs with the same people and streets look alike on the first evening and are told apart at a glance three weeks later.
+
+![The hospital corner and a church on day 21 of a contained and of a severe outbreak](phase-3f/same-place.jpg)
+
+East Navarro, seed 1, day 21, nothing staged; only the light was set to 17:00. The church was a shelter in both runs. In the severe one 328 people died in and around it. In the contained one it was scrubbed, and the stains show where. The cars in the street are those that people came in and never drove home; they stand where the prototype parks a building's vehicles, which is not a traffic jam that the engine recorded.
+
+![A roadblock that was overrun, an emptied store and the hospital with its roof off](phase-3f/marks.jpg)
+
+**Menu, "What was left behind".** Buttons for the places of your run where most happened, and one staged street in two endings, seen from one place: an ordinary evening, the first night, the flight, the collapse, weeks later; and the same street when its people held it. The arrows on the card go from one moment to the next, so the comparison takes seconds. The card says that it is staged.
+
+![The staged street: an ordinary evening, lost, and held](phase-3f/street.jpg)
+
+### What is an event, what is guessed, what is staged
+
+| One sees | Because the run says | Made up for the eye |
+|---|---|---|
+| Blood on ground and floors, darker with age | Somebody was bitten, scratched or killed there, or died of a bite there; in which room | Shape, size, direction |
+| Trails and footprints that lead away | Somebody dead got up there; out of a building, once nobody undead is left in it | Which way they lead |
+| Dark spatter, casings | Undead were put down; shots were fired, and how many | Exact spots |
+| Glass, a dirtied and trodden wall, hand marks | The building was broken into, or a crowd stood at it, and how many | Which window |
+| Cars across the lane, a door open, bags beside them | People left that car there; a wreck was a crash | Door, luggage |
+| Barriers and cones, thrown over with blood about them | A roadblock stood there, and was overrun | Its exact line across the road |
+| Sandbags | The Guard stood there | |
+| Carts, groceries and paper before a shop | It was emptied or raided | Where they lie |
+| A sign and cones; dropped suitcases | A shelter was opened there; it fell | Where they lie |
+| Weeds and a gray house | All who lived there are dead or gone, nobody is in it, and since when | How fast it grows: 16 days until it is as wild as it gets |
+| Chimney smoke | The engine says that people there keep a stove, and somebody is home | |
+| Pale stains, bodies gone, trash bags, a few panes missing | People came home, went back to work, or crews or the Guard cleared the town, after it happened | That they scrubbed and took the dead away: **an inference**, the engine does not record it |
+| Blood that has faded | A storm crossed the county since | How much one storm takes |
+| Red dots from far away | One for each who died, where they died | |
+| **A house on fire, a burnt house** | **Nothing: in the staged street alone.** The engine has no fire | All of it |
+
+Time alone does nothing. A county in which nothing happened shows no mark after a hundred days, and that is a test. The other tests: every mark has an event near it, marks are the same after closing and opening a run, a scrubbed place keeps a stain, a yard goes wild only when the last of its people is gone, and a staged street gives the run back untouched. The last test but one came from a mistake: the engine's log tells twice of whoever dies of a bite, and one overgrown yard in twelve still had somebody of the family alive.
+
+### What it costs
+
+Measured on a desktop at the end of 21 severe days in East Navarro (14,473 marks). **Not yet measured on the phone.**
+
+| | |
+|---|---|
+| Working out one frame | 0.16 to 0.51 ms with the marks, 0.15 to 0.22 ms without, by zoom |
+| Memory | 1.6 MB; 0.3 MB in the contained run. It grows with what happens, not with time |
+| Drawn at once | At most 2,600 marks, 1,500 weeds and 420 puffs of smoke; farther out some of each place are left out, always the same ones |
+| A town seen for the first time | Spread over some frames, the longest 10 ms (at first it was one of 156 ms) |
+| Saves and results | Unchanged: marks are read from the log that is there anyway. Same digests as before |
+
+### For Phase 3G: what the marks show that the engine does not have
+
+- **No fire,** so none is shown outside the staged street.
+- **Bodies are not taken away by anybody.** The prototype clears them where life has gone on. Burial, or their being left, would be a story of its own.
+- **Some kills have no place.** The log says that undead were put down in the open and not where, so nothing is drawn.
+- **Damage has no degree.** A building is broken into or not, and repaired at once. Doors, fences and single windows are not known.
+- **Cars left on the road do not block it,** and the street before a full shelter fills without anybody being held up.
+- **Things people carry** are known as supplies and never dropped, so the luggage is invented.
+- **No ordinary day before the outbreak** in a run. Only the staged street has one.
 
 ## Interiors
 
@@ -179,25 +237,7 @@ What the undead see in the engine: people out of doors within 35 m by day and 12
 
 ### Films
 
-`godot/proto/tools/film.sh DIR` makes seventeen MP4s from the running app and a manifest with seed, ticks, pace and commit. On GitHub the workflow `films` makes them when `godot/proto/films-wanted.txt` changes, or by hand once the workflow is on the default branch. Every frame is 1/30 s of play after the last, however long it took to draw, and no frame is made up between two. So they show the app's true timing at 30 frames a second, and say nothing about how fast the app is. "Fastest" in them is 45 ticks a second, which is what the phone reached. The five films of speeds show one crowd of the undead from the same moment, 3 s before it sets out. In the film of vehicles a line says where the camera changes cars. Films 14 to 17 are of interiors; the last is of the staged scenes and says so throughout.
-
-### For the third pull request: the outbreak in the environment
-
-Written down now, not built. Each should follow from what the run holds about the place, grow by steps, and stay where it happened:
-
-| What one sees | What it would follow from |
-|---|---|
-| Cars left askew, doors open, some run into each other | Cars left behind and crashes (there already as vehicles, upright and whole) |
-| Blood where somebody was bitten or fell, trails to where they went | Bites, deaths and those who turned, by place and age |
-| Dropped bags, shoes, suitcases | Flights, departures of households, deaths on the way |
-| Broken storefronts, doors off their hinges | Breached buildings (windows are drawn broken already) |
-| Damaged fences, trampled yards | Crowds at a building for hours |
-| Barricades, boards, blocked streets | Boarded homes, shelters and roadblocks |
-| Litter and debris | Days since services stopped, looted stores |
-| Smoke and fire | Fires, if the engine has them by then; else none |
-| Overgrown lawns and lots | Weeks without anybody living there |
-| Signs, painted messages, empty drives | Evacuations and shelters |
-| Casings, piles of bodies, burnt patches | Fights with many dead in one place |
+`godot/proto/tools/film.sh DIR` makes twenty MP4s from the running app and a manifest with seed, ticks, pace and commit. On GitHub the workflow `films` makes them when `godot/proto/films-wanted.txt` changes, or by hand once the workflow is on the default branch. Every frame is 1/30 s of play after the last, however long it took to draw, and no frame is made up between two. So they show the app's true timing at 30 frames a second, and say nothing about how fast the app is. "Fastest" in them is 45 ticks a second, which is what the phone reached. The five films of speeds show one crowd of the undead from the same moment, 3 s before it sets out. In the film of vehicles a line says where the camera changes cars. Films 14 to 17 are of interiors; 17 is of the staged scenes and says so throughout. Film 18 is the staged street, lost and held. Films 19 and 20 show the hospital's street from one place at five in the afternoon of nine days, in a severe and in a contained run; the manifest lists the cuts.
 
 ## Trying it
 
@@ -213,6 +253,7 @@ Written down now, not built. Each should follow from what the run holds about th
 | Below, left | Find someone, news |
 | Below, middle | Slower, play or pause, faster: 4×, 12×, 1 min/s, 5 min/s, 30 min/s, fastest |
 | Below, right | A quarter turn, to see what a house hides; back to the whole county |
+| ··· then What was left behind | The worst-hit places of your run, and one staged street, lost and held |
 | ··· then Explore interiors | Buildings to look into, and the staged scenes |
 | ··· then Developer | Frame times, Measure drawing, the size of the pixels |
 
@@ -222,7 +263,7 @@ Written down now, not built. Each should follow from what the run holds about th
 |---|---|---|
 | Everyone out of doors, what they do, bodies where they fell, who turned into whom | Where each building stands, its size and what it is (OpenStreetMap), roads, lake | Faces, hair and clothes: drawn from age, sex and job, and kept after turning |
 | Cars, who drives them and whether they were left | | Walls, roofs, porches, fences, trees, fields, water towers, school buses, ambulances by the hospital |
-| Power, homes with people in them, breached and boarded buildings, undead at doors | | Steps between one tick and the next, when somebody sets out, and small movements of those who stay |
+| Power, homes with people in them, breached and boarded buildings, undead at doors, what happened where ([above](#what-is-an-event-what-is-guessed-what-is-staged)) | | Steps between one tick and the next, when somebody sets out, and small movements of those who stay |
 | | | A building's exact outline, where the map's would stand in a road or in another building |
 
 Nothing of it goes back to the engine. A run watched from the street, touched and followed ends with the same digest as one nobody looked at (`rust/sim-host/tests/proto.rs`, and the app's own checks, which also pass for the prototype).
@@ -309,7 +350,6 @@ The faint figures behind walls are one more draw call from close by.
 - **A car at rest in a lane** can have somebody walk through it, since ways go around walls and not around cars.
 - **Shops can face away from the main road,** and some have no room for a lot at all.
 - **Field edges are stepped,** and single plowed squares lie among houses.
-- **No smoke, fire, wrecks, blood on the ground or overgrowth.** That is the third.
 - **No ordinary day to watch before the outbreak.** The run begins on its first evening, as in 3E.
 
 ## If this look is the one

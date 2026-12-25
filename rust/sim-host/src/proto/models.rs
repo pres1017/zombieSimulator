@@ -256,7 +256,12 @@ pub fn thing(which: usize) -> Mesh {
         // a shopping cart: a basket of wire on four small wheels
         3 => {
             let wire = Look { opening: 25.0, mode: mode::CUT, ..plain(sf::PLAIN, [0.86, 0.88, 0.88]) };
-            for (p, q) in [((-0.5, -0.3), (0.5, -0.3)), ((0.5, -0.3), (0.5, 0.3)), ((0.5, 0.3), (-0.5, 0.3)), ((-0.5, 0.3), (-0.5, -0.3))] {
+            for (p, q) in [
+                ((-0.5, -0.3), (0.5, -0.3)),
+                ((0.5, -0.3), (0.5, 0.3)),
+                ((0.5, 0.3), (-0.5, 0.3)),
+                ((-0.5, 0.3), (-0.5, -0.3)),
+            ] {
                 f.wall(m, p, q, 0.45, 0.98, (1.0, 1.0), wire);
                 f.wall(m, q, p, 0.45, 0.98, (1.0, 1.0), wire);
             }

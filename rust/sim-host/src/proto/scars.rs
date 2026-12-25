@@ -7,7 +7,7 @@
 //! stain is left. Nothing here comes of the calendar alone: only yards grow over with time, and
 //! only those of homes that have lost everybody who lived there.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
@@ -73,6 +73,8 @@ pub const SHOWN_FROM: f32 = 0.35;
 const MOST: usize = 2600;
 const MOST_WEEDS: usize = 1500;
 const MOST_PUFFS: usize = 420;
+/// So many marks are made ready in one frame, or a few more.
+const AT_ONCE: i32 = 250;
 /// Ticks in a day.
 const DAY: f32 = 288.0;
 /// So long after everybody who lived there was lost a yard is as wild as it gets, days.
@@ -177,6 +179,9 @@ pub struct Scars {
     /// On fire (1) or burnt down (2).
     burnt: HashMap<u32, u16>,
     lost: Vec<(u32, P)>,
+    /// Who is no more or has left, and who died where the log says.
+    gone: HashSet<i32>,
+    fell: HashSet<i32>,
     pub drawn: Drawn,
 }
 
@@ -191,7 +196,10 @@ fn mix(a: Rgb, b: Rgb, k: f32) -> Rgb {
 
 /// A number for each mark that no other run or place has: what is made up about it follows from it.
 fn salt(m: &Mark) -> u32 {
-    (m.t as u32).wrapping_mul(2_654_435_761) ^ (m.who as u32).wrapping_mul(97) ^ m.x.to_bits() ^ m.y.to_bits().rotate_left(7)
+    (m.t as u32).wrapping_mul(2_654_435_761)
+        ^ (m.who as u32).wrapping_mul(97)
+        ^ m.x.to_bits()
+        ^ m.y.to_bits().rotate_left(7)
 }
 
 impl Scars {
@@ -219,6 +227,8 @@ impl Scars {
             broken: HashMap::new(),
             burnt: HashMap::new(),
             lost: vec![],
+            gone: HashSet::new(),
+            fell: HashSet::new(),
             drawn: Drawn::default(),
         }
     }
@@ -251,15 +261,17 @@ impl Scars {
     fn sort(&mut self, k: u32, m: Mark) {
         let b = u32::try_from(m.b).ok().filter(|b| (*b as usize) < self.map.houses.len());
         let lot = b.map(|b| self.land.lots[b as usize]);
-        // (whoever is lost is lost to where they lived)
-        if matches!(m.what, What::Died | What::Turned | What::Lost) {
+        // (whoever is lost is lost to where they lived, and once: the log tells of who died of a bite
+        // twice, as a death and as somebody who turned)
+        let once = |of: &mut HashSet<i32>| m.who < 0 || of.insert(m.who);
+        if matches!(m.what, What::Died | What::Turned | What::Lost) && once(&mut self.gone) {
             let home = usize::try_from(m.who).ok().and_then(|p| self.map.homes.get(p)).copied().unwrap_or(-1);
             if let Some(h) = usize::try_from(home).ok().and_then(|h| self.homes.get_mut(h)) {
                 h.lost += 1;
                 h.since = m.t;
             }
         }
-        if matches!(m.what, What::Died | What::Turned) {
+        if matches!(m.what, What::Died | What::Turned) && once(&mut self.fell) {
             self.lost.push((k, (m.x, m.y)));
         }
         let at = lot.map_or((m.x, m.y), |l| (l.x, l.y));
@@ -276,7 +288,8 @@ impl Scars {
                 }
             }
             What::Cleared => {
-                let near = self.map.towns.iter().map(|t| (dist((t.x, t.y), (m.x, m.y)), t.r)).filter(|t| t.0 < t.1 + 300.0);
+                let near =
+                    self.map.towns.iter().map(|t| (dist((t.x, t.y), (m.x, m.y)), t.r)).filter(|t| t.0 < t.1 + 300.0);
                 let r = near.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(150.0, |t| t.1);
                 self.wide.push(Clean { of: k, t: m.t, at: (m.x, m.y), r });
             }
@@ -327,7 +340,9 @@ impl Scars {
             c.scars.iter().any(|s| s.t > t && matches!(s.kind, Kind::Blood | Kind::Ichor) && dist(s.at, p) < 14.0)
                 || c.new.iter().any(|(_, m)| m.t > t && dist((m.x, m.y), p) < 14.0)
         };
-        !(i - 1..=i + 1).flat_map(|i| (j - 1..=j + 1).map(move |j| (i, j))).any(|k| self.cells.get(&k).is_some_and(fights))
+        !(i - 1..=i + 1)
+            .flat_map(|i| (j - 1..=j + 1).map(move |j| (i, j)))
+            .any(|k| self.cells.get(&k).is_some_and(fights))
     }
 
     /// What shows from outside of how a building has fared, for the shader; and how many of its windows
@@ -401,7 +416,16 @@ impl Scars {
                 Some(l) => {
                     let p = l.outward((0.0, -l.d / 2.0 - 2.2));
                     let a = l.angle - PI / 2.0 + 0.5 * (dice(id, 4) - 0.5);
-                    scars.push(Scar { of: k, t: m.t, kind: Kind::Blood, pic: pic::FEET, at: p, angle: a, size: 3.8, left: m.b });
+                    scars.push(Scar {
+                        of: k,
+                        t: m.t,
+                        kind: Kind::Blood,
+                        pic: pic::FEET,
+                        at: p,
+                        angle: a,
+                        size: 3.8,
+                        left: m.b,
+                    });
                 }
             },
             What::Fought => {
@@ -427,7 +451,8 @@ impl Scars {
                 }
                 // where they stood and pushed the ground is torn up, all along the walls
                 let size = 3.8;
-                let sides = [(l.w, -l.d / 2.0, 0.0), (l.d, l.w / 2.0, 1.0), (l.w, l.d / 2.0, 0.0), (l.d, -l.w / 2.0, 1.0)];
+                let sides =
+                    [(l.w, -l.d / 2.0, 0.0), (l.d, l.w / 2.0, 1.0), (l.w, l.d / 2.0, 0.0), (l.d, -l.w / 2.0, 1.0)];
                 for (s, (long, away, up)) in sides.into_iter().enumerate() {
                     let share = (n / 14.0).min(1.0) * if s == 0 { 1.0 } else { 0.6 };
                     let many = (long / 3.2).ceil().min(9.0) as u32;
@@ -498,7 +523,12 @@ impl Scars {
                 let Some(l) = lot else { return };
                 let front = -l.d / 2.0;
                 if m.what == What::Shelter {
-                    for (what, a, b) in [(thing::SIGN, 2.6, 2.2), (thing::CONE, -2.0, 4.6), (thing::CONE, 0.0, 5.2), (thing::CONE, 2.0, 5.6)] {
+                    for (what, a, b) in [
+                        (thing::SIGN, 2.6, 2.2),
+                        (thing::CONE, -2.0, 4.6),
+                        (thing::CONE, 0.0, 5.2),
+                        (thing::CONE, 2.0, 5.6),
+                    ] {
                         let at = l.outward((a, front - b));
                         c.props.push(Prop { of: k, t: m.t, what, at, angle: l.angle, col: [1.0; 3], post: false });
                     }
@@ -507,7 +537,12 @@ impl Scars {
                 for j in 0..8 {
                     let p = l.outward(((dice(id, 10 + j) - 0.5) * 9.0, front - 1.0 - 11.0 * dice(id, 20 + j)));
                     let (kind, what) = pick(
-                        &[(Kind::Blood, pic::DRAGGED), (Kind::Blood, pic::FEET), (Kind::Litter, pic::PAPER), (Kind::Blood, pic::POOL[1])],
+                        &[
+                            (Kind::Blood, pic::DRAGGED),
+                            (Kind::Blood, pic::FEET),
+                            (Kind::Litter, pic::PAPER),
+                            (Kind::Blood, pic::POOL[1]),
+                        ],
                         id,
                         30 + j,
                     );
@@ -516,7 +551,15 @@ impl Scars {
                 for j in 0..4 {
                     let p = l.outward(((dice(id, 50 + j) - 0.5) * 10.0, front - 2.0 - 9.0 * dice(id, 55 + j)));
                     let col = pick(&LUGGAGE, id, 65 + j);
-                    c.props.push(Prop { of: k, t: m.t, what: thing::SUITCASE, at: p, angle: round(60 + j), col, post: false });
+                    c.props.push(Prop {
+                        of: k,
+                        t: m.t,
+                        what: thing::SUITCASE,
+                        at: p,
+                        angle: round(60 + j),
+                        col,
+                        post: false,
+                    });
                 }
             }
             What::CameBack => {
@@ -525,7 +568,15 @@ impl Scars {
                 for j in 0..2 + (dice(id, 1) * 3.0) as u32 {
                     let p = l.outward((l.w * 0.32 + 0.75 * (j % 3) as f32, -l.d / 2.0 - 3.6 - 0.7 * (j / 3) as f32));
                     if self.land.house_at(p.0, p.1, 0.3).is_none() {
-                        c.props.push(Prop { of: k, t: m.t, what: thing::TRASH, at: p, angle: round(10 + j), col: [1.0; 3], post: false });
+                        c.props.push(Prop {
+                            of: k,
+                            t: m.t,
+                            what: thing::TRASH,
+                            at: p,
+                            angle: round(10 + j),
+                            col: [1.0; 3],
+                            post: false,
+                        });
                     }
                 }
             }
@@ -559,10 +610,16 @@ impl Scars {
         let keys: Vec<(i32, i32)> = (a.0..=b.0).flat_map(|i| (a.1..=b.1).map(move |j| (i, j))).collect();
         let mut out = std::mem::take(&mut self.drawn);
         let mut all: Vec<&Scar> = vec![];
+        // (a town seen for the first time takes a few frames)
+        let mut work = AT_ONCE;
         for k in &keys {
+            if work <= 0 {
+                break;
+            }
             if self.cells.get(k).is_some_and(|c| !c.new.is_empty()) {
                 let mut c = self.cells.remove(k).unwrap_or_default();
                 for (n, m) in std::mem::take(&mut c.new) {
+                    work -= if m.what == What::Breached { 12 } else { 1 };
                     self.make(&mut c, n, &m, live);
                 }
                 self.cells.insert(*k, c);
@@ -572,7 +629,9 @@ impl Scars {
         for c in keys.iter().filter_map(|k| self.cells.get(k)) {
             all.extend(c.scars.iter().filter(|s| s.of < upto && e.sees(s.at.0, s.at.1, s.size)));
             for p in c.props.iter().filter(|p| p.of < upto && e.sees(p.at.0, p.at.1, 3.0)) {
-                if p.post && over || !p.post && p.what != thing::TRASH && self.tidied(p.at, upto).is_some_and(|c| c > p.t) {
+                if p.post && over
+                    || !p.post && p.what != thing::TRASH && self.tidied(p.at, upto).is_some_and(|c| c > p.t)
+                {
                     continue;
                 }
                 let fell = p.post && self.overrun.iter().any(|o| o.0 < upto && dist(o.1, p.at) < 60.0);
@@ -610,7 +669,9 @@ impl Scars {
         if tidied {
             match s.kind {
                 // what was scrubbed off is still to be seen, if one knows where
-                Kind::Blood if pic <= 2 => (pic, there) = (pic::STAIN, 0.42),
+                Kind::Blood | Kind::Ichor if pic <= 2 || pic::SPATTER.contains(&pic) => {
+                    (pic, there) = (pic::STAIN, if pic <= 2 { 0.85 } else { 0.7 });
+                }
                 Kind::Scorch => {}
                 _ => return,
             }
@@ -652,8 +713,13 @@ impl Scars {
                 if self.land.house_at(p.0, p.1, 0.3).is_some() {
                     continue;
                 }
-                let which = if small { pick(&[8.0, 9.0], id, 580 + j) } else { pick(&[13.0, 12.0, 12.0, 13.0, 14.0], id, 580 + j) };
-                let high = if small { 2.0 + 2.4 * wild * dice(id, 620 + j) } else { 3.0 + 3.6 * wild * dice(id, 620 + j) };
+                let which = if small {
+                    pick(&[8.0, 9.0], id, 580 + j)
+                } else {
+                    pick(&[13.0, 12.0, 12.0, 13.0, 14.0], id, 580 + j)
+                };
+                let high =
+                    if small { 2.0 + 2.4 * wild * dice(id, 620 + j) } else { 3.0 + 3.6 * wild * dice(id, 620 + j) };
                 let turn = f32::from(u8::from(dice(id, 660 + j) < 0.5));
                 #[rustfmt::skip]
                 out.weeds.extend_from_slice(&[
@@ -666,7 +732,17 @@ impl Scars {
                     put_decal(&mut out.decals, pic::TRODDEN, p, 0.0, turn, 5.5, c, 0.55 * wild, 0.0);
                 }
                 if j % 5 == 0 {
-                    put_decal(&mut out.decals, pic::LEAVES, p, 0.0, dice(id, 740 + j) * TAU, 3.4, [1.0; 3], 0.9 * wild, 0.0);
+                    put_decal(
+                        &mut out.decals,
+                        pic::LEAVES,
+                        p,
+                        0.0,
+                        dice(id, 740 + j) * TAU,
+                        3.4,
+                        [1.0; 3],
+                        0.9 * wild,
+                        0.0,
+                    );
                 }
             }
         }
@@ -676,7 +752,8 @@ impl Scars {
             let n = ((l.w * l.d / 9.0) as u32).clamp(12, 48);
             for j in 0..n {
                 let p = l.outward(((dice(id, 800 + j) - 0.5) * l.w, (dice(id, 840 + j) - 0.5) * l.d));
-                let y = if j % 3 == 0 { 0.8 + 1.4 * dice(id, 880 + j) } else { high * (0.55 + 0.4 * dice(id, 880 + j)) };
+                let y =
+                    if j % 3 == 0 { 0.8 + 1.4 * dice(id, 880 + j) } else { high * (0.55 + 0.4 * dice(id, 880 + j)) };
                 put_puff(&mut out.puffs, p, y, 1.0, dice(id, 920 + j), 1.0, 2.8 + 2.4 * dice(id, 960 + j));
             }
         }
@@ -684,7 +761,15 @@ impl Scars {
             let strong = if burning { 1.0 } else { 0.32 };
             for j in 0..if burning { 34 } else { 8 } {
                 let p = l.outward(((dice(id, 1000 + j) - 0.5) * l.w * 0.7, (dice(id, 1040 + j) - 0.5) * l.d * 0.7));
-                put_puff(&mut out.puffs, p, high * 0.8, 2.0, j as f32 / 34.0 + 0.01, strong, 3.4 + 2.6 * dice(id, 1080 + j));
+                put_puff(
+                    &mut out.puffs,
+                    p,
+                    high * 0.8,
+                    2.0,
+                    j as f32 / 34.0 + 0.01,
+                    strong,
+                    3.4 + 2.6 * dice(id, 1080 + j),
+                );
             }
         }
         // in the country people with a stove are found by its smoke: so says the engine
@@ -715,14 +800,34 @@ impl Scars {
     }
 
     /// About a car that stands where it was left: a door open, and what its people did not carry on with.
-    pub fn about_car(out: &mut Drawn, id: u32, model: usize, at: P, angle: f32, paint: Rgb, wrecked: bool, close: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn about_car(
+        out: &mut Drawn,
+        id: u32,
+        model: usize,
+        at: P,
+        angle: f32,
+        paint: Rgb,
+        wrecked: bool,
+        close: bool,
+    ) {
         let (s, c) = angle.sin_cos();
         let by = |a: f32, b: f32| (at.0 + a * c - b * s, at.1 + a * s + b * c);
         let (long, wide) = super::models::SIZE[model.min(4)];
         if wrecked {
             put_decal(&mut out.decals, pic::SKID, by(-long * 0.9, 0.0), 0.0, angle, 5.0, [0.10; 3], 0.8, 0.0);
             put_decal(&mut out.decals, pic::GLASS, by(long * 0.55, 0.3), 0.0, angle, 2.6, [1.0; 3], 1.0, 0.0);
-            put_decal(&mut out.decals, pic::POOL[1], by(long * 0.35, 0.0), 0.0, angle, 2.4, [0.07, 0.07, 0.09], 0.8, 0.0);
+            put_decal(
+                &mut out.decals,
+                pic::POOL[1],
+                by(long * 0.35, 0.0),
+                0.0,
+                angle,
+                2.4,
+                [0.07, 0.07, 0.09],
+                0.8,
+                0.0,
+            );
         }
         if !close || model == 3 {
             return;
@@ -740,7 +845,17 @@ impl Scars {
         }
         if dice(id, 81) < 0.45 {
             let what = if dice(id, 82) < 0.5 { pic::GROCERIES } else { pic::PAPER };
-            put_decal(&mut out.decals, what, by(0.2, side * (wide / 2.0 + 1.6)), 0.0, dice(id, 83) * TAU, 1.9, [1.0; 3], 1.0, 0.0);
+            put_decal(
+                &mut out.decals,
+                what,
+                by(0.2, side * (wide / 2.0 + 1.6)),
+                0.0,
+                dice(id, 83) * TAU,
+                1.9,
+                [1.0; 3],
+                1.0,
+                0.0,
+            );
         }
     }
 
@@ -804,7 +919,11 @@ impl Scars {
             let mut at = spot;
             if m.what == What::Rose {
                 // towards the way out of the room
-                let door = s.doors.iter().filter(|d| s.rooms.get(d.from).is_some_and(|x| x.name == r.name)).map(|d| p.lot.outward(d.at));
+                let door = s
+                    .doors
+                    .iter()
+                    .filter(|d| s.rooms.get(d.from).is_some_and(|x| x.name == r.name))
+                    .map(|d| p.lot.outward(d.at));
                 if let Some(d) = door.min_by(|a, b| dist(*a, spot).total_cmp(&dist(*b, spot))) {
                     angle = (d.1 - spot.1).atan2(d.0 - spot.0);
                 }
@@ -823,7 +942,8 @@ impl Scars {
         let far = |b: &u32| dist((self.land.lots[*b as usize].x, self.land.lots[*b as usize].y), p);
         let near = self.map.houses_in(p.0 - 45.0, p.1 - 45.0, 90.0).into_iter();
         let near = near.filter(|b| !matches!(self.map.houses[*b as usize].kind, 0..=3 | 22..=24) && far(b) < 45.0);
-        near.min_by(|a, b| far(a).total_cmp(&far(b))).map_or("", |b| building_kind(i64::from(self.map.houses[b as usize].kind)))
+        near.min_by(|a, b| far(a).total_cmp(&far(b)))
+            .map_or("", |b| building_kind(i64::from(self.map.houses[b as usize].kind)))
     }
 
     /// The places where most happened, worst first and apart from each other: where, how many were lost
@@ -854,7 +974,8 @@ impl Scars {
     }
 }
 
-const LUGGAGE: [Rgb; 5] = [[0.48, 0.20, 0.16], [0.20, 0.28, 0.42], [0.42, 0.34, 0.22], [0.24, 0.36, 0.28], [0.22, 0.21, 0.24]];
+const LUGGAGE: [Rgb; 5] =
+    [[0.48, 0.20, 0.16], [0.20, 0.28, 0.42], [0.42, 0.34, 0.22], [0.24, 0.36, 0.28], [0.22, 0.21, 0.24]];
 
 /// The color of blood `age` ticks old: red, then dark, then brown.
 fn blood(kind: Kind, age: i32) -> Rgb {

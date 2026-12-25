@@ -797,7 +797,16 @@ impl Live {
             }
             if left && e.ppm > 2.0 {
                 if let Some(s) = &mut self.scars {
-                    Scars::about_car(&mut s.drawn, id, model, at, angle, [c[0], c[1], c[2]], now.cars.s[k] == 5, e.ppm > 4.0);
+                    Scars::about_car(
+                        &mut s.drawn,
+                        id,
+                        model,
+                        at,
+                        angle,
+                        [c[0], c[1], c[2]],
+                        now.cars.s[k] == 5,
+                        e.ppm > 4.0,
+                    );
                 }
             }
             if let Some(m) = on_way.map(|i| &self.drives.all[i]).filter(|_| going && !chosen) {
@@ -1378,11 +1387,20 @@ impl Live {
         for (b, h) in now.houses.as_chunks::<4>().0.iter().enumerate() {
             let how = glow(now, b, self.map.houses[b].kind);
             let (worn, hurt) = self.scars().wear(b, h, now.tick as i32);
-            let bits =
-                h[0] & (house::POWER | house::BREACHED | house::GENERATOR) | worn | if h[0] & DARK != 0 { 16 } else { 0 };
+            let bits = h[0] & (house::POWER | house::BREACHED | house::GENERATOR)
+                | worn
+                | if h[0] & DARK != 0 { 16 } else { 0 };
             // (of a house on fire nobody looks at the boards)
             let boards = now.boards.get(b).copied().unwrap_or(0);
-            let boards = if worn & BURNT != 0 { if self.scars().burns(b) { 255 } else { 0 } } else { boards };
+            let boards = if worn & BURNT != 0 {
+                if self.scars().burns(b) {
+                    255
+                } else {
+                    0
+                }
+            } else {
+                boards
+            };
             out.extend([bits, (how * 255.0) as u8, hurt, boards]);
         }
         out

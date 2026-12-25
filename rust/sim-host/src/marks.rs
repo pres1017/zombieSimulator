@@ -130,7 +130,9 @@ fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Vec<Ma
     let num = |k: &str| e.says[k].as_f64();
     let b = num("bld").map_or(-1, |b| b as i32);
     let at = num("x").zip(num("y")).map(|p| (p.0 as f32, p.1 as f32));
-    let Some((x, y)) = at.or_else(|| place(usize::try_from(b).ok()?)).or(["storm", "all_clear"].contains(&e.kind.as_str()).then_some((0.0, 0.0)))
+    let Some((x, y)) = at
+        .or_else(|| place(usize::try_from(b).ok()?))
+        .or(["storm", "all_clear"].contains(&e.kind.as_str()).then_some((0.0, 0.0)))
     else {
         // (roadblocks have a list of places, and of a kill in the open the log does not say where)
         for p in e.says["posts"].as_array().into_iter().flatten() {

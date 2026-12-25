@@ -119,7 +119,7 @@ func _indoors() -> void:
 	main.hud.back()
 	var tick := main.sim.tick()
 	var names := main.sim.stage_scenes()
-	hold("seven staged scenes", names.size() == 7, names.size())
+	hold("seven staged scenes and one street twice", names.size() == 7 + main.sim.stage_streets(), names.size())
 	var played := 0
 	for k in names.size():
 		m.play_scene(k)
@@ -133,11 +133,23 @@ func _indoors() -> void:
 	m.end_scene()
 	# again from a scene that stands open, on the same floor: its people are in there again
 	m.play_scene(0)
+	await frames(8)
 	await until(func() -> bool: return not t.is_opening() and t.counts[0] > 0, 10.0)
 	var inside: int = t.counts[0]
 	m.play_scene(0)
 	await frames(8)
 	hold("played again, its people are there again", inside > 0 and t.counts[0] == inside, [inside, t.counts[0]])
+	# the street that was lost: at its end marks and weeds are drawn, and one can go back and forth
+	m.play_scene(7)
+	while m._staged.step + 1 < m._staged.steps:
+		m.step_scene(1)
+		await frames(2)
+	await frames(3)
+	var ends: int = m._staged.step
+	hold("a lost street keeps its marks", t.marked[0] > 0 and t.marked[1] > 0, t.marked)
+	m.step_scene(-1)
+	await frames(2)
+	hold("one step back", m._staged.step == ends - 1, m._staged.step)
 	m.end_scene()
 	await until(func() -> bool: return t.opened < 0, 10.0)
 	hold("each plays to its end or has no building here", played > 0 and m._staged.is_empty(), played)

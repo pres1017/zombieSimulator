@@ -197,7 +197,7 @@ func _show_staged() -> void:
 	elif _staged.step == 0:
 		# (from one place for all of it: a street and the houses along it)
 		var room := get_viewport().get_visible_rect().size
-		rig.go(_staged.at, clampf(maxf(room.x / 74.0, room.y / 105.0) * _staged.close, 5.0, 16.0))
+		rig.go(_staged.at, clampf(maxf(room.y / 105.0, minf(room.x / 74.0, room.y / 58.0)) * _staged.close, 5.0, 16.0))
 
 
 ## To the step before or after, at once.

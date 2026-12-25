@@ -322,7 +322,10 @@ impl SimHost {
     fn stage_worst(&self, most: i64) -> VarArray {
         let Some(s) = &self.stage else { return VarArray::new() };
         let all = s.live.scars().worst(most.clamp(0, 20) as usize).into_iter();
-        all.map(|(p, a, b)| varray![Vector2::new(p.0, -p.1), a as i64, b as i64, s.live.scars().landmark(p)].to_variant()).collect()
+        all.map(|(p, a, b)| {
+            varray![Vector2::new(p.0, -p.1), a as i64, b as i64, s.live.scars().landmark(p)].to_variant()
+        })
+        .collect()
     }
 
     /// Bytes that the marks take.
@@ -453,7 +456,9 @@ impl SimHost {
     fn stage_play(&mut self, which: i64) -> VarDictionary {
         self.stage_end();
         let Some(s) = &mut self.stage else { return VarDictionary::new() };
-        let (Ok(which), Some(now)) = (usize::try_from(which), s.live.now().cloned()) else { return VarDictionary::new() };
+        let (Ok(which), Some(now)) = (usize::try_from(which), s.live.now().cloned()) else {
+            return VarDictionary::new();
+        };
         let made = match which.checked_sub(staged::SCENES.len()) {
             None => staged::scene(&s.map, &s.land, &now, which),
             Some(k) => street::scene(&s.map, &s.land, &now, k),

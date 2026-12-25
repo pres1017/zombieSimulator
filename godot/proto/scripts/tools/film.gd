@@ -10,6 +10,7 @@ const FPS := 30
 ## Ticks a second: as the app's paces, and for Fastest what the Pixel 7a was measured to reach.
 const FASTEST := 45.0
 const INDOORS := ["severe", 1]
+const DAYS := [1, 2, 3, 4, 6, 8, 11, 14, 21]
 
 ## Name: what is at the middle, m on the screen's height, pace, seconds, what else happens.
 ## The first four and the last are of one crowd from one moment on: 47 of the undead who set out
@@ -35,7 +36,12 @@ const FILMS := {
 	"14-follow-indoors": {of = INDOORS, at = 324, look = "t0", ppm = 18.0, pace = 2, lasts = 30, follow = 0, who = 6632, portrait = true},
 	"15-county-to-room": {of = INDOORS, at = 330, look = "t0", ppm = 18.0, pace = 1, lasts = 30, zoom = true, follow = 0, who = 6632, portrait = true},
 	"16-hospital": {of = ["severe", 7], at = 61, look = "t0", ppm = 13.0, pace = 2, lasts = 45, building = 3207, floor = 0},
-	"17-staged-scenes": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 600, staged = true, portrait = true},
+	"17-staged-scenes": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 600, staged = [0, 6], portrait = true},
+	# (what an outbreak leaves behind. One staged street, lost and held; then the hospital of Kerens from
+	# one place at five in the afternoon, day after day of two real runs, the hours between left out)
+	"18-one-street": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 300, staged = [7, 8]},
+	"19-hospital-severe": {of = INDOORS, at = 252, look = "t0", ppm = 9.0, pace = 1, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
+	"20-hospital-contained": {of = ["contained", 1], at = 252, look = "t0", ppm = 9.0, pace = 1, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
 }
 
 var _dir := ""
@@ -50,6 +56,8 @@ var _car_at := Vector2.INF
 var _still := 0
 var _car_tick := -1
 var _parked := {}
+## Which of the film's days is shown.
+var _day := 0
 ## Seconds that the label still tells of a cut to another vehicle.
 var _cut := 0.0
 
@@ -145,6 +153,12 @@ func _film(name_: String, f: Dictionary) -> void:
 		await until(func() -> bool:
 			main._stale = true
 			return not (main.world as Town).is_opening(), 60.0)
+	if f.has("fixed"):
+		# (the lot and the street before it, not its roof)
+		rig.go(main._where(3, f.fixed), f.ppm, true)
+		await frames(3)
+		rig.go(rig.at_pixel(get_viewport().get_visible_rect().size * Vector2(0.72, 0.33)), f.close, true)
+		await _there()
 	if f.has("among"):
 		who = f.among
 		main.sim.stage_choose(1, who)
@@ -160,8 +174,8 @@ func _film(name_: String, f: Dictionary) -> void:
 	else:
 		await frames(20)
 	await _there()
-	if f.get("staged", false):
-		(main as TownMain).play_scene(0)
+	if f.has("staged"):
+		(main as TownMain).play_scene(f.staged[0])
 		_say()
 	elif not _on:
 		_play()
@@ -183,7 +197,7 @@ func _film(name_: String, f: Dictionary) -> void:
 	var of: Array = f.get("of", ["catastrophic", 7587])
 	told.scenario = of[0]
 	told.seed = of[1]
-	if f.get("staged", false):
+	if f.has("staged"):
 		told.staged = "Made-up scenes in buildings of this county; nothing in them happened in the run."
 	var began := Time.get_ticks_msec()
 	var most := 0
@@ -194,14 +208,24 @@ func _film(name_: String, f: Dictionary) -> void:
 			var far: float = log(main.rig.widest())
 			rig.go(main._where(f.follow, who) if who >= 0 else rig.position, exp(lerpf(log(f.ppm), far, smoothstep(0.05, 0.95, 1.0 - absf(1.0 - 2.0 * t)))), true)
 		_cut -= 1.0 / FPS
+		if f.has("days") and n > 0 and n % int(seconds * FPS / f.days.size()) == 0 and _day + 1 < f.days.size():
+			# on to the same hour of another day; nothing of the days between is filmed
+			_day += 1
+			_on = false
+			await play_to(f.at + 288 * (int(f.days[_day]) - 1))
+			_goal = int(main.sim.tick())
+			_due = 0.0
+			await _there()
+			_play()
+			told.cuts = told.get("cuts", []) + [snappedf(float(n) / FPS, 0.1)]
 		if f.get("drives", false) and _ride():
 			_cut = 2.5
 			told.cuts = told.get("cuts", []) + [snappedf(float(n) / FPS, 0.1)]
 			rig.position = main._where(2, _car)
-		if f.get("staged", false) and not _next_scene():
+		if f.has("staged") and not _next_scene(f.staged[1]):
 			seconds = float(n) / FPS
 			told.seconds = snappedf(seconds, 0.1)
-			told.scenes = main.sim.stage_scenes()
+			told.scenes = main.sim.stage_scenes().slice(f.staged[0], f.staged[1] + 1)
 			break
 		if f.get("turning", false) and n % (int(seconds * FPS) / 8) == 12:
 			rig.turn()
@@ -212,7 +236,7 @@ func _film(name_: String, f: Dictionary) -> void:
 		most = maxi(most, (main.world as Town).counts[0] + (main.world as Town).counts[1])
 		await get_tree().process_frame
 	pipe.stdio.close()
-	var cut: bool = f.get("staged", false) and Main.arg("short") == "" and _next_scene()
+	var cut: bool = f.has("staged") and Main.arg("short") == "" and _next_scene(f.staged[1])
 	await until(func() -> bool: return not OS.is_process_running(pipe.pid), 120.0)
 	_on = false
 	main.playing = false
@@ -228,11 +252,11 @@ func _film(name_: String, f: Dictionary) -> void:
 	print("FILM ", name_, " ", told.first_tick, " to ", told.last_tick, ", ", told.offline_milliseconds_a_frame, " ms a frame")
 
 
-## Scene after scene, each held for a while at its end; false after the last.
-func _next_scene() -> bool:
+## Scene after scene up to the `last`, each held for a while at its end; false after the last.
+func _next_scene(last: int) -> bool:
 	var m := main as TownMain
 	if m._staged.is_empty() or (m._staged.step + 1 >= m._staged.steps and m._next < -0.5):
-		if m._scene + 1 >= main.sim.stage_scenes().size():
+		if m._scene >= last:
 			return false
 		m.play_scene(m._scene + 1)
 	return true

@@ -15,6 +15,9 @@ use crate::map::Map;
 use crate::marks::{Mark, Marks, What};
 use crate::snap::{Snap, DARK};
 
+/// The home it is about, the homes along the street, its middle and which way it runs.
+type Place = (u32, Vec<u32>, P, P);
+
 /// The two, as the menu names them.
 pub const STREETS: [&str; 2] = ["One street, lost", "The same street, held"];
 
@@ -37,8 +40,8 @@ struct Street<'a> {
 }
 
 /// A home on a town's street with others all about it.
-fn choose(map: &Map, land: &Land) -> Option<(u32, Vec<u32>, P, P)> {
-    let mut best: Option<(i32, (u32, Vec<u32>, P, P))> = None;
+fn choose(map: &Map, land: &Land) -> Option<Place> {
+    let mut best: Option<(i32, Place)> = None;
     for (b, h) in map.houses.iter().enumerate().filter(|(b, h)| h.kind == 0 && map.fits[*b].1 > 1) {
         if !(3..=200).contains(&land.dense(h.x, h.y)) {
             continue;
@@ -146,7 +149,8 @@ impl Street<'_> {
         for &b in &self.near {
             let k = b as usize * 4;
             let there = |f: &crate::snap::Figures| {
-                let in_it = f.at.iter().zip(&f.s).filter(|x| *x.0 == b as i32 && x.1 & (state::DEAD | state::GONE) == 0);
+                let in_it =
+                    f.at.iter().zip(&f.s).filter(|x| *x.0 == b as i32 && x.1 & (state::DEAD | state::GONE) == 0);
                 in_it.count().min(255) as u8
             };
             (self.now.houses[k + 1], self.now.houses[k + 2]) = (there(&self.now.people), there(&self.now.undead));
@@ -244,7 +248,8 @@ pub fn scene(map: &Map, land: &Land, real: &Snap, which: usize) -> Option<Scene>
         }
         // (those who fell on the third and fourth day)
         s.now.tick -= 2 * DAY;
-        for (k, (a, c)) in [(-20.0, 3.0), (11.0, -3.0), (24.0, 7.0), (-30.0, -6.0), (-4.0, 8.5)].into_iter().enumerate() {
+        for (k, (a, c)) in [(-20.0, 3.0), (11.0, -3.0), (24.0, 7.0), (-30.0, -6.0), (-4.0, 8.5)].into_iter().enumerate()
+        {
             s.mark(What::Fought, s.at(a, c), -1, -1, 3);
             if folk.len() > 10 + k {
                 s.dies(folk[10 + k], s.at(a + 3.0, c));
@@ -264,7 +269,9 @@ pub fn scene(map: &Map, land: &Land, real: &Snap, which: usize) -> Option<Scene>
         s.mark(What::Storm, (0.0, 0.0), -1, -1, 1);
         s.undead(0, s.at(-13.0, 6.0), ROAM);
         s.undead(1, s.at(29.0, -6.5), ROAM);
-        let lost = |p: &u32| folk.iter().position(|q| q == p).is_some_and(|k| k == 0 || k == 7 || k == 8 || (10..15).contains(&k));
+        let lost = |p: &u32| {
+            folk.iter().position(|q| q == p).is_some_and(|k| k == 0 || k == 7 || k == 8 || (10..15).contains(&k))
+        };
         let one = family(map, b).into_iter().rev().find(|p| !lost(p))?;
         s.home(one);
         s.now.people.act[one as usize] = A_HIDE;
@@ -304,7 +311,11 @@ pub fn scene(map: &Map, land: &Land, real: &Snap, which: usize) -> Option<Scene>
         for (k, (a, c)) in [(-16.4, 2.0), (-15.8, -2.4)].into_iter().enumerate() {
             s.person(own(k + 1), s.at(a, c), A_FIGHT);
         }
-        s.show(21.4, 12.0, "The first week ends here too. Windows are boarded, the lights stay off, and the road is watched.");
+        s.show(
+            21.4,
+            12.0,
+            "The first week ends here too. Windows are boarded, the lights stay off, and the road is watched.",
+        );
 
         s.later(19);
         s.away(0..UNDEAD);
