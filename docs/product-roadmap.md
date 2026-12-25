@@ -1,12 +1,12 @@
 # zomSim · Product roadmap
 
-Updated 25 December 2026 · Current focus · 3F, visual world and mobile performance · Next review · Compare collapse and recovery on the same street, then watch a fight up close. Behavioral realism (3G) follows the prototype.
+Updated 25 December 2026 · Current focus · 3F, visual world and mobile performance · Next review · Compare collapse and recovery, then choose a close-up treatment before combat animation. Behavioral realism (3G) follows the prototype.
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
 ## How to use this plan
 
-At kickoff, copy the relevant row below into the implementation prompt, together with the handoff block in [Rust migration priorities](rust-migration-priorities.md). At review, record one observed example, any decision it changes and the next checkpoint. Keep proposed work here until it earns a place in a milestone brief. Track individual defects separately in the bug backlog.
+Use [the milestone workflow](../AGENTS.md) for iterative PRs, review handoffs and Preston’s decision points. At kickoff, copy the relevant row below into the implementation prompt, together with the handoff block in [Rust migration priorities](rust-migration-priorities.md). At review, record one observed example, any decision it changes and the next checkpoint. Keep proposed work here until it earns a place in a milestone brief. Track individual defects separately in the bug backlog.
 
 | Checkpoint | Question for review | Evidence to bring back |
 |---|---|---|
@@ -31,7 +31,9 @@ At kickoff, copy the relevant row below into the implementation prompt, together
 2. **Interiors.** Follow one person through a doorway, reveal the roof, identify who is separated by which door, then zoom back out with selection intact. Test connected rooms in small and large homes, a business and a hospital or similar complex building. Give rooms and exits stable identities. Separate simulation facts from decorative placement. Label staged encounters and record missing engine support.
 3. **The outbreak in the environment.** Revisit one block during ordinary activity, flight, collapse and recovery. Build up persistent evidence such as abandoned vehicles, broken entrances, blood, belongings and barricades where events support it. Show renewed activity alongside old damage. Distinguish an artistic inference from a recorded event. Never imply a fire or collision solely because the outbreak is severe.
 
-**Insert 3F.5 after the environment review and before part 4.** Keep the original four part numbers for continuity with the prototype reports.
+**Close-up experiment · Preston chooses the treatment.** After the environment review, compare the current view, coarser pixels alone, restrained model and lighting changes alone, and both together. Preserve middle and far views and sharp UI. Show matched stills and motion for a followed survivor, an interior and a night scene. Check diagonal movement, rotation, zoom transitions and whether people, undead and injuries remain distinguishable. Keep the alternatives reversible and report the cost. Wait for Preston’s choice before committing to a look or producing substantial combat assets.
+
+**3F.5 · Combat visualization** comes next, before part 4. Use one iterative PR for event capture, shooting, melee, timing and verification. Bring the footage below to Preston for player experience review before the final performance audit.
 
 **Part 4 · Mobile performance and prototype decision.** Deliver a playable APK, captures, repeatable workloads and a report in `docs/phase-3f-prototype.md`. Compare contained, peak and recovering runs. Include a dense fight at close zoom with combat effects enabled and disabled. Test roughly 5k, 10k, 25k and full Navarro where feasible. Identify synthetic loads and untested sizes. Recommend what to keep, change or discard before 3G and what Phase 4 can use.
 
