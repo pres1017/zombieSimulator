@@ -28,6 +28,8 @@ pub mod opening {
 }
 use opening as op;
 
+mod wings;
+
 pub const STOREY: f32 = 3.0;
 
 const SIDING: [u32; 12] = [
@@ -72,6 +74,10 @@ struct Site<'a> {
     /// Close enough for porches, vents and doors.
     detail: bool,
     canopy: Option<(f32, f32)>,
+    /// What is missing at its corners (`Land::cuts`): only in the refined treatment.
+    cut: Option<[(f32, f32); 4]>,
+    /// The dark along its foot ([`Mesh::band`]).
+    dark: Mesh,
 }
 
 /// How high the walls of a building are, m.
@@ -141,9 +147,10 @@ pub fn build(
     origin: (f32, f32),
     detail: bool,
     canopy: Option<(f32, f32)>,
-) {
+    cut: Option<[(f32, f32); 4]>,
+) -> Mesh {
     let f = Frame { x: lot.x - origin.0, y: lot.y - origin.1, angle: lot.angle, id: id as f32 };
-    let mut s = Site { m, f, id, w: lot.w.max(3.0), d: lot.d.max(3.0), detail, canopy };
+    let mut s = Site { m, f, id, w: lot.w.max(3.0), d: lot.d.max(3.0), detail, canopy, cut, dark: Mesh::default() };
     let tall = height(h, floors);
     match h.kind {
         0 | 2 | 3 => s.house(tall, floors, h.kind),
@@ -155,6 +162,7 @@ pub fn build(
         24 => s.dock(),
         _ => s.shop(tall, floors, h.kind),
     }
+    s.dark
 }
 
 impl Site<'_> {
@@ -334,7 +342,6 @@ impl Site<'_> {
             _ => plain(sf::SIDING, hex(pick(&SIDING, self.id, 2))),
         };
         let win = if self.dice(3) < 0.4 { op::SHUTTERS } else { op::SASH };
-        self.walls(h, f32::from(floors.max(1)), skin, [win, op::SASH, op::SASH, op::SASH], 3.0);
         let tin = old || kind == 2 && self.dice(4) < 0.5 || self.dice(4) < 0.10;
         let roof = if tin {
             plain(sf::SEAMED, hex(pick(&METAL, self.id, 5)))
@@ -344,7 +351,16 @@ impl Site<'_> {
         let short = self.w.min(self.d);
         let rise = short * (0.24 + 0.10 * self.dice(6));
         let hip = self.dice(7) < 0.28 && !old;
-        self.roof(h, rise, 0.5, roof, skin, hip);
+        let (n, windows) = (f32::from(floors.max(1)), [win, op::SASH, op::SASH, op::SASH]);
+        let rise = if let Some(cut) = self.cut {
+            let door = front_door(kind, self.w, self.id);
+            let slope = 0.27 + 0.13 * self.dice(6);
+            self.pitched_parts(&cut, h, n, skin, windows, 3.0, slope, roof, true, Some(door))
+        } else {
+            self.walls(h, n, skin, windows, 3.0);
+            self.roof(h, rise, 0.5, roof, skin, hip);
+            rise
+        };
         if !self.detail {
             return;
         }
@@ -470,8 +486,18 @@ impl Site<'_> {
             _ => plain(sf::BRICK, hex(0xb89478)),
         };
         let n = f32::from(floors.max(1));
-        self.walls(h, n, skin, [op::SASH; 4], 3.0);
-        if pitched(kind) {
+        let roof = plain(sf::SHINGLE, hex(pick(&ROOFS, self.id, 5)));
+        match self.cut {
+            Some(cut) if pitched(kind) => {
+                self.pitched_parts(&cut, h, n, skin, [op::SASH; 4], 3.0, 0.22, roof, false, None);
+            }
+            Some(cut) => {
+                self.flat_parts(&cut, h, n, skin, [op::SASH; 4], 3.0);
+            }
+            None => self.walls(h, n, skin, [op::SASH; 4], 3.0),
+        }
+        if self.cut.is_some() {
+        } else if pitched(kind) {
             self.roof(
                 h,
                 (self.w.min(self.d) * 0.22).min(3.5),
@@ -543,8 +569,14 @@ impl Site<'_> {
         };
         let shopfront = matches!(kind, 4..=7 | 17 | 18);
         let front = if shopfront && n == 1.0 { op::SHOP } else { side };
-        self.walls(h, n, skin, [front, side, side, side], if kind == 10 { 4.0 } else { 3.4 });
-        self.flat_roof(h, skin);
+        let bay = if kind == 10 { 4.0 } else { 3.4 };
+        let (mid, broad) = if let Some(cut) = self.cut {
+            self.flat_parts(&cut, h, n, skin, [front, side, side, side], bay)
+        } else {
+            self.walls(h, n, skin, [front, side, side, side], bay);
+            self.flat_roof(h, skin);
+            (0.0, self.w)
+        };
         if !self.detail {
             return;
         }
@@ -609,8 +641,8 @@ impl Site<'_> {
             }
         }
         if let Some(s) = sign(kind) {
-            let wide = (self.w * 0.55).clamp(3.2, 7.0);
-            self.sign(s, 0.0, wide, h - wide / 4.0 + 0.45, 0.14);
+            let wide = (broad * 0.55).clamp(3.2, 7.0);
+            self.sign(s, mid, wide, h - wide / 4.0 + 0.45, 0.14);
         }
         if kind == 6 {
             let l = Look { opening: op::CROSS, mode: mode::CUT, ..plain(sf::PLAIN, [1.0; 3]) };
@@ -684,10 +716,16 @@ impl Site<'_> {
         } else {
             plain(sf::BRICK, hex(pick(&BRICKS, self.id, 2)))
         };
-        self.walls(h, 1.0, skin, [0.0, op::CHURCH, 0.0, op::CHURCH], 3.4);
         let rise = (self.w.min(self.d) * 0.42).min(6.0);
         let roof = plain(sf::SHINGLE, hex(pick(&ROOFS, self.id, 5)));
-        self.roof(h, rise, 0.5, roof, skin, false);
+        let windows = [0.0, op::CHURCH, 0.0, op::CHURCH];
+        let rise = if let Some(cut) = self.cut {
+            self.pitched_parts(&cut, h, 1.0, skin, windows, 3.4, 0.42, roof, false, None)
+        } else {
+            self.walls(h, 1.0, skin, windows, 3.4);
+            self.roof(h, rise, 0.5, roof, skin, false);
+            rise
+        };
         let b = -self.d / 2.0;
         // the steeple over the door
         let (t, wide) = (h + rise + 2.0, 3.0);
@@ -737,16 +775,14 @@ impl Site<'_> {
             _ => plain(sf::CORRUGATED, hex(pick(&METAL, self.id, 2))),
         };
         let win = if works { op::HIGH } else { 0.0 };
-        self.walls(h, 1.0, skin, [0.0, win, win, win], 5.0);
         let short = self.w.min(self.d);
-        self.roof(
-            h,
-            (short * if barn { 0.36 } else { 0.2 }).min(4.5),
-            0.3,
-            plain(sf::SEAMED, hex(pick(&METAL, self.id, 5))),
-            skin,
-            false,
-        );
+        let (slope, roof) = (if barn { 0.36 } else { 0.2 }, plain(sf::SEAMED, hex(pick(&METAL, self.id, 5))));
+        if let Some(cut) = self.cut {
+            self.pitched_parts(&cut, h, 1.0, skin, [0.0, win, win, win], 5.0, slope, roof, false, None);
+        } else {
+            self.walls(h, 1.0, skin, [0.0, win, win, win], 5.0);
+            self.roof(h, (short * slope).min(4.5), 0.3, roof, skin, false);
+        }
         if works {
             let n = (self.w / 9.0).floor().max(1.0);
             for k in 0..n as i32 {

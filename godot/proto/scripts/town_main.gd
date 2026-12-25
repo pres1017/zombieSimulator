@@ -49,7 +49,22 @@ func make_world() -> World:
 
 ## Shows another of the four treatments (Town.TREATMENTS).
 func treat(which: int) -> void:
+	var other := (which ^ Town.treatment) & 2 != 0
 	Town.treatment = which
+	if other and world != null:
+		# another town over the same run: its buildings, trees and people are made anew
+		var was := world as Town
+		var now := make_world() as Town
+		now.quality = was.quality
+		remove_child(was)
+		was.queue_free()
+		world = now
+		add_child(world)
+		move_child(world, rig.get_index())
+		now.rig = rig as TownRig
+		_names.world = world
+		now.open(was.opened, was.floor_)
+	_told = -1
 	_stale = true
 
 

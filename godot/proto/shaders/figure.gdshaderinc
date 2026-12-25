@@ -43,6 +43,10 @@ void vertex() {
 		p.y = max(p.y, foot.y + 0.03);
 		float k = who.x;
 		UV = (vec2(mod(k, 32.0), floor(k / 32.0)) + UV) / vec2(32.0, 56.0);
+		if (refined > 0.5) { // (no two are built alike)
+			float build_ = hash(vec2(COLOR.x * 3.1 + COLOR.z * 1.7, COLOR.y * 2.3 + COLOR.w + fract(size * 37.0)));
+			p.xz += across * q.x * size * (build_ - 0.5) * 0.20;
+		}
 		skin = dye(COLOR.x);
 		hair = dye(COLOR.y);
 		top = dye(COLOR.z);
@@ -55,6 +59,12 @@ void vertex() {
 			hair *= 0.8;
 		} else {
 			top = mix(vec3(dot(top, vec3(0.33))), top, 1.18) * 1.06;
+			if (refined > 0.5) { // cloth that has been washed: still theirs, only less loud
+				float g = dot(top, vec3(0.33));
+				top = mix(vec3(g), top, 0.66) * 0.93 + 0.02;
+				below = mix(vec3(dot(below, vec3(0.33))), below, 0.80);
+				skin = mix(vec3(dot(skin, vec3(0.33))), skin, 0.88) * 0.95;
+			}
 		}
 	}
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
@@ -96,6 +106,13 @@ void fragment() {
 		// (by night the moon on heads and shoulders, or they are lost against the ground)
 		vec3 l = ambient * (1.08 + 1.05 * night) + sun_color * 0.62 + min(lamp * 1.45, vec3(0.90, 0.82, 0.70))
 				+ vec3(0.20, 0.25, 0.36) * night * smoothstep(0.62, 0.95, s.r);
+		if (refined > 0.5) {
+			// out of reach of any lamp one sees that something moves there, and not what: a shape against
+			// the grass, with the moon on its head and shoulders
+			float unlit = night * (1.0 - smoothstep(0.03, 0.30, max(lamp.r, lamp.g)));
+			l = mix(l, l * 0.50 + vec3(0.12, 0.16, 0.24) * smoothstep(0.55, 0.92, s.r), unlit);
+			c = mix(c, vec3(dot(c, vec3(0.333))), unlit * 0.55);
+		}
 		ALBEDO = out_of_screen(c * l);
 	}
 }

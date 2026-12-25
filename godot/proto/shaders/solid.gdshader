@@ -58,6 +58,32 @@ float hands(vec2 on, float wall) {
 	return much;
 }
 
+// What years of weather do to a surface: nothing out there is of one color from end to end.
+vec3 worn(vec3 c, int kind, vec2 on) {
+	float broad = 0.55 * cloud(on * 0.23 + what.z * 3.7) + 0.45 * cloud(on * 0.9 + what.z * 1.3);
+	float close = texture(surfaces, vec3(on.yx * 0.085 + what.z * 0.11, 2.0)).g;
+	float v = (broad - 0.5) * 0.42 + (close - 0.80) * 0.7;
+	c *= 1.0 + 0.68 * v;
+	if (kind == 6 || kind == 7 || kind == 3) {
+		// roofs: patches that were mended, rust, and moss where it stays wet
+		vec2 patch_ = floor(on * vec2(0.42, 0.55) + what.z * 0.7);
+		c *= hash(patch_ + 3.7) > 0.93 ? 0.86 : 1.0;
+		vec3 other = kind == 6 ? vec3(0.27, 0.29, 0.19) : vec3(0.40, 0.27, 0.19);
+		c = mix(c, other, smoothstep(0.02, 0.20, v) * (kind == 6 ? 0.26 : 0.34));
+	} else if (kind == 11 || kind == 12) {
+		// what is paved: oil, tar in the cracks, and dust at its edges
+		c = mix(c, vec3(dot(c, vec3(0.333))) * vec3(1.05, 1.0, 0.92), 0.4);
+		c *= 1.0 - 0.20 * smoothstep(0.62, 0.80, cloud(on * 0.55 + 9.0));
+	} else if (abs(facing.y) < 0.5) {
+		// walls: rain runs down them, and they bleach from above
+		float run = texture(surfaces, vec3(on.x * 0.23 + what.z, 0.37 + on.y * 0.012, 2.0)).g;
+		c *= 1.0 - 0.22 * smoothstep(0.80, 0.70, run) * smoothstep(0.2, 2.2, at.y);
+		c = mix(c, c * vec3(0.78, 0.74, 0.66), smoothstep(0.95, 0.0, at.y) * 0.75);
+		c = mix(c, vec3(dot(c, vec3(0.333))), 0.12);
+	}
+	return c;
+}
+
 void fragment() {
 	if (vehicles && COLOR.a < grille(FRAGCOORD.xy)) {
 		discard;
@@ -65,6 +91,9 @@ void fragment() {
 	bool own = abs(what.z - opened.x) < 0.5 && what.z >= 0.0;
 	if (own && at.y > opened.y && 1.0 - opened.z < grille(FRAGCOORD.xy)) {
 		discard;
+	}
+	if (own && COLOR.a < 0.95 && opened.z > grille(FRAGCOORD.xy)) {
+		discard; // (a wall that stands within the rectangle its rooms are laid out over)
 	}
 	if (rooms && opened.z < grille(FRAGCOORD.xy)) {
 		discard;
@@ -81,6 +110,19 @@ void fragment() {
 	bool power = (bits & 5) != 0 && (bits & 16) == 0; // (and nobody there hides)
 	if (mode == 5) {
 		c = base * COLOR.rgb * paint.rgb;
+		if (refined > 0.5) {
+			// paint that has stood in the sun for years, with the road's dust along its foot
+			vec3 dull = mix(paint.rgb, vec3(dot(paint.rgb, vec3(0.333))), 0.26) * 0.90;
+			float spots = texture(surfaces, vec3(UV * 0.31 + paint.rg * 3.0, 9.0)).g;
+			c = base * COLOR.rgb * dull * (0.90 + 0.22 * spots);
+			c = mix(c, vec3(0.38, 0.33, 0.26), smoothstep(0.85, 0.25, at.y) * (0.28 + 0.3 * spots));
+		}
+	} else if (refined > 0.5 && !vehicles && !rooms) {
+		c = worn(c, int(what.x + 0.5), abs(facing.y) > 0.5 ? at.xz : vec2(dot(at.xz, vec2(facing.z, -facing.x)), at.y));
+	} else if (refined > 0.5 && rooms) {
+		// a roof is over it: less of the sky comes in, and years of feet and hands are on it
+		c = mix(c, vec3(dot(c, vec3(0.333))) * vec3(1.03, 1.0, 0.95), 0.20);
+		c *= (0.80 + 0.16 * cloud(at.xz * 0.8)) * (abs(facing.y) < 0.5 ? 0.90 : 1.0);
 	}
 	if (mode >= 1 && mode <= 3) {
 		vec2 cell = mode == 3 ? vec2(floor(UV2.x), 0.0) : (mode == 1 ? floor(UV2) : vec2(0.0));

@@ -4,6 +4,7 @@ render_mode unshaded, cull_disabled, depth_draw_never;
 stencil_mode read, write, compare_not_equal, 1;
 uniform vec2 fall = vec2(0.5, 0.3);
 uniform vec4 shade : source_color = vec4(0.03, 0.04, 0.09, 0.42);
+uniform float rows = 5.0; // of plants in the picture
 uniform sampler2D pic : filter_nearest_mipmap, repeat_disable;
 uniform bool figures = false;
 uniform float larger = 1.0;
@@ -22,7 +23,7 @@ void vertex() {
 		}
 	} else {
 		float k = INSTANCE_CUSTOM.x;
-		UV = (vec2(mod(k, 4.0), floor(k / 4.0)) + UV) / vec2(4.0, 5.0);
+		UV = (vec2(mod(k, 4.0), floor(k / 4.0)) + UV) / vec2(4.0, rows);
 	}
 	vec3 p = foot;
 	// (indoors a small one, on the floor they stand on)

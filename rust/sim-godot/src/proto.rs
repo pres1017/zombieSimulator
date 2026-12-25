@@ -139,10 +139,11 @@ fn key(i: i64, j: i64, near: bool) -> Key {
 impl SimHost {
     /// Make ready to show the county as a place. Whether it is.
     #[func]
-    fn stage_up(&mut self) -> bool {
-        if self.stage.is_none() {
+    fn stage_up(&mut self, refined: bool) -> bool {
+        if self.stage.as_ref().is_none_or(|s| s.land.refined != refined) {
+            self.stage = None;
             let Some(map) = self.scene.as_ref().map(|s| s.map().clone()) else { return false };
-            let land = Arc::new(Land::new(&map));
+            let land = Arc::new(Land::of(&map, refined));
             let mut live = Live::new(map.clone(), land.clone());
             live.dev = self.dev;
             if let Some(s) = self.scene.as_ref().and_then(|s| s.now()) {
@@ -210,7 +211,7 @@ impl SimHost {
         let Some(s) = &mut self.stage else { return VarDictionary::new() };
         let Some((k, c, ms)) = s.loader.take() else { return VarDictionary::new() };
         s.made = (s.made.0.max(ms), s.made.1 + ms, s.made.2 + 1);
-        let Chunk { x, y, ground, solid, wires, plants: p, lamps } = c;
+        let Chunk { x, y, ground, solid, dark, wires, plants: p, lamps } = c;
         s.live.lamps.insert(k, lamps);
         let mut d = vdict! {
             "i" => k.i, "j" => k.j, "near" => k.grain == Grain::Near, "at" => Vector3::new(x, 0.0, -y),
@@ -218,6 +219,7 @@ impl SimHost {
         };
         d.set("ground", &mesh(&ground).to_variant());
         d.set("solid", &mesh(&solid).to_variant());
+        d.set("dark", &mesh(&dark).to_variant());
         d.set("wires", &lines(&wires).to_variant());
         d.set("plants", &plants(&p).to_variant());
         d
@@ -262,6 +264,7 @@ impl SimHost {
         mut figures: Gd<MultiMesh>,
         mut lights: Gd<MultiMesh>,
         cars: Array<Gd<MultiMesh>>,
+        mut contacts: Gd<MultiMesh>,
     ) -> PackedInt32Array {
         let Some(s) = &mut self.stage else { return PackedInt32Array::new() };
         let (a, b) = (view.position, view.end());
@@ -283,6 +286,7 @@ impl SimHost {
         for (k, mut m) in cars.iter_shared().enumerate() {
             fill(&mut m, &mut s.live.cars[k], FLOATS);
         }
+        fill(&mut contacts, &mut s.live.contacts, FLOATS);
         let d = s.live.shown;
         [d.people, d.undead, d.bodies, d.cars, d.lights, d.left_out].iter().map(|&n| n as i32).collect()
     }
@@ -391,7 +395,7 @@ impl SimHost {
             return VarDictionary::new();
         }
         let t = std::time::Instant::now();
-        let m = inside::draw(&p, floor, &s.live.inside.state, behind);
+        let m = inside::draw(&p, floor, &s.live.inside.state, behind, s.land.refined);
         s.drew = t.elapsed().as_secs_f32() * 1e3;
         s.drawn = now;
         let mut d = vdict! {

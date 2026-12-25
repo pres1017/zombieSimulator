@@ -191,12 +191,13 @@ def cactus(seed):
     return p.done()
 
 
-alive = [oak(1, 54, 52, 92, 5.5), oak(2, 47, 58, 88, 5), oak(3, 58, 46, 96, 7), oak(4, 34, 52, 88, 3.6, r=(4, 7)),
-         cedar(5), cedar(6, 78, 26), oak(7, 34, 44, 90, 2.4, PINK, r=(4, 6)), bare(8),
-         bush(9), bush(10, 24, 26), bush(11, 28, 18, spots=(206, 96, 110)), bush(12, 38, 14),
-         tuft(13, STRAW), tuft(14, GREEN[1:], 20, 16, 60), tuft(15, GREEN[1:], 18, 18, 50, (84, 92, 190)), cactus(16),
-         rank(17), rank(18, seeds=.35), rank(19, 170, stalks=5), rank(20, 200, 56, 40, .1)]
-rows = [np.concatenate(alive[k:k + 4], 1) for k in range(0, len(alive), 4)]
-pic = np.concatenate(rows, 0)
-# color under the clear parts, so that a smaller copy does not go dark at the edges
-Image.fromarray((np.clip(pic, 0, 1) * 255).astype(np.uint8), "RGBA").save(os.path.join(HERE, "..", "plants.png"))
+if __name__ == "__main__":
+    alive = [oak(1, 54, 52, 92, 5.5), oak(2, 47, 58, 88, 5), oak(3, 58, 46, 96, 7), oak(4, 34, 52, 88, 3.6, r=(4, 7)),
+             cedar(5), cedar(6, 78, 26), oak(7, 34, 44, 90, 2.4, PINK, r=(4, 6)), bare(8),
+             bush(9), bush(10, 24, 26), bush(11, 28, 18, spots=(206, 96, 110)), bush(12, 38, 14),
+             tuft(13, STRAW), tuft(14, GREEN[1:], 20, 16, 60), tuft(15, GREEN[1:], 18, 18, 50, (84, 92, 190)), cactus(16),
+             rank(17), rank(18, seeds=.35), rank(19, 170, stalks=5), rank(20, 200, 56, 40, .1)]
+    rows = [np.concatenate(alive[k:k + 4], 1) for k in range(0, len(alive), 4)]
+    pic = np.concatenate(rows, 0)
+    # color under the clear parts, so that a smaller copy does not go dark at the edges
+    Image.fromarray((np.clip(pic, 0, 1) * 255).astype(np.uint8), "RGBA").save(os.path.join(HERE, "..", "plants.png"))

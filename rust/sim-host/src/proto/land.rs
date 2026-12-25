@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::chunk::WIDTH;
 use super::mesh::dice;
-use crate::map::{class, Class, Map};
+use crate::map::{class, Class, House, Map};
 
 pub mod cover {
     pub const PASTURE: u8 = 0;
@@ -52,6 +52,12 @@ pub struct Land {
     pub ny: usize,
     pub cover: Vec<u8>,
     pub lots: Vec<Lot>,
+    /// The refined treatment of the close-range experiment: buildings by their true outlines, and more
+    /// about them. Without it everything is as it was.
+    pub refined: bool,
+    /// What is missing from each building's rectangle at its corners, as `Outline::cut` but seen from its
+    /// front. Empty unless refined.
+    pub cuts: Vec<[P; 4]>,
     /// Where the towns' water towers stand.
     pub towers: Vec<(f32, f32)>,
     /// Buildings around, by the square of 64 m, from the southwest.
@@ -179,6 +185,10 @@ fn on_segment(p: (f32, f32), r: &[f32; 4]) -> (f32, f32) {
 
 impl Land {
     pub fn new(map: &Map) -> Land {
+        Land::of(map, false)
+    }
+
+    pub fn of(map: &Map, refined: bool) -> Land {
         let mut roads: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (k, (r, _)) in map.roads.iter().enumerate() {
             let l = (r[2] - r[0]).hypot(r[3] - r[1]);
@@ -204,13 +214,40 @@ impl Land {
         }
         let dense = count.iter().map(|&c| c.min(255) as u8).collect();
         let (nx, ny) = ((map.width / CELL).ceil() as usize, (map.height / CELL).ceil() as usize);
-        let mut l =
-            Land { nx, ny, cover: vec![], lots: vec![], towers: vec![], dense, dense_nx, roads, stand: HashMap::new() };
+        let mut l = Land {
+            nx,
+            ny,
+            cover: vec![],
+            lots: vec![],
+            refined,
+            cuts: vec![],
+            towers: vec![],
+            dense,
+            dense_nx,
+            roads,
+            stand: HashMap::new(),
+        };
         l.cover = (0..nx * ny)
             .map(|k| l.grows(map, ((k % nx) as f32 + 0.5) * CELL, ((k / nx) as f32 + 0.5) * CELL))
             .collect();
-        l.lots = map.houses.iter().map(|h| l.lot(map, h)).collect();
+        let it = |k: usize| match map.outlines[k] {
+            Some(o) if refined => House { x: o.x, y: o.y, w: o.w, d: o.d, angle: o.angle, ..map.houses[k] },
+            _ => map.houses[k],
+        };
+        l.lots = (0..map.houses.len()).map(|k| l.lot(map, &it(k))).collect();
         l.settle(map);
+        if refined {
+            let cut = |(k, lot): (usize, &Lot)| {
+                let Some(o) = map.outlines[k] else { return [(0.0, 0.0); 4] };
+                // (whoever was turned to the road has other corners at the front)
+                [0, 1, 2, 3].map(|j| {
+                    let (u, v) = o.cut[(j + usize::from(lot.turn)) % 4];
+                    let (u, v) = if lot.turn % 2 == 1 { (v, u) } else { (u, v) };
+                    (u.min(lot.w * 0.75), v.min(lot.d * 0.75))
+                })
+            };
+            l.cuts = l.lots.iter().enumerate().map(cut).collect();
+        }
         for (k, lot) in l.lots.iter().enumerate() {
             let (rx, ry) = (lot.reach((1.0, 0.0)) + ABOUT, lot.reach((0.0, 1.0)) + ABOUT);
             for i in ((lot.x - rx) / ROADS).floor() as i32..=((lot.x + rx) / ROADS).floor() as i32 {

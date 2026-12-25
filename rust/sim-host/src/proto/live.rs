@@ -191,6 +191,8 @@ pub struct Live {
     pub figures: Vec<f32>,
     pub cars: [Vec<f32>; 8],
     pub lights: Vec<f32>,
+    /// The dark under cars and feet: only in the refined treatment.
+    pub contacts: Vec<f32>,
     pub shown: Shown,
     /// What has been left on the ground. (Only taken out while it is being worked on.)
     scars: Option<Box<Scars>>,
@@ -229,6 +231,7 @@ impl Live {
             figures: vec![],
             cars: Default::default(),
             lights: vec![],
+            contacts: vec![],
             shown: Shown::default(),
             scars,
         }
@@ -464,10 +467,47 @@ impl Live {
         let n = g.stalls.len();
         let first = if n > 3 { (dice(id, 14) * n.min(12) as f32) as usize } else { 0 };
         let nose = if dice(id, 15) < 0.8 { 0.0 } else { PI };
-        (0..n).map(|j| g.stalls[(first + j) % n].at).find_map(|p| {
-            let angle = lot.angle + PI / 2.0 + nose + 0.05 * (dice(id, 16) - 0.5);
-            let at = lot.outward((p.0 + 0.2 * (dice(id, 19) - 0.5), p.1));
-            Some(Berth { at, angle, road: false }).filter(|b| self.room(b, model, id, s, all))
+        (0..n)
+            .map(|j| g.stalls[(first + j) % n].at)
+            .find_map(|p| {
+                let angle = lot.angle + PI / 2.0 + nose + 0.05 * (dice(id, 16) - 0.5);
+                let at = lot.outward((p.0 + 0.2 * (dice(id, 19) - 0.5), p.1));
+                Some(Berth { at, angle, road: false }).filter(|b| self.room(b, model, id, s, all))
+            })
+            .or_else(|| if self.land.refined { self.on_grass(b, id, model, s, all) } else { None })
+    }
+
+    /// Where every place is taken: on the lawn and wherever else there is room, as it came to a stop.
+    fn on_grass(&self, b: u32, id: u32, model: usize, s: &Snap, all: &[Berth]) -> Option<Berth> {
+        let lot = &self.land.lots[b as usize];
+        let (a, d) = (lot.w / 2.0, lot.d / 2.0);
+        (0..18u32).find_map(|t| {
+            let salt = 900 + t * 5;
+            let u = |k: u32| dice(id, salt + k);
+            // (most of them to the front and the sides, the first ones nearest)
+            let out = 3.6 + (5.0 + 1.5 * t as f32) * u(0);
+            let p = match u(1) {
+                r if r < 0.40 => ((u(2) - 0.5) * 2.0 * (a + 8.0), -d - out),
+                r if r < 0.65 => (-a - out, (u(2) - 0.5) * 2.0 * (d + 5.0)),
+                r if r < 0.90 => (a + out, (u(2) - 0.5) * 2.0 * (d + 5.0)),
+                _ => ((u(2) - 0.5) * 2.0 * a, d + out),
+            };
+            let at = lot.outward(p);
+            // more or less towards the building, as one drives up to it
+            let angle = lot.angle + (-p.1).atan2(-p.0) + 1.5 * (u(3) - 0.5) + if u(4) < 0.2 { PI } else { 0.0 };
+            let it = Berth { at, angle, road: false };
+            let (long, wide) = models::SIZE[model];
+            let body = Lot { x: at.0, y: at.1, w: long + 0.8, d: wide + 0.8, angle, ..*lot };
+            let free = self
+                .land
+                .stands_by(at.0, at.1, 6.0)
+                .into_iter()
+                .all(|j| deep(&body, &self.land.lots[j as usize]).is_none())
+                && self
+                    .land
+                    .road(&self.map, at.0, at.1, 20.0)
+                    .is_none_or(|r| r.2 > WIDTH[usize::from(self.map.roads[r.0 as usize].1.min(4))] / 2.0 + 2.2);
+            Some(it).filter(|b| free && self.room(b, model, id, s, all))
         })
     }
 
@@ -507,6 +547,20 @@ impl Live {
         out
     }
 
+    /// Whether a vehicle that stands now covers a place.
+    fn under_car(&self, p: P, slack: f32) -> bool {
+        let (i, j) = patch(p);
+        (i - 1..=i + 1).flat_map(|i| (j - 1..=j + 1).map(move |j| (i, j))).any(|c| {
+            self.stood.get(&c).into_iter().flatten().any(|&o| {
+                let Some(b) = self.berths[1].get(o as usize) else { return false };
+                let (s, c) = b.angle.sin_cos();
+                let (x, y) = (p.0 - b.at.0, p.1 - b.at.1);
+                let (long, wide) = models::SIZE[0];
+                (x * c + y * s).abs() < long / 2.0 + slack && (y * c - x * s).abs() < wide / 2.0 + slack
+            })
+        })
+    }
+
     /// Before a building's front door.
     fn door(&self, b: i32) -> Option<P> {
         let lot = self.land.lots.get(usize::try_from(b).ok()?)?;
@@ -531,7 +585,11 @@ impl Live {
 
     fn stand_new(&self, x: f32, y: f32, id: u32, salt: u32, loose: f32) -> (P, Option<f32>) {
         // (the last tries take a place among cars if there is no other)
-        let free = |t: u32, p: P| self.land.house_at(p.0, p.1, 0.45).is_none() && (t > 5 || !self.for_cars(p));
+        let free = |t: u32, p: P| {
+            self.land.house_at(p.0, p.1, 0.45).is_none()
+                && (t > 5 || !self.for_cars(p))
+                && !(self.land.refined && self.under_car(p, 0.35))
+        };
         let at = self.land.house_at(x, y, 1.0).or_else(|| self.map.house_at(x, y, 1.0));
         let mut last = ((x, y), None);
         for t in 0..8 {
@@ -568,6 +626,7 @@ impl Live {
         self.hits.clear();
         self.figures.clear();
         self.lights.clear();
+        self.contacts.clear();
         self.cars.iter_mut().for_each(Vec::clear);
         self.shown = Shown::default();
         let Some(now) = self.now.clone() else { return };
@@ -785,6 +844,8 @@ impl Live {
             let there = 1.0 - gone;
             let lit = if going && e.night > 0.15 || going && model == 4 { 1.0 } else { 0.0 };
             if there > 0.02 {
+                let (long, wide) = models::SIZE[model];
+                self.under(at, angle, (long * 1.16, wide * 1.42), 0.62 * there, e);
                 Live::put(
                     &mut self.cars[model],
                     at,
@@ -1297,7 +1358,50 @@ impl Live {
         if mark > 0.0 {
             self.portrait = Some((row * 8.0 + side, folk.size));
         }
+        // (dead, or crawling, or in bed)
+        let lies = (54.0..59.0).contains(&p) || p == 9.0;
+        if lies {
+            // (the picture of one who lies there has its middle half a meter beyond the place)
+            let up = 0.50 * folk.size;
+            let at = (at.0 - e.yaw.sin() * up, at.1 + e.yaw.cos() * up);
+            self.under(at, heading, (1.95 * folk.size, 0.95 * folk.size), 0.50 * (1.0 - gone), e);
+        } else {
+            self.under(at, e.yaw, (0.80 * folk.size, 0.58 * folk.size), 0.62 * (1.0 - gone), e);
+        }
         Live::put(&mut self.figures, at, 0.0, folk.size, c, [row * 8.0 + side, blood, mark, how]);
+    }
+
+    /// The ground is dark under whatever stands on it: `size` m along `angle` and across.
+    fn under(&mut self, at: P, angle: f32, size: P, how: f32, e: Eye) {
+        if !self.land.refined
+            || e.ppm < 4.0
+            || self.inside.plan.is_some() && self.land.house_at(at.0, at.1, 0.0).is_some()
+        {
+            return;
+        }
+        let (s, c) = angle.sin_cos();
+        self.contacts.extend_from_slice(&[
+            c * size.0,
+            0.0,
+            s * size.1,
+            at.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            -s * size.0,
+            0.0,
+            c * size.1,
+            -at.1,
+            f32::from(u8::from(size.0 > 3.0)),
+            1.0,
+            1.0,
+            how,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ]);
     }
 
     fn light(&mut self, at: P, r: f32, c: [f32; 3], how: f32) {
@@ -1349,7 +1453,7 @@ impl Live {
                 r.light[0] * k,
                 r.light[1] * k,
                 r.light[2] * k,
-                0.5,
+                if self.land.refined { 0.25 } else { 0.5 },
             ]);
         }
         let mut lit = vec![];
@@ -1363,7 +1467,9 @@ impl Live {
         let keep = (MOST_LAMPS as f32 / lit.len().max(1) as f32).min(1.0);
         for at in lit {
             if keep == 1.0 || dice((at.0 * 8.0) as u32 ^ ((at.1 * 8.0) as u32).rotate_left(16), 33) < keep {
-                self.light(at, 12.5 / keep.sqrt(), [1.0, 0.74, 0.40], 0.80 * e.night);
+                // (refined: each in a pool of its own, with dark between them)
+                let (r, how) = if self.land.refined { (10.0, 0.98) } else { (12.5, 0.80) };
+                self.light(at, r / keep.sqrt(), [1.0, 0.74, 0.40], how * e.night);
             }
         }
         let size = (e.x1 - e.x0).max(e.y1 - e.y0);

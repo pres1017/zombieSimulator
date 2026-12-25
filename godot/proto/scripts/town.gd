@@ -48,6 +48,7 @@ var _cars: Array[MultiMesh] = []
 ## What was left on the ground: lying flat, grown wild, smoke and flames, and things by number.
 var _decals: MultiMesh
 var _weeds: MultiMesh
+var _contacts: MultiMesh
 var _puffs: MultiMesh
 var _things: Array[MultiMesh] = []
 ## Decals, weeds, puffs, things, left out, still to be made ready: as last drawn.
@@ -124,7 +125,7 @@ func _all(name_: String, value: Variant) -> void:
 
 
 func _ready() -> void:
-	sim.stage_up()
+	sim.stage_up(refined())
 	var c := sim.county()
 	size = c.size
 	towns = c.towns
@@ -189,12 +190,13 @@ func _ready() -> void:
 	var glass := _array("res://proto/glass.png")
 	_state_rows = maxi(1, ceili(c.buildings / 256.0))
 	_states = ImageTexture.create_from_image(Image.create_empty(256, _state_rows, false, Image.FORMAT_RGBA8))
-	var plants := _picture("res://proto/plants.png")
-	var shades := _picture("res://proto/figures_shade.png")
+	var fine := "_fine" if refined() else ""
+	var plants := _picture("res://proto/plants%s.png" % fine)
+	var shades := _picture("res://proto/figures_shade%s.png" % fine)
 	_mat("plant").set_shader_parameter("pic", plants)
 	var figure := _mat("figure")
 	figure.set_shader_parameter("shades", shades)
-	figure.set_shader_parameter("parts", _picture("res://proto/figures_parts.png"))
+	figure.set_shader_parameter("parts", _picture("res://proto/figures_parts%s.png" % fine))
 	var colors := sim.stage_palette()
 	var pal := Image.create_empty(colors.size(), 1, false, Image.FORMAT_RGB8)
 	for k in colors.size():
@@ -216,6 +218,11 @@ func _ready() -> void:
 	var behind := _mat("behind")
 	for n: String in ["shades", "parts", "palette"]:
 		behind.set_shader_parameter(n, figure.get_shader_parameter(n))
+	_mat("contact")
+	_mat("contacts", "contact").set_shader_parameter("rounds", true)
+	_all("refined", 1.0 if refined() else 0.0)
+	for n: String in ["plant", "plant_shadow"]:
+		_mats[n].set_shader_parameter("rows", 8.0 if refined() else 5.0)
 	_all("surfaces", surfaces)
 	_all("openings", openings)
 	_all("glass", glass)
@@ -255,6 +262,9 @@ func _ready() -> void:
 	flat.size = Vector2.ONE
 	_decals = _movers_of(flat, _mats.mark, null)
 	_mats.mark.render_priority = -1
+	_contacts = _movers_of(flat, _mats.contacts, null)
+	for n: String in ["contact", "contacts"]:
+		_mats[n].render_priority = -1
 	_weeds = _movers_of(_upright(), _mats.plant, _mats.plant_shadow)
 	_puffs = _movers_of(_upright(), _mats.puff, null)
 	_mats.puff.render_priority = 1
@@ -326,6 +336,7 @@ func _put(d: Dictionary) -> void:
 	add.call(d.ground, _mats.solid, false)
 	add.call(d.solid, _mats.solid, false)
 	add.call(d.solid, _mats.shadow, true)
+	add.call(d.dark, _mats.contact, false)
 	if d.wires != null:
 		var n := MeshInstance3D.new()
 		n.mesh = d.wires
@@ -513,7 +524,7 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_rooms(yaw)
 
 	var r := rig.view().grow(26.0)
-	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars)
+	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars, _contacts)
 	marked = sim.stage_marks(_decals, _weeds, _puffs, _things)
 	var plain := ppm < 5.0
 	if plain != _plain:
@@ -545,7 +556,7 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_all("time", time)
 	_all("blink", 1.0 if fmod(time * 2.2, 1.0) < 0.5 else 0.0)
 	# (small and far away people are drawn a little larger than they are, or they are lost)
-	larger = clampf(1.0 + (18.0 - z) * 0.032, 1.12, 1.5)
+	larger = clampf(1.0 + (18.0 - z) * 0.032, 1.03 if refined() else 1.12, 1.5)
 	_all("larger", larger)
 	var lit := _night > 0.02 and z > 0.12
 	if lit:
@@ -558,7 +569,7 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 		if _was_lit: # (once more, without any: or the last night's lamps stay)
 			_lamps.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_was_lit = lit
-	get_tree().set_group("shadow", "visible", shadows and _sun_up > 0.05 and z > 0.5)
+	get_tree().set_group("shadow", "visible", shadows and (_sun_up > 0.05 or refined()) and z > 0.5)
 	_wire.albedo_color = Color(0.10, 0.10, 0.12, 0.55 * smoothstep(6.0, 16.0, z))
 	get_tree().set_group("wire", "visible", z > 6.5)
 	_view.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -603,5 +614,11 @@ func set_hour(h: float) -> void:
 	_all("ambient", a[2].lerp(b[2], t))
 	_all("night", _night)
 	_all("fall", _fall)
-	_all("shade", Color(0.03, 0.04, 0.09, 0.44 * _sun_up))
+	var deep := 0.44 * _sun_up
+	if refined() and _sun_up <= 0.05:
+		# the moon: long faint shadows, so that whatever moves in the dark moves twice
+		_fall = Vector2(0.95, 0.42)
+		deep = 0.26 * (1.0 - _sun_up / 0.05)
+		_all("fall", _fall)
+	_all("shade", Color(0.03, 0.04, 0.09, deep))
 	(_screen.material as ShaderMaterial).set_shader_parameter("night", _night)

@@ -5,6 +5,8 @@ uniform vec3 sun_dir = vec3(0.4, 0.8, 0.3);
 uniform vec3 sun_color = vec3(0.9, 0.85, 0.75);
 uniform vec3 ambient = vec3(0.45, 0.48, 0.55);
 uniform float night = 0.0;
+// the refined treatment of the close-range experiment (docs/phase-3f-close-look.md): 0 or 1
+uniform float refined = 0.0;
 // more of it on the map than on the street, or a county at night is nothing but black
 uniform float lift = 1.0;
 uniform sampler2D lamps : filter_linear, repeat_disable;
@@ -31,4 +33,12 @@ float hash(vec2 p) {
 	vec3 q = fract(vec3(p.xyx) * 0.1031);
 	q += dot(q, q.yzx + 33.33);
 	return fract((q.x + q.y) * q.z);
+}
+
+// Broad and without edges, 0 to 1.
+float cloud(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), f.x), f.y);
 }

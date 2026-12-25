@@ -142,6 +142,28 @@ impl Mesh {
         self.idx.extend(if away { [0, 2, 1, 0, 3, 2] } else { [0, 1, 2, 0, 2, 3] }.map(|j| at + j));
     }
 
+    /// A dark band on the ground along something that stands there, from `p` to `q` and out to the right of
+    /// that way: `how` dark at it, and nothing `out` m away. Bands about a block meet at its corners.
+    pub fn band(&mut self, f: &Frame, p: (f32, f32), q: (f32, f32), out: f32, h: f32, how: f32) {
+        let l = (q.0 - p.0).hypot(q.1 - p.1).max(1e-3);
+        let (u, v) = ((q.0 - p.0) / l, (q.1 - p.1) / l);
+        let c = [p, q, (q.0 + (v + u) * out, q.1 + (v - u) * out), (p.0 + (v - u) * out, p.1 - (u + v) * out)];
+        f.sheet(self, c, h, plain(surface::PLAIN, [0.0; 3]));
+        let n = self.col.len();
+        for (k, a) in [how, how, 0.0, 0.0].into_iter().enumerate() {
+            self.col[n - 4 + k][3] = a;
+        }
+    }
+
+    /// The same all round a block, and `under` dark beneath it.
+    pub fn footed(&mut self, f: &Frame, at: (f32, f32), size: (f32, f32), out: f32, h: f32, how: f32) {
+        let (a0, a1, b0, b1) = (at.0 - size.0 / 2.0, at.0 + size.0 / 2.0, at.1 - size.1 / 2.0, at.1 + size.1 / 2.0);
+        let c = [(a0, b0), (a1, b0), (a1, b1), (a0, b1)];
+        for k in 0..4 {
+            self.band(f, c[k], c[(k + 1) % 4], out, h, how);
+        }
+    }
+
     /// A vehicle nobody in the county drives, standing for good at `f`: painted `paint`, its lights out.
     pub fn stand(&mut self, o: &Mesh, f: &Frame, paint: Rgb) {
         let k = self.pos.len() as i32;
