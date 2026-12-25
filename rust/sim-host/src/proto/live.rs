@@ -862,6 +862,7 @@ impl Live {
         let close = e.ppm >= FIGURES_FROM;
         let gone = if undead { 0 } else { state::GONE };
         let away = state::DEAD | gone;
+        let upto = self.known(now);
         let b = self.beat;
         // (someone got up again: what lies there is not them)
         let mut walks_on: Vec<bool> = vec![];
@@ -917,7 +918,7 @@ impl Live {
                 }
                 if lies && close {
                     let (at, _) = self.stand(x, y, who, 11, 6.0);
-                    if e.sees(at.0, at.1, 3.0) && !self.scars.as_ref().is_some_and(|s| s.buried(at)) {
+                    if e.sees(at.0, at.1, 3.0) && !self.scars.as_ref().is_some_and(|s| s.taken(now, undead, id, at, upto)) {
                         self.shown.bodies += 1;
                         let p = pick(&pose::CORPSE, who, 43);
                         self.figure(kind, now, id, at, dice(who, 44) * TAU, p, 0.0, e);
@@ -1147,8 +1148,15 @@ impl Live {
                 None => m.left.is_none() && m.aim.is_none_or(|a| a.2 != b),
             })
         };
-        inside.frame(now, prev, fresh, self.beat, dt, &coming);
+        let home = inside.plan.as_ref().map_or((0.0, 0.0), |p| (p.lot.x, p.lot.y));
+        let taken = |kind: Kind, id: u32| {
+            self.scars.as_ref().is_some_and(|s| s.taken(now, kind == Kind::Undead, id, home, usize::MAX))
+        };
+        inside.frame(now, prev, fresh, self.beat, dt, &coming, &taken);
         for v in inside.seen() {
+            if v.taken {
+                continue;
+            }
             let undead = v.kind == Kind::Undead;
             let f = if undead { &now.undead } else { &now.people };
             let k = v.id as usize;

@@ -294,7 +294,7 @@ impl SimHost {
     }
 
     /// What the outbreak has left on the ground in the view of the last `stage_draw`. Gives back how many
-    /// of each were drawn, and how many left out.
+    /// of each were drawn, how many left out, and how many are yet to be made ready.
     #[func]
     fn stage_marks(
         &mut self,
@@ -307,7 +307,7 @@ impl SimHost {
         let d = &mut s.live.scars_mut().drawn;
         let mut n = [&d.decals, &d.weeds, &d.puffs].map(|v| (v.len() / FLOATS) as i32).to_vec();
         n.push(d.things.iter().map(|v| (v.len() / FLOATS) as i32).sum());
-        n.push(d.left_out as i32);
+        n.extend([d.left_out as i32, d.waiting as i32]);
         fill(&mut decals, &mut d.decals, FLOATS);
         fill(&mut weeds, &mut d.weeds, FLOATS);
         fill(&mut puffs, &mut d.puffs, FLOATS);

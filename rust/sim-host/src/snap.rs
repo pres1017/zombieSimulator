@@ -82,6 +82,8 @@ pub struct Snap {
     pub undead: Figures,
     /// Whom each of the undead was, or -1.
     pub was: Vec<i32>,
+    /// The tick each of them was put down in; [`i32::MIN`]: it was not, or nobody knows any more when.
+    pub fell: Vec<i32>,
     pub cars: Cars,
     /// Four bytes a building: how it is (`record::house`, [`DARK`]), the living, the undead in it, the
     /// undead at its doors (255: that many or more).
@@ -101,6 +103,11 @@ impl Snap {
     /// One of the undead is no more: where they were put down is where they lie.
     fn lies(&mut self, run: &Run, z: usize) {
         let s = &run.sim().Z;
+        self.fell.resize(self.fell.len().max(z + 1), i32::MIN);
+        if self.fell[z] == i32::MIN {
+            // (the tick just worked out, as the log and the past have it)
+            self.fell[z] = (run.sim().tick - 1) as i32;
+        }
         self.undead.put(&Figure {
             who: z as i32,
             at: s.b.data[z].max(-1),
@@ -170,6 +177,13 @@ impl Eyes {
     /// What happened before one began to look, from the past that was kept.
     pub fn recall(&mut self, past: View, run: &Run) -> Result<(), SaveError> {
         self.noter.recall(past, run)?;
+        // (those who lay there already)
+        self.now.fell.fill(i32::MIN);
+        for (z, t) in past.undead_fell()? {
+            if let Some(f) = self.now.fell.get_mut(z as usize) {
+                *f = t as i32;
+            }
+        }
         self.now.marks.clone_from(&self.noter.marks);
         Ok(())
     }
@@ -271,6 +285,7 @@ impl Eyes {
         c.people.copy(&n.people);
         c.undead.copy(&n.undead);
         c.was.clone_from(&n.was);
+        c.fell.clone_from(&n.fell);
         c.cars.x.clone_from(&n.cars.x);
         c.cars.y.clone_from(&n.cars.y);
         c.cars.s.clone_from(&n.cars.s);

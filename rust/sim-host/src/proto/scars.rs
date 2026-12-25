@@ -69,11 +69,15 @@ pub const BURNT: u8 = 128;
 const CELL: f32 = 48.0;
 /// From so many pixels to the meter on the ground shows them.
 pub const SHOWN_FROM: f32 = 0.35;
-/// The most drawn at once.
+/// The most drawn at once: of what lies about, with long grass and leaves, and with what is in rooms.
 const MOST: usize = 2600;
-const MOST_WEEDS: usize = 1500;
-const MOST_PUFFS: usize = 420;
-/// So many marks are made ready in one frame, or a few more.
+const MOST_GRASS: usize = 3000;
+pub const MOST_DECALS: usize = 3200;
+/// Of each kind of thing.
+pub const MOST_THINGS: usize = 400;
+pub const MOST_WEEDS: usize = 1500;
+pub const MOST_PUFFS: usize = 420;
+/// So much work goes into making marks ready in one frame: a building broken into is 12, all else 1.
 const AT_ONCE: i32 = 250;
 /// Ticks in a day.
 const DAY: f32 = 288.0;
@@ -158,6 +162,8 @@ pub struct Drawn {
     pub puffs: Vec<f32>,
     pub things: [Vec<f32>; thing::ALL],
     pub left_out: usize,
+    /// Marks in view that are yet to be made ready, in the frames that follow.
+    pub waiting: usize,
 }
 
 pub struct Scars {
@@ -179,8 +185,8 @@ pub struct Scars {
     /// On fire (1) or burnt down (2).
     burnt: HashMap<u32, u16>,
     lost: Vec<(u32, P)>,
-    /// Who is no more or has left, and who died where the log says.
-    gone: HashSet<i32>,
+    /// Who is no more or has left, and since when; and who died where the log says.
+    gone: HashMap<i32, i32>,
     fell: HashSet<i32>,
     pub drawn: Drawn,
 }
@@ -227,7 +233,7 @@ impl Scars {
             broken: HashMap::new(),
             burnt: HashMap::new(),
             lost: vec![],
-            gone: HashSet::new(),
+            gone: HashMap::new(),
             fell: HashSet::new(),
             drawn: Drawn::default(),
         }
@@ -263,15 +269,16 @@ impl Scars {
         let lot = b.map(|b| self.land.lots[b as usize]);
         // (whoever is lost is lost to where they lived, and once: the log tells of who died of a bite
         // twice, as a death and as somebody who turned)
-        let once = |of: &mut HashSet<i32>| m.who < 0 || of.insert(m.who);
-        if matches!(m.what, What::Died | What::Turned | What::Lost) && once(&mut self.gone) {
+        let first = m.who < 0 || !self.gone.contains_key(&m.who);
+        if matches!(m.what, What::Died | What::Turned | What::Lost) && first {
+            self.gone.insert(m.who, m.t);
             let home = usize::try_from(m.who).ok().and_then(|p| self.map.homes.get(p)).copied().unwrap_or(-1);
             if let Some(h) = usize::try_from(home).ok().and_then(|h| self.homes.get_mut(h)) {
                 h.lost += 1;
                 h.since = m.t;
             }
         }
-        if matches!(m.what, What::Died | What::Turned) && once(&mut self.fell) {
+        if matches!(m.what, What::Died | What::Turned) && (m.who < 0 || self.fell.insert(m.who)) {
             self.lost.push((k, (m.x, m.y)));
         }
         let at = lot.map_or((m.x, m.y), |l| (l.x, l.y));
@@ -331,18 +338,13 @@ impl Scars {
         near.filter(|c| c.of < upto && dist(c.at, p) < c.r).map(|c| c.t).max()
     }
 
-    /// Whether the dead who lay there have been taken away: somebody has tidied up, and since then
-    /// nothing has happened there.
-    pub fn buried(&self, p: P) -> bool {
-        let Some(t) = self.tidied(p, u32::MAX) else { return false };
-        let (i, j) = cell(p);
-        let fights = |c: &Cell| {
-            c.scars.iter().any(|s| s.t > t && matches!(s.kind, Kind::Blood | Kind::Ichor) && dist(s.at, p) < 14.0)
-                || c.new.iter().any(|(_, m)| m.t > t && dist((m.x, m.y), p) < 14.0)
-        };
-        !(i - 1..=i + 1)
-            .flat_map(|i| (j - 1..=j + 1).map(move |j| (i, j)))
-            .any(|k| self.cells.get(&k).is_some_and(fights))
+    /// Whether one of the dead has been taken away from where they lay: somebody has tidied up there
+    /// since they died. What happens there afterwards brings nobody back. The same out of doors and in
+    /// (a building is tidied as a whole).
+    pub fn taken(&self, now: &Snap, undead: bool, id: u32, p: P, upto: usize) -> bool {
+        let died = if undead { now.fell.get(id as usize) } else { self.gone.get(&(id as i32)) };
+        // (if nobody knows any more when, it was before all that is known)
+        self.tidied(p, upto as u32).is_some_and(|c| c > died.copied().unwrap_or(i32::MIN))
     }
 
     /// What shows from outside of how a building has fared, for the shader; and how many of its windows
@@ -600,7 +602,7 @@ impl Scars {
         self.drawn.weeds.clear();
         self.drawn.puffs.clear();
         self.drawn.things.iter_mut().for_each(Vec::clear);
-        self.drawn.left_out = 0;
+        (self.drawn.left_out, self.drawn.waiting) = (0, 0);
         if e.ppm < SHOWN_FROM {
             return;
         }
@@ -618,13 +620,18 @@ impl Scars {
             }
             if self.cells.get(k).is_some_and(|c| !c.new.is_empty()) {
                 let mut c = self.cells.remove(k).unwrap_or_default();
-                for (n, m) in std::mem::take(&mut c.new) {
-                    work -= if m.what == What::Breached { 12 } else { 1 };
+                let mut now = 0;
+                while now < c.new.len() && work > 0 {
+                    work -= if c.new[now].1.what == What::Breached { 12 } else { 1 };
+                    now += 1;
+                }
+                for (n, m) in c.new.drain(..now).collect::<Vec<_>>() {
                     self.make(&mut c, n, &m, live);
                 }
                 self.cells.insert(*k, c);
             }
         }
+        out.waiting = keys.iter().filter_map(|k| self.cells.get(k)).map(|c| c.new.len()).sum();
         let over = self.over.is_some_and(|o| o < upto);
         for c in keys.iter().filter_map(|k| self.cells.get(k)) {
             all.extend(c.scars.iter().filter(|s| s.of < upto && e.sees(s.at.0, s.at.1, s.size)));
@@ -641,7 +648,8 @@ impl Scars {
         // (too many for one view: some of each place, always the same ones)
         let keep = MOST as f32 / all.len().max(1) as f32;
         for (k, s) in all.into_iter().enumerate() {
-            if keep < 1.0 && dice(s.of.wrapping_mul(31).wrapping_add(k as u32), 7) > keep {
+            let full = out.decals.len() >= MOST * FLOATS;
+            if full || keep < 1.0 && dice(s.of.wrapping_mul(31).wrapping_add(k as u32), 7) > keep {
                 out.left_out += 1;
                 continue;
             }
@@ -726,12 +734,13 @@ impl Scars {
                     high, 0.0, 0.0, p.0, 0.0, high, 0.0, 0.0, 0.0, 0.0, high, -p.1,
                     1.0, 1.0, 1.0, 1.0, which, 0.80 + 0.2 * dice(id, 700 + j), turn, 0.0,
                 ]);
-                if j % 3 == 0 {
+                let room = out.decals.len() < MOST_GRASS * FLOATS;
+                if j % 3 == 0 && room {
                     // (long grass between them)
                     let (turn, c) = (dice(id, 780 + j) * TAU, [0.40, 0.40, 0.17]);
                     put_decal(&mut out.decals, pic::TRODDEN, p, 0.0, turn, 5.5, c, 0.55 * wild, 0.0);
                 }
-                if j % 5 == 0 {
+                if j % 5 == 0 && room {
                     put_decal(
                         &mut out.decals,
                         pic::LEAVES,
@@ -993,6 +1002,9 @@ fn blood(kind: Kind, age: i32) -> Rgb {
 /// `there`: how much of the ground it covers; `wet`: how much it shines.
 #[allow(clippy::too_many_arguments)]
 fn put_decal(to: &mut Vec<f32>, pic: u8, at: P, high: f32, angle: f32, size: f32, c: Rgb, there: f32, wet: f32) {
+    if to.len() >= MOST_DECALS * FLOATS {
+        return;
+    }
     Live::put(to, at, angle, size, [c[0], c[1], c[2], there], [f32::from(pic), wet, 0.0, 0.0]);
     let k = to.len() - FLOATS + 7;
     to[k] = high;
@@ -1000,6 +1012,9 @@ fn put_decal(to: &mut Vec<f32>, pic: u8, at: P, high: f32, angle: f32, size: f32
 
 /// `how`: 0 thin smoke from a chimney, 1 a flame, 2 the smoke of a fire.
 fn put_puff(to: &mut Vec<f32>, at: P, high: f32, how: f32, phase: f32, strong: f32, size: f32) {
+    if to.len() >= MOST_PUFFS * FLOATS {
+        return;
+    }
     Live::put(to, at, 0.0, 1.0, [1.0; 4], [how, phase, strong, size]);
     let k = to.len() - FLOATS + 7;
     to[k] = high;
@@ -1008,6 +1023,10 @@ fn put_puff(to: &mut Vec<f32>, at: P, high: f32, how: f32, phase: f32, strong: f
 /// One of [`thing`], upright or on its side.
 fn put_thing(out: &mut Drawn, what: usize, at: P, high: f32, angle: f32, col: Rgb, fell: bool) {
     let to = &mut out.things[what];
+    if to.len() >= MOST_THINGS * FLOATS {
+        out.left_out += 1;
+        return;
+    }
     let (s, c) = angle.sin_cos();
     let m = if fell {
         // (over on its back: what was up points north of where it faced)

@@ -131,6 +131,7 @@ impl Street<'_> {
     /// The undead put down where they stand.
     fn felled(&mut self, z: usize) {
         self.now.undead.s[z] |= state::DEAD;
+        self.now.fell[z] = self.now.tick as i32;
         let at = (self.now.undead.x[z], self.now.undead.y[z]);
         self.mark(What::Fought, at, -1, -1, 1);
     }
@@ -179,6 +180,7 @@ pub fn scene(map: &Map, land: &Land, real: &Snap, which: usize) -> Option<Scene>
     now.people = none(map.homes.len(), state::GONE);
     now.undead = none(UNDEAD, state::DEAD);
     now.was = vec![-1; UNDEAD];
+    now.fell = vec![i32::MIN; UNDEAD];
     now.asleep = vec![false; map.homes.len()];
     now.marks = Marks::default();
     now.houses.as_chunks_mut::<4>().0.iter_mut().for_each(|h| *h = [house::POWER, 0, 0, 0]);

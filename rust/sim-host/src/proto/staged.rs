@@ -100,6 +100,7 @@ impl Set {
         now.people = none(people, state::GONE);
         now.undead = none(UNDEAD, state::DEAD);
         now.was = vec![-1; UNDEAD];
+        now.fell = vec![i32::MIN; UNDEAD];
         now.asleep = vec![false; people];
         // (nobody drives through)
         now.cars.s.iter_mut().for_each(|s| *s = 0);

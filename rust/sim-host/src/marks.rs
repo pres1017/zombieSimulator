@@ -162,7 +162,9 @@ fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Vec<Ma
         "kill" => put(What::Fought, -1, count("n")),
         "put_down_turning" => put(What::Fought, id("b"), 1),
         "fight" => {
-            put(What::Fought, -1, count("down"));
+            if count("down") > 0 {
+                put(What::Fought, -1, count("down"));
+            }
             if count("shots") > 0 {
                 put(What::Shots, -1, count("shots"));
             }
@@ -272,6 +274,22 @@ pub fn tally(m: &Marks) -> HashMap<What, usize> {
 
 #[cfg(test)]
 mod tests {
+    use super::{read, What};
+    use sim_core::observe::Event;
+
+    #[test]
+    fn a_fight_leaves_what_was_done_in_it_and_no_more() {
+        let left = |more: &str| {
+            let line = format!("{{\"t\":7,\"k\":\"fight\",\"x\":1.0,\"y\":2.0,\"n\":9{more}}}");
+            let mut out = vec![];
+            read(&Event::read(0, &line).unwrap(), &|_| None, &mut out);
+            out.iter().map(|m| (m.what, m.n)).collect::<Vec<_>>()
+        };
+        assert_eq!(left(",\"down\":0,\"shots\":12"), [(What::Shots, 12)]);
+        assert_eq!(left(",\"down\":0,\"shots\":0"), []);
+        assert_eq!(left(",\"down\":3,\"shots\":0"), [(What::Fought, 3)]);
+    }
+
     #[test]
     fn kinds_are_in_order() {
         assert!(super::KINDS.is_sorted());

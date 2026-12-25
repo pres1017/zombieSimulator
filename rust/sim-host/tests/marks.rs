@@ -8,7 +8,7 @@ use sim_host::marks::{tally, Mark, Marks, What};
 use sim_host::proto::gait::dist;
 use sim_host::proto::land::Land;
 use sim_host::proto::live::Live;
-use sim_host::proto::scars::{thing, BESIEGED, BURNT, GIVEN_UP};
+use sim_host::proto::scars::{thing, BESIEGED, BURNT, GIVEN_UP, MOST_DECALS, MOST_THINGS};
 use sim_host::proto::staged::Play;
 use sim_host::proto::street::{self, STREETS};
 use sim_host::{Host, Phase, Setup, Snap};
@@ -61,6 +61,9 @@ fn marks_are_the_same_after_opening_the_run_again_and_none_goes() {
         (0..u.s.len()).map(|k| (u.s[k] & 1, u.at[k], u.x[k].to_bits(), u.y[k].to_bits())).collect::<Vec<_>>()
     };
     assert_eq!(lie(&again), lie(&whole));
+    // since when they do is known again as well: by that it is told who has been taken away
+    assert!(whole.fell.iter().any(|t| *t > 0));
+    assert_eq!(again.fell, whole.fell);
 }
 
 /// Where the pictures on the ground, the weeds and the things lie that are drawn about a place.
@@ -215,4 +218,102 @@ fn the_staged_street_changes_by_what_is_told_and_gives_the_run_back() {
     }
     let (lost, held) = (ends[0], ends[1]);
     assert!(lost.0 > held.0 && lost.1 > 50 && held.1 == 0 && lost.2 == 1 && held.2 == 0 && held.0 > 0, "{ends:?}");
+}
+
+/// Everybody away but those named: people who lie dead, by number, building (or -1) and place.
+fn dead(real: &Snap, days: i64, who: &[(usize, i32, (f32, f32))], undead: &[(i32, (f32, f32))], row: &[Mark]) -> Arc<Snap> {
+    let mut s = (*made(real, days, row)).clone();
+    s.people.s.fill(state::GONE);
+    s.undead = s.people.clone();
+    s.undead.s.fill(state::DEAD);
+    (s.undead.x, s.undead.y) = (vec![0.0; s.undead.s.len()], vec![0.0; s.undead.s.len()]);
+    s.undead.at.fill(-1);
+    s.was = vec![-1; s.undead.s.len()];
+    s.fell = vec![i32::MIN; s.undead.s.len()];
+    for &(k, b, at) in who {
+        (s.people.s[k], s.people.at[k], s.people.x[k], s.people.y[k]) = (state::DEAD, b, at.0, at.1);
+        s.people.floor[k] = 0;
+    }
+    for (z, &(fell, at)) in undead.iter().enumerate() {
+        (s.fell[z], s.undead.x[z], s.undead.y[z]) = (fell, at.0, at.1);
+    }
+    Arc::new(s)
+}
+
+#[test]
+fn whoever_was_taken_away_stays_away_whatever_happens_there_afterwards() {
+    let d = Dir::new("taken");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::new(&map));
+    let real = (*at(&mut h, 3)).clone();
+    let now = real.tick as i32;
+    let t = &map.towns[0];
+    let street = land.road(&map, t.x, t.y, 200.0).unwrap().1;
+    let home = (0..map.houses.len()).find(|&b| map.houses[b].kind == 0).unwrap();
+    let house = (map.houses[home].x, map.houses[home].y);
+    for (b, p) in [(-1, street), (home as i32, house)] {
+        let mark = |what, day: i32, who: i32| Mark { t: now + day * 288, what, x: p.0, y: p.1, b, room: 0, who, n: 1 };
+        let near = (p.0 + 3.0, p.1 + 2.0);
+        let who = [(1, b, p), (2, b, near)];
+        // the undead: one put down before it was tidied, one after
+        let fallen = [(now + 288, (p.0 - 3.0, p.1)), (now + 9 * 288, (p.0 - 4.0, p.1 + 2.0))];
+        let undead: &[_] = if b < 0 { &fallen } else { &[] };
+        let row = [mark(What::Died, 1, 1), mark(What::CameBack, 5, -1), mark(What::Bitten, 8, 2), mark(What::Died, 9, 2)];
+        let bodies = |days: i64, who: &[_], row: &[Mark]| {
+            let mut live = Live::new(map.clone(), land.clone());
+            live.take(dead(&real, days, who, undead, row));
+            let open = (b >= 0).then_some((b as u32, 0));
+            live.inside.open(&map, &land, open);
+            for k in 0..8 {
+                live.frame(eye(p.0, p.1, 14.0, 1.0 + k as f32 * 0.03));
+            }
+            let mut ids: Vec<u32> = live.seen().filter(|s| s.0 == sim_host::Kind::Person).map(|s| s.1).collect();
+            ids.sort_unstable();
+            (live.shown.bodies, ids)
+        };
+        // (those out of doors are not touched, so only their number is known)
+        let both = usize::from(b < 0) * 2;
+        assert_eq!(bodies(2, &who[..1], &row[..1]).0, 1 + both, "one lies there");
+        assert_eq!(bodies(7, &who[..1], &row[..2]).0, both / 2, "taken away");
+        let last = bodies(10, &who, &row);
+        assert_eq!(last.0, 1 + both / 2, "a bite and another death there bring nobody back");
+        if b >= 0 {
+            assert_eq!(last.1, [2]);
+        }
+    }
+}
+
+#[test]
+fn a_dense_place_is_made_ready_bit_by_bit_and_within_its_limits() {
+    let d = Dir::new("dense");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let mut live = Live::new(map.clone(), Arc::new(Land::new(&map)));
+    let real = (*at(&mut h, 3)).clone();
+    let (t, now) = (&map.towns[0], real.tick as i32);
+    // six thousand deaths, overrun posts and emptied shops in one square: far more than one run has
+    let what = [What::Died, What::Overrun, What::Emptied, What::Roadblock];
+    let row: Vec<Mark> = (0..6000)
+        .map(|k| {
+            let b = if k % 4 == 2 { 0 } else { -1 };
+            let (x, y) = (t.x + (k % 40) as f32 * 0.5, t.y + (k / 40 % 40) as f32 * 0.5);
+            Mark { t: now, what: what[k % 4], x, y, b, room: 0, who: -1, n: 1 }
+        })
+        .collect();
+    live.take(made(&real, 1, &row));
+    // the clock stands still and so does the view
+    let (mut frames, mut before) = (0, usize::MAX);
+    loop {
+        live.frame(eye(t.x, t.y, 4.0, 1.0));
+        frames += 1;
+        let d = &live.scars().drawn;
+        assert!(d.decals.len() <= MOST_DECALS * 20 && d.things.iter().all(|t| t.len() <= MOST_THINGS * 20));
+        assert!(d.waiting < before && before.min(6000) - d.waiting <= 250, "{} of {before}", d.waiting);
+        before = d.waiting;
+        if before == 0 {
+            break;
+        }
+    }
+    assert!((18..=24).contains(&frames), "{frames}");
 }

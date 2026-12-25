@@ -341,6 +341,9 @@ func _put(d: Dictionary) -> void:
 ## Whether all that is in view is there.
 func settled() -> bool:
 	var z := rig.zoom.x
+	# (marks are made ready a few at a time, also while all stands still)
+	if marked.size() > 5 and marked[5] > 0:
+		return false
 	if z < FAR_FROM:
 		return true
 	var near := z >= NEAR_FROM

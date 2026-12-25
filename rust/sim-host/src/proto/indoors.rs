@@ -58,6 +58,8 @@ pub struct Seen {
     pub gone: f32,
     pub how: How,
     pub dead: bool,
+    /// Who lay there has been taken away.
+    pub taken: bool,
 }
 
 /// A room that is lit: its middle, along and across, m.
@@ -91,6 +93,9 @@ pub struct Indoors {
 
 /// So many plans are kept: whoever goes to and fro between two houses.
 const KEPT: usize = 6;
+
+/// Something that is so of one of them or not.
+type Of<'a> = dyn Fn(Kind, u32) -> bool + 'a;
 
 fn both(s: &Snap, kind: Kind) -> &Figures {
     if kind == Kind::Undead {
@@ -208,6 +213,7 @@ impl Indoors {
     }
 
     /// `fresh`: there is a newer snapshot. `coming`: whether somebody is still outside, on the way in.
+    /// `taken`: whether one of the dead who lay here has been taken away.
     pub fn frame(
         &mut self,
         now: &Snap,
@@ -215,11 +221,12 @@ impl Indoors {
         fresh: bool,
         beat: Beat,
         dt: f32,
-        coming: &dyn Fn(Kind, u32) -> bool,
+        coming: &Of,
+        taken: &Of,
     ) {
         let Some(p) = self.plan.clone() else { return };
         if fresh || self.new || self.waits {
-            self.settle(&p, now, prev, beat, coming);
+            self.settle(&p, now, prev, beat, coming, taken);
             self.new = false;
         }
         self.guests.retain_mut(|g| {
@@ -263,7 +270,7 @@ impl Indoors {
                 st.barred[r] |= st.boards >= 32;
             }
         }
-        st.fallen = self.bodies.iter().map(|s| p.lot.inward(s.at.0, s.at.1)).collect();
+        st.fallen = self.bodies.iter().filter(|s| !s.taken).map(|s| p.lot.inward(s.at.0, s.at.1)).collect();
         self.state = st;
     }
 
@@ -279,9 +286,9 @@ impl Indoors {
             .map(move |k| (k, usize::try_from(f.room[k]).ok().filter(|&r| r < rooms.len()).unwrap_or(hub)))
     }
 
-    fn settle(&mut self, p: &Plan, now: &Snap, prev: &Snap, beat: Beat, coming: &dyn Fn(Kind, u32) -> bool) {
+    fn settle(&mut self, p: &Plan, now: &Snap, prev: &Snap, beat: Beat, coming: &Of, taken: &Of) {
         let s = &p.storeys[self.floor];
-        self.lay_out(p, now);
+        self.lay_out(p, now, taken);
         self.look(p, now);
         self.waits = false;
         let people: Vec<(usize, usize)> = self.there(p, now, Kind::Person).collect();
@@ -310,7 +317,7 @@ impl Indoors {
         }
         self.guests = kept;
         let mut taken: Vec<P> = self.guests.iter().filter(|g| !g.leaves).map(|g| g.spot).collect();
-        taken.extend(self.bodies.iter().map(|b| p.lot.inward(b.at.0, b.at.1)));
+        taken.extend(self.bodies.iter().filter(|b| !b.taken).map(|b| p.lot.inward(b.at.0, b.at.1)));
         for (z, all) in [(false, &people), (true, &undead)] {
             let kind = if z { Kind::Undead } else { Kind::Person };
             let f = both(now, kind);
@@ -378,7 +385,7 @@ impl Indoors {
     }
 
     /// Those who lie on this floor.
-    fn lay_out(&mut self, p: &Plan, now: &Snap) {
+    fn lay_out(&mut self, p: &Plan, now: &Snap, taken: &Of) {
         let s = &p.storeys[self.floor];
         // (whoever one saw fall lies where they fell)
         for g in &self.guests {
@@ -419,6 +426,7 @@ impl Indoors {
                     gone: 0.0,
                     how: How::Up,
                     dead: true,
+                    taken: taken(kind, id),
                 });
             }
         }
@@ -541,6 +549,7 @@ impl Indoors {
                 gone: g.m.gone,
                 how,
                 dead: false,
+                taken: false,
             }
         }));
         all
