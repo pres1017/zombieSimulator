@@ -31,7 +31,7 @@ East Navarro, seed 1, day 21, nothing staged; only the light was set to 17:00. T
 |---|---|---|
 | Blood on ground and floors, darker with age | Somebody was bitten, scratched or killed there, or died of a bite there; in which room | Shape, size, direction |
 | Trails and footprints that lead away | Somebody dead got up there; out of a building, once nobody undead is left in it | Which way they lead |
-| Dark spatter, casings | Undead were put down; shots were fired, and how many | Exact spots |
+| Dark spatter, casings | Undead were put down (no spatter if none was); shots were fired, and how many | Exact spots |
 | Glass, a dirtied and trodden wall, hand marks | The building was broken into, or a crowd stood at it, and how many | Which window |
 | Cars across the lane, a door open, bags beside them | People left that car there; a wreck was a crash | Door, luggage |
 | Barriers and cones, thrown over with blood about them | A roadblock stood there, and was overrun | Its exact line across the road |
@@ -45,7 +45,7 @@ East Navarro, seed 1, day 21, nothing staged; only the light was set to 17:00. T
 | Red dots from far away | One for each who died, where they died | |
 | **A house on fire, a burnt house** | **Nothing: in the staged street alone.** The engine has no fire | All of it |
 
-Time alone does nothing. A county in which nothing happened shows no mark after a hundred days, and that is a test. The other tests: every mark has an event near it, marks are the same after closing and opening a run, a scrubbed place keeps a stain, a yard goes wild only when the last of its people is gone, and a staged street gives the run back untouched. The last test but one came from a mistake: the engine's log tells twice of whoever dies of a bite, and one overgrown yard in twelve still had somebody of the family alive.
+Time alone does nothing. A county in which nothing happened shows no mark after a hundred days, and that is a test. The other tests: every mark has an event near it, marks are the same after closing and opening a run, whoever was taken away stays away, whatever happens there afterwards, a fight that put nobody down leaves no blood of the undead, a scrubbed place keeps a stain, a yard goes wild only when the last of its people is gone, and a staged street gives the run back untouched. The last test but one came from a mistake: the engine's log tells twice of whoever dies of a bite, and one overgrown yard in twelve still had somebody of the family alive.
 
 ### What it costs
 
@@ -55,9 +55,13 @@ Measured on a desktop at the end of 21 severe days in East Navarro (14,473 marks
 |---|---|
 | Working out one frame | 0.16 to 0.51 ms with the marks, 0.15 to 0.22 ms without, by zoom |
 | Memory | 1.6 MB; 0.3 MB in the contained run. It grows with what happens, not with time |
-| Drawn at once | At most 2,600 marks, 1,500 weeds and 420 puffs of smoke; farther out some of each place are left out, always the same ones |
-| A town seen for the first time | Spread over some frames, the longest 10 ms (at first it was one of 156 ms) |
+| Drawn at once | Firm limits: 2,600 marks outdoors, 3,000 with long grass and leaves, 3,200 with what is in open rooms; 1,500 weeds, 420 puffs of smoke, 400 of each kind of thing. Farther out some of each place are left out, always the same ones |
+| A town seen for the first time | Spread over frames, at most 250 pieces of work in one, also within a dense block; the longest took 10 ms (at first it was one of 156 ms). It goes on by itself while the run is paused and the camera stands |
 | Saves and results | Unchanged: marks are read from the log that is there anyway. Same digests as before |
+
+**For the phone audit in part four:** open a dense hospital late in a severe run while the run is paused, do not touch the camera, and write down how long the view takes until nothing in it changes, the longest frame, and memory.
+
+**Who is taken away, and when.** Each body carries the moment of its death. It goes with the first clearing of that place after that moment and never comes back; whoever dies there later lies there until the next clearing. The same rule holds in the street, inside a building with its roof on, and in open rooms, and it gives the same answer after a run is closed and opened again.
 
 ### For Phase 3G: what the marks show that the engine does not have
 

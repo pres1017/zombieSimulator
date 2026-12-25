@@ -7,3 +7,4 @@ A push that changes this file has GitHub make the films (.github/workflows/films
 5. Interiors (PR 2 of 4): somebody followed from one house into another, from a room to the county and back, the hospital under attack, the seven staged scenes
 6. After Astra's review of the interiors: all seven staged scenes, the card with the clock, boards one after another; only 14 15 16 17
 7. What the outbreak leaves behind (PR 3 of 4): one staged street lost and held, and one hospital over 21 days of a severe and a contained run; only 18 19 20
+8. After Astra's review of part 3: bodies taken away stay away, redder blood, tall grass, smeared hands; only 18 19 20

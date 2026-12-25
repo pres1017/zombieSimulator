@@ -41,7 +41,7 @@ var _decals: MultiMesh
 var _weeds: MultiMesh
 var _puffs: MultiMesh
 var _things: Array[MultiMesh] = []
-## Decals, weeds, puffs, things, left out: as last drawn.
+## Decals, weeds, puffs, things, left out, still to be made ready: as last drawn.
 var marked := PackedInt32Array()
 ## Each vehicle with all it has, and as from far away.
 var _fine_cars: Array[ArrayMesh] = []

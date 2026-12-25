@@ -214,6 +214,7 @@ impl Indoors {
 
     /// `fresh`: there is a newer snapshot. `coming`: whether somebody is still outside, on the way in.
     /// `taken`: whether one of the dead who lay here has been taken away.
+    #[allow(clippy::too_many_arguments)]
     pub fn frame(&mut self, now: &Snap, prev: &Snap, fresh: bool, beat: Beat, dt: f32, coming: &Of, taken: &Of) {
         let Some(p) = self.plan.clone() else { return };
         if fresh || self.new || self.waits {

@@ -147,6 +147,9 @@ func _indoors() -> void:
 	await frames(3)
 	var ends: int = m._staged.step
 	hold("a lost street keeps its marks", t.marked[0] > 0 and t.marked[1] > 0, t.marked)
+	# and all that is in view gets ready while the camera and the clock stand still
+	await until(t.settled, 10.0)
+	hold("a view that stands still is made ready to the end", t.marked[5] == 0 and t.settled(), t.marked)
 	m.step_scene(-1)
 	await frames(2)
 	hold("one step back", m._staged.step == ends - 1, m._staged.step)
