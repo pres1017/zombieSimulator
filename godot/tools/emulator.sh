@@ -65,17 +65,28 @@ if [ "$app" = com.zomsim.look ]; then
 	a=$(tick)
 	[ "$a" -gt 1 ] || fail "it does not play"
 	echo "ok   it plays: tick $a"
+	measure() { # the pictures' name
+		touch_ "Menu"
+		touch_ "Developer"
+		touch_ "Measure drawing"
+		n=$(lines "ZOMSIM measured")
+		touch_ "Measure"
+		for k in $(seq 10 25); do
+			sleep 4
+			[ "$(lines "ZOMSIM measured")" -gt "$n" ] && break
+			shot "$k-$1"
+		done
+		after "ZOMSIM measured" "$n" 240
+	}
+	measure measuring
+	# the close-up experiment has shaders and shapes of its own: the same again in look D
 	touch_ "Menu"
-	touch_ "Developer"
-	touch_ "Measure drawing"
-	n=$(lines "ZOMSIM measured")
-	touch_ "Measure"
-	for k in $(seq 10 25); do
-		sleep 4
-		[ "$(lines "ZOMSIM measured")" -gt "$n" ] && break
-		shot "$k-measuring"
-	done
-	after "ZOMSIM measured" "$n" 240
+	touch_ "Compare close-range looks"
+	touch_ "Show the bar and look around"
+	touch_ "D"
+	sleep 5
+	shot 30-look-d
+	measure look-d
 	log | grep -E "BENCH|SHADER|ERROR" | cut -c1-600
 	if log | grep -qE "SHADER ERROR|SCRIPT ERROR|panicked"; then fail "something is wrong with it"; fi
 	exit 0

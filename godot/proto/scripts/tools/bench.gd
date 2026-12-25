@@ -16,6 +16,7 @@ func _measure() -> String:
 	if text == "" or _over():
 		return ""
 	var out: Dictionary = JSON.parse_string(text)
+	out.look = Town.TREATMENTS[Town.treatment]
 	out.interiors = []
 	var houses := main.sim.stage_buildings(HOUSE)
 	var hospitals := main.sim.stage_buildings(HOSPITAL)

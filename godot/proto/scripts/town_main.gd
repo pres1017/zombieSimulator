@@ -122,6 +122,8 @@ func make_hud() -> Hud:
 	h.scene_over.connect(end_scene)
 	h.scene_step.connect(step_scene)
 	h.look_wanted.connect(treat)
+	# (each run opened gets controls of its own)
+	h.ready.connect(func() -> void: h.show_looks((menu as TownMenu).comparing))
 	h.hold_back.connect(func(on: bool) -> void: (rig as TownRig).hold(on))
 	h.turned.connect(func() -> void: (rig as TownRig).turn())
 	h.slower_pressed.connect(func() -> void: set_speed(maxi(speed - 1, 0)))
