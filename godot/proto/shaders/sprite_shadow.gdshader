@@ -22,7 +22,7 @@ void vertex() {
 		}
 	} else {
 		float k = INSTANCE_CUSTOM.x;
-		UV = (vec2(mod(k, 4.0), floor(k / 4.0)) + UV) * 0.25;
+		UV = (vec2(mod(k, 4.0), floor(k / 4.0)) + UV) / vec2(4.0, 5.0);
 	}
 	vec3 p = foot;
 	// (indoors a small one, on the floor they stand on)

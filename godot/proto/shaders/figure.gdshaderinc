@@ -63,7 +63,9 @@ void vertex() {
 
 void fragment() {
 #ifdef HIDDEN
-	if (who.x < 0.0 || there * 0.34 < grille(FRAGCOORD.xy)) {
+	// (those who walk behind a house are shown, not those who lie dead there, but for the one followed)
+	float pose = mod(floor(who.x / 8.0), 74.0);
+	if (who.x < 0.0 || (pose > 55.5 && pose < 58.5 && who.z <= 0.0) || there * 0.34 < grille(FRAGCOORD.xy)) {
 #else
 	if (there < grille(FRAGCOORD.xy)) {
 #endif

@@ -918,7 +918,9 @@ impl Live {
                 }
                 if lies && close {
                     let (at, _) = self.stand(x, y, who, 11, 6.0);
-                    if e.sees(at.0, at.1, 3.0) && !self.scars.as_ref().is_some_and(|s| s.taken(now, undead, id, at, upto)) {
+                    if e.sees(at.0, at.1, 3.0)
+                        && !self.scars.as_ref().is_some_and(|s| s.taken(now, undead, id, at, upto))
+                    {
                         self.shown.bodies += 1;
                         let p = pick(&pose::CORPSE, who, 43);
                         self.figure(kind, now, id, at, dice(who, 44) * TAU, p, 0.0, e);

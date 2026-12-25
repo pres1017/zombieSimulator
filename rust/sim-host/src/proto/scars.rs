@@ -85,8 +85,8 @@ const DAY: f32 = 288.0;
 const WILD: f32 = 16.0;
 
 const FRESH: Rgb = [0.52, 0.035, 0.03];
-const DRY: Rgb = [0.27, 0.075, 0.055];
-const OLD: Rgb = [0.20, 0.105, 0.08];
+const DRY: Rgb = [0.37, 0.05, 0.04];
+const OLD: Rgb = [0.27, 0.085, 0.065];
 /// Of the undead: it has not flowed for a while.
 const DEAD: Rgb = [0.17, 0.075, 0.065];
 const MUD: Rgb = [0.34, 0.27, 0.19];
@@ -400,20 +400,23 @@ impl Scars {
                 let p = off(stood(), about(1, 1.2));
                 scar(Kind::Blood, pick(&pic::SPATTER, id, 3), p, round(4), 1.7 + 0.8 * dice(id, 5));
                 let a = round(6);
-                scar(Kind::Blood, pic::DROPS, off(p, (a.cos() * 2.0, a.sin() * 2.0)), a, 3.6);
+                scar(Kind::Blood, pick(&pic::POOL, id, 7), off(p, about(8, 0.5)), round(9), 1.0 + 0.5 * dice(id, 10));
+                scar(Kind::Blood, pic::DROPS, off(p, (a.cos() * 1.8, a.sin() * 1.8)), a, 3.0);
             }
             What::Died => {
                 let p = stood();
                 scar(Kind::Blood, pick(&pic::POOL, id, 3), p, round(4), 2.4 + 1.0 * dice(id, 5));
-                scar(Kind::Blood, pic::THROWN, off(p, about(6, 1.0)), round(8), 2.8);
+                scar(Kind::Blood, pick(&pic::POOL, id, 9), off(p, about(10, 1.1)), round(12), 1.2 + 0.6 * dice(id, 13));
+                scar(Kind::Blood, pic::THROWN, off(p, about(6, 0.8)), round(8), 2.1);
             }
             What::Turned => scar(Kind::Blood, pick(&pic::POOL, id, 3), stood(), round(4), 1.9 + 0.7 * dice(id, 5)),
             What::Rose => match lot {
                 None => {
                     // (they got up out of what they lay in)
                     let (p, a) = (stood(), round(4));
-                    scar(Kind::Blood, pic::DRAGGED, off(p, (a.cos() * 1.9, a.sin() * 1.9)), a, 3.6);
-                    scar(Kind::Blood, pic::FEET, off(p, (a.cos() * 5.2, a.sin() * 5.2)), a + 0.2, 3.6);
+                    scar(Kind::Blood, pick(&pic::POOL, id, 6), p, round(7), 1.8);
+                    scar(Kind::Blood, pic::DRAGGED, off(p, (a.cos() * 1.3, a.sin() * 1.3)), a, 2.3);
+                    scar(Kind::Blood, pic::FEET, off(p, (a.cos() * 4.0, a.sin() * 4.0)), a + 0.2, 3.4);
                 }
                 Some(l) => {
                     let p = l.outward((0.0, -l.d / 2.0 - 2.2));
@@ -721,13 +724,17 @@ impl Scars {
                 if self.land.house_at(p.0, p.1, 0.3).is_some() {
                     continue;
                 }
+                // (now and then a bush that sowed itself, all else grass)
                 let which = if small {
                     pick(&[8.0, 9.0], id, 580 + j)
                 } else {
-                    pick(&[13.0, 12.0, 12.0, 13.0, 14.0], id, 580 + j)
+                    pick(&[16.0, 19.0, 17.0, 19.0, 18.0], id, 580 + j)
                 };
-                let high =
-                    if small { 2.0 + 2.4 * wild * dice(id, 620 + j) } else { 3.0 + 3.6 * wild * dice(id, 620 + j) };
+                let high = if small {
+                    2.0 + 2.4 * wild * dice(id, 620 + j)
+                } else {
+                    1.8 + 2.4 * wild * (0.3 + dice(id, 620 + j))
+                };
                 let turn = f32::from(u8::from(dice(id, 660 + j) < 0.5));
                 #[rustfmt::skip]
                 out.weeds.extend_from_slice(&[

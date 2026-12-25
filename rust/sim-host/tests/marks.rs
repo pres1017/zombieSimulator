@@ -221,7 +221,13 @@ fn the_staged_street_changes_by_what_is_told_and_gives_the_run_back() {
 }
 
 /// Everybody away but those named: people who lie dead, by number, building (or -1) and place.
-fn dead(real: &Snap, days: i64, who: &[(usize, i32, (f32, f32))], undead: &[(i32, (f32, f32))], row: &[Mark]) -> Arc<Snap> {
+fn dead(
+    real: &Snap,
+    days: i64,
+    who: &[(usize, i32, (f32, f32))],
+    undead: &[(i32, (f32, f32))],
+    row: &[Mark],
+) -> Arc<Snap> {
     let mut s = (*made(real, days, row)).clone();
     s.people.s.fill(state::GONE);
     s.undead = s.people.clone();
@@ -259,7 +265,8 @@ fn whoever_was_taken_away_stays_away_whatever_happens_there_afterwards() {
         // the undead: one put down before it was tidied, one after
         let fallen = [(now + 288, (p.0 - 3.0, p.1)), (now + 9 * 288, (p.0 - 4.0, p.1 + 2.0))];
         let undead: &[_] = if b < 0 { &fallen } else { &[] };
-        let row = [mark(What::Died, 1, 1), mark(What::CameBack, 5, -1), mark(What::Bitten, 8, 2), mark(What::Died, 9, 2)];
+        let row =
+            [mark(What::Died, 1, 1), mark(What::CameBack, 5, -1), mark(What::Bitten, 8, 2), mark(What::Died, 9, 2)];
         let bodies = |days: i64, who: &[_], row: &[Mark]| {
             let mut live = Live::new(map.clone(), land.clone());
             live.take(dead(&real, days, who, undead, row));
