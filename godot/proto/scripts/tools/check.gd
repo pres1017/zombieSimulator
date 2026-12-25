@@ -44,6 +44,7 @@ func _by_touch() -> void:
 	hold("and open nothing", not main.hud.card.visible)
 	await _followed()
 	await _indoors()
+	await _looks()
 
 
 ## Whoever is out on foot can be touched, and followed: they stay where the eye is.
@@ -157,6 +158,48 @@ func _indoors() -> void:
 	await until(func() -> bool: return t.opened < 0, 10.0)
 	hold("each plays to its end or has no building here", played > 0 and m._staged.is_empty(), played)
 	hold("and the run is where it was", main.sim.tick() == tick and t.held < 0.0, main.sim.tick())
+	main.hud.back()
+
+
+## The four looks of the close-range experiment: the run goes on where it is, whoever is followed stays
+## followed, an open building open and a staged scene at its step, and the first look comes back as it was.
+func _looks() -> void:
+	var m := main as TownMain
+	var tick := main.sim.tick()
+	var b := main.sim.stage_buildings(0)[0]
+	main.show_one(3, b)
+	await until(func() -> bool: return (main.world as Town).opened == b and (main.world as Town).settled(), 20.0)
+	var tris := {}
+	var ok := true
+	for which: int in [0, 1, 2, 3, 0]:
+		m.treat(which)
+		await frames(3)
+		await until(func() -> bool: return not (main.world as Town).is_opening() and (main.world as Town).settled(), 30.0)
+		var t := main.world as Town
+		ok = ok and t.settled() and t.opened == b and t._inner.mesh != null and main.hud.card.id == b
+		var n: int = t._inner.mesh.get_faces().size() / 3 if t._inner.mesh != null else 0
+		hold("look %s draws the same as before" % Town.TREATMENTS[which], tris.get(which, n) == n, [tris.get(which), n])
+		tris[which] = n
+	hold("an open building stays open in every look", ok)
+	hold("larger pixels change nothing that is built, the refined look does", tris[0] == tris[1] and tris[2] == tris[3] and tris[0] != tris[2], tris)
+	main.hud.back()
+	m.play_scene(7)
+	m.step_scene(1)
+	var step: int = m._staged.step
+	m.treat(3)
+	await frames(3)
+	hold("a staged scene goes on from its step", m._staged.step == step and step > 0, [step, m._staged.step])
+	m.end_scene()
+	m.treat(0)
+	await frames(3)
+	var rig := main.rig as TownRig
+	rig.go(rig.position, 1000.0, true)
+	var near := rig.ppm()
+	rig.hold(true)
+	await until(func() -> bool: return absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, 5.0)
+	hold("the closest can be held back", absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, rig.ppm() / near)
+	rig.hold(false)
+	hold("and the run has not moved", main.sim.tick() == tick, main.sim.tick())
 	main.hud.back()
 
 

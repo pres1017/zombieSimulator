@@ -5,6 +5,10 @@ extends Menu
 signal place(b: int)
 signal scene(k: int)
 signal spot(at: Vector2)
+## The bar with the four looks: whether it is to be there.
+signal compare(on: bool)
+
+var comparing := false
 
 
 func first(note := "") -> void:
@@ -16,6 +20,9 @@ func first(note := "") -> void:
 		var o := Look.button("What was left behind", showcase)
 		_box.add_child(o)
 		_box.move_child(o, 4)
+		var c := Look.button("Compare close-range looks", looks)
+		_box.add_child(c)
+		_box.move_child(c, 5)
 
 
 ## Buildings of this county to look into, and the staged scenes.
@@ -57,6 +64,21 @@ func showcase() -> void:
 	var names := sim.stage_scenes()
 	for k in range(names.size() - sim.stage_streets(), names.size()):
 		_box.add_child(Look.button(names[k], func() -> void: scene.emit(k)))
+	_box.add_child(Look.button("Back", first))
+
+
+## An experiment to be judged: the same run and place in four treatments.
+func looks() -> void:
+	_clear("Compare close-range looks")
+	_say("An experiment, not a decision. The same run, place and moment can be shown in four ways. It changes only the picture, never what happens. From far away A and B are the same, and C and D have other trees and houses.")
+	_say("A   as it is now", 17, Look.PAPER)
+	_say("B   larger pixels as you come near", 17, Look.PAPER)
+	_say("C   today's pixels, with true building shapes, new trees, people, yards, surfaces and light", 17, Look.PAPER)
+	_say("D   both", 17, Look.PAPER)
+	_say("The last button keeps the camera 15 percent farther away at its closest.")
+	_box.add_child(Look.button("Hide the bar" if comparing else "Show the bar and look around", func() -> void:
+		comparing = not comparing
+		compare.emit(comparing)))
 	_box.add_child(Look.button("Back", first))
 
 

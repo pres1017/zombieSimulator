@@ -63,7 +63,18 @@ func treat(which: int) -> void:
 		move_child(world, rig.get_index())
 		now.rig = rig as TownRig
 		_names.world = world
-		now.open(was.opened, was.floor_)
+		if _staged.is_empty():
+			now.open(was.opened, was.floor_)
+		else:
+			# (a staged scene goes on from the step it was at)
+			var step: int = _staged.step
+			_staged = sim.stage_play(_scene)
+			if step > 0:
+				_staged = sim.stage_step(step)
+			_next = _staged.holds
+			now.held = _staged.hour
+			now.set_hour(0.0)
+			now.renew()
 	_told = -1
 	_stale = true
 
@@ -92,6 +103,12 @@ func make_menu() -> Menu:
 		hud.back()
 		rig.follow = Callable()
 		rig.go(at, 9.0))
+	m.compare.connect(func(on: bool) -> void:
+		menu.visible = false
+		(hud as TownHud).show_looks(on)
+		if not on:
+			TownRig.held_back = false
+			treat(0))
 	return m
 
 
@@ -104,6 +121,8 @@ func make_hud() -> Hud:
 	h.scene_again.connect(func() -> void: play_scene(_scene))
 	h.scene_over.connect(end_scene)
 	h.scene_step.connect(step_scene)
+	h.look_wanted.connect(treat)
+	h.hold_back.connect(func(on: bool) -> void: (rig as TownRig).hold(on))
 	h.turned.connect(func() -> void: (rig as TownRig).turn())
 	h.slower_pressed.connect(func() -> void: set_speed(maxi(speed - 1, 0)))
 	h.speed_pressed.connect(func() -> void:

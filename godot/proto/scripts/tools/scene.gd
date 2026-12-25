@@ -29,6 +29,7 @@ func run() -> void:
 	main.hud.visible = Main.arg("hud", "1") == "1"
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
 	(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "A"))))
+	(main.hud as TownHud).show_looks(Main.arg("looks") == "1")
 	await frames(3)
 	(main.rig as TownRig).turn(int(Main.arg("turn", "0")), true)
 	if Main.arg("page") != "":
@@ -116,6 +117,8 @@ func page() -> void:
 	main.menu.first()
 	if Main.arg("page") == "2":
 		(main.menu as TownMenu).showcase()
+	elif Main.arg("page") == "3":
+		(main.menu as TownMenu).looks()
 	else:
 		(main.menu as TownMenu).interiors()
 	await frames(5)

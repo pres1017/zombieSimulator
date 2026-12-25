@@ -231,7 +231,11 @@ impl Land {
             .map(|k| l.grows(map, ((k % nx) as f32 + 0.5) * CELL, ((k / nx) as f32 + 0.5) * CELL))
             .collect();
         let it = |k: usize| match map.outlines[k] {
-            Some(o) if refined => House { x: o.x, y: o.y, w: o.w, d: o.d, angle: o.angle, ..map.houses[k] },
+            Some(o) if refined => {
+                // (a few outlines are of sheds and porches too narrow for a door)
+                let (w, d) = (o.w.max(3.5), o.d.max(3.5));
+                House { x: o.x, y: o.y, w, d, angle: o.angle, ..map.houses[k] }
+            }
             _ => map.houses[k],
         };
         l.lots = (0..map.houses.len()).map(|k| l.lot(map, &it(k))).collect();

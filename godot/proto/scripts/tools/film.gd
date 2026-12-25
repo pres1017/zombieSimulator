@@ -42,6 +42,16 @@ const FILMS := {
 	"18-one-street": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 300, staged = [7, 8]},
 	"19-hospital-severe": {of = INDOORS, at = 252, look = "t0", ppm = 9.0, pace = 1, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
 	"20-hospital-contained": {of = ["contained", 1], at = 252, look = "t0", ppm = 9.0, pace = 1, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
+	# (the close-range look, docs/phase-3f-close-look.md: each made four times, A to D, and put side by side by
+	# film.sh: --treat=A. `pan`: m a second to the right and away; `turns`: quarter turns; `near`: goes there and back)
+	"31-look-suburban-street": {of = INDOORS, at = 156, spot = Vector2(15690, 22062), look = "t0", ppm = 20.0, pace = 2, lasts = 20, looks = true, pan = Vector2(1.6, 1.0)},
+	"32-look-walk-and-run": {at = 190, look = "t0", ppm = 40.0, pace = 1, lasts = 24, follow = 0, who = 3664, looks = true},
+	"33-look-house-interior": {of = INDOORS, at = 214, look = "t0", ppm = 26.0, pace = 3, lasts = 24, building = 3607, floor = 0, looks = true},
+	"34-look-hospital": {of = ["severe", 7], at = 61, look = "t0", ppm = 19.0, pace = 2, lasts = 24, building = 3207, floor = 0, looks = true},
+	"35-look-night-encounter": {at = 538, look = "z0", ppm = 26.0, pace = 1, lasts = 24, looks = true},
+	"36-look-late-street": {at = 4214, look = "outskirts", ppm = 20.0, pace = 2, lasts = 20, looks = true, pan = Vector2(-1.4, 0.8)},
+	"37-look-close-to-middle": {at = 488, look = "z0", ppm = 7.0, pace = 1, lasts = 24, looks = true, near = 46.0},
+	"38-look-follow-and-turn": {at = 456, look = "z0", ppm = 46.0, pace = 1, lasts = 24, follow = 1, looks = true, turns = 4},
 }
 
 var _dir := ""
@@ -107,15 +117,23 @@ func _say() -> void:
 		_label.text = "staged example, not a run   offline render, true timing"
 	if _cut > 0.0:
 		_label.text += "   CUT: another vehicle from here"
+	if not main.hud.visible:
+		_label.text = "%s   %s" % [Town.TREATMENTS[Town.treatment], Hud.clock(main.minute())]
 	_label.reset_size()
 	var wide := get_viewport().get_visible_rect().size.x
-	_label.position = Vector2((wide - _label.size.x) / 2, 8 if wide > 656 else 62)
+	_label.position = Vector2((wide - _label.size.x) / 2, 8 if wide > 656 or not main.hud.visible else 62)
 
 
 func _film(name_: String, f: Dictionary) -> void:
 	var portrait: bool = f.get("portrait", false)
 	get_window().size = Vector2i(1080, 1920) if portrait else Vector2i(1920, 1080)
 	get_window().content_scale_factor = 2.625 if portrait else 1.6
+	if f.get("looks", false):
+		# (a quarter of the picture, each of its pixels one of a phone's)
+		get_window().size = Vector2i(960, 960)
+		get_window().content_scale_factor = 2.625
+		main.hud.visible = false
+		(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "A"))))
 	main.follow(false)
 	main.hud.back()
 	main.playing = false
@@ -134,6 +152,8 @@ func _film(name_: String, f: Dictionary) -> void:
 		place = _street(1500.0)
 	else:
 		place = _thick(_outside(0 if f.look[0] == "p" else 1).values())
+	if f.has("spot"):
+		place = f.spot * Vector2(1, -1)
 	rig.go(place, f.ppm, true)
 	main.set_speed(f.pace)
 	_rate = _rate_of(f.pace)
@@ -207,6 +227,12 @@ func _film(name_: String, f: Dictionary) -> void:
 			# from the street to the whole county and back
 			var far: float = log(main.rig.widest())
 			rig.go(main._where(f.follow, who) if who >= 0 else rig.position, exp(lerpf(log(f.ppm), far, smoothstep(0.05, 0.95, 1.0 - absf(1.0 - 2.0 * t)))), true)
+		if f.has("pan"):
+			rig.position += (rig.right() * f.pan.x + rig.away() * f.pan.y) / FPS
+		if f.has("near"):
+			rig.go(rig.position, exp(lerpf(log(f.ppm), log(f.near), smoothstep(0.08, 0.92, 1.0 - absf(1.0 - 2.0 * t)))), true)
+		if f.has("turns") and n % (int(seconds * FPS) / int(f.turns)) == 45:
+			rig.turn()
 		_cut -= 1.0 / FPS
 		if f.has("days") and n > 0 and n % int(seconds * FPS / f.days.size()) == 0 and _day + 1 < f.days.size():
 			# on to the same hour of another day; nothing of the days between is filmed

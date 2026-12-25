@@ -21,3 +21,10 @@ opt-level = 3
 codegen-units = 1
 lto = "thin"
 debug = "line-tables-only"   # profiles name the line; costs no speed
+
+# The same optimized code for tests, without the last pass over the whole program, which every one of the
+# 36 test programs went through on its own: cargo test --profile quick
+[profile.quick]
+inherits = "release"
+codegen-units = 16
+lto = "off"

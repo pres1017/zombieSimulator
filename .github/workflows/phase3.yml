@@ -3,7 +3,7 @@
 name: phase3
 on:
   push:
-    branches: [simulation-mobile, "claude/**"]
+    branches: [simulation-mobile]   # (a branch is checked once, by its pull request)
   pull_request:
     branches: [simulation-mobile]
 jobs:
@@ -17,7 +17,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --release -- -D warnings
-      - run: cargo test --locked --release
+      # (the same tests on the same optimized code; only without linking each of the 36 test programs
+      # as a whole program, which took 21 of this job's 28 minutes: rust/Cargo.toml)
+      - run: cargo test --locked --profile quick
   fixtures:
     runs-on: ubuntu-latest
     steps:

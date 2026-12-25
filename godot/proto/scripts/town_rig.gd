@@ -9,6 +9,9 @@ const PITCH := deg_to_rad(38.0)
 const PITCH_IN := deg_to_rad(53.0)
 const YAW := deg_to_rad(-34.0)
 const NEAREST := 46.0
+## The close-range experiment: not quite so near (docs/phase-3f-close-look.md).
+const HELD_BACK := 0.85
+static var held_back := false
 ## Between these it leans over, pixels to the meter.
 const FLAT_TO := 0.07
 const LEANT_FROM := 0.55
@@ -83,7 +86,15 @@ func view() -> Rect2:
 
 
 func closest() -> float:
-	return NEAREST
+	return NEAREST * (HELD_BACK if held_back else 1.0)
+
+
+## Whether the closest is a little less close.
+func hold(on: bool) -> void:
+	var at_it := _goal >= closest() * 0.999
+	held_back = on
+	_goal = closest() if at_it else minf(_goal, closest())
+	_pivot = Vector2.INF
 
 
 func go(place: Vector2, ppm_: float, at_once := false) -> void:

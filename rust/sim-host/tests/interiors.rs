@@ -84,8 +84,10 @@ fn a_building_has_the_engines_rooms_and_one_gets_into_all_of_them() {
                 );
                 assert!(r.beds.iter().chain(&r.seats).all(|x| r.r.grown(0.3).holds(x.0)), "{what}: {}", r.name);
             }
-            let m = draw(&p, f, &State::default(), behind(&p, 0.4));
-            assert!(!m.idx.is_empty() && m.pos.iter().flatten().all(|v| v.is_finite()), "{what}");
+            for refined in [false, true] {
+                let m = draw(&p, f, &State::default(), behind(&p, 0.4), refined);
+                assert!(!m.idx.is_empty() && m.pos.iter().flatten().all(|v| v.is_finite()), "{what}");
+            }
         }
     }
     assert!(kinds.len() > 8, "{kinds:?}");
