@@ -112,6 +112,7 @@ impl Site<'_> {
 
     /// The walls about a part: front, right, back, left. What does not stand on the outer line is only
     /// there while the roof is on.
+    #[allow(clippy::too_many_arguments)]
     fn about(&mut self, p: &Part, h: f32, floors: f32, skin: Look, windows: [f32; 4], bay: f32, but: Option<usize>) {
         let (a, b) = (self.w / 2.0 - 0.01, self.d / 2.0 - 0.01);
         let c = [(p.a0, p.b0), (p.a1, p.b0), (p.a1, p.b1), (p.a0, p.b1)];
@@ -305,7 +306,7 @@ impl Site<'_> {
     #[allow(clippy::too_many_arguments)]
     fn filled(&mut self, p: &Part, m: &Part, h: f32, skin: Look, windows: [f32; 4], roof: Look, shut: bool) {
         let (a, b) = (self.w / 2.0, self.d / 2.0);
-        let low = if shut { (h * 0.86).min(3.1).max(2.5) } else { 2.45 };
+        let low = if shut { (h * 0.86).clamp(2.5, 3.1) } else { 2.45 };
         // the roof leans on the wall that is the longer of the two it has behind it
         let (w, d) = p.size();
         let back = p.b0 > -b + 0.01; // (it lies towards the back)

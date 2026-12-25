@@ -2,6 +2,8 @@
 //! front, a shade tree, hedges, a shed, a kitchen garden, and what people leave lying about. All of it was
 //! there before the outbreak, and none of it is known to the engine.
 
+use std::f32::consts::TAU;
+
 use super::super::mesh::shade;
 use super::*;
 
@@ -274,10 +276,9 @@ impl Maker<'_> {
     }
 
     fn in_the_grass(&mut self, id: u32, f: &Frame, at: P, back: bool) {
-        let g = f.within(at.0, at.1, 6.28 * dice(id, 920));
+        let g = f.within(at.0, at.1, TAU * dice(id, 920));
         let s = &mut self.c.solid;
-        let foot;
-        match dice(id, 921) {
+        let foot = match dice(id, 921) {
             r if r < 0.28 => {
                 // two chairs that look at each other, more or less
                 let c = pick(&[[0.72, 0.70, 0.64], [0.44, 0.52, 0.46], [0.58, 0.40, 0.32]], id, 922);
@@ -297,7 +298,7 @@ impl Maker<'_> {
                         plain(sf::BOARDS, shade(c, 0.8)),
                     );
                 }
-                foot = (1.9, 0.6);
+                (1.9, 0.6)
             }
             r if r < 0.46 && back => {
                 // a tractor tire with sand, or only a tire
@@ -308,7 +309,7 @@ impl Maker<'_> {
                     g.block(s, (x, y), (w, d), 0.0, 0.26, dark);
                 }
                 g.flat(s, (-0.45, -0.45), (0.45, 0.45), 0.12, plain(sf::DIRT, [0.74, 0.64, 0.46]));
-                foot = (1.3, 1.3);
+                (1.3, 1.3)
             }
             r if r < 0.62 && back => {
                 // a fire pit with logs about it
@@ -329,7 +330,7 @@ impl Maker<'_> {
                     let c = plain(sf::BOARDS, [0.42, 0.33, 0.26]);
                     g.within(t.cos() * 1.5, t.sin() * 1.5, t + 1.57).block(s, (0.0, 0.0), (1.2, 0.3), 0.0, 0.3, c);
                 }
-                foot = (1.0, 1.0);
+                (1.0, 1.0)
             }
             r if r < 0.82 => {
                 // a ball, a bucket, something of plastic
@@ -373,7 +374,7 @@ impl Maker<'_> {
                 }
                 return;
             }
-        }
+        };
         self.c.dark.footed(&g, (0.0, 0.0), foot, 0.45, layer::LINE, 0.34);
     }
 }

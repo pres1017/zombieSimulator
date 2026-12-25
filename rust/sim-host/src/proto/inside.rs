@@ -464,7 +464,7 @@ impl Maker<'_> {
                 if r.things.iter().any(|t| !t.what.flat() && t.ground().meets(&g)) {
                     continue;
                 }
-                let g = self.f.within(at.0, at.1, 6.28 * u(633));
+                let g = self.f.within(at.0, at.1, std::f32::consts::TAU * u(633));
                 let y = self.y + 0.026;
                 let m = &mut self.m;
                 match u(634) {

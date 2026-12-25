@@ -48,7 +48,7 @@ const FILMS := {
 	"32-look-walk-and-run": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 1, lasts = 24, follow = 0, who = 3670, looks = true},
 	"33-look-house-interior": {of = INDOORS, at = 214, spot = Vector2(16552, 21458), look = "t0", ppm = 28.0, pace = 1, lasts = 16, building = 3607, floor = 0, looks = true, pan = Vector2(0.3, 0.0)},
 	"34-look-hospital": {of = INDOORS, at = 146, spot = Vector2(15870, 21672), aside = Vector2(-1.4, 11), look = "t0", ppm = 17.0, pace = 1, lasts = 24, building = 3207, floor = 0, looks = true},
-	"35-look-night-encounter": {of = INDOORS, at = 329, spot = Vector2(15602, 22014), aside = Vector2(-6, 0), look = "t0", ppm = 23.0, pace = 1, lasts = 24, looks = true},
+	"35-look-night-encounter": {of = INDOORS, at = 329, spot = Vector2(15602, 22014), aside = Vector2(-3, 5), look = "t0", ppm = 22.0, pace = 1, lasts = 24, looks = true},
 	"36-look-late-street": {of = INDOORS, at = 4214, spot = Vector2(15930, 22060), look = "t0", ppm = 20.0, pace = 1, lasts = 20, looks = true, pan = Vector2(0.8, 0.4)},
 	"37-look-close-to-middle": {at = 488, spot = Vector2(15951, 21712), aside = Vector2(-15, -5), look = "t0", ppm = 7.0, pace = 1, lasts = 24, looks = true, near = 46.0},
 	"38-look-follow-and-turn": {of = INDOORS, at = 541, look = "t0", ppm = 38.0, pace = 1, lasts = 24, follow = 1, who = 136, looks = true, turns = 4},
