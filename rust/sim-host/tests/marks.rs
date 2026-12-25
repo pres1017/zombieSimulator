@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use sim_core::history::record::state;
-use sim_host::marks::{tally, Mark, Marks, What};
+use sim_core::observe::Event;
+use sim_host::marks::{read, tally, Mark, Marks, What};
 use sim_host::proto::gait::dist;
 use sim_host::proto::land::Land;
 use sim_host::proto::live::Live;
@@ -39,6 +40,11 @@ fn marks_are_the_same_after_opening_the_run_again_and_none_goes() {
     let all = whole.marks.since(0);
     let how = tally(&whole.marks);
     assert!(how[&What::Bitten] > 3 && how[&What::Turned] + how[&What::Died] > 0, "{how:?}");
+    // (fights put some of the undead down, and what of it is indoors has its floor)
+    assert!(
+        how[&What::Fought] > 0 && all.iter().any(|m| m.what == What::Fought && m.b >= 0 && m.floor >= 0),
+        "{how:?}"
+    );
     // what was there is there still, in its place
     assert!(half.len() < all.len() && all[..half.len()] == half);
     assert!(all.iter().is_sorted_by_key(|m| m.t) && all.iter().all(|m| i64::from(m.t) <= whole.tick));
@@ -106,7 +112,17 @@ fn a_place_shows_what_happened_there_and_time_alone_does_nothing() {
     // people died in a street, and the undead who did it are long gone
     let t = &map.towns[0];
     let (p, now) = ((t.x + 9.0, t.y - 4.0), real.tick as i32);
-    let mark = |what, x: f32, days: i32| Mark { t: now + days * 288, what, x, y: p.1, b: -1, room: 0, who: -1, n: 3 };
+    let mark = |what, x: f32, days: i32| Mark {
+        t: now + days * 288,
+        what,
+        x,
+        y: p.1,
+        b: -1,
+        room: 0,
+        who: -1,
+        n: 3,
+        floor: -1,
+    };
     let mut row: Vec<Mark> = (0..6).map(|k| mark(What::Died, p.0 + 2.0 * k as f32, 0)).collect();
     let mut live = new();
     live.take(made(&real, 60, &row));
@@ -133,7 +149,7 @@ fn a_yard_goes_wild_only_when_the_last_of_the_house_is_gone() {
     let b = (0..map.houses.len() as i32).find(|&b| of(b).len() == 2).unwrap();
     real.houses[b as usize * 4 + 1] = 0;
     let v = &map.houses[b as usize];
-    let mark = |what, who: i32| Mark { t: real.tick as i32, what, x: v.x, y: v.y, b, room: 0, who, n: 1 };
+    let mark = |what, who: i32| Mark { t: real.tick as i32, what, x: v.x, y: v.y, b, room: 0, who, n: 1, floor: -1 };
     let wild = |row: &[Mark]| {
         let mut live = Live::new(map.clone(), land.clone());
         live.take(made(&real, 30, row));
@@ -157,7 +173,8 @@ fn everybody_who_died_somewhere_is_counted_there_once_whatever_they_died_of() {
     let real = (*at(&mut h, 3)).clone();
     let b = (0..map.houses.len()).find(|&b| map.houses[b].kind == 0).unwrap();
     let v = &map.houses[b];
-    let mark = |what, who: i32| Mark { t: real.tick as i32, what, x: v.x, y: v.y, b: b as i32, room: 0, who, n: 1 };
+    let mark =
+        |what, who: i32| Mark { t: real.tick as i32, what, x: v.x, y: v.y, b: b as i32, room: 0, who, n: 1, floor: -1 };
     // how many died there by the list and by the dots, and how many pictures lie on its floors
     let told = |row: &[Mark]| {
         let mut live = Live::new(map.clone(), land.clone());
@@ -348,7 +365,8 @@ fn blood_and_casings_are_only_where_somebody_was_hurt_or_shot() {
         (What::Emptied, house as i32, door),
     ] {
         // (many of each: what one of them draws is a throw of the dice)
-        let of = |what, b, n| (0..12).map(move |k| Mark { t: k, what, x: p.0, y: p.1, b, room: 0, who: -1, n });
+        let of =
+            |what, b, n| (0..12).map(move |k| Mark { t: k, what, x: p.0, y: p.1, b, room: 0, who: -1, n, floor: -1 });
         let alone: Vec<Mark> = of(what, b, 60).collect();
         let (blood, shots, rest) = seen(&alone, p);
         assert_eq!((blood, shots), (0, 0), "{what:?} alone");
@@ -369,6 +387,44 @@ fn blood_and_casings_are_only_where_somebody_was_hurt_or_shot() {
 }
 
 #[test]
+fn whoever_is_shot_from_a_window_leaves_nothing_in_the_house() {
+    let d = Dir::new("window");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::new(&map));
+    let real = (*at(&mut h, 3)).clone();
+    let b = map.houses.iter().zip(&map.floors).position(|v| *v.1 > 1).unwrap();
+    let v = &map.houses[b];
+    // how much blood lies on a floor of it with the roof off, after what the log tells
+    let on = |floor: i8, lines: &[String]| {
+        let mut row = vec![];
+        for l in lines {
+            read(&Event::read(0, l).unwrap(), &|b| Some((map.houses[b].x, map.houses[b].y)), &mut row);
+        }
+        let mut live = Live::new(map.clone(), land.clone());
+        live.take(made(&real, 1, &row));
+        live.inside.open(&map, &land, Some((b as u32, floor)));
+        (0..40).for_each(|_| live.frame(eye(v.x, v.y, 14.0, 1.0)));
+        live.scars().drawn.decals.as_chunks::<20>().0.iter().filter(|c| c[16] as u8 <= pic::FEET).count()
+    };
+    // from the window: who shot, how many, and the house they stood in
+    let window = format!("{{\"t\":3,\"k\":\"kill\",\"a\":1,\"n\":4,\"bld\":{b}}}");
+    // hand to hand on a floor of it, with the line that credits the one who did it
+    let inside = |fl: usize| {
+        format!(
+            "{{\"t\":3,\"k\":\"combat\",\"ph\":\"close\",\"people\":[1],\"p\":[[1,\"axe\",null,2,1,null,null]],\
+             \"z\":[[0,null,\"down\",[1],null,null]],\"bld\":{b},\"fl\":{fl},\"x\":{},\"y\":{}}}",
+            v.x.round(),
+            v.y.round()
+        )
+    };
+    assert_eq!((on(0, std::slice::from_ref(&window)), on(1, std::slice::from_ref(&window))), (0, 0));
+    assert_eq!((on(0, &[inside(0)]), on(1, &[inside(0)])), (1, 0));
+    assert_eq!((on(0, &[inside(1)]), on(1, &[inside(1)])), (0, 1));
+    assert_eq!(on(0, &[inside(0), window]), 1);
+}
+
+#[test]
 fn whoever_was_taken_away_stays_away_whatever_happens_there_afterwards() {
     let d = Dir::new("taken");
     let mut h = begin(&d, "run");
@@ -381,7 +437,17 @@ fn whoever_was_taken_away_stays_away_whatever_happens_there_afterwards() {
     let home = (0..map.houses.len()).find(|&b| map.houses[b].kind == 0).unwrap();
     let house = (map.houses[home].x, map.houses[home].y);
     for (b, p) in [(-1, street), (home as i32, house)] {
-        let mark = |what, day: i32, who: i32| Mark { t: now + day * 288, what, x: p.0, y: p.1, b, room: 0, who, n: 1 };
+        let mark = |what, day: i32, who: i32| Mark {
+            t: now + day * 288,
+            what,
+            x: p.0,
+            y: p.1,
+            b,
+            room: 0,
+            who,
+            n: 1,
+            floor: -1,
+        };
         let near = (p.0 + 3.0, p.1 + 2.0);
         let who = [(1, b, p), (2, b, near)];
         // the undead: one put down before it was tidied, one after
@@ -427,7 +493,7 @@ fn a_dense_place_is_made_ready_bit_by_bit_and_within_its_limits() {
         .map(|k| {
             let b = if k % 4 == 2 { 0 } else { -1 };
             let (x, y) = (t.x + (k % 40) as f32 * 0.5, t.y + (k / 40 % 40) as f32 * 0.5);
-            Mark { t: now, what: what[k % 4], x, y, b, room: 0, who: -1, n: 1 }
+            Mark { t: now, what: what[k % 4], x, y, b, room: 0, who: -1, n: 1, floor: -1 }
         })
         .collect();
     live.take(made(&real, 1, &row));
