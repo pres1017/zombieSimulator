@@ -72,7 +72,12 @@ func _followed() -> void:
 	main.show_one(0, found)
 	main.set_speed(2)
 	main.set_playing(true)
-	await get_tree().create_timer(3.0).timeout
+	var told := {}
+	for n in 30:
+		await get_tree().create_timer(0.1).timeout
+		told[main._told] = true
+	var shown: Array = told.keys()
+	hold("the clock goes on between two ticks", shown.size() >= 3 and shown.back() - shown[0] <= 5, shown)
 	var lies := main.sim.stage_place(0, found)
 	var off := rig.on_screen(Vector2(lies.x, lies.z)) + main.hud.covered()
 	hold("and followed, played on", off.length() < 90.0 and rig.follow.is_valid(), off)

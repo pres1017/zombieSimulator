@@ -86,6 +86,7 @@ The review of PR 38 suspected that squares of town pile up when one travels fast
 
 - Everybody leaned backward when they walked, ran or worked. They lean forward now.
 - Lamps no longer bleach people who stand under them.
+- The clock goes on minute by minute between two ticks, with the movement it belongs to, instead of jumping by five. Only the display: the engine's step is as it was.
 
 ### For Phase 3G: what the rooms show that the engine does not have
 

@@ -7,6 +7,10 @@ const HOUSE := 0
 const HOSPITAL := 8
 
 
+func lasts() -> float:
+	return super() + seconds * 8 + 6
+
+
 func _measure() -> String:
 	var text := await super()
 	if text == "" or _over():

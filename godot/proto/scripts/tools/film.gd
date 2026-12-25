@@ -93,7 +93,7 @@ func _process(delta: float) -> void:
 
 ## The clock and the pace, once the app has taken up this frame's ticks.
 func _say() -> void:
-	_label.text = "%s   %s   offline render, true timing" % [Hud.clock(main.sim.minute()), _pace_text(main.speed)]
+	_label.text = "%s   %s   offline render, true timing" % [Hud.clock(main.minute()), _pace_text(main.speed)]
 	if not (main as TownMain)._staged.is_empty():
 		_label.text = "staged example, not a run   offline render, true timing"
 	if _cut > 0.0:

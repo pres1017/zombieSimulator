@@ -43,6 +43,8 @@ var _card_due := 0.0
 var _arrived := 0.0
 var _between := 1.0
 var _share := 1.0
+## The minute that the clock shows.
+var _told := -1
 var _stale := true
 var _was_size := Vector2.ZERO
 var _tool: Node
@@ -204,7 +206,7 @@ func _arrive() -> void:
 		hud.set_counts(sim.census())
 		_stale = true)
 	hud.bench_wanted.connect(func() -> void:
-		var b: Node = load("res://scripts/tools/bench.gd").new()
+		var b: Node = load(tool_script("bench")).new()
 		b.main = self
 		add_child(b))
 	hud.device_text = func() -> String: return Device.text(device.report(sim, status))
@@ -216,6 +218,7 @@ func _arrive() -> void:
 		_stale = true)
 	hud.card.followed.connect(follow)
 	_share = 1.0
+	_told = -1
 	set_speed(speed)
 	menu.visible = false
 	menu.in_play = true
@@ -344,7 +347,21 @@ func _process(delta: float) -> void:
 		_share = share
 		_was_size = size
 		_stale = false
+		_tell_time()
 		redraw()
+
+
+## The time of what is seen: everybody is on the way from the last tick but one to the last, and so
+## is the clock. It reaches the engine's when they do.
+func minute() -> float:
+	return sim.minute() - 5.0 * (1.0 - _share)
+
+
+func _tell_time() -> void:
+	var m := int(minute())
+	if m != _told:
+		_told = m
+		hud.set_time(m)
 
 
 ## How many of each were drawn last, for tools/bench.gd.
@@ -370,7 +387,6 @@ func _renew() -> void:
 	_stale = true
 	world.renew()
 	world.set_hour(fmod(sim.minute() / 60.0, 24.0))
-	hud.set_time(sim.minute())
 	hud.set_counts(sim.census())
 	var all := sim.news()
 	for n: Dictionary in all:
