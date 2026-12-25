@@ -17,7 +17,7 @@ use super::arms::{self, Arms, Target, Weapon};
 use super::decide::{self, World};
 use super::emit;
 use super::field;
-use super::outcome::{self, D_KILLED, PARTS};
+use super::outcome::{self, Wound, PARTS};
 use super::undead::{self, counter_add, ZCfg};
 use super::{Ev, Run};
 use crate::error::Result;
@@ -354,7 +354,22 @@ fn zp_of(r: &Run, z: i64) -> Option<i64> {
     (p >= 0).then_some(i64::from(p))
 }
 
-/// `Sim.bite`: the dead's teeth (or nails, `scratch`) in person `p`.
+/// Whether a bite, or a scratch, carries it: the same odds whether they live through it or not, and
+/// whatever the strain.
+pub(crate) fn carries(r: &Run, g: &mut Generator, scratch: bool) -> Result<bool> {
+    let scratches = r.cfg.f_opt("infection.scratch_carries", f64::NAN)?;
+    let p = match (scratch, scratches.is_nan()) {
+        // (a run from before the rule has no such setting, and a bite's odds as its strain had them)
+        (true, true) => 0.25,
+        (false, true) => 1.0,
+        (true, false) => scratches,
+        (false, false) => r.cfg.f_opt("infection.bite_infect_prob", 1.0)?,
+    };
+    Ok(p >= 1.0 || g.random() < p)
+}
+
+/// `Sim.bite`: the dead's teeth (or nails, `scratch`) in person `p`. [`carries`] says
+/// whether they are infected.
 pub(crate) fn bite(r: &mut Run, g: &mut Generator, p: usize, z: i64, scratch: bool) -> Result<()> {
     if r.snap.sim.H.infected.data[p] {
         return Ok(());
@@ -369,7 +384,7 @@ pub(crate) fn bite(r: &mut Run, g: &mut Generator, p: usize, z: i64, scratch: bo
         let dirty = r.cfg.f_opt("infection.scratch_dirty", 0.4)?;
         let k = outcome::hurt(r, g, p, amount, Some(part), dirty)?;
         counter_add(r, "scratches", 1);
-        let carries = g.random() < r.cfg.f_opt("infection.scratch_infect_prob", 0.5)?;
+        let carries = carries(r, g, true)?;
         // who knows better: a nurse or a doctor, or anyone who has watched a scratch turn someone
         let wise = r.cfg.b_opt("infection.scratch_wise", false)?
             && (f64::from(r.snap.sim.H.medical.data[p]) >= r.cfg.f_opt("infection.scratch_wise_medical", 7.0)?
@@ -399,7 +414,7 @@ pub(crate) fn bite(r: &mut Run, g: &mut Generator, p: usize, z: i64, scratch: bo
         return Ok(());
     }
     let dirty = r.cfg.f_opt("infection.bite_dirty", 0.2)?;
-    if g.random() >= r.cfg.f_opt("infection.bite_infect_prob", 1.0)? {
+    if !carries(r, g, false)? {
         // torn skin and blood, but this one doesn't carry it: they won't know that for hours
         let part = bite_part(g)?;
         outcome::hurt(r, g, p, 1.5, Some(part), dirty)?;
@@ -424,6 +439,15 @@ pub(crate) fn bite(r: &mut Run, g: &mut Generator, p: usize, z: i64, scratch: bo
     outcome::hurt(r, g, p, 1.5, Some(part), dirty)?;
     let knows = !r.snap.sim.H.asleep.data[p];
     infect(r, g, p, z, knows, false)
+}
+
+/// What one of the dead that has hold of someone does to them.
+pub(crate) fn teeth_or_nails(g: &mut Generator, p_bite: f64) -> Wound {
+    if g.random() < p_bite.clamp(0.2, 0.97) {
+        Wound::Bitten
+    } else {
+        Wound::Scratched
+    }
 }
 
 /// `Sim._bite_part`: where the teeth go: a forearm held up, the neck and shoulder, a calf.
@@ -1655,25 +1679,27 @@ pub(crate) fn fight(
             if kind[&biter] == BRUTE {
                 p_dead = p_dead.max(0.85); // what it gets hold of, it crushes
             }
+            // teeth or nails: the more of them on you, the more it holds you still, the likelier the
+            // teeth; one with no arms left can only bite
+            let p_bite = if tg[&biter].arms_gone() >= 2 {
+                1.0
+            } else {
+                let h = &r.snap.sim.H;
+                bite_share
+                    + 0.12 * n_on.saturating_sub(1) as f64
+                    + if !sides[ks].awake || !h.mobile.data[si] { 0.3 } else { 0.0 }
+                    - 0.03 * (f64::from(h.melee.data[si]) - 5.0)
+            };
             let mut was_killed = false;
             if g.random() < p_dead {
-                outcome::kill(r, g, &mut c.w, si, D_KILLED, biter as i64)?;
+                let how = if kind[&biter] == BRUTE { Wound::Crushed } else { teeth_or_nails(g, p_bite) };
+                outcome::kill_by(r, g, &mut c.w, si, biter as i64, how)?;
                 killed.push(si);
                 was_killed = true;
                 sides[ks].how = "killed";
                 c.t.killed += 1;
             } else {
-                // teeth or nails: the more of them on you, the more it holds you still, the
-                // likelier the teeth; one with no arms left can only bite
-                let h = &r.snap.sim.H;
-                let mut p_bite = bite_share
-                    + 0.12 * n_on.saturating_sub(1) as f64
-                    + if !sides[ks].awake || !h.mobile.data[si] { 0.3 } else { 0.0 }
-                    - 0.03 * (f64::from(h.melee.data[si]) - 5.0);
-                if tg[&biter].arms_gone() >= 2 {
-                    p_bite = 1.0;
-                }
-                let scratch = g.random() >= p_bite.clamp(0.2, 0.97);
+                let scratch = teeth_or_nails(g, p_bite) == Wound::Scratched;
                 if !was_bitten {
                     bite(r, g, si, biter as i64, scratch)?;
                     let seen = sides.iter().any(|o| o.i != si && !o.out && o.awake && r.snap.sim.H.alive.data[o.i]);

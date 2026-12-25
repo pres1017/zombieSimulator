@@ -232,8 +232,10 @@ fn nobody_darts_about_vanishes_or_goes_through_walls() {
                 let Some(was) = last.iter().find(|l| (l.0, l.1) == (kind, id)) else { continue };
                 let v = (was.2 .0 - at.0).hypot(was.2 .1 - at.1) / dt;
                 walked += usize::from(v > 0.1);
-                // (as far as anyone goes in a tick, in the time that it is shown)
-                let most = 12.0 + 1500.0 / f32::max(lasts, 0.5);
+                // (as far as anyone goes in a tick, in the time that it is shown; when ticks are quicker
+                // than anyone can be shown to walk, several at once: 2100 m as the crow flies, more by road)
+                let far = if lasts > 0.8 { 1500.0 } else { 3150.0 };
+                let most = 12.0 + far / f32::max(lasts, 0.5);
                 assert!(v < most, "{kind:?} {id} at {v} m/s, {lasts} s a tick, {was:?} {at:?} {time}");
             }
             // in the open, nobody is gone from one frame to the next while the run has them out there

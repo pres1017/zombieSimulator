@@ -193,6 +193,24 @@ def _field_of(name: str, fields: list[str]) -> str:
     return best or name
 
 
+# How often a wound infects is the Rust engine's own rule: its own defaults, and no strain moves them.
+OWN = ("bite_infect_prob", "scratch_infect_prob", "scratch_carries")
+
+
+def shared(text):
+    """A configuration or a strain's record, as JSON text, without what is the Rust engine's own."""
+    try:
+        d = json.loads(text)
+    except (TypeError, ValueError):
+        return text
+    for part in (d.get("infection"), d.get("values")):
+        for k in OWN:
+            if isinstance(part, dict):
+                part.pop(k, None)
+                part.pop(f"infection.{k}", None)
+    return json.dumps(d, separators=(",", ":"))
+
+
 def compare(a: Path, b: Path) -> list[str]:
     """Every difference, first one first: header values, then the columns in sorted name order
     (dtype, shape, then the first differing element with its value on both sides)."""
@@ -201,8 +219,11 @@ def compare(a: Path, b: Path) -> list[str]:
     out = []
     for k in ("schema", "version", "schema_hash", "seed", "config_before", "config_after", "strain",
               "world_source", "lake_refuge", "worldgen_rng", "map_sha256", "fields"):
-        if ha.get(k) != hb.get(k):
-            out.append(f"header {k}: {_short(ha.get(k))} vs {_short(hb.get(k))}" + _json_diff(ha.get(k), hb.get(k)))
+        x, y = ha.get(k), hb.get(k)
+        if k in ("config_before", "config_after", "strain"):
+            x, y = shared(x), shared(y)
+        if x != y:
+            out.append(f"header {k}: {_short(x)} vs {_short(y)}" + _json_diff(x, y))
     for name in sorted(set(aa) | set(ab)):
         if name not in aa or name not in ab:
             out.append(f"{name}: only in {'first' if name in aa else 'second'} file")

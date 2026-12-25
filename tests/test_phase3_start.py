@@ -22,6 +22,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "phase3"))
 import compare_state  # noqa: E402
+import export_stage as xs  # noqa: E402
 import export_state as ex  # noqa: E402
 import zsfx  # noqa: E402
 
@@ -30,6 +31,8 @@ ZSIM = ROOT / "rust" / "target" / "release" / "zsim"
 # depend on the residents (B3b's own population), or deliberately differ (util.rng: Python draws
 # the water operators there; natively B3b.2 hired them)
 DIFFER = {
+    # how often a wound infects is the Rust engine's own rule (check_rules: nothing else differs in them)
+    "sim.cfg", "sim.strain",
     # C4a: the native start records the population's typed relationships; Python's has none
     "sim.ties",
     "sim.H.age", "sim.H.ammo", "sim.H.asleep", "sim.H.attachment", "sim.H.b", "sim.H.bitten_tick",
@@ -74,6 +77,17 @@ def pair(tmp_path, scenario):
     return py, rs, out
 
 
+RULES = ("config_before", "config_after", "strain")
+
+
+def check_rules(py, rs):
+    a, b = zsfx.read(py)[0], zsfx.read(rs)[0]
+    for k in RULES:
+        assert xs.shared(a[k]) == xs.shared(b[k]), k
+    own = json.loads(b["config_after"])["infection"]
+    assert (own["bite_infect_prob"], own["scratch_carries"]) == (1.0, 0.25)
+
+
 def check_world_columns(py, rs):
     _, a = zsfx.read(py)
     _, b = zsfx.read(rs)
@@ -101,8 +115,9 @@ def test_start_differs_only_where_the_residents_do(tmp_path, scenario):
     # the population-dependent core always differs
     assert {"sim.H.home", "sim.V.n", "sim.b_occ", "sim.patient_zero"} <= differ
     check_world_columns(py, rs)
+    check_rules(py, rs)
     # the start event names another patient zero; any strain event is Python's exactly
-    assert [h["where"] for h in d["header_diffs"] if h["key"] != "fields"] == ["events[0]"]
+    assert [h["where"] for h in d["header_diffs"] if h["key"] not in ("fields", *RULES)] == ["events[0]"]
     assert set(zsfx_fields(rs)) - set(zsfx_fields(py)) == {"sim.ties"}
     assert out["summary"]["turn_tick"] >= 1
 
@@ -116,7 +131,7 @@ def test_small_start_differs_in_exactly_these_fields(tmp_path):
 def test_no_outbreak_start_event_is_pythons(tmp_path):
     py, rs, _ = pair(tmp_path, "small-nooutbreak")
     d = compare_state.compare(py, rs)
-    assert [h for h in d["header_diffs"] if h["key"] != "fields"] == []
+    assert [h for h in d["header_diffs"] if h["key"] not in ("fields", *RULES)] == []
     differ = {f["path"] for f in d["field_diffs"]}
     # nobody infected on either side. Python still names a patient zero who never comes in;
     # natively there is none (-1), as B3b.3's no-outbreak contract says

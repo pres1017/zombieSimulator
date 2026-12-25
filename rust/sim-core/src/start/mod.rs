@@ -138,9 +138,6 @@ pub fn describe_strain(z: &[(String, f64)], values: &[(String, f64)]) -> String 
         _ => "a few hours".to_string(),
     };
     let mut tail = String::new();
-    if zg("infectious") < -1.0 {
-        tail.push_str("; not every bite takes");
-    }
     if zg("scent") > 1.2 {
         tail.push_str("; they find you however quiet you keep");
     }

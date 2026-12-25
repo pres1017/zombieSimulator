@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::decide::{self, ftf, World, A_WAIT_CAR};
-use super::encounter::{self, M_INSIDE, M_VEHICLE, M_WALK};
-use super::outcome;
+use super::encounter::{self, BRUTE, M_INSIDE, M_VEHICLE, M_WALK};
+use super::outcome::{self, Wound};
 use super::raids;
 use super::undead::{trust_adjust, trust_of, Z_CONTAINED, Z_PRESS};
 use super::walk::owe;
@@ -579,7 +579,12 @@ fn doors(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) -
         } else if let Some(zz) = near(true).or_else(|| near(false)).filter(|_| there) {
             let u = g.random();
             if u < 0.5 {
-                outcome::kill(r, g, w, pu, outcome::D_KILLED, zz as i64)?;
+                let how = if r.snap.sim.Z.kind.data[zz] == BRUTE {
+                    Wound::Crushed
+                } else {
+                    encounter::teeth_or_nails(g, r.cfg.f_opt("encounter.bite_share", 0.6)?)
+                };
+                outcome::kill_by(r, g, w, pu, zz as i64, how)?;
                 "died"
             } else if u < 0.75 && !r.snap.sim.H.infected.data[pu] {
                 encounter::bite(r, g, pu, zz as i64, false)?;
