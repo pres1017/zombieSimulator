@@ -47,6 +47,12 @@ func make_world() -> World:
 	return t
 
 
+## Shows another of the four treatments (Town.TREATMENTS).
+func treat(which: int) -> void:
+	Town.treatment = which
+	_stale = true
+
+
 func make_rig() -> Rig:
 	var r := TownRig.new()
 	(world as Town).rig = r

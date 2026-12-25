@@ -7,6 +7,12 @@ extends World
 ## A pixel of the picture on the screen, by quality: low, medium, high. (On the Pixel 7a 4, 3 and 2
 ## of its own; on a desktop screen 3, 2 and 1.)
 const COARSE: Array[float] = [1.6, 1.2, 0.8]
+## The close-range experiment: four treatments of the same picture (docs/phase-3f-close-look.md).
+## A as it was, B larger pixels close by, C refined shapes, stuffs and light, D both.
+const TREATMENTS: Array[String] = ["A", "B", "C", "D"]
+## Larger pixels begin at so many pixels to the meter, and are so many times larger at the closest.
+const LARGER_FROM := 13.0
+const LARGER_AT_LAST := 1.9
 ## From this many pixels to the meter there are squares, and from this many the finer ones.
 const FAR_FROM := 0.17
 const NEAR_FROM := 1.0
@@ -16,6 +22,9 @@ const LAMPS := 384
 
 var rig: TownRig
 var quality := 1
+## Which of TREATMENTS is shown.
+static var treatment := 0
+var _coarse := 0
 ## Seconds of play, for steps and shuffling.
 var time := 0.0
 ## Seconds that a tick is on the screen.
@@ -445,11 +454,32 @@ func renew() -> void:
 	moods = sim.towns()
 
 
+static func pixelated() -> bool:
+	return treatment & 1 != 0
+
+
+static func refined() -> bool:
+	return treatment & 2 != 0
+
+
+## Pixels of the screen to one of the picture. Close by they grow in whole steps, and a step is taken
+## back only some way after it was taken: resting near one, the picture does not change to and fro.
+func _coarseness(k: float, z: float) -> int:
+	var usual := maxi(1, roundi(COARSE[quality] * maxf(k, 1.6)))
+	if not pixelated():
+		return usual
+	var near := smoothstep(log(LARGER_FROM), log(TownRig.NEAREST), log(maxf(z, 0.001)))
+	var want := usual * lerpf(1.0, LARGER_AT_LAST, near)
+	if _coarse < usual or absf(want - _coarse) > 0.62:
+		_coarse = maxi(usual, roundi(want))
+	return _coarse
+
+
 func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	if rig == null:
 		return
 	var k := get_window().content_scale_factor
-	var coarse := maxi(1, roundi(COARSE[quality] * maxf(k, 1.6)))
+	var coarse := _coarseness(k, rig.zoom.x)
 	var win := get_viewport_rect().size * k
 	var px := Vector2i((win / coarse).ceil()) + Vector2i(2, 2)
 	px += px % 2
@@ -469,6 +499,8 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	var sv := roundf(v)
 	var mid := right * (su / ppm) + away * (sv / ppm / sin(pitch))
 	var off := Vector2(su - u, v - sv) * coarse / k
+	if pixelated() and z > LARGER_FROM and rig.follow.is_valid():
+		off = Vector2.ZERO # (whoever is followed stands still, and the ground goes by whole pixels)
 	_screen.size = Vector2(px * coarse) / k
 	_screen.position = ((win / k - _screen.size) / 2 + off)
 	var deep := px.y / ppm * 1.4 + 120.0
@@ -494,6 +526,8 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_all("across", right)
 	_all("stretch", stretch)
 	_all("rise", sin(pitch))
+	# (their feet on whole pixels: with large ones a walker would shimmer)
+	_all("whole", 1.0 if pixelated() and z > LARGER_FROM else 0.0)
 	_all("behind", away)
 	_all("slope", Vector2(cos(pitch), sin(pitch)))
 	# what stands before whoever is followed, or before an open building, is thinned out

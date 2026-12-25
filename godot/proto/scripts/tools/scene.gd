@@ -28,6 +28,7 @@ func run() -> void:
 	get_window().content_scale_factor = float(Main.arg("scale", "2.625"))
 	main.hud.visible = Main.arg("hud", "1") == "1"
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
+	(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "A"))))
 	await frames(3)
 	(main.rig as TownRig).turn(int(Main.arg("turn", "0")), true)
 	if Main.arg("page") != "":

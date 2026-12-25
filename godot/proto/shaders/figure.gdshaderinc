@@ -7,6 +7,7 @@ uniform sampler2D parts : filter_nearest_mipmap, repeat_disable;
 uniform sampler2D palette : filter_nearest, repeat_disable;
 uniform float larger = 1.0;
 uniform float pixel = 1.0; // m
+uniform float whole = 0.0; // whether their feet keep to whole pixels
 uniform float rise = 1.0; // the sine of how steeply the camera looks down
 varying flat vec4 who;
 varying flat vec3 skin;
@@ -59,6 +60,11 @@ void vertex() {
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
 	VERTEX.z += 0.7; // (nearer, which without perspective is the same place: no arm sticks in a wall)
 	POSITION = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
+	if (whole > 0.5 && who.x >= 0.0) {
+		vec4 at = PROJECTION_MATRIX * VIEW_MATRIX * vec4(foot, 1.0);
+		vec2 px = (at.xy * 0.5 + 0.5) * VIEWPORT_SIZE;
+		POSITION.xy += (floor(px) + 0.5 - px) * 2.0 / VIEWPORT_SIZE;
+	}
 }
 
 void fragment() {
