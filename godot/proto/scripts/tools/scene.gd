@@ -4,6 +4,8 @@ extends Steps
 ##       [--look=NAME:PPM:HOUR,...]   NAME: a building type's number (its nth: 0.3), a town (t0), the
 ##       nth largest company of people or undead out of doors (p0, z0), the nth of the
 ##       places where most has happened (m0), a place (x1200/3400) or county
+##   --treat=A: one of the four looks; --cost=1 tells besides what each picture costs to draw, and at
+##       the end the memory, and how long it takes to go over to the next look
 
 var _dir := ""
 
@@ -81,6 +83,19 @@ func run() -> void:
 		get_viewport().get_texture().get_image().save_png(_dir.path_join("%s.png" % l.replace(":", "_").replace("/", "_")))
 		print("SCENE ", l, " at ", place, " ", (main.world as Town).counts, " marks ", (main.world as Town).marked, " made ", main.sim.stage_made(), " calls ",
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), " tris ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		if Main.arg("cost") != "":
+			await cost(l)
+	if Main.arg("cost") != "":
+		var rss: float = main.sim.memory().get("VmRSS", 0) / 1024.0
+		var video := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
+		var from := Time.get_ticks_msec()
+		(main as TownMain).treat((Town.treatment + 2) % 4)
+		var made := Time.get_ticks_msec() - from
+		await until(func() -> bool:
+			main._stale = true
+			return (main.world as Town).settled(), 40.0)
+		print("COST ", {look = Main.arg("treat", "A"), rss_mib = snappedf(rss, 0.1), video_mib = snappedf(video, 0.1),
+				switch_ms = made, view_ready_ms = Time.get_ticks_msec() - from})
 	# the same place for a while, at speed: --watch=PACE --shots=N --every=SECONDS
 	if Main.arg("watch", "") != "":
 		main.set_speed(int(Main.arg("watch")))
@@ -231,3 +246,26 @@ func outdoors(kind: int, nth: int) -> Vector2:
 	best.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
 	print("SCENE out of doors: ", all.size(), " most together ", best[0] if not best.is_empty() else null)
 	return best[mini(nth, best.size() - 1)][1] if not best.is_empty() else Vector2.ZERO
+
+
+## What a picture costs: all of a frame, drawn anew each time and as fast as it goes, and the part of
+## it that the app itself takes. Drawn by the processor, the first tells of the pixels only roughly.
+func cost(of: String) -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	var all := PackedFloat32Array()
+	var own := PackedFloat32Array()
+	for n in 90:
+		main._stale = true
+		(main.world as Town).time += 0.033
+		var from := Time.get_ticks_usec()
+		await get_tree().process_frame
+		if n >= 10:
+			all.append((Time.get_ticks_usec() - from) / 1000.0)
+			own.append(main.draw_us / 1000.0)
+	all.sort()
+	own.sort()
+	var view: SubViewport = (main.world as Town)._view
+	print("COST ", {look = Main.arg("treat", "A"), at = of, frame_ms = snappedf(all[40], 0.1), app_ms = snappedf(own[40], 0.01),
+			picture = view.size, calls = RenderingServer.viewport_get_render_info(view.get_viewport_rid(), RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
+			triangles = RenderingServer.viewport_get_render_info(view.get_viewport_rid(), RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)})
