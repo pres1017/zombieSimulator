@@ -53,10 +53,10 @@ Measured on a desktop at the end of 21 severe days in East Navarro (14,934 marks
 
 | | |
 |---|---|
-| Working out one frame | 0.16 to 0.51 ms with the marks, 0.15 to 0.22 ms without, by zoom |
-| Memory | 1.6 MB; 0.3 MB in the contained run. It grows with what happens, not with time |
+| Working out one frame | 0.07 to 0.72 ms with the marks, 0.07 to 0.25 ms without, by place and zoom; most from far away, where whole towns are in view. Within a street 0.02 to 0.08 ms more |
+| Memory | 1.9 MB; about 0.3 MB in the contained run, measured earlier. It grows with what happens, not with time |
 | Drawn at once | At most 3,200 marks on the ground and on floors: this one is firm. On the way to it, marks outdoors aim at 2,600 and long grass and leaves at 3,000, and those two can be passed by a few. 1,500 weeds, 420 puffs of smoke, 400 of each kind of thing. Farther out some of each place are left out, always the same ones |
-| A town seen for the first time | Spread over frames, about 250 pieces of work in one, also within a dense block (one event is never split, so the last one can take it to about 261); the longest took 10 ms (at first it was one of 156 ms). It goes on by itself while the run is paused and the camera stands |
+| A town seen for the first time | Spread over frames, about 250 pieces of work in one, also within a dense block (one event is never split, so the last one can take it to about 261); the longest took 11 ms (at first it was one of 156 ms). It goes on by itself while the run is paused and the camera stands |
 | Saves and results | Unchanged: marks are read from the log that is there anyway. Same digests as before |
 
 **For the phone audit in part four:** open a dense hospital late in a severe run while the run is paused, do not touch the camera, and write down how long the view takes until nothing in it changes, the longest frame, and memory.
