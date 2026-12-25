@@ -110,8 +110,8 @@ void fragment() {
 			// out of reach of any lamp one sees that something moves there, and not what: a shape against
 			// the grass, with the moon on its head and shoulders
 			float unlit = night * (1.0 - smoothstep(0.03, 0.30, max(lamp.r, lamp.g)));
-			l = mix(l, l * 0.50 + vec3(0.12, 0.16, 0.24) * smoothstep(0.55, 0.92, s.r), unlit);
-			c = mix(c, vec3(dot(c, vec3(0.333))), unlit * 0.55);
+			l = mix(l, l * 0.80 + vec3(0.22, 0.28, 0.38) * smoothstep(0.55, 0.92, s.r), unlit);
+			c = mix(c, vec3(dot(c, vec3(0.333))), unlit * 0.42);
 		}
 		ALBEDO = out_of_screen(c * l);
 	}

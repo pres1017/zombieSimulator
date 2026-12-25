@@ -44,14 +44,15 @@ const FILMS := {
 	"20-hospital-contained": {of = ["contained", 1], at = 252, look = "t0", ppm = 9.0, pace = 1, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
 	# (the close-range look, docs/phase-3f-close-look.md: each made four times, A to D, and put side by side by
 	# film.sh: --treat=A. `pan`: m a second to the right and away; `turns`: quarter turns; `near`: goes there and back)
-	"31-look-suburban-street": {of = INDOORS, at = 156, spot = Vector2(15690, 22062), look = "t0", ppm = 20.0, pace = 2, lasts = 20, looks = true, pan = Vector2(1.6, 1.0)},
-	"32-look-walk-and-run": {at = 190, look = "t0", ppm = 40.0, pace = 1, lasts = 24, follow = 0, who = 3664, looks = true},
-	"33-look-house-interior": {of = INDOORS, at = 214, look = "t0", ppm = 26.0, pace = 3, lasts = 24, building = 3607, floor = 0, looks = true},
-	"34-look-hospital": {of = ["severe", 7], at = 61, look = "t0", ppm = 19.0, pace = 2, lasts = 24, building = 3207, floor = 0, looks = true},
-	"35-look-night-encounter": {at = 538, look = "z0", ppm = 26.0, pace = 1, lasts = 24, looks = true},
-	"36-look-late-street": {at = 4214, look = "outskirts", ppm = 20.0, pace = 2, lasts = 20, looks = true, pan = Vector2(-1.4, 0.8)},
-	"37-look-close-to-middle": {at = 488, look = "z0", ppm = 7.0, pace = 1, lasts = 24, looks = true, near = 46.0},
-	"38-look-follow-and-turn": {at = 456, look = "z0", ppm = 46.0, pace = 1, lasts = 24, follow = 1, looks = true, turns = 4},
+	"31-look-suburban-street": {of = INDOORS, at = 238, spot = Vector2(15468, 22098), look = "t0", ppm = 20.0, pace = 1, lasts = 20, looks = true, pan = Vector2(0.6, 0.3)},
+	"32-look-walk-and-run": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 1, lasts = 24, follow = 0, who = 3670, looks = true},
+	"33-look-house-interior": {of = INDOORS, at = 214, spot = Vector2(16552, 21458), look = "t0", ppm = 28.0, pace = 1, lasts = 16, building = 3607, floor = 0, looks = true, pan = Vector2(0.3, 0.0)},
+	"34-look-hospital": {of = INDOORS, at = 146, spot = Vector2(15870, 21672), look = "t0", ppm = 11.0, pace = 1, lasts = 24, building = 3207, floor = 0, looks = true},
+	"35-look-night-encounter": {of = INDOORS, at = 334, spot = Vector2(15612, 21992), look = "t0", ppm = 14.0, pace = 1, lasts = 24, looks = true},
+	"36-look-late-street": {of = INDOORS, at = 4214, spot = Vector2(15930, 22060), look = "t0", ppm = 20.0, pace = 1, lasts = 20, looks = true, pan = Vector2(0.8, 0.4)},
+	"37-look-close-to-middle": {at = 488, spot = Vector2(15951, 21712), look = "t0", ppm = 7.0, pace = 1, lasts = 24, looks = true, near = 46.0},
+	"38-look-follow-and-turn": {of = INDOORS, at = 541, look = "t0", ppm = 38.0, pace = 1, lasts = 24, follow = 1, who = 136, looks = true, turns = 4},
+	"39-look-power-cut": {of = INDOORS, at = 341, look = "t0", ppm = 26.0, pace = 1, lasts = 24, follow = 0, who = 154, looks = true},
 }
 
 var _dir := ""
@@ -173,6 +174,8 @@ func _film(name_: String, f: Dictionary) -> void:
 		await until(func() -> bool:
 			main._stale = true
 			return not (main.world as Town).is_opening(), 60.0)
+		if f.has("spot"):
+			rig.go(place, f.ppm, true)
 	if f.has("fixed"):
 		# (the lot and the street before it, not its roof)
 		rig.go(main._where(3, f.fixed), f.ppm, true)
@@ -201,6 +204,8 @@ func _film(name_: String, f: Dictionary) -> void:
 		_play()
 	if f.has("among"):
 		_due = maxf(1.0 - 3.0 * _rate, 0.0)
+	elif f.get("looks", false):
+		_due = maxf(1.0 - _rate, 0.0) # (they set out at once)
 	var size := get_window().size
 	var out := _dir.path_join(name_ + ".mp4")
 	var pipe := OS.execute_with_pipe("ffmpeg", ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",

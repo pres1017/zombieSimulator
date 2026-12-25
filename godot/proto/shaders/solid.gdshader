@@ -73,7 +73,7 @@ vec3 worn(vec3 c, int kind, vec2 on) {
 	} else if (kind == 11 || kind == 12) {
 		// what is paved: oil, tar in the cracks, and dust at its edges
 		c = mix(c, vec3(dot(c, vec3(0.333))) * vec3(1.05, 1.0, 0.92), 0.4);
-		c *= 1.0 - 0.20 * smoothstep(0.62, 0.80, cloud(on * 0.55 + 9.0));
+		c *= 1.0 - 0.15 * smoothstep(0.62, 0.84, cloud(on * 0.55 + 9.0) + (close - 0.80) * 1.1);
 	} else if (abs(facing.y) < 0.5) {
 		// walls: rain runs down them, and they bleach from above
 		float run = texture(surfaces, vec3(on.x * 0.23 + what.z, 0.37 + on.y * 0.012, 2.0)).g;
