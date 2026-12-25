@@ -17,11 +17,12 @@ use super::land::Land;
 use super::live::Live;
 use super::plan::{Plan, OUT};
 use crate::map::Map;
+use crate::marks::Marks;
 use crate::snap::{Figures, Snap, DARK};
 
 /// Of the undead: about, and after somebody.
-const ROAM: i8 = 0;
-const HUNT: i8 = 2;
+pub(super) const ROAM: i8 = 0;
+pub(super) const HUNT: i8 = 2;
 
 /// The seven, as the menu names them.
 pub const SCENES: [&str; 7] = [
@@ -45,6 +46,8 @@ pub struct Step {
     /// What to look at, and how close: 1 for all of the building.
     pub at: P,
     pub close: f32,
+    /// If it is another than the scene's.
+    pub hour: Option<f32>,
 }
 
 pub struct Scene {
@@ -53,6 +56,8 @@ pub struct Scene {
     /// The window that is broken, if it is one that the scene needs.
     pub broken: Option<usize>,
     pub steps: Vec<Step>,
+    /// The building's roof is off.
+    pub open: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -73,7 +78,7 @@ struct Set {
     look: (P, f32),
 }
 
-fn none(n: usize, s: u8) -> Figures {
+pub(super) fn none(n: usize, s: u8) -> Figures {
     Figures {
         x: vec![0.0; n],
         y: vec![0.0; n],
@@ -86,7 +91,7 @@ fn none(n: usize, s: u8) -> Figures {
 }
 
 /// The most of the undead in a scene.
-const UNDEAD: usize = 32;
+pub(super) const UNDEAD: usize = 32;
 
 impl Set {
     fn new(map: &Map, land: &Land, real: &Snap, b: u32) -> Set {
@@ -102,6 +107,8 @@ impl Set {
         now.houses[k..k + 4].copy_from_slice(&[house::POWER, 0, 0, 0]);
         now.stock[b as usize] = 255;
         now.boards[b as usize] = 0;
+        // (nor has anything happened here)
+        now.marks = Marks::default();
         let plan = Plan::new(map, land, b);
         let mid = (plan.lot.x, plan.lot.y);
         Set { plan, now, steps: vec![], look: (mid, 1.0) }
@@ -161,6 +168,7 @@ impl Set {
             holds,
             at: self.look.0,
             close: self.look.1,
+            hour: None,
         });
     }
 
@@ -181,7 +189,7 @@ impl Set {
     }
 
     fn end(self, hour: f32, broken: Option<usize>) -> Scene {
-        Scene { b: self.plan.b, hour, broken, steps: self.steps }
+        Scene { b: self.plan.b, hour, broken, steps: self.steps, open: true }
     }
 }
 
@@ -195,7 +203,7 @@ fn find(map: &Map, land: &Land, kinds: &[i8], good: impl Fn(u32) -> bool) -> Opt
 }
 
 /// Who lives there: the grown-ups first.
-fn family(map: &Map, b: u32) -> Vec<u32> {
+pub(super) fn family(map: &Map, b: u32) -> Vec<u32> {
     let mut all: Vec<u32> = (0..map.homes.len() as u32).filter(|&p| map.homes[p as usize] == b as i32).collect();
     all.sort_by_key(|&p| (map.folk[p as usize].body == 2, p));
     all
@@ -511,6 +519,13 @@ impl Play {
         live.take(s.snap.clone());
         self.at += 1;
         true
+    }
+
+    /// Any step at all, at once: nobody walks there from the one before.
+    pub fn jump(&mut self, at: usize, live: &mut Live) {
+        self.at = at.min(self.scene.steps.len() - 1);
+        live.forget();
+        live.take(self.step().snap.clone());
     }
 
     /// Back to the run as it stands.

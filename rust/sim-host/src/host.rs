@@ -355,8 +355,11 @@ impl<'a> Worker<'a> {
         };
         store.policy = policy;
         let map = Arc::new(Map::read(run.sim()));
-        let eyes = Eyes::new(&run, &map);
+        let mut eyes = Eyes::new(&run, &map);
         let asker = Asker::new(&store, &run, map.clone()).map_err(|e| e.to_string())?;
+        if let Some(past) = asker.past() {
+            eyes.recall(past, &run).map_err(|e| e.to_string())?;
+        }
         *hold(&shared.map) = Some(map);
         let w = Worker { shared, saved: (run.sim().tick, Instant::now()), store, run, eyes, asker, trial: false };
         w.show();

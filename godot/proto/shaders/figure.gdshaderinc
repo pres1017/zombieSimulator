@@ -28,10 +28,10 @@ void vertex() {
 	foot = MODEL_MATRIX[3].xyz;
 	vec3 p = foot;
 	if (who.x < 0.0) {
-		float r = pixel * (who.y == 1.0 ? 2.0 : (who.y == 3.0 ? 1.0 : 1.5)) * (1.0 + who.z * 1.5);
+		float r = pixel * (who.y == 1.0 ? 2.0 : (who.y >= 3.0 ? 1.0 : 1.5)) * (1.0 + who.z * 1.5);
 		// (flat on the ground, but of one size on the screen from wherever one looks)
 		p.xz += across * VERTEX.x * r + vec2(across.y, -across.x) * VERTEX.y * r / rise;
-		p.y = who.y == 1.0 ? 1.2 : 0.8;
+		p.y = who.y == 1.0 ? 1.2 : (who.y == 4.0 ? 0.4 : 0.8);
 	} else {
 		float size = length(MODEL_MATRIX[0].xyz) * larger;
 		vec2 q = vec2(VERTEX.x * 1.6, (VERTEX.y + 0.5) * 2.1333 - 0.4666);
@@ -71,7 +71,7 @@ void fragment() {
 	}
 	if (who.x < 0.0) {
 		vec3 c = who.y == 1.0 ? vec3(0.93, 0.20, 0.13) : (who.y == 2.0 ? vec3(0.95, 0.42, 0.72)
-				: (who.y == 3.0 ? mix(vec3(0.80, 0.70, 0.46), vec3(1.0, 0.76, 0.34), night) : vec3(0.96, 0.90, 0.74)));
+				: (who.y == 4.0 ? vec3(0.46, 0.09, 0.08) : who.y == 3.0 ? mix(vec3(0.80, 0.70, 0.46), vec3(1.0, 0.76, 0.34), night) : vec3(0.96, 0.90, 0.74)));
 		ALBEDO = out_of_screen(mix(c, vec3(1.0), who.z * 0.6));
 	} else {
 		vec4 s = texture(shades, UV);

@@ -16,6 +16,7 @@ pub mod card;
 pub mod ground;
 pub mod host;
 pub mod map;
+pub mod marks;
 pub mod proto;
 pub mod runs;
 pub mod scene;

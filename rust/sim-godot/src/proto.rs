@@ -13,7 +13,7 @@ use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live, FLOATS, LIGHT};
 use sim_host::proto::loader::Loader;
 use sim_host::proto::mesh::Mesh;
-use sim_host::proto::{build, folk, inside, models, staged};
+use sim_host::proto::{build, folk, inside, models, staged, street};
 use sim_host::{Kind, Map};
 
 use crate::{kind, SimHost};
@@ -40,7 +40,7 @@ impl Stage {
         let Some(p) = &self.play else { return VarDictionary::new() };
         let s = p.step();
         vdict! {
-            "b" => i64::from(p.scene.b), "hour" => p.scene.hour, "text" => s.text.as_str(), "holds" => s.holds,
+            "b" => i64::from(p.scene.b), "hour" => s.hour.unwrap_or(p.scene.hour), "open" => p.scene.open, "text" => s.text.as_str(), "holds" => s.holds,
             "lasts" => staged::PACE, "step" => p.at as i64, "steps" => p.scene.steps.len() as i64,
             "at" => Vector2::new(s.at.0, -s.at.1), "close" => s.close,
         }
@@ -287,6 +287,50 @@ impl SimHost {
         [d.people, d.undead, d.bodies, d.cars, d.lights, d.left_out].iter().map(|&n| n as i32).collect()
     }
 
+    /// Everything that lies or stands about (`models::thing`), by number.
+    #[func]
+    fn stage_things(&self) -> Array<Gd<ArrayMesh>> {
+        (0..models::THINGS).filter_map(|k| mesh(&models::thing(k))).collect()
+    }
+
+    /// What the outbreak has left on the ground in the view of the last `stage_draw`. Gives back how many
+    /// of each were drawn, and how many left out.
+    #[func]
+    fn stage_marks(
+        &mut self,
+        mut decals: Gd<MultiMesh>,
+        mut weeds: Gd<MultiMesh>,
+        mut puffs: Gd<MultiMesh>,
+        things: Array<Gd<MultiMesh>>,
+    ) -> PackedInt32Array {
+        let Some(s) = &mut self.stage else { return PackedInt32Array::new() };
+        let d = &mut s.live.scars_mut().drawn;
+        let mut n = [&d.decals, &d.weeds, &d.puffs].map(|v| (v.len() / FLOATS) as i32).to_vec();
+        n.push(d.things.iter().map(|v| (v.len() / FLOATS) as i32).sum());
+        n.push(d.left_out as i32);
+        fill(&mut decals, &mut d.decals, FLOATS);
+        fill(&mut weeds, &mut d.weeds, FLOATS);
+        fill(&mut puffs, &mut d.puffs, FLOATS);
+        for (k, mut m) in things.iter_shared().enumerate() {
+            fill(&mut m, &mut d.things[k], FLOATS);
+        }
+        n.into_iter().collect()
+    }
+
+    /// Where most has happened: `[where, how many died there, buildings broken into, what stands there or ""]`.
+    #[func]
+    fn stage_worst(&self, most: i64) -> VarArray {
+        let Some(s) = &self.stage else { return VarArray::new() };
+        let all = s.live.scars().worst(most.clamp(0, 20) as usize).into_iter();
+        all.map(|(p, a, b)| varray![Vector2::new(p.0, -p.1), a as i64, b as i64, s.live.scars().landmark(p)].to_variant()).collect()
+    }
+
+    /// Bytes that the marks take.
+    #[func]
+    fn stage_marks_bytes(&self) -> i64 {
+        self.stage.as_ref().map_or(0, |s| s.live.scars().bytes() as i64)
+    }
+
     /// What was touched. `at`: the ground under the finger; `up`: how that place moves for each
     /// meter one goes up along the line of sight. Kind and number as `at` gives them.
     #[func]
@@ -391,10 +435,16 @@ impl SimHost {
         staged::examples(&s.map, &s.land).into_iter().map(|(n, b)| varray![n, i64::from(b)].to_variant()).collect()
     }
 
-    /// What the staged scenes are called.
+    /// What the staged scenes are called: those indoors, then the last [`stage_streets`], out of doors.
     #[func]
     fn stage_scenes(&self) -> PackedStringArray {
-        staged::SCENES.iter().map(|s| GString::from(*s)).collect()
+        staged::SCENES.iter().chain(&street::STREETS).map(|s| GString::from(*s)).collect()
+    }
+
+    /// How many of the last of them show a street from one place.
+    #[func]
+    fn stage_streets(&self) -> i64 {
+        street::STREETS.len() as i64
     }
 
     /// Show one of them in place of the run, which goes on standing as it stands. Empty if this county
@@ -403,8 +453,11 @@ impl SimHost {
     fn stage_play(&mut self, which: i64) -> VarDictionary {
         self.stage_end();
         let Some(s) = &mut self.stage else { return VarDictionary::new() };
-        let made =
-            s.live.now().cloned().and_then(|now| staged::scene(&s.map, &s.land, &now, usize::try_from(which).ok()?));
+        let (Ok(which), Some(now)) = (usize::try_from(which), s.live.now().cloned()) else { return VarDictionary::new() };
+        let made = match which.checked_sub(staged::SCENES.len()) {
+            None => staged::scene(&s.map, &s.land, &now, which),
+            Some(k) => street::scene(&s.map, &s.land, &now, k),
+        };
         let Some(made) = made else { return VarDictionary::new() };
         s.play = Some(staged::Play::begin(made, &mut s.live));
         s.drawn = None;
@@ -421,6 +474,16 @@ impl SimHost {
         } else {
             VarDictionary::new()
         }
+    }
+
+    /// One of its steps, by number, at once.
+    #[func]
+    fn stage_step(&mut self, at: i64) -> VarDictionary {
+        let Some(s) = &mut self.stage else { return VarDictionary::new() };
+        let Some(p) = &mut s.play else { return VarDictionary::new() };
+        p.jump(at.max(0) as usize, &mut s.live);
+        s.drawn = None;
+        s.scene()
     }
 
     /// Back to the run.

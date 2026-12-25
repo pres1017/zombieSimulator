@@ -65,6 +65,12 @@ func make_menu() -> Menu:
 	m.scene.connect(func(k: int) -> void:
 		menu.visible = false
 		play_scene(k))
+	m.spot.connect(func(at: Vector2) -> void:
+		menu.visible = false
+		end_scene()
+		hud.back()
+		rig.follow = Callable()
+		rig.go(at, 9.0))
 	return m
 
 
@@ -76,6 +82,7 @@ func make_hud() -> Hud:
 			_floor = clampi(t.floor_ + by, 0, t.floors - 1))
 	h.scene_again.connect(func() -> void: play_scene(_scene))
 	h.scene_over.connect(end_scene)
+	h.scene_step.connect(step_scene)
 	h.turned.connect(func() -> void: (rig as TownRig).turn())
 	h.slower_pressed.connect(func() -> void: set_speed(maxi(speed - 1, 0)))
 	h.speed_pressed.connect(func() -> void:
@@ -174,16 +181,38 @@ func play_scene(k: int) -> void:
 	rig.follow = Callable()
 	_show_staged()
 	var t := world as Town
-	t.held = d.hour
-	t.set_hour(0.0)
 	t.reopen()
 	t.renew()
 
 
 func _show_staged() -> void:
 	(hud as TownHud).show_scene(sim.stage_scenes()[_scene], _staged.text, _staged.step + 1, _staged.steps)
+	var t := world as Town
+	if t.held != _staged.hour:
+		t.held = _staged.hour
+		t.set_hour(0.0)
 	rig.lean = hud.covered()
-	rig.go(_staged.at, _whole(_staged.b) * 0.92 * _staged.close)
+	if _staged.open:
+		rig.go(_staged.at, _whole(_staged.b) * 0.92 * _staged.close)
+	elif _staged.step == 0:
+		# (from one place for all of it: a street and the houses along it)
+		var room := get_viewport().get_visible_rect().size
+		rig.go(_staged.at, clampf(maxf(room.x / 74.0, room.y / 105.0) * _staged.close, 5.0, 16.0))
+
+
+## To the step before or after, at once.
+func step_scene(by: int) -> void:
+	if _staged.is_empty():
+		return
+	var to := clampi(_staged.step + by, 0, _staged.steps - 1)
+	if to == _staged.step:
+		return
+	_staged = sim.stage_step(to)
+	_next = _staged.holds
+	var t := world as Town
+	t.reopen()
+	_show_staged()
+	t.renew()
 
 
 func end_scene() -> void:
@@ -206,7 +235,7 @@ func _act(delta: float) -> void:
 	t.time += delta
 	_stale = true
 	# (it begins when the roof is off)
-	t.open(_staged.b, _floor)
+	t.open(_staged.b if _staged.open else -1, _floor)
 	if t.is_opening() or menu.visible:
 		return
 	_next -= delta

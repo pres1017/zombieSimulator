@@ -8,7 +8,9 @@
 //! - [`gait`]: how someone gets from one tick's place to the next, at a pace that legs have;
 //! - [`plan`], [`furnish`]: a building's rooms as a place, with doors, windows and furniture, worked out
 //!   when it is opened; [`inside`]: that as a mesh, and [`indoors`]: those who are in it;
+//! - [`scars`]: what the outbreak has left on the ground, from the run's log;
 //! - [`staged`]: scenes made up to show what rooms can show, never part of a run;
+//! - [`street`]: one street through an outbreak, lost and held, for comparing;
 //! - [`live`]: who and what moves in view, as buffers for the graphics card, and the lights.
 //!
 //! All of it follows from the map and from snapshots. Nothing here is told to the engine.
@@ -27,4 +29,6 @@ pub mod mesh;
 pub mod models;
 pub mod parking;
 pub mod plan;
+pub mod scars;
 pub mod staged;
+pub mod street;

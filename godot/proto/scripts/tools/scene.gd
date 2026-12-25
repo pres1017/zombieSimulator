@@ -2,7 +2,8 @@ extends Steps
 ## Pictures of one place, for judging the look while it is made:
 ##   godot --path godot res://proto/town.tscn -- --scene=DIR [--county=navarro_east] [--at=TICKS] \
 ##       [--look=NAME:PPM:HOUR,...]   NAME: a building type's number (its nth: 0.3), a town (t0), the
-##       nth largest company of people or undead out of doors (p0, z0), a place (x1200/3400) or county
+##       nth largest company of people or undead out of doors (p0, z0), the nth of the
+##       places where most has happened (m0), a place (x1200/3400) or county
 
 var _dir := ""
 
@@ -11,7 +12,13 @@ func run() -> void:
 	_dir = Main.arg("scene")
 	DirAccess.make_dir_recursive_absolute(_dir)
 	await frames(3)
-	if not await begin(Main.arg("county", "navarro_east"), Main.arg("severity", "hard_won"), int(Main.arg("seed", "1"))):
+	var ready := false
+	if Main.arg("run") != "": # (a run there is, as it was last saved, or as its nth save has it)
+		main.open(Main.arg("run"), int(Main.arg("save", "-1")))
+		ready = await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
+	else:
+		ready = await begin(Main.arg("county", "navarro_east"), Main.arg("severity", "hard_won"), int(Main.arg("seed", "1")))
+	if not ready:
 		printerr("SCENE it did not start: ", main.status)
 		main.quit(1)
 		return
@@ -44,6 +51,9 @@ func run() -> void:
 			place = Vector2(float(p[0].substr(1).get_slice("/", 0)), -float(p[0].get_slice("/", 1)))
 		elif p[0].begins_with("p") or p[0].begins_with("z"):
 			place = outdoors(0 if p[0][0] == "p" else 1, int(p[0].substr(1)))
+		elif p[0].begins_with("m"): # (where most has happened)
+			var all := main.sim.stage_worst(20)
+			place = all[mini(int(p[0].substr(1)), all.size() - 1)][0] if not all.is_empty() else place
 		elif p[0] != "county":
 			var b := sim_building(int(p[0]), int(p[0].get_slice(".", 1)) if "." in p[0] else 0)
 			place = Vector2(b.x, b.z)
@@ -67,7 +77,7 @@ func run() -> void:
 			await frames(2)
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(_dir.path_join("%s.png" % l.replace(":", "_").replace("/", "_")))
-		print("SCENE ", l, " at ", place, " ", (main.world as Town).counts, " made ", main.sim.stage_made(), " calls ",
+		print("SCENE ", l, " at ", place, " ", (main.world as Town).counts, " marks ", (main.world as Town).marked, " made ", main.sim.stage_made(), " calls ",
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), " tris ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 	# the same place for a while, at speed: --watch=PACE --shots=N --every=SECONDS
 	if Main.arg("watch", "") != "":
@@ -103,7 +113,10 @@ func run() -> void:
 func page() -> void:
 	main.menu.visible = true
 	main.menu.first()
-	(main.menu as TownMenu).interiors()
+	if Main.arg("page") == "2":
+		(main.menu as TownMenu).showcase()
+	else:
+		(main.menu as TownMenu).interiors()
 	await frames(5)
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(_dir.path_join("page.png"))
@@ -157,12 +170,14 @@ func staged() -> void:
 		print("SCENE staged ", k, " building ", m._staged.b, " steps ", m._staged.steps)
 		var last := false
 		while not last:
-			await until(func() -> bool: return m._next < 0.4, 60.0)
+			await until(func() -> bool: return m._next < 0.4 or m._staged.holds - m._next > float(Main.arg("after", "99")), 60.0)
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(_dir.path_join("staged_%d_%d.png" % [k, m._staged.step]))
 			print("SCENE staged ", k, " step ", m._staged.step, " ", (m.world as Town).counts)
 			last = m._staged.step + 1 >= m._staged.steps
 			var was: int = m._staged.step
+			if Main.arg("after") != "" and not last:
+				m.step_scene(1)
 			await until(func() -> bool: return m._staged.step != was or last, 30.0)
 	m.end_scene()
 

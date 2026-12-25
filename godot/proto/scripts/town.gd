@@ -36,6 +36,13 @@ var _lamps := SubViewport.new()
 var _lamp_mm: MultiMesh
 var _figures: MultiMesh
 var _cars: Array[MultiMesh] = []
+## What was left on the ground: lying flat, grown wild, smoke and flames, and things by number.
+var _decals: MultiMesh
+var _weeds: MultiMesh
+var _puffs: MultiMesh
+var _things: Array[MultiMesh] = []
+## Decals, weeds, puffs, things, left out: as last drawn.
+var marked := PackedInt32Array()
 ## Each vehicle with all it has, and as from far away.
 var _fine_cars: Array[ArrayMesh] = []
 var _plain_cars: Array[ArrayMesh] = []
@@ -67,6 +74,7 @@ var _peep := Vector2.ZERO
 ## Seen against the street they hang over, and fainter from farther away: or they look like its lines.
 var _wire := StandardMaterial3D.new()
 var _night := 0.0
+var _was_lit := false
 var _fall := Vector2(0.6, 0.4)
 var _sun_up := 1.0
 
@@ -189,6 +197,8 @@ func _ready() -> void:
 	_inner.visible = false
 	_root.add_child(_inner)
 	_mat("network")
+	_mat("mark").set_shader_parameter("marks", _array("res://proto/marks.png"))
+	_mat("puff")
 	_mat("shadow")
 	_mat("plant_shadow", "sprite_shadow").set_shader_parameter("pic", plants)
 	var fs := _mat("figure_shadow", "sprite_shadow")
@@ -230,6 +240,15 @@ func _ready() -> void:
 	_fine_cars = sim.stage_vehicles(true)
 	for m in _fine_cars:
 		_cars.append(_movers_of(m, car, _mats.shadow))
+	for m in sim.stage_things():
+		_things.append(_movers_of(m, car, _mats.shadow))
+	var flat := PlaneMesh.new()
+	flat.size = Vector2.ONE
+	_decals = _movers_of(flat, _mats.mark, null)
+	_mats.mark.render_priority = -1
+	_weeds = _movers_of(_upright(), _mats.plant, _mats.plant_shadow)
+	_puffs = _movers_of(_upright(), _mats.puff, null)
+	_mats.puff.render_priority = 1
 
 
 static func _upright() -> QuadMesh:
@@ -244,6 +263,8 @@ func _movers_of(mesh: Mesh, material: Material, shadow: Material) -> MultiMesh:
 	mm.mesh = mesh
 	mm.custom_aabb = AABB(Vector3(-size.x, -10, -2 * size.y), Vector3(3 * size.x, 100, 3 * size.y))
 	for m: Material in [material, shadow]:
+		if m == null:
+			continue
 		var n := MultiMeshInstance3D.new()
 		n.multimesh = mm
 		n.material_override = m
@@ -458,6 +479,7 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 
 	var r := rig.view().grow(26.0)
 	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars)
+	marked = sim.stage_marks(_decals, _weeds, _puffs, _things)
 	var plain := ppm < 5.0
 	if plain != _plain:
 		_plain = plain
@@ -494,8 +516,11 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 		_lamps.canvas_transform = Transform2D(0, s, 0, -r.position * s)
 		_lamps.render_target_update_mode = SubViewport.UPDATE_ONCE
 		_all("lamps_rect", Vector4(r.position.x, r.position.y, 1.0 / r.size.x, 1.0 / r.size.y))
-	elif _lamps.render_target_update_mode == SubViewport.UPDATE_DISABLED:
+	else:
 		_lamp_mm.visible_instance_count = 0
+		if _was_lit: # (once more, without any: or the last night's lamps stay)
+			_lamps.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_was_lit = lit
 	get_tree().set_group("shadow", "visible", shadows and _sun_up > 0.05 and z > 0.5)
 	_wire.albedo_color = Color(0.10, 0.10, 0.12, 0.55 * smoothstep(6.0, 16.0, z))
 	get_tree().set_group("wire", "visible", z > 6.5)

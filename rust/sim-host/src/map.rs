@@ -121,6 +121,9 @@ pub struct Map {
     pub lake: Option<(String, f32, f32)>,
     pub attribution: String,
     pub ways: Ways,
+    /// Out in the country, with a stove: when somebody is in it by day its chimney smokes, and the engine lets
+    /// people find a place by that (`decide::rural_target`).
+    pub stoves: Vec<bool>,
     /// How many floors each building has.
     pub floors: Vec<i8>,
     /// What the engine's rooms go by beside a building's type and floors: how many fit in, and how many lived there.
@@ -217,6 +220,7 @@ impl Map {
             },
             attribution: w.attribution.clone().unwrap_or_default(),
             ways: Ways::read(w),
+            stoves: (b.stove.data.iter().zip(&b.town.data)).map(|(&s, &t)| s && t < 0).collect(),
             floors: b.floors.data.clone(),
             fits: (b.cap.data.iter().zip(rooms::residents(s))).map(|(&c, n)| (c, n.clamp(0, 65535) as u16)).collect(),
             homes: s.H.home.data[..s.H.n as usize].to_vec(),

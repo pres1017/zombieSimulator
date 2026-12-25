@@ -9,6 +9,8 @@ signal slower_pressed
 signal floor_wanted(by: int)
 signal scene_again
 signal scene_over
+## By how many steps to go on, or back.
+signal scene_step(by: int)
 
 const FONT := "res://proto/fonts/BarlowCondensed-Medium.ttf"
 const BOLD := "res://proto/fonts/BarlowCondensed-SemiBold.ttf"
@@ -130,6 +132,8 @@ func _make_staged() -> void:
 	_staged_text.custom_minimum_size.y = 48
 	all.add_child(_staged_text)
 	var row := HBoxContainer.new()
+	row.add_child(Look.button("<", func() -> void: scene_step.emit(-1)))
+	row.add_child(Look.button(">", func() -> void: scene_step.emit(1)))
 	row.add_child(Look.button("Again", func() -> void: scene_again.emit()))
 	row.add_child(Look.button("Back to the run", func() -> void: scene_over.emit()))
 	all.add_child(row)

@@ -16,10 +16,13 @@ use super::chunk::{Key, Lamp, WIDTH};
 use super::folk::Folk;
 use super::gait::{beside, clear_of_walls, dist, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P};
 use super::indoors::{How, Indoors, Seen};
+use super::inside::broken_way;
 use super::land::{deep, Land, Lot};
 use super::mesh::{dice, pick};
 use super::models;
 use super::parking::Grounds;
+use super::plan::Plan;
+use super::scars::{Scars, BURNT};
 use crate::map::{class, Class, Map};
 use crate::scene::Kind;
 use crate::snap::{crawls, shown, Snap, DARK};
@@ -107,7 +110,7 @@ fn patch(p: P) -> (i32, i32) {
 }
 
 impl Eye {
-    fn sees(&self, x: f32, y: f32, slack: f32) -> bool {
+    pub(super) fn sees(&self, x: f32, y: f32, slack: f32) -> bool {
         x >= self.x0 - slack && x <= self.x1 + slack && y >= self.y0 - slack && y <= self.y1 + slack
     }
 }
@@ -168,6 +171,8 @@ pub struct Live {
     berths: [Vec<Berth>; 2],
     /// Cars that came in the other way round than they usually stand.
     backed: HashSet<u32>,
+    /// Whether nobody sits in each car.
+    empty: Vec<bool>,
     /// Which cars stand in each square of [`PATCH`] m.
     stood: HashMap<(i32, i32), Vec<u32>>,
     /// What is paved about the buildings looked at so far.
@@ -187,10 +192,13 @@ pub struct Live {
     pub cars: [Vec<f32>; 8],
     pub lights: Vec<f32>,
     pub shown: Shown,
+    /// What has been left on the ground. (Only taken out while it is being worked on.)
+    scars: Option<Box<Scars>>,
 }
 
 impl Live {
     pub fn new(map: Arc<Map>, land: Arc<Land>) -> Live {
+        let scars = Some(Box::new(Scars::new(map.clone(), land.clone())));
         Live {
             map,
             land,
@@ -208,6 +216,7 @@ impl Live {
             fresh: false,
             berths: [vec![], vec![]],
             backed: HashSet::new(),
+            empty: vec![],
             stood: HashMap::new(),
             paving: RefCell::default(),
             stands: RefCell::default(),
@@ -221,12 +230,20 @@ impl Live {
             cars: Default::default(),
             lights: vec![],
             shown: Shown::default(),
+            scars,
         }
     }
 
     pub fn take(&mut self, s: Arc<Snap>) {
         let near = self.now.as_ref().is_some_and(|n| (0..=3).contains(&(s.tick - n.tick)));
         let last = self.now.replace(s.clone());
+        self.empty.clear();
+        self.empty.resize(s.cars.x.len(), true);
+        for c in s.people.at.iter().filter(|a| **a < -1) {
+            if let Some(e) = self.empty.get_mut((-2 - c) as usize) {
+                *e = false;
+            }
+        }
         self.berths.swap(0, 1);
         self.berths[1] = self.park(&s, last.as_deref());
         if !near {
@@ -235,6 +252,9 @@ impl Live {
         // (at the fastest several ticks may come between two frames: where they all came from is
         // where they were when last looked at)
         self.prev = if near { last } else { None };
+        if let Some(m) = &mut self.scars {
+            m.take(&s.marks);
+        }
         self.fresh = true;
     }
 
@@ -247,6 +267,34 @@ impl Live {
         self.hits.clear();
         self.chosen = None;
         self.inside.open(&self.map, &self.land, None);
+    }
+
+    pub fn scars(&self) -> &Scars {
+        self.scars.as_ref().expect("nobody works on it")
+    }
+
+    pub fn scars_mut(&mut self) -> &mut Scars {
+        self.scars.as_mut().expect("nobody works on it")
+    }
+
+    /// Where somebody lies who died out of doors at a place.
+    pub fn lying(&self, x: f32, y: f32, who: u32) -> P {
+        self.stand(x, y, who, 11, 6.0).0
+    }
+
+    /// Where the way in that was broken is, before the wall, from the building's middle.
+    pub fn broken_at(&self, b: u32) -> Option<P> {
+        let p = Plan::new(&self.map, &self.land, b);
+        let w = p.storeys[0].windows[broken_way(&p)?];
+        let (u, v) = [(0.0, -0.9), (0.9, 0.0), (0.0, 0.9), (-0.9, 0.0)][usize::from(w.side.min(3))];
+        Some((w.at.0 + u, w.at.1 + v))
+    }
+
+    /// How many of the marks may be seen: those of the tick that is being shown come when most of it has been.
+    fn known(&self, now: &Snap) -> usize {
+        let last = self.prev.as_ref().map(|p| &p.marks).filter(|m| m.same(&now.marks));
+        let soon = self.beat.time < self.beat.came + 0.7 * self.beat.lasts;
+        last.filter(|_| soon).map_or(now.marks.len(), |m| m.len())
     }
 
     /// The building that somebody is in, comes to or has just come out of, if one sees them there: what
@@ -325,7 +373,7 @@ impl Live {
             let at = (c.x[k], c.y[k]);
             let b = home.and_then(|b| self.parked(b as u32, id, model, s, &out)).unwrap_or_else(|| {
                 let at = home.map_or(at, |b| self.land.lots[b].road);
-                self.on_road(at, id, model, c.s[k] == 4, s, &out)
+                self.on_road(at, id, model, matches!(c.s[k], 4 | 5), s, &out)
             });
             out[k] = b;
             self.stood.entry(patch(b.at)).or_default().push(id);
@@ -535,6 +583,11 @@ impl Live {
                 ((e.x0 + e.x1 - w.x0 - w.x1) * by, (e.y0 + e.y1 - w.y0 - w.y1) * by)
             });
         self.keep_pace(e);
+        let upto = self.known(&now);
+        if let Some(mut s) = self.scars.take() {
+            s.frame(&now, e, upto, self);
+            self.scars = Some(s);
+        }
         self.draw_cars(&now, e, dt);
         if e.ppm < COUNTY_TO {
             self.people.clear();
@@ -545,9 +598,13 @@ impl Live {
                 self.went_in.clear();
                 self.inside.news(&now);
             }
+            if e.ppm < super::scars::SHOWN_FROM {
+                self.losses(&now, e);
+            }
             self.draw_figures(Kind::Undead, &now, &prev, e, dt);
             self.draw_figures(Kind::Person, &now, &prev, e, dt);
             self.draw_inside(&now, &prev, fresh, e, dt);
+            self.stains(&now, upto);
         }
         if e.night > 0.02 && e.ppm > 0.12 {
             self.shine(&now, e);
@@ -574,7 +631,7 @@ impl Live {
         self.lasts = e.lasts;
     }
 
-    fn put(to: &mut Vec<f32>, at: P, angle: f32, size: f32, c: [f32; 4], n: [f32; 4]) {
+    pub(super) fn put(to: &mut Vec<f32>, at: P, angle: f32, size: f32, c: [f32; 4], n: [f32; 4]) {
         // (y up: a turn about it; north is -z)
         let (s, k) = angle.sin_cos();
         let z = size;
@@ -603,10 +660,22 @@ impl Live {
                 Live::put(&mut self.figures, (h.x, h.y), 0.0, 1.0, [0.0; 4], [-1.0, 3.0, 0.0, 0.0]);
             }
         }
+        self.losses(now, e);
         for k in dots {
             if dice(k as u32, 31) <= keep {
                 Live::put(&mut self.figures, (z.x[k], z.y[k]), 0.0, 1.0, [0.0; 4], [-1.0, 1.0, 0.0, 0.0]);
                 self.shown.undead += 1;
+            }
+        }
+    }
+
+    /// From far away: where people were lost.
+    fn losses(&mut self, now: &Snap, e: Eye) {
+        let upto = self.known(now);
+        let Some(s) = &self.scars else { return };
+        for (k, p) in s.losses(upto).enumerate() {
+            if e.sees(p.0, p.1, 0.0) && self.figures.len() < 2 * MOST * FLOATS && (k < MOST || k % 4 == 0) {
+                Live::put(&mut self.figures, p, 0.0, 1.0, [0.0; 4], [-1.0, 4.0, 0.0, 0.0]);
             }
         }
     }
@@ -624,6 +693,10 @@ impl Live {
         for k in 0..now.cars.x.len() {
             let id = k as u32;
             let b = self.berths[1][k];
+            // (6: over the county line and away)
+            if now.cars.s[k] == 6 {
+                continue;
+            }
             let chosen = self.chosen == Some((Kind::Car, id.into()));
             let mut on_way = self.drives.find(id);
             let a = self.berths[0].get(k).copied().unwrap_or(b);
@@ -703,7 +776,9 @@ impl Live {
                     18,
                 )
             };
-            let left = now.cars.s[k] == 4 && !going;
+            // (4 left behind, 5 wrecked; or stuck in a jam that everybody has walked away from)
+            let how = now.cars.s[k];
+            let left = (matches!(how, 4 | 5) || how == 2 && self.empty[k]) && !going;
             if left {
                 c = c.map(|v| v * 0.72 + 0.04);
             }
@@ -719,6 +794,11 @@ impl Live {
                     [c[0], c[1], c[2], lit + 2.0 * f32::from(u8::from(left))],
                 );
                 self.shown.cars += 1;
+            }
+            if left && e.ppm > 2.0 {
+                if let Some(s) = &mut self.scars {
+                    Scars::about_car(&mut s.drawn, id, model, at, angle, [c[0], c[1], c[2]], now.cars.s[k] == 5, e.ppm > 4.0);
+                }
             }
             if let Some(m) = on_way.map(|i| &self.drives.all[i]).filter(|_| going && !chosen) {
                 if let Some((p, h)) = trail(m, e, self.pan, &mut self.trails) {
@@ -828,7 +908,7 @@ impl Live {
                 }
                 if lies && close {
                     let (at, _) = self.stand(x, y, who, 11, 6.0);
-                    if e.sees(at.0, at.1, 3.0) {
+                    if e.sees(at.0, at.1, 3.0) && !self.scars.as_ref().is_some_and(|s| s.buried(at)) {
                         self.shown.bodies += 1;
                         let p = pick(&pose::CORPSE, who, 43);
                         self.figure(kind, now, id, at, dice(who, 44) * TAU, p, 0.0, e);
@@ -1097,6 +1177,16 @@ impl Live {
         self.inside = inside;
     }
 
+    /// What happened on the floor that is open.
+    fn stains(&mut self, now: &Snap, upto: usize) {
+        let (Some(p), Some(s)) = (self.inside.plan.clone(), &mut self.scars) else { return };
+        let lie: Vec<(u32, P)> =
+            self.inside.seen().iter().filter(|v| v.dead && v.kind == Kind::Person).map(|v| (v.id, v.at)).collect();
+        let mut out = std::mem::take(&mut s.drawn);
+        s.indoors(&mut out, &p, self.inside.floor, now, upto, &lie);
+        s.drawn = out;
+    }
+
     /// The floor somebody is on in a building.
     pub fn floor(&self, kind: Kind, id: i64) -> Option<i8> {
         let (now, k) = (self.now.as_ref()?, usize::try_from(id).ok()?);
@@ -1209,6 +1299,15 @@ impl Live {
         ]);
     }
 
+    /// The light of what burns, never quite still.
+    fn blaze(&mut self, e: Eye) {
+        let at: Vec<(P, f32)> = self.scars().fires().map(|l| ((l.x, l.y), l.w.max(l.d))).collect();
+        for (p, r) in at {
+            let k = 0.85 + 0.1 * (e.time * 9.0).sin() + 0.08 * (e.time * 23.0 + p.0).sin();
+            self.light(p, r + 26.0, [1.0, 0.46, 0.16], 1.0 * k * e.night);
+        }
+    }
+
     fn shine(&mut self, now: &Snap, e: Eye) {
         let on = |b: i32| match usize::try_from(b) {
             Ok(b) => now.houses.get(b * 4).is_some_and(|h| h & (house::POWER) != 0),
@@ -1251,6 +1350,7 @@ impl Live {
         let size = (e.x1 - e.x0).max(e.y1 - e.y0);
         let near = self.map.houses_in(e.x0, e.y0, size);
         let keep = (3.0 * MOST_LAMPS as f32 / near.len().max(1) as f32).min(1.0);
+        self.blaze(e);
         for b in near {
             if dice(b, 34) > keep {
                 continue;
@@ -1277,10 +1377,13 @@ impl Live {
         let mut out = Vec::with_capacity(now.houses.len());
         for (b, h) in now.houses.as_chunks::<4>().0.iter().enumerate() {
             let how = glow(now, b, self.map.houses[b].kind);
-            let hurt = if h[0] & house::BREACHED != 0 { 200 } else { 0 };
+            let (worn, hurt) = self.scars().wear(b, h, now.tick as i32);
             let bits =
-                h[0] & (house::POWER | house::BREACHED | house::GENERATOR) | if h[0] & DARK != 0 { 16 } else { 0 };
-            out.extend([bits, (how * 255.0) as u8, hurt, now.boards.get(b).copied().unwrap_or(0)]);
+                h[0] & (house::POWER | house::BREACHED | house::GENERATOR) | worn | if h[0] & DARK != 0 { 16 } else { 0 };
+            // (of a house on fire nobody looks at the boards)
+            let boards = now.boards.get(b).copied().unwrap_or(0);
+            let boards = if worn & BURNT != 0 { if self.scars().burns(b) { 255 } else { 0 } } else { boards };
+            out.extend([bits, (how * 255.0) as u8, hurt, boards]);
         }
         out
     }

@@ -2,10 +2,13 @@
 //! out, and in plain columns, so that a copy costs next to nothing.
 
 use sim_core::history::record::state;
+use sim_core::history::View;
 use sim_core::observe::{Census, Figure, Lens, Observer, Update, CRAWLS};
+use sim_core::save::error::SaveError;
 use sim_core::tick::Run;
 
 use crate::map::Map;
+use crate::marks::{Marks, Noter};
 
 /// People or the undead, by number.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -90,6 +93,25 @@ pub struct Snap {
     pub boards: Vec<u8>,
     /// How each town fares: 0 ordinary life, 1 the outbreak is known, 2 recovering.
     pub towns: Vec<u8>,
+    /// What happened up to now that left something behind.
+    pub marks: Marks,
+}
+
+impl Snap {
+    /// One of the undead is no more: where they were put down is where they lie.
+    fn lies(&mut self, run: &Run, z: usize) {
+        let s = &run.sim().Z;
+        self.undead.put(&Figure {
+            who: z as i32,
+            at: s.b.data[z].max(-1),
+            x: s.x.data[z],
+            y: s.y.data[z],
+            s: state::DEAD | if s.crawl.data[z] { CRAWLS } else { 0 },
+            act: s.state.data[z],
+            floor: s.floor.data[z],
+            room: run.sim().interiors.z.data.get(z).copied().unwrap_or(-1),
+        });
+    }
 }
 
 /// So many times as strong as it was built a building gets by being boarded up (`tick::ongoing`).
@@ -132,16 +154,24 @@ fn share(left: f64, full: f64) -> u8 {
 pub struct Eyes {
     observer: Observer,
     now: Snap,
+    noter: Noter,
 }
 
 impl Eyes {
     pub fn new(run: &Run, map: &Map) -> Eyes {
         let lens = Lens { events: Some(sim_core::observe::Weight::Life), ..Lens::default() };
-        let mut e = Eyes { observer: Observer::new(run, lens), now: Snap::default() };
+        let mut e = Eyes { observer: Observer::new(run, lens), now: Snap::default(), noter: Noter::default() };
         e.now.houses = vec![0; map.houses.len() * 4];
         e.now.towns = vec![0; map.towns.len()];
         e.look(run);
         e
+    }
+
+    /// What happened before one began to look, from the past that was kept.
+    pub fn recall(&mut self, past: View, run: &Run) -> Result<(), SaveError> {
+        self.noter.recall(past, run)?;
+        self.now.marks.clone_from(&self.noter.marks);
+        Ok(())
     }
 
     /// After every tick, before the run is saved. What happened in it is in the answer.
@@ -158,7 +188,12 @@ impl Eyes {
             n.undead.put(f);
         }
         for &z in &u.undead_left {
-            n.undead.s[z as usize] |= state::DEAD;
+            n.lies(run, z as usize);
+        }
+        // (also whoever got up and was put down in the same tick, whom nobody told of; and, of a run that
+        // was saved, all who lay there then)
+        for z in (n.was.len()..s.Z.n as usize).filter(|&z| !s.Z.alive.data[z]) {
+            n.lies(run, z);
         }
         let some = |k: i32| k.clamp(0, 255) as u8;
         for h in &u.houses {
@@ -194,6 +229,8 @@ impl Eyes {
             n.cars.kind.clone_from(&v.kind.data);
         }
         self.moods(run);
+        self.noter.note(run);
+        self.now.marks.clone_from(&self.noter.marks);
         u
     }
 
@@ -244,6 +281,7 @@ impl Eyes {
         c.boards.clone_from(&n.boards);
         c.asleep.clone_from(&n.asleep);
         c.towns.clone_from(&n.towns);
+        c.marks.clone_from(&n.marks);
         c
     }
 }

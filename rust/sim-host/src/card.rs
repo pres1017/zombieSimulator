@@ -57,6 +57,11 @@ impl Asker {
         Ok(Asker { map, dev: false, facts: h.facts.clone(), past: Some(h) })
     }
 
+    /// The past up to now, if it is open.
+    pub fn past(&self) -> Option<View<'_>> {
+        self.past.as_ref().map(History::now)
+    }
+
     pub fn facts(&self) -> &Facts {
         &self.facts
     }
