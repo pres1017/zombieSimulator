@@ -14,7 +14,7 @@ use sim_host::proto::street::{self, STREETS};
 use sim_host::{Host, Phase, Setup, Snap};
 
 mod common;
-use common::{begin, digest, eye, wait, Dir, TICKS};
+use common::{begin, begin_with, digest, eye, wait, Dir, TICKS};
 
 fn at(h: &mut Host, t: i64) -> Arc<Snap> {
     h.until(t);
@@ -140,9 +140,82 @@ fn a_yard_goes_wild_only_when_the_last_of_the_house_is_gone() {
         live.states()[b as usize * 4] & GIVEN_UP != 0
     };
     // (the log tells twice of who dies of a bite)
-    let one = [mark(What::Lost, of(b)[0]), mark(What::Turned, of(b)[0])];
+    let one = [mark(What::Perished, of(b)[0]), mark(What::Turned, of(b)[0])];
     assert!(!wild(&one));
-    assert!(wild(&[one[0], one[1], mark(What::Lost, of(b)[1])]));
+    // (the other one dies of thirst, or gets out of the county)
+    for last in [What::Perished, What::Left] {
+        assert!(wild(&[one[0], one[1], mark(last, of(b)[1])]));
+    }
+}
+
+#[test]
+fn everybody_who_died_somewhere_is_counted_there_once_whatever_they_died_of() {
+    let d = Dir::new("counted");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::new(&map));
+    let real = (*at(&mut h, 3)).clone();
+    let b = (0..map.houses.len()).find(|&b| map.houses[b].kind == 0).unwrap();
+    let v = &map.houses[b];
+    let mark = |what, who: i32| Mark { t: real.tick as i32, what, x: v.x, y: v.y, b: b as i32, room: 0, who, n: 1 };
+    // how many died there by the list and by the dots, and how many pictures lie on its floors
+    let told = |row: &[Mark]| {
+        let mut live = Live::new(map.clone(), land.clone());
+        live.take(made(&real, 1, row));
+        live.inside.open(&map, &land, Some((b as u32, 0)));
+        let floor = drawn(&mut live, (v.x, v.y), 14.0)[0].len();
+        let s = live.scars();
+        let dots: Vec<_> = s.losses(row.len()).collect();
+        assert!(dots.iter().all(|p| *p == (v.x, v.y)));
+        (s.worst(6).iter().map(|w| w.1).collect::<Vec<_>>(), dots.len(), floor)
+    };
+    use What::{Died, Left, Perished, Turned};
+    assert_eq!(told(&[]), (vec![], 0, 0));
+    // of thirst alone: counted, and no blood
+    assert_eq!(told(&[mark(Perished, 1)]), (vec![1], 1, 0));
+    // getting away is not dying
+    assert_eq!(told(&[mark(Left, 1)]), (vec![], 0, 0));
+    // one killed there, one dead of thirst and one who got away
+    let mixed = told(&[mark(Died, 1), mark(Perished, 2), mark(Left, 3)]);
+    assert_eq!((&mixed.0[..], mixed.1), (&[2][..], 2));
+    assert_eq!(mixed.2, told(&[mark(Died, 1)]).2);
+    // a bite: the log tells of it twice
+    let bite = told(&[mark(Perished, 1), mark(Turned, 1)]);
+    assert_eq!((&bite.0[..], bite.1), (&[1][..], 1));
+    assert!(bite.2 > 0);
+}
+
+#[test]
+fn as_many_are_counted_as_died_in_a_run_and_the_same_once_it_is_opened_again() {
+    let d = Dir::new("thirst");
+    // (who misses one meal dies of thirst: so many do within a day)
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &["humans.thirst_death_days=0.3"]);
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::new(&map));
+    let count = |s: &Arc<Snap>| {
+        let mut live = Live::new(map.clone(), land.clone());
+        live.take(s.clone());
+        let mut dots: Vec<_> = live.scars().losses(s.marks.len()).map(|p| (p.0.to_bits(), p.1.to_bits())).collect();
+        dots.sort_unstable();
+        (dots, live.scars().worst(6))
+    };
+    at(&mut h, TICKS / 2);
+    let whole = at(&mut h, TICKS);
+    let how = tally(&whole.marks);
+    let dead = whole.people.s.iter().filter(|s| *s & state::DEAD != 0).count();
+    let mut row = whole.marks.since(0);
+    row.retain(|m| {
+        m.what == What::Perished && !whole.marks.since(0).iter().any(|o| o.what == What::Turned && o.who == m.who)
+    });
+    println!("{dead} dead, {} of them of no bite and in no fight; {how:?}", row.len());
+    assert!(!row.is_empty() && row.len() < dead);
+    let told = count(&whole);
+    assert_eq!(told.0.len(), dead);
+    drop(h);
+    let mut h = Host::start(Setup::Open { dir: d.0.join("run"), save: None });
+    wait(&h, |h| h.status().phase != Phase::Starting);
+    let again = at(&mut h, TICKS);
+    assert_eq!(count(&again), told);
 }
 
 #[test]

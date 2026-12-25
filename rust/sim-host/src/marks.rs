@@ -52,8 +52,11 @@ pub enum What {
     Cleared,
     /// The Guard stood here.
     Guard,
-    /// Somebody is no more, or has left the county for good, wherever that was.
-    Lost,
+    /// Somebody died with no fight: of hunger, thirst, an illness or a wound gone bad, or of a bite (then
+    /// `Turned` comes next).
+    Perished,
+    /// Somebody has left the county for good.
+    Left,
     /// The outbreak is over in all the county.
     AllClear,
     /// `n` 1: on fire, 2: burnt down. The engine knows no fire: this is in staged scenes alone.
@@ -153,9 +156,9 @@ fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Vec<Ma
         "bitten" | "scratched" => put(What::Bitten, id("a"), 1),
         "death" => match e.says["cause"].as_str() {
             Some("killed by the undead" | "killed by the living" | "car crash") => put(What::Died, id("a"), 1),
-            _ => put(What::Lost, id("a"), 1),
+            _ => put(What::Perished, id("a"), 1),
         },
-        "escaped" => put(What::Lost, id("a"), 1),
+        "escaped" => put(What::Left, id("a"), 1),
         "all_clear" => put(What::AllClear, -1, 1),
         "turned" => put(What::Turned, id("a"), 1),
         "rose" => put(What::Rose, id("a"), 1),
@@ -288,6 +291,25 @@ mod tests {
         assert_eq!(left(",\"down\":0,\"shots\":12"), [(What::Shots, 12)]);
         assert_eq!(left(",\"down\":0,\"shots\":0"), []);
         assert_eq!(left(",\"down\":3,\"shots\":0"), [(What::Fought, 3)]);
+    }
+
+    #[test]
+    fn every_death_is_one_and_who_got_away_is_not() {
+        let left = |more: &str| {
+            let line = format!("{{\"t\":7,\"a\":4,\"x\":1.0,\"y\":2.0,{more}}}");
+            let mut out = vec![];
+            read(&Event::read(0, &line).unwrap(), &|_| None, &mut out);
+            out.iter().map(|m| (m.what, m.who)).collect::<Vec<_>>()
+        };
+        let of = |cause: &str| left(&format!("\"k\":\"death\",\"cause\":\"{cause}\""));
+        for cause in ["killed by the undead", "killed by the living", "car crash"] {
+            assert_eq!(of(cause), [(What::Died, 4)], "{cause}");
+        }
+        for cause in ["turned", "starved", "dehydration", "infected wound", "untreated illness"] {
+            assert_eq!(of(cause), [(What::Perished, 4)], "{cause}");
+        }
+        assert_eq!(left("\"k\":\"turned\""), [(What::Turned, 4)]);
+        assert_eq!(left("\"k\":\"escaped\""), [(What::Left, 4)]);
     }
 
     #[test]
