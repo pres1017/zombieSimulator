@@ -14,11 +14,17 @@ var sim: SimHost
 var kind := -1
 var id := -1
 var shown := {}
+## What there is to tell once the picture has come as far (see `keep_up`).
+var next := {}
+## The floor of a building that one looks at; -1 for none.
+var floor_ := -1
 
 ## How long the last answer took, seconds.
 var took := 0.0
 
 var _asked := -1
+var _tick := -1
+var _going := 2
 var _asked_at := 0
 var _title := Look.label("", 19)
 var _sub := Look.label("", 13, Look.FAINT)
@@ -60,6 +66,8 @@ func _ready() -> void:
 func open(what: int, which: int) -> void:
 	if what != kind or which != id:
 		_text.scroll_to_line(0)
+		shown = {}
+		next = {}
 	kind = what
 	id = which
 	ask()
@@ -86,25 +94,92 @@ func take(number: int, json: String) -> bool:
 	if number != _asked or kind < 0:
 		return false
 	took = (Time.get_ticks_msec() - _asked_at) / 1000.0
-	shown = JSON.parse_string(json)
+	next = JSON.parse_string(json)
 	visible = true
+	if next.has("error") or next.get("tick", -1) <= _tick or shown.is_empty():
+		_show(next)
+	return true
+
+
+## The picture is at this tick, or on the way from it to the next; and whoever this is about is still
+## where they were (0), on the way (1) or already where the next tick has them (2). What the engine
+## tells of the next tick waits until it is there to be seen.
+func keep_up(tick: int, going: int, on_floor := -1) -> void:
+	if tick == _tick and going == _going and on_floor == floor_:
+		return
+	_tick = tick
+	_going = going
+	floor_ = on_floor
+	if not next.is_empty() and next.get("tick", -1) <= tick:
+		_show(next)
+	elif not shown.is_empty() and not shown.has("error"):
+		_write()
+
+
+func _show(what: Dictionary) -> void:
+	shown = what
+	if next.get("tick", -1) == what.get("tick", -1) and what.get("tick", -1) <= _tick:
+		next = {}
 	if shown.has("error"):
 		_title.text = "Nothing to tell"
 		_sub.text = shown.error
 		_text.text = ""
-		return true
+		return
 	_title.text = shown.title
 	_sub.text = shown.sub
 	_follow.visible = kind <= 1
+	_write()
+
+
+func _write() -> void:
 	var at := _text.get_v_scroll_bar().value
 	_text.text = _written()
 	_text.get_v_scroll_bar().set_value.call_deferred(at)
-	return true
+
+
+## Whether this is of a step that is still being played.
+func _ahead() -> bool:
+	return shown.get("tick", -1) > _tick
+
+
+## The lines at the top, as true as what is seen of them.
+func _lines() -> Array:
+	if kind > 1:
+		return shown.lines
+	# (what comes: held back until now, or opened in the middle of a step)
+	var to: Dictionary = shown if _ahead() else next
+	if to.is_empty():
+		return shown.lines
+	if to.get("before") != null:
+		if not _ahead():
+			return shown.lines
+		var kept: Array = shown.lines.filter(func(l: Array) -> bool: return l[0] in ["Home", "Work", "School"])
+		return [["Fate", to.before]] + kept
+	var all := []
+	for l: Array in shown.lines:
+		var says: String = l[1]
+		if l[0] == "Where" and _going == 1:
+			says = "on the way"
+		elif l[0] == "Where" and _going == 0 and _ahead():
+			says = "about to go"
+		elif l[0] in ["Where", "Doing"] and _going > 0:
+			for n: Array in to.lines:
+				if n[0] == l[0]:
+					says = n[1]
+		all.append([l[0], says])
+	return all
+
+
+## What happened, without what is still to be seen.
+func _past(all: Array) -> Array:
+	if not _ahead():
+		return all
+	return all.filter(func(e: Dictionary) -> bool: return e.tick < shown.tick - 1)
 
 
 func _written() -> String:
 	var t := PackedStringArray()
-	for l: Array in shown.lines:
+	for l: Array in _lines():
 		t.append("[color=#a9a493]%s[/color]  %s" % [l[0], Look.plain(l[1])])
 	if not shown.get("rooms", []).is_empty():
 		t.append("\n[b]Rooms[/b]")
@@ -114,29 +189,31 @@ func _written() -> String:
 		t.append("\n[b]People[/b]")
 		for p: Dictionary in shown.people:
 			var tie: String = p.get("tie", "")
-			var note: String = p.get("note", "")
+			var note: String = p.get("note", "") if not _ahead() else ""
 			t.append("[url=%s:%d][color=%s]%s[/color][/url]%s%s" % [p.kind, p.id, Look.LINK, Look.plain(p.name),
 					", " + tie if tie != "" else "", "  [color=#a9a493]%s[/color]" % Look.plain(note) if note != "" else ""])
-	if not shown.events.is_empty():
+	var events := _past(shown.events)
+	if not events.is_empty():
 		t.append("\n[b]What happened[/b]  [color=#a9a493]newest first[/color]")
 		var last := ""
-		for k in range(shown.events.size() - 1, -1, -1):
-			var e: Dictionary = shown.events[k]
+		for k in range(events.size() - 1, -1, -1):
+			var e: Dictionary = events[k]
 			if e.clock != last:
 				t.append("[color=#a9a493]%s[/color]" % e.clock)
 				last = e.clock
 			t.append(("[b]%s[/b]" if e.big else "%s") % Look.plain(e.text))
 		if shown.get("more", 0) > 0:
 			t.append("[color=#a9a493]and %d earlier[/color]" % shown.more)
-	if not shown.get("been", []).is_empty():
+	var been := _past(shown.get("been", []))
+	if not been.is_empty():
 		t.append("\n[b]Where they have been[/b]")
-		for k in range(shown.been.size() - 1, -1, -1):
-			t.append("[color=#a9a493]%s[/color]  %s" % [shown.been[k].clock, Look.plain(shown.been[k].text)])
+		for k in range(been.size() - 1, -1, -1):
+			t.append("[color=#a9a493]%s[/color]  %s" % [been[k].clock, Look.plain(been[k].text)])
 	return "\n".join(t)
 
 
-## A room, and who is in it.
-static func _room(r: Dictionary) -> String:
+## A room, and who is in it; those of the floor that one looks at stand out.
+func _room(r: Dictionary) -> String:
 	var who: Array = r.people.map(func(p: Dictionary) -> String:
 		return "[url=person:%d][color=%s]%s[/color][/url]" % [p.id, Look.LINK, Look.plain(p.name)])
 	if r.crowd > r.people.size():
@@ -146,7 +223,8 @@ static func _room(r: Dictionary) -> String:
 		said += "%s[color=#f2735c]%d undead[/color]" % ["; " if said != "" else "", r.undead]
 	if r.shut:
 		said += "  [color=#a9a493]hiding, the door shut[/color]"
-	return "[color=#a9a493]%s[/color]  %s" % [Look.plain(r.name), said if said != "" else "[color=#6f6c62]empty[/color]"]
+	var here: bool = floor_ >= 0 and int(r.floor) == floor_
+	return ("[b]%s[/b]  %s" if here else "[color=#a9a493]%s[/color]  %s") % [Look.plain(r.name), said if said != "" else "[color=#6f6c62]empty[/color]"]
 
 
 func _link(meta: Variant) -> void:

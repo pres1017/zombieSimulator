@@ -73,11 +73,28 @@ func _followed() -> void:
 	main.set_speed(2)
 	main.set_playing(true)
 	var told := {}
+	var early := false
 	for n in 30:
 		await get_tree().create_timer(0.1).timeout
 		told[main._told] = true
+		var c := main.hud.card
+		early = early or c.shown.get("tick", 0) > main.seen_tick() or main._told > int(main.sim.minute())
 	var shown: Array = told.keys()
 	hold("the clock goes on between two ticks", shown.size() >= 3 and shown.back() - shown[0] <= 5, shown)
+	hold("and the card does not run ahead of it", not early)
+	# stopped in the middle of a step: all stands still, and goes on from there
+	var tick := main.sim.tick()
+	main.set_playing(false)
+	await frames(20)
+	var at_rest := [main._told, main._share, main.sim.stage_place(0, found)]
+	await frames(20)
+	hold("stopped in the middle of a step, it stays there", main.sim.tick() - tick <= 1 and main._share < 1.0
+			and at_rest == [main._told, main._share, main.sim.stage_place(0, found)], at_rest)
+	hold("with what is still to come held back", main._news.all(func(n: Dictionary) -> bool: return n.seen > main.seen_tick()))
+	main.set_playing(true)
+	await until(func() -> bool: return main._share >= 1.0 or main.sim.tick() > tick + 1, 10.0)
+	await frames(3)
+	hold("and goes on", main._told > at_rest[0], [at_rest[0], main._told])
 	var lies := main.sim.stage_place(0, found)
 	var off := rig.on_screen(Vector2(lies.x, lies.z)) + main.hud.covered()
 	hold("and followed, played on", off.length() < 90.0 and rig.follow.is_valid(), off)
@@ -113,6 +130,14 @@ func _indoors() -> void:
 			m._next = 0.0
 			await frames(2)
 		played += 1
+	m.end_scene()
+	# again from a scene that stands open, on the same floor: its people are in there again
+	m.play_scene(0)
+	await until(func() -> bool: return not t.is_opening() and t.counts[0] > 0, 10.0)
+	var inside: int = t.counts[0]
+	m.play_scene(0)
+	await frames(8)
+	hold("played again, its people are there again", inside > 0 and t.counts[0] == inside, [inside, t.counts[0]])
 	m.end_scene()
 	await until(func() -> bool: return t.opened < 0, 10.0)
 	hold("each plays to its end or has no building here", played > 0 and m._staged.is_empty(), played)

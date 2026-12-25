@@ -17,7 +17,7 @@ use super::land::Land;
 use super::live::Live;
 use super::plan::{Plan, OUT};
 use crate::map::Map;
-use crate::snap::{Figures, Snap, BOARDED, DARK};
+use crate::snap::{Figures, Snap, DARK};
 
 /// Of the undead: about, and after somebody.
 const ROAM: i8 = 0;
@@ -101,6 +101,7 @@ impl Set {
         let k = b as usize * 4;
         now.houses[k..k + 4].copy_from_slice(&[house::POWER, 0, 0, 0]);
         now.stock[b as usize] = 255;
+        now.boards[b as usize] = 0;
         let plan = Plan::new(map, land, b);
         let mid = (plan.lot.x, plan.lot.y);
         Set { plan, now, steps: vec![], look: (mid, 1.0) }
@@ -140,7 +141,7 @@ impl Set {
         self.undead(z, at, ROAM);
     }
 
-    /// How the building is: some of `record::house`, BOARDED and DARK.
+    /// How the building is: some of `record::house`, and DARK.
     fn house(&mut self, bits: u8) {
         self.now.houses[self.plan.b as usize * 4] = bits;
     }
@@ -237,6 +238,7 @@ pub fn scene(map: &Map, land: &Land, real: &Snap, which: usize) -> Option<Scene>
             s.show(6.0, "The undead come up the front yard, drawn by the light.");
             who.iter().for_each(|&p| s.person(p, bed, A_HIDE));
             s.house(night);
+            s.now.boards[b as usize] = 32;
             s.show(7.0, "The family runs for the bedroom, shuts the door and pushes the furniture against it.");
             s.house(night | house::BREACHED);
             (0..3).for_each(|z| s.undead(z, hall, HUNT));
@@ -388,7 +390,8 @@ pub fn scene(map: &Map, land: &Land, real: &Snap, which: usize) -> Option<Scene>
             let (mut s, who) = (set(b), family(map, b));
             let (hall, kitchen, bath) = (s.hub(), s.room(&["kitchen"], HOME), s.room(&["bathroom"], LOCK));
             s.person(who[0], bath, A_HIDE);
-            s.house(night | BOARDED | house::BREACHED);
+            s.house(night | house::BREACHED);
+            s.now.boards[b as usize] = 200;
             s.show(5.0, "The boards did not hold. Whoever lives here has locked themselves in the bathroom.");
             (0..2).for_each(|z| s.undead(z, hall, ROAM));
             s.show(7.0, "Two are in the living room, a wall away. They do not know that anybody is here.");

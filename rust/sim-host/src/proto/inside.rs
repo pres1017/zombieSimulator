@@ -23,7 +23,7 @@ const WHITE: Rgb = [0.90, 0.90, 0.87];
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
     /// Its people have made it stronger; somebody or something has broken in.
-    pub boarded: bool,
+    pub boards: u8,
     pub breached: bool,
     /// Each room of the floor: its doors are shut, and something is pushed against them.
     pub shut: Vec<bool>,
@@ -278,7 +278,7 @@ impl Maker<'_> {
                 self.on_wall(w.at, side, w.wide, 0.03, glass);
                 if broken {
                     self.on_wall(w.at, side, w.wide, 0.05, Look { opening: BROKEN, ..glass });
-                } else if self.st.boarded {
+                } else if self.nailed(n, w.side) {
                     self.on_wall(w.at, side, w.wide, 0.05, Look { opening: BOARDS, ..glass });
                 } else if matches!(self.p.kind, 0..=3 | 20) && w.look == op::SASH {
                     self.curtains(w.at, side, w.wide);
@@ -320,14 +320,14 @@ impl Maker<'_> {
                 self.shards(d.at, side);
             } else {
                 self.f.block(&mut self.m, d.at, size, self.y, self.y + h, plain(sf::BOARDS, c));
-                if self.st.boarded {
+                if self.st.boards > 24 {
                     let inside = d.sides(0.2);
                     let at = if inside[0].0.abs() + inside[0].1.abs() < inside[1].0.abs() + inside[1].1.abs() {
                         inside[0]
                     } else {
                         inside[1]
                     };
-                    for y in [0.35, 0.75] {
+                    for y in [0.35, 0.75].into_iter().take(1 + usize::from(self.st.boards > 96)) {
                         let bar = if d.upright { (0.08, long + 0.5) } else { (long + 0.5, 0.08) };
                         self.f.block(
                             &mut self.m,
@@ -386,6 +386,11 @@ impl Maker<'_> {
             let l = 0.08 + 0.16 * dice(self.salt, 540 + k);
             self.f.block(&mut self.m, p, (l, 0.09), self.y, self.y + 0.03, plain(sf::PLAIN, c));
         }
+    }
+
+    /// Whether a window is boarded up already: one after another as the work goes on.
+    fn nailed(&self, window: usize, side: u8) -> bool {
+        f32::from(self.st.boards) / 255.0 > 0.08 + 0.84 * dice(self.p.b ^ (window as u32 * 977 + u32::from(side)), 77)
     }
 
     /// Goods on shelves: the picture has four boards to 4 m, here they are some 40 cm apart.

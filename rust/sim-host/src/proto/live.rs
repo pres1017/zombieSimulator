@@ -22,7 +22,7 @@ use super::models;
 use super::parking::Grounds;
 use crate::map::{class, Class, Map};
 use crate::scene::Kind;
-use crate::snap::{crawls, shown, Snap, BOARDED, DARK};
+use crate::snap::{crawls, shown, Snap, DARK};
 
 /// Floats to a figure or a car: a transform (12), a color (4), four numbers.
 pub const FLOATS: usize = 20;
@@ -264,6 +264,37 @@ impl Live {
         let f = if kind == Kind::Undead { &self.now.as_ref()?.undead } else { &self.now.as_ref()?.people };
         let goes = f.at.get(usize::try_from(id).ok()?).and_then(|b| u32::try_from(*b).ok()).and_then(|b| near(b, 12.0));
         goes.or_else(|| near(self.inside.building()?, 1.5))
+    }
+
+    /// How far somebody is between where the last tick but one and the last have them: 0 still there
+    /// (or not to be told), 1 on the way, 2 come to where they are now.
+    pub fn going(&self, kind: Kind, id: i64) -> i64 {
+        let (Some(now), Ok(k)) = (&self.now, usize::try_from(id)) else { return 0 };
+        let of = |s: &'_ Arc<Snap>| {
+            let f = if kind == Kind::Undead { &s.undead } else { &s.people };
+            Some((*f.at.get(k)?, *f.floor.get(k)?, *f.room.get(k)?, f.s[k] & (state::DEAD | state::GONE)))
+        };
+        let (Some(was), Some(is)) = (self.prev.as_ref().and_then(of), of(now)) else { return 2 };
+        if is.3 != was.3 {
+            return 0;
+        }
+        let under_way = |m: &Mover| match m.trip.as_ref().filter(|t| !t.stroll) {
+            Some(t) if self.beat.time <= t.t0 => Some(0),
+            Some(_) => Some(1),
+            None => None,
+        };
+        let here = self.inside.building().map_or(-1, |b| b as i32);
+        if let Some(g) = self.inside.guests.iter().find(|g| g.kind == kind && g.m.id == k as u32) {
+            // (whoever is still in there and has not set out)
+            return under_way(&g.m).unwrap_or(if is.0 == here || was == is { 2 } else { 0 });
+        }
+        let crowd = if kind == Kind::Undead { &self.undead } else { &self.people };
+        match crowd.get(k as u32) {
+            // (one who is still outside has not come in, also if that was to be a tick ago)
+            Some(m) => under_way(m).unwrap_or(if is.0 >= 0 { 1 } else { 2 }),
+            None if was == is || is.0 >= 0 && self.went_in.contains(&(kind == Kind::Undead, k as u32)) => 2,
+            None => 0,
+        }
     }
 
     /// Where every car stands. One keeps its place for as long as it stays.
@@ -1240,17 +1271,16 @@ impl Live {
     }
 
     /// Four bytes a building for the shader: how it is, how much of it is lit, how badly it was
-    /// hurt, and 0 for now.
+    /// hurt, and how far it is boarded up.
     pub fn states(&self) -> Vec<u8> {
         let Some(now) = &self.now else { return vec![] };
         let mut out = Vec::with_capacity(now.houses.len());
         for (b, h) in now.houses.as_chunks::<4>().0.iter().enumerate() {
             let how = glow(now, b, self.map.houses[b].kind);
             let hurt = if h[0] & house::BREACHED != 0 { 200 } else { 0 };
-            let bits = h[0] & (house::POWER | house::BREACHED | house::GENERATOR)
-                | if h[0] & BOARDED != 0 { 8 } else { 0 }
-                | if h[0] & DARK != 0 { 16 } else { 0 };
-            out.extend([bits, (how * 255.0) as u8, hurt, 0]);
+            let bits =
+                h[0] & (house::POWER | house::BREACHED | house::GENERATOR) | if h[0] & DARK != 0 { 16 } else { 0 };
+            out.extend([bits, (how * 255.0) as u8, hurt, now.boards.get(b).copied().unwrap_or(0)]);
         }
         out
     }

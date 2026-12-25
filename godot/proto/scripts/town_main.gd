@@ -110,7 +110,8 @@ func set_playing(on: bool) -> void:
 
 
 func _process(delta: float) -> void:
-	if world != null and not playing and _share < 1.0 and sim.tick() == _tick:
+	# (stopped in the middle of a step, but at the quicker paces, where all come to its end)
+	if world != null and not playing and _share < 1.0 and sim.tick() == _tick and _settling <= 0.0:
 		_arrived -= delta
 	_tick = sim.tick() if world != null else -1
 	if not playing or world == null:
@@ -175,6 +176,7 @@ func play_scene(k: int) -> void:
 	var t := world as Town
 	t.held = d.hour
 	t.set_hour(0.0)
+	t.reopen()
 	t.renew()
 
 
@@ -192,6 +194,7 @@ func end_scene() -> void:
 	var t := world as Town
 	t.held = -1.0
 	t.open(-1)
+	t.reopen()
 	t.renew()
 	t.set_hour(fmod(sim.minute() / 60.0, 24.0))
 	(hud as TownHud).show_scene("", "", 0, 0)
@@ -222,6 +225,15 @@ func leave() -> void:
 func to_menu() -> void:
 	end_scene()
 	super()
+
+
+func going(kind: int, id: int) -> int:
+	return sim.stage_going(kind, id)
+
+
+func on_floor() -> int:
+	var t := world as Town
+	return t.floor_ if hud.card.kind == 3 and t.opened == hud.card.id and t.floors > 1 else -1
 
 
 func drawn() -> Array:

@@ -54,6 +54,7 @@ var opened := -1
 var floor_ := 0
 var floors := 1
 var _wants := Vector2i(-1, 0)
+var _again := false
 var _inner := MeshInstance3D.new()
 ## How far the roof is off, 0 to 1.
 var _off := 0.0
@@ -330,6 +331,12 @@ func open(b: int, floor_wanted := 0) -> void:
 	_wants = Vector2i(b, floor_wanted if b >= 0 else 0)
 
 
+## Everybody was let go of (another scene, or the run again): the open building is asked for anew, also
+## if it is the same one.
+func reopen() -> void:
+	_again = true
+
+
 func is_opening() -> bool:
 	return _wants != Vector2i(opened, floor_) or opened >= 0 and _off < 1.0
 
@@ -347,10 +354,11 @@ func _rooms(yaw: float) -> void:
 			if opened < 0:
 				_inner.mesh = null
 	else:
-		if _wants.y != floor_:
+		if _wants.y != floor_ or _again:
 			floor_ = _wants.y
 			sim.stage_open(opened, floor_)
 		_off = move_toward(_off, 1.0 if opened >= 0 else 0.0, d * 2.5)
+	_again = false
 	if opened >= 0:
 		var got := sim.stage_inside(yaw)
 		if not got.is_empty():

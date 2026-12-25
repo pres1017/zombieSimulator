@@ -13,7 +13,7 @@ Work stops after each until it has been reviewed. Nothing here replaces the 3E a
 
 ## Interiors
 
-**Every building opens.** Touch one and come close, or follow somebody who goes in, and the roof comes off. The rooms are the ones the engine already reckons with (`sim_core::tick::rooms`), and everybody is drawn in the room the engine has them in. Pictures: East Navarro, severe, seed 6096. In the first the run stands at day 1, 11:35, and the light was set by hand to show evening and day; nothing else is staged.
+**Every building opens.** Touch one and come close, or follow somebody who goes in, and the roof comes off. The rooms are the ones the engine already reckons with (`sim_core::tick::rooms`), and everybody is drawn in the room the engine has them in. Pictures: East Navarro, severe, seed 6096. In the first the run stands at day 1, 11:35, and the light was set by hand to show evening and day; nothing else is staged. The three pictures below were taken before the infection rule (PR 39) came into this branch. The same seed goes another way since, so films 14 to 16 show other people: a family of six fleeing one house for another (seed 1), and the hospital being overrun on the first night (seed 7).
 
 ![A house, apartments, a grocery store and a pharmacy with their roofs off, and who is in which room](phase-3f/interiors.jpg)
 
@@ -86,7 +86,8 @@ The review of PR 38 suspected that squares of town pile up when one travels fast
 
 - Everybody leaned backward when they walked, ran or worked. They lean forward now.
 - Lamps no longer bleach people who stand under them.
-- The clock goes on minute by minute between two ticks, with the movement it belongs to, instead of jumping by five. Only the display: the engine's step is as it was.
+- The clock goes on minute by minute between two ticks, with the movement it belongs to, instead of jumping by five. Only the display: the engine's step is as it was. News, counts and cards wait until the picture has come as far, also when it is stopped halfway: whoever runs to a house is "on the way" until they are in it. A card opened in the middle of a step leaves out what is still to be seen.
+- **Boards go up as they are nailed on.** Three windows in four were drawn boarded, and doors with bars, as soon as somebody had hammered for five minutes. And a wardrobe stood against the door of whoever hid the moment the undead were in the house. Now one window after another is covered as the engine counts the work, boards come off as the place is beaten down, and nothing stands before a door unless somebody did that work. The engine itself is not hasty: in East Navarro (severe, seed 6096) 1 house of 3,084 lived in had any work done by 04:00 of the first night, 58 by noon, 258 two days in. Boarding all of a house takes one person about four hours.
 
 ### For Phase 3G: what the rooms show that the engine does not have
 
@@ -101,7 +102,7 @@ Written down, not built. **The main finding: rooms do not decide anything yet.**
 | A shut door that opens the next moment | Hiding belongs to the person, not to the door | Doors that are open, shut, barred or broken |
 | No crush at a door | Any number go through at once | Room for so many at a time |
 | Nobody holds a door or a hallway for others | Fights are reckoned by floor | Fights by room, and who stands between whom |
-| Furniture stands against a door without having been moved | Fortifying is one number | Barricades as things with a place |
+| Boards and barricades without a place, or wood and nails to make them of | Fortifying is one number for the building, and takes only time | Barricades as things, at a door or a window, out of something |
 | Everybody is in the main room in a run's first moment | Rooms are given out at the end of the first tick | Rooms from the start |
 
 The seams for it are there. The picture asks for a building's rooms, doors and who is where in one place (`plan.rs`, `indoors.rs`), so positions or door states from the engine can replace the made-up ones without a change to the drawing.

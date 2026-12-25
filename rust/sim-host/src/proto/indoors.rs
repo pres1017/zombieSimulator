@@ -19,7 +19,7 @@ use super::mesh::dice;
 use super::plan::{Plan, Storey, OUT};
 use crate::map::Map;
 use crate::scene::Kind;
-use crate::snap::{Figures, Snap, BOARDED, DARK};
+use crate::snap::{Figures, Snap, DARK};
 
 const FIGHT: i8 = 6;
 const FREEZE: i8 = 8;
@@ -246,7 +246,7 @@ impl Indoors {
         let n = p.storeys[self.floor].rooms.len();
         let bits = now.houses.get(b * 4).copied().unwrap_or(0);
         let mut st = State {
-            boarded: bits & BOARDED != 0,
+            boards: now.boards.get(b).copied().unwrap_or(0) / 16 * 16,
             breached: bits & house::BREACHED != 0,
             shut: vec![false; n],
             barred: vec![false; n],
@@ -255,12 +255,12 @@ impl Indoors {
             broken: None,
         };
         st.broken = self.broken(p, st.breached);
-        let dead = now.undead.at.iter().zip(&now.undead.s).any(|(&at, s)| at == b as i32 && s & state::DEAD == 0);
         let rooms = &p.storeys[self.floor].rooms;
         for (k, r) in self.there(p, now, Kind::Person) {
             if rooms[r].is(LOCK) && !rooms[r].is(HUB) && hides(&now.people, k) {
                 st.shut[r] = true;
-                st.barred[r] |= dead || st.boarded || now.houses[b * 4 + 3] > 0;
+                // (only once somebody here has done the work: to shut a door takes no time, to block it does)
+                st.barred[r] |= st.boards >= 32;
             }
         }
         st.fallen = self.bodies.iter().map(|s| p.lot.inward(s.at.0, s.at.1)).collect();

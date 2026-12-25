@@ -9,13 +9,14 @@ extends Steps
 const FPS := 30
 ## Ticks a second: as the app's paces, and for Fastest what the Pixel 7a was measured to reach.
 const FASTEST := 45.0
-const INDOORS := ["severe", 6096]
+const INDOORS := ["severe", 1]
 
 ## Name: what is at the middle, m on the screen's height, pace, seconds, what else happens.
 ## The first four and the last are of one crowd from one moment on: 47 of the undead who set out
 ## together 3 s into the film (`among` is one of them, and the camera keeps up), in the open for six
 ## ticks. `at` is the tick each begins with. `who` is somebody
-## known to be on foot all the while (the run is the same each time).
+## known to be on foot all the while (the run is the same each time,
+## until the engine changes: then they are to be chosen again).
 const FILMS := {
 	"01-speed-4x": {at = 1075, look = "z0", ppm = 17.0, pace = 0, lasts = 30, among = 48},
 	"02-speed-12x": {at = 1075, look = "z0", ppm = 17.0, pace = 1, lasts = 30, among = 48},
@@ -30,11 +31,11 @@ const FILMS := {
 	"11-late-outbreak": {at = 4214, look = "outskirts", ppm = 14.0, pace = 2, lasts = 45, portrait = true},
 	"12-turning": {at = 500, look = "shops", ppm = 7.0, pace = 2, lasts = 30, turning = true},
 	"13-speed-300x": {at = 1075, look = "z0", ppm = 17.0, pace = 3, lasts = 30, among = 48},
-	# (indoors: a severe outbreak, seed 6096. An orderly flees a kitchen for a house down the street)
-	"14-follow-indoors": {of = INDOORS, at = 33, look = "t0", ppm = 18.0, pace = 2, lasts = 30, follow = 0, who = 8168, portrait = true},
-	"15-county-to-room": {of = INDOORS, at = 37, look = "t0", ppm = 18.0, pace = 1, lasts = 30, zoom = true, follow = 0, who = 8168, portrait = true},
-	"16-hospital": {of = INDOORS, at = 182, look = "t0", ppm = 13.0, pace = 2, lasts = 45, building = 3207, floor = 1},
-	"17-staged-scenes": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 240, staged = true, portrait = true},
+	# (indoors: a severe outbreak. A family of six flees its house for another down the street)
+	"14-follow-indoors": {of = INDOORS, at = 324, look = "t0", ppm = 18.0, pace = 2, lasts = 30, follow = 0, who = 6632, portrait = true},
+	"15-county-to-room": {of = INDOORS, at = 330, look = "t0", ppm = 18.0, pace = 1, lasts = 30, zoom = true, follow = 0, who = 6632, portrait = true},
+	"16-hospital": {of = ["severe", 7], at = 61, look = "t0", ppm = 13.0, pace = 2, lasts = 45, building = 3207, floor = 0},
+	"17-staged-scenes": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 600, staged = true, portrait = true},
 }
 
 var _dir := ""
@@ -200,6 +201,7 @@ func _film(name_: String, f: Dictionary) -> void:
 		if f.get("staged", false) and not _next_scene():
 			seconds = float(n) / FPS
 			told.seconds = snappedf(seconds, 0.1)
+			told.scenes = main.sim.stage_scenes()
 			break
 		if f.get("turning", false) and n % (int(seconds * FPS) / 8) == 12:
 			rig.turn()
@@ -210,9 +212,14 @@ func _film(name_: String, f: Dictionary) -> void:
 		most = maxi(most, (main.world as Town).counts[0] + (main.world as Town).counts[1])
 		await get_tree().process_frame
 	pipe.stdio.close()
+	var cut: bool = f.get("staged", false) and Main.arg("short") == "" and _next_scene()
 	await until(func() -> bool: return not OS.is_process_running(pipe.pid), 120.0)
 	_on = false
 	main.playing = false
+	if cut:
+		printerr("FILM ", name_, " was cut short in scene ", (main as TownMain)._scene + 1)
+		await until(func() -> bool: return not OS.is_process_running(pipe.pid), 120.0)
+		return # (no manifest: film.sh fails)
 	told.last_tick = main.sim.tick()
 	told.most_figures_in_view = most
 	told.offline_milliseconds_a_frame = snappedf(float(Time.get_ticks_msec() - began) / (seconds * FPS), 0.1)

@@ -327,3 +327,26 @@ fn lights_go_out_with_the_power_and_where_people_hide() {
     assert!(how.as_chunks::<4>().0.iter().all(|h| h[1] == 0));
     assert!(hid > 0, "nobody hid");
 }
+
+/// Boards go up as they are nailed on: as much in a tick as those who work at it there get done.
+#[test]
+fn boards_go_up_no_faster_than_people_work() {
+    let d = Dir::new("boards");
+    let mut h = begin(&d, "run");
+    let snaps = ticks(&mut h, 0, TICKS);
+    assert!(snaps[0].boards.iter().all(|&b| b == 0));
+    let mut done = 0;
+    for w in snaps.windows(2) {
+        for (b, (was, is)) in w[0].boards.iter().zip(&w[1].boards).enumerate() {
+            if is > was {
+                // (also who has just come or gone)
+                let at = |s: &sim_host::Snap| s.people.at.iter().filter(|&&at| at == b as i32).count();
+                let hands = at(&w[0]) + at(&w[1]);
+                assert!(hands > 0 && usize::from(is - was) <= 12 * hands + 1, "{b}: {was} to {is} by {hands}");
+                done += 1;
+            }
+        }
+    }
+    println!("{done} times");
+    assert!(done > 0);
+}

@@ -1,7 +1,8 @@
 # The films of the prototype for an audit of what moves (godot/proto/tools/film.sh): seventeen MP4s, each
 # to be downloaded by itself, and one archive with all of them and their manifest. Not part of the
 # checks. It runs when asked for: by hand on the Actions page (once this file is on the default
-# branch), or by a push that changes godot/proto/films-wanted.txt.
+# branch), or by a push that changes godot/proto/films-wanted.txt (all of them, or
+# those its last line names: "only 14 17").
 name: films
 on:
   workflow_dispatch:
@@ -17,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: names
-        run: echo "names=$(godot/proto/tools/film.sh --list | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+        run: echo "names=$(godot/proto/tools/film.sh --list | grep -E "^($(tail -1 godot/proto/films-wanted.txt | grep -oP 'only \K[0-9 ]+' | tr ' ' '|' || echo '.'))" | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
 
   film:
     needs: list

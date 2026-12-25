@@ -80,18 +80,20 @@ pub struct Snap {
     /// Whom each of the undead was, or -1.
     pub was: Vec<i32>,
     pub cars: Cars,
-    /// Four bytes a building: how it is (`record::house`, [`BOARDED`] and [`DARK`]), the living, the undead in it, the
+    /// Four bytes a building: how it is (`record::house`, [`DARK`]), the living, the undead in it, the
     /// undead at its doors (255: that many or more).
     pub houses: Vec<u8>,
     /// How much is left on the shelves of each shop: 255 as on an ordinary day. In other buildings
     /// whether there is anything to eat.
     pub stock: Vec<u8>,
+    /// How far each building is boarded up: 0 as it was built, 255 all that can be done.
+    pub boards: Vec<u8>,
     /// How each town fares: 0 ordinary life, 1 the outbreak is known, 2 recovering.
     pub towns: Vec<u8>,
 }
 
-/// Its people have made it stronger than it was built.
-pub const BOARDED: u8 = 128;
+/// So many times as strong as it was built a building gets by being boarded up (`tick::ongoing`).
+const STRONGEST: f32 = 2.5;
 /// No light in it by night: whoever is there hides, or keeps it dark, or all of them sleep. As the
 /// engine reckons what the undead can see of it (`emit.rs`).
 pub const DARK: u8 = 64;
@@ -163,9 +165,11 @@ impl Eyes {
             let b = h.b as usize * 4;
             n.houses[b..b + 4].copy_from_slice(&[h.s, some(h.living), some(h.undead), some(h.pressing)]);
         }
-        for (b, (hp, built)) in s.b_hp.data.iter().zip(&s.world.b.hp.data).enumerate() {
-            n.houses[b * 4] = n.houses[b * 4] & !(BOARDED | DARK) | if *hp > built * 1.02 { BOARDED } else { 0 };
-        }
+        n.houses.iter_mut().step_by(4).for_each(|h| *h &= !DARK);
+        // (work done is strength gained: what is nailed up goes with it, and comes off when it is beaten down)
+        let boards = |(hp, built): (&f32, &f32)| ((hp / built - 1.0) / (STRONGEST - 1.0) * 255.0) as u8;
+        n.boards.clear();
+        n.boards.extend(s.b_hp.data.iter().zip(&s.world.b.hp.data).map(boards));
         for b in dark(run) {
             n.houses[b * 4] |= DARK;
         }
@@ -237,6 +241,7 @@ impl Eyes {
         c.cars.kind.clone_from(&n.cars.kind);
         c.houses.clone_from(&n.houses);
         c.stock.clone_from(&n.stock);
+        c.boards.clone_from(&n.boards);
         c.asleep.clone_from(&n.asleep);
         c.towns.clone_from(&n.towns);
         c

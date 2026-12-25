@@ -370,6 +370,13 @@ impl SimHost {
         s.live.floor(k, id).map_or(-1, i64::from)
     }
 
+    /// Whether somebody is still where they were (0), on the way (1) or where the last tick has them (2).
+    #[func]
+    fn stage_going(&self, what: i64, id: i64) -> i64 {
+        let Some((s, k)) = self.stage.as_ref().zip(kind(what)) else { return 2 };
+        s.live.going(k, id)
+    }
+
     /// The building to be open for whoever is followed, or -1 (`Live::about`).
     #[func]
     fn stage_about(&self, what: i64, id: i64) -> i64 {

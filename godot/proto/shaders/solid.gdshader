@@ -104,7 +104,7 @@ void fragment() {
 					c = mix(c, b.rgb, step(0.5, b.a));
 					shine *= 1.0 - step(0.5, b.a) * 0.8;
 				}
-				if ((bits & 8) != 0 && fate > 0.25) {
+				if (state.a > 0.08 + 0.84 * hash(one + 23.1)) { // (one after another, as the work goes on)
 					vec4 b = textureGrad(openings, vec3(uv, 16.0), dx, dy);
 					c = mix(c, b.rgb, step(0.5, b.a));
 					shine *= 1.0 - step(0.5, b.a);

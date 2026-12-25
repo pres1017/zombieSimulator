@@ -9,6 +9,8 @@
 //! ```
 //!
 //! Every card is `{"kind","id","title","sub","lines":[[what, how]],"people":[...],"events":[...]}`.
+//! `tick` is the one it tells of. What is shown may still be on the way there: so each event and stay
+//! has its own, and `before` is the fate of somebody whose fate that very tick decided.
 //! It tells what happened up to now and nothing of what is to come. What someone does not know of
 //! themselves (a bite in their sleep) it leaves out, unless everything is asked for (`dev`).
 
@@ -90,13 +92,15 @@ impl Asker {
         }
         let v = self.past.as_ref().expect("just opened").now();
         let c = Cards { f: &f, v, run, map: &self.map, dev: self.dev };
-        match q["do"].as_str().unwrap_or_default() {
+        let mut said = match q["do"].as_str().unwrap_or_default() {
             "person" => c.person(id(f.people())?),
             "building" => c.building(id(f.b_x.len())?),
             "undead" => c.undead(id(run.sim().Z.n as usize)?),
             "town" => c.town(id(self.map.towns.len())?),
             x => Err(format!("nothing to ask called {x:?}")),
-        }
+        }?;
+        said["tick"] = json!(run.sim().tick);
+        Ok(said)
     }
 }
 
@@ -324,9 +328,10 @@ impl Cards<'_> {
         };
         // the places they stayed at, but for the rounds of an ordinary day
         let been = self.v.path(p, 0).map_err(bad)?;
-        let been = been.iter().filter(|s| !s.routine && matches!(s.place, Place::Building(_)));
+        let left = been.last().map_or(0, |s| s.from);
+        let stays = been.iter().filter(|s| !s.routine && matches!(s.place, Place::Building(_)));
         let mut been: Vec<Value> =
-            been.map(|s| json!({"clock": clock(f, s.from), "text": self.place(s.place)})).collect();
+            stays.map(|s| json!({"tick": s.from, "clock": clock(f, s.from), "text": self.place(s.place)})).collect();
         let been = been.split_off(been.len().saturating_sub(STAYS));
         let mut out = json!({
             "kind": "person", "id": p, "title": f.person(p), "sub": format!("{}, {job}", h.age.data[k]),
@@ -336,6 +341,13 @@ impl Cards<'_> {
         if let Some((z, _)) = undead {
             out["undead"] = json!(z);
         }
+        // (dead or gone, or up again, in the step that led here: what happens in it has the time it began)
+        let (last, died) = (s.tick - 1, i64::from(h.death_tick.data[k]));
+        out["before"] = match undead {
+            _ if !alive && died >= last || gone && left >= last => json!("Alive"),
+            Some((_, t)) if t >= last => json!(format!("Dead since {}", clock(f, died))),
+            _ => Value::Null,
+        };
         if self.dev {
             out["raw"] = json!({"infected": h.infected.data[k], "turn_tick": h.turn_tick.data[k], "fear": h.fear.data[k],
                                 "hunger": h.hunger.data[k], "thirst": h.thirst.data[k], "injury": h.injury.data[k],

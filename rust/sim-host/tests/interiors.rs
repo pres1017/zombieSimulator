@@ -113,7 +113,7 @@ fn everybody_is_in_the_room_the_engine_has_them_in_and_goes_there_on_foot() {
     let at = (map.houses[b as usize].x, map.houses[b as usize].y);
     let mut live = Live::new(map.clone(), land.clone());
     let (lasts, frames) = (5.0, 150);
-    let (mut sat, mut crossed, mut in_all) = (0, 0, 0);
+    let (mut sat, mut crossed, mut in_all, mut outdoors) = (0, 0, 0, 0);
     let mut last: Vec<(Kind, u32, (f32, f32))> = vec![];
     for f in 0..snaps.len() * frames {
         if f % frames == 0 {
@@ -137,6 +137,16 @@ fn everybody_is_in_the_room_the_engine_has_them_in_and_goes_there_on_foot() {
                 once.insert((kind as u8, id)),
                 "{kind:?} {id} is in two places, {p:?} the second, {g:?}, frame {f}"
             );
+        }
+        // (whoever is seen outside has not come in yet, whatever the tick says: the card waits for it)
+        for &(kind, id) in live.seen().map(|s| (s.0, s.1)).collect::<HashSet<_>>().iter() {
+            let of = |s: &Snap| if kind == Kind::Undead { s.undead.at[id as usize] } else { s.people.at[id as usize] };
+            let outside = kind != Kind::Car && !now.iter().any(|n| (n.0, n.1) == (kind, id));
+            if outside && f >= frames && of(&snaps[f / frames]) == b as i32 {
+                let far = live.going(kind, id.into());
+                assert!(far < 2, "{kind:?} {id} has come in and is seen outside, frame {f}");
+                outdoors += usize::from(far == 1);
+            }
         }
         for &(kind, id, p) in &now {
             let Some(was) = last.iter().find(|l| (l.0, l.1) == (kind, id)) else { continue };
@@ -186,7 +196,7 @@ fn everybody_is_in_the_room_the_engine_has_them_in_and_goes_there_on_foot() {
         assert!(live.inside.guests.iter().all(|g| here.contains(&(g.kind as u8, g.m.id)) || g.m.trip.is_some()));
     }
     println!("building {b}: {in_all} stays, {sat} sitting or lying, {crossed} steps");
-    assert!(in_all > 40 && crossed > 0);
+    assert!(in_all > 40 && crossed > 0 && outdoors > 0);
 }
 
 #[test]
