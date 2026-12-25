@@ -31,7 +31,7 @@ East Navarro, seed 1, day 21, nothing staged; only the light was set to 17:00. T
 |---|---|---|
 | Blood on ground and floors, darker with age | Somebody was bitten, scratched or killed there, or died of the infection there; in which room. A siege, a break-in, an overrun roadblock or a lost shelter alone leaves none | Shape, size, direction |
 | Trails and footprints that lead away | Somebody dead got up there; out of a building, once nobody undead is left in it | Which way they lead |
-| Dark spatter, casings | Undead were put down (no spatter if none was); shots were fired, and how many | Exact spots |
+| Dark spatter, casings | In a fight there, on that floor, undead were put down (no spatter if none was); shots were fired, and how many. Whoever is shot from a window, or from far off as they come closer, leaves nothing: the log names the one who shot, not where they fell | Exact spots |
 | Glass, trodden ground, a wall dirtied by many hands | The building was broken into, or a crowd stood at it, and how many | Which window |
 | Cars across the lane, a door open, bags beside them | People left that car there; a wreck was a crash | Door, luggage |
 | Barriers and cones, thrown over, the ground trodden | A roadblock stood there, and was overrun | Its exact line across the road |
@@ -45,11 +45,11 @@ East Navarro, seed 1, day 21, nothing staged; only the light was set to 17:00. T
 | Red dots from far away, and the list of the places where most happened | One for each who died, where they died, once and whatever the cause: also of thirst, hunger, an illness or a wound gone bad. Such a death leaves a dot but no blood. Whoever got out of the county is not among them. After the first 6,000 deaths only every fourth gets a dot; the list counts them all | |
 | **A house on fire, a burnt house** | **Nothing: in the staged street alone.** The engine has no fire | All of it |
 
-Time alone does nothing. A county in which nothing happened shows no mark after a hundred days, and that is a test. The other tests: every mark has an event near it, marks are the same after closing and opening a run, whoever was taken away stays away, whatever happens there afterwards, a fight that put nobody down leaves no blood of the undead, blood and casings are only where the run tells of an injury, a death or shots, a scrubbed place keeps a stain, a yard goes wild only when the last of its people is gone, as many are counted as died and each once (at the end of the three 21-day runs of East Navarro 3,734, 3,519 and 228, the same as the engine says), and a staged street gives the run back untouched. The test of the yards came from a mistake: the engine's log tells twice of whoever dies of a bite, and one overgrown yard in twelve still had somebody of the family alive.
+Time alone does nothing. A county in which nothing happened shows no mark after a hundred days, and that is a test. The other tests: every mark has an event near it, marks are the same after closing and opening a run, whoever was taken away stays away, whatever happens there afterwards, a fight that put nobody down leaves no blood of the undead, blood and casings are only where the run tells of an injury, a death or shots, whoever is shot from a window leaves nothing in the house, a fight indoors is seen on its own floor alone, a scrubbed place keeps a stain, a yard goes wild only when the last of its people is gone, as many are counted as died and each once (at the end of the three 21-day runs of East Navarro 3,734, 3,519 and 228, the same as the engine says), and a staged street gives the run back untouched. The test of the yards came from a mistake: the engine's log tells twice of whoever dies of a bite, and one overgrown yard in twelve still had somebody of the family alive.
 
 ### What it costs
 
-Measured on a desktop at the end of 21 severe days in East Navarro (14,473 marks). **Not yet measured on the phone.**
+Measured on a desktop at the end of 21 severe days in East Navarro (14,934 marks). **Not yet measured on the phone.**
 
 | | |
 |---|---|
@@ -67,7 +67,7 @@ Measured on a desktop at the end of 21 severe days in East Navarro (14,473 marks
 
 - **No fire,** so none is shown outside the staged street.
 - **Bodies are not taken away by anybody.** The prototype clears them where life has gone on. Burial, or their being left, would be a story of its own.
-- **Some kills have no place.** The log says that undead were put down in the open and not where, so nothing is drawn.
+- **Whoever is shot from a window has no place.** The log says who fired and from which building, not where the undead fell, so nothing is drawn. The same goes for those shot as they come across open ground. Of a lookout's long shots the log does give the spot; those are not drawn yet.
 - **Damage has no degree.** A building is broken into or not, and repaired at once. Doors, fences and single windows are not known.
 - **Cars left on the road do not block it,** and the street before a full shelter fills without anybody being held up.
 - **Things people carry** are known as supplies and never dropped, so the luggage is invented.

@@ -76,7 +76,7 @@ impl Street<'_> {
     }
 
     fn mark(&mut self, what: What, at: P, b: i32, who: i32, n: u16) {
-        self.now.marks.add(&[Mark { t: self.now.tick as i32, what, x: at.0, y: at.1, b, room: 0, who, n }]);
+        self.now.marks.add(&[Mark { t: self.now.tick as i32, what, x: at.0, y: at.1, b, room: 0, who, n, floor: -1 }]);
     }
 
     /// Something happens to the `k`th house.

@@ -24,7 +24,7 @@ pub enum What {
     Turned,
     /// Somebody dead got up.
     Rose,
-    /// The undead were put down: `n` of them.
+    /// The undead were put down here: `n` of them.
     Fought,
     /// Shots fell: `n`.
     Shots,
@@ -78,6 +78,8 @@ pub struct Mark {
     /// Whom or which car it is about, or -1.
     pub who: i32,
     pub n: u16,
+    /// The floor of the building, or -1: not said.
+    pub floor: i8,
 }
 
 /// A room's name as a number.
@@ -85,7 +87,7 @@ pub fn room(name: &str) -> u32 {
     name.bytes().fold(0x811c_9dc5, |h: u32, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)).max(1)
 }
 
-const KINDS: [&str; 30] = [
+const KINDS: [&str; 29] = [
     "abandon_car",
     "all_clear",
     "back_to_school",
@@ -93,14 +95,13 @@ const KINDS: [&str; 30] = [
     "bitten",
     "breach",
     "brute_breach",
+    "combat",
     "crash",
     "death",
     "escaped",
-    "fight",
     "guard_in",
     "home_again",
     "horde_siege",
-    "kill",
     "place_opens",
     "place_resumes",
     "put_down_turning",
@@ -129,7 +130,11 @@ fn kind_of(line: &str) -> Option<&str> {
 }
 
 /// What a line leaves behind. `place`: where a building is.
-fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Vec<Mark>) {
+///
+/// Of a fight the `combat` line alone is read. It is there for each one, with its place, its floor and
+/// which of the undead went down. `fight` tells of some of them again. `kill` tells who did it and in
+/// which building they stood: whom they shot from a window lies outside, nobody knows where.
+pub fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Vec<Mark>) {
     let num = |k: &str| e.says[k].as_f64();
     let b = num("bld").map_or(-1, |b| b as i32);
     let at = num("x").zip(num("y")).map(|p| (p.0 as f32, p.1 as f32));
@@ -141,7 +146,7 @@ fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Vec<Ma
         for p in e.says["posts"].as_array().into_iter().flatten() {
             if let (Some(x), Some(y)) = (p[0].as_f64(), p[1].as_f64()) {
                 let (x, y) = (x as f32, y as f32);
-                out.push(Mark { t: e.t as i32, what: What::Roadblock, x, y, b: -1, room: 0, who: -1, n: 1 });
+                out.push(Mark { t: e.t as i32, what: What::Roadblock, x, y, b: -1, room: 0, who: -1, n: 1, floor: -1 });
             }
         }
         return;
@@ -150,7 +155,8 @@ fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Vec<Ma
     let id = |k: &str| num(k).map_or(-1, |n| n as i32);
     let mut put = |what: What, who: i32, n: u16| {
         let room = e.says["room"].as_str().map_or(0, room);
-        out.push(Mark { t: e.t as i32, what, x, y, b, room, who, n });
+        let floor = num("fl").filter(|_| b >= 0).map_or(-1, |f| f.clamp(0.0, 100.0) as i8);
+        out.push(Mark { t: e.t as i32, what, x, y, b, room, who, n, floor });
     };
     match e.kind.as_str() {
         "bitten" | "scratched" => put(What::Bitten, id("a"), 1),
@@ -162,14 +168,17 @@ fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Vec<Ma
         "all_clear" => put(What::AllClear, -1, 1),
         "turned" => put(What::Turned, id("a"), 1),
         "rose" => put(What::Rose, id("a"), 1),
-        "kill" => put(What::Fought, -1, count("n")),
         "put_down_turning" => put(What::Fought, id("b"), 1),
-        "fight" => {
-            if count("down") > 0 {
-                put(What::Fought, -1, count("down"));
+        "combat" => {
+            let of = |k: &str| e.says[k].as_array().map_or(&[][..], |v| &v[..]);
+            // (those shot from afar went down somewhere else)
+            let down = of("z").iter().filter(|z| z[2] == "down").count();
+            if down > 0 && e.says["ph"] == "close" {
+                put(What::Fought, -1, down as u16);
             }
-            if count("shots") > 0 {
-                put(What::Shots, -1, count("shots"));
+            let shots: f64 = of("p").iter().filter_map(|p| p[2].as_f64()).sum();
+            if shots > 0.0 {
+                put(What::Shots, -1, shots.min(60_000.0) as u16);
             }
         }
         "breach" => put(What::Breached, -1, count("pressure")),
@@ -282,15 +291,27 @@ mod tests {
 
     #[test]
     fn a_fight_leaves_what_was_done_in_it_and_no_more() {
-        let left = |more: &str| {
-            let line = format!("{{\"t\":7,\"k\":\"fight\",\"x\":1.0,\"y\":2.0,\"n\":9{more}}}");
+        let all = |line: &str| {
             let mut out = vec![];
-            read(&Event::read(0, &line).unwrap(), &|_| None, &mut out);
-            out.iter().map(|m| (m.what, m.n)).collect::<Vec<_>>()
+            read(&Event::read(0, line).unwrap(), &|_| Some((1.0, 2.0)), &mut out);
+            out.iter().map(|m| (m.what, m.n, m.b, m.floor)).collect::<Vec<_>>()
         };
-        assert_eq!(left(",\"down\":0,\"shots\":12"), [(What::Shots, 12)]);
-        assert_eq!(left(",\"down\":0,\"shots\":0"), []);
-        assert_eq!(left(",\"down\":3,\"shots\":0"), [(What::Fought, 3)]);
+        let left = |ph: &str, fired: &str, z: &str| {
+            all(&format!(
+                "{{\"t\":7,\"k\":\"combat\",\"ph\":\"{ph}\",\"people\":[3,4],\
+                 \"p\":[[3,\"rifle\",{fired},null,null,null,null],[4,\"axe\",null,1,1,null,null]],\
+                 \"z\":[[8,null,{z},[4],null,null],[9,null,\"crippled\",null,null,null]],\
+                 \"bld\":5,\"fl\":1,\"x\":1,\"y\":2}}"
+            ))
+        };
+        assert_eq!(left("close", "12", "null"), [(What::Shots, 12, 5, 1)]);
+        assert_eq!(left("close", "null", "null"), []);
+        assert_eq!(left("close", "null", "\"down\""), [(What::Fought, 1, 5, 1)]);
+        // (whoever went down far off lies where the log does not say)
+        assert_eq!(left("shoot", "2", "\"down\""), [(What::Shots, 2, 5, 1)]);
+        // the same told again, and who did it from where, put nothing anywhere
+        assert_eq!(all("{\"t\":7,\"k\":\"fight\",\"n\":9,\"down\":3,\"shots\":4,\"bld\":5,\"x\":1,\"y\":2}"), []);
+        assert_eq!(all("{\"t\":7,\"k\":\"kill\",\"a\":3,\"n\":2,\"bld\":5}"), []);
     }
 
     #[test]

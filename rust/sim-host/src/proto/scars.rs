@@ -873,9 +873,12 @@ impl Scars {
         let home = (p.lot.x, p.lot.y);
         for (_, m) in all.iter().rev().take(160).filter(|x| (x.0 as usize) < upto) {
             let id = salt(m);
-            // (which floor the log does not say; of somebody who died there it is known, else it is where such a room is)
+            // (the floor is as the log has it; if it does not say, that of somebody who died there is known, and
+            // else it is where such a room is)
             let on = match m.what {
-                What::Died | What::Turned | What::Rose => {
+                _ if m.floor >= 0 => p.floor(m.floor),
+                // (`Fought` about somebody: they were put down as they got up)
+                What::Died | What::Turned | What::Rose | What::Fought if m.who >= 0 => {
                     usize::try_from(m.who).ok().and_then(|w| now.people.floor.get(w)).map_or(0, |f| p.floor(*f))
                 }
                 _ => {
