@@ -37,7 +37,7 @@ void vertex() {
 	}
 }
 
-// Where bloody hands were laid on a wall and slid down it, 0 to 1. on: along it and up it, m.
+// Where dirty hands were laid on a wall and slid down it, 0 to 1. on: along it and up it, m.
 float hands(vec2 on, float wall) {
 	float much = 0.0;
 	for (float k = 0.0; k < 2.0; k++) {
@@ -187,7 +187,7 @@ void fragment() {
 		float spots = texture(surfaces, vec3(on * vec2(0.055, 0.045) + what.z * 0.13, 9.0)).r;
 		if ((bits & 32) != 0 && !rooms) {
 			float reach = smoothstep(2.3, 1.0, at.y) * smoothstep(0.15, 0.7, at.y);
-			c = mix(c, vec3(0.34, 0.065, 0.05) * (0.8 + 0.4 * spots), hands(on, what.z) * reach * 0.82);
+			c = mix(c, vec3(0.17, 0.135, 0.10) * (0.8 + 0.4 * spots), hands(on, what.z) * reach * 0.82);
 			c = mix(c, c * vec3(0.62, 0.55, 0.48), smoothstep(0.55, 0.85, spots + reach * 0.22) * reach);
 		}
 		if ((bits & 64) != 0) {

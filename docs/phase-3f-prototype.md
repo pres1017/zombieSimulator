@@ -29,23 +29,23 @@ East Navarro, seed 1, day 21, nothing staged; only the light was set to 17:00. T
 
 | One sees | Because the run says | Made up for the eye |
 |---|---|---|
-| Blood on ground and floors, darker with age | Somebody was bitten, scratched or killed there, or died of a bite there; in which room | Shape, size, direction |
+| Blood on ground and floors, darker with age | Somebody was bitten, scratched or killed there, or died of the infection there; in which room. A siege, a break-in, an overrun roadblock or a lost shelter alone leaves none | Shape, size, direction |
 | Trails and footprints that lead away | Somebody dead got up there; out of a building, once nobody undead is left in it | Which way they lead |
 | Dark spatter, casings | Undead were put down (no spatter if none was); shots were fired, and how many | Exact spots |
-| Glass, a dirtied and trodden wall, hand marks | The building was broken into, or a crowd stood at it, and how many | Which window |
+| Glass, trodden ground, a wall dirtied by many hands | The building was broken into, or a crowd stood at it, and how many | Which window |
 | Cars across the lane, a door open, bags beside them | People left that car there; a wreck was a crash | Door, luggage |
-| Barriers and cones, thrown over with blood about them | A roadblock stood there, and was overrun | Its exact line across the road |
+| Barriers and cones, thrown over, the ground trodden | A roadblock stood there, and was overrun | Its exact line across the road |
 | Sandbags | The Guard stood there | |
 | Carts, groceries and paper before a shop | It was emptied or raided | Where they lie |
-| A sign and cones; dropped suitcases | A shelter was opened there; it fell | Where they lie |
+| A sign and cones; dropped suitcases, paper, trodden ground | A shelter was opened there; it fell | Where they lie |
 | Weeds and a gray house | All who lived there are dead or gone, nobody is in it, and since when | How fast it grows: 16 days until it is as wild as it gets |
 | Chimney smoke | The engine says that people there keep a stove, and somebody is home | |
 | Pale stains, bodies gone, trash bags, a few panes missing | People came home, went back to work, or crews or the Guard cleared the town, after it happened | That they scrubbed and took the dead away: **an inference**, the engine does not record it |
 | Blood that has faded | A storm crossed the county since | How much one storm takes |
-| Red dots from far away, and the list of the places where most happened | One for each who died, where they died, once and whatever the cause: also of thirst, hunger, an illness or a wound gone bad. Such a death leaves a dot but no blood. Whoever got out of the county is not among them. Beyond 6,000 deaths only some of the dots are drawn, spread over all of them; the list counts them all | |
+| Red dots from far away, and the list of the places where most happened | One for each who died, where they died, once and whatever the cause: also of thirst, hunger, an illness or a wound gone bad. Such a death leaves a dot but no blood. Whoever got out of the county is not among them. After the first 6,000 deaths only every fourth gets a dot; the list counts them all | |
 | **A house on fire, a burnt house** | **Nothing: in the staged street alone.** The engine has no fire | All of it |
 
-Time alone does nothing. A county in which nothing happened shows no mark after a hundred days, and that is a test. The other tests: every mark has an event near it, marks are the same after closing and opening a run, whoever was taken away stays away, whatever happens there afterwards, a fight that put nobody down leaves no blood of the undead, a scrubbed place keeps a stain, a yard goes wild only when the last of its people is gone, as many are counted as died and each once (at the end of the three 21-day runs of East Navarro 3,734, 3,519 and 228, the same as the engine says), and a staged street gives the run back untouched. The test of the yards came from a mistake: the engine's log tells twice of whoever dies of a bite, and one overgrown yard in twelve still had somebody of the family alive.
+Time alone does nothing. A county in which nothing happened shows no mark after a hundred days, and that is a test. The other tests: every mark has an event near it, marks are the same after closing and opening a run, whoever was taken away stays away, whatever happens there afterwards, a fight that put nobody down leaves no blood of the undead, blood and casings are only where the run tells of an injury, a death or shots, a scrubbed place keeps a stain, a yard goes wild only when the last of its people is gone, as many are counted as died and each once (at the end of the three 21-day runs of East Navarro 3,734, 3,519 and 228, the same as the engine says), and a staged street gives the run back untouched. The test of the yards came from a mistake: the engine's log tells twice of whoever dies of a bite, and one overgrown yard in twelve still had somebody of the family alive.
 
 ### What it costs
 

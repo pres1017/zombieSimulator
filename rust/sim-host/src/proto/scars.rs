@@ -397,6 +397,8 @@ impl Scars {
         let off = |p: P, d: P| (p.0 + d.0, p.1 + d.1);
         // where whoever it is about is drawn, or lies
         let stood = || live.lying(m.x, m.y, m.who as u32);
+        // (blood and casings only where the run tells of an injury, a death or shots: a crowd at a wall, a
+        // broken window, a roadblock that gave way or a shelter that was lost tell of none by themselves)
         match m.what {
             What::Bitten => {
                 let p = off(stood(), about(1, 1.2));
@@ -454,7 +456,6 @@ impl Scars {
                 if m.what == What::Breached {
                     let at = live.broken_at(m.b as u32).unwrap_or((0.0, -l.d / 2.0 - 0.9));
                     scar(Kind::Litter, pic::GLASS, l.outward(at), l.angle, 2.6);
-                    scar(Kind::Blood, pic::THROWN, l.outward((at.0 + 0.8, at.1 - 0.4)), round(1), 1.6);
                 }
                 // where they stood and pushed the ground is torn up, all along the walls
                 let size = 3.8;
@@ -472,9 +473,6 @@ impl Scars {
                         let away = away + away.signum() * (1.3 + dice(id, i + 100));
                         let p = l.outward(if up == 0.0 { (along, away) } else { (away, along) });
                         scar(Kind::Mud, pic::TRODDEN, p, round(i + 200), size);
-                        if dice(id, i + 300) < 0.18 {
-                            scar(Kind::Ichor, pic::SPATTER[0], p, round(i + 400), 1.8);
-                        }
                     }
                 }
             }
@@ -488,7 +486,6 @@ impl Scars {
                     let what = if j % 2 == 0 { pic::GROCERIES } else { pic::PAPER };
                     scar(Kind::Litter, what, p, round(30 + j), 1.9 + 0.5 * dice(id, 40 + j));
                 }
-                scar(Kind::Litter, pic::GLASS, l.outward((0.6, front - 1.0)), l.angle, 2.4);
                 for j in 0..3 {
                     let p = l.outward(((dice(id, 50 + j) - 0.5) * l.w * 0.8, front - 2.5 - 7.0 * dice(id, 55 + j)));
                     let (what, col) = if j < 2 { (thing::CART, [1.0; 3]) } else { (thing::BOX, [0.90, 0.80, 0.62]) };
@@ -519,12 +516,10 @@ impl Scars {
                 }
             }
             What::Overrun => {
-                for j in 0..5 {
-                    let p = off((m.x, m.y), about(10 + j * 2, 7.0));
-                    let what = pick(&[pic::POOL[1], pic::SPATTER[0], pic::DRAGGED], id, 30 + j);
-                    scar(Kind::Blood, what, p, round(40 + j), 2.6);
+                // (that they came through, not that anybody shot or was hurt)
+                for j in 0..7 {
+                    scar(Kind::Mud, pic::TRODDEN, off((m.x, m.y), about(10 + j * 2, 7.0)), round(40 + j), 3.8);
                 }
-                scar(Kind::Litter, pic::CASES, off((m.x, m.y), about(50, 3.0)), 0.0, 2.2);
             }
             What::Shelter | What::ShelterFell => {
                 let Some(l) = lot else { return };
@@ -543,17 +538,9 @@ impl Scars {
                 }
                 for j in 0..8 {
                     let p = l.outward(((dice(id, 10 + j) - 0.5) * 9.0, front - 1.0 - 11.0 * dice(id, 20 + j)));
-                    let (kind, what) = pick(
-                        &[
-                            (Kind::Blood, pic::DRAGGED),
-                            (Kind::Blood, pic::FEET),
-                            (Kind::Litter, pic::PAPER),
-                            (Kind::Blood, pic::POOL[1]),
-                        ],
-                        id,
-                        30 + j,
-                    );
-                    scar(kind, what, p, l.angle - PI / 2.0 + 0.8 * (dice(id, 40 + j) - 0.5), 2.8);
+                    let (kind, what, size) =
+                        if j % 3 == 2 { (Kind::Litter, pic::PAPER, 2.6) } else { (Kind::Mud, pic::TRODDEN, 3.6) };
+                    scar(kind, what, p, l.angle - PI / 2.0 + 0.8 * (dice(id, 40 + j) - 0.5), size);
                 }
                 for j in 0..4 {
                     let p = l.outward(((dice(id, 50 + j) - 0.5) * 10.0, front - 2.0 - 9.0 * dice(id, 55 + j)));

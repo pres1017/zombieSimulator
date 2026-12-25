@@ -8,7 +8,7 @@ use sim_host::marks::{tally, Mark, Marks, What};
 use sim_host::proto::gait::dist;
 use sim_host::proto::land::Land;
 use sim_host::proto::live::Live;
-use sim_host::proto::scars::{thing, BESIEGED, BURNT, GIVEN_UP, MOST_DECALS, MOST_THINGS};
+use sim_host::proto::scars::{pic, thing, BESIEGED, BURNT, GIVEN_UP, MOST_DECALS, MOST_THINGS};
 use sim_host::proto::staged::Play;
 use sim_host::proto::street::{self, STREETS};
 use sim_host::{Host, Phase, Setup, Snap};
@@ -317,6 +317,55 @@ fn dead(
         (s.fell[z], s.undead.x[z], s.undead.y[z]) = (fell, at.0, at.1);
     }
     Arc::new(s)
+}
+
+#[test]
+fn blood_and_casings_are_only_where_somebody_was_hurt_or_shot() {
+    let d = Dir::new("evidence");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::new(&map));
+    let real = (*at(&mut h, 3)).clone();
+    let street = land.road(&map, map.towns[0].x, map.towns[0].y, 200.0).unwrap().1;
+    let house = map.houses.iter().position(|v| v.kind == 0).unwrap();
+    let door = (map.houses[house].x, map.houses[house].y);
+    // how much blood, of the living and the undead, how many heaps of casings, and what else
+    let seen = |row: &[Mark], p: (f32, f32)| {
+        let mut live = Live::new(map.clone(), land.clone());
+        live.take(made(&real, 1, row));
+        (0..40).for_each(|_| live.frame(eye(p.0, p.1, 9.0, 1.0)));
+        let pics: Vec<u8> = live.scars().drawn.decals.as_chunks::<20>().0.iter().map(|c| c[16] as u8).collect();
+        let count = |of: &dyn Fn(u8) -> bool| pics.iter().filter(|p| of(**p)).count();
+        (count(&|p| p <= pic::FEET), count(&|p| p == pic::CASES), count(&|p| p > pic::FEET && p != pic::CASES))
+    };
+    for (what, b, p) in [
+        (What::Overrun, -1, street),
+        (What::Roadblock, -1, street),
+        (What::Besieged, house as i32, door),
+        (What::Breached, house as i32, door),
+        (What::ShelterFell, house as i32, door),
+        (What::Shelter, house as i32, door),
+        (What::Emptied, house as i32, door),
+    ] {
+        // (many of each: what one of them draws is a throw of the dice)
+        let of = |what, b, n| (0..12).map(move |k| Mark { t: k, what, x: p.0, y: p.1, b, room: 0, who: -1, n });
+        let alone: Vec<Mark> = of(what, b, 60).collect();
+        let (blood, shots, rest) = seen(&alone, p);
+        assert_eq!((blood, shots), (0, 0), "{what:?} alone");
+        assert!(rest > 0 || matches!(what, What::Roadblock | What::Shelter), "{what:?} leaves something");
+        // what the run tells of besides is there on its own account, whatever else happened
+        for (with, wanted) in
+            [(What::Shots, (0, 1)), (What::Bitten, (1, 0)), (What::Died, (1, 0)), (What::Fought, (1, 0))]
+        {
+            let mut row = alone.clone();
+            row.extend(of(with, -1, 12));
+            let (blood, shots, more) = seen(&row, p);
+            assert_eq!((blood.min(1), shots.min(1)), wanted, "{what:?} with {with:?}");
+            assert_eq!(more, rest, "{what:?} with {with:?}");
+            let only = seen(&of(with, -1, 12).collect::<Vec<_>>(), p);
+            assert_eq!((only.0, only.1), (blood, shots), "{with:?} with {what:?} and without");
+        }
+    }
 }
 
 #[test]
