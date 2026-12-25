@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 24 December 2026 · Current focus · 3F, visual world and mobile performance · Next review · Follow a survivor indoors on a Pixel 7a. Behavioral realism (3G) follows the prototype.
+Updated 25 December 2026 · Current focus · 3F, visual world and mobile performance · Next review · Compare collapse and recovery on the same street, then watch a fight up close. Behavioral realism (3G) follows the prototype.
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
@@ -14,7 +14,8 @@ At kickoff, copy the relevant row below into the implementation prompt, together
 | **3C · Live behavior** | Can we explain a choice from what the person knew and could reach? | Once movement, danger and social decisions interact, follow a separated household through a day and night. Check a search for a displaced child, a refusal and an act of help where they occur. Flag impossible knowledge. |
 | **3D · History and saves** | Can we reconstruct what happened without spoiling the outcome? | Trace one incident across save and resume. Verify who was there, when the outcome became known and whether the same person reappears. Compare uninterrupted and resumed Rust runs. |
 | **3E · Android app in Godot** | Can the phone preserve the story across interruptions? | Built: map, cards, saves, pause and restart, checked on a desktop. Still open: [the test on a phone](engine-phase3-e.md#the-phone-test). |
-| **3F · Visual world and mobile performance** | Can I follow a family from county to room and back without losing my bearings? | Show a continuous trip on the phone, revisit the block after events and measure the cost. See the four reviews below. |
+| **3F · Visual world and mobile performance** | Can I follow a family from county to room and back without losing my bearings? | Show a continuous trip on the phone, revisit the block after events and measure the cost. Include combat playback in the final benchmark. |
+| **3F.5 · Combat visualization** | Can I tell who fired, who swung and how the encounter ended with the cards hidden? | Show a brief encounter and a sustained fight at slow and accelerated speeds. Compare the footage with the Rust events. |
 | **3G · Behavioral realism and physical interactions** | Does the encounter still make sense when watched closely? | Trace a pursuit through a bottleneck and a household evacuation. Compare the event sequence, visible motion, cost and resumed result. |
 | **4 · Narrative and observation** | Can I explain what happened to this family and their town? | Start a preset or custom run, then observe with totals and settings hidden. Ask who separated, why, what remains unknown and whether the town is recovering. |
 | **5 · Audiovisual atmosphere** | Can I sense a change before reading a report? | Compare the same street during ordinary life, danger and partial recovery, by day and night, with sound on and off. |
@@ -24,16 +25,29 @@ At kickoff, copy the relevant row below into the implementation prompt, together
 
 ## Remaining work in Phase 3
 
-### 3F · Four experimental pull requests
+### 3F · Visual prototype and mobile performance
 
 1. **Look and zoom** ([PR #38](https://github.com/pres1017/zombieSimulator/pull/38)). Keep the detailed pixel art, night lighting, selection and tracking as the baseline. Check continuity from county to storefront at different speeds.
 2. **Interiors.** Follow one person through a doorway, reveal the roof, identify who is separated by which door, then zoom back out with selection intact. Test connected rooms in small and large homes, a business and a hospital or similar complex building. Give rooms and exits stable identities. Separate simulation facts from decorative placement. Label staged encounters and record missing engine support.
 3. **The outbreak in the environment.** Revisit one block during ordinary activity, flight, collapse and recovery. Build up persistent evidence such as abandoned vehicles, broken entrances, blood, belongings and barricades where events support it. Show renewed activity alongside old damage. Distinguish an artistic inference from a recorded event. Never imply a fire or collision solely because the outbreak is severe.
-4. **Mobile performance and prototype decision.** Deliver a playable APK, captures, repeatable workloads and a report in `docs/phase-3f-prototype.md`. Compare contained, peak and recovering runs. Test roughly 5k, 10k, 25k and full Navarro where feasible. Identify synthetic loads and untested sizes. Recommend what to keep, change or discard before 3G and what Phase 4 can use.
+
+**Insert 3F.5 after the environment review and before part 4.** Keep the original four part numbers for continuity with the prototype reports.
+
+**Part 4 · Mobile performance and prototype decision.** Deliver a playable APK, captures, repeatable workloads and a report in `docs/phase-3f-prototype.md`. Compare contained, peak and recovering runs. Include a dense fight at close zoom with combat effects enabled and disabled. Test roughly 5k, 10k, 25k and full Navarro where feasible. Identify synthetic loads and untested sizes. Recommend what to keep, change or discard before 3G and what Phase 4 can use.
 
 For each increment, compare the same Pixel 7a route and workload with the previous build. Record peak memory, frame times and stalls, tick cost and simulated time per real minute. Repeat entry and exit across buildings to detect retained resources. Aim for sustained 30 fps or better, preferably 60, and under 1 GB total app memory. Report sustained heat and slowdown where measurable. Smooth rendering alone says little about how fast the outbreak advances.
 
 Opening a roof, moving the camera or following a person must leave the outcome unchanged. Compare watched and unwatched Rust runs. Keep gameplay randomness independent of rendering. Use small experiments to expose missing behavior and keep production changes to movement, combat and timing in 3G.
+
+### 3F.5 · Combat visualization
+
+Give short fights a readable beginning and end. In a longer fight, let the player follow the same survivor through successive exchanges. Shooting and basic melee are the minimum for this milestone.
+
+- **Shooting.** Face the threat, raise the weapon, flash briefly at the muzzle and recoil. Let a flash briefly light nearby surfaces at night. A miss should leave the target unhurt.
+- **Melee.** Show a wind-up, swing and recovery. Show a lunge, stagger, fall or rescue only when the simulation supports it. Add reloads, grabs and other details as the available events and performance allow.
+- **Evidence.** Capture a bounded, temporary sequence as Rust resolves each exchange. Preserve participant IDs, action order, weapon category and outcome where known. Let the renderer choose the spacing. When only a group or floor is known, show the struggle without inventing a target or drawing a shot through a wall. Keep room-level targeting, combat rules and simulation timing in 3G.
+- **Playback.** At 4× and 12×, show individual actions. A brief clash can finish in seconds. At 60×, condense the exchange. At 300× and above, prioritize decisive cues and the aftermath. Preserve cause and effect through pause, speed changes and camera moves. Keep cards, casualties and lasting marks in step with the action.
+- **Review.** Capture a quick exchange and a fight spanning multiple ticks from real runs, including gunfire and melee. Show the same encounters at slow and fast speeds with cards hidden. Check an indoor example and a night scene. Compare with the recorded outcomes, verify identical watched, unwatched and resumed Rust results, and report frame time and memory in a crowd. Keep playback data out of saves.
 
 ### 3G · Behavioral realism and physical interactions
 
