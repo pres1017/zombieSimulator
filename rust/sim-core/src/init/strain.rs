@@ -2,7 +2,7 @@
 //!
 //! The draw order and the arithmetic are the reference's: one `normal(0, virulence_sd)` for
 //! the virulence unless it is pinned, then one `normal()` per trait in TRAITS order whether
-//! or not the trait is pinned, each config value scaled with libm `exp`/`log` as `math.exp`
+//! or not the trait is pinned (one moves nothing here: `infectious`), each config value scaled with libm `exp`/`log` as `math.exp`
 //! and `math.log` do, written back into the config, and rounded for the record with Python's
 //! `round`. Finally the infection timer limits are widened around the new median.
 
@@ -27,7 +27,8 @@ const TRAITS: &[Trait] = &[
     ("scent", &["zombies.scent_prob"], How::Mul, 1.0, 0.5, 0.9),
     ("strength", &["zombies.push_strength"], How::Mul, 0.8, 0.5, 0.45),
     ("aggression", &["encounter.bite_mult"], How::Mul, 0.6, 0.6, 0.30),
-    ("infectious", &["infection.bite_infect_prob", "infection.scratch_infect_prob"], How::Logit, 0.7, 0.6, 1.2),
+    // (drawn, so that the others stay as they were; how often a wound carries it is not the strain's)
+    ("infectious", &[], How::Logit, 0.7, 0.6, 1.2),
     ("rising", &["infection.reanimate_prob"], How::Logit, 0.6, 0.7, 1.2),
     ("incubation", &["infection.timer_median_min", "infection.timer_max_min"], How::Mul, 0.0, 1.0, 0.8),
     ("endurance", &["zombies.decay_halflife_days"], How::Mul, 0.9, 0.4, 1.0),

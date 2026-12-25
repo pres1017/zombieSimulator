@@ -398,14 +398,30 @@ fn secrets_are_kept() {
         }
     }
     assert!(told > 10);
-    // that a bite was a clean one shows only hours later: to them it is a bite like any other
-    let clean = common::parse(&past().log, "bite_clean");
-    assert!(clean.len() > 5);
-    for b in &clean {
-        let (a, t) = (b["a"].as_i64().unwrap(), b["t"].as_i64().unwrap());
-        assert!(v.about(What::Person, a, t).unwrap().iter().any(|e| e.kind == "bite_clean"));
+}
+
+/// Before engine 5 some bites carried nothing, and a run carried on from then has them in its log:
+/// that it was a clean one shows only hours later, so to them it is a bite like any other.
+#[test]
+fn an_old_clean_bite_is_told_as_a_bite() {
+    let d = Dir::new("clean");
+    let (snap, native) = county();
+    let (mut s, mut r) = Store::create(&d.0, snap, native).unwrap();
+    r.run_ticks(3, "day").unwrap();
+    let who = [40i64, 41, 42];
+    for a in who {
+        assert!(r.snap.sim.H.alive.data[a as usize]);
+        r.snap.meta.events.push(format!(r#"{{"t":3,"k":"bite_clean","a":{a},"z":0}}"#));
+        r.snap.sim.log.n += 1;
+    }
+    r.run_ticks(1, "day").unwrap();
+    s.checkpoint(&mut r, None).unwrap();
+    let past = s.history(s.head().unwrap()).unwrap();
+    let v = past.now();
+    for a in who {
+        assert!(v.about(What::Person, a, 3).unwrap().iter().any(|e| e.kind == "bite_clean"));
         let told = v.known_to(a, 0).unwrap();
-        assert!(told.iter().all(|e| e.kind != "bite_clean") && told.iter().any(|e| e.kind == "bitten" && e.t == t));
+        assert!(told.iter().all(|e| e.kind != "bite_clean") && told.iter().any(|e| e.kind == "bitten" && e.t == 3));
     }
 }
 

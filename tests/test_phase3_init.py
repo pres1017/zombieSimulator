@@ -91,8 +91,9 @@ def python_config(config, overrides):
 
 def first_diff(a: dict, b: dict) -> str | None:
     for k in ("seed", "config_before", "config_after", "strain"):
-        if a.get(k) != b.get(k):
-            return f"{k}: {xs._short(a.get(k))} vs {xs._short(b.get(k))}" + xs._json_diff(a.get(k), b.get(k))
+        x, y = xs.shared(a.get(k)), xs.shared(b.get(k))
+        if x != y:
+            return f"{k}: {xs._short(x)} vs {xs._short(y)}" + xs._json_diff(x, y)
     return None
 
 

@@ -439,6 +439,39 @@ fn news_died(r: &mut Run, p: usize, griefs: &[(usize, u8)]) -> Result<()> {
     Ok(())
 }
 
+/// How one of the dead killed someone: it decides whether they get up again.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Wound {
+    /// Teeth: they rise as often as a bite carries it.
+    Bitten,
+    /// Nails: they rise as often as a scratch carries it.
+    Scratched,
+    /// A brute's grip, which carries nothing: they rise only if they were infected already.
+    Crushed,
+}
+
+impl Wound {
+    fn name(self) -> &'static str {
+        match self {
+            Wound::Bitten => "bitten",
+            Wound::Scratched => "scratched",
+            Wound::Crushed => "crushed",
+        }
+    }
+}
+
+/// `p` is killed outright by one of the dead, `z`.
+pub(crate) fn kill_by(
+    r: &mut Run,
+    g: &mut Generator,
+    w: &mut Option<World>,
+    p: usize,
+    z: i64,
+    how: Wound,
+) -> Result<bool> {
+    die(r, g, w, p, D_KILLED, z, Some(how))
+}
+
 /// `Sim.kill`: `p` dies of `cause` (`by_zombie`: the one that did it, or -1). Returns false for
 /// someone already dead or out of the county. `w`: the decision context for group changes,
 /// built here on first need when the caller has none.
@@ -449,6 +482,18 @@ pub(crate) fn kill(
     p: usize,
     cause: i8,
     by_zombie: i64,
+) -> Result<bool> {
+    die(r, g, w, p, cause, by_zombie, None)
+}
+
+fn die(
+    r: &mut Run,
+    g: &mut Generator,
+    w: &mut Option<World>,
+    p: usize,
+    cause: i8,
+    by_zombie: i64,
+    how: Option<Wound>,
 ) -> Result<bool> {
     {
         let h = &r.snap.sim.H;
@@ -517,12 +562,24 @@ pub(crate) fn kill(
             ev = ev.i("h", i64::from(r.snap.sim.Z.horde.data[z]));
         }
     }
+    if let Some(how) = how {
+        ev = ev.s("how", how.name());
+    }
     r.log(ev);
     r.seen(p, &[]);
-    // the infected, and most of those the dead kill, get up again
+    // the infected get up again, and those the dead kill if what killed them carried it
     if cause != D_TURNED {
         let infected = r.snap.sim.H.infected.data[p];
-        let rises = infected || (cause == D_KILLED && g.random() < r.cfg.f("infection.reanimate_prob")?);
+        let rises = infected
+            || cause == D_KILLED
+                && match how {
+                    Some(w @ (Wound::Bitten | Wound::Scratched)) => {
+                        super::encounter::carries(r, g, w == Wound::Scratched)?
+                    }
+                    Some(Wound::Crushed) => false,
+                    // (killed by them, but nothing says how)
+                    None => g.random() < r.cfg.f("infection.reanimate_prob")?,
+                };
         if rises {
             let (lo, hi) = r.cfg.pair("infection.reanimate_delay_min")?;
             let t = tick + ((g.uniform(lo, hi)? / r.snap.sim.dt_min) as i64).max(1);

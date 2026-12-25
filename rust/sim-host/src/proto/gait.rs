@@ -325,7 +325,17 @@ pub fn clear_of_walls(land: &Land, way: &[P], wide: f32) -> Vec<P> {
     for w in way.windows(2) {
         out.push(w[0]);
         let mut around = vec![];
-        if !skirt(land, w[0], w[1], wide, 4, &mut vec![], &mut around) {
+        // (going around one building may lead back through one that was already gone around, which
+        // `skirt` takes for passed: so what it found is looked at once more)
+        let mut hit = vec![];
+        let mut clear = |way: &[P]| {
+            let ends = [&w[..1], way, &w[1..]].concat();
+            ends.windows(2).all(|l| {
+                land.between(l[0], l[1], wide, &mut hit);
+                hit.is_empty()
+            })
+        };
+        if !skirt(land, w[0], w[1], wide, 4, &mut vec![], &mut around) || !clear(&around) {
             around = thread(land, w[0], w[1], wide).unwrap_or(around);
         }
         out.extend(around);

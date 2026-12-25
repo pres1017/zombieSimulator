@@ -21,9 +21,14 @@ use crate::error::Result;
 /// defaults.yaml as this build was made with: a phone build needs no file next to it.
 pub const BUNDLED_DEFAULTS: &str = include_str!("../../../../zombiesim/defaults.yaml");
 
+/// Where this engine's rules are not Python's: laid over defaults.yaml, under the config file and the
+/// overrides. How often a bite and a scratch carry it, whether the wound is survived or kills; no
+/// strain moves either (strain.rs).
+const ENGINE_DEFAULTS: [(&str, f64); 2] = [("infection.bite_infect_prob", 1.0), ("infection.scratch_carries", 0.25)];
+
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// defaults.yaml as read.
+    /// defaults.yaml as read, with [`ENGINE_DEFAULTS`].
     pub defaults: Py,
     /// The config file and what it read as (None: none given).
     pub file: Option<(PathBuf, Py)>,
@@ -36,7 +41,10 @@ pub struct Config {
 impl Config {
     /// `load_config(path, overrides)` with these defaults.
     pub fn load(defaults: &str, path: Option<&Path>, overrides: &[String]) -> Result<Config> {
-        let d = yaml::load(defaults).map_err(|e| crate::Error::new(format!("defaults.yaml: {e}")))?;
+        let mut d = yaml::load(defaults).map_err(|e| crate::Error::new(format!("defaults.yaml: {e}")))?;
+        for (key, v) in ENGINE_DEFAULTS {
+            set_dotted(&mut d, key, Py::Float(v))?;
+        }
         let mut data = d.clone();
         let mut file = None;
         if let Some(p) = path {

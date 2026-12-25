@@ -42,3 +42,22 @@ fn names_are_known_and_can_be_overruled() {
     assert_eq!(s.last().unwrap(), "strain.virulence=1", "what is asked for by hand wins");
     assert!(SEVERITIES.iter().all(|s| of(s.key).is_some_and(|x| x.name == s.name) && !s.about.is_empty()));
 }
+
+/// No strain moves how often a bite or a scratch infects: not the draw, nor the severity, nor a trait
+/// pinned by hand. What is asked for stands; without that, a bite always does and a scratch one time
+/// in four.
+#[test]
+fn a_strain_leaves_the_odds_of_infection_alone() {
+    let odds = |sets: Vec<String>| {
+        let cfg = stage::run(&root(), Some(Path::new("configs/small.yaml")), &sets).unwrap().config_after;
+        ["bite_infect_prob", "scratch_carries"].map(|k| cfg.path(&format!("infection.{k}")).unwrap().as_f64().unwrap())
+    };
+    for s in &SEVERITIES {
+        for own in [vec![], vec!["run.seed=5".to_string(), "strain.fix.infectious=-4".into()]] {
+            assert_eq!(odds(with(s.key, "small", own.clone()).unwrap()), [1.0, 0.25], "{}", s.key);
+            let asked = ["infection.bite_infect_prob=0.6".into(), "infection.scratch_carries=0".into()];
+            let own = own.into_iter().chain(asked).collect();
+            assert_eq!(odds(with(s.key, "small", own).unwrap()), [0.6, 0.0], "{}", s.key);
+        }
+    }
+}

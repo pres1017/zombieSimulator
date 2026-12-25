@@ -326,7 +326,7 @@ fn indoors_floor_by_floor() {
 /// it, a scratch is marked as a scratch; the counters agree with the log.
 #[test]
 fn the_bite_starts_the_clock() {
-    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14"]);
+    let (snap, native) = start_with(&["run.start_day_of_week=2", "run.start_hour=14", "strain.fix.incubation=0"]);
     let ppl = adults_at_home(&snap, 30);
     let mut s = snap.clone();
     for &p in &ppl {
@@ -367,6 +367,169 @@ fn the_bite_starts_the_clock() {
     assert_eq!(counter(&r, "scratches"), scratched.len() as i64);
     for e in &deaths {
         assert_eq!(e["cause"], "killed by the undead");
+    }
+}
+
+/// Six hundred people caught unaware out in the open, each with `n` of the dead on them (of this
+/// kind), under these settings: what the encounters stage did to them.
+fn caught(sets: &[&str], n: usize, kind: i8) -> (Run, StageReport) {
+    let mut all = vec!["run.start_day_of_week=2", "run.start_hour=14"];
+    all.extend(sets);
+    let (mut s, native) = start_with(&all);
+    let ppl = adults_at_home(&s, 600);
+    assert_eq!(ppl.len(), 600);
+    for (k, &p) in ppl.iter().enumerate() {
+        out_on_foot(&mut s, p, 0.0);
+        // (far enough apart that nobody is in anybody else's fight)
+        let (x, y) = ((k % 25) as f32 * 300.0, (k / 25) as f32 * 300.0);
+        let h = &mut s.sim.H;
+        (h.x.data[p], h.y.data[p]) = (x, y);
+        h.aware.data[p] = false;
+        h.aware_tick.data[p] = -1;
+        for j in 0..n {
+            let z = spawn(&mut s, x + 2.0 + j as f32, y);
+            s.sim.Z.kind.data[z] = kind;
+        }
+    }
+    let mut r = attached(s, &native);
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    (r, rep)
+}
+
+/// Whatever the strain, teeth always carry it, and a quarter of scratches do.
+#[test]
+fn a_bite_always_takes_and_a_scratch_one_time_in_four() {
+    for v in ["strain.virulence=-3", "strain.virulence=3"] {
+        let (r, rep) = caught(&[v], 2, 0);
+        let bitten = parse(&rep.events, "bitten");
+        assert!(bitten.len() > 50, "{v}: {} bitten", bitten.len());
+        assert!(parse(&rep.events, "bite_clean").is_empty(), "{v}: a bite that carries nothing");
+        let h = &r.sim().H;
+        assert!(bitten.iter().all(|e| h.infected.data[e["a"].as_u64().unwrap() as usize]));
+        let scratched = parse(&rep.events, "scratched");
+        let took = scratched.iter().filter(|e| h.infected.data[e["a"].as_u64().unwrap() as usize]).count();
+        let (n, share) = (scratched.len() as f64, took as f64 / scratched.len() as f64);
+        assert!(n > 40.0, "{v}: {n} scratched");
+        assert!((share - 0.25).abs() < 3.0 * (0.25 * 0.75 / n).sqrt(), "{v}: {took} of {n} scratches took");
+    }
+}
+
+/// Everyone the undead got hold of, by the wound (teeth or not) and whether they lived through it: how
+/// many, and how many of them it infected (or who rise from it).
+fn took(sets: &[&str], n: usize) -> std::collections::BTreeMap<(bool, bool), (usize, usize)> {
+    let (r, rep) = caught(sets, n, 0);
+    let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
+    let mut by = std::collections::BTreeMap::<_, (usize, usize)>::new();
+    for (kind, teeth, lives) in
+        [("bitten", true, true), ("bite_clean", true, true), ("scratched", false, true), ("death", true, false)]
+    {
+        for e in parse(&rep.events, kind) {
+            let p = e["a"].as_u64().unwrap() as usize;
+            let teeth = if lives { teeth } else { e["how"] == "bitten" };
+            let took = if lives { r.sim().H.infected.data[p] } else { up.contains(&(p as i64)) };
+            assert!(kind != "bitten" || took);
+            let c = by.entry((teeth, lives)).or_default();
+            c.0 += 1;
+            c.1 += usize::from(took);
+        }
+    }
+    by
+}
+
+/// The odds are settings, and mean what they say under a mild strain and a harsh one, whether the
+/// wound is survived or kills: left alone, every bite and a quarter of scratches; at 0, none; at 1, all.
+#[test]
+fn how_often_a_wound_takes_is_as_set() {
+    for v in ["strain.virulence=-3", "strain.virulence=3"] {
+        // (enough of both wounds, survived and not)
+        let base = [v, "encounter.bite_share=0.1", "encounter.kill_outright_per_extra=0.3"];
+        for (bite, scratch) in [(None, None), (Some(0), Some(1)), (Some(1), Some(0)), (Some(0), Some(0))] {
+            let set = |k: &str, x: Option<i32>| x.map(|x| format!("infection.{k}={x}"));
+            let own = [set("bite_infect_prob", bite), set("scratch_carries", scratch)];
+            let sets: Vec<&str> = base.into_iter().chain(own.iter().flatten().map(String::as_str)).collect();
+            let by = took(&sets, 4);
+            assert!(by.len() == 4 && by.values().all(|n| n.0 >= 30), "{sets:?}: {by:?}");
+            for ((teeth, _), (n, took)) in &by {
+                match if *teeth { bite.or(Some(1)) } else { scratch } {
+                    Some(all) => assert_eq!(*took, n * all as usize, "{sets:?}: {by:?}"),
+                    None => {
+                        let (n, share) = (*n as f64, *took as f64 / *n as f64);
+                        assert!((share - 0.25).abs() < 3.0 * (0.25 * 0.75 / n).sqrt(), "{sets:?}: {by:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Who the dead kill outright, never bitten before, gets up again by what killed them: always
+/// after teeth, as often as a scratch carries it after nails.
+#[test]
+fn the_killed_rise_by_the_wound_that_killed_them() {
+    let rising = |sets: &[&str], kind: i8| {
+        let (r, rep) = caught(sets, 6, kind);
+        let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
+        let mut by = std::collections::BTreeMap::<String, (usize, usize)>::new();
+        for e in parse(&rep.events, "death") {
+            let n = by.entry(e["how"].as_str().unwrap().to_string()).or_default();
+            n.0 += 1;
+            n.1 += usize::from(up.contains(&e["a"].as_i64().unwrap()));
+        }
+        by
+    };
+    let mild = ["strain.virulence=-3", "infection.reanimate_prob=0", "encounter.bite_share=0"];
+    let by = rising(&[&mild[..], &["infection.scratch_carries=0"]].concat(), 0);
+    let ((nb, ub), (ns, us)) = (by["bitten"], by["scratched"]);
+    assert!(nb > 50 && ns > 3, "{by:?}");
+    assert_eq!((ub, us), (nb, 0), "{by:?}");
+    let by = rising(&[&mild[..], &["infection.scratch_carries=1"]].concat(), 0);
+    assert!(by.values().all(|n| n.0 == n.1), "{by:?}");
+}
+
+/// A brute's crushing carries nothing: whoever it kills rises if they were infected already, by a
+/// bite or by a scratch that took, and stays down if a scratch did not take or nothing ever
+/// touched them. There is no second roll, whatever `reanimate_prob`.
+#[test]
+fn the_crushed_rise_only_if_infected_before() {
+    // one of the ordinary dead each, first: some are bitten, some scratched, some neither
+    let (mut r, rep) =
+        caught(&["strain.enabled=false", "encounter.bite_share=0.4", "infection.reanimate_prob=1"], 1, 0);
+    let who = |kind: &str| -> Vec<usize> {
+        parse(&rep.events, kind).iter().map(|e| e["a"].as_u64().unwrap() as usize).collect()
+    };
+    let (bitten, scratched) = (who("bitten"), who("scratched"));
+    let before = r.sim().H.infected.data.clone();
+    // then a brute each, and none of the others
+    let mut s = r.snapshot().clone();
+    (0..s.sim.Z.n as usize).for_each(|z| s.sim.Z.alive.data[z] = false);
+    let ppl = (0..s.sim.H.n as usize).filter(|&p| s.sim.H.mode.data[p] == M_WALK && s.sim.H.alive.data[p]);
+    for p in ppl.collect::<Vec<_>>() {
+        let (x, y) = (s.sim.H.x.data[p], s.sim.H.y.data[p]);
+        let z = spawn(&mut s, x + 2.0, y);
+        s.sim.Z.kind.data[z] = 1;
+    }
+    r = Run::new(s).unwrap();
+    let rep = r.encounters_alone().unwrap();
+    consistent(&r);
+    let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
+    let mut by = std::collections::BTreeMap::<&str, (usize, usize)>::new();
+    for e in parse(&rep.events, "death").iter().filter(|e| e["how"] == "crushed") {
+        let p = e["a"].as_u64().unwrap() as usize;
+        let had = match (bitten.contains(&p), scratched.contains(&p), before[p]) {
+            (true, _, true) => "a bite",
+            (_, true, true) => "a scratch that took",
+            (_, true, false) => "a scratch that did not",
+            (false, false, false) => "nothing",
+            x => panic!("{p}: {x:?}"),
+        };
+        let n = by.entry(had).or_default();
+        n.0 += 1;
+        n.1 += usize::from(up.contains(&(p as i64)));
+    }
+    assert!(by.len() == 4 && by.values().all(|n| n.0 >= 3), "{by:?}");
+    for (had, (n, rose)) in &by {
+        assert_eq!(*rose, if ["a bite", "a scratch that took"].contains(had) { *n } else { 0 }, "{had}: {by:?}");
     }
 }
 

@@ -31,6 +31,7 @@ def folders(zsim, tmp_path_factory):
     """The same run twice: as it was seen in play, and as its record has it."""
     d = tmp_path_factory.mktemp("d3")
     go(zsim, "run", d / "run", "--new", "--config", "configs/small.yaml", "--set", "run.seed=3",
+       "--set", "strain.virulence=1",
        "--ticks", TICKS, "--export", d / "live")
     go(zsim, "export", d / "run", d / "record")
     return d
