@@ -139,7 +139,7 @@ Preston saw orderlies at work beside one of the undead crawling on the floor.
 
 Checked by `sim-core/tests/people.rs`, which also has households that are found in hiding, and people already badly hurt.
 
-Films: `60-last-stand` (three people hold a room at night against a growing crowd), `62-held-in-the-street` (somebody is caught, held and gets away) and `63-three-against-two` (in a room by day).
+Films: `60-last-stand` (six people with a bat, a pistol and knives in a house at night, against 14 of the undead and then 17), `62-held-in-the-street` (somebody is caught and held) and `63-three-against-two` (in the hospital, with a bat and bare hands). The moments of 60 and 63 were chosen again after the first review, because the run goes another way since then.
 
 **A household that runs for it** (`64-run-for-it`, and the same at 4 times, the slowest pace the app has, in `65-run-for-it-slowly`): three people in Kerens leave their house past the undead at its door in one tick. `sim-host/tests/fights.rs` plays that run three times, with nobody looking, with the house open and drawn frame by frame, and closed and opened again in the tick before and the tick of the escape. All three end in the same state.
 
