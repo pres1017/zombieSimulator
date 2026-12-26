@@ -166,7 +166,11 @@ Also found: at five minutes a second, somebody who was slow out of a door could 
 - **With stealth off** the undead went for the nearest, wall or no wall, and dropped whoever they were after. Both settings now use the same rule.
 - **Some houses were overlooked.** To save time only the eight buildings nearest to the middle of a line were asked, and none whose corner is more than 40 m from its middle was looked for. In a dense street, or along a hospital, one could see and shoot through what was left out. Now every building that the line can touch is asked.
 
-The last came out of a new test (`nobody_in_a_town_is_got_at_through_a_house`). It plays 1,000 ticks of East Navarro and measures for each blow and shot outdoors, by the outlines and not by the engine's own rule, whether a house stands between the two. **Of about 4,200 on the engine before, 46 went through a house. Of about 3,500 now, none.** The group scenes in `tests/mind.rs` go through a whole tick, with stealth on and off and with the friend bitten or not, and fail on the engine before.
+The last came out of a new test (`nobody_in_a_town_is_got_at_through_a_house`). It plays 1,000 ticks of East Navarro and measures for each blow and shot outdoors, by the outlines and not by the engine's own rule, whether a house stands between the two. **Of about 4,200 on the engine before, 46 went through a house. Of about 3,500 now, none**, and none of 23,300 in six towns (seeds 1 to 6). Not counted is one of the undead that is inside a house and meets those who run out of it.
+
+A run of another version of the engine showed one more way: of the undead at a wall, some get at whoever steps out of the door in it, also past a shed or a neighbor's house between them. They have to have a line too now. In a house with a shed at each corner and three of the undead behind each, 9 of 10 were fought at the door before, none now (`nobody_at_a_door_is_got_at_past_a_shed`). It is rare: none of the six towns differs in its first 1,000 ticks.
+
+The group scenes in `tests/mind.rs` go through a whole tick, with stealth on and off and with the friend bitten or not, and fail on the engine before.
 
 Also put right: one that was walking when it turned to a shot was handed to the playback with a time from before the tick. The engine was not affected.
 
@@ -261,13 +265,13 @@ Eight seeds each, medians with the lowest and highest. "Part 1" kept the old str
 
 All 12 Severe runs take hold, all 8 Hard-won runs are recovered from, all 8 Contained ones end. A house in the way helps people in East Navarro, where the outlines of the houses are known: in six of eight seeds fewer die in the first two weeks of Severe. Little Tallis has no outlines, so there it changes nothing that could be told from chance.
 
-**After the second review**, with 2.25 for Severe in Little Tallis, the same seeds again (32 runs):
+**After the second review**, with 2.25 for Severe in Little Tallis, the same seeds again (32 runs; those of East Navarro once more after the sheds, which changed nothing before the third day of any):
 
 | Dead, median (lowest to highest) | Seeds | Day 1 | Day 7 | Last day played |
 |---|---|---|---|---|
-| Severe, East Navarro | 8 | 113 (50 to 275) | 1,457 (1,110 to 2,168) | day 14: 2,265 (2,059 to 3,198) |
+| Severe, East Navarro | 8 | 113 (50 to 275) | 1,471 (1,106 to 1,961) | day 14: 2,265 (1,735 to 2,876) |
 | Severe, Little Tallis | 8 | 286 (108 to 780) | 3,371 (2,274 to 5,494) | day 14: 4,687 (3,551 to 7,194) |
-| Hard-won, East Navarro | 4 | 143 (44 to 223) | 1,614 (1,265 to 1,854) | day 35: 2,708 (2,466 to 3,268) |
+| Hard-won, East Navarro | 4 | 143 (44 to 223) | 1,552 (1,238 to 1,874) | day 35: 3,061 (2,466 to 3,405) |
 | Hard-won, Little Tallis | 4 | 178 (45 to 373) | 1,857 (100 to 3,480) | day 35: 2,434 (103 to 4,530) |
 | Contained, East Navarro | 4 | 33 (20 to 52) | 55 (47 to 145) | day 19: 57 (47 to 151) |
 | Contained, Little Tallis | 4 | 29 (19 to 41) | 41 (22 to 83) | day 19: 43 (22 to 83) |

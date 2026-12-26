@@ -100,6 +100,47 @@ fn people_leave_by_the_door_that_is_clear() {
     assert!(fought >= 7, "{fought} of 10 fight their way out of a house that is surrounded");
 }
 
+/// Those at the corner of a house get at whoever comes out of its door, but not past the sheds that stand
+/// against the wall between.
+#[test]
+fn nobody_at_a_door_is_got_at_past_a_shed() {
+    let mut fought = [0; 2];
+    for seed in 1..=10 {
+        let (s, native, p, b) = walled(seed);
+        let away = s.sim.H.b.data[*strangers(&s, 0, 40).iter().find(|q| s.sim.H.b.data[**q] != b as i32).unwrap()];
+        for sheds in [false, true] {
+            let mut s = s.clone();
+            plain(&mut s, p);
+            put_in(&mut s, p, b);
+            // (at the front and the back, at both corners: a shed of 1 by 5 m, and behind it three of the undead)
+            let others = (0..s.sim.world.n_b as usize).filter(|k| *k != b);
+            for (k, (e, to)) in others.zip([(0, -1.0), (0, 1.0), (1, -1.0), (1, 1.0)]) {
+                if sheds {
+                    let (x, y) = before(&s, b, e, to * 5.0, 2.6);
+                    let w = &mut s.sim.walls;
+                    for (a, v) in
+                        [(&mut w.cx, f64::from(x)), (&mut w.cy, f64::from(y)), (&mut w.hw, 0.5), (&mut w.hd, 2.5)]
+                    {
+                        a.as_mut().unwrap().data[k] = v;
+                    }
+                }
+                for along in [5.8, 6.2, 6.6] {
+                    let (x, y) = before(&s, b, e, to * along, 1.0);
+                    let z = spawn(&mut s, x, y);
+                    (s.sim.Z.state.data[z], s.sim.Z.tb.data[z]) = (Z_PRESS, b as i32);
+                    s.sim.b_pressure.data[b] += 1;
+                }
+            }
+            let mut r = attached(s, &native);
+            let n0 = r.snapshot().meta.events.len();
+            r.leave_for(p, away).unwrap();
+            fought[usize::from(sheds)] += parse(&r.snapshot().meta.events[n0..], "combat").len();
+            consistent(&r);
+        }
+    }
+    assert!(fought[0] >= 7 && fought[1] == 0, "{fought:?} of 10 fight without the sheds and with them");
+}
+
 /// Many who come to a house from one side do not all stand there: a wall has room for so many.
 #[test]
 fn a_crowd_goes_round_a_house() {

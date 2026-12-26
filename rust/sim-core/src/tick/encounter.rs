@@ -1129,6 +1129,15 @@ pub(crate) fn exit_building(r: &mut Run, g: &mut Generator, c: &mut Ctx, i: usiz
         h.floor.data[i] = 0;
         (h.x.data[i], h.y.data[i]) = (x as f32, y as f32);
     }
+    if walls_on && out.at_door > 0 {
+        // (they stand at the same wall, but a shed or the house next door can be between: that one gets there too late)
+        walls::ensure_tree(r);
+        let z = &r.snap.sim.Z;
+        let mut at_door = attackers.split_off(out.inside);
+        at_door.retain(|&k| !super::mind::hidden(r, z.x.data[k], z.y.data[k], x as f32, y as f32));
+        out.at_door = at_door.len();
+        attackers.extend(at_door);
+    }
     if !attackers.is_empty() {
         out.fought = true;
         resolve(r, g, c, i, &attackers)?;

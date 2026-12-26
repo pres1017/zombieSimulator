@@ -598,14 +598,28 @@ fn a_household_runs_for_it_the_same_watched_or_not_and_across_a_save() {
 /// one either of them is at). By the outlines themselves, whatever the engine asks.
 #[test]
 fn nobody_in_a_town_is_got_at_through_a_house() {
-    let d = Dir::new("fights-lines");
+    std::thread::scope(|s| {
+        for seed in [1, 2] {
+            s.spawn(move || nobody_is_got_at_through_a_house(seed));
+        }
+    });
+}
+
+fn nobody_is_got_at_through_a_house(seed: u32) {
+    let d = Dir::new(&format!("fights-lines-{seed}"));
     sim_host::runs::lay_out(&d.0).unwrap();
-    let sets = sim_host::severity::with("severe", "navarro_east", vec!["run.seed=2".into()]).unwrap();
+    let sets = sim_host::severity::with("severe", "navarro_east", vec![format!("run.seed={seed}")]).unwrap();
     let (snap, native) = sim_core::start::from_config(&d.0, Some("configs/navarro_east.yaml".as_ref()), &sets).unwrap();
     let mut r = sim_core::save::store::Store::create(&d.0.join("run"), snap, native).unwrap().1;
     let w = r.sim().walls.clone();
     let of = |v: &Option<sim_core::state::codec::Nd<f64, 1>>| v.as_ref().unwrap().data.clone();
     let (cx, cy, c, s, hw, hd) = (of(&w.cx), of(&w.cy), of(&w.c), of(&w.s), of(&w.hw), of(&w.hd));
+    // how far before the walls of a house
+    let before = |k: usize, p: P| {
+        let (x, y) = (f64::from(p.0) - cx[k], f64::from(p.1) - cy[k]);
+        let (u, v) = (x * c[k] + y * s[k], y * c[k] - x * s[k]);
+        (u.abs() - hw[k]).max(v.abs() - hd[k])
+    };
     // (a step every quarter of a meter: whether any is within the walls)
     let stands_between = |a: P, b: P| {
         let (a, b) = ((f64::from(a.0), f64::from(a.1)), (f64::from(b.0), f64::from(b.1)));
@@ -627,6 +641,7 @@ fn nobody_in_a_town_is_got_at_through_a_house() {
     };
     let (mut n, mut far, mut bad) = ([0, 0], 0.0f32, vec![]);
     for _ in 0..1000 {
+        let was = r.sim().H.b.data.clone();
         r.run_ticks(1, "day").unwrap();
         for c in r.clashes().iter().filter(|c| c.b < 0 && c.how != How::Watch) {
             let mut told = HashSet::new();
@@ -636,19 +651,21 @@ fn nobody_in_a_town_is_got_at_through_a_house() {
                 let (Some(p), Some(z)) = (one(&c.people, p), one(&c.undead, z)) else { continue };
                 n[usize::from(b.deed == Deed::Shot)] += 1;
                 far = far.max(dist(p, z));
-                // (one that is in the house meets those who leave it on their way to the door)
-                let inside = |k: &usize| {
-                    r.sim().Z.b.data[if b.deed.of_the_undead() { b.by } else { b.at } as usize] == *k as i32
-                };
-                if let Some(k) = stands_between(p, z).filter(|k| !inside(k)) {
+                // (one that is in a house meets those who leave it, and some of them came in only now)
+                let who = if b.deed.of_the_undead() { [b.at, b.by] } else { [b.by, b.at] };
+                let at = r.sim().Z.b.data[who[1] as usize];
+                if at >= 0 && (at == was[who[0] as usize] || before(at as usize, p) <= 3.1) {
+                    continue;
+                }
+                if let Some(k) = stands_between(p, z) {
                     bad.push(format!("tick {}: {:?} {b:?}, {:.0} m, house {k}", r.sim().tick, c.how, dist(p, z)));
                 }
             }
         }
     }
-    println!("{} hand to hand, {} shot at, up to {far:.0} m; {} through a house", n[0], n[1], bad.len());
+    println!("seed {seed}: {} hand to hand, {} shot at, up to {far:.0} m; {} through a house", n[0], n[1], bad.len());
+    assert!(bad.is_empty(), "seed {seed}: {} of {n:?}: {:#?}", bad.len(), &bad[..bad.len().min(12)]);
     assert!(n[0] > 3000 && n[1] > 100, "{n:?}");
-    assert!(bad.is_empty(), "{} of {n:?}: {:#?}", bad.len(), &bad[..bad.len().min(12)]);
 }
 
 /// Where somebody goes through a wall between two frames: that of a building, but for the open one's doors and
@@ -750,7 +767,7 @@ fn nobody_races_to_a_fight() {
     const LASTS: f32 = 25.0;
     let d = Dir::new("fights-paces");
     let (mut h, map, land) = county(&d, "run");
-    let snaps = ticks(&mut h, 60, TICKS + 40);
+    let snaps = ticks(&mut h, 40, TICKS + 120);
     let mut fastest: Vec<(f32, i64, Who)> = vec![];
     let mut unseen = 0;
     let mut live = Live::new(map.clone(), land.clone());
