@@ -288,6 +288,129 @@ fn nobody_fights_through_a_house() {
     assert!(!fights(true, 70.0), "shots through a house");
 }
 
+/// What one of the undead at the west side of a house does in the tick's fights, and to whom, when somebody
+/// stands behind it and a friend of theirs in the open; and whom it is after when the tick is over.
+#[derive(Default, Debug)]
+struct Between {
+    hidden: usize,
+    friend: usize,
+    after: Option<usize>,
+}
+
+/// The two can see each other. The one behind the house is 16 m from it, the friend 25. Neither can leave, and it
+/// has no legs to go far, so that all of them are still there when the fights begin. (`before`: whom it was after.)
+fn a_group_at_a_house(
+    (s, native): &(Snapshot, Vec<u8>),
+    walls: bool,
+    before: Option<usize>,
+    bit: bool,
+    whole: bool,
+) -> Between {
+    let mut s = s.clone();
+    let (x, y) = field(&s, 400.0);
+    // (all of them in the same 100 m of the county's grid)
+    let c = s.sim.sound.cell as f32;
+    let (x, y) = ((x / c).floor() * c + 50.0, (y / c).floor() * c + 40.0);
+    if walls {
+        house(&mut s, x, y);
+    }
+    let ppl = strangers(&s, 0, 2);
+    for (&p, at) in ppl.iter().zip([(8.0, 12.0), (0.0, 36.0)]) {
+        plain(&mut s, p);
+        put_out(&mut s, p, x + at.0, y + at.1);
+        (s.sim.H.mobile.data[p], s.sim.H.aware.data[p]) = (false, true);
+        s.sim.H.action.data[p] = A_FLEE;
+    }
+    if bit {
+        bitten(&mut s, ppl[1]);
+    }
+    let z = undead(&mut s, x - 8.0, y + 12.0);
+    (s.sim.Z.crawl.data[z], s.sim.Z.stride.data[z]) = (true, 0.03);
+    if let Some(k) = before {
+        aim(&mut s, z, ppl[k]);
+    }
+    minds(&mut s);
+    let mut r = attached(s, native);
+    if whole {
+        r.run_ticks(1, "day").unwrap();
+    } else {
+        r.encounters_alone().unwrap();
+    }
+    let mut out = Between::default();
+    for b in r.clashes().iter().flat_map(|c| &c.blows) {
+        for (n, p) in [(&mut out.hidden, ppl[0]), (&mut out.friend, ppl[1])] {
+            *n += usize::from([(b.by, b.at), (b.at, b.by)].contains(&(z as u32, p as u32)));
+        }
+    }
+    let zz = &r.sim().Z;
+    let th = (zz.state.data[z] == Z_PURSUE).then_some(zz.th.data[z]);
+    out.after = ppl.iter().position(|&p| th == Some(p as i32));
+    out
+}
+
+/// That one of a group is in plain view gives away nobody who has a house between: through a whole tick, whether
+/// people can take care not to be seen or not, bitten or not, and whether it was after the friend or nobody.
+#[test]
+fn a_friend_in_the_open_gives_nobody_away_behind_a_house() {
+    let (mut met, mut kept, mut open) = (0, 0, 0);
+    for seed in 1..9 {
+        let seed = format!("run.seed={seed}");
+        for stealth in ["stealth.enabled=true", "stealth.enabled=false"] {
+            let set = [seed.as_str(), stealth];
+            let start = start_with(&[&AFTERNOON[..], &set[..]].concat());
+            for (before, bit) in [(Some(1), false), (Some(1), true), (None, false), (Some(0), true)] {
+                for whole in [true, false] {
+                    let b = a_group_at_a_house(&start, true, before, bit, whole);
+                    let case = format!("{set:?}, after {before:?}, bitten {bit}, whole tick {whole}: {b:?}");
+                    assert_eq!(b.hidden, 0, "through the house: {case}");
+                    // (that it has lost somebody it finds out before the fights, which are not the whole tick)
+                    assert!(b.after != Some(0) || !whole && before == Some(0), "still after them: {case}");
+                    met += usize::from(b.friend > 0);
+                    kept += usize::from(b.after == Some(1));
+                }
+            }
+            // (without the house it is the nearer of the two)
+            open += a_group_at_a_house(&start, false, None, false, true).hidden;
+        }
+    }
+    println!("{met} fights with the friend, {kept} times still after them, {open} blows without the house");
+    assert!(met > 100 && kept > 80 && open > 20, "{met}, {kept}, {open}");
+}
+
+/// Of two with guns each fires at what they have before them, from where they stand.
+#[test]
+fn each_shooter_has_a_line_of_their_own() {
+    let (s, native) = start_with(&AFTERNOON);
+    let (x, y) = field(&s, 400.0);
+    let c = s.sim.sound.cell as f32;
+    let (x, y) = ((x / c).floor() * c + 50.0, (y / c).floor() * c + 40.0);
+    let shots = |walls: bool, off: f32| {
+        let mut s = s.clone();
+        if walls {
+            house(&mut s, x, y);
+        }
+        let ppl = strangers(&s, 0, 2);
+        for (&p, at) in ppl.iter().zip([(8.0, 12.0), (0.0, 36.0)]) {
+            plain(&mut s, p);
+            put_out(&mut s, p, x + at.0, y + at.1);
+            let h = &mut s.sim.H;
+            (h.gun.data[p], h.ammo.data[p], h.firearm.data[p], h.nerve.data[p]) = (2, 60, 9.0, 9.0);
+            h.aware.data[p] = true;
+        }
+        let z = undead(&mut s, x - off, y + 12.0);
+        aim(&mut s, z, ppl[1]);
+        minds(&mut s);
+        let mut r = attached(s, &native);
+        r.encounters_alone().unwrap();
+        [0, 1].map(|k| 60 - r.sim().H.ammo.data[ppl[k]])
+    };
+    for off in [8.0, 45.0] {
+        let (open, behind) = (shots(false, off), shots(true, off));
+        assert!(open[0] > 0 || open[1] > 0, "nobody shoots at {off} m");
+        assert!(behind[0] == 0 && behind[1] > 0, "{off} m: {behind:?}");
+    }
+}
+
 /// One left in a house that somebody has just fled comes out after them.
 #[test]
 fn it_follows_out_of_a_house() {

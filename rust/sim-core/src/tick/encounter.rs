@@ -77,6 +77,8 @@ const HELPS: f64 = 1.7;
 const BRUTE_LUNGE: f64 = 0.25;
 /// so many of the undead can get at one person in the open at once, if there are others to go for
 const AROUND: usize = 4;
+/// Those no farther than this from one another, in the distance of a contact, get into the same fight in the open.
+const JOINS: f64 = 2.0;
 /// with so many people, one after the other, one of the undead can fight in a tick
 const IN_A_TICK: u8 = 3;
 
@@ -800,6 +802,37 @@ impl ZIndex {
     }
 }
 
+/// Who of a group in the open has which of the undead in plain view, and how far off, m. A fight is between two
+/// at a time: that one of a group can be got at says nothing of those with a house before them.
+struct Lines(HashMap<usize, Vec<(usize, f64)>>);
+
+impl Lines {
+    /// (farther off than `most` nothing asks)
+    fn new(r: &Run, people: &[usize], zs: &[usize], most: f64) -> Lines {
+        let (h, zz) = (&r.snap.sim.H, &r.snap.sim.Z);
+        let line = |z: usize, p: usize| {
+            let (zx, zy, x, y) = (zz.x.data[z], zz.y.data[z], h.x.data[p], h.y.data[p]);
+            let d = f64::from((zx - x).hypot(zy - y));
+            (d <= most && !super::mind::hidden(r, zx, zy, x, y)).then_some((p, d))
+        };
+        Lines(zs.iter().map(|&z| (z, people.iter().filter_map(|&p| line(z, p)).collect())).collect())
+    }
+
+    fn between(&self, z: usize, p: usize) -> Option<f64> {
+        self.0.get(&z)?.iter().find(|e| e.0 == p).map(|e| e.1)
+    }
+
+    /// How far the nearest is that one of the undead has before it.
+    fn nearest(&self, z: usize) -> Option<f64> {
+        self.0.get(&z)?.iter().map(|e| e.1).min_by(f64::total_cmp)
+    }
+
+    /// Whether somebody has any of `zs` before them within `reach` m.
+    fn any(&self, p: usize, zs: &[usize], reach: f64) -> bool {
+        zs.iter().any(|&z| self.between(z, p).is_some_and(|d| d <= reach))
+    }
+}
+
 /// `combat.encounters`: every fight this tick, outdoors then indoors floor by floor.
 pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<()> {
     let zn = r.snap.sim.Z.n as usize;
@@ -845,7 +878,7 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                     continue;
                 }
                 // the people with them: within twice contact range, on foot, not already in a fight
-                let side: Vec<usize> = {
+                let mut side: Vec<usize> = {
                     let s = &r.snap.sim;
                     let cc = field::cell_of_f32(&s.sound, hx, hy);
                     let mut side = vec![i];
@@ -855,7 +888,7 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                             && !in_fight[q]
                             && h.alive.data[q]
                             && h.b.data[q] < 0
-                            && f64::from((h.x.data[q] - hx).hypot(h.y.data[q] - hy)) <= 2.0 * contact
+                            && f64::from((h.x.data[q] - hx).hypot(h.y.data[q] - hy)) <= JOINS * contact
                             && !super::mind::hidden(r, hx, hy, h.x.data[q], h.y.data[q])
                         {
                             side.push(q);
@@ -866,25 +899,18 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                 // how far each of the dead is from the nearest of them: contact with any one of
                 // the side is contact for the side (Python measures from `i` alone, so someone
                 // standing with `i` could be taken out of the tick's fights by `i`'s turn with
-                // the dead on them unfought; review of #24). With a house between them they are not in
-                // each other's reach, and one that has had its fill at a door is out of it
-                let (mut zs, mut d): (Vec<usize>, Vec<f64>) = {
-                    let s = &r.snap.sim;
-                    near.into_iter()
-                        .filter(|&z| s.Z.alive.data[z] && !s.scratch_used.data[z] && !has_enough(r, z))
-                        .filter_map(|z| {
-                            let (zx, zy) = (s.Z.x.data[z], s.Z.y.data[z]);
-                            side.iter()
-                                .map(|&q| (s.H.x.data[q], s.H.y.data[q]))
-                                .map(|(x, y)| (f64::from((zx - x).hypot(zy - y)), x, y))
-                                // (farther off than they shoot or notice, nothing asks)
-                                .filter(|&(d, x, y)| d > most || !super::mind::hidden(r, zx, zy, x, y))
-                                .map(|x| x.0)
-                                .min_by(f64::total_cmp)
-                                .map(|d| (z, d))
-                        })
-                        .unzip()
-                };
+                // the dead on them unfought; review of #24). One that has had its fill at a door is out of
+                // it, and so is, for now, whoever has none of them before them (they have a turn of their own)
+                let s = &r.snap.sim;
+                let free = |&z: &usize| s.Z.alive.data[z] && !s.scratch_used.data[z] && !has_enough(r, z);
+                let near: Vec<usize> = near.into_iter().filter(free).collect();
+                let lines = Lines::new(r, &side, &near, most);
+                side.retain(|&q| lines.any(q, &near, most));
+                if side.first() != Some(&i) {
+                    continue;
+                }
+                let (mut zs, mut d): (Vec<usize>, Vec<f64>) =
+                    near.into_iter().filter_map(|z| Some((z, lines.nearest(z)?))).unzip();
                 let close_of = |zs: &[usize], d: &[f64]| -> Vec<usize> {
                     zs.iter().zip(d).filter(|(_, &x)| x <= contact).map(|(&z, _)| z).collect()
                 };
@@ -911,7 +937,8 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                     }
                 }
                 // the dead coming at them across open ground: the armed get to shoot first
-                let far: Vec<usize> = (0..zs.len()).filter(|&k| d[k] > contact && d[k] <= reach).collect();
+                let mut far: Vec<usize> = (0..zs.len()).filter(|&k| d[k] > contact && d[k] <= reach).collect();
+                far.sort_by(|&a, &b| d[a].total_cmp(&d[b]));
                 if !far.is_empty() {
                     let coming: Vec<usize> = far.iter().map(|&k| zs[k]).collect();
                     let after = {
@@ -922,8 +949,7 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                         })
                     };
                     if after || !close.is_empty() {
-                        let dist: Vec<f64> = far.iter().map(|&k| d[k]).collect();
-                        approach(r, g, c, &side, &coming, &dist)?;
+                        approach(r, g, c, &side, &coming, (&lines, reach))?;
                         if close.is_empty() {
                             side.iter().for_each(|&q| in_fight[q] = true);
                             continue;
@@ -932,7 +958,9 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                 }
                 close.retain(|&z| r.snap.sim.Z.alive.data[z]);
                 if close.is_empty() {
-                    let nm = (0..zs.len()).filter(|&k| d[k] > contact && d[k] <= near_miss_m + contact).count();
+                    let missed =
+                        |z: &&usize| lines.between(**z, i).is_some_and(|d| d > contact && d <= near_miss_m + contact);
+                    let nm = zs.iter().filter(missed).count();
                     if slip > 0 {
                         slipped(r, c, i, slip)?;
                     } else if nm > 0 && r.snap.sim.H.aware.data[i] {
@@ -948,7 +976,9 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                 used_list.extend(&close);
                 side.iter().for_each(|&q| in_fight[q] = true);
                 c.t.fights += 1;
-                fight(r, g, c, &side, &close, false)?;
+                // (those who can lend a hand)
+                side.retain(|&q| lines.any(q, &close, JOINS * contact));
+                fight(r, g, c, &side, &close, Some(&lines))?;
             }
         }
     }
@@ -987,7 +1017,7 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
         if !zs.is_empty() {
             people.iter().for_each(|&q| in_fight[q] = true);
             c.t.indoor_fights += 1;
-            fight(r, g, c, &people, &zs, true)?;
+            fight(r, g, c, &people, &zs, None)?;
         }
     }
     for z in used_list {
@@ -998,7 +1028,7 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
 
 /// `combat.resolve`: one person and the dead on them (stepping out of a door, a turn in a car).
 pub(crate) fn resolve(r: &mut Run, g: &mut Generator, c: &mut Ctx, i: usize, attackers: &[usize]) -> Result<()> {
-    fight(r, g, c, &[i], attackers, true)
+    fight(r, g, c, &[i], attackers, None)
 }
 
 /// Whether one of the undead has its hands full for the rest of the tick: it has somebody, who still lives,
@@ -1162,12 +1192,20 @@ fn at_the_door(
 
 /// `combat.approach`: the dead are coming across open ground: whoever has a gun and the nerve
 /// shoots while they close, a round of fire for every ~40 m they still have to cover (fewer at
-/// night, and not past what they can see). The rest are met up close.
-fn approach(r: &mut Run, g: &mut Generator, c: &mut Ctx, people: &[usize], zs: &[usize], dist: &[f64]) -> Result<()> {
+/// night, and not past what they can see). Each fires at those they have before them, within `reach` m, the
+/// nearest first. The rest are met up close.
+fn approach(
+    r: &mut Run,
+    g: &mut Generator,
+    c: &mut Ctx,
+    people: &[usize],
+    zs: &[usize],
+    (lines, reach): (&Lines, f64),
+) -> Result<()> {
     let night = emit::is_night(r);
     let see = if night { r.cfg.f_opt("encounter.approach_see_night_m", 40.0)? } else { 1e9 };
     let mut shooters: Vec<(usize, Weapon)> = vec![];
-    for &i in people {
+    for &i in people.iter().filter(|&&i| lines.any(i, zs, reach)) {
         let h = &r.snap.sim.H;
         if !(h.alive.data[i] && h.gun.data[i] > 0 && h.ammo.data[i] > 0 && h.aware.data[i] && !h.asleep.data[i]) {
             continue;
@@ -1186,10 +1224,6 @@ fn approach(r: &mut Run, g: &mut Generator, c: &mut Ctx, people: &[usize], zs: &
     let tough = r.cfg.f_opt("encounter.zombie_toughness", 1.0)?;
     let contact = r.cfg.f("encounter.contact_m")?;
     let per_round = r.cfg.f_opt("encounter.approach_m_per_round", 40.0)?;
-    let mut order: Vec<usize> = (0..zs.len()).collect();
-    order.sort_by(|&a, &b| dist[a].partial_cmp(&dist[b]).unwrap());
-    let zs: Vec<usize> = order.iter().map(|&k| zs[k]).collect();
-    let dist: Vec<f64> = order.iter().map(|&k| dist[k]).collect();
     let mut targets: Vec<(usize, Target)> = vec![];
     let mut down: Vec<usize> = vec![];
     let mut by: HashMap<usize, Vec<usize>> = HashMap::default();
@@ -1197,7 +1231,7 @@ fn approach(r: &mut Run, g: &mut Generator, c: &mut Ctx, people: &[usize], zs: &
     let mut got: Vec<(usize, usize)> = vec![];
     let mut n_shot: HashMap<usize, i64> = HashMap::default();
     let mut n_thr: HashMap<usize, i64> = HashMap::default();
-    let page = r.clash(How::Approach, -1, people, &zs);
+    let page = r.clash(How::Approach, -1, people, zs);
     for (i, w) in &shooters {
         let i = *i;
         let arm = Arm::of(&w.name);
@@ -1208,8 +1242,10 @@ fn approach(r: &mut Run, g: &mut Generator, c: &mut Ctx, people: &[usize], zs: &
         let arms_out = f64::from(arms::limbs_out(r, i).0);
         let mut mag = (if w.mag > 0 { w.mag } else { 999 }).min(i64::from(r.snap.sim.H.ammo.data[i]));
         let shots = w.shots + if w.per_skill > 0.0 { (fa / w.per_skill).floor() as i64 } else { 0 };
-        for k in 0..zs.len() {
-            let (z, d) = (zs[k], dist[k]);
+        let mut before: Vec<(usize, f64)> = zs.iter().filter_map(|&z| Some((z, lines.between(z, i)?))).collect();
+        before.retain(|e| e.1 <= reach);
+        before.sort_by(|a, b| a.1.total_cmp(&b.1));
+        for (z, d) in before {
             if !r.snap.sim.Z.alive.data[z] || down.contains(&z) || d > see.min(w.max_m) {
                 continue;
             }
@@ -1536,18 +1572,13 @@ impl Side {
 }
 
 /// Whom one of the undead goes for in the open: the nearest of `of`, but not before they are clearly
-/// nearer than the one it is after.
-fn goes_for(r: &Run, z: usize, now: Option<usize>, of: impl Iterator<Item = usize>) -> usize {
+/// nearer than the one it is after. Nobody, if there is nobody.
+fn goes_for(r: &Run, z: usize, now: Option<usize>, of: impl Iterator<Item = usize>) -> Option<usize> {
     let s = &r.snap.sim;
     let far = |p: usize| (s.H.x.data[p] - s.Z.x.data[z]).hypot(s.H.y.data[p] - s.Z.y.data[z]);
-    let (mut best, mut least) = (usize::MAX, f32::INFINITY);
-    for p in of {
-        let d = far(p) * if now == Some(p) { super::mind::NEARER as f32 } else { 1.0 };
-        if d < least || best == usize::MAX {
-            (best, least) = (p, d);
-        }
-    }
-    best
+    of.map(|p| (far(p) * if now == Some(p) { super::mind::NEARER as f32 } else { 1.0 }, p))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|e| e.1)
 }
 
 /// What struggling and helping in a round did to the undead.
@@ -1677,8 +1708,7 @@ fn struggle(
     Ok(())
 }
 
-/// Somebody free goes to the help of `of`, who is held: with a blade or a club at whoever holds them, or by
-/// pulling.
+/// Somebody free goes to the help of `of`, who is held by `z`: with a blade or a club at it, or by pulling.
 #[allow(clippy::too_many_arguments)]
 fn help(
     r: &mut Run,
@@ -1687,15 +1717,12 @@ fn help(
     page: super::blows::Page,
     round: usize,
     s: &mut Side,
-    of: usize,
+    (of, z): (usize, usize),
     holds: &mut BTreeMap<usize, usize>,
     tg: &mut HashMap<usize, Target>,
     kind: &HashMap<usize, i8>,
     out: &mut Undone,
 ) -> Result<()> {
-    let mut by: Vec<usize> = holds.iter().filter(|h| *h.1 == of).map(|h| *h.0).collect();
-    by.sort_by_key(|z| kind[z] == BRUTE);
-    let z = by[0];
     if !s.gun && s.w.name != "fists" && g.random() < 0.6 {
         let how = (s.p_hit, s.aim);
         if out.strike(r, g, &c.a, page, (round, Deed::Swing), s, z, how, tg)? {
@@ -1716,15 +1743,17 @@ fn help(
 }
 
 /// `combat.fight`: the people against the dead on them, four rounds. (Phase 3G: a lunge that lands takes
-/// hold. The teeth follow a round later, unless they get loose or are helped.)
-pub(crate) fn fight(
+/// hold. The teeth follow a round later, unless they get loose or are helped.) `lines`: in the open, who has
+/// whom before them. Whatever one does to another there, they can see each other and are near enough.
+fn fight(
     r: &mut Run,
     g: &mut Generator,
     c: &mut Ctx,
     people: &[usize],
     attackers: &[usize],
-    indoors: bool,
+    lines: Option<&Lines>,
 ) -> Result<()> {
+    let indoors = lines.is_none();
     let people: Vec<usize> = people.iter().copied().filter(|&p| r.snap.sim.H.alive.data[p]).collect();
     let zs: Vec<usize> = attackers.iter().copied().filter(|&z| r.snap.sim.Z.alive.data[z]).collect();
     if people.is_empty() || zs.is_empty() {
@@ -1733,6 +1762,9 @@ pub(crate) fn fight(
     if indoors {
         super::rooms::gather(r, &people, &zs)?;
     }
+    let near = JOINS * r.cfg.f("encounter.contact_m")?;
+    let sees = |z: usize, p: usize| lines.is_none_or(|l| l.between(z, p).is_some());
+    let meets = |z: usize, p: usize| lines.is_none_or(|l| l.between(z, p).is_some_and(|d| d <= near));
     let vig = zs.iter().map(|&z| undead::vigor(r, z)).sum::<f64>() / zs.len() as f64;
     let tough = r.cfg.f_opt("encounter.zombie_toughness", 1.0)?;
     let mut sides: Vec<Side> = vec![];
@@ -1824,7 +1856,10 @@ pub(crate) fn fight(
         let mut swing_at: HashMap<usize, usize> = HashMap::default();
         for s in &sides {
             if s.able() && !s.gun && !last && !busy.contains(&s.i) {
-                swing_at.insert(s.i, pick(g, s, &standing)?);
+                let before: Vec<usize> = standing.iter().copied().filter(|&z| meets(z, s.i)).collect();
+                if !before.is_empty() {
+                    swing_at.insert(s.i, pick(g, s, &before)?);
+                }
             }
         }
         let mut on_brute: HashMap<usize, usize> = HashMap::default();
@@ -1840,8 +1875,12 @@ pub(crate) fn fight(
             }
             // somebody beside them is held: get it off them, by hand or with what they carry
             let me = sides[k].i;
-            let next = caught.iter().copied().filter(|p| *p != me && holds.values().any(|h| h == p));
-            let next: Vec<usize> = next.collect();
+            // (whoever holds them, a brute last)
+            let holder = |p: usize| {
+                let by = holds.iter().filter(|h| *h.1 == p && meets(*h.0, me)).map(|h| *h.0);
+                by.min_by_key(|z| (kind[z] == BRUTE, *z)).map(|z| (p, z))
+            };
+            let next: Vec<(usize, usize)> = caught.iter().copied().filter(|p| *p != me).filter_map(holder).collect();
             if !next.is_empty() && (last || g.random() < if sides[k].gun { 0.5 } else { 0.85 }) {
                 let of = next[k % next.len()];
                 help(r, g, c, page, round, &mut sides[k], of, &mut holds, &mut tg, &kind, &mut undone)?;
@@ -1860,7 +1899,8 @@ pub(crate) fn fight(
             // (with one reaching for them there is time for half as many shots, and worse ones)
             let hurried = sides[k].gun && sides[k].pressed;
             for _ in 0..if hurried { (sides[k].shots + 1) / 2 } else { sides[k].shots } {
-                let mut standing: Vec<usize> = zs.iter().copied().filter(|z| !gone.contains(z)).collect();
+                let before = |z: &usize| !gone.contains(z) && meets(*z, me);
+                let mut standing: Vec<usize> = zs.iter().copied().filter(before).collect();
                 // nobody fires into a struggle while there is anything else to fire at
                 if sides[k].gun && standing.iter().any(|z| !holds.contains_key(z)) {
                     standing.retain(|z| !holds.contains_key(z));
@@ -1949,11 +1989,13 @@ pub(crate) fn fight(
         sides.iter_mut().for_each(|s| s.pressed = false);
         for (k, &z) in standing.iter().filter(|z| !last && !holds.contains_key(z)).enumerate() {
             let who = if indoors {
-                ids[k % ids.len()]
+                Some(ids[k % ids.len()])
             } else {
                 let full = |p: usize| on.iter().any(|e| e.0 == p && e.1.len() >= room);
-                goes_for(r, z, goal.get(&z).copied(), ids.iter().copied().filter(|&p| !full(p)))
+                goes_for(r, z, goal.get(&z).copied(), ids.iter().copied().filter(|&p| meets(z, p) && !full(p)))
             };
+            // (nobody it can get at)
+            let Some(who) = who else { continue };
             goal.insert(z, who);
             match on.iter_mut().find(|e| e.0 == who) {
                 Some(e) => e.1.push(z),
@@ -2045,7 +2087,10 @@ pub(crate) fn fight(
                 let scratch = teeth_or_nails(g, p_bite) == Wound::Scratched;
                 if !was_bitten {
                     bite(r, g, si, biter as i64, scratch)?;
-                    let seen = sides.iter().any(|o| o.i != si && !o.out && o.awake && r.snap.sim.H.alive.data[o.i]);
+                    let h = &r.snap.sim.H;
+                    let looks =
+                        |o: usize| indoors || !super::mind::hidden(r, h.x.data[o], h.y.data[o], x as f32, y as f32);
+                    let seen = sides.iter().any(|o| o.i != si && !o.out && o.awake && h.alive.data[o.i] && looks(o.i));
                     if !scratch && seen {
                         r.snap.sim.bite_seen.data[si] = true; // the others saw the teeth go in (watch_turn)
                     }
@@ -2121,22 +2166,28 @@ pub(crate) fn fight(
         if !r.snap.sim.H.alive.data[i] || s.hurt {
             continue;
         }
-        if !left.is_empty() {
+        let near = left.iter().filter(|&&z| sees(z, i)).count();
+        if near > 0 {
             if g.random() < 0.15 {
                 let amount = g.uniform(0.5, 3.0)?;
                 outcome::hurt(r, g, i, amount, None, 0.05)?;
             }
-            near_miss(r, i, left.len());
+            near_miss(r, i, near);
         }
         survived_threat(r, i)?;
     }
-    // those still standing keep after the nearest of whoever is left (in a house: whoever they went for
-    // last, to follow them out)
+    // those still standing keep after the nearest of whoever is left before them (in a house: whoever they went
+    // for last, to follow them out). One that sees nobody stays with what it was about
     let alive: Vec<usize> = people.iter().copied().filter(|&p| r.snap.sim.H.alive.data[p]).collect();
     if !alive.is_empty() {
         for &z in &left {
             let last = goal.get(&z).copied().filter(|p| alive.contains(p));
-            let p = if indoors { last.unwrap_or(alive[0]) } else { goes_for(r, z, last, alive.iter().copied()) };
+            let p = if indoors {
+                Some(last.unwrap_or(alive[0]))
+            } else {
+                goes_for(r, z, last, alive.iter().copied().filter(|&p| sees(z, p)))
+            };
+            let Some(p) = p else { continue };
             super::mind::after(r, z, p);
             if !indoors {
                 r.snap.sim.Z.state.data[z] = Z_PURSUE;

@@ -82,14 +82,14 @@ const FILMS := {
 	"57-benchmark-shot-at-night": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2},
 	"58-benchmark-the-crowd": {of = INDOORS, at = 317, look = "t0", ppm = 13.0, pace = 1, lasts = 74, follow = 0, who = 8718, looks = true, faces = 2},
 	"59-benchmark-who-heard-the-shots": {of = INDOORS, at = 317, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 1, who = 0, looks = true, faces = 2},
-	# (chosen from a Severe run after Astra's first review: six in a house with a bat, a pistol and knives while 14
-	# and then 17 come in; two in the street at night, one of them held; three in the hospital against two)
-	"60-last-stand": {of = INDOORS, at = 364, look = "t0", ppm = 26.0, pace = 1, lasts = 74, follow = 0, who = 2470, looks = true, faces = 2},
-	"62-held-in-the-street": {of = INDOORS, at = 28, look = "t0", ppm = 30.0, pace = 1, lasts = 40, follow = 0, who = 4609, looks = true, faces = 2},
-	"63-three-against-two": {of = INDOORS, at = 302, look = "t0", ppm = 30.0, pace = 1, lasts = 60, follow = 0, who = 3199, looks = true, faces = 2},
-	# (three of a household run for it past the undead at their door, in the tick after 195; the same at 4 times)
-	"64-run-for-it": {of = INDOORS, at = 194, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 0, who = 4717, looks = true, faces = 2},
-	"65-run-for-it-slowly": {of = INDOORS, at = 194, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 4717, looks = true, faces = 2},
+	# (chosen from a Severe run after Astra's second review: four in a house by night with a bat while six are in it; six
+	# against three in the street, somebody held twice and pulled free; three in a house against two)
+	"60-last-stand": {of = INDOORS, at = 371, look = "t0", ppm = 26.0, pace = 1, lasts = 74, follow = 0, who = 3151, looks = true, faces = 2},
+	"62-held-in-the-street": {of = INDOORS, at = 201, look = "t0", ppm = 30.0, pace = 1, lasts = 40, follow = 0, who = 1466, looks = true, faces = 2},
+	"63-three-against-two": {of = INDOORS, at = 381, look = "t0", ppm = 30.0, pace = 1, lasts = 60, follow = 0, who = 5817, looks = true, faces = 2},
+	# (six run for it past the undead at their door, in the tick after 160; the same at 4 times)
+	"64-run-for-it": {of = INDOORS, at = 159, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 0, who = 2332, looks = true, faces = 2},
+	"65-run-for-it-slowly": {of = INDOORS, at = 159, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 2332, looks = true, faces = 2},
 }
 
 var _dir := ""

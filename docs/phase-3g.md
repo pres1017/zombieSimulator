@@ -16,17 +16,23 @@ Film 41 is the benchmark: East Navarro, Severe, seed 1, 22:25 on the first eveni
 | 318, the first shots are heard | 21 idle, 1 drifts | 20 after somebody, 1 on its way to a noise, 2 at a wall |
 | 319 | 15 idle, 3 drift, 2 after somebody, 2 others | 21 after somebody, 3 at a wall |
 | 320 | 14 idle, 3 drift, 3 after somebody, 2 others | 4 after somebody, 2 on their way |
-| 321 | 12 idle, 6 drift, 5 after somebody, 1 other | 6 after somebody, 2 on their way |
+| 321 | 12 idle, 6 drift, 5 after somebody, 1 other | 6 after somebody, 1 on its way, 1 at a wall |
 
 "After" is the engine with all four parts. None stands idle in any step. Those 19 stood still because the bitten people at their feet were all they saw, and the bitten did not count. Now they do: the crowd goes after persons 8707, 8710 and 8711 as they run, which takes it out of the 70 m by step 320.
 
-**Who turns to the shots.** The run goes another way from the first step on, so 8718 does not fire. Persons 5217 and 2651 do, from the refuge's windows, in steps 318 and 321. Of the 23 within 70 m of the first two shots, the 20 that are after somebody close by go on, one that stands at a wall 32 m off leaves it for the shot, and one at a wall 59 m off and one on its way elsewhere do not turn. In step 321 one of eight turns. Those who turn have done their walking for that tick and set off in the next. That idle ones turn within the tick, each after a moment of its own, is shown by a scene in `tests/mind.rs`.
+**Who turns to the shots.** The run goes another way from the first step on, so 8718 does not fire. Person 5217 does, twice in step 318, at undead 54, and in step 321 both 5217 and 2651, nine rounds at undead 50 and 0 (who fires at which is taken from the record of the fight). They stand at the windows of house 3744.
+
+- **Within 70 m, step 318:** 20 of 23 are after somebody close by and go on. Undead 0, at the wall of the house 32 m from the shot, turns to it. It has done its walking for that tick and is due 107 s after it began, so it sets off in the next, goes 2 m and stands at the wall of the house again, because that is where the shot came from. The other two do not turn.
+- **Within 70 m, step 321:** none of eight turns. Six are after somebody.
+- **Within 300 m** in both steps, 21 of 77 turn. One moves in the same tick, 109 m. The other 20 had done their walking, and all of them move in the next: those already on their way turn as they go (14 to 63 m), and besides undead 0, those who stood at a wall set off 107 to 148 s after the tick began and get 40 to 114 m, four of them to the house itself.
+
+The list with every one of them is at the end of the [trace](phase-3g/undead-41-after.txt). That idle ones turn within the tick, each after a moment of its own, is shown by a scene in `tests/mind.rs`.
 
 Films, on the finished engine: `57-benchmark-shot-at-night` (the view of film 41), `58-benchmark-the-crowd` (from farther off, with the crowd in it) and `59-benchmark-who-heard-the-shots` (follows the one that film 54 followed).
 
 ### The rules
 
-- **Whom.** The nearest of the living it notices, bitten or not, until they die or rise. It keeps to that one until another is at two thirds of the distance or less. The same rule holds in the street, in a fight and after a fight. Outdoors, whoever has a house between them and it is out of its sight: it does not start after them, does not keep them for its own, and nobody strikes or shoots through the house.
+- **Whom.** The nearest of the living it notices, bitten or not, until they die or rise. It keeps to that one until another is at two thirds of the distance or less. The same rule holds in the street, in a fight and after a fight. Outdoors, whoever has a house between them and it is out of its sight: it does not start after them, does not keep them for its own, and nobody strikes or shoots through the house. That is asked of each two of them, never of a group: a friend in plain view gives nobody away.
 - **Hands full.** One of the undead takes on three people at most in a five-minute tick, and nobody new while it has hold of somebody still alive.
 - **The wounded.** Whoever is bitten or scratched is done fighting for that tick, but can still be gone for.
 - **Losing somebody.** It goes to where it last saw them and 40 m further the way it was going, without knowing where they are now, looks about there for 15 to 30 minutes, and only then stands idle. Somebody who goes in at a door in sight is followed to that door. Whoever flees a house is followed out of it.
@@ -139,9 +145,9 @@ Preston saw orderlies at work beside one of the undead crawling on the floor.
 
 Checked by `sim-core/tests/people.rs`, which also has households that are found in hiding, and people already badly hurt.
 
-Films: `60-last-stand` (six people with a bat, a pistol and knives in a house at night, against 14 of the undead and then 17), `62-held-in-the-street` (somebody is caught and held) and `63-three-against-two` (in the hospital, with a bat and bare hands). The moments of 60 and 63 were chosen again after the first review, because the run goes another way since then.
+Films: `60-last-stand` (four people, one with a bat, in a house at night with six of the undead in it), `62-held-in-the-street` (six people against three of the undead at midday: somebody is held twice and pulled free twice) and `63-three-against-two` (in a house, with a bat and a knife). Their moments were chosen again after the second review, because the run goes another way since then.
 
-**A household that runs for it** (`64-run-for-it`, and the same at 4 times, the slowest pace the app has, in `65-run-for-it-slowly`): three people in Kerens leave their house past the undead at its door in one tick. `sim-host/tests/fights.rs` plays that run four times: with nobody looking, with the house open and drawn frame by frame at 4 and at 30 times life, and closed and opened again in the tick before and the tick of the escape. All four end in the same state.
+**A household that runs for it** (`64-run-for-it`, and the same at 4 times, the slowest pace the app has, in `65-run-for-it-slowly`): six people in Kerens leave their house in one tick and meet two of the undead in front of it. `sim-host/tests/fights.rs` plays that run four times: with nobody looking, with the house open and drawn frame by frame at 4 and at 30 times life, and closed and opened again in the tick before and the tick of the escape. All four end in the same state.
 
 ## After Astra's first review
 
@@ -151,6 +157,20 @@ Two faults in part 1, both shown by a new test before they were mended:
 - **A second helping.** One that had had its fill at a door could begin again with the same people in the street in the same five minutes. The street now asks the same question as the door.
 
 Also found: at five minutes a second, somebody who was slow out of a door could vanish in the middle of the street. And in one fight of twelve against twelve, a quarter of the blows are shown before the two are at arm's length (one in thirteen in smaller fights). That was so before and stays for now.
+
+## After Astra's second review
+
+**A house still did not count for groups.** People who stand together fight together, and one of the undead was let in when any one of them was in plain view. From there on it could go for all of them, shooters all fired from the distance of the nearest, and helpers and pursuit did not ask either. With Astra's scene (one behind a house 16 m off, a friend in the open 25 m off) it went for the one behind the house.
+
+- **Each two are asked for themselves.** Before the fight it is worked out who has which of the undead in plain view and how far off. Shots from afar, shots and blows close by, grabs, helping hands, who saw a bite and whom the undead follow afterwards all go by that. Up close it is also no farther than 60 m, as far as people come to one another's help. One that has nobody it can get at does nothing. Whoever of a group has none of the undead in view is not in that fight and has a turn of their own.
+- **With stealth off** the undead went for the nearest, wall or no wall, and dropped whoever they were after. Both settings now use the same rule.
+- **Some houses were overlooked.** To save time only the eight buildings nearest to the middle of a line were asked, and none whose corner is more than 40 m from its middle was looked for. In a dense street, or along a hospital, one could see and shoot through what was left out. Now every building that the line can touch is asked.
+
+The last came out of a new test (`nobody_in_a_town_is_got_at_through_a_house`). It plays 1,000 ticks of East Navarro and measures for each blow and shot outdoors, by the outlines and not by the engine's own rule, whether a house stands between the two. **Of about 4,200 on the engine before, 46 went through a house. Of about 3,500 now, none.** The group scenes in `tests/mind.rs` go through a whole tick, with stealth on and off and with the friend bitten or not, and fail on the engine before.
+
+Also put right: one that was walking when it turned to a shot was handed to the playback with a time from before the tick. The engine was not affected.
+
+A limit that stays: one of the undead looks at the six nearest people it could notice. If a house hides all six, it does not notice a seventh in that tick.
 
 ## Zombies that zip past others
 
@@ -167,7 +187,7 @@ Preston, 26 December, of films 57 to 63: some of the undead have "almost superhu
 | People in them (253), median | 35.0 m/s | 19.0 m/s |
 | the same, over 20 m/s | 85% | 41% |
 
-People are still quick at this pace. They flee 100 to 350 m in five minutes, which pass in 25 s, and part of that is the fight. At the slowest pace of the app, 4 times life, those near the benchmark's shooter go 1 to 8 m/s. `sim-host/tests/fights.rs` holds the limits (`nobody_races_to_a_fight`, which fails on the old playback), and `examples/paces.rs` measures any place. None of this changes what happens in the engine.
+People are still quick at this pace. They flee 100 to 350 m in five minutes, which pass in 25 s, and part of that is the fight. At the slowest pace of the app, 4 times life, those near the benchmark's shooter go 1 to 8 m/s. `sim-host/tests/fights.rs` holds the limits (`nobody_races_to_a_fight`, which fails on the old playback; nobody is counted who was out of view for that half second, and none was), and `examples/paces.rs` measures any place. None of this changes what happens in the engine.
 
 ## How an outbreak starts, and how strong it is
 

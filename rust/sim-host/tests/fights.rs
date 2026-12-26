@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sim_core::history::record::state;
-use sim_core::tick::blows::{Blow, Came, Clash, Deed, How};
+use sim_core::tick::blows::{Blow, Came, Clash, Deed, How, Part};
 use sim_host::map::Map;
 use sim_host::proto::clash::{Cue, Doing, Who, ENDS};
 use sim_host::proto::gait::dist;
@@ -594,6 +594,63 @@ fn a_household_runs_for_it_the_same_watched_or_not_and_across_a_save() {
     assert_eq!(again, alone, "across a save");
 }
 
+/// In a real town, tick after tick: whatever one does to another in the open, no house stands between them (but the
+/// one either of them is at). By the outlines themselves, whatever the engine asks.
+#[test]
+fn nobody_in_a_town_is_got_at_through_a_house() {
+    let d = Dir::new("fights-lines");
+    sim_host::runs::lay_out(&d.0).unwrap();
+    let sets = sim_host::severity::with("severe", "navarro_east", vec!["run.seed=2".into()]).unwrap();
+    let (snap, native) = sim_core::start::from_config(&d.0, Some("configs/navarro_east.yaml".as_ref()), &sets).unwrap();
+    let mut r = sim_core::save::store::Store::create(&d.0.join("run"), snap, native).unwrap().1;
+    let w = r.sim().walls.clone();
+    let of = |v: &Option<sim_core::state::codec::Nd<f64, 1>>| v.as_ref().unwrap().data.clone();
+    let (cx, cy, c, s, hw, hd) = (of(&w.cx), of(&w.cy), of(&w.c), of(&w.s), of(&w.hw), of(&w.hd));
+    // (a step every quarter of a meter: whether any is within the walls)
+    let stands_between = |a: P, b: P| {
+        let (a, b) = ((f64::from(a.0), f64::from(a.1)), (f64::from(b.0), f64::from(b.1)));
+        let far = (b.0 - a.0).hypot(b.1 - a.1);
+        let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        (0..cx.len()).filter(|&k| (cx[k] - mid.0).hypot(cy[k] - mid.1) < far / 2.0 + hw[k].hypot(hd[k])).find(|&k| {
+            let deep = |p: (f64, f64)| {
+                let (x, y) = (p.0 - cx[k], p.1 - cy[k]);
+                let (u, v) = (x * c[k] + y * s[k], y * c[k] - x * s[k]);
+                (hw[k] - u.abs()).min(hd[k] - v.abs())
+            };
+            let n = (far * 4.0) as usize + 1;
+            let at = |i: usize| {
+                let t = i as f64 / n as f64;
+                (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+            };
+            deep(a) < -0.05 && deep(b) < -0.05 && (1..n).any(|i| deep(at(i)) > 0.05)
+        })
+    };
+    let (mut n, mut far, mut bad) = ([0, 0], 0.0f32, vec![]);
+    for _ in 0..1000 {
+        r.run_ticks(1, "day").unwrap();
+        for c in r.clashes().iter().filter(|c| c.b < 0 && c.how != How::Watch) {
+            let mut told = HashSet::new();
+            for b in c.blows.iter().filter(|b| told.insert((b.by, b.at, b.deed.of_the_undead()))) {
+                let (p, z) = if b.deed.of_the_undead() { (b.at, b.by) } else { (b.by, b.at) };
+                let one = |v: &[Part], id: u32| v.iter().find(|x| x.id == id).map(|x| (x.x, x.y));
+                let (Some(p), Some(z)) = (one(&c.people, p), one(&c.undead, z)) else { continue };
+                n[usize::from(b.deed == Deed::Shot)] += 1;
+                far = far.max(dist(p, z));
+                // (one that is in the house meets those who leave it on their way to the door)
+                let inside = |k: &usize| {
+                    r.sim().Z.b.data[if b.deed.of_the_undead() { b.by } else { b.at } as usize] == *k as i32
+                };
+                if let Some(k) = stands_between(p, z).filter(|k| !inside(k)) {
+                    bad.push(format!("tick {}: {:?} {b:?}, {:.0} m, house {k}", r.sim().tick, c.how, dist(p, z)));
+                }
+            }
+        }
+    }
+    println!("{} hand to hand, {} shot at, up to {far:.0} m; {} through a house", n[0], n[1], bad.len());
+    assert!(n[0] > 3000 && n[1] > 100, "{n:?}");
+    assert!(bad.is_empty(), "{} of {n:?}: {:#?}", bad.len(), &bad[..bad.len().min(12)]);
+}
+
 /// Where somebody goes through a wall between two frames: that of a building, but for the open one's doors and
 /// windows, or one within the open one, but for its doors.
 fn through(land: &Land, plan: &Plan, floor: usize, a: P, b: P) -> Option<P> {
@@ -695,6 +752,7 @@ fn nobody_races_to_a_fight() {
     let (mut h, map, land) = county(&d, "run");
     let snaps = ticks(&mut h, 60, TICKS + 40);
     let mut fastest: Vec<(f32, i64, Who)> = vec![];
+    let mut unseen = 0;
     let mut live = Live::new(map.clone(), land.clone());
     let mut time = 0.0;
     live.take(snaps[0].clone());
@@ -720,8 +778,12 @@ fn nobody_races_to_a_fight() {
             let path = paths.get(&who).map_or(&[][..], |p| p);
             // (half a second in which they were in view all the time)
             let whole = |w: &&[(usize, P)]| w[half].0 - w[0].0 == half;
-            let v = path.windows(half + 1).filter(whole).map(|w| 2.0 * dist(w[0].1, w[half].1)).fold(0.0, f32::max);
-            fastest.push((v, s.tick, who));
+            let v = path.windows(half + 1).filter(whole).map(|w| 2.0 * dist(w[0].1, w[half].1)).reduce(f32::max);
+            // (who never was says nothing of how fast anybody is)
+            match v {
+                Some(v) => fastest.push((v, s.tick, who)),
+                None => unseen += 1,
+            }
         }
     }
     fastest.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -729,7 +791,7 @@ fn nobody_races_to_a_fight() {
     let share = |v: &[f32], over: f32| v.iter().filter(|x| **x > over).count() as f32 / v.len() as f32;
     let (undead, people) = (of(true), of(false));
     println!(
-        "undead {}: half under {:.1} m/s, {:.3} over 20; people {}: {:.1}, {:.3} over 20; the fastest {:?}",
+        "{unseen} never seen; undead {}: half under {:.1} m/s, {:.3} over 20; people {}: {:.1}, {:.3} over 20; the fastest {:?}",
         undead.len(),
         undead[undead.len() / 2],
         share(&undead, 20.0),

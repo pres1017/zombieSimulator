@@ -18,6 +18,9 @@ use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live};
 use sim_host::{Host, Kind, Phase, Setup, Snap};
 
+/// The picture in which somebody was seen, and where.
+type Seen = (usize, (f32, f32));
+
 const FPS: f32 = 30.0;
 /// Frames in half a second.
 const HALF: usize = 15;
@@ -69,20 +72,21 @@ fn main() {
         let at = |s: &Snap| (s.people.x[who], s.people.y[who]);
         let c = at(&last);
         live.take(s.clone());
-        let mut paths: HashMap<(bool, u32), Vec<(f32, f32)>> = HashMap::new();
-        for _ in 0..(lasts * FPS) as usize {
+        let mut paths: HashMap<(bool, u32), Vec<Seen>> = HashMap::new();
+        for n in 0..(lasts * FPS) as usize {
             time += 1.0 / FPS;
             let (x0, y0, x1, y1) = (c.0 - 80.0, c.1 - 80.0, c.0 + 80.0, c.1 + 80.0);
             live.frame(Eye { x0, y0, x1, y1, ppm: 16.0, yaw: -0.6, time, lasts, night: 0.5, hour: 20.0 });
             for (k, id, p) in live.seen() {
-                paths.entry((k == Kind::Undead, id)).or_default().push(p);
+                paths.entry((k == Kind::Undead, id)).or_default().push((n, p));
             }
         }
         let mut all: Vec<(f32, (bool, u32))> = vec![];
         for (w, p) in &paths {
             let v = (HALF..p.len())
-                .filter(|&i| dist(p[i], c) < reach)
-                .map(|i| 2.0 * dist(p[i], p[i - HALF]))
+                // (in view all the while)
+                .filter(|&i| dist(p[i].1, c) < reach && p[i].0 - p[i - HALF].0 == HALF)
+                .map(|i| 2.0 * dist(p[i].1, p[i - HALF].1))
                 .fold(0.0, f32::max);
             if v > 0.1 {
                 all.push((v, *w));

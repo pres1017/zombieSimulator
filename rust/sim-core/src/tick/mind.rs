@@ -328,7 +328,8 @@ pub(super) fn startle(r: &mut Run, g: &mut Generator, c: &ZCfg) -> Result<()> {
         go_to(r, g, &sharp, z, &n, start + FALLS_AT)?;
         if still && off(r, z) < start + dt {
             set_off.push(z);
-            r.startled.push((z as u32, ((off(r, z) - start) / dt) as f32));
+            // (one that was on its way already turns as it hears it)
+            r.startled.push((z as u32, ((off(r, z).max(start + FALLS_AT) - start) / dt) as f32));
         }
     }
     undead::walk_on(r, c, g, &set_off, start + FALLS_AT)

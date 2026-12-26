@@ -148,6 +148,8 @@ pub struct Run {
     /// (as Python rebuilds them on restore); indexes, not state
     pub(crate) b_tree: Option<crate::geo::kdtree::KdTree>,
     pub(crate) walls_tree: Option<crate::geo::kdtree::KdTree>,
+    /// The large buildings, by number (made with it).
+    pub(crate) walls_large: Vec<usize>,
     /// family contacts per person from `sim.ties` (an index, rebuilt on first use; not state)
     pub(crate) kin_ix: Option<perceive::KinIndex>,
     /// the start's weekly plans (the companion file), once attached and checked
@@ -277,6 +279,7 @@ impl Run {
             joined_ix: None,
             b_tree: None,
             walls_tree: None,
+            walls_large: vec![],
             kin_ix: None,
             plans: None,
             road_ix: None,

@@ -484,16 +484,17 @@ fn sight(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], night: bool) ->
             if s.stealth.on {
                 sight_stealth(r, c, g, &tree, &vis, &cells, &cand, sightm)
             } else {
-                let mut zs = vec![];
-                let mut ts = vec![];
-                for &z in &cand {
-                    let q = tree.query([f64::from(s.Z.x.data[z]), f64::from(s.Z.y.data[z])], 1, sightm);
-                    if q[0].0.is_finite() {
-                        zs.push(z);
-                        ts.push(vis[q[0].1]);
-                    }
-                }
-                (zs, ts)
+                let track = mind::keeps_track(r, c);
+                let whom = |&z: &usize| {
+                    let q = tree.query(
+                        [f64::from(s.Z.x.data[z]), f64::from(s.Z.y.data[z])],
+                        vis.len().min(LOOKS_AT),
+                        sightm,
+                    );
+                    let q: Vec<_> = q.iter().filter(|e| e.0.is_finite()).map(|e| (e.0, vis[e.1])).collect();
+                    Some((z, goes_after(r, z, &q, sightm, track)?))
+                };
+                cand.iter().filter_map(whom).unzip()
             }
         };
         for (&z, &t) in zz_.iter().zip(&tgt) {
@@ -533,6 +534,19 @@ pub(crate) fn st_mult(r: &Run, c: &ZCfg, i: usize, company: i64) -> f64 {
     v += if h.food.data[i] + h.water.data[i] > f(c.st_load_days) { c.st_load } else { 0.0 };
     v += c.st_company * company.clamp(0, 4) as f64;
     v.clamp(0.35, 1.5)
+}
+
+/// How many of the nearest people in the open one of the undead looks at.
+const LOOKS_AT: usize = 6;
+
+/// Whom one of the undead goes after of those it notices (how far off, and who; the nearest first): the first no
+/// wall hides, if it turns to them. One at a wall only turns for somebody close by.
+fn goes_after(r: &Run, z: usize, of: &[(f64, usize)], sightm: f64, track: f64) -> Option<usize> {
+    let s = &r.snap.sim;
+    let (h, zx, zy) = (&s.H, s.Z.x.data[z], s.Z.y.data[z]);
+    let most = if s.Z.state.data[z] == Z_PRESS { 0.5 * sightm } else { f64::INFINITY };
+    let first = of.iter().find(|&&(d, i)| d <= most && !mind::hidden(r, zx, zy, h.x.data[i], h.y.data[i]));
+    first.filter(|e| mind::turns_to(r, z, e.0, track)).map(|e| e.1)
 }
 
 /// `_sight_stealth`: each candidate looks at the nearest few people in view and goes after the
@@ -576,7 +590,7 @@ fn sight_stealth(
             graded[k] = false;
         }
     }
-    let kn = nv.min(6);
+    let kn = nv.min(LOOKS_AT);
     let qs: Vec<Vec<(f64, usize)>> = cand
         .iter()
         .map(|&z| tree.query([f64::from(s.Z.x.data[z]), f64::from(s.Z.y.data[z])], kn, sightm * 1.5))
@@ -611,17 +625,10 @@ fn sight_stealth(
     let mut zs = vec![];
     let mut ts = vec![];
     for (a, row) in seen.iter().enumerate() {
-        // the nearest it notices and no wall hides; one at a wall only turns for somebody close by
-        let z = cand[a];
-        let (zx, zy) = (s.Z.x.data[z], s.Z.y.data[z]);
-        let most = if s.Z.state.data[z] == Z_PRESS { 0.5 * sightm } else { f64::INFINITY };
-        let first = (0..row.len()).filter(|&b| row[b] && qs[a][b].0 <= most).find(|&b| {
-            let i = vis[qs[a][b].1];
-            !mind::hidden(r, zx, zy, h.x.data[i], h.y.data[i])
-        });
-        if let Some(b) = first.filter(|&b| mind::turns_to(r, z, qs[a][b].0, track)) {
-            zs.push(z);
-            ts.push(vis[qs[a][b].1]);
+        let of: Vec<_> = (0..row.len()).filter(|&b| row[b]).map(|b| (qs[a][b].0, vis[qs[a][b].1])).collect();
+        if let Some(p) = goes_after(r, cand[a], &of, sightm, track) {
+            zs.push(cand[a]);
+            ts.push(p);
         }
     }
     (zs, ts)

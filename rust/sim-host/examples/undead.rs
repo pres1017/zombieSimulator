@@ -9,7 +9,8 @@
 //!
 //! Then the shots of the tick's fights, which fall after all that, and what those undead who stand within
 //! RADIUS m of one, or are named, make of them before the tick is over: what each was after until then, what it
-//! is after now, when it sets off and how far it gets.
+//! is after now, when it sets off and how far it gets. Who fires at which of them, and what comes of it, is as the
+//! fight itself has it. One that turns but sets off in a later tick is followed from there until it has moved.
 //!
 //!   ... --example undead -- --run=DIR FROM TO X Y RADIUS [NUMBER ...]
 //!
@@ -18,6 +19,7 @@
 
 use sim_core::save::store::Store;
 use sim_core::state::Snapshot;
+use sim_core::tick::blows::Deed;
 use sim_core::tick::{field, Run};
 
 const DOES: [&str; 7] = ["idle", "goes to a place", "after somebody", "drifts", "at a wall", "in a house", "held"];
@@ -59,8 +61,21 @@ fn up_to_the_fights(r: &mut Run) -> sim_core::error::Result<()> {
     Ok(())
 }
 
+/// One of the undead that has turned to a shot and is yet to set off: which, the tick of the shot, and when, s from
+/// then.
+type Later = (usize, i64, f64);
+
+/// When one sets off, in s from the beginning of the tick of the shot. (It has done its walking for that tick.)
+fn due(at: f64) -> String {
+    if at < 0.0 {
+        "on its way already, and turns as it goes on".into()
+    } else {
+        format!("sets off {at:.0} s after the tick began")
+    }
+}
+
 /// The fights, and what the undead about make of the shots in them.
-fn fights(r: &mut Run, radius: f32, named: &[usize]) {
+fn fights(r: &mut Run, radius: f32, named: &[usize], later: &mut Vec<Later>) {
     let was = r.snapshot().clone();
     r.encounters_stage().unwrap();
     let s = r.snapshot().clone();
@@ -68,16 +83,22 @@ fn fights(r: &mut Run, radius: f32, named: &[usize]) {
     let mut shots: Vec<(f32, f32)> =
         s.sim.noises.iter().filter(|n| n.0 == tick && n.3 == gun).map(|n| (n.1 as f32, n.2 as f32)).collect();
     shots.dedup();
-    for (x, y) in &shots {
-        // (whoever of those near has fewer rounds than before)
-        let (h, left) = (&was.sim.H, &s.sim.H.ammo.data);
-        let by = (0..h.n as usize)
-            .filter(|&p| left[p] < h.ammo.data[p])
-            .map(|p| ((h.x.data[p] - x).hypot(h.y.data[p] - y), p))
-            .filter(|p| p.0 < 40.0)
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map_or("somebody".into(), |p| format!("person {}", p.1));
-        println!("  SHOT at {x:.0},{y:.0} by {by}");
+    for c in r.clashes() {
+        let mut by: Vec<u32> = c.blows.iter().filter(|b| b.deed == Deed::Shot).map(|b| b.by).collect();
+        by.sort_unstable();
+        by.dedup();
+        for p in by {
+            let at = c.people.iter().find(|x| x.id == p).map_or((0.0, 0.0), |x| (x.x, x.y));
+            let fired = was.sim.H.ammo.data[p as usize] - s.sim.H.ammo.data[p as usize];
+            let told: Vec<String> = c
+                .blows
+                .iter()
+                .filter(|b| b.deed == Deed::Shot && b.by == p)
+                .map(|b| format!("undead {} {:?}", b.at, b.came))
+                .collect();
+            let place = if c.b < 0 { "the open".into() } else { format!("building {}", c.b) };
+            println!("  FIRES person {p} at {:.0},{:.0} in {place}, {fired} rounds: {}", at.0, at.1, told.join(", "));
+        }
     }
     let (zz, now) = (&was.sim.Z, &s.sim.Z);
     for z in 0..zz.n as usize {
@@ -91,7 +112,11 @@ fn fights(r: &mut Run, radius: f32, named: &[usize]) {
         let said = match r.startled().iter().find(|o| o.0 as usize == z) {
             _ if !now.alive.data[z] => "is put down".into(),
             Some(o) => format!("turns to it and sets off {:.0} s into the tick", o.1 * 300.0),
-            None if turned => "turns to it, and sets off later".into(),
+            None if turned => {
+                let at = f64::from(s.sim.z_off.as_ref().unwrap().data[z]) - tick as f64 * s.sim.dt_s;
+                later.push((z, tick, at));
+                format!("turns to it, {}", due(at))
+            }
             None => "does not turn to it".into(),
         };
         println!(
@@ -137,6 +162,7 @@ fn main() {
     while r.snapshot().sim.tick < from {
         r.run_ticks(1, "day").unwrap();
     }
+    let mut later: Vec<Later> = vec![];
     while r.snapshot().sim.tick <= to {
         let was = r.snapshot().clone();
         r.world_stage().unwrap();
@@ -176,8 +202,27 @@ fn main() {
                 (s.sim.Z.x.data[z] - zx).hypot(s.sim.Z.y.data[z] - zy)
             );
         }
+        later.retain(|&(z, shot, at)| {
+            let (a, b) = (&was.sim.Z, &s.sim.Z);
+            let moves = (b.x.data[z] - a.x.data[z]).hypot(b.y.data[z] - a.y.data[z]);
+            let off = f64::from(s.sim.z_off.as_ref().unwrap().data[z]) - shot as f64 * s.sim.dt_s;
+            // (it is another thing that it does now)
+            let there = b.state.data[z] == 4 && b.tb.data[z] == b.lure_b.data[z];
+            let same = off == at && (b.state.data[z] == 1 || there);
+            println!(
+                "  DEFERRED undead {z}, turned by the shot of tick {shot} ({}): {}, moves {moves:.1} m, then {}",
+                due(at),
+                match (same, there) {
+                    (true, true) => "gets to the house it was fired from",
+                    (true, false) => "goes there",
+                    _ => "is about something else first",
+                },
+                after(&s, z)
+            );
+            moves == 0.0 && same && b.alive.data[z]
+        });
         up_to_the_fights(&mut r).unwrap();
-        fights(&mut r, radius, &named);
+        fights(&mut r, radius, &named, &mut later);
         rest_of_tick(&mut r).unwrap();
     }
     let _ = std::fs::remove_dir_all(&root);
