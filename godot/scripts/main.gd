@@ -227,6 +227,7 @@ func _arrive() -> void:
 	menu.visible = false
 	menu.in_play = true
 	device.skip()
+	device.peak_at_start = snappedf(sim.memory().get("VmHWM", 0) / 1024.0, 0.1)
 	print("ZOMSIM in play at tick ", status.get("tick"))
 	for n: String in status.get("notices", []):
 		hud.notice(n, 12.0)

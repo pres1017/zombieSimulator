@@ -373,6 +373,41 @@ impl SimHost {
         at.map_or(Vector2::new(f32::NAN, f32::NAN), |(x, y)| Vector2::new(x, -y))
     }
 
+    /// Where the memory is, MiB, by what it was taken for: what is in use of each kind of mapping. Takes some
+    /// milliseconds. Empty where there is no /proc.
+    #[func]
+    fn memory_parts(&self) -> VarDictionary {
+        let mut all: std::collections::BTreeMap<String, u64> = Default::default();
+        let mut of = String::new();
+        for l in std::fs::read_to_string("/proc/self/smaps").unwrap_or_default().lines() {
+            if let Some(kb) = l.strip_prefix("Rss:") {
+                *all.entry(std::mem::take(&mut of)).or_default() +=
+                    kb.trim().trim_end_matches(" kB").parse::<u64>().unwrap_or(0);
+            } else if l.split(' ').next().is_some_and(|a| a.contains('-') && !a.ends_with(':')) {
+                of = part_of(l.splitn(6, ' ').nth(5).unwrap_or("").trim());
+            }
+        }
+        let mut d = VarDictionary::new();
+        for (k, kb) in all.into_iter().filter(|x| x.1 >= 1024) {
+            d.set(k, (kb as f64 / 102.4).round() / 10.0);
+        }
+        d
+    }
+
+    /// Hand freed memory back to the system. How long it took, ms.
+    #[func]
+    fn give_back(&self) -> f64 {
+        let t = std::time::Instant::now();
+        sim_host::heap::give_back();
+        t.elapsed().as_secs_f64() * 1e3
+    }
+
+    /// Forget the most memory there was so far (`VmHWM`), if the system lets one: it is counted anew from now.
+    #[func]
+    fn forget_peak(&self) -> bool {
+        std::fs::write("/proc/self/clear_refs", "5").is_ok()
+    }
+
     /// kB, as the system counts them (`VmRSS`, `VmHWM`, `VmSwap`, ...), and `Threads`. Empty where
     /// there is no /proc.
     #[func]
@@ -386,4 +421,25 @@ impl SimHost {
         }
         d
     }
+}
+
+/// What a mapping is for, by its name.
+fn part_of(name: &str) -> String {
+    let has = |all: &[&str]| all.iter().any(|a| name.contains(a));
+    let kind = match name {
+        "" => "nameless",
+        "[heap]" => "heap",
+        n if n.starts_with("[stack") => "stacks",
+        n if n.starts_with("[anon:scudo") || n.contains("malloc") => "heap",
+        n if n.starts_with("[anon:stack") || n.starts_with("[anon:thread") => "stacks",
+        _ if has(&["dalvik", ".art", ".oat", ".odex", ".vdex", ".jar", ".dex"]) => "java",
+        _ if has(&["mali", "kgsl", "dma_buf", "dmabuf", "/dev/dri", "ion"]) && !name.ends_with(".so") => "graphics",
+        n if n.contains("libsim_godot") => "simulation's code",
+        n if n.contains("libgodot") || n.contains("Godot_v") => "Godot's code",
+        n if n.contains(".so") => "other libraries",
+        n if n.ends_with(".apk") => "the app's file",
+        n if n.starts_with("[anon:") => "other named",
+        _ => "files",
+    };
+    kind.to_string()
 }

@@ -200,6 +200,8 @@ pub struct Live {
     /// The same on the land of another look.
     elsewhere: Vec<Stood>,
     fights: Fights,
+    /// To measure what they cost: fights are not played, and what came of them is there at once.
+    pub unseen: bool,
     /// When the last shot lit up what is around it.
     lit: f32,
     /// Cars that came in the other way round than they usually stand.
@@ -289,6 +291,7 @@ impl Live {
             berths: [vec![], vec![]],
             elsewhere: vec![],
             fights: Fights::default(),
+            unseen: false,
             lit: f32::MIN,
             backed: HashSet::new(),
             empty: vec![],
@@ -314,7 +317,7 @@ impl Live {
     pub fn take(&mut self, s: Arc<Snap>) {
         let near = self.now.as_ref().is_some_and(|n| (0..=3).contains(&(s.tick - n.tick)));
         let next = self.now.as_ref().is_some_and(|n| s.tick == n.tick + 1);
-        self.fights.news(&s, next);
+        self.fights.news(&s, next && !self.unseen);
         let last = self.now.replace(s.clone());
         self.empty.clear();
         self.empty.resize(s.cars.x.len(), true);

@@ -578,6 +578,23 @@ impl SimHost {
         all.into_iter().map(|x| x.2).collect()
     }
 
+    /// The fight of the newest tick with the most blows: where (x, z), how many, and how many are in it.
+    #[func]
+    fn stage_fight(&self) -> Vector4 {
+        let now = self.stage.as_ref().and_then(|s| s.live.now());
+        let most = now.and_then(|n| n.clashes.iter().filter(|c| !c.people.is_empty()).max_by_key(|c| c.blows.len()));
+        most.map_or(Vector4::ZERO, |c| {
+            let p = &c.people[0];
+            Vector4::new(p.x, -p.y, c.blows.len() as f32, (c.people.len() + c.undead.len()) as f32)
+        })
+    }
+
+    /// Whether fights are played, from the next tick on.
+    #[func]
+    fn stage_play_fights(&mut self, on: bool) {
+        self.stage.iter_mut().for_each(|s| s.live.unseen = !on);
+    }
+
     /// How many street lamps are known.
     #[func]
     fn stage_lamps(&self) -> i64 {
