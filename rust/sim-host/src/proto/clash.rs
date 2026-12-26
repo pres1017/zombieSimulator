@@ -476,9 +476,13 @@ impl Fights {
             return (now.clone(), d.clone(), !std::mem::replace(&mut self.over, true));
         }
         let mut new = false;
+        // (when each is due there is settled before any of it is in view: whoever is followed on the way to one, or
+        // looked at, goes there at one pace, and does not run the last of it when the fight comes into view)
+        if self.lasts == 0.0 {
+            self.group(beat.lasts);
+        }
         if self.during.is_none() && self.clashes.iter().any(near) {
             self.during = Some(Arc::new(while_they_fight(now, prev, &self.clashes)));
-            self.group(beat.lasts);
             new = true;
         }
         match &self.during {
@@ -489,7 +493,7 @@ impl Fights {
 
     /// Ticks take longer now, or less long. What has begun goes on as it was laid out.
     fn repace(&mut self, beat: Beat) {
-        if self.lasts == beat.lasts || self.during.is_none() {
+        if self.lasts == beat.lasts || self.lasts == 0.0 {
             return;
         }
         let share = Fights::share(beat);
@@ -525,7 +529,9 @@ impl Fights {
 
     /// Whether somebody is at their fight of this tick by now, or has been.
     pub fn has_come(&self, who: Who, beat: Beat) -> bool {
-        self.of.contains_key(&who) && (self.over || self.due(who, beat).is_some_and(|due| due < beat.time))
+        self.during.is_some()
+            && self.of.contains_key(&who)
+            && (self.over || self.due(who, beat).is_some_and(|due| due < beat.time))
     }
 
     /// The share of the tick at which the first shot falls that one at `at` can hear, or, with none, the first
@@ -559,10 +565,13 @@ impl Fights {
         spot: &dyn Fn(Who) -> Option<P>,
         ground: &Ground,
     ) {
-        if self.during.is_none() || self.over {
+        if self.over {
             return;
         }
         self.repace(beat);
+        if self.during.is_none() {
+            return;
+        }
         let share = Fights::share(beat);
         let clashes = self.clashes.clone();
         for (k, b) in self.bouts.iter_mut().enumerate() {

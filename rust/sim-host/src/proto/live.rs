@@ -729,6 +729,10 @@ impl Live {
         out.extend(mid);
         out.push(b);
         out.dedup_by(|p, q| dist(*p, *q) < 0.3);
+        // (nobody goes all around the houses to get across a field)
+        if out.windows(2).map(|w| dist(w[0], w[1])).sum::<f32>() > AROUND * l {
+            return vec![a, b];
+        }
         out
     }
 
@@ -2216,6 +2220,8 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
 /// s from one to the next of those who leave a building in the same tick, and the share of the tick that all of
 /// them take at most.
 const FILE: (f32, f32) = (0.4, 0.15);
+/// How many times as far as straight on somebody goes to keep to the roads.
+const AROUND: f32 = 3.0;
 /// s that one of the undead looks to where it heard a shot before it sets out, or that share of a tick, and for
 /// how long at least it does if it goes nowhere.
 const HEEDS: (f32, f32, f32) = (0.9, 0.04, 2.5);

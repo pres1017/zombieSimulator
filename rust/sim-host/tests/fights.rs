@@ -1081,3 +1081,49 @@ fn one_sees_who_pulls_whom_off() {
     assert!(pulls > 5, "{pulls}");
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+/// Whoever is followed on the way to a fight goes there at one pace, also when the fight itself comes into view
+/// only at the end: they do not run the last of it.
+#[test]
+fn whoever_is_followed_to_a_fight_goes_at_one_pace() {
+    const LASTS: f32 = 25.0;
+    let d = Dir::new("fights-one-pace");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    let (mut most, mut rushed) = (vec![], vec![]);
+    for w in snaps.windows(2).step_by(2) {
+        let at = |s: &Snap, id: u32| (s.people.x[id as usize], s.people.y[id as usize]);
+        let out = |s: &Snap, id: u32| s.people.at.get(id as usize) == Some(&-1);
+        let long = |p: &u32| dist(at(&w[0], *p), at(&w[1], *p));
+        for c in fights(&w[1]).into_iter().filter(|c| c.b < 0) {
+            let who = c.people.iter().map(|p| p.id).filter(|&p| out(&w[0], p) && out(&w[1], p));
+            let Some(p) = who.max_by(|a, b| long(a).total_cmp(&long(b))).filter(|p| long(p) > 120.0) else { continue };
+            let mut live = Live::new(map.clone(), land.clone());
+            live.take(w[0].clone());
+            let mut path = vec![at(&w[0], p)];
+            for n in 0..((LASTS + 1.0) * FPS) as usize {
+                if n == FPS as usize {
+                    live.take(w[1].clone());
+                }
+                let last = path[path.len() - 1];
+                live.frame(Eye { lasts: LASTS, ..eye(last.0, last.1, 16.0, n as f32 / FPS) });
+                path.push(live.seen().find(|s| s.0 == Kind::Person && s.1 == p).map_or(last, |s| s.2));
+            }
+            let mut pace: Vec<f32> =
+                path[FPS as usize + 1..].windows(5).map(|q| dist(q[0], q[4]) * FPS / 4.0).collect();
+            pace.retain(|v| *v > 1.0);
+            pace.sort_by(f32::total_cmp);
+            if pace.len() > 40 {
+                let (usual, top) = (pace[pace.len() / 2], pace[pace.len() - 1]);
+                most.push(top);
+                if top > 1.5 * usual.max(6.0) || top > 37.0 {
+                    rushed.push((w[1].tick, p, usual, top));
+                }
+            }
+        }
+    }
+    most.sort_by(f32::total_cmp);
+    println!("{} followed, at most {:?} m/s; a rush: {rushed:?}", most.len(), most.last());
+    assert!(most.len() > 10, "{}", most.len());
+    assert!(rushed.is_empty(), "{rushed:?}");
+}
