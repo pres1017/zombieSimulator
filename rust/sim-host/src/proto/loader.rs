@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use super::chunk::{make, Chunk, Key};
 use super::land::Land;
@@ -12,6 +13,9 @@ use crate::map::Map;
 
 /// Squares made and not taken yet: past these the thread waits.
 const READY: usize = 3;
+/// After so many, and so long without another, memory is handed back.
+const A_VIEW: u32 = 8;
+const STILL: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Wish {
@@ -36,6 +40,8 @@ impl Loader {
         let wish = Arc::new((Mutex::new(Wish::default()), Condvar::new()));
         let (tell, done) = sync_channel(READY);
         let asked = wish.clone();
+        // (squares made since memory was last handed back, and when the last one was)
+        let (mut since, mut last) = (0, Instant::now());
         let work = move || loop {
             let (lock, bell) = &*asked;
             let mut w = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -46,15 +52,26 @@ impl Loader {
                 if let Some(k) = w.list.pop() {
                     break k;
                 }
-                w = bell.wait(w).unwrap_or_else(PoisonError::into_inner);
+                if since < A_VIEW {
+                    w = bell.wait(w).unwrap_or_else(PoisonError::into_inner);
+                } else if last.elapsed() < STILL {
+                    w = bell.wait_timeout(w, STILL).unwrap_or_else(PoisonError::into_inner).0;
+                } else {
+                    // Making a view of the town takes far more than what is left of it on the graphics card.
+                    drop(w);
+                    crate::heap::give_back();
+                    since = 0;
+                    w = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                }
             };
             w.out.insert(k);
             drop(w);
-            let t = std::time::Instant::now();
+            let t = Instant::now();
             let c = make(&map, &land, &map.floors, k);
             if tell.send((k, c, t.elapsed().as_secs_f32() * 1e3)).is_err() {
                 return;
             }
+            (since, last) = (since + 1, Instant::now());
         };
         let _ = std::thread::Builder::new().name("squares".into()).spawn(work);
         Loader { wish, done, wanted: HashSet::new(), in_vain: 0 }

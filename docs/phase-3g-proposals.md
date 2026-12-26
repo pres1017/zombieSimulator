@@ -1,8 +1,14 @@
 # Four proposals for 3G, from watching the fights
 
 Written for Preston's review of the combat footage (26 December 2026). **Nothing here is built.** Each would change
-what happens in a run, so each is his to decide. All four come from what he saw in films 41 to 53; the numbers are
+what happens in a run, so each was his to decide. All four come from what he saw in films 41 to 53; the numbers are
 from [the trace around film 41](phase-3f/undead-41.txt) and the code named below.
+
+**Decided by Preston, 26 December 2026.** 3G begins with how the undead perceive, choose and remember, and with what a
+shot does to those around (4 and 3 below), with film 41 as the benchmark; then grabs and guns at arm's length (1 and
+2), obstacles, crowds, and what survivors decide. **He overrides proposal 4 in one point: whoever is bitten stays
+somebody to go for until they die or rise.** So where it says below that the bitten are passed over from the start, that
+is not what is to be built; the rest of 4 stands.
 
 | | What he saw | What the engine does today |
 | --- | --- | --- |

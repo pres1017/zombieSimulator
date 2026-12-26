@@ -3,8 +3,8 @@
 Part of Phase 3F, in [PR #41](https://github.com/pres1017/zombieSimulator/pull/41). The question of the
 [roadmap](product-roadmap.md): can one tell with the cards hidden who fired, who swung and how it ended?
 
-**Preston judges the footage below before part 4 (mobile performance) starts.** Nothing here was measured on the
-phone.
+**Preston accepted the footage on 26 December 2026.** What still looks wrong to him is how the undead behave, and that is
+3G's. What fights cost is measured in [part 4](phase-3f-prototype.md#part-4-performance).
 
 ## After Preston's review of the footage (26 December 2026)
 
@@ -134,7 +134,7 @@ In the siege 16 of 16 hits are on screen at 60× and 27 of 27 at 300×, but only
 | Peak memory, crowd at night (film 45) | 555 MiB | 533 MiB |
 
 The first 24 new poses alone cost about 40 MiB. The colors of the figures are now kept at half the size and one copy of
-them is gone, which more than pays for it. The eight of the third pass add 2 MiB. On the Pixel 7a: part 4.
+them is gone, which more than pays for it. The eight of the third pass add 2 MiB.
 
 ## Limits
 

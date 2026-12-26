@@ -1,15 +1,16 @@
 # Phase 3F: the county as a place (experimental prototype)
 
-An experiment between Phase 3E and Phase 4: the same Rust runs, watched as detailed pixel art from the whole county down to one street. It comes in four pull requests, each with an APK.
+An experiment between Phase 3E and Phase 4: the same Rust runs, watched as detailed pixel art from the whole county down to one street. **All four parts are done (26 December 2026).** The answer in short: [keep it, and what to change](#keep-change-discard). One thing is still to come: the last build measured on the phone.
 
 | | |
 |---|---|
 | 1 · The look and the zoom ([PR 38](https://github.com/pres1017/zombieSimulator/pull/38), merged) | One convincing town and neighborhood tied to the county view, day and night, touching and following a survivor |
 | 2 · Interiors ([PR 40](https://github.com/pres1017/zombieSimulator/pull/40), merged) | The engine's own rooms in every building, following somebody from room to street to room, and seven staged scenes |
-| **3 · The outbreak in the environment** (this one) | Lasting traces of what happened in a place, and its way from ordinary life through collapse to recovery |
-| 4 · Performance | Benchmark mode, population limits, integration, final report |
+| 3 · The outbreak in the environment ([PR 41](https://github.com/pres1017/zombieSimulator/pull/41)) | Lasting traces of what happened in a place, and its way from ordinary life through collapse to recovery |
+| Between them, in PR 41 | [Four looks from close by](phase-3f-close-look.md), of which Preston chose D, and [fights one can watch](phase-3f-combat.md), which he accepted |
+| 4 · Performance (PR 41) | [Measurements, limits, and what to keep](#part-4-performance) |
 
-Work stops after each until it has been reviewed. Nothing here replaces the 3E app: the prototype is an app of its own (`zomSim look`, version 0.3.N) and installs beside it.
+Nothing here replaces the 3E app: the prototype is an app of its own (`zomSim look`, version 0.3.N) and installs beside it.
 
 ## What the outbreak leaves behind
 
@@ -370,9 +371,9 @@ The faint figures behind walls are one more draw call from close by.
 | Saving | 0.7 s, once 3.6 s (on its own thread) |
 | Heat | light (status 1), no throttling seen; battery 23 to 17% |
 
-The peak is that of 0.3.60, although a desktop needs half as much since then. Where it comes from on the phone is a question for part 4, and so are the long save and what the filled large buildings cost there. **They have not been measured on the phone.**
+The peak is that of 0.3.60, although a desktop needs half as much since then. The long save is explained in [part 4](#saves). Where the peak comes from on the phone, and what the filled large buildings and the fights cost there, the next report will tell: **neither has been measured on the phone.**
 
-**Against the goals**
+**Against the goals, as of then** (now: [part 4](#against-the-goals))
 
 | | |
 |---|---|
@@ -386,7 +387,6 @@ The peak is that of 0.3.60, although a desktop needs half as much since then. Wh
 - **Works:** the storefronts at dusk, the town from above, the water tower and the pharmacy as landmarks from every distance, a crowd at a door.
 - **A tick is five minutes.** Between two ticks people walk a route that is made up. At 12× that takes up to 25 seconds; at Fastest it is far quicker than anyone runs, and many ticks pass within one way. Street-level watching would gain most from finer movement in the engine.
 - **Only one building is open at a time,** and one floor of it. Whoever goes upstairs takes the view along when followed.
-- **Large buildings look bare.** The engine gives a hospital a handful of rooms, and the map gives it a big outline, so its wards are halls. A guess at more walls would no longer be the engine's rooms.
 - **Streets are emptier than on the boards.** The map's lots are far apart, and few people are out.
 - **People are small** at neighborhood zoom, about 20 pixels. Undead differ by stance, step, pallor and blood, best seen from the street.
 - **Houses are too large and too plain.** Half of them cover more than 260 m² on the map, sheds and barns included, so they look like halls, with long blank walls and roofs. Extra wings, porches and roof shapes would help; so would guessing which outlines are really two buildings.
@@ -398,6 +398,105 @@ The peak is that of 0.3.60, although a desktop needs half as much since then. Wh
 - **Field edges are stepped,** and single plowed squares lie among houses.
 - **No ordinary day to watch before the outbreak.** The run begins on its first evening, as in 3E.
 
-## If this look is the one
+## Part 4: performance
 
-Keep the squares, the light picture, the camera and the way art is made. Before Phase 4: smaller corners in the meshes and fewer kept squares for memory, lit windows and lamps worked out once a tick rather than each frame, and larger pixels or fewer lights only if later pull requests cost the phone its 60 frames.
+Measured on 26 December 2026 with the whole prototype: look D, interiors, marks and fights. **All of it on a desktop with 4 cores and no graphics card.** Its frame times say nothing about a phone and are left out. What carries over is memory, draw calls, and, about 1.6 times as long on the Pixel, the engine's ticks. Memory is higher here, since the drawing is done by the processor too: the run that the phone measured last (all of Navarro, severe, seed 1457, from tick 282) took 941 MiB there and takes 1,170 MiB here, 230 more. **Where the phone is estimated below, that is what is taken off.**
+
+### Two leaks of a kind, found and closed
+
+Nothing piled up without end, but the app held on to memory it had finished with:
+
+- **Opening a saved run.** While a run of all of Navarro is read back it takes 499 MiB for a moment, and 224 MiB once it is open. The system's allocator kept the difference to the end. Nobody had measured a *reopened* large run before; from day 4 on it came to **1,427 MiB** here, far above the limit.
+- **Making a view of the town** takes much more than what is left of it on the graphics card.
+
+Both are handed back now: once a run is open, and one second after a view is whole, on the thread that makes the views (6 to 16 ms, no save, result or picture changes). The same workload here ends at **1,051 MiB instead of 1,427, and never passes 1,209**. For the phone that would be about 980 MiB at most and 820 at the end (estimated). Whether it gains as much is not known: its allocator is another one, and is asked in its own way.
+
+### Runs: contained, at the peak, recovering
+
+Before and now: without and with the two fixes. Frames were measured before them, one run at a time. Seed 1, reopened from a save, then: ten ticks of fights from close by, every zoom at rest and at Fastest, a house, the hospital, 25 roofs one after another.
+
+| | Living, undead | A tick, engine alone | Preparing a frame, worst zoom and street | Draw calls at most | Memory at most, before and now | At the end, before and now |
+|---|---|---|---|---|---|---|
+| East Navarro, contained, day 9 | 8,128, 10 | 13 ms | 5.6 and 1.1 ms | 298 | 770, **728 MiB** | 769, 715 MiB |
+| East Navarro, severe, day 4 | 7,020, 863 | 16 ms | 6.7 and 2.0 ms | 301 | 820, **753 MiB** | 820, 754 MiB |
+| East Navarro, severe, day 21 | 4,577, 1,856 | 15 ms | 9.8 and 1.6 ms | 300 | 887, **786 MiB** | 887, 787 MiB |
+| East Navarro, hard-won, day 26, recovering | 4,788, 10 | 12 ms | 10.1 and 1.3 ms | 300 | 883, **779 MiB** | 883, 754 MiB |
+| All of Navarro, severe, day 4 | 43,992, 1,923 | 244 ms | 14.8 and 2.5 ms | 287 | 1,427, **1,209 MiB** | 1,427, 1,051 MiB |
+
+A run's own part is small: 42 to 70 MiB for East Navarro, at most 351 MiB for all of Navarro, and it grows by 5 MiB from day 3 to day 45. At its peak an outbreak costs about twice as much per tick as on the first evening in East Navarro, and three and a half times as much in all of Navarro. After the first days it no longer gets dearer, and recovery costs less than the peak.
+
+### How many people
+
+| People | A tick, engine alone, once the outbreak is under way | A tick on the phone | A day at Fastest on the phone | Memory of the engine | Of the app, at most |
+|---|---|---|---|---|---|
+| 5,000 (synthetic) | 8 to 9 ms | about 12 to 15 ms, estimated | about 4 s, estimated | 42 MiB | 709 MiB |
+| 8,922 (East Navarro) | 13 to 18 ms | 19 to 24 ms, measured | 6 to 7 s | 70 MiB | 753 MiB |
+| 10,000 (Little Tallis) | 18 to 22 ms | about 28 to 36 ms, estimated | 8 to 10 s, estimated | 66 MiB | not measured |
+| 25,000 (synthetic, Little Tallis) | 54 to 70 ms | about 86 to 112 ms, estimated | 25 to 32 s, estimated | 124 MiB | 893 MiB |
+| 25,000 (synthetic, Navarro) | 63 to 90 ms | about 102 to 143 ms, estimated | 29 to 41 s, estimated | 220 MiB | 1,110 MiB |
+| 57,200 (all of Navarro) | 171 to 253 ms | 420 to 540 ms, measured | 2 to 2½ min | 351 MiB | 1,209 MiB |
+
+- **Real:** East Navarro and all of Navarro, on their own maps with their own number of people.
+- **Synthetic:** the others. 5,000 and 25,000 on the invented map of Little Tallis (made for 10,000), and 25,000 in Navarro, so that every household has more room than in truth. They show what a number of people costs, not what such a county is like.
+- **Not tested:** more than 57,200 people, and a real county of 15,000 to 40,000.
+- **Phone, estimated** from the two sizes measured there: a tick takes 1.6 times what it takes here.
+
+### A fight from close by, played and not played
+
+The tick's fight with the most blows, at 30 pixels to the meter and a minute a second, ten ticks in turn with and without.
+
+| | Most in one fight | Preparing a frame, played and not | Draw calls | Whole frame here, played and not |
+|---|---|---|---|---|
+| East Navarro, day 4 | 9 | 0.66 and 0.55 ms (99 of 100 under 0.8 and 0.7) | 59 and 59 | 28 and 28 ms |
+| 25,000 people, day 4 | 28 | 1.62 and 1.31 ms (99 of 100 under 2.0 and 1.6) | 86 and 82 | 40 and 39 ms |
+| All of Navarro, day 4 | 20 | 3.21 and 2.42 ms (99 of 100 under 3.6 and 2.6) | 70 and 78 | 38 and 39 ms |
+
+A fight is a matter of the engine's county-wide list of them, not of the picture: draw calls and frame times are the same with and without. In all of Navarro the list is long, hence 0.8 ms. It could be shortened to those in view if it ever matters.
+
+### In and out of buildings
+
+Twenty-five roofs one after another while the run plays at Fastest: the slowest took 0.7 s to open, working out a plan at most 4 ms and its mesh 6 ms, and in a run without the fixes, where nothing is handed back in between, memory grew by at most 4 MiB from the first to the last (East Navarro, day 4), and by none in all of Navarro. The closing animation is most of the 0.7 s. The largest buildings are in [the table above](#large-buildings).
+
+### Watched and not watched
+
+The same digest at 400 ticks whether nobody looks, the camera flies about, buildings are opened or fights are played, and for a run killed and resumed (`8800dbdf…`, `godot/tools/check.sh`, on every push). Playback is in no save.
+
+### Saves
+
+Saving all of Navarro takes 0.5 s on its first day and up to 1.1 s on day 3 here (with three other runs at work), on the run's own thread, and 28 MiB more for that time. The one save of 3.6 s on the phone is that, on a slower processor and storage: the picture goes on, but the run waits. East Navarro: 0.1 to 0.2 s.
+
+### Against the goals
+
+| | |
+|---|---|
+| 30 frames a second, better 60 | **Met on the phone** up to build 0.3.96: 60 in East Navarro and in all of Navarro, with interiors. Fights and the filled large buildings came later and **have not been measured there** |
+| Under 1 GB | **Met on the phone** for East Navarro (597 MiB) and for the first two days of all of Navarro (941 MiB). **Not certain for all of Navarro later on:** on day 4 to 5 the desktop takes more (1,209 MiB for a moment, 1,051 at the end), and the phone about 980 for a moment, estimated. 25,000 people on Navarro's map: 1,110 here, about 880 on the phone, estimated |
+| Ready in under 15 s | **Met**: 0.6 s, all of Navarro 3.6 to 4.2 s on the phone |
+| At least 10× real time | **Met by far:** East Navarro about 45 ticks a second on the phone, or 3 to 4 simulated hours a second, a day in 6 to 7 s. All of Navarro about 2, or 10 minutes a second, a day in 2 to 2½ minutes |
+| Heat | Light in all three reports from the phone (status 0 to 1), each of a few minutes. **A long session has not been measured** |
+
+### What is asked of the phone
+
+One run of **"Measure drawing"** (··· then Developer) with the last build, in all of Navarro, severe, from day 1 or later. It now also measures fights from close by, tells memory by what it is for (the run and the pictures, Godot, graphics, the code), what was handed back, and the peak while opening. It takes about three minutes, and the result is on the clipboard.
+
+### To do it again
+
+`godot --path godot res://proto/town.tscn -- --bench=FILE --county=navarro --severity=severe --seed=1 --at=300`, or `--open=FOLDER --save=NUMBER` for a run made with `zsim run`, and `--people=N` for a number of people that the county does not have. The engine alone: `zsim run DIR --new --config configs/navarro.yaml --severity severe --set run.seed=1 --ticks 1152 --every 288 --daily FILE`.
+
+## Keep, change, discard
+
+**Keep.** The whole prototype as the way to watch a run, and with it look D, the squares of town made off the main thread, one open building at a time, marks read from the log, and fights played from what the engine records. Nothing of it touches a run.
+
+**Change before or during 3G.**
+- What the undead notice, choose and remember, and what a shot does: [decided](phase-3g-proposals.md), and first in 3G.
+- 3G adds state to people and undead. A tick of all of Navarro already takes half a second on the phone, so what is new has to be asked of those near something happening, not of everybody.
+- True outlines of buildings instead of rectangles (median 1.4 times too large): an engine change, since walls count.
+
+**Change in Phase 4.**
+- **Offer the phone counties of up to about 25,000 people.** There, by these estimates, a day passes in under a minute and memory stays under 1 GB with some to spare. All of Navarro runs, but it is slow and has next to none to spare.
+- For all of Navarro: only the squares near the view, and the fights in it, instead of lists of the whole county each frame (preparing a frame from mid-height takes 15 ms here at worst, and is what would cost the phone its 60 frames first).
+- Buildings with more variety, and an ordinary day before the outbreak.
+
+**Discard.** Looks A to C and "Finer" as choices for players. They stay in the menu until 3G is over, for comparison. The staged fire street as anything but a demonstration: the engine has no fire.
+
+**What Phase 4 can use as it is:** following somebody from the county to their room and back, the worst-hit places, marks that can be asked what happened, and the slow paces at which a single fight can be told.
