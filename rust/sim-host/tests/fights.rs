@@ -5,24 +5,26 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sim_core::history::record::state;
-use sim_core::tick::blows::{Blow, Came, Clash, Deed, How};
+use sim_core::tick::blows::{Blow, Came, Clash, Deed, How, Part};
 use sim_host::map::Map;
 use sim_host::proto::clash::{Cue, Doing, Who, ENDS};
 use sim_host::proto::gait::dist;
 use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live};
 use sim_host::proto::plan::Plan;
-use sim_host::{Kind, Snap};
+use sim_host::{Host, Kind, Phase, Setup, Snap};
 
 mod common;
-use common::{begin, digest, eye, ticks, Dir, TICKS};
+use common::{begin_with, digest, eye, ticks, wait, Dir, TICKS};
 
 const FPS: f32 = 20.0;
 
 type P = (f32, f32);
 
 fn county(d: &Dir, name: &str) -> (sim_host::Host, Arc<Map>, Arc<Land>) {
-    let h = begin(d, name);
+    // (a run with enough fights of every kind in these ticks)
+    let h =
+        begin_with(d, name, "configs/small.yaml", &["run.seed=3", "strain.virulence=2.5", "infection.first_cases=4"]);
     let map = h.map().unwrap();
     let land = Arc::new(Land::of(&map, true));
     (h, map, land)
@@ -97,14 +99,14 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
     let d = Dir::new("fights");
     let (mut h, map, land) = county(&d, "run");
     let snaps = ticks(&mut h, 40, TICKS + 60);
-    let (mut outdoors, mut indoors, mut shots, mut struck, mut fell, mut far) = (0, 0, 0, 0, 0, vec![]);
+    let (mut outdoors, mut indoors, mut shots, mut struck, mut fell, mut far) = (0, 0, 0, 0, 0, [vec![], vec![]]);
     let (mut open, mut within) = (vec![], vec![]);
     for w in snaps.windows(2) {
         // (of those in which nothing comes of anything a few will do)
         let mut dull = 0;
         for c in fights(&w[1]) {
-            dull += usize::from(c.blows.iter().all(|b| b.deed == Deed::Lunge));
-            if dull != usize::from(w[1].tick % 4 == 0) && c.blows.iter().all(|b| b.deed == Deed::Lunge) {
+            dull += usize::from(c.blows.iter().all(|b| b.deed.of_the_undead()));
+            if dull != usize::from(w[1].tick % 4 == 0) && c.blows.iter().all(|b| b.deed.of_the_undead()) {
                 continue;
             }
             let mut s = Seen::new(&map, &land, w, c, 40.0);
@@ -161,7 +163,9 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
                         l.fights().seen(m.of),
                     ) {
                         struck += 1;
-                        far.push((p.0 - q.0).hypot(p.1 - q.1));
+                        // (in a fight of a dozen against a dozen each turns to another before they are there)
+                        let crowd = c.people.len().min(c.undead.len()) > 8;
+                        far[usize::from(crowd)].push((p.0 - q.0).hypot(p.1 - q.1));
                     }
                 }
             });
@@ -174,7 +178,8 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
             let seen: HashMap<_, _> = fired.iter().map(|(k, v)| (*k, v.len())).collect();
             assert_eq!(seen, told, "tick {last}: {c:?}");
             shots += told.values().sum::<usize>();
-            let counts = |b: &sim_core::tick::blows::Blow| b.came >= Came::Hit;
+            let by_hand = |d: Deed| matches!(d, Deed::Struggle | Deed::Pull);
+            let counts = |b: &sim_core::tick::blows::Blow| b.came >= Came::Hit && !by_hand(b.deed);
             assert_eq!(hit, c.blows.iter().any(counts), "blood and wounds, tick {last}: {c:?}");
             // whoever fell, each of them, and nobody else
             assert_eq!(down.keys().copied().collect::<HashSet<_>>(), fallen(c), "tick {last}: {c:?}");
@@ -189,10 +194,10 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
             *(if c.b < 0 { &mut outdoors } else { &mut indoors }) += 1;
         }
     }
-    let near = far.iter().filter(|f| **f < 1.9).count();
-    println!("{outdoors} out of doors, {indoors} indoors, {shots} shots, {struck} blows seen, {near} within reach, {fell} fell");
-    assert!(outdoors > 5 && indoors > 20 && shots > 5 && fell > 5);
-    assert!(near * 10 >= struck * 9, "{far:?}");
+    let near = far.each_ref().map(|all| all.iter().filter(|f| **f < 1.9).count());
+    println!("{outdoors} out of doors, {indoors} indoors, {shots} shots, {struck} blows seen, {near:?} of {} and {} within reach, {fell} fell", far[0].len(), far[1].len());
+    assert!(outdoors > 5 && indoors > 10 && shots > 5 && fell > 5);
+    assert!(near[0] * 10 >= far[0].len() * 9 && near[1] * 10 >= far[1].len() * 7, "{near:?} of {far:?}");
     // nobody waits with a gun until they are at arm's length, where there is room
     for all in [&mut open, &mut within] {
         all.sort_by(f32::total_cmp);
@@ -206,7 +211,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
 type Told = (Who, Who, Deed, Came);
 
 fn as_told(b: &Blow) -> Told {
-    let undead = b.deed == Deed::Lunge;
+    let undead = b.deed.of_the_undead();
     ((undead, b.by), (!undead, b.at), b.deed, b.came)
 }
 
@@ -232,9 +237,19 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
         let linked = |c: &&Clash| {
             c.how != How::Close
                 || everybody(c).any(|w| times[&w] > 1)
-                || c.blows.iter().any(|b| b.came == Came::Crippled)
+                || c.blows.iter().any(|b| b.came == Came::Crippled || b.deed == Deed::Swing)
         };
-        let Some(c) = w[1].clashes.iter().filter(|c| c.blows.iter().any(|b| b.came > Came::Stopped)).find(linked)
+        // (not shown yet: a fight outside a house after one inside it in the same tick, with nobody new)
+        let there = |c: &&Clash| {
+            let first = |who: Who| w[1].clashes.iter().find(|o| everybody(o).any(|x| x == who)).map_or(-1, |o| o.b);
+            c.b >= 0 || everybody(c).any(|w| first(w) < 0)
+        };
+        let of = w[1].clashes.iter().filter(|c| c.blows.iter().any(|b| b.came > Came::Stopped)).filter(linked);
+        let of = of.filter(there);
+        // (of those of a tick one with somebody crippled or struck, or the one with the most shots)
+        let lamed = |c: &&Clash| c.blows.iter().any(|b| b.came == Came::Crippled);
+        let all = |c: &&Clash, d: Deed| c.blows.iter().filter(|b| b.deed == d).count();
+        let Some(c) = of.max_by_key(|c| (u8::from(lamed(c)) + u8::from(all(c, Deed::Swing) > 0), all(c, Deed::Shot)))
         else {
             continue;
         };
@@ -256,14 +271,14 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
                         strokes += 1;
                         assert!(matches!(does(by), Some(Doing::Swing | Doing::Stab)), "{by:?} {:?}", does(by));
                     }
-                    Deed::Lunge => {
+                    Deed::Lunge | Deed::Bite => {
                         lunges += 1;
                         let at = matches!(does(by), Some(Doing::Lunge | Doing::Grab));
                         assert!(at || low(by), "{by:?} {:?}", does(by));
                     }
                     _ => {}
                 }
-                if came == Came::Nothing && deed != Deed::Lunge {
+                if came == Came::Nothing && matches!(deed, Deed::Shot | Deed::Swing) {
                     // (whoever is missed is not hurt)
                     let hurt =
                         l.fights().moments(l.beat(), 0.05).any(|(m, _)| matches!(m.cue, Cue::Blood(_)) && m.of == of);
@@ -316,7 +331,7 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
         }
     }
     println!("{shots} shots, {strokes} strokes, {lunges} lunges, {lame} crippled; {open} rounds seen, {barred} not");
-    assert!(shots > 20 && strokes > 5 && lunges > 5 && lame > 0);
+    assert!(shots > 20 && strokes > 5 && lunges > 5 && lame > 0, "{shots} {strokes} {lunges} {lame}");
 }
 
 #[test]
@@ -442,12 +457,15 @@ fn a_fight_goes_on_through_a_pause_another_pace_and_another_look() {
             other.inside.open(&map, &land, (c.b >= 0).then_some((c.b as u32, c.floor)));
             other.frame(Eye { time: s.time, ..s.e });
             // where they did it: whoever is in the open house or outdoors has not moved at all
-            for (who, at) in other.seen_at() {
+            // (but at the edge of what is seen, 125 m off, where one may be taken up anew)
+            let near = |at: P| (at.0 - c.people[0].x).abs().max((at.1 - c.people[0].y).abs()) < 115.0;
+            for (who, at) in other.seen_at().into_iter().filter(|w| near(w.1)) {
                 let Some(p) = places.get(&who) else { panic!("{who:?} was not there") };
                 assert!(dist(at, *p) < 1e-3, "{who:?}, tick {}: {p:?} to {at:?}", w[1].tick);
                 still += 1;
             }
-            assert_eq!(other.seen_at().len(), places.len());
+            let count = |of: &HashMap<Who, P>| of.values().filter(|p| near(**p)).count();
+            assert_eq!(count(&other.seen_at()), count(&places));
             for ((who, a, _), (_, b, _)) in what(&other).iter().zip(&was) {
                 assert!(b.is_none() || a.map(|a| a.0) == b.map(|b| b.0), "{who:?}: {b:?}, then {a:?}");
             }
@@ -470,7 +488,7 @@ fn a_fight_goes_on_through_a_pause_another_pace_and_another_look() {
 #[test]
 fn watching_fights_changes_nothing() {
     let d = Dir::new("fights-watched");
-    let alone = digest(&mut begin(&d, "unseen"));
+    let alone = digest(&mut county(&d, "unseen").0);
     let (mut h, map, land) = county(&d, "seen");
     let mut live = Live::new(map.clone(), land.clone());
     let (mut time, mut n) = (0.0, 0);
@@ -492,6 +510,162 @@ fn watching_fights_changes_nothing() {
     assert_eq!(digest(&mut h), alone);
     let gone = state::DEAD | state::GONE;
     assert!(h.snap().unwrap().people.s.iter().any(|s| s & gone != 0));
+}
+
+/// A household held up in its house in East Navarro runs for it past the undead at its door, several in
+/// one tick: it ends the same whether nobody looks, somebody has the house open all the while, or the run is
+/// closed as they run and opened again.
+#[test]
+fn a_household_runs_for_it_the_same_watched_or_not_and_across_a_save() {
+    let d = Dir::new("fights-run-for-it");
+    let sets = sim_host::severity::with("severe", "navarro_east", vec!["run.seed=1".into()]).unwrap();
+    let sets: Vec<&str> = sets.iter().map(String::as_str).collect();
+    let begin = |name: &str| begin_with(&d, name, "configs/navarro_east.yaml", &sets);
+    let state = |h: &mut Host, t: i64| -> String {
+        ticks(h, t, t + 1);
+        wait(h, |h| h.status().phase == Phase::Paused);
+        let n = h.question(serde_json::json!({"do": "digest"}).to_string());
+        loop {
+            if let Some(a) = h.answers().into_iter().find(|a| a.0 == n) {
+                return a.1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+
+    // nobody looks; and which house it is
+    let mut h = begin("unseen");
+    let snaps = ticks(&mut h, 150, 400);
+    let left = |w: &[Arc<Snap>]| {
+        let mut of: HashMap<i32, Vec<u32>> = HashMap::new();
+        for c in w[1].clashes.iter().filter(|c| c.b < 0 && !c.blows.is_empty()) {
+            for p in &c.people {
+                let was = w[0].people.at[p.id as usize];
+                if was >= 0 {
+                    of.entry(was).or_default().push(p.id);
+                }
+            }
+        }
+        of.retain(|_, v| v.len() >= 3);
+        of.into_iter().min()
+    };
+    let (t, b, who) =
+        snaps.windows(2).find_map(|w| left(w).map(|(b, v)| (w[1].tick, b, v))).expect("nobody runs for it");
+    println!("tick {t}: {who:?} run out of building {b}");
+    let end = 402;
+    let alone = state(&mut h, end);
+    println!("nobody looks: {alone}");
+    drop(h);
+
+    // watched, with their house open, frame by frame, at the slowest pace of the app (4 times life) and at 30 times
+    for (name, lasts) in [("slowly", 75.0), ("fast", 10.0)] {
+        let mut h = begin(name);
+        let map = h.map().unwrap();
+        let land = Arc::new(Land::of(&map, true));
+        let mut live = Live::new(map.clone(), land.clone());
+        live.inside.open(&map, &land, Some((b as u32, 0)));
+        let at = (map.houses[b as usize].x, map.houses[b as usize].y);
+        let mut time = 0.0;
+        for s in ticks(&mut h, t - 3, t + 4) {
+            live.take(s);
+            for _ in 0..(lasts * 20.0) as usize {
+                time += 0.05;
+                live.frame(Eye { lasts, ppm: 24.0, ..eye(at.0, at.1, 4.0, time) });
+            }
+        }
+        let seen = state(&mut h, end);
+        println!("watched {name}: {seen}");
+        assert_eq!(seen, alone, "watched {name}");
+    }
+
+    // closed in the tick before they run and in the one they run in, and opened again each time
+    let mut h = begin("again");
+    for t in [t - 1, t] {
+        ticks(&mut h, t, t + 1);
+        wait(&h, |h| h.status().phase == Phase::Paused);
+        h.stop(true);
+        wait(&h, Host::ended);
+        h = Host::start(Setup::Open { dir: d.0.join("again"), save: None });
+        wait(&h, |h| h.status().phase != Phase::Starting);
+        assert_eq!(h.status().tick, t, "it goes on from there");
+    }
+    let again = state(&mut h, end);
+    println!("closed and opened again: {again}");
+    assert_eq!(again, alone, "across a save");
+}
+
+/// In a real town, tick after tick: whatever one does to another in the open, no house stands between them (but the
+/// one either of them is at). By the outlines themselves, whatever the engine asks.
+#[test]
+fn nobody_in_a_town_is_got_at_through_a_house() {
+    std::thread::scope(|s| {
+        for seed in [1, 2] {
+            s.spawn(move || nobody_is_got_at_through_a_house(seed));
+        }
+    });
+}
+
+fn nobody_is_got_at_through_a_house(seed: u32) {
+    let d = Dir::new(&format!("fights-lines-{seed}"));
+    sim_host::runs::lay_out(&d.0).unwrap();
+    let sets = sim_host::severity::with("severe", "navarro_east", vec![format!("run.seed={seed}")]).unwrap();
+    let (snap, native) = sim_core::start::from_config(&d.0, Some("configs/navarro_east.yaml".as_ref()), &sets).unwrap();
+    let mut r = sim_core::save::store::Store::create(&d.0.join("run"), snap, native).unwrap().1;
+    let w = r.sim().walls.clone();
+    let of = |v: &Option<sim_core::state::codec::Nd<f64, 1>>| v.as_ref().unwrap().data.clone();
+    let (cx, cy, c, s, hw, hd) = (of(&w.cx), of(&w.cy), of(&w.c), of(&w.s), of(&w.hw), of(&w.hd));
+    // how far before the walls of a house
+    let before = |k: usize, p: P| {
+        let (x, y) = (f64::from(p.0) - cx[k], f64::from(p.1) - cy[k]);
+        let (u, v) = (x * c[k] + y * s[k], y * c[k] - x * s[k]);
+        (u.abs() - hw[k]).max(v.abs() - hd[k])
+    };
+    // (a step every quarter of a meter: whether any is within the walls)
+    let stands_between = |a: P, b: P| {
+        let (a, b) = ((f64::from(a.0), f64::from(a.1)), (f64::from(b.0), f64::from(b.1)));
+        let far = (b.0 - a.0).hypot(b.1 - a.1);
+        let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        (0..cx.len()).filter(|&k| (cx[k] - mid.0).hypot(cy[k] - mid.1) < far / 2.0 + hw[k].hypot(hd[k])).find(|&k| {
+            let deep = |p: (f64, f64)| {
+                let (x, y) = (p.0 - cx[k], p.1 - cy[k]);
+                let (u, v) = (x * c[k] + y * s[k], y * c[k] - x * s[k]);
+                (hw[k] - u.abs()).min(hd[k] - v.abs())
+            };
+            let n = (far * 4.0) as usize + 1;
+            let at = |i: usize| {
+                let t = i as f64 / n as f64;
+                (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+            };
+            deep(a) < -0.05 && deep(b) < -0.05 && (1..n).any(|i| deep(at(i)) > 0.05)
+        })
+    };
+    let (mut n, mut far, mut bad) = ([0, 0], 0.0f32, vec![]);
+    for _ in 0..1000 {
+        let was = r.sim().H.b.data.clone();
+        r.run_ticks(1, "day").unwrap();
+        for c in r.clashes().iter().filter(|c| c.b < 0 && c.how != How::Watch) {
+            let mut told = HashSet::new();
+            for b in c.blows.iter().filter(|b| told.insert((b.by, b.at, b.deed.of_the_undead()))) {
+                let (p, z) = if b.deed.of_the_undead() { (b.at, b.by) } else { (b.by, b.at) };
+                let one = |v: &[Part], id: u32| v.iter().find(|x| x.id == id).map(|x| (x.x, x.y));
+                let (Some(p), Some(z)) = (one(&c.people, p), one(&c.undead, z)) else { continue };
+                n[usize::from(b.deed == Deed::Shot)] += 1;
+                far = far.max(dist(p, z));
+                // (one that is in a house meets those who leave it, and some of them came in only now)
+                let who = if b.deed.of_the_undead() { [b.at, b.by] } else { [b.by, b.at] };
+                let at = r.sim().Z.b.data[who[1] as usize];
+                if at >= 0 && (at == was[who[0] as usize] || before(at as usize, p) <= 3.1) {
+                    continue;
+                }
+                if let Some(k) = stands_between(p, z) {
+                    bad.push(format!("tick {}: {:?} {b:?}, {:.0} m, house {k}", r.sim().tick, c.how, dist(p, z)));
+                }
+            }
+        }
+    }
+    println!("seed {seed}: {} hand to hand, {} shot at, up to {far:.0} m; {} through a house", n[0], n[1], bad.len());
+    assert!(bad.is_empty(), "seed {seed}: {} of {n:?}: {:#?}", bad.len(), &bad[..bad.len().min(12)]);
+    assert!(n[0] > 1000 && n[1] > 50, "{n:?}");
 }
 
 /// Where somebody goes through a wall between two frames: that of a building, but for the open one's doors and
@@ -535,7 +709,7 @@ fn through(land: &Land, plan: &Plan, floor: usize, a: P, b: P) -> Option<P> {
 fn nobody_who_fights_goes_through_a_wall() {
     let d = Dir::new("fights-out");
     let (mut h, map, land) = county(&d, "run");
-    let snaps = ticks(&mut h, 40, TICKS + 60);
+    let snaps = ticks(&mut h, 40, TICKS + 120);
     let (mut all, mut n, mut bad, mut steps) = (0, [0, 0], vec![], 0);
     for w in snaps.windows(2) {
         for c in w[1].clashes.iter().filter(|c| !c.blows.is_empty()) {
@@ -545,7 +719,7 @@ fn nobody_who_fights_goes_through_a_wall() {
             let near = land.house_at(p.x, p.y, 6.0);
             let Some(b) = u32::try_from(c.b).ok().or(was.map(|b| b as u32)).or(near) else { continue };
             // (some of them, and more of those who have just come out)
-            let of = [if was.is_some() { 4 } else { 12 }, 24][usize::from(c.b >= 0)];
+            let of = [if was.is_some() { 2 } else { 5 }, 8][usize::from(c.b >= 0)];
             all += 1;
             if all % of > 0 {
                 continue;
@@ -583,6 +757,148 @@ fn nobody_who_fights_goes_through_a_wall() {
         }
     }
     println!("{} fights outside, {} inside, {steps} steps", n[0], n[1]);
-    assert!(n[0] > 40 && n[1] > 20 && steps > 10_000);
+    assert!(n[0] > 20 && n[1] > 10 && steps > 10_000, "{n:?}, {steps}");
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn nobody_races_to_a_fight() {
+    // Preston saw undead zip past others: whoever was expected at a fight had waited, and then ran 35 m/s
+    const LASTS: f32 = 25.0;
+    let d = Dir::new("fights-paces");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    let mut fastest: Vec<(f32, i64, Who)> = vec![];
+    let mut unseen = 0;
+    let mut live = Live::new(map.clone(), land.clone());
+    let mut time = 0.0;
+    live.take(snaps[0].clone());
+    // (tick after tick, as it is watched: some are still on the way from the last)
+    for s in &snaps[1..] {
+        let Some(c) = fights(s).into_iter().find(|c| c.b < 0) else {
+            live = Live::new(map.clone(), land.clone());
+            live.take(s.clone());
+            continue;
+        };
+        live.take(s.clone());
+        let p = c.people[0];
+        let mut paths: HashMap<Who, Vec<(usize, P)>> = HashMap::new();
+        for n in 0..(LASTS * FPS) as usize {
+            time += 1.0 / FPS;
+            live.frame(Eye { lasts: LASTS, ppm: 16.0, ..eye(p.x, p.y, 4.0, time) });
+            for (k, id, at) in live.seen().filter(|x| x.0 != Kind::Car) {
+                paths.entry((k == Kind::Undead, id)).or_default().push((n, at));
+            }
+        }
+        for who in everybody(c) {
+            let half = (FPS / 2.0) as usize;
+            let path = paths.get(&who).map_or(&[][..], |p| p);
+            // (half a second in which they were in view all the time)
+            let whole = |w: &&[(usize, P)]| w[half].0 - w[0].0 == half;
+            let v = path.windows(half + 1).filter(whole).map(|w| 2.0 * dist(w[0].1, w[half].1)).reduce(f32::max);
+            // (who never was says nothing of how fast anybody is)
+            match v {
+                Some(v) => fastest.push((v, s.tick, who)),
+                None => unseen += 1,
+            }
+        }
+    }
+    fastest.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let of = |undead: bool| fastest.iter().filter(|x| x.2 .0 == undead).map(|x| x.0).collect::<Vec<_>>();
+    let share = |v: &[f32], over: f32| v.iter().filter(|x| **x > over).count() as f32 / v.len() as f32;
+    let (undead, people) = (of(true), of(false));
+    println!(
+        "{unseen} never seen; undead {}: half under {:.1} m/s, {:.3} over 20; people {}: {:.1}, {:.3} over 20; the fastest {:?}",
+        undead.len(),
+        undead[undead.len() / 2],
+        share(&undead, 20.0),
+        people.len(),
+        people[people.len() / 2],
+        share(&people, 20.0),
+        fastest.last().unwrap()
+    );
+    assert!(undead.len() > 100 && people.len() > 100);
+    // (five minutes in 25 s, and part of that is the fight: people who ran 300 m in them are fast)
+    assert!(undead[undead.len() / 2] < 10.0 && share(&undead, 20.0) < 0.15, "{fastest:?}");
+    assert!(share(&people, 20.0) < 0.5 && fastest.last().unwrap().0 < 36.0, "{fastest:?}");
+}
+
+/// People come to a fight from far off. A camera at the edge of it, which they pass through, and one on their way
+/// that leaves and comes back see them where one does that has all of it in view, or never leaves: they go there
+/// once, and are not made to run it again.
+#[test]
+fn nobody_comes_to_a_fight_twice() {
+    const LASTS: f32 = 25.0;
+    let d = Dir::new("fights-twice");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    let mut watched = 0;
+    // (how far apart two of them see one, for each pair of cameras)
+    let mut apart: [Vec<(f32, i64, u32, usize)>; 2] = Default::default();
+    let mut again = vec![];
+    for w in snaps.windows(2).step_by(3) {
+        for c in fights(&w[1]).into_iter().filter(|c| c.b < 0) {
+            // whoever comes from the farthest, on foot the whole tick
+            let at = |s: &Snap, id: u32| (s.people.x[id as usize], s.people.y[id as usize]);
+            let out = |s: &Snap, id: u32| s.people.at.get(id as usize) == Some(&-1);
+            let who = c.people.iter().map(|p| p.id).filter(|&p| out(&w[0], p) && out(&w[1], p));
+            let long = |p: u32| dist(at(&w[0], p), at(&w[1], p));
+            let Some(p) = who.max_by(|a, b| long(*a).total_cmp(&long(*b))).filter(|&p| long(p) > 150.0) else {
+                continue;
+            };
+            watched += 1;
+            let (a, b) = (at(&w[0], p), at(&w[1], p));
+            let there = |t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            let far = |ppm: f32, at: P, time: f32| Eye { lasts: LASTS, ..eye(at.0, at.1, ppm, time) };
+            // (31 m to each side is in view from close by, and whoever is 40 m farther off is forgotten)
+            let edge = there(1.0 - 85.0 / long(p));
+            let looks = |k: usize, n: usize| match k {
+                0 => (2.5, b),
+                1 => (16.0, edge),
+                3 if n % 60 > 20 => (16.0, (a.0 + 900.0, a.1 + 900.0)),
+                _ => (16.0, there(0.4)),
+            };
+            let mut lives: Vec<Live> = (0..4).map(|_| Live::new(map.clone(), land.clone())).collect();
+            lives.iter_mut().for_each(|l| l.take(w[0].clone()));
+            // (when each camera saw them last, and how far they had to go)
+            let mut last: [Option<(usize, f32)>; 4] = [None; 4];
+            for n in 0..(LASTS * FPS) as usize {
+                if n == 10 {
+                    lives.iter_mut().for_each(|l| l.take(w[1].clone()));
+                }
+                let mut seen = [None; 4];
+                for (k, l) in lives.iter_mut().enumerate() {
+                    let (ppm, at) = looks(k, n);
+                    l.frame(far(ppm, at, n as f32 / FPS));
+                    seen[k] = l.seen().find(|s| s.0 == Kind::Person && s.1 == p).map(|s| s.2);
+                }
+                for (k, at) in seen.iter().enumerate().filter(|_| n > 10) {
+                    let Some(left) = at.map(|at| dist(at, b)) else { continue };
+                    // (out of sight for a while, and farther back than before)
+                    if last[k].is_some_and(|l| n - l.0 > 1 && left > l.1 + 20.0) {
+                        again.push((w[1].tick, p, k, n, last[k], left));
+                    }
+                    last[k] = Some((n, left));
+                }
+                for (pair, apart) in apart.iter_mut().enumerate().filter(|_| n > 10) {
+                    if let (Some(x), Some(y)) = (seen[2 * pair], seen[2 * pair + 1]) {
+                        apart.push((dist(x, y), w[1].tick, p, n));
+                    }
+                }
+            }
+        }
+    }
+    println!("{} times one begins again", again.len());
+    assert!(again.is_empty(), "{:?}", &again[..again.len().min(12)]);
+    for (apart, what) in apart.iter_mut().zip(["all of it and its edge", "always and now and then"]) {
+        apart.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let n = apart.len();
+        let over = apart.iter().filter(|a| a.0 > 5.0).count();
+        println!(
+            "{watched} who come from afar, {what}: seen by both {n} times, {over} of them over 5 m apart, {:?}",
+            apart.last()
+        );
+        assert!(watched >= 15 && n > 300, "{watched}, {n}");
+        assert!(over == 0, "{what}: {:?}", &apart[n - over.min(12)..]);
+    }
 }

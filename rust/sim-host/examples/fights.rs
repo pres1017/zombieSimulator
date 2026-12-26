@@ -26,7 +26,7 @@ const FPS: f32 = 30.0;
 type Told = (Who, Who, Deed, Came);
 
 fn told(b: &Blow) -> Told {
-    let undead = b.deed == Deed::Lunge;
+    let undead = b.deed.of_the_undead();
     ((undead, b.by), (!undead, b.at), b.deed, b.came)
 }
 

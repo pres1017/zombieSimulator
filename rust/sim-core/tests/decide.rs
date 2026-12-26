@@ -433,7 +433,9 @@ fn the_dead_on_their_floor() {
             // remembered as a scare: they keep away from the doors around here
             assert!(i64::from(r.sim().ai.scare_t.data[p]) == r.sim().tick - 1);
         } else {
-            assert!(h.b.data[p] >= 0, "{p} got out without running");
+            // (whoever hid may still be taken along by the one who leads them)
+            let led = r.sim().actions.tow.data[p] >= 0;
+            assert!(h.b.data[p] >= 0 || led, "{p} got out without running: {}", action_name(a));
         }
     }
     // (others in those houses, the ones they lead out among them, may run too)
@@ -1276,13 +1278,16 @@ fn a_food_run() {
     let reps = run_checked(&mut r, 1);
     let s = r.sim();
     let runs = events(&reps, "errand");
+    let formed = events(&reps, "group_formed");
     eprintln!("leaders {}, errands {}", leaders.len(), runs.len());
     let (mut for_a_child, mut minded) = (0, 0);
     for e in &runs {
         let p = e["a"].as_i64().unwrap() as usize;
         assert!(s.H.age.data[p] >= 18, "{p}, {}, sent out for food", s.H.age.data[p]);
         let by = e.get("sent_by").and_then(|x| x.as_u64()).map(|l| l as usize);
-        assert!(leaders.contains(&by.unwrap_or(p)));
+        // (or those of a family that came together this very tick)
+        let l = by.unwrap_or(p);
+        assert!(leaders.contains(&l) || formed.iter().any(|e| e["a"] == l), "{l} leads nobody");
         for_a_child += usize::from(by.is_some_and(|l| s.H.age.data[l] == 12));
         assert_eq!(s.H.action.data[p], A_ERRAND);
         let it = s.intents.of.0.iter().find(|x| x.0 == p as i64).expect("the errand is kept").1.clone();

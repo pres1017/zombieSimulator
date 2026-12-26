@@ -14,7 +14,7 @@ use sim_core::history::record::{house, state};
 use sim_core::tick::blows::{Arm, Clash, Part};
 
 use super::chunk::{Key, Lamp, WIDTH};
-use super::clash::{Cue, Doing, Fights, Ground};
+use super::clash::{brisk, fastest, Cue, Doing, Fights, Ground, ENDS};
 use super::folk::Folk;
 use super::gait::{
     beside, clear_of_walls, dist, mix, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P,
@@ -463,7 +463,7 @@ impl Live {
     /// How many of the marks may be seen: those of the tick that is being shown come when most of it has been.
     fn known(&self, now: &Snap) -> usize {
         let last = self.prev.as_ref().map(|p| &p.marks).filter(|m| m.same(&now.marks));
-        let soon = self.beat.time < self.beat.came + 0.7 * self.beat.lasts;
+        let soon = self.beat.time < self.beat.came + ENDS * self.beat.lasts;
         last.filter(|_| soon).map_or(now.marks.len(), |m| m.len())
     }
 
@@ -1228,7 +1228,8 @@ impl Live {
             }
             let least = b.least() * (1.0 + 0.5 * dice(id, 90));
             let news = b.time < b.came + b.lasts.max(least) + 6.0;
-            if new && (!news || there && !moved) {
+            // (whoever has come to a fight and went out of view there does not come all the way again)
+            if new && (!news || there && !moved || self.fights.has_come((undead, id), b)) {
                 if !inside {
                     let mut m = Mover::new(id, spot, wall.unwrap_or(dice(who, 45) * TAU));
                     (m.aim, m.wall) = (Some(aim), wall);
@@ -1239,8 +1240,18 @@ impl Live {
                 continue;
             }
             // a way has to be worked out: not too many at once, the others wait a frame or two
-            // (nobody walks that far in a tick; at the fastest several may lie between)
-            let hidden = long >= if b.lasts > 0.8 { WALK } else { 3.0 * WALK };
+            // (nobody walks that far in a tick; at the fastest several may lie between, and whoever took a while
+            // to get out of a door is one behind)
+            let hidden = long
+                >= if b.lasts > 0.8 {
+                    if new {
+                        WALK
+                    } else {
+                        2.0 * WALK
+                    }
+                } else {
+                    3.0 * WALK
+                };
             let by_road = e.ppm > ROADS_FROM && long > 30.0 && !hidden;
             if by_road {
                 if worked >= WAYS && !is_chosen {
@@ -1279,6 +1290,16 @@ impl Live {
             };
             let with = lead.filter(|l| dist(l.0, from) < 25.0 && dist(l.1, spot) < 25.0);
             let (mut t0, mut t1) = plan(track.long(), pace, b, new);
+            if !hidden {
+                t1 = t1.max(t0 + track.long() / brisk(b.lasts));
+            }
+            if let Some(k) = now.startled.binary_search_by_key(&id, |z| z.0).ok().filter(|_| undead && !new) {
+                // (it hears the shot first, and turns after a moment of its own)
+                let own = now.startled[k].1;
+                let heard = self.fights.noise(now, from).unwrap_or(0.0).min(ENDS);
+                let t = b.came + b.lasts * (heard + 0.03 + 0.5 * own * (1.0 - heard));
+                (t0, t1) = (t.max(t0), t.max(t0) + (t1 - t0));
+            }
             if let Some(l) = with {
                 let d = 0.12 * (l.3 - l.2).min(4.0);
                 (t0, t1) = (l.2 + d * dice(id, 93), l.3 + d * dice(id, 94));
@@ -1296,9 +1317,13 @@ impl Live {
                 (t0, t1) = (b.came, b.came + 0.4);
             }
             if let Some(due) = self.fights.due((undead, id), b) {
-                t1 = t1.min(due.max(b.time + 0.05 + track.long() / 900.0));
-                // (in a hurry, but from where they are)
-                t0 = t0.min(t1 - 0.3).max(b.time).min(t1 - 0.05);
+                // (they set out early enough to get there at their own pace, or at once if that is late already;
+                // and no faster than others go the furthest that anyone does in a tick)
+                // (one who comes into view on the way has been on it since the tick began)
+                let since = if new { b.came } else { b.time };
+                t1 = t1.min(due.max(since + 0.05 + track.long() / fastest(b.lasts)));
+                let takes = track.long() / (pace.usual * b.quick());
+                t0 = t0.min(t1 - takes.max(0.3)).max(since).min(t1 - 0.05);
             }
             if is_chosen && !hidden {
                 lead = Some((from, spot, t0, t1));
@@ -1337,6 +1362,12 @@ impl Live {
         let walls = Walls { land: &land, open: open.as_deref().map(|o| (o, self.inside.floor)) };
         for m in &mut crowd.all {
             let trip = m.trip.is_some();
+            // (one from too far away to be followed there is in the open building already)
+            if m.trip.as_ref().is_some_and(|t| t.hidden) && self.inside.has(kind, m.id) {
+                self.went_in.insert((undead, m.id));
+                lost.push(m.id);
+                continue;
+            }
             if !m.go(e.time, dt) {
                 lost.push(m.id);
                 continue;

@@ -9,7 +9,8 @@
 //! what people lived through yesterday changes them. The social half of the day
 //! (`Social.daily`, `Mood.daily`) belongs to the social stage (C5.4).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::decide::{self, World};
 use super::outcome::{self, D_ILLNESS, D_STARVED, D_THIRST, D_WOUND, PARTS};
@@ -191,7 +192,7 @@ fn share(r: &mut Run, what: What, kids: bool, t: &mut Tally) {
     if takers.is_empty() {
         return;
     }
-    let mut pool: HashMap<(i64, i32), (f64, f64)> = HashMap::new(); // (wanted, spare)
+    let mut pool: HashMap<(i64, i32), (f64, f64)> = HashMap::default(); // (wanted, spare)
     for &p in &takers {
         pool.entry(key(p)).or_default().0 += MEAL;
     }
@@ -590,7 +591,7 @@ fn shopping(r: &mut Run, shops: &[usize], open: &[bool]) -> Result<f64> {
     } else {
         r.cfg.f_opt("supplies.pantry_days", 7.0)?
     };
-    let mut live_at: HashMap<usize, i32> = HashMap::new();
+    let mut live_at: HashMap<usize, i32> = HashMap::default();
     for p in 0..r.snap.sim.H.n as usize {
         if here(r, p) && r.snap.sim.H.home.data[p] >= 0 {
             *live_at.entry(r.snap.sim.H.home.data[p] as usize).or_insert(0) += 1;
@@ -936,7 +937,7 @@ fn relief(r: &mut Run, g: &mut Generator, w: &mut Option<World>) -> Result<()> {
         if k > 0 {
             let zs: Vec<usize> =
                 g.choice_without_replacement(from.len(), k, true)?.into_iter().map(|j| from[j as usize]).collect();
-            arms::put_down(r, &zs, &HashMap::new(), 0, -1);
+            arms::put_down(r, &zs, &HashMap::default(), 0, -1);
         }
         Ok(k as i64)
     };

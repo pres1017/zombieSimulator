@@ -48,7 +48,8 @@ impl<'a> Walls<'a> {
         }
         if let Some((o, floor)) = self.within(a) {
             let (p, q) = (o.lot.inward(a.0, a.1), o.lot.inward(b.0, b.1));
-            return o.storeys[floor].way(&o.lot, p, q).into_iter().map(|p| o.lot.outward(p)).collect();
+            let way = o.storeys[floor].reach(&o.lot, p, q);
+            return way.map_or(vec![a], |w| w.into_iter().map(|p| o.lot.outward(p)).collect());
         }
         // (from close to a wall, or between two that are close to one another, nearer to them)
         let ways = [OFF + AT, 0.12, 0.03].into_iter().map(|wide| clear_of_walls(self.land, &[a, b], wide));

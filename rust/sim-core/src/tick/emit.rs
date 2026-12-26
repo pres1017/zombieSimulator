@@ -12,7 +12,8 @@ use crate::error::Result;
 use crate::rng::Generator;
 use crate::state::codec::{Dict, Nd};
 use crate::state::generated::Group;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::tick::hash::{HashMap, HashSet};
+use std::collections::BTreeMap;
 
 /// `d[k] = v` on a Python dict: an existing key keeps its place, a new one goes last. With an
 /// index of the keys' positions (kept in step here) the lookup is O(1).

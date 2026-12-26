@@ -85,7 +85,7 @@ def check_rules(py, rs):
     for k in RULES:
         assert xs.shared(a[k]) == xs.shared(b[k]), k
     own = json.loads(b["config_after"])["infection"]
-    assert (own["bite_infect_prob"], own["scratch_carries"]) == (1.0, 0.25)
+    assert (own["bite_infect_prob"], own["scratch_carries"], own["first_cases"]) == (1.0, 0.25, 1.0)
 
 
 def check_world_columns(py, rs):

@@ -14,7 +14,8 @@
 //! It ends with the all-clear (`needs::all_clear`), whose patrols take over, or when the state
 //! outside starts to come apart and wants its soldiers back.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::BTreeMap;
 
 use super::encounter::lived;
 use super::social::f1;
@@ -146,7 +147,7 @@ fn sweep(r: &mut Run, g: &mut Generator, size: f64, out: usize) -> Result<Option
                 let town = i64::from(recovery::nearest_town(&r.snap.sim, f1(&z.x, k), f1(&z.y, k)));
                 by_town.entry(town).or_default()[n] += 1;
             }
-            arms::put_down(r, &zs, &HashMap::new(), 0, -1);
+            arms::put_down(r, &zs, &HashMap::default(), 0, -1);
             done[n] = k as i64;
         }
     }

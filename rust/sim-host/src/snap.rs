@@ -102,6 +102,9 @@ pub struct Snap {
     pub marks: Marks,
     /// The fights of the tick that ended with this, blow by blow. None in a run that was just opened.
     pub clashes: Arc<Vec<Clash>>,
+    /// The undead whom a noise of those fights turned within the tick, by number, and the share of the tick
+    /// at which each set off.
+    pub startled: Vec<(u32, f32)>,
 }
 
 impl Snap {
@@ -253,6 +256,9 @@ impl Eyes {
         if !(run.clashes().is_empty() && self.now.clashes.is_empty()) {
             self.now.clashes = Arc::new(run.clashes().to_vec());
         }
+        self.now.startled.clear();
+        self.now.startled.extend_from_slice(run.startled());
+        self.now.startled.sort_unstable_by_key(|z| z.0);
         u
     }
 
@@ -306,6 +312,7 @@ impl Eyes {
         c.towns.clone_from(&n.towns);
         c.marks.clone_from(&n.marks);
         c.clashes.clone_from(&n.clashes);
+        c.startled.clone_from(&n.startled);
         c
     }
 }

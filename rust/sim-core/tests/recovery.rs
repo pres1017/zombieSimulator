@@ -214,14 +214,14 @@ fn home_when_it_is_safe() {
     assert!(w.never_home && !w.cast.homeless.iter().any(|&p| hears(p)), "nobody goes in at a broken door");
     let s = r.sim();
     assert!(s.b_breached.data[w.homeless_home]);
-    let base = s.recovery.base.as_ref().unwrap();
-    assert!(
-        w.cast.homeless.iter().any(|&p| recovery::life(s, p) == ORDINARY && base.data[p] >= 0),
-        "they live ordinary days from the house they are at"
-    );
-    // (whoever was late to hear of it is home two days on)
+    // (whoever was late to hear of it is home two days on, or has settled where they are)
     let mut r = load(&w.end, &w.native);
     r.run_ticks(2 * DAY, "day").unwrap();
+    let base = r.sim().recovery.base.as_ref().unwrap();
+    assert!(
+        w.cast.homeless.iter().any(|&p| recovery::life(r.sim(), p) == ORDINARY && base.data[p] >= 0),
+        "they live ordinary days from the house they are at"
+    );
     let h = &r.sim().H;
     for &p in &w.cast.displaced {
         assert!(h.b.data[p] == h.home.data[p] || recovery::life(r.sim(), p) == ORDINARY, "{p} is at {}", h.b.data[p]);
@@ -578,4 +578,35 @@ fn a_car_at_home_is_not_missing() {
         }
     }
     assert!(seen > 0, "nobody went for a car");
+}
+
+/// Hurt and at a stranger's house: they go home as anybody else does, and heal there, instead of
+/// living on as if the dead were at the door.
+#[test]
+fn the_hurt_go_home_too() {
+    let (mut s, native, _) = aftermath(&[]);
+    let h = &s.sim.H;
+    let whole = |m: &[i64]| {
+        m.len() == 2
+            && m.iter().map(|&q| q as usize).all(|q| {
+                let fit = h.alive.data[q] && h.mobile.data[q] && !h.dependent.data[q] && !h.patient.data[q];
+                fit && (25..60).contains(&h.age.data[q]) && h.b.data[q] == h.home.data[q]
+            })
+    };
+    let two: Vec<Vec<i64>> = h.hh_members.iter().filter(|m| whole(m)).take(12).cloned().collect();
+    // (each at the next one's neighbours)
+    let hurt: Vec<usize> = two[..6].iter().map(|m| m[0] as usize).collect();
+    let at: Vec<usize> = two[6..].iter().map(|m| h.home.data[m[0] as usize] as usize).collect();
+    for (&p, &b) in hurt.iter().zip(&at) {
+        put_in(&mut s, p, b);
+        s.sim.H.injury.data[p] = 4.0;
+        s.sim.H.wound_inf.data[p] = true;
+    }
+    let mut r = attached(s, &native);
+    r.run_ticks(6 * DAY, "day").unwrap();
+    let h = &r.sim().H;
+    // (one or two leave the county before they hear that it is over: mode 3)
+    let here: Vec<usize> = hurt.into_iter().filter(|&p| h.mode.data[p] != 3).collect();
+    let home = here.iter().filter(|&&p| h.b.data[p] == h.home.data[p]).count();
+    assert!(here.len() >= 4 && home + 1 >= here.len(), "{home} of the {} still here are at home", here.len());
 }

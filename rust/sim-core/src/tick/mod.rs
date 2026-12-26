@@ -23,9 +23,12 @@ mod enclave;
 mod encounter;
 mod errands;
 mod evacuation;
+mod exits;
 pub mod field;
 mod gunfight;
+pub(crate) mod hash;
 mod hordes;
+mod mind;
 mod moans;
 mod mood;
 mod needs;
@@ -55,7 +58,8 @@ mod world;
 
 pub use encounter::{lived, practice};
 
-use std::collections::{BTreeMap, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
@@ -144,6 +148,8 @@ pub struct Run {
     /// (as Python rebuilds them on restore); indexes, not state
     pub(crate) b_tree: Option<crate::geo::kdtree::KdTree>,
     pub(crate) walls_tree: Option<crate::geo::kdtree::KdTree>,
+    /// The large buildings, by number (made with it).
+    pub(crate) walls_large: Vec<usize>,
     /// family contacts per person from `sim.ties` (an index, rebuilt on first use; not state)
     pub(crate) kin_ix: Option<perceive::KinIndex>,
     /// the start's weekly plans (the companion file), once attached and checked
@@ -157,8 +163,18 @@ pub struct Run {
     /// while a raid is sent out or a leader is brought down: a change of leader isn't news of its
     /// own (`social._quiet_leaders`); scratch, not state
     pub(crate) hush_leaders: bool,
+    /// those crossing the county line together right now: none of them takes over from another;
+    /// scratch, not state
+    pub(crate) leaving: Vec<usize>,
     /// the fights of the tick, blow by blow, for whoever draws them; not state
     pub(crate) book: blows::Book,
+    /// the undead that walked in this tick's undead stage, and those that turned to its shots, with
+    /// the share of the tick gone by when they set off; not state
+    pub(crate) moved: crate::tick::hash::HashSet<usize>,
+    pub(crate) startled: Vec<(u32, f32)>,
+    /// the undead that have fought in this tick: with how many, one after the other, and whom they last
+    /// got hold of; not state
+    pub(crate) fought: HashMap<usize, (u8, Option<usize>)>,
     /// where each person's row is in `social.trust.rows`, and each pair's in `social._drops`
     /// (indexes, not state: both are only ever appended to)
     pub(crate) trust_ix: HashMap<i64, usize>,
@@ -222,7 +238,7 @@ impl Run {
     pub fn new(snap: Snapshot) -> Result<Run> {
         let cfg = CfgView::parse(&snap.sim.cfg.0)?;
         let w = &snap.sim.world;
-        let mut edge_of = HashMap::new();
+        let mut edge_of = HashMap::default();
         for e in 0..w.e_u.data.len() {
             edge_of.insert((w.e_u.data[e], w.e_v.data[e]), e as i64);
         }
@@ -266,16 +282,21 @@ impl Run {
             joined_ix: None,
             b_tree: None,
             walls_tree: None,
+            walls_large: vec![],
             kin_ix: None,
             plans: None,
             road_ix: None,
             nav: None,
-            departed_from: HashMap::new(),
+            departed_from: HashMap::default(),
             hush_leaders: false,
+            leaving: vec![],
             book: blows::Book::default(),
-            trust_ix: HashMap::new(),
-            drops_ix: HashMap::new(),
-            layouts: HashMap::new(),
+            moved: Default::default(),
+            startled: vec![],
+            fought: Default::default(),
+            trust_ix: HashMap::default(),
+            drops_ix: HashMap::default(),
+            layouts: HashMap::default(),
             town_of: vec![],
             recorder: None,
         })
@@ -302,6 +323,12 @@ impl Run {
 
     pub fn sim(&self) -> &Sim {
         &self.snap.sim
+    }
+
+    /// The undead that stood still when a noise of the last tick's fights turned them within the tick, and
+    /// the share of it at which each set off.
+    pub fn startled(&self) -> &[(u32, f32)] {
+        &self.startled
     }
 
     /// Between two ticks: the only time a run can be saved.

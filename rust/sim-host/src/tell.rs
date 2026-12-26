@@ -178,6 +178,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "bitten_outside" => format!("{a} is bitten on the journey beyond {}.", s.s("exit")),
 
         // the undead
+        "bitten" if e.t == 0 => format!("{a} was bitten earlier today, and thinks nothing of it."),
         "bitten" => format!("{a} is bitten by {}{}.", s.biter(), s.at()),
         // (that it carries nothing nobody knows yet)
         "bite_clean" if !all => format!("{a} is bitten by {}{}.", s.biter(), s.at()),

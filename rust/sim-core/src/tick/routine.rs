@@ -90,7 +90,7 @@ pub struct Plans {
     pub(crate) vouched: bool,
     /// the children each adult is ever a backup carer for, in either schedule (whether the
     /// link holds at a tick is the plan's to say)
-    backup_of: std::collections::HashMap<u32, Vec<u32>>,
+    backup_of: crate::tick::hash::HashMap<u32, Vec<u32>>,
     /// (start minute, child) of every household or backup care link, in either schedule: a
     /// child's carer can only change when one of these begins (or their exception ends)
     handoffs: Vec<(u32, u32)>,
@@ -184,7 +184,7 @@ impl Plans {
         let (pop, week, cast, native, tickzero_sha256) = crate::start::file::decode_from(header, src)?;
         let licensed = cast.residents.iter().map(|r| r.licensed).collect();
         drop(cast);
-        let mut backup_of: std::collections::HashMap<u32, Vec<u32>> = Default::default();
+        let mut backup_of: crate::tick::hash::HashMap<u32, Vec<u32>> = Default::default();
         for l in week.care.iter().chain(native.ordinary.care.iter()) {
             if l.kind == CareKind::Backup {
                 backup_of.entry(l.carer).or_default().push(l.child);
@@ -382,19 +382,19 @@ struct Ctx<'a> {
     /// vehicles a pending traveler has (H.rode of everyone on a routine trip)
     taken: BTreeSet<i32>,
     /// vehicles parked per building, for households
-    parked: std::collections::HashMap<i32, Vec<usize>>,
+    parked: crate::tick::hash::HashMap<i32, Vec<usize>>,
     /// people whose failed trip was already logged this tick
     logged: BTreeSet<usize>,
     /// children whose plan moves them this tick (they leave with an adult, or wait)
     leaving: BTreeSet<usize>,
     /// riders per vehicle on routine trips (the driver included)
-    seats_used: std::collections::HashMap<i32, usize>,
+    seats_used: crate::tick::hash::HashMap<i32, usize>,
     /// who was inside each building when the stage began, and who arrived in it since: whoever
     /// is still there (`loc_of`) is present. Supervision is checked over everyone present, of
     /// any household
     in_start: Vec<u32>,
     in_people: Vec<u32>,
-    arrived: std::collections::HashMap<i32, Vec<usize>>,
+    arrived: crate::tick::hash::HashMap<i32, Vec<usize>>,
     /// per building, how many adults and children who need supervision are present now (kept
     /// as people leave and arrive): most leaving adults leave another adult behind, and need
     /// no scan of the building
@@ -403,7 +403,7 @@ struct Ctx<'a> {
     /// those who live ordinary days again after the outbreak, and what is open to them
     back: Option<recovery::Back>,
     /// per household, its cars that stand somewhere (parked or left by the road)
-    left: std::collections::HashMap<i32, Vec<usize>>,
+    left: crate::tick::hash::HashMap<i32, Vec<usize>>,
     /// a trip for something the outbreak left behind: farther than anyone walks to work
     going_for: Option<For>,
 }
@@ -567,9 +567,9 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
     let n = r.snap.sim.H.n as usize;
     {
         let h = &r.snap.sim.H;
-        let a = &r.snap.sim.actions;
         for p in 0..n {
-            if h.alive.data[p] && h.rode.data[p] >= 0 && h.moving.data[p] && a.commute.data[p] {
+            // (also somebody who is fleeing in it, not only those on their daily round)
+            if h.alive.data[p] && h.rode.data[p] >= 0 && h.moving.data[p] {
                 c.taken.insert(h.rode.data[p]);
                 *c.seats_used.entry(h.rode.data[p]).or_insert(0) += 1;
             }
@@ -691,13 +691,14 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
 }
 
 /// The outbreak left children where it found them: at school, at a sitter's, with whoever took
-/// them in. Someone of the household whose own days are ordinary again goes for them, by day, on
+/// them in. And on any afternoon a pickup can fall through: whoever was to go was on the road, or
+/// had a baby asleep at home. Someone of the household whose own days are ordinary again goes for them, by day, on
 /// the hour; the way back is a routine trip with a child like any other. They go where the child
 /// would be (a school, a centre, a clinic), or to a stranger's house if they could have been told
 /// over the phone. Someone alone with little ones takes them along.
 fn bring_home(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Result<()> {
     let m = c.m1 % crate::pop::sched::DAY;
-    if c.back.is_none() || !(8..20).contains(&(m / 60)) || f64::from(m % 60) >= r.snap.sim.dt_min {
+    if !(8..20).contains(&(m / 60)) || f64::from(m % 60) >= r.snap.sim.dt_min {
         return Ok(());
     }
     let phones = super::perceive::phones_ok(r);
@@ -705,7 +706,7 @@ fn bring_home(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Res
     for k in 0..r.snap.sim.H.n as usize {
         let h = &r.snap.sim.H;
         let theirs = h.age.data[k] < CHILD || h.dependent.data[k];
-        if !theirs || !h.aware.data[k] || !routine_person(r, k) || r.snap.sim.actions.tow.data[k] >= 0 {
+        if !theirs || !routine_person(r, k) || r.snap.sim.actions.tow.data[k] >= 0 {
             continue;
         }
         let (Some(Loc::In(b)), Loc::In(want)) = (loc_of(r, k), c.want(k, c.tick)) else { continue };
@@ -765,8 +766,10 @@ const FETCH_HOURS: [u32; 3] = [9, 13, 17];
 const CHILD: i16 = 16;
 /// How far a grown person walks to be home again, or for a child who isn't.
 const HOMEWARD_M: f64 = 20_000.0;
-/// How far they walk for it.
-const FETCH_M: f64 = 8000.0;
+/// How far they walk for it, and for a child, and home on an ordinary day.
+pub const FETCH_M: f64 = 8000.0;
+/// Farther than this nobody sets out on foot with others by night, once they know what may be out there.
+const BY_DAY_M: f64 = 1000.0;
 /// This far from home nobody takes the car, once the outbreak is behind them.
 const STROLL_M: f64 = 400.0;
 /// A car this near the building they are at is one they can get to.
@@ -1487,12 +1490,13 @@ fn set_off(
         far = far.max(reach(r, c, k, here, to).map_or(f64::INFINITY, |x| x.0));
     }
     // home from wherever the outbreak left them is worth a longer walk than work is
-    let homeward = want == Loc::In(c.pl.pop.people[a].home) && r.snap.sim.H.aware.data[a];
+    let homeward = want == Loc::In(c.pl.pop.people[a].home);
     let farthest = match (c.going_for, homeward) {
-        (_, true) => HOMEWARD_M,
+        (_, true) if r.snap.sim.H.aware.data[a] => HOMEWARD_M,
         // (there and back in a day)
-        (Some(For::Child), _) if c.m1 % crate::pop::sched::DAY < 14 * 60 => HOMEWARD_M,
-        (Some(_), _) => FETCH_M,
+        (Some(For::Child), _) if c.back.is_some() && c.m1 % crate::pop::sched::DAY < 14 * 60 => HOMEWARD_M,
+        // (without a car on an ordinary day: a long walk home, but nobody spends the night at work)
+        (Some(_), _) | (_, true) => FETCH_M,
         _ => WALK_MAX_M,
     };
     let need = 1 + others.len();
@@ -1558,6 +1562,13 @@ fn set_off(
             );
         }
         return Ok(Trip::Stays);
+    }
+    // whoever would walk far with children after an outbreak waits for the morning
+    let hour = c.m1 % crate::pop::sched::DAY / 60;
+    if car.is_none() && lift.is_none() && !others.is_empty() && far > BY_DAY_M && !(5..19).contains(&hour) {
+        if let (Loc::In(_), true) = (here, r.snap.sim.H.aware.data[a]) {
+            return Ok(Trip::Stays);
+        }
     }
     let (speed, vehicle) = match (car, lift) {
         (Some(k), _) => {

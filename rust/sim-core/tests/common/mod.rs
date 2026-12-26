@@ -425,3 +425,17 @@ pub fn go_on(r: &mut Run, native: &[u8], n: i64, stop: impl Fn(&Run) -> bool) ->
     }
     reps
 }
+
+pub fn group(gid: i64, leader: usize, b: usize) -> sim_core::state::generated::Group {
+    let (mut s, native) = start_with(&["mood.break_prob_per_hour=0"]);
+    // (any group as the engine makes one, to fill in)
+    let ppl = strangers(&s, 0, 16);
+    let at = stronghold(&mut s, 0);
+    shelter(&mut s, at, &ppl, 400.0);
+    tick_to(&mut s, 3 * 288);
+    let mut r = attached(s, &native);
+    r.social_daily_alone().unwrap();
+    let mut g = enclave_at(&r, at);
+    (g.gid, g.kind, g.leader, g.base_b, g.name) = (gid, "family".into(), leader as i64, b as i64, String::new());
+    g
+}

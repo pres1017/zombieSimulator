@@ -20,7 +20,7 @@
 //!
 //! Draws come from `sim.rng` in this stage's own order (native determinism, not Python's order).
 
-use std::collections::HashMap;
+use crate::tick::hash::HashMap;
 
 use super::emit::{self, Src};
 use super::{field, recovery, Run};
@@ -237,8 +237,8 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
     // the dead inside as they are now, by (building, floor) and by building: the undead stage's
     // recount (`z_in_b`) was taken before this tick's entries, so a newcomer downstairs would
     // otherwise hide one already upstairs (C4a review)
-    let mut zf: HashMap<(i32, i8), i32> = HashMap::new();
-    let mut zb: HashMap<i32, i32> = HashMap::new();
+    let mut zf: HashMap<(i32, i8), i32> = HashMap::default();
+    let mut zb: HashMap<i32, i32> = HashMap::default();
     {
         let z = &r.snap.sim.Z;
         for k in 0..z.n as usize {
@@ -450,7 +450,7 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
         let h = &s.H;
         let ah = s.aware_how.as_ref().unwrap();
         // per (building, floor): the first teller, and the first who has the official word
-        let mut tellers: HashMap<(i32, i8), Tellers> = HashMap::new();
+        let mut tellers: HashMap<(i32, i8), Tellers> = HashMap::default();
         for i in 0..n {
             let inside = alive_v[i] && h.b.data[i] >= 0 && h.mode.data[i] == M_INSIDE;
             if !inside || !h.aware.data[i] || h.asleep.data[i] || (alert < 0 && !firsthand(ah.data[i])) {
@@ -502,6 +502,7 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
     }
     // fear, the reaction to rising threat, the day's tally
     {
+        let found = super::mind::Found::new(r);
         let s = &mut r.snap.sim;
         let h = &mut s.H;
         for i in 0..n {
@@ -523,7 +524,12 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
             {
                 rising = false;
             }
-            if rising {
+            // (nor does anybody go on as before with one of them on their floor)
+            let sits_by = same[i] > 0 && awake && h.aware.data[i];
+            // (nor stays in hiding once it has found them)
+            let act = h.action.data[i];
+            let given_away = awake && super::decide::GOES_TO_GROUND.contains(&act) && found.has(h, i);
+            if rising || given_away || sits_by && [A_STAY, A_FOLLOW, A_FORTIFY].contains(&act) {
                 h.decide_now.data[i] = true;
             }
         }
@@ -606,7 +612,7 @@ fn know_tick(r: &mut Run, g: &mut Generator) -> Result<()> {
     // talk: someone awake on the same floor who knows more, a step at a time
     {
         let s = &mut r.snap.sim;
-        let mut fmax: HashMap<(i32, i8), i8> = HashMap::new();
+        let mut fmax: HashMap<(i32, i8), i8> = HashMap::default();
         for i in 0..n {
             if awake[i] && s.H.b.data[i] >= 0 && s.H.mode.data[i] == M_INSIDE {
                 let e = fmax.entry((s.H.b.data[i], s.H.floor.data[i])).or_insert(0);

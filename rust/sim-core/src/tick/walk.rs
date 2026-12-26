@@ -16,7 +16,7 @@
 //! treatment, raids, an enclave's gate), and a leader leaving slow followers behind
 //! (`_slowest`). Car trips (`rode` set) wait for the traffic stage (C4e.2).
 
-use std::collections::HashMap;
+use crate::tick::hash::HashMap;
 
 use super::decide::{self, ftf, World};
 
@@ -75,6 +75,14 @@ pub(super) fn nav(r: &mut Run) -> Result<&mut Nav> {
         nv.blocked_version = version;
     }
     Ok(r.nav.as_mut().unwrap())
+}
+
+/// The place on the road that is nearest to somewhere.
+pub(super) fn road_near(r: &mut Run, x: f64, y: f64) -> Result<(f64, f64)> {
+    nav(r)?;
+    let (nv, w) = (r.nav.as_ref().unwrap(), &r.snap.sim.world);
+    let p = nv.road.nearest(&w.node_x.data, &w.node_y.data, &w.e_u.data, &w.e_v.data, x, y)?;
+    Ok((p.1, p.2))
 }
 
 /// What the walk stage did, for the stage report.
@@ -212,7 +220,7 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
             })
         })
         .collect();
-    let mut held: std::collections::HashSet<usize> = walk.iter().zip(&held).filter(|x| *x.1).map(|x| *x.0).collect();
+    let mut held: crate::tick::hash::HashSet<usize> = walk.iter().zip(&held).filter(|x| *x.1).map(|x| *x.0).collect();
     let mut remaining: Vec<f64> = walk
         .iter()
         .map(|&p| {
@@ -331,9 +339,11 @@ fn plan(r: &mut Run, w: &mut World, p: usize, t: &mut Tally) -> Result<bool> {
     };
     // leaving the island: the first leg is by boat, from here (none at the dock, no trip)
     if boat_idx == 0 && !take_boat(r, w, p, t) {
+        // (nothing to do but wait for one: they think again in six hours, not every five minutes)
         let s = &mut r.snap.sim;
         s.H.moving.data[p] = false;
-        s.H.decide_now.data[p] = true;
+        s.H.decide_now.data[p] = false;
+        s.H.next_decide.data[p] = (s.tick + s.ticks_per_day / 4) as i32;
         return Ok(false);
     }
     let s = &mut r.snap.sim;
@@ -698,7 +708,9 @@ fn take_boat(r: &mut Run, w: &mut World, p: usize, t: &mut Tally) -> bool {
     let (x, y) = (ftf(s.H.x.data[p]), ftf(s.H.y.data[p]));
     let at_island = (x - lk.island_x.unwrap_or(-1e9)).hypot(y - lk.island_y.unwrap_or(-1e9)) < 300.0;
     let (src, dst) = if at_island { (isl, marina) } else { (marina, isl) };
-    if src < 0 || s.world.b.boats.data[src as usize] <= 0 {
+    // (once the county has its all-clear, somebody comes over for those who are stranded)
+    let fetched = at_island && s.recovery.on_tick >= 0;
+    if src < 0 || (s.world.b.boats.data[src as usize] <= 0 && !fetched) {
         r.log(Ev::new("no_boat").i("a", p as i64).i("bld", src));
         // don't come back for a boat that isn't there
         if dst >= 0 {
@@ -708,7 +720,8 @@ fn take_boat(r: &mut Run, w: &mut World, p: usize, t: &mut Tally) -> bool {
         return false;
     }
     let s = &mut r.snap.sim;
-    s.world.b.boats.data[src as usize] -= 1;
+    let b = &mut s.world.b.boats.data[src as usize];
+    *b = (*b - 1).max(0);
     if dst >= 0 {
         s.world.b.boats.data[dst as usize] += 1;
     }
@@ -936,7 +949,8 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
         let theirs =
             |q: usize| h.hh.data[q] == h.hh.data[p] || (h.group.data[p] >= 0 && h.group.data[q] == h.group.data[p]);
         let fam = people_in(r, w, b).into_iter().any(theirs);
-        if !fam {
+        // (nor is their own home ever too full of strangers for them)
+        if !fam && b != h.home.data[p] {
             r.log(Ev::new("no_room").i("a", p as i64).i("bld", i64::from(b)));
             w.shut(r, p as i64, i64::from(b), FOR_GOOD);
             t.no_room += 1;
@@ -1040,6 +1054,16 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
         let h = &mut r.snap.sim.H;
         h.target_b.data[p] = -1;
         h.decide_now.data[p] = true;
+        // looking for one of theirs who isn't here either: they wait a while, longer the longer they
+        // have looked, before they try the other place again
+        if h.action.data[p] == decide::A_REUNITE && decide::family_apart(r, p).0 {
+            let s = &mut r.snap.sim;
+            let looked = s.tick - i64::from(s.H.action_tick.data[p]);
+            s.H.decide_now.data[p] = false;
+            // (never long once the all-clear is out: they'll want to go home)
+            let (hour, calm) = (s.ticks_per_day / 24, s.recovery.on_tick >= 0);
+            s.H.next_decide.data[p] = (s.tick + looked.clamp(hour, if calm { hour } else { 12 * hour })) as i32;
+        }
     }
     if r.snap.sim.actions.lock_on_arrival.data[p] && r.snap.sim.H.infected.data[p] {
         let gid = r.snap.sim.H.group.data[p];
@@ -1183,7 +1207,10 @@ pub(super) fn escape(r: &mut Run, w: &mut World, p: usize, name: &str, party: &[
         s.actions.tow.data[p] = -1;
     }
     if r.snap.sim.H.group.data[p] >= 0 {
-        decide::leave_group(r, w, p, true, "")?;
+        r.leaving = party.to_vec();
+        let left = decide::leave_group(r, w, p, true, "");
+        r.leaving.clear();
+        left?;
     }
     super::undead::counter_add(r, "escaped", 1);
     let h = &r.snap.sim.H;
@@ -1345,7 +1372,7 @@ fn look_ahead(r: &mut Run, w: &mut World, t: &mut Tally) -> Result<()> {
         return Ok(());
     }
     // the dead by 100 m cell, for counting those around a door
-    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
     {
         let z = &r.snap.sim.Z;
         for k in 0..z.n as usize {

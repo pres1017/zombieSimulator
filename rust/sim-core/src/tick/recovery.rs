@@ -27,7 +27,8 @@
 //! The people are gone through once a day, communities and arrivals once an hour; every tick, only
 //! whether anyone who has come back is in danger.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::decide::{self, World, A_STAY, RESIDENTIAL};
 use super::routine::{Loc, Plans};
@@ -377,8 +378,12 @@ fn morning(r: &mut Run, w: &mut Option<World>, g: &mut Generator) -> Result<()> 
             continue;
         }
         if !well(&r.snap.sim, p) {
-            // looked after first (`decide`: the clinic, water, food); no setback
-            next[p] = now.min(EASING);
+            // looked after first (`decide`: the clinic, water, food); no setback. A wound is no
+            // reason to go on living as if the dead were at the door: home is where it heals
+            let h = &r.snap.sim.H;
+            let fed = h.hunger.data[p] <= 2.0 && h.thirst.data[p] <= 1.0 && !h.knows_bitten.data[p];
+            let hurt = fed && can_be_moved(&r.snap.sim, p) && quiet_about(r, p);
+            next[p] = if hurt { EASING } else { now.min(EASING) };
             continue;
         }
         if !quiet_about(r, p) {

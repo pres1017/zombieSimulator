@@ -18,7 +18,8 @@
 //! Leaving a building with the dead inside or pressing at the doors is a fight on the way out
 //! (`encounter::exit_building`, `decide.door_*` counters): whoever comes through goes on.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::recovery;
 use super::Ev;
@@ -306,6 +307,8 @@ struct Ctx {
 pub(crate) struct World {
     /// the dead inside, now, by (building, floor) and by building
     pub(super) zf: HashMap<(i32, i8), i64>,
+    /// who has been found, and gains nothing by hiding
+    found: super::mind::Found,
     /// `H.known` (places each resident has heard of) by person: an index into the saved dict
     pub(super) known_ix: HashMap<i64, usize>,
     pub(super) base_known: HashMap<i64, BTreeSet<i64>>,
@@ -399,7 +402,7 @@ pub(super) fn town_at(r: &Run, x: f64, y: f64) -> i64 {
 impl World {
     pub(super) fn new(r: &Run) -> Result<Self> {
         let s = &r.snap.sim;
-        let mut zf = HashMap::new();
+        let mut zf = HashMap::default();
         for k in 0..s.Z.n as usize {
             if s.Z.alive.data[k] && s.Z.b.data[k] >= 0 && s.Z.state.data[k] == Z_INSIDE {
                 *zf.entry((s.Z.b.data[k], s.Z.floor.data[k])).or_insert(0) += 1;
@@ -411,7 +414,7 @@ impl World {
         let dmap = |d: &crate::state::codec::Dict<i64, crate::state::codec::Dict<i64, i64>>| {
             d.0.iter().map(|(k, v)| (*k, v.0.iter().copied().collect::<BTreeMap<i64, i64>>())).collect()
         };
-        let mut parked: HashMap<i32, Vec<usize>> = HashMap::new();
+        let mut parked: HashMap<i32, Vec<usize>> = HashMap::default();
         // `traffic.parked_at`, in the order vehicles were parked there (by vehicle id for a fresh
         // start, as Python builds it)
         for (b, vs) in &s.V.parked_at.0 {
@@ -434,10 +437,11 @@ impl World {
         let farms = (0..nb).filter(|&b| s.world.b.r#type.data[b] == B_FARMHOUSE).collect();
         Ok(World {
             zf,
+            found: super::mind::Found::new(r),
             known_ix: s.H.known.0.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect(),
             base_known,
             safe_places,
-            shun: HashMap::new(),
+            shun: HashMap::default(),
             shun_ix: s._shun.0.iter().enumerate().map(|(k, x)| (x.0, k)).collect(),
             dry: dmap(&s._dry),
             parked,
@@ -451,7 +455,7 @@ impl World {
             rule_on: r.cfg.get("rule.enabled").and_then(serde_json::Value::as_bool).unwrap_or(false),
             roads: None,
             towed: {
-                let mut m: HashMap<usize, Vec<usize>> = HashMap::new();
+                let mut m: HashMap<usize, Vec<usize>> = HashMap::default();
                 for (f, &l) in s.actions.tow.data.iter().enumerate() {
                     if l >= 0 {
                         m.entry(l as usize).or_default().push(f);
@@ -463,7 +467,7 @@ impl World {
             trust_ix: s.social.trust.rows.0.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect(),
             gix: s.social.groups.0.iter().enumerate().map(|(k, (g, _))| (*g, k)).collect(),
             in_b: {
-                let mut m: HashMap<i32, Vec<usize>> = HashMap::new();
+                let mut m: HashMap<i32, Vec<usize>> = HashMap::default();
                 for p in 0..h.n as usize {
                     if h.alive.data[p] && h.b.data[p] >= 0 && h.mode.data[p] == M_INSIDE {
                         m.entry(h.b.data[p]).or_default().push(p);
@@ -766,6 +770,14 @@ fn keep_parties_together(r: &mut Run, w: &World, t: &mut Tally) {
             s.H.rode.data[l] = -1;
             t.car_called_off += 1;
         }
+        // (somebody who caught up with them may be one too many for it: then all go on foot, and the leader
+        // thinks again)
+        let v = usize::try_from(s.H.rode.data[l]).ok().filter(|_| lmode == M_WALK);
+        if v.is_some_and(|v| party.len() >= super::routine::seats(s.V.kind.data[v])) {
+            s.H.rode.data[l] = -1;
+            s.H.decide_now.data[l] = true;
+            t.car_called_off += 1;
+        }
         let (lrode, tb, dx, dy) = (s.H.rode.data[l], s.H.target_b.data[l], s.H.dest_x.data[l], s.H.dest_y.data[l]);
         for &f in &party {
             let h = &mut s.H;
@@ -900,6 +912,9 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     let c = context(r, w, i);
     let mut opts = options(r, w, &c, i)?;
     ease_off(r, &c, i, &mut opts);
+    if w.found.has(&r.snap.sim.H, i) {
+        no_hiding(r, i, &mut opts);
+    }
     if c.inside && opts.iter().any(|o| OUTDOOR_MOVES.contains(&o.a)) && kept_here(r, w, i).is_some() {
         // someone with them can't walk and there is no car for them all: nobody moves house. For
         // food or help one of them goes alone, and comes back.
@@ -1023,6 +1038,19 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
         remember(r, w, &c, i, a, tgt)?;
     }
     next_time(r, g, &c, i, a)
+}
+
+/// One of the undead has them already: hiding, freezing and shutting themselves away have failed, and
+/// plans (a doctor, a longer journey) can wait. They get out, or fight for it.
+fn no_hiding(r: &Run, i: usize, opts: &mut Vec<Opt>) {
+    let later = |a: i8| GOES_TO_GROUND.contains(&a) || !(REACTIVE.contains(&a) || a == A_FOLLOW || a == A_STAY);
+    for o in opts.iter_mut().filter(|o| later(o.a)) {
+        o.s *= SITS_BY;
+    }
+    let h = &r.snap.sim.H;
+    if h.age.data[i] >= 13 && !opts.iter().any(|o| o.a == A_FIGHT) {
+        opts.push(Opt { a: A_FIGHT, s: 4.0 * (0.5 + ftf(h.melee.data[i]) / 10.0), req: 0.0, t: Tgt::None });
+    }
 }
 
 /// On the way back to ordinary life, with nothing of the dead about: no more moving on, digging in
@@ -1227,7 +1255,7 @@ fn context(r: &Run, w: &World, i: usize) -> Ctx {
 /// theirs? Family by typed kin ties (an unrelated housemate is not family); apart means not seen
 /// here: not in the same building or car, not in the same group. Where the others are is not
 /// known from this (see `family_meeting_point`).
-fn family_apart(r: &Run, i: usize) -> (bool, bool) {
+pub(super) fn family_apart(r: &Run, i: usize) -> (bool, bool) {
     let h = &r.snap.sim.H;
     let (mut apart, mut child) = (false, false);
     for &m in &h.hh_members[h.hh.data[i] as usize] {
@@ -1332,6 +1360,11 @@ pub(super) fn pick_gun(ty: i8, g: &mut Generator) -> i8 {
     let u = g.random() * cdf[3];
     (cdf.iter().position(|&c| u < c).unwrap_or(3) + 1) as i8
 }
+
+/// What is left of the wish to stay where they are when one of the undead is on their floor.
+const SITS_BY: f64 = 0.1;
+/// What is of no more use once one of the undead has found them.
+pub(super) const GOES_TO_GROUND: [i8; 4] = [A_HIDE, A_FREEZE, A_ISOLATE, A_CONCEAL];
 
 fn danger_now(c: &Ctx) -> bool {
     c.close > 0 || (c.inside && c.z_floor > 0)
@@ -1453,7 +1486,15 @@ fn settle(r: &Run, w: &mut World, c: &Ctx, i: usize, opts: Vec<Opt>, may_wait: b
             if (o.a == A_SCAVENGE && dire) || (o.a == A_REUNITE && c.child_apart) {
                 f = f.max(0.5 / n);
             }
-            if !o.t.lazy() && o.t.b() >= 0 && refused.contains(&i64::from(o.t.b())) {
+            // (where they'd look for their family is settled on setting out: `start`)
+            let to = if o.a == A_REUNITE {
+                family_meeting_point(r, i)
+            } else if o.t.lazy() {
+                -1
+            } else {
+                o.t.b()
+            };
+            if to >= 0 && refused.contains(&i64::from(to)) {
                 f *= 0.1;
             }
             o.s *= f;
@@ -1701,6 +1742,12 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
                 fs *= 0.25; // they ran, and the leader is back where the dead were
             }
         }
+        if c.inside && c.close > 0 && !h.moving.data[l] {
+            // the leader is not getting them out: whoever hides does so with them, and nobody just stands by
+            let hides = h.b.data[l] == c.b && h.floor.data[l] == h.floor.data[i] && h.action.data[l] == A_HIDE;
+            add(A_HIDE, if hides { fs } else { 2.5 }, 0.0, Tgt::None);
+            fs *= SITS_BY;
+        }
         add(A_FOLLOW, fs, 0.0, Tgt::None);
         if age >= 13 {
             add(A_LEAVE_GROUP, (4.5 - tl).max(0.0) * 0.6 * (1.0 + ftf(h.independence.data[i]) / 8.0), 2.5, Tgt::None);
@@ -1836,8 +1883,9 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
         if c.danger >= 3.0 {
             sc *= 0.7;
         }
-        if confused && (c.close > 0 || c.z_floor > 0) {
-            sc *= k_fear; // he's in the room: nobody sits on the sofa
+        if c.close > 0 || c.z_floor > 0 {
+            // one of them is in there with them: nobody sits on the sofa
+            sc *= if confused { k_fear.min(SITS_BY) } else { SITS_BY };
         }
         let q = ftf(s.b_shelter_q.data[bu]);
         if w.shelter_on {
@@ -2865,19 +2913,24 @@ fn set_out(r: &mut Run, i: usize, party: &[usize], dest_b: i32, tx: f64, ty: f64
     }
 }
 
-/// `f` goes where `leader` goes from now on; a leader who was following `f`, straight or through
-/// others, no longer does.
-pub(super) fn lead(r: &mut Run, leader: usize, f: usize) {
+/// `f` goes where `leader` goes from now on, and whoever followed `f` with them; a leader who was following
+/// `f`, straight or through others, no longer does. (Everyone on the way together follows the same one.)
+pub(super) fn lead(r: &mut Run, w: &mut World, leader: usize, f: usize) {
+    let theirs = towed_by(r, w, f);
     let tow = &mut r.snap.sim.actions.tow.data;
     // (nobody is led in a circle, so the way up from the leader ends)
-    let mut q = leader;
-    while q != f && tow[q] >= 0 {
-        q = tow[q] as usize;
+    let mut top = leader;
+    while top != f && tow[top] >= 0 {
+        top = tow[top] as usize;
     }
-    if q == f {
+    if top == f {
         tow[leader] = -1;
+        top = leader;
     }
-    tow[f] = leader as i32;
+    for q in std::iter::once(f).chain(theirs).filter(|&q| q != top) {
+        tow[q] = top as i32;
+        w.towed.entry(top).or_default().push(q);
+    }
 }
 
 /// `Sim.nearest_shelter`
@@ -3212,8 +3265,7 @@ fn catch_up(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tal
     match whereabouts(r, w, i) {
         Some(Whereabouts::Beside(l)) => {
             let led = r.snap.sim.actions.tow.data[l] >= 0;
-            lead(r, l, i);
-            w.towed.entry(l).or_default().push(i);
+            lead(r, w, l, i);
             let s = &mut r.snap.sim;
             s.H.moving.data[i] = true;
             s.H.path.0.retain(|(k, _)| *k != i as i64);
@@ -3646,8 +3698,14 @@ fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) 
     let members = r.snap.sim.social.groups.0[k].1.members.clone();
     let old = r.snap.sim.social.groups.0[k].1.leader;
     let h = &r.snap.sim.H;
-    let alive: Vec<usize> =
+    let mut alive: Vec<usize> =
         members.iter().map(|&m| m as usize).filter(|&m| h.alive.data[m] && !h.dependent.data[m]).collect();
+    // (whoever stays leads those who stay; if all of them go, who comes first is not news)
+    let stays = |m: &usize| !r.leaving.contains(m);
+    let all_go = !alive.iter().any(stays);
+    if !all_go {
+        alive.retain(stays);
+    }
     if alive.is_empty() {
         for &m in &members {
             r.snap.sim.H.group.data[m as usize] = -1;
@@ -3671,7 +3729,7 @@ fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) 
             - youth(h.age.data[m]);
         scores.push((m, sc));
     }
-    let hush = r.hush_leaders;
+    let hush = r.hush_leaders || all_go;
     let mut new = first_max(&scores);
     let mut said = false;
     if let Some(g) = g {
@@ -4194,7 +4252,7 @@ fn abandon(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tall
             h.group.data[f] >= 0 && h.group.data[f] == h.group.data[i]
         };
         if same {
-            lead(r, i, f);
+            lead(r, w, i, f);
         } else {
             r.snap.sim.H.decide_now.data[f] = true;
         }
@@ -4203,7 +4261,7 @@ fn abandon(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tall
     if dest >= 0 {
         walk_to(r, i, dest)?;
         for &f in &followers {
-            if r.snap.sim.actions.tow.data[f] == i as i32 {
+            if r.snap.sim.actions.tow.data[f] >= 0 {
                 r.snap.sim.H.mode.data[f] = M_WALK;
                 r.snap.sim.H.moving.data[f] = true;
             }
