@@ -38,6 +38,9 @@ pub const FLOATS: usize = 20;
 pub const LIGHT: usize = 12;
 /// From this close (pixels to the meter) people are people, and not dots.
 pub const FIGURES_FROM: f32 = 2.2;
+/// Up to here there are still dots with them, and marks of those who were lost with what is on the ground.
+const DOTS_TO: f32 = 3.2;
+const LOSSES_TO: f32 = 0.6;
 /// Up to this close it is the county that is looked at: the undead wherever they are, and homes.
 pub const COUNTY_TO: f32 = 0.10;
 const WALK: f32 = 700.0;
@@ -853,8 +856,11 @@ impl Live {
                 self.went_in.clear();
                 self.inside.news(&now);
             }
-            if e.ppm < super::scars::SHOWN_FROM {
-                self.losses(&now, e);
+            // (until what it left on the ground is there to be seen)
+            let waits = self.scars.as_ref().is_some_and(|s| s.drawn.waiting > 0);
+            let gone = part(e.ppm, super::scars::SHOWN_FROM, LOSSES_TO);
+            if gone < 1.0 {
+                self.losses(&now, e, if waits { 0.0 } else { gone });
             }
             // (after they have all been told where they are now)
             if !fresh {
@@ -926,28 +932,31 @@ impl Live {
             .enumerate()
             .filter(|(_, h)| h[1] > 0 && h[0] & (house::POWER | house::GENERATOR) != 0 && h[0] & DARK == 0);
         let n = now.houses.len() / 4;
+        // (they come by degrees as one goes farther off: nobody indoors is shown from nearer by)
+        let gone = part(e.ppm, 0.75 * COUNTY_TO, COUNTY_TO) * 0.98;
         for (b, _) in homes {
             let h = &self.map.houses[b];
             if dice(b as u32, 62) * (n as f32) < 3000.0 && e.sees(h.x, h.y, 0.0) {
-                Live::put(&mut self.figures, (h.x, h.y), 0.0, 1.0, [0.0; 4], [-1.0, 3.0, 0.0, 0.0]);
+                Live::put(&mut self.figures, (h.x, h.y), 0.0, 1.0, [0.0; 4], [-1.0, 3.0, 0.0, gone]);
             }
         }
-        self.losses(now, e);
+        self.losses(now, e, 0.0);
         for k in dots {
             if dice(k as u32, 31) <= keep {
-                Live::put(&mut self.figures, (z.x[k], z.y[k]), 0.0, 1.0, [0.0; 4], [-1.0, 1.0, 0.0, 0.0]);
+                let gone = if z.at[k] >= 0 { gone } else { 0.0 };
+                Live::put(&mut self.figures, (z.x[k], z.y[k]), 0.0, 1.0, [0.0; 4], [-1.0, 1.0, 0.0, gone]);
                 self.shown.undead += 1;
             }
         }
     }
 
     /// From far away: where people were lost.
-    fn losses(&mut self, now: &Snap, e: Eye) {
+    fn losses(&mut self, now: &Snap, e: Eye, gone: f32) {
         let upto = self.known(now);
         let Some(s) = &self.scars else { return };
         for (k, p) in s.losses(upto).enumerate() {
             if e.sees(p.0, p.1, 0.0) && self.figures.len() < 2 * MOST * FLOATS && (k < MOST || k % 4 == 0) {
-                Live::put(&mut self.figures, p, 0.0, 1.0, [0.0; 4], [-1.0, 4.0, 0.0, 0.0]);
+                Live::put(&mut self.figures, p, 0.0, 1.0, [0.0; 4], [-1.0, 4.0, 0.0, gone * 0.98]);
             }
         }
     }
@@ -1842,15 +1851,23 @@ impl Live {
         let undead = kind == Kind::Undead;
         let s = if undead { now.undead.s[id as usize] } else { shown(now.people.s[id as usize], self.dev) };
         let mark = if self.chosen == Some((kind, id.into())) { 1.0 } else { 0.0 };
-        if e.ppm < FIGURES_FROM {
-            // a dot, the same on the screen however far
+        if e.ppm < DOTS_TO {
+            // a dot, the same on the screen however far (and fading as they themselves are there to be seen)
             let how = match () {
                 _ if undead => 1.0,
                 _ if s & state::INFECTED != 0 => 2.0,
                 _ => 0.0,
             };
-            Live::put(&mut self.figures, at, 0.0, 1.0, [0.0; 4], [-1.0, how, mark, gone * 0.98]);
-            return;
+            // (the living have none where the whole county is in view, and those who lie dead have none at all)
+            let near = part(e.ppm, FIGURES_FROM, DOTS_TO);
+            let far = if undead || mark > 0.0 { 0.0 } else { 1.0 - part(e.ppm, COUNTY_TO, 1.4 * COUNTY_TO) };
+            if s & state::DEAD == 0 || near == 0.0 {
+                let gone = gone.max(near).max(far) * 0.98;
+                Live::put(&mut self.figures, at, 0.0, 1.0, [0.0; 4], [-1.0, how, mark, gone]);
+            }
+            if e.ppm < FIGURES_FROM {
+                return;
+            }
         }
         let folk = if undead {
             let who = now.was.get(id as usize).copied().unwrap_or(-1);
@@ -2220,6 +2237,11 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
 /// s from one to the next of those who leave a building in the same tick, and the share of the tick that all of
 /// them take at most.
 const FILE: (f32, f32) = (0.4, 0.15);
+/// How far something is from one end to the other, 0 to 1.
+fn part(x: f32, from: f32, to: f32) -> f32 {
+    ((x - from) / (to - from)).clamp(0.0, 1.0)
+}
+
 /// How many times as far as straight on somebody goes to keep to the roads.
 const AROUND: f32 = 3.0;
 /// s that one of the undead looks to where it heard a shot before it sets out, or that share of a tick, and for

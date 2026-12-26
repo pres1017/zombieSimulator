@@ -9,8 +9,9 @@ use sim_core::tick::blows::{Blow, Came, Clash, Deed, How, Part};
 use sim_host::map::Map;
 use sim_host::proto::clash::{Cue, Doing, Who, ENDS};
 use sim_host::proto::gait::dist;
+use sim_host::proto::indoors::How as Stands;
 use sim_host::proto::land::Land;
-use sim_host::proto::live::{Eye, Live};
+use sim_host::proto::live::{Eye, Live, FLOATS};
 use sim_host::proto::plan::Plan;
 use sim_host::{Host, Kind, Phase, Setup, Snap};
 
@@ -1126,4 +1127,94 @@ fn whoever_is_followed_to_a_fight_goes_at_one_pace() {
     println!("{} followed, at most {:?} m/s; a rush: {rushed:?}", most.len(), most.last());
     assert!(most.len() > 10, "{}", most.len());
     assert!(rushed.is_empty(), "{rushed:?}");
+}
+
+/// In an open building those who stand do so clear of each other and of whoever lies there, as far as there is
+/// room for it, so that one can tell who holds what.
+#[test]
+fn those_indoors_stand_clear_of_each_other_and_of_the_dead() {
+    let d = Dir::new("fights-indoors-room");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, TICKS, TICKS + 120);
+    // (how many stand, how many of them too close to another, on one who lies there; the dead, and those on another)
+    let mut all = [0; 5];
+    for w in snaps.windows(2).step_by(29) {
+        let mut in_: HashMap<i32, (usize, usize)> = HashMap::new();
+        for (f, dead) in [(&w[1].people, false), (&w[1].undead, false), (&w[1].people, true), (&w[1].undead, true)] {
+            for k in (0..f.at.len()).filter(|&k| f.at[k] >= 0 && (f.s[k] & state::DEAD != 0) == dead) {
+                let n = in_.entry(f.at[k]).or_default();
+                *(if dead { &mut n.1 } else { &mut n.0 }) += 1;
+            }
+        }
+        let mut full: Vec<_> = in_.into_iter().filter(|(_, n)| n.0 > 2 && n.0 < 40 && (n.1 > 0 || n.0 > 4)).collect();
+        full.sort_unstable();
+        for (b, _) in full.into_iter().take(150) {
+            let lot = &land.lots[b as usize];
+            let mut live = Live::new(map.clone(), land.clone());
+            live.inside.open(&map, &land, Some((b as u32, 0)));
+            live.take(w[1].clone());
+            (0..3).for_each(|n| _ = live.frame(eye(lot.x, lot.y, 16.0, n as f32 / FPS)));
+            let seen = live.inside.seen();
+            let dead: Vec<P> = seen.iter().filter(|s| s.dead && !s.taken).map(|s| s.at).collect();
+            let up: Vec<P> = seen.iter().filter(|s| !s.dead && s.how == Stands::Up).map(|s| s.at).collect();
+            all[0] += up.len();
+            all[1] += up.iter().enumerate().filter(|(n, a)| up[..*n].iter().any(|b| dist(**a, *b) < 0.7)).count();
+            all[2] += up.iter().filter(|a| dead.iter().any(|b| dist(**a, *b) < 0.9)).count();
+            all[3] += dead.len();
+            all[4] += dead.iter().enumerate().filter(|(n, a)| dead[..*n].iter().any(|b| dist(**a, *b) < 0.9)).count();
+        }
+    }
+    println!("{} stand, {} too close, {} on a body; {} dead, {} on another", all[0], all[1], all[2], all[3], all[4]);
+    assert!(all[0] > 1000 && all[3] > 5, "{all:?}");
+    assert!(all[1] * 100 < all[0] && all[2] * 300 < all[0] && all[4] * 10 < all[3], "{all:?}");
+}
+
+/// From the street to the whole county nothing that marks the outbreak appears or goes at once: dots come as the
+/// figures get too small, and the marks of those who were lost as the ground no longer shows them.
+#[test]
+fn marks_of_the_outbreak_do_not_pop_as_one_goes_farther_off() {
+    let d = Dir::new("fights-zoom");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, TICKS + 118, TICKS + 120);
+    let mut live = Live::new(map.clone(), land.clone());
+    live.take(snaps[0].clone());
+    live.take(snaps[1].clone());
+    let undead = (0..snaps[1].undead.x.len()).filter(|&k| snaps[1].undead.s[k] & state::DEAD == 0);
+    let k = undead.clone().find(|&k| snaps[1].undead.at[k] < 0).unwrap();
+    let at = (snaps[1].undead.x[k], snaps[1].undead.y[k]);
+    // (how much there is of the dots of each kind; the same ground in view from however far)
+    let mut last: Option<[f32; 5]> = None;
+    let (mut all, mut most) = ([0.0f32; 5], [0.0f32; 5]);
+    let mut ppm = 4.0f32;
+    for n in 0.. {
+        let e = Eye {
+            x0: at.0 - 9e3,
+            y0: at.1 - 9e3,
+            x1: at.0 + 9e3,
+            y1: at.1 + 9e3,
+            ..eye(0.0, 0.0, ppm, n as f32 / FPS)
+        };
+        live.frame(Eye { lasts: 600.0, ..e });
+        // (what is on the ground is made in the first pictures)
+        if n > 40 {
+            ppm *= 0.985;
+            let mut now = [0.0; 5];
+            for f in live.figures.chunks(FLOATS).filter(|f| f[16] < 0.0) {
+                now[f[17] as usize] += 1.0 - f[19];
+            }
+            if let Some(was) = last {
+                for k in 0..5 {
+                    all[k] = all[k].max(now[k]);
+                    most[k] = most[k].max((now[k] - was[k]).abs());
+                }
+            }
+            last = Some(now);
+        }
+        if ppm < 0.05 {
+            break;
+        }
+    }
+    println!("at most {all:?}, from one picture to the next at most {most:?}");
+    assert!(all[1] > 5.0 && all[4] > 5.0, "{all:?}");
+    assert!((0..5).all(|k| most[k] <= (0.2 * all[k]).max(2.0)), "{most:?} of {all:?}");
 }

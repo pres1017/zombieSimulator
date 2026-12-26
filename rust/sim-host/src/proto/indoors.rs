@@ -114,6 +114,9 @@ pub struct Indoors {
 const HALL: f32 = 110.0;
 const APART: f32 = 9.0;
 
+/// Those who stand in a room keep so far from each other, and from whoever lies there, m.
+const CLEAR: (f32, f32) = (0.8, 1.0);
+
 /// So many plans are kept: whoever goes to and fro between two houses.
 const KEPT: usize = 6;
 
@@ -477,9 +480,15 @@ impl Indoors {
                 let room = usize::try_from(f.room[k]).ok().filter(|&r| r < s.rooms.len()).unwrap_or(hub);
                 let spots = &s.rooms[room].spots;
                 let at = self.fell.get(&(z, id)).copied().unwrap_or_else(|| {
-                    let k = (dice(id, 270) * spots.len() as f32) as usize;
-                    spots[spots.len() - 1 - k.min(spots.len() - 1)]
+                    let n = spots.len();
+                    let first = ((dice(id, 270) * n as f32) as usize).min(n - 1);
+                    let of = |j: usize| spots[n - 1 - (first + j) % n];
+                    // (beside those who lie there already, not on them, if there is room)
+                    let lies = |q: P| self.bodies.iter().any(|b| dist(p.lot.inward(b.at.0, b.at.1), q) < CLEAR.1);
+                    (0..n).map(of).find(|q| !lies(*q)).unwrap_or_else(|| of(0))
                 });
+                // (and stays there when others come to lie there too)
+                self.fell.entry((z, id)).or_insert(at);
                 self.bodies.push(Seen {
                     kind,
                     id,
@@ -512,10 +521,17 @@ impl Indoors {
         let kind = if z { Kind::Undead } else { Kind::Person };
         let own = self.guests.iter().find(|g| g.kind == kind && g.m.id == id);
         let free = |q: P| !taken.iter().any(|t| dist(*t, q) < 0.45);
+        // (so that one can tell who holds what, and who lies there: if there is room for it)
+        let roomy = |q: P| {
+            let lies = |b: &Seen| !b.taken && dist(p.lot.inward(b.at.0, b.at.1), q) < CLEAR.1;
+            !taken.iter().any(|t| dist(*t, q) < CLEAR.0) && !self.bodies.iter().any(lies)
+        };
         let mine = |q: P| own.is_some_and(|g| dist(g.spot, q) < 0.05);
         let near = |q: P, least: f32| {
             let c = r.spots.iter().filter(|t| (free(**t) || mine(**t)) && dist(**t, q) >= least);
-            c.min_by(|a, b| dist(**a, q).total_cmp(&dist(**b, q))).copied()
+            // (over whoever lies there only if there is no other place about as near)
+            let far = |t: &P| dist(*t, q) + if roomy(*t) || mine(*t) { 0.0 } else { 0.8 };
+            c.min_by(|a, b| far(a).total_cmp(&far(b))).copied()
         };
         let toward = |a: P, b: P| {
             let (a, b) = (p.lot.outward(a), p.lot.outward(b));
@@ -605,7 +621,8 @@ impl Indoors {
             _ if hall => (dice(id / 3, 273) * n as f32) as usize,
             _ => (dice(id, 274) * 2.99) as usize,
         };
-        let q = (0..n).map(|j| r.spots[(skip + j) % n]).find(|q| free(*q) && unseen(*q));
+        let all = || (0..n).map(|j| r.spots[(skip + j) % n]).filter(|q| free(*q) && unseen(*q));
+        let q = all().find(|q| roomy(*q)).or_else(|| all().next());
         (How::Up, q.unwrap_or_else(|| r.spots[(dice(id, 275) * n as f32) as usize % n]), face)
     }
 
