@@ -1031,3 +1031,53 @@ fn a_household_files_out_of_the_door() {
     // (one who is at full speed at once has a third of it by then)
     assert!(most < 0.25, "{most}");
 }
+
+/// When somebody pulls one of the undead off another: one sees who does it, with their hands on it, it reels away
+/// from whom it had, and those two are out of each other's reach before anything else comes of it.
+#[test]
+fn one_sees_who_pulls_whom_off() {
+    let d = Dir::new("fights-pulls");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    let (mut pulls, mut apart, mut bad) = (0, vec![], vec![]);
+    for w in snaps.windows(2) {
+        for c in fights(&w[1]) {
+            let off = |b: &&Blow| b.deed == Deed::Pull && b.came == Came::Staggered;
+            // (one to a fight: what follows moves them on)
+            let Some(b) = c.blows.iter().find(off) else { continue };
+            let (helper, z, held) = ((false, b.by), (true, b.at), (false, b.of));
+            let mut seen = Seen::new(&map, &land, w, c, 25.0);
+            // (when it begins, how far it was from whom it held, how near the helper was, how far it got)
+            let mut at: Option<(f32, f32, f32, f32)> = None;
+            let mut time = 0.0;
+            seen.frames(25.0, &mut |l, _| {
+                time += 1.0 / FPS;
+                let all = l.seen_at();
+                let (Some(&h), Some(&z_), Some(&p)) = (all.get(&helper), all.get(&z), all.get(&held)) else { return };
+                // (a pull that comes to nothing may go before)
+                let now = cues(l).contains(&(helper, z, Deed::Pull, Came::Staggered));
+                let pulling = matches!(l.fights().doing(helper), Some(d) if d.0 == Doing::Pull);
+                if at.is_none() && now && pulling {
+                    at = Some((time, dist(z_, p), dist(h, z_), dist(z_, p)));
+                }
+                if let Some(a) = at.as_mut().filter(|a| time - a.0 < 1.2) {
+                    a.2 = a.2.min(dist(h, z_));
+                    a.3 = a.3.max(dist(z_, p));
+                }
+            });
+            let Some((_, was, near, far)) = at else {
+                bad.push((w[1].tick, b.by, 0.0, 0.0, 0.0));
+                continue;
+            };
+            pulls += 1;
+            apart.push(far - was);
+            if near > 1.2 || far < 1.2 || far < was + 0.4 {
+                bad.push((w[1].tick, b.by, was, near, far));
+            }
+        }
+    }
+    apart.sort_by(f32::total_cmp);
+    println!("{pulls} pulled off, by so many m {apart:?}, not: {bad:?}");
+    assert!(pulls > 5, "{pulls}");
+    assert!(bad.is_empty(), "{bad:?}");
+}
