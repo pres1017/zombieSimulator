@@ -310,6 +310,9 @@ fn step(r: &mut Run, c: &ZCfg, g: &mut Generator) -> Result<()> {
         (0..n).filter(|&z| zz.alive.data[z] && zz.b.data[z] < 0 && zz.state.data[z] != Z_CONTAINED).collect()
     };
     if !io.is_empty() {
+        walls::ensure_tree(r);
+        let pu: Vec<usize> = io.iter().copied().filter(|&z| r.snap.sim.Z.state.data[z] == Z_PURSUE).collect();
+        mind::keep_after(r, &pu, f(mind::keeps_track(r, c)));
         hearing(r, c, g, &io, night)?;
     }
     sight(r, c, g, &io, night)?;
@@ -449,13 +452,7 @@ fn emit_idx(i: i32, n: usize) -> usize {
 /// `_sight`: the dead near people outdoors chase them.
 fn sight(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], night: bool) -> Result<()> {
     let vis = visible_humans(r);
-    let pursuers =
-        |r: &Run| -> Vec<usize> { io.iter().copied().filter(|&z| r.snap.sim.Z.state.data[z] == Z_PURSUE).collect() };
     if vis.is_empty() || io.is_empty() {
-        let pu = pursuers(r);
-        if !pu.is_empty() {
-            mind::keep_after(r, &pu, f(mind::keeps_track(r, c)));
-        }
         return Ok(());
     }
     let sightm = if night { c.sight_night } else { c.sight_day };
@@ -504,10 +501,6 @@ fn sight(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], night: bool) ->
             r.snap.sim.Z.state.data[z] = Z_PURSUE;
             r.snap.sim.Z.tb.data[z] = -1;
         }
-    }
-    let pu = pursuers(r);
-    if !pu.is_empty() {
-        mind::keep_after(r, &pu, f(mind::keeps_track(r, c)));
     }
     Ok(())
 }

@@ -7,6 +7,10 @@
 //! who of the living out of doors is nearest; and what it is after once it has heard and looked. Watching changes
 //! nothing: the run is East Navarro as the app begins it.
 //!
+//! Then the shots of the tick's fights, which fall after all that, and what those undead who stand within
+//! RADIUS m of one, or are named, make of them before the tick is over: what each was after until then, what it
+//! is after now, when it sets off and how far it gets.
+//!
 //!   ... --example undead -- --run=DIR FROM TO X Y RADIUS [NUMBER ...]
 //!
 //! The same for a run that is kept in DIR (which stays as it is), as this engine carries it on: the save from
@@ -43,8 +47,8 @@ fn living(s: &Snapshot, x: f32, y: f32) -> Vec<(f32, usize)> {
     all
 }
 
-/// The stages after that of the undead, as [`Run::run_ticks`] has them.
-fn rest_of_tick(r: &mut Run) -> sim_core::error::Result<()> {
+/// The stages after that of the undead, as [`Run::run_ticks`] has them, up to the fights.
+fn up_to_the_fights(r: &mut Run) -> sim_core::error::Result<()> {
     r.perceive_stage()?;
     r.refuge_stage()?;
     r.routine_stage()?;
@@ -52,7 +56,55 @@ fn rest_of_tick(r: &mut Run) -> sim_core::error::Result<()> {
     r.walk_stage()?;
     r.traffic_stage()?;
     r.ongoing_stage()?;
-    r.encounters_stage()?;
+    Ok(())
+}
+
+/// The fights, and what the undead about make of the shots in them.
+fn fights(r: &mut Run, radius: f32, named: &[usize]) {
+    let was = r.snapshot().clone();
+    r.encounters_stage().unwrap();
+    let s = r.snapshot().clone();
+    let (gun, tick) = (s.sim.SND.0.iter().find(|k| k.0 == "gunshot").unwrap().1, s.sim.tick);
+    let mut shots: Vec<(f32, f32)> =
+        s.sim.noises.iter().filter(|n| n.0 == tick && n.3 == gun).map(|n| (n.1 as f32, n.2 as f32)).collect();
+    shots.dedup();
+    for (x, y) in &shots {
+        // (whoever of those near has fewer rounds than before)
+        let (h, left) = (&was.sim.H, &s.sim.H.ammo.data);
+        let by = (0..h.n as usize)
+            .filter(|&p| left[p] < h.ammo.data[p])
+            .map(|p| ((h.x.data[p] - x).hypot(h.y.data[p] - y), p))
+            .filter(|p| p.0 < 40.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or("somebody".into(), |p| format!("person {}", p.1));
+        println!("  SHOT at {x:.0},{y:.0} by {by}");
+    }
+    let (zz, now) = (&was.sim.Z, &s.sim.Z);
+    for z in 0..zz.n as usize {
+        let (zx, zy) = (zz.x.data[z], zz.y.data[z]);
+        let far = shots.iter().map(|(x, y)| (zx - x).hypot(zy - y)).fold(f32::INFINITY, f32::min);
+        let near = zz.b.data[z] < 0 && far <= radius && named.is_empty();
+        if !zz.alive.data[z] || shots.is_empty() || !(near || named.contains(&z)) {
+            continue;
+        }
+        let turned = now.lure_k.data[z] == gun as i16 && now.lure_t.data[z] == tick as i32 && now.state.data[z] == 1;
+        let said = match r.startled().iter().find(|o| o.0 as usize == z) {
+            _ if !now.alive.data[z] => "is put down".into(),
+            Some(o) => format!("turns to it and sets off {:.0} s into the tick", o.1 * 300.0),
+            None if turned => "turns to it, and sets off later".into(),
+            None => "does not turn to it".into(),
+        };
+        println!(
+            "    undead {z} at {zx:.0},{zy:.0}\t{far:.0} m from the shot\tuntil then {}\t{said}\tthen {}, moves {:.0} m",
+            after(&was, z),
+            after(&s, z),
+            (now.x.data[z] - zx).hypot(now.y.data[z] - zy)
+        );
+    }
+}
+
+/// And what comes after the fights.
+fn rest_of_tick(r: &mut Run) -> sim_core::error::Result<()> {
     r.turning_stage()?;
     r.evacuation_stage()?;
     r.needs_stage()?;
@@ -124,6 +176,8 @@ fn main() {
                 (s.sim.Z.x.data[z] - zx).hypot(s.sim.Z.y.data[z] - zy)
             );
         }
+        up_to_the_fights(&mut r).unwrap();
+        fights(&mut r, radius, &named);
         rest_of_tick(&mut r).unwrap();
     }
     let _ = std::fs::remove_dir_all(&root);

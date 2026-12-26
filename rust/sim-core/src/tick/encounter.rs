@@ -811,11 +811,13 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
     let reach = r.cfg.f_opt("encounter.approach_m", 150.0)?;
     let near_miss_m = r.cfg.f("story.near_miss_m")?;
     let max_att = r.cfg.f("encounter.max_attackers")? as usize;
+    let most = reach.max(2.0 * contact).max(near_miss_m + contact);
     let stealth_on = r.snap.sim.stealth.on;
 
     // ------------------------------------------------------------ outdoors
     let vis = undead::visible_humans(r);
     if !vis.is_empty() {
+        super::walls::ensure_tree(r);
         let cells: Vec<usize> = {
             let s = &r.snap.sim;
             vis.iter().map(|&i| field::cell_of_f32(&s.sound, s.H.x.data[i], s.H.y.data[i])).collect()
@@ -854,6 +856,7 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                             && h.alive.data[q]
                             && h.b.data[q] < 0
                             && f64::from((h.x.data[q] - hx).hypot(h.y.data[q] - hy)) <= 2.0 * contact
+                            && !super::mind::hidden(r, hx, hy, h.x.data[q], h.y.data[q])
                         {
                             side.push(q);
                         }
@@ -863,22 +866,24 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
                 // how far each of the dead is from the nearest of them: contact with any one of
                 // the side is contact for the side (Python measures from `i` alone, so someone
                 // standing with `i` could be taken out of the tick's fights by `i`'s turn with
-                // the dead on them unfought; review of #24)
+                // the dead on them unfought; review of #24). With a house between them they are not in
+                // each other's reach, and one that has had its fill at a door is out of it
                 let (mut zs, mut d): (Vec<usize>, Vec<f64>) = {
                     let s = &r.snap.sim;
-                    let zs: Vec<usize> =
-                        near.into_iter().filter(|&z| s.Z.alive.data[z] && !s.scratch_used.data[z]).collect();
-                    let d = zs
-                        .iter()
-                        .map(|&z| {
+                    near.into_iter()
+                        .filter(|&z| s.Z.alive.data[z] && !s.scratch_used.data[z] && !has_enough(r, z))
+                        .filter_map(|z| {
+                            let (zx, zy) = (s.Z.x.data[z], s.Z.y.data[z]);
                             side.iter()
-                                .map(|&q| {
-                                    f64::from((s.Z.x.data[z] - s.H.x.data[q]).hypot(s.Z.y.data[z] - s.H.y.data[q]))
-                                })
-                                .fold(f64::INFINITY, f64::min)
+                                .map(|&q| (s.H.x.data[q], s.H.y.data[q]))
+                                .map(|(x, y)| (f64::from((zx - x).hypot(zy - y)), x, y))
+                                // (farther off than they shoot or notice, nothing asks)
+                                .filter(|&(d, x, y)| d > most || !super::mind::hidden(r, zx, zy, x, y))
+                                .map(|x| x.0)
+                                .min_by(f64::total_cmp)
+                                .map(|d| (z, d))
                         })
-                        .collect();
-                    (zs, d)
+                        .unzip()
                 };
                 let close_of = |zs: &[usize], d: &[f64]| -> Vec<usize> {
                     zs.iter().zip(d).filter(|(_, &x)| x <= contact).map(|(&z, _)| z).collect()

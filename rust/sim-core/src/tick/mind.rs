@@ -191,22 +191,30 @@ pub(super) fn turns_to(r: &Run, z: usize, d: f64, reach: f64) -> bool {
         return true;
     }
     let p = cur as usize;
-    let there = s.H.alive.data[p] && s.H.b.data[p] < 0;
+    let there = s.H.alive.data[p] && s.H.b.data[p] < 0 && in_view(r, z, p);
     let far = f64::from((s.H.x.data[p] - s.Z.x.data[z]).hypot(s.H.y.data[p] - s.Z.y.data[z]));
     !there || far >= reach || d < NEARER * far
 }
 
-/// Those after somebody: still have them before them (within `reach` m outdoors), or saw them go in
-/// somewhere, or have lost them.
+/// Whether no wall stands between one of the undead and `p` (the house either of them is at does not count).
+fn in_view(r: &Run, z: usize, p: usize) -> bool {
+    let (zz, h) = (&r.snap.sim.Z, &r.snap.sim.H);
+    !hidden(r, zz.x.data[z], zz.y.data[z], h.x.data[p], h.y.data[p])
+}
+
+/// Those after somebody, before they hear or see anything else this tick: still have them before them
+/// (within `reach` m outdoors, and no house between), or saw them go in somewhere, or have lost them.
+/// Where somebody is whom it can't see any more, it does not know.
 pub(super) fn keep_after(r: &mut Run, pu: &[usize], reach: f32) {
     let tick = r.snap.sim.tick as i32;
     for &z in pu {
+        let h = r.snap.sim.Z.th.data[z];
+        let seen = h >= 0 && in_view(r, z, h as usize);
         let s = &mut r.snap.sim;
-        let h = s.Z.th.data[z];
         let p = h.max(0) as usize;
         let lives = h >= 0 && s.H.alive.data[p];
         let (zx, zy, hx, hy) = (s.Z.x.data[z], s.Z.y.data[z], s.H.x.data[p], s.H.y.data[p]);
-        let near = lives && (hx - zx).hypot(hy - zy) < reach;
+        let near = lives && seen && (hx - zx).hypot(hy - zy) < reach;
         if near && s.H.b.data[p] < 0 && (s.H.mode.data[p] == 1 || s.H.mode.data[p] == 2) {
             after(r, z, p);
             continue;
@@ -222,16 +230,16 @@ pub(super) fn keep_after(r: &mut Run, pu: &[usize], reach: f32) {
             s.Z.interest.data[z] = 0.6;
             continue;
         }
-        // lost: to where they were last, and on the way they went
+        // lost: to where it saw them last, and some way on
         s.Z.tb.data[z] = -1;
         s.Z.interest.data[z] = 0.3;
         s.Z.lure_k.data[z] = -1;
-        if lives && s.H.b.data[p] < 0 {
-            let (dx, dy) = (hx - s.Z.tx.data[z], hy - s.Z.ty.data[z]);
-            let on = FURTHER.min(dx.hypot(dy)) / dx.hypot(dy).max(1.0);
-            s.Z.tx.data[z] += dx * on;
-            s.Z.ty.data[z] += dy * on;
-        }
+        let (dx, dy) = (s.Z.tx.data[z] - zx, s.Z.ty.data[z] - zy);
+        let d = dx.hypot(dy);
+        // (if it stands there already, the way it came)
+        let (ux, uy) = if d > 1.0 { (dx / d, dy / d) } else { (s.Z.hx.data[z], s.Z.hy.data[z]) };
+        s.Z.tx.data[z] += ux * FURTHER;
+        s.Z.ty.data[z] += uy * FURTHER;
         if let Some(v) = &mut s.z_hunt {
             v.data[z] = tick + 3 + (z % 4) as i32;
         }
@@ -269,7 +277,7 @@ pub(super) fn fled(r: &Run, z: usize) -> Option<usize> {
     let p = usize::try_from(s.Z.th.data[z]).ok()?;
     let near = (s.H.x.data[p] - s.Z.x.data[z]).hypot(s.H.y.data[p] - s.Z.y.data[z]) < OUT_AFTER;
     let out = s.H.alive.data[p] && s.H.b.data[p] < 0 && s.H.mode.data[p] == 1;
-    (seen >= 0 && s.tick as i32 - seen <= 2 && out && near).then_some(p)
+    (seen >= 0 && s.tick as i32 - seen <= 2 && out && near && in_view(r, z, p)).then_some(p)
 }
 
 /// The noises of the tick's fights, for the undead near them: those that turn do so now, and have what is

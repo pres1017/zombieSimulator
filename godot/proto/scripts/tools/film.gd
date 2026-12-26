@@ -87,6 +87,9 @@ const FILMS := {
 	"60-last-stand": {of = INDOORS, at = 83, look = "t0", ppm = 26.0, pace = 1, lasts = 60, follow = 0, who = 7589, looks = true, faces = 2},
 	"62-held-in-the-street": {of = INDOORS, at = 28, look = "t0", ppm = 30.0, pace = 1, lasts = 40, follow = 0, who = 4609, looks = true, faces = 2},
 	"63-three-against-two": {of = INDOORS, at = 220, look = "t0", ppm = 30.0, pace = 1, lasts = 40, follow = 0, who = 8375, looks = true, faces = 2},
+	# (three of a household run for it past the undead at their door, in the tick after 195; the same at 4 times)
+	"64-run-for-it": {of = INDOORS, at = 194, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 0, who = 4717, looks = true, faces = 2},
+	"65-run-for-it-slowly": {of = INDOORS, at = 194, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 4717, looks = true, faces = 2},
 }
 
 var _dir := ""

@@ -216,7 +216,8 @@ fn what_is_paved_and_parked_keeps_clear_of_roads_walls_and_cars() {
 #[test]
 fn nobody_darts_about_vanishes_or_goes_through_walls() {
     let d = Dir::new("gait");
-    let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=3"]);
+    let mut h =
+        begin_with(&d, "run", "configs/small.yaml", &["run.seed=3", "strain.virulence=2.5", "infection.first_cases=4"]);
     let map = h.map().unwrap();
     let snaps = ticks(&mut h, 100, TICKS);
     // (as it is, and in the refined look)

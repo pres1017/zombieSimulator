@@ -195,19 +195,23 @@ fn it_looks_about_where_it_lost_somebody() {
     assert!((r.sim().Z.x.data[z] - x) < 250.0, "knows where they are");
 }
 
-/// A house between two hides them from each other. (The small county has no walls: one is put up here,
-/// 12 m wide and 30 m long.)
+/// The small county has no walls: a house is put up at (x, y), 12 m wide and 30 m long.
+fn house(s: &mut Snapshot, x: f32, y: f32) {
+    let one = |v: f64| Some(sim_core::state::codec::Nd { shape: [1], data: vec![v] });
+    let w = &mut s.sim.walls;
+    (w.on, w.n, w.rmax) = (true, Some(1), Some(16.2));
+    (w.cx, w.cy) = (one(f64::from(x)), one(f64::from(y)));
+    (w.c, w.s, w.hw, w.hd) = (one(1.0), one(0.0), one(6.0), one(15.0));
+}
+
+/// A house between two hides them from each other.
 #[test]
 fn walls_hide_people() {
     let (s, native) = start_with(&AFTERNOON);
     let (x, y) = field(&s, 400.0);
     let sees = |aside: f32| {
         let mut s = s.clone();
-        let one = |v: f64| Some(sim_core::state::codec::Nd { shape: [1], data: vec![v] });
-        let w = &mut s.sim.walls;
-        (w.on, w.n, w.rmax) = (true, Some(1), Some(16.2));
-        (w.cx, w.cy) = (one(f64::from(x)), one(f64::from(y)));
-        (w.c, w.s, w.hw, w.hd) = (one(1.0), one(0.0), one(6.0), one(15.0));
+        house(&mut s, x, y);
         let p = strangers(&s, 0, 1)[0];
         plain(&mut s, p);
         put_out(&mut s, p, x + 8.0, y + aside);
@@ -219,6 +223,69 @@ fn walls_hide_people() {
     };
     assert!(!sees(0.0) && !sees(12.0), "sees through the house");
     assert!(sees(18.0), "does not see past its corner");
+}
+
+/// Somebody it was after has gone behind a house. It goes on to where it saw them last, and the same way
+/// wherever behind the house they are now; it does not keep them for its own over somebody it can see; and
+/// a shot turns it as it turns one that is after nobody.
+#[test]
+fn it_loses_whoever_gets_behind_a_house() {
+    let (s, native) = start_with(&AFTERNOON);
+    let (x, y) = field(&s, 400.0);
+    // (seen last at the near corner; now `at` from the middle of the house, 14 m past which it stands)
+    let chase = |at: (f32, f32), other: Option<f32>| {
+        let mut s = s.clone();
+        house(&mut s, x, y);
+        let ppl = strangers(&s, 0, 2);
+        ppl.iter().for_each(|&p| plain(&mut s, p));
+        put_out(&mut s, ppl[0], x - 8.0, y + 17.0);
+        let z = undead(&mut s, x - 20.0, y);
+        aim(&mut s, z, ppl[0]);
+        put_out(&mut s, ppl[0], x + at.0, y + at.1);
+        if let Some(d) = other {
+            put_out(&mut s, ppl[1], x - 20.0 - d, y);
+            s.sim.H.action.data[ppl[1]] = A_FLEE;
+        }
+        let mut r = attached(s, &native);
+        r.run_ticks(1, "undead").unwrap();
+        let zz = &r.sim().Z;
+        let whom = ppl.iter().position(|&p| zz.state.data[z] == Z_PURSUE && zz.th.data[z] == p as i32);
+        (whom, zz.tx.data[z] - x, zz.ty.data[z] - y)
+    };
+    let (one, two) = (chase((8.0, 0.0), None), chase((9.0, -9.0), None));
+    assert_eq!((one.0, two.0), (None, None), "it follows them through the house");
+    assert_eq!((one.1, one.2), (two.1, two.2), "it knows where behind the house they are");
+    assert_eq!(chase((-20.0, 20.0), None).0, Some(0), "it loses somebody in plain view");
+    // (18 m off to 34: not near enough to turn from somebody it does see)
+    assert_eq!(chase((14.0, 0.0), Some(18.0)).0, Some(1), "somebody it can't see before somebody it can");
+}
+
+/// Nobody fights through a house: neither hands nor shots reach whoever is behind it.
+#[test]
+fn nobody_fights_through_a_house() {
+    let (s, native) = start_with(&AFTERNOON);
+    let (x, y) = field(&s, 400.0);
+    let fights = |walls: bool, off: f32| {
+        let mut s = s.clone();
+        if walls {
+            house(&mut s, x, y);
+        }
+        let p = strangers(&s, 0, 1)[0];
+        plain(&mut s, p);
+        put_out(&mut s, p, x + 8.0, y);
+        let h = &mut s.sim.H;
+        (h.gun.data[p], h.ammo.data[p], h.firearm.data[p], h.nerve.data[p]) = (2, 60, 9.0, 9.0);
+        let z = undead(&mut s, x - off, y);
+        aim(&mut s, z, p);
+        minds(&mut s);
+        let mut r = attached(s, &native);
+        let n0 = r.snapshot().meta.events.len();
+        r.encounters_alone().unwrap();
+        r.snapshot().meta.events.len() > n0
+    };
+    assert!(fights(false, 8.0) && fights(false, 70.0), "no fight in the open");
+    assert!(!fights(true, 8.0), "a fight through a house");
+    assert!(!fights(true, 70.0), "shots through a house");
 }
 
 /// One left in a house that somebody has just fled comes out after them.
@@ -313,6 +380,45 @@ fn one_at_the_door_does_not_get_them_all() {
         consistent(&r);
     }
     assert!(least >= 1 && most > 1, "{least} to {most} fights");
+}
+
+/// One that has had its fill of those who run out of a door (three of them, or one it has bitten and who
+/// lives) does not begin again with them in the street in the same five minutes.
+#[test]
+fn one_at_the_door_has_had_its_fill_outside_too() {
+    let mut full = 0;
+    for seed in 1..13 {
+        let (mut s, native) = start_with(&[&AFTERNOON[..], &[&format!("run.seed={seed}")]].concat());
+        let ppl = strangers(&s, 0, 13);
+        let (b, away) = (s.sim.H.b.data[ppl[0]] as usize, s.sim.H.b.data[ppl[12]]);
+        for &p in &ppl[..12] {
+            plain(&mut s, p);
+            put_in(&mut s, p, b);
+        }
+        let (x, y) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
+        let z = undead(&mut s, x + 6.0, y);
+        (s.sim.Z.tb.data[z], s.sim.Z.state.data[z]) = (b as i32, Z_PRESS);
+        s.sim.b_pressure.data[b] = 1;
+        minds(&mut s);
+        let mut r = attached(s, &native);
+        let n0 = r.snapshot().meta.events.len();
+        for &p in &ppl[..12] {
+            r.leave_for(p, away).unwrap();
+        }
+        let n1 = r.snapshot().meta.events.len();
+        let caught = |e: &serde_json::Value| ["bitten", "scratched", "torn"].iter().any(|h| e["p"][0][5] == *h);
+        let door = parse(&r.snapshot().meta.events[n0..n1], "combat");
+        let lives = door.last().is_some_and(|e| r.sim().H.alive.data[e["p"][0][0].as_i64().unwrap() as usize]);
+        let has = door.len() >= 3 || door.last().is_some_and(caught) && lives;
+        r.encounters_alone().unwrap();
+        let street = parse(&r.snapshot().meta.events[n1..], "combat");
+        if has && r.sim().Z.alive.data[z] {
+            full += 1;
+            assert!(street.is_empty(), "seed {seed}: {} at the door, then {street:?}", door.len());
+        }
+        consistent(&r);
+    }
+    assert!(full >= 3, "only {full} had their fill");
 }
 
 /// A car left running in the open brings those who hear it, and holds nobody once they have been to it.

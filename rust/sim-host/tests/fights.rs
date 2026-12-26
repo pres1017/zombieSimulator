@@ -12,10 +12,10 @@ use sim_host::proto::gait::dist;
 use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live};
 use sim_host::proto::plan::Plan;
-use sim_host::{Kind, Snap};
+use sim_host::{Host, Kind, Phase, Setup, Snap};
 
 mod common;
-use common::{begin_with, digest, eye, ticks, Dir, TICKS};
+use common::{begin_with, digest, eye, ticks, wait, Dir, TICKS};
 
 const FPS: f32 = 20.0;
 
@@ -99,7 +99,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
     let d = Dir::new("fights");
     let (mut h, map, land) = county(&d, "run");
     let snaps = ticks(&mut h, 40, TICKS + 60);
-    let (mut outdoors, mut indoors, mut shots, mut struck, mut fell, mut far) = (0, 0, 0, 0, 0, vec![]);
+    let (mut outdoors, mut indoors, mut shots, mut struck, mut fell, mut far) = (0, 0, 0, 0, 0, [vec![], vec![]]);
     let (mut open, mut within) = (vec![], vec![]);
     for w in snaps.windows(2) {
         // (of those in which nothing comes of anything a few will do)
@@ -163,7 +163,9 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
                         l.fights().seen(m.of),
                     ) {
                         struck += 1;
-                        far.push((p.0 - q.0).hypot(p.1 - q.1));
+                        // (in a fight of a dozen against a dozen each turns to another before they are there)
+                        let crowd = c.people.len().min(c.undead.len()) > 8;
+                        far[usize::from(crowd)].push((p.0 - q.0).hypot(p.1 - q.1));
                     }
                 }
             });
@@ -192,10 +194,10 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
             *(if c.b < 0 { &mut outdoors } else { &mut indoors }) += 1;
         }
     }
-    let near = far.iter().filter(|f| **f < 1.9).count();
-    println!("{outdoors} out of doors, {indoors} indoors, {shots} shots, {struck} blows seen, {near} within reach, {fell} fell");
+    let near = far.each_ref().map(|all| all.iter().filter(|f| **f < 1.9).count());
+    println!("{outdoors} out of doors, {indoors} indoors, {shots} shots, {struck} blows seen, {near:?} of {} and {} within reach, {fell} fell", far[0].len(), far[1].len());
     assert!(outdoors > 5 && indoors > 10 && shots > 5 && fell > 5);
-    assert!(near * 10 >= struck * 9, "{far:?}");
+    assert!(near[0] * 10 >= far[0].len() * 9 && near[1] * 10 >= far[1].len() * 7, "{near:?} of {far:?}");
     // nobody waits with a gun until they are at arm's length, where there is room
     for all in [&mut open, &mut within] {
         all.sort_by(f32::total_cmp);
@@ -508,6 +510,82 @@ fn watching_fights_changes_nothing() {
     assert_eq!(digest(&mut h), alone);
     let gone = state::DEAD | state::GONE;
     assert!(h.snap().unwrap().people.s.iter().any(|s| s & gone != 0));
+}
+
+/// A household held up in its house in East Navarro runs for it past the undead at its door, several in
+/// one tick: it ends the same whether nobody looks, somebody has the house open all the while, or the run is
+/// closed as they run and opened again.
+#[test]
+fn a_household_runs_for_it_the_same_watched_or_not_and_across_a_save() {
+    let d = Dir::new("fights-run-for-it");
+    let sets = sim_host::severity::with("severe", "navarro_east", vec!["run.seed=1".into()]).unwrap();
+    let sets: Vec<&str> = sets.iter().map(String::as_str).collect();
+    let begin = |name: &str| begin_with(&d, name, "configs/navarro_east.yaml", &sets);
+    let state = |h: &mut Host, t: i64| -> String {
+        ticks(h, t, t + 1);
+        wait(h, |h| h.status().phase == Phase::Paused);
+        let n = h.question(serde_json::json!({"do": "digest"}).to_string());
+        loop {
+            if let Some(a) = h.answers().into_iter().find(|a| a.0 == n) {
+                return a.1;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+
+    // nobody looks; and which house it is
+    let mut h = begin("unseen");
+    let snaps = ticks(&mut h, 150, 400);
+    let left = |w: &[Arc<Snap>]| {
+        let mut of: HashMap<i32, Vec<u32>> = HashMap::new();
+        for c in w[1].clashes.iter().filter(|c| c.b < 0 && !c.blows.is_empty()) {
+            for p in &c.people {
+                let was = w[0].people.at[p.id as usize];
+                if was >= 0 {
+                    of.entry(was).or_default().push(p.id);
+                }
+            }
+        }
+        of.retain(|_, v| v.len() >= 3);
+        of.into_iter().min()
+    };
+    let (t, b, who) =
+        snaps.windows(2).find_map(|w| left(w).map(|(b, v)| (w[1].tick, b, v))).expect("nobody runs for it");
+    println!("tick {t}: {who:?} run out of building {b}");
+    let end = 402;
+    let alone = state(&mut h, end);
+    drop(h);
+
+    // watched, with their house open, frame by frame
+    let mut h = begin("seen");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::of(&map, true));
+    let mut live = Live::new(map.clone(), land.clone());
+    live.inside.open(&map, &land, Some((b as u32, 0)));
+    let at = (map.houses[b as usize].x, map.houses[b as usize].y);
+    let mut time = 0.0;
+    for s in ticks(&mut h, t - 3, t + 4) {
+        live.take(s);
+        for _ in 0..200 {
+            time += 0.05;
+            live.frame(Eye { lasts: 10.0, ppm: 24.0, ..eye(at.0, at.1, 4.0, time) });
+        }
+    }
+    assert_eq!(state(&mut h, end), alone, "watched");
+    drop(h);
+
+    // closed in the tick before they run and in the one they run in, and opened again each time
+    let mut h = begin("again");
+    for t in [t - 1, t] {
+        ticks(&mut h, t, t + 1);
+        wait(&h, |h| h.status().phase == Phase::Paused);
+        h.stop(true);
+        wait(&h, Host::ended);
+        h = Host::start(Setup::Open { dir: d.0.join("again"), save: None });
+        wait(&h, |h| h.status().phase != Phase::Starting);
+        assert_eq!(h.status().tick, t, "it goes on from there");
+    }
+    assert_eq!(state(&mut h, end), alone, "across a save");
 }
 
 /// Where somebody goes through a wall between two frames: that of a building, but for the open one's doors and

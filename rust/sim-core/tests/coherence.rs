@@ -622,7 +622,7 @@ fn whoever_opens_the_door_takes_in_the_family() {
 /// own home is another matter: nobody gives up getting back there.
 #[test]
 fn nobody_keeps_going_for_a_door_they_cant_reach() {
-    let (s, native) = start_as(&["run.seed=1", "strain.virulence=2"]);
+    let (s, native) = start_as(&["run.seed=3", "strain.virulence=2.5", "infection.first_cases=6"]);
     let home = s.sim.H.home.data.clone();
     let mut r = attached(s, &native);
     let reps = r.run_ticks(700, "interiors").unwrap();

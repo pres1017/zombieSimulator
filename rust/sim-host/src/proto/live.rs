@@ -1239,8 +1239,18 @@ impl Live {
                 continue;
             }
             // a way has to be worked out: not too many at once, the others wait a frame or two
-            // (nobody walks that far in a tick; at the fastest several may lie between)
-            let hidden = long >= if b.lasts > 0.8 { WALK } else { 3.0 * WALK };
+            // (nobody walks that far in a tick; at the fastest several may lie between, and whoever took a while
+            // to get out of a door is one behind)
+            let hidden = long
+                >= if b.lasts > 0.8 {
+                    if new {
+                        WALK
+                    } else {
+                        2.0 * WALK
+                    }
+                } else {
+                    3.0 * WALK
+                };
             let by_road = e.ppm > ROADS_FROM && long > 30.0 && !hidden;
             if by_road {
                 if worked >= WAYS && !is_chosen {
