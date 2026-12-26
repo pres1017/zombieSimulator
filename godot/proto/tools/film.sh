@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The films of the audit, as MP4 with a manifest: film.sh DIR [NAME ...] (all of them, if none is named);
 # film.sh --list names them.
-# From 30 on they compare the four looks of docs/phase-3f-close-look.md: each is made four times, and put
+# From 31 to 39 they compare the four looks of docs/phase-3f-close-look.md: each is made four times, and put
 # together A B over C D.
 # SHORT=1 makes a tenth of each; JOBS at once (2). Needs the desktop build, ffmpeg and xvfb.
 set -euo pipefail
@@ -15,14 +15,14 @@ if [ $# = 0 ]; then
   set -- $(names)
 fi
 one() {
-  if [ "${1%%-*}" -gt 30 ] && [ -z "${TREAT:-}" ]; then
+  if [ "${1%%-*}" -gt 30 ] && [ "${1%%-*}" -lt 40 ] && [ -z "${TREAT:-}" ]; then
     four "$1"
     return
   fi
   export XDG_DATA_HOME; XDG_DATA_HOME=$(mktemp -d)
   xvfb-run -a -s "-screen 0 2000x2000x24" timeout 3000 "$GODOT" --path . --fixed-fps 30 --audio-driver Dummy \
     --rendering-driver opengl3 --resolution 1920x1080 res://proto/town.tscn -- \
-    --film="$OUT" --name="$1" --treat="${TREAT:-A}" ${SHORT:+--short=1} > "$OUT/$1.log" 2>&1 || true
+    --film="$OUT" --name="$1" --treat="${TREAT:-D}" ${SHORT:+--short=1} > "$OUT/$1.log" 2>&1 || true
   rm -rf "$XDG_DATA_HOME"
   grep -E "^FILM|SCRIPT ERROR|SHADER ERROR" "$OUT/$1.log" || true
   [ -s "$OUT/$1.json" ] || { tail -20 "$OUT/$1.log"; return 1; }

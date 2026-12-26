@@ -107,8 +107,8 @@ func make_menu() -> Menu:
 		menu.visible = false
 		(hud as TownHud).show_looks(on)
 		if not on:
-			TownRig.held_back = false
-			treat(0))
+			(rig as TownRig).hold(true)
+			treat(Town.CHOSEN))
 	return m
 
 

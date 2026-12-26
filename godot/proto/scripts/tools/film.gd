@@ -134,7 +134,7 @@ func _film(name_: String, f: Dictionary) -> void:
 		get_window().size = Vector2i(960, 960)
 		get_window().content_scale_factor = 2.625
 		main.hud.visible = false
-		(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "A"))))
+		(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "D"))))
 	main.follow(false)
 	main.hud.back()
 	main.playing = false

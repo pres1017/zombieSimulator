@@ -314,3 +314,83 @@ fn the_newest_wish_is_the_only_one() {
     // (what was begun before the wish changed, and no more)
     assert!(l.in_vain <= 5, "{} made for nobody", l.in_vain);
 }
+
+/// The engine gives a hospital five or six rooms a floor, whatever its size. As large as halls, they are
+/// drawn as departments: many bays, all of them furnished, and one gets to everywhere in them. No large
+/// building of any kind has a hall with next to nothing in it.
+#[test]
+fn a_hall_is_divided_into_bays_and_a_room_is_not() {
+    let d = Dir::new("halls");
+    let (h, map, _) = county(&d, "run");
+    drop(h);
+    let mut map = Arc::into_inner(map).expect("nobody else has the map");
+    let mut divided = 0;
+    for (n, kind) in [8, 9, 10, 12, 15, 21, 0, 1, 4, 5, 6, 11, 13, 14, 18, 19, 20, 23].into_iter().enumerate() {
+        for (large, w, d) in [(false, 9.0, 8.0), (true, 74.0, 47.0), (true, 41.0, 66.0)] {
+            (map.houses[n].kind, map.houses[n].w, map.houses[n].d) = (kind, w, d);
+            map.floors[n] = 2;
+            let land = Land::new(&map);
+            let p = Plan::new(&map, &land, n as u32);
+            for (f, s) in p.storeys.iter().enumerate() {
+                let inner = s.walls.iter().filter(|w| w.0 == w.1).count();
+                let what = format!("kind {kind}, {w} by {d} m, floor {f}, {inner} inner walls");
+                assert!(large || inner == 0, "{what}");
+                divided += usize::from(inner > 8);
+                let from = s.stairs.unwrap_or_else(|| p.entry());
+                for r in s.rooms.iter().filter(|r| r.r.area() > 110.0) {
+                    for q in r.spots.iter().step_by(7) {
+                        let way = s.way(&p.lot, from, *q);
+                        let lost = way.windows(2).skip(1).find(|w| !s.clear(&p.lot, w[0], w[1]));
+                        assert!(lost.is_none(), "{what}: the way to {q:?} in the {}, {lost:?}", r.name);
+                    }
+                    let things = r.things.len() as f32 / r.r.area() * 100.0;
+                    let open = ["hallway", "corridor", "walkway", "landing", "gym"].contains(&r.name.as_str());
+                    let least = if open { 0.3 } else { 3.0 };
+                    assert!(things > least, "{what}: {things} per 100 m2 in the {}", r.name);
+                    assert!(r.spots.len() >= 12, "{what}: {} places in the {}", r.spots.len(), r.name);
+                }
+            }
+        }
+    }
+    assert!(divided >= 25, "{divided} floors with bays");
+}
+
+/// Rooms decide nothing for the engine, so people who have not noticed one of the undead go on as usual in
+/// the room it is in. In a hall they are drawn well apart; whoever knows of it has it before them.
+#[test]
+fn an_undead_nobody_has_noticed_keeps_away_in_a_hall() {
+    let d = Dir::new("unnoticed");
+    let (mut h, map, _) = county(&d, "run");
+    let snap = ticks(&mut h, 60, 61).pop().unwrap();
+    drop(h);
+    let mut map = Arc::into_inner(map).expect("nobody else has the map");
+    (map.houses[0].kind, map.houses[0].w, map.houses[0].d, map.floors[0]) = (8, 74.0, 47.0, 1);
+    let at = (map.houses[0].x, map.houses[0].y);
+    let map = Arc::new(map);
+    let land = Arc::new(Land::new(&map));
+    let plan = Plan::new(&map, &land, 0);
+    let hall = plan.storeys[0].rooms.iter().position(|r| r.name == "emergency room").unwrap();
+    assert!(plan.storeys[0].rooms[hall].r.area() > 150.0);
+    for (act, noticed) in [(1, false), (8, true)] {
+        let mut s = (*snap).clone();
+        s.people.at.iter_mut().chain(&mut s.undead.at).filter(|b| **b == 0).for_each(|b| *b = -1);
+        for k in 0..12 {
+            (s.people.at[k], s.people.room[k], s.people.floor[k], s.people.act[k]) = (0, hall as i16, 0, act);
+            s.people.s[k] = 0;
+            s.asleep[k] = false;
+        }
+        (s.undead.at[0], s.undead.room[0], s.undead.floor[0], s.undead.s[0]) = (0, hall as i16, 0, 0);
+        let mut live = Live::new(map.clone(), land.clone());
+        live.take(Arc::new(s));
+        live.inside.open(&map, &land, Some((0, 0)));
+        for f in 0..60 {
+            live.frame(Eye { ppm: 14.0, ..eye(at.0, at.1, 2.0, f as f32 * DT) });
+        }
+        let all: Vec<_> = live.indoors().iter().filter(|s| !s.dead).map(|s| (s.kind, s.at)).collect();
+        let z = all.iter().find(|x| x.0 == Kind::Undead).expect("it is there").1;
+        let people: Vec<f32> = all.iter().filter(|x| x.0 == Kind::Person).map(|x| dist(x.1, z)).collect();
+        assert_eq!(people.len(), 12);
+        let nearest = people.iter().copied().fold(f32::MAX, f32::min);
+        assert!(if noticed { nearest < 2.5 } else { nearest > 6.0 }, "act {act}: {nearest} m, {people:?}");
+    }
+}

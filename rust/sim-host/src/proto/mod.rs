@@ -15,6 +15,7 @@
 //!
 //! All of it follows from the map and from snapshots. Nothing here is told to the engine.
 
+pub mod bays;
 pub mod build;
 pub mod chunk;
 pub mod folk;

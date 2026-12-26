@@ -17,6 +17,7 @@ func _measure() -> String:
 		return ""
 	var out: Dictionary = JSON.parse_string(text)
 	out.look = Town.TREATMENTS[Town.treatment]
+	out.closest_held_back = TownRig.held_back
 	out.interiors = []
 	var houses := main.sim.stage_buildings(HOUSE)
 	var hospitals := main.sim.stage_buildings(HOSPITAL)

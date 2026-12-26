@@ -55,26 +55,46 @@ fn v2(a: &[[f32; 2]]) -> PackedVector2Array {
     a.iter().map(|p| Vector2::new(p[0], p[1])).collect()
 }
 
+/// So many corners go into one surface at most: a large building is handed over in pieces, and Godot needs
+/// only two bytes to number them.
+const PIECE: u32 = 60_000;
+
 fn mesh(m: &Mesh) -> Option<Gd<ArrayMesh>> {
     if m.is_empty() {
         return None;
     }
-    let mut a = VarArray::new();
-    a.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-    let mut set = |t: ArrayType, v: Variant| a.set(t.ord() as usize, &v);
-    set(ArrayType::VERTEX, v3(&m.pos).to_variant());
-    set(ArrayType::NORMAL, v3(&m.nrm).to_variant());
-    set(
-        ArrayType::COLOR,
-        m.col.iter().map(|c| Color::from_rgba(c[0], c[1], c[2], c[3])).collect::<PackedColorArray>().to_variant(),
-    );
-    set(ArrayType::TEX_UV, v2(&m.uv).to_variant());
-    set(ArrayType::TEX_UV2, v2(&m.bay).to_variant());
-    set(ArrayType::CUSTOM0, m.what.iter().flatten().copied().collect::<PackedFloat32Array>().to_variant());
-    set(ArrayType::INDEX, PackedInt32Array::from(m.idx.as_slice()).to_variant());
     let mut out = ArrayMesh::new_gd();
     let flags = ArrayFormat::from_ord((ArrayCustomFormat::RGBA_FLOAT.ord() as u64) << ArrayFormat::CUSTOM0_SHIFT.ord());
-    out.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &a).flags(flags).done();
+    let mut rest = m.idx.as_slice();
+    while !rest.is_empty() {
+        // as many triangles as reach over no more corners than that
+        let (mut lo, mut hi, mut n) = (u32::MAX, 0, 0);
+        for t in rest.as_chunks::<3>().0 {
+            let (a, b) = t.iter().fold((lo, hi), |(a, b), &i| (a.min(i as u32), b.max(i as u32)));
+            if n > 0 && b - a >= PIECE {
+                break;
+            }
+            (lo, hi, n) = (a, b, n + 3);
+        }
+        if n == 0 {
+            break;
+        }
+        let r = lo as usize..hi as usize + 1;
+        let idx: PackedInt32Array = rest[..n].iter().map(|&i| i - lo as i32).collect();
+        rest = &rest[n..];
+        let mut a = VarArray::new();
+        a.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+        let mut set = |t: ArrayType, v: Variant| a.set(t.ord() as usize, &v);
+        set(ArrayType::VERTEX, v3(&m.pos[r.clone()]).to_variant());
+        set(ArrayType::NORMAL, v3(&m.nrm[r.clone()]).to_variant());
+        let col = m.col[r.clone()].iter().map(|c| Color::from_rgba(c[0], c[1], c[2], c[3]));
+        set(ArrayType::COLOR, col.collect::<PackedColorArray>().to_variant());
+        set(ArrayType::TEX_UV, v2(&m.uv[r.clone()]).to_variant());
+        set(ArrayType::TEX_UV2, v2(&m.bay[r.clone()]).to_variant());
+        set(ArrayType::CUSTOM0, m.what[r].iter().flatten().copied().collect::<PackedFloat32Array>().to_variant());
+        set(ArrayType::INDEX, idx.to_variant());
+        out.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &a).flags(flags).done();
+    }
     Some(out)
 }
 

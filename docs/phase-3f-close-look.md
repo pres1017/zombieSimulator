@@ -1,8 +1,12 @@
 # The close-range look: four treatments compared
 
-Phase 3F, the experiment between part 3 and combat (3F.5). **Nothing here is adopted.** The app starts with treatment A, the picture as it is today. Preston chooses; the rest is deleted.
+Phase 3F, the experiment between part 3 and combat (3F.5). **Preston chose D on 25 December 2026**, after trying the four on his Pixel 7a. The app now starts with it, and with the closest zoom held back 15%, as it was in his screenshots. The other three stay in the app for comparison until the end of the phase and are then deleted. The text below is that of the experiment.
+
+He had two criticisms. *Every zombie seems to crawl:* that is so in the run, not in the picture, and stays until 3G ([what was found](phase-3f-prototype.md#why-so-many-of-the-undead-crawl)). *The hospital is oddly empty, with a zombie among orderlies at work:* it was, and so was every other large building ([what was done](phase-3f-prototype.md#large-buildings)).
 
 The question was whether the closest views can stop looking blocky and plastic, and look more like a real place seen through a low-resolution window, while the views that already work stay as they are.
+
+**On the phone, look D** (Pixel 7a, app 0.3.96, all of Navarro, severe, seed 1457, first two days): 60 frames a second in all stages, 941 MiB at most. [The numbers](phase-3f-prototype.md#measured).
 
 | | Larger pixels close by | Refined shapes, stuffs and light |
 |---|---|---|
@@ -44,7 +48,7 @@ Nine films show the same in motion (31 to 39 in `godot/proto/scripts/tools/film.
 
 ## What it costs
 
-Measured on a desktop without a graphics card, at the size of a Pixel 7a's screen, day 21 of a severe run in East Navarro; each look in its own process, twice. **Not measured on the phone.** The processor draws the pixels here, so the frame times below say only which way it goes.
+Measured on a desktop without a graphics card, at the size of a Pixel 7a's screen, day 21 of a severe run in East Navarro; each look in its own process, twice. **These are not phone numbers**; only D was measured there. The processor draws the pixels here, so the frame times below say only which way it goes.
 
 | | A | B | C | D |
 |---|---|---|---|---|
@@ -73,9 +77,9 @@ Measured on a desktop without a graphics card, at the size of a Pixel 7a's scree
 
 ## The closest zoom
 
-The first picture shows it: held back by 15% (39 pixels to the meter instead of 46), about a third more of the surroundings is in view and figures show less of how simple they are. What is lost is that one person fills less of the screen; the largest pixels are still 6 of the phone's. It works with every treatment, is off by default and changes nothing else.
+The first picture shows it: held back by 15% (39 pixels to the meter instead of 46), about a third more of the surroundings is in view and figures show less of how simple they are. What is lost is that one person fills less of the screen; the largest pixels are still 6 of the phone's. It works with every treatment and changes nothing else.
 
-## A recommendation, not a decision
+## The recommendation before the choice
 
 D with the closest zoom held back. Larger pixels alone (B) hide detail but leave the toy shapes; refined shapes alone (C) are better but show at the closest how simple they are. Together each covers what the other lacks, and D is no slower than A in the close views that matter. The point against it is readability at night and in crowds.
 

@@ -79,14 +79,13 @@ if [ "$app" = com.zomsim.look ]; then
 		after "ZOMSIM measured" "$n" 240
 	}
 	measure measuring
-	# the close-up experiment has shaders and shapes of its own: the same again in look D
+	# the look before the close-up experiment is still in there, with shaders and shapes of its own
 	touch_ "Menu"
 	touch_ "Compare close-range looks"
 	touch_ "Show the bar and look around"
-	touch_ "D"
+	touch_ "A"
 	sleep 5
-	shot 30-look-d
-	measure look-d
+	shot 30-look-a
 	log | grep -E "BENCH|SHADER|ERROR" | cut -c1-600
 	if log | grep -qE "SHADER ERROR|SCRIPT ERROR|panicked"; then fail "something is wrong with it"; fi
 	exit 0

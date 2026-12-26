@@ -103,6 +103,34 @@ Measured on a desktop at the end of 21 severe days in East Navarro (14,934 marks
 
 They play in buildings of the run's own county, with a cast made up for them, under a label that says so for as long as they last. The run stands still meanwhile and is untouched.
 
+### Large buildings
+
+The engine gives a floor of a hospital five or six rooms, whatever its size. In the hospital of Corsicana, 17,000 m² a floor, the "emergency room" is 4,500 m². It was drawn as that: one hall, with a row of beds along the wall. The same was true of schools, factories, stores, offices, warehouses, churches and of houses with very large outlines: more than 10,000 rooms of 110 m² or more in Navarro.
+
+![A hospital, a school, the sheriff's department and a grocery store, before and now](phase-3f/halls.jpg)
+
+*All of Navarro, hard-won, seed 1, look D; the hour of the light is set by hand, nothing else is staged.*
+
+- **Divided.** A room as large as a hall is drawn as what such a department is: cubicles, wards, patient rooms and operating theaters, offices, classrooms, cells, motel rooms along aisles, with low walls and ways through. A gym has a court. For the engine, and on the cards, it all stays that one room.
+- **Furnished to the end.** Shops, stockrooms, factories and halls fill with shelves and machines in even rows instead of a few at one end. On the few floors above 15,000 m² things stand wider apart, or a phone would have to hold too many at once.
+- **Lit where people are.** One person hiding made the engine, and the picture, put out every light in the hospital. No light shows outside then, as before; inside there is one where people work on.
+- **An unnoticed zombie keeps its distance.** The engine settles encounters by building and floor. So staff can go on working for hours in the room that one of the undead is in: in the run above 56 people did between 03:05 and 05:05. In a hall it is now drawn as far from them as there is room. Whoever knows of it, and flees, fights, hides or freezes, has it before them as before.
+- Checked by tests: every kind of large building, of two shapes, has no bare hall, and one can walk from the entrance or stairs to the places in it; an unnoticed one is over 6 m away, one that is known of is close. It is the picture's alone, and the digest of a run is unchanged.
+
+| On a desktop, all of Navarro, 89 buildings of all kinds one after another | Before (look D) | Now |
+|---|---|---|
+| Planning the hospital, and the largest building of the county (177,000 m²) | 82 and 255 ms | 75 and 270 ms |
+| Making the mesh, the hospital and the largest at most | 1 and 1 ms | 9 and 18 ms |
+| Memory after two rounds, and at most | 914 and 937 MiB | 956 and 967 MiB |
+
+**Waits for 3G:** that staff notice, warn each other and get away from a zombie in the same room; that a wall or a door in between makes a difference; rooms of a believable size in the engine itself.
+
+### Why so many of the undead crawl
+
+Preston saw almost only crawlers. The picture is right. In the first two days 20 to 50% of the undead in Navarro crawl, and in the hospital at one point 37 of 45. Whoever could not walk in life rises crawling: that is 45% of the hospital's patients, everybody of 88 and older and up to half of those from 75 on. So does one in five who was mauled, and legs and torsos wrecked in fights add more over time. Crawlers also last longer, since the ones who walk are put down first.
+
+In a trial, bedridden and old people mostly rose walking, and shot legs still crippled. In six runs of Navarro the share of crawlers after twelve hours fell from 46% to 15%, and after a day from 41% to 24%, without a clear change in how many people were alive a day later. In four runs of East Navarro the later days differed in both directions. **It changes what happens in a run, so it was Preston's decision: it waits for 3G.** Then the severities have to be measured again.
+
 ### What is known and what is made up
 
 | From the engine | Worked out from the building, always the same | Only for looks |
@@ -131,7 +159,7 @@ On a desktop with a software renderer (`--rooms=4`, `proto/scripts/tools/rooms.g
 
 The 45 MiB between the first building (520 MiB) and the end of the first round are mostly squares of town, up to their fixed limit, since the test travels all over the county.
 
-**Not measured on the phone yet.** "Measure drawing" under Developer now ends with a street, a house, the hospital, one house after another, and the street again, and reports frame times and memory for each. It takes about half a minute longer.
+**On the phone** (app 0.3.96, before large buildings were filled): 60 frames a second in a house, in the hospital and while 26 houses were opened one after another, planning a house 1.5 ms at most, memory 816 to 851 MiB in all of Navarro and 826 back in the street. The slowest of the 26 took 0.6 s until everything was there, without a dropped frame. "Measure drawing" under Developer ends with these.
 
 ### Less memory for the town as well
 
@@ -330,13 +358,27 @@ The faint figures behind walls are one more draw call from close by.
 | Ticks a second at Fastest | about 2 (440 to 700 ms each), 10 minutes a second |
 | Heat | light, no throttling seen |
 
+**All of Navarro again, build 0.3.96**, look D with interiors, severe, seed 1457, day 1 to 2 (2026-12-25):
+
+| | |
+|---|---|
+| Frames a second, all 12 stages and 5 with interiors | 60 (99 of 100 frames under 22.3 ms in the worst stage, under 47.2 ms in the worst ten seconds of play; longest single frame 148 ms) |
+| Preparing a frame | 2.5 to 7.3 ms, 21 ms for 1 in 100 at worst |
+| Memory at most | 941 MiB, of it 224 to 251 MiB graphics; 678 to 851 MiB while measuring |
+| Ready to play | 4.2 s |
+| A tick | 420 to 540 ms, 801 ms at most: about 2 a second |
+| Saving | 0.7 s, once 3.6 s (on its own thread) |
+| Heat | light (status 1), no throttling seen; battery 23 to 17% |
+
+The peak is that of 0.3.60, although a desktop needs half as much since then. Where it comes from on the phone is a question for part 4, and so are the long save and what the filled large buildings cost there. **They have not been measured on the phone.**
+
 **Against the goals**
 
 | | |
 |---|---|
 | 30 frames a second, better 60 | **Met on the phone: 60** in East Navarro and in all of Navarro |
-| Under 1 GB | **Met on the phone** for East Navarro (597 MiB). **Met there for all of Navarro too** (942 MiB), with little to spare; a desktop with a software renderer took 1,049 MiB |
-| Ready in under 15 s | **Met on the phone** (0.6 s, all of Navarro 3.6 s) |
+| Under 1 GB | **Met on the phone** for East Navarro (597 MiB). **Met there for all of Navarro too** (942 and 941 MiB), with little to spare; a desktop with a software renderer took 1,049 MiB |
+| Ready in under 15 s | **Met on the phone** (0.6 s, all of Navarro 3.6 to 4.2 s) |
 | At least 10× real time | Met: every pace but the new 4×, which is there for watching a street |
 
 ## What I would judge it by, and what is missing

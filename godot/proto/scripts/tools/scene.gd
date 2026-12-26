@@ -4,7 +4,7 @@ extends Steps
 ##       [--look=NAME:PPM:HOUR,...]   NAME: a building type's number (its nth: 0.3), a town (t0), the
 ##       nth largest company of people or undead out of doors (p0, z0), the nth of the
 ##       places where most has happened (m0), a place (x1200/3400) or county
-##   --treat=A: one of the four looks; --cost=1 tells besides what each picture costs to draw, and at
+##   --treat=D: one of the four looks; --cost=1 tells besides what each picture costs to draw, and at
 ##       the end the memory, and how long it takes to go over to the next look
 
 var _dir := ""
@@ -30,7 +30,7 @@ func run() -> void:
 	get_window().content_scale_factor = float(Main.arg("scale", "2.625"))
 	main.hud.visible = Main.arg("hud", "1") == "1"
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
-	(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "A"))))
+	(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "D"))))
 	(main.hud as TownHud).show_looks(Main.arg("looks") == "1")
 	await frames(3)
 	(main.rig as TownRig).turn(int(Main.arg("turn", "0")), true)
@@ -94,7 +94,7 @@ func run() -> void:
 		await until(func() -> bool:
 			main._stale = true
 			return (main.world as Town).settled(), 40.0)
-		print("COST ", {look = Main.arg("treat", "A"), rss_mib = snappedf(rss, 0.1), video_mib = snappedf(video, 0.1),
+		print("COST ", {look = Main.arg("treat", "D"), rss_mib = snappedf(rss, 0.1), video_mib = snappedf(video, 0.1),
 				switch_ms = made, view_ready_ms = Time.get_ticks_msec() - from})
 	# the same place for a while, at speed: --watch=PACE --shots=N --every=SECONDS
 	if Main.arg("watch", "") != "":
@@ -141,7 +141,7 @@ func page() -> void:
 	get_viewport().get_texture().get_image().save_png(_dir.path_join("page.png"))
 
 
-## Buildings with their roofs off: --open=TYPE.NTH:FLOOR:HOUR[:PPM],...  (or b1234 for one by number)
+## Buildings with their roofs off: --open=TYPE.NTH:FLOOR:HOUR[:PPM[:c]],...  (or b1234 for one by number)
 func opened() -> void:
 	for l in Main.arg("open").split(","):
 		var p := l.split(":")
@@ -168,6 +168,12 @@ func opened() -> void:
 		await until(func() -> bool:
 			main._stale = true
 			return t.settled() and not t.is_opening(), 40.0)
+		if p.size() > 4: # (without the controls; z: at one of the undead in there)
+			main.hud.visible = false
+			for id in 12000 if p[4] == "z" else 0:
+				if main.sim.stage_place(1, id).w == b and main.sim.stage_floor(1, id) == int(p[1]):
+					main.rig.go(main._where(1, id), near, true)
+					break
 		for n in 4:
 			t.time += 1.0
 			main._stale = true
@@ -266,6 +272,6 @@ func cost(of: String) -> void:
 	all.sort()
 	own.sort()
 	var view: SubViewport = (main.world as Town)._view
-	print("COST ", {look = Main.arg("treat", "A"), at = of, frame_ms = snappedf(all[40], 0.1), app_ms = snappedf(own[40], 0.01),
+	print("COST ", {look = Main.arg("treat", "D"), at = of, frame_ms = snappedf(all[40], 0.1), app_ms = snappedf(own[40], 0.01),
 			picture = view.size, calls = RenderingServer.viewport_get_render_info(view.get_viewport_rid(), RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
 			triangles = RenderingServer.viewport_get_render_info(view.get_viewport_rid(), RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)})

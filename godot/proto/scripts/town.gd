@@ -22,8 +22,10 @@ const LAMPS := 384
 
 var rig: TownRig
 var quality := 1
-## Which of TREATMENTS is shown.
-static var treatment := 0
+## Which of TREATMENTS is shown: D, since Preston chose it (25 December 2026). The others stay for now,
+## to be compared with.
+const CHOSEN := 3
+static var treatment := CHOSEN
 var _coarse := 0
 ## Seconds of play, for steps and shuffling.
 var time := 0.0

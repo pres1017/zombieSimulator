@@ -162,7 +162,7 @@ func _indoors() -> void:
 
 
 ## The four looks of the close-range experiment: the run goes on where it is, whoever is followed stays
-## followed, an open building open and a staged scene at its step, and the first look comes back as it was.
+## followed, an open building open and a staged scene at its step, and the look the app has comes back as it was.
 func _looks() -> void:
 	var m := main as TownMain
 	var tick := main.sim.tick()
@@ -171,7 +171,7 @@ func _looks() -> void:
 	await until(func() -> bool: return (main.world as Town).opened == b and (main.world as Town).settled(), 20.0)
 	var tris := {}
 	var ok := true
-	for which: int in [0, 1, 2, 3, 0]:
+	for which: int in [3, 2, 1, 0, 3]:
 		m.treat(which)
 		await frames(3)
 		await until(func() -> bool: return not (main.world as Town).is_opening() and (main.world as Town).settled(), 30.0)
@@ -186,19 +186,19 @@ func _looks() -> void:
 	m.play_scene(7)
 	m.step_scene(1)
 	var step: int = m._staged.step
-	m.treat(3)
+	m.treat(0)
 	await frames(3)
 	hold("a staged scene goes on from its step", m._staged.step == step and step > 0, [step, m._staged.step])
 	m.end_scene()
-	m.treat(0)
+	m.treat(Town.CHOSEN)
 	await frames(3)
 	var rig := main.rig as TownRig
+	rig.hold(false)
 	rig.go(rig.position, 1000.0, true)
 	var near := rig.ppm()
 	rig.hold(true)
 	await until(func() -> bool: return absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, 5.0)
 	hold("the closest can be held back", absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, rig.ppm() / near)
-	rig.hold(false)
 	hold("and the run has not moved", main.sim.tick() == tick, main.sim.tick())
 	main.hud.back()
 

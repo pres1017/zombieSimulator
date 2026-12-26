@@ -70,12 +70,12 @@ func showcase() -> void:
 ## An experiment to be judged: the same run and place in four treatments.
 func looks() -> void:
 	_clear("Compare close-range looks")
-	_say("An experiment, not a decision. The same run, place and moment can be shown in four ways. It changes only the picture, never what happens. From far away A and B are the same, and C and D have other trees and houses.")
-	_say("A   as it is now", 17, Look.PAPER)
+	_say("The app uses D. Here the same run, place and moment can be shown in the other three ways too. It changes only the picture, never what happens. From far away A and B are the same, and C and D have other trees and houses.")
+	_say("A   as it was before", 17, Look.PAPER)
 	_say("B   larger pixels as you come near", 17, Look.PAPER)
-	_say("C   today's pixels, with true building shapes, new trees, people, yards, surfaces and light", 17, Look.PAPER)
-	_say("D   both", 17, Look.PAPER)
-	_say("The last button keeps the camera 15 percent farther away at its closest.")
+	_say("C   pixels as before, with true building shapes, new trees, people, yards, surfaces and light", 17, Look.PAPER)
+	_say("D   both: the look of the app", 17, Look.PAPER)
+	_say("The last button keeps the camera 15 percent farther away at its closest; the app does that too.")
 	_box.add_child(Look.button("Hide the bar" if comparing else "Show the bar and look around", func() -> void:
 		comparing = not comparing
 		compare.emit(comparing)))

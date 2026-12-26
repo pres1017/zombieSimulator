@@ -7,7 +7,7 @@ use super::build::opening as op;
 use super::furnish::{Thing, What};
 use super::gait::{dist, P};
 use super::mesh::{dice, hex, mode, pick, plain, shade, surface as sf, Frame, Look, Mesh, Rgb};
-use super::plan::{Plan, Rect, Room, OUT, WALL};
+use super::plan::{Door, Plan, Rect, Room, OUT, WALL};
 
 /// How high walls are left that would hide what is behind them, m.
 pub const LOW: f32 = 1.05;
@@ -217,7 +217,9 @@ impl Maker<'_> {
             let i_right = if upright { ri.0 > rj.0 } else { ri.1 < rj.1 };
             let (right, left) = if i_right { (paint[i], paint[j]) } else { (paint[j], paint[i]) };
             let mut at = 0.0;
-            for d in s.doors.iter().filter(|d| (d.from, d.to) == (i, j)) {
+            // (within a room there are many such walls)
+            let on_it = |d: &Door| i != j || dist(p, d.at) + dist(d.at, q) < l + 0.01;
+            for d in s.doors.iter().filter(|d| (d.from, d.to) == (i, j) && on_it(d)) {
                 let t = dist(p, d.at);
                 self.slab(on(at), on(t - d.wide / 2.0), 0.0, LOW, right, left);
                 at = t + d.wide / 2.0;
@@ -860,6 +862,28 @@ impl Maker<'_> {
                 b(m, (0.0, 0.0), (0.34, 0.34), 0.0, 0.34, plain(sf::PLAIN, hex(0xa45c3c)));
                 b(m, (0.0, 0.0), (0.42, 0.42), 0.34, 0.75, plain(sf::GRASS, hex(0x5c8a48)));
                 b(m, (0.05, 0.03), (0.28, 0.28), 0.75, 1.05, plain(sf::GRASS, hex(0x6c9a54)));
+            }
+            Court => {
+                let line = plain(sf::PLAIN, [0.93, 0.92, 0.88]);
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.012, plain(sf::FLOORBOARDS, hex(0xc08a50)));
+                let k = w / 28.0;
+                let e = 0.07;
+                let mut stripe = |at: P, s: P| b(m, at, s, 0.0, 0.02, line);
+                for s in [-1.0, 1.0] {
+                    stripe((0.0, s * (d / 2.0 - e)), (w, e * 2.0));
+                    stripe((s * (w / 2.0 - e), 0.0), (e * 2.0, d));
+                    // the key before each basket
+                    stripe((s * (w / 2.0 - 5.8 * k), 0.0), (e * 2.0, 4.9 * k));
+                    for t in [-1.0, 1.0] {
+                        stripe((s * (w / 2.0 - 2.9 * k), t * 2.45 * k), (5.8 * k, e * 2.0));
+                    }
+                }
+                stripe((0.0, 0.0), (e * 2.0, d));
+                for s in [-1.0, 1.0] {
+                    b(m, (s * (w / 2.0 + 0.25), 0.0), (0.14, 0.14), 0.0, 2.6, metal);
+                    b(m, (s * (w / 2.0 - 0.1), 0.0), (0.06, 1.8), 2.2, 3.1, line);
+                    b(m, (s * (w / 2.0 - 0.45), 0.0), (0.45, 0.45), 2.3, 2.35, plain(sf::PLAIN, hex(0xd05a24)));
+                }
             }
             Rug => {
                 let c = hex(pick(&[0x9a4a3c, 0x54708c, 0x8a7a4c, 0x6c5a70], own, 617));

@@ -50,17 +50,19 @@ pub enum What {
     Stairs,
     Plant,
     Rug,
+    /// The lines on the floor of a gym, and its hoops.
+    Court,
 }
 
 impl What {
     /// Can be stepped on.
     pub fn flat(self) -> bool {
-        self == What::Rug
+        matches!(self, What::Rug | What::Court)
     }
 
     /// May be left out if it stands in the way.
     pub fn moves(self) -> bool {
-        !matches!(self, What::Rug | What::Stairs)
+        !matches!(self, What::Rug | What::Court | What::Stairs)
     }
 }
 
@@ -100,6 +102,7 @@ struct Fit<'a> {
     keep: &'a [Rect],
     salt: u32,
     n: u32,
+    sparse: f32,
 }
 
 impl Fit<'_> {
@@ -191,6 +194,12 @@ impl Fit<'_> {
         let (n, m) = (((l + gap) / (wide + gap)).floor(), ((across + aisle) / (deep + aisle)).floor());
         if n < 1.0 || m < 1.0 {
             return;
+        }
+        // (more room than things: they stand wider apart, not all of them at one end)
+        let more = (n * m / most.max(1) as f32).sqrt();
+        if more > 1.05 {
+            let (gap, aisle) = ((wide + gap) * more - wide, (deep + aisle) * more - deep);
+            return self.rows(what, wide, deep, aisle, gap, side, usize::MAX);
         }
         let (u0, v0) = ((l - n * (wide + gap) + gap) / 2.0, (across - m * (deep + aisle) + aisle) / 2.0);
         let mut left = most;
@@ -348,7 +357,22 @@ impl Fit<'_> {
         let area = self.room.r.area();
         if area > 34.0 {
             let side = self.longer();
-            self.rows(What::Desk, 1.4, 1.3, 1.1, 0.9, side, 24);
+            self.rows(
+                What::Desk,
+                1.4,
+                1.3,
+                1.1,
+                0.9,
+                side,
+                ((area / 9.0).clamp(24.0, 160.0) / self.sparse.powi(2)) as usize,
+            );
+        } else if area > 18.0 {
+            let mid = self.room.r.mid();
+            if let Some(t) = self.by(What::Desk, 1.6, 1.4, self.longer(), mid, 0.7) {
+                self.rug(t.at, 3.0, 2.6, t.side);
+            }
+            self.any(What::Armchair, 0.85, 0.85);
+            self.any(What::Armchair, 0.85, 0.85);
         } else {
             self.any(What::Desk, 1.4, 1.3);
         }
@@ -361,11 +385,19 @@ impl Fit<'_> {
 
     fn stores(&mut self, what: What) {
         let area = self.room.r.area();
-        for _ in 0..((area / 5.0) as usize).clamp(1, 10) {
+        for _ in 0..((area / 5.0) as usize).clamp(1, 10.max((area.sqrt() * 0.9) as usize)).min(60) {
             self.any(what, 1.8, 0.5);
         }
         if area > 16.0 {
-            self.rows(What::Crates, 1.2, 1.2, 1.4, 0.9, 0, 12);
+            self.rows(
+                What::Crates,
+                1.2,
+                1.2,
+                1.4,
+                0.9,
+                0,
+                ((area / 24.0 / self.sparse.powi(2)) as usize).clamp(12, 220),
+            );
         }
     }
 
@@ -378,17 +410,38 @@ impl Fit<'_> {
             self.wall(What::Shelves, 2.0, 0.5, &[1, 2, 3]);
         }
         let side = if r.w() > r.d() { 1 } else { 0 };
-        self.rows(What::Rack, 3.0, 0.9, 1.3, 1.2, side, 60);
+        self.rows(
+            What::Rack,
+            long(r.area(), 3.0),
+            0.9,
+            1.3,
+            1.2,
+            side,
+            ((r.area() / 11.0 / self.sparse.powi(2)) as usize).clamp(60, 900),
+        );
     }
 }
 
+/// A shelf or a machine in a hall: the larger the hall, the longer, up to three times.
+fn long(area: f32, wide: f32) -> f32 {
+    wide * (area / 1500.0).sqrt().clamp(1.0, 3.0)
+}
+
 /// Puts into a room what belongs there. `up`: it has the stairs, and whether they lead on up; then
-/// the foot of them is what comes back.
-pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt: u32) -> Option<P> {
+/// the foot of them is what comes back. `bare`: the stairs alone, the rest is furnished part by part.
+pub fn furnish(
+    kind: i8,
+    room: &mut Room,
+    keep: &[Rect],
+    up: Option<bool>,
+    salt: u32,
+    bare: bool,
+    sparse: f32,
+) -> Option<P> {
     use What::*;
     let name = room.name.clone();
     let area = room.r.area();
-    let mut f = Fit { room, keep, salt, n: 0 };
+    let mut f = Fit { room, keep, salt, n: 0, sparse };
     let stairs = up.map(|_| {
         let all = f.any(Stairs, 2.8, 1.1).or_else(|| f.any(Stairs, 1.8, 0.9)).or_else(|| f.any(Stairs, 1.4, 0.6));
         // (where there is no room for any they are beyond the end of the hall)
@@ -397,11 +450,74 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
         all.map_or(beyond, |t| t.at(t.wide / 2.0 - 0.4, t.deep + 0.35))
     });
     let home = matches!(kind, 0..=3 | 20);
+    // (as many as there is room for: a hall with things along its walls looks abandoned)
+    let many = |least: usize, each: f32| ((least as f32).max(area / each) / sparse.powi(2)).ceil().min(900.0) as usize;
+    // (what a factory makes is large and simple to draw)
+    let full = |least: usize, each: f32| (least as f32).max(area / each).min(700.0) as usize;
     match name.as_str() {
+        _ if bare => {}
         "living room" => f.living(),
-        "kitchen" => f.kitchen(),
+        "kitchen" => {
+            f.kitchen();
+            if !home && area > 40.0 {
+                f.rows(Counter, 2.4, 0.8, 1.3, 1.2, f.longer(), many(4, 12.0));
+            }
+        }
         "bathroom" => f.bath(true),
+        "restroom" if area > 14.0 => {
+            f.any(Basin, 0.6, 0.45);
+            f.any(Basin, 0.6, 0.45);
+            for _ in 0..((area / 6.0) as usize).clamp(3, 8) {
+                f.any(Toilet, 0.5, 0.7);
+            }
+        }
         "half bath" | "restroom" => f.bath(false),
+        "family room" | "den" => {
+            f.living();
+            f.any(Books, 1.2, 0.35);
+        }
+        "dining nook" => {
+            f.by(Dining, 1.6, 2.1, f.longer(), f.room.r.mid(), 0.4);
+            f.any(Dresser, 1.3, 0.5);
+            f.any(Plant, 0.45, 0.45);
+        }
+        "study" => {
+            f.any(Desk, 1.4, 1.3);
+            f.any(Books, 1.6, 0.35);
+            f.any(Books, 1.2, 0.35);
+            f.any(Armchair, 0.9, 0.9);
+        }
+        "pantry" => {
+            f.any(Fridge, 0.8, 0.75);
+            for _ in 0..4 {
+                f.any(Shelves, 1.8, 0.5);
+            }
+        }
+        "motel room" => {
+            f.beds(Bed, 1.5, 2.0, 2);
+            f.any(Tv, 1.3, 0.45);
+            f.any(Dresser, 1.2, 0.5);
+            f.any(Basin, 0.6, 0.45);
+        }
+        "dressing room" => {
+            for _ in 0..3 {
+                f.any(Wardrobe, 1.1, 0.6);
+            }
+            f.any(Dresser, 1.2, 0.5);
+        }
+        "locker room" => {
+            for _ in 0..((area / 4.0) as usize).clamp(3, 9) {
+                f.any(Wardrobe, 1.1, 0.5);
+            }
+            f.by(Seats, 2.4, 0.65, f.longer(), f.room.r.mid(), 0.6);
+        }
+        "file room" => {
+            for _ in 0..((area / 4.0) as usize).clamp(3, 9) {
+                f.any(Files, 1.0, 0.55);
+            }
+            f.rows(Files, 1.0, 0.55, 1.2, 0.1, f.longer(), 12);
+        }
+        "open office" => f.offices(),
         "main bedroom" | "bedroom" => f.bedroom(true),
         n if n.ends_with("bedroom") => f.bedroom(false),
         n if n.starts_with("apartment") => {
@@ -445,6 +561,42 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
             f.any(Basin, 0.6, 0.45);
             f.any(Medicine, 1.2, 0.45);
         }
+        "cubicle" => {
+            f.amid(WardBed, 1.0, 2.1, &[0, 1, 2, 3]);
+            f.any(Medicine, 0.9, 0.45);
+            f.any(Basin, 0.6, 0.45);
+        }
+        "ward bay" => {
+            f.beds(WardBed, 1.0, 2.1, ((area / 8.0) as usize).clamp(2, 5));
+            f.any(Medicine, 1.2, 0.45);
+            f.any(Armchair, 0.8, 0.8);
+        }
+        "patient room" => {
+            f.amid(WardBed, 1.0, 2.1, &[0, 1, 2, 3]);
+            f.any(Armchair, 0.85, 0.85);
+            f.any(Basin, 0.6, 0.45);
+            f.any(Dresser, 1.0, 0.45);
+        }
+        "exam bay" => {
+            f.any(WardBed, 1.0, 2.1);
+            f.any(Desk, 1.4, 1.3);
+            f.any(Basin, 0.6, 0.45);
+            f.any(Medicine, 1.2, 0.45);
+        }
+        "theater" => {
+            f.by(WardBed, 1.0, 2.1, f.longer(), f.room.r.mid(), 0.8);
+            for _ in 0..3 {
+                f.any(Medicine, 1.6, 0.5);
+            }
+            f.any(Counter, 1.6, 0.6);
+        }
+        "scrub room" => {
+            for _ in 0..3 {
+                f.any(Basin, 0.7, 0.5);
+            }
+            f.any(Wardrobe, 1.1, 0.5);
+            f.any(Shelves, 1.8, 0.5);
+        }
         "nurse's office" => {
             f.beds(WardBed, 1.0, 2.1, 2);
             f.any(Desk, 1.4, 1.3);
@@ -454,7 +606,7 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
             for _ in 0..((area / 12.0) as usize).clamp(2, 14) {
                 f.any(Seats, 2.4, 0.65);
             }
-            f.rows(Seats, 2.4, 0.65, 2.0, 1.4, 0, 12);
+            f.rows(Seats, 2.4, 0.65, 2.0, 1.4, 0, many(12, 14.0));
             f.any(Plant, 0.45, 0.45);
         }
         "nurses' station" => {
@@ -463,52 +615,84 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
             f.any(Files, 1.0, 0.55);
         }
         "pharmacy" | "dispensary" => {
-            for _ in 0..((area / 5.0) as usize).clamp(2, 8) {
+            for _ in 0..((area / 5.0) as usize).clamp(2, 24) {
                 f.any(Medicine, 1.8, 0.5);
+            }
+            if area > 60.0 {
+                f.rows(Rack, long(area, 3.0), 0.9, 1.6, 1.3, f.longer(), many(8, 14.0));
             }
             f.any(Till, 1.8, 0.7);
         }
         "gun vault" | "armory" => {
-            for _ in 0..((area / 5.0) as usize).clamp(2, 6) {
+            for _ in 0..((area / 5.0) as usize).clamp(2, 14) {
                 f.any(Guns, 1.8, 0.4);
             }
             f.any(Crates, 1.1, 0.9);
+            if area > 60.0 {
+                f.rows(Crates, 1.2, 1.2, 1.8, 0.2, f.longer(), many(6, 9.0));
+            }
         }
         "shop floor" | "sales floor" | "store" | "showroom" => f.shop(),
         "walk-in cooler" | "cold store" => {
-            for _ in 0..((area / 5.0) as usize).clamp(1, 6) {
+            for _ in 0..((area / 5.0) as usize).clamp(1, 24) {
                 f.any(Shelves, 1.8, 0.5);
+            }
+            if area > 60.0 {
+                f.rows(Rack, long(area, 3.0), 0.9, 1.8, 1.3, f.longer(), many(6, 16.0));
             }
         }
         "stockroom" | "storage" | "supply room" | "supply closet" | "linen room" | "janitor's closet" | "tool crib" => {
+            if area > 60.0 {
+                f.rows(Rack, long(area, 3.0), 0.9, 1.6, 1.3, f.longer(), many(20, 13.0));
+            }
             f.stores(Shelves);
         }
         "dining room" | "cafeteria" | "break room" | "fellowship hall" => {
             f.any(Counter, 2.4, 0.65);
             f.any(Fridge, 0.8, 0.75);
             let side = f.longer();
-            f.rows(Dining, 1.6, 2.1, 0.8, 1.0, side, 40);
+            f.rows(Dining, 1.6, 2.1, 0.8, 1.0, side, many(40, 12.0));
         }
         "gym" => {
-            for _ in 0..6 {
+            // (benches along the walls, a court in the middle)
+            let r = f.room.r;
+            for _ in 0..(((r.w() + r.d()) / 3.2) as usize).clamp(6, 40) {
                 f.any(Seats, 2.4, 0.65);
+            }
+            let (l, w) = (r.w().max(r.d()) - 3.0, r.w().min(r.d()) - 3.0);
+            let k = (l / 28.0).min(w / 15.0).min(1.0);
+            if k > 0.3 {
+                let n = ((w / (17.0 * k)) as i32).clamp(1, 4);
+                for c in 0..n {
+                    let off = ((c as f32 + 0.5) / n as f32 - 0.5) * w;
+                    let m = r.mid();
+                    let at = if f.longer() == 0 { (m.0, m.1 + off) } else { (m.0 + off, m.1) };
+                    let court = Thing { what: Court, at, wide: 28.0 * k, deep: 15.0 * k, side: f.longer() };
+                    f.room.things.insert(0, court);
+                }
             }
         }
         n if n.starts_with("classroom") => {
+            // (a bay of a large one too)
             f.wall(Board, 3.0f32.min(f.room.r.w().min(f.room.r.d()) - 0.6), 0.1, &[1]);
             f.any(Desk, 1.4, 1.3);
-            f.rows(Pupil, 0.7, 1.1, 0.75, 0.7, 1, 30);
+            f.rows(Pupil, 0.7, 1.1, 0.75, 0.7, 1, (30.0 / sparse.powi(2)) as usize);
             f.any(Books, 1.2, 0.35);
         }
         "nave" => {
             f.wall(Altar, 2.2, 1.0, &[2]);
-            f.rows(Pew, 3.2, 0.7, 0.75, 1.5, 2, 40);
+            f.rows(Pew, 3.2, 0.7, 0.75, 1.5, 2, many(40, 8.0));
         }
-        "choir loft" => f.rows(Pew, 3.2, 0.7, 0.9, 1.5, 2, 10),
+        "choir loft" => f.rows(Pew, 3.2, 0.7, 0.9, 1.5, 2, many(10, 9.0)),
         "holding cells" => {
             f.any(Bars, 3.0, 0.1);
             f.beds(Cot, 0.9, 2.0, 4);
             f.any(Toilet, 0.5, 0.7);
+        }
+        "cell" => {
+            f.any(Cot, 0.9, 2.0);
+            f.any(Toilet, 0.5, 0.7);
+            f.any(Basin, 0.6, 0.45);
         }
         "bunk room" | "bunker" => {
             f.beds(Bunk, 1.0, 2.0, ((area / 9.0) as usize).clamp(1, 8));
@@ -518,24 +702,34 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
             }
         }
         "apparatus bay" => {
-            f.rows(Engine, 2.6, 7.6, 2.0, 1.8, 0, 3);
+            f.rows(Engine, 2.6, 7.6, 2.0, 1.8, 1 - f.longer(), 3);
             f.any(Shelves, 1.8, 0.5);
         }
         "factory floor" => {
             let side = f.longer();
-            f.rows(Machine, 3.2, 1.8, 2.4, 2.0, side, 30);
+            // (lines of machines, and between them what they make and what they are fed with)
+            let w = long(area, 3.2).min(5.6);
+            f.rows(Machine, w, w * 0.56, 2.4, 2.0, side, full(30, 70.0));
+            if area > 110.0 {
+                f.rows(Rack, 3.0, 1.1, 1.8, 1.4, side, full(6, 45.0));
+                f.rows(Crates, 1.3, 1.3, 2.0, 1.6, side, full(6, 40.0));
+            }
             f.stores(Crates);
         }
         "warehouse" | "loading dock" | "mezzanine" => {
             let side = f.longer();
-            if name == "warehouse" {
-                f.rows(Rack, 3.0, 1.1, 2.2, 1.2, side, 60);
+            if name == "warehouse" || area > 200.0 {
+                f.rows(Rack, long(area, 3.0), 1.1, 2.2, 1.2, side, many(60, 14.0));
             }
             f.stores(Crates);
         }
         "shed" | "boathouse" | "main room" | "back room" => {
             f.any(Counter, 1.6, 0.6);
             f.any(Shelves, 1.8, 0.5);
+            if area > 150.0 {
+                f.rows(Machine, 3.6, 2.0, 6.0, 5.0, f.longer(), many(1, 420.0));
+                f.rows(Crates, 1.4, 1.4, 0.3, 0.2, 1 - f.longer(), many(8, 22.0));
+            }
             if area > 40.0 {
                 f.stores(Crates);
             }
@@ -543,6 +737,8 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
         "conference room" => {
             f.by(Dining, 1.6, 2.1, f.longer(), f.room.r.mid(), 0.4);
             f.any(Board, 2.0, 0.1);
+            f.any(Counter, 1.6, 0.6);
+            f.any(Plant, 0.45, 0.45);
         }
         "apartment upstairs" => {
             f.bedroom(true);
@@ -552,6 +748,9 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
             f.any(Desk, 1.4, 1.3);
             f.any(Files, 1.0, 0.55);
             f.any(Files, 1.0, 0.55);
+            if area > 34.0 {
+                f.rows(Files, 1.0, 0.6, 1.8, 0.1, f.longer(), many(8, 8.0));
+            }
         }
         "day room" => {
             f.living();
@@ -563,8 +762,10 @@ pub fn furnish(kind: i8, room: &mut Room, keep: &[Rect], up: Option<bool>, salt:
         }
         // halls, landings, corridors
         _ if area > 14.0 => {
-            f.any(Seats, 2.4, 0.65);
-            f.any(Plant, 0.45, 0.45);
+            for _ in 0..((area / 50.0) as usize).clamp(1, 16) {
+                f.any(Seats, 2.4, 0.65);
+                f.any(Plant, 0.45, 0.45);
+            }
         }
         _ => {}
     }

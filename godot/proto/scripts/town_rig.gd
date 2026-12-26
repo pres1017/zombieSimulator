@@ -9,9 +9,9 @@ const PITCH := deg_to_rad(38.0)
 const PITCH_IN := deg_to_rad(53.0)
 const YAW := deg_to_rad(-34.0)
 const NEAREST := 46.0
-## The close-range experiment: not quite so near (docs/phase-3f-close-look.md).
+## Not quite so near, as goes with the look that was chosen (docs/phase-3f-close-look.md).
 const HELD_BACK := 0.85
-static var held_back := false
+static var held_back := true
 ## Between these it leans over, pixels to the meter.
 const FLAT_TO := 0.07
 const LEANT_FROM := 0.55
