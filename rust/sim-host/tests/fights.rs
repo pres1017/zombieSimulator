@@ -549,7 +549,7 @@ fn nobody_who_fights_goes_through_a_wall() {
             let near = land.house_at(p.x, p.y, 6.0);
             let Some(b) = u32::try_from(c.b).ok().or(was.map(|b| b as u32)).or(near) else { continue };
             // (some of them, and more of those who have just come out)
-            let of = [if was.is_some() { 4 } else { 12 }, 24][usize::from(c.b >= 0)];
+            let of = [if was.is_some() { 3 } else { 8 }, 16][usize::from(c.b >= 0)];
             all += 1;
             if all % of > 0 {
                 continue;
