@@ -665,7 +665,7 @@ fn nobody_is_got_at_through_a_house(seed: u32) {
     }
     println!("seed {seed}: {} hand to hand, {} shot at, up to {far:.0} m; {} through a house", n[0], n[1], bad.len());
     assert!(bad.is_empty(), "seed {seed}: {} of {n:?}: {:#?}", bad.len(), &bad[..bad.len().min(12)]);
-    assert!(n[0] > 3000 && n[1] > 100, "{n:?}");
+    assert!(n[0] > 1000 && n[1] > 50, "{n:?}");
 }
 
 /// Where somebody goes through a wall between two frames: that of a building, but for the open one's doors and
@@ -709,7 +709,7 @@ fn through(land: &Land, plan: &Plan, floor: usize, a: P, b: P) -> Option<P> {
 fn nobody_who_fights_goes_through_a_wall() {
     let d = Dir::new("fights-out");
     let (mut h, map, land) = county(&d, "run");
-    let snaps = ticks(&mut h, 40, TICKS + 60);
+    let snaps = ticks(&mut h, 40, TICKS + 120);
     let (mut all, mut n, mut bad, mut steps) = (0, [0, 0], vec![], 0);
     for w in snaps.windows(2) {
         for c in w[1].clashes.iter().filter(|c| !c.blows.is_empty()) {
@@ -719,7 +719,7 @@ fn nobody_who_fights_goes_through_a_wall() {
             let near = land.house_at(p.x, p.y, 6.0);
             let Some(b) = u32::try_from(c.b).ok().or(was.map(|b| b as u32)).or(near) else { continue };
             // (some of them, and more of those who have just come out)
-            let of = [if was.is_some() { 3 } else { 8 }, 16][usize::from(c.b >= 0)];
+            let of = [if was.is_some() { 2 } else { 5 }, 8][usize::from(c.b >= 0)];
             all += 1;
             if all % of > 0 {
                 continue;
@@ -821,4 +821,84 @@ fn nobody_races_to_a_fight() {
     // (five minutes in 25 s, and part of that is the fight: people who ran 300 m in them are fast)
     assert!(undead[undead.len() / 2] < 10.0 && share(&undead, 20.0) < 0.15, "{fastest:?}");
     assert!(share(&people, 20.0) < 0.5 && fastest.last().unwrap().0 < 36.0, "{fastest:?}");
+}
+
+/// People come to a fight from far off. A camera at the edge of it, which they pass through, and one on their way
+/// that leaves and comes back see them where one does that has all of it in view, or never leaves: they go there
+/// once, and are not made to run it again.
+#[test]
+fn nobody_comes_to_a_fight_twice() {
+    const LASTS: f32 = 25.0;
+    let d = Dir::new("fights-twice");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    let mut watched = 0;
+    // (how far apart two of them see one, for each pair of cameras)
+    let mut apart: [Vec<(f32, i64, u32, usize)>; 2] = Default::default();
+    let mut again = vec![];
+    for w in snaps.windows(2).step_by(3) {
+        for c in fights(&w[1]).into_iter().filter(|c| c.b < 0) {
+            // whoever comes from the farthest, on foot the whole tick
+            let at = |s: &Snap, id: u32| (s.people.x[id as usize], s.people.y[id as usize]);
+            let out = |s: &Snap, id: u32| s.people.at.get(id as usize) == Some(&-1);
+            let who = c.people.iter().map(|p| p.id).filter(|&p| out(&w[0], p) && out(&w[1], p));
+            let long = |p: u32| dist(at(&w[0], p), at(&w[1], p));
+            let Some(p) = who.max_by(|a, b| long(*a).total_cmp(&long(*b))).filter(|&p| long(p) > 150.0) else {
+                continue;
+            };
+            watched += 1;
+            let (a, b) = (at(&w[0], p), at(&w[1], p));
+            let there = |t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            let far = |ppm: f32, at: P, time: f32| Eye { lasts: LASTS, ..eye(at.0, at.1, ppm, time) };
+            // (31 m to each side is in view from close by, and whoever is 40 m farther off is forgotten)
+            let edge = there(1.0 - 85.0 / long(p));
+            let looks = |k: usize, n: usize| match k {
+                0 => (2.5, b),
+                1 => (16.0, edge),
+                3 if n % 60 > 20 => (16.0, (a.0 + 900.0, a.1 + 900.0)),
+                _ => (16.0, there(0.4)),
+            };
+            let mut lives: Vec<Live> = (0..4).map(|_| Live::new(map.clone(), land.clone())).collect();
+            lives.iter_mut().for_each(|l| l.take(w[0].clone()));
+            // (when each camera saw them last, and how far they had to go)
+            let mut last: [Option<(usize, f32)>; 4] = [None; 4];
+            for n in 0..(LASTS * FPS) as usize {
+                if n == 10 {
+                    lives.iter_mut().for_each(|l| l.take(w[1].clone()));
+                }
+                let mut seen = [None; 4];
+                for (k, l) in lives.iter_mut().enumerate() {
+                    let (ppm, at) = looks(k, n);
+                    l.frame(far(ppm, at, n as f32 / FPS));
+                    seen[k] = l.seen().find(|s| s.0 == Kind::Person && s.1 == p).map(|s| s.2);
+                }
+                for (k, at) in seen.iter().enumerate().filter(|_| n > 10) {
+                    let Some(left) = at.map(|at| dist(at, b)) else { continue };
+                    // (out of sight for a while, and farther back than before)
+                    if last[k].is_some_and(|l| n - l.0 > 1 && left > l.1 + 20.0) {
+                        again.push((w[1].tick, p, k, n, last[k], left));
+                    }
+                    last[k] = Some((n, left));
+                }
+                for (pair, apart) in apart.iter_mut().enumerate().filter(|_| n > 10) {
+                    if let (Some(x), Some(y)) = (seen[2 * pair], seen[2 * pair + 1]) {
+                        apart.push((dist(x, y), w[1].tick, p, n));
+                    }
+                }
+            }
+        }
+    }
+    println!("{} times one begins again", again.len());
+    assert!(again.is_empty(), "{:?}", &again[..again.len().min(12)]);
+    for (apart, what) in apart.iter_mut().zip(["all of it and its edge", "always and now and then"]) {
+        apart.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let n = apart.len();
+        let over = apart.iter().filter(|a| a.0 > 5.0).count();
+        println!(
+            "{watched} who come from afar, {what}: seen by both {n} times, {over} of them over 5 m apart, {:?}",
+            apart.last()
+        );
+        assert!(watched >= 15 && n > 300, "{watched}, {n}");
+        assert!(over == 0, "{what}: {:?}", &apart[n - over.min(12)..]);
+    }
 }

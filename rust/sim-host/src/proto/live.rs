@@ -1228,7 +1228,8 @@ impl Live {
             }
             let least = b.least() * (1.0 + 0.5 * dice(id, 90));
             let news = b.time < b.came + b.lasts.max(least) + 6.0;
-            if new && (!news || there && !moved) {
+            // (whoever has come to a fight and went out of view there does not come all the way again)
+            if new && (!news || there && !moved || self.fights.has_come((undead, id), b)) {
                 if !inside {
                     let mut m = Mover::new(id, spot, wall.unwrap_or(dice(who, 45) * TAU));
                     (m.aim, m.wall) = (Some(aim), wall);
@@ -1318,9 +1319,11 @@ impl Live {
             if let Some(due) = self.fights.due((undead, id), b) {
                 // (they set out early enough to get there at their own pace, or at once if that is late already;
                 // and no faster than others go the furthest that anyone does in a tick)
-                t1 = t1.min(due.max(b.time + 0.05 + track.long() / fastest(b.lasts)));
+                // (one who comes into view on the way has been on it since the tick began)
+                let since = if new { b.came } else { b.time };
+                t1 = t1.min(due.max(since + 0.05 + track.long() / fastest(b.lasts)));
                 let takes = track.long() / (pace.usual * b.quick());
-                t0 = t0.min(t1 - takes.max(0.3)).max(b.time).min(t1 - 0.05);
+                t0 = t0.min(t1 - takes.max(0.3)).max(since).min(t1 - 0.05);
             }
             if is_chosen && !hidden {
                 lead = Some((from, spot, t0, t1));

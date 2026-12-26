@@ -576,8 +576,13 @@ impl Storey {
         self.rooms.iter().position(|r| r.r.holds(p))
     }
 
-    /// The way on foot from one place on this floor to another, through its doors.
+    /// The way on foot from one place on this floor to another, through its doors, or straight there if none is free.
     pub fn way(&self, lot: &Lot, from: P, to: P) -> Vec<P> {
+        self.reach(lot, from, to).unwrap_or_else(|| vec![from, to])
+    }
+
+    /// The same, if there is one that nothing stands in.
+    pub fn reach(&self, lot: &Lot, from: P, to: P) -> Option<Vec<P>> {
         let near = |p: P| {
             let c = self.cell(lot, p);
             if self.free[c] {
@@ -591,7 +596,7 @@ impl Storey {
                 .filter(|&k| self.free[k])
                 .min_by(|&k, &l| dist(self.place(lot, k), p).total_cmp(&dist(self.place(lot, l), p)))
         };
-        let (Some(a), Some(b)) = (near(from), near(to)) else { return vec![from, to] };
+        let (a, b) = (near(from)?, near(to)?);
         let mut far = vec![f32::MAX; self.free.len()];
         let mut back = vec![u32::MAX; self.free.len()];
         let goal = self.place(lot, b);
@@ -609,7 +614,7 @@ impl Storey {
             }
         }
         if far[b] == f32::MAX {
-            return vec![from, to];
+            return None;
         }
         let mut all = vec![to];
         let mut k = b;
@@ -628,7 +633,7 @@ impl Storey {
             out.push(all[next]);
             at = next;
         }
-        out
+        Some(out)
     }
 
     /// Whether no wall is between two places on this floor, but for its doors. From or to outside: only
@@ -643,15 +648,18 @@ impl Storey {
             && (0..4).all(|k| crossing(p, q, c[k], c[(k + 1) % 4]).is_none_or(|at| door(at) || window(at)))
     }
 
-    /// The place at a window nearest to `own` from where one sees `to`, which is outside; `free`: whether
-    /// nobody stands there.
+    /// The place at a window nearest to `own` that can be reached and from where one sees `to`, which is outside;
+    /// `free`: whether nobody stands there.
     pub fn window(&self, lot: &Lot, own: P, to: P, free: &dyn Fn(P) -> bool) -> Option<P> {
         let at = self.windows.iter().flat_map(|w| {
             let (u, v) = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)][usize::from(w.side.min(3))];
             [0.0, 0.55, -0.55].map(|k| (w.at.0 - u * 0.6 + v * k, w.at.1 - v * 0.6 + u * k))
         });
-        at.filter(|q| dist(*q, own) < 15.0 && self.walkable(lot, *q) && free(*q) && self.sees(lot, *q, to))
-            .min_by(|a, b| dist(*a, own).total_cmp(&dist(*b, own)))
+        let mut at: Vec<P> = at
+            .filter(|q| dist(*q, own) < 15.0 && self.walkable(lot, *q) && free(*q) && self.sees(lot, *q, to))
+            .collect();
+        at.sort_by(|a, b| dist(*a, own).total_cmp(&dist(*b, own)));
+        at.into_iter().find(|q| self.reach(lot, own, *q).is_some())
     }
 
     /// Whether nothing is between two places.

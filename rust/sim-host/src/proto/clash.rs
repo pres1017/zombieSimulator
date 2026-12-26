@@ -520,6 +520,11 @@ impl Fights {
         Some(beat.came + to * beat.lasts)
     }
 
+    /// Whether somebody is at their fight of this tick by now, or has been.
+    pub fn has_come(&self, who: Who, beat: Beat) -> bool {
+        self.of.contains_key(&who) && (self.over || self.due(who, beat).is_some_and(|due| due < beat.time))
+    }
+
     /// The share of the tick at which the first shot falls that one at `at` can hear, or, with none, the first
     /// fight there begins.
     pub fn noise(&self, now: &Snap, at: P) -> Option<f32> {
