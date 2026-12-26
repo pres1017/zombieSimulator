@@ -163,6 +163,9 @@ pub struct Run {
     /// while a raid is sent out or a leader is brought down: a change of leader isn't news of its
     /// own (`social._quiet_leaders`); scratch, not state
     pub(crate) hush_leaders: bool,
+    /// those crossing the county line together right now: none of them takes over from another;
+    /// scratch, not state
+    pub(crate) leaving: Vec<usize>,
     /// the fights of the tick, blow by blow, for whoever draws them; not state
     pub(crate) book: blows::Book,
     /// the undead that walked in this tick's undead stage, and those that turned to its shots, with
@@ -286,6 +289,7 @@ impl Run {
             nav: None,
             departed_from: HashMap::default(),
             hush_leaders: false,
+            leaving: vec![],
             book: blows::Book::default(),
             moved: Default::default(),
             startled: vec![],

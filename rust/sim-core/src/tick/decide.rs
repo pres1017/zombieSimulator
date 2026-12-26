@@ -1255,7 +1255,7 @@ fn context(r: &Run, w: &World, i: usize) -> Ctx {
 /// theirs? Family by typed kin ties (an unrelated housemate is not family); apart means not seen
 /// here: not in the same building or car, not in the same group. Where the others are is not
 /// known from this (see `family_meeting_point`).
-fn family_apart(r: &Run, i: usize) -> (bool, bool) {
+pub(super) fn family_apart(r: &Run, i: usize) -> (bool, bool) {
     let h = &r.snap.sim.H;
     let (mut apart, mut child) = (false, false);
     for &m in &h.hh_members[h.hh.data[i] as usize] {
@@ -1486,7 +1486,15 @@ fn settle(r: &Run, w: &mut World, c: &Ctx, i: usize, opts: Vec<Opt>, may_wait: b
             if (o.a == A_SCAVENGE && dire) || (o.a == A_REUNITE && c.child_apart) {
                 f = f.max(0.5 / n);
             }
-            if !o.t.lazy() && o.t.b() >= 0 && refused.contains(&i64::from(o.t.b())) {
+            // (where they'd look for their family is settled on setting out: `start`)
+            let to = if o.a == A_REUNITE {
+                family_meeting_point(r, i)
+            } else if o.t.lazy() {
+                -1
+            } else {
+                o.t.b()
+            };
+            if to >= 0 && refused.contains(&i64::from(to)) {
                 f *= 0.1;
             }
             o.s *= f;
@@ -3690,8 +3698,14 @@ fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) 
     let members = r.snap.sim.social.groups.0[k].1.members.clone();
     let old = r.snap.sim.social.groups.0[k].1.leader;
     let h = &r.snap.sim.H;
-    let alive: Vec<usize> =
+    let mut alive: Vec<usize> =
         members.iter().map(|&m| m as usize).filter(|&m| h.alive.data[m] && !h.dependent.data[m]).collect();
+    // (whoever stays leads those who stay; if all of them go, who comes first is not news)
+    let stays = |m: &usize| !r.leaving.contains(m);
+    let all_go = !alive.iter().any(stays);
+    if !all_go {
+        alive.retain(stays);
+    }
     if alive.is_empty() {
         for &m in &members {
             r.snap.sim.H.group.data[m as usize] = -1;
@@ -3715,7 +3729,7 @@ fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) 
             - youth(h.age.data[m]);
         scores.push((m, sc));
     }
-    let hush = r.hush_leaders;
+    let hush = r.hush_leaders || all_go;
     let mut new = first_max(&scores);
     let mut said = false;
     if let Some(g) = g {

@@ -691,13 +691,14 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
 }
 
 /// The outbreak left children where it found them: at school, at a sitter's, with whoever took
-/// them in. Someone of the household whose own days are ordinary again goes for them, by day, on
+/// them in. And on any afternoon a pickup can fall through: whoever was to go was on the road, or
+/// had a baby asleep at home. Someone of the household whose own days are ordinary again goes for them, by day, on
 /// the hour; the way back is a routine trip with a child like any other. They go where the child
 /// would be (a school, a centre, a clinic), or to a stranger's house if they could have been told
 /// over the phone. Someone alone with little ones takes them along.
 fn bring_home(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Result<()> {
     let m = c.m1 % crate::pop::sched::DAY;
-    if c.back.is_none() || !(8..20).contains(&(m / 60)) || f64::from(m % 60) >= r.snap.sim.dt_min {
+    if !(8..20).contains(&(m / 60)) || f64::from(m % 60) >= r.snap.sim.dt_min {
         return Ok(());
     }
     let phones = super::perceive::phones_ok(r);
@@ -705,7 +706,7 @@ fn bring_home(r: &mut Run, c: &mut Ctx, g: &mut Generator, t: &mut Tally) -> Res
     for k in 0..r.snap.sim.H.n as usize {
         let h = &r.snap.sim.H;
         let theirs = h.age.data[k] < CHILD || h.dependent.data[k];
-        if !theirs || !h.aware.data[k] || !routine_person(r, k) || r.snap.sim.actions.tow.data[k] >= 0 {
+        if !theirs || !routine_person(r, k) || r.snap.sim.actions.tow.data[k] >= 0 {
             continue;
         }
         let (Some(Loc::In(b)), Loc::In(want)) = (loc_of(r, k), c.want(k, c.tick)) else { continue };
@@ -765,8 +766,10 @@ const FETCH_HOURS: [u32; 3] = [9, 13, 17];
 const CHILD: i16 = 16;
 /// How far a grown person walks to be home again, or for a child who isn't.
 const HOMEWARD_M: f64 = 20_000.0;
-/// How far they walk for it.
-const FETCH_M: f64 = 8000.0;
+/// How far they walk for it, and for a child, and home on an ordinary day.
+pub const FETCH_M: f64 = 8000.0;
+/// Farther than this nobody sets out on foot with others by night, once they know what may be out there.
+const BY_DAY_M: f64 = 1000.0;
 /// This far from home nobody takes the car, once the outbreak is behind them.
 const STROLL_M: f64 = 400.0;
 /// A car this near the building they are at is one they can get to.
@@ -1487,12 +1490,13 @@ fn set_off(
         far = far.max(reach(r, c, k, here, to).map_or(f64::INFINITY, |x| x.0));
     }
     // home from wherever the outbreak left them is worth a longer walk than work is
-    let homeward = want == Loc::In(c.pl.pop.people[a].home) && r.snap.sim.H.aware.data[a];
+    let homeward = want == Loc::In(c.pl.pop.people[a].home);
     let farthest = match (c.going_for, homeward) {
-        (_, true) => HOMEWARD_M,
+        (_, true) if r.snap.sim.H.aware.data[a] => HOMEWARD_M,
         // (there and back in a day)
-        (Some(For::Child), _) if c.m1 % crate::pop::sched::DAY < 14 * 60 => HOMEWARD_M,
-        (Some(_), _) => FETCH_M,
+        (Some(For::Child), _) if c.back.is_some() && c.m1 % crate::pop::sched::DAY < 14 * 60 => HOMEWARD_M,
+        // (without a car on an ordinary day: a long walk home, but nobody spends the night at work)
+        (Some(_), _) | (_, true) => FETCH_M,
         _ => WALK_MAX_M,
     };
     let need = 1 + others.len();
@@ -1558,6 +1562,13 @@ fn set_off(
             );
         }
         return Ok(Trip::Stays);
+    }
+    // whoever would walk far with children after an outbreak waits for the morning
+    let hour = c.m1 % crate::pop::sched::DAY / 60;
+    if car.is_none() && lift.is_none() && !others.is_empty() && far > BY_DAY_M && !(5..19).contains(&hour) {
+        if let (Loc::In(_), true) = (here, r.snap.sim.H.aware.data[a]) {
+            return Ok(Trip::Stays);
+        }
     }
     let (speed, vehicle) = match (car, lift) {
         (Some(k), _) => {

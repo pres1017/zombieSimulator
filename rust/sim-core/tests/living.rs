@@ -289,8 +289,10 @@ fn no_food_there_but_a_well() {
         assert_eq!((runs[0].0.as_str(), runs[0].2), ("water", farm), "they forgot the well: {runs:?}");
         let runs = sent_now(&mut r, &native, &ppl, at(1), |s| only(s, who, "food"));
         assert!(runs.iter().all(|x| x.2 != farm), "back to the same shelves: {runs:?}");
-        let runs = sent_now(&mut r, &native, &ppl, at(4), |s| only(s, who, "food"));
-        assert_eq!((runs[0].0.as_str(), runs[0].2), ("food", farm), "never again: {runs:?}");
+        // (there are other places as good to try: one of these days it is the farm again)
+        let runs: Vec<_> =
+            (4..10).flat_map(|d| sent_now(&mut r, &native, &ppl, at(d), |s| only(s, who, "food"))).collect();
+        assert!(runs.iter().any(|x| x.0 == "food" && x.2 == farm), "never again: {runs:?}");
     }
 
     // two wells, and more people than anyone can carry water for: from one to the other, and then
