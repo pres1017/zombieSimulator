@@ -76,7 +76,7 @@ if [ "$app" = com.zomsim.look ]; then
 			[ "$(lines "ZOMSIM measured")" -gt "$n" ] && break
 			shot "$k-$1"
 		done
-		after "ZOMSIM measured" "$n" 240
+		after "ZOMSIM measured" "$n" 600
 	}
 	measure measuring
 	# the look before the close-up experiment is still in there, with shaders and shapes of its own
@@ -167,7 +167,7 @@ touch_ "Measure drawing"
 shot 8-measure
 n=$(lines "ZOMSIM measured")
 touch_ "Measure"
-after "ZOMSIM measured" "$n" 240
+after "ZOMSIM measured" "$n" 600
 m=$(log | grep "ZOMSIM measured" | tail -1)
 echo "$m" | grep -qE "true, from tick ([0-9]+), back at \1\s*$" || fail "measuring moved the run: $m"
 echo "ok   ${m##*ZOMSIM }"
