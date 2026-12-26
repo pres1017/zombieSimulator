@@ -24,7 +24,7 @@ use super::walls::Walls;
 use crate::snap::Snap;
 
 /// Up to this share of a tick they fight; then what came of it is there.
-pub const ENDS: f32 = 0.70;
+pub const ENDS: f32 = 0.94;
 /// So much of a tick a fight takes at most.
 const MOST: f32 = 0.42;
 /// Ticks shorter than this, s, show only what is left behind.
@@ -44,6 +44,13 @@ const OFF: [f32; 4] = [4.4, 3.4, 2.5, 1.7];
 /// How near they get between one lunge and the next, m, and how long the last rush takes, s.
 const NEARER: f32 = 2.5;
 const RUSH: f32 = 0.75;
+/// s for which a lunge that has landed is seen, before what comes of it.
+const LANDS: f32 = 0.18;
+/// From one they fight to the next: how fast at most, m/s of the same time, and how long the others wait for that.
+const ACROSS: f32 = 6.0;
+const WAITS: f32 = 6.0;
+/// Farther than this from where they have to be, m, they go on as they came until the fight begins.
+const OWN_WAY: f32 = 8.0;
 /// No faster than this to where they have to be, m/s.
 const HURRY: f32 = 60.0;
 /// A step back of whoever has kept one off, and how far they give way in all, m.
@@ -199,6 +206,8 @@ pub struct Moment {
 struct Part {
     acts: Vec<Act>,
     goals: Vec<Goal>,
+    /// The way from where they get to in this tick to where they stand in the fight, and when they are there.
+    joins: Option<(Vec<P>, f32)>,
     /// From when on they lie there, or crawl.
     down: Option<f32>,
     crawls: Option<f32>,
@@ -254,6 +263,8 @@ pub struct Fights {
     /// Where everybody who takes part is seen, and what they do.
     at: HashMap<Who, P>,
     shown: HashMap<Who, (Doing, f32)>,
+    /// Those who come to a fight on one way with where they were going, and until when.
+    on_way: HashMap<Who, f32>,
     /// Where one saw them fall: there they lie.
     pub fell: HashMap<Who, P>,
 }
@@ -349,7 +360,7 @@ impl Bout {
             (clashes_, end) = lay(true);
         }
         // (and a moment for those who are left)
-        let till = ENDS - 0.07 - 0.04 * dice(own[0] as u32, 401);
+        let till = ENDS - 0.03 - 0.04 * dice(own[0] as u32, 401);
         let span = (till - end.min(room) / lasts, till);
         Bout { clashes: clashes_, long: end.max(0.1), brief, span, reel: None, paced: SAME, waited: false }
     }
@@ -381,6 +392,7 @@ impl Fights {
         self.of.clear();
         self.at.clear();
         self.shown.clear();
+        self.on_way.clear();
         (self.during, self.over, self.lasts) = (None, false, 0.0);
         self.clashes = if next { now.clashes.clone() } else { Arc::default() };
         if self.fell.len() > 4_000 {
@@ -623,7 +635,21 @@ impl Fights {
     pub fn go(&mut self, m: &mut Mover, who: Who, crawler: bool, corpse: f32, beat: Beat, dt: f32, walls: Walls) {
         let was = self.shown.remove(&who);
         let Some(&k) = self.of.get(&who).filter(|_| !self.over) else { return };
+        let joins = self.bouts[k].reel.as_mut().and_then(|r| r.parts.get_mut(&who)?.joins.take());
         let b = &self.bouts[k];
+        // (at one pace all the way to where they stand in the fight, not in a rush for the last of it)
+        if let Some((way, until)) =
+            joins.filter(|_| m.trip.as_ref().is_some_and(|t| !t.stroll && !t.hidden && !t.vanishes))
+        {
+            let mut all = m.rest_of_way();
+            all.extend(way.into_iter().skip(1));
+            m.go_by(all, beat.time);
+            if let Some(t) = &mut m.trip {
+                let there = beat.came + beat.lasts * (b.span.0 + until / b.long * (b.span.1 - b.span.0));
+                (t.t0, t.t1) = (beat.time, there.max(beat.time + 0.2));
+            }
+            self.on_way.insert(who, until);
+        }
         let Some(p) = b.reel.as_ref().and_then(|r| r.parts.get(&who)) else { return };
         let (t, by) = (b.now(Fights::share(beat)), dt * b.quick(beat.lasts));
         let down = p.down.is_some_and(|d| t >= d);
@@ -638,7 +664,10 @@ impl Fights {
         let mut walks = 0.0;
         let goal = p.goals.iter().rev().find(|g| g.from <= t && !down);
         // (who is still on the way out of the house, or in, goes on with that first)
-        let goal = goal.filter(|g| m.trip.is_none() || walls.same_side(m.at, g.at));
+        // (and whoever comes from far off keeps to their own pace until they have to be there)
+        let far = |g: &Goal| dist(m.at, g.at) > OWN_WAY && self.due(who, beat).is_some_and(|d| beat.time < d);
+        let on_way = m.trip.is_some() && self.on_way.get(&who).is_some_and(|until| t < *until);
+        let goal = goal.filter(|g| m.trip.is_none() || !on_way && walls.same_side(m.at, g.at) && !far(g));
         if let Some(g) = goal {
             m.trip = None;
             let share = if t >= g.to { 1.0 } else { (by / (g.to - t + by).max(1e-3)).clamp(0.0, 1.0) };
@@ -735,6 +764,12 @@ impl Reel {
         }
     }
 
+    /// The same for whoever may still be on the way there: one way with what is left of that.
+    fn join(&mut self, who: Who, span: (f32, f32), way: Vec<P>) {
+        self.walk(who, span, &way);
+        self.parts.entry(who).or_default().joins = Some((way, span.1));
+    }
+
     /// When somebody does something to another that was to be at `t`: the engine tells one thing after
     /// the other, and so it is seen, for whoever does it (`rest` s from one to the next) and whoever it is
     /// done to.
@@ -745,6 +780,13 @@ impl Reel {
         self.did.insert(by, t);
         self.had.insert(of, t);
         t
+    }
+
+    /// From when on somebody is free to go elsewhere: done with whatever they were at before `end`.
+    fn done(&self, who: Who, end: f32) -> f32 {
+        let Some(p) = self.parts.get(&who) else { return f32::MIN };
+        let acts = p.acts.iter().map(|a| a.to).filter(|t| *t < end);
+        acts.chain(p.goals.iter().map(|g| g.to)).fold(f32::MIN, f32::max)
     }
 
     fn rest(&mut self, who: Who, what: Doing) {
@@ -875,7 +917,7 @@ impl Reel {
                 .filter(|q| bad(*q) <= bad(own));
             let from = from + 0.2 + 0.4 * dice(who.1, 417);
             if let Some(q) = to {
-                self.walk(who, (from, from + LEAD), &(ground.way)(own, q));
+                self.join(who, (from, from + LEAD), (ground.way)(own, q));
                 others[i].1 = q;
             }
             self.act(who, from + LEAD, from + LEAD + 0.1, Doing::Ready, Some((true, z)));
@@ -948,7 +990,7 @@ impl Reel {
             let far: f32 = way.windows(2).map(|w| dist(w[0], w[1])).sum();
             // (across open ground while they are fired at)
             let takes = (far / COMES).clamp(LEAD - 0.3 * dice(z, 406), EARLY + LEAD);
-            self.walk((true, z), (from + LEAD - takes, from + LEAD), &way);
+            self.join((true, z), (from + LEAD - takes, from + LEAD), way);
             self.rest((true, z), Doing::Claws);
             self.act((true, z), from + LEAD - 0.01, from + LEAD, Doing::Lunge, Some((false, p)));
         }
@@ -961,7 +1003,7 @@ impl Reel {
             let z = stands[&b.at].1;
             taken[n] = (f32::MAX, 0.0);
             if let Some(q) = beside(own, z, &taken, free) {
-                self.walk((false, p), (from + 0.25 * dice(p, 411), from + LEAD), &(ground.way)(own, q));
+                self.join((false, p), (from + 0.25 * dice(p, 411), from + LEAD), (ground.way)(own, q));
                 at.insert((false, p), q);
                 taken[n] = q;
             } else {
@@ -1025,6 +1067,11 @@ impl Reel {
                     let s =
                         t + round * (0.10 + 0.40 * (*k as f32 + 0.5) / many as f32) + 0.15 * dice(b.by ^ n as u32, 408);
                     *k += 1;
+                    // (and whoever goes to one of them to strike it needs the time to get there)
+                    let far =
+                        stands.get(&b.at).filter(|_| b.deed == Deed::Swing).map_or(0.0, |z| dist(own, z.1) - REACH);
+                    let free_ = if far > 3.0 { self.done(who, end) } else { f32::MIN };
+                    let s = if far > 3.0 { s.max(free_ + (far / ACROSS).min(WAITS) + 0.3) } else { s };
                     let s = if b.deed == Deed::Reload { s } else { self.turn(who, (true, b.at), s, 0.3) };
                     next = next.max(s + 0.5 * round);
                     if b.came == Came::Down {
@@ -1041,7 +1088,12 @@ impl Reel {
                                 let others: Vec<P> =
                                     people.iter().filter(|o| **o != b.by).map(|o| at[&(false, *o)]).collect();
                                 if let Some(q) = beside(own, z, &others, free) {
-                                    self.walk(who, (s - 0.9, s - 0.3), &(ground.way)(own, q));
+                                    let from = if far > 3.0 {
+                                        (s - 0.3 - far / COMES).max(free_).min(s - 0.9)
+                                    } else {
+                                        s - 0.9
+                                    };
+                                    self.walk(who, (from, s - 0.3), &(ground.way)(own, q));
                                     at.insert(who, q);
                                 }
                             }
@@ -1078,11 +1130,26 @@ impl Reel {
                 };
                 let (Some(&own), Some(&(_, st))) = (at.get(&(false, p)), stands.get(&z)) else { continue };
                 let s = t + round * (0.58 + 0.16 * dice(z ^ n as u32, 409));
+                // (one that has far to go to them needs its time for it)
+                let far = dist(own, st);
+                let free_ = if held.contains_key(&z) { f32::MIN } else { self.done((true, z), end) };
                 let s = match b.deed {
                     // (not before what was done to it in this round)
                     Deed::Lunge | Deed::Bite => {
+                        let s = if far > NEARER + 1.0 { s.max(free_ + (far / ACROSS).min(WAITS)) } else { s };
                         let had = self.had.get(&(true, z)).map_or(s, |h| h + 0.3);
-                        self.turn((true, z), (false, p), s.max(had), 0.3)
+                        // (nor while it still reels from that)
+                        let reels = self.parts.get(&(true, z)).map_or(f32::MIN, |p| {
+                            let of = p.acts.iter().filter(|a| a.what == Doing::Jolt);
+                            of.map(|a| a.to).fold(f32::MIN, f32::max)
+                        });
+                        let had = had.max(reels);
+                        let s = self.turn((true, z), (false, p), s.max(had), 0.3);
+                        if far > NEARER + 1.0 {
+                            // (what is done to it after that is seen after that)
+                            self.had.insert((true, z), s);
+                        }
+                        s
                     }
                     _ => {
                         let s = t + round * (0.15 + 0.25 * dice(b.by ^ n as u32, 415));
@@ -1132,8 +1199,13 @@ impl Reel {
                 if !held.contains_key(&z) {
                     let rush = if far > 1.6 { RUSH } else { 0.3 };
                     let to = by(own, dir, near - 0.45, free);
-                    self.goal((true, z), s - rush, s, to);
-                    self.act((true, z), s - rush, s + 0.1, Doing::Lunge, Some((false, p)));
+                    if far > NEARER + 1.0 {
+                        let from = (s - (far / COMES).max(RUSH)).max(free_).min(s - 0.3);
+                        self.walk((true, z), (from, s), &(ground.way)(st, to));
+                    } else {
+                        self.goal((true, z), s - rush, s, to);
+                    }
+                    self.act((true, z), s - rush, s + LANDS, Doing::Lunge, Some((false, p)));
                     if b.came != Came::Nothing {
                         stands.insert(z, (p, to));
                     }
@@ -1156,8 +1228,8 @@ impl Reel {
                     }
                     let to = off(near + if arm.is_some() { 0.9 } else { 0.2 });
                     let to = if free(own, to) { to } else { by(own, dir, near + 0.2, free) };
-                    self.act((true, z), s + 0.1, s + 0.4, Doing::Jolt, Some((false, p)));
-                    self.goal((true, z), s + 0.1, s + 0.5, to);
+                    self.act((true, z), s + LANDS, s + 0.4, Doing::Jolt, Some((false, p)));
+                    self.goal((true, z), s + LANDS, s + 0.5, to);
                     stands.insert(z, (p, to));
                     let back = off(-BACK);
                     let clear = |q: P| people.iter().all(|o| *o == p || dist(at[&(false, *o)], q) > 0.7);
@@ -1245,6 +1317,12 @@ impl Reel {
 /// in one as anybody goes (they may leave their way in the same moment).
 pub fn fastest(lasts: f32) -> f32 {
     (750.0 / lasts).clamp(35.0, 700.0)
+}
+
+/// How fast others on foot are shown to go at most, m/s: whoever has farther to go is still on the way when the next
+/// tick comes.
+pub fn brisk(lasts: f32) -> f32 {
+    (500.0 / lasts).clamp(20.0, 700.0)
 }
 
 /// So far from somebody in a direction, or beside it if there is a wall.

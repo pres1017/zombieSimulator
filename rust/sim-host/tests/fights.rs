@@ -680,3 +680,60 @@ fn nobody_who_fights_goes_through_a_wall() {
     assert!(n[0] > 20 && n[1] > 10 && steps > 10_000, "{n:?}, {steps}");
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+#[test]
+fn nobody_races_to_a_fight() {
+    // Preston saw undead zip past others: whoever was expected at a fight had waited, and then ran 35 m/s
+    const LASTS: f32 = 25.0;
+    let d = Dir::new("fights-paces");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 60, TICKS + 40);
+    let mut fastest: Vec<(f32, i64, Who)> = vec![];
+    let mut live = Live::new(map.clone(), land.clone());
+    let mut time = 0.0;
+    live.take(snaps[0].clone());
+    // (tick after tick, as it is watched: some are still on the way from the last)
+    for s in &snaps[1..] {
+        let Some(c) = fights(s).into_iter().find(|c| c.b < 0) else {
+            live = Live::new(map.clone(), land.clone());
+            live.take(s.clone());
+            continue;
+        };
+        live.take(s.clone());
+        let p = c.people[0];
+        let mut paths: HashMap<Who, Vec<(usize, P)>> = HashMap::new();
+        for n in 0..(LASTS * FPS) as usize {
+            time += 1.0 / FPS;
+            live.frame(Eye { lasts: LASTS, ppm: 16.0, ..eye(p.x, p.y, 4.0, time) });
+            for (k, id, at) in live.seen().filter(|x| x.0 != Kind::Car) {
+                paths.entry((k == Kind::Undead, id)).or_default().push((n, at));
+            }
+        }
+        for who in everybody(c) {
+            let half = (FPS / 2.0) as usize;
+            let path = paths.get(&who).map_or(&[][..], |p| p);
+            // (half a second in which they were in view all the time)
+            let whole = |w: &&[(usize, P)]| w[half].0 - w[0].0 == half;
+            let v = path.windows(half + 1).filter(whole).map(|w| 2.0 * dist(w[0].1, w[half].1)).fold(0.0, f32::max);
+            fastest.push((v, s.tick, who));
+        }
+    }
+    fastest.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let of = |undead: bool| fastest.iter().filter(|x| x.2 .0 == undead).map(|x| x.0).collect::<Vec<_>>();
+    let share = |v: &[f32], over: f32| v.iter().filter(|x| **x > over).count() as f32 / v.len() as f32;
+    let (undead, people) = (of(true), of(false));
+    println!(
+        "undead {}: half under {:.1} m/s, {:.3} over 20; people {}: {:.1}, {:.3} over 20; the fastest {:?}",
+        undead.len(),
+        undead[undead.len() / 2],
+        share(&undead, 20.0),
+        people.len(),
+        people[people.len() / 2],
+        share(&people, 20.0),
+        fastest.last().unwrap()
+    );
+    assert!(undead.len() > 100 && people.len() > 100);
+    // (five minutes in 25 s, and part of that is the fight: people who ran 300 m in them are fast)
+    assert!(undead[undead.len() / 2] < 10.0 && share(&undead, 20.0) < 0.15, "{fastest:?}");
+    assert!(share(&people, 20.0) < 0.5 && fastest.last().unwrap().0 < 36.0, "{fastest:?}");
+}

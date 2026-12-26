@@ -152,6 +152,23 @@ Two faults in part 1, both shown by a new test before they were mended:
 
 Also found: at five minutes a second, somebody who was slow out of a door could vanish in the middle of the street. And in one fight of twelve against twelve, a quarter of the blows are shown before the two are at arm's length (one in thirteen in smaller fights). That was so before and stays for now.
 
+## Zombies that zip past others
+
+Preston, 26 December, of films 57 to 63: some of the undead have "almost superhuman speed compared to some nearby zombies and living people". The engine moves them ordinary distances (up to about 60 m in five minutes in the benchmark scene). **The playback made them fast**, in three ways:
+
+- Whoever was expected at a fight waited, and then covered the whole way at the most that is allowed, 35 m/s on the screen when five minutes take 25 s. The fight also began early in the five minutes. Now they set out as early as they need to at their own pace, and the fight comes late in the tick (it ends at 94% of it, before at 70%).
+- One that went from one victim to the next in a fight was given three quarters of a second, for up to 48 m. Now it leaves when it is done with the first, and the others wait up to six seconds for it.
+- Whoever still had far to go after a fight had to be there by the next tick. Now they may still be on the way then.
+
+| On the screen, at 12 times life | Before | Now |
+|---|---|---|
+| Undead in fights outdoors (209): their fastest half second, median | 17.9 m/s | 8.1 m/s |
+| the same, over 20 m/s | 47% | 10% |
+| People in them (253), median | 35.0 m/s | 19.0 m/s |
+| the same, over 20 m/s | 85% | 41% |
+
+People are still quick at this pace. They flee 100 to 350 m in five minutes, which pass in 25 s, and part of that is the fight. At the slowest pace of the app, 4 times life, those near the benchmark's shooter go 1 to 8 m/s. `sim-host/tests/fights.rs` holds the limits (`nobody_races_to_a_fight`, which fails on the old playback), and `examples/paces.rs` measures any place. None of this changes what happens in the engine.
+
 ## How an outbreak starts, and how strong it is
 
 **The start.** With one man in an ambulance a county can now be lucky, and Severe should not end on day two. So Hard-won and Severe begin with **eight** bitten people and Catastrophic with **twelve**: the man in the ambulance and grown-ups at home in different households, who think nothing of a bite they got earlier that day. Contained begins with **six**, so that it lasts longer than an evening. The number is a setting, `infection.first_cases`. With four, one trial in four still died out by luck. **Preston chose this start on 26 December**, over one man left to chance and one man who always gets going.

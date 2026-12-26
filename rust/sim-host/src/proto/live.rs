@@ -14,7 +14,7 @@ use sim_core::history::record::{house, state};
 use sim_core::tick::blows::{Arm, Clash, Part};
 
 use super::chunk::{Key, Lamp, WIDTH};
-use super::clash::{fastest, Cue, Doing, Fights, Ground};
+use super::clash::{brisk, fastest, Cue, Doing, Fights, Ground, ENDS};
 use super::folk::Folk;
 use super::gait::{
     beside, clear_of_walls, dist, mix, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P,
@@ -463,7 +463,7 @@ impl Live {
     /// How many of the marks may be seen: those of the tick that is being shown come when most of it has been.
     fn known(&self, now: &Snap) -> usize {
         let last = self.prev.as_ref().map(|p| &p.marks).filter(|m| m.same(&now.marks));
-        let soon = self.beat.time < self.beat.came + 0.7 * self.beat.lasts;
+        let soon = self.beat.time < self.beat.came + ENDS * self.beat.lasts;
         last.filter(|_| soon).map_or(now.marks.len(), |m| m.len())
     }
 
@@ -1289,10 +1289,13 @@ impl Live {
             };
             let with = lead.filter(|l| dist(l.0, from) < 25.0 && dist(l.1, spot) < 25.0);
             let (mut t0, mut t1) = plan(track.long(), pace, b, new);
+            if !hidden {
+                t1 = t1.max(t0 + track.long() / brisk(b.lasts));
+            }
             if let Some(k) = now.startled.binary_search_by_key(&id, |z| z.0).ok().filter(|_| undead && !new) {
                 // (it hears the shot first, and turns after a moment of its own)
                 let own = now.startled[k].1;
-                let heard = self.fights.noise(now, from).unwrap_or(0.0).min(0.7);
+                let heard = self.fights.noise(now, from).unwrap_or(0.0).min(ENDS);
                 let t = b.came + b.lasts * (heard + 0.03 + 0.5 * own * (1.0 - heard));
                 (t0, t1) = (t.max(t0), t.max(t0) + (t1 - t0));
             }
@@ -1313,10 +1316,10 @@ impl Live {
                 (t0, t1) = (b.came, b.came + 0.4);
             }
             if let Some(due) = self.fights.due((undead, id), b) {
-                // (in a hurry, but from where they are, setting out early enough, and no faster than others
-                // go the furthest that anyone does in a tick)
-                let takes = track.long() / fastest(b.lasts);
-                t1 = t1.min(due.max(b.time + 0.05 + takes));
+                // (they set out early enough to get there at their own pace, or at once if that is late already;
+                // and no faster than others go the furthest that anyone does in a tick)
+                t1 = t1.min(due.max(b.time + 0.05 + track.long() / fastest(b.lasts)));
+                let takes = track.long() / (pace.usual * b.quick());
                 t0 = t0.min(t1 - takes.max(0.3)).max(b.time).min(t1 - 0.05);
             }
             if is_chosen && !hidden {
