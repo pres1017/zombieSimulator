@@ -47,6 +47,7 @@ var firsts := PackedStringArray()
 var _known := {}
 var _warming: Array[Node] = []
 var _first_shown := -1
+var _warm_from := 0
 var shadows := true
 
 var _view := SubViewport.new()
@@ -352,6 +353,7 @@ func _process(_dt: float) -> void:
 	if not _warming.is_empty() and _warming[0].visible:
 		_warming.pop_front().queue_free()
 	if _warming.is_empty():
+		print("ZOMSIM warm after ", Time.get_ticks_msec() - _warm_from, " ms")
 		set_process(false)
 		return
 	_warming[0].visible = true
@@ -599,6 +601,7 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 		return
 	if _first_shown < 0:
 		_first_shown = Engine.get_process_frames()
+		_warm_from = Time.get_ticks_msec()
 	var k := get_window().content_scale_factor
 	var coarse := _coarseness(k, rig.zoom.x)
 	var win := get_viewport_rect().size * k
