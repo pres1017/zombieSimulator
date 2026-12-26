@@ -57,19 +57,21 @@ const FILMS := {
 	"40-look-switched-mid-stride": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 1, lasts = 14, follow = 0, who = 3670,
 		looks = true, begins = "A", switches = [[5.0, "A"], [6.5, "D"], [8.0, "A"], [9.5, ""]]},
 	# (fights of a real run, docs/phase-3f-combat.md; sim-host/examples/fights.rs lists them all. `faces`: quarter
-	# turns before it begins)
+	# turns before it begins; `paces`: when it goes on at another pace, s, and which)
 	"41-fight-shot-at-night": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2},
 	"42-fight-shotgun-three-ticks": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 1, lasts = 90, follow = 0, who = 2323, looks = true},
 	"43-fight-rifle-and-machete": {of = INDOORS, at = 434, look = "t0", ppm = 26.0, pace = 1, lasts = 24, follow = 0, who = 5218, looks = true, faces = 2},
 	"44-fight-axe-indoors": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 1, lasts = 28, follow = 0, who = 4933, looks = true},
-	"45-fight-crowd-at-night": {of = INDOORS, at = 303, look = "t0", ppm = 22.0, pace = 1, lasts = 28, follow = 0, who = 6962, looks = true},
-	"46-fight-lost": {of = INDOORS, at = 392, look = "t0", ppm = 22.0, pace = 1, lasts = 24, follow = 0, who = 3963, looks = true},
+	"45-fight-crowd-at-night": {of = INDOORS, at = 303, look = "t0", ppm = 30.0, pace = 1, lasts = 28, follow = 0, who = 6962, looks = true},
+	"46-fight-lost": {of = INDOORS, at = 392, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 3963, looks = true},
 	"47-fight-from-a-window": {of = INDOORS, at = 405, look = "t0", ppm = 22.0, pace = 1, lasts = 24, follow = 1, who = 176, looks = true},
 	"48-fight-axe-indoors-slowest": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 0, lasts = 60, follow = 0, who = 4933, looks = true},
 	"49-fight-siege-60x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 2, lasts = 40, follow = 0, who = 4428, looks = true},
 	"50-fight-siege-300x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 3, lasts = 24, follow = 0, who = 4428, looks = true},
 	"51-fight-shotgun-60x": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 2, lasts = 24, follow = 0, who = 2323, looks = true},
 	"52-fight-shotgun-300x": {of = INDOORS, at = 459, look = "t0", ppm = 30.0, pace = 3, lasts = 12, follow = 0, who = 2323, looks = true},
+	"53-fight-shotgun-60x-to-300x": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 2, lasts = 14, follow = 0, who = 2323, looks = true,
+		paces = [[9.0, 3]]},
 }
 
 var _dir := ""
@@ -272,6 +274,12 @@ func _film(name_: String, f: Dictionary) -> void:
 					_say()
 					await _there()
 				told.switches = told.get("switches", []) + [s]
+		for s: Array in f.get("paces", []):
+			if n == int(s[0] * FPS):
+				main.set_speed(s[1])
+				_rate = _rate_of(s[1])
+				_play()
+				told.paces = told.get("paces", []) + [[s[0], main.speeds[s[1]][1]]]
 		if f.has("days") and n > 0 and n % int(seconds * FPS / f.days.size()) == 0 and _day + 1 < f.days.size():
 			# on to the same hour of another day; nothing of the days between is filmed
 			_day += 1

@@ -27,7 +27,7 @@ fights of a tick in the busiest hours looked at took 7 KiB.
 | Who fires, strikes or lunges at whom, in which round | Exactly where each stands, within the room or yard the engine names |
 | With what, and what came of it | The seconds between blows: a tick is five minutes, a fight takes some of them |
 | Who falls, who is hurt, who dies | The walk of the last few meters, and around the furniture |
-| The place and the floor | The path of a round (from the muzzle to whoever it was meant for) |
+| The place and the floor | The path of a round (from the muzzle to whoever it was meant for). It is left out where a wall stands between |
 | Which people were there and did nothing | That these cower, or hold their weapon ready |
 
 - **Shooting.** They face whoever it is meant for, raise the weapon, a flash at the muzzle, recoil. Someone
@@ -37,7 +37,9 @@ fights of a tick in the busiest hours looked at took 7 KiB.
   killed falls. They walk up to one another first.
 - **Speeds.** 4× and 12×: each blow by itself. 60×: the same in brief. 300×: blows run into one another; who
   falls and who fires at them is kept. Faster than that, what is left behind.
-- **Order.** The dead, wounds, blood on the ground, counts and cards wait until the fight on screen is over.
+- **From a house.** With the house open one sees them go to a window from which the target can be seen.
+- **Order.** What is done to somebody is seen in the order in which the engine settled it, also when several
+  fire from different houses. Whoever is crippled stays on the ground. The dead, wounds, blood on the ground, counts and cards wait until the fight on screen is over.
   Pausing, another speed, turning the camera, another look and following somebody else keep it where it was.
 
 24 new poses were drawn for it. All of it is original.
@@ -45,13 +47,14 @@ fights of a tick in the busiest hours looked at took 7 KiB.
 ## The films
 
 All from **one real run**, East Navarro, severe, seed 1, with the cards hidden. Nothing is staged. "Recorded" is
-what the engine wrote down (`cargo run --release -p sim-host --example fights -- severe 1 520`).
+what the engine wrote down; [every action in order](phase-3f/combat-actions.txt).
 
 | Film | Speed | What is seen | Recorded |
 | --- | --- | --- | --- |
 | 41 shot at night | 12× | A handgun by night | Tick 318: two shots, one staggered, one down |
 | 42 shotgun, three ticks | 12× | One person, one of the undead, fifteen minutes | Ticks 462 to 464: staggered; crippled; crippled, then down |
 | 51, 52 the same | 60×, 300× | | |
+| 53 the same | 60×, then 300× | The pace changes at 60% of tick 463 | |
 | 43 rifle and machete | 12× | Two people, day | Tick 435: the machete puts down two, the rifle one |
 | 44 axe indoors | 12× | A kitchen; one with an axe, one with bare hands | Tick 271: staggered, nothing, nothing, down; a lunge at the other fails |
 | 48 the same | 4× | | |
@@ -66,9 +69,18 @@ what the engine wrote down (`cargo run --release -p sim-host --example fights --
 
 - `rust/sim-core/tests/blows.rs`: every blow is dealt by and at somebody of that fight, in order, and the sums
   agree with the run's own log.
-- `rust/sim-host/tests/fights.rs`, on two real runs: in 82 fights (50 outdoors, 32 indoors) each of 102 shots and
-  30 blows on screen was the engine's own, at the right target and with its outcome (29 of the 30 blows from within arm's reach); nobody fell whom the
-  engine had not put down; the watched run ended with the same digest as the one nobody looked at.
+- `rust/sim-host/tests/fights.rs`, frame by frame on real runs:
+  - In 82 fights (50 outdoors, 32 indoors) each of 102 shots on screen was the engine's own, at the right target,
+    and nobody fell whom the engine had not put down.
+  - Fights that share somebody, and fire from windows and at an approach (177 shots, 9 strokes, 809 lunges):
+    what is done to each of them comes in the engine's order with the engine's outcome, whoever acts is seen
+    acting, whoever is crippled stays down, no round crosses a house.
+  - Another pace at 60% of a tick (60× to 300×, back, and 12× to 300×, 45 fights): the tick is as far as it was,
+    every blow that counts is seen once, marks come no sooner.
+  - Paused, and in another look: everybody goes on with what they did.
+  - The watched run ended with the same digest as the one nobody looked at.
+- A test in `proto/clash.rs`: two houses and a crowd fire at the same two of the undead, and nobody falls before
+  the last shot that the engine gives them.
 - Saves are untouched: the digest at 400 ticks is the same as before 3F.5 (`8800dbdf…`), and a run killed and
   resumed goes on as one that never was.
 
@@ -89,8 +101,8 @@ them is gone, which more than pays for it. On the Pixel 7a: part 4.
 - Those of the undead who crawl have no motion of their own for an attack. How they rise and crawl is settled in
   3G (Preston, 25 December 2026).
 - Fights between people (raids, gunfights) are settled elsewhere in the engine and are not played yet.
-- The engine names a building and a floor, not a room or a line of sight. Where a fight stands in it is chosen so
-  that nobody shoots through a wall, not known.
+- The engine names a building and a floor, not a room or a line of sight. Where a fight stands in it is made up. Where a wall
+  is between them, the flash and the hit are seen and the round is not.
 - There are no reloads, grabs or rescues, for the engine knows none.
 - After a run is opened again, bodies of earlier fights lie where the engine has them, not where they fell on
   screen.
