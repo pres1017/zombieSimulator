@@ -766,6 +766,14 @@ fn keep_parties_together(r: &mut Run, w: &World, t: &mut Tally) {
             s.H.rode.data[l] = -1;
             t.car_called_off += 1;
         }
+        // (somebody who caught up with them may be one too many for it: then all go on foot, and the leader
+        // thinks again)
+        let v = usize::try_from(s.H.rode.data[l]).ok().filter(|_| lmode == M_WALK);
+        if v.is_some_and(|v| party.len() >= super::routine::seats(s.V.kind.data[v])) {
+            s.H.rode.data[l] = -1;
+            s.H.decide_now.data[l] = true;
+            t.car_called_off += 1;
+        }
         let (lrode, tb, dx, dy) = (s.H.rode.data[l], s.H.target_b.data[l], s.H.dest_x.data[l], s.H.dest_y.data[l]);
         for &f in &party {
             let h = &mut s.H;

@@ -567,9 +567,9 @@ pub(crate) fn routine_stage(r: &mut Run, pl: Option<&Plans>, g: &mut Generator) 
     let n = r.snap.sim.H.n as usize;
     {
         let h = &r.snap.sim.H;
-        let a = &r.snap.sim.actions;
         for p in 0..n {
-            if h.alive.data[p] && h.rode.data[p] >= 0 && h.moving.data[p] && a.commute.data[p] {
+            // (also somebody who is fleeing in it, not only those on their daily round)
+            if h.alive.data[p] && h.rode.data[p] >= 0 && h.moving.data[p] {
                 c.taken.insert(h.rode.data[p]);
                 *c.seats_used.entry(h.rode.data[p]).or_insert(0) += 1;
             }
