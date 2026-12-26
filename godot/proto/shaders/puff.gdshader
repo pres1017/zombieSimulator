@@ -2,7 +2,8 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
 // Smoke and flames: each instance is one puff that rises, thins and begins again. Which it is, where
 // in its life it began, how strong and how large come with it. And what is over in a moment, which comes with
-// its age: 3 the fire of a shot, 4 blood where something lands, 5 the round on its way.
+// its age: 3 the fire of a shot, 4 blood where something lands, 5 the round on its way, 6 the dust of one that
+// went past.
 #include "res://proto/shaders/air.gdshaderinc"
 #include "res://proto/shaders/sprite.gdshaderinc"
 uniform float time = 0.0;
@@ -25,8 +26,9 @@ void vertex() {
 	float size = it.w;
 	vec3 p = foot;
 	if (brief) {
-		size *= it.x == 4.0 ? 0.55 + 0.45 * age : 1.0;
-		p.y -= it.x == 4.0 ? age * age * 0.55 : 0.0;
+		bool drops = it.x == 4.0 || it.x == 6.0;
+		size *= drops ? 0.55 + 0.45 * age : 1.0;
+		p.y -= drops ? age * age * 0.55 : 0.0;
 	} else if (flame) {
 		size *= 0.55 + 0.45 * sin(age * 3.1416);
 		p.y += age * it.w * 0.45;
@@ -66,7 +68,7 @@ void fragment() {
 		}
 		ALBEDO = mix(vec3(1.0, 0.66, 0.24), vec3(1.0, 0.96, 0.80), step(0.10, in_));
 		ALPHA = 1.0;
-	} else if (it.x == 4.0) {
+	} else if (it.x == 4.0 || it.x == 6.0) {
 		// a few drops, thrown out and falling
 		vec2 f = floor(in_it * 11.0);
 		float far_ = length((f + 0.5) / 11.0);
@@ -74,7 +76,8 @@ void fragment() {
 		if (far_ > 0.20 + 0.30 * age || drop < 0.42 + 0.45 * age || far_ < 0.30 * age - 0.05) {
 			discard;
 		}
-		ALBEDO = out_of_screen(vec3(0.42, 0.045, 0.04) * (ambient + sun_color * 0.75) * (0.85 + 0.5 * drop) + vec3(0.03, 0.0, 0.0));
+		vec3 of = it.x == 4.0 ? vec3(0.42, 0.045, 0.04) : vec3(0.52, 0.47, 0.40);
+		ALBEDO = out_of_screen(of * (ambient + sun_color * 0.75) * (0.85 + 0.5 * drop) + (it.x == 4.0 ? vec3(0.03, 0.0, 0.0) : vec3(0.0)));
 		ALPHA = 0.95;
 	} else if (it.x == 1.0) {
 		float tall = q.y + 0.5; // 0 at the tip

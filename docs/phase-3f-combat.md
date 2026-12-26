@@ -6,6 +6,22 @@ Part of Phase 3F, in [PR #41](https://github.com/pres1017/zombieSimulator/pull/4
 **Preston judges the footage below before part 4 (mobile performance) starts.** Nothing here was measured on the
 phone.
 
+## After Preston's review of the footage (26 December 2026)
+
+| He saw | What it was | What was done |
+| --- | --- | --- |
+| Guns fired while held | **Playback.** The engine knows no holding: a lunge fails, or it bites, scratches or kills at once. The picture let them clinch | The one that comes for a gunman is fired at from 2.5 to 4 m, rushes in for its lunge, and is shoved or fended off with the gun held across. Nobody fires while one is upon them. The hands are on somebody only where the engine has a bite, a scratch or a death |
+| Zombies ignore the shooter | **The engine.** Of 22 around film 41, 19 had just been set after somebody by a fight of their own, and hear nothing then; one was too used to noise; two came, 33 and 47 m. [The trace](phase-3f/undead-41.txt) | Those that stand about turn their heads to a shot, each after its own delay. Those the engine keeps deaf do not. Film 54 follows one that comes |
+| They should go for the nearest | **The engine does look for the nearest**, anew each tick, and changes over (steps 320 and 321 of the trace). The bitten and the last fight mislead it. No stale picture | Nothing in 3F |
+
+What the engine would need for more is in [four proposals for 3G](phase-3g-proposals.md). None of it is built.
+
+Also new, all of it in the picture only: a finishing blow has more blood and a fall of 0.75 s and a moment after it; a miss
+kicks up dust at the target; whoever is bitten or scratched snatches the arm away and then holds the wound; a gun is lowered
+and they look about when the last one is down; others in the room back away with their eyes on it, some with their
+hands up, and no longer stand in front of the one that is fired at. **Not done:** a lasting limp (the engine keeps how
+badly somebody is hurt, not a leg) and shielding the family (it knows nobody who does that).
+
 ## What the engine now tells
 
 Fights were always settled in rounds, by building and floor. Only their sum was written down. The engine now
@@ -29,11 +45,13 @@ fights of a tick in the busiest hours looked at took 7 KiB.
 | Who falls, who is hurt, who dies | The walk of the last few meters, and around the furniture |
 | The place and the floor | The path of a round (from the muzzle to whoever it was meant for). It is left out where a wall stands between |
 | Which people were there and did nothing | That these cower, or hold their weapon ready |
+| That a lunge failed | That they shove it off, or fend it off with the gun, and give a step |
+| Who is in the room and has no part in it | That these back away, up to 3 m and in the same room, and look |
 
 - **Shooting.** They face whoever it is meant for, raise the weapon, a flash at the muzzle, recoil. Someone
   missed goes on unhurt. By night the flash lights the ground, walls and people around it. The flashes are
   limited to about three brightenings a second, so that a volley does not flicker.
-- **Melee.** Step up, wind up, swing, recover. The undead lunge; whoever is bitten or scratched reels; whoever is
+- **Melee.** Step up, wind up, swing, recover. The undead lunge; whoever is bitten or scratched pulls away and holds the wound; whoever is
   killed falls. They walk up to one another first.
 - **Speeds.** 4× and 12×: each blow by itself. 60×: the same in brief. 300×: blows run into one another; who
   falls and who fires at them is kept. Faster than that, what is left behind.
@@ -42,7 +60,7 @@ fights of a tick in the busiest hours looked at took 7 KiB.
   fire from different houses. Whoever is crippled stays on the ground. The dead, wounds, blood on the ground, counts and cards wait until the fight on screen is over.
   Pausing, another speed, turning the camera, another look and following somebody else keep it where it was.
 
-24 new poses were drawn for it. All of it is original.
+32 new poses were drawn for it. All of it is original.
 
 ## The films
 
@@ -64,6 +82,8 @@ In the siege 16 of 16 hits are on screen at 60× and 27 of 27 at 300×, but only
 | 45 crowd at night | 12× | 27 people, three undead | Tick 304: the rifle cripples one; three bitten, two scratched |
 | 46 a fight lost | 12× | A family overrun by a dozen | Tick 393: two killed, a child bitten |
 | 47 from a window | 12× | Those outside are shot from within; one of the undead is followed | Tick 406: three down, one crippled |
+| 54 who heard the shots | 12× | Film 41's shots from the other side: one of the undead, 52 m away | It goes there in the next tick (47 m), sees people, and is in two fights |
+| 55, 56 finer pixels | 12× | 41 and the start of 42, the pixels an eighth smaller ([why](phase-3f-close-look.md#pixels-an-eighth-smaller)) | |
 | 49, 50 siege | 60×, 300× | A store besieged for an hour and more | Ticks 403 to 410, and 403 to 426: [shot by shot](phase-3f/combat-siege.txt) |
 
 `godot/proto/tools/film.sh DIR 41-fight-shot-at-night` makes one of them.
@@ -84,8 +104,11 @@ In the siege 16 of 16 hits are on screen at 60× and 27 of 27 at 300×, but only
   - Another pace at 60% of a tick (60× to 300×, back, and 12× to 300×, 45 fights): the tick is as far as it was,
     every blow that counts is seen once, marks come no sooner.
   - Paused, and in another look: everybody goes on with what they did, and nobody has moved by a millimeter.
+  - Fired at from where: outdoors half of the shots at one that comes for them are from 2.5 m or farther, 9 in 10 from more than
+    1.7 m; nobody fires in the moment of keeping one off.
   - The watched run ended with the same digest as the one nobody looked at.
-- A test in `proto/clash.rs`: two houses and a crowd fire at the same two of the undead, and nobody falls before
+- Two tests in `proto/clash.rs`: people in the line of fire or before the target back out of it, and no farther than
+  the room; and two houses and a crowd fire at the same two of the undead, and nobody falls before
   the last shot that the engine gives them.
 - Saves are untouched: the digest at 400 ticks is the same as before 3F.5 (`8800dbdf…`), and a run killed and
   resumed goes on as one that never was.
@@ -94,13 +117,13 @@ In the siege 16 of 16 hits are on screen at 60× and 27 of 27 at 300×, but only
 
 | | Before | With fights |
 | --- | --- | --- |
-| Working out a frame, 120 undead in view, median | 0.23 ms | 0.29 ms |
+| Working out a frame, 120 undead in view, median (before the third pass) | 0.23 ms | 0.29 ms |
 | The same, the slowest of a hundred | 0.40 ms | 0.45 ms |
-| Peak memory, siege at 60× (film 49) | 564 MiB | 535 MiB |
+| Peak memory, siege at 60× (film 49) | 564 MiB | 538 MiB |
 | Peak memory, crowd at night (film 45) | 555 MiB | 533 MiB |
 
-The new poses alone cost about 40 MiB. The colors of the figures are now kept at half the size and one copy of
-them is gone, which more than pays for it. On the Pixel 7a: part 4.
+The first 24 new poses alone cost about 40 MiB. The colors of the figures are now kept at half the size and one copy of
+them is gone, which more than pays for it. The eight of the third pass add 2 MiB. On the Pixel 7a: part 4.
 
 ## Limits
 
@@ -109,7 +132,10 @@ them is gone, which more than pays for it. On the Pixel 7a: part 4.
 - Fights between people (raids, gunfights) are settled elsewhere in the engine and are not played yet.
 - The engine names a building and a floor, not a room or a line of sight. Where a fight stands in it is made up. Where a wall
   is between them, the flash and the hit are seen and the round is not.
-- There are no reloads, grabs or rescues, for the engine knows none.
+- Nobody is held for longer than a moment, struck with the butt of a gun or freed after a struggle, for the engine knows
+  none of that. A pull by somebody beside them is shown where it is recorded.
+- Whom the undead go for, what they hear and when is the engine's; a turned head is all that was added.
+- Small rooms and crowds leave no space: then one is fired at from nearer, and somebody may still stand in front.
 - After a run is opened again, bodies of earlier fights lie where the engine has them, not where they fell on
   screen.
 - From high above, a fight is only a flash and the dead.

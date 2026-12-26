@@ -1,0 +1,127 @@
+What the undead around the shooter of film 41 hear, see and go after (Phase 3F.5, pass 3)
+
+East Navarro, severe, seed 1. From the engine, tick by tick:
+  cd rust && cargo run --release -p sim-host --example undead -- severe 1 317 321 15639 21973 70
+
+A line "tick 318" is the step from tick 318 to 319. The shots of film 41 (person 8718 at 15639,21973, at undead 20)
+are fired in the step before it, after the undead have moved; so 318 is the first in which they can be heard.
+"pull": how strongly it still goes for what it last heard. A new sound counts only if it is more than 5% louder than
+that. After somebody ("after somebody"): it hears nothing at all. "(bitten)": it is never after these, but they are
+what it sees first.
+
+tick 317	day 1 22:25
+  undead 9 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 10 at 15642,22005	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8711 (bitten) at 2 m, 8707 (bitten) at 2 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 12 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 18 at 15644,22003	idle	hears scream 0.80 from 15644,22003, 1 m off (pull 0.30 before)	nearest: 8707 (bitten) at 3 m, 8711 (bitten) at 3 m, 8710 (bitten) at 4 m	then idle, moves 3 m
+  undead 20 at 15624,22003	at a wall (building 3744)	hears scream 0.80 from 15644,22003, 20 m off (pull 1.00 before)	nearest: 8707 (bitten) at 17 m, 8711 (bitten) at 19 m, 8710 (bitten) at 20 m	then at a wall (building 3744), moves 0 m
+  undead 35 at 15642,22005	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8711 (bitten) at 2 m, 8707 (bitten) at 2 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 39 at 15642,22005	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8711 (bitten) at 2 m, 8707 (bitten) at 2 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 41 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 42 at 15617,21958	idle	hears hammering 0.60 from 15685,21939, 71 m off (pull 0.99 before)	nearest: 8710 (bitten) at 49 m, 8712 (bitten) at 50 m, 8707 (bitten) at 51 m	then idle, moves 0 m
+  undead 46 at 15644,22003	idle	hears scream 0.80 from 15644,22003, 1 m off (pull 0.30 before)	nearest: 8707 (bitten) at 3 m, 8711 (bitten) at 3 m, 8710 (bitten) at 4 m	then idle, moves 3 m
+  undead 51 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 52 at 15641,22003	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 4 m, 8710 (bitten) at 4 m	then idle, moves 0 m
+  undead 55 at 15641,22003	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 4 m, 8710 (bitten) at 4 m	then idle, moves 0 m
+  undead 59 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 61 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 63 at 15637,22003	at a wall (building 3744)	hears scream 0.80 from 15644,22003, 7 m off (pull 1.00 before)	nearest: 8707 (bitten) at 4 m, 8711 (bitten) at 6 m, 8710 (bitten) at 7 m	then at a wall (building 3744), moves 0 m
+  undead 64 at 15641,22003	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 4 m, 8710 (bitten) at 4 m	then idle, moves 0 m
+  undead 67 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 73 at 15642,22005	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8711 (bitten) at 2 m, 8707 (bitten) at 2 m, 8710 (bitten) at 6 m	then idle, moves 2 m
+  undead 75 at 15644,22003	idle	hears scream 0.80 from 15644,22003, 1 m off (pull 0.30 before)	nearest: 8707 (bitten) at 3 m, 8711 (bitten) at 3 m, 8710 (bitten) at 4 m	then drifts, moves 3 m
+  undead 79 at 15642,21986	idle	hears hammering 0.60 from 15685,21939, 64 m off (pull 0.00 before)	nearest: 8710 (bitten) at 13 m, 8712 (bitten) at 13 m, 8707 (bitten) at 16 m	then idle, moves 17 m
+tick 318	day 1 22:30
+  undead 0 at 15590,21953	goes to a place (15616,21989)	hears gunshot 0.95 from 15639,21973, 52 m off (pull 0.83 before)	nearest: 4873 at 63 m, 4875 at 64 m, 4871 at 66 m	then drifts, moves 47 m
+  undead 9 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 10 at 15643,22006	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 34 m off (pull 0.30 before)	nearest: 8707 (bitten) at 4 m, 8710 (bitten) at 4 m, 8711 (bitten) at 4 m	then idle, moves 4 m
+  undead 12 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 18 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 35 at 15643,22006	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 34 m off (pull 0.30 before)	nearest: 8707 (bitten) at 4 m, 8710 (bitten) at 4 m, 8711 (bitten) at 4 m	then idle, moves 4 m
+  undead 39 at 15643,22006	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 34 m off (pull 0.30 before)	nearest: 8707 (bitten) at 4 m, 8710 (bitten) at 4 m, 8711 (bitten) at 4 m	then idle, moves 4 m
+  undead 41 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 42 at 15617,21958	idle	hears gunshot 1.00 from 15639,21973, 26 m off (pull 0.97 before)	nearest: 8712 (bitten) at 50 m, 8710 (bitten) at 51 m, 8707 (bitten) at 51 m	then idle, moves 0 m
+  undead 46 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 51 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 52 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 54 at 15631,21925	goes to a place (15628,21988)	hears gunshot 1.00 from 15639,21973, 48 m off (pull 0.92 before)	nearest: 8712 (bitten) at 76 m, 8707 (bitten) at 79 m, 8710 (bitten) at 79 m	then idle, moves 33 m
+  undead 55 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 59 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 61 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 63 at 15637,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.99 before)	nearest: 8710 (bitten) at 2 m, 8711 (bitten) at 4 m, 8707 (bitten) at 4 m	then idle, moves 2 m
+  undead 64 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 67 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 73 at 15643,22006	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 34 m off (pull 0.30 before)	nearest: 8707 (bitten) at 4 m, 8710 (bitten) at 4 m, 8711 (bitten) at 4 m	then idle, moves 4 m
+  undead 75 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 30 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 2 m, 8712 (bitten) at 4 m	then idle, moves 0 m
+  undead 79 at 15644,22003	after somebody (person 4872)	hears gunshot 0.95 from 15639,21973, 31 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8712 (bitten) at 3 m, 8710 (bitten) at 5 m	then idle, moves 2 m
+tick 319	day 1 22:35
+  undead 0 at 15634,21970	after somebody (person 4873)	hears gunshot 1.00 from 15644,21986, 19 m off (pull 0.95 before)	nearest: 4876 (bitten) at 16 m, 5629 (bitten) at 18 m, 5628 at 18 m	then after somebody (person 4873), moves 21 m
+  undead 12 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 18 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 35 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then drifts, moves 0 m
+  undead 38 at 15602,21917	goes to a place (15660,21988)	hears gunshot 1.00 from 15644,21986, 80 m off (pull 0.90 before)	nearest: 4876 (bitten) at 77 m, 5629 (bitten) at 79 m, 5628 at 80 m	then goes to a place (15631,22011), moves 37 m
+  undead 39 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 41 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 42 at 15617,21958	idle	hears gunshot 1.00 from 15644,21986, 39 m off (pull 0.96 before)	nearest: 4876 (bitten) at 35 m, 5629 (bitten) at 37 m, 5628 at 38 m	then at a wall (building 3744), moves 46 m
+  undead 45 at 15586,21963	goes to a place (15649,21975)	hears gunshot 0.95 from 15644,21986, 62 m off (pull 0.95 before)	nearest: 4876 (bitten) at 57 m, 5629 (bitten) at 59 m, 5628 at 61 m	then idle, moves 40 m
+  undead 46 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 51 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then drifts, moves 0 m
+  undead 52 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 54 at 15643,21956	after somebody (person 4873)	hears gunshot 1.00 from 15644,21986, 30 m off (pull 1.00 before)	nearest: 4876 (bitten) at 30 m, 4872 at 30 m, 5628 at 31 m	then after somebody (person 4873), moves 34 m
+  undead 55 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 59 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 61 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 63 at 15639,22004	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 19 m off (pull 0.30 before)	nearest: 8712 (bitten) at 1 m, 8711 (bitten) at 2 m, 8707 (bitten) at 2 m	then drifts, moves 1 m
+  undead 64 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 67 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 73 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 75 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 79 at 15641,22003	after somebody (person 4873)	hears gunshot 0.95 from 15644,21986, 17 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 2 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+tick 320	day 1 22:40
+  undead 0 at 15641,21990	after somebody (person 4872)	hears gunshot 1.00 from 15675,21915, 82 m off (pull 0.93 before)	nearest: 4873 at 0 m, 5628 (bitten) at 3 m, 3806 at 4 m	then after somebody (person 4873), moves 0 m
+  undead 12 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 18 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then drifts, moves 0 m
+  undead 29 at 15613,21930	goes to a place (15648,21967)	hears gunshot 1.00 from 15675,21915, 64 m off (pull 0.95 before)	nearest: 4876 (bitten) at 61 m, 8720 (bitten) at 62 m, 3806 at 62 m	then goes to a place (15711,21924), moves 34 m
+  undead 35 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 38 at 15613,21953	goes to a place (15631,22011)	hears gunshot 1.00 from 15675,21915, 73 m off (pull 1.00 before)	nearest: 4876 (bitten) at 41 m, 3806 at 43 m, 5628 (bitten) at 44 m	then at a wall (building 3744), moves 35 m
+  undead 39 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 41 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 45 at 15626,21969	after somebody (person 4872)	hears gunshot 1.00 from 15675,21915, 73 m off (pull 0.93 before)	nearest: 4876 (bitten) at 20 m, 3806 at 22 m, 5628 (bitten) at 23 m	then after somebody (person 4872), moves 25 m
+  undead 46 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 51 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 52 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 54 at 15641,21990	after somebody (person 4872)	hears gunshot 1.00 from 15675,21915, 82 m off (pull 0.99 before)	nearest: 4873 at 0 m, 5628 (bitten) at 3 m, 3806 at 4 m	then after somebody (person 4873), moves 0 m
+  undead 55 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 59 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 61 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 63 at 15638,22004	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 96 m off (pull 0.30 before)	nearest: 8711 (bitten) at 3 m, 8707 (bitten) at 3 m, 8710 (bitten) at 4 m	then drifts, moves 3 m
+  undead 64 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 67 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 73 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then drifts, moves 0 m
+  undead 75 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+  undead 79 at 15641,22003	after somebody (person 4872)	hears gunshot 0.95 from 15675,21915, 94 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8712 (bitten) at 2 m, 8710 (bitten) at 2 m	then idle, moves 0 m
+tick 321	day 1 22:45
+  undead 0 at 15641,21990	after somebody (person 5628)	hears scream 0.80 from 15610,21971, 36 m off (pull 0.92 before)	nearest: 3806 at 3 m, 5628 (bitten) at 3 m, 8710 (bitten) at 12 m	then after somebody (person 3806), moves 3 m
+  undead 12 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then drifts, moves 0 m
+  undead 18 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 23 at 15648,21921	after somebody (person 8019)	hears scream 0.80 from 15610,21971, 63 m off (pull 0.92 before)	nearest: 8022 at 28 m, 8020 at 31 m, 8018 at 31 m	then after somebody (person 8019), moves 33 m
+  undead 29 at 15647,21928	goes to a place (15711,21924)	hears scream 0.80 from 15610,21971, 57 m off (pull 1.00 before)	nearest: 8022 at 31 m, 8018 at 34 m, 8020 at 34 m	then goes to a place (15711,21924), moves 34 m
+  undead 35 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 38 at 15617,21988	after somebody (person 5628)	hears scream 0.80 from 15610,21971, 18 m off (pull 0.99 before)	nearest: 4004 (bitten) at 16 m, 4005 (bitten) at 16 m, 3806 at 25 m	then idle, moves 27 m
+  undead 39 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 41 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then drifts, moves 0 m
+  undead 45 at 15645,21986	after somebody (person 5628)	hears scream 0.80 from 15610,21971, 38 m off (pull 0.92 before)	nearest: 3806 at 3 m, 5628 (bitten) at 3 m, 8710 (bitten) at 16 m	then after somebody (person 3806), moves 3 m
+  undead 46 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 50 at 15626,21917	after somebody (person 8019)	hears scream 0.80 from 15610,21971, 57 m off (pull 0.95 before)	nearest: 8016 at 12 m, 8017 at 12 m, 8022 at 12 m	then after somebody (person 8016), moves 12 m
+  undead 51 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 52 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 54 at 15641,21990	after somebody (person 5628)	hears scream 0.80 from 15610,21971, 36 m off (pull 0.97 before)	nearest: 3806 at 3 m, 5628 (bitten) at 3 m, 8710 (bitten) at 12 m	then after somebody (person 3806), moves 3 m
+  undead 55 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then drifts, moves 0 m
+  undead 59 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then drifts, moves 0 m
+  undead 61 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 63 at 15638,22007	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 61 m off (pull 0.30 before)	nearest: 8712 (bitten) at 5 m, 8707 (bitten) at 5 m, 8710 (bitten) at 8 m	then idle, moves 5 m
+  undead 64 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 67 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 73 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then drifts, moves 0 m
+  undead 75 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then idle, moves 0 m
+  undead 79 at 15641,22003	after somebody (person 5628)	hears dog_bark 0.60 from 15639,22068, 65 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8710 (bitten) at 3 m, 8712 (bitten) at 3 m	then drifts, moves 0 m

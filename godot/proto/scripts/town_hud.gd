@@ -14,6 +14,8 @@ signal scene_step(by: int)
 ## One of the four looks (Town.TREATMENTS), and whether the camera is held back.
 signal look_wanted(which: int)
 signal hold_back(on: bool)
+## Whether look D's pixels are an eighth smaller close by.
+signal smaller_wanted(on: bool)
 
 const FONT := "res://proto/fonts/BarlowCondensed-Medium.ttf"
 const BOLD := "res://proto/fonts/BarlowCondensed-SemiBold.ttf"
@@ -136,6 +138,11 @@ func _make_looks() -> void:
 	far.button_pressed = TownRig.held_back
 	far.toggled.connect(func(on: bool) -> void: hold_back.emit(on))
 	_looks.add_child(far)
+	var small := Look.button("Finer", func() -> void: pass)
+	small.toggle_mode = true
+	small.button_pressed = Town.smaller
+	small.toggled.connect(func(on: bool) -> void: smaller_wanted.emit(on))
+	_looks.add_child(small)
 	for b: Button in _looks.get_children():
 		b.custom_minimum_size = Vector2(36, 38)
 	_looks.add_theme_constant_override("separation", 3)
@@ -146,7 +153,8 @@ func _make_looks() -> void:
 func show_looks(on: bool) -> void:
 	_looks.visible = on
 	(_looks.get_child(Town.treatment) as Button).set_pressed_no_signal(true)
-	(_looks.get_child(-1) as Button).set_pressed_no_signal(TownRig.held_back)
+	(_looks.get_child(-2) as Button).set_pressed_no_signal(TownRig.held_back)
+	(_looks.get_child(-1) as Button).set_pressed_no_signal(Town.smaller)
 	arrange()
 
 
@@ -221,6 +229,8 @@ func arrange() -> void:
 	_stats.reset_size()
 	_looks.reset_size()
 	_looks.position = Vector2(end.x - 50 - _looks.size.x, at.y + 1)
+	if _looks.position.x < _chip.position.x + _chip.size.x + 6: # (a narrow screen: under the menu's button)
+		_looks.position = Vector2(end.x - _looks.size.x, at.y + 46)
 	_more.position = Vector2(end.x - 44, at.y - 2)
 	_pill.reset_size()
 	_pill.position = Vector2(at.x + (end.x - at.x - _pill.size.x) / 2, end.y - 46)

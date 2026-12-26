@@ -72,6 +72,11 @@ const FILMS := {
 	"52-fight-shotgun-300x": {of = INDOORS, at = 459, look = "t0", ppm = 30.0, pace = 3, lasts = 12, follow = 0, who = 2323, looks = true},
 	"53-fight-shotgun-60x-to-300x": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 2, lasts = 14, follow = 0, who = 2323, looks = true,
 		paces = [[9.0, 3]]},
+	# (one of the undead who hears the shots of film 41, 52 m off: it goes there in the next tick, and then for whoever it sees)
+	"54-undead-who-heard-the-shots": {of = INDOORS, at = 317, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 1, who = 0, looks = true, faces = 2},
+	# (41 and 42 with the pixels an eighth smaller, to be compared with)
+	"55-fight-shot-at-night-finer": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2, smaller = true},
+	"56-fight-shotgun-finer": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 2323, looks = true, smaller = true},
 }
 
 var _dir := ""
@@ -153,6 +158,7 @@ func _film(name_: String, f: Dictionary) -> void:
 		get_window().size = Vector2i(960, 960)
 		get_window().content_scale_factor = 2.625
 		main.hud.visible = false
+		Town.smaller = f.get("smaller", false)
 		(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(f.get("begins", Main.arg("treat", "D")))))
 	main.follow(false)
 	main.hud.back()

@@ -200,8 +200,27 @@ func _looks() -> void:
 	rig.hold(true)
 	await until(func() -> bool: return absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, 5.0)
 	hold("the closest can be held back", absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, rig.ppm() / near)
+	await _smaller()
 	hold("and the run has not moved", main.sim.tick() == tick, main.sim.tick())
 	main.hud.back()
+
+
+## The pixels an eighth smaller, close by and nowhere else, and as they were when that is off again.
+func _smaller() -> void:
+	var t := main.world as Town
+	var rig := main.rig as TownRig
+	var sizes := {}
+	for ppm: float in [1000.0, 6.0]:
+		rig.go(rig.position, ppm, true)
+		for on: bool in [false, true, false]:
+			(main.hud as TownHud).smaller_wanted.emit(on)
+			await frames(3)
+			var had: Array = sizes.get_or_add(ppm, [])
+			had.append(t._view.size.y)
+	var near: Array = sizes[1000.0]
+	var far: Array = sizes[6.0]
+	hold("close by the pixels are an eighth smaller when asked for", absf(near[0] / float(near[1]) - Town.SMALLER) < 0.02, sizes)
+	hold("only there, and only then", near[2] == near[0] and far[1] == far[0] and far[2] == far[0], sizes)
 
 
 ## The look is switched while somebody is in the middle of a stride, at 12 times life, and back again: they

@@ -26,6 +26,10 @@ var quality := 1
 ## to be compared with.
 const CHOSEN := 3
 static var treatment := CHOSEN
+## D once more, to be compared with: close by, its pixels an eighth smaller (they are 5 or 6 of the phone's
+## there, and a whole step fewer would be a fifth). Off unless asked for.
+const SMALLER := 0.875
+static var smaller := false
 var _coarse := 0
 ## Seconds of play, for steps and shuffling.
 var time := 0.0
@@ -490,7 +494,7 @@ static func refined() -> bool:
 
 ## Pixels of the screen to one of the picture. Close by they grow in whole steps, and a step is taken
 ## back only some way after it was taken: resting near one, the picture does not change to and fro.
-func _coarseness(k: float, z: float) -> int:
+func _coarseness(k: float, z: float) -> float:
 	var usual := maxi(1, roundi(COARSE[quality] * maxf(k, 1.6)))
 	if not pixelated():
 		return usual
@@ -498,7 +502,7 @@ func _coarseness(k: float, z: float) -> int:
 	var want := usual * lerpf(1.0, LARGER_AT_LAST, near)
 	if _coarse < usual or absf(want - _coarse) > 0.62:
 		_coarse = maxi(usual, roundi(want))
-	return _coarse
+	return _coarse * (SMALLER if smaller and _coarse > usual else 1.0)
 
 
 func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
@@ -529,6 +533,7 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 		off = Vector2.ZERO # (whoever is followed stands still, and the ground goes by whole pixels)
 	_screen.size = Vector2(px * coarse) / k
 	_screen.position = ((win / k - _screen.size) / 2 + off)
+	(_screen.material as ShaderMaterial).set_shader_parameter("parts", 0.0 if is_equal_approx(coarse, roundf(coarse)) else coarse)
 	var deep := px.y / ppm * 1.4 + 120.0
 	_cam.size = px.y / ppm
 	_cam.far = deep * 2.2

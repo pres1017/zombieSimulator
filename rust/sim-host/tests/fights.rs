@@ -92,6 +92,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
     let (mut h, map, land) = county(&d, "run");
     let snaps = ticks(&mut h, 40, TICKS + 60);
     let (mut outdoors, mut indoors, mut shots, mut struck, mut fell, mut far) = (0, 0, 0, 0, 0, vec![]);
+    let (mut open, mut within) = (vec![], vec![]);
     for w in snaps.windows(2) {
         // (of those in which nothing comes of anything a few will do)
         let mut dull = 0;
@@ -116,7 +117,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
                     let does = l.fights().doing(who).map(|d| d.0);
                     acted |= matches!(
                         does,
-                        Some(Doing::Lunge | Doing::Swing | Doing::Stab | Doing::Aim(_) | Doing::Held | Doing::Hurt)
+                        Some(Doing::Lunge | Doing::Swing | Doing::Stab | Doing::Aim(_) | Doing::Held | Doing::Shove(_))
                     );
                     if does == Some(Doing::Down) {
                         down.entry(who).or_insert(share);
@@ -133,9 +134,18 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
                             let at = time.get() - ago;
                             if all.iter().all(|t| (t - at).abs() > 0.01) {
                                 all.push(at);
+                                // (how near the nearest of them is that still stands)
+                                let p = l.fights().seen(m.by).expect("the one who fires");
+                                let up = |z: &u32| !down.contains_key(&(true, *z));
+                                let all = c.undead.iter().map(|z| z.id).filter(up);
+                                let near = all.filter_map(|z| l.fights().seen((true, z))).map(|q| dist(p, q));
+                                let held = matches!(l.fights().doing(m.by), Some((Doing::Shove(_) | Doing::Held, _)));
+                                assert!(!held, "{:?} fires while they keep one off", m.by);
+                                (if c.b < 0 { &mut open } else { &mut within }).push(near.fold(f32::MAX, f32::min));
                             }
                         }
-                        Cue::Blood => hit = true,
+                        Cue::Blood(_) => hit = true,
+                        Cue::Dust => {}
                         Cue::Blow(..) => {}
                     }
                     // (whoever strikes stands near enough to do it)
@@ -177,6 +187,12 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
     println!("{outdoors} out of doors, {indoors} indoors, {shots} shots, {struck} blows seen, {near} within reach, {fell} fell");
     assert!(outdoors > 5 && indoors > 20 && shots > 5 && fell > 5);
     assert!(near * 10 >= struck * 9, "{far:?}");
+    // nobody waits with a gun until they are at arm's length, where there is room
+    for all in [&mut open, &mut within] {
+        all.sort_by(f32::total_cmp);
+        println!("shots at {:?} m", all.iter().map(|d| (d * 10.0).round() / 10.0).collect::<Vec<_>>());
+    }
+    assert!(open.iter().filter(|d| **d > 1.7).count() * 10 >= open.len() * 9);
 }
 
 /// What is seen of the blows of a tick, frame by frame, wherever they are dealt and whoever else is in it:
@@ -243,7 +259,8 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
                 }
                 if came == Came::Nothing && deed != Deed::Lunge {
                     // (whoever is missed is not hurt)
-                    let hurt = l.fights().moments(l.beat(), 0.05).any(|(m, _)| m.cue == Cue::Blood && m.of == of);
+                    let hurt =
+                        l.fights().moments(l.beat(), 0.05).any(|(m, _)| matches!(m.cue, Cue::Blood(_)) && m.of == of);
                     let others = new.iter().any(|o| o.1 == of && o.3 >= Came::Hit);
                     assert!(!hurt || others || seen.iter().any(|o| o.1 == of && o.3 >= Came::Hit));
                 }
@@ -366,7 +383,7 @@ fn at_another_pace_nothing_that_is_still_to_come_is_passed_over() {
             let mut seen = vec![];
             loop {
                 s.frames(1.001 / FPS, &mut |l, _| seen.extend(cues(l)));
-                if s.share() > 0.59 {
+                if s.share() > 0.50 {
                     break;
                 }
             }

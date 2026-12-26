@@ -30,10 +30,11 @@ POSES = [("stand", 0)] + [("walk", k) for k in range(6)] + [("sit", 0), ("crouch
     + [(p, k) for p in ("lurch", "reel") for k in range(6)] + [("fight", 0), ("fight", 1), ("cower", 0)] \
     + [("rifle", 0), ("rifle", 1), ("pistol", 0), ("pistol", 1), ("load", 0), ("guard", 0)] \
     + [("swing", k) for k in range(4)] + [("stab", k) for k in range(3)] + [("pull", 0)] \
-    + [(p, k) for p in ("held", "fall", "grab", "jolt", "drop") for k in range(2)]
+    + [(p, k) for p in ("held", "fall", "grab", "jolt", "drop") for k in range(2)] \
+    + [(p, k) for p in ("shove", "fend") for k in range(2)] + [("nurse", 0), ("low", 0), ("lowp", 0), ("wince", 0)]
 DEAD = {"drag", "stiff", "stoop", "slack", "aside", "sag", "gape", "beat", "pound", "claw", "lean", "crawl", "corpse", "back", "curl", "lurch", "reel", "grab", "jolt", "drop"}
-LAST = {"rifle": 1, "pistol": 1, "swing": 3, "stab": 2, "held": 1, "fall": 1, "grab": 1, "jolt": 1, "drop": 1}
-ARMED = ("rifle", "pistol", "load", "guard", "swing")    # (what is in their hands may leave the picture, they do not)
+LAST = {"rifle": 1, "pistol": 1, "swing": 3, "stab": 2, "held": 1, "fall": 1, "grab": 1, "jolt": 1, "drop": 1, "shove": 1, "fend": 1}
+ARMED = ("rifle", "pistol", "load", "guard", "swing", "fend", "low", "lowp")    # (what is in their hands may leave the picture, they do not)
 LAID = ("lie", "corpse", "crawl", "back", "curl")
 
 
@@ -187,6 +188,43 @@ def skeleton(body, pose, k):
         lsp = rsp = -.05
         la, ra, lk, rk = .42 - .3 * k, -.12 + .4 * k, .50, .42
         hip[1] -= .06
+    elif pose == "shove":                                # both hands before the chest, and out against it
+        lean = (-.10, .36)[k]
+        lsh, rsh = ((.55, .50), (1.42, 1.50))[k]
+        lel = rel = (1.75, .10)[k]
+        lsp = rsp = (.10, -.04)[k]
+        la, ra, lk, rk = ((.30, -.20, .35, .15), (.62, -.50, .42, .10))[k]
+        hip[1] -= .04
+    elif pose == "fend":                                 # the gun across, held off with it
+        lean = (-.08, .32)[k]
+        lsh, rsh = ((.75, .60), (1.45, 1.35))[k]
+        lel, rel = ((1.45, 1.45), (.12, .20))[k]
+        lsp = rsp = .06
+        la, ra, lk, rk = ((.28, -.22, .32, .15), (.60, -.48, .42, .10))[k]
+        hip[1] -= .04
+    elif pose == "nurse":                                # a hand on the shoulder, and that arm hangs
+        lean, side, look, turn = .30, .10, .34, .25
+        lsh, lel, lsp = .02, .22, .05
+        rsh, rel, rsp = .40, 2.05, -.72
+        la, ra, lk, rk = .22, -.12, .42, .20
+        hip[1] -= .05
+    elif pose == "low":                                  # a long gun before the body, its muzzle to the ground
+        lean, look = .04, -.04
+        rsh, rel, rsp = -.25, 1.05, .10
+        lsh, lel, lsp = .42, .30, -.42
+        la, ra, lk, rk = .14, -.14, .12, .06
+    elif pose == "lowp":                                 # both hands on it, down before them
+        lean, look = .03, -.04
+        lsh = rsh = .42
+        lel = rel = .42
+        lsp = rsp = -.34
+        la, ra, lk, rk = .12, -.12, .10, .06
+    elif pose == "wince":                                # snatched back from the teeth, turned away
+        lean, side, look, turn = -.30, -.24, .10, -.70
+        lsh, lel, lsp = 1.70, 1.75, .55
+        rsh, rel, rsp = .75, 1.60, -.40
+        la, ra, lk, rk = .52, -.34, .55, .62
+        hip[1] -= .08
     elif pose == "fall":                                 # the knees go, and they with them
         hip[1] = (.62, .22)[k] * s
         lean, side, look = (-.28, -.42)[k], .12, -.20
@@ -316,6 +354,18 @@ def skeleton(body, pose, k):
     elif pose == "pistol":
         a = (rh + lh) / 2
         out.append((a + np.array([0, .03, .02]), a + np.array([0, .04 + .08 * k, .19]), .026 * s, .022 * s, DARK, 0))
+    elif pose == "fend":
+        a, d = (rh + lh) / 2 + np.array([0, 0, .05]), np.array([.96, .27, 0])
+        out.append((a - d * .30 * s, a + d * .10 * s, .034 * s, .026 * s, DARK, 0))
+        out.append((a + d * .10 * s, a + d * .44 * s, .021 * s, .017 * s, DARK, 0))
+    elif pose == "low":
+        a = rh + np.array([.02, .05, -.04])
+        d = (lh - rh) / np.linalg.norm(lh - rh)
+        out.append((a - d * .14, a + d * .26, .034 * s, .026 * s, DARK, 0))
+        out.append((a + d * .26, a + d * .60, .021 * s, .017 * s, DARK, 0))
+    elif pose == "lowp":
+        a = (rh + lh) / 2
+        out.append((a + np.array([0, .02, .02]), a + np.array([0, -.13, .10]), .026 * s, .022 * s, DARK, 0))
     elif pose == "load":
         a = (rh + lh) / 2
         out.append((a + np.array([.16, -.04, .02]), a + np.array([-.20, .05, .06]), .030 * s, .024 * s, DARK, 0))

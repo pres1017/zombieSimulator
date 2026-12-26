@@ -16,3 +16,4 @@ A push that changes this file has GitHub make the films (.github/workflows/films
 14. After Astra's review of the fights: the crippled stay down, another pace mid-fight, shots in order; only 41 42 43 44 45 46 47 48 49 50 51 52 53
 15. After Astra's second review: looks switched while it stands still, and the fights whose record was corrected; only 40 41 43 49 50
 16. The same, with what stands before the chosen one thinned out in the other look too; only 40 41 43 49 50
+17. Third pass after Preston saw the fights: guns at a distance, others back away, one who heard the shots, finer pixels; only 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56

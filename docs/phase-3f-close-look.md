@@ -90,3 +90,16 @@ D with the closest zoom held back. Larger pixels alone (B) hide detail but leave
 ## How to throw it away
 
 The treatments hang on two questions, `Town.pixelated()` and `Town.refined()`, and one flag in the shaders. To keep A, revert the commits of this experiment. To keep another, answer the two questions for good and delete the other branch of each, the bar, and the pictures that no longer have a user. No combat pictures were made.
+
+## Pixels an eighth smaller
+
+Preston asked (26 December 2026) to compare D with pixels 10 to 15% smaller close by. **D stays as it is; this is a
+switch.** Menu, "Compare close-range looks", button **Finer**. It is off when the app starts.
+
+- 12.5% smaller, only where D enlarges them (from about 13 pixels to the meter on). Farther away nothing changes. The
+  closest zoom stays 15% back.
+- On the Pixel 7a D's pixels are 5 or 6 of the screen's there. One step fewer would be 17 to 20%, so these are not whole
+  steps: all have the same size, and only the single screen pixel that two of them share is a mixture of both.
+- Films 55 and 56 against 41 and 42. In the picture people keep a clearer outline of head, arms and weapon; the ground
+  looks a little calmer. The difference is small.
+- About 30% more pixels to work out close by, still fewer than in A. Not measured on the phone.

@@ -131,6 +131,9 @@ func make_hud() -> Hud:
 	# (each run opened gets controls of its own)
 	h.ready.connect(func() -> void: h.show_looks((menu as TownMenu).comparing))
 	h.hold_back.connect(func(on: bool) -> void: (rig as TownRig).hold(on))
+	h.smaller_wanted.connect(func(on: bool) -> void:
+		Town.smaller = on
+		_stale = true) # (also while it stands still)
 	h.turned.connect(func() -> void: (rig as TownRig).turn())
 	h.slower_pressed.connect(func() -> void: set_speed(maxi(speed - 1, 0)))
 	h.speed_pressed.connect(func() -> void:

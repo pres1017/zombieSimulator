@@ -3,7 +3,7 @@
 # film.sh --list names them.
 # From 31 to 39 they compare the four looks of docs/phase-3f-close-look.md: each is made four times, and put
 # together A B over C D. 40 is stopped in the middle of a stride and goes from one look to another and back.
-# 41 to 53 are the fights of docs/phase-3f-combat.md.
+# 41 to 56 are the fights of docs/phase-3f-combat.md; the last two are 41 and 42 with smaller pixels.
 # SHORT=1 makes a tenth of each; JOBS at once (2). Needs the desktop build, ffmpeg and xvfb.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

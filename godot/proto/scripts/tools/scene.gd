@@ -4,7 +4,7 @@ extends Steps
 ##       [--look=NAME:PPM:HOUR,...]   NAME: a building type's number (its nth: 0.3), a town (t0), the
 ##       nth largest company of people or undead out of doors (p0, z0), the nth of the
 ##       places where most has happened (m0), a place (x1200/3400) or county
-##   --treat=D: one of the four looks; --cost=1 tells besides what each picture costs to draw, and at
+##   --treat=D: one of the four looks; --smaller=1: its pixels an eighth smaller close by; --cost=1 tells besides what each picture costs to draw, and at
 ##       the end the memory, and how long it takes to go over to the next look
 
 var _dir := ""
@@ -31,6 +31,7 @@ func run() -> void:
 	main.hud.visible = Main.arg("hud", "1") == "1"
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
 	(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "D"))))
+	Town.smaller = Main.arg("smaller") != ""
 	(main.hud as TownHud).show_looks(Main.arg("looks") == "1")
 	await frames(3)
 	(main.rig as TownRig).turn(int(Main.arg("turn", "0")), true)

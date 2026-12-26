@@ -42,7 +42,7 @@ void vertex() {
 		p += vec3(-across.y, 0.0, across.x) * 0.45 * step(q.y, 0.0) * size;
 		p.y = max(p.y, foot.y + 0.03);
 		float k = who.x;
-		UV = (vec2(mod(k, 32.0), floor(k / 32.0)) + UV) / vec2(32.0, 74.0);
+		UV = (vec2(mod(k, 32.0), floor(k / 32.0)) + UV) / vec2(32.0, 80.0);
 		if (refined > 0.5) { // (no two are built alike)
 			float build_ = hash(vec2(COLOR.x * 3.1 + COLOR.z * 1.7, COLOR.y * 2.3 + COLOR.w + fract(size * 37.0)));
 			p.xz += across * q.x * size * (build_ - 0.5) * 0.20;
@@ -80,7 +80,7 @@ void vertex() {
 void fragment() {
 #ifdef HIDDEN
 	// (those who walk behind a house are shown, not those who lie dead there, but for the one followed)
-	float pose = mod(floor(who.x / 8.0), 98.0);
+	float pose = mod(floor(who.x / 8.0), 106.0);
 	if (who.x < 0.0 || (pose > 55.5 && pose < 58.5 && who.z <= 0.0) || there * 0.34 < grille(FRAGCOORD.xy)) {
 #else
 	if (there < grille(FRAGCOORD.xy)) {

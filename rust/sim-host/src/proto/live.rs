@@ -102,7 +102,15 @@ mod pose {
     pub const GRAB: f32 = 92.0;
     pub const JOLT: f32 = 94.0;
     pub const DROP: f32 = 96.0;
-    pub const ALL: f32 = 98.0;
+    /// Keeping one off with both hands, and with a long gun held across; a hand on a wound; the gun let down, a long
+    /// one and one in both hands; snatched back from the teeth.
+    pub const SHOVE: f32 = 98.0;
+    pub const FEND: f32 = 100.0;
+    pub const NURSE: f32 = 102.0;
+    pub const LOW: f32 = 103.0;
+    pub const LOW_PISTOL: f32 = 104.0;
+    pub const WINCE: f32 = 105.0;
+    pub const ALL: f32 = 106.0;
 }
 
 /// What is looked at: the ground in view, m, and from where.
@@ -1279,7 +1287,8 @@ impl Live {
             }
             if let Some(due) = self.fights.due((undead, id), b) {
                 t1 = t1.min(due.max(b.time + 0.05 + track.long() / 900.0));
-                t0 = t0.min(t1 - 0.3);
+                // (in a hurry, but from where they are)
+                t0 = t0.min(t1 - 0.3).max(b.time).min(t1 - 0.05);
             }
             if is_chosen && !hidden {
                 lead = Some((from, spot, t0, t1));
@@ -1311,6 +1320,8 @@ impl Live {
             });
         }
         let mut lost = vec![];
+        let shots = if close { self.shots() } else { vec![] };
+        let carries = if undead { HARKS } else { LOOKS };
         for m in &mut crowd.all {
             let trip = m.trip.is_some();
             if !m.go(e.time, dt) {
@@ -1320,6 +1331,11 @@ impl Live {
             let k = m.id as usize;
             let corpse = dice(Live::who(now, undead, m.id), 44) * TAU;
             self.fights.go(m, (undead, m.id), undead && crawls(f.s[k]), corpse, b, dt);
+            // (those who chase somebody hear nothing else, and those at a wall stay there: so the engine has it)
+            let looks = if undead { matches!(f.act[k], 0 | 1 | 3) } else { !m.moving };
+            if !shots.is_empty() && looks && !self.fights.busy((undead, m.id)) {
+                hark(m, &shots, carries, dt);
+            }
             if trip && m.trip.is_none() {
                 let own = dice(m.id ^ m.strolls, 48);
                 m.rest = e.time + if undead { 5.0 + 24.0 * own } else { 14.0 + 40.0 * own } / b.quick();
@@ -1405,12 +1421,17 @@ impl Live {
         };
         inside.due = self.fights.due_in(b, self.beat);
         inside.frame(now, prev, fresh, self.beat, dt, &coming, &taken);
+        let within = |p: P| inside.plan.as_ref().is_some_and(|o| o.lot.holds(p.0, p.1, 0.3));
+        let shots: Vec<_> = self.shots().into_iter().filter(|s| within(s.0)).collect();
         for g in &mut inside.guests {
             let undead = g.kind == Kind::Undead;
             let lies = undead && crawls(now.undead.s[g.m.id as usize]);
             let corpse = dice(g.m.id, 44) * TAU;
             let who = (undead, g.m.id);
             self.fights.go(&mut g.m, who, lies, corpse, self.beat, dt);
+            if !undead && g.how == How::Up && !self.fights.busy(who) {
+                hark(&mut g.m, &shots, LOOKS, dt);
+            }
         }
         for v in inside.seen() {
             if v.taken {
@@ -1530,9 +1551,28 @@ impl Live {
             let (k, o) = (id as usize, open.as_ref());
             o.is_some_and(|o| f.at.get(k) == Some(&(o.b as i32)) && o.floor(f.floor[k]) == self.inside.floor)
         };
-        let ground = Ground { free: &free, way: &way, near: &near, comes: &comes, window: &window };
+        let about = || {
+            let idle = |m: &Mover| !m.moving && m.left.is_none() && m.trip.as_ref().is_none_or(|t| t.stroll);
+            let guests = self.inside.guests.iter();
+            let within = guests.map(|g| ((g.kind == Kind::Undead, g.m.id), g.m.at, g.how == How::Up && idle(&g.m)));
+            let out = |c: &Crowd, undead| c.all.iter().map(|m| ((undead, m.id), m.at, idle(m))).collect::<Vec<_>>();
+            within.chain(out(&self.people, false)).chain(out(&self.undead, true)).collect()
+        };
+        let front = (e.yaw.sin(), -e.yaw.cos());
+        let (free, way, near) = (&free, &way, &near);
+        let ground = Ground { free, way, near, comes: &comes, window: &window, about: &about, front };
         fights.begin(self.beat, &|c| self.fought_near(c, e), &spot, &ground);
         self.fights = fights;
+    }
+
+    /// Where somebody has just fired, and how long ago, s.
+    fn shots(&self) -> Vec<(P, f32)> {
+        let all = self.fights.moments(self.beat, 1.6).filter(|(m, _)| matches!(m.cue, Cue::Flash(_)));
+        all.filter_map(|(m, ago)| {
+            let house = m.from.map(|(b, _)| (self.land.lots[b as usize].x, self.land.lots[b as usize].y));
+            Some((house.or_else(|| self.fights.seen(m.by))?, ago))
+        })
+        .collect()
     }
 
     /// The fire of what is shot, its light by night, and the blood where something lands.
@@ -1546,9 +1586,20 @@ impl Live {
             let Some(to) = self.fights.seen(m.of) else { continue };
             let level = self.inside.plan.as_ref().filter(|o| o.lot.holds(to.0, to.1, 0.3));
             let level = level.map_or(0.0, |o| o.level(self.inside.floor));
-            if m.cue == Cue::Blood {
+            if let Cue::Blood(last) = m.cue {
                 // (out of the wound, away from what made it)
-                puffs.push(([to.0, to.1, level + 1.05], 4.0, ago / 0.4, 0.75));
+                puffs.push(([to.0, to.1, level + 1.05], 4.0, ago / 0.4, if last { 1.15 } else { 0.75 }));
+                continue;
+            }
+            if m.cue == Cue::Dust {
+                // (a little beyond them, to one side: where it went is not known)
+                let Some(p) = self.fights.seen(m.by).filter(|p| dist(*p, to) > 0.5) else { continue };
+                let (l, side) = (dist(p, to), 0.7 * (dice(m.by.1 ^ m.of.1, 415) - 0.5));
+                let (u, v) = ((to.0 - p.0) / l, (to.1 - p.1) / l);
+                let q = (to.0 + u * 0.9 - v * side, to.1 + v * 0.9 + u * side);
+                if self.sees(p, q) {
+                    puffs.push(([q.0, q.1, level + 0.25], 6.0, ago / 0.4, 0.6));
+                }
                 continue;
             }
             let Cue::Flash(arm) = m.cue else { continue };
@@ -2055,6 +2106,27 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
     }
 }
 
+/// How far off one of the undead who stands about turns to a shot, m. (The engine lets it carry 1,500 m, and those
+/// who hear it set out for it in the next tick.)
+const HARKS: f32 = 150.0;
+/// The same for one of the living: no more than a look over there, before what the engine has them do about it.
+const LOOKS: f32 = 40.0;
+
+/// Somebody who stands about turns to where a shot was fired, each in its own time.
+fn hark(m: &mut Mover, shots: &[(P, f32)], carries: f32, dt: f32) {
+    if m.trip.as_ref().is_some_and(|t| !t.stroll) {
+        return;
+    }
+    let after = 0.12 + 0.6 * dice(m.id, 416);
+    let heard = shots.iter().filter(|s| s.1 > after && dist(s.0, m.at) < carries);
+    let Some((at, _)) = heard.min_by(|a, b| a.1.total_cmp(&b.1)) else { return };
+    m.trip = None;
+    m.home = m.at;
+    m.rest += dt;
+    let to = (at.1 - m.at.1).atan2(at.0 - m.at.0);
+    m.heading += turn(m.heading, to).clamp(-3.5 * dt, 3.5 * dt);
+}
+
 /// Where somebody will be who is on the way, or is.
 fn ends(m: &Mover) -> P {
     let way = m.trip.as_ref().filter(|t| !t.stroll);
@@ -2080,13 +2152,24 @@ fn stance((what, far): (Doing, f32), m: &Mover, undead: bool, who: u32, b: Beat)
         }
         Doing::Stab => pose::STAB + [(0.42, 0.0), (0.68, 1.0)].iter().find(|s| far < s.0).map_or(2.0, |s| s.1),
         Doing::Pull => pose::PULL,
+        Doing::Ward => pose::SHOVE,
+        Doing::Shove(a) => {
+            (if a.gun() && a != Arm::Handgun { pose::FEND } else { pose::SHOVE }) + f32::from(u8::from(far > 0.25))
+        }
+        Doing::Back(a) if two(0.22) > 0.0 => gun(a),
+        Doing::Back(Arm::Handgun) => pose::LOW_PISTOL,
+        Doing::Back(_) => pose::FEND,
         Doing::Held => pose::HELD + two(0.4),
-        Doing::Hurt => pose::CROUCH,
+        Doing::Wince => pose::WINCE,
+        Doing::Nurse => pose::NURSE,
+        Doing::Lower(Arm::Handgun) => pose::LOW_PISTOL,
+        Doing::Lower(_) => pose::LOW,
         Doing::Cower => pose::COWER,
         Doing::Fall => pose::FALL + half,
-        Doing::Lunge => pose::GRAB,
+        // (arms out: the hands are on somebody only when it has got hold of them)
+        Doing::Lunge => pose::LURCH + step(0.30),
         // (never still: hands out, and a step from one foot to the other)
-        Doing::Claws => [pose::GRAB, pose::LURCH + 1.0, pose::LURCH + 4.0]
+        Doing::Claws => [pose::LURCH, pose::LURCH + 1.0, pose::LURCH + 4.0]
             [((b.time * quick / 0.45 + dice(m.id, 51) * 9.0) as i64 % 3) as usize],
         Doing::Grab => pose::GRAB + if far > 0.2 { 1.0 - two(0.35) * half } else { 0.0 },
         Doing::Jolt => pose::JOLT + half,
