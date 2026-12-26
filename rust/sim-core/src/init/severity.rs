@@ -45,7 +45,7 @@ pub const SEVERITIES: [Severity; 4] = [
         name: "Severe",
         about: "No help comes. Most are lost, and the dead keep the county.",
         virulence: 2.5,
-        in_a_town: 2.5,
+        in_a_town: 2.25,
         sets: &["infection.first_cases=8"],
     },
     Severity {

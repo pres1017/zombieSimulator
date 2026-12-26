@@ -102,7 +102,7 @@ People who are found by the undead now fight or run instead of hiding on, which 
 |---|---|---|---|
 | Contained | 6 | 0.5 | 0 |
 | Hard-won | 8 | 2.5, with help from outside | 2, with help from outside |
-| Severe | 8 | 2.5 | 2.5 |
+| Severe | 8 | 2.5 | 2.25 |
 | Catastrophic | 12 | 4 | 4 |
 
 | | Seeds | Undead at most | Dead | Living | Undead at the end |
@@ -115,6 +115,8 @@ People who are found by the undead now fight or run instead of hiding on, which 
 | Little Tallis, Hard-won, day 36 | 8 | 14 to 2,798 (2,243) | 42 to 5,122 (3,910) | 4,005 to 8,829 (5,096) | 0 |
 | Little Tallis, Severe, day 55 | 8 | 3,532 to 6,542 (4,535) | 7,325 to 9,090 (8,853) | 0 to 1,417 (114) | 3,530 to 6,542 (4,535) |
 | Little Tallis, Catastrophic, day 40 | 2 | 7,423 to 8,023 | 8,919 to 9,156 | 5 to 10 | 7,423 to 8,023 |
+
+The rows for Little Tallis, Severe were played with a strain of 2.5. Preston chose the slower 2.25 on 26 December: 3,115 dead by day 7 instead of about 4,000, and 6,289 to 7,522 by day 55 (four seeds), none ending ([figures](phase-3g.md#the-severities-with-all-of-it)). Contained and Hard-won were checked again after Astra's first review and still end as they should.
 
 Lowest to highest, with the median in brackets. Every Contained and Hard-won run ends with no undead, and no Severe or Catastrophic run ends at all. In two of the 16 Hard-won runs the people of the county win before it takes hold.
 

@@ -154,7 +154,7 @@ Also found: at five minutes a second, somebody who was slow out of a door could 
 
 ## How an outbreak starts, and how strong it is
 
-**The start.** With one man in an ambulance a county can now be lucky, and Severe should not end on day two. So Hard-won and Severe begin with **eight** bitten people and Catastrophic with **twelve**: the man in the ambulance and grown-ups at home in different households, who think nothing of a bite they got earlier that day. Contained begins with **six**, so that it lasts longer than an evening. The number is a setting, `infection.first_cases`. With four, one trial in four still died out by luck. **Preston has been asked and has not answered yet. It is one line for each level to undo.**
+**The start.** With one man in an ambulance a county can now be lucky, and Severe should not end on day two. So Hard-won and Severe begin with **eight** bitten people and Catastrophic with **twelve**: the man in the ambulance and grown-ups at home in different households, who think nothing of a bite they got earlier that day. Contained begins with **six**, so that it lasts longer than an evening. The number is a setting, `infection.first_cases`. With four, one trial in four still died out by luck. **Preston chose this start on 26 December**, over one man left to chance and one man who always gets going.
 
 **The strain.** People who fight back once they are found are a much harder match. With the strains of engine 5, all of eight Severe runs in East Navarro were over within 15 days, with 14 to 132 dead. The strains are stronger now (`strain.virulence`):
 
@@ -162,12 +162,12 @@ Also found: at five minutes a second, somebody who was slow out of a door could 
 |---|---|---|
 | Contained | 0.5 (was -1.5) | 0 (was -2) |
 | Hard-won | 2.5 (was 0.5) | 2 (was -0.4) |
-| Severe | 2.5 (was 0.5) | 2.5 (was -0.25) |
+| Severe | 2.5 (was 0.5) | 2.25 (was -0.25); 2.5 until Preston's choice |
 | Catastrophic | 4 (was 2) | 4 (was 1) |
 
 ## The severities with all of it
 
-Eight seeds each, medians with the lowest and highest. "Part 1" kept the old strains and the one man in the ambulance; "all of 3G" has the new ones.
+Eight seeds each, medians with the lowest and highest. "Part 1" kept the old strains and the one man in the ambulance; "all of 3G" has the new ones, with 2.5 for Severe in Little Tallis (what it is now is at the end of this chapter).
 
 | | Before 3G | Part 1 | All of 3G |
 |---|---|---|---|
@@ -222,7 +222,18 @@ Eight seeds each, medians with the lowest and highest. "Part 1" kept the old str
 | Contained, East Navarro | 4 | 36 (20 to 41) | 64 (41 to 106) | day 19: 66 (43 to 114) |
 | Contained, Little Tallis | 4 | 28 (21 to 41) | 41 (26 to 57) | day 19: 43 (26 to 60) |
 
-All 12 Severe runs take hold, all 8 Hard-won runs are recovered from, all 8 Contained ones end. A house in the way helps people in East Navarro, where the outlines of the houses are known: in six of eight seeds fewer die in the first two weeks of Severe. Little Tallis has no outlines, so there it changes nothing that could be told from chance. **Its Severe still runs about twice as fast in the first week as before 3G, and that is one of the two things Preston has been asked.**
+All 12 Severe runs take hold, all 8 Hard-won runs are recovered from, all 8 Contained ones end. A house in the way helps people in East Navarro, where the outlines of the houses are known: in six of eight seeds fewer die in the first two weeks of Severe. Little Tallis has no outlines, so there it changes nothing that could be told from chance.
+
+**Severe in Little Tallis, slower.** With 2.5 it killed about twice as many in the first week as before 3G. A strain weak enough to give those 2,100 back is one that often dies out, so there is no slow and sure one. Fifteen days, on the corrected engine:
+
+| Strain | Seeds | Dead by day 7 | Dead by day 14 | Died out |
+|---|---|---|---|---|
+| 1.5 | 8 | 256 (81 to 3,407) | 261 (82 to 4,644) | 6 |
+| 2 | 8 | 2,944 (319 to 4,292) | 3,894 (346 to 6,113) | 2 |
+| **2.25** | 8 | **3,115 (1,932 to 5,518)** | **4,007 (3,366 to 7,107)** | **0** |
+| 2.5 | 4 | 4,077 (3,755 to 4,533) | 4,904 (4,459 to 5,576) | 0 |
+
+**Preston chose 2.25.** Four of its seeds were played to day 55: 7,005 dead (6,289 to 7,522), 925 to 1,815 still well, 2,457 to 3,399 undead, and none ends.
 
 ## Speed
 
