@@ -261,6 +261,19 @@ Eight seeds each, medians with the lowest and highest. "Part 1" kept the old str
 
 All 12 Severe runs take hold, all 8 Hard-won runs are recovered from, all 8 Contained ones end. A house in the way helps people in East Navarro, where the outlines of the houses are known: in six of eight seeds fewer die in the first two weeks of Severe. Little Tallis has no outlines, so there it changes nothing that could be told from chance.
 
+**After the second review**, with 2.25 for Severe in Little Tallis, the same seeds again (32 runs):
+
+| Dead, median (lowest to highest) | Seeds | Day 1 | Day 7 | Last day played |
+|---|---|---|---|---|
+| Severe, East Navarro | 8 | 113 (50 to 275) | 1,457 (1,110 to 2,168) | day 14: 2,265 (2,059 to 3,198) |
+| Severe, Little Tallis | 8 | 286 (108 to 780) | 3,371 (2,274 to 5,494) | day 14: 4,687 (3,551 to 7,194) |
+| Hard-won, East Navarro | 4 | 143 (44 to 223) | 1,614 (1,265 to 1,854) | day 35: 2,708 (2,466 to 3,268) |
+| Hard-won, Little Tallis | 4 | 178 (45 to 373) | 1,857 (100 to 3,480) | day 35: 2,434 (103 to 4,530) |
+| Contained, East Navarro | 4 | 33 (20 to 52) | 55 (47 to 145) | day 19: 57 (47 to 151) |
+| Contained, Little Tallis | 4 | 29 (19 to 41) | 41 (22 to 83) | day 19: 43 (22 to 83) |
+
+All 16 Severe runs take hold, all 8 Hard-won runs are recovered from (one in Little Tallis goes out early, with 103 dead), and all 8 Contained ones end. That each two are asked for themselves now, and that no house is overlooked, moves no level by more than its seeds differ.
+
 **Severe in Little Tallis, slower.** With 2.5 it killed about twice as many in the first week as before 3G. A strain weak enough to give those 2,100 back is one that often dies out, so there is no slow and sure one. Fifteen days, on the corrected engine:
 
 | Strain | Seeds | Dead by day 7 | Dead by day 14 | Died out |
@@ -283,4 +296,4 @@ Severe, seed 1, release builds, one run at a time on a quiet computer with 4 cor
 | All of Navarro, first 17 hours | 118.6 ms | 99.0 ms | 311 and 300 MiB |
 | East Navarro, first 14 days | 17.1 ms | 13.5 ms | 92 and 90 MiB |
 
-The new rules cost time, and a quicker hash for the engine's tables saves more than that. After the first review the first two take 12.7 and 16.0 ms (two runs of each, 84 and 66 MiB). The runs are not alike: at the end of the first the old engine has 841 undead and the new one 367, in Little Tallis 393 and 1,269. **Not measured on the phone.**
+The new rules cost time, and a quicker hash for the engine's tables saves more than that. After the first review the first two take 12.7 and 16.0 ms (two runs of each, 84 and 66 MiB). After the second they take 11.3 and 12.3 ms (79 and 62 MiB), the latter with the slower Severe; the engine before took 13.8 ms in East Navarro on the same day. The runs are not alike: at the end of the first the old engine has 841 undead and the new one 367, in Little Tallis 393 and 1,269. **Not measured on the phone.**
