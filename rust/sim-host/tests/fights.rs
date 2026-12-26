@@ -554,25 +554,29 @@ fn a_household_runs_for_it_the_same_watched_or_not_and_across_a_save() {
     println!("tick {t}: {who:?} run out of building {b}");
     let end = 402;
     let alone = state(&mut h, end);
+    println!("nobody looks: {alone}");
     drop(h);
 
-    // watched, with their house open, frame by frame
-    let mut h = begin("seen");
-    let map = h.map().unwrap();
-    let land = Arc::new(Land::of(&map, true));
-    let mut live = Live::new(map.clone(), land.clone());
-    live.inside.open(&map, &land, Some((b as u32, 0)));
-    let at = (map.houses[b as usize].x, map.houses[b as usize].y);
-    let mut time = 0.0;
-    for s in ticks(&mut h, t - 3, t + 4) {
-        live.take(s);
-        for _ in 0..200 {
-            time += 0.05;
-            live.frame(Eye { lasts: 10.0, ppm: 24.0, ..eye(at.0, at.1, 4.0, time) });
+    // watched, with their house open, frame by frame, at the slowest pace of the app (4 times life) and at 30 times
+    for (name, lasts) in [("slowly", 75.0), ("fast", 10.0)] {
+        let mut h = begin(name);
+        let map = h.map().unwrap();
+        let land = Arc::new(Land::of(&map, true));
+        let mut live = Live::new(map.clone(), land.clone());
+        live.inside.open(&map, &land, Some((b as u32, 0)));
+        let at = (map.houses[b as usize].x, map.houses[b as usize].y);
+        let mut time = 0.0;
+        for s in ticks(&mut h, t - 3, t + 4) {
+            live.take(s);
+            for _ in 0..(lasts * 20.0) as usize {
+                time += 0.05;
+                live.frame(Eye { lasts, ppm: 24.0, ..eye(at.0, at.1, 4.0, time) });
+            }
         }
+        let seen = state(&mut h, end);
+        println!("watched {name}: {seen}");
+        assert_eq!(seen, alone, "watched {name}");
     }
-    assert_eq!(state(&mut h, end), alone, "watched");
-    drop(h);
 
     // closed in the tick before they run and in the one they run in, and opened again each time
     let mut h = begin("again");
@@ -585,7 +589,9 @@ fn a_household_runs_for_it_the_same_watched_or_not_and_across_a_save() {
         wait(&h, |h| h.status().phase != Phase::Starting);
         assert_eq!(h.status().tick, t, "it goes on from there");
     }
-    assert_eq!(state(&mut h, end), alone, "across a save");
+    let again = state(&mut h, end);
+    println!("closed and opened again: {again}");
+    assert_eq!(again, alone, "across a save");
 }
 
 /// Where somebody goes through a wall between two frames: that of a building, but for the open one's doors and
