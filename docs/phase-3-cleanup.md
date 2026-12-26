@@ -47,5 +47,5 @@ At first all materials were drawn in one single picture. The Android check caugh
 ## Still open
 
 - The desktop with the RX 9070, for the hitch, and "Measure drawing" on the Pixel.
-- The time to make the materials ready is spent in the first pictures after a run is opened: 3.3 s over 16 pictures here, drawn by software, the longest 0.6 s. On a graphics card and on the Pixel it is not measured.
+- The time to make the materials ready is spent in the first pictures after a run is opened: 3.3 s over 16 pictures here, drawn by software, the longest 0.6 s. Once per start of the app: a run opened after that has its first picture in 130 ms and compiles nothing. On a graphics card and on the Pixel it is not measured.
 - 15 people still stand closer than 0.7 m. They are left where there is no room to move them.

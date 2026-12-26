@@ -48,6 +48,8 @@ var _known := {}
 var _warming: Array[Node] = []
 var _first_shown := -1
 var _warm_from := 0
+## What has been made ready is kept, or the next run to be opened would have to begin again.
+static var _made_ready: Array[Resource] = []
 var shadows := true
 
 var _view := SubViewport.new()
@@ -340,6 +342,10 @@ func _warm_up() -> void:
 		n.visible = false
 	# (the ground and the roads are drawn from the start)
 	cold = _mats.keys().filter(func(m: String) -> bool: return m not in ["earth", "network"] and _mats[m] not in drawn)
+	if not _made_ready.is_empty():
+		_warming.map(func(n: Node) -> void: n.queue_free())
+		_warming.clear()
+		set_process(false)
 
 
 func is_warm() -> bool:
@@ -354,6 +360,8 @@ func _process(_dt: float) -> void:
 		_warming.pop_front().queue_free()
 	if _warming.is_empty():
 		print("ZOMSIM warm after ", Time.get_ticks_msec() - _warm_from, " ms")
+		_made_ready.assign(_mats.values().map(func(m: ShaderMaterial) -> Shader: return m.shader))
+		_made_ready.append(_wire)
 		set_process(false)
 		return
 	_warming[0].visible = true

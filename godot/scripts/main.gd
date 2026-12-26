@@ -478,8 +478,10 @@ func quit(code := 0) -> void:
 
 
 ## Where the buttons are on the screen, for a test that touches them from outside
-## (tools/emulator.sh).
+## (tools/emulator.sh). Two pictures later: what a touch just before this has opened is laid out by then.
 func _tell_buttons() -> void:
+	for _k in 2:
+		await get_tree().process_frame
 	var k := get_window().content_scale_factor
 	for b: Button in get_tree().root.find_children("*", "Button", true, false):
 		if b.is_visible_in_tree() and not (menu.visible and hud != null and hud.is_ancestor_of(b)):
