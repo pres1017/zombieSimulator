@@ -523,7 +523,9 @@ fn perceive(r: &mut Run, g: &mut Generator) -> Result<()> {
             {
                 rising = false;
             }
-            if rising {
+            // (nor does anybody go on as before with one of them on their floor)
+            let sits_by = same[i] > 0 && awake && h.aware.data[i];
+            if rising || sits_by && [A_STAY, A_FOLLOW, A_FORTIFY].contains(&h.action.data[i]) {
                 h.decide_now.data[i] = true;
             }
         }

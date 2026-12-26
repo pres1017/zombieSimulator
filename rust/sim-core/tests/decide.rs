@@ -433,7 +433,9 @@ fn the_dead_on_their_floor() {
             // remembered as a scare: they keep away from the doors around here
             assert!(i64::from(r.sim().ai.scare_t.data[p]) == r.sim().tick - 1);
         } else {
-            assert!(h.b.data[p] >= 0, "{p} got out without running");
+            // (whoever hid may still be taken along by the one who leads them)
+            let led = r.sim().actions.tow.data[p] >= 0;
+            assert!(h.b.data[p] >= 0 || led, "{p} got out without running: {}", action_name(a));
         }
     }
     // (others in those houses, the ones they lead out among them, may run too)

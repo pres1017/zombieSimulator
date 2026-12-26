@@ -35,7 +35,7 @@ fn at(h: &mut Host, t: i64) -> Arc<Snap> {
 fn marks_are_the_same_after_opening_the_run_again_and_none_goes() {
     let d = Dir::new("marks");
     // (one in which much happens on the first night)
-    let lively = |name: &str| begin_with(&d, name, "configs/small.yaml", &["run.seed=5"]);
+    let lively = |name: &str| begin_with(&d, name, "configs/small.yaml", &["run.seed=6"]);
     let mut h = lively("through");
     let half = at(&mut h, TICKS / 2).marks.since(0);
     let whole = at(&mut h, TICKS);

@@ -1236,15 +1236,10 @@ impl Reel {
     }
 }
 
-/// How fast somebody late for a fight is shown to go at most, m/s, when a tick lasts `lasts` s. When ticks are
-/// quick, about half as far in one as anybody goes (they may leave their way in the same moment); when each
-/// blow can be told from the next it matters more that they are there.
+/// How fast somebody late for a fight is shown to go at most, m/s, when a tick lasts `lasts` s: about half as far
+/// in one as anybody goes (they may leave their way in the same moment).
 pub fn fastest(lasts: f32) -> f32 {
-    if lasts > 10.0 {
-        900.0
-    } else {
-        (750.0 / lasts).min(700.0)
-    }
+    (750.0 / lasts).clamp(35.0, 700.0)
 }
 
 /// So far from somebody in a direction, or beside it if there is a wall.

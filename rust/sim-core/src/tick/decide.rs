@@ -1341,6 +1341,9 @@ pub(super) fn pick_gun(ty: i8, g: &mut Generator) -> i8 {
     (cdf.iter().position(|&c| u < c).unwrap_or(3) + 1) as i8
 }
 
+/// What is left of the wish to stay where they are when one of the undead is on their floor.
+const SITS_BY: f64 = 0.1;
+
 fn danger_now(c: &Ctx) -> bool {
     c.close > 0 || (c.inside && c.z_floor > 0)
 }
@@ -1709,6 +1712,12 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
                 fs *= 0.25; // they ran, and the leader is back where the dead were
             }
         }
+        if c.inside && c.close > 0 && !h.moving.data[l] {
+            // the leader is not getting them out: whoever hides does so with them, and nobody just stands by
+            let hides = h.b.data[l] == c.b && h.floor.data[l] == h.floor.data[i] && h.action.data[l] == A_HIDE;
+            add(A_HIDE, if hides { fs } else { 2.5 }, 0.0, Tgt::None);
+            fs *= SITS_BY;
+        }
         add(A_FOLLOW, fs, 0.0, Tgt::None);
         if age >= 13 {
             add(A_LEAVE_GROUP, (4.5 - tl).max(0.0) * 0.6 * (1.0 + ftf(h.independence.data[i]) / 8.0), 2.5, Tgt::None);
@@ -1844,8 +1853,9 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
         if c.danger >= 3.0 {
             sc *= 0.7;
         }
-        if confused && (c.close > 0 || c.z_floor > 0) {
-            sc *= k_fear; // he's in the room: nobody sits on the sofa
+        if c.close > 0 || c.z_floor > 0 {
+            // one of them is in there with them: nobody sits on the sofa
+            sc *= if confused { k_fear.min(SITS_BY) } else { SITS_BY };
         }
         let q = ftf(s.b_shelter_q.data[bu]);
         if w.shelter_on {
