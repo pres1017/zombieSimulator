@@ -6,6 +6,11 @@
 //! it was after when the tick began; how loud it is where it stands, what is heard there and how far off that is;
 //! who of the living out of doors is nearest; and what it is after once it has heard and looked. Watching changes
 //! nothing: the run is East Navarro as the app begins it.
+//!
+//!   ... --example undead -- --run=DIR FROM TO X Y RADIUS [NUMBER ...]
+//!
+//! The same for a run that is kept in DIR (which stays as it is), as this engine carries it on: the save from
+//! before film 41 is the benchmark of Phase 3G.
 
 use sim_core::save::store::Store;
 use sim_core::state::Snapshot;
@@ -58,17 +63,25 @@ fn rest_of_tick(r: &mut Run) -> sim_core::error::Result<()> {
 }
 
 fn main() {
-    let a: Vec<String> = std::env::args().skip(1).collect();
+    let mut a: Vec<String> = std::env::args().skip(1).collect();
+    let kept = a[0].strip_prefix("--run=").map(std::path::PathBuf::from);
+    if kept.is_some() {
+        a.insert(1, "0".into());
+    }
     let n: Vec<f64> = a[1..].iter().map(|t| t.parse().unwrap()).collect();
     let (from, to, x, y, radius) = (n[1] as i64, n[2] as i64, n[3] as f32, n[4] as f32, n[5] as f32);
     let named: Vec<usize> = n[6..].iter().map(|z| *z as usize).collect();
     let root = std::env::temp_dir().join(format!("zsim-undead-{}", std::process::id()));
     sim_host::runs::lay_out(&root).unwrap();
-    let sets = vec![format!("run.seed={}", a[1]), "run.routing_cache_trees=150".into()];
-    let sets = sim_host::severity::with(&a[0], "navarro_east", sets).unwrap();
-    let (snap, native) =
-        sim_core::start::from_config(&root, Some("configs/navarro_east.yaml".as_ref()), &sets).unwrap();
-    let (_store, mut r) = Store::create(&root.join("run"), snap, native).unwrap();
+    let mut r = if let Some(dir) = &kept {
+        Store::open_read_only(dir).unwrap().restore_latest().unwrap().run
+    } else {
+        let sets = vec![format!("run.seed={}", a[1]), "run.routing_cache_trees=150".into()];
+        let sets = sim_host::severity::with(&a[0], "navarro_east", sets).unwrap();
+        let (snap, native) =
+            sim_core::start::from_config(&root, Some("configs/navarro_east.yaml".as_ref()), &sets).unwrap();
+        Store::create(&root.join("run"), snap, native).unwrap().1
+    };
     while r.snapshot().sim.tick < from {
         r.run_ticks(1, "day").unwrap();
     }

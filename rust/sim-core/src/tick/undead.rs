@@ -13,6 +13,7 @@ use super::cfg::CfgView;
 use super::emit;
 use super::field;
 use super::hordes;
+use super::mind;
 use super::walls;
 use super::{Ev, Run};
 use crate::error::Result;
@@ -29,20 +30,22 @@ pub(crate) const Z_INSIDE: i8 = 5;
 pub(crate) const Z_CONTAINED: i8 = 6;
 const M_WALK: i8 = 1;
 const M_VEHICLE: i8 = 2;
+/// Nearer than this to a place in the open, m, and it is there.
+const AT_IT: f64 = 4.0;
 const A_FLEE: i8 = 5;
 const A_FIGHT: i8 = 6;
 const B_BUNKER: i8 = 22;
 const BRUTE: i8 = 1;
 const HOWLER: i64 = 2;
-const LURKER: i8 = 3;
+pub(super) const LURKER: i8 = 3;
 const RUNNER: i8 = 4;
 
 /// The `zombies` config the stage reads (float(...) of each, as the engine does).
 pub(crate) struct ZCfg {
     pub hear: f64,
     interest_decay: f64,
-    sight_day: f64,
-    sight_night: f64,
+    pub(super) sight_day: f64,
+    pub(super) sight_night: f64,
     moan_ignore_m: f64,
     moan_ignore_frac: f64,
     moan_interest: f64,
@@ -298,6 +301,9 @@ fn step(r: &mut Run, c: &ZCfg, g: &mut Generator) -> Result<()> {
         zz.now = tick;
         zz.fresh_cfg = (c.fresh_boost, (c.fresh_days * tpd as f64).max(1.0));
     }
+    mind::ensure(r);
+    r.moved.clear();
+    r.fought.clear();
     let night = emit::is_night(r);
     let io: Vec<usize> = {
         let zz = &r.snap.sim.Z;
@@ -307,7 +313,8 @@ fn step(r: &mut Run, c: &ZCfg, g: &mut Generator) -> Result<()> {
         hearing(r, c, g, &io, night)?;
     }
     sight(r, c, g, &io, night)?;
-    movement(r, c, g, &io)?;
+    movement(r, c, g, &io, mind::now_s(r))?;
+    drifting(r, c, &io);
     flock(r, c, g)?;
     inside(r, c, g)?;
     scent(r, c, g)?;
@@ -326,40 +333,28 @@ fn hearing(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], night: bool) 
     let st: Vec<i8> = io.iter().map(|&z| zz.state.data[z]).collect();
     let smp: Vec<_> = io.iter().map(|&z| sample(&sim.sound, zz.x.data[z], zz.y.data[z])).collect();
     let mut hear = vec![false; m];
-    let mut new = vec![];
+    let sharp = mind::sudden(r);
+    let start = mind::now_s(r);
     for k in 0..m {
         let z = io[k];
-        let (lev, _, _, sb, _) = smp[k];
-        let mut h = lev > ht && lev > zz.interest.data[z] * 1.05f32 && st[k] != Z_PURSUE;
-        h &= zz.kind.data[z] != LURKER || lev > f(4.0 * c.hear);
-        hear[k] = h;
-        let same = st[k] == Z_PRESS && sb >= 0 && sb == zz.tb.data[z] && lev > ht;
-        if same {
-            zz.interest.data[z] = zz.interest.data[z].max(lev);
-            zz.fed_t.data[z] = tick;
+        let zz = &mut r.snap.sim.Z;
+        let n = mind::in_field(&r.snap.sim.sound, zz.x.data[z], zz.y.data[z]);
+        if n.loud <= if zz.kind.data[z] == LURKER { f(4.0 * c.hear) } else { ht } {
+            continue;
         }
-        if h && !same {
-            new.push(k);
+        if st[k] == Z_PRESS && n.b >= 0 && n.b == zz.tb.data[z] {
+            // more of what holds it there
+            zz.interest.data[z] = zz.interest.data[z].max(n.loud);
+            zz.fed_t.data[z] = tick;
+            continue;
+        }
+        if mind::heeds(r, g, &sharp, z, &n) {
+            mind::go_to(r, g, &sharp, z, &n, start)?;
+            hear[k] = true;
         }
     }
-    if !new.is_empty() {
-        let jit = normals_f32(g, 22.0, 2 * new.len())?;
-        for (j, &k) in new.iter().enumerate() {
-            let z = io[k];
-            let (lev, sx, sy, sb, sk) = smp[k];
-            zz.fed_t.data[z] = tick;
-            zz.tx.data[z] = sx + jit[2 * j];
-            zz.ty.data[z] = sy + jit[2 * j + 1];
-            zz.tb.data[z] = sb;
-            zz.interest.data[z] = lev;
-            zz.state.data[z] = Z_SEEK;
-            zz.lure_k.data[z] = sk;
-            zz.lure_x.data[z] = sx;
-            zz.lure_y.data[z] = sy;
-            zz.lure_t.data[z] = tick;
-            zz.lure_b.data[z] = sb;
-        }
-    }
+    let sim = &mut r.snap.sim;
+    let zz = &mut sim.Z;
     if night {
         let quiet: Vec<usize> = (0..m)
             .filter(|&k| !hear[k] && (st[k] == Z_IDLE || st[k] == Z_DRIFT) && smp[k].0 < ht)
@@ -459,12 +454,11 @@ fn sight(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], night: bool) ->
     if vis.is_empty() || io.is_empty() {
         let pu = pursuers(r);
         if !pu.is_empty() {
-            update_pursuers(r, c, &pu);
+            mind::keep_after(r, &pu, f(mind::keeps_track(r, c)));
         }
         return Ok(());
     }
     let sightm = if night { c.sight_night } else { c.sight_day };
-    let tick = r.snap.sim.tick as i32;
     let (cells, cand) = {
         let s = &r.snap.sim;
         let fl = &s.sound;
@@ -479,14 +473,12 @@ fn sight(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], night: bool) ->
                 }
             }
         }
-        let cand: Vec<usize> = io
-            .iter()
-            .copied()
-            .filter(|&z| near[field::cell_of_f32(fl, s.Z.x.data[z], s.Z.y.data[z])] && s.Z.state.data[z] != Z_PRESS)
-            .collect();
+        let cand: Vec<usize> =
+            io.iter().copied().filter(|&z| near[field::cell_of_f32(fl, s.Z.x.data[z], s.Z.y.data[z])]).collect();
         (cells, cand)
     };
     if !cand.is_empty() {
+        walls::ensure_tree(r);
         let (zz_, tgt): (Vec<usize>, Vec<usize>) = {
             let s = &r.snap.sim;
             let pts: Vec<[f64; 2]> =
@@ -507,19 +499,15 @@ fn sight(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], night: bool) ->
                 (zs, ts)
             }
         };
-        let s = &mut r.snap.sim;
         for (&z, &t) in zz_.iter().zip(&tgt) {
-            s.Z.th.data[z] = t as i32;
-            s.Z.state.data[z] = Z_PURSUE;
-            s.Z.fed_t.data[z] = tick;
-            s.Z.tx.data[z] = s.H.x.data[t];
-            s.Z.ty.data[z] = s.H.y.data[t];
-            s.Z.tb.data[z] = -1;
+            mind::after(r, z, t);
+            r.snap.sim.Z.state.data[z] = Z_PURSUE;
+            r.snap.sim.Z.tb.data[z] = -1;
         }
     }
     let pu = pursuers(r);
     if !pu.is_empty() {
-        update_pursuers(r, c, &pu);
+        mind::keep_after(r, &pu, f(mind::keeps_track(r, c)));
     }
     Ok(())
 }
@@ -595,7 +583,7 @@ fn sight_stealth(
             graded[k] = false;
         }
     }
-    let kn = nv.min(4);
+    let kn = nv.min(6);
     let qs: Vec<Vec<(f64, usize)>> = cand
         .iter()
         .map(|&z| tree.query([f64::from(s.Z.x.data[z]), f64::from(s.Z.y.data[z])], kn, sightm * 1.5))
@@ -626,81 +614,38 @@ fn sight_stealth(
             }
         }
     }
+    let track = mind::keeps_track(r, c);
     let mut zs = vec![];
     let mut ts = vec![];
     for (a, row) in seen.iter().enumerate() {
-        if let Some(b) = row.iter().position(|&x| x) {
-            zs.push(cand[a]);
+        // the nearest it notices and no wall hides; one at a wall only turns for somebody close by
+        let z = cand[a];
+        let (zx, zy) = (s.Z.x.data[z], s.Z.y.data[z]);
+        let most = if s.Z.state.data[z] == Z_PRESS { 0.5 * sightm } else { f64::INFINITY };
+        let first = (0..row.len()).filter(|&b| row[b] && qs[a][b].0 <= most).find(|&b| {
+            let i = vis[qs[a][b].1];
+            !mind::hidden(r, zx, zy, h.x.data[i], h.y.data[i])
+        });
+        if let Some(b) = first.filter(|&b| mind::turns_to(r, z, qs[a][b].0, track)) {
+            zs.push(z);
             ts.push(vis[qs[a][b].1]);
         }
     }
     (zs, ts)
 }
 
-/// `_update_pursuers`
-fn update_pursuers(r: &mut Run, c: &ZCfg, pu: &[usize]) {
-    let tick = r.snap.sim.tick as i32;
-    let s = &mut r.snap.sim;
-    let lose = f(3.0 * c.sight_day);
-    let mut track = vec![];
-    let mut ins = vec![];
-    let mut gone = vec![];
-    for &z in pu {
-        let h = s.Z.th.data[z];
-        let valid = h >= 0;
-        let hh = if valid { h as usize } else { 0 };
-        let alive = valid && s.H.alive.data[hh] && !s.H.infected.data[hh];
-        let outside = alive && s.H.b.data[hh] < 0 && (s.H.mode.data[hh] == M_WALK || s.H.mode.data[hh] == M_VEHICLE);
-        let d = (s.H.x.data[hh] - s.Z.x.data[z]).hypot(s.H.y.data[hh] - s.Z.y.data[z]);
-        // Correction (C3 re-review P2): the quarry going indoors is followed to that building only
-        // where the pursuer could have seen it go in, within the distance at which it would still
-        // be tracking it outdoors. The pinned engine sends it to the building from any distance
-        // (the exact hiding place, learned with no cue); here a distant one walks to where it last
-        // saw its quarry, as when it loses one outdoors.
-        let inside = alive && s.H.b.data[hh] >= 0 && d < lose;
-        let tr = outside && d < lose;
-        if tr {
-            track.push((z, hh));
-        }
-        if inside {
-            ins.push((z, hh));
-        }
-        if !tr && !inside {
-            gone.push(z);
-        }
-    }
-    for (z, hh) in track {
-        s.Z.fed_t.data[z] = tick;
-        s.Z.tx.data[z] = s.H.x.data[hh];
-        s.Z.ty.data[z] = s.H.y.data[hh];
-    }
-    for (z, hh) in ins {
-        let b = s.H.b.data[hh];
-        s.Z.tb.data[z] = b;
-        s.Z.tx.data[z] = s.world.b.x.data[b as usize];
-        s.Z.ty.data[z] = s.world.b.y.data[b as usize];
-        s.Z.state.data[z] = Z_SEEK;
-        s.Z.interest.data[z] = 0.6;
-        s.Z.th.data[z] = -1;
-    }
-    for z in gone {
-        s.Z.state.data[z] = Z_SEEK;
-        s.Z.th.data[z] = -1;
-        s.Z.tb.data[z] = -1;
-        s.Z.interest.data[z] = 0.3;
-    }
-}
-
 /// The movement part of `zombies.step`: seekers and pursuers walk to their target; arrivals
 /// press on the building (at its walls) or stand idle; drifters drift.
-fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize]) -> Result<()> {
-    let dt = r.snap.sim.dt_s;
+///
+/// They walk from second `from` on, or from when each sets off, to the end of the tick.
+fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], from: f64) -> Result<()> {
+    let end = mind::now_s(r) + r.snap.sim.dt_s;
     let mv: Vec<usize> = io
         .iter()
         .copied()
         .filter(|&z| {
             let s = r.snap.sim.Z.state.data[z];
-            s == Z_SEEK || s == Z_PURSUE
+            (s == Z_SEEK || s == Z_PURSUE) && mind::off(r, z) < end
         })
         .collect();
     if !mv.is_empty() {
@@ -711,7 +656,7 @@ fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize]) -> Result<()
         for (k, &z) in mv.iter().enumerate() {
             let zz = &r.snap.sim.Z;
             let base = if zz.state.data[z] == Z_PURSUE { c.pursue } else { c.shamble };
-            let spd = base * dt * gait(r, c, z) * pc[k];
+            let spd = base * (end - mind::off(r, z).max(from)) * gait(r, c, z) * pc[k];
             let dx = zz.tx.data[z] - zz.x.data[z];
             let dy = zz.ty.data[z] - zz.y.data[z];
             let d = dx.hypot(dy) + 1e-6f32;
@@ -725,11 +670,15 @@ fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize]) -> Result<()
             zz.hy.data[z] = uy;
         }
         move_and_drown(r, c, &mv, &nx, &ny);
+        r.moved.extend(&mv);
         let arrived: Vec<usize> = mv
             .iter()
             .enumerate()
             .filter(|&(k, &z)| {
-                left[k] <= c.arrive && r.snap.sim.Z.alive.data[z] && r.snap.sim.Z.state.data[z] == Z_SEEK
+                let zz = &r.snap.sim.Z;
+                // (at a house it is there once it is at its wall; in the open it goes all the way)
+                let near = if zz.tb.data[z] >= 0 { c.arrive } else { c.arrive.min(AT_IT) };
+                left[k] <= near && zz.alive.data[z] && zz.state.data[z] == Z_SEEK
             })
             .map(|(_, &z)| z)
             .collect();
@@ -759,7 +708,9 @@ fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize]) -> Result<()
             }
             let idl: Vec<usize> = arrived.iter().zip(&press).filter(|p| !*p.1).map(|p| *p.0).collect();
             for &z in &idl {
-                r.snap.sim.Z.state.data[z] = Z_IDLE;
+                if !mind::arrives(r, g, z)? {
+                    r.snap.sim.Z.state.data[z] = Z_IDLE;
+                }
             }
             if !idl.is_empty() && r.snap.sim.walls.on {
                 let xs: Vec<f64> = idl.iter().map(|&z| f64::from(r.snap.sim.Z.x.data[z])).collect();
@@ -772,6 +723,17 @@ fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize]) -> Result<()
             }
         }
     }
+    Ok(())
+}
+
+/// Those that turn to a noise in the very tick, from second `from` on.
+pub(super) fn walk_on(r: &mut Run, c: &ZCfg, g: &mut Generator, zs: &[usize], from: f64) -> Result<()> {
+    movement(r, c, g, zs, from)
+}
+
+/// The rest of the movement: drifters drift.
+fn drifting(r: &mut Run, c: &ZCfg, io: &[usize]) {
+    let dt = r.snap.sim.dt_s;
     let dr: Vec<usize> = io.iter().copied().filter(|&z| r.snap.sim.Z.state.data[z] == Z_DRIFT).collect();
     if !dr.is_empty() {
         let pc = pace(r, c, &dr);
@@ -787,8 +749,8 @@ fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize]) -> Result<()
         for &z in &dr {
             r.snap.sim.Z.drift_ticks.data[z] = r.snap.sim.Z.drift_ticks.data[z].wrapping_add(1);
         }
+        r.moved.extend(&dr);
     }
-    Ok(())
 }
 
 /// `box3_at`: each cell's 3x3 sum, clipped at the edge, in the engine's order (dy outer, dx inner).
@@ -827,7 +789,9 @@ fn flock(r: &mut Run, c: &ZCfg, g: &mut Generator) -> Result<()> {
     let ncell = (nx * ny) as usize;
     let st: Vec<i8> = io.iter().map(|&z| s.Z.state.data[z]).collect();
     let cells: Vec<usize> = io.iter().map(|&z| field::cell_of_f32(&s.sound, s.Z.x.data[z], s.Z.y.data[z])).collect();
-    let movers: Vec<bool> = st.iter().map(|&x| x == Z_SEEK || x == Z_DRIFT || x == Z_PURSUE).collect();
+    // (one that only looks about leads nobody anywhere)
+    let goes = |k: usize| matches!(st[k], Z_SEEK | Z_DRIFT | Z_PURSUE) && !mind::looks_about(r, io[k]);
+    let movers: Vec<bool> = (0..m).map(goes).collect();
     let mut cnt = vec![0f32; ncell];
     let mut cmv = vec![0f32; ncell];
     let mut shx = vec![0f64; ncell];
@@ -1110,6 +1074,15 @@ fn inside(r: &mut Run, c: &ZCfg, g: &mut Generator) -> Result<()> {
     if !empty.is_empty() {
         let e2: Vec<usize> =
             empty.iter().copied().filter(|&z| r.snap.sim.b_open.data[r.snap.sim.Z.b.data[z] as usize]).collect();
+        // whoever has just fled the house is gone after
+        for &z in &e2 {
+            let Some(p) = mind::fled(r, z) else { continue };
+            r.snap.sim.Z.b.data[z] = -1;
+            r.snap.sim.Z.floor.data[z] = 0;
+            mind::after(r, z, p);
+            r.snap.sim.Z.state.data[z] = Z_PURSUE;
+        }
+        let e2: Vec<usize> = e2.into_iter().filter(|&z| r.snap.sim.Z.b.data[z] >= 0).collect();
         if !e2.is_empty() {
             let smp: Vec<_> =
                 e2.iter().map(|&z| sample(&r.snap.sim.sound, r.snap.sim.Z.x.data[z], r.snap.sim.Z.y.data[z])).collect();

@@ -26,6 +26,7 @@ mod evacuation;
 pub mod field;
 mod gunfight;
 mod hordes;
+mod mind;
 mod moans;
 mod mood;
 mod needs;
@@ -159,6 +160,13 @@ pub struct Run {
     pub(crate) hush_leaders: bool,
     /// the fights of the tick, blow by blow, for whoever draws them; not state
     pub(crate) book: blows::Book,
+    /// the undead that walked in this tick's undead stage, and those that turned to its shots, with
+    /// the share of the tick gone by when they set off; not state
+    pub(crate) moved: std::collections::HashSet<usize>,
+    pub(crate) startled: Vec<(u32, f32)>,
+    /// the undead that have fought in this tick: with how many, one after the other, and whom they last
+    /// got hold of; not state
+    pub(crate) fought: HashMap<usize, (u8, Option<usize>)>,
     /// where each person's row is in `social.trust.rows`, and each pair's in `social._drops`
     /// (indexes, not state: both are only ever appended to)
     pub(crate) trust_ix: HashMap<i64, usize>,
@@ -273,6 +281,9 @@ impl Run {
             departed_from: HashMap::new(),
             hush_leaders: false,
             book: blows::Book::default(),
+            moved: Default::default(),
+            startled: vec![],
+            fought: Default::default(),
             trust_ix: HashMap::new(),
             drops_ix: HashMap::new(),
             layouts: HashMap::new(),
@@ -302,6 +313,12 @@ impl Run {
 
     pub fn sim(&self) -> &Sim {
         &self.snap.sim
+    }
+
+    /// The undead that stood still when a noise of the last tick's fights turned them within the tick, and
+    /// the share of it at which each set off.
+    pub fn startled(&self) -> &[(u32, f32)] {
+        &self.startled
     }
 
     /// Between two ticks: the only time a run can be saved.

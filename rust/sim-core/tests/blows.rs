@@ -38,14 +38,19 @@ fn told(c: &Clash, line: &Value) {
             .filter(|b| b.deed == Deed::Lunge && b.at == id && b.came != Came::Nothing)
             .map(|b| b.came)
             .collect();
+        // (somebody can be wounded more than once: the line says the worst of it, and nobody is hurt once
+        // they are dead)
+        let dead = hurt.iter().position(|&c| c == Came::Killed);
+        assert!(dead.is_none_or(|k| k + 1 == hurt.len()), "hurt after they died, {id}: {hurt:?}");
+        let worst = [Came::Killed, Came::Bitten, Came::Scratched, Came::Torn].into_iter().find(|c| hurt.contains(c));
         let how = match p[5].as_str() {
-            Some("killed") => vec![Came::Killed],
-            Some("bitten") => vec![Came::Bitten],
-            Some("scratched") => vec![Came::Scratched],
-            Some("torn") => vec![Came::Torn],
-            _ => vec![],
+            Some("killed") => Some(Came::Killed),
+            Some("bitten") => Some(Came::Bitten),
+            Some("scratched") => Some(Came::Scratched),
+            Some("torn") => Some(Came::Torn),
+            _ => None,
         };
-        assert_eq!(hurt, how, "what became of {id}: {line}");
+        assert_eq!(worst, how, "what became of {id}: {line}");
     }
     for z in line["z"].as_array().unwrap() {
         let id = number(&z[0]) as u32;

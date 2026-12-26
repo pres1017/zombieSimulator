@@ -130,7 +130,8 @@ fn watched() -> &'static Watched {
     W.get_or_init(|| {
         let d = Dir::new("watched");
         let (snap, native) = county();
-        let who = (9..snap.sim.H.n as usize).find(|&p| snap.sim.H.age.data[p] > 25).unwrap() as i32;
+        // (someone grown who gets about in this run)
+        let who = (13..snap.sim.H.n as usize).find(|&p| snap.sim.H.age.data[p] > 25).unwrap() as i32;
         let (mut store, mut run) = Store::create(&d.0.join("run"), snap, native).unwrap();
         store.policy = Policy { every: 50, ..Policy::default() };
         let circle = Area { x: 3000.0, y: 3000.0, r: 900.0 };

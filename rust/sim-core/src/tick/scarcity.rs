@@ -411,7 +411,7 @@ fn go(r: &mut Run, w: &mut World, g: &mut Generator, lead: usize, people: &[usiz
         if at(r, m, b) && r.snap.sim.H.mobile.data[m] {
             super::walk::left_outside(r, g, m, b as i32)?;
             if m != lead && r.snap.sim.H.alive.data[lead] {
-                decide::lead(r, lead, m);
+                decide::lead(r, w, lead, m);
             }
         }
         r.snap.sim.H.decide_now.data[m] = true;

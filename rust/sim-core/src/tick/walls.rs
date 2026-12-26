@@ -11,6 +11,8 @@ use crate::rng::Generator;
 use crate::state::codec::Nd;
 
 const M_WALK: i8 = 1;
+/// No farther than this from the middle of a building to its corner is looked for when one looks past it, m.
+const FAR_CORNER: f64 = 40.0;
 
 struct Foot<'a> {
     cx: &'a [f64],
@@ -31,7 +33,7 @@ impl Foot<'_> {
     }
 }
 
-fn ensure_tree(r: &mut Run) {
+pub(super) fn ensure_tree(r: &mut Run) {
     let w = &r.snap.sim.walls;
     let n = w.cx.as_ref().map_or(0, |a| a.data.len());
     if r.walls_tree.as_ref().is_some_and(|t| t.len() == n) {
@@ -92,6 +94,36 @@ pub(super) fn push_out(r: &mut Run, xs: &[f64], ys: &[f64], skip: Option<&[i32]>
         }
     }
     (x, y, moved)
+}
+
+/// Whether a building stands between two places outdoors ([`ensure_tree`] first). One that either of them
+/// is at, or in, by its outline does not count.
+pub(super) fn between(r: &Run, p: [f64; 2], q: [f64; 2]) -> bool {
+    let Some(tree) = r.walls_tree.as_ref().filter(|_| r.snap.sim.walls.on) else { return false };
+    let (ft, half) = (foot(r), 0.5 * (q[0] - p[0]).hypot(q[1] - p[1]));
+    let mid = [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])];
+    let near = tree.query(mid, 8, half + r.snap.sim.walls.rmax.unwrap_or(0.0).min(FAR_CORNER));
+    near.iter().filter(|n| n.0.is_finite()).any(|&(_, b)| {
+        let ((u0, v0), (u1, v1)) = (ft.local(p[0], p[1], b), ft.local(q[0], q[1], b));
+        let at = |u: f64, v: f64| u.abs() <= ft.hw[b] && v.abs() <= ft.hd[b];
+        if at(u0, v0) || at(u1, v1) {
+            return false;
+        }
+        // the part of the line that is within its walls, one way and the other
+        let (mut from, mut to) = (0.0f64, 1.0f64);
+        for (a, d, w) in [(u0, u1 - u0, ft.hw[b]), (v0, v1 - v0, ft.hd[b])] {
+            if d.abs() < 1e-9 {
+                if a.abs() > w {
+                    return false;
+                }
+                continue;
+            }
+            let (s, t) = ((-w - a) / d, (w - a) / d);
+            from = from.max(s.min(t));
+            to = to.min(s.max(t));
+        }
+        from < to
+    })
 }
 
 fn sign(v: f64) -> f64 {

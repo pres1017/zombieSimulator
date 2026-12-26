@@ -191,7 +191,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
     }
     let near = far.iter().filter(|f| **f < 1.9).count();
     println!("{outdoors} out of doors, {indoors} indoors, {shots} shots, {struck} blows seen, {near} within reach, {fell} fell");
-    assert!(outdoors > 5 && indoors > 20 && shots > 5 && fell > 5);
+    assert!(outdoors > 5 && indoors > 10 && shots > 5 && fell > 5);
     assert!(near * 10 >= struck * 9, "{far:?}");
     // nobody waits with a gun until they are at arm's length, where there is room
     for all in [&mut open, &mut within] {

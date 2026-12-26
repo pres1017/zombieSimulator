@@ -218,6 +218,12 @@ struct Reel {
     falls: f32,
 }
 
+/// The undead turn within the tick to a noise from no farther off than this, m (`tick::mind`).
+const HEARD: f32 = 300.0;
+
+/// Whoever is this far from where they fought when the tick ends has gone off since, m.
+const AWAY: f32 = 40.0;
+
 /// Fights that somebody takes part in one after the other.
 struct Bout {
     /// The fights, when each begins and how long it takes, s when nobody is in a hurry.
@@ -311,20 +317,25 @@ const SAME: (f32, f32) = (f32::MIN, 1.0);
 impl Bout {
     fn new(clashes: &[Clash], own: &[usize], lasts: f32) -> Bout {
         let lay = |brief: bool| {
-            // whoever was in one before has to be done with it; what comes from windows is all at once
+            // whoever was in one before has to be done with it; what comes from windows is all at once, but
+            // for those who were fought hand to hand before
             let mut free: HashMap<Who, f32> = HashMap::new();
+            let mut by_hand: HashMap<Who, f32> = HashMap::new();
             let mut end: f32 = 0.0;
             let mut out = vec![];
             for &k in own {
                 let c = &clashes[k];
-                let t =
-                    if from_window(c) { 0.0 } else { all(c).filter_map(|w| free.get(&w)).copied().fold(0.0, f32::max) };
+                let before = if from_window(c) { &by_hand } else { &free };
+                let t = all(c).filter_map(|w| before.get(&w)).copied().fold(0.0, f32::max);
                 let l = long(c, brief);
                 out.push((k, t, l));
                 if l > 0.0 {
                     all(c).for_each(|w| {
                         let f = free.entry(w).or_default();
                         *f = f.max(t + l);
+                        if !from_window(c) {
+                            by_hand.insert(w, *f);
+                        }
                     });
                     end = end.max(t + l);
                 }
@@ -497,6 +508,28 @@ impl Fights {
         Some(beat.came + to * beat.lasts)
     }
 
+    /// The share of the tick at which the first shot falls that one at `at` can hear, or, with none, the first
+    /// fight there begins.
+    pub fn noise(&self, now: &Snap, at: P) -> Option<f32> {
+        let f = &now.people;
+        let mut first: Option<(bool, f32)> = None;
+        for b in self.bouts.iter().filter(|_| self.during.is_some()) {
+            for (k, from, _) in &b.clashes {
+                let c = &self.clashes[*k];
+                let Some(p) = c.people.first().map(|p| p.id as usize).filter(|&p| p < f.x.len()) else { continue };
+                if dist((f.x[p], f.y[p]), at) > HEARD {
+                    continue;
+                }
+                let quiet = !c.blows.iter().any(|b| b.deed == Deed::Shot);
+                let share = b.span.0 + (b.span.1 - b.span.0) * from / b.long;
+                if first.is_none_or(|o| (quiet, share) < o) {
+                    first = Some((quiet, share));
+                }
+            }
+        }
+        first.map(|f| f.1)
+    }
+
     /// Works out the fights that begin. `near`: whether one is in view or soon will be; `spot`: where somebody stands, if they are to be seen at all;
     /// `free`: whether one can step from a place to another.
     pub fn begin(
@@ -544,7 +577,7 @@ impl Fights {
             let mut later = 0.0;
             for (k, from, lasts) in &mut b.clashes {
                 let c = &clashes[*k];
-                if !from_window(c) {
+                if !from_window(c) || *from > 0.0 {
                     *from += later;
                 }
                 let end = r.lay(c, *from, b.brief, &mut at, ground).max(*from + *lasts);
@@ -1154,8 +1187,11 @@ fn while_they_fight(now: &Snap, prev: &Snap, clashes: &[Clash]) -> Snap {
             let (f, was) = if undead { (&mut s.undead, &prev.undead) } else { (&mut s.people, &prev.people) };
             for p in all {
                 let k = p.id as usize;
-                // (in a car they stay in it)
-                if k >= f.x.len() || f.at[k] < -1 || !done.insert((undead, p.id)) {
+                // (in a car they stay in it, but not in one that has taken them away from the fight since)
+                if k >= f.x.len() || f.at[k] < -1 && dist((f.x[k], f.y[k]), (p.x, p.y)) < AWAY {
+                    continue;
+                }
+                if !done.insert((undead, p.id)) {
                     continue;
                 }
                 let gone = state::DEAD | state::GONE;

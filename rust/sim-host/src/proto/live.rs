@@ -1279,6 +1279,13 @@ impl Live {
             };
             let with = lead.filter(|l| dist(l.0, from) < 25.0 && dist(l.1, spot) < 25.0);
             let (mut t0, mut t1) = plan(track.long(), pace, b, new);
+            if let Some(k) = now.startled.binary_search_by_key(&id, |z| z.0).ok().filter(|_| undead && !new) {
+                // (it hears the shot first, and turns after a moment of its own)
+                let own = now.startled[k].1;
+                let heard = self.fights.noise(now, from).unwrap_or(0.0).min(0.7);
+                let t = b.came + b.lasts * (heard + 0.03 + 0.5 * own * (1.0 - heard));
+                (t0, t1) = (t.max(t0), t.max(t0) + (t1 - t0));
+            }
             if let Some(l) = with {
                 let d = 0.12 * (l.3 - l.2).min(4.0);
                 (t0, t1) = (l.2 + d * dice(id, 93), l.3 + d * dice(id, 94));

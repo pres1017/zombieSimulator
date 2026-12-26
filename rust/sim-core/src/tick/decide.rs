@@ -2865,19 +2865,24 @@ fn set_out(r: &mut Run, i: usize, party: &[usize], dest_b: i32, tx: f64, ty: f64
     }
 }
 
-/// `f` goes where `leader` goes from now on; a leader who was following `f`, straight or through
-/// others, no longer does.
-pub(super) fn lead(r: &mut Run, leader: usize, f: usize) {
+/// `f` goes where `leader` goes from now on, and whoever followed `f` with them; a leader who was following
+/// `f`, straight or through others, no longer does. (Everyone on the way together follows the same one.)
+pub(super) fn lead(r: &mut Run, w: &mut World, leader: usize, f: usize) {
+    let theirs = towed_by(r, w, f);
     let tow = &mut r.snap.sim.actions.tow.data;
     // (nobody is led in a circle, so the way up from the leader ends)
-    let mut q = leader;
-    while q != f && tow[q] >= 0 {
-        q = tow[q] as usize;
+    let mut top = leader;
+    while top != f && tow[top] >= 0 {
+        top = tow[top] as usize;
     }
-    if q == f {
+    if top == f {
         tow[leader] = -1;
+        top = leader;
     }
-    tow[f] = leader as i32;
+    for q in std::iter::once(f).chain(theirs).filter(|&q| q != top) {
+        tow[q] = top as i32;
+        w.towed.entry(top).or_default().push(q);
+    }
 }
 
 /// `Sim.nearest_shelter`
@@ -3212,8 +3217,7 @@ fn catch_up(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tal
     match whereabouts(r, w, i) {
         Some(Whereabouts::Beside(l)) => {
             let led = r.snap.sim.actions.tow.data[l] >= 0;
-            lead(r, l, i);
-            w.towed.entry(l).or_default().push(i);
+            lead(r, w, l, i);
             let s = &mut r.snap.sim;
             s.H.moving.data[i] = true;
             s.H.path.0.retain(|(k, _)| *k != i as i64);
@@ -4194,7 +4198,7 @@ fn abandon(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tall
             h.group.data[f] >= 0 && h.group.data[f] == h.group.data[i]
         };
         if same {
-            lead(r, i, f);
+            lead(r, w, i, f);
         } else {
             r.snap.sim.H.decide_now.data[f] = true;
         }
@@ -4203,7 +4207,7 @@ fn abandon(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tall
     if dest >= 0 {
         walk_to(r, i, dest)?;
         for &f in &followers {
-            if r.snap.sim.actions.tow.data[f] == i as i32 {
+            if r.snap.sim.actions.tow.data[f] >= 0 {
                 r.snap.sim.H.mode.data[f] = M_WALK;
                 r.snap.sim.H.moving.data[f] = true;
             }

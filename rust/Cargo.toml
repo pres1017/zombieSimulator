@@ -28,3 +28,11 @@ debug = "line-tables-only"   # profiles name the line; costs no speed
 inherits = "release"
 codegen-units = 16
 lto = "off"
+
+# For trying things out: quick to build again, and still fast enough to play a run.
+[profile.try]
+inherits = "quick"
+opt-level = 2
+codegen-units = 64
+incremental = true
+debug = false

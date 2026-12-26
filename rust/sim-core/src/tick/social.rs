@@ -363,7 +363,8 @@ fn strays(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) 
             h.dest_x.data[c] = h.dest_x.data[p];
             h.dest_y.data[c] = h.dest_y.data[p];
         }
-        decide::lead(r, p, c);
+        let known = world(r, w)?;
+        decide::lead(r, known, p, c);
         let gid = i64::from(r.snap.sim.H.group.data[p]);
         if gid >= 0 && gid != i64::from(r.snap.sim.H.group.data[c]) {
             let w = world(r, w)?;
