@@ -390,7 +390,14 @@ fn an_undead_nobody_has_noticed_keeps_away_in_a_hall() {
         let z = all.iter().find(|x| x.0 == Kind::Undead).expect("it is there").1;
         let people: Vec<f32> = all.iter().filter(|x| x.0 == Kind::Person).map(|x| dist(x.1, z)).collect();
         assert_eq!(people.len(), 12);
-        let nearest = people.iter().copied().fold(f32::MAX, f32::min);
-        assert!(if noticed { nearest < 2.5 } else { nearest > 6.0 }, "act {act}: {nearest} m, {people:?}");
+        let nearest = |z: (f32, f32)| {
+            let people = all.iter().filter(|x| x.0 == Kind::Person);
+            people.map(|x| dist(x.1, z)).fold(f32::MAX, f32::min)
+        };
+        // (nowhere in there is one farther from all of them)
+        let spots = plan.storeys[0].rooms[hall].spots.iter().map(|q| plan.lot.outward(*q));
+        let most = spots.map(nearest).fold(0.0, f32::max);
+        let near = nearest(z);
+        assert!(if noticed { near < 2.5 } else { near > 4.0 && near > most - 0.1 }, "act {act}: {near} of {most} m");
     }
 }

@@ -90,8 +90,9 @@ func _followed() -> void:
 	await frames(20)
 	var at_rest := [main._told, main._share, main.sim.stage_place(0, found)]
 	await frames(20)
+	var still := [main._told, main._share, main.sim.stage_place(0, found)]
 	hold("stopped in the middle of a step, it stays there", main.sim.tick() - tick <= 1 and main._share < 1.0
-			and at_rest == [main._told, main._share, main.sim.stage_place(0, found)], at_rest)
+			and at_rest == still, [at_rest, still, main.sim.tick() - tick])
 	hold("with what is still to come held back", main._news.all(func(n: Dictionary) -> bool: return n.seen > main.seen_tick()))
 	main.set_playing(true)
 	await until(func() -> bool: return main._share >= 1.0 or main.sim.tick() > tick + 1, 10.0)

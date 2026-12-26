@@ -20,6 +20,7 @@ use sim_core::tick::blows::{Arm, Blow, Came, Clash, Deed, How};
 
 use super::gait::{dist, mix, turn, Beat, Mover, P};
 use super::mesh::dice;
+use super::walls::Walls;
 use crate::snap::Snap;
 
 /// Up to this share of a tick they fight; then what came of it is there.
@@ -43,6 +44,8 @@ const OFF: [f32; 4] = [4.4, 3.4, 2.5, 1.7];
 /// How near they get between one lunge and the next, m, and how long the last rush takes, s.
 const NEARER: f32 = 2.5;
 const RUSH: f32 = 0.75;
+/// No faster than this to where they have to be, m/s.
+const HURRY: f32 = 60.0;
 /// A step back of whoever has kept one off, and how far they give way in all, m.
 const BACK: f32 = 1.0;
 const GIVES: f32 = 4.0;
@@ -583,7 +586,8 @@ impl Fights {
     }
 
     /// Moves one of those who fight, and settles what they are seen to do.
-    pub fn go(&mut self, m: &mut Mover, who: Who, crawler: bool, corpse: f32, beat: Beat, dt: f32) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn go(&mut self, m: &mut Mover, who: Who, crawler: bool, corpse: f32, beat: Beat, dt: f32, walls: Walls) {
         let was = self.shown.remove(&who);
         let Some(&k) = self.of.get(&who).filter(|_| !self.over) else { return };
         let b = &self.bouts[k];
@@ -597,12 +601,14 @@ impl Fights {
             m.at = self.at.get(&who).copied().unwrap_or(m.at);
         }
         let mut walks = 0.0;
-        if let Some(g) = p.goals.iter().rev().find(|g| g.from <= t && !down) {
+        let goal = p.goals.iter().rev().find(|g| g.from <= t && !down);
+        // (who is still on the way out of the house, or in, goes on with that first)
+        let goal = goal.filter(|g| m.trip.is_none() || walls.same_side(m.at, g.at));
+        if let Some(g) = goal {
             m.trip = None;
             let share = if t >= g.to { 1.0 } else { (by / (g.to - t + by).max(1e-3)).clamp(0.0, 1.0) };
-            // (in a hurry, but not from one place to another)
-            let share = share.min(900.0 * dt / dist(m.at, g.at).max(1e-3));
-            let to = mix(m.at, g.at, share);
+            // (in a hurry, but not from one place to another, nor through a wall)
+            let to = walls.toward(m.at, g.at, share, HURRY * by);
             walks = dist(m.at, to);
             m.at = to;
             m.walked += walks;
@@ -896,6 +902,11 @@ impl Reel {
             if let Some(q) = places.iter().min_by_key(|q| ground.crowded(to, **q, &others)) {
                 best = *q;
             }
+            if places.is_empty() && !free(to, best) {
+                // (no room but close to them, on their side of the wall)
+                let near = TURNS.iter().map(|a| (to.0 + 0.6 * r * (base + a).cos(), to.1 + 0.6 * r * (base + a).sin()));
+                best = near.into_iter().find(|q| free(to, *q)).unwrap_or(to);
+            }
             *n += 1;
             stands.insert(z, (p, best));
             let way = (ground.way)(spot, best);
@@ -1049,14 +1060,14 @@ impl Reel {
                     continue;
                 }
                 let rush = if far > 1.6 { RUSH } else { 0.3 };
-                self.goal((true, z), s - rush, s, off(near - 0.45));
+                self.goal((true, z), s - rush, s, by(own, dir, near - 0.45, free));
                 self.act((true, z), s - rush, s + 0.1, Doing::Lunge, Some((false, p)));
                 if b.came == Came::Nothing {
                     // (it did not get hold of them: they keep it off, and give way if they have a gun)
                     let arm = gun(p).filter(|_| near < 1.5);
                     self.act((false, p), s - 0.2, s + 0.3, Doing::Shove(arm.unwrap_or(Arm::Hands)), Some((true, z)));
                     let to = off(near + if arm.is_some() { 0.9 } else { 0.2 });
-                    let to = if free(own, to) { to } else { off(near + 0.2) };
+                    let to = if free(own, to) { to } else { by(own, dir, near + 0.2, free) };
                     self.act((true, z), s + 0.1, s + 0.4, Doing::Jolt, Some((false, p)));
                     self.goal((true, z), s + 0.1, s + 0.5, to);
                     stands.insert(z, (p, to));
@@ -1111,6 +1122,13 @@ impl Reel {
         }
         next + 0.5
     }
+}
+
+/// So far from somebody in a direction, or beside it if there is a wall.
+fn by(own: P, dir: P, far: f32, free: &dyn Fn(P, P) -> bool) -> P {
+    let base = dir.1.atan2(dir.0);
+    let all = TURNS.iter().map(|a| (own.0 + far * (base + a).cos(), own.1 + far * (base + a).sin()));
+    all.into_iter().find(|q| free(own, *q)).unwrap_or(own)
 }
 
 /// Where somebody has to go to strike at what is at `z`; none if they are near enough, or cannot get there.

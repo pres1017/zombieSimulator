@@ -27,6 +27,7 @@ use super::models;
 use super::parking::Grounds;
 use super::plan::Plan;
 use super::scars::{Scars, BURNT};
+use super::walls::Walls;
 use crate::map::{class, Class, Map};
 use crate::scene::Kind;
 use crate::snap::{crawls, shown, Snap, DARK};
@@ -830,10 +831,16 @@ impl Live {
             if e.ppm < super::scars::SHOWN_FROM {
                 self.losses(&now, e);
             }
-            self.fight(&now, e);
+            // (after they have all been told where they are now)
+            if !fresh {
+                self.fight(&now, e);
+            }
             self.draw_figures(Kind::Undead, &now, &prev, e, dt);
             self.draw_figures(Kind::Person, &now, &prev, e, dt);
             self.draw_inside(&now, &prev, fresh, e, dt);
+            if fresh {
+                self.fight(&now, e);
+            }
             self.stains(&now, upto);
             self.flash(e);
         }
@@ -1322,6 +1329,9 @@ impl Live {
         let mut lost = vec![];
         let shots = if close { self.shots() } else { vec![] };
         let carries = if undead { HARKS } else { LOOKS };
+        let land = self.land.clone();
+        let open = self.inside.plan.clone();
+        let walls = Walls { land: &land, open: open.as_deref().map(|o| (o, self.inside.floor)) };
         for m in &mut crowd.all {
             let trip = m.trip.is_some();
             if !m.go(e.time, dt) {
@@ -1330,7 +1340,7 @@ impl Live {
             }
             let k = m.id as usize;
             let corpse = dice(Live::who(now, undead, m.id), 44) * TAU;
-            self.fights.go(m, (undead, m.id), undead && crawls(f.s[k]), corpse, b, dt);
+            self.fights.go(m, (undead, m.id), undead && crawls(f.s[k]), corpse, b, dt, walls);
             // (those who chase somebody hear nothing else, and those at a wall stay there: so the engine has it)
             let looks = if undead { matches!(f.act[k], 0 | 1 | 3) } else { !m.moving };
             if !shots.is_empty() && looks && !self.fights.busy((undead, m.id)) {
@@ -1423,12 +1433,14 @@ impl Live {
         inside.frame(now, prev, fresh, self.beat, dt, &coming, &taken);
         let within = |p: P| inside.plan.as_ref().is_some_and(|o| o.lot.holds(p.0, p.1, 0.3));
         let shots: Vec<_> = self.shots().into_iter().filter(|s| within(s.0)).collect();
+        let (land, open) = (self.land.clone(), inside.plan.clone());
+        let walls = Walls { land: &land, open: open.as_deref().map(|o| (o, inside.floor)) };
         for g in &mut inside.guests {
             let undead = g.kind == Kind::Undead;
             let lies = undead && crawls(now.undead.s[g.m.id as usize]);
             let corpse = dice(g.m.id, 44) * TAU;
             let who = (undead, g.m.id);
-            self.fights.go(&mut g.m, who, lies, corpse, self.beat, dt);
+            self.fights.go(&mut g.m, who, lies, corpse, self.beat, dt, walls);
             if !undead && g.how == How::Up && !self.fights.busy(who) {
                 hark(&mut g.m, &shots, LOOKS, dt);
             }
@@ -1492,35 +1504,28 @@ impl Live {
     fn fight(&mut self, now: &Snap, e: Eye) {
         let mut fights = std::mem::take(&mut self.fights);
         let open = self.inside.plan.clone();
-        let here = |p: P| open.as_ref().filter(|o| o.lot.holds(p.0, p.1, 0.3));
+        let walls = Walls { land: &self.land, open: open.as_deref().map(|o| (o, self.inside.floor)) };
         let spot = |(undead, id): (bool, u32)| {
             let f = if undead { &now.undead } else { &now.people };
             let (k, kind) = (id as usize, if undead { Kind::Undead } else { Kind::Person });
-            if let Some(g) = self.inside.guests.iter().find(|g| g.kind == kind && g.m.id == id) {
-                return Some(ends(&g.m));
-            }
             let (x, y) = (*f.x.get(k)?, f.y[k]);
+            // (whoever fights outside is not where they were in the house a moment ago)
+            if self.inside.building().is_some_and(|b| f.at[k] == b as i32) {
+                let g = self.inside.guests.iter().find(|g| g.kind == kind && g.m.id == id && !g.leaves);
+                return g.map(|g| ends(&g.m));
+            }
             if f.at[k] < -1 {
                 return self.berths[1].get((-2 - f.at[k]) as usize).map(|b| b.at);
             }
             if f.at[k] != -1 {
                 return None;
             }
+            // (nor where they were going before that)
             let on = if undead { self.undead.get(id) } else { self.people.get(id) };
+            let on = on.filter(|m| m.aim == Some((x, y, -1)));
             Some(on.map_or_else(|| self.stand(x, y, Live::who(now, undead, id), 11, 6.0).0, ends))
         };
-        let free = |a: P, b: P| match here(a) {
-            Some(o) => {
-                let s = &o.storeys[self.inside.floor];
-                let (p, q) = (o.lot.inward(a.0, a.1), o.lot.inward(b.0, b.1));
-                s.walkable(&o.lot, q) && s.room_at(p) == s.room_at(q)
-            }
-            None => {
-                let mut hit = vec![];
-                self.land.between(a, b, 0.3, &mut hit);
-                hit.is_empty()
-            }
-        };
+        let (free, way) = (|a: P, b: P| walls.free(a, b), |a: P, b: P| walls.way(a, b));
         let near = |(undead, id): (bool, u32)| {
             let f = if undead { &now.undead } else { &now.people };
             if f.at.get(id as usize).is_some_and(|a| *a < -1) {
@@ -1529,17 +1534,9 @@ impl Live {
                 1.0
             }
         };
-        let way = |a: P, b: P| match here(a) {
-            Some(o) => {
-                let (p, q) = (o.lot.inward(a.0, a.1), o.lot.inward(b.0, b.1));
-                let s = &o.storeys[self.inside.floor];
-                s.way(&o.lot, p, q).into_iter().map(|p| o.lot.outward(p)).collect()
-            }
-            None => clear_of_walls(&self.land, &[a, b], 0.35),
-        };
         let window = |own: P, to: P, taken: &[P]| {
-            let o = here(own)?;
-            let s = &o.storeys[self.inside.floor];
+            let (o, floor) = walls.within(own)?;
+            let s = &o.storeys[floor];
             s.window(&o.lot, o.lot.inward(own.0, own.1), o.lot.inward(to.0, to.1), &|q| {
                 let q = o.lot.outward(q);
                 taken.iter().all(|t| dist(*t, q) > 0.5)

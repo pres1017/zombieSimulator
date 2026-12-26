@@ -53,7 +53,7 @@ pub struct Guest {
     pub how: How,
     spot: P,
     /// Goes out of this floor by the stairs.
-    leaves: bool,
+    pub(super) leaves: bool,
 }
 
 /// Somebody to be drawn.

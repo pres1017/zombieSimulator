@@ -46,16 +46,22 @@ struct Seen {
     live: Live,
     time: f32,
     e: Eye,
+    fps: f32,
 }
 
 impl Seen {
     fn new(map: &Arc<Map>, land: &Arc<Land>, w: &[Arc<Snap>], c: &Clash, lasts: f32) -> Seen {
+        Seen::with(map, land, w, c, lasts, (c.b >= 0).then_some((c.b as u32, c.floor)))
+    }
+
+    /// With some building open.
+    fn with(map: &Arc<Map>, land: &Arc<Land>, w: &[Arc<Snap>], c: &Clash, lasts: f32, open: Option<(u32, i8)>) -> Seen {
         let mut live = Live::new(map.clone(), land.clone());
         let p = c.people[0];
         let e = Eye { lasts, ppm: 16.0, ..eye(p.x, p.y, 4.0, 0.0) };
-        live.inside.open(map, land, (c.b >= 0).then_some((c.b as u32, c.floor)));
+        live.inside.open(map, land, open);
         live.take(w[0].clone());
-        let mut s = Seen { live, time: 0.0, e };
+        let mut s = Seen { live, time: 0.0, e, fps: FPS };
         s.frames(1.0, &mut |_, _| {});
         s.live.take(w[1].clone());
         s
@@ -69,10 +75,10 @@ impl Seen {
 
     /// For so many s; `see` gets how far the tick is.
     fn frames(&mut self, long: f32, see: &mut dyn FnMut(&Live, f32)) {
-        for _ in 0..(long * FPS) as usize {
-            self.time += 1.0 / FPS;
+        for _ in 0..(long * self.fps) as usize {
+            self.time += 1.0 / self.fps;
             self.live.frame(Eye { time: self.time, ..self.e });
-            see(&self.live, (self.time - 1.0 - 1.0 / FPS) / self.e.lasts);
+            see(&self.live, (self.time - 1.0 - 1.0 / self.fps) / self.e.lasts);
         }
     }
 }
@@ -486,4 +492,97 @@ fn watching_fights_changes_nothing() {
     assert_eq!(digest(&mut h), alone);
     let gone = state::DEAD | state::GONE;
     assert!(h.snap().unwrap().people.s.iter().any(|s| s & gone != 0));
+}
+
+/// Where somebody goes through a wall between two frames: that of a building, but for the open one's doors and
+/// windows, or one within the open one, but for its doors.
+fn through(land: &Land, plan: &Plan, floor: usize, a: P, b: P) -> Option<P> {
+    let storey = &plan.storeys[floor];
+    let mut hit = vec![];
+    land.between(a, b, -0.05, &mut hit);
+    // (the ground plans of some that stand close to one another overlap)
+    let both =
+        |k: u32| [a, b].iter().any(|p| land.lots[k as usize].holds(p.0, p.1, 0.0) && plan.lot.holds(p.0, p.1, 1.5));
+    if hit.iter().any(|k| *k != plan.b && !both(*k)) {
+        // (in a hurry one is around a corner from one picture to the next)
+        let within = |p: P| land.house_at(p.0, p.1, -0.05).is_some();
+        return (within(a) != within(b) || !within(a) && dist(a, b) < 0.5).then_some(b);
+    }
+    let (a, b) = (plan.lot.inward(a.0, a.1), plan.lot.inward(b.0, b.1));
+    let (n, slack) = ((dist(a, b) / 0.05) as usize + 1, 0.5 + dist(a, b) / 2.0);
+    let quick = dist(a, b) >= 0.5 && storey.room_at(a) == storey.room_at(b);
+    let outside = [a, b].iter().all(|p| p.0.abs() > plan.lot.w / 2.0 || p.1.abs() > plan.lot.d / 2.0);
+    if outside && dist(a, b) >= 0.5 {
+        return None;
+    }
+    let at = |k: usize| (a.0 + (b.0 - a.0) * k as f32 / n as f32, a.1 + (b.1 - a.1) * k as f32 / n as f32);
+    (1..=n).map(|k| (at(k - 1), at(k))).find_map(|(p, q)| {
+        let held = |p: P| p.0.abs() <= plan.lot.w / 2.0 && p.1.abs() <= plan.lot.d / 2.0;
+        let gap = storey.doors.iter().any(|d| dist(d.at, q) < d.wide / 2.0 + slack);
+        let pane = storey.windows.iter().any(|w| dist(w.at, q) < w.wide / 2.0 + slack);
+        let inner = storey.walls.iter().any(|&(_, _, u, v)| {
+            // (walls run along the house or across it)
+            let upright = (u.0 - v.0).abs() < 1e-3;
+            let turned = |p: P| if upright { p } else { (p.1, p.0) };
+            let (u, v, p, q) = (turned(u), turned(v), turned(p), turned(q));
+            (p.0 - u.0) * (q.0 - u.0) < 0.0 && q.1 > u.1.min(v.1) + 0.1 && q.1 < u.1.max(v.1) - 0.1
+        });
+        (held(p) != held(q) && !gap && !pane || inner && held(p) && held(q) && !gap && !quick).then_some(q)
+    })
+}
+
+#[test]
+fn nobody_who_fights_goes_through_a_wall() {
+    let d = Dir::new("fights-out");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 60);
+    let (mut all, mut n, mut bad, mut steps) = (0, [0, 0], vec![], 0);
+    for w in snaps.windows(2) {
+        for c in w[1].clashes.iter().filter(|c| !c.blows.is_empty()) {
+            // with the building open that they fight in, or were in, or that is near
+            let p = c.people[0];
+            let was = c.people.iter().map(|p| w[0].people.at[p.id as usize]).find(|a| *a >= 0);
+            let near = land.house_at(p.x, p.y, 6.0);
+            let Some(b) = u32::try_from(c.b).ok().or(was.map(|b| b as u32)).or(near) else { continue };
+            // (some of them, and more of those who have just come out)
+            let of = [if was.is_some() { 4 } else { 12 }, 24][usize::from(c.b >= 0)];
+            all += 1;
+            if all % of > 0 {
+                continue;
+            }
+            n[usize::from(c.b >= 0)] += 1;
+            let plan = Plan::new(&map, &land, b);
+            let floor = plan.floor(if c.b >= 0 { c.floor } else { 0 });
+            let lasts = [12.0, 40.0][n[0] % 2];
+            let mut s = Seen::with(&map, &land, w, c, lasts, Some((b, floor as i8)));
+            // (so that nobody is around a corner between two pictures)
+            s.fps = 100.0;
+            let mut last: HashMap<Who, P> = HashMap::new();
+            let mut told = HashSet::new();
+            s.frames(ENDS * lasts - 0.1, &mut |l, share| {
+                // (as they are drawn)
+                let drawn: HashMap<Who, P> = l.seen().map(|(k, id, at)| ((k == Kind::Undead, id), at)).collect();
+                for who in everybody(c).filter(|w| l.fights().busy(*w)) {
+                    let Some(&q) = drawn.get(&who) else { continue };
+                    let Some(p) = last.insert(who, q) else { continue };
+                    // (not on a way of their own that they were on before it)
+                    let kind = if who.0 { Kind::Undead } else { Kind::Person };
+                    if l.trip(kind, who.1).is_some() {
+                        continue;
+                    }
+                    steps += usize::from(p != q);
+                    if let Some(x) = through(&land, &plan, floor, p, q).filter(|_| told.insert(who)) {
+                        let does = l.fights().doing(who);
+                        bad.push(format!(
+                            "tick {}, fight in {}, open {b} floor {floor}, {who:?}: {p:?} to {q:?} at {x:?}, {share:.3}, {does:?}",
+                            w[1].tick, c.b
+                        ));
+                    }
+                }
+            });
+        }
+    }
+    println!("{} fights outside, {} inside, {steps} steps", n[0], n[1]);
+    assert!(n[0] > 40 && n[1] > 20 && steps > 10_000);
+    assert!(bad.is_empty(), "{bad:#?}");
 }

@@ -22,6 +22,15 @@ and they look about when the last one is down; others in the room back away with
 hands up, and no longer stand in front of the one that is fired at. **Not done:** a lasting limp (the engine keeps how
 badly somebody is hurt, not a leg) and shielding the family (it knows nobody who does that).
 
+### Nobody goes through a wall in a fight
+
+Astra saw the shooter of film 41 step back through a wall into the church they had just left. The playback had taken their place from
+the building, a moment before they were outside. A new test follows everybody in a fight as they are drawn, against the walls of
+every house and those within the open one. It found two more ways through, rarer: between houses that nearly touch, and
+through the dividing walls of large rooms, some of which did not block the way on foot (that also changed where furniture and people
+stand in some halls). All three are fixed. Whoever is moved by a fight now goes around walls and through doors, or stays where they are. All 1,418
+fights of the test run were followed once; the test keeps about 100 of them.
+
 ## What the engine now tells
 
 Fights were always settled in rounds, by building and floor. Only their sum was written down. The engine now
@@ -110,6 +119,8 @@ In the siege 16 of 16 hits are on screen at 60× and 27 of 27 at 300×, but only
 - Two tests in `proto/clash.rs`: people in the line of fire or before the target back out of it, and no farther than
   the room; and two houses and a crowd fire at the same two of the undead, and nobody falls before
   the last shot that the engine gives them.
+  - Nobody in a fight goes through a wall, in or out of doors, at 100 pictures a second, also with the house open that they
+    have just left.
 - Saves are untouched: the digest at 400 ticks is the same as before 3F.5 (`8800dbdf…`), and a run killed and
   resumed goes on as one that never was.
 

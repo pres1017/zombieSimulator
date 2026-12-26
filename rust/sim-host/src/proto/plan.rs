@@ -471,7 +471,13 @@ impl Storey {
             }
         }
         for w in self.walls.iter().filter(|w| w.0 == w.1) {
-            mark(Rect { a0: w.2 .0, b0: w.2 .1, a1: w.3 .0, b1: w.3 .1 }.grown(0.2), false);
+            let r = Rect { a0: w.2 .0, b0: w.2 .1, a1: w.3 .0, b1: w.3 .1 };
+            mark(r.grown(0.2), false);
+            // (the squares the wall itself is in, wherever it is between two)
+            let snug = |v: f32, half: f32| ((v + half) / CELL).floor() * CELL - half;
+            let (a0, b0) = (snug(r.a0, lot.w / 2.0), snug(r.b0, lot.d / 2.0));
+            let (a1, b1) = (snug(r.a1, lot.w / 2.0) + CELL, snug(r.b1, lot.d / 2.0) + CELL);
+            mark(Rect { a0, b0, a1, b1 }.grown(0.01), false);
         }
         for d in &self.doors {
             let (x, y) = if d.upright { (0.65, d.wide / 2.0 - 0.05) } else { (d.wide / 2.0 - 0.05, 0.65) };

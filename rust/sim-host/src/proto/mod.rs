@@ -34,3 +34,4 @@ pub mod plan;
 pub mod scars;
 pub mod staged;
 pub mod street;
+pub mod walls;
