@@ -11,7 +11,7 @@
 //! ticks are too short for that, a fight is told by what decided it ([`Reel::brief`]), and at the
 //! fastest by what it leaves behind.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f32::consts::TAU;
 use std::sync::Arc;
 
@@ -264,10 +264,10 @@ fn told(c: &Clash, brief: bool) -> Vec<Blow> {
     if !brief {
         return c.blows.clone();
     }
-    let counts = |b: &Blow| b.came > Came::Stopped || b.deed == Deed::Break;
+    let counts = |b: &Blow| b.came > Came::Stopped || b.came == Came::Held || b.deed == Deed::Break;
     let mut did: HashSet<(bool, u32)> =
-        c.blows.iter().filter(|b| counts(b)).map(|b| (b.deed == Deed::Lunge, b.by)).collect();
-    c.blows.iter().filter(|b| counts(b) || did.insert((b.deed == Deed::Lunge, b.by))).copied().collect()
+        c.blows.iter().filter(|b| counts(b)).map(|b| (b.deed.of_the_undead(), b.by)).collect();
+    c.blows.iter().filter(|b| counts(b) || did.insert((b.deed.of_the_undead(), b.by))).copied().collect()
 }
 
 /// The rounds in which something is shown, in order.
@@ -776,7 +776,7 @@ impl Reel {
     }
 
     fn blow(&mut self, b: &Blow, t: f32) {
-        let undead = b.deed == Deed::Lunge;
+        let undead = b.deed.of_the_undead();
         let (by, of) = ((undead, b.by), (!undead, b.at));
         self.moments.push(Moment { at: t, cue: Cue::Blow(b.deed, b.came), by, of, from: None });
     }
@@ -909,7 +909,7 @@ impl Reel {
         for z in c.undead.iter().map(|z| z.id) {
             let Some(&spot) = at.get(&(true, z)) else { continue };
             let after = blows.iter().find(|b| b.deed == Deed::Lunge && b.by == z).map(|b| b.at);
-            let by = blows.iter().find(|b| b.deed != Deed::Lunge && b.at == z).map(|b| b.by);
+            let by = blows.iter().find(|b| !b.deed.of_the_undead() && b.at == z).map(|b| b.by);
             let near = |p: &u32| dist(at[&(false, *p)], spot);
             let p = after
                 .or(by)
@@ -973,7 +973,7 @@ impl Reel {
             let who = (false, p);
             let arm = blows.iter().find(|b| b.by == p && matches!(b.deed, Deed::Shot | Deed::Swing)).map(|b| b.arm);
             let near = |z: &u32| dist(stands[z].1, at[&who]);
-            let first = blows.iter().find(|b| b.by == p && b.deed != Deed::Lunge && stands.contains_key(&b.at));
+            let first = blows.iter().find(|b| b.by == p && !b.deed.of_the_undead() && stands.contains_key(&b.at));
             let first = first
                 .map(|b| b.at)
                 .or_else(|| stands.keys().copied().min_by(|a, b| near(a).total_cmp(&near(b)).then(a.cmp(b))));
@@ -993,6 +993,8 @@ impl Reel {
         let end = from + long(c, brief);
         let mut next = from + LEAD;
         let (mut hurt, mut down): (HashSet<u32>, HashSet<u32>) = Default::default();
+        // whom each of the undead has hold of
+        let mut held: BTreeMap<u32, u32> = BTreeMap::new();
         let first: HashMap<u32, P> = people.iter().map(|p| (*p, at[&(false, *p)])).collect();
         for (n, r) in rounds(blows).into_iter().enumerate() {
             let t = next;
@@ -1045,6 +1047,9 @@ impl Reel {
                         self.struck(b.at, b.by, s, b.came);
                     }
                 }
+                if b.came >= Came::Staggered {
+                    self.lets_go(&mut held, b.at, s);
+                }
                 if let (Came::Staggered, Some(s_)) = (b.came, stands.get_mut(&b.at)) {
                     let own = at[&who];
                     // (a step back)
@@ -1056,20 +1061,26 @@ impl Reel {
                     }
                 }
             }
-            // ---- the dead
+            // ---- those who struggle or help, and the dead
             let mut backed: HashSet<u32> = HashSet::new();
-            for b in of.iter().filter(|b| matches!(b.deed, Deed::Lunge | Deed::Pull)) {
-                let z = if b.deed == Deed::Lunge { b.by } else { b.at };
-                let p = if b.deed == Deed::Lunge { b.at } else { b.of };
+            for b in of.iter().filter(|b| b.deed.of_the_undead() || matches!(b.deed, Deed::Pull | Deed::Struggle)) {
+                let (z, p) = match b.deed {
+                    Deed::Pull => (b.at, b.of),
+                    Deed::Struggle => (b.at, b.by),
+                    _ => (b.by, b.at),
+                };
                 let (Some(&own), Some(&(_, st))) = (at.get(&(false, p)), stands.get(&z)) else { continue };
                 let s = t + round * (0.58 + 0.16 * dice(z ^ n as u32, 409));
                 let s = match b.deed {
                     // (not before what was done to it in this round)
-                    Deed::Lunge => {
+                    Deed::Lunge | Deed::Bite => {
                         let had = self.had.get(&(true, z)).map_or(s, |h| h + 0.3);
                         self.turn((true, z), (false, p), s.max(had), 0.3)
                     }
-                    _ => self.turn((false, b.by), (true, z), s, 0.3),
+                    _ => {
+                        let s = t + round * (0.15 + 0.25 * dice(b.by ^ n as u32, 415));
+                        self.turn((false, b.by), (true, z), s, 0.3)
+                    }
                 };
                 next = next.max(s + 0.4 * round);
                 self.blow(b, s);
@@ -1077,6 +1088,20 @@ impl Reel {
                 let near = (ground.near)((false, p));
                 let dir = ((st.0 - own.0) / far, (st.1 - own.1) / far);
                 let off = |d: f32| (own.0 + dir.0 * d, own.1 + dir.1 * d);
+                if b.deed == Deed::Struggle {
+                    let off_with = b.came >= Came::Staggered;
+                    if off_with {
+                        self.lets_go(&mut held, z, s);
+                    }
+                    self.act((false, p), s - 0.1, s + 0.45, Doing::Shove(Arm::Hands), Some((true, z)));
+                    if off_with {
+                        self.act((true, z), s + 0.1, s + 0.6, Doing::Jolt, Some((false, p)));
+                        let to = by(own, dir, near + 0.6, free);
+                        self.goal((true, z), s + 0.1, s + 0.5, to);
+                        stands.insert(z, (p, to));
+                    }
+                    continue;
+                }
                 if b.deed == Deed::Pull {
                     let who = (false, b.by);
                     let Some(&h) = at.get(&who) else { continue };
@@ -1085,8 +1110,11 @@ impl Reel {
                         self.goal(who, s - 0.35, s, q);
                         at.insert(who, q);
                     }
-                    self.act((true, z), s - 0.25, s + 0.1, Doing::Lunge, Some((false, p)));
                     self.act(who, s, s + 0.5, Doing::Pull, Some((true, z)));
+                    if b.came < Came::Staggered {
+                        continue; // (it holds on)
+                    }
+                    self.lets_go(&mut held, z, s + 0.1);
                     self.act((true, z), s + 0.1, s + 0.6, Doing::Jolt, Some((false, p)));
                     if free(own, off(near + 0.8)) {
                         self.goal((true, z), s + 0.1, s + 0.5, off(near + 0.8));
@@ -1094,9 +1122,22 @@ impl Reel {
                     }
                     continue;
                 }
-                let rush = if far > 1.6 { RUSH } else { 0.3 };
-                self.goal((true, z), s - rush, s, by(own, dir, near - 0.45, free));
-                self.act((true, z), s - rush, s + 0.1, Doing::Lunge, Some((false, p)));
+                if !held.contains_key(&z) {
+                    let rush = if far > 1.6 { RUSH } else { 0.3 };
+                    let to = by(own, dir, near - 0.45, free);
+                    self.goal((true, z), s - rush, s, to);
+                    self.act((true, z), s - rush, s + 0.1, Doing::Lunge, Some((false, p)));
+                    if b.came != Came::Nothing {
+                        stands.insert(z, (p, to));
+                    }
+                }
+                if b.came == Came::Held {
+                    // it has them, until they get loose, somebody helps or it is over
+                    held.insert(z, p);
+                    self.act((true, z), s, end, Doing::Grab, Some((false, p)));
+                    self.act((false, p), s, end, Doing::Held, Some((true, z)));
+                    continue;
+                }
                 if b.came == Came::Nothing {
                     // (it did not get hold of them: they keep it off, and give way if they have a gun)
                     let arm = gun(p).filter(|_| near < 1.5);
@@ -1108,7 +1149,9 @@ impl Reel {
                     stands.insert(z, (p, to));
                     let back = off(-BACK);
                     let clear = |q: P| people.iter().all(|o| *o == p || dist(at[&(false, *o)], q) > 0.7);
-                    if let Some(a) = arm.filter(|_| backed.insert(p) && dist(back, first[&p]) < GIVES) {
+                    if let Some(a) = arm.filter(|_| {
+                        !held.values().any(|h| *h == p) && backed.insert(p) && dist(back, first[&p]) < GIVES
+                    }) {
                         if free(own, back) && clear(back) && stands.values().all(|s| dist(s.1, back) > 0.9) {
                             self.goal((false, p), s + 0.25, s + 0.8, back);
                             self.act((false, p), s + 0.3, s + 0.8, Doing::Back(a), Some((true, z)));
@@ -1122,6 +1165,18 @@ impl Reel {
                     }
                     continue;
                 }
+                // (is it still on them in a later round?)
+                let on = |o: &&Blow| {
+                    o.round > r
+                        && (o.deed == Deed::Bite && o.at == p
+                            || o.deed == Deed::Struggle && o.by == p
+                            || o.deed == Deed::Pull && o.of == p)
+                };
+                let still = b.came != Came::Killed && blows.iter().any(|o| on(&o));
+                if !still {
+                    let all: Vec<u32> = held.iter().filter(|h| *h.1 == p).map(|h| *h.0).collect();
+                    all.into_iter().for_each(|z| self.lets_go(&mut held, z, s));
+                }
                 let till = (t + round).max(s + 0.8);
                 self.act((true, z), s, till, Doing::Grab, Some((false, p)));
                 let cue = Cue::Blood(b.came == Came::Killed);
@@ -1131,6 +1186,8 @@ impl Reel {
                     self.act((false, p), s, s + 0.4, Doing::Held, Some((true, z)));
                     self.act((false, p), s + 0.4, s + 0.9, Doing::Fall, Some((true, z)));
                     self.parts.entry((false, p)).or_default().down = Some(s + 0.9);
+                } else if still {
+                    self.act((false, p), s, s + 0.5, Doing::Wince, Some((true, z)));
                 } else {
                     self.act((false, p), s, s + 0.7, Doing::Held, Some((true, z)));
                     self.act((false, p), s + 0.7, s + 1.2, Doing::Wince, Some((true, z)));
@@ -1156,6 +1213,19 @@ impl Reel {
             at.insert((true, z), p);
         }
         next + 0.5
+    }
+
+    /// One of the undead has hold of somebody no more, at `s`; nor are they held, if it was the only one.
+    fn lets_go(&mut self, held: &mut BTreeMap<u32, u32>, z: u32, s: f32) {
+        let Some(p) = held.remove(&z) else { return };
+        let mut until = |who: Who, what: Doing| {
+            let acts = self.parts.get_mut(&who).into_iter().flat_map(|p| p.acts.iter_mut());
+            acts.filter(|a| a.what == what && a.to > s).for_each(|a| a.to = s.max(a.from));
+        };
+        until((true, z), Doing::Grab);
+        if !held.values().any(|h| *h == p) {
+            until((false, p), Doing::Held);
+        }
     }
 }
 

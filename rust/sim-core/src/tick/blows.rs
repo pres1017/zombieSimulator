@@ -36,8 +36,19 @@ pub enum Deed {
     Pull,
     /// A person loses their nerve at the sight of a brute.
     Break,
-    /// One of the undead goes for a person.
+    /// Somebody held tries to get loose.
+    Struggle,
+    /// One of the undead goes for a person. If it lands, it has hold of them.
     Lunge,
+    /// One that has hold of a person bites, scratches or kills them.
+    Bite,
+}
+
+impl Deed {
+    /// Whether it is the undead who do it.
+    pub fn of_the_undead(self) -> bool {
+        matches!(self, Deed::Lunge | Deed::Bite)
+    }
 }
 
 /// What came of it.
@@ -45,6 +56,8 @@ pub enum Deed {
 pub enum Came {
     /// Nothing: a miss, or they were kept off.
     Nothing,
+    /// It has hold of them.
+    Held,
     /// It landed, and did not get through.
     Stopped,
     Hit,
@@ -98,14 +111,14 @@ impl Arm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Blow {
-    /// 0 to 3 in a close fight; else 0.
+    /// 0 to 4 in a close fight (4: only those still held, and who helps them); else 0.
     pub round: u8,
     pub deed: Deed,
     pub came: Came,
     pub arm: Arm,
-    /// Who does it: a person, but one of the undead for [`Deed::Lunge`].
+    /// Who does it: a person, but one of the undead for [`Deed::Lunge`] and [`Deed::Bite`].
     pub by: u32,
-    /// At whom: one of the undead, but a person for [`Deed::Lunge`]. Nobody: `u32::MAX`.
+    /// At whom: one of the undead, but a person for those. Nobody: `u32::MAX`.
     pub at: u32,
     /// Off whom ([`Deed::Pull`]); else `u32::MAX`.
     pub of: u32,

@@ -1303,9 +1303,11 @@ impl Live {
                 (t0, t1) = (b.came, b.came + 0.4);
             }
             if let Some(due) = self.fights.due((undead, id), b) {
-                t1 = t1.min(due.max(b.time + 0.05 + track.long() / 900.0));
-                // (in a hurry, but from where they are)
-                t0 = t0.min(t1 - 0.3).max(b.time).min(t1 - 0.05);
+                // (in a hurry, but from where they are, setting out early enough, and no faster than others
+                // go the furthest that anyone does in a tick)
+                let takes = track.long() / (1400.0 / b.lasts).clamp(40.0, 900.0);
+                t1 = t1.min(due.max(b.time + 0.05 + takes));
+                t0 = t0.min(t1 - takes.max(0.3)).max(b.time).min(t1 - 0.05);
             }
             if is_chosen && !hidden {
                 lead = Some((from, spot, t0, t1));

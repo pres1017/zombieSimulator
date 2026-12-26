@@ -104,8 +104,8 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
         // (of those in which nothing comes of anything a few will do)
         let mut dull = 0;
         for c in fights(&w[1]) {
-            dull += usize::from(c.blows.iter().all(|b| b.deed == Deed::Lunge));
-            if dull != usize::from(w[1].tick % 4 == 0) && c.blows.iter().all(|b| b.deed == Deed::Lunge) {
+            dull += usize::from(c.blows.iter().all(|b| b.deed.of_the_undead()));
+            if dull != usize::from(w[1].tick % 4 == 0) && c.blows.iter().all(|b| b.deed.of_the_undead()) {
                 continue;
             }
             let mut s = Seen::new(&map, &land, w, c, 40.0);
@@ -175,7 +175,8 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
             let seen: HashMap<_, _> = fired.iter().map(|(k, v)| (*k, v.len())).collect();
             assert_eq!(seen, told, "tick {last}: {c:?}");
             shots += told.values().sum::<usize>();
-            let counts = |b: &sim_core::tick::blows::Blow| b.came >= Came::Hit;
+            let by_hand = |d: Deed| matches!(d, Deed::Struggle | Deed::Pull);
+            let counts = |b: &sim_core::tick::blows::Blow| b.came >= Came::Hit && !by_hand(b.deed);
             assert_eq!(hit, c.blows.iter().any(counts), "blood and wounds, tick {last}: {c:?}");
             // whoever fell, each of them, and nobody else
             assert_eq!(down.keys().copied().collect::<HashSet<_>>(), fallen(c), "tick {last}: {c:?}");
@@ -207,7 +208,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
 type Told = (Who, Who, Deed, Came);
 
 fn as_told(b: &Blow) -> Told {
-    let undead = b.deed == Deed::Lunge;
+    let undead = b.deed.of_the_undead();
     ((undead, b.by), (!undead, b.at), b.deed, b.came)
 }
 
@@ -233,9 +234,13 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
         let linked = |c: &&Clash| {
             c.how != How::Close
                 || everybody(c).any(|w| times[&w] > 1)
-                || c.blows.iter().any(|b| b.came == Came::Crippled)
+                || c.blows.iter().any(|b| b.came == Came::Crippled || b.deed == Deed::Swing)
         };
-        let Some(c) = w[1].clashes.iter().filter(|c| c.blows.iter().any(|b| b.came > Came::Stopped)).find(linked)
+        let of = w[1].clashes.iter().filter(|c| c.blows.iter().any(|b| b.came > Came::Stopped)).filter(linked);
+        // (of those of a tick one with somebody crippled or struck, or the one with the most shots)
+        let lamed = |c: &&Clash| c.blows.iter().any(|b| b.came == Came::Crippled);
+        let all = |c: &&Clash, d: Deed| c.blows.iter().filter(|b| b.deed == d).count();
+        let Some(c) = of.max_by_key(|c| (u8::from(lamed(c)) + u8::from(all(c, Deed::Swing) > 0), all(c, Deed::Shot)))
         else {
             continue;
         };
@@ -257,14 +262,14 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
                         strokes += 1;
                         assert!(matches!(does(by), Some(Doing::Swing | Doing::Stab)), "{by:?} {:?}", does(by));
                     }
-                    Deed::Lunge => {
+                    Deed::Lunge | Deed::Bite => {
                         lunges += 1;
                         let at = matches!(does(by), Some(Doing::Lunge | Doing::Grab));
                         assert!(at || low(by), "{by:?} {:?}", does(by));
                     }
                     _ => {}
                 }
-                if came == Came::Nothing && deed != Deed::Lunge {
+                if came == Came::Nothing && matches!(deed, Deed::Shot | Deed::Swing) {
                     // (whoever is missed is not hurt)
                     let hurt =
                         l.fights().moments(l.beat(), 0.05).any(|(m, _)| matches!(m.cue, Cue::Blood(_)) && m.of == of);
@@ -317,7 +322,7 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
         }
     }
     println!("{shots} shots, {strokes} strokes, {lunges} lunges, {lame} crippled; {open} rounds seen, {barred} not");
-    assert!(shots > 20 && strokes > 5 && lunges > 5 && lame > 0);
+    assert!(shots > 20 && strokes > 5 && lunges > 5 && lame > 0, "{shots} {strokes} {lunges} {lame}");
 }
 
 #[test]
