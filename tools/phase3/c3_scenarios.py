@@ -431,8 +431,9 @@ def checks(name: str, rep: dict, inp: Path, rs: Path) -> list[str]:
         if name == "pursuit_near" and not (Z.tb[0] == b and Z.state[0] in (Z_SEEK, Z_PRESS) and Z.th[0] == -1):
             bad.append(f"pursuit_near: did not follow its quarry in (tb {int(Z.tb[0])}, state {int(Z.state[0])})")
         if name == "pursuit_far" and not (Z.tb[0] == -1 and Z.th[0] == -1 and near_goal
-                                          and far > PURSUIT_FAR_M - 50):
-            bad.append(f"pursuit_far: learned the hiding place (tb {int(Z.tb[0])}, {far:.0f} m from it)")
+                                          and far > PURSUIT_FAR_M - LOOKS_ABOUT_M):
+            bad.append(f"pursuit_far: learned the hiding place, or went on too far (tb {int(Z.tb[0])}, "
+                       f"{far:.0f} m from it)")
         if name == "pursuit_cue" and not (Z.tb[0] == b and Z.lure_k[0] == s.SND["generator"] and Z.lure_b[0] == b
                                           and Z.lure_t[0] >= PURSUIT_CUE_TICK):
             bad.append(f"pursuit_cue: not drawn to the house by its generator (tb {int(Z.tb[0])}, lure "

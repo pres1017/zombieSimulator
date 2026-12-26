@@ -8,26 +8,28 @@ One pull request (#42), in parts, in the order [Preston set](phase-3g-proposals.
 
 ### Film 41 again
 
-Film 41 is the benchmark: East Navarro, Severe, seed 1, 22:25 on the first evening. Person 8718 shoots at one of the undead while some twenty more stand 30 m away and do nothing. The save from just before the shot is kept in `godot/proto/benchmark/`, and the new engine carries it on from there. What those within 70 m of the shooter do, tick by tick ([before](phase-3f/undead-41.txt), [after](phase-3g/undead-41-after.txt)):
+Film 41 is the benchmark: East Navarro, Severe, seed 1, 22:25 on the first evening. In the old engine person 8718 shoots at one of the undead while some twenty more stand 30 m away and do nothing. The save from just before the shot is kept in `godot/proto/benchmark/`, and the new engine carries it on from there. What those within 70 m of the shooter do, tick by tick ([before](phase-3f/undead-41.txt), [after](phase-3g/undead-41-after.txt)):
 
 | Step | Before | After |
 |---|---|---|
 | 317 | 18 idle, 1 drifts, 2 at a wall | 19 after somebody, 2 at a wall |
 | 318, the first shots are heard | 21 idle, 1 drifts | 20 after somebody, 1 on its way to a noise, 2 at a wall |
-| 319 | 15 idle, 3 drift, 2 after somebody, 2 others | 22 after somebody, 1 on its way, 1 at a wall |
+| 319 | 15 idle, 3 drift, 2 after somebody, 2 others | 21 after somebody, 3 at a wall |
 | 320 | 14 idle, 3 drift, 3 after somebody, 2 others | 4 after somebody, 2 on their way |
-| 321 | 12 idle, 6 drift, 5 after somebody, 1 other | 4 after somebody, 1 on its way |
+| 321 | 12 idle, 6 drift, 5 after somebody, 1 other | 6 after somebody, 2 on their way |
 
 "After" is the engine with all four parts. None stands idle in any step. Those 19 stood still because the bitten people at their feet were all they saw, and the bitten did not count. Now they do: the crowd goes after persons 8707, 8710 and 8711 as they run, which takes it out of the 70 m by step 320.
+
+**Who turns to the shots.** The run goes another way from the first step on, so 8718 does not fire. Persons 5217 and 2651 do, from the refuge's windows, in steps 318 and 321. Of the 23 within 70 m of the first two shots, the 20 that are after somebody close by go on, one that stands at a wall 32 m off leaves it for the shot, and one at a wall 59 m off and one on its way elsewhere do not turn. In step 321 one of eight turns. Those who turn have done their walking for that tick and set off in the next. That idle ones turn within the tick, each after a moment of its own, is shown by a scene in `tests/mind.rs`.
 
 Films, on the finished engine: `57-benchmark-shot-at-night` (the view of film 41), `58-benchmark-the-crowd` (from farther off, with the crowd in it) and `59-benchmark-who-heard-the-shots` (follows the one that film 54 followed).
 
 ### The rules
 
-- **Whom.** The nearest of the living it notices, bitten or not, until they die or rise. It keeps to that one until another is at two thirds of the distance or less. The same rule holds in the street, in a fight and after a fight. Walls hide people outdoors.
+- **Whom.** The nearest of the living it notices, bitten or not, until they die or rise. It keeps to that one until another is at two thirds of the distance or less. The same rule holds in the street, in a fight and after a fight. Outdoors, whoever has a house between them and it is out of its sight: it does not start after them, does not keep them for its own, and nobody strikes or shoots through the house.
 - **Hands full.** One of the undead takes on three people at most in a five-minute tick, and nobody new while it has hold of somebody still alive.
 - **The wounded.** Whoever is bitten or scratched is done fighting for that tick, but can still be gone for.
-- **Losing somebody.** It goes to where they were last seen and up to 40 m further that way, looks about there for 15 to 30 minutes, and only then stands idle. Somebody who goes in at a door in sight is followed to that door. Whoever flees a house is followed out of it.
+- **Losing somebody.** It goes to where it last saw them and 40 m further the way it was going, without knowing where they are now, looks about there for 15 to 30 minutes, and only then stands idle. Somebody who goes in at a door in sight is followed to that door. Whoever flees a house is followed out of it.
 - **A sudden noise** (shot, scream, breach) is weighed by how loud and how near it is against what the undead is about. One after somebody turns only for a shot at less than half their distance, and then by chance.
 - **When.** Those within 300 m of a shot turn in the same tick, each after a delay of its own that grows with the distance (6 s on average close by, about 18 s at 100 m). They have the rest of the tick to get there. Before, nobody could react until the next tick.
 - **A steady noise** (an engine, a generator) is looked into once in six hours. It does not hold those who have been there.
@@ -78,7 +80,7 @@ So the settings stay as they are for now. Parts 2 to 4 will change the fights ag
 
 ### Checked
 
-- `sim-core/tests/mind.rs`, eleven scenes with a known answer: the nearest of two; a bitten person nearest; when it turns from one to another; a shot among idle undead and among a crowd at a house; losing somebody; walls; out of a house; an engine left running; one at a door with many leaving; and all of it saved half way and resumed, which ends the same as never stopped.
+- `sim-core/tests/mind.rs`, fourteen scenes with a known answer: the nearest of two; a bitten person nearest; when it turns from one to another; a shot among idle undead and among a crowd at a house; losing somebody; walls, for sight, for a chase and for a fight; out of a house; an engine left running; one at a door with many leaving, and then with them in the street; and all of it saved half way and resumed, which ends the same as never stopped.
 - The state has three new fields for each of the undead (`z_off`, `z_seen`, `z_hunt`). `ENGINE_REV` is 6. Runs saved by engine 5 open and go on, but not to the same end as before.
 - Watching changes nothing: a run watched through more than 20 fights and one nobody looked at end in the same state.
 - The undead stage is no longer compared with the Python engine, whose rules it has left behind. Its 28 scenes (`tests/test_phase3_c3.py`) now check what each scene is about, and that a run saved half way ends the same.
@@ -139,6 +141,17 @@ Checked by `sim-core/tests/people.rs`, which also has households that are found 
 
 Films: `60-last-stand` (three people hold a room at night against a growing crowd), `62-held-in-the-street` (somebody is caught, held and gets away) and `63-three-against-two` (in a room by day).
 
+**A household that runs for it** (`64-run-for-it`, and the same at 4 times, the slowest pace the app has, in `65-run-for-it-slowly`): three people in Kerens leave their house past the undead at its door in one tick. `sim-host/tests/fights.rs` plays that run three times, with nobody looking, with the house open and drawn frame by frame, and closed and opened again in the tick before and the tick of the escape. All three end in the same state.
+
+## After Astra's first review
+
+Two faults in part 1, both shown by a new test before they were mended:
+
+- **Following through a house.** One after somebody was told where they were for as long as they were near, houses or not. A hidden person was kept before others in plain view, and held it back from a shot. Fights and shots in the street only went by distance. Now all of these need a line that no house is in, and whether it still has somebody is settled before it hears or sees anything else in the tick.
+- **A second helping.** One that had had its fill at a door could begin again with the same people in the street in the same five minutes. The street now asks the same question as the door.
+
+Also found: at five minutes a second, somebody who was slow out of a door could vanish in the middle of the street. And in one fight of twelve against twelve, a quarter of the blows are shown before the two are at arm's length (one in thirteen in smaller fights). That was so before and stays for now.
+
 ## How an outbreak starts, and how strong it is
 
 **The start.** With one man in an ambulance a county can now be lucky, and Severe should not end on day two. So Hard-won and Severe begin with **eight** bitten people and Catastrophic with **twelve**: the man in the ambulance and grown-ups at home in different households, who think nothing of a bite they got earlier that day. Contained begins with **six**, so that it lasts longer than an evening. The number is a setting, `infection.first_cases`. With four, one trial in four still died out by luck. **Preston has been asked and has not answered yet. It is one line for each level to undo.**
@@ -198,6 +211,19 @@ Eight seeds each, medians with the lowest and highest. "Part 1" kept the old str
 - **Catastrophic** leaves next to nobody after five weeks. Two seeds each, to see that it lives up to its name.
 - All of Navarro County was not played with the new strains.
 
+**After the first review** the same seeds were played again, 28 runs, not all of them as long and only four seeds where it says so. The tables above were not redone.
+
+| Dead, median (lowest to highest) | Seeds | Day 1 | Day 7 | Last day played |
+|---|---|---|---|---|
+| Severe, East Navarro | 8 | 95 (67 to 240) | 1,499 (973 to 2,084) | day 14: 2,235 (1,971 to 2,615) |
+| Severe, Little Tallis | 4 | 516 (441 to 700) | 4,077 (3,755 to 4,533) | day 14: 4,904 (4,459 to 5,576) |
+| Hard-won, East Navarro | 4 | 137 (73 to 188) | 1,372 (984 to 1,776) | day 35: 2,563 (1,986 to 3,156) |
+| Hard-won, Little Tallis | 4 | 140 (45 to 261) | 1,615 (364 to 3,187) | day 35: 2,584 (666 to 4,415) |
+| Contained, East Navarro | 4 | 36 (20 to 41) | 64 (41 to 106) | day 19: 66 (43 to 114) |
+| Contained, Little Tallis | 4 | 28 (21 to 41) | 41 (26 to 57) | day 19: 43 (26 to 60) |
+
+All 12 Severe runs take hold, all 8 Hard-won runs are recovered from, all 8 Contained ones end. A house in the way helps people in East Navarro, where the outlines of the houses are known: in six of eight seeds fewer die in the first two weeks of Severe. Little Tallis has no outlines, so there it changes nothing that could be told from chance. **Its Severe still runs about twice as fast in the first week as before 3G, and that is one of the two things Preston has been asked.**
+
 ## Speed
 
 Severe, seed 1, release builds, one run at a time on a quiet computer with 4 cores (the last two side by side):
@@ -209,4 +235,4 @@ Severe, seed 1, release builds, one run at a time on a quiet computer with 4 cor
 | All of Navarro, first 17 hours | 118.6 ms | 99.0 ms | 311 and 300 MiB |
 | East Navarro, first 14 days | 17.1 ms | 13.5 ms | 92 and 90 MiB |
 
-The new rules cost time, and a quicker hash for the engine's tables saves more than that. The runs are not alike: at the end of the first the old engine has 841 undead and the new one 367, in Little Tallis 393 and 1,269. **Not measured on the phone.**
+The new rules cost time, and a quicker hash for the engine's tables saves more than that. After the first review the first two take 12.7 and 16.0 ms (two runs of each, 84 and 66 MiB). The runs are not alike: at the end of the first the old engine has 841 undead and the new one 367, in Little Tallis 393 and 1,269. **Not measured on the phone.**
