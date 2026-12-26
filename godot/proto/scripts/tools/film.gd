@@ -68,6 +68,8 @@ const FILMS := {
 	"48-fight-axe-indoors-slowest": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 0, lasts = 60, follow = 0, who = 4933, looks = true},
 	"49-fight-siege-60x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 2, lasts = 40, follow = 0, who = 4428, looks = true},
 	"50-fight-siege-300x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 3, lasts = 24, follow = 0, who = 4428, looks = true},
+	"51-fight-shotgun-60x": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 2, lasts = 24, follow = 0, who = 2323, looks = true},
+	"52-fight-shotgun-300x": {of = INDOORS, at = 459, look = "t0", ppm = 30.0, pace = 3, lasts = 12, follow = 0, who = 2323, looks = true},
 }
 
 var _dir := ""

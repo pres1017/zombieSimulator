@@ -483,6 +483,19 @@ def draw(job):
     return shade, parts
 
 
+def heads(parts):
+    """Where the top of each picture's head is: a quarter of a pixel from the left, and pixels from above (255: none)."""
+    rows = parts.shape[0] // H
+    out = np.full((rows, 32, 3), 255, np.uint8)
+    for r in range(rows):
+        for c in range(32):
+            y, x = np.nonzero(parts[r * H:(r + 1) * H, c * W:(c + 1) * W, 1] > .5)
+            if len(y):
+                near = y < y.min() + 6
+                out[r, c, :2] = round((x[near] + .5).mean() * 4), y.min()
+    return out
+
+
 if __name__ == "__main__":
     jobs = [(b, p, k, d) for b in BODIES for p, k in POSES for d in range(8)]
     with Pool() as pool:
@@ -498,4 +511,5 @@ if __name__ == "__main__":
             y, x = f // 4 * H, (f % 4 * 8 + d) * W
             sheet[y:y + H, x:x + W] = g[which]
         Image.fromarray((sheet * 255 + .5).astype(np.uint8), "RGBA").save(os.path.join(HERE, "..", f"figures_{name}.png"))
+    Image.fromarray(heads(sheet)).save(os.path.join(HERE, "..", "figures_heads.png"))
     print(len(POSES), "poses", sheet.shape)

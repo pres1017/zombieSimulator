@@ -15,7 +15,7 @@ var larger := 1.0
 const CELL := Vector2i(48, 64)
 const TO_METER := 30.0
 const FEET := 14.0
-var _parts: Image
+var _tops: Image
 var _heads := {}
 ## From their feet to the top of their head as drawn now, pixels; it follows softly, steps do not shake it.
 var _head := Vector2.INF
@@ -72,19 +72,10 @@ func _top(r: TownRig) -> Vector2:
 ## Where the top of the head is in a picture, m from the feet, down the screen.
 func _crown(cell: int) -> Vector2:
 	if not _heads.has(cell):
-		if _parts == null:
-			_parts = (load("res://proto/figures_parts.png") as Texture2D).get_image()
-			if _parts.is_compressed():
-				_parts.decompress()
-		var from := Vector2i(cell % 32, cell / 32) * CELL
-		var top := -1
-		var sum := Vector2.ZERO # (of the hair, in its uppermost rows)
-		for y in CELL.y:
-			for x in CELL.x:
-				if (top < 0 or y < top + 6) and _parts.get_pixel(from.x + x, from.y + y).g > 0.5:
-					top = y if top < 0 else top
-					sum += Vector2(x + 0.5, 1.0)
-		_heads[cell] = Vector2(sum.x / sum.y - CELL.x / 2.0, top - (CELL.y - FEET)) / TO_METER if top >= 0 else Vector2(0, -1.7)
+		if _tops == null:
+			_tops = (load("res://proto/figures_heads.png") as Texture2D).get_image() # (made by art/figures.py)
+		var c := _tops.get_pixel(cell % 32, cell / 32)
+		_heads[cell] = Vector2(c.r8 / 4.0 - CELL.x / 2.0, c.g8 - (CELL.y - FEET)) / TO_METER if c.g8 < 255 else Vector2(0, -1.7)
 	return _heads[cell]
 
 

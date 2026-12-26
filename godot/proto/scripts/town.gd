@@ -106,11 +106,13 @@ static func _array(path: String) -> Texture2DArray:
 	return t
 
 
-static func _picture(path: String) -> ImageTexture:
+static func _picture(path: String, plain := false) -> ImageTexture:
 	var img := (load(path) as Texture2D).get_image()
 	if img.is_compressed():
 		img.decompress()
 	img.generate_mipmaps()
+	if plain: # (which is all or nothing in each color, and needs half the memory)
+		img.convert(Image.FORMAT_RGBA4444)
 	return ImageTexture.create_from_image(img)
 
 
@@ -198,7 +200,7 @@ func _ready() -> void:
 	_mat("plant").set_shader_parameter("pic", plants)
 	var figure := _mat("figure")
 	figure.set_shader_parameter("shades", shades)
-	figure.set_shader_parameter("parts", _picture("res://proto/figures_parts%s.png" % fine))
+	figure.set_shader_parameter("parts", _picture("res://proto/figures_parts%s.png" % fine, true))
 	var colors := sim.stage_palette()
 	var pal := Image.create_empty(colors.size(), 1, false, Image.FORMAT_RGB8)
 	for k in colors.size():
