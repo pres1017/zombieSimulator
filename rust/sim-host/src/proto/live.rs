@@ -169,6 +169,8 @@ pub struct Live {
     /// A snapshot has come that no frame has shown yet.
     fresh: bool,
     berths: [Vec<Berth>; 2],
+    /// The same on the land of another look.
+    elsewhere: Vec<Stood>,
     /// Cars that came in the other way round than they usually stand.
     backed: HashSet<u32>,
     /// Whether nobody sits in each car.
@@ -198,6 +200,26 @@ pub struct Live {
     scars: Option<Box<Scars>>,
 }
 
+/// Where the picture of a run is between two ticks, for another that takes its place.
+pub struct Between {
+    prev: Option<Arc<Snap>>,
+    now: Option<Arc<Snap>>,
+    beat: Beat,
+    lasts: f32,
+    chosen: Option<(Kind, i64)>,
+    stood: Vec<Stood>,
+}
+
+/// Where the cars stood on one of the lands, in the refined look or not, and when: which place is whose
+/// comes from who was there first, and whoever comes back to that land finds them there.
+struct Stood {
+    refined: bool,
+    ticks: Ticks,
+    berths: [Vec<Berth>; 2],
+}
+
+type Ticks = (Option<i64>, Option<i64>);
+
 impl Live {
     pub fn new(map: Arc<Map>, land: Arc<Land>) -> Live {
         let scars = Some(Box::new(Scars::new(map.clone(), land.clone())));
@@ -217,6 +239,7 @@ impl Live {
             portrait: None,
             fresh: false,
             berths: [vec![], vec![]],
+            elsewhere: vec![],
             backed: HashSet::new(),
             empty: vec![],
             stood: HashMap::new(),
@@ -261,6 +284,38 @@ impl Live {
         self.fresh = true;
     }
 
+    /// How far it is, for [`Live::go_on`].
+    pub fn between(&mut self) -> Between {
+        let (prev, now, ticks) = (self.prev.clone(), self.now.clone(), self.ticks());
+        let mut stood = std::mem::take(&mut self.elsewhere);
+        stood.retain(|s| s.ticks == ticks && s.refined != self.land.refined);
+        stood.push(Stood { refined: self.land.refined, ticks, berths: self.berths.clone() });
+        Between { prev, now, beat: self.beat, lasts: self.lasts, chosen: self.chosen, stood }
+    }
+
+    /// Goes on from where another was, with the same clock: whoever is on the way is as far along it, and
+    /// what this tick leaves behind is seen when it would have been.
+    pub fn go_on(&mut self, from: Between) {
+        from.prev.into_iter().chain(from.now).for_each(|s| self.take(s));
+        (self.beat, self.lasts, self.chosen) = (from.beat, from.lasts, from.chosen);
+        let ticks = self.ticks();
+        self.elsewhere = from.stood;
+        if let Some(s) = self.elsewhere.iter().find(|s| s.refined == self.land.refined && s.ticks == ticks) {
+            self.berths = s.berths.clone();
+            self.stood.clear();
+            for (k, b) in self.berths[1].iter().enumerate() {
+                self.stood.entry(patch(b.at)).or_default().push(k as u32);
+            }
+        }
+        self.fresh = false;
+        self.inside.resumes = true;
+    }
+
+    fn ticks(&self) -> Ticks {
+        let of = |s: &Option<Arc<Snap>>| s.as_ref().map(|s| s.tick);
+        (of(&self.prev), of(&self.now))
+    }
+
     /// Lets go of everybody: what is taken next has nothing to do with what was.
     pub fn forget(&mut self) {
         (self.now, self.prev) = (None, None);
@@ -270,6 +325,17 @@ impl Live {
         self.hits.clear();
         self.chosen = None;
         self.inside.open(&self.map, &self.land, None);
+    }
+
+    /// From when to when somebody drawn out of doors is on their way.
+    pub fn trip(&self, kind: Kind, id: u32) -> Option<(f32, f32)> {
+        let crowd = if kind == Kind::Undead { &self.undead } else { &self.people };
+        crowd.get(id)?.trip.as_ref().filter(|t| !t.stroll).map(|t| (t.t0, t.t1))
+    }
+
+    /// How many marks may be seen by now.
+    pub fn shown_marks(&self) -> usize {
+        self.now.as_ref().map_or(0, |n| self.known(n))
     }
 
     pub fn scars(&self) -> &Scars {
@@ -668,6 +734,7 @@ impl Live {
         if e.night > 0.02 && e.ppm > 0.12 {
             self.shine(&now, e);
         }
+        self.inside.resumes = false;
         self.was = Some(e);
         self.shown.lights = self.lights.len() / LIGHT;
     }

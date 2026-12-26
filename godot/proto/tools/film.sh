@@ -2,7 +2,7 @@
 # The films of the audit, as MP4 with a manifest: film.sh DIR [NAME ...] (all of them, if none is named);
 # film.sh --list names them.
 # From 31 to 39 they compare the four looks of docs/phase-3f-close-look.md: each is made four times, and put
-# together A B over C D.
+# together A B over C D. 40 is stopped in the middle of a stride and goes from one look to another and back.
 # SHORT=1 makes a tenth of each; JOBS at once (2). Needs the desktop build, ffmpeg and xvfb.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

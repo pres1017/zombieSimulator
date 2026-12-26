@@ -83,6 +83,9 @@ pub struct Indoors {
     kept: Vec<Rc<Plan>>,
     /// Just opened, or on another floor: nobody comes, everybody is there.
     new: bool,
+    /// It takes the place of another in the middle of a tick ([`super::live::Live::go_on`]): those who walk
+    /// are as far as they would be.
+    pub resumes: bool,
     /// Somebody is still on the way to the door.
     waits: bool,
     /// A window of a building that is the one broken there, whatever [`broken_way`] says (staged scenes).
@@ -228,6 +231,11 @@ impl Indoors {
     #[allow(clippy::too_many_arguments)]
     pub fn frame(&mut self, now: &Snap, prev: &Snap, fresh: bool, beat: Beat, dt: f32, coming: &Of, taken: &Of) {
         let Some(p) = self.plan.clone() else { return };
+        if self.new && self.resumes && !fresh {
+            self.settle(&p, prev, prev, beat, coming, taken);
+            self.new = false;
+            self.settle(&p, now, prev, beat, coming, taken);
+        }
         if fresh || self.new || self.waits {
             self.settle(&p, now, prev, beat, coming, taken);
             self.new = false;
@@ -557,7 +565,7 @@ impl Indoors {
         let id = g.m.id;
         let least = beat.least() * (1.0 + 0.4 * dice(id, 90));
         let pace = Pace { usual: pace, late: 0.5 * dice(id, 91), least };
-        let (t0, t1) = schedule(track.long(), pace, beat, false);
+        let (t0, t1) = schedule(track.long(), pace, beat, self.resumes);
         g.m.home = p.lot.outward(to);
         g.m.trip =
             Some(Trip { track, t0, t1, hidden: false, appears: false, vanishes: false, stroll: false, wheels: false });

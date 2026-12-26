@@ -45,6 +45,7 @@ func _by_touch() -> void:
 	await _followed()
 	await _indoors()
 	await _looks()
+	await _mid_stride()
 
 
 ## Whoever is out on foot can be touched, and followed: they stay where the eye is.
@@ -201,6 +202,74 @@ func _looks() -> void:
 	hold("the closest can be held back", absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, rig.ppm() / near)
 	hold("and the run has not moved", main.sim.tick() == tick, main.sim.tick())
 	main.hud.back()
+
+
+## The look is switched while somebody is in the middle of a stride, at 12 times life, and back again: they
+## stand where they stood, are still the chosen one, no mark comes early, and they go on from there.
+func _mid_stride() -> void:
+	var m := main as TownMain
+	main.set_speed(1)
+	main.set_playing(true)
+	var who := -1
+	for n in 60:
+		var before := {}
+		for id in 12000:
+			var p := main.sim.stage_place(0, id)
+			if is_finite(p.x) and p.w == -1.0:
+				before[id] = p
+		if before.is_empty():
+			await get_tree().create_timer(0.5).timeout
+			continue
+		# (only those in view are on their way)
+		var near: Vector4 = before.values()[n * 7 % before.size()]
+		main.rig.go(Vector2(near.x, near.z), 5.0, true)
+		await get_tree().create_timer(0.3).timeout
+		for id: int in before:
+			before[id] = main.sim.stage_place(0, id)
+		await get_tree().create_timer(0.5).timeout
+		for id: int in before:
+			var p := main.sim.stage_place(0, id)
+			var gone := Vector2(p.x - before[id].x, p.z - before[id].z).length()
+			if p.w == -1.0 and gone > 0.3 and gone < 5.0:
+				who = id
+				break
+		if who >= 0:
+			break
+	hold("somebody walks at 12 times life", who >= 0, [who, main.sim.tick()])
+	if who < 0:
+		return
+	main.show_one(0, who)
+	await frames(5)
+	main.set_playing(false)
+	await frames(20)
+	var tick := main.sim.tick()
+	var at := main.sim.stage_place(0, who)
+	var light: Array = _light()
+	var rest := [main._told, main._share, main.sim.stage_marks_known()]
+	for which: int in [0, 3, 0, 3]:
+		m.treat(which)
+		await frames(5)
+		var p := main.sim.stage_place(0, who)
+		var off := Vector2(p.x - at.x, p.z - at.z).length()
+		hold("in look %s they stand where they stood" % Town.TREATMENTS[which], p.w == at.w and off < 6.0, [at, p])
+		hold("in the same light, with the buildings as they were", light == _light(), [light, _light()])
+		hold("and nothing of this tick comes early", rest == [main._told, main._share, main.sim.stage_marks_known()]
+				and main.sim.tick() == tick and main.hud.card.id == who and main.rig.follow.is_valid(), rest)
+	at = main.sim.stage_place(0, who)
+	main.set_playing(true)
+	await frames(3)
+	var on := main.sim.stage_place(0, who)
+	hold("and they go on from there", Vector2(on.x - at.x, on.z - at.z).length() < 3.0, [at, on])
+	main.set_playing(false)
+	main.follow(false)
+	main.hud.back()
+
+
+func _light() -> Array:
+	var t := main.world as Town
+	var g: ShaderMaterial = t._mats.solid
+	return [t.hour, t._night, t._fall, g.get_shader_parameter("sun_dir"), g.get_shader_parameter("ambient"),
+			hash(t._states.get_image().get_data()) if t._states.get_image() != null else 0]
 
 
 func _saving() -> void:

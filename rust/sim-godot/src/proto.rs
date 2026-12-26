@@ -161,13 +161,16 @@ impl SimHost {
     #[func]
     fn stage_up(&mut self, refined: bool) -> bool {
         if self.stage.as_ref().is_none_or(|s| s.land.refined != refined) {
-            self.stage = None;
+            // (another land under the same run: it goes on from where the picture was, unless a scene was on)
+            let was = self.stage.take().filter(|s| s.play.is_none()).map(|mut s| s.live.between());
             let Some(map) = self.scene.as_ref().map(|s| s.map().clone()) else { return false };
             let land = Arc::new(Land::of(&map, refined));
             let mut live = Live::new(map.clone(), land.clone());
             live.dev = self.dev;
-            if let Some(s) = self.scene.as_ref().and_then(|s| s.now()) {
-                live.take(s.clone());
+            match (was, self.scene.as_ref().and_then(|s| s.now())) {
+                (Some(w), _) => live.go_on(w),
+                (None, Some(s)) => live.take(s.clone()),
+                _ => {}
             }
             self.stage = Some(Stage {
                 loader: Loader::new(map.clone(), land.clone()),
@@ -544,6 +547,12 @@ impl SimHost {
     #[func]
     fn stage_choose(&mut self, what: i64, id: i64) {
         self.stage.iter_mut().for_each(|s| s.live.chosen = kind(what).map(|k| (k, id)));
+    }
+
+    /// How many of the marks of the outbreak are seen by now; those of a tick come late in it.
+    #[func]
+    fn stage_marks_known(&self) -> i64 {
+        self.stage.as_ref().map_or(0, |s| s.live.shown_marks() as i64)
     }
 
     /// The buildings of a type, by number, the one with most others around it first.

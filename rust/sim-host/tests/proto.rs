@@ -376,3 +376,90 @@ fn boards_go_up_no_faster_than_people_work() {
     println!("{done} times");
     assert!(done > 0);
 }
+
+/// The looks stand on two lands. Whoever switches in the middle of a stride sees everybody as far along
+/// as they were, the chosen one still chosen, and the marks of the tick when they would have come.
+#[test]
+fn another_look_goes_on_in_the_middle_of_a_stride() {
+    let d = Dir::new("switch");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let lands = [false, true].map(|refined| Arc::new(Land::of(&map, refined)));
+    let new = |refined: usize| Live::new(map.clone(), lands[refined].clone());
+    let stand = |l: &Live| l.vehicles().iter().map(|v| (v.0.x, v.0.y, v.0.angle)).collect::<Vec<_>>();
+    let lasts = 25.0; // (12 times as fast as life)
+    let snaps = ticks(&mut h, 60, TICKS);
+    let (mut strides, mut early, mut indoors) = (0, 0, 0);
+    for w in snaps.windows(2) {
+        let (a, b) = (&w[0].people, &w[1].people);
+        // somebody who walks out of doors, seen as they go; and somebody who walks in a building
+        let gone = state::DEAD | state::GONE;
+        let there = |k: usize| (a.s[k] | b.s[k]) & gone == 0;
+        let far = |k: usize| (a.x[k] - b.x[k]).hypot(a.y[k] - b.y[k]);
+        let out =
+            (0..a.x.len()).find(|&k| there(k) && b.at[k] == -1 && a.at[k] >= -1 && (30.0..250.0).contains(&far(k)));
+        let within = (0..a.x.len()).find(|&k| {
+            there(k) && a.at[k] >= 0 && a.at[k] == b.at[k] && a.room[k] != b.room[k] && a.floor[k] == b.floor[k]
+        });
+        for (k, open) in
+            out.map(|k| (k, None)).into_iter().chain(within.map(|k| (k, Some((b.at[k] as u32, b.floor[k])))))
+        {
+            let at = ((a.x[k] + b.x[k]) / 2.0, (a.y[k] + b.y[k]) / 2.0);
+            let e = |t: f32| Eye { lasts, ppm: 10.0, ..eye(at.0, at.1, 4.0, t) };
+            let mut live = new(0);
+            live.chosen = Some((Kind::Person, k as i64));
+            live.inside.open(&map, &lands[0], open);
+            let mut time = 0.0;
+            for s in w {
+                live.take(s.clone());
+                for _ in 0..if s.tick == w[0].tick { 30 } else { 180 } {
+                    time += 1.0 / 30.0;
+                    live.frame(e(time));
+                }
+            }
+            let trip = |l: &Live| match open {
+                None => l.trip(Kind::Person, k as u32),
+                Some(_) => l
+                    .inside
+                    .guests
+                    .iter()
+                    .find(|g| g.m.id == k as u32 && g.kind == Kind::Person)?
+                    .m
+                    .trip
+                    .as_ref()
+                    .map(|t| (t.t0, t.t1)),
+            };
+            let (Some(was), marks) = (trip(&live), live.shown_marks()) else { continue };
+            if was.0 > time || was.1 < time + 0.5 {
+                continue;
+            }
+            // to the refined look and back, standing still all the while
+            let (from, cars) = (live.place(Kind::Person, k as i64), stand(&live));
+            for refined in [1, 0] {
+                let mut other = new(refined);
+                other.go_on(live.between());
+                other.inside.open(&map, &lands[refined], open);
+                other.frame(e(time));
+                let now = trip(&other);
+                assert!(
+                    now.is_some_and(|n| n.0 <= time && n.1 > time),
+                    "{k} in {open:?}, at {time}: {was:?}, now {now:?}"
+                );
+                assert_eq!(other.chosen, live.chosen);
+                assert_eq!(other.shown_marks(), marks, "tick {}", w[1].tick);
+                live = other;
+            }
+            assert_eq!(stand(&live), cars, "every car where it stood");
+            early += usize::from(marks < w[1].marks.len());
+            if open.is_some() {
+                indoors += 1;
+                continue;
+            }
+            // (they may have strolled a little before they set out, which nobody remembers)
+            let (p, q) = (from.unwrap().0, live.place(Kind::Person, k as i64).unwrap().0);
+            assert!((p.0 - q.0).hypot(p.1 - q.1) < 0.5, "{k} from {p:?} to {q:?}");
+            strides += 1;
+        }
+    }
+    assert!(strides > 5 && indoors > 0 && early > 0, "{strides} strides, {indoors} indoors, {early} before the marks");
+}

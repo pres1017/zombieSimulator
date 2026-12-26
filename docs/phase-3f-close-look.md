@@ -35,16 +35,20 @@ No film grain, sepia, vignette, outlines, tilt-shift or blurring were used.
 
 ## Side by side
 
-Each picture shows the same run (East Navarro, seed 1), tick, camera and hour: A and B above, C and D below. Each quarter has the pixels of a Pixel 7a.
+The four parts of a picture show the same run, tick, camera and hour: A and B above, C and D below. All are East Navarro, severe, seed 1, but 37, which is a catastrophic outbreak, seed 7587. The scenery is not quite the same in all four: C and D have more trees, hedges and sheds, and vehicles parked in other places. Each quarter has the pixels of a Pixel 7a.
 
 | | |
 |---|---|
 | ![](phase-3f/close-look/31-suburban-street.jpg) An ordinary street, day 1 | ![](phase-3f/close-look/32-walk-and-run.jpg) Somebody on the way, followed |
 | ![](phase-3f/close-look/33-house-interior.jpg) A furnished house | ![](phase-3f/close-look/34-hospital.jpg) The hospital the morning after the first night |
 | ![](phase-3f/close-look/35-night-encounter.jpg) An attack at a crossing at night, with street lamps | ![](phase-3f/close-look/39-power-cut.jpg) People on the way during the power cut |
-| ![](phase-3f/close-look/36-late-street.jpg) A street on day 15 of a severe outbreak | ![](phase-3f/close-look/37-closest.jpg) The closest view, from the film that goes from the middle to it and back |
+| ![](phase-3f/close-look/36-late-street.jpg) A street on day 15 of a severe outbreak | ![](phase-3f/close-look/37-closest.jpg) The closest view, from the film that goes from the middle to it and back (catastrophic, seed 7587) |
 
 Nine films show the same in motion (31 to 39 in `godot/proto/scripts/tools/film.gd`): a street, somebody followed on foot, a house, the hospital, the night attack, the late street, the camera going from the middle view to the closest and back, somebody followed while the camera turns all the way around, and the power cut. They are rendered offline with true timing, so they show the motion but not the frame rate.
+
+**Switching looks while the run stands** (film 40, East Navarro, severe, seed 1, at 12 times life): from left to right look A stopped in the middle of a stride, D, A again, and A a second and a half after it goes on. Whoever walks is as far along, still the chosen one, and no mark of the tick comes early; the light, the shadows and the parked vehicles are as they were. Up to build 0.3.102 one who was walking jumped to the end of the step.
+
+![](phase-3f/close-look/40-switched.jpg)
 
 ## What it costs
 

@@ -56,6 +56,8 @@ func treat(which: int) -> void:
 		var was := world as Town
 		var now := make_world() as Town
 		now.quality = was.quality
+		now.time = was.time
+		now.lasts = was.lasts
 		remove_child(was)
 		was.queue_free()
 		world = now
@@ -65,6 +67,9 @@ func treat(which: int) -> void:
 		_names.world = world
 		if _staged.is_empty():
 			now.open(was.opened, was.floor_)
+			# (the light of the hour, and how the buildings are, come with a tick, and none may come)
+			now.set_hour(was.hour)
+			now.renew()
 		else:
 			# (a staged scene goes on from the step it was at)
 			var step: int = _staged.step

@@ -53,6 +53,9 @@ const FILMS := {
 	"37-look-close-to-middle": {at = 488, spot = Vector2(15951, 21712), aside = Vector2(-15, -5), look = "t0", ppm = 7.0, pace = 1, lasts = 24, looks = true, near = 46.0},
 	"38-look-follow-and-turn": {of = INDOORS, at = 541, look = "t0", ppm = 38.0, pace = 1, lasts = 24, follow = 1, who = 136, looks = true, turns = 4},
 	"39-look-power-cut": {of = INDOORS, at = 341, look = "t0", ppm = 26.0, pace = 1, lasts = 24, follow = 0, who = 154, looks = true},
+	# stopped in the middle of a stride, and through the looks and back
+	"40-look-switched-mid-stride": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 1, lasts = 14, follow = 0, who = 3670,
+		looks = true, begins = "A", switches = [[5.0, "A"], [6.5, "D"], [8.0, "A"], [9.5, ""]]},
 }
 
 var _dir := ""
@@ -134,7 +137,7 @@ func _film(name_: String, f: Dictionary) -> void:
 		get_window().size = Vector2i(960, 960)
 		get_window().content_scale_factor = 2.625
 		main.hud.visible = false
-		(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "D"))))
+		(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(f.get("begins", Main.arg("treat", "D")))))
 	main.follow(false)
 	main.hud.back()
 	main.playing = false
@@ -240,6 +243,19 @@ func _film(name_: String, f: Dictionary) -> void:
 		if f.has("turns") and n % (int(seconds * FPS) / int(f.turns)) == 45:
 			rig.turn()
 		_cut -= 1.0 / FPS
+		for s: Array in f.get("switches", []):
+			if n == int(s[0] * FPS):
+				# (all stands still from the first of them to the last)
+				if s[1] == "":
+					_play()
+				else:
+					_on = false
+					main.set_playing(false)
+					(main as TownMain).treat(Town.TREATMENTS.find(s[1]))
+					main.show_one(f.follow, who)
+					_say()
+					await _there()
+				told.switches = told.get("switches", []) + [s]
 		if f.has("days") and n > 0 and n % int(seconds * FPS / f.days.size()) == 0 and _day + 1 < f.days.size():
 			# on to the same hour of another day; nothing of the days between is filmed
 			_day += 1
