@@ -1153,7 +1153,7 @@ fn those_indoors_stand_clear_of_each_other_and_of_the_dead() {
             let mut live = Live::new(map.clone(), land.clone());
             live.inside.open(&map, &land, Some((b as u32, 0)));
             live.take(w[1].clone());
-            (0..3).for_each(|n| _ = live.frame(eye(lot.x, lot.y, 16.0, n as f32 / FPS)));
+            (0..3).for_each(|n| live.frame(eye(lot.x, lot.y, 16.0, n as f32 / FPS)));
             let seen = live.inside.seen();
             let dead: Vec<P> = seen.iter().filter(|s| s.dead && !s.taken).map(|s| s.at).collect();
             let up: Vec<P> = seen.iter().filter(|s| !s.dead && s.how == Stands::Up).map(|s| s.at).collect();

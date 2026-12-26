@@ -1350,19 +1350,22 @@ impl Live {
             } else if new && comes && long < 0.5 {
                 (t0, t1) = (b.came, b.came + 0.4);
             }
+            // (the least it takes them, with the start in it, so that they are no faster after that either)
+            let rush = track.long() / fastest(b.lasts);
+            let rush = rush + (rush / 9.0).min(0.35);
             if let Some(due) = self.fights.due((undead, id), b) {
                 // (they set out early enough to get there at their own pace, or at once if that is late already;
                 // and no faster than others go the furthest that anyone does in a tick)
                 // (one who comes into view on the way has been on it since the tick began)
                 let since = if new { b.came } else { b.time };
-                t1 = t1.min(due.max(since + 0.05 + track.long() / fastest(b.lasts)));
+                t1 = t1.min(due.max(since + 0.05 + rush));
                 let takes = track.long() / (pace.usual * b.quick());
                 t0 = t0.min(t1 - takes.max(0.3)).max(since).min(t1 - 0.05);
             }
             // (a doorway lets them out one after the other)
             if let Some(&(n, of)) = self.files.get(&(undead, id)).filter(|_| !hidden) {
                 let by = f32::from(n) * FILE.0.min(FILE.1 * b.lasts / f32::from(of));
-                let latest = t1.max(t0 + by + track.long() / fastest(b.lasts));
+                let latest = t1.max(t0 + by + rush);
                 (t0, t1) = (t0 + by, if self.fights.due((undead, id), b).is_some() { latest } else { t1 + by });
             }
             if is_chosen && !hidden {

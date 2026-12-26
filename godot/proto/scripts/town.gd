@@ -71,6 +71,8 @@ var _fine_cars: Array[ArrayMesh] = []
 var _plain_cars: Array[ArrayMesh] = []
 ## By what it is: ground, solid, plant, figure, car, earth, network; and the shadows.
 var _mats := {}
+## Materials that are drawn for the first time only when they are needed: none, or everything stands still then.
+var cold := []
 var _far := {}
 var _near := {}
 var _finer := false
@@ -332,6 +334,10 @@ func _warm_up() -> void:
 	_warming.append(lamp)
 	_lamps.add_child(lamp)
 	_was_lit = true # (so that the lamps are drawn once, by day too)
+	var drawn := _warming.map(func(n: Node) -> Material:
+		return n.material if n is CanvasItem else n.material_override)
+	# (the roads are drawn from the start)
+	cold = _mats.keys().filter(func(m: String) -> bool: return m != "network" and _mats[m] not in drawn)
 
 
 static func _upright() -> QuadMesh:
