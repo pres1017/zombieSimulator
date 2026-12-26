@@ -12,3 +12,4 @@ A push that changes this file has GitHub make the films (.github/workflows/films
 10. After Astra's review of window shots: undead blood only where a fight itself took place, on its floor; only 18 19 20
 11. The close-up experiment: the four looks side by side; only 31 32 33 34 35 36 37 38 39
 12. Looks switched in the middle of a stride, as Astra asked; only 40
+13. Fights seen blow by blow, for Preston's view of the footage; only 41 42 43 44 45 46 47 48 49 50 51 52
