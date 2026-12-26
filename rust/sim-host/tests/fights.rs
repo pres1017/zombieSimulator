@@ -8,14 +8,18 @@ use sim_core::history::record::state;
 use sim_core::tick::blows::{Blow, Came, Clash, Deed, How};
 use sim_host::map::Map;
 use sim_host::proto::clash::{Cue, Doing, Who, ENDS};
+use sim_host::proto::gait::dist;
 use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live};
+use sim_host::proto::plan::Plan;
 use sim_host::{Kind, Snap};
 
 mod common;
 use common::{begin, digest, eye, ticks, Dir, TICKS};
 
 const FPS: f32 = 20.0;
+
+type P = (f32, f32);
 
 fn county(d: &Dir, name: &str) -> (sim_host::Host, Arc<Map>, Arc<Land>) {
     let h = begin(d, name);
@@ -293,6 +297,63 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
 }
 
 #[test]
+fn no_round_goes_through_the_inner_walls_of_an_open_house() {
+    let d = Dir::new("fights-walls");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 60);
+    let (mut open, mut barred, mut doors, mut windows) = (0, 0, 0, 0);
+    for w in snaps.windows(2) {
+        let inside = |c: &&Clash| c.b >= 0 && c.blows.iter().any(|b| b.deed == Deed::Shot);
+        for c in w[1].clashes.iter().filter(inside) {
+            let plan = Plan::new(&map, &land, c.b as u32);
+            let (lot, floor) = (plan.lot, plan.floor(c.floor));
+            let storey = &plan.storeys[floor];
+            let mut s = Seen::new(&map, &land, w, c, 40.0);
+            s.frames(ENDS * 40.0 - 0.1, &mut |l, _| {
+                for &(a, b, sees) in &l.rounds {
+                    // every 2 cm of it: next to a wall, it is in the gap of a door or at a window
+                    let (a, b) = (lot.inward(a.0, a.1), lot.inward(b.0, b.1));
+                    let n = (dist(a, b) / 0.02) as usize + 1;
+                    let at = |k: usize| {
+                        let t = k as f32 / n as f32;
+                        (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+                    };
+                    let (mut wall, mut door, mut window) = (None, false, false);
+                    for k in 1..=n {
+                        let (p, q) = (at(k - 1), at(k));
+                        let crosses = storey.walls.iter().any(|&(_, _, u, v)| {
+                            // (walls run along the house or across it)
+                            let upright = (u.0 - v.0).abs() < 1e-3;
+                            let along = |p: P| if upright { p.1 } else { p.0 };
+                            let across = |p: P| if upright { p.0 } else { p.1 };
+                            let i = across(u);
+                            let (lo, hi) = (along(u).min(along(v)), along(u).max(along(v)));
+                            (across(p) - i) * (across(q) - i) <= 0.0
+                                && across(p) != across(q)
+                                && (lo..=hi).contains(&along(q))
+                        });
+                        let held = |p: P| p.0.abs() <= lot.w / 2.0 && p.1.abs() <= lot.d / 2.0;
+                        let gap = storey.doors.iter().any(|d| dist(d.at, q) < d.wide / 2.0 + 0.03);
+                        let pane = storey.windows.iter().any(|w| dist(w.at, q) < w.wide / 2.0 + 0.33);
+                        if (crosses && !gap) || (held(p) != held(q) && !gap && !pane) {
+                            wall = Some(q);
+                        }
+                        door |= crosses && gap;
+                        window |= held(p) != held(q) && pane;
+                    }
+                    assert!(!sees || wall.is_none(), "building {} floor {floor}: {a:?} to {b:?} at {wall:?}", c.b);
+                    *(if sees { &mut open } else { &mut barred }) += 1;
+                    doors += usize::from(sees && door);
+                    windows += usize::from(sees && window);
+                }
+            });
+        }
+    }
+    println!("frames with a round: {open} seen, {doors} through a door, {windows} by a window; {barred} not drawn");
+    assert!(open > 20 && barred > 0, "{open} seen, {barred} not");
+}
+
+#[test]
 fn at_another_pace_nothing_that_is_still_to_come_is_passed_over() {
     let d = Dir::new("fights-share");
     let (mut h, map, land) = county(&d, "run");
@@ -340,7 +401,7 @@ fn a_fight_goes_on_through_a_pause_another_pace_and_another_look() {
     let d = Dir::new("fights-pace");
     let (mut h, map, land) = county(&d, "run");
     let snaps = ticks(&mut h, 40, TICKS + 60);
-    let mut n = 0;
+    let (mut n, mut still) = (0, 0);
     for w in snaps.windows(2) {
         let Some(c) = fights(&w[1]).into_iter().find(|c| !fallen(c).is_empty()) else { continue };
         for quick in [5.0, 1.0, 0.2] {
@@ -350,12 +411,20 @@ fn a_fight_goes_on_through_a_pause_another_pace_and_another_look() {
                 |l: &Live| everybody(c).map(|w| (w, l.fights().doing(w), l.fights().seen(w))).collect::<Vec<_>>();
             // it stands still, and in another look everybody does what they did
             let was = what(&s.live);
+            let places = s.live.seen_at();
             s.live.frame(Eye { time: s.time, ..s.e });
             assert_eq!(what(&s.live), was);
             let mut other = Live::new(map.clone(), land.clone());
             other.go_on(s.live.between());
             other.inside.open(&map, &land, (c.b >= 0).then_some((c.b as u32, c.floor)));
             other.frame(Eye { time: s.time, ..s.e });
+            // where they did it: whoever is in the open house or outdoors has not moved at all
+            for (who, at) in other.seen_at() {
+                let Some(p) = places.get(&who) else { panic!("{who:?} was not there") };
+                assert!(dist(at, *p) < 1e-3, "{who:?}, tick {}: {p:?} to {at:?}", w[1].tick);
+                still += 1;
+            }
+            assert_eq!(other.seen_at().len(), places.len());
             for ((who, a, _), (_, b, _)) in what(&other).iter().zip(&was) {
                 assert!(b.is_none() || a.map(|a| a.0) == b.map(|b| b.0), "{who:?}: {b:?}, then {a:?}");
             }
@@ -371,7 +440,8 @@ fn a_fight_goes_on_through_a_pause_another_pace_and_another_look() {
             n += 1;
         }
     }
-    assert!(n > 5, "{n}");
+    println!("{n} times, {still} in place");
+    assert!(n > 5 && still > 50, "{n}, {still}");
 }
 
 #[test]

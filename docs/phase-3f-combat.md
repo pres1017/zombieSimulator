@@ -49,19 +49,22 @@ fights of a tick in the busiest hours looked at took 7 KiB.
 All from **one real run**, East Navarro, severe, seed 1, with the cards hidden. Nothing is staged. "Recorded" is
 what the engine wrote down; [every action in order](phase-3f/combat-actions.txt).
 
+At 60× and 300× a tick has 5 s or 1 s for all of its blows. Those that hit are all shown; many misses are not.
+In the siege 16 of 16 hits are on screen at 60× and 27 of 27 at 300×, but only 3 of the 40 and 53 misses.
+
 | Film | Speed | What is seen | Recorded |
 | --- | --- | --- | --- |
-| 41 shot at night | 12× | A handgun by night | Tick 318: two shots, one staggered, one down |
+| 41 shot at night | 12× | A handgun by night | Tick 318: four shots, two of them misses, then staggered, then down |
 | 42 shotgun, three ticks | 12× | One person, one of the undead, fifteen minutes | Ticks 462 to 464: staggered; crippled; crippled, then down |
 | 51, 52 the same | 60×, 300× | | |
-| 53 the same | 60×, then 300× | The pace changes at 60% of tick 463 | |
-| 43 rifle and machete | 12× | Two people, day | Tick 435: the machete puts down two, the rifle one |
+| 53 the same | 60×, then 300× | The pace changes at 60% of tick 463 | As 42; at 300× the first shot of tick 464, a miss, is left out |
+| 43 rifle and machete | 12× | Two people, day | Tick 435: the rifle staggers one of the undead (84) and puts down another; the machete puts down 84 and a third |
 | 44 axe indoors | 12× | A kitchen; one with an axe, one with bare hands | Tick 271: staggered, nothing, nothing, down; a lunge at the other fails |
 | 48 the same | 4× | | |
 | 45 crowd at night | 12× | 27 people, three undead | Tick 304: the rifle cripples one; three bitten, two scratched |
 | 46 a fight lost | 12× | A family overrun by a dozen | Tick 393: two killed, a child bitten |
 | 47 from a window | 12× | Those outside are shot from within; one of the undead is followed | Tick 406: three down, one crippled |
-| 49, 50 siege | 60×, 300× | A store besieged for an hour and more | Ticks 402 on |
+| 49, 50 siege | 60×, 300× | A store besieged for an hour and more | Ticks 403 to 410, and 403 to 426: [shot by shot](phase-3f/combat-siege.txt) |
 
 `godot/proto/tools/film.sh DIR 41-fight-shot-at-night` makes one of them.
 
@@ -75,9 +78,12 @@ what the engine wrote down; [every action in order](phase-3f/combat-actions.txt)
   - Fights that share somebody, and fire from windows and at an approach (177 shots, 9 strokes, 809 lunges):
     what is done to each of them comes in the engine's order with the engine's outcome, whoever acts is seen
     acting, whoever is crippled stays down, no round crosses a house.
+  - Rounds from, into and within open houses in 564 frames, followed every 2 cm: none is drawn through an inner wall or
+    an outer one, only through doors and windows. In 142 of the frames a wall is in the way, and
+    the round is not drawn.
   - Another pace at 60% of a tick (60× to 300×, back, and 12× to 300×, 45 fights): the tick is as far as it was,
     every blow that counts is seen once, marks come no sooner.
-  - Paused, and in another look: everybody goes on with what they did.
+  - Paused, and in another look: everybody goes on with what they did, and nobody has moved by a millimeter.
   - The watched run ended with the same digest as the one nobody looked at.
 - A test in `proto/clash.rs`: two houses and a crowd fire at the same two of the undead, and nobody falls before
   the last shot that the engine gives them.

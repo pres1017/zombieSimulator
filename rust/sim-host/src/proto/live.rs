@@ -19,7 +19,7 @@ use super::folk::Folk;
 use super::gait::{
     beside, clear_of_walls, dist, mix, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P,
 };
-use super::indoors::{How, Indoors, Seen};
+use super::indoors::{How, Indoors, Seen, Within};
 use super::inside::broken_way;
 use super::land::{deep, Land, Lot};
 use super::mesh::{dice, pick};
@@ -233,6 +233,17 @@ pub struct Between {
     chosen: Option<(Kind, i64)>,
     stood: Vec<Stood>,
     fights: Fights,
+    ways: Ways,
+}
+
+/// Everybody who is in view, wherever they are on their way.
+#[derive(Clone, Default)]
+struct Ways {
+    people: Crowd,
+    undead: Crowd,
+    drives: Crowd,
+    went_in: HashSet<(bool, u32)>,
+    within: Option<Within>,
 }
 
 /// Where the cars stood on one of the lands, in the refined look or not, and when: which place is whose
@@ -241,6 +252,9 @@ struct Stood {
     refined: bool,
     ticks: Ticks,
     berths: [Vec<Berth>; 2],
+    /// Everybody, and at what time: as long as it stands still nobody has moved.
+    ways: Ways,
+    time: f32,
 }
 
 type Ticks = (Option<i64>, Option<i64>);
@@ -319,9 +333,22 @@ impl Live {
         let (prev, now, ticks) = (self.prev.clone(), self.now.clone(), self.ticks());
         let mut stood = std::mem::take(&mut self.elsewhere);
         stood.retain(|s| s.ticks == ticks && s.refined != self.land.refined);
-        stood.push(Stood { refined: self.land.refined, ticks, berths: self.berths.clone() });
+        let ways = Ways {
+            people: std::mem::take(&mut self.people),
+            undead: std::mem::take(&mut self.undead),
+            drives: std::mem::take(&mut self.drives),
+            went_in: std::mem::take(&mut self.went_in),
+            within: self.inside.within(),
+        };
+        stood.push(Stood {
+            refined: self.land.refined,
+            ticks,
+            berths: self.berths.clone(),
+            ways: ways.clone(),
+            time: self.beat.time,
+        });
         let fights = std::mem::take(&mut self.fights);
-        Between { prev, now, beat: self.beat, lasts: self.lasts, chosen: self.chosen, stood, fights }
+        Between { prev, now, beat: self.beat, lasts: self.lasts, chosen: self.chosen, stood, fights, ways }
     }
 
     /// Goes on from where another was, with the same clock: whoever is on the way is as far along it, and
@@ -333,6 +360,19 @@ impl Live {
         self.elsewhere = from.stood;
         self.fights = from.fights;
         self.fights.handed = true;
+        let mut ways = from.ways;
+        let same = |s: &&Stood| s.refined == self.land.refined && s.ticks == ticks && s.time == from.beat.time;
+        let stood_still = self.elsewhere.iter().find(same).map(|s| s.ways.clone());
+        let exactly = stood_still.is_some();
+        if let Some(w) = stood_still {
+            ways = w;
+        } else {
+            for c in [&mut ways.people, &mut ways.undead] {
+                c.retain(|m| m.on_other_land(&self.land, from.beat.time));
+            }
+        }
+        self.inside.was = ways.within.take().map(|w| (w, exactly));
+        (self.people, self.undead, self.drives, self.went_in) = (ways.people, ways.undead, ways.drives, ways.went_in);
         if let Some(s) = self.elsewhere.iter().find(|s| s.refined == self.land.refined && s.ticks == ticks) {
             self.berths = s.berths.clone();
             self.stood.clear();
@@ -374,6 +414,12 @@ impl Live {
 
     pub fn beat(&self) -> Beat {
         self.beat
+    }
+
+    /// Everybody who is drawn, whether one of the undead and the number, and where.
+    pub fn seen_at(&self) -> HashMap<(bool, u32), P> {
+        let all = self.hits.iter().filter(|h| h.kind != Kind::Car);
+        all.map(|h| ((h.kind == Kind::Undead, h.id), h.at)).collect()
     }
 
     /// How many marks may be seen by now.
@@ -1507,7 +1553,7 @@ impl Live {
             }
             let Cue::Flash(arm) = m.cue else { continue };
             // where the barrel ends: before them, or before the wall of the house they fire from
-            let (from, high) = match (m.from, self.fights.seen(m.by)) {
+            let (from, body, high) = match (m.from, self.fights.seen(m.by)) {
                 (Some((b, floor)), _) => {
                     let lot = self.land.lots[b as usize];
                     let (u, v) = lot.inward(to.0, to.1);
@@ -1523,13 +1569,13 @@ impl Live {
                         at.0.clamp(-lot.w / 2.0 - 0.2, lot.w / 2.0 + 0.2),
                         at.1.clamp(-lot.d / 2.0 - 0.2, lot.d / 2.0 + 0.2),
                     );
-                    (lot.outward(at), 1.5 + 2.8 * f32::from(floor))
+                    (lot.outward(at), lot.outward(at), 1.5 + 2.8 * f32::from(floor))
                 }
                 (None, Some(p)) => {
                     let l = dist(p, to).max(0.1);
                     let reach = if arm == Arm::Handgun { 0.62 } else { 0.86 };
-                    let p = (p.0 + (to.0 - p.0) / l * reach, p.1 + (to.1 - p.1) / l * reach);
-                    (p, level + if arm == Arm::Handgun { 1.28 } else { 1.38 })
+                    let end = (p.0 + (to.0 - p.0) / l * reach, p.1 + (to.1 - p.1) / l * reach);
+                    (end, p, level + if arm == Arm::Handgun { 1.28 } else { 1.38 })
                 }
                 _ => continue,
             };
@@ -1538,8 +1584,8 @@ impl Live {
                 puffs.push(([from.0, from.1, high], 3.0, ago / 0.10, size));
                 // (the round itself, on its way there: not through a wall, for the engine knows nothing of
                 // how they saw one another)
-                let sees = self.sees(from, to);
-                self.rounds.push((from, to, sees));
+                let sees = self.sees(body, to);
+                self.rounds.push((body, to, sees));
                 if sees {
                     let p = mix(from, to, (ago / 0.10).clamp(0.12, 0.95));
                     puffs.push(([p.0, p.1, high + (level + 1.1 - high) * ago / 0.10], 5.0, 0.0, 0.13));

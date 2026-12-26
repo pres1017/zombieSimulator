@@ -36,6 +36,16 @@ pub enum How {
     At,
 }
 
+/// Those in the open building, and on which floor; whether somebody is still on the way to it.
+#[derive(Clone)]
+pub struct Within {
+    b: u32,
+    floor: usize,
+    guests: Vec<Guest>,
+    waits: bool,
+}
+
+#[derive(Clone)]
 pub struct Guest {
     pub kind: Kind,
     pub m: Mover,
@@ -86,6 +96,9 @@ pub struct Indoors {
     /// It takes the place of another in the middle of a tick ([`super::live::Live::go_on`]): those who walk
     /// are as far as they would be.
     pub resumes: bool,
+    /// Who was in the building that was open in the other, and the floor; whether nothing has changed since
+    /// they stood in this very one.
+    pub was: Option<(Within, bool)>,
     /// By when those have to be where they are going who fight there in this tick.
     pub due: HashMap<(bool, u32), f32>,
     /// Somebody is still on the way to the door.
@@ -233,10 +246,17 @@ impl Indoors {
     #[allow(clippy::too_many_arguments)]
     pub fn frame(&mut self, now: &Snap, prev: &Snap, fresh: bool, beat: Beat, dt: f32, coming: &Of, taken: &Of) {
         let Some(p) = self.plan.clone() else { return };
-        if self.new && self.resumes && !fresh {
+        let was =
+            self.was.take().filter(|w| self.new && self.resumes && !fresh && (w.0.b, w.0.floor) == (p.b, self.floor));
+        if let Some((w, true)) = was {
+            (self.guests, self.waits, self.new) = (w.guests, w.waits, false);
+            self.lay_out(&p, now, taken);
+            self.look(&p, now);
+        } else if self.new && self.resumes && !fresh {
             self.settle(&p, prev, prev, beat, coming, taken);
             self.new = false;
             self.settle(&p, now, prev, beat, coming, taken);
+            self.place_as(&p, was.map_or(vec![], |w| w.0.guests), beat.time);
         }
         if fresh || self.new || self.waits {
             self.settle(&p, now, prev, beat, coming, taken);
@@ -246,6 +266,36 @@ impl Indoors {
             let walked = g.m.trip.is_some();
             g.m.go(beat.time, dt) && !(g.leaves && walked && g.m.trip.is_none())
         });
+    }
+
+    /// Everybody in here, for another look.
+    pub fn within(&mut self) -> Option<Within> {
+        let (b, floor, waits) = (self.building()?, self.floor, self.waits);
+        Some(Within { b, floor, guests: std::mem::take(&mut self.guests), waits })
+    }
+
+    /// Those who were here in another look stand where they stood, if there is room, and go on from there.
+    fn place_as(&mut self, p: &Plan, was: Vec<Guest>, time: f32) {
+        let s = &p.storeys[self.floor];
+        let clear = |way: &[P]| {
+            let way: Vec<P> = way.iter().map(|q| p.lot.inward(q.0, q.1)).collect();
+            way.windows(2).all(|w| s.clear(&p.lot, w[0], w[1])) && s.walkable(&p.lot, way[0])
+        };
+        for w in was {
+            let Some(g) = self.guests.iter_mut().find(|g| g.kind == w.kind && g.m.id == w.m.id) else { continue };
+            let way = w.m.rest_of_way();
+            let at = p.lot.inward(w.m.at.0, w.m.at.1);
+            if w.m.trip.is_none() && (w.how != How::Up || g.how != How::Up || s.room_at(at) != Some(g.room)) {
+                continue;
+            }
+            if clear(&way) {
+                g.m = w.m;
+            } else if s.walkable(&p.lot, at) && w.m.trip.is_some() {
+                g.m = w.m;
+                let way = s.way(&p.lot, at, g.spot);
+                g.m.go_by(way.into_iter().map(|q| p.lot.outward(q)).collect(), time);
+            }
+        }
     }
 
     fn broken(&self, p: &Plan, breached: bool) -> Option<usize> {

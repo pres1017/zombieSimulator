@@ -251,7 +251,7 @@ func _mid_stride() -> void:
 		await frames(5)
 		var p := main.sim.stage_place(0, who)
 		var off := Vector2(p.x - at.x, p.z - at.z).length()
-		hold("in look %s they stand where they stood" % Town.TREATMENTS[which], p.w == at.w and off < 6.0, [at, p])
+		hold("in look %s they stand where they stood" % Town.TREATMENTS[which], p.w == at.w and off < 0.02, [at, p])
 		hold("in the same light, with the buildings as they were", light == _light(), [light, _light()])
 		var here := [main._told, main._share, main.sim.stage_marks_known()]
 		hold("and nothing of this tick comes early", here[0] == rest[0] and absf(here[1] - rest[1]) < 1e-3 and here[2] == rest[2]
@@ -261,6 +261,11 @@ func _mid_stride() -> void:
 	await frames(3)
 	var on := main.sim.stage_place(0, who)
 	hold("and they go on from there", Vector2(on.x - at.x, on.z - at.z).length() < 3.0, [at, on])
+	var gone := func() -> float:
+		var p := main.sim.stage_place(0, who)
+		return Vector2(p.x - at.x, p.z - at.z).length()
+	await until(func() -> bool: return gone.call() > 0.1, 3.0)
+	hold("and are on their way again", gone.call() > 0.1, [at, main.sim.stage_place(0, who), main.sim.tick() - tick])
 	main.set_playing(false)
 	main.follow(false)
 	main.hud.back()

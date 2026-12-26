@@ -29,6 +29,7 @@ pub fn turn(a: f32, b: f32) -> f32 {
     (b - a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
+#[derive(Clone)]
 pub struct Track {
     pub at: Vec<P>,
     far: Vec<f32>,
@@ -64,6 +65,7 @@ impl Track {
 /// s that it takes to fade.
 const FADE: f32 = 0.35;
 
+#[derive(Clone)]
 pub struct Trip {
     pub track: Track,
     pub t0: f32,
@@ -392,6 +394,7 @@ pub fn straying(a: P, b: P, id: u32) -> Vec<P> {
 /// What the engine said of someone: where, and in which building (-1: none).
 pub type Aim = (f32, f32, i32);
 
+#[derive(Clone)]
 pub struct Mover {
     pub id: u32,
     pub at: P,
@@ -443,6 +446,41 @@ impl Mover {
         self.rest = then(self.rest);
     }
 
+    /// The way they still have to go, from where they are.
+    pub fn rest_of_way(&self) -> Vec<P> {
+        let Some(t) = &self.trip else { return vec![self.at] };
+        let ahead = t.track.at.iter().zip(&t.track.far).filter(|x| *x.1 > self.walked + 1e-3).map(|x| *x.0);
+        std::iter::once(self.at).chain(ahead).collect()
+    }
+
+    /// Goes that way from here on, by when they would have been there.
+    pub fn go_by(&mut self, way: Vec<P>, time: f32) {
+        if let Some(t) = &mut self.trip {
+            (t.track, t.appears) = (Track::new(way), false);
+            t.t0 = t.t0.max(time);
+            t.t1 = t.t1.max(t.t0 + 0.2);
+        }
+    }
+
+    /// The same moment on another land, where other walls stand: they are where they were, and go around
+    /// what is in their way there. False: they stood where there is a house now.
+    pub fn on_other_land(&mut self, land: &Land, time: f32) -> bool {
+        match &self.trip {
+            Some(t) if t.hidden || t.wheels => true,
+            Some(t) => {
+                let (stroll, old) = (t.stroll, self.rest_of_way());
+                let new = clear_of_walls(land, &old, 0.35);
+                if new != old && stroll {
+                    self.trip = None;
+                } else if new != old {
+                    self.go_by(new, time);
+                }
+                true
+            }
+            None => self.aim.is_none_or(|a| a.2 != -1) || land.house_at(self.at.0, self.at.1, 0.2).is_none(),
+        }
+    }
+
     /// Goes on to `time`. Whether there is still something to be seen.
     pub fn go(&mut self, time: f32, dt: f32) -> bool {
         self.moving = false;
@@ -478,7 +516,7 @@ impl Mover {
 }
 
 /// Everyone of a kind who is in view, found by number.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Crowd {
     slot: Vec<u32>,
     pub all: Vec<Mover>,

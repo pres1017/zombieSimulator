@@ -46,7 +46,7 @@ The four parts of a picture show the same run, tick, camera and hour: A and B ab
 
 Nine films show the same in motion (31 to 39 in `godot/proto/scripts/tools/film.gd`): a street, somebody followed on foot, a house, the hospital, the night attack, the late street, the camera going from the middle view to the closest and back, somebody followed while the camera turns all the way around, and the power cut. They are rendered offline with true timing, so they show the motion but not the frame rate.
 
-**Switching looks while the run stands** (film 40, East Navarro, severe, seed 1, at 12 times life): from left to right look A stopped in the middle of a stride, D, A again, and A a second and a half after it goes on. Whoever walks is as far along, still the chosen one, and no mark of the tick comes early; the light, the shadows and the parked vehicles are as they were. Up to build 0.3.102 one who was walking jumped to the end of the step.
+**Switching looks while the run stands** (film 40, East Navarro, severe, seed 1, at 12 times life): from left to right look A stopped in the middle of a stride, D, A again, and A a second and a half after it goes on. Everybody stands exactly where they stood, also back in the first look, whoever walks is still the chosen one and goes on from there, and no mark of the tick comes early; the light, the shadows and the parked vehicles are as they were. Up to build 0.3.102 one who was walking jumped to the end of the step.
 
 ![](phase-3f/close-look/40-switched.jpg)
 

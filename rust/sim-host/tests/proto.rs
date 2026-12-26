@@ -435,11 +435,25 @@ fn another_look_goes_on_in_the_middle_of_a_stride() {
             }
             // to the refined look and back, standing still all the while
             let (from, cars) = (live.place(Kind::Person, k as i64), stand(&live));
-            for refined in [1, 0] {
+            let everybody = live.seen_at();
+            for refined in [1, 0, 1, 0] {
                 let mut other = new(refined);
                 other.go_on(live.between());
                 other.inside.open(&map, &lands[refined], open);
                 other.frame(e(time));
+                // whoever is on their way is where they were, and back in the first look all of them are
+                let near = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).hypot(p.1 - q.1);
+                let here = other.place(Kind::Person, k as i64).unwrap().0;
+                if open.is_none() {
+                    let off = near(here, from.unwrap().0);
+                    assert!(off < 1e-3, "{k} went {off} m in the other look");
+                }
+                if refined == 0 {
+                    for (who, at) in other.seen_at() {
+                        assert!(everybody.get(&who).is_some_and(|q| near(at, *q) < 1e-3), "{who:?} is at {at:?}");
+                    }
+                    assert_eq!(other.seen_at().len(), everybody.len());
+                }
                 let now = trip(&other);
                 assert!(
                     now.is_some_and(|n| n.0 <= time && n.1 > time),
@@ -455,9 +469,32 @@ fn another_look_goes_on_in_the_middle_of_a_stride() {
                 indoors += 1;
                 continue;
             }
-            // (they may have strolled a little before they set out, which nobody remembers)
-            let (p, q) = (from.unwrap().0, live.place(Kind::Person, k as i64).unwrap().0);
-            assert!((p.0 - q.0).hypot(p.1 - q.1) < 0.5, "{k} from {p:?} to {q:?}");
+            // and then they go on, in the other look as in this one, as fast as before
+            let trip = live.trip(Kind::Person, k as u32).unwrap();
+            let mut steps: Vec<f32> = vec![];
+            for refined in [0, 1] {
+                if refined == 1 {
+                    let mut other = new(1);
+                    other.go_on(live.between());
+                    live = other;
+                    live.frame(e(time));
+                }
+                let mut at = live.place(Kind::Person, k as i64).unwrap().0;
+                let mut gone = 0.0;
+                for _ in 0..7 {
+                    time += 1.0 / 30.0;
+                    live.frame(e(time));
+                    let now = live.place(Kind::Person, k as i64).unwrap().0;
+                    let step = (now.0 - at.0).hypot(now.1 - at.1);
+                    steps.push(step);
+                    (at, gone) = (now, gone + step);
+                }
+                assert!(gone > 0.05 || trip.0 > time - 0.3, "{k} stands, {gone} m");
+            }
+            // (some go a long way round by road: each has their own speed, and no step is a leap)
+            let mut order = steps.clone();
+            order.sort_by(f32::total_cmp);
+            assert!(order[13] < 2.0 * order[7] + 0.3, "{k} leaps: {steps:?}");
             strides += 1;
         }
     }
