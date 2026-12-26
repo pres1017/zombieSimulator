@@ -24,7 +24,12 @@ pub const BUNDLED_DEFAULTS: &str = include_str!("../../../../zombiesim/defaults.
 /// Where this engine's rules are not Python's: laid over defaults.yaml, under the config file and the
 /// overrides. How often a bite and a scratch carry it, whether the wound is survived or kills; no
 /// strain moves either (strain.rs).
-const ENGINE_DEFAULTS: [(&str, f64); 2] = [("infection.bite_infect_prob", 1.0), ("infection.scratch_carries", 0.25)];
+const ENGINE_DEFAULTS: [(&str, f64); 3] = [
+    ("infection.bite_infect_prob", 1.0),
+    ("infection.scratch_carries", 0.25),
+    // (how many have been bitten when it begins: the man in the ambulance and others, at home)
+    ("infection.first_cases", 1.0),
+];
 
 #[derive(Debug, Clone)]
 pub struct Config {

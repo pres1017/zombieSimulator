@@ -16,7 +16,8 @@ pub struct Severity {
     virulence: f64,
     /// The same in Little Tallis (`small`), where most of the county is one town.
     in_a_town: f64,
-    /// `section.key=value`, besides.
+    /// `section.key=value`, besides. All but the mildest begin with several who have been bitten: one alone may be
+    /// put down within the hour, and that is the end of it (Phase 3G).
     sets: &'static [&'static str],
 }
 
@@ -37,7 +38,7 @@ pub const SEVERITIES: [Severity; 4] = [
         virulence: 0.5,
         in_a_town: -0.4,
         // (the rest of the state holds, so there is help to send)
-        sets: &["outside.presence=0", "recovery.guard_day=10"],
+        sets: &["infection.first_cases=4", "outside.presence=0", "recovery.guard_day=10"],
     },
     Severity {
         key: "severe",
@@ -45,7 +46,7 @@ pub const SEVERITIES: [Severity; 4] = [
         about: "No help comes. Most are lost, and the dead keep the county.",
         virulence: 0.5,
         in_a_town: -0.25,
-        sets: &[],
+        sets: &["infection.first_cases=4"],
     },
     Severity {
         key: "catastrophic",
@@ -53,7 +54,7 @@ pub const SEVERITIES: [Severity; 4] = [
         about: "The county falls within weeks.",
         virulence: 2.0,
         in_a_town: 1.0,
-        sets: &[],
+        sets: &["infection.first_cases=8"],
     },
 ];
 

@@ -433,6 +433,22 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
             counts.push(("strain".into(), 1));
         }
         h.notable.data[p] = true;
+        let more = others_bitten(cfg, useed, &mut h, dt_min, p)?;
+        for (q, timer) in &more {
+            events.push(event_line(&[
+                ("t", "0".into()),
+                ("k", "\"bitten\"".into()),
+                ("a", q.to_string()),
+                ("z", "-1".into()),
+                ("bld", h.b.data[*q].to_string()),
+                ("timer_min", (timer.round() as i64).to_string()),
+                ("x", (h.x.data[*q].round() as i64).to_string()),
+                ("y", (h.y.data[*q].round() as i64).to_string()),
+            ]));
+        }
+        if !more.is_empty() {
+            counts.push(("bitten".into(), more.len() as i64));
+        }
         note = format!("patient zero #{p} brought into the emergency room at tick 0");
     } else {
         // no hospital or no candidate: the reference engine cannot start; natively the run goes
@@ -913,4 +929,42 @@ pub fn from_config(
     // the two belong together by their start key and the digest of the plans
     let native = file::encode(&pop, &week, &c, &s.native, "");
     Ok((s.snapshot, native))
+}
+
+/// Those who were bitten before it begins, besides the man in the ambulance (`infection.first_cases` in all):
+/// grown-ups at home, of different households, who think nothing of it. How long each has, minutes.
+fn others_bitten(
+    cfg: &Py,
+    seed: u64,
+    h: &mut crate::state::generated::Humans,
+    dt_min: f64,
+    zero: usize,
+) -> Result<Vec<(usize, f64)>> {
+    let n = (cfg.path("infection.first_cases").and_then(Py::as_f64).unwrap_or(1.0).max(1.0) as usize) - 1;
+    let mut out: Vec<(usize, f64)> = vec![];
+    if n == 0 {
+        return Ok(out);
+    }
+    let (med, sigma) = (req_f(cfg, "infection.timer_median_min")?, req_f(cfg, "infection.timer_sigma")?);
+    let (lo, hi) = (req_f(cfg, "infection.timer_min_min")?, req_f(cfg, "infection.timer_max_min")?);
+    let mut g = Generator::new(&[seed, 71]);
+    let fits = |h: &crate::state::generated::Humans, p: usize| {
+        (18..70).contains(&h.age.data[p])
+            && h.mobile.data[p]
+            && !h.patient.data[p]
+            && h.b.data[p] >= 0
+            && h.b.data[p] == h.home.data[p]
+    };
+    let mut all: Vec<usize> = (0..h.n as usize).filter(|&p| p != zero && fits(h, p)).collect();
+    while out.len() < n && !all.is_empty() {
+        let p = all[g.integers(0, all.len() as i64)? as usize];
+        all.retain(|&q| h.hh.data[q] != h.hh.data[p]);
+        let timer = g.lognormal(med.ln(), sigma)?.clamp(lo, hi);
+        h.infected.data[p] = true;
+        h.bitten_tick.data[p] = 0;
+        h.turn_tick.data[p] = (pyops::round_half_even(timer / dt_min) as i64).max(1) as i32;
+        h.notable.data[p] = true;
+        out.push((p, timer));
+    }
+    Ok(out)
 }
