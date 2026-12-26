@@ -1,6 +1,6 @@
 # How bad an outbreak is, and how a county comes back
 
-24 December 2026. Small county (Little Tallis, 10,000 people) and East Navarro (8,922).
+24 December 2026, with [new settings and numbers of 26 December](#after-phase-3g-engine-6), after the undead and the people in their way learned to behave differently. Everything above that section describes engines 4 and 5. Small county (Little Tallis, 10,000 people) and East Navarro (8,922).
 
 **Hard-won is now a surge and then a comeback, and Severe leaves few people.** Over eight seeds in each county, every Hard-won run ended with the undead gone and people back at work, and no Severe run ended at all. Preston's own run (East Navarro, Severe, seed 6096) has 612 people living on day 55, where it had 4,672 on day 53.
 
@@ -93,6 +93,30 @@ Every Contained and Hard-won run still ends with no undead, and no Severe or Cat
 All 24 recover: no undead and nobody infected at the end, the all-clear given, and every town retaken wherever the Guard was needed. The other presets are as they were.
 
 **One household** (Hard-won, Little Tallis at −0.4, seed 2). The Hoovers of Ashford are at a farm south of Kemper on day 3 when a brute gets in. At 12:30 it crushes Shelley, 56, then her son Drew, 25, and ten minutes after her Chase, 65, outside. None of the three had been touched before, and they stay down. Mary, 19, is bitten in the kitchen by another of the undead, and ten minutes later the brute kills her too. She gets up within the hour.
+
+## After Phase 3G (engine 6)
+
+People who are found by the undead now fight or run instead of hiding on, which makes them a much harder match, and the undead sense, choose and hold on ([Phase 3G](phase-3g.md)). With the old strains every Severe run in East Navarro died out within 15 days. So the strains are stronger, and every outbreak begins with several bitten people instead of one man in an ambulance:
+
+| Name | People bitten at the start | Strain, East Navarro and Navarro | Strain, Little Tallis |
+|---|---|---|---|
+| Contained | 6 | 0.5 | 0 |
+| Hard-won | 8 | 2.5, with help from outside | 2, with help from outside |
+| Severe | 8 | 2.5 | 2.5 |
+| Catastrophic | 12 | 4 | 4 |
+
+| | Seeds | Undead at most | Dead | Living | Undead at the end |
+|---|---|---|---|---|---|
+| East Navarro, Contained, day 14 | 8 | 6 to 32 (21) | 26 to 106 (58) | 8,127 to 8,363 (8,313) | 0 |
+| East Navarro, Hard-won, day 36 | 8 | 67 to 2,103 (1,663) | 301 to 3,913 (2,861) | 4,321 to 8,210 (5,435) | 0 |
+| East Navarro, Severe, day 55 | 8 | 1,868 to 5,338 (3,238) | 4,647 to 8,136 (6,413) | 67 to 2,118 (1,140) | 1,866 to 5,338 (3,238) |
+| East Navarro, Catastrophic, day 40 | 2 | 6,351 to 7,435 | 8,244 to 8,383 | 3 to 5 | 6,351 to 7,435 |
+| Little Tallis, Contained, day 15 | 8 | 3 to 44 (8) | 21 to 334 (33) | 8,670 to 9,007 (8,851) | 0 |
+| Little Tallis, Hard-won, day 36 | 8 | 14 to 2,798 (2,243) | 42 to 5,122 (3,910) | 4,005 to 8,829 (5,096) | 0 |
+| Little Tallis, Severe, day 55 | 8 | 3,532 to 6,542 (4,535) | 7,325 to 9,090 (8,853) | 0 to 1,417 (114) | 3,530 to 6,542 (4,535) |
+| Little Tallis, Catastrophic, day 40 | 2 | 7,423 to 8,023 | 8,919 to 9,156 | 5 to 10 | 7,423 to 8,023 |
+
+Lowest to highest, with the median in brackets. Every Contained and Hard-won run ends with no undead, and no Severe or Catastrophic run ends at all. In two of the 16 Hard-won runs the people of the county win before it takes hold.
 
 ## Correctness and determinism
 

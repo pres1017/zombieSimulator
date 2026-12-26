@@ -16,7 +16,7 @@ pub struct Severity {
     virulence: f64,
     /// The same in Little Tallis (`small`), where most of the county is one town.
     in_a_town: f64,
-    /// `section.key=value`, besides. All but the mildest begin with several who have been bitten: one alone may be
+    /// `section.key=value`, besides. Each begins with several who have been bitten: one alone may be
     /// put down within the hour, and that is the end of it (Phase 3G).
     sets: &'static [&'static str],
 }
@@ -27,9 +27,9 @@ pub const SEVERITIES: [Severity; 4] = [
         key: "contained",
         name: "Contained",
         about: "A bad week, put down before it spreads.",
-        virulence: 0.0,
+        virulence: 0.5,
         in_a_town: 0.0,
-        sets: &[],
+        sets: &["infection.first_cases=6"],
     },
     Severity {
         key: "hard_won",
