@@ -40,6 +40,13 @@ var hour := 12.0
 var held := -1.0
 ## People, undead, bodies, cars, lights, left out: as last drawn.
 var counts := PackedInt32Array()
+## Where the time of the last frame went (us): squares, the open floor, who and what is in view, marks.
+var spent := PackedInt32Array([0, 0, 0, 0])
+## What was drawn for the first time in the last frame: a graphics card's driver may only then make ready for it.
+var firsts := PackedStringArray()
+var _known := {}
+var _warming: Array[Node] = []
+var warmed := false
 var shadows := true
 
 var _view := SubViewport.new()
@@ -182,8 +189,7 @@ func _ready() -> void:
 	_lamp_mm.custom_aabb = AABB(Vector3(-1e6, -1e6, -1), Vector3(2e6, 2e6, 2))
 	var li := MultiMeshInstance2D.new()
 	li.multimesh = _lamp_mm
-	var lm := ShaderMaterial.new()
-	lm.shader = load("res://proto/shaders/lamp.gdshader")
+	var lm := _mat("lamp")
 	li.material = lm
 	_lamps.add_child(li)
 
@@ -278,10 +284,67 @@ func _ready() -> void:
 	_weeds = _movers_of(_upright(), _mats.plant, _mats.plant_shadow)
 	_puffs = _movers_of(_upright(), _mats.puff, null)
 	_mats.puff.render_priority = 1
+	_warm_up()
+
+
+## A graphics card's driver makes a shader ready when something is first drawn with it, and all stands still
+## until then: at the first fight seen from close by, for up to a second. So a speck of everything is drawn
+## in the very first picture, while the run is still being opened.
+func _warm_up() -> void:
+	var speck := Transform3D(Basis.from_scale(Vector3.ONE * 1e-4), Vector3.ZERO)
+	var everywhere := AABB(Vector3(-size.x, -10, -2 * size.y), Vector3(3 * size.x, 100, 3 * size.y))
+	var body := _fine_cars[0]
+	var many := func(mesh: Mesh, of: Array) -> void:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.use_custom_data = true
+		mm.mesh = mesh
+		mm.custom_aabb = everywhere
+		mm.instance_count = 1
+		mm.set_instance_transform(0, speck)
+		for m: String in of:
+			var n := MultiMeshInstance3D.new()
+			n.multimesh = mm
+			n.material_override = _mats[m]
+			_warming.append(n)
+			_root.add_child(n)
+	many.call(_upright(), ["figure", "figure_shadow", "behind", "plant", "plant_shadow", "puff"])
+	many.call(PlaneMesh.new(), ["mark", "contacts"])
+	many.call(body, ["car", "shadow"])
+	for m: Material in [_mats.solid, _mats.rooms, _mats.shadow, _mats.contact, _wire]:
+		var n := MeshInstance3D.new()
+		n.mesh = body
+		n.material_override = m
+		n.transform = speck
+		n.custom_aabb = AABB(everywhere.position * 1e4, everywhere.size * 1e4)
+		_warming.append(n)
+		_root.add_child(n)
+	var mm := MultiMesh.new()
+	mm.use_colors = true
+	mm.mesh = _lamp_mm.mesh
+	mm.instance_count = 1
+	mm.set_instance_transform_2d(0, Transform2D(0.0, Vector2.ONE * 1e-4, 0.0, Vector2.ZERO))
+	mm.custom_aabb = _lamp_mm.custom_aabb
+	var lamp := MultiMeshInstance2D.new()
+	lamp.multimesh = mm
+	lamp.material = _mats.lamp
+	_warming.append(lamp)
+	_lamps.add_child(lamp)
+	_was_lit = true # (so that the lamps are drawn once, by day too)
 
 
 static func _upright() -> QuadMesh:
 	return QuadMesh.new()
+
+
+func _note_firsts() -> void:
+	firsts.clear()
+	var all := {figures = _figures, marks = _decals, weeds = _weeds, contacts = _contacts, puffs = _puffs, lamps = _lamp_mm}
+	for n: String in all:
+		if not _known.has(n) and all[n].visible_instance_count > 0:
+			_known[n] = true
+			firsts.append(n)
 
 
 func _movers_of(mesh: Mesh, material: Material, shadow: Material) -> MultiMesh:
@@ -508,6 +571,10 @@ func _coarseness(k: float, z: float) -> float:
 func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	if rig == null:
 		return
+	if warmed:
+		_warming.map(func(n: Node) -> void: n.queue_free())
+		_warming.clear()
+	warmed = true
 	var k := get_window().content_scale_factor
 	var coarse := _coarseness(k, rig.zoom.x)
 	var win := get_viewport_rect().size * k
@@ -540,12 +607,20 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_cam.near = 1.0
 	_cam.rotation = Vector3(-pitch, yaw, 0)
 	_cam.position = Vector3(mid.x, 0, mid.y) + _cam.basis.z * deep
+	var t := PackedInt64Array([Time.get_ticks_usec()])
 	_squares()
+	t.append(Time.get_ticks_usec())
 	_rooms(yaw)
+	t.append(Time.get_ticks_usec())
 
 	var r := rig.view().grow(26.0)
 	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars, _contacts)
+	t.append(Time.get_ticks_usec())
 	marked = sim.stage_marks(_decals, _weeds, _puffs, _things)
+	t.append(Time.get_ticks_usec())
+	for part in 4:
+		spent[part] = t[part + 1] - t[part]
+	_note_firsts()
 	var plain := ppm < 5.0
 	if plain != _plain:
 		_plain = plain

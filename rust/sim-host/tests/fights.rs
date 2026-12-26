@@ -18,6 +18,8 @@ mod common;
 use common::{begin_with, digest, eye, ticks, wait, Dir, TICKS};
 
 const FPS: f32 = 20.0;
+/// For how long the look to a shot is waited for, s.
+const HEARS: f32 = 2.0;
 
 type P = (f32, f32);
 
@@ -901,4 +903,67 @@ fn nobody_comes_to_a_fight_twice() {
         assert!(watched >= 15 && n > 300, "{watched}, {n}");
         assert!(over == 0, "{what}: {:?}", &apart[n - over.min(12)..]);
     }
+}
+
+/// Whoever of the undead hears a shot looks to where it was fired before it goes anywhere, also where a wall lets
+/// it go no farther than a step or two, and also when it has done its walking for the tick; those who are after
+/// somebody go on.
+#[test]
+fn whoever_hears_a_shot_looks_to_it() {
+    const LASTS: f32 = 25.0;
+    let d = Dir::new("fights-heard");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    // (as it was, as if a wall had stopped it after 2.2 m, at once; and those that had walked already)
+    let (mut looked, mut busy, mut not) = ([0; 4], 0, vec![]);
+    for w in snaps.windows(2) {
+        let at = |s: &Snap, z: u32| (s.undead.x[z as usize], s.undead.y[z as usize]);
+        let out = |s: &Snap, z: u32| s.undead.at.get(z as usize) == Some(&-1);
+        let (a, b) = (|z| at(&w[0], z), |z| at(&w[1], z));
+        let some = |all: &[(u32, f32)]| {
+            all.iter().map(|z| z.0).filter(|&z| out(&w[0], z) && out(&w[1], z)).take(3).collect::<Vec<_>>()
+        };
+        let whole = |z: u32| dist(a(z), b(z));
+        // (a few of each tick, each looked at from close by)
+        let still = some(&w[1].startled).into_iter().map(|z| (z, vec![(0, whole(z)), (1, 2.2), (2, 0.0)]));
+        let walked = some(&w[1].turned).into_iter().map(|z| (z, vec![(3, whole(z))]));
+        for (z, ways) in still.chain(walked) {
+            for (k, far) in ways {
+                let mut now = (*w[1]).clone();
+                let (a, b) = (a(z), b(z));
+                let share = (far / dist(a, b).max(0.01)).min(1.0);
+                now.undead.x[z as usize] = a.0 + (b.0 - a.0) * share;
+                now.undead.y[z as usize] = a.1 + (b.1 - a.1) * share;
+                let now = Arc::new(now);
+                let mut live = Live::new(map.clone(), land.clone());
+                live.take(w[0].clone());
+                let (mut free, mut faced) = (0, false);
+                let place = if k == 3 { b } else { a };
+                for n in 0..((LASTS + 1.0) * FPS) as usize {
+                    if n == FPS as usize {
+                        live.take(now.clone());
+                    }
+                    live.frame(Eye { lasts: LASTS, ..eye(place.0, place.1, 16.0, n as f32 / FPS) });
+                    let Some((off, ago, busy)) = live.alarmed(z).filter(|_| n > FPS as usize) else { continue };
+                    // (one that is still on its way looks there once it has arrived)
+                    if ago >= 0.0 && (ago < HEARS || k == 3) && !busy {
+                        free += 1;
+                        faced |= off < 0.3;
+                    }
+                }
+                match (free, faced) {
+                    (_, true) => looked[k] += 1,
+                    // (half a turn takes it 0.7 s)
+                    (0..16, false) => {
+                        busy += 1;
+                        break;
+                    }
+                    _ => not.push((w[1].tick, z, k, far, free)),
+                }
+            }
+        }
+    }
+    println!("{looked:?} looked to it, {busy} were in a fight or on their way all the time, not: {not:?}");
+    assert!(looked.iter().all(|&n| n > 15), "{looked:?}");
+    assert!(not.is_empty(), "{not:?}");
 }

@@ -105,6 +105,8 @@ pub struct Snap {
     /// The undead whom a noise of those fights turned within the tick, by number, and the share of the tick
     /// at which each set off.
     pub startled: Vec<(u32, f32)>,
+    /// Those it turned that had walked already and go after it in the next tick, likewise.
+    pub turned: Vec<(u32, f32)>,
 }
 
 impl Snap {
@@ -259,6 +261,9 @@ impl Eyes {
         self.now.startled.clear();
         self.now.startled.extend_from_slice(run.startled());
         self.now.startled.sort_unstable_by_key(|z| z.0);
+        self.now.turned.clear();
+        self.now.turned.extend_from_slice(run.turned());
+        self.now.turned.sort_unstable_by_key(|z| z.0);
         u
     }
 
@@ -313,6 +318,7 @@ impl Eyes {
         c.marks.clone_from(&n.marks);
         c.clashes.clone_from(&n.clashes);
         c.startled.clone_from(&n.startled);
+        c.turned.clone_from(&n.turned);
         c
     }
 }

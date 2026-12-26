@@ -24,8 +24,10 @@ one() {
   export XDG_DATA_HOME; XDG_DATA_HOME=$(mktemp -d)
   # (these go on from a moment that was kept, the one before film 41's shot: Phase 3G's benchmark)
   local kept=()
-  if [[ $1 = *-benchmark-* ]]; then
-    tar -C "$XDG_DATA_HOME" -xJf proto/benchmark/film-41.tar.xz
+  if [[ $1 = *-benchmark-* || $1 = *-kept-* ]]; then
+    local which=film-41
+    [[ $1 = *-kept-* ]] && which=film-${1%%-*}
+    tar -C "$XDG_DATA_HOME" -xJf "proto/benchmark/$which.tar.xz"
     kept=(--run="$XDG_DATA_HOME")
   fi
   xvfb-run -a -s "-screen 0 2000x2000x24" timeout 3000 "$GODOT" --path . --fixed-fps 30 --audio-driver Dummy \

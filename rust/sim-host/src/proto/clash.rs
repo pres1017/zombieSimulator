@@ -64,6 +64,9 @@ const REACH: f32 = 1.2;
 /// s at least from one thing that is done to somebody to the next.
 const AFTER: f32 = 0.12;
 const ARM: f32 = 0.9;
+/// Whoever pulls one of the undead off somebody: how long they are at it, how far it is dragged away from them, and
+/// how far they back out of its reach, s and m.
+const PULLS: (f32, f32, f32) = (0.8, 1.3, 0.7);
 /// From which side they come, as an angle from where they were.
 const TURNS: [f32; 12] = [0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0, 2.5, -2.5, 3.1];
 /// Those who have no part in it keep so far from the undead, m, if there is room.
@@ -526,25 +529,25 @@ impl Fights {
     }
 
     /// The share of the tick at which the first shot falls that one at `at` can hear, or, with none, the first
-    /// fight there begins.
-    pub fn noise(&self, now: &Snap, at: P) -> Option<f32> {
-        let f = &now.people;
-        let mut first: Option<(bool, f32)> = None;
+    /// fight there begins; and where that is.
+    pub fn noise(&self, at: P) -> Option<(f32, P)> {
+        let mut first: Option<(bool, f32, P)> = None;
         for b in self.bouts.iter().filter(|_| self.during.is_some()) {
             for (k, from, _) in &b.clashes {
                 let c = &self.clashes[*k];
-                let Some(p) = c.people.first().map(|p| p.id as usize).filter(|&p| p < f.x.len()) else { continue };
-                if dist((f.x[p], f.y[p]), at) > HEARD {
+                // (where they fight, not where they were before it or are after it)
+                let Some(there) = c.people.first().map(|p| (p.x, p.y)) else { continue };
+                if dist(there, at) > HEARD {
                     continue;
                 }
                 let quiet = !c.blows.iter().any(|b| b.deed == Deed::Shot);
                 let share = b.span.0 + (b.span.1 - b.span.0) * from / b.long;
-                if first.is_none_or(|o| (quiet, share) < o) {
-                    first = Some((quiet, share));
+                if first.is_none_or(|o| (quiet, share) < (o.0, o.1)) {
+                    first = Some((quiet, share, there));
                 }
             }
         }
-        first.map(|f| f.1)
+        first.map(|f| (f.1, f.2))
     }
 
     /// Works out the fights that begin. `near`: whether one is in view or soon will be; `spot`: where somebody stands, if they are to be seen at all;
@@ -1184,21 +1187,46 @@ impl Reel {
                 if b.deed == Deed::Pull {
                     let who = (false, b.by);
                     let Some(&h) = at.get(&who) else { continue };
-                    let q = (st.0 - dir.1 * 0.8, st.1 + dir.0 * 0.8);
+                    // (from the side on which one sees best who it is, and else the nearer one)
+                    let bad = |q: P| {
+                        let of = [(q, st), (st, q), (q, own), (own, q)];
+                        of.iter().filter(|(a, b)| ground.hides(*a, *b)).count()
+                    };
+                    let sides = [0.8, -0.8].map(|k| (st.0 - dir.1 * k, st.1 + dir.0 * k));
+                    let sides = sides.into_iter().filter(|q| dist(h, *q) <= 0.6 || free(h, *q));
+                    let q = sides.min_by(|a, b| bad(*a).cmp(&bad(*b)).then(dist(h, *a).total_cmp(&dist(h, *b))));
+                    let q = q.unwrap_or(h);
                     if dist(h, q) > 0.6 && free(h, q) {
-                        self.goal(who, s - 0.35, s, q);
+                        let from = (s - 0.6).max(self.done(who, s)).min(s - 0.35);
+                        self.goal(who, from, s, q);
                         at.insert(who, q);
                     }
-                    self.act(who, s, s + 0.5, Doing::Pull, Some((true, z)));
+                    self.act(who, s, s + PULLS.0, Doing::Pull, Some((true, z)));
                     if b.came < Came::Staggered {
                         continue; // (it holds on)
                     }
-                    self.lets_go(&mut held, z, s + 0.1);
-                    self.act((true, z), s + 0.1, s + 0.6, Doing::Jolt, Some((false, p)));
-                    if free(own, off(near + 0.8)) {
-                        self.goal((true, z), s + 0.1, s + 0.5, off(near + 0.8));
-                        stands.insert(z, (p, off(near + 0.8)));
+                    // (their hands are on it before it lets go, and then it reels away from the one it had)
+                    let free_at = s + 0.3 * PULLS.0;
+                    self.lets_go(&mut held, z, free_at);
+                    self.act((true, z), free_at, s + PULLS.0 + 0.2, Doing::Jolt, Some(who));
+                    let to = by(own, dir, near + PULLS.1, free);
+                    if dist(own, to) > far {
+                        self.goal((true, z), free_at, s + PULLS.0, to);
+                        stands.insert(z, (p, to));
                     }
+                    let clear = |q: P| people.iter().all(|o| *o == p || dist(at[&(false, *o)], q) > 0.7);
+                    let back = off(-PULLS.2);
+                    if !held.values().any(|h| *h == p) && free(own, back) && clear(back) {
+                        self.act((false, p), free_at, s + PULLS.0, Doing::Ward, Some((true, z)));
+                        self.goal((false, p), free_at, s + PULLS.0, back);
+                        at.insert((false, p), back);
+                    }
+                    // (what comes next for the three of them comes after that)
+                    for w in [who, (false, p)] {
+                        self.did.insert(w, s + PULLS.0 - 0.3);
+                    }
+                    self.had.insert((true, z), s + PULLS.0);
+                    next = next.max(s + PULLS.0 + 0.2);
                     continue;
                 }
                 if !held.contains_key(&z) {

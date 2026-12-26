@@ -623,8 +623,17 @@ impl Indoors {
             t0 = t0.min(t1 - 0.3);
         }
         g.m.home = p.lot.outward(to);
-        g.m.trip =
-            Some(Trip { track, t0, t1, hidden: false, appears: false, vanishes: false, stroll: false, wheels: false });
+        g.m.trip = Some(Trip {
+            track,
+            t0,
+            t1,
+            hidden: false,
+            appears: false,
+            vanishes: false,
+            stroll: false,
+            wheels: false,
+            starts: true,
+        });
     }
 
     /// Everyone on the open floor as they are now.

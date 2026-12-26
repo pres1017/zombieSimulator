@@ -172,6 +172,8 @@ pub struct Run {
     /// the share of the tick gone by when they set off; not state
     pub(crate) moved: crate::tick::hash::HashSet<usize>,
     pub(crate) startled: Vec<(u32, f32)>,
+    /// those that turned to them as well, but had done their walking for the tick, likewise
+    pub(crate) turned: Vec<(u32, f32)>,
     /// the undead that have fought in this tick: with how many, one after the other, and whom they last
     /// got hold of; not state
     pub(crate) fought: HashMap<usize, (u8, Option<usize>)>,
@@ -293,6 +295,7 @@ impl Run {
             book: blows::Book::default(),
             moved: Default::default(),
             startled: vec![],
+            turned: vec![],
             fought: Default::default(),
             trust_ix: HashMap::default(),
             drops_ix: HashMap::default(),
@@ -329,6 +332,11 @@ impl Run {
     /// the share of it at which each set off.
     pub fn startled(&self) -> &[(u32, f32)] {
         &self.startled
+    }
+
+    /// The other undead that such a noise turned: they walked in that tick, and go after it in the next one.
+    pub fn turned(&self) -> &[(u32, f32)] {
+        &self.turned
     }
 
     /// Between two ticks: the only time a run can be saved.

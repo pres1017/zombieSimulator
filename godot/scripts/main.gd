@@ -29,6 +29,8 @@ var speeds: Array = SPEEDS
 var closeness: Array[float] = [0.0, 0.2, 0.8, 3.0]
 ## What finding out what is in view and handing it over took, for the last frame.
 var draw_us := 0
+## What taking over the newest tick took, last frame (us).
+var poll_us := 0
 ## The run is only being tried out (tools/bench.gd): the player's keys wait.
 var measuring := false
 ## How often the app went out of sight.
@@ -342,8 +344,10 @@ func _process(delta: float) -> void:
 		save_done.emit(a[0], a[1])
 	_card_due -= delta
 	_arrived += delta
+	var t := Time.get_ticks_usec()
 	if sim.poll():
 		_renew()
+	poll_us = Time.get_ticks_usec() - t
 	var share := clampf(_arrived / _between, 0.0, 1.0)
 	rig.lean = hud.covered()
 	var moved := rig.step(delta)

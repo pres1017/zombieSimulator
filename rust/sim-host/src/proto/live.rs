@@ -217,6 +217,8 @@ pub struct Live {
     hits: Vec<Hit>,
     /// The undead (true) and people who have gone in at a door since the last tick came.
     went_in: HashSet<(bool, u32)>,
+    /// Who leaves a building in this tick together with others: which of them they are, and how many.
+    files: HashMap<(bool, u32), (u8, u8)>,
     /// The building that is open, and who is in it.
     pub inside: Indoors,
     /// The lamps of the squares that are there.
@@ -300,6 +302,7 @@ impl Live {
             stands: RefCell::default(),
             hits: vec![],
             went_in: HashSet::new(),
+            files: HashMap::new(),
             inside: Indoors::default(),
             lamps: HashMap::new(),
             chosen: None,
@@ -338,6 +341,21 @@ impl Live {
             m.take(&s.marks);
         }
         self.fresh = true;
+        self.files.clear();
+        if let Some(p) = &self.prev {
+            for (undead, was, is) in [(false, &p.people, &s.people), (true, &p.undead, &s.undead)] {
+                let mut of: HashMap<i32, Vec<u32>> = HashMap::new();
+                for (k, (a, b)) in was.at.iter().zip(&is.at).enumerate() {
+                    if *a >= 0 && *b == -1 && is.s[k] & state::DEAD == 0 {
+                        of.entry(*a).or_default().push(k as u32);
+                    }
+                }
+                for all in of.into_values().filter(|v| v.len() > 1) {
+                    let many = all.len().min(200) as u8;
+                    self.files.extend(all.iter().enumerate().map(|(n, k)| ((undead, *k), (n.min(200) as u8, many))));
+                }
+            }
+        }
     }
 
     /// How far it is, for [`Live::go_on`].
@@ -981,6 +999,7 @@ impl Live {
                         vanishes: false,
                         stroll: false,
                         wheels: true,
+                        starts: false,
                     });
                     m.aim = aim;
                 }
@@ -1296,9 +1315,11 @@ impl Live {
             if let Some(k) = now.startled.binary_search_by_key(&id, |z| z.0).ok().filter(|_| undead && !new) {
                 // (it hears the shot first, and turns after a moment of its own)
                 let own = now.startled[k].1;
-                let heard = self.fights.noise(now, from).unwrap_or(0.0).min(ENDS);
+                let heard = self.fights.noise(from).map_or(0.0, |n| n.0).min(ENDS);
                 let t = b.came + b.lasts * (heard + 0.03 + 0.5 * own * (1.0 - heard));
-                (t0, t1) = (t.max(t0), t.max(t0) + (t1 - t0));
+                // (and looks there before it sets out: how far it then gets is not up to it)
+                let t = t.max(t0) + HEEDS.0.min(HEEDS.1 * b.lasts);
+                (t0, t1) = (t, t + (t1 - t0));
             }
             if let Some(l) = with {
                 let d = 0.12 * (l.3 - l.2).min(4.0);
@@ -1324,6 +1345,12 @@ impl Live {
                 t1 = t1.min(due.max(since + 0.05 + track.long() / fastest(b.lasts)));
                 let takes = track.long() / (pace.usual * b.quick());
                 t0 = t0.min(t1 - takes.max(0.3)).max(since).min(t1 - 0.05);
+            }
+            // (a doorway lets them out one after the other)
+            if let Some(&(n, of)) = self.files.get(&(undead, id)).filter(|_| !hidden) {
+                let by = f32::from(n) * FILE.0.min(FILE.1 * b.lasts / f32::from(of));
+                let latest = t1.max(t0 + by + track.long() / fastest(b.lasts));
+                (t0, t1) = (t0 + by, if self.fights.due((undead, id), b).is_some() { latest } else { t1 + by });
             }
             if is_chosen && !hidden {
                 lead = Some((from, spot, t0, t1));
@@ -1352,6 +1379,7 @@ impl Live {
                 hidden,
                 stroll: false,
                 wheels: false,
+                starts: !hidden,
             });
         }
         let mut lost = vec![];
@@ -1377,7 +1405,10 @@ impl Live {
             self.fights.go(m, (undead, m.id), undead && crawls(f.s[k]), corpse, b, dt, walls);
             // (those who chase somebody hear nothing else, and those at a wall stay there: so the engine has it)
             let looks = if undead { matches!(f.act[k], 0 | 1 | 3) } else { !m.moving };
-            if !shots.is_empty() && looks && !self.fights.busy((undead, m.id)) {
+            if undead {
+                self.heed(m, now, dt);
+            }
+            if !shots.is_empty() && looks && !m.heeds && !self.fights.busy((undead, m.id)) {
                 hark(m, &shots, carries, dt);
             }
             if trip && m.trip.is_none() {
@@ -1596,6 +1627,39 @@ impl Live {
         self.fights = fights;
     }
 
+    /// When one of the undead at `at` turns to a noise that the engine has it hear, where that comes from, and
+    /// whether it goes there in this tick still.
+    fn hears(&self, now: &Snap, id: u32, at: P) -> Option<(f32, P, bool)> {
+        let of = |all: &[(u32, f32)]| all.binary_search_by_key(&id, |z| z.0).ok().map(|k| all[k].1);
+        let (own, goes) = of(&now.startled).map(|t| (t, true)).or_else(|| of(&now.turned).map(|t| (t, false)))?;
+        let (heard, from) = self.fights.noise(at)?;
+        let heard = heard.min(ENDS);
+        Some((self.beat.came + self.beat.lasts * (heard + 0.03 + 0.5 * own * (1.0 - heard)), from, goes))
+    }
+
+    /// One of the undead that the engine has hear a shot turns to where it came from, each after a moment of its
+    /// own, unless it is on its way or in a fight.
+    fn heed(&self, m: &mut Mover, now: &Snap, dt: f32) {
+        let b = self.beat;
+        if m.moving && m.trip.as_ref().is_some_and(|t| !t.stroll) || self.fights.busy((true, m.id)) {
+            return;
+        }
+        let Some((from, at, goes)) = self.hears(now, m.id, m.at) else { return };
+        let sets_out = m.trip.as_ref().filter(|t| !t.stroll).map(|t| t.t0);
+        // (one that has walked already looks there from where it got to, until it sets out in the next tick)
+        let until = if goes { sets_out.unwrap_or(from + HEEDS.2) } else { b.came + b.lasts };
+        if b.time < from || b.time > until {
+            return;
+        }
+        if sets_out.is_none() {
+            (m.trip, m.home) = (None, m.at);
+            m.rest = m.rest.max(b.time + 1.0);
+        }
+        m.heeds = true;
+        let to = (at.1 - m.at.1).atan2(at.0 - m.at.0);
+        m.heading += turn(m.heading, to).clamp(-4.5 * dt, 4.5 * dt);
+    }
+
     /// Where somebody has just fired, and how long ago, s.
     fn shots(&self) -> Vec<(P, f32)> {
         let all = self.fights.moments(self.beat, 1.6).filter(|(m, _)| matches!(m.cue, Cue::Flash(_)));
@@ -1762,6 +1826,7 @@ impl Live {
                 vanishes: false,
                 stroll: true,
                 wheels: false,
+                starts: false,
             });
             return;
         }
@@ -1993,6 +2058,17 @@ impl Live {
         self.hits.iter().map(|h| (h.kind, h.id, h.at))
     }
 
+    /// One of the undead out of doors that has heard a shot in this tick: how far off its eyes are from where that
+    /// was, rad, how long ago it turned (less than 0: it has yet to), and whether it is on its way or in a fight.
+    pub fn alarmed(&self, id: u32) -> Option<(f32, f32, bool)> {
+        let now = self.now.as_ref()?;
+        let m = self.undead.all.iter().find(|m| m.id == id)?;
+        let (from, at, _) = self.hears(now, id, m.at)?;
+        let to = (at.1 - m.at.1).atan2(at.0 - m.at.0);
+        let busy = m.moving && m.trip.as_ref().is_some_and(|t| !t.stroll) || self.fights.busy((true, id));
+        Some((turn(m.heading, to).abs(), self.beat.time - from, busy))
+    }
+
     /// The person, undead or car drawn nearest to a place, within `reach` m.
     /// `up`: how that place moves for each meter one goes up along the line of sight.
     pub fn touch(&self, at: P, up: P, reach: f32) -> Option<(Kind, i64)> {
@@ -2136,6 +2212,13 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
         _ => pick(&pose::STAND, m.id ^ (m.strolls / 2), 57),
     }
 }
+
+/// s from one to the next of those who leave a building in the same tick, and the share of the tick that all of
+/// them take at most.
+const FILE: (f32, f32) = (0.4, 0.15);
+/// s that one of the undead looks to where it heard a shot before it sets out, or that share of a tick, and for
+/// how long at least it does if it goes nowhere.
+const HEEDS: (f32, f32, f32) = (0.9, 0.04, 2.5);
 
 /// How far off one of the undead who stands about turns to a shot, m. (The engine lets it carry 1,500 m, and those
 /// who hear it set out for it in the next tick.)

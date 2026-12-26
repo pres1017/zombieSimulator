@@ -88,6 +88,11 @@ const FILMS := {
 	"60-last-stand": {of = INDOORS, at = 237, look = "t0", ppm = 26.0, pace = 1, lasts = 74, follow = 0, who = 1131, looks = true, faces = 2},
 	"62-held-in-the-street": {of = INDOORS, at = 235, look = "t0", ppm = 30.0, pace = 1, lasts = 50, follow = 0, who = 2176, looks = true, faces = 2},
 	"63-three-against-two": {of = INDOORS, at = 114, look = "t0", ppm = 30.0, pace = 1, lasts = 60, follow = 0, who = 8375, looks = true, faces = 2},
+	# (from moments that were kept too, before the clean-up of the end of Phase 3, so that the same scene can be made
+	# before and after a change: somebody by a red car is held and pulled free, twice; and seven leave a house in
+	# one tick, seen from where they set out)
+	"67-kept-two-rescues": {of = INDOORS, at = 201, look = "t0", ppm = 30.0, follow = 0, who = 1466, pace = 1, lasts = 26, looks = true, faces = 2},
+	"68-kept-out-of-the-house": {of = INDOORS, at = 159, house_of = 2332, aside = Vector2(-6.0, 0.0), look = "t0", ppm = 20.0, pace = 1, lasts = 40, looks = true, faces = 2},
 	# (a camera on their way: a family of four comes by to a fight out of view, once)
 	"66-past-on-their-way": {of = INDOORS, at = 467, spot = Vector2(15166, 22188), look = "t0", ppm = 17.0, pace = 1, lasts = 52, looks = true},
 	# (four run for it past six at the door of the house of 60, in the tick after 236; the same at 4 times)
@@ -217,15 +222,18 @@ func _film(name_: String, f: Dictionary) -> void:
 		who = f.who if f.has("who") else await _walker(f.follow)
 		main.show_one(f.follow, who)
 		rig.go(main._where(f.follow, who), f.ppm, true)
-	if f.has("building"):
-		main.show_one(3, f.building)
-		(main as TownMain)._floor = f.floor
-		rig.go(main._where(3, f.building), f.ppm, true)
+	var house: int = f.get("building", main.sim.stage_about(0, f.house_of) if f.has("house_of") else -1)
+	if house >= 0:
+		main.show_one(3, house)
+		(main as TownMain)._floor = f.get("floor", 0)
+		rig.go(main._where(3, house), f.ppm, true)
 		await until(func() -> bool:
 			main._stale = true
 			return not (main.world as Town).is_opening(), 60.0)
 		if f.has("spot"):
 			rig.go(place, f.ppm, true)
+		elif f.has("aside"):
+			rig.go(rig.position + rig.right() * f.aside.x + rig.away() * f.aside.y, f.ppm, true)
 	if f.has("fixed"):
 		# (the lot and the street before it, not its roof)
 		rig.go(main._where(3, f.fixed), f.ppm, true)

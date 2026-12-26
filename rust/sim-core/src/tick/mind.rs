@@ -284,6 +284,7 @@ pub(super) fn fled(r: &Run, z: usize) -> Option<usize> {
 /// left of the tick to get there. Only looks around where something was heard.
 pub(super) fn startle(r: &mut Run, g: &mut Generator, c: &ZCfg) -> Result<()> {
     r.startled.clear();
+    r.turned.clear();
     if r.snap.sim.z_off.is_none() {
         return Ok(());
     }
@@ -326,10 +327,13 @@ pub(super) fn startle(r: &mut Run, g: &mut Generator, c: &ZCfg) -> Result<()> {
             continue;
         }
         go_to(r, g, &sharp, z, &n, start + FALLS_AT)?;
+        // (one that was on its way already turns as it hears it)
+        let at = (z as u32, ((off(r, z).max(start + FALLS_AT) - start) / dt).min(1.0) as f32);
         if still && off(r, z) < start + dt {
             set_off.push(z);
-            // (one that was on its way already turns as it hears it)
-            r.startled.push((z as u32, ((off(r, z).max(start + FALLS_AT) - start) / dt) as f32));
+            r.startled.push(at);
+        } else {
+            r.turned.push(at);
         }
     }
     undead::walk_on(r, c, g, &set_off, start + FALLS_AT)
