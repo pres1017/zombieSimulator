@@ -967,3 +967,67 @@ fn whoever_hears_a_shot_looks_to_it() {
     assert!(looked.iter().all(|&n| n > 15), "{looked:?}");
     assert!(not.is_empty(), "{not:?}");
 }
+
+/// A household that runs for it leaves the house one after the other, and nobody is at full speed at once.
+#[test]
+fn a_household_files_out_of_the_door() {
+    const LASTS: f32 = 25.0;
+    const FINE: f32 = 30.0;
+    let d = Dir::new("fights-files-out");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    let (mut houses, mut gaps, mut starts) = (0, vec![], vec![]);
+    for w in snaps.windows(2).step_by(5) {
+        let mut left: HashMap<i32, Vec<u32>> = HashMap::new();
+        for p in 0..w[1].people.x.len() {
+            let (from, to) = (w[0].people.at[p], w[1].people.at[p]);
+            let at = |s: &Snap| (s.people.x[p], s.people.y[p]);
+            if from >= 0 && to == -1 && dist(at(&w[0]), at(&w[1])) > 60.0 {
+                left.entry(from).or_default().push(p as u32);
+            }
+        }
+        for (b, who) in left.into_iter().filter(|l| l.1.len() > 2).take(2) {
+            let lot = &land.lots[b as usize];
+            let mut live = Live::new(map.clone(), land.clone());
+            live.inside.open(&map, &land, Some((b as u32, 0)));
+            live.take(w[0].clone());
+            let mut paths: HashMap<u32, Vec<(f32, P)>> = HashMap::new();
+            for n in 0..((LASTS + 1.0) * FINE) as usize {
+                if n == FINE as usize {
+                    live.take(w[1].clone());
+                }
+                let time = n as f32 / FINE;
+                live.frame(Eye { lasts: LASTS, ..eye(lot.x, lot.y, 16.0, time) });
+                for (k, id, at) in live.seen().filter(|s| s.0 == Kind::Person && who.contains(&s.1)) {
+                    assert!(k == Kind::Person);
+                    paths.entry(id).or_default().push((time, at));
+                }
+            }
+            // (when each is out of the door, and how fast it went in the first moments and at its fastest)
+            let mut out: Vec<f32> = vec![];
+            for p in paths.values().filter(|p| lot.holds(p[0].1 .0, p[0].1 .1, 0.0)) {
+                out.extend(p.iter().find(|a| !lot.holds(a.1 .0, a.1 .1, 0.0)).map(|a| a.0));
+                let speed = |i: usize| dist(p[i].1, p[i - 3].1) / (p[i].0 - p[i - 3].0);
+                let Some(first) = (3..p.len()).find(|&i| speed(i) > 0.3) else { continue };
+                let most = (first..p.len()).map(speed).fold(0.0, f32::max);
+                if most > 3.0 {
+                    starts.push(speed(first) / most);
+                }
+            }
+            out.sort_by(f32::total_cmp);
+            houses += usize::from(out.len() > 2);
+            if out.len() > 2 {
+                gaps.push((out[out.len() - 1] - out[0]) / (out.len() - 1) as f32);
+            }
+        }
+    }
+    gaps.sort_by(f32::total_cmp);
+    starts.sort_by(f32::total_cmp);
+    let (few, usual, most) = (gaps[gaps.len() / 20], gaps[gaps.len() / 2], starts[starts.len() - 1]);
+    println!("{houses} houses, {usual:.2} s between one and the next, one house in twenty under {few:.2} s");
+    println!("{} people, in their first tenth of a second at {most:.2} of their full speed at most", starts.len());
+    assert!(houses > 20 && starts.len() > 60, "{houses} {}", starts.len());
+    assert!(usual > 0.5 && few > 0.15, "{gaps:?}");
+    // (one who is at full speed at once has a third of it by then)
+    assert!(most < 0.25, "{most}");
+}
