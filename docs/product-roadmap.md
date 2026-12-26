@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 26 December 2026 · Current focus · the end of Phase 3 · Next review · [the retrospective](phase-3-retrospective.md), with the last repairs before Phase 4. [3G](phase-3g.md), behavioral realism, has passed its review; one measurement on the Pixel 7a is still to come.
+Updated 26 December 2026 · Current focus · the end of Phase 3 · Next review · [the retrospective](phase-3-retrospective.md), with the last repairs before Phase 4, and [a clean-up of the picture](phase-3-cleanup.md). [3G](phase-3g.md), behavioral realism, has passed its review; one measurement on the Pixel 7a is still to come.
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 

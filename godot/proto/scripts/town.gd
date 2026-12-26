@@ -336,8 +336,8 @@ func _warm_up() -> void:
 	_was_lit = true # (so that the lamps are drawn once, by day too)
 	var drawn := _warming.map(func(n: Node) -> Material:
 		return n.material if n is CanvasItem else n.material_override)
-	# (the roads are drawn from the start)
-	cold = _mats.keys().filter(func(m: String) -> bool: return m != "network" and _mats[m] not in drawn)
+	# (the ground and the roads are drawn from the start)
+	cold = _mats.keys().filter(func(m: String) -> bool: return m not in ["earth", "network"] and _mats[m] not in drawn)
 
 
 static func _upright() -> QuadMesh:

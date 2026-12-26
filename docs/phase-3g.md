@@ -2,7 +2,7 @@
 
 One pull request (#42), in parts, in the order [Preston set](phase-3g-proposals.md): (1) what the undead sense, whom they go for, what they remember and what a shot does; (2) grabs and weapons at arm's length; (3) obstacles, exits and crowds; (4) what survivors decide. Then the severities are tuned, and Phase 3 ends with a retrospective.
 
-**State, 26 December 2026: all four parts are built, and the severities are tuned and [measured again](#the-severities-with-all-of-it). Astra has passed them. [The retrospective](phase-3-retrospective.md) closes Phase 3 and holds the last repairs, with the severities measured on the engine as it is now.**
+**State, 26 December 2026: all four parts are built, and the severities are tuned and [measured again](#the-severities-with-all-of-it). Astra has passed them. [The retrospective](phase-3-retrospective.md) closes Phase 3 and holds the last repairs, with the severities measured on the engine as it is now. [A clean-up of the picture](phase-3-cleanup.md) followed.**
 
 ## Part 1: the undead sense, choose, remember
 

@@ -22,7 +22,7 @@ Two things changed on the way. **Matching Python was given up on 18 December** i
 | | |
 |---|---|
 | Code | about 116,000 lines of Rust, of which 22,500 are tests, and 5,700 of Godot script |
-| Tests | 529 in Rust, 15 files of checks from Python, the app's own checks on desktop and on an Android emulator |
+| Tests | 535 in Rust, 15 files of checks from Python, the app's own checks on desktop and on an Android emulator |
 | East Navarro (8,922 people) | 12 to 16 ms for five minutes of the county's life, 90 MiB |
 | All of Navarro (57,200) | about 100 ms on a quiet first day and up to 250 ms at the worst measured before 3G, 300 to 350 MiB |
 | On the Pixel 7a | 60 frames a second, 597 MiB in East Navarro and 941 in all of Navarro. Last measured with version 0.3.96, before fights and 3G |
@@ -51,6 +51,8 @@ Found by going through the open points of all the reports, and by counting, in t
 | The trace of film 41 told of nine rounds and eight shots | A sentry had taken a neighbor for one of the undead and shot them. The trace now tells what every round went at |
 
 In the app, "Compare close-range looks" has moved from the menu to the developer sheet, since D was chosen. And when the simulation runs at five minutes a second, nobody who is slow out of a door vanishes in the street any more. Nor does anybody race to a fight or run there twice: Preston saw undead "zip" past others in the films, and it was the playback that made them wait and then hurry ([more](phase-3g.md)).
+
+**After that came a clean-up of the picture**: a hitch in fights, people who ran too fast, rescues and escapes one could not read, shots nobody seemed to hear. [What was wrong and what it is now](phase-3-cleanup.md).
 
 **The record, counted again.** Two Hard-won runs of East Navarro over 36 days (seeds 2 and 4) have no chain of tries at the same car or boat, nobody is told more than five times that a place is full, and nobody is turned away from the same door more than 14 times. Two chains are left, and they are rare: one person tried every five minutes for three hours to get to a place with no way to it, and two people went back and forth between home and the group in their refuge about every six hours for weeks.
 
