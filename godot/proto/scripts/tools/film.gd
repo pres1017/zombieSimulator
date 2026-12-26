@@ -77,6 +77,11 @@ const FILMS := {
 	# (41 and 42 with the pixels an eighth smaller, to be compared with)
 	"55-fight-shot-at-night-finer": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2, smaller = true},
 	"56-fight-shotgun-finer": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 2323, looks = true, smaller = true},
+	# (Phase 3G's benchmark, docs/phase-3g.md: on from the moment before film 41's shot, kept by the engine of that day.
+	# The same view; from farther off, with the crowd 30 m away; and the one that film 54 followed)
+	"57-benchmark-shot-at-night": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2},
+	"58-benchmark-the-crowd": {of = INDOORS, at = 317, look = "t0", ppm = 13.0, pace = 1, lasts = 74, follow = 0, who = 8718, looks = true, faces = 2},
+	"59-benchmark-who-heard-the-shots": {of = INDOORS, at = 317, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 1, who = 0, looks = true, faces = 2},
 }
 
 var _dir := ""
@@ -104,7 +109,13 @@ func run() -> void:
 	await frames(3)
 	var n := Main.arg("name")
 	var of: Array = FILMS[n].get("of", ["catastrophic", 7587])
-	if not await begin("navarro_east", of[0], of[1]):
+	var started: bool
+	if Main.arg("run") != "": # (a moment that was kept: see film.sh)
+		main.open(Main.arg("run"), -1)
+		started = await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
+	else:
+		started = await begin("navarro_east", of[0], of[1])
+	if not started:
 		printerr("FILM it did not start: ", main.status)
 		main.quit(1)
 		return

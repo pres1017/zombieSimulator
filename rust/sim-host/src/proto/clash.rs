@@ -627,7 +627,9 @@ impl Fights {
         let Some(p) = b.reel.as_ref().and_then(|r| r.parts.get(&who)) else { return };
         let (t, by) = (b.now(Fights::share(beat)), dt * b.quick(beat.lasts));
         let down = p.down.is_some_and(|d| t >= d);
-        let act = p.acts.iter().rev().find(|a| a.from <= t && t < a.to);
+        // (whoever goes down goes on doing so, whatever else hits them)
+        let now = || p.acts.iter().rev().filter(|a| a.from <= t && t < a.to);
+        let act = now().find(|a| a.what == Doing::Drop).or_else(|| now().next());
         // (in another look they are where they were in the last)
         if self.handed && self.due(who, beat).is_some_and(|d| d <= beat.time) {
             m.trip = None;

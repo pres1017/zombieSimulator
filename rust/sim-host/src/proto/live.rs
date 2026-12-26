@@ -1344,6 +1344,12 @@ impl Live {
         let walls = Walls { land: &land, open: open.as_deref().map(|o| (o, self.inside.floor)) };
         for m in &mut crowd.all {
             let trip = m.trip.is_some();
+            // (one from too far away to be followed there is in the open building already)
+            if m.trip.as_ref().is_some_and(|t| t.hidden) && self.inside.has(kind, m.id) {
+                self.went_in.insert((undead, m.id));
+                lost.push(m.id);
+                continue;
+            }
             if !m.go(e.time, dt) {
                 lost.push(m.id);
                 continue;
