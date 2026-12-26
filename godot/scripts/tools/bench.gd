@@ -6,7 +6,9 @@ extends Steps
 ## or [--open=FOLDER OF A RUN [--save=NUMBER]]; --people=N for as many as the county does not really have; --free=1 for as many frames as it can
 
 ## How long at each closeness, twice: standing still and playing.
-static var seconds := 4.0
+## (An emulator's speed says nothing of a phone: there it is enough to have been everywhere.)
+static var brief := OS.get_name() == "Android" and OS.get_model_name().to_lower().contains("sdk")
+static var seconds := 1.0 if brief else 4.0
 
 var _ui := Control.new()
 var _panel := PanelContainer.new()

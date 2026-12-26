@@ -7,11 +7,11 @@ extends "res://scripts/tools/bench.gd"
 const HOUSE := 0
 const HOSPITAL := 8
 ## Ticks with fights that are looked at, half of them with the fights played.
-const FIGHTS := 10
+static var fight_ticks := 2 if brief else 10
 
 
 func lasts() -> float:
-	return super() + seconds * 8 + 6 + FIGHTS * 5 + 25
+	return super() + seconds * 8 + 6 + fight_ticks * 5 + 25
 
 
 func _measure() -> String:
@@ -157,7 +157,7 @@ func _fights() -> Dictionary:
 	var worst: Array[Dictionary] = []
 	var calls := {true: 0, false: 0}
 	var seen := {true: 0, false: 0}
-	for k in FIGHTS:
+	for k in fight_ticks:
 		var on := k % 2 == 0
 		main.sim.stage_play_fights(on)
 		var tick := main.sim.tick()
