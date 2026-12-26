@@ -1,6 +1,6 @@
 //! The fights of a run of East Navarro, for the choice of what to film (Phase 3F.5):
 //!
-//!   cargo run --release -p sim-host --example fights -- SEVERITY SEED TICKS [TICK]
+//!   cargo run --release -p sim-host --example fights -- SEVERITY SEED TICKS [TICK ...]
 //!
 //! One line for each: when and where, who took part, what they did and what came of it. Those of TICK
 //! blow by blow.
@@ -14,7 +14,7 @@ use sim_host::{Host, Phase, Setup};
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let (how, seed, ticks) = (a[0].as_str(), a[1].as_str(), a[2].parse::<i64>().unwrap());
-    let closely = a.get(3).and_then(|t| t.parse::<i64>().ok());
+    let closely: Vec<i64> = a[3..].iter().map(|t| t.parse().unwrap()).collect();
     let root = std::env::temp_dir().join(format!("zsim-fights-{}", std::process::id()));
     sim_host::runs::lay_out(&root).unwrap();
     // (as the app begins one)
@@ -62,7 +62,7 @@ fn main() {
                 p.2,
                 did.join(", ")
             );
-            for b in c.blows.iter().filter(|_| closely == Some(t)) {
+            for b in c.blows.iter().filter(|_| closely.contains(&t)) {
                 println!("\t\tround {}: {} {:?} {:?} at {}: {:?}", b.round, b.by, b.deed, b.arm, b.at, b.came);
             }
         }

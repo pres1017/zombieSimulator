@@ -152,6 +152,18 @@ fn sparse(area: f32) -> f32 {
     (area / 15_000.0).sqrt().clamp(1.0, 2.2)
 }
 
+/// Where two lines meet, if they do.
+fn crossing(p: P, q: P, a: P, b: P) -> Option<P> {
+    let (r, s) = ((q.0 - p.0, q.1 - p.1), (b.0 - a.0, b.1 - a.1));
+    let by = r.0 * s.1 - r.1 * s.0;
+    if by.abs() < 1e-6 {
+        return None;
+    }
+    let o = (a.0 - p.0, a.1 - p.1);
+    let (t, u) = ((o.0 * s.1 - o.1 * s.0) / by, (o.0 * r.1 - o.1 * r.0) / by);
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((p.0 + r.0 * t, p.1 + r.1 * t))
+}
+
 /// The wall that is shared by two rooms, if it is.
 fn shared(p: &Rect, q: &Rect) -> Option<(bool, P, P)> {
     const NEAR: f32 = 0.02;
@@ -611,6 +623,29 @@ impl Storey {
             at = next;
         }
         out
+    }
+
+    /// Whether no wall is between two places on this floor, but for its doors. From or to outside: only
+    /// through a window or a door of the outer wall.
+    pub fn sees(&self, lot: &Lot, p: P, q: P) -> bool {
+        let door = |at: P| self.doors.iter().any(|d| dist(d.at, at) < d.wide / 2.0);
+        let window = |at: P| self.windows.iter().any(|w| dist(w.at, at) < w.wide / 2.0 + 0.3);
+        let within = |(_, _, a, b): &(usize, usize, P, P)| crossing(p, q, *a, *b).is_none_or(door);
+        let (w, d) = (lot.w / 2.0, lot.d / 2.0);
+        let c = [(-w, -d), (w, -d), (w, d), (-w, d)];
+        self.walls.iter().all(within)
+            && (0..4).all(|k| crossing(p, q, c[k], c[(k + 1) % 4]).is_none_or(|at| door(at) || window(at)))
+    }
+
+    /// The place at a window nearest to `own` from where one sees `to`, which is outside; `free`: whether
+    /// nobody stands there.
+    pub fn window(&self, lot: &Lot, own: P, to: P, free: &dyn Fn(P) -> bool) -> Option<P> {
+        let at = self.windows.iter().flat_map(|w| {
+            let (u, v) = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)][usize::from(w.side.min(3))];
+            [0.0, 0.55, -0.55].map(|k| (w.at.0 - u * 0.6 + v * k, w.at.1 - v * 0.6 + u * k))
+        });
+        at.filter(|q| dist(*q, own) < 15.0 && self.walkable(lot, *q) && free(*q) && self.sees(lot, *q, to))
+            .min_by(|a, b| dist(*a, own).total_cmp(&dist(*b, own)))
     }
 
     /// Whether nothing is between two places.

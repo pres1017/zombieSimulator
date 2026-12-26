@@ -217,6 +217,8 @@ pub struct Live {
     pub lights: Vec<f32>,
     /// The dark under cars and feet: only in the refined treatment.
     pub contacts: Vec<f32>,
+    /// The shots of this moment, from where to where, and whether the round is seen on its way.
+    pub rounds: Vec<(P, P, bool)>,
     pub shown: Shown,
     /// What has been left on the ground. (Only taken out while it is being worked on.)
     scars: Option<Box<Scars>>,
@@ -281,6 +283,7 @@ impl Live {
             lights: vec![],
             contacts: vec![],
             shown: Shown::default(),
+            rounds: vec![],
             scars,
         }
     }
@@ -735,9 +738,11 @@ impl Live {
         self.contacts.clear();
         self.cars.iter_mut().for_each(Vec::clear);
         self.shown = Shown::default();
+        self.rounds.clear();
         let Some(now) = self.now.clone() else { return };
         let prev = self.prev.clone().unwrap_or_else(|| now.clone());
         let dt = (e.time - self.beat.time).clamp(0.0, 0.25);
+        self.keep_share(e);
         self.beat = Beat { time: e.time, came: if self.fresh { e.time } else { self.beat.came }, lasts: e.lasts };
         let fresh = std::mem::take(&mut self.fresh);
         self.trails = 0;
@@ -787,6 +792,14 @@ impl Live {
         self.shown.lights = self.lights.len() / LIGHT;
     }
 
+    /// At another pace a tick is as far as it was, whatever those who are on their way need at least.
+    fn keep_share(&mut self, e: Eye) {
+        let b = &mut self.beat;
+        if b.lasts > 0.0 && e.lasts > 0.0 && b.lasts != e.lasts {
+            b.came = b.time - (b.time - b.came) * e.lasts / b.lasts;
+        }
+    }
+
     /// At another pace everybody goes on from where they are, faster or slower.
     fn keep_pace(&mut self, e: Eye) {
         let least = self.beat.least();
@@ -800,7 +813,6 @@ impl Live {
                 c.all.iter_mut().for_each(|m| m.retime(e.time, by));
             }
             self.inside.retime(e.time, by);
-            self.beat.came = e.time + (self.beat.came - e.time) * by;
         }
         self.lasts = e.lasts;
     }
@@ -1458,7 +1470,22 @@ impl Live {
             }
             None => clear_of_walls(&self.land, &[a, b], 0.35),
         };
-        fights.begin(self.beat, &|c| self.fought_near(c, e), &spot, &Ground { free: &free, way: &way, near: &near });
+        let window = |own: P, to: P, taken: &[P]| {
+            let o = here(own)?;
+            let s = &o.storeys[self.inside.floor];
+            s.window(&o.lot, o.lot.inward(own.0, own.1), o.lot.inward(to.0, to.1), &|q| {
+                let q = o.lot.outward(q);
+                taken.iter().all(|t| dist(*t, q) > 0.5)
+            })
+            .map(|q| o.lot.outward(q))
+        };
+        let comes = |(undead, id): (bool, u32)| {
+            let f = if undead { &now.undead } else { &now.people };
+            let (k, o) = (id as usize, open.as_ref());
+            o.is_some_and(|o| f.at.get(k) == Some(&(o.b as i32)) && o.floor(f.floor[k]) == self.inside.floor)
+        };
+        let ground = Ground { free: &free, way: &way, near: &near, comes: &comes, window: &window };
+        fights.begin(self.beat, &|c| self.fought_near(c, e), &spot, &ground);
         self.fights = fights;
     }
 
@@ -1509,9 +1536,14 @@ impl Live {
             if ago < 0.10 {
                 let size = if arm == Arm::Shotgun { 0.85 } else { 0.62 };
                 puffs.push(([from.0, from.1, high], 3.0, ago / 0.10, size));
-                // (the round itself, on its way there)
-                let p = mix(from, to, (ago / 0.10).clamp(0.12, 0.95));
-                puffs.push(([p.0, p.1, high + (level + 1.1 - high) * ago / 0.10], 5.0, 0.0, 0.13));
+                // (the round itself, on its way there: not through a wall, for the engine knows nothing of
+                // how they saw one another)
+                let sees = self.sees(from, to);
+                self.rounds.push((from, to, sees));
+                if sees {
+                    let p = mix(from, to, (ago / 0.10).clamp(0.12, 0.95));
+                    puffs.push(([p.0, p.1, high + (level + 1.1 - high) * ago / 0.10], 5.0, 0.0, 0.13));
+                }
             }
             // (never a flicker: at most three lights in a second, and one at a time in one place)
             let since = e.time - ago - self.lit;
@@ -1530,6 +1562,18 @@ impl Live {
                 super::scars::put_puff(&mut s.drawn.puffs, (p[0], p[1]), p[2], how, age, 1.0, size);
             }
         }
+    }
+
+    /// Whether no wall is between two places: of a building, or in the one that is open.
+    fn sees(&self, a: P, b: P) -> bool {
+        let mut hit = vec![];
+        self.land.between(a, b, -0.1, &mut hit);
+        let open = self.inside.plan.as_ref();
+        hit.iter().all(|k| {
+            open.filter(|o| o.b == *k).is_some_and(|o| {
+                o.storeys[self.inside.floor].sees(&o.lot, o.lot.inward(a.0, a.1), o.lot.inward(b.0, b.1))
+            })
+        })
     }
 
     /// What happened on the floor that is open.
