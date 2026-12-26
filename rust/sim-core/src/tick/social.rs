@@ -4,7 +4,8 @@
 //! What people pass on is what they could know: a place they have heard of and what such places
 //! usually hold (`decide::expected_stock`), not what is on its shelves now.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::BTreeMap;
 
 use super::decide::{self, ftf, World, A_WAIT_CAR};
 use super::encounter::{self, BRUTE, M_INSIDE, M_VEHICLE, M_WALK};
@@ -315,7 +316,7 @@ fn strays(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) 
             .collect();
         (lost, grown)
     };
-    let mut load: HashMap<i32, usize> = HashMap::new();
+    let mut load: HashMap<i32, usize> = HashMap::default();
     for &l in r.snap.sim.actions.tow.data.iter().filter(|&&l| l >= 0) {
         *load.entry(l).or_default() += 1;
     }
@@ -406,8 +407,8 @@ fn guardians(r: &mut Run, w: &mut Option<World>, t: &mut Tally) -> Result<()> {
                 None
             }
         };
-        let mut own: HashMap<(i32, (i32, i32)), i64> = HashMap::new();
-        let mut groups: HashMap<i32, BTreeMap<i64, usize>> = HashMap::new();
+        let mut own: HashMap<(i32, (i32, i32)), i64> = HashMap::default();
+        let mut groups: HashMap<i32, BTreeMap<i64, usize>> = HashMap::default();
         let mut kids = vec![];
         for p in 0..h.n as usize {
             if !h.alive.data[p] || h.mode.data[p] == M_ESCAPED {

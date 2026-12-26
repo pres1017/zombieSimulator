@@ -7,7 +7,7 @@
 //! engine's order and sizes, and every float is computed in the engine's dtype (numpy's float32
 //! where it keeps float32, float64 where it promotes).
 
-use std::collections::HashMap;
+use crate::tick::hash::HashMap;
 
 use super::cfg::CfgView;
 use super::emit;
@@ -558,7 +558,7 @@ fn sight_stealth(
     let s = &r.snap.sim;
     let h = &s.H;
     let nv = vis.len();
-    let mut per_cell: HashMap<usize, i64> = HashMap::new();
+    let mut per_cell: HashMap<usize, i64> = HashMap::default();
     for &cc in cells {
         *per_cell.entry(cc).or_default() += 1;
     }

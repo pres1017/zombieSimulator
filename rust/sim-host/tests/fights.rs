@@ -23,7 +23,8 @@ type P = (f32, f32);
 
 fn county(d: &Dir, name: &str) -> (sim_host::Host, Arc<Map>, Arc<Land>) {
     // (a run with enough fights of every kind in these ticks)
-    let h = begin_with(d, name, "configs/small.yaml", &["run.seed=3"]);
+    let h =
+        begin_with(d, name, "configs/small.yaml", &["run.seed=3", "strain.virulence=2.5", "infection.first_cases=4"]);
     let map = h.map().unwrap();
     let land = Arc::new(Land::of(&map, true));
     (h, map, land)

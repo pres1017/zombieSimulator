@@ -23,7 +23,8 @@
 //! before that, deferred work `traffic.crash_death`/`traffic.crash_injury`). The viewer's route
 //! bends (`snap.bend`) are not kept.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use crate::tick::hash::{HashMap, HashSet};
+use std::collections::{BTreeMap, VecDeque};
 
 use super::decide::{ftf, World};
 use super::walk;
@@ -165,7 +166,7 @@ impl Ix {
             parked: pos(&mut s.V.parked_at.0.iter().map(|x| x.0)),
             occ: pos(&mut s.V.occ.0.iter().map(|x| x.0)),
             w: None,
-            held: HashSet::new(),
+            held: HashSet::default(),
             round: 0,
         }
     }
@@ -323,7 +324,7 @@ fn seat_order(r: &Run, members: &[usize]) -> Vec<Vec<usize>> {
     let tow = &r.snap.sim.actions.tow.data;
     let is_member = |p: i32| p >= 0 && members.contains(&(p as usize));
     let mut parties = vec![];
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: HashSet<usize> = HashSet::default();
     for &l in members.iter().filter(|&&p| !is_member(tow[p])) {
         let mut party = vec![l];
         seen.insert(l);
@@ -367,7 +368,7 @@ fn board(r: &mut Run, g: &mut Generator, ix: &mut Ix, t: &mut Tally) -> Result<(
         .collect();
     legs.sort_unstable();
     legs.dedup();
-    let mut routes: HashMap<(i64, i64), Option<VecDeque<i64>>> = HashMap::new();
+    let mut routes: HashMap<(i64, i64), Option<VecDeque<i64>>> = HashMap::default();
     for to in legs.chunk_by(|a, b| a.0 == b.0) {
         let dn = to[0].0;
         let srcs: Vec<u32> = to.iter().map(|x| x.1 as u32).collect();
@@ -687,7 +688,7 @@ fn advance(
     if ix.round % 2 == 1 {
         live.reverse();
     }
-    let mut moved: HashSet<usize> = HashSet::new();
+    let mut moved: HashSet<usize> = HashSet::default();
     for e in live {
         let cars: Vec<usize> = ix.q(r, e).iter().map(|&v| v as usize).collect();
         if cars.is_empty() {
@@ -758,7 +759,7 @@ fn gridlock(r: &mut Run, ix: &mut Ix, dt: f64, t: &mut Tally) {
     let mut full: Vec<i64> = r.snap.sim.traffic.q.0.iter().map(|x| x.0).collect();
     full.sort_unstable();
     let ahead: BTreeMap<i64, i64> = full.into_iter().filter_map(|e| next(r, ix, e).map(|n| (e, n))).collect();
-    let mut done: HashSet<i64> = HashSet::new();
+    let mut done: HashSet<i64> = HashSet::default();
     for &start in ahead.keys() {
         let mut way = vec![];
         let mut e = start;

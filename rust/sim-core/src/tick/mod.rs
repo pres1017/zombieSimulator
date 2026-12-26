@@ -26,6 +26,7 @@ mod evacuation;
 mod exits;
 pub mod field;
 mod gunfight;
+pub(crate) mod hash;
 mod hordes;
 mod mind;
 mod moans;
@@ -57,7 +58,8 @@ mod world;
 
 pub use encounter::{lived, practice};
 
-use std::collections::{BTreeMap, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
@@ -163,7 +165,7 @@ pub struct Run {
     pub(crate) book: blows::Book,
     /// the undead that walked in this tick's undead stage, and those that turned to its shots, with
     /// the share of the tick gone by when they set off; not state
-    pub(crate) moved: std::collections::HashSet<usize>,
+    pub(crate) moved: crate::tick::hash::HashSet<usize>,
     pub(crate) startled: Vec<(u32, f32)>,
     /// the undead that have fought in this tick: with how many, one after the other, and whom they last
     /// got hold of; not state
@@ -231,7 +233,7 @@ impl Run {
     pub fn new(snap: Snapshot) -> Result<Run> {
         let cfg = CfgView::parse(&snap.sim.cfg.0)?;
         let w = &snap.sim.world;
-        let mut edge_of = HashMap::new();
+        let mut edge_of = HashMap::default();
         for e in 0..w.e_u.data.len() {
             edge_of.insert((w.e_u.data[e], w.e_v.data[e]), e as i64);
         }
@@ -279,15 +281,15 @@ impl Run {
             plans: None,
             road_ix: None,
             nav: None,
-            departed_from: HashMap::new(),
+            departed_from: HashMap::default(),
             hush_leaders: false,
             book: blows::Book::default(),
             moved: Default::default(),
             startled: vec![],
             fought: Default::default(),
-            trust_ix: HashMap::new(),
-            drops_ix: HashMap::new(),
-            layouts: HashMap::new(),
+            trust_ix: HashMap::default(),
+            drops_ix: HashMap::default(),
+            layouts: HashMap::default(),
             town_of: vec![],
             recorder: None,
         })

@@ -4,7 +4,8 @@
 //! as well. The undead at its walls are at one side of it or another. Whoever leaves takes the door with the
 //! fewest of them, if they know the house; a wall has room for so many, and the others go round.
 
-use std::collections::{BTreeMap, HashSet};
+use crate::tick::hash::HashSet;
+use std::collections::BTreeMap;
 
 use super::undead::Z_PRESS;
 use super::{walls, Run};

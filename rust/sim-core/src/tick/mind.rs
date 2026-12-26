@@ -15,11 +15,12 @@
 use super::emit;
 use super::encounter::ZIndex;
 use super::field;
-use super::undead::{self, ZCfg, Z_DRIFT, Z_IDLE, Z_PRESS, Z_PURSUE, Z_SEEK};
+use super::undead::{self, ZCfg, Z_DRIFT, Z_IDLE, Z_INSIDE, Z_PRESS, Z_PURSUE, Z_SEEK};
 use super::Run;
 use crate::error::Result;
 use crate::rng::Generator;
 use crate::state::codec::Nd;
+use crate::tick::hash::HashSet;
 
 /// Noises that make one look up, whatever hums in the background.
 const SUDDEN: [&str; 7] = ["gunshot", "scream", "shout", "breach", "howl", "tin_cans", "air_horn"];
@@ -36,6 +37,8 @@ const FADES: f32 = 6.0;
 const SPENT: f32 = 0.3;
 /// No nearer than this, m, to somebody who keeps on making noise does it stand and wait.
 const STANDS_OFF: f32 = 12.0;
+/// One this near to whom it is after, m, has found them.
+const AT_THEM: f32 = 5.0;
 /// How far those can stand who turn within the tick of a noise, m. (Farther off the next tick brings it.)
 const AT_ONCE: f64 = 300.0;
 /// s into the tick at which its shots are taken to fall.
@@ -342,4 +345,39 @@ pub(super) fn keeps_track(r: &Run, c: &ZCfg) -> f64 {
 pub(super) fn in_field(f: &crate::state::generated::Field, x: f32, y: f32) -> Noise {
     let c = field::cell_of_f32(f, x, y);
     Noise { loud: f.level.data[c], x: f.sx.data[c], y: f.sy.data[c], b: f.sb.data[c], kind: f.kind.data[c] }
+}
+
+/// Who has been found where they are: on the same floor as one of the undead that got at somebody there just now,
+/// or outdoors with one right at them.
+#[derive(Default)]
+pub(super) struct Found {
+    floors: HashSet<(i32, i8)>,
+    outdoors: HashSet<usize>,
+}
+
+impl Found {
+    pub(super) fn new(r: &Run) -> Self {
+        let (zz, h, tick) = (&r.snap.sim.Z, &r.snap.sim.H, r.snap.sim.tick as i32);
+        let mut to = Found::default();
+        for z in (0..zz.n as usize).filter(|&z| zz.alive.data[z] && zz.fed_t.data[z] >= tick - 1) {
+            let Some(p) = usize::try_from(zz.th.data[z]).ok().filter(|&p| h.alive.data[p]) else { continue };
+            let (b, floor) = (zz.b.data[z], zz.floor.data[z]);
+            if b >= 0 && zz.state.data[z] == Z_INSIDE && h.b.data[p] == b && h.floor.data[p] == floor {
+                to.floors.insert((b, floor));
+            } else if b < 0 && h.b.data[p] < 0 && zz.state.data[z] == Z_PURSUE {
+                let far = (h.x.data[p] - zz.x.data[z]).hypot(h.y.data[p] - zz.y.data[z]);
+                if far <= AT_THEM {
+                    to.outdoors.insert(p);
+                }
+            }
+        }
+        to
+    }
+
+    pub(super) fn has(&self, h: &crate::state::generated::Humans, i: usize) -> bool {
+        match h.b.data[i] {
+            b if b >= 0 => self.floors.contains(&(b, h.floor.data[i])),
+            _ => self.outdoors.contains(&i),
+        }
+    }
 }

@@ -27,7 +27,8 @@
 //! The people are gone through once a day, communities and arrivals once an hour; every tick, only
 //! whether anyone who has come back is in danger.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::decide::{self, World, A_STAY, RESIDENTIAL};
 use super::routine::{Loc, Plans};

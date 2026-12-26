@@ -18,7 +18,8 @@
 //! Leaving a building with the dead inside or pressing at the doors is a fight on the way out
 //! (`encounter::exit_building`, `decide.door_*` counters): whoever comes through goes on.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::recovery;
 use super::Ev;
@@ -306,6 +307,8 @@ struct Ctx {
 pub(crate) struct World {
     /// the dead inside, now, by (building, floor) and by building
     pub(super) zf: HashMap<(i32, i8), i64>,
+    /// who has been found, and gains nothing by hiding
+    found: super::mind::Found,
     /// `H.known` (places each resident has heard of) by person: an index into the saved dict
     pub(super) known_ix: HashMap<i64, usize>,
     pub(super) base_known: HashMap<i64, BTreeSet<i64>>,
@@ -399,7 +402,7 @@ pub(super) fn town_at(r: &Run, x: f64, y: f64) -> i64 {
 impl World {
     pub(super) fn new(r: &Run) -> Result<Self> {
         let s = &r.snap.sim;
-        let mut zf = HashMap::new();
+        let mut zf = HashMap::default();
         for k in 0..s.Z.n as usize {
             if s.Z.alive.data[k] && s.Z.b.data[k] >= 0 && s.Z.state.data[k] == Z_INSIDE {
                 *zf.entry((s.Z.b.data[k], s.Z.floor.data[k])).or_insert(0) += 1;
@@ -411,7 +414,7 @@ impl World {
         let dmap = |d: &crate::state::codec::Dict<i64, crate::state::codec::Dict<i64, i64>>| {
             d.0.iter().map(|(k, v)| (*k, v.0.iter().copied().collect::<BTreeMap<i64, i64>>())).collect()
         };
-        let mut parked: HashMap<i32, Vec<usize>> = HashMap::new();
+        let mut parked: HashMap<i32, Vec<usize>> = HashMap::default();
         // `traffic.parked_at`, in the order vehicles were parked there (by vehicle id for a fresh
         // start, as Python builds it)
         for (b, vs) in &s.V.parked_at.0 {
@@ -434,10 +437,11 @@ impl World {
         let farms = (0..nb).filter(|&b| s.world.b.r#type.data[b] == B_FARMHOUSE).collect();
         Ok(World {
             zf,
+            found: super::mind::Found::new(r),
             known_ix: s.H.known.0.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect(),
             base_known,
             safe_places,
-            shun: HashMap::new(),
+            shun: HashMap::default(),
             shun_ix: s._shun.0.iter().enumerate().map(|(k, x)| (x.0, k)).collect(),
             dry: dmap(&s._dry),
             parked,
@@ -451,7 +455,7 @@ impl World {
             rule_on: r.cfg.get("rule.enabled").and_then(serde_json::Value::as_bool).unwrap_or(false),
             roads: None,
             towed: {
-                let mut m: HashMap<usize, Vec<usize>> = HashMap::new();
+                let mut m: HashMap<usize, Vec<usize>> = HashMap::default();
                 for (f, &l) in s.actions.tow.data.iter().enumerate() {
                     if l >= 0 {
                         m.entry(l as usize).or_default().push(f);
@@ -463,7 +467,7 @@ impl World {
             trust_ix: s.social.trust.rows.0.iter().enumerate().map(|(k, (p, _))| (*p, k)).collect(),
             gix: s.social.groups.0.iter().enumerate().map(|(k, (g, _))| (*g, k)).collect(),
             in_b: {
-                let mut m: HashMap<i32, Vec<usize>> = HashMap::new();
+                let mut m: HashMap<i32, Vec<usize>> = HashMap::default();
                 for p in 0..h.n as usize {
                     if h.alive.data[p] && h.b.data[p] >= 0 && h.mode.data[p] == M_INSIDE {
                         m.entry(h.b.data[p]).or_default().push(p);
@@ -908,6 +912,9 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     let c = context(r, w, i);
     let mut opts = options(r, w, &c, i)?;
     ease_off(r, &c, i, &mut opts);
+    if w.found.has(&r.snap.sim.H, i) {
+        no_hiding(r, i, &mut opts);
+    }
     if c.inside && opts.iter().any(|o| OUTDOOR_MOVES.contains(&o.a)) && kept_here(r, w, i).is_some() {
         // someone with them can't walk and there is no car for them all: nobody moves house. For
         // food or help one of them goes alone, and comes back.
@@ -1031,6 +1038,19 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
         remember(r, w, &c, i, a, tgt)?;
     }
     next_time(r, g, &c, i, a)
+}
+
+/// One of the undead has them already: hiding, freezing and shutting themselves away have failed, and
+/// plans (a doctor, a longer journey) can wait. They get out, or fight for it.
+fn no_hiding(r: &Run, i: usize, opts: &mut Vec<Opt>) {
+    let later = |a: i8| GOES_TO_GROUND.contains(&a) || !(REACTIVE.contains(&a) || a == A_FOLLOW || a == A_STAY);
+    for o in opts.iter_mut().filter(|o| later(o.a)) {
+        o.s *= SITS_BY;
+    }
+    let h = &r.snap.sim.H;
+    if h.age.data[i] >= 13 && !opts.iter().any(|o| o.a == A_FIGHT) {
+        opts.push(Opt { a: A_FIGHT, s: 4.0 * (0.5 + ftf(h.melee.data[i]) / 10.0), req: 0.0, t: Tgt::None });
+    }
 }
 
 /// On the way back to ordinary life, with nothing of the dead about: no more moving on, digging in
@@ -1343,6 +1363,8 @@ pub(super) fn pick_gun(ty: i8, g: &mut Generator) -> i8 {
 
 /// What is left of the wish to stay where they are when one of the undead is on their floor.
 const SITS_BY: f64 = 0.1;
+/// What is of no more use once one of the undead has found them.
+pub(super) const GOES_TO_GROUND: [i8; 4] = [A_HIDE, A_FREEZE, A_ISOLATE, A_CONCEAL];
 
 fn danger_now(c: &Ctx) -> bool {
     c.close > 0 || (c.inside && c.z_floor > 0)

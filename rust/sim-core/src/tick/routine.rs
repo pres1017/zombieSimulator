@@ -90,7 +90,7 @@ pub struct Plans {
     pub(crate) vouched: bool,
     /// the children each adult is ever a backup carer for, in either schedule (whether the
     /// link holds at a tick is the plan's to say)
-    backup_of: std::collections::HashMap<u32, Vec<u32>>,
+    backup_of: crate::tick::hash::HashMap<u32, Vec<u32>>,
     /// (start minute, child) of every household or backup care link, in either schedule: a
     /// child's carer can only change when one of these begins (or their exception ends)
     handoffs: Vec<(u32, u32)>,
@@ -184,7 +184,7 @@ impl Plans {
         let (pop, week, cast, native, tickzero_sha256) = crate::start::file::decode_from(header, src)?;
         let licensed = cast.residents.iter().map(|r| r.licensed).collect();
         drop(cast);
-        let mut backup_of: std::collections::HashMap<u32, Vec<u32>> = Default::default();
+        let mut backup_of: crate::tick::hash::HashMap<u32, Vec<u32>> = Default::default();
         for l in week.care.iter().chain(native.ordinary.care.iter()) {
             if l.kind == CareKind::Backup {
                 backup_of.entry(l.carer).or_default().push(l.child);
@@ -382,19 +382,19 @@ struct Ctx<'a> {
     /// vehicles a pending traveler has (H.rode of everyone on a routine trip)
     taken: BTreeSet<i32>,
     /// vehicles parked per building, for households
-    parked: std::collections::HashMap<i32, Vec<usize>>,
+    parked: crate::tick::hash::HashMap<i32, Vec<usize>>,
     /// people whose failed trip was already logged this tick
     logged: BTreeSet<usize>,
     /// children whose plan moves them this tick (they leave with an adult, or wait)
     leaving: BTreeSet<usize>,
     /// riders per vehicle on routine trips (the driver included)
-    seats_used: std::collections::HashMap<i32, usize>,
+    seats_used: crate::tick::hash::HashMap<i32, usize>,
     /// who was inside each building when the stage began, and who arrived in it since: whoever
     /// is still there (`loc_of`) is present. Supervision is checked over everyone present, of
     /// any household
     in_start: Vec<u32>,
     in_people: Vec<u32>,
-    arrived: std::collections::HashMap<i32, Vec<usize>>,
+    arrived: crate::tick::hash::HashMap<i32, Vec<usize>>,
     /// per building, how many adults and children who need supervision are present now (kept
     /// as people leave and arrive): most leaving adults leave another adult behind, and need
     /// no scan of the building
@@ -403,7 +403,7 @@ struct Ctx<'a> {
     /// those who live ordinary days again after the outbreak, and what is open to them
     back: Option<recovery::Back>,
     /// per household, its cars that stand somewhere (parked or left by the road)
-    left: std::collections::HashMap<i32, Vec<usize>>,
+    left: crate::tick::hash::HashMap<i32, Vec<usize>>,
     /// a trip for something the outbreak left behind: farther than anyone walks to work
     going_for: Option<For>,
 }

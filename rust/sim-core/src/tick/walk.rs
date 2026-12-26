@@ -16,7 +16,7 @@
 //! treatment, raids, an enclave's gate), and a leader leaving slow followers behind
 //! (`_slowest`). Car trips (`rode` set) wait for the traffic stage (C4e.2).
 
-use std::collections::HashMap;
+use crate::tick::hash::HashMap;
 
 use super::decide::{self, ftf, World};
 
@@ -220,7 +220,7 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
             })
         })
         .collect();
-    let mut held: std::collections::HashSet<usize> = walk.iter().zip(&held).filter(|x| *x.1).map(|x| *x.0).collect();
+    let mut held: crate::tick::hash::HashSet<usize> = walk.iter().zip(&held).filter(|x| *x.1).map(|x| *x.0).collect();
     let mut remaining: Vec<f64> = walk
         .iter()
         .map(|&p| {
@@ -1353,7 +1353,7 @@ fn look_ahead(r: &mut Run, w: &mut World, t: &mut Tally) -> Result<()> {
         return Ok(());
     }
     // the dead by 100 m cell, for counting those around a door
-    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
     {
         let z = &r.snap.sim.Z;
         for k in 0..z.n as usize {

@@ -74,7 +74,7 @@ fn told(c: &Clash, line: &Value) {
 
 #[test]
 fn a_fight_blow_by_blow_is_the_one_in_the_log() {
-    let (snap, native) = start_as(&["run.seed=3", "strain.virulence=1"]);
+    let (snap, native) = start_as(&["run.seed=3", "strain.virulence=2.5"]);
     let mut r = attached(snap, &native);
     let (mut close, mut shot, mut hurt, mut down) = (0, 0, 0, 0);
     let mut other: Option<Run> = None;

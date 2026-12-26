@@ -12,7 +12,7 @@ use sim_core::state::Snapshot;
 /// left for a later milestone; the county is counted once a day and everybody is in the count.
 #[test]
 fn five_whole_days() {
-    let (s, native) = start_as(&[]);
+    let (s, native) = start_as(&["strain.virulence=2.5", "infection.first_cases=4"]);
     let n = s.sim.H.n;
     let mut r = attached(s, &native);
     let mut from = 0;
@@ -53,7 +53,7 @@ fn five_whole_days() {
 /// died or were driven out.)
 #[test]
 fn nobody_small_is_left_alone() {
-    let (s, native) = start_as(&[]);
+    let (s, native) = start_as(&["strain.virulence=2.5", "infection.first_cases=4"]);
     let n = s.sim.H.n as usize;
     let mut r = attached(s, &native);
     let mut alone = vec![0; n];

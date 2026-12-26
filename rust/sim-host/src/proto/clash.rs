@@ -1148,7 +1148,12 @@ impl Reel {
                 if b.came == Came::Nothing {
                     // (it did not get hold of them: they keep it off, and give way if they have a gun)
                     let arm = gun(p).filter(|_| near < 1.5);
-                    self.act((false, p), s - 0.2, s + 0.3, Doing::Shove(arm.unwrap_or(Arm::Hands)), Some((true, z)));
+                    // (not before what they do themselves has landed)
+                    let from = self.did.get(&(false, p)).map_or(s - 0.2, |d| (s - 0.2).max(d + 0.1));
+                    if from < s + 0.3 {
+                        let what = Doing::Shove(arm.unwrap_or(Arm::Hands));
+                        self.act((false, p), from, s + 0.3, what, Some((true, z)));
+                    }
                     let to = off(near + if arm.is_some() { 0.9 } else { 0.2 });
                     let to = if free(own, to) { to } else { by(own, dir, near + 0.2, free) };
                     self.act((true, z), s + 0.1, s + 0.4, Doing::Jolt, Some((false, p)));

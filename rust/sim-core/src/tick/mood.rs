@@ -12,7 +12,8 @@
 //! each other (the same place, within sight, a phone or a radio): neither knows by magic where the
 //! other has gone.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::BTreeMap;
 
 use super::decide::{self, ftf, World, A_GO_RURAL, A_STAY};
 use super::encounter::{self, Ctx, M_INSIDE};
@@ -85,7 +86,7 @@ pub(crate) fn hourly(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &
     if ids.is_empty() {
         return Ok(());
     }
-    let mut kin: HashMap<(i32, i32), u32> = HashMap::new();
+    let mut kin: HashMap<(i32, i32), u32> = HashMap::default();
     for &i in ids.iter().filter(|&&i| indoors(r, i)) {
         *kin.entry((r.snap.sim.H.hh.data[i], r.snap.sim.H.b.data[i])).or_default() += 1;
     }

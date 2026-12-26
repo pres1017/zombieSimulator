@@ -1116,7 +1116,7 @@ fn the_party_stays_if_the_leader_falls() {
     for &(p, _) in &pairs {
         steady(&mut s, p);
         s.sim.H.fitness.data[p] = 0.0;
-        s.sim.H.injury.data[p] = 6.0;
+        s.sim.H.injury.data[p] = 2.0;
         s.sim.H.nerve.data[p] = 1.0;
         let b = s.sim.H.b.data[p] as usize;
         let (bx, by) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);

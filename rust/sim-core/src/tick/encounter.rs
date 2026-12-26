@@ -11,7 +11,8 @@
 //! is a grab: someone free may pull it off, otherwise it bites or scratches, or with enough of
 //! them on one person, kills. See docs/engine-phase3-c5.md.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::BTreeMap;
 
 use super::arms::{self, Arms, Target, Weapon};
 use super::blows::{act, Arm, Blow, Came, Deed, How, NOBODY};
@@ -56,6 +57,9 @@ const RUNNER: i8 = 4;
 const BESIDE_M: f32 = 15.0;
 /// rounds of a fight in one tick of contact
 const ROUNDS: usize = 4;
+/// From this injury on (0 to 10) each wound may be the last: so much likelier for every point more.
+const TORN_FROM: f64 = 3.0;
+const TORN: f64 = 0.1;
 /// To get a hand on somebody is easier than to get the teeth in: `Side.p_lunge` is how often one of the
 /// undead hurts somebody on their own, and about three in four who are held come to that.
 const GRABS: f64 = 1.35;
@@ -822,7 +826,7 @@ pub(crate) fn encounters(r: &mut Run, g: &mut Generator, c: &mut Ctx) -> Result<
             let zi = ZIndex::new(r);
             g.shuffle(&mut cand);
             // who else is standing nearby: people in the same cell can join a fight
-            let mut by_cell: HashMap<usize, Vec<usize>> = HashMap::new();
+            let mut by_cell: HashMap<usize, Vec<usize>> = HashMap::default();
             for (&i, &cc) in vis.iter().zip(&cells) {
                 by_cell.entry(cc).or_default().push(i);
             }
@@ -1183,11 +1187,11 @@ fn approach(r: &mut Run, g: &mut Generator, c: &mut Ctx, people: &[usize], zs: &
     let dist: Vec<f64> = order.iter().map(|&k| dist[k]).collect();
     let mut targets: Vec<(usize, Target)> = vec![];
     let mut down: Vec<usize> = vec![];
-    let mut by: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut by: HashMap<usize, Vec<usize>> = HashMap::default();
     let mut fired_by: Vec<usize> = vec![];
     let mut got: Vec<(usize, usize)> = vec![];
-    let mut n_shot: HashMap<usize, i64> = HashMap::new();
-    let mut n_thr: HashMap<usize, i64> = HashMap::new();
+    let mut n_shot: HashMap<usize, i64> = HashMap::default();
+    let mut n_thr: HashMap<usize, i64> = HashMap::default();
     let page = r.clash(How::Approach, -1, people, &zs);
     for (i, w) in &shooters {
         let i = *i;
@@ -1739,7 +1743,7 @@ pub(crate) fn fight(
     let kind: HashMap<usize, i8> = zs.iter().map(|&z| (z, r.snap.sim.Z.kind.data[z])).collect();
     let brutes: Vec<usize> = zs.iter().copied().filter(|z| kind[z] == BRUTE).collect();
     let mut gone: Vec<usize> = vec![];
-    let mut hit_by: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut hit_by: HashMap<usize, Vec<usize>> = HashMap::default();
     let mut broke: Vec<usize> = vec![];
     if !brutes.is_empty() {
         // the sight of one: people without much nerve drop what they're doing and run, unless
@@ -1782,7 +1786,7 @@ pub(crate) fn fight(
     let mut undone = Undone::default();
     let mut crippled: Vec<usize> = vec![];
     let (mut bitten, mut scratched, mut killed): (Vec<usize>, Vec<usize>, Vec<usize>) = (vec![], vec![], vec![]);
-    let mut got_hold: HashMap<usize, usize> = HashMap::new();
+    let mut got_hold: HashMap<usize, usize> = HashMap::default();
     // whom each of the undead is after
     let mut goal: HashMap<usize, usize> = {
         let zz = &r.snap.sim.Z;
@@ -1812,13 +1816,13 @@ pub(crate) fn fight(
         // ---- the living attack
         // hand to hand: everyone picks who to go for first, so the ones on the same brute can
         // help each other
-        let mut swing_at: HashMap<usize, usize> = HashMap::new();
+        let mut swing_at: HashMap<usize, usize> = HashMap::default();
         for s in &sides {
             if s.able() && !s.gun && !last && !busy.contains(&s.i) {
                 swing_at.insert(s.i, pick(g, s, &standing)?);
             }
         }
-        let mut on_brute: HashMap<usize, usize> = HashMap::new();
+        let mut on_brute: HashMap<usize, usize> = HashMap::default();
         for z in swing_at.values() {
             if kind[z] == BRUTE {
                 *on_brute.entry(*z).or_default() += 1;
@@ -2003,6 +2007,9 @@ pub(crate) fn fight(
             if !r.snap.sim.H.mobile.data[si] || !sides[ks].awake {
                 p_dead = p_dead.max(0.35);
             }
+            // (and the less there is left of somebody, the sooner it is the end of them)
+            let torn = f64::from(r.snap.sim.H.injury.data[si]) - TORN_FROM;
+            p_dead = 1.0 - (1.0 - p_dead) * (1.0 - (TORN * torn).clamp(0.0, 1.0));
             if kind[&biter] == BRUTE {
                 p_dead = p_dead.max(0.85); // what it gets hold of, it crushes
             }
