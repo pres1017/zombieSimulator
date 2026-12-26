@@ -12,6 +12,7 @@ const Z_SEEK: i8 = 1;
 const Z_PURSUE: i8 = 2;
 const Z_PRESS: i8 = 4;
 const Z_INSIDE: i8 = 5;
+const V_ABANDONED: i8 = 4;
 /// (whoever runs is seen for certain; one who takes care may not be)
 const A_FLEE: i8 = 5;
 const AFTERNOON: [&str; 2] = ["run.start_day_of_week=2", "run.start_hour=14"];
@@ -312,4 +313,33 @@ fn one_at_the_door_does_not_get_them_all() {
         consistent(&r);
     }
     assert!(least >= 1 && most > 1, "{least} to {most} fights");
+}
+
+/// A car left running in the open brings those who hear it, and holds nobody once they have been to it.
+#[test]
+fn an_engine_left_running_is_looked_into_once() {
+    let (mut s, native) = start_with(&AFTERNOON);
+    let (x, y) = field(&s, 400.0);
+    let v = &mut s.sim.V;
+    (v.x.data[0], v.y.data[0], v.speed.data[0], v.fuel.data[0]) = (x, y, 0.0, 60.0);
+    (v.engine.data[0], v.state.data[0]) = (true, V_ABANDONED);
+    let zs: Vec<usize> = (0..20)
+        .map(|k| {
+            let a = k as f32 * 0.314;
+            undead(&mut s, x + 180.0 * a.cos(), y + 180.0 * a.sin())
+        })
+        .collect();
+    let mut r = attached(s, &native);
+    let there = |r: &Run| zs.iter().filter(|&&z| far(r, z, x, y) < 110.0).count();
+    let goes = |r: &Run| zs.iter().filter(|&&z| r.sim().Z.state.data[z] == Z_SEEK).count();
+    r.run_ticks(6, "day").unwrap();
+    assert!(there(&r) > 12, "{} came", there(&r));
+    let mut busy = 0;
+    r.run_ticks(12, "day").unwrap();
+    for _ in 0..24 {
+        r.run_ticks(1, "day").unwrap();
+        busy += goes(&r);
+    }
+    assert!(r.sim().V.engine.data[0], "it ran out");
+    assert!(busy < 24, "{busy} times of {} one was still at it", 24 * zs.len());
 }

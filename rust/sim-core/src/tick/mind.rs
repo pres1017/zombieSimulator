@@ -26,6 +26,8 @@ const SUDDEN: [&str; 7] = ["gunshot", "scream", "shout", "breach", "howl", "tin_
 /// A noise of the same kind from no farther off than this, m, within so many ticks, is still the same one.
 const SAME_M: f32 = 40.0;
 const SAME_FOR: i32 = 72;
+/// The same for a steady noise (engines standing on a street are heard as one from the middle of each 100 m).
+const SAME_STEADY_M: f32 = 150.0;
 /// At this distance, m, a noise or a place pulls half as much as beside it.
 const HALF_M: f32 = 100.0;
 /// In so many ticks what it heard loses half of its pull against something new.
@@ -78,9 +80,9 @@ pub(super) fn off(r: &Run, z: usize) -> f64 {
     r.snap.sim.z_off.as_ref().map_or(0.0, |v| f64::from(v.data[z]))
 }
 
-/// Whether it looks about where it lost somebody or where a noise was.
+/// Whether it looks about where it lost somebody or where a noise was (up to its last step there).
 pub(super) fn looks_about(r: &Run, z: usize) -> bool {
-    r.snap.sim.z_hunt.as_ref().is_some_and(|v| i64::from(v.data[z]) > r.snap.sim.tick)
+    r.snap.sim.z_hunt.as_ref().is_some_and(|v| v.data[z] != 0)
 }
 
 /// The numbers of the sudden noises.
@@ -114,9 +116,10 @@ pub(super) fn heeds(r: &Run, g: &mut Generator, sudden: &[i16], z: usize, n: &No
     let ago = tick.wrapping_sub(zz.lure_t.data[z]);
     let same = zz.lure_k.data[z] == n.kind
         && (0..SAME_FOR).contains(&ago)
-        && (zz.lure_x.data[z] - n.x).hypot(zz.lure_y.data[z] - n.y) < SAME_M;
+        && (zz.lure_x.data[z] - n.x).hypot(zz.lure_y.data[z] - n.y) < if sharp { SAME_M } else { SAME_STEADY_M };
     if same {
-        return n.loud > was * 1.05 || (sharp && idle && far > STANDS_OFF);
+        // (a car left running holds nobody who has been to it: there is nothing to be had there)
+        return if idle { sharp && far > STANDS_OFF } else { n.loud > was * 1.05 };
     }
     let to = if idle {
         (zz.lure_x.data[z] - x).hypot(zz.lure_y.data[z] - y)
