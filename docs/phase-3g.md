@@ -2,7 +2,7 @@
 
 One pull request (#42), in parts, in the order [Preston set](phase-3g-proposals.md): (1) what the undead sense, whom they go for, what they remember and what a shot does; (2) grabs and weapons at arm's length; (3) obstacles, exits and crowds; (4) what survivors decide. Then the severities are tuned, and Phase 3 ends with a retrospective.
 
-**State, 26 December 2026: all four parts are built, and the severities are tuned and [measured again](#the-severities-with-all-of-it). The retrospective comes next.**
+**State, 26 December 2026: all four parts are built, and the severities are tuned and [measured again](#the-severities-with-all-of-it). Astra has passed them. [The retrospective](phase-3-retrospective.md) closes Phase 3 and holds the last repairs, with the severities measured on the engine as it is now.**
 
 ## Part 1: the undead sense, choose, remember
 
@@ -20,7 +20,7 @@ Film 41 is the benchmark: East Navarro, Severe, seed 1, 22:25 on the first eveni
 
 "After" is the engine with all four parts. None stands idle in any step. Those 19 stood still because the bitten people at their feet were all they saw, and the bitten did not count. Now they do: the crowd goes after persons 8707, 8710 and 8711 as they run, which takes it out of the 70 m by step 320.
 
-**Who turns to the shots.** The run goes another way from the first step on, so 8718 does not fire. Person 5217 does, twice in step 318, at undead 54, and in step 321 both 5217 and 2651, nine rounds at undead 50 and 0 (who fires at which is taken from the record of the fight). They stand at the windows of house 3744.
+**Who turns to the shots.** The run goes another way from the first step on, so 8718 does not fire. Person 5217 does, twice in step 318, at undead 54, and in step 321 both 5217 and 2651, eight rounds at undead 50 and 0 (who fires at which is taken from the record of the fight). Three more rounds went at people: both are sentries, and in the dark 2651 took person 5629 for one of the undead in step 318, and 5217 took person 4005 for one in step 321. The run's log tells of it, and the trace says so now under BESIDES. They stand at the windows of house 3744.
 
 - **Within 70 m, step 318:** 20 of 23 are after somebody close by and go on. Undead 0, at the wall of the house 32 m from the shot, turns to it. It has done its walking for that tick and is due 107 s after it began, so it sets off in the next, goes 2 m and stands at the wall of the house again, because that is where the shot came from. The other two do not turn.
 - **Within 70 m, step 321:** none of eight turns. Six are after somebody.
@@ -145,9 +145,9 @@ Preston saw orderlies at work beside one of the undead crawling on the floor.
 
 Checked by `sim-core/tests/people.rs`, which also has households that are found in hiding, and people already badly hurt.
 
-Films: `60-last-stand` (four people, one with a bat, in a house at night with six of the undead in it), `62-held-in-the-street` (six people against three of the undead at midday: somebody is held twice and pulled free twice) and `63-three-against-two` (in a house, with a bat and a knife). Their moments were chosen again after the second review, because the run goes another way since then.
+Films: `60-last-stand` (three people in a house against eight of the undead, with a bat, a knife and bare hands), `62-held-in-the-street` (three people against three of the undead in the street by day: two are held, and one is pulled free) and `63-three-against-two` (in a house, with a bat and a knife). Their moments were chosen again in the retrospective, because the run goes another way since then.
 
-**A household that runs for it** (`64-run-for-it`, and the same at 4 times, the slowest pace the app has, in `65-run-for-it-slowly`): six people in Kerens leave their house in one tick and fight two of the undead at the next crossing, with two bats and bare hands. `sim-host/tests/fights.rs` plays that run four times: with nobody looking, with the house open and drawn frame by frame at 4 and at 30 times life, and closed and opened again in the tick before and the tick of the escape. All four end in the same state.
+**A household that runs for it** (`64-run-for-it`, and the same at 4 times, the slowest pace the app has, in `65-run-for-it-slowly`): the house of `60-last-stand` a quarter of an hour earlier: seven people have eight of the undead in it, and four of them run for it in one tick. `sim-host/tests/fights.rs` plays such an escape four times: with nobody looking, with the house open and drawn frame by frame at 4 and at 30 times life, and closed and opened again in the tick before and the tick of the escape. All four end in the same state.
 
 ## After Astra's first review
 
@@ -178,11 +178,13 @@ A limit that stays: one of the undead looks at the six nearest people it could n
 
 ## Zombies that zip past others
 
-Preston, 26 December, of films 57 to 63: some of the undead have "almost superhuman speed compared to some nearby zombies and living people". The engine moves them ordinary distances (up to about 60 m in five minutes in the benchmark scene). **The playback made them fast**, in three ways:
+Preston, 26 December, of films 57 to 63: some of the undead have "almost superhuman speed compared to some nearby zombies and living people". The engine moves them ordinary distances (up to about 60 m in five minutes in the benchmark scene). **The playback made them fast**, in three ways (and a fourth, below):
 
 - Whoever was expected at a fight waited, and then covered the whole way at the most that is allowed, 35 m/s on the screen when five minutes take 25 s. The fight also began early in the five minutes. Now they set out as early as they need to at their own pace, and the fight comes late in the tick (it ends at 94% of it, before at 70%).
 - One that went from one victim to the next in a fight was given three quarters of a second, for up to 48 m. Now it leaves when it is done with the first, and the others wait up to six seconds for it.
 - Whoever still had far to go after a fight had to be there by the next tick. Now they may still be on the way then.
+
+A fourth came to light in the retrospective. **Whoever came to a fight out of view was forgotten there and begun anew where they had set out**, so a camera on their way saw them run by again, up to three times in one tick and with less time for it each time (65 m/s for one family). In the first 750 ticks of the filmed run it happens in 7 of the ticks that were looked at from such a place. Now they come by once (film 66, and `nobody_comes_to_a_fight_twice`: 37 who come from afar, each seen by a camera with all of it in view and one at its edge, and by one that stays on their way and one that leaves and comes back; each pair has them at the same place in every picture).
 
 | On the screen, at 12 times life | Before | Now |
 |---|---|---|

@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 26 December 2026 · Current focus · 3G, behavioral realism · Next review · [3G](phase-3g.md): film 41 again, now that the undead perceive, choose, remember and take hold, and people leave by the clear door. Phase 3F is finished; one measurement on the Pixel 7a is still to come.
+Updated 26 December 2026 · Current focus · the end of Phase 3 · Next review · [the retrospective](phase-3-retrospective.md), with the last repairs before Phase 4. [3G](phase-3g.md), behavioral realism, has passed its review; one measurement on the Pixel 7a is still to come.
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
@@ -55,7 +55,7 @@ Give short fights a readable beginning and end. In a longer fight, let the playe
 
 ### 3G · Behavioral realism and physical interactions
 
-[Report](phase-3g.md). All four parts are built: what the undead perceive and remember, grabs and weapons at arm's length, doors and crowds, and what people do with one of the undead in the room. The retrospective comes next.
+[Report](phase-3g.md). All four parts are built: what the undead perceive and remember, grabs and weapons at arm's length, doors and crowds, and what people do with one of the undead in the room. [The retrospective](phase-3-retrospective.md) looks back on all of Phase 3: what was put right at its end, and what is left for Phase 4.
 
 - **People.** Let those in a room notice one of the undead in it, and not work on beside it. Let injury, exhaustion, hesitation and nearby disturbances affect flight and pursuit. Check whether families wait, help, separate or attempt rescue based on what they know and can reach.
 - **From watching the fights.** Being held, guns at arm's length, what a shot does to those around, and whom the undead go for: [four proposals](phase-3g-proposals.md) with what is expected of each and how to test it. **Preston, 26 December 2026:** begin with perception, choice of target, memory and gunfire, and reproduce film 41 as the benchmark before grappling, weapons at arm's length, obstacles, crowds and what survivors decide. The bitten stay targets until they die or rise. Measure how each change moves the severities over several seeds. Phase 3 ends with a retrospective and the easy wins, before Phase 4.
