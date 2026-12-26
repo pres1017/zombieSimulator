@@ -242,6 +242,7 @@ func _mid_stride() -> void:
 	await frames(5)
 	main.set_playing(false)
 	await frames(20)
+	await until(func() -> bool: return m.world.settled(), 10.0)
 	var tick := main.sim.tick()
 	var at := main.sim.stage_place(0, who)
 	var light: Array = _light()
@@ -252,6 +253,9 @@ func _mid_stride() -> void:
 		var p := main.sim.stage_place(0, who)
 		var off := Vector2(p.x - at.x, p.z - at.z).length()
 		hold("in look %s they stand where they stood" % Town.TREATMENTS[which], p.w == at.w and off < 0.02, [at, p])
+		var town := main.world as Town
+		hold("and what stands before them is thinned out as it was", town._open == 1.0 and town._peep.distance_to(Vector2(at.x, at.z)) < 0.02,
+				[town._open, town._peep])
 		hold("in the same light, with the buildings as they were", light == _light(), [light, _light()])
 		var here := [main._told, main._share, main.sim.stage_marks_known()]
 		hold("and nothing of this tick comes early", here[0] == rest[0] and absf(here[1] - rest[1]) < 1e-3 and here[2] == rest[2]

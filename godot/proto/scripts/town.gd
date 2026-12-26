@@ -81,7 +81,9 @@ var _cut := 0.0
 var _half := 0.0
 ## How much larger than life figures are drawn.
 var larger := 1.0
+## How far what stands before whoever is followed is thinned out, 0 to 1, and how far it should be.
 var _open := 0.0
+var _to_open := 0.0
 var _peep := Vector2.ZERO
 ## Seen against the street they hang over, and fainter from farther away: or they look like its lines.
 var _wire := StandardMaterial3D.new()
@@ -368,6 +370,8 @@ func settled() -> bool:
 	# (marks are made ready a few at a time, also while all stands still)
 	if marked.size() > 5 and marked[5] > 0:
 		return false
+	if _open != _to_open:
+		return false
 	if z < FAR_FROM:
 		return true
 	var near := z >= NEAR_FROM
@@ -383,6 +387,13 @@ func open(b: int, floor_wanted := 0) -> void:
 ## if it is the same one.
 func reopen() -> void:
 	_again = true
+
+
+## Takes over what it is in the middle of from another look of the same moment.
+func go_on(was: Town) -> void:
+	_open = was._open
+	_to_open = was._to_open
+	_peep = was._peep
 
 
 func is_opening() -> bool:
@@ -553,7 +564,8 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 		wide = _half * 1.25 + 2.0
 	if about.is_finite():
 		_peep = about
-	_open = move_toward(_open, 1.0 if about.is_finite() and z > 5.0 else 0.0, get_process_delta_time() * 3.0)
+	_to_open = 1.0 if about.is_finite() and z > 5.0 else 0.0
+	_open = move_toward(_open, _to_open, get_process_delta_time() * 3.0)
 	_all("peep", Vector4(_peep.x, _peep.y, wide, _open))
 	_behind.visible = z > 5.0
 	_all("lift", 1.0 + (0.12 + 0.75 * _night) * (1.0 - rig.leant()))

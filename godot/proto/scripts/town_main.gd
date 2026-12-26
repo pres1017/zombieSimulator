@@ -58,6 +58,7 @@ func treat(which: int) -> void:
 		now.quality = was.quality
 		now.time = was.time
 		now.lasts = was.lasts
+		now.go_on(was)
 		remove_child(was)
 		was.queue_free()
 		world = now
