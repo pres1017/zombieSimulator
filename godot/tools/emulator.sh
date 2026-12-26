@@ -81,6 +81,7 @@ if [ "$app" = com.zomsim.look ]; then
 	measure measuring
 	# the look before the close-up experiment is still in there, with shaders and shapes of its own
 	touch_ "Menu"
+	touch_ "Developer"
 	touch_ "Compare close-range looks"
 	touch_ "Show the bar and look around"
 	touch_ "A"

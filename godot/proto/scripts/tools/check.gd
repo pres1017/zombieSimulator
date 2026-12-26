@@ -247,10 +247,16 @@ func _mid_stride() -> void:
 		for id: int in before:
 			before[id] = main.sim.stage_place(0, id)
 		await get_tree().create_timer(0.5).timeout
+		# (and are not there yet: whoever has just arrived may stand still for the rest of the tick)
+		var then := {}
+		for id: int in before:
+			then[id] = main.sim.stage_place(0, id)
+		await get_tree().create_timer(0.2).timeout
 		for id: int in before:
 			var p := main.sim.stage_place(0, id)
 			var gone := Vector2(p.x - before[id].x, p.z - before[id].z).length()
-			if p.w == -1.0 and gone > 0.3 and gone < 5.0:
+			var last := Vector2(p.x - then[id].x, p.z - then[id].z).length()
+			if p.w == -1.0 and gone > 0.3 and gone < 5.0 and last > 0.1:
 				who = id
 				break
 		if who >= 0:
@@ -288,8 +294,9 @@ func _mid_stride() -> void:
 	var gone := func() -> float:
 		var p := main.sim.stage_place(0, who)
 		return Vector2(p.x - at.x, p.z - at.z).length()
-	await until(func() -> bool: return gone.call() > 0.1, 3.0)
-	hold("and are on their way again", gone.call() > 0.1, [at, main.sim.stage_place(0, who), main.sim.tick() - tick])
+	# (standing still is under 2 cm; somebody caught a step before their door has no more than that step to go)
+	await until(func() -> bool: return gone.call() > 0.04, 3.0)
+	hold("and are on their way again", gone.call() > 0.04, [at, main.sim.stage_place(0, who), main.sim.tick() - tick])
 	main.set_playing(false)
 	main.follow(false)
 	main.hud.back()

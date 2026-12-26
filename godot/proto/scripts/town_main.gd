@@ -147,6 +147,9 @@ func make_hud() -> Hud:
 		finer.text = "Pixels: " + SIZES[_quality]
 		_stale = true)
 	h.device.buttons.add_child(finer)
+	h.device.buttons.add_child(Look.button("Compare close-range looks", func() -> void:
+		menu.visible = true
+		(menu as TownMenu).looks()))
 	return h
 
 
