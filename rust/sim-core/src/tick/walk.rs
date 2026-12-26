@@ -77,6 +77,14 @@ pub(super) fn nav(r: &mut Run) -> Result<&mut Nav> {
     Ok(r.nav.as_mut().unwrap())
 }
 
+/// The place on the road that is nearest to somewhere.
+pub(super) fn road_near(r: &mut Run, x: f64, y: f64) -> Result<(f64, f64)> {
+    nav(r)?;
+    let (nv, w) = (r.nav.as_ref().unwrap(), &r.snap.sim.world);
+    let p = nv.road.nearest(&w.node_x.data, &w.node_y.data, &w.e_u.data, &w.e_v.data, x, y)?;
+    Ok((p.1, p.2))
+}
+
 /// What the walk stage did, for the stage report.
 #[derive(Default)]
 pub(crate) struct Tally {

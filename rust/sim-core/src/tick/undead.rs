@@ -653,6 +653,7 @@ fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], from: f64) -
         let mut nx = Vec::with_capacity(mv.len());
         let mut ny = Vec::with_capacity(mv.len());
         let mut left = Vec::with_capacity(mv.len());
+        walls::ensure_tree(r);
         for (k, &z) in mv.iter().enumerate() {
             let zz = &r.snap.sim.Z;
             let base = if zz.state.data[z] == Z_PURSUE { c.pursue } else { c.shamble };
@@ -662,6 +663,11 @@ fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], from: f64) -
             let d = dx.hypot(dy) + 1e-6f32;
             let stepd = f64::from(d).min(spd);
             let (ux, uy) = (dx / d, dy / d);
+            // (houses on the way have to be walked around)
+            let (x0, y0) = (f64::from(zz.x.data[z]), f64::from(zz.y.data[z]));
+            let to = [x0 + f64::from(ux) * stepd, y0 + f64::from(uy) * stepd];
+            let stepd = f64::from(d).min(spd - walls::around(r, [x0, y0], to).min(0.6 * spd));
+            let zz = &r.snap.sim.Z;
             nx.push(f64::from(zz.x.data[z]) + f64::from(ux) * stepd);
             ny.push(f64::from(zz.y.data[z]) + f64::from(uy) * stepd);
             left.push(f64::from(d) - stepd);
@@ -669,6 +675,13 @@ fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], from: f64) -
             zz.hx.data[z] = ux;
             zz.hy.data[z] = uy;
         }
+        // (and nobody stops in one)
+        let was: HashMap<usize, (f64, f64)> = {
+            let zz = &r.snap.sim.Z;
+            mv.iter().map(|&z| (z, (f64::from(zz.x.data[z]), f64::from(zz.y.data[z])))).collect()
+        };
+        let at: Vec<i32> = mv.iter().map(|&z| r.snap.sim.Z.tb.data[z]).collect();
+        let (nx, ny, _) = walls::push_out(r, &nx, &ny, Some(&at));
         move_and_drown(r, c, &mv, &nx, &ny);
         r.moved.extend(&mv);
         let arrived: Vec<usize> = mv
@@ -697,8 +710,8 @@ fn movement(r: &mut Run, c: &ZCfg, g: &mut Generator, io: &[usize], from: f64) -
                     tbp.push(i64::from(t));
                 }
                 if r.snap.sim.walls.on {
-                    let fx: Vec<f64> = pr.iter().map(|&z| f64::from(r.snap.sim.Z.x.data[z])).collect();
-                    let fy: Vec<f64> = pr.iter().map(|&z| f64::from(r.snap.sim.Z.y.data[z])).collect();
+                    // (at the side they come from)
+                    let (fx, fy): (Vec<f64>, Vec<f64>) = pr.iter().map(|z| was[z]).unzip();
                     let (wx, wy) = walls::at_wall(r, &tbp, &fx, &fy, g)?;
                     for (k, &z) in pr.iter().enumerate() {
                         r.snap.sim.Z.x.data[z] = wx[k] as f32;
@@ -1348,6 +1361,7 @@ fn buildings_step(r: &mut Run, c: &ZCfg, g: &mut Generator) -> Result<()> {
         let zz = &r.snap.sim.Z;
         (0..n).filter(|&z| zz.alive.data[z] && zz.state.data[z] == Z_PRESS).collect()
     };
+    super::exits::spread(r, &press, g)?;
     r.snap.sim.b_pressure.data.iter_mut().for_each(|x| *x = 0);
     if press.is_empty() {
         return Ok(());

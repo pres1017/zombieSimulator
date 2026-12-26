@@ -16,10 +16,10 @@ use std::collections::{BTreeMap, HashMap};
 use super::arms::{self, Arms, Target, Weapon};
 use super::blows::{act, Arm, Blow, Came, Deed, How, NOBODY};
 use super::decide::{self, World};
-use super::emit;
 use super::field;
 use super::outcome::{self, Wound, PARTS};
 use super::undead::{self, counter_add, ZCfg};
+use super::{emit, exits, walls};
 use super::{Ev, Run};
 use crate::error::Result;
 use crate::init::py::py_round;
@@ -1042,7 +1042,15 @@ pub(crate) fn exit_building(r: &mut Run, g: &mut Generator, c: &mut Ctx, i: usiz
         attackers = on_path;
         r.snap.sim.b_open.data[bu] = true;
     }
+    // the way out: with the dead at the walls, by the door that fewest of them are at
+    let walls_on = r.snap.sim.walls.on;
     let press = i64::from(r.snap.sim.b_pressure.data[bu]);
+    let door = if walls_on {
+        let at = if press > 0 { exits::pressing(r, bu) } else { Default::default() };
+        exits::way_out(r, bu, &at, knows)?
+    } else {
+        0
+    };
     if press > 0 {
         let pz: Vec<usize> = {
             let z = &r.snap.sim.Z;
@@ -1050,9 +1058,13 @@ pub(crate) fn exit_building(r: &mut Run, g: &mut Generator, c: &mut Ctx, i: usiz
                 .filter(|&k| z.alive.data[k] && z.state.data[k] == Z_PRESS && z.tb.data[k] == b && !has_enough(r, k))
                 .collect()
         };
-        let per = if emit::is_night(r) { 8 } else { 4 };
-        let mut k = (pz.len() as i64).min((press / per).max(1)).min(6) as usize;
-        let mut pz = pz;
+        // (by the door with the fewest of them, and of those there some get at whoever comes out)
+        let z = &r.snap.sim.Z;
+        let side_of = |k: usize| walls::side(r, bu, f64::from(z.x.data[k]), f64::from(z.y.data[k]));
+        let mut pz: Vec<usize> = pz.into_iter().filter(|&k| !walls_on || side_of(k) == door).collect();
+        // (in a county without outlines nobody knows who is at which side: twice as many are not there)
+        let per = if emit::is_night(r) { 2 } else { 1 } * if walls_on { 2 } else { 4 };
+        let mut k = pz.len().div_ceil(per).min(6);
         if r.snap.sim.stealth.on {
             let there = !pz.is_empty() && k > 0;
             pz = at_the_door(r, g, c, i, pz, k, knows)?;
@@ -1064,18 +1076,19 @@ pub(crate) fn exit_building(r: &mut Run, g: &mut Generator, c: &mut Ctx, i: usiz
         out.at_door = k.min(pz.len());
         attackers.extend(pz.into_iter().take(k));
     }
-    let (bx, by) = {
+    let (x, y) = if walls_on {
+        exits::outside(r, bu, door, g)?
+    } else {
         let wb = &r.snap.sim.world.b;
-        (f64::from(wb.x.data[bu]), f64::from(wb.y.data[bu]))
+        let (bx, by) = (f64::from(wb.x.data[bu]), f64::from(wb.y.data[bu]));
+        (bx + g.uniform(-15.0, 15.0)?, by + g.uniform(-15.0, 15.0)?)
     };
-    let (dx, dy) = (g.uniform(-15.0, 15.0)?, g.uniform(-15.0, 15.0)?);
     {
         let h = &mut r.snap.sim.H;
         h.b.data[i] = -1;
         h.mode.data[i] = M_WALK;
         h.floor.data[i] = 0;
-        h.x.data[i] = (bx + dx) as f32;
-        h.y.data[i] = (by + dy) as f32;
+        (h.x.data[i], h.y.data[i]) = (x as f32, y as f32);
     }
     if !attackers.is_empty() {
         out.fought = true;

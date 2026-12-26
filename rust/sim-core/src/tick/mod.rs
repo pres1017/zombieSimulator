@@ -23,6 +23,7 @@ mod enclave;
 mod encounter;
 mod errands;
 mod evacuation;
+mod exits;
 pub mod field;
 mod gunfight;
 mod hordes;
