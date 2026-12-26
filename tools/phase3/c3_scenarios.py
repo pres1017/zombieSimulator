@@ -32,14 +32,14 @@ M_INSIDE, M_WALK = 0, 1
 
 
 def zpatch(groups: list[dict]) -> dict:
-    """The dead from groups of columns (x, y and optional state, b, tb, tx, ty, floor, kind), as
+    """The dead from groups of columns (x, y and optional state, b, tb, tx, ty, floor, kind, interest, lure_t), as
     patches of the first n slots: alive, fresh (turned and fed at tick 0)."""
     cols: dict[str, list] = {}
     n = 0
     for g in groups:
         m = len(g["x"])
-        for k in ("x", "y", "state", "b", "tb", "tx", "ty", "floor", "kind", "interest"):
-            d = {"state": Z_IDLE, "b": -1, "tb": -1, "floor": 0, "kind": 0}.get(k, 0.0)
+        for k in ("x", "y", "state", "b", "tb", "tx", "ty", "floor", "kind", "interest", "lure_t"):
+            d = {"state": Z_IDLE, "b": -1, "tb": -1, "floor": 0, "kind": 0, "lure_t": -10**6}.get(k, 0.0)
             v = g.get(k, d)
             v = list(v) if isinstance(v, (list, np.ndarray)) else [v] * m
             if k in ("tx", "ty") and k not in g:
@@ -275,7 +275,8 @@ def znear(s):
     # 7x7 within a few ticks: the barking stops.
     b = dog_building(s)
     cx, cy = bxy(s, b)
-    return zpatch([{"x": [cx + 200.0], "y": [cy], "state": Z_SEEK, "tx": [cx + 3000.0], "ty": [cy], "interest": [50.0]}])
+    return zpatch([{"x": [cx + 200.0], "y": [cy], "state": Z_SEEK, "tx": [cx + 3000.0], "ty": [cy], "interest": [50.0],
+                    "lure_t": 0}])
 
 
 def walls(s):
@@ -306,6 +307,9 @@ def crowded(s):
     x, y = around(cx, cy, n, 1500, 22)
     return zpatch([{"x": x, "y": y}])
 
+
+# how far from where it lost somebody one of the undead still looks for them, m
+LOOKS_ABOUT_M = 150.0
 
 # name: (sets, builder, ticks, expectations, maps (None = all))
 SCENARIOS: dict[str, tuple] = {
@@ -422,10 +426,12 @@ def checks(name: str, rep: dict, inp: Path, rs: Path) -> list[str]:
         p = int(a.Z.th[0])
         b = int(a.H.b[p])
         far = float(np.hypot(Z.x[0] - s.world.b["x"][b], Z.y[0] - s.world.b["y"][b]))
+        # (it goes on a little the way they went, and looks about there: Phase 3G)
+        near_goal = np.hypot(Z.tx[0] - a.Z.tx[0], Z.ty[0] - a.Z.ty[0]) < LOOKS_ABOUT_M
         if name == "pursuit_near" and not (Z.tb[0] == b and Z.state[0] in (Z_SEEK, Z_PRESS) and Z.th[0] == -1):
             bad.append(f"pursuit_near: did not follow its quarry in (tb {int(Z.tb[0])}, state {int(Z.state[0])})")
-        if name == "pursuit_far" and not (Z.tb[0] == -1 and Z.th[0] == -1 and Z.tx[0] == a.Z.tx[0]
-                                          and Z.ty[0] == a.Z.ty[0] and far > PURSUIT_FAR_M - 50):
+        if name == "pursuit_far" and not (Z.tb[0] == -1 and Z.th[0] == -1 and near_goal
+                                          and far > PURSUIT_FAR_M - 50):
             bad.append(f"pursuit_far: learned the hiding place (tb {int(Z.tb[0])}, {far:.0f} m from it)")
         if name == "pursuit_cue" and not (Z.tb[0] == b and Z.lure_k[0] == s.SND["generator"] and Z.lure_b[0] == b
                                           and Z.lure_t[0] >= PURSUIT_CUE_TICK):
