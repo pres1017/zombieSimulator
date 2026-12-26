@@ -1,7 +1,8 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
 // Smoke and flames: each instance is one puff that rises, thins and begins again. Which it is, where
-// in its life it began, how strong and how large come with it.
+// in its life it began, how strong and how large come with it. And what is over in a moment, which comes with
+// its age: 3 the fire of a shot, 4 blood where something lands, 5 the round on its way.
 #include "res://proto/shaders/air.gdshaderinc"
 #include "res://proto/shaders/sprite.gdshaderinc"
 uniform float time = 0.0;
@@ -13,16 +14,20 @@ varying vec2 in_it;
 
 void vertex() {
 	it = INSTANCE_CUSTOM;
+	bool brief = it.x > 2.5;
 	foot = MODEL_MATRIX[3].xyz;
 	bool flame = it.x == 1.0;
 	float lives = flame ? 0.9 : (it.x == 0.0 ? 9.0 : 11.0);
 	float t = time / lives + it.y;
-	age = fract(t);
+	age = brief ? it.y : fract(t);
 	float k = floor(t) + it.y * 57.0;
 	in_it = UV - 0.5;
 	float size = it.w;
 	vec3 p = foot;
-	if (flame) {
+	if (brief) {
+		size *= it.x == 4.0 ? 0.55 + 0.45 * age : 1.0;
+		p.y -= it.x == 4.0 ? age * age * 0.55 : 0.0;
+	} else if (flame) {
 		size *= 0.55 + 0.45 * sin(age * 3.1416);
 		p.y += age * it.w * 0.45;
 		p.xz += (vec2(hash(vec2(k, 1.0)), hash(vec2(k, 2.0))) - 0.5) * 0.9;
@@ -34,8 +39,9 @@ void vertex() {
 		p.xz += vec2(0.8, -0.6) * up * age * age * 0.75 + (vec2(hash(vec2(k, 3.0)), hash(vec2(k, 4.0))) - 0.5) * size * 0.5;
 	}
 	p += vec3(across.x, 0.0, across.y) * VERTEX.x * size;
-	p.y += (VERTEX.y + 0.4) * size * stretch;
+	p.y += (VERTEX.y + (brief ? 0.0 : 0.4)) * size * stretch;
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
+	VERTEX.z += brief ? 1.4 : 0.0; // (before whoever it comes from)
 	POSITION = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 }
 
@@ -43,7 +49,34 @@ void fragment() {
 	// in squares, as everything here
 	vec2 q = (floor(in_it * 14.0) + 0.5) / 14.0;
 	float k = it.y * 31.0;
-	if (it.x == 1.0) {
+	if (it.x == 5.0) {
+		if (max(abs(in_it.x), abs(in_it.y)) > 0.35) {
+			discard;
+		}
+		ALBEDO = vec3(1.0, 0.90, 0.62);
+		ALPHA = 0.9;
+	} else if (it.x == 3.0) {
+		// a star with uneven points, gone in a tenth of a second
+		vec2 f = (floor(in_it * 9.0) + 0.5) / 9.0;
+		float turn = atan(f.y, f.x);
+		float points = 0.24 + 0.20 * pow(abs(cos(turn * 2.5 + it.w * 40.0)), 3.0);
+		float in_ = points * (1.0 - 0.55 * age) - length(f);
+		if (in_ < 0.0) {
+			discard;
+		}
+		ALBEDO = mix(vec3(1.0, 0.66, 0.24), vec3(1.0, 0.96, 0.80), step(0.10, in_));
+		ALPHA = 1.0;
+	} else if (it.x == 4.0) {
+		// a few drops, thrown out and falling
+		vec2 f = floor(in_it * 11.0);
+		float far_ = length((f + 0.5) / 11.0);
+		float drop = hash(f + vec2(floor(it.w * 100.0), 3.0));
+		if (far_ > 0.20 + 0.30 * age || drop < 0.42 + 0.45 * age || far_ < 0.30 * age - 0.05) {
+			discard;
+		}
+		ALBEDO = out_of_screen(vec3(0.42, 0.045, 0.04) * (ambient + sun_color * 0.75) * (0.85 + 0.5 * drop) + vec3(0.03, 0.0, 0.0));
+		ALPHA = 0.95;
+	} else if (it.x == 1.0) {
 		float tall = q.y + 0.5; // 0 at the tip
 		float wave = 0.10 * sin(q.y * 11.0 + time * 13.0 + k);
 		float wide = 0.40 * smoothstep(0.0, 0.75, tall) * (1.0 - 0.45 * smoothstep(0.8, 1.0, tall));

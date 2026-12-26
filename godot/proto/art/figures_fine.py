@@ -8,7 +8,7 @@ from multiprocessing import Pool
 import numpy as np
 from PIL import Image
 import figures as F
-from figures import SKIN, HAIR, TOP, BOTTOM, DARK, W, H, PX, PITCH, LAID, DEAD, BODIES, POSES, rot
+from figures import ARMED, SKIN, HAIR, TOP, BOTTOM, DARK, W, H, PX, PITCH, LAID, DEAD, BODIES, POSES, rot
 
 # How each stands when at rest: hips to a side, a shoulder lower, one knee loose, the head a little turned
 # (the number of the leg that bears, how far the hip goes over it, how far the shoulders lean back against that)
@@ -23,7 +23,7 @@ def caps(body, pose, k):
     trunk, pelvis, neck, head, cap = old[:5]
     long_hair = body == "woman"
     limbs = old[6:] if long_hair else old[5:]
-    arms, legs = limbs[:6], limbs[6:]
+    arms, legs, held = limbs[:6], limbs[6:12], limbs[12:]
     # the frame of the trunk
     hip, chest = np.array(trunk[0]), np.array(trunk[1])
     up = chest - hip
@@ -105,7 +105,7 @@ def caps(body, pose, k):
         out.append((t[0], t[1], .076 * s * bulk + .004, .054 * s * bulk + .003, BOTTOM, .5))
         out.append((c[0], c[1], .054 * s * bulk + .003, .043 * s, BOTTOM, .6))
         out.append((f[0], f[1], .042 * s, .036 * s, DARK, .2))
-    return out, n
+    return out + [(a, b, r0 * .9, r1 * .9, *r) for a, b, r0, r1, *r in held], n
 
 
 def draw(job):
@@ -120,7 +120,7 @@ def draw(job):
     o = ox[..., None] * np.array([1., 0, 0]) + oy[..., None] * w + 3 * v
     small = 1.
     steps = range(6 if (pose, 2) in POSES else 2 if (pose, 1) in POSES else 1)
-    every = [c for n in steps for c in caps(body, pose, n)[0]]
+    every = [c for n in steps for c in caps(body, pose, n)[0][:-1 if pose in ARMED else None]]
     if pose in LAID:
         far = max(np.hypot(p[0], p[2]) + q for a, b, r0, r1, *_ in every for p, q in ((a, r0), (b, r1)))
         small = min(.86, (W / 2 - 1) / PX / far)
@@ -129,6 +129,8 @@ def draw(job):
         most = (W / 2 - 1.5) / PX
         by = min(0, most - max(p[2] + q for p, q in ends)) + max(0, max(q - p[2] for p, q in ends) - most)
         by = min(by, min((H - feet - 2) / PX - p[1] * w[1] + p[2] * w[2] - q for p, q in ends) / -w[2])
+        if pose == "fall":                               # (the legs go out before them)
+            by = min(by, min((feet - 1.5) / PX + p[1] * w[1] + p[2] * w[2] - q for p, q in ends) / -w[2])
         body_ = [(a + np.array([0, 0, by]), b + np.array([0, 0, by]), *rest) for a, b, *rest in body_]
     best = np.full((H, W), 1e9)
     part = np.full((H, W), -1)
@@ -148,6 +150,8 @@ def draw(job):
         hit = (np.abs(dist) < .008) & (t < best)
         best, part, blood, along = (np.where(hit, x, y) for x, y in ((t, best), (pt, part), (bl, blood), (h, along)))
         nrm = np.where(hit[..., None], q / (np.linalg.norm(q, axis=-1, keepdims=True) + 1e-9), nrm)
+    if pose in ARMED:
+        part[[0, -1]] = part[:, [0, -1]] = -1
     solid = part >= 0
     assert not (solid[0].any() or solid[-1].any() or solid[:, 0].any() or solid[:, -1].any()), f"cut off: {job}"
     light = np.array([-.50, .80, .33])

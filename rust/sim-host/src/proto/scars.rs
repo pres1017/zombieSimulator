@@ -1010,7 +1010,7 @@ fn put_decal(to: &mut Vec<f32>, pic: u8, at: P, high: f32, angle: f32, size: f32
 }
 
 /// `how`: 0 thin smoke from a chimney, 1 a flame, 2 the smoke of a fire.
-fn put_puff(to: &mut Vec<f32>, at: P, high: f32, how: f32, phase: f32, strong: f32, size: f32) {
+pub(super) fn put_puff(to: &mut Vec<f32>, at: P, high: f32, how: f32, phase: f32, strong: f32, size: f32) {
     if to.len() >= MOST_PUFFS * FLOATS {
         return;
     }

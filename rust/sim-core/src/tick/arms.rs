@@ -400,6 +400,20 @@ pub(crate) struct Struck {
     pub through: bool,
 }
 
+impl Struck {
+    /// The same for whoever draws it.
+    pub fn came(&self) -> super::blows::Came {
+        use super::blows::Came;
+        match () {
+            _ if self.down => Came::Down,
+            _ if self.crip => Came::Crippled,
+            _ if self.stag => Came::Staggered,
+            _ if self.through => Came::Hit,
+            _ => Came::Stopped,
+        }
+    }
+}
+
 /// `combat.strike`: a hit has landed on `t`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn strike(

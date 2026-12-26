@@ -5,6 +5,9 @@ use sim_core::history::record::state;
 use sim_core::history::View;
 use sim_core::observe::{Census, Figure, Lens, Observer, Update, CRAWLS};
 use sim_core::save::error::SaveError;
+use std::sync::Arc;
+
+use sim_core::tick::blows::Clash;
 use sim_core::tick::Run;
 
 use crate::map::Map;
@@ -97,6 +100,8 @@ pub struct Snap {
     pub towns: Vec<u8>,
     /// What happened up to now that left something behind.
     pub marks: Marks,
+    /// The fights of the tick that ended with this, blow by blow. None in a run that was just opened.
+    pub clashes: Arc<Vec<Clash>>,
 }
 
 impl Snap {
@@ -245,6 +250,9 @@ impl Eyes {
         self.moods(run);
         self.noter.note(run);
         self.now.marks.clone_from(&self.noter.marks);
+        if !(run.clashes().is_empty() && self.now.clashes.is_empty()) {
+            self.now.clashes = Arc::new(run.clashes().to_vec());
+        }
         u
     }
 
@@ -297,6 +305,7 @@ impl Eyes {
         c.asleep.clone_from(&n.asleep);
         c.towns.clone_from(&n.towns);
         c.marks.clone_from(&n.marks);
+        c.clashes.clone_from(&n.clashes);
         c
     }
 }

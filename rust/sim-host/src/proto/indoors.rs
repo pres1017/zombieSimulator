@@ -86,6 +86,8 @@ pub struct Indoors {
     /// It takes the place of another in the middle of a tick ([`super::live::Live::go_on`]): those who walk
     /// are as far as they would be.
     pub resumes: bool,
+    /// By when those have to be where they are going who fight there in this tick.
+    pub due: HashMap<(bool, u32), f32>,
     /// Somebody is still on the way to the door.
     waits: bool,
     /// A window of a building that is the one broken there, whatever [`broken_way`] says (staged scenes).
@@ -565,7 +567,11 @@ impl Indoors {
         let id = g.m.id;
         let least = beat.least() * (1.0 + 0.4 * dice(id, 90));
         let pace = Pace { usual: pace, late: 0.5 * dice(id, 91), least };
-        let (t0, t1) = schedule(track.long(), pace, beat, self.resumes);
+        let (mut t0, mut t1) = schedule(track.long(), pace, beat, self.resumes);
+        if let Some(due) = self.due.get(&(g.kind == Kind::Undead, id)) {
+            t1 = t1.min(due.max(beat.time + 0.05));
+            t0 = t0.min(t1 - 0.3);
+        }
         g.m.home = p.lot.outward(to);
         g.m.trip =
             Some(Trip { track, t0, t1, hidden: false, appears: false, vanishes: false, stroll: false, wheels: false });

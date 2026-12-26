@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 
 use super::arms::{self, Arms, Target, Weapon};
+use super::blows::{act, Arm, Blow, Came, Deed, How, NOBODY};
 use super::decide::{self, World};
 use super::emit;
 use super::field;
@@ -1132,8 +1133,10 @@ fn approach(r: &mut Run, g: &mut Generator, c: &mut Ctx, people: &[usize], zs: &
     let mut got: Vec<(usize, usize)> = vec![];
     let mut n_shot: HashMap<usize, i64> = HashMap::new();
     let mut n_thr: HashMap<usize, i64> = HashMap::new();
+    let page = r.clash(How::Approach, -1, people, &zs);
     for (i, w) in &shooters {
         let i = *i;
+        let arm = Arm::of(&w.name);
         let known = goes_for_head(r, i)?;
         let fa = f64::from(r.snap.sim.H.firearm.data[i]);
         let (shaky, steady_aim) =
@@ -1168,9 +1171,12 @@ fn approach(r: &mut Run, g: &mut Generator, c: &mut Ctx, people: &[usize], zs: &
                         fired_by.push(i);
                     }
                     *n_shot.entry(i).or_default() += 1;
-                    if g.random() < p_hit {
+                    if g.random() >= p_hit {
+                        r.blow(page, act(0, Deed::Shot, Came::Nothing, arm, i, z));
+                    } else {
                         let pen = c.a.pen_at(w, d);
                         let s = arms::strike(r, g, &c.a, &mut targets[ti].1, w, aim, pen, 1.0)?;
+                        r.blow(page, act(0, Deed::Shot, s.came(), arm, i, z));
                         if s.through {
                             by.entry(z).or_default().push(i);
                             *n_thr.entry(i).or_default() += 1;
@@ -1273,6 +1279,11 @@ fn zline(r: &Run, z: usize, down: bool, crip: bool, by: &HashMap<usize, Vec<usiz
         jopt_i(held.map(|p| p as i64)),
         jopt_i((gear != 0).then_some(i64::from(gear)))
     )
+}
+
+/// Somebody pulls one of the undead off another.
+fn pull(round: usize, by: usize, z: usize, of: usize) -> Blow {
+    Blow { of: of as u32, ..act(round, Deed::Pull, Came::Staggered, Arm::Hands, by, z) }
 }
 
 /// `combat._Side`: one person in a fight: what they do and how well, worked out once.
@@ -1493,6 +1504,11 @@ pub(crate) fn fight(
             }
         }
     }
+    let house = if indoors { r.snap.sim.H.b.data[people[0]] } else { -1 };
+    let page = r.clash(How::Close, house, &people, &zs);
+    for &i in &broke {
+        r.blow(page, act(0, Deed::Break, Came::Nothing, Arm::Hands, i, NOBODY));
+    }
     let focus_p = r.cfg.f_opt("encounter.focus_brute", 0.75)?;
     let brute_pin = r.cfg.f_opt("encounter.brute_pin", 0.3)?;
     let bite_share = r.cfg.f_opt("encounter.bite_share", 0.6)?;
@@ -1539,6 +1555,8 @@ pub(crate) fn fight(
             }
             if sides[k].gun && sides[k].reloading > 0 {
                 sides[k].reloading -= 1; // thumbing rounds in while they come
+                let arm = Arm::of(&sides[k].w.name);
+                r.blow(page, act(round, Deed::Reload, Came::Nothing, arm, sides[k].i, NOBODY));
                 continue;
             }
             for _ in 0..sides[k].shots {
@@ -1558,6 +1576,8 @@ pub(crate) fn fight(
                         let s = &mut sides[k];
                         s.mag = (if s.w.mag > 0 { s.w.mag } else { 999 }).min(i64::from(r.snap.sim.H.ammo.data[si]));
                         s.reloading = (s.w.reload - 1).max(0);
+                        let arm = Arm::of(&s.w.name);
+                        r.blow(page, act(round, Deed::Reload, Came::Nothing, arm, si, NOBODY));
                         break;
                     }
                     let z = pick(g, &sides[k], &standing)?;
@@ -1572,11 +1592,14 @@ pub(crate) fn fight(
                         _ => pick(g, &sides[k], &standing)?,
                     }
                 };
+                let (deed, arm) = (if sides[k].gun { Deed::Shot } else { Deed::Swing }, Arm::of(&sides[k].w.name));
                 if g.random() >= sides[k].p_hit {
+                    r.blow(page, act(round, deed, Came::Nothing, arm, si, z));
                     continue;
                 }
                 let (w, aim) = (sides[k].w.clone(), sides[k].aim);
                 let st = arms::strike(r, g, &c.a, tg.get_mut(&z).unwrap(), &w, aim, w.pen, 1.0)?;
+                r.blow(page, act(round, deed, st.came(), arm, si, z));
                 if st.through {
                     hit_by.entry(z).or_default().push(si);
                     sides[k].hits += 1;
@@ -1636,6 +1659,8 @@ pub(crate) fn fight(
                 }
                 if g.random() < p.min(0.9) {
                     grabs.push(z);
+                } else {
+                    r.blow(page, act(round, Deed::Lunge, Came::Nothing, Arm::Hands, z, si));
                 }
             }
             if grabs.is_empty() {
@@ -1650,6 +1675,7 @@ pub(crate) fn fight(
                 if let Some(&last) = grabs.last() {
                     if kind[&last] != BRUTE && g.random() < sides[hk].pull {
                         grabs.pop();
+                        r.blow(page, pull(round, sides[hk].i, last, si));
                     }
                 }
             }
@@ -1660,7 +1686,11 @@ pub(crate) fn fight(
                     miss *= 1.0 - team * sides[hk].pull;
                 }
                 if g.random() < 1.0 - miss {
-                    grabs.pop();
+                    if let Some(z) = grabs.pop() {
+                        for &hk in helpers.iter().take(4) {
+                            r.blow(page, pull(round, sides[hk].i, z, si));
+                        }
+                    }
                 }
             }
             let Some(&biter) = grabs.first() else { continue };
@@ -1721,6 +1751,13 @@ pub(crate) fn fight(
                     outcome::hurt(r, g, si, if scratch { 0.8 } else { 2.0 }, None, 0.2)?;
                 }
             }
+            let came = match sides[ks].how {
+                "killed" => Came::Killed,
+                "scratched" => Came::Scratched,
+                "bitten" => Came::Bitten,
+                _ => Came::Torn,
+            };
+            r.blow(page, act(round, Deed::Lunge, came, Arm::Hands, biter, si));
             if matches!(kind[&biter], BRUTE | HOWLER) {
                 // `Specials.struck`
                 if let Some((_, rc)) = r.snap.sim.specials.rec.0.iter_mut().find(|(k, _)| *k == biter as i64) {

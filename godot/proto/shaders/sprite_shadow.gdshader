@@ -17,7 +17,7 @@ void vertex() {
 	if (figures) {
 		float k = INSTANCE_CUSTOM.x;
 		q = vec2(q.x * 1.6, max(q.y * 2.1333 - 0.4666, 0.0)) * larger;
-		UV = (vec2(mod(k, 32.0), floor(k / 32.0)) + vec2(UV.x, UV.y * 0.78)) / vec2(32.0, 56.0);
+		UV = (vec2(mod(k, 32.0), floor(k / 32.0)) + vec2(UV.x, UV.y * 0.78)) / vec2(32.0, 74.0);
 		if (k < 0.0 || fract(INSTANCE_CUSTOM.w * 0.5) > 0.3) {
 			size = 0.0;
 		}

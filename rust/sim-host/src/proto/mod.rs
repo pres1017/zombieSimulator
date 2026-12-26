@@ -18,6 +18,7 @@
 pub mod bays;
 pub mod build;
 pub mod chunk;
+pub mod clash;
 pub mod folk;
 pub mod furnish;
 pub mod gait;

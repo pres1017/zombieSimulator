@@ -56,6 +56,18 @@ const FILMS := {
 	# stopped in the middle of a stride, and through the looks and back
 	"40-look-switched-mid-stride": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 1, lasts = 14, follow = 0, who = 3670,
 		looks = true, begins = "A", switches = [[5.0, "A"], [6.5, "D"], [8.0, "A"], [9.5, ""]]},
+	# (fights of a real run, docs/phase-3f-combat.md; sim-host/examples/fights.rs lists them all. `faces`: quarter
+	# turns before it begins)
+	"41-fight-shot-at-night": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2},
+	"42-fight-shotgun-three-ticks": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 1, lasts = 90, follow = 0, who = 2323, looks = true},
+	"43-fight-rifle-and-machete": {of = INDOORS, at = 434, look = "t0", ppm = 26.0, pace = 1, lasts = 24, follow = 0, who = 5218, looks = true, faces = 2},
+	"44-fight-axe-indoors": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 1, lasts = 28, follow = 0, who = 4933, looks = true},
+	"45-fight-crowd-at-night": {of = INDOORS, at = 303, look = "t0", ppm = 22.0, pace = 1, lasts = 28, follow = 0, who = 6962, looks = true},
+	"46-fight-lost": {of = INDOORS, at = 392, look = "t0", ppm = 22.0, pace = 1, lasts = 24, follow = 0, who = 3963, looks = true},
+	"47-fight-from-a-window": {of = INDOORS, at = 405, look = "t0", ppm = 22.0, pace = 1, lasts = 24, follow = 1, who = 176, looks = true},
+	"48-fight-axe-indoors-slowest": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 0, lasts = 60, follow = 0, who = 4933, looks = true},
+	"49-fight-siege-60x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 2, lasts = 40, follow = 0, who = 4428, looks = true},
+	"50-fight-siege-300x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 3, lasts = 24, follow = 0, who = 4428, looks = true},
 }
 
 var _dir := ""
@@ -145,6 +157,8 @@ func _film(name_: String, f: Dictionary) -> void:
 	var rig := main.rig as TownRig
 	var place: Vector2
 	var who := -1
+	if f.has("faces"):
+		rig.turn(f.faces, true)
 	if f.look.begins_with("t"):
 		place = main.world.towns[0].at
 	elif f.look == "shops": # (the pharmacy in Kerens and its neighbors, from the front)

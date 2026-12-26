@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 
 use super::arms::{self, Target};
+use super::blows::{act, Arm, Came, Deed, How};
 use super::decide::{self, RESIDENTIAL};
 use super::emit;
 use super::encounter::{self, Ctx, M_INSIDE, M_VEHICLE, M_WALK};
@@ -258,6 +259,8 @@ fn at_the_dead(
     let mut down: Vec<usize> = vec![];
     let mut by: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut fired = 0i64;
+    let at: Vec<usize> = marked.iter().map(|m| m.0).collect();
+    let (page, arm) = (r.clash(How::Watch, b as i32, &[i], &at), Arm::of(&w.name));
     for (z, dz, kind, _) in marked {
         if budget <= 0 {
             break;
@@ -282,9 +285,11 @@ fn at_the_dead(
             r.snap.sim.H.ammo.data[i] -= 1;
             encounter::fired(r, "watch", 1);
             if g.random() >= p_hit {
+                r.blow(page, act(0, Deed::Shot, Came::Nothing, arm, i, z));
                 continue;
             }
             let s = arms::strike(r, g, &c.a, &mut t, &w, aim, c.a.pen_at(&w, dz), 1.0)?;
+            r.blow(page, act(0, Deed::Shot, s.came(), arm, i, z));
             if s.through {
                 by.entry(z).or_default().push(i);
             }

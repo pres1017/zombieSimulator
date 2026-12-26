@@ -42,7 +42,7 @@ void vertex() {
 		p += vec3(-across.y, 0.0, across.x) * 0.45 * step(q.y, 0.0) * size;
 		p.y = max(p.y, foot.y + 0.03);
 		float k = who.x;
-		UV = (vec2(mod(k, 32.0), floor(k / 32.0)) + UV) / vec2(32.0, 56.0);
+		UV = (vec2(mod(k, 32.0), floor(k / 32.0)) + UV) / vec2(32.0, 74.0);
 		if (refined > 0.5) { // (no two are built alike)
 			float build_ = hash(vec2(COLOR.x * 3.1 + COLOR.z * 1.7, COLOR.y * 2.3 + COLOR.w + fract(size * 37.0)));
 			p.xz += across * q.x * size * (build_ - 0.5) * 0.20;
@@ -80,7 +80,7 @@ void vertex() {
 void fragment() {
 #ifdef HIDDEN
 	// (those who walk behind a house are shown, not those who lie dead there, but for the one followed)
-	float pose = mod(floor(who.x / 8.0), 74.0);
+	float pose = mod(floor(who.x / 8.0), 98.0);
 	if (who.x < 0.0 || (pose > 55.5 && pose < 58.5 && who.z <= 0.0) || there * 0.34 < grille(FRAGCOORD.xy)) {
 #else
 	if (there < grille(FRAGCOORD.xy)) {
@@ -110,8 +110,9 @@ void fragment() {
 			// out of reach of any lamp one sees that something moves there, and not what: a shape against
 			// the grass, with the moon on its head and shoulders
 			float unlit = night * (1.0 - smoothstep(0.03, 0.30, max(lamp.r, lamp.g)));
-			l = mix(l, l * 0.80 + vec3(0.22, 0.28, 0.38) * smoothstep(0.55, 0.92, s.r), unlit);
-			c = mix(c, vec3(dot(c, vec3(0.333))), unlit * 0.42);
+			// (blood stays red: whether somebody is hurt has to be seen)
+			l = mix(l, l * (0.92 + 0.5 * blood) + vec3(0.22, 0.28, 0.38) * smoothstep(0.55, 0.92, s.r), unlit);
+			c = mix(c, vec3(dot(c, vec3(0.333))), unlit * 0.42 * (1.0 - blood));
 		}
 		ALBEDO = out_of_screen(c * l);
 	}
