@@ -56,6 +56,9 @@ const RUNNER: i8 = 4;
 const BESIDE_M: f32 = 15.0;
 /// rounds of a fight in one tick of contact
 const ROUNDS: usize = 4;
+/// To get a hand on somebody is easier than to get the teeth in: `Side.p_lunge` is how often one of the
+/// undead hurts somebody on their own, and about three in four who are held come to that.
+const GRABS: f64 = 1.35;
 /// Of their chance to hit, what is left to somebody with a gun when one of the undead reaches for them.
 const PRESSED: f64 = 0.7;
 /// The same for one who fires at one of the undead that has hold of somebody.
@@ -1944,7 +1947,7 @@ pub(crate) fn fight(
             teeth.sort_by_key(|z| kind[z] != BRUTE);
             for &z in theirs.iter().filter(|z| !teeth.contains(z)) {
                 sides[ks].pressed = true;
-                let mut p = sides[ks].p_lunge;
+                let mut p = sides[ks].p_lunge * GRABS;
                 if !teeth.is_empty() {
                     p *= 1.5; // they can't ward off another
                 }

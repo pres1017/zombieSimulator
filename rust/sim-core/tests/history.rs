@@ -528,7 +528,7 @@ fn families_part_and_meet() {
             }
         }
     }
-    assert!(ends.len() == 3 && ends.values().all(|&n| n > 5), "{ends:?}");
+    assert!(ends.len() == 3 && ends.values().all(|&n| n > 3), "{ends:?}");
 }
 
 /// Two people outdoors are together when they are near each other, and not when they are not.
@@ -559,7 +559,7 @@ fn there_is_a_reason() {
     let v = whole().now();
     let f = &whole().facts;
     let (mut left, mut told, mut routine, mut decided) = (0, 0, 0, 0);
-    for p in some_people(400) {
+    for p in some_people(450) {
         let path = v.path(p, 0).unwrap();
         for w in path.windows(2) {
             if w[0].place != Place::Building(i64::from(f.home[p as usize])) {

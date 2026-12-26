@@ -14,7 +14,7 @@ use sim_core::history::record::{house, state};
 use sim_core::tick::blows::{Arm, Clash, Part};
 
 use super::chunk::{Key, Lamp, WIDTH};
-use super::clash::{Cue, Doing, Fights, Ground};
+use super::clash::{fastest, Cue, Doing, Fights, Ground};
 use super::folk::Folk;
 use super::gait::{
     beside, clear_of_walls, dist, mix, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P,
@@ -1305,7 +1305,7 @@ impl Live {
             if let Some(due) = self.fights.due((undead, id), b) {
                 // (in a hurry, but from where they are, setting out early enough, and no faster than others
                 // go the furthest that anyone does in a tick)
-                let takes = track.long() / (1400.0 / b.lasts).clamp(40.0, 900.0);
+                let takes = track.long() / fastest(b.lasts);
                 t1 = t1.min(due.max(b.time + 0.05 + takes));
                 t0 = t0.min(t1 - takes.max(0.3)).max(b.time).min(t1 - 0.05);
             }

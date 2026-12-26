@@ -236,7 +236,13 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
                 || everybody(c).any(|w| times[&w] > 1)
                 || c.blows.iter().any(|b| b.came == Came::Crippled || b.deed == Deed::Swing)
         };
+        // (not shown yet: a fight outside a house after one inside it in the same tick, with nobody new)
+        let there = |c: &&Clash| {
+            let first = |who: Who| w[1].clashes.iter().find(|o| everybody(o).any(|x| x == who)).map_or(-1, |o| o.b);
+            c.b >= 0 || everybody(c).any(|w| first(w) < 0)
+        };
         let of = w[1].clashes.iter().filter(|c| c.blows.iter().any(|b| b.came > Came::Stopped)).filter(linked);
+        let of = of.filter(there);
         // (of those of a tick one with somebody crippled or struck, or the one with the most shots)
         let lamed = |c: &&Clash| c.blows.iter().any(|b| b.came == Came::Crippled);
         let all = |c: &&Clash, d: Deed| c.blows.iter().filter(|b| b.deed == d).count();

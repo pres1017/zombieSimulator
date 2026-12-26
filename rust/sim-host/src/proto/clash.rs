@@ -643,7 +643,7 @@ impl Fights {
             m.trip = None;
             let share = if t >= g.to { 1.0 } else { (by / (g.to - t + by).max(1e-3)).clamp(0.0, 1.0) };
             // (in a hurry, but not from one place to another, nor through a wall)
-            let to = walls.toward(m.at, g.at, share, HURRY * by);
+            let to = walls.toward(m.at, g.at, share, (HURRY * by).min(fastest(beat.lasts) * dt));
             walks = dist(m.at, to);
             m.at = to;
             m.walked += walks;
@@ -1013,57 +1013,64 @@ impl Reel {
                     }
                 }
             }
-            // ---- the living
-            for b in of.iter().filter(|b| matches!(b.deed, Deed::Shot | Deed::Swing | Deed::Reload)) {
-                let who = (false, b.by);
-                let Some(&own) = at.get(&who) else { continue };
-                let many = of.iter().filter(|o| o.by == b.by && o.deed == b.deed).count();
-                let k = did.entry(b.by).or_default();
-                let s = t + round * (0.10 + 0.40 * (*k as f32 + 0.5) / many as f32) + 0.15 * dice(b.by ^ n as u32, 408);
-                *k += 1;
-                let s = if b.deed == Deed::Reload { s } else { self.turn(who, (true, b.at), s, 0.3) };
-                next = next.max(s + 0.5 * round);
-                if b.came == Came::Down {
-                    // (one has the time to see it)
-                    down.insert(b.at);
-                    next = next.max(s + self.falls + 0.35);
-                }
-                match b.deed {
-                    Deed::Reload => self.act(who, t, t + 0.5 * round, Doing::Load, None),
-                    Deed::Shot => self.shot(b, s, None),
-                    _ => {
-                        // (within reach of it)
-                        if let Some(&(_, z)) = stands.get(&b.at) {
-                            let others: Vec<P> =
-                                people.iter().filter(|o| **o != b.by).map(|o| at[&(false, *o)]).collect();
-                            if let Some(q) = beside(own, z, &others, free) {
-                                self.walk(who, (s - 0.9, s - 0.3), &(ground.way)(own, q));
-                                at.insert(who, q);
-                            }
-                        }
-                        let what = if matches!(b.arm, Arm::Hands | Arm::Knife) { Doing::Stab } else { Doing::Swing };
-                        self.act(who, s - 0.45, s + 0.45, what, Some((true, b.at)));
-                        self.blow(b, s);
-                        self.struck(b.at, b.by, s, b.came);
-                    }
-                }
-                if b.came >= Came::Staggered {
-                    self.lets_go(&mut held, b.at, s);
-                }
-                if let (Came::Staggered, Some(s_)) = (b.came, stands.get_mut(&b.at)) {
-                    let own = at[&who];
-                    // (a step back)
-                    let far = dist(own, s_.1).max(0.1);
-                    let q = mix(own, s_.1, (far + 0.35) / far);
-                    if far < 2.2 && free(s_.1, q) {
-                        self.goal((true, b.at), s, s + 0.3, q);
-                        s_.1 = q;
-                    }
-                }
-            }
-            // ---- those who struggle or help, and the dead
+            // (each in turn as the engine has them)
             let mut backed: HashSet<u32> = HashSet::new();
-            for b in of.iter().filter(|b| b.deed.of_the_undead() || matches!(b.deed, Deed::Pull | Deed::Struggle)) {
+            for &b in &of {
+                // ---- the living
+                if matches!(b.deed, Deed::Shot | Deed::Swing | Deed::Reload) {
+                    let who = (false, b.by);
+                    let Some(&own) = at.get(&who) else { continue };
+                    let many = of.iter().filter(|o| o.by == b.by && o.deed == b.deed).count();
+                    let k = did.entry(b.by).or_default();
+                    let s =
+                        t + round * (0.10 + 0.40 * (*k as f32 + 0.5) / many as f32) + 0.15 * dice(b.by ^ n as u32, 408);
+                    *k += 1;
+                    let s = if b.deed == Deed::Reload { s } else { self.turn(who, (true, b.at), s, 0.3) };
+                    next = next.max(s + 0.5 * round);
+                    if b.came == Came::Down {
+                        // (one has the time to see it)
+                        down.insert(b.at);
+                        next = next.max(s + self.falls + 0.35);
+                    }
+                    match b.deed {
+                        Deed::Reload => self.act(who, t, t + 0.5 * round, Doing::Load, None),
+                        Deed::Shot => self.shot(b, s, None),
+                        _ => {
+                            // (within reach of it)
+                            if let Some(&(_, z)) = stands.get(&b.at) {
+                                let others: Vec<P> =
+                                    people.iter().filter(|o| **o != b.by).map(|o| at[&(false, *o)]).collect();
+                                if let Some(q) = beside(own, z, &others, free) {
+                                    self.walk(who, (s - 0.9, s - 0.3), &(ground.way)(own, q));
+                                    at.insert(who, q);
+                                }
+                            }
+                            let what =
+                                if matches!(b.arm, Arm::Hands | Arm::Knife) { Doing::Stab } else { Doing::Swing };
+                            self.act(who, s - 0.45, s + 0.45, what, Some((true, b.at)));
+                            self.blow(b, s);
+                            self.struck(b.at, b.by, s, b.came);
+                        }
+                    }
+                    if b.came >= Came::Staggered {
+                        self.lets_go(&mut held, b.at, s);
+                    }
+                    if let (Came::Staggered, Some(s_)) = (b.came, stands.get_mut(&b.at)) {
+                        let own = at[&who];
+                        // (a step back)
+                        let far = dist(own, s_.1).max(0.1);
+                        let q = mix(own, s_.1, (far + 0.35) / far);
+                        if far < 2.2 && free(s_.1, q) {
+                            self.goal((true, b.at), s, s + 0.3, q);
+                            s_.1 = q;
+                        }
+                    }
+                    continue;
+                }
+                // ---- those who struggle or help, and the dead
+                if !b.deed.of_the_undead() && !matches!(b.deed, Deed::Pull | Deed::Struggle) {
+                    continue;
+                }
                 let (z, p) = match b.deed {
                     Deed::Pull => (b.at, b.of),
                     Deed::Struggle => (b.at, b.by),
@@ -1226,6 +1233,17 @@ impl Reel {
         if !held.values().any(|h| *h == p) {
             until((false, p), Doing::Held);
         }
+    }
+}
+
+/// How fast somebody late for a fight is shown to go at most, m/s, when a tick lasts `lasts` s. When ticks are
+/// quick, about half as far in one as anybody goes (they may leave their way in the same moment); when each
+/// blow can be told from the next it matters more that they are there.
+pub fn fastest(lasts: f32) -> f32 {
+    if lasts > 10.0 {
+        900.0
+    } else {
+        (750.0 / lasts).min(700.0)
     }
 }
 
