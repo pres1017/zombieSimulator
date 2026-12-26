@@ -3,7 +3,7 @@ extends Steps
 ## app: Menu, Developer, "Measure drawing"; the result goes to the clipboard and user://bench.json.
 ## The run is saved first and nothing after that is kept, so no save is made while it measures.
 ## On a computer: -- --bench=FILE [--county=navarro] [--severity=severe] [--seed=1] [--at=TICK]
-## or [--open=FOLDER OF A RUN]; --free=1 for as many frames as it can
+## or [--open=FOLDER OF A RUN [--save=NUMBER]]; --people=N for as many as the county does not really have; --free=1 for as many frames as it can
 
 ## How long at each closeness, twice: standing still and playing.
 static var seconds := 4.0
@@ -24,9 +24,10 @@ func run() -> void:
 		Engine.max_fps = 0
 	await frames(5)
 	if Main.arg("open") != "":
-		main.open(Main.arg("open"))
+		main.open(Main.arg("open"), int(Main.arg("save", "-1")))
 		await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
-	elif not await begin(Main.arg("county", "small"), Main.arg("severity", "severe"), int(Main.arg("seed", "1"))):
+	elif not await begin(Main.arg("county", "small"), Main.arg("severity", "severe"), int(Main.arg("seed", "1")),
+			PackedStringArray(["county.population=" + Main.arg("people")] if Main.arg("people") != "" else [])):
 		printerr("BENCH the run did not start: ", main.status)
 		main.quit(1)
 		return
@@ -183,6 +184,8 @@ func _stage(playing: bool, ppm: float) -> Dictionary:
 			"fill_ms_p99": snappedf(draw[int(draw.size() * 0.99)], 0.01), "gpu_ms_max": snappedf(gpu, 0.01),
 			"drawn": main.drawn(),
 			"draw_calls": calls,
+			"textures_mib": snappedf(Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, 0.1),
+			"buffers_mib": snappedf(Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0, 0.1),
 			"ticks": main.sim.tick() - from, "rss_mib": snappedf(main.sim.memory().get("VmRSS", 0) / 1024.0, 0.1)}
 	d.merge(main.device.heat())
 	print("BENCH ", JSON.stringify(d))

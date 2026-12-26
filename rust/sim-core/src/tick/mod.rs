@@ -13,6 +13,7 @@
 //! a partial tick is never reported as a complete one ([`Run::partial`]).
 
 mod arms;
+pub mod blows;
 pub mod cfg;
 mod comeback;
 mod day;
@@ -156,6 +157,8 @@ pub struct Run {
     /// while a raid is sent out or a leader is brought down: a change of leader isn't news of its
     /// own (`social._quiet_leaders`); scratch, not state
     pub(crate) hush_leaders: bool,
+    /// the fights of the tick, blow by blow, for whoever draws them; not state
+    pub(crate) book: blows::Book,
     /// where each person's row is in `social.trust.rows`, and each pair's in `social._drops`
     /// (indexes, not state: both are only ever appended to)
     pub(crate) trust_ix: HashMap<i64, usize>,
@@ -269,6 +272,7 @@ impl Run {
             nav: None,
             departed_from: HashMap::new(),
             hush_leaders: false,
+            book: blows::Book::default(),
             trust_ix: HashMap::new(),
             drops_ix: HashMap::new(),
             layouts: HashMap::new(),
@@ -350,6 +354,7 @@ impl Run {
         let before = watch(self);
         let n0 = self.snap.meta.events.len();
         self.snap.sim.drowned_this_tick.clear();
+        self.book.clear();
         world::world_events(self)?;
         self.ran.push("world");
         let after = watch(self);

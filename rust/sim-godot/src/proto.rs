@@ -13,7 +13,7 @@ use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live, FLOATS, LIGHT};
 use sim_host::proto::loader::Loader;
 use sim_host::proto::mesh::Mesh;
-use sim_host::proto::{build, folk, inside, models, staged};
+use sim_host::proto::{build, folk, inside, models, staged, street};
 use sim_host::{Kind, Map};
 
 use crate::{kind, SimHost};
@@ -40,7 +40,7 @@ impl Stage {
         let Some(p) = &self.play else { return VarDictionary::new() };
         let s = p.step();
         vdict! {
-            "b" => i64::from(p.scene.b), "hour" => p.scene.hour, "text" => s.text.as_str(), "holds" => s.holds,
+            "b" => i64::from(p.scene.b), "hour" => s.hour.unwrap_or(p.scene.hour), "open" => p.scene.open, "text" => s.text.as_str(), "holds" => s.holds,
             "lasts" => staged::PACE, "step" => p.at as i64, "steps" => p.scene.steps.len() as i64,
             "at" => Vector2::new(s.at.0, -s.at.1), "close" => s.close,
         }
@@ -55,26 +55,46 @@ fn v2(a: &[[f32; 2]]) -> PackedVector2Array {
     a.iter().map(|p| Vector2::new(p[0], p[1])).collect()
 }
 
+/// So many corners go into one surface at most: a large building is handed over in pieces, and Godot needs
+/// only two bytes to number them.
+const PIECE: u32 = 60_000;
+
 fn mesh(m: &Mesh) -> Option<Gd<ArrayMesh>> {
     if m.is_empty() {
         return None;
     }
-    let mut a = VarArray::new();
-    a.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-    let mut set = |t: ArrayType, v: Variant| a.set(t.ord() as usize, &v);
-    set(ArrayType::VERTEX, v3(&m.pos).to_variant());
-    set(ArrayType::NORMAL, v3(&m.nrm).to_variant());
-    set(
-        ArrayType::COLOR,
-        m.col.iter().map(|c| Color::from_rgba(c[0], c[1], c[2], c[3])).collect::<PackedColorArray>().to_variant(),
-    );
-    set(ArrayType::TEX_UV, v2(&m.uv).to_variant());
-    set(ArrayType::TEX_UV2, v2(&m.bay).to_variant());
-    set(ArrayType::CUSTOM0, m.what.iter().flatten().copied().collect::<PackedFloat32Array>().to_variant());
-    set(ArrayType::INDEX, PackedInt32Array::from(m.idx.as_slice()).to_variant());
     let mut out = ArrayMesh::new_gd();
     let flags = ArrayFormat::from_ord((ArrayCustomFormat::RGBA_FLOAT.ord() as u64) << ArrayFormat::CUSTOM0_SHIFT.ord());
-    out.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &a).flags(flags).done();
+    let mut rest = m.idx.as_slice();
+    while !rest.is_empty() {
+        // as many triangles as reach over no more corners than that
+        let (mut lo, mut hi, mut n) = (u32::MAX, 0, 0);
+        for t in rest.as_chunks::<3>().0 {
+            let (a, b) = t.iter().fold((lo, hi), |(a, b), &i| (a.min(i as u32), b.max(i as u32)));
+            if n > 0 && b - a >= PIECE {
+                break;
+            }
+            (lo, hi, n) = (a, b, n + 3);
+        }
+        if n == 0 {
+            break;
+        }
+        let r = lo as usize..hi as usize + 1;
+        let idx: PackedInt32Array = rest[..n].iter().map(|&i| i - lo as i32).collect();
+        rest = &rest[n..];
+        let mut a = VarArray::new();
+        a.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+        let mut set = |t: ArrayType, v: Variant| a.set(t.ord() as usize, &v);
+        set(ArrayType::VERTEX, v3(&m.pos[r.clone()]).to_variant());
+        set(ArrayType::NORMAL, v3(&m.nrm[r.clone()]).to_variant());
+        let col = m.col[r.clone()].iter().map(|c| Color::from_rgba(c[0], c[1], c[2], c[3]));
+        set(ArrayType::COLOR, col.collect::<PackedColorArray>().to_variant());
+        set(ArrayType::TEX_UV, v2(&m.uv[r.clone()]).to_variant());
+        set(ArrayType::TEX_UV2, v2(&m.bay[r.clone()]).to_variant());
+        set(ArrayType::CUSTOM0, m.what[r].iter().flatten().copied().collect::<PackedFloat32Array>().to_variant());
+        set(ArrayType::INDEX, idx.to_variant());
+        out.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &a).flags(flags).done();
+    }
     Some(out)
 }
 
@@ -139,14 +159,18 @@ fn key(i: i64, j: i64, near: bool) -> Key {
 impl SimHost {
     /// Make ready to show the county as a place. Whether it is.
     #[func]
-    fn stage_up(&mut self) -> bool {
-        if self.stage.is_none() {
+    fn stage_up(&mut self, refined: bool) -> bool {
+        if self.stage.as_ref().is_none_or(|s| s.land.refined != refined) {
+            // (another land under the same run: it goes on from where the picture was, unless a scene was on)
+            let was = self.stage.take().filter(|s| s.play.is_none()).map(|mut s| s.live.between());
             let Some(map) = self.scene.as_ref().map(|s| s.map().clone()) else { return false };
-            let land = Arc::new(Land::new(&map));
+            let land = Arc::new(Land::of(&map, refined));
             let mut live = Live::new(map.clone(), land.clone());
             live.dev = self.dev;
-            if let Some(s) = self.scene.as_ref().and_then(|s| s.now()) {
-                live.take(s.clone());
+            match (was, self.scene.as_ref().and_then(|s| s.now())) {
+                (Some(w), _) => live.go_on(w),
+                (None, Some(s)) => live.take(s.clone()),
+                _ => {}
             }
             self.stage = Some(Stage {
                 loader: Loader::new(map.clone(), land.clone()),
@@ -210,7 +234,7 @@ impl SimHost {
         let Some(s) = &mut self.stage else { return VarDictionary::new() };
         let Some((k, c, ms)) = s.loader.take() else { return VarDictionary::new() };
         s.made = (s.made.0.max(ms), s.made.1 + ms, s.made.2 + 1);
-        let Chunk { x, y, ground, solid, wires, plants: p, lamps } = c;
+        let Chunk { x, y, ground, solid, dark, wires, plants: p, lamps } = c;
         s.live.lamps.insert(k, lamps);
         let mut d = vdict! {
             "i" => k.i, "j" => k.j, "near" => k.grain == Grain::Near, "at" => Vector3::new(x, 0.0, -y),
@@ -218,6 +242,7 @@ impl SimHost {
         };
         d.set("ground", &mesh(&ground).to_variant());
         d.set("solid", &mesh(&solid).to_variant());
+        d.set("dark", &mesh(&dark).to_variant());
         d.set("wires", &lines(&wires).to_variant());
         d.set("plants", &plants(&p).to_variant());
         d
@@ -262,6 +287,7 @@ impl SimHost {
         mut figures: Gd<MultiMesh>,
         mut lights: Gd<MultiMesh>,
         cars: Array<Gd<MultiMesh>>,
+        mut contacts: Gd<MultiMesh>,
     ) -> PackedInt32Array {
         let Some(s) = &mut self.stage else { return PackedInt32Array::new() };
         let (a, b) = (view.position, view.end());
@@ -283,8 +309,56 @@ impl SimHost {
         for (k, mut m) in cars.iter_shared().enumerate() {
             fill(&mut m, &mut s.live.cars[k], FLOATS);
         }
+        fill(&mut contacts, &mut s.live.contacts, FLOATS);
         let d = s.live.shown;
         [d.people, d.undead, d.bodies, d.cars, d.lights, d.left_out].iter().map(|&n| n as i32).collect()
+    }
+
+    /// Everything that lies or stands about (`models::thing`), by number.
+    #[func]
+    fn stage_things(&self) -> Array<Gd<ArrayMesh>> {
+        (0..models::THINGS).filter_map(|k| mesh(&models::thing(k))).collect()
+    }
+
+    /// What the outbreak has left on the ground in the view of the last `stage_draw`. Gives back how many
+    /// of each were drawn, how many left out, and how many are yet to be made ready.
+    #[func]
+    fn stage_marks(
+        &mut self,
+        mut decals: Gd<MultiMesh>,
+        mut weeds: Gd<MultiMesh>,
+        mut puffs: Gd<MultiMesh>,
+        things: Array<Gd<MultiMesh>>,
+    ) -> PackedInt32Array {
+        let Some(s) = &mut self.stage else { return PackedInt32Array::new() };
+        let d = &mut s.live.scars_mut().drawn;
+        let mut n = [&d.decals, &d.weeds, &d.puffs].map(|v| (v.len() / FLOATS) as i32).to_vec();
+        n.push(d.things.iter().map(|v| (v.len() / FLOATS) as i32).sum());
+        n.extend([d.left_out as i32, d.waiting as i32]);
+        fill(&mut decals, &mut d.decals, FLOATS);
+        fill(&mut weeds, &mut d.weeds, FLOATS);
+        fill(&mut puffs, &mut d.puffs, FLOATS);
+        for (k, mut m) in things.iter_shared().enumerate() {
+            fill(&mut m, &mut d.things[k], FLOATS);
+        }
+        n.into_iter().collect()
+    }
+
+    /// Where most has happened: `[where, how many died there, buildings broken into, what stands there or ""]`.
+    #[func]
+    fn stage_worst(&self, most: i64) -> VarArray {
+        let Some(s) = &self.stage else { return VarArray::new() };
+        let all = s.live.scars().worst(most.clamp(0, 20) as usize).into_iter();
+        all.map(|(p, a, b)| {
+            varray![Vector2::new(p.0, -p.1), a as i64, b as i64, s.live.scars().landmark(p)].to_variant()
+        })
+        .collect()
+    }
+
+    /// Bytes that the marks take.
+    #[func]
+    fn stage_marks_bytes(&self) -> i64 {
+        self.stage.as_ref().map_or(0, |s| s.live.scars().bytes() as i64)
     }
 
     /// What was touched. `at`: the ground under the finger; `up`: how that place moves for each
@@ -344,7 +418,7 @@ impl SimHost {
             return VarDictionary::new();
         }
         let t = std::time::Instant::now();
-        let m = inside::draw(&p, floor, &s.live.inside.state, behind);
+        let m = inside::draw(&p, floor, &s.live.inside.state, behind, s.land.refined);
         s.drew = t.elapsed().as_secs_f32() * 1e3;
         s.drawn = now;
         let mut d = vdict! {
@@ -391,10 +465,16 @@ impl SimHost {
         staged::examples(&s.map, &s.land).into_iter().map(|(n, b)| varray![n, i64::from(b)].to_variant()).collect()
     }
 
-    /// What the staged scenes are called.
+    /// What the staged scenes are called: those indoors, then the last [`stage_streets`], out of doors.
     #[func]
     fn stage_scenes(&self) -> PackedStringArray {
-        staged::SCENES.iter().map(|s| GString::from(*s)).collect()
+        staged::SCENES.iter().chain(&street::STREETS).map(|s| GString::from(*s)).collect()
+    }
+
+    /// How many of the last of them show a street from one place.
+    #[func]
+    fn stage_streets(&self) -> i64 {
+        street::STREETS.len() as i64
     }
 
     /// Show one of them in place of the run, which goes on standing as it stands. Empty if this county
@@ -403,8 +483,13 @@ impl SimHost {
     fn stage_play(&mut self, which: i64) -> VarDictionary {
         self.stage_end();
         let Some(s) = &mut self.stage else { return VarDictionary::new() };
-        let made =
-            s.live.now().cloned().and_then(|now| staged::scene(&s.map, &s.land, &now, usize::try_from(which).ok()?));
+        let (Ok(which), Some(now)) = (usize::try_from(which), s.live.now().cloned()) else {
+            return VarDictionary::new();
+        };
+        let made = match which.checked_sub(staged::SCENES.len()) {
+            None => staged::scene(&s.map, &s.land, &now, which),
+            Some(k) => street::scene(&s.map, &s.land, &now, k),
+        };
         let Some(made) = made else { return VarDictionary::new() };
         s.play = Some(staged::Play::begin(made, &mut s.live));
         s.drawn = None;
@@ -421,6 +506,16 @@ impl SimHost {
         } else {
             VarDictionary::new()
         }
+    }
+
+    /// One of its steps, by number, at once.
+    #[func]
+    fn stage_step(&mut self, at: i64) -> VarDictionary {
+        let Some(s) = &mut self.stage else { return VarDictionary::new() };
+        let Some(p) = &mut s.play else { return VarDictionary::new() };
+        p.jump(at.max(0) as usize, &mut s.live);
+        s.drawn = None;
+        s.scene()
     }
 
     /// Back to the run.
@@ -454,6 +549,12 @@ impl SimHost {
         self.stage.iter_mut().for_each(|s| s.live.chosen = kind(what).map(|k| (k, id)));
     }
 
+    /// How many of the marks of the outbreak are seen by now; those of a tick come late in it.
+    #[func]
+    fn stage_marks_known(&self) -> i64 {
+        self.stage.as_ref().map_or(0, |s| s.live.shown_marks() as i64)
+    }
+
     /// The buildings of a type, by number, the one with most others around it first.
     #[func]
     fn stage_buildings(&self, of: i64) -> PackedInt32Array {
@@ -475,6 +576,23 @@ impl SimHost {
         let mut all: Vec<(u8, u8, i32)> = all.map(|(b, h)| (h[1].min(h[2]), h[3], b as i32)).collect();
         all.sort_by_key(|x| std::cmp::Reverse(*x));
         all.into_iter().map(|x| x.2).collect()
+    }
+
+    /// The fight of the newest tick with the most blows: where (x, z), how many, and how many are in it.
+    #[func]
+    fn stage_fight(&self) -> Vector4 {
+        let now = self.stage.as_ref().and_then(|s| s.live.now());
+        let most = now.and_then(|n| n.clashes.iter().filter(|c| !c.people.is_empty()).max_by_key(|c| c.blows.len()));
+        most.map_or(Vector4::ZERO, |c| {
+            let p = &c.people[0];
+            Vector4::new(p.x, -p.y, c.blows.len() as f32, (c.people.len() + c.undead.len()) as f32)
+        })
+    }
+
+    /// Whether fights are played, from the next tick on.
+    #[func]
+    fn stage_play_fights(&mut self, on: bool) {
+        self.stage.iter_mut().for_each(|s| s.live.unseen = !on);
     }
 
     /// How many street lamps are known.

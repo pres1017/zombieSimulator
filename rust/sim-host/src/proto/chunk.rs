@@ -64,6 +64,8 @@ pub struct Chunk {
     pub y: f32,
     pub ground: Mesh,
     pub solid: Mesh,
+    /// The dark at the foot of what stands: only in the refined treatment.
+    pub dark: Mesh,
     /// Wires: pairs of ends.
     pub wires: Vec<[f32; 3]>,
     pub plants: Vec<f32>,
@@ -130,6 +132,8 @@ const ASPHALT: [f32; 3] = [0.40, 0.40, 0.43];
 const CONCRETE: [f32; 3] = [0.66, 0.64, 0.60];
 const YELLOW: [f32; 3] = [0.78, 0.62, 0.26];
 const WHITE: [f32; 3] = [0.80, 0.79, 0.74];
+
+mod yards;
 
 impl Maker<'_> {
     fn near(&self) -> bool {
@@ -375,7 +379,20 @@ impl Maker<'_> {
             }
             let floors = self.floors.get(k as usize).copied().unwrap_or(1);
             let near = self.near();
-            build::build(&mut self.c.solid, h, lot, floors, k, (self.c.x, self.c.y), near, land.canopy(map, k));
+            let dark = build::build(
+                &mut self.c.solid,
+                h,
+                lot,
+                floors,
+                k,
+                (self.c.x, self.c.y),
+                near,
+                land.canopy(map, k),
+                land.cuts.get(k as usize).copied(),
+            );
+            if near {
+                self.c.dark.add(&dark, [0.0; 3]);
+            }
             self.grounds(k);
         }
     }
@@ -464,6 +481,9 @@ impl Maker<'_> {
         }
         match class(h.kind) {
             Class::Home | Class::Farm if h.kind != 23 => {
+                if self.land.refined {
+                    self.shade_trees(k, &f, a, b, town, gap);
+                }
                 if !self.near() {
                     return;
                 }
@@ -477,6 +497,9 @@ impl Maker<'_> {
                 }
                 self.fence(k, &f, a, b, town, gap);
                 self.yard(k, &f, a, b, town);
+                if self.land.refined {
+                    self.lived_in(k, &f, a, b, town, gap);
+                }
             }
             _ if trades(h.kind) => {
                 for t in g.strips.iter().filter(|t| t.paving == Paving::Lot && t.x.0 < a && t.x.1 > -a) {
@@ -705,6 +728,7 @@ impl Maker<'_> {
             _ => return,
         };
         let small = which >= 8;
+        let which = if self.land.refined { yards::kinds(which, id) } else { which };
         if !self.near() && (small || c == cover::WOODS && even) {
             return;
         }

@@ -9,6 +9,8 @@ const LINES := 360
 
 ## The run in play, by name.
 var run := ""
+## The most memory it took until the run was there to be seen, MiB.
+var peak_at_start := 0.0
 var _frames := PackedFloat32Array()
 var _next := 0
 var _lines: Array[Dictionary] = []
@@ -148,6 +150,7 @@ func report(sim: SimHost, status: Dictionary, more := {}) -> Dictionary:
 		"draw_calls": Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 		"drawn": sim.drawn(), "nodes": Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
 		"rss_mib": snappedf(m.get("VmRSS", 0) / 1024.0, 0.1), "peak_mib": snappedf(m.get("VmHWM", 0) / 1024.0, 0.1),
+		"peak_at_start_mib": peak_at_start,
 		"swap_mib": snappedf(m.get("VmSwap", 0) / 1024.0, 0.1), "threads": m.get("Threads", 0),
 		"video_mib": snappedf(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, 0.1),
 	}

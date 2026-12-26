@@ -10,6 +10,7 @@ use std::collections::BinaryHeap;
 
 use sim_core::tick::rooms::{self, BED, HOME, HUB, LOCK, MEAL};
 
+use super::bays::{self, GAP};
 use super::build::{self, garage, opening as op};
 use super::furnish::{furnish, Thing};
 use super::gait::{dist, P};
@@ -128,7 +129,7 @@ pub struct Storey {
     pub windows: Vec<Window>,
     /// The foot of the stairs, in the room that everyone goes through.
     pub stairs: Option<P>,
-    /// Walls between rooms: the rooms, from where to where.
+    /// Walls between rooms: the rooms, from where to where. The same room twice: a wall within it.
     pub walls: Vec<(usize, usize, P, P)>,
     nx: usize,
     ny: usize,
@@ -143,6 +144,24 @@ pub struct Plan {
     pub storeys: Vec<Storey>,
     /// m from floor to floor.
     pub high: f32,
+}
+
+/// On the few floors larger than this, m2, bays are larger and things stand wider apart, so many times: a
+/// phone has to hold all of them at once.
+fn sparse(area: f32) -> f32 {
+    (area / 15_000.0).sqrt().clamp(1.0, 2.2)
+}
+
+/// Where two lines meet, if they do.
+fn crossing(p: P, q: P, a: P, b: P) -> Option<P> {
+    let (r, s) = ((q.0 - p.0, q.1 - p.1), (b.0 - a.0, b.1 - a.1));
+    let by = r.0 * s.1 - r.1 * s.0;
+    if by.abs() < 1e-6 {
+        return None;
+    }
+    let o = (a.0 - p.0, a.1 - p.1);
+    let (t, u) = ((o.0 * s.1 - o.1 * s.0) / by, (o.0 * r.1 - o.1 * r.0) / by);
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((p.0 + r.0 * t, p.1 + r.1 * t))
 }
 
 /// The wall that is shared by two rooms, if it is.
@@ -364,6 +383,7 @@ fn storey(
             }
         }
     }
+    let sparse = sparse(w * d);
     let (nx, ny) = ((w / CELL).ceil() as usize, (d / CELL).ceil() as usize);
     let mut s = Storey { rooms: vec![], doors, windows: glass, stairs: None, walls, nx, ny, free: vec![] };
     for (k, r) in rooms.iter_mut().enumerate() {
@@ -374,8 +394,41 @@ fn storey(
             keep.push(Rect { a0: d.at.0 - x, b0: d.at.1 - y, a1: d.at.0 + x, b1: d.at.1 + y });
         }
         let up = (k == hub && floors > 1).then_some(floor + 1 < floors);
-        let stairs = furnish(kind, r, &keep, up, salt ^ (k as u32).wrapping_mul(104_729));
+        let salt = salt ^ (k as u32).wrapping_mul(104_729);
+        // (a hall is divided, and each part furnished as a room of its own)
+        let large = bays::divide(kind, r, &keep, salt, sparse).is_some();
+        let stairs = furnish(kind, r, &keep, up, salt, large, sparse);
         s.stairs = s.stairs.or(stairs);
+        if !large {
+            continue;
+        }
+        keep.extend(r.things.iter().map(|t| t.ground().grown(0.9)));
+        let Some((parts, screens)) = bays::divide(kind, r, &keep, salt, sparse) else { continue };
+        for w in &screens {
+            s.walls.push((k, k, w.p, w.q));
+            if let Some(at) = w.gap {
+                let upright = w.p.0 == w.q.0;
+                s.doors.push(Door { from: k, to: k, at, upright, wide: GAP, open: true });
+                let (x, y) = if upright { (0.8, GAP / 2.0) } else { (GAP / 2.0, 0.8) };
+                keep.push(Rect { a0: at.0 - x, b0: at.1 - y, a1: at.0 + x, b1: at.1 + y });
+            }
+        }
+        for (n, bay) in parts.into_iter().enumerate() {
+            let mut part = Room {
+                name: bay.what.into(),
+                flags: r.flags,
+                r: bay.r,
+                things: vec![],
+                spots: vec![],
+                beds: vec![],
+                seats: vec![],
+            };
+            let by: Vec<Rect> = keep.iter().filter(|k| k.meets(&part.r)).copied().collect();
+            furnish(kind, &mut part, &by, None, salt ^ (n as u32 + 1).wrapping_mul(15_485_863), false, sparse);
+            r.things.append(&mut part.things);
+            r.beds.append(&mut part.beds);
+            r.seats.append(&mut part.seats);
+        }
     }
     s.rooms = rooms;
     s.clear_ways(lot, hub);
@@ -416,6 +469,15 @@ impl Storey {
                     false,
                 );
             }
+        }
+        for w in self.walls.iter().filter(|w| w.0 == w.1) {
+            let r = Rect { a0: w.2 .0, b0: w.2 .1, a1: w.3 .0, b1: w.3 .1 };
+            mark(r.grown(0.2), false);
+            // (the squares the wall itself is in, wherever it is between two)
+            let snug = |v: f32, half: f32| ((v + half) / CELL).floor() * CELL - half;
+            let (a0, b0) = (snug(r.a0, lot.w / 2.0), snug(r.b0, lot.d / 2.0));
+            let (a1, b1) = (snug(r.a1, lot.w / 2.0) + CELL, snug(r.b1, lot.d / 2.0) + CELL);
+            mark(Rect { a0, b0, a1, b1 }.grown(0.01), false);
         }
         for d in &self.doors {
             let (x, y) = if d.upright { (0.65, d.wide / 2.0 - 0.05) } else { (d.wide / 2.0 - 0.05, 0.65) };
@@ -474,7 +536,8 @@ impl Storey {
     }
 
     fn find_spots(&mut self, lot: &Lot, salt: u32) {
-        let from = self.doors.first().map_or(0, |d| self.cell(lot, d.at));
+        // (a floor that is one room has no doors: from the stairs)
+        let from = self.doors.first().map(|d| d.at).or(self.stairs).map_or(0, |p| self.cell(lot, p));
         let seen = self.reached(from);
         for k in 0..self.rooms.len() {
             let r = self.rooms[k].r;
@@ -566,6 +629,29 @@ impl Storey {
             at = next;
         }
         out
+    }
+
+    /// Whether no wall is between two places on this floor, but for its doors. From or to outside: only
+    /// through a window or a door of the outer wall.
+    pub fn sees(&self, lot: &Lot, p: P, q: P) -> bool {
+        let door = |at: P| self.doors.iter().any(|d| dist(d.at, at) < d.wide / 2.0);
+        let window = |at: P| self.windows.iter().any(|w| dist(w.at, at) < w.wide / 2.0 + 0.3);
+        let within = |(_, _, a, b): &(usize, usize, P, P)| crossing(p, q, *a, *b).is_none_or(door);
+        let (w, d) = (lot.w / 2.0, lot.d / 2.0);
+        let c = [(-w, -d), (w, -d), (w, d), (-w, d)];
+        self.walls.iter().all(within)
+            && (0..4).all(|k| crossing(p, q, c[k], c[(k + 1) % 4]).is_none_or(|at| door(at) || window(at)))
+    }
+
+    /// The place at a window nearest to `own` from where one sees `to`, which is outside; `free`: whether
+    /// nobody stands there.
+    pub fn window(&self, lot: &Lot, own: P, to: P, free: &dyn Fn(P) -> bool) -> Option<P> {
+        let at = self.windows.iter().flat_map(|w| {
+            let (u, v) = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)][usize::from(w.side.min(3))];
+            [0.0, 0.55, -0.55].map(|k| (w.at.0 - u * 0.6 + v * k, w.at.1 - v * 0.6 + u * k))
+        });
+        at.filter(|q| dist(*q, own) < 15.0 && self.walkable(lot, *q) && free(*q) && self.sees(lot, *q, to))
+            .min_by(|a, b| dist(*a, own).total_cmp(&dist(*b, own)))
     }
 
     /// Whether nothing is between two places.

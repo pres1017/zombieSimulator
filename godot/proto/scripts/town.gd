@@ -7,6 +7,12 @@ extends World
 ## A pixel of the picture on the screen, by quality: low, medium, high. (On the Pixel 7a 4, 3 and 2
 ## of its own; on a desktop screen 3, 2 and 1.)
 const COARSE: Array[float] = [1.6, 1.2, 0.8]
+## The close-range experiment: four treatments of the same picture (docs/phase-3f-close-look.md).
+## A as it was, B larger pixels close by, C refined shapes, stuffs and light, D both.
+const TREATMENTS: Array[String] = ["A", "B", "C", "D"]
+## Larger pixels begin at so many pixels to the meter, and are so many times larger at the closest.
+const LARGER_FROM := 13.0
+const LARGER_AT_LAST := 1.9
 ## From this many pixels to the meter there are squares, and from this many the finer ones.
 const FAR_FROM := 0.17
 const NEAR_FROM := 1.0
@@ -16,6 +22,15 @@ const LAMPS := 384
 
 var rig: TownRig
 var quality := 1
+## Which of TREATMENTS is shown: D, since Preston chose it (25 December 2026). The others stay for now,
+## to be compared with.
+const CHOSEN := 3
+static var treatment := CHOSEN
+## D once more, to be compared with: close by, its pixels an eighth smaller (they are 5 or 6 of the phone's
+## there, and a whole step fewer would be a fifth). Off unless asked for.
+const SMALLER := 0.875
+static var smaller := false
+var _coarse := 0
 ## Seconds of play, for steps and shuffling.
 var time := 0.0
 ## Seconds that a tick is on the screen.
@@ -36,6 +51,14 @@ var _lamps := SubViewport.new()
 var _lamp_mm: MultiMesh
 var _figures: MultiMesh
 var _cars: Array[MultiMesh] = []
+## What was left on the ground: lying flat, grown wild, smoke and flames, and things by number.
+var _decals: MultiMesh
+var _weeds: MultiMesh
+var _contacts: MultiMesh
+var _puffs: MultiMesh
+var _things: Array[MultiMesh] = []
+## Decals, weeds, puffs, things, left out, still to be made ready: as last drawn.
+var marked := PackedInt32Array()
 ## Each vehicle with all it has, and as from far away.
 var _fine_cars: Array[ArrayMesh] = []
 var _plain_cars: Array[ArrayMesh] = []
@@ -62,11 +85,14 @@ var _cut := 0.0
 var _half := 0.0
 ## How much larger than life figures are drawn.
 var larger := 1.0
+## How far what stands before whoever is followed is thinned out, 0 to 1, and how far it should be.
 var _open := 0.0
+var _to_open := 0.0
 var _peep := Vector2.ZERO
 ## Seen against the street they hang over, and fainter from farther away: or they look like its lines.
 var _wire := StandardMaterial3D.new()
 var _night := 0.0
+var _was_lit := false
 var _fall := Vector2(0.6, 0.4)
 var _sun_up := 1.0
 
@@ -86,11 +112,13 @@ static func _array(path: String) -> Texture2DArray:
 	return t
 
 
-static func _picture(path: String) -> ImageTexture:
+static func _picture(path: String, plain := false) -> ImageTexture:
 	var img := (load(path) as Texture2D).get_image()
 	if img.is_compressed():
 		img.decompress()
 	img.generate_mipmaps()
+	if plain: # (which is all or nothing in each color, and needs half the memory)
+		img.convert(Image.FORMAT_RGBA4444)
 	return ImageTexture.create_from_image(img)
 
 
@@ -107,7 +135,7 @@ func _all(name_: String, value: Variant) -> void:
 
 
 func _ready() -> void:
-	sim.stage_up()
+	sim.stage_up(refined())
 	var c := sim.county()
 	size = c.size
 	towns = c.towns
@@ -172,12 +200,13 @@ func _ready() -> void:
 	var glass := _array("res://proto/glass.png")
 	_state_rows = maxi(1, ceili(c.buildings / 256.0))
 	_states = ImageTexture.create_from_image(Image.create_empty(256, _state_rows, false, Image.FORMAT_RGBA8))
-	var plants := _picture("res://proto/plants.png")
-	var shades := _picture("res://proto/figures_shade.png")
+	var fine := "_fine" if refined() else ""
+	var plants := _picture("res://proto/plants%s.png" % fine)
+	var shades := _picture("res://proto/figures_shade%s.png" % fine)
 	_mat("plant").set_shader_parameter("pic", plants)
 	var figure := _mat("figure")
 	figure.set_shader_parameter("shades", shades)
-	figure.set_shader_parameter("parts", _picture("res://proto/figures_parts.png"))
+	figure.set_shader_parameter("parts", _picture("res://proto/figures_parts%s.png" % fine, true))
 	var colors := sim.stage_palette()
 	var pal := Image.create_empty(colors.size(), 1, false, Image.FORMAT_RGB8)
 	for k in colors.size():
@@ -189,6 +218,8 @@ func _ready() -> void:
 	_inner.visible = false
 	_root.add_child(_inner)
 	_mat("network")
+	_mat("mark").set_shader_parameter("marks", _array("res://proto/marks.png"))
+	_mat("puff")
 	_mat("shadow")
 	_mat("plant_shadow", "sprite_shadow").set_shader_parameter("pic", plants)
 	var fs := _mat("figure_shadow", "sprite_shadow")
@@ -197,6 +228,11 @@ func _ready() -> void:
 	var behind := _mat("behind")
 	for n: String in ["shades", "parts", "palette"]:
 		behind.set_shader_parameter(n, figure.get_shader_parameter(n))
+	_mat("contact")
+	_mat("contacts", "contact").set_shader_parameter("rounds", true)
+	_all("refined", 1.0 if refined() else 0.0)
+	for n: String in ["plant", "plant_shadow"]:
+		_mats[n].set_shader_parameter("rows", 8.0 if refined() else 5.0)
 	_all("surfaces", surfaces)
 	_all("openings", openings)
 	_all("glass", glass)
@@ -230,6 +266,18 @@ func _ready() -> void:
 	_fine_cars = sim.stage_vehicles(true)
 	for m in _fine_cars:
 		_cars.append(_movers_of(m, car, _mats.shadow))
+	for m in sim.stage_things():
+		_things.append(_movers_of(m, car, _mats.shadow))
+	var flat := PlaneMesh.new()
+	flat.size = Vector2.ONE
+	_decals = _movers_of(flat, _mats.mark, null)
+	_mats.mark.render_priority = -1
+	_contacts = _movers_of(flat, _mats.contacts, null)
+	for n: String in ["contact", "contacts"]:
+		_mats[n].render_priority = -1
+	_weeds = _movers_of(_upright(), _mats.plant, _mats.plant_shadow)
+	_puffs = _movers_of(_upright(), _mats.puff, null)
+	_mats.puff.render_priority = 1
 
 
 static func _upright() -> QuadMesh:
@@ -244,6 +292,8 @@ func _movers_of(mesh: Mesh, material: Material, shadow: Material) -> MultiMesh:
 	mm.mesh = mesh
 	mm.custom_aabb = AABB(Vector3(-size.x, -10, -2 * size.y), Vector3(3 * size.x, 100, 3 * size.y))
 	for m: Material in [material, shadow]:
+		if m == null:
+			continue
 		var n := MultiMeshInstance3D.new()
 		n.multimesh = mm
 		n.material_override = m
@@ -296,6 +346,7 @@ func _put(d: Dictionary) -> void:
 	add.call(d.ground, _mats.solid, false)
 	add.call(d.solid, _mats.solid, false)
 	add.call(d.solid, _mats.shadow, true)
+	add.call(d.dark, _mats.contact, false)
 	if d.wires != null:
 		var n := MeshInstance3D.new()
 		n.mesh = d.wires
@@ -320,6 +371,11 @@ func _put(d: Dictionary) -> void:
 ## Whether all that is in view is there.
 func settled() -> bool:
 	var z := rig.zoom.x
+	# (marks are made ready a few at a time, also while all stands still)
+	if marked.size() > 5 and marked[5] > 0:
+		return false
+	if _open != _to_open:
+		return false
 	if z < FAR_FROM:
 		return true
 	var near := z >= NEAR_FROM
@@ -335,6 +391,13 @@ func open(b: int, floor_wanted := 0) -> void:
 ## if it is the same one.
 func reopen() -> void:
 	_again = true
+
+
+## Takes over what it is in the middle of from another look of the same moment.
+func go_on(was: Town) -> void:
+	_open = was._open
+	_to_open = was._to_open
+	_peep = was._peep
 
 
 func is_opening() -> bool:
@@ -421,11 +484,32 @@ func renew() -> void:
 	moods = sim.towns()
 
 
+static func pixelated() -> bool:
+	return treatment & 1 != 0
+
+
+static func refined() -> bool:
+	return treatment & 2 != 0
+
+
+## Pixels of the screen to one of the picture. Close by they grow in whole steps, and a step is taken
+## back only some way after it was taken: resting near one, the picture does not change to and fro.
+func _coarseness(k: float, z: float) -> float:
+	var usual := maxi(1, roundi(COARSE[quality] * maxf(k, 1.6)))
+	if not pixelated():
+		return usual
+	var near := smoothstep(log(LARGER_FROM), log(TownRig.NEAREST), log(maxf(z, 0.001)))
+	var want := usual * lerpf(1.0, LARGER_AT_LAST, near)
+	if _coarse < usual or absf(want - _coarse) > 0.62:
+		_coarse = maxi(usual, roundi(want))
+	return _coarse * (SMALLER if smaller and _coarse > usual else 1.0)
+
+
 func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	if rig == null:
 		return
 	var k := get_window().content_scale_factor
-	var coarse := maxi(1, roundi(COARSE[quality] * maxf(k, 1.6)))
+	var coarse := _coarseness(k, rig.zoom.x)
 	var win := get_viewport_rect().size * k
 	var px := Vector2i((win / coarse).ceil()) + Vector2i(2, 2)
 	px += px % 2
@@ -445,8 +529,11 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	var sv := roundf(v)
 	var mid := right * (su / ppm) + away * (sv / ppm / sin(pitch))
 	var off := Vector2(su - u, v - sv) * coarse / k
+	if pixelated() and z > LARGER_FROM and rig.follow.is_valid():
+		off = Vector2.ZERO # (whoever is followed stands still, and the ground goes by whole pixels)
 	_screen.size = Vector2(px * coarse) / k
 	_screen.position = ((win / k - _screen.size) / 2 + off)
+	(_screen.material as ShaderMaterial).set_shader_parameter("parts", 0.0 if is_equal_approx(coarse, roundf(coarse)) else coarse)
 	var deep := px.y / ppm * 1.4 + 120.0
 	_cam.size = px.y / ppm
 	_cam.far = deep * 2.2
@@ -457,7 +544,8 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_rooms(yaw)
 
 	var r := rig.view().grow(26.0)
-	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars)
+	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars, _contacts)
+	marked = sim.stage_marks(_decals, _weeds, _puffs, _things)
 	var plain := ppm < 5.0
 	if plain != _plain:
 		_plain = plain
@@ -469,6 +557,8 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_all("across", right)
 	_all("stretch", stretch)
 	_all("rise", sin(pitch))
+	# (their feet on whole pixels: with large ones a walker would shimmer)
+	_all("whole", 1.0 if pixelated() and z > LARGER_FROM else 0.0)
 	_all("behind", away)
 	_all("slope", Vector2(cos(pitch), sin(pitch)))
 	# what stands before whoever is followed, or before an open building, is thinned out
@@ -479,14 +569,15 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 		wide = _half * 1.25 + 2.0
 	if about.is_finite():
 		_peep = about
-	_open = move_toward(_open, 1.0 if about.is_finite() and z > 5.0 else 0.0, get_process_delta_time() * 3.0)
+	_to_open = 1.0 if about.is_finite() and z > 5.0 else 0.0
+	_open = move_toward(_open, _to_open, get_process_delta_time() * 3.0)
 	_all("peep", Vector4(_peep.x, _peep.y, wide, _open))
 	_behind.visible = z > 5.0
 	_all("lift", 1.0 + (0.12 + 0.75 * _night) * (1.0 - rig.leant()))
 	_all("time", time)
 	_all("blink", 1.0 if fmod(time * 2.2, 1.0) < 0.5 else 0.0)
 	# (small and far away people are drawn a little larger than they are, or they are lost)
-	larger = clampf(1.0 + (18.0 - z) * 0.032, 1.12, 1.5)
+	larger = clampf(1.0 + (18.0 - z) * 0.032, 1.03 if refined() else 1.12, 1.5)
 	_all("larger", larger)
 	var lit := _night > 0.02 and z > 0.12
 	if lit:
@@ -494,9 +585,12 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 		_lamps.canvas_transform = Transform2D(0, s, 0, -r.position * s)
 		_lamps.render_target_update_mode = SubViewport.UPDATE_ONCE
 		_all("lamps_rect", Vector4(r.position.x, r.position.y, 1.0 / r.size.x, 1.0 / r.size.y))
-	elif _lamps.render_target_update_mode == SubViewport.UPDATE_DISABLED:
+	else:
 		_lamp_mm.visible_instance_count = 0
-	get_tree().set_group("shadow", "visible", shadows and _sun_up > 0.05 and z > 0.5)
+		if _was_lit: # (once more, without any: or the last night's lamps stay)
+			_lamps.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_was_lit = lit
+	get_tree().set_group("shadow", "visible", shadows and (_sun_up > 0.05 or refined()) and z > 0.5)
 	_wire.albedo_color = Color(0.10, 0.10, 0.12, 0.55 * smoothstep(6.0, 16.0, z))
 	get_tree().set_group("wire", "visible", z > 6.5)
 	_view.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -541,5 +635,11 @@ func set_hour(h: float) -> void:
 	_all("ambient", a[2].lerp(b[2], t))
 	_all("night", _night)
 	_all("fall", _fall)
-	_all("shade", Color(0.03, 0.04, 0.09, 0.44 * _sun_up))
+	var deep := 0.44 * _sun_up
+	if refined() and _sun_up <= 0.05:
+		# the moon: long faint shadows, so that whatever moves in the dark moves twice
+		_fall = Vector2(0.95, 0.42)
+		deep = 0.26 * (1.0 - _sun_up / 0.05)
+		_all("fall", _fall)
+	_all("shade", Color(0.03, 0.04, 0.09, deep))
 	(_screen.material as ShaderMaterial).set_shader_parameter("night", _night)

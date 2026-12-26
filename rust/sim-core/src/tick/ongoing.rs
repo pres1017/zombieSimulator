@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use super::arms::{self, Arms, Target};
+use super::blows::{act, Arm, Came, Deed, How};
 use super::decide::{A_FIGHT, A_FORAGE, A_FORTIFY, A_GUARD, A_HARVEST, A_RESCUE, A_STAY};
 use super::sight::{self, EYE_M};
 use super::undead::{counter_add, Z_CONTAINED, Z_PRESS};
@@ -357,6 +358,7 @@ fn volley(
     let mut tg: HashMap<usize, Target> = HashMap::new();
     let mut by: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut dead: Vec<usize> = vec![];
+    let (page, arm) = (r.clash(How::Window, b as i32, &[i], order), Arm::of(&w.name));
     let (mut k, mut left) = (0usize, shots);
     while left > 0 {
         while k < order.len() && dead.contains(&order[k]) {
@@ -394,6 +396,7 @@ fn volley(
             }
         };
         if g.random() >= p_hit {
+            r.blow(page, act(0, Deed::Shot, Came::Nothing, arm, i, z));
             continue;
         }
         let mut target = match tg.remove(&z) {
@@ -401,6 +404,7 @@ fn volley(
             None => Target::new(r, a, z, tough),
         };
         let s = arms::strike(r, g, a, &mut target, &w, aim, pen, 1.0)?;
+        r.blow(page, act(0, Deed::Shot, s.came(), arm, i, z));
         tg.insert(z, target);
         if s.through {
             by.entry(z).or_default().push(i);

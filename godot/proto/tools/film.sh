@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # The films of the audit, as MP4 with a manifest: film.sh DIR [NAME ...] (all of them, if none is named);
 # film.sh --list names them.
+# From 31 to 39 they compare the four looks of docs/phase-3f-close-look.md: each is made four times, and put
+# together A B over C D. 40 is stopped in the middle of a stride and goes from one look to another and back.
+# 41 to 56 are the fights of docs/phase-3f-combat.md; the last two are 41 and 42 with smaller pixels.
 # SHORT=1 makes a tenth of each; JOBS at once (2). Needs the desktop build, ffmpeg and xvfb.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -13,15 +16,33 @@ if [ $# = 0 ]; then
   set -- $(names)
 fi
 one() {
+  if [ "${1%%-*}" -gt 30 ] && [ "${1%%-*}" -lt 40 ] && [ -z "${TREAT:-}" ]; then
+    four "$1"
+    return
+  fi
   export XDG_DATA_HOME; XDG_DATA_HOME=$(mktemp -d)
   xvfb-run -a -s "-screen 0 2000x2000x24" timeout 3000 "$GODOT" --path . --fixed-fps 30 --audio-driver Dummy \
     --rendering-driver opengl3 --resolution 1920x1080 res://proto/town.tscn -- \
-    --film="$OUT" --name="$1" ${SHORT:+--short=1} > "$OUT/$1.log" 2>&1 || true
+    --film="$OUT" --name="$1" --treat="${TREAT:-D}" ${SHORT:+--short=1} > "$OUT/$1.log" 2>&1 || true
   rm -rf "$XDG_DATA_HOME"
   grep -E "^FILM|SCRIPT ERROR|SHADER ERROR" "$OUT/$1.log" || true
   [ -s "$OUT/$1.json" ] || { tail -20 "$OUT/$1.log"; return 1; }
 }
-export -f one
+four() {
+  local all=$OUT here t in=()
+  for t in A B C D; do
+    here=$(mktemp -d)
+    (OUT=$here TREAT=$t; export OUT TREAT; one "$1") || { cp "$here"/*.log "$all/" || true; return 1; }
+    mv "$here/$1.mp4" "$all/part-$1-$t.mp4"
+    jq '.looks = "A as it is, B larger pixels close by, C refined, D both" | .size = "1920x1920"' "$here/$1.json" > "$all/$1.json"
+    in+=(-i "$all/part-$1-$t.mp4")
+  done
+  ffmpeg -y -loglevel error "${in[@]}" -filter_complex \
+    "[0][1]hstack[u];[2][3]hstack[l];[u][l]vstack" -c:v libx264 -preset fast -crf 20 -pix_fmt yuv420p \
+    -movflags +faststart "$all/$1.mp4"
+  rm "$all/part-$1"-*.mp4
+}
+export -f one four
 printf '%s\n' "$@" | xargs -P "${JOBS:-2}" -I{} bash -c 'one {}'
 # one list of all that is there
 jq -s '{films: .}' "$out"/[0-9]*.json > "$out/manifest.json"

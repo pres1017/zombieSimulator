@@ -10,6 +10,7 @@ const FPS := 30
 ## Ticks a second: as the app's paces, and for Fastest what the Pixel 7a was measured to reach.
 const FASTEST := 45.0
 const INDOORS := ["severe", 1]
+const DAYS := [1, 2, 3, 4, 6, 8, 11, 14, 21]
 
 ## Name: what is at the middle, m on the screen's height, pace, seconds, what else happens.
 ## The first four and the last are of one crowd from one moment on: 47 of the undead who set out
@@ -35,7 +36,47 @@ const FILMS := {
 	"14-follow-indoors": {of = INDOORS, at = 324, look = "t0", ppm = 18.0, pace = 2, lasts = 30, follow = 0, who = 6632, portrait = true},
 	"15-county-to-room": {of = INDOORS, at = 330, look = "t0", ppm = 18.0, pace = 1, lasts = 30, zoom = true, follow = 0, who = 6632, portrait = true},
 	"16-hospital": {of = ["severe", 7], at = 61, look = "t0", ppm = 13.0, pace = 2, lasts = 45, building = 3207, floor = 0},
-	"17-staged-scenes": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 600, staged = true, portrait = true},
+	"17-staged-scenes": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 600, staged = [0, 6], portrait = true},
+	# (what an outbreak leaves behind. One staged street, lost and held; then the hospital of Kerens from
+	# one place at five in the afternoon, day after day of two real runs, the hours between left out)
+	"18-one-street": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 300, staged = [7, 8]},
+	"19-hospital-severe": {of = INDOORS, at = 252, look = "t0", ppm = 9.0, pace = 1, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
+	"20-hospital-contained": {of = ["contained", 1], at = 252, look = "t0", ppm = 9.0, pace = 1, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
+	# (the close-range look, docs/phase-3f-close-look.md: each made four times, A to D, and put side by side by
+	# film.sh: --treat=A. `pan`: m a second to the right and away; `turns`: quarter turns; `near`: goes there and back)
+	"31-look-suburban-street": {of = INDOORS, at = 165, spot = Vector2(15393, 22210), look = "t0", ppm = 14.0, pace = 1, lasts = 20, looks = true, pan = Vector2(-0.5, -0.3)},
+	"32-look-walk-and-run": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 1, lasts = 24, follow = 0, who = 3670, looks = true},
+	"33-look-house-interior": {of = INDOORS, at = 214, spot = Vector2(16552, 21458), look = "t0", ppm = 28.0, pace = 1, lasts = 16, building = 3607, floor = 0, looks = true, pan = Vector2(0.3, 0.0)},
+	"34-look-hospital": {of = INDOORS, at = 146, spot = Vector2(15870, 21672), aside = Vector2(-1.4, 11), look = "t0", ppm = 17.0, pace = 1, lasts = 24, building = 3207, floor = 0, looks = true},
+	"35-look-night-encounter": {of = INDOORS, at = 329, spot = Vector2(15602, 22014), aside = Vector2(-3, 5), look = "t0", ppm = 22.0, pace = 1, lasts = 24, looks = true},
+	"36-look-late-street": {of = INDOORS, at = 4214, spot = Vector2(15930, 22060), look = "t0", ppm = 20.0, pace = 1, lasts = 20, looks = true, pan = Vector2(0.8, 0.4)},
+	"37-look-close-to-middle": {at = 488, spot = Vector2(15951, 21712), aside = Vector2(-15, -5), look = "t0", ppm = 7.0, pace = 1, lasts = 24, looks = true, near = 46.0},
+	"38-look-follow-and-turn": {of = INDOORS, at = 541, look = "t0", ppm = 38.0, pace = 1, lasts = 24, follow = 1, who = 136, looks = true, turns = 4},
+	"39-look-power-cut": {of = INDOORS, at = 341, look = "t0", ppm = 26.0, pace = 1, lasts = 24, follow = 0, who = 154, looks = true},
+	# stopped in the middle of a stride, and through the looks and back
+	"40-look-switched-mid-stride": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 1, lasts = 14, follow = 0, who = 3670,
+		looks = true, begins = "A", switches = [[5.0, "A"], [6.5, "D"], [8.0, "A"], [9.5, ""]]},
+	# (fights of a real run, docs/phase-3f-combat.md; sim-host/examples/fights.rs lists them all. `faces`: quarter
+	# turns before it begins; `paces`: when it goes on at another pace, s, and which)
+	"41-fight-shot-at-night": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2},
+	"42-fight-shotgun-three-ticks": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 1, lasts = 90, follow = 0, who = 2323, looks = true},
+	"43-fight-rifle-and-machete": {of = INDOORS, at = 434, look = "t0", ppm = 26.0, pace = 1, lasts = 24, follow = 0, who = 5218, looks = true, faces = 2},
+	"44-fight-axe-indoors": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 1, lasts = 28, follow = 0, who = 4933, looks = true},
+	"45-fight-crowd-at-night": {of = INDOORS, at = 303, look = "t0", ppm = 30.0, pace = 1, lasts = 28, follow = 0, who = 6962, looks = true},
+	"46-fight-lost": {of = INDOORS, at = 392, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 3963, looks = true},
+	"47-fight-from-a-window": {of = INDOORS, at = 405, look = "t0", ppm = 22.0, pace = 1, lasts = 24, follow = 1, who = 176, looks = true},
+	"48-fight-axe-indoors-slowest": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 0, lasts = 60, follow = 0, who = 4933, looks = true},
+	"49-fight-siege-60x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 2, lasts = 40, follow = 0, who = 4428, looks = true},
+	"50-fight-siege-300x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 3, lasts = 24, follow = 0, who = 4428, looks = true},
+	"51-fight-shotgun-60x": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 2, lasts = 24, follow = 0, who = 2323, looks = true},
+	"52-fight-shotgun-300x": {of = INDOORS, at = 459, look = "t0", ppm = 30.0, pace = 3, lasts = 12, follow = 0, who = 2323, looks = true},
+	"53-fight-shotgun-60x-to-300x": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 2, lasts = 14, follow = 0, who = 2323, looks = true,
+		paces = [[9.0, 3]]},
+	# (one of the undead who hears the shots of film 41, 52 m off: it goes there in the next tick, and then for whoever it sees)
+	"54-undead-who-heard-the-shots": {of = INDOORS, at = 317, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 1, who = 0, looks = true, faces = 2},
+	# (41 and 42 with the pixels an eighth smaller, to be compared with)
+	"55-fight-shot-at-night-finer": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2, smaller = true},
+	"56-fight-shotgun-finer": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 2323, looks = true, smaller = true},
 }
 
 var _dir := ""
@@ -50,6 +91,8 @@ var _car_at := Vector2.INF
 var _still := 0
 var _car_tick := -1
 var _parked := {}
+## Which of the film's days is shown.
+var _day := 0
 ## Seconds that the label still tells of a cut to another vehicle.
 var _cut := 0.0
 
@@ -99,15 +142,24 @@ func _say() -> void:
 		_label.text = "staged example, not a run   offline render, true timing"
 	if _cut > 0.0:
 		_label.text += "   CUT: another vehicle from here"
+	if not main.hud.visible:
+		_label.text = "%s   %s" % [Town.TREATMENTS[Town.treatment], Hud.clock(main.minute())]
 	_label.reset_size()
 	var wide := get_viewport().get_visible_rect().size.x
-	_label.position = Vector2((wide - _label.size.x) / 2, 8 if wide > 656 else 62)
+	_label.position = Vector2((wide - _label.size.x) / 2, 8 if wide > 656 or not main.hud.visible else 62)
 
 
 func _film(name_: String, f: Dictionary) -> void:
 	var portrait: bool = f.get("portrait", false)
 	get_window().size = Vector2i(1080, 1920) if portrait else Vector2i(1920, 1080)
 	get_window().content_scale_factor = 2.625 if portrait else 1.6
+	if f.get("looks", false):
+		# (a quarter of the picture, each of its pixels one of a phone's)
+		get_window().size = Vector2i(960, 960)
+		get_window().content_scale_factor = 2.625
+		main.hud.visible = false
+		Town.smaller = f.get("smaller", false)
+		(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(f.get("begins", Main.arg("treat", "D")))))
 	main.follow(false)
 	main.hud.back()
 	main.playing = false
@@ -115,6 +167,8 @@ func _film(name_: String, f: Dictionary) -> void:
 	var rig := main.rig as TownRig
 	var place: Vector2
 	var who := -1
+	if f.has("faces"):
+		rig.turn(f.faces, true)
 	if f.look.begins_with("t"):
 		place = main.world.towns[0].at
 	elif f.look == "shops": # (the pharmacy in Kerens and its neighbors, from the front)
@@ -126,6 +180,9 @@ func _film(name_: String, f: Dictionary) -> void:
 		place = _street(1500.0)
 	else:
 		place = _thick(_outside(0 if f.look[0] == "p" else 1).values())
+	if f.has("spot"):
+		var aside: Vector2 = f.get("aside", Vector2.ZERO)
+		place = f.spot * Vector2(1, -1) + rig.right() * aside.x + rig.away() * aside.y
 	rig.go(place, f.ppm, true)
 	main.set_speed(f.pace)
 	_rate = _rate_of(f.pace)
@@ -145,6 +202,14 @@ func _film(name_: String, f: Dictionary) -> void:
 		await until(func() -> bool:
 			main._stale = true
 			return not (main.world as Town).is_opening(), 60.0)
+		if f.has("spot"):
+			rig.go(place, f.ppm, true)
+	if f.has("fixed"):
+		# (the lot and the street before it, not its roof)
+		rig.go(main._where(3, f.fixed), f.ppm, true)
+		await frames(3)
+		rig.go(rig.at_pixel(get_viewport().get_visible_rect().size * Vector2(0.72, 0.33)), f.close, true)
+		await _there()
 	if f.has("among"):
 		who = f.among
 		main.sim.stage_choose(1, who)
@@ -160,13 +225,15 @@ func _film(name_: String, f: Dictionary) -> void:
 	else:
 		await frames(20)
 	await _there()
-	if f.get("staged", false):
-		(main as TownMain).play_scene(0)
+	if f.has("staged"):
+		(main as TownMain).play_scene(f.staged[0])
 		_say()
 	elif not _on:
 		_play()
 	if f.has("among"):
 		_due = maxf(1.0 - 3.0 * _rate, 0.0)
+	elif f.get("looks", false):
+		_due = maxf(1.0 - _rate, 0.0) # (they set out at once)
 	var size := get_window().size
 	var out := _dir.path_join(name_ + ".mp4")
 	var pipe := OS.execute_with_pipe("ffmpeg", ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
@@ -183,7 +250,7 @@ func _film(name_: String, f: Dictionary) -> void:
 	var of: Array = f.get("of", ["catastrophic", 7587])
 	told.scenario = of[0]
 	told.seed = of[1]
-	if f.get("staged", false):
+	if f.has("staged"):
 		told.staged = "Made-up scenes in buildings of this county; nothing in them happened in the run."
 	var began := Time.get_ticks_msec()
 	var most := 0
@@ -193,15 +260,50 @@ func _film(name_: String, f: Dictionary) -> void:
 			# from the street to the whole county and back
 			var far: float = log(main.rig.widest())
 			rig.go(main._where(f.follow, who) if who >= 0 else rig.position, exp(lerpf(log(f.ppm), far, smoothstep(0.05, 0.95, 1.0 - absf(1.0 - 2.0 * t)))), true)
+		if f.has("pan"):
+			rig.position += (rig.right() * f.pan.x + rig.away() * f.pan.y) / FPS
+		if f.has("near"):
+			rig.go(rig.position, exp(lerpf(log(f.ppm), log(f.near), smoothstep(0.08, 0.92, 1.0 - absf(1.0 - 2.0 * t)))), true)
+		if f.has("turns") and n % (int(seconds * FPS) / int(f.turns)) == 45:
+			rig.turn()
 		_cut -= 1.0 / FPS
+		for s: Array in f.get("switches", []):
+			if n == int(s[0] * FPS):
+				# (all stands still from the first of them to the last)
+				if s[1] == "":
+					_play()
+				else:
+					_on = false
+					main.set_playing(false)
+					(main as TownMain).treat(Town.TREATMENTS.find(s[1]))
+					main.show_one(f.follow, who)
+					_say()
+					await _there()
+				told.switches = told.get("switches", []) + [s]
+		for s: Array in f.get("paces", []):
+			if n == int(s[0] * FPS):
+				main.set_speed(s[1])
+				_rate = _rate_of(s[1])
+				_play()
+				told.paces = told.get("paces", []) + [[s[0], main.speeds[s[1]][1]]]
+		if f.has("days") and n > 0 and n % int(seconds * FPS / f.days.size()) == 0 and _day + 1 < f.days.size():
+			# on to the same hour of another day; nothing of the days between is filmed
+			_day += 1
+			_on = false
+			await play_to(f.at + 288 * (int(f.days[_day]) - 1))
+			_goal = int(main.sim.tick())
+			_due = 0.0
+			await _there()
+			_play()
+			told.cuts = told.get("cuts", []) + [snappedf(float(n) / FPS, 0.1)]
 		if f.get("drives", false) and _ride():
 			_cut = 2.5
 			told.cuts = told.get("cuts", []) + [snappedf(float(n) / FPS, 0.1)]
 			rig.position = main._where(2, _car)
-		if f.get("staged", false) and not _next_scene():
+		if f.has("staged") and not _next_scene(f.staged[1]):
 			seconds = float(n) / FPS
 			told.seconds = snappedf(seconds, 0.1)
-			told.scenes = main.sim.stage_scenes()
+			told.scenes = main.sim.stage_scenes().slice(f.staged[0], f.staged[1] + 1)
 			break
 		if f.get("turning", false) and n % (int(seconds * FPS) / 8) == 12:
 			rig.turn()
@@ -212,7 +314,7 @@ func _film(name_: String, f: Dictionary) -> void:
 		most = maxi(most, (main.world as Town).counts[0] + (main.world as Town).counts[1])
 		await get_tree().process_frame
 	pipe.stdio.close()
-	var cut: bool = f.get("staged", false) and Main.arg("short") == "" and _next_scene()
+	var cut: bool = f.has("staged") and Main.arg("short") == "" and _next_scene(f.staged[1])
 	await until(func() -> bool: return not OS.is_process_running(pipe.pid), 120.0)
 	_on = false
 	main.playing = false
@@ -228,11 +330,11 @@ func _film(name_: String, f: Dictionary) -> void:
 	print("FILM ", name_, " ", told.first_tick, " to ", told.last_tick, ", ", told.offline_milliseconds_a_frame, " ms a frame")
 
 
-## Scene after scene, each held for a while at its end; false after the last.
-func _next_scene() -> bool:
+## Scene after scene up to the `last`, each held for a while at its end; false after the last.
+func _next_scene(last: int) -> bool:
 	var m := main as TownMain
 	if m._staged.is_empty() or (m._staged.step + 1 >= m._staged.steps and m._next < -0.5):
-		if m._scene + 1 >= main.sim.stage_scenes().size():
+		if m._scene >= last:
 			return false
 		m.play_scene(m._scene + 1)
 	return true

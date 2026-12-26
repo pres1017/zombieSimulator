@@ -9,6 +9,13 @@ signal slower_pressed
 signal floor_wanted(by: int)
 signal scene_again
 signal scene_over
+## By how many steps to go on, or back.
+signal scene_step(by: int)
+## One of the four looks (Town.TREATMENTS), and whether the camera is held back.
+signal look_wanted(which: int)
+signal hold_back(on: bool)
+## Whether look D's pixels are an eighth smaller close by.
+signal smaller_wanted(on: bool)
 
 const FONT := "res://proto/fonts/BarlowCondensed-Medium.ttf"
 const BOLD := "res://proto/fonts/BarlowCondensed-SemiBold.ttf"
@@ -23,6 +30,8 @@ var _pace := Look.label("", 17)
 var _left := HBoxContainer.new()
 var _right := HBoxContainer.new()
 var _told := 0.0
+## The four looks to compare, when asked for in the menu.
+var _looks := HBoxContainer.new()
 var _floors := PanelContainer.new()
 var _floor := Look.label("", 16)
 var _higher := Look.button("\u25b2", func() -> void: floor_wanted.emit(1))
@@ -109,9 +118,43 @@ func _ready() -> void:
 	_floors.add_child(in_floors)
 	_floors.visible = false
 	add_child(_floors)
+	_make_looks()
 	_make_staged()
 	for p: Control in [card, news, find, device]:
 		move_child(p, -1)
+	arrange()
+
+
+func _make_looks() -> void:
+	var group := ButtonGroup.new()
+	for k in Town.TREATMENTS.size():
+		var b := Look.button(Town.TREATMENTS[k], func() -> void: look_wanted.emit(k))
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = k == Town.treatment
+		_looks.add_child(b)
+	var far := Look.button("−15%", func() -> void: pass)
+	far.toggle_mode = true
+	far.button_pressed = TownRig.held_back
+	far.toggled.connect(func(on: bool) -> void: hold_back.emit(on))
+	_looks.add_child(far)
+	var small := Look.button("Finer", func() -> void: pass)
+	small.toggle_mode = true
+	small.button_pressed = Town.smaller
+	small.toggled.connect(func(on: bool) -> void: smaller_wanted.emit(on))
+	_looks.add_child(small)
+	for b: Button in _looks.get_children():
+		b.custom_minimum_size = Vector2(36, 38)
+	_looks.add_theme_constant_override("separation", 3)
+	_looks.visible = false
+	add_child(_looks)
+
+
+func show_looks(on: bool) -> void:
+	_looks.visible = on
+	(_looks.get_child(Town.treatment) as Button).set_pressed_no_signal(true)
+	(_looks.get_child(-2) as Button).set_pressed_no_signal(TownRig.held_back)
+	(_looks.get_child(-1) as Button).set_pressed_no_signal(Town.smaller)
 	arrange()
 
 
@@ -130,6 +173,8 @@ func _make_staged() -> void:
 	_staged_text.custom_minimum_size.y = 48
 	all.add_child(_staged_text)
 	var row := HBoxContainer.new()
+	row.add_child(Look.button("<", func() -> void: scene_step.emit(-1)))
+	row.add_child(Look.button(">", func() -> void: scene_step.emit(1)))
 	row.add_child(Look.button("Again", func() -> void: scene_again.emit()))
 	row.add_child(Look.button("Back to the run", func() -> void: scene_over.emit()))
 	all.add_child(row)
@@ -182,6 +227,10 @@ func arrange() -> void:
 	_chip.reset_size()
 	_stats.position = at + Vector2(0, 46)
 	_stats.reset_size()
+	_looks.reset_size()
+	_looks.position = Vector2(end.x - 50 - _looks.size.x, at.y + 1)
+	if _looks.position.x < _chip.position.x + _chip.size.x + 6: # (a narrow screen: under the menu's button)
+		_looks.position = Vector2(end.x - _looks.size.x, at.y + 46)
 	_more.position = Vector2(end.x - 44, at.y - 2)
 	_pill.reset_size()
 	_pill.position = Vector2(at.x + (end.x - at.x - _pill.size.x) / 2, end.y - 46)

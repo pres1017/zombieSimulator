@@ -2,7 +2,10 @@ extends Steps
 ## Pictures of one place, for judging the look while it is made:
 ##   godot --path godot res://proto/town.tscn -- --scene=DIR [--county=navarro_east] [--at=TICKS] \
 ##       [--look=NAME:PPM:HOUR,...]   NAME: a building type's number (its nth: 0.3), a town (t0), the
-##       nth largest company of people or undead out of doors (p0, z0), a place (x1200/3400) or county
+##       nth largest company of people or undead out of doors (p0, z0), the nth of the
+##       places where most has happened (m0), a place (x1200/3400) or county
+##   --treat=D: one of the four looks; --smaller=1: its pixels an eighth smaller close by; --cost=1 tells besides what each picture costs to draw, and at
+##       the end the memory, and how long it takes to go over to the next look
 
 var _dir := ""
 
@@ -11,7 +14,13 @@ func run() -> void:
 	_dir = Main.arg("scene")
 	DirAccess.make_dir_recursive_absolute(_dir)
 	await frames(3)
-	if not await begin(Main.arg("county", "navarro_east"), Main.arg("severity", "hard_won"), int(Main.arg("seed", "1"))):
+	var ready := false
+	if Main.arg("run") != "": # (a run there is, as it was last saved, or as its nth save has it)
+		main.open(Main.arg("run"), int(Main.arg("save", "-1")))
+		ready = await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
+	else:
+		ready = await begin(Main.arg("county", "navarro_east"), Main.arg("severity", "hard_won"), int(Main.arg("seed", "1")))
+	if not ready:
 		printerr("SCENE it did not start: ", main.status)
 		main.quit(1)
 		return
@@ -21,6 +30,9 @@ func run() -> void:
 	get_window().content_scale_factor = float(Main.arg("scale", "2.625"))
 	main.hud.visible = Main.arg("hud", "1") == "1"
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
+	(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "D"))))
+	Town.smaller = Main.arg("smaller") != ""
+	(main.hud as TownHud).show_looks(Main.arg("looks") == "1")
 	await frames(3)
 	(main.rig as TownRig).turn(int(Main.arg("turn", "0")), true)
 	if Main.arg("page") != "":
@@ -44,6 +56,9 @@ func run() -> void:
 			place = Vector2(float(p[0].substr(1).get_slice("/", 0)), -float(p[0].get_slice("/", 1)))
 		elif p[0].begins_with("p") or p[0].begins_with("z"):
 			place = outdoors(0 if p[0][0] == "p" else 1, int(p[0].substr(1)))
+		elif p[0].begins_with("m"): # (where most has happened)
+			var all := main.sim.stage_worst(20)
+			place = all[mini(int(p[0].substr(1)), all.size() - 1)][0] if not all.is_empty() else place
 		elif p[0] != "county":
 			var b := sim_building(int(p[0]), int(p[0].get_slice(".", 1)) if "." in p[0] else 0)
 			place = Vector2(b.x, b.z)
@@ -67,8 +82,21 @@ func run() -> void:
 			await frames(2)
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(_dir.path_join("%s.png" % l.replace(":", "_").replace("/", "_")))
-		print("SCENE ", l, " at ", place, " ", (main.world as Town).counts, " made ", main.sim.stage_made(), " calls ",
+		print("SCENE ", l, " at ", place, " ", (main.world as Town).counts, " marks ", (main.world as Town).marked, " made ", main.sim.stage_made(), " calls ",
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), " tris ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		if Main.arg("cost") != "":
+			await cost(l)
+	if Main.arg("cost") != "":
+		var rss: float = main.sim.memory().get("VmRSS", 0) / 1024.0
+		var video := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
+		var from := Time.get_ticks_msec()
+		(main as TownMain).treat((Town.treatment + 2) % 4)
+		var made := Time.get_ticks_msec() - from
+		await until(func() -> bool:
+			main._stale = true
+			return (main.world as Town).settled(), 40.0)
+		print("COST ", {look = Main.arg("treat", "D"), rss_mib = snappedf(rss, 0.1), video_mib = snappedf(video, 0.1),
+				switch_ms = made, view_ready_ms = Time.get_ticks_msec() - from})
 	# the same place for a while, at speed: --watch=PACE --shots=N --every=SECONDS
 	if Main.arg("watch", "") != "":
 		main.set_speed(int(Main.arg("watch")))
@@ -103,13 +131,18 @@ func run() -> void:
 func page() -> void:
 	main.menu.visible = true
 	main.menu.first()
-	(main.menu as TownMenu).interiors()
+	if Main.arg("page") == "2":
+		(main.menu as TownMenu).showcase()
+	elif Main.arg("page") == "3":
+		(main.menu as TownMenu).looks()
+	else:
+		(main.menu as TownMenu).interiors()
 	await frames(5)
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(_dir.path_join("page.png"))
 
 
-## Buildings with their roofs off: --open=TYPE.NTH:FLOOR:HOUR[:PPM],...  (or b1234 for one by number)
+## Buildings with their roofs off: --open=TYPE.NTH:FLOOR:HOUR[:PPM[:c]],...  (or b1234 for one by number)
 func opened() -> void:
 	for l in Main.arg("open").split(","):
 		var p := l.split(":")
@@ -136,6 +169,12 @@ func opened() -> void:
 		await until(func() -> bool:
 			main._stale = true
 			return t.settled() and not t.is_opening(), 40.0)
+		if p.size() > 4: # (without the controls; z: at one of the undead in there)
+			main.hud.visible = false
+			for id in 12000 if p[4] == "z" else 0:
+				if main.sim.stage_place(1, id).w == b and main.sim.stage_floor(1, id) == int(p[1]):
+					main.rig.go(main._where(1, id), near, true)
+					break
 		for n in 4:
 			t.time += 1.0
 			main._stale = true
@@ -157,12 +196,14 @@ func staged() -> void:
 		print("SCENE staged ", k, " building ", m._staged.b, " steps ", m._staged.steps)
 		var last := false
 		while not last:
-			await until(func() -> bool: return m._next < 0.4, 60.0)
+			await until(func() -> bool: return m._next < 0.4 or m._staged.holds - m._next > float(Main.arg("after", "99")), 60.0)
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(_dir.path_join("staged_%d_%d.png" % [k, m._staged.step]))
 			print("SCENE staged ", k, " step ", m._staged.step, " ", (m.world as Town).counts)
 			last = m._staged.step + 1 >= m._staged.steps
 			var was: int = m._staged.step
+			if Main.arg("after") != "" and not last:
+				m.step_scene(1)
 			await until(func() -> bool: return m._staged.step != was or last, 30.0)
 	m.end_scene()
 
@@ -212,3 +253,26 @@ func outdoors(kind: int, nth: int) -> Vector2:
 	best.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
 	print("SCENE out of doors: ", all.size(), " most together ", best[0] if not best.is_empty() else null)
 	return best[mini(nth, best.size() - 1)][1] if not best.is_empty() else Vector2.ZERO
+
+
+## What a picture costs: all of a frame, drawn anew each time and as fast as it goes, and the part of
+## it that the app itself takes. Drawn by the processor, the first tells of the pixels only roughly.
+func cost(of: String) -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	var all := PackedFloat32Array()
+	var own := PackedFloat32Array()
+	for n in 90:
+		main._stale = true
+		(main.world as Town).time += 0.033
+		var from := Time.get_ticks_usec()
+		await get_tree().process_frame
+		if n >= 10:
+			all.append((Time.get_ticks_usec() - from) / 1000.0)
+			own.append(main.draw_us / 1000.0)
+	all.sort()
+	own.sort()
+	var view: SubViewport = (main.world as Town)._view
+	print("COST ", {look = Main.arg("treat", "D"), at = of, frame_ms = snappedf(all[40], 0.1), app_ms = snappedf(own[40], 0.01),
+			picture = view.size, calls = RenderingServer.viewport_get_render_info(view.get_viewport_rid(), RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
+			triangles = RenderingServer.viewport_get_render_info(view.get_viewport_rid(), RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)})

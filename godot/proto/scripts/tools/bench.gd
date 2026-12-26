@@ -1,21 +1,33 @@
 extends "res://scripts/tools/bench.gd"
-## The app's own measurement, and after it what interiors cost while the run plays: the street in
-## front of a house, that house open, the hospital open, one building after another for as long as
-## four stages, and the street once more with everything closed.
+## First the fights of ten ticks at a minute a second from close by, played and not played in turn.
+## Then the app's own measurement, and what interiors cost while the run plays: the street in front
+## of a house, that house open, the hospital open, one building after another for as long as four
+## stages, and the street once more with everything closed. In between, what the memory is used for.
 
 const HOUSE := 0
 const HOSPITAL := 8
+## Ticks with fights that are looked at, half of them with the fights played.
+const FIGHTS := 10
 
 
 func lasts() -> float:
-	return super() + seconds * 8 + 6
+	return super() + seconds * 8 + 6 + FIGHTS * 5 + 10
 
 
 func _measure() -> String:
+	_away = main.away
+	var parts := {before = main.sim.memory_parts()}
+	# (first, while the run is where whoever measures left it)
+	var fights := await _fights()
+	parts.after_fights = main.sim.memory_parts()
 	var text := await super()
 	if text == "" or _over():
 		return ""
+	parts.after_playing = main.sim.memory_parts()
 	var out: Dictionary = JSON.parse_string(text)
+	out.fights = fights
+	out.look = Town.TREATMENTS[Town.treatment]
+	out.closest_held_back = TownRig.held_back
 	out.interiors = []
 	var houses := main.sim.stage_buildings(HOUSE)
 	var hospitals := main.sim.stage_buildings(HOSPITAL)
@@ -43,6 +55,11 @@ func _measure() -> String:
 		out.interiors.append(d)
 	main.set_playing(false)
 	main.hud.back()
+	parts.after_interiors = main.sim.memory_parts()
+	# (what of it was only kept in case somebody wants it again)
+	out.give_back_ms = snappedf(main.sim.give_back(), 0.1)
+	parts.after_giving_back = main.sim.memory_parts()
+	out.memory_mib = parts
 	out.after = main.device.report(main.sim, main.status)
 	return JSON.stringify(out, "  ")
 
@@ -79,3 +96,52 @@ func _one_after_another(houses: PackedInt32Array) -> Dictionary:
 	d.merge(main.device.heat())
 	print("BENCH ", JSON.stringify(d))
 	return d
+
+
+## The busiest fight of each tick from close by, for as long as it is played.
+func _fights() -> Dictionary:
+	var was := main.speed
+	var spans := {true: PackedFloat32Array(), false: PackedFloat32Array()}
+	var works := {true: PackedFloat32Array(), false: PackedFloat32Array()}
+	var blows := {true: 0, false: 0}
+	var most := 0
+	var calls := {true: 0, false: 0}
+	var seen := {true: 0, false: 0}
+	for k in FIGHTS:
+		var on := k % 2 == 0
+		main.sim.stage_play_fights(on)
+		var tick := main.sim.tick()
+		# (a tick with a fight in it, looked for at a tick a second; there may be none to find)
+		main.set_speed(3)
+		main.set_playing(true)
+		await until(func() -> bool: return _over() or main.sim.tick() > tick and main.sim.stage_fight().z > 0, 30.0)
+		main.set_speed(2)
+		var f := main.sim.stage_fight()
+		if _over() or f.z <= 0:
+			break
+		main.rig.follow = Callable()
+		main.rig.go(Vector2(f.x, f.y), 30.0, true)
+		seen[on] += 1
+		blows[on] += int(f.z)
+		most = maxi(most, int(f.w))
+		# (the first moments are of getting there)
+		await until(func() -> bool: return _over() or (main.world as Town).settled(), 1.0)
+		var from := Time.get_ticks_usec()
+		var end := from + 3_200_000
+		while from < end and not _over():
+			await get_tree().process_frame
+			var now := Time.get_ticks_usec()
+			spans[on].append((now - from) / 1000.0)
+			works[on].append(main.draw_us / 1000.0)
+			calls[on] = maxi(calls[on], int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+			from = now
+	main.sim.stage_play_fights(true)
+	main.set_playing(false)
+	main.speed = was
+	var out := {most_in_one = most}
+	for on: bool in [true, false]:
+		out["played" if on else "not played"] = {ticks = seen[on], blows = blows[on], frame_ms = Device.spread(spans[on]),
+				fill_ms = Device.spread(works[on]), draw_calls = calls[on]}
+	out.rss_mib = snappedf(main.sim.memory().get("VmRSS", 0) / 1024.0, 0.1)
+	print("BENCH fights ", JSON.stringify(out))
+	return out

@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use sim_core::history::record::{house, state};
-use sim_core::tick::decide::{A_BUNKER, A_HIDE, A_ISOLATE, A_STAY};
+use sim_core::tick::decide::{A_BUNKER, A_FLEE, A_HIDE, A_ISOLATE, A_LURE, A_STAY};
 use sim_core::tick::rooms::{HUB, LOCK, WORK};
 
 use super::gait::{dist, plan as schedule, Beat, Mover, Pace, Track, Trip, P};
@@ -36,6 +36,16 @@ pub enum How {
     At,
 }
 
+/// Those in the open building, and on which floor; whether somebody is still on the way to it.
+#[derive(Clone)]
+pub struct Within {
+    b: u32,
+    floor: usize,
+    guests: Vec<Guest>,
+    waits: bool,
+}
+
+#[derive(Clone)]
 pub struct Guest {
     pub kind: Kind,
     pub m: Mover,
@@ -43,7 +53,7 @@ pub struct Guest {
     pub how: How,
     spot: P,
     /// Goes out of this floor by the stairs.
-    leaves: bool,
+    pub(super) leaves: bool,
 }
 
 /// Somebody to be drawn.
@@ -58,9 +68,11 @@ pub struct Seen {
     pub gone: f32,
     pub how: How,
     pub dead: bool,
+    /// Who lay there has been taken away.
+    pub taken: bool,
 }
 
-/// A room that is lit: its middle, along and across, m.
+/// A room that is lit, or a part of one: its middle, along and across, m.
 pub struct Lit {
     pub at: P,
     pub w: f32,
@@ -81,6 +93,14 @@ pub struct Indoors {
     kept: Vec<Rc<Plan>>,
     /// Just opened, or on another floor: nobody comes, everybody is there.
     new: bool,
+    /// It takes the place of another in the middle of a tick ([`super::live::Live::go_on`]): those who walk
+    /// are as far as they would be.
+    pub resumes: bool,
+    /// Who was in the building that was open in the other, and the floor; whether nothing has changed since
+    /// they stood in this very one.
+    pub was: Option<(Within, bool)>,
+    /// By when those have to be where they are going who fight there in this tick.
+    pub due: HashMap<(bool, u32), f32>,
     /// Somebody is still on the way to the door.
     waits: bool,
     /// A window of a building that is the one broken there, whatever [`broken_way`] says (staged scenes).
@@ -89,8 +109,16 @@ pub struct Indoors {
     pub took: f32,
 }
 
+/// From this size on, m2, a room is so large that somebody in it may not have seen one of the undead
+/// in there with them; then they are drawn at least so far from it, m.
+const HALL: f32 = 110.0;
+const APART: f32 = 9.0;
+
 /// So many plans are kept: whoever goes to and fro between two houses.
 const KEPT: usize = 6;
+
+/// Something that is so of one of them or not.
+type Of<'a> = dyn Fn(Kind, u32) -> bool + 'a;
 
 fn both(s: &Snap, kind: Kind) -> &Figures {
     if kind == Kind::Undead {
@@ -103,6 +131,12 @@ fn both(s: &Snap, kind: Kind) -> &Figures {
 /// Whether somebody hides from what may come in, or is shut in.
 fn hides(f: &Figures, k: usize) -> bool {
     [A_HIDE, A_BUNKER, A_ISOLATE].contains(&f.act[k]) || f.s[k] & state::ISOLATED != 0
+}
+
+/// Whether what somebody does tells that they know of the undead by them: they flee, fight, hide or stand
+/// frozen. (The engine settles all that by building and floor, and what they do is what it says of it.)
+fn minds(act: i8) -> bool {
+    [A_FLEE, FIGHT, A_HIDE, FREEZE, A_LURE, A_ISOLATE, A_BUNKER].contains(&act)
 }
 
 impl Indoors {
@@ -208,24 +242,60 @@ impl Indoors {
     }
 
     /// `fresh`: there is a newer snapshot. `coming`: whether somebody is still outside, on the way in.
-    pub fn frame(
-        &mut self,
-        now: &Snap,
-        prev: &Snap,
-        fresh: bool,
-        beat: Beat,
-        dt: f32,
-        coming: &dyn Fn(Kind, u32) -> bool,
-    ) {
+    /// `taken`: whether one of the dead who lay here has been taken away.
+    #[allow(clippy::too_many_arguments)]
+    pub fn frame(&mut self, now: &Snap, prev: &Snap, fresh: bool, beat: Beat, dt: f32, coming: &Of, taken: &Of) {
         let Some(p) = self.plan.clone() else { return };
+        let was =
+            self.was.take().filter(|w| self.new && self.resumes && !fresh && (w.0.b, w.0.floor) == (p.b, self.floor));
+        if let Some((w, true)) = was {
+            (self.guests, self.waits, self.new) = (w.guests, w.waits, false);
+            self.lay_out(&p, now, taken);
+            self.look(&p, now);
+        } else if self.new && self.resumes && !fresh {
+            self.settle(&p, prev, prev, beat, coming, taken);
+            self.new = false;
+            self.settle(&p, now, prev, beat, coming, taken);
+            self.place_as(&p, was.map_or(vec![], |w| w.0.guests), beat.time);
+        }
         if fresh || self.new || self.waits {
-            self.settle(&p, now, prev, beat, coming);
+            self.settle(&p, now, prev, beat, coming, taken);
             self.new = false;
         }
         self.guests.retain_mut(|g| {
             let walked = g.m.trip.is_some();
             g.m.go(beat.time, dt) && !(g.leaves && walked && g.m.trip.is_none())
         });
+    }
+
+    /// Everybody in here, for another look.
+    pub fn within(&mut self) -> Option<Within> {
+        let (b, floor, waits) = (self.building()?, self.floor, self.waits);
+        Some(Within { b, floor, guests: std::mem::take(&mut self.guests), waits })
+    }
+
+    /// Those who were here in another look stand where they stood, if there is room, and go on from there.
+    fn place_as(&mut self, p: &Plan, was: Vec<Guest>, time: f32) {
+        let s = &p.storeys[self.floor];
+        let clear = |way: &[P]| {
+            let way: Vec<P> = way.iter().map(|q| p.lot.inward(q.0, q.1)).collect();
+            way.windows(2).all(|w| s.clear(&p.lot, w[0], w[1])) && s.walkable(&p.lot, way[0])
+        };
+        for w in was {
+            let Some(g) = self.guests.iter_mut().find(|g| g.kind == w.kind && g.m.id == w.m.id) else { continue };
+            let way = w.m.rest_of_way();
+            let at = p.lot.inward(w.m.at.0, w.m.at.1);
+            if w.m.trip.is_none() && (w.how != How::Up || g.how != How::Up || s.room_at(at) != Some(g.room)) {
+                continue;
+            }
+            if clear(&way) {
+                g.m = w.m;
+            } else if s.walkable(&p.lot, at) && w.m.trip.is_some() {
+                g.m = w.m;
+                let way = s.way(&p.lot, at, g.spot);
+                g.m.go_by(way.into_iter().map(|q| p.lot.outward(q)).collect(), time);
+            }
+        }
     }
 
     fn broken(&self, p: &Plan, breached: bool) -> Option<usize> {
@@ -263,7 +333,7 @@ impl Indoors {
                 st.barred[r] |= st.boards >= 32;
             }
         }
-        st.fallen = self.bodies.iter().map(|s| p.lot.inward(s.at.0, s.at.1)).collect();
+        st.fallen = self.bodies.iter().filter(|s| !s.taken).map(|s| p.lot.inward(s.at.0, s.at.1)).collect();
         self.state = st;
     }
 
@@ -279,9 +349,9 @@ impl Indoors {
             .map(move |k| (k, usize::try_from(f.room[k]).ok().filter(|&r| r < rooms.len()).unwrap_or(hub)))
     }
 
-    fn settle(&mut self, p: &Plan, now: &Snap, prev: &Snap, beat: Beat, coming: &dyn Fn(Kind, u32) -> bool) {
+    fn settle(&mut self, p: &Plan, now: &Snap, prev: &Snap, beat: Beat, coming: &Of, taken: &Of) {
         let s = &p.storeys[self.floor];
-        self.lay_out(p, now);
+        self.lay_out(p, now, taken);
         self.look(p, now);
         self.waits = false;
         let people: Vec<(usize, usize)> = self.there(p, now, Kind::Person).collect();
@@ -310,7 +380,7 @@ impl Indoors {
         }
         self.guests = kept;
         let mut taken: Vec<P> = self.guests.iter().filter(|g| !g.leaves).map(|g| g.spot).collect();
-        taken.extend(self.bodies.iter().map(|b| p.lot.inward(b.at.0, b.at.1)));
+        taken.extend(self.bodies.iter().filter(|b| !b.taken).map(|b| p.lot.inward(b.at.0, b.at.1)));
         for (z, all) in [(false, &people), (true, &undead)] {
             let kind = if z { Kind::Undead } else { Kind::Person };
             let f = both(now, kind);
@@ -378,7 +448,7 @@ impl Indoors {
     }
 
     /// Those who lie on this floor.
-    fn lay_out(&mut self, p: &Plan, now: &Snap) {
+    fn lay_out(&mut self, p: &Plan, now: &Snap, taken: &Of) {
         let s = &p.storeys[self.floor];
         // (whoever one saw fall lies where they fell)
         for g in &self.guests {
@@ -419,6 +489,7 @@ impl Indoors {
                     gone: 0.0,
                     how: How::Up,
                     dead: true,
+                    taken: taken(kind, id),
                 });
             }
         }
@@ -453,7 +524,8 @@ impl Indoors {
         if z {
             if self.state.shut.get(room) == Some(&true) && now.undead.act[k] != CONTAINED {
                 // somebody holds that door: it is before it
-                let doors = s.doors.iter().filter(|d| d.to != OUT && (d.from == room || d.to == room));
+                let doors =
+                    s.doors.iter().filter(|d| d.to != OUT && d.from != d.to && (d.from == room || d.to == room));
                 if let Some(d) = doors.into_iter().next() {
                     let inner = d.sides(0.6).into_iter().position(|q| r.r.holds(q)).unwrap_or(0);
                     if let Some(g) = own.filter(|g| g.how == How::At && dist(g.spot, d.at) < 2.4) {
@@ -470,13 +542,25 @@ impl Indoors {
                     }
                 }
             }
-            // before one of those who are there
-            let prey: Vec<&Guest> =
+            // before one of those who are there and have to do with it
+            let there: Vec<&Guest> =
                 self.guests.iter().filter(|g| g.kind == Kind::Person && g.room == room && !g.leaves).collect();
+            let knows = |g: &&&Guest| r.r.area() < HALL || minds(now.people.act[g.m.id as usize]);
+            let prey: Vec<&Guest> = there.iter().filter(knows).copied().collect();
             if !prey.is_empty() {
                 let g = prey[(dice(id, 271) * prey.len() as f32) as usize % prey.len()];
                 if let Some(q) = near(g.spot, 0.55) {
                     return (How::At, q, Some(toward(q, g.spot)));
+                }
+            } else if !there.is_empty() {
+                // nobody has noticed it, in a department as large as a hall: it is where they are not
+                if let Some(g) = own.filter(|g| g.room == room && g.how == How::Up) {
+                    return (How::Up, g.spot, None);
+                }
+                let far = |q: P| there.iter().map(|g| dist(g.spot, q)).fold(APART * 2.0, f32::min);
+                let c = r.spots.iter().filter(|q| free(**q));
+                if let Some(q) = c.max_by(|a, b| far(**a).total_cmp(&far(**b))) {
+                    return (How::Up, *q, None);
                 }
             }
         } else if now.asleep.get(k) == Some(&true) {
@@ -486,13 +570,23 @@ impl Indoors {
                 return (How::InBed, q, Some(p.lot.angle + head));
             }
         }
+        // (whoever goes about their business has not seen the one that is in there with them)
+        let hall = r.r.area() >= HALL;
+        let undead: Vec<P> = if z {
+            vec![]
+        } else {
+            let all = self.guests.iter().filter(|g| g.kind == Kind::Undead && g.room == room && !g.leaves);
+            all.map(|g| g.spot).collect()
+        };
+        let unseen = |q: P| {
+            !hall || minds(now.people.act.get(k).copied().unwrap_or(0)) || undead.iter().all(|u| dist(*u, q) > APART)
+        };
         // an ordinary evening is spent sitting down
-        let quiet =
-            !z && now.people.act[k] <= A_STAY && !self.guests.iter().any(|g| g.kind == Kind::Undead && g.room == room);
+        let quiet = !z && now.people.act[k] <= A_STAY && (hall || undead.is_empty());
         if quiet && dice(id, 276) < 0.7 {
             let first = (dice(id, 277) * r.seats.len().max(1) as f32) as usize;
             let seats = (0..r.seats.len()).map(|n| r.seats[(first + n) % r.seats.len()]);
-            if let Some((q, face)) = seats.into_iter().find(|b| free(b.0) || mine(b.0)) {
+            if let Some((q, face)) = seats.into_iter().find(|b| (free(b.0) || mine(b.0)) && unseen(b.0)) {
                 return (How::Sits, q, Some(p.lot.angle + face));
             }
         }
@@ -500,13 +594,18 @@ impl Indoors {
             .then(|| self.guests.iter().find(|g| g.kind == Kind::Undead && g.room == room))
             .flatten()
             .map(|g| toward(own.map_or(r.r.mid(), |o| o.spot), g.spot));
-        if let Some(g) = own.filter(|g| g.room == room && g.how == How::Up) {
+        if let Some(g) = own.filter(|g| g.room == room && g.how == How::Up && unseen(g.spot)) {
             return (How::Up, g.spot, face);
         }
         // the first free ones by the middle, a family together; at work anywhere
         let n = r.spots.len();
-        let skip = if r.is(WORK) { (dice(id, 273) * n as f32) as usize } else { (dice(id, 274) * 2.99) as usize };
-        let q = (0..n).map(|j| r.spots[(skip + j) % n]).find(|q| free(*q));
+        let skip = match () {
+            _ if r.is(WORK) => (dice(id, 273) * n as f32) as usize,
+            // (in a hall each company somewhere else)
+            _ if hall => (dice(id / 3, 273) * n as f32) as usize,
+            _ => (dice(id, 274) * 2.99) as usize,
+        };
+        let q = (0..n).map(|j| r.spots[(skip + j) % n]).find(|q| free(*q) && unseen(*q));
         (How::Up, q.unwrap_or_else(|| r.spots[(dice(id, 275) * n as f32) as usize % n]), face)
     }
 
@@ -518,7 +617,11 @@ impl Indoors {
         let id = g.m.id;
         let least = beat.least() * (1.0 + 0.4 * dice(id, 90));
         let pace = Pace { usual: pace, late: 0.5 * dice(id, 91), least };
-        let (t0, t1) = schedule(track.long(), pace, beat, false);
+        let (mut t0, mut t1) = schedule(track.long(), pace, beat, self.resumes);
+        if let Some(due) = self.due.get(&(g.kind == Kind::Undead, id)) {
+            t1 = t1.min(due.max(beat.time + 0.05));
+            t0 = t0.min(t1 - 0.3);
+        }
         g.m.home = p.lot.outward(to);
         g.m.trip =
             Some(Trip { track, t0, t1, hidden: false, appears: false, vanishes: false, stroll: false, wheels: false });
@@ -541,6 +644,7 @@ impl Indoors {
                 gone: g.m.gone,
                 how,
                 dead: false,
+                taken: false,
             }
         }));
         all
@@ -550,27 +654,46 @@ impl Indoors {
     pub fn lit(&self, now: &Snap) -> Vec<Lit> {
         let Some(p) = &self.plan else { return vec![] };
         let bits = now.houses.get(p.b as usize * 4).copied().unwrap_or(0);
-        if bits & (house::POWER | house::GENERATOR) == 0 || bits & DARK != 0 {
+        let home = matches!(p.kind, 0..=3 | 22..=24);
+        let s = &p.storeys[self.floor];
+        // (a building with halls is not all dark because somebody hides in it: no light shows outside,
+        // and inside there is one where people work on)
+        let dark = bits & DARK != 0;
+        let halls = !home && s.rooms.iter().any(|r| r.r.area() >= HALL);
+        if bits & (house::POWER | house::GENERATOR) == 0 || (dark && !halls) {
             return vec![];
         }
-        let s = &p.storeys[self.floor];
+        let up = |k: usize| now.asleep.get(k) != Some(&true) && !hides(&now.people, k);
         let mut on = vec![false; s.rooms.len()];
         for (k, r) in self.there(p, now, Kind::Person) {
-            on[r] |= now.asleep.get(k) != Some(&true) && !hides(&now.people, k);
+            on[r] |= up(k);
         }
         // (a business with somebody in it is lit throughout, and leaves one on where one comes in)
         let hub = s.rooms.iter().position(|r| r.is(HUB)).unwrap_or(0);
-        let home = matches!(p.kind, 0..=3 | 22..=24);
-        on[hub] |= !home;
-        let all = !home && now.houses[p.b as usize * 4 + 1] > 0;
+        on[hub] |= !home && !dark;
+        let all = !home && !dark && now.houses[p.b as usize * 4 + 1] > 0;
+        let awake = |g: &&Guest| g.kind == Kind::Person && up(g.m.id as usize);
+        let about: Vec<P> = self.guests.iter().filter(awake).map(|g| p.lot.inward(g.m.at.0, g.m.at.1)).collect();
         let glow = |k: f32| if home { [k, 0.80 * k, 0.52 * k] } else { [0.46 * k, 0.47 * k, 0.42 * k] };
-        let lit = s.rooms.iter().zip(on).filter(|x| x.1 || all);
-        lit.map(|(r, on)| Lit {
-            at: p.lot.outward(r.r.mid()),
-            w: r.r.w(),
-            d: r.r.d(),
-            light: glow(if on { 1.0 } else { 0.55 }),
-        })
-        .collect()
+        let mut out = vec![];
+        for (r, on) in s.rooms.iter().zip(on).filter(|x| x.1 || all) {
+            // (a hall has a lamp over each part of it, or its ends lie in the dark with the power on)
+            let hall = halls && r.r.area() >= HALL;
+            let of = |l: f32| if hall { (l / 13.0).ceil() } else { 1.0 };
+            let (n, m) = (of(r.r.w()), of(r.r.d()));
+            let (w, d) = (r.r.w() / n, r.r.d() / m);
+            for k in 0..(n * m) as usize {
+                let (i, j) = ((k % n as usize) as f32, (k / n as usize) as f32);
+                let c = (r.r.a0 + (i + 0.5) * w, r.r.b0 + (j + 0.5) * d);
+                let near = |q: &P| (q.0 - c.0).abs() <= w / 2.0 && (q.1 - c.1).abs() <= d / 2.0;
+                let k = match on && (!hall || about.iter().any(near)) {
+                    true => 1.0,
+                    false if dark => continue,
+                    false => 0.55,
+                };
+                out.push(Lit { at: p.lot.outward(c), w, d, light: glow(k) });
+            }
+        }
+        out
     }
 }

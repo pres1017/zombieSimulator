@@ -227,3 +227,111 @@ pub fn vehicle(which: usize, fine: bool) -> Mesh {
     }
     c.m
 }
+
+/// What lies or stands about (`scars::thing`), by number.
+pub const THINGS: usize = 11;
+
+/// One of them, its foot at the origin.
+pub fn thing(which: usize) -> Mesh {
+    let mut c = Car { fine: true, m: Mesh::default(), f: Frame { x: 0.0, y: 0.0, angle: 0.0, id: -1.0 } };
+    let f = c.f;
+    let m = &mut c.m;
+    let of = |rgb: u32| plain(sf::PLAIN, hex(rgb));
+    match which {
+        // a car's door, swung out: along +x from its hinge, seen from both sides
+        0 => {
+            f.block(m, (0.55, 0.0), (1.1, 0.09), 0.36, 0.94, paint(0.95));
+            f.block(m, (0.58, 0.0), (0.92, 0.05), 0.94, 1.38, plain(sf::PLAIN, GLASS));
+            f.block(m, (0.55, 0.0), (1.0, 0.07), 1.38, 1.44, paint(1.0));
+        }
+        1 => {
+            f.block(m, (0.0, 0.0), (0.72, 0.28), 0.03, 0.56, paint(1.0));
+            f.block(m, (0.0, 0.0), (0.74, 0.30), 0.26, 0.31, paint(0.7));
+            f.block(m, (0.0, 0.0), (0.26, 0.06), 0.56, 0.64, of(0x2a2624));
+        }
+        2 => {
+            f.block(m, (0.0, 0.0), (0.62, 0.50), 0.0, 0.42, Look { mode: mode::PAINT, ..plain(sf::BOARDS, [0.82; 3]) });
+            f.block(m, (0.0, 0.0), (0.64, 0.10), 0.0, 0.43, paint(1.12));
+        }
+        // a shopping cart: a basket of wire on four small wheels
+        3 => {
+            let wire = Look { opening: 25.0, mode: mode::CUT, ..plain(sf::PLAIN, [0.86, 0.88, 0.88]) };
+            for (p, q) in [
+                ((-0.5, -0.3), (0.5, -0.3)),
+                ((0.5, -0.3), (0.5, 0.3)),
+                ((0.5, 0.3), (-0.5, 0.3)),
+                ((-0.5, 0.3), (-0.5, -0.3)),
+            ] {
+                f.wall(m, p, q, 0.45, 0.98, (1.0, 1.0), wire);
+                f.wall(m, q, p, 0.45, 0.98, (1.0, 1.0), wire);
+            }
+            f.block(m, (0.0, 0.0), (1.0, 0.6), 0.40, 0.46, of(0x9aa0a2));
+            f.block(m, (-0.58, 0.0), (0.06, 0.62), 0.96, 1.04, of(0xb03a30));
+            for (a, b) in [(-0.42, -0.24), (0.42, -0.24), (-0.42, 0.24), (0.42, 0.24)] {
+                f.block(m, (a, b), (0.07, 0.07), 0.0, 0.42, of(0x5a5c5e));
+            }
+        }
+        // a barrier across a road: along x, two striped boards on feet
+        4 => {
+            for a in [-0.95, 0.95] {
+                f.block(m, (a, 0.0), (0.09, 0.62), 0.0, 0.09, of(0x4a4a4c));
+                f.block(m, (a, 0.0), (0.09, 0.09), 0.0, 1.16, of(0xb8b4a8));
+            }
+            for h in [0.52, 0.90] {
+                for k in 0..8 {
+                    let col = if k % 2 == 0 { 0xd8622a } else { 0xeeeade };
+                    f.block(m, (-1.05 + 0.3 * k as f32, -0.07), (0.3, 0.05), h, h + 0.22, of(col));
+                }
+            }
+            for a in [-0.8, 0.8] {
+                let lamp = Look { mode: mode::FLAME, ..plain(sf::PLAIN, [1.0, 0.62, 0.16]) };
+                f.block(m, (a, 0.0), (0.14, 0.10), 1.12, 1.27, lamp);
+            }
+        }
+        5 => {
+            f.block(m, (0.0, 0.0), (0.42, 0.42), 0.0, 0.05, of(0x2c2a2a));
+            for (k, col) in [0xe0642a, 0xeeeade, 0xe0642a].into_iter().enumerate() {
+                let (h, w) = (0.05 + 0.22 * k as f32, 0.30 - 0.08 * k as f32);
+                f.block(m, (0.0, 0.0), (w, w), h, h + 0.22, of(col));
+            }
+        }
+        // a board that says shelter, by its color and the cross alone
+        6 => {
+            f.block(m, (-0.7, 0.0), (0.08, 0.08), 0.0, 1.5, of(0x6a5138));
+            f.block(m, (0.7, 0.0), (0.08, 0.08), 0.0, 1.5, of(0x6a5138));
+            f.block(m, (0.0, 0.0), (1.7, 0.08), 0.62, 1.62, of(0xe8e4d4));
+            for s in [-0.055, 0.055] {
+                f.block(m, (0.0, s), (0.70, 0.03), 1.01, 1.23, of(0x2f7d54));
+                f.block(m, (0.0, s), (0.22, 0.03), 0.77, 1.47, of(0x2f7d54));
+            }
+        }
+        7 => {
+            f.block(m, (0.0, 0.0), (0.62, 0.56), 0.0, 0.42, of(0x25272b));
+            f.block(m, (0.02, 0.0), (0.40, 0.36), 0.42, 0.60, of(0x2e3136));
+            f.block(m, (0.02, 0.0), (0.12, 0.12), 0.60, 0.72, of(0xb83a30));
+        }
+        8 => {
+            let wood = of(0x8a6240);
+            for (a, b) in [(-0.2, -0.2), (0.2, -0.2), (-0.2, 0.2), (0.2, 0.2)] {
+                f.block(m, (a, b), (0.06, 0.06), 0.0, if b > 0.0 { 0.95 } else { 0.45 }, wood);
+            }
+            f.block(m, (0.0, 0.0), (0.46, 0.46), 0.42, 0.48, of(0x9a7048));
+            f.block(m, (0.0, 0.2), (0.42, 0.05), 0.68, 0.92, wood);
+        }
+        9 => {
+            for (h, n) in [(0.0, 4), (0.24, 3), (0.48, 4)] {
+                for k in 0..n {
+                    let a = (k as f32 - (n - 1) as f32 / 2.0) * 0.62;
+                    let look = plain(sf::CLOTH, if k % 2 == 0 { hex(0xa08c62) } else { hex(0x8e7c56) });
+                    f.block(m, (a, 0.0), (0.58, 0.44), h, h + 0.23, look);
+                }
+            }
+        }
+        _ => {
+            f.block(m, (0.0, 0.0), (0.8, 0.8), 0.0, 1.6, plain(sf::BRICK, hex(0x9a5a44)));
+            f.block(m, (0.0, 0.0), (0.94, 0.94), 1.6, 1.74, of(0x8a857c));
+            f.block(m, (0.0, 0.0), (0.4, 0.4), 1.74, 1.78, of(0x1c1a1a));
+        }
+    }
+    c.m
+}

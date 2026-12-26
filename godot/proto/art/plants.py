@@ -1,4 +1,4 @@
-"""Trees and undergrowth of the 3F prototype: plants.png, four across, each 128 px square, standing
+"""Trees and undergrowth of the 3F prototype: plants.png, four across and five down, each 128 px square, standing
 on the bottom edge. Crowns are heaps of leaf clumps, lit from the upper left.
 Run `python3 godot/proto/art/plants.py`."""
 import os
@@ -145,6 +145,44 @@ def tuft(seed, pal, w=16, h=22, n=44, flower=None):
     return p.done() if w > 20 else np.dstack([p.c, p.a])
 
 
+def rank(seed, n=230, w=50, h=62, seeds=0.0, stalks=0):
+    """Grass nobody has mown for weeks: tall, uneven, thin at its edges, some of it gone to seed."""
+    rng = np.random.default_rng(seed)
+    p = Pic()
+    blades = [(rng.normal() * .42, rng.random()) for _ in range(n)]
+    for u, back in sorted(blades, key=lambda b: -b[1]):
+        x, foot = 64 + np.clip(u, -1, 1) * w, 126 - back * 9
+        l = h * rng.uniform(.45, 1) * (1 - .55 * min(abs(u), 1))
+        bend = rng.normal() * .30 + u * .25
+        dry = rng.random() < .30
+        pal = GREEN[1:] * (.92, .98, .9) if not dry else STRAW * (.80, .84, .72)
+        for t in np.linspace(0, 1, int(l * 1.5) + 2):
+            px, py = int(x + bend * t * t * l), int(foot - t * l * (1 - .18 * abs(bend) * t))
+            if not (0 <= px < N and 0 <= py < N):
+                continue
+            c = pal[int(np.clip((.20 + .50 * t - .14 * back + rng.normal() * .05) * len(pal), 0, len(pal) - 1))]
+            for q in (px, px + 1) if t < .45 else (px,):
+                if q < N:
+                    p.c[py, q], p.a[py, q] = c, 1
+        if rng.random() < seeds:
+            for k in range(7):
+                q = min(N - 1, px + (k % 2))
+                p.c[max(0, py - 3 + k), q], p.a[max(0, py - 3 + k), q] = STRAW[3 + k % 2], 1
+    for _ in range(stalks):
+        # tall weeds among it, with leaves on both sides
+        x, l, bend = 64 + rng.uniform(-w, w) * .7, h * rng.uniform(1.0, 1.35), rng.normal() * .12
+        for t in np.linspace(0, 1, int(l * 1.4)):
+            px, py = int(x + bend * t * t * l), int(124 - t * l)
+            p.c[py, px], p.a[py, px] = GREEN[2], 1
+            if t > .2 and int(t * l) % 5 == 0:
+                s, r = (1 if int(t * l) % 10 else -1), int(9 * (1.2 - t))
+                for k in range(1, r + 1):
+                    for d in (0, 1):
+                        if 0 <= px + s * k < N:
+                            p.c[py - k // 2 + d, px + s * k], p.a[py - k // 2 + d, px + s * k] = GREEN[3 - d], 1
+    return np.dstack([p.c, p.a])
+
+
 def cactus(seed):
     rng = np.random.default_rng(seed)
     p = Pic()
@@ -153,11 +191,13 @@ def cactus(seed):
     return p.done()
 
 
-alive = [oak(1, 54, 52, 92, 5.5), oak(2, 47, 58, 88, 5), oak(3, 58, 46, 96, 7), oak(4, 34, 52, 88, 3.6, r=(4, 7)),
-         cedar(5), cedar(6, 78, 26), oak(7, 34, 44, 90, 2.4, PINK, r=(4, 6)), bare(8),
-         bush(9), bush(10, 24, 26), bush(11, 28, 18, spots=(206, 96, 110)), bush(12, 38, 14),
-         tuft(13, STRAW), tuft(14, GREEN[1:], 20, 16, 60), tuft(15, GREEN[1:], 18, 18, 50, (84, 92, 190)), cactus(16)]
-rows = [np.concatenate(alive[k:k + 4], 1) for k in range(0, 16, 4)]
-pic = np.concatenate(rows, 0)
-# color under the clear parts, so that a smaller copy does not go dark at the edges
-Image.fromarray((np.clip(pic, 0, 1) * 255).astype(np.uint8), "RGBA").save(os.path.join(HERE, "..", "plants.png"))
+if __name__ == "__main__":
+    alive = [oak(1, 54, 52, 92, 5.5), oak(2, 47, 58, 88, 5), oak(3, 58, 46, 96, 7), oak(4, 34, 52, 88, 3.6, r=(4, 7)),
+             cedar(5), cedar(6, 78, 26), oak(7, 34, 44, 90, 2.4, PINK, r=(4, 6)), bare(8),
+             bush(9), bush(10, 24, 26), bush(11, 28, 18, spots=(206, 96, 110)), bush(12, 38, 14),
+             tuft(13, STRAW), tuft(14, GREEN[1:], 20, 16, 60), tuft(15, GREEN[1:], 18, 18, 50, (84, 92, 190)), cactus(16),
+             rank(17), rank(18, seeds=.35), rank(19, 170, stalks=5), rank(20, 200, 56, 40, .1)]
+    rows = [np.concatenate(alive[k:k + 4], 1) for k in range(0, len(alive), 4)]
+    pic = np.concatenate(rows, 0)
+    # color under the clear parts, so that a smaller copy does not go dark at the edges
+    Image.fromarray((np.clip(pic, 0, 1) * 255).astype(np.uint8), "RGBA").save(os.path.join(HERE, "..", "plants.png"))

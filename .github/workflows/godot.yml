@@ -30,8 +30,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: look, path: look}
 
+  # (both once for a commit, on its pull request; a push makes the APK to install)
   emulator:
-    needs: android
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,33 +41,28 @@ jobs:
         with: {distribution: temurin, java-version: "17"}
       - run: echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" >> "$GITHUB_ENV"
       - run: godot/tools/build.sh emulator
-      - name: Start an emulator the size of a Pixel 7a
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          export ANDROID_AVD_HOME=$HOME/.android/avd && mkdir -p "$ANDROID_AVD_HOME"
-          tools=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | tail -1)
-          image="system-images;android-34;google_apis;x86_64"
-          yes | "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
-          echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
-          # (swangle: the plain software renderer has too few shader uniforms for Godot)
-          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swangle -memory 4096 -cores 4 > emulator.log 2>&1 &
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
-            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -50 emulator.log; exit 1; }
-      - uses: actions/download-artifact@v4
-        with: {name: phone-apk-for-checks, path: phone}
-      - run: godot/tools/phone-apk.sh phone/zomsim-debug.apk "$(godot/tools/build.sh version)"
+      - uses: ./.github/actions/emulator
       - run: godot/tools/emulator.sh godot/build/android/zomsim-emulator.apk emulator
-      # (its APK is for arm64 alone, which this emulator translates: slow, but the graphics are Android's)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: emulator, path: emulator}
+
+  # The phone's own APKs, for arm64 alone, which this emulator translates: slow, but the graphics are Android's
+  phone:
+    if: github.event_name == 'pull_request'
+    needs: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/emulator
       - uses: actions/download-artifact@v4
-        with: {name: look-apk-for-checks, path: phone}
+        with: {pattern: "*-apk-for-checks", merge-multiple: true, path: phone}
+      - run: godot/tools/phone-apk.sh phone/zomsim-debug.apk "$(godot/tools/build.sh version)"
       - run: APP=com.zomsim.look godot/tools/phone-apk.sh phone/zomsim-look.apk "$(godot/tools/build.sh version look)"
       - run: APP=com.zomsim.look godot/tools/emulator.sh phone/zomsim-look.apk emulator/look
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: emulator, path: emulator}
+        with: {name: phone, path: emulator}
 
   android:
     runs-on: ubuntu-latest

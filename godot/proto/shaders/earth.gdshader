@@ -50,6 +50,14 @@ void fragment() {
 		float dry = grain(p / 61.0 + 0.3, 9.0) * 0.55 + grain(p / 17.0, 2.0) * 0.45 + (grain(p.yx / 5.0, 9.0) - 0.72) * 0.35;
 		c = mix(c, c * vec3(1.38, 1.14, 0.98), smoothstep(k == 0 ? 0.70 : 0.76, 0.90, dry) * 0.55);
 	}
+	if (refined > 0.5 && k < 6) {
+		// grass is never one lawn: clover, thin places, a path worn by feet
+		float f = 1.0 - far;
+		float clump = grain(p / 11.0 + 0.2, 9.0) * 0.6 + grain(p.yx / 4.3, 2.0) * 0.4;
+		c *= 1.0 + (clump - 0.76) * 0.95 * f;
+		c = mix(c, c * vec3(0.80, 0.95, 0.80), smoothstep(0.78, 0.90, grain(p / 7.0 + 0.7, 9.0)) * 0.6 * f);
+		c = mix(c, vec3(0.42, 0.34, 0.24) * (0.7 + 0.5 * clump), smoothstep(0.845, 0.93, grain(p.yx / 23.0 + 0.1, 9.0) * 0.6 + clump * 0.4) * 0.55 * f);
+	}
 	// broad light and dark over the land
 	c *= 0.90 + 0.28 * (grain(p / 2600.0, 2.0) - 0.45);
 	// beyond the county's line the map goes dark

@@ -435,6 +435,19 @@ impl<'h> View<'h> {
         Ok(out)
     }
 
+    /// Every one of the undead that is no more, and the tick it was put down or fell apart in.
+    pub fn undead_fell(&self) -> Result<Vec<(i64, i64)>> {
+        let mut out = BTreeMap::new();
+        for (k, a, _) in self.whole(0) {
+            for r in self.h.ask(k, |r, _| pack::all_rows(r, true, a))?.unwrap_or_default() {
+                if r.s & state::DEAD != 0 && i64::from(r.t) < self.now {
+                    out.entry(i64::from(r.who)).or_insert(i64::from(r.t));
+                }
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+
     /// The undead that `p` became: (its number, the tick it rose), if they have.
     pub fn undead_of(&self, p: i64) -> Result<Option<(i64, i64)>> {
         for (k, ..) in self.whole(0) {

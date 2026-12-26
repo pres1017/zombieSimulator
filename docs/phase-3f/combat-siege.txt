@@ -1,0 +1,167 @@
+The siege of films 49 and 50 (building 3444, person 4428), shot by shot, against what is on screen.
+
+Each line is the engine's record. "on screen" or "left out" at its end is what the app's own player did with it,
+played at the speed of the film with the building open. Ticks without a line had no fight there.
+At both speeds everything that hit is on screen, and most of what missed is left out.
+
+=== Film 49: 60x, 5 s a tick, ticks 403 to 410 ===
+
+cargo run --release -p sim-host --example fights -- severe 1 411 --house=3444:5 $(seq 403 410)
+
+tick 403	fight 2 of 19	day 2 05:35	Window	b 3444 floor 0	1 people 52 undead	person 4428 at 15929,22044	5 Handgun Shot, 1 Handgun Shot Down
+		round 0: 4428 Shot Handgun at 184: Down	on screen
+		round 0: 4428 Shot Handgun at 137: Nothing	left out
+		round 0: 4428 Shot Handgun at 137: Nothing	left out
+		round 0: 4428 Shot Handgun at 137: Nothing	left out
+		round 0: 4428 Shot Handgun at 137: Nothing	left out
+		round 0: 4428 Shot Handgun at 137: Nothing	left out
+tick 403	fight 9 of 19	day 2 05:35	Close	b 3444 floor 0	3 people 3 undead	person 4428 at 15929,22044	9 Handgun Shot, 2 Handgun Shot Down, 1 Handgun Shot Staggered, 7 Lunge
+		round 0: 4428 Shot Handgun at 135: Nothing	left out
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 0: 135 Lunge Hands at 4428: Nothing	on screen
+		round 0: 155 Lunge Hands at 4429: Nothing	on screen
+		round 0: 159 Lunge Hands at 6934: Nothing	on screen
+		round 1: 4428 Shot Handgun at 159: Down	on screen
+		round 1: 4428 Shot Handgun at 155: Nothing	left out
+		round 1: 4428 Shot Handgun at 135: Nothing	left out
+		round 1: 135 Lunge Hands at 4428: Nothing	left out
+		round 1: 155 Lunge Hands at 4429: Nothing	left out
+		round 2: 4428 Shot Handgun at 135: Nothing	left out
+		round 2: 4428 Shot Handgun at 155: Nothing	left out
+		round 2: 4428 Shot Handgun at 135: Nothing	left out
+		round 2: 135 Lunge Hands at 4428: Nothing	left out
+		round 2: 155 Lunge Hands at 4429: Nothing	left out
+		round 3: 4428 Shot Handgun at 135: Nothing	left out
+		round 3: 4428 Shot Handgun at 135: Down	on screen
+		round 3: 4428 Shot Handgun at 155: Staggered	on screen
+tick 404	fight 6 of 15	day 2 05:40	Close	b 3444 floor 0	3 people 1 undead	person 4428 at 15929,22044	8 Handgun Shot, 2 Handgun Shot Crippled, 2 Handgun Shot Staggered
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 0: 4428 Shot Handgun at 155: Staggered	on screen
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 1: 4428 Shot Handgun at 155: Crippled	on screen
+		round 1: 4428 Shot Handgun at 155: Nothing	left out
+		round 1: 4428 Shot Handgun at 155: Nothing	left out
+		round 2: 4428 Shot Handgun at 155: Nothing	left out
+		round 2: 4428 Shot Handgun at 155: Crippled	on screen
+		round 2: 4428 Shot Handgun at 155: Nothing	left out
+		round 3: 4428 Shot Handgun at 155: Staggered	on screen
+		round 3: 4428 Shot Handgun at 155: Nothing	left out
+		round 3: 4428 Shot Handgun at 155: Nothing	left out
+tick 405	fight 6 of 14	day 2 05:45	Close	b 3444 floor 0	3 people 1 undead	person 4428 at 15929,22044	4 Handgun Shot, 1 Handgun Shot Down, 2 Handgun Shot Staggered
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 0: 4428 Shot Handgun at 155: Staggered	on screen
+		round 1: 4428 Shot Handgun at 155: Nothing	left out
+		round 1: 4428 Shot Handgun at 155: Nothing	left out
+		round 1: 4428 Shot Handgun at 155: Staggered	on screen
+		round 2: 4428 Shot Handgun at 155: Down	on screen
+tick 406	fight 5 of 18	day 2 05:50	Window	b 3444 floor 0	1 people 77 undead	person 4428 at 15929,22044	2 Handgun Shot, 1 Handgun Shot Crippled, 3 Handgun Shot Down
+		round 0: 4428 Shot Handgun at 261: Down	on screen
+		round 0: 4428 Shot Handgun at 225: Crippled	on screen
+		round 0: 4428 Shot Handgun at 225: Down	on screen
+		round 0: 4428 Shot Handgun at 176: Nothing	left out
+		round 0: 4428 Shot Handgun at 176: Nothing	left out
+		round 0: 4428 Shot Handgun at 176: Down	on screen
+tick 409	fight 3 of 16	day 2 06:05	Window	b 3444 floor 0	1 people 104 undead	person 4428 at 15929,22044	5 Handgun Shot, 1 Handgun Shot Down
+		round 0: 4428 Shot Handgun at 105: Nothing	left out
+		round 0: 4428 Shot Handgun at 105: Nothing	left out
+		round 0: 4428 Shot Handgun at 105: Down	on screen
+		round 0: 4428 Shot Handgun at 96: Nothing	left out
+		round 0: 4428 Shot Handgun at 96: Nothing	left out
+		round 0: 4428 Shot Handgun at 96: Nothing	left out
+
+=== Film 50: 300x, 1 s a tick, ticks 403 to 426 ===
+
+cargo run --release -p sim-host --example fights -- severe 1 427 --house=3444:1 $(seq 403 426)
+
+tick 403	fight 2 of 19	day 2 05:35	Window	b 3444 floor 0	1 people 52 undead	person 4428 at 15929,22044	5 Handgun Shot, 1 Handgun Shot Down
+		round 0: 4428 Shot Handgun at 184: Down	on screen
+		round 0: 4428 Shot Handgun at 137: Nothing	left out
+		round 0: 4428 Shot Handgun at 137: Nothing	left out
+		round 0: 4428 Shot Handgun at 137: Nothing	left out
+		round 0: 4428 Shot Handgun at 137: Nothing	left out
+		round 0: 4428 Shot Handgun at 137: Nothing	left out
+tick 403	fight 9 of 19	day 2 05:35	Close	b 3444 floor 0	3 people 3 undead	person 4428 at 15929,22044	9 Handgun Shot, 2 Handgun Shot Down, 1 Handgun Shot Staggered, 7 Lunge
+		round 0: 4428 Shot Handgun at 135: Nothing	left out
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 0: 135 Lunge Hands at 4428: Nothing	on screen
+		round 0: 155 Lunge Hands at 4429: Nothing	on screen
+		round 0: 159 Lunge Hands at 6934: Nothing	on screen
+		round 1: 4428 Shot Handgun at 159: Down	on screen
+		round 1: 4428 Shot Handgun at 155: Nothing	left out
+		round 1: 4428 Shot Handgun at 135: Nothing	left out
+		round 1: 135 Lunge Hands at 4428: Nothing	left out
+		round 1: 155 Lunge Hands at 4429: Nothing	left out
+		round 2: 4428 Shot Handgun at 135: Nothing	left out
+		round 2: 4428 Shot Handgun at 155: Nothing	left out
+		round 2: 4428 Shot Handgun at 135: Nothing	left out
+		round 2: 135 Lunge Hands at 4428: Nothing	left out
+		round 2: 155 Lunge Hands at 4429: Nothing	left out
+		round 3: 4428 Shot Handgun at 135: Nothing	left out
+		round 3: 4428 Shot Handgun at 135: Down	on screen
+		round 3: 4428 Shot Handgun at 155: Staggered	on screen
+tick 404	fight 6 of 15	day 2 05:40	Close	b 3444 floor 0	3 people 1 undead	person 4428 at 15929,22044	8 Handgun Shot, 2 Handgun Shot Crippled, 2 Handgun Shot Staggered
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 0: 4428 Shot Handgun at 155: Staggered	on screen
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 1: 4428 Shot Handgun at 155: Crippled	on screen
+		round 1: 4428 Shot Handgun at 155: Nothing	left out
+		round 1: 4428 Shot Handgun at 155: Nothing	left out
+		round 2: 4428 Shot Handgun at 155: Nothing	left out
+		round 2: 4428 Shot Handgun at 155: Crippled	on screen
+		round 2: 4428 Shot Handgun at 155: Nothing	left out
+		round 3: 4428 Shot Handgun at 155: Staggered	on screen
+		round 3: 4428 Shot Handgun at 155: Nothing	left out
+		round 3: 4428 Shot Handgun at 155: Nothing	left out
+tick 405	fight 6 of 14	day 2 05:45	Close	b 3444 floor 0	3 people 1 undead	person 4428 at 15929,22044	4 Handgun Shot, 1 Handgun Shot Down, 2 Handgun Shot Staggered
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 0: 4428 Shot Handgun at 155: Nothing	left out
+		round 0: 4428 Shot Handgun at 155: Staggered	on screen
+		round 1: 4428 Shot Handgun at 155: Nothing	left out
+		round 1: 4428 Shot Handgun at 155: Nothing	left out
+		round 1: 4428 Shot Handgun at 155: Staggered	on screen
+		round 2: 4428 Shot Handgun at 155: Down	on screen
+tick 406	fight 5 of 18	day 2 05:50	Window	b 3444 floor 0	1 people 77 undead	person 4428 at 15929,22044	2 Handgun Shot, 1 Handgun Shot Crippled, 3 Handgun Shot Down
+		round 0: 4428 Shot Handgun at 261: Down	on screen
+		round 0: 4428 Shot Handgun at 225: Crippled	on screen
+		round 0: 4428 Shot Handgun at 225: Down	on screen
+		round 0: 4428 Shot Handgun at 176: Nothing	left out
+		round 0: 4428 Shot Handgun at 176: Nothing	left out
+		round 0: 4428 Shot Handgun at 176: Down	on screen
+tick 409	fight 3 of 16	day 2 06:05	Window	b 3444 floor 0	1 people 104 undead	person 4428 at 15929,22044	5 Handgun Shot, 1 Handgun Shot Down
+		round 0: 4428 Shot Handgun at 105: Nothing	left out
+		round 0: 4428 Shot Handgun at 105: Nothing	left out
+		round 0: 4428 Shot Handgun at 105: Down	on screen
+		round 0: 4428 Shot Handgun at 96: Nothing	left out
+		round 0: 4428 Shot Handgun at 96: Nothing	left out
+		round 0: 4428 Shot Handgun at 96: Nothing	left out
+tick 412	fight 5 of 21	day 2 06:20	Window	b 3444 floor 0	1 people 121 undead	person 4428 at 15929,22044	5 Handgun Shot, 1 Handgun Shot Down
+		round 0: 4428 Shot Handgun at 175: Down	on screen
+		round 0: 4428 Shot Handgun at 75: Nothing	left out
+		round 0: 4428 Shot Handgun at 75: Nothing	left out
+		round 0: 4428 Shot Handgun at 75: Nothing	left out
+		round 0: 4428 Shot Handgun at 75: Nothing	left out
+		round 0: 4428 Shot Handgun at 75: Nothing	left out
+tick 415	fight 3 of 17	day 2 06:35	Window	b 3444 floor 0	1 people 121 undead	person 4428 at 15929,22044	5 Handgun Shot, 1 Handgun Shot Staggered
+		round 0: 4428 Shot Handgun at 76: Nothing	left out
+		round 0: 4428 Shot Handgun at 76: Nothing	left out
+		round 0: 4428 Shot Handgun at 76: Staggered	on screen
+		round 0: 4428 Shot Handgun at 76: Nothing	left out
+		round 0: 4428 Shot Handgun at 76: Nothing	left out
+		round 0: 4428 Shot Handgun at 76: Nothing	left out
+tick 418	fight 1 of 18	day 2 06:50	Window	b 3444 floor 0	1 people 124 undead	person 4428 at 15929,22044	1 Handgun Shot, 2 Handgun Shot Down, 3 Handgun Shot Staggered
+		round 0: 4428 Shot Handgun at 143: Staggered	on screen
+		round 0: 4428 Shot Handgun at 143: Staggered	on screen
+		round 0: 4428 Shot Handgun at 143: Down	on screen
+		round 0: 4428 Shot Handgun at 188: Staggered	on screen
+		round 0: 4428 Shot Handgun at 188: Nothing	left out
+		round 0: 4428 Shot Handgun at 188: Down	on screen
+tick 421	fight 3 of 20	day 2 07:05	Window	b 3444 floor 0	1 people 124 undead	person 4428 at 15929,22044	2 Handgun Shot, 1 Handgun Shot Down, 3 Handgun Shot Staggered
+		round 0: 4428 Shot Handgun at 242: Staggered	on screen
+		round 0: 4428 Shot Handgun at 242: Nothing	left out
+		round 0: 4428 Shot Handgun at 242: Nothing	left out
+		round 0: 4428 Shot Handgun at 242: Down	on screen
+		round 0: 4428 Shot Handgun at 125: Staggered	on screen
+		round 0: 4428 Shot Handgun at 125: Staggered	on screen

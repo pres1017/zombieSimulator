@@ -1,0 +1,21 @@
+name: Emulator
+description: Starts an Android emulator the size of a Pixel 7a and waits until it is up
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set +o pipefail   # (`yes` ends with a broken pipe once nobody reads it)
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+        sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+        export ANDROID_AVD_HOME=$HOME/.android/avd && mkdir -p "$ANDROID_AVD_HOME"
+        tools=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | tail -1)
+        image="system-images;android-34;google_apis;x86_64"
+        yes | "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+        echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
+        # (swangle: the plain software renderer has too few shader uniforms for Godot)
+        nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
+          -gpu swangle -memory 4096 -cores 4 > emulator.log 2>&1 &
+        echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+        timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
+          'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -50 emulator.log; exit 1; }

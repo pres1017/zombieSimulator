@@ -355,11 +355,16 @@ impl<'a> Worker<'a> {
         };
         store.policy = policy;
         let map = Arc::new(Map::read(run.sim()));
-        let eyes = Eyes::new(&run, &map);
+        let mut eyes = Eyes::new(&run, &map);
         let asker = Asker::new(&store, &run, map.clone()).map_err(|e| e.to_string())?;
+        if let Some(past) = asker.past() {
+            eyes.recall(past, &run).map_err(|e| e.to_string())?;
+        }
         *hold(&shared.map) = Some(map);
         let w = Worker { shared, saved: (run.sim().tick, Instant::now()), store, run, eyes, asker, trial: false };
         w.show();
+        // (what it took to get here is far more than what is kept of it)
+        crate::heap::give_back();
         let mut st = hold(&shared.status);
         (st.phase, st.tick, st.notices, st.start_ms) = (Phase::Paused, w.run.sim().tick, notices, ms(t));
         drop(st);

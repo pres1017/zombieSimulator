@@ -7,7 +7,7 @@ use super::build::opening as op;
 use super::furnish::{Thing, What};
 use super::gait::{dist, P};
 use super::mesh::{dice, hex, mode, pick, plain, shade, surface as sf, Frame, Look, Mesh, Rgb};
-use super::plan::{Plan, Rect, Room, OUT, WALL};
+use super::plan::{Door, Plan, Rect, Room, OUT, WALL};
 
 /// How high walls are left that would hide what is behind them, m.
 pub const LOW: f32 = 1.05;
@@ -89,6 +89,8 @@ struct Maker<'a> {
     /// The height of the floor.
     y: f32,
     salt: u32,
+    /// The refined treatment: the corners darker, and nothing quite in line.
+    refined: bool,
 }
 
 /// Which sides of a building have their backs to a camera turned by `yaw`, front first: they
@@ -101,15 +103,24 @@ pub fn behind(p: &Plan, yaw: f32) -> [bool; 4] {
 }
 
 /// A floor of a building; its middle is the mesh's origin.
-pub fn draw(p: &Plan, floor: usize, st: &State, behind: [bool; 4]) -> Mesh {
+pub fn draw(p: &Plan, floor: usize, st: &State, behind: [bool; 4], refined: bool) -> Mesh {
     let f = Frame { x: 0.0, y: 0.0, angle: p.lot.angle, id: -1.0 };
-    let mut d = Maker { m: Mesh::default(), f, p, st, y: p.level(floor), salt: p.b ^ (floor as u32) << 20 };
+    let mut d = Maker { m: Mesh::default(), f, p, st, y: p.level(floor), salt: p.b ^ (floor as u32) << 20, refined };
     d.floors(floor);
+    let walls = d.m.col.len();
     d.partitions(floor);
     d.outer(floor, behind);
+    if refined {
+        d.footed(walls);
+        d.lying_about(floor);
+    }
     for (k, r) in p.storeys[floor].rooms.iter().enumerate() {
         for (n, t) in r.things.iter().enumerate() {
+            let from = d.m.col.len();
             d.thing(t, (k * 64 + n) as u32);
+            if refined && !t.what.flat() {
+                d.footed(from);
+            }
         }
     }
     d.m
@@ -124,7 +135,11 @@ impl Maker<'_> {
         let s = &self.p.storeys[floor];
         for r in &s.rooms {
             let l = floor_of(self.p.kind, r, self.p.b);
-            self.flat(r.r, 0.0, l);
+            if self.refined {
+                self.worn(r.r, l);
+            } else {
+                self.flat(r.r, 0.0, l);
+            }
             // shade along the walls, and under what stands there
             for t in r.things.iter().filter(|t| !t.what.flat() && t.what != What::Bars && t.what != What::Board) {
                 let g = t.ground().grown(0.10);
@@ -140,6 +155,34 @@ impl Maker<'_> {
                 let (u, v) = (dice(own, 260 + n) - 0.5, dice(own, 270 + n) - 0.5);
                 let g = Rect::about((at.0 + u * 0.9, at.1 + v * 0.9), r * 1.5, r);
                 self.flat(g, 0.012 + 0.001 * n as f32, plain(sf::STUCCO, shade(c, 0.9 + 0.05 * n as f32)));
+            }
+        }
+    }
+
+    /// A floor that is lighter where one walks and dark along its walls, darkest in the corners.
+    fn worn(&mut self, r: Rect, l: Look) {
+        let e = (r.w().min(r.d()) * 0.34).min(1.1);
+        let (a, b) = ([r.a0, r.a0 + e, r.a1 - e, r.a1], [r.b0, r.b0 + e, r.b1 - e, r.b1]);
+        let deep = |i: usize| if i == 0 || i == 3 { 0.66 } else { 1.0 };
+        for i in 0..3 {
+            for j in 0..3 {
+                let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+                self.f.sheet(&mut self.m, c.map(|(i, j)| (a[i], b[j])), self.y, l);
+                let n = self.m.col.len();
+                for (k, (i, j)) in c.into_iter().enumerate() {
+                    let how = deep(i) * deep(j);
+                    self.m.col[n - 4 + k] = [l.col[0] * how, l.col[1] * how, l.col[2] * how, 1.0];
+                }
+            }
+        }
+    }
+
+    /// What was added since `from` stands on the floor: less light comes to its lower parts.
+    fn footed(&mut self, from: usize) {
+        for k in from..self.m.col.len() {
+            let how = 0.68 + 0.32 * ((self.m.pos[k][1] - self.y) / 0.9).clamp(0.0, 1.0);
+            for c in &mut self.m.col[k][..3] {
+                *c *= how;
             }
         }
     }
@@ -174,7 +217,9 @@ impl Maker<'_> {
             let i_right = if upright { ri.0 > rj.0 } else { ri.1 < rj.1 };
             let (right, left) = if i_right { (paint[i], paint[j]) } else { (paint[j], paint[i]) };
             let mut at = 0.0;
-            for d in s.doors.iter().filter(|d| (d.from, d.to) == (i, j)) {
+            // (within a room there are many such walls)
+            let on_it = |d: &Door| i != j || dist(p, d.at) + dist(d.at, q) < l + 0.01;
+            for d in s.doors.iter().filter(|d| (d.from, d.to) == (i, j) && on_it(d)) {
                 let t = dist(p, d.at);
                 self.slab(on(at), on(t - d.wide / 2.0), 0.0, LOW, right, left);
                 at = t + d.wide / 2.0;
@@ -405,11 +450,92 @@ impl Maker<'_> {
         }
     }
 
+    /// What nobody put away: shoes, a book, a toy, a towel, papers.
+    fn lying_about(&mut self, floor: usize) {
+        let home = matches!(self.p.kind, 0..=3 | 20);
+        for (k, r) in self.p.storeys[floor].rooms.iter().enumerate() {
+            let n = ((r.r.w() * r.r.d() / if home { 7.0 } else { 16.0 }) as u32).min(7);
+            for j in 0..n {
+                let own = self.salt ^ ((k as u32) << 8 | j).wrapping_mul(7_919);
+                if dice(own, 630) < 0.35 {
+                    continue;
+                }
+                let u = |s: u32| dice(own, s);
+                let at = (r.r.a0 + 0.35 + (r.r.w() - 0.7) * u(631), r.r.b0 + 0.35 + (r.r.d() - 0.7) * u(632));
+                let g = Rect::about(at, 0.5, 0.5);
+                if r.things.iter().any(|t| !t.what.flat() && t.ground().meets(&g)) {
+                    continue;
+                }
+                let g = self.f.within(at.0, at.1, std::f32::consts::TAU * u(633));
+                let y = self.y + 0.026;
+                let m = &mut self.m;
+                match u(634) {
+                    q if q < 0.30 && home => {
+                        let c = plain(
+                            sf::PLAIN,
+                            pick(&[[0.26, 0.22, 0.20], [0.48, 0.38, 0.30], [0.60, 0.58, 0.54]], own, 635),
+                        );
+                        for (x, t) in [(-0.09, 0.1), (0.11, -0.5 * u(636))] {
+                            g.within(x, 0.0, t).block(m, (0.0, 0.0), (0.10, 0.27), y, y + 0.08, c);
+                        }
+                    }
+                    q if q < 0.55 => {
+                        for i in 0..3u32 {
+                            let (x, t) = (0.34 * (dice(own + i, 637) - 0.5), 3.0 * dice(own + i, 638));
+                            let c = pick(&[[0.82, 0.80, 0.74], [0.74, 0.72, 0.68], [0.70, 0.62, 0.48]], own + i, 639);
+                            g.within(x, 0.3 * (dice(own + i, 640) - 0.5), t).flat(
+                                m,
+                                (-0.11, -0.15),
+                                (0.11, 0.15),
+                                y + 0.002 * i as f32,
+                                plain(sf::PLAIN, c),
+                            );
+                        }
+                    }
+                    q if q < 0.78 && home => {
+                        let c = hex(pick(&[0x8a94a0, 0xa89880, 0x7c6458, 0x9aa08c], own, 641));
+                        g.block(m, (0.0, 0.0), (0.46, 0.30), y, y + 0.07, plain(sf::CLOTH, c));
+                        g.within(0.12, 0.13, 0.6).block(
+                            m,
+                            (0.0, 0.0),
+                            (0.30, 0.22),
+                            y,
+                            y + 0.11,
+                            plain(sf::CLOTH, shade(c, 0.88)),
+                        );
+                    }
+                    _ => {
+                        let c = hex(pick(&[0x8c4a3c, 0x4c6478, 0x6c7450, 0x9a8450], own, 642));
+                        g.block(m, (0.0, 0.0), (0.18, 0.25), y, y + 0.05, plain(sf::PLAIN, c));
+                    }
+                }
+            }
+        }
+    }
+
     fn thing(&mut self, t: &Thing, n: u32) {
         use What::*;
-        let g = self.f.within(t.at.0, t.at.1, t.turn());
-        let y = self.y;
         let own = self.salt ^ n.wrapping_mul(2_654_435);
+        let (mut turn, mut at) = (t.turn(), t.at);
+        if self.refined {
+            // moved in with, sat on and pushed back again: nothing stands to the ruler
+            let loose = match t.what {
+                Armchair | Plant => 0.45,
+                LowTable | Dining | Crates | Pupil | Rug => 0.20,
+                Sofa | Desk | Cot | Nightstand | WardBed | Tv => 0.09,
+                Bed | Dresser | Seats | Till => 0.04,
+                _ => 0.0,
+            };
+            // (never so far that a corner goes through a wall behind it)
+            let most = (0.16 / t.wide.max(t.deep)).max(if loose > 0.15 { 0.10 } else { 0.0 });
+            let by = ((dice(own, 620) - 0.5) * 2.0 * loose).clamp(-most * 1.6, most * 1.6);
+            turn += by;
+            if loose > 0.0 {
+                at = t.at(0.10 * (dice(own, 621) - 0.5), t.deep / 2.0 + by.abs() * t.wide * 0.4);
+            }
+        }
+        let g = self.f.within(at.0, at.1, turn);
+        let y = self.y;
         let (w, d) = (t.wide, t.deep);
         // (its back is at +d/2)
         let b = |m: &mut Mesh, at: P, size: P, h0: f32, h1: f32, l: Look| g.block(m, at, size, y + h0, y + h1, l);
@@ -559,9 +685,17 @@ impl Maker<'_> {
                 b(m, (0.0, 0.0), (w, 0.9), 0.68, 0.76, wood);
                 b(m, (0.0, 0.0), (w * 0.7, 0.5), 0.0, 0.68, Look { col: shade(wood.col, 0.5), ..wood });
                 for x in [-w * 0.25, w * 0.25] {
-                    for s in [-1.0, 1.0] {
-                        b(m, (x, s * 0.72), (0.42, 0.42), 0.06, 0.46, wood);
-                        b(m, (x, s * 0.92), (0.42, 0.06), 0.46, 0.95, wood);
+                    for s in [-1.0f32, 1.0] {
+                        // (each as somebody got up from it)
+                        let own = own ^ ((x * 8.0) as i32 as u32) ^ if s > 0.0 { 512 } else { 0 };
+                        let (out, skew) = if self.refined {
+                            (0.16 * dice(own, 622), 0.7 * (dice(own, 623) - 0.5))
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        let g = g.within(x, s * (0.72 + out), skew);
+                        g.block(m, (0.0, 0.0), (0.42, 0.42), y + 0.06, y + 0.46, wood);
+                        g.block(m, (0.0, s * 0.20), (0.42, 0.06), y + 0.46, y + 0.95, wood);
                     }
                     b(m, (x, 0.18), (0.22, 0.22), 0.76, 0.78, white);
                 }
@@ -728,6 +862,28 @@ impl Maker<'_> {
                 b(m, (0.0, 0.0), (0.34, 0.34), 0.0, 0.34, plain(sf::PLAIN, hex(0xa45c3c)));
                 b(m, (0.0, 0.0), (0.42, 0.42), 0.34, 0.75, plain(sf::GRASS, hex(0x5c8a48)));
                 b(m, (0.05, 0.03), (0.28, 0.28), 0.75, 1.05, plain(sf::GRASS, hex(0x6c9a54)));
+            }
+            Court => {
+                let line = plain(sf::PLAIN, [0.93, 0.92, 0.88]);
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.012, plain(sf::FLOORBOARDS, hex(0xc08a50)));
+                let k = w / 28.0;
+                let e = 0.07;
+                let mut stripe = |at: P, s: P| b(m, at, s, 0.0, 0.02, line);
+                for s in [-1.0, 1.0] {
+                    stripe((0.0, s * (d / 2.0 - e)), (w, e * 2.0));
+                    stripe((s * (w / 2.0 - e), 0.0), (e * 2.0, d));
+                    // the key before each basket
+                    stripe((s * (w / 2.0 - 5.8 * k), 0.0), (e * 2.0, 4.9 * k));
+                    for t in [-1.0, 1.0] {
+                        stripe((s * (w / 2.0 - 2.9 * k), t * 2.45 * k), (5.8 * k, e * 2.0));
+                    }
+                }
+                stripe((0.0, 0.0), (e * 2.0, d));
+                for s in [-1.0, 1.0] {
+                    b(m, (s * (w / 2.0 + 0.25), 0.0), (0.14, 0.14), 0.0, 2.6, metal);
+                    b(m, (s * (w / 2.0 - 0.1), 0.0), (0.06, 1.8), 2.2, 3.1, line);
+                    b(m, (s * (w / 2.0 - 0.45), 0.0), (0.45, 0.45), 2.3, 2.35, plain(sf::PLAIN, hex(0xd05a24)));
+                }
             }
             Rug => {
                 let c = hex(pick(&[0x9a4a3c, 0x54708c, 0x8a7a4c, 0x6c5a70], own, 617));

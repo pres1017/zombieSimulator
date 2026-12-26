@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sim_core::history::record::{house, state};
+use sim_host::map::Map;
 use sim_host::proto::chunk::{make, Grain, Key, WIDTH};
 use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live};
@@ -28,14 +29,20 @@ fn a_square_is_the_same_whenever_it_is_made() {
     let d = Dir::new("squares");
     let h = begin(&d, "run");
     let map = h.map().unwrap();
-    let (land, again) = (Land::new(&map), Land::new(&map));
+    // (as it is, and in the refined look)
+    for refined in [false, true] {
+        squares(&map, &Land::of(&map, refined), &Land::of(&map, refined));
+    }
+}
+
+fn squares(map: &Map, land: &Land, again: &Land) {
     assert_eq!(land.cover, again.cover);
     let (mut faces, mut lamps, mut houses) = (0, 0, 0);
     for t in &map.towns {
         for grain in [Grain::Far, Grain::Near] {
             let k = Key { i: (t.x / grain.size()) as i32, j: (t.y / grain.size()) as i32, grain };
-            let (a, b) = (make(&map, &land, &map.floors, k), make(&map, &again, &map.floors, k));
-            for (m, n) in [(&a.ground, &b.ground), (&a.solid, &b.solid)] {
+            let (a, b) = (make(map, land, &map.floors, k), make(map, again, &map.floors, k));
+            for (m, n) in [(&a.ground, &b.ground), (&a.solid, &b.solid), (&a.dark, &b.dark)] {
                 whole(m, "a square");
                 assert_eq!((&m.pos, &m.col, &m.what, &m.idx), (&n.pos, &n.col, &n.what, &n.idx));
             }
@@ -55,12 +62,18 @@ fn a_square_is_the_same_whenever_it_is_made() {
 
 #[test]
 fn watching_from_the_street_changes_nothing_and_shows_who_is_there() {
-    let d = Dir::new("street");
+    for refined in [false, true] {
+        watched(refined);
+    }
+}
+
+fn watched(refined: bool) {
+    let d = Dir::new(if refined { "street-refined" } else { "street" });
     let alone = digest(&mut begin(&d, "unseen"));
 
     let mut h = begin(&d, "seen");
     let map = h.map().unwrap();
-    let mut live = Live::new(map.clone(), Arc::new(Land::new(&map)));
+    let mut live = Live::new(map.clone(), Arc::new(Land::of(&map, refined)));
     let (mut frame, mut people, mut undead, mut touched) = (0usize, 0, 0, 0);
     h.play(60.0);
     while h.status().tick < TICKS - 5 {
@@ -104,29 +117,32 @@ fn watching_from_the_street_changes_nothing_and_shows_who_is_there() {
 fn no_building_stands_in_another_or_in_a_road() {
     let d = Dir::new("lots");
     let map = begin_in(&d, "run", "configs/navarro_east.yaml").map().unwrap();
-    let land = Land::new(&map);
-    // (docks reach into the lake)
-    let stands = |k: usize| map.houses[k].kind != 24;
-    for (k, l) in land.lots.iter().enumerate().filter(|(k, _)| stands(*k)) {
-        assert!(l.w >= 3.0 && l.d >= 3.0, "building {k} is {} by {} m", l.w, l.d);
-        for (j, o) in land.lots.iter().enumerate().skip(k + 1).filter(|(j, _)| stands(*j)) {
-            // told by their corners alone: none lies in the other
-            let into = |a: &sim_host::proto::land::Lot, b: &sim_host::proto::land::Lot| {
-                a.corners(-0.05).iter().any(|c| b.holds(c.0, c.1, -0.05))
-            };
-            assert!(!into(l, o) && !into(o, l), "buildings {k} and {j}");
-        }
-        // (a road's end is round, and a corner may touch that)
-        for c in l.corners(0.0) {
-            for (r, kind) in map.roads.iter().filter(|r| r.1 < 4) {
-                let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
-                let t = (((c.0 - r[0]) * dx + (c.1 - r[1]) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
-                let far = (r[0] + dx * t - c.0).hypot(r[1] + dy * t - c.1);
-                assert!(
-                    far >= WIDTH[usize::from(*kind)] / 2.0 - 0.5,
-                    "building {k} reaches {far} m from the middle of a road {r:?} {kind}: {l:?} {:?}",
-                    map.houses[k]
-                );
+    // (as it is, and in the refined look)
+    for refined in [false, true] {
+        let land = Land::of(&map, refined);
+        // (docks reach into the lake)
+        let stands = |k: usize| map.houses[k].kind != 24;
+        for (k, l) in land.lots.iter().enumerate().filter(|(k, _)| stands(*k)) {
+            assert!(l.w >= 3.0 && l.d >= 3.0, "building {k} is {} by {} m", l.w, l.d);
+            for (j, o) in land.lots.iter().enumerate().skip(k + 1).filter(|(j, _)| stands(*j)) {
+                // told by their corners alone: none lies in the other
+                let into = |a: &sim_host::proto::land::Lot, b: &sim_host::proto::land::Lot| {
+                    a.corners(-0.05).iter().any(|c| b.holds(c.0, c.1, -0.05))
+                };
+                assert!(!into(l, o) && !into(o, l), "buildings {k} and {j}");
+            }
+            // (a road's end is round, and a corner may touch that)
+            for c in l.corners(0.0) {
+                for (r, kind) in map.roads.iter().filter(|r| r.1 < 4) {
+                    let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
+                    let t = (((c.0 - r[0]) * dx + (c.1 - r[1]) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+                    let far = (r[0] + dx * t - c.0).hypot(r[1] + dy * t - c.1);
+                    assert!(
+                        far >= WIDTH[usize::from(*kind)] / 2.0 - 0.5,
+                        "building {k} reaches {far} m from the middle of a road {r:?} {kind}: {l:?} {:?}",
+                        map.houses[k]
+                    );
+                }
             }
         }
     }
@@ -138,57 +154,61 @@ fn no_building_stands_in_another_or_in_a_road() {
 fn what_is_paved_and_parked_keeps_clear_of_roads_walls_and_cars() {
     let d = Dir::new("paved");
     let mut h = begin_in(&d, "run", "configs/navarro_east.yaml");
+    let snaps = ticks(&mut h, 1, 40);
     let map = h.map().unwrap();
-    let land = Arc::new(Land::new(&map));
-    let into_road = |c: (f32, f32)| {
-        let far = |&k: &u32| {
-            let (r, kind) = &map.roads[k as usize];
-            let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
-            let t = (((c.0 - r[0]) * dx + (c.1 - r[1]) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
-            WIDTH[usize::from((*kind).min(4))] / 2.0 - (r[0] + dx * t - c.0).hypot(r[1] + dy * t - c.1)
+    // (as it is, and in the refined look)
+    for refined in [false, true] {
+        let land = Arc::new(Land::of(&map, refined));
+        let into_road = |c: (f32, f32)| {
+            let far = |&k: &u32| {
+                let (r, kind) = &map.roads[k as usize];
+                let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
+                let t = (((c.0 - r[0]) * dx + (c.1 - r[1]) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+                WIDTH[usize::from((*kind).min(4))] / 2.0 - (r[0] + dx * t - c.0).hypot(r[1] + dy * t - c.1)
+            };
+            land.roads_by(c.0, c.1, 14.0).iter().map(far).fold(f32::MIN, f32::max)
         };
-        land.roads_by(c.0, c.1, 14.0).iter().map(far).fold(f32::MIN, f32::max)
-    };
-    let (mut stalls, mut drives) = (0, 0);
-    for k in 0..map.houses.len() as u32 {
-        let (g, lot) = (land.grounds(&map, k), land.lots[k as usize]);
-        stalls += g.stalls.len();
-        drives += usize::from(g.strips.iter().any(|s| s.paving == Paving::Drive));
-        for s in &g.strips {
-            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let end = s.end.0 + (s.end.1 - s.end.0) * t;
-                for v in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                    let at = lot.outward((s.x.0 + (s.x.1 - s.x.0) * t, s.y0 + (end - s.y0) * v));
-                    // (a drive or a way in ends under the pavement's edge, which lies over it)
-                    assert!(into_road(at) < 1.5, "{:?} of {k} {} m into a road", s.paving, into_road(at));
-                    let within = land.house_at(at.0, at.1, -0.3).filter(|&j| j != k);
-                    assert!(within.is_none(), "{:?} of {k} runs under {within:?}", s.paving);
+        let (mut stalls, mut drives) = (0, 0);
+        for k in 0..map.houses.len() as u32 {
+            let (g, lot) = (land.grounds(&map, k), land.lots[k as usize]);
+            stalls += g.stalls.len();
+            drives += usize::from(g.strips.iter().any(|s| s.paving == Paving::Drive));
+            for s in &g.strips {
+                for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    let end = s.end.0 + (s.end.1 - s.end.0) * t;
+                    for v in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                        let at = lot.outward((s.x.0 + (s.x.1 - s.x.0) * t, s.y0 + (end - s.y0) * v));
+                        // (a drive or a way in ends under the pavement's edge, which lies over it)
+                        assert!(into_road(at) < 1.5, "{:?} of {k} {} m into a road", s.paving, into_road(at));
+                        let within = land.house_at(at.0, at.1, -0.3).filter(|&j| j != k);
+                        assert!(within.is_none(), "{:?} of {k} runs under {within:?}", s.paving);
+                    }
+                }
+            }
+            for s in &g.stalls {
+                for (u, v) in [(-1.1, -2.8), (1.1, -2.8), (1.1, 2.8), (-1.1, 2.8), (0.0, 0.0)] {
+                    let p = (s.at.0 + u, s.at.1 + v);
+                    assert!(g.strips.iter().any(|_| g.holds(p, 0.15)), "a place of {k} lies beside the paving");
+                    let at = lot.outward(p);
+                    assert!(into_road(at) < -0.8 && land.house_at(at.0, at.1, 0.0).is_none(), "a place of {k}");
                 }
             }
         }
-        for s in &g.stalls {
-            for (u, v) in [(-1.1, -2.8), (1.1, -2.8), (1.1, 2.8), (-1.1, 2.8), (0.0, 0.0)] {
-                let p = (s.at.0 + u, s.at.1 + v);
-                assert!(g.strips.iter().any(|_| g.holds(p, 0.15)), "a place of {k} lies beside the paving");
-                let at = lot.outward(p);
-                assert!(into_road(at) < -0.8 && land.house_at(at.0, at.1, 0.0).is_none(), "a place of {k}");
-            }
+        assert!(stalls > 1000 && drives > 1000, "{stalls} places, {drives} drives");
+        let mut live = Live::new(map.clone(), land.clone());
+        for s in snaps.iter().cloned() {
+            live.take(s);
         }
+        let cars = live.vehicles();
+        let (mut close, mut tight) = (0, 0);
+        for (k, (a, road)) in cars.iter().enumerate() {
+            let hit = cars[k + 1..].iter().any(|(b, _)| sim_host::proto::land::deep(a, b).is_some_and(|d| d.0 > 0.05));
+            close += usize::from(hit);
+            tight += usize::from(!road && a.corners(-0.1).iter().any(|c| land.house_at(c.0, c.1, 0.0).is_some()));
+        }
+        println!("{stalls} places, {drives} drives; {} cars, {close} in each other, {tight} in walls", cars.len());
+        assert!(close * 200 <= cars.len() && tight == 0, "{close} of {} in each other, {tight} in walls", cars.len());
     }
-    assert!(stalls > 1000 && drives > 1000, "{stalls} places, {drives} drives");
-    let mut live = Live::new(map.clone(), land.clone());
-    for s in ticks(&mut h, 1, 40) {
-        live.take(s);
-    }
-    let cars = live.vehicles();
-    let (mut close, mut tight) = (0, 0);
-    for (k, (a, road)) in cars.iter().enumerate() {
-        let hit = cars[k + 1..].iter().any(|(b, _)| sim_host::proto::land::deep(a, b).is_some_and(|d| d.0 > 0.05));
-        close += usize::from(hit);
-        tight += usize::from(!road && a.corners(-0.1).iter().any(|c| land.house_at(c.0, c.1, 0.0).is_some()));
-    }
-    println!("{stalls} places, {drives} drives; {} cars, {close} in each other, {tight} in walls", cars.len());
-    assert!(close * 200 <= cars.len() && tight == 0, "{close} of {} in each other, {tight} in walls", cars.len());
 }
 
 /// Whoever is in view goes all of their way in sight, at every speed the run may have: through no
@@ -198,62 +218,68 @@ fn nobody_darts_about_vanishes_or_goes_through_walls() {
     let d = Dir::new("gait");
     let mut h = begin(&d, "run");
     let map = h.map().unwrap();
-    let land = Arc::new(Land::new(&map));
     let snaps = ticks(&mut h, 100, TICKS);
-    let t = &map.towns[0];
-    let dt = 1.0 / 30.0;
-    for lasts in [75.0, 25.0, 5.0, 1.0, 1.0 / 6.0, 0.03] {
-        let mut live = Live::new(map.clone(), land.clone());
-        let (mut next, mut shown, mut walked) = (0, 0, 0);
-        let mut last: Vec<(Kind, u32, (f32, f32))> = vec![];
-        for f in 0..2400 {
-            let time = f as f32 * dt;
-            while next < snaps.len() && time >= next as f32 * lasts {
-                live.take(snaps[next].clone());
-                next += 1;
-            }
-            // (all of the town, looked at as from the street)
-            let e = Eye {
-                x0: t.x - 400.0,
-                y0: t.y - 400.0,
-                x1: t.x + 400.0,
-                y1: t.y + 400.0,
-                lasts,
-                ..eye(0.0, 0.0, 20.0, time)
-            };
-            live.frame(e);
-            let now: Vec<_> = live.seen().filter(|s| s.0 != Kind::Car).collect();
-            for &(kind, id, at) in &now {
-                shown += 1;
-                assert!(
-                    land.house_at(at.0, at.1, -0.1).is_none(),
-                    "{kind:?} {id} is in a wall at {at:?}, {lasts} s a tick"
-                );
-                let Some(was) = last.iter().find(|l| (l.0, l.1) == (kind, id)) else { continue };
-                let v = (was.2 .0 - at.0).hypot(was.2 .1 - at.1) / dt;
-                walked += usize::from(v > 0.1);
-                // (as far as anyone goes in a tick, in the time that it is shown; when ticks are quicker
-                // than anyone can be shown to walk, several at once: 2100 m as the crow flies, more by road)
-                let far = if lasts > 0.8 { 1500.0 } else { 3150.0 };
-                let most = 12.0 + far / f32::max(lasts, 0.5);
-                assert!(v < most, "{kind:?} {id} at {v} m/s, {lasts} s a tick, {was:?} {at:?} {time}");
-            }
-            // in the open, nobody is gone from one frame to the next while the run has them out there
-            for &(kind, id, at) in &last {
-                let inner = (at.0 - t.x).abs().max((at.1 - t.y).abs()) < 350.0;
-                if !inner || now.iter().any(|n| (n.0, n.1) == (kind, id)) {
-                    continue;
+    // (as it is, and in the refined look)
+    for refined in [false, true] {
+        let land = Arc::new(Land::of(&map, refined));
+        let t = &map.towns[0];
+        let dt = 1.0 / 30.0;
+        for lasts in [75.0, 25.0, 5.0, 1.0, 1.0 / 6.0, 0.03] {
+            let mut live = Live::new(map.clone(), land.clone());
+            let (mut next, mut shown, mut walked) = (0, 0, 0);
+            let mut last: Vec<(Kind, u32, (f32, f32))> = vec![];
+            for f in 0..2400 {
+                let time = f as f32 * dt;
+                while next < snaps.len() && time >= next as f32 * lasts {
+                    live.take(snaps[next].clone());
+                    next += 1;
                 }
-                let out = |s: &sim_host::Snap| {
-                    let f = if kind == Kind::Person { &s.people } else { &s.undead };
-                    f.at.get(id as usize) == Some(&-1) && f.s[id as usize] & (state::DEAD | state::GONE) == 0
+                // (all of the town, looked at as from the street)
+                let e = Eye {
+                    x0: t.x - 400.0,
+                    y0: t.y - 400.0,
+                    x1: t.x + 400.0,
+                    y1: t.y + 400.0,
+                    lasts,
+                    ..eye(0.0, 0.0, 20.0, time)
                 };
-                let recent = &snaps[next.saturating_sub(1 + (3.0 / lasts) as usize)..next];
-                assert!(!recent.iter().all(|s| out(s)), "{kind:?} {id} vanishes at {at:?}, {lasts} s a tick, {time}");
+                live.frame(e);
+                let now: Vec<_> = live.seen().filter(|s| s.0 != Kind::Car).collect();
+                for &(kind, id, at) in &now {
+                    shown += 1;
+                    assert!(
+                        land.house_at(at.0, at.1, -0.1).is_none(),
+                        "{kind:?} {id} is in a wall at {at:?}, {lasts} s a tick"
+                    );
+                    let Some(was) = last.iter().find(|l| (l.0, l.1) == (kind, id)) else { continue };
+                    let v = (was.2 .0 - at.0).hypot(was.2 .1 - at.1) / dt;
+                    walked += usize::from(v > 0.1);
+                    // (as far as anyone goes in a tick, in the time that it is shown; when ticks are quicker
+                    // than anyone can be shown to walk, several at once: 2100 m as the crow flies, more by road)
+                    let far = if lasts > 0.8 { 1500.0 } else { 3150.0 };
+                    let most = 12.0 + far / f32::max(lasts, 0.5);
+                    assert!(v < most, "{kind:?} {id} at {v} m/s, {lasts} s a tick, {was:?} {at:?} {time}");
+                }
+                // in the open, nobody is gone from one frame to the next while the run has them out there
+                for &(kind, id, at) in &last {
+                    let inner = (at.0 - t.x).abs().max((at.1 - t.y).abs()) < 350.0;
+                    if !inner || now.iter().any(|n| (n.0, n.1) == (kind, id)) {
+                        continue;
+                    }
+                    let out = |s: &sim_host::Snap| {
+                        let f = if kind == Kind::Person { &s.people } else { &s.undead };
+                        f.at.get(id as usize) == Some(&-1) && f.s[id as usize] & (state::DEAD | state::GONE) == 0
+                    };
+                    let recent = &snaps[next.saturating_sub(1 + (3.0 / lasts) as usize)..next];
+                    assert!(
+                        !recent.iter().all(|s| out(s)),
+                        "{kind:?} {id} vanishes at {at:?}, {lasts} s a tick, {time}"
+                    );
+                }
+                last = now;
             }
-            last = now;
+            assert!(shown > 0 && walked > 0, "{lasts}: {shown} {walked}");
         }
-        assert!(shown > 0 && walked > 0, "{lasts}: {shown} {walked}");
     }
 }
 
@@ -349,4 +375,128 @@ fn boards_go_up_no_faster_than_people_work() {
     }
     println!("{done} times");
     assert!(done > 0);
+}
+
+/// The looks stand on two lands. Whoever switches in the middle of a stride sees everybody as far along
+/// as they were, the chosen one still chosen, and the marks of the tick when they would have come.
+#[test]
+fn another_look_goes_on_in_the_middle_of_a_stride() {
+    let d = Dir::new("switch");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let lands = [false, true].map(|refined| Arc::new(Land::of(&map, refined)));
+    let new = |refined: usize| Live::new(map.clone(), lands[refined].clone());
+    let stand = |l: &Live| l.vehicles().iter().map(|v| (v.0.x, v.0.y, v.0.angle)).collect::<Vec<_>>();
+    let lasts = 25.0; // (12 times as fast as life)
+    let snaps = ticks(&mut h, 60, TICKS);
+    let (mut strides, mut early, mut indoors) = (0, 0, 0);
+    for w in snaps.windows(2) {
+        let (a, b) = (&w[0].people, &w[1].people);
+        // somebody who walks out of doors, seen as they go; and somebody who walks in a building
+        let gone = state::DEAD | state::GONE;
+        let there = |k: usize| (a.s[k] | b.s[k]) & gone == 0;
+        let far = |k: usize| (a.x[k] - b.x[k]).hypot(a.y[k] - b.y[k]);
+        let out =
+            (0..a.x.len()).find(|&k| there(k) && b.at[k] == -1 && a.at[k] >= -1 && (30.0..250.0).contains(&far(k)));
+        let within = (0..a.x.len()).find(|&k| {
+            there(k) && a.at[k] >= 0 && a.at[k] == b.at[k] && a.room[k] != b.room[k] && a.floor[k] == b.floor[k]
+        });
+        for (k, open) in
+            out.map(|k| (k, None)).into_iter().chain(within.map(|k| (k, Some((b.at[k] as u32, b.floor[k])))))
+        {
+            let at = ((a.x[k] + b.x[k]) / 2.0, (a.y[k] + b.y[k]) / 2.0);
+            let e = |t: f32| Eye { lasts, ppm: 10.0, ..eye(at.0, at.1, 4.0, t) };
+            let mut live = new(0);
+            live.chosen = Some((Kind::Person, k as i64));
+            live.inside.open(&map, &lands[0], open);
+            let mut time = 0.0;
+            for s in w {
+                live.take(s.clone());
+                for _ in 0..if s.tick == w[0].tick { 30 } else { 180 } {
+                    time += 1.0 / 30.0;
+                    live.frame(e(time));
+                }
+            }
+            let trip = |l: &Live| match open {
+                None => l.trip(Kind::Person, k as u32),
+                Some(_) => l
+                    .inside
+                    .guests
+                    .iter()
+                    .find(|g| g.m.id == k as u32 && g.kind == Kind::Person)?
+                    .m
+                    .trip
+                    .as_ref()
+                    .map(|t| (t.t0, t.t1)),
+            };
+            let (Some(was), marks) = (trip(&live), live.shown_marks()) else { continue };
+            if was.0 > time || was.1 < time + 0.5 {
+                continue;
+            }
+            // to the refined look and back, standing still all the while
+            let (from, cars) = (live.place(Kind::Person, k as i64), stand(&live));
+            let everybody = live.seen_at();
+            for refined in [1, 0, 1, 0] {
+                let mut other = new(refined);
+                other.go_on(live.between());
+                other.inside.open(&map, &lands[refined], open);
+                other.frame(e(time));
+                // whoever is on their way is where they were, and back in the first look all of them are
+                let near = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).hypot(p.1 - q.1);
+                let here = other.place(Kind::Person, k as i64).unwrap().0;
+                if open.is_none() {
+                    let off = near(here, from.unwrap().0);
+                    assert!(off < 1e-3, "{k} went {off} m in the other look");
+                }
+                if refined == 0 {
+                    for (who, at) in other.seen_at() {
+                        assert!(everybody.get(&who).is_some_and(|q| near(at, *q) < 1e-3), "{who:?} is at {at:?}");
+                    }
+                    assert_eq!(other.seen_at().len(), everybody.len());
+                }
+                let now = trip(&other);
+                assert!(
+                    now.is_some_and(|n| n.0 <= time && n.1 > time),
+                    "{k} in {open:?}, at {time}: {was:?}, now {now:?}"
+                );
+                assert_eq!(other.chosen, live.chosen);
+                assert_eq!(other.shown_marks(), marks, "tick {}", w[1].tick);
+                live = other;
+            }
+            assert_eq!(stand(&live), cars, "every car where it stood");
+            early += usize::from(marks < w[1].marks.len());
+            if open.is_some() {
+                indoors += 1;
+                continue;
+            }
+            // and then they go on, in the other look as in this one, as fast as before
+            let trip = live.trip(Kind::Person, k as u32).unwrap();
+            let mut steps: Vec<f32> = vec![];
+            for refined in [0, 1] {
+                if refined == 1 {
+                    let mut other = new(1);
+                    other.go_on(live.between());
+                    live = other;
+                    live.frame(e(time));
+                }
+                let mut at = live.place(Kind::Person, k as i64).unwrap().0;
+                let mut gone = 0.0;
+                for _ in 0..7 {
+                    time += 1.0 / 30.0;
+                    live.frame(e(time));
+                    let now = live.place(Kind::Person, k as i64).unwrap().0;
+                    let step = (now.0 - at.0).hypot(now.1 - at.1);
+                    steps.push(step);
+                    (at, gone) = (now, gone + step);
+                }
+                assert!(gone > 0.05 || trip.0 > time - 0.3, "{k} stands, {gone} m");
+            }
+            // (some go a long way round by road: each has their own speed, and no step is a leap)
+            let mut order = steps.clone();
+            order.sort_by(f32::total_cmp);
+            assert!(order[13] < 2.0 * order[7] + 0.3, "{k} leaps: {steps:?}");
+            strides += 1;
+        }
+    }
+    assert!(strides > 5 && indoors > 0 && early > 0, "{strides} strides, {indoors} indoors, {early} before the marks");
 }

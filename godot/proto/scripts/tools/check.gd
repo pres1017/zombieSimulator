@@ -44,6 +44,8 @@ func _by_touch() -> void:
 	hold("and open nothing", not main.hud.card.visible)
 	await _followed()
 	await _indoors()
+	await _looks()
+	await _mid_stride()
 
 
 ## Whoever is out on foot can be touched, and followed: they stay where the eye is.
@@ -88,8 +90,9 @@ func _followed() -> void:
 	await frames(20)
 	var at_rest := [main._told, main._share, main.sim.stage_place(0, found)]
 	await frames(20)
+	var still := [main._told, main._share, main.sim.stage_place(0, found)]
 	hold("stopped in the middle of a step, it stays there", main.sim.tick() - tick <= 1 and main._share < 1.0
-			and at_rest == [main._told, main._share, main.sim.stage_place(0, found)], at_rest)
+			and at_rest == still, [at_rest, still, main.sim.tick() - tick])
 	hold("with what is still to come held back", main._news.all(func(n: Dictionary) -> bool: return n.seen > main.seen_tick()))
 	main.set_playing(true)
 	await until(func() -> bool: return main._share >= 1.0 or main.sim.tick() > tick + 1, 10.0)
@@ -119,7 +122,7 @@ func _indoors() -> void:
 	main.hud.back()
 	var tick := main.sim.tick()
 	var names := main.sim.stage_scenes()
-	hold("seven staged scenes", names.size() == 7, names.size())
+	hold("seven staged scenes and one street twice", names.size() == 7 + main.sim.stage_streets(), names.size())
 	var played := 0
 	for k in names.size():
 		m.play_scene(k)
@@ -133,16 +136,170 @@ func _indoors() -> void:
 	m.end_scene()
 	# again from a scene that stands open, on the same floor: its people are in there again
 	m.play_scene(0)
+	await frames(8)
 	await until(func() -> bool: return not t.is_opening() and t.counts[0] > 0, 10.0)
 	var inside: int = t.counts[0]
 	m.play_scene(0)
 	await frames(8)
 	hold("played again, its people are there again", inside > 0 and t.counts[0] == inside, [inside, t.counts[0]])
+	# the street that was lost: at its end marks and weeds are drawn, and one can go back and forth
+	m.play_scene(7)
+	while m._staged.step + 1 < m._staged.steps:
+		m.step_scene(1)
+		await frames(2)
+	await frames(3)
+	var ends: int = m._staged.step
+	hold("a lost street keeps its marks", t.marked[0] > 0 and t.marked[1] > 0, t.marked)
+	# and all that is in view gets ready while the camera and the clock stand still
+	await until(t.settled, 10.0)
+	hold("a view that stands still is made ready to the end", t.marked[5] == 0 and t.settled(), t.marked)
+	m.step_scene(-1)
+	await frames(2)
+	hold("one step back", m._staged.step == ends - 1, m._staged.step)
 	m.end_scene()
 	await until(func() -> bool: return t.opened < 0, 10.0)
 	hold("each plays to its end or has no building here", played > 0 and m._staged.is_empty(), played)
 	hold("and the run is where it was", main.sim.tick() == tick and t.held < 0.0, main.sim.tick())
 	main.hud.back()
+
+
+## The four looks of the close-range experiment: the run goes on where it is, whoever is followed stays
+## followed, an open building open and a staged scene at its step, and the look the app has comes back as it was.
+func _looks() -> void:
+	var m := main as TownMain
+	var tick := main.sim.tick()
+	var b := main.sim.stage_buildings(0)[0]
+	main.show_one(3, b)
+	await until(func() -> bool: return (main.world as Town).opened == b and (main.world as Town).settled(), 20.0)
+	var tris := {}
+	var ok := true
+	for which: int in [3, 2, 1, 0, 3]:
+		m.treat(which)
+		await frames(3)
+		await until(func() -> bool: return not (main.world as Town).is_opening() and (main.world as Town).settled(), 30.0)
+		var t := main.world as Town
+		ok = ok and t.settled() and t.opened == b and t._inner.mesh != null and main.hud.card.id == b
+		var n: int = t._inner.mesh.get_faces().size() / 3 if t._inner.mesh != null else 0
+		hold("look %s draws the same as before" % Town.TREATMENTS[which], tris.get(which, n) == n, [tris.get(which), n])
+		tris[which] = n
+	hold("an open building stays open in every look", ok)
+	hold("larger pixels change nothing that is built, the refined look does", tris[0] == tris[1] and tris[2] == tris[3] and tris[0] != tris[2], tris)
+	main.hud.back()
+	m.play_scene(7)
+	m.step_scene(1)
+	var step: int = m._staged.step
+	m.treat(0)
+	await frames(3)
+	hold("a staged scene goes on from its step", m._staged.step == step and step > 0, [step, m._staged.step])
+	m.end_scene()
+	m.treat(Town.CHOSEN)
+	await frames(3)
+	var rig := main.rig as TownRig
+	rig.hold(false)
+	rig.go(rig.position, 1000.0, true)
+	var near := rig.ppm()
+	rig.hold(true)
+	await until(func() -> bool: return absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, 5.0)
+	hold("the closest can be held back", absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, rig.ppm() / near)
+	await _smaller()
+	hold("and the run has not moved", main.sim.tick() == tick, main.sim.tick())
+	main.hud.back()
+
+
+## The pixels an eighth smaller, close by and nowhere else, and as they were when that is off again.
+func _smaller() -> void:
+	var t := main.world as Town
+	var rig := main.rig as TownRig
+	var sizes := {}
+	for ppm: float in [1000.0, 6.0]:
+		rig.go(rig.position, ppm, true)
+		for on: bool in [false, true, false]:
+			(main.hud as TownHud).smaller_wanted.emit(on)
+			await frames(3)
+			var had: Array = sizes.get_or_add(ppm, [])
+			had.append(t._view.size.y)
+	var near: Array = sizes[1000.0]
+	var far: Array = sizes[6.0]
+	hold("close by the pixels are an eighth smaller when asked for", absf(near[0] / float(near[1]) - Town.SMALLER) < 0.02, sizes)
+	hold("only there, and only then", near[2] == near[0] and far[1] == far[0] and far[2] == far[0], sizes)
+
+
+## The look is switched while somebody is in the middle of a stride, at 12 times life, and back again: they
+## stand where they stood, are still the chosen one, no mark comes early, and they go on from there.
+func _mid_stride() -> void:
+	var m := main as TownMain
+	main.set_speed(1)
+	main.set_playing(true)
+	var who := -1
+	for n in 60:
+		var before := {}
+		for id in 12000:
+			var p := main.sim.stage_place(0, id)
+			if is_finite(p.x) and p.w == -1.0:
+				before[id] = p
+		if before.is_empty():
+			await get_tree().create_timer(0.5).timeout
+			continue
+		# (only those in view are on their way)
+		var near: Vector4 = before.values()[n * 7 % before.size()]
+		main.rig.go(Vector2(near.x, near.z), 5.0, true)
+		await get_tree().create_timer(0.3).timeout
+		for id: int in before:
+			before[id] = main.sim.stage_place(0, id)
+		await get_tree().create_timer(0.5).timeout
+		for id: int in before:
+			var p := main.sim.stage_place(0, id)
+			var gone := Vector2(p.x - before[id].x, p.z - before[id].z).length()
+			if p.w == -1.0 and gone > 0.3 and gone < 5.0:
+				who = id
+				break
+		if who >= 0:
+			break
+	hold("somebody walks at 12 times life", who >= 0, [who, main.sim.tick()])
+	if who < 0:
+		return
+	main.show_one(0, who)
+	await frames(5)
+	main.set_playing(false)
+	await frames(20)
+	await until(func() -> bool: return m.world.settled(), 10.0)
+	var tick := main.sim.tick()
+	var at := main.sim.stage_place(0, who)
+	var light: Array = _light()
+	var rest := [main._told, main._share, main.sim.stage_marks_known()]
+	for which: int in [0, 3, 0, 3]:
+		m.treat(which)
+		await frames(5)
+		var p := main.sim.stage_place(0, who)
+		var off := Vector2(p.x - at.x, p.z - at.z).length()
+		hold("in look %s they stand where they stood" % Town.TREATMENTS[which], p.w == at.w and off < 0.02, [at, p])
+		var town := main.world as Town
+		hold("and what stands before them is thinned out as it was", town._open == 1.0 and town._peep.distance_to(Vector2(at.x, at.z)) < 0.02,
+				[town._open, town._peep])
+		hold("in the same light, with the buildings as they were", light == _light(), [light, _light()])
+		var here := [main._told, main._share, main.sim.stage_marks_known()]
+		hold("and nothing of this tick comes early", here[0] == rest[0] and absf(here[1] - rest[1]) < 1e-3 and here[2] == rest[2]
+				and main.sim.tick() == tick and main.hud.card.id == who and main.rig.follow.is_valid(), [rest, here])
+	at = main.sim.stage_place(0, who)
+	main.set_playing(true)
+	await frames(3)
+	var on := main.sim.stage_place(0, who)
+	hold("and they go on from there", Vector2(on.x - at.x, on.z - at.z).length() < 3.0, [at, on])
+	var gone := func() -> float:
+		var p := main.sim.stage_place(0, who)
+		return Vector2(p.x - at.x, p.z - at.z).length()
+	await until(func() -> bool: return gone.call() > 0.1, 3.0)
+	hold("and are on their way again", gone.call() > 0.1, [at, main.sim.stage_place(0, who), main.sim.tick() - tick])
+	main.set_playing(false)
+	main.follow(false)
+	main.hud.back()
+
+
+func _light() -> Array:
+	var t := main.world as Town
+	var g: ShaderMaterial = t._mats.solid
+	return [t.hour, t._night, t._fall, g.get_shader_parameter("sun_dir"), g.get_shader_parameter("ambient"),
+			hash(t._states.get_image().get_data()) if t._states.get_image() != null else 0]
 
 
 func _saving() -> void:

@@ -4,6 +4,11 @@ extends Menu
 
 signal place(b: int)
 signal scene(k: int)
+signal spot(at: Vector2)
+## The bar with the four looks: whether it is to be there.
+signal compare(on: bool)
+
+var comparing := false
 
 
 func first(note := "") -> void:
@@ -12,6 +17,12 @@ func first(note := "") -> void:
 		var b := Look.button("Explore interiors", interiors)
 		_box.add_child(b)
 		_box.move_child(b, 3)
+		var o := Look.button("What was left behind", showcase)
+		_box.add_child(o)
+		_box.move_child(o, 4)
+		var c := Look.button("Compare close-range looks", looks)
+		_box.add_child(c)
+		_box.move_child(c, 5)
 
 
 ## Buildings of this county to look into, and the staged scenes.
@@ -29,9 +40,59 @@ func interiors() -> void:
 	_say("Staged examples", 17, Look.PAPER)
 	_say("Made up to show what can be told by rooms. The buildings are this county's, but nothing in these scenes happened in your run, and nothing in them changes it.")
 	var names := sim.stage_scenes()
-	for k in names.size():
+	for k in names.size() - sim.stage_streets():
 		_box.add_child(Look.button("%d.  %s" % [k + 1, names[k]], func() -> void: scene.emit(k)))
 	_box.add_child(Look.button("Back", first))
+
+
+## The places of the run where most has happened, and one street compared through an outbreak.
+func showcase() -> void:
+	_clear("What was left behind")
+	_say("In your run", 17, Look.PAPER)
+	var worst := sim.stage_worst(6)
+	if worst.is_empty():
+		_say("Nobody has died yet. What happens stays to be seen where it happened: come back here later.")
+	else:
+		_say("Where most has happened so far. Blood, broken windows, trodden yards and cars left behind each come from an event of your run at that place.")
+	for w: Array in worst:
+		var says := "%s%s:  %d died" % [_near_to(w[0]), (", " + w[3]) if w[3] != "" else "", w[1]]
+		if w[2] > 0:
+			says += ", %d broken into" % w[2]
+		_box.add_child(Look.button(says, func() -> void: spot.emit(w[0])))
+	_say("Staged comparison", 17, Look.PAPER)
+	_say("One street of this county from one place: an ordinary evening, the first night, the flight, the collapse and weeks later. Made up, drawn by the same rules as your run, and nothing in it changes your run. The burning house is in the staged street alone: runs have no fires yet.")
+	var names := sim.stage_scenes()
+	for k in range(names.size() - sim.stage_streets(), names.size()):
+		_box.add_child(Look.button(names[k], func() -> void: scene.emit(k)))
+	_box.add_child(Look.button("Back", first))
+
+
+## An experiment to be judged: the same run and place in four treatments.
+func looks() -> void:
+	_clear("Compare close-range looks")
+	_say("The app uses D. Here the same run, place and moment can be shown in the other three ways too. It changes only the picture, never what happens. From far away A and B are the same, and C and D have other trees and houses.")
+	_say("A   as it was before", 17, Look.PAPER)
+	_say("B   larger pixels as you come near", 17, Look.PAPER)
+	_say("C   pixels as before, with true building shapes, new trees, people, yards, surfaces and light", 17, Look.PAPER)
+	_say("D   both: the look of the app", 17, Look.PAPER)
+	_say("The last button keeps the camera 15 percent farther away at its closest; the app does that too.")
+	_box.add_child(Look.button("Hide the bar" if comparing else "Show the bar and look around", func() -> void:
+		comparing = not comparing
+		compare.emit(comparing)))
+	_box.add_child(Look.button("Back", first))
+
+
+## The town a place is in, or the one it is out in the country from.
+func _near_to(at: Vector2) -> String:
+	var best := {}
+	var far := INF
+	for t: Dictionary in sim.county().towns:
+		if t.at.distance_to(at) < far:
+			far = t.at.distance_to(at)
+			best = t
+	if best.is_empty():
+		return "Out in the county"
+	return best.name if far < best.r * 1.2 else "Outside " + best.name
 
 
 func _say(text: String, large := 14, color := Look.FAINT) -> void:

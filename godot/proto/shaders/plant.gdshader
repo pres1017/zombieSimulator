@@ -5,6 +5,7 @@ render_mode unshaded, cull_disabled;
 #include "res://proto/shaders/sprite.gdshaderinc"
 #include "res://proto/shaders/grille.gdshaderinc"
 #include "res://proto/shaders/peep.gdshaderinc"
+uniform float rows = 5.0; // of plants in the picture
 uniform sampler2D pic : filter_nearest_mipmap, repeat_disable;
 uniform float time = 0.0;
 varying flat vec4 it;
@@ -23,7 +24,7 @@ void vertex() {
 	at = p;
 	UV = clamp(vec2(it.z > 0.5 ? 1.0 - UV.x : UV.x, UV.y), 0.012, 0.988); // (none of the next picture)
 	float k = it.x;
-	UV = (vec2(mod(k, 4.0), floor(k / 4.0)) + UV) * 0.25;
+	UV = (vec2(mod(k, 4.0), floor(k / 4.0)) + UV) / vec2(4.0, rows);
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
 	POSITION = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 }

@@ -94,6 +94,21 @@ impl House {
     }
 }
 
+/// A building as its true outline on the map has it. [`House`] is the rectangle the engine reckons
+/// with, which is on the whole half as large again and turned a little (`osm_build._oriented` takes the
+/// spread of an outline's corners for its sides).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Outline {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub d: f32,
+    pub angle: f32,
+    /// What is missing from the rectangle at each corner, m along `w` and `d`: front left, front right,
+    /// back right, back left.
+    pub cut: [(f32, f32); 4],
+}
+
 pub struct Town {
     pub name: String,
     pub x: f32,
@@ -112,6 +127,8 @@ pub struct Map {
     /// Those that lead out of the county go on to the edge of the map ([`crate::beyond`]).
     pub roads: Vec<([f32; 4], u8)>,
     pub houses: Vec<House>,
+    /// The true outline of each, where the map has one.
+    pub outlines: Vec<Option<Outline>>,
     pub towns: Vec<Town>,
     /// Rows from the south: 0 land, 1 water, 2 deep water.
     pub water: Vec<u8>,
@@ -121,6 +138,9 @@ pub struct Map {
     pub lake: Option<(String, f32, f32)>,
     pub attribution: String,
     pub ways: Ways,
+    /// Out in the country, with a stove: when somebody is in it by day its chimney smokes, and the engine lets
+    /// people find a place by that (`decide::rural_target`).
+    pub stoves: Vec<bool>,
     /// How many floors each building has.
     pub floors: Vec<i8>,
     /// What the engine's rooms go by beside a building's type and floors: how many fit in, and how many lived there.
@@ -168,6 +188,22 @@ impl Map {
             }
         };
         let (fw, fd, fang) = (foot("fw"), foot("fd"), foot("fang"));
+        let whole = |key: &str| {
+            let v = w.foot.as_ref()?.0.iter().find(|(k, _)| k == key)?;
+            match &v.1 {
+                WorldFootValUnion::V2(a) => Some(&a.data),
+                _ => None,
+            }
+        };
+        let outlines = match (foot("poly_xy"), whole("poly_ptr")) {
+            (Some(xy), Some(at)) => (0..w.b.x.data.len())
+                .map(|k| {
+                    let (i, j) = (*at.get(k)? as usize, *at.get(k + 1)? as usize);
+                    outline(xy.get(2 * i..2 * j)?.as_chunks::<2>().0)
+                })
+                .collect(),
+            _ => vec![None; w.b.x.data.len()],
+        };
         let b = &w.b;
         let houses: Vec<House> = (0..b.x.data.len())
             .map(|k| {
@@ -203,6 +239,7 @@ impl Map {
             height: w.height as f32,
             roads,
             houses,
+            outlines,
             towns: towns.collect(),
             water: w.water.data.iter().zip(&w.deep.data).map(|(&w, &d)| u8::from(w) + u8::from(w && d)).collect(),
             water_nx,
@@ -217,6 +254,7 @@ impl Map {
             },
             attribution: w.attribution.clone().unwrap_or_default(),
             ways: Ways::read(w),
+            stoves: (b.stove.data.iter().zip(&b.town.data)).map(|(&s, &t)| s && t < 0).collect(),
             floors: b.floors.data.clone(),
             fits: (b.cap.data.iter().zip(rooms::residents(s))).map(|(&c, n)| (c, n.clamp(0, 65535) as u16)).collect(),
             homes: s.H.home.data[..s.H.n as usize].to_vec(),
@@ -244,6 +282,70 @@ impl Map {
         // (a shed beside its house: the one whose middle is nearest)
         here.min_by(|&a, &b| dist(a).total_cmp(&dist(b)))
     }
+}
+
+/// The least rectangle about an outline, and what is missing from it at its corners.
+fn outline(p: &[[f32; 2]]) -> Option<Outline> {
+    let o = *p.first()?;
+    let q: Vec<(f32, f32)> = p.iter().map(|c| (c[0] - o[0], c[1] - o[1])).collect();
+    let sides = || q.iter().zip(q.iter().cycle().skip(1)).take(q.len());
+    let area = sides().map(|(a, b)| a.0 * b.1 - a.1 * b.0).sum::<f32>().abs() / 2.0;
+    if area < 4.0 {
+        return None;
+    }
+    let mut best: Option<(f32, f32, [f32; 4])> = None;
+    for (a, b) in sides().filter(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) > 0.8) {
+        let t = (b.1 - a.1).atan2(b.0 - a.0);
+        let (s, c) = t.sin_cos();
+        let mut r = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for &(x, y) in &q {
+            let (u, v) = (x * c + y * s, y * c - x * s);
+            r = [r[0].min(u), r[1].min(v), r[2].max(u), r[3].max(v)];
+        }
+        let size = (r[2] - r[0]) * (r[3] - r[1]);
+        if best.is_none_or(|b| size < b.0 - 0.01) {
+            best = Some((size, t, r));
+        }
+    }
+    let (_, angle, r) = best?;
+    let (s, c) = angle.sin_cos();
+    let (w, d) = (r[2] - r[0], r[3] - r[1]);
+    if w < 2.0 || d < 2.0 {
+        return None;
+    }
+    let inside = |u: f32, v: f32| {
+        let (x, y) = (u * c - v * s, u * s + v * c);
+        let over = sides().filter(|(a, b)| (a.1 > y) != (b.1 > y) && x < a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1));
+        over.count() % 2 == 1
+    };
+    // laid out in small squares: from each corner the largest rectangle that is as good as empty
+    const N: usize = 16;
+    let mut full = [[false; N]; N];
+    for (j, row) in full.iter_mut().enumerate() {
+        for (i, f) in row.iter_mut().enumerate() {
+            *f = inside(r[0] + (i as f32 + 0.5) / N as f32 * w, r[1] + (j as f32 + 0.5) / N as f32 * d);
+        }
+    }
+    let mut cut = [(0.0, 0.0); 4];
+    for (k, cut) in cut.iter_mut().enumerate() {
+        let (right, back) = (k == 1 || k == 2, k >= 2);
+        let at = |i: usize, j: usize| full[if back { N - 1 - j } else { j }][if right { N - 1 - i } else { i }];
+        let mut most = N * N / 16; // (less than that is no corner missing)
+        for n in 1..=N * 3 / 4 {
+            for m in 1..=N * 3 / 4 {
+                let taken = (0..m).flat_map(|j| (0..n).map(move |i| (i, j))).filter(|&(i, j)| at(i, j)).count();
+                if n * m > most && taken * 12 <= n * m {
+                    most = n * m;
+                    *cut = (n as f32 / N as f32 * w, m as f32 / N as f32 * d);
+                }
+            }
+        }
+        if cut.0 < 1.4 || cut.1 < 1.4 {
+            *cut = (0.0, 0.0);
+        }
+    }
+    let (u, v) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+    Some(Outline { x: o[0] + u * c - v * s, y: o[1] + u * s + v * c, w, d, angle, cut })
 }
 
 fn square(x: f32, y: f32) -> (i32, i32) {

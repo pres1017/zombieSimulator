@@ -11,15 +11,23 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use sim_core::history::record::{house, state};
+use sim_core::tick::blows::{Arm, Clash, Part};
 
 use super::chunk::{Key, Lamp, WIDTH};
+use super::clash::{Cue, Doing, Fights, Ground};
 use super::folk::Folk;
-use super::gait::{beside, clear_of_walls, dist, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P};
-use super::indoors::{How, Indoors, Seen};
+use super::gait::{
+    beside, clear_of_walls, dist, mix, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P,
+};
+use super::indoors::{How, Indoors, Seen, Within};
+use super::inside::broken_way;
 use super::land::{deep, Land, Lot};
 use super::mesh::{dice, pick};
 use super::models;
 use super::parking::Grounds;
+use super::plan::Plan;
+use super::scars::{Scars, BURNT};
+use super::walls::Walls;
 use crate::map::{class, Class, Map};
 use crate::scene::Kind;
 use crate::snap::{crawls, shown, Snap, DARK};
@@ -80,7 +88,30 @@ mod pose {
     pub const REEL: f32 = 65.0;
     pub const FIGHT: f32 = 71.0;
     pub const COWER: f32 = 73.0;
-    pub const ALL: f32 = 74.0;
+    /// In a fight: with a long gun, and with one in both hands, each with its kick; loading; something
+    /// held up between them; a blow in four steps, a thrust in three; pulling one of them off.
+    pub const RIFLE: f32 = 74.0;
+    pub const PISTOL: f32 = 76.0;
+    pub const LOAD: f32 = 78.0;
+    pub const GUARD: f32 = 79.0;
+    pub const SWING: f32 = 80.0;
+    pub const STAB: f32 = 84.0;
+    pub const PULL: f32 = 87.0;
+    pub const HELD: f32 = 88.0;
+    pub const FALL: f32 = 90.0;
+    /// The undead: hands on somebody and then the teeth, thrown back, going down.
+    pub const GRAB: f32 = 92.0;
+    pub const JOLT: f32 = 94.0;
+    pub const DROP: f32 = 96.0;
+    /// Keeping one off with both hands, and with a long gun held across; a hand on a wound; the gun let down, a long
+    /// one and one in both hands; snatched back from the teeth.
+    pub const SHOVE: f32 = 98.0;
+    pub const FEND: f32 = 100.0;
+    pub const NURSE: f32 = 102.0;
+    pub const LOW: f32 = 103.0;
+    pub const LOW_PISTOL: f32 = 104.0;
+    pub const WINCE: f32 = 105.0;
+    pub const ALL: f32 = 106.0;
 }
 
 /// What is looked at: the ground in view, m, and from where.
@@ -107,7 +138,7 @@ fn patch(p: P) -> (i32, i32) {
 }
 
 impl Eye {
-    fn sees(&self, x: f32, y: f32, slack: f32) -> bool {
+    pub(super) fn sees(&self, x: f32, y: f32, slack: f32) -> bool {
         x >= self.x0 - slack && x <= self.x1 + slack && y >= self.y0 - slack && y <= self.y1 + slack
     }
 }
@@ -166,8 +197,17 @@ pub struct Live {
     /// A snapshot has come that no frame has shown yet.
     fresh: bool,
     berths: [Vec<Berth>; 2],
+    /// The same on the land of another look.
+    elsewhere: Vec<Stood>,
+    fights: Fights,
+    /// To measure what they cost: fights are not played, and what came of them is there at once.
+    pub unseen: bool,
+    /// When the last shot lit up what is around it.
+    lit: f32,
     /// Cars that came in the other way round than they usually stand.
     backed: HashSet<u32>,
+    /// Whether nobody sits in each car.
+    empty: Vec<bool>,
     /// Which cars stand in each square of [`PATCH`] m.
     stood: HashMap<(i32, i32), Vec<u32>>,
     /// What is paved about the buildings looked at so far.
@@ -186,11 +226,53 @@ pub struct Live {
     pub figures: Vec<f32>,
     pub cars: [Vec<f32>; 8],
     pub lights: Vec<f32>,
+    /// The dark under cars and feet: only in the refined treatment.
+    pub contacts: Vec<f32>,
+    /// The shots of this moment, from where to where, and whether the round is seen on its way.
+    pub rounds: Vec<(P, P, bool)>,
     pub shown: Shown,
+    /// What has been left on the ground. (Only taken out while it is being worked on.)
+    scars: Option<Box<Scars>>,
 }
+
+/// Where the picture of a run is between two ticks, for another that takes its place.
+pub struct Between {
+    prev: Option<Arc<Snap>>,
+    now: Option<Arc<Snap>>,
+    beat: Beat,
+    lasts: f32,
+    chosen: Option<(Kind, i64)>,
+    stood: Vec<Stood>,
+    fights: Fights,
+    ways: Ways,
+}
+
+/// Everybody who is in view, wherever they are on their way.
+#[derive(Clone, Default)]
+struct Ways {
+    people: Crowd,
+    undead: Crowd,
+    drives: Crowd,
+    went_in: HashSet<(bool, u32)>,
+    within: Option<Within>,
+}
+
+/// Where the cars stood on one of the lands, in the refined look or not, and when: which place is whose
+/// comes from who was there first, and whoever comes back to that land finds them there.
+struct Stood {
+    refined: bool,
+    ticks: Ticks,
+    berths: [Vec<Berth>; 2],
+    /// Everybody, and at what time: as long as it stands still nobody has moved.
+    ways: Ways,
+    time: f32,
+}
+
+type Ticks = (Option<i64>, Option<i64>);
 
 impl Live {
     pub fn new(map: Arc<Map>, land: Arc<Land>) -> Live {
+        let scars = Some(Box::new(Scars::new(map.clone(), land.clone())));
         Live {
             map,
             land,
@@ -207,7 +289,12 @@ impl Live {
             portrait: None,
             fresh: false,
             berths: [vec![], vec![]],
+            elsewhere: vec![],
+            fights: Fights::default(),
+            unseen: false,
+            lit: f32::MIN,
             backed: HashSet::new(),
+            empty: vec![],
             stood: HashMap::new(),
             paving: RefCell::default(),
             stands: RefCell::default(),
@@ -220,13 +307,25 @@ impl Live {
             figures: vec![],
             cars: Default::default(),
             lights: vec![],
+            contacts: vec![],
             shown: Shown::default(),
+            rounds: vec![],
+            scars,
         }
     }
 
     pub fn take(&mut self, s: Arc<Snap>) {
         let near = self.now.as_ref().is_some_and(|n| (0..=3).contains(&(s.tick - n.tick)));
+        let next = self.now.as_ref().is_some_and(|n| s.tick == n.tick + 1);
+        self.fights.news(&s, next && !self.unseen);
         let last = self.now.replace(s.clone());
+        self.empty.clear();
+        self.empty.resize(s.cars.x.len(), true);
+        for c in s.people.at.iter().filter(|a| **a < -1) {
+            if let Some(e) = self.empty.get_mut((-2 - c) as usize) {
+                *e = false;
+            }
+        }
         self.berths.swap(0, 1);
         self.berths[1] = self.park(&s, last.as_deref());
         if !near {
@@ -235,7 +334,71 @@ impl Live {
         // (at the fastest several ticks may come between two frames: where they all came from is
         // where they were when last looked at)
         self.prev = if near { last } else { None };
+        if let Some(m) = &mut self.scars {
+            m.take(&s.marks);
+        }
         self.fresh = true;
+    }
+
+    /// How far it is, for [`Live::go_on`].
+    pub fn between(&mut self) -> Between {
+        let (prev, now, ticks) = (self.prev.clone(), self.now.clone(), self.ticks());
+        let mut stood = std::mem::take(&mut self.elsewhere);
+        stood.retain(|s| s.ticks == ticks && s.refined != self.land.refined);
+        let ways = Ways {
+            people: std::mem::take(&mut self.people),
+            undead: std::mem::take(&mut self.undead),
+            drives: std::mem::take(&mut self.drives),
+            went_in: std::mem::take(&mut self.went_in),
+            within: self.inside.within(),
+        };
+        stood.push(Stood {
+            refined: self.land.refined,
+            ticks,
+            berths: self.berths.clone(),
+            ways: ways.clone(),
+            time: self.beat.time,
+        });
+        let fights = std::mem::take(&mut self.fights);
+        Between { prev, now, beat: self.beat, lasts: self.lasts, chosen: self.chosen, stood, fights, ways }
+    }
+
+    /// Goes on from where another was, with the same clock: whoever is on the way is as far along it, and
+    /// what this tick leaves behind is seen when it would have been.
+    pub fn go_on(&mut self, from: Between) {
+        from.prev.into_iter().chain(from.now).for_each(|s| self.take(s));
+        (self.beat, self.lasts, self.chosen) = (from.beat, from.lasts, from.chosen);
+        let ticks = self.ticks();
+        self.elsewhere = from.stood;
+        self.fights = from.fights;
+        self.fights.handed = true;
+        let mut ways = from.ways;
+        let same = |s: &&Stood| s.refined == self.land.refined && s.ticks == ticks && s.time == from.beat.time;
+        let stood_still = self.elsewhere.iter().find(same).map(|s| s.ways.clone());
+        let exactly = stood_still.is_some();
+        if let Some(w) = stood_still {
+            ways = w;
+        } else {
+            for c in [&mut ways.people, &mut ways.undead] {
+                c.retain(|m| m.on_other_land(&self.land, from.beat.time));
+            }
+        }
+        self.inside.was = ways.within.take().map(|w| (w, exactly));
+        (self.people, self.undead, self.drives, self.went_in) = (ways.people, ways.undead, ways.drives, ways.went_in);
+        if let Some(s) = self.elsewhere.iter().find(|s| s.refined == self.land.refined && s.ticks == ticks) {
+            self.berths = s.berths.clone();
+            self.stood.clear();
+            for (k, b) in self.berths[1].iter().enumerate() {
+                self.stood.entry(patch(b.at)).or_default().push(k as u32);
+            }
+        }
+        self.fresh = false;
+        self.inside.resumes = true;
+    }
+
+    fn ticks(&self) -> Ticks {
+        let of = |s: &Option<Arc<Snap>>| s.as_ref().map(|s| s.tick);
+        (of(&self.prev), of(&self.now))
     }
 
     /// Lets go of everybody: what is taken next has nothing to do with what was.
@@ -245,8 +408,63 @@ impl Live {
             c.clear();
         }
         self.hits.clear();
+        self.fights.forget();
         self.chosen = None;
         self.inside.open(&self.map, &self.land, None);
+    }
+
+    /// From when to when somebody drawn out of doors is on their way.
+    pub fn trip(&self, kind: Kind, id: u32) -> Option<(f32, f32)> {
+        let crowd = if kind == Kind::Undead { &self.undead } else { &self.people };
+        crowd.get(id)?.trip.as_ref().filter(|t| !t.stroll).map(|t| (t.t0, t.t1))
+    }
+
+    /// The fights of this tick as they are shown.
+    pub fn fights(&self) -> &Fights {
+        &self.fights
+    }
+
+    pub fn beat(&self) -> Beat {
+        self.beat
+    }
+
+    /// Everybody who is drawn, whether one of the undead and the number, and where.
+    pub fn seen_at(&self) -> HashMap<(bool, u32), P> {
+        let all = self.hits.iter().filter(|h| h.kind != Kind::Car);
+        all.map(|h| ((h.kind == Kind::Undead, h.id), h.at)).collect()
+    }
+
+    /// How many marks may be seen by now.
+    pub fn shown_marks(&self) -> usize {
+        self.now.as_ref().map_or(0, |n| self.known(n))
+    }
+
+    pub fn scars(&self) -> &Scars {
+        self.scars.as_ref().expect("nobody works on it")
+    }
+
+    pub fn scars_mut(&mut self) -> &mut Scars {
+        self.scars.as_mut().expect("nobody works on it")
+    }
+
+    /// Where somebody lies who died out of doors at a place.
+    pub fn lying(&self, x: f32, y: f32, who: u32) -> P {
+        self.stand(x, y, who, 11, 6.0).0
+    }
+
+    /// Where the way in that was broken is, before the wall, from the building's middle.
+    pub fn broken_at(&self, b: u32) -> Option<P> {
+        let p = Plan::new(&self.map, &self.land, b);
+        let w = p.storeys[0].windows[broken_way(&p)?];
+        let (u, v) = [(0.0, -0.9), (0.9, 0.0), (0.0, 0.9), (-0.9, 0.0)][usize::from(w.side.min(3))];
+        Some((w.at.0 + u, w.at.1 + v))
+    }
+
+    /// How many of the marks may be seen: those of the tick that is being shown come when most of it has been.
+    fn known(&self, now: &Snap) -> usize {
+        let last = self.prev.as_ref().map(|p| &p.marks).filter(|m| m.same(&now.marks));
+        let soon = self.beat.time < self.beat.came + 0.7 * self.beat.lasts;
+        last.filter(|_| soon).map_or(now.marks.len(), |m| m.len())
     }
 
     /// The building that somebody is in, comes to or has just come out of, if one sees them there: what
@@ -275,7 +493,7 @@ impl Live {
             Some((*f.at.get(k)?, *f.floor.get(k)?, *f.room.get(k)?, f.s[k] & (state::DEAD | state::GONE)))
         };
         let (Some(was), Some(is)) = (self.prev.as_ref().and_then(of), of(now)) else { return 2 };
-        if is.3 != was.3 {
+        if is.3 != was.3 || self.fights.undecided((kind == Kind::Undead, k as u32)) {
             return 0;
         }
         let under_way = |m: &Mover| match m.trip.as_ref().filter(|t| !t.stroll) {
@@ -325,7 +543,7 @@ impl Live {
             let at = (c.x[k], c.y[k]);
             let b = home.and_then(|b| self.parked(b as u32, id, model, s, &out)).unwrap_or_else(|| {
                 let at = home.map_or(at, |b| self.land.lots[b].road);
-                self.on_road(at, id, model, c.s[k] == 4, s, &out)
+                self.on_road(at, id, model, matches!(c.s[k], 4 | 5), s, &out)
             });
             out[k] = b;
             self.stood.entry(patch(b.at)).or_default().push(id);
@@ -416,10 +634,47 @@ impl Live {
         let n = g.stalls.len();
         let first = if n > 3 { (dice(id, 14) * n.min(12) as f32) as usize } else { 0 };
         let nose = if dice(id, 15) < 0.8 { 0.0 } else { PI };
-        (0..n).map(|j| g.stalls[(first + j) % n].at).find_map(|p| {
-            let angle = lot.angle + PI / 2.0 + nose + 0.05 * (dice(id, 16) - 0.5);
-            let at = lot.outward((p.0 + 0.2 * (dice(id, 19) - 0.5), p.1));
-            Some(Berth { at, angle, road: false }).filter(|b| self.room(b, model, id, s, all))
+        (0..n)
+            .map(|j| g.stalls[(first + j) % n].at)
+            .find_map(|p| {
+                let angle = lot.angle + PI / 2.0 + nose + 0.05 * (dice(id, 16) - 0.5);
+                let at = lot.outward((p.0 + 0.2 * (dice(id, 19) - 0.5), p.1));
+                Some(Berth { at, angle, road: false }).filter(|b| self.room(b, model, id, s, all))
+            })
+            .or_else(|| if self.land.refined { self.on_grass(b, id, model, s, all) } else { None })
+    }
+
+    /// Where every place is taken: on the lawn and wherever else there is room, as it came to a stop.
+    fn on_grass(&self, b: u32, id: u32, model: usize, s: &Snap, all: &[Berth]) -> Option<Berth> {
+        let lot = &self.land.lots[b as usize];
+        let (a, d) = (lot.w / 2.0, lot.d / 2.0);
+        (0..18u32).find_map(|t| {
+            let salt = 900 + t * 5;
+            let u = |k: u32| dice(id, salt + k);
+            // (most of them to the front and the sides, the first ones nearest)
+            let out = 3.6 + (5.0 + 1.5 * t as f32) * u(0);
+            let p = match u(1) {
+                r if r < 0.40 => ((u(2) - 0.5) * 2.0 * (a + 8.0), -d - out),
+                r if r < 0.65 => (-a - out, (u(2) - 0.5) * 2.0 * (d + 5.0)),
+                r if r < 0.90 => (a + out, (u(2) - 0.5) * 2.0 * (d + 5.0)),
+                _ => ((u(2) - 0.5) * 2.0 * a, d + out),
+            };
+            let at = lot.outward(p);
+            // more or less towards the building, as one drives up to it
+            let angle = lot.angle + (-p.1).atan2(-p.0) + 1.5 * (u(3) - 0.5) + if u(4) < 0.2 { PI } else { 0.0 };
+            let it = Berth { at, angle, road: false };
+            let (long, wide) = models::SIZE[model];
+            let body = Lot { x: at.0, y: at.1, w: long + 0.8, d: wide + 0.8, angle, ..*lot };
+            let free = self
+                .land
+                .stands_by(at.0, at.1, 6.0)
+                .into_iter()
+                .all(|j| deep(&body, &self.land.lots[j as usize]).is_none())
+                && self
+                    .land
+                    .road(&self.map, at.0, at.1, 20.0)
+                    .is_none_or(|r| r.2 > WIDTH[usize::from(self.map.roads[r.0 as usize].1.min(4))] / 2.0 + 2.2);
+            Some(it).filter(|b| free && self.room(b, model, id, s, all))
         })
     }
 
@@ -459,6 +714,20 @@ impl Live {
         out
     }
 
+    /// Whether a vehicle that stands now covers a place.
+    fn under_car(&self, p: P, slack: f32) -> bool {
+        let (i, j) = patch(p);
+        (i - 1..=i + 1).flat_map(|i| (j - 1..=j + 1).map(move |j| (i, j))).any(|c| {
+            self.stood.get(&c).into_iter().flatten().any(|&o| {
+                let Some(b) = self.berths[1].get(o as usize) else { return false };
+                let (s, c) = b.angle.sin_cos();
+                let (x, y) = (p.0 - b.at.0, p.1 - b.at.1);
+                let (long, wide) = models::SIZE[0];
+                (x * c + y * s).abs() < long / 2.0 + slack && (y * c - x * s).abs() < wide / 2.0 + slack
+            })
+        })
+    }
+
     /// Before a building's front door.
     fn door(&self, b: i32) -> Option<P> {
         let lot = self.land.lots.get(usize::try_from(b).ok()?)?;
@@ -483,7 +752,11 @@ impl Live {
 
     fn stand_new(&self, x: f32, y: f32, id: u32, salt: u32, loose: f32) -> (P, Option<f32>) {
         // (the last tries take a place among cars if there is no other)
-        let free = |t: u32, p: P| self.land.house_at(p.0, p.1, 0.45).is_none() && (t > 5 || !self.for_cars(p));
+        let free = |t: u32, p: P| {
+            self.land.house_at(p.0, p.1, 0.45).is_none()
+                && (t > 5 || !self.for_cars(p))
+                && !(self.land.refined && self.under_car(p, 0.35))
+        };
         let at = self.land.house_at(x, y, 1.0).or_else(|| self.map.house_at(x, y, 1.0));
         let mut last = ((x, y), None);
         for t in 0..8 {
@@ -520,11 +793,14 @@ impl Live {
         self.hits.clear();
         self.figures.clear();
         self.lights.clear();
+        self.contacts.clear();
         self.cars.iter_mut().for_each(Vec::clear);
         self.shown = Shown::default();
+        self.rounds.clear();
         let Some(now) = self.now.clone() else { return };
         let prev = self.prev.clone().unwrap_or_else(|| now.clone());
         let dt = (e.time - self.beat.time).clamp(0.0, 0.25);
+        self.keep_share(e);
         self.beat = Beat { time: e.time, came: if self.fresh { e.time } else { self.beat.came }, lasts: e.lasts };
         let fresh = std::mem::take(&mut self.fresh);
         self.trails = 0;
@@ -535,25 +811,57 @@ impl Live {
                 ((e.x0 + e.x1 - w.x0 - w.x1) * by, (e.y0 + e.y1 - w.y0 - w.y1) * by)
             });
         self.keep_pace(e);
+        let upto = self.known(&now);
+        if let Some(mut s) = self.scars.take() {
+            s.frame(&now, e, upto, self);
+            self.scars = Some(s);
+        }
         self.draw_cars(&now, e, dt);
         if e.ppm < COUNTY_TO {
             self.people.clear();
             self.undead.clear();
             self.county(&now, e);
         } else {
+            // (while they fight in view it is what it was like then)
+            let mut fights = std::mem::take(&mut self.fights);
+            let (now, prev, turned) = fights.scene(&now, &prev, self.beat, |c| self.fought_near(c, e));
+            self.fights = fights;
+            let fresh = fresh || turned;
             if fresh {
                 self.went_in.clear();
                 self.inside.news(&now);
             }
+            if e.ppm < super::scars::SHOWN_FROM {
+                self.losses(&now, e);
+            }
+            // (after they have all been told where they are now)
+            if !fresh {
+                self.fight(&now, e);
+            }
             self.draw_figures(Kind::Undead, &now, &prev, e, dt);
             self.draw_figures(Kind::Person, &now, &prev, e, dt);
             self.draw_inside(&now, &prev, fresh, e, dt);
+            if fresh {
+                self.fight(&now, e);
+            }
+            self.stains(&now, upto);
+            self.flash(e);
         }
         if e.night > 0.02 && e.ppm > 0.12 {
             self.shine(&now, e);
         }
+        self.inside.resumes = false;
+        self.fights.handed = false;
         self.was = Some(e);
         self.shown.lights = self.lights.len() / LIGHT;
+    }
+
+    /// At another pace a tick is as far as it was, whatever those who are on their way need at least.
+    fn keep_share(&mut self, e: Eye) {
+        let b = &mut self.beat;
+        if b.lasts > 0.0 && e.lasts > 0.0 && b.lasts != e.lasts {
+            b.came = b.time - (b.time - b.came) * e.lasts / b.lasts;
+        }
     }
 
     /// At another pace everybody goes on from where they are, faster or slower.
@@ -569,12 +877,11 @@ impl Live {
                 c.all.iter_mut().for_each(|m| m.retime(e.time, by));
             }
             self.inside.retime(e.time, by);
-            self.beat.came = e.time + (self.beat.came - e.time) * by;
         }
         self.lasts = e.lasts;
     }
 
-    fn put(to: &mut Vec<f32>, at: P, angle: f32, size: f32, c: [f32; 4], n: [f32; 4]) {
+    pub(super) fn put(to: &mut Vec<f32>, at: P, angle: f32, size: f32, c: [f32; 4], n: [f32; 4]) {
         // (y up: a turn about it; north is -z)
         let (s, k) = angle.sin_cos();
         let z = size;
@@ -603,10 +910,22 @@ impl Live {
                 Live::put(&mut self.figures, (h.x, h.y), 0.0, 1.0, [0.0; 4], [-1.0, 3.0, 0.0, 0.0]);
             }
         }
+        self.losses(now, e);
         for k in dots {
             if dice(k as u32, 31) <= keep {
                 Live::put(&mut self.figures, (z.x[k], z.y[k]), 0.0, 1.0, [0.0; 4], [-1.0, 1.0, 0.0, 0.0]);
                 self.shown.undead += 1;
+            }
+        }
+    }
+
+    /// From far away: where people were lost.
+    fn losses(&mut self, now: &Snap, e: Eye) {
+        let upto = self.known(now);
+        let Some(s) = &self.scars else { return };
+        for (k, p) in s.losses(upto).enumerate() {
+            if e.sees(p.0, p.1, 0.0) && self.figures.len() < 2 * MOST * FLOATS && (k < MOST || k % 4 == 0) {
+                Live::put(&mut self.figures, p, 0.0, 1.0, [0.0; 4], [-1.0, 4.0, 0.0, 0.0]);
             }
         }
     }
@@ -624,6 +943,10 @@ impl Live {
         for k in 0..now.cars.x.len() {
             let id = k as u32;
             let b = self.berths[1][k];
+            // (6: over the county line and away)
+            if now.cars.s[k] == 6 {
+                continue;
+            }
             let chosen = self.chosen == Some((Kind::Car, id.into()));
             let mut on_way = self.drives.find(id);
             let a = self.berths[0].get(k).copied().unwrap_or(b);
@@ -703,13 +1026,17 @@ impl Live {
                     18,
                 )
             };
-            let left = now.cars.s[k] == 4 && !going;
+            // (4 left behind, 5 wrecked; or stuck in a jam that everybody has walked away from)
+            let how = now.cars.s[k];
+            let left = (matches!(how, 4 | 5) || how == 2 && self.empty[k]) && !going;
             if left {
                 c = c.map(|v| v * 0.72 + 0.04);
             }
             let there = 1.0 - gone;
             let lit = if going && e.night > 0.15 || going && model == 4 { 1.0 } else { 0.0 };
             if there > 0.02 {
+                let (long, wide) = models::SIZE[model];
+                self.under(at, angle, (long * 1.16, wide * 1.42), 0.62 * there, e);
                 Live::put(
                     &mut self.cars[model],
                     at,
@@ -719,6 +1046,20 @@ impl Live {
                     [c[0], c[1], c[2], lit + 2.0 * f32::from(u8::from(left))],
                 );
                 self.shown.cars += 1;
+            }
+            if left && e.ppm > 2.0 {
+                if let Some(s) = &mut self.scars {
+                    Scars::about_car(
+                        &mut s.drawn,
+                        id,
+                        model,
+                        at,
+                        angle,
+                        [c[0], c[1], c[2]],
+                        now.cars.s[k] == 5,
+                        e.ppm > 4.0,
+                    );
+                }
             }
             if let Some(m) = on_way.map(|i| &self.drives.all[i]).filter(|_| going && !chosen) {
                 if let Some((p, h)) = trail(m, e, self.pan, &mut self.trails) {
@@ -773,6 +1114,7 @@ impl Live {
         let close = e.ppm >= FIGURES_FROM;
         let gone = if undead { 0 } else { state::GONE };
         let away = state::DEAD | gone;
+        let upto = self.known(now);
         let b = self.beat;
         // (someone got up again: what lies there is not them)
         let mut walks_on: Vec<bool> = vec![];
@@ -802,7 +1144,8 @@ impl Live {
             let (x, y) = (f.x[k], f.y[k]);
             let on = crowd.find(id);
             let is_chosen = Some(k) == chosen;
-            if on.is_none() && !is_chosen && !e.sees(x, y, WALK) {
+            let called = close && self.fights.calls((undead, id));
+            if on.is_none() && !is_chosen && !called && !e.sees(x, y, WALK) {
                 continue;
             }
             let who = Live::who(now, undead, id);
@@ -827,8 +1170,11 @@ impl Live {
                     crowd.all[i].left.get_or_insert(if at_once { f32::MIN } else { e.time });
                 }
                 if lies && close {
-                    let (at, _) = self.stand(x, y, who, 11, 6.0);
-                    if e.sees(at.0, at.1, 3.0) {
+                    let at = self.fights.fell.get(&(undead, id)).copied();
+                    let at = at.unwrap_or_else(|| self.stand(x, y, who, 11, 6.0).0);
+                    if e.sees(at.0, at.1, 3.0)
+                        && !self.scars.as_ref().is_some_and(|s| s.taken(now, undead, id, at, upto))
+                    {
                         self.shown.bodies += 1;
                         let p = pick(&pose::CORPSE, who, 43);
                         self.figure(kind, now, id, at, dice(who, 44) * TAU, p, 0.0, e);
@@ -875,6 +1221,7 @@ impl Live {
             // not in view, nor on a way through it
             if new
                 && !is_chosen
+                && !called
                 && !if moved && long < WALK { crosses(&e, from, spot, 30.0) } else { e.sees(spot.0, spot.1, margin) }
             {
                 continue;
@@ -948,6 +1295,11 @@ impl Live {
             } else if new && comes && long < 0.5 {
                 (t0, t1) = (b.came, b.came + 0.4);
             }
+            if let Some(due) = self.fights.due((undead, id), b) {
+                t1 = t1.min(due.max(b.time + 0.05 + track.long() / 900.0));
+                // (in a hurry, but from where they are)
+                t0 = t0.min(t1 - 0.3).max(b.time).min(t1 - 0.05);
+            }
             if is_chosen && !hidden {
                 lead = Some((from, spot, t0, t1));
             }
@@ -978,6 +1330,11 @@ impl Live {
             });
         }
         let mut lost = vec![];
+        let shots = if close { self.shots() } else { vec![] };
+        let carries = if undead { HARKS } else { LOOKS };
+        let land = self.land.clone();
+        let open = self.inside.plan.clone();
+        let walls = Walls { land: &land, open: open.as_deref().map(|o| (o, self.inside.floor)) };
         for m in &mut crowd.all {
             let trip = m.trip.is_some();
             if !m.go(e.time, dt) {
@@ -985,6 +1342,13 @@ impl Live {
                 continue;
             }
             let k = m.id as usize;
+            let corpse = dice(Live::who(now, undead, m.id), 44) * TAU;
+            self.fights.go(m, (undead, m.id), undead && crawls(f.s[k]), corpse, b, dt, walls);
+            // (those who chase somebody hear nothing else, and those at a wall stay there: so the engine has it)
+            let looks = if undead { matches!(f.act[k], 0 | 1 | 3) } else { !m.moving };
+            if !shots.is_empty() && looks && !self.fights.busy((undead, m.id)) {
+                hark(m, &shots, carries, dt);
+            }
             if trip && m.trip.is_none() {
                 let own = dice(m.id ^ m.strolls, 48);
                 m.rest = e.time + if undead { 5.0 + 24.0 * own } else { 14.0 + 40.0 * own } / b.quick();
@@ -994,7 +1358,8 @@ impl Live {
                 lost.push(m.id);
                 continue;
             }
-            if close && m.trip.is_none() && m.left.is_none() && e.time > m.rest && e.sees(m.at.0, m.at.1, 2.0) {
+            let idle = m.trip.is_none() && m.left.is_none() && !self.fights.busy((undead, m.id));
+            if close && idle && e.time > m.rest && e.sees(m.at.0, m.at.1, 2.0) {
                 self.stroll(m, undead, crawls(f.s[k]), b);
             }
         }
@@ -1013,7 +1378,11 @@ impl Live {
                 self.shown.left_out += 1;
                 continue;
             }
-            let p = if close { posture(m, undead, f.s[k], f.act[k], b) } else { 0.0 };
+            let p = match self.fights.doing((undead, id)) {
+                _ if !close => 0.0,
+                Some(d) => stance(d, m, undead, Live::who(now, undead, id), b),
+                None => posture(m, undead, f.s[k], f.act[k], b),
+            };
             if close && m.moving && Some(k) != chosen {
                 if let Some((at, h)) = trail(m, e, self.pan, &mut self.trails) {
                     self.figure(kind, now, id, at, h, p, TRAIL_FAINT.max(m.gone), e);
@@ -1031,6 +1400,7 @@ impl Live {
         }
         crowd.retain(|m| {
             let stays = Some(m.id as usize) == chosen
+                || self.fights.calls((undead, m.id))
                 || match &m.trip {
                     Some(t) if !t.stroll => {
                         let (a, b) = t.covers();
@@ -1058,8 +1428,30 @@ impl Live {
                 None => m.left.is_none() && m.aim.is_none_or(|a| a.2 != b),
             })
         };
-        inside.frame(now, prev, fresh, self.beat, dt, &coming);
+        let home = inside.plan.as_ref().map_or((0.0, 0.0), |p| (p.lot.x, p.lot.y));
+        let taken = |kind: Kind, id: u32| {
+            self.scars.as_ref().is_some_and(|s| s.taken(now, kind == Kind::Undead, id, home, usize::MAX))
+        };
+        inside.due = self.fights.due_in(b, self.beat);
+        inside.frame(now, prev, fresh, self.beat, dt, &coming, &taken);
+        let within = |p: P| inside.plan.as_ref().is_some_and(|o| o.lot.holds(p.0, p.1, 0.3));
+        let shots: Vec<_> = self.shots().into_iter().filter(|s| within(s.0)).collect();
+        let (land, open) = (self.land.clone(), inside.plan.clone());
+        let walls = Walls { land: &land, open: open.as_deref().map(|o| (o, inside.floor)) };
+        for g in &mut inside.guests {
+            let undead = g.kind == Kind::Undead;
+            let lies = undead && crawls(now.undead.s[g.m.id as usize]);
+            let corpse = dice(g.m.id, 44) * TAU;
+            let who = (undead, g.m.id);
+            self.fights.go(&mut g.m, who, lies, corpse, self.beat, dt, walls);
+            if !undead && g.how == How::Up && !self.fights.busy(who) {
+                hark(&mut g.m, &shots, LOOKS, dt);
+            }
+        }
         for v in inside.seen() {
+            if v.taken {
+                continue;
+            }
             let undead = v.kind == Kind::Undead;
             let f = if undead { &now.undead } else { &now.people };
             let k = v.id as usize;
@@ -1069,7 +1461,9 @@ impl Live {
             }
             let who = Live::who(now, undead, v.id);
             let guest = inside.guests.iter().find(|g| !v.dead && g.kind == v.kind && g.m.id == v.id);
+            let does = self.fights.doing((undead, v.id)).filter(|_| !v.dead);
             let p = match (v.how, guest) {
+                (_, Some(g)) if does.is_some() => stance(does.expect("something"), &g.m, undead, who, self.beat),
                 (How::InBed, _) => pose::LIE,
                 (How::Sits, _) => pose::SIT,
                 (_, Some(g)) => match f.act[k] {
@@ -1081,7 +1475,7 @@ impl Live {
             };
             let high = v.high + if v.dead { 0.02 } else { 0.0 };
             // (whoever lies is drawn in the middle of a picture whose foot is on the spot)
-            let down = if v.how == How::InBed { 0.72 } else { 0.0 };
+            let down = if v.how == How::InBed && does.is_none() { 0.72 } else { 0.0 };
             let at = (v.at.0 + e.yaw.sin() * down, v.at.1 - e.yaw.cos() * down);
             self.figure(v.kind, now, v.id, at, v.heading, p, v.gone, e);
             if let Some(y) = self.figures.len().checked_sub(FLOATS - 7) {
@@ -1095,6 +1489,198 @@ impl Live {
             }
         }
         self.inside = inside;
+    }
+
+    /// Whether a fight is in view or near it, or in the building that is open, or the one that is followed
+    /// is in it.
+    fn fought_near(&self, c: &Clash, e: Eye) -> bool {
+        let open = self.inside.building().is_some_and(|b| b as i32 == c.b);
+        let followed = |part: &[Part], kind| part.iter().any(|p| self.chosen == Some((kind, i64::from(p.id))));
+        e.ppm >= FIGURES_FROM
+            && (open
+                || followed(&c.people, Kind::Person)
+                || followed(&c.undead, Kind::Undead)
+                || c.people.iter().any(|p| e.sees(p.x, p.y, 90.0)))
+    }
+
+    /// Works out the fights that begin in view.
+    fn fight(&mut self, now: &Snap, e: Eye) {
+        let mut fights = std::mem::take(&mut self.fights);
+        let open = self.inside.plan.clone();
+        let walls = Walls { land: &self.land, open: open.as_deref().map(|o| (o, self.inside.floor)) };
+        let spot = |(undead, id): (bool, u32)| {
+            let f = if undead { &now.undead } else { &now.people };
+            let (k, kind) = (id as usize, if undead { Kind::Undead } else { Kind::Person });
+            let (x, y) = (*f.x.get(k)?, f.y[k]);
+            // (whoever fights outside is not where they were in the house a moment ago)
+            if self.inside.building().is_some_and(|b| f.at[k] == b as i32) {
+                let g = self.inside.guests.iter().find(|g| g.kind == kind && g.m.id == id && !g.leaves);
+                return g.map(|g| ends(&g.m));
+            }
+            if f.at[k] < -1 {
+                return self.berths[1].get((-2 - f.at[k]) as usize).map(|b| b.at);
+            }
+            if f.at[k] != -1 {
+                return None;
+            }
+            // (nor where they were going before that)
+            let on = if undead { self.undead.get(id) } else { self.people.get(id) };
+            let on = on.filter(|m| m.aim == Some((x, y, -1)));
+            Some(on.map_or_else(|| self.stand(x, y, Live::who(now, undead, id), 11, 6.0).0, ends))
+        };
+        let (free, way) = (|a: P, b: P| walls.free(a, b), |a: P, b: P| walls.way(a, b));
+        let near = |(undead, id): (bool, u32)| {
+            let f = if undead { &now.undead } else { &now.people };
+            if f.at.get(id as usize).is_some_and(|a| *a < -1) {
+                1.9
+            } else {
+                1.0
+            }
+        };
+        let window = |own: P, to: P, taken: &[P]| {
+            let (o, floor) = walls.within(own)?;
+            let s = &o.storeys[floor];
+            s.window(&o.lot, o.lot.inward(own.0, own.1), o.lot.inward(to.0, to.1), &|q| {
+                let q = o.lot.outward(q);
+                taken.iter().all(|t| dist(*t, q) > 0.5)
+            })
+            .map(|q| o.lot.outward(q))
+        };
+        let comes = |(undead, id): (bool, u32)| {
+            let f = if undead { &now.undead } else { &now.people };
+            let (k, o) = (id as usize, open.as_ref());
+            o.is_some_and(|o| f.at.get(k) == Some(&(o.b as i32)) && o.floor(f.floor[k]) == self.inside.floor)
+        };
+        let about = || {
+            let idle = |m: &Mover| !m.moving && m.left.is_none() && m.trip.as_ref().is_none_or(|t| t.stroll);
+            let guests = self.inside.guests.iter();
+            let within = guests.map(|g| ((g.kind == Kind::Undead, g.m.id), g.m.at, g.how == How::Up && idle(&g.m)));
+            let out = |c: &Crowd, undead| c.all.iter().map(|m| ((undead, m.id), m.at, idle(m))).collect::<Vec<_>>();
+            within.chain(out(&self.people, false)).chain(out(&self.undead, true)).collect()
+        };
+        let front = (e.yaw.sin(), -e.yaw.cos());
+        let (free, way, near) = (&free, &way, &near);
+        let ground = Ground { free, way, near, comes: &comes, window: &window, about: &about, front };
+        fights.begin(self.beat, &|c| self.fought_near(c, e), &spot, &ground);
+        self.fights = fights;
+    }
+
+    /// Where somebody has just fired, and how long ago, s.
+    fn shots(&self) -> Vec<(P, f32)> {
+        let all = self.fights.moments(self.beat, 1.6).filter(|(m, _)| matches!(m.cue, Cue::Flash(_)));
+        all.filter_map(|(m, ago)| {
+            let house = m.from.map(|(b, _)| (self.land.lots[b as usize].x, self.land.lots[b as usize].y));
+            Some((house.or_else(|| self.fights.seen(m.by))?, ago))
+        })
+        .collect()
+    }
+
+    /// The fire of what is shot, its light by night, and the blood where something lands.
+    fn flash(&mut self, e: Eye) {
+        if e.ppm < FIGURES_FROM {
+            return;
+        }
+        let mut puffs = vec![];
+        let mut lit: Vec<P> = vec![];
+        for (m, ago) in self.fights.moments(self.beat, 0.4).collect::<Vec<_>>() {
+            let Some(to) = self.fights.seen(m.of) else { continue };
+            let level = self.inside.plan.as_ref().filter(|o| o.lot.holds(to.0, to.1, 0.3));
+            let level = level.map_or(0.0, |o| o.level(self.inside.floor));
+            if let Cue::Blood(last) = m.cue {
+                // (out of the wound, away from what made it)
+                puffs.push(([to.0, to.1, level + 1.05], 4.0, ago / 0.4, if last { 1.15 } else { 0.75 }));
+                continue;
+            }
+            if m.cue == Cue::Dust {
+                // (a little beyond them, to one side: where it went is not known)
+                let Some(p) = self.fights.seen(m.by).filter(|p| dist(*p, to) > 0.5) else { continue };
+                let (l, side) = (dist(p, to), 0.7 * (dice(m.by.1 ^ m.of.1, 415) - 0.5));
+                let (u, v) = ((to.0 - p.0) / l, (to.1 - p.1) / l);
+                let q = (to.0 + u * 0.9 - v * side, to.1 + v * 0.9 + u * side);
+                if self.sees(p, q) {
+                    puffs.push(([q.0, q.1, level + 0.25], 6.0, ago / 0.4, 0.6));
+                }
+                continue;
+            }
+            let Cue::Flash(arm) = m.cue else { continue };
+            // where the barrel ends: before them, or before the wall of the house they fire from
+            let (from, body, high) = match (m.from, self.fights.seen(m.by)) {
+                (Some((b, floor)), _) => {
+                    let lot = self.land.lots[b as usize];
+                    let (u, v) = lot.inward(to.0, to.1);
+                    let k = (lot.w / 2.0 / u.abs().max(0.1)).min(lot.d / 2.0 / v.abs().max(0.1)).min(1.0);
+                    let side = 0.6 * (lot.w.min(lot.d)) * (dice(m.by.1, 410) - 0.5);
+                    let along = if lot.w / 2.0 / u.abs().max(0.1) < lot.d / 2.0 / v.abs().max(0.1) {
+                        (0.0, side)
+                    } else {
+                        (side, 0.0)
+                    };
+                    let at = (u * k * 1.02 + along.0, v * k * 1.02 + along.1);
+                    let at = (
+                        at.0.clamp(-lot.w / 2.0 - 0.2, lot.w / 2.0 + 0.2),
+                        at.1.clamp(-lot.d / 2.0 - 0.2, lot.d / 2.0 + 0.2),
+                    );
+                    (lot.outward(at), lot.outward(at), 1.5 + 2.8 * f32::from(floor))
+                }
+                (None, Some(p)) => {
+                    let l = dist(p, to).max(0.1);
+                    let reach = if arm == Arm::Handgun { 0.62 } else { 0.86 };
+                    let end = (p.0 + (to.0 - p.0) / l * reach, p.1 + (to.1 - p.1) / l * reach);
+                    (end, p, level + if arm == Arm::Handgun { 1.28 } else { 1.38 })
+                }
+                _ => continue,
+            };
+            if ago < 0.10 {
+                let size = if arm == Arm::Shotgun { 0.85 } else { 0.62 };
+                puffs.push(([from.0, from.1, high], 3.0, ago / 0.10, size));
+                // (the round itself, on its way there: not through a wall, for the engine knows nothing of
+                // how they saw one another)
+                let sees = self.sees(body, to);
+                self.rounds.push((body, to, sees));
+                if sees {
+                    let p = mix(from, to, (ago / 0.10).clamp(0.12, 0.95));
+                    puffs.push(([p.0, p.1, high + (level + 1.1 - high) * ago / 0.10], 5.0, 0.0, 0.13));
+                }
+            }
+            // (never a flicker: at most three lights in a second, and one at a time in one place)
+            let since = e.time - ago - self.lit;
+            if ago < 0.16
+                && e.night > 0.05
+                && (since.abs() < 0.05 || !(-0.05..0.34).contains(&since))
+                && lit.iter().all(|l| dist(*l, from) > 6.0)
+            {
+                self.lit = e.time - ago;
+                lit.push(from);
+                self.light(from, 7.5, [1.0, 0.82, 0.52], 0.8 * e.night * (1.0 - ago / 0.16));
+            }
+        }
+        if let Some(s) = &mut self.scars {
+            for (p, how, age, size) in puffs {
+                super::scars::put_puff(&mut s.drawn.puffs, (p[0], p[1]), p[2], how, age, 1.0, size);
+            }
+        }
+    }
+
+    /// Whether no wall is between two places: of a building, or in the one that is open.
+    fn sees(&self, a: P, b: P) -> bool {
+        let mut hit = vec![];
+        self.land.between(a, b, -0.1, &mut hit);
+        let open = self.inside.plan.as_ref();
+        hit.iter().all(|k| {
+            open.filter(|o| o.b == *k).is_some_and(|o| {
+                o.storeys[self.inside.floor].sees(&o.lot, o.lot.inward(a.0, a.1), o.lot.inward(b.0, b.1))
+            })
+        })
+    }
+
+    /// What happened on the floor that is open.
+    fn stains(&mut self, now: &Snap, upto: usize) {
+        let (Some(p), Some(s)) = (self.inside.plan.clone(), &mut self.scars) else { return };
+        let lie: Vec<(u32, P)> =
+            self.inside.seen().iter().filter(|v| v.dead && v.kind == Kind::Person).map(|v| (v.id, v.at)).collect();
+        let mut out = std::mem::take(&mut s.drawn);
+        s.indoors(&mut out, &p, self.inside.floor, now, upto, &lie);
+        s.drawn = out;
     }
 
     /// The floor somebody is on in a building.
@@ -1178,7 +1764,7 @@ impl Live {
         let row = f32::from(folk.body) * pose::ALL + p;
         let blood = match () {
             _ if undead => 0.45 + 0.55 * dice(id, 52),
-            _ if s & state::DEAD != 0 && pose::CORPSE.contains(&p) => 0.9,
+            _ if pose::CORPSE.contains(&p) => 0.9,
             _ if s & state::INFECTED != 0 => 0.35,
             _ => 0.0,
         };
@@ -1188,7 +1774,50 @@ impl Live {
         if mark > 0.0 {
             self.portrait = Some((row * 8.0 + side, folk.size));
         }
+        // (dead, or crawling, or in bed)
+        let lies = (54.0..59.0).contains(&p) || p == 9.0;
+        if lies {
+            // (the picture of one who lies there has its middle half a meter beyond the place)
+            let up = 0.50 * folk.size;
+            let at = (at.0 - e.yaw.sin() * up, at.1 + e.yaw.cos() * up);
+            self.under(at, heading, (1.95 * folk.size, 0.95 * folk.size), 0.50 * (1.0 - gone), e);
+        } else {
+            self.under(at, e.yaw, (0.80 * folk.size, 0.58 * folk.size), 0.62 * (1.0 - gone), e);
+        }
         Live::put(&mut self.figures, at, 0.0, folk.size, c, [row * 8.0 + side, blood, mark, how]);
+    }
+
+    /// The ground is dark under whatever stands on it: `size` m along `angle` and across.
+    fn under(&mut self, at: P, angle: f32, size: P, how: f32, e: Eye) {
+        if !self.land.refined
+            || e.ppm < 4.0
+            || self.inside.plan.is_some() && self.land.house_at(at.0, at.1, 0.0).is_some()
+        {
+            return;
+        }
+        let (s, c) = angle.sin_cos();
+        self.contacts.extend_from_slice(&[
+            c * size.0,
+            0.0,
+            s * size.1,
+            at.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            -s * size.0,
+            0.0,
+            c * size.1,
+            -at.1,
+            f32::from(u8::from(size.0 > 3.0)),
+            1.0,
+            1.0,
+            how,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ]);
     }
 
     fn light(&mut self, at: P, r: f32, c: [f32; 3], how: f32) {
@@ -1207,6 +1836,15 @@ impl Live {
             c[2] * how,
             1.0,
         ]);
+    }
+
+    /// The light of what burns, never quite still.
+    fn blaze(&mut self, e: Eye) {
+        let at: Vec<(P, f32)> = self.scars().fires().map(|l| ((l.x, l.y), l.w.max(l.d))).collect();
+        for (p, r) in at {
+            let k = 0.85 + 0.1 * (e.time * 9.0).sin() + 0.08 * (e.time * 23.0 + p.0).sin();
+            self.light(p, r + 26.0, [1.0, 0.46, 0.16], 1.0 * k * e.night);
+        }
     }
 
     fn shine(&mut self, now: &Snap, e: Eye) {
@@ -1231,7 +1869,7 @@ impl Live {
                 r.light[0] * k,
                 r.light[1] * k,
                 r.light[2] * k,
-                0.5,
+                if self.land.refined { 0.25 } else { 0.5 },
             ]);
         }
         let mut lit = vec![];
@@ -1245,12 +1883,15 @@ impl Live {
         let keep = (MOST_LAMPS as f32 / lit.len().max(1) as f32).min(1.0);
         for at in lit {
             if keep == 1.0 || dice((at.0 * 8.0) as u32 ^ ((at.1 * 8.0) as u32).rotate_left(16), 33) < keep {
-                self.light(at, 12.5 / keep.sqrt(), [1.0, 0.74, 0.40], 0.80 * e.night);
+                // (refined: each in a pool of its own, with dark between them)
+                let (r, how) = if self.land.refined { (10.0, 0.98) } else { (12.5, 0.80) };
+                self.light(at, r / keep.sqrt(), [1.0, 0.74, 0.40], how * e.night);
             }
         }
         let size = (e.x1 - e.x0).max(e.y1 - e.y0);
         let near = self.map.houses_in(e.x0, e.y0, size);
         let keep = (3.0 * MOST_LAMPS as f32 / near.len().max(1) as f32).min(1.0);
+        self.blaze(e);
         for b in near {
             if dice(b, 34) > keep {
                 continue;
@@ -1277,10 +1918,22 @@ impl Live {
         let mut out = Vec::with_capacity(now.houses.len());
         for (b, h) in now.houses.as_chunks::<4>().0.iter().enumerate() {
             let how = glow(now, b, self.map.houses[b].kind);
-            let hurt = if h[0] & house::BREACHED != 0 { 200 } else { 0 };
-            let bits =
-                h[0] & (house::POWER | house::BREACHED | house::GENERATOR) | if h[0] & DARK != 0 { 16 } else { 0 };
-            out.extend([bits, (how * 255.0) as u8, hurt, now.boards.get(b).copied().unwrap_or(0)]);
+            let (worn, hurt) = self.scars().wear(b, h, now.tick as i32);
+            let bits = h[0] & (house::POWER | house::BREACHED | house::GENERATOR)
+                | worn
+                | if h[0] & DARK != 0 { 16 } else { 0 };
+            // (of a house on fire nobody looks at the boards)
+            let boards = now.boards.get(b).copied().unwrap_or(0);
+            let boards = if worn & BURNT != 0 {
+                if self.scars().burns(b) {
+                    255
+                } else {
+                    0
+                }
+            } else {
+                boards
+            };
+            out.extend([bits, (how * 255.0) as u8, hurt, boards]);
         }
         out
     }
@@ -1450,6 +2103,81 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
         7 => pose::CROUCH,
         8 => pose::COWER,
         _ => pick(&pose::STAND, m.id ^ (m.strolls / 2), 57),
+    }
+}
+
+/// How far off one of the undead who stands about turns to a shot, m. (The engine lets it carry 1,500 m, and those
+/// who hear it set out for it in the next tick.)
+const HARKS: f32 = 150.0;
+/// The same for one of the living: no more than a look over there, before what the engine has them do about it.
+const LOOKS: f32 = 40.0;
+
+/// Somebody who stands about turns to where a shot was fired, each in its own time.
+fn hark(m: &mut Mover, shots: &[(P, f32)], carries: f32, dt: f32) {
+    if m.trip.as_ref().is_some_and(|t| !t.stroll) {
+        return;
+    }
+    let after = 0.12 + 0.6 * dice(m.id, 416);
+    let heard = shots.iter().filter(|s| s.1 > after && dist(s.0, m.at) < carries);
+    let Some((at, _)) = heard.min_by(|a, b| a.1.total_cmp(&b.1)) else { return };
+    m.trip = None;
+    m.home = m.at;
+    m.rest += dt;
+    let to = (at.1 - m.at.1).atan2(at.0 - m.at.0);
+    m.heading += turn(m.heading, to).clamp(-3.5 * dt, 3.5 * dt);
+}
+
+/// Where somebody will be who is on the way, or is.
+fn ends(m: &Mover) -> P {
+    let way = m.trip.as_ref().filter(|t| !t.stroll);
+    way.and_then(|t| t.track.at.last().copied()).unwrap_or(m.at)
+}
+
+/// The picture of what somebody does in a fight.
+fn stance((what, far): (Doing, f32), m: &Mover, undead: bool, who: u32, b: Beat) -> f32 {
+    let quick = (b.quick() / 3.5).clamp(0.6, 2.6);
+    let two = |every: f32| ((b.time * quick / every + dice(m.id, 51) * 9.0) as i64 % 2) as f32;
+    let step = |stride: f32| ((m.walked / stride) as i64).rem_euclid(6) as f32;
+    let half = f32::from(u8::from(far > 0.5));
+    let gun = |a: Arm| if a == Arm::Handgun { pose::PISTOL } else { pose::RIFLE };
+    match what {
+        Doing::Ready => pose::STAND[0],
+        Doing::Aim(a) => gun(a),
+        Doing::Fire(a) => gun(a) + 1.0,
+        Doing::Load => pose::LOAD,
+        Doing::Guard => pose::GUARD,
+        // (it lands in the middle of it)
+        Doing::Swing => {
+            pose::SWING + [(0.38, 0.0), (0.50, 1.0), (0.72, 2.0)].iter().find(|s| far < s.0).map_or(3.0, |s| s.1)
+        }
+        Doing::Stab => pose::STAB + [(0.42, 0.0), (0.68, 1.0)].iter().find(|s| far < s.0).map_or(2.0, |s| s.1),
+        Doing::Pull => pose::PULL,
+        Doing::Ward => pose::SHOVE,
+        Doing::Shove(a) => {
+            (if a.gun() && a != Arm::Handgun { pose::FEND } else { pose::SHOVE }) + f32::from(u8::from(far > 0.25))
+        }
+        Doing::Back(a) if two(0.22) > 0.0 => gun(a),
+        Doing::Back(Arm::Handgun) => pose::LOW_PISTOL,
+        Doing::Back(_) => pose::FEND,
+        Doing::Held => pose::HELD + two(0.4),
+        Doing::Wince => pose::WINCE,
+        Doing::Nurse => pose::NURSE,
+        Doing::Lower(Arm::Handgun) => pose::LOW_PISTOL,
+        Doing::Lower(_) => pose::LOW,
+        Doing::Cower => pose::COWER,
+        Doing::Fall => pose::FALL + half,
+        // (arms out: the hands are on somebody only when it has got hold of them)
+        Doing::Lunge => pose::LURCH + step(0.30),
+        // (never still: hands out, and a step from one foot to the other)
+        Doing::Claws => [pose::LURCH, pose::LURCH + 1.0, pose::LURCH + 4.0]
+            [((b.time * quick / 0.45 + dice(m.id, 51) * 9.0) as i64 % 3) as usize],
+        Doing::Grab => pose::GRAB + if far > 0.2 { 1.0 - two(0.35) * half } else { 0.0 },
+        Doing::Jolt => pose::JOLT + half,
+        Doing::Drop => pose::DROP + half,
+        Doing::Down => pick(&pose::CORPSE, who, 43),
+        Doing::Crawl => pose::CRAWL + two(1.2),
+        Doing::Goes if undead => pose::LURCH + step(0.19),
+        Doing::Goes => pose::RUN + step(0.34),
     }
 }
 
