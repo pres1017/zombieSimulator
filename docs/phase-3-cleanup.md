@@ -8,7 +8,7 @@
 
 | Seen | Cause | Now | Before | After |
 |---|---|---|---|---|
-| **Fights stood still for half a second** (448 and 477 ms) | The first close look compiled the shader of every material at once. It happens once, never again after that | Each material is drawn as a speck in the very first picture, before anybody looks closely | worst picture 1,147 ms, 99th percentile 11.1 ms | worst 32 ms (24 in a second run), 99th percentile 13.1 ms |
+| **Fights stood still for half a second** (448 and 477 ms) | The first close look compiled the shader of every material at once. It happens once, never again after that | Each material is drawn once as a speck after a run is opened, one in each picture | worst picture 1,147 ms, 99th percentile 11.1 ms | worst 13 ms (15 in a second run), 99th percentile 9.9 ms (11.4) |
 | **A building took 634 ms to open** | It was no frozen picture. The roof before it closes in 200 ms, the new one opens in 400 | Left as it is; now measured | one number for all of it | see below |
 | **65 m/s when somebody comes back into view** | Whoever reached a fight out of view was forgotten there and begun anew. Mended in `385d3e5`. Following people all the way showed two more: a late sprint at 35 m/s, and a way of 1,200 m around for 138 m | One pace from start to end; straight on if the roads are over three times as far | at `61e0e93` up to 34.8 m/s, and thrown back by up to 14.5 m | at most 24.1 m/s, never thrown back |
 | **One can't tell who frees whom** | The helper stood behind the car or the zombie, and the pull was over too soon | The helper comes from the side from which all three are seen, takes hold, and pulls for longer. The zombie stumbles back | the helper hidden in both rescues by the red car | six rescues tested: hands on the zombie, which ends 1.8 to 2.8 m farther from the victim |
@@ -22,6 +22,8 @@ The speeds are those of the picture. Five minutes of the county's life pass in 2
 ## How it was measured
 
 **Fights and openings**: `godot/proto/scripts/tools/bench.gd` with `--only=fights` and `--only=openings`, East Navarro, Severe, seed 1, from tick 230, 640 by 360, drawn by software and with an empty shader cache each time. It lists the worst pictures with what each part cost. In the worst ones the app's own work is under 4 ms; the rest is drawing. The computer has no graphics card, so **the 448 ms are explained and gone here, but not yet measured again on the desktop with the RX 9070**.
+
+At first all materials were drawn in one single picture. The Android check caught that: on its slow emulator the first picture then took 67 seconds. One at a time, the first picture is as quick as before.
 
 **Openings**, from the press to the first picture with the floor in it, and the longest single picture on the way:
 
@@ -45,5 +47,5 @@ The speeds are those of the picture. Five minutes of the county's life pass in 2
 ## Still open
 
 - The desktop with the RX 9070, for the hitch, and "Measure drawing" on the Pixel.
-- How much longer the first picture of the app takes because it draws every material once.
+- The time to make the materials ready is spent in the first pictures after a run is opened: 3.3 s over 16 pictures here, drawn by software, the longest 0.6 s. On a graphics card and on the Pixel it is not measured.
 - 15 people still stand closer than 0.7 m. They are left where there is no room to move them.

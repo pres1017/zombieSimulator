@@ -46,7 +46,7 @@ var spent := PackedInt32Array([0, 0, 0, 0])
 var firsts := PackedStringArray()
 var _known := {}
 var _warming: Array[Node] = []
-var warmed := false
+var _first_shown := -1
 var shadows := true
 
 var _view := SubViewport.new()
@@ -291,7 +291,7 @@ func _ready() -> void:
 
 ## A graphics card's driver makes a shader ready when something is first drawn with it, and all stands still
 ## until then: at the first fight seen from close by, for up to a second. So a speck of everything is drawn
-## in the very first picture, while the run is still being opened.
+## once a run is open, one thing in each picture: all in one would hold up the first by a minute on a slow device.
 func _warm_up() -> void:
 	var speck := Transform3D(Basis.from_scale(Vector3.ONE * 1e-4), Vector3.ZERO)
 	var everywhere := AABB(Vector3(-size.x, -10, -2 * size.y), Vector3(3 * size.x, 100, 3 * size.y))
@@ -333,11 +333,31 @@ func _warm_up() -> void:
 	lamp.material = _mats.lamp
 	_warming.append(lamp)
 	_lamps.add_child(lamp)
-	_was_lit = true # (so that the lamps are drawn once, by day too)
 	var drawn := _warming.map(func(n: Node) -> Material:
 		return n.material if n is CanvasItem else n.material_override)
+	for n: Node in _warming:
+		n.visible = false
 	# (the ground and the roads are drawn from the start)
 	cold = _mats.keys().filter(func(m: String) -> bool: return m not in ["earth", "network"] and _mats[m] not in drawn)
+
+
+func is_warm() -> bool:
+	return _warming.is_empty()
+
+
+## The next speck, in place of the last one. The first comes after the first picture of the run.
+func _process(_dt: float) -> void:
+	if _first_shown < 0 or Engine.get_process_frames() <= _first_shown:
+		return
+	if not _warming.is_empty() and _warming[0].visible:
+		_warming.pop_front().queue_free()
+	if _warming.is_empty():
+		set_process(false)
+		return
+	_warming[0].visible = true
+	if _warming[0] is CanvasItem: # (the lamps, drawn once by day too)
+		_lamps.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 static func _upright() -> QuadMesh:
@@ -577,10 +597,8 @@ func _coarseness(k: float, z: float) -> float:
 func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	if rig == null:
 		return
-	if warmed:
-		_warming.map(func(n: Node) -> void: n.queue_free())
-		_warming.clear()
-	warmed = true
+	if _first_shown < 0:
+		_first_shown = Engine.get_process_frames()
 	var k := get_window().content_scale_factor
 	var coarse := _coarseness(k, rig.zoom.x)
 	var win := get_viewport_rect().size * k

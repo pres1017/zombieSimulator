@@ -7,7 +7,8 @@ func _by_touch() -> void:
 	get_window().size = Vector2i(1280, 720)
 	await frames(3)
 	var rig := main.rig as TownRig
-	hold("everything has been drawn once before anybody looks closely", main.world.cold.is_empty(), main.world.cold)
+	await frames(30)
+	hold("everything has been drawn once before anybody looks closely", main.world.cold.is_empty() and main.world.is_warm(), main.world.cold)
 	main.hud.back()
 	rig.overview(true)
 	await frames(3)
