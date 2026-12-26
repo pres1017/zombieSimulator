@@ -147,7 +147,7 @@ Checked by `sim-core/tests/people.rs`, which also has households that are found 
 
 Films: `60-last-stand` (four people, one with a bat, in a house at night with six of the undead in it), `62-held-in-the-street` (six people against three of the undead at midday: somebody is held twice and pulled free twice) and `63-three-against-two` (in a house, with a bat and a knife). Their moments were chosen again after the second review, because the run goes another way since then.
 
-**A household that runs for it** (`64-run-for-it`, and the same at 4 times, the slowest pace the app has, in `65-run-for-it-slowly`): six people in Kerens leave their house in one tick and meet two of the undead in front of it. `sim-host/tests/fights.rs` plays that run four times: with nobody looking, with the house open and drawn frame by frame at 4 and at 30 times life, and closed and opened again in the tick before and the tick of the escape. All four end in the same state.
+**A household that runs for it** (`64-run-for-it`, and the same at 4 times, the slowest pace the app has, in `65-run-for-it-slowly`): six people in Kerens leave their house in one tick and fight two of the undead at the next crossing, with two bats and bare hands. `sim-host/tests/fights.rs` plays that run four times: with nobody looking, with the house open and drawn frame by frame at 4 and at 30 times life, and closed and opened again in the tick before and the tick of the escape. All four end in the same state.
 
 ## After Astra's first review
 
