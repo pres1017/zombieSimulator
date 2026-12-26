@@ -10,16 +10,18 @@
 //! Then the shots of the tick's fights, which fall after all that, and what those undead who stand within
 //! RADIUS m of one, or are named, make of them before the tick is over: what each was after until then, what it
 //! is after now, when it sets off and how far it gets. Who fires at which of them, and what comes of it, is as the
-//! fight itself has it. One that turns but sets off in a later tick is followed from there until it has moved.
+//! fight itself has it; BESIDES tells of rounds that went at people instead, with what the log says of them. One that turns but sets off in a later tick is followed from there until it has moved.
 //!
 //!   ... --example undead -- --run=DIR FROM TO X Y RADIUS [NUMBER ...]
 //!
 //! The same for a run that is kept in DIR (which stays as it is), as this engine carries it on: the save from
 //! before film 41 is the benchmark of Phase 3G.
 
+use std::collections::HashMap;
+
 use sim_core::save::store::Store;
 use sim_core::state::Snapshot;
-use sim_core::tick::blows::Deed;
+use sim_core::tick::blows::{Blow, Deed};
 use sim_core::tick::{field, Run};
 
 const DOES: [&str; 7] = ["idle", "goes to a place", "after somebody", "drifts", "at a wall", "in a house", "held"];
@@ -83,21 +85,33 @@ fn fights(r: &mut Run, radius: f32, named: &[usize], later: &mut Vec<Later>) {
     let mut shots: Vec<(f32, f32)> =
         s.sim.noises.iter().filter(|n| n.0 == tick && n.3 == gun).map(|n| (n.1 as f32, n.2 as f32)).collect();
     shots.dedup();
+    let mut told_of: HashMap<u32, i32> = HashMap::new();
     for c in r.clashes() {
-        let mut by: Vec<u32> = c.blows.iter().filter(|b| b.deed == Deed::Shot).map(|b| b.by).collect();
+        let shot = |b: &&Blow| b.deed == Deed::Shot;
+        let mut by: Vec<u32> = c.blows.iter().filter(shot).map(|b| b.by).collect();
         by.sort_unstable();
         by.dedup();
         for p in by {
             let at = c.people.iter().find(|x| x.id == p).map_or((0.0, 0.0), |x| (x.x, x.y));
-            let fired = was.sim.H.ammo.data[p as usize] - s.sim.H.ammo.data[p as usize];
-            let told: Vec<String> = c
-                .blows
-                .iter()
-                .filter(|b| b.deed == Deed::Shot && b.by == p)
-                .map(|b| format!("undead {} {:?}", b.at, b.came))
-                .collect();
+            let own = c.blows.iter().filter(shot).filter(|b| b.by == p);
+            let told: Vec<String> = own.map(|b| format!("undead {} {:?}", b.at, b.came)).collect();
+            *told_of.entry(p).or_default() += told.len() as i32;
             let place = if c.b < 0 { "the open".into() } else { format!("building {}", c.b) };
-            println!("  FIRES person {p} at {:.0},{:.0} in {place}, {fired} rounds: {}", at.0, at.1, told.join(", "));
+            let n = told.len();
+            println!("  FIRES person {p} at {:.0},{:.0} in {place}, {n} rounds: {}", at.0, at.1, told.join(", "));
+        }
+    }
+    // (what is gone besides went at people, or over their heads: the log has why)
+    for p in 0..was.sim.H.n as usize {
+        let gone = was.sim.H.ammo.data[p] - s.sim.H.ammo.data[p] - told_of.get(&(p as u32)).unwrap_or(&0);
+        if gone != 0 {
+            let who = [format!("\"a\":{p},"), format!("\"b\":{p},")];
+            let why: Vec<&str> = s.meta.events[was.meta.events.len()..]
+                .iter()
+                .map(|e| e.as_str())
+                .filter(|e| who.iter().any(|w| e.contains(w)))
+                .collect();
+            println!("  BESIDES person {p}, {gone} rounds not at the undead: {}", why.join(" "));
         }
     }
     let (zz, now) = (&was.sim.Z, &s.sim.Z);

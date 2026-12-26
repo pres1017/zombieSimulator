@@ -7,7 +7,7 @@ The same save as ../phase-3f/undead-41.txt, from just before the shot, carried o
 A line "tick 318" is the step from tick 318 to 319. "pull": how strongly it still goes for what it last heard.
 FIRES: who fires in the tick's fights, from where, and what comes of each shot, as the fight has it. Then what each of
 those within 70 m makes of the shots before the tick is over: what it was after until then, whether it turns, when it
-sets off, and what it is after now. DEFERRED: what one that had done its walking for that tick does in the next.
+sets off, and what it is after now. BESIDES: rounds that went at people instead, and what the log says of them. DEFERRED: what one that had done its walking for that tick does in the next.
 
 tick 317	day 1 22:25
   undead 9 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then after somebody (person 8707), moves 2 m
@@ -56,6 +56,7 @@ tick 318	day 1 22:30
   undead 75 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
   undead 79 at 15644,22003	after somebody (person 8710)	hears dog_bark 0.60 from 15635,22047, 45 m off (pull 0.60 before)	nearest: 4874 at 40 m, 5629 at 42 m, 4872 at 42 m	then after somebody (person 8710), moves 47 m
   FIRES person 5217 at 15644,21986 in building 3744, 2 rounds: undead 54 Nothing, undead 54 Nothing
+  BESIDES person 2651, 2 rounds not at the undead: {"t":318,"k":"mistaken","a":2651,"b":5629,"d":5,"outcome":"down","bld":3744,"night":true,"h":4.8,"x":15643,"y":21984,"tx":15640,"ty":21988} {"t":318,"k":"trust","a":5629,"b":2651,"v":0.0,"d":-3.0,"why":"shot me for one of them"}
     undead 0 at 15616,21969	32 m from the shot	until then at a wall (building 3744)	turns to it, sets off 107 s after the tick began	then goes to a place (15642,21994), moves 0 m
     undead 9 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
     undead 10 at 15694,22012	56 m from the shot	until then after somebody (person 8711)	does not turn to it	then after somebody (person 8711), moves 0 m
@@ -121,8 +122,9 @@ tick 321	day 1 22:45
   undead 42 at 15642,22003	after somebody (person 3807)	hears hammering 0.60 from 15686,22064, 75 m off (pull 0.80 before)	nearest: 3807 (bitten) at 13 m, 4608 at 15 m, 4610 at 16 m	then after somebody (person 3807), moves 0 m
   undead 50 at 15609,21926	goes to a place (15631,21960)	hears scream 0.80 from 15640,21984, 66 m off (pull 0.87 before)	nearest: 4004 at 47 m, 4003 at 50 m, 4005 at 50 m	then at a wall (building 3744), moves 48 m
   undead 54 at 15640,21970	after somebody (person 4611)	hears scream 0.80 from 15640,21984, 14 m off (pull 0.88 before)	nearest: 4611 (bitten) at 14 m, 4610 at 17 m, 4609 at 17 m	then after somebody (person 4611), moves 0 m
-  FIRES person 5217 at 15644,21986 in building 3744, 5 rounds: undead 50 Nothing, undead 50 Nothing, undead 0 Crippled, undead 0 Nothing
+  FIRES person 5217 at 15644,21986 in building 3744, 4 rounds: undead 50 Nothing, undead 50 Nothing, undead 0 Crippled, undead 0 Nothing
   FIRES person 2651 at 15643,21984 in building 3744, 4 rounds: undead 50 Nothing, undead 50 Staggered, undead 0 Nothing, undead 0 Staggered
+  BESIDES person 5217, 1 rounds not at the undead: {"t":321,"k":"mistaken","a":5217,"b":4005,"d":6,"outcome":"dead","bld":3744,"night":true,"h":4.8,"x":15644,"y":21986,"tx":15639,"ty":21990}
     undead 0 at 15641,21970	15 m from the shot	until then after somebody (person 4611)	does not turn to it	then after somebody (person 4003), moves 0 m
     undead 16 at 15647,21941	43 m from the shot	until then goes to a place (15641,21976)	does not turn to it	then goes to a place (15641,21976), moves 0 m
     undead 20 at 15642,22003	17 m from the shot	until then after somebody (person 3807)	does not turn to it	then after somebody (person 4610), moves 0 m
@@ -171,6 +173,7 @@ The same for all within 300 m (the last number 300), only those who turn to a sh
 tick 317	day 1 22:25
 tick 318	day 1 22:30
   FIRES person 5217 at 15644,21986 in building 3744, 2 rounds: undead 54 Nothing, undead 54 Nothing
+  BESIDES person 2651, 2 rounds not at the undead: {"t":318,"k":"mistaken","a":2651,"b":5629,"d":5,"outcome":"down","bld":3744,"night":true,"h":4.8,"x":15643,"y":21984,"tx":15640,"ty":21988} {"t":318,"k":"trust","a":5629,"b":2651,"v":0.0,"d":-3.0,"why":"shot me for one of them"}
     undead 0 at 15616,21969	32 m from the shot	until then at a wall (building 3744)	turns to it, sets off 107 s after the tick began	then goes to a place (15642,21994), moves 0 m
     undead 13 at 15544,21768	238 m from the shot	until then goes to a place (15419,21733)	turns to it, on its way already, and turns as it goes on	then goes to a place (15627,22003), moves 0 m
     undead 17 at 15608,21783	204 m from the shot	until then goes to a place (15694,21625)	turns to it, on its way already, and turns as it goes on	then goes to a place (15597,22008), moves 0 m
@@ -194,8 +197,9 @@ tick 319	day 1 22:35
   DEFERRED undead 38, turned by the shot of tick 318 (on its way already, and turns as it goes on): gets to the house it was fired from, moves 62.7 m, then at a wall (building 3744)
 tick 320	day 1 22:40
 tick 321	day 1 22:45
-  FIRES person 5217 at 15644,21986 in building 3744, 5 rounds: undead 50 Nothing, undead 50 Nothing, undead 0 Crippled, undead 0 Nothing
+  FIRES person 5217 at 15644,21986 in building 3744, 4 rounds: undead 50 Nothing, undead 50 Nothing, undead 0 Crippled, undead 0 Nothing
   FIRES person 2651 at 15643,21984 in building 3744, 4 rounds: undead 50 Nothing, undead 50 Staggered, undead 0 Nothing, undead 0 Staggered
+  BESIDES person 5217, 1 rounds not at the undead: {"t":321,"k":"mistaken","a":5217,"b":4005,"d":6,"outcome":"dead","bld":3744,"night":true,"h":4.8,"x":15644,"y":21986,"tx":15639,"ty":21990}
     undead 12 at 15775,21961	133 m from the shot	until then at a wall (building 3929)	turns to it, sets off 111 s after the tick began	then goes to a place (15666,22009), moves 0 m
     undead 13 at 15545,21834	179 m from the shot	until then goes to a place (15538,21864)	turns to it, on its way already, and turns as it goes on	then goes to a place (15635,21937), moves 0 m
     undead 15 at 15666,21821	164 m from the shot	until then goes to a place (15720,21800)	turns to it, on its way already, and turns as it goes on	then goes to a place (15619,21992), moves 0 m
