@@ -61,7 +61,7 @@ Three faults left over from Phase 3 ([the list](phase-3-retrospective.md)), all 
 
 Somebody in several fights of the same five minutes set out for the next while still in the last, and the undead who fought inside a house stayed at its wall. In 7 strokes the two still do not get to each other in time; the wound is shown and the stroke is not. `examples/reach.rs` counts all this for any stretch of a run.
 
-**The engine's log has one new entry**: where the way in was that gave (`ENGINE_REV` 9). Nothing plays out differently.
+**The engine's log has one new entry**: where the way in was that gave (`ENGINE_REV` 9). Nothing plays out differently: the same run on engines 8 and 9 (East Navarro, Severe, seed 3, 420 ticks) has the same 23,994 lines but for that.
 
 ## What it costs
 
