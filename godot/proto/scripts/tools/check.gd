@@ -3,6 +3,19 @@ extends "res://scripts/tools/check.gd"
 ## res://proto/town.tscn -- --check. What differs is where things are to be touched.
 
 
+## --check=stories: only what is told of people, for work on it.
+func run() -> void:
+	if Main.arg("check") != "stories":
+		await super()
+		return
+	await frames(3)
+	await begin("small", "hard_won", 3)
+	await play_to(TICKS)
+	await _stories()
+	print("CHECK ", "all hold" if _bad == 0 else "%d FAILED" % _bad)
+	main.quit(mini(_bad, 1))
+
+
 func _by_touch() -> void:
 	get_window().size = Vector2i(1280, 720)
 	await frames(3)
@@ -45,6 +58,7 @@ func _by_touch() -> void:
 	hold("two fingers zoom", absf(rig.ppm() - 1.0) < 0.02, rig.ppm())
 	hold("and open nothing", not main.hud.card.visible)
 	await _followed()
+	await _stories()
 	await _indoors()
 	await _looks()
 	await _mid_stride()
@@ -106,6 +120,69 @@ func _followed() -> void:
 	main.set_playing(false)
 	main.hud.back()
 	await until(func() -> bool: return main.status.get("phase") == "paused")
+
+
+## The sheet of somebody one follows grows from how things stand to their story and to the page of
+## lines, tells nothing ahead of the clock, and whom to follow is offered by what has happened to them.
+func _stories() -> void:
+	var was := get_window().size
+	get_window().size = Vector2i(430, 932)
+	await frames(5)
+	var hud := main.hud as TownHud
+	var card := hud.card as TownCard
+	hud.show_panel(hud.find)
+	hud._look_for("")
+	await until(func() -> bool: return hud._found.get_child_count() > 1, 30.0)
+	var offered: Dictionary = await ask({"do": "discover", "tick": main.seen_tick()})
+	hold("somebody worth following is offered", offered.all.size() > 0 and hud._found.get_child_count() > offered.all.size(), offered.all.size())
+	var who := int(offered.all[0].id)
+	hud.choose(who)
+	hold("and is told of when chosen", await until(func() -> bool: return card.visible and int(card.story.get("id", -1)) == who, 30.0), who)
+	hud.find.visible = false
+	card.pull(0)
+	await frames(3)
+	var small := card.size.y
+	hold("the sheet is small at first, with the faces of their household", small < 450.0 and not card._text.visible
+			and card._faces.get_child_count() == card.story.people.size(), small)
+	card.pull(1)
+	await frames(3)
+	hold("pulled up it has their story", card.size.y > small + 150.0 and card._text.visible and card.story.beats.size() > 0
+			and card._text.get_parsed_text().length() > 40, [card.size.y, card.story.beats.size()])
+	var late := func(beats: Array) -> bool: return beats.any(func(b: Dictionary) -> bool: return int(b.tick) > main.seen_tick())
+	hold("nothing of it is ahead of the clock", not late.call(card.story.beats), main.seen_tick())
+	for of: String in ["family", "company", "these"]:
+		card.page_wanted.emit(of)
+		await until(func() -> bool: return hud.page.told.has("lanes"), 30.0)
+		await frames(3)
+		hold("the page of lines opens: " + of, hud.page.visible and hud.page.told.lanes.size() > 0
+				and hud.page._body.get_child_count() > 0, hud.page.told.get("title"))
+	var other := int(offered.all[-1].id)
+	hud.page.picking.emit()
+	hud.choose(other)
+	await until(func() -> bool: return hud.page.told.get("lanes", []).size() == 2, 30.0)
+	hold("somebody else can be put beside them", hud.page.told.lanes.any(func(l: Dictionary) -> bool: return int(l.id) == other), other)
+	hud.back()
+	await frames(2)
+	hold("closed, the page gives the sheet back", not hud.page.visible and card.visible)
+	# one of the undead: whose it was, how the infection came to them, and how their crowd came together
+	var up := range(12000).filter(func(id: int) -> bool: return is_finite(main.sim.stage_place(1, id).x))
+	hold("there are undead to look at", not up.is_empty(), up.size())
+	for z: int in up:
+		main.show_one(1, z)
+		await until(func() -> bool: return card.kind == 1 and card.id == z and not card.story.is_empty(), 30.0)
+		if not card.story.get("up", false):
+			continue # (put down by now)
+		hold("one of the undead is told of by who they were", card._title.text.begins_with("What had been "), card._title.text)
+		for of: String in ["trace", "horde"]:
+			card.page_wanted.emit(of)
+			await until(func() -> bool: return hud.page.told.has("back" if of == "trace" else "n"), 30.0)
+			await frames(3)
+			hold("its page opens: " + of, hud.page.visible and hud.page._body.get_child_count() > 0, hud.page._title.text)
+		hud.back()
+		break
+	hud.back()
+	get_window().size = was
+	await frames(5)
 
 
 ## A building opens when it is chosen from close by, with its rooms on the card; a staged scene takes

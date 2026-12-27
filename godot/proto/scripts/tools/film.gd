@@ -102,6 +102,10 @@ const FILMS := {
 	"66-past-on-their-way": {of = INDOORS, at = 467, spot = Vector2(15166, 22188), look = "t0", ppm = 17.0, pace = 1, lasts = 52, looks = true},
 	# (four run for it past six at the door of the house of 60, in the tick after 236; the same at 4 times)
 	"64-run-for-it": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 0, who = 1130, looks = true, faces = 2},
+	# (Phase 4: the last of a family of six, from the hour they leave her behind to the night the others die. Her
+	# story is open and tells it as it happens; then the six of them side by side)
+	"72-the-last-of-six": {of = ["hard_won", 2], at = 1393, look = "t0", ppm = 9.0, pace = 2, lasts = 62, follow = 0, who = 3401, portrait = true,
+			acts = [[3.0, "story"], [44.0, "stop"], [48.0, "family"]], paces = [[26.0, 4]], reads = [51.0, 61.0]},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -169,6 +173,7 @@ func _process(delta: float) -> void:
 
 ## The clock and the pace, once the app has taken up this frame's ticks.
 func _say() -> void:
+	_label.visible = not (main.hud as TownHud).page.visible
 	_label.text = "%s   %s   offline render, true timing" % [Hud.clock(main.minute()), _pace_text(main.speed)]
 	if not (main as TownMain)._staged.is_empty():
 		_label.text = "staged example, not a run   offline render, true timing"
@@ -315,6 +320,12 @@ func _film(name_: String, f: Dictionary) -> void:
 					_say()
 					await _there()
 				told.switches = told.get("switches", []) + [s]
+		for s: Array in f.get("acts", []):
+			if n == int(s[0] * FPS):
+				await _act(s[1])
+		if f.has("reads"): # (the page is read from its top to its end)
+			var bar := (main.hud as TownHud).page._scroll.get_v_scroll_bar()
+			bar.value = (bar.max_value - bar.page) * smoothstep(f.reads[0], f.reads[1], float(n) / FPS)
 		for s: Array in f.get("paces", []):
 			if n == int(s[0] * FPS):
 				main.set_speed(s[1])
@@ -363,6 +374,20 @@ func _film(name_: String, f: Dictionary) -> void:
 	var j := FileAccess.open(_dir.path_join(name_ + ".json"), FileAccess.WRITE)
 	j.store_string(JSON.stringify(told, "  ", false))
 	print("FILM ", name_, " ", told.first_tick, " to ", told.last_tick, ", ", told.offline_milliseconds_a_frame, " ms a frame")
+
+
+## What a hand would do: the sheet drawn up, everything stopped, a page opened.
+func _act(what: String) -> void:
+	var h := main.hud as TownHud
+	var c := h.card as TownCard
+	if what == "stop":
+		_on = false
+		main.set_playing(false)
+	elif what == "story":
+		c.pull(1)
+	else:
+		c.page_wanted.emit(what)
+		await until(func() -> bool: return not h.page.told.is_empty() and h.page._asked < 0, 30.0)
 
 
 ## Scene after scene up to the `last`, each held for a while at its end; false after the last.

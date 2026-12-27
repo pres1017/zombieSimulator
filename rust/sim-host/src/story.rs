@@ -1577,8 +1577,23 @@ fn fares(t: &Teller, q: i64, s: &Standing, knows: bool) -> Result<(&'static str,
     if mine || t.v.standing(t.p)?.is_some_and(|m| !m.alive || m.gone) {
         return Ok(("well", String::new()));
     }
+    if let Some(at) = usual(t, q)? {
+        return Ok(("well", at.into()));
+    }
     let with = t.v.together(t.p, q, (now - 288).max(0))?.last().is_some_and(|x| x.1.is_none());
+    if !with && t.v.standing(t.p)?.is_some_and(|m| !m.aware) {
+        return Ok(("well", String::new())); // (on an ordinary day nobody is apart)
+    }
     Ok(if with { ("well", String::new()) } else { ("apart", "apart".into()) })
+}
+
+/// "at work", or "at school", for who is there on an ordinary day.
+fn usual(t: &Teller, q: i64) -> Result<Option<&'static str>> {
+    let k = q as usize;
+    let Some(s) = t.v.standing(q)?.filter(|s| s.alive && !s.gone) else { return Ok(None) };
+    let at_work = matches!(s.place, Place::Building(b) if b == i64::from(t.f.work[k]) && t.f.work[k] != t.f.home[k]);
+    let last = t.v.path(q, (t.v.tick() - 288).max(0))?.last().is_some_and(|s| s.routine || s.doing == Some("routine"));
+    Ok((at_work && last).then_some(if t.f.job[k] == 2 { "at school" } else { "at work" }))
 }
 
 fn v_alive(v: &View, q: i64) -> bool {
@@ -1645,6 +1660,9 @@ fn state(t: &Teller) -> Result<String> {
     if s.infected && (s.knows_bitten || t.dev) {
         return Ok(format!("Bitten{}", if s.knows_bitten { ", and knows it" } else { ", and does not know it" }));
     }
+    if let Some(at) = usual(t, p)? {
+        return Ok(upper(at.into()));
+    }
     Ok(match () {
         _ if home.len() == 1 => match () {
             _ if s.aware => {
@@ -1665,10 +1683,11 @@ fn state(t: &Teller) -> Result<String> {
             _ => "Lives alone".into(),
         },
         _ if alive.is_empty() => "The last of the family".into(),
+        _ if with.len() < alive.len() && !lost && !s.aware => "An ordinary day".into(),
         _ if with.is_empty() => {
             let since = alive.iter().filter_map(|&m| t.v.together(p, m, 0).ok()?.last()?.1).max();
             match since {
-                Some(x) if now - x < SHORT => format!("With {} family", t.hers(p)),
+                Some(x) if now - x < SHORT => format!("Just parted from {} family", t.hers(p)),
                 Some(x) => format!("Apart from {} family since {}", t.hers(p), hour(f, x, now)),
                 None => format!("{she} has not seen {} family since it began", t.hers(p)),
             }
