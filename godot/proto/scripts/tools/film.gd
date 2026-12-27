@@ -102,6 +102,15 @@ const FILMS := {
 	"66-past-on-their-way": {of = INDOORS, at = 467, spot = Vector2(15166, 22188), look = "t0", ppm = 17.0, pace = 1, lasts = 52, looks = true},
 	# (four run for it past six at the door of the house of 60, in the tick after 236; the same at 4 times)
 	"64-run-for-it": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 0, who = 1130, looks = true, faces = 2},
+	# (Phase 4: the last of a family of six, from the hour they leave her behind to the night the others die. Her
+	# story is open and tells it as it happens; then the six of them side by side)
+	"72-the-last-of-six": {of = ["hard_won", 2], at = 1393, look = "t0", ppm = 9.0, pace = 2, lasts = 62, follow = 0, who = 3401, portrait = true,
+			acts = [[3.0, "story"], [44.0, "stop"], [48.0, "family"]], paces = [[26.0, 4]], reads = [51.0, 61.0]},
+	# (a fever, a death at home and bites in the family, twice over, beside the ten-year-old who sat with both of
+	# them; just before the first gets up the run is saved, closed and opened again)
+	"73-who-sat-with-them": {of = ["hard_won", 2], at = 206, look = "t0", ppm = 14.0, pace = 3, lasts = 84, follow = 0, who = 8794, portrait = true,
+			acts = [[1.0, "story"], [8.0, "again"], [69.0, "stop"], [70.5, "family"]],
+			paces = [[5.0, 4], [8.0, 2], [33.0, 3], [45.0, 2], [65.0, 4]], reads = [73.0, 83.0]},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -119,8 +128,9 @@ var _car_tick := -1
 var _parked := {}
 ## Which of the film's days is shown.
 var _day := 0
-## Seconds that the label still tells of a cut to another vehicle.
+## Seconds that the label still tells of a cut to another vehicle, or of what else was cut.
 var _cut := 0.0
+var _cut_to := "another vehicle from here"
 
 
 func run() -> void:
@@ -173,7 +183,9 @@ func _say() -> void:
 	if not (main as TownMain)._staged.is_empty():
 		_label.text = "staged example, not a run   offline render, true timing"
 	if _cut > 0.0:
-		_label.text += "   CUT: another vehicle from here"
+		# (upright there is no room for more)
+		var upright := get_viewport().get_visible_rect().size.x < 656
+		_label.text = ("" if upright else _label.text + "   ") + "CUT: " + _cut_to
 	if not main.hud.visible:
 		_label.text = "%s   %s" % [Town.TREATMENTS[Town.treatment], Hud.clock(main.minute())]
 	_label.reset_size()
@@ -315,6 +327,12 @@ func _film(name_: String, f: Dictionary) -> void:
 					_say()
 					await _there()
 				told.switches = told.get("switches", []) + [s]
+		for s: Array in f.get("acts", []):
+			if n == int(s[0] * FPS):
+				await _act(s[1])
+		if f.has("reads"): # (the page is read from its top to its end)
+			var bar := (main.hud as TownHud).page._scroll.get_v_scroll_bar()
+			bar.value = (bar.max_value - bar.page) * smoothstep(f.reads[0], f.reads[1], float(n) / FPS)
 		for s: Array in f.get("paces", []):
 			if n == int(s[0] * FPS):
 				main.set_speed(s[1])
@@ -363,6 +381,45 @@ func _film(name_: String, f: Dictionary) -> void:
 	var j := FileAccess.open(_dir.path_join(name_ + ".json"), FileAccess.WRITE)
 	j.store_string(JSON.stringify(told, "  ", false))
 	print("FILM ", name_, " ", told.first_tick, " to ", told.last_tick, ", ", told.offline_milliseconds_a_frame, " ms a frame")
+
+
+## What a hand would do: the sheet drawn up, everything stopped, a page opened.
+func _act(what: String) -> void:
+	var h := main.hud as TownHud
+	var c := h.card as TownCard
+	if what == "stop":
+		_on = false
+		main.set_playing(false)
+	elif what == "story":
+		c.pull(1)
+	elif what == "again":
+		await _again()
+	else:
+		c.page_wanted.emit(what)
+		await until(func() -> bool: return not h.page.told.is_empty() and h.page._asked < 0, 30.0)
+		_label.visible = not h.page.visible
+
+
+## The run is saved, closed and opened again, and whoever was followed is followed on.
+func _again() -> void:
+	var who := (main.hud as TownHud).card.id
+	var kind := (main.hud as TownHud).card.kind
+	var ppm: float = main.rig.ppm()
+	var tick: int = main.sim.tick()
+	_on = false
+	main.set_playing(false)
+	main.open(main.run_dir, -1)
+	if not await until(func() -> bool: return main.world != null and main.sim.tick() == tick, 60.0):
+		printerr("FILM the run did not come back at tick ", tick)
+	main.show_one(kind, who)
+	main.rig.go(main._where(kind, who), ppm, true)
+	(main.world as Town).time += 5.0
+	await frames(20)
+	await _there()
+	((main.hud as TownHud).card as TownCard).pull(1)
+	_goal = tick
+	_cut_to = "saved, closed and opened again"
+	_cut = 4.0
 
 
 ## Scene after scene up to the `last`, each held for a while at its end; false after the last.

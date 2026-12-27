@@ -118,6 +118,10 @@ func run() -> void:
 		main.show_one(int(p[0]), id)
 		main.rig.go(main._where(int(p[0]), id), float(p[2]), true)
 		main.set_speed(int(Main.arg("pace", "1")))
+		if Main.arg("sheet") != "":
+			await sheet()
+			main.quit()
+			return
 		main.set_playing(true)
 		for k in int(Main.arg("shots", "6")):
 			await get_tree().create_timer(float(Main.arg("every", "2"))).timeout
@@ -125,6 +129,53 @@ func run() -> void:
 			get_viewport().get_texture().get_image().save_png(_dir.path_join("follow_%02d.png" % k))
 			print("SCENE follow ", main.sim.tick(), " share ", snappedf(main._share, 0.01), " at ", main._where(int(p[0]), id), " ", (main.world as Town).counts)
 	main.quit()
+
+
+## The sheet of the one followed, and pages of it, a picture of each:
+## --sheet=small,story,details:12 (from its 12th line),family,company,trace,horde,find,with:7/8/9 (these beside them), mark:7
+func sheet() -> void:
+	var h := main.hud as TownHud
+	var c := h.card as TownCard
+	await until(func() -> bool: return not c.story.is_empty(), 20.0)
+	for l in Main.arg("sheet").split(","):
+		var t0 := Time.get_ticks_msec()
+		match l.get_slice(":", 0):
+			"small":
+				c.pull(0)
+			"story":
+				c.pull(1)
+			"details":
+				c.pull(1)
+				c._turn_to(true)
+				await until(func() -> bool: return not c.shown.is_empty(), 20.0)
+				if ":" in l: # (from this line of it on)
+					await frames(3)
+					c._text.scroll_to_line(int(l.get_slice(":", 1)))
+			"find":
+				h.show_panel(h.find)
+				await until(func() -> bool: return h._found.get_child_count() > 0, 20.0)
+			"with":
+				h.page.close()
+				c.page_wanted.emit("these")
+				for p in l.get_slice(":", 1).split("/"):
+					h.page.add(int(p))
+			"mark":
+				h.page._marked = int(l.get_slice(":", 1))
+				h.page._show()
+			_:
+				h.page.told = {}
+				c.page_wanted.emit(l)
+		await until(func() -> bool: return not h.page.visible or not h.page.told.is_empty() and h.page._asked < 0, 60.0)
+		print("SHEET ", l, " ", Time.get_ticks_msec() - t0, " ms")
+		await until(func() -> bool:
+			main._stale = true
+			return (main.world as Town).settled(), 40.0)
+		for n in 6:
+			(main.world as Town).time += 0.5
+			main._stale = true
+			await frames(2)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_dir.path_join("sheet_%s.png" % l.replace(":", "_").replace("/", "_")))
 
 
 ## The menu's way into the buildings: --page=1

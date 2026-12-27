@@ -41,7 +41,8 @@ const BLOCK: usize = 1 << 20;
 /// The same for a column that is read in parts: small enough to unpack for a few rows.
 const FINE: usize = 1 << 16;
 /// Blocks of such columns kept unpacked: the next question is mostly about what is beside the last.
-const KEPT: usize = 24;
+/// (With 24, telling one life in a county of 57,000 unpacked the same ones over and over, for 2 s.)
+const KEPT: usize = 128;
 /// Deflate's fastest level: most of a county is zeros, and more effort buys 15% for 4x the time.
 const LEVEL: u8 = 1;
 

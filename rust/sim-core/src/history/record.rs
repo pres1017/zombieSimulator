@@ -151,7 +151,8 @@ impl Day {
 }
 
 impl Frame {
-    fn of(s: &Sim) -> Frame {
+    /// Everyone as they are now.
+    pub fn of(s: &Sim) -> Frame {
         let undead_n = s.Z.n as usize;
         Frame {
             people: (0..s.H.n as usize).map(|p| person(s, p, 0).settled()).collect(),

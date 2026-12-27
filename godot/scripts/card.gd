@@ -65,7 +65,7 @@ func _ready() -> void:
 
 func open(what: int, which: int) -> void:
 	if what != kind or which != id:
-		_text.scroll_to_line(0)
+		_fresh()
 		shown = {}
 		next = {}
 	kind = what
@@ -73,10 +73,15 @@ func open(what: int, which: int) -> void:
 	ask()
 
 
+## Somebody else is to be shown.
+func _fresh() -> void:
+	_text.scroll_to_line(0)
+
+
 func ask() -> void:
 	if kind >= 0:
 		_asked_at = Time.get_ticks_msec()
-		_asked = sim.ask(JSON.stringify({"do": KINDS[kind], "id": id}))
+		_asked = sim.ask(JSON.stringify({"do": KINDS[kind], "id": id, "tick": maxi(_tick, 0)}))
 
 
 func close_card() -> void:
@@ -96,7 +101,7 @@ func take(number: int, json: String) -> bool:
 	took = (Time.get_ticks_msec() - _asked_at) / 1000.0
 	next = JSON.parse_string(json)
 	visible = true
-	if next.has("error") or next.get("tick", -1) <= _tick or shown.is_empty():
+	if next.has("error") or next.get("tick", -1) <= _tick or shown.is_empty() or _ahead():
 		_show(next)
 	return true
 
@@ -125,10 +130,19 @@ func _show(what: Dictionary) -> void:
 		_sub.text = shown.error
 		_text.text = ""
 		return
+	_head()
+	_write()
+
+
+func _head() -> void:
 	_title.text = shown.title
 	_sub.text = shown.sub
 	_follow.visible = kind <= 1
-	_write()
+
+
+## The run went on: what is told is to be told anew.
+func renew() -> void:
+	ask()
 
 
 func _write() -> void:
@@ -142,26 +156,25 @@ func _ahead() -> bool:
 	return shown.get("tick", -1) > _tick
 
 
+## What of it is so at the tick the picture is at: opened in the middle of a step, a card has that beside
+## what the step leads to.
+func _seen() -> Dictionary:
+	return shown.get("seen", shown) if _ahead() else shown
+
+
 ## The lines at the top, as true as what is seen of them.
 func _lines() -> Array:
-	if kind > 1:
-		return shown.lines
+	var lines: Array = _seen().lines
 	# (what comes: held back until now, or opened in the middle of a step)
 	var to: Dictionary = shown if _ahead() else next
-	if to.is_empty():
-		return shown.lines
-	if to.get("before") != null:
-		if not _ahead():
-			return shown.lines
-		var kept: Array = shown.lines.filter(func(l: Array) -> bool: return l[0] in ["Home", "Work", "School"])
-		return [["Fate", to.before]] + kept
+	# (what somebody does after something happened to them would tell of it)
+	if kind > 1 or to.is_empty() or to.get("befell", false):
+		return lines
 	var all := []
-	for l: Array in shown.lines:
+	for l: Array in lines:
 		var says: String = l[1]
 		if l[0] == "Where" and _going == 1:
 			says = "on the way"
-		elif l[0] == "Where" and _going == 0 and _ahead():
-			says = "about to go"
 		elif l[0] in ["Where", "Doing"] and _going > 0:
 			for n: Array in to.lines:
 				if n[0] == l[0]:
@@ -170,29 +183,23 @@ func _lines() -> Array:
 	return all
 
 
-## What happened, without what is still to be seen.
-func _past(all: Array) -> Array:
-	if not _ahead():
-		return all
-	return all.filter(func(e: Dictionary) -> bool: return e.tick < shown.tick - 1)
-
-
 func _written() -> String:
 	var t := PackedStringArray()
+	var seen := _seen()
 	for l: Array in _lines():
 		t.append("[color=#a9a493]%s[/color]  %s" % [l[0], Look.plain(l[1])])
-	if not shown.get("rooms", []).is_empty():
+	if not seen.get("rooms", []).is_empty():
 		t.append("\n[b]Rooms[/b]")
-		for r: Dictionary in shown.rooms:
+		for r: Dictionary in seen.rooms:
 			t.append(_room(r))
-	if not shown.people.is_empty():
+	if not seen.people.is_empty():
 		t.append("\n[b]People[/b]")
-		for p: Dictionary in shown.people:
+		for p: Dictionary in seen.people:
 			var tie: String = p.get("tie", "")
-			var note: String = p.get("note", "") if not _ahead() else ""
+			var note: String = p.get("note", "")
 			t.append("[url=%s:%d][color=%s]%s[/color][/url]%s%s" % [p.kind, p.id, Look.LINK, Look.plain(p.name),
 					", " + tie if tie != "" else "", "  [color=#a9a493]%s[/color]" % Look.plain(note) if note != "" else ""])
-	var events := _past(shown.events)
+	var events: Array = seen.events
 	if not events.is_empty():
 		t.append("\n[b]What happened[/b]  [color=#a9a493]newest first[/color]")
 		var last := ""
@@ -202,9 +209,9 @@ func _written() -> String:
 				t.append("[color=#a9a493]%s[/color]" % e.clock)
 				last = e.clock
 			t.append(("[b]%s[/b]" if e.big else "%s") % Look.plain(e.text))
-		if shown.get("more", 0) > 0:
-			t.append("[color=#a9a493]and %d earlier[/color]" % shown.more)
-	var been := _past(shown.get("been", []))
+		if seen.get("more", 0) > 0:
+			t.append("[color=#a9a493]and %d earlier[/color]" % seen.more)
+	var been: Array = seen.get("been", [])
 	if not been.is_empty():
 		t.append("\n[b]Where they have been[/b]")
 		for k in range(been.size() - 1, -1, -1):

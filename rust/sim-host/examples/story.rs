@@ -1,0 +1,70 @@
+//! Tells the story of someone in a kept run: `story DIR ID [TICK] [story|family|company|these|trace|horde] [ID..]`.
+
+use sim_core::save::Store;
+use sim_host::story;
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let store = Store::open_read_only(std::path::Path::new(&a[0])).unwrap();
+    let ck = store.list().unwrap().into_iter().rev().find_map(|c| c.1.ok()).expect("a save");
+    let h = store.history(&ck).unwrap();
+    let id: i64 = a[1].parse().unwrap();
+    let v = h.at(a.get(2).and_then(|t| t.parse().ok()).unwrap_or(h.end()));
+    match a.get(3).map(String::as_str) {
+        Some(what @ ("family" | "company" | "these")) => {
+            let of = match what {
+                "family" => story::Of::Family(id),
+                "company" => story::Of::Company(id),
+                _ => story::Of::These(a[1..2].iter().chain(&a[4..]).map(|p| p.parse().unwrap()).collect()),
+            };
+            let v = story::lines(v, &of, false).unwrap();
+            if a.iter().any(|x| x == "json") {
+                println!("{v}");
+                return;
+            }
+            println!("{} | {} | {} | {}", v["title"], v["sub"], v["state"], v["clock"]);
+            for r in v["rows"].as_array().unwrap() {
+                let text = |k: &str| story::plain(r[k].as_str().unwrap());
+                println!(
+                    "{} {}  [{}] {}. {}  {} by {}",
+                    text("day"),
+                    text("hour"),
+                    text("kind"),
+                    text("head"),
+                    text("note"),
+                    r["sides"],
+                    r["by"]
+                );
+            }
+        }
+        Some("discover") => {
+            for x in story::discover(v, None).unwrap()["all"].as_array().unwrap() {
+                println!("{} {} {} [{}] {}. {}", x["id"], x["name"], x["age"], x["kind"], x["text"], x["more"]);
+            }
+        }
+        Some("horde") => println!("{}", story::horde(v, id).unwrap()),
+        Some("trace") => println!("{:#}", story::trace(v, id, false).unwrap()),
+        _ => {
+            let v = story::story(v, id, false).unwrap();
+            println!("{} | {} | {}", v["title"], v["sub"], v["state"]);
+            for p in v["people"].as_array().unwrap() {
+                println!("   {} {} {} {} unknown={}", p["name"], p["tie"], p["how"], p["note"], p["unknown"]);
+            }
+            for b in v["beats"].as_array().unwrap() {
+                let text = |k: &str| story::plain(b[k].as_str().unwrap());
+                let why: Vec<String> =
+                    b["why"].as_array().unwrap().iter().map(|w| story::plain(w.as_str().unwrap())).collect();
+                let big = if b["big"] == true { "**" } else { "" };
+                println!(
+                    "{} {}  [{}] {big}{}{big}. {}. ({})",
+                    text("day"),
+                    text("hour"),
+                    text("kind"),
+                    text("head"),
+                    why.join(". "),
+                    text("know")
+                );
+            }
+        }
+    }
+}

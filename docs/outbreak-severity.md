@@ -120,6 +120,8 @@ The rows for Little Tallis, Severe were played with a strain of 2.5. Preston cho
 
 Lowest to highest, with the median in brackets. Every Contained and Hard-won run ends with no undead, and no Severe or Catastrophic run ends at all. In two of the 16 Hard-won runs the people of the county win before it takes hold.
 
+**Engine 7** (27 December 2026) keeps people from trying the same errand again with the undead at the door. The dead by day 7 stay within what differs from seed to seed, a little higher in all four pairs measured ([table](phase-4a.md#what-changed-in-the-simulation)). Engine 8 changes only from how far off a group can have seen its leader die (80 m, 100 before); nothing was measured again for it.
+
 ## Correctness and determinism
 
 - A Hard-won run (Little Tallis, seed 1) killed without warning on the evening of day 11, the day the Guard came in, and resumed from its last save ends day 24 in exactly the state of one never interrupted.

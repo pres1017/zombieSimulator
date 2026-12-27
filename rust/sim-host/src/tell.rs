@@ -73,6 +73,14 @@ impl Say<'_> {
         }
         room
     }
+    /// "himself" or "herself", of whoever it tells of.
+    fn own(&self) -> &'static str {
+        match self.n("a").and_then(|p| self.f.male.get(p as usize)) {
+            Some(true) => "himself",
+            Some(false) => "herself",
+            None => "themselves",
+        }
+    }
     /// By one of the undead: by whom, if it is known who that was.
     fn biter(&self) -> String {
         let known = self.n("zp").filter(|&p| p >= 0);
@@ -184,7 +192,9 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "bite_clean" if !all => format!("{a} is bitten by {}{}.", s.biter(), s.at()),
         "bite_clean" => format!("{a} is bitten by {}{}. It carries nothing.", s.biter(), s.at()),
         "scratched" => format!("{a} is scratched on the {} by {}.", s.s("part"), s.biter()),
-        "turned" | "rose" => format!("{a} dies{} and gets back up.", s.at()),
+        "turned" => format!("{a} dies{} and gets back up.", s.at()),
+        // (killed before: their death has a line of its own)
+        "rose" => format!("{a} gets back up{}.", s.at()),
         // (told by "turned")
         "death" if s.s("cause") == "turned" => return None,
         "death" => format!("{a} dies{}: {}.", s.at(), s.s("cause")),
@@ -198,7 +208,11 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         }
         "held_off" => format!("{} hold off {} of the undead{}.", s.names(&s.all("people")), s.n("n")?, s.at()),
         "special_down" => format!("{} put down a {}{}.", s.names(&s.all("people")), s.s("kind"), s.at()),
-        "put_down_turning" => format!("{a} puts {b} down as they turn{}.", s.at()),
+        "put_down_turning" => {
+            let male = s.n("b").and_then(|p| f.male.get(p as usize)).copied();
+            let turns = male.map_or("they turn", |m| if m { "he turns" } else { "she turns" });
+            format!("{a} puts {b} down as {turns}{}.", s.at())
+        }
         "went_to_turned" => format!("{a} sees {b} among the undead, and goes to them."),
         // (a toddler takes nothing away from it)
         "understands" if s.n("a").is_some_and(|p| f.age[p as usize] < 4) => return None,
@@ -213,11 +227,11 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "conceal" => format!("{a} hides the bite."),
         "confess" => format!("{a} tells {b} about the bite."),
         "fever" => format!("A fever comes over {a}{}.", s.at()),
-        "shrugs_off" => format!("{a} tells themselves it's only a bite."),
+        "shrugs_off" => format!("{a} tells {} it's only a bite.", s.own()),
         "realises_bite" => format!("{a} understands what the bite means."),
         "recognised_bite" => format!("{a} sees the fever in {b}, and knows the bite for what it is."),
-        "isolate" => format!("{a} knows what the bite means, and shuts themselves away{}.", s.at()),
-        "locked_away" if s.n("a") == s.n("b") => format!("{a} locks themselves away{}.", s.at()),
+        "isolate" => format!("{a} knows what the bite means, and shuts {} away{}.", s.own(), s.at()),
+        "locked_away" if s.n("a") == s.n("b") => format!("{a} locks {} away{}.", s.own(), s.at()),
         "locked_away" => format!("{b} locks {a} away{}.", s.at()),
         "exiled" => format!("{b} sends {a} away because of the bite."),
         "sat_with" => format!("{a} sits with {b}, who is burning up."),
@@ -287,6 +301,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         }
         "new_leader" => match (s.n("old"), s.s("why")) {
             (Some(o), "died") => format!("{a} takes charge: {} is dead.", f.person(o)),
+            (Some(o), "away") => format!("{a} takes the lead while {} is away.", f.person(o)),
             (Some(o), "left") => format!("{a} takes the lead from {}.", f.person(o)),
             _ => format!("{a} takes charge."),
         },
@@ -321,7 +336,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
                 None => format!("{a} loses {b}{dear}."),
             }
         }
-        "guilt" => format!("{a} can't forgive themselves over {b}."),
+        "guilt" => format!("{a} can't forgive {} over {b}.", s.own()),
         "bond" => format!("{a} and {b} have become close."),
         "bond_broken" => format!("{a} no longer trusts {b}."),
         "together" => format!("{a} and {b} are together now."),

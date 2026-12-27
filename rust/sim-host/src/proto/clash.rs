@@ -1082,12 +1082,27 @@ impl Reel {
         // whoever strikes at one of them goes there first
         let mut taken: Vec<P> = people.iter().map(|p| at[&(false, *p)]).collect();
         for (n, &p) in people.iter().enumerate() {
-            let first = blows.iter().find(|b| b.by == p && b.deed == Deed::Swing && stands.contains_key(&b.at));
-            let (own, Some(b)) = (at[&(false, p)], first) else { continue };
+            let own = at[&(false, p)];
+            // (and so does whoever fires from afar and pulls one of them off somebody later: they are not to
+            // have their hands on it from where they stood)
+            let far = |b: &Blow| dist(own, stands[&b.at].1) > OWN_WAY;
+            let first = blows.iter().filter(|b| b.by == p && stands.contains_key(&b.at));
+            let first = first.clone().find(|b| b.deed == Deed::Swing).or_else(|| {
+                let mut pulls = first.filter(|b| b.deed == Deed::Pull);
+                pulls.find(|b| far(b))
+            });
+            let Some(b) = first else { continue };
             let z = stands[&b.at].1;
             taken[n] = (f32::MAX, 0.0);
             if let Some(q) = beside(own, z, &taken, free) {
-                self.join((false, p), (from + 0.25 * dice(p, 411), from + LEAD), (ground.way)(own, q));
+                let way = (ground.way)(own, q);
+                let takes = match b.deed {
+                    Deed::Pull => {
+                        (way.windows(2).map(|w| dist(w[0], w[1])).sum::<f32>() / COMES).clamp(LEAD, EARLY + LEAD)
+                    }
+                    _ => LEAD - 0.25 * dice(p, 411),
+                };
+                self.join((false, p), (from + LEAD - takes, from + LEAD), way);
                 at.insert((false, p), q);
                 taken[n] = q;
             } else {

@@ -1036,6 +1036,11 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     if w.mind_on {
         turned_back(r, w, &c, i, (cur, cur_t), (a, tgt));
         remember(r, w, &c, i, a, tgt)?;
+        if cur == A_ERRAND && a == A_FOLLOW && c.danger >= 1.0 {
+            // sent out, and back in to the others with the dead at the door: they wait for them to
+            // move off, longer each time (they went in and out again every half hour, all day)
+            scare(r, &c, i)?;
+        }
     }
     next_time(r, g, &c, i, a)
 }
@@ -3402,8 +3407,8 @@ fn remember(r: &mut Run, w: &mut World, c: &Ctx, i: usize, a: i8, tgt: i32) -> R
     Ok(())
 }
 
-/// `AI.scared`: remember where the dead drove them off, and keep away from the doors around it.
-fn scared(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<()> {
+/// `i` was driven off by the dead: when, and where they were (what `lying_low` goes by).
+fn scare(r: &mut Run, c: &Ctx, i: usize) -> Result<(f64, f64)> {
     let tick = r.snap.sim.tick;
     let (x, y) = (ftf(r.snap.sim.H.x.data[i]), ftf(r.snap.sim.H.y.data[i]));
     let (sx, sy) = if c.inside && (c.z_floor > 0 || c.z_bld > 0 || c.breached) {
@@ -3427,7 +3432,14 @@ fn scared(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<()> {
         ai.ran_x.data[i] = x as f32;
         ai.ran_y.data[i] = y as f32;
     }
-    let until = tick + scare_hold(r, i)?;
+    Ok((sx, sy))
+}
+
+/// `AI.scared`: remember where the dead drove them off, and keep away from the doors around it.
+fn scared(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<()> {
+    let (sx, sy) = scare(r, c, i)?;
+    let rad = r.cfg.f("mind.scare_radius_m")?;
+    let until = r.snap.sim.tick + scare_hold(r, i)?;
     let keep = i64::from(r.snap.sim.actions.flee_to.data[i]);
     let mut doors: Vec<i64> =
         r.b_tree.as_ref().expect("b_tree").query_ball_point([sx, sy], rad).into_iter().map(|b| b as i64).collect();
@@ -3730,10 +3742,18 @@ fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) 
         scores.push((m, sc));
     }
     let hush = r.hush_leaders || all_go;
+    // (a leader who dies out of sight of all of them has only not come back, as far as they know:
+    // someone takes the lead meanwhile, and nobody fights over the place)
+    let died = old >= 0 && !r.snap.sim.H.alive.data[old as usize];
+    let mut known = false;
+    if died {
+        let saw = super::outcome::witnesses(r, old as usize)?;
+        known = alive.iter().any(|&m| saw.contains(&m) || super::news::knows(r, m, old as usize));
+    }
     let mut new = first_max(&scores);
     let mut said = false;
     if let Some(g) = g {
-        if !hush && old >= 0 && !r.snap.sim.H.alive.data[old as usize] {
+        if !hush && known {
             (new, said) = super::rule::succession(r, w, g, gid, old as usize, &scores, new)?;
         }
     }
@@ -3747,7 +3767,16 @@ fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) 
     if new as i64 != old && !hush && !said {
         let mut ev = Ev::new("new_leader").i("g", gid).i("a", new as i64).i("old", old);
         if old >= 0 {
-            ev = ev.s("why", if r.snap.sim.H.alive.data[old as usize] { "left" } else { "died" });
+            ev = ev.s(
+                "why",
+                if known {
+                    "died"
+                } else if died {
+                    "away"
+                } else {
+                    "left"
+                },
+            );
         }
         if r.snap.sim.H.age.data[new] < 16 {
             ev = ev.i("young", i64::from(r.snap.sim.H.age.data[new]));

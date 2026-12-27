@@ -1,0 +1,70 @@
+Wounds and deaths as the log has them and as the app tells them (docs/phase-4a.md, picture 8)
+East Navarro, Hard-won, seed 2, engine 8. A tick is five minutes; tick 0 is day 0, 20:00.
+
+THE LOG: Marc 7933, Katherine 883 (bitten by what had been Tammy 8790), and Yolanda 3399
+
+{"t":234,"k":"scratched","a":7933,"z":45,"bld":3659,"part":"right arm","x":16033,"y":21760,"zp":8790}
+{"t":234,"k":"scratched","a":7933,"z":45,"bld":3659,"part":"right arm","x":16033,"y":21760,"zp":8790}
+{"t":235,"k":"bitten","a":7933,"z":45,"bld":3659,"timer_min":100,"x":16033,"y":21760,"room":"living room","zp":8790}
+{"t":236,"k":"death","a":7933,"cause":"killed by the undead","bld":3659,"x":16033,"y":21760,"place":"Kerens","z":45,"zp":8790,"how":"bitten"}
+{"t":238,"k":"rose","a":7933,"z":48,"bld":3659,"x":16033,"y":21760}
+{"t":244,"k":"scratched","a":883,"z":45,"part":"left arm","x":16029,"y":21762,"zp":8790}
+{"t":244,"k":"scratched","a":883,"z":45,"part":"head","x":16029,"y":21762,"zp":8790}
+{"t":244,"k":"scratched","a":883,"z":45,"part":"left arm","x":16029,"y":21762,"zp":8790}
+{"t":244,"k":"bitten","a":883,"z":45,"timer_min":37,"x":16029,"y":21762,"zp":8790}
+{"t":251,"k":"death","a":883,"cause":"turned","bld":3758,"x":16011,"y":21585,"place":"Kerens"}
+{"t":251,"k":"turned","a":883,"z":52,"bld":3758,"x":16011,"y":21585,"bitten_at":244,"room":"back bedroom","scratch":true}
+{"t":1494,"k":"scratched","a":3399,"z":500,"bld":3860,"part":"right leg","x":15257,"y":22049,"zp":7976}
+{"t":1496,"k":"bitten","a":3399,"z":434,"bld":3860,"timer_min":203,"x":15257,"y":22049,"room":"bathroom","h":2,"zp":2384}
+{"t":1497,"k":"death","a":3399,"cause":"killed by the undead","bld":3860,"x":15257,"y":22049,"place":"Kerens","z":500,"zp":7976,"h":2,"how":"bitten"}
+{"t":1503,"k":"rose","a":3399,"z":1011,"bld":3860,"x":15257,"y":22049}
+
+TAMMY, MARC AND KATHERINE SIDE BY SIDE, day 1, 21:00 (tick 300)
+
+"Tammy, Marc and Katherine" | "" | "None of them is alive" | "Day 1, 21:00"
+Day 0 20:00  [start] Each in a place of their own.
+Day 1 09:55  [move] Tammy and her family leave a house in Kerens for another house in Kerens.
+Day 1 10:10  [bitten] Tammy is bitten by what had been Lauren Goncalves.
+Day 1 10:15  [turn] Tammy knows now to keep well clear of them.
+Day 1 10:40  [door] Joanne Perry takes Tammy in at a house in Kerens.
+Day 1 10:40  [met] Tammy meets Marc. At a house in Kerens
+Day 1 11:00  [parted] Joanne goes on without Marc.
+Day 1 13:20  [bite] A fever comes over Tammy in the bedroom at a house in Kerens.
+Day 1 14:45  [move] Katherine and her family leave a house in Kerens for another house in Kerens.
+Day 1 15:15  [death] Tammy dies at a house in Kerens.
+Day 1 15:30  [bitten] Marc is scratched on the right arm by what had been Tammy.
+Day 1 15:35  [bitten] Marc is bitten by what had been Tammy.
+Day 1 15:40  [death] Marc dies at a house in Kerens.
+Day 1 16:20  [bitten] Katherine is bitten by what had been Tammy.
+Day 1 16:20  [loss] Corrine, Katherine's sister, dies outdoors in Kerens.
+Day 1 16:30  [turn] William waits for Katherine, who can't keep up.
+Day 1 16:50  [bite] A fever comes over Katherine in the back bedroom at a house in Kerens.
+Day 1 16:55  [death] Katherine dies at a house in Kerens.
+Day 1 20:05  [joined] What had been Tammy is among the undead with Marc and Katherine.
+
+WHERE KATHERINE'S INFECTION CAME FROM, the nearest first
+
+Day 1, 16:20   Katherine Mireles   Bitten, outdoors in Kerens
+Day 1, 10:10   Tammy Keeley   Bitten, outdoors in Kerens
+Day 1, 07:10   Lauren Goncalves   Bitten, at a house in Kerens
+Day 1, 01:35   Noah Shields   Bitten, outdoors in Kerens
+Day 0, 20:00   Daryl Seaman   One of the first cases
+
+WHERE TAMMY'S WENT
+
+Day 1, 15:20   Jason Keeley   Bitten by what had been Tammy Keeley, his partner, outdoors in Kerens
+Day 1, 15:25   Melissa Keeley   Bitten by what had been Tammy Keeley, her mother, outdoors in Kerens
+Day 1, 15:35   Marc Perry   Bitten, at a house in Kerens
+Day 1, 16:20   Katherine Mireles   Bitten, outdoors in Kerens
+Day 1, 17:10   Patrick Morris   Bitten, outdoors in Kerens
+Day 1, 20:00   Rickey Watts   Bitten, outdoors in Kerens
+Day 1, 20:40   Tania Jaramillo   Bitten, outdoors in Kerens
+
+YOLANDA'S STORY, day 6, 01:50 (tick 1510)
+
+Day 6 00:30  [bitten] **She is scratched on the right leg by what had been Youssef Velazquez**. At a house in Kerens.
+Day 6 00:30  [hide] She hides. 13 of the undead are right there. She has not the nerve for running.
+Day 6 00:30  [loss] **Cristina, her sister, dies at a house in Kerens**. Killed by the undead. She gets back up, of the bite at 00:00 from what had been Yvonne, her mother. She is there.
+Day 6 00:35  [loss] **Victor, her brother, dies at a house in Kerens**. Killed by the undead. He gets back up at 01:10, of the bite at 00:35 from what had been Tyler Villanueva. She is there.
+Day 6 00:40  [bitten] **She is bitten by what had been Tyler Villanueva**. At a house in Kerens.
+Day 6 00:45  [death] **She dies at a house in Kerens**. Killed by the undead. She gets back up at 01:15, of the bite at 00:40 from what had been Tyler Villanueva. (Rosa does not know)

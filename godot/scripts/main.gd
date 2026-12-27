@@ -436,7 +436,7 @@ func _renew() -> void:
 	if _card_due <= 0.0 and hud.card.visible:
 		# (a large county's past takes a while to read: not at the cost of the run)
 		_card_due = maxf(1.0, hud.card.took * 6.0)
-		hud.card.ask()
+		hud.card.renew()
 
 
 # --- the app's comings and goings --------------------------------------------

@@ -3,6 +3,19 @@ extends "res://scripts/tools/check.gd"
 ## res://proto/town.tscn -- --check. What differs is where things are to be touched.
 
 
+## --check=stories: only what is told of people, for work on it.
+func run() -> void:
+	if Main.arg("check") != "stories":
+		await super()
+		return
+	await frames(3)
+	await begin("small", "hard_won", 3)
+	await play_to(TICKS)
+	await _stories()
+	print("CHECK ", "all hold" if _bad == 0 else "%d FAILED" % _bad)
+	main.quit(mini(_bad, 1))
+
+
 func _by_touch() -> void:
 	get_window().size = Vector2i(1280, 720)
 	await frames(3)
@@ -45,6 +58,7 @@ func _by_touch() -> void:
 	hold("two fingers zoom", absf(rig.ppm() - 1.0) < 0.02, rig.ppm())
 	hold("and open nothing", not main.hud.card.visible)
 	await _followed()
+	await _stories()
 	await _indoors()
 	await _looks()
 	await _mid_stride()
@@ -106,6 +120,218 @@ func _followed() -> void:
 	main.set_playing(false)
 	main.hud.back()
 	await until(func() -> bool: return main.status.get("phase") == "paused")
+
+
+## The sheet of somebody one follows grows from how things stand to their story and to the page of
+## lines, tells nothing ahead of the clock, and whom to follow is offered by what has happened to them.
+func _stories() -> void:
+	var before := get_window().size
+	get_window().size = Vector2i(430, 932)
+	await frames(5)
+	var hud := main.hud as TownHud
+	var card := hud.card as TownCard
+	hud.show_panel(hud.find)
+	hud._look_for("")
+	await until(func() -> bool: return hud._found.get_child_count() > 1, 30.0)
+	var offered: Dictionary = await ask({"do": "discover", "tick": main.seen_tick()})
+	hold("somebody worth following is offered", offered.all.size() > 0 and hud._found.get_child_count() > offered.all.size(), offered.all.size())
+	var who := int(offered.all[0].id)
+	hud.choose(who)
+	hold("and is told of when chosen", await until(func() -> bool: return card.visible and int(card.story.get("id", -1)) == who, 30.0), who)
+	hud.find.visible = false
+	card.pull(0)
+	await frames(3)
+	var small := card.size.y
+	hold("the sheet is small at first, with the faces of their household", small < 450.0 and not card._text.visible
+			and card._faces.get_child_count() == card.story.people.size(), small)
+	card.pull(1)
+	await frames(3)
+	hold("pulled up it has their story", card.size.y > small + 150.0 and card._text.visible and card.story.beats.size() > 0
+			and card._text.get_parsed_text().length() > 40, [card.size.y, card.story.beats.size()])
+	var late := func(beats: Array) -> bool: return beats.any(func(b: Dictionary) -> bool: return int(b.tick) > main.seen_tick())
+	hold("nothing of it is ahead of the clock", not late.call(card.story.beats), main.seen_tick())
+	for of: String in ["family", "company", "these"]:
+		card.page_wanted.emit(of)
+		await until(func() -> bool: return hud.page.told.has("lanes"), 30.0)
+		await frames(3)
+		hold("the page of lines opens: " + of, hud.page.visible and hud.page.told.lanes.size() > 0
+				and hud.page._body.get_child_count() > 0, hud.page.told.get("title"))
+	var other := int(offered.all[-1].id)
+	hud.page.picking.emit()
+	hud.choose(other)
+	await until(func() -> bool: return hud.page.told.get("lanes", []).size() == 2, 30.0)
+	hold("somebody else can be put beside them", hud.page.told.lanes.any(func(l: Dictionary) -> bool: return int(l.id) == other), other)
+	hud.back()
+	await frames(2)
+	hold("closed, the page gives the sheet back", not hud.page.visible and card.visible)
+	# one of the undead: whose it was, how the infection came to them, and how their crowd came together
+	var up := range(12000).filter(func(id: int) -> bool: return is_finite(main.sim.stage_place(1, id).x))
+	hold("there are undead to look at", not up.is_empty(), up.size())
+	for z: int in up:
+		main.show_one(1, z)
+		await until(func() -> bool: return card.kind == 1 and card.id == z and not card.story.is_empty(), 30.0)
+		if not card.story.get("up", false):
+			continue # (put down by now)
+		hold("one of the undead is told of by who they were", card._title.text.begins_with("What had been "), card._title.text)
+		var was := int(card.story.id)
+		if was == z:
+			continue # (their numbers are to differ, or nothing would show a mix-up)
+		for of: String in ["trace", "horde"]:
+			card.page_wanted.emit(of)
+			await until(func() -> bool: return hud.page.told.has("back" if of == "trace" else "n"), 30.0)
+			await frames(3)
+			hold("its page opens: " + of, hud.page.visible and hud.page._body.get_child_count() > 0, hud.page._title.text)
+			hold("and is of the same one", int(hud.page.told.id) == (was if of == "trace" else z), [hud.page.told.id, was, z])
+		for of: String in ["these", "family"]:
+			hud.page.open(1, z, of)
+			await until(func() -> bool: return hud.page.told.has("lanes"), 30.0)
+			hold("and beside the others it is who they were: " + of, int(hud.page.told.id) == was
+					and hud.page.told.lanes.any(func(l: Dictionary) -> bool: return int(l.id) == was), [hud.page.told.id, was, z])
+		hud.page.open(1, z, "horde")
+		await until(func() -> bool: return hud.page.told.has("n"), 30.0)
+		hud.page.add(who)
+		await until(func() -> bool: return hud.page.told.get("lanes", []).size() == 2, 30.0)
+		hold("with somebody put beside them too", hud.page.told.lanes.map(func(l: Dictionary) -> int: return int(l.id)) == [was, who], [was, who])
+		hud.back()
+		break
+	hud.back()
+	# somebody dead: whom to go on with, and all of it within the sheet
+	var gone := -1
+	for id in 12000:
+		var told: Dictionary = await ask({"do": "story", "id": id, "tick": main.seen_tick()}) if main.sim.stage_place(0, id).w != -1.0 else {}
+		if not told.get("went", []).is_empty():
+			gone = id
+			break
+	if gone >= 0:
+		card.pull(0)
+		main.show_one(0, gone)
+		await until(func() -> bool: return card.kind == 0 and int(card.story.get("id", -1)) == gone, 30.0)
+		await frames(5)
+		hold("after a death the sheet has room for whom to go on with", card._went.get_child_count() > 0
+				and card._strip.get_global_rect().end.y <= card.get_global_rect().end.y, [card._strip.get_global_rect(), card.get_global_rect()])
+	hold("one of the dead has a story", gone >= 0, gone)
+	if gone >= 0:
+		hud.show_panel(hud.find)
+		hud._look_for(card.story.title)
+		await until(func() -> bool: return hud._found.get_child_count() == 1, 30.0)
+		hold("and is found by name", hud._found.get_child_count() >= 1, card.story.title)
+	hud.back()
+	await _carriers(hud, card)
+	hud.back()
+	await _in_a_step(card, up.max() if not up.is_empty() else 0)
+	hud.back()
+	get_window().size = before
+	await frames(5)
+
+
+## All that is written on the page of lines.
+func _page_says(page: LinesPage) -> String:
+	return "\n".join(page._body.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text))
+
+
+## Whoever was killed and got up has it of what killed them. Whom they gave it to is on the page, also where
+## nobody knows how they got it; a scratch that gave it is told as one.
+func _carriers(hud: TownHud, card: TownCard) -> void:
+	var found := {}
+	for z in 12000:
+		var c: Dictionary = await ask({"do": "undead", "id": z})
+		if c.has("error"):
+			break
+		if c.people.is_empty():
+			continue
+		var t: Dictionary = await ask({"do": "trace", "id": c.people[0].id, "tick": main.seen_tick()})
+		if t.back.size() > 1 and "and killed" in t.back[0].text:
+			found = t
+			break
+	hold("somebody carries it from the bite that killed them", not found.is_empty(), found.get("title"))
+	if not found.is_empty():
+		main.show_one(0, int(found.id))
+		await until(func() -> bool: return int(card.story.get("id", -1)) == int(found.id), 30.0)
+		card.page_wanted.emit("trace")
+		await until(func() -> bool: return hud.page.told.has("back"), 30.0)
+		await frames(3)
+		var says := _page_says(hud.page)
+		hold("and the page says so, and from whom", "and killed" in says and found.back[1].name in says and not "not known to carry" in says, says.left(300))
+		# (made up: whom they gave it to. That is told also where nothing at all is known of how they got it)
+		var to := {"id": 7, "name": "Bo Carr", "age": 30, "clock": "Day 1, 08:00", "text": "Bitten, outdoors", "looks": null, "how": "turned", "rests": found.id}
+		for back: Array in [found.back, []]:
+			hud.page.told = found.merged({"back": back, "on": [to], "reached": 1}, true)
+			hud.page._show()
+			says = _page_says(hud.page)
+			hold("and whom they gave it to", "Bo Carr" in says and not "not known to carry" in says, says.left(300))
+	# (made up: a crowd of which one was scratched by another and one bitten)
+	var one := {"z": 1, "id": 1, "looks": null, "name": "Ada", "age": 40, "up": 5, "up_clock": "Day 1", "since": 5, "since_clock": "Day 1",
+			"by": null, "by_scratch": false, "bit": 1, "scratched": 1, "tie": null, "rose": null}
+	var two := one.merged({"z": 2, "id": 2, "name": "Bo", "by": 1, "by_scratch": true, "bit": 0, "scratched": 0}, true)
+	var three := two.merged({"z": 3, "id": 3, "name": "Cy", "by_scratch": false, "tie": "her son"}, true)
+	hud.page.what = "horde"
+	hud.page.told = {"kind": "horde", "id": 1, "n": 3, "where": "", "since": "Day 1", "each": [one, two, three], "grew": [[5, "Day 1", 3]], "tick": 9, "clock": "Day 1"}
+	hud.page._show()
+	var said := _page_says(hud.page)
+	hold("a crowd tells a scratch from a bite", "Bit one of them. Scratched one of them" in said and "Scratched by one of the others" in said
+			and "who bit them" in said, said)
+
+
+## Details that are opened while somebody's end is still on its way to be seen say nothing of it, and
+## tell it when it has been. (Whoever gets up in a step is the newest of the undead after it.)
+func _in_a_step(card: TownCard, newest: int) -> void:
+	# a bite of an hour ago that is found in the step that is on its way: on the card of whoever has it, of
+	# whoever gave it and of the house (made up here, for a run seldom has one: tests/story.rs has it whole)
+	var bite := {"tick": 88, "clock": "Then", "text": "Ada is bitten by what had been Bo.", "big": true}
+	for what: int in [0, 1, 3]:
+		var fate := "Alive, bitten, and knows it" if what == 0 else "Undead"
+		var c := {"title": "Ada", "sub": "", "tick": 101, "befell": true, "people": [], "more": 0, "events": [bite], "lines": [["Fate", fate], ["Doing", "Hiding a bite"]]}
+		c.seen = {"people": [], "more": 0, "events": [], "lines": [["Fate", "Alive" if what == 0 else "Undead"]]}
+		card.kind = what
+		card._details = true
+		card.shown = {}
+		card.next = {}
+		card._tick = 100
+		card._asked = 1 << 40
+		card.take(card._asked, JSON.stringify(c))
+		var first := card._text.get_parsed_text()
+		card.keep_up(101, 2)
+		var then := card._text.get_parsed_text()
+		hold("a bite found in a step is on the %s's details once that step has been seen" % Card.KINDS[what],
+				not "bit" in first and "is bitten by" in then, [first, then])
+	card.close_card()
+	for n in 40:
+		var tick := main.sim.tick()
+		main.set_speed(2)
+		main.set_playing(true)
+		await until(func() -> bool: return main.sim.tick() > tick, 30.0)
+		main.set_playing(false)
+		await frames(3)
+		var who := -1
+		var was := {}
+		while true:
+			var z: Dictionary = await ask({"do": "undead", "id": newest + 1})
+			if z.has("error"):
+				break
+			newest += 1
+			if z.people.is_empty():
+				continue
+			was = await ask({"do": "person", "id": z.people[0].id, "tick": main.seen_tick()})
+			if was.get("befell", false) and was.has("seen") and was.seen.lines[0][1] != was.lines[0][1]:
+				who = int(was.id)
+		if who < 0 or main._share >= 1.0:
+			continue
+		main.show_one(0, who)
+		card.pull(1)
+		card._turn_to(true)
+		await until(func() -> bool: return not card.shown.is_empty(), 30.0)
+		await frames(3)
+		var said := card._text.get_parsed_text()
+		hold("details opened in the middle of a step are of the moment seen", main._share < 1.0 and was.seen.lines[0][1] in said
+				and not "got back up" in said and not "gets back up" in said, said.left(160))
+		main.set_playing(true)
+		await until(func() -> bool: return main._share >= 1.0 or main.sim.tick() > int(was.tick), 30.0)
+		await until(func() -> bool: return "got back up" in card._text.get_parsed_text(), 30.0)
+		hold("and tell the rest once it has been seen", "got back up" in card._text.get_parsed_text(), card._text.get_parsed_text().left(160))
+		main.set_playing(false)
+		await until(func() -> bool: return main.status.get("phase") == "paused")
+		return
+	hold("somebody gets up in a step that is looked at", false)
 
 
 ## A building opens when it is chosen from close by, with its rooms on the card; a staged scene takes

@@ -26,6 +26,8 @@ use crate::tick::decide::action_name;
 
 /// People outdoors this near each other are together, in cells.
 const BESIDE: i32 = 10;
+/// And the undead outdoors are one crowd where no gap in it is wider than this, in cells.
+const SHOULDER: i32 = 3;
 
 /// The past of a run up to one of its saves, or up to now.
 pub struct History {
@@ -235,6 +237,18 @@ fn beside(a: &Row, b: &Row) -> bool {
         }
 }
 
+/// Who is with whom, among those alive and in the county.
+fn apart_or_not(now: &[&Row]) -> Vec<Vec<usize>> {
+    let mut sides: Vec<Vec<usize>> = vec![];
+    for k in (0..now.len()).filter(|&k| here(now[k])) {
+        match sides.iter_mut().find(|s| s.iter().any(|&j| beside(now[j], now[k]))) {
+            Some(s) => s.push(k),
+            None => sides.push(vec![k]),
+        }
+    }
+    sides
+}
+
 /// The lines of the end of a day carry the tick that begins the next.
 fn before(t: i64, kind: &str, now: i64) -> bool {
     t < now || (t == now && matches!(kind, "day" | "understanding" | "outcome"))
@@ -319,6 +333,9 @@ impl History {
     }
 }
 
+/// From a tick on, how one of them was: alive or up again; None while they are neither, or out of the county.
+type Turn = (i64, Option<(bool, Row)>);
+
 /// The past as it looked at the start of a tick.
 #[derive(Clone, Copy)]
 pub struct View<'h> {
@@ -333,6 +350,11 @@ impl<'h> View<'h> {
 
     pub fn facts(&self) -> &'h Facts {
         &self.h.facts
+    }
+
+    /// The same past, looked at from an earlier moment of it.
+    pub fn then(&self, t: i64) -> View<'h> {
+        View { now: t.clamp(0, self.now), ..*self }
     }
 
     /// The parts that say everything of some of the ticks from `from` up to the view; none if
@@ -433,6 +455,16 @@ impl<'h> View<'h> {
             out.push(Stay { from: t, to: None, place: now, doing, routine: said && r.s & state::ROUND != 0 });
         }
         Ok(out)
+    }
+
+    /// The tick `p` came to know that something is wrong, if they have.
+    pub fn aware_since(&self, p: i64) -> Result<Option<i64>> {
+        Ok(self.rows(false, p, 0)?.iter().find(|r| r.s & state::AWARE != 0).map(|r| i64::from(r.t)))
+    }
+
+    /// The tick one of the undead was put down or fell apart in, if it is no more.
+    pub fn undead_end(&self, z: i64) -> Result<Option<i64>> {
+        Ok(self.rows(true, z, 0)?.iter().find(|r| r.s & state::DEAD != 0).map(|r| i64::from(r.t)))
     }
 
     /// Every one of the undead that is no more, and the tick it was put down or fell apart in.
@@ -678,17 +710,7 @@ impl<'h> View<'h> {
     /// The stretches of time two were together from tick `from`: (first tick, the tick after the
     /// last, or None while they still are).
     pub fn together(&self, a: i64, b: i64, from: i64) -> Result<Vec<(i64, Option<i64>)>> {
-        let (a, b) = (self.rows(false, a, from)?, self.rows(false, b, from)?);
-        let mut out: Vec<(i64, Option<i64>)> = vec![];
-        walk(&[a, b], |t, now| {
-            let open = out.last().is_some_and(|x| x.1.is_none());
-            match (beside(now[0], now[1]), open) {
-                (true, false) => out.push((t, None)),
-                (false, true) => out.last_mut().unwrap().1 = Some(t),
-                _ => {}
-            }
-        });
-        Ok(out)
+        Ok(stretches(&[self.rows(false, a, from)?, self.rows(false, b, from)?]))
     }
 
     /// What `q` believes has become of each of the people close to them.
@@ -722,14 +744,7 @@ impl<'h> View<'h> {
         let mut out: Vec<Apart> = vec![];
         let mut last: Vec<Row> = vec![];
         walk(&tracks, |t, now| {
-            // who is with whom, among those alive and in the county
-            let mut sides: Vec<Vec<usize>> = vec![];
-            for k in (0..now.len()).filter(|&k| here(now[k])) {
-                match sides.iter_mut().find(|s| s.iter().any(|&j| beside(now[j], now[k]))) {
-                    Some(s) => s.push(k),
-                    None => sides.push(vec![k]),
-                }
-            }
+            let sides = apart_or_not(now);
             let open = out.last().is_some_and(|a| a.ending == Ending::StillApart);
             if sides.len() > 1 && !open {
                 let moved: Vec<usize> =
@@ -754,13 +769,90 @@ impl<'h> View<'h> {
         Ok(out)
     }
 
+    /// Who of these people was with whom: every tick in which that changed, and how it was after it.
+    /// Those who are out of the county, or dead and not up again, are with nobody; what someone became
+    /// goes on for them, and is with others that are up again and never with the living.
+    pub fn sides(&self, who: &[i64]) -> Result<Vec<(i64, Vec<Vec<i64>>)>> {
+        // (alive or up again, and where)
+        let mut tracks: Vec<Vec<Turn>> = vec![];
+        for &p in who {
+            let of = self.rows(false, p, 0)?;
+            let mut t: Vec<_> = of.iter().map(|r| (i64::from(r.t), here(r).then_some((true, *r)))).collect();
+            if let Some((z, up)) = self.undead_of(p)? {
+                let after = self.rows(true, z, up)?;
+                t.retain(|x| x.0 < up);
+                let up_now = |r: &Row| (r.s & state::DEAD == 0).then_some((false, *r));
+                t.extend(after.iter().map(|r| (i64::from(r.t).max(up), up_now(r))));
+            }
+            tracks.push(t);
+        }
+        let mut all: Vec<i64> = tracks.iter().flatten().map(|x| x.0).collect();
+        all.sort_unstable();
+        all.dedup();
+        let mut at = vec![0usize; who.len()];
+        let mut out: Vec<(i64, Vec<Vec<i64>>)> = vec![];
+        for t in all {
+            let mut sides: Vec<Vec<usize>> = vec![];
+            for k in 0..who.len() {
+                while tracks[k].get(at[k] + 1).is_some_and(|x| x.0 <= t) {
+                    at[k] += 1;
+                }
+            }
+            let now = |k: usize| tracks[k].get(at[k]).and_then(|x| x.1);
+            let near = |a: usize, b: usize| matches!((now(a), now(b)), (Some((x, a)), Some((y, b))) if x == y && beside(&a, &b));
+            for k in (0..who.len()).filter(|&k| now(k).is_some()) {
+                match sides.iter_mut().find(|s| s.iter().any(|&j| near(j, k))) {
+                    Some(s) => s.push(k),
+                    None => sides.push(vec![k]),
+                }
+            }
+            let sides: Vec<Vec<i64>> = sides.iter().map(|s| s.iter().map(|&k| who[k]).collect()).collect();
+            if out.last().is_none_or(|l| l.1 != sides) {
+                out.push((t, sides));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The undead that are with this one now, itself included: in the same building, or near it or near
+    /// one that is. The nearest first.
+    pub fn pack_of(&self, z: i64) -> Result<Vec<i64>> {
+        let close = |a: &Row, b: &Row| {
+            let near = |a: i16, b: i16| (i32::from(a) - i32::from(b)).abs() <= SHOULDER;
+            if a.at == OUT {
+                b.at == OUT && near(a.x, b.x) && near(a.y, b.y)
+            } else {
+                a.at == b.at
+            }
+        };
+        let Some(f) = self.frame()? else { return Ok(vec![]) };
+        let up: Vec<&Row> = f.undead.iter().filter(|r| r.s & state::DEAD == 0).collect();
+        let mut out: Vec<&Row> = up.iter().copied().filter(|r| i64::from(r.who) == z).collect();
+        let mut left: Vec<&Row> = up.into_iter().filter(|r| i64::from(r.who) != z).collect();
+        let mut k = 0;
+        while k < out.len() {
+            let (near, far): (Vec<&Row>, Vec<&Row>) = left.into_iter().partition(|r| close(out[k], r));
+            out.extend(near);
+            left = far;
+            k += 1;
+        }
+        Ok(out.iter().map(|r| i64::from(r.who)).collect())
+    }
+
+    /// The stretches of time two of the undead were together.
+    pub fn undead_together(&self, a: i64, b: i64) -> Result<Vec<(i64, Option<i64>)>> {
+        let (a, b) = (self.rows(true, a, 0)?, self.rows(true, b, 0)?);
+        Ok(stretches(&[a, b]))
+    }
+
     /// Why `p` left where they were at tick `t`: what they were doing, whom they went with, and
     /// what the log says of it.
     pub fn why(&self, p: i64, t: i64) -> Result<Option<Why>> {
         if t >= self.now {
             return Ok(None);
         }
-        let rows = self.rows(false, p, t)?;
+        let until = View { now: t + 1, ..*self };
+        let rows = until.rows(false, p, t)?;
         let Some(row) = rows.iter().skip(1).find(|r| i64::from(r.t) == t) else { return Ok(None) };
         let left = rows[0].at;
         let mut with = vec![];
@@ -782,7 +874,6 @@ impl<'h> View<'h> {
             with.extend(went.unwrap_or_default());
         }
         // their own reasons, and those of whoever they went with: a child is taken along
-        let until = View { now: t + 1, ..*self };
         let mut of = vec![(What::Person, p)];
         let group = until.standing(p)?.and_then(|s| s.group);
         for &q in &with {
@@ -1011,6 +1102,20 @@ fn names_any(line: &str, ids: &HashSet<(What, i64)>, width: f64) -> bool {
         }
     }
     false
+}
+
+/// When two were beside each other.
+fn stretches(of: &[Vec<Row>; 2]) -> Vec<(i64, Option<i64>)> {
+    let mut out: Vec<(i64, Option<i64>)> = vec![];
+    walk(of, |t, now| {
+        let open = out.last().is_some_and(|x| x.1.is_none());
+        match (beside(now[0], now[1]), open) {
+            (true, false) => out.push((t, None)),
+            (false, true) => out.last_mut().expect("one is open").1 = Some(t),
+            _ => {}
+        }
+    });
+    out
 }
 
 /// Go through several people's rows side by side: `f` is told of every tick in which one of them
