@@ -167,6 +167,7 @@ fn stories_say_only_what_the_record_has() {
     crowds(&v);
     everybody_around(&v, &who);
     what_is_new(&v, &who);
+    who_gets_up(&v);
 }
 
 /// Every number in the places of a line where people are.
@@ -735,6 +736,23 @@ fn what_is_new(v: &View, who: &[i64]) {
     // of nothing there is nothing
     let none = story::since(*v, &kept, END, false, false).unwrap();
     assert!(none["beats"].as_array().unwrap().iter().all(|b| within(b, END, END)), "{none}");
+}
+
+/// That somebody is up again is said from the moment on that it is seen, however long after their death, and it
+/// stays as it was when they are put down.
+fn who_gets_up(v: &View) {
+    let (mut told, mut late) = (0, 0);
+    for p in 0..v.facts().people() as i64 {
+        let Some((z, t)) = v.undead_of(p).unwrap() else { continue };
+        if t < 60 || told > 40 && late > 3 || v.undead_end(z).unwrap().is_some_and(|e| e <= t) {
+            continue;
+        }
+        let up = |v: View| story::since(v, &[Kept::Person(p)], 0, false, false).unwrap()["people"][0]["up"].as_i64();
+        assert_eq!([t - 1, t, t + 1, v.tick()].map(|x| up(v.then(x))), [None, None, Some(t), Some(t)], "{p}");
+        told += 1;
+        late += usize::from(v.then(t - 3).standing(p).unwrap().is_some_and(|s| !s.alive));
+    }
+    assert!(told > 20 && late > 3, "{told} get up, {late} of them a while after they died");
 }
 
 fn crowds(v: &View) {

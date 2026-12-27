@@ -646,22 +646,24 @@ pub fn portrait(w: Who, n: usize) -> Vec<[u8; 3]> {
         .collect()
 }
 
-type Key = (u32, How, usize);
+/// A portrait that is made: what it was asked for by, its cells from side to side, red, green, blue for each.
+pub type Made = (String, usize, Vec<u8>);
 
-/// Portraits made on a thread, each once.
+/// Portraits made on a thread, each once. Whoever asks says what to know one by: by all that goes into it, for
+/// the same number is somebody else in another run.
 pub struct Faces {
-    ask: Sender<(Who, usize)>,
-    made: Receiver<(Key, Vec<u8>)>,
-    asked: HashSet<Key>,
+    ask: Sender<(String, Who, usize)>,
+    made: Receiver<Made>,
+    asked: HashSet<String>,
 }
 
 impl Default for Faces {
     fn default() -> Faces {
-        let (ask, asked) = channel::<(Who, usize)>();
+        let (ask, asked) = channel::<(String, Who, usize)>();
         let (make, made) = channel();
         let work = move || {
-            while let Ok((w, n)) = asked.recv() {
-                if make.send(((w.id, w.how, n), portrait(w, n).concat())).is_err() {
+            while let Ok((key, w, n)) = asked.recv() {
+                if make.send((key, n, portrait(w, n).concat())).is_err() {
                     return;
                 }
             }
@@ -673,14 +675,14 @@ impl Default for Faces {
 
 impl Faces {
     /// Asks for one, `n` by `n`; asked for before, it is on its way.
-    pub fn want(&mut self, w: Who, n: usize) {
-        if self.asked.insert((w.id, w.how, n)) {
-            let _ = self.ask.send((w, n));
+    pub fn want(&mut self, key: String, w: Who, n: usize) {
+        if self.asked.insert(key.clone()) {
+            let _ = self.ask.send((key, w, n));
         }
     }
 
-    /// Those that have been made since: whose, and red, green, blue for each cell.
-    pub fn made(&self) -> Vec<(Key, Vec<u8>)> {
+    /// Those that have been made since.
+    pub fn made(&self) -> Vec<Made> {
         self.made.try_iter().collect()
     }
 }
@@ -731,18 +733,21 @@ mod tests {
     }
 
     #[test]
-    fn each_is_made_once() {
+    fn each_is_made_once_and_the_same_number_in_another_run_is_somebody_else() {
         let mut f = Faces::default();
-        (0..3).for_each(|_| f.want(who(3, How::Dead), 13));
+        let (a, b) = (who(3, How::Dead), Who { hair: [0.8, 0.8, 0.8], age: 70, ..who(3, How::Dead) });
+        (0..3).for_each(|_| f.want("a".into(), a, 13));
+        f.want("b".into(), b, 13);
         let mut got = vec![];
         for _ in 0..400 {
             got.extend(f.made());
             std::thread::sleep(std::time::Duration::from_millis(5));
-            if !got.is_empty() {
+            if got.len() > 1 {
                 break;
             }
         }
-        assert_eq!(got.len(), 1);
-        assert_eq!((got[0].0, got[0].1.len()), ((3, How::Dead, 13), 13 * 13 * 3));
+        let as_asked = |key: &str, w| (key.to_string(), 13, portrait(w, 13).concat());
+        assert_eq!(got, [as_asked("a", a), as_asked("b", b)]);
+        assert_ne!(got[0].2, got[1].2);
     }
 }

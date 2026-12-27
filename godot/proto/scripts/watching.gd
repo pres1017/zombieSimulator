@@ -16,7 +16,7 @@ const FILE := "watching.json"
 const ALERTS: Array = [
 	["deaths", "A death", ["death", "loss"], true],
 	["bites", "A bite or a fever", ["bitten", "bite"], true],
-	["risen", "Somebody gets back up", ["undead", "fell"], true],
+	["risen", "Somebody gets back up", [], true],
 	["ties", "They find or lose each other", ["reunited", "met", "parted", "gone"], true],
 	["news", "They learn of a death", ["news"], false],
 	["near", "Undead close to them", [], false],
@@ -136,16 +136,15 @@ func set_stops(to: bool) -> void:
 	store()
 
 
-## One has looked at them, or at the county (-1), up to now.
-func looks_at(kind: int, id := -1) -> void:
-	var now := main.seen_tick()
+## One has seen how it is with them, or with the county (-1), as of `to`: that of the answer that was
+## shown, which may be older than what is in the picture. Nothing was shown: -1.
+func looks_at(kind: int, id: int, to: int) -> void:
 	if kind < 0:
-		looked = now
+		looked = maxi(looked, to)
 	else:
 		var k := _find(kind, id)
-		if k < 0 or marks[k].looked == now:
-			return
-		marks[k].looked = now
+		if k >= 0:
+			marks[k].looked = maxi(marks[k].looked, to)
 
 
 ## The question for what has happened to all of them since `from`.
@@ -205,6 +204,13 @@ func take(number: int, json: String) -> bool:
 			if b.kind in s[2] and on[s[0]]:
 				var p := _row(a.people, int(b.who))
 				_tell({"head": Director.plain(b.head), "text": _why(b, a.tick), "kind": 0, "id": int(b.who), "face": p, "why": s[0]})
+	# (that somebody is up again is no beat of its own: it is told with their death, which may be long known)
+	for p: Dictionary in a.people:
+		if p.up == null or _known.has("up %d" % int(p.id)):
+			continue
+		_known["up %d" % int(p.id)] = true
+		if int(p.up) >= _began and on.risen:
+			_tell({"head": "%s gets back up" % p.name, "text": p.rose, "kind": 0, "id": int(p.id), "face": p, "why": "risen"})
 	for p: Dictionary in a.places:
 		var key := "%d %d" % [int(p.kind), int(p.id)]
 		var last: Dictionary = _known.get(key, {})

@@ -103,7 +103,9 @@ func treat(which: int) -> void:
 func make_rig() -> Rig:
 	var r := TownRig.new()
 	(world as Town).rig = r
-	r.touched.connect(stop_watching)
+	r.touched.connect(func() -> void:
+		r.taken = r.taken or director.on
+		stop_watching())
 	return r
 
 
@@ -434,11 +436,12 @@ func on_floor() -> int:
 func _tell() -> void:
 	super()
 	# (whoever is on the sheet is looked at)
-	var w := (hud.card as TownCard).whose()
+	var card := hud.card as TownCard
+	var w := card.whose()
 	if hud.card.visible and w.y >= 0 and w.x >= 0:
-		watching.looks_at(w.x, w.y)
+		watching.looks_at(w.x, w.y, int((card.story if w.x == 0 else card.shown).get("tick", -1)))
 	elif director.on:
-		watching.looks_at(0, director.who)
+		watching.looks_at(0, director.who, director.heard_to)
 	(hud as TownHud).page.keep_up(seen_tick())
 
 

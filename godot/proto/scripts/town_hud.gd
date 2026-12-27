@@ -74,6 +74,8 @@ var _news_tabs: Array[Button] = []
 var _since_asked := -1
 ## From when on: when one last looked, a day ago, or the beginning.
 var _since := -1
+## As of when it is that is shown there; -1 until there is something.
+var _since_shown := -1
 var _marked := VBoxContainer.new()
 var _marked_asked := -1
 ## What is to be told at once: a line over the picture that leads there.
@@ -391,7 +393,9 @@ func _make_kept() -> void:
 	news.buttons.add_theme_constant_override("h_separation", 16)
 	news.visibility_changed.connect(func() -> void:
 		if not news.visible:
-			_seen_all())
+			_seen_all()
+		elif _news_of == "since":
+			news_of("since", _since)) # (time has gone on)
 	_alert.add_theme_stylebox_override("panel", edge(Look.box(Color(0.10, 0.075, 0.06, 0.95), 4, 9)))
 	_alert.visible = false
 	add_child(_alert)
@@ -400,9 +404,11 @@ func _make_kept() -> void:
 
 ## What was told since one last looked has been seen, once that is left.
 func _seen_all() -> void:
-	if _news_of == "since" and _since < 0:
-		watching_.looks_at(-1)
+	if _news_of == "since" and _since < 0 and _since_shown >= 0:
+		watching_.looks_at(-1, -1, _since_shown)
 		watching_.store()
+	_since_shown = -1
+	_since_asked = -1
 
 
 func news_of(which: String, from := -1) -> void:
@@ -421,6 +427,7 @@ func news_of(which: String, from := -1) -> void:
 	_kept.visible = which != "latest"
 	if which == "since":
 		_kept.wait()
+		_since_shown = -1
 		_since_asked = sim.ask(watching_.question(watching_.looked if from < 0 else from, maxi((card as TownCard)._tick, 0), true))
 	elif which == "tell":
 		_kept.show_switches()
@@ -488,8 +495,9 @@ func take(number: int, json: String) -> bool:
 	if number == _since_asked:
 		_since_asked = -1
 		var a: Variant = JSON.parse_string(json)
-		if a is Dictionary and _news_of == "since":
+		if a is Dictionary and _news_of == "since" and news.visible:
 			_kept.show_since(a)
+			_since_shown = -1 if a.has("error") else int(a.tick)
 		return true
 	if number == _marked_asked:
 		_show_marked(JSON.parse_string(json))

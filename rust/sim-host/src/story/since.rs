@@ -189,10 +189,17 @@ pub fn since(v: View, kept: &[Kept], from: i64, county: bool, dev: bool) -> Resu
         let Some(s) = v.standing(q)? else { continue };
         let (how, _) = fares(&t, q, &s, s.knows_bitten)?;
         let up = risen(&v, q)?;
+        // (that they got up may come long after their death, and is no beat of its own; put down as it rose, it is
+        // told with the death)
+        let rose = v.undead_of(q)?;
+        let rose = match rose {
+            Some((z, t)) if v.undead_end(z)?.is_none_or(|e| e > t) => Some(t),
+            _ => None,
+        };
         who.push(q);
         people.push(json!({"id": q, "name": f.person(q), "age": f.age[q as usize], "looks": looks(f, q),
                            "how": if up.is_some() { "turned" } else { how }, "variant": up.as_ref().and_then(|r| r.variant),
-                           "state": plain(&state(&t)?)}));
+                           "up": rose, "rose": rose.map(|t| clock(f, t)), "state": plain(&state(&t)?)}));
     }
     let befell = befallen(v, &who, from, dev)?;
     let mut out = json!({"kind": "since", "tick": v.tick(), "from": from, "clock": clock(f, from), "people": people,

@@ -24,6 +24,8 @@ const BESIDE := 45.0
 const TELLS := 35.0
 const HOLDS := 90.0
 const CUT := 0.45
+## What is said of somebody waits so long for them to be in the picture, s.
+const WAITS := 40.0
 ## One of the undead so near is danger to whoever is in the picture, and to somebody else, m.
 const NEAR := 30.0
 const UPON := 14.0
@@ -61,10 +63,14 @@ var _asked := -1
 var _asked_what := ""
 var _asked_at := 0
 var _told_to := -1
+## As of when it last heard how they all are.
+var heard_to := -1
 var _began := 0
 var _known := {}
 var _pending: Array = []
+## What is still to be read, each with whom it is about, and the one that is being read.
 var _lines: Array = []
+var _line := {}
 var _since := 0.0
 var _quiet := 0.0
 var _calm := 0.0
@@ -131,6 +137,7 @@ func _keep_to(p: int) -> void:
 	_over = false
 	_quiet = 0.0
 	_told_to = -1
+	heard_to = -1
 	_began = main.seen_tick()
 	_go(p, "a story", true)
 	_hear()
@@ -174,6 +181,7 @@ func _choose(all: Array) -> void:
 
 func _heard(a: Dictionary) -> void:
 	var first := people.is_empty()
+	heard_to = int(a.tick)
 	people = a.people
 	cast.emit(people, who)
 	for b: Dictionary in a.beats:
@@ -198,7 +206,7 @@ func _heard(a: Dictionary) -> void:
 func _introduce(a: Dictionary) -> void:
 	var p := _row(lead)
 	if not p.is_empty():
-		_lines.append({"head": "%s, %d" % [p.name, int(p.age)], "why": a.state, "know": "", "weight": 10})
+		_lines.append({"head": "%s, %d" % [p.name, int(p.age)], "why": a.state, "know": "", "weight": 10, "who": lead})
 
 
 func _row(id: int) -> Dictionary:
@@ -262,12 +270,12 @@ func _decide(delta: float) -> void:
 	# of those in the picture it is told at once
 	for b: Dictionary in _pending.filter(_is_here):
 		_pending.erase(b)
-		_tell(b)
+		_tell(b, who)
 	_pending = _pending.filter(func(b: Dictionary) -> bool: return b.age < 40.0 or b.weight >= 8)
 	if _hold > 0.0 or _since < STAYS:
 		return
 	if _over:
-		if _lines.is_empty() and _reads <= 0.0:
+		if _next_line() < 0 and _reads <= 0.0:
 			_find()
 			_over = false
 		return
@@ -279,7 +287,7 @@ func _decide(delta: float) -> void:
 	if not most.is_empty():
 		_pending.erase(most)
 		_go(int(most.who), most.kind)
-		_tell(most)
+		_tell(most, int(most.who))
 		return
 	# to where one of the undead is upon somebody, if nobody is in danger here
 	if _calm > 4.0:
@@ -287,7 +295,7 @@ func _decide(delta: float) -> void:
 			var id := int(p.id)
 			if id != who and p.how in ["well", "bitten", "apart"] and main.sim.stage_near(id, UPON).x > 0.0:
 				_go(id, "danger")
-				_lines.push_front({"head": _with_tie(p), "why": _beset(id), "know": "", "weight": 7})
+				_lines.push_front({"head": _with_tie(p), "why": _beset(id), "know": "", "weight": 7, "who": id})
 				return
 	# or else, after a while, to one who is somewhere else; not away from danger, nor while it is near to
 	# any of the others
@@ -311,7 +319,7 @@ func _decide(delta: float) -> void:
 				next = p
 		if not next.is_empty():
 			_go(int(next.id), "meanwhile")
-			_lines.append({"head": _with_tie(next), "why": _cap(plain(next.where)), "know": "", "weight": 3})
+			_lines.append({"head": _with_tie(next), "why": _cap(plain(next.where)), "know": "", "weight": 3, "who": int(next.id)})
 
 
 ## What is near to somebody, in a line.
@@ -346,7 +354,8 @@ static func _cap(s: String) -> String:
 	return s.left(1).to_upper() + s.substr(1)
 
 
-func _tell(b: Dictionary) -> void:
+## `over`: who is in the picture for it.
+func _tell(b: Dictionary, over: int) -> void:
 	_quiet = 0.0
 	_same = 0.0
 	if b.kind in ["death", "loss"]:
@@ -359,7 +368,7 @@ func _tell(b: Dictionary) -> void:
 			why += ("" if why == "" else ". ") + w
 	# (what comes to be known late has its hour)
 	var late: String = b.hour + ". " if main.seen_tick() - int(b.tick) > 3 else ""
-	_lines.append({"head": plain(b.head), "why": late + plain(why), "know": plain(b.know), "weight": b.weight})
+	_lines.append({"head": plain(b.head), "why": late + plain(why), "know": plain(b.know), "weight": b.weight, "beat": b, "who": over})
 	_lines.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return x.weight > y.weight)
 	_lines.resize(mini(_lines.size(), 3))
 
@@ -370,10 +379,25 @@ static func plain(text: String) -> String:
 	return r.sub(text, "$1", true)
 
 
+## Whether a line is about what is in the picture: "Janet hides" is not to be read over another house.
+func _fits(l: Dictionary) -> bool:
+	return int(l.who) == who or l.has("beat") and _is_here(l.beat)
+
+
+## The first line that goes with the picture, -1 if there is none. The others wait for whoever they are about.
+func _next_line() -> int:
+	return _lines.find_custom(_fits)
+
+
 func _read(delta: float) -> void:
 	_reads -= delta
-	if _reads <= -0.6 and not _lines.is_empty() and _then.is_null():
-		var l: Dictionary = _lines.pop_front()
+	for l: Dictionary in _lines:
+		l.waits = l.get("waits", 0.0) + delta
+	_lines = _lines.filter(func(l: Dictionary) -> bool: return l.waits < WAITS)
+	var k := _next_line() if _reads <= -0.6 and _then.is_null() else -1
+	if k >= 0:
+		var l: Dictionary = _lines.pop_at(k)
+		_line = l
 		_reads = clampf(2.5 + (l.head + l.why + l.know).length() * 0.05, 4.0, 9.0)
 		said.emit(l.head, l.why, l.know)
 		log.append([main.seen_tick(), "says", "%s / %s / %s" % [l.head, l.why, l.know]])
@@ -383,6 +407,7 @@ func _read(delta: float) -> void:
 
 func _say_nothing() -> void:
 	_lines = []
+	_line = {}
 	_reads = 0.0
 	said.emit("", "", "")
 
@@ -422,6 +447,9 @@ func _take(p: int, at_once: bool) -> void:
 			(main.rig as TownRig).go(at, WITH, true)
 	main._stale = true
 	cast.emit(people, who)
+	# (beside each other or not: what was said of the one before is over)
+	if _reads > 0.0 and not _line.is_empty() and not _fits(_line):
+		_say_nothing_yet()
 
 
 ## Where the camera looks: at whoever is in the picture, and coming from the one before.

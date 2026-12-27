@@ -630,11 +630,22 @@ struct Portraits {
 
 #[godot_api]
 impl Portraits {
-    /// Asks for the portrait of `id`, `cells` by `cells`. `how`: 0 alive, 1 dead, 2 up again, and from 3 on as a
+    /// Asks for the portrait of `id`, `cells` by `cells`, to be given back under `key`: one for all that is said here. `how`: 0 alive, 1 dead, 2 up again, and from 3 on as a
     /// brute, howler, lurker or runner.
     #[func]
     #[allow(clippy::too_many_arguments)]
-    fn want(&mut self, id: i64, how: i64, cells: i64, body: i64, age: i64, skin: Color, hair: Color, top: Color) {
+    fn want(
+        &mut self,
+        key: GString,
+        id: i64,
+        how: i64,
+        cells: i64,
+        body: i64,
+        age: i64,
+        skin: Color,
+        hair: Color,
+        top: Color,
+    ) {
         let c = |c: Color| [c.r, c.g, c.b];
         let how = HOWS[how.clamp(0, HOWS.len() as i64 - 1) as usize];
         let who = face::Who {
@@ -646,16 +657,14 @@ impl Portraits {
             top: c(top),
             how,
         };
-        self.faces.want(who, cells.clamp(4, 64) as usize);
+        self.faces.want(key.to_string(), who, cells.clamp(4, 64) as usize);
     }
 
-    /// Those made since: `[[id, how, cells, red green blue...], ...]`.
+    /// Those made since: `[[key, cells, red green blue...], ...]`.
     #[func]
     fn made(&self) -> Array<VarArray> {
         let all = self.faces.made().into_iter();
-        all.map(|((id, how, n), rgb)| {
-            varray![i64::from(id), how as i64, n as i64, &PackedByteArray::from(rgb.as_slice())]
-        })
-        .collect()
+        all.map(|(key, n, rgb)| varray![&GString::from(&key), n as i64, &PackedByteArray::from(rgb.as_slice())])
+            .collect()
     }
 }

@@ -24,6 +24,8 @@ var turned := 0.0
 var _turn_to := 0.0
 ## A finger is put on the picture, or the wheel turned: the camera is the player's.
 signal touched
+## This finger has taken the camera back: it may go on and drag, but it does not also touch what is there.
+var taken := false
 ## Where whoever is followed was in the last frame.
 var _seen := Vector2.INF
 var _slow := false
@@ -119,6 +121,8 @@ func lens(ppm_: float) -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if (e is InputEventMouseButton or e is InputEventScreenTouch) and e.pressed and e.device != InputEvent.DEVICE_ID_EMULATION:
+		if _fingers.is_empty():
+			taken = false
 		touched.emit()
 	super(e)
 
@@ -169,5 +173,5 @@ func _press(at: Vector2, down: bool) -> void:
 		_down_at = at
 	elif _down_at.is_finite():
 		_down_at = Vector2.INF
-		if _moved <= STILL:
+		if _moved <= STILL and not taken:
 			tapped.emit(at_pixel(at), REACH / zoom.x)

@@ -14,7 +14,8 @@ enum { WELL, DEAD, UP }
 ## Those of the undead that are more than one of many, in the order of `proto::face::HOWS`.
 const VARIANTS: Array[String] = ["brute", "howler", "lurker", "runner"]
 
-## The portraits there are, by whose and how they are; and who waits for one.
+## The portraits there are, by all that makes them what they are (in another run the same number is
+## somebody else); and who waits for one.
 static var _made := {}
 static var _waiting := {}
 static var _maker: RefCounted
@@ -84,20 +85,25 @@ static func paint(on: CanvasItem, at: Rect2, looks: Variant, how := "well", vari
 	var is_ := UP if how == "turned" else DEAD if how == "dead" else WELL
 	if is_ == UP and variant != null:
 		is_ = UP + 1 + VARIANTS.find(variant)
-	var key := Vector2i(int(looks[5]), is_)
+	var key := Face.key_of(looks, is_)
 	var of: Texture2D = _made.get(key)
 	if of == null:
-		_want(on, key, looks)
+		_want(on, key, is_, looks)
 		_shadow(on, at, looks)
 		return
 	on.draw_texture_rect(of, at, false, Color(0.72, 0.92, 0.86) if how == "gone" else Color.WHITE)
 
 
-static func _want(on: CanvasItem, key: Vector2i, looks: Array) -> void:
+## As `Portraits.made` gives them back.
+static func key_of(looks: Array, is_: int) -> String:
+	return "%d %d %d %d %s %s %s" % [int(looks[5]), is_, int(looks[0]), int(looks[4]), looks[1], looks[2], looks[3]]
+
+
+static func _want(on: CanvasItem, key: String, is_: int, looks: Array) -> void:
 	if _maker == null:
 		_maker = ClassDB.instantiate("Portraits")
 		(Engine.get_main_loop() as SceneTree).process_frame.connect(_take)
-	_maker.want(key.x, key.y, CELLS, int(looks[0]), int(looks[4]), Color(looks[1]), Color(looks[2]), Color(looks[3]))
+	_maker.want(key, int(looks[5]), is_, CELLS, int(looks[0]), int(looks[4]), Color(looks[1]), Color(looks[2]), Color(looks[3]))
 	var all: Array = _waiting.get_or_add(key, [])
 	if not all.any(func(w: WeakRef) -> bool: return w.get_ref() == on):
 		all.append(weakref(on))
@@ -108,10 +114,10 @@ static func _take() -> void:
 	if _waiting.is_empty():
 		return
 	for m: Array in _maker.made():
-		var key := Vector2i(m[0], m[1])
-		var pic := Image.create_from_data(m[2], m[2], false, Image.FORMAT_RGB8, m[3])
+		var key: String = m[0]
+		var pic := Image.create_from_data(m[1], m[1], false, Image.FORMAT_RGB8, m[2])
 		# (each cell as large as it is on the screen, or its edges would be blurred)
-		pic.resize(m[2] * 6, m[2] * 6, Image.INTERPOLATE_NEAREST)
+		pic.resize(m[1] * 6, m[1] * 6, Image.INTERPOLATE_NEAREST)
 		_made[key] = ImageTexture.create_from_image(pic)
 		for w: WeakRef in _waiting.get(key, []):
 			var on: CanvasItem = w.get_ref()
