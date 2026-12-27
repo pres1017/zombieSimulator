@@ -61,14 +61,18 @@ Six were drawn in Little Tallis (Severe, seed 1) and followed twice: on an ordin
 
 ![It can end well](phase-4a/3-it-can-end-well.jpg)
 
+**A fever, a death and bites at home, across a save.** Estelle Keeley is ten (East Navarro, Hard-won, seed 2, day 1). At 13:20 she sits with her mother Tammy, who was bitten that morning and burns with fever. Tammy dies at 15:15, gets up, and bites Jason, the father, and Melissa, 16, who hides it. At 16:10 Estelle sits with her father. He dies at 16:35 and scratches her ten minutes later. Of the five, only Peggy is alive that night, and she knows of her father's death alone, from Estelle's call. Film 73 follows Estelle; just before Tammy gets up the run is saved, closed and opened again. Played straight through and with a save in the middle of the fever, the state, all 17,592 lines of the log and the stories are the same: [log and stories](phase-4a/keeleys.txt).
+
+![Who sat with them](phase-4a/7-who-sat-with-them.jpg)
+
 **The two acceptance scenarios.** The Dawsons' story exists only in the engine of 3E: with today's rules all five leave the county on the first morning. The Padrons stand in for them. **Pedro, Luis and Mary are not in the repository, its PRs or any run looked at**, so that scenario has not been checked.
 
 ## What changed in the simulation
 
-Two repairs, apart from the presentation, each in its own part of commit 5417e74. `ENGINE_REV` is 7. A run begun with an older app goes on with today's rules.
+Two repairs, apart from the presentation, each in its own part of commit 5417e74. `ENGINE_REV` is 8. A run begun with an older app goes on with today's rules.
 
 - **An errand is not tried again at once with the undead at the door.** People turned back in the first minutes and set out again half an hour later, up to 21 times a day. Now they wait for them to move off, longer each time. In two test weeks (Little Tallis, Hard-won, seeds 1 and 2) one person did so twelve times a day or more on 95 occasions before, and on one now.
-- **A group names a new leader when it learns of the death**, not before.
+- **A group names a new leader when it learns of the death**, not before. It knows once one of them saw it, in the same building or within 80 m outdoors as for any other news, or was told. Engine 7 had 100 m here; that is all that differs in 8, and the table below, made with 7, was not made again.
 
 Severity stays within what differs from seed to seed. Dead by day 7, medians:
 
@@ -100,10 +104,20 @@ The longest story in Navarro took 1,980 ms before more of the unpacked history w
 
 ## How it is tested
 
-- `tests/story.rs`: every sentence about some 40 people against the run's log. Nothing that is not in the record, nothing ahead of its moment, nothing twice, no wound told that nobody knows of. Asking leaves the run's digest as it was.
+- `tests/story.rs`: every sentence about up to 200 people against the run's log. Nothing that is not in the record, nothing ahead of its moment, nothing twice, no wound told that nobody knows of. Asking leaves the run's digest as it was.
 - `tests/living.rs`, `tests/social.rs`: the two repairs, in scenes built by hand.
-- `godot/tools/check.sh`: 16 checks of the new sheet beside the old ones. A watched run and an unwatched one have the same digest. Three runs, each killed at another moment and opened again, end at the digest of one never stopped.
+- `godot/tools/check.sh`: 22 checks of the new sheet beside the old ones. A watched run and an unwatched one have the same digest. Three runs, each killed at another moment and opened again, end at the digest of one never stopped.
 - `cargo run --release --example story DIR ID [TICK]` tells any story of a kept run as text.
+
+## After Astra's first review
+
+- **A death keeps its cause.** Somebody killed by the undead who had been bitten and got up later was told as dead of the bite once they were up. Now it stays "Killed by the undead. She gets back up at 01:15, of the bite at 00:40".
+- **The page of lines keeps to the right person** when it is opened from one of the undead, who have a number of their own.
+- **Nothing ahead of time, nothing unnoticed**, in finding by name and in the details of the undead and of buildings too.
+- **A group knows of its leader's death** by the same 80 m as all other news, no longer by 100.
+- **Found on the way:** a story now tells who sat with somebody through a fever. The record had it and nothing told it.
+
+Each has a test that fails with the old way put back.
 
 ## Limits
 

@@ -1,0 +1,113 @@
+The Keeleys of Kerens: a fever, a death and bites in the family, twice over (docs/phase-4a.md)
+East Navarro, Hard-won, seed 2, engine 8. Tick 208 is day 1, 13:20; a tick is five minutes.
+
+  zsim run A --new --config configs/navarro_east.yaml --severity hard_won --set run.seed=2 --ticks 300 --digest
+  zsim run B --new --config configs/navarro_east.yaml --severity hard_won --set run.seed=2 --ticks 225
+  zsim run B --ticks 75 --digest        (saved at 225 in the middle of the fever, opened again)
+
+A and B end with the digest 8452cdaaf813a37d6e0c560ee8bb37fc, and their logs of 17,592 lines are the same byte for byte.
+So is what is told below.
+
+THE LOG, without what they decide and learn (Tammy 8790, Jason 8791, Melissa 8792, Peggy 8793, Estelle 8794)
+
+{"t":170,"k":"bitten","a":8790,"z":37,"timer_min":305,"x":15857,"y":21717,"zp":7416}
+{"t":208,"k":"fever","a":8790,"bld":3659,"room":"bedroom"}
+{"t":208,"k":"sat_with","a":8794,"b":8790,"bld":3659}
+{"t":231,"k":"death","a":8790,"cause":"turned","bld":3659,"x":16025,"y":21762,"place":"Kerens"}
+{"t":231,"k":"turned","a":8790,"z":45,"bld":3659,"x":16025,"y":21762,"bitten_at":170,"room":"bedroom"}
+{"t":232,"k":"bitten","a":8791,"z":45,"timer_min":74,"x":16029,"y":21759,"zp":8790}
+{"t":233,"k":"bitten","a":8792,"z":45,"timer_min":77,"x":16027,"y":21759,"zp":8790}
+{"t":233,"k":"refused","a":1355,"b":8792,"bld":3432}
+{"t":234,"k":"scratched","a":7933,"z":45,"bld":3659,"part":"right arm","x":16033,"y":21760,"zp":8790}
+{"t":234,"k":"scratched","a":7933,"z":45,"bld":3659,"part":"right arm","x":16033,"y":21760,"zp":8790}
+{"t":235,"k":"conceal","a":8792}
+{"t":235,"k":"bitten","a":7933,"z":45,"bld":3659,"timer_min":100,"x":16033,"y":21760,"room":"living room","zp":8790}
+{"t":236,"k":"death","a":7933,"cause":"killed by the undead","bld":3659,"x":16033,"y":21760,"place":"Kerens","z":45,"zp":8790,"how":"bitten"}
+{"t":242,"k":"fever","a":8791,"bld":3169,"room":"main bedroom"}
+{"t":242,"k":"sat_with","a":8794,"b":8791,"bld":3169}
+{"t":244,"k":"scratched","a":883,"z":45,"part":"left arm","x":16029,"y":21762,"zp":8790}
+{"t":244,"k":"scratched","a":883,"z":45,"part":"head","x":16029,"y":21762,"zp":8790}
+{"t":244,"k":"scratched","a":883,"z":45,"part":"left arm","x":16029,"y":21762,"zp":8790}
+{"t":244,"k":"bitten","a":883,"z":45,"timer_min":37,"x":16029,"y":21762,"zp":8790}
+{"t":247,"k":"death","a":8791,"cause":"turned","bld":3169,"x":16132,"y":21818,"place":"Kerens"}
+{"t":247,"k":"turned","a":8791,"z":49,"bld":3169,"x":16132,"y":21818,"bitten_at":232,"room":"main bedroom"}
+{"t":248,"k":"death","a":8792,"cause":"turned","bld":3415,"x":16201,"y":21857,"place":"Kerens"}
+{"t":248,"k":"turned","a":8792,"z":50,"bld":3415,"x":16201,"y":21857,"bitten_at":233,"room":"living room"}
+{"t":249,"k":"scratched","a":8794,"z":49,"part":"right arm","x":16127,"y":21811,"zp":8791}
+{"t":254,"k":"scratched","a":52,"z":45,"part":"torso","x":15860,"y":21797,"zp":8790}
+{"t":254,"k":"bitten","a":52,"z":45,"timer_min":204,"x":15860,"y":21797,"zp":8790}
+{"t":256,"k":"bitten","a":5715,"z":49,"timer_min":197,"x":16149,"y":21812,"zp":8791}
+{"t":257,"k":"death","a":52,"cause":"killed by the undead","x":15860,"y":21797,"place":"Kerens","z":45,"zp":8790,"how":"bitten"}
+{"t":265,"k":"scratched","a":5129,"z":49,"part":"right arm","x":16177,"y":21800,"zp":8791}
+{"t":270,"k":"death","a":8794,"cause":"turned","bld":3389,"x":16245,"y":21859,"place":"Kerens"}
+{"t":270,"k":"turned","a":8794,"z":61,"bld":3389,"x":16245,"y":21859,"bitten_at":249,"room":"kitchen","scratch":true}
+
+WHAT THE APP TELLS OF 8790 AT 21:00
+
+"Tammy Keeley" | "39, unemployed" | "Died at 15:15, and got back up"
+   "Tammy Keeley" "" "turned" "died 15:15" unknown=false
+   "Jason Keeley" "partner" "turned" "died 16:35" unknown=true
+   "Melissa Keeley" "daughter" "turned" "died 16:40" unknown=true
+   "Peggy Keeley" "daughter" "well" "" unknown=false
+   "Estelle Keeley" "daughter" "turned" "died 18:30" unknown=true
+   "Joanne Perry" "" "turned" "died 17:50" unknown=true
+Day 0 20:00  [before] She lives at a house in Kerens with her partner Jason and her daughters Melissa, Peggy and Estelle. She has no work.
+Day 0 20:30  [aware] **She hears it, and knows that something is very wrong**.
+Day 1 09:55  [move] **The whole family leaves a house in Kerens for another house in Kerens**. Looking for somewhere safer. She decides it. 10 of the undead are within a kilometer.
+Day 1 10:10  [fight] One of the undead reaches her and Jason, Melissa, Peggy and Estelle outdoors in Kerens. It goes on for 30 minutes.
+Day 1 10:10  [bitten] **She is bitten by what had been Lauren Goncalves**. Outdoors in Kerens.
+Day 1 10:15  [turn] **She knows now to keep well clear of them**.
+Day 1 10:40  [door] **Joanne Perry takes her in at a house in Kerens**.
+Day 1 10:40  [group] She goes with Joanne Perry.
+Day 1 13:20  [bite] **A fever comes over her in the bedroom at a house in Kerens**. Estelle sits with her.
+Day 1 15:15  [death] **She dies at a house in Kerens**. Of the bite at 10:10 from what had been Lauren Goncalves. She gets back up.
+Day 1 15:20  [undead] **What had been Tammy bites her partner Jason**. Outdoors in Kerens.
+Day 1 15:25  [undead] **What had been Tammy bites her daughter Melissa**. Outdoors in Kerens.
+Day 1 15:30  [undead] What had been Tammy scratches Marc Perry. At a house in Kerens.
+Day 1 15:35  [undead] What had been Tammy bites Marc Perry. At a house in Kerens.
+Day 1 16:20  [undead] What had been Tammy scratches Katherine Mireles. Outdoors in Kerens.
+Day 1 16:20  [undead] What had been Tammy bites Katherine Mireles. Outdoors in Kerens.
+Day 1 17:10  [undead] What had been Tammy scratches Patrick Morris. Outdoors in Kerens.
+Day 1 17:10  [undead] What had been Tammy bites Patrick Morris. Outdoors in Kerens.
+Day 1 20:00  [undead] What had been Tammy bites Rickey Watts. Outdoors in Kerens.
+Day 1 20:40  [undead] What had been Tammy bites Tania Jaramillo. Outdoors in Kerens.
+
+WHAT THE APP TELLS OF 8794 AT 21:00
+
+"Estelle Keeley" | "10, student" | "Died at 18:30, and got back up"
+   "Estelle Keeley" "" "turned" "died 18:30" unknown=false
+   "Tammy Keeley" "mother" "turned" "died 15:15" unknown=false
+   "Jason Keeley" "father" "turned" "died 16:35" unknown=false
+   "Melissa Keeley" "sister" "turned" "died 16:40" unknown=true
+   "Peggy Keeley" "sister" "well" "" unknown=false
+   "Marc Perry" "" "turned" "died 15:40" unknown=true
+Day 0 20:00  [before] She lives at a house in Kerens with her mother Tammy, her father Jason and her sisters Melissa and Peggy. She goes to a school in Mildred.
+Day 0 20:30  [aware] **She hears it, and knows that something is very wrong**.
+Day 1 09:55  [move] **The whole family leaves a house in Kerens for another house in Kerens**. Looking for somewhere safer. Tammy decides it. 10 of the undead are within a kilometer.
+Day 1 10:10  [fight] One of the undead reaches her and Tammy, Jason, Melissa and Peggy outdoors in Kerens. It goes on for 30 minutes.
+Day 1 10:10  [turn] **She knows now to keep well clear of them**.
+Day 1 10:40  [group] She goes with Joanne Perry.
+Day 1 13:20  [bite] **She sits with Tammy, her mother**. Tammy is burning up with fever.
+Day 1 15:15  [loss] **Tammy, her mother, dies at a house in Kerens**. Of the bite at 10:10 from what had been Lauren Goncalves. She gets back up. She is there.
+Day 1 15:20  [parted] **She and Jason run from a house in Kerens**. One of the undead is right there. Melissa and Peggy are not with her.
+Day 1 16:10  [bite] **She sits with Jason, her father**. Jason is burning up with fever.
+Day 1 16:35  [loss] **Jason, her father, dies at a house in Kerens**. Of the bite at 15:20 from what had been Tammy, his partner. He gets back up. She is there.
+Day 1 16:40  [loss] **Melissa, her sister, dies at a house in Kerens**. Of the bite at 15:25 from what had been Tammy, her mother. She gets back up.
+Day 1 16:45  [bitten] **She is scratched on the right arm by what had been Jason, her father**. Outdoors in Kerens.
+Day 1 16:45  [run] She runs from a house in Kerens. One of the undead is right there.
+Day 1 18:30  [death] **She dies at a house in Kerens**. Of the scratch at 16:45 from what had been Jason, her father. She gets back up. (Peggy does not know)
+
+THE FAMILY, SIDE BY SIDE
+
+"The Keeleys" | "a house in Kerens" | "One of five alive" | "Day 1, 21:00"
+Day 0 20:00  [start] All five together.
+Day 1 10:10  [bitten] Tammy is bitten by what had been Lauren Goncalves.
+Day 1 15:15  [death] Tammy dies at a house in Kerens.
+Day 1 15:20  [bitten] Jason is bitten by what had been Tammy, his partner.
+Day 1 15:25  [bitten] Melissa is bitten by what had been Tammy, her mother.
+Day 1 16:35  [death] Jason dies at a house in Kerens.
+Day 1 16:40  [death] Melissa dies at a house in Kerens. Peggy does not know
+Day 1 16:45  [bitten] Estelle is scratched on the right arm by what had been Jason, her father.
+Day 1 17:30  [news] Estelle phones Peggy: Jason is dead.
+Day 1 18:30  [death] Estelle dies at a house in Kerens. Peggy does not know
+Day 1 18:35  [joined] What had been Tammy is among the undead with Jason.
