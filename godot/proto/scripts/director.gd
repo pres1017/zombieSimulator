@@ -20,9 +20,12 @@ const LINGERS := 34.0
 const MOURNS := 11.0
 ## Nearer than this it goes over to them, farther off it cuts, m.
 const BESIDE := 45.0
-## So long, s, danger that stays as it is holds the slow pace, and so long it holds the camera.
+## So long, s, danger that stays as it is holds the slow pace, and so long it holds the camera. What only
+## sums up what has been seen does not begin that anew, nor does looking away for a moment.
 const TELLS := 35.0
 const HOLDS := 90.0
+## What happened so many ticks ago or more is told, but it is not new.
+const OLD := 3
 const CUT := 0.45
 ## What is said of somebody waits so long for them to be in the picture, s.
 const WAITS := 40.0
@@ -75,6 +78,9 @@ var _since := 0.0
 var _quiet := 0.0
 var _calm := 0.0
 var _same := 0.0
+## How long each had been in danger that stayed as it was when the picture left them, and when that was, s.
+var _left := {}
+var _clock := 0.0
 var _hold := 0.0
 var _reads := 0.0
 var _look := 0.0
@@ -136,6 +142,7 @@ func _keep_to(p: int) -> void:
 	_seen_last = {}
 	_over = false
 	_quiet = 0.0
+	_left = {}
 	_told_to = -1
 	heard_to = -1
 	_began = main.seen_tick()
@@ -225,6 +232,7 @@ func _process(delta: float) -> void:
 	_again -= delta
 	if _asked < 0 and lead >= 0 and _again <= 0.0 and main.seen_tick() > _told_to:
 		_hear()
+	_clock += delta
 	_since += delta
 	_quiet += delta
 	_hold -= delta
@@ -357,7 +365,9 @@ static func _cap(s: String) -> String:
 ## `over`: who is in the picture for it.
 func _tell(b: Dictionary, over: int) -> void:
 	_quiet = 0.0
-	_same = 0.0
+	if main.seen_tick() - int(b.tick) < OLD:
+		_same = 0.0
+		_left.erase(over)
 	if b.kind in ["death", "loss"]:
 		_hold = MOURNS
 	elif b.kind == "bitten":
@@ -432,10 +442,14 @@ func _say_nothing_yet() -> void:
 
 
 func _take(p: int, at_once: bool) -> void:
+	if who >= 0:
+		_left[who] = [_same, _clock]
 	who = p
 	_since = 0.0
 	_calm = 0.0
-	_same = 0.0
+	# (a second for each that it was away)
+	var was: Array = _left.get(p, [0.0, 0.0])
+	_same = maxf(was[0] - (_clock - was[1]), 0.0)
 	_seen_last[p] = Time.get_ticks_msec()
 	main.sim.stage_choose(0, p)
 	main.rig.follow = _aim

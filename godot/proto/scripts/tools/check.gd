@@ -233,6 +233,18 @@ func _captions(d: Director) -> void:
 	for n in 9:
 		d._read(5.0)
 	hold("nor does it wait for ever", d._lines.is_empty() and read.size() == 2, d._lines)
+	# danger that stays as it is does not begin anew because it is summed up, or was out of the picture for a moment
+	d._take(one, true)
+	d._same = 50.0
+	d._tell(beat.merged({"tick": m.seen_tick() - 4}, true), one)
+	hold("what sums up what was seen does not slow it again", d._same == 50.0, d._same)
+	d._take(far, true)
+	hold("somebody else's danger is new", d._same == 0.0, d._same)
+	d._clock += 8.0
+	d._take(one, true)
+	hold("and the first one's is as old as it was", d._same > 40.0, d._same)
+	d._tell(beat, one)
+	hold("something new does slow it", d._same == 0.0, d._same)
 	d.said.disconnect(hear)
 	d.set_process(true)
 	m.stop_watching()
