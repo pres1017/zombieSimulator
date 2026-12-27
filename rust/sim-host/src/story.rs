@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use serde_json::{json, Value};
 use sim_core::history::facts::JOBS;
 use sim_core::history::kinds::{numbers, role, weight, Weight};
-use sim_core::history::view::{Area, Event, Place, Standing, Stay, Why};
+use sim_core::history::view::{Area, Ending, Event, Place, Standing, Stay, Why};
 use sim_core::history::{Facts, View, What, FOUND_OUT, WAS_THERE};
 use sim_core::save::SaveError;
 
@@ -426,6 +426,13 @@ impl<'a> Teller<'a> {
             }
             let own = format!("{}'s ", self.name(self.p));
             text = text.replace(&own, &format!("{} ", self.hers(self.p)));
+            // ("takes her in", but "she and Tom")
+            let here = self.name(self.p);
+            if let Some(at) = text.find(&here).filter(|&at| at > 0 && !text[at + here.len()..].starts_with(" and ")) {
+                if !text[..at].ends_with(" and ") && !text[..at].ends_with(", ") {
+                    text.replace_range(at..at + here.len(), self.her(self.p));
+                }
+            }
         }
         Some(upper(text.trim_end_matches('.').to_string()))
     }
@@ -638,7 +645,9 @@ impl<'a> Teller<'a> {
                 ));
             }
         }
-        let others: Vec<i64> = with.iter().copied().filter(|m| !home.contains(m)).collect();
+        // (one of theirs who is not in `home` did not live through that tick)
+        let kin = |m: i64| home.contains(&m) || self.f.hh[m as usize] == self.f.hh[q as usize];
+        let others: Vec<i64> = with.iter().copied().filter(|&m| !kin(m)).collect();
         let along =
             if others.is_empty() || kind == "run" { String::new() } else { format!(" with {}", self.company(&others)) };
         if !along.is_empty() {
@@ -721,9 +730,12 @@ impl<'a> Teller<'a> {
             let far = l.iter().any(|x| x.1 >= LONG);
             let mut left: Option<Beat> = None;
             let mut routine = true;
+            // (nobody left a place: on the way, one of them fell behind)
+            let mut apart = !path.iter().any(|s| s.from == t);
             for &(m, ..) in l {
                 let of = self.v.path(m, t - 1)?;
                 let Some(k) = of.iter().position(|s| s.from == t).filter(|k| *k > 0) else { continue };
+                apart = false;
                 routine &= of[k].routine;
                 let next = of[k..].iter().map(|s| s.place).find(|p| matches!(p, Place::Building(_)));
                 if left.is_none() && !of[k].routine {
@@ -732,6 +744,15 @@ impl<'a> Teller<'a> {
             }
             let me = path.iter().rfind(|s| s.from < t);
             let mine = path.iter().find(|s| s.from == t).is_some_and(|s| s.routine);
+            if apart && far && !path.iter().rfind(|s| s.from < t).is_some_and(|s| s.routine) {
+                let of: Vec<i64> = std::iter::once(p).chain(who.iter().copied()).collect();
+                let mut b = Beat::new(t, "parted", upper(format!("{} get separated on the way", self.names(&of))));
+                b.at = self.v.then(t + 1).standing(p)?.map(|s| s.place);
+                b.why.extend(b.at.map(|at| upper(self.place(at))));
+                b.rests = of.iter().map(|&m| Rest::Move(m, t)).filter(|r| self.moved(r)).collect();
+                all.push(b.big(true));
+                continue;
+            }
             if (routine && left.is_none()) || mine {
                 continue;
             }
@@ -982,7 +1003,7 @@ impl<'a> Teller<'a> {
             head.into(),
             |rest| {
                 let rest = if who.len() > 1 {
-                    rest.replacen(" goes ", " go ", 1).replacen(" sets ", " set ", 1)
+                    rest.replacen(" goes ", " go ", 1).replacen(" sets ", " set ", 1).replacen(" runs ", " run ", 1)
                 } else {
                     rest.into()
                 };
@@ -2333,6 +2354,9 @@ pub fn by_whom(f: &Facts, by: i64) -> String {
 
 // ---------------------------------------------------------------- whom one might follow
 
+/// How many families are asked whether they were apart.
+const ASKED: usize = 500;
+
 /// The answer to `{"do":"discover"}`: a few people whose story one might want to know, by how things
 /// stand with them now. Another day has others.
 pub fn discover(v: View, area: Option<Area>) -> Result<Value> {
@@ -2346,6 +2370,7 @@ pub fn discover(v: View, area: Option<Area>) -> Result<Value> {
     // (kind, how much there is to it, whom to follow, what is said of them)
     let mut all: Vec<(&'static str, i64, i64, String)> = vec![];
     let lives_there = |p: i64| area.is_none_or(|a| lives_in(f, p, a));
+    let mut together: Vec<i64> = vec![];
     for of in f.members.iter().filter(|m| m.first().is_some_and(|&p| lives_there(p))) {
         let alive: Vec<i64> = of.iter().copied().filter(|&p| !is(p, s::DEAD)).collect();
         let dead = of.len() - alive.len();
@@ -2357,6 +2382,9 @@ pub fn discover(v: View, area: Option<Area>) -> Result<Value> {
         places.sort_unstable();
         places.dedup();
         let kids = here.iter().filter(|&&p| f.age[p as usize] < 16).count() as i64;
+        if here.len() > 1 && places.len() == 1 && aware {
+            together.push(f.hh[here[0] as usize].into());
+        }
         let Some(&one) = here.first() else {
             if dead == 0 && of.len() > 2 {
                 all.push(("away", of.len() as i64, grown(of), format!("All {} got out of the county", n(of.len()))));
@@ -2406,8 +2434,25 @@ pub fn discover(v: View, area: Option<Area>) -> Result<Value> {
             all.push(("strangers", homes.len() as i64, grown(of), text));
         }
     }
+    // those who found each other again: of the families that are in one place, a few are asked, others
+    // every day (each means reading their last days)
+    together.sort_by_key(|h| (h * 7919 + day * 104_729).rem_euclid(9973));
+    let lately = (v.tick() - 3 * f.per_day).max(0);
+    let mut found = 0;
+    for &hh in together.iter().take(ASKED) {
+        let again = v.apart(hh, lately)?.into_iter().rev().find(|a| a.ending == Ending::Reunited && !a.routine);
+        let Some((from, to)) = again.and_then(|a| a.from.zip(a.to)).filter(|x| x.1 - x.0 >= f.per_day / 4) else {
+            continue;
+        };
+        let here: Vec<i64> = f.members[hh as usize].iter().copied().filter(|&p| !is(p, s::DEAD | s::GONE)).collect();
+        all.push(("found", to - from, grown(&here), format!("Together again after {} apart", lasting(f, to - from))));
+        found += 1;
+        if found == 6 {
+            break;
+        }
+    }
     let mut out = vec![];
-    for kind in ["apart", "last", "strangers", "whole", "away", "ordinary"] {
+    for kind in ["apart", "last", "found", "strangers", "whole", "away", "ordinary"] {
         let mut of: Vec<_> = all.iter().filter(|x| x.0 == kind).collect();
         // (the fullest first, and not the same ones every day)
         of.sort_by_key(|x| (-x.1, (x.2 * 7919 + day * 104_729).rem_euclid(9973), x.2));

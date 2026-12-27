@@ -206,7 +206,11 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         }
         "held_off" => format!("{} hold off {} of the undead{}.", s.names(&s.all("people")), s.n("n")?, s.at()),
         "special_down" => format!("{} put down a {}{}.", s.names(&s.all("people")), s.s("kind"), s.at()),
-        "put_down_turning" => format!("{a} puts {b} down as they turn{}.", s.at()),
+        "put_down_turning" => {
+            let male = s.n("b").and_then(|p| f.male.get(p as usize)).copied();
+            let turns = male.map_or("they turn", |m| if m { "he turns" } else { "she turns" });
+            format!("{a} puts {b} down as {turns}{}.", s.at())
+        }
         "went_to_turned" => format!("{a} sees {b} among the undead, and goes to them."),
         // (a toddler takes nothing away from it)
         "understands" if s.n("a").is_some_and(|p| f.age[p as usize] < 4) => return None,

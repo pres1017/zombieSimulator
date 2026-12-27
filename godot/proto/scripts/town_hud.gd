@@ -194,7 +194,7 @@ func choose(p: int) -> void:
 
 
 ## Whose story one might want to know, by how things stand with them.
-const HEADS := {"apart": "Not in one place", "last": "The last of their family", "strangers": "Strangers who stay together",
+const HEADS := {"apart": "Not in one place", "last": "The last of their family", "found": "Together again", "strangers": "Strangers who stay together",
 		"whole": "Still together", "away": "Out of the county", "ordinary": "An ordinary day"}
 
 
