@@ -333,6 +333,9 @@ impl History {
     }
 }
 
+/// From a tick on, how one of them was: alive or up again; None while they are neither, or out of the county.
+type Turn = (i64, Option<(bool, Row)>);
+
 /// The past as it looked at the start of a tick.
 #[derive(Clone, Copy)]
 pub struct View<'h> {
@@ -771,7 +774,7 @@ impl<'h> View<'h> {
     /// goes on for them, and is with others that are up again and never with the living.
     pub fn sides(&self, who: &[i64]) -> Result<Vec<(i64, Vec<Vec<i64>>)>> {
         // (alive or up again, and where)
-        let mut tracks: Vec<Vec<(i64, Option<(bool, Row)>)>> = vec![];
+        let mut tracks: Vec<Vec<Turn>> = vec![];
         for &p in who {
             let of = self.rows(false, p, 0)?;
             let mut t: Vec<_> = of.iter().map(|r| (i64::from(r.t), here(r).then_some((true, *r)))).collect();

@@ -570,10 +570,8 @@ impl<'a> Teller<'a> {
         } else if let Some(e) = own.or(led) {
             rests.push(Rest::Line(e.n));
             let a = deed(e, "a").unwrap_or(q);
-            if a != q || !one {
-                if a != q || party.len() > 2 {
-                    why.push(format!("{} decides it", self.who(a)));
-                }
+            if a != q || party.len() > 2 {
+                why.push(format!("{} decides it", self.who(a)));
             }
             why.extend(self.reasons(e));
             let (s, p) = going(pick(e)).expect("one that goes");
@@ -1874,7 +1872,8 @@ fn settled(v: &View, who: &[i64], least: i64) -> Result<Vec<(i64, Vec<Vec<i64>>)
         let same = sides.last().is_some_and(|l| {
             let mut a: Vec<i64> = l.1.concat();
             let mut b = s.concat();
-            (a.sort_unstable(), b.sort_unstable());
+            a.sort_unstable();
+            b.sort_unstable();
             a == b
         });
         if (!same || to - at >= least || k + 1 == all.len()) && sides.last().is_none_or(|l| l.1 != *s) {
@@ -2202,7 +2201,7 @@ fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, r
                 place == Some(Place::Building(t.f.home[m as usize].into()))
                     && rest.iter().all(|&b| usually.contains(&pair(m, b)))
             });
-            first.iter().for_each(|&a| rest.iter().for_each(|&b| drop(usually.remove(&pair(a, b)))));
+            usually.retain(|x| !first.iter().any(|&a| rest.iter().any(|&b| *x == pair(a, b))));
             let head = match (dead, known) {
                 (false, true) if home => {
                     format!("{} {} home", t.names(first), if first.len() == 1 { "comes" } else { "come" })
