@@ -5,6 +5,7 @@
 //! - [`map`]: what of the county never changes, and [`way`]: how a car gets from one place to another;
 //! - [`scene`]: what of a snapshot is in view, as a buffer the graphics card can take;
 //! - [`card`]: what there is to tell of a person, a building, one of the undead; [`tell`]: in words;
+//! - [`story`]: what a person and a family have been through, and whom an infection came from;
 //! - [`proto`]: the county as streets, houses and people one can recognize (Phase 3 F, a prototype);
 //! - [`runs`]: the runs kept on this device.
 //!
@@ -22,6 +23,7 @@ pub mod proto;
 pub mod runs;
 pub mod scene;
 pub mod snap;
+pub mod story;
 pub mod tell;
 pub mod way;
 

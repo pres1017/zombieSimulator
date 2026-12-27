@@ -28,6 +28,7 @@ use sim_core::tick::{rooms, Run};
 
 use crate::map::Map;
 use crate::runs::clock;
+use crate::story;
 use crate::tell::{doing, sentence};
 
 const PARTS: [&str; 6] = ["head", "body", "left arm", "right arm", "left leg", "right leg"];
@@ -102,6 +103,25 @@ impl Asker {
             "building" => c.building(id(f.b_x.len())?),
             "undead" => c.undead(id(run.sim().Z.n as usize)?),
             "town" => c.town(id(self.map.towns.len())?),
+            "discover" => story::discover(v).map_err(bad),
+            "story" => story::story(v, id(f.people())? as i64, self.dev).map_err(bad),
+            "horde" => story::horde(v, id(run.sim().Z.n as usize)? as i64).map_err(bad),
+            "lines" => {
+                let of = match (&q["of"], q["of"].as_str()) {
+                    (_, Some("family")) => story::Of::Family(id(f.people())? as i64),
+                    (_, Some("company")) => story::Of::Company(id(f.people())? as i64),
+                    (Value::Array(a), _) => {
+                        let all: Vec<i64> = a.iter().filter_map(Value::as_f64).map(|p| p as i64).collect();
+                        if all.is_empty() || all.iter().any(|&p| p < 0 || p as usize >= f.people()) {
+                            return Err("\"of\" is a list of people".into());
+                        }
+                        story::Of::These(all)
+                    }
+                    _ => return Err("\"of\" is \"family\", \"company\" or a list of people".into()),
+                };
+                story::lines(v, &of, self.dev).map_err(bad)
+            }
+            "trace" => story::trace(v, id(f.people())? as i64, self.dev).map_err(bad),
             x => Err(format!("nothing to ask called {x:?}")),
         }?;
         said["tick"] = json!(run.sim().tick);

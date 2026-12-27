@@ -83,6 +83,8 @@ pub struct Facts {
     pub hh: Vec<i32>,
     pub home: Vec<i32>,
     pub work: Vec<i32>,
+    /// By [`JOBS`].
+    pub job: Vec<i8>,
     pub members: Vec<Vec<i64>>,
     /// Each one's family and housemates: who, and what they are to them.
     ties: HashMap<i64, Vec<(i64, &'static str)>>,
@@ -153,6 +155,7 @@ impl Facts {
             hh: get::<Nd<i32, 1>>(&mut c, "sim.H.hh")?.data,
             home: get::<Nd<i32, 1>>(&mut c, "sim.H.home")?.data,
             work: get::<Nd<i32, 1>>(&mut c, "sim.H.work")?.data,
+            job: get::<Nd<i8, 1>>(&mut c, "sim.H.job")?.data,
             members: get(&mut c, "sim.H.hh_members")?,
             ties,
             b_type: of::<Nd<i8, 1>>(&mut c, "sim.world.b", "type")?.data,
