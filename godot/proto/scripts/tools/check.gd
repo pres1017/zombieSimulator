@@ -216,10 +216,60 @@ func _stories() -> void:
 		await until(func() -> bool: return hud._found.get_child_count() == 1, 30.0)
 		hold("and is found by name", hud._found.get_child_count() >= 1, card.story.title)
 	hud.back()
+	await _carriers(hud, card)
+	hud.back()
 	await _in_a_step(card, up.max() if not up.is_empty() else 0)
 	hud.back()
 	get_window().size = before
 	await frames(5)
+
+
+## All that is written on the page of lines.
+func _page_says(page: LinesPage) -> String:
+	return "\n".join(page._body.find_children("*", "Label", true, false).map(func(l: Label) -> String: return l.text))
+
+
+## Whoever was killed and got up has it of what killed them. Whom they gave it to is on the page, also where
+## nobody knows how they got it; a scratch that gave it is told as one.
+func _carriers(hud: TownHud, card: TownCard) -> void:
+	var found := {}
+	for z in 12000:
+		var c: Dictionary = await ask({"do": "undead", "id": z})
+		if c.has("error"):
+			break
+		if c.people.is_empty():
+			continue
+		var t: Dictionary = await ask({"do": "trace", "id": c.people[0].id, "tick": main.seen_tick()})
+		if t.back.size() > 1 and "and killed" in t.back[0].text:
+			found = t
+			break
+	hold("somebody carries it from the bite that killed them", not found.is_empty(), found.get("title"))
+	if not found.is_empty():
+		main.show_one(0, int(found.id))
+		await until(func() -> bool: return int(card.story.get("id", -1)) == int(found.id), 30.0)
+		card.page_wanted.emit("trace")
+		await until(func() -> bool: return hud.page.told.has("back"), 30.0)
+		await frames(3)
+		var says := _page_says(hud.page)
+		hold("and the page says so, and from whom", "and killed" in says and found.back[1].name in says and not "not known to carry" in says, says.left(300))
+		# (made up: whom they gave it to. That is told also where nothing at all is known of how they got it)
+		var to := {"id": 7, "name": "Bo Carr", "age": 30, "clock": "Day 1, 08:00", "text": "Bitten, outdoors", "looks": null, "how": "turned", "rests": found.id}
+		for back: Array in [found.back, []]:
+			hud.page.told = found.merged({"back": back, "on": [to], "reached": 1}, true)
+			hud.page._show()
+			says = _page_says(hud.page)
+			hold("and whom they gave it to", "Bo Carr" in says and not "not known to carry" in says, says.left(300))
+	# (made up: a crowd of which one was scratched by another and one bitten)
+	var one := {"z": 1, "id": 1, "looks": null, "name": "Ada", "age": 40, "up": 5, "up_clock": "Day 1", "since": 5, "since_clock": "Day 1",
+			"by": null, "by_scratch": false, "bit": 1, "scratched": 1, "tie": null, "rose": null}
+	var two := one.merged({"z": 2, "id": 2, "name": "Bo", "by": 1, "by_scratch": true, "bit": 0, "scratched": 0}, true)
+	var three := two.merged({"z": 3, "id": 3, "name": "Cy", "by_scratch": false, "tie": "her son"}, true)
+	hud.page.what = "horde"
+	hud.page.told = {"kind": "horde", "id": 1, "n": 3, "where": "", "since": "Day 1", "each": [one, two, three], "grew": [[5, "Day 1", 3]], "tick": 9, "clock": "Day 1"}
+	hud.page._show()
+	var said := _page_says(hud.page)
+	hold("a crowd tells a scratch from a bite", "Bit one of them. Scratched one of them" in said and "Scratched by one of the others" in said
+			and "who bit them" in said, said)
 
 
 ## Details that are opened while somebody's end is still on its way to be seen say nothing of it, and

@@ -1118,14 +1118,16 @@ impl<'a> Teller<'a> {
         let cause = died.says["cause"].as_str().unwrap_or_default();
         let she = self.she(q);
         // (somebody bitten before they were killed died of the killing: the bite is why they get up)
-        let killed = !matches!(cause, "" | "turned");
+        let killed = killed(died);
         if killed {
             why.push(upper(cause.into()));
         }
         let mut of = String::new();
         if let Some(e) = self.source(q)? {
-            let how = if e.kind == "scratched" { "scratch" } else { "bite" };
-            let when = if e.t == 0 && deed(&e, "z").is_none() {
+            let how = if by_nails(&e) { "scratch" } else { "bite" };
+            let when = if e.n == died.n {
+                format!(" {she} died of,")
+            } else if e.t == 0 && deed(&e, "z").is_none() {
                 String::new()
             } else {
                 format!(" at {}", hour(self.f, e.t, died.t))
@@ -1136,7 +1138,9 @@ impl<'a> Teller<'a> {
             } else {
                 why.push(format!("Of the {how}{when}{by}"));
             }
-            rests.push(Rest::Line(e.n));
+            if e.n != died.n {
+                rests.push(Rest::Line(e.n));
+            }
         }
         if let Some(u) = up {
             why.push(if u.t - died.t < 3 {
@@ -1269,10 +1273,12 @@ impl<'a> Teller<'a> {
         all.push(b);
         // and what was left of them
         let Some((z, _)) = self.v.undead_of(p)? else { return Ok(()) };
+        let mut hurt: BTreeMap<u64, i64> = BTreeMap::new();
         for e in self.v.about(What::Undead, z, 0)? {
             let how = match e.kind.as_str() {
                 "bitten" | "bite_clean" => "bites",
                 "scratched" => "scratches",
+                "death" => "kills",
                 _ => continue,
             };
             let Some(q) = deed(&e, "a").filter(|_| deed(&e, "z") == Some(z)) else { continue };
@@ -1287,9 +1293,18 @@ impl<'a> Teller<'a> {
                 l.rests.push(Rest::Line(e.n));
                 continue;
             }
+            // (and whoever is killed with them is killed)
+            if how == "kills" {
+                let hurt = |r: &Rest| matches!(r, Rest::Line(n) if hurt.get(n) == Some(&q));
+                while let Some(l) = all.pop_if(|l| l.kind == "undead" && l.t == e.t && l.rests.iter().any(hurt)) {
+                    b.rests.extend(l.rests);
+                }
+            }
+            hurt.insert(e.n, q);
             b.at = self.at(&e);
             b.why.extend(b.at.map(|a| upper(self.place(a))));
-            all.push(b.big(!tie.is_empty()).on([Rest::Line(e.n)]));
+            b.rests.push(Rest::Line(e.n));
+            all.push(b.big(!tie.is_empty()));
         }
         all.extend(self.fell(p, z)?);
         Ok(())
@@ -1588,9 +1603,15 @@ pub fn moved(v: &View, r: &Rest) -> bool {
         || matches!((v.then(t).standing(q), v.then(t + 1).standing(q)), (Ok(Some(a)), Ok(Some(b))) if a.place != b.place)
 }
 
-/// The bite or scratch that gave it to `q`. Of whoever is up again the record says when; of the living
-/// only that a bite does (`turned`: only of those who turned). No wound is noted after the one that
-/// took, so that it is the last of its tick, whatever the others were.
+/// Whether it was nails and not teeth.
+fn by_nails(wound: &Event) -> bool {
+    wound.kind == "scratched" || wound.kind == "death" && wound.says["how"] == "scratched"
+}
+
+/// The wound that gave it to `q`: the line of a bite, a scratch, or of the death if that was the one they
+/// were killed with. Of whoever turned the record says when it was; of whoever was killed and got up,
+/// whether they carried it by then; of the living only that a bite does (`turned`: only of those who are
+/// up). No wound is noted after the one that took, so that it is the last, whatever the others were.
 fn source(v: &View, q: i64, turned: bool) -> Result<Option<Event>> {
     let all = v.about(What::Person, q, 0)?;
     let mine = |e: &&Event| deed(e, "a") == Some(q);
@@ -1598,8 +1619,14 @@ fn source(v: &View, q: i64, turned: bool) -> Result<Option<Event>> {
     if let Some(e) = all.iter().find(|e| mine(e) && matches!(e.kind.as_str(), "turned" | "rose")) {
         return Ok(match deed(e, "bitten_at") {
             Some(t) => all.iter().rfind(|x| hurt(x) && x.t == t),
-            // (killed before it could: of what they had been given by then)
-            None => all.iter().rfind(|x| hurt(x) && x.kind == "bitten" && x.t <= e.t),
+            None => match all.iter().find(|x| mine(x) && x.kind == "death") {
+                Some(d) if !v.then(d.t + 1).standing(q)?.is_some_and(|s| s.infected) => {
+                    // (nobody else gets up: what killed them carried it)
+                    Some(d).filter(|d| matches!(d.says["how"].as_str(), Some("bitten" | "scratched")))
+                }
+                // (killed before they could turn)
+                _ => all.iter().rfind(|x| hurt(x) && x.t <= e.t),
+            },
         }
         .cloned());
     }
@@ -1862,6 +1889,11 @@ pub fn story(v: View, p: i64, dev: bool) -> Result<Value> {
         "home": f.home[k], "went": go_on(&t)?, "ill": infected(&t)?, "company": t.mates.len(),
         "undead": undead, "up": up, "male": f.male[k], "looks": looks(f, p),
     }))
+}
+
+/// Whether they were killed, and did not die of what they had been given before.
+fn killed(died: &Event) -> bool {
+    !matches!(died.says["cause"].as_str().unwrap_or_default(), "" | "turned")
 }
 
 /// Whether there is an infection of theirs to ask about, that they or others know of.
@@ -2162,6 +2194,9 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
             gone += usize::from(s.is_some_and(|s| s.gone));
         }
     }
+    // (what somebody became is with nobody, and parts nobody)
+    let living_sides: Vec<_> =
+        sides.last().map_or(vec![], |s| s.1.iter().filter(|g| g.iter().any(|m| living.contains(m))).cloned().collect());
     let title = match what {
         "family" => family_name(f, f.hh[at as usize]),
         "company" => format!("{} and company", f.person(at)),
@@ -2181,12 +2216,13 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
     }
     Ok(json!({"kind": "lines", "what": what, "id": at, "title": title,
               "sub": if family { f.building(f.home[at as usize].into()) } else { String::new() },
-              "state": still(who.len(), living.len(), gone, if family && calm(&v, &who, v.tick())? { &[] } else { &sides }), "lanes": lanes, "more": more, "rows": out,
+              "state": still(who.len(), living.len(), gone, if family && calm(&v, &who, v.tick())? { &[] } else { &living_sides }), "lanes": lanes, "more": more, "rows": out,
               "tick": v.tick(), "clock": clock(f, v.tick())}))
 }
 
 /// How many of them are alive, and whether together.
-fn still(all: usize, alive: usize, gone: usize, sides: &[(i64, Vec<Vec<i64>>)]) -> String {
+/// (`sides`: who of the living is with whom; none, where that is not to be told.)
+fn still(all: usize, alive: usize, gone: usize, sides: &[Vec<i64>]) -> String {
     let n = |n: usize| count(n as i64, "", "").trim().to_string();
     let who = match alive {
         0 if all == 1 => return "Dead".into(),
@@ -2201,11 +2237,10 @@ fn still(all: usize, alive: usize, gone: usize, sides: &[(i64, Vec<Vec<i64>>)]) 
         }
         a => format!("{} of {} alive", upper(n(a)), n(all)),
     };
-    let apart = sides.last().is_some_and(|s| s.1.iter().filter(|x| !x.is_empty()).count() > 1);
     let how = match () {
         _ if gone == alive && all > 1 => ", out of the county",
         _ if gone > 0 => ", some of them out of the county",
-        _ if alive > 1 && apart => ", not all together",
+        _ if alive > 1 && sides.len() > 1 => ", not all together",
         _ if alive > 1 && !sides.is_empty() => ", together",
         _ => "",
     };
@@ -2400,6 +2435,17 @@ fn ways(t: &Teller, sides: &[(i64, Vec<Vec<i64>>)], family: bool, rows: &mut Vec
 
 // ---------------------------------------------------------------- how a crowd of the undead came to be
 
+/// One of a crowd.
+struct InCrowd {
+    z: i64,
+    was: Option<i64>,
+    /// Up since, and with the crowd since.
+    up: i64,
+    since: i64,
+    /// Another of them who gave it to them, and whether by a scratch.
+    by: Option<(i64, bool)>,
+}
+
 /// The answer to `{"do":"horde"}`: everyone in the crowd `z` is in, by when they came to it.
 pub fn horde(v: View, z: i64) -> Result<Value> {
     let f = v.facts();
@@ -2423,28 +2469,32 @@ pub fn horde(v: View, z: i64) -> Result<Value> {
         of.iter_mut().filter(|x| x.2 == z).for_each(|x| x.1 = first.max(x.0));
     }
     let who: HashSet<i64> = of.iter().filter_map(|x| x.3).collect();
-    let mut bit: BTreeMap<i64, usize> = BTreeMap::new();
+    // (whom each of them gave it to: by a bite, by a scratch)
+    let mut gave: BTreeMap<i64, [usize; 2]> = BTreeMap::new();
     let mut each = vec![];
     for &(up, since, q, p) in &of {
         let by = match p {
-            Some(p) => source(&v, p, true)?.and_then(|e| deed(&e, "zp")).filter(|b| who.contains(b)),
+            Some(p) => {
+                source(&v, p, true)?.and_then(|e| Some((deed(&e, "zp")?, by_nails(&e)))).filter(|b| who.contains(&b.0))
+            }
             None => None,
         };
-        by.iter().for_each(|&b| *bit.entry(b).or_default() += 1);
-        each.push((up, since, q, p, by));
+        by.iter().for_each(|b| gave.entry(b.0).or_default()[usize::from(b.1)] += 1);
+        each.push(InCrowd { z: q, was: p, up, since, by });
     }
-    each.sort_by_key(|x| (x.0, x.2));
-    let one = |x: &(i64, i64, i64, Option<i64>, Option<i64>)| {
-        let (up, since, q, p, by) = *x;
+    each.sort_by_key(|x| (x.up, x.z));
+    let one = |x: &InCrowd| {
+        let InCrowd { z: q, was: p, up, since, by } = *x;
+        let [bit, scratched] = p.and_then(|p| gave.get(&p).copied()).unwrap_or_default();
         let place = v.then(up + 1).path_of_undead(q, up).ok().and_then(|s| s.first().map(|s| plain(&t.place(s.place))));
         json!({"z": q, "id": p, "looks": p.map(|p| looks(f, p)), "name": p.map_or("One of the undead".into(), |p| f.person(p)),
                "age": p.map(|p| f.age[p as usize]), "up": up, "up_clock": clock(f, up), "since": since,
-               "since_clock": clock(f, since), "by": by, "bit": p.and_then(|p| bit.get(&p).copied()).unwrap_or(0),
-               "tie": p.zip(by).and_then(|(p, b)| t.tie(b, p)), "rose": place})
+               "since_clock": clock(f, since), "by": by.map(|b| b.0), "by_scratch": by.is_some_and(|b| b.1),
+               "bit": bit, "scratched": scratched, "tie": p.zip(by).and_then(|(p, b)| t.tie(b.0, p)), "rose": place})
     };
-    let first = each.first().map(|x| x.0);
+    let first = each.first().map(|x| x.up);
     // how it grew: how many were with it, whenever that changed
-    let mut when: Vec<i64> = each.iter().map(|x| x.1).collect();
+    let mut when: Vec<i64> = each.iter().map(|x| x.since).collect();
     when.sort_unstable();
     let grew: Vec<Value> = when
         .chunk_by(|a, b| a == b)
@@ -2476,16 +2526,26 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
             (_, true) => "turned",
             _ => "dead",
         };
-        let c = e.map_or(String::new(), |e| clock(f, e.t));
+        let mut c = e.map_or(String::new(), |e| clock(f, e.t));
         let tie = from.and_then(|b| Some(format!("{}, {}", f.person(b), t.tie(q, b)?))).unwrap_or_default();
         let text = match e {
             Some(e) if e.t == 0 && deed(e, "zp").is_none() => "One of the first cases".to_string(),
             Some(e) => {
                 let by = if tie.is_empty() { String::new() } else { format!(" by what had been {tie}") };
-                format!("{}{by}, {}", if e.kind == "scratched" { "Scratched" } else { "Bitten" }, plain(&t.where_(e)))
+                let how = if by_nails(e) { "Scratched" } else { "Bitten" };
+                let killed = if e.kind == "death" { " and killed" } else { "" };
+                format!("{how}{killed}{by}, {}", plain(&t.where_(e)))
             }
             None if v.then(0).standing(q)?.is_some_and(|s| s.infected) => "One of the first cases".into(),
-            None => "How it reached them is not in the record".into(),
+            None => match t.end_of(q)? {
+                // (they got up, so that they had it, and the record of an older run does not say with what)
+                Some((died, _)) if killed(&died) => {
+                    c = clock(f, died.t);
+                    let cause = upper(died.says["cause"].as_str().unwrap_or_default().into());
+                    format!("{cause}, {}. How it reached them is not in the record", plain(&t.where_(&died)))
+                }
+                _ => "How it reached them is not in the record".into(),
+            },
         };
         Ok(
             json!({"id": q, "looks": looks(f, q), "name": f.person(q), "age": f.age[q as usize], "clock": c, "text": text, "how": how,
@@ -2502,8 +2562,8 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
             if hidden(q, e)? {
                 break;
             }
-        } else if q == p {
-            break;
+        } else if q == p && !infected(&Teller::new(v, p, dev))? {
+            break; // (nobody can say that they have it)
         }
         at = e.as_ref().and_then(|e| deed(e, "zp")).filter(|&z| z >= 0);
         back.push(one(q, e.as_ref(), at)?);
@@ -2520,7 +2580,7 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
         let Some((z, _)) = v.undead_of(q)? else { continue };
         for e in v.about(What::Undead, z, 0)? {
             let Some(w) = deed(&e, "a").filter(|_| deed(&e, "z") == Some(z)) else { continue };
-            if !matches!(e.kind.as_str(), "bitten" | "scratched") || met.contains(&w) {
+            if !matches!(e.kind.as_str(), "bitten" | "scratched" | "death") || met.contains(&w) {
                 continue;
             }
             // (only where the record says that it was this one)

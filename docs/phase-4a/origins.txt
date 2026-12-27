@@ -1,0 +1,68 @@
+Where an infection came from, as the log has it and as the app tells it (docs/phase-4a.md, picture 9)
+Little Tallis, Severe, seed 1, engine 8. A tick is five minutes; tick 0 is day 0, 20:00.
+
+THE LOG: John Oster 3661 is killed by a bite with no wound before, and gets up
+
+{"t":362,"k":"death","a":3661,"cause":"killed by the undead","x":9536,"y":12517,"place":"Ashford","z":78,"zp":1671,"how":"bitten"}
+{"t":364,"k":"rose","a":3661,"z":148,"x":9536,"y":12517}
+
+whom he then bites, scratches or kills (as undead 148; person 4480 had been bitten by another before)
+
+{"t":405,"k":"bitten","a":9957,"z":148,"timer_min":428,"x":9686,"y":12511,"h":1,"zp":3661}
+{"t":418,"k":"death","a":4480,"cause":"killed by the undead","x":9533,"y":12519,"place":"Ashford","z":148,"zp":3661,"h":1,"how":"bitten"}
+{"t":420,"k":"death","a":3631,"cause":"killed by the undead","x":9592,"y":12544,"place":"Ashford","z":148,"zp":3661,"h":1,"how":"bitten"}
+{"t":724,"k":"scratched","a":2502,"z":148,"part":"right arm","x":9767,"y":11287,"zp":3661}
+{"t":731,"k":"bitten","a":837,"z":148,"timer_min":893,"x":9754,"y":11201,"h":1,"zp":3661}
+{"t":731,"k":"death","a":837,"cause":"killed by the undead","x":9754,"y":11201,"place":"Ashford","z":148,"zp":3661,"h":1,"how":"bitten"}
+{"t":734,"k":"death","a":5030,"cause":"killed by the undead","bld":1140,"x":9758,"y":11159,"place":"Ashford","z":148,"zp":3661,"h":1,"how":"bitten"}
+{"t":876,"k":"death","a":9816,"cause":"killed by the undead","bld":942,"x":10950,"y":11571,"place":"Ashford","z":148,"zp":3661,"h":1,"how":"bitten"}
+{"t":949,"k":"death","a":5138,"cause":"killed by the undead","bld":1269,"x":10117,"y":11954,"place":"Ashford","z":148,"zp":3661,"h":1,"how":"bitten"}
+{"t":1019,"k":"bitten","a":7220,"z":148,"bld":1369,"timer_min":186,"x":10683,"y":11968,"room":"living room","h":1,"zp":3661}
+
+THE APP, day 6, 01:00 (tick 1500)
+
+Where it came from (the first last)
+  Day 2, 02:10 John Oster: Bitten and killed, outdoors in Ashford
+  Day 1, 19:45 Lian Chen: Bitten, outdoors in Ashford
+  Day 1, 06:10 Maria Mendoza: Bitten, outdoors, 4 km south of Dalby Mill
+  Day 0, 22:35 Melissa Morrison: Bitten by what had been Erik Morrison, her son, outdoors, 4 km south of Dalby Mill
+  Day 0, 20:00 Erik Morrison: One of the first cases
+Where it went: 25 people in all; from him
+  Day 2, 05:45 Benjamin Brooks: Bitten, outdoors in Ashford
+  Day 2, 07:00 Elizabeth Taylor: Bitten and killed, outdoors in Ashford
+  Day 3, 08:55 Stephen Adams: Bitten, outdoors in Ashford
+  Day 3, 09:10 Marcella Balch: Bitten and killed, at a house in Ashford
+  Day 3, 21:00 Lillian Harrison: Bitten and killed, at a house in Ashford
+  Day 4, 03:05 Juan Flores: Bitten and killed, at a house in Ashford
+  Day 4, 08:55 Evelyn Moore: Bitten, at a house in Ashford
+
+JOHN HORNE 6055 (undead 2542) AND HIS CROWD: the log
+
+{"t":1196,"k":"bitten","a":9862,"z":2542,"bld":2097,"timer_min":140,"x":1649,"y":18746,"room":"living room","zp":6055}
+{"t":1197,"k":"bitten","a":9861,"z":2542,"timer_min":320,"x":1636,"y":18732,"zp":6055}
+{"t":1202,"k":"scratched","a":6056,"z":2542,"bld":2097,"part":"head","x":1645,"y":18745,"zp":6055}
+
+the app
+
+  Jack Cox, up since Day 1, 15:05, bit 0 and scratched 0 of them
+  Susan Antoine, up since Day 3, 02:30, bit 1 and scratched 0 of them
+  James Antoine, up since Day 3, 06:45, bitten by Susan Antoine, bit 0 and scratched 0 of them
+  John Horne, up since Day 4, 20:00, bit 1 and scratched 1 of them
+  Kieran Burgess, up since Day 5, 01:05, scratched by John Horne, bit 0 and scratched 0 of them
+  Carolyn Geiger, up since Day 5, 05:05, bitten by John Horne, bit 1 and scratched 0 of them
+  Darnell Boykin, up since Day 5, 05:30, bitten by Carolyn Geiger, bit 0 and scratched 0 of them
+  Rebecca Jimenez, up since Day 6, 00:10, bit 0 and scratched 0 of them
+  Elvin Nava, up since Day 6, 00:30, bit 0 and scratched 0 of them
+
+THE MARTINEZES 4869, 4870, 4871: Steven got up, Debra and Alexa are alive in one place
+
+{"t":1136,"k":"bitten","a":4869,"z":2509,"bld":1093,"timer_min":236,"x":10102,"y":13068,"room":"bathroom","zp":4314}
+{"t":1183,"k":"death","a":4869,"cause":"turned","bld":1093,"x":10102,"y":13068,"place":"Ashford"}
+{"t":1183,"k":"turned","a":4869,"z":2600,"bld":1093,"x":10102,"y":13068,"bitten_at":1136,"room":"kitchen"}
+"The Martínezes" | "a house in Ashford" | "Two of three alive, together" | "Day 6, 01:00"
+Day 0 20:00  [start] All three together. 
+Day 3 06:50  [parted] Debra goes out for food. Steven and Alexa are not with her
+Day 3 07:50  [met] Debra is with Steven and Alexa again. At a house in Ashford
+Day 4 18:35  [parted] Debra and Alexa run from a house in Ashford. Steven is not with them
+Day 4 18:40  [bitten] Steven is bitten by what had been Logan Parks. 
+Day 4 22:35  [death] Steven dies at a house in Ashford. Debra and Alexa do not know

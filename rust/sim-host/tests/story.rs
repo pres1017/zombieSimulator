@@ -159,6 +159,7 @@ fn stories_say_only_what_the_record_has() {
     deaths_keep_their_cause(&v);
     fevers_tell_who_sat_there(&v);
     wounds_keep_their_time(&v);
+    the_risen_part_nobody(&v);
     cards_of_then_are_those_of_a_save_then(&_d);
     a_bite_nobody_knows_of(&v);
     lines_are_whole(&v, &who);
@@ -306,6 +307,34 @@ fn wounds_keep_their_time(v: &View) {
         }
     }
     assert!(later > 0 && both > 0, "{later} scratched and bitten later, {both} in one tick");
+}
+
+/// Whether those who are left are together is said of them alone: what a relative became parts nobody.
+fn the_risen_part_nobody(v: &View) {
+    let f = v.facts();
+    let mut with = 0;
+    for t in (100..=v.tick()).step_by(40) {
+        let v = v.then(t);
+        let fr = v.frame().unwrap().unwrap();
+        for of in &f.members {
+            let is = |m: &i64, bit: u8| fr.people[*m as usize].s & bit != 0;
+            let living: Vec<i64> = of.iter().copied().filter(|m| !is(m, state::DEAD)).collect();
+            if living.len() < 2 || living.len() == of.len() || living.iter().any(|m| is(m, state::GONE)) {
+                continue;
+            }
+            // (of a family that knows of nothing yet, it is not said)
+            if !living.iter().any(|m| is(m, state::AWARE)) {
+                continue;
+            }
+            let page = story::lines(v, &Of::Family(of[0]), false).unwrap();
+            let says = page["state"].as_str().unwrap();
+            let one = v.sides(&living).unwrap().last().unwrap().1.len() == 1;
+            assert_eq!((says.ends_with(", together"), says.contains("not all")), (one, !one), "{says} at {t}: {of:?}");
+            let up = of.iter().any(|&m| v.undead_of(m).unwrap().is_some_and(|z| v.undead_end(z.0).unwrap().is_none()));
+            with += usize::from(one && up);
+        }
+    }
+    assert!(with > 0, "nobody is left together beside a relative who got up");
 }
 
 /// What a card has for a picture that is still on its way is what the card of a save made then has.
@@ -561,6 +590,52 @@ fn ways_of_an_infection(v: &View, log: &HashMap<u64, Value>) {
         }
     }
     assert!(far > 2, "the longest way is {far}");
+
+    // whoever got up carries it. Killed without a wound before, they have it of what killed them, and
+    // from whom; and all whom they gave it to are told, which starts with whoever they gave it to that way
+    let (mut outright, mut on) = (0, 0);
+    let mut gave: HashMap<i64, BTreeSet<i64>> = HashMap::new();
+    let risen: Vec<i64> = fr.was.iter().map(|&p| i64::from(p)).filter(|&p| p >= 0).collect();
+    let mut took: HashMap<i64, Value> = HashMap::new();
+    for &p in &risen {
+        let own = v.about(What::Person, p, 0).unwrap();
+        let mine = |k: &[&str]| own.iter().rfind(|e| k.contains(&e.kind.as_str()) && e.says["a"] == p);
+        let e = match mine(&["bitten"]) {
+            None if mine(&["scratched"]).is_none() => mine(&["death"]).filter(|e| e.says["how"] == "bitten"),
+            e => e,
+        };
+        let Some(e) = e else { continue };
+        took.insert(p, serde_json::json!({"n": e.n, "killed": e.kind == "death", "zp": e.says["zp"]}));
+        // (a scratch before the bite that killed them may have been the one, so that is left out)
+        e.says["zp"].as_i64().iter().for_each(|&z| assert!(gave.entry(z).or_default().insert(p)));
+    }
+    for &p in &risen {
+        let t = story::trace(*v, p, false).unwrap();
+        let first = &t["back"][0];
+        assert_eq!(first["id"], p, "{t}");
+        assert!(first["text"] == "One of the first cases" || first["rests"].is_u64(), "it is in the record: {t}");
+        let to: BTreeSet<i64> = t["on"].as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).collect();
+        assert!(gave.get(&p).is_none_or(|g| g.is_subset(&to)), "gave it to {:?}: {t}", gave.get(&p));
+        // and what they became tells of each of them, by a bite or by killing them
+        let z = v.undead_of(p).unwrap().unwrap().0;
+        let own = v.about(What::Undead, z, 0).unwrap();
+        let killed: BTreeSet<u64> = own.iter().filter(|e| e.kind == "death" && e.says["z"] == z).map(|e| e.n).collect();
+        let told = story::beats(*v, p, false).unwrap();
+        for b in told.iter().filter(|b| b.kind == "undead") {
+            let kills = b.rests.iter().any(|r| matches!(r, Rest::Line(n) if killed.contains(n)));
+            assert_eq!(story::plain(&b.head).contains(" kills "), kills, "{b:?}");
+        }
+        let told =
+            |n: &&u64| told.iter().filter(|b| b.kind == "undead" && b.rests.contains(&Rest::Line(**n))).count() == 1;
+        assert_eq!(killed.iter().filter(told).count(), killed.len(), "what {p} became killed {killed:?}");
+        if let Some(w) = took.get(&p).filter(|w| w["killed"] == true) {
+            assert_eq!((&first["rests"], &t["back"][1]["id"]), (&w["n"], &w["zp"]), "{t}");
+            assert!(first["text"].as_str().unwrap().starts_with("Bitten and killed"), "{t}");
+            outright += 1;
+            on += usize::from(!to.is_empty());
+        }
+    }
+    assert!(outright > 3 && on > 0, "{outright} got it of what killed them, {on} of them gave it to others");
 }
 
 fn crowds(v: &View) {
@@ -583,6 +658,34 @@ fn crowds(v: &View) {
         assert_eq!(story::horde(*v, other).unwrap()["n"], c["n"]);
     }
     assert!(most > 1, "none of the undead are together");
+    // a scratch that gave it is told as one, on either side
+    let mut ways = [0, 0];
+    for t in (120..=v.tick()).step_by(20) {
+        let v = v.then(t);
+        let up = v.frame().unwrap().unwrap().undead;
+        let mut met = BTreeSet::new();
+        for z in up.iter().filter(|r| r.s & state::DEAD == 0).map(|r| i64::from(r.who)) {
+            if !met.insert(z) {
+                continue; // (of a crowd that was asked for)
+            }
+            let c = story::horde(v, z).unwrap();
+            let each = c["each"].as_array().unwrap();
+            met.extend(each.iter().map(|x| x["z"].as_i64().unwrap()));
+            let mut gave = [0, 0];
+            for x in each.iter().filter(|x| !x["by"].is_null()) {
+                let p = x["id"].as_i64().unwrap();
+                let text = story::trace(v, p, false).unwrap()["back"][0]["text"].as_str().unwrap().to_string();
+                let scratched = x["by_scratch"].as_bool().unwrap();
+                assert!(text.starts_with(if scratched { "Scratched" } else { "Bitten" }), "{x}: {text}");
+                gave[usize::from(scratched)] += 1;
+            }
+            for (k, of) in ["bit", "scratched"].into_iter().enumerate() {
+                assert_eq!(each.iter().map(|x| x[of].as_u64().unwrap()).sum::<u64>(), gave[k], "{c}");
+                ways[k] += gave[k];
+            }
+        }
+    }
+    assert!(ways[0] > 0 && ways[1] > 0, "by a bite and by a scratch: {ways:?}");
 }
 
 #[test]

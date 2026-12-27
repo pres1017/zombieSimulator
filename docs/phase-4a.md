@@ -107,7 +107,7 @@ The longest story in Navarro took 1,980 ms before more of the unpacked history w
 - `tests/story.rs`: every sentence about up to 200 people against the run's log. Nothing that is not in the record, nothing ahead of its moment, nothing twice, no wound told that nobody knows of. Asking leaves the run's digest as it was.
 - `tests/living.rs`, `tests/social.rs`: the two repairs, in scenes built by hand.
 - `tests/story.rs` also holds a card of an earlier moment against the card of a save made then, for people, undead and buildings.
-- `godot/tools/check.sh`: 27 checks of the new sheet beside the old ones. A watched run and an unwatched one have the same digest. Three runs, each killed at another moment and opened again, end at the digest of one never stopped.
+- `godot/tools/check.sh`: 32 checks of the new sheet beside the old ones. A watched run and an unwatched one have the same digest. Three runs, each killed at another moment and opened again, end at the digest of one never stopped.
 - `cargo run --release --example story DIR ID [TICK]` tells any story of a kept run as text.
 
 ## After Astra's first review
@@ -130,6 +130,18 @@ Each has a test that fails with the old way put back.
 ![Details and wounds](phase-4a/8-details-and-wounds.jpg)
 
 The same people in the log and in the app: [wounds.txt](phase-4a/wounds.txt). In all of Navarro on day 7 such a card takes 21 ms for a person and 28 for a building in the mean, 12 and 2 otherwise, and up to a second for a town, half of that before. No rule of the simulation changed.
+
+## After her third
+
+- **Where an infection came from, also for those who were killed outright.** The page said "not known to carry an infection" of people who had got up again. The record does know: whoever is killed with a bite and no wound before has it from that bite, and the line of the death names the one who gave it. So the page now goes back through them, and counts them among those the giver reached. In Little Tallis (Severe, seed 1, day 6) that is 932 of the 2,311 who were killed and got up, in East Navarro (Hard-won, seed 2) 315 of 818. The story says it too: "He gets back up, of the bite he died of, from what had been Lian Chen".
+- **Where the record of an older run does not say with what somebody was killed**, the page says that how it reached them is not in the record, and still shows whom they gave it to.
+- **A crowd tells bites from scratches**, on the side of the one who gave it and of the one who got it.
+- **Who is together** is said of the living alone. What a relative became is with nobody and parts nobody: two survivors in one place are "Two of three alive, together".
+- **Found on the way:** the story of somebody who got up told whom they bit then, but not whom they killed. It tells both.
+
+![Where it came from](phase-4a/9-where-it-came-from.jpg)
+
+The same people in the log and in the app: [origins.txt](phase-4a/origins.txt). No rule of the simulation changed.
 
 ## Limits
 

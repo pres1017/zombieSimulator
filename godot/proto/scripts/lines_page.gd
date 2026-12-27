@@ -485,17 +485,19 @@ func _note(text: String) -> void:
 
 
 func _trace() -> void:
-	if told.back.is_empty():
+	if told.back.is_empty() and told.on.is_empty():
 		_note("%s is not known to carry an infection." % told.title)
 		return
 	_note("Where it came from")
 	var back: Array = told.back.duplicate()
 	back.reverse()
+	if back.is_empty():
+		_note("Not in the record")
 	for k in back.size():
 		_body.add_child(_carrier(back[k], k > 0))
 	var on: Array = told.on
 	if on.is_empty():
-		_note("\nIt has not gone on from there.")
+		_note("\nIt is not known to have gone on from there.")
 		return
 	var n := int(told.reached)
 	var up := int(told.turned)
@@ -541,11 +543,12 @@ func _horde() -> void:
 		if p.get("rose") != null:
 			text += ", %s" % p.rose
 		if p.get("tie") != null:
-			text += ". %s of one of the others, who bit them" % _bare(p.tie)
+			text += ". %s of one of the others, who %s them" % [_bare(p.tie), "scratched" if p.by_scratch else "bit"]
 		elif p.by != null:
-			text += ". Bitten by one of the others"
-		if p.bit > 0:
-			text += ". Bit %s of them" % ("one" if p.bit == 1 else str(int(p.bit)))
+			text += ". %s by one of the others" % ("Scratched" if p.by_scratch else "Bitten")
+		for way: Array in [["Bit", int(p.bit)], ["Scratched", int(p.scratched)]]:
+			if way[1] > 0:
+				text += ". %s %s of them" % [way[0], "one" if way[1] == 1 else str(way[1])]
 		var of: Dictionary = p.duplicate()
 		of.how = "turned"
 		_body.add_child(Face.row(of, "%s%s" % [p.name, ", %d" % int(p.age) if p.age != null else ""], text,
