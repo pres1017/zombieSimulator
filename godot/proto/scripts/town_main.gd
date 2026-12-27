@@ -441,7 +441,7 @@ func _tell() -> void:
 	var card := hud.card as TownCard
 	var w := card.whose()
 	if hud.card.visible and w.y >= 0 and w.x >= 0:
-		watching.looks_at(w.x, w.y, int((card.story if w.x == 0 else card.shown).get("tick", -1)))
+		watching.looks_at(w.x, w.y, card.told_to())
 	elif director.on:
 		watching.looks_at(0, director.who, director.heard_to)
 	(hud as TownHud).page.keep_up(seen_tick())

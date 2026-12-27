@@ -123,6 +123,7 @@ impl Asker {
                 }
                 said["seen"] =
                     parts.iter().filter(|k| !was[**k].is_null()).map(|k| (k.to_string(), was[*k].clone())).collect();
+                said["seen"]["tick"] = json!(t);
             }
             Ok(said)
         };

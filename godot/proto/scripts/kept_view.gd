@@ -186,7 +186,8 @@ static func rows(said: Dictionary, watching_: Watching, done: Callable) -> Array
 				if int(p.id) != id:
 					continue
 				var new: int = said.beats.filter(func(b: Dictionary) -> bool:
-					return b.tick > m.looked and b.kind != "learns" and b.all.any(func(q: float) -> bool: return int(q) == id)).size()
+					# (what happens in a tick is first told of as of the next)
+					return b.tick >= m.looked and b.kind != "learns" and b.all.any(func(q: float) -> bool: return int(q) == id)).size()
 				var r: Dictionary = p.duplicate()
 				r.status = "%d new" % new if new > 0 else ""
 				if new > 0 and r.how == "well":

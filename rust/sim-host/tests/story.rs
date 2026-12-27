@@ -522,6 +522,7 @@ fn a_bite_in_their_sleep_is_on_no_card() {
     for (what, id) in cards {
         let c = ask(&mut h, json!({"do": what, "id": id, "tick": now - 1}));
         assert!(has(&c) && !has(&c["seen"]), "the {what}: {c}");
+        assert_eq!((&c["tick"], &c["seen"]["tick"]), (&json!(now), &json!(now - 1)), "as of when each is so");
         if what == "person" {
             assert_eq!(c["seen"]["lines"][0], json!(["Fate", "Alive"]));
             assert_eq!(c["lines"][0], json!(["Fate", "Alive, bitten, and knows it"]));

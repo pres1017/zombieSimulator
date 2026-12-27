@@ -104,7 +104,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
     let (mut h, map, land) = county(&d, "run");
     let snaps = ticks(&mut h, 40, TICKS + 60);
     let (mut outdoors, mut indoors, mut shots, mut struck, mut fell, mut far) = (0, 0, 0, 0, 0, [vec![], vec![]]);
-    let (mut open, mut within) = (vec![], vec![]);
+    let (mut open, mut within, mut fallen_near) = (vec![], vec![], 0);
     for w in snaps.windows(2) {
         // (of those in which nothing comes of anything a few will do)
         let mut dull = 0;
@@ -134,6 +134,18 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
                     if does == Some(Doing::Down) {
                         down.entry(who).or_insert(share);
                     }
+                }
+                // (whoever has been seen to go down is no danger any more, and until then they are)
+                let one = i64::from(c.people[0].id);
+                if l.seen().any(|s| s.0 == Kind::Person && i64::from(s.1) == one) {
+                    let all: Vec<_> = l.seen().filter(|s| s.0 == Kind::Undead).map(|s| s.1).collect();
+                    let lies = |z: &&u32| {
+                        l.fights().doing((true, **z)).is_some_and(|d| d.0 == Doing::Down)
+                            || l.indoors().iter().any(|s| s.dead && s.kind == Kind::Undead && s.id == **z)
+                    };
+                    let lie = all.iter().filter(lies).count();
+                    assert_eq!(l.beset(one, f32::MAX).0, all.len() - lie, "in danger from who lies there, tick {last}");
+                    fallen_near += usize::from(lie > 0);
                 }
                 for (m, ago) in l.fights().moments(l.beat(), 1.0 / FPS + 1e-3) {
                     if !everybody(c).any(|w| w == m.by) {
@@ -200,7 +212,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
     }
     let near = far.each_ref().map(|all| all.iter().filter(|f| **f < 1.9).count());
     println!("{outdoors} out of doors, {indoors} indoors, {shots} shots, {struck} blows seen, {near:?} of {} and {} within reach, {fell} fell", far[0].len(), far[1].len());
-    assert!(outdoors > 5 && indoors > 10 && shots > 5 && fell > 5);
+    assert!(outdoors > 5 && indoors > 10 && shots > 5 && fell > 5 && fallen_near > 0);
     assert!(near[0] * 10 >= far[0].len() * 9 && near[1] * 10 >= far[1].len() * 7, "{near:?} of {far:?}");
     // nobody waits with a gun until they are at arm's length, where there is room
     for all in [&mut open, &mut within] {

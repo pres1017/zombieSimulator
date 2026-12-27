@@ -503,6 +503,8 @@ func _keeping() -> void:
 	hold("one after another", hud.steps.k == mini(1, beats.size() - 1), [hud.steps.k, beats.size()])
 	hud.back()
 	hold("and back to now", not hud.steps.visible and hud._pill.visible and main.sim.tick() == now, main.sim.tick())
+	_passed()
+	await _edges(m)
 	# closed and opened again
 	hud.back()
 	var marks := str(w.marks.map(func(x: Dictionary) -> Array: return [x.kind, x.id]))
@@ -532,6 +534,99 @@ func _keeping() -> void:
 	hold("watched, marked, closed and opened, a run ends as one that was left alone", watched.tick == plain.tick and watched.digest == plain.digest, [watched, plain])
 	get_window().size = before
 	await frames(5)
+
+
+## Going through what has been, nobody stands in one thing as they were in another: not while the answer is
+## still to come, not when there is none, and not when that of another comes late.
+func _passed() -> void:
+	var p := Past.new(main.sim)
+	main.hud.add_child(p)
+	var all := [10, 20, 30].map(func(t: int) -> Dictionary: return {"tick": t, "head": "At %d" % t, "day": "Day 1", "hour": "05:00", "at": {"x": 0.0, "y": 0.0}})
+	var says := func(how: String) -> String: return JSON.stringify({"people": [{"id": 7, "name": "Ada", "how": how, "at": {"x": 0.0, "y": 0.0}, "looks": null}]})
+	var stand := func() -> Array: return p.people.map(func(q: Dictionary) -> String: return q.how)
+	p.open(all, 2, 7)
+	p.take(p._asked, says.call("dead"))
+	hold("whoever a story is about stands where they were", stand.call() == ["dead"], stand.call())
+	p.step(-1)
+	hold("one thing back nobody stands there dead before the answer", stand.call() == [] and "Ada" in p._when.text, [stand.call(), p._when.text])
+	var late := p._asked
+	p.step(-1)
+	hold("nor by the answer to what one has gone on from", not p.take(late, says.call("bitten")) and stand.call() == [], stand.call())
+	p.take(p._asked, says.call("well"))
+	hold("but by that to this one", stand.call() == ["well"], stand.call())
+	p.step(1)
+	p.take(p._asked, JSON.stringify({"error": "it could not be read"}))
+	hold("and nobody does when there is no answer", stand.call() == [] and p._asked < 0, stand.call())
+	p.open(all, 0, 7)
+	late = p._asked
+	p.open(all, 0)
+	hold("nor in the county's news by a story's", not p.take(late, says.call("dead")) and stand.call() == [], stand.call())
+	p.pins.free()
+	p.queue_free()
+
+
+## What happens in a tick is first told of as of the next: one who last looked in between has not seen it. And
+## one has seen a place as its card has it, which may be older than the picture. Both through closing the run.
+func _edges(m: TownMain) -> void:
+	var dir := main.run_dir.path_join("edges")
+	DirAccess.make_dir_absolute(dir)
+	var fresh := func() -> Watching:
+		var w := Watching.new()
+		w.main = m
+		w.open(dir, main.seen_tick())
+		return w
+	var now := main.seen_tick()
+	var all: Dictionary = await ask(JSON.parse_string(m.watching.question(0, now)))
+	var found := false
+	for b: Dictionary in all.beats:
+		var t := int(b.tick)
+		var who := int(b.who)
+		if t <= 0 or t >= now or b.kind == "learns":
+			continue
+		var w: Watching = fresh.call()
+		w.marks = [{"kind": 0, "id": who, "name": "", "looked": 0}]
+		var then: Dictionary = await ask(JSON.parse_string(w.question(t, t + 1)))
+		if not then.beats.any(func(o: Dictionary) -> bool: return o.key == b.key):
+			w.free()
+			continue # (it was told of only later)
+		found = true
+		var before: Dictionary = await ask(JSON.parse_string(w.question(0, t)))
+		hold("what happens in a tick is not told of as of that tick", not before.beats.any(func(o: Dictionary) -> bool: return o.key == b.key), b.head)
+		var new: Array = []
+		for upto: int in [t, t + 1]:
+			w.looks_at(0, who, upto)
+			w.store()
+			w.free()
+			w = fresh.call()
+			var rows := KeptView.rows(then, w, func(_k: int, _i: int) -> void: pass)
+			new.append(rows.any(func(r: Control) -> bool:
+				return r.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text.ends_with(" new"))))
+			for r in rows:
+				r.free()
+		hold("last looked at then, it is new; looked at a tick later, it is not", new == [true, false], [b.head, t, new])
+		w.free()
+		break
+	hold("something happened to try that with", found)
+	# a card told two ticks ahead of the picture, and asked for one before it
+	var card := main.hud.card as TownCard
+	var was := m.watching.marks
+	m.watching.marks = [{"kind": 3, "id": 0, "name": "", "looked": 0}]
+	card.open(3, 0)
+	card.keep_up(now, 2)
+	var says := {"title": "A house", "sub": "", "tick": now + 2, "people": [], "more": 0, "events": [], "lines": [["Inside", "Nobody"]]}
+	says.seen = {"tick": now - 1, "people": [], "more": 0, "events": [], "lines": [["Inside", "One"]]}
+	card.take(card._asked, JSON.stringify(says))
+	m._tell()
+	m.watching.store()
+	m.watching.open(m.run_dir, now)
+	hold("a place has been seen as its card has it, and no later", m.watching.marks[0].looked == now - 1 and "One" in card._text.get_parsed_text(), [m.watching.marks, now])
+	card.keep_up(now + 2, 2)
+	hold("and as of the step once that is there", card.told_to() == now + 2 and "Nobody" in card._text.get_parsed_text(), card.told_to())
+	card.close_card()
+	m.watching.marks = was
+	m.watching.store()
+	DirAccess.remove_absolute(dir.path_join(Watching.FILE))
+	DirAccess.remove_absolute(dir)
 
 
 ## The sheet of somebody one follows grows from how things stand to their story and to the page of

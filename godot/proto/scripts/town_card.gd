@@ -133,6 +133,11 @@ func whose() -> Vector2i:
 	return Vector2i(kind, id)
 
 
+## As of when their story stands there, or how the place is; or -1.
+func told_to() -> int:
+	return int(story.get("tick", -1)) if whose().x == 0 else super()
+
+
 func show_mark() -> void:
 	var w := whose()
 	_mark.visible = w.x in [0, 3, 4] and w.y >= 0

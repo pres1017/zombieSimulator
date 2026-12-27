@@ -815,6 +815,11 @@ impl Fights {
         self.shown.get(&who).copied()
     }
 
+    /// Whether one has seen them go down.
+    pub fn down(&self, who: Who) -> bool {
+        self.doing(who).is_some_and(|d| d.0 == Doing::Down)
+    }
+
     /// Where somebody who takes part was last seen.
     pub fn seen(&self, who: Who) -> Option<P> {
         self.at.get(&who).copied()

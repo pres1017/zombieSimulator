@@ -91,6 +91,7 @@ On a desktop, in milliseconds, median and longest of five, Little Tallis after e
 - `tests/story.rs`: the camera hears of everything that happens to a household, once, by name, and never early. "Everyone" has each person once and under the right heading. Every one of a crowd stands under one heading that holds for them. What is new since a moment is the same asked at once or bit by bit. Asking any of it changes nothing.
 - `--check=watch` and `--check=keep` in the app: a touch gives the camera back; marks and alerts are there after the app is closed; nothing is told twice. **A run that was watched, marked, closed and opened ends at the digest of one left alone.**
 - **After Astra's first review**, each with a check of its own: what is said of somebody waits until they are in the picture; that somebody gets up again is told once, when it is seen, however long after their death; "Since you last looked" moves to what was shown and not to now; the tap that takes the camera back touches nothing; the same number in another run has another portrait. The four ways of the camera each do what the settings say, and the choice is kept.
+- **After Astra's second review**, likewise, each failing without its fix: one of the undead that was put down is no danger, neither as a body in an open house nor from the moment it is seen to fall, and one that is up beside it is; going through what has been, nobody stands in one thing as they were in another, also when the answer is late, comes out of turn or not at all; what happens in the tick one last looked at is new, and a place has been looked at as of what its card says. The last two through closing and opening the run.
 - `tests/interiors.rs`: what is broken is where it gave. `tests/fights.rs`: all twenty, with the changed playback.
 
 ## Open
@@ -98,3 +99,4 @@ On a desktop, in milliseconds, median and longest of five, Little Tallis after e
 - **The phone**: the new stages of "Measure drawing", and how the gestures feel.
 - When the camera follows somebody behind a large flat roof, the roof can fill half of the picture.
 - Those who stand in the past are shown at the place, not on the floor or in the room they were in.
+- A bite that is only found out hours later is told in the story at the hour it happened. If one looked in between, "Since you last looked" does not bring it up; the alert for bites and the story do.

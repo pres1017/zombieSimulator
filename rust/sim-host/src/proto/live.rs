@@ -155,6 +155,8 @@ struct Hit {
     /// The building they are seen in, or -1, and how high.
     b: i32,
     high: f32,
+    /// On the ground for good, as far as one has seen: a body that lies there, or whoever has just fallen.
+    down: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1121,7 +1123,7 @@ impl Live {
                 self.light((at.0 + cs * 8.5, at.1 + s * 8.5), 9.0, [1.0, 0.90, 0.66], 0.62 * e.night * there);
                 self.light((at.0 - cs * 3.4, at.1 - s * 3.4), 3.6, [1.0, 0.14, 0.10], 0.42 * e.night * there);
             }
-            self.hits.push(Hit { kind: Kind::Car, id, at, b: -1, high: 0.0 });
+            self.hits.push(Hit { kind: Kind::Car, id, at, b: -1, high: 0.0, down: false });
         }
         let chosen = self.chosen;
         self.drives.retain(|m| {
@@ -1485,7 +1487,8 @@ impl Live {
             }
             self.figure(kind, now, id, m.at, m.heading, p, m.gone, e);
             if m.gone < 0.6 {
-                self.hits.push(Hit { kind, id, at: m.at, b: -1, high: 0.0 });
+                let down = self.fights.down((undead, id));
+                self.hits.push(Hit { kind, id, at: m.at, b: -1, high: 0.0, down });
             }
             if undead {
                 self.shown.undead += 1;
@@ -1576,7 +1579,8 @@ impl Live {
             if let Some(y) = self.figures.len().checked_sub(FLOATS - 7) {
                 self.figures[y] = high;
             }
-            self.hits.push(Hit { kind: v.kind, id: v.id, at: v.at, b, high });
+            let down = v.dead || self.fights.down((undead, v.id));
+            self.hits.push(Hit { kind: v.kind, id: v.id, at: v.at, b, high, down });
             match () {
                 _ if v.dead => self.shown.bodies += 1,
                 _ if undead => self.shown.undead += 1,
@@ -2152,8 +2156,8 @@ impl Live {
         None
     }
 
-    /// How many of the undead are within `r` m of somebody alive, and how near the nearest is, as far as one
-    /// can see by now: where they are drawn, and of who is not in view where the last tick that has been
+    /// How many of the undead that are up are within `r` m of somebody alive, and how near the nearest is, as far
+    /// as one can see by now: where they are drawn, and of who is not in view where the last tick that has been
     /// shown to its end has them. Nothing of the tick that is still under way.
     pub fn beset(&self, p: i64, r: f32) -> (usize, f32) {
         let none = (0, f32::INFINITY);
@@ -2168,7 +2172,7 @@ impl Live {
             all.map(|q| dist(at, q)).filter(|d| *d <= r).fold(none, |n, d| (n.0 + 1, n.1.min(d)))
         };
         if let Some(h) = self.hits.iter().find(|h| h.kind == Kind::Person && h.id == k) {
-            return near(h.at, &mut self.hits.iter().filter(|h| h.kind == Kind::Undead).map(|h| h.at));
+            return near(h.at, &mut self.hits.iter().filter(|h| h.kind == Kind::Undead && !h.down).map(|h| h.at));
         }
         let up = |z: &usize| s.undead.s[*z] & (state::DEAD | state::GONE) == 0;
         let all = (0..s.undead.x.len()).filter(up);

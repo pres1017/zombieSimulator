@@ -20,9 +20,10 @@ var k := 0
 var person := -1
 ## Where the faces are drawn, over the picture.
 var pins := Control.new()
-## The people of the story as they were then, as the story tells them.
+## The people of the story as they were then, as the story tells them; nobody until it has.
 var people: Array = []
 
+var _name := ""
 var _asked := -1
 var _when := Look.label("", 15, Look.FAINT)
 var _head := Look.label("", 20)
@@ -69,7 +70,7 @@ func open(of: Array, at: int, whose := -1) -> void:
 		return
 	all = of
 	person = whose
-	people = []
+	_name = ""
 	k = clampi(at, 0, all.size() - 1)
 	visible = true
 	pins.visible = true
@@ -93,6 +94,9 @@ func step(by: int) -> void:
 
 
 func _show() -> void:
+	# (nobody is to stand in this as they were in the one before, and no answer about that one counts)
+	people = []
+	_asked = -1
 	_say()
 	var b: Dictionary = all[k]
 	if b.get("at") != null:
@@ -105,8 +109,7 @@ func _show() -> void:
 
 func _say() -> void:
 	var b: Dictionary = all[k]
-	var of: String = "" if people.is_empty() else str(people[0].name) + "     "
-	_when.text = "%s%s, %s     %d of %d" % [of, str(b.day).to_upper(), b.hour, k + 1, all.size()]
+	_when.text = "%s%s, %s     %d of %d" % [_name + "     " if _name != "" else "", str(b.day).to_upper(), b.hour, k + 1, all.size()]
 	_head.text = Director.plain(b.head)
 	var why: Array = b.get("why", [])
 	_why.text = Director.plain(". ".join(why))
@@ -123,9 +126,9 @@ func take(number: int, json: String) -> bool:
 	_asked = -1
 	var a: Variant = JSON.parse_string(json)
 	if a is Dictionary and a.has("people"):
-		var first := people.is_empty()
 		people = a.people
-		if first:
+		if not people.is_empty() and _name == "":
+			_name = people[0].name
 			_say()
 		var b: Dictionary = all[k]
 		if b.get("at") == null and not people.is_empty() and people[0].get("at") != null:
