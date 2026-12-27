@@ -2067,7 +2067,7 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
         r.head =
             format!("{} cross {how}", if r.who.len() == who.len() { "All of them".into() } else { t.names(&r.who) });
     }
-    ways(&t, &who, &sides, family, &mut rows)?;
+    ways(&t, &sides, family, &mut rows)?;
     rows.sort_by_key(|r| (r.t, rank(r.kind), r.who.clone()));
     let up_at = |x: i64| -> Vec<i64> {
         who.iter().copied().filter(|&m| v.undead_of(m).ok().flatten().is_some_and(|u| u.1 <= x)).collect()
@@ -2166,7 +2166,7 @@ fn calm(v: &View, who: &[i64], t: i64) -> Result<bool> {
 }
 
 /// What parted them and brought them together, read off who was with whom.
-fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, rows: &mut Vec<Row>) -> Result<()> {
+fn ways(t: &Teller, sides: &[(i64, Vec<Vec<i64>>)], family: bool, rows: &mut Vec<Row>) -> Result<()> {
     let v = &t.v;
     let up = |m: i64, at: i64| -> Result<bool> { Ok(v.undead_of(m)?.is_some_and(|u| u.1 <= at)) };
     let mut met: HashSet<(i64, i64)> = HashSet::new();

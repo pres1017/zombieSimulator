@@ -173,7 +173,6 @@ func _process(delta: float) -> void:
 
 ## The clock and the pace, once the app has taken up this frame's ticks.
 func _say() -> void:
-	_label.visible = not (main.hud as TownHud).page.visible
 	_label.text = "%s   %s   offline render, true timing" % [Hud.clock(main.minute()), _pace_text(main.speed)]
 	if not (main as TownMain)._staged.is_empty():
 		_label.text = "staged example, not a run   offline render, true timing"
@@ -388,6 +387,7 @@ func _act(what: String) -> void:
 	else:
 		c.page_wanted.emit(what)
 		await until(func() -> bool: return not h.page.told.is_empty() and h.page._asked < 0, 30.0)
+		_label.visible = not h.page.visible
 
 
 ## Scene after scene up to the `last`, each held for a while at its end; false after the last.
