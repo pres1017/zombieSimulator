@@ -333,11 +333,15 @@ func _light_taps(m: TownMain) -> void:
 		hold("a light tap on %s gives the camera back and leaves them on the sheet" % what, not d.on and hud.card.visible
 				and hud.card.kind == 0 and hud.card.id == one, [hud.card.visible, hud.card.kind, hud.card.id, one])
 		if what == "another figure":
-			# (whoever is there now that the sheet is closed, be it `one` again)
+			# (without the sheet, and with whoever is out on foot: a house closes when nobody in it is followed)
 			hud.back()
-			var p := main.sim.stage_place(0, one)
-			rig.go(Vector2(p.x, p.z), 21.0, true)
-			await until(func() -> bool: return spot.call(-1, true).is_finite(), 10.0)
+			for id in 12000:
+				var p := main.sim.stage_place(0, id)
+				if is_finite(p.x) and p.w == -1.0:
+					rig.go(Vector2(p.x, p.z), 21.0, true)
+					main._stale = true
+					if await until(func() -> bool: return spot.call(-1, true).is_finite(), 1.0):
+						break
 		at = spot.call(-1, what == "another figure")
 		there = under.call(at)
 		_finger(0, at, true)
