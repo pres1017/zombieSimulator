@@ -592,7 +592,8 @@ func _horde() -> void:
 		if p.get("known_for") != null:
 			rare[p.known_for] = rare.get(p.known_for, 0) + 1
 	for k: String in rare:
-		_note("Among them is %s%s" % [k, " (%d of them)" % rare[k] if rare[k] > 1 else ""])
+		var kind_ := k.get_slice(":", 0).trim_prefix("a ")
+		_note("%s%s:%s" % [kind_.capitalize(), " (%d of them)" % rare[k] if rare[k] > 1 else "", k.get_slice(":", 1)])
 	for g: Dictionary in told.bonds:
 		_heading(g.head, str(g.who.size()) if g.who.size() > 2 else "")
 		var two := GridContainer.new()

@@ -99,6 +99,10 @@ fn main() {
         Some("trace") => println!("{:#}", story::trace(v, id, false).unwrap()),
         _ => {
             let v = story::story(v, id, false).unwrap();
+            if a.iter().any(|x| x == "json") {
+                println!("{v}");
+                return;
+            }
             println!("{} | {} | {}", v["title"], v["sub"], v["state"]);
             for p in v["people"].as_array().unwrap() {
                 println!("   {} {} {} {} unknown={}", p["name"], p["tie"], p["how"], p["note"], p["unknown"]);

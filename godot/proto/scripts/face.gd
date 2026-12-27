@@ -144,7 +144,9 @@ static func row(of: Dictionary, name_: String, text: String, done: Callable, sid
 	says.size_flags_horizontal = SIZE_EXPAND_FILL
 	says.add_theme_constant_override("separation", -3)
 	line.add_child(says)
-	says.add_child(Look.label(name_, 17))
+	var called := Look.label(name_, 17)
+	called.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	says.add_child(called)
 	if text != "":
 		var l := Look.label(text, 15, hue)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

@@ -252,7 +252,8 @@ static func _family(all: Array) -> String:
 	if all.size() < 2:
 		return ""
 	var living := all.filter(func(p: Dictionary) -> bool: return p.how not in ["dead", "turned"]).size()
-	return "Family, " + ("all alive" if living == all.size() else "none alive" if living == 0 else "%d of %d alive" % [living, all.size()])
+	var kin := all.slice(1).any(func(p: Dictionary) -> bool: return p.tie not in ["housemate", "same home"])
+	return ("Family, " if kin else "In the same home, ") + ("all alive" if living == all.size() else "none alive" if living == 0 else "%d of %d alive" % [living, all.size()])
 
 
 ## What became of whoever died and got up, in pictures and in words.

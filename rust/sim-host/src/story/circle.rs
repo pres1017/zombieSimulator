@@ -227,7 +227,8 @@ pub fn circle(v: View, p: i64, dev: bool) -> Result<Value> {
         Some(tie) => format!("{}, lives in another home", upper(tie)),
         None => format!("Shares {} home", t.hers(p)),
     };
-    let (kin, home): (Vec<i64>, Vec<i64>) = near.iter().partition(|&&q| t.tie(p, q).is_some());
+    let (kin, home): (Vec<i64>, Vec<i64>) =
+        near.iter().partition(|&&q| t.tie(p, q).is_some_and(|tie| !tie.ends_with(" housemate")));
     for (kind, head, of) in [("family", "Family", &kin), ("home", "In the same home", &home)] {
         let living = of.iter().filter(|&&q| v.standing(q).ok().flatten().is_some_and(|s| s.alive)).count();
         let rows: Result<Vec<_>> = of.iter().take(MOST_OF_A_KIND).map(|&q| row(q, is(q), true)).collect();

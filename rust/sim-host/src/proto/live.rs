@@ -1898,22 +1898,24 @@ impl Live {
             _ => 0.0,
         };
         let c = [folk.skin, folk.hair, folk.top, folk.bottom].map(f32::from);
-        // (whether they are undead, and how much there is not of them, in one number)
-        let how = if undead { 2.0 } else { 0.0 } + gone * 0.98;
+        // (whether they are undead and as what kind of them, and how much there is not of them, in one number)
+        let variant = now.variant.get(id as usize).copied().filter(|_| undead).unwrap_or(0);
+        let how = if undead { 2.0 + 2.0 * f32::from(variant) } else { 0.0 } + gone * 0.98;
+        let size = folk.size * if variant == BRUTE { 1.32 } else { 1.0 };
         if mark > 0.0 {
-            self.portrait = Some((row * 8.0 + side, folk.size));
+            self.portrait = Some((row * 8.0 + side, size));
         }
         // (dead, or crawling, or in bed)
         let lies = (54.0..59.0).contains(&p) || p == 9.0;
         if lies {
             // (the picture of one who lies there has its middle half a meter beyond the place)
-            let up = 0.50 * folk.size;
+            let up = 0.50 * size;
             let at = (at.0 - e.yaw.sin() * up, at.1 + e.yaw.cos() * up);
-            self.under(at, heading, (1.95 * folk.size, 0.95 * folk.size), 0.50 * (1.0 - gone), e);
+            self.under(at, heading, (1.95 * size, 0.95 * size), 0.50 * (1.0 - gone), e);
         } else {
-            self.under(at, e.yaw, (0.80 * folk.size, 0.58 * folk.size), 0.62 * (1.0 - gone), e);
+            self.under(at, e.yaw, (0.80 * size, 0.58 * size), 0.62 * (1.0 - gone), e);
         }
-        Live::put(&mut self.figures, at, 0.0, folk.size, c, [row * 8.0 + side, blood, mark, how]);
+        Live::put(&mut self.figures, at, 0.0, size, c, [row * 8.0 + side, blood, mark, how]);
     }
 
     /// The ground is dark under whatever stands on it: `size` m along `angle` and across.
@@ -2281,6 +2283,8 @@ fn part(x: f32, from: f32, to: f32) -> f32 {
 
 /// How many times as far as straight on somebody goes to keep to the roads.
 const AROUND: f32 = 3.0;
+/// The one kind of the undead that is larger than it was ([`Snap::variant`]).
+const BRUTE: i8 = 1;
 /// s that one of the undead looks to where it heard a shot before it sets out, or that share of a tick, and for
 /// how long at least it does if it goes nowhere.
 const HEEDS: (f32, f32, f32) = (0.9, 0.04, 2.5);

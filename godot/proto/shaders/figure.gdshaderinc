@@ -25,7 +25,9 @@ void vertex() {
 	who = INSTANCE_CUSTOM;
 	// (two numbers in one: whether undead, and how much there is not of them)
 	bool undead = who.w > 1.5;
-	there = 1.0 - (undead ? who.w - 2.0 : who.w);
+	// (and as what kind of them: one of the many, a brute, a howler, a lurker, a runner)
+	float variant = undead ? floor(who.w * 0.5) - 1.0 : 0.0;
+	there = 1.0 - (undead ? who.w - 2.0 - variant * 2.0 : who.w);
 	foot = MODEL_MATRIX[3].xyz;
 	vec3 p = foot;
 	if (who.x < 0.0) {
@@ -47,6 +49,9 @@ void vertex() {
 			float build_ = hash(vec2(COLOR.x * 3.1 + COLOR.z * 1.7, COLOR.y * 2.3 + COLOR.w + fract(size * 37.0)));
 			p.xz += across * q.x * size * (build_ - 0.5) * 0.20;
 		}
+		if (variant == 1.0) { // (as broad as it is tall)
+			p.xz += across * q.x * size * 0.42;
+		}
 		skin = dye(COLOR.x);
 		hair = dye(COLOR.y);
 		top = dye(COLOR.z);
@@ -57,6 +62,20 @@ void vertex() {
 			top = mix(top, vec3(dot(top, vec3(0.33))) * vec3(0.95, 0.88, 0.76), 0.62) * 0.80;
 			below = mix(below, vec3(dot(below, vec3(0.33))) * vec3(0.95, 0.88, 0.76), 0.5) * 0.74;
 			hair *= 0.8;
+			// the few have the colors of their portraits (sim-host, proto::face)
+			if (variant == 1.0) {
+				skin = vec3(0.40, 0.29, 0.34);
+				hair = skin * 0.8;
+			} else if (variant == 2.0) {
+				skin = vec3(0.98, 0.99, 0.94);
+			} else if (variant == 3.0) {
+				skin = vec3(0.15, 0.19, 0.23);
+				hair = skin * 0.7;
+				top = top * 0.4 + 0.02;
+				below = below * 0.4 + 0.02;
+			} else if (variant == 4.0) {
+				skin = vec3(0.68, 0.17, 0.13);
+			}
 		} else {
 			top = mix(vec3(dot(top, vec3(0.33))), top, 1.18) * 1.06;
 			if (refined > 0.5) { // cloth that has been washed: still theirs, only less loud
