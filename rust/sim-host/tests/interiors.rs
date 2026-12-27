@@ -10,7 +10,7 @@ use sim_core::tick::rooms::{self, HUB};
 use sim_host::proto::chunk::{Grain, Key};
 use sim_host::proto::gait::dist;
 use sim_host::proto::indoors::How;
-use sim_host::proto::inside::{behind, draw, State};
+use sim_host::proto::inside::{behind, broken_way, draw, State};
 use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live};
 use sim_host::proto::loader::Loader;
@@ -400,4 +400,30 @@ fn an_undead_nobody_has_noticed_keeps_away_in_a_hall() {
         let near = nearest(z);
         assert!(if noticed { near < 2.5 } else { near > 4.0 && near > most - 0.1 }, "act {act}: {near} of {most} m");
     }
+}
+
+/// Where a wall is known to have given, it is a window of that side that is broken, or the front door; and where
+/// it is not known, one of the ways into the room that everybody goes through, as ever.
+#[test]
+fn what_is_broken_is_where_it_gave() {
+    let d = Dir::new("gave");
+    let (_h, map, land) = county(&d, "run");
+    let (mut right, mut all) = ([0; 4], [0; 4]);
+    for b in (0..map.houses.len() as u32).step_by(7) {
+        let p = Plan::new(&map, &land, b);
+        let s = &p.storeys[0];
+        for side in 0..4u8 {
+            let (w, d) = (p.lot.w / 2.0, p.lot.d / 2.0);
+            let at = p.lot.outward([(0.0, -d), (w, 0.0), (0.0, d), (-w, 0.0)][usize::from(side)]);
+            let has = s.windows.iter().any(|w| w.side == side);
+            let k = usize::from(side);
+            all[k] += usize::from(has || side == 0);
+            right[k] += usize::from(match broken_way(&p, Some(at)) {
+                Some(w) => s.windows[w].side == side,
+                None => side == 0 && has,
+            });
+        }
+    }
+    println!("{right:?} of {all:?}");
+    assert!(all.iter().sum::<usize>() > 100 && right[1..] == all[1..] && right[0] * 10 >= all[0] * 9);
 }

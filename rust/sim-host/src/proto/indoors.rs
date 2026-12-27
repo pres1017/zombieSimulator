@@ -105,6 +105,8 @@ pub struct Indoors {
     waits: bool,
     /// A window of a building that is the one broken there, whatever [`broken_way`] says (staged scenes).
     pub forced: Option<(u32, usize)>,
+    /// Where the buildings gave that were broken into, as far as it is known.
+    pub gave: HashMap<u32, P>,
     /// ms that the last plan took.
     pub took: f32,
 }
@@ -303,7 +305,7 @@ impl Indoors {
 
     fn broken(&self, p: &Plan, breached: bool) -> Option<usize> {
         let forced = self.forced.filter(|f| f.0 == p.b).map(|f| f.1);
-        forced.or_else(|| broken_way(p)).filter(|_| breached)
+        forced.or_else(|| broken_way(p, self.gave.get(&p.b).copied())).filter(|_| breached)
     }
 
     /// There is a newer snapshot: who comes in now does so by what is broken now.

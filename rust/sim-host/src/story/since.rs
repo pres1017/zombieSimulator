@@ -107,7 +107,12 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
         let same =
             was.zip(v.standing(q)?).is_some_and(|(a, b)| (a.place, a.alive, a.gone) == (b.place, b.alive, b.gone));
         let (heard, up) = (v.news_heard(q, from)?, v.undead_of(q)?.is_some_and(|u| u.1 >= from));
-        if same && !heard && !up && v.about(What::Person, q, from)?.is_empty() {
+        // (nor of those close to them: a death they have not heard of is in their story all the same)
+        let mut lost = false;
+        for (k, _) in v.facts().close_to(q) {
+            lost |= v.then(from).standing(k)?.is_some_and(|s| s.alive) && v.standing(k)?.is_some_and(|s| !s.alive);
+        }
+        if same && !heard && !up && !lost && v.about(What::Person, q, from)?.is_empty() {
             continue;
         }
         let mine = Teller { named: true, ..whole(v, q, dev)? };

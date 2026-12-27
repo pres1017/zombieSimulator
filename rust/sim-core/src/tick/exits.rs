@@ -52,6 +52,13 @@ pub(super) fn pressing(r: &Run, b: usize) -> [usize; SIDES] {
     n
 }
 
+/// Where the way in lies that gives under them: at the side of `b` where the most press (x, y).
+pub(super) fn gives(r: &Run, b: usize) -> Option<(f64, f64)> {
+    let at = pressing(r, b);
+    let e = (0..SIDES).rev().max_by_key(|&e| at[e]).filter(|&e| at[e] > 0)?;
+    Some(walls::before(r, b, e, 0.0, 0.0))
+}
+
 /// Which door of `b` somebody leaves by, given how many of the undead are at each side: the one with the
 /// fewest, or, for somebody who does not know the house, the front unless it is much worse there.
 pub(super) fn way_out(r: &mut Run, b: usize, at: &[usize; SIDES], knows: bool) -> Result<usize> {

@@ -183,7 +183,13 @@ pub fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Ve
                 put(What::Shots, -1, shots.min(60_000.0) as u16);
             }
         }
-        "breach" => put(What::Breached, -1, count("pressure")),
+        // (where the door or window is that gave, if the log has it: before engine 9 it had not)
+        "breach" => {
+            put(What::Breached, -1, count("pressure"));
+            if let (Some((x, y)), Some(m)) = (num("at_x").zip(num("at_y")), out.last_mut()) {
+                (m.x, m.y) = (x as f32, y as f32);
+            }
+        }
         "brute_breach" => put(What::Breached, -1, count("n")),
         "horde_siege" => put(What::Besieged, -1, count("n")),
         "abandon_car" => put(What::LeftCar, id("v"), count("n")),

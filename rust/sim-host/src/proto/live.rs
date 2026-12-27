@@ -30,6 +30,7 @@ use super::plan::Plan;
 use super::scars::{Scars, BURNT};
 use super::walls::Walls;
 use crate::map::{class, Class, Map};
+use crate::marks::What;
 use crate::scene::Kind;
 use crate::snap::{crawls, shown, Snap, DARK};
 
@@ -225,6 +226,8 @@ pub struct Live {
     files: HashMap<(bool, u32), (u8, u8)>,
     /// The building that is open, and who is in it.
     pub inside: Indoors,
+    /// So many of the marks have been gone through for which walls gave.
+    heard: usize,
     /// The lamps of the squares that are there.
     pub lamps: HashMap<Key, Vec<Lamp>>,
     pub chosen: Option<(Kind, i64)>,
@@ -308,6 +311,7 @@ impl Live {
             went_in: HashSet::new(),
             files: HashMap::new(),
             inside: Indoors::default(),
+            heard: 0,
             lamps: HashMap::new(),
             chosen: None,
             dev: false,
@@ -477,9 +481,21 @@ impl Live {
     /// Where the way in that was broken is, before the wall, from the building's middle.
     pub fn broken_at(&self, b: u32) -> Option<P> {
         let p = Plan::new(&self.map, &self.land, b);
-        let w = p.storeys[0].windows[broken_way(&p)?];
+        let w = p.storeys[0].windows[broken_way(&p, self.inside.gave.get(&b).copied())?];
         let (u, v) = [(0.0, -0.9), (0.9, 0.0), (0.0, 0.9), (-0.9, 0.0)][usize::from(w.side.min(3))];
         Some((w.at.0 + u, w.at.1 + v))
+    }
+
+    /// Which walls gave, of the buildings broken into since the last picture.
+    fn gave_way(&mut self, now: &Snap) {
+        for m in now.marks.since(self.heard.min(now.marks.len())) {
+            let Some(h) = usize::try_from(m.b).ok().and_then(|b| self.map.houses.get(b)) else { continue };
+            // (a mark in the middle of the building says no more than that it was broken into)
+            if m.what == What::Breached && dist((h.x, h.y), (m.x, m.y)) > 0.6 {
+                self.inside.gave.insert(m.b as u32, (m.x, m.y));
+            }
+        }
+        self.heard = now.marks.len();
     }
 
     /// How many of the marks may be seen: those of the tick that is being shown come when most of it has been.
@@ -838,6 +854,7 @@ impl Live {
             });
         self.keep_pace(e);
         let upto = self.known(&now);
+        self.gave_way(&now);
         if let Some(mut s) = self.scars.take() {
             s.frame(&now, e, upto, self);
             self.scars = Some(s);

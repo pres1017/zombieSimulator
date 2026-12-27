@@ -197,3 +197,30 @@ fn walls_are_walked_around() {
     assert!(held.iter().all(|x| x.abs() > 20.0), "stops in the house: {held:?}");
     assert!((10.0..60.0).contains(&(free[3] - held[3])), "{free:?} {held:?}");
 }
+
+/// The way in that gives is at the side where the most of them press, and the log says where.
+#[test]
+fn the_door_that_gave_is_told() {
+    for e in 0..4 {
+        let (mut s, native, p, b) = walled(1);
+        plain(&mut s, p);
+        put_in(&mut s, p, b);
+        for side in 0..4 {
+            for k in 0..if side == e { 9 } else { 2 } {
+                let (x, y) = before(&s, b, side, f64::from(k) * 0.8 - 2.0, 1.0);
+                let z = spawn(&mut s, x, y);
+                (s.sim.Z.state.data[z], s.sim.Z.tb.data[z]) = (Z_PRESS, b as i32);
+                s.sim.b_pressure.data[b] += 1;
+            }
+        }
+        s.sim.b_hp.data[b] = 0.001;
+        let mut r = attached(s, &native);
+        let n0 = r.snapshot().meta.events.len();
+        r.run_ticks(1, "undead").unwrap();
+        let told = parse(&r.snapshot().meta.events[n0..], "breach");
+        let told = told.iter().find(|x| x["bld"] == b).expect("it gives");
+        let at = |k: &str| told[k].as_f64().expect("where") as f32;
+        let (found, far) = side(r.sim(), b, at("at_x"), at("at_y"));
+        assert!(found == e && far.abs() < 0.2, "{e}: {told}");
+    }
+}
