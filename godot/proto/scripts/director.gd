@@ -20,6 +20,9 @@ const LINGERS := 34.0
 const MOURNS := 11.0
 ## Nearer than this it goes over to them, farther off it cuts, m.
 const BESIDE := 45.0
+## So long, s, danger that stays as it is holds the slow pace, and so long it holds the camera.
+const TELLS := 35.0
+const HOLDS := 90.0
 const CUT := 0.45
 ## One of the undead so near is danger to whoever is in the picture, and to somebody else, m.
 const NEAR := 30.0
@@ -65,6 +68,7 @@ var _lines: Array = []
 var _since := 0.0
 var _quiet := 0.0
 var _calm := 0.0
+var _same := 0.0
 var _hold := 0.0
 var _reads := 0.0
 var _look := 0.0
@@ -230,9 +234,11 @@ func _look_about() -> void:
 	if who < 0:
 		return
 	var near := main.sim.stage_near(who, 120.0)
-	var danger := near.y < NEAR
+	# (somebody behind a door with one of them on the other side can be so for days)
+	_same = _same + 0.3 if near.y < NEAR else maxf(_same - 3.0, 0.0)
+	var danger := near.y < NEAR and _same < HOLDS
 	_calm = 0.0 if danger else _calm + 0.3
-	if near.y < NEAR * 2.0:
+	if near.y < NEAR * 2.0 and _same < HOLDS:
 		_quiet = minf(_quiet, 20.0)
 	var rig := main.rig as TownRig
 	var slowly := minf(_since / LINGERS, 1.0)
@@ -240,8 +246,10 @@ func _look_about() -> void:
 	if own_pace:
 		return
 	var to := main.speed
-	if danger or _hold > 0.0:
+	if _hold > 0.0 or danger and _same < TELLS:
 		to = TENSE
+	elif danger:
+		to = PLAIN
 	elif _calm > 6.0:
 		to = HOURS if _quiet > 45.0 else (QUIET if _quiet > 20.0 else PLAIN)
 	if to != main.speed:
@@ -283,7 +291,7 @@ func _decide(delta: float) -> void:
 				return
 	# or else, after a while, to one who is somewhere else; not away from danger, nor while it is near to
 	# any of the others
-	if _calm < 12.0 or people.any(func(p: Dictionary) -> bool: return main.sim.stage_near(int(p.id), NEAR).x > 0.0):
+	if _calm < 12.0 or _same < HOLDS and people.any(func(p: Dictionary) -> bool: return main.sim.stage_near(int(p.id), NEAR).x > 0.0):
 		return
 	if _quiet > ENOUGH:
 		_find()
@@ -340,6 +348,7 @@ static func _cap(s: String) -> String:
 
 func _tell(b: Dictionary) -> void:
 	_quiet = 0.0
+	_same = 0.0
 	if b.kind in ["death", "loss"]:
 		_hold = MOURNS
 	elif b.kind == "bitten":
@@ -401,6 +410,7 @@ func _take(p: int, at_once: bool) -> void:
 	who = p
 	_since = 0.0
 	_calm = 0.0
+	_same = 0.0
 	_seen_last[p] = Time.get_ticks_msec()
 	main.sim.stage_choose(0, p)
 	main.rig.follow = _aim

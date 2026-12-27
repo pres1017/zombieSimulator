@@ -134,13 +134,26 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
                 k => k.to_string(),
             };
             let line = b.rests.iter().find_map(|r| if let Rest::Line(n) = r { Some(*n) } else { None });
-            let key = line.map_or(format!("{} {} {q}", b.t, b.kind), |n| format!("{} of {n}", kind(&b)));
+            // (some went, some ran, some were left by them: one departure, whoever tells of it and whatever it turns
+            // out to have been)
+            let went = matches!(b.kind, "run" | "move" | "evacuate" | "go" | "leave" | "supplies" | "parted");
+            let of = |r: &Rest| if let Rest::Move(m, t) = r { (went && *t == b.t).then_some(*m) } else { None };
+            let key = match (b.rests.iter().filter_map(of).min(), line) {
+                (Some(m), _) => format!("{} went {m}", b.t),
+                (_, Some(n)) => format!("{} of {n}", kind(&b)),
+                _ => format!("{} {} {q}", b.t, b.kind),
+            };
             let said = plain(&b.head);
             let twin = told.iter_mut().find(|(_, o, _, k)| *k == key || o.t == b.t && plain(&o.head) == said);
             match twin {
                 // (whoever died, before those who lost them)
                 Some(o) if o.1.kind == "loss" && b.kind == "death" => {
                     o.2.insert(0, q);
+                    (o.0, o.1) = (q, b);
+                }
+                // (that they ran, or were parted, before that they left)
+                Some(o) if went && matches!(b.kind, "run" | "parted") && !matches!(o.1.kind, "run" | "parted") => {
+                    o.2.push(q);
                     (o.0, o.1) = (q, b);
                 }
                 Some(o) => o.2.push(q),

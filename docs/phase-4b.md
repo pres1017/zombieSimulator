@@ -7,7 +7,7 @@ Second of the three parts of Phase 4 ([plan](https://claude.ai/artifact/LQCUPaKD
 **A camera that goes its own way** (`director.gd`), by the eye at the top. It begins with whoever is on the sheet, or with a story it finds.
 
 - It keeps to one household and those they went through it with, and goes from one of them to another when something happens to somebody else. Close by it moves over; far off the picture goes dark for half a second.
-- It takes the pace itself: slow in danger, hours at a time through a night in which nothing happens.
+- It takes the pace itself: slow in danger, hours at a time through a night in which nothing happens. Danger that stays as it is holds the slow pace for half a minute and the camera for a minute and a half: the first ten-minute film spent over two minutes on one room.
 - A line says who they are and what has just happened, with what they do not know in blue.
 - **One touch gives the camera back**, always, with the sheet of whoever was in the picture.
 - **It never goes somewhere because of what is about to happen.** It asks the record only for what has been shown (`{"do":"watch"}`), and tests hold it to that.
