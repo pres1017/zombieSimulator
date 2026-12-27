@@ -113,8 +113,9 @@ const FILMS := {
 			paces = [[5.0, 4], [8.0, 2], [33.0, 3], [45.0, 2], [65.0, 4]], reads = [73.0, 83.0]},
 	# (the camera finds its own way, Phase 4B: `watch` is whose story it begins with, -1 one that it picks)
 	"80-watching": {of = INDOORS, at = 440, look = "t0", ppm = 14.0, pace = 2, lasts = 240, watch = 3661, portrait = true},
-	# (ten minutes of it, a family that is apart when the worst comes)
-	"81-watching-ten-minutes": {of = INDOORS, at = 200, look = "t0", ppm = 14.0, pace = 2, lasts = 600, watch = 1829, portrait = true},
+	# (a family that is apart when the undead get into the house. Preston has ten minutes of it, from tick 200:
+	# --at=200 --lasts=600. That takes half an hour to make, so not each time)
+	"81-watching-a-family-apart": {of = INDOORS, at = 430, look = "t0", ppm = 14.0, pace = 2, lasts = 150, watch = 1829, portrait = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 

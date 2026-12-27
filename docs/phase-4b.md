@@ -83,7 +83,7 @@ On a desktop, in milliseconds, median and longest of five, Little Tallis after e
 
 ## Open
 
-- **The camera's pace** is Preston's to choose. In the ten-minute film (81) it stays with one house for almost three minutes while two things happen there early on and nothing in the second half.
+- **The camera's pace** is Preston's to choose. In the ten-minute film it stays with one house for almost three minutes while two things happen there early on and nothing in the second half.
 - **The phone**: the new stages of "Measure drawing", and how the gestures feel.
 - When the camera follows somebody behind a large flat roof, the roof can fill half of the picture.
 - Those who stand in the past are shown at the place, not on the floor or in the room they were in.

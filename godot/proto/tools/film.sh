@@ -6,7 +6,7 @@
 # 41 to 56 are the fights of docs/phase-3f-combat.md; 55 and 56 are 41 and 42 with smaller pixels.
 # 57 to 59 are the benchmark of docs/phase-3g.md; 60 and 62 to 66 are other scenes of it.
 # 72 and 73 follow somebody in the sheet of Phase 4A, upright as on a phone (docs/phase-4a.md); 73 across a save.
-# 80 and 81 are the camera that finds its own way (docs/phase-4b.md); 81 is ten minutes and takes the longest.
+# 80 and 81 are the camera that finds its own way (docs/phase-4b.md).
 # SHORT=1 makes a tenth of each; JOBS at once (2). Needs the desktop build, ffmpeg and xvfb.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -32,7 +32,7 @@ one() {
     tar -C "$XDG_DATA_HOME" -xJf "proto/benchmark/$which.tar.xz"
     kept=(--run="$XDG_DATA_HOME")
   fi
-  xvfb-run -a -s "-screen 0 2000x2000x24" timeout 9000 "$GODOT" --path . --fixed-fps 30 --audio-driver Dummy \
+  xvfb-run -a -s "-screen 0 2000x2000x24" timeout 3000 "$GODOT" --path . --fixed-fps 30 --audio-driver Dummy \
     --rendering-driver opengl3 --resolution 1920x1080 res://proto/town.tscn -- \
     --film="$OUT" --name="$1" --treat="${TREAT:-D}" "${kept[@]}" ${SHORT:+--short=1} > "$OUT/$1.log" 2>&1 || true
   rm -rf "$XDG_DATA_HOME"
