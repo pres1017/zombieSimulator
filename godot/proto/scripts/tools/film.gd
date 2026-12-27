@@ -112,10 +112,10 @@ const FILMS := {
 			acts = [[1.0, "story"], [8.0, "again"], [69.0, "stop"], [70.5, "family"]],
 			paces = [[5.0, 4], [8.0, 2], [33.0, 3], [45.0, 2], [65.0, 4]], reads = [73.0, 83.0]},
 	# (the camera finds its own way, Phase 4B: `watch` is whose story it begins with, -1 one that it picks)
-	"80-watching": {of = INDOORS, at = 440, look = "t0", ppm = 14.0, pace = 2, lasts = 240, watch = 3661, portrait = true},
+	"80-watching": {county = "small", of = INDOORS, at = 440, look = "t0", ppm = 14.0, pace = 2, lasts = 240, watch = 3661, portrait = true},
 	# (a family that is apart when the undead get into the house. Preston has ten minutes of it, from tick 200:
 	# --at=200 --lasts=600. That takes half an hour to make, so not each time)
-	"81-watching-a-family-apart": {of = INDOORS, at = 430, look = "t0", ppm = 14.0, pace = 2, lasts = 150, watch = 1829, portrait = true},
+	"81-watching-a-family-apart": {county = "small", of = INDOORS, at = 430, look = "t0", ppm = 14.0, pace = 2, lasts = 150, watch = 1829, portrait = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -138,6 +138,11 @@ var _cut := 0.0
 var _cut_to := "another vehicle from here"
 
 
+## (all are of East Navarro but those that say otherwise)
+func _county(film: String) -> String:
+	return FILMS[film].get("county", "navarro_east")
+
+
 func run() -> void:
 	_dir = Main.arg("film")
 	DirAccess.make_dir_recursive_absolute(_dir)
@@ -150,7 +155,7 @@ func run() -> void:
 		main.open(Main.arg("run"), -1)
 		started = await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
 	else:
-		started = await begin("navarro_east", of[0], of[1])
+		started = await begin(_county(n), of[0], of[1])
 	if not started:
 		printerr("FILM it did not start: ", main.status)
 		main.quit(1)
@@ -305,7 +310,7 @@ func _film(name_: String, f: Dictionary) -> void:
 			"-s", "%dx%d" % [size.x, size.y], "-r", str(float(FPS) / every), "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "21",
 			"-pix_fmt", "yuv420p", "-movflags", "+faststart", out])
 	var seconds: float = float(Main.arg("lasts", str(f.lasts))) * (0.2 if Main.arg("short") != "" else 1.0)
-	var told := {file = name_ + ".mp4", county = "East Navarro", scenario = "", seed = 0,
+	var told := {file = name_ + ".mp4", county = "Little Tallis" if _county(name_) == "small" else "East Navarro", scenario = "", seed = 0,
 			first_tick = main.sim.tick(), playback = main.speeds[f.pace][1], ticks_per_second = _rate,
 			simulated_seconds_per_second = _rate * 300.0, seconds = seconds, frames_per_second = FPS,
 			size = "%dx%d" % [size.x, size.y], place = [place.x, -place.y], pixels_per_meter = f.ppm,
