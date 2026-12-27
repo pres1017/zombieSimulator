@@ -1,6 +1,6 @@
 //! What each way it can begin comes to (Phase 4C): a line of JSON for each run.
 //!
-//!   cargo run --release -p sim-core --example beginnings -- COUNTY SEVERITY ORIGIN FROM TO [DAYS]
+//!   cargo run --release -p sim-core --example beginnings -- COUNTY SEVERITY ORIGIN FROM TO [DAYS [SECTION.KEY=VALUE ..]]
 //!
 //! Ticks are counted from the evening it begins. `second`: the first who had it from one of the undead;
 //! `alert`: the county is told; `dead`: after 1, 3 and 7 days; `force`: of the deputies and firefighters,
@@ -44,7 +44,8 @@ fn main() {
     let config = format!("configs/{county}.yaml");
     for seed in a[3].parse::<u32>().expect("a seed")..=a[4].parse().expect("a seed") {
         let rules = Rules::read(&json!({"severity": severity, "origin": origin}), county).unwrap();
-        let sets = rules.sets(county, vec![format!("run.seed={seed}")]).unwrap();
+        let own = std::iter::once(format!("run.seed={seed}")).chain(a.iter().skip(6).cloned()).collect();
+        let sets = rules.sets(county, own).unwrap();
         let (snap, native) = sim_core::start::from_config(&root, Some(Path::new(&config)), &sets).unwrap();
         let mut r = Run::new(snap).unwrap();
         r.attach_plans(Plans::read(native, "beginnings").unwrap()).unwrap();

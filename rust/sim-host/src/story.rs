@@ -985,6 +985,9 @@ impl<'a> Teller<'a> {
         for s in self.v.path(p, 0)? {
             let Place::Building(b) = s.place else { continue };
             let (from, to) = (s.from.max(since), s.to.unwrap_or(end).min(end));
+            if to <= from {
+                continue; // (before anything was wrong)
+            }
             let mut at: Vec<i64> = all.iter().map(|b| b.t.max(b.until)).filter(|t| (from..to).contains(t)).collect();
             at.insert(0, from);
             at.push(to);
@@ -1820,7 +1823,14 @@ fn state(t: &Teller) -> Result<String> {
             }
             _ => "Lives alone".into(),
         },
-        _ if alive.is_empty() => "The last of the family".into(),
+        _ if alive.is_empty() => {
+            let mine = |e: &Event| e.kind == "for_good" && list(e, "people").contains(&p);
+            let new = t.v.about(What::Person, p, 0)?.iter().rfind(|e| mine(e)).and_then(|e| deed(e, "a"));
+            match new.filter(|&q| v_alive(&t.v, q)) {
+                Some(q) => format!("The last of the family. Lives with {} now", t.name(q)),
+                None => "The last of the family".into(),
+            }
+        }
         _ if with.len() < alive.len() && !lost && !s.aware => "An ordinary day".into(),
         _ if with.is_empty() => {
             let since = alive.iter().filter_map(|&m| t.v.together(p, m, 0).ok()?.last()?.1).max();

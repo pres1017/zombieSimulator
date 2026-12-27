@@ -10,16 +10,41 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs: {what: "${{ steps.what.outputs.what }}"}
     steps:
       - uses: actions/checkout@v4
+      - id: what
+        run: echo "what=$(tail -1 rust/measure/beginnings-wanted.txt)" >> "$GITHUB_OUTPUT"
       - run: rustup toolchain install stable --profile minimal
       - run: cargo build --locked --release -p sim-core --example beginnings
         working-directory: rust
       - uses: actions/upload-artifact@v4
         with: {name: beginnings-tool, path: rust/target/release/examples/beginnings, retention-days: 1}
 
+  # All of Navarro (57,200 people): how many first cases it takes there.
+  whole:
+    needs: build
+    if: startsWith(needs.build.outputs.what, 'whole')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [8, 16, 32]
+        seeds: [1 4, 5 8, 9 12]
+    env: {RAYON_NUM_THREADS: 1}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: beginnings-tool}
+      - run: |
+          chmod +x beginnings
+          mkdir -p rows
+          seq ${{ matrix.seeds }} | xargs -P4 -I{} sh -c "./beginnings navarro severe emergency_room {} {} 7 infection.first_cases=${{ matrix.first }} > rows/{}.json"
+          echo "::notice title=navarro ${{ matrix.first }}::$(jq -sc 'sort_by(.seed) | map([.seed, .second, .up, .alert, .dead, .force, (.hospital | map(if . then 1 else 0 end)), .left, .out])' rows/*.json)"
+
   measure:
     needs: build
+    if: ${{ !startsWith(needs.build.outputs.what, 'whole') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -44,7 +69,7 @@ jobs:
 
   all:
     needs: measure
-    if: always()
+    if: ${{ needs.measure.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

@@ -804,6 +804,7 @@ fn on_rise_with(r: &mut Run, g: &mut Generator, u: &mut Generator, z: usize, p: 
     let crawl = r.snap.sim.Z.crawl.data[z];
     let walks = if crawl { 0.0 } else { 1.0 };
     let ten = if age >= 10.0 { 1.0 } else { 0.0 };
+    let walked = if age >= 4.0 { 1.0 } else { 0.0 }; // (an infant lies in wait for nobody)
     let w = [
         (
             BRUTE,
@@ -812,7 +813,7 @@ fn on_rise_with(r: &mut Run, g: &mut Generator, u: &mut Generator, z: usize, p: 
                 * walks,
         ),
         (HOWLER, r.cfg.f_opt("specials.howler", 0.0)? * ten),
-        (LURKER, r.cfg.f_opt("specials.lurker", 0.0)?),
+        (LURKER, r.cfg.f_opt("specials.lurker", 0.0)? * walked),
         (
             RUNNER,
             r.cfg.f_opt("specials.runner", 0.0)? * ten * (fit / 5.0) * if age < 40.0 { 1.5 } else { 0.5 } * walks

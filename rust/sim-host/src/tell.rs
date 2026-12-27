@@ -310,13 +310,10 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "took_in" => format!("{a} takes {b} in at {}.", bld()),
         "for_good" => {
             let kids = s.names(&people);
-            let whose = match (s.s("how"), one) {
-                ("family", true) => "They are family, and the child has nobody else.",
-                ("family", _) => "They are family, and the children have nobody else.",
-                ("stayed_with", true) => "The child has been staying with them, and has nobody else.",
-                ("stayed_with", _) => "The children have been staying with them, and have nobody else.",
-                (_, true) => "The child has nobody else.",
-                _ => "The children have nobody else.",
+            let whose = match s.s("how") {
+                "family" => "They are family, and there is nobody else.",
+                "stayed_with" => "They have been living together, and there is nobody else.",
+                _ => "There is nobody else.",
             };
             format!("{a} takes {kids} in for good, at {}. {whose}", bld())
         }
