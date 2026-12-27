@@ -498,6 +498,15 @@ pub(crate) fn in_care_of(r: &Run, people: &[usize], a: usize) -> Vec<usize> {
     kids.iter().copied().filter(|&k| leads(k).is_none_or(|l| kids.contains(&l))).collect()
 }
 
+/// Whether any child in the care of `a`'s household is inside `b`: if not, [`in_care_of`] finds none there, and nobody
+/// has to ask who else is.
+pub(crate) fn has_charges_in(r: &Run, a: usize, b: i32) -> bool {
+    let Some(pl) = r.plans.as_deref() else { return false };
+    let h = &r.snap.sim.H;
+    let here = |k: usize| h.alive.data[k] && h.b.data[k] == b && h.mode.data[k] == M_INSIDE;
+    h.hh_members[h.hh.data[a] as usize].iter().flat_map(|&q| pl.charges(q as usize)).any(|&k| here(k as usize))
+}
+
 /// Where a resident is now, if settled: inside a building, or idle on the road. None while
 /// traveling, in a vehicle, or gone.
 fn loc_of(r: &Run, p: usize) -> Option<Loc> {

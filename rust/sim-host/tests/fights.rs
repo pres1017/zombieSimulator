@@ -243,13 +243,7 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
                 || everybody(c).any(|w| times[&w] > 1)
                 || c.blows.iter().any(|b| b.came == Came::Crippled || b.deed == Deed::Swing)
         };
-        // (not shown yet: a fight outside a house after one inside it in the same tick, with nobody new)
-        let there = |c: &&Clash| {
-            let first = |who: Who| w[1].clashes.iter().find(|o| everybody(o).any(|x| x == who)).map_or(-1, |o| o.b);
-            c.b >= 0 || everybody(c).any(|w| first(w) < 0)
-        };
         let of = w[1].clashes.iter().filter(|c| c.blows.iter().any(|b| b.came > Came::Stopped)).filter(linked);
-        let of = of.filter(there);
         // (of those of a tick one with somebody crippled or struck, or the one with the most shots)
         let lamed = |c: &&Clash| c.blows.iter().any(|b| b.came == Came::Crippled);
         let all = |c: &&Clash, d: Deed| c.blows.iter().filter(|b| b.deed == d).count();
@@ -1193,12 +1187,14 @@ fn nobody_turns_to_a_shot_before_the_gun_flashes() {
 }
 
 /// The same in a run as it is played: no turn is due before the flash that somebody who looks at the shooter sees.
+/// Also where the camera is with the one who hears it and goes over to the shooter in the middle of the fight, before
+/// the turn or just after it: whoever has turned to a shot has turned to one that has been fired.
 #[test]
 fn every_turn_comes_after_the_flash() {
     let d = Dir::new("fights-flash-run");
     let (mut h, map, land) = county(&d, "run");
     let snaps = ticks(&mut h, 40, TICKS + 120);
-    let (mut n, mut early, mut unseen) = (0, vec![], 0);
+    let (mut n, mut early, mut unseen, mut never, mut crossed, mut late) = (0, vec![], 0, vec![], 0, vec![]);
     for (k, w) in snaps.windows(2).enumerate() {
         let out = |z: u32| w.iter().all(|s| s.undead.at.get(z as usize) == Some(&-1));
         // (those who turn soonest after it, and first to a shot in a close fight, which comes latest in it)
@@ -1218,28 +1214,58 @@ fn every_turn_comes_after_the_flash() {
                 unseen += 1;
                 continue;
             };
-            let mut live = Live::new(map.clone(), land.clone());
-            live.take(w[0].clone());
             let (x, y) = (w[0].undead.x[h.z as usize], w[0].undead.y[h.z as usize]);
-            let mut first = f32::MAX;
-            for n in 0..((lasts + 1.0) * FPS) as usize {
-                if n == FPS as usize {
-                    live.take(w[1].clone());
+            // when it turns, and when the gun is seen to flash after the camera went there at `goes`
+            let play = |goes: f32| {
+                let mut live = Live::new(map.clone(), land.clone());
+                live.take(w[0].clone());
+                let (mut turned, mut flash) = (None, None);
+                for n in 0..((lasts + 1.0) * FPS) as usize {
+                    if n == FPS as usize {
+                        live.take(w[1].clone());
+                    }
+                    let time = n as f32 / FPS;
+                    let at = if time < goes { (x, y) } else { (h.x, h.y) };
+                    live.frame(Eye { lasts, ..eye(at.0, at.1, 16.0, time) });
+                    if n > FPS as usize && live.turns_at(h.z).is_some_and(|t| t <= time) {
+                        turned = turned.or(Some(time));
+                    }
+                    // (the first of its shots, also if that was before the camera came)
+                    let all = live.fights().moments(live.beat(), lasts);
+                    let own =
+                        all.filter(|(m, _)| matches!(m.cue, Cue::Flash(_)) && i64::from(m.by.1) == i64::from(h.by));
+                    flash = flash.or(own.map(|(_, ago)| time - ago).reduce(f32::min));
                 }
-                let time = n as f32 / FPS;
-                live.frame(Eye { lasts, ..eye(x, y, 16.0, time) });
-                if n > FPS as usize && live.turns_at(h.z).is_some_and(|t| t <= time) {
-                    first = first.min(time);
-                }
-            }
+                (turned, flash)
+            };
             n += 1;
-            if first < shot {
-                early.push((w[1].tick, h.z, h.by, first, shot));
+            let Some(turned) = play(f32::MAX).0 else {
+                never.push((w[1].tick, h.z, h.by, shot));
+                continue;
+            };
+            if turned < shot {
+                early.push((w[1].tick, h.z, h.by, turned, shot));
+            }
+            for goes in [shot - 0.3, shot + 0.05, turned + 0.05] {
+                let (turned, flash) = play(goes);
+                crossed += 1;
+                if let (Some(t), Some(f)) = (turned, flash) {
+                    if t < f {
+                        late.push((w[1].tick, h.z, h.by, goes, t, f));
+                    }
+                }
             }
         }
     }
-    println!("{n} turns, {} before the flash, {unseen} whose shot is not to be seen", early.len());
-    assert!(n > 40 && early.is_empty(), "{n} {early:?}");
+    println!(
+        "{n} turns, {} before the flash, {} that never come: {never:?}, {unseen} whose shot is not to be seen; \
+         {crossed} times the camera went over there, {} times to a flash after the turn: {late:?}",
+        early.len(),
+        never.len(),
+        late.len()
+    );
+    assert!(n > 40 && early.is_empty() && never.is_empty(), "{n} {early:?} {never:?}");
+    assert!(crossed > 120 && late.is_empty(), "{crossed} {late:?}");
 }
 
 /// A household that runs for it leaves the house one after the other, and nobody is at full speed at once.

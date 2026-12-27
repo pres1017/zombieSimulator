@@ -4031,7 +4031,7 @@ fn followers_here(r: &Run, w: &World, i: usize) -> Vec<usize> {
         }
         // and the children they are looking after for someone who isn't there, unless one of the
         // household who stays will
-        if h.b.data[i] >= 0 {
+        if h.b.data[i] >= 0 && super::routine::has_charges_in(r, i, h.b.data[i]) {
             let mut staying = w.people_in_now(r, h.b.data[i]);
             staying.retain(|q| !out.contains(q));
             out.extend(super::routine::in_care_of(r, &staying, i));
