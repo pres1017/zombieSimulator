@@ -13,10 +13,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f32::consts::TAU;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use sim_core::history::record::state;
-use sim_core::tick::blows::{Arm, Blow, Came, Clash, Deed, How};
+use sim_core::tick::blows::{self, Arm, Blow, Came, Clash, Deed, How};
 use sim_core::tick::Heard;
 
 use super::gait::{dist, mix, turn, Beat, Mover, P};
@@ -94,6 +94,17 @@ pub struct Ground<'a> {
     /// Which way on the ground is towards whoever looks at it.
     pub front: P,
 }
+
+/// Open ground with nobody else about.
+const OPEN: Ground = Ground {
+    free: &|_, _| true,
+    way: &|a, b| vec![a, b],
+    near: &|_| 1.0,
+    comes: &|_| false,
+    window: &|_, _, _| None,
+    about: &Vec::new,
+    front: (0.0, 1.0),
+};
 
 impl Ground<'_> {
     /// Whether somebody at `o` stands before what is at `z`, as it is looked at.
@@ -229,6 +240,9 @@ struct Reel {
     had: HashMap<Who, f32>,
     /// s that one takes to fall.
     falls: f32,
+    /// The fight that is being worked out, and who fires when.
+    of: usize,
+    shots: Vec<Shot>,
 }
 
 /// Whoever made a noise no farther than this from where a fight has them made it there, m.
@@ -249,9 +263,14 @@ struct Bout {
     reel: Option<Reel>,
     /// How far it was when the pace last changed, and how fast it went before.
     paced: (f32, f32),
-    /// It could not begin yet, for want of somebody.
-    waited: bool,
+    /// It could not begin yet, for want of somebody, up to this share of the tick.
+    waited: Option<f32>,
+    /// What it is like where nobody looks, for when each shot is heard elsewhere.
+    unseen: OnceLock<(Vec<Shot>, f32)>,
 }
+
+/// The fight in which somebody fires, who that is, and when for the first time.
+type Shot = (usize, u32, f32);
 
 #[derive(Default)]
 pub struct Fights {
@@ -366,7 +385,59 @@ impl Bout {
         // (and a moment for those who are left)
         let till = ENDS - 0.03 - 0.04 * dice(own[0] as u32, 401);
         let span = (till - end.min(room) / lasts, till);
-        Bout { clashes: clashes_, long: end.max(0.1), brief, span, reel: None, paced: SAME, waited: false }
+        Bout {
+            clashes: clashes_,
+            long: end.max(0.1),
+            brief,
+            span,
+            reel: None,
+            paced: SAME,
+            waited: None,
+            unseen: OnceLock::new(),
+        }
+    }
+
+    /// Works all of its fights out. Gives back when each begins and how long it takes then, and how long all do.
+    fn lay(&self, clashes: &[Clash], at: &mut HashMap<Who, P>, ground: &Ground) -> (Reel, Vec<(usize, f32, f32)>, f32) {
+        let (mut r, mut own, mut long) = (Reel::default(), self.clashes.clone(), self.long);
+        // (where many go for the same one it takes longer than was thought, and what follows comes later)
+        let mut later = 0.0;
+        for (k, from, lasts) in &mut own {
+            let c = &clashes[*k];
+            if !from_window(c) || *from > 0.0 {
+                *from += later;
+            }
+            r.of = *k;
+            let end = r.lay(c, *from, self.brief, at, ground).max(*from + *lasts);
+            later += end - *from - *lasts;
+            *lasts = end - *from;
+            long = long.max(end);
+        }
+        (r, own, long)
+    }
+
+    /// When somebody first fires in one of its fights, as a share of the tick: as it is seen, or, if nobody looks, as
+    /// it would be.
+    fn fires(&self, clashes: &[Clash], k: usize, by: u32) -> Option<f32> {
+        let first = |shots: &[Shot], long: f32| {
+            let own = shots.iter().filter(|s| s.0 == k && s.1 == by).map(|s| s.2 / long);
+            own.min_by(f32::total_cmp)
+        };
+        let seen = self.reel.as_ref().and_then(|r| first(&r.shots, self.long));
+        // (in a house that is closed nothing is seen of it)
+        let far = seen.or_else(|| {
+            let (shots, long) = self.unseen.get_or_init(|| {
+                let part = |undead| move |p: &blows::Part| ((undead, p.id), (p.x, p.y));
+                let own = self.clashes.iter().map(|c| &clashes[c.0]);
+                let all = own.flat_map(|c| c.people.iter().map(part(false)).chain(c.undead.iter().map(part(true))));
+                let (r, _, long) = self.lay(clashes, &mut all.collect(), &OPEN);
+                (r.shots, long)
+            });
+            first(shots, *long)
+        })?;
+        // (one that has to wait for somebody comes later by that)
+        let from = self.waited.map_or(self.span.0, |w| self.span.0.max(w));
+        Some(from + (self.span.1 - from) * far)
     }
 
     /// How far it is, s as it takes when nobody is in a hurry; below 0 before it.
@@ -451,7 +522,8 @@ impl Fights {
                     span: (0.0, 0.1),
                     reel: None,
                     paced: SAME,
-                    waited: false,
+                    waited: None,
+                    unseen: OnceLock::new(),
                 },
                 false => Bout::new(&all_, o, lasts),
             })
@@ -535,10 +607,10 @@ impl Fights {
             && (self.over || self.due(who, beat).is_some_and(|due| due < beat.time))
     }
 
-    /// The share of the tick at which the noise falls that one of the undead goes after: when whoever made it first
-    /// fires, or, if it was no shot, begins to fight. Nothing if that is in none of the fights.
-    pub fn noise(&self, of: &Heard) -> Option<f32> {
-        let mut first: Option<((bool, bool), f32)> = None;
+    /// The shares of the tick at which the noise falls that one of the undead goes after: when whoever made it begins to
+    /// fight there, and when their gun first flashes, if it was a shot. Nothing if that is in none of the fights.
+    pub fn noise(&self, of: &Heard) -> Option<(f32, Option<f32>)> {
+        let mut first: Option<((bool, bool), f32, &Bout, usize)> = None;
         for b in &self.bouts {
             for (k, from, _) in &b.clashes {
                 let c = &self.clashes[*k];
@@ -547,12 +619,14 @@ impl Fights {
                 let share = b.span.0 + (b.span.1 - b.span.0) * from / b.long;
                 // (somebody can be in several: the one of that kind, and in that place)
                 let other = (of.gun && !fires, dist((p.x, p.y), (of.x, of.y)) > SAME_PLACE);
-                if first.is_none_or(|o| (other, share) < o) {
-                    first = Some((other, share));
+                if first.is_none_or(|o| (other, share) < (o.0, o.1)) {
+                    first = Some((other, share, b, *k));
                 }
             }
         }
-        first.map(|f| f.1)
+        let (_, begins, b, k) = first?;
+        let fires = u32::try_from(of.by).ok().filter(|_| of.gun).and_then(|by| b.fires(&self.clashes, k, by));
+        Some((begins, fires))
     }
 
     /// Works out the fights that begin. `near`: whether one is in view or soon will be; `spot`: where somebody stands, if they are to be seen at all;
@@ -593,26 +667,15 @@ impl Fights {
             }
             // (it begins when all of them have come in, if that is not too late)
             if missing && b.now(share) < 0.5 * b.long {
-                b.waited = true;
+                b.waited = Some(share);
                 continue;
             }
-            if b.waited {
+            if b.waited.take().is_some() {
                 b.span.0 = b.span.0.max(share);
             }
             self.at.extend(at.iter().map(|(w, p)| (*w, *p)));
-            let mut r = Reel::default();
-            // (where many go for the same one it takes longer than was thought, and what follows comes later)
-            let mut later = 0.0;
-            for (k, from, lasts) in &mut b.clashes {
-                let c = &clashes[*k];
-                if !from_window(c) || *from > 0.0 {
-                    *from += later;
-                }
-                let end = r.lay(c, *from, b.brief, &mut at, ground).max(*from + *lasts);
-                later += end - *from - *lasts;
-                *lasts = end - *from;
-                b.long = b.long.max(end);
-            }
+            let (mut r, own, long) = b.lay(&clashes, &mut at, ground);
+            (b.clashes, b.long) = (own, long);
             for p in r.parts.values_mut() {
                 p.acts.sort_by(|a, b| a.from.total_cmp(&b.from));
                 p.goals.sort_by(|a, b| a.from.total_cmp(&b.from));
@@ -662,7 +725,9 @@ impl Fights {
             m.go_by(all, beat.time);
             if let Some(t) = &mut m.trip {
                 let there = beat.came + beat.lasts * (b.span.0 + until / b.long * (b.span.1 - b.span.0));
-                (t.t0, t.t1) = (beat.time, there.max(beat.time + 0.2));
+                // (nor faster than anybody goes)
+                let least = in_haste(t.track.long(), beat.lasts).max(0.2);
+                (t.t0, t.t1) = (beat.time, there.max(beat.time + least));
             }
             self.on_way.insert(who, until);
         }
@@ -685,6 +750,8 @@ impl Fights {
         let on_way = m.trip.is_some() && self.on_way.get(&who).is_some_and(|until| t < *until);
         let goal = goal.filter(|g| m.trip.is_none() || !on_way && walls.same_side(m.at, g.at) && !far(g));
         if let Some(g) = goal {
+            // (one who leaves their way for it has had their step of this moment on that)
+            let dt = if m.moving && m.trip.take().is_some_and(|t| !t.stroll) { 0.0 } else { dt };
             m.trip = None;
             let share = if t >= g.to { 1.0 } else { (by / (g.to - t + by).max(1e-3)).clamp(0.0, 1.0) };
             // (in a hurry, but not from one place to another, nor through a wall)
@@ -844,6 +911,7 @@ impl Reel {
         self.act(who, t, t + 0.18, Doing::Fire(b.arm), Some(at));
         self.blow(b, t);
         self.moments.push(Moment { at: t, cue: Cue::Flash(b.arm), by: who, of: at, from });
+        self.shots.push((self.of, b.by, t));
         self.struck(b.at, b.by, t + 0.04, b.came);
         if b.came == Came::Nothing {
             self.moments.push(Moment { at: t + 0.04, cue: Cue::Dust, by: who, of: at, from: None });
@@ -1355,9 +1423,15 @@ impl Reel {
 }
 
 /// How fast somebody late for a fight is shown to go at most, m/s, when a tick lasts `lasts` s: about half as far
-/// in one as anybody goes (they may leave their way in the same moment).
+/// in one as anybody goes.
 pub fn fastest(lasts: f32) -> f32 {
     (750.0 / lasts).clamp(35.0, 700.0)
+}
+
+/// The least it takes somebody to go so far, s, with the start in it, so that they are no faster after that either.
+pub fn in_haste(far: f32, lasts: f32) -> f32 {
+    let rush = far / fastest(lasts);
+    rush + (rush / 9.0).min(0.35)
 }
 
 /// How fast others on foot are shown to go at most, m/s: whoever has farther to go is still on the way when the next

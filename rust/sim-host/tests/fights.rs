@@ -1066,6 +1066,182 @@ fn of_two_shots_it_looks_to_the_one_it_goes_after() {
     }
 }
 
+/// When somebody first fires, s on the screen, as whoever looks at them sees the gun flash.
+fn flashes(map: &Arc<Map>, land: &Arc<Land>, w: [&Arc<Snap>; 2], h: &Heard, lasts: f32) -> Option<f32> {
+    let mut live = Live::new(map.clone(), land.clone());
+    live.take(w[0].clone());
+    for n in 0..((lasts + 1.0) * FPS) as usize {
+        if n == FPS as usize {
+            live.take(w[1].clone());
+        }
+        live.frame(Eye { lasts, ..eye(h.x, h.y, 16.0, n as f32 / FPS) });
+        let mut all = live.fights().moments(live.beat(), 2.0 / FPS);
+        if let Some((_, ago)) =
+            all.find(|(m, _)| matches!(m.cue, Cue::Flash(_)) && i64::from(m.by.1) == i64::from(h.by))
+        {
+            return Some(n as f32 / FPS - ago);
+        }
+    }
+    None
+}
+
+/// Nobody turns to a shot, nor sets out for it, before the gun has flashed: in a close fight that one shot decides,
+/// where it is fired rounds later, with another fight on the other side, near by or out of view, slow and fast.
+#[test]
+fn nobody_turns_to_a_shot_before_the_gun_flashes() {
+    let d = Dir::new("fights-flash");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 20);
+    let (was, now) = (&snaps[snaps.len() - 2], &snaps[snaps.len() - 1]);
+    let out = |z: &usize| was.undead.at[*z] == -1 && now.undead.at[*z] == -1;
+    let own: Vec<usize> = (0..now.undead.at.len()).filter(out).take(3).collect();
+    let [z, za, zb] = own[..] else { panic!("too few of the undead are out: {own:?}") };
+    // (on open ground, so that no wall is in its way)
+    let near = (now.undead.x[z], now.undead.y[z]);
+    let open = |q: P| (-4..=4).all(|k| !land.lots.iter().any(|l| l.holds(q.0 + 5.0 * k as f32, q.1, 4.0)));
+    let at = (0..400).map(|k| (near.0, near.1 + 10.0 * k as f32)).find(|q| open(*q)).expect("open ground");
+    let blow = |round, deed: Deed, came, by: usize, of: usize| {
+        let (by, at) = (by as u32, of as u32);
+        Blow { round, deed, came, arm: Arm::Handgun, by, at, of: u32::MAX }
+    };
+    let (a, b) = (10, 12usize);
+    let one = vec![blow(0, Deed::Shot, Came::Down, a, za)];
+    let late = vec![
+        blow(0, Deed::Lunge, Came::Stopped, za, a),
+        blow(1, Deed::Lunge, Came::Stopped, za, a),
+        blow(2, Deed::Lunge, Came::Stopped, za, a),
+        blow(3, Deed::Shot, Came::Down, a, za),
+    ];
+    let mut tried = 0;
+    for (what, how, blows) in
+        [("one round", How::Close, &one), ("a later round", How::Close, &late), ("from afar", How::Approach, &one)]
+    {
+        for (far, side, other, lasts) in [30.0, 250.0].into_iter().flat_map(|f| {
+            [1.0, -1.0]
+                .into_iter()
+                .flat_map(move |s| [false, true].into_iter().flat_map(move |o| [5.0, 10.0, 25.0].map(|l| (f, s, o, l))))
+        }) {
+            let there = |dx: f32| (at.0 + side * dx, at.1);
+            // (the other fight, on the other side, is of the same kind and has its shot at once)
+            let people = [(a, there(far)), (b, there(-far))];
+            let dead = [(za, there(far + 5.0)), (zb, there(-far - 5.0))];
+            let placed = |s: &Snap, to: P| {
+                let mut s = s.clone();
+                for (p, q) in people {
+                    (s.people.x[p], s.people.y[p], s.people.at[p], s.people.s[p]) = (q.0, q.1, -1, 0);
+                }
+                for (z, q) in dead.into_iter().chain([(z, to)]) {
+                    (s.undead.x[z], s.undead.y[z], s.undead.s[z], s.undead.act[z]) = (q.0, q.1, 0, 0);
+                    s.fell[z] = i32::MIN;
+                }
+                s
+            };
+            let part = |o: (usize, P)| vec![Part { id: o.0 as u32, x: o.1 .0, y: o.1 .1 }];
+            let fight = |k: usize, blows: Vec<Blow>| {
+                let (people, undead) = (part(people[k]), part(dead[k]));
+                Clash { how, b: -1, floor: 0, people, undead, blows, more: 0 }
+            };
+            let mut clashes = vec![fight(0, blows.clone())];
+            if other {
+                clashes.insert(0, fight(1, vec![blow(0, Deed::Shot, Came::Down, b, zb)]));
+            }
+            // (it goes there in this tick still)
+            let mut now = placed(now, there(12.0));
+            now.clashes = Arc::new(clashes);
+            let q = there(far);
+            let h = Heard { z: z as u32, after: 0.0, x: q.0, y: q.1, kind: 0, gun: true, by: a as i32 };
+            now.startled = vec![h];
+            now.turned.clear();
+            let (was, now) = (Arc::new(placed(was, at)), Arc::new(now));
+            let mut live = Live::new(map.clone(), land.clone());
+            live.take(was.clone());
+            live.frame(Eye { lasts, ..eye(at.0, at.1, 16.0, 0.0) });
+            // (it can only be told of one that looks elsewhere at first)
+            let first = live.stands(z as u32).expect("it is there");
+            if turn(first.1, (q.1 - first.0 .1).atan2(q.0 - first.0 .0)).abs() < 0.6 {
+                continue;
+            }
+            let shot = flashes(&map, &land, [&was, &now], &h, lasts).expect("a shot");
+            let (mut before, mut turned, mut left, mut stood) = (vec![], None, None, None);
+            for n in 0..((2.0 * lasts + 1.0) * FPS) as usize {
+                if n == FPS as usize {
+                    live.take(now.clone());
+                }
+                let time = n as f32 / FPS;
+                live.frame(Eye { lasts, ..eye(at.0, at.1, 16.0, time) });
+                let Some((p, heading, _)) = live.stands(z as u32).filter(|_| n >= FPS as usize) else { continue };
+                let off = turn(heading, (q.1 - p.1).atan2(q.0 - p.0)).abs();
+                if time < shot {
+                    before.push(off);
+                } else if off < 0.2 {
+                    turned = turned.or(Some(time));
+                }
+                if dist(p, *stood.get_or_insert(p)) > 2.0 {
+                    left = left.or(Some(time));
+                }
+            }
+            let case = format!("{what}, {far} m, side {side}, another {other}, {lasts} s a tick: fired at {shot:.2}, turned {turned:?}, left {left:?}");
+            let looks_there = before.iter().any(|b| *b < 0.2);
+            tried += 1;
+            println!("{case}");
+            assert!(!looks_there, "looked there before: {case}");
+            assert!(turned.is_some_and(|t| t > shot && t < shot + 0.1 * lasts + 1.5), "{case}");
+            assert!(left.is_some_and(|l| l > turned.unwrap()), "{case}");
+        }
+    }
+    assert!(tried >= 36, "{tried}");
+}
+
+/// The same in a run as it is played: no turn is due before the flash that somebody who looks at the shooter sees.
+#[test]
+fn every_turn_comes_after_the_flash() {
+    let d = Dir::new("fights-flash-run");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    let (mut n, mut early, mut unseen) = (0, vec![], 0);
+    for (k, w) in snaps.windows(2).enumerate() {
+        let out = |z: u32| w.iter().all(|s| s.undead.at.get(z as usize) == Some(&-1));
+        // (those who turn soonest after it, and first to a shot in a close fight, which comes latest in it)
+        let close = |h: &Heard| {
+            let by = |c: &&Clash| c.people.iter().any(|p| i64::from(p.id) == i64::from(h.by));
+            w[1].clashes.iter().find(by).is_some_and(|c| c.how == How::Close)
+        };
+        let some = |all: &[Heard]| {
+            let mut all: Vec<Heard> = all.iter().copied().filter(|h| h.gun && out(h.z)).collect();
+            all.sort_by(|a, b| close(b).cmp(&close(a)).then(a.after.total_cmp(&b.after)));
+            all.truncate(2);
+            all
+        };
+        for h in some(&w[1].startled).into_iter().chain(some(&w[1].turned)) {
+            let lasts = [5.0, 5.0, 10.0][k % 3];
+            let Some(shot) = flashes(&map, &land, [&w[0], &w[1]], &h, lasts) else {
+                unseen += 1;
+                continue;
+            };
+            let mut live = Live::new(map.clone(), land.clone());
+            live.take(w[0].clone());
+            let (x, y) = (w[0].undead.x[h.z as usize], w[0].undead.y[h.z as usize]);
+            let mut first = f32::MAX;
+            for n in 0..((lasts + 1.0) * FPS) as usize {
+                if n == FPS as usize {
+                    live.take(w[1].clone());
+                }
+                let time = n as f32 / FPS;
+                live.frame(Eye { lasts, ..eye(x, y, 16.0, time) });
+                if n > FPS as usize && live.turns_at(h.z).is_some_and(|t| t <= time) {
+                    first = first.min(time);
+                }
+            }
+            n += 1;
+            if first < shot {
+                early.push((w[1].tick, h.z, h.by, first, shot));
+            }
+        }
+    }
+    println!("{n} turns, {} before the flash, {unseen} whose shot is not to be seen", early.len());
+    assert!(n > 40 && early.is_empty(), "{n} {early:?}");
+}
+
 /// A household that runs for it leaves the house one after the other, and nobody is at full speed at once.
 #[test]
 fn a_household_files_out_of_the_door() {

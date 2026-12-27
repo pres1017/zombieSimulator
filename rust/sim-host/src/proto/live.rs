@@ -15,7 +15,7 @@ use sim_core::tick::blows::{Arm, Clash, Part};
 use sim_core::tick::Heard;
 
 use super::chunk::{Key, Lamp, WIDTH};
-use super::clash::{brisk, fastest, Cue, Doing, Fights, Ground, ENDS};
+use super::clash::{brisk, in_haste, Cue, Doing, Fights, Ground, ENDS};
 use super::folk::Folk;
 use super::gait::{
     beside, clear_of_walls, dist, mix, plan, straying, turn, veer, Beat, Crowd, Mover, Pace, Track, Trip, P,
@@ -1326,18 +1326,18 @@ impl Live {
             if !hidden {
                 t1 = t1.max(t0 + track.long() / brisk(b.lasts));
             }
-            if let Some(k) = now.startled.binary_search_by_key(&id, |h| h.z).ok().filter(|_| undead && !new) {
-                // (it hears the shot first, and turns after a moment of its own)
-                let own = now.startled[k].after;
-                let heard = self.fights.noise(&now.startled[k]).unwrap_or(0.0).min(ENDS);
-                let t = b.came + b.lasts * (heard + 0.03 + 0.5 * own * (1.0 - heard));
-                // (and looks there before it sets out: how far it then gets is not up to it)
-                let t = t.max(t0) + HEEDS.0.min(HEEDS.1 * b.lasts);
+            // (it hears the shot first, turns after a moment of its own, and looks there before it sets out: how far it
+            // then gets is not up to it)
+            let hears = self.hears(now, id).filter(|h| undead && !new && h.2).map(|h| h.0);
+            if let Some(from) = hears {
+                let t = from.max(t0) + looks(b);
                 (t0, t1) = (t, t + (t1 - t0));
             }
             if let Some(l) = with {
                 let d = 0.12 * (l.3 - l.2).min(4.0);
                 (t0, t1) = (l.2 + d * dice(id, 93), l.3 + d * dice(id, 94));
+                let waits = hears.map_or(0.0, |h| h + looks(b) - t0).max(0.0);
+                (t0, t1) = (t0 + waits, t1 + waits);
             }
             // out of a car, or up from the ground
             let comes = !there && self.prev.is_some();
@@ -1351,9 +1351,7 @@ impl Live {
             } else if new && comes && long < 0.5 {
                 (t0, t1) = (b.came, b.came + 0.4);
             }
-            // (the least it takes them, with the start in it, so that they are no faster after that either)
-            let rush = track.long() / fastest(b.lasts);
-            let rush = rush + (rush / 9.0).min(0.35);
+            let rush = in_haste(track.long(), b.lasts);
             if let Some(due) = self.fights.due((undead, id), b) {
                 // (they set out early enough to get there at their own pace, or at once if that is late already;
                 // and no faster than others go the furthest that anyone does in a tick)
@@ -1646,13 +1644,17 @@ impl Live {
         self.fights = fights;
     }
 
-    /// When one of the undead turns to the noise that the engine has it go after, where that was made, and whether
+    /// When one of the undead turns to the noise that the engine has it go after (a moment after the gun flashes), where that was made, and whether
     /// it goes there in this tick still. That place comes from the engine, whether or not it is in view.
     fn hears(&self, now: &Snap, id: u32) -> Option<(f32, P, bool)> {
         let of = |all: &[Heard]| all.binary_search_by_key(&id, |h| h.z).ok().map(|k| all[k]);
         let (h, goes) = of(&now.startled).map(|h| (h, true)).or_else(|| of(&now.turned).map(|h| (h, false)))?;
-        let heard = self.fights.noise(&h).unwrap_or(0.0).min(ENDS);
-        Some((self.beat.came + self.beat.lasts * (heard + 0.03 + 0.5 * h.after * (1.0 - heard)), (h.x, h.y), goes))
+        let (begins, fires) = self.fights.noise(&h).unwrap_or((0.0, None));
+        let begins = begins.min(ENDS);
+        let own = begins + 0.03 + 0.5 * h.after * (1.0 - begins);
+        // (each at a moment of its own, and none before the gun flashes)
+        let from = fires.map_or(own, |f| own.max(f + 0.01 + 0.04 * h.after));
+        Some((self.beat.came + self.beat.lasts * from, (h.x, h.y), goes))
     }
 
     /// One of the undead that the engine has hear a shot turns to where it came from, each after a moment of its
@@ -1663,6 +1665,11 @@ impl Live {
             return;
         }
         let Some((from, at, goes)) = self.hears(now, m.id) else { return };
+        // (the shot can come later than it seemed: whoever is waited for in that fight has only just come)
+        if let Some(t) = m.trip.as_mut().filter(|t| goes && !t.stroll && b.time < t.t0) {
+            let waits = (from + looks(b) - t.t0).max(0.0);
+            (t.t0, t.t1) = (t.t0 + waits, t.t1 + waits);
+        }
         let sets_out = m.trip.as_ref().filter(|t| !t.stroll).map(|t| t.t0);
         // (one that has walked already looks there from where it got to, until it sets out in the next tick)
         let until = if goes { sets_out.unwrap_or(from + HEEDS.2) } else { b.came + b.lasts };
@@ -2254,6 +2261,11 @@ const AROUND: f32 = 3.0;
 /// s that one of the undead looks to where it heard a shot before it sets out, or that share of a tick, and for
 /// how long at least it does if it goes nowhere.
 const HEEDS: (f32, f32, f32) = (0.9, 0.04, 2.5);
+
+/// How long one of them looks to where a shot was fired before it sets out for it, s.
+fn looks(b: Beat) -> f32 {
+    HEEDS.0.min(HEEDS.1 * b.lasts)
+}
 
 /// How far off one of the undead who stands about turns to a shot, m. (The engine lets it carry 1,500 m, and those
 /// who hear it set out for it in the next tick.)

@@ -22,7 +22,7 @@ Two things changed on the way. **Matching Python was given up on 18 December** i
 | | |
 |---|---|
 | Code | about 116,000 lines of Rust, of which 22,500 are tests, and 5,700 of Godot script |
-| Tests | 538 in Rust, 15 files of checks from Python, the app's own checks on desktop and on an Android emulator |
+| Tests | 540 in Rust, 15 files of checks from Python, the app's own checks on desktop and on an Android emulator |
 | East Navarro (8,922 people) | 12 to 16 ms for five minutes of the county's life, 90 MiB |
 | All of Navarro (57,200) | about 100 ms on a quiet first day and up to 250 ms at the worst measured before 3G, 300 to 350 MiB |
 | On the Pixel 7a | 60 frames a second, 597 MiB in East Navarro and 941 in all of Navarro. Last measured with version 0.3.96, before fights and 3G |

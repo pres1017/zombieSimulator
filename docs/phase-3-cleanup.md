@@ -37,13 +37,15 @@ At first all materials were drawn in one single picture. The Android check caugh
 
 **Which shot**: `cargo run --profile try --example listening -- DIR TICKS SECONDS` tells for each of the undead who fired the shot that it goes after, where the others were fired, and where it looks. The engine now hands the picture the place, the kind and the maker of that very noise; before, the picture took the first fight near by and the first who took part in it, who may not have fired at all. Over 60 ticks from the moment of film 41, 50 of 201 looked elsewhere before. Film 69 shows one: undead 104, tick 355, shots 120 m and 234 m away, 1.9 rad apart.
 
+**After the shot**: the turn was timed from when the fight begins, not from when the gun flashes in it. At one minute a second 30 of 171 in the same 60 ticks turned before the flash, up to 0.6 s, and some set out before it; at 12 times life none of 210. Now nobody turns or sets out before the flash of whoever fired: as it is seen, or, where nobody looks, as it would be. Whoever already turned later than that does so when they did. `listening` prints the flash, the turn and the leaving of each. Films 70 and 71 show undead 61 and the shot that it hears, 166 m away: flash at 3.61 s of the tick, turn at 3.05 before and 3.75 now, leaving at 3.45 before and 4.15 now. Undead who leave later have less time to a fight in the next tick; two of them came out over the limit of speed, by a double step in the moment when they left their way for their place in the fight. That step is gone.
+
 **Boats**: whoever is fetched off the island after the all-clear leaves with the boat that came for them. The version before took none from the island's empty dock and still put one at the marina, so each one fetched made a boat. Who is fetched, and when, stays as it was. Of 16 runs (Contained for 14 days and Hard-won for 36, both counties, seeds 1 to 4), 12 are the same to the last count. Four part after their all-clear, by one to seven dead, because there are fewer boats: Contained in Little Tallis seed 2 (68 and 69 dead), Hard-won in East Navarro seeds 2 (2,336 and 2,333), 3 (1,952 and 1,950) and 4 (2,540 and 2,547). All 16 end as before.
 
 **Rooms and flights**: opening buildings again and again, six rounds, ends at 315 MiB in every round (before 310 rising to 322). Flying over the county and the towns twice ends at 278 MiB (before 276).
 
 ## Checked
 
-- 538 tests in Rust, nine of them new. `cargo fmt` and `clippy` are clean.
+- 540 tests in Rust, eleven of them new. `cargo fmt` and `clippy` are clean.
 - The checks of both apps. A run killed three times has the digest of one never stopped, `e89446bb…` at tick 400.
 - The escape of a household, seen by nobody, slowly, fast, and closed and opened again: four times `517f6a6c…` and 21,589 lines.
 - **The round without a match** of film 41 was no fault of the picture: sentry 5217 took neighbor 4005 for one of the undead and shot at them. The trace names it now.
