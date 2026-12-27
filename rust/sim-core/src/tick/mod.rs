@@ -25,6 +25,7 @@ mod errands;
 mod evacuation;
 mod exits;
 pub mod field;
+mod foster;
 mod gunfight;
 pub(crate) mod hash;
 mod hordes;
@@ -34,6 +35,7 @@ mod mood;
 mod needs;
 mod news;
 mod ongoing;
+pub mod origin;
 mod outcome;
 mod perceive;
 mod raids;
@@ -602,6 +604,8 @@ impl Run {
                        "note": "immutable weekly plans this run follows; later changes live in the save"}),
             );
         }
+        let mut plans = plans;
+        plans.follow(&self.snap.sim);
         self.plans = Some(Box::new(plans));
         Ok(())
     }
@@ -889,6 +893,18 @@ impl Run {
         self.note();
         let events = self.snap.meta.events[n0..].to_vec();
         Ok(StageReport { tick: self.snap.sim.tick, stage: "day", events, changes: vec![] })
+    }
+
+    /// How it came out, once it has: `wiped_out` (nobody is left), `recovered` (the state calls it
+    /// contained), or `zombies_gone` (it died out by itself). The county can be lived in on after that.
+    pub fn outcome(&self) -> Option<&'static str> {
+        let s = &self.snap.sim;
+        match s.ended.as_ref().map(|e| e.outcome.as_str()) {
+            Some("wiped_out") => Some("wiped_out"),
+            _ if s.recovery.on_tick >= 0 => Some("recovered"),
+            Some(_) => Some("zombies_gone"),
+            None => None,
+        }
     }
 
     /// Is there nothing left to run: nobody on either side, or the outcome known and

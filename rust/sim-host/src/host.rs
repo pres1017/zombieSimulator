@@ -65,6 +65,10 @@ pub enum Phase {
 pub struct Status {
     pub phase: Phase,
     pub tick: i64,
+    /// The tick the outbreak begins at, if there is to be one: until then the days are ordinary ones.
+    pub begins: Option<i64>,
+    /// How it came out (`Run::outcome`), once it has.
+    pub outcome: Option<&'static str>,
     /// Ticks a second it is asked to go; 0: as fast as it can.
     pub speed: f64,
     pub error: Option<String>,
@@ -354,7 +358,7 @@ impl<'a> Worker<'a> {
             }
         };
         store.policy = policy;
-        let map = Arc::new(Map::read(run.sim()));
+        let map = Arc::new(Map::read(run.sim(), &store.facts().map_err(|e| e.to_string())?.hh));
         let mut eyes = Eyes::new(&run, &map);
         let asker = Asker::new(&store, &run, map.clone()).map_err(|e| e.to_string())?;
         if let Some(past) = asker.past() {
@@ -367,6 +371,7 @@ impl<'a> Worker<'a> {
         crate::heap::give_back();
         let mut st = hold(&shared.status);
         (st.phase, st.tick, st.notices, st.start_ms) = (Phase::Paused, w.run.sim().tick, notices, ms(t));
+        (st.begins, st.outcome) = (sim_core::tick::origin::begins(&w.run).unwrap_or(None), w.run.outcome());
         drop(st);
         Ok(w)
     }
@@ -402,6 +407,7 @@ impl<'a> Worker<'a> {
         {
             let mut st = hold(&self.shared.status);
             st.tick = self.run.sim().tick;
+            st.outcome = self.run.outcome();
             st.look_ms = look;
             st.tick_ms = if st.tick_ms == 0.0 { took } else { st.tick_ms * 0.9 + took * 0.1 };
             st.tick_ms_max = st.tick_ms_max.max(took);
@@ -598,7 +604,7 @@ impl Status {
             Phase::Stopped => "stopped",
         };
         json!({
-            "phase": phase, "tick": self.tick, "speed": self.speed, "error": self.error, "notices": self.notices,
+            "phase": phase, "tick": self.tick, "begins": self.begins, "outcome": self.outcome, "speed": self.speed, "error": self.error, "notices": self.notices,
             "saved_tick": self.saved.map(|s| s.0), "save_ms": self.saved.map(|s| s.1),
             "saves": self.saved.map_or(0, |s| s.2), "save_error": self.save_error,
             "tick_ms": self.tick_ms, "tick_ms_max": self.tick_ms_max, "look_ms": self.look_ms, "copy_ms": self.copy_ms,

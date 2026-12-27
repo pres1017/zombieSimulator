@@ -98,6 +98,8 @@ pub struct Plans {
     homes: Vec<i32>,
     /// the places people's weeks take them to, by building
     sites: Vec<Site>,
+    /// the household of everyone who lives in another by now, before they did (`foster`)
+    pub(super) first_hh: crate::tick::hash::HashMap<u32, i32>,
 }
 
 /// A building people go to by their weekly plans.
@@ -220,6 +222,7 @@ impl Plans {
             handoffs,
             homes,
             sites,
+            first_hh: Default::default(),
         })
     }
 

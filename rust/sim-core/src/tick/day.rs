@@ -77,6 +77,7 @@ fn ending(r: &mut Run, c: &SimCurveItem) -> Result<()> {
         || c.infected > 0
         || c.day < 1
         || !r.cfg.b_opt("run.outbreak", true)?
+        || super::origin::to_come(r)?
     {
         return Ok(());
     }

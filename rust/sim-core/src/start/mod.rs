@@ -34,6 +34,7 @@ use crate::rng::Generator;
 use crate::state::codec::{Cfg, Dict, Nd, Set};
 use crate::state::generated::{self as g, Sim, SimHosp, SimStrain};
 use crate::state::{Meta, Snapshot};
+use crate::tick::origin;
 use pyops::{get_b, get_i, req_f, req_i};
 
 pub const VERSION: &str = "b3c-2";
@@ -305,7 +306,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
     let t = Instant::now();
     let v = systems::vehicles(&world, &cast, &mut Generator::new(&[useed, 33]))?;
     // ---- the dead [seed, 44]
-    let z = systems::zombies(n + 16, &mut Generator::new(&[useed, 44]))?;
+    let z = systems::zombies(n + systems::STRANGERS, &mut Generator::new(&[useed, 44]))?;
     times.push(("vehicles_zombies_s", t.elapsed().as_secs_f64()));
 
     let t = Instant::now();
@@ -351,12 +352,14 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
     let b_shelter_q = if shelter_on { systems::shelter_quality(&world) } else { nd(nb, 1.0f32) };
     let b_near_water = systems::near_water(&world)?;
     let mut urng = Generator::new(&[useed, 44]);
+    // (what breaks down does so that long after the outbreak, not after an ordinary day before it)
+    let (_, before) = origin::asked(cfg, dt_min)?;
     let (lo, hi) = pyops::pair(cfg, "time.power_fail_day")?;
-    let power_fail_tick = (urng.uniform(lo, hi + 1.0)? * tpd as f64) as i64;
+    let power_fail_tick = before + (urng.uniform(lo, hi + 1.0)? * tpd as f64) as i64;
     let (lo, hi) = pyops::pair(cfg, "time.water_fail_after_power")?;
     let water_fail_tick = power_fail_tick + (urng.uniform(lo, hi + 1.0)? * tpd as f64) as i64;
     let (lo, hi) = pyops::pair(cfg, "time.radio_station_staff_leave_day")?;
-    let radio_off_tick = (urng.uniform(lo, hi + 1.0)? * tpd as f64) as i64;
+    let radio_off_tick = before + (urng.uniform(lo, hi + 1.0)? * tpd as f64) as i64;
     let counters = [
         "crashes",
         "zombies_destroyed",
@@ -387,21 +390,27 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
 
     // ---- _seed_outbreak
     let t = Instant::now();
-    let outbreak = get_b(cfg, "run.outbreak", true);
+    // (one that begins later, or not in the hospital, is the clock's: tick/origin.rs)
+    let any = get_b(cfg, "run.outbreak", true);
+    let outbreak = any && origin::at_the_start(cfg)?;
     let clock = clock_str(start_min);
     let mut events = vec![];
     let mut counts: Vec<(String, i64)> = vec![];
     let pz = cast.hospital.patient_zero;
     let note;
     if !outbreak {
+        let what = if any { "an ordinary day" } else { "no outbreak: an ordinary run of days" };
         events.push(event_line(&[
             ("t", "0".into()),
             ("k", "\"start\"".into()),
             ("clock", json_str(&clock)),
-            ("note", json_str("no outbreak: an ordinary run of days")),
+            ("note", json_str(what)),
         ]));
         counts.push(("start".into(), 1));
-        note = "no outbreak: an ordinary run of days".to_string();
+        if any {
+            strain_event(&st.strain, &mut events, &mut counts)?;
+        }
+        note = what.to_string();
     } else if let Some(p) = pz {
         let p = p as usize;
         h.infected.data[p] = true;
@@ -418,22 +427,17 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
             ("note", json_str("ambulance brings a man with a fever and a bite on his forearm into the emergency room")),
         ]));
         counts.push(("start".into(), 1));
-        if let Some(s) = &st.strain {
-            let z = str_float_dict(s.get("z"), "z")?;
-            let values = str_float_dict(s.get("values"), "values")?;
-            let vir = s.get("virulence").and_then(Py::as_f64).ok_or_else(|| Error::new("strain: no virulence"))?;
-            events.push(event_line(&[
-                ("t", "0".into()),
-                ("k", "\"strain\"".into()),
-                ("virulence", float_repr(py_round(vir, 2))),
-                ("z", to_json_ascii(s.get("z").unwrap())),
-                ("values", to_json_ascii(s.get("values").unwrap())),
-                ("text", json_str(&describe_strain(&z, &values))),
-            ]));
-            counts.push(("strain".into(), 1));
-        }
+        strain_event(&st.strain, &mut events, &mut counts)?;
         h.notable.data[p] = true;
-        let more = others_bitten(cfg, useed, &mut h, dt_min, p)?;
+        let course = origin::Course {
+            med: req_f(cfg, "infection.timer_median_min")?,
+            sigma: req_f(cfg, "infection.timer_sigma")?,
+            lo: req_f(cfg, "infection.timer_min_min")?,
+            hi: req_f(cfg, "infection.timer_max_min")?,
+            dt_min,
+        };
+        let first = cfg.path("infection.first_cases").and_then(Py::as_f64).unwrap_or(1.0).max(1.0) as usize;
+        let more = origin::bite_at_home(&mut h, &mut Generator::new(&[useed, 71]), &course, first - 1, 0)?;
         for (q, timer) in &more {
             events.push(event_line(&[
                 ("t", "0".into()),
@@ -874,6 +878,24 @@ pub fn week_minute(dow: u8, hour: f64) -> u32 {
     u32::from(dow) * DAY + ((hour * 60.0).floor() as u32).min(DAY - 1)
 }
 
+/// The strain, in words and numbers, as the log has it from the first tick.
+fn strain_event(strain: &Option<Py>, events: &mut Vec<String>, counts: &mut Vec<(String, i64)>) -> Result<()> {
+    let Some(s) = strain else { return Ok(()) };
+    let z = str_float_dict(s.get("z"), "z")?;
+    let values = str_float_dict(s.get("values"), "values")?;
+    let vir = s.get("virulence").and_then(Py::as_f64).ok_or_else(|| Error::new("strain: no virulence"))?;
+    events.push(event_line(&[
+        ("t", "0".into()),
+        ("k", "\"strain\"".into()),
+        ("virulence", float_repr(py_round(vir, 2))),
+        ("z", to_json_ascii(s.get("z").unwrap())),
+        ("values", to_json_ascii(s.get("values").unwrap())),
+        ("text", json_str(&describe_strain(&z, &values))),
+    ]));
+    counts.push(("strain".into(), 1));
+    Ok(())
+}
+
 /// People the state puts on the road at the start (no building), by the cast's reason.
 pub fn road_people(cast: &Cast) -> Vec<u32> {
     cast.start.iter().enumerate().filter(|(_, p)| p.why == Why::Road).map(|(i, _)| i as u32).collect()
@@ -929,42 +951,4 @@ pub fn from_config(
     // the two belong together by their start key and the digest of the plans
     let native = file::encode(&pop, &week, &c, &s.native, "");
     Ok((s.snapshot, native))
-}
-
-/// Those who were bitten before it begins, besides the man in the ambulance (`infection.first_cases` in all):
-/// grown-ups at home, of different households, who think nothing of it. How long each has, minutes.
-fn others_bitten(
-    cfg: &Py,
-    seed: u64,
-    h: &mut crate::state::generated::Humans,
-    dt_min: f64,
-    zero: usize,
-) -> Result<Vec<(usize, f64)>> {
-    let n = (cfg.path("infection.first_cases").and_then(Py::as_f64).unwrap_or(1.0).max(1.0) as usize) - 1;
-    let mut out: Vec<(usize, f64)> = vec![];
-    if n == 0 {
-        return Ok(out);
-    }
-    let (med, sigma) = (req_f(cfg, "infection.timer_median_min")?, req_f(cfg, "infection.timer_sigma")?);
-    let (lo, hi) = (req_f(cfg, "infection.timer_min_min")?, req_f(cfg, "infection.timer_max_min")?);
-    let mut g = Generator::new(&[seed, 71]);
-    let fits = |h: &crate::state::generated::Humans, p: usize| {
-        (18..70).contains(&h.age.data[p])
-            && h.mobile.data[p]
-            && !h.patient.data[p]
-            && h.b.data[p] >= 0
-            && h.b.data[p] == h.home.data[p]
-    };
-    let mut all: Vec<usize> = (0..h.n as usize).filter(|&p| p != zero && fits(h, p)).collect();
-    while out.len() < n && !all.is_empty() {
-        let p = all[g.integers(0, all.len() as i64)? as usize];
-        all.retain(|&q| h.hh.data[q] != h.hh.data[p]);
-        let timer = g.lognormal(med.ln(), sigma)?.clamp(lo, hi);
-        h.infected.data[p] = true;
-        h.bitten_tick.data[p] = 0;
-        h.turn_tick.data[p] = (pyops::round_half_even(timer / dt_min) as i64).max(1) as i32;
-        h.notable.data[p] = true;
-        out.push((p, timer));
-    }
-    Ok(out)
 }

@@ -67,17 +67,17 @@ pub fn role(kind: &str, key: &str) -> Option<Option<What>> {
         | "breaches" | "came" | "car" | "cast_out" | "chasers" | "contained" | "crawling" | "danger" | "day"
         | "days" | "days_left" | "dead" | "down" | "eats_last" | "empty" | "enclaves" | "errand" | "escaped"
         | "escaped_healthy" | "escaped_infected" | "family" | "fear" | "feeder" | "fl" | "food" | "food_days"
-        | "fought" | "found" | "free" | "fuel" | "gate" | "got" | "groups" | "hens" | "home" | "home_gone"
-        | "hours" | "houses" | "infected" | "inside" | "into" | "kills" | "knew" | "late" | "left" | "level"
-        | "liters" | "living" | "mean_cond" | "meds" | "ammo" | "water" | "source" | "chronic" | "n_inside"
-        | "n_out" | "ne" | "night" | "no" | "no_engines" | "odd" | "offer" | "ok" | "outside_incidents" | "partner"
-        | "passed" | "peak" | "pick" | "power" | "presence" | "pressing" | "pressure" | "quiet" | "restocked"
-        | "returned" | "right" | "road" | "scout" | "scratch" | "screening" | "seen" | "share" | "shots" | "size"
-        | "skill" | "slow" | "spare" | "strength" | "streets" | "stress" | "support" | "tick" | "timer_min"
-        | "to_x" | "to_y" | "travelling" | "trust" | "turned_outside" | "tx" | "ty" | "until" | "virulence"
-        | "wise" | "witnesses" | "phone" | "post" | "yes" | "young" | "zombies" | "zombies_near" | "held_hours"
-        | "minutes" | "km" | "rival" | "volunteers" | "phase" | "sellers" | "stocked" | "unheard" | "word"
-        | "word_days" => return Some(None),
+        | "fought" | "found" | "free" | "fuel" | "gate" | "got" | "group" | "groups" | "hens" | "home"
+        | "home_gone" | "hours" | "houses" | "infected" | "inside" | "into" | "kills" | "knew" | "late" | "left"
+        | "level" | "liters" | "living" | "mean_cond" | "meds" | "ammo" | "water" | "source" | "chronic"
+        | "n_inside" | "n_out" | "ne" | "night" | "no" | "no_engines" | "odd" | "offer" | "ok" | "origin"
+        | "outside_incidents" | "partner" | "passed" | "peak" | "pick" | "power" | "presence" | "pressing"
+        | "pressure" | "quiet" | "restocked" | "returned" | "right" | "road" | "scout" | "scratch" | "screening"
+        | "seen" | "share" | "shots" | "size" | "skill" | "slow" | "spare" | "strength" | "streets" | "stress"
+        | "support" | "tick" | "timer_min" | "to_x" | "to_y" | "travelling" | "trust" | "turned_outside" | "tx"
+        | "ty" | "until" | "virulence" | "wise" | "witnesses" | "phone" | "post" | "yes" | "young" | "zombies"
+        | "zombies_near" | "held_hours" | "minutes" | "km" | "rival" | "volunteers" | "phase" | "sellers"
+        | "stocked" | "unheard" | "word" | "word_days" => return Some(None),
         _ => return None,
     }))
 }
@@ -110,7 +110,7 @@ impl Weight {
     }
 }
 
-const COUNTY: [&str; 44] = [
+const COUNTY: [&str; 46] = [
     "alert",
     "all_clear",
     "blackouts",
@@ -124,6 +124,7 @@ const COUNTY: [&str; 44] = [
     "guard_out",
     "harvest_start",
     "horde_siege",
+    "outbreak",
     "outcome",
     "outside",
     "outside_staff",
@@ -153,11 +154,12 @@ const COUNTY: [&str; 44] = [
     "sweep",
     "town_retaken",
     "turned_outside",
+    "walked_in",
     "water_back",
     "water_out",
 ];
 
-const LIFE: [&str; 86] = [
+const LIFE: [&str; 87] = [
     "amputation",
     "back_to_school",
     "back_to_work",
@@ -185,6 +187,7 @@ const LIFE: [&str; 86] = [
     "exiled",
     "fetch_child",
     "fever",
+    "for_good",
     "found_child",
     "grief",
     "group_end",

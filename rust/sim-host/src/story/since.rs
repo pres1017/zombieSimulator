@@ -72,7 +72,7 @@ fn called(f: &Facts, b: i64) -> String {
 }
 
 /// 3,011.
-fn number(n: usize) -> String {
+pub(super) fn number(n: usize) -> String {
     if n < 1000 {
         return n.to_string();
     }

@@ -252,7 +252,7 @@ pub struct Scenario {
     /// 0 = Monday
     pub dow: u8,
     pub hour: f64,
-    /// patient zero is brought in (run.outbreak)
+    /// patient zero is brought in as the run starts (run.outbreak, and `tick::origin::at_the_start`)
     pub outbreak: bool,
 }
 
@@ -278,6 +278,7 @@ impl Scenario {
             Some(Py::Bool(b)) => *b,
             Some(v) => bail!("run.outbreak: expected true or false, got {v:?}"),
         };
+        let outbreak = outbreak && crate::tick::origin::at_the_start(cfg)?;
         Ok(Scenario { dow, hour, outbreak })
     }
 

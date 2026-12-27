@@ -610,3 +610,70 @@ fn the_hurt_go_home_too() {
     let home = here.iter().filter(|&&p| h.b.data[p] == h.home.data[p]).count();
     assert!(here.len() >= 4 && home + 1 >= here.len(), "{home} of the {} still here are at home", here.len());
 }
+
+/// Children whose household has no grown-up left are taken in for good, together, by someone who can;
+/// they live there from then on and go to school from there. Those whose parents are only gone over
+/// the county line wait for them.
+#[test]
+fn children_with_nobody_left_are_taken_in_for_good() {
+    let (mut s, native, _) = aftermath(&[]);
+    let families: Vec<Vec<usize>> = {
+        let h = &s.sim.H;
+        let two = |m: &&Vec<i64>| {
+            let ages: Vec<i16> = m.iter().map(|&q| h.age.data[q as usize]).collect();
+            let home =
+                m.iter().all(|&q| h.b.data[q as usize] == h.home.data[q as usize] && !h.patient.data[q as usize]);
+            home && ages.len() == 4
+                && ages.iter().filter(|&&a| a >= 22).count() == 2
+                && ages.iter().filter(|&&a| (6..13).contains(&a)).count() == 2
+        };
+        h.hh_members.iter().filter(two).take(2).map(|m| m.iter().map(|&q| q as usize).collect()).collect()
+    };
+    let [lost, waiting] = &families[..] else { panic!("no two such families") };
+    let kids = |s: &Snapshot, m: &[usize]| m.iter().copied().filter(|&p| s.sim.H.age.data[p] < 13).collect::<Vec<_>>();
+    let (theirs, others) = (kids(&s, lost), kids(&s, waiting));
+    for (m, mode) in [(lost, M_DEAD), (waiting, 3)] {
+        for &p in m.iter().filter(|p| !theirs.contains(p) && !others.contains(p)) {
+            s.sim.b_occ.data[s.sim.H.b.data[p] as usize] -= 1;
+            let h = &mut s.sim.H;
+            (h.alive.data[p], h.mode.data[p], h.b.data[p]) = (mode == 3, mode, -1);
+        }
+    }
+    let old = s.sim.H.home.data[theirs[0]];
+    let mut r = attached(s, &native);
+    let mut events = vec![];
+    let mut half = None;
+    let mut school = false;
+    while r.sim().tick < 8 * DAY {
+        for rep in r.run_ticks(1, "day").unwrap() {
+            events.extend(rep.events);
+        }
+        if half.is_none() && !parse(&events, "for_good").is_empty() {
+            half = Some(state(&mut r));
+        }
+        school |= parse(&events, "back_to_school")
+            .iter()
+            .any(|e| e["people"].as_array().unwrap().iter().any(|q| theirs.contains(&(q.as_u64().unwrap() as usize))));
+    }
+    let all = parse(&events, "for_good");
+    let told: Vec<_> = all.iter().filter(|e| e["people"][0].as_u64() == Some(theirs[0] as u64)).collect();
+    assert_eq!(told.len(), 1, "{all:?}");
+    assert_eq!(told[0]["people"].as_array().unwrap().len(), 2, "brothers and sisters stay together");
+    let by = told[0]["a"].as_u64().unwrap() as usize;
+    let h = &r.sim().H;
+    assert!(h.alive.data[by] && h.age.data[by] >= 21 && !lost.contains(&by));
+    for &k in &theirs {
+        assert_eq!((h.hh.data[k], h.home.data[k]), (h.hh.data[by], h.home.data[by]));
+        assert!(h.hh_members[h.hh.data[k] as usize].contains(&(k as i64)));
+        assert!(h.alive.data[k] && h.home.data[k] != old && recovery::life(r.sim(), k) == ORDINARY, "{k}");
+        assert_eq!(h.b.data[k], h.home.data[k], "in bed at six, where they live now");
+    }
+    assert!(school, "and to school from there");
+    let was = &r.sim().H.hh_members[r.sim().H.hh.data[others[0]] as usize];
+    assert!(others.iter().all(|&k| was.contains(&(k as i64))), "their parents may come back");
+    // stopped the moment after and gone on with, the same to the byte
+    let mut again = load(&half.unwrap(), &native);
+    let left = r.sim().tick - again.sim().tick;
+    again.run_ticks(left, "day").unwrap();
+    assert!(state(&mut again) == state(&mut r));
+}

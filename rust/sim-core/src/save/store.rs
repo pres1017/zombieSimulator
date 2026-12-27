@@ -616,7 +616,8 @@ impl Store {
         Ok(History::new(self.facts()?, self.dir.join("hist"), saved, held, run.sim().tick))
     }
 
-    fn facts(&self) -> Result<Arc<Facts>> {
+    /// What the run began with: everyone's name, family and home then.
+    pub fn facts(&self) -> Result<Arc<Facts>> {
         if let Some(f) = self.facts.get() {
             return Ok(f.clone());
         }

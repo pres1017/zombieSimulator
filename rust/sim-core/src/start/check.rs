@@ -281,8 +281,8 @@ pub fn violations(s: &Start, st: &Stages, pop: &Population, sched: &Schedule, ca
     if shops != sim.supplies.shops.data {
         bad.push("the supply shops are not the stocked food shops".into());
     }
-    if sim.Z.n != 0 || sim.Z.alive.data.iter().any(|&a| a) || sim.Z.cap != n as i64 + 16 {
-        bad.push("the dead are not empty slots for everyone + 16".into());
+    if sim.Z.n != 0 || sim.Z.alive.data.iter().any(|&a| a) || sim.Z.cap != (n + super::systems::STRANGERS) as i64 {
+        bad.push("the dead are not empty slots for everyone and those from outside".into());
     }
     if sim.power_fail_tick < 0 || sim.water_fail_tick < sim.power_fail_tick {
         bad.push("the water fails before the power".into());

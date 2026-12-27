@@ -38,7 +38,9 @@ use crate::tell::sentence;
 
 mod circle;
 pub use circle::circle;
+mod report;
 mod since;
+pub use report::{report, Town};
 pub use since::{since, Kept};
 
 type Result<T> = std::result::Result<T, SaveError>;
@@ -172,6 +174,11 @@ struct Teller<'a> {
 
 fn deed(e: &Event, key: &str) -> Option<i64> {
     e.says[key].as_i64()
+}
+
+/// Is this how one of the first had it: a bite from before the outbreak, that nobody saw?
+fn first_case(e: &Event) -> bool {
+    e.kind == "bitten" && deed(e, "z").is_none_or(|z| z < 0)
 }
 
 fn pick(e: &Event) -> &str {
@@ -398,7 +405,7 @@ impl<'a> Teller<'a> {
     /// By whom, of the undead: "what had been Grace Barnes".
     fn biter(&self, of: i64, e: &Event) -> String {
         match deed(e, "zp").filter(|&q| q >= 0) {
-            None => "one of the undead".into(),
+            None => crate::tell::NOBODY_HERE.into(),
             Some(q) => {
                 let tie = self.tie(of, q).map_or(String::new(), |t| format!(", {t}"));
                 format!("what had been {}{tie}", self.name(q))
@@ -1094,13 +1101,13 @@ impl<'a> Teller<'a> {
                 continue;
             }
             let part = e.says["part"].as_str().map_or(String::new(), |x| format!(" on the {x}"));
-            let mut b = if e.t == 0 && deed(e, "z").is_none() {
-                Beat::new(0, "bitten", upper(format!("{} was bitten earlier today", self.who(p))))
+            let mut b = if first_case(e) {
+                Beat::new(e.t, "bitten", upper(format!("{} carries a bite, and nobody saw from what", self.who(p))))
             } else {
                 let how = if e.kind == "scratched" { "scratched" } else { "bitten" };
                 Beat::new(e.t, "bitten", upper(format!("{} is {how}{part} by {}", self.who(p), self.biter(p, e))))
             };
-            b.at = self.at(e).filter(|_| e.t > 0);
+            b.at = self.at(e).filter(|_| !first_case(e));
             b.why.extend(b.at.map(|at| upper(self.place(at))));
             if !knew.contains(&e.n) && e.kind != "scratched" {
                 b.why.push(format!("{} does not notice", upper(self.she(p).into())));
@@ -1142,7 +1149,7 @@ impl<'a> Teller<'a> {
             let how = if by_nails(&e) { "scratch" } else { "bite" };
             let when = if e.n == died.n {
                 format!(" {she} died of,")
-            } else if e.t == 0 && deed(&e, "z").is_none() {
+            } else if first_case(&e) {
                 String::new()
             } else {
                 format!(" at {}", hour(self.f, e.t, died.t))
@@ -1471,7 +1478,7 @@ impl<'a> Teller<'a> {
             let known = match kind {
                 "escaped" => "gone",
                 "conceal" | "confess" | "isolate" | "fever" | "locked_away" => "bite",
-                "took_in" | "refused" | "turned_from_door" => "door",
+                "took_in" | "refused" | "turned_from_door" | "for_good" => "door",
                 "reached_refuge" => "refuge",
                 "understands" => "learns",
                 _ => "turn",
@@ -1630,7 +1637,11 @@ fn by_nails(wound: &Event) -> bool {
 /// whether they carried it by then; of the living only that a bite does (`turned`: only of those who are
 /// up). No wound is noted after the one that took, so that it is the last, whatever the others were.
 fn source(v: &View, q: i64, turned: bool) -> Result<Option<Event>> {
-    let all = v.about(What::Person, q, 0)?;
+    source_in(&v.about(What::Person, q, 0)?, v, q, turned)
+}
+
+/// The same from the lines about them, of which only their wounds, their death and their rising are read.
+fn source_in(all: &[Event], v: &View, q: i64, turned: bool) -> Result<Option<Event>> {
     let mine = |e: &&Event| deed(e, "a") == Some(q);
     let hurt = |e: &&Event| mine(e) && matches!(e.kind.as_str(), "bitten" | "scratched");
     if let Some(e) = all.iter().find(|e| mine(e) && matches!(e.kind.as_str(), "turned" | "rose")) {
@@ -2042,7 +2053,8 @@ pub fn company(v: View, p: i64) -> Result<Vec<(i64, i64)>> {
         );
         let deep = match e.kind.as_str() {
             "bond" | "together" => 600,
-            "took_in" | "treated" | "led_out" | "waited_for" | "amputation" | "confess" | "guilt" | "found_child" => 60,
+            "for_good" | "took_in" | "treated" | "led_out" | "waited_for" | "amputation" | "confess" | "guilt"
+            | "found_child" => 60,
             _ => continue,
         };
         for q in [deed(e, "a"), deed(e, "b")].into_iter().flatten().filter(|q| *q >= 0 && !near.contains(q)) {
@@ -2614,7 +2626,7 @@ const REACH: usize = 400;
 pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
     let f = v.facts();
     let t = Teller { f, v, p: -1, kin: vec![], dev, named: true, mates: vec![], lanes: vec![] };
-    let hidden = |q: i64, e: &Event| -> Result<bool> { Ok(!dev && e.kind == "bitten" && e.t > 0 && !t.noticed(q, e)?) };
+    let hidden = |q: i64, e: &Event| -> Result<bool> { Ok(!dev && e.kind == "bitten" && !t.noticed(q, e)?) };
     let one = |q: i64, e: Option<&Event>, from: Option<i64>| -> Result<Value> {
         let s = v.standing(q)?;
         let up = v.undead_of(q)?.is_some();
@@ -2626,7 +2638,7 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
         let mut c = e.map_or(String::new(), |e| clock(f, e.t));
         let tie = from.and_then(|b| Some(format!("{}, {}", f.person(b), t.tie(q, b)?))).unwrap_or_default();
         let text = match e {
-            Some(e) if e.t == 0 && deed(e, "zp").is_none() => "One of the first cases".to_string(),
+            Some(e) if first_case(e) => "One of the first cases".to_string(),
             Some(e) => {
                 let by = if tie.is_empty() { String::new() } else { format!(" by what had been {tie}") };
                 let how = if by_nails(e) { "Scratched" } else { "Bitten" };

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::error::Result;
 use crate::pop::Rel;
-use crate::state::codec::{decode_key, Codec, Cols, Dict, Nd, Source};
+use crate::state::codec::{decode_key, Cfg, Codec, Cols, Dict, Nd, Source};
 use crate::state::generated::WorldTownsItem;
 use crate::state::one;
 
@@ -98,6 +98,8 @@ pub struct Facts {
     pub tick_min: f64,
     /// Minutes past midnight at tick 0.
     pub start_min: f64,
+    /// How the outbreak began is a riddle to whoever watches (`tick::origin::SURPRISE`).
+    pub riddle: bool,
 }
 
 /// What `b` is to `a` and `a` to `b`, for a tie from `a` to `b`.
@@ -147,6 +149,8 @@ impl Facts {
             }
         }
         let names: Dict<i64, String> = get(&mut c, "sim.world.b_names")?;
+        let cfg: Cfg = get(&mut c, "sim.cfg")?;
+        let cfg: serde_json::Value = serde_json::from_str(&cfg.0).unwrap_or_default();
         Ok(Facts {
             first,
             last,
@@ -167,6 +171,7 @@ impl Facts {
             per_day: get(&mut c, "sim.ticks_per_day")?,
             tick_min: get(&mut c, "sim.dt_min")?,
             start_min: get(&mut c, "sim.start_min")?,
+            riddle: cfg["run"]["origin"] == crate::tick::origin::SURPRISE,
         })
     }
 

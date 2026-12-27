@@ -242,6 +242,9 @@ pub fn vehicles(world: &World, cast: &Cast, g: &mut Generator) -> Result<g::Vehi
 
 /// `Zombies(cap, rng [seed, 44])`: empty slots, with each slot's frailty, legs and restlessness
 /// drawn up front.
+/// How many of the undead can be nobody from here (`tick::origin`), besides everyone.
+pub const STRANGERS: usize = 64;
+
 pub fn zombies(cap: usize, g: &mut Generator) -> Result<g::Zombies> {
     let mut nrm = vec![0.0; cap];
     g.normal_fill(0.0, 1.0, &mut nrm)?;

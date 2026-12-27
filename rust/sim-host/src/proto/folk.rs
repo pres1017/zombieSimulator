@@ -37,10 +37,12 @@ pub struct Folk {
 }
 
 impl Folk {
-    pub fn of(s: &Sim, p: usize) -> Folk {
+    /// `family`: the household they were in when it began (whoever takes a child in later does not
+    /// change what they look like).
+    pub fn of(s: &Sim, p: usize, family: i32) -> Folk {
         let h = &s.H;
         let (age, id) = (h.age.data[p], p as u32);
-        Folk::from(id, age, h.male.data[p], h.job.data[p], h.hh.data[p] as u32)
+        Folk::from(id, age, h.male.data[p], h.job.data[p], family as u32)
     }
 
     pub fn from(id: u32, age: i16, male: bool, job: i8, family: u32) -> Folk {

@@ -84,22 +84,44 @@ impl SimHost {
         runs::list(&PathBuf::from(dir)).to_string()
     }
 
-    /// Begin a new run in a new folder: a county, an outbreak (`severities`), and settings over
-    /// both. `status` tells when it is there.
+    /// How an outbreak can begin: `[[key, name, about], ...]`.
     #[func]
-    fn begin(&mut self, dir: String, root: String, county: String, severity: String, sets: PackedStringArray) {
+    fn beginnings(&self) -> Array<PackedStringArray> {
+        let all = sim_host::rules::BEGINNINGS.iter();
+        all.map(|b| [b.0, b.1, b.2].iter().map(|x| GString::from(*x)).collect()).collect()
+    }
+
+    /// The special undead there are: `[[key, name, about], ...]`.
+    #[func]
+    fn specials(&self) -> Array<PackedStringArray> {
+        let all = sim_host::rules::KINDS.iter();
+        all.map(|b| [b.0, b.1, b.2].iter().map(|x| GString::from(*x)).collect()).collect()
+    }
+
+    /// What rules (`rules::Rules::read`, as JSON) come to in a county: all of them, what they are called
+    /// and which were changed by hand; or `{"error": why}`.
+    #[func]
+    fn rules(&self, county: String, asked: String) -> String {
+        runs::told(&county, &asked).to_string()
+    }
+
+    /// Begin a new run in a new folder: a county, its rules (`rules`), and settings over both.
+    /// What is wrong with the rules, or "". `status` tells when it is there.
+    #[func]
+    fn begin(&mut self, dir: String, root: String, county: String, asked: String, sets: PackedStringArray) -> String {
         self.close();
         let sets: Vec<String> = sets.as_slice().iter().map(ToString::to_string).collect();
-        let sets = sim_host::severity::with(&severity, &county, sets.clone()).unwrap_or_else(|why| {
-            godot_error!("{why}");
-            sets
-        });
+        let sets = match runs::rules(&county, &asked).and_then(|r| r.sets(&county, sets)) {
+            Ok(sets) => sets,
+            Err(why) => return why,
+        };
         self.host = Some(Host::start(Setup::New {
             dir: dir.into(),
             root: root.into(),
             config: Some(format!("configs/{county}.yaml").into()),
             sets,
         }));
+        String::new()
     }
 
     /// Open the run in a folder, at one of its saves or (-1) the newest that can be read.

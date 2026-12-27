@@ -813,12 +813,24 @@ fn on_rise_with(r: &mut Run, g: &mut Generator, u: &mut Generator, z: usize, p: 
         ),
         (HOWLER, r.cfg.f_opt("specials.howler", 0.0)? * ten),
         (LURKER, r.cfg.f_opt("specials.lurker", 0.0)?),
-        (RUNNER, r.cfg.f_opt("specials.runner", 0.0)? * ten * (fit / 5.0) * if age < 40.0 { 1.5 } else { 0.5 } * walks),
+        (
+            RUNNER,
+            r.cfg.f_opt("specials.runner", 0.0)? * ten * (fit / 5.0) * if age < 40.0 { 1.5 } else { 0.5 } * walks
+                / r.cfg.f_opt("specials.runner_usual", 1.0)?,
+        ),
     ];
+    // (the ordinary ones stand for the rest, however large the shares a player set: a body suited to
+    // two kinds is not owed both)
+    let shares = ["brute", "howler", "lurker", "runner"].map(|k| r.cfg.f_opt(&format!("specials.{k}"), 0.0));
+    let mut plain = 1.0;
+    for s in shares {
+        plain -= s?;
+    }
+    let all = plain.max(0.0) + w.iter().map(|x| x.1).sum::<f64>();
     let mut acc = 0.0;
     let mut kind = ORDINARY;
     for (k, pk) in w {
-        acc += pk;
+        acc += pk / all;
         if roll < acc {
             kind = k;
             break;

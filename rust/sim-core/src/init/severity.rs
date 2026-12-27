@@ -58,6 +58,17 @@ pub const SEVERITIES: [Severity; 4] = [
     },
 ];
 
+impl Severity {
+    /// The strain's virulence in a county (the name of its configuration).
+    pub(super) fn virulence_in(&self, county: &str) -> f64 {
+        if county == "small" {
+            self.in_a_town
+        } else {
+            self.virulence
+        }
+    }
+}
+
 /// The outbreak of that name.
 pub fn of(key: &str) -> Option<&'static Severity> {
     SEVERITIES.iter().find(|s| s.key == key)
@@ -69,7 +80,7 @@ pub fn with(key: &str, county: &str, sets: Vec<String>) -> Result<Vec<String>, S
         let all: Vec<_> = SEVERITIES.iter().map(|s| s.key).collect();
         format!("no outbreak is called {key:?} (there are: {})", all.join(", "))
     })?;
-    let v = if county == "small" { s.in_a_town } else { s.virulence };
+    let v = s.virulence_in(county);
     let own = [format!("strain.virulence={v}"), "strain.trait_noise=0.35".into()];
     Ok(own.into_iter().chain(s.sets.iter().map(ToString::to_string)).chain(sets).collect())
 }

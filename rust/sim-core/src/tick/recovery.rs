@@ -319,6 +319,7 @@ pub(crate) fn daily(r: &mut Run, w: &mut Option<World>) -> Result<()> {
     re.setbacks.get_or_insert_with(|| Nd { shape: [n], data: vec![0; n] });
     re.did.get_or_insert_with(|| Nd { shape: [n], data: vec![0; n] });
     re.base.get_or_insert_with(|| Nd { shape: [n], data: vec![-1; n] });
+    super::foster::morning(r)?;
     let mut g = Generator::from_state(r.snap.sim.recovery.rng.into());
     let res = morning(r, w, &mut g);
     r.snap.sim.recovery.rng = g.state().into();
