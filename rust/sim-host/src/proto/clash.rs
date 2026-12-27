@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use sim_core::history::record::state;
 use sim_core::tick::blows::{Arm, Blow, Came, Clash, Deed, How};
+use sim_core::tick::Heard;
 
 use super::gait::{dist, mix, turn, Beat, Mover, P};
 use super::mesh::dice;
@@ -230,8 +231,8 @@ struct Reel {
     falls: f32,
 }
 
-/// The undead turn within the tick to a noise from no farther off than this, m (`tick::mind`).
-const HEARD: f32 = 300.0;
+/// Whoever made a noise no farther than this from where a fight has them made it there, m.
+const SAME_PLACE: f32 = 10.0;
 
 /// Whoever is this far from where they fought when the tick ends has gone off since, m.
 const AWAY: f32 = 40.0;
@@ -534,26 +535,24 @@ impl Fights {
             && (self.over || self.due(who, beat).is_some_and(|due| due < beat.time))
     }
 
-    /// The share of the tick at which the first shot falls that one at `at` can hear, or, with none, the first
-    /// fight there begins; and where that is.
-    pub fn noise(&self, at: P) -> Option<(f32, P)> {
-        let mut first: Option<(bool, f32, P)> = None;
-        for b in self.bouts.iter().filter(|_| self.during.is_some()) {
+    /// The share of the tick at which the noise falls that one of the undead goes after: when whoever made it first
+    /// fires, or, if it was no shot, begins to fight. Nothing if that is in none of the fights.
+    pub fn noise(&self, of: &Heard) -> Option<f32> {
+        let mut first: Option<((bool, bool), f32)> = None;
+        for b in &self.bouts {
             for (k, from, _) in &b.clashes {
                 let c = &self.clashes[*k];
-                // (where they fight, not where they were before it or are after it)
-                let Some(there) = c.people.first().map(|p| (p.x, p.y)) else { continue };
-                if dist(there, at) > HEARD {
-                    continue;
-                }
-                let quiet = !c.blows.iter().any(|b| b.deed == Deed::Shot);
+                let Some(p) = c.people.iter().find(|p| i64::from(p.id) == i64::from(of.by)) else { continue };
+                let fires = c.blows.iter().any(|b| b.deed == Deed::Shot && b.by == p.id);
                 let share = b.span.0 + (b.span.1 - b.span.0) * from / b.long;
-                if first.is_none_or(|o| (quiet, share) < (o.0, o.1)) {
-                    first = Some((quiet, share, there));
+                // (somebody can be in several: the one of that kind, and in that place)
+                let other = (of.gun && !fires, dist((p.x, p.y), (of.x, of.y)) > SAME_PLACE);
+                if first.is_none_or(|o| (other, share) < o) {
+                    first = Some((other, share));
                 }
             }
         }
-        first.map(|f| (f.1, f.2))
+        first.map(|f| f.1)
     }
 
     /// Works out the fights that begin. `near`: whether one is in view or soon will be; `spot`: where somebody stands, if they are to be seen at all;

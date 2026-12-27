@@ -93,6 +93,8 @@ const FILMS := {
 	# one tick, seen from where they set out)
 	"67-kept-two-rescues": {of = INDOORS, at = 201, look = "t0", ppm = 30.0, follow = 0, who = 1466, pace = 1, lasts = 26, looks = true, faces = 2},
 	"68-kept-out-of-the-house": {of = INDOORS, at = 159, house_of = 2332, aside = Vector2(-12.0, 5.0), look = "t0", ppm = 15.0, pace = 1, lasts = 40, looks = true, faces = 2},
+	# (on from film 41's moment: shots in several places in one tick; each turns to the one that it goes after)
+	"69-benchmark-which-shot": {of = INDOORS, at = 354, look = "t0", ppm = 30.0, follow = 1, who = 104, pace = 1, lasts = 27, looks = true, faces = 2},
 	# (a camera on their way: a family of four comes by to a fight out of view, once)
 	"66-past-on-their-way": {of = INDOORS, at = 467, spot = Vector2(15166, 22188), look = "t0", ppm = 17.0, pace = 1, lasts = 52, looks = true},
 	# (four run for it past six at the door of the house of 60, in the tick after 236; the same at 4 times)

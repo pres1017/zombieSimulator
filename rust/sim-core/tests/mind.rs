@@ -146,13 +146,57 @@ fn a_shot_turns_those_who_stand_idle_near_it() {
     assert!(stood == 0 && turned >= 20, "{stood} stand through a shot, {turned} turn to it");
     let off = r.startled();
     assert!(off.len() >= others.len() / 2, "{off:?}");
-    let least = off.iter().map(|o| o.1).fold(1.0, f32::min);
-    let most = off.iter().map(|o| o.1).fold(0.0, f32::max);
+    let least = off.iter().map(|o| o.after).fold(1.0, f32::min);
+    let most = off.iter().map(|o| o.after).fold(0.0, f32::max);
     assert!(least >= 0.33 && most < 1.0 && most - least > 0.1, "all at once: {off:?}");
     for (&z, &was) in others.iter().zip(&before).filter(|o| zz.alive.data[*o.0]) {
         let now = far(&r, z, x, y);
-        assert!(if off.iter().any(|o| o.0 as usize == z) { now < was } else { now == was }, "{z}: {was} to {now}");
+        assert!(if off.iter().any(|o| o.z as usize == z) { now < was } else { now == was }, "{z}: {was} to {now}");
     }
+}
+
+/// Two shoot at once, 320 m apart, with undead standing between them: what is told of each of those is the very
+/// noise it goes after, the place and the one who fired, and that is the nearer of the two.
+#[test]
+fn of_two_shots_each_is_told_with_the_one_it_goes_after() {
+    let (mut s, native) = start_with(&AFTERNOON);
+    let (x, y) = field(&s, 400.0);
+    let both = strangers(&s, 0, 2);
+    for (k, &p) in both.iter().enumerate() {
+        let side = if k == 0 { -1.0 } else { 1.0 };
+        plain(&mut s, p);
+        put_out(&mut s, p, x + 160.0 * side, y);
+        let h = &mut s.sim.H;
+        (h.gun.data[p], h.ammo.data[p], h.firearm.data[p], h.nerve.data[p]) = (2, 60, 9.0, 9.0);
+        let z = undead(&mut s, x + 230.0 * side, y);
+        aim(&mut s, z, p);
+    }
+    let between: Vec<usize> = (0..24)
+        .map(|k| {
+            let off = 15.0 + 2.0 * k as f32;
+            let z = undead(&mut s, x + if k % 2 == 0 { off } else { -off }, y + 25.0);
+            s.sim.Z.kind.data[z] = 0;
+            z
+        })
+        .collect();
+    minds(&mut s);
+    let was: Vec<f32> = between.iter().map(|&z| s.sim.Z.x.data[z] - x).collect();
+    let mut r = attached(s, &native);
+    r.encounters_alone().unwrap();
+    let (zz, shot) = (&r.sim().Z, shot_of(&r));
+    let mut told = [0; 2];
+    for h in r.startled().iter().chain(r.turned()) {
+        let z = h.z as usize;
+        assert_eq!((h.x, h.y, h.kind), (zz.lure_x.data[z], zz.lure_y.data[z], zz.lure_k.data[z]), "{h:?}");
+        let Some(k) = between.iter().position(|&b| b == z) else { continue };
+        let side = usize::from(was[k] > 0.0);
+        assert!(h.gun && h.kind == shot, "{h:?}");
+        assert_eq!(h.by, both[side] as i32, "{h:?} stood {} m to the side", was[k]);
+        let (px, py) = (r.sim().H.x.data[both[side]], r.sim().H.y.data[both[side]]);
+        assert!((h.x - px).hypot(h.y - py) < 1.0, "{h:?}, fired at {px}, {py}");
+        told[side] += 1;
+    }
+    assert!(told.iter().all(|&n| n >= 5), "{told:?}");
 }
 
 /// A crowd at the walls of a house: a shot nearby draws some of them off, not all.

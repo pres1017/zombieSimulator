@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use sim_core::history::record::{house, state};
 use sim_core::tick::blows::{Arm, Clash, Part};
+use sim_core::tick::Heard;
 
 use super::chunk::{Key, Lamp, WIDTH};
 use super::clash::{brisk, fastest, Cue, Doing, Fights, Ground, ENDS};
@@ -1325,10 +1326,10 @@ impl Live {
             if !hidden {
                 t1 = t1.max(t0 + track.long() / brisk(b.lasts));
             }
-            if let Some(k) = now.startled.binary_search_by_key(&id, |z| z.0).ok().filter(|_| undead && !new) {
+            if let Some(k) = now.startled.binary_search_by_key(&id, |h| h.z).ok().filter(|_| undead && !new) {
                 // (it hears the shot first, and turns after a moment of its own)
-                let own = now.startled[k].1;
-                let heard = self.fights.noise(from).map_or(0.0, |n| n.0).min(ENDS);
+                let own = now.startled[k].after;
+                let heard = self.fights.noise(&now.startled[k]).unwrap_or(0.0).min(ENDS);
                 let t = b.came + b.lasts * (heard + 0.03 + 0.5 * own * (1.0 - heard));
                 // (and looks there before it sets out: how far it then gets is not up to it)
                 let t = t.max(t0) + HEEDS.0.min(HEEDS.1 * b.lasts);
@@ -1424,7 +1425,9 @@ impl Live {
             if undead {
                 self.heed(m, now, dt);
             }
-            if !shots.is_empty() && looks && !m.heeds && !self.fights.busy((undead, m.id)) {
+            // (one that the engine has go after a noise looks to that, and to no other)
+            let own = undead && self.hears(now, m.id).is_some();
+            if !shots.is_empty() && looks && !m.heeds && !own && !self.fights.busy((undead, m.id)) {
                 hark(m, &shots, carries, dt);
             }
             if trip && m.trip.is_none() {
@@ -1643,14 +1646,13 @@ impl Live {
         self.fights = fights;
     }
 
-    /// When one of the undead at `at` turns to a noise that the engine has it hear, where that comes from, and
-    /// whether it goes there in this tick still.
-    fn hears(&self, now: &Snap, id: u32, at: P) -> Option<(f32, P, bool)> {
-        let of = |all: &[(u32, f32)]| all.binary_search_by_key(&id, |z| z.0).ok().map(|k| all[k].1);
-        let (own, goes) = of(&now.startled).map(|t| (t, true)).or_else(|| of(&now.turned).map(|t| (t, false)))?;
-        let (heard, from) = self.fights.noise(at)?;
-        let heard = heard.min(ENDS);
-        Some((self.beat.came + self.beat.lasts * (heard + 0.03 + 0.5 * own * (1.0 - heard)), from, goes))
+    /// When one of the undead turns to the noise that the engine has it go after, where that was made, and whether
+    /// it goes there in this tick still. That place comes from the engine, whether or not it is in view.
+    fn hears(&self, now: &Snap, id: u32) -> Option<(f32, P, bool)> {
+        let of = |all: &[Heard]| all.binary_search_by_key(&id, |h| h.z).ok().map(|k| all[k]);
+        let (h, goes) = of(&now.startled).map(|h| (h, true)).or_else(|| of(&now.turned).map(|h| (h, false)))?;
+        let heard = self.fights.noise(&h).unwrap_or(0.0).min(ENDS);
+        Some((self.beat.came + self.beat.lasts * (heard + 0.03 + 0.5 * h.after * (1.0 - heard)), (h.x, h.y), goes))
     }
 
     /// One of the undead that the engine has hear a shot turns to where it came from, each after a moment of its
@@ -1660,7 +1662,7 @@ impl Live {
         if m.moving && m.trip.as_ref().is_some_and(|t| !t.stroll) || self.fights.busy((true, m.id)) {
             return;
         }
-        let Some((from, at, goes)) = self.hears(now, m.id, m.at) else { return };
+        let Some((from, at, goes)) = self.hears(now, m.id) else { return };
         let sets_out = m.trip.as_ref().filter(|t| !t.stroll).map(|t| t.t0);
         // (one that has walked already looks there from where it got to, until it sets out in the next tick)
         let until = if goes { sets_out.unwrap_or(from + HEEDS.2) } else { b.came + b.lasts };
@@ -2082,15 +2084,17 @@ impl Live {
         self.hits.iter().map(|h| (h.kind, h.id, h.at))
     }
 
-    /// One of the undead out of doors that has heard a shot in this tick: how far off its eyes are from where that
-    /// was, rad, how long ago it turned (less than 0: it has yet to), and whether it is on its way or in a fight.
-    pub fn alarmed(&self, id: u32) -> Option<(f32, f32, bool)> {
-        let now = self.now.as_ref()?;
+    /// One of the undead out of doors, as it is drawn: where it is, which way it looks, rad, and whether it is on its
+    /// way or in a fight.
+    pub fn stands(&self, id: u32) -> Option<(P, f32, bool)> {
         let m = self.undead.all.iter().find(|m| m.id == id)?;
-        let (from, at, _) = self.hears(now, id, m.at)?;
-        let to = (at.1 - m.at.1).atan2(at.0 - m.at.0);
         let busy = m.moving && m.trip.as_ref().is_some_and(|t| !t.stroll) || self.fights.busy((true, id));
-        Some((turn(m.heading, to).abs(), self.beat.time - from, busy))
+        Some((m.at, m.heading, busy))
+    }
+
+    /// When one of the undead turns to what it heard in this tick, s.
+    pub fn turns_at(&self, id: u32) -> Option<f32> {
+        self.hears(self.now.as_ref()?, id).map(|h| h.0)
     }
 
     /// The person, undead or car drawn nearest to a place, within `reach` m.

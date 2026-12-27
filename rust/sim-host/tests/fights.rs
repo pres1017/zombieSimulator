@@ -5,10 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sim_core::history::record::state;
-use sim_core::tick::blows::{Blow, Came, Clash, Deed, How, Part};
+use sim_core::tick::blows::{Arm, Blow, Came, Clash, Deed, How, Part};
+use sim_core::tick::Heard;
 use sim_host::map::Map;
 use sim_host::proto::clash::{Cue, Doing, Who, ENDS};
-use sim_host::proto::gait::dist;
+use sim_host::proto::gait::{dist, turn};
 use sim_host::proto::indoors::How as Stands;
 use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live, FLOATS};
@@ -916,19 +917,24 @@ fn whoever_hears_a_shot_looks_to_it() {
     let (mut h, map, land) = county(&d, "run");
     let snaps = ticks(&mut h, 40, TICKS + 120);
     // (as it was, as if a wall had stopped it after 2.2 m, at once; and those that had walked already)
-    let (mut looked, mut busy, mut not) = ([0; 4], 0, vec![]);
+    let (mut looked, mut busy, mut unseen, mut not, mut several) = ([0; 4], 0, 0, vec![], 0);
     for w in snaps.windows(2) {
         let at = |s: &Snap, z: u32| (s.undead.x[z as usize], s.undead.y[z as usize]);
         let out = |s: &Snap, z: u32| s.undead.at.get(z as usize) == Some(&-1);
         let (a, b) = (|z| at(&w[0], z), |z| at(&w[1], z));
-        let some = |all: &[(u32, f32)]| {
-            all.iter().map(|z| z.0).filter(|&z| out(&w[0], z) && out(&w[1], z)).take(3).collect::<Vec<_>>()
+        let some = |all: &[Heard]| {
+            all.iter().copied().filter(|h| out(&w[0], h.z) && out(&w[1], h.z)).take(3).collect::<Vec<_>>()
         };
         let whole = |z: u32| dist(a(z), b(z));
         // (a few of each tick, each looked at from close by)
-        let still = some(&w[1].startled).into_iter().map(|z| (z, vec![(0, whole(z)), (1, 2.2), (2, 0.0)]));
-        let walked = some(&w[1].turned).into_iter().map(|z| (z, vec![(3, whole(z))]));
-        for (z, ways) in still.chain(walked) {
+        let still = some(&w[1].startled).into_iter().map(|h| (h, vec![(0, whole(h.z)), (1, 2.2), (2, 0.0)]));
+        let walked = some(&w[1].turned).into_iter().map(|h| (h, vec![(3, whole(h.z))]));
+        for (h, ways) in still.chain(walked) {
+            let z = h.z;
+            // (with a shot from elsewhere in the same tick to take it for)
+            let fired = |c: &&Clash| c.blows.iter().any(|b| b.deed == Deed::Shot);
+            let elsewhere = |c: &Clash| dist((c.people[0].x, c.people[0].y), (h.x, h.y)) > 60.0;
+            several += usize::from(w[1].clashes.iter().filter(fired).any(elsewhere));
             for (k, far) in ways {
                 let mut now = (*w[1]).clone();
                 let (a, b) = (a(z), b(z));
@@ -938,14 +944,21 @@ fn whoever_hears_a_shot_looks_to_it() {
                 let now = Arc::new(now);
                 let mut live = Live::new(map.clone(), land.clone());
                 live.take(w[0].clone());
-                let (mut free, mut faced) = (0, false);
+                let (mut free, mut taken, mut faced) = (0, 0, false);
                 let place = if k == 3 { b } else { a };
                 for n in 0..((LASTS + 1.0) * FPS) as usize {
                     if n == FPS as usize {
                         live.take(now.clone());
                     }
                     live.frame(Eye { lasts: LASTS, ..eye(place.0, place.1, 16.0, n as f32 / FPS) });
-                    let Some((off, ago, busy)) = live.alarmed(z).filter(|_| n > FPS as usize) else { continue };
+                    if n <= FPS as usize {
+                        continue;
+                    }
+                    let Some((at, heading, busy)) = live.stands(z) else { continue };
+                    let ago = n as f32 / FPS - live.turns_at(z).expect("it heard something");
+                    // (which way that is, from what the engine says and not from what the picture makes of it)
+                    let off = turn(heading, (h.y - at.1).atan2(h.x - at.0)).abs();
+                    taken += usize::from(ago >= 0.0 && busy);
                     // (one that is still on its way looks there once it has arrived)
                     if ago >= 0.0 && (ago < HEARS || k == 3) && !busy {
                         free += 1;
@@ -955,18 +968,102 @@ fn whoever_hears_a_shot_looks_to_it() {
                 match (free, faced) {
                     (_, true) => looked[k] += 1,
                     // (half a turn takes it 0.7 s)
-                    (0..16, false) => {
+                    (0..16, false) if taken > 0 => {
                         busy += 1;
                         break;
                     }
+                    (0, false) => unseen += 1,
                     _ => not.push((w[1].tick, z, k, far, free)),
                 }
             }
         }
     }
-    println!("{looked:?} looked to it, {busy} were in a fight or on their way all the time, not: {not:?}");
+    println!("{looked:?} looked to it, {busy} seen in a fight or on their way all the time, {unseen} never seen, {several} with a shot elsewhere, not: {not:?}");
+    assert!(unseen == 0 && several > 10, "{unseen}, {several}");
     assert!(looked.iter().all(|&n| n > 15), "{looked:?}");
     assert!(not.is_empty(), "{not:?}");
+}
+
+/// Two fire at once on either side of one of the undead. It looks to the one that the engine has it go after, not to
+/// the fight that comes first, nor to somebody beside the one who fired; also if that one is far out of view.
+#[test]
+fn of_two_shots_it_looks_to_the_one_it_goes_after() {
+    const LASTS: f32 = 25.0;
+    let d = Dir::new("fights-two-shots");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 20);
+    let (was, now) = (&snaps[snaps.len() - 2], &snaps[snaps.len() - 1]);
+    let out = |z: &usize| was.undead.at[*z] == -1 && now.undead.at[*z] == -1;
+    let own: Vec<usize> = (0..now.undead.at.len()).filter(out).take(3).collect();
+    let [z, za, zb] = own[..] else { panic!("too few of the undead are out: {own:?}") };
+    let at = (now.undead.x[z], now.undead.y[z]);
+    // (the one who fires on this side stands behind somebody who does not, off to the side)
+    let [a0, a1, b0] = [10, 11, 12usize];
+    for (far, side, first) in [30.0, 250.0]
+        .into_iter()
+        .flat_map(|f| [1.0, -1.0].into_iter().flat_map(move |s| [true, false].map(|o| (f, s, o))))
+    {
+        let there = |dx: f32, dy: f32| (at.0 + side * dx, at.1 + dy);
+        let people = [(a0, there(0.8 * far, 0.6 * far)), (a1, there(far, 0.0)), (b0, there(-far, 0.0))];
+        let dead = [(z, at), (za, there(far + 25.0, 0.0)), (zb, there(-far - 25.0, 0.0))];
+        let placed = |s: &Snap| {
+            let mut s = s.clone();
+            for (p, q) in people {
+                (s.people.x[p], s.people.y[p], s.people.at[p], s.people.s[p]) = (q.0, q.1, -1, 0);
+            }
+            for (z, q) in dead {
+                (s.undead.x[z], s.undead.y[z], s.undead.s[z], s.undead.act[z]) = (q.0, q.1, 0, 0);
+                s.fell[z] = i32::MIN;
+            }
+            s
+        };
+        let part = |all: &[(usize, (f32, f32))]| {
+            all.iter().map(|o| Part { id: o.0 as u32, x: o.1 .0, y: o.1 .1 }).collect::<Vec<_>>()
+        };
+        let fight = |who: &[(usize, (f32, f32))], by: usize, of: (usize, (f32, f32))| {
+            let shot = Blow {
+                round: 0,
+                deed: Deed::Shot,
+                came: Came::Nothing,
+                arm: Arm::Handgun,
+                by: by as u32,
+                at: of.0 as u32,
+                of: u32::MAX,
+            };
+            Clash {
+                how: How::Approach,
+                b: -1,
+                floor: 0,
+                people: part(who),
+                undead: part(&[of]),
+                blows: vec![shot],
+                more: 0,
+            }
+        };
+        let (a, b) = (fight(&people[..2], a1, dead[1]), fight(&people[2..], b0, dead[2]));
+        let mut now = placed(now);
+        now.clashes = Arc::new(if first { vec![a, b] } else { vec![b, a] });
+        let q = people[1].1;
+        now.startled = vec![Heard { z: z as u32, after: 0.4, x: q.0, y: q.1, kind: 0, gun: true, by: a1 as i32 }];
+        now.turned.clear();
+        let mut live = Live::new(map.clone(), land.clone());
+        live.take(Arc::new(placed(was)));
+        let now = Arc::new(now);
+        let (mut seen, mut faced) = (0, 0);
+        for n in 0..((LASTS + 1.0) * FPS) as usize {
+            if n == FPS as usize {
+                live.take(now.clone());
+            }
+            live.frame(Eye { lasts: LASTS, ..eye(at.0, at.1, 16.0, n as f32 / FPS) });
+            let Some((p, heading, busy)) = live.stands(z as u32).filter(|_| n > FPS as usize) else { continue };
+            let ago = n as f32 / FPS - live.turns_at(z as u32).unwrap();
+            if (1.0..2.4).contains(&ago) && !busy {
+                seen += 1;
+                faced += usize::from(turn(heading, (q.1 - p.1).atan2(q.0 - p.0)).abs() < 0.2);
+            }
+        }
+        assert!(seen > 10 && faced == seen, "{far} m, side {side}, first {first}: {faced} of {seen}");
+    }
 }
 
 /// A household that runs for it leaves the house one after the other, and nobody is at full speed at once.

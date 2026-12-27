@@ -1085,6 +1085,46 @@ fn leaving_the_island_takes_a_boat() {
     resumes_exactly(&s1, &native, 1);
 }
 
+/// After the all-clear those on the island are fetched, one after the other, from a dock without a boat and with
+/// none at the marina either: no boat comes of it. One that lies there is taken as ever. A save made on the way
+/// goes on the same.
+#[test]
+fn being_fetched_off_the_island_makes_no_boats() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let (isl, mar) = (poi(&snap, "island_cabin") as usize, poi(&snap, "marina") as usize);
+    let who = at_home_adults(&snap, 4000);
+    let dest = snap.sim.H.b.data[who[700]];
+    let all = |s: &Snapshot| s.sim.world.b.boats.data.iter().map(|&n| i64::from(n)).sum::<i64>();
+    for (island, marina) in [(0, 0), (0, 2), (1, 0)] {
+        let mut s = snap.clone();
+        s.sim.recovery.on_tick = s.sim.tick;
+        s.sim.world.b.boats.data[isl] = island;
+        s.sim.world.b.boats.data[mar] = marina;
+        let had = all(&s);
+        let mut r = attached(s, &native);
+        for (k, &p) in who[50..54].iter().enumerate() {
+            let mut s = r.snapshot().clone();
+            send(&mut s, p, dest);
+            s.sim.H.x.data[p] = s.sim.world.b.x.data[isl] + 5.0;
+            s.sim.H.y.data[p] = s.sim.world.b.y.data[isl];
+            let mut on = attached(s, &native);
+            let ev = run_checked(&mut on, 1);
+            let took =
+                |e: &&serde_json::Value| e["a"].as_i64() == Some(p as i64) && e["frm"].as_i64() == Some(isl as i64);
+            assert!(events(&ev, "boat").iter().any(|e| took(&e)), "{p} is not fetched");
+            assert!(on.sim().H.boat.data[p], "{p} is not on the water");
+            let now = &on.sim().world.b.boats.data;
+            let first = i8::from(island > 0);
+            assert_eq!((now[isl], now[mar]), (0, marina + first), "after {} with {island} and {marina}", k + 1);
+            assert_eq!(all(on.snapshot()), had, "boats after {} have left", k + 1);
+            // (in the middle of the crossing)
+            resumes_exactly(on.snapshot(), &native, 0);
+            resumes_exactly(on.snapshot(), &native, 2);
+            r = on;
+        }
+    }
+}
+
 /// Somebody who comes looking for a child and doesn't find them there waits a while before they
 /// try the next place, longer the longer they have looked: no going back and forth between home
 /// and school every five minutes.

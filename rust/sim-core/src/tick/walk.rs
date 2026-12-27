@@ -720,10 +720,11 @@ fn take_boat(r: &mut Run, w: &mut World, p: usize, t: &mut Tally) -> bool {
         return false;
     }
     let s = &mut r.snap.sim;
-    let b = &mut s.world.b.boats.data[src as usize];
-    *b = (*b - 1).max(0);
-    if dst >= 0 {
-        s.world.b.boats.data[dst as usize] += 1;
+    // (whoever comes over leaves with the boat they came in: none is made, and none is gone from a dock)
+    let boats = &mut s.world.b.boats.data;
+    if boats[src as usize] > 0 && dst >= 0 {
+        boats[src as usize] -= 1;
+        boats[dst as usize] += 1;
     }
     s.H.boat.data[p] = true;
     for f in 0..s.H.n as usize {

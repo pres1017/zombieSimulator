@@ -39,6 +39,7 @@ mod perceive;
 mod raids;
 pub mod recovery;
 mod refuge;
+pub use mind::Heard;
 pub use refuge::NameCost;
 pub mod rooms;
 pub mod routine;
@@ -171,9 +172,9 @@ pub struct Run {
     /// the undead that walked in this tick's undead stage, and those that turned to its shots, with
     /// the share of the tick gone by when they set off; not state
     pub(crate) moved: crate::tick::hash::HashSet<usize>,
-    pub(crate) startled: Vec<(u32, f32)>,
+    pub(crate) startled: Vec<mind::Heard>,
     /// those that turned to them as well, but had done their walking for the tick, likewise
-    pub(crate) turned: Vec<(u32, f32)>,
+    pub(crate) turned: Vec<mind::Heard>,
     /// the undead that have fought in this tick: with how many, one after the other, and whom they last
     /// got hold of; not state
     pub(crate) fought: HashMap<usize, (u8, Option<usize>)>,
@@ -328,14 +329,14 @@ impl Run {
         &self.snap.sim
     }
 
-    /// The undead that stood still when a noise of the last tick's fights turned them within the tick, and
-    /// the share of it at which each set off.
-    pub fn startled(&self) -> &[(u32, f32)] {
+    /// The undead that stood still when a noise of the last tick's fights turned them within the tick:
+    /// which noise that was, and the share of the tick at which each set off.
+    pub fn startled(&self) -> &[mind::Heard] {
         &self.startled
     }
 
     /// The other undead that such a noise turned: they walked in that tick, and go after it in the next one.
-    pub fn turned(&self) -> &[(u32, f32)] {
+    pub fn turned(&self) -> &[mind::Heard] {
         &self.turned
     }
 

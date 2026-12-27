@@ -22,7 +22,7 @@ Two things changed on the way. **Matching Python was given up on 18 December** i
 | | |
 |---|---|
 | Code | about 116,000 lines of Rust, of which 22,500 are tests, and 5,700 of Godot script |
-| Tests | 535 in Rust, 15 files of checks from Python, the app's own checks on desktop and on an Android emulator |
+| Tests | 538 in Rust, 15 files of checks from Python, the app's own checks on desktop and on an Android emulator |
 | East Navarro (8,922 people) | 12 to 16 ms for five minutes of the county's life, 90 MiB |
 | All of Navarro (57,200) | about 100 ms on a quiet first day and up to 250 ms at the worst measured before 3G, 300 to 350 MiB |
 | On the Pixel 7a | 60 frames a second, 597 MiB in East Navarro and 941 in all of Navarro. Last measured with version 0.3.96, before fights and 3G |
@@ -44,7 +44,7 @@ Found by going through the open points of all the reports, and by counting, in t
 | When a group left the county together, each of them took over as leader from the one before, all within the tick | Whoever stays leads those who stay. If all go, nothing is said |
 | Families set out at night on foot, with children, over many kilometers | Farther than 1 km they wait for the morning |
 | People looking for a child or a husband walked back and forth between two places every few minutes | If nobody is there they wait, an hour at first and up to twelve, and a place that turned them away counts for less |
-| On an island without a boat people tried the dock every five minutes, and stayed there after the all-clear | They think again after six hours, and somebody comes for them once it is over |
+| On an island without a boat people tried the dock every five minutes, and stayed there after the all-clear | They think again after six hours, and somebody comes for them once it is over, with a boat of their own |
 | A family could be told that their own home was full of strangers | Their own home always has room for them |
 | A camera on the way to a fight that is out of view saw whoever ran there run by again, up to three times in five minutes and at up to 65 m/s: they were forgotten on arrival and begun anew | They come by once. Whoever comes into view halfway is where they would be had one watched all along |
 | In an open house somebody could go to a window through an inner wall, when no way led there | They stay where they are, and take a window that they can get to |

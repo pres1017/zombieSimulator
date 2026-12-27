@@ -280,6 +280,22 @@ pub(super) fn fled(r: &Run, z: usize) -> Option<usize> {
     (seen >= 0 && s.tick as i32 - seen <= 2 && out && near && in_view(r, z, p)).then_some(p)
 }
 
+/// What one of the undead made of a noise of the tick, for whoever draws it: the one noise it goes after, of all
+/// that it heard. Not state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Heard {
+    pub z: u32,
+    /// The share of the tick gone by when it sets off.
+    pub after: f32,
+    /// Where that noise was made, and what it is (a number of `SND`).
+    pub x: f32,
+    pub y: f32,
+    pub kind: i16,
+    pub gun: bool,
+    /// Who made it, or -1.
+    pub by: i32,
+}
+
 /// The noises of the tick's fights, for the undead near them: those that turn do so now, and have what is
 /// left of the tick to get there. Only looks around where something was heard.
 pub(super) fn startle(r: &mut Run, g: &mut Generator, c: &ZCfg) -> Result<()> {
@@ -290,24 +306,24 @@ pub(super) fn startle(r: &mut Run, g: &mut Generator, c: &ZCfg) -> Result<()> {
     }
     let (tick, sharp) = (r.snap.sim.tick, sudden(r));
     // (one from each place is enough)
-    let mut all: Vec<(Noise, f64)> = vec![];
+    let mut all: Vec<(Noise, f64, i64)> = vec![];
     let now: Vec<_> = r.snap.sim.noises.iter().rev().take_while(|n| n.0 == tick).copied().collect();
-    for &(_, x, y, kind, _, b) in now.iter().rev().filter(|n| sharp.contains(&(n.3 as i16))) {
+    for &(_, x, y, kind, by, b) in now.iter().rev().filter(|n| sharp.contains(&(n.3 as i16))) {
         let near = |n: &Noise| i64::from(n.kind) == kind && (f64::from(n.x) - x).hypot(f64::from(n.y) - y) < 10.0;
-        if all.iter().any(|(n, _)| near(n)) {
+        if all.iter().any(|(n, ..)| near(n)) {
             continue;
         }
         let name = r.snap.sim.SND.0.iter().find(|(_, v)| *v == kind).map(|(n, _)| n.clone()).unwrap_or_default();
         let (reach, loud) = r.cfg.pair(&format!("sound.{name}"))?;
-        all.push((Noise { loud: loud as f32, x: x as f32, y: y as f32, b: b as i32, kind: kind as i16 }, reach));
+        all.push((Noise { loud: loud as f32, x: x as f32, y: y as f32, b: b as i32, kind: kind as i16 }, reach, by));
     }
     if all.is_empty() {
         return Ok(());
     }
     let falloff = r.snap.sim.sound.falloff;
-    let mut best: std::collections::BTreeMap<usize, (f32, Noise)> = std::collections::BTreeMap::new();
+    let mut best: std::collections::BTreeMap<usize, (f32, Noise, i64)> = std::collections::BTreeMap::new();
     let index = ZIndex::new(r);
-    for (n, reach) in &all {
+    for (n, reach, by) in &all {
         for z in index.within(r, f64::from(n.x), f64::from(n.y), reach.min(AT_ONCE)) {
             let zz = &r.snap.sim.Z;
             let far = (n.x - zz.x.data[z]).hypot(n.y - zz.y.data[z]);
@@ -315,25 +331,28 @@ pub(super) fn startle(r: &mut Run, g: &mut Generator, c: &ZCfg) -> Result<()> {
             let most = if zz.kind.data[z] == undead::LURKER { 4.0 } else { 1.0 } * c.hear as f32;
             let p = pull(loud, far);
             if loud > most && best.get(&z).is_none_or(|b| p > b.0) {
-                best.insert(z, (p, Noise { loud, ..*n }));
+                best.insert(z, (p, Noise { loud, ..*n }, *by));
             }
         }
     }
     let (start, dt) = (now_s(r), r.snap.sim.dt_s);
     let mut set_off = vec![];
-    for (z, (_, n)) in best {
+    let shot = emit::snd(r, "gunshot");
+    for (z, (_, n, by)) in best {
         let still = !r.moved.contains(&z);
         if !heeds(r, g, &sharp, z, &n) {
             continue;
         }
         go_to(r, g, &sharp, z, &n, start + FALLS_AT)?;
         // (one that was on its way already turns as it hears it)
-        let at = (z as u32, ((off(r, z).max(start + FALLS_AT) - start) / dt).min(1.0) as f32);
+        let after = ((off(r, z).max(start + FALLS_AT) - start) / dt).min(1.0) as f32;
+        let gun = i64::from(n.kind) == shot;
+        let heard = Heard { z: z as u32, after, x: n.x, y: n.y, kind: n.kind, gun, by: by as i32 };
         if still && off(r, z) < start + dt {
             set_off.push(z);
-            r.startled.push(at);
+            r.startled.push(heard);
         } else {
-            r.turned.push(at);
+            r.turned.push(heard);
         }
     }
     undead::walk_on(r, c, g, &set_off, start + FALLS_AT)

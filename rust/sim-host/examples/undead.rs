@@ -123,9 +123,9 @@ fn fights(r: &mut Run, radius: f32, named: &[usize], later: &mut Vec<Later>) {
             continue;
         }
         let turned = now.lure_k.data[z] == gun as i16 && now.lure_t.data[z] == tick as i32 && now.state.data[z] == 1;
-        let said = match r.startled().iter().find(|o| o.0 as usize == z) {
+        let said = match r.startled().iter().find(|o| o.z as usize == z) {
             _ if !now.alive.data[z] => "is put down".into(),
-            Some(o) => format!("turns to it and sets off {:.0} s into the tick", o.1 * 300.0),
+            Some(o) => format!("turns to it and sets off {:.0} s into the tick", o.after * 300.0),
             None if turned => {
                 let at = f64::from(s.sim.z_off.as_ref().unwrap().data[z]) - tick as f64 * s.sim.dt_s;
                 later.push((z, tick, at));
