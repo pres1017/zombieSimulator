@@ -2,7 +2,7 @@
 # to be downloaded by itself, and one archive with all of them and their manifest. Not part of the
 # checks. It runs when asked for: by hand on the Actions page (once this file is on the default
 # branch), or by a push that changes godot/proto/films-wanted.txt (all of them, or
-# those its last line names: "only 14 17").
+# those its last line names: "only 14 17"). They are kept for 14 days.
 name: films
 on:
   workflow_dispatch:
@@ -38,7 +38,7 @@ jobs:
         env: {FILM_COMMIT: "${{ github.sha }}"}
       # (by itself and not zipped: it plays in the browser)
       - uses: actions/upload-artifact@v7
-        with: {path: "films/${{ matrix.name }}.mp4", archive: false}
+        with: {path: "films/${{ matrix.name }}.mp4", archive: false, retention-days: 14}
       - uses: actions/upload-artifact@v4
         with: {name: "part-${{ matrix.name }}", path: films, retention-days: 1}
 
@@ -54,4 +54,4 @@ jobs:
           jq -s '{films: .}' [0-9]*.json > manifest.json
           jq -r '.films[] | "- \(.file): \(.seconds) s, ticks \(.first_tick) to \(.last_tick), \(.playback)"' manifest.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        with: {name: films-all, path: films}
+        with: {name: films-all, path: films, retention-days: 14}

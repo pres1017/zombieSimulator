@@ -23,12 +23,12 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri
       - run: godot/tools/shoot.sh --tour="$PWD/tour"
       - uses: actions/upload-artifact@v4
-        with: {name: zomsim-linux, path: godot/build/linux}
+        with: {name: zomsim-linux, path: godot/build/linux, retention-days: 14}
       - uses: actions/upload-artifact@v4
-        with: {name: tour, path: tour}
+        with: {name: tour, path: tour, retention-days: 14}
       - run: godot/proto/tools/shoot.sh "$PWD/look"
       - uses: actions/upload-artifact@v4
-        with: {name: look, path: look}
+        with: {name: look, path: look, retention-days: 14}
 
   # (both once for a commit, on its pull request; a push makes the APK to install)
   emulator:
@@ -45,7 +45,7 @@ jobs:
       - run: godot/tools/emulator.sh godot/build/android/zomsim-emulator.apk emulator
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: emulator, path: emulator}
+        with: {name: emulator, path: emulator, retention-days: 14}
 
   # The phone's own APKs, for arm64 alone, which this emulator translates: slow, but the graphics are Android's
   phone:
@@ -62,7 +62,7 @@ jobs:
       - run: APP=com.zomsim.look godot/tools/emulator.sh phone/zomsim-look.apk emulator/look
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: phone, path: emulator}
+        with: {name: phone, path: emulator, retention-days: 14}
 
   android:
     runs-on: ubuntu-latest
@@ -87,9 +87,9 @@ jobs:
         with: {name: look-apk-for-checks, path: godot/build/android/zomsim-look.apk, retention-days: 1}
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
-        with: {path: "godot/build/android/zomsim-look-0.*.apk", archive: false}
+        with: {path: "godot/build/android/zomsim-look-0.*.apk", archive: false, retention-days: 14}
       # The one to install: not zipped, so a phone can open what it downloads. From pushes only: a
       # pull request's run may not have the same key.
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
-        with: {path: "godot/build/android/zomsim-0.*.apk", archive: false}
+        with: {path: "godot/build/android/zomsim-0.*.apk", archive: false, retention-days: 14}
