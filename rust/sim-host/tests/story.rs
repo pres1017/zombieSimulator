@@ -56,7 +56,11 @@ fn some(v: &View, n: usize) -> Vec<i64> {
 }
 
 fn words(b: &Beat) -> String {
-    format!("{} {} {}", b.head, b.why.join(" "), b.know)
+    let said = format!("{} {} {}", b.head, b.why.join(" "), b.know);
+    for wrong in ["They leaves", "They goes", "They runs", "They sets"] {
+        assert!(!said.contains(wrong), "{said}");
+    }
+    said
 }
 
 #[test]
@@ -211,10 +215,17 @@ fn lines_are_whole(v: &View, who: &[i64]) {
             let l = story::lines(*v, &of, false).unwrap();
             let ids: BTreeSet<i64> = l["lanes"].as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).collect();
             let mut last = 0;
+            let mut shown: Vec<Vec<i64>> = vec![];
             for r in l["rows"].as_array().unwrap() {
                 let t = r["tick"].as_i64().unwrap();
                 assert!(t >= last && t <= v.tick());
                 last = t;
+                // (nobody is found again whom the page never showed apart)
+                if r["head"].as_str().unwrap().contains(" again") {
+                    let a = r["who"][0].as_i64().unwrap();
+                    let b = r["by"].as_i64().unwrap();
+                    assert!(!shown.iter().any(|s| s.contains(&a) && s.contains(&b)), "{shown:?} {r}");
+                }
                 // each has one place at most, and the living are never in the same as those up again
                 let sides: Vec<Vec<i64>> = serde_json::from_value(r["sides"].clone()).unwrap();
                 let up: Vec<i64> = serde_json::from_value(r["up"].clone()).unwrap();
@@ -229,6 +240,7 @@ fn lines_are_whole(v: &View, who: &[i64]) {
                 }
                 let of: Vec<i64> = serde_json::from_value(r["who"].clone()).unwrap();
                 assert!(of.iter().all(|q| ids.contains(q)), "{r}");
+                shown = sides;
             }
         }
     }

@@ -840,6 +840,48 @@ impl<'a> Teller<'a> {
         Ok(())
     }
 
+    /// Did they part in tick `t` by no routine, when one of them knew what was outside?
+    fn lost(&self, who: &[i64], t: i64) -> Result<bool> {
+        let mut knew = false;
+        for &m in who {
+            if self.v.path(m, (t - 1).max(0))?.iter().any(|s| s.from == t && s.routine) {
+                return Ok(false);
+            }
+            knew |= self.v.aware_since(m)?.is_some_and(|a| a <= t);
+        }
+        Ok(knew)
+    }
+
+    /// "John and Anna go to work, William to school": who of them went where in tick `t`.
+    fn off(&self, who: &[i64], t: i64) -> Result<String> {
+        let mut all: Vec<(&str, Vec<i64>)> = vec![];
+        for &m in who {
+            let path = self.v.path(m, (t - 1).max(0))?;
+            let is = self.v.then(t + 1).standing(m)?.map(|s| s.place);
+            if path.first().map(|s| s.place) == is {
+                continue; // (they stayed where they were)
+            }
+            let i = m as usize;
+            let to =
+                match path.iter().skip(1).find_map(|s| if let Place::Building(b) = s.place { Some(b) } else { None }) {
+                    Some(b) if b == i64::from(self.f.home[i]) => "home",
+                    Some(b) if b == i64::from(self.f.work[i]) && self.f.job[i] == 2 => "to school",
+                    Some(b) if b == i64::from(self.f.work[i]) => "to work",
+                    _ => "out",
+                };
+            match all.iter_mut().find(|x| x.0 == to) {
+                Some(x) => x.1.push(m),
+                None => all.push((to, vec![m])),
+            }
+        }
+        let each = all.iter().enumerate().map(|(k, (to, of))| match (k, of.len()) {
+            (0, 1) => format!("{} goes {to}", self.names(of)),
+            (0, _) => format!("{} go {to}", self.names(of)),
+            _ => format!("{} {to}", self.names(of)),
+        });
+        Ok(each.collect::<Vec<_>>().join(", "))
+    }
+
     /// The rounds of ordinary days: a day at work or at school is one beat.
     fn rounds(&self, all: &mut Vec<Beat>) -> Result<()> {
         let p = self.p;
@@ -1004,11 +1046,7 @@ impl<'a> Teller<'a> {
         head.strip_prefix(&names).or_else(|| head.strip_prefix("The whole family").filter(|_| who.len() > 1)).map_or(
             head.into(),
             |rest| {
-                let rest = if who.len() > 1 {
-                    rest.replacen(" goes ", " go ", 1).replacen(" sets ", " set ", 1).replacen(" runs ", " run ", 1)
-                } else {
-                    rest.into()
-                };
+                let rest = if who.len() > 1 { of_many(rest) } else { rest.into() };
                 format!("{word}{rest}")
             },
         )
@@ -1497,6 +1535,13 @@ fn outdoors(f: &Facts, x: f64, y: f64) -> String {
     } else {
         format!("outdoors in {near}")
     }
+}
+
+/// What is said of "the whole family", said of several.
+fn of_many(head: &str) -> String {
+    [(" goes ", " go "), (" sets ", " set "), (" runs", " run"), (" leaves ", " leave ")]
+        .iter()
+        .fold(head.into(), |h: String, (one, all)| h.replacen(one, all, 1))
 }
 
 /// Is it noted that they moved then?
@@ -2079,7 +2124,7 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
     }
     Ok(json!({"kind": "lines", "what": what, "id": at, "title": title,
               "sub": if family { f.building(f.home[at as usize].into()) } else { String::new() },
-              "state": still(who.len(), living.len(), gone, &sides), "lanes": lanes, "more": more, "rows": out,
+              "state": still(who.len(), living.len(), gone, if family && calm(&v, &who, v.tick())? { &[] } else { &sides }), "lanes": lanes, "more": more, "rows": out,
               "tick": v.tick(), "clock": clock(f, v.tick())}))
 }
 
@@ -2104,10 +2149,20 @@ fn still(all: usize, alive: usize, gone: usize, sides: &[(i64, Vec<Vec<i64>>)]) 
         _ if gone == alive && all > 1 => ", out of the county",
         _ if gone > 0 => ", some of them out of the county",
         _ if alive > 1 && apart => ", not all together",
-        _ if alive > 1 => ", together",
+        _ if alive > 1 && !sides.is_empty() => ", together",
         _ => "",
     };
     format!("{who}{how}")
+}
+
+/// Does none of them know yet, at `t`, that anything is wrong?
+fn calm(v: &View, who: &[i64], t: i64) -> Result<bool> {
+    for &m in who {
+        if v.aware_since(m)?.is_some_and(|a| a <= t) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// What parted them and brought them together, read off who was with whom.
@@ -2170,13 +2225,8 @@ fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, r
             let (head, note, mut rests) = match told {
                 Some(b) => {
                     let head = b.head.replacen("The whole family", &t.names(first), 1);
-                    let head = if first.len() > 1 && b.head.starts_with("The whole family") {
-                        head.replacen(" goes ", " go ", 1)
-                            .replacen(" runs", " run", 1)
-                            .replacen(" leaves ", " leave ", 1)
-                    } else {
-                        head
-                    };
+                    let head =
+                        if first.len() > 1 && b.head.starts_with("The whole family") { of_many(&head) } else { head };
                     let one = if rest.concat().len() == 1 { "is" } else { "are" };
                     (
                         head,
@@ -2184,11 +2234,23 @@ fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, r
                         b.rests,
                     )
                 }
+                None if family && t.lost(&parts.concat(), at)? => {
+                    let of: Vec<i64> = who.iter().copied().filter(|m| parts.iter().any(|p| p.contains(m))).collect();
+                    let place = v.then(at + 1).standing(first[0])?.map(|s| upper(t.place(s.place)));
+                    (format!("{} get separated", t.names(&of)), place.unwrap_or_default(), vec![])
+                }
                 None if family => {
-                    // (an ordinary day)
+                    // (an ordinary day: shown until they know that there are no more of them)
                     let left = rest.concat();
                     usually.extend(first.iter().flat_map(|&a| left.iter().map(move |&b| pair(a, b))));
-                    continue;
+                    if !calm(v, &parts.concat(), at)? {
+                        continue;
+                    }
+                    let head = t.off(&parts.concat(), at)?;
+                    if head.is_empty() {
+                        continue;
+                    }
+                    (head, String::new(), vec![])
                 }
                 None => (format!("{} {does} {left}", t.names(first)), String::new(), vec![]),
             };
@@ -2216,13 +2278,14 @@ fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, r
             let known = first.iter().any(|&a| rest.iter().any(|&b| met.contains(&pair(a, b))));
             let place = v.then(at + 1).standing(first[0])?.filter(|s| s.alive).map(|s| s.place);
             let is = if first.len() == 1 { "is" } else { "are" };
+            let easy = family && calm(v, g, at)?;
             let home = first.iter().all(|&m| {
                 place == Some(Place::Building(t.f.home[m as usize].into()))
-                    && rest.iter().all(|&b| usually.contains(&pair(m, b)))
+                    && (easy || rest.iter().all(|&b| usually.contains(&pair(m, b))))
             });
             usually.retain(|x| !first.iter().any(|&a| rest.iter().any(|&b| *x == pair(a, b))));
             let head = match (dead, known) {
-                (false, true) if home => {
+                (false, _) if home && (known || easy) => {
                     format!("{} {} home", t.names(first), if first.len() == 1 { "comes" } else { "come" })
                 }
                 (true, _) => format!("What had been {} {is} among the undead with {}", t.names(first), t.names(&rest)),
@@ -2239,7 +2302,7 @@ fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, r
                     met.insert(pair(a, b));
                 })
             });
-            if usual && family {
+            if usual && family && !easy {
                 continue;
             }
             let rests = first.iter().chain(&rest).map(|&m| Rest::Move(m, at)).filter(|r| t.moved(r)).collect();
@@ -2256,7 +2319,6 @@ fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, r
             });
         }
     }
-    let _ = who;
     Ok(())
 }
 
