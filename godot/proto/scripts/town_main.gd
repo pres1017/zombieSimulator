@@ -7,6 +7,8 @@ extends Main
 const PACES: Array = [[1.0 / 75.0, "4\u00d7"], [0.04, "12\u00d7"], [0.2, "1 min/s"], [1.0, "5 min/s"], [6.0, "30 min/s"], [0.0, "Fastest"]]
 
 
+## So many ticks gone by in seconds are worth a word on what happened in them.
+const MISSED := 72
 ## A building opens from so many pixels to the meter on.
 const OPEN_FROM := 7.0
 const SIZES: Array[String] = ["large", "medium", "small"]
@@ -25,6 +27,10 @@ var _next := 0.0
 var _settling := 0.0
 ## The camera that finds its own way, when asked for.
 var director := Director.new()
+## Whom and what one keeps an eye on.
+var watching := Watching.new()
+## Since when it goes on by hours, or -1.
+var _hours_from := -1
 
 
 func _ready() -> void:
@@ -35,6 +41,10 @@ func _ready() -> void:
 	director.main = self
 	add_child(director)
 	answered.connect(director.take)
+	watching.main = self
+	add_child(watching)
+	answered.connect(watching.take)
+	watching.alert.connect(func(a: Dictionary) -> void: (hud as TownHud).alarm(a))
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--scene=") or a.begins_with("--film=") or a.begins_with("--pan=") or a.begins_with("--rooms="):
 			_tool = load("res://proto/scripts/tools/%s.gd" % a.trim_prefix("--").get_slice("=", 0)).new()
@@ -126,6 +136,21 @@ func make_menu() -> Menu:
 
 func make_hud() -> Hud:
 	var h := TownHud.new(sim)
+	watching.open(run_dir, int(status.get("tick", 0)))
+	h.watching_ = watching
+	(h.card as TownCard).marked = watching.has
+	(h.card as TownCard).mark_wanted.connect(func(k: int, i: int, name_: String) -> void:
+		if not watching.turn(k, i, name_):
+			h.notice("%d are marked already: take a mark from one of them first." % Watching.MOST))
+	h.steps.shows.connect(func(at: Vector2) -> void:
+		# (kept to, for how much of the picture is covered changes with what is said)
+		rig.follow = func() -> Vector2: return at
+		rig.go(at, clampf(rig.ppm(), 9.0, 16.0)))
+	h.steps.closed.connect(func() -> void:
+		rig.follow = Callable()
+		h.stepping(false)
+		_stale = true)
+	h.steps_wanted.connect(step_through)
 	h.floor_wanted.connect(func(by: int) -> void:
 		var t := world as Town
 		if hud.card.kind == 3 or not _staged.is_empty():
@@ -186,6 +211,20 @@ func watch_from(p: int) -> void:
 	director.start(p)
 
 
+## Goes through what has been, one thing after another; the run stands still meanwhile.
+func step_through(all: Array, at: int, person: int) -> void:
+	stop_watching()
+	set_playing(false)
+	for k in 3: # (a page, the sheet)
+		hud.back()
+	hud.card.close_card()
+	rig.follow = Callable()
+	var h := hud as TownHud
+	h.steps.rig = rig as TownRig
+	h.stepping(true)
+	h.steps.open(all, at, person)
+
+
 ## And is the player's again, where it is.
 func stop_watching() -> void:
 	if not director.on:
@@ -204,11 +243,24 @@ func pace(k: int) -> void:
 	set_speed(k)
 
 
+## After hours have gone by in seconds one may want to know what happened in them.
+func _by_hours(on: bool) -> void:
+	if on == (_hours_from >= 0):
+		return
+	var from := _hours_from
+	_hours_from = seen_tick() if on else -1
+	if not on and seen_tick() - from >= MISSED:
+		var hours := (seen_tick() - from) / 12
+		(hud as TownHud).alarm({"head": "%d hours went by" % hours if hours < 48 else "%d days went by" % (hours / 24), "text": "See what happened meanwhile", "kind": -1, "id": from, "why": "hours"})
+
+
 ## A tick is five minutes and at the slowest takes most of a minute to be shown. So to pause is to
 ## stand still in the middle of one, and to go on, at whatever pace, goes on from there.
 func set_playing(on: bool) -> void:
 	if on:
 		end_scene()
+		(hud as TownHud).steps.close()
+	_by_hours(on and speed >= PACES.size() - 2 and not director.on)
 	var pace: float = speeds[speed][0]
 	playing = on
 	sim.pause()
@@ -355,11 +407,16 @@ func _act(delta: float) -> void:
 
 func leave() -> void:
 	director.stop()
+	watching.store()
+	watching.close()
+	_hours_from = -1
 	_staged = {}
 	super()
 
 
 func to_menu() -> void:
+	watching.store()
+	(hud as TownHud).steps.close()
 	stop_watching()
 	end_scene()
 	super()
@@ -376,6 +433,12 @@ func on_floor() -> int:
 
 func _tell() -> void:
 	super()
+	# (whoever is on the sheet is looked at)
+	var w := (hud.card as TownCard).whose()
+	if hud.card.visible and w.y >= 0 and w.x >= 0:
+		watching.looks_at(w.x, w.y)
+	elif director.on:
+		watching.looks_at(0, director.who)
 	(hud as TownHud).page.keep_up(seen_tick())
 
 

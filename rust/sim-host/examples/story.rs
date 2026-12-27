@@ -1,4 +1,4 @@
-//! Tells the story of someone in a kept run: `story DIR ID [TICK] [story|family|company|these|circle|trace|horde|bonds|watch [FROM]] [ID..]`.
+//! Tells the story of someone in a kept run: `story DIR ID [TICK] [story|family|company|these|circle|trace|horde|bonds|watch [FROM]|since [FROM]] [ID..]`.
 
 use sim_core::save::Store;
 use sim_host::story;
@@ -72,6 +72,18 @@ fn main() {
                 }
             }
             println!("{:.1} ms at the longest, {:.1} ms in the mean", most, all / (v.tick() - from).max(1) as f64);
+        }
+        // (what happened to them and to the county from FROM on)
+        Some("since") => {
+            let from: i64 = a.get(4).and_then(|t| t.parse().ok()).unwrap_or(0);
+            let of = [story::Kept::Person(id), story::Kept::Building(v.facts().home[id as usize].into())];
+            let began = std::time::Instant::now();
+            let s = story::since(v, &of, from, true, false).unwrap();
+            println!("{:.1} ms", began.elapsed().as_secs_f64() * 1e3);
+            let began = std::time::Instant::now();
+            story::since(v, &of[..1], v.tick() - 1, false, false).unwrap();
+            println!("{:.1} ms for the last tick of one", began.elapsed().as_secs_f64() * 1e3);
+            println!("{s:#}");
         }
         Some("circle") => {
             let c = story::circle(v, id, false).unwrap();

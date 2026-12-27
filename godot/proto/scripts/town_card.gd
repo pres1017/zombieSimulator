@@ -13,6 +13,10 @@ signal page_wanted(what: String)
 signal spot_wanted(at: Vector2)
 ## The room it takes has changed.
 signal grew
+## They are to be marked, or no longer (Watching): as SimHost.at numbers them.
+signal mark_wanted(kind: int, id: int, name_: String)
+## What they have been through is to be gone through one thing after another, beginning with this one.
+signal steps_wanted(beats: Array, at: int, person: int)
 
 const TIME := "#a9a493"
 const KNOW := "#9fc3d6"
@@ -42,6 +46,9 @@ var _body := PanelContainer.new()
 var faces: Array[Face] = []
 var _pull := 0.0
 var _all: VBoxContainer
+var _mark := IconButton.make("mark", "Mark", func() -> void: _marks(), true)
+## Whether somebody or some place is marked: (kind, id) -> bool.
+var marked := Callable()
 
 
 func _ready() -> void:
@@ -69,6 +76,9 @@ func _ready() -> void:
 	_went.add_theme_constant_override("separation", 4)
 	_tabs.add_theme_constant_override("h_separation", 14)
 	_tabs.add_theme_constant_override("v_separation", 0)
+	_mark.size_flags_vertical = SIZE_SHRINK_BEGIN
+	_follow.add_sibling(_mark)
+	_follow.get_parent().move_child(_mark, _follow.get_index())
 	for k in 4:
 		var part: Control = [_body, _went, _strip, _tabs][k]
 		_all.add_child(part)
@@ -112,7 +122,29 @@ func _lay() -> void:
 	_body.visible = person and story.get("body") != null
 	_tabs.visible = person and open_ and not story.is_empty()
 	_text.visible = open_
+	show_mark()
 	grew.emit()
+
+
+## Whom a mark is for: of one of the undead, whoever they were.
+func whose() -> Vector2i:
+	if kind == 1:
+		return Vector2i(0, int(story.get("id", -1)))
+	return Vector2i(kind, id)
+
+
+func show_mark() -> void:
+	var w := whose()
+	_mark.visible = w.x in [0, 3, 4] and w.y >= 0
+	var on: bool = marked.is_valid() and marked.call(w.x, w.y)
+	_mark.sign_of("marked" if on else "mark")
+	_mark.tooltip_text = "Marked" if on else "Mark"
+
+
+func _marks() -> void:
+	var w := whose()
+	mark_wanted.emit(w.x, w.y, str(story.title) if w.x == 0 and not story.is_empty() else _title.text)
+	show_mark()
 
 
 ## How high it is to be on an upright screen.
@@ -296,7 +328,7 @@ func _risen() -> void:
 ## What became of them, whom to go on with after a death, and the pages there are.
 func _choices() -> void:
 	# (made anew only when they are others: a finger may be on one)
-	var now := str([kind, story.id, story.went, story.whose, story.size > 1, story.ill, story.body, _details])
+	var now := str([kind, story.id, story.went, story.whose, story.size > 1, story.ill, story.body, story.beats.is_empty(), _details])
 	if now == _chosen_from:
 		return
 	_chosen_from = now
@@ -320,6 +352,9 @@ func _choices() -> void:
 		_tabs.add_child(_link_to("As one of the undead", func() -> void: page_wanted.emit("horde"), false))
 	if story.ill:
 		_tabs.add_child(_link_to("Infection", func() -> void: page_wanted.emit("trace"), false))
+	if not story.beats.is_empty():
+		_tabs.add_child(_link_to("Step by step", func() -> void:
+			steps_wanted.emit(story.beats, story.beats.size() - 1, int(story.id)), false))
 	_tabs.add_child(_link_to("Details", func() -> void: _turn_to(true), _details))
 	# (how high a row that wraps is, is known a frame later)
 	await get_tree().process_frame
@@ -411,7 +446,6 @@ func _link(meta: Variant) -> void:
 		"trace":
 			page_wanted.emit("trace:" + p[1])
 		"beat":
-			var at: Dictionary = story.beats[int(p[1])].at
-			spot_wanted.emit(Vector2(at.x, -at.y))
+			steps_wanted.emit(story.beats, int(p[1]), int(story.id))
 		_:
 			super(meta)

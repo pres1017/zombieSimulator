@@ -153,9 +153,10 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "radio_station_silent" => "The radio station goes silent.".into(),
         "roadblock_overrun" => format!("A roadblock is overrun after {} hours.", s.n("held_hours").unwrap_or(0)),
         "refuge_named" => format!("The broadcasts name {} as a refuge.", name()),
-        "refuge_fell" => {
-            format!("{} falls with {} still inside.", name(), many(s.n("n_inside").unwrap_or(0), "person", "people"))
-        }
+        "refuge_fell" => match s.n("n_inside").unwrap_or(0) {
+            0 => format!("{} falls. Nobody was left inside.", name()),
+            n => format!("{} falls with {} still inside.", name(), many(n, "person", "people")),
+        },
         "refuge_closed" => format!("{} closes as a refuge.", name()),
         "refuge_toll" => format!(
             "Of the {} who came to {}, {} died and {} survived.",

@@ -67,6 +67,12 @@ func _draw() -> void:
 					line.append(m + Vector2(x, up * 6.0 * (1.0 - x * x / 100.0)))
 				draw_polyline(line, c, 1.8, true)
 			draw_circle(m, 2.8, c)
+		"mark", "marked": # a ribbon
+			var c_ := PackedVector2Array([m + Vector2(-5, -8), m + Vector2(5, -8), m + Vector2(5, 8), m + Vector2(0, 3.5), m + Vector2(-5, 8)])
+			if icon_name == "marked":
+				draw_colored_polygon(c_, Color(Look.LINK))
+			c_.append(c_[0])
+			draw_polyline(c_, Color(Look.LINK) if icon_name == "marked" else c, 1.8, true)
 		"menu":
 			for x: float in [-6, 0, 6]:
 				draw_circle(m + Vector2(x, 0), 2.0, c)

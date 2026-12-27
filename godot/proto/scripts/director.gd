@@ -40,8 +40,8 @@ const WIDE := 12.0
 const BACK := 36
 
 ## What makes it go to somebody else, and how much; what is not here is only told of those one sees.
-const WEIGHT := {"death": 9, "loss": 4, "bitten": 8, "fell": 5, "found": 7, "together": 6, "parted": 6, "news": 6, "gone": 6,
-		"confess": 5, "run": 5, "fight": 6, "undead": 3, "move": 4, "aware": 3, "hide": 3, "group": 3, "evacuate": 4}
+const WEIGHT := {"death": 9, "loss": 4, "bitten": 8, "undead": 7, "fell": 5, "reunited": 7, "met": 6, "parted": 6, "news": 6, "gone": 6,
+		"bite": 5, "refuge": 5, "run": 5, "fight": 6, "leave": 4, "move": 4, "evacuate": 4, "door": 4, "aware": 3, "hide": 3, "group": 3}
 
 var main: TownMain
 var on := false

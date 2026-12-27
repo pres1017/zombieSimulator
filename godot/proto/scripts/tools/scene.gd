@@ -132,7 +132,7 @@ func run() -> void:
 
 
 ## The sheet of the one followed, and pages of it, a picture of each:
-## --sheet=small,story,details:12 (from its 12th line),family,company,trace,horde,find,with:7/8/9 (these beside them), mark:7
+## --sheet=keep:7/b8/t0,since:200,tell,alert,steps:3,small,story,details:12 (from its 12th line),family,company,trace,horde,find,with:7/8/9 (these beside them), mark:7
 func sheet() -> void:
 	var h := main.hud as TownHud
 	var c := h.card as TownCard
@@ -154,6 +154,26 @@ func sheet() -> void:
 			"find":
 				h.show_panel(h.find)
 				await until(func() -> bool: return h._found.get_child_count() > 0, 20.0)
+			"keep": # (these are marked, people, then b7 for a building and t0 for a town)
+				for p in l.get_slice(":", 1).split("/"):
+					var kind := 3 if p.begins_with("b") else 4 if p.begins_with("t") else 0
+					main.watching.turn(kind, int(p.trim_prefix("b").trim_prefix("t")), "somebody")
+			"since": # (from this tick on)
+				h.show_panel(null)
+				h.show_panel(h.news)
+				h.news_of("since", int(l.get_slice(":", 1)))
+				await until(func() -> bool: return h._since_asked < 0, 20.0)
+			"tell":
+				h.show_panel(null)
+				h.show_panel(h.news)
+				h.news_of("tell")
+			"alert":
+				var p: Dictionary = c.story.people[0]
+				h.alarm({"head": "%s is bitten" % p.name, "text": "12:05. By one of the undead at the door", "kind": 0, "id": p.id, "face": p})
+			"steps": # (this one of their story)
+				c.steps_wanted.emit(c.story.beats, int(l.get_slice(":", 1)), int(c.story.id))
+				await until(func() -> bool: return h.steps._asked < 0, 20.0)
+				await frames(40)
 			"with":
 				h.page.close()
 				c.page_wanted.emit("these")

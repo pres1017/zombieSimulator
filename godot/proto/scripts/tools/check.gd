@@ -3,18 +3,22 @@ extends "res://scripts/tools/check.gd"
 ## res://proto/town.tscn -- --check. What differs is where things are to be touched.
 
 
-## --check=stories, --check=watch: only what is told of people, or the camera that finds its own way.
+## --check=stories, --check=watch, --check=keep: only what is told of people, the camera that finds its
+## own way, or what one keeps an eye on.
 func run() -> void:
-	if Main.arg("check") not in ["stories", "watch"]:
+	if Main.arg("check") not in ["stories", "watch", "keep"]:
 		await super()
 		return
 	await frames(3)
 	await begin("small", "hard_won", 3)
 	await play_to(TICKS)
-	if Main.arg("check") == "stories":
-		await _stories()
-	else:
-		await _watched()
+	match Main.arg("check"):
+		"stories":
+			await _stories()
+		"watch":
+			await _watched()
+		"keep":
+			await _keeping()
 	print("CHECK ", "all hold" if _bad == 0 else "%d FAILED" % _bad)
 	main.quit(mini(_bad, 1))
 
@@ -66,6 +70,7 @@ func _by_touch() -> void:
 	await _indoors()
 	await _looks()
 	await _mid_stride()
+	await _keeping()
 
 
 ## Whoever is out on foot can be touched, and followed: they stay where the eye is.
@@ -184,6 +189,113 @@ func _watched() -> void:
 	hud.back()
 	hud.card.close_card()
 	await until(func() -> bool: return main.status.get("phase") == "paused")
+	get_window().size = before
+	await frames(5)
+
+
+## Whom one marks is kept beside the run and through closing it, what is to be told is told once and not
+## early, and a run that was watched goes as one that was not.
+func _keeping() -> void:
+	var before := get_window().size
+	get_window().size = Vector2i(430, 932)
+	await frames(5)
+	var m := main as TownMain
+	var hud := main.hud as TownHud
+	var card := hud.card as TownCard
+	var w := m.watching
+	var dir := main.run_dir
+	var from := main.seen_tick()
+	hold("nothing is marked at first, and nothing written", w.marks.is_empty() and not FileAccess.file_exists(dir.path_join(Watching.FILE)))
+	# those whom something befalls soon: found by playing on, for the check to know what is to come
+	var offered: Dictionary = await ask({"do": "discover", "tick": from})
+	var who := int(offered.all[0].id)
+	hud.choose(who)
+	await until(func() -> bool: return card.visible and int(card.story.get("id", -1)) == who, 30.0)
+	card._marks()
+	hold("the ribbon on the sheet marks them", w.has(0, who) and card._mark.icon_name == "marked", w.marks)
+	var home := int(card.story.home)
+	main.show_one(3, home)
+	await until(func() -> bool: return card.visible and card.shown.get("kind") == "building", 30.0)
+	card._marks()
+	hold("and a building", w.has(3, home), w.marks)
+	for p: Dictionary in offered.all.slice(1):
+		w.turn(0, int(p.id), p.name)
+	w.turn(4, 0, main.world.towns[0].name)
+	hud.back()
+	var heard: Array = []
+	var early := [0]
+	w.alert.connect(func(a: Dictionary) -> void: heard.append(a))
+	main.answered.connect(func(_n: int, json: String) -> void:
+		var a: Variant = JSON.parse_string(json)
+		if a is Dictionary and a.get("kind") == "since":
+			early[0] += int(a.beats.any(func(b: Dictionary) -> bool: return int(b.tick) > main.seen_tick())))
+	for a: Array in Watching.ALERTS:
+		w.set_alert(a[0], true)
+	w.set_stops(true)
+	main.set_speed(4)
+	main.set_playing(true)
+	var stopped := await until(func() -> bool: return not heard.is_empty() and not main.playing, 60.0)
+	hold("something happens to one of them: one is told, and the clock stops", stopped and hud._alert.visible, [main.seen_tick() - from, heard.map(func(a: Dictionary) -> String: return a.head)])
+	w.set_stops(false)
+	main.set_playing(true)
+	await get_tree().create_timer(10.0).timeout
+	main.set_playing(false)
+	await until(func() -> bool: return main.status.get("phase") == "paused" and main._share >= 1.0, 20.0)
+	hold("nothing was heard early", early[0] == 0, early[0])
+	var twice := {}
+	for a: Dictionary in heard:
+		if a.why != "near":
+			var key := str([a.head, a.text, a.id])
+			twice[key] = twice.get(key, 0) + 1
+	hold("and nothing twice", twice.values().all(func(n: int) -> bool: return n == 1), twice)
+	hud.show_panel(hud.news)
+	hud.news_of("since")
+	await until(func() -> bool: return hud._since_asked < 0, 20.0)
+	await frames(3)
+	hold("what happened since one looked is told in the news", hud._kept._box.get_child_count() > w.marks.size() * 2, hud._kept._box.get_child_count())
+	hold("which goes back to when one looked: never, since it was begun", w.looked == 0, w.looked)
+	var now := main.seen_tick()
+	hud.back()
+	hold("and then it has been looked at", w.looked == now, [w.looked, now])
+	# one after another through what has been
+	hud.choose(who)
+	await until(func() -> bool: return card.visible and int(card.story.get("id", -1)) == who, 30.0)
+	var beats: Array = card.story.beats
+	card.steps_wanted.emit(beats, 0, who)
+	await until(func() -> bool: return hud.steps._asked < 0, 20.0)
+	hold("one can go through what has been", hud.steps.visible and not card.visible and not hud._pill.visible and hud.steps.people.size() > 0)
+	hud.steps.step(1)
+	await until(func() -> bool: return hud.steps._asked < 0, 20.0)
+	hold("one after another", hud.steps.k == mini(1, beats.size() - 1), [hud.steps.k, beats.size()])
+	hud.back()
+	hold("and back to now", not hud.steps.visible and hud._pill.visible and main.sim.tick() == now, main.sim.tick())
+	# closed and opened again
+	hud.back()
+	var marks := str(w.marks.map(func(x: Dictionary) -> Array: return [x.kind, x.id]))
+	w.set_alert("near", false)
+	main.leave()
+	await frames(5)
+	main.open(dir)
+	await until(func() -> bool: return main.world != null and main.sim.tick() >= 0, 60.0)
+	hold("closed and opened again, they are still marked", str(w.marks.map(func(x: Dictionary) -> Array: return [x.kind, x.id])) == marks and not w.on.near, w.marks.size())
+	hud = main.hud as TownHud
+	hold("and nothing old is told again", not hud._alert.visible and hud._alerts.is_empty())
+	# with the camera on its own way, marks and alerts, and closed once in between; and all alone
+	main.set_speed(3)
+	m.watch_from(who)
+	await get_tree().create_timer(8.0).timeout
+	m.stop_watching()
+	main.set_playing(false)
+	await until(func() -> bool: return main.status.get("phase") == "paused", 20.0)
+	var to := main.sim.tick() + 3
+	await play_to(to)
+	var watched: Dictionary = await ask({"do": "digest"})
+	main.leave()
+	await frames(5)
+	await begin("small", "hard_won", 3)
+	await play_to(to)
+	var plain: Dictionary = await ask({"do": "digest"})
+	hold("watched, marked, closed and opened, a run ends as one that was left alone", watched.tick == plain.tick and watched.digest == plain.digest, [watched, plain])
 	get_window().size = before
 	await frames(5)
 

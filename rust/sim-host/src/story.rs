@@ -7,6 +7,8 @@
 //! {"do":"trace","id":7}    whom the infection came from, one after another, and whom it went on to
 //! {"do":"circle","id":7}   everybody they have to do with, by what they are to them
 //! {"do":"horde","id":12}   the undead that are together with this one: who they were, when they came
+//! {"do":"since","from":300,"people":[7],"buildings":[2],"towns":[0],"county":true}
+//!                          what has happened since then to those one keeps an eye on, and to the county
 //! {"do":"discover"}        a few people worth following; with "town" those who live in one
 //! {"do":"anyone","n":5}    a household by lot: someone of it who is alive and in the county
 //! ```
@@ -36,6 +38,8 @@ use crate::tell::sentence;
 
 mod circle;
 pub use circle::circle;
+mod since;
+pub use since::{since, Kept};
 
 type Result<T> = std::result::Result<T, SaveError>;
 
@@ -1955,59 +1959,8 @@ pub fn watch(v: View, p: i64, from: i64, dev: bool) -> Result<Value> {
     let t = whole(v, p, dev)?;
     let mut people = people(&t)?;
     people.truncate(CAST);
-    let mut told: Vec<(i64, Beat, Vec<i64>, String)> = vec![];
     let who: Vec<i64> = people.iter().filter_map(|x| x["id"].as_i64()).collect();
-    for &q in &who {
-        // (most ticks bring most people nothing, and their whole past need not be read for that)
-        let was = v.then(from).standing(q)?;
-        let same =
-            was.zip(v.standing(q)?).is_some_and(|(a, b)| (a.place, a.alive, a.gone) == (b.place, b.alive, b.gone));
-        let (heard, up) = (v.news_heard(q, from)?, v.undead_of(q)?.is_some_and(|u| u.1 >= from));
-        if same && !heard && !up && v.about(What::Person, q, from)?.is_empty() {
-            continue;
-        }
-        let mine = Teller { named: true, ..whole(v, q, dev)? };
-        for b in mine.beats()?.into_iter().filter(|b| b.t >= from && b.kind != "before") {
-            // ("her sister": of whom, where nobody has been named)
-            let own = format!(", {} ", mine.hers(q));
-            let b = match b.kind {
-                "loss" => Beat { head: b.head.replacen(&own, &format!(", {}'s ", mine.name(q)), 1), ..b },
-                _ => b,
-            };
-            // (the same thing is asked for more than once, and is to be known again: also a death that is
-            // told by one of the family later than by another)
-            // (of one death each hears in a way of their own)
-            let kind = |b: &Beat| match b.kind {
-                "loss" => "death".to_string(),
-                "news" => format!("news to {q}"),
-                k => k.to_string(),
-            };
-            let line = b.rests.iter().find_map(|r| if let Rest::Line(n) = r { Some(*n) } else { None });
-            let key = line.map_or(format!("{} {} {q}", b.t, b.kind), |n| format!("{} of {n}", kind(&b)));
-            let said = plain(&b.head);
-            let twin = told.iter_mut().find(|(_, o, _, k)| *k == key || o.t == b.t && plain(&o.head) == said);
-            match twin {
-                // (whoever died, before those who lost them)
-                Some(o) if o.1.kind == "loss" && b.kind == "death" => {
-                    o.2.insert(0, q);
-                    (o.0, o.1) = (q, b);
-                }
-                Some(o) => o.2.push(q),
-                None => told.push((q, b, vec![q], key)),
-            }
-        }
-    }
-    told.sort_by_key(|(q, b, ..)| (b.t, rank(b.kind), *q));
-    let beats: Vec<Value> = told
-        .iter()
-        .map(|(q, b, all, key)| {
-            let mut x = b.to_json(t.f);
-            x["key"] = json!(key);
-            x["who"] = json!(q);
-            x["all"] = json!(all);
-            x
-        })
-        .collect();
+    let beats = since::as_json(t.f, &since::befallen(v, &who, from, dev)?);
     Ok(json!({"kind": "watch", "id": p, "tick": v.tick(), "from": from, "people": people, "beats": beats,
               "state": plain(&state(&t)?), "family": family_name(t.f, t.f.hh[p as usize])}))
 }

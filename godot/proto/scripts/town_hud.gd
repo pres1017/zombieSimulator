@@ -22,6 +22,9 @@ signal watch_pressed
 signal watch_over
 signal cast_pressed(person: int)
 
+## What has been is gone through one after another: whose, or -1.
+signal steps_wanted(all: Array, at: int, person: int)
+
 ## A place out of somebody's story.
 signal spot_wanted(at: Vector2)
 
@@ -60,6 +63,23 @@ var _staged_name := Look.label("", 22)
 var _staged_text := Look.label("", 18)
 ## Several people's days, a crowd, an infection: a page of its own.
 var page: LinesPage
+## What has been, one thing after another.
+var steps: Past
+## Whom and what one keeps an eye on.
+var watching_: Watching
+## In the news: what is shown there, "latest", "since" or "tell".
+var _news_of := "latest"
+var _kept := KeptView.new()
+var _news_tabs: Array[Button] = []
+var _since_asked := -1
+## From when on: when one last looked, a day ago, or the beginning.
+var _since := -1
+var _marked := VBoxContainer.new()
+var _marked_asked := -1
+## What is to be told at once: a line over the picture that leads there.
+var _alert := PanelContainer.new()
+var _alerts: Array = []
+var _alert_left := 0.0
 ## Whoever is chosen in Find goes beside those on the page.
 var _picking := false
 var _found := VBoxContainer.new()
@@ -70,6 +90,11 @@ static func edge(b: StyleBoxFlat) -> StyleBoxFlat:
 	b.set_border_width_all(1)
 	b.border_color = Color(0.93, 0.91, 0.85, 0.13)
 	return b
+
+
+func _init(host: SimHost) -> void:
+	super(host)
+	steps = Past.new(host)
 
 
 func make_card() -> Card:
@@ -159,6 +184,8 @@ func _ready() -> void:
 		move_child(p, -1)
 	_make_page()
 	_make_find()
+	_make_steps()
+	_make_kept()
 	arrange()
 
 
@@ -276,6 +303,7 @@ func _make_page() -> void:
 		arrange())
 	c.spot_wanted.connect(func(at: Vector2) -> void: spot_wanted.emit(at))
 	c.grew.connect(arrange)
+	c.steps_wanted.connect(func(all: Array, at: int, person: int) -> void: steps_wanted.emit(all, at, person))
 
 
 func _make_find() -> void:
@@ -284,7 +312,11 @@ func _make_find() -> void:
 	_found_in.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_found.size_flags_horizontal = SIZE_EXPAND_FILL
 	_found.add_theme_constant_override("separation", 1)
-	_found_in.add_child(_found)
+	var both := VBoxContainer.new()
+	both.size_flags_horizontal = SIZE_EXPAND_FILL
+	both.add_child(_marked)
+	both.add_child(_found)
+	_found_in.add_child(both)
 	find.text.get_parent().add_child(_found_in)
 
 
@@ -303,20 +335,164 @@ const HEADS := {"apart": "Not in one place", "last": "The last of their family",
 
 
 func _look_for(name_: String) -> void:
+	_marked.visible = name_.strip_edges() == "" and not watching_.marks.is_empty() and not _picking
+	if _marked.visible:
+		var from: int = watching_.marks.map(func(m: Dictionary) -> int: return m.looked).min()
+		_marked_asked = sim.ask(watching_.question(from, maxi((card as TownCard)._tick, 0)))
 	if name_.strip_edges() != "":
 		super(name_)
 		return
 	_asked = sim.ask(JSON.stringify({"do": "discover", "tick": maxi((card as TownCard)._tick, 0)}))
 
 
+func _show_marked(said: Variant) -> void:
+	for c in _marked.get_children():
+		_marked.remove_child(c)
+		c.queue_free()
+	if not said is Dictionary or said.has("error"):
+		return
+	var l := Look.label("Marked", 15, Look.FAINT)
+	l.custom_minimum_size.y = 30
+	l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_marked.add_child(l)
+	for r in KeptView.rows(said, watching_, func(k: int, i: int) -> void: wanted.emit(k, i)):
+		_marked.add_child(r)
+
+
+func _make_steps() -> void:
+	add_child(steps.pins)
+	move_child(steps.pins, _night.get_index() + 1)
+	add_child(steps)
+	steps.minimum_size_changed.connect(arrange)
+
+
+## The controls make room for what has been, or come back.
+func stepping(on: bool) -> void:
+	for c: Control in [_more, _watch, _pill, _left, _right]:
+		c.visible = not on
+	_ticker.self_modulate.a = 0.0 if on else 1.0
+	# (a shade over the town, for it is not of then)
+	_night.color = Color(0.05, 0.07, 0.12, 0.42 if on else 0.0)
+	arrange()
+
+
+func _make_kept() -> void:
+	_kept.watching = watching_
+	news.text.get_parent().add_child(_kept)
+	_kept.visible = false
+	_kept.wanted.connect(func(k: int, i: int) -> void: wanted.emit(k, i))
+	_kept.steps.connect(func(all: Array, at: int) -> void:
+		# (told as a story's beats are)
+		steps_wanted.emit(all.map(func(n: Dictionary) -> Dictionary: return n.merged({"head": n.text})), at, -1))
+	for t: Array in [["latest", "Latest"], ["since", "Since you last looked"], ["tell", "Tell me"]]:
+		var b := TownCard._link_to(t[1], func() -> void: news_of(t[0]), false)
+		news.buttons.add_child(b)
+		_news_tabs.append(b)
+	news.buttons.add_theme_constant_override("h_separation", 16)
+	news.visibility_changed.connect(func() -> void:
+		if not news.visible:
+			_seen_all())
+	_alert.add_theme_stylebox_override("panel", edge(Look.box(Color(0.10, 0.075, 0.06, 0.95), 4, 9)))
+	_alert.visible = false
+	add_child(_alert)
+	news_of("latest")
+
+
+## What was told since one last looked has been seen, once that is left.
+func _seen_all() -> void:
+	if _news_of == "since" and _since < 0:
+		watching_.looks_at(-1)
+		watching_.store()
+
+
+func news_of(which: String, from := -1) -> void:
+	if which != _news_of:
+		_seen_all()
+	_news_of = which
+	_since = from
+	for k in _news_tabs.size():
+		var on: bool = ["latest", "since", "tell"][k] == which
+		_news_tabs[k].add_theme_color_override("font_color", Look.PAPER if on else Color(Look.LINK))
+		for s: String in ["normal", "hover", "pressed"]:
+			var b := _news_tabs[k].get_theme_stylebox(s) as StyleBoxFlat
+			b.border_width_bottom = 2 if on else 0
+			b.border_color = Color(Look.LINK)
+	news.text.visible = which == "latest"
+	_kept.visible = which != "latest"
+	if which == "since":
+		_kept.wait()
+		_since_asked = sim.ask(watching_.question(watching_.looked if from < 0 else from, maxi((card as TownCard)._tick, 0), true))
+	elif which == "tell":
+		_kept.show_switches()
+
+
+## Something that was to be told at once.
+func alarm(a: Dictionary) -> void:
+	_alerts.append(a)
+	if not _alert.visible:
+		_next_alert()
+	elif _alerts.size() > 6:
+		_alerts = _alerts.slice(-6)
+
+
+func _next_alert() -> void:
+	for c in _alert.get_children():
+		_alert.remove_child(c)
+		c.queue_free()
+	_alert.visible = not _alerts.is_empty()
+	if _alerts.is_empty():
+		return
+	var a: Dictionary = _alerts.pop_front()
+	_alert_left = 9.0
+	var row := HBoxContainer.new()
+	_alert.add_child(row)
+	var done := func() -> void:
+		_alerts.clear()
+		_alert.visible = false
+		if a.kind < 0:
+			show_panel(null)
+			show_panel(news)
+			news_of("since", int(a.id))
+		else:
+			watch_over.emit()
+			wanted.emit(int(a.kind), int(a.id))
+	var says: Control
+	if a.get("face", {}).is_empty():
+		var b := Look.button("%s\n%s" % [a.head, a.text], done)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		for s: String in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(s, Look.box(Color.TRANSPARENT, 6, 0))
+		says = b
+	else:
+		says = Face.row(a.face, a.head, a.text, done)
+	says.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(says)
+	var x := Look.button("X", _next_alert)
+	x.size_flags_vertical = SIZE_SHRINK_CENTER
+	row.add_child(x)
+	_alert.minimum_size_changed.connect(arrange, CONNECT_ONE_SHOT)
+	arrange()
+
+
 func show_panel(p: Control) -> void:
+	steps.close()
 	if page.visible and p != find:
 		page.close()
 	super(p)
 
 
 func take(number: int, json: String) -> bool:
-	if page.take(number, json):
+	if page.take(number, json) or steps.take(number, json):
+		return true
+	if number == _since_asked:
+		_since_asked = -1
+		var a: Variant = JSON.parse_string(json)
+		if a is Dictionary and _news_of == "since":
+			_kept.show_since(a)
+		return true
+	if number == _marked_asked:
+		_show_marked(JSON.parse_string(json))
 		return true
 	if number != _asked:
 		return false
@@ -449,6 +625,9 @@ func back() -> bool:
 	if _staged.visible:
 		scene_over.emit()
 		return true
+	if steps.visible:
+		steps.close()
+		return true
 	return super()
 
 
@@ -493,6 +672,13 @@ func arrange() -> void:
 			p.size.y = end.y - 56 - p.position.y
 		page.size = Vector2(minf(560.0, end.x - at.x), end.y - 56 - at.y - 50)
 		page.position = Vector2(end.x - page.size.x, at.y + 50)
+	_alert.custom_minimum_size.x = minf(end.x - at.x, 430.0)
+	_alert.reset_size()
+	_alert.position = at + Vector2(-3000 if steps.visible else 0, 98 if _alone else 48)
+	steps.pins.size = size
+	steps.custom_minimum_size.x = minf(end.x - at.x, 520.0)
+	steps.reset_size()
+	steps.position = Vector2(at.x + (end.x - at.x - steps.size.x) / 2, end.y - steps.size.y)
 	_foot = end.y - 56
 	(card as TownCard).wide = size.x > 656
 	_floors.reset_size()
@@ -515,6 +701,8 @@ func covered() -> Vector2:
 		return Vector2.ZERO
 	if _staged.visible:
 		return Vector2(0, _staged.size.y / 2)
+	if steps.visible:
+		return Vector2(0, steps.size.y / 2)
 	var c := super()
 	if c.y > 0.0:
 		return Vector2(0, (card.size.y if card.visible else size.y * 0.56) / 2)
@@ -525,6 +713,13 @@ func _process(d: float) -> void:
 	_ticker.size.y = 0 # (no taller than what is said)
 	super(d)
 	_told += d
+	if _alert.visible and not steps.visible:
+		# (it stays while the clock stands still for it)
+		_alert_left -= d if _go.icon_name == "pause" or _alone else 0.0
+		if _alert_left <= 0.0:
+			_next_alert()
+	if steps.visible:
+		steps.pins.queue_redraw()
 	_ticker.modulate.a = 1.0 - smoothstep(STAYS - 1.5, STAYS, _told) if _ticker.text != "" else 0.0
 
 

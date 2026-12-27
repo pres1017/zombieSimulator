@@ -99,7 +99,7 @@ impl Asker {
         }
         let mut v = self.past.as_ref().expect("just opened").now();
         // (what is seen may still be on the way to the newest tick: a story is told as of then)
-        let told = ["story", "watch", "lines", "circle", "trace", "horde", "discover", "find"]
+        let told = ["story", "watch", "lines", "circle", "trace", "horde", "discover", "find", "since"]
             .contains(&q["do"].as_str().unwrap_or_default());
         if let Some(t) = q["tick"].as_f64().filter(|_| told) {
             v = v.then(t as i64);
@@ -149,6 +149,24 @@ impl Asker {
             "watch" => {
                 let from = q["from"].as_f64().map_or(v.tick(), |t| t as i64);
                 story::watch(v, id(f.people())? as i64, from, self.dev).map_err(bad)
+            }
+            "since" => {
+                let these = |k: &str, n: usize| -> Vec<usize> {
+                    let all = q[k].as_array().into_iter().flatten().filter_map(Value::as_f64);
+                    all.filter(|x| *x >= 0.0 && (*x as usize) < n).map(|x| x as usize).collect()
+                };
+                let mut kept: Vec<story::Kept> = vec![];
+                kept.extend(these("people", f.people()).into_iter().map(|p| story::Kept::Person(p as i64)));
+                kept.extend(these("buildings", f.b_x.len()).into_iter().map(|b| story::Kept::Building(b as i64)));
+                let towns = these("towns", self.map.towns.len());
+                kept.extend(towns.into_iter().map(|k| story::Kept::Town(k, area(k))));
+                let from = q["from"].as_f64().map_or(v.tick(), |t| t as i64);
+                let mut said =
+                    story::since(v, &kept, from, q["county"].as_bool() == Some(true), self.dev).map_err(bad)?;
+                for x in said["places"].as_array_mut().into_iter().flatten().filter(|x| x["kind"] == 4) {
+                    x["name"] = json!(self.map.towns[x["id"].as_u64().unwrap_or(0) as usize].name);
+                }
+                Ok(said)
             }
             "circle" => story::circle(v, id(f.people())? as i64, self.dev).map_err(bad),
             "horde" => story::horde(v, id(run.sim().Z.n as usize)? as i64).map_err(bad),
