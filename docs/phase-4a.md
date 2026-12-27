@@ -106,7 +106,8 @@ The longest story in Navarro took 1,980 ms before more of the unpacked history w
 
 - `tests/story.rs`: every sentence about up to 200 people against the run's log. Nothing that is not in the record, nothing ahead of its moment, nothing twice, no wound told that nobody knows of. Asking leaves the run's digest as it was.
 - `tests/living.rs`, `tests/social.rs`: the two repairs, in scenes built by hand.
-- `godot/tools/check.sh`: 22 checks of the new sheet beside the old ones. A watched run and an unwatched one have the same digest. Three runs, each killed at another moment and opened again, end at the digest of one never stopped.
+- `tests/story.rs` also holds a card of an earlier moment against the card of a save made then, for people, undead and buildings.
+- `godot/tools/check.sh`: 27 checks of the new sheet beside the old ones. A watched run and an unwatched one have the same digest. Three runs, each killed at another moment and opened again, end at the digest of one never stopped.
 - `cargo run --release --example story DIR ID [TICK]` tells any story of a kept run as text.
 
 ## After Astra's first review
@@ -118,6 +119,17 @@ The longest story in Navarro took 1,980 ms before more of the unpacked history w
 - **Found on the way:** a story now tells who sat with somebody through a fever. The record had it and nothing told it.
 
 Each has a test that fails with the old way put back.
+
+## After her second
+
+- **Details say it as the story does.** Somebody who was killed and gets up half an hour later died once: the later line is only "gets back up".
+- **A scratch and a later bite are two things**, each with its hour and its giver, also when the giver is not on the page. An infection is put down to the last wound of its step, because no wound is noted after the one that took. (The log marks some who turned with `scratch` though the bite after the scratch did it. The app does not go by that mark.)
+- **Details opened in the middle of a step** are of the moment seen: fate, what happened, who is inside, whom the undead have killed. What only the running simulation has, such as what somebody does or how their body is, waits until the step has been seen if something happened to them in it.
+- **Found on the way:** "Has killed" on the undead's details counted whom they got hold of. It counts whom they killed.
+
+![Details and wounds](phase-4a/8-details-and-wounds.jpg)
+
+The same people in the log and in the app: [wounds.txt](phase-4a/wounds.txt). In all of Navarro on day 7 such a card takes 21 ms for a person and 28 for a building in the mean, 12 and 2 otherwise, and up to a second for a town, half of that before. No rule of the simulation changed.
 
 ## Limits
 
