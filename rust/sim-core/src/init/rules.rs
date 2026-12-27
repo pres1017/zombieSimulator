@@ -63,6 +63,11 @@ fn round(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
+/// The same of a share, a few of which are of one in ten thousand.
+fn finer(x: f64) -> f64 {
+    (x * 10_000.0).round() / 10_000.0
+}
+
 fn named(key: &str) -> Result<&'static Severity, String> {
     severity::of(key).ok_or_else(|| {
         let all: Vec<_> = severity::SEVERITIES.iter().map(|s| s.key).collect();
@@ -74,7 +79,7 @@ impl Rules {
     /// A named outbreak as it comes, in a county (the name of its configuration).
     pub fn of(key: &str, county: &str) -> Result<Rules, String> {
         let v = named(key)?.virulence_in(county);
-        let share = |k: usize| round(SHARES[k] * strain::usual(&format!("specials.{}", KINDS[k].0), v));
+        let share = |k: usize| finer(SHARES[k] * strain::usual(&format!("specials.{}", KINDS[k].0), v));
         Ok(Rules {
             severity: key.into(),
             bite: BITE,
@@ -156,7 +161,7 @@ impl Rules {
     pub fn changed(&self, county: &str) -> Result<Vec<&'static str>, String> {
         let p = Rules::of(&self.severity, county)?;
         let far = |a: f64, b: f64| round(a) != round(b);
-        let shares = self.specials && (0..4).any(|k| far(self.shares[k], p.shares[k]));
+        let shares = self.specials && (0..4).any(|k| finer(self.shares[k]) != finer(p.shares[k]));
         Ok([
             ("bite", far(self.bite, p.bite)),
             ("scratch", far(self.scratch, p.scratch)),
@@ -215,7 +220,7 @@ impl Rules {
         let shares: Map<String, Value> = KINDS.iter().zip(self.shares).map(|(k, x)| (k.0.into(), json!(x))).collect();
         Ok(json!({
             "severity": self.severity, "bite": self.bite, "scratch": self.scratch, "durability": self.durability,
-            "specials": self.specials, "shares": shares, "standard": round(self.standard()),
+            "specials": self.specials, "shares": shares, "standard": finer(self.standard()),
             "origin": self.origin, "morning": self.morning,
             "name": if changed.is_empty() { name } else { "Custom" }, "from": name, "changed": changed,
         }))

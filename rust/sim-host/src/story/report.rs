@@ -298,6 +298,15 @@ fn turns(v: &View, days: &[Value], towns: &[Town], hide: bool) -> Result<Vec<Val
             None,
         ));
     }
+    // whoever put the last of them down, where the record has it as somebody's doing
+    let there = v.frame()?.map_or(0, |fr| fr.undead.iter().filter(|r| r.s & (bit::DEAD | bit::GONE) == 0).count());
+    if let Some(end) = v.undead_fell()?.iter().map(|x| x.1).max().filter(|_| there == 0) {
+        let by = v.since(end - 1, |k| k == "kill")?;
+        if let Some((e, a)) = by.iter().filter(|e| e.t <= end).find_map(|e| Some((e, deed(e, "a")?))) {
+            let at = deed(e, "bld").filter(|&b| b >= 0).map_or(String::new(), |b| format!(", at {}", f.building(b)));
+            out.push((e.t, "last_down", format!("{} puts the last of the undead down{at}.", f.person(a)), Some(a)));
+        }
+    }
     out.sort_by_key(|x| x.0);
     let say = |(t, kind, text, who): (i64, &str, String, Option<i64>)| {
         let c = clock(f, t);
@@ -352,15 +361,23 @@ pub fn report(v: View, county: &str, towns: &[Town], followed: &[i64], closed: b
     let (lost, left) =
         (n(bit::DEAD), fr.people.iter().filter(|r| r.s & bit::GONE != 0 && r.s & bit::DEAD == 0).count());
     let living = fr.people.len() - lost - left;
+    let of = fr.people.len();
     let undead = fr.undead.iter().filter(|r| r.s & (bit::DEAD | bit::GONE) == 0).count();
 
-    let mut days: Vec<Value> = vec![];
+    // (from the moment before it began)
+    let day = |t: i64| json!(clock(f, t).split(',').next().unwrap_or(""));
+    let mut days = vec![json!({"tick": from, "day": day(from), "living": of, "dead": 0, "undead": 0, "gone": 0})];
     for e in v.since(0, |k| k == "day")? {
         let of = |k: &str| e.says[k].as_i64().unwrap_or(0);
-        days.push(json!({"tick": e.t, "living": of("living") + of("infected"), "dead": of("dead"),
+        if e.t <= from {
+            continue;
+        }
+        days.push(json!({"tick": e.t, "day": day(e.t), "living": of("living") + of("infected"), "dead": of("dead"),
                          "undead": of("zombies"), "gone": of("escaped")}));
     }
-    days.push(json!({"tick": v.tick(), "living": living, "dead": lost, "undead": undead, "gone": left}));
+    days.push(
+        json!({"tick": v.tick(), "day": day(v.tick()), "living": living, "dead": lost, "undead": undead, "gone": left}),
+    );
 
     let h = homes(&v, &fr)?;
     let taken = h.orphans.iter().filter(|x| x.1 >= 0).count();
@@ -422,10 +439,14 @@ pub fn report(v: View, county: &str, towns: &[Town], followed: &[i64], closed: b
 
     let mut all: Vec<Value> = vec![];
     let mut head = |kind: &str, head: String, text: String, who: Vec<i64>| {
-        let who: Vec<Value> = who.into_iter().map(|p| one(f, p)).collect();
+        let with = |p: i64| {
+            let mut x = one(f, p);
+            x["dead"] = json!(dead(&fr, p));
+            x
+        };
+        let who: Vec<Value> = who.into_iter().map(with).collect();
         all.push(json!({"kind": kind, "head": head, "text": text, "people": who}));
     };
-    let of = fr.people.len();
     let mut counts = format!("{} of {} {} dead", number(lost), number(of), if lost == 1 { "is" } else { "are" });
     if left > 0 {
         counts += &format!(", {} got out", number(left));
@@ -454,9 +475,9 @@ pub fn report(v: View, county: &str, towns: &[Town], followed: &[i64], closed: b
         if let Some((p, n)) = top.filter(|x| *x.1 >= 5) {
             let hands = s.depth.iter().filter(|x| s.back(*x.0).last() == Some(p)).map(|x| *x.1).max().unwrap_or(0);
             let text = format!(
-                "{} of all {} who had it had it from them in the end, through as many as {hands} others.",
-                number(*n),
-                number(reached)
+                "Of the {} who caught it, {} trace back to them, the farthest {hands} steps away.",
+                number(reached),
+                number(*n)
             );
             head("spread", format!("From {} to {} others", f.person(*p), number(*n)), text, vec![*p]);
         }
@@ -510,15 +531,14 @@ pub fn report(v: View, county: &str, towns: &[Town], followed: &[i64], closed: b
     }
     let longest =
         s.depth.iter().max_by_key(|x| (*x.1, std::cmp::Reverse(*x.0))).map(|x| s.back(*x.0)).unwrap_or_default();
-    let longest: Vec<Value> = longest
-        .iter()
-        .rev()
-        .map(|&p| {
-            let mut x = one(f, p);
-            x["clock"] = json!(clock(f, s.from.get(&p).map_or(0, |y| y.1)));
-            x
-        })
-        .collect();
+    // (told as the way of an infection is, whoever knows of it: that is what a report is for)
+    let longest: Vec<Value> = match longest.first().filter(|_| tell) {
+        Some(&p) => {
+            let way = super::trace(v, p, true)?;
+            way["back"].as_array().into_iter().flatten().rev().cloned().collect()
+        }
+        None => vec![],
+    };
     let mut out = json!({
         "kind": "report", "tick": v.tick(), "clock": clock(f, v.tick()), "outcome": how, "until": until, "lasted": after,
         "headlines": all, "county": {"name": county, "people": of, "living": living, "dead": lost, "gone": left, "undead": undead},

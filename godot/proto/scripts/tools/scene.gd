@@ -208,6 +208,12 @@ func page() -> void:
 		(main.menu as TownMenu).looks()
 	elif Main.arg("page") == "4":
 		(main.menu as TownMenu).settings()
+	elif Main.arg("page") == "setup":
+		await setup()
+		return
+	elif Main.arg("page") == "report": # (--people=7/8: those one followed; --screens=6)
+		await report()
+		return
 	elif Main.arg("page") == "5":
 		pass # (the first page itself)
 	else:
@@ -215,6 +221,50 @@ func page() -> void:
 	await frames(5)
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(_dir.path_join("page.png"))
+
+
+## The page a new run is made on: as it opens, changed, and what is told of the run that is open.
+func setup() -> void:
+	var m := main.menu
+	var shot := func(name_: String) -> void:
+		await frames(5)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_dir.path_join("setup_%s.png" % name_))
+	m.choose()
+	await shot.call("first")
+	var p: SetupPage = m._box.get_child(-1)
+	p._starts.select(5)
+	p._starts.item_selected.emit(5)
+	for b: Button in p.find_children("*", "Button", false, false):
+		if b.text.begins_with("+"):
+			b.pressed.emit()
+	p.change("bite", 0.8)
+	p.change("runner", 0.12)
+	await shot.call("changed")
+	m._scroll.scroll_vertical = 520
+	await shot.call("changed_below")
+	m.details()
+	await shot.call("details")
+
+
+## The closing report, screen after screen.
+func report() -> void:
+	main.menu.visible = false
+	var h := main.hud as TownHud
+	var shot := func(name_: String) -> void:
+		await frames(12)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_dir.path_join("report_%s.png" % name_))
+	await frames(30)
+	await shot.call("over")
+	for p in Main.arg("people").split("/", false):
+		main.watching.stayed[int(p)] = 100.0
+	(main as TownMain).open_report()
+	await until(func() -> bool: return not h.report.told.is_empty(), 60.0)
+	await frames(20)
+	for k in int(Main.arg("screens", "6")):
+		h.report._scroll.scroll_vertical = int(k * (h.report.size.y - 40))
+		await shot.call(str(k))
 
 
 ## Buildings with their roofs off: --open=TYPE.NTH:FLOOR:HOUR[:PPM[:c]],...  (or b1234 for one by number)

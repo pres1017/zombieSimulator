@@ -31,6 +31,8 @@ var director := Director.new()
 var watching := Watching.new()
 ## Since when it goes on by hours, or -1.
 var _hours_from := -1
+## The ordinary hours go by until this tick, or -1.
+var _skip_to := -1
 
 
 func _ready() -> void:
@@ -129,6 +131,9 @@ func make_menu() -> Menu:
 		hud.back()
 		rig.follow = Callable()
 		rig.go(at, 9.0))
+	m.report.connect(func() -> void:
+		menu.visible = false
+		open_report())
 	m.compare.connect(func(on: bool) -> void:
 		menu.visible = false
 		(hud as TownHud).show_looks(on)
@@ -155,6 +160,12 @@ func make_hud() -> Hud:
 		h.stepping(false)
 		_stale = true)
 	h.steps_wanted.connect(step_through)
+	h.skip_wanted.connect(skip)
+	h.report_wanted.connect(open_report)
+	h.report.details_wanted.connect(func() -> void:
+		h.report.close()
+		menu.visible = true
+		menu.details())
 	h.floor_wanted.connect(func(by: int) -> void:
 		var t := world as Town
 		if hud.card.kind == 3 or not _staged.is_empty():
@@ -229,6 +240,45 @@ func step_through(all: Array, at: int, person: int) -> void:
 	h.steps.open(all, at, person)
 
 
+## What has come of it all, down to those the player followed.
+func open_report() -> void:
+	stop_watching()
+	set_playing(false)
+	watching.store()
+	(hud as TownHud).report.open(menu.about.get("where", "the county"), watching.followed())
+
+
+## The hours until the outbreak begins go by as all others do, only as fast as they can.
+func skip() -> void:
+	var to: Variant = status.get("begins")
+	if to == null or sim.tick() >= int(to):
+		return
+	stop_watching()
+	set_playing(false)
+	_settling = 0.0
+	_between = 0.05
+	_skip_to = int(to)
+	sim.until(_skip_to)
+	hud.notice("The day goes by", INF)
+
+
+## Whether there is a day to skip, and whether it is over.
+func _look_at_ends() -> void:
+	var h := hud as TownHud
+	var to: Variant = status.get("begins")
+	h.show_skip(to != null and sim.tick() < int(to) and _skip_to < 0 and _staged.is_empty())
+	if _skip_to >= 0 and sim.tick() >= _skip_to:
+		_skip_to = -1
+		hud.notice(Hud.clock(sim.minute()), 4.0)
+	var how: Variant = status.get("outcome")
+	if how != null and how != watching.over and sim.tick() == int(status.get("tick", -1)) and _staged.is_empty():
+		watching.over = how
+		watching.store()
+		stop_watching()
+		set_playing(false)
+		h.tell_over(how)
+
+
 ## And is the player's again, where it is.
 func stop_watching() -> void:
 	if not director.on:
@@ -264,6 +314,9 @@ func set_playing(on: bool) -> void:
 	if on:
 		end_scene()
 		(hud as TownHud).steps.close()
+	if _skip_to >= 0:
+		_skip_to = -1
+		hud.notice("", 0.0)
 	_by_hours(on and speed >= PACES.size() - 2 and not director.on)
 	var pace: float = speeds[speed][0]
 	playing = on
@@ -298,6 +351,8 @@ func _process(delta: float) -> void:
 		_stale = true
 	elif world != null and not (world as Town).settled():
 		_stale = true
+	if world != null:
+		_look_at_ends()
 	if world != null and not _staged.is_empty():
 		_act(delta)
 	elif world != null:
@@ -442,8 +497,12 @@ func _tell() -> void:
 	var w := card.whose()
 	if hud.card.visible and w.y >= 0 and w.x >= 0:
 		watching.looks_at(w.x, w.y, card.told_to())
+		if w.x == 0 and playing:
+			watching.stays_with(w.y, get_process_delta_time())
 	elif director.on:
 		watching.looks_at(0, director.who, director.seen_to())
+		if playing:
+			watching.stays_with(director.who, get_process_delta_time())
 	(hud as TownHud).page.keep_up(seen_tick())
 
 

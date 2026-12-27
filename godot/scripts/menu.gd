@@ -2,7 +2,7 @@ class_name Menu
 extends Control
 ## The first screen: go on, begin anew, or open an older save.
 
-signal begin(county: String, severity: String, seed_value: int)
+signal begin(county: String, rules: Dictionary, seed_value: int)
 signal open(dir: String, save: int)
 signal resume
 signal developer
@@ -14,6 +14,8 @@ var sim: SimHost
 var in_play := false
 ## What that run is: its county, how bad, its seed.
 var run_name := ""
+## And all that was noted of it when it was begun.
+var about := {}
 var last_choice := {}
 
 var _box := VBoxContainer.new()
@@ -28,7 +30,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	theme = Look.theme()
 	var back := ColorRect.new()
-	back.color = Color(0.07, 0.08, 0.085, 0.94)
+	back.color = Color(0.07, 0.08, 0.085, 0.97)
 	back.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	add_child(back)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -77,6 +79,7 @@ func first(note := "") -> void:
 	if in_play:
 		_box.add_child(Look.button("Back to the map", func() -> void: resume.emit()))
 		_box.add_child(Look.label(run_name, 13, Look.FAINT))
+		_box.add_child(Look.button("About this simulation", details))
 	else:
 		var good := _runs().filter(func(r: Dictionary) -> bool: return not r.saves.is_empty())
 		if not good.is_empty():
@@ -92,45 +95,38 @@ func first(note := "") -> void:
 
 func choose() -> void:
 	_clear("New simulation")
-	var county := OptionButton.new()
-	var about := Look.label("", 13, Look.FAINT)
-	var all := sim.counties()
-	for c: PackedStringArray in all:
-		county.add_item(c[1])
-	var tell := func(k: int) -> void: about.text = all[k][2]
-	county.item_selected.connect(tell)
-	var how := OptionButton.new()
-	var bad := Look.label("", 13, Look.FAINT)
-	bad.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var outbreaks := sim.severities()
-	for s: PackedStringArray in outbreaks:
-		how.add_item(s[1])
-	var warn := func(k: int) -> void: bad.text = outbreaks[k][2]
-	how.item_selected.connect(warn)
-	county.select(last_choice.get("county", 0))
-	tell.call(county.selected)
-	how.select(last_choice.get("how", 1))
-	warn.call(how.selected)
-	var number := LineEdit.new()
-	number.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
-	number.text = str(randi() % 9999 + 1)
-	number.size_flags_horizontal = SIZE_EXPAND_FILL
-	for c: Control in [county, how, number]:
-		c.custom_minimum_size.y = 44
-	_box.add_child(Look.label("County", 13, Look.FAINT))
-	_box.add_child(county)
-	_box.add_child(about)
-	_box.add_child(Look.label("The outbreak", 13, Look.FAINT))
-	_box.add_child(how)
-	_box.add_child(bad)
-	_box.add_child(Look.label("Seed: the same number tells the same story", 13, Look.FAINT))
-	var row := HBoxContainer.new()
-	row.add_child(number)
-	row.add_child(Look.button("Another", func() -> void: number.text = str(randi() % 9999 + 1)))
-	_box.add_child(row)
-	_box.add_child(Look.button("Begin", func() -> void:
-		last_choice = {"county": county.selected, "how": how.selected}
-		begin.emit(all[county.selected][0], outbreaks[how.selected][0], maxi(0, number.text.to_int()))))
+	var page := SetupPage.new(sim, last_choice)
+	page.begin.connect(func(county: String, rules: Dictionary, seed_value: int) -> void: begin.emit(county, rules, seed_value))
+	page.back.connect(first)
+	_box.add_child(page)
+	_scroll.scroll_vertical = 0
+
+
+## What the run that is open was begun with. How it began stays untold where one asked for that.
+func details() -> void:
+	_clear("This simulation")
+	var line := func(head: String, text: String) -> void:
+		_box.add_child(Look.label(head, 14, Look.FAINT))
+		var l := Look.label(text, 16)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_box.add_child(l)
+	var r: Dictionary = about.get("rules", {})
+	line.call("Where", about.get("where", run_name))
+	if not r.is_empty():
+		line.call("How bad it is", r.name if r.changed.is_empty() else "Custom, from %s" % r.from)
+		if not r.changed.is_empty():
+			var all := ["A bite infects %s, a scratch %s" % [SetupPage.percent(r.bite), SetupPage.percent(r.scratch)],
+					"The undead are %s as hard to put down as the ordinary strain" % SetupPage.times(r.durability)]
+			var kinds := []
+			for k: PackedStringArray in sim.specials():
+				kinds.append("%s %s" % [k[1].to_lower(), SetupPage.percent(r.shares[k[0]])])
+			all.append("Special undead: " + ", ".join(kinds) if r.specials else "No special undead")
+			line.call("What was changed", "\n".join(all))
+		for b: PackedStringArray in sim.beginnings():
+			if b[0] == r.origin:
+				line.call("How it began", "Not told. The closing report tells." if b[0] == "surprise" else b[1])
+	line.call("Seed", str(int(about.get("seed", 0))))
+	_box.add_child(Look.button("Copy the seed", func() -> void: DisplayServer.clipboard_set(str(int(about.get("seed", 0))))))
 	_box.add_child(Look.button("Back", first))
 
 
@@ -151,8 +147,8 @@ func saved() -> void:
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			_box.add_child(b)
-		var gone: Button
-		gone = Look.button("Delete this simulation", func() -> void:
+		var gone := Look.button("Delete this simulation", func() -> void: pass)
+		gone.pressed.connect(func() -> void:
 			if gone.text.begins_with("Delete"):
 				gone.text = "Press again: it is gone for good"
 				return

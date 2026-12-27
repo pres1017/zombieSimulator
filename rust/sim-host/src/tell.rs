@@ -191,7 +191,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "place_opens" => format!("After quiet days, people in {} begin to go out again.", s.s("place")),
         "place_resumes" => format!("Most people in {} live ordinary days again.", s.s("place")),
         "place_set_back" => format!("{} shuts its doors again: the danger is back.", s.s("place")),
-        "school_reopens" => format!("{} opens again.", bld()),
+        "school_reopens" => format!("School begins again at {}.", bld()),
         "enclave" => format!("{a} ends up in charge of {} people at {}.", s.n("size")?, bld()),
         "raid" => {
             let dead = s.all("killed").len();

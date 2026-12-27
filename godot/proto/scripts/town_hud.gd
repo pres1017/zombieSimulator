@@ -25,6 +25,10 @@ signal cast_pressed(person: int)
 ## What has been is gone through one after another: whose, or -1.
 signal steps_wanted(all: Array, at: int, person: int)
 
+## The hours until it begins are to go by at once.
+signal skip_wanted
+signal report_wanted
+
 ## A place out of somebody's story.
 signal spot_wanted(at: Vector2)
 
@@ -63,6 +67,11 @@ var _staged_name := Look.label("", 22)
 var _staged_text := Look.label("", 18)
 ## Several people's days, a crowd, an infection: a page of its own.
 var page: LinesPage
+## What came of it all.
+var report: ReportPage
+var _skip := Look.button("Skip to the outbreak", func() -> void: skip_wanted.emit())
+## That it is over.
+var _over := PanelContainer.new()
 ## What has been, one thing after another.
 var steps: Past
 ## Whom and what one keeps an eye on.
@@ -97,6 +106,7 @@ static func edge(b: StyleBoxFlat) -> StyleBoxFlat:
 func _init(host: SimHost) -> void:
 	super(host)
 	steps = Past.new(host)
+	report = ReportPage.new(host)
 
 
 func make_card() -> Card:
@@ -188,7 +198,62 @@ func _ready() -> void:
 	_make_find()
 	_make_steps()
 	_make_kept()
+	_make_over()
 	arrange()
+
+
+func _make_over() -> void:
+	for s: String in ["normal", "hover", "pressed"]:
+		_skip.add_theme_stylebox_override(s, edge(Look.box(TownNames.CHROME, 11, 20)))
+	_skip.visible = false
+	add_child(_skip)
+	_over.add_theme_stylebox_override("panel", edge(Look.box(Color(0.05, 0.06, 0.07, 0.97), 14, 10)))
+	_over.visible = false
+	add_child(_over)
+	add_child(report)
+	report.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	report.wanted.connect(func(k: int, i: int) -> void:
+		report.close()
+		wanted.emit(k, i))
+
+
+## Whether there is an ordinary day to skip.
+func show_skip(on: bool) -> void:
+	if on != _skip.visible:
+		_skip.visible = on
+		arrange()
+
+
+## It has come out one way or another: once, until it is put away.
+const OVERS := {
+	"wiped_out": ["Nobody is left", "Everyone who lived here is dead, or has got out."],
+	"recovered": ["The county has come through", "The state calls it contained. People begin to go out again."],
+	"zombies_gone": ["The last of the undead is gone", "None that anybody knows of. The days to come will tell."],
+}
+
+
+func tell_over(how: String) -> void:
+	for c in _over.get_children():
+		_over.remove_child(c)
+		c.queue_free()
+	var all := VBoxContainer.new()
+	_over.add_child(all)
+	var head := Look.label(OVERS[how][0], 25)
+	head.add_theme_font_override("font", load(BOLD))
+	all.add_child(head)
+	var l := Look.label(OVERS[how][1], 17, Look.FAINT)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	all.add_child(l)
+	var row := HBoxContainer.new()
+	row.add_child(Look.button("Read the report", func() -> void:
+		_over.visible = false
+		report_wanted.emit()))
+	row.add_child(Look.button("Stay a while", func() -> void: _over.visible = false))
+	all.add_child(row)
+	_over.visible = true
+	arrange()
+	l.custom_minimum_size.x = _over.custom_minimum_size.x - 30
+	arrange.call_deferred()
 
 
 func _make_watch() -> void:
@@ -490,7 +555,7 @@ func show_panel(p: Control) -> void:
 
 
 func take(number: int, json: String) -> bool:
-	if page.take(number, json) or steps.take(number, json):
+	if report.take(number, json) or page.take(number, json) or steps.take(number, json):
 		return true
 	if number == _since_asked:
 		_since_asked = -1
@@ -620,6 +685,12 @@ func show_floors(floor_: int, floors: int) -> void:
 
 
 func back() -> bool:
+	if report.visible:
+		report.close()
+		return true
+	if _over.visible:
+		_over.visible = false
+		return true
 	if _alone:
 		watch_over.emit()
 		return true
@@ -683,6 +754,11 @@ func arrange() -> void:
 	_alert.custom_minimum_size.x = minf(end.x - at.x, 430.0)
 	_alert.reset_size()
 	_alert.position = at + Vector2(-3000 if steps.visible else 0, 98 if _alone else 48)
+	_skip.reset_size()
+	_skip.position = Vector2(at.x + (end.x - at.x - _skip.size.x) / 2, end.y - 98) + Vector2(-3000 if steps.visible or _alone else 0, 0)
+	_over.custom_minimum_size.x = minf(end.x - at.x, 430.0)
+	_over.reset_size()
+	_over.position = Vector2(at.x + (end.x - at.x - _over.size.x) / 2, end.y - 60 - _over.size.y)
 	steps.pins.size = size
 	steps.custom_minimum_size.x = minf(end.x - at.x, 520.0)
 	steps.reset_size()

@@ -177,7 +177,8 @@ impl Asker {
                     followed.into_iter().filter(|&p| p >= 0 && (p as usize) < f.people()).collect();
                 let town = |k: usize| story::Town { name: self.map.towns[k].name.clone(), area: area(k) };
                 let towns: Vec<_> = (0..self.map.towns.len()).map(town).collect();
-                story::report(v, &self.map.name, &towns, &followed, q["closed"].as_bool() == Some(true)).map_err(bad)
+                let name = q["name"].as_str().unwrap_or(&self.map.name);
+                story::report(v, name, &towns, &followed, q["closed"].as_bool() == Some(true)).map_err(bad)
             }
             "circle" => story::circle(v, id(f.people())? as i64, self.dev).map_err(bad),
             "horde" => story::horde(v, id(run.sim().Z.n as usize)? as i64).map_err(bad),

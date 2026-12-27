@@ -7,8 +7,16 @@ signal scene(k: int)
 signal spot(at: Vector2)
 ## The bar with the four looks: whether it is to be there.
 signal compare(on: bool)
+## What has come of it all so far.
+signal report
 
 var comparing := false
+
+
+func _ready() -> void:
+	super()
+	theme.default_font = load(TownHud.FONT)
+	theme.default_font_size = 17
 
 
 func first(note := "") -> void:
@@ -18,6 +26,10 @@ func first(note := "") -> void:
 	_box.add_child(s)
 	_box.move_child(s, -3 if in_play else -2)
 	if in_play:
+		var r := Look.button("Close the book", func() -> void: report.emit())
+		r.tooltip_text = "What came of it all"
+		_box.add_child(r)
+		_box.move_child(r, 4)
 		var b := Look.button("Explore interiors", interiors)
 		_box.add_child(b)
 		_box.move_child(b, 3)
