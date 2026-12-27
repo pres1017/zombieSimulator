@@ -32,6 +32,17 @@ Second of the three parts of Phase 4 ([plan](https://claude.ai/artifact/LQCUPaKD
 
 ![One of the undead, a crowd, and the people of a nurse](phase-4b/1-who-they-are.jpg)
 
+**The camera goes in one of four ways** (Settings, in the menu). Preston chose the first as the usual one and wished for the others beside it. The same family and the same ten minutes, from the same moment:
+
+| | What it does | Gets to | Cuts | Lines |
+|---|---|---|---|---|
+| **Slow for new danger, then faster** | A line that only sums up does not slow the clock again | Day 2, 22:55 | 19 | 31 |
+| Slow for all that is told | Every line about danger slows it | Day 2, 16:55 | 17 | 29 |
+| Fewer words | The same, with only who it is, bites, deaths and people finding each other | Day 2, 16:45 | 16 | 16 |
+| Calmer, fewer cuts | Stays at least twice as long, leaves smaller events to the sheet | Day 2, 16:30 | 8 | 16 |
+
+![The menu and its settings](phase-4b/5-settings.jpg)
+
 ## Eight people nobody picked
 
 Drawn by number in Little Tallis (Severe, seed 3), read on an ordinary day without an outbreak and until day 6 of one.
@@ -79,12 +90,11 @@ On a desktop, in milliseconds, median and longest of five, Little Tallis after e
 
 - `tests/story.rs`: the camera hears of everything that happens to a household, once, by name, and never early. "Everyone" has each person once and under the right heading. Every one of a crowd stands under one heading that holds for them. What is new since a moment is the same asked at once or bit by bit. Asking any of it changes nothing.
 - `--check=watch` and `--check=keep` in the app: a touch gives the camera back; marks and alerts are there after the app is closed; nothing is told twice. **A run that was watched, marked, closed and opened ends at the digest of one left alone.**
-- **After Astra's first review**, each with a check of its own: what is said of somebody waits until they are in the picture; that somebody gets up again is told once, when it is seen, however long after their death; "Since you last looked" moves to what was shown and not to now; the tap that takes the camera back touches nothing; the same number in another run has another portrait.
+- **After Astra's first review**, each with a check of its own: what is said of somebody waits until they are in the picture; that somebody gets up again is told once, when it is seen, however long after their death; "Since you last looked" moves to what was shown and not to now; the tap that takes the camera back touches nothing; the same number in another run has another portrait. The four ways of the camera each do what the settings say, and the choice is kept.
 - `tests/interiors.rs`: what is broken is where it gave. `tests/fights.rs`: all twenty, with the changed playback.
 
 ## Open
 
-- **The camera's pace** is Preston's to choose. What is built is what Astra and Claude suggest. In the ten-minute film, made before it, a line that only summed up an encounter slowed the picture again, and the camera stayed with one house for almost three minutes.
 - **The phone**: the new stages of "Measure drawing", and how the gestures feel.
 - When the camera follows somebody behind a large flat roof, the roof can fill half of the picture.
 - Those who stand in the past are shown at the place, not on the floor or in the room they were in.

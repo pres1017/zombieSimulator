@@ -245,9 +245,45 @@ func _captions(d: Director) -> void:
 	hold("and the first one's is as old as it was", d._same > 40.0, d._same)
 	d._tell(beat, one)
 	hold("something new does slow it", d._same == 0.0, d._same)
+	await _ways(d, beat, one)
+	d._say_nothing()
 	d.said.disconnect(hear)
 	d.set_process(true)
 	m.stop_watching()
+
+
+## The four ways of the settings: each does what it says there, and the one chosen is kept.
+func _ways(d: Director, small: Dictionary, one: int) -> void:
+	var m := main as TownMain
+	var menu := main.menu as TownMenu
+	hold("it slows for new danger and then goes faster, unless one wants it otherwise", Director.way == "fresh")
+	var late := {"tick": m.seen_tick() - 4}
+	var does := {}
+	for w: String in Director.WAYS:
+		menu.settings()
+		var boxes := menu._box.get_children().filter(func(c: Node) -> bool: return c is CheckBox and c.get_meta("way") == w)
+		boxes[0].pressed.emit()
+		Director.way = "none"
+		Director.read_way()
+		hold("chosen in the settings, it is kept: %s" % Director.WAYS[w][0], boxes.size() == 1 and Director.way == w, Director.way)
+		d._say_nothing()
+		d._pending = []
+		d._known = {}
+		d._same = 50.0
+		d._tell(small.merged(late, true), one)
+		var slows := d._same == 0.0
+		var says_small := not d._lines.is_empty()
+		d._lines = []
+		d._tell(small.merged({"kind": "bitten", "weight": 8, "head": "One is bitten"}, true), one)
+		var says_bite := not d._lines.is_empty()
+		d._heard({"tick": m.seen_tick(), "people": d.people, "state": "", "beats": [small.merged({"key": "small", "big": false}, true),
+				small.merged({"key": "bite", "big": true, "kind": "bitten"}, true)]})
+		does[w] = [slows, says_small, says_bite, d._pending.size(), d._slower()]
+	hold("and each does what it says", does == {"fresh": [false, true, true, 2, 1.0], "filmed": [true, true, true, 2, 1.0],
+			"few": [true, false, true, 2, 1.0], "calm": [false, true, true, 1, 2.0]}, does)
+	Director.choose_way("fresh")
+	menu.first()
+	menu.visible = false
 
 
 ## The tap that takes the camera back opens nothing and closes nothing, wherever it falls; the next one does.

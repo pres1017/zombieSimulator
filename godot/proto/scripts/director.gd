@@ -51,6 +51,23 @@ const BACK := 36
 const WEIGHT := {"death": 9, "loss": 4, "bitten": 8, "undead": 7, "fell": 5, "reunited": 7, "met": 6, "parted": 6, "news": 6, "gone": 6,
 		"bite": 5, "refuge": 5, "run": 5, "fight": 6, "leave": 4, "move": 4, "evacuate": 4, "door": 4, "aware": 3, "hide": 3, "group": 3}
 
+## The ways it can go, for the settings: what each is called there and what it does. The first is the usual one.
+const WAYS := {
+	"fresh": ["Slow for new danger, then faster", "The clock slows when danger is new. While nothing changes it speeds up again, and a line that only sums up does not slow it."],
+	"filmed": ["Slow for all that is told", "Every line about somebody in danger slows the clock again, so the camera can stay with one house for minutes."],
+	"few": ["Fewer words", "Like the one above, but it says only who it is, bites, deaths and people finding each other."],
+	"calm": ["Calmer, fewer cuts", "It stays at least twice as long with each person and leaves smaller events to their sheet."],
+}
+## Where the player's choice is kept: it is the app's and no run's.
+const SETTINGS := "user://settings.json"
+## In the calm way it stays so many times as long, and of what weighs less nothing is told.
+const CALM := 2.0
+const SMALL := 6
+## All that is told with fewer words.
+const FEW: Array[String] = ["bitten", "death", "loss", "reunited", "met"]
+
+static var way := "fresh"
+
 var main: TownMain
 var on := false
 ## Whose story it is, and who is in the picture.
@@ -92,6 +109,24 @@ var _off := Vector2.ZERO
 var _last := Vector2.INF
 var _over := false
 var _again := 0.0
+
+
+static func read_way() -> void:
+	var was: Variant = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS)) if FileAccess.file_exists(SETTINGS) else null
+	var kept := str(was.get("camera", "")) if was is Dictionary else ""
+	way = kept if WAYS.has(kept) else "fresh"
+
+
+static func choose_way(to: String) -> void:
+	way = to
+	var f := FileAccess.open(SETTINGS, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"camera": way}))
+
+
+## So many times as long as usual it stays with somebody.
+func _slower() -> float:
+	return CALM if way == "calm" else 1.0
 
 
 ## Begins with the story of `p`, or with one that it finds (-1).
@@ -201,6 +236,8 @@ func _heard(a: Dictionary) -> void:
 		if b.kind == "learns":
 			continue # (what somebody has come to understand is in their story, and nothing to look at)
 		b.weight = int(WEIGHT.get(b.kind, 1)) + (2 if b.big else 0)
+		if way == "calm" and b.weight < SMALL:
+			continue
 		b.age = 0.0
 		_pending.append(b)
 	if first:
@@ -257,7 +294,7 @@ func _look_about() -> void:
 	if near.y < NEAR * 2.0 and _same < HOLDS:
 		_quiet = minf(_quiet, 20.0)
 	var rig := main.rig as TownRig
-	var slowly := minf(_since / LINGERS, 1.0)
+	var slowly := minf(_since / (LINGERS * _slower()), 1.0)
 	rig.lens(TIGHT if danger else lerpf(WITH, WIDE, slowly) if _quiet > 12.0 else WITH)
 	if own_pace:
 		return
@@ -280,7 +317,7 @@ func _decide(delta: float) -> void:
 		_pending.erase(b)
 		_tell(b, who)
 	_pending = _pending.filter(func(b: Dictionary) -> bool: return b.age < 40.0 or b.weight >= 8)
-	if _hold > 0.0 or _since < STAYS:
+	if _hold > 0.0 or _since < STAYS * _slower():
 		return
 	if _over:
 		if _next_line() < 0 and _reads <= 0.0:
@@ -309,12 +346,12 @@ func _decide(delta: float) -> void:
 	# any of the others
 	if _calm < 12.0 or _same < HOLDS and people.any(func(p: Dictionary) -> bool: return main.sim.stage_near(int(p.id), NEAR).x > 0.0):
 		return
-	if _quiet > ENOUGH:
+	if _quiet > ENOUGH * _slower():
 		_find()
 		return
 	var r := _row(who)
 	var gone: bool = not r.is_empty() and r.how in ["dead", "turned", "gone"]
-	if _since > (STAYS + 4.0 if gone else LINGERS) and (gone or _quiet > 15.0):
+	if _since > (STAYS + 4.0 if gone else LINGERS) * _slower() and (gone or _quiet > 15.0):
 		var next := {}
 		for p: Dictionary in people:
 			var id := int(p.id)
@@ -365,13 +402,15 @@ static func _cap(s: String) -> String:
 ## `over`: who is in the picture for it.
 func _tell(b: Dictionary, over: int) -> void:
 	_quiet = 0.0
-	if main.seen_tick() - int(b.tick) < OLD:
+	if main.seen_tick() - int(b.tick) < OLD or way in ["filmed", "few"]:
 		_same = 0.0
 		_left.erase(over)
 	if b.kind in ["death", "loss"]:
 		_hold = MOURNS
 	elif b.kind == "bitten":
 		_hold = 6.0
+	if way == "few" and b.kind not in FEW:
+		return
 	var why := ""
 	for w: String in b.why:
 		if why == "" or why.length() + w.length() < 90:
@@ -442,7 +481,7 @@ func _say_nothing_yet() -> void:
 
 
 func _take(p: int, at_once: bool) -> void:
-	if who >= 0:
+	if who >= 0 and way in ["fresh", "calm"]:
 		_left[who] = [_same, _clock]
 	who = p
 	_since = 0.0

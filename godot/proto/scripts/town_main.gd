@@ -39,6 +39,8 @@ func _ready() -> void:
 	closeness = [0.0, 0.2, 0.8, 3.0, 9.0, 24.0]
 	super()
 	director.main = self
+	Director.read_way()
+	Director.way = arg("way", Director.way) # (for films and checks)
 	add_child(director)
 	answered.connect(director.take)
 	watching.main = self

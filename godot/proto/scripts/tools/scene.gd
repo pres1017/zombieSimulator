@@ -206,6 +206,10 @@ func page() -> void:
 		(main.menu as TownMenu).showcase()
 	elif Main.arg("page") == "3":
 		(main.menu as TownMenu).looks()
+	elif Main.arg("page") == "4":
+		(main.menu as TownMenu).settings()
+	elif Main.arg("page") == "5":
+		pass # (the first page itself)
 	else:
 		(main.menu as TownMenu).interiors()
 	await frames(5)
