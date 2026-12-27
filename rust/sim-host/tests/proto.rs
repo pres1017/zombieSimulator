@@ -15,7 +15,7 @@ use sim_host::snap::DARK;
 use sim_host::Kind;
 
 mod common;
-use common::{begin, begin_in, digest, eye, ticks, Dir, TICKS};
+use common::{begin, begin_in, begin_with, digest, eye, ticks, Dir, TICKS};
 
 fn whole(m: &Mesh, what: &str) {
     let n = m.pos.len();
@@ -216,7 +216,8 @@ fn what_is_paved_and_parked_keeps_clear_of_roads_walls_and_cars() {
 #[test]
 fn nobody_darts_about_vanishes_or_goes_through_walls() {
     let d = Dir::new("gait");
-    let mut h = begin(&d, "run");
+    let mut h =
+        begin_with(&d, "run", "configs/small.yaml", &["run.seed=3", "strain.virulence=2.5", "infection.first_cases=4"]);
     let map = h.map().unwrap();
     let snaps = ticks(&mut h, 100, TICKS);
     // (as it is, and in the refined look)
@@ -228,6 +229,10 @@ fn nobody_darts_about_vanishes_or_goes_through_walls() {
             let mut live = Live::new(map.clone(), land.clone());
             let (mut next, mut shown, mut walked) = (0, 0, 0);
             let mut last: Vec<(Kind, u32, (f32, f32))> = vec![];
+            // (as far as anyone goes in a tick, in the time that it is shown; when ticks are quicker
+            // than anyone can be shown to walk, several at once: 2100 m as the crow flies, more by road)
+            let far = if lasts > 0.8 { 1500.0 } else { 3150.0 };
+            let most = 12.0 + far / f32::max(lasts, 0.5);
             for f in 0..2400 {
                 let time = f as f32 * dt;
                 while next < snaps.len() && time >= next as f32 * lasts {
@@ -254,15 +259,12 @@ fn nobody_darts_about_vanishes_or_goes_through_walls() {
                     let Some(was) = last.iter().find(|l| (l.0, l.1) == (kind, id)) else { continue };
                     let v = (was.2 .0 - at.0).hypot(was.2 .1 - at.1) / dt;
                     walked += usize::from(v > 0.1);
-                    // (as far as anyone goes in a tick, in the time that it is shown; when ticks are quicker
-                    // than anyone can be shown to walk, several at once: 2100 m as the crow flies, more by road)
-                    let far = if lasts > 0.8 { 1500.0 } else { 3150.0 };
-                    let most = 12.0 + far / f32::max(lasts, 0.5);
                     assert!(v < most, "{kind:?} {id} at {v} m/s, {lasts} s a tick, {was:?} {at:?} {time}");
                 }
                 // in the open, nobody is gone from one frame to the next while the run has them out there
+                // (unless they are out of view in that time)
                 for &(kind, id, at) in &last {
-                    let inner = (at.0 - t.x).abs().max((at.1 - t.y).abs()) < 350.0;
+                    let inner = (at.0 - t.x).abs().max((at.1 - t.y).abs()) < 400.0 - f32::max(50.0, most * dt);
                     if !inner || now.iter().any(|n| (n.0, n.1) == (kind, id)) {
                         continue;
                     }
@@ -270,7 +272,9 @@ fn nobody_darts_about_vanishes_or_goes_through_walls() {
                         let f = if kind == Kind::Person { &s.people } else { &s.undead };
                         f.at.get(id as usize) == Some(&-1) && f.s[id as usize] & (state::DEAD | state::GONE) == 0
                     };
-                    let recent = &snaps[next.saturating_sub(1 + (3.0 / lasts) as usize)..next];
+                    // (as the run had them in the last three seconds: whoever is still on their way in when
+                    // the run has them out again goes in first)
+                    let recent = &snaps[(((time - 3.0) / lasts).max(0.0) as usize).min(next - 1)..next];
                     assert!(
                         !recent.iter().all(|s| out(s)),
                         "{kind:?} {id} vanishes at {at:?}, {lasts} s a tick, {time}"

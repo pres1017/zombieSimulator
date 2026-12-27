@@ -1,0 +1,225 @@
+What the undead around the shooter of film 41 hear, see and go after under all the rules of Phase 3G
+
+The same save as ../phase-3f/undead-41.txt, from just before the shot, carried on by engine 6:
+  tar xJf godot/proto/benchmark/film-41.tar.xz -C DIR
+  cd rust && cargo run --release -p sim-host --example undead -- --run=DIR 317 323 15639 21973 70
+
+A line "tick 318" is the step from tick 318 to 319. "pull": how strongly it still goes for what it last heard.
+FIRES: who fires in the tick's fights, from where, and what comes of each shot, as the fight has it. Then what each of
+those within 70 m makes of the shots before the tick is over: what it was after until then, whether it turns, when it
+sets off, and what it is after now. BESIDES: rounds that went at people instead, and what the log says of them. DEFERRED: what one that had done its walking for that tick does in the next.
+
+tick 317	day 1 22:25
+  undead 9 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then after somebody (person 8707), moves 2 m
+  undead 10 at 15642,22005	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8711 (bitten) at 2 m, 8707 (bitten) at 2 m, 8710 (bitten) at 6 m	then after somebody (person 8711), moves 2 m
+  undead 12 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then after somebody (person 8707), moves 2 m
+  undead 18 at 15644,22003	idle	hears scream 0.80 from 15644,22003, 1 m off (pull 0.30 before)	nearest: 8707 (bitten) at 3 m, 8711 (bitten) at 3 m, 8710 (bitten) at 4 m	then after somebody (person 8707), moves 3 m
+  undead 20 at 15624,22003	at a wall (building 3744)	hears scream 0.80 from 15644,22003, 20 m off (pull 1.00 before)	nearest: 8707 (bitten) at 17 m, 8711 (bitten) at 19 m, 8710 (bitten) at 20 m	then at a wall (building 3744), moves 0 m
+  undead 35 at 15642,22005	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8711 (bitten) at 2 m, 8707 (bitten) at 2 m, 8710 (bitten) at 6 m	then after somebody (person 8711), moves 2 m
+  undead 39 at 15642,22005	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8711 (bitten) at 2 m, 8707 (bitten) at 2 m, 8710 (bitten) at 6 m	then after somebody (person 8711), moves 2 m
+  undead 41 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then after somebody (person 8707), moves 2 m
+  undead 42 at 15617,21958	idle	hears hammering 0.60 from 15685,21939, 71 m off (pull 0.99 before)	nearest: 8710 (bitten) at 49 m, 8712 (bitten) at 50 m, 8707 (bitten) at 51 m	then at a wall (building 3422), moves 64 m
+  undead 46 at 15644,22003	idle	hears scream 0.80 from 15644,22003, 1 m off (pull 0.30 before)	nearest: 8707 (bitten) at 3 m, 8711 (bitten) at 3 m, 8710 (bitten) at 4 m	then after somebody (person 8707), moves 3 m
+  undead 51 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then after somebody (person 8707), moves 2 m
+  undead 52 at 15641,22003	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 4 m, 8710 (bitten) at 4 m	then after somebody (person 8707), moves 0 m
+  undead 55 at 15641,22003	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 4 m, 8710 (bitten) at 4 m	then after somebody (person 8707), moves 0 m
+  undead 59 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then after somebody (person 8707), moves 2 m
+  undead 61 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then after somebody (person 8707), moves 2 m
+  undead 63 at 15637,22003	at a wall (building 3744)	hears scream 0.80 from 15644,22003, 7 m off (pull 1.00 before)	nearest: 8707 (bitten) at 4 m, 8711 (bitten) at 6 m, 8710 (bitten) at 7 m	then after somebody (person 8707), moves 4 m
+  undead 64 at 15641,22003	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8707 (bitten) at 0 m, 8711 (bitten) at 4 m, 8710 (bitten) at 4 m	then after somebody (person 8707), moves 0 m
+  undead 67 at 15640,22003	idle	hears scream 0.80 from 15644,22003, 5 m off (pull 0.30 before)	nearest: 8707 (bitten) at 2 m, 8711 (bitten) at 5 m, 8710 (bitten) at 6 m	then after somebody (person 8707), moves 2 m
+  undead 73 at 15642,22005	idle	hears scream 0.80 from 15644,22003, 3 m off (pull 0.30 before)	nearest: 8711 (bitten) at 2 m, 8707 (bitten) at 2 m, 8710 (bitten) at 6 m	then after somebody (person 8711), moves 2 m
+  undead 75 at 15644,22003	idle	hears scream 0.80 from 15644,22003, 1 m off (pull 0.30 before)	nearest: 8707 (bitten) at 3 m, 8711 (bitten) at 3 m, 8710 (bitten) at 4 m	then after somebody (person 8707), moves 3 m
+  undead 79 at 15642,21986	idle	hears hammering 0.60 from 15685,21939, 64 m off (pull 0.00 before)	nearest: 8710 (bitten) at 13 m, 8712 (bitten) at 13 m, 8707 (bitten) at 16 m	then after somebody (person 8710), moves 17 m
+tick 318	day 1 22:30
+  undead 0 at 15586,21948	goes to a place (15616,21989)	hears dog_bark 0.48 from 15427,21961, 160 m off (pull 0.83 before)	nearest: 4872 at 70 m, 4874 at 71 m, 5629 at 71 m	then at a wall (building 3744), moves 36 m
+  undead 9 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 10 at 15643,22006	after somebody (person 8711)	hears dog_bark 0.60 from 15635,22047, 41 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4875 at 40 m	then after somebody (person 8711), moves 51 m
+  undead 12 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 18 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 20 at 15624,22003	after somebody (person 4874)	hears dog_bark 0.60 from 15635,22047, 45 m off (pull 0.99 before)	nearest: 4874 at 22 m, 4872 at 24 m, 5629 at 24 m	then after somebody (person 4874), moves 22 m
+  undead 35 at 15643,22006	after somebody (person 8711)	hears dog_bark 0.60 from 15635,22047, 41 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4875 at 40 m	then after somebody (person 8711), moves 51 m
+  undead 39 at 15643,22006	after somebody (person 8711)	hears dog_bark 0.60 from 15635,22047, 41 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4875 at 40 m	then after somebody (person 8711), moves 51 m
+  undead 41 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 42 at 15676,21936	at a wall (building 3422)	hears dog_bark 0.48 from 15635,22047, 118 m off (pull 0.60 before)	nearest: 8710 (bitten) at 73 m, 8707 (bitten) at 75 m, 8711 (bitten) at 78 m	then at a wall (building 3422), moves 0 m
+  undead 46 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 51 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 52 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 54 at 15629,21924	goes to a place (15628,21988)	hears dog_bark 0.48 from 15635,22047, 122 m off (pull 0.92 before)	nearest: 4874 at 94 m, 4872 at 95 m, 5629 at 96 m	then goes to a place (15628,21988), moves 32 m
+  undead 55 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 59 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 61 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 63 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.99 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 64 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 67 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 73 at 15643,22006	after somebody (person 8711)	hears dog_bark 0.60 from 15635,22047, 41 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4875 at 40 m	then after somebody (person 8711), moves 51 m
+  undead 75 at 15641,22003	after somebody (person 8707)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.80 before)	nearest: 4874 at 38 m, 5629 at 40 m, 4872 at 40 m	then after somebody (person 8707), moves 49 m
+  undead 79 at 15644,22003	after somebody (person 8710)	hears dog_bark 0.60 from 15635,22047, 45 m off (pull 0.60 before)	nearest: 4874 at 40 m, 5629 at 42 m, 4872 at 42 m	then after somebody (person 8710), moves 47 m
+  FIRES person 5217 at 15644,21986 in building 3744, 2 rounds: undead 54 Nothing, undead 54 Nothing
+  BESIDES person 2651, 2 rounds not at the undead: {"t":318,"k":"mistaken","a":2651,"b":5629,"d":5,"outcome":"down","bld":3744,"night":true,"h":4.8,"x":15643,"y":21984,"tx":15640,"ty":21988} {"t":318,"k":"trust","a":5629,"b":2651,"v":0.0,"d":-3.0,"why":"shot me for one of them"}
+    undead 0 at 15616,21969	32 m from the shot	until then at a wall (building 3744)	turns to it, sets off 107 s after the tick began	then goes to a place (15642,21994), moves 0 m
+    undead 9 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 10 at 15694,22012	56 m from the shot	until then after somebody (person 8711)	does not turn to it	then after somebody (person 8711), moves 0 m
+    undead 12 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 18 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 20 at 15606,22016	48 m from the shot	until then after somebody (person 4874)	does not turn to it	then after somebody (person 4874), moves 0 m
+    undead 35 at 15694,22012	56 m from the shot	until then after somebody (person 8711)	does not turn to it	then after somebody (person 8711), moves 0 m
+    undead 39 at 15694,22012	56 m from the shot	until then after somebody (person 8711)	does not turn to it	then after somebody (person 8711), moves 0 m
+    undead 41 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 42 at 15676,21936	59 m from the shot	until then at a wall (building 3422)	does not turn to it	then at a wall (building 3422), moves 0 m
+    undead 46 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 51 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 52 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 54 at 15628,21956	32 m from the shot	until then goes to a place (15628,21988)	does not turn to it	then after somebody (person 4871), moves 0 m
+    undead 55 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 59 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 61 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 63 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 64 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 67 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 73 at 15694,22012	56 m from the shot	until then after somebody (person 8711)	does not turn to it	then after somebody (person 8711), moves 0 m
+    undead 75 at 15690,22010	53 m from the shot	until then after somebody (person 8707)	does not turn to it	then after somebody (person 8707), moves 0 m
+    undead 79 at 15690,22007	52 m from the shot	until then after somebody (person 8710)	does not turn to it	then after somebody (person 8710), moves 0 m
+tick 319	day 1 22:35
+  undead 0 at 15616,21969	goes to a place (15642,21994)	hears gunshot 1.00 from 15643,21984, 32 m off (pull 0.98 before)	nearest: 4871 at 27 m, 4873 at 29 m, 4875 at 30 m	then at a wall (building 3744), moves 2 m
+  undead 9 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 10 at 15694,22012	after somebody (person 8711)	hears gunshot 0.95 from 15643,21984, 57 m off (pull 0.79 before)	nearest: 8710 (bitten) at 41 m, 8711 (bitten) at 44 m, 8707 (bitten) at 46 m	then after somebody (person 8711), moves 44 m
+  undead 12 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 18 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 20 at 15606,22016	after somebody (person 4874)	hears gunshot 0.95 from 15643,21984, 49 m off (pull 0.97 before)	nearest: 4876 at 43 m, 4875 at 43 m, 5629 at 44 m	then after somebody (person 4874), moves 40 m
+  undead 35 at 15694,22012	after somebody (person 8711)	hears gunshot 0.95 from 15643,21984, 57 m off (pull 0.79 before)	nearest: 8710 (bitten) at 41 m, 8711 (bitten) at 44 m, 8707 (bitten) at 46 m	then after somebody (person 8711), moves 44 m
+  undead 38 at 15603,21917	goes to a place (15636,21965)	hears gunshot 1.00 from 15643,21984, 79 m off (pull 0.96 before)	nearest: 4871 at 75 m, 4873 at 77 m, 4872 at 79 m	then at a wall (building 3744), moves 63 m
+  undead 39 at 15694,22012	after somebody (person 8711)	hears gunshot 0.95 from 15643,21984, 57 m off (pull 0.79 before)	nearest: 8710 (bitten) at 41 m, 8711 (bitten) at 44 m, 8707 (bitten) at 46 m	then after somebody (person 8711), moves 44 m
+  undead 41 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 42 at 15676,21936	at a wall (building 3422)	hears gunshot 1.00 from 15643,21984, 59 m off (pull 0.59 before)	nearest: 4872 at 58 m, 4873 at 59 m, 4871 at 60 m	then at a wall (building 3422), moves 0 m
+  undead 46 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 51 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 52 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 54 at 15628,21956	after somebody (person 4871)	hears gunshot 1.00 from 15643,21984, 32 m off (pull 0.90 before)	nearest: 4871 at 28 m, 4873 at 30 m, 4872 at 32 m	then after somebody (person 4871), moves 17 m
+  undead 55 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 59 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 61 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 63 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.97 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 64 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 67 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 73 at 15694,22012	after somebody (person 8711)	hears gunshot 0.95 from 15643,21984, 57 m off (pull 0.79 before)	nearest: 8710 (bitten) at 41 m, 8711 (bitten) at 44 m, 8707 (bitten) at 46 m	then after somebody (person 8711), moves 44 m
+  undead 75 at 15690,22010	after somebody (person 8707)	hears gunshot 0.95 from 15643,21984, 53 m off (pull 0.79 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 49 m	then after somebody (person 8707), moves 49 m
+  undead 79 at 15690,22007	after somebody (person 8710)	hears gunshot 0.95 from 15643,21984, 52 m off (pull 0.59 before)	nearest: 8710 (bitten) at 45 m, 8711 (bitten) at 48 m, 8707 (bitten) at 50 m	then after somebody (person 8710), moves 45 m
+  DEFERRED undead 0, turned by the shot of tick 318 (sets off 107 s after the tick began): gets to the house it was fired from, moves 2.2 m, then at a wall (building 3744)
+tick 320	day 1 22:40
+  undead 0 at 15618,21968	after somebody (person 3806)	hears scream 0.80 from 15643,21990, 33 m off (pull 0.97 before)	nearest: 3806 at 28 m, 4610 at 30 m, 5628 at 30 m	then after somebody (person 3806), moves 22 m
+  undead 20 at 15644,22003	after somebody (person 3807)	hears dog_bark 0.60 from 15635,22047, 45 m off (pull 0.96 before)	nearest: 3807 (bitten) at 13 m, 4608 at 13 m, 4609 at 16 m	then after somebody (person 3807), moves 2 m
+  undead 29 at 15601,21929	goes to a place (15633,21995)	hears scream 0.80 from 15643,21990, 74 m off (pull 0.93 before)	nearest: 4199 at 60 m, 5009 at 61 m, 5198 at 62 m	then goes to a place (15633,21995), moves 34 m
+  undead 38 at 15637,21969	after somebody (person 3806)	hears scream 0.80 from 15643,21990, 21 m off (pull 1.00 before)	nearest: 3806 at 17 m, 4610 at 18 m, 5628 at 18 m	then after somebody (person 3806), moves 3 m
+  undead 42 at 15617,21986	goes to a place (15627,21996)	hears scream 0.80 from 15643,21990, 26 m off (pull 0.53 before)	nearest: 3806 at 23 m, 4610 at 25 m, 5628 at 25 m	then goes to a place (15644,22018), moves 30 m
+  undead 54 at 15639,21970	after somebody (person 3806)	hears scream 0.80 from 15643,21990, 20 m off (pull 0.89 before)	nearest: 3806 at 16 m, 4610 at 17 m, 5628 at 17 m	then after somebody (person 3806), moves 1 m
+tick 321	day 1 22:45
+  undead 0 at 15640,21970	after somebody (person 4611)	hears scream 0.80 from 15640,21984, 14 m off (pull 0.95 before)	nearest: 4611 (bitten) at 14 m, 4610 at 17 m, 4609 at 17 m	then after somebody (person 4611), moves 0 m
+  undead 16 at 15651,21922	goes to a place (15641,21976)	hears scream 0.80 from 15640,21984, 63 m off (pull 0.80 before)	nearest: 4611 (bitten) at 63 m, 4609 at 65 m, 4610 at 65 m	then goes to a place (15641,21976), moves 19 m
+  undead 20 at 15642,22003	after somebody (person 3807)	hears hammering 0.60 from 15686,22064, 75 m off (pull 0.94 before)	nearest: 3807 (bitten) at 13 m, 4608 at 15 m, 4610 at 16 m	then after somebody (person 3807), moves 0 m
+  undead 29 at 15616,21960	after somebody (person 4004)	hears scream 0.80 from 15640,21984, 34 m off (pull 0.92 before)	nearest: 4004 at 15 m, 4005 at 17 m, 4003 at 18 m	then after somebody (person 4004), moves 15 m
+  undead 38 at 15640,21970	after somebody (person 4611)	hears scream 0.80 from 15640,21984, 14 m off (pull 0.99 before)	nearest: 4611 (bitten) at 14 m, 4610 at 17 m, 4609 at 17 m	then after somebody (person 4611), moves 0 m
+  undead 42 at 15642,22003	after somebody (person 3807)	hears hammering 0.60 from 15686,22064, 75 m off (pull 0.80 before)	nearest: 3807 (bitten) at 13 m, 4608 at 15 m, 4610 at 16 m	then after somebody (person 3807), moves 0 m
+  undead 50 at 15609,21926	goes to a place (15631,21960)	hears scream 0.80 from 15640,21984, 66 m off (pull 0.87 before)	nearest: 4004 at 47 m, 4003 at 50 m, 4005 at 50 m	then at a wall (building 3744), moves 48 m
+  undead 54 at 15640,21970	after somebody (person 4611)	hears scream 0.80 from 15640,21984, 14 m off (pull 0.88 before)	nearest: 4611 (bitten) at 14 m, 4610 at 17 m, 4609 at 17 m	then after somebody (person 4611), moves 0 m
+  FIRES person 5217 at 15644,21986 in building 3744, 4 rounds: undead 50 Nothing, undead 50 Nothing, undead 0 Crippled, undead 0 Nothing
+  FIRES person 2651 at 15643,21984 in building 3744, 4 rounds: undead 50 Nothing, undead 50 Staggered, undead 0 Nothing, undead 0 Staggered
+  BESIDES person 5217, 1 rounds not at the undead: {"t":321,"k":"mistaken","a":5217,"b":4005,"d":6,"outcome":"dead","bld":3744,"night":true,"h":4.8,"x":15644,"y":21986,"tx":15639,"ty":21990}
+    undead 0 at 15641,21970	15 m from the shot	until then after somebody (person 4611)	does not turn to it	then after somebody (person 4003), moves 0 m
+    undead 16 at 15647,21941	43 m from the shot	until then goes to a place (15641,21976)	does not turn to it	then goes to a place (15641,21976), moves 0 m
+    undead 20 at 15642,22003	17 m from the shot	until then after somebody (person 3807)	does not turn to it	then after somebody (person 4610), moves 0 m
+    undead 29 at 15611,21973	34 m from the shot	until then after somebody (person 4004)	does not turn to it	then after somebody (person 4004), moves 0 m
+    undead 38 at 15641,21970	15 m from the shot	until then after somebody (person 4611)	does not turn to it	then after somebody (person 4003), moves 0 m
+    undead 42 at 15642,22003	17 m from the shot	until then after somebody (person 3807)	does not turn to it	then after somebody (person 4610), moves 0 m
+    undead 50 at 15632,21968	20 m from the shot	until then at a wall (building 3744)	does not turn to it	then after somebody (person 4003), moves 0 m
+    undead 54 at 15641,21970	15 m from the shot	until then after somebody (person 4611)	does not turn to it	then after somebody (person 4003), moves 0 m
+tick 322	day 1 22:50
+  undead 0 at 15641,21970	after somebody (person 4003)	hears gunshot 1.00 from 15643,21984, 15 m off (pull 0.94 before)	nearest: 4003 at 13 m, 4004 at 17 m, 3807 (bitten) at 20 m	then after somebody (person 4003), moves 4 m
+  undead 16 at 15647,21941	goes to a place (15641,21976)	hears gunshot 1.00 from 15643,21984, 43 m off (pull 0.79 before)	nearest: 4352 at 42 m, 4003 at 42 m, 4351 at 42 m	then at a wall (building 3744), moves 29 m
+  undead 20 at 15642,22003	after somebody (person 4610)	hears gunshot 0.95 from 15643,21984, 18 m off (pull 0.93 before)	nearest: 4610 at 1 m, 4611 (bitten) at 2 m, 4608 at 2 m	then after somebody (person 4610), moves 1 m
+  undead 29 at 15611,21973	after somebody (person 4004)	hears gunshot 1.00 from 15643,21984, 34 m off (pull 0.91 before)	nearest: 4004 at 34 m, 4003 at 34 m, 3807 (bitten) at 36 m	then after somebody (person 4004), moves 43 m
+  undead 38 at 15641,21970	after somebody (person 4003)	hears gunshot 1.00 from 15643,21984, 15 m off (pull 0.97 before)	nearest: 4003 at 13 m, 4004 at 17 m, 3807 (bitten) at 20 m	then after somebody (person 4003), moves 4 m
+  undead 42 at 15642,22003	after somebody (person 4610)	hears gunshot 0.95 from 15643,21984, 18 m off (pull 0.79 before)	nearest: 4610 at 1 m, 4611 (bitten) at 2 m, 4608 at 2 m	then after somebody (person 4610), moves 1 m
+  undead 50 at 15632,21968	after somebody (person 4003)	hears gunshot 1.00 from 15643,21984, 20 m off (pull 0.86 before)	nearest: 4003 at 19 m, 4004 at 21 m, 3807 (bitten) at 24 m	then after somebody (person 4003), moves 12 m
+  undead 54 at 15641,21970	after somebody (person 4003)	hears gunshot 1.00 from 15643,21984, 15 m off (pull 0.86 before)	nearest: 4003 at 13 m, 4004 at 17 m, 3807 (bitten) at 20 m	then after somebody (person 4003), moves 4 m
+tick 323	day 1 22:55
+  undead 0 at 15644,21970	after somebody (person 4004)	hears scream 0.80 from 15643,21990, 20 m off (pull 0.93 before)	nearest: 4004 at 16 m, 4349 at 16 m, 4348 at 18 m	then after somebody (person 4004), moves 2 m
+  undead 10 at 15668,21984	after somebody (person 3807)	hears scream 0.80 from 15643,21990, 26 m off (pull 0.95 before)	nearest: 3807 (bitten) at 26 m, 4004 at 26 m, 4349 at 26 m	then after somebody (person 3807), moves 32 m
+  undead 12 at 15668,21983	after somebody (person 3807)	hears scream 0.80 from 15643,21990, 26 m off (pull 0.91 before)	nearest: 3807 (bitten) at 26 m, 4004 at 26 m, 4349 at 26 m	then after somebody (person 3807), moves 32 m
+  undead 16 at 15647,21970	after somebody (person 4004)	hears scream 0.80 from 15643,21990, 20 m off (pull 1.00 before)	nearest: 4004 at 17 m, 4349 at 17 m, 4348 at 18 m	then after somebody (person 4004), moves 33 m
+  undead 18 at 15669,21975	after somebody (person 4004)	hears scream 0.80 from 15643,21990, 30 m off (pull 0.95 before)	nearest: 4004 at 29 m, 4349 at 29 m, 4348 at 30 m	then after somebody (person 4004), moves 27 m
+  undead 20 at 15641,22003	after somebody (person 3807)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.91 before)	nearest: 3807 (bitten) at 13 m, 4348 at 15 m, 4004 at 16 m	then after somebody (person 3807), moves 1 m
+  undead 23 at 15619,21909	after somebody (person 4348)	hears scream 0.80 from 15643,21990, 84 m off (pull 0.42 before)	nearest: 4004 at 81 m, 4349 at 81 m, 4348 at 82 m	then goes to a place (15659,21958), moves 30 m
+  undead 29 at 15641,22003	after somebody (person 3807)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.89 before)	nearest: 3807 (bitten) at 13 m, 4348 at 15 m, 4004 at 16 m	then after somebody (person 3807), moves 1 m
+  undead 32 at 15622,21906	after somebody (person 4349)	hears scream 0.80 from 15643,21990, 86 m off (pull 0.42 before)	nearest: 4004 at 83 m, 4349 at 83 m, 4348 at 84 m	then goes to a place (15636,22001), moves 21 m
+  undead 35 at 15669,21980	after somebody (person 4004)	hears scream 0.80 from 15643,21990, 28 m off (pull 0.95 before)	nearest: 4004 at 28 m, 4349 at 28 m, 3807 (bitten) at 28 m	then after somebody (person 4004), moves 28 m
+  undead 36 at 15622,21906	after somebody (person 4349)	hears scream 0.80 from 15643,21990, 86 m off (pull 0.42 before)	nearest: 4004 at 83 m, 4349 at 83 m, 4348 at 84 m	then goes to a place (15653,21955), moves 18 m
+  undead 38 at 15644,21970	after somebody (person 4004)	hears scream 0.80 from 15643,21990, 20 m off (pull 0.96 before)	nearest: 4004 at 16 m, 4349 at 16 m, 4348 at 18 m	then after somebody (person 4004), moves 2 m
+  undead 42 at 15641,22003	after somebody (person 3807)	hears dog_bark 0.60 from 15635,22047, 44 m off (pull 0.78 before)	nearest: 3807 (bitten) at 13 m, 4348 at 15 m, 4004 at 16 m	then after somebody (person 3807), moves 1 m
+  undead 45 at 15578,21942	goes to a place (15678,21997)	hears dog_bark 0.60 from 15552,21913, 39 m off (pull 0.92 before)	nearest: 4004 at 78 m, 4349 at 78 m, 4348 at 78 m	then at a wall (building 5925), moves 28 m
+  undead 46 at 15667,21980	after somebody (person 4004)	hears scream 0.80 from 15643,21990, 26 m off (pull 0.91 before)	nearest: 4004 at 26 m, 4349 at 26 m, 3807 (bitten) at 26 m	then after somebody (person 4004), moves 34 m
+  undead 47 at 15642,21968	after somebody (person 4004)	hears scream 0.80 from 15643,21990, 21 m off (pull 0.95 before)	nearest: 4004 at 18 m, 4349 at 18 m, 4348 at 19 m	then after somebody (person 4004), moves 2 m
+  undead 50 at 15644,21970	after somebody (person 4349)	hears scream 0.80 from 15643,21990, 20 m off (pull 0.84 before)	nearest: 4004 at 16 m, 4349 at 16 m, 4348 at 18 m	then after somebody (person 4349), moves 2 m
+  undead 51 at 15668,21979	after somebody (person 4349)	hears scream 0.80 from 15643,21990, 27 m off (pull 0.95 before)	nearest: 4004 at 26 m, 4349 at 26 m, 3807 (bitten) at 27 m	then after somebody (person 4349), moves 35 m
+  undead 54 at 15644,21970	after somebody (person 4004)	hears scream 0.80 from 15643,21990, 20 m off (pull 0.85 before)	nearest: 4004 at 16 m, 4349 at 16 m, 4348 at 18 m	then after somebody (person 4004), moves 2 m
+  undead 55 at 15667,21982	after somebody (person 4349)	hears scream 0.80 from 15643,21990, 25 m off (pull 0.95 before)	nearest: 4004 at 25 m, 4349 at 25 m, 3807 (bitten) at 25 m	then after somebody (person 4349), moves 27 m
+  undead 64 at 15667,21977	after somebody (person 4349)	hears scream 0.80 from 15643,21990, 28 m off (pull 0.92 before)	nearest: 4004 at 27 m, 4349 at 27 m, 4348 at 28 m	then after somebody (person 4349), moves 37 m
+  undead 73 at 15668,21979	after somebody (person 3807)	hears scream 0.80 from 15643,21990, 27 m off (pull 0.95 before)	nearest: 4004 at 27 m, 4349 at 27 m, 3807 (bitten) at 27 m	then after somebody (person 3807), moves 35 m
+  undead 79 at 15669,21980	after somebody (person 3807)	hears scream 0.80 from 15643,21990, 28 m off (pull 0.91 before)	nearest: 4004 at 27 m, 4349 at 27 m, 3807 (bitten) at 28 m	then after somebody (person 3807), moves 35 m
+
+
+The same for all within 300 m (the last number 300), only those who turn to a shot
+
+tick 317	day 1 22:25
+tick 318	day 1 22:30
+  FIRES person 5217 at 15644,21986 in building 3744, 2 rounds: undead 54 Nothing, undead 54 Nothing
+  BESIDES person 2651, 2 rounds not at the undead: {"t":318,"k":"mistaken","a":2651,"b":5629,"d":5,"outcome":"down","bld":3744,"night":true,"h":4.8,"x":15643,"y":21984,"tx":15640,"ty":21988} {"t":318,"k":"trust","a":5629,"b":2651,"v":0.0,"d":-3.0,"why":"shot me for one of them"}
+    undead 0 at 15616,21969	32 m from the shot	until then at a wall (building 3744)	turns to it, sets off 107 s after the tick began	then goes to a place (15642,21994), moves 0 m
+    undead 13 at 15544,21768	238 m from the shot	until then goes to a place (15419,21733)	turns to it, on its way already, and turns as it goes on	then goes to a place (15627,22003), moves 0 m
+    undead 17 at 15608,21783	204 m from the shot	until then goes to a place (15694,21625)	turns to it, on its way already, and turns as it goes on	then goes to a place (15597,22008), moves 0 m
+    undead 23 at 15622,21871	116 m from the shot	until then goes to a place (15635,21988)	turns to it, on its way already, and turns as it goes on	then goes to a place (15656,21995), moves 0 m
+    undead 24 at 15612,21768	219 m from the shot	until then goes to a place (15658,21650)	turns to it, on its way already, and turns as it goes on	then goes to a place (15623,21984), moves 0 m
+    undead 29 at 15590,21905	96 m from the shot	until then goes to a place (15664,21976)	turns to it, on its way already, and turns as it goes on	then goes to a place (15633,21995), moves 0 m
+    undead 30 at 15548,21773	232 m from the shot	until then goes to a place (15427,21719)	turns to it, on its way already, and turns as it goes on	then goes to a place (15604,21982), moves 0 m
+    undead 32 at 15621,21833	153 m from the shot	until then goes to a place (15747,21978)	turns to it, on its way already, and turns as it goes on	then goes to a place (15643,21979), moves 0 m
+    undead 36 at 15627,21840	145 m from the shot	until then goes to a place (15645,21964)	turns to it, on its way already, and turns as it goes on	then goes to a place (15649,21997), moves 0 m
+    undead 38 at 15603,21917	79 m from the shot	until then goes to a place (15660,21988)	turns to it, on its way already, and turns as it goes on	then goes to a place (15636,21965), moves 0 m
+tick 319	day 1 22:35
+  DEFERRED undead 0, turned by the shot of tick 318 (sets off 107 s after the tick began): gets to the house it was fired from, moves 2.2 m, then at a wall (building 3744)
+  DEFERRED undead 13, turned by the shot of tick 318 (on its way already, and turns as it goes on): goes there, moves 26.9 m, then goes to a place (15627,22003)
+  DEFERRED undead 17, turned by the shot of tick 318 (on its way already, and turns as it goes on): goes there, moves 21.4 m, then goes to a place (15597,22008)
+  DEFERRED undead 23, turned by the shot of tick 318 (on its way already, and turns as it goes on): goes there, moves 28.0 m, then goes to a place (15656,21995)
+  DEFERRED undead 24, turned by the shot of tick 318 (on its way already, and turns as it goes on): goes there, moves 14.0 m, then goes to a place (15623,21984)
+  DEFERRED undead 29, turned by the shot of tick 318 (on its way already, and turns as it goes on): goes there, moves 26.6 m, then goes to a place (15633,21995)
+  DEFERRED undead 30, turned by the shot of tick 318 (on its way already, and turns as it goes on): goes there, moves 30.0 m, then goes to a place (15604,21982)
+  DEFERRED undead 32, turned by the shot of tick 318 (on its way already, and turns as it goes on): goes there, moves 20.8 m, then goes to a place (15643,21979)
+  DEFERRED undead 36, turned by the shot of tick 318 (on its way already, and turns as it goes on): goes there, moves 20.5 m, then goes to a place (15649,21997)
+  DEFERRED undead 38, turned by the shot of tick 318 (on its way already, and turns as it goes on): gets to the house it was fired from, moves 62.7 m, then at a wall (building 3744)
+tick 320	day 1 22:40
+tick 321	day 1 22:45
+  FIRES person 5217 at 15644,21986 in building 3744, 4 rounds: undead 50 Nothing, undead 50 Nothing, undead 0 Crippled, undead 0 Nothing
+  FIRES person 2651 at 15643,21984 in building 3744, 4 rounds: undead 50 Nothing, undead 50 Staggered, undead 0 Nothing, undead 0 Staggered
+  BESIDES person 5217, 1 rounds not at the undead: {"t":321,"k":"mistaken","a":5217,"b":4005,"d":6,"outcome":"dead","bld":3744,"night":true,"h":4.8,"x":15644,"y":21986,"tx":15639,"ty":21990}
+    undead 12 at 15775,21961	133 m from the shot	until then at a wall (building 3929)	turns to it, sets off 111 s after the tick began	then goes to a place (15666,22009), moves 0 m
+    undead 13 at 15545,21834	179 m from the shot	until then goes to a place (15538,21864)	turns to it, on its way already, and turns as it goes on	then goes to a place (15635,21937), moves 0 m
+    undead 15 at 15666,21821	164 m from the shot	until then goes to a place (15720,21800)	turns to it, on its way already, and turns as it goes on	then goes to a place (15619,21992), moves 0 m
+    undead 17 at 15602,21842	148 m from the shot	until then goes to a place (15597,22008)	turns to it, on its way already, and turns as it goes on	then goes to a place (15619,21975), moves 0 m
+    undead 19 at 15668,21819	167 m from the shot	until then goes to a place (15708,21797)	turns to it, on its way already, and turns as it goes on	then goes to a place (15659,21978), moves 0 m
+    undead 24 at 15604,21807	182 m from the shot	until then goes to a place (15623,21984)	turns to it, on its way already, and turns as it goes on	then goes to a place (15651,22020), moves 0 m
+    undead 45 at 15543,21922	118 m from the shot	until then at a wall (building 5925)	turns to it, sets off 148 s after the tick began	then goes to a place (15678,21997), moves 0 m
+    undead 46 at 15779,21964	137 m from the shot	until then at a wall (building 3929)	turns to it, sets off 107 s after the tick began	then goes to a place (15661,21966), moves 0 m
+    undead 47 at 15709,21793	202 m from the shot	until then goes to a place (15712,21788)	turns to it and sets off 100 s into the tick	then goes to a place (15615,21936), moves 109 m
+    undead 64 at 15772,21960	131 m from the shot	until then at a wall (building 3929)	turns to it, sets off 129 s after the tick began	then goes to a place (15636,22013), moves 0 m
+    undead 79 at 15775,21962	134 m from the shot	until then at a wall (building 3929)	turns to it, sets off 128 s after the tick began	then goes to a place (15632,22001), moves 0 m
+tick 322	day 1 22:50
+  DEFERRED undead 12, turned by the shot of tick 321 (sets off 111 s after the tick began): gets to the house it was fired from, moves 109.2 m, then at a wall (building 3744)
+  DEFERRED undead 13, turned by the shot of tick 321 (on its way already, and turns as it goes on): goes there, moves 20.6 m, then goes to a place (15635,21937)
+  DEFERRED undead 15, turned by the shot of tick 321 (on its way already, and turns as it goes on): goes there, moves 20.6 m, then goes to a place (15693,22016)
+  DEFERRED undead 17, turned by the shot of tick 321 (on its way already, and turns as it goes on): goes there, moves 19.2 m, then goes to a place (15619,21975)
+  DEFERRED undead 19, turned by the shot of tick 321 (on its way already, and turns as it goes on): goes there, moves 20.6 m, then goes to a place (15676,22017)
+  DEFERRED undead 24, turned by the shot of tick 321 (on its way already, and turns as it goes on): goes there, moves 19.3 m, then goes to a place (15641,21989)
+  DEFERRED undead 45, turned by the shot of tick 321 (sets off 148 s after the tick began): goes there, moves 40.4 m, then goes to a place (15678,21997)
+  DEFERRED undead 46, turned by the shot of tick 321 (sets off 107 s after the tick began): gets to the house it was fired from, moves 113.6 m, then at a wall (building 3744)
+  DEFERRED undead 64, turned by the shot of tick 321 (sets off 129 s after the tick began): gets to the house it was fired from, moves 106.0 m, then at a wall (building 3744)
+  DEFERRED undead 79, turned by the shot of tick 321 (sets off 128 s after the tick began): gets to the house it was fired from, moves 108.0 m, then at a wall (building 3744)
+tick 323	day 1 22:55

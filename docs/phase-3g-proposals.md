@@ -1,7 +1,7 @@
 # Four proposals for 3G, from watching the fights
 
-Written for Preston's review of the combat footage (26 December 2026). **Nothing here is built.** Each would change
-what happens in a run, so each was his to decide. All four come from what he saw in films 41 to 53; the numbers are
+Written for Preston's review of the combat footage (26 December 2026). **All four are [built](phase-3g.md).** Each changes
+what happens in a run, so each was his to decide. "Today" below means engine 5, before 3G. All four come from what he saw in films 41 to 53; the numbers are
 from [the trace around film 41](phase-3f/undead-41.txt) and the code named below.
 
 **Decided by Preston, 26 December 2026.** 3G begins with how the undead perceive, choose and remember, and with what a

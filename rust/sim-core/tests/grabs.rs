@@ -1,0 +1,162 @@
+//! Phase 3G, part 2: a lunge that lands takes hold, and the teeth come only after it. Scenes in an open field
+//! of the small county, by day: people far apart, each with some of the undead on them.
+
+mod common;
+
+use common::*;
+use sim_core::state::Snapshot;
+use sim_core::tick::blows::{Arm, Blow, Came, Clash, Deed};
+use sim_core::tick::Run;
+
+const A_FIGHT: i8 = 6;
+const AFTERNOON: [&str; 2] = ["run.start_day_of_week=2", "run.start_hour=14"];
+
+/// (so that there is somebody held to look at)
+const OFTEN: &str = "encounter.bite_mult=6";
+
+/// A place with nothing and nobody within `far` m.
+fn field(s: &Snapshot, far: f32) -> (f32, f32) {
+    let (wb, h) = (&s.sim.world.b, &s.sim.H);
+    let (w, d) = (s.sim.sound.nx as f32 * s.sim.sound.cell as f32, s.sim.sound.ny as f32 * s.sim.sound.cell as f32);
+    let mut at = (0..40 * 40).map(|k| (w * ((k % 40) as f32 + 0.5) / 40.0, d * ((k / 40) as f32 + 0.5) / 40.0));
+    at.find(|&(x, y)| {
+        let clear = |xs: &[f32], ys: &[f32], n: usize| (0..n).all(|k| (xs[k] - x).hypot(ys[k] - y) > far);
+        clear(&wb.x.data, &wb.y.data, s.sim.world.n_b as usize) && clear(&h.x.data, &h.y.data, h.n as usize)
+    })
+    .expect("no open field")
+}
+
+/// 49 fights of `n` people like any other against `k` of the undead, 90 m apart, each person as `set` leaves
+/// them; over `seeds` runs. All that was fought. (`reach`: how surely a lunge lands.)
+fn fights(reach: &str, n: usize, k: usize, seeds: u32, set: impl Fn(&mut Snapshot, usize, usize)) -> Vec<Clash> {
+    let mut all = vec![];
+    for seed in 0..seeds {
+        let seed = format!("run.seed={}", 11 + seed);
+        let (mut s, native) = start_with(&[AFTERNOON[0], AFTERNOON[1], &seed, reach]);
+        let (x, y) = field(&s, 460.0);
+        let ppl = strangers(&s, 0, 49 * n);
+        for (g, them) in ppl.chunks(n).enumerate() {
+            let (cx, cy) = (x + 90.0 * (g % 7) as f32 - 270.0, y + 90.0 * (g / 7) as f32 - 270.0);
+            for (j, &p) in them.iter().enumerate() {
+                plain(&mut s, p);
+                put_out(&mut s, p, cx + j as f32, cy);
+                s.sim.H.action.data[p] = A_FIGHT;
+                // (each knows what they are and goes for the head)
+                s.sim.H.threats_survived.data[p] = 5.0;
+                set(&mut s, p, j);
+            }
+            for j in 0..k {
+                spawn(&mut s, cx + 1.0 + j as f32, cy + 3.0);
+            }
+        }
+        let mut r: Run = attached(s, &native);
+        r.encounters_alone().unwrap();
+        all.extend(r.clashes().iter().filter(|c| c.blows.iter().any(|b| b.round < 9)).cloned());
+    }
+    assert!(all.len() as u32 >= 45 * seeds, "{} fights", all.len());
+    all
+}
+
+/// Of the times somebody was held, how often it came to teeth, nails or worse.
+fn bitten_of_held(all: &[Clash]) -> f64 {
+    let count = |f: &dyn Fn(&Blow) -> bool| all.iter().flat_map(|c| &c.blows).filter(|b| f(b)).count() as f64;
+    let held = count(&|b| b.deed == Deed::Lunge && b.came == Came::Held);
+    println!("{held} held");
+    assert!(held > 40.0, "only {held} were held");
+    let first = |c: &Clash, p: u32| c.blows.iter().any(|b| b.deed == Deed::Bite && b.at == p);
+    let hurt = all.iter().flat_map(|c| c.people.iter().map(move |p| first(c, p.id))).filter(|b| *b).count() as f64;
+    let caught = |c: &Clash, p: u32| c.blows.iter().any(|b| b.deed == Deed::Lunge && b.at == p && b.came == Came::Held);
+    hurt / all.iter().flat_map(|c| c.people.iter().map(move |p| caught(c, p.id))).filter(|b| *b).count() as f64
+}
+
+/// Nobody is bitten by one that did not have hold of them, since the round before; nobody who is held takes
+/// aim; whoever lets go lets go.
+#[test]
+fn first_the_hands_then_the_teeth() {
+    let mut all = fights(OFTEN, 2, 2, 2, |_, _, _| {});
+    all.extend(fights(OFTEN, 1, 2, 2, |s, p, _| {
+        (s.sim.H.gun.data[p], s.sim.H.ammo.data[p]) = (2, 60);
+    }));
+    let (mut bites, mut held_ones) = (0, 0);
+    for c in &all {
+        let mut holds: std::collections::BTreeMap<u32, (u32, u8)> = Default::default();
+        for b in &c.blows {
+            match (b.deed, b.came) {
+                (Deed::Lunge, Came::Held) => {
+                    assert!(holds.insert(b.by, (b.at, b.round)).is_none(), "{} has hold twice: {c:?}", b.by);
+                    held_ones += 1;
+                }
+                (Deed::Lunge, _) => assert!(!holds.contains_key(&b.by), "lunges with its hands full: {c:?}"),
+                (Deed::Bite, _) => {
+                    let (p, since) = holds[&b.by];
+                    assert!(p == b.at && since < b.round, "{c:?}");
+                    if b.came == Came::Killed {
+                        holds.retain(|_, h| h.0 != p);
+                    }
+                    bites += 1;
+                }
+                (Deed::Shot | Deed::Swing | Deed::Reload, _) => {
+                    let held = holds.values().any(|h| h.0 == b.by && h.1 < b.round);
+                    let at_it = holds.get(&b.at).is_some_and(|h| h.0 == b.by);
+                    assert!(!held || at_it && b.arm == Arm::Handgun, "fires or swings while held: {b:?} in {c:?}");
+                    if b.came >= Came::Staggered {
+                        holds.remove(&b.at);
+                    }
+                }
+                (Deed::Struggle | Deed::Pull, Came::Staggered) => {
+                    let (p, _) = holds.remove(&b.at).expect("held by nothing");
+                    assert_eq!(p, if b.deed == Deed::Pull { b.of } else { b.by });
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(bites > 30 && held_ones > 60, "{bites} bites, {held_ones} held");
+}
+
+/// The more have hold of somebody, the seldomer they get loose; a strong one oftener than a weak one; and
+/// somebody beside them makes the difference.
+#[test]
+fn getting_loose() {
+    // (bad at hitting, so that a fight is not over before anybody is held)
+    let none = |s: &mut Snapshot, p: usize, _: usize| s.sim.H.melee.data[p] = 0.0;
+    let [one, two, three] = [1, 2, 3].map(|k| bitten_of_held(&fights(OFTEN, 1, k, 4, none)));
+    let fit = |f: f32| {
+        move |s: &mut Snapshot, p: usize, _: usize| {
+            (s.sim.H.fitness.data[p], s.sim.H.melee.data[p]) = (f, 0.0);
+        }
+    };
+    let (weak, strong) =
+        (bitten_of_held(&fights(OFTEN, 1, 1, 5, fit(1.0))), bitten_of_held(&fights(OFTEN, 1, 1, 5, fit(10.0))));
+    // (three beside them, and as many of the undead)
+    let helped = bitten_of_held(&fights(OFTEN, 4, 1, 5, none));
+    println!("bitten of those held: by one {one:.2}, of two {two:.2}, of three {three:.2}; weak {weak:.2}, strong {strong:.2}; helped {helped:.2}");
+    assert!(one < two && two < three, "{one:.2} {two:.2} {three:.2}");
+    assert!(strong < weak - 0.1, "{strong:.2} {weak:.2}");
+    assert!(helped < one - 0.2, "{helped:.2} {one:.2}");
+}
+
+/// Somebody with a rifle and one of the undead reaching for them hits less often than before it did, and hurried.
+#[test]
+fn a_gun_at_arms_length() {
+    let rifle = |s: &mut Snapshot, p: usize, _: usize| {
+        (s.sim.H.gun.data[p], s.sim.H.ammo.data[p], s.sim.H.firearm.data[p]) = (4, 90, 8.0);
+    };
+    let all = fights("encounter.bite_mult=1", 1, 3, 6, rifle);
+    // (in the first round nothing has reached for them yet)
+    let (mut free, mut pressed) = ((0, 0), (0, 0));
+    for c in &all {
+        for b in c.blows.iter().filter(|b| b.deed == Deed::Shot) {
+            let reached = c.blows.iter().any(|o| o.deed == Deed::Lunge && o.round + 1 == b.round);
+            let n = if b.round == 0 { &mut free } else { &mut pressed };
+            if b.round == 0 || reached {
+                n.0 += 1;
+                n.1 += usize::from(b.came != Came::Nothing);
+            }
+        }
+    }
+    let rate = |n: (usize, usize)| n.1 as f64 / n.0 as f64;
+    println!("free {free:?} {:.2}, pressed {pressed:?} {:.2}", rate(free), rate(pressed));
+    assert!(free.0 > 100 && pressed.0 > 40);
+    assert!(rate(pressed) < 0.85 * rate(free));
+}

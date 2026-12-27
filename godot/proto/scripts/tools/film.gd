@@ -77,6 +77,32 @@ const FILMS := {
 	# (41 and 42 with the pixels an eighth smaller, to be compared with)
 	"55-fight-shot-at-night-finer": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2, smaller = true},
 	"56-fight-shotgun-finer": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 2323, looks = true, smaller = true},
+	# (Phase 3G's benchmark, docs/phase-3g.md: on from the moment before film 41's shot, kept by the engine of that day.
+	# The same view; from farther off, with the crowd 30 m away; and the one that film 54 followed)
+	"57-benchmark-shot-at-night": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2},
+	"58-benchmark-the-crowd": {of = INDOORS, at = 317, look = "t0", ppm = 13.0, pace = 1, lasts = 74, follow = 0, who = 8718, looks = true, faces = 2},
+	"59-benchmark-who-heard-the-shots": {of = INDOORS, at = 317, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 1, who = 0, looks = true, faces = 2},
+	# (chosen from a Severe run with the repairs of the retrospective: three in a house against eight, with a bat, a
+	# knife and their hands; three against three in the street, somebody held and pulled free; three in a house
+	# against two)
+	"60-last-stand": {of = INDOORS, at = 237, look = "t0", ppm = 26.0, pace = 1, lasts = 74, follow = 0, who = 1131, looks = true, faces = 2},
+	"62-held-in-the-street": {of = INDOORS, at = 235, look = "t0", ppm = 30.0, pace = 1, lasts = 50, follow = 0, who = 2176, looks = true, faces = 2},
+	"63-three-against-two": {of = INDOORS, at = 114, look = "t0", ppm = 30.0, pace = 1, lasts = 60, follow = 0, who = 8375, looks = true, faces = 2},
+	# (from moments that were kept too, before the clean-up of the end of Phase 3, so that the same scene can be made
+	# before and after a change: somebody by a red car is held and pulled free, twice; and seven leave a house in
+	# one tick, seen from where they set out)
+	"67-kept-two-rescues": {of = INDOORS, at = 201, look = "t0", ppm = 30.0, follow = 0, who = 1466, pace = 1, lasts = 26, looks = true, faces = 2},
+	"68-kept-out-of-the-house": {of = INDOORS, at = 159, house_of = 2332, aside = Vector2(-12.0, 5.0), look = "t0", ppm = 15.0, pace = 1, lasts = 40, looks = true, faces = 2},
+	# (on from film 41's moment: shots in several places in one tick; each turns to the one that it goes after)
+	"69-benchmark-which-shot": {of = INDOORS, at = 354, look = "t0", ppm = 30.0, follow = 1, who = 104, pace = 1, lasts = 27, looks = true, faces = 2},
+	# (one minute a second. The two are of the same moment: whoever hears the shot, 166 m off, and whoever fires it)
+	"70-benchmark-turns-after-the-shot": {of = INDOORS, at = 353, look = "t0", ppm = 30.0, follow = 1, who = 61, pace = 2, lasts = 14, looks = true, faces = 2},
+	"71-benchmark-the-shot-it-turns-to": {of = INDOORS, at = 353, look = "t0", ppm = 30.0, follow = 0, who = 7689, pace = 2, lasts = 14, looks = true, faces = 2},
+	# (a camera on their way: a family of four comes by to a fight out of view, once)
+	"66-past-on-their-way": {of = INDOORS, at = 467, spot = Vector2(15166, 22188), look = "t0", ppm = 17.0, pace = 1, lasts = 52, looks = true},
+	# (four run for it past six at the door of the house of 60, in the tick after 236; the same at 4 times)
+	"64-run-for-it": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 0, who = 1130, looks = true, faces = 2},
+	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
 var _dir := ""
@@ -104,7 +130,13 @@ func run() -> void:
 	await frames(3)
 	var n := Main.arg("name")
 	var of: Array = FILMS[n].get("of", ["catastrophic", 7587])
-	if not await begin("navarro_east", of[0], of[1]):
+	var started: bool
+	if Main.arg("run") != "": # (a moment that was kept: see film.sh)
+		main.open(Main.arg("run"), -1)
+		started = await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
+	else:
+		started = await begin("navarro_east", of[0], of[1])
+	if not started:
 		printerr("FILM it did not start: ", main.status)
 		main.quit(1)
 		return
@@ -195,15 +227,18 @@ func _film(name_: String, f: Dictionary) -> void:
 		who = f.who if f.has("who") else await _walker(f.follow)
 		main.show_one(f.follow, who)
 		rig.go(main._where(f.follow, who), f.ppm, true)
-	if f.has("building"):
-		main.show_one(3, f.building)
-		(main as TownMain)._floor = f.floor
-		rig.go(main._where(3, f.building), f.ppm, true)
+	var house: int = f.get("building", main.sim.stage_about(0, f.house_of) if f.has("house_of") else -1)
+	if house >= 0:
+		main.show_one(3, house)
+		(main as TownMain)._floor = f.get("floor", 0)
+		rig.go(main._where(3, house), f.ppm, true)
 		await until(func() -> bool:
 			main._stale = true
 			return not (main.world as Town).is_opening(), 60.0)
 		if f.has("spot"):
 			rig.go(place, f.ppm, true)
+		elif f.has("aside"):
+			rig.go(rig.position + rig.right() * f.aside.x + rig.away() * f.aside.y, f.ppm, true)
 	if f.has("fixed"):
 		# (the lot and the street before it, not its roof)
 		rig.go(main._where(3, f.fixed), f.ppm, true)

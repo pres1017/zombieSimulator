@@ -20,9 +20,6 @@ func first(note := "") -> void:
 		var o := Look.button("What was left behind", showcase)
 		_box.add_child(o)
 		_box.move_child(o, 4)
-		var c := Look.button("Compare close-range looks", looks)
-		_box.add_child(c)
-		_box.move_child(c, 5)
 
 
 ## Buildings of this county to look into, and the staged scenes.
@@ -67,7 +64,7 @@ func showcase() -> void:
 	_box.add_child(Look.button("Back", first))
 
 
-## An experiment to be judged: the same run and place in four treatments.
+## For developers since Phase 3 ended: the same run and place in the four treatments of 3F, of which D won.
 func looks() -> void:
 	_clear("Compare close-range looks")
 	_say("The app uses D. Here the same run, place and moment can be shown in the other three ways too. It changes only the picture, never what happens. From far away A and B are the same, and C and D have other trees and houses.")

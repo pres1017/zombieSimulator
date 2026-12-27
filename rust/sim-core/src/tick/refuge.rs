@@ -22,7 +22,8 @@
 //! phone while the network holds. People at a refuge see for themselves how it is. Draws come
 //! from `sim.rng` in this stage's own order.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::tick::hash::HashMap;
+use std::collections::BTreeMap;
 
 use super::emit::{self, Ev};
 use super::perceive::{self, HOW_ALERT, HOW_PHONE, HOW_SAW, HOW_TOLD};
@@ -123,7 +124,7 @@ fn unpack(r: &Run) -> News {
             ));
         }
     }
-    News { base, changes: HashMap::new() }
+    News { base, changes: HashMap::default() }
 }
 
 fn pack(r: &mut Run, news: News) {
@@ -167,7 +168,7 @@ fn hear(news: &mut News, heard: &mut [bool], q: usize, b: i32, rep: Report) -> b
 /// The dead inside each building as they are now (after this tick's entries).
 fn dead_inside(r: &Run) -> HashMap<i32, i32> {
     let z = &r.snap.sim.Z;
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     for k in 0..z.n as usize {
         if z.alive.data[k] && z.b.data[k] >= 0 && z.state.data[k] == Z_INSIDE {
             *out.entry(z.b.data[k]).or_insert(0) += 1;
@@ -238,7 +239,7 @@ fn name_places(r: &mut Run) -> Result<NameCost> {
             .map(|i| (f64::from(h.x.data[i]), f64::from(h.y.data[i])))
             .collect();
         let cell = |x: f64, y: f64| ((x / cover).floor() as i64, (y / cover).floor() as i64);
-        let mut grid: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
+        let mut grid: HashMap<(i64, i64), Vec<u32>> = HashMap::default();
         for (k, &(x, y)) in pts.iter().enumerate() {
             grid.entry(cell(x, y)).or_default().push(k as u32);
         }
@@ -385,7 +386,7 @@ fn spread(r: &mut Run, g: &mut Generator, news: &mut News) -> Result<()> {
     };
     {
         let h = &r.snap.sim.H;
-        let mut best: HashMap<(i32, i8), BTreeMap<i32, (Report, usize)>> = HashMap::new();
+        let mut best: HashMap<(i32, i8), BTreeMap<i32, (Report, usize)>> = HashMap::default();
         for i in 0..n {
             if !inside[i] {
                 continue;

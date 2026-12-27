@@ -11,6 +11,9 @@ use crate::rng::Generator;
 use crate::state::codec::Nd;
 
 const M_WALK: i8 = 1;
+/// The few buildings with a corner farther than this from their middle, m, are asked one by one when one looks past
+/// what stands about.
+const FAR_CORNER: f64 = 40.0;
 
 struct Foot<'a> {
     cx: &'a [f64],
@@ -31,7 +34,7 @@ impl Foot<'_> {
     }
 }
 
-fn ensure_tree(r: &mut Run) {
+pub(super) fn ensure_tree(r: &mut Run) {
     let w = &r.snap.sim.walls;
     let n = w.cx.as_ref().map_or(0, |a| a.data.len());
     if r.walls_tree.as_ref().is_some_and(|t| t.len() == n) {
@@ -43,6 +46,9 @@ fn ensure_tree(r: &mut Run) {
         _ => vec![],
     };
     r.walls_tree = Some(KdTree::new(pts));
+    let ft = foot(r);
+    let large = (0..ft.hw.len()).filter(|&b| ft.hw[b].hypot(ft.hd[b]) > FAR_CORNER).collect();
+    r.walls_large = large;
 }
 
 fn foot(r: &Run) -> Foot<'_> {
@@ -92,6 +98,94 @@ pub(super) fn push_out(r: &mut Run, xs: &[f64], ys: &[f64], skip: Option<&[i32]>
         }
     }
     (x, y, moved)
+}
+
+/// Whether a building stands between two places outdoors ([`ensure_tree`] first). One that either of them
+/// is at, or in, by its outline does not count.
+pub(super) fn between(r: &Run, p: [f64; 2], q: [f64; 2]) -> bool {
+    !crossed(r, p, q).is_empty()
+}
+
+/// The buildings a straight line outdoors goes through, by number.
+fn crossed(r: &Run, p: [f64; 2], q: [f64; 2]) -> Vec<usize> {
+    let Some(tree) = r.walls_tree.as_ref().filter(|_| r.snap.sim.walls.on) else { return vec![] };
+    let (ft, half) = (foot(r), 0.5 * (q[0] - p[0]).hypot(q[1] - p[1]));
+    let mid = [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])];
+    let corner = |b: usize| ft.hw[b].hypot(ft.hd[b]);
+    let mut near = tree.query_ball_point(mid, half + r.snap.sim.walls.rmax.unwrap_or(0.0).min(FAR_CORNER));
+    near.retain(|&b| corner(b) <= FAR_CORNER);
+    let reaches = |b: usize| (ft.cx[b] - mid[0]).hypot(ft.cy[b] - mid[1]) <= half + corner(b);
+    near.extend(r.walls_large.iter().copied().filter(|&b| reaches(b)));
+    near.sort_unstable();
+    let through = |b: usize| {
+        let ((u0, v0), (u1, v1)) = (ft.local(p[0], p[1], b), ft.local(q[0], q[1], b));
+        let at = |u: f64, v: f64| u.abs() <= ft.hw[b] && v.abs() <= ft.hd[b];
+        if at(u0, v0) || at(u1, v1) {
+            return false;
+        }
+        // the part of the line that is within its walls, one way and the other
+        let (mut from, mut to) = (0.0f64, 1.0f64);
+        for (a, d, w) in [(u0, u1 - u0, ft.hw[b]), (v0, v1 - v0, ft.hd[b])] {
+            if d.abs() < 1e-9 {
+                if a.abs() > w {
+                    return false;
+                }
+                continue;
+            }
+            let (s, t) = ((-w - a) / d, (w - a) / d);
+            from = from.max(s.min(t));
+            to = to.min(s.max(t));
+        }
+        from < to
+    };
+    near.retain(|&b| through(b));
+    near
+}
+
+/// Half of building `b` along its two axes, m.
+pub(super) fn half(r: &Run, b: usize) -> (f64, f64) {
+    let ft = foot(r);
+    (ft.hw[b], ft.hd[b])
+}
+
+/// The side of building `b` that a place outside lies on: 0 and 1 across its long axis, 2 and 3 along it.
+pub(super) fn side(r: &Run, b: usize, x: f64, y: f64) -> usize {
+    let ft = foot(r);
+    let (u, v) = ft.local(x, y, b);
+    // (how far out it is, not how far along the wall)
+    if u.abs() - ft.hw[b] > v.abs() - ft.hd[b] {
+        2 + usize::from(u > 0.0)
+    } else {
+        usize::from(v > 0.0)
+    }
+}
+
+/// The side of building `b` that looks towards a place, however far off.
+pub(super) fn towards(r: &Run, b: usize, x: f64, y: f64) -> usize {
+    let (u, v) = foot(r).local(x, y, b);
+    if u.abs() > v.abs() {
+        2 + usize::from(u > 0.0)
+    } else {
+        usize::from(v > 0.0)
+    }
+}
+
+/// `out` m before side `e` of building `b`, `along` m from its middle.
+pub(super) fn before(r: &Run, b: usize, e: usize, along: f64, out: f64) -> (f64, f64) {
+    let ft = foot(r);
+    let s = if e % 2 == 1 { 1.0 } else { -1.0 };
+    if e < 2 {
+        ft.world(along, s * (ft.hd[b] + out), b)
+    } else {
+        ft.world(s * (ft.hw[b] + out), along, b)
+    }
+}
+
+/// How much longer the way from `p` to `q` is around what stands between, m: past each building the shorter
+/// half of its breadth, there and back in part ([`ensure_tree`] first). One that either of them is at does not count.
+pub(super) fn around(r: &Run, p: [f64; 2], q: [f64; 2]) -> f64 {
+    let ft = foot(r);
+    crossed(r, p, q).iter().map(|&b| ft.hw[b].min(ft.hd[b])).sum()
 }
 
 fn sign(v: f64) -> f64 {

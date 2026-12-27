@@ -736,6 +736,10 @@ pub(crate) fn spawn(r: &mut Run, x: f64, y: f64, b: i64, floor: i64, person: i64
     Ok(i)
 }
 
+/// How often somebody too weak to walk in life rises unable to. What held most of them back (illness, pain, breath)
+/// is nothing to the undead; a broken body still is (Phase 3G; before, all of them crawled).
+const STILL_LAME: f64 = 0.25;
+
 /// `Specials.body`: what the body it rose in can still do: strength, pace, and whether it walks.
 fn rise_body(r: &mut Run, u: &mut Generator, z: usize, p: i64, mauled: bool) -> Result<()> {
     if !r.cfg.b_opt("specials.body.enabled", true)? || p < 0 {
@@ -763,8 +767,10 @@ fn rise_body(r: &mut Run, u: &mut Generator, z: usize, p: i64, mauled: bool) -> 
     r.snap.sim.Z.stride.data[z] = pace.clamp(0.5, 1.25) as f32;
     let uu = u.random();
     let frail_age = r.cfg.f_opt("specials.body.frail_age", 75.0)?;
-    let mut lame = !mobile || age >= r.cfg.f_opt("specials.body.crawl_age", 88.0)?;
-    lame |= age >= frail_age && uu < r.cfg.f_opt("specials.body.frail_crawl", 0.5)? * (age - frail_age) / 13.0;
+    let weak = !mobile || age >= r.cfg.f_opt("specials.body.crawl_age", 88.0)?;
+    let mut lame = weak && uu < STILL_LAME;
+    lame |= age >= frail_age
+        && uu < STILL_LAME * r.cfg.f_opt("specials.body.frail_crawl", 0.5)? * (age - frail_age).min(13.0) / 13.0;
     lame |= mauled && uu < r.cfg.f_opt("specials.body.mauled_crawl", 0.2)?;
     if lame && !r.snap.sim.Z.crawl.data[z] {
         r.snap.sim.Z.crawl.data[z] = true;

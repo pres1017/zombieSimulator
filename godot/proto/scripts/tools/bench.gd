@@ -7,11 +7,11 @@ extends "res://scripts/tools/bench.gd"
 const HOUSE := 0
 const HOSPITAL := 8
 ## Ticks with fights that are looked at, half of them with the fights played.
-const FIGHTS := 10
+static var fight_ticks := 2 if brief else 10
 
 
 func lasts() -> float:
-	return super() + seconds * 8 + 6 + FIGHTS * 5 + 10
+	return super() + seconds * 8 + 6 + fight_ticks * 5 + 25
 
 
 func _measure() -> String:
@@ -20,12 +20,18 @@ func _measure() -> String:
 	# (first, while the run is where whoever measures left it)
 	var fights := await _fights()
 	parts.after_fights = main.sim.memory_parts()
+	if Main.arg("only") == "fights":
+		return JSON.stringify({fights = fights}, "  ")
+	var openings := await _openings()
+	if Main.arg("only") == "openings":
+		return JSON.stringify({fights = fights, openings = openings}, "  ")
 	var text := await super()
 	if text == "" or _over():
 		return ""
 	parts.after_playing = main.sim.memory_parts()
 	var out: Dictionary = JSON.parse_string(text)
 	out.fights = fights
+	out.openings = openings
 	out.look = Town.TREATMENTS[Town.treatment]
 	out.closest_held_back = TownRig.held_back
 	out.interiors = []
@@ -98,6 +104,49 @@ func _one_after_another(houses: PackedInt32Array) -> Dictionary:
 	return d
 
 
+## The first houses and the hospital, each opened from the street and then once more: ms from the tap to
+## the first picture of it (the roof begins to go), to the floor being there, to the roof being off (which
+## is meant to take 400), and the longest single picture meanwhile, which is all that ever stands still.
+func _openings() -> Array:
+	var all := []
+	var t := main.world as Town
+	main.set_playing(false)
+	for b: int in Array(main.sim.stage_buildings(HOUSE).slice(0, 4)) + Array(main.sim.stage_buildings(HOSPITAL).slice(0, 1)):
+		main.hud.back()
+		main.rig.follow = Callable()
+		main.rig.go(main._where(3, b), (main as TownMain)._whole(b), true)
+		await until(func() -> bool: return _over() or t.settled() and not t.is_opening(), 15.0)
+		for again: bool in [false, true]:
+			main.hud.back()
+			await until(func() -> bool: return _over() or t.opened < 0 and not t.is_opening(), 5.0)
+			await frames(5)
+			if _over():
+				return all
+			var began := Time.get_ticks_usec()
+			var from := began
+			var d := {b = b, again = again, first_ms = 0.0, floor_ms = 0.0, open_ms = 0.0, longest_ms = 0.0}
+			main._open_card(3, b)
+			while Time.get_ticks_usec() - began < 5_000_000 and d.open_ms == 0.0 and not _over():
+				await get_tree().process_frame
+				var now := Time.get_ticks_usec()
+				d.longest_ms = maxf(d.longest_ms, (now - from) / 1000.0)
+				from = now
+				var since := (now - began) / 1000.0
+				if d.first_ms == 0.0 and t._wants.x == b:
+					d.first_ms = since
+				if d.floor_ms == 0.0 and t.opened == b and t._inner.mesh != null:
+					d.floor_ms = since
+				if t.opened == b and not t.is_opening():
+					d.open_ms = since
+			d.merge(_cost())
+			for k: String in ["first_ms", "floor_ms", "open_ms", "longest_ms"]:
+				d[k] = snappedf(d[k], 0.1)
+			print("BENCH opening ", JSON.stringify(d))
+			all.append(d)
+	main.hud.back()
+	return all
+
+
 ## The busiest fight of each tick from close by, for as long as it is played.
 func _fights() -> Dictionary:
 	var was := main.speed
@@ -105,9 +154,10 @@ func _fights() -> Dictionary:
 	var works := {true: PackedFloat32Array(), false: PackedFloat32Array()}
 	var blows := {true: 0, false: 0}
 	var most := 0
+	var worst: Array[Dictionary] = []
 	var calls := {true: 0, false: 0}
 	var seen := {true: 0, false: 0}
-	for k in FIGHTS:
+	for k in fight_ticks:
 		var on := k % 2 == 0
 		main.sim.stage_play_fights(on)
 		var tick := main.sim.tick()
@@ -127,12 +177,14 @@ func _fights() -> Dictionary:
 		# (the first moments are of getting there)
 		await until(func() -> bool: return _over() or (main.world as Town).settled(), 1.0)
 		var from := Time.get_ticks_usec()
+		var began := from
 		var end := from + 3_200_000
 		while from < end and not _over():
 			await get_tree().process_frame
 			var now := Time.get_ticks_usec()
 			spans[on].append((now - from) / 1000.0)
 			works[on].append(main.draw_us / 1000.0)
+			worst.append(_where_it_went((now - from) / 1000.0, (now - began) / 1000.0, on))
 			calls[on] = maxi(calls[on], int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
 			from = now
 	main.sim.stage_play_fights(true)
@@ -142,6 +194,18 @@ func _fights() -> Dictionary:
 	for on: bool in [true, false]:
 		out["played" if on else "not played"] = {ticks = seen[on], blows = blows[on], frame_ms = Device.spread(spans[on]),
 				fill_ms = Device.spread(works[on]), draw_calls = calls[on]}
+	worst.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.ms > b.ms)
+	out.worst = worst.slice(0, 12)
 	out.rss_mib = snappedf(main.sim.memory().get("VmRSS", 0) / 1024.0, 0.1)
 	print("BENCH fights ", JSON.stringify(out))
 	return out
+
+
+## What a frame of a fight was spent on, ms: the rest of it is Godot's own and the graphics card's.
+func _where_it_went(ms: float, since: float, played: bool) -> Dictionary:
+	var w := main.world as Town
+	var d := {ms = snappedf(ms, 0.1), at_ms = roundi(since), tick = main.sim.tick(), played = played,
+			new_tick = snappedf(main.poll_us / 1000.0, 0.1), waiting = int(main.sim.stage_made().x), firsts = " ".join(w.firsts)}
+	for k in 4:
+		d[["squares", "floor", "figures", "marks"][k]] = snappedf(w.spent[k] / 1000.0, 0.1)
+	return d

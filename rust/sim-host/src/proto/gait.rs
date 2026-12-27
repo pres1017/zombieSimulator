@@ -79,6 +79,8 @@ pub struct Trip {
     pub stroll: bool,
     /// On wheels: gathers speed, brakes, and takes corners in a curve.
     pub wheels: bool,
+    /// On foot, from a stand: gathers speed in its first moments.
+    pub starts: bool,
 }
 
 /// A moment of a trip.
@@ -95,6 +97,8 @@ pub struct Step {
 
 /// Share of a drive in which a car gathers speed, and in which it brakes.
 const EASE: f32 = 0.12;
+/// s in which somebody on foot gathers speed, or this share of the way's time if that is less.
+const GATHERS: (f32, f32) = (0.7, 0.2);
 /// Half a car's wheelbase, m.
 const AXLE: f32 = 1.4;
 
@@ -113,6 +117,14 @@ impl Trip {
                     u if u < EASE => slow(u),
                     u if u > 1.0 - EASE => 1.0 - slow(1.0 - u),
                     u => top * (u - EASE / 2.0),
+                }
+            }
+            u if self.starts => {
+                let a = (GATHERS.0 / all).min(GATHERS.1);
+                if u < a {
+                    u * u / (2.0 * a - a * a)
+                } else {
+                    (2.0 * u - a) / (2.0 - a)
                 }
             }
             u => u,
@@ -415,6 +427,8 @@ pub struct Mover {
     pub born: f32,
     /// Since when they are no longer there, s.
     pub left: Option<f32>,
+    /// Looks to where it heard something, whatever it stands before.
+    pub heeds: bool,
 }
 
 impl Mover {
@@ -434,6 +448,7 @@ impl Mover {
             strolls: 0,
             born: f32::MIN,
             left: None,
+            heeds: false,
         }
     }
 
@@ -456,7 +471,7 @@ impl Mover {
     /// Goes that way from here on, by when they would have been there.
     pub fn go_by(&mut self, way: Vec<P>, time: f32) {
         if let Some(t) = &mut self.trip {
-            (t.track, t.appears) = (Track::new(way), false);
+            (t.track, t.appears, t.starts) = (Track::new(way), false, t.starts && self.walked <= 0.0);
             t.t0 = t.t0.max(time);
             t.t1 = t.t1.max(t.t0 + 0.2);
         }
@@ -485,7 +500,8 @@ impl Mover {
     pub fn go(&mut self, time: f32, dt: f32) -> bool {
         self.moving = false;
         self.gone = 0.0;
-        let mut face = self.wall;
+        let heeds = std::mem::take(&mut self.heeds);
+        let mut face = self.wall.filter(|_| !heeds);
         if let Some(t) = &self.trip {
             let s = t.at(time);
             (self.at, self.gone, self.walked) = (s.at, s.gone, s.walked);
@@ -572,7 +588,7 @@ mod tests {
     fn trip(long: f32, p: Pace, b: Beat, wheels: bool) -> Trip {
         let (t0, t1) = plan(long, p, b, false);
         let track = Track::new(vec![(0.0, 0.0), (long, 0.0)]);
-        Trip { track, t0, t1, hidden: false, appears: false, vanishes: false, stroll: false, wheels }
+        Trip { track, t0, t1, hidden: false, appears: false, vanishes: false, stroll: false, wheels, starts: false }
     }
 
     #[test]

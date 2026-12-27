@@ -312,8 +312,7 @@ fn get_out(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, v: usize) ->
     decide::leave_vehicle(r, g, p, v)?;
     for q in riders.into_iter().map(|q| q as usize).filter(|&q| q != p) {
         decide::leave_vehicle(r, g, q, v)?;
-        decide::lead(r, p, q);
-        w.towed.entry(p).or_default().push(q);
+        decide::lead(r, w, p, q);
     }
     Ok(())
 }

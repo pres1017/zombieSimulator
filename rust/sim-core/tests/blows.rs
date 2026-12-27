@@ -35,17 +35,22 @@ fn told(c: &Clash, line: &Value) {
         assert!(landed >= number(&p[3]), "hits of {id}: {line}");
         assert_eq!(of(id, &|_, c| c == Came::Down), number(&p[4]), "put down by {id}: {line}");
         let hurt: Vec<Came> = (c.blows.iter())
-            .filter(|b| b.deed == Deed::Lunge && b.at == id && b.came != Came::Nothing)
+            .filter(|b| b.deed == Deed::Bite && b.at == id && b.came != Came::Nothing)
             .map(|b| b.came)
             .collect();
+        // (somebody can be wounded more than once: the line says the worst of it, and nobody is hurt once
+        // they are dead)
+        let dead = hurt.iter().position(|&c| c == Came::Killed);
+        assert!(dead.is_none_or(|k| k + 1 == hurt.len()), "hurt after they died, {id}: {hurt:?}");
+        let worst = [Came::Killed, Came::Bitten, Came::Scratched, Came::Torn].into_iter().find(|c| hurt.contains(c));
         let how = match p[5].as_str() {
-            Some("killed") => vec![Came::Killed],
-            Some("bitten") => vec![Came::Bitten],
-            Some("scratched") => vec![Came::Scratched],
-            Some("torn") => vec![Came::Torn],
-            _ => vec![],
+            Some("killed") => Some(Came::Killed),
+            Some("bitten") => Some(Came::Bitten),
+            Some("scratched") => Some(Came::Scratched),
+            Some("torn") => Some(Came::Torn),
+            _ => None,
         };
-        assert_eq!(hurt, how, "what became of {id}: {line}");
+        assert_eq!(worst, how, "what became of {id}: {line}");
     }
     for z in line["z"].as_array().unwrap() {
         let id = number(&z[0]) as u32;
@@ -57,7 +62,7 @@ fn told(c: &Clash, line: &Value) {
         // nobody strikes at one that is down, and it does nothing more
         assert!(down == 0 || last.next_back() == Some(Came::Down));
         let fell = c.blows.iter().position(|b| b.at == id && b.came == Came::Down);
-        assert!(fell.is_none_or(|f| c.blows[f..].iter().all(|b| b.by != id || b.deed != Deed::Lunge)));
+        assert!(fell.is_none_or(|f| c.blows[f..].iter().all(|b| b.by != id || !b.deed.of_the_undead())));
     }
     assert_eq!(shots > 0, c.blows.iter().any(|b| b.deed == Deed::Shot));
     assert!(c.blows.windows(2).all(|w| w[0].round <= w[1].round), "round after round");
@@ -69,7 +74,7 @@ fn told(c: &Clash, line: &Value) {
 
 #[test]
 fn a_fight_blow_by_blow_is_the_one_in_the_log() {
-    let (snap, native) = start_as(&["run.seed=3", "strain.virulence=1"]);
+    let (snap, native) = start_as(&["run.seed=3", "strain.virulence=2.5"]);
     let mut r = attached(snap, &native);
     let (mut close, mut shot, mut hurt, mut down) = (0, 0, 0, 0);
     let mut other: Option<Run> = None;
@@ -84,7 +89,7 @@ fn a_fight_blow_by_blow_is_the_one_in_the_log() {
             assert_eq!(if c.how == How::Close { "close" } else { "shoot" }, l["ph"]);
             told(c, l);
             *(if c.how == How::Close { &mut close } else { &mut shot }) += 1;
-            hurt += c.blows.iter().filter(|b| b.deed == Deed::Lunge && b.came > Came::Down).count();
+            hurt += c.blows.iter().filter(|b| b.deed == Deed::Bite && b.came > Came::Down).count();
             down += c.blows.iter().filter(|b| b.came == Came::Down).count();
         }
         // a run that was opened again has none, and then the very same

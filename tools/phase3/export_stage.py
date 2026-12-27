@@ -193,8 +193,9 @@ def _field_of(name: str, fields: list[str]) -> str:
     return best or name
 
 
-# How often a wound infects is the Rust engine's own rule: its own defaults, and no strain moves them.
-OWN = ("bite_infect_prob", "scratch_infect_prob", "scratch_carries")
+# How often a wound infects, and how many are bitten when it begins, are the Rust engine's own rules: its own
+# defaults, and no strain moves them.
+OWN = ("bite_infect_prob", "scratch_infect_prob", "scratch_carries", "first_cases")
 
 
 def shared(text):

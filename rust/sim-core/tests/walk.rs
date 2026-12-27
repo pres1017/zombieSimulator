@@ -3,6 +3,8 @@
 //! Each scenario runs whole partial ticks through the walk stage and checks the invariants after
 //! every tick ([`consistent`]).
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use sim_core::init::stage;
@@ -550,6 +552,23 @@ fn at_the_county_line() {
         assert_eq!(esc.iter().filter(|e| e["a"].as_i64() == Some(q as i64)).count(), 1, "{q} escaped other than once");
     }
     resumes_exactly(&s4, &native, 0);
+    // (when they are one group: whoever stays behind leads it now, and that is said once; when all
+    // of them go, it is no news who would)
+    let stays = at_home_adults(&snap, 4000).into_iter().find(|&q| q != p && q != leader).unwrap();
+    for (with, news) in [(true, vec![stays as i64]), (false, vec![])] {
+        let mut s = snap.clone();
+        chain(&mut s);
+        let mut who = vec![leader as i64, p as i64, kid as i64];
+        who.extend(with.then_some(stays as i64));
+        let mut g = common::group(9000, leader, 0);
+        g.members = who.clone();
+        who.iter().for_each(|&q| s.sim.H.group.data[q as usize] = 9000);
+        s.sim.social.groups.0.push((9000, g));
+        s.sim.social.next_gid = 9001;
+        let reps = run_checked(&mut attached(s, &native), 1);
+        let led: Vec<i64> = events(&reps, "new_leader").iter().map(|e| e["a"].as_i64().unwrap()).collect();
+        assert_eq!(led, news);
+    }
     // 5. the same chain, the child infected while the crossings screen: all three held together
     let mut s5 = snap.clone();
     chain(&mut s5);
@@ -1048,6 +1067,10 @@ fn leaving_the_island_takes_a_boat() {
     assert!(events(&reps, "no_boat").iter().any(|e| e["a"].as_i64() == Some(p as i64)));
     assert!(!h.moving.data[p] || h.mode.data[p] != 1, "set off without a boat");
     assert_eq!((h.x.data[p], h.y.data[p]), (x0, y0), "moved off the island without a boat");
+    // and they don't try the dock again every five minutes
+    let reps = run_checked(&mut r, 36);
+    let tried = events(&reps, "no_boat").iter().filter(|e| e["a"].as_i64() == Some(p as i64)).count();
+    assert!(tried <= 1, "tried the empty dock {tried} times in three hours");
     // one boat: taken from the island before the crossing, left at the marina
     let s1 = go(1);
     let mb = s1.sim.world.b.boats.data[mar as usize];
@@ -1060,6 +1083,82 @@ fn leaving_the_island_takes_a_boat() {
     assert_eq!(st.world.b.boats.data[mar as usize], mb + 1);
     assert!(!st.actions.boat_leg.0.iter().any(|x| x.0 == p as i64 && x.1 < 0), "a boat leg below zero");
     resumes_exactly(&s1, &native, 1);
+}
+
+/// After the all-clear those on the island are fetched, one after the other, from a dock without a boat and with
+/// none at the marina either: no boat comes of it. One that lies there is taken as ever. A save made on the way
+/// goes on the same.
+#[test]
+fn being_fetched_off_the_island_makes_no_boats() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let (isl, mar) = (poi(&snap, "island_cabin") as usize, poi(&snap, "marina") as usize);
+    let who = at_home_adults(&snap, 4000);
+    let dest = snap.sim.H.b.data[who[700]];
+    let all = |s: &Snapshot| s.sim.world.b.boats.data.iter().map(|&n| i64::from(n)).sum::<i64>();
+    for (island, marina) in [(0, 0), (0, 2), (1, 0)] {
+        let mut s = snap.clone();
+        s.sim.recovery.on_tick = s.sim.tick;
+        s.sim.world.b.boats.data[isl] = island;
+        s.sim.world.b.boats.data[mar] = marina;
+        let had = all(&s);
+        let mut r = attached(s, &native);
+        for (k, &p) in who[50..54].iter().enumerate() {
+            let mut s = r.snapshot().clone();
+            send(&mut s, p, dest);
+            s.sim.H.x.data[p] = s.sim.world.b.x.data[isl] + 5.0;
+            s.sim.H.y.data[p] = s.sim.world.b.y.data[isl];
+            let mut on = attached(s, &native);
+            let ev = run_checked(&mut on, 1);
+            let took =
+                |e: &&serde_json::Value| e["a"].as_i64() == Some(p as i64) && e["frm"].as_i64() == Some(isl as i64);
+            assert!(events(&ev, "boat").iter().any(|e| took(&e)), "{p} is not fetched");
+            assert!(on.sim().H.boat.data[p], "{p} is not on the water");
+            let now = &on.sim().world.b.boats.data;
+            let first = i8::from(island > 0);
+            assert_eq!((now[isl], now[mar]), (0, marina + first), "after {} with {island} and {marina}", k + 1);
+            assert_eq!(all(on.snapshot()), had, "boats after {} have left", k + 1);
+            // (in the middle of the crossing)
+            resumes_exactly(on.snapshot(), &native, 0);
+            resumes_exactly(on.snapshot(), &native, 2);
+            r = on;
+        }
+    }
+}
+
+/// Somebody who comes looking for a child and doesn't find them there waits a while before they
+/// try the next place, longer the longer they have looked: no going back and forth between home
+/// and school every five minutes.
+#[test]
+fn looking_for_a_child_is_not_a_shuttle() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let h = &snap.sim.H;
+    let away = |&m: &usize| h.age.data[m] < 12 && h.b.data[m] >= 0 && h.b.data[m] != h.home.data[m];
+    let home = at_home_adults(&snap, 4000);
+    let (p, kid) = home
+        .iter()
+        .find_map(|&p| h.hh_members[h.hh.data[p] as usize].iter().map(|&m| m as usize).find(away).map(|m| (p, m)))
+        .expect("a parent at home, a child at school");
+    let elsewhere = h.b.data[home[900]];
+    assert_ne!(elsewhere, h.b.data[kid]);
+    let arrives = |looked: i64| {
+        let mut s = snap.clone();
+        s.sim.tick += 200;
+        send(&mut s, p, elsewhere);
+        let h = &mut s.sim.H;
+        h.aware.data[p] = true;
+        h.aware_tick.data[p] = 0;
+        h.action.data[p] = 3; // reunite
+        h.action_tick.data[p] = (s.sim.tick - looked) as i32;
+        let mut r = attached(s, &native);
+        run_checked(&mut r, 1);
+        let h = &r.sim().H;
+        assert_eq!(h.b.data[p], elsewhere, "they didn't get in");
+        assert!(!h.decide_now.data[p]);
+        i64::from(h.next_decide.data[p]) - r.sim().tick
+    };
+    let (soon, late) = (arrives(2), arrives(100));
+    assert!((10..=13).contains(&soon), "an hour at first, not {soon} ticks");
+    assert!((95..=105).contains(&late), "as long again as they have looked, not {late} ticks");
 }
 
 /// Someone who ran into the shallows walks out again on their own feet: they are not on the

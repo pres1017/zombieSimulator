@@ -42,7 +42,7 @@ pub fn begin_with(d: &Dir, name: &str, config: &str, more: &[&str]) -> Host {
         dir: d.0.join(name),
         root: d.0.clone(),
         config: Some(config.into()),
-        sets: ["run.seed=3", "strain.virulence=1"].iter().chain(more).map(|s| s.to_string()).collect(),
+        sets: ["run.seed=1", "strain.virulence=1"].iter().chain(more).map(|s| s.to_string()).collect(),
     });
     wait(&h, |h| h.status().phase != Phase::Starting);
     h

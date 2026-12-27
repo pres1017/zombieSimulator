@@ -5,13 +5,13 @@
 //! foraging, harvesting; deputies standing at a roadblock keep it closed; a rescuer near a big
 //! horde leans on the horn and leads it toward the far side of the county, at walking pace.
 
-use std::collections::HashMap;
+use crate::tick::hash::HashMap;
 
 use super::arms::{self, Arms, Target};
 use super::blows::{act, Arm, Came, Deed, How};
 use super::decide::{A_FIGHT, A_FORAGE, A_FORTIFY, A_GUARD, A_HARVEST, A_RESCUE, A_STAY};
 use super::sight::{self, EYE_M};
-use super::undead::{counter_add, Z_CONTAINED, Z_PRESS};
+use super::undead::{counter_add, Z_CONTAINED, Z_INSIDE, Z_PRESS};
 use super::{emit, field, Ev, Run};
 use crate::error::Result;
 use crate::rng::Generator;
@@ -264,6 +264,12 @@ fn street_dead(r: &Run, ix: &mut Ix, b: usize, reach: f64) -> Vec<(usize, f64)> 
 /// walls (as good as point blank), then at those out in the street (`window.street_m`), where
 /// the range, the light and a clear line all count.
 fn shoot_from_building(r: &mut Run, g: &mut Generator, ix: &mut Ix, i: usize, b: usize, t: &mut Tally) -> Result<()> {
+    // with one of the undead on their floor nobody is at the window: that fight comes first, with or without a gun
+    let (z, floor) = (&r.snap.sim.Z, r.snap.sim.H.floor.data[i]);
+    let in_here = |k: usize| z.b.data[k] == b as i32 && z.floor.data[k] == floor && z.state.data[k] == Z_INSIDE;
+    if (0..z.n as usize).any(|k| z.alive.data[k] && in_here(k)) {
+        return Ok(());
+    }
     if r.snap.sim.H.ammo.data[i] <= 0 || r.snap.sim.H.gun.data[i] == 0 {
         if b_ammo_take(r, g, b, i) {
             t.rearmed += 1;
@@ -344,7 +350,7 @@ fn volley(
     let p_wall = a.to_hit(&w, fa, 10.0, false) * night * limbs * hm;
     let aim_wall = a.aim(&w, fa, 1.0, 10.0, is_night) * am;
     g.shuffle(order);
-    let mut dist: HashMap<usize, f64> = HashMap::new();
+    let mut dist: HashMap<usize, f64> = HashMap::default();
     let street_m = r.cfg.f_opt("window.street_m", 0.0)?;
     if street_m > 0.0 {
         let reach = street_m.min(if is_night { r.cfg.f_opt("window.night_m", 40.0)? } else { street_m }).min(w.max_m);
@@ -355,8 +361,8 @@ fn volley(
     }
     let (x, y) = (f64::from(r.snap.sim.H.x.data[i]), f64::from(r.snap.sim.H.y.data[i]));
     let mut eye: Option<f64> = None;
-    let mut tg: HashMap<usize, Target> = HashMap::new();
-    let mut by: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut tg: HashMap<usize, Target> = HashMap::default();
+    let mut by: HashMap<usize, Vec<usize>> = HashMap::default();
     let mut dead: Vec<usize> = vec![];
     let (page, arm) = (r.clash(How::Window, b as i32, &[i], order), Arm::of(&w.name));
     let (mut k, mut left) = (0usize, shots);

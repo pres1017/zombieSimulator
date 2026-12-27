@@ -90,8 +90,9 @@ pub fn violations(s: &Start, st: &Stages, pop: &Population, sched: &Schedule, ca
     match s.native.patient_zero {
         Some(p) => {
             let p = p as usize;
-            if infected != vec![p] {
-                bad.push(format!("the outbreak infected {:?}, not patient zero #{p} alone", infected));
+            let bitten = s.snapshot.meta.events.iter().filter(|e| e.contains("\"k\":\"bitten\"")).count();
+            if !infected.contains(&p) || infected.len() != 1 + bitten {
+                bad.push(format!("the outbreak infected {infected:?}: patient zero #{p} and {bitten} more expected"));
             }
             if sim.patient_zero != p as i64 || sim.hosp.patient_zero != p as i64 {
                 bad.push("patient_zero fields disagree".into());

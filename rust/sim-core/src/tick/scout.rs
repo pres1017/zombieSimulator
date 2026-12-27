@@ -374,8 +374,7 @@ fn look_for(r: &mut Run, w: &mut World, p: usize, q: usize, b: i64) -> Result<(&
             h.moving.data[f] = true;
             h.rode.data[f] = -1;
             h.action.data[f] = A_SEEK_SAFE;
-            decide::lead(r, p, f);
-            w.towed.entry(p).or_default().push(f);
+            decide::lead(r, w, p, f);
             if let Some(v) = w.in_b.get_mut(&(b as i32)) {
                 v.retain(|&x| x != f);
             }

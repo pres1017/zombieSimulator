@@ -8,7 +8,7 @@ use sim_core::save::error::SaveError;
 use std::sync::Arc;
 
 use sim_core::tick::blows::Clash;
-use sim_core::tick::Run;
+use sim_core::tick::{Heard, Run};
 
 use crate::map::Map;
 use crate::marks::{Marks, Noter};
@@ -102,6 +102,11 @@ pub struct Snap {
     pub marks: Marks,
     /// The fights of the tick that ended with this, blow by blow. None in a run that was just opened.
     pub clashes: Arc<Vec<Clash>>,
+    /// The undead whom a noise of those fights turned within the tick, by number, with the one each goes
+    /// after and the share of the tick at which it set off.
+    pub startled: Vec<Heard>,
+    /// Those it turned that had walked already and go after it in the next tick, likewise.
+    pub turned: Vec<Heard>,
 }
 
 impl Snap {
@@ -253,6 +258,12 @@ impl Eyes {
         if !(run.clashes().is_empty() && self.now.clashes.is_empty()) {
             self.now.clashes = Arc::new(run.clashes().to_vec());
         }
+        self.now.startled.clear();
+        self.now.startled.extend_from_slice(run.startled());
+        self.now.startled.sort_unstable_by_key(|h| h.z);
+        self.now.turned.clear();
+        self.now.turned.extend_from_slice(run.turned());
+        self.now.turned.sort_unstable_by_key(|h| h.z);
         u
     }
 
@@ -306,6 +317,8 @@ impl Eyes {
         c.towns.clone_from(&n.towns);
         c.marks.clone_from(&n.marks);
         c.clashes.clone_from(&n.clashes);
+        c.startled.clone_from(&n.startled);
+        c.turned.clone_from(&n.turned);
         c
     }
 }

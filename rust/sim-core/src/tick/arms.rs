@@ -7,7 +7,7 @@
 //!
 //! Window fire (the ongoing stage), encounters and the watch (outcomes) use the same dice.
 
-use std::collections::HashMap;
+use crate::tick::hash::HashMap;
 
 use serde_json::Value;
 
@@ -142,7 +142,7 @@ fn pair(v: &[f64], path: &str) -> Result<(f64, f64)> {
 
 impl Arms {
     pub fn new(c: &CfgView) -> Result<Arms> {
-        let mut w = HashMap::new();
+        let mut w = HashMap::default();
         if let Some(Value::Object(ws)) = c.get("arms.weapons") {
             for (name, d) in ws {
                 w.insert(name.clone(), Weapon::from(name, Some(d))?);

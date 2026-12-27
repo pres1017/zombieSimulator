@@ -407,32 +407,63 @@ fn a_bite_always_takes_and_a_scratch_one_time_in_four() {
         assert!(parse(&rep.events, "bite_clean").is_empty(), "{v}: a bite that carries nothing");
         let h = &r.sim().H;
         assert!(bitten.iter().all(|e| h.infected.data[e["a"].as_u64().unwrap() as usize]));
-        let scratched = parse(&rep.events, "scratched");
-        let took = scratched.iter().filter(|e| h.infected.data[e["a"].as_u64().unwrap() as usize]).count();
+        let scratched: Vec<bool> =
+            wounds(&r, &rep).into_iter().filter(|w| !w.teeth && w.lives).map(|w| w.took).collect();
+        let took = scratched.iter().filter(|&&t| t).count();
         let (n, share) = (scratched.len() as f64, took as f64 / scratched.len() as f64);
         assert!(n > 40.0, "{v}: {n} scratched");
         assert!((share - 0.25).abs() < 3.0 * (0.25 * 0.75 / n).sqrt(), "{v}: {took} of {n} scratches took");
     }
 }
 
-/// Everyone the undead got hold of, by the wound (teeth or not) and whether they lived through it: how
-/// many, and how many of them it infected (or who rise from it).
+/// One wound of somebody's, and what it did.
+struct Hurt {
+    teeth: bool,
+    lives: bool,
+    /// it infected them (or, if it killed, they rise from it)
+    took: bool,
+}
+
+/// The wounds of a fight that say something about what a wound carries. Somebody can get several, and
+/// only those not infected yet are told of: so whoever is wounded again was not infected by the one
+/// before. Left out: the last wound before a death (they may have been infected or not), and the death
+/// of somebody wounded before it.
+fn wounds(r: &Run, rep: &StageReport) -> Vec<Hurt> {
+    let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
+    let mut of = std::collections::BTreeMap::<i64, Vec<(String, String)>>::new();
+    for e in &rep.events {
+        let e: serde_json::Value = serde_json::from_str(e).unwrap();
+        let kind = e["k"].as_str().unwrap().to_string();
+        if ["bitten", "bite_clean", "scratched", "death"].contains(&kind.as_str()) {
+            of.entry(e["a"].as_i64().unwrap()).or_default().push((kind, e["how"].as_str().unwrap_or("").into()));
+        }
+    }
+    let mut out = vec![];
+    for (p, had) in of {
+        for (k, (kind, how)) in had.iter().enumerate() {
+            let next = had.get(k + 1).map(|n| n.0.as_str());
+            if kind == "death" {
+                if k == 0 {
+                    out.push(Hurt { teeth: how == "bitten", lives: false, took: up.contains(&p) });
+                }
+            } else if next != Some("death") {
+                let took = next.is_none() && r.sim().H.infected.data[p as usize];
+                out.push(Hurt { teeth: kind != "scratched", lives: true, took });
+            }
+        }
+    }
+    out
+}
+
+/// Every wound the undead gave, by its kind (teeth or not) and whether they lived through it: how
+/// many, and how many of them infected (or make them rise).
 fn took(sets: &[&str], n: usize) -> std::collections::BTreeMap<(bool, bool), (usize, usize)> {
     let (r, rep) = caught(sets, n, 0);
-    let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
     let mut by = std::collections::BTreeMap::<_, (usize, usize)>::new();
-    for (kind, teeth, lives) in
-        [("bitten", true, true), ("bite_clean", true, true), ("scratched", false, true), ("death", true, false)]
-    {
-        for e in parse(&rep.events, kind) {
-            let p = e["a"].as_u64().unwrap() as usize;
-            let teeth = if lives { teeth } else { e["how"] == "bitten" };
-            let took = if lives { r.sim().H.infected.data[p] } else { up.contains(&(p as i64)) };
-            assert!(kind != "bitten" || took);
-            let c = by.entry((teeth, lives)).or_default();
-            c.0 += 1;
-            c.1 += usize::from(took);
-        }
+    for w in wounds(&r, &rep) {
+        let c = by.entry((w.teeth, w.lives)).or_default();
+        c.0 += 1;
+        c.1 += usize::from(w.took);
     }
     by
 }
@@ -469,12 +500,11 @@ fn how_often_a_wound_takes_is_as_set() {
 fn the_killed_rise_by_the_wound_that_killed_them() {
     let rising = |sets: &[&str], kind: i8| {
         let (r, rep) = caught(sets, 6, kind);
-        let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
-        let mut by = std::collections::BTreeMap::<String, (usize, usize)>::new();
-        for e in parse(&rep.events, "death") {
-            let n = by.entry(e["how"].as_str().unwrap().to_string()).or_default();
+        let mut by = std::collections::BTreeMap::<&str, (usize, usize)>::new();
+        for w in wounds(&r, &rep).iter().filter(|w| !w.lives) {
+            let n = by.entry(if w.teeth { "bitten" } else { "scratched" }).or_default();
             n.0 += 1;
-            n.1 += usize::from(up.contains(&e["a"].as_i64().unwrap()));
+            n.1 += usize::from(w.took);
         }
         by
     };
@@ -514,7 +544,10 @@ fn the_crushed_rise_only_if_infected_before() {
     consistent(&r);
     let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
     let mut by = std::collections::BTreeMap::<&str, (usize, usize)>::new();
-    for e in parse(&rep.events, "death").iter().filter(|e| e["how"] == "crushed") {
+    // (it can wound somebody first and crush them after: those are not told apart here)
+    let again: Vec<_> =
+        ["bitten", "scratched"].iter().flat_map(|k| parse(&rep.events, k)).map(|e| e["a"].clone()).collect();
+    for e in parse(&rep.events, "death").iter().filter(|e| e["how"] == "crushed" && !again.contains(&e["a"])) {
         let p = e["a"].as_u64().unwrap() as usize;
         let had = match (bitten.contains(&p), scratched.contains(&p), before[p]) {
             (true, _, true) => "a bite",
@@ -1083,17 +1116,17 @@ fn the_party_stays_if_the_leader_falls() {
     for &(p, _) in &pairs {
         steady(&mut s, p);
         s.sim.H.fitness.data[p] = 0.0;
-        s.sim.H.injury.data[p] = 6.0;
+        s.sim.H.injury.data[p] = 2.0;
         s.sim.H.nerve.data[p] = 1.0;
         let b = s.sim.H.b.data[p] as usize;
         let (bx, by) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
-        for _ in 0..6 {
+        for _ in 0..4 {
             let z = spawn(&mut s, bx, by);
             s.sim.Z.b.data[z] = b as i32;
             s.sim.Z.state.data[z] = 5;
         }
-        s.sim.z_in_b.data[b] = 6;
-        press_at(&mut s, b, 24);
+        s.sim.z_in_b.data[b] = 4;
+        press_at(&mut s, b, 4);
     }
     let mut r = attached(s, &native);
     let (mut fell, mut out_together) = (0, 0);

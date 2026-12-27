@@ -9,7 +9,7 @@
 //! or shoots, a stranger walking up to the gate; and in bad light, at range, a jumpy guard can
 //! take a limping, bloodied figure for one of the dead.
 
-use std::collections::HashMap;
+use crate::tick::hash::HashMap;
 
 use super::arms::{self, Target};
 use super::blows::{act, Arm, Came, Deed, How};
@@ -174,7 +174,7 @@ fn watchers(r: &Run) -> Result<Vec<(usize, i64, f64)>> {
         .collect();
     // a few to a building: the best shots
     cand.sort_by(|&a, &b| h.firearm.data[b].partial_cmp(&h.firearm.data[a]).unwrap());
-    let mut count: HashMap<i64, usize> = HashMap::new();
+    let mut count: HashMap<i64, usize> = HashMap::default();
     let mut out = vec![];
     for p in cand {
         let b = if h.mode.data[p] == M_INSIDE { i64::from(h.b.data[p]) } else { -1 };
@@ -257,7 +257,7 @@ fn at_the_dead(
     let limbs = 1.0 - 0.3 * f64::from(arms::limbs_out(r, i).0);
     let log_m = r.cfg.f_opt("watch.log_m", 120.0)?;
     let mut down: Vec<usize> = vec![];
-    let mut by: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut by: HashMap<usize, Vec<usize>> = HashMap::default();
     let mut fired = 0i64;
     let at: Vec<usize> = marked.iter().map(|m| m.0).collect();
     let (page, arm) = (r.clash(How::Watch, b as i32, &[i], &at), Arm::of(&w.name));

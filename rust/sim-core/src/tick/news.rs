@@ -6,7 +6,7 @@
 //! phones work, by a call from a relative who knows. Someone who didn't know that anything was
 //! wrong until they heard who the dead had killed knows it now.
 
-use std::collections::HashMap;
+use crate::tick::hash::HashMap;
 
 use super::emit::{make_aware_src, Src};
 use super::encounter::M_INSIDE;

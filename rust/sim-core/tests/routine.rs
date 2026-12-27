@@ -12,7 +12,7 @@ use sim_core::pop::sched::{self, SchedProfile};
 use sim_core::pop::{self, NameTables, Profile};
 use sim_core::start;
 use sim_core::state::Snapshot;
-use sim_core::tick::routine::{seats, Loc, Plans, MIN_FUEL, WALK_MAX_M};
+use sim_core::tick::routine::{seats, Loc, Plans, FETCH_M, MIN_FUEL, WALK_MAX_M};
 use sim_core::tick::{Run, StageReport};
 
 fn root() -> PathBuf {
@@ -158,13 +158,20 @@ fn consistent_since(r: &mut Run, before: Option<&Before>) {
             assert!(h.aware_tick.data[p] >= 0, "aware traveler {p}");
         }
     }
-    // nobody sets off on foot for a place more than WALK_MAX_M away (no movement stage runs in
+    // nobody sets off on foot for a place more than WALK_MAX_M away, or FETCH_M if it is home or where
+    // a child of theirs waits (no movement stage runs in
     // these tests, so a traveler is still where they set off); 0.01 m covers the f32 storage of
     // positions, the check itself being made in f64
     for p in 0..n {
         if h.alive.data[p] && h.moving.data[p] && s.actions.commute.data[p] && h.rode.data[p] < 0 {
             let d = f64::from(h.dest_x.data[p] - h.x.data[p]).hypot(f64::from(h.dest_y.data[p] - h.y.data[p]));
-            assert!(d <= WALK_MAX_M + 0.01, "{p} walks {d:.0} m to {}", h.target_b.data[p]);
+            // (whoever is led goes as far as the one who leads)
+            let a = if s.actions.tow.data[p] >= 0 { s.actions.tow.data[p] as usize } else { p };
+            let to = h.target_b.data[a];
+            let theirs = |&k: &i64| h.age.data[k as usize] < 16 && h.b.data[k as usize] == to;
+            let far = to == h.home.data[a] || to >= 0 && h.hh_members[h.hh.data[a] as usize].iter().any(theirs);
+            let most = if far { FETCH_M } else { WALK_MAX_M };
+            assert!(d <= most + 0.01, "{p} walks {d:.0} m to {to}");
         }
     }
     // who looks after a child: any adult present at a school, a centre or a hospital; at a
@@ -1322,4 +1329,22 @@ fn navarro_neighbours_do_not_look_after_a_toddler() {
         seen.push((h.moving.data[9822], h.target_b.data[9822], along, h.b.data[9827]));
     }
     assert_eq!(seen[0], seen[1], "the neighbours decide nothing");
+}
+
+/// A pickup that falls through (whoever was to go was still on the road, or had a baby asleep at
+/// home) is made up for within the hour or two: a school is not where children spend the evening.
+#[test]
+fn nobody_is_left_at_school() {
+    let (snap, native) = start_with(&["run.start_day_of_week=1", "run.start_hour=6.5"]);
+    let mut r = attached(snap, &native);
+    let pl = Plans::read(native, "test.native.zsfx").unwrap();
+    let mut waiting = |ticks: i64| {
+        r.run_ticks(ticks, "day").unwrap();
+        let (t, h) = (r.sim().tick, &r.sim().H);
+        let away = |p: &usize| h.age.data[*p] < 16 && h.b.data[*p] >= 0 && h.b.data[*p] != h.home.data[*p];
+        (0..h.n as usize).filter(away).filter(|&p| pl.want(p, t).0 == Loc::In(h.home.data[p])).count()
+    };
+    // (at noon they are where they should be; at 20:00 there were 230 of them)
+    let (noon, evening) = (waiting(66), waiting(96));
+    assert!(noon < 10 && evening < 30, "{noon} at noon, {evening} at 20:00");
 }

@@ -36,7 +36,7 @@ fn new_run(d: &Dir, name: &str) -> Setup {
         dir: d.0.join(name),
         root: d.0.clone(),
         config: Some("configs/small.yaml".into()),
-        sets: vec!["run.seed=3".into(), "strain.virulence=1".into()],
+        sets: vec!["run.seed=5".into(), "strain.virulence=1".into()],
     }
 }
 

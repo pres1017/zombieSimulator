@@ -34,7 +34,9 @@ fn at(h: &mut Host, t: i64) -> Arc<Snap> {
 #[test]
 fn marks_are_the_same_after_opening_the_run_again_and_none_goes() {
     let d = Dir::new("marks");
-    let mut h = begin(&d, "through");
+    // (one in which much happens on the first night)
+    let lively = |name: &str| begin_with(&d, name, "configs/small.yaml", &["run.seed=6"]);
+    let mut h = lively("through");
     let half = at(&mut h, TICKS / 2).marks.since(0);
     let whole = at(&mut h, TICKS);
     let all = whole.marks.since(0);
@@ -53,7 +55,7 @@ fn marks_are_the_same_after_opening_the_run_again_and_none_goes() {
 
     // put away half way and taken up again
     let dir = d.0.join("parts");
-    let mut h = begin(&d, "parts");
+    let mut h = lively("parts");
     at(&mut h, TICKS / 2);
     drop(h);
     let mut h = Host::start(Setup::Open { dir, save: None });
@@ -245,15 +247,18 @@ fn all_that_is_drawn_comes_from_something_that_happened_near() {
     live.take(now.clone());
     let row = now.marks.since(0);
     assert!(!tally(&now.marks).contains_key(&What::Burnt), "the engine knows no fire");
-    // (what of it is about a building may lie all around that)
+    // (what of it is about a building may lie all around that; a car left on the road is drawn where it is not in
+    // anybody's way)
     let near = |p: (f32, f32)| {
         row.iter().any(|m| {
             let about = usize::try_from(m.b).ok().map(|b| &map.houses[b]);
-            let r = about.map_or(24.0, |v| 24.0 + v.w.max(v.d));
+            let car = matches!(m.what, What::LeftCar | What::Crashed);
+            let r = about.map_or(if car { 36.0 } else { 24.0 }, |v| 24.0 + v.w.max(v.d));
             dist((m.x, m.y), p) < r || about.is_some_and(|v| dist((v.x, v.y), p) < r)
         })
     };
     let cars: Vec<_> = (0..now.cars.x.len()).map(|k| (now.cars.x[k], now.cars.y[k])).collect();
+    let by_car = |p: (f32, f32)| cars.iter().any(|c| dist(*c, p) < 36.0);
     let gone = |k: usize| now.people.s[k] & (state::DEAD | state::GONE) != 0;
     let (mut all, mut wild) = (0, 0);
     for (b, v) in map.houses.iter().enumerate() {
@@ -261,10 +266,10 @@ fn all_that_is_drawn_comes_from_something_that_happened_near() {
         all += marks.len();
         assert!(marks.len() <= 2600 + weeds.len() && weeds.len() <= 1500);
         for p in things {
-            assert!(near(p) || cars.iter().any(|c| dist(*c, p) < 12.0), "a thing at {p:?}");
+            assert!(near(p) || by_car(p), "a thing at {p:?}");
         }
         if weeds.is_empty() {
-            assert!(marks.iter().all(|p| near(*p)), "about building {b}");
+            assert!(marks.iter().all(|p| near(*p) || by_car(*p)), "about building {b}");
         }
         // a yard goes wild only if nobody of those who lived there is left, and nobody else is in it
         if live.states()[b * 4] & GIVEN_UP != 0 {

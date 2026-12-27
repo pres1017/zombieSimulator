@@ -9,7 +9,7 @@
 //! A layout follows from the building's type, floors, capacity and how many live there, so it is
 //! kept once per kind of building rather than in the save.
 
-use std::collections::HashMap;
+use crate::tick::hash::HashMap;
 use std::sync::Arc;
 
 use super::decide::A_ISOLATE;
@@ -604,7 +604,7 @@ pub(crate) fn step(r: &mut Run) -> Result<(u64, u64)> {
     let (mut moved, mut moved_z) = (0, 0);
     // the dead first: in at the front, up where they died
     let n = r.snap.sim.Z.n as usize;
-    let mut dead_on: HashMap<i64, (usize, bool)> = HashMap::new();
+    let mut dead_on: HashMap<i64, (usize, bool)> = HashMap::default();
     let mut inside: Vec<(usize, i64)> = vec![];
     for z in 0..n {
         let s = &mut r.snap.sim;
@@ -697,7 +697,7 @@ pub(crate) fn step(r: &mut Run) -> Result<(u64, u64)> {
     // the dead go for the room where most of the people on their floor are (not through a locked
     // door, in or out), a room every few ticks rather than every tick
     if tick % ROOM_EVERY == 0 && !shared.is_empty() {
-        let mut crowd: HashMap<i64, HashMap<i16, i64>> = HashMap::new();
+        let mut crowd: HashMap<i64, HashMap<i16, i64>> = HashMap::default();
         for (here, p) in shared {
             let k = r.snap.sim.interiors.h.data[p];
             let behind_lock = r.snap.sim.actions.isolated.data[p] && {

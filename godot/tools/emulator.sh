@@ -30,7 +30,7 @@ told() { # the buttons and the tick, asked anew
 touch_() { # a button by its text
 	local at
 	told
-	at=$(log | grep "ZOMSIM button" | grep -E " $1\s*$" | tail -1 | sed -E 's/.*button ([0-9]+) ([0-9]+).*/\1 \2/')
+	at=$(log | grep "ZOMSIM button" | grep -E " $1\s*$" | tail -1 | sed -E 's/.*button ([0-9]+) ([0-9]+).*/\1 \2/' || true)
 	[ -n "$at" ] || fail "no button \"$1\""
 	# shellcheck disable=SC2086
 	adb shell input tap $at
@@ -59,6 +59,9 @@ sleep 2
 shot 3-county
 if [ "$app" = com.zomsim.look ]; then
 	# the prototype of Phase 3F: that it draws on Android at every closeness, and what it measures
+	# (it first makes all materials ready, one in each picture; that takes this emulator seconds for each)
+	after "ZOMSIM warm" 0 240
+	log | grep "ZOMSIM warm" | sed 's/.*ZOMSIM/ok   it is/'
 	touch_ "Play"
 	sleep 20
 	shot 4-playing
@@ -76,11 +79,12 @@ if [ "$app" = com.zomsim.look ]; then
 			[ "$(lines "ZOMSIM measured")" -gt "$n" ] && break
 			shot "$k-$1"
 		done
-		after "ZOMSIM measured" "$n" 240
+		after "ZOMSIM measured" "$n" 600
 	}
 	measure measuring
 	# the look before the close-up experiment is still in there, with shaders and shapes of its own
 	touch_ "Menu"
+	touch_ "Developer"
 	touch_ "Compare close-range looks"
 	touch_ "Show the bar and look around"
 	touch_ "A"
@@ -167,7 +171,7 @@ touch_ "Measure drawing"
 shot 8-measure
 n=$(lines "ZOMSIM measured")
 touch_ "Measure"
-after "ZOMSIM measured" "$n" 240
+after "ZOMSIM measured" "$n" 600
 m=$(log | grep "ZOMSIM measured" | tail -1)
 echo "$m" | grep -qE "true, from tick ([0-9]+), back at \1\s*$" || fail "measuring moved the run: $m"
 echo "ok   ${m##*ZOMSIM }"

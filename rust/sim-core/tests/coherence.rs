@@ -220,20 +220,6 @@ fn a_reunited_family_is_one_group() {
     assert_eq!(scene(&|s, _| set_trust(s, kin, a, 1.0)), (1, 1, 2), "joined someone they don't trust");
 }
 
-fn group(gid: i64, leader: usize, b: usize) -> sim_core::state::generated::Group {
-    let (mut s, native) = start_with(&["mood.break_prob_per_hour=0"]);
-    // (any group as the engine makes one, to fill in)
-    let ppl = strangers(&s, 0, 16);
-    let at = stronghold(&mut s, 0);
-    shelter(&mut s, at, &ppl, 400.0);
-    tick_to(&mut s, 3 * 288);
-    let mut r = attached(s, &native);
-    r.social_daily_alone().unwrap();
-    let mut g = enclave_at(&r, at);
-    (g.gid, g.kind, g.leader, g.base_b, g.name) = (gid, "family".into(), leader as i64, b as i64, String::new());
-    g
-}
-
 /// A couple out of the car, she who drove going first; but the group looks to him, and she means
 /// to follow: she follows him, and he no longer follows her. (Two who follow each other walk in circles until
 /// they die of thirst: 48 of Navarro's survivors after six days.)
@@ -622,7 +608,7 @@ fn whoever_opens_the_door_takes_in_the_family() {
 /// own home is another matter: nobody gives up getting back there.
 #[test]
 fn nobody_keeps_going_for_a_door_they_cant_reach() {
-    let (s, native) = start_as(&["run.seed=1", "strain.virulence=2"]);
+    let (s, native) = start_as(&["run.seed=3", "strain.virulence=2.5", "infection.first_cases=6"]);
     let home = s.sim.H.home.data.clone();
     let mut r = attached(s, &native);
     let reps = r.run_ticks(700, "interiors").unwrap();

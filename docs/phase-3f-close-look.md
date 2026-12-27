@@ -15,7 +15,7 @@ The question was whether the closest views can stop looking blocky and plastic, 
 | **C** | | yes |
 | **D** | yes | yes |
 
-Try them in the app: menu, "Compare close-range looks". A bar at the edge switches A, B, C and D at the same place and moment, and turns the held-back closest zoom on and off. Changing the look changes nothing in the run.
+Try them in the app: menu, Developer, "Compare close-range looks" (up to Phase 3G in the menu itself). A bar at the edge switches A, B, C and D at the same place and moment, and turns the held-back closest zoom on and off. Changing the look changes nothing in the run.
 
 ![A crowd as close as the camera goes: A and D, each also with the closest zoom 15% farther away](phase-3f/close-look/closest.jpg)
 
@@ -94,7 +94,7 @@ The treatments hang on two questions, `Town.pixelated()` and `Town.refined()`, a
 ## Pixels an eighth smaller
 
 Preston asked (26 December 2026) to compare D with pixels 10 to 15% smaller close by. **D stays as it is; this is a
-switch.** Menu, "Compare close-range looks", button **Finer**. It is off when the app starts.
+switch.** Menu, Developer, "Compare close-range looks", button **Finer**. It is off when the app starts.
 
 - 12.5% smaller, only where D enlarges them (from about 13 pixels to the meter on). Farther away nothing changes. The
   closest zoom stays 15% back.
