@@ -17,6 +17,9 @@ signal hold_back(on: bool)
 ## Whether look D's pixels are an eighth smaller close by.
 signal smaller_wanted(on: bool)
 
+## A place out of somebody's story.
+signal spot_wanted(at: Vector2)
+
 const FONT := "res://proto/fonts/BarlowCondensed-Medium.ttf"
 const BOLD := "res://proto/fonts/BarlowCondensed-SemiBold.ttf"
 const STAYS := 7.0
@@ -41,6 +44,12 @@ var _staged := PanelContainer.new()
 var _staged_what := Look.label("", 15, Color(0.10, 0.09, 0.06))
 var _staged_name := Look.label("", 22)
 var _staged_text := Look.label("", 18)
+## Several people's days, a crowd, an infection: a page of its own.
+var page: LinesPage
+## Whoever is chosen in Find goes beside those on the page.
+var _picking := false
+var _found := VBoxContainer.new()
+var _found_in := ScrollContainer.new()
 
 
 static func edge(b: StyleBoxFlat) -> StyleBoxFlat:
@@ -49,7 +58,12 @@ static func edge(b: StyleBoxFlat) -> StyleBoxFlat:
 	return b
 
 
+func make_card() -> Card:
+	return TownCard.new(sim)
+
+
 func _ready() -> void:
+	page = LinesPage.new(sim)
 	super()
 	theme.default_font = load(FONT)
 	theme.default_font_size = 17
@@ -57,6 +71,11 @@ func _ready() -> void:
 	theme.set_font_size("normal_font_size", "RichTextLabel", 17)
 	theme.set_font_size("bold_font_size", "RichTextLabel", 17)
 	theme.set_stylebox("panel", "PanelContainer", edge(Look.box(TownNames.CHROME.lerp(Color(0.055, 0.065, 0.075, 1.0), 0.5), 12, 10)))
+	for s: String in ["scroll", "grabber", "grabber_highlight", "grabber_pressed"]:
+		var thin := Look.box(Color(1, 1, 1, 0.03 if s == "scroll" else 0.22), 0, 2)
+		thin.content_margin_left = 2.5
+		thin.content_margin_right = 2.5
+		theme.set_stylebox(s, "VScrollBar", thin)
 	_top.visible = false
 	_menu.visible = false
 	_bottom.visible = false
@@ -122,8 +141,110 @@ func _ready() -> void:
 	_make_staged()
 	for p: Control in [card, news, find, device]:
 		move_child(p, -1)
+	_make_page()
+	_make_find()
 	arrange()
 
+
+func _make_page() -> void:
+	page.add_theme_stylebox_override("panel", edge(Look.box(Color(0.05, 0.06, 0.07), 12, 10)))
+	add_child(page)
+	move_child(page, find.get_index()) # (whom to put beside them is asked over it)
+	page.wanted.connect(func(k: int, i: int) -> void:
+		page.close()
+		wanted.emit(k, i))
+	page.picking.connect(func() -> void:
+		_picking = true
+		find.visible = true
+		find.field.text = ""
+		_look_for(""))
+	page.closed.connect(func() -> void:
+		_picking = false
+		find.visible = false)
+	var c := card as TownCard
+	c.page_wanted.connect(func(of: String) -> void:
+		page.person = int(c.story.get("id", -1))
+		page.alone = int(c.story.get("size", 1)) < 2
+		page.met = int(c.story.get("company", 0)) > 0
+		page.ill = bool(c.story.get("ill", false))
+		page.keep_up(c._tick)
+		page.open(c.kind, c.id, of)
+		arrange())
+	c.spot_wanted.connect(func(at: Vector2) -> void: spot_wanted.emit(at))
+	c.grew.connect(arrange)
+
+
+func _make_find() -> void:
+	find.text.visible = false
+	_found_in.size_flags_vertical = SIZE_EXPAND_FILL
+	_found_in.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_found.size_flags_horizontal = SIZE_EXPAND_FILL
+	_found.add_theme_constant_override("separation", 1)
+	_found_in.add_child(_found)
+	find.text.get_parent().add_child(_found_in)
+
+
+func choose(p: int) -> void:
+	if _picking:
+		_picking = false
+		find.visible = false
+		page.add(p)
+	else:
+		wanted.emit(0, p)
+
+
+## Whose story one might want to know, by how things stand with them.
+const HEADS := {"apart": "Not in one place", "last": "The last of their family", "strangers": "Strangers who stay together",
+		"whole": "Still together", "away": "Out of the county", "ordinary": "An ordinary day"}
+
+
+func _look_for(name_: String) -> void:
+	if name_.strip_edges() != "":
+		super(name_)
+		return
+	_asked = sim.ask(JSON.stringify({"do": "discover", "tick": maxi((card as TownCard)._tick, 0)}))
+
+
+func show_panel(p: Control) -> void:
+	if page.visible and p != find:
+		page.close()
+	super(p)
+
+
+func take(number: int, json: String) -> bool:
+	if page.take(number, json):
+		return true
+	if number != _asked:
+		return false
+	var said: Variant = JSON.parse_string(json)
+	if said is Dictionary and said.get("kind") == "anyone":
+		choose(int(said.id))
+		return true
+	for c in _found.get_children():
+		_found.remove_child(c)
+		c.queue_free()
+	if said is Dictionary:
+		if not _picking:
+			_found.add_child(Look.button("A random household", func() -> void:
+				_asked = sim.ask(JSON.stringify({"do": "anyone", "n": randi() % 1000000}))))
+		var last := ""
+		for p: Dictionary in said.get("all", []):
+			if p.kind != last:
+				last = p.kind
+				var l := Look.label(HEADS[last], 15, Look.FAINT)
+				l.custom_minimum_size.y = 30
+				l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+				_found.add_child(l)
+			var more: String = ". " + p.more if p.more != "" else ""
+			_found.add_child(Face.row(p, "%s, %d" % [p.name, int(p.age)], p.text + more, func() -> void: choose(int(p.id))))
+	elif said is Array:
+		for p: Dictionary in said:
+			p.how = "well" if p.alive else "dead"
+			_found.add_child(Face.row(p, "%s, %d%s" % [p.name, int(p.age), "" if p.alive else ", dead"], p.home,
+					func() -> void: choose(int(p.id))))
+		if said.is_empty():
+			_found.add_child(Look.label("Nobody of that name.", 16, Look.FAINT))
+	return true
 
 func _make_looks() -> void:
 	var group := ButtonGroup.new()
@@ -211,6 +332,13 @@ func show_floors(floor_: int, floors: int) -> void:
 
 
 func back() -> bool:
+	if page.visible:
+		if find.visible:
+			find.visible = false
+			_picking = false
+		else:
+			page.close()
+		return true
 	if _staged.visible:
 		scene_over.emit()
 		return true
@@ -238,13 +366,18 @@ func arrange() -> void:
 	_right.position = Vector2(end.x - 92, end.y - 45)
 	if size.x <= 656:
 		for p: Control in [card, news, find, device]:
-			p.size.y = size.y * (0.34 if p == card else 0.5)
+			p.size.y = (card as TownCard).tall(size.y) if p == card else size.y * 0.56
 			p.position.y = end.y - 56 - p.size.y
+		page.position = at
+		page.size = end - at
 	else:
 		for p: Control in [card, news, find, device]:
 			p.position.y = at.y + 50
 			p.size.y = end.y - 56 - p.position.y
+		page.size = Vector2(minf(560.0, end.x - at.x), end.y - 56 - at.y - 50)
+		page.position = Vector2(end.x - page.size.x, at.y + 50)
 	_foot = end.y - 56
+	(card as TownCard).wide = size.x > 656
 	_floors.reset_size()
 	_floors.position = Vector2(at.x, size.y * 0.36)
 	var wide := minf(end.x - at.x, 440.0)
@@ -264,7 +397,9 @@ func covered() -> Vector2:
 	if _staged.visible:
 		return Vector2(0, _staged.size.y / 2)
 	var c := super()
-	return Vector2(0, size.y * 0.17) if c.y > 0.0 else c
+	if c.y > 0.0:
+		return Vector2(0, (card.size.y if card.visible else size.y * 0.56) / 2)
+	return Vector2(290, 0) if page.visible and c.x > 0.0 else c
 
 
 func _process(d: float) -> void:

@@ -36,6 +36,8 @@ const PARTS: [&str; 6] = ["head", "body", "left arm", "right arm", "left leg", "
 const MOST: usize = 80;
 /// And of where they were.
 const STAYS: usize = 20;
+/// People outdoors are together within this, m.
+const BESIDE: f32 = 100.0;
 
 pub struct Asker {
     pub map: Arc<Map>,
@@ -96,15 +98,37 @@ impl Asker {
         if self.past.is_none() {
             self.past = Some(store.history_of(run).map_err(bad)?);
         }
-        let v = self.past.as_ref().expect("just opened").now();
+        let mut v = self.past.as_ref().expect("just opened").now();
+        // (what is seen may still be on the way to the newest tick: a story is told as of then)
+        let told = ["story", "lines", "trace", "horde", "discover"].contains(&q["do"].as_str().unwrap_or_default());
+        if let Some(t) = q["tick"].as_f64().filter(|_| told) {
+            v = v.then(t as i64);
+        }
+        let area = |k: usize| {
+            let t = &self.map.towns[k];
+            Area { x: t.x.into(), y: t.y.into(), r: f64::from(t.r).max(400.0) }
+        };
         let c = Cards { f: &f, v, run, map: &self.map, dev: self.dev };
         let mut said = match q["do"].as_str().unwrap_or_default() {
             "person" => c.person(id(f.people())?),
             "building" => c.building(id(f.b_x.len())?),
             "undead" => c.undead(id(run.sim().Z.n as usize)?),
             "town" => c.town(id(self.map.towns.len())?),
-            "discover" => story::discover(v).map_err(bad),
-            "story" => story::story(v, id(f.people())? as i64, self.dev).map_err(bad),
+            "discover" => {
+                let town = q["town"].as_f64().map(|k| k as usize).filter(|k| *k < self.map.towns.len());
+                story::discover(v, town.map(area)).map_err(bad)
+            }
+            "anyone" => story::anyone(v, q["n"].as_f64().unwrap_or(0.0) as usize).map_err(bad),
+            "story" => {
+                let p = match q["undead"].as_f64() {
+                    Some(z) => {
+                        let was = run.sim().Z.person.data.get(z as usize).copied().unwrap_or(-1);
+                        usize::try_from(was).map_err(|_| "nobody knows who that was".to_string())?
+                    }
+                    None => id(f.people())?,
+                };
+                story::story(v, p as i64, self.dev).map_err(bad)
+            }
             "horde" => story::horde(v, id(run.sim().Z.n as usize)? as i64).map_err(bad),
             "lines" => {
                 let of = match (&q["of"], q["of"].as_str()) {
@@ -124,7 +148,9 @@ impl Asker {
             "trace" => story::trace(v, id(f.people())? as i64, self.dev).map_err(bad),
             x => Err(format!("nothing to ask called {x:?}")),
         }?;
-        said["tick"] = json!(run.sim().tick);
+        if !told {
+            said["tick"] = json!(run.sim().tick);
+        }
         Ok(said)
     }
 }
@@ -149,7 +175,7 @@ fn find(f: &Facts, run: &Run, name: &str) -> Value {
 /// Someone in a list.
 fn short(f: &Facts, run: &Run, p: i64) -> Value {
     let (h, k) = (&run.sim().H, p as usize);
-    json!({"id": p, "name": f.person(p), "age": h.age.data[k], "job": JOBS.get(h.job.data[k] as usize),
+    json!({"id": p, "looks": story::looks(f, p), "name": f.person(p), "age": h.age.data[k], "job": JOBS.get(h.job.data[k] as usize),
            "home": f.building(h.home.data[k].into()), "alive": h.alive.data[k]})
 }
 
@@ -313,7 +339,7 @@ impl Cards<'_> {
                 }
                 .into(),
             );
-            if let Some(Some(who)) = st.and_then(|s| s.group).and_then(|g| self.group(g)) {
+            if let Some(who) = st.and_then(|s| s.group).and_then(|g| self.group(g, k)) {
                 say("With", who);
             }
         }
@@ -408,15 +434,28 @@ impl Cards<'_> {
         }
     }
 
-    /// Whom someone is with, by their group; None for a group nobody knows of.
-    fn group(&self, g: i64) -> Option<Option<String>> {
-        let groups = &self.run.sim().social.groups.0;
-        let g = &groups.iter().find(|x| x.0 == g)?.1;
-        let n = g.members.len();
-        Some((n > 1).then(|| {
-            let what = if g.kind == "family" { "family" } else { "a group" };
-            format!("{what} of {n}, led by {}", self.f.person(g.leader))
-        }))
+    /// Whom of their group someone is with now, and who of it is somewhere else; None if they are alone.
+    fn group(&self, g: i64, k: usize) -> Option<String> {
+        let h = &self.run.sim().H;
+        let g = &self.run.sim().social.groups.0.iter().find(|x| x.0 == g)?.1;
+        let others: Vec<usize> = g.members.iter().map(|&m| m as usize).filter(|&m| m != k && h.alive.data[m]).collect();
+        let near = |m: &usize| match (h.b.data[k], h.b.data[*m]) {
+            (-1, -1) => (h.x.data[k] - h.x.data[*m]).hypot(h.y.data[k] - h.y.data[*m]) <= BESIDE,
+            (a, b) => a == b,
+        };
+        let here = others.iter().filter(|m| near(m)).count();
+        let what = if g.kind == "family" { "family" } else { "group" };
+        let leads = match g.leader as usize {
+            l if l == k => String::new(),
+            l if near(&l) => format!(", led by {}", self.f.person(g.leader)),
+            _ => format!(". {}, who leads them, is somewhere else", self.f.person(g.leader)),
+        };
+        match here {
+            _ if others.is_empty() => None,
+            0 => Some(format!("nobody of their {what}")),
+            _ if here == others.len() => Some(format!("their {what}, {} in all{leads}", here + 1)),
+            _ => Some(format!("{here} of the {} others of their {what}{leads}", others.len())),
+        }
     }
 
     fn building(&self, b: usize) -> Said {
@@ -521,6 +560,14 @@ impl Cards<'_> {
                 ["Buildings with power".into(), of(d.powered, d.buildings)],
                 ["Broken into".into(), d.breached.to_string()],
             ];
+        }
+        let [whole, some, none, apart] = story::households(self.v, a).map_err(bad)?;
+        if whole + some + none > 0 {
+            let of = whole + some + none;
+            lines.push(["Families all alive".into(), format!("{whole} of {of}")]);
+            lines.push(["Families with dead".into(), some.to_string()]);
+            lines.push(["Families wiped out".into(), none.to_string()]);
+            lines.push(["Families not in one place".into(), apart.to_string()]);
         }
         let each = days.iter().map(|d| json!([clock(self.f, d.t), d.at_home, d.elsewhere, d.gone, d.dead, d.undead]));
         let mut all = self.v.happened_in(a, 0).map_err(bad)?;

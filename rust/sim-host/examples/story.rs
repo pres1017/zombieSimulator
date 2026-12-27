@@ -29,7 +29,7 @@ fn main() {
             }
         }
         Some("discover") => {
-            for x in story::discover(v).unwrap()["all"].as_array().unwrap() {
+            for x in story::discover(v, None).unwrap()["all"].as_array().unwrap() {
                 println!("{} {} {} [{}] {}. {}", x["id"], x["name"], x["age"], x["kind"], x["text"], x["more"]);
             }
         }

@@ -65,12 +65,17 @@ func _ready() -> void:
 
 func open(what: int, which: int) -> void:
 	if what != kind or which != id:
-		_text.scroll_to_line(0)
+		_fresh()
 		shown = {}
 		next = {}
 	kind = what
 	id = which
 	ask()
+
+
+## Somebody else is to be shown.
+func _fresh() -> void:
+	_text.scroll_to_line(0)
 
 
 func ask() -> void:
@@ -125,10 +130,19 @@ func _show(what: Dictionary) -> void:
 		_sub.text = shown.error
 		_text.text = ""
 		return
+	_head()
+	_write()
+
+
+func _head() -> void:
 	_title.text = shown.title
 	_sub.text = shown.sub
 	_follow.visible = kind <= 1
-	_write()
+
+
+## The run went on: what is told is to be told anew.
+func renew() -> void:
+	ask()
 
 
 func _write() -> void:

@@ -124,6 +124,9 @@ func make_hud() -> Hud:
 		var t := world as Town
 		if hud.card.kind == 3 or not _staged.is_empty():
 			_floor = clampi(t.floor_ + by, 0, t.floors - 1))
+	h.spot_wanted.connect(func(at: Vector2) -> void:
+		follow(false)
+		rig.go(at, maxf(rig.ppm(), 14.0)))
 	h.scene_again.connect(func() -> void: play_scene(_scene))
 	h.scene_over.connect(end_scene)
 	h.scene_step.connect(step_scene)
@@ -317,6 +320,11 @@ func going(kind: int, id: int) -> int:
 func on_floor() -> int:
 	var t := world as Town
 	return t.floor_ if hud.card.kind == 3 and t.opened == hud.card.id and t.floors > 1 else -1
+
+
+func _tell() -> void:
+	super()
+	(hud as TownHud).page.keep_up(seen_tick())
 
 
 func drawn() -> Array:

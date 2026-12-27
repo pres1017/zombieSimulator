@@ -42,7 +42,11 @@ var _foot := 0.0
 
 func _init(host: SimHost) -> void:
 	sim = host
-	card = Card.new(host)
+	card = make_card()
+
+
+func make_card() -> Card:
+	return Card.new(sim)
 
 
 func _ready() -> void:
@@ -145,7 +149,7 @@ func show_panel(p: Control) -> void:
 		return
 	p.visible = not p.visible
 	if p == find and find.visible and find.field.text == "":
-		_asked = sim.ask('{"do":"suggest"}')
+		_look_for("")
 	if p == news:
 		_write_news()
 
