@@ -12,7 +12,7 @@ First of the three parts of Phase 4 ([plan](https://claude.ai/artifact/LQCUPaKDj
 
 - **The story** (`rust/sim-host/src/story.rs`), newest first: where they lived and worked, how word reached them, who decided to leave and for what, partings, wounds, deaths, news, reunions, and quiet days. What they do not know yet stands in blue ("She does not know", "She hears of it five hours later").
 - **An infection nobody has noticed is not told**, to them or to the player. Once it shows, the sheet says so, and "Where it came from" leads back from person to person.
-- **After a death** the sheet stays and offers whom to go on with: what they became, or somebody of theirs.
+- **After a death** the sheet stays and offers whom to go on with: what they became, or somebody of theirs. The camera goes with the body, also when it gets up.
 
 **Lines side by side** (`lines_page.gd`), Preston's favorite of the mockups, for more than families:
 
@@ -27,6 +27,8 @@ First of the three parts of Phase 4 ([plan](https://claude.ai/artifact/LQCUPaKDj
 ![Any people, a crowd, one of the undead](phase-4a/4-anyone-side-by-side.jpg)
 
 ![On a wide screen](phase-4a/5-desktop.jpg)
+
+![After a death](phase-4a/6-after-a-death.jpg)
 
 ## Twelve people nobody picked
 
@@ -100,7 +102,7 @@ The longest story in Navarro took 1,980 ms before more of the unpacked history w
 
 - `tests/story.rs`: every sentence about some 40 people against the run's log. Nothing that is not in the record, nothing ahead of its moment, nothing twice, no wound told that nobody knows of. Asking leaves the run's digest as it was.
 - `tests/living.rs`, `tests/social.rs`: the two repairs, in scenes built by hand.
-- `godot/tools/check.sh`: 14 checks of the new sheet beside the old ones. A watched run and an unwatched one have the same digest. Three runs, each killed at another moment and opened again, end at the digest of one never stopped.
+- `godot/tools/check.sh`: 16 checks of the new sheet beside the old ones. A watched run and an unwatched one have the same digest. Three runs, each killed at another moment and opened again, end at the digest of one never stopped.
 - `cargo run --release --example story DIR ID [TICK]` tells any story of a kept run as text.
 
 ## Limits
@@ -110,4 +112,4 @@ The longest story in Navarro took 1,980 ms before more of the unpacked history w
 - "Leaves her behind: too slow" is told as the record has it. What the one who left thought of it is not in the record.
 - **After recovery**, ordinary comings and goings are not drawn on the page of lines, only before anybody knows that something is wrong.
 - Films 05 to 71 are tied to moments of engine 6 or older, and need new moments if they are made again. Film 41 and the others from kept runs do too.
-- Not looked at by eye: the sheet at the very moment the person followed dies while playing, and dragging it on a real phone. The app's checks cover opening and growing, not the feel of it.
+- Dragging the sheet has not been tried on a real phone. The app's checks cover opening and growing, not the feel of it.

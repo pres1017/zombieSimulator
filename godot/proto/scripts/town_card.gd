@@ -30,6 +30,7 @@ var _story_at := -1
 var _story_from := 0
 var _due := 0
 var _written_as := ""
+var _chosen_from := ""
 var _grip := Control.new()
 var _strip := ScrollContainer.new()
 var _faces := HBoxContainer.new()
@@ -118,6 +119,7 @@ func _fresh() -> void:
 	super()
 	story = {}
 	_written_as = ""
+	_chosen_from = ""
 	_details = false
 	_text.text = ""
 	_due = 0
@@ -218,6 +220,11 @@ func _people() -> void:
 
 ## Whom to go on with after a death, and the pages there are.
 func _choices() -> void:
+	# (made anew only when they are others: a finger may be on one)
+	var now := str([kind, story.id, story.went, story.whose, story.size > 1, story.company == 0, story.ill, story.get("up", true), _details])
+	if now == _chosen_from:
+		return
+	_chosen_from = now
 	for c in _went.get_children() + _tabs.get_children():
 		c.get_parent().remove_child(c)
 		c.queue_free()
@@ -236,6 +243,10 @@ func _choices() -> void:
 	if story.ill:
 		_tabs.add_child(_link_to("Infection", func() -> void: page_wanted.emit("trace"), false))
 	_tabs.add_child(_link_to("Details", func() -> void: _turn_to(true), _details))
+	# (how high a row that wraps is, is known a frame later)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	grew.emit()
 
 
 static func _link_to(text: String, done: Callable, on: bool) -> Button:

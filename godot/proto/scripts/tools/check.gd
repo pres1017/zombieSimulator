@@ -181,6 +181,22 @@ func _stories() -> void:
 		hud.back()
 		break
 	hud.back()
+	# somebody dead: whom to go on with, and all of it within the sheet
+	var gone := -1
+	for id in 12000:
+		var told: Dictionary = await ask({"do": "story", "id": id, "tick": main.seen_tick()}) if main.sim.stage_place(0, id).w != -1.0 else {}
+		if not told.get("went", []).is_empty():
+			gone = id
+			break
+	if gone >= 0:
+		card.pull(0)
+		main.show_one(0, gone)
+		await until(func() -> bool: return card.kind == 0 and int(card.story.get("id", -1)) == gone, 30.0)
+		await frames(5)
+		hold("after a death the sheet has room for whom to go on with", card._went.get_child_count() > 0
+				and card._strip.get_global_rect().end.y <= card.get_global_rect().end.y, [card._strip.get_global_rect(), card.get_global_rect()])
+	hold("one of the dead has a story", gone >= 0, gone)
+	hud.back()
 	get_window().size = was
 	await frames(5)
 
