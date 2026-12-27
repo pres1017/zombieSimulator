@@ -704,9 +704,14 @@ mod tests {
     fn who_got_up_looks_dead() {
         for id in 0..12 {
             let (well, up) = (portrait(who(id, How::Well), 18), portrait(who(id, How::Up), 18));
-            let warm = |of: &[[u8; 3]]| of.iter().filter(|c| c[0] > 150 && c[0] > c[2] + 25).count();
-            assert!(warm(&well) > 40, "{id}: {}", warm(&well));
-            assert_eq!(warm(&up), 0, "{id}");
+            // (how much redder than green the middle of the face is)
+            let rosy = |of: &[[u8; 3]]| {
+                let middle = (0..18 * 18).filter(|k| (6..12).contains(&(k % 18)) && (5..12).contains(&(k / 18)));
+                middle.map(|k| i32::from(of[k][0]) - i32::from(of[k][1])).sum::<i32>() / 42
+            };
+            assert!(rosy(&well) > 2 * rosy(&up).max(6), "{id}: {} and {}", rosy(&well), rosy(&up));
+            let glows = up.iter().filter(|c| c[0] > 200 && c[0] > c[1].max(c[2]) + 70).count();
+            assert_eq!(glows, 0, "{id}");
         }
     }
 

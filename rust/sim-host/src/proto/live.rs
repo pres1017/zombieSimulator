@@ -28,7 +28,6 @@ use super::models;
 use super::parking::Grounds;
 use super::plan::Plan;
 use super::scars::{Scars, BURNT};
-use super::walls::Walls;
 use crate::map::{class, Class, Map};
 use crate::marks::What;
 use crate::scene::Kind;
@@ -1419,7 +1418,7 @@ impl Live {
         let carries = if undead { HARKS } else { LOOKS };
         let land = self.land.clone();
         let open = self.inside.plan.clone();
-        let walls = Walls { land: &land, open: open.as_deref().map(|o| (o, self.inside.floor)) };
+        let walls = self.inside.walls(&land, open.as_deref());
         for m in &mut crowd.all {
             let trip = m.trip.is_some();
             // (one from too far away to be followed there is in the open building already)
@@ -1533,7 +1532,7 @@ impl Live {
         let within = |p: P| inside.plan.as_ref().is_some_and(|o| o.lot.holds(p.0, p.1, 0.3));
         let shots: Vec<_> = self.shots().into_iter().filter(|s| within(s.0)).collect();
         let (land, open) = (self.land.clone(), inside.plan.clone());
-        let walls = Walls { land: &land, open: open.as_deref().map(|o| (o, inside.floor)) };
+        let walls = inside.walls(&land, open.as_deref());
         for g in &mut inside.guests {
             let undead = g.kind == Kind::Undead;
             let lies = undead && crawls(now.undead.s[g.m.id as usize]);
@@ -1603,7 +1602,7 @@ impl Live {
     fn fight(&mut self, now: &Snap, e: Eye) {
         let mut fights = std::mem::take(&mut self.fights);
         let open = self.inside.plan.clone();
-        let walls = Walls { land: &self.land, open: open.as_deref().map(|o| (o, self.inside.floor)) };
+        let walls = self.inside.walls(&self.land, open.as_deref());
         let spot = |(undead, id): (bool, u32)| {
             let f = if undead { &now.undead } else { &now.people };
             let (k, kind) = (id as usize, if undead { Kind::Undead } else { Kind::Person });

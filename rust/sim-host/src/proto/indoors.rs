@@ -17,6 +17,7 @@ use super::inside::{broken_way, State};
 use super::land::Land;
 use super::mesh::dice;
 use super::plan::{Plan, Storey, OUT};
+use super::walls::Walls;
 use crate::map::Map;
 use crate::scene::Kind;
 use crate::snap::{Figures, Snap, DARK};
@@ -192,6 +193,12 @@ impl Indoors {
 
     pub fn bytes(&self) -> usize {
         self.kept.iter().map(|p| p.bytes()).sum()
+    }
+
+    /// What stands in the way of those who fight. `open` is the plan of the building that is open.
+    pub fn walls<'a>(&self, land: &'a Land, open: Option<&'a Plan>) -> Walls<'a> {
+        let gap = open.filter(|_| self.floor == 0).and_then(|o| self.way_in(o.b as i32, true));
+        Walls { land, open: open.map(|o| (o, self.floor)), gap }
     }
 
     /// Where the undead come in: the window or the door that was broken, inside and before it.

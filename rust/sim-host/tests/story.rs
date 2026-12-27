@@ -8,7 +8,7 @@ use sim_core::history::record::state;
 use sim_core::history::view::Place;
 use sim_core::history::{History, View, What};
 use sim_core::save::Store;
-use sim_host::story::{self, Beat, Of, Rest};
+use sim_host::story::{self, Beat, Kept, Of, Rest};
 use sim_host::{Host, Phase, Setup};
 
 mod common;
@@ -165,6 +165,8 @@ fn stories_say_only_what_the_record_has() {
     lines_are_whole(&v, &who);
     ways_of_an_infection(&v, &log);
     crowds(&v);
+    everybody_around(&v, &who);
+    what_is_new(&v, &who);
 }
 
 /// Every number in the places of a line where people are.
@@ -638,6 +640,103 @@ fn ways_of_an_infection(v: &View, log: &HashMap<u64, Value>) {
     assert!(outright > 3 && on > 0, "{outright} got it of what killed them, {on} of them gave it to others");
 }
 
+/// Everybody somebody has to do with is there once, under what they are to them, and as they are.
+fn everybody_around(v: &View, who: &[i64]) {
+    let f = v.facts();
+    let fr = v.frame().unwrap().unwrap();
+    let goes = |q: i64| {
+        let k = q as usize;
+        (f.job[k] > 1 && f.work[k] >= 0 && f.work[k] != f.home[k]).then(|| f.work[k])
+    };
+    let mut kinds: HashMap<String, usize> = HashMap::new();
+    for &p in who {
+        let c = story::circle(*v, p, false).unwrap();
+        let near: BTreeSet<i64> = f.close_to(p).into_iter().map(|k| k.0).collect();
+        let mut met = BTreeSet::from([p]);
+        for g in c["groups"].as_array().unwrap() {
+            let kind = g["kind"].as_str().unwrap();
+            for r in g["rows"].as_array().unwrap() {
+                let q = r["id"].as_i64().unwrap();
+                *kinds.entry(kind.into()).or_default() += 1;
+                assert!(met.insert(q), "{p} has {q} twice");
+                assert_eq!(near.contains(&q), matches!(kind, "family" | "home"), "{p}: {r}");
+                assert!(kind != "work" || goes(q).is_some() && goes(q) == goes(p), "{p}: {r}");
+                assert!(!r["is"].as_str().unwrap().is_empty() || kind == "met", "{p}: {r}");
+                let s = fr.people[q as usize].s;
+                let dead = matches!(r["how"].as_str().unwrap(), "dead" | "turned");
+                assert_eq!(dead, s & state::DEAD != 0, "{p}: {r}");
+                let heard = v.news_of(q).unwrap().iter().any(|l| i64::from(l.who) == p);
+                assert!(r["unknown"].is_null() || dead && !heard, "{p}: {r}");
+                // (nor is it told here what somebody does not know of themselves)
+                let secret = s & state::INFECTED != 0 && s & (state::KNOWS_BITTEN | state::DEAD | state::GONE) == 0;
+                assert!(!secret || !r["status"].as_str().unwrap().contains("itten"), "{p}: {r}");
+            }
+        }
+        assert!(near.is_subset(&met), "{p}: {near:?} in {met:?}");
+    }
+    assert!(["family", "work", "met"].iter().all(|k| kinds.get(*k).is_some_and(|n| *n > 5)), "{kinds:?}");
+    // each of a crowd stands under one heading, with the rest whom that holds for
+    let mut held: HashMap<String, usize> = HashMap::new();
+    for z in fr.undead.iter().filter(|r| r.s & state::DEAD == 0).map(|r| i64::from(r.who)).take(60) {
+        let c = story::horde(*v, z).unwrap();
+        let each = c["each"].as_array().unwrap();
+        let mut under = vec![0; each.len()];
+        for b in c["bonds"].as_array().unwrap() {
+            let of: Vec<usize> =
+                b["who"].as_array().unwrap().iter().map(|w| w["at"].as_u64().unwrap() as usize).collect();
+            of.iter().for_each(|&k| under[k] += 1);
+            let was: Vec<i64> = of.iter().filter_map(|&k| each[k]["id"].as_i64()).collect();
+            let kind = b["kind"].as_str().unwrap();
+            *held.entry(kind.into()).or_default() += 1;
+            assert!(kind == "none" || of.len() > 1, "{b}");
+            assert!(kind != "work" || was.iter().all(|&q| goes(q).is_some() && goes(q) == goes(was[0])), "{b}");
+            let tied = |q: &i64| f.close_to(*q).iter().any(|k| was.contains(&k.0));
+            assert!(kind != "family" || was.iter().all(tied), "{b}");
+        }
+        assert!(under.iter().all(|n| *n == 1), "{c}");
+    }
+    assert!(held.len() > 1, "{held:?}");
+}
+
+/// What has happened since is what has happened from then on and up to now, whether it is asked for at once or
+/// bit by bit, and nothing else.
+fn what_is_new(v: &View, who: &[i64]) {
+    let f = v.facts();
+    let kept: Vec<Kept> = who.iter().step_by(6).map(|&p| Kept::Person(p)).collect();
+    let homes: BTreeSet<i64> = who.iter().step_by(6).map(|&p| i64::from(f.home[p as usize])).collect();
+    let all: Vec<Kept> = kept.iter().copied().chain(homes.into_iter().map(Kept::Building)).collect();
+    let keys = |x: &Value| -> BTreeSet<String> {
+        x["beats"].as_array().unwrap().iter().map(|b| b["key"].as_str().unwrap().to_string()).collect()
+    };
+    let from = HALF;
+    let whole = story::since(*v, &all, from, true, false).unwrap();
+    let within = |x: &Value, a: i64, z: i64| (a..=z).contains(&x["tick"].as_i64().unwrap());
+    assert!(whole["beats"].as_array().unwrap().iter().all(|b| within(b, from, END)), "{whole}");
+    assert!(whole["county"]["news"].as_array().unwrap().iter().all(|b| within(b, from, END)), "{whole}");
+    for p in whole["places"].as_array().unwrap() {
+        assert!(p["events"].as_array().unwrap().iter().all(|b| within(b, from, END)), "{p}");
+    }
+    assert_eq!(keys(&whole).len(), whole["beats"].as_array().unwrap().len(), "told twice");
+    // (everybody is somewhere, then and now)
+    for (at, t) in [("was", from), ("is", END)] {
+        let n = |k: &str| whole["county"][at][k].as_u64().unwrap() as usize;
+        assert_eq!(n("living") + n("dead") + n("gone"), f.people(), "{}", whole["county"]);
+        let fr = v.then(t).frame().unwrap().unwrap();
+        assert_eq!(n("dead"), fr.people.iter().filter(|r| r.s & state::DEAD != 0).count());
+    }
+    // bit by bit as it goes on: all of that, and what a later bit put in other words
+    let mut bits = BTreeSet::new();
+    for t in (from..END).step_by(19) {
+        bits.append(&mut keys(&story::since(v.then((t + 19).min(END)), &kept, t, false, false).unwrap()));
+    }
+    let whole = keys(&whole);
+    let missed: Vec<&String> = whole.difference(&bits).collect();
+    assert!(whole.len() > 20 && missed.len() * 10 <= whole.len(), "{} of {}: {missed:?}", missed.len(), whole.len());
+    // of nothing there is nothing
+    let none = story::since(*v, &kept, END, false, false).unwrap();
+    assert!(none["beats"].as_array().unwrap().iter().all(|b| within(b, END, END)), "{none}");
+}
+
 fn crowds(v: &View) {
     let fr = v.frame().unwrap().unwrap();
     let up: Vec<i64> = fr.undead.iter().filter(|r| r.s & state::DEAD == 0).map(|r| i64::from(r.who)).collect();
@@ -703,6 +802,9 @@ fn asking_changes_nothing() {
             json!({"do": "lines", "of": "family", "id": 2320}),
             json!({"do": "lines", "of": [7, 8, 9]}),
             json!({"do": "trace", "id": 7}),
+            json!({"do": "circle", "id": 2320}),
+            json!({"do": "watch", "id": 2320, "from": t - 20}),
+            json!({"do": "since", "from": t - 20, "people": [2320, 7], "buildings": [3], "towns": [0], "county": true}),
             json!({"do": "discover"}),
             json!({"do": "anyone", "n": 12345}),
             json!({"do": "town", "id": 0}),

@@ -772,6 +772,9 @@ impl Fights {
         m.home = m.at;
         m.rest = beat.time + 2.0 + 6.0 * dice(m.id, 402);
         self.at.insert(who, m.at);
+        // (nor does anybody strike at what has not come within reach yet)
+        let of = |a: &Act| a.toward.and_then(|o| self.at.get(&o)).map_or(0.0, |q| dist(*q, m.at));
+        let act = act.filter(|a| !matches!(a.what, Doing::Swing | Doing::Stab) || of(a) < 3.0);
         let moving = walks > 0.25 * dt.max(1e-3) || m.trip.is_some();
         let (what, far) = match act {
             _ if down => (Doing::Down, 1.0),
@@ -849,8 +852,12 @@ impl Reel {
 
     /// The same for whoever may still be on the way there: one way with what is left of that.
     fn join(&mut self, who: Who, span: (f32, f32), way: Vec<P>) {
+        // (to the first of their fights: from there they go on to the next in it)
+        let first = self.parts.get(&who).is_none_or(|p| p.acts.is_empty() && p.goals.is_empty());
         self.walk(who, span, &way);
-        self.parts.entry(who).or_default().joins = Some((way, span.1));
+        if first {
+            self.parts.entry(who).or_default().joins = Some((way, span.1));
+        }
     }
 
     /// When somebody does something to another that was to be at `t`: the engine tells one thing after
@@ -1024,6 +1031,17 @@ impl Reel {
         if people.is_empty() {
             return from;
         }
+        // (whoever comes from another fight is first done with that, and then needs the time to get here)
+        let after_that = |r: &Reel, who: Who, far: f32| {
+            let free = r.parts.contains_key(&who).then(|| r.done(who, from))?;
+            Some((free, free.max(from) - from + (far / COMES).min(EARLY + LEAD)))
+        };
+        let lead = c.undead.iter().filter_map(|z| {
+            let own = *at.get(&(true, z.id))?;
+            let near = people.iter().map(|p| dist(at[&(false, *p)], own)).fold(f32::MAX, f32::min);
+            Some(after_that(self, (true, z.id), near)?.1)
+        });
+        let lead = lead.fold(LEAD, f32::max);
         // each of the undead goes to the one it is after, or who is after it, or the nearest
         let mut stands: HashMap<u32, (u32, P)> = HashMap::new();
         // (those with a gun are not waited for at arm's length)
@@ -1074,9 +1092,11 @@ impl Reel {
             let far: f32 = way.windows(2).map(|w| dist(w[0], w[1])).sum();
             // (across open ground while they are fired at)
             let takes = (far / COMES).clamp(LEAD - 0.3 * dice(z, 406), EARLY + LEAD);
-            self.join((true, z), (from + LEAD - takes, from + LEAD), way);
+            let takes =
+                after_that(self, (true, z), far).map_or(takes, |f| takes.min(from + lead - f.0.max(from)).max(0.2));
+            self.join((true, z), (from + lead - takes, from + lead), way);
             self.rest((true, z), Doing::Claws);
-            self.act((true, z), from + LEAD - 0.01, from + LEAD, Doing::Lunge, Some((false, p)));
+            self.act((true, z), from + lead - 0.01, from + lead, Doing::Lunge, Some((false, p)));
         }
         self.give_way(from, &mut others, &stands, at, ground);
         // whoever strikes at one of them goes there first
@@ -1087,6 +1107,11 @@ impl Reel {
             // have their hands on it from where they stood)
             let far = |b: &Blow| dist(own, stands[&b.at].1) > OWN_WAY;
             let first = blows.iter().filter(|b| b.by == p && stands.contains_key(&b.at));
+            // (but not before they have fired, if that is what they do first: they do so from where they stand)
+            let fires = |b: &&Blow| dist(own, stands[&b.at].1) > OWN_WAY && b.deed == Deed::Shot;
+            if first.clone().next().is_some_and(|b| fires(&b)) {
+                continue;
+            }
             let first = first.clone().find(|b| b.deed == Deed::Swing).or_else(|| {
                 let mut pulls = first.filter(|b| b.deed == Deed::Pull);
                 pulls.find(|b| far(b))
@@ -1102,7 +1127,7 @@ impl Reel {
                     }
                     _ => LEAD - 0.25 * dice(p, 411),
                 };
-                self.join((false, p), (from + LEAD - takes, from + LEAD), way);
+                self.join((false, p), (from + lead - takes, from + lead), way);
                 at.insert((false, p), q);
                 taken[n] = q;
             } else {
@@ -1129,10 +1154,10 @@ impl Reel {
                 None => Doing::Ready,
             };
             self.rest(who, what);
-            self.act(who, from + 0.3 * dice(p, 407), from + LEAD, what, first.map(|z| (true, z)));
+            self.act(who, from + 0.3 * dice(p, 407), from + lead, what, first.map(|z| (true, z)));
         }
-        let end = from + long(c, brief);
-        let mut next = from + LEAD;
+        let end = from + lead - LEAD + long(c, brief);
+        let mut next = from + lead;
         let (mut hurt, mut down): (HashSet<u32>, HashSet<u32>) = Default::default();
         // whom each of the undead has hold of
         let mut held: BTreeMap<u32, u32> = BTreeMap::new();
@@ -1252,7 +1277,15 @@ impl Reel {
                     }
                     _ => {
                         let s = t + round * (0.15 + 0.25 * dice(b.by ^ n as u32, 415));
-                        self.turn((false, b.by), (true, z), s, 0.3)
+                        // (whoever comes from afar to help needs the time to get there)
+                        let who = (false, b.by);
+                        let far = at.get(&who).filter(|_| b.deed == Deed::Pull).map_or(0.0, |h| dist(*h, st));
+                        let s = if far > OWN_WAY {
+                            s.max(self.done(who, end) + (far / ACROSS).min(WAITS) + 0.6)
+                        } else {
+                            s
+                        };
+                        self.turn(who, (true, z), s, 0.3)
                     }
                 };
                 next = next.max(s + 0.4 * round);
@@ -1284,10 +1317,19 @@ impl Reel {
                         of.iter().filter(|(a, b)| ground.hides(*a, *b)).count()
                     };
                     let sides = [0.8, -0.8].map(|k| (st.0 - dir.1 * k, st.1 + dir.0 * k));
-                    let sides = sides.into_iter().filter(|q| dist(h, *q) <= 0.6 || free(h, *q));
+                    // (from afar, around whatever is between)
+                    let gets_there = |q: P| match dist(h, q) {
+                        far if far > OWN_WAY => free(st, q) && (ground.way)(h, q).len() > 1,
+                        far => far <= 0.6 || free(h, q),
+                    };
+                    let sides = sides.into_iter().filter(|q| gets_there(*q));
                     let q = sides.min_by(|a, b| bad(*a).cmp(&bad(*b)).then(dist(h, *a).total_cmp(&dist(h, *b))));
                     let q = q.unwrap_or(h);
-                    if dist(h, q) > 0.6 && free(h, q) {
+                    if dist(h, q) > OWN_WAY {
+                        let from = (s - dist(h, q) / COMES).max(self.done(who, s)).min(s - 0.6);
+                        self.walk(who, (from, s), &(ground.way)(h, q));
+                        at.insert(who, q);
+                    } else if dist(h, q) > 0.6 && free(h, q) {
                         let from = (s - 0.6).max(self.done(who, s)).min(s - 0.35);
                         self.goal(who, from, s, q);
                         at.insert(who, q);
@@ -1469,10 +1511,13 @@ fn beside(own: P, z: P, taken: &[P], free: &dyn Fn(P, P) -> bool) -> Option<P> {
         return None;
     }
     let base = (own.1 - z.1).atan2(own.0 - z.0);
-    [0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1, 2.8].iter().find_map(|a| {
-        let a = base + a;
-        let q = (z.0 + ARM * a.cos(), z.1 + ARM * a.sin());
-        (free(z, q) && taken.iter().all(|t| dist(*t, q) > 0.5)).then_some(q)
+    // (where there is no room for one more they are closer together, before one of them strikes from across it)
+    [0.5, 0.0].iter().find_map(|room| {
+        [0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1, 2.8].iter().find_map(|a| {
+            let a = base + a;
+            let q = (z.0 + ARM * a.cos(), z.1 + ARM * a.sin());
+            (free(z, q) && taken.iter().all(|t| dist(*t, q) >= *room)).then_some(q)
+        })
     })
 }
 

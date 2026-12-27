@@ -402,6 +402,11 @@ func _tell_time() -> void:
 		hud.set_time(m)
 
 
+## What else tools/bench.gd measures: by name, what begins it and what ends it.
+func measured_views() -> Dictionary:
+	return {}
+
+
 ## How many of each were drawn last, for tools/bench.gd.
 func drawn() -> Array:
 	return Array(sim.drawn())

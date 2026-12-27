@@ -14,6 +14,8 @@ pub struct Walls<'a> {
     pub land: &'a Land,
     /// The building that is open, and the floor that is seen.
     pub open: Option<(&'a Plan, usize)>,
+    /// Where one gets in there, inside and before it, if this floor is the one with the way in.
+    pub gap: Option<[P; 2]>,
 }
 
 impl<'a> Walls<'a> {
@@ -41,10 +43,22 @@ impl<'a> Walls<'a> {
         s.walkable(&o.lot, q) && Walls::open_between(o, floor, p, q)
     }
 
-    /// The way on foot, around the walls and through the doors between rooms. If there is none they stay.
+    /// The way on foot, around the walls and through the doors between rooms, and in or out by the way that there is.
+    /// If there is none they stay.
     pub fn way(&self, a: P, b: P) -> Vec<P> {
         if !self.same_side(a, b) {
-            return vec![a];
+            let sound = |g: &[P; 2]| self.within(g[0]).is_some() && self.within(g[1]).is_none();
+            let Some([inside, before]) = self.gap.filter(sound) else { return vec![a] };
+            let gets_in = self.within(b).is_some();
+            let (here, there) = if gets_in { (before, inside) } else { (inside, before) };
+            // (from the threshold itself there is only the step over it)
+            let mut way = if dist(a, here) > 0.1 { self.way(a, here) } else { vec![a, here] };
+            let on = self.way(there, b);
+            if way.len() < 2 || on.len() < 2 && dist(there, b) > 0.1 {
+                return vec![a];
+            }
+            way.extend(on);
+            return way;
         }
         if let Some((o, floor)) = self.within(a) {
             let (p, q) = (o.lot.inward(a.0, a.1), o.lot.inward(b.0, b.1));
@@ -69,13 +83,10 @@ impl<'a> Walls<'a> {
         hit.is_empty()
     }
 
-    /// Where somebody at `a` is after a `share` of the way to `b`, but no more than `most` m of it. From outside one gets in, and
-    /// from inside out, on another way than this: until then they stay.
+    /// Where somebody at `a` is after a `share` of the way to `b`, but no more than `most` m of it.
     pub fn toward(&self, a: P, b: P, share: f32, most: f32) -> P {
-        if !self.same_side(a, b) {
-            return a;
-        }
         let straight = match self.within(a) {
+            _ if !self.same_side(a, b) => false,
             Some((o, floor)) => {
                 let (s, p, q) = (&o.storeys[floor], o.lot.inward(a.0, a.1), o.lot.inward(b.0, b.1));
                 Walls::open_between(o, floor, p, q) || s.clear(&o.lot, p, q)

@@ -442,6 +442,36 @@ func _tell() -> void:
 	(hud as TownHud).page.keep_up(seen_tick())
 
 
+## The camera on its own way, that camera going from one to another far off every second and a half, the sheet
+## with all of a story, and all the news since it began.
+func measured_views() -> Dictionary:
+	var h := hud as TownHud
+	var cuts: Array[Timer] = []
+	var c := sim.census()
+	var all := int(c.living + c.dead + c.gone)
+	var cut := func() -> void:
+		if director.on:
+			director._go(randi() % maxi(all, 1), "measured", true)
+	var of := func() -> int: return director.who if director.who >= 0 else 0
+	return {
+		"camera": [func() -> void: watch_from(-1), stop_watching],
+		"camera, a cut every 1.5 s": [func() -> void:
+			watch_from(of.call())
+			cuts.append(Timer.new())
+			add_child(cuts[0])
+			cuts[0].timeout.connect(cut)
+			cuts[0].start(1.5), func() -> void:
+			cuts[0].queue_free()
+			stop_watching()],
+		"a story": [func() -> void:
+			show_one(0, of.call())
+			(h.card as TownCard).pull(2), func() -> void: h.back()],
+		"since it began": [func() -> void:
+			h.show_panel(h.news)
+			h.news_of("since", 0), func() -> void: h.back()],
+	}
+
+
 func drawn() -> Array:
 	return Array((world as Town).counts)
 

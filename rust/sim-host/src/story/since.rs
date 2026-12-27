@@ -97,10 +97,12 @@ fn in_words(k: &Kept, t: &There) -> String {
     s
 }
 
-/// What has befallen each of these from tick `from` on, each thing once and by name: (to whom first, what,
-/// all it befell, what to know it by when it is asked for again).
-pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec<(i64, Beat, Vec<i64>, String)>> {
-    let mut told: Vec<(i64, Beat, Vec<i64>, String)> = vec![];
+/// Something that befell somebody: to whom first, what, all it befell, what to know it by when it is asked for again.
+type Befell = (i64, Beat, Vec<i64>, String);
+
+/// What has befallen each of these from tick `from` on, each thing once and by name.
+pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec<Befell>> {
+    let mut told: Vec<Befell> = vec![];
     for &q in who {
         // (most ticks bring most people nothing, and their whole past need not be read for that)
         let was = v.then(from).standing(q)?;
@@ -150,8 +152,8 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
     Ok(told)
 }
 
-pub(super) fn as_json(f: &Facts, told: &[(i64, Beat, Vec<i64>, String)]) -> Vec<Value> {
-    let one = |(q, b, all, key): &(i64, Beat, Vec<i64>, String)| {
+pub(super) fn as_json(f: &Facts, told: &[Befell]) -> Vec<Value> {
+    let one = |(q, b, all, key): &Befell| {
         let mut x = b.to_json(f);
         x["key"] = json!(key);
         x["who"] = json!(q);
