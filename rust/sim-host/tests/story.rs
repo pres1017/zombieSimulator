@@ -719,3 +719,51 @@ fn asking_changes_nothing() {
     }
     assert_eq!(digest(&mut h), end);
 }
+
+/// A camera that keeps to a family hears of all that happens to them, of each thing once, by name and not
+/// before it has happened; and what somebody does not know of themselves it does not hear either.
+#[test]
+fn a_camera_hears_of_everything_once() {
+    let (_d, _half, end) = past("watch");
+    let v = end.at(END);
+    let f = v.facts();
+    let lead: Vec<i64> = some(&v, 30).into_iter().filter(|&p| f.members[f.hh[p as usize] as usize].len() > 2).collect();
+    let (from, mut heard, mut kept) = (150, 0, 0);
+    for &p in lead.iter().take(12) {
+        let mut seen: HashMap<String, Value> = HashMap::new();
+        for t in (from..=END).step_by(6) {
+            let said = story::watch(v.then(t), p, (t - 36).max(from), false).unwrap();
+            assert_eq!(said["people"][0]["id"], p);
+            let mut now = BTreeSet::new();
+            for b in said["beats"].as_array().unwrap() {
+                let at = b["tick"].as_i64().unwrap();
+                assert!(at < t && at >= (t - 36).max(from), "{b} at {t}");
+                let key = b["key"].as_str().unwrap().to_string();
+                assert!(now.insert(key.clone()), "told twice at {t}: {b}");
+                let head = story::plain(b["head"].as_str().unwrap());
+                assert!(!["He ", "She ", "They "].iter().any(|w| head.starts_with(w)), "of whom? {head}");
+                seen.entry(key).or_insert_with(|| b.clone());
+            }
+        }
+        // whatever big is in the stories of the family by the end was heard, by one of them or another
+        for &m in &f.members[f.hh[p as usize] as usize] {
+            for b in story::beats(v, m, false).unwrap().iter().filter(|b| b.t >= from && b.big && b.kind != "before") {
+                kept += 1;
+                let told = seen.values().any(|x| {
+                    // (that a run for it has parted them is known only when they have not met again)
+                    let sort = |k: &str| match k {
+                        "death" | "loss" => 1,
+                        "run" | "move" | "go" | "leave" | "parted" | "evacuate" | "supplies" => 2,
+                        _ => 0,
+                    };
+                    let kind = x["kind"].as_str().unwrap();
+                    x["tick"] == b.t && (kind == b.kind || sort(kind) == sort(b.kind) && sort(kind) > 0)
+                });
+                let then: Vec<_> = seen.values().filter(|x| x["tick"] == b.t).collect();
+                assert!(told, "never heard of, with {p}: {m} {} {} {}, but {then:?}", b.t, b.kind, b.head);
+            }
+        }
+        heard += seen.len();
+    }
+    assert!(heard > 60 && kept > 20, "{heard} heard, {kept} big");
+}

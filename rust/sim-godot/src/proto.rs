@@ -437,6 +437,14 @@ impl SimHost {
         lot.map_or(Vector2::ZERO, |l| Vector2::new(l.w, l.d))
     }
 
+    /// How many of the undead are within `reach` m of somebody and how near the nearest is, as far as
+    /// one can see by now (`Live::beset`).
+    #[func]
+    fn stage_near(&self, person: i64, reach: f64) -> Vector2 {
+        let (n, near) = self.stage.as_ref().map_or((0, f32::INFINITY), |s| s.live.beset(person, reach as f32));
+        Vector2::new(n as f32, near)
+    }
+
     /// The floor somebody is on, as the engine has it; -1 out of doors.
     #[func]
     fn stage_floor(&self, what: i64, id: i64) -> i64 {

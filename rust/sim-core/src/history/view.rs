@@ -649,9 +649,9 @@ impl<'h> View<'h> {
         Ok(vec![])
     }
 
-    fn learned(&self, is: impl Fn(&Learned) -> bool) -> Result<Vec<Learned>> {
+    fn learned(&self, from: i64, is: impl Fn(&Learned) -> bool) -> Result<Vec<Learned>> {
         let mut out = vec![];
-        for (k, ..) in self.whole(0) {
+        for (k, ..) in self.whole(from) {
             let v = self.h.ask(k, |r, _| pack::learned(r))?.unwrap_or_default();
             out.extend(v.into_iter().filter(|l| i64::from(l.t) < self.now && is(l)));
         }
@@ -660,7 +660,12 @@ impl<'h> View<'h> {
 
     /// Who has learned that `p` is dead, when, and from whom.
     pub fn news_of(&self, p: i64) -> Result<Vec<Learned>> {
-        self.learned(|l| i64::from(l.dead) == p)
+        self.learned(0, |l| i64::from(l.dead) == p)
+    }
+
+    /// Whether `q` has learned from tick `from` on that somebody is dead.
+    pub fn news_heard(&self, q: i64, from: i64) -> Result<bool> {
+        Ok(!self.learned(from, |l| i64::from(l.who) == q && i64::from(l.t) >= from)?.is_empty())
     }
 
     /// What the log says that `q` knew of when it happened: what they did, what was done to them,
@@ -715,7 +720,7 @@ impl<'h> View<'h> {
 
     /// What `q` believes has become of each of the people close to them.
     pub fn beliefs(&self, q: i64) -> Result<Vec<(i64, &'static str, Belief)>> {
-        let dead = self.learned(|l| i64::from(l.who) == q)?;
+        let dead = self.learned(0, |l| i64::from(l.who) == q)?;
         let mut out = vec![];
         for (m, tie) in self.h.facts.close_to(q) {
             let with = self.together(q, m, 0)?;

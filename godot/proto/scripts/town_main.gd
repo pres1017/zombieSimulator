@@ -23,6 +23,8 @@ var _scene := 0
 var _next := 0.0
 ## Ticks may come faster than people can walk: when that stops, they still walk to where they are, s.
 var _settling := 0.0
+## The camera that finds its own way, when asked for.
+var director := Director.new()
 
 
 func _ready() -> void:
@@ -30,6 +32,9 @@ func _ready() -> void:
 	speed = 2
 	closeness = [0.0, 0.2, 0.8, 3.0, 9.0, 24.0]
 	super()
+	director.main = self
+	add_child(director)
+	answered.connect(director.take)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--scene=") or a.begins_with("--film=") or a.begins_with("--pan=") or a.begins_with("--rooms="):
 			_tool = load("res://proto/scripts/tools/%s.gd" % a.trim_prefix("--").get_slice("=", 0)).new()
@@ -88,6 +93,7 @@ func treat(which: int) -> void:
 func make_rig() -> Rig:
 	var r := TownRig.new()
 	(world as Town).rig = r
+	r.touched.connect(stop_watching)
 	return r
 
 
@@ -139,6 +145,13 @@ func make_hud() -> Hud:
 		_stale = true) # (also while it stands still)
 	h.turned.connect(func() -> void: (rig as TownRig).turn())
 	h.slower_pressed.connect(func() -> void: set_speed(maxi(speed - 1, 0)))
+	h.watch_pressed.connect(watch)
+	director.cast.connect(h.show_cast)
+	director.said.connect(h.caption)
+	director.dark.connect(h.darken)
+	h.cast_pressed.connect(func(p: int) -> void:
+		stop_watching()
+		show_one(0, p))
 	h.speed_pressed.connect(func() -> void:
 		# (Main goes round; here fastest is the end)
 		if speed == speeds.size() - 1:
@@ -154,6 +167,40 @@ func make_hud() -> Hud:
 		menu.visible = true
 		(menu as TownMenu).looks()))
 	return h
+
+
+## The camera goes its own way from here on: with whoever is on the card and those they belong to, or with
+## a story that it finds.
+func watch() -> void:
+	end_scene()
+	var c := hud.card
+	watch_from(c.id if c.kind == 0 else (int((c as TownCard).story.get("id", -1)) if c.kind == 1 else -1))
+
+
+func watch_from(p: int) -> void:
+	while hud.back():
+		pass
+	hud.card.close_card()
+	(hud as TownHud).watching(true)
+	director.start(p)
+
+
+## And is the player's again, where it is.
+func stop_watching() -> void:
+	if not director.on:
+		return
+	var who := director.who
+	director.stop()
+	rig.follow = Callable()
+	(hud as TownHud).watching(false)
+	if who >= 0:
+		_open_card(0, who)
+	hud.set_playing(playing, speeds[speed][1])
+
+
+## Another pace, taken by the camera.
+func pace(k: int) -> void:
+	set_speed(k)
 
 
 ## A tick is five minutes and at the slowest takes most of a minute to be shown. So to pause is to
@@ -204,7 +251,8 @@ func _process(delta: float) -> void:
 ## Which building is open: the one that was chosen, or the one that whoever is followed is in.
 func _open_up() -> void:
 	var t := world as Town
-	var kind := hud.card.kind
+	var kind := 0 if director.on else hud.card.kind
+	var id := director.who if director.on else hud.card.id
 	var b := -1
 	var floor_wanted := 0
 	if rig.zoom.x >= OPEN_FROM:
@@ -212,8 +260,8 @@ func _open_up() -> void:
 			b = hud.card.id
 			floor_wanted = _floor
 		elif kind == 0 or kind == 1:
-			b = sim.stage_about(kind, hud.card.id)
-			floor_wanted = maxi(sim.stage_floor(kind, hud.card.id), 0) if b >= 0 else 0
+			b = sim.stage_about(kind, id)
+			floor_wanted = maxi(sim.stage_floor(kind, id), 0) if b >= 0 else 0
 	t.open(b, floor_wanted)
 	if t.is_opening():
 		_stale = true
@@ -224,6 +272,7 @@ func _open_up() -> void:
 
 ## Show one of the made-up scenes (sim_host::proto::staged) in place of the run, which stands still.
 func play_scene(k: int) -> void:
+	stop_watching()
 	end_scene()
 	set_playing(false)
 	hud.back()
@@ -304,11 +353,13 @@ func _act(delta: float) -> void:
 
 
 func leave() -> void:
+	director.stop()
 	_staged = {}
 	super()
 
 
 func to_menu() -> void:
+	stop_watching()
 	end_scene()
 	super()
 
@@ -334,12 +385,14 @@ func drawn() -> Array:
 func redraw() -> void:
 	var t := Time.get_ticks_usec()
 	(world as Town).lasts = _between if _staged.is_empty() else float(_staged.lasts)
-	var who := sim.stage_place(hud.card.kind, hud.card.id) if rig.follow.is_valid() and hud.card.kind <= 1 else Vector4(NAN, 0, 0, 0)
+	var kind := 0 if director.on else hud.card.kind
+	var id := director.who if director.on else hud.card.id
+	var who := sim.stage_place(kind, id) if rig.follow.is_valid() and kind <= 1 else Vector4(NAN, 0, 0, 0)
 	(world as Town).watched = Vector2(who.x, who.z) if is_finite(who.x) and who.w == -1.0 else Vector2.INF
 	world.show_view(rig.view(), rig.ppm(), _share)
 	draw_us = Time.get_ticks_usec() - t
 	var n := _names as TownNames
-	n.mark = sim.stage_place(hud.card.kind, hud.card.id) if hud.card.kind >= 0 else Vector4(NAN, 0, 0, 0)
+	n.mark = sim.stage_place(kind, id) if kind >= 0 else Vector4(NAN, 0, 0, 0)
 	if hud.card.kind == 3 and (world as Town).opened == hud.card.id:
 		n.mark.x = NAN # (one sees which)
 	n.portrait = sim.stage_portrait()
@@ -379,6 +432,7 @@ func _where(kind: int, id: int) -> Vector2:
 
 
 func show_one(kind: int, id: int) -> void:
+	stop_watching()
 	_open_card(kind, id)
 	hud.card.visible = true
 	rig.lean = hud.covered()

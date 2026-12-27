@@ -111,6 +111,8 @@ const FILMS := {
 	"73-who-sat-with-them": {of = ["hard_won", 2], at = 206, look = "t0", ppm = 14.0, pace = 3, lasts = 84, follow = 0, who = 8794, portrait = true,
 			acts = [[1.0, "story"], [8.0, "again"], [69.0, "stop"], [70.5, "family"]],
 			paces = [[5.0, 4], [8.0, 2], [33.0, 3], [45.0, 2], [65.0, 4]], reads = [73.0, 83.0]},
+	# (the camera finds its own way, Phase 4B: `watch` is whose story it begins with, -1 one that it picks)
+	"80-watching": {of = INDOORS, at = 440, look = "t0", ppm = 14.0, pace = 2, lasts = 240, watch = 3661, portrait = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -167,6 +169,10 @@ func _process(delta: float) -> void:
 	if not _on:
 		return
 	_say.call_deferred()
+	if (main as TownMain).director.on and _rate != _rate_of(main.speed):
+		# (the camera took another pace)
+		_rate = _rate_of(main.speed)
+		_play()
 	_due += delta * _rate
 	if _due >= 1.0:
 		_goal += int(_due)
@@ -191,6 +197,8 @@ func _say() -> void:
 	_label.reset_size()
 	var wide := get_viewport().get_visible_rect().size.x
 	_label.position = Vector2((wide - _label.size.x) / 2, 8 if wide > 656 or not main.hud.visible else 62)
+	if (main as TownMain).director.on:
+		_label.position = Vector2(wide - _label.size.x - 10, 14)
 
 
 func _film(name_: String, f: Dictionary) -> void:
@@ -207,7 +215,7 @@ func _film(name_: String, f: Dictionary) -> void:
 	main.follow(false)
 	main.hud.back()
 	main.playing = false
-	await play_to(f.at)
+	await play_to(maxi(int(Main.arg("at", str(f.at))), main.sim.tick()))
 	var rig := main.rig as TownRig
 	var place: Vector2
 	var who := -1
@@ -281,12 +289,17 @@ func _film(name_: String, f: Dictionary) -> void:
 		_due = maxf(1.0 - 3.0 * _rate, 0.0)
 	elif f.get("looks", false):
 		_due = maxf(1.0 - _rate, 0.0) # (they set out at once)
+	if f.has("watch"):
+		(main as TownMain).watch_from(int(Main.arg("watch", str(f.watch))))
+		_play()
+	# (--every=10: a tenth of the frames, for a first look; what is between is not drawn)
+	var every := maxi(int(Main.arg("every", "1")), 1)
 	var size := get_window().size
 	var out := _dir.path_join(name_ + ".mp4")
 	var pipe := OS.execute_with_pipe("ffmpeg", ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-			"-s", "%dx%d" % [size.x, size.y], "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "21",
+			"-s", "%dx%d" % [size.x, size.y], "-r", str(float(FPS) / every), "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "21",
 			"-pix_fmt", "yuv420p", "-movflags", "+faststart", out])
-	var seconds: float = f.lasts * (0.2 if Main.arg("short") != "" else 1.0)
+	var seconds: float = float(Main.arg("lasts", str(f.lasts))) * (0.2 if Main.arg("short") != "" else 1.0)
 	var told := {file = name_ + ".mp4", county = "East Navarro", scenario = "", seed = 0,
 			first_tick = main.sim.tick(), playback = main.speeds[f.pace][1], ticks_per_second = _rate,
 			simulated_seconds_per_second = _rate * 300.0, seconds = seconds, frames_per_second = FPS,
@@ -360,12 +373,17 @@ func _film(name_: String, f: Dictionary) -> void:
 			break
 		if f.get("turning", false) and n % (int(seconds * FPS) / 8) == 12:
 			rig.turn()
+		RenderingServer.render_loop_enabled = n % every == 0
+		if n % every != 0:
+			await get_tree().process_frame
+			continue
 		await RenderingServer.frame_post_draw
 		var img := get_viewport().get_texture().get_image()
 		img.convert(Image.FORMAT_RGB8)
 		pipe.stdio.store_buffer(img.get_data())
 		most = maxi(most, (main.world as Town).counts[0] + (main.world as Town).counts[1])
 		await get_tree().process_frame
+	RenderingServer.render_loop_enabled = true
 	pipe.stdio.close()
 	var cut: bool = f.has("staged") and Main.arg("short") == "" and _next_scene(f.staged[1])
 	await until(func() -> bool: return not OS.is_process_running(pipe.pid), 120.0)
@@ -376,6 +394,8 @@ func _film(name_: String, f: Dictionary) -> void:
 		await until(func() -> bool: return not OS.is_process_running(pipe.pid), 120.0)
 		return # (no manifest: film.sh fails)
 	told.last_tick = main.sim.tick()
+	if f.has("watch"):
+		told.cuts = (main as TownMain).director.log
 	told.most_figures_in_view = most
 	told.offline_milliseconds_a_frame = snappedf(float(Time.get_ticks_msec() - began) / (seconds * FPS), 0.1)
 	var j := FileAccess.open(_dir.path_join(name_ + ".json"), FileAccess.WRITE)

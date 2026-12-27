@@ -59,6 +59,14 @@ func _draw() -> void:
 				var on := 2.5 - up
 				draw_polyline(PackedVector2Array([m + Vector2(x, -8 + up), m + Vector2(x + 6, -8 + on), m + Vector2(x + 6, 6 + on),
 						m + Vector2(x, 6 + up), m + Vector2(x, -8 + up)]), c, 1.6, true)
+		"watch": # an eye
+			for up: float in [-1.0, 1.0]:
+				var line := PackedVector2Array()
+				for k in 13:
+					var x := -10.0 + k * 20.0 / 12.0
+					line.append(m + Vector2(x, up * 6.0 * (1.0 - x * x / 100.0)))
+				draw_polyline(line, c, 1.8, true)
+			draw_circle(m, 2.8, c)
 		"menu":
 			for x: float in [-6, 0, 6]:
 				draw_circle(m + Vector2(x, 0), 2.0, c)

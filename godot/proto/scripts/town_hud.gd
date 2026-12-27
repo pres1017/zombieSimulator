@@ -17,6 +17,10 @@ signal hold_back(on: bool)
 ## Whether look D's pixels are an eighth smaller close by.
 signal smaller_wanted(on: bool)
 
+## The camera is to find its own way, and somebody of those it keeps to is touched.
+signal watch_pressed
+signal cast_pressed(person: int)
+
 ## A place out of somebody's story.
 signal spot_wanted(at: Vector2)
 
@@ -27,6 +31,15 @@ const STAYS := 7.0
 var _chip := Button.new()
 var _stats := PanelContainer.new()
 var _more := IconButton.make("menu", "Menu", func() -> void: menu.emit())
+var _watch := IconButton.make("watch", "Watch a story", func() -> void: watch_pressed.emit())
+## What is on the screen while the camera goes its own way: the faces of those it keeps to, what is said
+## under the picture, and the dark between two places.
+var _cast := HBoxContainer.new()
+var _caption := VBoxContainer.new()
+var _says: Array[Label] = []
+var _night := ColorRect.new()
+var _alone := false
+var _fades: Tween
 var _pill := PanelContainer.new()
 var _go := IconButton.make("play", "Play", func() -> void: play_pressed.emit(), true)
 var _pace := Look.label("", 17)
@@ -99,6 +112,7 @@ func _ready() -> void:
 	_stats.visible = false
 	add_child(_stats)
 	add_child(_more)
+	add_child(_watch)
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 0)
@@ -139,11 +153,97 @@ func _ready() -> void:
 	add_child(_floors)
 	_make_looks()
 	_make_staged()
+	_make_watch()
 	for p: Control in [card, news, find, device]:
 		move_child(p, -1)
 	_make_page()
 	_make_find()
 	arrange()
+
+
+func _make_watch() -> void:
+	_night.color = Color(0.02, 0.025, 0.03, 0.0)
+	_night.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(_night)
+	move_child(_night, 0)
+	_cast.add_theme_constant_override("separation", 5)
+	_cast.visible = false
+	add_child(_cast)
+	_caption.mouse_filter = MOUSE_FILTER_IGNORE
+	_caption.add_theme_constant_override("separation", -1)
+	_caption.modulate.a = 0.0
+	for k in 3:
+		var l := Look.label("", [25, 18, 18][k], [Color(0.97, 0.95, 0.90), Color(0.90, 0.88, 0.82), Color(TownCard.KNOW)][k])
+		if k == 0:
+			l.add_theme_font_override("font", load(BOLD))
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.mouse_filter = MOUSE_FILTER_IGNORE
+		l.add_theme_constant_override("outline_size", 7)
+		l.add_theme_color_override("font_outline_color", Color(0.03, 0.035, 0.04, 0.82))
+		l.add_theme_constant_override("shadow_offset_y", 1)
+		_caption.add_child(l)
+		_says.append(l)
+	add_child(_caption)
+
+
+## The controls go, or come back.
+func watching(on: bool) -> void:
+	_alone = on
+	for c: Control in [_more, _watch, _pill, _left, _right]:
+		c.visible = not on
+	_chip.mouse_filter = MOUSE_FILTER_IGNORE if on else MOUSE_FILTER_STOP
+	_ticker.self_modulate.a = 0.0 if on else 1.0
+	_cast.visible = on
+	if on:
+		_stats.visible = false
+		_floors.visible = false
+	else:
+		darken(0.0)
+		caption("", "", "")
+	arrange()
+
+
+func darken(much: float) -> void:
+	_night.color.a = smoothstep(0.0, 1.0, much)
+
+
+func caption(head: String, why: String, know: String) -> void:
+	if _fades != null:
+		_fades.kill()
+	_fades = create_tween()
+	if head == "":
+		_fades.tween_property(_caption, "modulate:a", 0.0, 0.4)
+		return
+	for k in 3:
+		_says[k].text = [head, why, know][k]
+		_says[k].visible = _says[k].text != ""
+	_caption.modulate.a = 0.0
+	arrange()
+	_fades.tween_property(_caption, "modulate:a", 1.0, 0.35)
+
+
+## Those the camera keeps to, and who of them is in the picture.
+func show_cast(people: Array, who: int) -> void:
+	for c in _cast.get_children():
+		_cast.remove_child(c)
+		c.queue_free()
+	for p: Dictionary in people:
+		var b := Button.new()
+		b.focus_mode = FOCUS_NONE
+		b.flat = true
+		b.tooltip_text = p.name
+		b.custom_minimum_size = Vector2(38, 44)
+		var mine := int(p.id) == who
+		b.draw.connect(func() -> void:
+			var at := Rect2(2, 4, 34, 34)
+			Face.paint(b, at, p.looks, p.how)
+			if mine:
+				b.draw_rect(at.grow(1.5), Color(Look.LINK), false, 2.0)
+			elif p.how == "bitten":
+				b.draw_rect(at.grow(0.5), Look.UNDEAD, false, 1.5))
+		b.pressed.connect(func() -> void: cast_pressed.emit(int(p.id)))
+		_cast.add_child(b)
 
 
 func _make_page() -> void:
@@ -308,7 +408,7 @@ func _make_staged() -> void:
 ## A staged scene is on the screen: nothing of the run's is shown meanwhile. "" for name_: it is over.
 func show_scene(name_: String, text: String, step: int, steps: int) -> void:
 	_staged.visible = name_ != ""
-	for c: Control in [_chip, _more, _pill, _left, _right]:
+	for c: Control in [_chip, _more, _watch, _pill, _left, _right]:
 		c.visible = name_ == ""
 	_ticker.self_modulate.a = 1.0 if name_ == "" else 0.0
 	if name_ != "":
@@ -322,7 +422,7 @@ func show_scene(name_: String, text: String, step: int, steps: int) -> void:
 
 ## The floor of the open building that is seen; -1 for none.
 func show_floors(floor_: int, floors: int) -> void:
-	var on := floor_ >= 0 and floors > 1
+	var on := floor_ >= 0 and floors > 1 and not _alone
 	var says := "%d/%d" % [floor_ + 1, floors]
 	if on == _floors.visible and says == _floor.text:
 		return
@@ -358,10 +458,20 @@ func arrange() -> void:
 	_stats.position = at + Vector2(0, 46)
 	_stats.reset_size()
 	_looks.reset_size()
-	_looks.position = Vector2(end.x - 50 - _looks.size.x, at.y + 1)
+	_looks.position = Vector2(end.x - 100 - _looks.size.x, at.y + 1)
 	if _looks.position.x < _chip.position.x + _chip.size.x + 6: # (a narrow screen: under the menu's button)
 		_looks.position = Vector2(end.x - _looks.size.x, at.y + 46)
 	_more.position = Vector2(end.x - 44, at.y - 2)
+	_watch.position = Vector2(end.x - 94, at.y - 2)
+	_night.position = Vector2.ZERO
+	_night.size = size
+	_cast.position = at + Vector2(-2, 46)
+	var line := minf(size.x - 48.0, 560.0)
+	_caption.custom_minimum_size.x = line
+	for l in _says:
+		l.custom_minimum_size.x = line
+	_caption.reset_size()
+	_caption.position = Vector2((size.x - line) / 2, end.y - _caption.size.y - (14.0 if size.x > 656 else 34.0))
 	_pill.reset_size()
 	_pill.position = Vector2(at.x + (end.x - at.x - _pill.size.x) / 2, end.y - 46)
 	_left.position = Vector2(at.x, end.y - 45)
@@ -396,6 +506,8 @@ func show_counts(on: bool) -> void:
 
 
 func covered() -> Vector2:
+	if _alone:
+		return Vector2.ZERO
 	if _staged.visible:
 		return Vector2(0, _staged.size.y / 2)
 	var c := super()

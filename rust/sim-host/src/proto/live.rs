@@ -2134,6 +2134,29 @@ impl Live {
         None
     }
 
+    /// How many of the undead are within `r` m of somebody alive, and how near the nearest is, as far as one
+    /// can see by now: where they are drawn, and of who is not in view where the last tick that has been
+    /// shown to its end has them. Nothing of the tick that is still under way.
+    pub fn beset(&self, p: i64, r: f32) -> (usize, f32) {
+        let none = (0, f32::INFINITY);
+        let (Ok(k), Some(now)) = (u32::try_from(p), &self.now) else { return none };
+        let over = self.beat.time >= self.beat.came + self.beat.lasts;
+        let s = self.prev.as_ref().filter(|_| !over).unwrap_or(now);
+        let i = k as usize;
+        if i >= s.people.x.len() || s.people.s[i] & (state::DEAD | state::GONE) != 0 {
+            return none;
+        }
+        let near = |at: P, all: &mut dyn Iterator<Item = P>| {
+            all.map(|q| dist(at, q)).filter(|d| *d <= r).fold(none, |n, d| (n.0 + 1, n.1.min(d)))
+        };
+        if let Some(h) = self.hits.iter().find(|h| h.kind == Kind::Person && h.id == k) {
+            return near(h.at, &mut self.hits.iter().filter(|h| h.kind == Kind::Undead).map(|h| h.at));
+        }
+        let up = |z: &usize| s.undead.s[*z] & (state::DEAD | state::GONE) == 0;
+        let all = (0..s.undead.x.len()).filter(up);
+        near((s.people.x[i], s.people.y[i]), &mut all.map(|z| (s.undead.x[z], s.undead.y[z])))
+    }
+
     /// Where someone or something is now, and the building or car they are in: -1 outdoors.
     pub fn place(&self, kind: Kind, id: i64) -> Option<(P, i32)> {
         let k = usize::try_from(id).ok()?;

@@ -1,4 +1,4 @@
-//! Tells the story of someone in a kept run: `story DIR ID [TICK] [story|family|company|these|trace|horde] [ID..]`.
+//! Tells the story of someone in a kept run: `story DIR ID [TICK] [story|family|company|these|trace|horde|watch [FROM]] [ID..]`.
 
 use sim_core::save::Store;
 use sim_host::story;
@@ -41,6 +41,37 @@ fn main() {
             for x in story::discover(v, None).unwrap()["all"].as_array().unwrap() {
                 println!("{} {} {} [{}] {}. {}", x["id"], x["name"], x["age"], x["kind"], x["text"], x["more"]);
             }
+        }
+        // (as a camera would hear it that keeps to them, tick by tick, up to TICK)
+        Some("watch") => {
+            let from: i64 = a.get(4).and_then(|t| t.parse().ok()).unwrap_or(0);
+            let mut seen = std::collections::BTreeSet::new();
+            let (mut most, mut all) = (0.0f64, 0.0);
+            for t in from + 1..=v.tick() {
+                let began = std::time::Instant::now();
+                let said = story::watch(v.then(t), id, (t - 36).max(from), false).unwrap();
+                let took = began.elapsed().as_secs_f64() * 1e3;
+                (most, all) = (most.max(took), all + took);
+                for b in said["beats"].as_array().unwrap() {
+                    let text = |k: &str| story::plain(b[k].as_str().unwrap());
+                    if seen.insert(text("key")) {
+                        let why: Vec<_> =
+                            b["why"].as_array().unwrap().iter().map(|w| story::plain(w.as_str().unwrap())).collect();
+                        let big = if b["big"] == true { "**" } else { "" };
+                        println!(
+                            "at {t}: {} {} {} [{}] {big}{}{big} | {} | {}",
+                            b["who"],
+                            text("day"),
+                            text("hour"),
+                            text("kind"),
+                            text("head"),
+                            why.join(". "),
+                            text("know")
+                        );
+                    }
+                }
+            }
+            println!("{:.1} ms at the longest, {:.1} ms in the mean", most, all / (v.tick() - from).max(1) as f64);
         }
         Some("horde") => println!("{}", story::horde(v, id).unwrap()),
         Some("trace") => println!("{:#}", story::trace(v, id, false).unwrap()),

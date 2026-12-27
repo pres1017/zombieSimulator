@@ -99,8 +99,8 @@ impl Asker {
         }
         let mut v = self.past.as_ref().expect("just opened").now();
         // (what is seen may still be on the way to the newest tick: a story is told as of then)
-        let told =
-            ["story", "lines", "trace", "horde", "discover", "find"].contains(&q["do"].as_str().unwrap_or_default());
+        let told = ["story", "watch", "lines", "trace", "horde", "discover", "find"]
+            .contains(&q["do"].as_str().unwrap_or_default());
         if let Some(t) = q["tick"].as_f64().filter(|_| told) {
             v = v.then(t as i64);
         }
@@ -145,6 +145,10 @@ impl Asker {
                     None => id(f.people())?,
                 };
                 story::story(v, p as i64, self.dev).map_err(bad)
+            }
+            "watch" => {
+                let from = q["from"].as_f64().map_or(v.tick(), |t| t as i64);
+                story::watch(v, id(f.people())? as i64, from, self.dev).map_err(bad)
             }
             "horde" => story::horde(v, id(run.sim().Z.n as usize)? as i64).map_err(bad),
             "lines" => {
