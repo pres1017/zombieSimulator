@@ -52,8 +52,12 @@ pub(super) fn pressing(r: &Run, b: usize) -> [usize; SIDES] {
     n
 }
 
-/// Where the way in lies that gives under them: at the side of `b` where the most press (x, y).
+/// Where the way in lies that gives under them: at the side of `b` where the most press (x, y). Not known in
+/// a county without outlines.
 pub(super) fn gives(r: &Run, b: usize) -> Option<(f64, f64)> {
+    if !r.snap.sim.walls.on {
+        return None;
+    }
     let at = pressing(r, b);
     let e = (0..SIDES).rev().max_by_key(|&e| at[e]).filter(|&e| at[e] > 0)?;
     Some(walls::before(r, b, e, 0.0, 0.0))
