@@ -30,7 +30,8 @@ fn main() {
                 let z = n(e, "zp");
                 let kin = f.close_to(x).into_iter().find(|k| k.0 == z).map(|k| k.1);
                 let house = f.hh[x as usize] == f.hh[z as usize];
-                let line = |tie: &str| format!("{} {} {} by {} ({tie})", clock(&f, e.t), f.person(x), e.kind, f.person(z));
+                let line =
+                    |tie: &str| format!("{} {} {} by {} ({tie})", clock(&f, e.t), f.person(x), e.kind, f.person(z));
                 if let Some(tie) = kin {
                     let s = by_house.entry(f.hh[x as usize]).or_default();
                     s.0 += if house { 6 } else { 4 };
@@ -42,13 +43,27 @@ fn main() {
             "grief" if n(e, "heard") >= 0 => {
                 let s = by_house.entry(f.hh[x as usize]).or_default();
                 s.0 += if e.says["phone"] == true { 2 } else { 1 };
-                s.1.push(format!("{} {} hears from {} that {} is dead, {} ticks late", clock(&f, e.t), f.person(x), f.person(n(e, "heard")), f.person(y), n(e, "late")));
+                s.1.push(format!(
+                    "{} {} hears from {} that {} is dead, {} ticks late",
+                    clock(&f, e.t),
+                    f.person(x),
+                    f.person(n(e, "heard")),
+                    f.person(y),
+                    n(e, "late")
+                ));
             }
             "mistaken" | "shot_stranger" if e.says["outcome"] == "dead" => {
                 other.push(format!("{} {} {} {}", clock(&f, e.t), f.person(x), e.kind, f.person(y)));
             }
-            "went_to_turned" | "confess" | "decoy" | "put_down_turning" | "exiled" | "locked_away" | "found_child" | "amputation" => {
-                other.push(format!("{} {} [{}] {}", clock(&f, e.t), f.person(x), e.kind, if y >= 0 { f.person(y) } else { String::new() }));
+            "went_to_turned" | "confess" | "decoy" | "put_down_turning" | "exiled" | "locked_away" | "found_child"
+            | "amputation" => {
+                other.push(format!(
+                    "{} {} [{}] {}",
+                    clock(&f, e.t),
+                    f.person(x),
+                    e.kind,
+                    if y >= 0 { f.person(y) } else { String::new() }
+                ));
             }
             _ => {}
         }
@@ -61,11 +76,24 @@ fn main() {
             .iter()
             .map(|&p| {
                 let s = v.standing(p).unwrap();
-                let w = s.map_or("?", |s| if !s.alive { "dead" } else if s.gone { "left" } else { "alive" });
+                let w = s.map_or("?", |s| {
+                    if !s.alive {
+                        "dead"
+                    } else if s.gone {
+                        "left"
+                    } else {
+                        "alive"
+                    }
+                });
                 format!("{} {} {} {w}", p, f.person(p), f.age[p as usize])
             })
             .collect();
-        let long = v.apart(i64::from(*hh), 0).unwrap().iter().filter(|a| !a.routine && a.to.unwrap_or(v.tick()) - a.from.unwrap_or(0) >= 36).count();
+        let long = v
+            .apart(i64::from(*hh), 0)
+            .unwrap()
+            .iter()
+            .filter(|a| !a.routine && a.to.unwrap_or(v.tick()) - a.from.unwrap_or(0) >= 36)
+            .count();
         println!("== {s} household {hh}, long partings {long}: {}", how.join("; "));
         lines.iter().take(12).for_each(|l| println!("     {l}"));
     }

@@ -25,7 +25,16 @@ fn main() {
             println!("{} | {} | {} | {}", v["title"], v["sub"], v["state"], v["clock"]);
             for r in v["rows"].as_array().unwrap() {
                 let text = |k: &str| story::plain(r[k].as_str().unwrap());
-                println!("{} {}  [{}] {}. {}  {} by {}", text("day"), text("hour"), text("kind"), text("head"), text("note"), r["sides"], r["by"]);
+                println!(
+                    "{} {}  [{}] {}. {}  {} by {}",
+                    text("day"),
+                    text("hour"),
+                    text("kind"),
+                    text("head"),
+                    text("note"),
+                    r["sides"],
+                    r["by"]
+                );
             }
         }
         Some("discover") => {
@@ -43,9 +52,18 @@ fn main() {
             }
             for b in v["beats"].as_array().unwrap() {
                 let text = |k: &str| story::plain(b[k].as_str().unwrap());
-                let why: Vec<String> = b["why"].as_array().unwrap().iter().map(|w| story::plain(w.as_str().unwrap())).collect();
+                let why: Vec<String> =
+                    b["why"].as_array().unwrap().iter().map(|w| story::plain(w.as_str().unwrap())).collect();
                 let big = if b["big"] == true { "**" } else { "" };
-                println!("{} {}  [{}] {big}{}{big}. {}. ({})", text("day"), text("hour"), text("kind"), text("head"), why.join(". "), text("know"));
+                println!(
+                    "{} {}  [{}] {big}{}{big}. {}. ({})",
+                    text("day"),
+                    text("hour"),
+                    text("kind"),
+                    text("head"),
+                    why.join(". "),
+                    text("know")
+                );
             }
         }
     }

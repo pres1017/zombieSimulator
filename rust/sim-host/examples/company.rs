@@ -24,10 +24,18 @@ fn main() {
         let l = story::lines(v, &Of::Company(p), false).unwrap();
         let rows = l["rows"].as_array().unwrap();
         let of = |k: &str| rows.iter().filter(|r| r["kind"] == k && !r["by"].is_null()).count();
-        let score = of("bitten") * 5 + of("news") * 3 + rows.iter().filter(|r| r["kind"] == "parted").count().min(5) + of("met").min(5);
+        let score = of("bitten") * 5
+            + of("news") * 3
+            + rows.iter().filter(|r| r["kind"] == "parted").count().min(5)
+            + of("met").min(5);
         all.push((score, p, c.len(), rows.len()));
     }
-    println!("{} live alone; {some} of {} looked at have company; {:?}", alone.len(), alone.len().div_ceil(2), t.elapsed());
+    println!(
+        "{} live alone; {some} of {} looked at have company; {:?}",
+        alone.len(),
+        alone.len().div_ceil(2),
+        t.elapsed()
+    );
     all.sort_by_key(|x| std::cmp::Reverse(x.0));
     for x in all.iter().take(10) {
         println!("  score {} {} {} company {} rows {}", x.0, x.1, f.person(x.1), x.2, x.3);
