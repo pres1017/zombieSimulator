@@ -260,10 +260,12 @@ func _light_taps(m: TownMain) -> void:
 	await until(func() -> bool: return main.status.get("phase") == "paused", 20.0)
 	# what a finger would touch there
 	var under := func(p: Vector2) -> Vector2i: return main.sim.stage_touch(rig.at_pixel(p), rig.up(), maxf(Rig.REACH / rig.zoom.x, 0.9))
-	# somewhere clear of the faces and the words, with nothing there or with somebody other than `one`
+	# somewhere on the picture itself, with nothing there or with somebody other than `one`
 	var spot := func(one: int, somebody: bool) -> Vector2:
 		for y in range(-240, 200, 12):
 			for x in range(-190, 200, 12):
+				if _covered(hud, mid + Vector2(x, y)):
+					continue
 				var hit: Vector2i = under.call(mid + Vector2(x, y))
 				if hit.x == 0 and hit.y != one if somebody else hit.x < 0:
 					return mid + Vector2(x, y)
@@ -294,13 +296,29 @@ func _light_taps(m: TownMain) -> void:
 		await frames(3)
 		hold("a light tap on %s gives the camera back and leaves them on the sheet" % what, not d.on and hud.card.visible
 				and hud.card.kind == 0 and hud.card.id == one, [hud.card.visible, hud.card.kind, hud.card.id, one])
+		if what == "another figure":
+			# (without the sheet, and with them in the middle, so that nothing lies over them)
+			hud.back()
+			var p := main.sim.stage_place(0, there.y)
+			rig.go(Vector2(p.x, p.z), 21.0, true)
+			await frames(3)
 		at = spot.call(one, what == "another figure")
 		there = under.call(at)
 		_finger(0, at, true)
 		_finger(0, at, false)
 		await frames(3)
-		hold("and the next one is a tap again", hud.card.id == there.y if what == "another figure" else not hud.card.visible, [hud.card.kind, hud.card.id, there])
+		hold("and the next one is a tap again", at.is_finite() and (hud.card.id == there.y if what == "another figure" else not hud.card.visible), [hud.card.kind, hud.card.id, there])
 		hud.back()
+
+
+## Whether a button or a panel lies there, which has the finger to itself.
+func _covered(by: Node, at: Vector2) -> bool:
+	if by is Control:
+		if not by.visible:
+			return false
+		if by.mouse_filter != Control.MOUSE_FILTER_IGNORE and by.get_global_rect().has_point(at):
+			return true
+	return by.get_children().any(func(c: Node) -> bool: return _covered(c, at))
 
 
 ## In two runs the same number is two people, with two faces; and a portrait that was still being made for
