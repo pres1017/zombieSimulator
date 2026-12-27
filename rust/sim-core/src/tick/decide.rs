@@ -3745,8 +3745,11 @@ fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) 
     // (a leader who dies out of sight of all of them has only not come back, as far as they know:
     // someone takes the lead meanwhile, and nobody fights over the place)
     let died = old >= 0 && !r.snap.sim.H.alive.data[old as usize];
-    let known =
-        died && alive.iter().any(|&m| near(&r.snap.sim.H, m, old as usize) || super::news::knows(r, m, old as usize));
+    let mut known = false;
+    if died {
+        let saw = super::outcome::witnesses(r, old as usize)?;
+        known = alive.iter().any(|&m| saw.contains(&m) || super::news::knows(r, m, old as usize));
+    }
     let mut new = first_max(&scores);
     let mut said = false;
     if let Some(g) = g {
@@ -3781,12 +3784,6 @@ fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) 
         r.log(ev);
     }
     Ok(())
-}
-
-/// In the same building, or within sight outdoors.
-fn near(h: &crate::state::generated::Humans, a: usize, b: usize) -> bool {
-    let apart = (ftf(h.x.data[a]) - ftf(h.x.data[b])).hypot(ftf(h.y.data[a]) - ftf(h.y.data[b]));
-    h.b.data[a] == h.b.data[b] && (h.b.data[a] >= 0 || apart <= 100.0)
 }
 
 /// The first of the best (`max` with a key).

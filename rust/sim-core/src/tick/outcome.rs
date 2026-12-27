@@ -259,7 +259,7 @@ fn mood_on_death(r: &mut Run, p: usize, news: bool) -> Result<()> {
 }
 
 /// `News.witnesses`: the living who see `p` die: the same building, or near enough outdoors.
-fn witnesses(r: &mut Run, p: usize) -> Result<Vec<usize>> {
+pub(super) fn witnesses(r: &mut Run, p: usize) -> Result<Vec<usize>> {
     let b = r.snap.sim.H.b.data[p];
     if b >= 0 {
         let h_alive = |r: &Run, q: usize| r.snap.sim.H.alive.data[q];
