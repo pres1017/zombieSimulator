@@ -1,0 +1,113 @@
+# Phase 4A: people and families
+
+First of the three parts of Phase 4 ([plan](https://claude.ai/artifact/LQCUPaKDjWQEPod3KNbXTj), approved by Preston on 27 December 2026). 4B is watching, 4C is beginnings and endings.
+
+**Follow anybody and the app tells you what they have been through, why, who they belong to, and what they do not know.** It reads all of it from the run's own record. Where the record has no reason, none is given.
+
+![One girl's story](phase-4a/1-one-girl.jpg)
+
+## What there is
+
+**A sheet that grows** (`town_card.gd`), Preston's layout A. Small, it has who somebody is, how things stand and the faces of their household. Pulled up, it has their story. Pulled up all the way, or by "Side by side", it is the page of lines. On a wide screen it stands at the side and is always open.
+
+- **The story** (`rust/sim-host/src/story.rs`), newest first: where they lived and worked, how word reached them, who decided to leave and for what, partings, wounds, deaths, news, reunions, and quiet days. What they do not know yet stands in blue ("She does not know", "She hears of it five hours later").
+- **An infection nobody has noticed is not told**, to them or to the player. Once it shows, the sheet says so, and "Where it came from" leads back from person to person.
+- **After a death** the sheet stays and offers whom to go on with: what they became, or somebody of theirs.
+
+**Lines side by side** (`lines_page.gd`), Preston's favorite of the mockups, for more than families:
+
+- a household
+- the people somebody went through it with, who are no family of theirs
+- any people at all, up to eight
+- a crowd of undead: who each of them was, and when they came together
+- the way of an infection, back to the first and on to those it reached
+
+**Finding somebody** (`{"do":"discover"}`). "Find someone" offers people by what has happened to them: families in more than one place, the last of a family, those found again, strangers who stay together, families still whole, those who left. "A random household" does what it says.
+
+![Any people, a crowd, one of the undead](phase-4a/4-anyone-side-by-side.jpg)
+
+![On a wide screen](phase-4a/5-desktop.jpg)
+
+## Twelve people nobody picked
+
+Six were drawn in Little Tallis (Severe, seed 1) and followed twice: on an ordinary day without an outbreak, and until day 6 of the outbreak. Six more were drawn in East Navarro (Severe, seed 1).
+
+| Little Tallis | An ordinary day | Day 6 of the outbreak |
+|---|---|---|
+| John Oster, 53 | At the glass works from 07:15 to 15:00. His partner works too, two children are at school | His family of five moves to the school on day 3. 96 undead reach them on the way. **None of them lives** |
+| John Johnson, 12 | At school until 15:15, home at 15:40 | His father is bitten on day 2 and shuts himself away in a bathroom. The boy and his mother go on with five others. **He does not know that his father is dead** |
+| Barbara Clayton, 17 | At school from 07:50 to 15:15, as are her four brothers and sisters | **All six at home and alive** |
+| Gloria Donald, 40 | At home. She has no work | At home alone for four days |
+| Arturo Marcos, 60 | At home with his partner | **Both across the county line** on the first morning |
+| Timmothy King, 67 | Alone on his farm | At the church in Kemper, where the broadcast said to go |
+
+| East Navarro | Day 6 of the outbreak |
+|---|---|
+| David Wagner, 6 | With his whole family, and with the Summers family |
+| Abigail McDonnell, 42 | With her whole family, and with the Copelands |
+| Amaya Knox, 63 | Alone. At the church in Providence since day 1 |
+| Cole Atkins, 24 | Apart from his mother and brother since day 2 |
+| Richard Billings, 22 | Out of the county with all of his family |
+| Jean Hirsch, 52 | Lost her father on day 3, still with her partner and daughter |
+
+![One family, two days](phase-4a/2-one-family-two-days.jpg)
+
+**Stories found through "Find someone"** (East Navarro, Hard-won, seed 2):
+
+- **Rosa Padron, 12, the last of six.** On day 5 her mother Yvonne is bitten and leaves her behind, too slow. A stranger takes her in. Yvonne phones at 21:30 to say that her sister Lorena is dead. By 00:45 the rest are dead too, one bitten by another, and she knows of two of the five. Film 72 follows her through it.
+- **Randa Oreilly, 40, and her son Terry** lose each other on the road on day 3 and find each other at home 13 hours later.
+
+![It can end well](phase-4a/3-it-can-end-well.jpg)
+
+**The two acceptance scenarios.** The Dawsons' story exists only in the engine of 3E: with today's rules all five leave the county on the first morning. The Padrons stand in for them. **Pedro, Luis and Mary are not in the repository, its PRs or any run looked at**, so that scenario has not been checked.
+
+## What changed in the simulation
+
+Two repairs, apart from the presentation, each in its own part of commit 5417e74. `ENGINE_REV` is 7. A run begun with an older app goes on with today's rules.
+
+- **An errand is not tried again at once with the undead at the door.** People turned back in the first minutes and set out again half an hour later, up to 21 times a day. Now they wait for them to move off, longer each time. In two test weeks (Little Tallis, Hard-won, seeds 1 and 2) one person did so twelve times a day or more on 95 occasions before, and on one now.
+- **A group names a new leader when it learns of the death**, not before.
+
+Severity stays within what differs from seed to seed. Dead by day 7, medians:
+
+| | Seeds | Engine 6 | Engine 7 |
+|---|---|---|---|
+| Little Tallis, Hard-won | 8 | 2,816 | 3,032 |
+| Little Tallis, Severe | 8 | 3,435 | 3,514 |
+| East Navarro, Hard-won | 4 | 859 | 1,226 |
+| East Navarro, Severe | 4 | 1,293 | 1,600 |
+
+All four are higher. Eight and four seeds cannot tell a small rise from chance, and nothing was tuned to undo it.
+
+**In the playback only:** somebody who pulls one of the undead off another from far away now goes there first. One had done it from 47 m.
+
+## What it costs
+
+Asked on a desktop, mean and longest, in milliseconds. Asking happens beside the run and changes nothing in it.
+
+| | Navarro, 57,000 people, day 7 | Little Tallis, day 30, longest |
+|---|---|---|
+| A story | 36, 248 | 81 to 279 for all three |
+| A family's lines | 33, 191 | |
+| Company | 36, 337 | |
+| The way of an infection | 1, 18 | |
+| A crowd | 48, 159 | |
+| Whom to follow | 35 to 160 | |
+
+The longest story in Navarro took 1,980 ms before more of the unpacked history was kept in memory. That memory is now up to 90 MB in Navarro, 45 before. **The phone has not been measured.** While a run plays, the sheet waits at least six times as long as the last answer took before it asks again.
+
+## How it is tested
+
+- `tests/story.rs`: every sentence about some 40 people against the run's log. Nothing that is not in the record, nothing ahead of its moment, nothing twice, no wound told that nobody knows of. Asking leaves the run's digest as it was.
+- `tests/living.rs`, `tests/social.rs`: the two repairs, in scenes built by hand.
+- `godot/tools/check.sh`: 14 checks of the new sheet beside the old ones. A watched run and an unwatched one have the same digest. Three runs, each killed at another moment and opened again, end at the digest of one never stopped.
+- `cargo run --release --example story DIR ID [TICK]` tells any story of a kept run as text.
+
+## Limits
+
+- **Reasons are those the engine noted.** Where a choice was near even, the reason can look thin ("Staying looked the better choice").
+- **Times are five-minute steps.** Things that share a step are told in a likely order.
+- "Leaves her behind: too slow" is told as the record has it. What the one who left thought of it is not in the record.
+- **After recovery**, ordinary comings and goings are not drawn on the page of lines, only before anybody knows that something is wrong.
+- Films 05 to 71 are tied to moments of engine 6 or older, and need new moments if they are made again. Film 41 and the others from kept runs do too.
+- Not looked at by eye: the sheet at the very moment the person followed dies while playing, and dragging it on a real phone. The app's checks cover opening and growing, not the feel of it.

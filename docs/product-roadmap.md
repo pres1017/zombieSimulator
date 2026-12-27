@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 26 December 2026 · Current focus · the end of Phase 3 · Next review · [the retrospective](phase-3-retrospective.md), with the last repairs before Phase 4, and [a clean-up of the picture](phase-3-cleanup.md). [3G](phase-3g.md), behavioral realism, has passed its review; one measurement on the Pixel 7a is still to come.
+Updated 27 December 2026 · Current focus · Phase 4, narrative and observation · Next review · [4A, people and families](phase-4a.md). [Phase 3](phase-3-retrospective.md) is closed; one measurement on the Pixel 7a is still to come.
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
@@ -72,6 +72,8 @@ At review, replay one incident at normal speed, accelerated and across a save. E
 ## From observation to release
 
 ### Phase 4 · Narrative and observation
+
+Three parts, approved by Preston on 27 December 2026: 4A, people and families ([built](phase-4a.md)); 4B, watching (cinematic camera, bookmarks, alerts, going back to events); 4C, beginnings and endings (setup, an ordinary morning, outbreak origins, aftermath and report).
 
 Connect individual histories, relationships, motivations, injuries, infection, last known locations and reunions into a household timeline. Revisit the Dawsons from 3E. Show the moment people parted and the evidence for their choices. Link household events to service failures, evacuations, collapse and recovery in a community history. Give players a cinematic observer with manual control, bookmarks for people and places, configurable alerts, timelines, comparisons and summaries. Keep live accounts free of future knowledge.
 
