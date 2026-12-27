@@ -2235,9 +2235,27 @@ fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, r
                     )
                 }
                 None if family && t.lost(&parts.concat(), at)? => {
-                    let of: Vec<i64> = who.iter().copied().filter(|m| parts.iter().any(|p| p.contains(m))).collect();
+                    let all = parts.concat();
+                    let mut behind = None;
+                    for &m in &all {
+                        let own = v.about(What::Person, m, at)?;
+                        behind = own.into_iter().find(|e| {
+                            e.kind == "left_behind" && e.t <= at && deed(e, "a").is_some_and(|a| all.contains(&a))
+                        });
+                        if behind.is_some() {
+                            break;
+                        }
+                    }
                     let place = v.then(at + 1).standing(first[0])?.map(|s| upper(t.place(s.place)));
-                    (format!("{} get separated", t.names(&of)), place.unwrap_or_default(), vec![])
+                    let few = parts.iter().min_by_key(|p| p.len()).expect("two or more");
+                    let others: Vec<i64> = all.iter().copied().filter(|m| !few.contains(m)).collect();
+                    let gets = if few.len() == 1 { "gets" } else { "get" };
+                    let (head, rests) = match behind.and_then(|e| Some((t.line(&e)?, e.n))) {
+                        Some((says, n)) => (says, vec![Rest::Line(n)]),
+                        None if all.len() == 2 => (format!("{} get separated", t.names(&all)), vec![]),
+                        None => (format!("{} {gets} separated from {}", t.names(few), t.names(&others)), vec![]),
+                    };
+                    (head, place.unwrap_or_default(), rests)
                 }
                 None if family => {
                     // (an ordinary day: shown until they know that there are no more of them)
