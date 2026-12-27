@@ -454,6 +454,11 @@ impl<'h> View<'h> {
         Ok(out)
     }
 
+    /// The tick `p` came to know that something is wrong, if they have.
+    pub fn aware_since(&self, p: i64) -> Result<Option<i64>> {
+        Ok(self.rows(false, p, 0)?.iter().find(|r| r.s & state::AWARE != 0).map(|r| i64::from(r.t)))
+    }
+
     /// The tick one of the undead was put down or fell apart in, if it is no more.
     pub fn undead_end(&self, z: i64) -> Result<Option<i64>> {
         Ok(self.rows(true, z, 0)?.iter().find(|r| r.s & state::DEAD != 0).map(|r| i64::from(r.t)))
@@ -843,7 +848,8 @@ impl<'h> View<'h> {
         if t >= self.now {
             return Ok(None);
         }
-        let rows = self.rows(false, p, t)?;
+        let until = View { now: t + 1, ..*self };
+        let rows = until.rows(false, p, t)?;
         let Some(row) = rows.iter().skip(1).find(|r| i64::from(r.t) == t) else { return Ok(None) };
         let left = rows[0].at;
         let mut with = vec![];
@@ -865,7 +871,6 @@ impl<'h> View<'h> {
             with.extend(went.unwrap_or_default());
         }
         // their own reasons, and those of whoever they went with: a child is taken along
-        let until = View { now: t + 1, ..*self };
         let mut of = vec![(What::Person, p)];
         let group = until.standing(p)?.and_then(|s| s.group);
         for &q in &with {

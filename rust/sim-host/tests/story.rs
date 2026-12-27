@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{json, Value};
 use sim_core::history::record::state;
+use sim_core::history::view::Place;
 use sim_core::history::{History, View, What};
 use sim_core::save::Store;
 use sim_host::story::{self, Beat, Of, Rest};
@@ -66,7 +67,9 @@ fn stories_say_only_what_the_record_has() {
     let who = some(&v, 150);
     // (all that names anyone, by its number)
     let all: Vec<(What, i64)> = (0..f.people() as i64).map(|p| (What::Person, p)).collect();
-    let log: HashMap<u64, Value> = v.about_any(&all, 0).unwrap().into_iter().map(|e| (e.n, e.says)).collect();
+    let county = v.since(0, |k| k == "alert").unwrap();
+    let log: HashMap<u64, Value> =
+        v.about_any(&all, 0).unwrap().into_iter().chain(county).map(|e| (e.n, e.says)).collect();
     let mut told = 0;
     let mut wrong: Vec<String> = vec![];
     let mut kinds: HashMap<&str, usize> = HashMap::new();
@@ -88,6 +91,11 @@ fn stories_say_only_what_the_record_has() {
                     Rest::Line(n) => log.contains_key(&n),
                     Rest::Move(..) => story::moved(&v, r),
                     Rest::Fell(z, t) => v.undead_end(z).unwrap() == Some(t),
+                    Rest::In(q, a, z) => {
+                        let of = v.path(q, 0).unwrap();
+                        let (here, ends) = (of.iter().rfind(|s| s.from <= a).unwrap(), z <= v.tick() && z - a >= 288);
+                        ends && matches!(here.place, Place::Building(_)) && here.to.is_none_or(|t| t >= z)
+                    }
                     Rest::News(who, t, d) => {
                         v.news_of(d).unwrap().iter().any(|l| (i64::from(l.who), i64::from(l.t)) == (who, t))
                     }
@@ -106,7 +114,7 @@ fn stories_say_only_what_the_record_has() {
                     Rest::Line(n) => {
                         there.extend(people_in(&log[&n]));
                     }
-                    Rest::Fell(..) => {}
+                    Rest::Fell(..) | Rest::In(..) => {}
                     Rest::Move(q, _) => {
                         there.insert(q);
                     }

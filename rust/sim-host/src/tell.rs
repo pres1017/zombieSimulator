@@ -73,6 +73,14 @@ impl Say<'_> {
         }
         room
     }
+    /// "himself" or "herself", of whoever it tells of.
+    fn own(&self) -> &'static str {
+        match self.n("a").and_then(|p| self.f.male.get(p as usize)) {
+            Some(true) => "himself",
+            Some(false) => "herself",
+            None => "themselves",
+        }
+    }
     /// By one of the undead: by whom, if it is known who that was.
     fn biter(&self) -> String {
         let known = self.n("zp").filter(|&p| p >= 0);
@@ -213,11 +221,11 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "conceal" => format!("{a} hides the bite."),
         "confess" => format!("{a} tells {b} about the bite."),
         "fever" => format!("A fever comes over {a}{}.", s.at()),
-        "shrugs_off" => format!("{a} tells themselves it's only a bite."),
+        "shrugs_off" => format!("{a} tells {} it's only a bite.", s.own()),
         "realises_bite" => format!("{a} understands what the bite means."),
         "recognised_bite" => format!("{a} sees the fever in {b}, and knows the bite for what it is."),
-        "isolate" => format!("{a} knows what the bite means, and shuts themselves away{}.", s.at()),
-        "locked_away" if s.n("a") == s.n("b") => format!("{a} locks themselves away{}.", s.at()),
+        "isolate" => format!("{a} knows what the bite means, and shuts {} away{}.", s.own(), s.at()),
+        "locked_away" if s.n("a") == s.n("b") => format!("{a} locks {} away{}.", s.own(), s.at()),
         "locked_away" => format!("{b} locks {a} away{}.", s.at()),
         "exiled" => format!("{b} sends {a} away because of the bite."),
         "sat_with" => format!("{a} sits with {b}, who is burning up."),
@@ -322,7 +330,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
                 None => format!("{a} loses {b}{dear}."),
             }
         }
-        "guilt" => format!("{a} can't forgive themselves over {b}."),
+        "guilt" => format!("{a} can't forgive {} over {b}.", s.own()),
         "bond" => format!("{a} and {b} have become close."),
         "bond_broken" => format!("{a} no longer trusts {b}."),
         "together" => format!("{a} and {b} are together now."),

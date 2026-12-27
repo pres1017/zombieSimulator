@@ -55,6 +55,8 @@ pub enum Rest {
     News(i64, i64, i64),
     /// This one of the undead was no more after this tick.
     Fell(i64, i64),
+    /// This one was in one building from the one tick to the other.
+    In(i64, i64, i64),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -514,6 +516,9 @@ impl<'a> Teller<'a> {
     /// Someone of the family leaves where they were at `t`: with whom, for what.
     fn leaves(&self, q: i64, stay: &Stay, before: Place, next: Option<Place>, home: &[i64]) -> Result<Option<Beat>> {
         let t = stay.from;
+        if stay.routine || stay.doing == Some("routine") {
+            return Ok(None);
+        }
         let Some(Why { doing, routine, with, said }) = self.v.why(q, t)? else { return Ok(None) };
         if routine || doing == Some("routine") {
             return Ok(None);
@@ -771,8 +776,14 @@ impl<'a> Teller<'a> {
             let mut found = vec![];
             for m in long {
                 let from = l.iter().find(|x| x.0 == m).expect("one of them").1;
+                // (two who set out for work together part a few minutes on)
                 let usual = |q: i64| -> Result<bool> {
-                    Ok(self.v.path(q, from - 1)?.iter().any(|s| s.from == from && s.routine))
+                    let stays = self.v.path(q, from - 1)?;
+                    Ok(stays
+                        .iter()
+                        .take_while(|s| s.from <= from)
+                        .last()
+                        .is_some_and(|s| s.routine || s.doing == Some("routine")))
                 };
                 if !usual(m)? && !usual(p)? && self.there(m, t)? && self.there(p, t)? {
                     found.push((m, from));
@@ -837,6 +848,68 @@ impl<'a> Teller<'a> {
             }
             all.push(b);
         }
+        Ok(())
+    }
+
+    /// How word of it reached them, where the log has no line of theirs: whoever of a house learns of it
+    /// tells the others there, and the county's own warning reaches thousands at once.
+    fn warned(&self, own: &[Event], since: i64) -> Result<Option<Beat>> {
+        let small = self.f.age[self.p as usize] < 5;
+        if since <= 0 || small || own.iter().any(|e| e.kind == "aware" && deed(e, "a") == Some(self.p)) {
+            return Ok(None);
+        }
+        let place = |q: i64| self.v.then(since + 1).standing(q).map(|s| s.map(|s| s.place));
+        let here = place(self.p)?;
+        for &m in self.f.members[self.f.hh[self.p as usize] as usize].iter().filter(|m| **m != self.p) {
+            let of = self.v.then(since + 1).about(What::Person, m, since)?;
+            let Some(e) = of.iter().find(|e| e.kind == "aware" && deed(e, "a") == Some(m)) else { continue };
+            if place(m)? == here {
+                let head = format!("{} tells {} that something is very wrong", self.name(m), self.whom(self.p));
+                let mut b = Beat::new(since, "aware", upper(head)).on([Rest::Line(e.n)]);
+                b.why.extend(self.line(e).map(|l| self.they(&l, &[m])));
+                b.at = here;
+                return Ok(Some(b));
+            }
+        }
+        let Some(e) = self.v.then(since + 1).since(0, |k| k == "alert")?.pop() else { return Ok(None) };
+        let mut b = Beat::new(since, "aware", format!("The emergency alert reaches {}", self.whom(self.p)));
+        if let Some((_, by)) = e.says["note"].as_str().and_then(|n| n.split_once("evacuate the county by ")) {
+            b.why.push(format!("Everyone is to leave the county by {by}"));
+        }
+        b.at = here;
+        Ok(Some(b.on([Rest::Line(e.n)])))
+    }
+
+    /// The days on which nothing befell somebody who knew what was outside: they stayed in. `all` is
+    /// what there is to tell already, in order.
+    fn stays_in(&self, since: i64, all: &mut Vec<Beat>) -> Result<()> {
+        let p = self.p;
+        let now = self.v.tick();
+        let end = self.v.standing(p)?.filter(|s| !s.alive).and(self.end_of(p)?).map_or(now, |e| e.0.t);
+        let mut more: Vec<Beat> = vec![];
+        for s in self.v.path(p, 0)? {
+            let Place::Building(b) = s.place else { continue };
+            let (from, to) = (s.from.max(since), s.to.unwrap_or(end).min(end));
+            let mut at: Vec<i64> = all.iter().map(|b| b.t.max(b.until)).filter(|t| (from..to).contains(t)).collect();
+            at.insert(0, from);
+            at.push(to);
+            at.sort_unstable();
+            let mut again = false;
+            for w in at.windows(2).filter(|w| w[1] - w[0] >= 288) {
+                let still = if again { "still stays" } else { "stays" };
+                again = true;
+                let head = format!("{} {still} in at {}", self.who(p), self.building(b));
+                let mut b = Beat::new(w[0], "stays", upper(head)).on([Rest::In(p, w[0], w[1])]);
+                b.why.push(upper(format!(
+                    "for {}{}",
+                    lasting(self.f, w[1] - w[0]),
+                    if w[1] == now { ", until now" } else { "" }
+                )));
+                b.at = Some(s.place);
+                more.push(b);
+            }
+        }
+        all.extend(more);
         Ok(())
     }
 
@@ -950,7 +1023,11 @@ impl<'a> Teller<'a> {
             }
             // (whether a scratch took, nobody can tell yet)
             b.trace = deed(e, "zp").filter(|&z| z >= 0 && e.kind != "scratched").map(|_| p);
-            all.push(b.on([Rest::Line(e.n)]).big(true));
+            // (twice in the same place in one tick is told once)
+            match all.iter_mut().find(|o| o.kind == "bitten" && o.t == b.t && o.head == b.head) {
+                Some(o) => o.rests.push(Rest::Line(e.n)),
+                None => all.push(b.on([Rest::Line(e.n)]).big(true)),
+            }
         }
     }
 
@@ -1296,8 +1373,17 @@ impl<'a> Teller<'a> {
         self.turns(&own, &knew, &mut all)?;
         self.rounds(&mut all)?;
         all.push(self.before());
+        let since = self.v.aware_since(p)?;
+        if let Some(t) = since {
+            all.extend(self.warned(&own, t)?);
+        }
         all.sort_by_key(|b| (b.t, rank(b.kind)));
-        Ok(gathered(self.f, all))
+        let mut all = gathered(self.f, all);
+        if let Some(t) = since {
+            self.stays_in(t, &mut all)?;
+            all.sort_by_key(|b| (b.t, rank(b.kind)));
+        }
+        Ok(all)
     }
 }
 
@@ -1311,6 +1397,7 @@ fn rank(kind: &str) -> u8 {
         "freeze" | "hide" | "run" => 3,
         "death" | "loss" | "news" => 5,
         "undead" | "fell" => 6,
+        "stays" => 7,
         _ => 4,
     }
 }
@@ -1645,7 +1732,7 @@ pub fn story(v: View, p: i64, dev: bool) -> Result<Value> {
         "kind": "person", "id": p, "title": f.person(p), "sub": format!("{}, {job}", f.age[k]), "state": state,
         "people": people(&t)?, "beats": all.iter().map(|b| b.to_json(f)).collect::<Vec<_>>(), "more": more,
         "whose": t.hers(p), "tick": v.tick(), "family": family_name(f, f.hh[k]), "size": f.members[f.hh[k] as usize].len(),
-        "home": f.home[k], "went": go_on(&t)?, "ill": infected(&t)?, "company": company(v, p)?.len(),
+        "home": f.home[k], "went": go_on(&t)?, "ill": infected(&t)?, "company": t.mates.len(),
         "undead": v.undead_of(p)?.map(|u| u.0), "male": f.male[k], "looks": looks(f, p),
     }))
 }
