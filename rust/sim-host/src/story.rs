@@ -1467,6 +1467,7 @@ impl<'a> Teller<'a> {
                 "conceal" | "confess" | "isolate" | "fever" | "locked_away" => "bite",
                 "took_in" | "refused" | "turned_from_door" => "door",
                 "reached_refuge" => "refuge",
+                "understands" => "learns",
                 _ => "turn",
             };
             let mut b = Beat::new(e.t, known, text).on([Rest::Line(e.n)]).big(weight(kind) == Weight::Life);
@@ -1536,6 +1537,7 @@ fn gathered(f: &Facts, all: Vec<Beat>) -> Vec<Beat> {
                 | "move"
                 | "door"
                 | "turn"
+                | "learns"
                 | "evacuate"
                 | "group"
         );
@@ -1545,7 +1547,7 @@ fn gathered(f: &Facts, all: Vec<Beat>) -> Vec<Beat> {
             o.kind == b.kind
                 && b.t - o.until <= AGAIN
                 && match b.kind {
-                    "turn" | "door" | "group" => o.head == b.head,
+                    "turn" | "learns" | "door" | "group" => o.head == b.head,
                     "go" | "leave" | "move" | "evacuate" => o.head == b.head,
                     "fight" => true,
                     _ => who(o) == who(&b),

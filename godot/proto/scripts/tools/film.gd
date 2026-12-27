@@ -188,6 +188,8 @@ func _say() -> void:
 	_label.text = "%s   %s   offline render, true timing" % [Hud.clock(main.minute()), _pace_text(main.speed)]
 	if not (main as TownMain)._staged.is_empty():
 		_label.text = "staged example, not a run   offline render, true timing"
+	if (main as TownMain).director.on: # (the clock is in the picture)
+		_label.text = _pace_text(main.speed)
 	if _cut > 0.0:
 		# (upright there is no room for more)
 		var upright := get_viewport().get_visible_rect().size.x < 656

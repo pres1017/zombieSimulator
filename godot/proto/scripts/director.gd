@@ -179,6 +179,8 @@ func _heard(a: Dictionary) -> void:
 		# (what was before it began is known to whoever reads the sheet; here it is not news)
 		if first and b.tick < _began - 2:
 			continue
+		if b.kind == "learns":
+			continue # (what somebody has come to understand is in their story, and nothing to look at)
 		b.weight = int(WEIGHT.get(b.kind, 1)) + (2 if b.big else 0)
 		b.age = 0.0
 		_pending.append(b)
