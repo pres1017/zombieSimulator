@@ -791,9 +791,7 @@ impl<'h> View<'h> {
                 }
             }
             let now = |k: usize| tracks[k].get(at[k]).and_then(|x| x.1);
-            let near = |a: usize, b: usize| {
-                matches!((now(a), now(b)), (Some((x, a)), Some((y, b))) if x == y && beside(&a, &b))
-            };
+            let near = |a: usize, b: usize| matches!((now(a), now(b)), (Some((x, a)), Some((y, b))) if x == y && beside(&a, &b));
             for k in (0..who.len()).filter(|&k| now(k).is_some()) {
                 match sides.iter_mut().find(|s| s.iter().any(|&j| near(j, k))) {
                     Some(s) => s.push(k),
@@ -813,7 +811,11 @@ impl<'h> View<'h> {
     pub fn pack_of(&self, z: i64) -> Result<Vec<i64>> {
         let close = |a: &Row, b: &Row| {
             let near = |a: i16, b: i16| (i32::from(a) - i32::from(b)).abs() <= SHOULDER;
-            if a.at == OUT { b.at == OUT && near(a.x, b.x) && near(a.y, b.y) } else { a.at == b.at }
+            if a.at == OUT {
+                b.at == OUT && near(a.x, b.x) && near(a.y, b.y)
+            } else {
+                a.at == b.at
+            }
         };
         let Some(f) = self.frame()? else { return Ok(vec![]) };
         let up: Vec<&Row> = f.undead.iter().filter(|r| r.s & state::DEAD == 0).collect();

@@ -215,6 +215,42 @@ fn someone_goes_for_food() {
     }
 }
 
+/// The dead stand about the house of somebody sent out for food, who goes back in to the others as
+/// soon as they see them, and waits for the dead to move off. (They went out and in again every
+/// half hour from morning to night. For their own old home, as here, nothing ever stopped them.)
+#[test]
+fn turned_back_at_the_door() {
+    let (mut r, native, b, _) = holdout(&["mood.break_prob_per_hour=0"], 16, 1.0, 41);
+    edit(&mut r, |s| s.sim.H.nerve.data.iter_mut().for_each(|x| *x = 3.0));
+    let ev = events(&[r.social_alone().unwrap()], "errand");
+    let (p, to) = (ev[0]["a"].as_u64().unwrap() as usize, ev[0]["to"].as_i64().unwrap() as i32);
+    let (x, y) = (r.sim().world.b.x.data[b], r.sim().world.b.y.data[b]);
+    let ring: Vec<(f32, f32)> =
+        (0..6).map(|k| (k as f32 * 1.047).sin_cos()).map(|(s, c)| (x + 90.0 * c, y + 90.0 * s)).collect();
+    let mut dead = vec![];
+    edit(&mut r, |s| {
+        s.sim.H.home.data[p] = to;
+        dead.extend(ring.iter().map(|q| spawn(s, q.0, q.1)));
+    });
+    let (mut out, mut was) = (0, true);
+    for _ in 0..180 {
+        edit(&mut r, |s| {
+            for (&z, q) in dead.iter().zip(&ring) {
+                let zz = &mut s.sim.Z;
+                (zz.x.data[z], zz.y.data[z], zz.b.data[z], zz.alive.data[z]) = (q.0, q.1, -1, true);
+            }
+            let h = &mut s.sim.H;
+            (h.alive.data[p], h.infected.data[p], h.injury.data[p]) = (true, false, 0.0);
+        });
+        r = attached(r.snapshot().clone(), &native);
+        r.run_ticks(1, "interiors").unwrap();
+        let home = r.sim().H.b.data[p] == b as i32;
+        out += usize::from(was && !home);
+        was = home;
+    }
+    assert!((1..=3).contains(&out), "went out {out} times in fifteen hours");
+}
+
 /// What the errands sent out now by `ppl` would be: (what, who goes, where to).
 fn sent_now(
     r: &mut Run,

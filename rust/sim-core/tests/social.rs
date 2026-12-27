@@ -212,6 +212,37 @@ fn a_contested_succession() {
     assert_eq!((parse(&evs, "succession").len(), parse(&evs, "new_leader").len(), lead), (0, 1, x));
 }
 
+/// A leader who dies where none of the others is has only not come back, as far as they know: someone
+/// takes the lead meanwhile, and nobody fights over the place or speaks of a death.
+#[test]
+fn a_leader_dies_out_of_sight() {
+    let sets = ["rule.loser_leaves_prob=1", "scarcity.enabled=false", "social.clearing=false"];
+    for far in [false, true] {
+        let (mut r, _, b, ppl) = enclave(&sets, 16, 60.0);
+        edit(&mut r, |s| {
+            for &m in &ppl[1..3] {
+                s.sim.H.leadership.data[m] = 7.0;
+            }
+            for (k, &m) in ppl[3..].iter().enumerate() {
+                set_trust(s, m, ppl[1 + k % 2], 7.0);
+                set_trust(s, m, ppl[2 - k % 2], 4.0);
+            }
+            if far {
+                let (x, y) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
+                put_out(s, ppl[0], x + 900.0, y);
+            }
+        });
+        let evs = r.kill(ppl[0], 2).unwrap();
+        groups_agree(&r);
+        let lead = parse(&evs, "new_leader");
+        assert_eq!((parse(&evs, "succession").len(), lead.len()), (usize::from(!far), usize::from(far)));
+        if far {
+            assert_eq!((&lead[0]["why"], &lead[0]["old"]), (&"away".into(), &(ppl[0] as u64).into()));
+        }
+        assert!(ppl[1..].contains(&(enclave_at(&r, b).leader as usize)));
+    }
+}
+
 /// Someone more trusted than a shaken leader, in a hungry group, challenges them once they have
 /// had time to win people over; one of the five things that can come of it does, and the leader
 /// after it is alive and one of them.

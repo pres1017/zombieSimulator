@@ -287,6 +287,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         }
         "new_leader" => match (s.n("old"), s.s("why")) {
             (Some(o), "died") => format!("{a} takes charge: {} is dead.", f.person(o)),
+            (Some(o), "away") => format!("{a} takes the lead while {} is away.", f.person(o)),
             (Some(o), "left") => format!("{a} takes the lead from {}.", f.person(o)),
             _ => format!("{a} takes charge."),
         },
