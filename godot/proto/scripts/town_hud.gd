@@ -514,7 +514,7 @@ func take(number: int, json: String) -> bool:
 	if said is Dictionary:
 		if not _picking:
 			_found.add_child(Look.button("A random household", func() -> void:
-				_asked = sim.ask(JSON.stringify({"do": "anyone", "n": randi() % 1000000}))))
+				_asked = sim.ask(JSON.stringify({"do": "anyone", "n": randi() % 1000000, "tick": maxi((card as TownCard)._tick, 0)}))))
 		var last := ""
 		for p: Dictionary in said.get("all", []):
 			if p.kind != last:

@@ -233,7 +233,7 @@ func step_through(all: Array, at: int, person: int) -> void:
 func stop_watching() -> void:
 	if not director.on:
 		return
-	var who := director.who
+	var who := director.with()
 	director.stop()
 	rig.follow = Callable()
 	(hud as TownHud).watching(false)
@@ -443,7 +443,7 @@ func _tell() -> void:
 	if hud.card.visible and w.y >= 0 and w.x >= 0:
 		watching.looks_at(w.x, w.y, card.told_to())
 	elif director.on:
-		watching.looks_at(0, director.who, director.heard_to)
+		watching.looks_at(0, director.who, director.seen_to())
 	(hud as TownHud).page.keep_up(seen_tick())
 
 

@@ -99,7 +99,7 @@ impl Asker {
         }
         let mut v = self.past.as_ref().expect("just opened").now();
         // (what is seen may still be on the way to the newest tick: a story is told as of then)
-        let told = ["story", "watch", "lines", "circle", "trace", "horde", "discover", "find", "since"]
+        let told = ["story", "watch", "lines", "circle", "trace", "horde", "discover", "anyone", "find", "since"]
             .contains(&q["do"].as_str().unwrap_or_default());
         if let Some(t) = q["tick"].as_f64().filter(|_| told) {
             v = v.then(t as i64);

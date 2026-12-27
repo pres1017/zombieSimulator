@@ -438,6 +438,21 @@ fn a_name_is_found_as_the_picture_has_them() {
         let one = all.as_array().unwrap().iter().find(|x| x["id"] == p).expect("they are found");
         assert_eq!(one["alive"], alive, "at {tick}, died in tick {t}");
     }
+    // nor does a lot drawn for somebody know who has died or left in the tick that is on its way
+    for (what, bit) in [("dies", state::DEAD), ("leaves", state::GONE)] {
+        let then = |t: i64| v.then(t).frame().unwrap().unwrap();
+        let drawn = |t: i64, n: usize| story::anyone(v.then(t), n).unwrap()["id"].as_i64();
+        let one = (1..HALF).rev().find_map(|t| {
+            let (a, b) = (then(t), then(t + 1));
+            let hit = |p: &usize| a.people[*p].s & (state::DEAD | state::GONE) == 0 && b.people[*p].s & bit != 0;
+            let p = (0..a.people.len()).find(hit)? as i64;
+            (0..v.facts().members.len()).find(|&n| drawn(t, n) == Some(p)).map(|n| (t, n, p))
+        });
+        let (t, n, p) = one.unwrap_or_else(|| panic!("nobody {what} who can be drawn"));
+        let mut draw = |tick: i64| ask(&mut h, json!({"do": "anyone", "n": n, "tick": tick}))["id"].as_i64();
+        assert_eq!(draw(t), Some(p), "{p} {what} in tick {t}, and it is not seen yet");
+        assert_ne!(draw(t + 1), Some(p), "{p} {what} in tick {t}, and it has been seen");
+    }
 }
 
 /// A bite in their sleep is on no card before they know of it, neither on their own nor on that of

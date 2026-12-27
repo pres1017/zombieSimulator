@@ -134,6 +134,10 @@ func start(p := -1) -> void:
 	stop()
 	on = true
 	own_pace = false
+	# (whoever was in the picture the last time is not in this one)
+	who = -1
+	heard_to = -1
+	people = []
 	log = []
 	_told = {}
 	_fade = 0.0
@@ -190,6 +194,17 @@ func _hear() -> void:
 	_ask("watch", {"do": "watch", "id": lead, "from": maxi(_told_to - BACK, 0), "tick": _told_to})
 
 
+## Up to when one has seen how it is with whoever is in the picture, or -1: until the picture is with those of
+## a new story, what has been heard of them is nothing about the one it is still with.
+func seen_to() -> int:
+	return heard_to if not _row(who).is_empty() else -1
+
+
+## Whom it is with: until the first picture is there, whom it is on the way to.
+func with() -> int:
+	return who if who >= 0 else lead
+
+
 ## Whether the answer was for it.
 func take(number: int, json: String) -> bool:
 	if number != _asked:
@@ -216,7 +231,7 @@ func _choose(all: Array) -> void:
 		if from.is_empty():
 			from = left.filter(func(p: Dictionary) -> bool: return p.kind in of)
 	if from.is_empty():
-		_ask("anyone", {"do": "anyone", "n": randi() % 1000000})
+		_ask("anyone", {"do": "anyone", "n": randi() % 1000000, "tick": main.seen_tick()})
 	else:
 		_keep_to(int(from.pick_random().id))
 

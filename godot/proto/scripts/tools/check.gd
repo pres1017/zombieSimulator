@@ -186,6 +186,7 @@ func _watched() -> void:
 	hold("the way back ends it too", not d.on and not main.menu.visible)
 	main.answered.disconnect(spy)
 	await _captions(d)
+	await _another(d)
 	await _light_taps(m)
 	main.set_playing(false)
 	hud.back()
@@ -250,6 +251,80 @@ func _captions(d: Director) -> void:
 	d.said.disconnect(hear)
 	d.set_process(true)
 	m.stop_watching()
+
+
+## The camera begins with somebody else: what it hears of them is nothing one has seen of whoever it was with
+## before, whether that comes before the picture has changed or after; and one touch in between opens the new one.
+func _another(d: Director) -> void:
+	var m := main as TownMain
+	var w := m.watching
+	var was := w.marks
+	var now := main.seen_tick()
+	var up := range(12000).filter(func(id: int) -> bool: return m._where(0, id).is_finite())
+	var a: int = up[0]
+	var b: int = up[-1]
+	main.set_playing(false)
+	d.set_process(false) # (by hand)
+	for early: bool in [true, false]:
+		m.watch_from(a)
+		main.set_playing(false)
+		d._then.call()
+		d._then = Callable()
+		d.people = [{"id": a, "how": "well"}]
+		m.stop_watching()
+		main.hud.card.close_card()
+		w.marks = [{"kind": 0, "id": a, "name": "", "looked": 3}, {"kind": 0, "id": b, "name": "", "looked": 3}]
+		m.watch_from(b)
+		main.set_playing(false)
+		var says := JSON.stringify({"kind": "watch", "id": b, "tick": now, "state": "", "beats": [],
+				"people": [{"id": b, "name": "Bo", "age": 40, "how": "well", "looks": null, "tie": "", "state": "", "where": ""}]})
+		var cut := func() -> void:
+			d._then.call()
+			d._then = Callable()
+			m._tell()
+		if not early:
+			cut.call()
+		d.take(d._asked, says)
+		m._tell()
+		var looked := func() -> Array: return w.marks.map(func(x: Dictionary) -> int: return x.looked)
+		hold("what is heard of somebody new is not of the one before, %s the picture is there" % ["before" if early else "once"],
+				looked.call() == ([3, 3] if early else [3, now]), looked.call())
+		if early:
+			cut.call()
+			hold("and it is of them when it is", looked.call() == [3, now], looked.call())
+		m.stop_watching()
+		main.hud.card.close_card()
+		w.store()
+		w.open(main.run_dir, now)
+		var beat := {"tick": 5, "kind": "hide", "all": [a, b]}
+		var since := {"beats": [beat], "places": [], "people": [a, b].map(func(id: int) -> Dictionary:
+			return {"id": id, "name": "Ada" if id == a else "Bo", "age": 40, "how": "well", "looks": null, "state": ""})}
+		var rows := KeptView.rows(since, w, func(_k: int, _i: int) -> void: pass)
+		var new := rows.map(func(r: Control) -> bool:
+			return r.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text == "1 new"))
+		hold("closed and opened again, one has not read what happened to the one before", new == [true, false], new)
+		for r in rows:
+			r.free()
+	# within one go of the camera too: from one story to the next
+	w.marks = [{"kind": 0, "id": a, "name": "", "looked": 3}]
+	m.watch_from(a)
+	main.set_playing(false)
+	d._then.call()
+	d._then = Callable()
+	d._keep_to(b)
+	d.take(d._asked, JSON.stringify({"kind": "watch", "id": b, "tick": now, "state": "", "beats": [],
+			"people": [{"id": b, "name": "Bo", "age": 40, "how": "well", "looks": null, "tie": "", "state": "", "where": ""}]}))
+	m._tell()
+	hold("nor from one story to the next", w.marks[0].looked == 3 and d.who == a, w.marks)
+	m.stop_watching()
+	main.hud.card.close_card()
+	m.watch_from(b)
+	m.stop_watching()
+	hold("touched before the picture is there, it is with the new one", main.hud.card.kind == 0 and main.hud.card.id == b, [main.hud.card.id, a, b])
+	main.hud.card.close_card()
+	w.marks = was
+	DirAccess.remove_absolute(main.run_dir.path_join(Watching.FILE)) # (as it was: nothing had been marked)
+	d.set_process(true)
 
 
 ## The four ways of the settings: each does what it says there, and the one chosen is kept.
