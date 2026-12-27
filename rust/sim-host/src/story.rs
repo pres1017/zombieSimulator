@@ -745,6 +745,10 @@ impl<'a> Teller<'a> {
             let me = path.iter().rfind(|s| s.from < t);
             let mine = path.iter().find(|s| s.from == t).is_some_and(|s| s.routine);
             if apart && far && !path.iter().rfind(|s| s.from < t).is_some_and(|s| s.routine) {
+                // (left behind: that has a line of its own)
+                if self.v.about(What::Person, p, t - 1)?.iter().any(|e| e.kind == "left_behind" && e.t <= t) {
+                    continue;
+                }
                 let of: Vec<i64> = std::iter::once(p).chain(who.iter().copied()).collect();
                 let mut b = Beat::new(t, "parted", upper(format!("{} get separated on the way", self.names(&of))));
                 b.at = self.v.then(t + 1).standing(p)?.map(|s| s.place);
@@ -1748,13 +1752,15 @@ pub fn story(v: View, p: i64, dev: bool) -> Result<Value> {
     let more = all.len().saturating_sub(MOST);
     let all = all.split_off(more);
     let k = p as usize;
+    let undead = v.undead_of(p)?.map(|u| u.0);
+    let up = undead.is_some_and(|z| v.undead_end(z).is_ok_and(|e| e.is_none()));
     let job = if f.age[k] < 5 { "a small child".into() } else { life(v, p)? };
     Ok(json!({
         "kind": "person", "id": p, "title": f.person(p), "sub": format!("{}, {job}", f.age[k]), "state": state,
         "people": people(&t)?, "beats": all.iter().map(|b| b.to_json(f)).collect::<Vec<_>>(), "more": more,
         "whose": t.hers(p), "tick": v.tick(), "family": family_name(f, f.hh[k]), "size": f.members[f.hh[k] as usize].len(),
         "home": f.home[k], "went": go_on(&t)?, "ill": infected(&t)?, "company": t.mates.len(),
-        "undead": v.undead_of(p)?.map(|u| u.0), "male": f.male[k], "looks": looks(f, p),
+        "undead": undead, "up": up, "male": f.male[k], "looks": looks(f, p),
     }))
 }
 
@@ -1966,6 +1972,32 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
             };
             rows.push(Row { t: b.t, who: vec![m], kind: b.kind, head: b.head, note, by, rests: b.rests });
         }
+        // someone put beside people who are no family of theirs: the turning points of their own story,
+        // or there would be nothing to compare them by
+        if what == "these" && !who.iter().any(|&q| q != m && f.hh[q as usize] == f.hh[m as usize]) {
+            let own = Teller { kin: f.close_to(m), lanes: vec![], ..teller(m) };
+            let told = |b: &Beat| matches!(b.kind, "bitten" | "death" | "gone" | "fell" | "undead" | "aware");
+            for b in own.beats()?.into_iter().filter(|b| b.big && !told(b)) {
+                let head = match b.head.strip_prefix("The whole family ") {
+                    Some(rest) => {
+                        let (does, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+                        let does = does.strip_suffix(if does == "goes" { "es" } else { "s" }).unwrap_or(does);
+                        format!("{} and {} family {does} {rest}", own.name(m), own.hers(m))
+                    }
+                    None => b.head,
+                };
+                // ("without him", "his sister": of whom, among several)
+                let name = own.name(m);
+                let head = match head.strip_suffix(&format!(" without {}", own.her(m))) {
+                    Some(rest) => format!("{rest} without {name}"),
+                    None => head.replacen(&format!(", {} ", own.hers(m)), &format!(", {name}'s "), 1),
+                };
+                let she = format!("{} ", upper(own.she(m).into()));
+                let know = b.know.strip_prefix(&she).map(|rest| format!("{name} {rest}"));
+                let note = if b.kind == "loss" { know.unwrap_or(b.know) } else { String::new() };
+                rows.push(Row { t: b.t, who: vec![m], kind: b.kind, head, note, by: None, rests: b.rests });
+            }
+        }
     }
     for r in rows.iter_mut().filter(|r| r.kind == "gone" && r.who.len() > 1) {
         let how = r.head.split_once(" crosses ").map_or("the county line".to_string(), |x| x.1.to_string());
@@ -2066,6 +2098,8 @@ fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, r
     let up = |m: i64, at: i64| -> Result<bool> { Ok(v.undead_of(m)?.is_some_and(|u| u.1 <= at)) };
     let mut met: HashSet<(i64, i64)> = HashSet::new();
     let pair = |a: i64, b: i64| (a.min(b), a.max(b));
+    // those who parted for work or school, which nothing says
+    let mut usually: HashSet<(i64, i64)> = HashSet::new();
     if let Some(s) = sides.first() {
         for g in &s.1 {
             g.iter().for_each(|&a| {
@@ -2132,7 +2166,12 @@ fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, r
                         b.rests,
                     )
                 }
-                None if family => continue, // (an ordinary day)
+                None if family => {
+                    // (an ordinary day)
+                    let left = rest.concat();
+                    usually.extend(first.iter().flat_map(|&a| left.iter().map(move |&b| pair(a, b))));
+                    continue;
+                }
                 None => (format!("{} {does} {left}", t.names(first)), String::new(), vec![]),
             };
             rests.extend(first.iter().map(|&m| Rest::Move(m, at)).filter(|r| t.moved(r)));
@@ -2159,7 +2198,15 @@ fn ways(t: &Teller, who: &[i64], sides: &[(i64, Vec<Vec<i64>>)], family: bool, r
             let known = first.iter().any(|&a| rest.iter().any(|&b| met.contains(&pair(a, b))));
             let place = v.then(at + 1).standing(first[0])?.filter(|s| s.alive).map(|s| s.place);
             let is = if first.len() == 1 { "is" } else { "are" };
+            let home = first.iter().all(|&m| {
+                place == Some(Place::Building(t.f.home[m as usize].into()))
+                    && rest.iter().all(|&b| usually.contains(&pair(m, b)))
+            });
+            first.iter().for_each(|&a| rest.iter().for_each(|&b| drop(usually.remove(&pair(a, b)))));
             let head = match (dead, known) {
+                (false, true) if home => {
+                    format!("{} {} home", t.names(first), if first.len() == 1 { "comes" } else { "come" })
+                }
                 (true, _) => format!("What had been {} {is} among the undead with {}", t.names(first), t.names(&rest)),
                 (_, true) => format!("{} {is} with {} again", t.names(first), t.names(&rest)),
                 _ if first.len() == 1 => format!("{} meets {}", t.names(first), t.names(&rest)),

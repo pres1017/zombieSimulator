@@ -444,7 +444,9 @@ impl Cards<'_> {
             (a, b) => a == b,
         };
         let here = others.iter().filter(|m| near(m)).count();
-        let what = if g.kind == "family" { "family" } else { "group" };
+        // (a family takes in others, and is then no longer only one)
+        let own = others.iter().all(|&m| h.hh.data[m] == h.hh.data[k]);
+        let what = if g.kind == "family" && own { "family" } else { "group" };
         let leads = match g.leader as usize {
             l if l == k => String::new(),
             l if near(&l) => format!(", led by {}", self.f.person(g.leader)),

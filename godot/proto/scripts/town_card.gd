@@ -231,7 +231,7 @@ func _choices() -> void:
 	_tabs.add_child(_link_to("%s story" % str(story.whose).capitalize(), func() -> void: _turn_to(false), not _details))
 	_tabs.add_child(_link_to("Side by side", func() -> void:
 		page_wanted.emit("family" if story.size > 1 or story.company == 0 else "company"), false))
-	if kind == 1:
+	if kind == 1 and story.get("up", true):
 		_tabs.add_child(_link_to("The crowd", func() -> void: page_wanted.emit("horde"), false))
 	if story.ill:
 		_tabs.add_child(_link_to("Infection", func() -> void: page_wanted.emit("trace"), false))

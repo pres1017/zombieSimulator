@@ -167,7 +167,9 @@ func _make_page() -> void:
 		page.alone = int(c.story.get("size", 1)) < 2
 		page.met = int(c.story.get("company", 0)) > 0
 		page.ill = bool(c.story.get("ill", false))
+		page.up = bool(c.story.get("up", true))
 		page.keep_up(c._tick)
+		find.visible = false
 		page.open(c.kind, c.id, of)
 		arrange())
 	c.spot_wanted.connect(func(at: Vector2) -> void: spot_wanted.emit(at))

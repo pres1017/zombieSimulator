@@ -30,6 +30,8 @@ var person := -1
 var alone := false
 var met := true
 var ill := true
+## The one of the undead it is about is still about.
+var up := true
 
 var _tick := -1
 var _asked := -1
@@ -209,7 +211,7 @@ func _kinds_of() -> void:
 		_kinds.remove_child(c)
 		c.queue_free()
 	var all := [["family", "Family"], ["company", "Company"], ["these", "Compare"], ["trace", "Infection"]]
-	if kind == 1:
+	if kind == 1 and up:
 		all.push_front(["horde", "The crowd"])
 	for k: Array in all:
 		if k[0] != what and (k[0] == "family" and alone or k[0] == "company" and not met or k[0] == "trace" and not ill):
@@ -294,6 +296,7 @@ class LinesView:
 	var _y := PackedFloat32Array()
 	var _homes := PackedFloat32Array()
 	var _marked := -1
+	var _whose := -1
 	var _wide := 0.0
 	var _end := 0.0
 
@@ -301,6 +304,7 @@ class LinesView:
 		_rows = told.rows
 		_lanes = told.lanes
 		_marked = marked
+		_whose = int(told.id)
 		var n := _lanes.size()
 		for l: Dictionary in _lanes:
 			_ids.append(int(l.id))
@@ -395,7 +399,7 @@ class LinesView:
 			return UP
 		for s: Array in r.sides:
 			if s.any(func(q: float) -> bool: return int(q) == p):
-				return WITH if s.any(func(q: float) -> bool: return int(q) == int(page.told.id)) else APART
+				return WITH if s.any(func(q: float) -> bool: return int(q) == _whose) else APART
 		return APART
 
 	func _draw() -> void:
@@ -494,7 +498,7 @@ func _trace() -> void:
 		return
 	var n := int(told.reached)
 	var up := int(told.turned)
-	var far := on.size() < n or not told.whole
+	var far: bool = on.size() < n or not told.whole
 	_note("\nWhere it went%s%s" % [": %s%s people in all" % ["" if told.whole else "at least ", Look.number(n)] if far else "",
 			"" if up == 0 else (", and %s got up again" % ("all" if n > 1 else "it") if up == n else ", and %s got up again" % Look.number(up)) if far else ""])
 	for p: Dictionary in on:
@@ -523,6 +527,9 @@ static func _bare(tie: String) -> String:
 # --- a crowd of the undead -----------------------------------------------------------
 
 func _horde() -> void:
+	if told.each.is_empty():
+		_note("\nIt is with none of the others now.")
+		return
 	var v := HordeView.new()
 	v.custom_minimum_size = Vector2(_scroll.size.x - 8, 0)
 	_body.add_child(v)
