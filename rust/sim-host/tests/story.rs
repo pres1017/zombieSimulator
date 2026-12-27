@@ -787,6 +787,31 @@ fn crowds(v: &View) {
     assert!(ways[0] > 0 && ways[1] > 0, "by a bite and by a scratch: {ways:?}");
 }
 
+/// On an ordinary day nobody loses anybody: they go to work and to school, and come home.
+#[test]
+fn an_ordinary_day_parts_nobody() {
+    let d = Dir::new("ordinary");
+    let set = ["run.seed=6", "run.outbreak=false", "run.start_hour=6"];
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &set);
+    to(&mut h, 200);
+    let n = h.save(None);
+    wait(&h, |h| h.saves().iter().any(|s| s.0 == n && s.1.is_ok()));
+    drop(h);
+    let store = Store::open_read_only(&d.0.join("run")).unwrap();
+    let of =
+        store.history(&store.list().unwrap().into_iter().find_map(|c| c.1.ok().filter(|c| c.tick == 200)).unwrap());
+    let of = of.unwrap();
+    let v = of.at(200);
+    let mut told = 0;
+    for p in (0..v.facts().people() as i64).step_by(7) {
+        for b in story::beats(v, p, false).unwrap() {
+            told += 1;
+            assert!(!matches!(b.kind, "parted" | "loss" | "bitten" | "death" | "fight"), "{p}: {b:?}");
+        }
+    }
+    assert!(told > 500, "{told}");
+}
+
 #[test]
 fn asking_changes_nothing() {
     let d = Dir::new("asking");

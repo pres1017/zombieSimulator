@@ -100,7 +100,7 @@ Asked on a desktop, mean and longest, in milliseconds. Asking happens beside the
 | A crowd | 48, 159 | |
 | Whom to follow | 35 to 160 | |
 
-The longest story in Navarro took 1,980 ms before more of the unpacked history was kept in memory. That memory is now up to 90 MB in Navarro, 45 before. **The phone has not been measured.** While a run plays, the sheet waits at least six times as long as the last answer took before it asks again.
+The longest story in Navarro took 1,980 ms before more of the unpacked history was kept in memory. That memory is now up to 90 MB in Navarro, 45 before. The phone has been measured since, but for how long answers take ([4B](phase-4b.md#what-it-costs)). While a run plays, the sheet waits at least six times as long as the last answer took before it asks again.
 
 ## How it is tested
 

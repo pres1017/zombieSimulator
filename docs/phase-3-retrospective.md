@@ -84,7 +84,7 @@ So the names hold for the whole county too, but Severe fizzles in one run of eig
 
 ## Still wrong, in the order I would take it
 
-**For Phase 4, since players will see it**
+**For Phase 4, since players will see it** (1, 2 and 5 are [done in 4B](phase-4b.md#in-the-picture))
 
 1. **Blows out of reach in a large fight.** Where more than eight stand on each side, 140 of 767 strokes were shown farther than an arm's length away, 49 of them more than 10 m (26 fights, seeds 4 and 5). Such fights are 3 in 200, with one blow in ten. In smaller ones it is one in thirteen. Most likely there is not enough time on the screen for everybody to get from one to the next; then the fight has to be told with fewer blows.
 2. **Shots from far away.** Somebody who covers several hundred meters in the tick in which they shoot is shown firing from where they began (8 of 201 looked at).
@@ -106,7 +106,7 @@ Off the list: fights that begin in a house and go on before its door in the same
 **Not known yet**
 
 - Whether the hitch in fights is gone on the desktop with the RX 9070. It was explained and is gone on a computer without a graphics card (1,147 ms before, 13 to 22 ms now).
-- How warm the phone gets in a long session, and how the last version runs on it. "Measure drawing" in the developer menu takes three minutes and is still wanted from the Pixel.
+- How warm the phone gets in a long session. (How the last version runs on it is known since 27 December: 60 frames a second in all of Navarro, at most 959 MiB, [figures](phase-4b.md#what-it-costs).)
 - How the phone copes with all of Navarro after a week. The engine alone holds more than twice as much memory by then as on the first day.
 
 ## What to keep doing, and what not

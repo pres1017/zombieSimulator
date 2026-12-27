@@ -776,7 +776,9 @@ impl<'a> Teller<'a> {
                 all.push(b.big(true));
                 continue;
             }
-            if (routine && left.is_none()) || mine {
+            // (nor is it a parting when somebody goes about their day before anything is wrong)
+            let usual = routine || !self.v.then(t + 1).standing(p)?.is_some_and(|s| s.aware);
+            if (usual && left.is_none()) || mine {
                 continue;
             }
             let meant = self.v.about(What::Person, p, t - 1)?;
