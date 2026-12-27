@@ -5,6 +5,7 @@
 //! {"do":"lines","of":[7,8,9]}  the days of several people side by side: who was with whom, what parted
 //!                          them and what befell them. Or "of":"family" | "company" with an "id"
 //! {"do":"trace","id":7}    whom the infection came from, one after another, and whom it went on to
+//! {"do":"circle","id":7}   everybody they have to do with, by what they are to them
 //! {"do":"horde","id":12}   the undead that are together with this one: who they were, when they came
 //! {"do":"discover"}        a few people worth following; with "town" those who live in one
 //! {"do":"anyone","n":5}    a household by lot: someone of it who is alive and in the county
@@ -32,6 +33,9 @@ use sim_core::save::SaveError;
 use crate::proto::folk::{Folk, PALETTE};
 use crate::runs::clock;
 use crate::tell::sentence;
+
+mod circle;
+pub use circle::circle;
 
 type Result<T> = std::result::Result<T, SaveError>;
 
@@ -254,6 +258,11 @@ impl<'a> Teller<'a> {
     fn new(v: View<'a>, p: i64, dev: bool) -> Teller<'a> {
         let f = v.facts();
         Teller { f, v, p, kin: f.close_to(p), dev, named: false, mates: vec![], lanes: vec![] }
+    }
+
+    /// To speak of people with no run at hand but who they are.
+    fn silent(v: View<'a>, p: i64) -> Teller<'a> {
+        Teller { named: true, ..Teller::new(v, p, false) }
     }
 
     fn male(&self, q: i64) -> bool {
@@ -1211,7 +1220,7 @@ impl<'a> Teller<'a> {
                     self.at(&e).map_or(String::new(), |a| format!(" {}", self.place(a)))
                 );
                 let mut b = Beat::new(e.t, "loss", upper(head)).because(facts).on(rests);
-                b.why.push(format!("{} is there", upper(self.who(p).into())));
+                b.why.push(format!("{} is there", upper(self.who(p))));
                 b.at = self.at(&e);
                 b.trace = self.source(q)?.and_then(|e| deed(&e, "zp")).filter(|&z| z >= 0).map(|_| q);
                 all.push(b.big(true));
@@ -1238,7 +1247,7 @@ impl<'a> Teller<'a> {
                     let mut why =
                         vec![format!("{} died at {}{place}", upper(self.she(q).into()), hour(self.f, e.t, t))];
                     why.extend(facts);
-                    let late = format!("{} hears of it {} later", upper(self.who(p).into()), lasting(self.f, t - e.t));
+                    let late = format!("{} hears of it {} later", upper(self.who(p)), lasting(self.f, t - e.t));
                     let mut b = Beat::new(t, "news", upper(head)).because(why);
                     b.know = late;
                     b
@@ -1248,7 +1257,7 @@ impl<'a> Teller<'a> {
                     let mut b = Beat::new(e.t, "loss", head).because(facts);
                     if let Some(l) = heard {
                         rests.push(Rest::News(p, l.t.into(), q));
-                        b.why.push(format!("{} is there", upper(self.who(p).into())));
+                        b.why.push(format!("{} is there", upper(self.who(p))));
                     } else if died.is_none() {
                         b.know = upper(format!("{} does not know", self.who(p)));
                     }
@@ -1820,7 +1829,39 @@ pub fn looks(f: &Facts, q: i64) -> Value {
     json!([l.body, c(l.skin), c(l.hair), c(l.top), f.age[k], q])
 }
 
-/// Whom one can go on with when the one followed is dead or has left: what they became, then those
+/// Of somebody who got up again and is still about: as which of the undead, since when, and as what kind
+/// of them, if not as one of the many.
+struct Risen {
+    z: i64,
+    up: i64,
+    variant: Option<&'static str>,
+}
+
+fn risen(v: &View, q: i64) -> Result<Option<Risen>> {
+    let Some((z, up)) = v.undead_of(q)? else { return Ok(None) };
+    if v.undead_end(z)?.is_some() {
+        return Ok(None);
+    }
+    let own = v.about(What::Undead, z, up)?;
+    Ok(Some(Risen { z, up, variant: own.iter().find(|e| e.kind == "special").and_then(variant) }))
+}
+
+/// "howler", of the line that says what somebody got up as.
+fn variant(e: &Event) -> Option<&'static str> {
+    ["brute", "howler", "lurker", "runner"].into_iter().find(|k| e.says["kind"] == *k)
+}
+
+/// What that means, for whoever has not met one.
+fn known_for(variant: &str) -> &'static str {
+    match variant {
+        "brute" => "a brute: huge, breaks down barricades, and takes guns to put down",
+        "howler" => "a howler: its scream draws the undead from a kilometer around",
+        "lurker" => "a lurker: silent, and seen too late",
+        _ => "a runner: fast, until its legs give out",
+    }
+}
+
+/// Whom one can go on with when the one followed is dead or has left: those
 /// closest to them who are alive and here.
 fn go_on(t: &Teller) -> Result<Vec<Value>> {
     let p = t.p;
@@ -1828,11 +1869,6 @@ fn go_on(t: &Teller) -> Result<Vec<Value>> {
     let mut out = vec![];
     if here {
         return Ok(out);
-    }
-    if let Some((z, _)) = t.v.undead_of(p)? {
-        if t.v.undead_end(z)?.is_none() {
-            out.push(json!({"kind": 1, "id": z, "text": format!("What {} became", t.she(p))}));
-        }
     }
     let near = t.kin.iter().map(|k| k.0).chain(t.mates.iter().copied()).filter(|&q| v_alive(&t.v, q));
     // (someone who can go somewhere before a small child)
@@ -1846,28 +1882,44 @@ fn go_on(t: &Teller) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-/// The people of a story: the household, or for who lives alone the family elsewhere.
+/// The people of a story: the household, or for who lives alone the family elsewhere, and then those
+/// they fell in with. Each with who they are to them.
 fn people(t: &Teller) -> Result<Vec<Value>> {
     let home = &t.f.members[t.f.hh[t.p as usize] as usize];
     let near = home.iter().copied().filter(|&m| m != t.p);
     let far = t.kin.iter().map(|k| k.0).filter(|m| !home.contains(m));
+    let own = t.v.about(What::Person, t.p, 0)?;
     let mut out = vec![];
     let some: Vec<i64> = std::iter::once(t.p).chain(near).chain(far).take(10).collect();
     // (who has few of their own is seen with those they fell in with)
-    let few = 6usize.saturating_sub(some.len());
+    let few = 6usize.saturating_sub(some.len()).max(2);
     for q in some.iter().copied().chain(t.mates.iter().copied().take(few)) {
         let Some(s) = t.v.standing(q)? else { continue };
         let (how, note) = fares(t, q, &s, s.knows_bitten)?;
         let unknown = how == "dead" && q != t.p && !t.v.news_of(q)?.iter().any(|l| i64::from(l.who) == t.p);
-        let up = how == "dead" && matches!(t.v.undead_of(q)?, Some((z, _)) if t.v.undead_end(z)?.is_none());
-        let how = if up { "turned" } else { how };
-        let tie = t.tie(t.p, q).map_or(String::new(), |x| x.split_once(' ').map_or(String::new(), |y| y.1.into()));
-        out.push(json!({"id": q, "looks": looks(t.f, q), "name": t.f.person(q), "first": t.f.person(q).split(' ').next(), "tie": tie,
-                        "age": t.f.age[q as usize], "how": how, "note": note, "home": home.contains(&q),
-                        "mate": t.mates.contains(&q),
-                        "unknown": unknown, "at": spot(t.f, s.place), "where": t.place(s.place)}));
+        let up = risen(&t.v, q)?;
+        let (how, note) = match &up {
+            Some(r) => ("turned", r.variant.unwrap_or("undead").to_string()),
+            None => (how, note),
+        };
+        out.push(
+            json!({"id": q, "looks": looks(t.f, q), "name": t.f.person(q), "first": t.f.person(q).split(' ').next(),
+                        "tie": t.is_to(q, &own)?, "age": t.f.age[q as usize], "how": how, "note": note,
+                        "variant": up.and_then(|r| r.variant), "home": home.contains(&q), "mate": t.mates.contains(&q),
+                        "unknown": unknown, "at": spot(t.f, s.place), "where": t.place(s.place)}),
+        );
     }
     Ok(out)
+}
+
+/// What became of the body of the one it tells of, if it got up and is still about.
+fn body(t: &Teller) -> Result<Value> {
+    let Some(r) = risen(&t.v, t.p)? else { return Ok(Value::Null) };
+    let place = t.v.then(r.up + 1).path_of_undead(r.z, r.up)?.first().map(|s| plain(&t.place(s.place)));
+    Ok(json!({"z": r.z, "variant": r.variant, "known_for": r.variant.map(known_for),
+              "head": format!("{} is one of the undead now", upper(t.she(t.p).into())),
+              "text": format!("{} body got back up{} at {}", upper(t.hers(t.p).into()),
+                  place.map_or(String::new(), |p| format!(" {p},")), hour(t.f, r.up, t.v.tick()))}))
 }
 
 /// The answer to `{"do":"story"}`.
@@ -1887,7 +1939,7 @@ pub fn story(v: View, p: i64, dev: bool) -> Result<Value> {
         "people": people(&t)?, "beats": all.iter().map(|b| b.to_json(f)).collect::<Vec<_>>(), "more": more,
         "whose": t.hers(p), "tick": v.tick(), "family": family_name(f, f.hh[k]), "size": f.members[f.hh[k] as usize].len(),
         "home": f.home[k], "went": go_on(&t)?, "ill": infected(&t)?, "company": t.mates.len(),
-        "undead": undead, "up": up, "male": f.male[k], "looks": looks(f, p),
+        "undead": undead, "up": up, "body": body(&t)?, "male": f.male[k], "looks": looks(f, p),
     }))
 }
 
@@ -2269,17 +2321,20 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
         "company" => format!("{} and company", f.person(at)),
         _ => plain(&t.names(&who)),
     };
-    let one = teller(at);
+    let one = Teller { kin: f.close_to(at), ..teller(at) };
+    let own = v.about(What::Person, at, 0)?;
     let mut lanes = vec![];
     for &m in &who {
         let Some(s) = v.standing(m)? else { continue };
         let (how, note) = fares(&one, m, &s, s.knows_bitten)?;
-        let up = how == "dead" && matches!(v.undead_of(m)?, Some((z, _)) if v.undead_end(z)?.is_none());
-        let how = if up { "turned" } else { how };
+        let up = risen(&v, m)?;
+        let (how, note) = match &up {
+            Some(r) => ("turned", r.variant.unwrap_or("undead").to_string()),
+            None => (how, note),
+        };
         let first = plain(&t.name(m));
         lanes.push(json!({"id": m, "looks": looks(f, m), "name": f.person(m), "first": first, "age": f.age[m as usize],
-                          "tie": one.tie(at, m).map_or(String::new(), |x| x.split_once(' ').map_or(String::new(), |y| y.1.into())),
-                          "how": how, "note": note}));
+                          "tie": one.is_to(m, &own)?, "how": how, "note": note, "variant": up.and_then(|r| r.variant)}));
     }
     Ok(json!({"kind": "lines", "what": what, "id": at, "title": title,
               "sub": if family { f.building(f.home[at as usize].into()) } else { String::new() },
@@ -2550,14 +2605,32 @@ pub fn horde(v: View, z: i64) -> Result<Value> {
         each.push(InCrowd { z: q, was: p, up, since, by });
     }
     each.sort_by_key(|x| (x.up, x.z));
-    let one = |x: &InCrowd| {
+    // what each got up as, and what they had in common before
+    let kinds: BTreeMap<i64, &'static str> =
+        v.since(0, |k| k == "special")?.iter().filter_map(|e| Some((deed(e, "z")?, variant(e)?))).collect();
+    let rose = |x: &InCrowd| v.then(x.up + 1).path_of_undead(x.z, x.up).ok().and_then(|s| s.first().map(|s| s.place));
+    let rose: Vec<Option<Place>> = each.iter().map(rose).collect();
+    let of: Vec<(Option<i64>, Option<i64>)> = each
+        .iter()
+        .zip(&rose)
+        .map(|(x, r)| (x.was, r.and_then(|r| if let Place::Building(b) = r { Some(b) } else { None })))
+        .collect();
+    let bonds: Vec<Value> = circle::bonds(v, &of)
+        .into_iter()
+        .map(|(head, kind, who)| {
+            let who: Vec<Value> = who.into_iter().map(|(k, was)| json!({"at": k, "is": was})).collect();
+            json!({"head": head, "kind": kind, "who": who})
+        })
+        .collect();
+    let one = |(x, place): (&InCrowd, &Option<Place>)| {
         let InCrowd { z: q, was: p, up, since, by } = *x;
         let [bit, scratched] = p.and_then(|p| gave.get(&p).copied()).unwrap_or_default();
-        let place = v.then(up + 1).path_of_undead(q, up).ok().and_then(|s| s.first().map(|s| plain(&t.place(s.place))));
+        let place = place.map(|p| plain(&t.place(p)));
         json!({"z": q, "id": p, "looks": p.map(|p| looks(f, p)), "name": p.map_or("One of the undead".into(), |p| f.person(p)),
                "age": p.map(|p| f.age[p as usize]), "up": up, "up_clock": clock(f, up), "since": since,
                "since_clock": clock(f, since), "by": by.map(|b| b.0), "by_scratch": by.is_some_and(|b| b.1),
-               "bit": bit, "scratched": scratched, "tie": p.zip(by).and_then(|(p, b)| t.tie(b.0, p)), "rose": place})
+               "bit": bit, "scratched": scratched, "tie": p.zip(by).and_then(|(p, b)| t.tie(b.0, p)), "rose": place, "variant": kinds.get(&q),
+               "known_for": kinds.get(&q).map(|k| known_for(k))})
     };
     let first = each.first().map(|x| x.up);
     // how it grew: how many were with it, whenever that changed
@@ -2572,7 +2645,7 @@ pub fn horde(v: View, z: i64) -> Result<Value> {
         .collect();
     let place = v.path_of_undead(z, 0)?.last().map(|s| plain(&t.place(s.place)));
     Ok(json!({"kind": "horde", "id": z, "n": all.len(), "where": place, "since": first.map(|x| clock(f, x)),
-              "each": each.iter().map(one).collect::<Vec<_>>(), "grew": grew, "tick": v.tick(), "clock": clock(f, v.tick())}))
+              "each": each.iter().zip(&rose).map(one).collect::<Vec<_>>(), "bonds": bonds, "grew": grew, "tick": v.tick(), "clock": clock(f, v.tick())}))
 }
 
 // ---------------------------------------------------------------- the infection

@@ -7,7 +7,7 @@ extends Card
 ## It is told as of the moment that is seen: the story is asked for by its tick, so nothing in it is
 ## ahead of the picture.
 
-## The page of lines is wanted, of this kind ("family", "company", "trace", "horde").
+## A page is wanted, of this kind ("family", "circle", "trace", "horde").
 signal page_wanted(what: String)
 ## A place out of the story.
 signal spot_wanted(at: Vector2)
@@ -31,11 +31,15 @@ var _story_from := 0
 var _due := 0
 var _written_as := ""
 var _chosen_from := ""
+var _faces_of := ""
 var _grip := Control.new()
 var _strip := ScrollContainer.new()
 var _faces := HBoxContainer.new()
 var _went := VBoxContainer.new()
-var _tabs := HBoxContainer.new()
+var _tabs := HFlowContainer.new()
+## Of somebody who got up: before and after, and the way to what they are now.
+var _body := PanelContainer.new()
+var faces: Array[Face] = []
 var _pull := 0.0
 var _all: VBoxContainer
 
@@ -58,13 +62,15 @@ func _ready() -> void:
 	_grip.gui_input.connect(_pulled)
 	_strip.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_strip.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	_strip.custom_minimum_size.y = Face.SIDE + 37
-	_faces.add_theme_constant_override("separation", 2)
+	_strip.custom_minimum_size.y = Face.HIGH + 20
+	_faces.add_theme_constant_override("separation", 12)
+	_body.add_theme_stylebox_override("panel", Look.box(Color(0.30, 0.13, 0.11, 0.55), 8, 6))
 	_strip.add_child(_faces)
 	_went.add_theme_constant_override("separation", 4)
-	_tabs.add_theme_constant_override("separation", 14)
-	for k in 3:
-		var part: Control = [_went, _strip, _tabs][k]
+	_tabs.add_theme_constant_override("h_separation", 14)
+	_tabs.add_theme_constant_override("v_separation", 0)
+	for k in 4:
+		var part: Control = [_body, _went, _strip, _tabs][k]
 		_all.add_child(part)
 		_all.move_child(part, 2 + k)
 	_text.add_theme_constant_override("line_separation", 1)
@@ -80,7 +86,7 @@ func _pulled(e: InputEvent) -> void:
 			pull(1 - pulled if kind <= 1 else pulled)
 		elif _pull < -24.0:
 			if pulled == 1 and kind <= 1:
-				page_wanted.emit("family" if kind == 0 else "horde")
+				page_wanted.emit("horde" if kind == 1 else "family" if story.get("size", 1) > 1 else "circle")
 			pull(1)
 		elif _pull > 24.0:
 			if pulled == 0 or kind > 1:
@@ -103,6 +109,7 @@ func _lay() -> void:
 	_grip.visible = not wide
 	_strip.visible = person and not story.is_empty() and story.people.size() > 1
 	_went.visible = person and _went.get_child_count() > 0
+	_body.visible = person and story.get("body") != null
 	_tabs.visible = person and open_ and not story.is_empty()
 	_text.visible = open_
 	grew.emit()
@@ -184,7 +191,7 @@ func set_following(on: bool) -> void:
 
 func _tell(told: Dictionary) -> void:
 	story = told
-	_title.text = told.title if kind == 0 else "What had been " + told.title
+	_title.text = told.title if kind == 0 else told.title + ", undead"
 	_sub.text = "%s. %s" % [told.sub, told.state] if told.sub != "" else str(told.state)
 	_follow.visible = true
 	_people()
@@ -199,32 +206,100 @@ func _tell(told: Dictionary) -> void:
 	_lay()
 
 
+## The faces, under who they are: the family, and those who went through it with them.
 func _people() -> void:
 	var of: Array = story.people
-	while _faces.get_child_count() > of.size():
-		var last := _faces.get_child(-1)
-		_faces.remove_child(last)
-		last.queue_free()
-	for k in of.size():
-		var p: Dictionary = of[k]
-		if k >= _faces.get_child_count():
-			_faces.add_child(Face.make(p, func(f: Face) -> void:
-				if f.chosen:
-					wanted.emit(kind, id)
-				else:
-					wanted.emit(0, int(f.who.id))))
-		var f: Face = _faces.get_child(k)
-		f.chosen = k == 0
-		f.show_who(p)
+	var parts := [of.filter(func(p: Dictionary) -> bool: return not p.mate), of.filter(func(p: Dictionary) -> bool: return p.mate)]
+	var now := str(parts.map(func(all: Array) -> Array: return all.map(func(p: Dictionary) -> int: return int(p.id))))
+	if now != _faces_of:
+		_faces_of = now
+		faces.clear()
+		for c in _faces.get_children():
+			_faces.remove_child(c)
+			c.queue_free()
+		for all: Array in parts:
+			if not all.is_empty():
+				_faces.add_child(_part(all))
+	for k in 2:
+		if not parts[k].is_empty():
+			var head: Label = _faces.get_child(mini(k, _faces.get_child_count() - 1)).get_child(0)
+			head.text = _family(parts[0]) if k == 0 else "Went through it together"
+	var all: Array = parts[0] + parts[1]
+	for k in all.size():
+		faces[k].chosen = k == 0
+		faces[k].show_who(all[k])
 
 
-## Whom to go on with after a death, and the pages there are.
+func _part(all: Array) -> Control:
+	var part := VBoxContainer.new()
+	part.add_theme_constant_override("separation", 2)
+	part.add_child(Look.label("", 14, Look.FAINT))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 0)
+	part.add_child(row)
+	for p: Dictionary in all:
+		var f := Face.make(p, func(f: Face) -> void:
+			if f.chosen:
+				wanted.emit(kind, id)
+			else:
+				wanted.emit(0, int(f.who.id)))
+		row.add_child(f)
+		faces.append(f)
+	return part
+
+
+static func _family(all: Array) -> String:
+	if all.size() < 2:
+		return ""
+	var living := all.filter(func(p: Dictionary) -> bool: return p.how not in ["dead", "turned"]).size()
+	return "Family, " + ("all alive" if living == all.size() else "none alive" if living == 0 else "%d of %d alive" % [living, all.size()])
+
+
+## What became of whoever died and got up, in pictures and in words.
+func _risen() -> void:
+	for c in _body.get_children():
+		_body.remove_child(c)
+		c.queue_free()
+	if story.get("body") == null:
+		return
+	var b: Dictionary = story.body
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	_body.add_child(row)
+	var pics := Control.new()
+	pics.custom_minimum_size = Vector2(Face.SIDE * 2 + 20, Face.SIDE)
+	pics.size_flags_vertical = SIZE_SHRINK_CENTER
+	var looks: Array = story.looks
+	pics.draw.connect(func() -> void:
+		Face.paint(pics, Rect2(0, 0, Face.SIDE, Face.SIDE), looks)
+		Face.paint(pics, Rect2(Face.SIDE + 20, 0, Face.SIDE, Face.SIDE), looks, "turned", b.variant)
+		var at := Vector2(Face.SIDE + 10, Face.SIDE / 2)
+		pics.draw_colored_polygon(PackedVector2Array([at + Vector2(-4, -6), at + Vector2(5, 0), at + Vector2(-4, 6)]), Look.UNDEAD))
+	row.add_child(pics)
+	var says := VBoxContainer.new()
+	says.size_flags_horizontal = SIZE_EXPAND_FILL
+	says.add_theme_constant_override("separation", -2)
+	row.add_child(says)
+	var head := Look.label(b.head, 17)
+	head.add_theme_font_override("font", load(TownHud.BOLD))
+	var text: String = b.text + ("" if b.known_for == null else ", as " + b.known_for)
+	for l: Label in [head, Look.label(text, 15, Look.FAINT)]:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		says.add_child(l)
+	if kind == 0:
+		var go := Look.button("Follow", func() -> void: wanted.emit(1, int(b.z)))
+		go.size_flags_vertical = SIZE_SHRINK_CENTER
+		row.add_child(go)
+
+
+## What became of them, whom to go on with after a death, and the pages there are.
 func _choices() -> void:
 	# (made anew only when they are others: a finger may be on one)
-	var now := str([kind, story.id, story.went, story.whose, story.size > 1, story.company == 0, story.ill, story.get("up", true), _details])
+	var now := str([kind, story.id, story.went, story.whose, story.size > 1, story.ill, story.body, _details])
 	if now == _chosen_from:
 		return
 	_chosen_from = now
+	_risen()
 	for c in _went.get_children() + _tabs.get_children():
 		c.get_parent().remove_child(c)
 		c.queue_free()
@@ -236,10 +311,12 @@ func _choices() -> void:
 			row.add_child(_link_to(w.text, func() -> void: wanted.emit(int(w.kind), int(w.id)), false))
 		_went.add_child(row)
 	_tabs.add_child(_link_to("%s story" % str(story.whose).capitalize(), func() -> void: _turn_to(false), not _details))
-	_tabs.add_child(_link_to("Side by side", func() -> void:
-		page_wanted.emit("family" if story.size > 1 or story.company == 0 else "company"), false))
-	if kind == 1 and story.get("up", true):
-		_tabs.add_child(_link_to("The crowd", func() -> void: page_wanted.emit("horde"), false))
+	if story.size > 1:
+		_tabs.add_child(_link_to("Family", func() -> void:
+			page_wanted.emit("family"), false))
+	_tabs.add_child(_link_to("Everyone", func() -> void: page_wanted.emit("circle"), false))
+	if story.body != null:
+		_tabs.add_child(_link_to("As one of the undead", func() -> void: page_wanted.emit("horde"), false))
 	if story.ill:
 		_tabs.add_child(_link_to("Infection", func() -> void: page_wanted.emit("trace"), false))
 	_tabs.add_child(_link_to("Details", func() -> void: _turn_to(true), _details))

@@ -146,6 +146,7 @@ func make_hud() -> Hud:
 	h.turned.connect(func() -> void: (rig as TownRig).turn())
 	h.slower_pressed.connect(func() -> void: set_speed(maxi(speed - 1, 0)))
 	h.watch_pressed.connect(watch)
+	h.watch_over.connect(stop_watching)
 	director.cast.connect(h.show_cast)
 	director.said.connect(h.caption)
 	director.dark.connect(h.darken)
@@ -178,8 +179,8 @@ func watch() -> void:
 
 
 func watch_from(p: int) -> void:
-	while hud.back():
-		pass
+	for k in 4: # (a page, a list over it, the sheet)
+		hud.back()
 	hud.card.close_card()
 	(hud as TownHud).watching(true)
 	director.start(p)

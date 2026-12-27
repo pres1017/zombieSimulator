@@ -99,7 +99,7 @@ impl Asker {
         }
         let mut v = self.past.as_ref().expect("just opened").now();
         // (what is seen may still be on the way to the newest tick: a story is told as of then)
-        let told = ["story", "watch", "lines", "trace", "horde", "discover", "find"]
+        let told = ["story", "watch", "lines", "circle", "trace", "horde", "discover", "find"]
             .contains(&q["do"].as_str().unwrap_or_default());
         if let Some(t) = q["tick"].as_f64().filter(|_| told) {
             v = v.then(t as i64);
@@ -150,6 +150,7 @@ impl Asker {
                 let from = q["from"].as_f64().map_or(v.tick(), |t| t as i64);
                 story::watch(v, id(f.people())? as i64, from, self.dev).map_err(bad)
             }
+            "circle" => story::circle(v, id(f.people())? as i64, self.dev).map_err(bad),
             "horde" => story::horde(v, id(run.sim().Z.n as usize)? as i64).map_err(bad),
             "lines" => {
                 let of = match (&q["of"], q["of"].as_str()) {
@@ -608,7 +609,7 @@ impl Cards<'_> {
                                "age": f.age[was as usize]}));
         }
         let (events, more) = self.told(own, &|_| false);
-        let title = if was >= 0 { format!("What had been {}", f.person(was)) } else { "One of the undead".into() };
+        let title = if was >= 0 { format!("{}, undead", f.person(was)) } else { "One of the undead".into() };
         Ok(json!({"kind": "undead", "id": k, "title": title, "sub": "", "lines": lines, "people": people,
                   "events": events, "more": more, "alive": up}))
     }

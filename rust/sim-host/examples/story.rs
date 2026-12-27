@@ -1,4 +1,4 @@
-//! Tells the story of someone in a kept run: `story DIR ID [TICK] [story|family|company|these|trace|horde|watch [FROM]] [ID..]`.
+//! Tells the story of someone in a kept run: `story DIR ID [TICK] [story|family|company|these|circle|trace|horde|bonds|watch [FROM]] [ID..]`.
 
 use sim_core::save::Store;
 use sim_host::story;
@@ -72,6 +72,28 @@ fn main() {
                 }
             }
             println!("{:.1} ms at the longest, {:.1} ms in the mean", most, all / (v.tick() - from).max(1) as f64);
+        }
+        Some("circle") => {
+            let c = story::circle(v, id, false).unwrap();
+            println!("{} | {} | {} | {}", c["title"], c["sub"], c["state"], c["clock"]);
+            for g in c["groups"].as_array().unwrap() {
+                println!("== {} | {} | {} more", g["head"], g["note"], g["more"]);
+                for r in g["rows"].as_array().unwrap() {
+                    let of = [&r["name"], &r["age"], &r["is"], &r["how"], &r["variant"], &r["status"], &r["unknown"]];
+                    println!("   {}", of.map(|x| x.as_str().map_or(x.to_string(), Into::into)).join(" | "));
+                }
+            }
+        }
+        Some("bonds") => {
+            let h = story::horde(v, id).unwrap();
+            println!("{} undead, {}", h["n"], h["where"]);
+            for b in h["bonds"].as_array().unwrap() {
+                println!("== {} [{}]", b["head"], b["kind"]);
+                for w in b["who"].as_array().unwrap() {
+                    let x = &h["each"][w["at"].as_u64().unwrap() as usize];
+                    println!("   {} | {} | {} | {}", x["name"], x["age"], w["is"], x["variant"]);
+                }
+            }
         }
         Some("horde") => println!("{}", story::horde(v, id).unwrap()),
         Some("trace") => println!("{:#}", story::trace(v, id, false).unwrap()),

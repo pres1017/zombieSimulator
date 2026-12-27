@@ -3,15 +3,18 @@ extends "res://scripts/tools/check.gd"
 ## res://proto/town.tscn -- --check. What differs is where things are to be touched.
 
 
-## --check=stories: only what is told of people, for work on it.
+## --check=stories, --check=watch: only what is told of people, or the camera that finds its own way.
 func run() -> void:
-	if Main.arg("check") != "stories":
+	if Main.arg("check") not in ["stories", "watch"]:
 		await super()
 		return
 	await frames(3)
 	await begin("small", "hard_won", 3)
 	await play_to(TICKS)
-	await _stories()
+	if Main.arg("check") == "stories":
+		await _stories()
+	else:
+		await _watched()
 	print("CHECK ", "all hold" if _bad == 0 else "%d FAILED" % _bad)
 	main.quit(mini(_bad, 1))
 
@@ -59,6 +62,7 @@ func _by_touch() -> void:
 	hold("and open nothing", not main.hud.card.visible)
 	await _followed()
 	await _stories()
+	await _watched()
 	await _indoors()
 	await _looks()
 	await _mid_stride()
@@ -122,6 +126,68 @@ func _followed() -> void:
 	await until(func() -> bool: return main.status.get("phase") == "paused")
 
 
+## The camera that finds its own way: it says nothing early, takes the controls off the picture, and is the
+## player's again at the first touch.
+func _watched() -> void:
+	var before := get_window().size
+	get_window().size = Vector2i(430, 932)
+	await frames(5)
+	var m := main as TownMain
+	var hud := main.hud as TownHud
+	var rig := main.rig as TownRig
+	var d := m.director
+	var mid := get_viewport().get_visible_rect().size / 2
+	var early := [0]
+	var spy := func(number: int, json: String) -> void:
+		var a: Variant = JSON.parse_string(json)
+		if a is Dictionary and a.get("kind") == "watch":
+			early[0] += int(a.beats.any(func(b: Dictionary) -> bool: return int(b.tick) >= main.seen_tick() + 1))
+	main.answered.connect(spy)
+	hud.watch_pressed.emit()
+	hold("asked to, the camera finds a story", d.on and await until(func() -> bool: return d.people.size() > 0 and d.who >= 0, 30.0), d.lead)
+	hold("and the controls leave the picture", not hud._pill.visible and not hud._left.visible and not hud._watch.visible and hud._cast.visible)
+	await until(func() -> bool: return d._since > 0.5 and d._fade == 0.0, 20.0)
+	var at := m._where(0, d.who)
+	hold("somebody of it is in the picture", at.is_finite() and rig.on_screen(at).length() < 60.0, rig.on_screen(at) if at.is_finite() else at)
+	hold("with their faces, and who it is", hud._cast.get_child_count() == d.people.size() and d.people.any(func(p: Dictionary) -> bool: return int(p.id) == d.who))
+	await until(func() -> bool: return d.log.any(func(l: Array) -> bool: return str(l[1]) == "says"), 20.0)
+	hold("and it says so", hud._says[0].text != "" and "<" not in hud._says[0].text + hud._says[1].text, hud._says[0].text)
+	# (quicker than it would by itself, to see more of it)
+	d.own_pace = true
+	main.set_speed(4)
+	var from := main.sim.tick()
+	await get_tree().create_timer(12.0).timeout
+	hold("time goes on meanwhile", main.playing and main.sim.tick() > from + 20, main.sim.tick() - from)
+	hold("it has heard nothing early", early[0] == 0, early[0])
+	var shots := d.log.filter(func(l: Array) -> bool: return str(l[1]) != "says")
+	hold("and does not flit about", shots.size() <= 3, shots)
+	# one touch
+	main.set_speed(1)
+	await until(func() -> bool: return d._then.is_null(), 5.0)
+	var was := rig.position
+	_finger(0, mid, true)
+	hold("one touch gives the camera back at once", not d.on and not rig.follow.is_valid() and hud._pill.visible and not hud._cast.visible)
+	hold("where it was", rig.position.distance_to(was) < 3.0, rig.position.distance_to(was))
+	_slide(0, mid, mid + Vector2(120, 0))
+	_finger(0, mid + Vector2(120, 0), false)
+	await frames(3)
+	hold("and the same finger moves it", rig.position.distance_to(was) > 1.0 and not rig.follow.is_valid(), rig.position.distance_to(was))
+	hold("whom it was with is on the sheet", hud.card.kind == 0 and hud.card.id == d.who, hud.card.id)
+	var with := hud.card.id
+	hud.watch_pressed.emit()
+	hold("from the sheet it stays with them", d.on and d.lead == with, [with, d.lead])
+	await until(func() -> bool: return d._then.is_null() and d.who >= 0, 10.0)
+	main.notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+	hold("the way back ends it too", not d.on and not main.menu.visible)
+	main.set_playing(false)
+	main.answered.disconnect(spy)
+	hud.back()
+	hud.card.close_card()
+	await until(func() -> bool: return main.status.get("phase") == "paused")
+	get_window().size = before
+	await frames(5)
+
+
 ## The sheet of somebody one follows grows from how things stand to their story and to the page of
 ## lines, tells nothing ahead of the clock, and whom to follow is offered by what has happened to them.
 func _stories() -> void:
@@ -143,7 +209,7 @@ func _stories() -> void:
 	await frames(3)
 	var small := card.size.y
 	hold("the sheet is small at first, with the faces of their household", small < 450.0 and not card._text.visible
-			and card._faces.get_child_count() == card.story.people.size(), small)
+			and card.faces.size() == card.story.people.size(), small)
 	card.pull(1)
 	await frames(3)
 	hold("pulled up it has their story", card.size.y > small + 150.0 and card._text.visible and card.story.beats.size() > 0
@@ -172,16 +238,16 @@ func _stories() -> void:
 		await until(func() -> bool: return card.kind == 1 and card.id == z and not card.story.is_empty(), 30.0)
 		if not card.story.get("up", false):
 			continue # (put down by now)
-		hold("one of the undead is told of by who they were", card._title.text.begins_with("What had been "), card._title.text)
+		hold("one of the undead is told of by who they were", card._title.text.ends_with(", undead") and card._body.visible, card._title.text)
 		var was := int(card.story.id)
 		if was == z:
 			continue # (their numbers are to differ, or nothing would show a mix-up)
-		for of: String in ["trace", "horde"]:
+		for of: String in ["trace", "horde", "grew", "circle"]:
 			card.page_wanted.emit(of)
-			await until(func() -> bool: return hud.page.told.has("back" if of == "trace" else "n"), 30.0)
+			await until(func() -> bool: return hud.page.told.has({"trace": "back", "circle": "groups"}.get(of, "n")), 30.0)
 			await frames(3)
 			hold("its page opens: " + of, hud.page.visible and hud.page._body.get_child_count() > 0, hud.page._title.text)
-			hold("and is of the same one", int(hud.page.told.id) == (was if of == "trace" else z), [hud.page.told.id, was, z])
+			hold("and is of the same one", int(hud.page.told.id) == (was if of in ["trace", "circle"] else z), [hud.page.told.id, was, z])
 		for of: String in ["these", "family"]:
 			hud.page.open(1, z, of)
 			await until(func() -> bool: return hud.page.told.has("lanes"), 30.0)
@@ -264,7 +330,7 @@ func _carriers(hud: TownHud, card: TownCard) -> void:
 			"by": null, "by_scratch": false, "bit": 1, "scratched": 1, "tie": null, "rose": null}
 	var two := one.merged({"z": 2, "id": 2, "name": "Bo", "by": 1, "by_scratch": true, "bit": 0, "scratched": 0}, true)
 	var three := two.merged({"z": 3, "id": 3, "name": "Cy", "by_scratch": false, "tie": "her son"}, true)
-	hud.page.what = "horde"
+	hud.page.what = "grew"
 	hud.page.told = {"kind": "horde", "id": 1, "n": 3, "where": "", "since": "Day 1", "each": [one, two, three], "grew": [[5, "Day 1", 3]], "tick": 9, "clock": "Day 1"}
 	hud.page._show()
 	var said := _page_says(hud.page)

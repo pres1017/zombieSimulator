@@ -19,6 +19,7 @@ signal smaller_wanted(on: bool)
 
 ## The camera is to find its own way, and somebody of those it keeps to is touched.
 signal watch_pressed
+signal watch_over
 signal cast_pressed(person: int)
 
 ## A place out of somebody's story.
@@ -237,7 +238,7 @@ func show_cast(people: Array, who: int) -> void:
 		var mine := int(p.id) == who
 		b.draw.connect(func() -> void:
 			var at := Rect2(2, 4, 34, 34)
-			Face.paint(b, at, p.looks, p.how)
+			Face.paint(b, at, p.looks, p.how, p.get("variant"))
 			if mine:
 				b.draw_rect(at.grow(1.5), Color(Look.LINK), false, 2.0)
 			elif p.how == "bitten":
@@ -265,9 +266,10 @@ func _make_page() -> void:
 	c.page_wanted.connect(func(of: String) -> void:
 		page.person = int(c.story.get("id", -1))
 		page.alone = int(c.story.get("size", 1)) < 2
-		page.met = int(c.story.get("company", 0)) > 0
 		page.ill = bool(c.story.get("ill", false))
-		page.up = bool(c.story.get("up", true))
+		var body: Variant = c.story.get("body")
+		page.undead = c.id if c.kind == 1 else int(body.z) if body != null else -1
+		page.up = body != null
 		page.keep_up(c._tick)
 		find.visible = false
 		page.open(c.kind, c.id, of)
@@ -434,6 +436,9 @@ func show_floors(floor_: int, floors: int) -> void:
 
 
 func back() -> bool:
+	if _alone:
+		watch_over.emit()
+		return true
 	if page.visible:
 		if find.visible:
 			find.visible = false
