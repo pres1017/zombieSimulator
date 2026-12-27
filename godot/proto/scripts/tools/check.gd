@@ -216,8 +216,72 @@ func _stories() -> void:
 		await until(func() -> bool: return hud._found.get_child_count() == 1, 30.0)
 		hold("and is found by name", hud._found.get_child_count() >= 1, card.story.title)
 	hud.back()
+	await _in_a_step(card, up.max() if not up.is_empty() else 0)
+	hud.back()
 	get_window().size = before
 	await frames(5)
+
+
+## Details that are opened while somebody's end is still on its way to be seen say nothing of it, and
+## tell it when it has been. (Whoever gets up in a step is the newest of the undead after it.)
+func _in_a_step(card: TownCard, newest: int) -> void:
+	# a bite of an hour ago that is found in the step that is on its way: on the card of whoever has it, of
+	# whoever gave it and of the house (made up here, for a run seldom has one: tests/story.rs has it whole)
+	var bite := {"tick": 88, "clock": "Then", "text": "Ada is bitten by what had been Bo.", "big": true}
+	for what: int in [0, 1, 3]:
+		var fate := "Alive, bitten, and knows it" if what == 0 else "Undead"
+		var c := {"title": "Ada", "sub": "", "tick": 101, "befell": true, "people": [], "more": 0, "events": [bite], "lines": [["Fate", fate], ["Doing", "Hiding a bite"]]}
+		c.seen = {"people": [], "more": 0, "events": [], "lines": [["Fate", "Alive" if what == 0 else "Undead"]]}
+		card.kind = what
+		card._details = true
+		card.shown = {}
+		card.next = {}
+		card._tick = 100
+		card._asked = 1 << 40
+		card.take(card._asked, JSON.stringify(c))
+		var first := card._text.get_parsed_text()
+		card.keep_up(101, 2)
+		var then := card._text.get_parsed_text()
+		hold("a bite found in a step is on the %s's details once that step has been seen" % Card.KINDS[what],
+				not "bit" in first and "is bitten by" in then, [first, then])
+	card.close_card()
+	for n in 40:
+		var tick := main.sim.tick()
+		main.set_speed(2)
+		main.set_playing(true)
+		await until(func() -> bool: return main.sim.tick() > tick, 30.0)
+		main.set_playing(false)
+		await frames(3)
+		var who := -1
+		var was := {}
+		while true:
+			var z: Dictionary = await ask({"do": "undead", "id": newest + 1})
+			if z.has("error"):
+				break
+			newest += 1
+			if z.people.is_empty():
+				continue
+			was = await ask({"do": "person", "id": z.people[0].id, "tick": main.seen_tick()})
+			if was.get("befell", false) and was.has("seen") and was.seen.lines[0][1] != was.lines[0][1]:
+				who = int(was.id)
+		if who < 0 or main._share >= 1.0:
+			continue
+		main.show_one(0, who)
+		card.pull(1)
+		card._turn_to(true)
+		await until(func() -> bool: return not card.shown.is_empty(), 30.0)
+		await frames(3)
+		var said := card._text.get_parsed_text()
+		hold("details opened in the middle of a step are of the moment seen", main._share < 1.0 and was.seen.lines[0][1] in said
+				and not "got back up" in said and not "gets back up" in said, said.left(160))
+		main.set_playing(true)
+		await until(func() -> bool: return main._share >= 1.0 or main.sim.tick() > int(was.tick), 30.0)
+		await until(func() -> bool: return "got back up" in card._text.get_parsed_text(), 30.0)
+		hold("and tell the rest once it has been seen", "got back up" in card._text.get_parsed_text(), card._text.get_parsed_text().left(160))
+		main.set_playing(false)
+		await until(func() -> bool: return main.status.get("phase") == "paused")
+		return
+	hold("somebody gets up in a step that is looked at", false)
 
 
 ## A building opens when it is chosen from close by, with its rooms on the card; a staged scene takes

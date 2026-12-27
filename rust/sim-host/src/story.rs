@@ -1588,21 +1588,22 @@ pub fn moved(v: &View, r: &Rest) -> bool {
         || matches!((v.then(t).standing(q), v.then(t + 1).standing(q)), (Ok(Some(a)), Ok(Some(b))) if a.place != b.place)
 }
 
-/// The bite or scratch that gave it to `q`. Of whoever is up again the record says which; of the living
-/// only that a bite does (`turned`: only of those who turned).
+/// The bite or scratch that gave it to `q`. Of whoever is up again the record says when; of the living
+/// only that a bite does (`turned`: only of those who turned). No wound is noted after the one that
+/// took, so that it is the last of its tick, whatever the others were.
 fn source(v: &View, q: i64, turned: bool) -> Result<Option<Event>> {
     let all = v.about(What::Person, q, 0)?;
     let mine = |e: &&Event| deed(e, "a") == Some(q);
     let hurt = |e: &&Event| mine(e) && matches!(e.kind.as_str(), "bitten" | "scratched");
     if let Some(e) = all.iter().find(|e| mine(e) && matches!(e.kind.as_str(), "turned" | "rose")) {
         return Ok(match deed(e, "bitten_at") {
-            Some(t) => all.iter().find(|x| hurt(x) && x.t == t),
+            Some(t) => all.iter().rfind(|x| hurt(x) && x.t == t),
             // (killed before it could: of what they had been given by then)
-            None => all.iter().find(|x| hurt(x) && x.kind == "bitten" && x.t <= e.t),
+            None => all.iter().rfind(|x| hurt(x) && x.kind == "bitten" && x.t <= e.t),
         }
         .cloned());
     }
-    Ok(all.iter().find(|e| !turned && hurt(e) && e.kind == "bitten").cloned())
+    Ok(all.iter().rfind(|e| !turned && hurt(e) && e.kind == "bitten").cloned())
 }
 
 /// Everything someone has been through up to the view's moment, the oldest first.
@@ -1905,6 +1906,8 @@ struct Row {
     note: String,
     /// Another of them it came from: who phoned, who bit.
     by: Option<i64>,
+    /// Of a wound: whether it was a scratch, and which of the undead gave it, on this page or not.
+    wound: Option<(bool, i64)>,
     rests: Vec<Rest>,
 }
 
@@ -2030,8 +2033,9 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
             all.push(Beat::new(e.t, "gone", text).on([Rest::Line(e.n)]));
         }
         for b in all {
+            let wound = own.iter().find(|e| b.kind == "bitten" && b.rests.contains(&Rest::Line(e.n)));
             let by = match b.kind {
-                "bitten" => own.iter().find(|e| b.rests.contains(&Rest::Line(e.n))).and_then(|e| deed(e, "zp")),
+                "bitten" => wound.and_then(|e| deed(e, "zp")),
                 "news" => b.rests.iter().find_map(|r| match *r {
                     Rest::News(w, at, d) => {
                         let news = v.news_of(d).ok()?;
@@ -2047,20 +2051,27 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
             if b.kind == "news" && !(by.is_some() && of_them) {
                 continue; // (news from elsewhere is in their own story)
             }
-            // (several blows by the same one in one fight are one)
+            let wound = wound.map(|e| (e.kind == "scratched", deed(e, "z").unwrap_or(-1)));
+            // (several scratches by the same one in one fight are one, and so are a scratch and a bite in
+            // one tick; a bite that comes later has a time of its own)
             let same = rows.iter_mut().find(|r| {
                 r.kind == b.kind
                     && match b.kind {
                         "gone" => r.t == b.t,
-                        "bitten" => r.who == [m] && b.t - r.t <= 3 && r.by == by,
+                        "bitten" => {
+                            let of = |w: Option<(bool, i64)>| w.map(|w| w.1);
+                            r.who == [m]
+                                && of(r.wound) == of(wound)
+                                && (r.t == b.t || r.wound == wound && b.t - r.t <= 3)
+                        }
                         _ => false,
                     }
             });
             if let Some(r) = same {
                 if b.kind == "gone" {
                     r.who.push(m);
-                } else if !b.head.contains("scratched") {
-                    r.head = b.head;
+                } else if wound.is_some_and(|w| !w.0) {
+                    (r.head, r.wound) = (b.head, wound);
                 }
                 r.rests.extend(b.rests);
                 continue;
@@ -2070,7 +2081,7 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
                 "fell" => b.why.join(". "),
                 _ => String::new(),
             };
-            rows.push(Row { t: b.t, who: vec![m], kind: b.kind, head: b.head, note, by, rests: b.rests });
+            rows.push(Row { t: b.t, who: vec![m], kind: b.kind, head: b.head, note, by, wound, rests: b.rests });
         }
         // someone put beside people who are no family of theirs: the turning points of their own story,
         // or there would be nothing to compare them by
@@ -2095,7 +2106,16 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
                 let she = format!("{} ", upper(own.she(m).into()));
                 let know = b.know.strip_prefix(&she).map(|rest| format!("{name} {rest}"));
                 let note = if b.kind == "loss" { know.unwrap_or(b.know) } else { String::new() };
-                rows.push(Row { t: b.t, who: vec![m], kind: b.kind, head, note, by: None, rests: b.rests });
+                rows.push(Row {
+                    t: b.t,
+                    who: vec![m],
+                    kind: b.kind,
+                    head,
+                    note,
+                    by: None,
+                    wound: None,
+                    rests: b.rests,
+                });
             }
         }
     }
@@ -2310,7 +2330,7 @@ fn ways(t: &Teller, sides: &[(i64, Vec<Vec<i64>>)], family: bool, rows: &mut Vec
                 None => (format!("{} {does} {left}", t.names(first)), String::new(), vec![]),
             };
             rests.extend(first.iter().map(|&m| Rest::Move(m, at)).filter(|r| t.moved(r)));
-            rows.push(Row { t: at, who: first.clone(), kind: "parted", head, note, by: None, rests });
+            rows.push(Row { t: at, who: first.clone(), kind: "parted", head, note, by: None, wound: None, rests });
         }
         // together: of several sides then, of one now
         for g in new {
@@ -2370,6 +2390,7 @@ fn ways(t: &Teller, sides: &[(i64, Vec<Vec<i64>>)], family: bool, rows: &mut Vec
                 head: upper(head),
                 note,
                 by: rest.first().copied(),
+                wound: None,
                 rests,
             });
         }

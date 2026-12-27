@@ -158,6 +158,8 @@ fn stories_say_only_what_the_record_has() {
 
     deaths_keep_their_cause(&v);
     fevers_tell_who_sat_there(&v);
+    wounds_keep_their_time(&v);
+    cards_of_then_are_those_of_a_save_then(&_d);
     a_bite_nobody_knows_of(&v);
     lines_are_whole(&v, &who);
     ways_of_an_infection(&v, &log);
@@ -244,10 +246,109 @@ fn deaths_keep_their_cause(v: &View) {
                 let before = of(v.then(up.t - 1)).expect("it is told at once");
                 assert_eq!(before.why[0], b.why[0]);
                 assert!(!before.why.iter().any(|w| w.contains("back up")), "{before:?}");
+                // (and the details say the same: one death, and then that they get up)
+                let says = |e| sim_host::tell::sentence(v.facts(), e, false).unwrap();
+                assert!(says(died).contains(" dies") && says(died).contains(cause), "{}", says(died));
+                assert!(says(up).contains(" gets back up") && !says(up).contains(" dies"), "{}", says(up));
             }
         }
     }
     assert!(killed > 3 && turned > 3, "{killed} were bitten, killed and got up, {turned} died of a bite");
+}
+
+/// Each wound on the page of lines has its own hour, kind and giver, whether or not that one is on the page;
+/// and the wound that took is the last of its tick, seen from either side.
+fn wounds_keep_their_time(v: &View) {
+    let (mut later, mut both) = (0, 0);
+    for p in 0..v.facts().people() as i64 {
+        let own = v.about(What::Person, p, 0).unwrap();
+        let hurt: HashMap<u64, _> = own
+            .iter()
+            .filter(|e| e.says["a"] == p && matches!(e.kind.as_str(), "bitten" | "scratched"))
+            .map(|e| (e.n, e))
+            .collect();
+        if hurt.is_empty() {
+            continue;
+        }
+        let page = story::lines(*v, &Of::These(vec![p]), true).unwrap();
+        let rows = page["rows"].as_array().unwrap().iter().filter(|r| r["kind"] == "bitten");
+        let mut told = 0;
+        for r in rows {
+            let lines: Vec<_> = r["lines"].as_array().unwrap().iter().map(|n| hurt[&n.as_u64().unwrap()]).collect();
+            told += lines.len();
+            assert_eq!(r["tick"], lines[0].t, "{r}");
+            assert!(lines.iter().all(|e| e.says["z"] == lines[0].says["z"]), "{r}: {lines:?}");
+            let bite = lines.iter().find(|e| e.kind == "bitten");
+            assert_eq!(r["head"].as_str().unwrap().contains(" scratched "), bite.is_none(), "{r}");
+            assert!(bite.is_none_or(|b| b.t == lines[0].t), "{r}: {lines:?}");
+        }
+        assert_eq!(told, hurt.len(), "{page}");
+        let mut all: Vec<_> = hurt.values().collect();
+        all.sort_by_key(|e| e.n);
+        later += usize::from(
+            all.windows(2).any(|w| w[0].kind != w[1].kind && w[0].t < w[1].t && w[0].says["z"] == w[1].says["z"]),
+        );
+
+        let Some(up) = own.iter().find(|e| e.kind == "turned" && e.says["a"] == p) else { continue };
+        let at: Vec<_> = all.iter().filter(|e| up.says["bitten_at"] == e.t).collect();
+        let Some(took) = at.last() else { continue };
+        both += usize::from(at[0].kind != took.kind);
+        let back = &story::trace(*v, p, true).unwrap()["back"][0];
+        assert_eq!(back["rests"], took.n, "{at:?}");
+        assert_eq!(back["text"].as_str().unwrap().starts_with("Bitten"), took.kind == "bitten", "{back}");
+        if let Some(q) = took.says["zp"].as_i64() {
+            let to = story::trace(*v, q, true).unwrap();
+            let on = to["on"].as_array().unwrap().iter().find(|x| x["id"] == p).expect("and from the other side");
+            assert_eq!(
+                (&on["rests"], &on["text"].as_str().unwrap()[..3]),
+                (&back["rests"], &back["text"].as_str().unwrap()[..3])
+            );
+        }
+    }
+    assert!(later > 0 && both > 0, "{later} scratched and bitten later, {both} in one tick");
+}
+
+/// What a card has for a picture that is still on its way is what the card of a save made then has.
+fn cards_of_then_are_those_of_a_save_then(d: &Dir) {
+    let dir = d.0.join("run");
+    let store = Store::open_read_only(&dir).unwrap();
+    let saves: Vec<_> = store.list().unwrap().into_iter().filter_map(|c| c.1.ok()).collect();
+    let ck = saves.iter().find(|c| c.tick == HALF).unwrap();
+    let past = store.history(ck).unwrap();
+    let v = past.at(HALF);
+    let who = some(&v, 40);
+    let undead = v.frame().unwrap().unwrap().undead.len();
+    let homes: BTreeSet<i64> = who.iter().map(|&p| v.facts().home[p as usize].into()).collect();
+    let all = who.iter().map(|&p| ("person", p)).chain((0..undead as i64).map(|z| ("undead", z)));
+    let all: Vec<(&str, i64)> = all.chain(homes.into_iter().map(|b| ("building", b))).collect();
+    // (a run is open once at a time)
+    let cards = |t: i64| -> Vec<Value> {
+        let seq = saves.iter().find(|c| c.tick == t).unwrap().seq;
+        let mut h = Host::start(Setup::Open { dir: dir.clone(), save: Some(seq) });
+        wait(&h, |h| h.status().phase != Phase::Starting);
+        let said = all.iter().map(|x| ask(&mut h, json!({"do": x.0, "id": x.1, "tick": HALF}))).collect();
+        h.stop(false);
+        wait(&h, Host::ended);
+        said
+    };
+    let mut other = 0;
+    for ((&(what, id), was), now) in all.iter().zip(cards(HALF)).zip(cards(END)) {
+        let seen = &now["seen"];
+        for part in ["events", "more", "been", "people"] {
+            assert_eq!(seen[part], was[part], "{part} of {what} {id}");
+        }
+        // (what the record does not have is as it was, or not told)
+        for l in seen["lines"].as_array().unwrap() {
+            if !["Where", "Last seen", "Doing", "Body", "With", "Undead at the doors"].contains(&l[0].as_str().unwrap())
+            {
+                assert!(was["lines"].as_array().unwrap().contains(l), "{l} of {what} {id}: {}", was["lines"]);
+            }
+        }
+        let fate = |c: &Value| c["lines"][0].clone();
+        assert_eq!(fate(seen), fate(&was), "{what} {id}");
+        other += usize::from(fate(seen) != fate(&now));
+    }
+    assert!(other > 5, "{other} have come to another fate since");
 }
 
 /// Whoever sat with someone through a fever has it in their story, once, and so has the other.
@@ -367,11 +468,39 @@ fn a_bite_in_their_sleep_is_on_no_card() {
     let mut r = store.restore_latest().unwrap().run;
     r.snap.sim.know.level.data[p] = 2;
     r.snap.sim.know.fight_only.data[p] = false;
-    r.run_ticks(2, "day").unwrap();
-    assert!(r.sim().H.alive.data[p] && r.sim().H.knows_bitten.data[p], "they see it for what it is");
+    while !r.sim().H.knows_bitten.data[p] {
+        r.run_ticks(1, "day").unwrap();
+        assert!(r.sim().H.alive.data[p] && r.sim().tick < t + 5, "they see it for what it is");
+    }
+    let now = r.sim().tick;
     store.checkpoint(&mut r, None).unwrap();
     drop((store, r));
     look(true);
+
+    // opened while the step in which they find it is still on its way to be seen, and once it has been
+    let mut h = Host::start(Setup::Open { dir: dir.clone(), save: None });
+    wait(&h, |h| h.status().phase != Phase::Starting);
+    let has = |c: &Value| {
+        c["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["tick"] == t && e["text"].as_str().unwrap().contains(" bitten by "))
+    };
+    for (what, id) in cards {
+        let c = ask(&mut h, json!({"do": what, "id": id, "tick": now - 1}));
+        assert!(has(&c) && !has(&c["seen"]), "the {what}: {c}");
+        if what == "person" {
+            assert_eq!(c["seen"]["lines"][0], json!(["Fate", "Alive"]));
+            assert_eq!(c["lines"][0], json!(["Fate", "Alive, bitten, and knows it"]));
+            assert_eq!(c["befell"], true);
+            let told = c["seen"]["lines"].to_string();
+            assert!(!told.contains("Doing") && !told.contains("Body"), "{told}");
+        }
+        assert!(ask(&mut h, json!({"do": what, "id": id, "tick": now}))["seen"].is_null());
+    }
+    h.stop(false);
+    wait(&h, Host::ended);
 }
 
 fn lines_are_whole(v: &View, who: &[i64]) {

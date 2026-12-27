@@ -132,7 +132,7 @@ func run() -> void:
 
 
 ## The sheet of the one followed, and pages of it, a picture of each:
-## --sheet=small,story,details,family,company,trace,horde,find,with:7/8/9 (these beside them), mark:7
+## --sheet=small,story,details:12 (from its 12th line),family,company,trace,horde,find,with:7/8/9 (these beside them), mark:7
 func sheet() -> void:
 	var h := main.hud as TownHud
 	var c := h.card as TownCard
@@ -148,6 +148,9 @@ func sheet() -> void:
 				c.pull(1)
 				c._turn_to(true)
 				await until(func() -> bool: return not c.shown.is_empty(), 20.0)
+				if ":" in l: # (from this line of it on)
+					await frames(3)
+					c._text.scroll_to_line(int(l.get_slice(":", 1)))
 			"find":
 				h.show_panel(h.find)
 				await until(func() -> bool: return h._found.get_child_count() > 0, 20.0)
