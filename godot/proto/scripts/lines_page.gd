@@ -1,7 +1,8 @@
 class_name LinesPage
 extends PanelContainer
-## A whole page: the days of several people as lines that run together and part, a crowd of the undead
-## and where each of it came from, or the way an infection went. It is told as of the moment that is
+## A whole page: everybody someone has to do with, by what they are to them; the days of several people as
+## lines that run together and part; a crowd of the undead, who they were and how they came together; or the
+## way an infection went. It is told as of the moment that is
 ## seen, as the sheet is (TownCard).
 
 signal wanted(kind: int, id: int)
@@ -28,9 +29,9 @@ var told := {}
 ## Whoever one of the undead was; and what there is to be told of them.
 var person := -1
 var alone := false
-var met := true
 var ill := true
-## The one of the undead it is about is still about.
+## What they are now, among the undead, if they are still about.
+var undead := -1
 var up := true
 
 var _tick := -1
@@ -75,7 +76,7 @@ func _ready() -> void:
 	all.add_child(_kinds)
 	_faces_in.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_faces_in.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
-	_faces_in.custom_minimum_size.y = Face.SIDE + 37
+	_faces_in.custom_minimum_size.y = Face.HIGH
 	_faces_in.add_child(_faces)
 	_faces.add_theme_constant_override("separation", 0)
 	all.add_child(_faces_in)
@@ -93,7 +94,8 @@ func _ready() -> void:
 			_show())
 
 
-## `of`: "family", "company", "these", "trace" (of another with "trace:7"), "horde".
+## `of`: "family", "circle", "company", "these", "trace" (of another with "trace:7"), "horde" (who they
+## were), "grew" (how they came together).
 func open(kind_: int, id_: int, of: String) -> void:
 	if of.begins_with("trace:"):
 		kind_ = 0
@@ -108,6 +110,8 @@ func open(kind_: int, id_: int, of: String) -> void:
 		these = [id_ if kind_ == 0 else person]
 	kind = kind_
 	id = id_
+	if kind == 1:
+		undead = id
 	what = of
 	visible = true
 	ask()
@@ -131,7 +135,8 @@ func add(p: int) -> void:
 
 func ask() -> void:
 	# (one of the undead has a number of its own as such: only the crowd is asked for by that)
-	var q := {"do": what, "id": id if what == "horde" else _person()}
+	var crowd := what in ["horde", "grew"]
+	var q := {"do": "horde" if crowd else what, "id": undead if crowd else _person()}
 	match what:
 		"family", "company":
 			q = {"do": "lines", "of": what, "id": _person()}
@@ -175,9 +180,13 @@ func _show() -> void:
 		"trace":
 			_title.text = "How the infection went"
 			_sub.text = "%s, up to %s" % [told.title, _clock().to_lower()]
-		"horde":
-			_title.text = "%s undead, %s" % [Look.number(int(told.n)), told.get("where", "")]
-			_sub.text = "How they came together, up to %s" % told.clock
+		"horde", "grew":
+			var where: String = told.get("where", "")
+			_title.text = "%s undead together" % Look.number(int(told.n)) if told.n > 1 else "Alone among the undead"
+			_sub.text = "%s. As of %s" % [where.left(1).to_upper() + where.substr(1), _lower(told.clock)]
+		"circle":
+			_title.text = told.title
+			_sub.text = "%s. %s. As of %s" % [told.sub.left(1).to_upper() + told.sub.substr(1), told.state, _lower(told.clock)]
 		_:
 			_title.text = told.title
 			_sub.text = "%s. As of %s%s" % [told.state, told.clock[0].to_lower() + told.clock.substr(1),
@@ -185,7 +194,7 @@ func _show() -> void:
 	_kinds_of()
 	_people()
 	_mark()
-	var same := str(told.get("rows", told.get("each", told.get("back", 0)))) + str(told.get("on", "")) + str(_marked)
+	var same := str(told.get("rows", told.get("each", told.get("back", told.get("groups", 0))))) + str(told.get("on", "")) + str(_marked)
 	if same == _written:
 		return
 	_written = same
@@ -196,11 +205,19 @@ func _show() -> void:
 	match what:
 		"trace":
 			_trace()
+		"circle":
+			_circle()
 		"horde":
 			_horde()
+		"grew":
+			_grew()
 		_:
 			_lines()
 	(func() -> void: _scroll.scroll_vertical = at).call_deferred()
+
+
+static func _lower(clock: String) -> String:
+	return clock.left(1).to_lower() + clock.substr(1)
 
 
 func _clock() -> String:
@@ -211,11 +228,13 @@ func _kinds_of() -> void:
 	for c in _kinds.get_children():
 		_kinds.remove_child(c)
 		c.queue_free()
-	var all := [["family", "Family"], ["company", "Company"], ["these", "Compare"], ["trace", "Infection"]]
-	if kind == 1 and up:
-		all.push_front(["horde", "The crowd"])
+	var all := [["family", "Family"], ["circle", "Everyone"], ["these", "Compare"], ["trace", "Infection"]]
+	if undead >= 0 and up:
+		all.append(["horde", "As one of the undead"])
+	if what in ["horde", "grew"]:
+		all = [["horde", "Who they were"], ["grew", "How they met"], ["trace", "Infection"]]
 	for k: Array in all:
-		if k[0] != what and (k[0] == "family" and alone or k[0] == "company" and not met or k[0] == "trace" and not ill):
+		if k[0] != what and (k[0] == "family" and alone or k[0] == "trace" and not ill):
 			continue
 		_kinds.add_child(TownCard._link_to(k[1], func() -> void: open(kind, id, k[0]), what == k[0]))
 
@@ -476,6 +495,41 @@ func face_at(k: int) -> float:
 	return f.global_position.x + f.size.x / 2 if f.size.x > 0.0 else _faces_in.global_position.x + (k + 0.5) * f.custom_minimum_size.x
 
 
+# --- everybody somebody has to do with ---------------------------------------------
+
+func _heading(text: String, more := "") -> void:
+	var line := ColorRect.new()
+	line.color = Color(1, 1, 1, 0.11)
+	line.custom_minimum_size.y = 1
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 6
+	_body.add_child(gap)
+	_body.add_child(line)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 9)
+	_body.add_child(row)
+	var l := Look.label(text, 18)
+	l.add_theme_font_override("font", load(TownHud.BOLD))
+	row.add_child(l)
+	if more != "":
+		row.add_child(Look.label(more, 16, Look.FAINT))
+
+
+func _circle() -> void:
+	if told.groups.is_empty():
+		_note("Nobody that the record tells of.")
+	for g: Dictionary in told.groups:
+		_heading(g.head, g.note)
+		for p: Dictionary in g.rows:
+			_body.add_child(Face.row_of(p, "%s, %d" % [p.name, int(p.age)], p["is"], func() -> void: wanted.emit(0, int(p.id))))
+		if g.more > 0:
+			_note("and %s more%s" % [Look.number(int(g.more)), " from there" if g.kind == "work" else ""])
+		if g.kind == "met":
+			var beside := TownCard._link_to("Their days side by side", func() -> void: open(kind, id, "company"), false)
+			beside.size_flags_horizontal = SIZE_SHRINK_BEGIN
+			_body.add_child(beside)
+
+
 # --- the way of an infection -------------------------------------------------------
 
 func _note(text: String) -> void:
@@ -529,7 +583,36 @@ static func _bare(tie: String) -> String:
 
 # --- a crowd of the undead -----------------------------------------------------------
 
+## By what they had in common, and what each of them was.
 func _horde() -> void:
+	if told.each.size() < 2:
+		_note("\nIt is with none of the others now.")
+	var rare := {}
+	for p: Dictionary in told.each:
+		if p.get("known_for") != null:
+			rare[p.known_for] = rare.get(p.known_for, 0) + 1
+	for k: String in rare:
+		var kind_ := k.get_slice(":", 0).trim_prefix("a ")
+		_note("%s%s:%s" % [kind_.capitalize(), " (%d of them)" % rare[k] if rare[k] > 1 else "", k.get_slice(":", 1)])
+	for g: Dictionary in told.bonds:
+		_heading(g.head, str(g.who.size()) if g.who.size() > 2 else "")
+		var two := GridContainer.new()
+		two.columns = 2
+		_body.add_child(two)
+		for w: Dictionary in g.who.slice(0, 24):
+			var p: Dictionary = told.each[int(w.at)].merged({"how": "turned"})
+			var says: String = w["is"].left(1).to_upper() + w["is"].substr(1)
+			if p.get("variant") != null:
+				says += ", now a " + p.variant
+			var r := Face.row(p, "%s%s" % [p.name, ", %d" % int(p.age) if p.age != null else ""], says,
+					func() -> void: wanted.emit(1, int(p.z)), 42.0, Face.TIE)
+			r.size_flags_horizontal = SIZE_EXPAND_FILL
+			two.add_child(r)
+		if g.who.size() > 24:
+			_note("and %d more" % (g.who.size() - 24))
+
+
+func _grew() -> void:
 	if told.each.is_empty():
 		_note("\nIt is with none of the others now.")
 		return
@@ -537,7 +620,7 @@ func _horde() -> void:
 	v.custom_minimum_size = Vector2(_scroll.size.x - 8, 0)
 	_body.add_child(v)
 	v.lay(told)
-	_note("\nWho they were")
+	_heading("How each came to it")
 	for p: Dictionary in told.each.slice(0, 60):
 		var text: String = "Up since " + p.up_clock[0].to_lower() + p.up_clock.substr(1)
 		if p.get("rose") != null:
@@ -551,6 +634,8 @@ func _horde() -> void:
 				text += ". %s %s of them" % [way[0], "one" if way[1] == 1 else str(way[1])]
 		var of: Dictionary = p.duplicate()
 		of.how = "turned"
+		if p.get("variant") != null:
+			text = "Up as a %s. %s" % [p.variant, text]
 		_body.add_child(Face.row(of, "%s%s" % [p.name, ", %d" % int(p.age) if p.age != null else ""], text,
 				func() -> void: wanted.emit(1, int(p.z))))
 	if told.each.size() > 60:

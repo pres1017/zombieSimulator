@@ -9,6 +9,7 @@ use godot::classes::{ArrayMesh, MultiMesh};
 use godot::obj::EngineBitfield;
 use godot::prelude::*;
 use sim_host::proto::chunk::{Chunk, Grain, Key, PLANT};
+use sim_host::proto::face::{self, Faces, HOWS};
 use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live, FLOATS, LIGHT};
 use sim_host::proto::loader::Loader;
@@ -437,6 +438,14 @@ impl SimHost {
         lot.map_or(Vector2::ZERO, |l| Vector2::new(l.w, l.d))
     }
 
+    /// How many of the undead are within `reach` m of somebody and how near the nearest is, as far as
+    /// one can see by now (`Live::beset`).
+    #[func]
+    fn stage_near(&self, person: i64, reach: f64) -> Vector2 {
+        let (n, near) = self.stage.as_ref().map_or((0, f32::INFINITY), |s| s.live.beset(person, reach as f32));
+        Vector2::new(n as f32, near)
+    }
+
     /// The floor somebody is on, as the engine has it; -1 out of doors.
     #[func]
     fn stage_floor(&self, what: i64, id: i64) -> i64 {
@@ -609,5 +618,53 @@ pub fn follow(stage: &mut Option<Stage>, s: Option<&Arc<sim_host::Snap>>) {
         if stage.play.is_none() {
             stage.live.take(s.clone());
         }
+    }
+}
+
+/// People's portraits, made on a thread.
+#[derive(GodotClass)]
+#[class(init, base=RefCounted)]
+struct Portraits {
+    faces: Faces,
+}
+
+#[godot_api]
+impl Portraits {
+    /// Asks for the portrait of `id`, `cells` by `cells`, to be given back under `key`: one for all that is said here. `how`: 0 alive, 1 dead, 2 up again, and from 3 on as a
+    /// brute, howler, lurker or runner.
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn want(
+        &mut self,
+        key: GString,
+        id: i64,
+        how: i64,
+        cells: i64,
+        body: i64,
+        age: i64,
+        skin: Color,
+        hair: Color,
+        top: Color,
+    ) {
+        let c = |c: Color| [c.r, c.g, c.b];
+        let how = HOWS[how.clamp(0, HOWS.len() as i64 - 1) as usize];
+        let who = face::Who {
+            id: id as u32,
+            age: age as i16,
+            body: body as u8,
+            skin: c(skin),
+            hair: c(hair),
+            top: c(top),
+            how,
+        };
+        self.faces.want(key.to_string(), who, cells.clamp(4, 64) as usize);
+    }
+
+    /// Those made since: `[[key, cells, red green blue...], ...]`.
+    #[func]
+    fn made(&self) -> Array<VarArray> {
+        let all = self.faces.made().into_iter();
+        all.map(|(key, n, rgb)| varray![&GString::from(&key), n as i64, &PackedByteArray::from(rgb.as_slice())])
+            .collect()
     }
 }

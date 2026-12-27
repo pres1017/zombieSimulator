@@ -99,8 +99,8 @@ impl Asker {
         }
         let mut v = self.past.as_ref().expect("just opened").now();
         // (what is seen may still be on the way to the newest tick: a story is told as of then)
-        let told =
-            ["story", "lines", "trace", "horde", "discover", "find"].contains(&q["do"].as_str().unwrap_or_default());
+        let told = ["story", "watch", "lines", "circle", "trace", "horde", "discover", "anyone", "find", "since"]
+            .contains(&q["do"].as_str().unwrap_or_default());
         if let Some(t) = q["tick"].as_f64().filter(|_| told) {
             v = v.then(t as i64);
         }
@@ -123,6 +123,7 @@ impl Asker {
                 }
                 said["seen"] =
                     parts.iter().filter(|k| !was[**k].is_null()).map(|k| (k.to_string(), was[*k].clone())).collect();
+                said["seen"]["tick"] = json!(t);
             }
             Ok(said)
         };
@@ -146,6 +147,29 @@ impl Asker {
                 };
                 story::story(v, p as i64, self.dev).map_err(bad)
             }
+            "watch" => {
+                let from = q["from"].as_f64().map_or(v.tick(), |t| t as i64);
+                story::watch(v, id(f.people())? as i64, from, self.dev).map_err(bad)
+            }
+            "since" => {
+                let these = |k: &str, n: usize| -> Vec<usize> {
+                    let all = q[k].as_array().into_iter().flatten().filter_map(Value::as_f64);
+                    all.filter(|x| *x >= 0.0 && (*x as usize) < n).map(|x| x as usize).collect()
+                };
+                let mut kept: Vec<story::Kept> = vec![];
+                kept.extend(these("people", f.people()).into_iter().map(|p| story::Kept::Person(p as i64)));
+                kept.extend(these("buildings", f.b_x.len()).into_iter().map(|b| story::Kept::Building(b as i64)));
+                let towns = these("towns", self.map.towns.len());
+                kept.extend(towns.into_iter().map(|k| story::Kept::Town(k, area(k))));
+                let from = q["from"].as_f64().map_or(v.tick(), |t| t as i64);
+                let mut said =
+                    story::since(v, &kept, from, q["county"].as_bool() == Some(true), self.dev).map_err(bad)?;
+                for x in said["places"].as_array_mut().into_iter().flatten().filter(|x| x["kind"] == 4) {
+                    x["name"] = json!(self.map.towns[x["id"].as_u64().unwrap_or(0) as usize].name);
+                }
+                Ok(said)
+            }
+            "circle" => story::circle(v, id(f.people())? as i64, self.dev).map_err(bad),
             "horde" => story::horde(v, id(run.sim().Z.n as usize)? as i64).map_err(bad),
             "lines" => {
                 let of = match (&q["of"], q["of"].as_str()) {
@@ -604,7 +628,7 @@ impl Cards<'_> {
                                "age": f.age[was as usize]}));
         }
         let (events, more) = self.told(own, &|_| false);
-        let title = if was >= 0 { format!("What had been {}", f.person(was)) } else { "One of the undead".into() };
+        let title = if was >= 0 { format!("{}, undead", f.person(was)) } else { "One of the undead".into() };
         Ok(json!({"kind": "undead", "id": k, "title": title, "sub": "", "lines": lines, "people": people,
                   "events": events, "more": more, "alive": up}))
     }

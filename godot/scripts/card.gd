@@ -162,6 +162,12 @@ func _seen() -> Dictionary:
 	return shown.get("seen", shown) if _ahead() else shown
 
 
+## As of which tick what stands on it is so, or -1: it may be of a tick before the picture's, for a card is
+## not told anew at every step.
+func told_to() -> int:
+	return int(_seen().get("tick", -1))
+
+
 ## The lines at the top, as true as what is seen of them.
 func _lines() -> Array:
 	var lines: Array = _seen().lines

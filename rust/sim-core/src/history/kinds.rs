@@ -63,22 +63,21 @@ pub fn role(kind: &str, key: &str) -> Option<Option<What>> {
         | "note" | "name" | "kind" | "place" | "room" | "outcome" | "exit" | "cause" | "part" | "gun" | "style"
         | "news" | "via" | "said" | "mode" | "shot" | "clock" | "arms" | "drawn" | "values" | "posts" | "opts"
         | "cut" | "need" | "w" | "p" | "ph" | "specials" | "z_n" => return Some(None),
-        "acts" | "again" | "against" | "alive" | "aware" | "backed" | "bitten_at" | "bought" | "breaches" | "came"
-        | "car" | "cast_out" | "chasers" | "contained" | "crawling" | "danger" | "day" | "days" | "days_left"
-        | "dead" | "down" | "eats_last" | "empty" | "enclaves" | "errand" | "escaped" | "escaped_healthy"
-        | "escaped_infected" | "family" | "fear" | "feeder" | "fl" | "food" | "food_days" | "fought" | "found"
-        | "free" | "fuel" | "gate" | "got" | "groups" | "hens" | "home" | "home_gone" | "hours" | "houses"
-        | "infected" | "inside" | "into" | "kills" | "knew" | "late" | "left" | "level" | "liters" | "living"
-        | "mean_cond" | "meds" | "ammo" | "water" | "source" | "chronic" | "n_inside" | "n_out" | "ne" | "night"
-        | "no" | "no_engines" | "odd" | "offer" | "ok" | "outside_incidents" | "partner" | "passed" | "peak"
-        | "pick" | "power" | "presence" | "pressing" | "pressure" | "quiet" | "restocked" | "returned" | "right"
-        | "road" | "scout" | "scratch" | "screening" | "seen" | "share" | "shots" | "size" | "skill" | "slow"
-        | "spare" | "strength" | "streets" | "stress" | "support" | "tick" | "timer_min" | "to_x" | "to_y"
-        | "travelling" | "trust" | "turned_outside" | "tx" | "ty" | "until" | "virulence" | "wise" | "witnesses"
-        | "phone" | "post" | "yes" | "young" | "zombies" | "zombies_near" | "held_hours" | "minutes" | "km"
-        | "rival" | "volunteers" | "phase" | "sellers" | "stocked" | "unheard" | "word" | "word_days" => {
-            return Some(None)
-        }
+        "acts" | "again" | "against" | "alive" | "at_x" | "at_y" | "aware" | "backed" | "bitten_at" | "bought"
+        | "breaches" | "came" | "car" | "cast_out" | "chasers" | "contained" | "crawling" | "danger" | "day"
+        | "days" | "days_left" | "dead" | "down" | "eats_last" | "empty" | "enclaves" | "errand" | "escaped"
+        | "escaped_healthy" | "escaped_infected" | "family" | "fear" | "feeder" | "fl" | "food" | "food_days"
+        | "fought" | "found" | "free" | "fuel" | "gate" | "got" | "groups" | "hens" | "home" | "home_gone"
+        | "hours" | "houses" | "infected" | "inside" | "into" | "kills" | "knew" | "late" | "left" | "level"
+        | "liters" | "living" | "mean_cond" | "meds" | "ammo" | "water" | "source" | "chronic" | "n_inside"
+        | "n_out" | "ne" | "night" | "no" | "no_engines" | "odd" | "offer" | "ok" | "outside_incidents" | "partner"
+        | "passed" | "peak" | "pick" | "power" | "presence" | "pressing" | "pressure" | "quiet" | "restocked"
+        | "returned" | "right" | "road" | "scout" | "scratch" | "screening" | "seen" | "share" | "shots" | "size"
+        | "skill" | "slow" | "spare" | "strength" | "streets" | "stress" | "support" | "tick" | "timer_min"
+        | "to_x" | "to_y" | "travelling" | "trust" | "turned_outside" | "tx" | "ty" | "until" | "virulence"
+        | "wise" | "witnesses" | "phone" | "post" | "yes" | "young" | "zombies" | "zombies_near" | "held_hours"
+        | "minutes" | "km" | "rival" | "volunteers" | "phase" | "sellers" | "stocked" | "unheard" | "word"
+        | "word_days" => return Some(None),
         _ => return None,
     }))
 }

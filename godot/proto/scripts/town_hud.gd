@@ -17,6 +17,14 @@ signal hold_back(on: bool)
 ## Whether look D's pixels are an eighth smaller close by.
 signal smaller_wanted(on: bool)
 
+## The camera is to find its own way, and somebody of those it keeps to is touched.
+signal watch_pressed
+signal watch_over
+signal cast_pressed(person: int)
+
+## What has been is gone through one after another: whose, or -1.
+signal steps_wanted(all: Array, at: int, person: int)
+
 ## A place out of somebody's story.
 signal spot_wanted(at: Vector2)
 
@@ -27,6 +35,15 @@ const STAYS := 7.0
 var _chip := Button.new()
 var _stats := PanelContainer.new()
 var _more := IconButton.make("menu", "Menu", func() -> void: menu.emit())
+var _watch := IconButton.make("watch", "Watch a story", func() -> void: watch_pressed.emit())
+## What is on the screen while the camera goes its own way: the faces of those it keeps to, what is said
+## under the picture, and the dark between two places.
+var _cast := HBoxContainer.new()
+var _caption := VBoxContainer.new()
+var _says: Array[Label] = []
+var _night := ColorRect.new()
+var _alone := false
+var _fades: Tween
 var _pill := PanelContainer.new()
 var _go := IconButton.make("play", "Play", func() -> void: play_pressed.emit(), true)
 var _pace := Look.label("", 17)
@@ -46,6 +63,25 @@ var _staged_name := Look.label("", 22)
 var _staged_text := Look.label("", 18)
 ## Several people's days, a crowd, an infection: a page of its own.
 var page: LinesPage
+## What has been, one thing after another.
+var steps: Past
+## Whom and what one keeps an eye on.
+var watching_: Watching
+## In the news: what is shown there, "latest", "since" or "tell".
+var _news_of := "latest"
+var _kept := KeptView.new()
+var _news_tabs: Array[Button] = []
+var _since_asked := -1
+## From when on: when one last looked, a day ago, or the beginning.
+var _since := -1
+## As of when it is that is shown there; -1 until there is something.
+var _since_shown := -1
+var _marked := VBoxContainer.new()
+var _marked_asked := -1
+## What is to be told at once: a line over the picture that leads there.
+var _alert := PanelContainer.new()
+var _alerts: Array = []
+var _alert_left := 0.0
 ## Whoever is chosen in Find goes beside those on the page.
 var _picking := false
 var _found := VBoxContainer.new()
@@ -56,6 +92,11 @@ static func edge(b: StyleBoxFlat) -> StyleBoxFlat:
 	b.set_border_width_all(1)
 	b.border_color = Color(0.93, 0.91, 0.85, 0.13)
 	return b
+
+
+func _init(host: SimHost) -> void:
+	super(host)
+	steps = Past.new(host)
 
 
 func make_card() -> Card:
@@ -99,6 +140,7 @@ func _ready() -> void:
 	_stats.visible = false
 	add_child(_stats)
 	add_child(_more)
+	add_child(_watch)
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 0)
@@ -139,11 +181,99 @@ func _ready() -> void:
 	add_child(_floors)
 	_make_looks()
 	_make_staged()
+	_make_watch()
 	for p: Control in [card, news, find, device]:
 		move_child(p, -1)
 	_make_page()
 	_make_find()
+	_make_steps()
+	_make_kept()
 	arrange()
+
+
+func _make_watch() -> void:
+	_night.color = Color(0.02, 0.025, 0.03, 0.0)
+	_night.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(_night)
+	move_child(_night, 0)
+	_cast.add_theme_constant_override("separation", 5)
+	_cast.visible = false
+	add_child(_cast)
+	_caption.mouse_filter = MOUSE_FILTER_IGNORE
+	_caption.add_theme_constant_override("separation", -1)
+	_caption.modulate.a = 0.0
+	for k in 3:
+		var l := Look.label("", [25, 18, 18][k], [Color(0.97, 0.95, 0.90), Color(0.90, 0.88, 0.82), Color(TownCard.KNOW)][k])
+		if k == 0:
+			l.add_theme_font_override("font", load(BOLD))
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.mouse_filter = MOUSE_FILTER_IGNORE
+		l.add_theme_constant_override("outline_size", 7)
+		l.add_theme_color_override("font_outline_color", Color(0.03, 0.035, 0.04, 0.82))
+		l.add_theme_constant_override("shadow_offset_y", 1)
+		_caption.add_child(l)
+		_says.append(l)
+	add_child(_caption)
+
+
+## The controls go, or come back.
+func watching(on: bool) -> void:
+	_alone = on
+	for c: Control in [_more, _watch, _pill, _left, _right]:
+		c.visible = not on
+	_chip.mouse_filter = MOUSE_FILTER_IGNORE if on else MOUSE_FILTER_STOP
+	_ticker.self_modulate.a = 0.0 if on else 1.0
+	_cast.visible = on
+	if on:
+		_stats.visible = false
+		_floors.visible = false
+	else:
+		darken(0.0)
+		caption("", "", "")
+	arrange()
+
+
+func darken(much: float) -> void:
+	_night.color.a = smoothstep(0.0, 1.0, much)
+
+
+func caption(head: String, why: String, know: String) -> void:
+	if _fades != null:
+		_fades.kill()
+	_fades = create_tween()
+	if head == "":
+		_fades.tween_property(_caption, "modulate:a", 0.0, 0.4)
+		return
+	for k in 3:
+		_says[k].text = [head, why, know][k]
+		_says[k].visible = _says[k].text != ""
+	_caption.modulate.a = 0.0
+	arrange()
+	_fades.tween_property(_caption, "modulate:a", 1.0, 0.35)
+
+
+## Those the camera keeps to, and who of them is in the picture.
+func show_cast(people: Array, who: int) -> void:
+	for c in _cast.get_children():
+		_cast.remove_child(c)
+		c.queue_free()
+	for p: Dictionary in people:
+		var b := Button.new()
+		b.focus_mode = FOCUS_NONE
+		b.flat = true
+		b.tooltip_text = p.name
+		b.custom_minimum_size = Vector2(38, 44)
+		var mine := int(p.id) == who
+		b.draw.connect(func() -> void:
+			var at := Rect2(2, 4, 34, 34)
+			Face.paint(b, at, p.looks, p.how, p.get("variant"))
+			if mine:
+				b.draw_rect(at.grow(1.5), Color(Look.LINK), false, 2.0)
+			elif p.how == "bitten":
+				b.draw_rect(at.grow(0.5), Look.UNDEAD, false, 1.5))
+		b.pressed.connect(func() -> void: cast_pressed.emit(int(p.id)))
+		_cast.add_child(b)
 
 
 func _make_page() -> void:
@@ -165,15 +295,17 @@ func _make_page() -> void:
 	c.page_wanted.connect(func(of: String) -> void:
 		page.person = int(c.story.get("id", -1))
 		page.alone = int(c.story.get("size", 1)) < 2
-		page.met = int(c.story.get("company", 0)) > 0
 		page.ill = bool(c.story.get("ill", false))
-		page.up = bool(c.story.get("up", true))
+		var body: Variant = c.story.get("body")
+		page.undead = c.id if c.kind == 1 else int(body.z) if body != null else -1
+		page.up = body != null
 		page.keep_up(c._tick)
 		find.visible = false
 		page.open(c.kind, c.id, of)
 		arrange())
 	c.spot_wanted.connect(func(at: Vector2) -> void: spot_wanted.emit(at))
 	c.grew.connect(arrange)
+	c.steps_wanted.connect(func(all: Array, at: int, person: int) -> void: steps_wanted.emit(all, at, person))
 
 
 func _make_find() -> void:
@@ -182,7 +314,11 @@ func _make_find() -> void:
 	_found_in.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_found.size_flags_horizontal = SIZE_EXPAND_FILL
 	_found.add_theme_constant_override("separation", 1)
-	_found_in.add_child(_found)
+	var both := VBoxContainer.new()
+	both.size_flags_horizontal = SIZE_EXPAND_FILL
+	both.add_child(_marked)
+	both.add_child(_found)
+	_found_in.add_child(both)
 	find.text.get_parent().add_child(_found_in)
 
 
@@ -201,20 +337,170 @@ const HEADS := {"apart": "Not in one place", "last": "The last of their family",
 
 
 func _look_for(name_: String) -> void:
+	_marked.visible = name_.strip_edges() == "" and not watching_.marks.is_empty() and not _picking
+	if _marked.visible:
+		var from: int = watching_.marks.map(func(m: Dictionary) -> int: return m.looked).min()
+		_marked_asked = sim.ask(watching_.question(from, maxi((card as TownCard)._tick, 0)))
 	if name_.strip_edges() != "":
 		super(name_)
 		return
 	_asked = sim.ask(JSON.stringify({"do": "discover", "tick": maxi((card as TownCard)._tick, 0)}))
 
 
+func _show_marked(said: Variant) -> void:
+	for c in _marked.get_children():
+		_marked.remove_child(c)
+		c.queue_free()
+	if not said is Dictionary or said.has("error"):
+		return
+	var l := Look.label("Marked", 15, Look.FAINT)
+	l.custom_minimum_size.y = 30
+	l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_marked.add_child(l)
+	for r in KeptView.rows(said, watching_, func(k: int, i: int) -> void: wanted.emit(k, i)):
+		_marked.add_child(r)
+
+
+func _make_steps() -> void:
+	add_child(steps.pins)
+	move_child(steps.pins, _night.get_index() + 1)
+	add_child(steps)
+	steps.minimum_size_changed.connect(arrange)
+
+
+## The controls make room for what has been, or come back.
+func stepping(on: bool) -> void:
+	for c: Control in [_more, _watch, _pill, _left, _right]:
+		c.visible = not on
+	_ticker.self_modulate.a = 0.0 if on else 1.0
+	# (a shade over the town, for it is not of then)
+	_night.color = Color(0.05, 0.07, 0.12, 0.42 if on else 0.0)
+	arrange()
+
+
+func _make_kept() -> void:
+	_kept.watching = watching_
+	news.text.get_parent().add_child(_kept)
+	_kept.visible = false
+	_kept.wanted.connect(func(k: int, i: int) -> void: wanted.emit(k, i))
+	_kept.steps.connect(func(all: Array, at: int) -> void:
+		# (told as a story's beats are)
+		steps_wanted.emit(all.map(func(n: Dictionary) -> Dictionary: return n.merged({"head": n.text})), at, -1))
+	for t: Array in [["latest", "Latest"], ["since", "Since you last looked"], ["tell", "Tell me"]]:
+		var b := TownCard._link_to(t[1], func() -> void: news_of(t[0]), false)
+		news.buttons.add_child(b)
+		_news_tabs.append(b)
+	news.buttons.add_theme_constant_override("h_separation", 16)
+	news.visibility_changed.connect(func() -> void:
+		if not news.visible:
+			_seen_all()
+		elif _news_of == "since":
+			news_of("since", _since)) # (time has gone on)
+	_alert.add_theme_stylebox_override("panel", edge(Look.box(Color(0.10, 0.075, 0.06, 0.95), 4, 9)))
+	_alert.visible = false
+	add_child(_alert)
+	news_of("latest")
+
+
+## What was told since one last looked has been seen, once that is left.
+func _seen_all() -> void:
+	if _news_of == "since" and _since < 0 and _since_shown >= 0:
+		watching_.looks_at(-1, -1, _since_shown)
+		watching_.store()
+	_since_shown = -1
+	_since_asked = -1
+
+
+func news_of(which: String, from := -1) -> void:
+	if which != _news_of:
+		_seen_all()
+	_news_of = which
+	_since = from
+	for k in _news_tabs.size():
+		var on: bool = ["latest", "since", "tell"][k] == which
+		_news_tabs[k].add_theme_color_override("font_color", Look.PAPER if on else Color(Look.LINK))
+		for s: String in ["normal", "hover", "pressed"]:
+			var b := _news_tabs[k].get_theme_stylebox(s) as StyleBoxFlat
+			b.border_width_bottom = 2 if on else 0
+			b.border_color = Color(Look.LINK)
+	news.text.visible = which == "latest"
+	_kept.visible = which != "latest"
+	if which == "since":
+		_kept.wait()
+		_since_shown = -1
+		_since_asked = sim.ask(watching_.question(watching_.looked if from < 0 else from, maxi((card as TownCard)._tick, 0), true))
+	elif which == "tell":
+		_kept.show_switches()
+
+
+## Something that was to be told at once.
+func alarm(a: Dictionary) -> void:
+	_alerts.append(a)
+	if not _alert.visible:
+		_next_alert()
+	elif _alerts.size() > 6:
+		_alerts = _alerts.slice(-6)
+
+
+func _next_alert() -> void:
+	for c in _alert.get_children():
+		_alert.remove_child(c)
+		c.queue_free()
+	_alert.visible = not _alerts.is_empty()
+	if _alerts.is_empty():
+		return
+	var a: Dictionary = _alerts.pop_front()
+	_alert_left = 9.0
+	var row := HBoxContainer.new()
+	_alert.add_child(row)
+	var done := func() -> void:
+		_alerts.clear()
+		_alert.visible = false
+		if a.kind < 0:
+			show_panel(null)
+			show_panel(news)
+			news_of("since", int(a.id))
+		else:
+			watch_over.emit()
+			wanted.emit(int(a.kind), int(a.id))
+	var says: Control
+	if a.get("face", {}).is_empty():
+		var b := Look.button("%s\n%s" % [a.head, a.text], done)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		for s: String in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(s, Look.box(Color.TRANSPARENT, 6, 0))
+		says = b
+	else:
+		says = Face.row(a.face, a.head, a.text, done)
+	says.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(says)
+	var x := Look.button("X", _next_alert)
+	x.size_flags_vertical = SIZE_SHRINK_CENTER
+	row.add_child(x)
+	_alert.minimum_size_changed.connect(arrange, CONNECT_ONE_SHOT)
+	arrange()
+
+
 func show_panel(p: Control) -> void:
+	steps.close()
 	if page.visible and p != find:
 		page.close()
 	super(p)
 
 
 func take(number: int, json: String) -> bool:
-	if page.take(number, json):
+	if page.take(number, json) or steps.take(number, json):
+		return true
+	if number == _since_asked:
+		_since_asked = -1
+		var a: Variant = JSON.parse_string(json)
+		if a is Dictionary and _news_of == "since" and news.visible:
+			_kept.show_since(a)
+			_since_shown = -1 if a.has("error") else int(a.tick)
+		return true
+	if number == _marked_asked:
+		_show_marked(JSON.parse_string(json))
 		return true
 	if number != _asked:
 		return false
@@ -228,7 +514,7 @@ func take(number: int, json: String) -> bool:
 	if said is Dictionary:
 		if not _picking:
 			_found.add_child(Look.button("A random household", func() -> void:
-				_asked = sim.ask(JSON.stringify({"do": "anyone", "n": randi() % 1000000}))))
+				_asked = sim.ask(JSON.stringify({"do": "anyone", "n": randi() % 1000000, "tick": maxi((card as TownCard)._tick, 0)}))))
 		var last := ""
 		for p: Dictionary in said.get("all", []):
 			if p.kind != last:
@@ -308,7 +594,7 @@ func _make_staged() -> void:
 ## A staged scene is on the screen: nothing of the run's is shown meanwhile. "" for name_: it is over.
 func show_scene(name_: String, text: String, step: int, steps: int) -> void:
 	_staged.visible = name_ != ""
-	for c: Control in [_chip, _more, _pill, _left, _right]:
+	for c: Control in [_chip, _more, _watch, _pill, _left, _right]:
 		c.visible = name_ == ""
 	_ticker.self_modulate.a = 1.0 if name_ == "" else 0.0
 	if name_ != "":
@@ -322,7 +608,7 @@ func show_scene(name_: String, text: String, step: int, steps: int) -> void:
 
 ## The floor of the open building that is seen; -1 for none.
 func show_floors(floor_: int, floors: int) -> void:
-	var on := floor_ >= 0 and floors > 1
+	var on := floor_ >= 0 and floors > 1 and not _alone
 	var says := "%d/%d" % [floor_ + 1, floors]
 	if on == _floors.visible and says == _floor.text:
 		return
@@ -334,6 +620,9 @@ func show_floors(floor_: int, floors: int) -> void:
 
 
 func back() -> bool:
+	if _alone:
+		watch_over.emit()
+		return true
 	if page.visible:
 		if find.visible:
 			find.visible = false
@@ -343,6 +632,9 @@ func back() -> bool:
 		return true
 	if _staged.visible:
 		scene_over.emit()
+		return true
+	if steps.visible:
+		steps.close()
 		return true
 	return super()
 
@@ -358,10 +650,20 @@ func arrange() -> void:
 	_stats.position = at + Vector2(0, 46)
 	_stats.reset_size()
 	_looks.reset_size()
-	_looks.position = Vector2(end.x - 50 - _looks.size.x, at.y + 1)
+	_looks.position = Vector2(end.x - 100 - _looks.size.x, at.y + 1)
 	if _looks.position.x < _chip.position.x + _chip.size.x + 6: # (a narrow screen: under the menu's button)
 		_looks.position = Vector2(end.x - _looks.size.x, at.y + 46)
 	_more.position = Vector2(end.x - 44, at.y - 2)
+	_watch.position = Vector2(end.x - 94, at.y - 2)
+	_night.position = Vector2.ZERO
+	_night.size = size
+	_cast.position = at + Vector2(-2, 46)
+	var line := minf(size.x - 48.0, 560.0)
+	_caption.custom_minimum_size.x = line
+	for l in _says:
+		l.custom_minimum_size.x = line
+	_caption.reset_size()
+	_caption.position = Vector2((size.x - line) / 2, end.y - _caption.size.y - (14.0 if size.x > 656 else 34.0))
 	_pill.reset_size()
 	_pill.position = Vector2(at.x + (end.x - at.x - _pill.size.x) / 2, end.y - 46)
 	_left.position = Vector2(at.x, end.y - 45)
@@ -378,6 +680,13 @@ func arrange() -> void:
 			p.size.y = end.y - 56 - p.position.y
 		page.size = Vector2(minf(560.0, end.x - at.x), end.y - 56 - at.y - 50)
 		page.position = Vector2(end.x - page.size.x, at.y + 50)
+	_alert.custom_minimum_size.x = minf(end.x - at.x, 430.0)
+	_alert.reset_size()
+	_alert.position = at + Vector2(-3000 if steps.visible else 0, 98 if _alone else 48)
+	steps.pins.size = size
+	steps.custom_minimum_size.x = minf(end.x - at.x, 520.0)
+	steps.reset_size()
+	steps.position = Vector2(at.x + (end.x - at.x - steps.size.x) / 2, end.y - steps.size.y)
 	_foot = end.y - 56
 	(card as TownCard).wide = size.x > 656
 	_floors.reset_size()
@@ -396,8 +705,12 @@ func show_counts(on: bool) -> void:
 
 
 func covered() -> Vector2:
+	if _alone:
+		return Vector2.ZERO
 	if _staged.visible:
 		return Vector2(0, _staged.size.y / 2)
+	if steps.visible:
+		return Vector2(0, steps.size.y / 2)
 	var c := super()
 	if c.y > 0.0:
 		return Vector2(0, (card.size.y if card.visible else size.y * 0.56) / 2)
@@ -408,6 +721,13 @@ func _process(d: float) -> void:
 	_ticker.size.y = 0 # (no taller than what is said)
 	super(d)
 	_told += d
+	if _alert.visible and not steps.visible:
+		# (it stays while the clock stands still for it)
+		_alert_left -= d if _go.icon_name == "pause" or _alone else 0.0
+		if _alert_left <= 0.0:
+			_next_alert()
+	if steps.visible:
+		steps.pins.queue_redraw()
 	_ticker.modulate.a = 1.0 - smoothstep(STAYS - 1.5, STAYS, _told) if _ticker.text != "" else 0.0
 
 

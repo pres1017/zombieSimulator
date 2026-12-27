@@ -1548,6 +1548,10 @@ fn on_breach(r: &mut Run, b: usize, g: &mut Generator) -> Result<()> {
     if h >= 0 {
         ev = ev.i("h", h);
     }
+    if let Some((x, y)) = super::exits::gives(r, b) {
+        let m = |v: f64| (v * 10.0).round() / 10.0;
+        ev = ev.f("at_x", m(x)).f("at_y", m(y));
+    }
     if let Some(d) = drawn {
         ev = ev.raw("drawn", hordes::why_json(&d));
     }

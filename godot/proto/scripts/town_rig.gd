@@ -22,8 +22,13 @@ var within := 0.0
 ## How far it was turned by hand, radians: everything has a far side.
 var turned := 0.0
 var _turn_to := 0.0
+## A finger is put on the picture, or the wheel turned: the camera is the player's.
+signal touched
+## This finger has taken the camera back: it may go on and drag, but it does not also touch what is there.
+var taken := false
 ## Where whoever is followed was in the last frame.
 var _seen := Vector2.INF
+var _slow := false
 
 
 ## A quarter turn, to see what the houses hide.
@@ -98,6 +103,7 @@ func hold(on: bool) -> void:
 
 
 func go(place: Vector2, ppm_: float, at_once := false) -> void:
+	_slow = false
 	_goal = clampf(ppm_, widest() * 0.8, closest())
 	_pivot = Vector2.INF
 	position = place + (ground(lean, _goal) if ppm_ > widest() else Vector2.ZERO)
@@ -106,9 +112,24 @@ func go(place: Vector2, ppm_: float, at_once := false) -> void:
 	force_update_scroll()
 
 
+## Nearer or farther, slowly, and looking at the same.
+func lens(ppm_: float) -> void:
+	_slow = true
+	_goal = clampf(ppm_, widest() * 0.8, closest())
+	_pivot = Vector2.INF
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if (e is InputEventMouseButton or e is InputEventScreenTouch) and e.pressed and e.device != InputEvent.DEVICE_ID_EMULATION:
+		if _fingers.is_empty():
+			taken = false
+		touched.emit()
+	super(e)
+
+
 func step(delta: float) -> bool:
 	if absf(_goal / zoom.x - 1.0) > 0.001:
-		_zoom_to(zoom.x * pow(_goal / zoom.x, 1.0 - exp(-delta * 9.0)))
+		_zoom_to(zoom.x * pow(_goal / zoom.x, 1.0 - exp(-delta * (0.55 if _slow else 9.0))))
 	elif zoom.x != _goal:
 		_zoom_to(_goal)
 	if turned != _turn_to:
@@ -152,5 +173,5 @@ func _press(at: Vector2, down: bool) -> void:
 		_down_at = at
 	elif _down_at.is_finite():
 		_down_at = Vector2.INF
-		if _moved <= STILL:
+		if _moved <= STILL and not taken:
 			tapped.emit(at_pixel(at), REACH / zoom.x)

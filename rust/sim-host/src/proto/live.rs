@@ -28,8 +28,8 @@ use super::models;
 use super::parking::Grounds;
 use super::plan::Plan;
 use super::scars::{Scars, BURNT};
-use super::walls::Walls;
 use crate::map::{class, Class, Map};
+use crate::marks::What;
 use crate::scene::Kind;
 use crate::snap::{crawls, shown, Snap, DARK};
 
@@ -155,6 +155,8 @@ struct Hit {
     /// The building they are seen in, or -1, and how high.
     b: i32,
     high: f32,
+    /// On the ground for good, as far as one has seen: a body that lies there, or whoever has just fallen.
+    down: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -225,6 +227,8 @@ pub struct Live {
     files: HashMap<(bool, u32), (u8, u8)>,
     /// The building that is open, and who is in it.
     pub inside: Indoors,
+    /// So many of the marks have been gone through for which walls gave.
+    heard: usize,
     /// The lamps of the squares that are there.
     pub lamps: HashMap<Key, Vec<Lamp>>,
     pub chosen: Option<(Kind, i64)>,
@@ -308,6 +312,7 @@ impl Live {
             went_in: HashSet::new(),
             files: HashMap::new(),
             inside: Indoors::default(),
+            heard: 0,
             lamps: HashMap::new(),
             chosen: None,
             dev: false,
@@ -477,9 +482,21 @@ impl Live {
     /// Where the way in that was broken is, before the wall, from the building's middle.
     pub fn broken_at(&self, b: u32) -> Option<P> {
         let p = Plan::new(&self.map, &self.land, b);
-        let w = p.storeys[0].windows[broken_way(&p)?];
+        let w = p.storeys[0].windows[broken_way(&p, self.inside.gave.get(&b).copied())?];
         let (u, v) = [(0.0, -0.9), (0.9, 0.0), (0.0, 0.9), (-0.9, 0.0)][usize::from(w.side.min(3))];
         Some((w.at.0 + u, w.at.1 + v))
+    }
+
+    /// Which walls gave, of the buildings broken into since the last picture.
+    fn gave_way(&mut self, now: &Snap) {
+        for m in now.marks.since(self.heard.min(now.marks.len())) {
+            let Some(h) = usize::try_from(m.b).ok().and_then(|b| self.map.houses.get(b)) else { continue };
+            // (a mark in the middle of the building says no more than that it was broken into)
+            if m.what == What::Breached && dist((h.x, h.y), (m.x, m.y)) > 0.6 {
+                self.inside.gave.insert(m.b as u32, (m.x, m.y));
+            }
+        }
+        self.heard = now.marks.len();
     }
 
     /// How many of the marks may be seen: those of the tick that is being shown come when most of it has been.
@@ -838,6 +855,7 @@ impl Live {
             });
         self.keep_pace(e);
         let upto = self.known(&now);
+        self.gave_way(&now);
         if let Some(mut s) = self.scars.take() {
             s.frame(&now, e, upto, self);
             self.scars = Some(s);
@@ -1105,7 +1123,7 @@ impl Live {
                 self.light((at.0 + cs * 8.5, at.1 + s * 8.5), 9.0, [1.0, 0.90, 0.66], 0.62 * e.night * there);
                 self.light((at.0 - cs * 3.4, at.1 - s * 3.4), 3.6, [1.0, 0.14, 0.10], 0.42 * e.night * there);
             }
-            self.hits.push(Hit { kind: Kind::Car, id, at, b: -1, high: 0.0 });
+            self.hits.push(Hit { kind: Kind::Car, id, at, b: -1, high: 0.0, down: false });
         }
         let chosen = self.chosen;
         self.drives.retain(|m| {
@@ -1402,7 +1420,7 @@ impl Live {
         let carries = if undead { HARKS } else { LOOKS };
         let land = self.land.clone();
         let open = self.inside.plan.clone();
-        let walls = Walls { land: &land, open: open.as_deref().map(|o| (o, self.inside.floor)) };
+        let walls = self.inside.walls(&land, open.as_deref());
         for m in &mut crowd.all {
             let trip = m.trip.is_some();
             // (one from too far away to be followed there is in the open building already)
@@ -1469,7 +1487,8 @@ impl Live {
             }
             self.figure(kind, now, id, m.at, m.heading, p, m.gone, e);
             if m.gone < 0.6 {
-                self.hits.push(Hit { kind, id, at: m.at, b: -1, high: 0.0 });
+                let down = self.fights.down((undead, id));
+                self.hits.push(Hit { kind, id, at: m.at, b: -1, high: 0.0, down });
             }
             if undead {
                 self.shown.undead += 1;
@@ -1516,7 +1535,7 @@ impl Live {
         let within = |p: P| inside.plan.as_ref().is_some_and(|o| o.lot.holds(p.0, p.1, 0.3));
         let shots: Vec<_> = self.shots().into_iter().filter(|s| within(s.0)).collect();
         let (land, open) = (self.land.clone(), inside.plan.clone());
-        let walls = Walls { land: &land, open: open.as_deref().map(|o| (o, inside.floor)) };
+        let walls = inside.walls(&land, open.as_deref());
         for g in &mut inside.guests {
             let undead = g.kind == Kind::Undead;
             let lies = undead && crawls(now.undead.s[g.m.id as usize]);
@@ -1560,7 +1579,8 @@ impl Live {
             if let Some(y) = self.figures.len().checked_sub(FLOATS - 7) {
                 self.figures[y] = high;
             }
-            self.hits.push(Hit { kind: v.kind, id: v.id, at: v.at, b, high });
+            let down = v.dead || self.fights.down((undead, v.id));
+            self.hits.push(Hit { kind: v.kind, id: v.id, at: v.at, b, high, down });
             match () {
                 _ if v.dead => self.shown.bodies += 1,
                 _ if undead => self.shown.undead += 1,
@@ -1586,7 +1606,7 @@ impl Live {
     fn fight(&mut self, now: &Snap, e: Eye) {
         let mut fights = std::mem::take(&mut self.fights);
         let open = self.inside.plan.clone();
-        let walls = Walls { land: &self.land, open: open.as_deref().map(|o| (o, self.inside.floor)) };
+        let walls = self.inside.walls(&self.land, open.as_deref());
         let spot = |(undead, id): (bool, u32)| {
             let f = if undead { &now.undead } else { &now.people };
             let (k, kind) = (id as usize, if undead { Kind::Undead } else { Kind::Person });
@@ -1898,22 +1918,24 @@ impl Live {
             _ => 0.0,
         };
         let c = [folk.skin, folk.hair, folk.top, folk.bottom].map(f32::from);
-        // (whether they are undead, and how much there is not of them, in one number)
-        let how = if undead { 2.0 } else { 0.0 } + gone * 0.98;
+        // (whether they are undead and as what kind of them, and how much there is not of them, in one number)
+        let variant = now.variant.get(id as usize).copied().filter(|_| undead).unwrap_or(0);
+        let how = if undead { 2.0 + 2.0 * f32::from(variant) } else { 0.0 } + gone * 0.98;
+        let size = folk.size * if variant == BRUTE { 1.32 } else { 1.0 };
         if mark > 0.0 {
-            self.portrait = Some((row * 8.0 + side, folk.size));
+            self.portrait = Some((row * 8.0 + side, size));
         }
         // (dead, or crawling, or in bed)
         let lies = (54.0..59.0).contains(&p) || p == 9.0;
         if lies {
             // (the picture of one who lies there has its middle half a meter beyond the place)
-            let up = 0.50 * folk.size;
+            let up = 0.50 * size;
             let at = (at.0 - e.yaw.sin() * up, at.1 + e.yaw.cos() * up);
-            self.under(at, heading, (1.95 * folk.size, 0.95 * folk.size), 0.50 * (1.0 - gone), e);
+            self.under(at, heading, (1.95 * size, 0.95 * size), 0.50 * (1.0 - gone), e);
         } else {
-            self.under(at, e.yaw, (0.80 * folk.size, 0.58 * folk.size), 0.62 * (1.0 - gone), e);
+            self.under(at, e.yaw, (0.80 * size, 0.58 * size), 0.62 * (1.0 - gone), e);
         }
-        Live::put(&mut self.figures, at, 0.0, folk.size, c, [row * 8.0 + side, blood, mark, how]);
+        Live::put(&mut self.figures, at, 0.0, size, c, [row * 8.0 + side, blood, mark, how]);
     }
 
     /// The ground is dark under whatever stands on it: `size` m along `angle` and across.
@@ -2134,6 +2156,29 @@ impl Live {
         None
     }
 
+    /// How many of the undead that are up are within `r` m of somebody alive, and how near the nearest is, as far
+    /// as one can see by now: where they are drawn, and of who is not in view where the last tick that has been
+    /// shown to its end has them. Nothing of the tick that is still under way.
+    pub fn beset(&self, p: i64, r: f32) -> (usize, f32) {
+        let none = (0, f32::INFINITY);
+        let (Ok(k), Some(now)) = (u32::try_from(p), &self.now) else { return none };
+        let over = self.beat.time >= self.beat.came + self.beat.lasts;
+        let s = self.prev.as_ref().filter(|_| !over).unwrap_or(now);
+        let i = k as usize;
+        if i >= s.people.x.len() || s.people.s[i] & (state::DEAD | state::GONE) != 0 {
+            return none;
+        }
+        let near = |at: P, all: &mut dyn Iterator<Item = P>| {
+            all.map(|q| dist(at, q)).filter(|d| *d <= r).fold(none, |n, d| (n.0 + 1, n.1.min(d)))
+        };
+        if let Some(h) = self.hits.iter().find(|h| h.kind == Kind::Person && h.id == k) {
+            return near(h.at, &mut self.hits.iter().filter(|h| h.kind == Kind::Undead && !h.down).map(|h| h.at));
+        }
+        let up = |z: &usize| s.undead.s[*z] & (state::DEAD | state::GONE) == 0;
+        let all = (0..s.undead.x.len()).filter(up);
+        near((s.people.x[i], s.people.y[i]), &mut all.map(|z| (s.undead.x[z], s.undead.y[z])))
+    }
+
     /// Where someone or something is now, and the building or car they are in: -1 outdoors.
     pub fn place(&self, kind: Kind, id: i64) -> Option<(P, i32)> {
         let k = usize::try_from(id).ok()?;
@@ -2258,6 +2303,8 @@ fn part(x: f32, from: f32, to: f32) -> f32 {
 
 /// How many times as far as straight on somebody goes to keep to the roads.
 const AROUND: f32 = 3.0;
+/// The one kind of the undead that is larger than it was ([`Snap::variant`]).
+const BRUTE: i8 = 1;
 /// s that one of the undead looks to where it heard a shot before it sets out, or that share of a tick, and for
 /// how long at least it does if it goes nowhere.
 const HEEDS: (f32, f32, f32) = (0.9, 0.04, 2.5);

@@ -3,15 +3,22 @@ extends "res://scripts/tools/check.gd"
 ## res://proto/town.tscn -- --check. What differs is where things are to be touched.
 
 
-## --check=stories: only what is told of people, for work on it.
+## --check=stories, --check=watch, --check=keep: only what is told of people, the camera that finds its
+## own way, or what one keeps an eye on.
 func run() -> void:
-	if Main.arg("check") != "stories":
+	if Main.arg("check") not in ["stories", "watch", "keep"]:
 		await super()
 		return
 	await frames(3)
 	await begin("small", "hard_won", 3)
 	await play_to(TICKS)
-	await _stories()
+	match Main.arg("check"):
+		"stories":
+			await _stories()
+		"watch":
+			await _watched()
+		"keep":
+			await _keeping()
 	print("CHECK ", "all hold" if _bad == 0 else "%d FAILED" % _bad)
 	main.quit(mini(_bad, 1))
 
@@ -59,9 +66,11 @@ func _by_touch() -> void:
 	hold("and open nothing", not main.hud.card.visible)
 	await _followed()
 	await _stories()
+	await _watched()
 	await _indoors()
 	await _looks()
 	await _mid_stride()
+	await _keeping()
 
 
 ## Whoever is out on foot can be touched, and followed: they stay where the eye is.
@@ -122,6 +131,579 @@ func _followed() -> void:
 	await until(func() -> bool: return main.status.get("phase") == "paused")
 
 
+## The camera that finds its own way: it says nothing early, takes the controls off the picture, and is the
+## player's again at the first touch.
+func _watched() -> void:
+	var before := get_window().size
+	get_window().size = Vector2i(430, 932)
+	await frames(5)
+	var m := main as TownMain
+	var hud := main.hud as TownHud
+	var rig := main.rig as TownRig
+	var d := m.director
+	var mid := get_viewport().get_visible_rect().size / 2
+	var early := [0]
+	var spy := func(number: int, json: String) -> void:
+		var a: Variant = JSON.parse_string(json)
+		if a is Dictionary and a.get("kind") == "watch":
+			early[0] += int(a.beats.any(func(b: Dictionary) -> bool: return int(b.tick) >= main.seen_tick() + 1))
+	main.answered.connect(spy)
+	hud.watch_pressed.emit()
+	hold("asked to, the camera finds a story", d.on and await until(func() -> bool: return d.people.size() > 0 and d.who >= 0, 30.0), d.lead)
+	hold("and the controls leave the picture", not hud._pill.visible and not hud._left.visible and not hud._watch.visible and hud._cast.visible)
+	await until(func() -> bool: return d._since > 0.5 and d._fade == 0.0, 20.0)
+	var at := m._where(0, d.who)
+	hold("somebody of it is in the picture", at.is_finite() and rig.on_screen(at).length() < 60.0, rig.on_screen(at) if at.is_finite() else at)
+	hold("with their faces, and who it is", hud._cast.get_child_count() == d.people.size() and d.people.any(func(p: Dictionary) -> bool: return int(p.id) == d.who))
+	await until(func() -> bool: return d.log.any(func(l: Array) -> bool: return str(l[1]) == "says"), 20.0)
+	hold("and it says so", hud._says[0].text != "" and "<" not in hud._says[0].text + hud._says[1].text, hud._says[0].text)
+	# (quicker than it would by itself, to see more of it)
+	d.own_pace = true
+	main.set_speed(4)
+	var from := main.sim.tick()
+	await get_tree().create_timer(12.0).timeout
+	hold("time goes on meanwhile", main.playing and main.sim.tick() > from + 20, main.sim.tick() - from)
+	hold("it has heard nothing early", early[0] == 0, early[0])
+	var shots := d.log.filter(func(l: Array) -> bool: return str(l[1]) != "says")
+	hold("and does not flit about", shots.size() <= 3, shots)
+	# one touch
+	main.set_speed(1)
+	await until(func() -> bool: return d._then.is_null(), 5.0)
+	var was := rig.position
+	_finger(0, mid, true)
+	hold("one touch gives the camera back at once", not d.on and not rig.follow.is_valid() and hud._pill.visible and not hud._cast.visible)
+	hold("where it was", rig.position.distance_to(was) < 3.0, rig.position.distance_to(was))
+	_slide(0, mid, mid + Vector2(120, 0))
+	_finger(0, mid + Vector2(120, 0), false)
+	await frames(3)
+	hold("and the same finger moves it", rig.position.distance_to(was) > 1.0 and not rig.follow.is_valid(), rig.position.distance_to(was))
+	hold("whom it was with is on the sheet", hud.card.kind == 0 and hud.card.id == d.who, hud.card.id)
+	var with := hud.card.id
+	hud.watch_pressed.emit()
+	hold("from the sheet it stays with them", d.on and d.lead == with, [with, d.lead])
+	await until(func() -> bool: return d._then.is_null() and d.who >= 0, 10.0)
+	main.notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+	hold("the way back ends it too", not d.on and not main.menu.visible)
+	main.answered.disconnect(spy)
+	await _captions(d)
+	await _another(d)
+	await _light_taps(m)
+	main.set_playing(false)
+	hud.back()
+	hud.card.close_card()
+	await until(func() -> bool: return main.status.get("phase") == "paused")
+	get_window().size = before
+	await frames(5)
+
+
+## What is said of somebody waits until they are in the picture, and is gone with them.
+func _captions(d: Director) -> void:
+	var m := main as TownMain
+	var far := -1
+	var one := -1
+	for id in 12000:
+		var at := m._where(0, id)
+		if not at.is_finite():
+			continue
+		if one < 0:
+			one = id
+		elif at.distance_to(m._where(0, one)) > 300.0:
+			far = id
+			break
+	m.watch_from(one)
+	await until(func() -> bool: return d._then.is_null() and d.who == one, 10.0)
+	# (by hand from here on, with nothing else to tell)
+	d.set_process(false)
+	d._say_nothing()
+	d._pending = []
+	var read: Array = []
+	var hear := func(head: String, _why: String, _know: String) -> void: read.append(head)
+	d.said.connect(hear)
+	var beat := {"kind": "hide", "tick": m.seen_tick(), "hour": "", "head": "One hides", "why": [], "know": "", "weight": 3, "who": one, "all": [float(one)]}
+	d._tell(beat, one)
+	d._take(far, true)
+	for n in 20:
+		d._read(0.1)
+	hold("what one does is not said over another's house", read.is_empty(), read)
+	d._take(one, true)
+	d._read(0.7)
+	hold("but once they are in the picture", read == ["One hides"], read)
+	d._take(far, true)
+	hold("and it goes when the picture does", read == ["One hides", ""], read)
+	d._tell(beat, one)
+	for n in 9:
+		d._read(5.0)
+	hold("nor does it wait for ever", d._lines.is_empty() and read.size() == 2, d._lines)
+	# danger that stays as it is does not begin anew because it is summed up, or was out of the picture for a moment
+	d._take(one, true)
+	d._same = 50.0
+	d._tell(beat.merged({"tick": m.seen_tick() - 4}, true), one)
+	hold("what sums up what was seen does not slow it again", d._same == 50.0, d._same)
+	d._take(far, true)
+	hold("somebody else's danger is new", d._same == 0.0, d._same)
+	d._clock += 8.0
+	d._take(one, true)
+	hold("and the first one's is as old as it was", d._same > 40.0, d._same)
+	d._tell(beat, one)
+	hold("something new does slow it", d._same == 0.0, d._same)
+	await _ways(d, beat, one)
+	d._say_nothing()
+	d.said.disconnect(hear)
+	d.set_process(true)
+	m.stop_watching()
+
+
+## The camera begins with somebody else: what it hears of them is nothing one has seen of whoever it was with
+## before, whether that comes before the picture has changed or after; and one touch in between opens the new one.
+func _another(d: Director) -> void:
+	var m := main as TownMain
+	var w := m.watching
+	var was := w.marks
+	var now := main.seen_tick()
+	var up := range(12000).filter(func(id: int) -> bool: return m._where(0, id).is_finite())
+	var a: int = up[0]
+	var b: int = up[-1]
+	main.set_playing(false)
+	d.set_process(false) # (by hand)
+	for early: bool in [true, false]:
+		m.watch_from(a)
+		main.set_playing(false)
+		d._then.call()
+		d._then = Callable()
+		d.people = [{"id": a, "how": "well"}]
+		m.stop_watching()
+		main.hud.card.close_card()
+		w.marks = [{"kind": 0, "id": a, "name": "", "looked": 3}, {"kind": 0, "id": b, "name": "", "looked": 3}]
+		m.watch_from(b)
+		main.set_playing(false)
+		var says := JSON.stringify({"kind": "watch", "id": b, "tick": now, "state": "", "beats": [],
+				"people": [{"id": b, "name": "Bo", "age": 40, "how": "well", "looks": null, "tie": "", "state": "", "where": ""}]})
+		var cut := func() -> void:
+			d._then.call()
+			d._then = Callable()
+			m._tell()
+		if not early:
+			cut.call()
+		d.take(d._asked, says)
+		m._tell()
+		var looked := func() -> Array: return w.marks.map(func(x: Dictionary) -> int: return x.looked)
+		hold("what is heard of somebody new is not of the one before, %s the picture is there" % ["before" if early else "once"],
+				looked.call() == ([3, 3] if early else [3, now]), looked.call())
+		if early:
+			cut.call()
+			hold("and it is of them when it is", looked.call() == [3, now], looked.call())
+		m.stop_watching()
+		main.hud.card.close_card()
+		w.store()
+		w.open(main.run_dir, now)
+		var beat := {"tick": 5, "kind": "hide", "all": [a, b]}
+		var since := {"beats": [beat], "places": [], "people": [a, b].map(func(id: int) -> Dictionary:
+			return {"id": id, "name": "Ada" if id == a else "Bo", "age": 40, "how": "well", "looks": null, "state": ""})}
+		var rows := KeptView.rows(since, w, func(_k: int, _i: int) -> void: pass)
+		var new := rows.map(func(r: Control) -> bool:
+			return r.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text == "1 new"))
+		hold("closed and opened again, one has not read what happened to the one before", new == [true, false], new)
+		for r in rows:
+			r.free()
+	# within one go of the camera too: from one story to the next
+	w.marks = [{"kind": 0, "id": a, "name": "", "looked": 3}]
+	m.watch_from(a)
+	main.set_playing(false)
+	d._then.call()
+	d._then = Callable()
+	d._keep_to(b)
+	d.take(d._asked, JSON.stringify({"kind": "watch", "id": b, "tick": now, "state": "", "beats": [],
+			"people": [{"id": b, "name": "Bo", "age": 40, "how": "well", "looks": null, "tie": "", "state": "", "where": ""}]}))
+	m._tell()
+	hold("nor from one story to the next", w.marks[0].looked == 3 and d.who == a, w.marks)
+	m.stop_watching()
+	main.hud.card.close_card()
+	m.watch_from(b)
+	m.stop_watching()
+	hold("touched before the picture is there, it is with the new one", main.hud.card.kind == 0 and main.hud.card.id == b, [main.hud.card.id, a, b])
+	main.hud.card.close_card()
+	w.marks = was
+	DirAccess.remove_absolute(main.run_dir.path_join(Watching.FILE)) # (as it was: nothing had been marked)
+	d.set_process(true)
+
+
+## The four ways of the settings: each does what it says there, and the one chosen is kept.
+func _ways(d: Director, small: Dictionary, one: int) -> void:
+	var m := main as TownMain
+	var menu := main.menu as TownMenu
+	hold("it slows for new danger and then goes faster, unless one wants it otherwise", Director.way == "fresh")
+	var late := {"tick": m.seen_tick() - 4}
+	var does := {}
+	for w: String in Director.WAYS:
+		menu.settings()
+		var boxes := menu._box.get_children().filter(func(c: Node) -> bool: return c is CheckBox and c.get_meta("way") == w)
+		boxes[0].pressed.emit()
+		Director.way = "none"
+		Director.read_way()
+		hold("chosen in the settings, it is kept: %s" % Director.WAYS[w][0], boxes.size() == 1 and Director.way == w, Director.way)
+		d._say_nothing()
+		d._pending = []
+		d._known = {}
+		d._same = 50.0
+		d._tell(small.merged(late, true), one)
+		var slows := d._same == 0.0
+		var says_small := not d._lines.is_empty()
+		d._lines = []
+		d._tell(small.merged({"kind": "bitten", "weight": 8, "head": "One is bitten"}, true), one)
+		var says_bite := not d._lines.is_empty()
+		d._heard({"tick": m.seen_tick(), "people": d.people, "state": "", "beats": [small.merged({"key": "small", "big": false}, true),
+				small.merged({"key": "bite", "big": true, "kind": "bitten"}, true)]})
+		does[w] = [slows, says_small, says_bite, d._pending.size(), d._slower()]
+	hold("and each does what it says", does == {"fresh": [false, true, true, 2, 1.0], "filmed": [true, true, true, 2, 1.0],
+			"few": [true, false, true, 2, 1.0], "calm": [false, true, true, 1, 2.0]}, does)
+	Director.choose_way("fresh")
+	menu.first()
+	menu.visible = false
+
+
+## The tap that takes the camera back opens nothing and closes nothing, wherever it falls; the next one does.
+func _light_taps(m: TownMain) -> void:
+	var hud := main.hud as TownHud
+	var rig := main.rig as TownRig
+	var d := m.director
+	var mid := get_viewport().get_visible_rect().size / 2
+	main.set_playing(false)
+	await until(func() -> bool: return main.status.get("phase") == "paused", 20.0)
+	# what a finger would touch there
+	var under := func(p: Vector2) -> Vector2i: return main.sim.stage_touch(rig.at_pixel(p), rig.up(), maxf(Rig.REACH / rig.zoom.x, 0.9))
+	# somewhere on the picture itself, with nothing there or with somebody other than `one`
+	var spot := func(one: int, somebody: bool) -> Vector2:
+		for y in range(-240, 200, 12):
+			for x in range(-190, 200, 12):
+				if _covered(hud, mid + Vector2(x, y)):
+					continue
+				var hit: Vector2i = under.call(mid + Vector2(x, y))
+				if hit.x == 0 and hit.y != one if somebody else hit.x < 0:
+					return mid + Vector2(x, y)
+		return Vector2.INF
+	for what: String in ["blank ground", "another figure"]:
+		var at := Vector2.INF
+		var one := -1
+		for id in 12000:
+			var p := main.sim.stage_place(0, id)
+			if not is_finite(p.x) or p.w != -1.0:
+				continue
+			one = id
+			m.watch_from(one)
+			main.set_playing(false)
+			await until(func() -> bool: return d._then.is_null() and d.who == one, 10.0)
+			await frames(5)
+			at = spot.call(one, what == "another figure")
+			if at.is_finite():
+				break
+			m.stop_watching()
+			hud.back()
+		var there: Vector2i = under.call(at)
+		hold("there is %s beside somebody" % what, at.is_finite(), there)
+		# (a finger stays for a moment, and the sheet is there before it leaves)
+		_finger(0, at, true)
+		await until(func() -> bool: return hud.card.visible, 20.0)
+		_finger(0, at, false)
+		await frames(3)
+		hold("a light tap on %s gives the camera back and leaves them on the sheet" % what, not d.on and hud.card.visible
+				and hud.card.kind == 0 and hud.card.id == one, [hud.card.visible, hud.card.kind, hud.card.id, one])
+		if what == "another figure":
+			# (without the sheet, and with whoever is out on foot: a house closes when nobody in it is followed)
+			hud.back()
+			for id in 12000:
+				var p := main.sim.stage_place(0, id)
+				if is_finite(p.x) and p.w == -1.0:
+					rig.go(Vector2(p.x, p.z), 21.0, true)
+					main._stale = true
+					if await until(func() -> bool: return spot.call(-1, true).is_finite(), 1.0):
+						break
+		at = spot.call(-1, what == "another figure")
+		there = under.call(at)
+		_finger(0, at, true)
+		_finger(0, at, false)
+		await frames(3)
+		hold("and the next one is a tap again", at.is_finite() and (hud.card.id == there.y if what == "another figure" else not hud.card.visible), [hud.card.kind, hud.card.id, there, at])
+		hud.back()
+
+
+## Whether a button or a panel lies there, which has the finger to itself.
+func _covered(by: Node, at: Vector2) -> bool:
+	if by is Control:
+		if not by.visible:
+			return false
+		if by.mouse_filter != Control.MOUSE_FILTER_IGNORE and by.get_global_rect().has_point(at):
+			return true
+	return by.get_children().any(func(c: Node) -> bool: return _covered(c, at))
+
+
+## In two runs the same number is two people, with two faces; and a portrait that was still being made for
+## the one is not the other's.
+func _two_faces() -> void:
+	var a := [0, "e0b090", "302018", "405060", 30, 4]
+	var b := [1, "704830", "d0d0d0", "a03030", 71, 4]
+	var on := Control.new()
+	main.hud.add_child(on)
+	for looks: Array in [a, b]:
+		Face._want(on, Face.key_of(looks, Face.WELL), Face.WELL, looks)
+	var both := func() -> bool: return [a, b].all(func(l: Array) -> bool: return Face._made.has(Face.key_of(l, Face.WELL)))
+	var there := await until(both, 20.0)
+	var pics := [a, b].map(func(l: Array) -> PackedByteArray: return Face._made[Face.key_of(l, Face.WELL)].get_image().get_data()) if there else []
+	hold("the same number in another run has another face", there and pics[0] != pics[1])
+	on.queue_free()
+
+
+## That somebody gets up again is told once, when it is seen: also when their death was known long before,
+## and not again when they attack.
+func _risen(w: Watching) -> void:
+	var told: Array = []
+	var hear := func(a: Dictionary) -> void: told.append([a.why, a.head])
+	w.alert.connect(hear)
+	var kept := [w._known, w._began, w.on.duplicate()]
+	w._known = {}
+	w._began = 100
+	w.on = {"deaths": true, "risen": true, "bites": true, "ties": true, "places": false}
+	var death := {"key": "death of 5", "kind": "death", "tick": 101.0, "who": 7.0, "head": "Ada dies", "hour": "04:25", "day": "Day 1", "why": []}
+	var bite := {"key": "undead of 9", "kind": "undead", "tick": 140.0, "who": 7.0, "head": "Ada attacks Ben", "hour": "07:40", "day": "Day 1", "why": []}
+	var says := func(tick: int, up: Variant, beats: Array) -> void:
+		w._asked = 1
+		w.take(1, JSON.stringify({"tick": tick, "beats": beats, "places": [],
+				"people": [{"id": 7, "name": "Ada", "up": up, "rose": null if up == null else "Day 1, 06:00", "how": "turned", "looks": null}]}))
+	says.call(102, null, [death])
+	says.call(119, null, [death])
+	hold("a death is told when it is seen", told == [["deaths", "Ada dies"]], told)
+	says.call(121, 120, [death])
+	says.call(122, 120, [death])
+	says.call(141, 120, [bite])
+	hold("that they get up is told once, and what they do then is not that", told == [["deaths", "Ada dies"], ["risen", "Ada gets back up"]], told)
+	w._known = {}
+	w._began = 130
+	says.call(131, 120, [])
+	hold("nor is it told of whoever was up before", told.size() == 2, told)
+	w.alert.disconnect(hear)
+	w._known = kept[0]
+	w._began = kept[1]
+	w.on = kept[2]
+	w._asked = -1
+
+
+## Whom one marks is kept beside the run and through closing it, what is to be told is told once and not
+## early, and a run that was watched goes as one that was not.
+func _keeping() -> void:
+	var before := get_window().size
+	get_window().size = Vector2i(430, 932)
+	await frames(5)
+	var m := main as TownMain
+	var hud := main.hud as TownHud
+	var card := hud.card as TownCard
+	var w := m.watching
+	var dir := main.run_dir
+	var from := main.seen_tick()
+	hold("nothing is marked at first, and nothing written", w.marks.is_empty() and not FileAccess.file_exists(dir.path_join(Watching.FILE)))
+	# those whom something befalls soon: found by playing on, for the check to know what is to come
+	var offered: Dictionary = await ask({"do": "discover", "tick": from})
+	var who := int(offered.all[0].id)
+	hud.choose(who)
+	await until(func() -> bool: return card.visible and int(card.story.get("id", -1)) == who, 30.0)
+	card._marks()
+	hold("the ribbon on the sheet marks them", w.has(0, who) and card._mark.icon_name == "marked", w.marks)
+	var home := int(card.story.home)
+	main.show_one(3, home)
+	await until(func() -> bool: return card.visible and card.shown.get("kind") == "building", 30.0)
+	card._marks()
+	hold("and a building", w.has(3, home), w.marks)
+	for p: Dictionary in offered.all.slice(1):
+		w.turn(0, int(p.id), p.name)
+	w.turn(4, 0, main.world.towns[0].name)
+	hud.back()
+	var heard: Array = []
+	var early := [0]
+	w.alert.connect(func(a: Dictionary) -> void: heard.append(a))
+	main.answered.connect(func(_n: int, json: String) -> void:
+		var a: Variant = JSON.parse_string(json)
+		if a is Dictionary and a.get("kind") == "since":
+			early[0] += int(a.beats.any(func(b: Dictionary) -> bool: return int(b.tick) > main.seen_tick())))
+	for a: Array in Watching.ALERTS:
+		w.set_alert(a[0], true)
+	w.set_stops(true)
+	main.set_speed(4)
+	main.set_playing(true)
+	var stopped := await until(func() -> bool: return not heard.is_empty() and not main.playing, 60.0)
+	hold("something happens to one of them: one is told, and the clock stops", stopped and hud._alert.visible, [main.seen_tick() - from, heard.map(func(a: Dictionary) -> String: return a.head)])
+	w.set_stops(false)
+	main.set_playing(true)
+	await get_tree().create_timer(10.0).timeout
+	main.set_playing(false)
+	await until(func() -> bool: return main.status.get("phase") == "paused" and main._share >= 1.0, 20.0)
+	hold("nothing was heard early", early[0] == 0, early[0])
+	var twice := {}
+	for a: Dictionary in heard:
+		if a.why != "near":
+			var key := str([a.head, a.text, a.id])
+			twice[key] = twice.get(key, 0) + 1
+	hold("and nothing twice", twice.values().all(func(n: int) -> bool: return n == 1), twice)
+	_risen(w)
+	await _two_faces()
+	hud.show_panel(hud.news)
+	hud.news_of("since")
+	hud.back()
+	hold("closed before there was an answer, the news have not been looked at", w.looked == 0, w.looked)
+	hud.show_panel(hud.news)
+	hold("opened again they are asked for again", hud._since_asked >= 0)
+	hud.take(hud._since_asked, JSON.stringify({"error": "it could not be read"}))
+	hud.back()
+	hold("nor have they when there was no answer to show", w.looked == 0, w.looked)
+	hud.show_panel(hud.news)
+	await until(func() -> bool: return hud._since_asked < 0, 20.0)
+	await frames(3)
+	hold("what happened since one looked is told in the news", hud._kept._box.get_child_count() > w.marks.size() * 2, hud._kept._box.get_child_count())
+	hold("which goes back to when one looked: never, since it was begun", w.looked == 0, w.looked)
+	var now := main.seen_tick()
+	hud.back()
+	hold("and then it has been looked at", w.looked == now, [w.looked, now])
+	hud.show_panel(hud.news)
+	await until(func() -> bool: return hud._since_asked < 0, 20.0)
+	await play_to(now + 2)
+	hud.back()
+	hold("up to what was shown, and not to what came while it stood open", w.looked == now and main.seen_tick() > now, [w.looked, now, main.seen_tick()])
+	now = main.seen_tick()
+	# one after another through what has been
+	hud.choose(who)
+	await until(func() -> bool: return card.visible and int(card.story.get("id", -1)) == who, 30.0)
+	var beats: Array = card.story.beats
+	card.steps_wanted.emit(beats, 0, who)
+	await until(func() -> bool: return hud.steps._asked < 0, 20.0)
+	hold("one can go through what has been", hud.steps.visible and not card.visible and not hud._pill.visible and hud.steps.people.size() > 0)
+	hud.steps.step(1)
+	await until(func() -> bool: return hud.steps._asked < 0, 20.0)
+	hold("one after another", hud.steps.k == mini(1, beats.size() - 1), [hud.steps.k, beats.size()])
+	hud.back()
+	hold("and back to now", not hud.steps.visible and hud._pill.visible and main.sim.tick() == now, main.sim.tick())
+	_passed()
+	await _edges(m)
+	# closed and opened again
+	hud.back()
+	var marks := str(w.marks.map(func(x: Dictionary) -> Array: return [x.kind, x.id]))
+	w.set_alert("near", false)
+	main.leave()
+	await frames(5)
+	main.open(dir)
+	await until(func() -> bool: return main.world != null and main.sim.tick() >= 0, 60.0)
+	hold("closed and opened again, they are still marked", str(w.marks.map(func(x: Dictionary) -> Array: return [x.kind, x.id])) == marks and not w.on.near, w.marks.size())
+	hud = main.hud as TownHud
+	hold("and nothing old is told again", not hud._alert.visible and hud._alerts.is_empty())
+	# with the camera on its own way, marks and alerts, and closed once in between; and all alone
+	main.set_speed(3)
+	m.watch_from(who)
+	await get_tree().create_timer(8.0).timeout
+	m.stop_watching()
+	main.set_playing(false)
+	await until(func() -> bool: return main.status.get("phase") == "paused", 20.0)
+	var to := main.sim.tick() + 3
+	await play_to(to)
+	var watched: Dictionary = await ask({"do": "digest"})
+	main.leave()
+	await frames(5)
+	await begin("small", "hard_won", 3)
+	await play_to(to)
+	var plain: Dictionary = await ask({"do": "digest"})
+	hold("watched, marked, closed and opened, a run ends as one that was left alone", watched.tick == plain.tick and watched.digest == plain.digest, [watched, plain])
+	get_window().size = before
+	await frames(5)
+
+
+## Going through what has been, nobody stands in one thing as they were in another: not while the answer is
+## still to come, not when there is none, and not when that of another comes late.
+func _passed() -> void:
+	var p := Past.new(main.sim)
+	main.hud.add_child(p)
+	var all := [10, 20, 30].map(func(t: int) -> Dictionary: return {"tick": t, "head": "At %d" % t, "day": "Day 1", "hour": "05:00", "at": {"x": 0.0, "y": 0.0}})
+	var says := func(how: String) -> String: return JSON.stringify({"people": [{"id": 7, "name": "Ada", "how": how, "at": {"x": 0.0, "y": 0.0}, "looks": null}]})
+	var stand := func() -> Array: return p.people.map(func(q: Dictionary) -> String: return q.how)
+	p.open(all, 2, 7)
+	p.take(p._asked, says.call("dead"))
+	hold("whoever a story is about stands where they were", stand.call() == ["dead"], stand.call())
+	p.step(-1)
+	hold("one thing back nobody stands there dead before the answer", stand.call() == [] and "Ada" in p._when.text, [stand.call(), p._when.text])
+	var late := p._asked
+	p.step(-1)
+	hold("nor by the answer to what one has gone on from", not p.take(late, says.call("bitten")) and stand.call() == [], stand.call())
+	p.take(p._asked, says.call("well"))
+	hold("but by that to this one", stand.call() == ["well"], stand.call())
+	p.step(1)
+	p.take(p._asked, JSON.stringify({"error": "it could not be read"}))
+	hold("and nobody does when there is no answer", stand.call() == [] and p._asked < 0, stand.call())
+	p.open(all, 0, 7)
+	late = p._asked
+	p.open(all, 0)
+	hold("nor in the county's news by a story's", not p.take(late, says.call("dead")) and stand.call() == [], stand.call())
+	p.pins.free()
+	p.queue_free()
+
+
+## What happens in a tick is first told of as of the next: one who last looked in between has not seen it. And
+## one has seen a place as its card has it, which may be older than the picture. Both through closing the run.
+func _edges(m: TownMain) -> void:
+	var dir := main.run_dir.path_join("edges")
+	DirAccess.make_dir_absolute(dir)
+	var fresh := func() -> Watching:
+		var w := Watching.new()
+		w.main = m
+		w.open(dir, main.seen_tick())
+		return w
+	var now := main.seen_tick()
+	var all: Dictionary = await ask(JSON.parse_string(m.watching.question(0, now)))
+	var found := false
+	for b: Dictionary in all.beats:
+		var t := int(b.tick)
+		var who := int(b.who)
+		if t <= 0 or t >= now or b.kind == "learns":
+			continue
+		var w: Watching = fresh.call()
+		w.marks = [{"kind": 0, "id": who, "name": "", "looked": 0}]
+		var then: Dictionary = await ask(JSON.parse_string(w.question(t, t + 1)))
+		if not then.beats.any(func(o: Dictionary) -> bool: return o.key == b.key):
+			w.free()
+			continue # (it was told of only later)
+		found = true
+		var before: Dictionary = await ask(JSON.parse_string(w.question(0, t)))
+		hold("what happens in a tick is not told of as of that tick", not before.beats.any(func(o: Dictionary) -> bool: return o.key == b.key), b.head)
+		var new: Array = []
+		for upto: int in [t, t + 1]:
+			w.looks_at(0, who, upto)
+			w.store()
+			w.free()
+			w = fresh.call()
+			var rows := KeptView.rows(then, w, func(_k: int, _i: int) -> void: pass)
+			new.append(rows.any(func(r: Control) -> bool:
+				return r.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text.ends_with(" new"))))
+			for r in rows:
+				r.free()
+		hold("last looked at then, it is new; looked at a tick later, it is not", new == [true, false], [b.head, t, new])
+		w.free()
+		break
+	hold("something happened to try that with", found)
+	# a card told two ticks ahead of the picture, and asked for one before it
+	var card := main.hud.card as TownCard
+	var was := m.watching.marks
+	m.watching.marks = [{"kind": 3, "id": 0, "name": "", "looked": 0}]
+	card.open(3, 0)
+	card.keep_up(now, 2)
+	var says := {"title": "A house", "sub": "", "tick": now + 2, "people": [], "more": 0, "events": [], "lines": [["Inside", "Nobody"]]}
+	says.seen = {"tick": now - 1, "people": [], "more": 0, "events": [], "lines": [["Inside", "One"]]}
+	card.take(card._asked, JSON.stringify(says))
+	m._tell()
+	m.watching.store()
+	m.watching.open(m.run_dir, now)
+	hold("a place has been seen as its card has it, and no later", m.watching.marks[0].looked == now - 1 and "One" in card._text.get_parsed_text(), [m.watching.marks, now])
+	card.keep_up(now + 2, 2)
+	hold("and as of the step once that is there", card.told_to() == now + 2 and "Nobody" in card._text.get_parsed_text(), card.told_to())
+	card.close_card()
+	m.watching.marks = was
+	m.watching.store()
+	DirAccess.remove_absolute(dir.path_join(Watching.FILE))
+	DirAccess.remove_absolute(dir)
+
+
 ## The sheet of somebody one follows grows from how things stand to their story and to the page of
 ## lines, tells nothing ahead of the clock, and whom to follow is offered by what has happened to them.
 func _stories() -> void:
@@ -143,7 +725,7 @@ func _stories() -> void:
 	await frames(3)
 	var small := card.size.y
 	hold("the sheet is small at first, with the faces of their household", small < 450.0 and not card._text.visible
-			and card._faces.get_child_count() == card.story.people.size(), small)
+			and card.faces.size() == card.story.people.size(), small)
 	card.pull(1)
 	await frames(3)
 	hold("pulled up it has their story", card.size.y > small + 150.0 and card._text.visible and card.story.beats.size() > 0
@@ -172,16 +754,16 @@ func _stories() -> void:
 		await until(func() -> bool: return card.kind == 1 and card.id == z and not card.story.is_empty(), 30.0)
 		if not card.story.get("up", false):
 			continue # (put down by now)
-		hold("one of the undead is told of by who they were", card._title.text.begins_with("What had been "), card._title.text)
+		hold("one of the undead is told of by who they were", card._title.text.ends_with(", undead") and card._body.visible, card._title.text)
 		var was := int(card.story.id)
 		if was == z:
 			continue # (their numbers are to differ, or nothing would show a mix-up)
-		for of: String in ["trace", "horde"]:
+		for of: String in ["trace", "horde", "grew", "circle"]:
 			card.page_wanted.emit(of)
-			await until(func() -> bool: return hud.page.told.has("back" if of == "trace" else "n"), 30.0)
+			await until(func() -> bool: return hud.page.told.has({"trace": "back", "circle": "groups"}.get(of, "n")), 30.0)
 			await frames(3)
 			hold("its page opens: " + of, hud.page.visible and hud.page._body.get_child_count() > 0, hud.page._title.text)
-			hold("and is of the same one", int(hud.page.told.id) == (was if of == "trace" else z), [hud.page.told.id, was, z])
+			hold("and is of the same one", int(hud.page.told.id) == (was if of in ["trace", "circle"] else z), [hud.page.told.id, was, z])
 		for of: String in ["these", "family"]:
 			hud.page.open(1, z, of)
 			await until(func() -> bool: return hud.page.told.has("lanes"), 30.0)
@@ -264,7 +846,7 @@ func _carriers(hud: TownHud, card: TownCard) -> void:
 			"by": null, "by_scratch": false, "bit": 1, "scratched": 1, "tie": null, "rose": null}
 	var two := one.merged({"z": 2, "id": 2, "name": "Bo", "by": 1, "by_scratch": true, "bit": 0, "scratched": 0}, true)
 	var three := two.merged({"z": 3, "id": 3, "name": "Cy", "by_scratch": false, "tie": "her son"}, true)
-	hud.page.what = "horde"
+	hud.page.what = "grew"
 	hud.page.told = {"kind": "horde", "id": 1, "n": 3, "where": "", "since": "Day 1", "each": [one, two, three], "grew": [[5, "Day 1", 3]], "tick": 9, "clock": "Day 1"}
 	hud.page._show()
 	var said := _page_says(hud.page)

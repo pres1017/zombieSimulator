@@ -64,7 +64,7 @@ func _warn() -> void:
 
 ## About how many seconds it takes.
 func lasts() -> float:
-	return seconds * main.closeness.size() * 2 + 8
+	return seconds * (main.closeness.size() * 2 + 2 * main.measured_views().size()) + 12
 
 
 func _box(what: Array[Control], where: Control.LayoutPreset) -> void:
@@ -155,14 +155,56 @@ func _measure() -> String:
 			if _over():
 				return ""
 			out.stages.append(await _stage(playing, ppm))
+	# what lies over the picture, and a camera that goes its own way
+	var views := main.measured_views()
+	for what: String in views:
+		if _over():
+			return ""
+		await (views[what][0] as Callable).call()
+		await frames(10)
+		if _over():
+			return ""
+		var d := await _stage(main.playing, main.rig.ppm(), false, 2.0)
+		d.view = what
+		out.stages.append(d)
+		(views[what][1] as Callable).call()
 	if _over():
 		return ""
 	main.set_playing(false)
+	out.answers_ms = await _answers()
+	if _over():
+		return ""
 	out.after = main.device.report(main.sim, main.status)
 	return JSON.stringify(out, "  ")
 
 
-func _stage(playing: bool, ppm: float) -> Dictionary:
+## How long it takes until everything that has been is told, at the end of what has been played: the median of
+## a few, and the longest.
+func _answers() -> Dictionary:
+	var found: Variant = await ask({"do": "discover"})
+	var who: Array = (found.all as Array).map(func(p: Dictionary) -> int: return int(p.id)) if found is Dictionary and found.get("all") is Array else []
+	var out := {"tick": main.sim.tick()}
+	if who.is_empty():
+		who = [0, 1, 2]
+	var a := int(who[0])
+	for q: Array in [["story", {"do": "story"}], ["everyone", {"do": "circle"}], ["family", {"do": "lines", "of": "family"}],
+			["since_the_beginning", {"do": "since", "from": 0, "county": true, "people": [a]}], ["discover", {"do": "discover"}]]:
+		var took: Array[float] = []
+		for k in 5:
+			if _over():
+				return out
+			var of: Dictionary = q[1].duplicate()
+			of.id = int(who[k % who.size()])
+			var t := Time.get_ticks_usec()
+			await ask(of)
+			took.append(snappedf((Time.get_ticks_usec() - t) / 1000.0, 0.1))
+		took.sort()
+		out[q[0]] = [took[2], took[4]]
+	print("BENCH ", JSON.stringify(out))
+	return out
+
+
+func _stage(playing: bool, ppm: float, pan := true, longer := 1.0) -> Dictionary:
 	main.device.forget()
 	var from := main.sim.tick()
 	var t := Time.get_ticks_msec()
@@ -170,10 +212,11 @@ func _stage(playing: bool, ppm: float) -> Dictionary:
 	var calls := 0
 	var gpu := 0.0
 	var way := 0.0
-	while Time.get_ticks_msec() - t < seconds * 1000 and not _over():
+	while Time.get_ticks_msec() - t < seconds * longer * 1000 and not _over():
 		# (a slow pan, so that each frame shows something else)
-		way += 1.0
-		main.rig.position += Vector2.from_angle(way / 60.0) * 2.0 / ppm
+		if pan:
+			way += 1.0
+			main.rig.position += Vector2.from_angle(way / 60.0) * 2.0 / ppm
 		await get_tree().process_frame
 		if main.world == null:
 			return {}

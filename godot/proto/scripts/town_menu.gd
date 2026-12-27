@@ -13,6 +13,10 @@ var comparing := false
 
 func first(note := "") -> void:
 	super(note)
+	# (above what is for developers, or else above the version)
+	var s := Look.button("Settings", settings)
+	_box.add_child(s)
+	_box.move_child(s, -3 if in_play else -2)
 	if in_play:
 		var b := Look.button("Explore interiors", interiors)
 		_box.add_child(b)
@@ -20,6 +24,25 @@ func first(note := "") -> void:
 		var o := Look.button("What was left behind", showcase)
 		_box.add_child(o)
 		_box.move_child(o, 4)
+
+
+func settings() -> void:
+	_clear("Settings")
+	_say("The camera that finds its own way", 17, Look.PAPER)
+	_say("Touch the eye at the top of the map and it follows a story by itself. It can go in four ways. None of them changes what happens.")
+	var group := ButtonGroup.new()
+	for w: String in Director.WAYS:
+		var b := CheckBox.new()
+		b.text = Director.WAYS[w][0]
+		b.button_group = group
+		b.button_pressed = w == Director.way
+		b.focus_mode = FOCUS_NONE
+		b.custom_minimum_size.y = 44
+		b.set_meta("way", w)
+		b.pressed.connect(func() -> void: Director.choose_way(w))
+		_box.add_child(b)
+		_say(Director.WAYS[w][1])
+	_box.add_child(Look.button("Back", first))
 
 
 ## Buildings of this county to look into, and the staged scenes.

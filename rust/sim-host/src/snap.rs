@@ -85,6 +85,8 @@ pub struct Snap {
     pub undead: Figures,
     /// Whom each of the undead was, or -1.
     pub was: Vec<i32>,
+    /// As what each of them got up: 0 one of the many, 1 a brute, 2 a howler, 3 a lurker, 4 a runner.
+    pub variant: Vec<i8>,
     /// The tick each of them was put down in; [`i32::MIN`]: it was not, or nobody knows any more when.
     pub fell: Vec<i32>,
     pub cars: Cars,
@@ -243,6 +245,7 @@ impl Eyes {
             n.stock[b as usize] = share(s.world.b.chronic.data[b as usize].into(), full);
         }
         let z = &s.Z;
+        n.variant.extend_from_slice(&z.kind.data[n.variant.len().min(z.n as usize)..z.n as usize]);
         n.was.extend_from_slice(&z.person.data[n.was.len().min(z.n as usize)..z.n as usize]);
         let v = &s.V;
         n.cars.x.clone_from(&v.x.data);
@@ -304,6 +307,7 @@ impl Eyes {
         c.people.copy(&n.people);
         c.undead.copy(&n.undead);
         c.was.clone_from(&n.was);
+        c.variant.clone_from(&n.variant);
         c.fell.clone_from(&n.fell);
         c.cars.x.clone_from(&n.cars.x);
         c.cars.y.clone_from(&n.cars.y);

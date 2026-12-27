@@ -10,7 +10,7 @@ use sim_core::tick::rooms::{self, HUB};
 use sim_host::proto::chunk::{Grain, Key};
 use sim_host::proto::gait::dist;
 use sim_host::proto::indoors::How;
-use sim_host::proto::inside::{behind, draw, State};
+use sim_host::proto::inside::{behind, broken_way, draw, State};
 use sim_host::proto::land::Land;
 use sim_host::proto::live::{Eye, Live};
 use sim_host::proto::loader::Loader;
@@ -247,6 +247,49 @@ fn opening_buildings_changes_nothing_and_keeps_nothing() {
     assert_eq!(digest(&mut h), alone);
 }
 
+/// Whoever sits beside one of the undead that was put down is in no danger, also with the roof off, when the
+/// body is seen; one that is up in the same room is one, and is none once it lies there too.
+#[test]
+fn a_body_is_no_danger_and_one_that_is_up_beside_it_is() {
+    let d = Dir::new("bodies");
+    let (mut h, map, land) = county(&d, "run");
+    let real = ticks(&mut h, 3, 4).pop().unwrap();
+    let b = real.people.at.iter().copied().find(|b| *b >= 0).unwrap();
+    let who = real.people.at.iter().position(|x| *x == b).unwrap();
+    let (x, y) = (map.houses[b as usize].x, map.houses[b as usize].y);
+    // the tick with two of the undead, and how each of them is: not there, up, or put down in the same room
+    let with = |tick: i64, how: [Option<u8>; 2]| {
+        let mut s = (*real).clone();
+        s.tick = tick;
+        (s.people.floor[who], s.people.room[who], s.people.s[who]) = (0, 0, state::AWARE);
+        let (n, z) = (how.len(), &mut s.undead);
+        (z.x, z.y, z.at) = (vec![x; n], vec![y; n], vec![b; n]);
+        (z.s, z.act, z.floor, z.room) = (vec![state::DEAD | state::GONE; n], vec![0; n], vec![0; n], vec![0; n]);
+        (s.was, s.variant, s.fell) = (vec![-1; n], vec![0; n], vec![i32::MIN; n]);
+        for (k, how) in how.into_iter().enumerate() {
+            z.s[k] = how.unwrap_or(z.s[k]);
+        }
+        Arc::new(s)
+    };
+    let (up, down) = (Some(0), Some(state::DEAD));
+    for open in [None, Some((b as u32, 0))] {
+        let mut live = Live::new(map.clone(), land.clone());
+        let mut time = 0.0;
+        for (k, (how, danger)) in [([down, None], 0), ([down, up], 1), ([down, down], 0)].into_iter().enumerate() {
+            live.take(with(10 + k as i64, how));
+            for _ in 0..90 {
+                time += DT;
+                live.inside.open(&map, &land, open);
+                live.frame(Eye { lasts: 2.0, ..eye(x, y, 14.0, time) });
+            }
+            let (n, near) = live.beset(who as i64, 60.0);
+            let lie = live.indoors().iter().filter(|s| s.dead).count();
+            let there = if open.is_some() { how.iter().filter(|h| **h == down).count() } else { 0 };
+            assert_eq!((n, lie, near.is_finite()), (danger, there, danger > 0), "step {k}, open: {open:?}");
+        }
+    }
+}
+
 #[test]
 fn staged_scenes_show_their_cast_and_nobody_else() {
     let d = Dir::new("staged");
@@ -400,4 +443,30 @@ fn an_undead_nobody_has_noticed_keeps_away_in_a_hall() {
         let near = nearest(z);
         assert!(if noticed { near < 2.5 } else { near > 4.0 && near > most - 0.1 }, "act {act}: {near} of {most} m");
     }
+}
+
+/// Where a wall is known to have given, it is a window of that side that is broken, or the front door; and where
+/// it is not known, one of the ways into the room that everybody goes through, as ever.
+#[test]
+fn what_is_broken_is_where_it_gave() {
+    let d = Dir::new("gave");
+    let (_h, map, land) = county(&d, "run");
+    let (mut right, mut all) = ([0; 4], [0; 4]);
+    for b in (0..map.houses.len() as u32).step_by(7) {
+        let p = Plan::new(&map, &land, b);
+        let s = &p.storeys[0];
+        for side in 0..4u8 {
+            let (w, d) = (p.lot.w / 2.0, p.lot.d / 2.0);
+            let at = p.lot.outward([(0.0, -d), (w, 0.0), (0.0, d), (-w, 0.0)][usize::from(side)]);
+            let has = s.windows.iter().any(|w| w.side == side);
+            let k = usize::from(side);
+            all[k] += usize::from(has || side == 0);
+            right[k] += usize::from(match broken_way(&p, Some(at)) {
+                Some(w) => s.windows[w].side == side,
+                None => side == 0 && has,
+            });
+        }
+    }
+    println!("{right:?} of {all:?}");
+    assert!(all.iter().sum::<usize>() > 100 && right[1..] == all[1..] && right[0] * 10 >= all[0] * 9);
 }

@@ -4,7 +4,7 @@
 //! - [`land`]: what the ground is like, and how each building sits on its lot;
 //! - [`mesh`], [`build`], [`models`]: triangles, buildings, vehicles;
 //! - [`chunk`]: a square of the county with all that stands in it; [`loader`]: made on a thread;
-//! - [`folk`]: how each person looks, for good;
+//! - [`folk`]: how each person looks, for good; [`face`]: their portrait;
 //! - [`gait`]: how someone gets from one tick's place to the next, at a pace that legs have;
 //! - [`plan`], [`furnish`]: a building's rooms as a place, with doors, windows and furniture, worked out
 //!   when it is opened; [`inside`]: that as a mesh, and [`indoors`]: those who are in it;
@@ -19,6 +19,7 @@ pub mod bays;
 pub mod build;
 pub mod chunk;
 pub mod clash;
+pub mod face;
 pub mod folk;
 pub mod furnish;
 pub mod gait;

@@ -1,4 +1,4 @@
-//! Tells the story of someone in a kept run: `story DIR ID [TICK] [story|family|company|these|trace|horde] [ID..]`.
+//! Tells the story of someone in a kept run: `story DIR ID [TICK] [story|family|company|these|circle|trace|horde|bonds|watch [FROM]|since [FROM]] [ID..]`.
 
 use sim_core::save::Store;
 use sim_host::story;
@@ -42,10 +42,79 @@ fn main() {
                 println!("{} {} {} [{}] {}. {}", x["id"], x["name"], x["age"], x["kind"], x["text"], x["more"]);
             }
         }
+        // (as a camera would hear it that keeps to them, tick by tick, up to TICK)
+        Some("watch") => {
+            let from: i64 = a.get(4).and_then(|t| t.parse().ok()).unwrap_or(0);
+            let mut seen = std::collections::BTreeSet::new();
+            let (mut most, mut all) = (0.0f64, 0.0);
+            for t in from + 1..=v.tick() {
+                let began = std::time::Instant::now();
+                let said = story::watch(v.then(t), id, (t - 36).max(from), false).unwrap();
+                let took = began.elapsed().as_secs_f64() * 1e3;
+                (most, all) = (most.max(took), all + took);
+                for b in said["beats"].as_array().unwrap() {
+                    let text = |k: &str| story::plain(b[k].as_str().unwrap());
+                    if seen.insert(text("key")) {
+                        let why: Vec<_> =
+                            b["why"].as_array().unwrap().iter().map(|w| story::plain(w.as_str().unwrap())).collect();
+                        let big = if b["big"] == true { "**" } else { "" };
+                        println!(
+                            "at {t}: {} {} {} [{}] {big}{}{big} | {} | {}",
+                            b["who"],
+                            text("day"),
+                            text("hour"),
+                            text("kind"),
+                            text("head"),
+                            why.join(". "),
+                            text("know")
+                        );
+                    }
+                }
+            }
+            println!("{:.1} ms at the longest, {:.1} ms in the mean", most, all / (v.tick() - from).max(1) as f64);
+        }
+        // (what happened to them and to the county from FROM on)
+        Some("since") => {
+            let from: i64 = a.get(4).and_then(|t| t.parse().ok()).unwrap_or(0);
+            let of = [story::Kept::Person(id), story::Kept::Building(v.facts().home[id as usize].into())];
+            let began = std::time::Instant::now();
+            let s = story::since(v, &of, from, true, false).unwrap();
+            println!("{:.1} ms", began.elapsed().as_secs_f64() * 1e3);
+            let began = std::time::Instant::now();
+            story::since(v, &of[..1], v.tick() - 1, false, false).unwrap();
+            println!("{:.1} ms for the last tick of one", began.elapsed().as_secs_f64() * 1e3);
+            println!("{s:#}");
+        }
+        Some("circle") => {
+            let c = story::circle(v, id, false).unwrap();
+            println!("{} | {} | {} | {}", c["title"], c["sub"], c["state"], c["clock"]);
+            for g in c["groups"].as_array().unwrap() {
+                println!("== {} | {} | {} more", g["head"], g["note"], g["more"]);
+                for r in g["rows"].as_array().unwrap() {
+                    let of = [&r["name"], &r["age"], &r["is"], &r["how"], &r["variant"], &r["status"], &r["unknown"]];
+                    println!("   {}", of.map(|x| x.as_str().map_or(x.to_string(), Into::into)).join(" | "));
+                }
+            }
+        }
+        Some("bonds") => {
+            let h = story::horde(v, id).unwrap();
+            println!("{} undead, {}", h["n"], h["where"]);
+            for b in h["bonds"].as_array().unwrap() {
+                println!("== {} [{}]", b["head"], b["kind"]);
+                for w in b["who"].as_array().unwrap() {
+                    let x = &h["each"][w["at"].as_u64().unwrap() as usize];
+                    println!("   {} | {} | {} | {}", x["name"], x["age"], w["is"], x["variant"]);
+                }
+            }
+        }
         Some("horde") => println!("{}", story::horde(v, id).unwrap()),
         Some("trace") => println!("{:#}", story::trace(v, id, false).unwrap()),
         _ => {
             let v = story::story(v, id, false).unwrap();
+            if a.iter().any(|x| x == "json") {
+                println!("{v}");
+                return;
+            }
             println!("{} | {} | {}", v["title"], v["sub"], v["state"]);
             for p in v["people"].as_array().unwrap() {
                 println!("   {} {} {} {} unknown={}", p["name"], p["tie"], p["how"], p["note"], p["unknown"]);

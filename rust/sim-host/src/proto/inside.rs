@@ -897,9 +897,29 @@ impl Maker<'_> {
 
 /// Which way in was broken: the engine says that a building was, and that the dead come into the room
 /// everyone goes through, not by what. So it is a window or the door of that room, always the same.
-pub fn broken_way(p: &Plan) -> Option<usize> {
+/// `at`: where in the town the wall is that gave, if that was noted. A window of that side then, or the front
+/// door if it is the front.
+pub fn broken_way(p: &Plan, at: Option<P>) -> Option<usize> {
     let s = &p.storeys[0];
     let hub = s.rooms.iter().position(|r| r.is(HUB))?;
+    if let Some((x, y)) = at {
+        let (u, v) = p.lot.inward(x, y);
+        let (u, v) = (u / p.lot.w.max(1.0), v / p.lot.d.max(1.0));
+        let side = match (u.abs() > v.abs(), u > 0.0, v > 0.0) {
+            (true, right, _) => 3 - 2 * u8::from(right),
+            (false, _, back) => 2 * u8::from(back),
+        };
+        // (of the room that everybody goes through if it has one there, for into that they come)
+        let there = (0..s.windows.len()).filter(|&k| s.windows[k].side == side);
+        let best = there.min_by_key(|&k| (s.windows[k].room != hub, (dice(p.b, 262 + k as u32) * 1e6) as u32));
+        if side != 0 || dice(p.b, 262) < 0.4 {
+            if best.is_some() {
+                return best;
+            }
+        } else {
+            return None;
+        }
+    }
     let glass: Vec<usize> = (0..s.windows.len()).filter(|&k| s.windows[k].room == hub).collect();
     let k = (dice(p.b, 262) * (glass.len() + 1) as f32) as usize;
     glass.get(k).copied()

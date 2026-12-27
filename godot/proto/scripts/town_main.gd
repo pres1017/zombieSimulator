@@ -7,6 +7,8 @@ extends Main
 const PACES: Array = [[1.0 / 75.0, "4\u00d7"], [0.04, "12\u00d7"], [0.2, "1 min/s"], [1.0, "5 min/s"], [6.0, "30 min/s"], [0.0, "Fastest"]]
 
 
+## So many ticks gone by in seconds are worth a word on what happened in them.
+const MISSED := 72
 ## A building opens from so many pixels to the meter on.
 const OPEN_FROM := 7.0
 const SIZES: Array[String] = ["large", "medium", "small"]
@@ -23,6 +25,12 @@ var _scene := 0
 var _next := 0.0
 ## Ticks may come faster than people can walk: when that stops, they still walk to where they are, s.
 var _settling := 0.0
+## The camera that finds its own way, when asked for.
+var director := Director.new()
+## Whom and what one keeps an eye on.
+var watching := Watching.new()
+## Since when it goes on by hours, or -1.
+var _hours_from := -1
 
 
 func _ready() -> void:
@@ -30,6 +38,15 @@ func _ready() -> void:
 	speed = 2
 	closeness = [0.0, 0.2, 0.8, 3.0, 9.0, 24.0]
 	super()
+	director.main = self
+	Director.read_way()
+	Director.way = arg("way", Director.way) # (for films and checks)
+	add_child(director)
+	answered.connect(director.take)
+	watching.main = self
+	add_child(watching)
+	answered.connect(watching.take)
+	watching.alert.connect(func(a: Dictionary) -> void: (hud as TownHud).alarm(a))
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--scene=") or a.begins_with("--film=") or a.begins_with("--pan=") or a.begins_with("--rooms="):
 			_tool = load("res://proto/scripts/tools/%s.gd" % a.trim_prefix("--").get_slice("=", 0)).new()
@@ -88,6 +105,9 @@ func treat(which: int) -> void:
 func make_rig() -> Rig:
 	var r := TownRig.new()
 	(world as Town).rig = r
+	r.touched.connect(func() -> void:
+		r.taken = r.taken or director.on
+		stop_watching())
 	return r
 
 
@@ -120,6 +140,21 @@ func make_menu() -> Menu:
 
 func make_hud() -> Hud:
 	var h := TownHud.new(sim)
+	watching.open(run_dir, int(status.get("tick", 0)))
+	h.watching_ = watching
+	(h.card as TownCard).marked = watching.has
+	(h.card as TownCard).mark_wanted.connect(func(k: int, i: int, name_: String) -> void:
+		if not watching.turn(k, i, name_):
+			h.notice("%d are marked already: take a mark from one of them first." % Watching.MOST))
+	h.steps.shows.connect(func(at: Vector2) -> void:
+		# (kept to, for how much of the picture is covered changes with what is said)
+		rig.follow = func() -> Vector2: return at
+		rig.go(at, clampf(rig.ppm(), 9.0, 16.0)))
+	h.steps.closed.connect(func() -> void:
+		rig.follow = Callable()
+		h.stepping(false)
+		_stale = true)
+	h.steps_wanted.connect(step_through)
 	h.floor_wanted.connect(func(by: int) -> void:
 		var t := world as Town
 		if hud.card.kind == 3 or not _staged.is_empty():
@@ -139,6 +174,14 @@ func make_hud() -> Hud:
 		_stale = true) # (also while it stands still)
 	h.turned.connect(func() -> void: (rig as TownRig).turn())
 	h.slower_pressed.connect(func() -> void: set_speed(maxi(speed - 1, 0)))
+	h.watch_pressed.connect(watch)
+	h.watch_over.connect(stop_watching)
+	director.cast.connect(h.show_cast)
+	director.said.connect(h.caption)
+	director.dark.connect(h.darken)
+	h.cast_pressed.connect(func(p: int) -> void:
+		stop_watching()
+		show_one(0, p))
 	h.speed_pressed.connect(func() -> void:
 		# (Main goes round; here fastest is the end)
 		if speed == speeds.size() - 1:
@@ -156,11 +199,72 @@ func make_hud() -> Hud:
 	return h
 
 
+## The camera goes its own way from here on: with whoever is on the card and those they belong to, or with
+## a story that it finds.
+func watch() -> void:
+	end_scene()
+	var c := hud.card
+	watch_from(c.id if c.kind == 0 else (int((c as TownCard).story.get("id", -1)) if c.kind == 1 else -1))
+
+
+func watch_from(p: int) -> void:
+	for k in 4: # (a page, a list over it, the sheet)
+		hud.back()
+	hud.card.close_card()
+	(hud as TownHud).watching(true)
+	director.start(p)
+
+
+## Goes through what has been, one thing after another; the run stands still meanwhile.
+func step_through(all: Array, at: int, person: int) -> void:
+	stop_watching()
+	set_playing(false)
+	for k in 3: # (a page, the sheet)
+		hud.back()
+	hud.card.close_card()
+	rig.follow = Callable()
+	var h := hud as TownHud
+	h.steps.rig = rig as TownRig
+	h.stepping(true)
+	h.steps.open(all, at, person)
+
+
+## And is the player's again, where it is.
+func stop_watching() -> void:
+	if not director.on:
+		return
+	var who := director.with()
+	director.stop()
+	rig.follow = Callable()
+	(hud as TownHud).watching(false)
+	if who >= 0:
+		_open_card(0, who)
+	hud.set_playing(playing, speeds[speed][1])
+
+
+## Another pace, taken by the camera.
+func pace(k: int) -> void:
+	set_speed(k)
+
+
+## After hours have gone by in seconds one may want to know what happened in them.
+func _by_hours(on: bool) -> void:
+	if on == (_hours_from >= 0):
+		return
+	var from := _hours_from
+	_hours_from = seen_tick() if on else -1
+	if not on and seen_tick() - from >= MISSED:
+		var hours := (seen_tick() - from) / 12
+		(hud as TownHud).alarm({"head": "%d hours went by" % hours if hours < 48 else "%d days went by" % (hours / 24), "text": "See what happened meanwhile", "kind": -1, "id": from, "why": "hours"})
+
+
 ## A tick is five minutes and at the slowest takes most of a minute to be shown. So to pause is to
 ## stand still in the middle of one, and to go on, at whatever pace, goes on from there.
 func set_playing(on: bool) -> void:
 	if on:
 		end_scene()
+		(hud as TownHud).steps.close()
+	_by_hours(on and speed >= PACES.size() - 2 and not director.on)
 	var pace: float = speeds[speed][0]
 	playing = on
 	sim.pause()
@@ -204,7 +308,8 @@ func _process(delta: float) -> void:
 ## Which building is open: the one that was chosen, or the one that whoever is followed is in.
 func _open_up() -> void:
 	var t := world as Town
-	var kind := hud.card.kind
+	var kind := 0 if director.on else hud.card.kind
+	var id := director.who if director.on else hud.card.id
 	var b := -1
 	var floor_wanted := 0
 	if rig.zoom.x >= OPEN_FROM:
@@ -212,8 +317,8 @@ func _open_up() -> void:
 			b = hud.card.id
 			floor_wanted = _floor
 		elif kind == 0 or kind == 1:
-			b = sim.stage_about(kind, hud.card.id)
-			floor_wanted = maxi(sim.stage_floor(kind, hud.card.id), 0) if b >= 0 else 0
+			b = sim.stage_about(kind, id)
+			floor_wanted = maxi(sim.stage_floor(kind, id), 0) if b >= 0 else 0
 	t.open(b, floor_wanted)
 	if t.is_opening():
 		_stale = true
@@ -224,6 +329,7 @@ func _open_up() -> void:
 
 ## Show one of the made-up scenes (sim_host::proto::staged) in place of the run, which stands still.
 func play_scene(k: int) -> void:
+	stop_watching()
 	end_scene()
 	set_playing(false)
 	hud.back()
@@ -304,11 +410,18 @@ func _act(delta: float) -> void:
 
 
 func leave() -> void:
+	director.stop()
+	watching.store()
+	watching.close()
+	_hours_from = -1
 	_staged = {}
 	super()
 
 
 func to_menu() -> void:
+	watching.store()
+	(hud as TownHud).steps.close()
+	stop_watching()
 	end_scene()
 	super()
 
@@ -324,7 +437,44 @@ func on_floor() -> int:
 
 func _tell() -> void:
 	super()
+	# (whoever is on the sheet is looked at)
+	var card := hud.card as TownCard
+	var w := card.whose()
+	if hud.card.visible and w.y >= 0 and w.x >= 0:
+		watching.looks_at(w.x, w.y, card.told_to())
+	elif director.on:
+		watching.looks_at(0, director.who, director.seen_to())
 	(hud as TownHud).page.keep_up(seen_tick())
+
+
+## The camera on its own way, that camera going from one to another far off every second and a half, the sheet
+## with all of a story, and all the news since it began.
+func measured_views() -> Dictionary:
+	var h := hud as TownHud
+	var cuts: Array[Timer] = []
+	var c := sim.census()
+	var all := int(c.living + c.dead + c.gone)
+	var cut := func() -> void:
+		if director.on:
+			director._go(randi() % maxi(all, 1), "measured", true)
+	var of := func() -> int: return director.who if director.who >= 0 else 0
+	return {
+		"camera": [func() -> void: watch_from(-1), stop_watching],
+		"camera, a cut every 1.5 s": [func() -> void:
+			watch_from(of.call())
+			cuts.append(Timer.new())
+			add_child(cuts[0])
+			cuts[0].timeout.connect(cut)
+			cuts[0].start(1.5), func() -> void:
+			cuts[0].queue_free()
+			stop_watching()],
+		"a story": [func() -> void:
+			show_one(0, of.call())
+			(h.card as TownCard).pull(2), func() -> void: h.back()],
+		"since it began": [func() -> void:
+			h.show_panel(h.news)
+			h.news_of("since", 0), func() -> void: h.back()],
+	}
 
 
 func drawn() -> Array:
@@ -334,12 +484,14 @@ func drawn() -> Array:
 func redraw() -> void:
 	var t := Time.get_ticks_usec()
 	(world as Town).lasts = _between if _staged.is_empty() else float(_staged.lasts)
-	var who := sim.stage_place(hud.card.kind, hud.card.id) if rig.follow.is_valid() and hud.card.kind <= 1 else Vector4(NAN, 0, 0, 0)
+	var kind := 0 if director.on else hud.card.kind
+	var id := director.who if director.on else hud.card.id
+	var who := sim.stage_place(kind, id) if rig.follow.is_valid() and kind <= 1 else Vector4(NAN, 0, 0, 0)
 	(world as Town).watched = Vector2(who.x, who.z) if is_finite(who.x) and who.w == -1.0 else Vector2.INF
 	world.show_view(rig.view(), rig.ppm(), _share)
 	draw_us = Time.get_ticks_usec() - t
 	var n := _names as TownNames
-	n.mark = sim.stage_place(hud.card.kind, hud.card.id) if hud.card.kind >= 0 else Vector4(NAN, 0, 0, 0)
+	n.mark = sim.stage_place(kind, id) if kind >= 0 else Vector4(NAN, 0, 0, 0)
 	if hud.card.kind == 3 and (world as Town).opened == hud.card.id:
 		n.mark.x = NAN # (one sees which)
 	n.portrait = sim.stage_portrait()
@@ -379,6 +531,7 @@ func _where(kind: int, id: int) -> Vector2:
 
 
 func show_one(kind: int, id: int) -> void:
+	stop_watching()
 	_open_card(kind, id)
 	hud.card.visible = true
 	rig.lean = hud.covered()
