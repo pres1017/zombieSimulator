@@ -265,7 +265,7 @@ func _news_link(m: String) -> void:
 
 func _look_for(name_: String) -> void:
 	_asked = sim.ask('{"do":"suggest"}') if name_.strip_edges() == "" \
-			else sim.ask(JSON.stringify({"do": "find", "name": name_}))
+			else sim.ask(JSON.stringify({"do": "find", "name": name_, "tick": maxi(card._tick, 0)}))
 
 
 ## Whether the answer was for the search.

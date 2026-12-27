@@ -9,7 +9,7 @@ use sim_core::history::view::Place;
 use sim_core::history::{History, View, What};
 use sim_core::save::Store;
 use sim_host::story::{self, Beat, Of, Rest};
-use sim_host::{Host, Phase};
+use sim_host::{Host, Phase, Setup};
 
 mod common;
 use common::{begin_with, digest, wait, Dir, TICKS};
@@ -23,8 +23,8 @@ fn to(h: &mut Host, t: i64) {
 }
 
 /// A run in which much happens in a day and a half, and its past up to the middle and to the end.
-fn past() -> (Dir, History, History) {
-    let d = Dir::new("story");
+fn past(name: &str) -> (Dir, History, History) {
+    let d = Dir::new(name);
     let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=6"]);
     for t in [HALF, END] {
         to(&mut h, t);
@@ -65,7 +65,7 @@ fn words(b: &Beat) -> String {
 
 #[test]
 fn stories_say_only_what_the_record_has() {
-    let (_d, half, end) = past();
+    let (_d, half, end) = past("story");
     let v = end.at(END);
     let f = v.facts();
     let who = some(&v, 150);
@@ -156,6 +156,8 @@ fn stories_say_only_what_the_record_has() {
     }
     assert_eq!(story::discover(then, None).unwrap(), story::discover(now, None).unwrap());
 
+    deaths_keep_their_cause(&v);
+    fevers_tell_who_sat_there(&v);
     a_bite_nobody_knows_of(&v);
     lines_are_whole(&v, &who);
     ways_of_an_infection(&v, &log);
@@ -207,6 +209,169 @@ fn a_bite_nobody_knows_of(v: &View) {
         // (and whoever asks for everything is told)
         assert!(story::story(*v, p, true).unwrap()["state"].as_str().unwrap().contains("does not know"));
     }
+}
+
+/// Whoever is killed by the undead died of that, also when they had been bitten before and get up
+/// later: in their own story and in that of those who are close to them.
+fn deaths_keep_their_cause(v: &View) {
+    let (mut killed, mut turned) = (0, 0);
+    for p in 0..v.facts().people() as i64 {
+        if v.standing(p).unwrap().is_none_or(|s| s.alive) {
+            continue;
+        }
+        let own = v.about(What::Person, p, 0).unwrap();
+        let Some(died) = own.iter().find(|e| e.kind == "death" && e.says["a"] == p) else { continue };
+        let up = own.iter().find(|e| matches!(e.kind.as_str(), "turned" | "rose") && e.says["a"] == p);
+        let bitten = own.iter().any(|e| e.kind == "bitten" && e.says["a"] == p && e.t <= died.t);
+        let cause = died.says["cause"].as_str().unwrap();
+        let near = v.facts().close_to(p).into_iter().map(|k| k.0);
+        for q in near.chain([p]) {
+            let of = |v: View| {
+                let all = story::beats(v, q, false).unwrap();
+                all.into_iter().find(|b| matches!(b.kind, "death" | "loss") && b.rests.contains(&Rest::Line(died.n)))
+            };
+            let Some(b) = of(*v) else { continue };
+            let first = story::plain(&b.why[0]);
+            if cause == "turned" {
+                turned += usize::from(bitten);
+                assert_eq!(first.starts_with("Of the "), bitten || first.contains("scratch"), "{b:?}");
+                continue;
+            }
+            assert_eq!(first.to_lowercase(), cause, "{b:?}");
+            // (it was told so before they got up)
+            if let Some(up) = up.filter(|u| bitten && u.t > died.t + 1) {
+                killed += 1;
+                let before = of(v.then(up.t - 1)).expect("it is told at once");
+                assert_eq!(before.why[0], b.why[0]);
+                assert!(!before.why.iter().any(|w| w.contains("back up")), "{before:?}");
+            }
+        }
+    }
+    assert!(killed > 3 && turned > 3, "{killed} were bitten, killed and got up, {turned} died of a bite");
+}
+
+/// Whoever sat with someone through a fever has it in their story, once, and so has the other.
+fn fevers_tell_who_sat_there(v: &View) {
+    let all: Vec<(What, i64)> = (0..v.facts().people() as i64).map(|p| (What::Person, p)).collect();
+    let sat: Vec<_> = v.about_any(&all, 0).unwrap().into_iter().filter(|e| e.kind == "sat_with").collect();
+    assert!(!sat.is_empty(), "nobody sat with anyone");
+    for e in sat {
+        let (a, b) = (e.says["a"].as_i64().unwrap(), e.says["b"].as_i64().unwrap());
+        for (p, other) in [(a, b), (b, a)] {
+            let told: Vec<_> = story::beats(*v, p, false)
+                .unwrap()
+                .into_iter()
+                .filter(|x| x.rests.contains(&Rest::Line(e.n)))
+                .collect();
+            assert_eq!(told.len(), 1, "{e:?} for {p}: {told:?}");
+            assert!(words(&told[0]).contains(&format!("<{other}|")), "{:?}", told[0]);
+        }
+    }
+}
+
+fn ask(h: &mut Host, q: Value) -> Value {
+    let n = h.question(q.to_string());
+    let mut said = None;
+    let got = std::cell::RefCell::new(&mut said);
+    wait(h, |h| {
+        if let Some(a) = h.answers().into_iter().find(|a| a.0 == n) {
+            **got.borrow_mut() = Some(serde_json::from_str(&a.1).unwrap());
+        }
+        got.borrow().is_some()
+    });
+    said.unwrap()
+}
+
+/// Whoever dies in the tick that is on its way to be shown is found alive by name until it has been.
+#[test]
+fn a_name_is_found_as_the_picture_has_them() {
+    let d = Dir::new("find");
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=6"]);
+    to(&mut h, HALF);
+    h.save(None);
+    wait(&h, |h| h.saves().iter().any(|s| s.1.is_ok()));
+    let store = Store::open_read_only(&d.0.join("run")).unwrap();
+    let ck = store.list().unwrap().into_iter().filter_map(|c| c.1.ok()).find(|c| c.tick == HALF).unwrap();
+    let past = store.history(&ck).unwrap();
+    let v = past.at(HALF);
+    let last = (0..v.facts().people() as i64).filter_map(|p| {
+        let own = v.about(What::Person, p, 0).unwrap();
+        own.iter().find(|e| e.kind == "death" && e.says["a"] == p).map(|e| (e.t, p))
+    });
+    let (t, p) = last.max().expect("somebody died");
+    for (tick, alive) in [(t, true), (t + 1, false)] {
+        assert_eq!(v.then(tick).standing(p).unwrap().unwrap().alive, alive, "died in tick {t}");
+        let all = ask(&mut h, json!({"do": "find", "name": v.facts().person(p), "tick": tick}));
+        let one = all.as_array().unwrap().iter().find(|x| x["id"] == p).expect("they are found");
+        assert_eq!(one["alive"], alive, "at {tick}, died in tick {t}");
+    }
+}
+
+/// A bite in their sleep is on no card before they know of it, neither on their own nor on that of
+/// whoever gave it nor on that of the house, and on all of them after. (Made by hand: whoever is
+/// attacked wakes, so that a run hardly ever has one.)
+#[test]
+fn a_bite_in_their_sleep_is_on_no_card() {
+    let d = Dir::new("secret");
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=6"]);
+    to(&mut h, HALF);
+    h.stop(true);
+    wait(&h, Host::ended);
+    let dir = d.0.join("run");
+
+    let mut store = Store::open(&dir).unwrap();
+    let mut r = store.restore_latest().unwrap().run;
+    let s = &mut r.snap.sim;
+    let (hu, t) = (&mut s.H, s.tick);
+    let p = (0..hu.n as usize)
+        .find(|&p| {
+            let level = s.know.level.data[p] < 2 || s.know.fight_only.data[p];
+            hu.alive.data[p] && hu.b.data[p] >= 0 && hu.b.data[p] == hu.home.data[p] && !hu.infected.data[p] && level
+        })
+        .expect("somebody at home who does not know what a bite does");
+    let z = (0..s.Z.n as usize).find(|&z| s.Z.alive.data[z] && s.Z.person.data[z] >= 0).expect("one of the undead");
+    let b = hu.b.data[p];
+    (hu.infected.data[p], hu.knows_bitten.data[p], hu.asleep.data[p]) = (true, false, true);
+    (hu.bitten_tick.data[p], hu.turn_tick.data[p]) = (t as i32, t as i32 + 500);
+    s.know.shrugged.0.push((p as i64, t));
+    s.log.n += 1;
+    let zp = s.Z.person.data[z];
+    r.snap.meta.events.push(format!(r#"{{"t":{t},"k":"bitten","a":{p},"z":{z},"bld":{b},"zp":{zp}}}"#));
+    r.run_ticks(1, "day").unwrap();
+    assert!(!r.sim().H.knows_bitten.data[p]);
+    store.checkpoint(&mut r, None).unwrap();
+    drop((store, r));
+
+    let cards = [("undead", z as i64), ("person", p as i64), ("building", b.into())];
+    let look = |knows: bool| {
+        let mut h = Host::start(Setup::Open { dir: dir.clone(), save: None });
+        wait(&h, |h| h.status().phase != Phase::Starting);
+        for (what, id) in cards {
+            let c = ask(&mut h, json!({"do": what, "id": id}));
+            let told = c["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["tick"] == t && e["text"].as_str().unwrap().contains(" bitten by "));
+            assert_eq!(told, knows, "the {what}: {c}");
+        }
+        let s = ask(&mut h, json!({"do": "story", "undead": z}));
+        let told = s["beats"].as_array().unwrap().iter().any(|b| b["kind"] == "undead" && b["tick"] == t);
+        assert_eq!(told, knows, "the story of who gave it: {s}");
+        h.stop(false);
+        wait(&h, Host::ended);
+    };
+    look(false);
+
+    let mut store = Store::open(&dir).unwrap();
+    let mut r = store.restore_latest().unwrap().run;
+    r.snap.sim.know.level.data[p] = 2;
+    r.snap.sim.know.fight_only.data[p] = false;
+    r.run_ticks(2, "day").unwrap();
+    assert!(r.sim().H.alive.data[p] && r.sim().H.knows_bitten.data[p], "they see it for what it is");
+    store.checkpoint(&mut r, None).unwrap();
+    drop((store, r));
+    look(true);
 }
 
 fn lines_are_whole(v: &View, who: &[i64]) {

@@ -125,7 +125,7 @@ func _followed() -> void:
 ## The sheet of somebody one follows grows from how things stand to their story and to the page of
 ## lines, tells nothing ahead of the clock, and whom to follow is offered by what has happened to them.
 func _stories() -> void:
-	var was := get_window().size
+	var before := get_window().size
 	get_window().size = Vector2i(430, 932)
 	await frames(5)
 	var hud := main.hud as TownHud
@@ -173,11 +173,25 @@ func _stories() -> void:
 		if not card.story.get("up", false):
 			continue # (put down by now)
 		hold("one of the undead is told of by who they were", card._title.text.begins_with("What had been "), card._title.text)
+		var was := int(card.story.id)
+		if was == z:
+			continue # (their numbers are to differ, or nothing would show a mix-up)
 		for of: String in ["trace", "horde"]:
 			card.page_wanted.emit(of)
 			await until(func() -> bool: return hud.page.told.has("back" if of == "trace" else "n"), 30.0)
 			await frames(3)
 			hold("its page opens: " + of, hud.page.visible and hud.page._body.get_child_count() > 0, hud.page._title.text)
+			hold("and is of the same one", int(hud.page.told.id) == (was if of == "trace" else z), [hud.page.told.id, was, z])
+		for of: String in ["these", "family"]:
+			hud.page.open(1, z, of)
+			await until(func() -> bool: return hud.page.told.has("lanes"), 30.0)
+			hold("and beside the others it is who they were: " + of, int(hud.page.told.id) == was
+					and hud.page.told.lanes.any(func(l: Dictionary) -> bool: return int(l.id) == was), [hud.page.told.id, was, z])
+		hud.page.open(1, z, "horde")
+		await until(func() -> bool: return hud.page.told.has("n"), 30.0)
+		hud.page.add(who)
+		await until(func() -> bool: return hud.page.told.get("lanes", []).size() == 2, 30.0)
+		hold("with somebody put beside them too", hud.page.told.lanes.map(func(l: Dictionary) -> int: return int(l.id)) == [was, who], [was, who])
 		hud.back()
 		break
 	hud.back()
@@ -196,8 +210,13 @@ func _stories() -> void:
 		hold("after a death the sheet has room for whom to go on with", card._went.get_child_count() > 0
 				and card._strip.get_global_rect().end.y <= card.get_global_rect().end.y, [card._strip.get_global_rect(), card.get_global_rect()])
 	hold("one of the dead has a story", gone >= 0, gone)
+	if gone >= 0:
+		hud.show_panel(hud.find)
+		hud._look_for(card.story.title)
+		await until(func() -> bool: return hud._found.get_child_count() == 1, 30.0)
+		hold("and is found by name", hud._found.get_child_count() >= 1, card.story.title)
 	hud.back()
-	get_window().size = was
+	get_window().size = before
 	await frames(5)
 
 

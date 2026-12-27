@@ -213,7 +213,7 @@ fn to_do(pick: &str) -> Option<&'static str> {
 }
 
 /// Lines that are told in some other way, or that say nothing to anyone but whoever tunes the engine.
-const TOLD: [&str; 33] = [
+const TOLD: [&str; 32] = [
     "bitten",
     "bite_clean",
     "scratched",
@@ -245,11 +245,10 @@ const TOLD: [&str; 33] = [
     "breach",
     "abandon_car",
     "realises_bite",
-    "sat_with",
     "learn_rule",
 ];
 /// Lines that count as details and are still worth a beat.
-const TELLING: [&str; 4] = ["treated", "refused", "gate", "band_safe"];
+const TELLING: [&str; 5] = ["sat_with", "treated", "refused", "gate", "band_safe"];
 
 impl<'a> Teller<'a> {
     fn new(v: View<'a>, p: i64, dev: bool) -> Teller<'a> {
@@ -744,14 +743,23 @@ impl<'a> Teller<'a> {
             let mine = path.iter().find(|s| s.from == t).is_some_and(|s| s.routine);
             if apart && far && !path.iter().rfind(|s| s.from < t).is_some_and(|s| s.routine) {
                 // (left behind: that has a line of its own)
-                if self.v.about(What::Person, p, t - 1)?.iter().any(|e| e.kind == "left_behind" && e.t <= t) {
+                let of: Vec<i64> = std::iter::once(p).chain(who.iter().copied()).collect();
+                let mut behind = None;
+                for &m in &of {
+                    let near = self.v.about(What::Person, m, t - 1)?;
+                    behind = behind.or(near.into_iter().find(|e| e.kind == "left_behind" && e.t <= t));
+                }
+                if behind.as_ref().is_some_and(|e| [deed(e, "a"), deed(e, "b")].contains(&Some(p))) {
                     continue;
                 }
-                let of: Vec<i64> = std::iter::once(p).chain(who.iter().copied()).collect();
-                let mut b = Beat::new(t, "parted", upper(format!("{} get separated on the way", self.names(&of))));
+                let told = behind.and_then(|e| Some((self.line(&e)?, e.n)));
+                let head =
+                    told.as_ref().map_or(format!("{} get separated on the way", self.names(&of)), |x| x.0.clone());
+                let mut b = Beat::new(t, "parted", upper(head));
                 b.at = self.v.then(t + 1).standing(p)?.map(|s| s.place);
                 b.why.extend(b.at.map(|at| upper(self.place(at))));
                 b.rests = of.iter().map(|&m| Rest::Move(m, t)).filter(|r| self.moved(r)).collect();
+                b.rests.extend(told.map(|x| Rest::Line(x.1)));
                 all.push(b.big(true));
                 continue;
             }
@@ -1109,6 +1117,12 @@ impl<'a> Teller<'a> {
         let mut rests = vec![Rest::Line(died.n)];
         let cause = died.says["cause"].as_str().unwrap_or_default();
         let she = self.she(q);
+        // (somebody bitten before they were killed died of the killing: the bite is why they get up)
+        let killed = !matches!(cause, "" | "turned");
+        if killed {
+            why.push(upper(cause.into()));
+        }
+        let mut of = String::new();
         if let Some(e) = self.source(q)? {
             let how = if e.kind == "scratched" { "scratch" } else { "bite" };
             let when = if e.t == 0 && deed(&e, "z").is_none() {
@@ -1117,16 +1131,18 @@ impl<'a> Teller<'a> {
                 format!(" at {}", hour(self.f, e.t, died.t))
             };
             let by = if when.is_empty() { String::new() } else { format!(" from {}", self.biter(q, &e)) };
-            why.push(format!("Of the {how}{when}{by}"));
+            if killed {
+                of = format!(", of the {how}{when}{by}");
+            } else {
+                why.push(format!("Of the {how}{when}{by}"));
+            }
             rests.push(Rest::Line(e.n));
-        } else if !matches!(cause, "" | "turned") {
-            why.push(upper(cause.into()));
         }
         if let Some(u) = up {
             why.push(if u.t - died.t < 3 {
-                format!("{} gets back up", upper(she.into()))
+                format!("{} gets back up{of}", upper(she.into()))
             } else {
-                format!("{} gets back up at {}", upper(she.into()), hour(self.f, u.t, died.t))
+                format!("{} gets back up at {}{of}", upper(she.into()), hour(self.f, u.t, died.t))
             });
             rests.push(Rest::Line(u.n));
         }
@@ -1303,7 +1319,7 @@ impl<'a> Teller<'a> {
 
     /// Whether `q` knows that they were bitten then, or is dead and past keeping it.
     fn noticed(&self, q: i64, e: &Event) -> Result<bool> {
-        Ok(self.v.standing(q)?.is_some_and(|s| !s.alive) || self.v.known_to(q, e.t)?.iter().any(|x| x.n == e.n))
+        noticed(self.v, q, e)
     }
 
     // ------------------------------------------------------------ the rest
@@ -1403,6 +1419,22 @@ impl<'a> Teller<'a> {
                 continue;
             }
             if !(self.dev || knew.contains(&e.n)) {
+                continue;
+            }
+            // who sat with whom through a fever: hers who sat, and to the other a word on the fever itself
+            if kind == "sat_with" {
+                let (Some(a), Some(b)) = (deed(e, "a"), deed(e, "b")) else { continue };
+                if a == p {
+                    let tie = self.tie(p, b).map_or(String::new(), |t| format!(", {t}"));
+                    let text = format!("{} sits with {}{tie}", self.she(p), self.name(b));
+                    let mut beat = Beat::new(e.t, "bite", upper(text)).on([Rest::Line(e.n)]).big(true);
+                    beat.why.push(format!("{} is burning up with fever", self.name(b)));
+                    beat.at = self.at(e);
+                    all.push(beat);
+                } else if let Some(fever) = all.iter_mut().rev().find(|x| x.t == e.t && x.kind == "bite") {
+                    fever.why.push(format!("{} sits with {}", self.name(a), self.her(p)));
+                    fever.rests.push(Rest::Line(e.n));
+                }
                 continue;
             }
             let Some(text) = self.line(e) else { continue };
@@ -1542,6 +1574,11 @@ fn of_many(head: &str) -> String {
     [(" goes ", " go "), (" sets ", " set "), (" runs", " run"), (" leaves ", " leave ")]
         .iter()
         .fold(head.into(), |h: String, (one, all)| h.replacen(one, all, 1))
+}
+
+/// Whether `q` knows by now that they were bitten in `e`, or is dead and past keeping it.
+pub fn noticed(v: View, q: i64, e: &Event) -> Result<bool> {
+    Ok(v.standing(q)?.is_some_and(|s| !s.alive) || v.known_to(q, e.t)?.iter().any(|x| x.n == e.n))
 }
 
 /// Is it noted that they moved then?

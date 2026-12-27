@@ -105,7 +105,7 @@ func open(kind_: int, id_: int, of: String) -> void:
 		told = {}
 		_written = ""
 	if of == "these" and these.is_empty():
-		these = [id_]
+		these = [id_ if kind_ == 0 else person]
 	kind = kind_
 	id = id_
 	what = of
@@ -123,14 +123,15 @@ func close() -> void:
 ## One more beside those that are there.
 func add(p: int) -> void:
 	if what != "these":
-		these = [int(told.get("id", id))]
+		these = [_person()]
 	if p not in these:
 		these.append(p)
 	open(kind, id, "these")
 
 
 func ask() -> void:
-	var q := {"do": what, "id": id}
+	# (one of the undead has a number of its own as such: only the crowd is asked for by that)
+	var q := {"do": what, "id": id if what == "horde" else _person()}
 	match what:
 		"family", "company":
 			q = {"do": "lines", "of": what, "id": _person()}

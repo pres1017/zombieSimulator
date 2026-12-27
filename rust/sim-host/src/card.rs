@@ -90,19 +90,21 @@ impl Asker {
             let k = q["id"].as_f64().filter(|k| *k >= 0.0).map(|k| k as usize).filter(|k| *k < n);
             k.ok_or(format!("there is no {} {}", q["do"].as_str().unwrap_or("such thing"), q["id"]))
         };
-        match q["do"].as_str().unwrap_or_default() {
-            "find" => return Ok(find(&f, run, q["name"].as_str().unwrap_or_default())),
-            "suggest" => return Ok(suggest(&f, run)),
-            _ => {}
+        if q["do"] == "suggest" {
+            return Ok(suggest(&f, run));
         }
         if self.past.is_none() {
             self.past = Some(store.history_of(run).map_err(bad)?);
         }
         let mut v = self.past.as_ref().expect("just opened").now();
         // (what is seen may still be on the way to the newest tick: a story is told as of then)
-        let told = ["story", "lines", "trace", "horde", "discover"].contains(&q["do"].as_str().unwrap_or_default());
+        let told =
+            ["story", "lines", "trace", "horde", "discover", "find"].contains(&q["do"].as_str().unwrap_or_default());
         if let Some(t) = q["tick"].as_f64().filter(|_| told) {
             v = v.then(t as i64);
+        }
+        if q["do"] == "find" {
+            return find(&f, v, run, q["name"].as_str().unwrap_or_default()).map_err(bad);
         }
         let area = |k: usize| {
             let t = &self.map.towns[k];
@@ -160,16 +162,21 @@ fn digest(run: &mut Run) -> Said {
     Ok(json!({"tick": run.sim().tick, "digest": d, "log": run.sim().log.n}))
 }
 
-/// People whose name has this in it, those whose name begins with it first.
-fn find(f: &Facts, run: &Run, name: &str) -> Value {
+/// People whose name has this in it, those whose name begins with it first, as they were then.
+fn find(f: &Facts, v: View, run: &Run, name: &str) -> Result<Value, SaveError> {
     let name = name.trim().to_lowercase();
     if name.is_empty() {
-        return json!([]);
+        return Ok(json!([]));
     }
     let all = (0..f.people() as i64).map(|p| (f.person(p).to_lowercase(), p));
     let mut hits: Vec<(usize, String, i64)> = all.filter_map(|(n, p)| Some((n.find(&name)?.min(1), n, p))).collect();
     hits.sort();
-    hits.iter().take(30).map(|h| short(f, run, h.2)).collect()
+    let one = |h: &(usize, String, i64)| {
+        let mut out = short(f, run, h.2);
+        out["alive"] = json!(v.standing(h.2)?.is_none_or(|s| s.alive));
+        Ok(out)
+    };
+    hits.iter().take(30).map(one).collect()
 }
 
 /// Someone in a list.
@@ -278,7 +285,12 @@ impl Cards<'_> {
     /// What happened, in words, the newest last; a line said twice running once.
     fn told(&self, all: Vec<Event>, skip: &dyn Fn(&Event) -> bool) -> (Vec<Value>, usize) {
         let mut out: Vec<Value> = vec![];
-        for e in all.iter().filter(|e| !skip(e)) {
+        // (nor is a bite told of on the card of who gave it, or of the place, before the bitten know)
+        let hidden = |e: &Event| {
+            let a = e.says["a"].as_i64().filter(|_| !self.dev && e.kind == "bitten");
+            a.is_some_and(|a| !story::noticed(self.v, a, e).unwrap_or(false))
+        };
+        for e in all.iter().filter(|e| !skip(e) && !hidden(e)) {
             let Some(text) = sentence(self.f, e, self.dev) else { continue };
             if out.iter().rev().take(3).any(|l| l["text"] == text.as_str()) {
                 continue;
