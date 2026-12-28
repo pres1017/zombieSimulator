@@ -19,5 +19,9 @@ fn main() {
     let began = std::time::Instant::now();
     let said = story::report(v, "the county", &towns, &who, true).unwrap();
     eprintln!("{:.0} ms", began.elapsed().as_secs_f64() * 1e3);
+    let began = std::time::Instant::now();
+    let p = story::playback(v, true).unwrap();
+    let (kb, steps) = (p["data"].as_str().map_or(0, str::len) / 1024, p["undead"].as_array().map_or(0, Vec::len));
+    eprintln!("played back: {:.0} ms, {kb} KB, {steps} steps", began.elapsed().as_secs_f64() * 1e3);
     println!("{}", serde_json::to_string_pretty(&said).unwrap());
 }

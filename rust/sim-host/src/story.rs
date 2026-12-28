@@ -38,8 +38,10 @@ use crate::tell::sentence;
 
 mod circle;
 pub use circle::circle;
+mod playback;
 mod report;
 mod since;
+pub use playback::{playback, shade};
 pub use report::{report, Town};
 pub use since::{since, Kept};
 

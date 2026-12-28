@@ -28,6 +28,8 @@ signal steps_wanted(all: Array, at: int, person: int)
 ## The hours until it begins are to go by at once.
 signal skip_wanted
 signal report_wanted
+## The county is shown as it was, or again as it is.
+signal past_shown(on: bool)
 
 ## A place out of somebody's story.
 signal spot_wanted(at: Vector2)
@@ -74,6 +76,7 @@ var _skip := Look.button("Skip to the outbreak", func() -> void: skip_wanted.emi
 var _over := PanelContainer.new()
 ## What has been, one thing after another.
 var steps: Past
+var playback: Playback
 ## Whom and what one keeps an eye on.
 var watching_: Watching
 ## In the news: what is shown there, "latest", "since" or "tell".
@@ -106,6 +109,7 @@ static func edge(b: StyleBoxFlat) -> StyleBoxFlat:
 func _init(host: SimHost) -> void:
 	super(host)
 	steps = Past.new(host)
+	playback = Playback.new(host)
 	report = ReportPage.new(host)
 
 
@@ -212,6 +216,15 @@ func _make_over() -> void:
 	add_child(_over)
 	add_child(report)
 	report.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	add_child(playback)
+	playback.minimum_size_changed.connect(arrange)
+	report.playback_wanted.connect(func(turns: Array, book_closed: bool) -> void:
+		report.visible = false
+		playing_back(true)
+		playback.open(turns, book_closed))
+	playback.closed.connect(func() -> void:
+		playing_back(false)
+		report.visible = true)
 	report.wanted.connect(func(k: int, i: int) -> void:
 		report.close()
 		wanted.emit(k, i))
@@ -222,6 +235,20 @@ func show_skip(on: bool) -> void:
 	if on != _skip.visible:
 		_skip.visible = on
 		arrange()
+
+
+## The controls make room for the county as it was, or come back.
+func playing_back(on: bool) -> void:
+	for c: Control in [_chip, _more, _watch, _pill, _left, _right]:
+		c.visible = not on
+	_stats.visible = false
+	_over.visible = false
+	_alert.visible = false
+	_ticker.self_modulate.a = 0.0 if on else 1.0
+	if on:
+		card.close_card()
+	past_shown.emit(on)
+	arrange()
 
 
 ## It has come out one way or another: once, until it is put away.
@@ -555,7 +582,7 @@ func show_panel(p: Control) -> void:
 
 
 func take(number: int, json: String) -> bool:
-	if report.take(number, json) or page.take(number, json) or steps.take(number, json):
+	if report.take(number, json) or playback.take(number, json) or page.take(number, json) or steps.take(number, json):
 		return true
 	if number == _since_asked:
 		_since_asked = -1
@@ -685,6 +712,9 @@ func show_floors(floor_: int, floors: int) -> void:
 
 
 func back() -> bool:
+	if playback.visible:
+		playback.close()
+		return true
 	if report.visible:
 		report.close()
 		return true
@@ -763,6 +793,9 @@ func arrange() -> void:
 	steps.custom_minimum_size.x = minf(end.x - at.x, 520.0)
 	steps.reset_size()
 	steps.position = Vector2(at.x + (end.x - at.x - steps.size.x) / 2, end.y - steps.size.y)
+	playback.custom_minimum_size.x = minf(end.x - at.x, 560.0)
+	playback.reset_size()
+	playback.position = Vector2(at.x + (end.x - at.x - playback.size.x) / 2, end.y - playback.size.y)
 	_foot = end.y - 56
 	(card as TownCard).wide = size.x > 656
 	_floors.reset_size()
@@ -787,6 +820,8 @@ func covered() -> Vector2:
 		return Vector2(0, _staged.size.y / 2)
 	if steps.visible:
 		return Vector2(0, steps.size.y / 2)
+	if playback.visible:
+		return Vector2(0, playback.size.y / 2)
 	var c := super()
 	if c.y > 0.0:
 		return Vector2(0, (card.size.y if card.visible else size.y * 0.56) / 2)

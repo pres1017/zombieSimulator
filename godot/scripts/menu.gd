@@ -20,6 +20,8 @@ var last_choice := {}
 
 var _box := VBoxContainer.new()
 var _scroll := ScrollContainer.new()
+## How high the phone's keys stand over it.
+var _keys := 0.0
 
 
 func _init(host: SimHost) -> void:
@@ -46,7 +48,19 @@ func _ready() -> void:
 func _arrange() -> void:
 	var w := minf(size.x - 40, 420)
 	_scroll.position = Vector2((size.x - w) / 2, 44)
-	_scroll.size = Vector2(w, size.y - 60)
+	_scroll.size = Vector2(w, size.y - 60 - _keys)
+
+
+## Whoever writes sees what they write: the page ends above the phone's keys.
+func _process(_dt: float) -> void:
+	var k := DisplayServer.virtual_keyboard_get_height() * size.y / maxf(get_window().size.y, 1.0) if is_visible_in_tree() else 0.0
+	if k == _keys:
+		return
+	_keys = k
+	_arrange()
+	var at := get_viewport().gui_get_focus_owner()
+	if k > 0 and at != null and _scroll.is_ancestor_of(at):
+		_scroll.ensure_control_visible.call_deferred(at)
 
 
 func _clear(title: String) -> void:

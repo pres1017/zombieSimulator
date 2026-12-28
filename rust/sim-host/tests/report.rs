@@ -116,6 +116,69 @@ fn agrees(v: &View, r: &Value) {
     assert_eq!(of.len(), way.len(), "nobody twice");
 }
 
+fn bytes(text: &str) -> Vec<u8> {
+    let of = |c: u8| match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        _ => 63,
+    };
+    let bits = |c: &[u8]| c.iter().fold(0u32, |n, &c| n << 6 | if c == b'=' { 0 } else { u32::from(of(c)) });
+    let pad = text.bytes().rev().take_while(|&c| c == b'=').count();
+    let mut out: Vec<u8> = text.as_bytes().chunks(4).flat_map(|c| bits(c).to_be_bytes()[1..].to_vec()).collect();
+    out.truncate(out.len() - pad);
+    out
+}
+
+/// The county played back: at every so many steps it has the undead where the record has them, and
+/// a square is as dark as the undead were there long.
+fn plays_back(v: &View) {
+    let r = story::playback(*v, true).unwrap();
+    let (across, cell) = (n(&r["across"]), r["cell"].as_f64().unwrap());
+    let (from, step) = (r["from"].as_i64().unwrap(), r["step"].as_i64().unwrap());
+    let f = v.facts();
+    let square = |b: i32, x: i16, y: i16| {
+        let m = |c: i16| (f64::from(c) + 0.5) * 10.0;
+        let (x, y) = if b >= 0 { (f.b_x[b as usize].into(), f.b_y[b as usize].into()) } else { (m(x), m(y)) };
+        (y / cell) as usize * across + (x / cell) as usize
+    };
+    let data = bytes(r["data"].as_str().unwrap());
+    let steps = r["undead"].as_array().unwrap().len();
+    let (mut at, mut squares) = (0, vec![(0u8, 0u8); across * across]);
+    let mut seen = 0;
+    // (how long, counted at the steps that are looked at alone)
+    let mut looked = std::collections::HashMap::<usize, u32>::new();
+    for k in 0..steps {
+        let many = u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        for c in data[at + 4..at + 4 + 4 * many].chunks(4) {
+            let i = usize::from(u16::from_le_bytes([c[0], c[1]]));
+            assert!(c[2] >= squares[i].0, "a square gets lighter");
+            squares[i] = (c[2], c[3]);
+        }
+        at += 4 + 4 * many;
+        let then = (from + (k as i64 + 1) * step).min(r["to"].as_i64().unwrap());
+        if k % 7 != 0 && k + 1 != steps {
+            continue;
+        }
+        let fr = v.then(then).frame().unwrap().unwrap();
+        let up: Vec<_> = fr.undead.iter().filter(|r| r.s & (state::DEAD | state::GONE) == 0).collect();
+        assert_eq!(n(&r["undead"][k]), up.len(), "step {k}");
+        assert_eq!(n(&r["dead"][k]), fr.people.iter().filter(|r| r.s & state::DEAD != 0).count(), "step {k}");
+        let there: BTreeSet<_> = up.iter().map(|r| square(r.at, r.x, r.y)).collect();
+        let shown: BTreeSet<_> = (0..squares.len()).filter(|&i| squares[i].1 > 0).collect();
+        assert_eq!(shown, there, "step {k}");
+        there.iter().for_each(|&i| *looked.entry(i).or_default() += 1);
+        seen = seen.max(there.len());
+    }
+    assert_eq!(at, data.len());
+    assert!(seen > 2, "no undead: nothing tested");
+    for (i, times) in looked {
+        // (it was there at the end of each of those steps, so for that many ticks at least)
+        assert!(squares[i].0 >= story::shade(times, f.tick_min), "{i}: {} for {times}", squares[i].0);
+    }
+}
+
 /// While it goes on; told of then from later as it was told then; and once a county has got through it.
 #[test]
 fn it_agrees_with_the_record() {
@@ -144,6 +207,8 @@ fn it_agrees_with_the_record() {
     assert_eq!(told(&all.at(end).then(200), &who, false), then, "what is to come is in it");
     agrees(&half.at(200), &then);
     agrees(&all.at(end), &now);
+    plays_back(&half.at(200));
+    plays_back(&all.at(end));
     assert_eq!((&then["outcome"], &now["outcome"]), (&json!("open"), &json!("recovered")));
     let ids: Vec<_> = now["people"].as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap()).collect();
     assert_eq!(ids, who);
@@ -170,6 +235,8 @@ fn a_riddle_stays_one() {
     let r = told(&v, &[], false);
     assert_eq!(r["told"], false);
     assert!(r["began"].is_null() && r["spread"].is_null() && r["turns"].as_array().unwrap().is_empty(), "{r}");
+    assert!(story::playback(v, false).unwrap()["data"].is_null(), "the map shows where it began");
+    assert!(story::playback(v, true).unwrap()["data"].is_string());
     let r = told(&v, &[], true);
     let origin = r["began"]["origin"].as_str().unwrap();
     assert!(sim_core::tick::origin::ORIGINS.contains(&origin), "{origin}");

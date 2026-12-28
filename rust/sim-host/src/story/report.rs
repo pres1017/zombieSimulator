@@ -119,7 +119,7 @@ fn one(f: &Facts, p: i64) -> Value {
 }
 
 /// The line that says how it began.
-fn beginning(v: &View) -> Result<Option<Event>> {
+pub(super) fn beginning(v: &View) -> Result<Option<Event>> {
     let all = v.since(0, |k| k == "outbreak" || k == "start")?;
     // (the older way: the first line of the run names the man in the ambulance)
     Ok(all.iter().find(|e| e.kind == "outbreak").or(all.iter().find(|e| deed(e, "a").is_some())).cloned())
@@ -317,7 +317,7 @@ fn turns(v: &View, days: &[Value], towns: &[Town], hide: bool) -> Result<Vec<Val
 }
 
 /// How it came out, in a word, and as a headline.
-fn outcome(v: &View, fr: &Frame) -> Result<(&'static str, i64)> {
+pub(super) fn outcome(v: &View, fr: &Frame) -> Result<(&'static str, i64)> {
     let all = v.since(0, |k| k == "outcome" || k == "all_clear")?;
     let is = |what: &str| all.iter().find(|e| e.says["outcome"] == what).map(|e| e.t);
     if let Some(t) = is("wiped_out") {
@@ -346,6 +346,11 @@ fn long(f: &Facts, t: i64) -> String {
     }
 }
 
+/// Whether it may be told where and how it began: to whoever asked not to be told, only at the end.
+pub(super) fn may_tell(f: &Facts, how: &str, closed: bool) -> bool {
+    closed || !f.riddle || how != "open"
+}
+
 /// The answer to `{"do":"report"}`: `followed` are the people the player marked; `county` its name;
 /// `closed`: the player is done, so that how it began need not be kept from them.
 pub fn report(v: View, county: &str, towns: &[Town], followed: &[i64], closed: bool) -> Result<Value> {
@@ -354,7 +359,7 @@ pub fn report(v: View, county: &str, towns: &[Town], followed: &[i64], closed: b
     let line = beginning(&v)?;
     let s = spread(&v, &line)?;
     let (how, until) = outcome(&v, &fr)?;
-    let tell = closed || !f.riddle || how != "open";
+    let tell = may_tell(f, how, closed);
     let from = line.as_ref().map_or(0, |e| e.t);
 
     let n = |b: u8| fr.people.iter().filter(|r| r.s & b != 0).count();

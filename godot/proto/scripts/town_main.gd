@@ -162,6 +162,18 @@ func make_hud() -> Hud:
 	h.steps_wanted.connect(step_through)
 	h.skip_wanted.connect(skip)
 	h.report_wanted.connect(open_report)
+	h.playback.rig = rig as TownRig
+	_maps.add_child(h.playback.ground)
+	_maps.move_child(h.playback.ground, 0)
+	h.tree_exited.connect(h.playback.ground.queue_free)
+	h.past_shown.connect(func(on: bool) -> void:
+		rig.follow = Callable()
+		(_names as TownNames).of_then = on
+		var t := world as Town
+		t.empty = on
+		t.held = 13.0 if on else -1.0
+		t.set_hour(fmod(sim.minute() / 60.0, 24.0))
+		_stale = true)
 	h.report.details_wanted.connect(func() -> void:
 		h.report.close()
 		menu.visible = true

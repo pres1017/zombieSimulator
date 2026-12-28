@@ -34,6 +34,21 @@ fn a_named_outbreak_as_it_comes_adds_nothing() {
     }
 }
 
+/// And what comes with it that no slider shows is said: with these two that is all that differs.
+#[test]
+fn what_no_slider_shows_is_said() {
+    let said = |key: &str, origin: &str| {
+        let r = Rules::read(&json!({"severity": key, "origin": origin}), "navarro").unwrap();
+        r.tell("navarro").unwrap()["besides"].as_array().unwrap().iter().map(|x| x.to_string()).collect::<String>()
+    };
+    let (hard, severe) = (said("hard_won", "emergency_room"), said("severe", "emergency_room"));
+    assert!(hard.contains("Guard") && !severe.contains("Guard"), "{hard} {severe}");
+    assert!(severe.contains("16 people") && hard.contains("8 people"));
+    assert!(said("catastrophic", "patient_zero").contains("one person"));
+    // (how many it began with would tell how it began)
+    assert!(!said("severe", "surprise").contains("at first"));
+}
+
 /// What the screen shows for a named outbreak is about what its strains come to.
 #[test]
 fn what_is_shown_is_what_the_strains_come_to() {

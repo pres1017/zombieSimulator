@@ -214,6 +214,9 @@ func page() -> void:
 	elif Main.arg("page") == "report": # (--people=7/8: those one followed; --screens=6)
 		await report()
 		return
+	elif Main.arg("page") == "playback": # (--at=0.1/0.5/1: how far into the run)
+		await playback()
+		return
 	elif Main.arg("page") == "5":
 		pass # (the first page itself)
 	else:
@@ -265,6 +268,24 @@ func report() -> void:
 	for k in int(Main.arg("screens", "6")):
 		h.report._scroll.scroll_vertical = int(k * (h.report.size.y - 40))
 		await shot.call(str(k))
+
+
+## The county played back, stopped at some moments of it.
+func playback() -> void:
+	main.menu.visible = false
+	var h := main.hud as TownHud
+	await frames(30)
+	(main as TownMain).open_report()
+	await until(func() -> bool: return not h.report.told.is_empty(), 60.0)
+	h.report.playback_wanted.emit(h.report.told.turns, true)
+	await until(func() -> bool: return not h.playback.told.is_empty(), 60.0)
+	h.playback.play(false)
+	for x in Main.arg("at", "0.05/0.25/0.5/1").split("/"):
+		h.playback.seek(int(float(x) * (h.playback._starts.size() - 1)))
+		h.playback._says.modulate.a = 1.0
+		await frames(70)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_dir.path_join("playback_%s.png" % x))
 
 
 ## Buildings with their roofs off: --open=TYPE.NTH:FLOOR:HOUR[:PPM[:c]],...  (or b1234 for one by number)

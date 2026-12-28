@@ -1156,8 +1156,29 @@ func _ends() -> void:
 	hold("nor less than none", JSON.parse_string(sim_rules({"severity": "severe", "shares": {"runner": -0.1}})).has("error"))
 	page._reset.pressed.emit()
 	hold("and goes back", page._name.text == "" and page._rules.bite == 1.0 and page._rules.changed.is_empty())
-	page._sliders.bite[0].value = 0.9
+	var write := func(rule: String, text: String) -> void:
+		var f: LineEdit = page._sliders[rule][1]
+		f.grab_focus()
+		f.text = text
+		f.text_submitted.emit(text)
+	write.call("runner", "12.34 %")
+	hold("a number can be written, to the point", is_equal_approx(page._rules.shares.runner, 0.1234) and page._rules.name == "Custom" and page._sliders.runner[1].text == "12.3%", page._sliders.runner[1].text)
+	write.call("bite", "140")
+	hold("more than all is refused, and said", page._go.disabled and "100%" in page._wrong.text and page._rules.bite == 1.0, page._wrong.text)
+	write.call("bite", "often")
+	hold("and what is no number", page._go.disabled and "often" in page._wrong.text, page._wrong.text)
+	write.call("bite", "62,5")
+	hold("until it is one", not page._go.disabled and not page._wrong.visible and is_equal_approx(page._rules.bite, 0.625))
 	page._starts.select(5)
+	page._starts.item_selected.emit(5)
+	hold("how it begins changes no number", is_equal_approx(page._rules.bite, 0.625))
+	var was: Array = [page._rules.durability, page._besides.text]
+	page._how.select(3)
+	page._how.item_selected.emit(3)
+	hold("another outbreak sets every number anew", page._rules.changed.is_empty() and page._sliders.bite[1].text == "100%" and page._rules.durability > was[0] and page._besides.text != was[1], [was, page._rules.durability, page._besides.text])
+	page._how.select(2)
+	page._how.item_selected.emit(2)
+	page._sliders.bite[0].value = 0.9
 	page._morning.button_pressed = true
 	page._seed.text = "2"
 	page._go.pressed.emit()

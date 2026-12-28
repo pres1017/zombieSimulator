@@ -22,13 +22,14 @@ var _name := Look.label("", 14, Color(Look.LINK))
 var _reset: Button
 var _fine := VBoxContainer.new()
 var _more := VBoxContainer.new()
+var _besides := _say("")
 var _wrong := Look.label("", 14, Look.UNDEAD)
 var _go: Button
 var _specials := CheckBox.new()
 var _rest := Look.label("", 14, Look.FAINT)
 var _seed := LineEdit.new()
 var _shares := VBoxContainer.new()
-## By rule: the slider, what it says, and from a slider's place to a value and back.
+## By rule: the slider, the field with its number, and whether the slider is bent.
 var _sliders := {}
 var _counties: Array
 var _severities: Array
@@ -51,6 +52,7 @@ func _ready() -> void:
 	add_theme_constant_override("separation", 6)
 	_choice("Where", _county, _counties, chosen.get("county", 0))
 	_choice("How bad it is", _how, _severities, chosen.get("how", 1))
+	add_child(_besides)
 	var edited := HBoxContainer.new()
 	_reset = Look.button("Reset", func() -> void: _take({}))
 	_name.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -93,8 +95,10 @@ func _ready() -> void:
 		_go.add_theme_stylebox_override(s, Look.box(Color(0.50, 0.38, 0.16).lightened(0.0 if s == "normal" else 0.1), 9))
 	add_child(_go)
 	add_child(Look.button("Back", func() -> void: back.emit()))
+	# (a named outbreak is taken as it comes, whatever was moved before)
 	for o: OptionButton in [_county, _how]:
 		o.item_selected.connect(func(_k: int) -> void: _take({}))
+	_starts.item_selected.connect(func(_k: int) -> void: _take(chosen.own))
 	_specials.toggled.connect(func(on: bool) -> void: change("specials", on))
 	_take(chosen.get("own", {}))
 
@@ -146,7 +150,14 @@ func _slide(rule: String, head: String, into: Control, least: float, most: float
 	var row := HBoxContainer.new()
 	var l := Look.label(head)
 	l.size_flags_horizontal = SIZE_EXPAND_FILL
-	var says := Look.label("")
+	var says := LineEdit.new()
+	says.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	says.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER_DECIMAL
+	says.custom_minimum_size = Vector2(92, 42)
+	says.select_all_on_focus = true
+	says.text_submitted.connect(func(_t: String) -> void: says.release_focus())
+	says.focus_exited.connect(func() -> void: typed(rule, says.text))
+	l.size_flags_vertical = SIZE_SHRINK_CENTER
 	row.add_child(l)
 	row.add_child(says)
 	into.add_child(row)
@@ -167,6 +178,37 @@ func _slide(rule: String, head: String, into: Control, least: float, most: float
 			change(rule, _round(pow(x, BEND)) if bent else x))
 
 
+## A number somebody wrote: "12.5", "12,5%", "2x". What is no number, or more than can be, is said and
+## holds up the beginning; the field keeps what was written.
+func typed(rule: String, text: String) -> void:
+	if _quiet or text == _told(rule):
+		return
+	var bare := text.strip_edges().replace(",", ".").rstrip("%\u00d7xX ")
+	if not bare.is_valid_float():
+		_refuse("\u201c%s\u201d is not a number." % text)
+		return
+	var x := bare.to_float() / (1.0 if rule == "durability" else 100.0)
+	var own: Dictionary = chosen.get("own", {}).duplicate(true)
+	if _sliders[rule][2]:
+		own.shares = _rules.shares.duplicate()
+		own.shares[rule] = x
+	else:
+		own[rule] = x
+	_take(own)
+
+
+func _refuse(why: String) -> void:
+	_wrong.text = why
+	_wrong.visible = why != ""
+	_go.disabled = _wrong.visible
+
+
+## What the field of a rule says.
+func _told(rule: String) -> String:
+	var s: Array = _sliders[rule]
+	return percent(_rules.shares[rule] if s[2] else _rules[rule]) if rule != "durability" else times(_rules.durability)
+
+
 ## A share as finely as it is worth telling.
 static func _round(x: float) -> float:
 	return snappedf(x, 0.0001 if x < 0.01 else 0.001 if x < 0.1 else 0.01)
@@ -174,7 +216,7 @@ static func _round(x: float) -> float:
 
 ## Of the ordinary strain.
 static func times(x: float) -> String:
-	return "%.1f\u00d7" % x
+	return ("%.1f\u00d7" if absf(x * 10.0 - roundf(x * 10.0)) < 0.01 else "%.2f\u00d7") % x
 
 
 static func percent(x: float) -> String:
@@ -201,20 +243,20 @@ func change(rule: String, to: Variant) -> void:
 
 ## These changes to the outbreak that is chosen, and what the engine makes of them.
 func _take(own: Dictionary) -> void:
-	chosen.own = own
-	var said: Dictionary = JSON.parse_string(sim.rules(_counties[_county.selected][0], JSON.stringify(_asked())))
-	_wrong.text = said.get("error", "")
-	_wrong.visible = _wrong.text != ""
-	_go.disabled = _wrong.visible
+	var said: Dictionary = JSON.parse_string(sim.rules(_counties[_county.selected][0], JSON.stringify(_asked(own))))
+	_refuse(said.get("error", ""))
 	if said.has("error"):
 		return
+	chosen.own = own
 	_rules = said
+	_besides.text = _sentence(said.besides)
+	_besides.visible = _besides.text != ""
 	_quiet = true
 	for rule: String in _sliders:
 		var s: Array = _sliders[rule]
 		var x: float = said.shares[rule] if s[2] else said[rule]
 		s[0].value = pow(x, 1.0 / BEND) if s[2] else x
-		s[1].text = percent(x) if rule != "durability" else times(x)
+		s[1].text = _told(rule)
 	_specials.button_pressed = said.specials
 	_quiet = false
 	_shares.visible = said.specials
@@ -225,10 +267,19 @@ func _take(own: Dictionary) -> void:
 	_name.text = "Custom, from %s" % said.from if changed else ""
 
 
-func _asked() -> Dictionary:
-	return chosen.own.merged({"severity": _severities[_how.selected][0], "origin": _beginnings[_starts.selected][0], "morning": _morning.button_pressed}, true)
+static func _sentence(all: Array) -> String:
+	var s := ", ".join(all)
+	return s.left(1).to_upper() + s.substr(1) + "." if s != "" else ""
+
+
+func _asked(own: Dictionary) -> Dictionary:
+	return own.merged({"severity": _severities[_how.selected][0], "origin": _beginnings[_starts.selected][0], "morning": _morning.button_pressed}, true)
 
 
 func _begin() -> void:
+	# (a number that is still being written counts)
+	get_viewport().gui_release_focus()
+	if _go.disabled:
+		return
 	chosen.merge({"county": _county.selected, "how": _how.selected, "starts": _starts.selected, "morning": _morning.button_pressed}, true)
-	begin.emit(_counties[_county.selected][0], _asked(), maxi(0, _seed.text.to_int()))
+	begin.emit(_counties[_county.selected][0], _asked(chosen.own), maxi(0, _seed.text.to_int()))

@@ -212,6 +212,27 @@ impl Rules {
         severity::with(&self.severity, county, own.into_iter().chain(others).collect())
     }
 
+    /// What comes with the named outbreak that no slider shows, each in a few words.
+    fn besides(&self, county: &str) -> Result<Vec<String>, String> {
+        let s = named(&self.severity)?;
+        let mut all = vec![];
+        let first = s.sets("infection.first_cases", county).unwrap_or(1.0);
+        match self.origin.as_str() {
+            "patient_zero" => all.push("one person carries it at first".into()),
+            "county_line" => {} // (they come from elsewhere)
+            SURPRISE => {}
+            _ => all.push(format!("{first:.0} people carry it at first")),
+        }
+        let fast = strain::usual("zombies.pursue_mps", s.virulence_in(county));
+        if fast > 1.05 {
+            all.push(format!("the undead are {fast:.1}\u{d7} as fast"));
+        }
+        if let Some(day) = s.sets("recovery.guard_day", county) {
+            all.push(format!("the Guard comes {day:.0} days after the alert"));
+        }
+        Ok(all)
+    }
+
     /// For a screen, and for the notes beside a run: what they are, what they are called, and which
     /// were changed by hand.
     pub fn tell(&self, county: &str) -> Result<Value, String> {
@@ -223,6 +244,7 @@ impl Rules {
             "specials": self.specials, "shares": shares, "standard": finer(self.standard()),
             "origin": self.origin, "morning": self.morning,
             "name": if changed.is_empty() { name } else { "Custom" }, "from": name, "changed": changed,
+            "besides": self.besides(county)?,
         }))
     }
 }

@@ -7,6 +7,8 @@ extends PanelContainer
 signal wanted(kind: int, id: int)
 signal closed
 signal details_wanted
+## To see the county from the first hour to now.
+signal playback_wanted(turns: Array, book_closed: bool)
 
 const ALIVE := Color("c98f2e")
 const OUT := Color("12a091")
@@ -197,6 +199,11 @@ func _county() -> void:
 		v.days = told.days
 		v.custom_minimum_size.y = 128
 		_body.add_child(v)
+	if told.told:
+		_gap(6)
+		var b := Look.button("Play the county back", func() -> void: playback_wanted.emit(told.turns, _book_closed))
+		b.custom_minimum_size.y = 48
+		_body.add_child(b)
 
 
 func _people() -> void:
@@ -326,7 +333,7 @@ func _turns() -> void:
 func _spread() -> void:
 	_heading("How it spread")
 	if not told.told:
-		_say("You asked not to be told how it began, and it is not over. To close the book tells you. The simulation stays, and you can go on.", 16, Look.FAINT)
+		_say("You asked not to be told how it began, and it is not over. To close the book tells you. You can play the county back then, too. The simulation stays, and you can go on.", 16, Look.FAINT)
 		_body.add_child(Look.button("Close the book", func() -> void:
 			_book_closed = true
 			_ask()))
