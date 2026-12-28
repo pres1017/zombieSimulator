@@ -145,7 +145,7 @@ func _by_touch() -> void:
 
 
 func _comings_and_goings() -> void:
-	main.set_speed(3)
+	main.set_speed(main.speeds.size() - 3) # (a few minutes to a second, whichever paces there are)
 	main.set_playing(true)
 	await until(func() -> bool: return main.sim.tick() > TICKS + 5)
 	main.notification(NOTIFICATION_APPLICATION_PAUSED)
