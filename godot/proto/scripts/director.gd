@@ -272,6 +272,7 @@ func _heard(a: Dictionary) -> void:
 		if way == "calm" and b.weight < SMALL:
 			continue
 		b.age = 0.0
+		b.nth = _known.size()
 		_pending.append(b)
 	if first:
 		_introduce(a)
@@ -388,6 +389,9 @@ func _decide(delta: float) -> void:
 	_pending = _pending.filter(func(b: Dictionary) -> bool: return b.age < 40.0 or b.weight >= 8)
 	if _hold > 0.0 or _since < STAYS * _slower():
 		return
+	# (nor before a death or a bite has been told where it was)
+	if _lines.any(func(l: Dictionary) -> bool: return l.weight >= 8 and _fits(l)):
+		return
 	# (nor out of the middle of a fight, or before one has seen what came of it, but for a death or a bite: as long
 	# as it is no fight that has been going on forever)
 	var fights := main.sim.stage_fights(who)
@@ -455,7 +459,8 @@ func _is_here(b: Dictionary) -> bool:
 	# (a death is where they died, and not with whoever has lost them)
 	if int(b.who) == who:
 		return true
-	var with: bool = b.kind not in ["death", "loss"] and b.all.any(func(p: float) -> bool: return int(p) == who)
+	# (nor is it with one who went on that somebody else chose to stay behind: it goes there for that)
+	var with: bool = b.kind not in ["death", "loss", "turn"] and b.all.any(func(p: float) -> bool: return int(p) == who)
 	# (nor is what the others did after somebody had gone from them with the one who went)
 	var at := main._where(0, int(b.who))
 	return at.is_finite() and at.distance_to(main._where(0, who)) < (BESIDE if with else 15.0)
@@ -513,8 +518,16 @@ func _fits(l: Dictionary) -> bool:
 
 
 ## The first line that goes with the picture, -1 if there is none. The others wait for whoever they are about.
+## What came of one moment is told in its order: whom somebody saved, and then that it cost them their life.
 func _next_line() -> int:
-	return _lines.find_custom(_fits)
+	var k := _lines.find_custom(_fits)
+	if k < 0 or not _lines[k].has("beat"):
+		return k
+	for i in _lines.size():
+		var b: Dictionary = _lines[i].get("beat", {})
+		if not b.is_empty() and b.tick == _lines[k].beat.tick and b.get("nth", 0) < _lines[k].beat.get("nth", 0) and _fits(_lines[i]):
+			k = i
+	return k
 
 
 func _read(delta: float) -> void:

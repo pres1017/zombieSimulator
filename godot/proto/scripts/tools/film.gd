@@ -119,6 +119,11 @@ const FILMS := {
 	# (three days of an outbreak in the closing report, and then the county played back at its own pace, Phase 4C)
 	"82-the-county-played-back": {county = "small", of = INDOORS, at = 864, look = "t0", ppm = 9.0, pace = 1, lasts = 30, portrait = true,
 			acts = [[2.0, "report"], [6.0, "playback"]]},
+	# (Phase 4D. The undead close by, a father goes on without his small daughter, who can't keep up; her mother and
+	# her sister stay with her)
+	"83-a-family-parts": {county = "small", of = ["severe", 4], more = ["run.origin=closed_doors"], at = 508, look = "t0", ppm = 14.0, pace = 2, lasts = 60, watch = 5162, portrait = true},
+	# (a young man strikes the undead off his two sisters, who get away, and dies there himself)
+	"84-a-rescue": {county = "small", of = ["severe", 3], more = ["run.origin=closed_doors"], at = 516, look = "t0", ppm = 14.0, pace = 2, lasts = 60, watch = 4420, portrait = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -158,7 +163,7 @@ func run() -> void:
 		main.open(Main.arg("run"), -1)
 		started = await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
 	else:
-		started = await begin(_county(n), of[0], of[1])
+		started = await begin(_county(n), of[0], of[1], PackedStringArray(FILMS[n].get("more", [])))
 	if not started:
 		printerr("FILM it did not start: ", main.status)
 		main.quit(1)
@@ -304,6 +309,7 @@ func _film(name_: String, f: Dictionary) -> void:
 		_due = maxf(1.0 - _rate, 0.0) # (they set out at once)
 	if f.has("watch"):
 		(main as TownMain).watch_from(int(Main.arg("watch", str(f.watch))))
+		_due = maxf(1.0 - _rate, 0.0) # (as in the app, where the first step is made at once)
 		_play()
 	# (--every=10: a tenth of the frames, for a first look; what is between is not drawn)
 	var every := maxi(int(Main.arg("every", "1")), 1)

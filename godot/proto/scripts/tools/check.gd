@@ -309,6 +309,24 @@ func _captions(d: Director) -> void:
 	d._same = 50.0
 	d._tell(beat.merged({"tick": m.seen_tick() - 4}, true), one)
 	hold("what sums up what was seen does not slow it again", d._same == 50.0, d._same)
+	# what came of one moment is told in its order, and not left before a death has been told
+	d._say_nothing()
+	read.clear()
+	d._tell(beat.merged({"kind": "death", "head": "One dies", "weight": 11, "nth": 2}, true), one)
+	d._tell(beat.merged({"kind": "rescue", "head": "One saves somebody", "weight": 6, "nth": 1, "big": true}, true), one)
+	d._hold = 0.0
+	d._since = 60.0
+	d._fought = Director.PARTS
+	d._pending = [beat.merged({"kind": "death", "who": far, "all": [float(far)], "weight": 11, "nth": 3, "age": 0.0}, true)]
+	d._decide(0.1)
+	hold("it stays until a death has been told", d.who == one and d._then.is_null(), d.who)
+	for n in 14:
+		d._read(1.0)
+	hold("whom somebody saved, and then that they died of it", read.filter(func(h: String) -> bool: return h != "") == ["One saves somebody", "One dies"], read)
+	d._pending = []
+	d._say_nothing()
+	d._take(one, true)
+	d._same = 50.0
 	d._take(far, true)
 	hold("somebody else's danger is new", d._same == 0.0, d._same)
 	d._clock += 8.0
