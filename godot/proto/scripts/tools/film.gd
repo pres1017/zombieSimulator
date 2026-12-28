@@ -119,9 +119,9 @@ const FILMS := {
 	# (three days of an outbreak in the closing report, and then the county played back at its own pace, Phase 4C)
 	"82-the-county-played-back": {county = "small", of = INDOORS, at = 864, look = "t0", ppm = 9.0, pace = 1, lasts = 30, portrait = true,
 			acts = [[2.0, "report"], [6.0, "playback"]]},
-	# (Phase 4D. The undead close by, a father goes on without his small daughter, who can't keep up; her mother and
-	# her sister stay with her)
-	"83-a-family-parts": {county = "small", of = ["severe", 4], more = ["run.origin=closed_doors"], at = 508, look = "t0", ppm = 14.0, pace = 2, lasts = 60, watch = 5162, portrait = true},
+	# (Phase 4D. The undead close by, the father leads his family and goes on without his partner's small daughter,
+	# who can't keep up, too afraid to wait; her mother and her sister stay with her, his son runs as well)
+	"83-a-family-parts": {county = "small", of = ["severe", 50], more = ["run.origin=closed_doors"], at = 169, look = "t0", ppm = 14.0, pace = 2, lasts = 60, watch = 520, portrait = true},
 	# (at home, in the morning: she gets the undead off the two others, and dies there herself)
 	"84-a-rescue": {county = "small", of = ["severe", 26], more = ["run.origin=closed_doors"], at = 168, look = "t0", ppm = 14.0, pace = 2, lasts = 60, watch = 5662, portrait = true},
 	# (on foot to a shelter with others, the undead close: their leader goes on without a small boy. His mother is too

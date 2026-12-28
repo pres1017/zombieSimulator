@@ -501,7 +501,8 @@ fn walk_roads(r: &Run, nv: &mut Nav, x0: f64, y0: f64, x1: f64, y1: f64) -> Resu
 }
 
 /// `Actions._slowest`: with the dead close, a leader walking at a slow follower's pace waits
-/// for them or leaves them (one choice a day per leader and follower).
+/// for them or leaves them (one choice a day per leader and follower). A child of their own they leave only if their
+/// nerve gives out.
 fn slowest(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Result<()> {
     let tick = r.snap.sim.tick;
     let tpd = r.snap.sim.ticks_per_day;
@@ -559,7 +560,11 @@ fn slowest(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
             }
         };
         let slow0 = crate::init::py::py_round(slow[0].1, 2);
-        if g.random() < ((5.5 - sc) / 8.0).clamp(0.0, 0.6) {
+        // (a child of the leader's own is left only out of fear, and even then no more often than anybody else: the
+        // rule for every parent, see `kin_stay`, with what one who leads has always been ready to wait for)
+        let own = who.iter().any(|&c| small(r, c as usize) && answers_for(r, li, c));
+        let cold = ((5.5 - sc) / 8.0).clamp(0.0, 0.6);
+        if g.random() < if own { cold.min(panics(r, li, sc)) } else { cold } {
             for &fi in &who {
                 let f = fi as usize;
                 let s = &mut r.snap.sim;
@@ -572,6 +577,9 @@ fn slowest(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
             let mut ev = Ev::new("left_behind").i("a", li as i64).i("b", who[0]);
             if let Some(a) = also(&who[1..]) {
                 ev = ev.raw("also", a);
+            }
+            if own {
+                ev = ev.raw("afraid", format!("[{li}]"));
             }
             r.log(ev.f("slow", slow0));
             t.left_behind += 1;
@@ -627,6 +635,11 @@ fn panics(r: &Run, q: usize, sc: f64) -> f64 {
     PANIC * lost * close * (1.5 - sc / 10.0).clamp(0.5, 1.0)
 }
 
+/// Whether somebody has to look after them.
+fn small(r: &Run, q: usize) -> bool {
+    r.snap.sim.H.dependent.data[q] || r.snap.sim.H.age.data[q] < 14
+}
+
 /// Whether `c` is `q`'s to answer for: a parent or guardian of theirs. (Without typed ties, whoever has grown up in
 /// the home they share may be.)
 fn answers_for(r: &Run, q: usize, c: i64) -> bool {
@@ -640,7 +653,6 @@ fn answers_for(r: &Run, q: usize, c: i64) -> bool {
 /// by what they would give for the children. Whoever stays has the children to look after from now on; whoever does not has left them too, and both
 /// are on record, also where one of them stays and another does not.
 fn kin_stay(r: &mut Run, w: &mut World, g: &mut Generator, li: usize, who: &[i64], t: &mut Tally) -> Result<()> {
-    let small = |r: &Run, q: usize| r.snap.sim.H.dependent.data[q] || r.snap.sim.H.age.data[q] < 14;
     let mut homes: Vec<(i32, Vec<i64>)> = vec![];
     for &c in who.iter().filter(|&&c| small(r, c as usize)) {
         let hh = r.snap.sim.H.hh.data[c as usize];

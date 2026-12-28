@@ -641,6 +641,80 @@ fn leaving_the_slow_behind() {
     assert!(left + waited >= 6, "the leader rarely noticed someone slow behind them");
 }
 
+/// Who is whose to answer for: a parent or guardian and a small child of theirs, by the ties the engine keeps.
+fn own_children(snap: &Snapshot) -> BTreeSet<(usize, usize)> {
+    let (by, of, rel) = snap.sim.ties.as_ref().expect("a start of our own knows who is whose");
+    let answers = [Rel::Parent.code(), Rel::Guardian.code()];
+    (0..by.data.len())
+        .filter(|&k| answers.contains(&rel.data[k]))
+        .map(|k| (by.data[k] as usize, of.data[k] as usize))
+        .collect()
+}
+
+/// A parent or guardian who leads, with a small child of theirs too slow to keep up and the undead close: one who
+/// keeps their nerve waits, always, whether they have a heart for others or none. One whose nerve is gone and who has
+/// no heart goes on now and then, and that it was fear is on record. The same cold leader leaves a child who is not
+/// theirs without being afraid, and nothing is said of fear.
+#[test]
+fn a_parent_who_leads_leaves_their_child_only_out_of_fear() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let who = at_home_adults(&snap, 4000);
+    let own = own_children(&snap);
+    let ages = &snap.sim.H.age.data;
+    let mut pairs: Vec<(usize, usize)> = who
+        .iter()
+        .filter_map(|&p| own.range((p, 0)..(p + 1, 0)).find(|x| (2..8).contains(&ages[x.1])).copied())
+        .collect();
+    pairs = pairs.into_iter().step_by(3).take(40).collect();
+    assert!(pairs.len() >= 30, "{} parents at home", pairs.len());
+    // heart and nerve of the one who leads, and whether the child is theirs
+    let kinds = [(9.0, 10.0, true), (0.0, 10.0, true), (0.0, 1.0, true), (0.0, 10.0, false)];
+    let (mut left, mut waited) = ([0; 4], [0; 4]);
+    for (kind, &(heart, nerve, theirs)) in kinds.iter().enumerate() {
+        for (k, &(p, c)) in pairs.iter().enumerate() {
+            let c = if theirs { c } else { pairs[(k + 7) % pairs.len()].1 };
+            assert_eq!(own.contains(&(p, c)), theirs);
+            let mut s = snap.clone();
+            let far = s.sim.H.b.data[who[k * 37 + 900]];
+            for x in [p, c] {
+                send(&mut s, x, far);
+                s.sim.social.bonds.0.retain(|b| b.0 != x as i64);
+            }
+            let h = &mut s.sim.H;
+            (h.x.data[c], h.y.data[c]) = (h.x.data[p] + 1.0, h.y.data[p]);
+            (h.dependent.data[c], h.injury.data[c]) = (true, 10.0);
+            (h.compassion.data[p], h.nerve.data[p], h.speed.data[p]) = (heart, nerve, 0.5);
+            // (neither thinks of something else meanwhile)
+            for x in [p, c] {
+                (h.next_decide.data[x], h.decide_now.data[x]) = (1 << 20, false);
+            }
+            let (x, y) = (h.x.data[p], h.y.data[p]);
+            s.sim.actions.tow.data[c] = p as i32;
+            spawn(&mut s, x + 20.0, y + 5.0);
+            s.sim.rng.state = s.sim.rng.state.wrapping_add((k as u128) << 64);
+            let mut r = attached(s, &native);
+            let mut reps = vec![];
+            let mine = |reps: &[StageReport], kind: &str| {
+                events(reps, kind).into_iter().find(|e| e["a"] == p as u64 && e["b"] == c as u64)
+            };
+            while reps.len() < 6 && mine(&reps, "left_behind").is_none() && mine(&reps, "waited_for").is_none() {
+                reps.extend(run_checked(&mut r, 1));
+            }
+            if let Some(e) = mine(&reps, "left_behind") {
+                left[kind] += 1;
+                assert_eq!(e["afraid"] == serde_json::json!([p]), theirs, "{e}");
+                assert_ne!(r.sim().actions.tow.data[c], p as i32);
+            } else if mine(&reps, "waited_for").is_some() {
+                waited[kind] += 1;
+                assert_eq!(r.sim().actions.tow.data[c], p as i32);
+            }
+        }
+    }
+    eprintln!("calm, calm and cold, afraid and cold, cold and not theirs: left {left:?}, waited {waited:?}");
+    assert!(left[0] == 0 && left[1] == 0 && waited[0] >= 20 && waited[1] >= 20, "{left:?} {waited:?}");
+    assert!(left[2] > 0 && waited[2] > left[2] && left[3] > left[2] / 2 && left[3] > 0, "{left:?} {waited:?}");
+}
+
 /// The leader of a party goes on without a small child who can't keep up. That is the leader's choice and not
 /// the parents', who walk with them and choose for themselves. A parent or guardian who keeps their nerve stays with
 /// the child, always, whether they have a heart for others or none; one whose nerve is gone, with the undead close,
@@ -652,12 +726,7 @@ fn a_parent_stays_with_a_child_left_behind_unless_fear_wins() {
     let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
     let who = at_home_adults(&snap, 4000);
     let h = &snap.sim.H;
-    let (by, of, rel) = snap.sim.ties.as_ref().expect("a start of our own knows who is whose");
-    let answers = [Rel::Parent.code(), Rel::Guardian.code()];
-    let own: BTreeSet<(usize, usize)> = (0..by.data.len())
-        .filter(|&k| answers.contains(&rel.data[k]))
-        .map(|k| (by.data[k] as usize, of.data[k] as usize))
-        .collect();
+    let own = own_children(&snap);
     let home = |p: usize| h.hh_members[h.hh.data[p] as usize].iter().map(|&c| c as usize).filter(|&c| h.alive.data[c]);
     let small = |c: &usize| (2..8).contains(&h.age.data[*c]);
     let child = |p: usize| home(p).find(|&c| small(&c) && own.contains(&(p, c)));

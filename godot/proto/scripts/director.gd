@@ -388,8 +388,14 @@ func _decide(delta: float) -> void:
 		b.age += delta
 	# of those in the picture it is told at once
 	for b: Dictionary in _pending.filter(_is_here):
-		_pending.erase(b)
-		_tell(b, who)
+		# (and before it what it answers, also if that one is gone by now: "Randy leaves Tammy behind", and then who
+		# stays with her)
+		for c: Dictionary in _pending.filter(_leads_to.bind(b)):
+			_pending.erase(c)
+			_tell(c, who)
+		if b in _pending:
+			_pending.erase(b)
+			_tell(b, who)
 	_pending = _pending.filter(func(b: Dictionary) -> bool: return b.age < 40.0 or b.weight >= 8)
 	if _hold > 0.0 or _since < STAYS * _slower():
 		return
@@ -470,6 +476,12 @@ func _is_here(b: Dictionary) -> bool:
 	# (nor is what the others did after somebody had gone from them with the one who went)
 	var at := main._where(0, int(b.who))
 	return at.is_finite() and at.distance_to(main._where(0, who)) < (BESIDE if with else 15.0)
+
+
+## Whether `b` is somebody's answer to what another did just before, in the same moment and to the same people.
+func _leads_to(c: Dictionary, b: Dictionary) -> bool:
+	return c.kind == "turn" and b.kind == "turn" and c.tick == b.tick and c.nth < b.nth and not _is_here(c) \
+			and c.all.any(func(p: float) -> bool: return p in b.all)
 
 
 func _with_tie(p: Dictionary) -> String:

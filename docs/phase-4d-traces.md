@@ -50,17 +50,17 @@ Little Tallis, seed 44, `closed_doors`. Carly (4039), Cristian (4040) and their 
 |---|---|---|
 | Day 2, 10:00 | 444: they joined 174, Margaret Ballou, and her people an hour before; they go along | "The whole family leaves a farm 2 km south of Ashford for Ashford High School with 10 others. Margaret Ballou decides it." |
 | 10:30 | 462: `left_behind` by 174 of 4041; `kin_stayed` 4040; `kin_went_on` 4039, `afraid`; Henry's trust in his mother falls by 3.95 | "Margaret Ballou leaves Henry behind: too slow. Cristian stays behind with Henry. Carly goes on without Henry, too afraid to stay." |
-| To day 4 | She stays indoors with Margaret Ballou's people for 39 hours. The other three find another house | "She stays in at a house in Ashford. For 39 hours." |
-| Day 4, 03:25 | 953: `bitten` 4039; 954: `death`, killed; 960: `rose` | "She dies outdoors in Ashford. Killed by the undead. She gets back up at 04:00, of the bite at 03:25 from what had been Joshua Nilson." |
-| 08:20 | 1012: `death` of 4042, 4041 and 4040. No `grief` anywhere: nobody told them of her, or anybody of them | "Carly dies outdoors in Ashford. Cristian does not know." Then the three |
+| 11:25 to 12:10 | 473: `errand` for food, `people` 4041 and 4042; `took_in` at another house | "He, Henry and Christopher go out for food." "He waits for Henry, who can't keep up." "Lauren Gaspar takes him in at a house in Ashford." |
+| Day 3, 15:15 | 807: `death` of 4042, 4041 and 4040, with `z` and `zp` for each. No `grief` of 4039: nobody told her | "31 of the undead reach him and Henry and Christopher outdoors in Ashford." Then the three. "He dies outdoors in Ashford. Killed by the undead. Carly does not know." |
+| Day 4, 16:10 | 1106: `bitten` 4039, `death`, killed; 1112: `rose` | "She still stays in at a house in Ashford. For 24 hours." "She is bitten by what had been Stella Cook." "She dies at a house in Ashford. She gets back up at 16:40, of the bite at 16:10 from what had been Stella Cook." |
 
 ## The Hecks: word of a death
 
-Little Tallis, seed 50, `closed_doors`. Randy (519), Sandra (520), who is the children's guardian, David (521), Rosa (522) and Tammy (523).
+Little Tallis, seed 50, `closed_doors`. Randy (519) and his son David (521), his partner Sandra (520) and her daughters Rosa (522) and Tammy (523), who is four. Randy is the girls' guardian. Film 83.
 
 | When | The record | The app |
 |---|---|---|
-| Day 1, 10:15 | 171: `left_behind` by 519 of 523; `kin_stayed` 520 with 522; `kin_went_on` 521, `afraid` | "Randy leaves Tammy behind: too slow. Sandra and Rosa stay behind with Tammy. David goes on without Tammy, too afraid to stay." |
+| Day 1, 10:15 | 171: `left_behind` by 519 of 523, `afraid`; `kin_stayed` 520 with 522; `kin_went_on` 521, `afraid` | "Randy leaves Tammy behind, too afraid to wait. Sandra and Rosa stay behind with Tammy. David goes on without Tammy, too afraid to stay." |
 | 10:20 | 172: `bitten` 521 and 519 | Both bites, each with by whom |
 | 11:45 | 189: `death` 521, `turned`, `bitten_at` 172 | "He dies at a house in Kemper. Of the bite at 10:20 from what had been Brandyn Williams. He gets back up." |
 | 12:00 | 192: `grief` 520, `heard` from 519, `phone`; 522 and 523 `heard` from 520 | "Randy phones Sandra: David is dead." "Sandra tells Rosa." "Sandra tells Tammy." |

@@ -339,6 +339,15 @@ func _captions(d: Director) -> void:
 	d._pending = [beat.merged({"kind": "turn", "who": far, "all": [float(far)], "weight": 5, "nth": 3, "age": 0.0}, true)]
 	d._decide(0.1)
 	hold("who stays is told before it goes to anybody else", d.who == one and d._then.is_null() and d._pending.size() == 1, [d.who, read])
+	# whoever left is far away by now: that they did is still told before who stayed, and over whoever stayed
+	d._say_nothing()
+	read.clear()
+	var left := beat.merged({"kind": "turn", "who": far, "all": [float(far), 77.0], "head": "One is left", "weight": 5, "nth": 4, "big": true, "age": 0.0}, true)
+	d._pending = [left, beat.merged({"kind": "turn", "who": one, "all": [float(one), 77.0], "head": "One stays", "weight": 5, "nth": 5, "big": true, "age": 0.0}, true)]
+	d._decide(0.1)
+	for n in 14:
+		d._read(1.0)
+	hold("that somebody was left is told before who stayed with them", read.filter(func(h: String) -> bool: return h != "") == ["One is left", "One stays"] and d.who == one, [d.who, read])
 	# bitten, two of them got loose by one of theirs, and that one dies of it: all of it, however it comes in
 	var of_one := [["bitten", "Su is bitten", 10], ["rescue", "Al gets one off Su", 8], ["rescue", "Al gets one off Jen", 8], ["death", "Al dies", 11]]
 	for order: Array in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]]:

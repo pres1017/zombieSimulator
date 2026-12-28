@@ -308,6 +308,8 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         }
         "reached_refuge" => format!("{a} reaches {}, where the broadcast said to go.", bld()),
         "stranded" => format!("{a} is stranded{}.", s.at()),
+        // (a parent, and it was fear)
+        "left_behind" if !s.all("afraid").is_empty() => format!("{a} leaves {b} behind, too afraid to wait."),
         "left_behind" => format!("{a} leaves {b} behind: too slow."),
         "kin_stayed" | "kin_went_on" => {
             let own = s.names(&std::iter::once(s.n("a")?).chain(s.all("people")).collect::<Vec<_>>());
