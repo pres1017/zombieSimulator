@@ -640,6 +640,88 @@ fn leaving_the_slow_behind() {
     assert!(left + waited >= 6, "the leader rarely noticed someone slow behind them");
 }
 
+/// The leader of a party goes on without a small child who can't keep up. That is the leader's choice and not
+/// the parent's, who walks with them: one with a heart for others stays with the child, always, and the two are
+/// a group of their own then; one without goes on now and then, and that is on record as theirs.
+/// (Before, two of three such children had a parent beside them, and of seven parents six walked on.)
+#[test]
+fn a_parent_stays_with_a_child_left_behind() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let who = at_home_adults(&snap, 4000);
+    let h = &snap.sim.H;
+    let child = |p: usize| {
+        let of = h.hh_members[h.hh.data[p] as usize].iter().map(|&c| c as usize);
+        of.into_iter().find(|&c| (2..8).contains(&h.age.data[c]) && h.alive.data[c])
+    };
+    let pairs: Vec<(usize, usize)> = who.iter().filter_map(|&p| Some((p, child(p)?))).step_by(3).take(30).collect();
+    assert!(pairs.len() >= 20, "{} parents at home", pairs.len());
+    let (mut stayed, mut went, mut parted) = ([0, 0], [0, 0], 0);
+    for (k, &(p, c)) in pairs.iter().enumerate() {
+        let l = who.iter().copied().skip(k * 11).find(|&l| h.hh.data[l] != h.hh.data[p]).unwrap();
+        for warm in [false, true] {
+            let mut s = snap.clone();
+            let far = s.sim.H.b.data[who[k * 37 + 900]];
+            send(&mut s, l, far);
+            let (lx, ly) = (s.sim.H.x.data[l], s.sim.H.y.data[l]);
+            let mut g = common::group(1, l, 0);
+            g.members = vec![l as i64, p as i64, c as i64];
+            for q in [p, c] {
+                send(&mut s, q, far);
+                (s.sim.H.x.data[q], s.sim.H.y.data[q]) = (lx + 1.0, ly);
+                s.sim.actions.tow.data[q] = l as i32;
+                s.sim.social.bonds.0.retain(|b| b.0 != q as i64);
+            }
+            s.sim.social.groups.0 = vec![(1, g)];
+            s.sim.social.next_gid = 2;
+            s.sim.H.group.data.fill(-1);
+            let h = &mut s.sim.H;
+            // (none of them thinks of something else meanwhile)
+            for q in [l, p, c] {
+                (h.group.data[q], h.next_decide.data[q], h.decide_now.data[q]) = (1, 1 << 20, false);
+            }
+            h.dependent.data[c] = true;
+            h.injury.data[c] = 10.0;
+            (h.compassion.data[l], h.compassion.data[p]) = (0.0, if warm { 9.0 } else { 0.0 });
+            h.speed.data[l] = 0.5;
+            spawn(&mut s, lx + 20.0, ly + 5.0);
+            s.sim.rng.state = s.sim.rng.state.wrapping_add((k as u128) << 64);
+            let mut r = attached(s, &native);
+            // (up to the leader's choice)
+            let mut reps = vec![];
+            while reps.len() < 6 && events(&reps, "left_behind").is_empty() {
+                reps.extend(run_checked(&mut r, 1));
+            }
+            let left = events(&reps, "left_behind");
+            if left.first().is_none_or(|e| e["a"] != l as u64) {
+                continue;
+            }
+            common::groups_agree(&r);
+            let of = |kind: &str| events(&reps, kind).into_iter().find(|e| e["b"] == c as u64 && e["a"] == p as u64);
+            let (st, tow) = (r.sim(), &r.sim().actions.tow.data);
+            match (of("kin_stayed"), of("kin_went_on")) {
+                (Some(_), None) => {
+                    assert_eq!((tow[p], tow[c]), (-1, p as i32), "{p} does not lead {c}");
+                    let g = st.H.group.data[c];
+                    assert!(g != 1 && g == st.H.group.data[p] && st.H.group.data[l] != g, "{p} is not with {c}");
+                    stayed[usize::from(warm)] += 1;
+                }
+                (None, Some(_)) => {
+                    assert_ne!(tow[c], p as i32);
+                    went[usize::from(warm)] += 1;
+                }
+                // (the fright of these minutes had parted them from the leader before)
+                _ => {
+                    assert_ne!(tow[p], l as i32, "{p} walks on, and nothing is said of {c}");
+                    parted += 1;
+                }
+            }
+        }
+    }
+    eprintln!("cold and warm: stayed {stayed:?}, went on {went:?}, parted before {parted}");
+    assert!(stayed[1] >= 8 && went[1] == 0, "{stayed:?} {went:?}");
+    assert!(stayed[0] > went[0] && went[0] > 0, "{stayed:?} {went:?}");
+}
+
 /// An enclave's gate: a stranger with nothing to offer and no skill the leader asks for is
 /// turned away (a "gate" with ok false, left outside, and that door stays shut to them); a
 /// relative of someone inside is let in and joins the group.

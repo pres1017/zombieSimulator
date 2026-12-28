@@ -109,6 +109,7 @@ pub(crate) struct Tally {
     awaiting_car: u64,
     stranded: u64,
     left_behind: u64,
+    kin_stayed: u64,
     waited_for: u64,
     horde_stops: u64,
     gate_ok: u64,
@@ -148,6 +149,7 @@ impl Tally {
         put("awaiting_car", self.awaiting_car);
         put("stranded", self.stranded);
         put("left_behind", self.left_behind);
+        put("kin_stayed", self.kin_stayed);
         put("waited_for", self.waited_for);
         put("horde_stops", self.horde_stops);
         put("gate_ok", self.gate_ok);
@@ -177,7 +179,7 @@ fn walkers(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
     let dt = r.snap.sim.dt_s;
     let night = super::emit::is_night(r);
     if r.snap.sim.tick % 3 == 0 {
-        slowest(r, g, t)?;
+        slowest(r, w, g, t)?;
     }
     let ids: Vec<usize> = {
         let s = &r.snap.sim;
@@ -499,7 +501,7 @@ fn walk_roads(r: &Run, nv: &mut Nav, x0: f64, y0: f64, x1: f64, y1: f64) -> Resu
 
 /// `Actions._slowest`: with the dead close, a leader walking at a slow follower's pace waits
 /// for them or leaves them (one choice a day per leader and follower).
-fn slowest(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
+fn slowest(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Result<()> {
     let tick = r.snap.sim.tick;
     let tpd = r.snap.sim.ticks_per_day;
     let pairs: Vec<(usize, usize)> = {
@@ -573,6 +575,7 @@ fn slowest(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
             r.log(ev.f("slow", slow0));
             t.left_behind += 1;
             left.push(li);
+            kin_stay(r, w, g, li, &who, t)?;
         } else {
             let waited: Vec<i64> = slow.iter().filter(|x| x.1 < 0.65).map(|x| x.0 as i64).collect();
             if !waited.is_empty() {
@@ -593,6 +596,88 @@ fn slowest(r: &mut Run, g: &mut Generator, t: &mut Tally) -> Result<()> {
             }
         }
         r.snap.sim.H.speed.data[li] = sp as f32;
+    }
+    Ok(())
+}
+
+/// How far off their own may be for a child who is left behind, m.
+const OWN_M: f64 = 80.0;
+
+/// The leader `li` goes on without `who`: that was for the leader to choose, and those of the children's own
+/// who walk with the party choose for themselves, by what they would give for them. Whoever stays has the
+/// children to look after from now on; whoever does not has left them too, and that is on record.
+fn kin_stay(r: &mut Run, w: &mut World, g: &mut Generator, li: usize, who: &[i64], t: &mut Tally) -> Result<()> {
+    let small = |r: &Run, q: usize| r.snap.sim.H.dependent.data[q] || r.snap.sim.H.age.data[q] < 14;
+    let mut homes: Vec<(i32, Vec<i64>)> = vec![];
+    for &c in who.iter().filter(|&&c| small(r, c as usize)) {
+        let hh = r.snap.sim.H.hh.data[c as usize];
+        match homes.iter_mut().find(|x| x.0 == hh) {
+            Some(x) => x.1.push(c),
+            None => homes.push((hh, vec![c])),
+        }
+    }
+    for (hh, kids) in homes {
+        let near = |r: &Run, q: usize| {
+            let (h, c) = (&r.snap.sim.H, kids[0] as usize);
+            let d = (ftf(h.x.data[q]) - ftf(h.x.data[c])).hypot(ftf(h.y.data[q]) - ftf(h.y.data[c]));
+            h.alive.data[q] && h.mode.data[q] == M_WALK && h.rode.data[q] < 0 && d < OWN_M
+        };
+        let with: Vec<usize> = r.snap.sim.H.hh_members[hh as usize]
+            .iter()
+            .map(|&q| q as usize)
+            .filter(|&q| q != li && !kids.contains(&(q as i64)) && near(r, q))
+            .filter(|&q| r.snap.sim.actions.tow.data[q] == li as i32 || who.contains(&(q as i64)))
+            .collect();
+        let (mut stay, mut go) = (vec![], vec![]);
+        for &q in with.iter().filter(|&&q| !small(r, q) && r.snap.sim.H.mobile.data[q]) {
+            // (one who was too slow as well has nothing to choose: they are left together)
+            let sc = super::undead::sacrifice(r, q as i64, &kids);
+            if !who.contains(&(q as i64)) && g.random() < ((5.5 - sc) / 8.0).clamp(0.0, 0.6) {
+                go.push(q);
+            } else {
+                stay.push((q, f64::from(r.snap.sim.H.leadership.data[q])));
+            }
+        }
+        for &q in &go {
+            super::undead::trust_adjust(r, kids[0], q as i64, -3.0, "left me behind")?;
+        }
+        if stay.is_empty() && go.is_empty() {
+            continue;
+        }
+        let ids =
+            |v: &mut dyn Iterator<Item = i64>| format!("[{}]", v.map(|x| x.to_string()).collect::<Vec<_>>().join(","));
+        if stay.is_empty() {
+            let ev = Ev::new("kin_went_on").i("a", go[0] as i64).i("b", kids[0]).i("leader", li as i64);
+            r.log(
+                ev.raw("also", ids(&mut kids[1..].iter().copied()))
+                    .raw("people", ids(&mut go[1..].iter().map(|&q| q as i64))),
+            );
+            continue;
+        }
+        let all: Vec<usize> = stay.iter().map(|x| x.0).collect();
+        decide::first_in_line(&r.snap.sim.H, &mut stay);
+        let l = decide::first_max(&stay);
+        // (brothers and sisters stay with whoever of their own stays)
+        let more = with.iter().copied().filter(|&q| small(r, q));
+        let rest: Vec<usize> =
+            all.iter().copied().filter(|&q| q != l).chain(kids.iter().map(|&c| c as usize)).chain(more).collect();
+        for &q in std::iter::once(&l).chain(&rest) {
+            r.snap.sim.actions.tow.data[q] = -1;
+            r.snap.sim.H.moving.data[q] = false;
+            decide::leave_group(r, w, q, true, "stays")?;
+        }
+        decide::form_group(r, w, "family", l, &rest, -1)?;
+        for &q in &rest {
+            decide::lead(r, w, l, q);
+        }
+        r.snap.sim.H.decide_now.data[l] = true;
+        let all: Vec<usize> = all.into_iter().filter(|&q| !who.contains(&(q as i64))).collect();
+        let Some(&l) = all.iter().find(|&&q| q == l).or(all.first()) else { continue };
+        let mut ev = Ev::new("kin_stayed").i("a", l as i64).i("b", kids[0]).i("leader", li as i64);
+        ev = ev.raw("also", ids(&mut kids[1..].iter().copied()));
+        ev = ev.raw("people", ids(&mut all.iter().filter(|&&q| q != l).map(|&q| q as i64)));
+        r.log(ev);
+        t.kin_stayed += 1;
     }
     Ok(())
 }

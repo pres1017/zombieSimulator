@@ -244,8 +244,10 @@ fn to_do(pick: &str) -> Option<&'static str> {
     })
 }
 
-/// Lines that are told in some other way, or that say nothing to anyone but whoever tunes the engine.
-const TOLD: [&str; 32] = [
+/// Lines that are told in some other way (that their own went on without them: with the parting), or that
+/// say nothing to anyone but whoever tunes the engine.
+const TOLD: [&str; 33] = [
+    "kin_went_on",
     "bitten",
     "bite_clean",
     "scratched",

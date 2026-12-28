@@ -292,6 +292,16 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "reached_refuge" => format!("{a} reaches {}, where the broadcast said to go.", bld()),
         "stranded" => format!("{a} is stranded{}.", s.at()),
         "left_behind" => format!("{a} leaves {b} behind: too slow."),
+        "kin_stayed" | "kin_went_on" => {
+            let own = s.names(&std::iter::once(s.n("a")?).chain(s.all("people")).collect::<Vec<_>>());
+            let kids = s.names(&std::iter::once(s.n("b")?).chain(s.all("also")).collect::<Vec<_>>());
+            match (e.kind.as_str(), s.all("people").is_empty()) {
+                ("kin_stayed", true) => format!("{own} stays behind with {kids}."),
+                ("kin_stayed", false) => format!("{own} stay behind with {kids}."),
+                (_, true) => format!("{own} goes on without {kids}."),
+                (_, false) => format!("{own} go on without {kids}."),
+            }
+        }
         "waited_for" => format!("{a} waits for {b}, who can't keep up."),
         "help" => format!("{a} gathers {} and leads them out of {}.", s.names(&s.all("people")), bld()),
         "led_out" => format!("{a} leads {b} out."),
