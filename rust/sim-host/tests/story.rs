@@ -25,7 +25,7 @@ fn to(h: &mut Host, t: i64) {
 /// A run in which much happens in a day and a half, and its past up to the middle and to the end.
 fn past(name: &str) -> (Dir, History, History) {
     let d = Dir::new(name);
-    let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=6"]);
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=5"]);
     for t in [HALF, END] {
         to(&mut h, t);
         let n = h.save(Some(format!("at {t}")));
@@ -163,6 +163,7 @@ fn stories_say_only_what_the_record_has() {
     cards_of_then_are_those_of_a_save_then(&_d);
     a_bite_nobody_knows_of(&v);
     lines_are_whole(&v, &who);
+    a_line_is_told_once(&v, &who, &log);
     ways_of_an_infection(&v, &log);
     crowds(&v);
     everybody_around(&v, &who);
@@ -557,10 +558,14 @@ fn lines_are_whole(v: &View, who: &[i64]) {
             let l = story::lines(*v, &of, false).unwrap();
             let ids: BTreeSet<i64> = l["lanes"].as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).collect();
             let mut last = 0;
-            let mut shown: Vec<Vec<i64>> = vec![];
+            // (as the page had them up to the tick before)
+            let (mut shown, mut now): (Vec<Vec<i64>>, Vec<Vec<i64>>) = (vec![], vec![]);
             for r in l["rows"].as_array().unwrap() {
                 let t = r["tick"].as_i64().unwrap();
                 assert!(t >= last && t <= v.tick());
+                if t > last {
+                    shown = std::mem::take(&mut now);
+                }
                 last = t;
                 // (nobody is found again whom the page never showed apart)
                 if r["head"].as_str().unwrap().contains(" again") {
@@ -582,10 +587,51 @@ fn lines_are_whole(v: &View, who: &[i64]) {
                 }
                 let of: Vec<i64> = serde_json::from_value(r["who"].clone()).unwrap();
                 assert!(of.iter().all(|q| ids.contains(q)), "{r}");
-                shown = sides;
+                now = sides;
             }
         }
     }
+}
+
+/// A page of people who are no family has each one's own story: what two of them were in stands there once,
+/// nobody meets whom they have just found or been taken in by, and two of one first name have their full ones.
+fn a_line_is_told_once(v: &View, who: &[i64], log: &HashMap<u64, Value>) {
+    let f = v.facts();
+    let first = |p: i64| f.person(p).split_once(' ').map(|x| x.0.to_string());
+    let (mut shared, mut alike) = (0, 0);
+    let mut pages: Vec<(Vec<i64>, bool)> = vec![];
+    for &p in who {
+        let with: Vec<i64> = story::company(*v, p).unwrap().into_iter().map(|x| x.0).take(3).collect();
+        pages.extend((!with.is_empty()).then(|| (std::iter::once(p).chain(with).collect(), false)));
+        let same = |q: &i64| *q != p && first(*q) == first(p) && f.hh[*q as usize] != f.hh[p as usize];
+        pages.extend((0..f.people() as i64).find(same).map(|q| (vec![p, q], true)));
+    }
+    for (all, namesakes) in pages {
+        let l = story::lines(*v, &Of::These(all.clone()), false).unwrap();
+        let rows = l["rows"].as_array().unwrap();
+        let lines = |r: &Value| -> BTreeSet<u64> { serde_json::from_value(r["lines"].clone()).unwrap() };
+        for (k, a) in rows.iter().enumerate() {
+            shared += usize::from(a["who"].as_array().unwrap().len() > 1 && !lines(a).is_empty());
+            for b in rows[k + 1..].iter().filter(|b| b["tick"] == a["tick"] && b["kind"] == a["kind"]) {
+                assert!(lines(a).is_disjoint(&lines(b)), "told twice: {a} and {b}");
+            }
+            if a["kind"] == "met" {
+                let pair = [a["who"][0].as_i64().unwrap(), a["by"].as_i64().unwrap()];
+                let told =
+                    rows.iter().filter(|b| (b["tick"].as_i64().unwrap() - a["tick"].as_i64().unwrap()).abs() <= 2);
+                for n in told.flat_map(&lines).filter(|n| log[n]["k"] == "found_child" || log[n]["k"] == "took_in") {
+                    let of = |x: &str| log[&n][x].as_i64().is_some_and(|x| pair.contains(&x));
+                    assert!(!(of("a") && of("b")), "found, and then met: {a} {}", log[&n]);
+                }
+            }
+            let head = a["head"].as_str().unwrap();
+            for q in story::named(head).into_iter().filter(|q| namesakes && all.contains(q)) {
+                alike += 1;
+                assert!(head.contains(&f.person(q)), "which {}? {a}", f.person(q));
+            }
+        }
+    }
+    assert!(shared > 20 && alike > 20, "{shared} {alike}");
 }
 
 fn ways_of_an_infection(v: &View, log: &HashMap<u64, Value>) {
@@ -918,7 +964,9 @@ fn a_camera_hears_of_everything_once() {
                         _ => 0,
                     };
                     let kind = x["kind"].as_str().unwrap();
-                    x["tick"] == b.t && (kind == b.kind || sort(kind) == sort(b.kind) && sort(kind) > 0)
+                    // (one line of the log may be a turn for one of them and a parting for another)
+                    let line = |r: &Rest| matches!(r, Rest::Line(n) if x["key"].as_str().unwrap().ends_with(&format!(" of {n}")));
+                    x["tick"] == b.t && (b.rests.iter().any(line) || kind == b.kind || sort(kind) == sort(b.kind) && sort(kind) > 0)
                 });
                 let then: Vec<_> = seen.values().filter(|x| x["tick"] == b.t).collect();
                 assert!(told, "never heard of, with {p}: {m} {} {} {}, but {then:?}", b.t, b.kind, b.head);

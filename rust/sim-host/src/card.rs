@@ -23,8 +23,9 @@ use sim_core::history::facts::{building_kind, DEATHS, JOBS};
 use sim_core::history::record::{house, state, Frame, Row};
 use sim_core::history::view::{Area, Belief, Event, Place, Standing};
 use sim_core::history::{Facts, History, View, What, FOUND_OUT, WAS_THERE};
+use sim_core::observe::frozen;
 use sim_core::save::{SaveError, Store};
-use sim_core::tick::decide::{action_name, A_BUNKER, A_HIDE, A_ISOLATE};
+use sim_core::tick::decide::{action_name, A_BUNKER, A_FREEZE, A_HIDE, A_ISOLATE};
 use sim_core::tick::{rooms, Run};
 
 use crate::map::Map;
@@ -415,7 +416,11 @@ impl Cards<'_> {
             say(if alive && !gone { "Where" } else { "Last seen" }, room + &self.place(s.place));
         }
         if alive && !gone {
-            let now = if h.asleep.data[k] { "Asleep" } else { doing(action_name(h.action.data[k])) };
+            let now = if h.asleep.data[k] {
+                "Asleep"
+            } else {
+                doing(action_name(if frozen(s, k) { A_FREEZE } else { h.action.data[k] }))
+            };
             if live && !now.is_empty() {
                 say("Doing", now.into());
             }

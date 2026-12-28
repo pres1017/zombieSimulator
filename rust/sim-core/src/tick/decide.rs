@@ -3643,6 +3643,23 @@ pub(super) fn trust(r: &Run, w: &World, i: usize, j: usize) -> Result<f64> {
     super::undead::base_trust(r, i as i64, j as i64)
 }
 
+/// Who comes into question to lead before who else: a grown-up who can walk, then the sixteen- and
+/// seventeen-year-olds, then children (and whoever has to be carried). A child leads brothers and sisters
+/// when there is nobody older with them, not their mother.
+pub(crate) fn comes_first(h: &crate::state::generated::Humans, m: usize) -> u8 {
+    match h.age.data[m] {
+        x if x >= 18 && h.mobile.data[m] => 2,
+        16..18 => 1,
+        _ => 0,
+    }
+}
+
+/// Of those who might lead, with how well they would, the ones who come into question first.
+pub(super) fn first_in_line(h: &crate::state::generated::Humans, all: &mut Vec<(usize, f64)>) {
+    let best = all.iter().map(|x| comes_first(h, x.0)).max();
+    all.retain(|x| Some(comes_first(h, x.0)) == best);
+}
+
 pub(super) fn youth(age: i16) -> f64 {
     if age < 16 {
         6.0
@@ -3741,6 +3758,7 @@ fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) 
             - youth(h.age.data[m]);
         scores.push((m, sc));
     }
+    first_in_line(&r.snap.sim.H, &mut scores);
     let hush = r.hush_leaders || all_go;
     // (a leader who dies out of sight of all of them has only not come back, as far as they know:
     // someone takes the lead meanwhile, and nobody fights over the place)
@@ -3850,7 +3868,17 @@ pub(super) fn join_quiet(r: &mut Run, w: &mut World, gid: i64, i: usize) -> Resu
         Some((_, v)) => *v = tick,
         None => joined.0.push((i as i64, tick)),
     }
-    if i as i64 != s.social.groups.0[k].1.leader {
+    let leader = s.social.groups.0[k].1.leader;
+    if i as i64 == leader {
+        return Ok(());
+    }
+    // (a grown-up who comes back to children takes them on, and doesn't trot after the eldest)
+    let young = leader >= 0 && s.H.alive.data[leader as usize] && comes_first(&s.H, leader as usize) < 2;
+    if young && comes_first(&s.H, i) == 2 && s.H.group.data[leader as usize] == gid as i32 {
+        super::rule::lead(r, w, gid, i);
+        r.snap.sim.H.decide_now.data[i] = true;
+        r.log(Ev::new("new_leader").i("g", gid).i("a", i as i64).i("old", leader).s("why", "grown"));
+    } else {
         s.H.action.data[i] = A_FOLLOW;
     }
     Ok(())

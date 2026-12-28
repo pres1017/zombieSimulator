@@ -1,4 +1,4 @@
-//! Tells the story of someone in a kept run: `story DIR ID [TICK] [story|family|company|these|circle|trace|horde|bonds|watch [FROM]|since [FROM]] [ID..]`.
+//! Tells the story of someone in a kept run, or says who has a name (`story DIR NAME`): `story DIR ID [TICK] [story|family|company|these|circle|trace|horde|bonds|watch [FROM]|since [FROM]] [ID..]`.
 
 use sim_core::save::Store;
 use sim_host::story;
@@ -8,7 +8,14 @@ fn main() {
     let store = Store::open_read_only(std::path::Path::new(&a[0])).unwrap();
     let ck = store.list().unwrap().into_iter().rev().find_map(|c| c.1.ok()).expect("a save");
     let h = store.history(&ck).unwrap();
-    let id: i64 = a[1].parse().unwrap();
+    let Ok(id) = a[1].parse::<i64>() else {
+        let f = h.at(h.end()).facts();
+        for p in (0..f.people() as i64).filter(|&p| f.person(p).contains(&a[1])) {
+            let of: Vec<_> = f.members[f.hh[p as usize] as usize].iter().map(|&q| (q, f.person(q))).collect();
+            println!("{p} {} {} {of:?}", f.person(p), f.age[p as usize]);
+        }
+        return;
+    };
     let v = h.at(a.get(2).and_then(|t| t.parse().ok()).unwrap_or(h.end()));
     match a.get(3).map(String::as_str) {
         Some(what @ ("family" | "company" | "these")) => {

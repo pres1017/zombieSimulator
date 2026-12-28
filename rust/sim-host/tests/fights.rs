@@ -231,14 +231,17 @@ fn as_told(b: &Blow) -> Told {
     ((undead, b.by), (!undead, b.at), b.deed, b.came)
 }
 
-fn cues(l: &Live) -> Vec<Told> {
+/// `last`: what was seen just as the last frame came (it may be a hair within this one too, and is no new blow).
+fn cues(l: &Live, last: &mut Vec<Told>) -> Vec<Told> {
     let mut new: Vec<_> = l.fights().moments(l.beat(), 1.0 / FPS).collect();
     new.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let told = new.into_iter().filter_map(|(m, _)| match m.cue {
-        Cue::Blow(deed, came) => Some((m.by, m.of, deed, came)),
+    let told = new.into_iter().filter_map(|(m, ago)| match m.cue {
+        Cue::Blow(deed, came) => Some(((m.by, m.of, deed, came), ago)),
         _ => None,
     });
-    told.collect()
+    let told: Vec<_> = told.filter(|(b, ago)| *ago < 1.0 / FPS - 1e-3 || !last.contains(b)).collect();
+    *last = told.iter().filter(|x| x.1 < 1e-3).map(|x| x.0).collect();
+    told.into_iter().map(|x| x.0).collect()
 }
 
 #[test]
@@ -247,6 +250,7 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
     let (mut h, map, land) = county(&d, "run");
     let snaps = ticks(&mut h, 40, TICKS + 60);
     let (mut shots, mut strokes, mut lunges, mut lame, mut barred, mut open) = (0, 0, 0, 0, 0, 0);
+    let mut early = 0;
     for w in snaps.windows(2) {
         let mut times: HashMap<Who, usize> = HashMap::new();
         w[1].clashes.iter().flat_map(everybody).for_each(|w| *times.entry(w).or_default() += 1);
@@ -264,10 +268,10 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
             continue;
         };
         let mut s = Seen::new(&map, &land, w, c, 40.0);
-        let mut seen: Vec<Told> = vec![];
+        let (mut seen, mut had): (Vec<Told>, Vec<Told>) = (vec![], vec![]);
         let mut lies: HashMap<Who, usize> = HashMap::new();
         s.frames(ENDS * 40.0 - 0.1, &mut |l, _| {
-            let new = cues(l);
+            let new = cues(l, &mut had);
             for &(by, of, deed, came) in &new {
                 let does = |w: Who| l.fights().doing(w).map(|d| d.0);
                 // (those in a house that is not open are not seen themselves)
@@ -279,7 +283,12 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
                     }
                     Deed::Swing => {
                         strokes += 1;
-                        assert!(matches!(does(by), Some(Doing::Swing | Doing::Stab)), "{by:?} {:?}", does(by));
+                        // (nobody strikes at what cannot be seen to get there: it is in two fights with no way between them)
+                        let apart =
+                            l.fights().seen(by).zip(l.fights().seen(of)).is_some_and(|(a, b)| dist(a, b) >= 3.0);
+                        early += usize::from(apart);
+                        let strikes = matches!(does(by), Some(Doing::Swing | Doing::Stab));
+                        assert!(strikes || apart, "{by:?} {:?}", does(by));
                     }
                     Deed::Lunge | Deed::Bite => {
                         lunges += 1;
@@ -342,6 +351,7 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
     }
     println!("{shots} shots, {strokes} strokes, {lunges} lunges, {lame} crippled; {open} rounds seen, {barred} not");
     assert!(shots > 20 && strokes > 5 && lunges > 5 && lame > 0, "{shots} {strokes} {lunges} {lame}");
+    assert!(early * 5 <= strokes, "{early} of {strokes} at nobody within reach");
 }
 
 #[test]
@@ -411,9 +421,9 @@ fn at_another_pace_nothing_that_is_still_to_come_is_passed_over() {
         let Some(c) = fights(&w[1]).into_iter().find(|c| !fallen(c).is_empty()) else { continue };
         for (from, to) in [(5.0, 1.0), (1.0, 5.0), (25.0, 1.0)] {
             let mut s = Seen::new(&map, &land, w, c, from);
-            let mut seen = vec![];
+            let (mut seen, mut had) = (vec![], vec![]);
             loop {
-                s.frames(1.001 / FPS, &mut |l, _| seen.extend(cues(l)));
+                s.frames(1.001 / FPS, &mut |l, _| seen.extend(cues(l, &mut had)));
                 if s.share() > 0.50 {
                     break;
                 }
@@ -426,7 +436,7 @@ fn at_another_pace_nothing_that_is_still_to_come_is_passed_over() {
             assert!((s.share() - was).abs() < 1e-3, "{was} to {}", s.share());
             assert_eq!(s.live.shown_marks(), w[0].marks.len(), "marks before their time");
             while s.share() < ENDS + 0.05 {
-                s.frames(1.001 / FPS, &mut |l, _| seen.extend(cues(l)));
+                s.frames(1.001 / FPS, &mut |l, _| seen.extend(cues(l, &mut had)));
             }
             late += seen.len() - before;
             assert_eq!(s.live.shown_marks(), w[1].marks.len());
@@ -1377,7 +1387,7 @@ fn one_sees_who_pulls_whom_off() {
                 let all = l.seen_at();
                 let (Some(&h), Some(&z_), Some(&p)) = (all.get(&helper), all.get(&z), all.get(&held)) else { return };
                 // (a pull that comes to nothing may go before)
-                let now = cues(l).contains(&(helper, z, Deed::Pull, Came::Staggered));
+                let now = cues(l, &mut vec![]).contains(&(helper, z, Deed::Pull, Came::Staggered));
                 let pulling = matches!(l.fights().doing(helper), Some(d) if d.0 == Doing::Pull);
                 if at.is_none() && now && pulling {
                     at = Some((time, dist(z_, p), dist(h, z_), dist(z_, p)));

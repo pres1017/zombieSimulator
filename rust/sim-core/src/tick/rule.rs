@@ -183,7 +183,7 @@ fn set_style(r: &mut Run, w: &World, g: &mut Generator, a: &Room, l: usize, days
     {
         // a starving council hands power to whoever promises to fix it
         let h = &r.snap.sim.H;
-        let who: Vec<(usize, f64)> = a
+        let mut who: Vec<(usize, f64)> = a
             .adults
             .iter()
             .filter(|&&m| m != l)
@@ -192,6 +192,7 @@ fn set_style(r: &mut Run, w: &World, g: &mut Generator, a: &Room, l: usize, days
                 (m, sc - decide::youth(h.age.data[m]))
             })
             .collect();
+        decide::first_in_line(h, &mut who);
         let p = first_max(&who);
         let new = if harsh(r, p)? { "fear" } else { "strong" };
         lead(r, w, a.gid, p);
@@ -749,6 +750,7 @@ fn successor(r: &mut Run, w: &mut World, g: &mut Generator, gid: i64, a: usize) 
         let h = &r.snap.sim.H;
         scores.push((m, f1(&h.leadership, m) + 0.5 * f1(&h.nerve, m) + 0.3 * st - decide::youth(h.age.data[m])));
     }
+    decide::first_in_line(&r.snap.sim.H, &mut scores);
     let best = first_max(&scores);
     let (new, said) = succession(r, w, g, gid, a, &scores, best)?;
     lead(r, w, gid, new);

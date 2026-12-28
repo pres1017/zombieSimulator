@@ -655,23 +655,27 @@ impl Fights {
                 continue; // (it is asked again)
             }
             let mut at: HashMap<Who, P> = HashMap::new();
-            let mut missing = false;
+            let mut missing = vec![];
             for w in b.clashes.iter().flat_map(|c| all(&clashes[c.0])) {
                 match spot(w) {
                     Some(p) => _ = at.insert(w, p),
-                    None => missing |= (ground.comes)(w),
+                    None => missing.extend((ground.comes)(w).then_some(w)),
                 }
             }
             if at.is_empty() {
                 continue;
             }
-            // (it begins when all of them have come in, if that is not too late)
-            if missing && b.now(share) < 0.5 * b.long {
+            // (it begins when all of them have come in, if that is not too late; for whoever kills there it waits
+            // longer, or somebody falls and nobody has done it)
+            let blows = || b.clashes.iter().flat_map(|c| &clashes[c.0].blows).filter(|b| b.came == Came::Killed);
+            let kills = missing.iter().any(|w| blows().any(|b| w == &(b.deed.of_the_undead(), b.by)));
+            if !missing.is_empty() && b.now(share) < if kills { 0.8 } else { 0.5 } * b.long {
                 b.waited = Some(share);
                 continue;
             }
             if b.waited.take().is_some() {
-                b.span.0 = b.span.0.max(share);
+                // (from its beginning, at the pace of now: nothing of it was seen at the one before)
+                (b.span.0, b.paced) = (b.span.0.max(share), SAME);
             }
             self.at.extend(at.iter().map(|(w, p)| (*w, *p)));
             let (mut r, own, long) = b.lay(&clashes, &mut at, ground);

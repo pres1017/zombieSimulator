@@ -793,9 +793,8 @@ pub(crate) fn family_group(r: &mut Run, i: usize, src: Src) {
         }
         let score = |m: i64| {
             let m = m as usize;
-            f64::from(h.leadership.data[m])
-                + 0.3 * f64::from(h.nerve.data[m])
-                + if h.age.data[m] >= 18 { 3.0 } else { 0.0 }
+            // (their parents, however well the eldest would do it)
+            (super::decide::comes_first(h, m), f64::from(h.leadership.data[m]) + 0.3 * f64::from(h.nerve.data[m]))
         };
         // max() keeps the first of equal keys
         let mut leader = adults.first().copied().unwrap_or(-1);
@@ -861,8 +860,18 @@ pub(crate) fn family_group(r: &mut Run, i: usize, src: Src) {
     }
     if let Some(k) = gathered {
         r.snap.sim.social.groups.0[k].1.members = g;
-        for m in order {
+        for &m in &order {
             r.log(Ev::new("group_join").i("g", gid).i("a", m).i("leader", leader));
+        }
+        // (a parent who finds them takes over from the eldest)
+        let h = &mut r.snap.sim.H;
+        let first = |m: i64| super::decide::comes_first(h, m as usize);
+        let grown = order.iter().copied().find(|&m| m != leader && first(m) == 2);
+        if let Some(m) = grown.filter(|_| leader >= 0 && first(leader) < 2) {
+            r.snap.sim.social.groups.0[k].1.leader = m;
+            h.action.data[m as usize] = super::decide::A_STAY;
+            h.action.data[leader as usize] = A_FOLLOW;
+            r.log(Ev::new("new_leader").i("g", gid).i("a", m).i("old", leader).s("why", "grown"));
         }
         return;
     }

@@ -220,6 +220,64 @@ fn a_reunited_family_is_one_group() {
     assert_eq!(scene(&|s, _| set_trust(s, kin, a, 1.0)), (1, 1, 2), "joined someone they don't trust");
 }
 
+/// A girl of eleven with every gift of a leader and her brother of three, and their mother, who has none:
+/// the mother leads, whether she finds them where they hold out or whoever led them all is killed. A mother
+/// who has to be carried does not, and without one the girl leads her brother.
+/// (Before, she followed the girl, who then left the brother behind for being slow.)
+#[test]
+fn a_child_does_not_lead_her_mother() {
+    let (snap, native) = start_with(&["mood.break_prob_per_hour=0"]);
+    let (mother, girl, boy) = a_family(&snap);
+    let scene = |together: bool, carried: bool| {
+        let mut s = snap.clone();
+        let b = stronghold(&mut s, 0);
+        hold_still(&mut s);
+        let father = strangers(&s, 0, 9).into_iter().find(|p| ![mother, girl, boy].contains(p)).unwrap();
+        let mut all = vec![girl, boy, mother];
+        all.extend(together.then_some(father));
+        for &p in &all {
+            plain(&mut s, p);
+            put_in(&mut s, p, b);
+            (s.sim.H.leadership.data[p], s.sim.H.nerve.data[p]) = (1.0, 1.0);
+        }
+        (s.sim.H.leadership.data[girl], s.sim.H.nerve.data[girl]) = (10.0, 10.0);
+        (s.sim.H.age.data[mother], s.sim.H.age.data[girl], s.sim.H.age.data[boy]) = (38, 11, 3);
+        s.sim.H.mobile.data[mother] = !carried;
+        s.sim.H.dependent.data[boy] = true;
+        let sides = if together { vec![vec![father, girl, boy, mother]] } else { vec![vec![girl, boy], vec![mother]] };
+        for (k, who) in sides.iter().enumerate() {
+            let gid = k as i64 + 1;
+            let mut g = group(gid, who[0], b);
+            g.members = who.iter().map(|&p| p as i64).collect();
+            who.iter().for_each(|&p| s.sim.H.group.data[p] = gid as i32);
+            s.sim.social.groups.0.push((gid, g));
+        }
+        s.sim.social.next_gid = 3;
+        for &p in &all {
+            for &q in all.iter().filter(|q| **q != p) {
+                set_trust(&mut s, p, q, 7.0);
+            }
+        }
+        tick_to(&mut s, 2 * 288 + 9);
+        let mut r = attached(s, &native);
+        if together {
+            r.kill(father, 2).unwrap();
+        } else {
+            r.social_alone().unwrap();
+        }
+        groups_agree(&r);
+        consistent(&r);
+        let g = |p: usize| r.sim().H.group.data[p];
+        assert!(g(girl) >= 0 && g(girl) == g(mother) && g(girl) == g(boy), "not one group: nothing tested");
+        let of = r.sim().social.groups.0.iter().find(|x| x.0 == i64::from(g(girl))).unwrap();
+        of.1.leader as usize
+    };
+    for together in [false, true] {
+        assert_eq!(scene(together, false), mother, "together before: {together}");
+        assert_eq!(scene(together, true), girl, "together before: {together}");
+    }
+}
+
 /// A couple out of the car, she who drove going first; but the group looks to him, and she means
 /// to follow: she follows him, and he no longer follows her. (Two who follow each other walk in circles until
 /// they die of thirst: 48 of Navarro's survivors after six days.)
