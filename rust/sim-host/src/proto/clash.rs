@@ -95,6 +95,10 @@ pub struct Ground<'a> {
     pub front: P,
 }
 
+/// How much later than reckoned a shot can come that nobody has looked at yet, as a share of the tick (of 134 in an
+/// outbreak, 131 came within 0.01 and the last 0.037 later).
+const UNSEEN: f32 = 0.04;
+
 /// Open ground with nobody else about.
 const OPEN: Ground = Ground {
     free: &|_, _| true,
@@ -437,7 +441,9 @@ impl Bout {
         })?;
         // (one that has to wait for somebody comes later by that)
         let from = self.waited.map_or(self.span.0, |w| self.span.0.max(w));
-        Some(from + (self.span.1 - from) * far)
+        let share = from + (self.span.1 - from) * far;
+        // (as somebody sees it, there are walls and yards on the way: it can come a little later than without them)
+        Some(if seen.is_some() { share } else { (share + UNSEEN).min(self.span.1.max(share)) })
     }
 
     /// How far it is, s as it takes when nobody is in a hurry; below 0 before it.
@@ -655,23 +661,27 @@ impl Fights {
                 continue; // (it is asked again)
             }
             let mut at: HashMap<Who, P> = HashMap::new();
-            let mut missing = false;
+            let mut missing = vec![];
             for w in b.clashes.iter().flat_map(|c| all(&clashes[c.0])) {
                 match spot(w) {
                     Some(p) => _ = at.insert(w, p),
-                    None => missing |= (ground.comes)(w),
+                    None => missing.extend((ground.comes)(w).then_some(w)),
                 }
             }
             if at.is_empty() {
                 continue;
             }
-            // (it begins when all of them have come in, if that is not too late)
-            if missing && b.now(share) < 0.5 * b.long {
+            // (it begins when all of them have come in, if that is not too late; for whoever kills there it waits
+            // longer, or somebody falls and nobody has done it)
+            let blows = || b.clashes.iter().flat_map(|c| &clashes[c.0].blows).filter(|b| b.came == Came::Killed);
+            let kills = missing.iter().any(|w| blows().any(|b| w == &(b.deed.of_the_undead(), b.by)));
+            if !missing.is_empty() && b.now(share) < if kills { 0.8 } else { 0.5 } * b.long {
                 b.waited = Some(share);
                 continue;
             }
             if b.waited.take().is_some() {
-                b.span.0 = b.span.0.max(share);
+                // (from its beginning, at the pace of now: nothing of it was seen at the one before)
+                (b.span.0, b.paced) = (b.span.0.max(share), SAME);
             }
             self.at.extend(at.iter().map(|(w, p)| (*w, *p)));
             let (mut r, own, long) = b.lay(&clashes, &mut at, ground);
@@ -707,6 +717,11 @@ impl Fights {
     /// Whether somebody is in a fight that goes on, so that they do nothing of their own.
     pub fn busy(&self, who: Who) -> bool {
         !self.over && self.of.get(&who).is_some_and(|b| self.bouts[*b].reel.is_some())
+    }
+
+    /// Whether two are in the same fight, as long as it goes on.
+    pub fn against(&self, a: Who, b: Who) -> bool {
+        self.busy(a) && self.of.get(&a) == self.of.get(&b)
     }
 
     /// Moves one of those who fight, and settles what they are seen to do.
@@ -1321,20 +1336,26 @@ impl Reel {
                         let of = [(q, st), (st, q), (q, own), (own, q)];
                         of.iter().filter(|(a, b)| ground.hides(*a, *b)).count()
                     };
-                    let sides = [0.8, -0.8].map(|k| (st.0 - dir.1 * k, st.1 + dir.0 * k));
+                    // (or from behind it, where a wall or a table is at both)
+                    let sides = [(0.8, 0.0), (-0.8, 0.0), (0.55, 0.55), (-0.55, 0.55), (0.0, 0.8)]
+                        .map(|(k, b)| (st.0 - dir.1 * k + dir.0 * b, st.1 + dir.0 * k + dir.1 * b));
                     // (from afar, around whatever is between)
                     let gets_there = |q: P| match dist(h, q) {
-                        far if far > OWN_WAY => free(st, q) && (ground.way)(h, q).len() > 1,
-                        far => far <= 0.6 || free(h, q),
+                        far if far > OWN_WAY || !free(h, q) && far > 0.6 => free(st, q) && (ground.way)(h, q).len() > 1,
+                        _ => true,
                     };
-                    let sides = sides.into_iter().filter(|q| gets_there(*q));
-                    let q = sides.min_by(|a, b| bad(*a).cmp(&bad(*b)).then(dist(h, *a).total_cmp(&dist(h, *b))));
+                    let (beside, behind) = sides.split_at(2);
+                    let at_it = |of: &[P]| of.iter().copied().filter(|q| gets_there(*q)).collect::<Vec<P>>();
+                    let sides = Some(at_it(beside)).filter(|v| !v.is_empty()).unwrap_or_else(|| at_it(behind));
+                    let q = sides
+                        .into_iter()
+                        .min_by(|a, b| bad(*a).cmp(&bad(*b)).then(dist(h, *a).total_cmp(&dist(h, *b))));
                     let q = q.unwrap_or(h);
-                    if dist(h, q) > OWN_WAY {
+                    if dist(h, q) > OWN_WAY || dist(h, q) > 0.6 && !free(h, q) {
                         let from = (s - dist(h, q) / COMES).max(self.done(who, s)).min(s - 0.6);
                         self.walk(who, (from, s), &(ground.way)(h, q));
                         at.insert(who, q);
-                    } else if dist(h, q) > 0.6 && free(h, q) {
+                    } else if dist(h, q) > 0.6 {
                         let from = (s - 0.6).max(self.done(who, s)).min(s - 0.35);
                         self.goal(who, from, s, q);
                         at.insert(who, q);

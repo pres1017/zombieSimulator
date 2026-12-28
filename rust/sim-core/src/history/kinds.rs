@@ -55,7 +55,7 @@ pub fn role(kind: &str, key: &str) -> Option<Option<What>> {
         "a" | "b" | "from" | "by" | "child" | "carer" | "with" | "stays_for" | "heard" | "thief" | "old" | "leader"
         | "acting" | "put_down_by" | "zp" | "victim" | "patient" | "sent_by" | "about" | "word_from" => Person,
         "people" | "members" | "party" | "told" | "also" | "occupants" | "lost" | "defenders" | "deputies"
-        | "objectors" | "bitten" | "scratched" | "broke" | "killed" | "got_out" => Person,
+        | "objectors" | "bitten" | "scratched" | "broke" | "killed" | "got_out" | "afraid" => Person,
         "bld" | "tgt" | "back_to" => Building,
         "g" | "g2" => Group,
         "z" => Undead,
@@ -67,7 +67,7 @@ pub fn role(kind: &str, key: &str) -> Option<Option<What>> {
         | "breaches" | "came" | "car" | "cast_out" | "chasers" | "contained" | "crawling" | "danger" | "day"
         | "days" | "days_left" | "dead" | "down" | "eats_last" | "empty" | "enclaves" | "errand" | "escaped"
         | "escaped_healthy" | "escaped_infected" | "family" | "fear" | "feeder" | "fl" | "food" | "food_days"
-        | "fought" | "found" | "free" | "fuel" | "gate" | "got" | "group" | "groups" | "hens" | "home"
+        | "fought" | "found" | "free" | "froze" | "fuel" | "gate" | "got" | "group" | "groups" | "hens" | "home"
         | "home_gone" | "hours" | "houses" | "infected" | "inside" | "into" | "kills" | "knew" | "late" | "left"
         | "level" | "liters" | "living" | "mean_cond" | "meds" | "ammo" | "water" | "source" | "chronic"
         | "n_inside" | "n_out" | "ne" | "night" | "no" | "no_engines" | "odd" | "offer" | "ok" | "origin"
@@ -159,7 +159,7 @@ const COUNTY: [&str; 46] = [
     "water_out",
 ];
 
-const LIFE: [&str; 87] = [
+const LIFE: [&str; 90] = [
     "amputation",
     "back_to_school",
     "back_to_work",
@@ -199,6 +199,8 @@ const LIFE: [&str; 87] = [
     "help",
     "home_again",
     "isolate",
+    "kin_stayed",
+    "kin_went_on",
     "led_out",
     "left_behind",
     "locked_away",
@@ -207,6 +209,7 @@ const LIFE: [&str; 87] = [
     "no_way",
     "offroad",
     "out_of_fuel",
+    "pulled_off",
     "put_down_turning",
     "radio_help",
     "raid_planned",

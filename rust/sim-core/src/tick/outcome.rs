@@ -121,7 +121,7 @@ impl Tally {
 /// Who grieves: family (1), a bond (2), the partner (4), as bits.
 const G_FAMILY: u8 = 1;
 const G_BOND: u8 = 2;
-const G_PARTNER: u8 = 4;
+pub(crate) const G_PARTNER: u8 = 4;
 /// Who shut them out or left them behind that day: no tie, but it is on their mind.
 const G_GUILT: u8 = 8;
 

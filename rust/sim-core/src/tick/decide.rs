@@ -26,7 +26,7 @@ use super::Ev;
 use super::Run;
 use crate::error::Result;
 use crate::rng::Generator;
-use crate::state::generated::{IntentsOfVal, IntentsOfValKeyUnion};
+use crate::state::generated::{IntentsOfVal, IntentsOfValKeyUnion, Sim};
 
 // modes
 const M_INSIDE: i8 = 0;
@@ -875,9 +875,10 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
         if follows && group_of(r, w, i).is_some_and(|g| g.leader != i as i64) {
             let j = g.integers(0, 24)?;
             catch_up(r, w, g, i, t)?;
+            let wait = if left_standing(r, i) { 12 } else { 96 + j };
             let h = &mut r.snap.sim.H;
             h.decide_now.data[i] = false;
-            h.next_decide.data[i] = (tick + 96 + j) as i32;
+            h.next_decide.data[i] = (tick + wait) as i32;
             t.following += 1;
             return Ok(());
         }
@@ -1019,6 +1020,12 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     if changed {
         t.changed += 1;
     }
+    let fright = fright(&r.snap.sim, i, a, c.close > 0 && dropped.iter().any(|o| o.a == A_FLEE));
+    if fright > 0 || r.snap.sim.fright.is_some() {
+        let n = r.snap.sim.H.n as usize;
+        let of = r.snap.sim.fright.get_or_insert_with(|| crate::state::codec::Nd { shape: [n], data: vec![0; n] });
+        of.data[i] = fright;
+    }
     log_decision(r, w, &c, i, a, tgt, odd, &avail, &dropped, changed)?;
     let h = &r.snap.sim.H;
     if a == cur
@@ -1084,6 +1091,26 @@ fn perf(r: &mut Run, k: &str) {
     match p.iter_mut().find(|(n, _)| n == k) {
         Some((_, v)) => *v += 1,
         None => p.push((k.to_string(), 1)),
+    }
+}
+
+/// Fear holds them where they are, or they go on as they were and have not the nerve to run (`sim.fright`).
+pub const HELD: i8 = 1;
+const GOES_ON: i8 = 2;
+
+/// Whether fear keeps `i` from running when they choose `a`: they freeze, or they stay with one of the undead by them
+/// although to run was the better thing to do (`flee`), for want of nerve. In the street that stops nobody who is on
+/// the way or led by somebody, and whoever chooses to stay there makes for the nearest shelter.
+fn fright(s: &Sim, i: usize, a: i8, flee: bool) -> i8 {
+    let h = &s.H;
+    if a != A_FREEZE && !(a == A_STAY && flee && h.fear.data[i] > 6.0) {
+        return 0;
+    }
+    let goes = h.mode.data[i] == M_WALK && (a == A_STAY || h.moving.data[i] || s.actions.tow.data[i] >= 0);
+    if goes {
+        GOES_ON
+    } else {
+        HELD
     }
 }
 
@@ -1752,6 +1779,10 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
             let hides = h.b.data[l] == c.b && h.floor.data[l] == h.floor.data[i] && h.action.data[l] == A_HIDE;
             add(A_HIDE, if hides { fs } else { 2.5 }, 0.0, Tgt::None);
             fs *= SITS_BY;
+        }
+        if cornered && !c.inside {
+            // (pinned down in the street: they hide, as anybody would, or fight with their back to the wall)
+            add(A_HIDE, 1.9 * (1.0 + (6.0 - ne).max(0.0) / 4.0), 0.0, Tgt::None);
         }
         add(A_FOLLOW, fs, 0.0, Tgt::None);
         if age >= 13 {
@@ -3237,6 +3268,13 @@ fn stray(r: &Run, w: &World, i: usize) -> bool {
         && group_of(r, w, i).is_some_and(|g| g.leader != i as i64)
 }
 
+/// In the street, going nowhere and led by nobody: whoever "follows" like this thinks again soon.
+fn left_standing(r: &Run, i: usize) -> bool {
+    let s = &r.snap.sim;
+    let h = &s.H;
+    h.mode.data[i] == M_WALK && h.b.data[i] < 0 && !h.moving.data[i] && s.actions.tow.data[i] < 0
+}
+
 /// Where a follower in the street finds their people: with the leader close by, else (as a
 /// building) at the group's own place or behind the door they can see the leader is at.
 enum Whereabouts {
@@ -3464,7 +3502,8 @@ fn scared(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<()> {
 fn next_time(r: &mut Run, g: &mut Generator, c: &Ctx, i: usize, a: i8) -> Result<()> {
     let nxt = if c.close > 0 || c.pressure > 0 || c.z_bld > 0 || [A_FIGHT, A_FLEE, A_FREEZE, A_APPROACH].contains(&a) {
         r.cfg.i("humans.decide_interval_alert_ticks")?
-    } else if c.danger > 1.5 || [A_HIDE, A_WAIT_CAR, A_ABANDON_CAR].contains(&a) {
+    } else if c.danger > 1.5 || [A_HIDE, A_WAIT_CAR, A_ABANDON_CAR].contains(&a) || a == A_FOLLOW && left_standing(r, i)
+    {
         12
     } else if c.danger > 0.5 {
         24
@@ -3525,6 +3564,9 @@ fn log_decision(
         .f("danger", crate::init::py::py_round(c.danger, 1));
     if odd {
         ev = ev.raw("odd", "true".into());
+    }
+    if let Some(how) = r.snap.sim.fright.as_ref().map(|v| v.data[i]).filter(|&how| how > 0) {
+        ev = ev.raw("froze", (how == HELD).to_string());
     }
     if r.cfg.get("run.log_why").and_then(serde_json::Value::as_bool).unwrap_or(false) {
         let fam = if c.child_apart { 2 } else { i64::from(c.family_apart) };
@@ -3643,6 +3685,23 @@ pub(super) fn trust(r: &Run, w: &World, i: usize, j: usize) -> Result<f64> {
     super::undead::base_trust(r, i as i64, j as i64)
 }
 
+/// Who comes into question to lead before who else: a grown-up who can walk, then the sixteen- and
+/// seventeen-year-olds, then children (and whoever has to be carried). A child leads brothers and sisters
+/// when there is nobody older with them, not their mother.
+pub(crate) fn comes_first(h: &crate::state::generated::Humans, m: usize) -> u8 {
+    match h.age.data[m] {
+        x if x >= 18 && h.mobile.data[m] => 2,
+        16..18 => 1,
+        _ => 0,
+    }
+}
+
+/// Of those who might lead, with how well they would, the ones who come into question first.
+pub(super) fn first_in_line(h: &crate::state::generated::Humans, all: &mut Vec<(usize, f64)>) {
+    let best = all.iter().map(|x| comes_first(h, x.0)).max();
+    all.retain(|x| Some(comes_first(h, x.0)) == best);
+}
+
 pub(super) fn youth(age: i16) -> f64 {
     if age < 16 {
         6.0
@@ -3741,6 +3800,7 @@ fn pick_leader(r: &mut Run, w: &mut World, g: Option<&mut Generator>, gid: i64) 
             - youth(h.age.data[m]);
         scores.push((m, sc));
     }
+    first_in_line(&r.snap.sim.H, &mut scores);
     let hush = r.hush_leaders || all_go;
     // (a leader who dies out of sight of all of them has only not come back, as far as they know:
     // someone takes the lead meanwhile, and nobody fights over the place)
@@ -3850,7 +3910,17 @@ pub(super) fn join_quiet(r: &mut Run, w: &mut World, gid: i64, i: usize) -> Resu
         Some((_, v)) => *v = tick,
         None => joined.0.push((i as i64, tick)),
     }
-    if i as i64 != s.social.groups.0[k].1.leader {
+    let leader = s.social.groups.0[k].1.leader;
+    if i as i64 == leader {
+        return Ok(());
+    }
+    // (a grown-up who comes back to children takes them on, and doesn't trot after the eldest)
+    let young = leader >= 0 && s.H.alive.data[leader as usize] && comes_first(&s.H, leader as usize) < 2;
+    if young && comes_first(&s.H, i) == 2 && s.H.group.data[leader as usize] == gid as i32 {
+        super::rule::lead(r, w, gid, i);
+        r.snap.sim.H.decide_now.data[i] = true;
+        r.log(Ev::new("new_leader").i("g", gid).i("a", i as i64).i("old", leader).s("why", "grown"));
+    } else {
         s.H.action.data[i] = A_FOLLOW;
     }
     Ok(())

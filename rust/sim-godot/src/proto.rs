@@ -446,6 +446,23 @@ impl SimHost {
         Vector2::new(n as f32, near)
     }
 
+    /// What belongs in the picture with somebody, the most needed first (`Live::scene`): x and z of each, and
+    /// before them how many are there for the danger.
+    #[func]
+    fn stage_scene(&self, person: i64, with: PackedInt32Array) -> PackedVector2Array {
+        let Some(s) = &self.stage else { return PackedVector2Array::new() };
+        let with: Vec<i64> = with.as_slice().iter().map(|&q| q.into()).collect();
+        let (danger, of) = s.live.scene(person, &with);
+        std::iter::once(Vector2::new(danger as f32, 0.0)).chain(of.iter().map(|p| Vector2::new(p.0, -p.1))).collect()
+    }
+
+    /// Whether somebody is in a fight that goes on.
+    #[func]
+    fn stage_fights(&self, person: i64) -> bool {
+        let who = u32::try_from(person).ok().map(|p| (false, p));
+        self.stage.as_ref().zip(who).is_some_and(|(s, w)| s.live.fights().busy(w))
+    }
+
     /// The floor somebody is on, as the engine has it; -1 out of doors.
     #[func]
     fn stage_floor(&self, what: i64, id: i64) -> i64 {

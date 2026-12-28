@@ -36,3 +36,7 @@ A push that changes this file has GitHub make the films (.github/workflows/films
 34. The same in Little Tallis, where that family lives; only 81
 35. After Astra's first review of Phase 4B, with the pace that Preston chose; only 81
 36. After Astra's first review of Phase 4C: the closing report and the county played back; only 82
+37. Phase 4D: a family parts and a rescue, a minute each, unedited; only 83 84
+38. After Astra's first review of Phase 4D: a family parts, a rescue, and a mother runs while the father stays; only 83 84 85
+39. After Astra's second review of Phase 4D: the same three, with what is said of fear; only 83 84 85
+40. After Astra's third review of Phase 4D: a family parts whose leader is too afraid to wait, a rescue, and a mother runs while the father stays; only 83 84 85

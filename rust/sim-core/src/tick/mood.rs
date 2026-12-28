@@ -457,12 +457,20 @@ fn could_love(r: &Run, i: usize, j: usize) -> bool {
         || h.age.data[i] < 18
         || h.age.data[j] < 18
         || (h.age.data[i] - h.age.data[j]).abs() > 12
+        || waits_for_partner(r, i)
+        || waits_for_partner(r, j)
     {
         return false;
     }
     let same = h.male.data[i] == h.male.data[j];
     let drawn = |a: usize| m.drawn_to.data[a] == 2 || (m.drawn_to.data[a] == 1) == same;
     drawn(i) && drawn(j)
+}
+
+/// Does `i` have a partner who has died, and not know it yet? Then nobody is free to love again.
+fn waits_for_partner(r: &Run, i: usize) -> bool {
+    let of = r.snap.sim.news.pending.0.iter().find(|x| x.0 == i as i64);
+    of.is_some_and(|x| x.1 .0.iter().any(|(_, kinds)| outcome::kinds_of(&kinds.0) & outcome::G_PARTNER != 0))
 }
 
 fn court(r: &mut Run, g: &mut Generator, i: usize, j: usize, b: i64, t: &mut Tally) -> Result<()> {

@@ -51,6 +51,7 @@ fn five_whole_days() {
 /// (Before, a three-year-old was alone for eight hours, and two sisters for seven.)
 /// (A child who was bitten, or is in a building with the dead, was not left: those they were with
 /// died or were driven out.)
+/// And nobody under sixteen leads a group in which there is a grown-up who can walk.
 #[test]
 fn nobody_small_is_left_alone() {
     let (s, native) = start_as(&["strain.virulence=2.5", "infection.first_cases=4"]);
@@ -67,6 +68,13 @@ fn nobody_small_is_left_alone() {
             let by_themselves = h.alive.data[p] && h.b.data[p] >= 0 && !minded.contains(&h.b.data[p]) && !lost(p);
             alone[p] = if by_themselves { alone[p] + 1 } else { 0 };
             assert!(alone[p] < 12, "{p}, {}, alone at {} for an hour at {}", h.age.data[p], h.b.data[p], r.sim().tick);
+        }
+        for (gid, g) in &r.sim().social.groups.0 {
+            let Ok(l) = usize::try_from(g.leader) else { continue };
+            let fit = |m: usize| h.alive.data[m] && h.age.data[m] >= 18 && h.mobile.data[m];
+            let grown = g.members.iter().find(|&&m| fit(m as usize));
+            let child = h.alive.data[l] && h.age.data[l] < 16;
+            assert!(!child || grown.is_none(), "{l}, {}, leads {grown:?} in {gid} at {}", h.age.data[l], r.sim().tick);
         }
     }
 }

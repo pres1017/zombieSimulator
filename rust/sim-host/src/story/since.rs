@@ -108,7 +108,12 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
         let was = v.then(from).standing(q)?;
         let same =
             was.zip(v.standing(q)?).is_some_and(|(a, b)| (a.place, a.alive, a.gone) == (b.place, b.alive, b.gone));
-        let (heard, up) = (v.news_heard(q, from)?, v.undead_of(q)?.is_some_and(|u| u.1 >= from));
+        // (what they became may have gone about for long, and be no more only now)
+        let up = match v.undead_of(q)? {
+            Some(u) => u.1 >= from || v.undead_end(u.0)?.is_some_and(|t| t >= from),
+            None => false,
+        };
+        let heard = v.news_heard(q, from)?;
         // (nor of those close to them: a death they have not heard of is in their story all the same)
         let mut lost = false;
         for (k, _) in v.facts().close_to(q) {
@@ -118,7 +123,16 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
             continue;
         }
         let mine = Teller { named: true, ..whole(v, q, dev)? };
-        for b in mine.beats()?.into_iter().filter(|b| b.t >= from && b.kind != "before") {
+        let mut beats = mine.beats()?;
+        beats.retain(|b| b.t >= from && b.kind != "before");
+        // (a scratch and a bite by the same one in one tick are one wound, and the bite says it)
+        let events = v.about(What::Person, q, from)?;
+        let wound = |b: &Beat| events.iter().find(|e| b.kind == "bitten" && b.rests.contains(&Rest::Line(e.n)));
+        let bites: Vec<_> = beats.iter().filter_map(wound).filter(|e| e.kind == "bitten").collect();
+        let as_bite = |s: &Event| bites.iter().any(|e| (e.t, deed(e, "z")) == (s.t, deed(s, "z")));
+        let scratches: Vec<bool> =
+            beats.iter().map(|b| wound(b).is_some_and(|e| e.kind == "scratched" && as_bite(e))).collect();
+        for (b, _) in beats.into_iter().zip(scratches).filter(|x| !x.1) {
             // ("her sister": of whom, where nobody has been named)
             let own = format!(", {} ", mine.hers(q));
             let b = match b.kind {
@@ -133,7 +147,10 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
                 "news" => format!("news to {q}"),
                 k => k.to_string(),
             };
-            let line = b.rests.iter().find_map(|r| if let Rest::Line(n) = r { Some(*n) } else { None });
+            // (a meeting rests on the line in which one of them set out for it: one search can find several)
+            let met = matches!(b.kind, "met" | "reunited");
+            let line =
+                b.rests.iter().find_map(|r| if let Rest::Line(n) = r { Some(*n) } else { None }).filter(|_| !met);
             // (some went, some ran, some were left by them: one departure, whoever tells of it and whatever it turns
             // out to have been)
             let went = matches!(b.kind, "run" | "move" | "evacuate" | "go" | "leave" | "supplies" | "parted");
@@ -156,12 +173,22 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
                     o.2.push(q);
                     (o.0, o.1) = (q, b);
                 }
+                // (that somebody went on without a child is seen where the child is)
+                Some(o)
+                    if events
+                        .iter()
+                        .any(|e| Some(e.n) == line && e.kind == "kin_went_on" && deed(e, "b") == Some(q)) =>
+                {
+                    o.2.push(q);
+                    o.0 = q;
+                }
                 Some(o) => o.2.push(q),
                 None => told.push((q, b, vec![q], key)),
             }
         }
     }
-    told.sort_by_key(|(q, b, ..)| (b.t, rank(b.kind), *q));
+    told.sort_by_key(|x| x.0);
+    in_order(&mut told, |(_, b, ..)| (b.t, b.kind, noted(&b.rests)));
     Ok(told)
 }
 

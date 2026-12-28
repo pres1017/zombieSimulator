@@ -126,7 +126,7 @@ fn form(r: &mut Run, w: &mut World, t: &mut Tally) -> Result<()> {
                 gid
             }
             None => {
-                let cand: Vec<(usize, f64)> = ppl
+                let mut cand: Vec<(usize, f64)> = ppl
                     .iter()
                     .filter(|&&p| !h.dependent.data[p])
                     .map(|&p| {
@@ -140,6 +140,7 @@ fn form(r: &mut Run, w: &mut World, t: &mut Tally) -> Result<()> {
                 if cand.is_empty() {
                     continue; // children and the bedridden: nobody to lead them
                 }
+                decide::first_in_line(h, &mut cand);
                 let l = decide::first_max(&cand);
                 let name = super::emit::building_label(r, i64::from(b));
                 let gid = decide::form_group_x(r, w, "enclave", l, &[], i64::from(b), &name, "")?;

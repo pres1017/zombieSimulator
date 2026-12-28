@@ -21,7 +21,7 @@ pub use crate::history::kinds::{weight, Weight};
 use crate::history::record::{state, OUT};
 pub use crate::history::view::{Area, Event};
 use crate::history::What;
-pub use live::Observer;
+pub use live::{fright, Observer};
 pub use play::Player;
 pub use session::Session;
 

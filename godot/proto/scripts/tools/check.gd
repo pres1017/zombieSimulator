@@ -158,7 +158,7 @@ func _watched() -> void:
 	hold("and the controls leave the picture", not hud._pill.visible and not hud._left.visible and not hud._watch.visible and hud._cast.visible)
 	await until(func() -> bool: return d._since > 0.5 and d._fade == 0.0, 20.0)
 	var at := m._where(0, d.who)
-	hold("somebody of it is in the picture", at.is_finite() and rig.on_screen(at).length() < 60.0, rig.on_screen(at) if at.is_finite() else at)
+	hold("somebody of it is in the picture", at.is_finite() and _well_in(rig.on_screen(at)), rig.on_screen(at) if at.is_finite() else at)
 	hold("with their faces, and who it is", hud._cast.get_child_count() == d.people.size() and d.people.any(func(p: Dictionary) -> bool: return int(p.id) == d.who))
 	await until(func() -> bool: return d.log.any(func(l: Array) -> bool: return str(l[1]) == "says"), 20.0)
 	hold("and it says so", hud._says[0].text != "" and "<" not in hud._says[0].text + hud._says[1].text, hud._says[0].text)
@@ -191,6 +191,7 @@ func _watched() -> void:
 	hold("the way back ends it too", not d.on and not main.menu.visible)
 	main.answered.disconnect(spy)
 	await _captions(d)
+	await _together(d)
 	await _another(d)
 	await _light_taps(m)
 	main.set_playing(false)
@@ -199,6 +200,73 @@ func _watched() -> void:
 	await until(func() -> bool: return main.status.get("phase") == "paused")
 	get_window().size = before
 	await frames(5)
+
+
+func _well_in(at: Vector2) -> bool:
+	return Rect2(-mid_of() * Director.ROOM, mid_of() * 2.0 * Director.ROOM).grow(24.0).has_point(at)
+
+
+func mid_of() -> Vector2:
+	return get_viewport().get_visible_rect().size / 2
+
+
+## Two who belong together are in one picture as long as there is room, and then it keeps to the one it is with.
+func _together(d: Director) -> void:
+	var m := main as TownMain
+	var rig := main.rig as TownRig
+	var out: Array = []
+	for id in 12000:
+		var p := main.sim.stage_place(0, id)
+		if is_finite(p.x) and p.w == -1.0:
+			out.append([id, Vector2(p.x, p.z)])
+	# (one with somebody else some way off, and one for whom there is no room, whichever way they stand)
+	var room := mid_of() * 2.0 * Director.ROOM
+	var fits := func(v: Vector2) -> float:
+		return minf(room.x / absf(v.dot(rig.right())), room.y / absf(v.dot(rig.away() * sin(rig.pitch()))))
+	var one := -1
+	var near := -1
+	var far := -1
+	for a: Array in out:
+		for b: Array in out:
+			var l: float = a[1].distance_to(b[1])
+			if l > 9.0 and l < 14.0:
+				one = a[0]
+				near = b[0]
+			elif l > 45.0 and one == a[0] and fits.call(b[1] - a[1]) < Director.WIDE * 0.9:
+				far = b[0]
+		if near >= 0 and far >= 0 and one == a[0]:
+			break
+		near = -1
+		far = -1
+	hold("there are some to try it on", near >= 0 and far >= 0, out.size())
+	if near < 0 or far < 0:
+		return
+	m.watch_from(one)
+	await until(func() -> bool: return d._then.is_null() and d.who == one, 10.0)
+	main.set_playing(false)
+	d.set_process(false)
+	var with := func(ids: Array) -> void:
+		d.people = ids.map(func(id: int) -> Dictionary: return {"id": id, "how": "well"})
+		d._could = 99.0
+		d._frame(false)
+		d._mid_now = d._mid
+		rig.go(m._where(0, one) + d._mid, minf(Director.WITH, d._fits_at), true)
+	var seen := func(id: int) -> bool: return _well_in(rig.on_screen(m._where(0, id)))
+	with.call([one, near])
+	hold("two who are near each other are both in the picture", seen.call(one) and seen.call(near), [d._fits_at, d._mid])
+	hold("no wider than it may be", d._fits_at >= Director.WIDE, d._fits_at)
+	with.call([one, near, far])
+	hold("one who is too far off does not push anybody out", seen.call(one) and seen.call(near) and not seen.call(far), d._fits_at)
+	d._fits_at = Director.WIDE
+	d._could = 0.0
+	d.people = []
+	d._frame(false)
+	hold("it stays wide for a moment after", d._fits_at == Director.WIDE)
+	for n in ceili(Director.AFTER / 0.3) + 1:
+		d._frame(false)
+	hold("and then comes nearer again", d._fits_at == INF and d._mid == Vector2.ZERO, [d._fits_at, d._mid])
+	d.set_process(true)
+	main.set_playing(true)
 
 
 ## What is said of somebody waits until they are in the picture, and is gone with them.
@@ -244,6 +312,63 @@ func _captions(d: Director) -> void:
 	d._same = 50.0
 	d._tell(beat.merged({"tick": m.seen_tick() - 4}, true), one)
 	hold("what sums up what was seen does not slow it again", d._same == 50.0, d._same)
+	# what came of one moment is told in its order, and not left before a death has been told
+	d._say_nothing()
+	read.clear()
+	d._tell(beat.merged({"kind": "death", "head": "One dies", "weight": 11, "nth": 2}, true), one)
+	d._tell(beat.merged({"kind": "rescue", "head": "One saves somebody", "weight": 6, "nth": 1, "big": true}, true), one)
+	d._hold = 0.0
+	d._since = 60.0
+	d._fought = Director.PARTS
+	d._pending = [beat.merged({"kind": "death", "who": far, "all": [float(far)], "weight": 11, "nth": 3, "age": 0.0}, true)]
+	d._decide(0.1)
+	hold("it stays until a death has been told", d.who == one and d._then.is_null(), d.who)
+	for n in 14:
+		d._read(1.0)
+	hold("whom somebody saved, and then that they died of it", read.filter(func(h: String) -> bool: return h != "") == ["One saves somebody", "One dies"], read)
+	# left by one, with somebody who stays: both are told before it goes to anybody else
+	d._say_nothing()
+	read.clear()
+	d._tell(beat.merged({"kind": "turn", "head": "One stays", "weight": 5, "nth": 2, "big": true}, true), one)
+	d._tell(beat.merged({"kind": "turn", "head": "One is left", "weight": 5, "nth": 1, "big": true}, true), one)
+	d._hold = 0.0
+	d._since = 60.0
+	d._fought = Director.PARTS
+	d._read(1.0)
+	d._hold = 0.0
+	d._pending = [beat.merged({"kind": "turn", "who": far, "all": [float(far)], "weight": 5, "nth": 3, "age": 0.0}, true)]
+	d._decide(0.1)
+	hold("who stays is told before it goes to anybody else", d.who == one and d._then.is_null() and d._pending.size() == 1, [d.who, read])
+	# whoever left is far away by now: that they did is still told before who stayed, and over whoever stayed
+	d._say_nothing()
+	read.clear()
+	var left := beat.merged({"kind": "turn", "who": far, "all": [float(far), 77.0], "head": "One is left", "weight": 5, "nth": 4, "big": true, "age": 0.0}, true)
+	d._pending = [left, beat.merged({"kind": "turn", "who": one, "all": [float(one), 77.0], "head": "One stays", "weight": 5, "nth": 5, "big": true, "age": 0.0}, true)]
+	d._decide(0.1)
+	for n in 14:
+		d._read(1.0)
+	hold("that somebody was left is told before who stayed with them", read.filter(func(h: String) -> bool: return h != "") == ["One is left", "One stays"] and d.who == one, [d.who, read])
+	# bitten, two of them got loose by one of theirs, and that one dies of it: all of it, however it comes in
+	var of_one := [["bitten", "Su is bitten", 10], ["rescue", "Al gets one off Su", 8], ["rescue", "Al gets one off Jen", 8], ["death", "Al dies", 11]]
+	for order: Array in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]]:
+		d._pending = []
+		d._say_nothing()
+		read.clear()
+		var all: Array = []
+		var whole := func(head: String, why: String, _know: String) -> void: all.append(head if why == "" else head + " / " + why)
+		d.said.connect(whole)
+		d._lines.append({"head": "Al, 17", "why": "", "know": "", "weight": 10, "who": one})
+		for k: int in order:
+			d._tell(beat.merged({"kind": of_one[k][0], "head": of_one[k][1], "weight": of_one[k][2], "nth": k + 1, "big": true}, true), one)
+		for n in 40:
+			d._read(1.0)
+		d.said.disconnect(whole)
+		var told := all.filter(func(h: String) -> bool: return h not in ["", "Al, 17"])
+		hold("four things of one moment, each told, as they came", told == ["Su is bitten", "Al gets one off Su / Al gets one off Jen", "Al dies"], told)
+	d._pending = []
+	d._say_nothing()
+	d._take(one, true)
+	d._same = 50.0
 	d._take(far, true)
 	hold("somebody else's danger is new", d._same == 0.0, d._same)
 	d._clock += 8.0

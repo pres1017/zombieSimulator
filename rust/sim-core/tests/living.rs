@@ -158,6 +158,52 @@ fn grief_waits_for_word() {
     assert!(grieving(&mut goes), "didn't find out where it happened");
 }
 
+/// Two people grow fond of each other under one roof. One of them had a partner elsewhere, who is dead: until
+/// word of that comes, they are not free to love anybody else, since as far as they know they still have them.
+#[test]
+fn nobody_loves_again_before_they_know() {
+    let sets = ["mood.break_prob_per_hour=0", "mood.talk_prob=1", "mood.love=50", "mood.love_trust=1"];
+    let (mut s, native) = start_with(&sets);
+    let (far, near) = (stronghold(&mut s, 0), stronghold(&mut s, 1));
+    let ppl = strangers(&s, 0, 200);
+    let (i, j) = {
+        let h = &s.sim.H;
+        let fits = |i: usize, j: usize| {
+            h.hh.data[i] != h.hh.data[j]
+                && (h.age.data[i] - h.age.data[j]).abs() <= 12
+                && h.age.data[i].min(h.age.data[j]) >= 18
+        };
+        (1..ppl.len()).find_map(|k| fits(ppl[0], ppl[k]).then_some((ppl[0], ppl[k]))).unwrap()
+    };
+    let dead = ppl.iter().copied().find(|&q| q != i && q != j && s.sim.H.hh.data[q] != s.sim.H.hh.data[i]).unwrap();
+    for (p, b) in [(dead, far), (i, near), (j, near)] {
+        plain(&mut s, p);
+        put_in(&mut s, p, b);
+    }
+    // (an hour at which people talk)
+    tick_to(&mut s, 596);
+    s.sim.mood.drawn_to.data[i] = 2;
+    s.sim.mood.drawn_to.data[j] = 2;
+    (s.sim.H.aware.data[i], s.sim.H.aware.data[j]) = (true, true);
+    (s.sim.mood.partner.data[i], s.sim.mood.partner.data[dead]) = (dead as i32, i as i32);
+    let mut r = attached(s, &native);
+    r.kill(dead, 2).unwrap();
+    let couple = |r: &mut Run, n: usize| {
+        (0..n).any(|_| {
+            edit(r, |s| {
+                common::set_trust(s, i, j, 9.0);
+                common::set_trust(s, j, i, 9.0);
+            });
+            let ev = events(&[r.social_alone().unwrap()], "together");
+            ev.iter().any(|e| [i as u64, j as u64].iter().any(|p| e["a"] == *p || e["b"] == *p))
+        })
+    };
+    assert!(!couple(&mut r, 60), "in love again, with a partner they take to be alive");
+    // word comes
+    edit(&mut r, |s| s.sim.news.pending.0.retain(|x| x.0 != i as i64));
+    assert!(couple(&mut r, 60), "never free again");
+}
+
 /// Whoever shut somebody out feels it when they learn of the death: never if nobody tells them, two days later
 /// if that is when word comes, at once if they are there. And only if it came of what they did, within the day.
 /// Put away between the door and the news, or with somebody writing it all down, it is the same.

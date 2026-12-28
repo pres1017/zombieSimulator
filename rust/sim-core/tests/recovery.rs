@@ -538,9 +538,16 @@ fn nobody_waits_for_a_dead_child() {
     };
     let gone = |r: &mut Run| {
         let mut went = std::collections::BTreeSet::new();
+        let mut cars = std::collections::BTreeSet::new();
         for _ in 0..10 * 12 {
-            r.run_ticks(1, "day").unwrap();
-            went.extend(pairs.iter().filter(|x| r.sim().H.b.data[x.0] == x.2).map(|x| x.0));
+            let evs: Vec<_> = r.run_ticks(1, "day").unwrap().into_iter().flat_map(|x| x.events).collect();
+            // (nor is it for the child that somebody fetches the car they left there)
+            cars.extend(
+                parse(&evs, "fetches_car").iter().map(|e| (e["a"].as_u64().unwrap() as usize, e["bld"].as_i64())),
+            );
+            let there =
+                |x: &&(usize, usize, i32)| r.sim().H.b.data[x.0] == x.2 && !cars.contains(&(x.0, Some(x.2.into())));
+            went.extend(pairs.iter().filter(there).map(|x| x.0));
         }
         went.len()
     };

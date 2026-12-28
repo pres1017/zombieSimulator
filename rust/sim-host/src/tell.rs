@@ -3,7 +3,8 @@
 //! engine has no sentence.
 
 use serde_json::Value;
-use sim_core::history::Facts;
+use sim_core::history::kinds::role;
+use sim_core::history::{Facts, What};
 use sim_core::observe::Event;
 
 /// Kinds whose `note` is the sentence.
@@ -25,6 +26,19 @@ const NOTED: [&str; 15] = [
     "storm",
 ];
 
+/// The name of `p` in what is said of `e`: with their age where it names another of the same name (a father
+/// and his son).
+pub(crate) fn person_in(f: &Facts, e: &Event, p: i64) -> String {
+    let full = f.person(p);
+    let persons =
+        e.says.as_object().into_iter().flatten().filter(|(k, _)| role(&e.kind, k) == Some(Some(What::Person)));
+    let mut all = persons.flat_map(|(_, v)| v.as_array().map_or(std::slice::from_ref(v), Vec::as_slice));
+    if all.any(|v| v.as_i64().is_some_and(|q| q >= 0 && q != p && f.person(q) == full)) {
+        return format!("{full} ({})", f.age[p as usize]);
+    }
+    full
+}
+
 struct Say<'a> {
     f: &'a Facts,
     e: &'a Event,
@@ -40,15 +54,18 @@ impl Say<'_> {
     fn yes(&self, k: &str) -> bool {
         self.e.says[k] == true
     }
+    fn person(&self, p: i64) -> String {
+        person_in(self.f, self.e, p)
+    }
     /// Whoever `k` names.
     fn p(&self, k: &str) -> String {
-        self.n(k).filter(|&p| p >= 0).map_or("someone".into(), |p| self.f.person(p))
+        self.n(k).filter(|&p| p >= 0).map_or("someone".into(), |p| self.person(p))
     }
     fn all(&self, k: &str) -> Vec<i64> {
         self.e.says[k].as_array().into_iter().flatten().filter_map(Value::as_i64).collect()
     }
     fn names(&self, who: &[i64]) -> String {
-        names(self.f, who, 3)
+        names(&|p| self.person(p), who, 3)
     }
     fn b(&self, k: &str) -> String {
         self.n(k).filter(|&b| b >= 0).map_or(self.near(), |b| self.f.building(b))
@@ -84,7 +101,7 @@ impl Say<'_> {
     /// By one of the undead: by whom, if it is known who that was.
     fn biter(&self) -> String {
         let known = self.n("zp").filter(|&p| p >= 0);
-        known.map_or(NOBODY_HERE.into(), |p| format!("what had been {}", self.f.person(p)))
+        known.map_or(NOBODY_HERE.into(), |p| format!("what had been {}", self.person(p)))
     }
 }
 
@@ -92,14 +109,14 @@ impl Say<'_> {
 pub const NOBODY_HERE: &str = "one of the undead, a stranger here";
 
 /// "Ada Boone, Tom Boone and 3 others".
-pub fn names(f: &Facts, who: &[i64], most: usize) -> String {
-    let of = |p: &[i64]| p.iter().map(|&p| f.person(p)).collect::<Vec<_>>();
+fn names(person: &dyn Fn(i64) -> String, who: &[i64], most: usize) -> String {
+    let of = |p: &[i64]| p.iter().map(|&p| person(p)).collect::<Vec<_>>();
     match who {
         [] => "nobody".into(),
-        [one] => f.person(*one),
+        [one] => person(*one),
         _ if who.len() <= most + 1 => {
             let (last, rest) = who.split_last().expect("two or more");
-            format!("{} and {}", of(rest).join(", "), f.person(*last))
+            format!("{} and {}", of(rest).join(", "), person(*last))
         }
         _ => format!("{} and {} others", of(&who[..most]).join(", "), who.len() - most),
     }
@@ -272,7 +289,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
             ("saw", _) => format!("{a} sees it happen, and knows that something is very wrong."),
             ("heard", _) => format!("{a} hears it, and knows that something is very wrong."),
             ("alert", _) => format!("{a} gets the emergency alert."),
-            (_, Some(p)) => format!("{a} hears from {} that something is very wrong.", f.person(p)),
+            (_, Some(p)) => format!("{a} hears from {} that something is very wrong.", s.person(p)),
             _ => format!("{a} learns that something is very wrong."),
         },
         "escaped" => format!("{a} crosses the county line by {}.", s.s("exit")),
@@ -291,7 +308,30 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         }
         "reached_refuge" => format!("{a} reaches {}, where the broadcast said to go.", bld()),
         "stranded" => format!("{a} is stranded{}.", s.at()),
+        // (a parent, and it was fear)
+        "left_behind" if !s.all("afraid").is_empty() => format!("{a} leaves {b} behind, too afraid to wait."),
         "left_behind" => format!("{a} leaves {b} behind: too slow."),
+        "kin_stayed" | "kin_went_on" => {
+            let own = s.names(&std::iter::once(s.n("a")?).chain(s.all("people")).collect::<Vec<_>>());
+            let kids = s.names(&std::iter::once(s.n("b")?).chain(s.all("also")).collect::<Vec<_>>());
+            match (e.kind.as_str(), s.all("people").is_empty()) {
+                ("kin_stayed", true) => format!("{own} stays behind with {kids}."),
+                ("kin_stayed", false) => format!("{own} stay behind with {kids}."),
+                // (that it was fear is said where it was so for all of them)
+                (_, one) => {
+                    let scared = s.all("afraid").len() > s.all("people").len();
+                    let does = if one { "goes" } else { "go" };
+                    format!("{own} {does} on without {kids}{}.", if scared { ", too afraid to stay" } else { "" })
+                }
+            }
+        }
+        "pulled_off" => {
+            let off = if s.n("n").unwrap_or(1) > 1 { "the undead" } else { "one of the undead" };
+            match s.s("how") {
+                "blow" => format!("{a} strikes {off} off {b}."),
+                _ => format!("{a} pulls {off} off {b}."),
+            }
+        }
         "waited_for" => format!("{a} waits for {b}, who can't keep up."),
         "help" => format!("{a} gathers {} and leads them out of {}.", s.names(&s.all("people")), bld()),
         "led_out" => format!("{a} leads {b} out."),
@@ -333,9 +373,10 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
             format!("{a} leads a group of {n}.")
         }
         "new_leader" => match (s.n("old"), s.s("why")) {
-            (Some(o), "died") => format!("{a} takes charge: {} is dead.", f.person(o)),
-            (Some(o), "away") => format!("{a} takes the lead while {} is away.", f.person(o)),
-            (Some(o), "left") => format!("{a} takes the lead from {}.", f.person(o)),
+            (Some(o), "died") => format!("{a} takes charge: {} is dead.", s.person(o)),
+            (Some(o), "away") => format!("{a} takes the lead while {} is away.", s.person(o)),
+            (Some(o), "left") => format!("{a} takes the lead from {}.", s.person(o)),
+            (Some(o), "grown") => format!("{a} takes charge in place of {}.", s.person(o)),
             _ => format!("{a} takes charge."),
         },
         "group_leave" => format!("{a} leaves the group."),
@@ -365,13 +406,13 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "grief" => {
             let dear = if s.yes("partner") { ", their partner" } else { "" };
             match s.n("heard").filter(|&p| p >= 0) {
-                Some(by) => format!("{a} hears from {} that {b}{dear} is dead.", f.person(by)),
+                Some(by) => format!("{a} hears from {} that {b}{dear} is dead.", s.person(by)),
                 None => format!("{a} loses {b}{dear}."),
             }
         }
         "guilt" => match s.n("heard") {
             Some(by) if by >= 0 => {
-                format!("{a} hears from {} that {b} is dead, and can't forgive {}.", f.person(by), s.own())
+                format!("{a} hears from {} that {b} is dead, and can't forgive {}.", s.person(by), s.own())
             }
             Some(_) => format!("{a} finds out that {b} is dead, and can't forgive {}.", s.own()),
             None => format!("{a} can't forgive {} over {b}.", s.own()),

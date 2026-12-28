@@ -3,6 +3,8 @@
 //! scenario runs whole partial ticks through the traffic stage and checks the invariants after
 //! every tick ([`consistent`]).
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use sim_core::init::stage;
@@ -25,6 +27,7 @@ const M_INSIDE: i8 = 0;
 const M_WALK: i8 = 1;
 const M_VEHICLE: i8 = 2;
 const M_ESCAPED: i8 = 3;
+const A_FOLLOW: i8 = 23;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -966,6 +969,75 @@ fn a_party_rides_together() {
     assert_eq!(r.sim().V.b.data[c], far);
     assert_eq!(h.b.data[p], far);
     assert_eq!(h.b.data[f], far, "the passenger did not come in");
+}
+
+/// A family comes by car to a place that has no room. They are asked at the door one by one, and whoever leads
+/// them may set off at once: the others go along, or after them, and nobody stays standing there "following".
+/// (Before, they still counted as sitting in the car at that moment, and stood in the road for twelve hours.)
+#[test]
+fn turned_away_together() {
+    let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
+    let h = &snap.sim.H;
+    let mut taken = std::collections::BTreeSet::new();
+    let pairs: Vec<(usize, usize, usize)> = drivers(&snap, 400)
+        .into_iter()
+        .filter_map(|(p, c)| {
+            let of = h.hh_members[h.hh.data[p] as usize].iter().map(|&m| m as usize);
+            let f = of.into_iter().find(|&m| {
+                m != p && h.alive.data[m] && h.b.data[m] == h.b.data[p] && h.mobile.data[m] && h.age.data[m] >= 10
+            })?;
+            taken.insert(h.hh.data[p]).then_some((p, c, f))
+        })
+        .take(40)
+        .collect();
+    assert!(pairs.len() >= 20, "{} families with a car at home", pairs.len());
+    let mut s = snap.clone();
+    s.sim.social.groups.0.clear();
+    s.sim.H.group.data.fill(-1);
+    s.sim.social.next_gid = pairs.len() as i64 + 1;
+    let mut full = std::collections::BTreeSet::new();
+    for (k, &(p, c, f)) in pairs.iter().enumerate() {
+        let far = far_from(&s, s.sim.H.b.data[p], 2500.0 + 20.0 * k as f32);
+        full.insert(far);
+        let gid = k as i64 + 1;
+        let mut g = common::group(gid, p, 0);
+        g.members = vec![p as i64, f as i64];
+        g.base_b = i64::from(s.sim.H.home.data[p]);
+        s.sim.social.groups.0.push((gid, g));
+        for q in [p, f] {
+            drive(&mut s, q, c, far, None);
+            s.sim.H.group.data[q] = gid as i32;
+            s.sim.H.aware.data[q] = true;
+        }
+        // (the one who leads has reason to go on at once: there is nothing to eat)
+        (s.sim.H.hunger.data[p], s.sim.H.food.data[p]) = (4.0, 0.0);
+        s.sim.H.action.data[f] = A_FOLLOW;
+        s.sim.actions.tow.data[f] = p as i32;
+    }
+    for b in full {
+        s.sim.world.b.cap.data[b as usize] = 0;
+    }
+    let mut r = attached(s, &native);
+    let (mut turned, mut left) = (vec![None; pairs.len()], 0);
+    for t in 0..50 {
+        let reps = run_checked(&mut r, 1);
+        for e in events(&reps, "no_room") {
+            if let Some(k) = pairs.iter().position(|x| x.0 as u64 == e["a"]) {
+                turned[k].get_or_insert(t);
+            }
+        }
+        let (h, tow) = (&r.sim().H, &r.sim().actions.tow.data);
+        for (k, &(p, _, f)) in pairs.iter().enumerate() {
+            let away = (h.x.data[p] - h.x.data[f]).hypot(h.y.data[p] - h.y.data[f]) > 100.0;
+            if turned[k].is_some_and(|n: i64| t > n) && away && h.group.data[f] == k as i32 + 1 {
+                left += 1;
+                let stands = h.mode.data[f] == M_WALK && h.b.data[f] < 0 && !h.moving.data[f] && tow[f] < 0;
+                assert!(!stands, "{f} stands in the road while {p}, whom they follow, walks away");
+            }
+        }
+    }
+    let turned = turned.iter().flatten().count();
+    assert!(turned >= 20 && left > 0, "{turned} were turned away, and nobody went on");
 }
 
 fn route_of(r: &Run, v: usize) -> Vec<i64> {
