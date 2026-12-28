@@ -412,12 +412,18 @@ fn one_goes_when_one_cannot() {
     assert!(food > 2.0, "for nothing: {food}");
 }
 
+/// Someone with a young child at home would go for the child, whoever else they are with (`tests/apart.rs`).
+fn looks_for_a_child(s: &Snapshot, p: usize) -> bool {
+    let h = &s.sim.H;
+    h.hh_members[h.hh.data[p] as usize].iter().any(|&q| q as usize != p && h.age.data[q as usize] < 16)
+}
+
 /// Following someone means going where they are: one left standing in the street, whose leader is
 /// at the group's own place, walks there. (They stood where they were for up to six days.)
 #[test]
 fn a_follower_left_behind_catches_up() {
     let (mut s, native) = start_with(&["mood.break_prob_per_hour=0", "run.start_day_of_week=0", "run.start_hour=10"]);
-    let ppl = strangers(&s, 0, 2);
+    let ppl: Vec<usize> = strangers(&s, 0, 400).into_iter().filter(|&p| !looks_for_a_child(&s, p)).take(2).collect();
     let (he, she) = (ppl[0], ppl[1]);
     let b = stronghold(&mut s, 0);
     let mut g = group(1, he, b);
@@ -583,12 +589,17 @@ fn whoever_opens_the_door_takes_in_the_family() {
     let (mut taken, mut refused) = (0, 0);
     for k in 0..24 {
         let mut s = snap.clone();
-        let ppl = strangers(&s, 5 * k, 7);
+        let ppl: Vec<usize> =
+            strangers(&s, 0, 400).into_iter().filter(|&p| !looks_for_a_child(&s, p)).skip(5 * k).take(7).collect();
         let (he, she, son, brother) = (ppl[0], ppl[1], ppl[2], ppl[3]);
         let (host, out) = (ppl[4], [ppl[5], ppl[6]]);
         let b = s.sim.H.home.data[host] as usize;
         let elsewhere = s.sim.H.home.data[out[0]] as usize;
         assert_ne!(b, elsewhere);
+        let wb = &s.sim.world.b;
+        if (wb.x.data[b] - wb.x.data[elsewhere]).hypot(wb.y.data[b] - wb.y.data[elsewhere]) < 800.0 {
+            continue; // (they would be there in one tick)
+        }
         let mut g = group(1, he, b);
         g.members = [he, she, son, brother, out[0], out[1]].map(|p| p as i64).to_vec();
         g.base_b = -1;

@@ -51,6 +51,7 @@ type Result<T> = std::result::Result<T, SaveError>;
 const MOST: usize = 120;
 /// So many ticks apart (three hours) and it is no errand any more.
 const LONG: i64 = 36;
+const HOUR: i64 = 12;
 /// Apart for less than this (a quarter of an hour) nobody would speak of.
 const SHORT: i64 = 3;
 /// The same thing again within this many ticks is told once.
@@ -570,7 +571,7 @@ impl<'a> Teller<'a> {
         // what looked better, and what they had not the nerve for
         if e.says["odd"] == true {
             let best = e.says["opts"][0][0].as_str().filter(|b| *b != pick(e)).and_then(to_do);
-            out.extend(best.map(|b| format!("{} looked the better choice", upper(b.into()))));
+            out.extend(best.map(|b| format!("Although {b} looked the better choice")));
         }
         if matches!(pick(e), "freeze" | "hide" | "stay") {
             let cut = e.says["cut"].as_array().into_iter().flatten().filter_map(Value::as_str);
@@ -906,7 +907,8 @@ impl<'a> Teller<'a> {
         }
         for (&t, l) in &back {
             let long: Vec<i64> = l.iter().filter(|x| t - x.1 >= LONG).map(|x| x.0).collect();
-            // (after an ordinary day at work or at school nobody is found again)
+            // (after an ordinary day at work or at school nobody is found again, unless the outbreak came in between and
+            // they had known of it for a while without the other)
             let mut found = vec![];
             for m in long {
                 let from = l.iter().find(|x| x.0 == m).expect("one of them").1;
@@ -919,7 +921,11 @@ impl<'a> Teller<'a> {
                         .last()
                         .is_some_and(|s| s.routine || s.doing == Some("routine")))
                 };
-                if !usual(m)? && !usual(p)? && self.there(m, t)? && self.there(p, t)? {
+                let ordinary = usual(m)? || usual(p)?;
+                let missed = |q: i64| -> Result<bool> {
+                    Ok(self.v.aware_since(q)?.is_some_and(|a| a >= from && t - a >= HOUR))
+                };
+                if (!ordinary || missed(p)? || missed(m)?) && self.there(m, t)? && self.there(p, t)? {
                     found.push((m, from));
                 }
             }
@@ -1046,7 +1052,7 @@ impl<'a> Teller<'a> {
     }
 
     /// The rounds of ordinary days: a day at work or at school is one beat.
-    fn rounds(&self, all: &mut Vec<Beat>) -> Result<()> {
+    fn rounds(&self, own: &[Event], all: &mut Vec<Beat>) -> Result<()> {
         let p = self.p;
         let (home, work) = (i64::from(self.f.home[p as usize]), i64::from(self.f.work[p as usize]));
         let path = self.v.path(p, 0)?;
@@ -1060,17 +1066,40 @@ impl<'a> Teller<'a> {
             if !usual || last == Some(b) {
                 continue;
             }
+            // (whom they bring there: told on the way out, by whom each goes with)
+            let brings = |e: &&Event| {
+                e.kind == "escort" && deed(e, "by") == Some(p) && deed(e, "to") == Some(b) && (0..=HOUR).contains(&(s.from - e.t))
+            };
+            let mut brought: Vec<&Event> = own.iter().filter(brings).collect();
+            brought.retain(|e| path[..k].last().is_none_or(|x| e.t >= x.from - 1));
+            let whom: Vec<i64> = brought.iter().filter_map(|e| deed(e, "a")).collect();
+            // (whoever has set out to fetch a child goes where the child is: that is one errand)
+            let fetch = |x: &&mut Beat| x.kind == "turn" && x.rests.iter().any(|r| matches!(r, Rest::Line(n) if own.iter().any(|e| {
+                e.n == *n && e.kind == "fetch_child" && deed(e, "a") == Some(p) && deed(e, "bld") == Some(b)
+            })));
+            if b != home && b != work {
+                if let Some(x) = all.iter_mut().rev().filter(|x| (0..=HOUR).contains(&(s.from - x.t))).find(fetch) {
+                    x.why.push(format!("At {}", self.building(b)));
+                    x.rests.push(Rest::Move(p, s.from));
+                    continue;
+                }
+            }
             let to = s.to.unwrap_or(self.v.tick());
             let head = match b {
+                b if !whom.is_empty() && b != home && b != work => {
+                    format!("{} takes {} to {}", self.who(p), self.names(&whom), self.building(b))
+                }
                 b if b == work && self.f.job[p as usize] == 2 => {
                     format!("{} is at school at {}", self.who(p), self.building(b))
                 }
                 b if b == work => format!("{} is at work at {}", self.who(p), self.building(b)),
+                b if b == home && !whom.is_empty() => format!("{} brings {} home", self.who(p), self.names(&whom)),
                 b if b == home => format!("{} comes home", self.who(p)),
                 b => format!("{} goes to {}", self.who(p), self.building(b)),
             };
             let mut b = Beat::new(s.from, "day", upper(head)).on([Rest::Move(p, s.from)]);
             b.at = Some(s.place);
+            b.rests.extend(brought.iter().map(|e| Rest::Line(e.n)));
             if s.to.is_some() && b.head.contains(" is at ") {
                 b.why.push(format!("Until {}", hour(self.f, to, s.from)));
             }
@@ -1570,6 +1599,16 @@ impl<'a> Teller<'a> {
     fn turns(&self, own: &[Event], knew: &HashSet<u64>, all: &mut Vec<Beat>) -> Result<()> {
         let p = self.p;
         let mut first = HashSet::new();
+        let home = i64::from(self.f.home[p as usize]);
+        let hosted = |t: i64| {
+            let let_in = |e: &Event| e.kind == "took_in" && deed(e, "a") == Some(p) && (0..=HOUR).contains(&(t - e.t));
+            own.iter().any(let_in)
+                || self.v.then(t).standing(p).ok().flatten().is_some_and(|s| s.place == Place::Building(home))
+        };
+        // (of several children fetched at once: which line of theirs says so for all)
+        let fetched = |e: &Event| -> Vec<&Event> {
+            own.iter().filter(|x| x.kind == "fetch_child" && x.t == e.t && deed(x, "a") == deed(e, "a")).collect()
+        };
         for e in own {
             let kind = e.kind.as_str();
             // what they came to know, once
@@ -1595,6 +1634,9 @@ impl<'a> Teller<'a> {
                 let head = if a == p {
                     let n = list(e, "members").len() as i64 - 1;
                     format!("{} leads {}", self.who(p), count(n, "other", "others"))
+                } else if hosted(e.t) {
+                    // (who is at home, or has just let them in, goes nowhere)
+                    format!("{} and {} keep together", self.who(p), self.name(a))
                 } else {
                     format!("{} goes with {}", self.who(p), self.name(a))
                 };
@@ -1621,6 +1663,20 @@ impl<'a> Teller<'a> {
                     fever.why.push(format!("{} sits with {}", self.name(a), self.her(p)));
                     fever.rests.push(Rest::Line(e.n));
                 }
+                continue;
+            }
+            // (one errand, however many are fetched)
+            if kind == "fetch_child" && deed(e, "a") == Some(p) {
+                let of = fetched(e);
+                if of[0].n != e.n {
+                    continue;
+                }
+                let kids: Vec<i64> = of.iter().filter_map(|x| deed(x, "child")).collect();
+                let head = format!("{} sets out to fetch {}", self.who(p), self.names(&kids));
+                let mut b = Beat::new(e.t, "turn", upper(head)).on(of.iter().map(|x| Rest::Line(x.n)));
+                b.at = self.at(e);
+                // (from school on an ordinary day it is no event of a life)
+                all.push(b.big(self.v.then(e.t + 1).standing(p)?.is_some_and(|s| s.aware)));
                 continue;
             }
             let Some(text) = self.line(e) else { continue };
@@ -1705,7 +1761,7 @@ impl<'a> Teller<'a> {
         self.stands(&own, &mut all);
         self.rescues(&own, &knew, &mut all);
         self.turns(&own, &knew, &mut all)?;
-        self.rounds(&mut all)?;
+        self.rounds(&own, &mut all)?;
         all.push(self.before());
         let since = self.v.aware_since(p)?;
         if let Some(t) = since {

@@ -251,7 +251,7 @@ func _show(to: int) -> void:
 	var t := tick()
 	var m := int(told.start + t * told.tick_min)
 	_clock.text = "DAY %d   %02d:%02d" % [m / 1440, m % 1440 / 60, m % 60]
-	_counts.text = "%s undead   %s dead" % [Look.number(int(told.undead[to])), Look.number(int(told.dead[to]))]
+	_counts.text = "%s undead   %s died" % [Look.number(int(told.undead[to])), Look.number(int(told.dead[to]))]
 	var last := -1
 	for k in turns.size():
 		if turns[k].tick < t:

@@ -117,6 +117,7 @@ pub(super) fn has_a_lead(r: &Run, i: usize) -> bool {
 /// `p` is where young children of theirs are who know of the outbreak: they hear of it from them if they had not, and
 /// the children go with them from now on, whoever took them in meanwhile.
 pub(super) fn gather(r: &mut Run, w: &mut World, p: usize) -> Result<()> {
+    perceive::kin_ready(r);
     let h = &r.snap.sim.H;
     let b = h.b.data[p];
     let aware = h.aware.data[p];
@@ -200,6 +201,7 @@ pub(super) fn think(r: &mut Run, i: usize) {
 /// `p`, who knows of nothing yet, is where a child of theirs should have been fetched from, and the child is gone: those
 /// who are there, or the word that was left, tell them why.
 pub(super) fn missed(r: &mut Run, w: &mut World, p: usize) -> Result<()> {
+    perceive::kin_ready(r);
     let h = &r.snap.sim.H;
     let (b, tick) = (h.b.data[p], r.snap.sim.tick);
     if h.aware.data[p] || h.age.data[p] < 18 || h.dependent.data[p] || b < 0 || b == h.home.data[p] {
@@ -280,7 +282,10 @@ pub(super) fn expects_own(r: &Run, i: usize, b: i32, k: usize) -> bool {
 /// and will take them along, and there is a grown-up to wait with.
 pub(super) fn stays_put(r: &Run, w: &World, k: usize) -> bool {
     let b = r.snap.sim.H.b.data[k];
-    waits_here(r, k, b) && w.people_in(b).into_iter().any(|q| r.snap.sim.H.b.data[q] == b && minds(r, q))
+    // (whom grown-ups look to decides for them too, a child or not)
+    let leads = r.snap.sim.H.group.data[k] >= 0
+        && decide::group_of(r, w, k).is_some_and(|x| x.leader == k as i64 && x.members.len() > 1);
+    !leads && waits_here(r, k, b) && w.people_in(b).into_iter().any(|q| r.snap.sim.H.b.data[q] == b && minds(r, q))
 }
 
 /// `i` sets out with `party` from where the children of others stay behind ([`waiting`]): they are no longer of `i`'s
@@ -394,6 +399,7 @@ fn log(r: &mut Run, ev: Ev, i: usize, kids: &[usize], b: i64, to: i64, how: &str
 /// Every hour: children found by their own people where both are, and calls about those who are not, while the phones
 /// work.
 pub(super) fn hourly(r: &mut Run, w: &mut Option<World>, g: &mut Generator) -> Result<()> {
+    perceive::kin_ready(r);
     let kids: Vec<usize> = {
         let h = &r.snap.sim.H;
         (0..h.n as usize)
@@ -461,7 +467,8 @@ pub(super) fn hourly(r: &mut Run, w: &mut Option<World>, g: &mut Generator) -> R
             put(&mut r.snap.sim.whereabouts, (q as i64, k as i64), b);
         }
         log(r, Ev::new("word_of"), q, &kids, -1, b, "phone");
-        r.snap.sim.H.decide_now.data[q] = true;
+        // (once it is over there is no hurry: they fetch the child when the roads are safe, `recovery`)
+        r.snap.sim.H.decide_now.data[q] |= r.snap.sim.recovery.on_tick < 0;
     }
     Ok(())
 }

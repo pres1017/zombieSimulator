@@ -19,115 +19,115 @@ const DAYS := [1, 2, 3, 4, 6, 8, 11, 14, 21]
 ## known to be on foot all the while (the run is the same each time,
 ## until the engine changes: then they are to be chosen again).
 const FILMS := {
-	"01-speed-4x": {at = 1075, look = "z0", ppm = 17.0, pace = 0, lasts = 30, among = 48},
-	"02-speed-12x": {at = 1075, look = "z0", ppm = 17.0, pace = 1, lasts = 30, among = 48},
-	"03-speed-60x": {at = 1075, look = "z0", ppm = 17.0, pace = 2, lasts = 30, among = 48},
-	"04-speed-fastest": {at = 1075, look = "z0", ppm = 17.0, pace = 5, lasts = 30, among = 48},
-	"05-follow-civilian": {at = 190, look = "t0", ppm = 26.0, pace = 2, lasts = 45, follow = 0, who = 3664, portrait = true},
-	"06-follow-undead": {at = 456, look = "z0", ppm = 26.0, pace = 2, lasts = 45, follow = 1, portrait = true},
-	"07-dense-outbreak": {at = 488, look = "z0", ppm = 16.0, pace = 2, lasts = 45},
-	"08-vehicles": {at = 200, look = "t0", ppm = 9.0, pace = 1, lasts = 30, drives = true},
-	"09-zoom": {at = 488, look = "z0", ppm = 26.0, pace = 2, lasts = 30, zoom = true, portrait = true},
-	"10-day-to-night": {at = 546, look = "shops", ppm = 7.0, pace = 3, lasts = 45, portrait = true},
-	"11-late-outbreak": {at = 4214, look = "outskirts", ppm = 14.0, pace = 2, lasts = 45, portrait = true},
-	"12-turning": {at = 500, look = "shops", ppm = 7.0, pace = 2, lasts = 30, turning = true},
-	"13-speed-300x": {at = 1075, look = "z0", ppm = 17.0, pace = 3, lasts = 30, among = 48},
+	"01-speed-4x": {at = 1075, look = "z0", ppm = 17.0, pace = 1, lasts = 30, among = 48},
+	"02-speed-12x": {at = 1075, look = "z0", ppm = 17.0, pace = 2, lasts = 30, among = 48},
+	"03-speed-60x": {at = 1075, look = "z0", ppm = 17.0, pace = 4, lasts = 30, among = 48},
+	"04-speed-fastest": {at = 1075, look = "z0", ppm = 17.0, pace = 7, lasts = 30, among = 48},
+	"05-follow-civilian": {at = 190, look = "t0", ppm = 26.0, pace = 4, lasts = 45, follow = 0, who = 3664, portrait = true},
+	"06-follow-undead": {at = 456, look = "z0", ppm = 26.0, pace = 4, lasts = 45, follow = 1, portrait = true},
+	"07-dense-outbreak": {at = 488, look = "z0", ppm = 16.0, pace = 4, lasts = 45},
+	"08-vehicles": {at = 200, look = "t0", ppm = 9.0, pace = 2, lasts = 30, drives = true},
+	"09-zoom": {at = 488, look = "z0", ppm = 26.0, pace = 4, lasts = 30, zoom = true, portrait = true},
+	"10-day-to-night": {at = 546, look = "shops", ppm = 7.0, pace = 5, lasts = 45, portrait = true},
+	"11-late-outbreak": {at = 4214, look = "outskirts", ppm = 14.0, pace = 4, lasts = 45, portrait = true},
+	"12-turning": {at = 500, look = "shops", ppm = 7.0, pace = 4, lasts = 30, turning = true},
+	"13-speed-300x": {at = 1075, look = "z0", ppm = 17.0, pace = 5, lasts = 30, among = 48},
 	# (indoors: a severe outbreak. A family of six flees its house for another down the street)
-	"14-follow-indoors": {of = INDOORS, at = 324, look = "t0", ppm = 18.0, pace = 2, lasts = 30, follow = 0, who = 6632, portrait = true},
-	"15-county-to-room": {of = INDOORS, at = 330, look = "t0", ppm = 18.0, pace = 1, lasts = 30, zoom = true, follow = 0, who = 6632, portrait = true},
-	"16-hospital": {of = ["severe", 7], at = 61, look = "t0", ppm = 13.0, pace = 2, lasts = 45, building = 3207, floor = 0},
-	"17-staged-scenes": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 600, staged = [0, 6], portrait = true},
+	"14-follow-indoors": {of = INDOORS, at = 324, look = "t0", ppm = 18.0, pace = 4, lasts = 30, follow = 0, who = 6632, portrait = true},
+	"15-county-to-room": {of = INDOORS, at = 330, look = "t0", ppm = 18.0, pace = 2, lasts = 30, zoom = true, follow = 0, who = 6632, portrait = true},
+	"16-hospital": {of = ["severe", 7], at = 61, look = "t0", ppm = 13.0, pace = 4, lasts = 45, building = 3207, floor = 0},
+	"17-staged-scenes": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 4, lasts = 600, staged = [0, 6], portrait = true},
 	# (what an outbreak leaves behind. One staged street, lost and held; then the hospital of Kerens from
 	# one place at five in the afternoon, day after day of two real runs, the hours between left out)
-	"18-one-street": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 2, lasts = 300, staged = [7, 8]},
-	"19-hospital-severe": {of = INDOORS, at = 252, look = "t0", ppm = 9.0, pace = 1, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
-	"20-hospital-contained": {of = ["contained", 1], at = 252, look = "t0", ppm = 9.0, pace = 1, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
+	"18-one-street": {of = INDOORS, at = 40, look = "t0", ppm = 13.0, pace = 4, lasts = 300, staged = [7, 8]},
+	"19-hospital-severe": {of = INDOORS, at = 252, look = "t0", ppm = 9.0, pace = 2, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
+	"20-hospital-contained": {of = ["contained", 1], at = 252, look = "t0", ppm = 9.0, pace = 2, lasts = 45, fixed = 3207, close = 15.0, days = DAYS},
 	# (the close-range look, docs/phase-3f-close-look.md: each made four times, A to D, and put side by side by
 	# film.sh: --treat=A. `pan`: m a second to the right and away; `turns`: quarter turns; `near`: goes there and back)
-	"31-look-suburban-street": {of = INDOORS, at = 165, spot = Vector2(15393, 22210), look = "t0", ppm = 14.0, pace = 1, lasts = 20, looks = true, pan = Vector2(-0.5, -0.3)},
-	"32-look-walk-and-run": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 1, lasts = 24, follow = 0, who = 3670, looks = true},
-	"33-look-house-interior": {of = INDOORS, at = 214, spot = Vector2(16552, 21458), look = "t0", ppm = 28.0, pace = 1, lasts = 16, building = 3607, floor = 0, looks = true, pan = Vector2(0.3, 0.0)},
-	"34-look-hospital": {of = INDOORS, at = 146, spot = Vector2(15870, 21672), aside = Vector2(-1.4, 11), look = "t0", ppm = 17.0, pace = 1, lasts = 24, building = 3207, floor = 0, looks = true},
-	"35-look-night-encounter": {of = INDOORS, at = 329, spot = Vector2(15602, 22014), aside = Vector2(-3, 5), look = "t0", ppm = 22.0, pace = 1, lasts = 24, looks = true},
-	"36-look-late-street": {of = INDOORS, at = 4214, spot = Vector2(15930, 22060), look = "t0", ppm = 20.0, pace = 1, lasts = 20, looks = true, pan = Vector2(0.8, 0.4)},
-	"37-look-close-to-middle": {at = 488, spot = Vector2(15951, 21712), aside = Vector2(-15, -5), look = "t0", ppm = 7.0, pace = 1, lasts = 24, looks = true, near = 46.0},
-	"38-look-follow-and-turn": {of = INDOORS, at = 541, look = "t0", ppm = 38.0, pace = 1, lasts = 24, follow = 1, who = 136, looks = true, turns = 4},
-	"39-look-power-cut": {of = INDOORS, at = 341, look = "t0", ppm = 26.0, pace = 1, lasts = 24, follow = 0, who = 154, looks = true},
+	"31-look-suburban-street": {of = INDOORS, at = 165, spot = Vector2(15393, 22210), look = "t0", ppm = 14.0, pace = 2, lasts = 20, looks = true, pan = Vector2(-0.5, -0.3)},
+	"32-look-walk-and-run": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 2, lasts = 24, follow = 0, who = 3670, looks = true},
+	"33-look-house-interior": {of = INDOORS, at = 214, spot = Vector2(16552, 21458), look = "t0", ppm = 28.0, pace = 2, lasts = 16, building = 3607, floor = 0, looks = true, pan = Vector2(0.3, 0.0)},
+	"34-look-hospital": {of = INDOORS, at = 146, spot = Vector2(15870, 21672), aside = Vector2(-1.4, 11), look = "t0", ppm = 17.0, pace = 2, lasts = 24, building = 3207, floor = 0, looks = true},
+	"35-look-night-encounter": {of = INDOORS, at = 329, spot = Vector2(15602, 22014), aside = Vector2(-3, 5), look = "t0", ppm = 22.0, pace = 2, lasts = 24, looks = true},
+	"36-look-late-street": {of = INDOORS, at = 4214, spot = Vector2(15930, 22060), look = "t0", ppm = 20.0, pace = 2, lasts = 20, looks = true, pan = Vector2(0.8, 0.4)},
+	"37-look-close-to-middle": {at = 488, spot = Vector2(15951, 21712), aside = Vector2(-15, -5), look = "t0", ppm = 7.0, pace = 2, lasts = 24, looks = true, near = 46.0},
+	"38-look-follow-and-turn": {of = INDOORS, at = 541, look = "t0", ppm = 38.0, pace = 2, lasts = 24, follow = 1, who = 136, looks = true, turns = 4},
+	"39-look-power-cut": {of = INDOORS, at = 341, look = "t0", ppm = 26.0, pace = 2, lasts = 24, follow = 0, who = 154, looks = true},
 	# stopped in the middle of a stride, and through the looks and back
-	"40-look-switched-mid-stride": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 1, lasts = 14, follow = 0, who = 3670,
+	"40-look-switched-mid-stride": {of = INDOORS, at = 475, look = "t0", ppm = 38.0, pace = 2, lasts = 14, follow = 0, who = 3670,
 		looks = true, begins = "A", switches = [[5.0, "A"], [6.5, "D"], [8.0, "A"], [9.5, ""]]},
 	# (fights of a real run, docs/phase-3f-combat.md; sim-host/examples/fights.rs lists them all. `faces`: quarter
 	# turns before it begins; `paces`: when it goes on at another pace, s, and which)
-	"41-fight-shot-at-night": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2},
-	"42-fight-shotgun-three-ticks": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 1, lasts = 90, follow = 0, who = 2323, looks = true},
-	"43-fight-rifle-and-machete": {of = INDOORS, at = 434, look = "t0", ppm = 26.0, pace = 1, lasts = 24, follow = 0, who = 5218, looks = true, faces = 2},
-	"44-fight-axe-indoors": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 1, lasts = 28, follow = 0, who = 4933, looks = true},
-	"45-fight-crowd-at-night": {of = INDOORS, at = 303, look = "t0", ppm = 30.0, pace = 1, lasts = 28, follow = 0, who = 6962, looks = true},
-	"46-fight-lost": {of = INDOORS, at = 392, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 3963, looks = true},
-	"47-fight-from-a-window": {of = INDOORS, at = 405, look = "t0", ppm = 22.0, pace = 1, lasts = 24, follow = 1, who = 176, looks = true},
-	"48-fight-axe-indoors-slowest": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 0, lasts = 60, follow = 0, who = 4933, looks = true},
-	"49-fight-siege-60x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 2, lasts = 40, follow = 0, who = 4428, looks = true},
-	"50-fight-siege-300x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 3, lasts = 24, follow = 0, who = 4428, looks = true},
-	"51-fight-shotgun-60x": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 2, lasts = 24, follow = 0, who = 2323, looks = true},
-	"52-fight-shotgun-300x": {of = INDOORS, at = 459, look = "t0", ppm = 30.0, pace = 3, lasts = 12, follow = 0, who = 2323, looks = true},
-	"53-fight-shotgun-60x-to-300x": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 2, lasts = 14, follow = 0, who = 2323, looks = true,
-		paces = [[9.0, 3]]},
+	"41-fight-shot-at-night": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 2, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2},
+	"42-fight-shotgun-three-ticks": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 2, lasts = 90, follow = 0, who = 2323, looks = true},
+	"43-fight-rifle-and-machete": {of = INDOORS, at = 434, look = "t0", ppm = 26.0, pace = 2, lasts = 24, follow = 0, who = 5218, looks = true, faces = 2},
+	"44-fight-axe-indoors": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 2, lasts = 28, follow = 0, who = 4933, looks = true},
+	"45-fight-crowd-at-night": {of = INDOORS, at = 303, look = "t0", ppm = 30.0, pace = 2, lasts = 28, follow = 0, who = 6962, looks = true},
+	"46-fight-lost": {of = INDOORS, at = 392, look = "t0", ppm = 30.0, pace = 2, lasts = 24, follow = 0, who = 3963, looks = true},
+	"47-fight-from-a-window": {of = INDOORS, at = 405, look = "t0", ppm = 22.0, pace = 2, lasts = 24, follow = 1, who = 176, looks = true},
+	"48-fight-axe-indoors-slowest": {of = INDOORS, at = 270, look = "t0", ppm = 30.0, pace = 1, lasts = 60, follow = 0, who = 4933, looks = true},
+	"49-fight-siege-60x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 4, lasts = 40, follow = 0, who = 4428, looks = true},
+	"50-fight-siege-300x": {of = INDOORS, at = 402, look = "t0", ppm = 18.0, pace = 5, lasts = 24, follow = 0, who = 4428, looks = true},
+	"51-fight-shotgun-60x": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 4, lasts = 24, follow = 0, who = 2323, looks = true},
+	"52-fight-shotgun-300x": {of = INDOORS, at = 459, look = "t0", ppm = 30.0, pace = 5, lasts = 12, follow = 0, who = 2323, looks = true},
+	"53-fight-shotgun-60x-to-300x": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 4, lasts = 14, follow = 0, who = 2323, looks = true,
+		paces = [[9.0, 5]]},
 	# (one of the undead who hears the shots of film 41, 52 m off: it goes there in the next tick, and then for whoever it sees)
-	"54-undead-who-heard-the-shots": {of = INDOORS, at = 317, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 1, who = 0, looks = true, faces = 2},
+	"54-undead-who-heard-the-shots": {of = INDOORS, at = 317, look = "t0", ppm = 24.0, pace = 2, lasts = 74, follow = 1, who = 0, looks = true, faces = 2},
 	# (41 and 42 with the pixels an eighth smaller, to be compared with)
-	"55-fight-shot-at-night-finer": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2, smaller = true},
-	"56-fight-shotgun-finer": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 2323, looks = true, smaller = true},
+	"55-fight-shot-at-night-finer": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 2, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2, smaller = true},
+	"56-fight-shotgun-finer": {of = INDOORS, at = 461, look = "t0", ppm = 30.0, pace = 2, lasts = 24, follow = 0, who = 2323, looks = true, smaller = true},
 	# (Phase 3G's benchmark, docs/phase-3g.md: on from the moment before film 41's shot, kept by the engine of that day.
 	# The same view; from farther off, with the crowd 30 m away; and the one that film 54 followed)
-	"57-benchmark-shot-at-night": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 1, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2},
-	"58-benchmark-the-crowd": {of = INDOORS, at = 317, look = "t0", ppm = 13.0, pace = 1, lasts = 74, follow = 0, who = 8718, looks = true, faces = 2},
-	"59-benchmark-who-heard-the-shots": {of = INDOORS, at = 317, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 1, who = 0, looks = true, faces = 2},
+	"57-benchmark-shot-at-night": {of = INDOORS, at = 317, look = "t0", ppm = 30.0, pace = 2, lasts = 24, follow = 0, who = 8718, looks = true, faces = 2},
+	"58-benchmark-the-crowd": {of = INDOORS, at = 317, look = "t0", ppm = 13.0, pace = 2, lasts = 74, follow = 0, who = 8718, looks = true, faces = 2},
+	"59-benchmark-who-heard-the-shots": {of = INDOORS, at = 317, look = "t0", ppm = 24.0, pace = 2, lasts = 74, follow = 1, who = 0, looks = true, faces = 2},
 	# (chosen from a Severe run with the repairs of the retrospective: three in a house against eight, with a bat, a
 	# knife and their hands; three against three in the street, somebody held and pulled free; three in a house
 	# against two)
-	"60-last-stand": {of = INDOORS, at = 237, look = "t0", ppm = 26.0, pace = 1, lasts = 74, follow = 0, who = 1131, looks = true, faces = 2},
-	"62-held-in-the-street": {of = INDOORS, at = 235, look = "t0", ppm = 30.0, pace = 1, lasts = 50, follow = 0, who = 2176, looks = true, faces = 2},
-	"63-three-against-two": {of = INDOORS, at = 114, look = "t0", ppm = 30.0, pace = 1, lasts = 60, follow = 0, who = 8375, looks = true, faces = 2},
+	"60-last-stand": {of = INDOORS, at = 237, look = "t0", ppm = 26.0, pace = 2, lasts = 74, follow = 0, who = 1131, looks = true, faces = 2},
+	"62-held-in-the-street": {of = INDOORS, at = 235, look = "t0", ppm = 30.0, pace = 2, lasts = 50, follow = 0, who = 2176, looks = true, faces = 2},
+	"63-three-against-two": {of = INDOORS, at = 114, look = "t0", ppm = 30.0, pace = 2, lasts = 60, follow = 0, who = 8375, looks = true, faces = 2},
 	# (from moments that were kept too, before the clean-up of the end of Phase 3, so that the same scene can be made
 	# before and after a change: somebody by a red car is held and pulled free, twice; and seven leave a house in
 	# one tick, seen from where they set out)
-	"67-kept-two-rescues": {of = INDOORS, at = 201, look = "t0", ppm = 30.0, follow = 0, who = 1466, pace = 1, lasts = 26, looks = true, faces = 2},
-	"68-kept-out-of-the-house": {of = INDOORS, at = 159, house_of = 2332, aside = Vector2(-12.0, 5.0), look = "t0", ppm = 15.0, pace = 1, lasts = 40, looks = true, faces = 2},
+	"67-kept-two-rescues": {of = INDOORS, at = 201, look = "t0", ppm = 30.0, follow = 0, who = 1466, pace = 2, lasts = 26, looks = true, faces = 2},
+	"68-kept-out-of-the-house": {of = INDOORS, at = 159, house_of = 2332, aside = Vector2(-12.0, 5.0), look = "t0", ppm = 15.0, pace = 2, lasts = 40, looks = true, faces = 2},
 	# (on from film 41's moment: shots in several places in one tick; each turns to the one that it goes after)
-	"69-benchmark-which-shot": {of = INDOORS, at = 354, look = "t0", ppm = 30.0, follow = 1, who = 104, pace = 1, lasts = 27, looks = true, faces = 2},
+	"69-benchmark-which-shot": {of = INDOORS, at = 354, look = "t0", ppm = 30.0, follow = 1, who = 104, pace = 2, lasts = 27, looks = true, faces = 2},
 	# (one minute a second. The two are of the same moment: whoever hears the shot, 166 m off, and whoever fires it)
-	"70-benchmark-turns-after-the-shot": {of = INDOORS, at = 353, look = "t0", ppm = 30.0, follow = 1, who = 61, pace = 2, lasts = 14, looks = true, faces = 2},
-	"71-benchmark-the-shot-it-turns-to": {of = INDOORS, at = 353, look = "t0", ppm = 30.0, follow = 0, who = 7689, pace = 2, lasts = 14, looks = true, faces = 2},
+	"70-benchmark-turns-after-the-shot": {of = INDOORS, at = 353, look = "t0", ppm = 30.0, follow = 1, who = 61, pace = 4, lasts = 14, looks = true, faces = 2},
+	"71-benchmark-the-shot-it-turns-to": {of = INDOORS, at = 353, look = "t0", ppm = 30.0, follow = 0, who = 7689, pace = 4, lasts = 14, looks = true, faces = 2},
 	# (a camera on their way: a family of four comes by to a fight out of view, once)
-	"66-past-on-their-way": {of = INDOORS, at = 467, spot = Vector2(15166, 22188), look = "t0", ppm = 17.0, pace = 1, lasts = 52, looks = true},
+	"66-past-on-their-way": {of = INDOORS, at = 467, spot = Vector2(15166, 22188), look = "t0", ppm = 17.0, pace = 2, lasts = 52, looks = true},
 	# (four run for it past six at the door of the house of 60, in the tick after 236; the same at 4 times)
-	"64-run-for-it": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 74, follow = 0, who = 1130, looks = true, faces = 2},
+	"64-run-for-it": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 2, lasts = 74, follow = 0, who = 1130, looks = true, faces = 2},
 	# (Phase 4: the last of a family of six, from the hour they leave her behind to the night the others die. Her
 	# story is open and tells it as it happens; then the six of them side by side)
-	"72-the-last-of-six": {of = ["hard_won", 2], at = 1393, look = "t0", ppm = 9.0, pace = 2, lasts = 62, follow = 0, who = 3401, portrait = true,
-			acts = [[3.0, "story"], [44.0, "stop"], [48.0, "family"]], paces = [[26.0, 4]], reads = [51.0, 61.0]},
+	"72-the-last-of-six": {of = ["hard_won", 2], at = 1393, look = "t0", ppm = 9.0, pace = 4, lasts = 62, follow = 0, who = 3401, portrait = true,
+			acts = [[3.0, "story"], [44.0, "stop"], [48.0, "family"]], paces = [[26.0, 6]], reads = [51.0, 61.0]},
 	# (a fever, a death at home and bites in the family, twice over, beside the ten-year-old who sat with both of
 	# them; just before the first gets up the run is saved, closed and opened again)
-	"73-who-sat-with-them": {of = ["hard_won", 2], at = 206, look = "t0", ppm = 14.0, pace = 3, lasts = 84, follow = 0, who = 8794, portrait = true,
+	"73-who-sat-with-them": {of = ["hard_won", 2], at = 206, look = "t0", ppm = 14.0, pace = 5, lasts = 84, follow = 0, who = 8794, portrait = true,
 			acts = [[1.0, "story"], [8.0, "again"], [69.0, "stop"], [70.5, "family"]],
-			paces = [[5.0, 4], [8.0, 2], [33.0, 3], [45.0, 2], [65.0, 4]], reads = [73.0, 83.0]},
+			paces = [[5.0, 6], [8.0, 4], [33.0, 5], [45.0, 4], [65.0, 6]], reads = [73.0, 83.0]},
 	# (the camera finds its own way, Phase 4B: `watch` is whose story it begins with, -1 one that it picks)
-	"80-watching": {county = "small", of = INDOORS, at = 440, look = "t0", ppm = 14.0, pace = 2, lasts = 240, watch = 3661, portrait = true},
+	"80-watching": {county = "small", of = INDOORS, at = 440, look = "t0", ppm = 14.0, pace = 4, lasts = 240, watch = 3661, portrait = true},
 	# (a family that is apart when the undead get into the house. Preston has ten minutes of it, from tick 200:
 	# --at=200 --lasts=600. That takes half an hour to make, so not each time)
-	"81-watching-a-family-apart": {county = "small", of = INDOORS, at = 430, look = "t0", ppm = 14.0, pace = 2, lasts = 150, watch = 1829, portrait = true},
+	"81-watching-a-family-apart": {county = "small", of = INDOORS, at = 430, look = "t0", ppm = 14.0, pace = 4, lasts = 150, watch = 1829, portrait = true},
 	# (three days of an outbreak in the closing report, and then the county played back at its own pace, Phase 4C)
-	"82-the-county-played-back": {county = "small", of = INDOORS, at = 864, look = "t0", ppm = 9.0, pace = 1, lasts = 30, portrait = true,
+	"82-the-county-played-back": {county = "small", of = INDOORS, at = 864, look = "t0", ppm = 9.0, pace = 2, lasts = 30, portrait = true,
 			acts = [[2.0, "report"], [6.0, "playback"]]},
 	# (Phase 4D. The undead close by, the father leads his family and goes on without his partner's small daughter,
 	# who can't keep up, too afraid to wait; her mother and her sister stay with her, his son runs as well)
-	"83-a-family-parts": {county = "small", of = ["severe", 50], more = ["run.origin=closed_doors"], at = 169, look = "t0", ppm = 14.0, pace = 2, lasts = 60, watch = 520, portrait = true},
+	"83-a-family-parts": {county = "small", of = ["severe", 50], more = ["run.origin=closed_doors"], at = 169, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 520, portrait = true},
 	# (at home, in the morning: she gets the undead off the two others, and dies there herself)
-	"84-a-rescue": {county = "small", of = ["severe", 26], more = ["run.origin=closed_doors"], at = 168, look = "t0", ppm = 14.0, pace = 2, lasts = 60, watch = 5662, portrait = true},
+	"84-a-rescue": {county = "small", of = ["severe", 26], more = ["run.origin=closed_doors"], at = 168, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 5662, portrait = true},
 	# (on foot to a shelter with others, the undead close: their leader goes on without a small boy. His mother is too
 	# afraid to stay with him, his father stays)
-	"85-one-stays-one-runs": {county = "small", of = ["severe", 44], more = ["run.origin=closed_doors"], at = 461, look = "t0", ppm = 14.0, pace = 2, lasts = 60, watch = 4040, portrait = true},
-	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
+	"85-one-stays-one-runs": {county = "small", of = ["severe", 44], more = ["run.origin=closed_doors"], at = 461, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 4040, portrait = true},
+	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
 var _dir := ""
@@ -492,8 +492,7 @@ func _next_scene(last: int) -> bool:
 
 
 func _pace_text(k: int) -> String:
-	return "4×" if k == 0 else ("12×" if k == 1 else ("60× (1 min/s)" if k == 2 else ("300× (5 min/s)" if k == 3 else
-			("1800× (30 min/s)" if k == 4 else "Fastest (%d ticks/s, as on a Pixel 7a)" % FASTEST))))
+	return main.speeds[k][1] if main.speeds[k][0] > 0.0 else "Fastest (%d ticks/s, as on a Pixel 7a)" % FASTEST
 
 
 func _rate_of(k: int) -> float:

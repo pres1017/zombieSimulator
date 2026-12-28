@@ -34,10 +34,10 @@ const NEAR := 30.0
 const UPON := 14.0
 ## The paces it takes (TownMain.PACES): in danger, else, when nothing has happened for a while, and when
 ## nothing has for so long that hours may pass in a few seconds.
-const TENSE := 1
-const PLAIN := 2
-const QUIET := 3
-const HOURS := 4
+const TENSE := 2
+const PLAIN := 4
+const QUIET := 5
+const HOURS := 6
 ## After so long without anything it goes on to other people, s.
 const ENOUGH := 80.0
 ## Pixels to the meter: with somebody, in danger, and to begin with or when all is quiet.
@@ -88,6 +88,8 @@ var who := -1
 var people: Array = []
 ## The player took another pace: it is left at that.
 var own_pace := false
+## Nothing has been said since one asked for it.
+var _begins := false
 ## What it did and why, for the checks and the films: [tick, who, why], and what it said: [tick, "says", the words].
 var log: Array = []
 
@@ -154,6 +156,7 @@ func start(p := -1) -> void:
 	stop()
 	on = true
 	own_pace = false
+	_begins = true
 	# (whoever was in the picture the last time is not in this one)
 	who = -1
 	heard_to = -1
@@ -284,11 +287,16 @@ func _heard(a: Dictionary) -> void:
 	_over = here.is_empty()
 
 
-## Who they are, in a line.
+## Who they are, in a line; and the first time what this is, and how to get out of it.
 func _introduce(a: Dictionary) -> void:
 	var p := _row(lead)
-	if not p.is_empty():
-		_lines.append({"head": "%s, %d" % [p.name, int(p.age)], "why": a.state, "know": "", "weight": 10, "who": lead})
+	if p.is_empty():
+		return
+	var them := "Following %s and family" % p.name if people.any(func(q: Dictionary) -> bool:
+		return int(q.id) != lead and not q.get("mate", true)) else "Following %s" % p.name
+	_lines.append({"head": them if _begins else "%s, %d" % [p.name, int(p.age)], "why": a.state,
+			"know": "Touch the map to take over" if _begins else "", "weight": 10, "who": lead})
+	_begins = false
 
 
 func _row(id: int) -> Dictionary:

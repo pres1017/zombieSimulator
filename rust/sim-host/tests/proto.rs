@@ -219,7 +219,17 @@ fn nobody_darts_about_vanishes_or_goes_through_walls() {
     let mut h =
         begin_with(&d, "run", "configs/small.yaml", &["run.seed=3", "strain.virulence=2.5", "infection.first_cases=4"]);
     let map = h.map().unwrap();
-    let snaps = ticks(&mut h, 100, TICKS);
+    let mut snaps = ticks(&mut h, 100, TICKS + 100);
+    // (from when somebody walks through the middle of the town: at the slowest one sees no more than two ticks)
+    let t = &map.towns[0];
+    let about = |s: &sim_host::Snap| {
+        let near = |k: &usize| (s.people.x[*k] - t.x).hypot(s.people.y[*k] - t.y) < 300.0;
+        let out = |k: &usize| s.people.at[*k] == -1 && s.people.s[*k] & (state::DEAD | state::GONE) == 0;
+        (0..s.people.at.len()).filter(out).filter(near).count()
+    };
+    let from = snaps.windows(3).position(|w| about(&w[0]) > 0 && about(&w[1]) > 0).expect("nobody goes out");
+    snaps.drain(..from);
+    snaps.truncate(TICKS as usize);
     // (as it is, and in the refined look)
     for refined in [false, true] {
         let land = Arc::new(Land::of(&map, refined));

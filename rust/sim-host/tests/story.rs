@@ -843,7 +843,8 @@ fn one_moment_has_one_order(v: &View, log: &HashMap<u64, Value>) {
         }
         let home = &f.members[*of as usize];
         // (those the lines are about, as far as a bite is known of)
-        let at = |rests: &[u64]| lines.iter().copied().filter(|n| rests.contains(n)).min();
+        // (a row begins with its own line; what it came of is named after it)
+        let at = |rests: &[u64]| rests.iter().copied().find(|n| lines.contains(n));
         let page = story::lines(*v, &Of::Family(home[0]), false).unwrap();
         let page = page["rows"].as_array().unwrap().iter().filter(|r| r["tick"] == *t);
         let page: Vec<u64> =
@@ -1241,6 +1242,65 @@ fn an_ordinary_day_parts_nobody() {
         }
     }
     assert!(told > 500, "{told}");
+    // whoever takes children to school or fetches them does so in one line, whoever many they are
+    let (mut takes, mut fetched) = (BTreeSet::new(), BTreeSet::new());
+    for e in v.since(0, |k| k == "escort" || k == "fetch_child").unwrap() {
+        let id = |k: &str| e.says[k].as_i64();
+        if e.kind == "escort" && id("to").is_some() {
+            takes.insert((id("by").unwrap(), e.t, id("a").unwrap()));
+        } else if e.kind == "fetch_child" {
+            fetched.insert((id("a").unwrap(), e.t));
+        }
+    }
+    let mut with = 0;
+    for &(p, t, k) in takes.iter().step_by(11) {
+        let of = story::beats(v, p, false).unwrap();
+        let says = |b: &&Beat| b.head.contains(" takes ") || b.head.contains(" brings ");
+        let there = |b: &&Beat| (t..t + 13).contains(&b.t) && b.head.contains(&format!("<{k}|"));
+        with += usize::from(of.iter().filter(says).any(|b| there(&b)));
+    }
+    assert!(with > 5, "{with} of {}", takes.len());
+    assert!(fetched.len() > 20, "{}", fetched.len());
+    for &(p, t) in fetched.iter().step_by(5) {
+        let of = story::beats(v, p, false).unwrap();
+        let sets = of.iter().filter(|b| b.t == t && b.head.contains("sets out to fetch")).count();
+        assert_eq!(sets, 1, "{p} at {t}: {of:?}");
+    }
+}
+
+/// An outbreak that becomes known on a school day: whoever had parted as on any other morning, and was apart from
+/// the other for hours after they knew, is told of as together again.
+#[test]
+fn found_again_after_a_school_day() {
+    let d = Dir::new("schoolday");
+    let set = ["run.seed=2", "run.start_day_of_week=0", "run.start_hour=6", "infection.first_cases=8"];
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &set);
+    to(&mut h, 420);
+    let n = h.save(None);
+    wait(&h, |h| h.saves().iter().any(|s| s.0 == n && s.1.is_ok()));
+    drop(h);
+    let store = Store::open_read_only(&d.0.join("run")).unwrap();
+    let of =
+        store.history(&store.list().unwrap().into_iter().find_map(|c| c.1.ok().filter(|c| c.tick == 420)).unwrap());
+    let of = of.unwrap();
+    let v = of.at(420);
+    let f = v.facts();
+    let (mut again, mut quick) = (0, 0);
+    for k in (0..f.people() as i64).filter(|&k| (6..16).contains(&f.age[k as usize])) {
+        let Some(knew) = v.aware_since(k).unwrap() else { continue };
+        for (m, _) in f.close_to(k).into_iter().filter(|x| x.1 == "parent") {
+            let with = v.together(k, m, 0).unwrap();
+            // (apart since before the child knew, for three hours, one of them after)
+            let Some(w) = with.windows(2).find(|w| w[0].1.is_some_and(|t| t <= knew && w[1].0 - t >= 36) && w[1].0 >= knew + 12) else {
+                quick += 1;
+                continue;
+            };
+            let of = story::beats(v, k, false).unwrap();
+            again += usize::from(of.iter().any(|b| b.kind == "reunited" && (b.t - w[1].0).abs() <= 1));
+        }
+    }
+    eprintln!("{again} found again, {quick} others");
+    assert!(again > 20, "{again} {quick}");
 }
 
 #[test]

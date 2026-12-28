@@ -102,7 +102,7 @@ func _followed() -> void:
 	if found < 0:
 		return
 	main.show_one(0, found)
-	main.set_speed(2)
+	main.set_speed(4)
 	main.set_playing(true)
 	var told := {}
 	var early := false
@@ -164,7 +164,7 @@ func _watched() -> void:
 	hold("and it says so", hud._says[0].text != "" and "<" not in hud._says[0].text + hud._says[1].text, hud._says[0].text)
 	# (quicker than it would by itself, to see more of it)
 	d.own_pace = true
-	main.set_speed(4)
+	main.set_speed(6)
 	var from := main.sim.tick()
 	await get_tree().create_timer(12.0).timeout
 	hold("time goes on meanwhile", main.playing and main.sim.tick() > from + 20, main.sim.tick() - from)
@@ -172,7 +172,7 @@ func _watched() -> void:
 	var shots := d.log.filter(func(l: Array) -> bool: return str(l[1]) != "says")
 	hold("and does not flit about", shots.size() <= 3, shots)
 	# one touch
-	main.set_speed(1)
+	main.set_speed(2)
 	await until(func() -> bool: return d._then.is_null(), 5.0)
 	var was := rig.position
 	_finger(0, mid, true)
@@ -655,7 +655,7 @@ func _keeping() -> void:
 	for a: Array in Watching.ALERTS:
 		w.set_alert(a[0], true)
 	w.set_stops(true)
-	main.set_speed(4)
+	main.set_speed(6)
 	main.set_playing(true)
 	var stopped := await until(func() -> bool: return not heard.is_empty() and not main.playing, 60.0)
 	hold("something happens to one of them: one is told, and the clock stops", stopped and hud._alert.visible, [main.seen_tick() - from, heard.map(func(a: Dictionary) -> String: return a.head)])
@@ -722,7 +722,7 @@ func _keeping() -> void:
 	hud = main.hud as TownHud
 	hold("and nothing old is told again", not hud._alert.visible and hud._alerts.is_empty())
 	# with the camera on its own way, marks and alerts, and closed once in between; and all alone
-	main.set_speed(3)
+	main.set_speed(5)
 	m.watch_from(who)
 	await get_tree().create_timer(8.0).timeout
 	m.stop_watching()
@@ -1009,7 +1009,7 @@ func _in_a_step(card: TownCard, newest: int) -> void:
 	card.close_card()
 	for n in 40:
 		var tick := main.sim.tick()
-		main.set_speed(2)
+		main.set_speed(4)
 		main.set_playing(true)
 		await until(func() -> bool: return main.sim.tick() > tick, 30.0)
 		main.set_playing(false)
@@ -1168,7 +1168,7 @@ func _smaller() -> void:
 ## stand where they stood, are still the chosen one, no mark comes early, and they go on from there.
 func _mid_stride() -> void:
 	var m := main as TownMain
-	main.set_speed(1)
+	main.set_speed(2)
 	main.set_playing(true)
 	var who := -1
 	for n in 60:

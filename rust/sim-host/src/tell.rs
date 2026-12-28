@@ -342,6 +342,21 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "radio_help" => format!("{a} calls for help on the radio from {}.", bld()),
         "fetch_child" => format!("{a} sets out to fetch {}.", s.p("child")),
         "found_child" => format!("{a} finds {b}."),
+        "word_of" | "no_sign" | "stays_waiting" => {
+            let young: Vec<i64> = std::iter::once(s.n("b")?).chain(s.all("also")).collect();
+            let kids = s.names(&young);
+            let (is, has) = if young.len() == 1 { ("is", "has") } else { ("are", "have") };
+            match (e.kind.as_str(), s.s("how")) {
+                ("no_sign", _) => format!("{a} finds no sign of {kids} at {}.", bld()),
+                ("stays_waiting", _) => {
+                    let waits = if young.len() == 1 { "waits" } else { "wait" };
+                    format!("{a} goes on, and {kids} {waits} at {} for their own people.", bld())
+                }
+                (_, "phone") => format!("{a} hears over the phone that {kids} {is} at {}.", s.b("to")),
+                _ if e.says["out"] == true => format!("{a} hears that {kids} {has} been taken out of the county."),
+                _ => format!("{a} hears at {} that {kids} {has} gone on to {}.", bld(), s.b("to")),
+            }
+        }
         "waits_for_carer" | "child_waiting" => return None,
         "comes_along" => format!("{a} goes along with {}.", s.p("by")),
 
@@ -379,6 +394,9 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
             (Some(o), "grown") => format!("{a} takes charge in place of {}.", s.person(o)),
             _ => format!("{a} takes charge."),
         },
+        "group_leave" if s.s("why") == "went for their child" => {
+            format!("{a} leaves the group to look for a child of the family.")
+        }
         "group_leave" => format!("{a} leaves the group."),
         "rations" => format!("{a} puts everyone at {} on rations.", bld()),
         "stole_food" => format!("{a} takes food from the stores at {}.", bld()),

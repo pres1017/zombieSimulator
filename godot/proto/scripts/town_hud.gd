@@ -168,7 +168,7 @@ func _ready() -> void:
 	row.move_child(_pace, 2)
 	add_child(_pill)
 	_pace.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pace.custom_minimum_size.x = 62
+	_pace.custom_minimum_size.x = 84
 	_pace.size_flags_vertical = SIZE_SHRINK_CENTER
 	_left.add_child(IconButton.make("find", "Find someone", func() -> void: show_panel(find)))
 	_left.add_child(IconButton.make("news", "News", func() -> void: show_panel(news)))

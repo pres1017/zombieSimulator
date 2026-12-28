@@ -233,11 +233,13 @@ fn home_when_it_is_safe() {
 fn a_child_is_brought_home() {
     let w = week();
     let k = w.cast.child as i64;
-    let went = parse(&w.events, "fetch_child");
-    let went = went.iter().find(|e| e["child"] == k).expect("nobody went for the child");
     let r = load(&w.end, &w.native);
     let h = &r.sim().H;
-    assert_eq!(h.hh.data[went["a"].as_i64().unwrap() as usize], h.hh.data[k as usize]);
+    let theirs = |p: &serde_json::Value| h.hh.data[p.as_i64().unwrap() as usize] == h.hh.data[k as usize];
+    // (as part of an ordinary day, or before that because the child is not with them)
+    let fetch = parse(&w.events, "fetch_child").iter().any(|e| e["child"] == k && theirs(&e["a"]));
+    let sought = parse(&w.events, "decide").iter().any(|e| e["pick"] == "reunite" && theirs(&e["a"]));
+    assert!(fetch || sought, "nobody went for the child");
     let told = parse(&w.events, "home_again");
     let home = told.iter().any(|e| e["people"].as_array().unwrap().contains(&k.into()));
     assert!(home, "{k} is at {}, home {}", h.b.data[k as usize], h.home.data[k as usize]);

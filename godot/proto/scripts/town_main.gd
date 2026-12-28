@@ -3,8 +3,9 @@ extends Main
 ## The prototype of Phase 3F (docs/phase-3f-prototype.md): the app of 3E, with another world to look
 ## at, another camera and quieter controls. Runs, saves and the engine are the same.
 
-## Ticks (five minutes) a second.
-const PACES: Array = [[1.0 / 75.0, "4\u00d7"], [0.04, "12\u00d7"], [0.2, "1 min/s"], [1.0, "5 min/s"], [6.0, "30 min/s"], [0.0, "Fastest"]]
+## Ticks (five minutes) a second, and how much of their time goes by in one of ours.
+const PACES: Array = [[1.0 / 300.0, "Real time"], [1.0 / 75.0, "4 s/s"], [1.0 / 30.0, "10 s/s"], [0.1, "30 s/s"],
+		[0.2, "1 min/s"], [1.0, "5 min/s"], [6.0, "30 min/s"], [0.0, "Fastest"]]
 
 
 ## So many ticks gone by in seconds are worth a word on what happened in them.
@@ -37,7 +38,7 @@ var _skip_to := -1
 
 func _ready() -> void:
 	speeds = PACES
-	speed = 2
+	speed = 4
 	closeness = [0.0, 0.2, 0.8, 3.0, 9.0, 24.0]
 	super()
 	director.main = self
@@ -355,7 +356,7 @@ func _by_hours(on: bool) -> void:
 		(hud as TownHud).alarm({"head": "%d hours went by" % hours if hours < 48 else "%d days went by" % (hours / 24), "text": "See what happened meanwhile", "kind": -1, "id": from, "why": "hours"})
 
 
-## A tick is five minutes and at the slowest takes most of a minute to be shown. So to pause is to
+## A tick is five minutes, and in real time it takes as long to be shown. So to pause is to
 ## stand still in the middle of one, and to go on, at whatever pace, goes on from there.
 func set_playing(on: bool) -> void:
 	if on:

@@ -117,7 +117,7 @@ func run() -> void:
 			id = await moving(int(p[0]), int(p[1]))
 		main.show_one(int(p[0]), id)
 		main.rig.go(main._where(int(p[0]), id), float(p[2]), true)
-		main.set_speed(int(Main.arg("pace", "1")))
+		main.set_speed(int(Main.arg("pace", "2")))
 		if Main.arg("sheet") != "":
 			await sheet()
 			main.quit()
@@ -368,7 +368,7 @@ func staged() -> void:
 
 ## The nth in view who is on the way somewhere on foot, once somebody is: the run plays for that.
 func moving(kind: int, nth: int) -> int:
-	main.set_speed(int(Main.arg("pace", "1")))
+	main.set_speed(int(Main.arg("pace", "2")))
 	main.set_playing(true)
 	var was := {}
 	for n in 60:
