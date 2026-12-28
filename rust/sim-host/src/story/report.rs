@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{json, Value};
 use sim_core::history::record::{state as bit, Frame};
-use sim_core::history::view::{Area, Event};
+use sim_core::history::view::{Area, Event, Place};
 use sim_core::history::{Facts, View, What};
 
 use super::since::number;
@@ -44,7 +44,7 @@ struct Spread {
 }
 
 /// The man in the ambulance: he has no wound in the record, only the line it begins with.
-fn brought_in(began: &Option<Event>) -> Option<i64> {
+pub(super) fn brought_in(began: &Option<Event>) -> Option<i64> {
     began.as_ref().and_then(|e| deed(e, "a"))
 }
 
@@ -57,10 +57,11 @@ fn spread(v: &View, began: &Option<Event>) -> Result<Spread> {
         }
     }
     let mut from: BTreeMap<i64, (From, i64)> = BTreeMap::new();
-    for (q, all) in &of {
+    let patient = brought_in(began);
+    from.extend(patient.zip(began.as_ref()).map(|(q, e)| (q, (From::First, e.t))));
+    for (q, all) in of.iter().filter(|x| Some(*x.0) != patient) {
         let up = all.iter().any(|e| matches!(e.kind.as_str(), "turned" | "rose"));
         let how = match source_in(all, v, *q, false)? {
-            _ if brought_in(began) == Some(*q) => (From::First, all[0].t),
             Some(e) if first_case(&e) => (From::First, e.t),
             Some(e) => match deed(&e, "zp").filter(|&z| z >= 0) {
                 Some(z) => (From::Person(z), e.t),
@@ -129,16 +130,37 @@ fn began(v: &View, began: &Event, s: &Spread, fr: &Frame) -> Result<Value> {
     let f = v.facts();
     let origin = began.says["origin"].as_str().unwrap_or("emergency_room").to_string();
     let firsts: Vec<i64> = s.from.iter().filter(|x| x.1 .0 == From::First).map(|x| *x.0).collect();
-    let place = |p: i64| -> Result<Option<i64>> {
-        Ok(v.about(What::Person, p, 0)?.iter().find(|e| first_case(e)).and_then(|e| deed(e, "bld")))
+    let mut at: Vec<(i64, i64)> = vec![]; // (who, the building they were bitten in)
+    for &p in &firsts {
+        let bitten = v.about(What::Person, p, 0)?.into_iter().find(first_case);
+        at.extend(bitten.and_then(|e| deed(&e, "bld")).map(|b| (p, b)));
+    }
+    let homes = || {
+        format!(
+            "{} in {} carried a bite, and told nobody.",
+            many(at.len(), "person", "people"),
+            many(at.len(), "home", "homes")
+        )
     };
     let text = match origin.as_str() {
+        // (nobody was at work anywhere: then they were at home)
+        "one_shift" if at.iter().any(|&(p, b)| i64::from(f.home[p as usize]) == b) => homes(),
         "one_shift" => {
-            let b = firsts.iter().find_map(|&p| place(p).ok().flatten());
-            let at = b.map_or("one place of work".into(), |b| f.building(b));
-            format!("{} people on one shift at {at} carried a bite, and went home with it.", firsts.len())
+            let shop = at.first().map_or("one place of work".into(), |x| f.building(x.1));
+            // (who came home before it showed, as far as the record goes)
+            let mut back = 0;
+            for &(p, _) in &at {
+                let home = Place::Building(f.home[p as usize].into());
+                back += usize::from(v.path(p, began.t)?.iter().any(|s| s.place == home));
+            }
+            let then = match back {
+                0 => ".".to_string(),
+                n if n == at.len() => ", and went home with it.".into(),
+                n => format!(". {} went home with it.", number(n)),
+            };
+            format!("{} on one shift at {shop} carried a bite{then}", many(at.len(), "person", "people"))
         }
-        "closed_doors" => format!("{} people in {} homes carried a bite, and told nobody.", firsts.len(), firsts.len()),
+        "closed_doors" => homes(),
         "county_line" => {
             let all = v.since(0, |k| k == "walked_in")?;
             let n: i64 = all.iter().filter_map(|e| deed(e, "n")).sum();
@@ -151,8 +173,11 @@ fn began(v: &View, began: &Event, s: &Spread, fr: &Frame) -> Result<Value> {
         },
         _ => {
             let who = brought_in(&Some(began.clone())).map_or("A man".into(), |p| f.person(p));
-            let more = firsts.len().saturating_sub(1);
-            let others = if more > 0 { format!(" {more} more had gone home with theirs.") } else { String::new() };
+            let others = match at.len() {
+                0 => String::new(),
+                1 => " One more was at home with theirs.".into(),
+                n => format!(" {n} more were at home with theirs."),
+            };
             format!("{who} was brought to the emergency room with a bite.{others}")
         }
     };
@@ -170,6 +195,10 @@ fn began(v: &View, began: &Event, s: &Spread, fr: &Frame) -> Result<Value> {
     let strangers = s.from.values().filter(|x| x.0 == From::Stranger).count();
     Ok(json!({"origin": origin, "text": text, "tick": began.t, "clock": clock(f, began.t), "people": people,
               "by_strangers": strangers, "riddle": f.riddle}))
+}
+
+fn many(n: usize, one: &str, more: &str) -> String {
+    format!("{} {}", number(n), if n == 1 { one } else { more })
 }
 
 /// The households: how many came through whole, lost somebody, are no more; the children left without
@@ -211,8 +240,30 @@ fn homes(v: &View, fr: &Frame) -> Result<Homes> {
     Ok(h)
 }
 
-/// What turned it, in the order it happened: each a line of the record, or a count of its lines.
-fn turns(v: &View, days: &[Value], towns: &[Town], hide: bool) -> Result<Vec<Value>> {
+/// How many of the undead there were at most, the first tick it was so, and how many there are now.
+fn most(v: &View) -> Result<(i64, i64, i64)> {
+    let mut up: Vec<bool> = vec![];
+    let mut by: BTreeMap<i64, i64> = BTreeMap::new(); // by how many more they are after each tick
+    v.undead_steps(|r| {
+        up.resize(up.len().max(r.who as usize + 1), false);
+        let is = r.s & (bit::DEAD | bit::GONE) == 0;
+        let was = std::mem::replace(&mut up[r.who as usize], is);
+        *by.entry(r.t.into()).or_default() += i64::from(is) - i64::from(was);
+    })?;
+    let (mut now, mut top) = (0, (0, 0));
+    for (t, more) in by {
+        now += more;
+        if now > top.0 {
+            top = (now, t);
+        }
+    }
+    Ok((top.0, top.1, now))
+}
+
+/// What turned it, in the order it happened: each a line of the record, or a count of its lines. Each
+/// stands at the tick by which it has happened, so that the county played back tells nothing before
+/// it is seen. `on`: it still goes on.
+fn turns(v: &View, towns: &[Town], hide: bool, on: bool) -> Result<Vec<Value>> {
     let f = v.facts();
     let mut out: Vec<(i64, &str, String, Option<i64>)> = vec![];
     let mut seen: Vec<String> = vec![];
@@ -285,26 +336,29 @@ fn turns(v: &View, days: &[Value], towns: &[Town], hide: bool) -> Result<Vec<Val
         at.sort_by_key(|x| std::cmp::Reverse(x.0));
         let place = at.first().filter(|x| 2 * x.0 >= of.len());
         let place = place.map_or(String::new(), |x| format!(", {} of them in {}", number(x.0), x.1.name));
-        out.push((of[0].t, "worst", format!("The worst six hours: {} people die{place}.", number(of.len())), None));
+        let yet = if on { " so far" } else { "" };
+        let text = format!("The worst six hours{yet} are over. {} people died{place}.", number(of.len()));
+        out.push((of[of.len() - 1].t, "worst", text, None));
     }
     // when there were most of the undead
-    let most = days.iter().filter(|d| d["undead"].as_i64() > Some(0)).max_by_key(|d| d["undead"].as_i64());
-    if let Some(d) = most.filter(|d| d["tick"].as_i64() < Some(v.tick())) {
-        let n = number(d["undead"].as_u64().unwrap_or(0) as usize);
-        out.push((
-            d["tick"].as_i64().unwrap_or(0),
-            "peak",
-            format!("There are never more undead than now: {n}."),
-            None,
-        ));
+    let (top, t, now) = most(v)?;
+    // (a few less than a moment ago are no turn)
+    if 10 * now < 9 * top && top >= 5 {
+        let yet = if on { " so far" } else { "" };
+        out.push((t, "peak", format!("The undead are at their most{yet}: {}.", number(top as usize)), None));
     }
-    // whoever put the last of them down, where the record has it as somebody's doing
-    let there = v.frame()?.map_or(0, |fr| fr.undead.iter().filter(|r| r.s & (bit::DEAD | bit::GONE) == 0).count());
-    if let Some(end) = v.undead_fell()?.iter().map(|x| x.1).max().filter(|_| there == 0) {
-        let by = v.since(end - 1, |k| k == "kill")?;
-        if let Some((e, a)) = by.iter().filter(|e| e.t <= end).find_map(|e| Some((e, deed(e, "a")?))) {
-            let at = deed(e, "bld").filter(|&b| b >= 0).map_or(String::new(), |b| format!(", at {}", f.building(b)));
-            out.push((e.t, "last_down", format!("{} puts the last of the undead down{at}.", f.person(a)), Some(a)));
+    // whoever put the last of them down: where it is over, and all that fell in that tick are one's doing
+    let fell = v.undead_fell()?;
+    if let Some(end) = fell.iter().map(|x| x.1).max().filter(|_| now == 0 && !on) {
+        let last = fell.iter().filter(|x| x.1 == end).count() as i64;
+        let by: Vec<Event> =
+            v.since(end, |k| k == "kill" || k == "put_down_turning")?.into_iter().filter(|e| e.t == end).collect();
+        let who: Vec<i64> = by.iter().filter_map(|e| deed(e, "a")).collect();
+        let kills: i64 = by.iter().map(|e| deed(e, "n").unwrap_or(1)).sum();
+        if let Some(&a) = who.first().filter(|a| kills == last && who.iter().all(|b| b == *a)) {
+            let at =
+                deed(&by[0], "bld").filter(|&b| b >= 0).map_or(String::new(), |b| format!(", at {}", f.building(b)));
+            out.push((end, "last_down", format!("{} puts the last of the undead down{at}.", f.person(a)), Some(a)));
         }
     }
     out.sort_by_key(|x| x.0);
@@ -554,7 +608,7 @@ pub fn report(v: View, county: &str, towns: &[Town], followed: &[i64], closed: b
                       x["with"] = if by >= 0 { one(f, by) } else { Value::Null };
                       x
                   }).collect::<Vec<_>>()},
-        "turns": turns(&v, &days, towns, !tell)?,
+        "turns": turns(&v, towns, !tell, how == "open")?,
         "told": tell,
     });
     if tell {

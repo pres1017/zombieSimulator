@@ -35,7 +35,7 @@ Third of the three parts of Phase 4 ([plan](https://claude.ai/artifact/LQCUPaKDj
 
 ![A catastrophic run played back](phase-4c/3-played-back.jpg)
 
-**The same crossing.** Before a run one looks at a crossroads of the county that evening, when nobody knows. The report lies over the same crossroads in the same light, as the outbreak left it. The first is a picture; the second is the town itself. *(Direction A of three; Preston has yet to choose.)*
+**The same crossing.** Before a run one looks at a crossroads of the county that evening, when nobody knows. The report lies over the same crossroads in the same light, as the outbreak left it. The first is a picture; the second is the town itself. *(Preston chose it from three directions, 2026-12-28.)*
 
 ![Before; after a contained outbreak; after a catastrophic one](phase-4c/2-the-same-crossing.jpg)
 
@@ -89,17 +89,16 @@ Every thousandth from number 900, East Navarro, Hard-won, behind closed doors, s
 
 - `tests/rules.rs`: a named outbreak as it comes adds nothing; a changed one is Custom; what is set by hand no strain moves; impossible numbers are refused.
 - `tests/origin.rs`: **the same seed and choices are the same run to the byte, another seed is another run, and one that was put away in between goes on by the same numbers.** An ordinary day has nobody infected until the evening. A riddle does not say which it is.
-- `tests/report.rs`: **a run that goes on, one that recovered and one with nobody left each have a report that agrees with the record**; a report of an earlier moment knows nothing of later; in a riddle nothing tells before the end. The playback has the undead and the dead where the record has them, step by step, and no square is lighter than the time they were there.
-- `--check=ends` in the app: the page, a new number for each new run, typed numbers, an ordinary day and its skip, the riddle, the report over the crossing, the playback, and the way back to where one was.
+- `tests/report.rs`: **a run that goes on, one that recovered and one with nobody left each have a report that agrees with the record**; a report of an earlier moment knows nothing of later; in a riddle nothing tells before the end. The first patient counts from the moment he is brought in; of a shift only those went home who did; the worst six hours, the most undead and whoever put down the last of them stand at the tick by which it had happened. The playback has the undead and the dead where the record has them, step by step, and no square is lighter than the time they were there.
+- `--check=ends` in the app, on GitHub with every push too: the page, a new number for each new run, typed numbers, an ordinary day and its skip, the riddle, the report over the crossing, the playback, and the way back to where one was.
 - The comparisons with the Python engine know what is Rust's own now.
 
 ## What it costs
 
-The report of a run takes under half a second here. The playback takes 0.4 s for 14 days with 6,600 undead and 1.7 s for 55 days in which nobody survived. **Neither has been measured on the phone.** The three pictures of crossings add 1.2 MB to the app.
+The report of a run takes 0.3 to 0.4 s here for a contained one, 1.7 s for 14 days with 6,600 undead and 3.3 s for 55 days in which nobody survived. The playback takes 0.04, 0.4 and 1.9 s for the same. On this computer the app holds 780 MiB with the report open and 820 with the playback, against 550 to 790 in the views before them (Little Tallis, played from day 3 to day 10 as it was measured). **Neither has been measured on the phone**: "Measure drawing" has them now, both how long they take and how they draw. The three pictures of crossings add 1.2 MB to the app.
 
 ## Open
 
-- **Preston's choice** among the three directions for the look of these pages.
 - **The phone**: how long report and playback take there, and how the page feels under a thumb.
 - **One sitting to end the phase**: he follows a family not chosen in advance, with the totals hidden.
 - For later, as he said: a fuller replay of the past. For Phase 6: a care home, several beginnings at once, a place chosen on the map.

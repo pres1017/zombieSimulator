@@ -554,7 +554,7 @@ func _tell() -> void:
 
 
 ## The camera on its own way, that camera going from one to another far off every second and a half, the sheet
-## with all of a story, and all the news since it began.
+## with all of a story, all the news since it began, the closing report, and the county played back.
 func measured_views() -> Dictionary:
 	var h := hud as TownHud
 	var cuts: Array[Timer] = []
@@ -580,6 +580,20 @@ func measured_views() -> Dictionary:
 		"since it began": [func() -> void:
 			h.show_panel(h.news)
 			h.news_of("since", 0), func() -> void: h.back()],
+		"the report": [func() -> void:
+			open_report()
+			while h.report.visible and h.report.told.is_empty():
+				await get_tree().process_frame, func() -> void: h.back()],
+		"the county played back": [func() -> void:
+			open_report()
+			while h.report.visible and h.report.told.is_empty():
+				await get_tree().process_frame
+			# (of a run whose beginning is a riddle there is nothing to be seen)
+			h.report.playback_wanted.emit(h.report.told.get("turns", []), false)
+			while h.playback._asked >= 0:
+				await get_tree().process_frame, func() -> void:
+			h.back()
+			h.back()],
 	}
 
 

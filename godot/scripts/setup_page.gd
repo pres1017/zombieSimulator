@@ -234,7 +234,15 @@ func _slide(rule: String, head: String, into: Control, least: float, most: float
 ## A number somebody wrote: "12.5", "12,5%", "2x". What is no number, or more than can be, is said and
 ## holds up the beginning; the field keeps what was written.
 func typed(rule: String, text: String) -> void:
-	if _quiet or text == _told(rule):
+	if _quiet:
+		return
+	if text == _told(rule):
+		# (what was refused was put right, if no other field still holds such a thing)
+		_refuse("")
+		for other: String in _sliders:
+			if _sliders[other][1].text != _told(other):
+				typed(other, _sliders[other][1].text)
+				return
 		return
 	var bare := text.strip_edges().replace(",", ".").rstrip("%\u00d7xX ")
 	if not bare.is_valid_float():

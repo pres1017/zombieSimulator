@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 use sim_core::history::record::state;
-use sim_core::history::view::Area;
+use sim_core::history::view::{Area, Place};
 use sim_core::history::{History, View};
 use sim_core::save::Store;
 use sim_host::story::{self, Town};
@@ -96,6 +96,42 @@ fn agrees(v: &View, r: &Value) {
     let turns = r["turns"].as_array().unwrap();
     assert!(turns.windows(2).all(|w| w[0]["tick"].as_i64() <= w[1]["tick"].as_i64()));
     assert!(turns.iter().all(|t| t["tick"].as_i64().unwrap() < v.tick()), "{turns:?} at {}", v.tick());
+    // and none of it before it has happened
+    let up = |t: i64| {
+        let fr = v.then(t).frame().unwrap().unwrap();
+        fr.undead.iter().filter(|r| r.s & (state::DEAD | state::GONE) == 0).count()
+    };
+    let lost = |t: i64| {
+        let fr = v.then(t).frame().unwrap().unwrap();
+        fr.people.iter().filter(|r| r.s & state::DEAD != 0).count()
+    };
+    for t in turns {
+        let (at, text) = (t["tick"].as_i64().unwrap(), t["text"].as_str().unwrap());
+        let said = |after: &str| -> usize {
+            let n = text.split(after).nth(1).unwrap().split([' ', '.']).next().unwrap();
+            n.replace(',', "").parse().unwrap()
+        };
+        match t["kind"].as_str().unwrap() {
+            "worst" => {
+                let six = lost(at + 1) - lost((at + 1 - f.per_day / 4).max(0));
+                assert_eq!(said("over. "), six, "{text}");
+            }
+            "peak" => {
+                assert_eq!(up(at + 1), said(": "), "{text}");
+                for then in (1..=v.tick()).step_by(5) {
+                    assert!(up(then) <= said(": "), "more of them at {then}: {text}");
+                }
+            }
+            "last_down" => {
+                let fell = v.undead_fell().unwrap().iter().map(|x| x.1).max();
+                assert!(fell == Some(at) && up(at + 1) == 0, "{text}");
+                // (or as somebody turned)
+                let kills = v.since(at, |k| k == "kill" || k == "put_down_turning").unwrap();
+                assert!(kills.iter().any(|e| e.t == at && e.says["a"] == t["who"]), "{text}");
+            }
+            _ => {}
+        }
+    }
     if r["told"] == false {
         return;
     }
@@ -216,6 +252,86 @@ fn it_agrees_with_the_record() {
     let first: Vec<_> = now["began"]["people"].as_array().unwrap().iter().collect();
     assert_eq!(first.len(), 5, "all who had it when it began: {first:?}");
     assert_eq!(n(&now["spread"]["generations"][0]), 5);
+}
+
+/// It dies out by itself, and somebody puts the last of them down: said only once it is over, of the
+/// tick it happened in.
+#[test]
+fn somebody_puts_the_last_down() {
+    let d = Dir::new("last");
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=6", "run.origin=patient_zero"]);
+    let mut end = 0;
+    while h.status().outcome.is_none() {
+        end += 144;
+        assert!(end < 1000, "it goes on");
+        to(&mut h, end);
+    }
+    assert_eq!(h.status().outcome, Some("zombies_gone"));
+    keep(&mut h);
+    drop(h);
+    let all = past(&d, "run", end);
+    let r = told(&all.at(end), &[], false);
+    agrees(&all.at(end), &r);
+    let is = |r: &Value| r["turns"].as_array().unwrap().iter().find(|t| t["kind"] == "last_down").cloned();
+    let t = is(&r).expect("who put the last of them down")["tick"].as_i64().unwrap();
+    assert!(is(&told(&all.at(t + 1), &[], false)).is_none(), "nobody can say yet that it was the last");
+}
+
+/// The man in the ambulance is one of those it began with from the moment he is brought in, whether the run
+/// starts with that or it comes later.
+#[test]
+fn the_first_patient_counts() {
+    let d = Dir::new("patient");
+    for (run, after, t) in [("at-once", "0", 1), ("later", "60", 14)] {
+        let after = format!("run.outbreak_after_min={after}");
+        let mut h = begin_with(&d, run, "configs/small.yaml", &["run.seed=6", "infection.first_cases=3", &after]);
+        to(&mut h, t);
+        keep(&mut h);
+        drop(h);
+        let all = past(&d, run, t);
+        let r = told(&all.at(t), &[], true);
+        agrees(&all.at(t), &r);
+        let b = &r["began"];
+        assert_eq!((&b["origin"], b["people"].as_array().unwrap().len()), (&json!("emergency_room"), 3), "{b}");
+        assert_eq!((&r["spread"]["had_it"], &r["spread"]["generations"]), (&json!(3), &json!([3])));
+        assert!(b["text"].as_str().unwrap().ends_with("with a bite. 2 more were at home with theirs."), "{b}");
+        let patient = b["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| b["text"].as_str().unwrap().starts_with(p["name"].as_str().unwrap()));
+        let trace = story::trace(all.at(t), patient.expect("the patient")["id"].as_i64().unwrap(), true).unwrap();
+        assert_eq!(trace["back"][0]["text"], "One of the first cases");
+    }
+}
+
+/// Of a shift it says that they went home only of those who did.
+#[test]
+fn a_shift_goes_home_when_it_does() {
+    let d = Dir::new("shift");
+    let mut h =
+        begin_with(&d, "run", "configs/small.yaml", &["run.seed=1", "run.origin=one_shift", "infection.first_cases=6"]);
+    to(&mut h, 160);
+    keep(&mut h);
+    drop(h);
+    let all = past(&d, "run", 160);
+    let mut went = vec![];
+    for t in [1, 20, 60, 160] {
+        let v = all.at(t);
+        let b = &told(&v, &[], true)["began"];
+        let home = |p: i64| Place::Building(v.facts().home[p as usize].into());
+        let who = b["people"].as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap());
+        let n = who.filter(|&p| (1..=t).any(|k| v.then(k).standing(p).unwrap().unwrap().place == home(p))).count();
+        let text = b["text"].as_str().unwrap();
+        let tail = match n {
+            0 => " carried a bite.".to_string(),
+            6 => " carried a bite, and went home with it.".into(),
+            n => format!(" carried a bite. {n} went home with it."),
+        };
+        assert!(text.starts_with("6 people on one shift at ") && text.ends_with(&tail), "{text} at {t}: {n}");
+        went.push(n);
+    }
+    assert!(went[0] == 0 && went[3] > 0, "{went:?}");
 }
 
 /// Where one asked not to be told: neither the news nor the report nor anybody's card says it, until it

@@ -2657,6 +2657,7 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
                 let killed = if e.kind == "death" { " and killed" } else { "" };
                 format!("{how}{killed}{by}, {}", plain(&t.where_(e)))
             }
+            None if report::brought_in(&report::beginning(&v)?) == Some(q) => "One of the first cases".into(),
             None if v.then(0).standing(q)?.is_some_and(|s| s.infected) => "One of the first cases".into(),
             None => match t.end_of(q)? {
                 // (they got up, so that they had it, and the record of an older run does not say with what)
