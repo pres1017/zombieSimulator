@@ -864,6 +864,9 @@ pub(super) fn left_outside(r: &mut Run, g: &mut Generator, p: usize, b: i32) -> 
     h.y.data[p] = (by + dy) as f32;
     h.decide_now.data[p] = true;
     h.target_b.data[p] = -1;
+    // (on foot now: `rode` set on someone in the street marks a car trip yet to pull out, and nobody
+    // falls in behind a leader who sets off while they are getting into a car)
+    h.rode.data[p] = -1;
     Ok(())
 }
 

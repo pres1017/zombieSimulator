@@ -875,9 +875,10 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
         if follows && group_of(r, w, i).is_some_and(|g| g.leader != i as i64) {
             let j = g.integers(0, 24)?;
             catch_up(r, w, g, i, t)?;
+            let wait = if left_standing(r, i) { 12 } else { 96 + j };
             let h = &mut r.snap.sim.H;
             h.decide_now.data[i] = false;
-            h.next_decide.data[i] = (tick + 96 + j) as i32;
+            h.next_decide.data[i] = (tick + wait) as i32;
             t.following += 1;
             return Ok(());
         }
@@ -1752,6 +1753,10 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
             let hides = h.b.data[l] == c.b && h.floor.data[l] == h.floor.data[i] && h.action.data[l] == A_HIDE;
             add(A_HIDE, if hides { fs } else { 2.5 }, 0.0, Tgt::None);
             fs *= SITS_BY;
+        }
+        if cornered && !c.inside {
+            // (pinned down in the street: they hide, as anybody would, or fight with their back to the wall)
+            add(A_HIDE, 1.9 * (1.0 + (6.0 - ne).max(0.0) / 4.0), 0.0, Tgt::None);
         }
         add(A_FOLLOW, fs, 0.0, Tgt::None);
         if age >= 13 {
@@ -3237,6 +3242,13 @@ fn stray(r: &Run, w: &World, i: usize) -> bool {
         && group_of(r, w, i).is_some_and(|g| g.leader != i as i64)
 }
 
+/// In the street, going nowhere and led by nobody: whoever "follows" like this thinks again soon.
+fn left_standing(r: &Run, i: usize) -> bool {
+    let s = &r.snap.sim;
+    let h = &s.H;
+    h.mode.data[i] == M_WALK && h.b.data[i] < 0 && !h.moving.data[i] && s.actions.tow.data[i] < 0
+}
+
 /// Where a follower in the street finds their people: with the leader close by, else (as a
 /// building) at the group's own place or behind the door they can see the leader is at.
 enum Whereabouts {
@@ -3464,7 +3476,8 @@ fn scared(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<()> {
 fn next_time(r: &mut Run, g: &mut Generator, c: &Ctx, i: usize, a: i8) -> Result<()> {
     let nxt = if c.close > 0 || c.pressure > 0 || c.z_bld > 0 || [A_FIGHT, A_FLEE, A_FREEZE, A_APPROACH].contains(&a) {
         r.cfg.i("humans.decide_interval_alert_ticks")?
-    } else if c.danger > 1.5 || [A_HIDE, A_WAIT_CAR, A_ABANDON_CAR].contains(&a) {
+    } else if c.danger > 1.5 || [A_HIDE, A_WAIT_CAR, A_ABANDON_CAR].contains(&a) || a == A_FOLLOW && left_standing(r, i)
+    {
         12
     } else if c.danger > 0.5 {
         24

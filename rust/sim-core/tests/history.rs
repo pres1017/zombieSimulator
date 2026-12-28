@@ -559,7 +559,7 @@ fn there_is_a_reason() {
     let v = whole().now();
     let f = &whole().facts;
     let (mut left, mut told, mut routine, mut decided) = (0, 0, 0, 0);
-    for p in some_people(450) {
+    for p in some_people(500) {
         let path = v.path(p, 0).unwrap();
         for w in path.windows(2) {
             if w[0].place != Place::Building(i64::from(f.home[p as usize])) {
