@@ -1135,8 +1135,17 @@ impl<'a> Teller<'a> {
         let died = all
             .iter()
             .find(|e| is(e, &["death"]))
-            .or_else(|| all.iter().find(|e| e.kind == "drowned" && list(e, "people").contains(&q)));
+            .or_else(|| all.iter().find(|e| e.kind == "drowned" && list(e, "people").contains(&q)))
+            .or_else(|| all.iter().find(|e| is(e, &["turned_outside"])));
         Ok(died.cloned().or(up.clone()).map(|d| (d, up)))
+    }
+
+    /// What a death is called, and where: "dies in the kitchen at home".
+    fn dies(&self, e: &Event) -> String {
+        if e.kind == "turned_outside" {
+            return "turns, beyond the county line".into();
+        }
+        format!("dies{}", self.at(e).map_or(String::new(), |a| format!(" {}", self.place(a))))
     }
 
     fn death_of(&self, q: i64, died: &Event, up: Option<&Event>) -> Result<(Vec<String>, Vec<Rest>)> {
@@ -1232,11 +1241,7 @@ impl<'a> Teller<'a> {
                 if !self.v.together(p, q, (e.t - 1).max(0))?.iter().any(with) {
                     continue;
                 }
-                let head = format!(
-                    "{} dies{}",
-                    self.name(q),
-                    self.at(&e).map_or(String::new(), |a| format!(" {}", self.place(a)))
-                );
+                let head = format!("{} {}", self.name(q), self.dies(&e));
                 let mut b = Beat::new(e.t, "loss", upper(head)).because(facts).on(rests);
                 b.why.push(format!("{} is there", upper(self.who(p))));
                 b.at = self.at(&e);
@@ -1271,12 +1276,13 @@ impl<'a> Teller<'a> {
                     b
                 }
                 _ => {
-                    let head = upper(format!("{}{tie} dies{place}", self.name(q)));
+                    let head = upper(format!("{}{tie} {}", self.name(q), self.dies(&e)));
                     let mut b = Beat::new(e.t, "loss", head).because(facts);
                     if let Some(l) = heard {
                         rests.push(Rest::News(p, l.t.into(), q));
                         b.why.push(format!("{} is there", upper(self.who(p))));
-                    } else if died.is_none() {
+                    } else if died.is_none() && self.there(p, self.v.tick())? {
+                        // (of whoever has left the county too, nothing says what they know)
                         b.know = upper(format!("{} does not know", self.who(p)));
                     }
                     b
@@ -1290,9 +1296,10 @@ impl<'a> Teller<'a> {
         let Some((e, up)) = self.end_of(p)? else { return Ok(()) };
         let (why, rests) = self.death_of(p, &e, up.as_ref())?;
         let at = self.at(&e);
-        let place = at.map_or(String::new(), |a| format!(" {}", self.place(a)));
-        let mut b =
-            Beat::new(e.t, "death", upper(format!("{} dies{place}", self.who(p)))).because(why).on(rests).big(true);
+        let mut b = Beat::new(e.t, "death", upper(format!("{} {}", self.who(p), self.dies(&e))))
+            .because(why)
+            .on(rests)
+            .big(true);
         b.at = at;
         b.trace = self.source(p)?.and_then(|e| giver(&e)).map(|_| p);
         b.know = self.know(&self.unheard(p)?, "");
@@ -1784,9 +1791,12 @@ fn state(t: &Teller) -> Result<String> {
             },
             None => String::new(),
         };
-        return Ok(format!("Died{}{when}{up}", if when.contains(" on ") { "" } else { " at" })
-            .replace("Died ", "Died at ")
-            .replace("at at", "at"));
+        let what = if t.end_of(p)?.is_some_and(|e| e.0.kind == "turned_outside") {
+            "Turned beyond the county line"
+        } else {
+            "Died"
+        };
+        return Ok(format!("{what}{}{when}{up}", if when.is_empty() { "" } else { " at" }));
     }
     let home = &f.members[f.hh[p as usize] as usize];
     let mut alive = vec![];
@@ -2688,6 +2698,10 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
                     c = clock(f, died.t);
                     let cause = upper(died.says["cause"].as_str().unwrap_or_default().into());
                     format!("{cause}, {}. How it reached them is not in the record", plain(&t.where_(&died)))
+                }
+                Some((died, _)) if died.kind == "turned_outside" => {
+                    c = clock(f, died.t);
+                    "Turned beyond the county line. How it reached them is not in the record".into()
                 }
                 _ => "How it reached them is not in the record".into(),
             },

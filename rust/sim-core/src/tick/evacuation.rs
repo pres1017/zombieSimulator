@@ -129,6 +129,10 @@ fn turned_outside(
             if h.mode.data[qu] != M_ESCAPED || !h.alive.data[qu] || h.infected.data[qu] || g.random() >= chance {
                 continue;
             }
+            // (teeth in a car are teeth: the run's own odds say whether they carry it)
+            if !super::encounter::carries(r, g, false)? {
+                continue;
+            }
             let c = |k: &str| r.cfg.f(&format!("infection.{k}"));
             let minutes = g
                 .lognormal(c("timer_median_min")?.ln(), c("timer_sigma")?)?

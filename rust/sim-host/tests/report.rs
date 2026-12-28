@@ -8,6 +8,7 @@ use sim_core::history::record::state;
 use sim_core::history::view::{Area, Place};
 use sim_core::history::{History, View};
 use sim_core::save::Store;
+use sim_host::runs::clock;
 use sim_host::story::{self, Town};
 use sim_host::{Host, Phase};
 
@@ -434,10 +435,94 @@ fn a_bite_carried_out_is_counted() {
     let chain: Vec<_> = r["people"][1]["chain"].as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap()).collect();
     assert_eq!(chain, [party[1], sick]);
     assert_eq!(r["people"][0]["reached"], 11);
+    // when it was, and no more of a beginning than the record has
+    let (sick_, other) = (&r["people"][0], &r["people"][1]);
+    assert_eq!((&sick_["first"], &other["first"]), (&json!(false), &json!(false)));
+    for (p, x) in [(sick, sick_), (party[1], other)] {
+        let t = turned.iter().find(|e| e.says["a"] == p).unwrap().t;
+        let at = clock(v.facts(), t);
+        let (day, hour) = at.split_once(", ").unwrap();
+        let says = x["state"].as_str().unwrap();
+        assert!(says.starts_with("Turned beyond the county line at ") && says.contains(hour), "{says}, at {at}");
+        assert!(says.contains(&day.to_lowercase()) || clock(v.facts(), end).starts_with(day), "{says}, at {at}");
+        let own = story::beats(v, p, false).unwrap();
+        let end = own.iter().find(|b| b.kind == "death").expect("the end of their story");
+        assert_eq!(end.t, t);
+        assert!(end.head.contains("turns, beyond the county line"), "{}", end.head);
+    }
     let t = story::trace(v, sick, true).unwrap();
     assert_eq!((&t["reached"], &t["turned"], t["on"].as_array().unwrap().len()), (&json!(11), &json!(11), 11), "{t}");
+    let b = &t["back"][0];
+    assert!(b["text"].as_str().unwrap().contains("not in the record") && b["clock"] != "", "{b}");
     let t = story::trace(v, party[1], false).unwrap();
     assert!(t["back"][0]["text"].as_str().unwrap().contains("on the road out of the county"), "{t}");
+}
+
+/// A town that opens, shuts again and opens once more: the report says how it is now, and since when.
+#[test]
+fn a_town_is_as_it_was_last() {
+    let d = Dir::new("doors");
+    let sets = ["run.seed=6", "run.outbreak=false", "recovery.place_days=1", "recovery.place_days_alone=1"];
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &sets);
+    to(&mut h, 2);
+    keep(&mut h);
+    h.stop(false);
+    wait(&h, Host::ended);
+    let mut store = Store::open(&d.0.join("run")).unwrap();
+    let mut r = store.restore_latest().unwrap().run;
+    // (nothing has happened here, but the alert has been given)
+    r.snap.sim.alert_tick = r.sim().tick;
+    // the town most people live in, and two of them
+    let t = r.sim().world.towns.iter().max_by_key(|t| t.pop).unwrap().clone();
+    let area = Area { x: t.x, y: t.y, r: 1500.0 };
+    let two: Vec<usize> = {
+        let s = r.sim();
+        let h = &s.H;
+        let near = |b: i32| {
+            b >= 0
+                && (f64::from(s.world.b.x.data[b as usize]) - t.x).hypot(f64::from(s.world.b.y.data[b as usize]) - t.y)
+                    < 300.0
+        };
+        let fit = |p: &usize| h.alive.data[*p] && !h.infected.data[*p] && near(h.b.data[*p]) && near(h.home.data[*p]);
+        (0..h.n as usize).filter(fit).take(2).collect()
+    };
+    let mut on = |r: &mut sim_core::tick::Run, kind: &str| {
+        for _ in 0..4 * 288 {
+            let of = r.run_ticks(1, "day").unwrap().into_iter().flat_map(|x| x.events);
+            let of: Vec<Value> = of.map(|e| serde_json::from_str(e.as_ref()).unwrap()).collect();
+            if of.iter().any(|e| e["k"] == kind && e["place"] == t.name.as_str()) {
+                r.run_ticks(1, "day").unwrap();
+                let tick = r.sim().tick;
+                store.checkpoint(r, None).unwrap();
+                return tick;
+            }
+        }
+        panic!("no {kind}");
+    };
+    let mut at = vec![(on(&mut r, "place_opens"), "Open again since ")];
+    let hurt = |r: &mut sim_core::tick::Run, is: bool| {
+        let s = &mut r.snap.sim;
+        for &p in &two {
+            s.H.infected.data[p] = is;
+            (s.H.bitten_tick.data[p], s.H.turn_tick.data[p]) = if is { (s.tick as i32, 1_000_000) } else { (-1, -1) };
+        }
+    };
+    hurt(&mut r, true);
+    at.push((on(&mut r, "place_set_back"), "Shut again since "));
+    hurt(&mut r, false);
+    at.push((on(&mut r, "place_opens"), "Open again since "));
+    drop(store);
+    let all = past(&d, "run", at.last().unwrap().0);
+    let mut said = vec![];
+    for &(tick, says) in &at {
+        let v = all.at(tick);
+        let r = story::report(v, "Little Tallis", &[Town { name: t.name.clone(), area }], &[], false).unwrap();
+        let word = r["towns"][0]["word"].as_str().unwrap().to_string();
+        let day = clock(v.facts(), tick - 2);
+        assert_eq!(word, format!("{says}{}", day.split(',').next().unwrap()), "at {tick}");
+        said.push(word);
+    }
+    assert!(said[0] != said[2], "{said:?}");
 }
 
 /// A county that everybody has left or died in.

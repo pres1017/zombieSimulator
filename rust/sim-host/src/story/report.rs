@@ -469,17 +469,20 @@ pub fn report(v: View, county: &str, towns: &[Town], followed: &[i64], closed: b
         let away = of.iter().filter(|&&p| gone(&fr, p as i64) && !dead(&fr, p as i64)).count();
         let now = v.standings(t.area)?;
         let there = now.last();
-        let opened =
-            v.since(0, |k| k == "place_opens")?.iter().find(|e| e.says["place"] == t.name.as_str()).map(|e| e.t);
+        // (the last word on it: it may have opened, shut again and opened once more)
+        let doors = v.since(0, |k| k == "place_opens" || k == "place_set_back")?;
+        let doors = doors.iter().rfind(|e| e.says["place"] == t.name.as_str());
+        let since = |e: &Event| clock(f, e.t).split(',').next().unwrap_or("").to_string();
         let word = match there.map_or((0, 0), |s| (s.present, s.undead)) {
             (0, 0) => "Empty".to_string(),
             (0, _) => "Left to the undead".to_string(),
             (n, z) if z > 10 * n => "Overrun, but for a few".to_string(),
-            _ if opened.is_some() => {
-                format!("Open again since {}", clock(f, opened.unwrap_or(0)).split(',').next().unwrap_or(""))
-            }
-            (_, 0) => "Quiet".to_string(),
-            _ => "Still fought over".to_string(),
+            (_, z) => match doors {
+                Some(e) if e.kind == "place_opens" => format!("Open again since {}", since(e)),
+                Some(e) => format!("Shut again since {}", since(e)),
+                None if z == 0 => "Quiet".to_string(),
+                None => "Still fought over".to_string(),
+            },
         };
         places.push(json!({"name": t.name, "people": of.len(), "dead": died, "gone": away,
                            "living": of.len() - died - away, "undead": there.map_or(0, |s| s.undead), "word": word}));
@@ -505,6 +508,8 @@ pub fn report(v: View, county: &str, towns: &[Town], followed: &[i64], closed: b
         if tell && !st.alive && s.from.contains_key(&q) {
             let back = s.back(q);
             x["chain"] = back.iter().map(|&p| json!({"id": p, "name": f.person(p)})).collect();
+            // (or only as far back as the record goes)
+            x["first"] = json!(back.last().is_some_and(|p| s.from[p].0 == From::First));
             x["reached"] = json!(s.after.get(&q).copied().unwrap_or(0));
         }
         people.push(x);

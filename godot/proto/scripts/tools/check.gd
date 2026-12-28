@@ -1240,6 +1240,11 @@ func _ends() -> void:
 	hud.back()
 	await frames(2)
 	hold("and then the report is there again", r.visible and not back.visible and not town.empty and town.held > 19.0)
+	var has := func(chain: Array, first: bool) -> String:
+		return ReportPage._infection({"chain": chain.map(func(n: String) -> Dictionary: return {"name": n}), "first": first, "reached": 11})
+	hold("a first case is called one", "One of the first cases" in has.call(["A"], true) and "from B, one of the first" in has.call(["A", "B"], true) and "It began with C" in has.call(["A", "B", "C"], true))
+	var unknown: Array = [["A"], ["A", "B"], ["A", "B", "C"]].map(func(c: Array) -> String: return has.call(c, false))
+	hold("and nobody else is", unknown.all(func(t: String) -> bool: return "first" not in t and "began" not in t) and "not in the record" in unknown[0], unknown)
 	hud.back()
 	await frames(2)
 	hold("and one can go on, from where one was", not r.visible and main.rig.position.distance_to(from[0]) < 1.0 and is_equal_approx(main.rig.ppm(), from[1]) and town.held == from[2] and hud._pill.visible, [main.rig.position, main.rig.ppm(), town.held])

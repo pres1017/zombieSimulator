@@ -241,14 +241,15 @@ func _people() -> void:
 static func _infection(p: Dictionary) -> String:
 	var back: Array = p.get("chain", [])
 	var on := _n(p.get("reached", 0))
+	var first: bool = p.get("first", false) # (or how it reached the last of them is not in the record)
 	match back.size():
 		0:
 			return ""
 		1:
-			return ". One of the first cases" + ("" if on == "0" else ": it went on to %s more" % on)
+			return (". One of the first cases" if first else ". How it reached them is not in the record") + ("" if on == "0" else ": it went on to %s more" % on)
 		2:
-			return ". They had it from %s, one of the first" % back[1].name + ("" if on == "0" else ", and it went on to %s more" % on)
-	return ". They had it from %s. It began with %s and went through %d others" % [back[1].name, back[-1].name, back.size() - 2] + ("" if on == "0" else ". From them it went on to %s more" % on)
+			return ". They had it from %s%s" % [back[1].name, ", one of the first" if first else ""] + ("" if on == "0" else ", and it went on to %s more" % on)
+	return ". They had it from %s. %s %s and went through %d others" % [back[1].name, "It began with" if first else "The record traces it to", back[-1].name, back.size() - 2] + ("" if on == "0" else ". From them it went on to %s more" % on)
 
 
 func _headlines() -> void:
