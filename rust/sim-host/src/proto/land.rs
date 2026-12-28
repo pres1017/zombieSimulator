@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use super::chunk::WIDTH;
+use super::lanes::Lanes;
 use super::mesh::dice;
 use crate::map::{class, Class, House, Map};
 
@@ -60,6 +61,10 @@ pub struct Land {
     pub cuts: Vec<[P; 4]>,
     /// Where the towns' water towers stand.
     pub towers: Vec<(f32, f32)>,
+    /// How everything comes to a road. Empty unless refined.
+    pub lanes: Lanes,
+    /// Whose look each building has: a shed that of the house it belongs to, everybody else their own.
+    pub looks: Vec<u32>,
     /// Buildings around, by the square of 64 m, from the southwest.
     dense: Vec<u8>,
     dense_nx: usize,
@@ -176,7 +181,7 @@ pub fn noise(x: f32, y: f32, size: f32, salt: u32) -> f32 {
     (g(0, 0) * (1.0 - u) + g(1, 0) * u) * (1.0 - v) + (g(0, 1) * (1.0 - u) + g(1, 1) * u) * v
 }
 
-fn on_segment(p: (f32, f32), r: &[f32; 4]) -> (f32, f32) {
+pub(super) fn on_segment(p: (f32, f32), r: &[f32; 4]) -> (f32, f32) {
     let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
     let t = ((p.0 - r[0]) * dx + (p.1 - r[1]) * dy) / (dx * dx + dy * dy).max(1e-6);
     let t = t.clamp(0.0, 1.0);
@@ -222,6 +227,8 @@ impl Land {
             refined,
             cuts: vec![],
             towers: vec![],
+            lanes: Lanes::default(),
+            looks: (0..map.houses.len() as u32).collect(),
             dense,
             dense_nx,
             roads,
@@ -261,7 +268,33 @@ impl Land {
             }
         }
         l.towers = map.towns.iter().filter(|t| t.rank > 0).filter_map(|t| l.tower(map, t.x, t.y)).collect();
+        if refined {
+            l.looks = (0..map.houses.len() as u32).map(|k| l.looks_like(map, k)).collect();
+            l.join_up(map);
+        }
         l
+    }
+
+    /// The house a small shed belongs to: the nearest larger one, if that is close by.
+    fn looks_like(&self, map: &Map, k: u32) -> u32 {
+        let l = &self.lots[k as usize];
+        let area = |l: &Lot| l.w * l.d;
+        if map.houses[k as usize].kind != 23 || area(l) > 90.0 {
+            return k;
+        }
+        let apart = |o: &Lot| {
+            let off = |l: &Lot, p: P| {
+                let (u, v) = l.inward(p.0, p.1);
+                (u.abs() - l.w / 2.0).max(0.0).hypot((v.abs() - l.d / 2.0).max(0.0))
+            };
+            let ends = l.corners(0.0).map(|c| off(o, c)).into_iter().chain(o.corners(0.0).map(|c| off(l, c)));
+            ends.fold(f32::MAX, f32::min)
+        };
+        let homes = self.stands_by(l.x, l.y, 30.0).into_iter().filter(|&j| {
+            matches!(map.houses[j as usize].kind, 0 | 2 | 3) && area(&self.lots[j as usize]) > area(l) * 1.2
+        });
+        let near = homes.map(|j| (apart(&self.lots[j as usize]), j)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        near.filter(|n| n.0 < 14.0).map_or(k, |n| n.1)
     }
 
     /// On the map each building is a rectangle about its outline, and some of these lie across each

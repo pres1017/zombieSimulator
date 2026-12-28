@@ -133,17 +133,28 @@ var _could := 0.0
 var _fought := INF
 
 
-static func read_way() -> void:
+## What the player chose for the app as a whole, whatever is played.
+static func settings() -> Dictionary:
 	var was: Variant = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS)) if FileAccess.file_exists(SETTINGS) else null
-	var kept := str(was.get("camera", "")) if was is Dictionary else ""
+	return was if was is Dictionary else {}
+
+
+static func keep_setting(name_: String, value: Variant) -> void:
+	var all := settings()
+	all[name_] = value
+	var f := FileAccess.open(SETTINGS, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(all))
+
+
+static func read_way() -> void:
+	var kept := str(settings().get("camera", ""))
 	way = kept if WAYS.has(kept) else "fresh"
 
 
 static func choose_way(to: String) -> void:
 	way = to
-	var f := FileAccess.open(SETTINGS, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify({"camera": way}))
+	keep_setting("camera", way)
 
 
 ## So many times as long as usual it stays with somebody.

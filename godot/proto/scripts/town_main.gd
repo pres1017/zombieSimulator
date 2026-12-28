@@ -43,6 +43,10 @@ func _ready() -> void:
 	super()
 	director.main = self
 	Director.read_way()
+	var lit: Variant = Director.settings().get("highlight", [])
+	Town.made_out = lit if lit is Array else []
+	if arg("light") != "": # (for films and pictures: undead+special+living)
+		Town.made_out = Array(arg("light").split("+"))
 	Director.way = arg("way", Director.way) # (for films and checks)
 	add_child(director)
 	answered.connect(director.take)

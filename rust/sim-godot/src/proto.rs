@@ -315,6 +315,23 @@ impl SimHost {
         [d.people, d.undead, d.bodies, d.cars, d.lights, d.left_out].iter().map(|&n| n as i32).collect()
     }
 
+    /// Whom the player wants to make out: the undead, the special ones among them, the living.
+    #[func]
+    fn stage_make_out(&mut self, undead: bool, special: bool, living: bool) {
+        if let Some(s) = &mut self.stage {
+            s.live.made_out = [undead, special, living];
+        }
+    }
+
+    /// The light about them, in the view of the last `stage_draw`. How many have it.
+    #[func]
+    fn stage_glows(&mut self, mut glows: Gd<MultiMesh>) -> i32 {
+        let Some(s) = &mut self.stage else { return 0 };
+        let n = s.live.glows.len() / FLOATS;
+        fill(&mut glows, &mut s.live.glows, FLOATS);
+        n as i32
+    }
+
     /// Everything that lies or stands about (`models::thing`), by number.
     #[func]
     fn stage_things(&self) -> Array<Gd<ArrayMesh>> {

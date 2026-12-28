@@ -144,6 +144,7 @@ pub fn build(
     lot: &Lot,
     floors: i8,
     id: u32,
+    like: Option<(u32, i8)>,
     origin: (f32, f32),
     detail: bool,
     canopy: Option<(f32, f32)>,
@@ -156,13 +157,31 @@ pub fn build(
         0 | 2 | 3 => s.house(tall, floors, h.kind),
         1 | 20 | 21 => s.flats(tall, floors, h.kind),
         11 => s.church(tall),
-        13 | 14 => s.shed(tall, true),
-        23 => s.shed(tall, false),
+        13 | 14 => s.shed(tall, true, None),
+        23 => s.shed(tall, false, like),
         22 => s.bunker(),
         24 => s.dock(),
         _ => s.shop(tall, floors, h.kind),
     }
     s.dark
+}
+
+/// What a house's walls and roof are of.
+fn coat(id: u32, kind: i8) -> (Look, Look) {
+    let dice = |salt: u32| dice(id, salt);
+    let old = kind == 3;
+    let skin = match () {
+        _ if old => plain(sf::BOARDS, shade(WOOD, 0.9 + 0.4 * dice(2))),
+        _ if dice(1) < 0.26 && kind == 0 => plain(sf::BRICK, hex(pick(&BRICKS, id, 2))),
+        _ => plain(sf::SIDING, hex(pick(&SIDING, id, 2))),
+    };
+    let tin = old || kind == 2 && dice(4) < 0.5 || dice(4) < 0.10;
+    let roof = if tin {
+        plain(sf::SEAMED, hex(pick(&METAL, id, 5)))
+    } else {
+        plain(sf::SHINGLE, hex(pick(&ROOFS, id, 5)))
+    };
+    (skin, roof)
 }
 
 impl Site<'_> {
@@ -334,20 +353,9 @@ impl Site<'_> {
     }
 
     fn house(&mut self, h: f32, floors: i8, kind: i8) {
-        let brick = self.dice(1) < 0.26 && kind == 0;
         let old = kind == 3;
-        let skin = match () {
-            _ if old => plain(sf::BOARDS, shade(WOOD, 0.9 + 0.4 * self.dice(2))),
-            _ if brick => plain(sf::BRICK, hex(pick(&BRICKS, self.id, 2))),
-            _ => plain(sf::SIDING, hex(pick(&SIDING, self.id, 2))),
-        };
+        let (skin, roof) = coat(self.id, kind);
         let win = if self.dice(3) < 0.4 { op::SHUTTERS } else { op::SASH };
-        let tin = old || kind == 2 && self.dice(4) < 0.5 || self.dice(4) < 0.10;
-        let roof = if tin {
-            plain(sf::SEAMED, hex(pick(&METAL, self.id, 5)))
-        } else {
-            plain(sf::SHINGLE, hex(pick(&ROOFS, self.id, 5)))
-        };
         let short = self.w.min(self.d);
         let rise = short * (0.24 + 0.10 * self.dice(6));
         let hip = self.dice(7) < 0.28 && !old;
@@ -764,8 +772,8 @@ impl Site<'_> {
         );
     }
 
-    /// Sheds, barns, and with `works` factories and depots.
-    fn shed(&mut self, h: f32, works: bool) {
+    /// Sheds, barns, and with `works` factories and depots. One that belongs to a house is `like` it.
+    fn shed(&mut self, h: f32, works: bool, like: Option<(u32, i8)>) {
         let barn = !works && self.w * self.d > 90.0;
         let skin = match () {
             _ if barn && self.dice(1) < 0.45 => plain(sf::BOARDS, hex(0x8e4638)),
@@ -777,6 +785,7 @@ impl Site<'_> {
         let win = if works { op::HIGH } else { 0.0 };
         let short = self.w.min(self.d);
         let (slope, roof) = (if barn { 0.36 } else { 0.2 }, plain(sf::SEAMED, hex(pick(&METAL, self.id, 5))));
+        let (skin, roof) = like.map_or((skin, roof), |(id, kind)| coat(id, kind));
         if let Some(cut) = self.cut {
             self.pitched_parts(&cut, h, 1.0, skin, [0.0, win, win, win], 5.0, slope, roof, false, None);
         } else {
