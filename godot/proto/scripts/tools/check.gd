@@ -3,10 +3,10 @@ extends "res://scripts/tools/check.gd"
 ## res://proto/town.tscn -- --check. What differs is where things are to be touched.
 
 
-## --check=stories, --check=watch, --check=keep, --check=hand (turning and lights): only what is told of people, the camera that finds its
+## --check=stories, --check=watch, --check=keep, --check=hand (turning and lights), --check=stride: only what is told of people, the camera that finds its
 ## own way, or what one keeps an eye on.
 func run() -> void:
-	if Main.arg("check") not in ["stories", "watch", "keep", "ends", "hand"]:
+	if Main.arg("check") not in ["stories", "watch", "keep", "ends", "hand", "stride"]:
 		await super()
 		return
 	await frames(3)
@@ -24,6 +24,9 @@ func run() -> void:
 			await _watched()
 		"keep":
 			await _keeping()
+		"stride": # (as late as in the whole of it, when many are about)
+			await play_to(200)
+			await _mid_stride()
 		"hand":
 			get_window().size = Vector2i(1280, 720)
 			await frames(3)
@@ -1333,12 +1336,18 @@ func _mid_stride() -> void:
 				who = id
 				break
 		if who >= 0:
-			break
+			main.show_one(0, who)
+			await frames(5)
+			# (nor in the moment that it takes to go to them)
+			var here := main.sim.stage_place(0, who)
+			await get_tree().create_timer(0.15).timeout
+			var p := main.sim.stage_place(0, who)
+			if p.w == -1.0 and Vector2(p.x - here.x, p.z - here.z).length() > 0.05:
+				break
+			who = -1
 	hold("somebody walks at 12 times life", who >= 0, [who, main.sim.tick()])
 	if who < 0:
 		return
-	main.show_one(0, who)
-	await frames(5)
 	main.set_playing(false)
 	await frames(20)
 	await until(func() -> bool: return m.world.settled(), 10.0)
