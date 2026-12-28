@@ -57,6 +57,8 @@ const SAFE := 15.0
 ## A story of the last day may still come in late (somebody hears of it, or it takes a while to be one).
 const BACK := 36
 
+## From this weight on it is a turn in the story of theirs, and is read to the end before it goes on to anybody.
+const TURN := 5
 ## What makes it go to somebody else, and how much; what is not here is only told of those one sees.
 const WEIGHT := {"death": 9, "loss": 4, "bitten": 8, "undead": 7, "rescue": 6, "fell": 5, "reunited": 7, "met": 6, "parted": 6, "news": 6, "gone": 6,
 		"bite": 5, "turn": 3, "refuge": 5, "run": 5, "fight": 6, "leave": 4, "move": 4, "evacuate": 4, "door": 4, "aware": 3, "hide": 3, "group": 3}
@@ -268,7 +270,9 @@ func _heard(a: Dictionary) -> void:
 			continue
 		if b.kind == "learns":
 			continue # (what somebody has come to understand is in their story, and nothing to look at)
-		b.weight = int(WEIGHT.get(b.kind, 1)) + (2 if b.big else 0)
+		# (what those go through whom they have only fallen in with is no turn in this story)
+		var theirs: bool = b.kind != "turn" or b.all.any(func(p: float) -> bool: return int(p) == lead or not _row(int(p)).get("mate", true))
+		b.weight = int(WEIGHT.get(b.kind, 1)) + (2 if b.big and theirs else 0)
 		if way == "calm" and b.weight < SMALL:
 			continue
 		b.age = 0.0
@@ -397,6 +401,8 @@ func _decide(delta: float) -> void:
 	var fights := main.sim.stage_fights(who)
 	_fought = 0.0 if fights else _fought + delta
 	var stays := _fought < PARTS and _same < HOLDS
+	# (nor before all of a turn has been told: who went, and who stayed)
+	stays = stays or _lines.any(func(l: Dictionary) -> bool: return l.weight >= TURN and _fits(l) and l.has("beat"))
 	if _over:
 		if _next_line() < 0 and _reads <= 0.0:
 			_find()
@@ -501,9 +507,35 @@ func _tell(b: Dictionary, over: int) -> void:
 			why += ("" if why == "" else ". ") + w
 	# (what comes to be known late has its hour)
 	var late: String = b.hour + ". " if main.seen_tick() - int(b.tick) > 3 else ""
-	_lines.append({"head": plain(b.head), "why": late + plain(why), "know": plain(b.know), "weight": b.weight, "beat": b, "who": over})
+	var l := {"head": plain(b.head), "why": late + plain(why), "know": plain(b.know), "weight": b.weight, "beat": b, "who": over}
+	if not _joins(l):
+		_lines.append(l)
 	_lines.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return x.weight > y.weight)
-	_lines.resize(mini(_lines.size(), 3))
+	# (there is time for three; but of a moment that cost blood nothing is left out)
+	while _lines.size() > 3 and _lines[-1].weight < 8:
+		_lines.pop_back()
+
+
+## One after the other got loose by the same hand, in the same moment, is one thing to read: both of them stand in it.
+func _joins(l: Dictionary) -> bool:
+	if l.beat.kind != "rescue":
+		return false
+	for o: Dictionary in _lines:
+		var b: Dictionary = o.get("beat", {})
+		if b.get("kind", "") != "rescue" or b.tick != l.beat.tick or absi(o.get("last", b.get("nth", 0)) - l.beat.get("nth", 0)) != 1:
+			continue
+		if not b.all.any(func(p: float) -> bool: return p in l.beat.all):
+			continue
+		var first: Dictionary = o if b.nth < l.beat.nth else l
+		var then: Dictionary = l if first == o else o
+		o.merge({"head": first.head, "why": _joined(first.why, then.head, then.why), "beat": first.beat, "last": maxi(o.get("last", b.nth), l.beat.nth),
+				"weight": maxi(o.weight, l.weight)}, true)
+		return true
+	return false
+
+
+static func _joined(a: String, b: String, c: String) -> String:
+	return ". ".join([a, b, c].filter(func(s: String) -> bool: return s != "").map(func(s: String) -> String: return s.trim_suffix(".")))
 
 
 ## `<7|Ada>` is Ada.

@@ -219,7 +219,10 @@ func _together(d: Director) -> void:
 		var p := main.sim.stage_place(0, id)
 		if is_finite(p.x) and p.w == -1.0:
 			out.append([id, Vector2(p.x, p.z)])
-	# (one with somebody else some way off, and one a good way farther)
+	# (one with somebody else some way off, and one for whom there is no room, whichever way they stand)
+	var room := mid_of() * 2.0 * Director.ROOM
+	var fits := func(v: Vector2) -> float:
+		return minf(room.x / absf(v.dot(rig.right())), room.y / absf(v.dot(rig.away() * sin(rig.pitch()))))
 	var one := -1
 	var near := -1
 	var far := -1
@@ -229,7 +232,7 @@ func _together(d: Director) -> void:
 			if l > 9.0 and l < 14.0:
 				one = a[0]
 				near = b[0]
-			elif l > 45.0 and l < 58.0 and one == a[0]:
+			elif l > 45.0 and one == a[0] and fits.call(b[1] - a[1]) < Director.WIDE * 0.9:
 				far = b[0]
 		if near >= 0 and far >= 0 and one == a[0]:
 			break
@@ -323,6 +326,36 @@ func _captions(d: Director) -> void:
 	for n in 14:
 		d._read(1.0)
 	hold("whom somebody saved, and then that they died of it", read.filter(func(h: String) -> bool: return h != "") == ["One saves somebody", "One dies"], read)
+	# left by one, with somebody who stays: both are told before it goes to anybody else
+	d._say_nothing()
+	read.clear()
+	d._tell(beat.merged({"kind": "turn", "head": "One stays", "weight": 5, "nth": 2, "big": true}, true), one)
+	d._tell(beat.merged({"kind": "turn", "head": "One is left", "weight": 5, "nth": 1, "big": true}, true), one)
+	d._hold = 0.0
+	d._since = 60.0
+	d._fought = Director.PARTS
+	d._read(1.0)
+	d._hold = 0.0
+	d._pending = [beat.merged({"kind": "turn", "who": far, "all": [float(far)], "weight": 5, "nth": 3, "age": 0.0}, true)]
+	d._decide(0.1)
+	hold("who stays is told before it goes to anybody else", d.who == one and d._then.is_null() and d._pending.size() == 1, [d.who, read])
+	# bitten, two of them got loose by one of theirs, and that one dies of it: all of it, however it comes in
+	var of_one := [["bitten", "Su is bitten", 10], ["rescue", "Al gets one off Su", 8], ["rescue", "Al gets one off Jen", 8], ["death", "Al dies", 11]]
+	for order: Array in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]]:
+		d._pending = []
+		d._say_nothing()
+		read.clear()
+		var all: Array = []
+		var whole := func(head: String, why: String, _know: String) -> void: all.append(head if why == "" else head + " / " + why)
+		d.said.connect(whole)
+		d._lines.append({"head": "Al, 17", "why": "", "know": "", "weight": 10, "who": one})
+		for k: int in order:
+			d._tell(beat.merged({"kind": of_one[k][0], "head": of_one[k][1], "weight": of_one[k][2], "nth": k + 1, "big": true}, true), one)
+		for n in 40:
+			d._read(1.0)
+		d.said.disconnect(whole)
+		var told := all.filter(func(h: String) -> bool: return h not in ["", "Al, 17"])
+		hold("four things of one moment, each told, as they came", told == ["Su is bitten", "Al gets one off Su / Al gets one off Jen", "Al dies"], told)
 	d._pending = []
 	d._say_nothing()
 	d._take(one, true)
