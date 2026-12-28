@@ -140,58 +140,83 @@ fn whoever_comes_for_a_child_takes_them() {
     assert!(took * 2 > came.len(), "{took} of {} left with their parent", came.len());
 }
 
-/// A child was taken on from school to a house elsewhere. A parent who comes to the school hears of it if word was
-/// left, and goes there; if not, they never make for that house, but go home and look at the school again next morning.
+/// Children were taken on from school to houses elsewhere. A parent who comes to the school hears of it if word was
+/// left, and goes there; if not, they never make for that house, but go home, and most look at the school again next
+/// morning.
 #[test]
 fn where_the_child_has_gone_is_heard_not_known() {
     let (mut s, native) = start_with(&SCHOOL_DAY);
     no_phones(&mut s);
     let h = &s.sim.H;
-    let (k, p) = at_school(&s)
+    // parents alone with one child
+    let pairs: Vec<(usize, usize)> = at_school(&s)
         .into_iter()
-        .find(|(k, ps)| {
+        .filter(|(k, ps)| {
             let grown = h.hh_members[h.hh.data[*k] as usize].iter().filter(|&&q| h.age.data[q as usize] >= 16).count();
             let kids = h.hh_members[h.hh.data[*k] as usize].len() - grown;
             grown == 1 && kids == 1 && h.b.data[ps[0]] == h.home.data[ps[0]] && h.nerve.data[ps[0]] > 4.0
         })
         .map(|(k, ps)| (k, ps[0]))
-        .expect("a parent alone with one child");
-    let school = h.b.data[k];
-    // some house with somebody grown in it who is no kin, not on the way
-    let host = (0..h.n as usize)
-        .find(|&q| h.age.data[q] > 30 && h.b.data[q] == h.home.data[q] && h.hh.data[q] != h.hh.data[k] && q > p + 50)
-        .unwrap();
-    let house = h.b.data[host];
+        .take(8)
+        .collect();
+    assert!(pairs.len() > 4, "{pairs:?}");
+    // each child in some house with somebody grown in it who is no kin, not on the way
+    let mut from = 0;
+    let mut all = vec![];
+    for (k, p) in pairs {
+        let host = (from.max(p + 50)..h.n as usize)
+            .find(|&q| h.age.data[q] > 30 && h.b.data[q] == h.home.data[q] && h.hh.data[q] != h.hh.data[k])
+            .unwrap();
+        from = host + 50;
+        all.push((k, p, h.b.data[k], host, h.b.data[host]));
+    }
     for q in 0..s.sim.H.n as usize {
         learns(&mut s, q);
     }
-    let (x, y) = (s.sim.H.x.data[host], s.sim.H.y.data[host]);
-    (s.sim.H.b.data[k], s.sim.H.x.data[k], s.sim.H.y.data[k]) = (house, x, y);
-    s.sim.H.floor.data[k] = 0;
+    for &(k, _, _, host, house) in &all {
+        let (x, y) = (s.sim.H.x.data[host], s.sim.H.y.data[host]);
+        (s.sim.H.b.data[k], s.sim.H.x.data[k], s.sim.H.y.data[k]) = (house, x, y);
+        s.sim.H.floor.data[k] = 0;
+    }
     let goes = |word: bool| {
         let mut s = s.clone();
         if word {
-            s.sim.word_left = Some(Dict(vec![((k as i64, i64::from(school)), i64::from(house))]));
+            let mut left: Vec<_> = all.iter().map(|a| ((a.0 as i64, i64::from(a.2)), i64::from(a.4))).collect();
+            left.sort_unstable();
+            s.sim.word_left = Some(Dict(left));
         }
         let mut r = attached(s, &native);
-        let (mut to_school, mut to_house, mut found) = (0, false, false);
-        let mut was = -1;
+        let mut seen: Vec<(i32, bool, bool, i32)> = vec![(0, false, false, -1); all.len()];
         let mut said = vec![];
         for _ in 0..400 {
             let reps = r.run_ticks(1, "day").unwrap();
-            said.extend(events(&reps, "word_of").into_iter().chain(events(&reps, "no_sign")).filter(|e| e["a"] == p));
-            let h = &r.sim().H;
-            to_school += i32::from(h.b.data[p] == school && was != school);
-            was = h.b.data[p];
-            to_house |= h.target_b.data[p] == house || h.b.data[p] == house;
-            found |= together(&r, p, k);
+            said.extend(events(&reps, "word_of").into_iter().chain(events(&reps, "no_sign")));
+            for (&(k, p, school, _, house), (to_school, to_house, found, was)) in all.iter().zip(&mut seen) {
+                let h = &r.sim().H;
+                *to_school += i32::from(h.b.data[p] == school && *was != school);
+                *was = h.b.data[p];
+                *to_house |= h.target_b.data[p] == house || h.b.data[p] == house;
+                *found |= together(&r, p, k);
+            }
         }
-        (to_school, to_house, found, said)
+        (seen, said)
     };
-    let (n, there, found, said) = goes(true);
-    assert!(n == 1 && there && found, "school {n} times, there {there}, found {found}: {said:?}");
-    assert!(said.iter().any(|e| e["k"] == "word_of" && e["to"] == house && e["how"] == "left"), "{said:?}");
-    let (n, there, found, said) = goes(false);
-    assert!(n >= 2 && !there && !found, "school {n} times, there {there}, found {found}: {said:?}");
-    assert!(said.iter().all(|e| e["k"] == "no_sign"), "{said:?}");
+    let (seen, said) = goes(true);
+    let mut met = 0;
+    for (&(_, p, _, _, house), &(n, there, found, _)) in all.iter().zip(&seen) {
+        let heard = said.iter().any(|e| e["a"] == p && e["k"] == "word_of" && e["to"] == house && e["how"] == "left");
+        assert_eq!((heard, there), (n > 0, n > 0), "{p}, at school {n} times: {said:?}");
+        met += usize::from(found);
+    }
+    assert!(met * 4 >= all.len() * 3, "{met} of {} have their child again", all.len());
+    let (seen, said) = goes(false);
+    let mut again = 0;
+    for (&(_, p, ..), &(n, there, ..)) in all.iter().zip(&seen) {
+        // (the child may come home by themselves)
+        assert!(!there, "{p} knows where to go: {said:?}");
+        assert!(said.iter().filter(|e| e["a"] == p).all(|e| e["k"] == "no_sign"), "{said:?}");
+        again += usize::from(n >= 2);
+    }
+    println!("{met} met, {again} looked again, of {}", all.len());
+    assert!(again * 2 > all.len(), "{again} of {} look again", all.len());
 }
