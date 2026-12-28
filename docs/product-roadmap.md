@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 27 December 2026 · Current focus · Phase 4, narrative and observation · Next review · [4B, watching](phase-4b.md), after [4A, people and families](phase-4a.md). [Phase 3](phase-3-retrospective.md) is closed.
+Updated 27 December 2026 · Current focus · Phase 4, narrative and observation · In review · [4C, beginnings and endings](https://github.com/pres1017/zombieSimulator/pull/46) · Next · [4D, narrative coherence and observation](#4d--narrative-coherence-and-observation). [Phase 3](phase-3-retrospective.md) is closed.
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
@@ -18,6 +18,7 @@ Use [the milestone workflow](../AGENTS.md) for iterative PRs, review handoffs an
 | **3F.5 · Combat visualization** | Can I tell who fired, who swung and how the encounter ended with the cards hidden? | Show a brief encounter and a sustained fight at slow and accelerated speeds. Compare the footage with the Rust events. |
 | **3G · Behavioral realism and physical interactions** | Does the encounter still make sense when watched closely? | Trace a pursuit through a bottleneck and a household evacuation. Compare the event sequence, visible motion, cost and resumed result. |
 | **4 · Narrative and observation** | Can I explain what happened to this family and their town? | Start a preset or custom run, then observe with totals and settings hidden. Ask who separated, why, what remains unknown and whether the town is recovering. |
+| **4D · Narrative coherence and observation** | Can I follow a separation and its consequences without opening engine logs? | Compare footage, the household timeline and the event record. Explain who knew what, how they learned it and which choices were visible. |
 | **5 · Audiovisual atmosphere** | Can I sense a change before reading a report? | Compare the same street during ordinary life, danger and partial recovery, by day and night, with sound on and off. |
 | **6 · Customization and replayability** | Do choices create different pressures while leaving room for surprises? | Replay a preset across seeds, then change one setting on a shared seed. Ask what the player expected and what actually happened. |
 | **7 · Scaling and platforms** | What county and session length can each device sustain? | Report sustained speed, heat, battery, memory and save reliability by device and population. |
@@ -73,7 +74,7 @@ At review, replay one incident at normal speed, accelerated and across a save. E
 
 ### Phase 4 · Narrative and observation
 
-Three parts, approved by Preston on 27 December 2026: 4A, people and families ([built](phase-4a.md)); 4B, watching (cinematic camera, bookmarks, alerts, going back to events); 4C, beginnings and endings (setup, an ordinary morning, outbreak origins, aftermath and report).
+[4A](phase-4a.md) covers people and families. [4B](phase-4b.md) covers watching, bookmarks, alerts and historical navigation. 4C covers setup, an ordinary morning, outbreak origins, aftermath and the closing report. Finish 4C before the separate 4D playtest follow-up.
 
 Connect individual histories, relationships, motivations, injuries, infection, last known locations and reunions into a household timeline. Revisit the Dawsons from 3E. Show the moment people parted and the evidence for their choices. Link household events to service failures, evacuations, collapse and recovery in a community history. Give players a cinematic observer with manual control, bookmarks for people and places, configurable alerts, timelines, comparisons and summaries. Keep live accounts free of future knowledge.
 
@@ -85,9 +86,31 @@ Connect individual histories, relationships, motivations, injuries, infection, l
 
 At review, start twice with the same preset and check that seeds differ. Replay a saved configuration and seed on the same engine version, then change one rule and verify it in the event record.
 
+#### 4C · Knowledge and reporting
+
+Keep the current setup and ending work focused. Count initial cases once, distinguish intentions from completed journeys and show only events supported by the record at the displayed time. Check that correcting invalid setup values restores Start. Preserve the mystery of Surprise Me until the agreed reveal.
+
+Separate regret after leaving someone behind from guilt or grief triggered by learning their fate. An unseen death alone cannot tell a survivor what happened. Test a survivor who never hears the news and one who learns later, including a save between separation and discovery.
+
+#### 4D · Narrative coherence and observation
+
+Close Phase 4 with one bounded pass over the playtest findings, with up to three Astra reviews including cumulative verification. Advance when ready. Keep the existing pace choices and historical view of today's town.
+
+- **Shared histories.** Show a shared event once per combined timeline. Use the destination known at departure and record later changes separately. Match movement descriptions to actual journeys. Show how separated people exchanged news when the evidence exists. Leave an unknown channel unspecified.
+- **Children and danger.** Trace who chose to move, who followed and who was able to help. Preserve believable independent flight and sibling care. Investigate apparent child leadership of capable adults and apparent indifference to nearby threats against perception and group records before changing behavior.
+- **Camera.** Frame both sides of a rescue or attack when possible. Widen as a family splits, hold through the decisive action and its immediate aftermath, and move on from unchanged danger. Check indoor transitions and accelerated playback. Keep observer choices independent of simulation outcomes.
+
+Use the [4B playtest revision](https://github.com/pres1017/zombieSimulator/commit/4044412) as a reference. Revisit Kristine, Leslie and Grady (East Navarro, Severe, seed 7), the Burns evacuation (Little Tallis, Severe, seed 1) and Daniel Powers’ failed return and reanimation. If the engine changes the stories, use comparable incidents and document the new seeds. Preserve the freedom to abandon someone, wait for them or survive by chance.
+
+Bring short timestamped clips with revision and speed, matching event traces and timeline examples. Verify watched versus unwatched outcomes and uninterrupted versus resumed runs. Finish with a Phase 4 retrospective on common defects and easy wins. Flag significant gameplay, pacing or design choices for Preston.
+
 ### Phase 5 · Audiovisual atmosphere
 
-Add environmental animation, spatial sound and neighborhood changes driven by local events. Offer an ordinary day before infection so players can learn familiar routines. Let quiet returns, missing neighbors and continuing damage coexist. Include reduced gore and readable visual equivalents for important sounds.
+Add environmental animation, spatial sound and neighborhood changes driven by local events. Build on 4C’s ordinary day so players can recognize changes in familiar routines. Let quiet returns, missing neighbors and continuing damage coexist. Include reduced gore and readable visual equivalents for important sounds.
+
+**Before release**, make indoor night encounters legible on a phone. Reproduce the empty selection diamond in ordinary gameplay before treating the offline close-up result as a gameplay defect. Make identity, location, immediate danger and recent changes easy to scan on character cards. Distinguish the observer’s knowledge from the character’s.
+
+Prioritize visible reactions to threats, hesitation, limping, injuries and distinct struggles, bites and rescues. Smooth abrupt transitions and show protective movement where the simulation supports it. Vary furnishings as time allows. Track smaller [visual issues](https://github.com/pres1017/zombieSimulator/issues/45) separately.
 
 ### Phase 6 · Customization and replayability
 
@@ -104,9 +127,17 @@ Compare one shared seed under two response policies with identical infection set
 
 Profile longer simulations and larger counties. Adapt rendering detail to device capacity while preserving simulation outcomes. Test memory, battery, thermals, interruptions and large saves. Keep reliable foreground pause and resume as the baseline. Evaluate background play and catch-up separately. Assess desktop controls, larger workloads and Steam feasibility using the same Rust engine.
 
+Investigate Godot cleanup warnings across repeated sessions. Address leaks or instability affecting normal play before release. Track capture-only warnings separately.
+
 ### Phase 8 · Alpha and release
 
 Run external playtests, audit narratives across severity settings and tune balance. Check onboarding, accessibility, crash recovery and stability across Android devices. Use those findings to decide Android release readiness and whether to proceed with desktop and Steam.
+
+Ask a new player to follow a household through separation and describe what happened, what each survivor knows and what remains uncertain without consulting logs. Repeat on a phone in daylight and darkness.
+
+### Post-release ideas
+
+Revisit full historical scene reconstruction, instant replay of the last significant event, advanced child psychology, deeper emotional models, extensive interior decoration, bespoke animations for every interaction and elaborate cinematic choreography. Keep existing county playback, native deterministic replay and save/resume in scope.
 
 ### Current engineering decisions
 
