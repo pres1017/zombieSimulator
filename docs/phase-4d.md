@@ -87,7 +87,7 @@ The picture above has the Clarks (seed 3) in its rescue, as they were in the fir
 
 ## Watching changes nothing
 
-Little Tallis, Severe, seed 26, behind closed doors, to tick 1121 on day 4, three ways: in one go; put away at ticks 168, 516 and 1116 and gone on with each time; filmed by the app with the camera on the Kents from tick 168, and then gone on with. **The state is the same to the last byte**, and so is the log.
+Little Tallis, Severe, seed 26, behind closed doors, to tick 1121 on day 4, three ways: in one go; put away at ticks 168, 516 and 1116 and gone on with each time; put away at tick 168, opened in the app and filmed for a minute with the camera on the Kents, and then gone on with. **The state is the same to the last byte**, and so is the log.
 
 ## How it is tested
 
