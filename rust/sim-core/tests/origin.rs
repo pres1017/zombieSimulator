@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use common::{attached, resumed, root, state};
 
 use serde_json::Value;
+use sim_core::init::rules::Rules;
 use sim_core::state::Snapshot;
 use sim_core::tick::origin::{of, ORIGINS, SURPRISE};
 use sim_core::tick::Run;
@@ -123,4 +124,31 @@ fn saved_before_it_begins_it_begins_the_same() {
         rest.run_ticks(120, "day").unwrap();
         assert!(state(&mut whole) == state(&mut rest), "{origin}");
     }
+}
+
+/// Numbers of the player's own: the same choices and seed are the same run to the byte, another seed is
+/// another run, and one that was put away in between goes on by the same numbers.
+#[test]
+fn what_was_chosen_stays_chosen() {
+    let mut own = Rules::of("severe", "small").unwrap();
+    (own.bite, own.durability, own.origin, own.morning) = (0.5, 1.5, "closed_doors".into(), false);
+    let begin = |seed: i64| {
+        let sets = own.sets("small", vec![format!("run.seed={seed}")]).unwrap();
+        start("small", &sets.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let (snap, native) = begin(4);
+    let mut whole = attached(snap, &native);
+    whole.run_ticks(160, "day").unwrap();
+    let (snap, native) = begin(4);
+    let mut first = attached(snap, &native);
+    first.run_ticks(70, "day").unwrap();
+    let mut rest = resumed(&mut first, &native);
+    let bite = |r: &Run| r.cfg.f("infection.bite_infect_prob").unwrap();
+    assert_eq!((bite(&whole), bite(&rest)), (0.5, 0.5));
+    rest.run_ticks(90, "day").unwrap();
+    assert!(state(&mut whole) == state(&mut rest));
+    let (snap, native) = begin(5);
+    let mut other = attached(snap, &native);
+    other.run_ticks(160, "day").unwrap();
+    assert!(state(&mut whole) != state(&mut other));
 }

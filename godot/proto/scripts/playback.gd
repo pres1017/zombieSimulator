@@ -171,17 +171,21 @@ func _frame() -> void:
 			all += h * h
 			mid += at_ * h * h
 			far += at_ * at_ * h * h
+	rig.overview()
+	var room := Vector2(ground.size.x, ground.size.y - size.y - 24.0)
 	if all == 0.0:
-		rig.overview()
 		return
 	mid /= all
 	far = far / all - mid * mid
 	var wide := maxf(sqrt(maxf(far.x, far.y)) * 5.0, _across / 4.0)
 	if wide > _across * 0.75:
-		rig.overview()
-		return
+		wide = _across / 0.95
+		mid = Vector2.ONE * _across / 2.0
 	mid *= float(told.cell)
-	rig.go(Vector2(mid.x, -mid.y), minf(ground.size.x, ground.size.y - size.y) / (wide * told.cell))
+	var ppm: float = minf(room.x, room.y) / (wide * told.cell)
+	rig.lean = Vector2.ZERO
+	# (in the middle of what the bar leaves free)
+	rig.go(Vector2(mid.x, -mid.y) + rig.ground(Vector2(0, (ground.size.y - room.y) / 2.0), maxf(ppm, rig.widest() * 0.8)), ppm)
 
 
 func _clean() -> void:
