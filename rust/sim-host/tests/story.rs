@@ -42,7 +42,7 @@ fn past(name: &str) -> (Dir, History, History) {
 /// What a line says, and of which kind it is.
 fn with_kind(e: Event) -> Value {
     let mut says = e.says;
-    says["k"] = json!(e.kind);
+    (says["k"], says["t"]) = (json!(e.kind), json!(e.t));
     says
 }
 
@@ -178,6 +178,8 @@ fn stories_say_only_what_the_record_has() {
     lines_are_whole(&v, &who);
     a_line_is_told_once(&v, &who, &log);
     a_rescue_is_in_the_story_of_both(&v, &log);
+    one_moment_has_one_order(&v, &log);
+    fright_is_no_waiting(&v, &log);
     ways_of_an_infection(&v, &log);
     crowds(&v);
     everybody_around(&v, &who);
@@ -200,10 +202,16 @@ fn people_in(says: &Value) -> Vec<i64> {
 }
 
 fn a_bite_nobody_knows_of(v: &View) {
-    let fr = v.frame().unwrap().unwrap();
     let secret = |s: u8| s & state::INFECTED != 0 && s & (state::KNOWS_BITTEN | state::DEAD | state::GONE) == 0;
-    let of: Vec<i64> = (0..fr.people.len() as i64).filter(|&p| secret(fr.people[p as usize].s)).collect();
-    assert!(!of.is_empty(), "nobody has a bite they don't know of");
+    // (as of the last hour in which somebody has one)
+    let then = (0..HALF).step_by(3).find_map(|back| {
+        let v = v.then(v.tick() - back);
+        let fr = v.frame().unwrap().unwrap();
+        let of: Vec<i64> = (0..fr.people.len() as i64).filter(|&p| secret(fr.people[p as usize].s)).collect();
+        (!of.is_empty()).then_some((v, of))
+    });
+    let (v, of) = then.expect("nobody has a bite they don't know of");
+    let v = &v;
     for p in of {
         let s = story::story(*v, p, false).unwrap();
         assert!(!s["state"].as_str().unwrap().contains("itten") && s["ill"] == false, "{s}");
@@ -652,6 +660,111 @@ fn a_line_is_told_once(v: &View, who: &[i64], log: &HashMap<u64, Value>) {
         }
     }
     assert!(shared > 20 && alike > 20, "{shared} {alike}");
+}
+
+/// Someone who has not the nerve to run from what is right there is told of as frightened; someone who could have run
+/// and waits is not, nor is anybody because of what is on another floor, and that is said to be there.
+fn fright_is_no_waiting(v: &View, log: &HashMap<u64, Value>) {
+    let mut lines: Vec<(&u64, &Value)> = log.iter().filter(|x| x.1["k"] == "decide" && x.1["w"].is_array()).collect();
+    lines.sort_unstable_by_key(|x| x.0);
+    let of = |e: &Value, k: usize| e["w"][k].as_i64().unwrap();
+    let flees = |e: &Value| e["cut"].as_array().is_some_and(|c| c.contains(&"flee".into()));
+    let stays = |e: &Value| e["pick"] == "stay";
+    let told = |n: u64, e: &Value| -> Option<Beat> {
+        let all = story::beats(*v, e["a"].as_i64().unwrap(), false).unwrap();
+        all.into_iter().find(|b| b.kind == "freeze" && b.rests.contains(&Rest::Line(n)))
+    };
+    let fear = |e: &Value| e["fear"].as_f64().unwrap();
+    let frightened: Vec<_> =
+        lines.iter().filter(|(_, e)| stays(e) && flees(e) && of(e, 0) > 0 && fear(e) > 6.0).collect();
+    let waiting: Vec<_> = lines.iter().filter(|(_, e)| stays(e) && !flees(e) && of(e, 0) > 0).collect();
+    let above: Vec<_> = lines.iter().filter(|(_, e)| stays(e) && of(e, 0) == 0 && of(e, 4) > 0).collect();
+    assert!(
+        frightened.len() > 20 && waiting.len() > 5 && !above.is_empty(),
+        "{} {} {}",
+        frightened.len(),
+        waiting.len(),
+        above.len()
+    );
+    for (n, e) in frightened.iter().take(25) {
+        let b = told(**n, e).unwrap_or_else(|| panic!("nothing of {e}"));
+        assert!(
+            ["too frightened to move", "freezes with fear"].iter().any(|x| b.head.ends_with(x))
+                && b.why[0].ends_with("right there"),
+            "{b:?}"
+        );
+    }
+    for (n, e) in waiting.iter().take(25).chain(above.iter().take(25)) {
+        assert_eq!(told(**n, e), None, "{e}");
+    }
+    let mut said = 0;
+    for (n, e) in lines.iter().filter(|(_, e)| of(e, 0) == 0 && of(e, 4) > 0 && !stays(e)).take(200) {
+        let all = story::beats(*v, e["a"].as_i64().unwrap(), false).unwrap();
+        for b in all.iter().filter(|b| b.times == 1 && b.rests == [Rest::Line(**n)]) {
+            assert!(!b.why.iter().any(|w| w.contains("right there")), "{b:?} {e}");
+            said += usize::from(b.why.iter().any(|w| w.ends_with("on another floor")));
+        }
+    }
+    assert!(said > 3, "said of {said}");
+}
+
+/// Of bites, rescues and deaths in one tick the log says which came first, and the page of the family and what a
+/// camera hears say it in that order, and leave out none. (An eldest got his mother and his sister loose and died of
+/// it: one of the two was told before she was bitten, and the other not at all.)
+fn one_moment_has_one_order(v: &View, log: &HashMap<u64, Value>) {
+    let f = v.facts();
+    let mut moments: HashMap<(i64, i32), Vec<u64>> = HashMap::new();
+    for (n, e) in log {
+        let (Some(a), b) = (e["a"].as_i64(), e["b"].as_i64()) else { continue };
+        let of = f.hh[a as usize];
+        if e["k"] == "pulled_off" && b.is_some_and(|b| f.hh[b as usize] == of)
+            || e["k"] == "bitten"
+            || e["k"] == "death"
+        {
+            moments.entry((e["t"].as_i64().unwrap(), of)).or_default().push(*n);
+        }
+    }
+    let kind = |n: &u64| log[n]["k"].as_str().unwrap();
+    // (with a rescue, and something else that befell them)
+    let mut mixed: Vec<((i64, i32), Vec<u64>)> =
+        moments.into_iter().filter(|x| x.1.len() > 1 && x.1.iter().any(|n| kind(n) == "pulled_off")).collect();
+    mixed.sort();
+    let (mut all, mut whole) = (0, 0);
+    for ((t, of), lines) in &mut mixed {
+        lines.sort_unstable();
+        // (and what the log says first came first: nobody is got loose who is dead, nor by the dead)
+        for (k, n) in lines.iter().enumerate().filter(|(_, n)| kind(n) == "death") {
+            let of = |m: &u64, key: &str| log[m][key] == log[n]["a"];
+            let after = |m: &&u64| kind(m) == "pulled_off" && (of(m, "a") || of(m, "b"));
+            assert_eq!(lines[k..].iter().find(after), None, "at {t}: {}", log[n]);
+        }
+        let home = &f.members[*of as usize];
+        // (those the lines are about, as far as a bite is known of)
+        let at = |rests: &[u64]| lines.iter().copied().filter(|n| rests.contains(n)).min();
+        let page = story::lines(*v, &Of::Family(home[0]), false).unwrap();
+        let page = page["rows"].as_array().unwrap().iter().filter(|r| r["tick"] == *t);
+        let page: Vec<u64> =
+            page.filter_map(|r| at(&serde_json::from_value::<Vec<u64>>(r["lines"].clone()).unwrap())).collect();
+        let heard = story::watch(*v, home[0], *t, false).unwrap();
+        let heard = heard["beats"].as_array().unwrap().iter().filter(|b| b["tick"] == *t);
+        let line = |b: &Value| b["key"].as_str().unwrap().rsplit_once(" of ").and_then(|x| x.1.parse::<u64>().ok());
+        let heard: Vec<u64> = heard.filter_map(line).filter(|n| lines.contains(n)).collect();
+        for (what, told) in [("page", &page), ("camera", &heard)] {
+            assert!(told.is_sorted(), "{what} at {t}: {told:?} of {lines:?}");
+            for n in lines.iter().filter(|n| kind(n) == "pulled_off" && home.len() <= 6) {
+                let text = |n: &u64| (log[n]["a"].clone(), log[n]["b"].clone(), log[n]["how"].clone());
+                let twin = |m: &&u64| kind(m) == "pulled_off" && text(m) == text(n);
+                // (the same one gets the same one loose again: that is one line, of when it was first so)
+                let before =
+                    |m: &Value| m["k"] == "pulled_off" && m["t"].as_i64().is_some_and(|x| x < *t && *t - x < 72);
+                let again = log.values().any(|m| before(m) && m["a"] == log[n]["a"] && m["b"] == log[n]["b"]);
+                assert!(again || told.iter().any(|m| m == n || twin(&m)), "{what} at {t}: nothing of {}", log[n]);
+            }
+        }
+        all += 1;
+        whole += usize::from(lines.len() >= 4);
+    }
+    assert!(all >= 8 && whole >= 1, "{all} such moments, {whole} of four things or more");
 }
 
 /// Whoever got one of the undead off somebody: each time is in the story of both, once, by name if they are of one

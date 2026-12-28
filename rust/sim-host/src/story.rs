@@ -244,10 +244,11 @@ fn to_do(pick: &str) -> Option<&'static str> {
     })
 }
 
-/// Lines that are told in some other way (that their own went on without them: with the parting), or that
-/// say nothing to anyone but whoever tunes the engine.
-const TOLD: [&str; 34] = [
-    "kin_went_on",
+/// What the engine calls a bunker.
+const BUNKER: i8 = 22;
+
+/// Lines that are told in some other way, or that say nothing to anyone but whoever tunes the engine.
+const TOLD: [&str; 33] = [
     "pulled_off",
     "bitten",
     "bite_clean",
@@ -430,6 +431,12 @@ impl<'a> Teller<'a> {
         Some(Place::Outside(e.says["x"].as_f64()?, e.says["y"].as_f64()?))
     }
 
+    /// Whether whoever chose this was in a bunker.
+    fn below(&self, e: &Event) -> bool {
+        let at = deed(e, "a").and_then(|a| self.v.then(e.t).standing(a).ok().flatten()).map(|s| s.place);
+        matches!(at, Some(Place::Building(b)) if self.f.b_type.get(b as usize) == Some(&BUNKER))
+    }
+
     fn where_(&self, e: &Event) -> String {
         self.at(e).map_or(String::new(), |p| self.place(p))
     }
@@ -509,7 +516,9 @@ impl<'a> Teller<'a> {
             let is = |x: f64| if x as i64 == 1 { "is" } else { "are" };
             Some(match () {
                 _ if close > 0.0 => format!("{} {} right there", n(close), is(close)),
-                _ if inside > 0.0 => format!("{} {} in the building", n(inside), is(inside)),
+                // (none of them on the same floor, or they were right there; in a bunker nobody can tell)
+                _ if inside > 0.0 && self.below(e) => format!("{} {} in the building", n(inside), is(inside)),
+                _ if inside > 0.0 => format!("{} {} on another floor", n(inside), is(inside)),
                 _ if pressure > 0.0 => format!("{} {} at the walls", n(pressure), is(pressure)),
                 _ if near > 0.0 => format!("{} {} within a few hundred meters", n(near), is(near)),
                 _ if far > 0.0 => format!("{} {} within a kilometer", n(far), is(far)),
@@ -985,6 +994,25 @@ impl<'a> Teller<'a> {
             knew |= self.v.aware_since(m)?.is_some_and(|a| a <= t);
         }
         Ok(knew)
+    }
+
+    /// Who has lost whom: "Nicholas and James each get separated from Janet and Thomas".
+    fn apart_now(&self, parts: &[Vec<i64>]) -> String {
+        let mut parts: Vec<&Vec<i64>> = parts.iter().collect();
+        parts.sort_by_key(|p| p.len());
+        let (most, few) = parts.split_last().expect("two or more");
+        let few: Vec<i64> =
+            few.iter().filter(|p| p.len() == 1 || parts.len() == 2).flat_map(|p| p.iter().copied()).collect();
+        match () {
+            // (some of them in twos and threes)
+            _ if few.len() < parts.len() - 1 => {
+                format!("{} get separated", listed(&parts.iter().map(|p| self.names(p)).collect::<Vec<_>>()))
+            }
+            _ if most.len() == 1 => format!("{} get separated", self.names(&[&few[..], &most[..]].concat())),
+            _ if parts.len() > 2 => format!("{} each get separated from {}", self.names(&few), self.names(most)),
+            _ if few.len() == 1 => format!("{} gets separated from {}", self.names(&few), self.names(most)),
+            _ => format!("{} get separated from {}", self.names(&few), self.names(most)),
+        }
     }
 
     /// "John and Anna go to work, William to school": who of them went where in tick `t`.
@@ -1681,17 +1709,38 @@ impl<'a> Teller<'a> {
         if let Some(t) = since {
             all.extend(self.warned(&own, t)?);
         }
-        all.sort_by_key(|b| (b.t, rank(b.kind)));
+        in_order(&mut all, |b| (b.t, b.kind, noted(&b.rests)));
         let mut all = gathered(self.f, all);
         if let Some(t) = since {
             self.stays_in(t, &mut all)?;
-            all.sort_by_key(|b| (b.t, rank(b.kind)));
+            in_order(&mut all, |b| (b.t, b.kind, noted(&b.rests)));
         }
         Ok(all)
     }
 }
 
-/// In one tick: what came first.
+/// Of two things of one kind in one tick the one the log has first came first. (Its own line is the first of
+/// those it rests on: a death has the bite of the day before too. What rests on none comes after what does.)
+fn noted(rests: &[Rest]) -> u64 {
+    rests.iter().find_map(|r| if let Rest::Line(n) = r { Some(*n) } else { None }).unwrap_or(u64::MAX)
+}
+
+/// As it went, by when, what and what it rests on. A bite or a rescue that the log has after a death of the same
+/// tick comes after it, and is not put before it for being what mostly comes first.
+fn in_order<T>(all: &mut [T], of: impl Fn(&T) -> (i64, &'static str, u64)) {
+    let mut died: HashMap<i64, u64> = HashMap::new();
+    for (t, _, n) in all.iter().map(&of).filter(|x| matches!(x.1, "death" | "loss")) {
+        let first = died.entry(t).or_insert(n);
+        *first = n.min(*first);
+    }
+    all.sort_by_key(|x| {
+        let (t, kind, n) = of(x);
+        let late = matches!(kind, "bitten" | "rescue") && died.get(&t).is_some_and(|&d| n > d);
+        (t, rank(if late { "death" } else { kind }), n)
+    });
+}
+
+/// In one tick: what came first. (Bites and rescues are as mixed as the fight was: `noted` tells them apart.)
 fn rank(kind: &str) -> u8 {
     match kind {
         "before" => 0,
@@ -2189,11 +2238,13 @@ pub fn watch(v: View, p: i64, from: i64, dev: bool) -> Result<Value> {
               "state": plain(&state(&t)?), "family": family_name(t.f, t.f.hh[p as usize])}))
 }
 
-/// Whether they stayed for want of the nerve to run, with the undead right there.
+/// Whether they stayed for want of the nerve to run, with the undead right there: to run was the better thing to do
+/// (`cut` has only what was, and what they had not the nerve for). Whoever could have run and did not waits because
+/// they chose to; and one of the undead on another floor is no reason not to move.
 fn scared(e: &Event) -> bool {
-    let near = |k: usize| e.says["w"][k].as_f64().is_some_and(|x| x > 0.0);
+    let near = e.says["w"][0].as_f64().is_some_and(|x| x > 0.0);
     let cut = e.says["cut"].as_array().is_some_and(|c| c.iter().any(|x| x == "flee"));
-    pick(e) == "stay" && cut && e.says["fear"].as_f64().is_some_and(|x| x > 6.0) && (near(0) || near(4))
+    pick(e) == "stay" && cut && near && e.says["fear"].as_f64().is_some_and(|x| x > 6.0)
 }
 
 /// Whether they were killed, and did not die of what they had been given before.
@@ -2476,7 +2527,8 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
     } else if family {
         left(&t, &who, &mut rows)?;
     }
-    rows.sort_by_key(|r| (r.t, rank(r.kind), r.who.clone()));
+    rows.sort_by_key(|r| r.who.clone());
+    in_order(&mut rows, |r| (r.t, r.kind, noted(&r.rests)));
     let up_at = |x: i64| -> Vec<i64> {
         who.iter().copied().filter(|&m| v.undead_of(m).ok().flatten().is_some_and(|u| u.1 <= x)).collect()
     };
@@ -2608,7 +2660,8 @@ fn left(t: &Teller, who: &[i64], rows: &mut Vec<Row>) -> Result<()> {
     let mut all: BTreeMap<u64, Event> = BTreeMap::new();
     for &m in who {
         let own = t.v.about(What::Person, m, 0)?;
-        all.extend(own.into_iter().filter(|e| matches!(&*e.kind, "left_behind" | "kin_stayed")).map(|e| (e.n, e)));
+        let kinds = ["left_behind", "kin_stayed", "kin_went_on"];
+        all.extend(own.into_iter().filter(|e| kinds.contains(&&*e.kind)).map(|e| (e.n, e)));
     }
     let here = |e: &Event, k: &str| deed(e, k).filter(|x| who.contains(x));
     for e in all.values().filter(|e| e.kind == "left_behind") {
@@ -2617,21 +2670,22 @@ fn left(t: &Teller, who: &[i64], rows: &mut Vec<Row>) -> Result<()> {
             let also = e.says["also"].as_array().into_iter().flatten().filter_map(Value::as_i64);
             deed(e, "b").into_iter().chain(also).collect()
         };
+        // (what those of the children's own chose, who walked with them: some stay, and some go on)
         let own = |k: &&Event| {
             let (of, whom) = (left(k), left(e));
-            k.kind == "kin_stayed"
+            k.kind != "left_behind"
                 && k.t == e.t
                 && deed(k, "leader") == Some(a)
                 && of.into_iter().any(|x| whom.contains(&x))
         };
-        let stays = all.values().find(own);
-        let note = stays.and_then(|k| t.line(k)).unwrap_or_default();
-        let lines: Vec<Rest> = std::iter::once(e.n).chain(stays.map(|k| k.n)).map(Rest::Line).collect();
+        let chose: Vec<&Event> = all.values().filter(own).collect();
+        let note = chose.iter().filter_map(|k| t.line(k)).collect::<Vec<_>>().join(". ");
+        let lines: Vec<Rest> = std::iter::once(e.n).chain(chose.iter().map(|k| k.n)).map(Rest::Line).collect();
         if let Some(r) = rows.iter_mut().find(|r| r.rests.contains(&Rest::Line(e.n))) {
             r.note = if note.is_empty() { std::mem::take(&mut r.note) } else { note };
             r.rests.extend(lines.into_iter().skip(1));
-        } else if here(e, "a").is_some() && here(e, "b").is_some() || stays.is_some() {
-            let first = here(e, "a").or(stays.and_then(|k| here(k, "a"))).unwrap_or(who[0]);
+        } else if here(e, "a").is_some() && here(e, "b").is_some() || !chose.is_empty() {
+            let first = here(e, "a").or(chose.iter().find_map(|k| here(k, "a"))).unwrap_or(who[0]);
             let kind = "parted";
             // (one of another family was named first: what is told here is theirs)
             let (says, note) = match here(e, "a").or(here(e, "b")) {
@@ -2795,12 +2849,14 @@ fn ways(t: &Teller, sides: &[(i64, Vec<Vec<i64>>)], family: bool, rows: &mut Vec
                     }
                     let place = v.then(at + 1).standing(first[0])?.map(|s| upper(t.place(s.place)));
                     let few = parts.iter().min_by_key(|p| p.len()).expect("two or more");
-                    let others: Vec<i64> = all.iter().copied().filter(|m| !few.contains(m)).collect();
-                    let gets = if few.len() == 1 { "gets" } else { "get" };
+                    // (who went on without a child, and so was apart from the others, has that line: `left`)
+                    let went = |e: &Event| e.kind == "kin_went_on" && e.t == at && deed(e, "a") == Some(few[0]);
+                    if parts.len() == 2 && v.about(What::Person, few[0], at)?.iter().any(went) {
+                        continue;
+                    }
                     let (head, rests) = match behind.and_then(|e| Some((t.line(&e)?, e.n))) {
                         Some((says, n)) => (says, vec![Rest::Line(n)]),
-                        None if all.len() == 2 => (format!("{} get separated", t.names(&all)), vec![]),
-                        None => (format!("{} {gets} separated from {}", t.names(few), t.names(&others)), vec![]),
+                        None => (t.apart_now(&parts), vec![]),
                     };
                     (head, place.unwrap_or_default(), rests)
                 }

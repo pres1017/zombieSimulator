@@ -315,8 +315,12 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
             match (e.kind.as_str(), s.all("people").is_empty()) {
                 ("kin_stayed", true) => format!("{own} stays behind with {kids}."),
                 ("kin_stayed", false) => format!("{own} stay behind with {kids}."),
-                (_, true) => format!("{own} goes on without {kids}."),
-                (_, false) => format!("{own} go on without {kids}."),
+                // (that it was fear is said where it was so for all of them)
+                (_, one) => {
+                    let scared = s.all("afraid").len() > s.all("people").len();
+                    let does = if one { "goes" } else { "go" };
+                    format!("{own} {does} on without {kids}{}.", if scared { ", too afraid to stay" } else { "" })
+                }
             }
         }
         "pulled_off" => {
