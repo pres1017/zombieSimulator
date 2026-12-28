@@ -12,6 +12,7 @@
 //! which advances the clock exactly where `Sim.step` does and records which stages the tick ran:
 //! a partial tick is never reported as a complete one ([`Run::partial`]).
 
+mod apart;
 mod arms;
 pub mod blows;
 pub mod cfg;

@@ -1238,6 +1238,8 @@ fn arrive(r: &mut Run, g: &mut Generator, ix: &mut Ix, v: usize, e: i64, t: &mut
             }
             walk::move_in(r, w, g, p, b, 0)?;
             t.commuted_in += 1;
+            super::apart::gather(r, w, p)?;
+            super::apart::missed(r, w, p)?;
             continue;
         }
         walk::arrive(r, w, g, p, b, &mut t.on_arrival)?;

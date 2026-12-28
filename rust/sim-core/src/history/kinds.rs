@@ -40,7 +40,9 @@ pub fn role(kind: &str, key: &str) -> Option<Option<What>> {
         ("day" | "refuge_toll", "dead") | ("broadcast", "heard" | "told") | ("day", "aware") => return Some(None),
         ("special" | "special_down" | "howl" | "brute_breach", "was") => return Some(Some(Person)),
         ("vote" | "route_incident" | "enclave" | "rule", "was") => return Some(None),
-        ("drive" | "errand" | "errand_end" | "boat" | "breakdown" | "escort", "to") => return Some(Some(Building)),
+        ("drive" | "errand" | "errand_end" | "boat" | "breakdown" | "escort" | "word_of", "to") => {
+            return Some(Some(Building))
+        }
         ("routine_cannot_travel" | "routine_no_ride" | "routine_unreachable", "to" | "from") => {
             return Some(Some(Building))
         }
@@ -159,7 +161,7 @@ const COUNTY: [&str; 46] = [
     "water_out",
 ];
 
-const LIFE: [&str; 90] = [
+const LIFE: [&str; 93] = [
     "amputation",
     "back_to_school",
     "back_to_work",
@@ -206,6 +208,7 @@ const LIFE: [&str; 90] = [
     "locked_away",
     "mistaken",
     "new_leader",
+    "no_sign",
     "no_way",
     "offroad",
     "out_of_fuel",
@@ -231,6 +234,7 @@ const LIFE: [&str; 90] = [
     "sniped",
     "special_down",
     "split",
+    "stays_waiting",
     "stole_food",
     "stranded",
     "succession",
@@ -250,6 +254,7 @@ const LIFE: [&str; 90] = [
     "warned_off",
     "went_to_turned",
     "with_partner",
+    "word_of",
 ];
 
 /// How far a kind of line reaches: what to show of a county, of a life, and only on asking.
@@ -272,7 +277,7 @@ pub fn knows(kind: &str, key: &str) -> bool {
     match kind {
         // one person's own thoughts and secrets
         "decide" | "trust" | "guilt" | "conceal" | "shrugs_off" | "realises_bite" | "understands" | "near_miss"
-        | "bond" | "learn" | "owe" => key == "a",
+        | "bond" | "learn" | "owe" | "word_of" | "no_sign" => key == "a",
         "grief" | "aware" | "learn_rule" => key != "b" || kind == "learn_rule",
         "stole_food" => key == "a",
         "mistaken" | "shot_stranger" | "sniped" => matches!(key, "a" | "b"),

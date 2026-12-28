@@ -721,7 +721,8 @@ def inventory_preamble(path=INVENTORY) -> str:
 # while still that alias (export_state.ALIAS_UNTIL_RECOUNT). check_previous (run by
 # gen_rust_state.py) proves each hash is this inventory changed back. Any other hash is refused, and
 # files are always written with the current hash.
-_FRIGHT_ADDED = ("sim.fright",)
+_APART_ADDED = ("sim.word_left", "sim.whereabouts", "sim.rejoined")
+_FRIGHT_ADDED = ("sim.fright",) + _APART_ADDED
 _MIND_ADDED = ("sim.z_off", "sim.z_seen", "sim.z_hunt") + _FRIGHT_ADDED
 _MET_ADDED = ("sim.met", "sim.met_tick", "sim.recovery.front") + _MIND_ADDED
 _D1R_ADDED = ("sim.recovery.places", "sim.recovery.life", "sim.recovery.ease", "sim.recovery.setbacks",
@@ -768,6 +769,8 @@ PREVIOUS_HASHES: dict[str, dict] = {
     "a416ebf6a1a10438e53a9313544f82d003bac7581cb34e4189ed9ea00a80ba80": {"added": _MIND_ADDED, "aliased": {}},
     # 3G to 4C (PRs #42-#46), before who is held by fear (native only)
     "defbc17613a8845f5a3f137bc92182f92b0241687c766a83584832f25737d6ba": {"added": _FRIGHT_ADDED, "aliased": {}},
+    # 4D (PR #47), before the word that is left of children and where they are looked for (native only)
+    "40a9449dea04c5d2f4e38e53bcfeb127907529b01fbd2e31d7718b7be0d18325": {"added": _APART_ADDED, "aliased": {}},
 }
 
 
