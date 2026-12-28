@@ -95,6 +95,10 @@ pub struct Ground<'a> {
     pub front: P,
 }
 
+/// How much later than reckoned a shot can come that nobody has looked at yet, as a share of the tick (of 134 in an
+/// outbreak, 131 came within 0.01 and the last 0.037 later).
+const UNSEEN: f32 = 0.04;
+
 /// Open ground with nobody else about.
 const OPEN: Ground = Ground {
     free: &|_, _| true,
@@ -437,7 +441,9 @@ impl Bout {
         })?;
         // (one that has to wait for somebody comes later by that)
         let from = self.waited.map_or(self.span.0, |w| self.span.0.max(w));
-        Some(from + (self.span.1 - from) * far)
+        let share = from + (self.span.1 - from) * far;
+        // (as somebody sees it, there are walls and yards on the way: it can come a little later than without them)
+        Some(if seen.is_some() { share } else { (share + UNSEEN).min(self.span.1.max(share)) })
     }
 
     /// How far it is, s as it takes when nobody is in a hurry; below 0 before it.

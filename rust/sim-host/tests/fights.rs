@@ -1508,23 +1508,23 @@ fn those_indoors_stand_clear_of_each_other_and_of_the_dead() {
 fn marks_of_the_outbreak_do_not_pop_as_one_goes_farther_off() {
     let d = Dir::new("fights-zoom");
     let (mut h, map, land) = county(&d, "run");
-    let snaps = ticks(&mut h, TICKS + 118, TICKS + 120);
+    let snaps = ticks(&mut h, TICKS + 138, TICKS + 140);
     let mut live = Live::new(map.clone(), land.clone());
     live.take(snaps[0].clone());
     live.take(snaps[1].clone());
     let undead = (0..snaps[1].undead.x.len()).filter(|&k| snaps[1].undead.s[k] & state::DEAD == 0);
     let k = undead.clone().find(|&k| snaps[1].undead.at[k] < 0).unwrap();
     let at = (snaps[1].undead.x[k], snaps[1].undead.y[k]);
-    // (how much there is of the dots of each kind; the same ground in view from however far)
+    // (how much there is of the dots of each kind; all of the county in view from however far: nobody walks in)
     let mut last: Option<[f32; 5]> = None;
     let (mut all, mut most) = ([0.0f32; 5], [0.0f32; 5]);
     let mut ppm = 4.0f32;
     for n in 0.. {
         let e = Eye {
-            x0: at.0 - 9e3,
-            y0: at.1 - 9e3,
-            x1: at.0 + 9e3,
-            y1: at.1 + 9e3,
+            x0: at.0 - 6e4,
+            y0: at.1 - 6e4,
+            x1: at.0 + 6e4,
+            y1: at.1 + 6e4,
             ..eye(0.0, 0.0, ppm, n as f32 / FPS)
         };
         live.frame(Eye { lasts: 600.0, ..e });
