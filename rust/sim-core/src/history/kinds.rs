@@ -67,7 +67,7 @@ pub fn role(kind: &str, key: &str) -> Option<Option<What>> {
         | "breaches" | "came" | "car" | "cast_out" | "chasers" | "contained" | "crawling" | "danger" | "day"
         | "days" | "days_left" | "dead" | "down" | "eats_last" | "empty" | "enclaves" | "errand" | "escaped"
         | "escaped_healthy" | "escaped_infected" | "family" | "fear" | "feeder" | "fl" | "food" | "food_days"
-        | "fought" | "found" | "free" | "fuel" | "gate" | "got" | "group" | "groups" | "hens" | "home"
+        | "fought" | "found" | "free" | "froze" | "fuel" | "gate" | "got" | "group" | "groups" | "hens" | "home"
         | "home_gone" | "hours" | "houses" | "infected" | "inside" | "into" | "kills" | "knew" | "late" | "left"
         | "level" | "liters" | "living" | "mean_cond" | "meds" | "ammo" | "water" | "source" | "chronic"
         | "n_inside" | "n_out" | "ne" | "night" | "no" | "no_engines" | "odd" | "offer" | "ok" | "origin"

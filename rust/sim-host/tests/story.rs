@@ -8,6 +8,7 @@ use sim_core::history::record::state;
 use sim_core::history::view::{Event, Place};
 use sim_core::history::{History, View, What};
 use sim_core::save::Store;
+use sim_core::tick::decide::{A_FREEZE, A_STAY};
 use sim_host::story::{self, Beat, Kept, Of, Rest};
 use sim_host::{Host, Phase, Setup};
 
@@ -689,7 +690,9 @@ fn fright_is_no_waiting(v: &View, log: &HashMap<u64, Value>) {
     for (n, e) in frightened.iter().take(25) {
         let b = told(**n, e).unwrap_or_else(|| panic!("nothing of {e}"));
         assert!(
-            ["too frightened to move", "freezes with fear"].iter().any(|x| b.head.ends_with(x))
+            ["too frightened to move", "too frightened to run", "freezes with fear"]
+                .iter()
+                .any(|x| b.head.ends_with(x))
                 && b.why[0].ends_with("right there"),
             "{b:?}"
         );
@@ -706,6 +709,106 @@ fn fright_is_no_waiting(v: &View, log: &HashMap<u64, Value>) {
         }
     }
     assert!(said > 3, "said of {said}");
+}
+
+/// How somebody stands and what their card says they do is what their story says, tick by tick. Held by fear is only
+/// who froze, or would have run and had not the nerve, with one of the undead by them: not whoever waits there because
+/// they chose to, nor whoever has one of the undead only on another floor. And whoever is said to be frozen does not
+/// walk down the street in that very moment: they are too frightened to run. (What was decided is read off what they
+/// had to choose from, and where they are off the picture, and neither off the engine's own word for it.)
+#[test]
+fn fright_looks_as_it_is_told() {
+    const FROZEN: &str = "Frozen with fear";
+    const WALKS: &str = "Too frightened to run";
+    let d = Dir::new("fright");
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=5"]);
+    let (from, till) = (300, 760);
+    // where each is, in what posture, and what the card says of those who stay or freeze
+    struct Seen {
+        x: f32,
+        y: f32,
+        act: i8,
+        card: Option<String>,
+    }
+    let mut seen: HashMap<(i64, i64), Seen> = HashMap::new();
+    to(&mut h, from);
+    for t in from + 1..=till {
+        h.until(t);
+        let s = loop {
+            if let Some(s) = h.snap().filter(|s| s.tick == t) {
+                break s;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        let f = &s.people;
+        for k in (0..f.act.len()).filter(|&k| f.s[k] & (state::DEAD | state::GONE) == 0) {
+            let act = f.act[k];
+            // (of all who stay indoors a few are asked)
+            let ask_of = act == A_FREEZE || act == A_STAY && (f.at[k] < 0 || (k as i64 + t) % 97 == 0);
+            let card = ask_of.then(|| {
+                let said = ask(&mut h, json!({"do": "person", "id": k}));
+                let does = said["lines"].as_array().unwrap().iter().find(|l| l[0] == "Doing");
+                does.map_or(String::new(), |l| l[1].as_str().unwrap().into())
+            });
+            if let Some(card) = &card {
+                assert_eq!(card == FROZEN, act == A_FREEZE, "{k} at {t}: {card}");
+            }
+            seen.insert((k as i64, t), Seen { x: f.x[k], y: f.y[k], act, card });
+        }
+    }
+    let n = h.save(None);
+    wait(&h, |h| h.saves().iter().any(|s| s.0 == n && s.1.is_ok()));
+    h.stop(false);
+    wait(&h, Host::ended);
+    let store = Store::open_read_only(&d.0.join("run")).unwrap();
+    let all: Vec<_> = store.list().unwrap().into_iter().filter_map(|c| c.1.ok()).collect();
+    let past = store.history(all.iter().max_by_key(|c| c.tick).unwrap()).unwrap();
+    let v = past.at(till);
+    let who: Vec<(What, i64)> = (0..v.facts().people() as i64).map(|p| (What::Person, p)).collect();
+    let mut beats: HashMap<i64, Vec<Beat>> = HashMap::new();
+    let (mut held, mut walks, mut waits, mut above) = (0, 0, 0, 0);
+    for e in v.about_any(&who, from + 1).unwrap() {
+        let (p, pick) = (e.says["a"].as_i64().unwrap_or(-1), e.says["pick"].as_str().unwrap_or_default());
+        if e.kind != "decide" || !["stay", "freeze"].contains(&pick) {
+            continue;
+        }
+        // (somebody who sleeps, or whom something else befell in that tick, shows that)
+        let (Some(was), Some(is)) = (seen.get(&(p, e.t)), seen.get(&(p, e.t + 1))) else { continue };
+        if ![A_STAY, A_FREEZE].contains(&is.act) || is.card.as_deref() == Some("Asleep") {
+            continue;
+        }
+        let of = |k: usize| e.says["w"][k].as_f64().unwrap();
+        let flees = e.says["cut"].as_array().is_some_and(|c| c.iter().any(|x| x == "flee"));
+        let fear = e.says["fear"].as_f64().unwrap();
+        if fear == 6.0 {
+            continue; // (rounded: it may be a little more)
+        }
+        let afraid = pick == "freeze" || of(0) > 0.0 && flees && fear > 6.0;
+        let all = beats.entry(p).or_insert_with(|| story::beats(v, p, false).unwrap());
+        let told = all.iter().find(|b| b.kind == "freeze" && b.rests.contains(&Rest::Line(e.n)));
+        assert_eq!(told.is_some(), afraid, "{p} at {}: {}", e.t, e.says);
+        let Some(b) = told else {
+            assert!(is.act == A_STAY && is.card.as_deref() != Some(WALKS), "{p} at {}: {}", e.t, e.says);
+            waits += usize::from(of(0) > 0.0);
+            above += usize::from(of(0) == 0.0 && of(4) > 0.0);
+            continue;
+        };
+        let gone = (is.x - was.x).hypot(is.y - was.y);
+        if b.head.ends_with("too frightened to run") {
+            walks += 1;
+            // (one who came into a house in that tick may not have been asked)
+            let says = is.card.as_deref().unwrap_or(WALKS);
+            assert_eq!((is.act, says), (A_STAY, WALKS), "{p} at {}: {b:?} {}", e.t, e.says);
+        } else {
+            held += 1;
+            assert!(b.head.ends_with("freezes with fear") || b.head.ends_with("too frightened to move"), "{b:?}");
+            // (somebody led on by others in the same tick is not held by it any more)
+            let led = is.card.as_deref() == Some(WALKS);
+            assert!(led || is.act == A_FREEZE && gone < 15.0, "{p} at {}: {gone} m, {b:?} {}", e.t, e.says);
+        }
+    }
+    eprintln!("{held} held, {walks} too frightened to run, {waits} wait, {above} with one on another floor");
+    assert!(held > 20 && walks > 20 && waits > 5 && above > 0, "{held} {walks} {waits} {above}");
 }
 
 /// Of bites, rescues and deaths in one tick the log says which came first, and the page of the family and what a
@@ -765,6 +868,79 @@ fn one_moment_has_one_order(v: &View, log: &HashMap<u64, Value>) {
         whole += usize::from(lines.len() >= 4);
     }
     assert!(all >= 8 && whole >= 1, "{all} such moments, {whole} of four things or more");
+}
+
+/// One such moment, word for word: two of the undead reach the Kents at home, and the mother gets both of her children
+/// loose before she dies of it. What the record has, the page of the family, what is read under the picture and the
+/// stories of all three tell the same, in the same order, and none of it is left out.
+#[test]
+fn the_kents_at_five_past_ten() {
+    const T: i64 = 169;
+    let (hannah, bryan, mary) = (5662, 5663, 5664);
+    let d = Dir::new("kents");
+    let sets = vec!["run.seed=26".into(), "run.origin=closed_doors".into()];
+    let sets = sim_host::severity::with("severe", "small", sets).unwrap();
+    let sets: Vec<&str> = sets.iter().map(String::as_str).collect();
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &sets);
+    to(&mut h, T + 1);
+    let n = h.save(None);
+    wait(&h, |h| h.saves().iter().any(|s| s.0 == n && s.1.is_ok()));
+    // what is told live of that tick, before anything is read back from a file ("<5662|Hannah>" is a name to press)
+    let plain = |v: &Value| -> String {
+        let mut parts = v.as_str().unwrap().split('<');
+        let first = parts.next().unwrap().to_string();
+        first + &parts.map(|x| x.split_once('|').unwrap().1.replacen('>', "", 1)).collect::<String>()
+    };
+    let beats = |said: &Value| -> Vec<String> {
+        let of = said["beats"].as_array().unwrap().iter().filter(|b| b["tick"] == T);
+        of.map(|b| plain(&b["head"])).collect()
+    };
+    let watched = beats(&ask(&mut h, json!({"do": "watch", "id": hannah, "from": T})));
+    let stories = [hannah, bryan, mary].map(|p| beats(&ask(&mut h, json!({"do": "story", "id": p}))));
+    let page = ask(&mut h, json!({"do": "lines", "of": "family", "id": hannah}));
+    let page = page["rows"].as_array().unwrap().iter().filter(|r| r["tick"] == T);
+    let page: Vec<String> = page.map(|r| plain(&r["head"])).collect();
+    h.stop(false);
+    wait(&h, Host::ended);
+    let store = Store::open_read_only(&d.0.join("run")).unwrap();
+    let ck = store.list().unwrap().into_iter().filter_map(|c| c.1.ok()).max_by_key(|c| c.tick).unwrap();
+    let past = store.history(&ck).unwrap();
+    let all = past.at(T + 1).about_any(&[hannah, bryan, mary].map(|p| (What::Person, p)), T).unwrap();
+    let record: Vec<(&str, Option<i64>, Option<i64>)> = all
+        .iter()
+        .filter(|e| ["pulled_off", "bitten", "death"].contains(&e.kind.as_str()))
+        .map(|e| (e.kind.as_str(), e.says["a"].as_i64(), e.says["b"].as_i64()))
+        .collect();
+    let (a, b, c) = (Some(hannah), Some(bryan), Some(mary));
+    assert_eq!(record, [("pulled_off", a, b), ("bitten", c, None), ("pulled_off", a, c), ("death", a, None)]);
+    let told = [
+        "Hannah pulls one of the undead off Bryan",
+        "Mary is bitten by what had been Donna Combs",
+        "Hannah pulls one of the undead off Mary",
+        "Hannah dies at a house in Ashford",
+    ];
+    assert_eq!(page, told);
+    let others = |h: &String| !h.contains(" reach ") && !h.contains(" knows now ");
+    assert_eq!(watched.into_iter().filter(others).collect::<Vec<_>>(), told);
+    let own = stories.map(|s| s.into_iter().filter(others).collect::<Vec<_>>());
+    assert_eq!(
+        own[0],
+        [
+            "She pulls one of the undead off Bryan",
+            "She pulls one of the undead off Mary",
+            "She dies at a house in Ashford"
+        ]
+    );
+    assert_eq!(own[1], ["Hannah pulls one of the undead off him", "Hannah, his mother, dies at a house in Ashford"]);
+    assert_eq!(
+        own[2],
+        [
+            "She is scratched on the left arm by what had been Donna Combs",
+            "She is bitten by what had been Donna Combs",
+            "Hannah pulls one of the undead off her",
+            "Hannah, her mother, dies at a house in Ashford"
+        ]
+    );
 }
 
 /// Whoever got one of the undead off somebody: each time is in the story of both, once, by name if they are of one

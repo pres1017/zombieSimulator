@@ -1554,6 +1554,8 @@ impl<'a> Teller<'a> {
         for e in own.iter().filter(|e| e.kind == "decide" && deed(e, "a") == Some(self.p)) {
             let she = self.who(self.p);
             let (kind, head) = match pick(e) {
+                // (in the street they go on as they were, and are seen to)
+                "freeze" | "stay" if e.says["froze"] == false => ("freeze", format!("{she} is too frightened to run")),
                 "freeze" => ("freeze", format!("{she} freezes with fear")),
                 "hide" => ("hide", format!("{she} hides")),
                 "fortify" => ("bar", format!("{she} bars the doors")),
@@ -1785,7 +1787,7 @@ fn gathered(f: &Facts, all: Vec<Beat>) -> Vec<Beat> {
             o.kind == b.kind
                 && b.t - o.until <= AGAIN
                 && match b.kind {
-                    "turn" | "learns" | "door" | "group" | "undead" | "rescue" => o.head == b.head,
+                    "turn" | "learns" | "door" | "group" | "undead" | "rescue" | "freeze" => o.head == b.head,
                     // (by the same one again in the same fight; a wound of its own has an hour of its own)
                     "bitten" => o.head == b.head && b.t - o.until <= 3,
                     "go" | "leave" | "move" | "evacuate" => o.head == b.head,
@@ -2238,13 +2240,11 @@ pub fn watch(v: View, p: i64, from: i64, dev: bool) -> Result<Value> {
               "state": plain(&state(&t)?), "family": family_name(t.f, t.f.hh[p as usize])}))
 }
 
-/// Whether they stayed for want of the nerve to run, with the undead right there: to run was the better thing to do
-/// (`cut` has only what was, and what they had not the nerve for). Whoever could have run and did not waits because
-/// they chose to; and one of the undead on another floor is no reason not to move.
+/// Whether they stayed for want of the nerve to run, with the undead right there. The engine says so of a decision,
+/// and whoever is looked at while it holds them stands and is described that way too (`sim_core::observe::fright`).
+/// Whoever could have run and did not waits because they chose to.
 fn scared(e: &Event) -> bool {
-    let near = e.says["w"][0].as_f64().is_some_and(|x| x > 0.0);
-    let cut = e.says["cut"].as_array().is_some_and(|c| c.iter().any(|x| x == "flee"));
-    pick(e) == "stay" && cut && near && e.says["fear"].as_f64().is_some_and(|x| x > 6.0)
+    pick(e) == "stay" && e.says["froze"].is_boolean()
 }
 
 /// Whether they were killed, and did not die of what they had been given before.

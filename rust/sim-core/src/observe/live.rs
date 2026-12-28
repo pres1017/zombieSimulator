@@ -5,21 +5,19 @@ use std::collections::{BTreeMap, VecDeque};
 use super::{centre, Corner, Event, Figure, Lens, Sound, Told, Update, World, CRAWLS, NOT_NOTED};
 use crate::history::record::{at_of, bits_of, house_of};
 use crate::state::generated::Sim;
-use crate::tick::decide::{A_FREEZE, A_STAY};
-use crate::tick::field::cell_of;
+use crate::tick::decide::{A_FREEZE, A_STAY, HELD};
 use crate::tick::Run;
 
-/// Whether they stay where they are out of fear, with the undead by them: for whoever looks on that is no
-/// calm staying put. (Fear that costs them their nerve, as everywhere in the engine, is more than 6 of 10.)
-pub fn frozen(s: &Sim, p: usize) -> bool {
+/// Whether fear keeps them from running, as it was when they last decided (`sim.fright`, which is what their story
+/// says too): for whoever looks on that is no calm staying put. `Some(true)`: they stand frozen; `Some(false)`: they
+/// go on as they were, and have not the nerve to run.
+pub fn fright(s: &Sim, p: usize) -> Option<bool> {
     let h = &s.H;
-    if h.action.data[p] != A_STAY || h.fear.data[p] <= 6.0 || h.asleep.data[p] || h.moving.data[p] {
-        return false;
+    let how = s.fright.as_ref().map_or(0, |v| v.data[p]);
+    if how == 0 || ![A_STAY, A_FREEZE].contains(&h.action.data[p]) || h.asleep.data[p] {
+        return None;
     }
-    match usize::try_from(h.b.data[p]) {
-        Ok(b) => s.z_in_b.data[b] > 0,
-        Err(_) => s.z_cnt3.data[cell_of(&s.sound, h.x.data[p].into(), h.y.data[p].into())] > 0.0,
-    }
+    Some(how == HELD && !h.moving.data[p])
 }
 
 impl World for Run {
@@ -38,7 +36,11 @@ impl World for Run {
             x: h.x.data[p],
             y: h.y.data[p],
             s: bits_of(s, p),
-            act: if frozen(s, p) { A_FREEZE } else { h.action.data[p] },
+            act: match fright(s, p) {
+                Some(true) => A_FREEZE,
+                Some(false) => A_STAY,
+                None => h.action.data[p],
+            },
             floor: h.floor.data[p],
             room: s.interiors.h.data.get(p).copied().unwrap_or(NOT_NOTED.into()),
         }

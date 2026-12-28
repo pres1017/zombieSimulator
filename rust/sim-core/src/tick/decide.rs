@@ -26,7 +26,7 @@ use super::Ev;
 use super::Run;
 use crate::error::Result;
 use crate::rng::Generator;
-use crate::state::generated::{IntentsOfVal, IntentsOfValKeyUnion};
+use crate::state::generated::{IntentsOfVal, IntentsOfValKeyUnion, Sim};
 
 // modes
 const M_INSIDE: i8 = 0;
@@ -1020,6 +1020,12 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     if changed {
         t.changed += 1;
     }
+    let fright = fright(&r.snap.sim, i, a, c.close > 0 && dropped.iter().any(|o| o.a == A_FLEE));
+    if fright > 0 || r.snap.sim.fright.is_some() {
+        let n = r.snap.sim.H.n as usize;
+        let of = r.snap.sim.fright.get_or_insert_with(|| crate::state::codec::Nd { shape: [n], data: vec![0; n] });
+        of.data[i] = fright;
+    }
     log_decision(r, w, &c, i, a, tgt, odd, &avail, &dropped, changed)?;
     let h = &r.snap.sim.H;
     if a == cur
@@ -1085,6 +1091,26 @@ fn perf(r: &mut Run, k: &str) {
     match p.iter_mut().find(|(n, _)| n == k) {
         Some((_, v)) => *v += 1,
         None => p.push((k.to_string(), 1)),
+    }
+}
+
+/// Fear holds them where they are, or they go on as they were and have not the nerve to run (`sim.fright`).
+pub const HELD: i8 = 1;
+const GOES_ON: i8 = 2;
+
+/// Whether fear keeps `i` from running when they choose `a`: they freeze, or they stay with one of the undead by them
+/// although to run was the better thing to do (`flee`), for want of nerve. In the street that stops nobody who is on
+/// the way or led by somebody, and whoever chooses to stay there makes for the nearest shelter.
+fn fright(s: &Sim, i: usize, a: i8, flee: bool) -> i8 {
+    let h = &s.H;
+    if a != A_FREEZE && !(a == A_STAY && flee && h.fear.data[i] > 6.0) {
+        return 0;
+    }
+    let goes = h.mode.data[i] == M_WALK && (a == A_STAY || h.moving.data[i] || s.actions.tow.data[i] >= 0);
+    if goes {
+        GOES_ON
+    } else {
+        HELD
     }
 }
 
@@ -3538,6 +3564,9 @@ fn log_decision(
         .f("danger", crate::init::py::py_round(c.danger, 1));
     if odd {
         ev = ev.raw("odd", "true".into());
+    }
+    if let Some(how) = r.snap.sim.fright.as_ref().map(|v| v.data[i]).filter(|&how| how > 0) {
+        ev = ev.raw("froze", (how == HELD).to_string());
     }
     if r.cfg.get("run.log_why").and_then(serde_json::Value::as_bool).unwrap_or(false) {
         let fam = if c.child_apart { 2 } else { i64::from(c.family_apart) };
