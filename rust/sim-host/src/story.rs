@@ -34,7 +34,7 @@ use sim_core::save::SaveError;
 
 use crate::proto::folk::{Folk, PALETTE};
 use crate::runs::clock;
-use crate::tell::sentence;
+use crate::tell::{person_in, sentence};
 
 mod circle;
 pub use circle::circle;
@@ -458,7 +458,13 @@ impl<'a> Teller<'a> {
                 let (full, link) = if role(&e.kind, k) == Some(Some(What::Building)) {
                     (self.f.building(id), self.building(id))
                 } else {
-                    (self.f.person(id), self.name(id))
+                    let full = person_in(self.f, e, id);
+                    let as_told = if id == self.p || full == self.f.person(id) {
+                        self.name(id)
+                    } else {
+                        format!("<{id}|{full}>")
+                    };
+                    (full, as_told)
                 };
                 put.insert((std::cmp::Reverse(full.len()), full, link));
             }
@@ -1056,7 +1062,9 @@ impl<'a> Teller<'a> {
         let here = place(self.p)?;
         for &m in self.f.members[self.f.hh[self.p as usize] as usize].iter().filter(|m| **m != self.p) {
             let of = self.v.then(since + 1).about(What::Person, m, since)?;
-            let Some(e) = of.iter().find(|e| e.kind == "aware" && deed(e, "a") == Some(m)) else { continue };
+            // (not from one who has it from them)
+            let tells = |e: &&Event| e.kind == "aware" && deed(e, "a") == Some(m) && deed(e, "from") != Some(self.p);
+            let Some(e) = of.iter().find(tells) else { continue };
             if place(m)? == here {
                 let head = format!("{} tells {} that something is very wrong", self.name(m), self.whom(self.p));
                 let mut b = Beat::new(since, "aware", upper(head)).on([Rest::Line(e.n)]);
@@ -1946,7 +1954,12 @@ fn state(t: &Teller) -> Result<String> {
         let when = t.end_of(p)?.map_or(String::new(), |e| format!(" {}", hour(f, e.0.t, now)));
         let up = match t.v.undead_of(p)? {
             Some((z, _)) => match t.v.undead_end(z)? {
-                Some(e) if t.fell(p, z)?.is_some() => format!(", and was up again until {}", brief(f, e, now)),
+                Some(e) if t.fell(p, z)?.is_some() => {
+                    // (put down on the day they died: until what hour)
+                    let died = t.end_of(p)?.map_or(now, |x| x.0.t);
+                    let at = Some(brief(f, e, died)).filter(|x| !x.starts_with("day"));
+                    format!(", and was up again until {}", at.unwrap_or_else(|| brief(f, e, now)))
+                }
                 Some(_) => String::new(),
                 None => ", and got back up".into(),
             },
@@ -2468,15 +2481,36 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
         who.iter().copied().filter(|&m| v.undead_of(m).ok().flatten().is_some_and(|u| u.1 <= x)).collect()
     };
     let after = |x: i64| sides.iter().rfind(|s| s.0 <= x).map_or(vec![], |s| s.1.clone());
-    let mut out: Vec<Value> = vec![];
-    let mut put = |t_: i64, kind: &str, head: &str, note: &str, who: &[i64], by: Option<i64>, rests: &[Rest]| {
-        let c = clock(f, t_);
-        let (day, hour) = c.split_once(", ").unwrap_or(("", &c));
-        let lines: Vec<u64> =
-            rests.iter().filter_map(|r| if let Rest::Line(n) = r { Some(*n) } else { None }).collect();
-        out.push(json!({"tick": t_, "day": day, "hour": hour, "kind": kind, "head": head, "note": note, "who": who,
-                        "by": by, "sides": after(t_), "up": up_at(t_), "lines": lines}));
+    // (whoever is no more at the end of that moment is still there in what comes before it: they save somebody, and die)
+    let with = |x: i64, still: &[i64]| {
+        let (mut all, was) = (after(x), after(x - 1));
+        for &m in still {
+            if all.iter().any(|g| g.contains(&m)) {
+                continue;
+            }
+            let Some(own) = was.iter().find(|g| g.contains(&m)) else { continue };
+            match all.iter_mut().max_by_key(|g| g.iter().filter(|q| own.contains(q)).count()) {
+                Some(g) if g.iter().any(|q| own.contains(q)) => {
+                    g.push(m);
+                    g.sort_by_key(|q| who.iter().position(|w| w == q));
+                }
+                _ => all.push(vec![m]),
+            }
+        }
+        all
     };
+    let mut out: Vec<Value> = vec![];
+    let mut put =
+        |t_: i64, kind: &str, head: &str, note: &str, who: &[i64], by: Option<i64>, rests: &[Rest], still: &[i64]| {
+            let c = clock(f, t_);
+            let (day, hour) = c.split_once(", ").unwrap_or(("", &c));
+            let lines: Vec<u64> =
+                rests.iter().filter_map(|r| if let Rest::Line(n) = r { Some(*n) } else { None }).collect();
+            out.push(
+                json!({"tick": t_, "day": day, "hour": hour, "kind": kind, "head": head, "note": note, "who": who,
+                        "by": by, "sides": with(t_, still), "up": up_at(t_), "lines": lines}),
+            );
+        };
     if let Some(first) = sides.first() {
         let n = first.1.len();
         let head = match () {
@@ -2486,10 +2520,12 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
             _ if n == who.len() => "Each in a place of their own".into(),
             _ => "Not all in one place".into(),
         };
-        put(first.0, "start", &head, "", &who, None, &[]);
+        put(first.0, "start", &head, "", &who, None, &[], &[]);
     }
-    for r in &rows {
-        put(r.t, r.kind, &r.head, &r.note, &r.who, r.by, &r.rests);
+    for (k, r) in rows.iter().enumerate() {
+        let next = rows[k + 1..].iter().take_while(|n| n.t == r.t);
+        let still: Vec<i64> = next.filter(|n| n.kind == "death").flat_map(|n| n.who.clone()).collect();
+        put(r.t, r.kind, &r.head, &r.note, &r.who, r.by, &r.rests, &still);
     }
     let mut living = vec![];
     let mut gone = 0;

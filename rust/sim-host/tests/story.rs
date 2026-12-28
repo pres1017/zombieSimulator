@@ -93,6 +93,12 @@ fn stories_say_only_what_the_record_has() {
             told += 1;
             *kinds.entry(b.kind).or_default() += 1;
             let text = words(b);
+            // (nobody hears of it from one who has it from them)
+            for r in b.rests.iter().filter(|_| b.kind == "aware") {
+                if let Rest::Line(n) = *r {
+                    assert!(log[&n]["from"] != p, "{p}: {b:?} {}", log[&n]);
+                }
+            }
             // it rests on something, and that is there
             if b.rests.is_empty() && !matches!(b.kind, "before" | "day") {
                 wrong.push(format!("{p}: nothing holds {b:?}"));
@@ -568,6 +574,7 @@ fn lines_are_whole(v: &View, who: &[i64]) {
             let mut last = 0;
             // (as the page had them up to the tick before)
             let (mut shown, mut now): (Vec<Vec<i64>>, Vec<Vec<i64>>) = (vec![], vec![]);
+            let mut drawn: Vec<i64> = vec![];
             for r in l["rows"].as_array().unwrap() {
                 let t = r["tick"].as_i64().unwrap();
                 assert!(t >= last && t <= v.tick());
@@ -595,6 +602,11 @@ fn lines_are_whole(v: &View, who: &[i64]) {
                 }
                 let of: Vec<i64> = serde_json::from_value(r["who"].clone()).unwrap();
                 assert!(of.iter().all(|q| ids.contains(q)), "{r}");
+                // (a line goes on until what ended it, also past what else befell them in that moment)
+                if r["kind"] == "death" && !drawn.is_empty() {
+                    assert!(of.iter().all(|q| drawn.contains(q) || all.contains(q)), "{drawn:?} {r}");
+                }
+                drawn = all;
                 now = sides;
             }
         }
@@ -655,6 +667,19 @@ fn a_rescue_is_in_the_story_of_both(v: &View, log: &HashMap<u64, Value>) {
     let home = |a: i64, b: i64| f.hh[a as usize] == f.hh[b as usize];
     let (near, far): (Vec<_>, Vec<_>) = all.into_iter().partition(|x| home(x.1, x.2));
     assert!(near.len() > 10 && far.len() > 10, "{} at home, {} strangers", near.len(), far.len());
+    // (a father and his son of one name are told apart)
+    for (n, a, b) in near.iter().chain(&far).filter(|x| f.person(x.1) == f.person(x.2)) {
+        let e = v.since(0, |k| k == "pulled_off").unwrap().into_iter().find(|e| e.n == *n).unwrap();
+        let said = sim_host::tell::sentence(f, &e, false).unwrap();
+        let of = |p: i64| said.find(&format!("{} ({})", f.person(p), f.age[p as usize]));
+        assert!(of(*a).is_some() && of(*a) < of(*b), "{said}");
+        let own = &story::beats(*v, *b, false).unwrap();
+        let own = own.iter().find(|x| x.rests.contains(&Rest::Line(*n))).unwrap();
+        assert!(
+            words(own).contains(&format!("({})>", f.age[*a as usize])) && !words(own).contains(&format!("<{b}|")),
+            "{own:?}"
+        );
+    }
     for &(n, a, b) in near.iter().take(30).chain(far.iter().take(30)) {
         for (p, other) in [(a, b), (b, a)] {
             let mut told = story::beats(*v, p, false).unwrap();
