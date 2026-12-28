@@ -35,6 +35,7 @@ Nearly all that was found in four parts, by reading, by Astra or by Preston, is 
 - A father and son of the same name are told apart in what one does for the other.
 - Nobody is said to have heard the news from somebody who had it from them.
 - "Died at 21:10 on day 1, and was up again until day 1" gives the hour.
+- A bite, a rescue and a death in one moment have one order everywhere, that of the fight. The record had noted rescues only once a fight was over.
 - **Struck off the list:** a bite that is found hours later, open since 4B. In two severe outbreaks with 3,379 bites there is none that somebody living found late.
 
 ## Still open, in the order I would take it
@@ -65,8 +66,9 @@ Nearly all that was found in four parts, by reading, by Astra or by Preston, is 
 
 - **Read strangers, on an ordinary day too.** Every part found something this way that no test had seen, and 4D found the family in the field.
 - **Count before changing.** Half of what looked like indifference was fear, and needed words and a posture, not other behavior. The other half was real.
+- **Name who is counted before counting.** "94 of 96 parents stayed" was true only of the times somebody did stay. Of all parents it was 93 in 100, and that no parent ever ran was a question for Preston and no detail.
 - **Choose what to film by reading.** The clip of a rescue was chosen from the stories of six families, and showed a father striking the undead "off him".
-- **Measure the severities over many seeds.** A single one says nothing: with small changes one seed went from 1,362 to 2,786 dead and another from 2,785 to 2,258.
+- **Measure the severities over many seeds.** A single one says nothing: with small changes one seed went from 1,362 to 2,786 dead and another from 2,785 to 2,258. Even 98 outbreaks, played before and after, cannot tell a change of a tenth from chance.
 
 ## Is Phase 5 ready to begin?
 

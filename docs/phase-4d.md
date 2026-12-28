@@ -7,11 +7,13 @@ Last of the four parts of Phase 4, after [4A](phase-4a.md) (people and families)
 - **One event, once.** On a page of people side by side, a departure, a meeting or a death that several of them share is one row with a mark on each of their lines.
 - **Where they meant to go, and where they came.** "The whole family leaves a house in Ashford for a farm 2 km north. Out into the country, away from people. They come to another farm instead." The first is what they knew on leaving. The second is added when it is so.
 - **How news came.** Who told or phoned whom, and who had set out to find the others when two meet again. If the record does not say how somebody learned something, nor does the story.
-- **Rescues are told.** The fight knew who got one of the undead off whom, the log did not, so no story had it. "Aiden strikes one of the undead off Susan" is now in the story of both, and a green mark on the family page, joined by a dashed line to whoever did it. A line goes on until what ended it, so that one sees somebody save two others and then die. In a crowd of strangers it is one line, however many were freed. A schoolboy in one outbreak freed 21 others before he died of it.
+- **Rescues are told.** The fight knew who got one of the undead off whom, the log did not, so no story had it. "Aiden strikes one of the undead off Susan" is now in the story of both, and a green mark on the family page, joined to whoever did it. A line goes on until what ended it, so that one sees somebody save two others and then die. In a crowd of strangers it is one line, however many were freed. A schoolboy in one outbreak freed 21 others before he died of it.
 - **Two people of one name** are told apart: by their full names if only the first is shared, and by age for a father and son ("Charles Stinson (43) strikes one of the undead off Charles Stinson (5)").
-- **Staying is told as well as leaving**: "James leaves Judith behind: too slow. Virginia stays behind with Judith."
+- **Staying is told as well as leaving**, and so is both at once: "Margaret Ballou leaves Henry behind: too slow. Cristian stays behind with Henry. Carly goes on without Henry, too afraid to stay."
+- **One moment has one order** on the family page, in a story, over the picture and in the record: the one in which the fight went. The record used to note rescues after the whole fight, so that one could stand after the death of whoever was rescued. Nothing of such a moment is left out over the picture. Two rescues by the same hand, one right after the other, are read together.
+- **Who has lost whom** is said in full when a family falls into three or more: "Nicholas and James each get separated from Janet and Thomas."
 
-![The Clarks and the Quinns, side by side as the app shows them](phase-4d/1-family-pages.jpg)
+![The Kents and the Rowes, side by side as the app shows them](phase-4d/1-family-pages.jpg)
 
 ## Children and danger
 
@@ -20,57 +22,83 @@ Traced through whole outbreaks, person by person, before anything was changed.
 | What it looked like | What it was | Now |
 |---|---|---|
 | Children lead capable adults | It was so: in about 20 families at any moment of a severe outbreak. Whoever led first went on leading, also when a parent came back | A grown-up who can walk leads before a teenager, a teenager before a child. **No child leads a fit parent.** Children who are alone still flee on their own, and older ones still look after younger ones |
-| A child is left behind, and the parents beside them walk on | It was so in about 85 of 100 cases. The leader chose to leave the child, and nobody asked the parents | Each parent chooses, by what they would give for the child. **94 of 96 stayed** in 24 outbreaks. Who goes on is on record as having done so |
-| People stand beside the undead and do nothing | Most had lost their nerve. They saw the danger and could not move | Their story says so, and in the town they cower. Their behavior is the same |
+| A child is left behind, and the parents beside them walk on | It was so for 84 of 100 parents who walked with them. The leader chose to leave the child, and nobody asked the parents | Each parent chooses ([below](#parents-who-choose)). 79 of 100 stay |
+| People stand beside the undead and do nothing | Most had lost their nerve. They saw the danger and could not move | Their story says so, and in the town they cower. Their behavior is the same. It is said only of somebody who had better run, has not the nerve for it, and has one of the undead right there. Whoever could run and waits is not called frightened, nor is anybody because of what is on another floor, and that is now said to be there |
 | People stand in a field for hours | A family is turned away from a full shelter one by one. The leader set out at once, and the others still counted as sitting in the car, so they "followed" from where they stood, for twelve hours. Half of all who stood outdoors for more than an hour | They go along. If they lose sight of whoever leads and do not know where to look, they decide for themselves within the hour |
 | Somebody "fights" for hours with none of the undead near | Pinned down in the street, a follower could choose between following and fighting, not hiding | They hide |
 | Somebody finds a new love while their partner lies dead elsewhere | The engine freed them at the moment of the death | Not before they know of it |
 
 One can still leave somebody, wait for them, or live by chance.
 
-**What that does to an outbreak** (Severe, five days; median of the dead, mean in brackets):
+### Parents who choose
 
-| | Seeds | Before 4D (engine 12) | Now (engine 13) |
-|---|---|---|---|
-| Little Tallis, behind closed doors | 25 | 2,781 (2,465) | 2,738 (2,739) |
-| East Navarro, emergency room | 24 | 1,454 (1,289) | 1,212 (1,135) |
+**Decided by Preston:** calm parents stay. One who is terrified, with the undead close, may run and live with it.
 
-In Little Tallis more people died in 13 of the 25 outbreaks and fewer in 12. Its mean was lower before because two outbreaks never took hold (19 and 82 dead), which is chance. **How bad an outbreak is has not measurably changed**, and nothing was tuned.
+How likely it is that somebody runs comes from three things the engine knew already: how much nerve their fear has left them, how near the undead in the open are (it counts in full within 40 m and not at all from 240 m on), and how much they would give for the child. Somebody who keeps their nerve stays. With no nerve left and the undead upon them, between 45 and 90 in 100 run, by how much they would give. The leader's own choice, to wait for somebody slow or not, is as it was.
+
+Counted over 98 severe outbreaks (50 in Little Tallis, 48 in East Navarro): every parent or guardian who walked in the party, and was not the one who decided to leave, each time a child under 14 of theirs was left behind. Together or apart is as of ten minutes later, for those who both lived so long.
+
+| | Stayed with the child | |
+|---|---|---|
+| Before 4D (engine 12, 49 of the outbreaks) | 61 of 377 | 16% |
+| First version, by heart alone (the same 49) | 315 of 339 | 93% |
+| **Now, all 98** | **599 of 761** | **79%** |
+
+An earlier version of this page had "94 of 96 stayed". That counted only the times somebody did stay, and was wrong as a measure of parents.
+
+In the first 49 outbreaks, 427 grown-ups and older children of the family had that choice. 111 went on, 107 of them out of fear, and **40 times one stayed and another went**. Both are on record and in the stories, the child trusts whoever left less, and if the child dies it is for them to feel, once they know, and no longer for the stranger who led the way.
+
+### What that does to an outbreak
+
+Severe, five days, the same seeds before and now. Nothing was tuned.
+
+| Dead | Outbreaks | Before 4D: median (mean) | Now: median (mean) | More, fewer | Difference in the mean, 95% interval |
+|---|---|---|---|---|---|
+| Little Tallis, behind closed doors | 50 | 2,582 (2,371) | 2,689 (2,573) | 31, 19 | +202 (−49 to +464) |
+| East Navarro, emergency room | 48 | 1,328 (1,260) | 1,207 (1,140) | 17, 31 | −120 (−262 to +24) |
+
+**This does not show that outbreaks are as bad as they were, only that no change can be told from chance.** The two places lean in opposite directions. Little Tallis could be up to a fifth deadlier than before, East Navarro up to a fifth milder. Single outbreaks differ by thousands: a changed choice early on makes another outbreak of it.
 
 ## The camera
 
 - **Both sides of a fight** are in the picture: whoever is followed, whoever is upon them, whoever comes to help. The undead who are upon somebody come first, and the picture widens only as far as people stay readable.
 - **A family that parts** is held in one picture for as long as that is possible, and then the camera stays with whom one follows.
 - **It stays for what comes of it**: through a fight, and six seconds after. Only a death or a bite nearby takes it away earlier.
-- **What happens in one moment is told in its order**: "Aiden strikes one of the undead off Susan", and then that he dies. It does not leave before a death has been told.
+- **What happens in one moment is told in its order, and whole**: "Hannah pulls one of the undead off Bryan", "Mary is bitten", "Hannah pulls one of the undead off Mary", and then that she dies. It does not leave before a death has been told.
 - **It goes to whoever stays behind.** "Virginia stays behind with Judith" is said over a picture of Virginia, no longer over one of James running.
 - **It moves on from a danger that does not change**, and no longer leaps ahead at five minutes a second in the moment between two dangers.
 - **Indoors** the same rules hold, with the walls of the room. A person who goes in or comes out is followed through the door.
 
 ![The same moments with the camera before and now](phase-4d/2-camera.jpg)
 
-**The two clips** show the same run twice, with the camera of commit `9c1384a` (that of 4C) and with that of this pull request, side by side. Speed is Watch, as in the app. Both are Little Tallis, Severe, behind closed doors.
+**The clips** are unedited, a minute each, at the speed Watch, as in the app. All are Little Tallis, Severe, behind closed doors.
 
 | | Where | What the record has |
 |---|---|---|
-| **The Quinns** (film 83) | Seed 4, from tick 508, following Virginia (5162) | Day 2, 14:15: the family leaves home for Ashford Middle School, James decides it. **14:30**: James leaves Judith behind, too slow; Virginia stays with her, and Lisa with both. **14:35**: James runs, three of the undead right there. All four are alive five hours later, and still apart |
-| **The Clarks** (film 84) | Seed 3, from tick 516, following Aiden (4420) | Day 2, **15:05**: two of the undead reach the five of them at a farm 2 km north of Ashford. Aiden strikes one off Susan and one off Jennifer, and dies there. **15:10**: Dale, Susan and Jennifer run, Rebecca is not with them. **15:45**: they find each other |
+| **The Quinns** (film 83) | Seed 4, from tick 508, following Virginia (5162) | Day 2, 14:15: the family leaves home for Ashford Middle School, James decides it. **14:30**: James leaves Judith behind, too slow; Virginia stays with her, and Lisa with both. **14:35**: James runs, three of the undead right there |
+| **The Kents** (film 84) | Seed 26, from tick 168, following Hannah (5662) | Day 1, **10:05**, at home: two of the undead reach the three of them. Hannah pulls one off Bryan, Mary is bitten, Hannah pulls that one off her, and dies there. Bryan and Mary live ten and fifteen minutes longer |
+| **The Rowes** (film 85) | Seed 44, from tick 461, following Cristian (4040) | Day 2, **10:30**: on the way to a shelter with eleven others Margaret Ballou, who leads them, leaves Henry behind, too slow. Carly, his mother, goes on, too afraid to stay. Cristian, his father, stays with him, and Christopher with both |
 
-The incidents that were named in the assignment were looked up first. Kristine, Leslie and Grady belong to engine 9 and no longer happen on that seed, so these two stand in for them.
+The picture above has the Clarks (seed 3) in its rescue, as they were in the first version of this work. With parents who may run that outbreak goes another way, so film 84 is of the Kents now. The incidents that were named in the assignment were looked up first: Kristine, Leslie and Grady belong to engine 9 and no longer happen on that seed.
+
+## Five families, traced
+
+[Five families, each from the record to what the app says of them](phase-4d-traces.md): one that falls apart at a shelter and stays apart; one who comes to another place than she set out for, cannot get back in and finds her family after 29 hours; a father who never gets home; the Rowes, with what came of it for all four; and how word of a death goes from one to the next.
 
 ## Watching changes nothing
 
-Little Tallis, Severe, seed 3, behind closed doors, to tick 1121 on day 4, three ways: in one go; put away at ticks 516, 1116 and 1120 and gone on with each time; filmed by the app with the camera on the Clarks from tick 516 and then gone on with. **The state is the same to the last byte**, and so is the log.
+Little Tallis, Severe, seed 26, behind closed doors, to tick 1121 on day 4, three ways: in one go; put away at ticks 168, 516 and 1116 and gone on with each time; filmed by the app with the camera on the Kents from tick 168, and then gone on with. **The state is the same to the last byte**, and so is the log.
 
 ## How it is tested
 
-- `tests/coherence.rs`, `tests/walk.rs`: who leads when a parent comes back; a parent and a child left behind, one with a heart for others and one without.
+- `tests/coherence.rs`, `tests/walk.rs`: who leads when a parent comes back; a child left behind with a parent beside them who is calm, who is terrified, who has no heart, and with two of whom one is calm and one is terrified.
 - `tests/traffic.rs`: 40 families come by car to a place that is full. Nobody stands in the road while the one they follow walks away.
 - `tests/living.rs`: nobody loves again before they know.
-- `sim-host/tests/story.rs`: every shared row of several hundred people is there once and rests on the record; every rescue is in the story of both; nobody hears the news from somebody they told it to.
+- `sim-host/tests/story.rs`: every shared row of several hundred people is there once and rests on the record; every rescue is in the story of both; whatever befell a family in one tick is on their page and over the picture in the order of the record, none of it missing; whoever has not the nerve to run is told apart from whoever waits; nobody hears the news from somebody they told it to.
 - `sim-host/tests/fights.rs`, `grabs.rs`: whoever helps stands beside those they help, also around a wall, and is on record as the helper.
 - Nobody turns to a shot before the gun is seen to flash: with the outbreaks of this engine one of 151 did, by a tenth of a second, because the fight was reckoned without its walls as long as nobody looked at it. Now it is reckoned with some time to spare.
-- In the app, `--check=watch`: what comes of one moment is told in its order; both sides of a fight are in the picture, and nobody who belongs there is at the edge.
+- Everybody who strikes at one of the undead is seen to strike. The one exception, 8 of 466 strokes in the test, is one of the undead whom the engine has in two fights in one tick, in the street and on a floor of a house. It is seen in one of them.
+- In the app, `--check=watch`: four things of one moment are each told, in their order, whichever way they come in; both sides of a fight are in the picture, and nobody who belongs there is at the edge.
 
 ## Open
 
