@@ -279,6 +279,15 @@ func playback() -> void:
 	await until(func() -> bool: return not h.report.told.is_empty(), 60.0)
 	h.report.playback_wanted.emit(h.report.told.turns, true)
 	await until(func() -> bool: return not h.playback.told.is_empty(), 60.0)
+	if Main.arg("movie") != "": # (with --fixed-fps: a picture of each frame, and a little of its end)
+		var left := 40
+		var n := 0
+		while left > 0:
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_jpg(_dir.path_join("movie_%04d.jpg" % n), 0.92)
+			n += 1
+			left -= 0 if h.playback.playing else 1
+		return
 	h.playback.play(false)
 	for x in Main.arg("at", "0.05/0.25/0.5/1").split("/"):
 		h.playback.seek(int(float(x) * (h.playback._starts.size() - 1)))

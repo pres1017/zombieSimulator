@@ -92,7 +92,8 @@ pub fn playback(v: View, closed: bool) -> Result<Value> {
     let step = ((to - from) as u64).div_ceil(STEPS as u64) as i64;
     let steps = ((to - from) as u64).div_ceil(step as u64) as usize;
     let mut fell = vec![0u32; steps];
-    for e in v.since(0, |k| k == "death")?.iter().filter(|e| e.t < to) {
+    // (whoever left bitten may die of it on the way)
+    for e in v.since(0, |k| matches!(k, "death" | "turned_outside"))?.iter().filter(|e| e.t < to) {
         fell[(((e.t - from).max(0) / step) as usize).min(steps - 1)] += 1;
     }
 
