@@ -7,6 +7,7 @@ const LIVING := Color(0.93, 0.90, 0.80)
 const UNDEAD := Color(0.95, 0.45, 0.36)
 const GOOD := Color(0.62, 0.86, 0.62)
 const LINK := "#f2c879"
+const BOLD := "res://proto/fonts/BarlowCondensed-SemiBold.ttf"
 const BLOOD := Color("a8301f")
 const MOODS: Array[Color] = [PAPER, UNDEAD, GOOD]
 
@@ -84,7 +85,8 @@ static func kicker(text: String) -> Label:
 
 static func bold(text: String, size: int) -> Label:
 	var l := label(text, size)
-	l.add_theme_font_override("font", load("res://proto/fonts/BarlowCondensed-SemiBold.ttf"))
+	if ResourceLoader.exists(BOLD): # (the app of 3E comes without the prototype's files)
+		l.add_theme_font_override("font", load(BOLD))
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_constant_override("line_spacing", -4)
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))

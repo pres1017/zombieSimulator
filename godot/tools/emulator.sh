@@ -53,7 +53,7 @@ shot 1-menu
 n=$(lines "in play at")
 touch_ "New simulation"
 shot 2-new
-touch_ "Begin"
+touch_ "Let it begin"
 after "in play at" "$n" 120
 sleep 2
 shot 3-county
