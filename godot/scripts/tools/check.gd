@@ -69,7 +69,7 @@ func _same() -> void:
 	await begin("small", "hard_won", 3)
 	var k := 0
 	var looked := 0
-	for speed: int in [main.speeds.size() - 1, 2, 3, main.speeds.size() - 1]:
+	for speed: int in [main.speeds.size() - 1, main.speeds.size() - 3, main.speeds.size() - 2, main.speeds.size() - 1]:
 		Engine.max_fps = [12, 60, 30, 0][looked % 4]
 		looked += 1
 		main.set_speed(speed)
