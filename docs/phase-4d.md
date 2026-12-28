@@ -22,8 +22,8 @@ Traced through whole outbreaks, person by person, before anything was changed.
 | What it looked like | What it was | Now |
 |---|---|---|
 | Children lead capable adults | It was so: in about 20 families at any moment of a severe outbreak. Whoever led first went on leading, also when a parent came back | A grown-up who can walk leads before a teenager, a teenager before a child. **No child leads a fit parent.** Children who are alone still flee on their own, and older ones still look after younger ones |
-| A child is left behind, and the parents beside them walk on | It was so for 84 of 100 parents who walked with them. The leader chose to leave the child, and nobody asked the parents | Each parent chooses ([below](#parents-who-choose)). 79 of 100 stay |
-| People stand beside the undead and do nothing | Most had lost their nerve. They saw the danger and could not move | Their story says so, and in the town they cower. Their behavior is the same. It is said only of somebody who had better run, has not the nerve for it, and has one of the undead right there. Whoever could run and waits is not called frightened, nor is anybody because of what is on another floor, and that is now said to be there |
+| A child is left behind, and the parents beside them walk on | It was so for 84 of 100 parents who walked with them. The leader chose to leave the child, and nobody asked the parents | Each parent chooses ([below](#parents-who-choose)). 76 of 100 choose to stay |
+| People stand beside the undead and do nothing | Most had lost their nerve. They saw the danger and could not run | Their story says so, and so do their card and the way they stand. Their behavior is the same. It is said only of somebody who freezes, or who had better run, has not the nerve for it, and has one of the undead right there. Whoever could run and waits is not called frightened, nor is anybody because of what is on another floor, and that is now said to be there. **Indoors they cower. In the street the engine lets them go on to the nearest house, or behind whoever leads them, so there they walk, and are "too frightened to run"**; until the second review their story said that they froze |
 | People stand in a field for hours | A family is turned away from a full shelter one by one. The leader set out at once, and the others still counted as sitting in the car, so they "followed" from where they stood, for twelve hours. Half of all who stood outdoors for more than an hour | They go along. If they lose sight of whoever leads and do not know where to look, they decide for themselves within the hour |
 | Somebody "fights" for hours with none of the undead near | Pinned down in the street, a follower could choose between following and fighting, not hiding | They hide |
 | Somebody finds a new love while their partner lies dead elsewhere | The engine freed them at the moment of the death | Not before they know of it |
@@ -32,21 +32,29 @@ One can still leave somebody, wait for them, or live by chance.
 
 ### Parents who choose
 
-**Decided by Preston:** calm parents stay. One who is terrified, with the undead close, may run and live with it.
+**Decided by Preston:** calm parents stay, also those with little heart for others. One who is terrified, with the undead close, may run and live with it.
 
-How likely it is that somebody runs comes from three things the engine knew already: how much nerve their fear has left them, how near the undead in the open are (it counts in full within 40 m and not at all from 240 m on), and how much they would give for the child. Somebody who keeps their nerve stays. With no nerve left and the undead upon them, between 45 and 90 in 100 run, by how much they would give. The leader's own choice, to wait for somebody slow or not, is as it was.
+How likely it is that a parent or guardian runs comes from three things the engine knew already: how much nerve their fear has left them, how near the undead in the open are (it counts in full within 40 m and not at all from 240 m on), and how much they would give for the child. **Whoever keeps their nerve stays, always.** With no nerve left and the undead upon them, between 45 and 90 in 100 run, by how much they would give. An older brother, a grandparent or anybody else of the home may also go on because the child means little to them. The leader's own choice, to wait for somebody slow or not, is as it was.
 
-Counted over 98 severe outbreaks (50 in Little Tallis, 48 in East Navarro): every parent or guardian who walked in the party, and was not the one who decided to leave, each time a child under 14 of theirs was left behind. Together or apart is as of ten minutes later, for those who both lived so long.
+**What they chose**, over 98 severe outbreaks (50 in Little Tallis, 48 in East Navarro): every parent or guardian who walked in the party, was not too slow themselves and was not the one who decided to leave, each time a child under 14 of theirs was left behind.
 
-| | Stayed with the child | |
+| | Parents and guardians | |
+|---|---|---|
+| **Stayed with the child** | **478 of 626** | **76%** |
+| Ran, out of fear | 148 | 24% |
+| Left without being afraid | 0 | |
+
+**Whether they are together ten minutes later** is another question, and the only one that can be asked of the engine before 4D, where nobody chose. Of the same people, without those of whom one was dead by then:
+
+| | With the child | |
 |---|---|---|
 | Before 4D (engine 12, 49 of the outbreaks) | 61 of 377 | 16% |
 | First version, by heart alone (the same 49) | 315 of 339 | 93% |
-| **Now, all 98** | **599 of 761** | **79%** |
+| **Now, all 98** | **604 of 763** | **79%** |
 
 An earlier version of this page had "94 of 96 stayed". That counted only the times somebody did stay, and was wrong as a measure of parents.
 
-In the first 49 outbreaks, 427 grown-ups and older children of the family had that choice. 111 went on, 107 of them out of fear, and **40 times one stayed and another went**. Both are on record and in the stories, the child trusts whoever left less, and if the child dies it is for them to feel, once they know, and no longer for the stranger who led the way.
+Of all in the home old enough to choose, 928 in those outbreaks, 256 went on, 252 of them out of fear; the other four were an older brother or sister and a grandparent. **97 times one stayed and another went.** Both are on record and in the stories, the child trusts whoever left less, and if the child dies it is for them to feel, once they know, and no longer for the stranger who led the way.
 
 ### What that does to an outbreak
 
@@ -57,7 +65,7 @@ Severe, five days, the same seeds before and now. Nothing was tuned.
 | Little Tallis, behind closed doors | 50 | 2,582 (2,371) | 2,689 (2,573) | 31, 19 | +202 (−49 to +464) |
 | East Navarro, emergency room | 48 | 1,328 (1,260) | 1,207 (1,140) | 17, 31 | −120 (−262 to +24) |
 
-**This does not show that outbreaks are as bad as they were, only that no change can be told from chance.** The two places lean in opposite directions. Little Tallis could be up to a fifth deadlier than before, East Navarro up to a fifth milder. Single outbreaks differ by thousands: a changed choice early on makes another outbreak of it.
+**This does not show that outbreaks are as bad as they were, only that no change can be told from chance.** The two places lean in opposite directions. Little Tallis could be up to a fifth deadlier than before, East Navarro up to a fifth milder. Single outbreaks differ by thousands: a changed choice early on makes another outbreak of it. That calm parents always stay changed three of the 98, those in which one had left, and none of the figures above.
 
 ## The camera
 
@@ -91,10 +99,11 @@ Little Tallis, Severe, seed 26, behind closed doors, to tick 1121 on day 4, thre
 
 ## How it is tested
 
-- `tests/coherence.rs`, `tests/walk.rs`: who leads when a parent comes back; a child left behind with a parent beside them who is calm, who is terrified, who has no heart, and with two of whom one is calm and one is terrified.
+- `tests/coherence.rs`, `tests/walk.rs`: who leads when a parent comes back; a child left behind with a parent or guardian beside them, by the ties the engine keeps, who is calm, who is terrified, who is calm and has no heart, who is terrified and has none, and with two of whom one is calm and one is terrified. No calm one leaves. Somebody of the home who is not their parent and has no heart sometimes does.
 - `tests/traffic.rs`: 40 families come by car to a place that is full. Nobody stands in the road while the one they follow walks away.
 - `tests/living.rs`: nobody loves again before they know.
 - `sim-host/tests/story.rs`: every shared row of several hundred people is there once and rests on the record; every rescue is in the story of both; whatever befell a family in one tick is on their page and over the picture in the order of the record, none of it missing; whoever has not the nerve to run is told apart from whoever waits; nobody hears the news from somebody they told it to.
+- The same file has the Kents word for word: what the record, the family page, the words under the picture and the stories of all three say of 10:05, and nothing missing. And it follows one outbreak tick by tick: whoever is said to be frozen stands frozen, their card says so, and they do not move; whoever is too frightened to run is not drawn cowering; whoever waits by choice, or has one of the undead only on another floor, is neither.
 - `sim-host/tests/fights.rs`, `grabs.rs`: whoever helps stands beside those they help, also around a wall, and is on record as the helper.
 - Nobody turns to a shot before the gun is seen to flash: with the outbreaks of this engine one of 151 did, by a tenth of a second, because the fight was reckoned without its walls as long as nobody looked at it. Now it is reckoned with some time to spare.
 - Everybody who strikes at one of the undead is seen to strike. The one exception, 8 of 466 strokes in the test, is one of the undead whom the engine has in two fights in one tick, in the street and on a floor of a house. It is seen in one of them.

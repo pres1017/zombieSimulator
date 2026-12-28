@@ -24,7 +24,7 @@ Nearly all that was found in four parts, by reading, by Astra or by Preston, is 
 | **Somebody knows what nobody told them** | Guilt over a death they had not heard of; a new love while the partner lay dead elsewhere; hearing the news from somebody they told it to; a page that gave away a bite its owner had not found | One place that answers "do they know, and from whom", asked by every rule and every sentence |
 | **Nobody made the choice** | Parents walked on without their child; children led their parents; a family stood in a field because one flag said they sat in a car | Where one person decides for several, ask each who would mind |
 | **One event told in several voices** | A departure as three rows, a meeting without who looked for whom, a rescue that only the fight knew | One line in the record per event, and every page tells from that line |
-| **The picture and the record drift apart** | Somebody runs who has already arrived; a zombie is pulled off from three meters away; the camera is back at peace in the middle of a fight | Tests that measure distances and speeds in what is drawn, not only in what is recorded |
+| **The picture and the record drift apart** | Somebody freezes with fear and walks on; somebody runs who has already arrived; a zombie is pulled off from three meters away; the camera is back at peace in the middle of a fight | Tests that measure distances and speeds in what is drawn, not only in what is recorded |
 | **Tests that could not fail** | Two found in 4D alone: one looked for lines by a name they do not have, one took its measurements from the wrong place | Break the code once and see the test fail before it counts |
 
 ## Put right at the end
@@ -53,9 +53,10 @@ Nearly all that was found in four parts, by reading, by Astra or by Preston, is 
 
 7. **Turned away, a family walks on** although their car stands at the door.
 8. **Husband and wife are a tie of the household, not of the heart.** Only couples who find each other during an outbreak are partners to the engine, so somebody married could fall in love with another. It is rare: 5 new couples in 24 outbreaks.
-9. **A neighbor killed right outside a door** is not noticed inside.
-10. **Two fights over one zombie** in one step, with no way between them, show it in only the first.
-11. The list from [Phase 3](phase-3-retrospective.md#still-wrong-in-the-order-i-would-take-it), 6 to 10: outlines, rooms, doorways.
+9. **Fear does not stop anybody in the street.** Somebody who freezes there walks on to the nearest house or behind whoever leads them. The words say so now. Whether they should stand still, and what that costs, is a question for Preston.
+10. **A neighbor killed right outside a door** is not noticed inside.
+11. **Two fights over one zombie** in one step, with no way between them, show it in only the first.
+12. The list from [Phase 3](phase-3-retrospective.md#still-wrong-in-the-order-i-would-take-it), 6 to 10: outlines, rooms, doorways.
 
 **Not known yet**
 
@@ -66,7 +67,7 @@ Nearly all that was found in four parts, by reading, by Astra or by Preston, is 
 
 - **Read strangers, on an ordinary day too.** Every part found something this way that no test had seen, and 4D found the family in the field.
 - **Count before changing.** Half of what looked like indifference was fear, and needed words and a posture, not other behavior. The other half was real.
-- **Name who is counted before counting.** "94 of 96 parents stayed" was true only of the times somebody did stay. Of all parents it was 93 in 100, and that no parent ever ran was a question for Preston and no detail.
+- **Name who is counted before counting.** "94 of 96 parents stayed" was true only of the times somebody did stay. Of all parents it was 93 in 100, and that no terrified parent ever ran was a question for Preston and no detail.
 - **Choose what to film by reading.** The clip of a rescue was chosen from the stories of six families, and showed a father striking the undead "off him".
 - **Measure the severities over many seeds.** A single one says nothing: with small changes one seed went from 1,362 to 2,786 dead and another from 2,785 to 2,258. Even 98 outbreaks, played before and after, cannot tell a change of a tenth from chance.
 
