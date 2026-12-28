@@ -537,11 +537,15 @@ fn nobody_is_left() {
     let mut store = Store::open(&d.0.join("run")).unwrap();
     let mut r = store.restore_latest().unwrap().run;
     const ESCAPED: i8 = 3;
-    let hu = &mut r.snap.sim.H;
-    for p in 0..hu.n as usize {
-        if hu.alive.data[p] {
-            (hu.mode.data[p], hu.b.data[p]) = (ESCAPED, -1);
+    // (for an hour, since who was in a car then still arrives)
+    for _ in 0..12 {
+        let hu = &mut r.snap.sim.H;
+        for p in 0..hu.n as usize {
+            if hu.alive.data[p] {
+                (hu.mode.data[p], hu.b.data[p]) = (ESCAPED, -1);
+            }
         }
+        r.run_ticks(1, "day").unwrap();
     }
     while r.sim().tick < 300 {
         r.run_ticks(1, "day").unwrap();
