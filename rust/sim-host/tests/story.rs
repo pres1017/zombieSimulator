@@ -871,22 +871,22 @@ fn one_moment_has_one_order(v: &View, log: &HashMap<u64, Value>) {
     assert!(all >= 8 && whole >= 1, "{all} such moments, {whole} of four things or more");
 }
 
-/// One such moment, word for word: two of the undead reach the Kents at home, and the mother gets both of her children
-/// loose before she dies of it. What the record has, the page of the family, what is read under the picture and the
+/// One such moment, word for word: four of the undead reach the Hendricksons at home, and the eldest gets both of his
+/// brothers loose before he dies of it. What the record has, the page of the family, what is read under the picture and the
 /// stories of all three tell the same, in the same order, and none of it is left out.
 #[test]
-fn the_kents_at_five_past_ten() {
-    const T: i64 = 169;
-    let (hannah, bryan, mary) = (5662, 5663, 5664);
-    let d = Dir::new("kents");
-    let sets = vec!["run.seed=26".into(), "run.origin=closed_doors".into()];
+fn the_hendricksons_at_a_quarter_to_five() {
+    const T: i64 = 249;
+    let (bruce, joshua, john) = (612, 613, 614);
+    let d = Dir::new("hendricksons");
+    let sets = vec!["run.seed=2".into(), "run.origin=closed_doors".into()];
     let sets = sim_host::severity::with("severe", "small", sets).unwrap();
     let sets: Vec<&str> = sets.iter().map(String::as_str).collect();
     let mut h = begin_with(&d, "run", "configs/small.yaml", &sets);
     to(&mut h, T + 1);
     let n = h.save(None);
     wait(&h, |h| h.saves().iter().any(|s| s.0 == n && s.1.is_ok()));
-    // what is told live of that tick, before anything is read back from a file ("<5662|Hannah>" is a name to press)
+    // what is told live of that tick, before anything is read back from a file ("<612|Bruce>" is a name to press)
     let plain = |v: &Value| -> String {
         let mut parts = v.as_str().unwrap().split('<');
         let first = parts.next().unwrap().to_string();
@@ -896,9 +896,9 @@ fn the_kents_at_five_past_ten() {
         let of = said["beats"].as_array().unwrap().iter().filter(|b| b["tick"] == T);
         of.map(|b| plain(&b["head"])).collect()
     };
-    let watched = beats(&ask(&mut h, json!({"do": "watch", "id": hannah, "from": T})));
-    let stories = [hannah, bryan, mary].map(|p| beats(&ask(&mut h, json!({"do": "story", "id": p}))));
-    let page = ask(&mut h, json!({"do": "lines", "of": "family", "id": hannah}));
+    let watched = beats(&ask(&mut h, json!({"do": "watch", "id": bruce, "from": T})));
+    let stories = [bruce, joshua, john].map(|p| beats(&ask(&mut h, json!({"do": "story", "id": p}))));
+    let page = ask(&mut h, json!({"do": "lines", "of": "family", "id": bruce}));
     let page = page["rows"].as_array().unwrap().iter().filter(|r| r["tick"] == T);
     let page: Vec<String> = page.map(|r| plain(&r["head"])).collect();
     h.stop(false);
@@ -906,42 +906,42 @@ fn the_kents_at_five_past_ten() {
     let store = Store::open_read_only(&d.0.join("run")).unwrap();
     let ck = store.list().unwrap().into_iter().filter_map(|c| c.1.ok()).max_by_key(|c| c.tick).unwrap();
     let past = store.history(&ck).unwrap();
-    let all = past.at(T + 1).about_any(&[hannah, bryan, mary].map(|p| (What::Person, p)), T).unwrap();
+    let all = past.at(T + 1).about_any(&[bruce, joshua, john].map(|p| (What::Person, p)), T).unwrap();
     let record: Vec<(&str, Option<i64>, Option<i64>)> = all
         .iter()
         .filter(|e| ["pulled_off", "bitten", "death"].contains(&e.kind.as_str()))
         .map(|e| (e.kind.as_str(), e.says["a"].as_i64(), e.says["b"].as_i64()))
         .collect();
-    let (a, b, c) = (Some(hannah), Some(bryan), Some(mary));
-    assert_eq!(record, [("pulled_off", a, b), ("bitten", c, None), ("pulled_off", a, c), ("death", a, None)]);
+    let (a, b, c) = (Some(bruce), Some(joshua), Some(john));
+    assert_eq!(record, [("pulled_off", a, c), ("bitten", b, None), ("pulled_off", a, b), ("death", a, None)]);
     let told = [
-        "Hannah pulls one of the undead off Bryan",
-        "Mary is bitten by what had been Donna Combs",
-        "Hannah pulls one of the undead off Mary",
-        "Hannah dies at a house in Ashford",
+        "Bruce pulls one of the undead off John",
+        "Joshua is bitten by what had been Denise Gonzalez",
+        "Bruce pulls one of the undead off Joshua",
+        "Bruce dies at a house in Kemper",
     ];
     assert_eq!(page, told);
-    let others = |h: &String| !h.contains(" reach ") && !h.contains(" knows now ");
+    let others = |h: &String| ![" reach ", " knows now ", " learns ", " hides"].iter().any(|w| h.contains(w));
     assert_eq!(watched.into_iter().filter(others).collect::<Vec<_>>(), told);
     let own = stories.map(|s| s.into_iter().filter(others).collect::<Vec<_>>());
     assert_eq!(
         own[0],
         [
-            "She pulls one of the undead off Bryan",
-            "She pulls one of the undead off Mary",
-            "She dies at a house in Ashford"
+            "He pulls one of the undead off John",
+            "He pulls one of the undead off Joshua",
+            "He dies at a house in Kemper"
         ]
     );
-    assert_eq!(own[1], ["Hannah pulls one of the undead off him", "Hannah, his mother, dies at a house in Ashford"]);
     assert_eq!(
-        own[2],
+        own[1],
         [
-            "She is scratched on the left arm by what had been Donna Combs",
-            "She is bitten by what had been Donna Combs",
-            "Hannah pulls one of the undead off her",
-            "Hannah, her mother, dies at a house in Ashford"
+            "He is scratched on the torso by what had been Denise Gonzalez",
+            "He is bitten by what had been Denise Gonzalez",
+            "Bruce pulls one of the undead off him",
+            "Bruce, his brother, dies at a house in Kemper"
         ]
     );
+    assert_eq!(own[2], ["Bruce pulls one of the undead off him", "Bruce, his brother, dies at a house in Kemper"]);
 }
 
 /// Whoever got one of the undead off somebody: each time is in the story of both, once, by name if they are of one
@@ -1291,7 +1291,9 @@ fn found_again_after_a_school_day() {
         for (m, _) in f.close_to(k).into_iter().filter(|x| x.1 == "parent") {
             let with = v.together(k, m, 0).unwrap();
             // (apart since before the child knew, for three hours, one of them after)
-            let Some(w) = with.windows(2).find(|w| w[0].1.is_some_and(|t| t <= knew && w[1].0 - t >= 36) && w[1].0 >= knew + 12) else {
+            let Some(w) =
+                with.windows(2).find(|w| w[0].1.is_some_and(|t| t <= knew && w[1].0 - t >= 36) && w[1].0 >= knew + 12)
+            else {
                 quick += 1;
                 continue;
             };

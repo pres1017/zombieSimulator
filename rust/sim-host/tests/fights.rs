@@ -1472,6 +1472,64 @@ fn whoever_is_followed_to_a_fight_goes_at_one_pace() {
     assert!(rushed.is_empty(), "{rushed:?}");
 }
 
+/// Whoever the camera stays with, before a fight, through it and after it, indoors and out, and whenever the
+/// clock takes another pace: from no frame to the next are they somewhere else. (Astra saw somebody who had
+/// just pulled free, and the camera with them, leap to the far end of the porch and back.)
+#[test]
+fn whoever_is_followed_never_leaps() {
+    let d = Dir::new("fights-leaps");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    let (mut n, mut changes, mut leaps) = (0, 0, vec![]);
+    for i in (1..snaps.len() - 2).step_by(5) {
+        for c in snaps[i].clashes.iter().filter(|c| c.more == 0 && !c.blows.is_empty()).take(1) {
+            let up =
+                |p: &u32| snaps[i + 1].people.s.get(*p as usize).is_some_and(|s| s & (state::DEAD | state::GONE) == 0);
+            let Some(p) = c.people.iter().map(|p| p.id).find(up) else { continue };
+            n += 1;
+            let id = i64::from(p);
+            let mut live = Live::new(map.clone(), land.clone());
+            live.chosen = Some((Kind::Person, id));
+            let (mut time, mut at, mut open) = (0.0, (c.people[0].x, c.people[0].y), None);
+            // (where, in which building if it is open, and at which pace)
+            let mut path: Vec<(P, i32, f32)> = vec![];
+            for (s, paces) in [(i - 1, [5.0, 5.0]), (i, [30.0, 10.0]), (i + 1, [5.0, 30.0]), (i + 2, [30.0, 5.0])] {
+                live.take(snaps[s].clone());
+                for lasts in paces {
+                    for _ in 0..(lasts / 2.0 * FPS) as usize {
+                        time += 1.0 / FPS;
+                        live.frame(Eye { lasts, ..eye(at.0, at.1, 14.0, time) });
+                        let Some((q, b)) = live.place(Kind::Person, id) else { continue };
+                        let want = u32::try_from(b).ok().map(|b| (b, live.floor(Kind::Person, id).unwrap_or(0)));
+                        path.push((q, if want == open { b } else { -3 }, lasts));
+                        at = q;
+                        if want != open {
+                            open = want;
+                            live.inside.open(&map, &land, open);
+                        }
+                    }
+                }
+            }
+            let step = |k: usize| dist(path[k].0, path[k + 1].0);
+            for k in 1..path.len() - 2 {
+                // (on foot, or in the open building: a closed one is one place, and in a car they are where that is)
+                if path[k - 1..k + 3].iter().any(|q| q.1 != path[k].1 || q.1 < -1) {
+                    continue;
+                }
+                changes += usize::from(path[k].2 != path[k + 1].2);
+                // (a corner of the way makes a step short: so also by what anybody does at that pace)
+                let most = 36.0 / FPS * 25.0 / path[k + 1].2;
+                if step(k) > most && step(k) > 1.5 * step(k - 1).max(step(k + 1)) {
+                    leaps.push((snaps[i].tick, p, path[k], path[k + 1], step(k)));
+                }
+            }
+        }
+    }
+    println!("{n} followed, {changes} other paces, {} leaps", leaps.len());
+    assert!(n > 25 && changes > 40, "{n}, {changes}");
+    assert!(leaps.is_empty(), "{leaps:#?}");
+}
+
 /// In an open building those who stand do so clear of each other and of whoever lies there, as far as there is
 /// room for it, so that one can tell who holds what.
 #[test]

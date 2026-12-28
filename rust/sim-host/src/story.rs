@@ -922,9 +922,8 @@ impl<'a> Teller<'a> {
                         .is_some_and(|s| s.routine || s.doing == Some("routine")))
                 };
                 let ordinary = usual(m)? || usual(p)?;
-                let missed = |q: i64| -> Result<bool> {
-                    Ok(self.v.aware_since(q)?.is_some_and(|a| a >= from && t - a >= HOUR))
-                };
+                let missed =
+                    |q: i64| -> Result<bool> { Ok(self.v.aware_since(q)?.is_some_and(|a| a >= from && t - a >= HOUR)) };
                 if (!ordinary || missed(p)? || missed(m)?) && self.there(m, t)? && self.there(p, t)? {
                     found.push((m, from));
                 }
@@ -1068,15 +1067,23 @@ impl<'a> Teller<'a> {
             }
             // (whom they bring there: told on the way out, by whom each goes with)
             let brings = |e: &&Event| {
-                e.kind == "escort" && deed(e, "by") == Some(p) && deed(e, "to") == Some(b) && (0..=HOUR).contains(&(s.from - e.t))
+                e.kind == "escort"
+                    && deed(e, "by") == Some(p)
+                    && deed(e, "to") == Some(b)
+                    && (0..=HOUR).contains(&(s.from - e.t))
             };
             let mut brought: Vec<&Event> = own.iter().filter(brings).collect();
             brought.retain(|e| path[..k].last().is_none_or(|x| e.t >= x.from - 1));
             let whom: Vec<i64> = brought.iter().filter_map(|e| deed(e, "a")).collect();
             // (whoever has set out to fetch a child goes where the child is: that is one errand)
-            let fetch = |x: &&mut Beat| x.kind == "turn" && x.rests.iter().any(|r| matches!(r, Rest::Line(n) if own.iter().any(|e| {
-                e.n == *n && e.kind == "fetch_child" && deed(e, "a") == Some(p) && deed(e, "bld") == Some(b)
-            })));
+            let fetch = |x: &&mut Beat| {
+                x.kind == "turn"
+                    && x.rests.iter().any(|r| {
+                        matches!(r, Rest::Line(n) if own.iter().any(|e| {
+                            e.n == *n && e.kind == "fetch_child" && deed(e, "a") == Some(p) && deed(e, "bld") == Some(b)
+                        }))
+                    })
+            };
             if b != home && b != work {
                 if let Some(x) = all.iter_mut().rev().filter(|x| (0..=HOUR).contains(&(s.from - x.t))).find(fetch) {
                     x.why.push(format!("At {}", self.building(b)));

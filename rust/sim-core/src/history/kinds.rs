@@ -61,10 +61,10 @@ pub fn role(kind: &str, key: &str) -> Option<Option<What>> {
         "bld" | "tgt" | "back_to" => Building,
         "g" | "g2" => Group,
         "z" => Undead,
-        "t" | "k" | "x" | "y" | "n" | "v" | "id" | "d" | "h" | "m" | "to" | "out" | "frm" | "why" | "what" | "how" | "text"
-        | "note" | "name" | "kind" | "place" | "room" | "outcome" | "exit" | "cause" | "part" | "gun" | "style"
-        | "news" | "via" | "said" | "mode" | "shot" | "clock" | "arms" | "drawn" | "values" | "posts" | "opts"
-        | "cut" | "need" | "w" | "p" | "ph" | "specials" | "z_n" => return Some(None),
+        "t" | "k" | "x" | "y" | "n" | "v" | "id" | "d" | "h" | "m" | "to" | "out" | "frm" | "why" | "what" | "how"
+        | "text" | "note" | "name" | "kind" | "place" | "room" | "outcome" | "exit" | "cause" | "part" | "gun"
+        | "style" | "news" | "via" | "said" | "mode" | "shot" | "clock" | "arms" | "drawn" | "values" | "posts"
+        | "opts" | "cut" | "need" | "w" | "p" | "ph" | "specials" | "z_n" => return Some(None),
         "acts" | "again" | "against" | "alive" | "at_x" | "at_y" | "aware" | "backed" | "bitten_at" | "bought"
         | "breaches" | "came" | "car" | "cast_out" | "chasers" | "contained" | "crawling" | "danger" | "day"
         | "days" | "days_left" | "dead" | "down" | "eats_last" | "empty" | "enclaves" | "errand" | "escaped"

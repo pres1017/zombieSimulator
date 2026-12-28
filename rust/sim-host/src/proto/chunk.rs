@@ -71,7 +71,11 @@ pub struct Chunk {
     pub wires: Vec<[f32; 3]>,
     pub plants: Vec<f32>,
     pub lamps: Vec<Lamp>,
+    pub fences: Vec<Fence>,
 }
+
+/// A length of fence, from post to post in the county, and how high it is, m.
+pub type Fence = ((f32, f32), (f32, f32), f32);
 
 /// Every road of the county as a thin quad, for looking from far away: the shader makes each as
 /// wide as can be seen. `nrm` is the way across, `bay` half its width and its kind.
@@ -753,6 +757,8 @@ impl Maker<'_> {
             return;
         }
         for (u, v) in stand {
+            let [p, q] = [u, v].map(|w| f.at(w.0, w.1, 0.0)).map(|g| (g[0] + self.c.x, self.c.y - g[2]));
+            self.c.fences.push((p, q, high));
             f.wall(&mut self.c.solid, u, v, 0.0, high, (2.0, 1.0), look);
             f.wall(&mut self.c.solid, v, u, 0.0, high, (2.0, 1.0), look);
         }

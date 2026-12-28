@@ -279,7 +279,8 @@ fn fields(o: &Around, mut more: usize, g: &mut Grounds) {
             let far = |&(i, j): &(usize, usize)| {
                 let (p, q) = (at(i, j), at(i + w - 1, j + h - 1));
                 let mid = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
-                gap((mid.0.clamp(-o.lot.w / 2.0, o.lot.w / 2.0).clamp(p.0, q.0), 0.0f32.clamp(p.1, q.1))) + 0.1 * mid.0.hypot(mid.1)
+                gap((mid.0.clamp(-o.lot.w / 2.0, o.lot.w / 2.0).clamp(p.0, q.0), 0.0f32.clamp(p.1, q.1)))
+                    + 0.1 * mid.0.hypot(mid.1)
             };
             if let Some(s) = spots.min_by(|p, q| far(p).total_cmp(&far(q))) {
                 found = Some((s, w, h, n, deep));

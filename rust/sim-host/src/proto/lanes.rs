@@ -135,9 +135,7 @@ impl Lanes {
     pub fn holds(&self, p: P, slack: f32) -> bool {
         self.by(p, 4.0 + slack).into_iter().any(|k| {
             let l = &self.all[k as usize];
-            l.pts
-                .windows(2)
-                .any(|w| dist(p, on_segment(p, &[w[0].0, w[0].1, w[1].0, w[1].1])) < l.half + slack)
+            l.pts.windows(2).any(|w| dist(p, on_segment(p, &[w[0].0, w[0].1, w[1].0, w[1].1])) < l.half + slack)
         }) || around(p, 24.0).filter_map(|c| self.end_in.get(&c)).flatten().any(|e| {
             let e = &self.ends[e];
             let from = (e.at.0 + e.on.0 * 6.0, e.at.1 + e.on.1 * 6.0);
@@ -156,11 +154,9 @@ impl Lanes {
     /// From a building to the road: every corner on its lane, and on those that one runs into. From
     /// where it is nearest to `from`.
     pub fn out(&self, b: u32, from: P) -> Option<Vec<P>> {
-        let mut k = self
-            .by(from, 80.0)
-            .into_iter()
-            .filter(|&k| self.all[k as usize].b == b)
-            .min_by(|&x, &y| dist(self.all[x as usize].pts[0], from).total_cmp(&dist(self.all[y as usize].pts[0], from)))?;
+        let mut k = self.by(from, 80.0).into_iter().filter(|&k| self.all[k as usize].b == b).min_by(|&x, &y| {
+            dist(self.all[x as usize].pts[0], from).total_cmp(&dist(self.all[y as usize].pts[0], from))
+        })?;
         let (mut at, mut way) = (0, vec![]);
         // (each runs into one that was there before it: this ends)
         loop {
@@ -205,7 +201,8 @@ impl Search<'_> {
             k == self.b && !self.land.lots[k as usize].holds(p.0, p.1, self.half - 0.6)
         }) && !self.land.wet(self.map, p)
             && !self.barred.iter().any(near_barred)
-            && !(self.g.stalls.len() > 3 && self.g.stall_at(self.land.lots[self.b as usize].inward(p.0, p.1), self.half - 0.4))
+            && !(self.g.stalls.len() > 3
+                && self.g.stall_at(self.land.lots[self.b as usize].inward(p.0, p.1), self.half - 0.4))
     }
 
     /// Whether one can drive straight from one place to the other.
@@ -487,7 +484,11 @@ impl Land {
             let s = Search { land: self, map, lanes: &self.lanes, b, g: &g, half, barred };
             let from: Vec<P> = {
                 let open: Vec<P> = from.iter().copied().filter(|p| s.open(*p)).collect();
-                if open.is_empty() { from } else { open }
+                if open.is_empty() {
+                    from
+                } else {
+                    open
+                }
             };
             let Some(way) = s.straight(&from, far * 1.6 + 40.0).or_else(|| s.winding(&from, far)) else { continue };
             let lane = Lane { paved, ..s.cut(way) };

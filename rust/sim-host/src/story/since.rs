@@ -273,8 +273,9 @@ pub fn since(v: View, kept: &[Kept], from: i64, county: bool, dev: bool) -> Resu
     out["places"] = json!(places);
     if county {
         let of = |fr: &Frame| {
-            let n = |bit: u8| fr.people.iter().filter(|r| r.s & bit != 0).count();
-            let (dead, gone) = (n(state::DEAD), n(state::GONE));
+            let dead = fr.people.iter().filter(|r| r.s & state::DEAD != 0).count();
+            // (who got out and turned out there is one of the dead)
+            let gone = fr.people.iter().filter(|r| r.s & (state::DEAD | state::GONE) == state::GONE).count();
             let up = fr.undead.iter().filter(|r| r.s & (state::DEAD | state::GONE) == 0).count();
             json!({"living": fr.people.len() - fr.people.iter().filter(|r| r.s & (state::DEAD | state::GONE) != 0).count(),
                    "undead": up, "dead": dead, "gone": gone})

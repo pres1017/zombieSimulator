@@ -293,7 +293,8 @@ impl Land {
         let homes = self.stands_by(l.x, l.y, 30.0).into_iter().filter(|&j| {
             matches!(map.houses[j as usize].kind, 0 | 2 | 3) && area(&self.lots[j as usize]) > area(l) * 1.2
         });
-        let near = homes.map(|j| (apart(&self.lots[j as usize]), j)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let near =
+            homes.map(|j| (apart(&self.lots[j as usize]), j)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         near.filter(|n| n.0 < 14.0).map_or(k, |n| n.1)
     }
 

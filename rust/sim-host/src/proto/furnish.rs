@@ -216,6 +216,26 @@ impl Fit<'_> {
         }
     }
 
+    /// The rows of counters since `from` as a large kitchen has them: here a range of stoves, there
+    /// where they wash up or keep things cold, and between those the counters to work at.
+    fn galley(&mut self, from: usize) {
+        let rows = self.room.things.split_off(from);
+        for (n, t) in rows.into_iter().enumerate() {
+            let parts: &[(What, f32)] = match (n + self.salt as usize) % 5 {
+                0 => &[(What::Stove, 0.8), (What::Stove, 0.8), (What::Counter, 0.8)],
+                2 => &[(What::Sink, 1.6), (What::Counter, 0.8)],
+                3 => &[(What::Counter, 1.6), (What::Fridge, 0.8)],
+                _ => &[(What::Counter, 2.4)],
+            };
+            let mut along = -t.wide / 2.0;
+            for &(what, wide) in parts {
+                let at = t.at(along + wide / 2.0, t.deep / 2.0);
+                self.room.things.push(Thing { what, at, wide, ..t });
+                along += wide;
+            }
+        }
+    }
+
     fn longer(&self) -> u8 {
         u8::from(self.room.r.w() < self.room.r.d())
     }
@@ -460,7 +480,9 @@ pub fn furnish(
         "kitchen" => {
             f.kitchen();
             if !home && area > 40.0 {
+                let from = f.room.things.len();
                 f.rows(Counter, 2.4, 0.8, 1.3, 1.2, f.longer(), many(4, 12.0));
+                f.galley(from);
             }
         }
         "bathroom" => f.bath(true),

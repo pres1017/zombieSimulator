@@ -736,6 +736,9 @@ impl Fights {
             joins.filter(|_| m.trip.as_ref().is_some_and(|t| !t.stroll && !t.hidden && !t.vanishes))
         {
             let mut all = m.rest_of_way();
+            // (where they are on their way to can have changed since this was worked out: then around the walls from there)
+            let end = all[all.len() - 1];
+            let way = if dist(end, way[0]) > 0.5 { walls.way(end, way[way.len() - 1]) } else { way };
             all.extend(way.into_iter().skip(1));
             m.go_by(all, beat.time);
             if let Some(t) = &mut m.trip {

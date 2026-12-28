@@ -32,8 +32,6 @@ const TWISTS := 0.12
 var turning := false
 var _rested := 0.0
 var _twist := 0.0
-## The view is being turned by a finger that rested.
-signal turns
 ## A finger is put on the picture, or the wheel turned: the camera is the player's.
 signal touched
 ## This finger has taken the camera back: it may go on and drag, but it does not also touch what is there.
@@ -189,7 +187,6 @@ func _by_hand(delta: float) -> void:
 		_rested += delta
 		if _rested >= RESTS:
 			turning = true
-			turns.emit()
 
 
 func let_go() -> void:

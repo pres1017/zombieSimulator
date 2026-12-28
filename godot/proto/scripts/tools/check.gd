@@ -3,10 +3,10 @@ extends "res://scripts/tools/check.gd"
 ## res://proto/town.tscn -- --check. What differs is where things are to be touched.
 
 
-## --check=stories, --check=watch, --check=keep: only what is told of people, the camera that finds its
+## --check=stories, --check=watch, --check=keep, --check=hand (turning and lights): only what is told of people, the camera that finds its
 ## own way, or what one keeps an eye on.
 func run() -> void:
-	if Main.arg("check") not in ["stories", "watch", "keep", "ends"]:
+	if Main.arg("check") not in ["stories", "watch", "keep", "ends", "hand"]:
 		await super()
 		return
 	await frames(3)
@@ -24,6 +24,11 @@ func run() -> void:
 			await _watched()
 		"keep":
 			await _keeping()
+		"hand":
+			get_window().size = Vector2i(1280, 720)
+			await frames(3)
+			await _turned()
+			await _lit()
 	print("CHECK ", "all hold" if _bad == 0 else "%d FAILED" % _bad)
 	main.quit(mini(_bad, 1))
 
@@ -69,6 +74,8 @@ func _by_touch() -> void:
 	_finger(1, mid, false)
 	hold("two fingers zoom", absf(rig.ppm() - 1.0) < 0.02, rig.ppm())
 	hold("and open nothing", not main.hud.card.visible)
+	await _turned()
+	await _lit()
 	await _followed()
 	await _stories()
 	await _watched()
@@ -492,6 +499,132 @@ func _ways(d: Director, small: Dictionary, one: int) -> void:
 
 
 ## The tap that takes the camera back opens nothing and closes nothing, wherever it falls; the next one does.
+## The view turned by keys, by the mouse, by a finger that rests and by two that twist.
+func _turned() -> void:
+	var rig := main.rig as TownRig
+	var town: Dictionary = main.world.towns[0]
+	var mid := get_viewport().get_visible_rect().size / 2
+	main.hud.back()
+	main.set_playing(false)
+	rig.follow = Callable()
+	rig.face(0.0)
+	rig.go(town.at, 8.0, true)
+	await frames(3)
+	var key := func(code: Key, down: bool) -> void:
+		var e := InputEventKey.new()
+		e.physical_keycode = code
+		e.keycode = code
+		e.pressed = down
+		Input.parse_input_event(e)
+	var by := {}
+	for code: Key in [KEY_Q, KEY_E]:
+		var was := rig.turned
+		key.call(code, true)
+		await until(func() -> bool: return absf(rig.turned - was) > 0.2, 5.0)
+		key.call(code, false)
+		await frames(3)
+		by[code] = rig.turned - was
+	hold("Q and E turn the view, each its own way", by[KEY_Q] > 0.15 and by[KEY_E] < -0.15, by)
+	hold("about the middle of the screen", rig.position.distance_to(town.at) < 0.1, rig.position.distance_to(town.at))
+	var before := rig.turned
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_RIGHT
+	press.position = mid
+	press.pressed = true
+	Input.parse_input_event(press)
+	var move := InputEventMouseMotion.new()
+	move.position = mid + Vector2(80, 0)
+	move.relative = Vector2(80, 0)
+	move.button_mask = MOUSE_BUTTON_MASK_RIGHT
+	Input.parse_input_event(move)
+	var up: InputEventMouseButton = press.duplicate()
+	up.pressed = false
+	Input.parse_input_event(up)
+	await frames(3)
+	hold("so does the right button of the mouse", absf(rig.turned - before) > 0.3 and rig.position.distance_to(town.at) < 0.1, rig.turned - before)
+	# a finger that moves at once drags, one that rests first turns, and neither opens anything
+	before = rig.turned
+	_finger(0, mid, true)
+	_slide(0, mid, mid + Vector2(80, 0))
+	_finger(0, mid + Vector2(80, 0), false)
+	await frames(3)
+	hold("a finger that moves at once drags the ground", rig.turned == before and rig.position.distance_to(town.at) > 5.0, rig.position.distance_to(town.at))
+	rig.go(town.at, 8.0, true)
+	await frames(3)
+	_finger(0, mid, true)
+	await until(func() -> bool: return rig.turning, 3.0)
+	_slide(0, mid, mid + Vector2(80, 0))
+	await frames(2)
+	_finger(0, mid + Vector2(80, 0), false)
+	await frames(3)
+	hold("one that rests first turns the view", absf(rig.turned - before) > 0.3 and rig.position.distance_to(town.at) < 0.1, [rig.turned - before, rig.position.distance_to(town.at)])
+	hold("and touches nothing there", not main.hud.card.visible and not rig.turning)
+	# two fingers, one going around the other
+	before = rig.turned
+	var a := mid - Vector2(100, 0)
+	_finger(0, a, true)
+	_finger(1, mid + Vector2(100, 0), true)
+	var last := mid + Vector2(100, 0)
+	for k in 12:
+		var to := a + Vector2.from_angle((k + 1) * 0.05) * 200.0
+		_slide(1, last, to)
+		last = to
+	await frames(3)
+	_finger(1, last, false)
+	_finger(0, a, false)
+	hold("two fingers that twist turn it too", absf(rig.turned - before) > 0.3, rig.turned - before)
+	rig.overview(true)
+	await frames(3)
+	key.call(KEY_Q, true)
+	await frames(20)
+	key.call(KEY_Q, false)
+	await frames(2)
+	hold("the map of the county keeps north up", absf(rig.yaw()) < 0.001, rig.yaw())
+	rig.face(0.0)
+
+
+## The lights about the living and the undead: only those asked for, and also about those indoors.
+func _lit() -> void:
+	var hud := main.hud as TownHud
+	var t := main.world as Town
+	var rig := main.rig as TownRig
+	var kept: Array = Town.made_out.duplicate()
+	var file := FileAccess.get_file_as_string(Director.SETTINGS) if FileAccess.file_exists(Director.SETTINGS) else ""
+	for l: Array in TownHud.LIGHTS:
+		hud.light_up(l[0], false)
+	hud.back()
+	rig.go(main.world.towns[0].at, 1.0, true)
+	var lit := func() -> int:
+		main._stale = true
+		await frames(4)
+		return t.glowing
+	hold("nobody has a light about them unless asked", await lit.call() == 0, t.glowing)
+	hud._glow.pressed.emit()
+	await frames(2)
+	hold("a button at the side opens the three switches", hud._lights.visible and hud.get_global_rect().encloses(hud._lights.get_global_rect()), hud._lights.get_global_rect())
+	(hud._lights.find_child("living", true, false) as BaseButton).button_pressed = true
+	var living: int = await lit.call()
+	var out: int = t.counts[0]
+	hold("the living have one, also those in closed houses", living > out + 50, [living, out])
+	(hud._lights.find_child("living", true, false) as BaseButton).button_pressed = false
+	(hud._lights.find_child("undead", true, false) as BaseButton).button_pressed = true
+	(hud._lights.find_child("special", true, false) as BaseButton).button_pressed = true
+	for id in 2000:
+		var p := main.sim.stage_place(1, id)
+		if is_finite(p.x) and p.w == -1.0:
+			rig.go(Vector2(p.x, p.z), 4.0, true)
+			break
+	var undead: int = await lit.call()
+	hold("the undead have theirs", undead > 0 and undead >= t.counts[1], [undead, t.counts[1]])
+	hold("the choice is kept, and the camera's beside it", Director.settings().get("highlight") == ["undead", "special"] and Director.settings().has("camera") == ("camera" in file), Director.settings())
+	hud._glow.pressed.emit()
+	await frames(2)
+	hold("and the switches close again", not hud._lights.visible)
+	for l: Array in TownHud.LIGHTS:
+		hud.light_up(l[0], l[0] in kept)
+	hud.back()
+
+
 func _light_taps(m: TownMain) -> void:
 	var hud := main.hud as TownHud
 	var rig := main.rig as TownRig

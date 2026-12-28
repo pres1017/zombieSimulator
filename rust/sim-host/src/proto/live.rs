@@ -14,7 +14,7 @@ use sim_core::history::record::{house, state};
 use sim_core::tick::blows::{Arm, Clash, Part};
 use sim_core::tick::Heard;
 
-use super::chunk::{Key, Lamp, WIDTH};
+use super::chunk::{Fence, Key, Lamp, WIDTH};
 use super::clash::{brisk, in_haste, Cue, Doing, Fights, Ground, ENDS};
 use super::folk::Folk;
 use super::gait::{
@@ -236,6 +236,8 @@ pub struct Live {
     heard: usize,
     /// The lamps of the squares that are there.
     pub lamps: HashMap<Key, Vec<Lamp>>,
+    /// And their fences, which people climb over where their way leads across.
+    pub fences: HashMap<Key, Vec<Fence>>,
     pub chosen: Option<(Kind, i64)>,
     pub dev: bool,
     pub figures: Vec<f32>,
@@ -323,6 +325,7 @@ impl Live {
             inside: Indoors::default(),
             heard: 0,
             lamps: HashMap::new(),
+            fences: HashMap::new(),
             chosen: None,
             dev: false,
             figures: vec![],
@@ -748,7 +751,11 @@ impl Live {
                 let straight = (dx * c + dy * s).abs() > 0.94 * dx.hypot(dy);
                 let near = dist(at, on_segment(at, &r));
                 near > WIDTH[usize::from(kind.min(4))] / 2.0 + if straight { 0.0 } else { 7.0 }
-            }) && self.land.stands_by(at.0, at.1, 6.0).into_iter().all(|j| deep(&body, &self.land.lots[j as usize]).is_none())
+            }) && self
+                .land
+                .stands_by(at.0, at.1, 6.0)
+                .into_iter()
+                .all(|j| deep(&body, &self.land.lots[j as usize]).is_none())
                 && !along.iter().any(|p| self.land.lanes.holds(*p, 0.4))
                 && !self.land.grounds_by(at.0, at.1, 40.0).into_iter().any(|j| {
                     let (g, l) = (self.grounds(j), &self.land.lots[j as usize]);
@@ -1582,10 +1589,16 @@ impl Live {
                     self.figure(kind, now, id, at, h, p, TRAIL_FAINT.max(m.gone), e);
                 }
             }
+            let over = if close && m.moving && !(undead && crawls(f.s[k])) { self.over(m.at, m.heading) } else { 0.0 };
+            let had = self.glows.len();
             self.figure(kind, now, id, m.at, m.heading, p, m.gone, e);
+            if over > 0.0 {
+                raise(&mut self.figures, 0, over);
+                raise(&mut self.glows, had, over);
+            }
             if m.gone < 0.6 {
                 let down = self.fights.down((undead, id));
-                self.hits.push(Hit { kind, id, at: m.at, b: -1, high: 0.0, down });
+                self.hits.push(Hit { kind, id, at: m.at, b: -1, high: over, down });
             }
             if undead {
                 self.shown.undead += 1;
@@ -1674,12 +1687,8 @@ impl Live {
             let at = (v.at.0 + e.yaw.sin() * down, v.at.1 - e.yaw.cos() * down);
             let had = self.glows.len();
             self.figure(v.kind, now, v.id, at, v.heading, p, v.gone, e);
-            if let Some(y) = self.figures.len().checked_sub(FLOATS - 7) {
-                self.figures[y] = high;
-            }
-            if let Some(y) = self.glows.len().checked_sub(FLOATS - 7).filter(|_| self.glows.len() > had) {
-                self.glows[y] = high;
-            }
+            raise(&mut self.figures, 0, high);
+            raise(&mut self.glows, had, high);
             let down = v.dead || self.fights.down((undead, v.id));
             self.hits.push(Hit { kind: v.kind, id: v.id, at: v.at, b, high, down });
             match () {
@@ -2029,11 +2038,31 @@ impl Live {
         }
     }
 
+    /// How high off the ground somebody is who comes by `at`: over a fence that is in their way, or not at all.
+    pub fn over(&self, at: P, heading: f32) -> f32 {
+        const BEFORE: f32 = 0.9;
+        let (s, c) = heading.sin_cos();
+        let mut high = 0.0f32;
+        for &(p, q, h) in self.fences.values().flatten() {
+            if (p.0 - at.0).abs() > 4.0 || (p.1 - at.1).abs() > 4.0 {
+                continue;
+            }
+            let (u, v) = (q.0 - p.0, q.1 - p.1);
+            let long = u.hypot(v);
+            let along = ((at.0 - p.0) * u + (at.1 - p.1) * v) / long;
+            let off = ((at.0 - p.0) * v - (at.1 - p.1) * u) / long;
+            // (who walks along it stays on the ground)
+            let across = ((c * v - s * u) / long).abs();
+            if (-0.1..=long + 0.1).contains(&along) && off.abs() < BEFORE && across > 0.3 {
+                high = high.max(h * 0.8 * (1.0 - (off / BEFORE).powi(2)));
+            }
+        }
+        high
+    }
+
     fn glow(&mut self, at: P, high: f32, size: f32, cell: f32, which: usize, gone: f32) {
         Live::put(&mut self.glows, at, 0.0, size, [0.0; 4], [cell, which as f32, 0.0, gone]);
-        if let Some(y) = self.glows.len().checked_sub(FLOATS - 7) {
-            self.glows[y] = high;
-        }
+        raise(&mut self.glows, 0, high);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2416,6 +2445,14 @@ impl Live {
                 Some((self.stand(f.x[k], f.y[k], who, 11, 6.0).0, at))
             }
         }
+    }
+}
+
+/// The last of `to` stands that high, m, if there was one put there since it had `had` numbers.
+fn raise(to: &mut [f32], had: usize, high: f32) {
+    if to.len() > had {
+        let y = to.len() - FLOATS + 7;
+        to[y] = high;
     }
 }
 

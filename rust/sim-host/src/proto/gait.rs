@@ -456,7 +456,13 @@ impl Mover {
     pub fn retime(&mut self, now: f32, by: f32) {
         let then = |t: f32| now + (t - now) * by;
         if let Some(t) = &mut self.trip {
+            let share = t.at(now).walked / t.track.long().max(1e-3);
             (t.t0, t.t1) = (then(t.t0), then(t.t1));
+            // (who has set out has: how long one takes to gather speed is no share of the way, and would put
+            // them back or ahead)
+            if t.starts && share > 0.0 && share < 0.999 {
+                (t.starts, t.t0) = (false, now - (t.t1 - now) * share / (1.0 - share));
+            }
         }
         self.rest = then(self.rest);
     }

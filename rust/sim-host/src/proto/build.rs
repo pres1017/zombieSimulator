@@ -176,11 +176,8 @@ fn coat(id: u32, kind: i8) -> (Look, Look) {
         _ => plain(sf::SIDING, hex(pick(&SIDING, id, 2))),
     };
     let tin = old || kind == 2 && dice(4) < 0.5 || dice(4) < 0.10;
-    let roof = if tin {
-        plain(sf::SEAMED, hex(pick(&METAL, id, 5)))
-    } else {
-        plain(sf::SHINGLE, hex(pick(&ROOFS, id, 5)))
-    };
+    let roof =
+        if tin { plain(sf::SEAMED, hex(pick(&METAL, id, 5))) } else { plain(sf::SHINGLE, hex(pick(&ROOFS, id, 5))) };
     (skin, roof)
 }
 

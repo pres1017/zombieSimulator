@@ -235,8 +235,9 @@ impl SimHost {
         let Some(s) = &mut self.stage else { return VarDictionary::new() };
         let Some((k, c, ms)) = s.loader.take() else { return VarDictionary::new() };
         s.made = (s.made.0.max(ms), s.made.1 + ms, s.made.2 + 1);
-        let Chunk { x, y, ground, solid, dark, wires, plants: p, lamps } = c;
+        let Chunk { x, y, ground, solid, dark, wires, plants: p, lamps, fences } = c;
         s.live.lamps.insert(k, lamps);
+        s.live.fences.insert(k, fences);
         let mut d = vdict! {
             "i" => k.i, "j" => k.j, "near" => k.grain == Grain::Near, "at" => Vector3::new(x, 0.0, -y),
             "corners" => (ground.pos.len() + solid.pos.len()) as i64,
@@ -254,6 +255,7 @@ impl SimHost {
     fn stage_drop(&mut self, i: i64, j: i64, near: bool) {
         self.stage.iter_mut().for_each(|s| {
             s.live.lamps.remove(&key(i, j, near));
+            s.live.fences.remove(&key(i, j, near));
         });
     }
 
