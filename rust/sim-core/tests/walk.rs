@@ -5,12 +5,13 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use sim_core::init::stage;
 use sim_core::pop::cast::{self, CastProfile, Scenario};
 use sim_core::pop::sched::{self, SchedProfile};
-use sim_core::pop::{self, NameTables, Profile};
+use sim_core::pop::{self, NameTables, Profile, Rel};
 use sim_core::start;
 use sim_core::state::generated::WorldWaterCellUnion;
 use sim_core::state::Snapshot;
@@ -641,27 +642,50 @@ fn leaving_the_slow_behind() {
 }
 
 /// The leader of a party goes on without a small child who can't keep up. That is the leader's choice and not
-/// the parents', who walk with them and choose for themselves. One with a heart for others who keeps their nerve
-/// stays with the child, always, and the two are a group of their own then; one whose nerve is gone, with the undead
-/// close, runs more often than not; one without a heart goes on now and then. Where one parent stays and the other
-/// runs, both are on record, and whoever ran has left the child, not only the stranger who led the way.
+/// the parents', who walk with them and choose for themselves. A parent or guardian who keeps their nerve stays with
+/// the child, always, whether they have a heart for others or none; one whose nerve is gone, with the undead close,
+/// runs more often than not. Anybody else of the home who has no heart goes on now and then without being afraid.
+/// Whoever stays and the child are a group of their own then. Where one parent stays and the other runs, both are on
+/// record, and whoever ran has left the child, not only the stranger who led the way.
 #[test]
 fn a_parent_stays_with_a_child_left_behind_unless_fear_wins() {
     let (snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=10"]);
     let who = at_home_adults(&snap, 4000);
     let h = &snap.sim.H;
+    let (by, of, rel) = snap.sim.ties.as_ref().expect("a start of our own knows who is whose");
+    let answers = [Rel::Parent.code(), Rel::Guardian.code()];
+    let own: BTreeSet<(usize, usize)> = (0..by.data.len())
+        .filter(|&k| answers.contains(&rel.data[k]))
+        .map(|k| (by.data[k] as usize, of.data[k] as usize))
+        .collect();
     let home = |p: usize| h.hh_members[h.hh.data[p] as usize].iter().map(|&c| c as usize).filter(|&c| h.alive.data[c]);
-    let child = |p: usize| home(p).find(|&c| (2..8).contains(&h.age.data[c]));
-    let other = |p: usize| home(p).find(|&q| q != p && h.age.data[q] >= 25 && h.mobile.data[q]);
-    let all: Vec<(usize, usize, Option<usize>)> =
-        who.iter().filter_map(|&p| Some((p, child(p)?, other(p)))).step_by(3).take(36).collect();
-    assert!(all.len() >= 20, "{} parents at home", all.len());
-    // heart and nerve of the parent, and whether the other one walks with them too and has no nerve
-    let kinds = [(9.0, 10.0, false), (9.0, 1.0, false), (0.0, 10.0, false), (9.0, 10.0, true)];
-    let (mut stayed, mut went, mut both, mut parted) = ([0; 4], [0; 4], 0, 0);
-    for (k, &(p, c, q)) in all.iter().enumerate() {
-        let l = who.iter().copied().skip(k * 11).find(|&l| h.hh.data[l] != h.hh.data[p]).unwrap();
-        for (kind, &(heart, nerve, two)) in kinds.iter().enumerate() {
+    let small = |c: &usize| (2..8).contains(&h.age.data[*c]);
+    let child = |p: usize| home(p).find(|&c| small(&c) && own.contains(&(p, c)));
+    let other = |p: usize, c: usize| home(p).find(|&q| q != p && h.mobile.data[q] && own.contains(&(q, c)));
+    let parents: Vec<(usize, usize, Option<usize>)> =
+        who.iter().filter_map(|&p| child(p).map(|c| (p, c, other(p, c)))).step_by(3).take(36).collect();
+    // (somebody grown who lives with a child that is not theirs; there are few, so each comes more than once, with
+    // another leader and other dice)
+    let others: Vec<(usize, usize, Option<usize>)> = who
+        .iter()
+        .filter_map(|&p| home(p).find(|&c| small(&c) && !own.contains(&(p, c))).map(|c| (p, c, None)))
+        .collect();
+    assert!(parents.len() >= 20 && others.len() >= 10, "{} parents, {} others", parents.len(), others.len());
+    let others: Vec<_> = others.iter().copied().cycle().take(36).collect();
+    // heart and nerve of the one who is looked at, whether they are a parent or guardian of the child, and whether
+    // the other parent walks with them too and has no nerve
+    let kinds = [
+        (9.0, 10.0, true, false),
+        (9.0, 1.0, true, false),
+        (0.0, 10.0, true, false),
+        (0.0, 1.0, true, false),
+        (9.0, 10.0, true, true),
+        (0.0, 10.0, false, false),
+    ];
+    let (mut stayed, mut went, mut both, mut parted) = ([0; 6], [0; 6], 0, 0);
+    for (kind, &(heart, nerve, parent, two)) in kinds.iter().enumerate() {
+        for (k, &(p, c, q)) in if parent { &parents } else { &others }.iter().enumerate() {
+            let l = who.iter().copied().skip(k * 11).find(|&l| h.hh.data[l] != h.hh.data[p]).unwrap();
             let q = match q {
                 Some(q) if two => vec![q],
                 None if two => continue,
@@ -719,7 +743,7 @@ fn a_parent_stays_with_a_child_left_behind_unless_fear_wins() {
             let stays = stays.filter(|e| in_it(e, p) || q.iter().any(|&q| in_it(e, q)));
             if let Some(e) = &goes {
                 // (whoever goes on is one of theirs, and it is for them to feel if it ends badly)
-                assert_eq!(e["afraid"].as_array().unwrap().is_empty(), kind == 2, "{e}");
+                assert_eq!(e["afraid"].as_array().unwrap().is_empty(), !parent, "{e}");
                 let blame = st.intents.shut_out.0.iter().find(|x| x.0 == c as i64).map(|x| x.1 .1);
                 assert_eq!(blame, e["a"].as_i64(), "{e}");
             }
@@ -746,10 +770,12 @@ fn a_parent_stays_with_a_child_left_behind_unless_fear_wins() {
             }
         }
     }
-    eprintln!("calm, afraid, cold, calm beside one who is afraid: stayed {stayed:?}, went on {went:?}, one of each {both}, parted before {parted}");
-    assert!(stayed[0] >= 8 && went[0] == 0 && stayed[3] >= 5 && went[3] == 0, "{stayed:?} {went:?}");
-    assert!(went[1] > stayed[1] && stayed[1] > 0, "{stayed:?} {went:?}");
-    assert!(stayed[2] > went[2] && went[2] > 0, "{stayed:?} {went:?}");
+    eprintln!("calm, afraid, calm and cold, afraid and cold, calm beside one who is afraid, cold and not theirs: stayed {stayed:?}, went on {went:?}, one of each {both}, parted before {parted}");
+    for calm in [0, 2, 4] {
+        assert!(stayed[calm] >= 5 && went[calm] == 0, "{calm}: {stayed:?} {went:?}");
+    }
+    assert!(went[1] > stayed[1] && stayed[1] > 0 && went[3] > stayed[3], "{stayed:?} {went:?}");
+    assert!(stayed[5] > 0 && went[5] > 0, "{stayed:?} {went:?}");
     assert!(both >= 3, "{both} times one stayed and one went");
 }
 

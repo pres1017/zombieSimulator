@@ -26,6 +26,7 @@ use super::Run;
 use crate::error::Result;
 use crate::geo::kdtree::KdTree;
 use crate::geo::roadindex::RoadIndex;
+use crate::pop::Rel;
 use crate::rng::Generator;
 use crate::router::{Router, TreeStore, BLOCKED_COST};
 pub(super) use arrival::close_errand;
@@ -626,9 +627,17 @@ fn panics(r: &Run, q: usize, sc: f64) -> f64 {
     PANIC * lost * close * (1.5 - sc / 10.0).clamp(0.5, 1.0)
 }
 
+/// Whether `c` is `q`'s to answer for: a parent or guardian of theirs. (Without typed ties, whoever has grown up in
+/// the home they share may be.)
+fn answers_for(r: &Run, q: usize, c: i64) -> bool {
+    let Some((a, b, rel)) = &r.snap.sim.ties else { return r.snap.sim.H.age.data[q] >= 18 };
+    let of = [Rel::Parent.code(), Rel::Guardian.code()];
+    (0..a.data.len()).any(|k| a.data[k] == q as i32 && b.data[k] == c as i32 && of.contains(&rel.data[k]))
+}
+
 /// The leader `li` goes on without `who`: that was for the leader to choose, and those of the children's own
-/// who walk with the party choose for themselves, by what they would give for them and by whether their nerve
-/// holds. Whoever stays has the children to look after from now on; whoever does not has left them too, and both
+/// who walk with the party choose for themselves. A parent stays, unless their nerve gives out; anybody else also
+/// by what they would give for the children. Whoever stays has the children to look after from now on; whoever does not has left them too, and both
 /// are on record, also where one of them stays and another does not.
 fn kin_stay(r: &mut Run, w: &mut World, g: &mut Generator, li: usize, who: &[i64], t: &mut Tally) -> Result<()> {
     let small = |r: &Run, q: usize| r.snap.sim.H.dependent.data[q] || r.snap.sim.H.age.data[q] < 14;
@@ -657,7 +666,9 @@ fn kin_stay(r: &mut Run, w: &mut World, g: &mut Generator, li: usize, who: &[i64
             // (one who was too slow as well has nothing to choose: they are left together)
             let sc = super::undead::sacrifice(r, q as i64, &kids);
             if !who.contains(&(q as i64)) {
-                let (cold, fear) = (((5.5 - sc) / 8.0).clamp(0.0, 0.6), panics(r, q, sc));
+                let theirs = kids.iter().any(|&c| answers_for(r, q, c));
+                let cold = if theirs { 0.0 } else { ((5.5 - sc) / 8.0).clamp(0.0, 0.6) };
+                let fear = panics(r, q, sc);
                 if g.random() < cold.max(fear) {
                     go.push(q);
                     if fear > cold {
