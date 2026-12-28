@@ -1432,7 +1432,9 @@ fn whoever_is_followed_to_a_fight_goes_at_one_pace() {
             let Some(p) = who.max_by(|a, b| long(a).total_cmp(&long(b))).filter(|p| long(p) > 120.0) else { continue };
             let mut live = Live::new(map.clone(), land.clone());
             live.take(w[0].clone());
-            let mut path = vec![at(&w[0], p)];
+            // (as the camera does, from where they are drawn: out of the walls of a hall, that can be some way off)
+            live.frame(Eye { lasts: LASTS, ..eye(at(&w[0], p).0, at(&w[0], p).1, 16.0, 0.0) });
+            let mut path = vec![live.place(Kind::Person, i64::from(p)).map_or(at(&w[0], p), |s| s.0)];
             for n in 0..((LASTS + 1.0) * FPS) as usize {
                 if n == FPS as usize {
                     live.take(w[1].clone());

@@ -1325,20 +1325,26 @@ impl Reel {
                         let of = [(q, st), (st, q), (q, own), (own, q)];
                         of.iter().filter(|(a, b)| ground.hides(*a, *b)).count()
                     };
-                    let sides = [0.8, -0.8].map(|k| (st.0 - dir.1 * k, st.1 + dir.0 * k));
+                    // (or from behind it, where a wall or a table is at both)
+                    let sides = [(0.8, 0.0), (-0.8, 0.0), (0.55, 0.55), (-0.55, 0.55), (0.0, 0.8)]
+                        .map(|(k, b)| (st.0 - dir.1 * k + dir.0 * b, st.1 + dir.0 * k + dir.1 * b));
                     // (from afar, around whatever is between)
                     let gets_there = |q: P| match dist(h, q) {
-                        far if far > OWN_WAY => free(st, q) && (ground.way)(h, q).len() > 1,
-                        far => far <= 0.6 || free(h, q),
+                        far if far > OWN_WAY || !free(h, q) && far > 0.6 => free(st, q) && (ground.way)(h, q).len() > 1,
+                        _ => true,
                     };
-                    let sides = sides.into_iter().filter(|q| gets_there(*q));
-                    let q = sides.min_by(|a, b| bad(*a).cmp(&bad(*b)).then(dist(h, *a).total_cmp(&dist(h, *b))));
+                    let (beside, behind) = sides.split_at(2);
+                    let at_it = |of: &[P]| of.iter().copied().filter(|q| gets_there(*q)).collect::<Vec<P>>();
+                    let sides = Some(at_it(beside)).filter(|v| !v.is_empty()).unwrap_or_else(|| at_it(behind));
+                    let q = sides
+                        .into_iter()
+                        .min_by(|a, b| bad(*a).cmp(&bad(*b)).then(dist(h, *a).total_cmp(&dist(h, *b))));
                     let q = q.unwrap_or(h);
-                    if dist(h, q) > OWN_WAY {
+                    if dist(h, q) > OWN_WAY || dist(h, q) > 0.6 && !free(h, q) {
                         let from = (s - dist(h, q) / COMES).max(self.done(who, s)).min(s - 0.6);
                         self.walk(who, (from, s), &(ground.way)(h, q));
                         at.insert(who, q);
-                    } else if dist(h, q) > 0.6 && free(h, q) {
+                    } else if dist(h, q) > 0.6 {
                         let from = (s - 0.6).max(self.done(who, s)).min(s - 0.35);
                         self.goal(who, from, s, q);
                         at.insert(who, q);
