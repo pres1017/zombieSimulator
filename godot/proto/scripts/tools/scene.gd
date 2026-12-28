@@ -217,6 +217,9 @@ func page() -> void:
 	elif Main.arg("page") == "playback": # (--at=0.1/0.5/1: how far into the run)
 		await playback()
 		return
+	elif Main.arg("page") == "6": # (as the app opens)
+		main.menu.in_play = false
+		main.menu.first()
 	elif Main.arg("page") == "5":
 		pass # (the first page itself)
 	else:

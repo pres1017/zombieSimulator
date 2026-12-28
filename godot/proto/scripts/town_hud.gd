@@ -28,6 +28,7 @@ signal steps_wanted(all: Array, at: int, person: int)
 ## The hours until it begins are to go by at once.
 signal skip_wanted
 signal report_wanted
+signal report_shown(on: bool)
 ## The county is shown as it was, or again as it is.
 signal past_shown(on: bool)
 
@@ -218,13 +219,16 @@ func _make_over() -> void:
 	report.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	add_child(playback)
 	playback.minimum_size_changed.connect(arrange)
+	report.shown.connect(func(on: bool) -> void:
+		bare(on)
+		report_shown.emit(on))
 	report.playback_wanted.connect(func(turns: Array, book_closed: bool) -> void:
-		report.visible = false
+		report.visible = false # (it is only laid aside)
 		playing_back(true)
 		playback.open(turns, book_closed))
 	playback.closed.connect(func() -> void:
 		playing_back(false)
-		report.visible = true)
+		report.reveal(true))
 	report.wanted.connect(func(k: int, i: int) -> void:
 		report.close()
 		wanted.emit(k, i))
@@ -239,6 +243,12 @@ func show_skip(on: bool) -> void:
 
 ## The controls make room for the county as it was, or come back.
 func playing_back(on: bool) -> void:
+	bare(on)
+	past_shown.emit(on)
+
+
+## Nothing over the town, or the controls again.
+func bare(on: bool) -> void:
 	for c: Control in [_chip, _more, _watch, _pill, _left, _right]:
 		c.visible = not on
 	_stats.visible = false
@@ -247,7 +257,6 @@ func playing_back(on: bool) -> void:
 	_ticker.self_modulate.a = 0.0 if on else 1.0
 	if on:
 		card.close_card()
-	past_shown.emit(on)
 	arrange()
 
 

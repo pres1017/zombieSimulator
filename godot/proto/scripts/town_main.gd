@@ -162,6 +162,7 @@ func make_hud() -> Hud:
 	h.steps_wanted.connect(step_through)
 	h.skip_wanted.connect(skip)
 	h.report_wanted.connect(open_report)
+	h.report_shown.connect(to_crossing)
 	h.playback.rig = rig as TownRig
 	_maps.add_child(h.playback.ground)
 	_maps.move_child(h.playback.ground, 0)
@@ -169,6 +170,7 @@ func make_hud() -> Hud:
 	h.past_shown.connect(func(on: bool) -> void:
 		rig.follow = Callable()
 		(_names as TownNames).of_then = on
+		_names.visible = true
 		var t := world as Town
 		t.empty = on
 		t.held = 13.0 if on else -1.0
@@ -258,6 +260,39 @@ func open_report() -> void:
 	set_playing(false)
 	watching.store()
 	(hud as TownHud).report.open(menu.about.get("where", "the county"), watching.followed())
+
+
+## Where one looked before the report was opened: the place, how near, and which way round.
+var _before: Array = []
+
+
+## The report lies over the crossroads one began at, in the light of that evening; and back.
+func to_crossing(on: bool) -> void:
+	var t := world as Town
+	var r := rig as TownRig
+	t.held = 19.4 if on else -1.0
+	t.set_hour(fmod(sim.minute() / 60.0, 24.0))
+	_names.visible = not on
+	rig.follow = Callable()
+	_stale = true
+	if not on:
+		if not _before.is_empty():
+			r.face(_before[2])
+			r.lean = Vector2.ZERO
+			r.go(_before[0], _before[1], true)
+			r.lean = _before[3]
+		_before = []
+		return
+	if _before.is_empty(): # (or it was laid aside for a while)
+		_before = [r.position, r.ppm(), r.turned, r.lean]
+	r.face(0.0)
+	var known: Variant = Backdrop.CROSSINGS.get(menu.about.get("county", ""))
+	var at: Vector2 = Vector2(known.x, -known.y) if known != null else world.towns[0].at
+	(hud as TownHud).report.place = "The same crossing" if known != null else world.towns[0].name
+	var s := Backdrop.square(hud.size)
+	# (the crossing where the picture has it, and as large, but on a wide screen no nearer than it is good to see)
+	r.lean = hud.size / 2 - s.get_center()
+	r.go(at, minf(s.size.x / Backdrop.ACROSS, 9.0), true)
 
 
 ## The hours until the outbreak begins go by as all others do, only as fast as they can.

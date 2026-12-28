@@ -9,6 +9,8 @@ signal closed
 signal details_wanted
 ## To see the county from the first hour to now.
 signal playback_wanted(turns: Array, book_closed: bool)
+## It is open, over the crossing that a run is begun at, or it is not.
+signal shown(on: bool)
 
 const ALIVE := Color("c98f2e")
 const OUT := Color("12a091")
@@ -30,6 +32,10 @@ var _book_closed := false
 var _all_towns := false
 var _scroll := ScrollContainer.new()
 var _body := VBoxContainer.new()
+## The town itself shows through at the top.
+var _town := Backdrop.new()
+## What the place that shows is called.
+var place := "The same crossing"
 
 
 func _init(host: SimHost) -> void:
@@ -38,7 +44,11 @@ func _init(host: SimHost) -> void:
 
 
 func _ready() -> void:
-	add_theme_stylebox_override("panel", Look.box(BACK, 0, 0))
+	add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	add_child(_town)
+	_town.low = 0.47
+	Look.thin(_scroll)
+	_scroll.get_v_scroll_bar().value_changed.connect(func(y: float) -> void: _town.depth = clampf(y / 260.0, 0.0, 1.0))
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_scroll)
 	var in_ := MarginContainer.new()
@@ -62,14 +72,20 @@ func open(name_: String, people: Array) -> void:
 	told = {}
 	_all_towns = false
 	_book_closed = false
-	visible = true
+	reveal(true)
 	_clear()
 	_say("Looking through the record", 17, Look.FAINT)
 	_ask()
 
 
+func reveal(on: bool) -> void:
+	if on != visible:
+		visible = on
+		shown.emit(on)
+
+
 func close() -> void:
-	visible = false
+	reveal(false)
 	closed.emit()
 
 
@@ -154,11 +170,13 @@ func _show() -> void:
 	_clear()
 	var top := HBoxContainer.new()
 	_body.add_child(top)
-	var kicker := Look.label("%s   %s" % ["THE CLOSING REPORT" if told.outcome != "open" or _book_closed else "THE REPORT SO FAR", told.clock.to_upper()], 15, Color(Look.LINK))
+	var kicker := Look.kicker("The closing report" if told.outcome != "open" or _book_closed else "The report so far")
 	kicker.size_flags_horizontal = SIZE_EXPAND_FILL
 	kicker.size_flags_vertical = SIZE_SHRINK_CENTER
 	top.add_child(kicker)
 	top.add_child(TownCard._link_to("Close", close, false))
+	_gap(maxf(size.y * 0.36 - 60.0, 90.0))
+	_body.add_child(Look.kicker("%s, %s" % [place, told.clock.get_slice(",", 0)]))
 	_county()
 	_people()
 	_headlines()
@@ -172,7 +190,7 @@ func _show() -> void:
 
 func _county() -> void:
 	var first: Dictionary = told.headlines[0]
-	_say(first.head, 34, Look.PAPER, true)
+	_body.add_child(Look.bold(first.head, 40))
 	_say(first.text, 18)
 	_gap(6)
 	var c: Dictionary = told.county

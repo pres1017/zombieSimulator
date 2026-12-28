@@ -20,6 +20,11 @@ var last_choice := {}
 
 var _box := VBoxContainer.new()
 var _scroll := ScrollContainer.new()
+## The room between the name and what one can do, where the town is.
+var _sky: Control
+var _plain := ColorRect.new()
+## Behind the page a run is made on.
+var _town := Backdrop.new()
 ## How high the phone's keys stand over it.
 var _keys := 0.0
 
@@ -31,15 +36,23 @@ func _init(host: SimHost) -> void:
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	theme = Look.theme()
-	var back := ColorRect.new()
-	back.color = Color(0.07, 0.08, 0.085, 0.97)
-	back.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	add_child(back)
+	_plain.color = Color(0.07, 0.08, 0.085, 0.97)
+	_plain.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	add_child(_plain)
+	add_child(_town)
+	_town.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_town.visible = false
+	_scroll.get_v_scroll_bar().value_changed.connect(func(y: float) -> void: _town.depth = clampf(y / 260.0, 0.0, 1.0))
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	Look.thin(_scroll)
 	add_child(_scroll)
 	_box.size_flags_horizontal = SIZE_EXPAND_FILL
 	_box.add_theme_constant_override("separation", 10)
-	_scroll.add_child(_box)
+	var in_ := MarginContainer.new()
+	in_.size_flags_horizontal = SIZE_EXPAND_FILL
+	in_.add_theme_constant_override("margin_top", 44)
+	in_.add_child(_box)
+	_scroll.add_child(in_)
 	resized.connect(_arrange)
 	_arrange()
 	first()
@@ -47,13 +60,23 @@ func _ready() -> void:
 
 func _arrange() -> void:
 	var w := minf(size.x - 40, 420)
-	_scroll.position = Vector2((size.x - w) / 2, 44)
-	_scroll.size = Vector2(w, size.y - 60 - _keys)
+	_scroll.position = Vector2((size.x - w) / 2, 0)
+	_scroll.size = Vector2(w, size.y - 16 - _keys)
+	if is_instance_valid(_sky):
+		_sky.custom_minimum_size.y = maxf(size.y * 0.52 - 120.0, 20.0)
+	var page := _box.get_child(-1) if _box.get_child_count() > 0 else null
+	if page is SetupPage:
+		page.leave_sky(size.y)
+		var high: float = page.foot.get_combined_minimum_size().y
+		page.foot.size = Vector2(w, high)
+		page.foot.position = Vector2(_scroll.position.x, size.y - 14 - _keys - high)
+		_scroll.size.y = page.foot.position.y - 8
 
 
 ## Whoever writes sees what they write: the page ends above the phone's keys.
 func _process(_dt: float) -> void:
-	var k := DisplayServer.virtual_keyboard_get_height() * size.y / maxf(get_window().size.y, 1.0) if is_visible_in_tree() else 0.0
+	var there := is_visible_in_tree() and DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD)
+	var k := DisplayServer.virtual_keyboard_get_height() * size.y / maxf(get_window().size.y, 1.0) if there else 0.0
 	if k == _keys:
 		return
 	_keys = k
@@ -64,10 +87,15 @@ func _process(_dt: float) -> void:
 
 
 func _clear(title: String) -> void:
+	_arrange.call_deferred()
 	for c in _box.get_children():
+		if c is SetupPage:
+			c.foot.queue_free()
 		_box.remove_child(c)
 		c.queue_free()
-	_box.add_child(Look.label(title, 28))
+	if title != "":
+		_box.add_child(Look.label(title, 28))
+	_town.visible = false
 
 
 static func _where(r: Dictionary) -> String:
@@ -85,7 +113,7 @@ func _runs() -> Array:
 
 
 func first(note := "") -> void:
-	_clear("zomSim")
+	_clear("zomSim" if in_play else "")
 	if note != "":
 		var l := Look.label(note, 14, Look.UNDEAD)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -95,11 +123,18 @@ func first(note := "") -> void:
 		_box.add_child(Look.label(run_name, 13, Look.FAINT))
 		_box.add_child(Look.button("About this simulation", details))
 	else:
+		_box.add_child(Look.bold("zomSim", 46))
+		_sky = Control.new()
+		_box.add_child(_sky)
+		_town.visible = true
 		var good := _runs().filter(func(r: Dictionary) -> bool: return not r.saves.is_empty())
 		if not good.is_empty():
 			var r: Dictionary = good[0]
+			_town.show_county(str((r.about if r.about is Dictionary else {}).get("county", "small")))
 			_box.add_child(Look.button("Continue", func() -> void: open.emit(r.dir, -1)))
 			_box.add_child(Look.label("%s\n%s" % [_where(r), _how(r.saves[0])], 13, Look.FAINT))
+		else:
+			_town.show_county("small")
 	_box.add_child(Look.button("New simulation", choose))
 	_box.add_child(Look.button("Saved simulations", saved))
 	if in_play:
@@ -108,11 +143,16 @@ func first(note := "") -> void:
 
 
 func choose() -> void:
-	_clear("New simulation")
+	_clear("")
+	_town.visible = true
 	var page := SetupPage.new(sim, last_choice)
+	page.county_shown.connect(_town.show_county)
 	page.begin.connect(func(county: String, rules: Dictionary, seed_value: int) -> void: begin.emit(county, rules, seed_value))
 	page.back.connect(first)
 	_box.add_child(page)
+	add_child(page.foot)
+	page.foot.minimum_size_changed.connect(_arrange)
+	_arrange()
 	_scroll.scroll_vertical = 0
 
 

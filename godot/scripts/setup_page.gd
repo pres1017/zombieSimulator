@@ -5,6 +5,8 @@ extends VBoxContainer
 
 signal begin(county: String, rules: Dictionary, seed_value: int)
 signal back
+## Another county is looked at.
+signal county_shown(key: String)
 
 ## Chances and shares go to a hundred percent, but the shares that matter are of one in a hundred: a slider's
 ## first half goes to an eighth.
@@ -15,17 +17,21 @@ var sim: SimHost
 var chosen := {}
 
 var _county := OptionButton.new()
-var _how := OptionButton.new()
+var _how := Strip.new()
 var _starts := OptionButton.new()
-var _morning := CheckBox.new()
+var _morning := CheckButton.new()
 var _name := Look.label("", 14, Color(Look.LINK))
 var _reset: Button
 var _fine := VBoxContainer.new()
 var _more := VBoxContainer.new()
 var _besides := _say("")
+## What begins it, and what is in the way of that: for whoever shows the page to keep in sight under it.
+var foot := VBoxContainer.new()
+var _when := Look.kicker("")
+var _sky := Control.new()
 var _wrong := Look.label("", 14, Look.UNDEAD)
 var _go: Button
-var _specials := CheckBox.new()
+var _specials := CheckButton.new()
 var _rest := Look.label("", 14, Look.FAINT)
 var _seed := LineEdit.new()
 var _shares := VBoxContainer.new()
@@ -49,9 +55,21 @@ func _init(host: SimHost, last: Dictionary) -> void:
 
 func _ready() -> void:
 	size_flags_horizontal = SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 6)
+	add_theme_constant_override("separation", 3)
+	add_child(_when)
+	add_child(Look.bold("Nobody knows yet", 40))
+	add_child(_sky)
 	_choice("Where", _county, _counties, chosen.get("county", 0))
-	_choice("How bad it is", _how, _severities, chosen.get("how", 1))
+	_line()
+	add_child(Look.kicker("How bad it is"))
+	for s: PackedStringArray in _severities:
+		_how.add_item(s[1])
+	add_child(_how)
+	var says := _say("", Look.PAPER)
+	add_child(says)
+	_how.item_selected.connect(func(k: int) -> void: says.text = _severities[k][2])
+	_how.select(chosen.get("how", 1))
+	says.text = _severities[_how.selected][2]
 	add_child(_besides)
 	var edited := HBoxContainer.new()
 	_reset = Look.button("Reset", func() -> void: _take({}))
@@ -62,8 +80,10 @@ func _ready() -> void:
 	add_child(edited)
 	_reset.visibility_changed.connect(func() -> void: edited.visible = _reset.visible)
 	_choice("How it begins", _starts, _beginnings, chosen.get("starts", 0))
+	_line()
 	_check(_morning, "An ordinary day first", "From six in the morning until it begins, at eight. You can skip ahead.", self)
 	_morning.button_pressed = chosen.get("morning", false)
+	_morning.toggled.connect(func(_on: bool) -> void: _tell_when())
 
 	_fold("Change the outbreak", _fine)
 	_slide("bite", "A bite infects", _fine, 0.0, 1.0, 0.01)
@@ -88,19 +108,47 @@ func _ready() -> void:
 	_more.add_child(row)
 
 	_wrong.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	add_child(_wrong)
-	_go = Look.button("Begin", _begin)
-	_go.custom_minimum_size.y = 50
+	foot.add_child(_wrong)
+	_go = Look.button("Let it begin", _begin)
+	_go.custom_minimum_size.y = 56
+	_go.add_theme_font_size_override("font_size", 23)
 	for s: String in ["normal", "hover", "pressed"]:
-		_go.add_theme_stylebox_override(s, Look.box(Color(0.50, 0.38, 0.16).lightened(0.0 if s == "normal" else 0.1), 9))
-	add_child(_go)
-	add_child(Look.button("Back", func() -> void: back.emit()))
+		_go.add_theme_stylebox_override(s, Look.box(Look.BLOOD.lightened(0.0 if s == "normal" else 0.08), 9, 2))
+	foot.add_child(_go)
+	_gap(6)
+	add_child(Look.flat(Look.button("Back", func() -> void: back.emit())))
 	# (a named outbreak is taken as it comes, whatever was moved before)
-	for o: OptionButton in [_county, _how]:
-		o.item_selected.connect(func(_k: int) -> void: _take({}))
+	_county.item_selected.connect(func(_k: int) -> void: _take({}))
+	_how.item_selected.connect(func(_k: int) -> void: _take({}))
 	_starts.item_selected.connect(func(_k: int) -> void: _take(chosen.own))
 	_specials.toggled.connect(func(on: bool) -> void: change("specials", on))
+	_county.item_selected.connect(func(k: int) -> void:
+		_tell_when()
+		county_shown.emit(_counties[k][0]))
 	_take(chosen.get("own", {}))
+	_tell_when()
+	county_shown.emit(_counties[_county.selected][0])
+
+
+## The town stands above what is asked, on a screen of this height.
+func leave_sky(high: float) -> void:
+	_sky.custom_minimum_size.y = clampf(high * 0.44 - 200.0, 40.0, 420.0)
+
+
+func _tell_when() -> void:
+	_when.text = ("%s, Friday %s" % [_counties[_county.selected][1], "06:00" if _morning.button_pressed else "20:00"]).to_upper()
+
+
+func _gap(high: float) -> void:
+	var g := Control.new()
+	g.custom_minimum_size.y = high
+	add_child(g)
+
+
+func _line() -> void:
+	_gap(5)
+	add_child(Look.line())
+	_gap(3)
 
 
 func _say(text: String, color := Look.FAINT) -> Label:
@@ -110,27 +158,30 @@ func _say(text: String, color := Look.FAINT) -> Label:
 
 
 func _choice(head: String, o: OptionButton, all: Array, first: int) -> void:
-	add_child(Look.label(head, 14, Look.FAINT))
+	_line()
+	add_child(Look.kicker(head))
 	for a: PackedStringArray in all:
 		o.add_item(a[1])
-	o.custom_minimum_size.y = 46
+	o.custom_minimum_size.y = 44
 	o.focus_mode = FOCUS_NONE
+	Look.flat(o)
+	o.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	o.add_theme_font_size_override("font_size", 25)
 	add_child(o)
-	var about := _say("", Look.PAPER)
+	var about := _say("")
 	add_child(about)
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 4
-	add_child(gap)
 	var tell := func(k: int) -> void: about.text = all[k][2]
 	o.item_selected.connect(tell)
 	o.select(first)
 	tell.call(first)
 
 
-func _check(b: CheckBox, text: String, about: String, into: Control) -> void:
+func _check(b: CheckButton, text: String, about: String, into: Control) -> void:
 	b.text = text
 	b.focus_mode = FOCUS_NONE
 	b.custom_minimum_size.y = 44
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	Look.flat(b)
 	into.add_child(b)
 	into.add_child(_say(about))
 
@@ -142,6 +193,8 @@ func _fold(head: String, what: VBoxContainer) -> void:
 	var b := Look.button("+  " + head, func() -> void: what.visible = not what.visible)
 	what.visibility_changed.connect(func() -> void: b.text = ("\u2212  " if what.visible else "+  ") + head)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	Look.flat(b)
+	_line()
 	add_child(b)
 	add_child(what)
 
@@ -283,3 +336,36 @@ func _begin() -> void:
 		return
 	chosen.merge({"county": _county.selected, "how": _how.selected, "starts": _starts.selected, "morning": _morning.button_pressed}, true)
 	begin.emit(_counties[_county.selected][0], _asked(chosen.own), maxi(0, _seed.text.to_int()))
+
+
+## A few words side by side, one of them chosen.
+class Strip:
+	extends HBoxContainer
+	signal item_selected(k: int)
+	var selected := 0
+
+	func _init() -> void:
+		add_theme_constant_override("separation", 0)
+
+	func add_item(text: String) -> void:
+		var k := get_child_count()
+		var b := Look.flat(Look.button(text, func() -> void:
+			select(k)
+			item_selected.emit(k)))
+		b.add_theme_font_size_override("font_size", 20)
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.size_flags_stretch_ratio = text.length() + 3.0
+		b.draw.connect(func() -> void:
+			if k == selected:
+				b.draw_rect(Rect2(0, b.size.y - 5, b.size.x - 12, 3), Look.UNDEAD))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		add_child(b)
+		select(selected)
+
+	func select(k: int) -> void:
+		selected = k
+		for i in get_child_count():
+			var b := get_child(i) as Button
+			for c: String in ["font_color", "font_hover_color", "font_pressed_color"]:
+				b.add_theme_color_override(c, Color.WHITE if i == k else Color(Look.PAPER, 0.5))
+			b.queue_redraw()

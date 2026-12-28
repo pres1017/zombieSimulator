@@ -1205,7 +1205,15 @@ func _ends() -> void:
 	m._tell()
 	hold("nothing gives away how it began", not hud._said.any(func(n: Dictionary) -> bool: return "bite" in n.text or "carries" in n.text or "brought" in n.text), hud._said.slice(-3).map(func(n: Dictionary) -> String: return n.text))
 	m.watching.stayed = {7: 100.0, 9: 1.0}
+	var town := main.world as Town
+	main.rig.go(Vector2(4000, -5000), 3.0, true)
+	await frames(2)
+	var from: Array = [main.rig.position, main.rig.ppm(), town.held]
 	m.open_report()
+	await frames(2)
+	var crossing: Vector2 = Backdrop.CROSSINGS.small
+	var seen: Vector2 = (main.rig as TownRig).on_screen(Vector2(crossing.x, -crossing.y)) + hud.size / 2
+	hold("the report lies over the crossing it began at, in that light", seen.distance_to(Backdrop.square(hud.size).get_center()) < 3.0 and town.held > 19.0 and not hud._pill.visible, seen)
 	var r := hud.report
 	hold("the report is there while it goes on", await until(func() -> bool: return not r.told.is_empty(), 30.0) and r.told.outcome == "open", r.told.get("outcome"))
 	hold("of those one was with", r.told.people.size() == 1 and int(r.told.people[0].id) == 7)
@@ -1215,8 +1223,21 @@ func _ends() -> void:
 		if b.text == "Close the book":
 			b.pressed.emit()
 	hold("until the book is closed", await until(func() -> bool: return r.told.get("told", false), 30.0) and r.told.began.origin != "surprise" and r.told.began.riddle, r.told.get("began", {}).get("text"))
+	await frames(2)
+	for b: Button in r._body.find_children("*", "Button", true, false):
+		if b.text == "Play the county back":
+			b.pressed.emit()
+	var back := hud.playback
+	hold("the county can be played back", await until(func() -> bool: return not back.told.is_empty(), 30.0) and back.visible and not r.visible and back.playing and town.empty)
+	back.seek(back._starts.size() - 1)
+	var up: int = main.sim.census().undead
+	hold("to how it stands now", int(back.told.undead[-1]) == up and str(up) in back._counts.text, [back.told.undead[-1], up, back._counts.text])
 	hud.back()
-	hold("and one can go on", not r.visible and main.world != null)
+	await frames(2)
+	hold("and then the report is there again", r.visible and not back.visible and not town.empty and town.held > 19.0)
+	hud.back()
+	await frames(2)
+	hold("and one can go on, from where one was", not r.visible and main.rig.position.distance_to(from[0]) < 1.0 and is_equal_approx(main.rig.ppm(), from[1]) and town.held == from[2] and hud._pill.visible, [main.rig.position, main.rig.ppm(), town.held])
 	hud.tell_over("recovered")
 	await frames(3)
 	hold("that it is over is said over the town", hud._over.visible and hud._over.get_global_rect().end.y < hud._pill.get_global_rect().position.y)

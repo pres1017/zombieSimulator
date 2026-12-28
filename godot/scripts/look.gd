@@ -7,6 +7,7 @@ const LIVING := Color(0.93, 0.90, 0.80)
 const UNDEAD := Color(0.95, 0.45, 0.36)
 const GOOD := Color(0.62, 0.86, 0.62)
 const LINK := "#f2c879"
+const BLOOD := Color("a8301f")
 const MOODS: Array[Color] = [PAPER, UNDEAD, GOOD]
 
 
@@ -47,6 +48,48 @@ static func button(text: String, done: Callable, wide := 0.0) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(done)
 	return b
+
+
+## The same button without its box.
+static func flat(b: Button) -> Button:
+	for s: String in ["normal", "hover", "pressed", "hover_pressed"]:
+		var e := StyleBoxEmpty.new()
+		e.content_margin_left = 0
+		b.add_theme_stylebox_override(s, e)
+	return b
+
+
+## A bar that shows where one is, and does not ask to be pulled.
+static func thin(s: ScrollContainer) -> void:
+	var bar := s.get_v_scroll_bar()
+	bar.add_theme_stylebox_override("scroll", StyleBoxEmpty.new())
+	for g: String in ["grabber", "grabber_highlight", "grabber_pressed"]:
+		bar.add_theme_stylebox_override(g, box(Color(PAPER, 0.28), 1, 1))
+
+
+static func line() -> ColorRect:
+	var l := ColorRect.new()
+	l.color = Color(PAPER, 0.16)
+	l.custom_minimum_size.y = 1
+	return l
+
+
+## A few words over what they head.
+static func kicker(text: String) -> Label:
+	var l := label(text.to_upper(), 14, Color(LINK))
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
+	l.add_theme_constant_override("shadow_outline_size", 6)
+	return l
+
+
+static func bold(text: String, size: int) -> Label:
+	var l := label(text, size)
+	l.add_theme_font_override("font", load("res://proto/fonts/BarlowCondensed-SemiBold.ttf"))
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_constant_override("line_spacing", -4)
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
+	l.add_theme_constant_override("shadow_outline_size", 10)
+	return l
 
 
 static func label(text: String, size := 15, color := PAPER) -> Label:
