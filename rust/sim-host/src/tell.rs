@@ -369,7 +369,13 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
                 None => format!("{a} loses {b}{dear}."),
             }
         }
-        "guilt" => format!("{a} can't forgive {} over {b}.", s.own()),
+        "guilt" => match s.n("heard") {
+            Some(by) if by >= 0 => {
+                format!("{a} hears from {} that {b} is dead, and can't forgive {}.", f.person(by), s.own())
+            }
+            Some(_) => format!("{a} finds out that {b} is dead, and can't forgive {}.", s.own()),
+            None => format!("{a} can't forgive {} over {b}.", s.own()),
+        },
         "bond" => format!("{a} and {b} have become close."),
         "bond_broken" => format!("{a} no longer trusts {b}."),
         "together" => format!("{a} and {b} are together now."),

@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use sim_core::history::record::{state as bit, OUT};
 use sim_core::history::View;
 
-use super::report::{beginning, may_tell, outcome};
+use super::report::{beginning, may_tell, outcome, DEATHS};
 use super::Result;
 
 /// So many squares across a county, and never smaller than this, m.
@@ -93,7 +93,7 @@ pub fn playback(v: View, closed: bool) -> Result<Value> {
     let steps = ((to - from) as u64).div_ceil(step as u64) as usize;
     let mut fell = vec![0u32; steps];
     // (whoever left bitten may die of it on the way)
-    for e in v.since(0, |k| matches!(k, "death" | "turned_outside"))?.iter().filter(|e| e.t < to) {
+    for e in v.since(0, |k| DEATHS.contains(&k))?.iter().filter(|e| e.t < to) {
         fell[(((e.t - from).max(0) / step) as usize).min(steps - 1)] += 1;
     }
 

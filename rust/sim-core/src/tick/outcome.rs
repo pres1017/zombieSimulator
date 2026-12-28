@@ -122,6 +122,8 @@ impl Tally {
 const G_FAMILY: u8 = 1;
 const G_BOND: u8 = 2;
 const G_PARTNER: u8 = 4;
+/// Who shut them out or left them behind that day: no tie, but it is on their mind.
+const G_GUILT: u8 = 8;
 
 fn mood_on(r: &Run) -> Result<bool> {
     r.cfg.b_opt("mood.enabled", true)
@@ -187,29 +189,43 @@ pub(crate) fn add_fear(r: &mut Run, q: usize, v: f64) {
     *f = (f64::from(*f) + v).min(10.0) as f32;
 }
 
-/// `Intents.on_death`: an errand ends; someone who shut `p` out within the day feels it; and,
-/// without word of mouth (`news`), friends grieve at once.
+/// Who shut `p` out or left them behind within the day, and has the heart to be sorry for it. They feel
+/// it once they know of the death (`grieve`), if they ever do. What they did is noted until then.
+fn to_blame(r: &mut Run, p: usize) -> Option<usize> {
+    let (tick, tpd) = (r.snap.sim.tick, r.snap.sim.ticks_per_day);
+    let k = r.snap.sim.intents.shut_out.0.iter().position(|(k, _)| *k == p as i64)?;
+    let (t0, q) = (r.snap.sim.intents.shut_out.0[k].1 .0, r.snap.sim.intents.shut_out.0[k].1 .1 as usize);
+    let h = &r.snap.sim.H;
+    if tick - t0 < tpd && h.alive.data[q] && h.compassion.data[q] >= 4.0 {
+        return Some(q);
+    }
+    r.snap.sim.intents.shut_out.0.remove(k);
+    None
+}
+
+/// `q` knows that whoever they shut out or left behind is dead. `line`: who and over whom, with how they know.
+fn feel_guilt(r: &mut Run, q: usize, p: usize, line: Ev) {
+    let tick = r.snap.sim.tick;
+    let all = &mut r.snap.sim.intents.shut_out.0;
+    let Some(k) = all.iter().position(|(k, v)| *k == p as i64 && v.1 == q as i64) else { return };
+    let why = all.remove(k).1 .2;
+    let g = &mut r.snap.sim.intents.guilt.0;
+    let val = (tick, p as i64, why.clone());
+    match g.iter_mut().find(|(k, _)| *k == q as i64) {
+        Some(e) => e.1 = val,
+        None => g.push((q as i64, val)),
+    }
+    r.log(line.s("why", &why));
+}
+
+/// `Intents.on_death`: an errand ends; and, without word of mouth (`news`), someone who shut `p` out
+/// within the day feels it and friends grieve at once.
 fn intents_on_death(r: &mut Run, p: usize, news: bool) -> Result<()> {
     super::walk::arrival::close_errand(r, p, "died")?;
-    let tick = r.snap.sim.tick;
-    let tpd = r.snap.sim.ticks_per_day;
-    let so = {
-        let d = &mut r.snap.sim.intents.shut_out.0;
-        d.iter().position(|(k, _)| *k == p as i64).map(|k| d.remove(k).1)
-    };
-    if let Some((t0, q, why)) = so {
-        let h = &r.snap.sim.H;
-        if tick - t0 < tpd && h.alive.data[q as usize] && h.compassion.data[q as usize] >= 4.0 {
-            let g = &mut r.snap.sim.intents.guilt.0;
-            let val = (tick, p as i64, why.clone());
-            match g.iter_mut().find(|(k, _)| *k == q) {
-                Some(e) => e.1 = val,
-                None => g.push((q, val)),
-            }
-            r.log(Ev::new("guilt").i("a", q).i("b", p as i64).s("why", &why));
-        }
-    }
     if !news {
+        if let Some(q) = to_blame(r, p) {
+            feel_guilt(r, q, p, Ev::new("guilt").i("a", q as i64).i("b", p as i64));
+        }
         for q in bonds_of(r, p) {
             if r.snap.sim.H.alive.data[q as usize] {
                 r.log(Ev::new("grief").i("a", q).i("b", p as i64));
@@ -305,11 +321,7 @@ pub(crate) fn grieve(r: &mut Run, q: usize, p: usize, kinds: u8, teller: Option<
     if kinds & G_BOND != 0 {
         add_fear(r, q, 2.0);
     }
-    if kinds & (G_BOND | G_PARTNER) != 0 || (kinds & G_FAMILY != 0 && teller.is_some()) {
-        let mut ev = Ev::new("grief").i("a", q as i64).i("b", p as i64);
-        if kinds & G_PARTNER != 0 && kinds & G_BOND == 0 {
-            ev = ev.raw("partner", "true".into());
-        }
+    let told = |r: &Run, mut ev: Ev| {
         if let Some(by) = teller {
             let s = &r.snap.sim;
             let (t0, turned) =
@@ -323,7 +335,21 @@ pub(crate) fn grieve(r: &mut Run, q: usize, p: usize, kinds: u8, teller: Option<
                 ev = ev.raw("phone", "true".into());
             }
         }
-        r.log(ev);
+        ev
+    };
+    let grief = kinds & (G_BOND | G_PARTNER) != 0 || (kinds & G_FAMILY != 0 && teller.is_some());
+    if grief {
+        let mut ev = Ev::new("grief").i("a", q as i64).i("b", p as i64);
+        if kinds & G_PARTNER != 0 && kinds & G_BOND == 0 {
+            ev = ev.raw("partner", "true".into());
+        }
+        r.log(told(r, ev));
+    }
+    if kinds & G_GUILT != 0 {
+        // (how they came to know is said once)
+        let how = |ev| if grief { ev } else { told(r, ev) };
+        let line = how(Ev::new("guilt").i("a", q as i64).i("b", p as i64));
+        feel_guilt(r, q, p, line);
     }
     Ok(())
 }
@@ -353,6 +379,7 @@ pub(crate) fn kinds_of(names: &[String]) -> u8 {
         k | match x.as_str() {
             "bond" => G_BOND,
             "partner" => G_PARTNER,
+            "guilt" => G_GUILT,
             _ => G_FAMILY,
         }
     })
@@ -366,6 +393,9 @@ fn kind_names(kinds: u8) -> Vec<String> {
     }
     if kinds & G_FAMILY != 0 {
         v.push("family".to_string());
+    }
+    if kinds & G_GUILT != 0 {
+        v.push("guilt".to_string());
     }
     if kinds & G_PARTNER != 0 {
         v.push("partner".to_string());
@@ -536,7 +566,10 @@ fn die(
         b
     };
     let news = r.snap.sim.news.on;
-    let gr = if news { Some(griefs(r, p)?) } else { None };
+    let mut gr = if news { Some(griefs(r, p)?) } else { None };
+    if let Some(gr) = &mut gr {
+        gr.extend(to_blame(r, p).map(|q| (q, G_GUILT)));
+    }
     if r.snap.sim.H.group.data[p] >= 0 {
         if w.is_none() {
             *w = Some(World::new(r)?);

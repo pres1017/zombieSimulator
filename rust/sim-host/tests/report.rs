@@ -145,7 +145,10 @@ fn agrees(v: &View, r: &Value) {
     assert_eq!(way.len(), s["generations"].as_array().unwrap().len(), "the longest way is as long as it went");
     // each of them was up, or had only just died, when the next one had it from them
     for w in way.windows(2) {
-        let up = v.undead_of(w[0]["id"].as_i64().unwrap()).unwrap().expect("whoever gave it was up").1;
+        let q = w[0]["id"].as_i64().unwrap();
+        let outside = v.since(0, |k| k == "turned_outside").unwrap();
+        let outside = outside.iter().find(|e| e.says["a"] == q).map(|e| e.t);
+        let up = v.undead_of(q).unwrap().map(|u| u.1).or(outside).expect("whoever gave it was up");
         assert!(up <= v.tick(), "{w:?}");
     }
     let of: BTreeSet<_> = way.iter().map(|x| n(&x["id"])).collect();
@@ -169,7 +172,7 @@ fn bytes(text: &str) -> Vec<u8> {
 
 /// The county played back: at every so many steps it has the undead where the record has them, and
 /// a square is as dark as the undead were there long.
-fn plays_back(v: &View) {
+fn plays_back(v: &View, squares_at_least: usize) {
     let r = story::playback(*v, true).unwrap();
     let (across, cell) = (n(&r["across"]), r["cell"].as_f64().unwrap());
     let (from, step) = (r["from"].as_i64().unwrap(), r["step"].as_i64().unwrap());
@@ -208,7 +211,7 @@ fn plays_back(v: &View) {
         seen = seen.max(there.len());
     }
     assert_eq!(at, data.len());
-    assert!(seen > 2, "no undead: nothing tested");
+    assert!(seen >= squares_at_least, "no undead: nothing tested");
     for (i, times) in looked {
         // (it was there at the end of each of those steps, so for that many ticks at least)
         assert!(squares[i].0 >= story::shade(times, f.tick_min), "{i}: {} for {times}", squares[i].0);
@@ -243,8 +246,8 @@ fn it_agrees_with_the_record() {
     assert_eq!(told(&all.at(end).then(200), &who, false), then, "what is to come is in it");
     agrees(&half.at(200), &then);
     agrees(&all.at(end), &now);
-    plays_back(&half.at(200));
-    plays_back(&all.at(end));
+    plays_back(&half.at(200), 3);
+    plays_back(&all.at(end), 3);
     assert_eq!((&then["outcome"], &now["outcome"]), (&json!("open"), &json!("recovered")));
     let ids: Vec<_> = now["people"].as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap()).collect();
     assert_eq!(ids, who);
@@ -363,6 +366,78 @@ fn a_riddle_stays_one() {
         assert!(origin == "emergency_room" || t["back"].as_array().unwrap().is_empty(), "{t}");
     }
     assert!(!firsts.is_empty() || origin == "county_line");
+}
+
+/// Twelve people leave together, one of them with a bite, who turns on the road and bites all the others.
+/// They count: among those who died in those hours, on the map as it is played back, and as a chain from the
+/// one who carried it out. Saved in the middle and gone on with, it is the same.
+#[test]
+fn a_bite_carried_out_is_counted() {
+    let d = Dir::new("road");
+    let sets = [
+        "run.seed=6",
+        "run.origin=patient_zero",
+        "evacuation.companion_chance=1",
+        "evacuation.incident_chance=0",
+        "infection.timer_median_min=60",
+        "infection.timer_max_min=120",
+    ];
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &sets);
+    to(&mut h, 2);
+    keep(&mut h);
+    h.stop(false);
+    wait(&h, Host::ended);
+    let mut store = Store::open(&d.0.join("run")).unwrap();
+    let mut r = store.restore_latest().unwrap().run;
+    const ESCAPED: i8 = 3;
+    let first = r.sim().patient_zero;
+    let party: Vec<i64> = {
+        let h = &r.sim().H;
+        let fit = |p: &usize| h.age.data[*p] >= 25 && h.b.data[*p] == h.home.data[*p] && *p as i64 != first;
+        (0..h.n as usize).filter(fit).step_by(97).take(12).map(|p| p as i64).collect()
+    };
+    let s = &mut r.snap.sim;
+    let (tick, name) = (s.tick, s.world.exits[0].name.clone());
+    for &p in &party {
+        let pu = p as usize;
+        s.b_occ.data[s.H.b.data[pu] as usize] -= 1;
+        (s.H.mode.data[pu], s.H.b.data[pu], s.H.escaped_tick.data[pu]) = (ESCAPED, -1, tick as i32);
+        s.evacuation.departures.0.push((p, (tick, name.clone(), party.clone())));
+    }
+    let sick = party[0];
+    s.H.infected.data[sick as usize] = true;
+    (s.H.bitten_tick.data[sick as usize], s.H.turn_tick.data[sick as usize]) = (tick as i32, tick as i32 + 6);
+    s.evacuation.queue.push((tick + 6, "turn".into(), sick, tick));
+    s.evacuation.queue.sort();
+    r.run_ticks(10, "day").unwrap();
+    store.checkpoint(&mut r, None).unwrap();
+    let mut again = store.restore_latest().unwrap().run;
+    for r in [&mut r, &mut again] {
+        r.run_ticks(90, "day").unwrap();
+    }
+    assert!(r.snapshot().encode("t").unwrap() == again.snapshot().encode("t").unwrap(), "another run once saved");
+    store.checkpoint(&mut again, None).unwrap();
+    let end = again.sim().tick;
+    drop(store);
+
+    let all = past(&d, "run", end);
+    let v = all.at(end);
+    let turned = v.since(0, |k| k == "turned_outside").unwrap();
+    assert_eq!(turned.len(), 12, "all of them turn");
+    let r = told(&v, &party[..2], true);
+    agrees(&v, &r);
+    plays_back(&v, 0);
+    let worst = r["turns"].as_array().unwrap().iter().find(|t| t["kind"] == "worst").expect("twelve in six hours");
+    // (how many, `agrees` has held against the frames)
+    assert!(worst["tick"].as_i64().unwrap() >= turned.iter().map(|e| e.t).max().unwrap(), "{worst}");
+    // (nothing says where the one who carried it out had it from; the others had it from there)
+    let chain: Vec<_> = r["people"][1]["chain"].as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap()).collect();
+    assert_eq!(chain, [party[1], sick]);
+    assert_eq!(r["people"][0]["reached"], 11);
+    let t = story::trace(v, sick, true).unwrap();
+    assert_eq!((&t["reached"], &t["turned"], t["on"].as_array().unwrap().len()), (&json!(11), &json!(11), 11), "{t}");
+    let t = story::trace(v, party[1], false).unwrap();
+    assert!(t["back"][0]["text"].as_str().unwrap().contains("on the road out of the county"), "{t}");
 }
 
 /// A county that everybody has left or died in.

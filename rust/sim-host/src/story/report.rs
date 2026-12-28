@@ -12,7 +12,7 @@ use sim_core::history::view::{Area, Event, Place};
 use sim_core::history::{Facts, View, What};
 
 use super::since::number;
-use super::{deed, family_name, first_case, list, looks, plain, risen, source_in, state, whole, Result};
+use super::{deed, family_name, first_case, giver, list, looks, plain, risen, source_in, state, whole, Result};
 use crate::runs::clock;
 use crate::tell::sentence;
 
@@ -43,6 +43,9 @@ struct Spread {
     depth: HashMap<i64, usize>,
 }
 
+/// The lines that say that somebody died: here, or of a bite on the road out of the county.
+pub(super) const DEATHS: [&str; 2] = ["death", "turned_outside"];
+
 /// The man in the ambulance: he has no wound in the record, only the line it begins with.
 pub(super) fn brought_in(began: &Option<Event>) -> Option<i64> {
     began.as_ref().and_then(|e| deed(e, "a"))
@@ -50,7 +53,7 @@ pub(super) fn brought_in(began: &Option<Event>) -> Option<i64> {
 
 fn spread(v: &View, began: &Option<Event>) -> Result<Spread> {
     let mut of: BTreeMap<i64, Vec<Event>> = BTreeMap::new();
-    let kinds = ["bitten", "scratched", "death", "turned", "rose"];
+    let kinds = ["bitten", "scratched", "bitten_outside", "death", "turned", "rose", "turned_outside"];
     for e in v.since(0, |k| kinds.contains(&k))? {
         if let Some(q) = deed(&e, "a") {
             of.entry(q).or_default().push(e);
@@ -60,10 +63,10 @@ fn spread(v: &View, began: &Option<Event>) -> Result<Spread> {
     let patient = brought_in(began);
     from.extend(patient.zip(began.as_ref()).map(|(q, e)| (q, (From::First, e.t))));
     for (q, all) in of.iter().filter(|x| Some(*x.0) != patient) {
-        let up = all.iter().any(|e| matches!(e.kind.as_str(), "turned" | "rose"));
+        let up = all.iter().any(|e| matches!(e.kind.as_str(), "turned" | "rose" | "turned_outside"));
         let how = match source_in(all, v, *q, false)? {
             Some(e) if first_case(&e) => (From::First, e.t),
-            Some(e) => match deed(&e, "zp").filter(|&z| z >= 0) {
+            Some(e) => match giver(&e) {
                 Some(z) => (From::Person(z), e.t),
                 None => (From::Stranger, e.t),
             },
@@ -268,8 +271,9 @@ fn turns(v: &View, towns: &[Town], hide: bool, on: bool) -> Result<Vec<Value>> {
     let mut out: Vec<(i64, &str, String, Option<i64>)> = vec![];
     let mut seen: Vec<String> = vec![];
     let once = ["alert", "cordon", "refuge_named", "refuge_fell", "guard_in", "all_clear", "power_out", "place_opens"];
-    let all =
-        v.since(0, |k| once.contains(&k) || matches!(k, "death" | "turned" | "rose" | "outbreak" | "school_reopens"))?;
+    let all = v.since(0, |k| {
+        once.contains(&k) || DEATHS.contains(&k) || matches!(k, "turned" | "rose" | "outbreak" | "school_reopens")
+    })?;
     let mut deaths: Vec<&Event> = vec![];
     for e in &all {
         let first = !seen.contains(&e.kind);
@@ -288,6 +292,16 @@ fn turns(v: &View, towns: &[Town], hide: bool, on: bool) -> Result<Vec<Value>> {
                     ));
                 }
                 deaths.push(e);
+                continue;
+            }
+            "turned_outside" => {
+                deaths.push(e);
+                if !seen.iter().any(|k| k == "up") {
+                    seen.push("up".into());
+                    let who = f.person(deed(e, "a").unwrap_or(-1));
+                    let text = format!("{who} is the first to turn, beyond the county line.");
+                    out.push((e.t, "first_up", text, deed(e, "a")));
+                }
                 continue;
             }
             "turned" | "rose" if first => {

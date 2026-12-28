@@ -39,7 +39,7 @@ Third of the three parts of Phase 4 ([plan](https://claude.ai/artifact/LQCUPaKDj
 
 ![Before; after a contained outbreak; after a catastrophic one](phase-4c/2-the-same-crossing.jpg)
 
-**In the engine** (`ENGINE_REV` 10): the beginnings, the day before, children with nobody left who are taken in for good (`tick/foster.rs`), the radio station that is not left before anybody knows, and nobody who goes a third time to a door they were driven off from twice.
+**In the engine** (`ENGINE_REV` 11): the beginnings, the day before, children with nobody left who are taken in for good (`tick/foster.rs`), the radio station that is not left before anybody knows, nobody who goes a third time to a door they were driven off from twice, and guilt that waits for word of the death, as grief does: whoever shut somebody out or left them behind and never hears what became of them goes on as they were.
 
 ## Does each beginning do something else?
 
@@ -66,7 +66,7 @@ Third of the three parts of Phase 4 ([plan](https://claude.ai/artifact/LQCUPaKDj
 - **The hospital still works** after seven days in 18 to 20 of 20 contained runs, in 5 to 20 of the hard-won and severe, and in 0 to 3 of the catastrophic (7 to 18 when it comes over the line or from one person).
 - **All of Navarro** (57,200 people) begins with 16 cases when Severe or Catastrophic. Eight left between 127 and 17,505 dead after a week; 16 leave 12,289 to 20,406, and 32 no more than that (12 seeds each).
 
-The table was made just before two small changes (the door one is driven off from, and more first cases in all of Navarro); neither touches how an outbreak begins in these two counties.
+The table was made just before two small changes (the door one is driven off from, and more first cases in all of Navarro); neither touches how an outbreak begins in these two counties. Guilt that waits for word came later still. In ten runs before and after it (Little Tallis, behind closed doors, five days, seeds 1 to 5, Hard-won and Severe) the number of dead stayed within about five percent in nine; in one, 2,771 became 1,506, as a small thing done otherwise early on can. Those who feel guilty went from 739 to 37: the others had not heard.
 
 ## Eight people nobody picked
 
@@ -88,8 +88,9 @@ Every thousandth from number 900, East Navarro, Hard-won, behind closed doors, s
 ## How it is tested
 
 - `tests/rules.rs`: a named outbreak as it comes adds nothing; a changed one is Custom; what is set by hand no strain moves; impossible numbers are refused.
+- `tests/living.rs`: guilt never comes to whoever is not told, comes two days later if that is when word does, and at once to whoever is there; the same when the run is put away in between, and when it is written down as it goes.
 - `tests/origin.rs`: **the same seed and choices are the same run to the byte, another seed is another run, and one that was put away in between goes on by the same numbers.** An ordinary day has nobody infected until the evening. A riddle does not say which it is.
-- `tests/report.rs`: **a run that goes on, one that recovered and one with nobody left each have a report that agrees with the record**; a report of an earlier moment knows nothing of later; in a riddle nothing tells before the end. The first patient counts from the moment he is brought in; of a shift only those went home who did; the worst six hours, the most undead and whoever put down the last of them stand at the tick by which it had happened. The playback has the undead and the dead where the record has them, step by step, and no square is lighter than the time they were there.
+- `tests/report.rs`: **a run that goes on, one that recovered and one with nobody left each have a report that agrees with the record**; a report of an earlier moment knows nothing of later; in a riddle nothing tells before the end. The first patient counts from the moment he is brought in; of a shift only those went home who did; the worst six hours, the most undead and whoever put down the last of them stand at the tick by which it had happened. Twelve who leave together and turn on the road are in the hours they died in, on the map as it is played back, and in the chain from the one who carried it out. The playback has the undead and the dead where the record has them, step by step, and no square is lighter than the time they were there.
 - `--check=ends` in the app, on GitHub with every push too: the page, a new number for each new run, typed numbers, an ordinary day and its skip, the riddle, the report over the crossing, the playback, and the way back to where one was.
 - The comparisons with the Python engine know what is Rust's own now.
 
