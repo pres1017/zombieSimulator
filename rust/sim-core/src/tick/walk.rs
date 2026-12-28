@@ -603,9 +603,33 @@ fn slowest(r: &mut Run, w: &mut World, g: &mut Generator, t: &mut Tally) -> Resu
 /// How far off their own may be for a child who is left behind, m.
 const OWN_M: f64 = 80.0;
 
+/// Someone with this much nerve left in them, or more, is no slave to their fear.
+const STEADY: f64 = 3.0;
+/// The undead this near leave no time to think; from `FAR_M` on there is some.
+const UPON_M: f64 = 40.0;
+const FAR_M: f64 = 240.0;
+/// Even with no nerve left and the undead upon them, some stay.
+const PANIC: f64 = 0.9;
+
+/// How likely fear is to get the better of `q`, who would otherwise stay with a child of theirs: by how little
+/// nerve is left in them, how near the undead in the open are, and how much they would give for the child (`sc`).
+fn panics(r: &Run, q: usize, sc: f64) -> f64 {
+    let lost = 1.0 - decide::nerve_eff(r, q) / STEADY;
+    if lost <= 0.0 {
+        return 0.0;
+    }
+    let (h, z) = (&r.snap.sim.H, &r.snap.sim.Z);
+    let (x, y) = (ftf(h.x.data[q]), ftf(h.y.data[q]));
+    let out = (0..z.n as usize).filter(|&k| z.alive.data[k] && z.b.data[k] < 0);
+    let near = out.map(|k| (ftf(z.x.data[k]) - x).hypot(ftf(z.y.data[k]) - y)).fold(f64::INFINITY, f64::min);
+    let close = ((FAR_M - near) / (FAR_M - UPON_M)).clamp(0.0, 1.0);
+    PANIC * lost * close * (1.5 - sc / 10.0).clamp(0.5, 1.0)
+}
+
 /// The leader `li` goes on without `who`: that was for the leader to choose, and those of the children's own
-/// who walk with the party choose for themselves, by what they would give for them. Whoever stays has the
-/// children to look after from now on; whoever does not has left them too, and that is on record.
+/// who walk with the party choose for themselves, by what they would give for them and by whether their nerve
+/// holds. Whoever stays has the children to look after from now on; whoever does not has left them too, and both
+/// are on record, also where one of them stays and another does not.
 fn kin_stay(r: &mut Run, w: &mut World, g: &mut Generator, li: usize, who: &[i64], t: &mut Tally) -> Result<()> {
     let small = |r: &Run, q: usize| r.snap.sim.H.dependent.data[q] || r.snap.sim.H.age.data[q] < 14;
     let mut homes: Vec<(i32, Vec<i64>)> = vec![];
@@ -628,30 +652,43 @@ fn kin_stay(r: &mut Run, w: &mut World, g: &mut Generator, li: usize, who: &[i64
             .filter(|&q| q != li && !kids.contains(&(q as i64)) && near(r, q))
             .filter(|&q| r.snap.sim.actions.tow.data[q] == li as i32 || who.contains(&(q as i64)))
             .collect();
-        let (mut stay, mut go) = (vec![], vec![]);
+        let (mut stay, mut go, mut afraid) = (vec![], vec![], vec![]);
         for &q in with.iter().filter(|&&q| !small(r, q) && r.snap.sim.H.mobile.data[q]) {
             // (one who was too slow as well has nothing to choose: they are left together)
             let sc = super::undead::sacrifice(r, q as i64, &kids);
-            if !who.contains(&(q as i64)) && g.random() < ((5.5 - sc) / 8.0).clamp(0.0, 0.6) {
-                go.push(q);
-            } else {
-                stay.push((q, f64::from(r.snap.sim.H.leadership.data[q])));
+            if !who.contains(&(q as i64)) {
+                let (cold, fear) = (((5.5 - sc) / 8.0).clamp(0.0, 0.6), panics(r, q, sc));
+                if g.random() < cold.max(fear) {
+                    go.push(q);
+                    if fear > cold {
+                        afraid.push(q);
+                    }
+                    continue;
+                }
             }
+            stay.push((q, f64::from(r.snap.sim.H.leadership.data[q])));
         }
         for &q in &go {
             super::undead::trust_adjust(r, kids[0], q as i64, -3.0, "left me behind")?;
         }
-        if stay.is_empty() && go.is_empty() {
-            continue;
+        // (their own child is more theirs to answer for than a stranger's who led the way)
+        if let Some(&q) = go.first().filter(|_| r.snap.sim.H.hh.data[li] != hh) {
+            for &c in &kids {
+                left_out(r, c as usize, q, "left them behind");
+            }
         }
         let ids =
             |v: &mut dyn Iterator<Item = i64>| format!("[{}]", v.map(|x| x.to_string()).collect::<Vec<_>>().join(","));
-        if stay.is_empty() {
+        let went = (!go.is_empty()).then(|| {
             let ev = Ev::new("kin_went_on").i("a", go[0] as i64).i("b", kids[0]).i("leader", li as i64);
-            r.log(
-                ev.raw("also", ids(&mut kids[1..].iter().copied()))
-                    .raw("people", ids(&mut go[1..].iter().map(|&q| q as i64))),
-            );
+            let ev = ev.raw("also", ids(&mut kids[1..].iter().copied()));
+            let ev = ev.raw("people", ids(&mut go[1..].iter().map(|&q| q as i64)));
+            ev.raw("afraid", ids(&mut afraid.iter().map(|&q| q as i64)))
+        });
+        if stay.is_empty() {
+            if let Some(ev) = went {
+                r.log(ev);
+            }
             continue;
         }
         let all: Vec<usize> = stay.iter().map(|x| x.0).collect();
@@ -672,12 +709,17 @@ fn kin_stay(r: &mut Run, w: &mut World, g: &mut Generator, li: usize, who: &[i64
         }
         r.snap.sim.H.decide_now.data[l] = true;
         let all: Vec<usize> = all.into_iter().filter(|&q| !who.contains(&(q as i64))).collect();
-        let Some(&l) = all.iter().find(|&&q| q == l).or(all.first()) else { continue };
-        let mut ev = Ev::new("kin_stayed").i("a", l as i64).i("b", kids[0]).i("leader", li as i64);
-        ev = ev.raw("also", ids(&mut kids[1..].iter().copied()));
-        ev = ev.raw("people", ids(&mut all.iter().filter(|&&q| q != l).map(|&q| q as i64)));
-        r.log(ev);
-        t.kin_stayed += 1;
+        if let Some(&l) = all.iter().find(|&&q| q == l).or(all.first()) {
+            let mut ev = Ev::new("kin_stayed").i("a", l as i64).i("b", kids[0]).i("leader", li as i64);
+            ev = ev.raw("also", ids(&mut kids[1..].iter().copied()));
+            ev = ev.raw("people", ids(&mut all.iter().filter(|&&q| q != l).map(|&q| q as i64)));
+            r.log(ev);
+            t.kin_stayed += 1;
+        }
+        // (whoever went on, after those who stay)
+        if let Some(ev) = went {
+            r.log(ev);
+        }
     }
     Ok(())
 }

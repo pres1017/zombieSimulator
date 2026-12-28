@@ -1601,11 +1601,27 @@ struct Undone {
     hit: Vec<(usize, usize)>,
     /// people who have used up their round
     busy: Vec<usize>,
-    /// whoever got one of the undead off somebody it had hold of: who, off whom, it, and whether by hand
-    freed: Vec<(usize, usize, usize, bool)>,
+    /// whoever got one of the undead off somebody it had hold of: who, off whom, how often, and which line says so
+    freed: Vec<(usize, usize, i64, usize)>,
 }
 
 impl Undone {
+    /// `a` got `z` off `b`, by hand or with a blow. That is on record once for each two of a fight, at the moment it
+    /// was first so: among the bites and the deaths of that fight, as they followed each other.
+    fn freed(&mut self, r: &mut Run, a: usize, b: usize, z: usize, hand: bool) {
+        if let Some(f) = self.freed.iter_mut().find(|f| (f.0, f.1) == (a, b)) {
+            f.2 += 1;
+            let line = &mut r.snap.meta.events[f.3];
+            let end = line.rfind(',').expect("how often is the last it says");
+            line.truncate(end);
+            line.push_str(&format!(",\"n\":{}}}", f.2));
+            return;
+        }
+        let ev = Ev::new("pulled_off").i("a", a as i64).i("b", b as i64).i("z", z as i64);
+        self.freed.push((a, b, 1, r.snap.meta.events.len()));
+        r.log(ev.s("how", if hand { "hands" } else { "blow" }).i("n", 1));
+    }
+
     /// Into the fight's own lists.
     fn settle(
         &mut self,
@@ -1738,7 +1754,7 @@ fn help(
         let how = (s.p_hit, s.aim);
         if out.strike(r, g, &c.a, page, (round, Deed::Swing), s, z, how, tg)? {
             holds.remove(&z);
-            out.freed.push((s.i, of, z, false));
+            out.freed(r, s.i, of, z, false);
         }
         return Ok(());
     }
@@ -1750,7 +1766,7 @@ fn help(
     if off {
         holds.remove(&z);
         out.off.push(z);
-        out.freed.push((s.i, of, z, true));
+        out.freed(r, s.i, of, z, true);
     }
     Ok(())
 }
@@ -2246,16 +2262,6 @@ fn fight(
             ev = ev.raw("night", "true".into());
         }
         r.log(ev.i("x", rd(x0)).i("y", rd(y0)));
-    }
-    // who helped whom out of their hands, once for each two
-    let mut told: Vec<(usize, usize)> = vec![];
-    for &(a, b, z, hand) in &undone.freed {
-        if !told.contains(&(a, b)) {
-            told.push((a, b));
-            let n = undone.freed.iter().filter(|f| (f.0, f.1) == (a, b)).count();
-            let ev = Ev::new("pulled_off").i("a", a as i64).i("b", b as i64).i("z", z as i64);
-            r.log(ev.s("how", if hand { "hands" } else { "blow" }).i("n", n as i64));
-        }
     }
     // a fight worth a line of its own: several people standing together against a crowd, or a
     // lot of the dead put down

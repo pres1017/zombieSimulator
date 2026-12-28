@@ -55,7 +55,7 @@ pub fn role(kind: &str, key: &str) -> Option<Option<What>> {
         "a" | "b" | "from" | "by" | "child" | "carer" | "with" | "stays_for" | "heard" | "thief" | "old" | "leader"
         | "acting" | "put_down_by" | "zp" | "victim" | "patient" | "sent_by" | "about" | "word_from" => Person,
         "people" | "members" | "party" | "told" | "also" | "occupants" | "lost" | "defenders" | "deputies"
-        | "objectors" | "bitten" | "scratched" | "broke" | "killed" | "got_out" => Person,
+        | "objectors" | "bitten" | "scratched" | "broke" | "killed" | "got_out" | "afraid" => Person,
         "bld" | "tgt" | "back_to" => Building,
         "g" | "g2" => Group,
         "z" => Undead,
