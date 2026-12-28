@@ -38,7 +38,11 @@ use crate::tell::sentence;
 
 mod circle;
 pub use circle::circle;
+mod playback;
+mod report;
 mod since;
+pub use playback::{playback, shade};
+pub use report::{report, Town};
 pub use since::{since, Kept};
 
 type Result<T> = std::result::Result<T, SaveError>;
@@ -172,6 +176,11 @@ struct Teller<'a> {
 
 fn deed(e: &Event, key: &str) -> Option<i64> {
     e.says[key].as_i64()
+}
+
+/// Is this how one of the first had it: a bite from before the outbreak, that nobody saw?
+fn first_case(e: &Event) -> bool {
+    e.kind == "bitten" && deed(e, "z").is_none_or(|z| z < 0)
 }
 
 fn pick(e: &Event) -> &str {
@@ -397,8 +406,8 @@ impl<'a> Teller<'a> {
 
     /// By whom, of the undead: "what had been Grace Barnes".
     fn biter(&self, of: i64, e: &Event) -> String {
-        match deed(e, "zp").filter(|&q| q >= 0) {
-            None => "one of the undead".into(),
+        match giver(e) {
+            None => crate::tell::NOBODY_HERE.into(),
             Some(q) => {
                 let tie = self.tie(of, q).map_or(String::new(), |t| format!(", {t}"));
                 format!("what had been {}{tie}", self.name(q))
@@ -978,6 +987,9 @@ impl<'a> Teller<'a> {
         for s in self.v.path(p, 0)? {
             let Place::Building(b) = s.place else { continue };
             let (from, to) = (s.from.max(since), s.to.unwrap_or(end).min(end));
+            if to <= from {
+                continue; // (before anything was wrong)
+            }
             let mut at: Vec<i64> = all.iter().map(|b| b.t.max(b.until)).filter(|t| (from..to).contains(t)).collect();
             at.insert(0, from);
             at.push(to);
@@ -1094,13 +1106,13 @@ impl<'a> Teller<'a> {
                 continue;
             }
             let part = e.says["part"].as_str().map_or(String::new(), |x| format!(" on the {x}"));
-            let mut b = if e.t == 0 && deed(e, "z").is_none() {
-                Beat::new(0, "bitten", upper(format!("{} was bitten earlier today", self.who(p))))
+            let mut b = if first_case(e) {
+                Beat::new(e.t, "bitten", upper(format!("{} carries a bite, and nobody saw from what", self.who(p))))
             } else {
                 let how = if e.kind == "scratched" { "scratched" } else { "bitten" };
                 Beat::new(e.t, "bitten", upper(format!("{} is {how}{part} by {}", self.who(p), self.biter(p, e))))
             };
-            b.at = self.at(e).filter(|_| e.t > 0);
+            b.at = self.at(e).filter(|_| !first_case(e));
             b.why.extend(b.at.map(|at| upper(self.place(at))));
             if !knew.contains(&e.n) && e.kind != "scratched" {
                 b.why.push(format!("{} does not notice", upper(self.she(p).into())));
@@ -1123,8 +1135,17 @@ impl<'a> Teller<'a> {
         let died = all
             .iter()
             .find(|e| is(e, &["death"]))
-            .or_else(|| all.iter().find(|e| e.kind == "drowned" && list(e, "people").contains(&q)));
+            .or_else(|| all.iter().find(|e| e.kind == "drowned" && list(e, "people").contains(&q)))
+            .or_else(|| all.iter().find(|e| is(e, &["turned_outside"])));
         Ok(died.cloned().or(up.clone()).map(|d| (d, up)))
+    }
+
+    /// What a death is called, and where: "dies in the kitchen at home".
+    fn dies(&self, e: &Event) -> String {
+        if e.kind == "turned_outside" {
+            return "turns, beyond the county line".into();
+        }
+        format!("dies{}", self.at(e).map_or(String::new(), |a| format!(" {}", self.place(a))))
     }
 
     fn death_of(&self, q: i64, died: &Event, up: Option<&Event>) -> Result<(Vec<String>, Vec<Rest>)> {
@@ -1142,7 +1163,7 @@ impl<'a> Teller<'a> {
             let how = if by_nails(&e) { "scratch" } else { "bite" };
             let when = if e.n == died.n {
                 format!(" {she} died of,")
-            } else if e.t == 0 && deed(&e, "z").is_none() {
+            } else if first_case(&e) {
                 String::new()
             } else {
                 format!(" at {}", hour(self.f, e.t, died.t))
@@ -1220,15 +1241,11 @@ impl<'a> Teller<'a> {
                 if !self.v.together(p, q, (e.t - 1).max(0))?.iter().any(with) {
                     continue;
                 }
-                let head = format!(
-                    "{} dies{}",
-                    self.name(q),
-                    self.at(&e).map_or(String::new(), |a| format!(" {}", self.place(a)))
-                );
+                let head = format!("{} {}", self.name(q), self.dies(&e));
                 let mut b = Beat::new(e.t, "loss", upper(head)).because(facts).on(rests);
                 b.why.push(format!("{} is there", upper(self.who(p))));
                 b.at = self.at(&e);
-                b.trace = self.source(q)?.and_then(|e| deed(&e, "zp")).filter(|&z| z >= 0).map(|_| q);
+                b.trace = self.source(q)?.and_then(|e| giver(&e)).map(|_| q);
                 all.push(b.big(true));
                 continue;
             }
@@ -1259,30 +1276,32 @@ impl<'a> Teller<'a> {
                     b
                 }
                 _ => {
-                    let head = upper(format!("{}{tie} dies{place}", self.name(q)));
+                    let head = upper(format!("{}{tie} {}", self.name(q), self.dies(&e)));
                     let mut b = Beat::new(e.t, "loss", head).because(facts);
                     if let Some(l) = heard {
                         rests.push(Rest::News(p, l.t.into(), q));
                         b.why.push(format!("{} is there", upper(self.who(p))));
-                    } else if died.is_none() {
+                    } else if died.is_none() && self.there(p, self.v.tick())? {
+                        // (of whoever has left the county too, nothing says what they know)
                         b.know = upper(format!("{} does not know", self.who(p)));
                     }
                     b
                 }
             };
             b.at = at;
-            b.trace = self.source(q)?.and_then(|e| deed(&e, "zp")).filter(|&z| z >= 0).map(|_| q);
+            b.trace = self.source(q)?.and_then(|e| giver(&e)).map(|_| q);
             all.push(b.on(rests).big(true));
         }
         // their own
         let Some((e, up)) = self.end_of(p)? else { return Ok(()) };
         let (why, rests) = self.death_of(p, &e, up.as_ref())?;
         let at = self.at(&e);
-        let place = at.map_or(String::new(), |a| format!(" {}", self.place(a)));
-        let mut b =
-            Beat::new(e.t, "death", upper(format!("{} dies{place}", self.who(p)))).because(why).on(rests).big(true);
+        let mut b = Beat::new(e.t, "death", upper(format!("{} {}", self.who(p), self.dies(&e))))
+            .because(why)
+            .on(rests)
+            .big(true);
         b.at = at;
-        b.trace = self.source(p)?.and_then(|e| deed(&e, "zp")).filter(|&z| z >= 0).map(|_| p);
+        b.trace = self.source(p)?.and_then(|e| giver(&e)).map(|_| p);
         b.know = self.know(&self.unheard(p)?, "");
         b.know = b.know.trim_end().to_string();
         all.push(b);
@@ -1471,7 +1490,7 @@ impl<'a> Teller<'a> {
             let known = match kind {
                 "escaped" => "gone",
                 "conceal" | "confess" | "isolate" | "fever" | "locked_away" => "bite",
-                "took_in" | "refused" | "turned_from_door" => "door",
+                "took_in" | "refused" | "turned_from_door" | "for_good" => "door",
                 "reached_refuge" => "refuge",
                 "understands" => "learns",
                 _ => "turn",
@@ -1620,6 +1639,13 @@ pub fn moved(v: &View, r: &Rest) -> bool {
         || matches!((v.then(t).standing(q), v.then(t + 1).standing(q)), (Ok(Some(a)), Ok(Some(b))) if a.place != b.place)
 }
 
+/// Whom somebody had it from, by the line of the wound: what one of the dead had been, or whoever turned
+/// beside them on the road out of the county.
+fn giver(wound: &Event) -> Option<i64> {
+    let key = if wound.kind == "bitten_outside" { "b" } else { "zp" };
+    deed(wound, key).filter(|&q| q >= 0)
+}
+
 /// Whether it was nails and not teeth.
 fn by_nails(wound: &Event) -> bool {
     wound.kind == "scratched" || wound.kind == "death" && wound.says["how"] == "scratched"
@@ -1630,9 +1656,21 @@ fn by_nails(wound: &Event) -> bool {
 /// whether they carried it by then; of the living only that a bite does (`turned`: only of those who are
 /// up). No wound is noted after the one that took, so that it is the last, whatever the others were.
 fn source(v: &View, q: i64, turned: bool) -> Result<Option<Event>> {
-    let all = v.about(What::Person, q, 0)?;
+    source_in(&v.about(What::Person, q, 0)?, v, q, turned)
+}
+
+/// The same from the lines about them, of which only their wounds, their death and their rising are read.
+fn source_in(all: &[Event], v: &View, q: i64, turned: bool) -> Result<Option<Event>> {
     let mine = |e: &&Event| deed(e, "a") == Some(q);
     let hurt = |e: &&Event| mine(e) && matches!(e.kind.as_str(), "bitten" | "scratched");
+    // (on the road out: of whoever turned there the record does not say when it was)
+    if let Some(e) = all.iter().find(|e| mine(e) && e.kind == "bitten_outside") {
+        return Ok(Some(e.clone()));
+    }
+    if all.iter().any(|e| mine(&e) && e.kind == "turned_outside") {
+        let bite = all.iter().rfind(|e| hurt(e) && e.kind == "bitten");
+        return Ok(bite.or(all.iter().rfind(hurt)).cloned());
+    }
     if let Some(e) = all.iter().find(|e| mine(e) && matches!(e.kind.as_str(), "turned" | "rose")) {
         return Ok(match deed(e, "bitten_at") {
             Some(t) => all.iter().rfind(|x| hurt(x) && x.t == t),
@@ -1753,9 +1791,12 @@ fn state(t: &Teller) -> Result<String> {
             },
             None => String::new(),
         };
-        return Ok(format!("Died{}{when}{up}", if when.contains(" on ") { "" } else { " at" })
-            .replace("Died ", "Died at ")
-            .replace("at at", "at"));
+        let what = if t.end_of(p)?.is_some_and(|e| e.0.kind == "turned_outside") {
+            "Turned beyond the county line"
+        } else {
+            "Died"
+        };
+        return Ok(format!("{what}{}{when}{up}", if when.is_empty() { "" } else { " at" }));
     }
     let home = &f.members[f.hh[p as usize] as usize];
     let mut alive = vec![];
@@ -1809,7 +1850,14 @@ fn state(t: &Teller) -> Result<String> {
             }
             _ => "Lives alone".into(),
         },
-        _ if alive.is_empty() => "The last of the family".into(),
+        _ if alive.is_empty() => {
+            let mine = |e: &Event| e.kind == "for_good" && list(e, "people").contains(&p);
+            let new = t.v.about(What::Person, p, 0)?.iter().rfind(|e| mine(e)).and_then(|e| deed(e, "a"));
+            match new.filter(|&q| v_alive(&t.v, q)) {
+                Some(q) => format!("The last of the family. Lives with {} now", t.name(q)),
+                None => "The last of the family".into(),
+            }
+        }
         _ if with.len() < alive.len() && !lost && !s.aware => "An ordinary day".into(),
         _ if with.is_empty() => {
             let since = alive.iter().filter_map(|&m| t.v.together(p, m, 0).ok()?.last()?.1).max();
@@ -2042,7 +2090,8 @@ pub fn company(v: View, p: i64) -> Result<Vec<(i64, i64)>> {
         );
         let deep = match e.kind.as_str() {
             "bond" | "together" => 600,
-            "took_in" | "treated" | "led_out" | "waited_for" | "amputation" | "confess" | "guilt" | "found_child" => 60,
+            "for_good" | "took_in" | "treated" | "led_out" | "waited_for" | "amputation" | "confess" | "guilt"
+            | "found_child" => 60,
             _ => continue,
         };
         for q in [deed(e, "a"), deed(e, "b")].into_iter().flatten().filter(|q| *q >= 0 && !near.contains(q)) {
@@ -2143,7 +2192,7 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
         for b in all {
             let wound = own.iter().find(|e| b.kind == "bitten" && b.rests.contains(&Rest::Line(e.n)));
             let by = match b.kind {
-                "bitten" => wound.and_then(|e| deed(e, "zp")),
+                "bitten" => wound.and_then(giver),
                 "news" => b.rests.iter().find_map(|r| match *r {
                     Rest::News(w, at, d) => {
                         let news = v.news_of(d).ok()?;
@@ -2554,7 +2603,7 @@ pub fn horde(v: View, z: i64) -> Result<Value> {
     for &(up, since, q, p) in &of {
         let by = match p {
             Some(p) => {
-                source(&v, p, true)?.and_then(|e| Some((deed(&e, "zp")?, by_nails(&e)))).filter(|b| who.contains(&b.0))
+                source(&v, p, true)?.and_then(|e| Some((giver(&e)?, by_nails(&e)))).filter(|b| who.contains(&b.0))
             }
             None => None,
         };
@@ -2614,10 +2663,14 @@ const REACH: usize = 400;
 pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
     let f = v.facts();
     let t = Teller { f, v, p: -1, kin: vec![], dev, named: true, mates: vec![], lanes: vec![] };
-    let hidden = |q: i64, e: &Event| -> Result<bool> { Ok(!dev && e.kind == "bitten" && e.t > 0 && !t.noticed(q, e)?) };
+    let hidden = |q: i64, e: &Event| -> Result<bool> {
+        Ok(!dev && matches!(e.kind.as_str(), "bitten" | "bitten_outside") && !t.noticed(q, e)?)
+    };
     let one = |q: i64, e: Option<&Event>, from: Option<i64>| -> Result<Value> {
         let s = v.standing(q)?;
-        let up = v.undead_of(q)?.is_some();
+        // (or turned beyond the county line)
+        let left = s.as_ref().is_some_and(|s| s.gone && s.infected);
+        let up = v.undead_of(q)?.is_some() || left;
         let how = match (s.as_ref().is_some_and(|s| s.alive), up) {
             (true, _) => "alive",
             (_, true) => "turned",
@@ -2626,13 +2679,18 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
         let mut c = e.map_or(String::new(), |e| clock(f, e.t));
         let tie = from.and_then(|b| Some(format!("{}, {}", f.person(b), t.tie(q, b)?))).unwrap_or_default();
         let text = match e {
-            Some(e) if e.t == 0 && deed(e, "zp").is_none() => "One of the first cases".to_string(),
+            Some(e) if first_case(e) => "One of the first cases".to_string(),
+            Some(e) if e.kind == "bitten_outside" => {
+                let by = from.filter(|_| tie.is_empty()).map_or(tie, |b| f.person(b));
+                format!("Bitten by {by}, who turned beside them on the road out of the county")
+            }
             Some(e) => {
                 let by = if tie.is_empty() { String::new() } else { format!(" by what had been {tie}") };
                 let how = if by_nails(e) { "Scratched" } else { "Bitten" };
                 let killed = if e.kind == "death" { " and killed" } else { "" };
                 format!("{how}{killed}{by}, {}", plain(&t.where_(e)))
             }
+            None if report::brought_in(&report::beginning(&v)?) == Some(q) => "One of the first cases".into(),
             None if v.then(0).standing(q)?.is_some_and(|s| s.infected) => "One of the first cases".into(),
             None => match t.end_of(q)? {
                 // (they got up, so that they had it, and the record of an older run does not say with what)
@@ -2640,6 +2698,10 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
                     c = clock(f, died.t);
                     let cause = upper(died.says["cause"].as_str().unwrap_or_default().into());
                     format!("{cause}, {}. How it reached them is not in the record", plain(&t.where_(&died)))
+                }
+                Some((died, _)) if died.kind == "turned_outside" => {
+                    c = clock(f, died.t);
+                    "Turned beyond the county line. How it reached them is not in the record".into()
                 }
                 _ => "How it reached them is not in the record".into(),
             },
@@ -2662,7 +2724,7 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
         } else if q == p && !infected(&Teller::new(v, p, dev))? {
             break; // (nobody can say that they have it)
         }
-        at = e.as_ref().and_then(|e| deed(e, "zp")).filter(|&z| z >= 0);
+        at = e.as_ref().and_then(giver);
         back.push(one(q, e.as_ref(), at)?);
     }
     // and forward: whom what they became gave it to
@@ -2674,10 +2736,17 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
     while k < line.len() && n < REACH {
         let (q, d) = line[k];
         k += 1;
-        let Some((z, _)) = v.undead_of(q)? else { continue };
-        for e in v.about(What::Undead, z, 0)? {
-            let Some(w) = deed(&e, "a").filter(|_| deed(&e, "z") == Some(z)) else { continue };
-            if !matches!(e.kind.as_str(), "bitten" | "scratched" | "death") || met.contains(&w) {
+        let mut by = match v.undead_of(q)? {
+            Some((z, _)) => v.about(What::Undead, z, 0)?.into_iter().filter(|e| deed(e, "z") == Some(z)).collect(),
+            None => vec![],
+        };
+        by.extend(
+            v.about(What::Person, q, 0)?.into_iter().filter(|e| e.kind == "bitten_outside" && giver(e) == Some(q)),
+        );
+        for e in by {
+            let Some(w) = deed(&e, "a") else { continue };
+            let kinds = ["bitten", "scratched", "death", "bitten_outside"];
+            if !kinds.contains(&e.kind.as_str()) || met.contains(&w) {
                 continue;
             }
             // (only where the record says that it was this one)
@@ -2687,7 +2756,8 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
             met.insert(w);
             n += 1;
             depth = depth.max(d);
-            turned += usize::from(v.undead_of(w)?.is_some());
+            let left = v.standing(w)?.is_some_and(|s| !s.alive && s.gone && s.infected);
+            turned += usize::from(left || v.undead_of(w)?.is_some());
             if d == 1 {
                 on.push(one(w, Some(&e), Some(q))?);
             }

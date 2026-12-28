@@ -5,6 +5,8 @@
 //! or not the trait is pinned (one moves nothing here: `infectious`), each config value scaled with libm `exp`/`log` as `math.exp`
 //! and `math.log` do, written back into the config, and rounded for the record with Python's
 //! `round`. Finally the infection timer limits are widened around the new median.
+//!
+//! What a player set by hand (`strain.keep`, a list of config keys) no strain moves.
 
 use super::py::{py_round, Py};
 use crate::bail;
@@ -86,6 +88,13 @@ fn py_max(a: f64, b: f64) -> f64 {
     }
 }
 
+/// What an ordinary strain of this virulence, straying nowhere, multiplies a setting by. 1 for one
+/// that no strain moves.
+pub fn usual(key: &str, virulence: f64) -> f64 {
+    let t = TRAITS.iter().find(|t| t.2 == How::Mul && t.1.contains(&key));
+    t.map_or(1.0, |t| (t.5 * t.3 * virulence).exp())
+}
+
 /// `strain.draw(cfg, seed)`: the strain record (None when `strain.enabled` is false), with
 /// its values written into `cfg`.
 pub fn draw(cfg: &mut Py, seed: i64) -> Result<Option<Py>> {
@@ -119,6 +128,16 @@ pub fn draw(cfg: &mut Py, seed: i64) -> Result<Option<Py>> {
     let noise_scale = sget("trait_noise").map_or(Ok(1.0), |x| float_of(x, "strain.trait_noise"))?;
     let fix = sget("fix").filter(|f| f.truthy()).cloned().unwrap_or(empty.clone());
     let units = sget("units").filter(|f| f.truthy()).cloned().unwrap_or(empty.clone());
+    let keep: Vec<&str> = match sget("keep") {
+        None | Some(Py::None) => vec![],
+        Some(Py::List(l)) if l.iter().all(|x| matches!(x, Py::Str(_))) => {
+            l.iter().filter_map(|x| if let Py::Str(s) = x { Some(s.as_str()) } else { None }).collect()
+        }
+        Some(_) => bail!("strain.keep must be a list of names"),
+    };
+    if let Some(k) = keep.iter().find(|k| !TRAITS.iter().any(|t| t.1.contains(k))) {
+        bail!("strain.keep: no strain moves {k}");
+    }
     let mut zs = vec![];
     let mut values = vec![];
     for &(name, keys, how, w, noise, unit0) in TRAITS {
@@ -136,6 +155,7 @@ pub fn draw(cfg: &mut Py, seed: i64) -> Result<Option<Py>> {
         for key in keys {
             let base = float_of(get(cfg, key)?, key)?;
             let val = match how {
+                _ if keep.contains(key) => base,
                 How::Mul => base * (unit * z).exp(),
                 How::Logit => {
                     let p = py_min(py_max(base, 1e-4), 1.0 - 1e-4);

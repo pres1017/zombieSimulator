@@ -99,8 +99,11 @@ impl Asker {
         }
         let mut v = self.past.as_ref().expect("just opened").now();
         // (what is seen may still be on the way to the newest tick: a story is told as of then)
-        let told = ["story", "watch", "lines", "circle", "trace", "horde", "discover", "anyone", "find", "since"]
-            .contains(&q["do"].as_str().unwrap_or_default());
+        let told = [
+            "story", "watch", "lines", "circle", "trace", "horde", "discover", "anyone", "find", "since", "report",
+            "playback",
+        ]
+        .contains(&q["do"].as_str().unwrap_or_default());
         if let Some(t) = q["tick"].as_f64().filter(|_| told) {
             v = v.then(t as i64);
         }
@@ -169,6 +172,17 @@ impl Asker {
                 }
                 Ok(said)
             }
+            "report" => {
+                let followed: Vec<i64> =
+                    q["people"].as_array().into_iter().flatten().filter_map(Value::as_f64).map(|p| p as i64).collect();
+                let followed: Vec<i64> =
+                    followed.into_iter().filter(|&p| p >= 0 && (p as usize) < f.people()).collect();
+                let town = |k: usize| story::Town { name: self.map.towns[k].name.clone(), area: area(k) };
+                let towns: Vec<_> = (0..self.map.towns.len()).map(town).collect();
+                let name = q["name"].as_str().unwrap_or(&self.map.name);
+                story::report(v, name, &towns, &followed, q["closed"].as_bool() == Some(true)).map_err(bad)
+            }
+            "playback" => story::playback(v, q["closed"].as_bool() == Some(true)).map_err(bad),
             "circle" => story::circle(v, id(f.people())? as i64, self.dev).map_err(bad),
             "horde" => story::horde(v, id(run.sim().Z.n as usize)? as i64).map_err(bad),
             "lines" => {

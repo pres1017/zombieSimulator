@@ -11,7 +11,9 @@ app() { XDG_DATA_HOME=$home/$1 timeout "${LIMIT:-900}" "${GODOT:-godot}" --headl
 SCENE=res://proto/town.tscn app look --check >"$home/look.log" &
 app main --check >"$home/main.log" || true
 wait $! || true
-for one in main look; do
+# (how a run begins, how it is reported in the end and played back)
+SCENE=res://proto/town.tscn app ends --check=ends >"$home/ends.log" || true
+for one in main look ends; do
 	echo "== $one"
 	grep -E "CHECK|SCRIPT ERROR|SHADER ERROR|panicked" -A2 "$home/$one.log" || true
 	grep -q "CHECK all hold" "$home/$one.log"

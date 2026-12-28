@@ -30,6 +30,8 @@ const BACK := 36
 ## One of the undead so near is close, m; and it is told again only after so many ticks.
 const CLOSE := 25.0
 const AGAIN := 24
+## Whoever one has been with so long is one of those one followed, s.
+const STAYED := 45.0
 
 var main: TownMain
 ## Each `{kind, id, name, looked}`: as SimHost.at numbers the kinds, and up to which tick one has looked.
@@ -37,6 +39,10 @@ var marks: Array = []
 var on := {}
 ## Whether the clock is to stop for it.
 var stops := false
+## Whom one has stayed with, by their number: for how long, s. The closing report tells of them.
+var stayed := {}
+## How it came out, once the player was told.
+var over := ""
 ## Up to which tick one has looked at the news of the county.
 var looked := 0
 
@@ -56,6 +62,8 @@ func open(dir: String, tick: int) -> void:
 	_path = dir.path_join(FILE)
 	marks = []
 	on = {}
+	stayed = {}
+	over = ""
 	stops = false
 	looked = tick
 	_asked = -1
@@ -70,6 +78,10 @@ func open(dir: String, tick: int) -> void:
 				# (an earlier save may have been opened: what comes from here on has not been seen)
 				marks.append({"kind": int(m.kind), "id": int(m.id), "name": str(m.get("name", "")), "looked": mini(int(m.get("looked", tick)), tick)})
 		stops = was.get("stops") == true
+		over = str(was.get("over", ""))
+		if was.get("stayed") is Dictionary:
+			for p: String in was.stayed:
+				stayed[int(p)] = float(was.stayed[p])
 		looked = mini(int(was.get("looked", tick)), tick)
 		if was.get("alerts") is Dictionary:
 			on = was.alerts
@@ -90,7 +102,7 @@ func store() -> void:
 	var f := FileAccess.open(_path + ".new", FileAccess.WRITE)
 	if f == null:
 		return
-	f.store_string(JSON.stringify({"marks": marks, "alerts": on, "stops": stops, "looked": looked}))
+	f.store_string(JSON.stringify({"marks": marks, "alerts": on, "stops": stops, "looked": looked, "stayed": stayed, "over": over}))
 	f.close()
 	DirAccess.rename_absolute(_path + ".new", _path)
 
@@ -145,6 +157,19 @@ func looks_at(kind: int, id: int, to: int) -> void:
 		var k := _find(kind, id)
 		if k >= 0:
 			marks[k].looked = maxi(marks[k].looked, to)
+
+
+## The player is with somebody, and so much longer.
+func stays_with(p: int, for_: float) -> void:
+	stayed[p] = stayed.get(p, 0.0) + for_
+
+
+## Those one has followed: the ones that are marked, and then those one was with the longest.
+func followed() -> Array:
+	var all := marks.filter(func(m: Dictionary) -> bool: return m.kind == 0).map(func(m: Dictionary) -> int: return m.id)
+	var others := stayed.keys().filter(func(p: int) -> bool: return stayed[p] >= STAYED and p not in all)
+	others.sort_custom(func(a: int, b: int) -> bool: return stayed[a] > stayed[b])
+	return all + others.slice(0, maxi(0, 8 - all.size()))
 
 
 ## The question for what has happened to all of them since `from`.

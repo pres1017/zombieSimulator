@@ -2,7 +2,7 @@ class_name Menu
 extends Control
 ## The first screen: go on, begin anew, or open an older save.
 
-signal begin(county: String, severity: String, seed_value: int)
+signal begin(county: String, rules: Dictionary, seed_value: int)
 signal open(dir: String, save: int)
 signal resume
 signal developer
@@ -14,10 +14,19 @@ var sim: SimHost
 var in_play := false
 ## What that run is: its county, how bad, its seed.
 var run_name := ""
+## And all that was noted of it when it was begun.
+var about := {}
 var last_choice := {}
 
 var _box := VBoxContainer.new()
 var _scroll := ScrollContainer.new()
+## The room between the name and what one can do, where the town is.
+var _sky: Control
+var _plain := ColorRect.new()
+## Behind the page a run is made on.
+var _town := Backdrop.new()
+## How high the phone's keys stand over it.
+var _keys := 0.0
 
 
 func _init(host: SimHost) -> void:
@@ -27,15 +36,23 @@ func _init(host: SimHost) -> void:
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	theme = Look.theme()
-	var back := ColorRect.new()
-	back.color = Color(0.07, 0.08, 0.085, 0.94)
-	back.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	add_child(back)
+	_plain.color = Color(0.07, 0.08, 0.085, 0.97)
+	_plain.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	add_child(_plain)
+	add_child(_town)
+	_town.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_town.visible = false
+	_scroll.get_v_scroll_bar().value_changed.connect(func(y: float) -> void: _town.depth = clampf(y / 260.0, 0.0, 1.0))
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	Look.thin(_scroll)
 	add_child(_scroll)
 	_box.size_flags_horizontal = SIZE_EXPAND_FILL
 	_box.add_theme_constant_override("separation", 10)
-	_scroll.add_child(_box)
+	var in_ := MarginContainer.new()
+	in_.size_flags_horizontal = SIZE_EXPAND_FILL
+	in_.add_theme_constant_override("margin_top", 44)
+	in_.add_child(_box)
+	_scroll.add_child(in_)
 	resized.connect(_arrange)
 	_arrange()
 	first()
@@ -43,15 +60,42 @@ func _ready() -> void:
 
 func _arrange() -> void:
 	var w := minf(size.x - 40, 420)
-	_scroll.position = Vector2((size.x - w) / 2, 44)
-	_scroll.size = Vector2(w, size.y - 60)
+	_scroll.position = Vector2((size.x - w) / 2, 0)
+	_scroll.size = Vector2(w, size.y - 16 - _keys)
+	if is_instance_valid(_sky):
+		_sky.custom_minimum_size.y = maxf(size.y * 0.52 - 120.0, 20.0)
+	var page := _box.get_child(-1) if _box.get_child_count() > 0 else null
+	if page is SetupPage:
+		page.leave_sky(size.y)
+		var high: float = page.foot.get_combined_minimum_size().y
+		page.foot.size = Vector2(w, high)
+		page.foot.position = Vector2(_scroll.position.x, size.y - 14 - _keys - high)
+		_scroll.size.y = page.foot.position.y - 8
+
+
+## Whoever writes sees what they write: the page ends above the phone's keys.
+func _process(_dt: float) -> void:
+	var there := is_visible_in_tree() and DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD)
+	var k := DisplayServer.virtual_keyboard_get_height() * size.y / maxf(get_window().size.y, 1.0) if there else 0.0
+	if k == _keys:
+		return
+	_keys = k
+	_arrange()
+	var at := get_viewport().gui_get_focus_owner()
+	if k > 0 and at != null and _scroll.is_ancestor_of(at):
+		_scroll.ensure_control_visible.call_deferred(at)
 
 
 func _clear(title: String) -> void:
+	_arrange.call_deferred()
 	for c in _box.get_children():
+		if c is SetupPage:
+			c.foot.queue_free()
 		_box.remove_child(c)
 		c.queue_free()
-	_box.add_child(Look.label(title, 28))
+	if title != "":
+		_box.add_child(Look.label(title, 28))
+	_town.visible = false
 
 
 static func _where(r: Dictionary) -> String:
@@ -69,7 +113,7 @@ func _runs() -> Array:
 
 
 func first(note := "") -> void:
-	_clear("zomSim")
+	_clear("zomSim" if in_play else "")
 	if note != "":
 		var l := Look.label(note, 14, Look.UNDEAD)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -77,12 +121,20 @@ func first(note := "") -> void:
 	if in_play:
 		_box.add_child(Look.button("Back to the map", func() -> void: resume.emit()))
 		_box.add_child(Look.label(run_name, 13, Look.FAINT))
+		_box.add_child(Look.button("About this simulation", details))
 	else:
+		_box.add_child(Look.bold("zomSim", 46))
+		_sky = Control.new()
+		_box.add_child(_sky)
+		_town.visible = true
 		var good := _runs().filter(func(r: Dictionary) -> bool: return not r.saves.is_empty())
 		if not good.is_empty():
 			var r: Dictionary = good[0]
+			_town.show_county(str((r.about if r.about is Dictionary else {}).get("county", "small")))
 			_box.add_child(Look.button("Continue", func() -> void: open.emit(r.dir, -1)))
 			_box.add_child(Look.label("%s\n%s" % [_where(r), _how(r.saves[0])], 13, Look.FAINT))
+		else:
+			_town.show_county("small")
 	_box.add_child(Look.button("New simulation", choose))
 	_box.add_child(Look.button("Saved simulations", saved))
 	if in_play:
@@ -91,46 +143,44 @@ func first(note := "") -> void:
 
 
 func choose() -> void:
-	_clear("New simulation")
-	var county := OptionButton.new()
-	var about := Look.label("", 13, Look.FAINT)
-	var all := sim.counties()
-	for c: PackedStringArray in all:
-		county.add_item(c[1])
-	var tell := func(k: int) -> void: about.text = all[k][2]
-	county.item_selected.connect(tell)
-	var how := OptionButton.new()
-	var bad := Look.label("", 13, Look.FAINT)
-	bad.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var outbreaks := sim.severities()
-	for s: PackedStringArray in outbreaks:
-		how.add_item(s[1])
-	var warn := func(k: int) -> void: bad.text = outbreaks[k][2]
-	how.item_selected.connect(warn)
-	county.select(last_choice.get("county", 0))
-	tell.call(county.selected)
-	how.select(last_choice.get("how", 1))
-	warn.call(how.selected)
-	var number := LineEdit.new()
-	number.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
-	number.text = str(randi() % 9999 + 1)
-	number.size_flags_horizontal = SIZE_EXPAND_FILL
-	for c: Control in [county, how, number]:
-		c.custom_minimum_size.y = 44
-	_box.add_child(Look.label("County", 13, Look.FAINT))
-	_box.add_child(county)
-	_box.add_child(about)
-	_box.add_child(Look.label("The outbreak", 13, Look.FAINT))
-	_box.add_child(how)
-	_box.add_child(bad)
-	_box.add_child(Look.label("Seed: the same number tells the same story", 13, Look.FAINT))
-	var row := HBoxContainer.new()
-	row.add_child(number)
-	row.add_child(Look.button("Another", func() -> void: number.text = str(randi() % 9999 + 1)))
-	_box.add_child(row)
-	_box.add_child(Look.button("Begin", func() -> void:
-		last_choice = {"county": county.selected, "how": how.selected}
-		begin.emit(all[county.selected][0], outbreaks[how.selected][0], maxi(0, number.text.to_int()))))
+	_clear("")
+	_town.visible = true
+	var page := SetupPage.new(sim, last_choice)
+	page.county_shown.connect(_town.show_county)
+	page.begin.connect(func(county: String, rules: Dictionary, seed_value: int) -> void: begin.emit(county, rules, seed_value))
+	page.back.connect(first)
+	_box.add_child(page)
+	add_child(page.foot)
+	page.foot.minimum_size_changed.connect(_arrange)
+	_arrange()
+	_scroll.scroll_vertical = 0
+
+
+## What the run that is open was begun with. How it began stays untold where one asked for that.
+func details() -> void:
+	_clear("This simulation")
+	var line := func(head: String, text: String) -> void:
+		_box.add_child(Look.label(head, 14, Look.FAINT))
+		var l := Look.label(text, 16)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_box.add_child(l)
+	var r: Dictionary = about.get("rules", {})
+	line.call("Where", about.get("where", run_name))
+	if not r.is_empty():
+		line.call("How bad it is", r.name if r.changed.is_empty() else "Custom, from %s" % r.from)
+		if not r.changed.is_empty():
+			var all := ["A bite infects %s, a scratch %s" % [SetupPage.percent(r.bite), SetupPage.percent(r.scratch)],
+					"The undead are %s as hard to put down as the ordinary strain" % SetupPage.times(r.durability)]
+			var kinds := []
+			for k: PackedStringArray in sim.specials():
+				kinds.append("%s %s" % [k[1].to_lower(), SetupPage.percent(r.shares[k[0]])])
+			all.append("Special undead: " + ", ".join(kinds) if r.specials else "No special undead")
+			line.call("What was changed", "\n".join(all))
+		for b: PackedStringArray in sim.beginnings():
+			if b[0] == r.origin:
+				line.call("How it began", "Not told. The closing report tells." if b[0] == "surprise" else b[1])
+	line.call("Seed", str(int(about.get("seed", 0))))
+	_box.add_child(Look.button("Copy the seed", func() -> void: DisplayServer.clipboard_set(str(int(about.get("seed", 0))))))
 	_box.add_child(Look.button("Back", first))
 
 
@@ -151,8 +201,8 @@ func saved() -> void:
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			_box.add_child(b)
-		var gone: Button
-		gone = Look.button("Delete this simulation", func() -> void:
+		var gone := Look.button("Delete this simulation", func() -> void: pass)
+		gone.pressed.connect(func() -> void:
 			if gone.text.begins_with("Delete"):
 				gone.text = "Press again: it is gone for good"
 				return

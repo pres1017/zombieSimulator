@@ -84,9 +84,12 @@ impl Say<'_> {
     /// By one of the undead: by whom, if it is known who that was.
     fn biter(&self) -> String {
         let known = self.n("zp").filter(|&p| p >= 0);
-        known.map_or("one of the undead".into(), |p| format!("what had been {}", self.f.person(p)))
+        known.map_or(NOBODY_HERE.into(), |p| format!("what had been {}", self.f.person(p)))
     }
 }
+
+/// One of the undead who was nobody in the county: they walked in.
+pub const NOBODY_HERE: &str = "one of the undead, a stranger here";
 
 /// "Ada Boone, Tom Boone and 3 others".
 pub fn names(f: &Facts, who: &[i64], most: usize) -> String {
@@ -130,6 +133,25 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         k if NOTED.contains(&k) && !s.s("note").is_empty() => format!("{}.", s.s("note").trim_end_matches('.')),
 
         // the county
+        // (how it began is for the player to find out)
+        "outbreak" | "walked_in" if f.riddle && !all => return None,
+        "start" if s.n("a").is_none() => {
+            return (s.s("note") == "an ordinary day").then(|| "An ordinary day begins.".into());
+        }
+        "outbreak" => match s.s("origin") {
+            "closed_doors" => {
+                let n = s.n("n").unwrap_or(0);
+                format!("Behind closed doors, {n} people carry a bite and think nothing of it.")
+            }
+            "one_shift" => {
+                format!("Somewhere, {} people at work together carry a bite and say nothing.", s.n("n").unwrap_or(0))
+            }
+            "county_line" => "Something is wrong in the next county, and it is coming here on foot.".into(),
+            "patient_zero" => "One person in the county carries it, and does not know.".into(),
+            _ if s.n("a").is_none() => return None,
+            _ => format!("An ambulance brings {a} into {} with a fever and a bite on the forearm.", bld()),
+        },
+        "walked_in" => format!("{} undead walk in over the county line by {}.", s.n("n").unwrap_or(0), s.s("exit")),
         "start" => format!("An ambulance brings {a} into {} with a fever and a bite on the forearm.", bld()),
         "all_clear" => "The state calls the outbreak contained. The relief trucks come in.".into(),
         "sweep" => {
@@ -169,7 +191,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "place_opens" => format!("After quiet days, people in {} begin to go out again.", s.s("place")),
         "place_resumes" => format!("Most people in {} live ordinary days again.", s.s("place")),
         "place_set_back" => format!("{} shuts its doors again: the danger is back.", s.s("place")),
-        "school_reopens" => format!("{} opens again.", bld()),
+        "school_reopens" => format!("School begins again at {}.", bld()),
         "enclave" => format!("{a} ends up in charge of {} people at {}.", s.n("size")?, bld()),
         "raid" => {
             let dead = s.all("killed").len();
@@ -187,7 +209,8 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "bitten_outside" => format!("{a} is bitten on the journey beyond {}.", s.s("exit")),
 
         // the undead
-        "bitten" if e.t == 0 => format!("{a} was bitten earlier today, and thinks nothing of it."),
+        // (one of the first: what bit them, and where, nobody saw)
+        "bitten" if s.n("z").is_none_or(|z| z < 0) => format!("{a} carries a bite, and thinks nothing of it."),
         "bitten" => format!("{a} is bitten by {}{}.", s.biter(), s.at()),
         // (that it carries nothing nobody knows yet)
         "bite_clean" if !all => format!("{a} is bitten by {}{}.", s.biter(), s.at()),
@@ -285,6 +308,15 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         // at the door
         "took_in" if s.n("a").is_none() => format!("{b} is taken in at {}.", bld()),
         "took_in" => format!("{a} takes {b} in at {}.", bld()),
+        "for_good" => {
+            let kids = s.names(&people);
+            let whose = match s.s("how") {
+                "family" => "They are family, and there is nobody else.",
+                "stayed_with" => "They have been living together, and there is nobody else.",
+                _ => "There is nobody else.",
+            };
+            format!("{a} takes {kids} in for good, at {}. {whose}", bld())
+        }
         "refused" => format!("{a} turns {b} away from {}.", bld()),
         "turned_from_door" => format!("The undead keep {a} from the door of {}.", bld()),
         "warned_off" => format!("{a} warns {b} off from {}.", bld()),
@@ -337,7 +369,13 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
                 None => format!("{a} loses {b}{dear}."),
             }
         }
-        "guilt" => format!("{a} can't forgive {} over {b}.", s.own()),
+        "guilt" => match s.n("heard") {
+            Some(by) if by >= 0 => {
+                format!("{a} hears from {} that {b} is dead, and can't forgive {}.", f.person(by), s.own())
+            }
+            Some(_) => format!("{a} finds out that {b} is dead, and can't forgive {}.", s.own()),
+            None => format!("{a} can't forgive {} over {b}.", s.own()),
+        },
         "bond" => format!("{a} and {b} have become close."),
         "bond_broken" => format!("{a} no longer trusts {b}."),
         "together" => format!("{a} and {b} are together now."),

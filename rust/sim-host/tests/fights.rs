@@ -951,12 +951,22 @@ fn whoever_hears_a_shot_looks_to_it() {
                 let mut live = Live::new(map.clone(), land.clone());
                 live.take(w[0].clone());
                 let (mut free, mut taken, mut faced) = (0, 0, false);
-                let place = if k == 3 { b } else { a };
+                // (whoever is at a large building may be drawn on the other side of it: one looks where they stand, and
+                // goes with them)
+                let mut place = if k == 3 {
+                    b
+                } else {
+                    let mut wide = Live::new(map.clone(), land.clone());
+                    wide.take(w[0].clone());
+                    wide.frame(Eye { lasts: LASTS, ..eye(a.0, a.1, 4.0, 0.0) });
+                    wide.stands(z).map_or(a, |s| s.0)
+                };
                 for n in 0..((LASTS + 1.0) * FPS) as usize {
                     if n == FPS as usize {
                         live.take(now.clone());
                     }
                     live.frame(Eye { lasts: LASTS, ..eye(place.0, place.1, 16.0, n as f32 / FPS) });
+                    place = live.stands(z).map_or(place, |s| s.0);
                     if n <= FPS as usize {
                         continue;
                     }

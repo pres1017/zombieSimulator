@@ -158,7 +158,7 @@ pub struct Map {
 const CELL: f32 = 200.0;
 
 impl Map {
-    pub fn read(s: &Sim) -> Map {
+    pub fn read(s: &Sim, families: &[i32]) -> Map {
         let w = &s.world;
         let xy = |n: i32| (w.node_x.data[n as usize], w.node_y.data[n as usize]);
         let mut roads = vec![];
@@ -258,7 +258,7 @@ impl Map {
             floors: b.floors.data.clone(),
             fits: (b.cap.data.iter().zip(rooms::residents(s))).map(|(&c, n)| (c, n.clamp(0, 65535) as u16)).collect(),
             homes: s.H.home.data[..s.H.n as usize].to_vec(),
-            folk: (0..s.H.n as usize).map(|p| Folk::of(s, p)).collect(),
+            folk: (0..s.H.n as usize).map(|p| Folk::of(s, p, families[p])).collect(),
             drivers: s.V.owner.data.iter().map(|&p| usize::try_from(p).map_or(-1, |p| s.H.job.data[p])).collect(),
             grid,
         }

@@ -101,25 +101,31 @@ static func arg(name_: String, other := "") -> String:
 
 # --- runs -------------------------------------------------------------------
 
-func begin(county: String, severity: String, seed_value: int, more := PackedStringArray()) -> void:
+## `rules`: a named outbreak, or what SetupPage makes of one (sim_host `rules`).
+func begin(county: String, rules: Variant, seed_value: int, more := PackedStringArray()) -> void:
+	var asked := JSON.stringify(rules if rules is Dictionary else {"severity": rules})
 	var name_ := ""
 	for c: PackedStringArray in sim.counties():
 		if c[0] == county:
 			name_ = c[1]
-	var how := ""
-	for s: PackedStringArray in sim.severities():
-		if s[0] == severity:
-			how = s[1].to_lower()
+	var how: Dictionary = JSON.parse_string(sim.rules(county, asked))
 	leave()
+	if how.has("error"):
+		menu.visible = true
+		menu.trouble(how.error, "")
+		return
 	var dir := ProjectSettings.globalize_path(Menu.RUNS).path_join(
 			"%s-%d-%d" % [county, seed_value, int(Time.get_unix_time_from_system() * 1000)])
-	_about = {"name": "%s, %s, seed %d" % [name_, how, seed_value], "county": county, "severity": severity,
-			"seed": seed_value, "begun": Time.get_datetime_string_from_system()}
+	_about = {"name": "%s, %s, seed %d" % [name_, how.name.to_lower(), seed_value], "where": name_, "county": county, "severity": how.severity,
+			"rules": how, "seed": seed_value, "begun": Time.get_datetime_string_from_system()}
 	var sets := PackedStringArray(["run.seed=%d" % seed_value, "run.routing_cache_trees=%d" % ROUTES_KEPT])
 	sets.append_array(more)
 	run_dir = dir
-	sim.begin(dir, ProjectSettings.globalize_path("user://county"), county, severity, sets)
+	var bad := sim.begin(dir, ProjectSettings.globalize_path("user://county"), county, asked, sets)
 	menu.visible = true
+	if bad != "":
+		menu.trouble(bad, "")
+		return
 	menu.wait("Peopling the county")
 
 
@@ -177,7 +183,8 @@ func _arrive() -> void:
 			f.close()
 		_about = {}
 	var about: Variant = JSON.parse_string(FileAccess.get_file_as_string(run_dir.path_join("about.json")))
-	menu.run_name = about.get("name", "") if about is Dictionary else ""
+	menu.about = about if about is Dictionary else {}
+	menu.run_name = menu.about.get("name", "")
 	device.run = menu.run_name
 	world = make_world()
 	add_child(world)

@@ -208,6 +208,18 @@ func page() -> void:
 		(main.menu as TownMenu).looks()
 	elif Main.arg("page") == "4":
 		(main.menu as TownMenu).settings()
+	elif Main.arg("page") == "setup":
+		await setup()
+		return
+	elif Main.arg("page") == "report": # (--people=7/8: those one followed; --screens=6)
+		await report()
+		return
+	elif Main.arg("page") == "playback": # (--at=0.1/0.5/1: how far into the run)
+		await playback()
+		return
+	elif Main.arg("page") == "6": # (as the app opens)
+		main.menu.in_play = false
+		main.menu.first()
 	elif Main.arg("page") == "5":
 		pass # (the first page itself)
 	else:
@@ -215,6 +227,77 @@ func page() -> void:
 	await frames(5)
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(_dir.path_join("page.png"))
+
+
+## The page a new run is made on: as it opens, changed, and what is told of the run that is open.
+func setup() -> void:
+	var m := main.menu
+	var shot := func(name_: String) -> void:
+		await frames(5)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_dir.path_join("setup_%s.png" % name_))
+	m.choose()
+	await shot.call("first")
+	var p: SetupPage = m._box.get_child(-1)
+	p._starts.select(5)
+	p._starts.item_selected.emit(5)
+	for b: Button in p.find_children("*", "Button", false, false):
+		if b.text.begins_with("+"):
+			b.pressed.emit()
+	p.change("bite", 0.8)
+	p.change("runner", 0.12)
+	await shot.call("changed")
+	m._scroll.scroll_vertical = 520
+	await shot.call("changed_below")
+	m.details()
+	await shot.call("details")
+
+
+## The closing report, screen after screen.
+func report() -> void:
+	main.menu.visible = false
+	var h := main.hud as TownHud
+	var shot := func(name_: String) -> void:
+		await frames(12)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_dir.path_join("report_%s.png" % name_))
+	await frames(30)
+	await shot.call("over")
+	for p in Main.arg("people").split("/", false):
+		main.watching.stayed[int(p)] = 100.0
+	(main as TownMain).open_report()
+	await until(func() -> bool: return not h.report.told.is_empty(), 60.0)
+	await frames(20)
+	for k in int(Main.arg("screens", "6")):
+		h.report._scroll.scroll_vertical = int(k * (h.report.size.y - 40))
+		await shot.call(str(k))
+
+
+## The county played back, stopped at some moments of it.
+func playback() -> void:
+	main.menu.visible = false
+	var h := main.hud as TownHud
+	await frames(30)
+	(main as TownMain).open_report()
+	await until(func() -> bool: return not h.report.told.is_empty(), 60.0)
+	h.report.playback_wanted.emit(h.report.told.turns, true)
+	await until(func() -> bool: return not h.playback.told.is_empty(), 60.0)
+	if Main.arg("movie") != "": # (with --fixed-fps: a picture of each frame, and a little of its end)
+		var left := 40
+		var n := 0
+		while left > 0:
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_jpg(_dir.path_join("movie_%04d.jpg" % n), 0.92)
+			n += 1
+			left -= 0 if h.playback.playing else 1
+		return
+	h.playback.play(false)
+	for x in Main.arg("at", "0.05/0.25/0.5/1").split("/"):
+		h.playback.seek(int(float(x) * (h.playback._starts.size() - 1)))
+		h.playback._says.modulate.a = 1.0
+		await frames(70)
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_dir.path_join("playback_%s.png" % x))
 
 
 ## Buildings with their roofs off: --open=TYPE.NTH:FLOOR:HOUR[:PPM[:c]],...  (or b1234 for one by number)

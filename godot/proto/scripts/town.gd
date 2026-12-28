@@ -40,6 +40,8 @@ var hour := 12.0
 var held := -1.0
 ## People, undead, bodies, cars, lights, left out: as last drawn.
 var counts := PackedInt32Array()
+## Only the land and what is built on it: nobody, and nothing they left.
+var empty := false
 ## Where the time of the last frame went (us): squares, the open floor, who and what is in view, marks.
 var spent := PackedInt32Array([0, 0, 0, 0])
 ## What was drawn for the first time in the last frame: a graphics card's driver may only then make ready for it.
@@ -653,6 +655,9 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	t.append(Time.get_ticks_usec())
 	marked = sim.stage_marks(_decals, _weeds, _puffs, _things)
 	t.append(Time.get_ticks_usec())
+	if empty:
+		for m: MultiMesh in [_figures, _decals, _weeds, _contacts, _puffs] + _cars + _things:
+			m.visible_instance_count = 0
 	for part in 4:
 		spent[part] = t[part + 1] - t[part]
 	_note_firsts()

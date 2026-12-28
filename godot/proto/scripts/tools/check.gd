@@ -6,10 +6,15 @@ extends "res://scripts/tools/check.gd"
 ## --check=stories, --check=watch, --check=keep: only what is told of people, the camera that finds its
 ## own way, or what one keeps an eye on.
 func run() -> void:
-	if Main.arg("check") not in ["stories", "watch", "keep"]:
+	if Main.arg("check") not in ["stories", "watch", "keep", "ends"]:
 		await super()
 		return
 	await frames(3)
+	if Main.arg("check") == "ends":
+		await _ends()
+		print("CHECK ", "all hold" if _bad == 0 else "%d FAILED" % _bad)
+		main.quit(mini(_bad, 1))
+		return
 	await begin("small", "hard_won", 3)
 	await play_to(TICKS)
 	match Main.arg("check"):
@@ -1123,3 +1128,132 @@ func _saving() -> void:
 	(main.hud as TownHud).show_counts(true)
 	await frames(2)
 	await super()
+
+
+# --- beginnings and endings (Phase 4C) ------------------------------------------
+
+## A new run by the page it is made on, an ordinary day that is skipped, a beginning that is not told, and
+## the report.
+func _ends() -> void:
+	var menu := main.menu as TownMenu
+	menu.choose()
+	await frames(3)
+	var page: SetupPage = menu._box.get_child(-1)
+	var one := page._seed.text
+	hold("a new run asks for no number", not page._more.visible and one.to_int() > 0, one)
+	hold("a named outbreak is as it comes", page._name.text == "" and not page._reset.visible)
+	page._how.select(2)
+	page._how.item_selected.emit(2)
+	page._sliders.bite[0].value = 0.6
+	hold("whoever moves a number has an outbreak of their own", page._name.text.begins_with("Custom") and page._reset.visible and is_equal_approx(page._rules.bite, 0.6), page._name.text)
+	page._sliders.runner[0].value = 1.0
+	page._sliders.lurker[0].value = 1.0
+	var all := 0.0
+	for k: String in page._rules.shares:
+		all += page._rules.shares[k]
+	hold("the special undead are never more than all", all <= 1.0001 and page._rules.standard >= 0.0 and not page._go.disabled, page._rules.shares)
+	hold("and the engine refuses more", "more than there are" in JSON.parse_string(sim_rules({"severity": "severe", "shares": {"runner": 0.7, "brute": 0.7}})).get("error", ""))
+	hold("nor less than none", JSON.parse_string(sim_rules({"severity": "severe", "shares": {"runner": -0.1}})).has("error"))
+	page._reset.pressed.emit()
+	hold("and goes back", page._name.text == "" and page._rules.bite == 1.0 and page._rules.changed.is_empty())
+	var write := func(rule: String, text: String) -> void:
+		var f: LineEdit = page._sliders[rule][1]
+		f.grab_focus()
+		f.text = text
+		f.text_submitted.emit(text)
+	write.call("runner", "12.34 %")
+	hold("a number can be written, to the point", is_equal_approx(page._rules.shares.runner, 0.1234) and page._rules.name == "Custom" and page._sliders.runner[1].text == "12.3%", page._sliders.runner[1].text)
+	write.call("bite", "140")
+	hold("more than all is refused, and said", page._go.disabled and "100%" in page._wrong.text and page._rules.bite == 1.0, page._wrong.text)
+	write.call("bite", "often")
+	hold("and what is no number", page._go.disabled and "often" in page._wrong.text, page._wrong.text)
+	write.call("scratch", page._sliders.scratch[1].text)
+	hold("another number, left as it was, is no excuse for it", page._go.disabled and "often" in page._wrong.text)
+	write.call("bite", "140")
+	write.call("bite", "100%")
+	hold("the number it had before is one", not page._go.disabled and not page._wrong.visible and page._rules.bite == 1.0, page._wrong.text)
+	write.call("bite", "62,5")
+	hold("until it is one", not page._go.disabled and not page._wrong.visible and is_equal_approx(page._rules.bite, 0.625))
+	page._starts.select(5)
+	page._starts.item_selected.emit(5)
+	hold("how it begins changes no number", is_equal_approx(page._rules.bite, 0.625))
+	var was: Array = [page._rules.durability, page._besides.text]
+	page._how.select(3)
+	page._how.item_selected.emit(3)
+	hold("another outbreak sets every number anew", page._rules.changed.is_empty() and page._sliders.bite[1].text == "100%" and page._rules.durability > was[0] and page._besides.text != was[1], [was, page._rules.durability, page._besides.text])
+	page._how.select(2)
+	page._how.item_selected.emit(2)
+	page._sliders.bite[0].value = 0.9
+	page._morning.button_pressed = true
+	page._seed.text = "2"
+	page._go.pressed.emit()
+	var m := main as TownMain
+	hold("it begins", await until(func() -> bool: return main.world != null and main.sim.tick() >= 0))
+	await until(func() -> bool: return main.status.get("begins") != null, 5.0)
+	var hud := main.hud as TownHud
+	await frames(3)
+	hold("on an ordinary morning, with a way to skip it", main.sim.minute() == 360.0 and hud._skip.visible, main.sim.minute())
+	menu.details()
+	var says := ""
+	for l: Label in menu._box.find_children("*", "Label", true, false):
+		says += l.text + "\n"
+	hold("what was asked not to be told is not", "Not told" in says and "Custom, from Severe" in says and "\n2\n" in says, says)
+	menu.choose()
+	await frames(3)
+	hold("the next one has another number", menu._box.get_child(-1)._seed.text not in ["2", one])
+	menu.visible = false
+	var to := int(main.status.begins)
+	hud._skip.pressed.emit()
+	hold("the day goes by to the minute it begins", await until(func() -> bool: return m._skip_to < 0, 120.0) and main.sim.tick() == to and main.sim.minute() == 1200.0, main.sim.tick())
+	hold("and stands still there", not main.playing and not hud._skip.visible)
+	await play_to(to + 2)
+	m._tell()
+	hold("nothing gives away how it began", not hud._said.any(func(n: Dictionary) -> bool: return "bite" in n.text or "carries" in n.text or "brought" in n.text), hud._said.slice(-3).map(func(n: Dictionary) -> String: return n.text))
+	m.watching.stayed = {7: 100.0, 9: 1.0}
+	var town := main.world as Town
+	main.rig.go(Vector2(4000, -5000), 3.0, true)
+	await frames(2)
+	var from: Array = [main.rig.position, main.rig.ppm(), town.held]
+	m.open_report()
+	await frames(2)
+	var crossing: Vector2 = Backdrop.CROSSINGS.small
+	var seen: Vector2 = (main.rig as TownRig).on_screen(Vector2(crossing.x, -crossing.y)) + hud.size / 2
+	hold("the report lies over the crossing it began at, in that light", seen.distance_to(Backdrop.square(hud.size).get_center()) < 3.0 and town.held > 19.0 and not hud._pill.visible, seen)
+	var r := hud.report
+	hold("the report is there while it goes on", await until(func() -> bool: return not r.told.is_empty(), 30.0) and r.told.outcome == "open", r.told.get("outcome"))
+	hold("of those one was with", r.told.people.size() == 1 and int(r.told.people[0].id) == 7)
+	hold("and keeps the beginning back", not r.told.told and not r.told.has("began") and not r.told.has("spread"))
+	await frames(2)
+	for b: Button in r._body.find_children("*", "Button", true, false):
+		if b.text == "Close the book":
+			b.pressed.emit()
+	hold("until the book is closed", await until(func() -> bool: return r.told.get("told", false), 30.0) and r.told.began.origin != "surprise" and r.told.began.riddle, r.told.get("began", {}).get("text"))
+	await frames(2)
+	for b: Button in r._body.find_children("*", "Button", true, false):
+		if b.text == "Play the county back":
+			b.pressed.emit()
+	var back := hud.playback
+	hold("the county can be played back", await until(func() -> bool: return not back.told.is_empty(), 30.0) and back.visible and not r.visible and back.playing and town.empty)
+	back.seek(back._starts.size() - 1)
+	var up: int = main.sim.census().undead
+	hold("to how it stands now", int(back.told.undead[-1]) == up and str(up) in back._counts.text, [back.told.undead[-1], up, back._counts.text])
+	hud.back()
+	await frames(2)
+	hold("and then the report is there again", r.visible and not back.visible and not town.empty and town.held > 19.0)
+	var has := func(chain: Array, first: bool) -> String:
+		return ReportPage._infection({"chain": chain.map(func(n: String) -> Dictionary: return {"name": n}), "first": first, "reached": 11})
+	hold("a first case is called one", "One of the first cases" in has.call(["A"], true) and "from B, one of the first" in has.call(["A", "B"], true) and "It began with C" in has.call(["A", "B", "C"], true))
+	var unknown: Array = [["A"], ["A", "B"], ["A", "B", "C"]].map(func(c: Array) -> String: return has.call(c, false))
+	hold("and nobody else is", unknown.all(func(t: String) -> bool: return "first" not in t and "began" not in t) and "not in the record" in unknown[0], unknown)
+	hud.back()
+	await frames(2)
+	hold("and one can go on, from where one was", not r.visible and main.rig.position.distance_to(from[0]) < 1.0 and is_equal_approx(main.rig.ppm(), from[1]) and town.held == from[2] and hud._pill.visible, [main.rig.position, main.rig.ppm(), town.held])
+	hud.tell_over("recovered")
+	await frames(3)
+	hold("that it is over is said over the town", hud._over.visible and hud._over.get_global_rect().end.y < hud._pill.get_global_rect().position.y)
+	hud.back()
+	hold("and put away", not hud._over.visible)
+
+
+func sim_rules(of: Dictionary) -> String:
+	return main.sim.rules("small", JSON.stringify(of))

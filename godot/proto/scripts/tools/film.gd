@@ -116,6 +116,9 @@ const FILMS := {
 	# (a family that is apart when the undead get into the house. Preston has ten minutes of it, from tick 200:
 	# --at=200 --lasts=600. That takes half an hour to make, so not each time)
 	"81-watching-a-family-apart": {county = "small", of = INDOORS, at = 430, look = "t0", ppm = 14.0, pace = 2, lasts = 150, watch = 1829, portrait = true},
+	# (three days of an outbreak in the closing report, and then the county played back at its own pace, Phase 4C)
+	"82-the-county-played-back": {county = "small", of = INDOORS, at = 864, look = "t0", ppm = 9.0, pace = 1, lasts = 30, portrait = true,
+			acts = [[2.0, "report"], [6.0, "playback"]]},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 0, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -406,6 +409,10 @@ func _film(name_: String, f: Dictionary) -> void:
 	told.last_tick = main.sim.tick()
 	if f.has("watch"):
 		told.cuts = (main as TownMain).director.log
+	if (main.hud as TownHud).playback.visible:
+		told.playback = _label.text.get_slice("   ", 0)
+		told.ticks_per_second = 0.0
+		told.simulated_seconds_per_second = 0.0
 	told.most_figures_in_view = most
 	told.offline_milliseconds_a_frame = snappedf(float(Time.get_ticks_msec() - began) / (seconds * FPS), 0.1)
 	var j := FileAccess.open(_dir.path_join(name_ + ".json"), FileAccess.WRITE)
@@ -424,6 +431,19 @@ func _act(what: String) -> void:
 		c.pull(1)
 	elif what == "again":
 		await _again()
+	elif what == "report":
+		_on = false
+		(main as TownMain).open_report()
+		await until(func() -> bool: return not h.report.told.is_empty(), 60.0)
+		_label.visible = false
+	elif what == "playback":
+		h.report.playback_wanted.emit(h.report.told.turns, true)
+		await until(func() -> bool: return not h.playback.told.is_empty(), 60.0)
+		var p := h.playback
+		_label.text = "played back at 1\u00d7: %.1f h a second   offline render, true timing" % ((p.told.to - p.told.from) * p.told.tick_min / 60.0 / p.lasts())
+		_label.reset_size()
+		_label.position.x = (get_viewport().get_visible_rect().size.x - _label.size.x) / 2
+		_label.visible = true
 	else:
 		c.page_wanted.emit(what)
 		await until(func() -> bool: return not h.page.told.is_empty() and h.page._asked < 0, 30.0)

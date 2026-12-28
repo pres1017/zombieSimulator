@@ -160,7 +160,7 @@ pub fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Ve
     };
     match e.kind.as_str() {
         // (those who were bitten before it began were so somewhere else)
-        "bitten" if e.t == 0 => {}
+        "bitten" if num("z").is_none_or(|z| z < 0.0) => {}
         "bitten" | "scratched" => put(What::Bitten, id("a"), 1),
         "death" => match e.says["cause"].as_str() {
             Some("killed by the undead" | "killed by the living" | "car crash") => put(What::Died, id("a"), 1),

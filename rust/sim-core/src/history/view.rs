@@ -985,6 +985,23 @@ impl<'h> View<'h> {
         })
     }
 
+    /// Every step any of the undead took and every end one came to, tick after tick, up to this moment.
+    pub fn undead_steps(&self, mut each: impl FnMut(&Row)) -> Result<()> {
+        let mut end = 0;
+        for (k, a, z) in self.whole(0) {
+            // (where nothing was noted for a while: where they all were when it was again)
+            if a != end || a == 0 {
+                let there = self.h.ask(k, |r, _| pack::frame(r))?.map_or(vec![], |f| f.undead);
+                there.iter().for_each(|r| each(&Row { t: a as i32, ..*r }));
+            }
+            let mut rows = self.h.ask(k, |r, _| pack::all_rows(r, true, a))?.unwrap_or_default();
+            rows.sort_by_key(|r| r.t);
+            rows.iter().filter(|r| i64::from(r.t) < self.now).for_each(&mut each);
+            end = z;
+        }
+        Ok(())
+    }
+
     /// How a part of the county stood at the start of each day it was noted, and stands now.
     pub fn standings(&self, a: Area) -> Result<Vec<Standings>> {
         let within: Vec<bool> = self.buildings(a);

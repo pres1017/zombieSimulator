@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use sim_core::history::Facts;
+use sim_core::init::rules::Rules;
 use sim_core::save::{Checkpoint, Store};
 
 /// What the player chose for a run, beside its saves. The run is played without it.
@@ -36,6 +37,18 @@ const CONFIGS: [(&str, &str); 3] = [
     ("navarro_east", include_str!("../../../configs/navarro_east.yaml")),
     ("navarro", include_str!("../../../configs/navarro.yaml")),
 ];
+
+/// The rules of a new run in a county, from what a screen asks for (JSON).
+pub fn rules(county: &str, asked: &str) -> Result<Rules, String> {
+    let v = serde_json::from_str(asked).map_err(|e| format!("the rules are not JSON: {e}"))?;
+    Rules::read(&v, county)
+}
+
+/// What rules come to: all of them, what they are called and which were changed by hand; or
+/// `{"error": why}`.
+pub fn told(county: &str, asked: &str) -> Value {
+    rules(county, asked).and_then(|r| r.tell(county)).unwrap_or_else(|why| json!({"error": why}))
+}
 
 /// Lay out what making a run reads (maps, configurations) under `root`, unless it is there.
 pub fn lay_out(root: &Path) -> Result<(), String> {

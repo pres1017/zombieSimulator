@@ -50,6 +50,13 @@ DIFFER = {
     "sim.b_occ", "sim.hosp", "sim.patient_zero", "sim.specials._brute_norm", "sim.stealth.base",
     "sim.util.operators", "sim.util.rng", "sim.world.b",
 }
+# the undead who come over the county line are nobody's bodies: the Rust engine keeps room for them, so
+# all that is kept by the undead is longer, and what is drawn for each of them is drawn anew
+DIFFER |= {"sim.Z." + k for k in (
+    "_frail", "_legs_u", "_restless", "alive", "b", "bites_this_tick", "body", "cap", "cond", "crawl", "dmg",
+    "drift_ticks", "fed_t", "floor", "frail", "gear", "horde", "hp", "hx", "hy", "interest", "kills", "kind",
+    "lure_b", "lure_k", "lure_t", "lure_x", "lure_y", "person", "restless", "state", "stride", "tb", "th",
+    "turned_tick", "tx", "ty", "x", "y")} | {"sim.interiors._zkey", "sim.interiors.z", "sim.scratch_used"}
 # the only building columns the households' supplies change
 STOCKS = {"food", "guns", "ammo", "dogs", "radio", "meds", "chronic"}
 

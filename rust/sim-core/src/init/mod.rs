@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod py;
+pub mod rules;
 pub mod severity;
 pub mod stage;
 pub mod strain;

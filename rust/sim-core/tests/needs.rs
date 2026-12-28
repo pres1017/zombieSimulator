@@ -256,6 +256,37 @@ fn a_bite_carried_out() {
     assert!(state(&mut r) == state(&mut r2), "resumed: a different outside");
 }
 
+/// The run's own odds of a bite carrying it hold on the road too: with none, whoever turns there passes
+/// it to nobody, whatever they do to the others in the car, and the county still hears of it.
+#[test]
+fn a_bite_on_the_road_carries_what_the_run_says() {
+    let car = |bite: &str| {
+        let mut sets = MORNING.to_vec();
+        sets.extend(["evacuation.companion_chance=1", "evacuation.incident_chance=1", bite]);
+        let (snap, native) = start_with(&sets);
+        let mut s = snap.clone();
+        let sick = family(&snap, 0);
+        let h = &mut s.sim.H;
+        h.infected.data[sick[0]] = true;
+        (h.bitten_tick.data[sick[0]], h.turn_tick.data[sick[0]]) = (0, 12);
+        got_out(&mut s, &sick);
+        let mut r = attached(s, &native);
+        let mut seen: Vec<StageReport> = vec![];
+        for tick in 0..400 {
+            at_tick(&mut r, tick);
+            seen.push(r.evacuation_alone().unwrap());
+        }
+        assert!(!events(&seen, "route_incident").is_empty());
+        let h = &r.sim().H;
+        let well = sick.iter().filter(|&&p| h.alive.data[p] && !h.infected.data[p]).count();
+        (sick.len(), events(&seen, "bitten_outside").len(), events(&seen, "turned_outside").len(), well)
+    };
+    let (n, bitten, turned, well) = car("infection.bite_infect_prob=0");
+    assert_eq!((bitten, turned, well), (0, 1, n - 1), "a bite that carries nothing");
+    let (n, bitten, turned, well) = car("infection.bite_infect_prob=1");
+    assert_eq!((bitten, turned, well), (n - 1, n, 0), "one that always does");
+}
+
 /// With `evacuation.consequences` off the bitten still turn out there, and nothing comes of it.
 /// One who came home before the timer ran out is not turned by the old trip.
 #[test]

@@ -98,7 +98,7 @@ const ON_THE_WAY: [i8; 7] = [A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL
 const OUTDOOR_MOVES: [i8; 9] =
     [A_REUNITE, A_EVACUATE, A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL, A_JOIN, A_RESCUE, A_GUARD];
 /// going to a place that another could do for
-const OUT_FOR: [i8; 6] = [A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL, A_JOIN, A_ERRAND];
+const OUT_FOR: [i8; 7] = [A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL, A_JOIN, A_RESCUE, A_ERRAND];
 const REACTIVE: [i8; 8] = [A_FLEE, A_FIGHT, A_HIDE, A_FREEZE, A_LURE, A_HELP, A_BUNKER, A_APPROACH];
 
 const SHAKEN_TICKS: i64 = 24;
@@ -4487,7 +4487,7 @@ fn roadblock_post(r: &Run, i: usize) -> Option<usize> {
 /// `Sim.help_call_for`: a call for help on the radio this resident would answer (caller,
 /// building), if any: they hear it, have a car here, and it is recent, near enough, and from
 /// someone outside their group they trust enough (or they are that kind of person).
-fn help_call_for(r: &Run, w: &World, i: usize) -> Result<Option<(i64, i64)>> {
+fn help_call_for(r: &Run, w: &mut World, i: usize) -> Result<Option<(i64, i64)>> {
     let s = &r.snap.sim;
     if s.help_calls.is_empty() {
         return Ok(None);
@@ -4501,6 +4501,7 @@ fn help_call_for(r: &Run, w: &World, i: usize) -> Result<Option<(i64, i64)>> {
     if h.mode.data[i] != M_INSIDE || w.parked_vehicle(r, b, i).is_none() {
         return Ok(None);
     }
+    let shut = w.refused(r, i); // (driven off twice on the way there)
     let gi = h.group.data[i];
     let (xi, yi) = (h.x.data[i], h.y.data[i]);
     let doubting = h.compassion.data[i] < 7.5;
@@ -4512,6 +4513,9 @@ fn help_call_for(r: &Run, w: &World, i: usize) -> Result<Option<(i64, i64)>> {
         }
         let caller = c.caller;
         if caller == i as i64 || (gi >= 0 && gi == h.group.data[caller as usize]) {
+            continue;
+        }
+        if shut.contains(&c.b) {
             continue;
         }
         if doubting && trust(r, w, i, caller as usize)? < 3.5 {

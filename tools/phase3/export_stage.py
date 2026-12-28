@@ -194,8 +194,10 @@ def _field_of(name: str, fields: list[str]) -> str:
 
 
 # How often a wound infects, and how many are bitten when it begins, are the Rust engine's own rules: its own
-# defaults, and no strain moves them.
+# defaults, and no strain moves them. So is the share of runners: it is what it says, where Python's
+# weighs less for most bodies.
 OWN = ("bite_infect_prob", "scratch_infect_prob", "scratch_carries", "first_cases")
+OWN_KINDS = ("runner", "runner_usual")
 
 
 def shared(text):
@@ -209,6 +211,12 @@ def shared(text):
             if isinstance(part, dict):
                 part.pop(k, None)
                 part.pop(f"infection.{k}", None)
+        for k in OWN_KINDS:
+            if isinstance(part, dict):
+                part.pop(f"specials.{k}", None)
+    for k in OWN_KINDS:
+        if isinstance(d.get("specials"), dict):
+            d["specials"].pop(k, None)
     return json.dumps(d, separators=(",", ":"))
 
 

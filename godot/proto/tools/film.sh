@@ -6,7 +6,7 @@
 # 41 to 56 are the fights of docs/phase-3f-combat.md; 55 and 56 are 41 and 42 with smaller pixels.
 # 57 to 59 are the benchmark of docs/phase-3g.md; 60 and 62 to 66 are other scenes of it.
 # 72 and 73 follow somebody in the sheet of Phase 4A, upright as on a phone (docs/phase-4a.md); 73 across a save.
-# 80 and 81 are the camera that finds its own way (docs/phase-4b.md).
+# 80 and 81 are the camera that finds its own way (docs/phase-4b.md); 82 is the county played back (docs/phase-4c.md).
 # SHORT=1 makes a tenth of each; JOBS at once (2). Needs the desktop build, ffmpeg and xvfb.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

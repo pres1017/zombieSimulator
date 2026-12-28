@@ -38,6 +38,12 @@ func turn(by := 1, at_once := false) -> void:
 		turned = _turn_to
 
 
+## This way round, at once.
+func face(angle: float) -> void:
+	_turn_to = angle
+	turned = angle
+
+
 ## 0 straight down to 1 leant over.
 func leant(z := zoom.x) -> float:
 	return smoothstep(log(FLAT_TO), log(LEANT_FROM), log(z))

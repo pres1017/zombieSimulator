@@ -188,7 +188,8 @@ func _answers() -> Dictionary:
 		who = [0, 1, 2]
 	var a := int(who[0])
 	for q: Array in [["story", {"do": "story"}], ["everyone", {"do": "circle"}], ["family", {"do": "lines", "of": "family"}],
-			["since_the_beginning", {"do": "since", "from": 0, "county": true, "people": [a]}], ["discover", {"do": "discover"}]]:
+			["since_the_beginning", {"do": "since", "from": 0, "county": true, "people": [a]}], ["discover", {"do": "discover"}],
+			["report", {"do": "report", "closed": true}], ["playback", {"do": "playback", "closed": true}]]:
 		var took: Array[float] = []
 		for k in 5:
 			if _over():

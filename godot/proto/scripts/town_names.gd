@@ -11,6 +11,8 @@ var mark := Vector4(NAN, 0, 0, 0)
 ## larger than life figures are drawn.
 var portrait := Vector2(-1, 1)
 var larger := 1.0
+## What is shown is not of now: then the names say nothing of how the towns are.
+var of_then := false
 ## A picture of the figures' sheet: 48 by 64 pixels, 30 to the meter, the feet 14 from below.
 const CELL := Vector2i(48, 64)
 const TO_METER := 30.0
@@ -43,7 +45,7 @@ func _draw() -> void:
 			if not Rect2(Vector2.ZERO, size).intersects(box) or taken.any(func(o: Rect2) -> bool: return o.intersects(box)):
 				continue
 			taken.append(box)
-			var mood: int = world.moods[k] if k < world.moods.size() else 0
+			var mood: int = world.moods[k] if k < world.moods.size() and not of_then else 0
 			var base := at + Vector2(-w.x / 2, s * 0.35)
 			draw_string_outline(font, base, t.name, HORIZONTAL_ALIGNMENT_LEFT, -1, s, 6, Color(0.05, 0.05, 0.05, 0.8 * fade))
 			draw_string(font, base, t.name, HORIZONTAL_ALIGNMENT_LEFT, -1, s, Color(Look.PAPER, fade))

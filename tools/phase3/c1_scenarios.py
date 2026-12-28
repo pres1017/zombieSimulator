@@ -61,8 +61,9 @@ SCENARIOS: dict[str, tuple[list[str], dict, int, list]] = {
     # the undead at a roadblock: z_near (at tick zero an alias of z_cnt3, the 3x3 zombie count
     # the previous tick's recount left) above 12 in a post's cell
     "overrun": (FAST_ALERT, {"sim.z_cnt3": 13}, 48, [("roadblocks", [6]), ("roadblock_overrun", [6])]),
-    # the radio station goes silent at a set tick
-    "radio": ([], {"sim.radio_off_tick": 7}, 48, [("radio_station_silent", [7])]),
+    # the radio station goes silent at a set tick (after the alert: in the Rust engine nobody leaves it
+    # while the county knows of nothing)
+    "radio": ([], {"sim.alert_tick": 0, "sim.radio_off_tick": 7}, 48, [("radio_station_silent", [7])]),
     # collapse mode, a forced utility failure just before, at and just after its hourly check;
     # the collapse water timer empties the towers at once, so the water goes in the same tick
     "collapse_23": (["outside.mode=collapse"], {"sim.power_fail_tick": 23, "sim.water_fail_tick": 23}, 48,

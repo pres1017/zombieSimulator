@@ -1,6 +1,6 @@
 //! `Sim._world_events` and `Sim._setup_roadblocks` (zombiesim/sim.py).
 
-use super::{utilities, Ev, Run};
+use super::{origin, utilities, Ev, Run};
 use crate::error::Result;
 use crate::start::pyops::round_half_even;
 use crate::state::generated::{SimPostsItem, SimPostsItemEdgesItemUnion};
@@ -18,9 +18,15 @@ fn ticks_of_hours(hours: f64, dt: f64) -> i64 {
 
 pub(super) fn world_events(r: &mut Run) -> Result<()> {
     let t = r.snap.sim.tick;
+    origin::step(r)?;
     utilities::tick(r)?; // the grid, the water plant, the rest of Texas
     if t == r.snap.sim.radio_off_tick {
-        r.log(Ev::new("radio_station_silent"));
+        // (nobody leaves the station while the county knows of nothing)
+        if r.snap.sim.alert_tick < 0 {
+            r.snap.sim.radio_off_tick += r.snap.sim.ticks_per_day;
+        } else {
+            r.log(Ev::new("radio_station_silent"));
+        }
     }
     // the official alert once enough people are infected or dead
     if r.snap.sim.alert_tick < 0 {

@@ -158,6 +158,80 @@ fn grief_waits_for_word() {
     assert!(grieving(&mut goes), "didn't find out where it happened");
 }
 
+/// Whoever shut somebody out feels it when they learn of the death: never if nobody tells them, two days later
+/// if that is when word comes, at once if they are there. And only if it came of what they did, within the day.
+/// Put away between the door and the news, or with somebody writing it all down, it is the same.
+#[test]
+fn guilt_waits_for_word() {
+    let (mut s, native) = start_with(&["mood.break_prob_per_hour=0"]);
+    let (far, near) = (stronghold(&mut s, 0), stronghold(&mut s, 1));
+    let ppl = strangers(&s, 0, 3);
+    let (dead, teller, host) = (ppl[0], ppl[1], ppl[2]);
+    for (p, b) in [(dead, far), (teller, far), (host, near)] {
+        plain(&mut s, p);
+        put_in(&mut s, p, b);
+    }
+    tick_to(&mut s, 600);
+    let why = "shut the door on them";
+    s.sim.intents.shut_out.0.push((dead as i64, (590, host as i64, why.into())));
+    let start = s;
+    let felt = |ev: &[serde_json::Value]| ev.iter().filter(|e| e["a"] == host as u64).cloned().collect::<Vec<_>>();
+    let social = |r: &mut Run| felt(&events(&[r.social_alone().unwrap()], "guilt"));
+    let on = |r: &mut Run, tick: i64| edit(r, |s| tick_to(s, tick));
+
+    // (put away after the death, and after every step; somebody writing it down)
+    let mut ends = vec![];
+    for (saved, watched) in [(false, false), (true, false), (false, true)] {
+        let step = |r: &mut Run| {
+            if saved {
+                *r = resumed(r, &native);
+            }
+            if watched {
+                r.record();
+            }
+        };
+        let mut r = attached(start.clone(), &native);
+        step(&mut r);
+        let log = r.kill(dead, 2).unwrap();
+        assert!(felt(&parse(&log, "guilt")).is_empty(), "knew at once");
+        for tick in [603, 700, 900, 1170] {
+            on(&mut r, tick);
+            step(&mut r);
+            assert!(social(&mut r).is_empty(), "nobody has told them by {tick}");
+            assert!(r.sim().intents.guilt.0.is_empty());
+        }
+        let never = state(&mut r);
+        edit(&mut r, |s| put_in(s, teller, near));
+        step(&mut r);
+        let ev = social(&mut r);
+        assert_eq!(ev.len(), 1, "told, and feels nothing");
+        let e = &ev[0];
+        assert_eq!(
+            (&e["b"], &e["why"], &e["heard"], &e["late"]),
+            (&dead.into(), &why.into(), &teller.into(), &570.into())
+        );
+        assert_eq!(r.sim().intents.guilt.0, [(host as i64, (1170, dead as i64, why.to_string()))]);
+        assert!(r.sim().intents.shut_out.0.is_empty() && social(&mut r).is_empty(), "twice");
+        ends.push((never, state(&mut r)));
+    }
+    assert!(ends.iter().all(|e| *e == ends[0]), "another run once saved or watched");
+
+    // they are there
+    let mut there = start.clone();
+    put_in(&mut there, host, far);
+    let mut r = attached(there, &native);
+    let ev = felt(&parse(&r.kill(dead, 2).unwrap(), "guilt"));
+    assert!(ev.len() == 1 && ev[0]["heard"].is_null(), "{ev:?}");
+    // or it was days ago, and no doing of theirs
+    let mut old = start.clone();
+    old.sim.intents.shut_out.0[0].1 .0 = 200;
+    put_in(&mut old, teller, near);
+    let mut r = attached(old, &native);
+    r.kill(dead, 2).unwrap();
+    edit(&mut r, |s| put_in(s, host, far));
+    assert!(social(&mut r).is_empty() && r.sim().intents.guilt.0.is_empty());
+}
+
 // ------------------------------------------------------------------ errands
 
 /// When the food runs down one person goes for more, not a parent whose child nobody else minds;
