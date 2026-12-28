@@ -44,12 +44,22 @@ const ENOUGH := 80.0
 const WITH := 21.0
 const TIGHT := 28.0
 const WIDE := 12.0
+## So wide at the most, pixels to the meter, for those of theirs who are about while one of the undead is upon them.
+const STILL_TIGHT := 16.0
+## So much of the picture, across and up, may be taken by those who belong in it: the rest is faces and words.
+const ROOM := Vector2(0.76, 0.6)
+## When it could come nearer again, it stays as it is for so long: what came of it is seen in the same picture, s.
+const AFTER := 4.0
+## Somebody was left behind, or stayed: it looks on for so long, and so long after a fight, s.
+const PARTS := 6.0
+## So long without danger, s, before it goes any faster than usual.
+const SAFE := 15.0
 ## A story of the last day may still come in late (somebody hears of it, or it takes a while to be one).
 const BACK := 36
 
 ## What makes it go to somebody else, and how much; what is not here is only told of those one sees.
-const WEIGHT := {"death": 9, "loss": 4, "bitten": 8, "undead": 7, "fell": 5, "reunited": 7, "met": 6, "parted": 6, "news": 6, "gone": 6,
-		"bite": 5, "refuge": 5, "run": 5, "fight": 6, "leave": 4, "move": 4, "evacuate": 4, "door": 4, "aware": 3, "hide": 3, "group": 3}
+const WEIGHT := {"death": 9, "loss": 4, "bitten": 8, "undead": 7, "rescue": 6, "fell": 5, "reunited": 7, "met": 6, "parted": 6, "news": 6, "gone": 6,
+		"bite": 5, "turn": 3, "refuge": 5, "run": 5, "fight": 6, "leave": 4, "move": 4, "evacuate": 4, "door": 4, "aware": 3, "hide": 3, "group": 3}
 
 ## The ways it can go, for the settings: what each is called there and what it does. The first is the usual one.
 const WAYS := {
@@ -64,7 +74,7 @@ const SETTINGS := "user://settings.json"
 const CALM := 2.0
 const SMALL := 6
 ## All that is told with fewer words.
-const FEW: Array[String] = ["bitten", "death", "loss", "reunited", "met"]
+const FEW: Array[String] = ["bitten", "death", "loss", "reunited", "met", "rescue"]
 
 static var way := "fresh"
 
@@ -109,6 +119,14 @@ var _off := Vector2.ZERO
 var _last := Vector2.INF
 var _over := false
 var _again := 0.0
+## The middle of all who belong in the picture, from whoever it is with, where it is going to be and where it is
+## now, and how near one may be to see them all, pixels to the meter.
+var _mid := Vector2.ZERO
+var _mid_now := Vector2.ZERO
+var _fits_at := INF
+## How long it could have come nearer, s, and how long the one in the picture has been out of a fight.
+var _could := 0.0
+var _fought := INF
 
 
 static func read_way() -> void:
@@ -310,7 +328,8 @@ func _look_about() -> void:
 		_quiet = minf(_quiet, 20.0)
 	var rig := main.rig as TownRig
 	var slowly := minf(_since / (LINGERS * _slower()), 1.0)
-	rig.lens(TIGHT if danger else lerpf(WITH, WIDE, slowly) if _quiet > 12.0 else WITH)
+	_frame(near.y < UPON)
+	rig.lens(minf(TIGHT if danger else lerpf(WITH, WIDE, slowly) if _quiet > 12.0 else WITH, _fits_at))
 	if own_pace:
 		return
 	var to := main.speed
@@ -319,9 +338,44 @@ func _look_about() -> void:
 	elif danger:
 		to = PLAIN
 	elif _calm > 6.0:
-		to = HOURS if _quiet > 45.0 else (QUIET if _quiet > 20.0 else PLAIN)
+		# (a moment between two of them is not yet peace: it does not leap ahead and stop again)
+		to = PLAIN if _calm < SAFE else HOURS if _quiet > 45.0 else (QUIET if _quiet > 20.0 else PLAIN)
 	if to != main.speed:
 		main.pace(to)
+
+
+## Who belongs in the picture with whoever it is with, the most needed first, as many as there is room for: those
+## who are upon them, who fights beside them, those of theirs who are about. As they part it widens, until they are
+## too far apart for one picture; and what it was wide for it keeps in view for a moment after.
+func _frame(danger: bool) -> void:
+	var with := PackedInt32Array()
+	for p: Dictionary in people:
+		if p.how in ["well", "bitten", "apart"]:
+			with.append(int(p.id))
+	var of := main.sim.stage_scene(who, with)
+	if of.size() < 2:
+		return
+	var rig := main.rig as TownRig
+	var right := rig.right()
+	var up := rig.away() * sin(rig.pitch())
+	var room := get_viewport().get_visible_rect().size * ROOM
+	var box := Rect2()
+	var fits := INF
+	for k in range(2, of.size()):
+		var d := of[k] - of[1]
+		var wider := box.expand(Vector2(d.dot(right), d.dot(up)))
+		# (a person takes up some room too)
+		var at := minf(room.x / (wider.size.x + 3.0), room.y / (wider.size.y + 3.0))
+		if at >= (WIDE if k <= int(of[0].x) or not danger else STILL_TIGHT):
+			box = wider
+			fits = at
+	_could = _could + 0.3 if fits > _fits_at * 1.05 else 0.0
+	if _could > 0.0 and _could < AFTER:
+		return
+	_could = 0.0
+	_fits_at = fits
+	var mid := box.get_center()
+	_mid = right * mid.x + rig.away() * mid.y / sin(rig.pitch())
 
 
 func _decide(delta: float) -> void:
@@ -334,6 +388,11 @@ func _decide(delta: float) -> void:
 	_pending = _pending.filter(func(b: Dictionary) -> bool: return b.age < 40.0 or b.weight >= 8)
 	if _hold > 0.0 or _since < STAYS * _slower():
 		return
+	# (nor out of the middle of a fight, or before one has seen what came of it, but for a death or a bite: as long
+	# as it is no fight that has been going on forever)
+	var fights := main.sim.stage_fights(who)
+	_fought = 0.0 if fights else _fought + delta
+	var stays := _fought < PARTS and _same < HOLDS
 	if _over:
 		if _next_line() < 0 and _reads <= 0.0:
 			_find()
@@ -342,12 +401,14 @@ func _decide(delta: float) -> void:
 	# to where something has happened
 	var most := {}
 	for b: Dictionary in _pending:
-		if b.weight >= 4 and (most.is_empty() or b.weight > most.weight) and main._where(0, int(b.who)).is_finite():
+		if b.weight >= (8 if stays else 4) and (most.is_empty() or b.weight > most.weight) and main._where(0, int(b.who)).is_finite():
 			most = b
 	if not most.is_empty():
 		_pending.erase(most)
 		_go(int(most.who), most.kind)
 		_tell(most, int(most.who))
+		return
+	if stays:
 		return
 	# to where one of the undead is upon somebody, if nobody is in danger here
 	if _calm > 4.0:
@@ -392,11 +453,12 @@ func _beset(id: int) -> String:
 
 func _is_here(b: Dictionary) -> bool:
 	# (a death is where they died, and not with whoever has lost them)
-	var with: bool = b.kind not in ["death", "loss"] and b.all.any(func(p: float) -> bool: return int(p) == who)
-	if int(b.who) == who or with:
+	if int(b.who) == who:
 		return true
+	var with: bool = b.kind not in ["death", "loss"] and b.all.any(func(p: float) -> bool: return int(p) == who)
+	# (nor is what the others did after somebody had gone from them with the one who went)
 	var at := main._where(0, int(b.who))
-	return at.is_finite() and at.distance_to(main._where(0, who)) < 15.0
+	return at.is_finite() and at.distance_to(main._where(0, who)) < (BESIDE if with else 15.0)
 
 
 func _with_tie(p: Dictionary) -> String:
@@ -424,6 +486,8 @@ func _tell(b: Dictionary, over: int) -> void:
 		_hold = MOURNS
 	elif b.kind == "bitten":
 		_hold = 6.0
+	elif b.kind in ["turn", "parted", "rescue"] and b.big and main.seen_tick() - int(b.tick) < OLD:
+		_hold = maxf(_hold, PARTS)
 	if way == "few" and b.kind not in FEW:
 		return
 	var why := ""
@@ -505,6 +569,11 @@ func _take(p: int, at_once: bool) -> void:
 	var was: Array = _left.get(p, [0.0, 0.0])
 	_same = maxf(was[0] - (_clock - was[1]), 0.0)
 	_seen_last[p] = Time.get_ticks_msec()
+	_fought = INF
+	_could = 0.0
+	_fits_at = INF
+	_mid = Vector2.ZERO
+	_mid_now = Vector2.ZERO
 	main.sim.stage_choose(0, p)
 	main.rig.follow = _aim
 	if at_once:
@@ -520,18 +589,19 @@ func _take(p: int, at_once: bool) -> void:
 		_say_nothing_yet()
 
 
-## Where the camera looks: at whoever is in the picture, and coming from the one before.
+## Where the camera looks: at whoever is in the picture and those who belong there, and coming from the one before.
 func _aim() -> Vector2:
 	if who < 0:
 		return Vector2.INF
 	var at := main._where(0, who)
 	if at.is_finite():
 		_last = at
-	return _last + _off
+	return _last + _mid_now + _off
 
 
 func _darken(delta: float) -> void:
 	_off = _off.lerp(Vector2.ZERO, 1.0 - exp(-delta * 1.6))
+	_mid_now = _mid_now.lerp(_mid, 1.0 - exp(-delta * 0.9))
 	if _then.is_valid():
 		_fade = minf(_fade + delta / CUT, 1.0)
 		if _fade >= 1.0:

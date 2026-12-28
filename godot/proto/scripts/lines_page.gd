@@ -472,8 +472,8 @@ class LinesView:
 			var at := _at(j, int(q))
 			if not at.is_finite():
 				continue
-			if by.is_finite() and absf(by.x - at.x) > 1.0 and r.kind in ["news", "bitten"]:
-				draw_dashed_line(by, at, NEWS if r.kind == "news" else Look.UNDEAD, 2.0, 4.0)
+			if by.is_finite() and absf(by.x - at.x) > 1.0 and r.kind in ["news", "bitten", "rescue"]:
+				draw_dashed_line(by, at, {"news": NEWS, "rescue": Look.GOOD}.get(r.kind, Look.UNDEAD), 2.0, 4.0)
 			match r.kind:
 				"bitten":
 					draw_circle(at, 5.0, Color(0.07, 0.08, 0.09))
@@ -487,6 +487,9 @@ class LinesView:
 					draw_arc(at, 4.2, 0, TAU, 20, Look.GOOD, 2.0, true)
 				"news":
 					draw_circle(at, 3.0, NEWS)
+				"rescue":
+					draw_circle(at, 5.0, Color(0.07, 0.08, 0.09))
+					draw_circle(at, 3.8, Look.GOOD)
 
 
 ## The middle of a face at the top.
