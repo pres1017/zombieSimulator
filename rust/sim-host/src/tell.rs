@@ -302,6 +302,13 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
                 (_, false) => format!("{own} go on without {kids}."),
             }
         }
+        "pulled_off" => {
+            let off = if s.n("n").unwrap_or(1) > 1 { "the undead" } else { "one of the undead" };
+            match s.s("how") {
+                "blow" => format!("{a} strikes {off} off {b}."),
+                _ => format!("{a} pulls {off} off {b}."),
+            }
+        }
         "waited_for" => format!("{a} waits for {b}, who can't keep up."),
         "help" => format!("{a} gathers {} and leads them out of {}.", s.names(&s.all("people")), bld()),
         "led_out" => format!("{a} leads {b} out."),

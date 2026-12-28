@@ -246,8 +246,9 @@ fn to_do(pick: &str) -> Option<&'static str> {
 
 /// Lines that are told in some other way (that their own went on without them: with the parting), or that
 /// say nothing to anyone but whoever tunes the engine.
-const TOLD: [&str; 33] = [
+const TOLD: [&str; 34] = [
     "kin_went_on",
+    "pulled_off",
     "bitten",
     "bite_clean",
     "scratched",
@@ -281,6 +282,10 @@ const TOLD: [&str; 33] = [
     "realises_bite",
     "learn_rule",
 ];
+/// Ticks between two moments of what is told as one fight, and so many strangers got loose in it are something
+/// that somebody is known for.
+const SAME_FIGHT: i64 = 6;
+const MANY_FREED: usize = 4;
 /// Lines that count as details and are still worth a beat.
 const TELLING: [&str; 5] = ["sat_with", "treated", "refused", "gate", "band_safe"];
 
@@ -333,6 +338,11 @@ impl<'a> Teller<'a> {
         let twice = (q != self.p && self.p >= 0 && same(self.p))
             || self.kin.iter().any(|k| k.0 != q && same(k.0))
             || self.lanes.iter().any(|&k| k != q && same(k));
+        // (a father and a son of one name: by how old they are)
+        let like = |k: i64| k != q && k >= 0 && self.f.person(k) == full;
+        if like(self.p) || self.kin.iter().any(|k| like(k.0)) || self.lanes.iter().any(|&k| like(k)) {
+            return format!("<{q}|{full} ({})>", self.f.age[q as usize]);
+        }
         format!("<{q}|{}>", if near && !twice { first } else { full })
     }
 
@@ -529,7 +539,12 @@ impl<'a> Teller<'a> {
                 out.extend(undead());
                 out.extend(stores().filter(|_| food < 1.0 || water < 1.0));
             }
-            "reunite" if family >= 2.0 => out.push(format!("A child of {} is somewhere else", self.theirs(a))),
+            // (the engine means any child of the household, a younger sister too)
+            "reunite" if family >= 2.0 => {
+                let own = self.f.close_to(a).iter().any(|k| k.1 == "child" && self.f.age[k.0 as usize] < 18);
+                let whose = if own { self.theirs(a) } else { "the family".into() };
+                out.push(format!("A child of {whose} is somewhere else"));
+            }
             "reunite" if family >= 1.0 => out.push(format!("{} family is somewhere else", self.whose(a))),
             "seek_medical" => {
                 out.extend((injury >= 2.0).then(|| she("is hurt")));
@@ -686,11 +701,12 @@ impl<'a> Teller<'a> {
         };
         if kind != "run" && kind != "move" && !to.is_empty() {
             if let Some(Place::Building(b)) = next {
+                let home = i64::from(self.f.home[q as usize]) == b;
                 why.push(format!(
-                    "{} {} to {}",
+                    "{} {} {}",
                     if one { self.she(q) } else { "they" },
                     if one { "comes" } else { "come" },
-                    place_after(b)
+                    if home { "home".into() } else { format!("to {}", place_after(b)) }
                 ));
             }
         }
@@ -1585,6 +1601,59 @@ impl<'a> Teller<'a> {
         Ok(())
     }
 
+    /// Who got one of the undead off whom. Those of the family are told of one by one; in a crowd that stands
+    /// together it is one fight, however many strangers they got loose, or got them loose.
+    fn rescues(&self, own: &[Event], knew: &HashSet<u64>, all: &mut Vec<Beat>) {
+        let p = self.p;
+        let kin = |q: i64| self.home(p).contains(&q) || self.tie(p, q).is_some();
+        // (by whether it was they who did it: since when, until when, who else, by which lines)
+        type Fight<'a> = (i64, i64, Vec<i64>, Vec<&'a Event>);
+        let mut fights: [Vec<Fight>; 2] = [vec![], vec![]];
+        for e in own.iter().filter(|e| e.kind == "pulled_off" && (self.dev || knew.contains(&e.n))) {
+            let (Some(a), Some(b)) = (deed(e, "a"), deed(e, "b")) else { continue };
+            let (did, other) = (a == p, if a == p { b } else { a });
+            if kin(other) {
+                let Some(text) = self.line(e) else { continue };
+                let mut beat = Beat::new(e.t, "rescue", text).on([Rest::Line(e.n)]).big(true);
+                beat.at = self.at(e);
+                all.push(beat);
+                continue;
+            }
+            let of = &mut fights[usize::from(did)];
+            match of.last_mut().filter(|f| e.t - f.1 <= SAME_FIGHT) {
+                Some(f) => {
+                    f.1 = e.t;
+                    if !f.2.contains(&other) {
+                        f.2.push(other);
+                    }
+                    f.3.push(e);
+                }
+                None => of.push((e.t, e.t, vec![other], vec![e])),
+            }
+        }
+        for (did, of) in fights.into_iter().enumerate() {
+            for (from, to, who, lines) in of {
+                let text = match (lines.as_slice(), who.len(), did == 1) {
+                    ([e], ..) => self.line(e).unwrap_or_default(),
+                    (_, 1 | 2, true) => format!("{} gets the undead off {}", self.who(p), self.names(&who)),
+                    (_, n, true) => {
+                        format!("{} gets the undead off {}", self.who(p), count(n as i64, "other", "others"))
+                    }
+                    (_, 1, false) => format!("{} gets the undead off {}", self.names(&who), self.whom(p)),
+                    (_, 2, false) => format!("{} get the undead off {}", self.names(&who), self.whom(p)),
+                    (_, n, false) => {
+                        format!("{} get the undead off {}", count(n as i64, "other", "others"), self.whom(p))
+                    }
+                };
+                let big = did == 0 || who.len() >= MANY_FREED;
+                let on = lines.iter().map(|e| Rest::Line(e.n));
+                let mut beat = Beat::new(from, "rescue", upper(text)).on(on).big(big);
+                (beat.until, beat.at) = (to, self.at(lines[0]));
+                all.push(beat);
+            }
+        }
+    }
+
     fn beats(&self) -> Result<Vec<Beat>> {
         let p = self.p;
         let own = self.v.about(What::Person, p, 0)?;
@@ -1596,6 +1665,7 @@ impl<'a> Teller<'a> {
         self.moves(&mut all)?;
         self.fights(&own, &mut all);
         self.stands(&own, &mut all);
+        self.rescues(&own, &knew, &mut all);
         self.turns(&own, &knew, &mut all)?;
         self.rounds(&mut all)?;
         all.push(self.before());
@@ -1619,7 +1689,7 @@ fn rank(kind: &str) -> u8 {
         "before" => 0,
         "aware" => 0,
         "fight" => 1,
-        "bitten" => 2,
+        "bitten" | "rescue" => 2,
         "freeze" | "hide" | "run" => 3,
         "death" | "loss" | "news" => 5,
         "undead" | "fell" => 6,
@@ -1650,6 +1720,7 @@ fn gathered(f: &Facts, all: Vec<Beat>) -> Vec<Beat> {
                 | "group"
                 | "undead"
                 | "bitten"
+                | "rescue"
         );
         let who = |b: &Beat| b.head.split(' ').next().unwrap_or_default().to_string();
         // ("supplies" by whom, but one door is not another, and a turn is the same only in the same words)
@@ -1657,7 +1728,7 @@ fn gathered(f: &Facts, all: Vec<Beat>) -> Vec<Beat> {
             o.kind == b.kind
                 && b.t - o.until <= AGAIN
                 && match b.kind {
-                    "turn" | "learns" | "door" | "group" | "undead" => o.head == b.head,
+                    "turn" | "learns" | "door" | "group" | "undead" | "rescue" => o.head == b.head,
                     // (by the same one again in the same fight; a wound of its own has an hour of its own)
                     "bitten" => o.head == b.head && b.t - o.until <= 3,
                     "go" | "leave" | "move" | "evacuate" => o.head == b.head,
@@ -2287,10 +2358,16 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
             let text = mine.line(e).unwrap_or_default();
             all.push(Beat::new(e.t, "gone", text).on([Rest::Line(e.n)]));
         }
+        // (who of them got one of the undead off another)
+        let helped = |e: &&Event| e.kind == "pulled_off" && deed(e, "b") == Some(m);
+        for e in own.iter().filter(helped).filter(|e| deed(e, "a").is_some_and(|a| who.contains(&a))) {
+            all.push(Beat::new(e.t, "rescue", mine.line(e).unwrap_or_default()).on([Rest::Line(e.n)]));
+        }
         for b in all {
             let wound = own.iter().find(|e| b.kind == "bitten" && b.rests.contains(&Rest::Line(e.n)));
             let by = match b.kind {
                 "bitten" => wound.and_then(giver),
+                "rescue" => own.iter().find(|e| b.rests.contains(&Rest::Line(e.n))).and_then(|e| deed(e, "a")),
                 "news" => b.rests.iter().find_map(|r| match *r {
                     Rest::News(w, at, d) => {
                         let news = v.news_of(d).ok()?;
@@ -2342,7 +2419,8 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
         // or there would be nothing to compare them by
         if what == "these" && !who.iter().any(|&q| q != m && f.hh[q as usize] == f.hh[m as usize]) {
             let own = Teller { kin: f.close_to(m), ..teller(m) };
-            let told = |b: &Beat| matches!(b.kind, "bitten" | "death" | "gone" | "fell" | "undead" | "aware");
+            let told =
+                |b: &Beat| matches!(b.kind, "bitten" | "death" | "gone" | "fell" | "undead" | "aware" | "rescue");
             for b in own.beats()?.into_iter().filter(|b| b.big && !told(b)) {
                 let head = match b.head.strip_prefix("The whole family ") {
                     Some(rest) => {
@@ -2382,6 +2460,8 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
     ways(&t, &sides, family, &mut rows)?;
     if what == "these" {
         once(&v, &mut rows)?;
+    } else if family {
+        left(&t, &who, &mut rows)?;
     }
     rows.sort_by_key(|r| (r.t, rank(r.kind), r.who.clone()));
     let up_at = |x: i64| -> Vec<i64> {
@@ -2484,6 +2564,48 @@ fn calm(v: &View, who: &[i64], t: i64) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+/// Who of a family left one of them behind and who stayed, also where all are still about the same place after
+/// it: that somebody went on and somebody did not is what the hour was about.
+fn left(t: &Teller, who: &[i64], rows: &mut Vec<Row>) -> Result<()> {
+    let mut all: BTreeMap<u64, Event> = BTreeMap::new();
+    for &m in who {
+        let own = t.v.about(What::Person, m, 0)?;
+        all.extend(own.into_iter().filter(|e| matches!(&*e.kind, "left_behind" | "kin_stayed")).map(|e| (e.n, e)));
+    }
+    let here = |e: &Event, k: &str| deed(e, k).filter(|x| who.contains(x));
+    for e in all.values().filter(|e| e.kind == "left_behind") {
+        let (Some(a), Some(says)) = (deed(e, "a"), t.line(e)) else { continue };
+        let left = |e: &Event| -> Vec<i64> {
+            let also = e.says["also"].as_array().into_iter().flatten().filter_map(Value::as_i64);
+            deed(e, "b").into_iter().chain(also).collect()
+        };
+        let own = |k: &&Event| {
+            let (of, whom) = (left(k), left(e));
+            k.kind == "kin_stayed"
+                && k.t == e.t
+                && deed(k, "leader") == Some(a)
+                && of.into_iter().any(|x| whom.contains(&x))
+        };
+        let stays = all.values().find(own);
+        let note = stays.and_then(|k| t.line(k)).unwrap_or_default();
+        let lines: Vec<Rest> = std::iter::once(e.n).chain(stays.map(|k| k.n)).map(Rest::Line).collect();
+        if let Some(r) = rows.iter_mut().find(|r| r.rests.contains(&Rest::Line(e.n))) {
+            r.note = if note.is_empty() { std::mem::take(&mut r.note) } else { note };
+            r.rests.extend(lines.into_iter().skip(1));
+        } else if here(e, "a").is_some() && here(e, "b").is_some() || stays.is_some() {
+            let first = here(e, "a").or(stays.and_then(|k| here(k, "a"))).unwrap_or(who[0]);
+            let kind = "parted";
+            // (one of another family was named first: what is told here is theirs)
+            let (says, note) = match here(e, "a").or(here(e, "b")) {
+                None => (note, format!("{} leaves them behind", upper(t.name(a)))),
+                Some(_) => (says, note),
+            };
+            rows.push(Row { t: e.t, who: vec![first], kind, head: says, note, by: None, wound: None, rests: lines });
+        }
+    }
+    Ok(())
 }
 
 /// On a page of people who are no family, each tells their own story: what several of them were in is told

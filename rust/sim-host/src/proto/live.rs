@@ -65,6 +65,9 @@ const DEEP: f32 = 0.62;
 const TRAILS: usize = 400;
 /// This near to where they stand in the street somebody walks to a car, or from it, m.
 const TO_CAR: f32 = 70.0;
+/// One of the undead so near is upon somebody, and those of theirs who are nearer than this are about, m.
+const UPON: f32 = 14.0;
+const ABOUT: f32 = 60.0;
 /// m along the squares by which cars are found.
 const PATCH: f32 = 16.0;
 /// Ways follow the roads from this close, pixels to the meter: a dot may go straight.
@@ -2177,6 +2180,31 @@ impl Live {
         let up = |z: &usize| s.undead.s[*z] & (state::DEAD | state::GONE) == 0;
         let all = (0..s.undead.x.len()).filter(up);
         near((s.people.x[i], s.people.y[i]), &mut all.map(|z| (s.undead.x[z], s.undead.y[z])))
+    }
+
+    /// What belongs in the picture with somebody, the most needed first: themselves, those of the undead that are
+    /// upon them, who fights at their side, and then whoever of `with` is about, the nearest first. Where they are
+    /// drawn, nothing more. (The first number: how many are there for the danger, themselves among them.)
+    pub fn scene(&self, p: i64, with: &[i64]) -> (usize, Vec<P>) {
+        let (Ok(k), Some((own, _))) = (u32::try_from(p), self.place(Kind::Person, p)) else { return (0, vec![]) };
+        let sorted = |mut of: Vec<P>, most: usize| {
+            of.sort_by(|a, b| dist(own, *a).total_cmp(&dist(own, *b)));
+            of.truncate(most);
+            of
+        };
+        let mut out = vec![own];
+        if self.hits.iter().any(|h| h.kind == Kind::Person && h.id == k) {
+            let near = |h: &&Hit| dist(own, h.at) < UPON;
+            let undead = self.hits.iter().filter(near).filter(|h| h.kind == Kind::Undead && !h.down);
+            out.extend(sorted(undead.map(|h| h.at).collect(), 4));
+            let beside = self.hits.iter().filter(near).filter(|h| h.kind == Kind::Person && h.id != k);
+            let beside = beside.filter(|h| self.fights.against((false, k), (false, h.id)));
+            out.extend(sorted(beside.map(|h| h.at).collect(), 3));
+        }
+        let danger = out.len();
+        let others = with.iter().filter(|&&q| q != p).filter_map(|&q| self.place(Kind::Person, q));
+        out.extend(sorted(others.map(|x| x.0).filter(|at| dist(own, *at) < ABOUT).collect(), 6));
+        (danger, out)
     }
 
     /// Where someone or something is now, and the building or car they are in: -1 outdoors.

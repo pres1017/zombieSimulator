@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{json, Value};
 use sim_core::history::record::state;
-use sim_core::history::view::Place;
+use sim_core::history::view::{Event, Place};
 use sim_core::history::{History, View, What};
 use sim_core::save::Store;
 use sim_host::story::{self, Beat, Kept, Of, Rest};
@@ -37,6 +37,13 @@ fn past(name: &str) -> (Dir, History, History) {
     let at = |t: i64| store.history(all.iter().find(|c| c.tick == t).expect("a save then")).unwrap();
     let (half, end) = (at(HALF), at(END));
     (d, half, end)
+}
+
+/// What a line says, and of which kind it is.
+fn with_kind(e: Event) -> Value {
+    let mut says = e.says;
+    says["k"] = json!(e.kind);
+    says
 }
 
 /// Those to whom something happened, and some to whom nothing did.
@@ -73,7 +80,7 @@ fn stories_say_only_what_the_record_has() {
     let all: Vec<(What, i64)> = (0..f.people() as i64).map(|p| (What::Person, p)).collect();
     let county = v.since(0, |k| k == "alert").unwrap();
     let log: HashMap<u64, Value> =
-        v.about_any(&all, 0).unwrap().into_iter().chain(county).map(|e| (e.n, e.says)).collect();
+        v.about_any(&all, 0).unwrap().into_iter().chain(county).map(|e| (e.n, with_kind(e))).collect();
     let mut told = 0;
     let mut wrong: Vec<String> = vec![];
     let mut kinds: HashMap<&str, usize> = HashMap::new();
@@ -164,6 +171,7 @@ fn stories_say_only_what_the_record_has() {
     a_bite_nobody_knows_of(&v);
     lines_are_whole(&v, &who);
     a_line_is_told_once(&v, &who, &log);
+    a_rescue_is_in_the_story_of_both(&v, &log);
     ways_of_an_infection(&v, &log);
     crowds(&v);
     everybody_around(&v, &who);
@@ -632,6 +640,35 @@ fn a_line_is_told_once(v: &View, who: &[i64], log: &HashMap<u64, Value>) {
         }
     }
     assert!(shared > 20 && alike > 20, "{shared} {alike}");
+}
+
+/// Whoever got one of the undead off somebody: each time is in the story of both, once, by name if they are of one
+/// home, and on the page of that home with who did it.
+fn a_rescue_is_in_the_story_of_both(v: &View, log: &HashMap<u64, Value>) {
+    let f = v.facts();
+    let mut all: Vec<(u64, i64, i64)> = log
+        .iter()
+        .filter(|e| e.1["k"] == "pulled_off")
+        .map(|(n, e)| (*n, e["a"].as_i64().unwrap(), e["b"].as_i64().unwrap()))
+        .collect();
+    all.sort_unstable();
+    let home = |a: i64, b: i64| f.hh[a as usize] == f.hh[b as usize];
+    let (near, far): (Vec<_>, Vec<_>) = all.into_iter().partition(|x| home(x.1, x.2));
+    assert!(near.len() > 10 && far.len() > 10, "{} at home, {} strangers", near.len(), far.len());
+    for &(n, a, b) in near.iter().take(30).chain(far.iter().take(30)) {
+        for (p, other) in [(a, b), (b, a)] {
+            let mut told = story::beats(*v, p, false).unwrap();
+            told.retain(|x| x.rests.contains(&Rest::Line(n)));
+            assert!(told.len() == 1 && told[0].kind == "rescue", "{n} for {p}: {told:?}");
+            assert!(!home(a, b) || words(&told[0]).contains(&format!("<{other}|")), "{:?}", told[0]);
+        }
+        if home(a, b) {
+            let l = story::lines(*v, &Of::Family(a), false).unwrap();
+            let rows = l["rows"].as_array().unwrap().iter().filter(|r| r["kind"] == "rescue");
+            let of: Vec<&Value> = rows.filter(|r| r["lines"].as_array().unwrap().contains(&n.into())).collect();
+            assert!(of.len() == 1 && of[0]["by"] == a && of[0]["who"][0] == b, "{of:?}");
+        }
+    }
 }
 
 fn ways_of_an_infection(v: &View, log: &HashMap<u64, Value>) {

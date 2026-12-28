@@ -713,6 +713,11 @@ impl Fights {
         !self.over && self.of.get(&who).is_some_and(|b| self.bouts[*b].reel.is_some())
     }
 
+    /// Whether two are in the same fight, as long as it goes on.
+    pub fn against(&self, a: Who, b: Who) -> bool {
+        self.busy(a) && self.of.get(&a) == self.of.get(&b)
+    }
+
     /// Moves one of those who fight, and settles what they are seen to do.
     #[allow(clippy::too_many_arguments)]
     pub fn go(&mut self, m: &mut Mover, who: Who, crawler: bool, corpse: f32, beat: Beat, dt: f32, walls: Walls) {

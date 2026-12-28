@@ -3,10 +3,12 @@
 
 mod common;
 
+use std::collections::BTreeMap;
+
 use common::*;
 use sim_core::state::Snapshot;
 use sim_core::tick::blows::{Arm, Blow, Came, Clash, Deed};
-use sim_core::tick::Run;
+use sim_core::tick::{Run, StageReport};
 
 const A_FIGHT: i8 = 6;
 const AFTERNOON: [&str; 2] = ["run.start_day_of_week=2", "run.start_hour=14"];
@@ -24,6 +26,24 @@ fn field(s: &Snapshot, far: f32) -> (f32, f32) {
         clear(&wb.x.data, &wb.y.data, s.sim.world.n_b as usize) && clear(&h.x.data, &h.y.data, h.n as usize)
     })
     .expect("no open field")
+}
+
+/// Whoever pulled one of the undead off somebody is on record with it, as often as they did, and nobody else.
+fn told_who_helped(said: &StageReport, all: &[Clash]) {
+    let mut did: BTreeMap<(u64, u64), u64> = BTreeMap::new();
+    for b in all.iter().flat_map(|c| &c.blows).filter(|b| b.deed == Deed::Pull && b.came == Came::Staggered) {
+        *did.entry((b.by.into(), b.of.into())).or_default() += 1;
+    }
+    let lines = events(std::slice::from_ref(said), "pulled_off");
+    let n = |e: &serde_json::Value, k: &str| e[k].as_u64().unwrap();
+    for (two, times) in &did {
+        let of: Vec<_> = lines.iter().filter(|e| (n(e, "a"), n(e, "b")) == *two).collect();
+        // (a blow can get it off them too)
+        assert!(of.len() == 1 && n(of[0], "n") >= *times, "{two:?} {times}: {of:?}");
+    }
+    for e in lines.iter().filter(|e| e["how"] == "hands") {
+        assert!(did.contains_key(&(n(e, "a"), n(e, "b"))), "{e}");
+    }
 }
 
 /// 49 fights of `n` people like any other against `k` of the undead, 90 m apart, each person as `set` leaves
@@ -50,7 +70,8 @@ fn fights(reach: &str, n: usize, k: usize, seeds: u32, set: impl Fn(&mut Snapsho
             }
         }
         let mut r: Run = attached(s, &native);
-        r.encounters_alone().unwrap();
+        let said = r.encounters_alone().unwrap();
+        told_who_helped(&said, r.clashes());
         all.extend(r.clashes().iter().filter(|c| c.blows.iter().any(|b| b.round < 9)).cloned());
     }
     assert!(all.len() as u32 >= 45 * seeds, "{} fights", all.len());
