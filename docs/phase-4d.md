@@ -106,6 +106,8 @@ Severe, five days, the same seeds before and now. Nothing was tuned.
 | **The Kents** (film 84) | Seed 26, from tick 168, following Hannah (5662) | Day 1, **10:05**, at home: two of the undead reach the three of them. Hannah pulls one off Bryan, Mary is bitten, Hannah pulls that one off her, and dies there. Bryan and Mary live ten and fifteen minutes longer |
 | **The Rowes** (film 85) | Seed 44, from tick 461, following Cristian (4040) | Day 2, **10:30**: on the way to a shelter with eleven others Margaret Ballou, who leads them, leaves Henry behind, too slow. Carly, his mother, goes on, too afraid to stay. Cristian, his father, stays with him, and Christopher with both |
 
+**These outbreaks are those of engine 13.** With engine 14 they go another way; its films are in [the last repairs](phase-4-repairs.md#three-families-in-this-engine).
+
 The picture above has the Clarks (seed 3) in its rescue, as they were in the first version of this work. With parents who may run that outbreak goes another way, so film 84 is of the Kents now. Film 83 was of the Quinns (seed 4), whose father left while he led; since the last rule that outbreak goes another way as well. The incidents that were named in the assignment were looked up first: Kristine, Leslie and Grady belong to engine 9 and no longer happen on that seed.
 
 ## Five families, traced

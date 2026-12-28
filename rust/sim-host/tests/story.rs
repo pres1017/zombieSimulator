@@ -244,7 +244,7 @@ fn a_bite_nobody_knows_of(v: &View) {
 /// Whoever is killed by the undead died of that, also when they had been bitten before and get up
 /// later: in their own story and in that of those who are close to them.
 fn deaths_keep_their_cause(v: &View) {
-    let (mut killed, mut turned) = (0, 0);
+    let (mut killed, mut turned, mut ready) = (0, 0, 0);
     for p in 0..v.facts().people() as i64 {
         if v.standing(p).unwrap().is_none_or(|s| s.alive) {
             continue;
@@ -262,6 +262,13 @@ fn deaths_keep_their_cause(v: &View) {
             };
             let Some(b) = of(*v) else { continue };
             let first = story::plain(&b.why[0]);
+            // (somebody was ready for it: nobody saw them get up)
+            if up.is_some_and(|u| u.says["put_down_by"].as_i64().is_some_and(|w| w >= 0)) {
+                ready += 1;
+                let of = b.why.iter().map(|w| story::plain(w)).collect::<Vec<_>>().join(" ");
+                assert!(of.contains("does not get back up: ") && !of.contains("gets back up"), "{of}");
+                assert!(!sim_host::tell::sentence(v.facts(), up.unwrap(), false).unwrap().contains("back up"));
+            }
             if cause == "turned" {
                 turned += usize::from(bitten);
                 assert_eq!(first.starts_with("Of the "), bitten || first.contains("scratch"), "{b:?}");
@@ -281,7 +288,8 @@ fn deaths_keep_their_cause(v: &View) {
             }
         }
     }
-    assert!(killed > 3 && turned > 3, "{killed} were bitten, killed and got up, {turned} died of a bite");
+    println!("{killed} were bitten, killed and got up, {turned} died of a bite, {ready} were put down as they turned");
+    assert!(killed > 3 && turned > 3 && ready > 0, "{killed}, {turned}, {ready}");
 }
 
 /// Each wound on the page of lines has its own hour, kind and giver, whether or not that one is on the page;

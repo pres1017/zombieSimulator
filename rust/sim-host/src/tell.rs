@@ -233,6 +233,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "bite_clean" if !all => format!("{a} is bitten by {}{}.", s.biter(), s.at()),
         "bite_clean" => format!("{a} is bitten by {}{}. It carries nothing.", s.biter(), s.at()),
         "scratched" => format!("{a} is scratched on the {} by {}.", s.s("part"), s.biter()),
+        "turned" if s.n("put_down_by").is_some_and(|w| w >= 0) => format!("{a} dies{}.", s.at()),
         "turned" => format!("{a} dies{} and gets back up.", s.at()),
         // (killed before: their death has a line of its own)
         "rose" => format!("{a} gets back up{}.", s.at()),

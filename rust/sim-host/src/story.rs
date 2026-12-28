@@ -1348,7 +1348,9 @@ impl<'a> Teller<'a> {
             }
         }
         if let Some(u) = up {
-            why.push(if u.t - died.t < 3 {
+            why.push(if let Some(w) = put_down_by(u) {
+                format!("{} does not get back up: {} sees to that", upper(she.into()), self.name(w))
+            } else if u.t - died.t < 3 {
                 format!("{} gets back up{of}", upper(she.into()))
             } else {
                 format!("{} gets back up at {}{of}", upper(she.into()), hour(self.f, u.t, died.t))
@@ -2188,6 +2190,11 @@ fn risen(v: &View, q: i64) -> Result<Option<Risen>> {
     }
     let own = v.about(What::Undead, z, up)?;
     Ok(Some(Risen { z, up, variant: own.iter().find(|e| e.kind == "special").and_then(variant) }))
+}
+
+/// Who was ready when somebody turned, so that they were down again before they were up.
+pub(crate) fn put_down_by(turned: &Event) -> Option<i64> {
+    deed(turned, "put_down_by").filter(|w| *w >= 0)
 }
 
 /// "howler", of the line that says what somebody got up as.

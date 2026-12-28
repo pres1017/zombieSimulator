@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 28 December 2026 · Current focus · Phase 4, narrative and observation · Merged · [4C, beginnings and endings](https://github.com/pres1017/zombieSimulator/pull/46) · In review · [4D, narrative coherence and observation](#4d--narrative-coherence-and-observation) ([report](phase-4d.md)). [Phase 3](phase-3-retrospective.md) is closed.
+Updated 28 December 2026 · Current focus · The [last repairs of Phase 4](phase-4-repairs.md), before Phase 5 · Merged · [4D, narrative coherence and observation](https://github.com/pres1017/zombieSimulator/pull/47) ([report](phase-4d.md), [Phase 4 looked back on](phase-4-retrospective.md)). [Phase 3](phase-3-retrospective.md) is closed.
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 

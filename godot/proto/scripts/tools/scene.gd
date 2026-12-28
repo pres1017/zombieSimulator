@@ -29,6 +29,8 @@ func run() -> void:
 		await play_to(at)
 	get_window().content_scale_factor = float(Main.arg("scale", "2.625"))
 	main.hud.visible = Main.arg("hud", "1") == "1"
+	if Main.arg("switches") != "": # (the ones for the lights about people, open)
+		(main.hud as TownHud)._lights.visible = true
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
 	(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "D"))))
 	Town.smaller = Main.arg("smaller") != ""

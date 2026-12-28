@@ -119,14 +119,14 @@ const FILMS := {
 	# (three days of an outbreak in the closing report, and then the county played back at its own pace, Phase 4C)
 	"82-the-county-played-back": {county = "small", of = INDOORS, at = 864, look = "t0", ppm = 9.0, pace = 2, lasts = 30, portrait = true,
 			acts = [[2.0, "report"], [6.0, "playback"]]},
-	# (Phase 4D. The undead close by, the father leads his family and goes on without his partner's small daughter,
-	# who can't keep up, too afraid to wait; her mother and her sister stay with her, his son runs as well)
-	"83-a-family-parts": {county = "small", of = ["severe", 50], more = ["run.origin=closed_doors"], at = 169, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 520, portrait = true},
-	# (at home, in the morning: she gets the undead off the two others, and dies there herself)
-	"84-a-rescue": {county = "small", of = ["severe", 26], more = ["run.origin=closed_doors"], at = 168, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 5662, portrait = true},
-	# (on foot to a shelter with others, the undead close: their leader goes on without a small boy. His mother is too
-	# afraid to stay with him, his father stays)
-	"85-one-stays-one-runs": {county = "small", of = ["severe", 44], more = ["run.origin=closed_doors"], at = 461, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 4040, portrait = true},
+	# (the last repairs of Phase 4, engine 14: the runs of Phase 4D's films went another way with it. She has taken
+	# a family in and leads them to the high school; 17 of the undead come, and she goes on without them. The parents
+	# stay with their two small children)
+	"83-who-led-them-goes-on": {county = "small", of = ["severe", 44], more = ["run.origin=closed_doors"], at = 394, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 7621, portrait = true},
+	# (at home, in the afternoon: he gets the undead off both his brothers, and dies there himself)
+	"84-a-rescue": {county = "small", of = ["severe", 2], more = ["run.origin=closed_doors"], at = 248, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 612, portrait = true},
+	# (three brothers and their sister turn back at night. She goes on without the one who is slow, and is dead first)
+	"85-the-slow-one": {county = "small", of = ["severe", 44], more = ["run.origin=closed_doors"], at = 319, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 9320, portrait = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
