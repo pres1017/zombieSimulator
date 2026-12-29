@@ -396,7 +396,7 @@ func _introduce(a: Dictionary) -> void:
 	var them := "Following %s and family" % p.name if people.any(func(q: Dictionary) -> bool:
 		return int(q.id) != lead and not q.get("mate", true)) else "Following %s" % p.name
 	var line := {"head": them if _begins and chosen else "%s, %d" % [p.name, int(p.age)], "why": a.state,
-			"know": "Touch the map to take over" if _begins else "", "weight": 10, "who": lead}
+			"know": "Touch the map to take over" if _begins else "", "weight": 10, "who": lead, "intro": true}
 	if p.has("ill"):
 		line.why = p.ill.text
 	if not _going.is_empty():
@@ -615,7 +615,7 @@ func _decide(delta: float) -> void:
 			if _clock - float(_left.get(id, [0.0, -INF])[1]) < AGAIN and _idle > STAYS:
 				continue
 			_go(id, "danger")
-			_lines.push_front({"head": _with_tie(p), "why": _beset(id), "know": "", "weight": 7, "who": id})
+			_lines.push_front({"head": _with_tie(p), "why": _beset(id), "know": "", "weight": 7, "who": id, "intro": true})
 			return
 	# to those who are left, where somebody has died: who is there with them first
 	if gone:
@@ -631,7 +631,7 @@ func _decide(delta: float) -> void:
 	if not ill.is_empty() and int(ill.id) != who and _since > STAYS + 4.0 and _calm > 4.0:
 		if main._where(0, int(ill.id)).is_finite() and _seen_for(int(ill.id)) < VIGIL:
 			_go(int(ill.id), "bitten")
-			_lines.append({"head": _with_tie(ill), "why": _with_place(ill), "know": "", "weight": 7, "who": int(ill.id)})
+			_lines.append({"head": _with_tie(ill), "why": _with_place(ill), "know": "", "weight": 7, "who": int(ill.id), "intro": true})
 			return
 	# what they are doing there, when nothing comes
 	if _idle > EXPLAINS and not _explained and int(_still.get("id", -1)) == who:
@@ -679,7 +679,7 @@ func _go_on(p: Dictionary, why: String) -> void:
 	if p.is_empty() or int(p.id) == who:
 		return
 	_go(int(p.id), why)
-	_lines.append({"head": _with_tie(p), "why": _with_place(p), "know": "", "weight": 3, "who": int(p.id)})
+	_lines.append({"head": _with_tie(p), "why": _with_place(p), "know": "", "weight": 3, "who": int(p.id), "intro": true})
 
 
 ## Who is left when `id` is no more: whoever is bitten, whom the story is of, who is there, and then the others.
@@ -826,7 +826,11 @@ func _fits(l: Dictionary) -> bool:
 ## What happened is told in its order: the wound and then the death, whom somebody saved and then that it cost them
 ## their life.
 func _next_line() -> int:
-	var k := _lines.find_custom(_fits)
+	# (who that is comes before what befalls them)
+	var k := _lines.find_custom(func(l: Dictionary) -> bool: return l.get("intro", false) and _fits(l))
+	if k >= 0:
+		return k
+	k = _lines.find_custom(_fits)
 	if k < 0 or not _lines[k].has("beat"):
 		return k
 	for i in _lines.size():

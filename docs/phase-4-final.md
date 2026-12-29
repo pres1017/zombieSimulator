@@ -42,7 +42,7 @@ Watch begins with Kenneth (6600) on day 2 at 12:30, tick 486, a little earlier t
 |---|---|---|---|
 | 12:30 | 486: Eric dies of a bite and gets up, in the house with his father Andres (5370) and Kenneth | Told | Told |
 | 12:35 | 487: what had been Eric bites Kenneth; he and his six children run to another house | Told | Told |
-| 12:40, 12:45 | 488: Andres, who stayed, is scratched by what had been his son; 489: killed | Goes to him | Goes to him: hides, scratched, dies, in that order |
+| 12:40, 12:45 | 488: Andres, who stayed, is scratched by what had been his son; 489: killed | Goes to him | Goes to him: who he is, that he is scratched, that he dies, in that order |
 | 13:05 | Kenneth waits behind barred doors with a bite that is half an hour old | With his daughter Shirley, and says nothing of it | Back with him: "Bitten 30 minutes ago, and knows it" |
 | 13:15 | 495: he dies and turns | Not told by 13:20 | Told, with the bite it came of |
 | 13:20 to 13:50 | 496 to 501: what had been Kenneth attacks the others in the house | | Stays with them |
