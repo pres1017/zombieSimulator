@@ -204,7 +204,7 @@ func make_hud() -> Hud:
 		_stale = true) # (also while it stands still)
 	h.turned.connect(func() -> void: (rig as TownRig).turn())
 	h.slower_pressed.connect(func() -> void: set_speed(maxi(speed - 1, 0)))
-	h.watch_pressed.connect(watch)
+	h.watch_wanted.connect(watch_from)
 	h.watch_over.connect(stop_watching)
 	director.cast.connect(h.show_cast)
 	director.said.connect(h.caption)
@@ -229,20 +229,14 @@ func make_hud() -> Hud:
 	return h
 
 
-## The camera goes its own way from here on: with whoever is on the card and those they belong to, or with
-## a story that it finds.
-func watch() -> void:
+## The camera goes its own way from here on: with `p`, whom the player has chosen, or with a story that it finds (-1).
+func watch_from(p: int, found := false) -> void:
 	end_scene()
-	var c := hud.card
-	watch_from(c.id if c.kind == 0 else (int((c as TownCard).story.get("id", -1)) if c.kind == 1 else -1))
-
-
-func watch_from(p: int) -> void:
 	for k in 4: # (a page, a list over it, the sheet)
 		hud.back()
 	hud.card.close_card()
 	(hud as TownHud).watching(true)
-	director.start(p)
+	director.start(p, found)
 
 
 ## Goes through what has been, one thing after another; the run stands still meanwhile.
@@ -556,6 +550,7 @@ func _tell() -> void:
 		if playing:
 			watching.stays_with(director.who, get_process_delta_time())
 	(hud as TownHud).page.keep_up(seen_tick())
+	(hud as TownHud).unfolding.keep_up(seen_tick(), get_process_delta_time())
 
 
 ## The camera on its own way, that camera going from one to another far off every second and a half, the sheet

@@ -51,7 +51,7 @@ fn worth(kind: &str) -> i64 {
     }
 }
 
-/// The answer to `{"do":"unfolding"}`: what is going on at this moment, the most pressing first, of each kind a few.
+/// The answer to `{"do":"unfolding"}`: what is going on at this moment, of each kind a few ([`mixed`]).
 pub fn unfolding(v: View) -> Result<Value> {
     let f = v.facts();
     let now = v.tick();
@@ -226,6 +226,11 @@ pub fn unfolding(v: View) -> Result<Value> {
         let Some((since, text, more)) = told(v, x, inside.get(&at(x.who)).copied().unwrap_or(0))? else { continue };
         *n += 1;
         houses.insert(f.hh[x.who as usize]);
+        // (the name stands above it: here only what they are called, unless that is somebody else's name too)
+        let full = f.person(x.who);
+        let called = full.split(' ').next().unwrap_or(&full).to_string();
+        let short = text.replace(&format!("{full} ({})", f.age[x.who as usize]), &called).replace(&full, &called);
+        let text = if short.matches(&called).count() == 1 { short } else { text };
         let c = clock(f, since);
         let place = v.standing(x.who)?.map(|s| spot(f, s.place));
         out.push(json!({"id": x.who, "with": x.of.iter().take(CAST).collect::<Vec<_>>(), "kind": x.kind,
@@ -233,7 +238,25 @@ pub fn unfolding(v: View) -> Result<Value> {
                         "age": f.age[x.who as usize], "text": plain(&text), "more": plain(&more), "since": since,
                         "clock": c, "much": x.much, "at": place}));
     }
-    Ok(json!({"kind": "unfolding", "tick": now, "all": out}))
+    Ok(json!({"kind": "unfolding", "tick": now, "all": mixed(out)}))
+}
+
+/// By turns those in danger, those of whom one does not know yet, and those who have come through, each in their order:
+/// the first few are never only the worst.
+fn mixed(all: Vec<Value>) -> Vec<Value> {
+    let tones: Vec<Value> = all.iter().fold(vec![], |mut out, x| {
+        if !out.contains(&x["tone"]) {
+            out.push(x["tone"].clone());
+        }
+        out
+    });
+    let mut by: Vec<_> =
+        tones.iter().map(|t| all.iter().filter(|x| x["tone"] == *t).cloned().collect::<Vec<_>>().into_iter()).collect();
+    let mut out = vec![];
+    while out.len() < all.len() {
+        out.extend(by.iter_mut().filter_map(Iterator::next));
+    }
+    out
 }
 
 /// Outdoors so many cells are still together.
@@ -251,6 +274,15 @@ fn cell(a: &Spot) -> (i32, i16, i16) {
     }
 }
 
+/// ", and knows it", of somebody old enough to.
+pub(super) fn knowing(f: &Facts, p: i64) -> &'static str {
+    if f.age[p as usize] < 6 {
+        ""
+    } else {
+        ", and knows it"
+    }
+}
+
 /// In words: since when, what, and what else one would want to know. None: there is no more to it than a sign.
 fn told(v: View, x: &Going, undead: i64) -> Result<Option<(i64, String, String)>> {
     let f = v.facts();
@@ -261,7 +293,10 @@ fn told(v: View, x: &Going, undead: i64) -> Result<Option<(i64, String, String)>
     let a = t.name(x.who);
     let some = |of: &[i64]| if of.len() > 4 { t.company(of) } else { t.names(of) };
     let is = if x.of.len() == 1 { "is" } else { "are" };
-    let aged = |q: i64| format!("{}, {}", t.name(q), f.age[q as usize]);
+    let aged = |q: i64| match f.age[q as usize] {
+        0 => format!("{}, a baby", t.name(q)),
+        n => format!("{}, {n}", t.name(q)),
+    };
     let mut since = x.since;
     let (text, more) = match x.kind {
         "ill" => {
@@ -280,8 +315,9 @@ fn told(v: View, x: &Going, undead: i64) -> Result<Option<(i64, String, String)>
             let how = if bite.kind == "scratched" { "scratched" } else { "bitten" };
             let fever = own.iter().filter(mine).any(|e| e.kind == "fever" && e.t >= bite.t);
             let text = format!(
-                "{a} was {how} {} ago, and knows it{}",
+                "{a} was {how} {} ago{}{}",
                 lasting(f, (v.tick() - bite.t).max(1)),
+                knowing(f, x.who),
                 if fever { ". The fever has come" } else { "" }
             );
             let more = if x.of.is_empty() {
@@ -294,22 +330,16 @@ fn told(v: View, x: &Going, undead: i64) -> Result<Option<(i64, String, String)>
         "inside" => {
             let place = v.standing(x.who)?.map(|s| t.place(s.place)).unwrap_or_default();
             let n = upper(count(undead, "of the undead", "of the undead"));
-            let who = if x.of.is_empty() {
-                a
-            } else {
-                format!(
-                    "{a} and {}",
-                    if x.of.len() > 3 { count(x.of.len() as i64, "other", "others") } else { t.names(&x.of) }
-                )
+            let all: Vec<i64> = std::iter::once(x.who).chain(x.of.iter().copied()).collect();
+            let who = match x.of.len() {
+                0..=3 => t.names(&all),
+                n => format!("{a} and {}", count(n as i64, "other", "others")),
             };
             (format!("{n} {} in there with {who}", if undead == 1 { "is" } else { "are" }), upper(place))
         }
         "alone" => {
             let place = v.standing(x.who)?.map(|s| t.place(s.place)).unwrap_or_default();
-            (
-                format!("{a}, {}, is alone {place}", f.age[x.who as usize]),
-                format!("{} {is} somewhere else", some(&x.of)),
-            )
+            (format!("{a} is alone {place}"), format!("{} {is} somewhere else", some(&x.of)))
         }
         "door" => (
             format!("{a} holds the door shut against the undead"),
@@ -320,7 +350,7 @@ fn told(v: View, x: &Going, undead: i64) -> Result<Option<(i64, String, String)>
             let b = x.of[0];
             match e.kind.as_str() {
                 "left_behind" => {
-                    (format!("{}, was left behind on the way: too slow", aged(x.who)), format!("{} went on", t.name(b)))
+                    (format!("{a} was left behind on the way: too slow"), format!("{} went on", t.name(b)))
                 }
                 "kin_stayed" => (format!("{a} stayed behind with {}, who can't keep up", aged(b)), String::new()),
                 _ => (format!("{a} waits for {}, who can't keep up", aged(b)), String::new()),

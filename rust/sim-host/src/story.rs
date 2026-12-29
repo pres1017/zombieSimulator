@@ -1109,6 +1109,53 @@ impl<'a> Teller<'a> {
         Ok(knew)
     }
 
+    /// Where they are to whom nothing happens, since when and what for: what they decided last, and who of theirs is
+    /// somewhere else. Null: they are on their way.
+    fn stays_for(&self) -> Result<Value> {
+        let (p, now) = (self.p, self.v.tick());
+        let path = self.v.path(p, (now - 3 * self.f.per_day).max(0))?;
+        let Some((stay, b)) =
+            path.last().and_then(|s| if let Place::Building(b) = s.place { Some((s, b)) } else { None })
+        else {
+            return Ok(Value::Null);
+        };
+        let long = now - stay.from;
+        let at_home = i64::from(self.f.home[p as usize]) == b;
+        let place = if at_home { "at home".into() } else { self.place(stay.place) };
+        let mut head = format!("{} is {place}", self.name(p));
+        if long >= HOUR {
+            head = format!("{} has been {place} for {}", self.name(p), lasting(self.f, long));
+        }
+        let own = self.v.about(What::Person, p, stay.from)?;
+        let last = own.iter().rfind(|e| e.kind == "decide" && deed(e, "a") == Some(p));
+        let mut why = vec![];
+        if let Some(e) = last {
+            let what = match pick(e) {
+                "hide" => "In hiding",
+                "fortify" => "Behind barred doors",
+                "freeze" => "Too frightened to move",
+                "stay" if scared(e) => "Too frightened to move",
+                "stay" => "Waiting it out",
+                "help" => "Helping the others there",
+                _ => "",
+            };
+            if !what.is_empty() {
+                why.push(what.to_string());
+            }
+        }
+        let mut away = vec![];
+        for &q in self.home(p).iter().filter(|&&q| q != p) {
+            let here = self.v.standing(q)?.is_some_and(|s| s.alive && !s.gone && s.place != stay.place);
+            if here {
+                away.push(q);
+            }
+        }
+        if !away.is_empty() && self.v.standing(p)?.is_some_and(|s| s.aware) {
+            why.push(format!("{} {} somewhere else", self.company(&away), if away.len() == 1 { "is" } else { "are" }));
+        }
+        Ok(json!({"id": p, "since": stay.from, "head": plain(&upper(head)), "why": plain(&why.join(". "))}))
+    }
+
     /// Who has lost whom: "Nicholas and James each get separated from Janet and Thomas".
     fn apart_now(&self, parts: &[Vec<i64>]) -> String {
         let mut parts: Vec<&Vec<i64>> = parts.iter().collect();
@@ -2482,14 +2529,38 @@ const CAST: usize = 8;
 /// The answer to `{"do":"watch"}`: whom a camera that keeps to `p` has to do with (themselves, the
 /// family, those they fell in with), how each of them is, and what has happened to them from tick `from`
 /// on, each thing once: by name, for it is read under the picture and not in anybody's story.
-pub fn watch(v: View, p: i64, from: i64, dev: bool) -> Result<Value> {
+///
+/// Of who knows that they are bitten it says since when (`ill`), and of `still`, who is looked at and to whom nothing
+/// happens, where they have been for how long and what for.
+pub fn watch(v: View, p: i64, from: i64, still: Option<i64>, dev: bool) -> Result<Value> {
     let t = whole(v, p, dev)?;
     let mut people = people(&t)?;
     people.truncate(CAST);
     let who: Vec<i64> = people.iter().filter_map(|x| x["id"].as_i64()).collect();
+    for x in people.iter_mut().filter(|x| x["how"] == "bitten") {
+        let q = x["id"].as_i64().unwrap_or(-1);
+        let own = v.about(What::Person, q, (v.tick() - 6 * t.f.per_day).max(0))?;
+        let mine = |kinds: &[&str]| {
+            own.iter().rfind(|e| deed(e, "a") == Some(q) && kinds.contains(&e.kind.as_str())).map(|e| e.t)
+        };
+        if let Some(since) = mine(&["bitten"]).or(mine(&["scratched"])) {
+            let fever = mine(&["fever"]).is_some_and(|f| f >= since);
+            let ago = lasting(t.f, (v.tick() - since).max(1));
+            let text = format!(
+                "Bitten {ago} ago{}{}",
+                if v.standing(q)?.is_some_and(|s| s.knows_bitten) { unfolding::knowing(t.f, q) } else { "" },
+                if fever { ". The fever has come" } else { "" }
+            );
+            x["ill"] = json!({"since": since, "fever": fever, "text": text});
+        }
+    }
     let beats = since::as_json(t.f, &since::befallen(v, &who, from, dev)?);
-    Ok(json!({"kind": "watch", "id": p, "tick": v.tick(), "from": from, "people": people, "beats": beats,
-              "state": plain(&state(&t)?), "family": family_name(t.f, t.f.hh[p as usize])}))
+    let mut out = json!({"kind": "watch", "id": p, "tick": v.tick(), "from": from, "people": people, "beats": beats,
+              "state": plain(&state(&t)?), "family": family_name(t.f, t.f.hh[p as usize])});
+    if let Some(q) = still.filter(|q| who.contains(q)) {
+        out["still"] = Teller { named: true, ..whole(v, q, dev)? }.stays_for()?;
+    }
+    Ok(out)
 }
 
 /// Whether they stayed for want of the nerve to run, with the undead right there. The engine says so of a decision,
@@ -2793,7 +2864,7 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
     } else if family {
         left(&t, &who, &mut rows)?;
     }
-    reach(&t, &who, &mut rows);
+    reach(&who, &mut rows);
     rows.sort_by_key(|r| r.who.clone());
     in_order(&mut rows, |r| (r.t, r.kind, noted(&r.rests)));
     let up_at = |x: i64| -> Vec<i64> {
@@ -2922,7 +2993,7 @@ fn calm(v: &View, who: &[i64], t: i64) -> Result<bool> {
 }
 
 /// Where those who set out came to, on a page of several: as [`Teller::arrive`] has it for one.
-fn reach(t: &Teller, who: &[i64], rows: &mut Vec<Row>) {
+fn reach(who: &[i64], rows: &mut Vec<Row>) {
     // (on a page of strangers several of them tell of one arrival)
     let mut own: Vec<Row> = vec![];
     let told = |r: &Row, at: i64, of: &[i64]| {

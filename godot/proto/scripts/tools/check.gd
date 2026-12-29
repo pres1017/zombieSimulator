@@ -163,7 +163,8 @@ func _watched() -> void:
 		if a is Dictionary and a.get("kind") == "watch":
 			early[0] += int(a.beats.any(func(b: Dictionary) -> bool: return int(b.tick) >= main.seen_tick() + 1))
 	main.answered.connect(spy)
-	hud.watch_pressed.emit()
+	await _eye(m)
+	m.watch_from(-1)
 	hold("asked to, the camera finds a story", d.on and await until(func() -> bool: return d.people.size() > 0 and d.who >= 0, 30.0), d.lead)
 	hold("and the controls leave the picture", not hud._pill.visible and not hud._left.visible and not hud._watch.visible and hud._cast.visible)
 	await until(func() -> bool: return d._since > 0.5 and d._fade == 0.0, 20.0)
@@ -194,13 +195,17 @@ func _watched() -> void:
 	hold("and the same finger moves it", rig.position.distance_to(was) > 1.0 and not rig.follow.is_valid(), rig.position.distance_to(was))
 	hold("whom it was with is on the sheet", hud.card.kind == 0 and hud.card.id == d.who, hud.card.id)
 	var with := hud.card.id
-	hud.watch_pressed.emit()
+	hud.show_unfolding()
+	var stay := hud.unfolding._all.get_child(0) as Button
+	hold("the eye offers to stay with whom one has open", hud.unfolding.visible and stay.text.begins_with("Stay with "), stay.text)
+	stay.pressed.emit()
 	hold("from the sheet it stays with them", d.on and d.lead == with, [with, d.lead])
 	await until(func() -> bool: return d._then.is_null() and d.who >= 0, 10.0)
 	main.notification(NOTIFICATION_WM_GO_BACK_REQUEST)
 	hold("the way back ends it too", not d.on and not main.menu.visible)
 	main.answered.disconnect(spy)
 	await _captions(d)
+	await _unfolds(d)
 	await _together(d)
 	await _another(d)
 	await _light_taps(m)
@@ -389,6 +394,144 @@ func _captions(d: Director) -> void:
 	await _ways(d, beat, one)
 	d._say_nothing()
 	d.said.disconnect(hear)
+	d.set_process(true)
+	m.stop_watching()
+
+
+## What the eye opens: a few people in the midst of something, one of each kind, as of the moment that is seen. Whom
+## one touches the camera stays with; the list keeps its order while time goes on.
+func _eye(m: TownMain) -> void:
+	var hud := m.hud as TownHud
+	var u := hud.unfolding
+	hud.show_unfolding()
+	hold("the eye opens what is unfolding", u.visible and not m.director.on)
+	await until(func() -> bool: return not u.heard.is_empty() and u._asked < 0, 20.0)
+	var all := u.heard.duplicate()
+	hold("a few people in the midst of something", u.ids.size() == mini(all.size(), Unfolding.SHOWN) and all.size() > 0, [u.ids, all.size()])
+	hold("as of the moment that is seen, nothing later", all.all(func(x: Dictionary) -> bool: return int(x.since) <= m.seen_tick() + 1), all.map(func(x: Dictionary) -> Variant: return x.since))
+	hold("one of a kind first", _kinds_of(all.slice(0, 3)).size() == mini(3, all.size()), all.slice(0, 3).map(func(x: Dictionary) -> Variant: return x.kind))
+	hold("the camera's own choice stands on top", (u._all.get_child(0) as Button).text == "Let the camera choose")
+	await frames(3)
+	var out := u._all.get_children().filter(func(c: Control) -> bool: return not Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size).intersects(c.get_global_rect()))
+	hold("all of it on the screen", out.is_empty(), out.size())
+	var a := {"id": 1, "kind": "ill"}
+	var b := {"id": 2, "kind": "door"}
+	var c := {"id": 3, "kind": "food"}
+	var was: Array[int] = [2, 1]
+	hold("who is still in it keeps their place", Unfolding.kept(was, [c, a, b]) == [b, a, c] and Unfolding.kept(was, [c, a]) == [c, a])
+	if not u.ids.is_empty():
+		var p := u.ids[0]
+		(u._all.get_child(1) as Button).pressed.emit()
+		hold("whom one touches the camera stays with", m.director.on and m.director.lead == p and m.director.chosen and not u.visible, [p, m.director.lead])
+		await until(func() -> bool: return m.director.who == p, 30.0)
+		hold("and begins with them", m.director.who == p, [p, m.director.who])
+		m.stop_watching()
+	hud.card.close_card()
+	hud.show_unfolding()
+	m.notification(NOTIFICATION_WM_GO_BACK_REQUEST)
+	hold("the way back closes it", not u.visible and not m.menu.visible)
+
+
+func _kinds_of(all: Array) -> Dictionary:
+	var out := {}
+	for x: Dictionary in all:
+		out[x.kind] = true
+	return out
+
+
+## Whom the player chose it stays with and comes back to; what it found itself it leaves for something else that is
+## unfolding when nothing more comes of it. Who is bitten it looks in on before what comes of it, and what was before
+## says so and is told first.
+func _unfolds(d: Director) -> void:
+	var m := main as TownMain
+	var one := -1
+	var far := -1
+	for id in 12000:
+		# (with none of the undead about: danger has its own ways)
+		if not m._where(0, id).is_finite() or main.sim.stage_near(id, 120.0).x > 0.0:
+			continue
+		if one < 0:
+			one = id
+		elif m._where(0, id).distance_to(m._where(0, one)) > 300.0:
+			far = id
+			break
+	var person := func(id: int, how := "well") -> Dictionary:
+		return {"id": id, "name": "P%d" % id, "first": "P%d" % id, "age": 40, "how": how, "looks": null, "tie": "sister", "where": "at home", "mate": false}
+	var quiet := func(with: int, idle: float) -> void:
+		d._take(with, true)
+		d._then = Callable()
+		d._asked = -1
+		d._asked_what = ""
+		d._pending = []
+		d._say_nothing()
+		d._left = {}
+		d._looked = {}
+		d._reads = -1.0
+		d._hold = 0.0
+		d._calm = 99.0
+		d._quiet = idle
+		d._idle = idle
+		d._since = idle
+		d._fought = 99.0
+	for chosen: bool in [true, false]:
+		m.watch_from(one, not chosen)
+		await until(func() -> bool: return d._then.is_null() and d.who == one, 10.0)
+		d.set_process(false)
+		d.people = [person.call(one)]
+		quiet.call(one, 500.0)
+		d._decide(0.1)
+		if chosen:
+			hold("whom the player chose it does not leave because nothing happens", d.lead == one and d._asked_what == "", [d.lead, d._asked_what])
+		else:
+			hold("what it found itself it leaves then for what is unfolding", d.lead == -1 and d._asked_what == "unfolding", [d.lead, d._asked_what])
+		d._asked = -1
+		d.lead = one
+		d.chosen = chosen
+	d.chosen = true
+	d.people = [person.call(one), person.call(far)]
+	quiet.call(far, Director.RETURNS + 1.0)
+	d._decide(0.1)
+	hold("and it comes back to them", d._then.is_valid() and d.log[-1][1] == one and d.log[-1][2] == "back", d.log[-1])
+	d.people[1] = person.call(far, "bitten").merged({"ill": {"since": main.seen_tick() - 80, "fever": false, "text": "Bitten six hours ago, and knows it"}})
+	quiet.call(one, 20.0)
+	d._decide(0.1)
+	hold("it looks in on who is bitten before what comes of it", d.log[-1][1] == far and d.log[-1][2] == "bitten", d.log[-1])
+	hold("and says so", d._lines.any(func(l: Dictionary) -> bool: return l.why.begins_with("Bitten six hours ago")), d._lines)
+	quiet.call(far, 100.0)
+	d._decide(0.1)
+	hold("and stays with them", d._then.is_null() and d.who == far, d.log[-1])
+	d._look_about()
+	hold("and no hours go by in a moment", main.speed <= Director.QUIET, main.speed)
+	# somebody to whom nothing happens
+	d.people = [person.call(one)]
+	quiet.call(one, 20.0)
+	d._still = {"id": one, "head": "One has been at home for ten hours", "why": "Behind barred doors"}
+	d._decide(0.1)
+	hold("when nothing happens it says what they are doing there", d._lines.size() == 1 and d._lines[0].head == d._still.head, d._lines)
+	d._explained = false
+	d._lines = []
+	d._decide(0.1)
+	hold("and that once", d._lines.is_empty(), d._lines)
+	# a wound and the death of it, heard of late and the wrong way round
+	quiet.call(one, 0.0)
+	var read: Array = []
+	var hear := func(head: String, why: String, _know: String) -> void: if head != "": read.append([head, why])
+	d.said.connect(hear)
+	var now := main.seen_tick()
+	var beat := {"kind": "death", "tick": now - 5, "hour": "12:45", "head": "One dies", "why": [], "know": "", "weight": 11, "who": one, "all": [float(one)], "nth": 1}
+	d._tell(beat, one)
+	d._tell(beat.merged({"kind": "bitten", "tick": now - 6, "hour": "12:40", "head": "One is scratched", "weight": 10, "nth": 2}, true), one)
+	for n in 20:
+		d._read(1.0)
+	hold("the wound is told before the death, and that both were before", read == [["One is scratched", "Earlier, at 12:40"], ["One dies", "Earlier, at 12:45"]], read)
+	d.said.disconnect(hear)
+	# of all that unfolds not the same kind again and again, nor only the worst
+	d._kinds = ["ill"]
+	d._tones = ["danger"]
+	d._told = {}
+	d._choose_going([{"id": one, "kind": "ill", "tone": "danger", "much": 79, "text": "", "more": ""}, {"id": far, "kind": "found", "tone": "good", "much": 66, "text": "P has found Q", "more": ""}])
+	hold("after danger comes something else", d.lead == far and d._going.kind == "found", [d.lead, d._going])
+	d._asked = -1
 	d.set_process(true)
 	m.stop_watching()
 

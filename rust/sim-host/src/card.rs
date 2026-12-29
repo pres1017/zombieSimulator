@@ -5,6 +5,7 @@
 //! {"do":"building","id":7}   {"do":"undead","id":7}   {"do":"town","id":0}
 //! {"do":"find","name":"Boone"}   people of that name
 //! {"do":"suggest"}           some families worth following
+//! {"do":"unfolding"}         who is in the midst of something right now, and what (see `story::unfolding`)
 //! {"do":"digest"}            what the state is, for comparing two runs
 //! ```
 //!
@@ -165,7 +166,8 @@ impl Asker {
             }
             "watch" => {
                 let from = q["from"].as_f64().map_or(v.tick(), |t| t as i64);
-                story::watch(v, id(f.people())? as i64, from, self.dev).map_err(bad)
+                story::watch(v, id(f.people())? as i64, from, q["still"].as_f64().map(|p| p as i64), self.dev)
+                    .map_err(bad)
             }
             "since" => {
                 let these = |k: &str, n: usize| -> Vec<usize> {

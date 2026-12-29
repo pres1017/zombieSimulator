@@ -314,7 +314,7 @@ func _film(name_: String, f: Dictionary) -> void:
 	elif f.get("looks", false) or f.has("light"):
 		_due = maxf(1.0 - _rate, 0.0) # (they set out at once)
 	if f.has("watch"):
-		(main as TownMain).watch_from(int(Main.arg("watch", str(f.watch))))
+		(main as TownMain).watch_from(int(Main.arg("watch", str(f.watch))), Main.arg("found") == "1") # (found: as one that it found itself)
 		_due = maxf(1.0 - _rate, 0.0) # (as in the app, where the first step is made at once)
 		_play()
 	# (--every=10: a tenth of the frames, for a first look; what is between is not drawn)

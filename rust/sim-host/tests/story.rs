@@ -170,6 +170,8 @@ fn stories_say_only_what_the_record_has() {
     }
     assert_eq!(story::discover(then, None).unwrap(), story::discover(now, None).unwrap());
 
+    they_came_where_it_says(&v, &who);
+    what_unfolds_is_of_now(then, now);
     deaths_keep_their_cause(&v);
     fevers_tell_who_sat_there(&v);
     wounds_keep_their_time(&v);
@@ -857,7 +859,7 @@ fn one_moment_has_one_order(v: &View, log: &HashMap<u64, Value>) {
         let page = page["rows"].as_array().unwrap().iter().filter(|r| r["tick"] == *t);
         let page: Vec<u64> =
             page.filter_map(|r| at(&serde_json::from_value::<Vec<u64>>(r["lines"].clone()).unwrap())).collect();
-        let heard = story::watch(*v, home[0], *t, false).unwrap();
+        let heard = story::watch(*v, home[0], *t, None, false).unwrap();
         let heard = heard["beats"].as_array().unwrap().iter().filter(|b| b["tick"] == *t);
         let line = |b: &Value| b["key"].as_str().unwrap().rsplit_once(" of ").and_then(|x| x.1.parse::<u64>().ok());
         let heard: Vec<u64> = heard.filter_map(line).filter(|n| lines.contains(n)).collect();
@@ -1380,6 +1382,58 @@ fn asking_changes_nothing() {
     assert_eq!(digest(&mut h), end);
 }
 
+/// Who set out together may part on the way: a page that says where they came to means everybody it names. (East
+/// Navarro, seed 19: two who had turned back for a small child were said to have come to the house that only the third
+/// one reached.)
+fn they_came_where_it_says(v: &View, who: &[i64]) {
+    let mut said = 0;
+    for &p in who {
+        let mut rows: Vec<Value> = vec![];
+        for of in [Of::Family(p), Of::Company(p)] {
+            let page = story::lines(*v, &of, false).unwrap()["rows"].as_array().unwrap().clone();
+            assert!(page.is_sorted_by_key(|r| r["tick"].as_i64()), "{p}: {page:?}");
+            rows.extend(page);
+        }
+
+        for r in &rows {
+            for (of, b) in story::arrivals_said(r) {
+                said += 1;
+                for q in of {
+                    let came = story::came_to(v, q, r["tick"].as_i64().unwrap()).unwrap();
+                    assert!(
+                        came.is_some_and(|c| b.is_none_or(|b| b == c.1)),
+                        "{q} came to {came:?}, and not as in {r}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(said > 20, "{said} arrivals");
+}
+
+/// What is unfolding is what the record up to then has: nobody is chosen for what becomes of them later. Of each kind
+/// there are a few, and whoever has come through something is not behind all who are in danger.
+fn what_unfolds_is_of_now(then: View, now: View) {
+    let all = story::unfolding(then).unwrap();
+    assert_eq!(all, story::unfolding(now).unwrap(), "what came later has changed it");
+    let all = all["all"].as_array().unwrap().clone();
+    assert!(all.len() >= 3, "{all:?}");
+    let mut kinds: HashMap<&str, usize> = HashMap::new();
+    for x in &all {
+        let p = x["id"].as_i64().unwrap();
+        let s = then.standing(p).unwrap().unwrap();
+        assert!(s.alive && (!s.gone || x["kind"] == "out"), "{x}");
+        assert!(x["kind"] != "ill" || s.knows_bitten, "nobody knows of it yet: {x}");
+        assert!(x["since"].as_i64().unwrap() <= then.tick(), "{x}");
+        let n = kinds.entry(x["kind"].as_str().unwrap()).or_default();
+        *n += 1;
+        assert!(*n <= 2, "{all:?}");
+    }
+    let tones: Vec<&str> = all.iter().map(|x| x["tone"].as_str().unwrap()).collect();
+    let several: BTreeSet<&str> = tones.iter().copied().collect();
+    assert_eq!(tones[..several.len()].iter().copied().collect::<BTreeSet<_>>(), several, "{tones:?}");
+}
+
 /// A camera that keeps to a family hears of all that happens to them, of each thing once, by name and not
 /// before it has happened; and what somebody does not know of themselves it does not hear either.
 #[test]
@@ -1392,7 +1446,7 @@ fn a_camera_hears_of_everything_once() {
     for &p in lead.iter().take(12) {
         let mut seen: HashMap<String, Value> = HashMap::new();
         for t in (from..=END).step_by(6) {
-            let said = story::watch(v.then(t), p, (t - 36).max(from), false).unwrap();
+            let said = story::watch(v.then(t), p, (t - 36).max(from), None, false).unwrap();
             assert_eq!(said["people"][0]["id"], p);
             let mut now = BTreeSet::new();
             for b in said["beats"].as_array().unwrap() {

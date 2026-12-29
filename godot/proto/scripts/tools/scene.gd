@@ -219,6 +219,14 @@ func page() -> void:
 	elif Main.arg("page") == "playback": # (--at=0.1/0.5/1: how far into the run)
 		await playback()
 		return
+	elif Main.arg("page") == "unfolding": # (what the eye opens; with --with=ID on the sheet)
+		main.menu.visible = false
+		var h := main.hud as TownHud
+		if Main.arg("with") != "":
+			h.wanted.emit(0, int(Main.arg("with")))
+			await until(func() -> bool: return not (h.card as TownCard).story.is_empty(), 60.0)
+		h.show_unfolding()
+		await until(func() -> bool: return h.unfolding.heard.size() > 0 and h.unfolding._asked < 0, 60.0)
 	elif Main.arg("page") == "6": # (as the app opens)
 		main.menu.in_play = false
 		main.menu.first()

@@ -163,7 +163,17 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
                 _ => format!("{} {} {q}", b.t, b.kind),
             };
             let said = plain(&b.head);
-            let twin = told.iter_mut().find(|(_, o, _, k)| *k == key || o.t == b.t && plain(&o.head) == said);
+            // (that he is with her again, where it says that she is with him again)
+            let other = named(&b.head);
+            let again = |a: i64, o: &Beat| {
+                o.kind == "reunited"
+                    && b.kind == "reunited"
+                    && o.t == b.t
+                    && other.contains(&a)
+                    && named(&o.head).contains(&q)
+            };
+            let twin =
+                told.iter_mut().find(|(a, o, _, k)| *k == key || o.t == b.t && plain(&o.head) == said || again(*a, o));
             match twin {
                 // (whoever died, before those who lost them)
                 Some(o) if o.1.kind == "loss" && b.kind == "death" => {
@@ -189,6 +199,8 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
             }
         }
     }
+    // (what one of them did to another as one of the undead the other's own line says)
+    told.retain(|(q, b, ..)| b.kind != "undead" || !named(&b.head).iter().any(|m| m != q && who.contains(m)));
     told.sort_by_key(|x| x.0);
     in_order(&mut told, |(_, b, ..)| (b.t, b.kind, noted(&b.rests)));
     Ok(told)

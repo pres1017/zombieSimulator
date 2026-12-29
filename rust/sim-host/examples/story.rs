@@ -67,7 +67,7 @@ fn main() {
             let (mut most, mut all) = (0.0f64, 0.0);
             for t in from + 1..=v.tick() {
                 let began = std::time::Instant::now();
-                let said = story::watch(v.then(t), id, (t - 36).max(from), false).unwrap();
+                let said = story::watch(v.then(t), id, (t - 36).max(from), None, false).unwrap();
                 let took = began.elapsed().as_secs_f64() * 1e3;
                 (most, all) = (most.max(took), all + took);
                 for b in said["beats"].as_array().unwrap() {

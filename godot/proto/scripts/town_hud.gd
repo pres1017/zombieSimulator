@@ -18,7 +18,8 @@ signal hold_back(on: bool)
 signal smaller_wanted(on: bool)
 
 ## The camera is to find its own way, and somebody of those it keeps to is touched.
-signal watch_pressed
+## The camera is to go its own way: with this one, or with whom it finds (-1).
+signal watch_wanted(person: int)
 signal watch_over
 signal cast_pressed(person: int)
 
@@ -42,7 +43,8 @@ const STAYS := 7.0
 var _chip := Button.new()
 var _stats := PanelContainer.new()
 var _more := IconButton.make("menu", "Menu", func() -> void: menu.emit())
-var _watch := IconButton.make("watch", "Watch a story", func() -> void: watch_pressed.emit())
+var _watch := IconButton.make("watch", "What is unfolding now", func() -> void: show_unfolding())
+var unfolding: Unfolding
 ## What is on the screen while the camera goes its own way: the faces of those it keeps to, what is said
 ## under the picture, and the dark between two places.
 var _cast := HBoxContainer.new()
@@ -124,6 +126,8 @@ func make_card() -> Card:
 
 func _ready() -> void:
 	page = LinesPage.new(sim)
+	unfolding = Unfolding.new(sim)
+	unfolding.chosen.connect(func(p: int) -> void: watch_wanted.emit(p))
 	super()
 	theme.default_font = load(FONT)
 	theme.default_font_size = 17
@@ -202,7 +206,7 @@ func _ready() -> void:
 	_make_looks()
 	_make_staged()
 	_make_watch()
-	for p: Control in [card, news, find, device]:
+	for p: Control in panels():
 		move_child(p, -1)
 	_make_page()
 	_make_find()
@@ -365,6 +369,23 @@ func _make_watch() -> void:
 		_caption.add_child(l)
 		_says.append(l)
 	add_child(_caption)
+
+
+func panels() -> Array[Control]:
+	return super() + ([unfolding] as Array[Control])
+
+
+## What the eye opens; with somebody on the sheet, the camera can also stay with them.
+func show_unfolding() -> void:
+	var c := card as TownCard
+	var whose := -1
+	if c.visible:
+		whose = c.id if c.kind == 0 else int(c.story.get("id", -1)) if c.kind == 1 else -1
+	var name_: String = c.story.get("title", "them") if whose >= 0 else ""
+	var tick := c._tick
+	show_panel(unfolding)
+	if unfolding.visible:
+		unfolding.begin(tick, whose, name_)
 
 
 ## The controls go, or come back.
@@ -640,7 +661,7 @@ func show_panel(p: Control) -> void:
 
 
 func take(number: int, json: String) -> bool:
-	if report.take(number, json) or playback.take(number, json) or page.take(number, json) or steps.take(number, json):
+	if report.take(number, json) or playback.take(number, json) or page.take(number, json) or steps.take(number, json) or unfolding.take(number, json):
 		return true
 	if number == _since_asked:
 		_since_asked = -1
@@ -828,13 +849,13 @@ func arrange() -> void:
 	_left.position = Vector2(at.x, end.y - 45)
 	_right.position = Vector2(end.x - 92, end.y - 45)
 	if size.x <= 656:
-		for p: Control in [card, news, find, device]:
+		for p: Control in panels():
 			p.size.y = (card as TownCard).tall(size.y) if p == card else size.y * 0.56
 			p.position.y = end.y - 56 - p.size.y
 		page.position = at
 		page.size = end - at
 	else:
-		for p: Control in [card, news, find, device]:
+		for p: Control in panels():
 			p.position.y = at.y + 50
 			p.size.y = end.y - 56 - p.position.y
 		page.size = Vector2(minf(560.0, end.x - at.x), end.y - 56 - at.y - 50)
