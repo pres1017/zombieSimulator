@@ -599,9 +599,18 @@ impl<'a> Teller<'a> {
         if stay.routine || stay.doing == Some("routine") {
             return Ok(None);
         }
-        let Some(Why { doing, routine, with, said }) = self.v.why(q, t)? else { return Ok(None) };
+        let Some(Why { doing, routine, mut with, said }) = self.v.why(q, t)? else { return Ok(None) };
         if routine || doing == Some("routine") {
             return Ok(None);
+        }
+        // (when a crowd breaks up, those who leave in the same minutes in other groups don't leave with them)
+        let of = |e: &&Event| e.t == t && list(e, "members").contains(&q) && e.says["what"] == "parted";
+        let own = said
+            .iter()
+            .find(|e| e.kind == "parted" && e.t == t && (deed(e, "a") == Some(q) || list(e, "people").contains(&q)));
+        if let Some(e) = said.iter().find(of).or(own) {
+            let those: Vec<i64> = deed(e, "a").into_iter().chain(list(e, "members")).chain(list(e, "people")).collect();
+            with.retain(|m| home.contains(m) || those.contains(m));
         }
         let kin: Vec<i64> = with.iter().copied().filter(|m| home.contains(m)).collect();
         let party: Vec<i64> = std::iter::once(q).chain(kin.iter().copied()).collect();
@@ -1605,6 +1614,46 @@ impl<'a> Teller<'a> {
         }
     }
 
+    /// A crowd that breaks up into survivor groups: with whom they go on. Whoever set out has it from the line on the
+    /// parting, and so have those who go with them; everybody else from the one on the group they are in from then on.
+    fn parted(&self, own: &[Event], e: &Event) -> Option<Beat> {
+        let p = self.p;
+        let first = deed(e, "a")?;
+        let mut with: Vec<i64> = vec![first];
+        if e.kind == "parted" {
+            with.extend(list(e, "people"));
+        } else {
+            with = list(e, "members");
+            // (that of whoever set out is told already)
+            let told = |x: &Event| x.kind == "parted" && x.t == e.t && deed(x, "a") == Some(first);
+            if own.iter().any(told) {
+                return None;
+            }
+        }
+        if !with.contains(&p) {
+            return None;
+        }
+        with.retain(|&q| q != p);
+        let she = self.who(p);
+        let (head, why) = match (deed(e, "left"), with.is_empty()) {
+            (Some(n), alone) => {
+                let with = if alone { String::new() } else { format!(" with {}", self.company(&with)) };
+                let stay = if n == 1 { "stays" } else { "stay" };
+                (format!("{she} leaves the group{with}"), format!("{} {stay} behind", count(n, "other", "others")))
+            }
+            (None, true) => (format!("the group breaks up, and {she} goes on alone"), String::new()),
+            (None, false) => {
+                (format!("the group breaks up, and {she} goes on with {}", self.company(&with)), String::new())
+            }
+        };
+        let of_all = own.iter().find(|x| x.kind == "parted" && x.t == e.t).unwrap_or(e);
+        let n = deed(of_all, "n").filter(|_| of_all.says["left"].is_null());
+        let many = n.map(|n| format!("They had been {n}, too many to stay together"));
+        let mut b = Beat::new(e.t, "breaks", upper(head)).because([upper(why), many.unwrap_or_default()]);
+        b.at = self.at(e);
+        Some(b.on([Rest::Line(e.n)]).big(true))
+    }
+
     fn turns(&self, own: &[Event], knew: &HashSet<u64>, all: &mut Vec<Beat>) -> Result<()> {
         let p = self.p;
         let mut first = HashSet::new();
@@ -1627,6 +1676,10 @@ impl<'a> Teller<'a> {
                 continue;
             }
             if kind == "understands" && !first.insert("understands") {
+                continue;
+            }
+            if kind == "parted" || kind == "group_formed" && e.says["what"] == "parted" {
+                all.extend(self.parted(own, e));
                 continue;
             }
             if kind == "group_formed" || kind == "group_join" {
@@ -1813,7 +1866,7 @@ fn rank(kind: &str) -> u8 {
         "before" => 0,
         "aware" => 0,
         "fight" => 1,
-        "bitten" | "rescue" => 2,
+        "bitten" | "rescue" | "breaks" => 2,
         "freeze" | "hide" | "run" => 3,
         "death" | "loss" | "news" => 5,
         "undead" | "fell" => 6,

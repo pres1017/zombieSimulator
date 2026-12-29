@@ -61,7 +61,7 @@ const BACK := 36
 const TURN := 5
 ## What makes it go to somebody else, and how much; what is not here is only told of those one sees.
 const WEIGHT := {"death": 9, "loss": 4, "bitten": 8, "undead": 7, "rescue": 6, "fell": 5, "reunited": 7, "met": 6, "parted": 6, "news": 6, "gone": 6,
-		"bite": 5, "turn": 3, "refuge": 5, "run": 5, "fight": 6, "leave": 4, "move": 4, "evacuate": 4, "door": 4, "aware": 3, "hide": 3, "group": 3}
+		"bite": 5, "turn": 3, "refuge": 5, "run": 5, "fight": 6, "leave": 4, "move": 4, "evacuate": 4, "door": 4, "aware": 3, "hide": 3, "group": 3, "breaks": 4}
 
 ## The ways it can go, for the settings: what each is called there and what it does. The first is the usual one.
 const WAYS := {

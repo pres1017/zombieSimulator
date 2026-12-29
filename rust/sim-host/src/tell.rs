@@ -407,6 +407,14 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
             format!("{b} throws {who} out of {}.", bld())
         }
         "split" => format!("{a} breaks with {b} and leaves with others."),
+        "parted" => match (s.n("left"), s.all("people")) {
+            (Some(_), own) if own.is_empty() => format!("{a} leaves the group at {}.", bld()),
+            (Some(_), own) => format!("{a} leaves the group at {} with {}.", bld(), s.names(&own)),
+            _ => {
+                let groups = 1 + s.all("also").len();
+                format!("The {} people with {a} break up into {groups} survivor groups{}.", s.n("n")?, s.at())
+            }
+        },
         "challenge" => format!("{a} challenges {b} for the lead."),
         "succession" => format!("{a} takes over from {}.", s.p("old")),
         "vote" => format!("The group at {} votes.", bld()),

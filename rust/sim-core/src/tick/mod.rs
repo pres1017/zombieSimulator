@@ -38,6 +38,7 @@ mod news;
 mod ongoing;
 pub mod origin;
 mod outcome;
+mod parting;
 mod perceive;
 mod raids;
 pub mod recovery;
