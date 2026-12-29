@@ -49,6 +49,17 @@ fn main() {
                 println!("{} {} {} [{}] {}. {}", x["id"], x["name"], x["age"], x["kind"], x["text"], x["more"]);
             }
         }
+        Some("unfolding") => {
+            let began = std::time::Instant::now();
+            let all = story::unfolding(v).unwrap();
+            println!("== {} {:.1} ms", v.facts().clock(v.tick()), began.elapsed().as_secs_f64() * 1e3);
+            for x in all["all"].as_array().unwrap() {
+                println!(
+                    "{} {} [{} {}] {}. {} ({})",
+                    x["much"], x["id"], x["kind"], x["tone"], x["text"], x["more"], x["clock"]
+                );
+            }
+        }
         // (as a camera would hear it that keeps to them, tick by tick, up to TICK)
         Some("watch") => {
             let from: i64 = a.get(4).and_then(|t| t.parse().ok()).unwrap_or(0);
@@ -115,6 +126,40 @@ fn main() {
             }
         }
         Some("horde") => println!("{}", story::horde(v, id).unwrap()),
+        // (on the pages of so many families: does everybody named come to where the page says they do?)
+        Some("claims") => {
+            let many: usize = a.get(4).and_then(|n| n.parse().ok()).unwrap_or(300);
+            let f = v.facts();
+            let (mut said, mut wrong) = (0, 0);
+            for p in (0..f.people() as i64).step_by((f.people() / many).max(1)) {
+                let mut rows = vec![];
+                for of in [story::Of::Family(p), story::Of::Company(p)] {
+                    rows.extend(story::lines(v, &of, false).unwrap()["rows"].as_array().unwrap().clone());
+                }
+                for b in story::beats(v, p, false).unwrap() {
+                    let went = b.head.split(" without ").next().unwrap_or_default();
+                    let of_them =
+                        went.split(' ').any(|w| ["She", "He", "she", "he", "him", "her", "him,", "her,"].contains(&w));
+                    let head =
+                        if of_them || b.head.contains("whole family") { format!("{went} <{p}|>") } else { went.into() };
+                    rows.push(serde_json::json!({"tick": b.t, "head": head, "note": b.why.join(". "), "who": [p]}));
+                }
+                for r in &rows {
+                    for (who, b) in story::arrivals_said(r) {
+                        said += 1;
+                        let t = r["tick"].as_i64().unwrap();
+                        let came = |q: i64| story::came_to(&v, q, t).unwrap().map(|x| x.1);
+                        let not: Vec<_> =
+                            who.into_iter().filter(|&q| came(q).is_none_or(|x| b.is_some_and(|b| b != x))).collect();
+                        if !not.is_empty() {
+                            wrong += 1;
+                            println!("{p} [{t}] {} | {} | not {not:?}", r["head"], r["note"]);
+                        }
+                    }
+                }
+            }
+            println!("{wrong} of {said} arrivals are told of somebody who did not come there");
+        }
         Some("trace") => println!("{:#}", story::trace(v, id, false).unwrap()),
         _ => {
             let v = story::story(v, id, false).unwrap();

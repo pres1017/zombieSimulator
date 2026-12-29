@@ -122,7 +122,7 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
         if same && !heard && !up && !lost && v.about(What::Person, q, from)?.is_empty() {
             continue;
         }
-        let mine = Teller { named: true, ..whole(v, q, dev)? };
+        let mine = Teller { named: true, live: true, ..whole(v, q, dev)? };
         let mut beats = mine.beats()?;
         beats.retain(|b| b.t >= from && b.kind != "before");
         // (a scratch and a bite by the same one in one tick are one wound, and the bite says it)
@@ -155,7 +155,9 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
             // out to have been)
             let went = matches!(b.kind, "run" | "move" | "evacuate" | "go" | "leave" | "supplies" | "parted");
             let of = |r: &Rest| if let Rest::Move(m, t) = r { (went && *t == b.t).then_some(*m) } else { None };
+            let came = b.rests.iter().filter_map(|r| if let Rest::Move(m, _) = r { Some(*m) } else { None }).min();
             let key = match (b.rests.iter().filter_map(of).min(), line) {
+                _ if b.kind == "reach" => format!("{} came {}", b.t, came.unwrap_or(q)),
                 (Some(m), _) => format!("{} went {m}", b.t),
                 (_, Some(n)) => format!("{} of {n}", kind(&b)),
                 _ => format!("{} {} {q}", b.t, b.kind),

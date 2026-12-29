@@ -101,7 +101,18 @@ impl Asker {
         let mut v = self.past.as_ref().expect("just opened").now();
         // (what is seen may still be on the way to the newest tick: a story is told as of then)
         let told = [
-            "story", "watch", "lines", "circle", "trace", "horde", "discover", "anyone", "find", "since", "report",
+            "story",
+            "watch",
+            "lines",
+            "circle",
+            "trace",
+            "horde",
+            "discover",
+            "unfolding",
+            "anyone",
+            "find",
+            "since",
+            "report",
             "playback",
         ]
         .contains(&q["do"].as_str().unwrap_or_default());
@@ -140,6 +151,7 @@ impl Asker {
                 let town = q["town"].as_f64().map(|k| k as usize).filter(|k| *k < self.map.towns.len());
                 story::discover(v, town.map(area)).map_err(bad)
             }
+            "unfolding" => story::unfolding(v).map_err(bad),
             "anyone" => story::anyone(v, q["n"].as_f64().unwrap_or(0.0) as usize).map_err(bad),
             "story" => {
                 let p = match q["undead"].as_f64() {
