@@ -2,7 +2,7 @@
 
 29 December 2026. A playtest of [PR 48](https://github.com/pres1017/zombieSimulator/pull/48) found shared stories that put people where they never were, and a camera that missed what mattered. **Every arrival is now told of those who came, at its own time. The camera goes to who is bitten before it is too late, tells a wound before the death, and leaves when nothing more comes. The eye button opens "Unfolding now".**
 
-Nothing in the simulation has changed: the engine stays at version 15, no rule and no number is different, and a run has the same outcome watched or not.
+The assignment itself changed nothing in the simulation. Its review then found one fault in the engine, in how parents look for a child ([below](#the-review-three-faults)), so the engine is now at **version 16**. A run has the same outcome watched or not.
 
 ## The reported cases
 
@@ -83,11 +83,62 @@ Twelve severe outbreaks that nobody had played before, six in each county, betwe
 
 This found three faults, which are corrected: small things were read after what came later, the clock slowed again each time the same undead passed the same house, and with somebody who was bitten the camera sat for five hours in which nothing happened. It now goes on after two minutes.
 
+## The review: three faults
+
+Astra reviewed `5d6f056` on 29 December and found three.
+
+### One parent's reunion ended the other's search (engine 16)
+
+**The cause:** when a child was with one parent, what every other parent knew was wiped as well, and the word that had been left for them. The other parent stopped searching without having heard anything.
+
+**Now** each parent keeps the last lead until that parent learns otherwise: is with the child, is called, reads the note where the child was, or finds nobody there. While one parent has the child, the other is told by phone as anybody else would be, if the phones work and the call gets through. With phones down they go and look. What a parent has heard is kept in the save (`sim.reunited`). A run saved by an older engine opens and goes on with what it knew.
+
+Two parents apart from the same child and from each other, eight families, Little Tallis: with phones down 7 of 8 went to look, and with phones 7 of 8 were called. Before, the search ended in the same tick ("480 no longer looks for 481 …, and nobody has told them"). A second test watches the whole county for this in every tick, with phones and without.
+
+**What it changes:** 48 severe outbreaks of 1,500 ticks, seeds 101 to 124 in each county, engine 15 and 16. Nothing was tuned.
+
+| Average | Little Tallis, 15 → 16 | East Navarro, 15 → 16 |
+|---|---|---|
+| Dead | 2,512 → 2,423 (95% of the difference between −641 and +434) | 1,308 → 1,177 (−291 to +16) |
+| Left the county | 817 → 842 (−20 to +80) | 584 → 580 (−32 to +24) |
+| Decisions to go for somebody of theirs, all runs | 19,079 → 19,307 | 11,082 → 10,289 |
+| Parents who hear where their child is, all runs | 3,938 → 14,464 | 1,822 → 7,419 |
+
+Deaths are within chance in both counties. The last line is the change itself: most of these calls go to a parent whose child the other parent has, and until now nobody told them. In a run looked at closely 98 of 116 heard it once.
+
+### Arrivals up to a quarter of an hour apart were told as one
+
+**The cause:** people who came to the same place within three ticks shared the time of the first of them. **Now** every tick is told at its own time. An arrival is folded into the line about setting out only if everybody who set out came to the same place within a quarter of an hour and nothing lies between: no wound, no fight, no other arrival. The same goes for "the whole family leaves", which was said of families of which one had stayed.
+
+A stricter check, with exact times and against the paths in the record, over 8 outbreaks: **193 of 4,538 such lines were wrong before, 0 of 4,549 are now.** The party of East Navarro 19 stays as a test of its own, set up by hand because that seed gives another outbreak with engine 16: Alfonso alone at 200, Brian and Christy at 225.
+
+### Food for water, "bitten" for a scratch
+
+The list and the captions now read the errand and the wound from the record: "is out for water", "is out for medicine for …", "Scratched an hour ago, and knows what it means". Whoever was scratched "hides the wound" and dies "of the scratch". An unnoticed wound is still not said. Each has a test that fails on the code before.
+
+### The camera chooses for itself
+
+"Let the camera choose", nobody given to it. The first line is what it began with.
+
+| Outbreak | What it chose |
+|---|---|
+| East Navarro 19 (engine 15 recording, continued by 16), day 2, 12:30, first start | Alexis, 81, pulls one of the undead off Arianna. She is bitten: both reach a house, she goes on alone, has a fever at 13:05 and dies at 13:25. Alexis does not know |
+| The same, second start | One of the undead is in a house with Jennifer and three others. It is quiet there, and at 13:00 the camera goes to Kaya, 21, who has found the baby Cameron |
+| East Navarro 58, day 2, 12:05 | One of the undead is in a house with Luis, Pat, Willy and Jesse. Jesse was bitten 20 minutes ago and hides it. One after another they hide |
+| Little Tallis 1, day 2, 03:45 | Michael has found Marc, 69. Then Teresa and Kassandra run from a farm, and Alli looks for three of hers |
+
+**Kenneth** did not win any of these. He can be chosen from tick 487 on, when he is bitten and knows it. At tick 490 the list of what is unfolding has him with "Kenneth was bitten 15 minutes ago, and knows it", weight 79, below two houses with one of the undead inside (89 and 87). A recording that ends at tick 490 and the same one advanced to 1,000 give the same list, word for word, at 486, 488 and 490. At 486 he is not in it.
+
+### Seen on the way, not changed
+
+- Two test scenarios of the engine hung on what one or two people happened to do. One now gives latecomers two more days to go home, the other plays another seed. A third allows for something it did not know of: the frightened stand still, but one about to be grabbed can still slip 40 m out of reach (`encounter::break_away`). Engine 15 does that too.
+- People who catch up with a leader in the street can make a party 13, one more than the limit. Seen twice in 12 outbreaks with engine 16, not in 12 with engine 15. The rule for setting out holds; the one for catching up does not count.
+
 ## Checked
 
-- All suites of `sim-host`, clippy without warnings, the whole app check without a window. No code of `sim-core` has changed.
+- All suites of `sim-core` and `sim-host`, clippy without warnings, the whole app check without a window.
 - New in the tests: every arrival is of those whose path in the record leads there; what is unfolding is of now and of nothing later; the camera stays with whom the player chose, leaves what it found itself when nothing comes, looks in on the bitten, tells a wound before the death, and lets no hours go by meanwhile; the list keeps its order, fits the screen, and closes the usual ways.
-- Films 86 to 89 come from the `films` workflow. 86, 88 and 89 are of commit `56b5b92`, 87 of `e1f07f0`.
+- Films 86 to 89 come from the `films` workflow. 86, 88 and 89 are of commit `56b5b92`, 87 of `e1f07f0`. **They are staged starts:** each names the person with whom Watch begins, as if it had found them itself. How it chooses without a name is in [the traces](#the-camera-chooses-for-itself).
 
 ## What stays as it is
 

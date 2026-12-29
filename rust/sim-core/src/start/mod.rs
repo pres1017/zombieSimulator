@@ -593,6 +593,7 @@ pub fn build(st: &Stages, pop: &Population, ordinary: &Schedule, sched: &Schedul
         word_left: None,
         whereabouts: None,
         rejoined: None,
+        reunited: None,
         radio_batt: None,
         _last_call: None,
         _unanswered: None,

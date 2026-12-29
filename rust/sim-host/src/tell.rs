@@ -135,6 +135,20 @@ fn many(n: i64, one: &str, more: &str) -> String {
     }
 }
 
+/// Who has the wound that a line like [`sentence`]'s "hides the bite" speaks of; none, where it speaks of none.
+pub fn has_the_wound(e: &Event) -> Option<i64> {
+    match e.kind.as_str() {
+        "recognised_bite" => e.says["b"].as_i64(),
+        "conceal" | "confess" | "realises_bite" | "isolate" | "exiled" | "turned_back" => e.says["a"].as_i64(),
+        _ => None,
+    }
+}
+
+/// The same line where the wound was no bite, but a scratch.
+pub fn of_a(wound: &str, line: &str) -> String {
+    line.replace("the bite", &format!("the {wound}"))
+}
+
 /// `all`: also what gives away more than anyone in the story knows.
 pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
     let s = Say { f, e };
@@ -499,8 +513,8 @@ fn choice(pick: &str) -> Option<&'static str> {
         "join" => "join others",
         "offroad" => "leave the road",
         "abandon_car" => "leave the car",
-        "conceal" => "hide the bite",
-        "confess" => "tell of the bite",
+        "conceal" => "hide the wound",
+        "confess" => "tell of the wound",
         "isolate" => "shut themselves away",
         "leave_group" => "go their own way",
         "raid" => "raid others",
@@ -533,9 +547,9 @@ pub fn doing(action: &str) -> &'static str {
         "offroad" => "Driving across the fields",
         "abandon_car" => "Leaving the car",
         "wait_car" => "Waiting in the car",
-        "isolate" => "Shut away, bitten",
-        "conceal" => "Hiding a bite",
-        "confess" => "Telling of a bite",
+        "isolate" => "Shut away from the others",
+        "conceal" => "Hiding a wound",
+        "confess" => "Telling of a wound",
         "follow" => "Following others",
         "leave_group" => "Going their own way",
         "raid" => "Out on a raid",

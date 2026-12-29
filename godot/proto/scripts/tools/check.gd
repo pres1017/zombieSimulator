@@ -1281,7 +1281,7 @@ func _in_a_step(card: TownCard, newest: int) -> void:
 	var bite := {"tick": 88, "clock": "Then", "text": "Ada is bitten by what had been Bo.", "big": true}
 	for what: int in [0, 1, 3]:
 		var fate := "Alive, bitten, and knows it" if what == 0 else "Undead"
-		var c := {"title": "Ada", "sub": "", "tick": 101, "befell": true, "people": [], "more": 0, "events": [bite], "lines": [["Fate", fate], ["Doing", "Hiding a bite"]]}
+		var c := {"title": "Ada", "sub": "", "tick": 101, "befell": true, "people": [], "more": 0, "events": [bite], "lines": [["Fate", fate], ["Doing", "Hiding a wound"]]}
 		c.seen = {"people": [], "more": 0, "events": [], "lines": [["Fate", "Alive" if what == 0 else "Undead"]]}
 		card.kind = what
 		card._details = true
@@ -1294,7 +1294,7 @@ func _in_a_step(card: TownCard, newest: int) -> void:
 		card.keep_up(101, 2)
 		var then := card._text.get_parsed_text()
 		hold("a bite found in a step is on the %s's details once that step has been seen" % Card.KINDS[what],
-				not "bit" in first and "is bitten by" in then, [first, then])
+				not "bit" in first and not "wound" in first and "is bitten by" in then, [first, then])
 	card.close_card()
 	for n in 40:
 		var tick := main.sim.tick()

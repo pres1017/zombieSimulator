@@ -214,9 +214,10 @@ fn home_when_it_is_safe() {
     assert!(w.never_home && !w.cast.homeless.iter().any(|&p| hears(p)), "nobody goes in at a broken door");
     let s = r.sim();
     assert!(s.b_breached.data[w.homeless_home]);
-    // (whoever was late to hear of it is home two days on, or has settled where they are)
+    // (whoever was late to hear of it, or put off going from one day to the next, is home four days on, or has
+    // settled where they are)
     let mut r = load(&w.end, &w.native);
-    r.run_ticks(2 * DAY, "day").unwrap();
+    r.run_ticks(4 * DAY, "day").unwrap();
     let base = r.sim().recovery.base.as_ref().unwrap();
     assert!(
         w.cast.homeless.iter().any(|&p| recovery::life(r.sim(), p) == ORDINARY && base.data[p] >= 0),
@@ -593,7 +594,7 @@ fn a_car_at_home_is_not_missing() {
 /// living on as if the dead were at the door.
 #[test]
 fn the_hurt_go_home_too() {
-    let (mut s, native, _) = aftermath(&[]);
+    let (mut s, native, _) = aftermath(&["run.seed=2"]);
     let h = &s.sim.H;
     let whole = |m: &[i64]| {
         m.len() == 2

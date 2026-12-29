@@ -55,7 +55,8 @@ fn ids(e: &serde_json::Value, key: &str) -> Vec<usize> {
 /// Five days of a severe outbreak. Nobody walks at the head of a crowd: more than twelve are one family, a band that is
 /// led out of danger, or a raid. When a crowd breaks up nobody is left out, families stay together, and every group
 /// has a grown-up to decide for it who can walk. In the street nobody who is too frightened to run moves from the spot,
-/// but for those somebody of their own takes along; and the next thing they do is not to stand there again.
+/// but for those somebody of their own takes along or who slip out of reach at the last moment; and the next thing they
+/// do is not to stand there again.
 #[test]
 fn no_crowd_walks_as_one_and_fear_holds_people() {
     let (s, native) =
@@ -63,7 +64,7 @@ fn no_crowd_walks_as_one_and_fear_holds_people() {
     let of = own(&s);
     let mut r = attached(s, &native);
     let (mut most, mut leaves, mut breaks) = (0, 0, 0);
-    let (mut held, mut taken) = (0, 0);
+    let (mut held, mut taken, mut slips) = (0, 0, 0);
     let mut last: HashMap<usize, i64> = HashMap::new();
     for t in 0..1440 {
         let mut twin = (t == 700).then(|| resumed(&mut r, &native));
@@ -134,7 +135,10 @@ fn no_crowd_walks_as_one_and_fear_holds_people() {
             let gone = (now.H.x.data[p] - was.H.x.data[p]).hypot(now.H.y.data[p] - was.H.y.data[p]);
             // (a child on its own is taken along by whoever finds it)
             let found = now.actions.tow.data[p] >= 0;
-            assert!(found || gone < 1.0, "{p} is too frightened to run and goes {gone} m at {t}");
+            // (and one who is about to be grabbed may still get out of reach, `encounter::break_away`: forty meters, once)
+            let slipped = (gone - 40.0).abs() < 0.01;
+            slips += usize::from(!found && slipped);
+            assert!(found || slipped || gone < 1.0, "{p} is too frightened to run and goes {gone} m at {t}");
             let before = last.insert(p, t);
             assert!(before.is_none_or(|b| t - b > 3), "{p} stands there again at {t}, as at {before:?}");
         }
@@ -142,6 +146,7 @@ fn no_crowd_walks_as_one_and_fear_holds_people() {
     consistent(&r);
     eprintln!("{most} at most, {leaves} left a crowd, {breaks} broke up; {held} held, {taken} taken along");
     assert!(leaves > 3 && breaks > 0 && held > 9 && taken > 0);
+    assert!(slips * 100 < held, "{slips} of {held} got out of reach");
 }
 
 /// Pairs on their way by day, each in front of the home of the first, with one of the undead 45 m off, and the first,

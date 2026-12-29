@@ -181,7 +181,6 @@ fn stories_say_only_what_the_record_has() {
     lines_are_whole(&v, &who);
     a_line_is_told_once(&v, &who, &log);
     a_rescue_is_in_the_story_of_both(&v, &log);
-    one_moment_has_one_order(&v, &log);
     fright_is_no_waiting(&v, &log);
     ways_of_an_infection(&v, &log);
     crowds(&v);
@@ -887,7 +886,7 @@ fn one_moment_has_one_order(v: &View, log: &HashMap<u64, Value>) {
 #[test]
 fn who_saves_somebody_and_dies_of_it_word_for_word() {
     let d = Dir::new("saves-and-dies");
-    let sets = vec!["run.seed=6".into(), "run.origin=closed_doors".into()];
+    let sets = vec!["run.seed=19".into(), "run.origin=closed_doors".into()];
     let sets = sim_host::severity::with("severe", "small", sets).unwrap();
     let sets: Vec<&str> = sets.iter().map(String::as_str).collect();
     let run = |name: &str, ends: &[i64], each: &mut dyn FnMut(&mut Host, i64)| {
@@ -910,6 +909,7 @@ fn who_saves_somebody_and_dies_of_it_word_for_word() {
     let f = v.facts();
     let first = |p: i64| f.person(p).split(' ').next().unwrap().to_string();
     let deeds = v.since(0, |k| ["pulled_off", "bitten", "death"].contains(&k)).unwrap();
+    one_moment_has_one_order(&v, &deeds.iter().cloned().map(|e| (e.n, with_kind(e))).collect());
     let who = |e: &Event, k: &str| e.says[k].as_i64().unwrap_or(-1);
     let home = |p: i64| f.hh[p as usize];
     let mut all: Vec<(i64, i64, Vec<String>)> = vec![];
@@ -1366,6 +1366,7 @@ fn asking_changes_nothing() {
             json!({"do": "watch", "id": 2320, "from": t - 20}),
             json!({"do": "since", "from": t - 20, "people": [2320, 7], "buildings": [3], "towns": [0], "county": true}),
             json!({"do": "discover"}),
+            json!({"do": "unfolding"}),
             json!({"do": "anyone", "n": 12345}),
             json!({"do": "town", "id": 0}),
         ] {
@@ -1388,24 +1389,18 @@ fn asking_changes_nothing() {
 fn they_came_where_it_says(v: &View, who: &[i64]) {
     let mut said = 0;
     for &p in who {
-        let mut rows: Vec<Value> = vec![];
         for of in [Of::Family(p), Of::Company(p)] {
             let page = story::lines(*v, &of, false).unwrap()["rows"].as_array().unwrap().clone();
             assert!(page.is_sorted_by_key(|r| r["tick"].as_i64()), "{p}: {page:?}");
-            rows.extend(page);
+            let (n, wrong) = story::arrivals_checked(v, &page).unwrap();
+            assert!(wrong.is_empty(), "{p}: {}", wrong.join("\n"));
+            said += n;
         }
-
-        for r in &rows {
-            for (of, b) in story::arrivals_said(r) {
-                said += 1;
-                for q in of {
-                    let came = story::came_to(v, q, r["tick"].as_i64().unwrap()).unwrap();
-                    assert!(
-                        came.is_some_and(|c| b.is_none_or(|b| b == c.1)),
-                        "{q} came to {came:?}, and not as in {r}"
-                    );
-                }
-            }
+        // (a story of one's own says it of those it names, and of oneself)
+        let own: Vec<_> = story::beats(*v, p, false).unwrap();
+        for b in own.iter().filter(|b| b.kind == "reach") {
+            let came = story::came_to(v, p, b.t).unwrap();
+            assert!(came.is_some_and(|c| c.0 == b.t), "{p} came to {came:?}, and not as in {b:?}");
         }
     }
     assert!(said > 20, "{said} arrivals");

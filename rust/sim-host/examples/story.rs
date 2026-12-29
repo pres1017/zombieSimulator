@@ -126,39 +126,34 @@ fn main() {
             }
         }
         Some("horde") => println!("{}", story::horde(v, id).unwrap()),
-        // (on the pages of so many families: does everybody named come to where the page says they do?)
+        // (on the pages of so many families: does everybody named come to where the page says they do, and when?)
         Some("claims") => {
             let many: usize = a.get(4).and_then(|n| n.parse().ok()).unwrap_or(300);
             let f = v.facts();
             let (mut said, mut wrong) = (0, 0);
             for p in (0..f.people() as i64).step_by((f.people() / many).max(1)) {
-                let mut rows = vec![];
-                for of in [story::Of::Family(p), story::Of::Company(p)] {
-                    rows.extend(story::lines(v, &of, false).unwrap()["rows"].as_array().unwrap().clone());
-                }
+                let mut own = vec![];
                 for b in story::beats(v, p, false).unwrap() {
                     let went = b.head.split(" without ").next().unwrap_or_default();
                     let of_them =
                         went.split(' ').any(|w| ["She", "He", "she", "he", "him", "her", "him,", "her,"].contains(&w));
                     let head =
                         if of_them || b.head.contains("whole family") { format!("{went} <{p}|>") } else { went.into() };
-                    rows.push(serde_json::json!({"tick": b.t, "head": head, "note": b.why.join(". "), "who": [p]}));
+                    let note = b.why.join(". ");
+                    own.push(serde_json::json!({"tick": b.t, "kind": b.kind, "head": head, "note": note, "who": [p]}));
                 }
-                for r in &rows {
-                    for (who, b) in story::arrivals_said(r) {
-                        said += 1;
-                        let t = r["tick"].as_i64().unwrap();
-                        let came = |q: i64| story::came_to(&v, q, t).unwrap().map(|x| x.1);
-                        let not: Vec<_> =
-                            who.into_iter().filter(|&q| came(q).is_none_or(|x| b.is_some_and(|b| b != x))).collect();
-                        if !not.is_empty() {
-                            wrong += 1;
-                            println!("{p} [{t}] {} | {} | not {not:?}", r["head"], r["note"]);
-                        }
-                    }
+                let mut pages = vec![own];
+                for of in [story::Of::Family(p), story::Of::Company(p)] {
+                    pages.push(story::lines(v, &of, false).unwrap()["rows"].as_array().unwrap().clone());
+                }
+                for page in &pages {
+                    let (n, not) = story::arrivals_checked(&v, page).unwrap();
+                    said += n;
+                    wrong += not.len();
+                    not.iter().for_each(|x| println!("{p}: {x}"));
                 }
             }
-            println!("{wrong} of {said} arrivals are told of somebody who did not come there");
+            println!("{wrong} wrong of {said} arrivals");
         }
         // what the record has of them from tick FROM on, as it stands there
         Some("record") => {

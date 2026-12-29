@@ -316,6 +316,19 @@ impl Run {
         self.recorder = Some(Box::new(Recorder::new(&self.snap.sim, &self.snap.meta.events)));
     }
 
+    /// For tests of what the record is told as: a tick in which nothing happens but what `act` does to the people, and
+    /// `says`, lines of the log without their tick (`"k":"decide","a":1`).
+    #[doc(hidden)]
+    pub fn tick_by_hand(&mut self, act: impl FnOnce(&mut Sim), says: &[String]) {
+        act(&mut self.snap.sim);
+        for l in says {
+            self.snap.meta.events.push(format!("{{\"t\":{},{l}}}", self.snap.sim.tick));
+            self.snap.sim.log.n += 1;
+        }
+        self.snap.sim.tick += 1;
+        self.note();
+    }
+
     fn note(&mut self) {
         if let Some(rec) = &mut self.recorder {
             rec.after_tick(&self.snap.sim, &self.snap.meta.events);

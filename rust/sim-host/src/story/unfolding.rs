@@ -45,7 +45,7 @@ fn worth(kind: &str) -> i64 {
         "found" | "saved" => 66,
         "search" | "alone" => 62,
         "clean" => 60,
-        "leaving" | "food" => 50,
+        "leaving" | "supplies" => 50,
         "out" => 45,
         _ => 0,
     }
@@ -149,9 +149,13 @@ pub fn unfolding(v: View) -> Result<Value> {
         add("door", of.len() as i64 + kids(&of), a, of, e.t, Some((*e).clone()));
     }
     for (&(a, _), e) in errands.iter().filter(|x| live(x.0 .0) && at(x.0 .0) < 0) {
-        if e.says["days_left"].as_f64().is_some_and(|d| d < 2.0) {
-            let of = far(a);
-            add("food", of.len() as i64 + kids(&of), a, of, e.t, Some((*e).clone()));
+        // (what one is out for to barter, or to look around, is no need of theirs)
+        let need = matches!(e.says["what"].as_str(), Some("food" | "water" | "meds"));
+        let there = deed(e, "patient").is_none_or(live);
+        if need && there && e.says["days_left"].as_f64().is_some_and(|d| d < 2.0) {
+            // (medicine is for one of them)
+            let of = deed(e, "patient").map_or_else(|| far(a), |q| vec![q]);
+            add("supplies", of.len() as i64 + kids(&of), a, of, e.t, Some((*e).clone()));
         }
     }
     for e in &lines {
@@ -274,13 +278,19 @@ fn cell(a: &Spot) -> (i32, i16, i16) {
     }
 }
 
-/// ", and knows it", of somebody old enough to.
-pub(super) fn knowing(f: &Facts, p: i64) -> &'static str {
-    if f.age[p as usize] < 6 {
-        ""
-    } else {
-        ", and knows it"
-    }
+/// "bitten 2 hours ago, and knows it. The fever has come", of who carries `wound`, and whether it has. (That they know is
+/// said of somebody old enough to.)
+pub(super) fn ill(v: View, p: i64, wound: &Event, knows: bool) -> Result<(String, bool)> {
+    let f = v.facts();
+    let how = if by_nails(wound) { "scratched" } else { "bitten" };
+    let fever = v.about(What::Person, p, wound.t)?.iter().any(|e| e.kind == "fever" && deed(e, "a") == Some(p));
+    let text = format!(
+        "{how} {} ago{}{}",
+        lasting(f, (v.tick() - wound.t).max(1)),
+        if knows && f.age[p as usize] >= 6 { knows_of(how) } else { "" },
+        if fever { ". The fever has come" } else { "" }
+    );
+    Ok((text, fever))
 }
 
 /// In words: since when, what, and what else one would want to know. None: there is no more to it than a sign.
@@ -300,26 +310,15 @@ fn told(v: View, x: &Going, undead: i64) -> Result<Option<(i64, String, String)>
     let mut since = x.since;
     let (text, more) = match x.kind {
         "ill" => {
-            let own = v.about(What::Person, x.who, 0)?;
-            let mine = |e: &&Event| deed(e, "a") == Some(x.who);
-            let Some(bite) = own.iter().filter(mine).rfind(|e| matches!(e.kind.as_str(), "bitten" | "scratched"))
-            else {
-                return Ok(None);
-            };
+            let Some(wound) = carried(&v, x.who, v.tick())? else { return Ok(None) };
             // (one that has turned out to be clean is over)
-            let clean = |e: &&Event| matches!(e.kind.as_str(), "scratch_clean" | "bite_clean") && e.t >= bite.t;
-            if own.iter().filter(mine).any(|e| clean(&e)) {
+            let clean =
+                |e: &Event| matches!(e.kind.as_str(), "scratch_clean" | "bite_clean") && deed(e, "a") == Some(x.who);
+            if v.about(What::Person, x.who, wound.t)?.iter().any(clean) {
                 return Ok(None);
             }
-            since = bite.t;
-            let how = if bite.kind == "scratched" { "scratched" } else { "bitten" };
-            let fever = own.iter().filter(mine).any(|e| e.kind == "fever" && e.t >= bite.t);
-            let text = format!(
-                "{a} was {how} {} ago{}{}",
-                lasting(f, (v.tick() - bite.t).max(1)),
-                knowing(f, x.who),
-                if fever { ". The fever has come" } else { "" }
-            );
+            since = wound.t;
+            let text = format!("{a} was {}", ill(v, x.who, &wound, true)?.0);
             let more = if x.of.is_empty() {
                 format!("None of {} own is there", t.hers(x.who))
             } else {
@@ -367,18 +366,29 @@ fn told(v: View, x: &Going, undead: i64) -> Result<Option<(i64, String, String)>
         "clean" => {
             let e = x.line.as_ref().expect("one that rests on a line");
             (
-                sentence(f, e, false).unwrap_or_default().trim_end_matches('.').to_string(),
+                sentence_of(v, e, false).unwrap_or_default().trim_end_matches('.').to_string(),
                 if x.of.is_empty() { String::new() } else { format!("{} {is} there", some(&x.of)) },
             )
         }
-        "food" => (
-            format!("{a} is out for food: there is hardly any left"),
-            if x.of.is_empty() {
-                String::new()
-            } else {
-                format!("{} {} for {}", some(&x.of), if x.of.len() == 1 { "waits" } else { "wait" }, t.her(x.who))
-            },
-        ),
+        "supplies" => {
+            let e = x.line.as_ref().expect("one that rests on a line");
+            let wait = if x.of.len() == 1 { "waits" } else { "wait" };
+            let what = match e.says["what"].as_str().unwrap_or_default() {
+                "meds" => "medicine",
+                what => what,
+            };
+            match deed(e, "patient") {
+                Some(q) => (format!("{a} is out for medicine for {}, who has hardly any left", aged(q)), String::new()),
+                None => (
+                    format!("{a} is out for {what}: there is hardly any left"),
+                    if x.of.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{} {wait} for {}", some(&x.of), t.her(x.who))
+                    },
+                ),
+            }
+        }
         "leaving" => (
             format!("{a} is on the way out of the county"),
             if x.of.is_empty() { String::new() } else { format!("With {}", some(&x.of)) },

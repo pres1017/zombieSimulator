@@ -432,6 +432,10 @@ impl<'a> Worker<'a> {
             }
             let county = sim_core::observe::weight(&e.kind) == Weight::County;
             let Some(text) = tell::sentence(self.asker.facts(), e, self.asker.dev) else { continue };
+            // (scratched and bitten in one tick: it may have been either)
+            let h = &self.run.sim().H;
+            let nails = |p: i64| usize::try_from(p).is_ok_and(|p| h.scratched_tick.data[p] == h.bitten_tick.data[p]);
+            let text = if tell::has_the_wound(e).is_some_and(nails) { tell::of_a("wound", &text) } else { text };
             let n = |k: &str| e.says[k].as_f64().map(|x| x as f32);
             let house = e.says["bld"].as_u64().and_then(|b| self.asker.map.houses.get(b as usize));
             let at = n("x").zip(n("y")).or(house.map(|h| (h.x, h.y)));

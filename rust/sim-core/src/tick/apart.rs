@@ -14,7 +14,8 @@ use super::outcome::M_ESCAPED;
 use super::{emit, news, perceive, recovery, routine, Ev, Run};
 use crate::error::Result;
 use crate::rng::Generator;
-use crate::state::codec::{Dict, Set};
+use crate::state::codec::Dict;
+use crate::state::generated::Sim;
 
 /// A child of theirs under this age is looked for as a child (as [`decide::family_apart`] has it).
 const YOUNG: i16 = 16;
@@ -77,9 +78,16 @@ fn planned(r: &Run, m: usize, tick: i64) -> i32 {
     }
 }
 
+/// `i` has had `m` with them since the outbreak reached them. That another parent has is no news to `i`: they go on
+/// looking where they would until they see the child or are told. (A save of engine 14 or 15 only says that one of the
+/// family has.)
+fn had(s: &Sim, i: i64, m: i64) -> bool {
+    get(&s.reunited, (i, m)).is_some() || s.rejoined.as_ref().is_some_and(|x| x.0.binary_search(&m).is_ok())
+}
+
 /// Where `i` would look for `m`, a young child of the family: where they have heard the child is; else where the
-/// child was when `i` learned of the outbreak, if none of theirs has had the child with them since; else home. None:
-/// the days are ordinary for `i`, or `m` is no young child of theirs.
+/// child was when `i` learned of the outbreak, if `i` has not had the child with them since; else home. None: the days
+/// are ordinary for `i`, or `m` is no young child of theirs.
 pub(super) fn place(r: &Run, i: usize, m: usize) -> Option<i32> {
     let s = &r.snap.sim;
     if !in_it(r, i) || s.H.age.data[m] >= YOUNG || s.H.age.data[i] < 18 || !perceive::is_kin(r, i, m) {
@@ -89,7 +97,7 @@ pub(super) fn place(r: &Run, i: usize, m: usize) -> Option<i32> {
     Some(match get(&s.whereabouts, (i as i64, m as i64)) {
         Some(b) if b >= 0 => b as i32,
         Some(_) => home,
-        None if s.rejoined.as_ref().is_some_and(|x| x.0.binary_search(&(m as i64)).is_ok()) => home,
+        None if had(s, i as i64, m as i64) => home,
         None => planned(r, m, i64::from(s.H.aware_tick.data[i])),
     })
 }
@@ -189,7 +197,7 @@ pub(super) fn think(r: &mut Run, i: usize) {
                 && get(&r.snap.sim.whereabouts, (i as i64, m as i64)).is_none()
                 && !decide::seen_with(r, i, m)
                 && place(r, i, m) == Some(h.home.data[i])
-                && r.snap.sim.rejoined.as_ref().is_none_or(|x| x.0.binary_search(&(m as i64)).is_err())
+                && !had(&r.snap.sim, i as i64, m as i64)
         })
         .filter_map(|m| last_out(r, m, knew).map(|b| (m, b)))
         .collect();
@@ -339,6 +347,8 @@ pub(super) fn leave_word(r: &mut Run, w: &World, i: usize, party: &[usize], to: 
     let to = if out { OUT_OF_COUNTY } else { i64::from(to) };
     for k in kids {
         put(&mut r.snap.sim.word_left, (k as i64, i64::from(from)), to);
+        // (what was left there when they went from there once is out of date)
+        drop_word(r, k, to);
     }
 }
 
@@ -396,8 +406,15 @@ fn log(r: &mut Run, ev: Ev, i: usize, kids: &[usize], b: i64, to: i64, how: &str
     r.log(ev);
 }
 
-/// Every hour: children found by their own people where both are, and calls about those who are not, while the phones
-/// work.
+/// `k` is in `b`, or on the way there: word left there that they had gone holds no longer.
+fn drop_word(r: &mut Run, k: usize, b: i64) {
+    if let Some(d) = &mut r.snap.sim.word_left {
+        d.0.retain(|x| x.0 != (k as i64, b));
+    }
+}
+
+/// Every hour: children found by their own people where both are, and calls to those of their people who are not with
+/// them, while the phones work.
 pub(super) fn hourly(r: &mut Run, w: &mut Option<World>, g: &mut Generator) -> Result<()> {
     perceive::kin_ready(r);
     let kids: Vec<usize> = {
@@ -435,24 +452,28 @@ pub(super) fn hourly(r: &mut Run, w: &mut Option<World>, g: &mut Generator) -> R
         };
         let with: Vec<usize> = own.iter().copied().filter(|&q| beside(q)).collect();
         if !with.is_empty() {
-            let known = with.iter().any(|&q| in_it(r, q));
-            for q in with {
+            let know: Vec<usize> = with.iter().copied().filter(|&q| in_it(r, q)).collect();
+            for &q in &with {
                 let h = &r.snap.sim.H;
                 if h.group.data[q] < 0 || h.group.data[q] != h.group.data[k] {
                     let w = super::social::world(r, w)?;
                     gather(r, w, q)?;
                 }
             }
-            if known {
-                rejoin(r, k);
+            for q in know {
+                rejoin(r, q, k);
             }
-            continue;
         }
+        let h = &r.snap.sim.H;
+        let b = h.b.data[k];
         if !phones || b < 0 || !(answered[b as usize] || (h.age.data[k] >= ANSWERS && !h.asleep.data[k])) {
             continue;
         }
-        let ask: Vec<usize> =
-            own.into_iter().filter(|&q| !h.asleep.data[q] && in_it(r, q) && place(r, q, k) != Some(b)).collect();
+        let ask: Vec<usize> = own
+            .into_iter()
+            .filter(|q| !with.contains(q))
+            .filter(|&q| hears(r, q) && place(r, q, k) != Some(b))
+            .collect();
         for q in ask {
             if g.random() < through {
                 match calls.iter_mut().find(|x| x.0 == q && x.1 == i64::from(b)) {
@@ -473,6 +494,11 @@ pub(super) fn hourly(r: &mut Run, w: &mut Option<World>, g: &mut Generator) -> R
     Ok(())
 }
 
+/// `q` would answer a call about a child.
+fn hears(r: &Run, q: usize) -> bool {
+    !r.snap.sim.H.asleep.data[q] && in_it(r, q)
+}
+
 /// In the morning, whoever waits at home and knows of nowhere to look goes back to where the child was last: somebody
 /// may have come there who knows.
 fn look_again(r: &mut Run) {
@@ -480,30 +506,28 @@ fn look_again(r: &mut Run) {
         return;
     }
     let s = &mut r.snap.sim;
-    let (h, threat) = (&mut s.H, &s.threat);
-    let Some(d) = &mut s.whereabouts else { return };
+    let Some(mut d) = s.whereabouts.take() else { return };
     d.0.retain(|&((p, k), b)| {
-        let p = p as usize;
+        let once = had(s, p, k);
+        let (h, p) = (&mut s.H, p as usize);
         let waits = h.alive.data[p] && h.mode.data[p] == M_INSIDE && h.b.data[p] == h.home.data[p];
-        let once = s.rejoined.as_ref().is_some_and(|x| x.0.binary_search(&k).is_ok());
-        let goes = b == NO_IDEA && waits && !once && threat.data[p] < 1.0;
+        let goes = b == NO_IDEA && waits && !once && s.threat.data[p] < 1.0;
         h.decide_now.data[p] |= goes;
         !goes
     });
+    s.whereabouts = Some(d);
 }
 
-/// One of `k`'s own people has them again: where they were before is no longer where anybody would look.
-fn rejoin(r: &mut Run, k: usize) {
-    let ki = k as i64;
+/// `q` has `k`, a child of theirs, with them again: where `q` had heard they were is no longer where `q` would look. The
+/// others of the family have not heard of it.
+fn rejoin(r: &mut Run, q: usize, k: usize) {
+    let (pair, b, tick) = ((q as i64, k as i64), i64::from(r.snap.sim.H.b.data[k]), r.snap.sim.tick);
     let s = &mut r.snap.sim;
-    let of = &mut s.rejoined.get_or_insert_with(|| Set(vec![])).0;
-    if let Err(at) = of.binary_search(&ki) {
-        of.insert(at, ki);
-    }
-    if let Some(d) = &mut s.word_left {
-        d.0.retain(|x| x.0 .0 != ki);
+    if get(&s.reunited, pair).is_none() {
+        put(&mut s.reunited, pair, tick);
     }
     if let Some(d) = &mut s.whereabouts {
-        d.0.retain(|x| x.0 .1 != ki);
+        d.0.retain(|x| x.0 != pair);
     }
+    drop_word(r, k, b);
 }

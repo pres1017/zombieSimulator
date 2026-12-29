@@ -32,7 +32,7 @@ use sim_core::tick::{rooms, Run};
 use crate::map::Map;
 use crate::runs::clock;
 use crate::story;
-use crate::tell::{doing, sentence};
+use crate::tell::doing;
 
 const PARTS: [&str; 6] = ["head", "body", "left arm", "right arm", "left leg", "right leg"];
 /// The newest of what happened to someone; older than that is counted, not told.
@@ -363,7 +363,7 @@ impl Cards<'_> {
             a.is_some_and(|a| !story::noticed(self.v, a, e).unwrap_or(false))
         };
         for e in all.iter().filter(|e| !skip(e) && !hidden(e)) {
-            let Some(text) = sentence(self.f, e, self.dev) else { continue };
+            let Some(text) = story::sentence_of(self.v, e, self.dev) else { continue };
             if out.iter().rev().take(3).any(|l| l["text"] == text.as_str()) {
                 continue;
             }
@@ -413,8 +413,10 @@ impl Cards<'_> {
                 format!("Dead since {}{of}", clock(f, h.death_tick.data[k].into()))
             }
             (true, true, _) => "Left the county".into(),
-            (true, false, _) if bitten && knows => "Alive, bitten, and knows it".into(),
-            (true, false, _) if bitten => "Alive, bitten, and does not know".into(),
+            (true, false, _) if bitten => {
+                let how = story::wounded(&self.v, p).unwrap_or("bitten");
+                format!("Alive, {how}{}", if knows { story::knows_of(how) } else { ", and does not know" })
+            }
             _ => "Alive".into(),
         };
         say("Fate", fate);

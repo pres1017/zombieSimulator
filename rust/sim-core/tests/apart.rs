@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use common::*;
 use sim_core::pop::Rel;
@@ -219,4 +219,157 @@ fn where_the_child_has_gone_is_heard_not_known() {
     }
     println!("{met} met, {again} looked again, of {}", all.len());
     assert!(again * 2 > all.len(), "{again} of {} look again", all.len());
+}
+
+/// (parent, child) -> where the parent has heard the child is.
+fn leads(r: &Run) -> BTreeMap<(i64, i64), i64> {
+    r.sim().whereabouts.iter().flat_map(|d| d.0.iter().copied()).collect()
+}
+
+/// `p` can see `k`: under one roof, in one car, in one group.
+fn sees(r: &Run, p: usize, k: usize) -> bool {
+    let h = &r.sim().H;
+    together(r, p, k) || (h.veh.data[p] >= 0 && h.veh.data[p] == h.veh.data[k])
+}
+
+/// Two parents, each somewhere else, and one child at school when everybody learns of it. One of the two is at the
+/// school and has the child at once; the other has heard that the child is in some house. With the phones out they go
+/// and look there, whatever has become of the child meanwhile; with the phones working they are called, and go to where
+/// they are told. What a parent has heard is never forgotten before they see the child, look there or hear otherwise,
+/// in this run and in one carried on from a save.
+#[test]
+fn one_parent_has_the_child_and_the_other_has_not_heard() {
+    let (mut s, native) = start_with(&SCHOOL_DAY);
+    let h = &s.sim.H;
+    let mut from = 0;
+    let mut all = vec![];
+    for (k, mut ps) in at_school(&s) {
+        ps.sort_unstable();
+        ps.dedup();
+        let of = &h.hh_members[h.hh.data[k] as usize];
+        let grown = of.iter().filter(|&&q| h.age.data[q as usize] >= 16).count();
+        let [a, b] = ps.as_slice() else { continue };
+        if grown != 2 || of.len() != 3 || h.nerve.data[*b] < 4.0 || h.b.data[*b] < 0 || h.b.data[*a] < 0 {
+            continue;
+        }
+        // a house with somebody grown in it who is no kin
+        let host = (from.max(b + 50)..h.n as usize)
+            .find(|&q| h.age.data[q] > 30 && h.b.data[q] == h.home.data[q] && h.hh.data[q] != h.hh.data[k])
+            .unwrap();
+        from = host + 50;
+        all.push((k, *a, *b, h.b.data[host]));
+        if all.len() == 8 {
+            break;
+        }
+    }
+    assert!(all.len() > 5, "{all:?}");
+    for q in 0..s.sim.H.n as usize {
+        learns(&mut s, q);
+    }
+    let mut heard: Vec<_> = vec![];
+    for &(k, a, b, house) in &all {
+        let at = s.sim.H.b.data[k];
+        let (x, y) = (s.sim.H.x.data[k], s.sim.H.y.data[k]);
+        (s.sim.H.b.data[a], s.sim.H.x.data[a], s.sim.H.y.data[a]) = (at, x, y);
+        s.sim.H.floor.data[a] = s.sim.H.floor.data[k];
+        heard.push(((b as i64, k as i64), i64::from(house)));
+    }
+    heard.sort_unstable();
+    s.sim.whereabouts = Some(Dict(heard));
+    for phones in [false, true] {
+        let mut s = s.clone();
+        if !phones {
+            no_phones(&mut s);
+        }
+        let mut r = attached(s, &native);
+        let (mut went, mut called) = (BTreeSet::new(), BTreeSet::new());
+        let mut had = BTreeSet::new();
+        let mut open: BTreeSet<usize> = all.iter().map(|x| x.2).collect();
+        for step in 0..150 {
+            let before = leads(&r);
+            let reps = if step == 15 {
+                let mut twin = resumed(&mut r, &native);
+                let reps = r.run_ticks(1, "day").unwrap();
+                twin.run_ticks(1, "day").unwrap();
+                assert!(state(&mut r) == state(&mut twin), "resumed, another run");
+                reps
+            } else {
+                r.run_ticks(1, "day").unwrap()
+            };
+            let now = leads(&r);
+            let mut said = events(&reps, "word_of");
+            said.extend(events(&reps, "no_sign"));
+            for &(k, a, b, house) in &all {
+                if sees(&r, a, k) {
+                    had.insert(k);
+                }
+                let told = said.iter().find(|e| e["a"] == b);
+                if told.is_some_and(|e| e["how"] == "phone") {
+                    assert!(phones, "over dead phones: {told:?}");
+                    called.insert(b);
+                }
+                if r.sim().H.b.data[b] == house {
+                    went.insert(b);
+                }
+                if told.is_some() || sees(&r, b, k) || r.sim().H.b.data[b] == house || !r.sim().H.alive.data[b] {
+                    open.remove(&b);
+                }
+                let pair = (b as i64, k as i64);
+                assert!(
+                    !open.contains(&b) || now.get(&pair) == before.get(&pair),
+                    "{b} no longer looks for {k} at {house} at {step}, and nobody has told them"
+                );
+            }
+        }
+        assert!(had.len() + 1 >= all.len(), "{} with the first parent", had.len());
+        println!("phones {phones}: {} went to look, {} were called, of {}", went.len(), called.len(), all.len());
+        if phones {
+            assert!(called.len() * 3 > all.len() * 2, "{called:?} of {all:?}");
+        } else {
+            assert!(went.len() * 3 > all.len() * 2, "{went:?} of {all:?}");
+        }
+    }
+}
+
+/// All over the county on such a day, phones or none: whatever a parent has heard of a child holds until they are with
+/// the child, look there, are told otherwise, or find that nobody knows and go to where the child was last.
+#[test]
+fn what_a_parent_has_heard_holds_until_they_learn_otherwise() {
+    for phones in [false, true] {
+        let (mut s, native) = start_with(&SCHOOL_DAY);
+        for p in 0..s.sim.H.n as usize {
+            learns(&mut s, p);
+        }
+        if !phones {
+            no_phones(&mut s);
+        }
+        let mut r = attached(s, &native);
+        let (mut kept, mut gone) = (0, 0);
+        for step in 0..288 {
+            let before = leads(&r);
+            let reps = r.run_ticks(1, "day").unwrap();
+            let now = leads(&r);
+            let mut told: BTreeSet<(i64, i64)> = BTreeSet::new();
+            for e in events(&reps, "word_of").into_iter().chain(events(&reps, "no_sign")) {
+                let also = e["also"].as_array().cloned().unwrap_or_default();
+                let of = std::iter::once(&e["b"]).chain(&also);
+                told.extend(of.filter_map(|k| Some((e["a"].as_i64()?, k.as_i64()?))));
+            }
+            for (&(p, k), &b) in &before {
+                if now.get(&(p, k)) == Some(&b) {
+                    kept += 1;
+                    continue;
+                }
+                gone += 1;
+                let (pu, ku) = (p as usize, k as usize);
+                let there = b >= 0 && r.sim().H.b.data[pu] == b as i32;
+                assert!(
+                    told.contains(&(p, k)) || sees(&r, pu, ku) || there || b == -1,
+                    "{p} knew {k} to be at {b} until {step}, phones {phones}"
+                );
+            }
+        }
+        println!("phones {phones}: {kept} kept from tick to tick, {gone} not");
+        assert!(kept > 1000 && gone > 20, "{kept} {gone}");
+    }
 }

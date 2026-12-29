@@ -268,7 +268,7 @@ pub fn since(v: View, kept: &[Kept], from: i64, county: bool, dev: bool) -> Resu
             if a.map_or(Ok(false), |a| noticed(v, a, e).map(|n| !n))? {
                 continue;
             }
-            let Some(text) = sentence(f, e, dev) else { continue };
+            let Some(text) = sentence_of(v, e, dev) else { continue };
             if said.iter().rev().take(3).any(|l| l["text"] == text.as_str()) {
                 continue;
             }
@@ -296,7 +296,7 @@ pub fn since(v: View, kept: &[Kept], from: i64, county: bool, dev: bool) -> Resu
         };
         let mut news: Vec<Value> = vec![];
         for e in v.since(from, |k| weight(k) == Weight::County)? {
-            let Some(text) = sentence(f, &e, dev) else { continue };
+            let Some(text) = sentence_of(v, &e, dev) else { continue };
             if e.t < from || news.iter().rev().take(4).any(|l| l["text"] == text.as_str()) {
                 continue;
             }
