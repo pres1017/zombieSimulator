@@ -1726,11 +1726,9 @@ impl<'a> Teller<'a> {
             let place = at.map_or(String::new(), |a| format!(" {}", self.place(a)));
             let whom: BTreeSet<i64> = run.iter().flat_map(|e| list(e, "people")).filter(|q| *q != p).collect();
             let kin: Vec<i64> = whom.iter().copied().filter(|q| self.kin.iter().any(|k| k.0 == *q)).collect();
-            let with = if kin.is_empty() {
-                self.whom(p).to_string()
-            } else {
-                format!("{} and {}", self.whom(p), self.names(&kin))
-            };
+            let with: Vec<String> =
+                std::iter::once(self.whom(p)).chain(kin.iter().map(|&q| self.names(&[q]))).collect();
+            let with = listed(&with);
             let head = upper(format!("{} {reach} {with}{place}", count(most, "of the undead", "of the undead")));
             let mut b = Beat::new(first.t, "fight", head);
             b.until = last.t;

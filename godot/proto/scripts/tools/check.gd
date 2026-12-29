@@ -502,6 +502,16 @@ func _unfolds(d: Director) -> void:
 	hold("and stays with them", d._then.is_null() and d.who == far, d.log[-1])
 	d._look_about()
 	hold("and no hours go by in a moment", main.speed <= Director.QUIET, main.speed)
+	# (but what it found itself it does not sit by for hours when nothing more is heard)
+	d.chosen = false
+	d.people = [person.call(one, "bitten").merged({"ill": {"since": main.seen_tick() - 80, "fever": false, "text": "Bitten six hours ago"}})]
+	for idle: float in [Director.WAKE, Director.ENOUGH + Director.WAKE + 1.0]:
+		quiet.call(one, idle)
+		d._decide(0.1)
+		hold("with one of the bitten it stays a while" if idle == Director.WAKE else "and then goes on", (d._asked_what == "unfolding") == (idle > Director.WAKE), [idle, d._asked_what])
+	d._asked = -1
+	d.lead = one
+	d.chosen = true
 	# somebody to whom nothing happens
 	d.people = [person.call(one)]
 	quiet.call(one, 20.0)

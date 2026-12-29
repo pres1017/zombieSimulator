@@ -1,4 +1,4 @@
-//! Tells the story of someone in a kept run, or says who has a name (`story DIR NAME`): `story DIR ID [TICK] [story|family|company|these|circle|trace|horde|bonds|watch [FROM]|since [FROM]] [ID..]`.
+//! Tells the story of someone in a kept run, or says who has a name (`story DIR NAME`): `story DIR ID [TICK] [story|family|company|these|circle|trace|horde|bonds|watch [FROM]|since [FROM]|unfolding|record [FROM]] [ID..]`.
 
 use sim_core::save::Store;
 use sim_host::story;
@@ -159,6 +159,13 @@ fn main() {
                 }
             }
             println!("{wrong} of {said} arrivals are told of somebody who did not come there");
+        }
+        // what the record has of them from tick FROM on, as it stands there
+        Some("record") => {
+            let from = a.get(4).and_then(|t| t.parse().ok()).unwrap_or(0);
+            for e in v.about(sim_core::history::What::Person, id, from).unwrap() {
+                println!("{} {} {}", e.t, e.kind, e.says);
+            }
         }
         Some("trace") => println!("{:#}", story::trace(v, id, false).unwrap()),
         _ => {

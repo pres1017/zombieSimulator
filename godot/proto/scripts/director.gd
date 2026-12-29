@@ -30,6 +30,7 @@ const TELLS := 35.0
 const HOLDS := 90.0
 ## The same for who is behind walls that hold, with none of the undead inside: that can go on for days.
 const HOLDS_INSIDE := 40.0
+const TELLS_INSIDE := 12.0
 ## What happened so many ticks ago or more is told, but it is not new.
 const OLD := 3
 const CUT := 0.45
@@ -49,6 +50,8 @@ const HOURS := 6
 const ENOUGH := 40.0
 const BESET := 25.0
 const VIGIL := 200.0
+## With one of the bitten whom it found itself, and of whom nothing more is heard, s.
+const WAKE := 80.0
 ## After so long without anything it says what they are doing there, s.
 const EXPLAINS := 16.0
 ## Bitten so lately, ticks, or with the fever: that is seen minute by minute.
@@ -135,6 +138,8 @@ var _told_to := -1
 ## As of when it last heard how they all are.
 var heard_to := -1
 var _began := 0
+## The tick of the latest thing that has been read.
+var _newest := -1
 var _known := {}
 var _pending: Array = []
 ## What is still to be read, each with whom it is about, and the one that is being read.
@@ -246,8 +251,9 @@ func _ask(what: String, q: Dictionary) -> void:
 
 
 ## To the people of another story.
-func _keep_to(p: int) -> void:
+func _keep_to(p: int, going := {}) -> void:
 	lead = p
+	_going = going
 	_told[p] = true
 	people = []
 	_known = {}
@@ -261,7 +267,8 @@ func _keep_to(p: int) -> void:
 	_told_to = -1
 	heard_to = -1
 	_began = main.seen_tick()
-	_go(p, "a story", true)
+	_newest = -1
+	_go(p, "a story" if _going.is_empty() else "a story: %s" % _going.kind, true)
 	_hear()
 
 
@@ -309,15 +316,24 @@ func take(number: int, json: String) -> bool:
 func _choose_going(all: Array) -> void:
 	var best := {}
 	var most := -INF
+	# (to begin with it is as likely somebody who has come through as somebody in danger: the most pressing of each)
+	var tones := {}
+	for x: Dictionary in all:
+		tones[x.tone] = true
+	var begin: Variant = tones.keys().pick_random() if _tones.is_empty() and not tones.is_empty() else null
 	for k in all.size():
 		var x: Dictionary = all[k]
 		if _told.has(int(x.id)) or not main._where(0, int(x.id)).is_finite():
 			continue
 		var much := float(x.much) - 2.0 * k
+		if x.tone == begin:
+			much += 100.0
 		if x.kind in _kinds:
 			much -= 40.0
 		if not _tones.is_empty() and x.tone == _tones[-1]:
 			much -= 25.0
+		# (and in the long run as often one that has come through, or of whom one does not know yet, as one in danger)
+		much -= 15.0 * _tones.count(x.tone)
 		if much > most:
 			best = x
 			most = much
@@ -325,9 +341,8 @@ func _choose_going(all: Array) -> void:
 		_ask("discover", {"do": "discover", "tick": main.seen_tick()})
 		return
 	_kinds = (_kinds + [best.kind]).slice(-3)
-	_tones = (_tones + [best.tone]).slice(-3)
-	_keep_to(int(best.id))
-	_going = best
+	_tones = (_tones + [best.tone]).slice(-9)
+	_keep_to(int(best.id), best)
 
 
 ## A story that has not been told yet; those in the thick of it before those who have an ordinary day.
@@ -355,7 +370,7 @@ func _heard(a: Dictionary) -> void:
 			continue
 		_known[b.key] = true
 		# (what was before it began is known to whoever reads the sheet; here it is not news)
-		if first and b.tick < _began:
+		if b.tick < _began and (first or b.kind not in ["death", "loss", "bitten"]):
 			continue
 		if b.kind == "learns":
 			continue # (what somebody has come to understand is in their story, and nothing to look at)
@@ -386,6 +401,8 @@ func _introduce(a: Dictionary) -> void:
 		line.why = p.ill.text
 	if not _going.is_empty():
 		line.why = _going.text + (". " + _going.more if _going.more != "" else "")
+		if p.has("ill") and _going.kind != "ill":
+			line.why = "%s. %s" % [_going.text, p.ill.text]
 	_lines.append(line)
 	_begins = false
 
@@ -428,7 +445,8 @@ func _look_about() -> void:
 	# (somebody behind a door with one of them on the other side can be so for days)
 	var holds := _holds()
 	# (those outside a house come and go, and it is the same danger)
-	_same = _same + 0.3 if near.y < NEAR else maxf(_same - (3.0 if holds == HOLDS else 0.5), 0.0)
+	var inside := holds != HOLDS
+	_same = _same + 0.3 if near.y < NEAR else maxf(_same - (0.1 if inside else 3.0), 0.0)
 	var danger := near.y < NEAR and _same < holds
 	_calm = 0.0 if danger else _calm + 0.3
 	if near.y < NEAR * 2.0 and _same < holds:
@@ -440,7 +458,7 @@ func _look_about() -> void:
 	if own_pace:
 		return
 	var to := main.speed
-	if _hold > 0.0 or danger and _same < TELLS:
+	if _hold > 0.0 or danger and _same < (TELLS_INSIDE if inside else TELLS):
 		to = TENSE
 	elif danger:
 		to = PLAIN
@@ -553,6 +571,8 @@ func _decide(delta: float) -> void:
 	var stays := _fought < PARTS and _same < HOLDS
 	# (nor before all of a turn has been told: who went, and who stayed)
 	stays = stays or _lines.any(func(l: Dictionary) -> bool: return l.weight >= TURN and _fits(l) and l.has("beat"))
+	# (but a fight of which nothing comes, hour after hour, is no reason to stay with what it found itself)
+	stays = stays and (chosen or _idle < ENOUGH + BESET)
 	if _over:
 		if _next_line() < 0 and _reads <= 0.0:
 			_find()
@@ -633,7 +653,7 @@ func _decide(delta: float) -> void:
 	# any of the others
 	var close := func(p: Dictionary) -> bool: return main.sim.stage_near(int(p.id), NEAR).x > 0.0
 	var sick := r.has("ill")
-	var enough := ENOUGH + (VIGIL if sick or not ill.is_empty() else BESET if people.any(close) else 0.0)
+	var enough := ENOUGH + (WAKE if sick or not ill.is_empty() else BESET if people.any(close) else 0.0)
 	if not chosen and _idle > enough * _slower():
 		_find()
 		return
@@ -730,6 +750,8 @@ func _with_tie(p: Dictionary) -> String:
 		return "%s, who %s with %s" % [p.name, "is" if p.how in ["well", "bitten"] and _lives(l) else "was", l.first]
 	if tie == "":
 		return p.name
+	if tie == "same home":
+		return "%s, who %s with %s" % [p.name, "lives" if p.how in ["well", "bitten"] and _lives(l) else "lived", l.first]
 	var of: String = l.first
 	return "%s, %s%s %s" % [p.name, of, "'" if of.ends_with("s") else "'s", tie]
 
@@ -824,8 +846,15 @@ func _read(delta: float) -> void:
 	var k := _next_line() if _reads <= -0.6 and _then.is_null() else -1
 	if k >= 0:
 		var l: Dictionary = _lines.pop_at(k)
+		if l.has("beat"):
+			# (a small thing that has been overtaken by what came after it is left to the sheet; what counts is told all
+			# the same, and says when it was)
+			var late: bool = int(l.beat.tick) < _newest
+			if late and l.weight < 8:
+				return
+			_newest = maxi(_newest, int(l.beat.tick))
 		# (what is not of this moment has its hour, and says that it was before)
-		if l.has("beat") and main.seen_tick() - int(l.beat.tick) >= OLD:
+		if l.has("beat") and (main.seen_tick() - int(l.beat.tick) >= OLD or int(l.beat.tick) < _newest):
 			l.why = "Earlier, at %s%s" % [l.beat.hour, ". " + l.why if l.why != "" else ""]
 		_line = l
 		_reads = clampf(2.5 + (l.head + l.why + l.know).length() * 0.05, 4.0, 9.0)

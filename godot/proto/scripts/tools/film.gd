@@ -128,6 +128,14 @@ const FILMS := {
 	"84-she-goes-with-five": {county = "small", of = ["severe", 46], more = ["run.origin=closed_doors"], at = 772, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 8088, portrait = true},
 	# (six of the undead are right there, and he stands still for five minutes, and then runs)
 	"85-frozen-in-the-street": {county = "small", of = ["severe", 1], more = ["run.origin=closed_doors"], at = 173, look = "t0", ppm = 12.0, pace = 3, lasts = 55, paces = [[10.0, 2], [40.0, 3]], follow = 0, who = 7045, light = "undead+special+living", portrait = true},
+	# (the camera by itself, as of the last assignment of Phase 4. `found`: with somebody it has found, not whom the
+	# player chose. A girl was bitten seven hours ago, and her sister does not know; a father has been bitten among his
+	# children; one of the undead walks by a store in which a man waits, and nothing comes of it; and a woman is bitten,
+	# runs, and is taken in by a stranger)
+	"86-the-bitten-sister": {county = "small", of = ["severe", 1], at = 385, look = "t0", ppm = 14.0, pace = 4, lasts = 130, watch = 3482, found = true, portrait = true},
+	"87-a-father-is-bitten": {of = ["severe", 19], at = 486, look = "t0", ppm = 14.0, pace = 4, lasts = 185, watch = 6600, found = true, portrait = true},
+	"88-nothing-comes-of-it": {of = ["severe", 19], at = 490, look = "t0", ppm = 14.0, pace = 4, lasts = 85, watch = 1581, found = true, portrait = true},
+	"89-taken-in": {county = "small", of = ["severe", 52], more = ["run.origin=closed_doors"], at = 330, look = "t0", ppm = 14.0, pace = 4, lasts = 90, watch = 5331, found = true, portrait = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -314,7 +322,7 @@ func _film(name_: String, f: Dictionary) -> void:
 	elif f.get("looks", false) or f.has("light"):
 		_due = maxf(1.0 - _rate, 0.0) # (they set out at once)
 	if f.has("watch"):
-		(main as TownMain).watch_from(int(Main.arg("watch", str(f.watch))), Main.arg("found") == "1") # (found: as one that it found itself)
+		(main as TownMain).watch_from(int(Main.arg("watch", str(f.watch))), Main.arg("found", "1" if f.get("found", false) else "0") == "1") # (found: as one that it found itself)
 		_due = maxf(1.0 - _rate, 0.0) # (as in the app, where the first step is made at once)
 		_play()
 	# (--every=10: a tenth of the frames, for a first look; what is between is not drawn)

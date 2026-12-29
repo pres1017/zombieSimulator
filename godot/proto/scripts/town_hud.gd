@@ -378,9 +378,7 @@ func panels() -> Array[Control]:
 ## What the eye opens; with somebody on the sheet, the camera can also stay with them.
 func show_unfolding() -> void:
 	var c := card as TownCard
-	var whose := -1
-	if c.visible:
-		whose = c.id if c.kind == 0 else int(c.story.get("id", -1)) if c.kind == 1 else -1
+	var whose := c.id if c.kind == 0 else int(c.story.get("id", -1)) if c.kind == 1 else -1
 	var name_: String = c.story.get("title", "them") if whose >= 0 else ""
 	var tick := c._tick
 	show_panel(unfolding)
