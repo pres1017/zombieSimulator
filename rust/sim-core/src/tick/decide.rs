@@ -1769,7 +1769,7 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
     let bolt_near = r.cfg.get("humans.cornered_bolt_near").and_then(serde_json::Value::as_i64).unwrap_or(i64::MAX);
     let bolt = stuck && c.pressure == 0 && (c.near <= 4 || (cornered && c.near <= bolt_near));
     // (nobody stands rooted to the street for long: the next thought of whoever did is to get away)
-    let rooted = !c.inside && c.close > 0 && since_held(s, i, tick) <= 3;
+    let rooted = !c.inside && c.close > 0 && since_held(s, i, tick) <= 1;
     let (stuck, bolt) = (stuck || rooted, bolt || rooted);
     let winning = h.recent_kills.data[i] > 2.0 && h.ammo.data[i] > 20;
     let bravado =
@@ -3644,7 +3644,9 @@ fn next_time(r: &mut Run, g: &mut Generator, c: &Ctx, i: usize, a: i8) -> Result
         r.cfg.i("humans.decide_interval_calm_ticks")?
     };
     let j = g.integers(0, 3)?;
-    r.snap.sim.H.next_decide.data[i] = (r.snap.sim.tick + nxt + j) as i32;
+    // (fear roots nobody to the street for more than five minutes)
+    let wait = if since_held(&r.snap.sim, i, r.snap.sim.tick) == 0 { 1 } else { nxt + j };
+    r.snap.sim.H.next_decide.data[i] = (r.snap.sim.tick + wait) as i32;
     Ok(())
 }
 

@@ -107,7 +107,16 @@ fn no_crowd_walks_as_one_and_fear_holds_people() {
                 assert!(k == 0 || g.iter().any(grown), "nobody to decide for {g:?} at {t}");
             }
         }
-        for e in &events(&reps, "decide") {
+        let decided = events(&reps, "decide");
+        let thought = |p: usize| decided.iter().any(|e| e["a"].as_u64() == Some(p as u64));
+        for (&p, _) in last.iter().filter(|x| *x.1 == t - 1) {
+            let there = was.H.alive.data[p] && was.H.mode.data[p] == M_WALK && was.actions.tow.data[p] < 0;
+            assert!(
+                !there || !was.H.mobile.data[p] || thought(p),
+                "{p} stands there for more than five minutes at {t}"
+            );
+        }
+        for e in &decided {
             let p = e["a"].as_u64().unwrap() as usize;
             if !e["froze"].is_boolean() {
                 last.remove(&p); // (they have thought of something else)
