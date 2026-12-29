@@ -852,7 +852,9 @@ impl<'a> Teller<'a> {
             }
             let me = path.iter().rfind(|s| s.from < t);
             let mine = path.iter().find(|s| s.from == t).is_some_and(|s| s.routine);
-            if apart && far && !path.iter().rfind(|s| s.from < t).is_some_and(|s| s.routine) {
+            // (and as long as they are apart it is told after an hour)
+            let lasts = l.iter().any(|x| x.1 >= LONG || x.2 && x.1 >= HOUR);
+            if apart && lasts && !path.iter().rfind(|s| s.from < t).is_some_and(|s| s.routine) {
                 // (left behind: that has a line of its own)
                 let of: Vec<i64> = std::iter::once(p).chain(who.iter().copied()).collect();
                 let mut behind = None;

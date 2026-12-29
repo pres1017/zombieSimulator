@@ -2432,7 +2432,9 @@ impl Live {
                 let at = f.at[k];
                 // on the way, in something or too far off to be drawn
                 let crowd = if kind == Kind::Person { &self.people } else { &self.undead };
-                if let Some(m) = crowd.get(k as u32).filter(|m| at >= -1 && m.moving) {
+                // (or about to set out, still where they come from)
+                let goes = |m: &&Mover| m.moving || m.trip.as_ref().is_some_and(|t| !t.stroll);
+                if let Some(m) = crowd.get(k as u32).filter(|m| at >= -1 && goes(m)) {
                     return Some((m.at, if m.trip.as_ref().is_some_and(|t| t.hidden) { -2 } else { -1 }));
                 }
                 if at <= -2 {

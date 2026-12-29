@@ -879,77 +879,109 @@ fn one_moment_has_one_order(v: &View, log: &HashMap<u64, Value>) {
     assert!(all >= 8 && whole >= 1, "{all} such moments, {whole} of four things or more");
 }
 
-/// One such moment, word for word: four of the undead reach the Hendricksons at home, and the eldest gets both of his
-/// brothers loose before he dies of it. What the record has, the page of the family, what is read under the picture and the
-/// stories of all three tell the same, in the same order, and none of it is left out.
+/// Moments word for word: somebody gets the undead off others of their home, and dies of it before the tick is over.
+/// What the record has, the page of the family, what is read under the picture and their own story tell the same, in
+/// the same order, and none of it is left out.
 #[test]
-fn the_hendricksons_at_a_quarter_to_five() {
-    const T: i64 = 249;
-    let (bruce, joshua, john) = (612, 613, 614);
-    let d = Dir::new("hendricksons");
-    let sets = vec!["run.seed=2".into(), "run.origin=closed_doors".into()];
+fn who_saves_somebody_and_dies_of_it_word_for_word() {
+    let d = Dir::new("saves-and-dies");
+    let sets = vec!["run.seed=6".into(), "run.origin=closed_doors".into()];
     let sets = sim_host::severity::with("severe", "small", sets).unwrap();
     let sets: Vec<&str> = sets.iter().map(String::as_str).collect();
-    let mut h = begin_with(&d, "run", "configs/small.yaml", &sets);
-    to(&mut h, T + 1);
-    let n = h.save(None);
-    wait(&h, |h| h.saves().iter().any(|s| s.0 == n && s.1.is_ok()));
-    // what is told live of that tick, before anything is read back from a file ("<612|Bruce>" is a name to press)
+    let run = |name: &str, ends: &[i64], each: &mut dyn FnMut(&mut Host, i64)| {
+        let mut h = begin_with(&d, name, "configs/small.yaml", &sets);
+        for &t in ends {
+            to(&mut h, t);
+            each(&mut h, t);
+        }
+        let n = h.save(None);
+        wait(&h, |h| h.saves().iter().any(|s| s.0 == n && s.1.is_ok()));
+        h.stop(false);
+        wait(&h, Host::ended);
+    };
+    // the moments: (tick, who, what happened to those of the home)
+    run("run", &[END], &mut |_, _| {});
+    let store = Store::open_read_only(&d.0.join("run")).unwrap();
+    let ck = store.list().unwrap().into_iter().filter_map(|c| c.1.ok()).max_by_key(|c| c.tick).unwrap();
+    let past = store.history(&ck).unwrap();
+    let v = past.now();
+    let f = v.facts();
+    let first = |p: i64| f.person(p).split(' ').next().unwrap().to_string();
+    let deeds = v.since(0, |k| ["pulled_off", "bitten", "death"].contains(&k)).unwrap();
+    let who = |e: &Event, k: &str| e.says[k].as_i64().unwrap_or(-1);
+    let home = |p: i64| f.hh[p as usize];
+    let mut all: Vec<(i64, i64, Vec<String>)> = vec![];
+    for (i, e) in
+        deeds.iter().enumerate().filter(|(_, e)| e.kind == "pulled_off" && home(who(e, "a")) == home(who(e, "b")))
+    {
+        let a = who(e, "a");
+        let dies = deeds[i..].iter().take_while(|x| x.t == e.t).any(|x| x.kind == "death" && who(x, "a") == a);
+        // (nobody says "what had been" of a brute, and of one name there may be two in a home)
+        let mut names: Vec<String> = f.members[home(a) as usize].iter().map(|&m| first(m)).collect();
+        names.sort_unstable();
+        let one = names.windows(2).all(|w| w[0] != w[1]);
+        if !dies || !one || all.iter().any(|x| (x.0, x.1) == (e.t, a)) {
+            continue;
+        }
+        let of = deeds.iter().filter(|x| x.t == e.t && home(who(x, "a")) == home(a));
+        let mut told: Vec<String> = vec![]; // (by hand, with a bat or with a shot, so "|" is for some word)
+        for x in of {
+            let (p, q) = (who(x, "a"), who(x, "b"));
+            let said = match x.kind.as_str() {
+                "pulled_off" if home(q) == home(a) => {
+                    format!("{} | one of the undead off {}", first(p), first(q))
+                }
+                "death" => format!("{} dies", first(p)),
+                "bitten" => format!("{} is bitten", first(p)),
+                _ => continue,
+            };
+            if !told.contains(&said) {
+                told.push(said);
+            }
+        }
+        all.push((e.t, a, told));
+    }
+    all.sort();
+    all.dedup_by_key(|x| x.0);
+    all.truncate(6);
+    println!("{all:#?}");
+    assert!(all.len() >= 3 && all.iter().any(|x| x.2.len() > 2), "{all:?}");
+
+    // what is told live of each, before anything is read back from a file ("<612|Bruce>" is a name to press)
     let plain = |v: &Value| -> String {
         let mut parts = v.as_str().unwrap().split('<');
         let first = parts.next().unwrap().to_string();
         first + &parts.map(|x| x.split_once('|').unwrap().1.replacen('>', "", 1)).collect::<String>()
     };
-    let beats = |said: &Value| -> Vec<String> {
-        let of = said["beats"].as_array().unwrap().iter().filter(|b| b["tick"] == T);
-        of.map(|b| plain(&b["head"])).collect()
+    let heads = |said: &Value, list: &str, t: i64| -> Vec<String> {
+        said[list].as_array().unwrap().iter().filter(|b| b["tick"] == t).map(|b| plain(&b["head"])).collect()
     };
-    let watched = beats(&ask(&mut h, json!({"do": "watch", "id": bruce, "from": T})));
-    let stories = [bruce, joshua, john].map(|p| beats(&ask(&mut h, json!({"do": "story", "id": p}))));
-    let page = ask(&mut h, json!({"do": "lines", "of": "family", "id": bruce}));
-    let page = page["rows"].as_array().unwrap().iter().filter(|r| r["tick"] == T);
-    let page: Vec<String> = page.map(|r| plain(&r["head"])).collect();
-    h.stop(false);
-    wait(&h, Host::ended);
-    let store = Store::open_read_only(&d.0.join("run")).unwrap();
-    let ck = store.list().unwrap().into_iter().filter_map(|c| c.1.ok()).max_by_key(|c| c.tick).unwrap();
-    let past = store.history(&ck).unwrap();
-    let all = past.at(T + 1).about_any(&[bruce, joshua, john].map(|p| (What::Person, p)), T).unwrap();
-    let record: Vec<(&str, Option<i64>, Option<i64>)> = all
-        .iter()
-        .filter(|e| ["pulled_off", "bitten", "death"].contains(&e.kind.as_str()))
-        .map(|e| (e.kind.as_str(), e.says["a"].as_i64(), e.says["b"].as_i64()))
-        .collect();
-    let (a, b, c) = (Some(bruce), Some(joshua), Some(john));
-    assert_eq!(record, [("pulled_off", a, c), ("bitten", b, None), ("pulled_off", a, b), ("death", a, None)]);
-    let told = [
-        "Bruce pulls one of the undead off John",
-        "Joshua is bitten by what had been Denise Gonzalez",
-        "Bruce pulls one of the undead off Joshua",
-        "Bruce dies at a house in Kemper",
-    ];
-    assert_eq!(page, told);
-    let others = |h: &String| ![" reach ", " knows now ", " learns ", " hides"].iter().any(|w| h.contains(w));
-    assert_eq!(watched.into_iter().filter(others).collect::<Vec<_>>(), told);
-    let own = stories.map(|s| s.into_iter().filter(others).collect::<Vec<_>>());
-    assert_eq!(
-        own[0],
-        [
-            "He pulls one of the undead off John",
-            "He pulls one of the undead off Joshua",
-            "He dies at a house in Kemper"
-        ]
-    );
-    assert_eq!(
-        own[1],
-        [
-            "He is scratched on the torso by what had been Denise Gonzalez",
-            "He is bitten by what had been Denise Gonzalez",
-            "Bruce pulls one of the undead off him",
-            "Bruce, his brother, dies at a house in Kemper"
-        ]
-    );
-    assert_eq!(own[2], ["Bruce pulls one of the undead off him", "Bruce, his brother, dies at a house in Kemper"]);
+    let is = |head: &str, told: &str| {
+        told.split_once('|').map_or(head.starts_with(told), |(a, b)| head.starts_with(a) && head.contains(b))
+    };
+    let ends: Vec<i64> = all.iter().map(|x| x.0 + 1).collect();
+    run("live", &ends, &mut |h, end| {
+        let (t, p, told) = all.iter().find(|x| x.0 + 1 == end).unwrap();
+        // each of them once, and in that order
+        let check = |what: &str, heads: Vec<String>, told: &[String]| {
+            let at: Vec<Vec<usize>> =
+                told.iter().map(|x| (0..heads.len()).filter(|&i| is(&heads[i], x)).collect()).collect();
+            assert!(
+                at.iter().all(|x| x.len() == 1) && at.is_sorted(),
+                "{what} at {t}: {told:?}, and it says {heads:?}"
+            );
+        };
+        let page = ask(h, json!({"do": "lines", "of": "family", "id": p}));
+        check("the page", heads(&page, "rows", *t), told);
+        let watched = ask(h, json!({"do": "watch", "id": p, "from": t}));
+        check("under the picture", heads(&watched, "beats", *t), told);
+        // (their own story says "he", and leaves out what they had no part in)
+        let own = heads(&ask(h, json!({"do": "story", "id": p})), "beats", *t);
+        let name = format!("{} ", first(*p));
+        let mine: Vec<String> = told.iter().filter_map(|x| x.strip_prefix(&name)).map(|x| format!(" {x}")).collect();
+        let own: Vec<String> = own.iter().filter_map(|x| x.find(' ').map(|i| x[i..].to_string())).collect();
+        check("their story", own, &mine);
+    });
 }
 
 /// Whoever got one of the undead off somebody: each time is in the story of both, once, by name if they are of one

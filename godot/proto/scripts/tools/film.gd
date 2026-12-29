@@ -119,14 +119,14 @@ const FILMS := {
 	# (three days of an outbreak in the closing report, and then the county played back at its own pace, Phase 4C)
 	"82-the-county-played-back": {county = "small", of = INDOORS, at = 864, look = "t0", ppm = 9.0, pace = 2, lasts = 30, portrait = true,
 			acts = [[2.0, "report"], [6.0, "playback"]]},
-	# (the last repairs of Phase 4, engine 14: the runs of Phase 4D's films went another way with it. She has taken
-	# a family in and leads them to the high school; 17 of the undead come, and she goes on without them. The parents
-	# stay with their two small children)
-	"83-who-led-them-goes-on": {county = "small", of = ["severe", 44], more = ["run.origin=closed_doors"], at = 394, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 7621, portrait = true},
-	# (at home, in the afternoon: he gets the undead off both his brothers, and dies there himself)
-	"84-a-rescue": {county = "small", of = ["severe", 2], more = ["run.origin=closed_doors"], at = 248, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 612, portrait = true},
-	# (three brothers and their sister turn back at night. She goes on without the one who is slow, and is dead first)
-	"85-the-slow-one": {county = "small", of = ["severe", 44], more = ["run.origin=closed_doors"], at = 319, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 9320, portrait = true},
+	# (engine 15; 83 and 85 with the undead, special ones and the living lit. Fifty-two people are in Prairie Market
+	# as one of the undead gets in, too many to walk behind one of them: they break up into 14 groups. Eleven run for
+	# it, each its own way, and three stay inside in fear)
+	"83-a-crowd-breaks-up": {county = "small", of = ["severe", 22], more = ["run.origin=closed_doors"], at = 751, spot = Vector2(10709, 12320), look = "t0", ppm = 4.0, pace = 4, lasts = 50, paces = [[5.0, 2], [35.0, 3]], light = "undead+special+living", portrait = true},
+	# (thirty-five people in Crossroads Market part, and she leaves with five of them)
+	"84-she-goes-with-five": {county = "small", of = ["severe", 46], more = ["run.origin=closed_doors"], at = 772, look = "t0", ppm = 14.0, pace = 4, lasts = 60, watch = 8088, portrait = true},
+	# (six of the undead are right there, and he stands still for five minutes, and then runs)
+	"85-frozen-in-the-street": {county = "small", of = ["severe", 1], more = ["run.origin=closed_doors"], at = 173, look = "t0", ppm = 12.0, pace = 3, lasts = 55, paces = [[10.0, 2], [40.0, 3]], follow = 0, who = 7045, light = "undead+special+living", portrait = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -224,6 +224,8 @@ func _say() -> void:
 
 func _film(name_: String, f: Dictionary) -> void:
 	var portrait: bool = f.get("portrait", false)
+	if f.has("light"):
+		Town.made_out = Array(f.light.split("+"))
 	get_window().size = Vector2i(1080, 1920) if portrait else Vector2i(1920, 1080)
 	get_window().content_scale_factor = 2.625 if portrait else 1.6
 	if f.get("looks", false):
@@ -308,7 +310,7 @@ func _film(name_: String, f: Dictionary) -> void:
 		_play()
 	if f.has("among"):
 		_due = maxf(1.0 - 3.0 * _rate, 0.0)
-	elif f.get("looks", false):
+	elif f.get("looks", false) or f.has("light"):
 		_due = maxf(1.0 - _rate, 0.0) # (they set out at once)
 	if f.has("watch"):
 		(main as TownMain).watch_from(int(Main.arg("watch", str(f.watch))))

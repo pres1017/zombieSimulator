@@ -1,6 +1,6 @@
 # The last repairs of Phase 4
 
-28 December 2026. [The retrospective](phase-4-retrospective.md) of Phase 4 left a short list, and Preston played all of Navarro on the same evening and made another. **Parents now find their children on a school day, every house has a way to the road, and one can see at a glance who is alive and who is not.** The engine goes from version 13 to 14; runs that were kept go on, but the same seed gives another outbreak.
+28 December 2026. [The retrospective](phase-4-retrospective.md) of Phase 4 left a short list, and Preston played all of Navarro on the same evening and made another. **Parents now find their children on a school day, every house has a way to the road, and one can see at a glance who is alive and who is not.** On 29 December he asked for two more: **a crowd breaks up into survivor groups once it leaves its shelter, and whoever is too frightened to run stands still.** The engine goes from version 13 to 15; runs that were kept go on, but the same seed gives another outbreak.
 
 ## Parents and children
 
@@ -18,7 +18,27 @@ An outbreak that became known on a school day left up to 557 children apart from
 
 Four more outbreaks, played only with the new engine, have 0 to 4. (The 27 is from a build shortly before the last one, the others from the last.) The rules are in `rust/sim-core/src/tick/apart.rs`.
 
-**Severity** was measured again over 98 severe outbreaks. Little Tallis, behind closed doors, 50 seeds: 2,559 dead on average before, 2,383 now (95% of the difference between −521 and +140). East Navarro, emergency room, 48 seeds: 1,172 and 1,224 (−100 to +207). Neither is more than chance, and nothing was tuned.
+**Severity** was measured again over 98 severe outbreaks (with engine 14; [below](#survivor-groups-and-people-who-freeze) with 15). Little Tallis, behind closed doors, 50 seeds: 2,559 dead on average before, 2,383 now (95% of the difference between −521 and +140). East Navarro, emergency room, 48 seeds: 1,172 and 1,224 (−100 to +207). Neither is more than chance, and nothing was tuned.
+
+## Survivor groups, and people who freeze
+
+People who hide together at a school or a market become one group, of up to 245 people. All of them walked behind one leader when that one left, even to look for food.
+
+- **At most twelve walk together.** Only a family that is larger, a raid, and up to fifteen people led out of danger may be more.
+- **Who stays together:** first a household, then relatives elsewhere and the people closest to them. Children without a grown-up of their own stay with the leader. Those who have nobody go together, up to six of them.
+- **On an errand** the leader takes only their own along, and the others wait inside. **Whoever leaves for good** goes with their own, and the others choose somebody else to lead them. **With the undead at the door** every group decides for itself: some run, each its own way, and others hide or stay in fear.
+- **Whoever freezes in the street stands there for five minutes**, and then tries to get away. They used to walk on. Somebody of their own who keeps going takes them by the hand, and a small child goes with whoever leads it. Nobody freezes twice in a row.
+- Whoever follows a leader who stands frozen may run without them, and takes the small children of the home along.
+- Both are in people's stories: "The group breaks up, and she goes on with five others. They had been 35, too many to stay together."
+
+In one severe outbreak of five days 1,083 people stood frozen in the street, and 376 more were taken along by their own. A severe outbreak in Little Tallis has about 18 such partings. The rules are in `rust/sim-core/src/tick/parting.rs` and `decide.rs`.
+
+| 98 severe outbreaks, dead on average | Engine 14 | Engine 15 | 95% of the difference |
+|---|---|---|---|
+| Little Tallis, behind closed doors, 50 seeds | 2,383 | 2,330 | −331 to +224 |
+| East Navarro, emergency room, 48 seeds | 1,224 | 1,188 | −197 to +125 |
+
+Neither is more than chance, and nothing was tuned. That holds because nobody freezes twice in a row: in a trial where people could, about a quarter more of them died in Little Tallis.
 
 ## What is told
 
@@ -26,6 +46,7 @@ Four more outbreaks, played only with the new engine, have 0 to 4. (The 27 is fr
 - "Dead" at the top counts those who lie still. Whoever got up again is one of the undead.
 - "Since you last looked" counted people twice who had left the county bitten and turned outside.
 - The four faults in the retrospective's list of stories are corrected.
+- A family torn apart on the road is told of after an hour. It took three.
 
 ## Watching
 
@@ -63,21 +84,19 @@ To lay all of this out takes the land of Navarro 1.7 s here, 1.1 before. It is d
 | Fights indoors are hard to read (films 63, 81), and markers are lost when one zooms in (film 15) | Highlights keep the undead and the living apart at every distance but that of the whole county. Without them it is as it was |
 | A wound without a stroke | As it was, and by intent: where the two do not reach each other in the five minutes, the wound is shown and no stroke in the air |
 
-One more came up on the way: one of the undead who joined a fight from another side than expected cut through the corner of a house.
+Two more came up on the way. A camera that stayed with somebody about to set out from a building could jump to where they would end up, 150 m off, and back. And one of the undead who joined a fight from another side than expected cut through the corner of a house.
 
-## Three families in this engine
+## Three moments in this engine
 
-The films of [4D](phase-4d.md) show outbreaks of engine 13, and with parents who find their children these go another way. New ones, a minute each, unedited:
+About a minute each, unedited, from severe outbreaks in Little Tallis behind closed doors. In 83 and 85 everybody is highlighted.
 
 | Film | Where | What happens |
 |---|---|---|
-| **83** | Little Tallis, seed 44, `closed_doors`, from tick 394, following Genevieve Neill (7621) | Day 2, 04:25: she takes the Days in, parents with two small children. 04:50: she leads them to the high school. **05:00**: 17 of the undead come, and she goes on without them. The four stay together |
-| **84** | Seed 2, from tick 248, following Bruce Hendrickson (612) | Day 1, **16:45**: four of the undead reach the family at home. He gets one off John and one off Joshua, and dies there. All five are dead by 18:15 |
-| **85** | Seed 44, from tick 319, following Isabella Beecher (9320) | Day 1, 22:40: she and her three brothers turn back at night. **22:45**: she goes on without Mike, who is too slow. She is dead at 23:15, he hears it at midnight and dies at 02:20 |
+| **83** | Seed 22, from tick 751, from above | Day 3, 10:35: somebody who was bitten the night before dies in Prairie Market, where 52 people hide as one group, and gets back up. **10:40**: they break up into 14 groups. Eleven run, each its own way, and three stay inside in fear |
+| **84** | Seed 46, from tick 772, following Jane Parker (8088) | Day 3, **12:30**: one of the undead reaches Crossroads Market. The 35 people there part, and she leaves for the high school with five of them. Two other groups leave as well, and five stay |
+| **85** | Seed 1, from tick 173, following Israel Gonzalez (7045) | Day 1, 10:25: he walks into the undead. **10:30**: six of them are right there, and he stands still for five minutes. 10:35: he runs, and gets away |
 
 ## Not done here
 
 - **Police who answer calls** when an outbreak begins: Preston wants them, in [Phase 6](product-roadmap.md#phase-6--customization-and-replayability).
-- **Up to 245 people go as one**, behind one leader. I would let them part into families once they are out of a shelter. That is Preston's to decide.
-- **Whether who freezes in the street stands still.** The same.
 - An app that installs over the one before, whichever branch it comes from, needs a signing key that only Preston can add.

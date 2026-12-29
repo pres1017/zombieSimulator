@@ -55,7 +55,7 @@ Nearly all that was found in four parts, by reading, by Astra or by Preston, is 
 
 7. **Turned away, a family walks on** although their car stands at the door.
 8. **Husband and wife are a tie of the household, not of the heart.** Only couples who find each other during an outbreak are partners to the engine, so somebody married could fall in love with another. It is rare: 5 new couples in 24 outbreaks.
-9. **Fear does not stop anybody in the street.** Somebody who freezes there walks on to the nearest house or behind whoever leads them. The words say so now. Whether they should stand still, and what that costs, is a question for Preston.
+9. **Fear did not stop anybody in the street.** Somebody who froze there walked on to the nearest house or behind whoever led them. Since engine 15 [they stand still](phase-4-repairs.md#survivor-groups-and-people-who-freeze).
 10. **A neighbor killed right outside a door** is not noticed inside.
 11. **Two fights over one zombie** in one step, with no way between them, show it in only the first.
 12. The list from [Phase 3](phase-3-retrospective.md#still-wrong-in-the-order-i-would-take-it), 6 to 10: outlines, rooms, doorways.
