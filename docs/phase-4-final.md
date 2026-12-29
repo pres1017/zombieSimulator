@@ -51,7 +51,7 @@ In the report Watch began at 12:50, after Andres was dead, and told his death be
 
 ### Luke and Joshua (East Navarro 19)
 
-One of the undead stood near the store in which Joshua (1580) waited. Before, the camera went there and said nothing more for as long as one watched. Now it says why: "Joshua has been at a store in Kerens for 10 hours. Waiting it out. Luke and Meghan are somewhere else." A few seconds later it goes on to others who are in the midst of something, such as Jennifer, in whose house one of the undead is. If the player has chosen Luke, it returns to Luke instead.
+One of the undead stood near the store in which Joshua (1580) waited. Before, the camera went there and said nothing more for as long as one watched. Now it says why: "Joshua has been at a store in Kerens for 10 hours. Waiting it out. Luke and Meghan are somewhere else." Half a minute later it goes on to others who are in the midst of something, such as Eloisa, who is out to find three of her own. If the player has chosen Luke, it returns to Luke instead.
 
 ## How the camera decides
 
@@ -82,6 +82,12 @@ Twelve severe outbreaks that nobody had played before, six in each county, betwe
 | East Navarro 91, day 2, 18:40 | Juanita finds Chad, 4. He dies of a scratch that is an hour and a half old, gets up, and bites one of those with them |
 
 This found three faults, which are corrected: small things were read after what came later, the clock slowed again each time the same undead passed the same house, and with somebody who was bitten the camera sat for five hours in which nothing happened. It now goes on after two minutes.
+
+## Checked
+
+- All suites of `sim-host`, clippy without warnings, the whole app check without a window. No code of `sim-core` has changed.
+- New in the tests: every arrival is of those whose path in the record leads there; what is unfolding is of now and of nothing later; the camera stays with whom the player chose, leaves what it found itself when nothing comes, looks in on the bitten, tells a wound before the death, and lets no hours go by meanwhile; the list keeps its order, fits the screen, and closes the usual ways.
+- Films 86 to 89 come from the `films` workflow. 86, 88 and 89 are of commit `56b5b92`, 87 of `e1f07f0`.
 
 ## What stays as it is
 
