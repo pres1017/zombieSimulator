@@ -109,6 +109,16 @@ func treat(which: int) -> void:
 	_stale = true
 
 
+## The look of Phase 5, or the one before it.
+func era(on: bool) -> void:
+	Town.horror = on
+	TownRig.deep = on
+	if world != null:
+		(world as Town).skin()
+		(world as Town).set_hour((world as Town).hour)
+	_stale = true
+
+
 func make_rig() -> Rig:
 	var r := TownRig.new()
 	(world as Town).rig = r

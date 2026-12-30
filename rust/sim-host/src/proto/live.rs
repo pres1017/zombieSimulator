@@ -48,6 +48,8 @@ const WALK: f32 = 700.0;
 /// Pixels to the meter from which cars at rest are drawn, and how many cars at once at most.
 const PARKED_FROM: f32 = 0.5;
 const MOST_CARS: usize = 2500;
+/// From this many pixels to the meter lamps have a glow of their own about them.
+const HALOS_FROM: f32 = 3.0;
 /// Street lamps drawn at once at most: beyond that they are a glow, and fewer and brighter make the same.
 const MOST_LAMPS: usize = 2000;
 const MOST: usize = 6000;
@@ -236,6 +238,10 @@ pub struct Live {
     heard: usize,
     /// The lamps of the squares that are there.
     pub lamps: HashMap<Key, Vec<Lamp>>,
+    /// The look of Phase 5 (docs/phase-5a.md): streets in sodium light, shops under cold tubes.
+    pub era: bool,
+    /// And the glow about each lamp that is lit: like [`Self::figures`], for `puff.gdshader`.
+    pub halos: Vec<f32>,
     /// And their fences, which people climb over where their way leads across.
     pub fences: HashMap<Key, Vec<Fence>>,
     pub chosen: Option<(Kind, i64)>,
@@ -325,6 +331,8 @@ impl Live {
             inside: Indoors::default(),
             heard: 0,
             lamps: HashMap::new(),
+            era: false,
+            halos: vec![],
             fences: HashMap::new(),
             chosen: None,
             dev: false,
@@ -2218,6 +2226,7 @@ impl Live {
                 if self.land.refined { 0.25 } else { 0.5 },
             ]);
         }
+        self.halos.clear();
         let mut lit = vec![];
         let mut seen: std::collections::HashSet<(i32, i32)> = Default::default();
         for l in self.lamps.values().flatten() {
@@ -2231,6 +2240,14 @@ impl Live {
             if keep == 1.0 || dice((at.0 * 8.0) as u32 ^ ((at.1 * 8.0) as u32).rotate_left(16), 33) < keep {
                 // (refined: each in a pool of its own, with dark between them)
                 let (r, how) = if self.land.refined { (10.0, 0.98) } else { (12.5, 0.80) };
+                if self.era {
+                    self.light(at, 12.5 / keep.sqrt(), [1.0, 0.60, 0.24], 1.05 * e.night);
+                    if e.ppm > HALOS_FROM {
+                        super::scars::put_puff(&mut self.halos, at, 0.0, 8.0, 0.0, e.night, 5.9);
+                        super::scars::put_puff(&mut self.halos, at, 5.85, 7.0, 0.0, e.night, 4.6);
+                    }
+                    continue;
+                }
                 self.light(at, r / keep.sqrt(), [1.0, 0.74, 0.40], how * e.night);
             }
         }
@@ -2253,6 +2270,12 @@ impl Live {
             let (s, c) = lot.angle.sin_cos();
             let v = -lot.d / 2.0 - 2.0;
             let r = lot.w.max(lot.d) * 0.62 + 3.5;
+            if self.era && matches!(self.map.houses[b as usize].kind, 4..=9 | 17 | 18) {
+                // (tubes behind a wide window: cold, and strongest right before it)
+                let at = (lot.x - v * s, lot.y + v * c);
+                self.light(at, r.min(15.0), [0.60, 1.0, 0.80], (0.38 + 0.45 * how) * e.night);
+                continue;
+            }
             self.light((lot.x - v * s, lot.y + v * c), r.min(17.0), [1.0, 0.68, 0.34], (0.30 + 0.4 * how) * e.night);
         }
     }

@@ -351,7 +351,9 @@ impl SimHost {
         things: Array<Gd<MultiMesh>>,
     ) -> PackedInt32Array {
         let Some(s) = &mut self.stage else { return PackedInt32Array::new() };
+        let halos = std::mem::take(&mut s.live.halos);
         let d = &mut s.live.scars_mut().drawn;
+        d.puffs.extend(halos);
         let mut n = [&d.decals, &d.weeds, &d.puffs].map(|v| (v.len() / FLOATS) as i32).to_vec();
         n.push(d.things.iter().map(|v| (v.len() / FLOATS) as i32).sum());
         n.extend([d.left_out as i32, d.waiting as i32]);
@@ -448,6 +450,24 @@ impl SimHost {
         };
         d.set("mesh", &mesh(&m).to_variant());
         d
+    }
+
+    /// The look of Phase 5, or the one before it (`Live::era`).
+    #[func]
+    fn stage_era(&mut self, on: bool) {
+        if let Some(s) = &mut self.stage {
+            s.live.era = on;
+        }
+    }
+
+    /// The middle of a building's front, and which way it looks.
+    #[func]
+    fn stage_front(&self, building: i64) -> Vector4 {
+        let lot = self.stage.as_ref().zip(usize::try_from(building).ok()).and_then(|(s, b)| s.land.lots.get(b));
+        lot.map_or(Vector4::ZERO, |l| {
+            let (s, c) = l.angle.sin_cos();
+            Vector4::new(l.x + s * l.d / 2.0, -(l.y - c * l.d / 2.0), s, c)
+        })
     }
 
     /// Along a building's front, and to its back, m.

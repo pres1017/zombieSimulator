@@ -9,6 +9,19 @@ const PITCH := deg_to_rad(38.0)
 const PITCH_IN := deg_to_rad(53.0)
 const YAW := deg_to_rad(-34.0)
 const NEAREST := 46.0
+## The look of Phase 5: from close by there is depth in the picture, one may go nearer, and the camera sinks
+## towards the street. So far away the eye is, in heights of the screen upright and sideways.
+const NEAREST_DEEP := 96.0
+const AWAY := Vector2(1.15, 1.5)
+const DEEP_FROM := 4.5
+const DEEP_TO := 15.0
+const PITCH_LOW := deg_to_rad(25.0)
+## No ground is looked at that is farther than this, m: the haze has it.
+const FARTHEST := 230.0
+static var deep := true
+## How far the player has tilted it, rad: down to the street, or up over the roofs.
+var tilted := 0.0
+const TILTS := Vector2(-0.38, 0.75)
 ## Not quite so near, as goes with the look that was chosen (docs/phase-3f-close-look.md).
 const HELD_BACK := 0.85
 static var held_back := true
@@ -71,7 +84,32 @@ func leant(z := zoom.x) -> float:
 
 
 func pitch(z := zoom.x) -> float:
-	return lerpf(PI / 2, lerpf(PITCH, PITCH_IN, within), leant(z))
+	if not deep:
+		return lerpf(PI / 2, lerpf(PITCH, PITCH_IN, within), leant(z))
+	var low := lerpf(PITCH, PITCH_LOW, smoothstep(log(DEEP_TO), log(58.0), log(z)))
+	var by := clampf(low + tilted * depth(z), 0.10, 1.25)
+	return lerpf(PI / 2, lerpf(by, maxf(by, PITCH_IN * 0.92), within), leant(z))
+
+
+## How much of depth there is: 0 none, all is as large however far, to 1.
+func depth(z := zoom.x) -> float:
+	return smoothstep(log(DEEP_FROM), log(DEEP_TO), log(z)) if deep else 0.0
+
+
+## One over how far away the eye is, in pixels of the screen; 0 if it is without end.
+func bend(z := zoom.x) -> float:
+	var s := get_viewport_rect().size
+	return depth(z) / (s.y * (AWAY.x if s.y > s.x else AWAY.y))
+
+
+## How far the eye is from the middle of the picture, m (only with depth).
+func eye_away(z := zoom.x) -> float:
+	return 1.0 / maxf(bend(z), 1e-6) / z
+
+
+## Tilted by hand.
+func tilt(by: float) -> void:
+	tilted = clampf(tilted + by, TILTS.x, TILTS.y)
 
 
 ## Counterclockwise from north.
@@ -90,13 +128,30 @@ func away(z := zoom.x) -> Vector2:
 
 ## The ground at so many pixels from the middle of the screen.
 func ground(off: Vector2, z := zoom.x) -> Vector2:
-	return (right(z) * off.x - away(z) * off.y / sin(pitch(z))) / z
+	var p := pitch(z)
+	var g := bend(z)
+	if g <= 0.0:
+		return (right(z) * off.x - away(z) * off.y / sin(p)) / z
+	# (above the horizon there is none: then as far as one looks)
+	var den := maxf(sin(p) + off.y * g * cos(p), maxf(-off.y / z / FARTHEST, 1e-4))
+	return (right(z) * off.x * sin(p) - away(z) * off.y) / den / z
 
 
 ## Where on the screen a place is, `high` m up; from the middle.
 func on_screen(place: Vector2, high := 0.0) -> Vector2:
 	var d := place - position
-	return Vector2(d.dot(right()), -d.dot(away()) * sin(pitch()) - high * cos(pitch())) * zoom.x
+	var p := pitch()
+	var a := d.dot(away())
+	return Vector2(d.dot(right()), -a * sin(p) - high * cos(p)) * zoom.x * nearness(place, high)
+
+
+## How much larger something is drawn at a place than in the middle of the picture.
+func nearness(place: Vector2, high := 0.0) -> float:
+	var g := bend()
+	if g <= 0.0:
+		return 1.0
+	var p := pitch()
+	return 1.0 / maxf(1.0 + ((place - position).dot(away()) * cos(p) - high * sin(p)) * zoom.x * g, 0.05)
 
 
 func at_pixel(p: Vector2) -> Vector2:
@@ -104,8 +159,12 @@ func at_pixel(p: Vector2) -> Vector2:
 
 
 ## How the ground under a finger moves for each meter one goes up along the line of sight.
-func up() -> Vector2:
-	return -away() / tan(pitch())
+func up(place := position) -> Vector2:
+	var p := pitch()
+	if bend() <= 0.0:
+		return -away() / tan(p)
+	var far := eye_away()
+	return (position - away() * far * cos(p) - place) / (far * sin(p))
 
 
 ## All the ground in view, north up.
@@ -118,6 +177,8 @@ func view() -> Rect2:
 
 
 func closest() -> float:
+	if deep:
+		return NEAREST_DEEP
 	return NEAREST * (HELD_BACK if held_back else 1.0)
 
 
@@ -214,7 +275,7 @@ func step(delta: float) -> bool:
 	else:
 		_seen = Vector2.INF
 	position = position.clamp(_county.position, _county.end)
-	var now := [position, zoom.x, turned, within]
+	var now := [position, zoom.x, turned, within, tilted]
 	var moved := now != _was
 	_was = now
 	return moved

@@ -34,9 +34,17 @@ func run() -> void:
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
 	(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "D"))))
 	Town.smaller = Main.arg("smaller") != ""
+	if Main.arg("era") != "": # (5, or 4: the look before it)
+		(main as TownMain).era(Main.arg("era") == "5")
+	if main.world is Town:
+		(main.world as Town).skin()
+	if Main.arg("pixel") != "":
+		Town.PIXEL[1] = float(Main.arg("pixel"))
+	(main.rig as TownRig).tilted = deg_to_rad(float(Main.arg("tilt", "0")))
+	(main.world as Town).wet = float(Main.arg("wet", str((main.world as Town).wet)))
 	(main.hud as TownHud).show_looks(Main.arg("looks") == "1")
 	await frames(3)
-	(main.rig as TownRig).turn(int(Main.arg("turn", "0")), true)
+	(main.rig as TownRig).face(float(Main.arg("turn", "0")) * PI / 2)
 	if Main.arg("page") != "":
 		await page()
 		main.quit()
@@ -61,6 +69,11 @@ func run() -> void:
 		elif p[0].begins_with("m"): # (where most has happened)
 			var all := main.sim.stage_worst(20)
 			place = all[mini(int(p[0].substr(1)), all.size() - 1)][0] if not all.is_empty() else place
+		elif p[0].begins_with("f"): # (before a building's front, looking at it)
+			var all := main.sim.stage_buildings(int(p[0].substr(1)))
+			var f := main.sim.stage_front(all[mini(int(p[0].get_slice(".", 1)) if "." in p[0] else 0, all.size() - 1)])
+			place = Vector2(f.x, f.y) + Vector2(f.z, f.w) * 5.0
+			(main.rig as TownRig).face(atan2(f.z, f.w) - TownRig.YAW + deg_to_rad(-24.0) + float(Main.arg("turn", "0")) * PI / 2)
 		elif p[0] != "county":
 			var b := sim_building(int(p[0]), int(p[0].get_slice(".", 1)) if "." in p[0] else 0)
 			place = Vector2(b.x, b.z)

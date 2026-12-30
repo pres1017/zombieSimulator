@@ -13,6 +13,7 @@ varying flat vec3 foot;
 varying float up;
 varying vec3 at;
 
+varying float ahead; // m before the eye
 void vertex() {
 	it = INSTANCE_CUSTOM;
 	foot = MODEL_MATRIX[3].xyz;
@@ -26,15 +27,16 @@ void vertex() {
 	float k = it.x;
 	UV = (vec2(mod(k, 4.0), floor(k / 4.0)) + UV) / vec2(4.0, rows);
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
+	ahead = -VERTEX.z;
 	POSITION = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 }
 
 void fragment() {
 	vec4 c = texture(pic, UV);
-	if (c.a < 0.5 || unveiled(at) < grille(FRAGCOORD.xy)) {
+	if (c.a < 0.5 || unveiled(at, VIEW_MATRIX, PROJECTION_MATRIX[3][3] < 0.5) < grille(FRAGCOORD.xy)) {
 		discard;
 	}
 	vec3 lamp = lamp_light(vec3(foot.x, up * 5.0, foot.z), vec3(0.0));
 	vec3 l = ambient + sun_color * (0.52 + 0.22 * up) + lamp * 1.2;
-	ALBEDO = out_of_screen(c.rgb * it.y * l * 1.12);
+	ALBEDO = through_air(c.rgb * it.y * l * 1.12, ahead, at.y);
 }

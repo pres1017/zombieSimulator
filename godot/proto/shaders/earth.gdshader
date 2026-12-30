@@ -69,5 +69,5 @@ void fragment() {
 	if (abs(past) < 1.1 / ppm && ppm < 0.3) {
 		c = vec3(0.86, 0.80, 0.60);
 	}
-	ALBEDO = out_of_screen(in_air(c, vec3(at.x, 0.0, at.z), vec3(0.0, 1.0, 0.0)));
+	ALBEDO = through_air(in_air(c, vec3(at.x, 0.0, at.z), vec3(0.0, 1.0, 0.0)), -VERTEX.z, 0.0);
 }
