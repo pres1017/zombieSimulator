@@ -94,6 +94,11 @@ func _by_touch() -> void:
 	await _looks()
 	await _mid_stride()
 	await _keeping()
+	# (last: they open the run anew)
+	await _skies()
+	await _in_sight()
+	await _learned()
+	await _other_look()
 
 
 ## Whoever is out on foot can be touched, and followed: they stay where the eye is.
@@ -1455,10 +1460,6 @@ func _looks() -> void:
 	await frames(3)
 	hold("and the run has not moved", main.sim.tick() == tick, main.sim.tick())
 	main.hud.back()
-	await _skies()
-	await _in_sight()
-	await _learned()
-	await _other_look()
 
 
 ## The sky is behind the town at every closeness, upright and lying: its wall is farther than all that is looked at,
@@ -1556,6 +1557,9 @@ func _other_look() -> void:
 			var same: bool = back and now.at.distance_to(was.at) < (2.5 if with else 1.0) and absf(now.ppm - was.ppm) < 0.1 and absf(angle_difference(now.turned, was.turned)) < 0.01 and is_equal_approx(now.tilted, was.tilted) and now.follows == was.follows and now.card == was.card
 			hold("the look of Phase %d from the settings: one is where one was%s" % [5 if on else 4, ", with whom one was" if with else ""],
 				same and Town.horror == on and main.sim.tick() == tick, [was, now, main.sim.tick(), tick])
+	main.hud.card.close_card()
+	(main.rig as TownRig).face(0.0)
+	(main.rig as TownRig).tilted = 0.0
 
 
 ## The pixels an eighth smaller, close by and nowhere else, and as they were when that is off again.
