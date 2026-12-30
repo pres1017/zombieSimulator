@@ -252,6 +252,8 @@ pub struct Live {
     fights: Fights,
     /// To measure what they cost: fights are not played, and what came of them is there at once.
     pub unseen: bool,
+    /// Up to when, and to which mark, the picture has been listened to.
+    ears: (f32, usize),
     /// When the last shot lit up what is around it.
     lit: f32,
     /// Cars that came in the other way round than they usually stand.
@@ -363,6 +365,7 @@ impl Live {
             elsewhere: vec![],
             fights: Fights::default(),
             unseen: false,
+            ears: (0.0, usize::MAX),
             lit: f32::MIN,
             backed: HashSet::new(),
             empty: vec![],
@@ -993,6 +996,7 @@ impl Live {
         self.hits.clear();
         self.figures.clear();
         self.bodies.iter_mut().for_each(Vec::clear);
+        self.last_body = None;
         self.turns.retain(|_, t| e.time - t.seen < 1.0 && t.seen <= e.time);
         self.glows.clear();
         self.lights.clear();
@@ -1873,6 +1877,83 @@ impl Live {
         m.heeds = true;
         let to = (at.1 - m.at.1).atan2(at.0 - m.at.0);
         m.heading += turn(m.heading, to).clamp(-4.5 * dt, 4.5 * dt);
+    }
+
+    /// What can be heard within `reach` m of a place since the picture was last listened to: five numbers each, what,
+    /// where it is (x, y), how much of it there is, and of whom. First what happened in the meantime, each once: a
+    /// shot (1), of a long gun (2), a blow at one of the undead (3) or at somebody living (4), a building that was
+    /// broken into (5), a wreck (6). Then who is about now: the undead (10; 1 while they walk), people on foot (11; how
+    /// fast), cars on their way (12; how fast). It only reads what is there to be seen.
+    pub fn heard(&mut self, ear: P, reach: f32) -> Vec<f32> {
+        let mut out = vec![];
+        let since = (self.beat.time - self.ears.0).clamp(0.0, 1.0);
+        self.ears.0 = self.beat.time;
+        let near = |p: P| dist(p, ear) < reach;
+        for (m, _) in self.fights.moments(self.beat, since) {
+            let house = m.from.map(|(b, _)| (self.land.lots[b as usize].x, self.land.lots[b as usize].y));
+            let what = match m.cue {
+                Cue::Flash(Arm::Handgun) => 1.0,
+                Cue::Flash(_) => 2.0,
+                Cue::Blow(deed, _) if deed != sim_core::tick::blows::Deed::Shot => {
+                    if m.of.0 {
+                        3.0
+                    } else {
+                        4.0
+                    }
+                }
+                _ => continue,
+            };
+            let at = if what < 3.0 { house.or_else(|| self.fights.seen(m.by)) } else { self.fights.seen(m.of) };
+            if let Some(p) = at.filter(|p| near(*p)) {
+                out.extend([what, p.0, p.1, 1.0, m.by.1 as f32]);
+            }
+        }
+        if let Some(now) = self.now.clone() {
+            let upto = self.known(&now);
+            // (whoever begins to listen has not heard what was before)
+            let from = if self.ears.1 == usize::MAX || self.ears.1 > upto { upto } else { self.ears.1 };
+            for m in now.marks.since(from).into_iter().take(upto - from) {
+                let what = match m.what {
+                    What::Breached => 5.0,
+                    What::Crashed => 6.0,
+                    _ => continue,
+                };
+                if near((m.x, m.y)) {
+                    out.extend([what, m.x, m.y, f32::from(m.n), m.b as f32]);
+                }
+            }
+            self.ears.1 = upto;
+        }
+        let of = |kind: Kind| match kind {
+            Kind::Undead => Some((10.0, &self.undead, 10)),
+            Kind::Person => Some((11.0, &self.people, 6)),
+            Kind::Car => Some((12.0, &self.drives, 3)),
+            _ => None,
+        };
+        for kind in [Kind::Undead, Kind::Person, Kind::Car] {
+            let Some((what, crowd, most)) = of(kind) else { continue };
+            let about = self.hits.iter().filter(|h| h.kind == kind && !h.down).filter_map(|h| crowd.get(h.id));
+            let mut all: Vec<(f32, &Mover)> = about
+                .filter(|m| kind == Kind::Undead || m.moving)
+                .map(|m| (dist(m.at, ear), m))
+                .filter(|m| m.0 < reach)
+                .collect();
+            all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
+            for (_, m) in all.iter().take(most) {
+                let fast = m.trip.as_ref().map_or(1.2, |t| t.track.long() / (t.t1 - t.t0).max(0.1));
+                let much = if kind == Kind::Undead { f32::from(u8::from(m.moving)) } else { fast };
+                out.extend([what, m.at.0, m.at.1, much, m.id as f32]);
+            }
+        }
+        out
+    }
+
+    /// Minutes since rain fell on the county, as far as one has seen; none if it has not.
+    pub fn rain(&self) -> Option<f32> {
+        let now = self.now.as_ref()?;
+        let upto = self.known(now) as u32;
+        let last = self.scars.as_ref()?.storm(upto)?;
+        Some((now.tick as f32 - last as f32) * 5.0)
     }
 
     /// Where somebody has just fired, and how long ago, s.

@@ -156,6 +156,7 @@ func _watched() -> void:
 	var hud := main.hud as TownHud
 	var rig := main.rig as TownRig
 	var d := m.director
+	hud.card.close_card()
 	var mid := get_viewport().get_visible_rect().size / 2
 	var early := [0]
 	var spy := func(number: int, json: String) -> void:
@@ -666,6 +667,8 @@ func _turned() -> void:
 	rig.face(0.0)
 	rig.go(town.at, 8.0, true)
 	await frames(3)
+	# (what lies over the edge of the picture moves the middle of it)
+	var stood := rig.position
 	var key := func(code: Key, down: bool) -> void:
 		var e := InputEventKey.new()
 		e.physical_keycode = code
@@ -681,7 +684,7 @@ func _turned() -> void:
 		await frames(3)
 		by[code] = rig.turned - was
 	hold("Q and E turn the view, each its own way", by[KEY_Q] > 0.15 and by[KEY_E] < -0.15, by)
-	hold("about the middle of the screen", rig.position.distance_to(town.at) < 0.1, rig.position.distance_to(town.at))
+	hold("about the middle of the screen", rig.position.distance_to(stood) < 0.1, rig.position.distance_to(stood))
 	var before := rig.turned
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_RIGHT
@@ -697,23 +700,24 @@ func _turned() -> void:
 	up.pressed = false
 	Input.parse_input_event(up)
 	await frames(3)
-	hold("so does the right button of the mouse", absf(rig.turned - before) > 0.3 and rig.position.distance_to(town.at) < 0.1, rig.turned - before)
+	hold("so does the right button of the mouse", absf(rig.turned - before) > 0.3 and rig.position.distance_to(stood) < 0.1, rig.turned - before)
 	# a finger that moves at once drags, one that rests first turns, and neither opens anything
 	before = rig.turned
 	_finger(0, mid, true)
 	_slide(0, mid, mid + Vector2(80, 0))
 	_finger(0, mid + Vector2(80, 0), false)
 	await frames(3)
-	hold("a finger that moves at once drags the ground", rig.turned == before and rig.position.distance_to(town.at) > 5.0, rig.position.distance_to(town.at))
+	hold("a finger that moves at once drags the ground", rig.turned == before and rig.position.distance_to(stood) > 5.0, rig.position.distance_to(stood))
 	rig.go(town.at, 8.0, true)
 	await frames(3)
+	stood = rig.position
 	_finger(0, mid, true)
 	await until(func() -> bool: return rig.turning, 3.0)
 	_slide(0, mid, mid + Vector2(80, 0))
 	await frames(2)
 	_finger(0, mid + Vector2(80, 0), false)
 	await frames(3)
-	hold("one that rests first turns the view", absf(rig.turned - before) > 0.3 and rig.position.distance_to(town.at) < 0.1, [rig.turned - before, rig.position.distance_to(town.at)])
+	hold("one that rests first turns the view", absf(rig.turned - before) > 0.3 and rig.position.distance_to(stood) < 0.1, [rig.turned - before, rig.position.distance_to(stood)])
 	hold("and touches nothing there", not main.hud.card.visible and not rig.turning)
 	# two fingers, one going around the other
 	before = rig.turned
@@ -1208,8 +1212,13 @@ func _stories() -> void:
 		main.show_one(0, gone)
 		await until(func() -> bool: return card.kind == 0 and int(card.story.get("id", -1)) == gone, 30.0)
 		await frames(5)
+		var under: Control = card._strip
+		if Look.era: # (in the file, that is at the top of it)
+			card.pull(2)
+			await frames(5)
+			under = card._went
 		hold("after a death the sheet has room for whom to go on with", card._went.get_child_count() > 0
-				and card._strip.get_global_rect().end.y <= card.get_global_rect().end.y, [card._strip.get_global_rect(), card.get_global_rect()])
+				and under.is_visible_in_tree() and under.get_global_rect().end.y <= card.get_global_rect().end.y, [under.get_global_rect(), card.get_global_rect()])
 	hold("one of the dead has a story", gone >= 0, gone)
 	if gone >= 0:
 		hud.show_panel(hud.find)
@@ -1424,6 +1433,8 @@ func _looks() -> void:
 	m.treat(Town.CHOSEN)
 	await frames(3)
 	var rig := main.rig as TownRig
+	# (what Phase 3F left to compare belongs to its own look)
+	m.era(false)
 	rig.hold(false)
 	rig.go(rig.position, 1000.0, true)
 	var near := rig.ppm()
@@ -1431,6 +1442,9 @@ func _looks() -> void:
 	await until(func() -> bool: return absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, 5.0)
 	hold("the closest can be held back", absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, rig.ppm() / near)
 	await _smaller()
+	m.era(true)
+	rig.go(rig.position, 1000.0, true)
+	await frames(3)
 	hold("and the run has not moved", main.sim.tick() == tick, main.sim.tick())
 	main.hud.back()
 

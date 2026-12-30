@@ -33,6 +33,8 @@ uniform vec3 eye = vec3(0.0, 100.0, 0.0);
 uniform float wet = 0.0;
 // the look of Phase 5 (docs/phase-5a.md): 0 or 1
 uniform float era = 0.0;
+// from far away the land is the sheet on the wall of a county office: 0 to 1
+uniform float chart = 0.0;
 
 // (the picture is shown as it is written: nothing converts it on the way)
 vec3 out_of_screen(vec3 c) {

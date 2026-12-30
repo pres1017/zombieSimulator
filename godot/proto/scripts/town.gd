@@ -696,6 +696,8 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 		off = Vector2.ZERO # (whoever is followed stands still, and the ground goes by whole pixels)
 	_screen.size = Vector2(px * coarse) / k
 	var g := rig.bend()
+	if _screen.size.y * g < 0.0185: # (less than a degree: as good as none)
+		g = 0.0
 	if g > 0.0: # (with depth in it no picture can be moved by whole pixels)
 		mid = rig.position
 		off = Vector2.ZERO
@@ -741,6 +743,7 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 			_cars[n].mesh = (_plain_cars if plain else _fine_cars)[n]
 	var stretch := 1.0 / maxf(cos(pitch), 0.2)
 	_all("ppm", ppm)
+	_all("chart", 1.0 - smoothstep(0.14, 0.34, z) if horror else 0.0)
 	_all("pixel", 1.0 / ppm)
 	_all("across", right)
 	_all("stretch", stretch)
@@ -785,22 +788,34 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 ## The hours of Phase 5: hour, the sun's color, the sky's, that of the air. A pale sun behind thin cloud, nights of
 ## indigo that streetlamps and windows stand out from.
 const AIR: Array = [
-	[0.0, Vector3(0.12, 0.12, 0.20), Vector3(0.245, 0.235, 0.375), Vector3(0.158, 0.134, 0.240)],
-	[4.8, Vector3(0.12, 0.12, 0.20), Vector3(0.245, 0.235, 0.375), Vector3(0.158, 0.134, 0.240)],
+	[0.0, Vector3(0.12, 0.12, 0.20), Vector3(0.285, 0.275, 0.415), Vector3(0.158, 0.134, 0.240)],
+	[4.8, Vector3(0.12, 0.12, 0.20), Vector3(0.285, 0.275, 0.415), Vector3(0.158, 0.134, 0.240)],
 	[6.2, Vector3(0.34, 0.21, 0.17), Vector3(0.34, 0.32, 0.41), Vector3(0.40, 0.33, 0.38)],
 	[7.5, Vector3(0.50, 0.42, 0.31), Vector3(0.44, 0.45, 0.49), Vector3(0.60, 0.58, 0.56)],
 	[10.0, Vector3(0.52, 0.49, 0.41), Vector3(0.47, 0.49, 0.50), Vector3(0.61, 0.63, 0.62)],
 	[16.0, Vector3(0.54, 0.48, 0.36), Vector3(0.46, 0.47, 0.47), Vector3(0.62, 0.61, 0.56)],
 	[18.8, Vector3(0.58, 0.36, 0.22), Vector3(0.40, 0.37, 0.43), Vector3(0.55, 0.42, 0.37)],
 	[20.2, Vector3(0.24, 0.15, 0.17), Vector3(0.29, 0.25, 0.39), Vector3(0.27, 0.19, 0.30)],
-	[21.3, Vector3(0.12, 0.12, 0.20), Vector3(0.245, 0.235, 0.375), Vector3(0.158, 0.134, 0.240)],
-	[24.0, Vector3(0.12, 0.12, 0.20), Vector3(0.245, 0.235, 0.375), Vector3(0.158, 0.134, 0.240)]]
+	[21.3, Vector3(0.12, 0.12, 0.20), Vector3(0.285, 0.275, 0.415), Vector3(0.158, 0.134, 0.240)],
+	[24.0, Vector3(0.12, 0.12, 0.20), Vector3(0.285, 0.275, 0.415), Vector3(0.158, 0.134, 0.240)]]
 ## Whether this is the look of Phase 5 (docs/phase-5a.md), or the one before it to compare with.
 static var horror := true
 ## A pixel of its picture, as COARSE.
 static var PIXEL: Array[float] = [1.9, 1.5, 1.15]
-## How wet what is paved is, 0 to 1.
+## The sizes to compare: what they are called, and PIXEL.
+const PIXELS: Array = [["Fine", [1.45, 1.1, 1.0]], ["Medium", [1.9, 1.5, 1.15]], ["Coarse", [2.6, 2.1, 1.6]]]
+## How wet what is paved is, 0 to 1. Seen only: nobody slips on it.
 var wet := 0.0
+## (a tool has said how wet it is)
+var wet_held := false
+
+
+## How wet it is at a minute of a run: after rain that fell in the run (`rain`: minutes ago, or less than 0), drying over
+## most of a day, and with the dew of any clear night, less.
+static func wetness(minute: float, rain: float) -> float:
+	var h := fmod(minute, 1440.0) / 60.0
+	var dew := 0.42 * maxf(smoothstep(20.5, 24.0, h), 1.0 - smoothstep(6.0, 9.0, h))
+	return maxf(dew, 1.0 - smoothstep(420.0, 1200.0, rain) if rain >= 0.0 else 0.0)
 var _haze := Color(0.1, 0.12, 0.13)
 var _sky := MeshInstance3D.new()
 

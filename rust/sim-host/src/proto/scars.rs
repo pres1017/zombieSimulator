@@ -251,6 +251,11 @@ impl Scars {
         self.read = m.len();
     }
 
+    /// When it last rained, of the first `upto` marks.
+    pub fn storm(&self, upto: u32) -> Option<i32> {
+        self.storms.iter().rev().find(|s| s.0 < upto).map(|s| s.1)
+    }
+
     pub fn bytes(&self) -> usize {
         let cell = |c: &Cell| {
             c.new.capacity() * size_of::<(u32, Mark)>()

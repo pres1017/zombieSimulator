@@ -74,7 +74,7 @@ fn watched(refined: bool) {
     let mut h = begin(&d, "seen");
     let map = h.map().unwrap();
     let mut live = Live::new(map.clone(), Arc::new(Land::of(&map, refined)));
-    let (mut frame, mut people, mut undead, mut touched) = (0usize, 0, 0, 0);
+    let (mut frame, mut people, mut undead, mut touched, mut heard) = (0usize, 0, 0, 0, 0);
     h.play(60.0);
     while h.status().tick < TICKS - 5 {
         if let Some(s) = h.snap() {
@@ -90,6 +90,13 @@ fn watched(refined: bool) {
         live.frame(eye(p.0, p.1, [0.03, 0.3, 4.0, 20.0][frame / 24 % 4], frame as f32 * 0.03));
         assert!(live.figures.iter().chain(&live.lights).all(|v| v.is_finite()));
         (people, undead) = (people + live.shown.people, undead + live.shown.undead);
+        // what is heard there is there, and as near as was asked for
+        let sounds = live.heard(p, 90.0);
+        for s in sounds.chunks(5) {
+            assert!((1.0..=12.0).contains(&s[0]) && (s[1] - p.0).hypot(s[2] - p.1) < 90.0, "{s:?} {p:?}");
+        }
+        heard += sounds.len();
+        live.rain();
         if frame / 24 % 4 >= 2 && live.shown.people > 0 {
             // whoever is touched is where they are said to be
             let found = (0..now.people.x.len() as i64).find_map(|id| {
@@ -109,7 +116,7 @@ fn watched(refined: bool) {
         assert_eq!(live.states().len(), map.houses.len() * 4);
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(people > 0 && undead > 0 && touched > 0, "{people} {undead} {touched}");
+    assert!(people > 0 && undead > 0 && touched > 0 && heard > 0, "{people} {undead} {touched} {heard}");
     assert_eq!(digest(&mut h), alone);
 }
 

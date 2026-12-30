@@ -110,6 +110,8 @@ func _fill(of: Array) -> void:
 	var b := Look.button("Let the camera choose", func() -> void: _go(-1))
 	for s: Array in [["normal", "6b5128"], ["hover", "7a5d2e"], ["pressed", "5a4421"]]:
 		b.add_theme_stylebox_override(s[0], Look.box(Color(s[1]), 8, 10))
+	if Look.era:
+		Look.keyed(b, 8, true)
 	_all.add_child(b)
 	ids.clear()
 	for x: Dictionary in of:

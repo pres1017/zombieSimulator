@@ -43,6 +43,8 @@ static var BOLD: String:
 	get: return Look.BOLD
 const STAYS := 7.0
 
+## What the county is called.
+var place := ""
 var _chip := Button.new()
 var _stats := PanelContainer.new()
 var _more := IconButton.make("menu", "Menu", func() -> void: menu.emit())
@@ -111,6 +113,10 @@ var _found_in := ScrollContainer.new()
 
 
 static func edge(b: StyleBoxFlat) -> StyleBoxFlat:
+	if Look.era: # (a rim of metal)
+		b.set_border_width_all(2)
+		b.border_color = Color(0.36, 0.38, 0.34)
+		return b
 	b.set_border_width_all(1)
 	b.border_color = Color(0.93, 0.91, 0.85, 0.13)
 	return b
@@ -137,7 +143,8 @@ func _ready() -> void:
 	theme.set_font("bold_font", "RichTextLabel", load(BOLD))
 	theme.set_font_size("normal_font_size", "RichTextLabel", 17)
 	theme.set_font_size("bold_font_size", "RichTextLabel", 17)
-	theme.set_stylebox("panel", "PanelContainer", edge(Look.box(TownNames.CHROME.lerp(Color(0.055, 0.065, 0.075, 1.0), 0.5), 12, 10)))
+	if not Look.era:
+		theme.set_stylebox("panel", "PanelContainer", edge(Look.box(TownNames.CHROME.lerp(Color(0.055, 0.065, 0.075, 1.0), 0.5), 12, 10)))
 	for s: String in ["scroll", "grabber", "grabber_highlight", "grabber_pressed"]:
 		var thin := Look.box(Color(1, 1, 1, 0.03 if s == "scroll" else 0.22), 0, 2)
 		thin.content_margin_left = 2.5

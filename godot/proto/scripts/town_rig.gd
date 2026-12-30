@@ -218,11 +218,13 @@ func _unhandled_input(e: InputEvent) -> void:
 		_twist = 0.0
 	if e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION and e.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 		spin(-e.relative.x * PER_PIXEL)
+		tilt(e.relative.y * 0.003)
 	elif e is InputEventScreenDrag and turning and _fingers.size() == 1:
 		# (the near side goes with the finger, and it is no touch of what is there)
 		_moved = INF
 		_fingers[e.index] = e.position
 		spin(-e.relative.x * PER_PIXEL)
+		tilt(e.relative.y * 0.003)
 	elif e is InputEventScreenDrag and _fingers.size() == 2 and _fingers.has(e.index):
 		var from: Vector2 = _fingers[e.index]
 		super(e)
@@ -289,8 +291,13 @@ func _zoom_to(z: float) -> void:
 	zoom = Vector2.ONE * z
 
 
-func _pan(by: Vector2) -> void:
-	position -= ground(by)
+func _pan(by: Vector2, at := Vector2.INF) -> void:
+	if bend() > 0.0 and at.is_finite():
+		# (with depth in the picture a finger near its top moves more ground than one at its foot)
+		var off := at - get_viewport_rect().size / 2
+		position += (ground(off - by) - ground(off)).limit_length(by.length() / zoom.x * 5.0)
+	else:
+		position -= ground(by)
 	if follow.is_valid() and _moved > STILL:
 		follow = Callable()
 		held.emit()

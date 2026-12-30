@@ -464,6 +464,19 @@ impl SimHost {
         d
     }
 
+    /// What can be heard around a place since the last call (`Live::heard`), y down as on the screen's ground.
+    #[func]
+    fn stage_heard(&mut self, x: f64, z: f64, reach: f64) -> PackedFloat32Array {
+        let Some(s) = &mut self.stage else { return PackedFloat32Array::new() };
+        PackedFloat32Array::from(s.live.heard((x as f32, -z as f32), reach as f32).as_slice())
+    }
+
+    /// Minutes since it rained, or -1 (`Live::rain`).
+    #[func]
+    fn stage_rain(&self) -> f64 {
+        self.stage.as_ref().and_then(|s| s.live.rain()).map_or(-1.0, f64::from)
+    }
+
     /// The look of Phase 5, or the one before it (`Live::era`).
     #[func]
     fn stage_era(&mut self, on: bool) {

@@ -31,6 +31,28 @@ static func desk(c: Color) -> Color:
 	return Color(c.v * 0.52, c.v * 0.92, c.v * 0.72, minf(1.0, c.a + 0.06))
 
 
+## A plate of the desk (proto/ui, made by proto/art/panels_era.py): "frame", "bar", "section", "band", "key"...
+static func plate(name_: String, margin := 8.0, across := -1.0) -> StyleBoxTexture:
+	var b := StyleBoxTexture.new()
+	b.texture = load("res://proto/ui/%s.png" % name_)
+	var keep: float = {"frame": 12, "bar": 12, "section": 6, "band": 1, "page": 1, "photo": 8}.get(name_, 10)
+	b.set_texture_margin_all(keep)
+	if name_ in ["frame", "bar", "section", "page", "band"]: # (their grain is not to be drawn out into blocks)
+		b.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
+		b.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
+	b.set_content_margin_all(margin)
+	if across >= 0.0:
+		b.content_margin_left = across
+		b.content_margin_right = across
+	return b
+
+
+## The looks of a key, or of one that is lit.
+static func keyed(b: Control, margin := 8.0, lit := false) -> void:
+	for s: String in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		b.add_theme_stylebox_override(s, plate("key_lit" if lit else {"normal": "key", "hover": "key", "disabled": "key_off"}.get(s, "key_down"), margin))
+
+
 static func theme() -> Theme:
 	var t := Theme.new()
 	t.default_font_size = 15
@@ -42,6 +64,11 @@ static func theme() -> Theme:
 		t.set_stylebox("disabled", c, box(Color(0.15, 0.16, 0.17, 0.6), 9))
 		t.set_stylebox("focus", c, StyleBoxEmpty.new())
 		t.set_color("font_color", c, PAPER)
+	if era:
+		t.set_stylebox("panel", "PanelContainer", plate("frame", 12))
+		for c: String in ["Button", "OptionButton"]:
+			for s: String in ["normal", "hover", "pressed", "disabled"]:
+				t.set_stylebox(s, c, plate({"normal": "key", "hover": "key", "disabled": "key_off"}.get(s, "key_down"), 9))
 	t.set_stylebox("normal", "LineEdit", box(Color(0.13, 0.145, 0.15, 0.95), 9))
 	t.set_color("font_color", "Label", PAPER)
 	t.set_color("default_color", "RichTextLabel", PAPER)
