@@ -22,7 +22,7 @@ void fragment() {
 	}
 	vec3 c = m.rgb * COLOR.rgb;
 	if (era > 0.5 && c.r > c.g * 1.8) { // (blood dries dark)
-		c = mix(vec3(c.r * 0.45), c, 0.72) * 0.62;
+		c = mix(vec3(c.r * 0.45), c, 0.88) * 0.88;
 	}
 	vec3 up = vec3(0.0, 1.0, 0.0);
 	vec3 l = in_air(c, vec3(at.x, 0.1, at.z), up);

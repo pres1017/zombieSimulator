@@ -1,0 +1,68 @@
+# Phase 5A: a survival horror look on one neighborhood
+
+30 December 2026, for Preston to judge. **Nothing here is spread over the rest of the game, and 5B does not begin before his verdict.** The look before it is one setting away (menu, Settings, "Look"), at the same place and moment, so both can be compared on the phone. The engine is untouched (version 17, the same runs, the same saves).
+
+![One street from an ordinary evening to weeks later, before and after](phase-5a/one-street.jpg)
+
+*Staged scenes, as they have been in the app since Phase 3F. The same place, moments and camera. [The same street, held](phase-5a/the-street-held.jpg).*
+
+## What was built
+
+| Part | What is new |
+|---|---|
+| **The world** | A real lens instead of a drawing board: near things are larger, far ones go into haze. Sodium lamps, cold light from the pharmacy and the grocery, the red of the fire station. Stained walls, patched roofs, cracked roads. Wet ground after the engine's storms and a little dew at night. |
+| **People** | Low-poly people of true proportions (MakeHuman, CC0) in place of the small figures: eight bodies, their own clothes and skin, about 1,050 triangles each. The undead have the same bodies: gray, torn, bloody, and each special kind its own color. |
+| **Portraits** | 48 heads of the same people, painted anew for each resident by sex, age, skin, hair and shirt, and for how they are: well, hurt, ill, dead, undead, and the four special kinds. [All of them](phase-5a/portraits.png). |
+| **WATCH, PEOPLE, MAP, LOG** | An aging county emergency system: green panels in worn metal, ivory pixel letters, keys that go down. Everything the app could do is still there. [Views](phase-5a/views.jpg). |
+| **The file of a person** | Who they are, how their body is, what they do now, their people, what happened, **what they know**, and in blue **what only you know**. |
+| **The map** | From county distance the land is the sheet on the wall of a county office. |
+| **Upright and lying** | Upright, everything is at the lower edge, under a thumb; the world has at least three quarters of Watch. Lying, the keys go to the left edge. Turning the phone keeps the selection, the camera and the run. A key hides everything but the subtitles. [Lying](phase-5a/landscape.jpg). |
+| **Sound** | Wind, crickets, birds at dawn, the hum of power, tubes in stores, dripping; steps, blows, shots, breaking doors, wrecks, cars, the undead. Every event sound comes from an event of the run, where it happened: quieter with distance and height, muffled farther off, from its side. Crickets stop when one of the undead is within 42 m. Two short pieces of music, at least 3.5 minutes apart, and only for what is already in the picture. |
+
+## Treatments that were tried
+
+- **Pixels:** [fine, medium, coarse](phase-5a/pixels.jpg), in the settings. Medium is set: the textures look old and a person still reads as one. Coarse is nearest to 2001, but in the street people lose their arms and faces.
+- **People:** the old small figures in the new light, then the present bodies. The first pictures of the street showed white shirts brighter than the paint on the road; cloth now stays below it.
+- **Dark:** nights were first as dark as the references. On a phone people were lost in them, so there is some moonlight on whoever moves.
+
+## Compromises, and why
+
+| What | Why |
+|---|---|
+| No dramatic fixed cameras | The county can be looked at from everywhere, and the automatic camera must find people anywhere. It leans lower and has a longer lens close by. Fixed shots for staged moments can be tried in 5F. |
+| Fog is thin by day | Thick fog at the height of the camera hides the very streets that are watched. |
+| Children under five have the head of an older child | The free source has no good head for them. 5C. |
+| Voices of the undead are the weakest sounds | They are made from oscillators. **Recorded or generated voices, screams and gunshots would do the most for the sound**; the format is in [credits](credits.md). |
+| The street is empty by day | It is so in the engine: once the broadcasts begin, people stay in. Ordinary life is seen in the first hours or in the staged street. |
+| The interface does not fall apart yet | Only the pulse in the file changes with the person. How far it may go is a question for 5D. |
+
+## Correctness
+
+- Watching and **listening** change nothing: a run that is watched and listened to in every frame ends with the same digest as one alone (`proto.rs`).
+- Killed in the middle of play and saving and opened again, a run is as if it had never been stopped (`godot/tools/check.sh`).
+- Switching the look saves the run, opens it again and goes on at the same tick.
+- What is heard also has something to see: events are in the subtitles and the log, and the settings have sound off.
+
+## What it costs
+
+At 1080 × 2400, drawn by a desktop's processor. Its times say nothing about a phone; work, memory and draw calls carry over.
+
+| Little Tallis, tick 300 | Before | Now |
+|---|---:|---:|
+| Pixels of the world drawn, street and crowd | 362 × 802 | 272 × 602 |
+| Draw calls: crossroads, close, crowd, whole town | 39, 30, 25, 49 | 28, 27, 57, 48 |
+| Triangles, same places | 107k, 99k, 73k, 71k | 85k, 81k, 142k, 71k |
+| The app's own work a frame | 1.1 to 1.3 ms | 1.1 to 1.3 ms |
+| Memory; of it for pictures | 619; 129 MiB | 651; 135 MiB |
+
+**Not measured: the Pixel 7a.** The look there needs one run of "Measure drawing" from Preston. The risk is the haze and light worked out for every pixel; there are 44% fewer pixels to do it for.
+
+## Films
+
+Rendered offline at true timing, with the app's own sound (`godot/proto/tools/film.sh DIR 90-one-street` and 91, 93, 94, 95). They show movement, not speed.
+
+## Open
+
+- Some shops face their neighbor's wall instead of the street (`land.rs`); it shows more at the new camera. 5B or [issue 45](https://github.com/pres1017/zombieSimulator/issues/45).
+- There is no reduced-gore setting yet, neither before nor now. All blood is drawn in three places (marks on the ground, stains on people, portraits), so one switch can leave it out. 5C.
+- Only the parts that this neighborhood shows were painted: farms, churches, schools and the hospital use the same new surfaces but got no attention of their own. 5B.

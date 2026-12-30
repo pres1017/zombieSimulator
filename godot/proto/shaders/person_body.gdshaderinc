@@ -91,7 +91,10 @@ void fragment() {
 	vec3 to = normalize(at - eye);
 	float rim = pow(1.0 - abs(dot(n, to)), 2.0);
 	l += vec3(0.20, 0.25, 0.40) * night * rim * smoothstep(-0.3, 0.7, n.y);
-	c *= l;
+	c *= l * mix(0.72, 0.86, night);
+	// (white cloth is no lamp: it stays below the paint on the road)
+	float most = max(c.r, max(c.g, c.b));
+	c *= most > 0.45 ? (0.45 + 0.24 * (1.0 - exp((0.45 - most) / 0.24))) / most : 1.0;
 	c = mix(c, light_, made_out > 0.5 ? 0.18 + 0.75 * smoothstep(0.35, 0.75, rim) : 0.0);
 	c += eyes && undead > 0.5 ? vec3(0.10, 0.10, 0.07) * night : vec3(0.0);
 	ALBEDO = through_air(c, ahead, 1.0);
