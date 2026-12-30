@@ -9,9 +9,17 @@ on:
 env:
   GODOT_VERSION: 4.6.3
   ZOMSIM_BUILD: ${{ github.run_number }}   # the N of version 0.2.N: one for each run, always rising
+# (a newer commit ends the checks of the one before)
+concurrency:
+  group: godot-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+# Each part once for a commit: a push makes the APKs to install and looks them over, its pull request does
+# the rest. 15 minutes, 20 at most (AGENTS.md); the phone waits for its APKs, so those two share the 20.
 jobs:
   desktop:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env: {GODOT: godot}
     steps:
       - uses: actions/checkout@v4
@@ -30,10 +38,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: look, path: look, retention-days: 14}
 
-  # (both once for a commit, on its pull request; a push makes the APK to install)
   emulator:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/godot
@@ -49,9 +57,9 @@ jobs:
 
   # The phone's own APKs, for arm64 alone, which this emulator translates: slow, but the graphics are Android's
   phone:
-    if: github.event_name == 'pull_request'
     needs: android
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/emulator
@@ -65,7 +73,9 @@ jobs:
         with: {name: phone, path: emulator, retention-days: 14}
 
   android:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/godot
@@ -86,10 +96,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: look-apk-for-checks, path: godot/build/android/zomsim-look.apk, retention-days: 1}
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push'
         with: {path: "godot/build/android/zomsim-look-0.*.apk", archive: false, retention-days: 14}
-      # The one to install: not zipped, so a phone can open what it downloads. From pushes only: a
+      # The one to install: not zipped, so a phone can open what it downloads. From a push, as a
       # pull request's run may not have the same key.
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push'
         with: {path: "godot/build/android/zomsim-0.*.apk", archive: false, retention-days: 14}

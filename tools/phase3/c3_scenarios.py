@@ -464,7 +464,7 @@ def checks(name: str, rep: dict, inp: Path, rs: Path) -> list[str]:
     return bad
 
 
-def run(name: str, zsim: str, out: Path, map_: str, seed: int | None) -> dict:
+def run(name: str, zsim: str, out: Path, map_: str, seed: int | None, python: bool = True) -> dict:
     sets, build, ticks, expect, maps = SCENARIOS[name]
     if seed is not None:
         # the expectations are written for the default seed's town (which house, which crowd); on
@@ -479,7 +479,7 @@ def run(name: str, zsim: str, out: Path, map_: str, seed: int | None) -> dict:
     c1.sh(args)
     _, s = ex.restore(str(start))
     patch = build(s)
-    x = c1.run(name, zsim, out, map_, seed, {name: (sets, patch, ticks, expect)}, "undead")
+    x = c1.run(name, zsim, out, map_, seed, {name: (sets, patch, ticks, expect)}, "undead", python)
     rep = json.loads((out / f"{pre}-reports.json").read_text())
     x["patch"] = {k: (v if not isinstance(v, list) or len(v) <= 8 else f"[{len(v)} values]") for k, v in patch.items()}
     x["misses"] += checks(name, rep, out / f"{pre}-input.zsfx", out / f"{pre}-rs.zsfx")

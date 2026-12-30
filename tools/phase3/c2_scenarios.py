@@ -133,10 +133,10 @@ def field_check(py: Path, rs: Path) -> dict:
     return out
 
 
-def run(name: str, zsim: str, out: Path, map_: str, seed: int | None) -> dict:
-    x = c1.run(name, zsim, out, map_, seed, SCENARIOS, "fields")
+def run(name: str, zsim: str, out: Path, map_: str, seed: int | None, python: bool = True) -> dict:
+    x = c1.run(name, zsim, out, map_, seed, SCENARIOS, "fields", python)
     pre = f"{map_}-{name}"
-    fc = field_check(out / f"{pre}-py.zsfx", out / f"{pre}-rs.zsfx")
+    fc = field_check(out / f"{pre}-py.zsfx", out / f"{pre}-rs.zsfx") if python else {"ok": False, "levels": {}}
     rep = json.loads((out / f"{pre}-reports.json").read_text())
     x["fields"] = fc
     x["misses"] += checks(name, rep, out / f"{pre}-rs.zsfx")

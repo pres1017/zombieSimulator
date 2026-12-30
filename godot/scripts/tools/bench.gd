@@ -191,7 +191,7 @@ func _answers() -> Dictionary:
 			["since_the_beginning", {"do": "since", "from": 0, "county": true, "people": [a]}], ["discover", {"do": "discover"}],
 			["report", {"do": "report", "closed": true}], ["playback", {"do": "playback", "closed": true}]]:
 		var took: Array[float] = []
-		for k in 5:
+		for k in (1 if brief else 5):
 			if _over():
 				return out
 			var of: Dictionary = q[1].duplicate()
@@ -200,7 +200,7 @@ func _answers() -> Dictionary:
 			await ask(of)
 			took.append(snappedf((Time.get_ticks_usec() - t) / 1000.0, 0.1))
 		took.sort()
-		out[q[0]] = [took[2], took[4]]
+		out[q[0]] = [took[took.size() / 2], took[-1]]
 	print("BENCH ", JSON.stringify(out))
 	return out
 

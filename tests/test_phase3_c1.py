@@ -7,6 +7,8 @@ ticks in both engines (`c1_python.py`, `zsim step`) and requires the two results
 state field for field, events included, with the scenario's events at the expected ticks. A
 negative control checks that the comparison notices a different world.
 
+The comparison with Python runs only with ZSIM_PARITY=1 (tests/parity.py); what each scenario expects is checked always.
+
 Needs the zsim binary (cargo build --release in rust/); skips without it unless ZSIM_REQUIRED=1.
 """
 from __future__ import annotations
@@ -21,6 +23,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "phase3"))
 import c1_scenarios as c1  # noqa: E402
+import parity  # noqa: E402
 
 ZSIM = ROOT / "rust" / "target" / "release" / "zsim"
 
@@ -35,13 +38,15 @@ def zsim():
 
 
 @pytest.mark.parametrize("name", list(c1.SCENARIOS))
-def test_world_stage_matches_python(name, zsim, tmp_path):
-    x = c1.run(name, zsim, tmp_path, "small", None)
-    assert x["identical"], x["compare"]
-    assert x["events_same"], (x["events_py"], x["events_rs"])
+def test_world_stage(name, zsim, tmp_path):
+    x = c1.run(name, zsim, tmp_path, "small", None, python=parity.ON)
+    if parity.ON:
+        assert x["identical"], x["compare"]
+        assert x["events_same"], (x["events_py"], x["events_rs"])
     assert not x["misses"], x["misses"]
 
 
+@parity.only
 def test_the_comparison_notices_a_different_world(zsim, tmp_path):
     c1.run("default", zsim, tmp_path, "small", None)
     c1.run("storm", zsim, tmp_path, "small", None)
@@ -56,7 +61,7 @@ def test_resumed_runs_keep_the_partial_tick_count(zsim, tmp_path):
     import json
     import zsfx
 
-    c1.run("alert", zsim, tmp_path, "small", None)
+    c1.run("alert", zsim, tmp_path, "small", None, python=False)
     inp = tmp_path / "small-alert-input.zsfx"
     py = [sys.executable, "tools/phase3/c1_python.py"]
     env = dict(os.environ, OPENBLAS_NUM_THREADS="1")

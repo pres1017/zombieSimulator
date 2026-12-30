@@ -62,14 +62,14 @@ SMALL = [k for k, v in c3.SCENARIOS.items() if v[4] is None and k not in ("spars
 
 @pytest.mark.parametrize("name", SMALL)
 def test_the_undead_do_as_the_scene_asks(name, zsim, tmp_path):
-    x = c3.run(name, zsim, tmp_path, "small", None)
+    x = c3.run(name, zsim, tmp_path, "small", None, python=False)
     assert not x["misses"], x["misses"]
     assert resumes(zsim, tmp_path / f"small-{name}-input.zsfx", x["ticks"], tmp_path)
 
 
 @pytest.mark.parametrize("name", ["walls8", "walls9"])
 def test_the_wall_sweep_on_east(name, zsim, tmp_path):
-    x = c3.run(name, zsim, tmp_path, "east", None)
+    x = c3.run(name, zsim, tmp_path, "east", None, python=False)
     assert not x["misses"], x["misses"]
     assert resumes(zsim, tmp_path / f"east-{name}-input.zsfx", x["ticks"], tmp_path)
 
@@ -83,7 +83,7 @@ def test_z_near_alias_gives_way_at_the_first_recount_and_survives_a_save(zsim, t
     z_near = z_cnt3 (nothing counted yet): no bark. The undead stage recounts: z_near is an array of
     its own, saved as such. Resumed from the save, tick 1's dogs read it and warn, exactly as in one
     run; a file saved before any recount keeps the alias."""
-    c3.run("znear", zsim, tmp_path, "small", None)
+    c3.run("znear", zsim, tmp_path, "small", None, python=False)
     inp = tmp_path / "small-znear-input.zsfx"
     _, s0 = ex.restore(str(inp))
     assert s0.z_near is s0.z_cnt3 and s0.z_far is s0.z_cnt3
@@ -146,7 +146,7 @@ def test_dropped_pressers_stay_outside_and_entry_is_capped_each_tick(zsim, tmp_p
     pinned engine's own entry (--pinned-entry, the historical control) does put dropped pressers
     "inside" building -1 at another building's coordinates on this input."""
     t = tmp_path
-    c3.run("entry", zsim, t, "small", None)
+    c3.run("entry", zsim, t, "small", None, python=False)
     inp = t / "small-entry-input.zsfx"
     _, s = ex.restore(str(inp))
     b = int(s.Z.tb[0])
@@ -180,7 +180,7 @@ def test_the_trace_counts_the_dead_inside_on_the_entry_tick(zsim, tmp_path):
     """C3 review P2. The trace of a zombie on the tick it goes in counts it among the dead inside
     (the recount's z_in_b is taken before buildings_step lets anyone in, and is reported apart)."""
     t = tmp_path
-    c3.run("entry", zsim, t, "small", None)
+    c3.run("entry", zsim, t, "small", None, python=False)
     inp = t / "small-entry-input.zsfx"
     _, s = ex.restore(str(t / "small-entry-rs.zsfx"))
     z = int(np.flatnonzero(s.Z.state[:s.Z.n] == c3.Z_INSIDE)[0])
@@ -201,7 +201,7 @@ def test_a_pursuer_follows_its_quarry_indoors_only_from_where_it_could_see(name,
     saw them, as when it loses someone outdoors, and looks about there. Pinned on the Rust result itself
     (c3.checks). The pinned engine (--pinned-pursuit, historical control)
     sends the distant one straight to the building."""
-    x = c3.run(name, zsim, tmp_path, "small", None)
+    x = c3.run(name, zsim, tmp_path, "small", None, python=False)
     assert not x["misses"], x["misses"]
     inp = tmp_path / f"small-{name}-input.zsfx"
     _, a = ex.restore(str(inp))
@@ -218,7 +218,7 @@ def test_a_later_cue_draws_the_lost_pursuer_to_the_house(zsim, tmp_path):
     its quarry; by tick 35 the generator's sound has brought it to the house (lure generator, set at
     tick 6 or later). Saved at tick 6 and resumed = one run."""
     t = tmp_path
-    x = c3.run("pursuit_cue", zsim, t, "small", None)
+    x = c3.run("pursuit_cue", zsim, t, "small", None, python=False)
     assert not x["misses"], x["misses"]
     inp = t / "small-pursuit_cue-input.zsfx"
     _, a = ex.restore(str(inp))
@@ -234,7 +234,7 @@ def test_a_later_cue_draws_the_lost_pursuer_to_the_house(zsim, tmp_path):
 def test_a_save_mid_horde_resumes_exactly(zsim, tmp_path):
     """A save between the horde's first count (tick 0) and its announcement (tick 36): resumed it
     is the same as one run (ids, the siege record, the generator)."""
-    c3.run("hordes", zsim, tmp_path, "small", None)
+    c3.run("hordes", zsim, tmp_path, "small", None, python=False)
     inp = tmp_path / "small-hordes-input.zsfx"
     go(zsim, "step", inp, "--ticks", 20, "--through", "undead", "-o", tmp_path / "a.zsfx")
     go(zsim, "step", tmp_path / "a.zsfx", "--ticks", 20, "--through", "undead", "-o", tmp_path / "rs.zsfx")
@@ -246,7 +246,7 @@ def test_a_save_mid_horde_resumes_exactly(zsim, tmp_path):
 
 def test_two_runs_are_the_same(zsim, tmp_path):
     """Native determinism: the crowded case twice, byte for byte."""
-    c3.run("crowded", zsim, tmp_path, "small", None)
+    c3.run("crowded", zsim, tmp_path, "small", None, python=False)
     inp = tmp_path / "small-crowded-input.zsfx"
     a = json.loads(go(zsim, "step", inp, "--ticks", 12, "--through", "undead", "--quiet", "-o", tmp_path / "a.zsfx"))
     b = json.loads(go(zsim, "step", inp, "--ticks", 12, "--through", "undead", "--quiet", "-o", tmp_path / "b.zsfx"))
@@ -261,7 +261,7 @@ def test_c2_files_are_read_and_resume_intact(zsim, tmp_path):
     current file; written back under the current hash."""
     from test_phase3_c2 import as_hash
     import zsfx
-    c3.run("znear", zsim, tmp_path, "small", None)
+    c3.run("znear", zsim, tmp_path, "small", None, python=False)
     t = tmp_path
     go(zsim, "step", t / "small-znear-input.zsfx", "--ticks", 2, "--through", "fields", "-o", t / "c2.zsfx")
     as_hash(t / "c2.zsfx", t / "old.zsfx", C2_HASH)

@@ -20,6 +20,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "phase3"))
 import export_stage as xs  # noqa: E402
+import parity  # noqa: E402
 
 ZSIM = ROOT / "rust" / "target" / "release" / "zsim"
 CONFIGS = [None, "configs/small.yaml", "configs/navarro.yaml", "configs/navarro_east.yaml"]
@@ -97,16 +98,19 @@ def first_diff(a: dict, b: dict) -> str | None:
     return None
 
 
+@parity.only
 @pytest.mark.parametrize("config", CONFIGS, ids=lambda c: c or "defaults")
 def test_config_and_strain_match_python_for_every_config(config):
     assert first_diff(rust_config(config, []), python_config(config, [])) is None
 
 
+@parity.only
 @pytest.mark.parametrize("overrides", OVERRIDES, ids=lambda o: " ".join(o))
 def test_config_and_strain_match_python_under_overrides(overrides):
     assert first_diff(rust_config("configs/small.yaml", overrides), python_config("configs/small.yaml", overrides)) is None
 
 
+@parity.only
 @pytest.mark.parametrize("seed", list(range(0, 40)) + [2**31 - 1, 2**40 + 3, 2**63 - 1])
 def test_strain_matches_python_across_seeds(seed):
     o = [f"run.seed={seed}"]
@@ -144,6 +148,7 @@ def test_invalid_init_rejected_before_output(tmp_path, settings, field, config_o
     assert "panicked" not in result.stderr and not target.exists()
 
 
+@parity.only
 def test_config_comparison_catches_a_changed_value():
     """Negative control: one changed scalar deep in the tree, and one changed strain draw."""
     a = rust_config("configs/small.yaml", [])
@@ -171,6 +176,7 @@ def _stage(tmp_path, name, config, overrides=(), engine="rust", derived=True):
     return out
 
 
+@parity.only
 @pytest.mark.parametrize("overrides", [[], ["county.world_seed=3"], ["run.seed=7", "strain.enabled=false"]],
                          ids=lambda o: " ".join(o) or "default")
 def test_small_county_stages_match_python(tmp_path, overrides):
@@ -179,6 +185,7 @@ def test_small_county_stages_match_python(tmp_path, overrides):
     assert xs.compare(a, b) == []
 
 
+@parity.only
 @pytest.mark.parametrize("overrides", [[], ["county.lake_refuge=false"]], ids=lambda o: " ".join(o) or "default")
 def test_east_navarro_stages_match_python(tmp_path, overrides):
     a = _stage(tmp_path, "e", "configs/navarro_east.yaml", overrides, "python")
@@ -186,6 +193,7 @@ def test_east_navarro_stages_match_python(tmp_path, overrides):
     assert xs.compare(a, b) == []
 
 
+@parity.only
 def test_stage_comparison_catches_deliberate_discrepancies(tmp_path):
     """Negative controls: one bit of a building's position, one cell of the water distance, the
     refuge's id in the header, a reordered ball query, and a different world seed are each named."""

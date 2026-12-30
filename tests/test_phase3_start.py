@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "tools" / "phase3"))
 import compare_state  # noqa: E402
 import export_stage as xs  # noqa: E402
 import export_state as ex  # noqa: E402
+import parity  # noqa: E402
 import zsfx  # noqa: E402
 
 ZSIM = ROOT / "rust" / "target" / "release" / "zsim"
@@ -57,6 +58,8 @@ DIFFER |= {"sim.Z." + k for k in (
     "drift_ticks", "fed_t", "floor", "frail", "gear", "horde", "hp", "hx", "hy", "interest", "kills", "kind",
     "lure_b", "lure_k", "lure_t", "lure_x", "lure_y", "person", "restless", "state", "stride", "tb", "th",
     "turned_tick", "tx", "ty", "x", "y")} | {"sim.interiors._zkey", "sim.interiors.z", "sim.scratch_used"}
+pytestmark = parity.only
+
 # the only building columns the households' supplies change
 STOCKS = {"food", "guns", "ammo", "dogs", "radio", "meds", "chronic"}
 
