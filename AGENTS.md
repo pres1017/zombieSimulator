@@ -16,6 +16,10 @@ Use [the product roadmap](docs/product-roadmap.md) for scope and [engineering pr
 | `PRESTON_DECISION_REQUIRED <sha>` | Give options, a recommendation and the decision needed |
 | `BLOCKED <sha>` | Explain what prevents progress and what would unblock it |
 
+## Checks
+
+A pull request's GitHub checks finish in 15 minutes, 20 at most (Preston, 2026-12-30), counted from the push to the last job. Look at the time whenever you add a test, a scenario or a job. If they go over, trim: share a run between tests, use fewer seeds, move a file to a shorter part (`.github/rust-tests.sh`), or drop what repeats another check. Keep deterministic replay, save and resume, and integrity tests. Ask Preston only if there is no way to stay under 20 minutes without losing something that matters. Films, sweeps and exact Python comparisons (`ZSIM_PARITY=1`, `tests/parity.py`) are not part of the checks.
+
 ## Responding to review
 
 Astra posts one PR conversation comment per checkpoint with the reviewed SHA, evidence, findings and next step. Check the current head before acting. If Claude's session does not receive GitHub comments automatically, read the latest matching comment when resumed. Ignore stale instructions, quoted markers and duplicate deliveries.

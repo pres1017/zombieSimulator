@@ -111,7 +111,7 @@ func _openings() -> Array:
 	var all := []
 	var t := main.world as Town
 	main.set_playing(false)
-	for b: int in Array(main.sim.stage_buildings(HOUSE).slice(0, 4)) + Array(main.sim.stage_buildings(HOSPITAL).slice(0, 1)):
+	for b: int in Array(main.sim.stage_buildings(HOUSE).slice(0, 1 if brief else 4)) + Array(main.sim.stage_buildings(HOSPITAL).slice(0, 1)):
 		main.hud.back()
 		main.rig.follow = Callable()
 		main.rig.go(main._where(3, b), (main as TownMain)._whole(b), true)

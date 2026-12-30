@@ -141,7 +141,7 @@ func _measure() -> String:
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	var seat: Dictionary = main.world.towns.filter(func(t: Dictionary) -> bool: return t.rank == 2)[0]
 	var out := {"device": main.device.report(main.sim, main.status), "stages": []}
-	for playing: bool in [false, true]:
+	for playing: bool in ([true] if brief else [false, true]):
 		if playing:
 			main.sim.play(0.0)
 			main.playing = true
@@ -191,7 +191,7 @@ func _answers() -> Dictionary:
 			["since_the_beginning", {"do": "since", "from": 0, "county": true, "people": [a]}], ["discover", {"do": "discover"}],
 			["report", {"do": "report", "closed": true}], ["playback", {"do": "playback", "closed": true}]]:
 		var took: Array[float] = []
-		for k in 5:
+		for k in (1 if brief else 5):
 			if _over():
 				return out
 			var of: Dictionary = q[1].duplicate()
@@ -200,7 +200,7 @@ func _answers() -> Dictionary:
 			await ask(of)
 			took.append(snappedf((Time.get_ticks_usec() - t) / 1000.0, 0.1))
 		took.sort()
-		out[q[0]] = [took[2], took[4]]
+		out[q[0]] = [took[took.size() / 2], took[-1]]
 	print("BENCH ", JSON.stringify(out))
 	return out
 

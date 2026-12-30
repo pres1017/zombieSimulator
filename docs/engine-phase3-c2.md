@@ -21,7 +21,7 @@ every resident inside directly.
 |---|---|
 | Rust | `rust/sim-core/src/tick/` (`emit.rs` `_emit` and the dog warning, `field.rs` `Field`, `moans.rs` `build_moans`, `mod.rs` harness, `fields_stage`, `sound_trace`); `zsim step --through fields [--trace-person P]` |
 | Python reference harness | `tools/phase3/c1_python.py --through fields` |
-| Scenarios and comparison | `tools/phase3/c2_scenarios.py`; pytest `tests/test_phase3_c2.py` (CI tickzero job) |
+| Scenarios and comparison | `tools/phase3/c2_scenarios.py`; pytest `tests/test_phase3_c2.py` (CI tickzero job; the comparison with Python only with `ZSIM_PARITY=1`) |
 | Rust tests | `rust/sim-core/tests/fields.rs` (13) |
 | Snapshot schema | two new conditional fields, `sim.b_dog_logged` and `sim.social.joined`; pre-C2 files still read (section 5) |
 | Outputs | project files `engine-phase3/c2/` (per-map tables, stage reports, the 3C trace) |

@@ -2,6 +2,8 @@
 inputs (tools/phase3/c2_scenarios.py), compared exactly; the harness's correctly rounded falloff;
 a resume across dusk in both engines.
 
+The comparison with Python runs only with ZSIM_PARITY=1 (tests/parity.py); what each scenario expects is checked always.
+
 Needs the zsim binary (cargo build --release in rust/); skips without it unless ZSIM_REQUIRED=1.
 """
 from __future__ import annotations
@@ -18,6 +20,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "phase3"))
 import c2_scenarios as c2  # noqa: E402
+import parity  # noqa: E402
 import tickzero as tz  # noqa: E402
 
 ZSIM = ROOT / "rust" / "target" / "release" / "zsim"
@@ -33,10 +36,11 @@ def zsim():
 
 
 @pytest.mark.parametrize("name", list(c2.SCENARIOS))
-def test_fields_match_python(name, zsim, tmp_path):
-    x = c2.run(name, zsim, tmp_path, "small", None)
-    assert x["fields"]["ok"], x["fields"]
-    assert x["events_same"], (x["events_py"], x["events_rs"])
+def test_fields(name, zsim, tmp_path):
+    x = c2.run(name, zsim, tmp_path, "small", None, python=parity.ON)
+    if parity.ON:
+        assert x["fields"]["ok"], x["fields"]
+        assert x["events_same"], (x["events_py"], x["events_rs"])
     assert not x["misses"], x["misses"]
 
 
@@ -62,7 +66,7 @@ def test_the_harness_takes_the_correctly_rounded_falloff_power():
 
 
 def test_a_resume_across_dusk_matches_in_both_engines(zsim, tmp_path):
-    c2.run("dusk", zsim, tmp_path, "small", None)
+    c2.run("dusk", zsim, tmp_path, "small", None, python=False)
     inp = tmp_path / "small-dusk-input.zsfx"
     env = dict(os.environ, OPENBLAS_NUM_THREADS="1")
 

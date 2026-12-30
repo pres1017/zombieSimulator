@@ -15,7 +15,7 @@ Navarro, and in 3 scenarios on Navarro seeds 2 and 7 (57 of 57). No difference n
 |---|---|
 | Rust | `rust/sim-core/src/tick/` (`mod.rs` harness, `world.rs` `_world_events`, `utilities.rs` `Utilities.tick`, `cfg.rs` config view); `zsim step` |
 | Python reference harness | `tools/phase3/c1_python.py` |
-| Scenarios and comparison | `tools/phase3/c1_scenarios.py`; pytest `tests/test_phase3_c1.py` (CI tickzero job) |
+| Scenarios and comparison | `tools/phase3/c1_scenarios.py`; pytest `tests/test_phase3_c1.py` (CI tickzero job; the comparison with Python only with `ZSIM_PARITY=1`) |
 | Rust tests | `rust/sim-core/tests/tick.rs` (11) |
 | Outputs | project files `engine-phase3/c1/` (per-map tables, per-scenario reports with stage changes) |
 

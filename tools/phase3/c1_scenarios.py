@@ -111,7 +111,8 @@ def _sans_awareness(events: list) -> list:
 
 
 def run(name: str, zsim: str, out: Path, map_: str, seed: int | None, table: dict | None = None,
-        through: str = "world") -> dict:
+        through: str = "world", python: bool = True) -> dict:
+    """One scenario in Rust, held against what it expects, and with `python` also against the Python engine."""
     sets, patch, ticks, expect = (table or SCENARIOS)[name]
     pre = f"{map_}-{name}"
     start = out / f"{pre}-start.zsfx"
@@ -131,14 +132,18 @@ def run(name: str, zsim: str, out: Path, map_: str, seed: int | None, table: dic
         pj = "@" + str(out / f"{pre}-patch.json")
     sh([py, "tools/phase3/c1_python.py", str(start), "--ticks", "0", "--patch", pj, "-o", str(inp)])
     t = time.time()
-    p = json.loads(sh([py, "tools/phase3/c1_python.py", str(inp), "--ticks", str(ticks), "--through", through,
-                       "-o", str(out / f"{pre}-py.zsfx")]))
+    p = {"events": []}
+    if python:
+        p = json.loads(sh([py, "tools/phase3/c1_python.py", str(inp), "--ticks", str(ticks), "--through", through,
+                           "-o", str(out / f"{pre}-py.zsfx")]))
     py_s = time.time() - t
     r = json.loads(sh([zsim, "step", str(inp), "--ticks", str(ticks), "--through", through,
                        "-o", str(out / f"{pre}-rs.zsfx")]))
     # the awareness path is the Rust engine's own since C4a: compared everywhere else
-    cmp_ = sh([py, "tools/phase3/compare_state.py", str(out / f"{pre}-py.zsfx"), str(out / f"{pre}-rs.zsfx"),
-               "--ignore-c4a"])
+    cmp_ = "not compared"
+    if python:
+        cmp_ = sh([py, "tools/phase3/compare_state.py", str(out / f"{pre}-py.zsfx"), str(out / f"{pre}-rs.zsfx"),
+                   "--ignore-c4a"])
     same = "IDENTICAL" in cmp_
     got = kinds(r["events"])
     misses = []
