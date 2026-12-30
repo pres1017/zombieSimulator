@@ -13,7 +13,7 @@ use super::outcome::{self, Wound};
 use super::raids;
 use super::undead::{trust_adjust, trust_of, Z_CONTAINED, Z_PRESS};
 use super::walk::owe;
-use super::{errands, mood, news, perceive, recovery, scout, surplus, Ev, Run};
+use super::{apart, errands, mood, news, perceive, recovery, scout, surplus, Ev, Run};
 use crate::error::Result;
 use crate::rng::Generator;
 use crate::state::codec::{Dict, Nd, Set};
@@ -171,6 +171,7 @@ pub(crate) fn step(r: &mut Run, g: &mut Generator) -> Result<Tally> {
     }
     if tick % 12 == 2 {
         guardians(r, &mut w, &mut t)?;
+        apart::hourly(r, &mut w, g)?;
     }
     if tick % 12 == 7 && super::emit::is_night(r) {
         car_shelter(r, &mut w, &mut t)?;

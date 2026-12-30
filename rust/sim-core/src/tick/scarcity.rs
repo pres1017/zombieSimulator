@@ -410,7 +410,9 @@ fn go(r: &mut Run, w: &mut World, g: &mut Generator, lead: usize, people: &[usiz
         // (dead at the door, or away with the leader: nothing more to do)
         if at(r, m, b) && r.snap.sim.H.mobile.data[m] {
             super::walk::left_outside(r, g, m, b as i32)?;
-            if m != lead && r.snap.sim.H.alive.data[lead] {
+            // (those who are a group of their own by now, `parting`, are led by one of them)
+            let group = &r.snap.sim.H.group.data;
+            if m != lead && r.snap.sim.H.alive.data[lead] && group[m] == group[lead] {
                 decide::lead(r, w, lead, m);
             }
         }

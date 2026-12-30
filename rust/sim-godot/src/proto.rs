@@ -235,8 +235,9 @@ impl SimHost {
         let Some(s) = &mut self.stage else { return VarDictionary::new() };
         let Some((k, c, ms)) = s.loader.take() else { return VarDictionary::new() };
         s.made = (s.made.0.max(ms), s.made.1 + ms, s.made.2 + 1);
-        let Chunk { x, y, ground, solid, dark, wires, plants: p, lamps } = c;
+        let Chunk { x, y, ground, solid, dark, wires, plants: p, lamps, fences } = c;
         s.live.lamps.insert(k, lamps);
+        s.live.fences.insert(k, fences);
         let mut d = vdict! {
             "i" => k.i, "j" => k.j, "near" => k.grain == Grain::Near, "at" => Vector3::new(x, 0.0, -y),
             "corners" => (ground.pos.len() + solid.pos.len()) as i64,
@@ -254,6 +255,7 @@ impl SimHost {
     fn stage_drop(&mut self, i: i64, j: i64, near: bool) {
         self.stage.iter_mut().for_each(|s| {
             s.live.lamps.remove(&key(i, j, near));
+            s.live.fences.remove(&key(i, j, near));
         });
     }
 
@@ -313,6 +315,23 @@ impl SimHost {
         fill(&mut contacts, &mut s.live.contacts, FLOATS);
         let d = s.live.shown;
         [d.people, d.undead, d.bodies, d.cars, d.lights, d.left_out].iter().map(|&n| n as i32).collect()
+    }
+
+    /// Whom the player wants to make out: the undead, the special ones among them, the living.
+    #[func]
+    fn stage_make_out(&mut self, undead: bool, special: bool, living: bool) {
+        if let Some(s) = &mut self.stage {
+            s.live.made_out = [undead, special, living];
+        }
+    }
+
+    /// The light about them, in the view of the last `stage_draw`. How many have it.
+    #[func]
+    fn stage_glows(&mut self, mut glows: Gd<MultiMesh>) -> i32 {
+        let Some(s) = &mut self.stage else { return 0 };
+        let n = s.live.glows.len() / FLOATS;
+        fill(&mut glows, &mut s.live.glows, FLOATS);
+        n as i32
     }
 
     /// Everything that lies or stands about (`models::thing`), by number.

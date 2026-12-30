@@ -26,6 +26,7 @@ pub mod gait;
 pub mod indoors;
 pub mod inside;
 pub mod land;
+pub mod lanes;
 pub mod live;
 pub mod loader;
 pub mod mesh;

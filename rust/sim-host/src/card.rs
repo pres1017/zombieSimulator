@@ -5,6 +5,7 @@
 //! {"do":"building","id":7}   {"do":"undead","id":7}   {"do":"town","id":0}
 //! {"do":"find","name":"Boone"}   people of that name
 //! {"do":"suggest"}           some families worth following
+//! {"do":"unfolding"}         who is in the midst of something right now, and what (see `story::unfolding`)
 //! {"do":"digest"}            what the state is, for comparing two runs
 //! ```
 //!
@@ -31,7 +32,7 @@ use sim_core::tick::{rooms, Run};
 use crate::map::Map;
 use crate::runs::clock;
 use crate::story;
-use crate::tell::{doing, sentence};
+use crate::tell::doing;
 
 const PARTS: [&str; 6] = ["head", "body", "left arm", "right arm", "left leg", "right leg"];
 /// The newest of what happened to someone; older than that is counted, not told.
@@ -101,7 +102,18 @@ impl Asker {
         let mut v = self.past.as_ref().expect("just opened").now();
         // (what is seen may still be on the way to the newest tick: a story is told as of then)
         let told = [
-            "story", "watch", "lines", "circle", "trace", "horde", "discover", "anyone", "find", "since", "report",
+            "story",
+            "watch",
+            "lines",
+            "circle",
+            "trace",
+            "horde",
+            "discover",
+            "unfolding",
+            "anyone",
+            "find",
+            "since",
+            "report",
             "playback",
         ]
         .contains(&q["do"].as_str().unwrap_or_default());
@@ -140,6 +152,7 @@ impl Asker {
                 let town = q["town"].as_f64().map(|k| k as usize).filter(|k| *k < self.map.towns.len());
                 story::discover(v, town.map(area)).map_err(bad)
             }
+            "unfolding" => story::unfolding(v).map_err(bad),
             "anyone" => story::anyone(v, q["n"].as_f64().unwrap_or(0.0) as usize).map_err(bad),
             "story" => {
                 let p = match q["undead"].as_f64() {
@@ -153,7 +166,8 @@ impl Asker {
             }
             "watch" => {
                 let from = q["from"].as_f64().map_or(v.tick(), |t| t as i64);
-                story::watch(v, id(f.people())? as i64, from, self.dev).map_err(bad)
+                story::watch(v, id(f.people())? as i64, from, q["still"].as_f64().map(|p| p as i64), self.dev)
+                    .map_err(bad)
             }
             "since" => {
                 let these = |k: &str, n: usize| -> Vec<usize> {
@@ -349,7 +363,7 @@ impl Cards<'_> {
             a.is_some_and(|a| !story::noticed(self.v, a, e).unwrap_or(false))
         };
         for e in all.iter().filter(|e| !skip(e) && !hidden(e)) {
-            let Some(text) = sentence(self.f, e, self.dev) else { continue };
+            let Some(text) = story::sentence_of(self.v, e, self.dev) else { continue };
             if out.iter().rev().take(3).any(|l| l["text"] == text.as_str()) {
                 continue;
             }
@@ -399,8 +413,10 @@ impl Cards<'_> {
                 format!("Dead since {}{of}", clock(f, h.death_tick.data[k].into()))
             }
             (true, true, _) => "Left the county".into(),
-            (true, false, _) if bitten && knows => "Alive, bitten, and knows it".into(),
-            (true, false, _) if bitten => "Alive, bitten, and does not know".into(),
+            (true, false, _) if bitten => {
+                let how = story::wounded(&self.v, p).unwrap_or("bitten");
+                format!("Alive, {how}{}", if knows { story::knows_of(how) } else { ", and does not know" })
+            }
             _ => "Alive".into(),
         };
         say("Fate", fate);

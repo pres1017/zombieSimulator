@@ -9,11 +9,13 @@
 | [4A](phase-4a.md) People and families | #43 | A sheet that grows from a face to a whole life; families side by side; how somebody turned and whom they turned; finding people by what happened to them |
 | [4B](phase-4b.md) Watching | #44 | Portraits, marks and alerts, "Since you last looked", stepping through the past, a camera that follows a story, with four ways to set it |
 | [4C](phase-4c.md) Beginnings and endings | #46 | A page to make an outbreak on, five beginnings and a riddle, an ordinary day first, the closing report, the county played back |
-| [4D](phase-4d.md) Holding together | this one | Shared events told once, rescues on record, parents who choose, both sides of a fight in the picture |
+| [4D](phase-4d.md) Holding together | #47 | Shared events told once, rescues on record, parents who choose, both sides of a fight in the picture |
 
 The engine went from version 7 to 13 in those two days, always because a story did not make sense when it was read.
 
 **What holds.** Every sentence rests on a line of the record, and a test over several hundred people checks it. The same seed gives the same run, also when it is watched or put away in between. What somebody does not know is said to be unknown to them.
+
+**After this was written** Preston asked for [one last round of repairs](phase-4-repairs.md): parents who find their children on a school day, ways to every house, highlights, and the points of the old footage list.
 
 ## The faults that kept coming back
 
@@ -53,7 +55,7 @@ Nearly all that was found in four parts, by reading, by Astra or by Preston, is 
 
 7. **Turned away, a family walks on** although their car stands at the door.
 8. **Husband and wife are a tie of the household, not of the heart.** Only couples who find each other during an outbreak are partners to the engine, so somebody married could fall in love with another. It is rare: 5 new couples in 24 outbreaks.
-9. **Fear does not stop anybody in the street.** Somebody who freezes there walks on to the nearest house or behind whoever leads them. The words say so now. Whether they should stand still, and what that costs, is a question for Preston.
+9. **Fear did not stop anybody in the street.** Somebody who froze there walked on to the nearest house or behind whoever led them. Since engine 15 [they stand still](phase-4-repairs.md#survivor-groups-and-people-who-freeze).
 10. **A neighbor killed right outside a door** is not noticed inside.
 11. **Two fights over one zombie** in one step, with no way between them, show it in only the first.
 12. The list from [Phase 3](phase-3-retrospective.md#still-wrong-in-the-order-i-would-take-it), 6 to 10: outlines, rooms, doorways.

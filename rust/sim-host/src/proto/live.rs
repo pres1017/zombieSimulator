@@ -14,7 +14,7 @@ use sim_core::history::record::{house, state};
 use sim_core::tick::blows::{Arm, Clash, Part};
 use sim_core::tick::Heard;
 
-use super::chunk::{Key, Lamp, WIDTH};
+use super::chunk::{Fence, Key, Lamp, WIDTH};
 use super::clash::{brisk, in_haste, Cue, Doing, Fights, Ground, ENDS};
 use super::folk::Folk;
 use super::gait::{
@@ -22,7 +22,7 @@ use super::gait::{
 };
 use super::indoors::{How, Indoors, Seen, Within};
 use super::inside::broken_way;
-use super::land::{deep, Land, Lot};
+use super::land::{deep, on_segment, Land, Lot};
 use super::mesh::{dice, pick};
 use super::models;
 use super::parking::Grounds;
@@ -51,6 +51,8 @@ const MOST_CARS: usize = 2500;
 /// Street lamps drawn at once at most: beyond that they are a glow, and fewer and brighter make the same.
 const MOST_LAMPS: usize = 2000;
 const MOST: usize = 6000;
+/// From this scale on there is a light about whoever the player wants to make out.
+const GLOWS_FROM: f32 = 0.5;
 /// Ways worked out in a frame at most.
 const WAYS: usize = 48;
 /// From so many pixels a second on across the screen something leaves a trail: one faint picture so
@@ -234,9 +236,15 @@ pub struct Live {
     heard: usize,
     /// The lamps of the squares that are there.
     pub lamps: HashMap<Key, Vec<Lamp>>,
+    /// And their fences, which people climb over where their way leads across.
+    pub fences: HashMap<Key, Vec<Fence>>,
     pub chosen: Option<(Kind, i64)>,
     pub dev: bool,
     pub figures: Vec<f32>,
+    /// The light about those the player wants to make out: like [`Self::figures`], and through every wall.
+    pub glows: Vec<f32>,
+    /// Which of them: the undead, the few special ones, the living.
+    pub made_out: [bool; 3],
     pub cars: [Vec<f32>; 8],
     pub lights: Vec<f32>,
     /// The dark under cars and feet: only in the refined treatment.
@@ -317,9 +325,12 @@ impl Live {
             inside: Indoors::default(),
             heard: 0,
             lamps: HashMap::new(),
+            fences: HashMap::new(),
             chosen: None,
             dev: false,
             figures: vec![],
+            glows: vec![],
+            made_out: [false; 3],
             cars: Default::default(),
             lights: vec![],
             contacts: vec![],
@@ -683,7 +694,79 @@ impl Live {
                 let at = lot.outward((p.0 + 0.2 * (dice(id, 19) - 0.5), p.1));
                 Some(Berth { at, angle, road: false }).filter(|b| self.room(b, model, id, s, all))
             })
-            .or_else(|| if self.land.refined { self.on_grass(b, id, model, s, all) } else { None })
+            .or_else(|| {
+                let street = || self.along_street(b, id, model, s, all);
+                let grass = || self.on_grass(b, id, model, s, all);
+                self.land.refined.then(|| street().or_else(grass)).flatten()
+            })
+    }
+
+    /// Where every place is taken: at the curb of the streets about, the nearest first, clear of
+    /// crossings and of anybody's way in.
+    fn along_street(&self, b: u32, id: u32, model: usize, s: &Snap, all: &[Berth]) -> Option<Berth> {
+        let lot = &self.land.lots[b as usize];
+        let homes = matches!(class(self.map.houses[b as usize].kind), Class::Home | Class::Farm);
+        // (nobody parks on a road that is a field away)
+        let near = lot.w.max(lot.d) / 2.0 + 35.0;
+        if lot.far > near {
+            return None;
+        }
+        let reach = near + if homes { 45.0 } else { 90.0 };
+        let long = models::SIZE[model].0 + 1.3;
+        let mut spots = vec![];
+        for k in self.land.roads_by(lot.x, lot.y, reach) {
+            let (r, kind) = self.map.roads[k as usize];
+            let l = dist((r[0], r[1]), (r[2], r[3]));
+            if !(1..=3).contains(&kind) || l < 24.0 {
+                continue;
+            }
+            let (cs, sn) = ((r[2] - r[0]) / l, (r[3] - r[1]) / l);
+            let half = WIDTH[usize::from(kind)] / 2.0;
+            // (two wheels on the sidewalk, or off on the shoulder)
+            let out = half + if self.land.town((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0) { 0.1 } else { 1.0 };
+            let n = ((l - 20.0) / long) as i32;
+            for j in 0..n {
+                let t = 10.0 + (j as f32 + 0.5) * (l - 20.0) / n as f32;
+                for side in [1.0, -1.0] {
+                    // (on the right of the way it points)
+                    let at = (r[0] + cs * t + sn * out * side, r[1] + sn * t - cs * out * side);
+                    let far = dist(at, (lot.x, lot.y));
+                    if far < reach {
+                        spots.push((far, k, at, sn.atan2(cs) + if side < 0.0 { PI } else { 0.0 }));
+                    }
+                }
+            }
+        }
+        spots.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
+        let (length, wide) = models::SIZE[model];
+        let free = |k: u32, at: P, angle: f32| {
+            let body = Lot { x: at.0, y: at.1, w: length + 0.6, d: wide + 0.4, angle, ..*lot };
+            let (s, c) = angle.sin_cos();
+            let along = [-0.45, 0.0, 0.45].map(|t| (at.0 + c * length * t, at.1 + s * length * t));
+            let others = self.land.roads_by(at.0, at.1, 14.0);
+            others.into_iter().filter(|&j| j != k).all(|j| {
+                // (the next length of the same street does not count, a street that crosses it does)
+                let (r, kind) = self.map.roads[j as usize];
+                let (dx, dy) = (r[2] - r[0], r[3] - r[1]);
+                let straight = (dx * c + dy * s).abs() > 0.94 * dx.hypot(dy);
+                let near = dist(at, on_segment(at, &r));
+                near > WIDTH[usize::from(kind.min(4))] / 2.0 + if straight { 0.0 } else { 7.0 }
+            }) && self
+                .land
+                .stands_by(at.0, at.1, 6.0)
+                .into_iter()
+                .all(|j| deep(&body, &self.land.lots[j as usize]).is_none())
+                && !along.iter().any(|p| self.land.lanes.holds(*p, 0.4))
+                && !self.land.grounds_by(at.0, at.1, 40.0).into_iter().any(|j| {
+                    let (g, l) = (self.grounds(j), &self.land.lots[j as usize]);
+                    along.iter().any(|p| g.holds(l.inward(p.0, p.1), 0.3))
+                })
+        };
+        spots.into_iter().take(160).find_map(|(_, k, at, angle)| {
+            let at = (at.0 + 0.2 * (dice(id, 16) - 0.5), at.1 + 0.2 * (dice(id, 19) - 0.5));
+            let it = Berth { at, angle: angle + 0.05 * (dice(id, 15) - 0.5), road: false };
+            Some(it).filter(|b| self.room(b, model, id, s, all) && free(k, at, angle))
+        })
     }
 
     /// Where every place is taken: on the lawn and wherever else there is room, as it came to a stop.
@@ -727,7 +810,7 @@ impl Live {
 
     /// Whether a place is one where cars stand or go: a marked place, a drive or a lane.
     fn for_cars(&self, p: P) -> bool {
-        let stalls = self.land.stands_by(p.0, p.1, 26.0).into_iter().any(|b| {
+        let stalls = self.land.grounds_by(p.0, p.1, 26.0).into_iter().any(|b| {
             let g = self.grounds(b);
             !g.stalls.is_empty() && g.stall_at(self.land.lots[b as usize].inward(p.0, p.1), 0.25)
         });
@@ -745,12 +828,17 @@ impl Live {
             return vec![a, b];
         }
         let curb = |p: P| self.land.road(&self.map, p.0, p.1, 90.0).filter(|r| r.2 > 1.0).map(|r| r.1);
-        let (ca, cb) = (curb(a), curb(b));
+        // (whoever has a lane takes it)
+        let (la, lb) = (self.lane(a), self.lane(b));
+        let ca = la.last().copied().or_else(|| curb(a));
+        let cb = lb.last().copied().or_else(|| curb(b));
         let mid = self.map.ways.between(ca.unwrap_or(a), cb.unwrap_or(b));
-        let mut out = Vec::with_capacity(mid.len() + 2);
+        let mut out = Vec::with_capacity(mid.len() + la.len() + lb.len() + 2);
         // (it begins and ends where they are, also when that is on a road or far from any)
         out.push(a);
+        out.extend(la);
         out.extend(mid);
+        out.extend(lb.into_iter().rev());
         out.push(b);
         out.dedup_by(|p, q| dist(*p, *q) < 0.3);
         // (nobody goes all around the houses to get across a field)
@@ -758,6 +846,17 @@ impl Live {
             return vec![a, b];
         }
         out
+    }
+
+    /// From a place on somebody's ground out to the road, if they have a lane.
+    fn lane(&self, p: P) -> Vec<P> {
+        let lanes = &self.land.lanes;
+        let mine = |b: u32| {
+            let lot = &self.land.lots[b as usize];
+            lot.holds(p.0, p.1, 5.0) || self.grounds(b).holds(lot.inward(p.0, p.1), 2.5)
+        };
+        let owner = lanes.by(p, 70.0).into_iter().map(|k| lanes.all[k as usize].b).find(|&b| mine(b));
+        owner.and_then(|b| lanes.out(b, p)).unwrap_or_default()
     }
 
     /// Whether a vehicle that stands now covers a place.
@@ -838,6 +937,7 @@ impl Live {
     pub fn frame(&mut self, e: Eye) {
         self.hits.clear();
         self.figures.clear();
+        self.glows.clear();
         self.lights.clear();
         self.contacts.clear();
         self.cars.iter_mut().for_each(Vec::clear);
@@ -891,6 +991,7 @@ impl Live {
             self.draw_figures(Kind::Undead, &now, &prev, e, dt);
             self.draw_figures(Kind::Person, &now, &prev, e, dt);
             self.draw_inside(&now, &prev, fresh, e, dt);
+            self.glow_inside(&now, e);
             if fresh {
                 self.fight(&now, e);
             }
@@ -1488,10 +1589,16 @@ impl Live {
                     self.figure(kind, now, id, at, h, p, TRAIL_FAINT.max(m.gone), e);
                 }
             }
+            let over = if close && m.moving && !(undead && crawls(f.s[k])) { self.over(m.at, m.heading) } else { 0.0 };
+            let had = self.glows.len();
             self.figure(kind, now, id, m.at, m.heading, p, m.gone, e);
+            if over > 0.0 {
+                raise(&mut self.figures, 0, over);
+                raise(&mut self.glows, had, over);
+            }
             if m.gone < 0.6 {
                 let down = self.fights.down((undead, id));
-                self.hits.push(Hit { kind, id, at: m.at, b: -1, high: 0.0, down });
+                self.hits.push(Hit { kind, id, at: m.at, b: -1, high: over, down });
             }
             if undead {
                 self.shown.undead += 1;
@@ -1578,10 +1685,10 @@ impl Live {
             // (whoever lies is drawn in the middle of a picture whose foot is on the spot)
             let down = if v.how == How::InBed && does.is_none() { 0.72 } else { 0.0 };
             let at = (v.at.0 + e.yaw.sin() * down, v.at.1 - e.yaw.cos() * down);
+            let had = self.glows.len();
             self.figure(v.kind, now, v.id, at, v.heading, p, v.gone, e);
-            if let Some(y) = self.figures.len().checked_sub(FLOATS - 7) {
-                self.figures[y] = high;
-            }
+            raise(&mut self.figures, 0, high);
+            raise(&mut self.glows, had, high);
             let down = v.dead || self.fights.down((undead, v.id));
             self.hits.push(Hit { kind: v.kind, id: v.id, at: v.at, b, high, down });
             match () {
@@ -1881,11 +1988,92 @@ impl Live {
         m.rest = time + 12.0 / b.quick();
     }
 
+    /// Which of the lights somebody has about them, if the player asked for it: 0 the undead, 1 those among
+    /// them who are more than that, 2 the living (and whoever is bitten is one of them: nothing is told).
+    fn made_out(&self, undead: bool, now: &Snap, k: usize) -> Option<usize> {
+        let f = if undead { &now.undead } else { &now.people };
+        let which = match () {
+            _ if !undead => 2,
+            _ if now.variant.get(k).is_some_and(|v| *v > 0) => 1,
+            _ => 0,
+        };
+        (self.made_out[which] && f.s[k] & (state::DEAD | state::GONE) == 0).then_some(which)
+    }
+
+    /// A light about whoever is in a building that is closed, where they might stand.
+    fn glow_inside(&mut self, now: &Snap, e: Eye) {
+        if self.made_out == [false; 3] || e.ppm < GLOWS_FROM {
+            return;
+        }
+        let open = self.inside.building().map_or(-1, |b| b as i32);
+        let mut all: Vec<(bool, usize, usize)> = vec![];
+        for (undead, f, crowd) in [(true, &now.undead, &self.undead), (false, &now.people, &self.people)] {
+            for k in (0..f.at.len()).filter(|&k| f.at[k] >= 0 && f.at[k] != open && e.sees(f.x[k], f.y[k], 40.0)) {
+                // (who is still on the way in has theirs already)
+                if let Some(which) = self.made_out(undead, now, k).filter(|_| crowd.find(k as u32).is_none()) {
+                    all.push((undead, k, which));
+                }
+            }
+        }
+        let keep = MOST as f32 / all.len().max(1) as f32;
+        for (undead, k, which) in all {
+            let id = k as u32;
+            let f = if undead { &now.undead } else { &now.people };
+            let who = Live::who(now, undead, id);
+            if keep < 1.0 && dice(id, 33) > keep {
+                self.shown.left_out += 1;
+                continue;
+            }
+            let lot = &self.land.lots[f.at[k] as usize];
+            let spot = |salt: u32, size: f32| (dice(who, salt) - 0.5) * (size - 1.6).max(0.4);
+            let at = lot.outward((spot(71, lot.w), spot(72, lot.d)));
+            let high = 3.0 * f32::from(f.floor.get(k).copied().unwrap_or(0).max(0));
+            let folk = self.map.folk.get(who as usize).copied().unwrap_or_else(|| Folk::stranger(who));
+            let cell = if e.ppm < FIGURES_FROM {
+                -1.0
+            } else {
+                f32::from(folk.body) * pose::ALL * 8.0 + (dice(who, 73) * 8.0).floor()
+            };
+            self.glow(at, high, folk.size, cell, which, 0.0);
+        }
+    }
+
+    /// How high off the ground somebody is who comes by `at`: over a fence that is in their way, or not at all.
+    pub fn over(&self, at: P, heading: f32) -> f32 {
+        const BEFORE: f32 = 0.9;
+        let (s, c) = heading.sin_cos();
+        let mut high = 0.0f32;
+        for &(p, q, h) in self.fences.values().flatten() {
+            if (p.0 - at.0).abs() > 4.0 || (p.1 - at.1).abs() > 4.0 {
+                continue;
+            }
+            let (u, v) = (q.0 - p.0, q.1 - p.1);
+            let long = u.hypot(v);
+            let along = ((at.0 - p.0) * u + (at.1 - p.1) * v) / long;
+            let off = ((at.0 - p.0) * v - (at.1 - p.1) * u) / long;
+            // (who walks along it stays on the ground)
+            let across = ((c * v - s * u) / long).abs();
+            if (-0.1..=long + 0.1).contains(&along) && off.abs() < BEFORE && across > 0.3 {
+                high = high.max(h * 0.8 * (1.0 - (off / BEFORE).powi(2)));
+            }
+        }
+        high
+    }
+
+    fn glow(&mut self, at: P, high: f32, size: f32, cell: f32, which: usize, gone: f32) {
+        Live::put(&mut self.glows, at, 0.0, size, [0.0; 4], [cell, which as f32, 0.0, gone]);
+        raise(&mut self.glows, 0, high);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn figure(&mut self, kind: Kind, now: &Snap, id: u32, at: P, heading: f32, p: f32, gone: f32, e: Eye) {
         let undead = kind == Kind::Undead;
         let s = if undead { now.undead.s[id as usize] } else { shown(now.people.s[id as usize], self.dev) };
         let mark = if self.chosen == Some((kind, id.into())) { 1.0 } else { 0.0 };
+        let light = self.made_out(undead, now, id as usize).filter(|_| e.ppm >= GLOWS_FROM);
+        if let Some(which) = light.filter(|_| e.ppm < FIGURES_FROM) {
+            self.glow(at, 0.0, 1.0, -1.0, which, gone);
+        }
         if e.ppm < DOTS_TO {
             // a dot, the same on the screen however far (and fading as they themselves are there to be seen)
             let how = match () {
@@ -1937,6 +2125,10 @@ impl Live {
             self.under(at, heading, (1.95 * size, 0.95 * size), 0.50 * (1.0 - gone), e);
         } else {
             self.under(at, e.yaw, (0.80 * size, 0.58 * size), 0.62 * (1.0 - gone), e);
+        }
+        // (a figure that only trails behind somebody who runs has none)
+        if let Some(which) = light.filter(|_| gone != TRAIL_FAINT) {
+            self.glow(at, 0.0, size, row * 8.0 + side, which, gone);
         }
         Live::put(&mut self.figures, at, 0.0, size, c, [row * 8.0 + side, blood, mark, how]);
     }
@@ -2240,7 +2432,9 @@ impl Live {
                 let at = f.at[k];
                 // on the way, in something or too far off to be drawn
                 let crowd = if kind == Kind::Person { &self.people } else { &self.undead };
-                if let Some(m) = crowd.get(k as u32).filter(|m| at >= -1 && m.moving) {
+                // (or about to set out, still where they come from)
+                let goes = |m: &&Mover| m.moving || m.trip.as_ref().is_some_and(|t| !t.stroll);
+                if let Some(m) = crowd.get(k as u32).filter(|m| at >= -1 && goes(m)) {
                     return Some((m.at, if m.trip.as_ref().is_some_and(|t| t.hidden) { -2 } else { -1 }));
                 }
                 if at <= -2 {
@@ -2253,6 +2447,14 @@ impl Live {
                 Some((self.stand(f.x[k], f.y[k], who, 11, 6.0).0, at))
             }
         }
+    }
+}
+
+/// The last of `to` stands that high, m, if there was one put there since it had `had` numbers.
+fn raise(to: &mut [f32], had: usize, high: f32) {
+    if to.len() > had {
+        let y = to.len() - FLOATS + 7;
+        to[y] = high;
     }
 }
 

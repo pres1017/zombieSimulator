@@ -20,7 +20,7 @@ const ALERTS: Array = [
 	["ties", "They find or lose each other", ["reunited", "met", "parted", "gone"], true],
 	["news", "They learn of a death", ["news"], false],
 	["near", "Undead close to them", [], false],
-	["moves", "They go somewhere else", ["leave", "go", "move", "evacuate", "refuge"], false],
+	["moves", "They go somewhere else", ["leave", "go", "move", "evacuate", "refuge", "reach"], false],
 	["places", "A marked place is broken into", [], true],
 ]
 ## So many can be marked: each is asked after with every tick.

@@ -162,10 +162,10 @@ func _fights() -> Dictionary:
 		main.sim.stage_play_fights(on)
 		var tick := main.sim.tick()
 		# (a tick with a fight in it, looked for at a tick a second; there may be none to find)
-		main.set_speed(3)
+		main.set_speed(5)
 		main.set_playing(true)
 		await until(func() -> bool: return _over() or main.sim.tick() > tick and main.sim.stage_fight().z > 0, 30.0)
-		main.set_speed(2)
+		main.set_speed(4)
 		var f := main.sim.stage_fight()
 		if _over() or f.z <= 0:
 			break

@@ -12,7 +12,9 @@ use sim_core::history::view::{Area, Event, Place};
 use sim_core::history::{Facts, View, What};
 
 use super::since::number;
-use super::{deed, family_name, first_case, giver, list, looks, plain, risen, source_in, state, whole, Result};
+use super::{
+    deed, family_name, first_case, giver, list, looks, plain, put_down_by, risen, source_in, state, whole, Result,
+};
 use crate::runs::clock;
 use crate::tell::sentence;
 
@@ -304,7 +306,7 @@ fn turns(v: &View, towns: &[Town], hide: bool, on: bool) -> Result<Vec<Value>> {
                 }
                 continue;
             }
-            "turned" | "rose" if first => {
+            "turned" | "rose" if first && put_down_by(e).is_none() => {
                 let who = f.person(deed(e, "a").unwrap_or(-1));
                 if !seen.iter().any(|k| k == "up") {
                     seen.push("up".into());

@@ -135,6 +135,20 @@ fn many(n: i64, one: &str, more: &str) -> String {
     }
 }
 
+/// Who has the wound that a line like [`sentence`]'s "hides the bite" speaks of; none, where it speaks of none.
+pub fn has_the_wound(e: &Event) -> Option<i64> {
+    match e.kind.as_str() {
+        "recognised_bite" => e.says["b"].as_i64(),
+        "conceal" | "confess" | "realises_bite" | "isolate" | "exiled" | "turned_back" => e.says["a"].as_i64(),
+        _ => None,
+    }
+}
+
+/// The same line where the wound was no bite, but a scratch.
+pub fn of_a(wound: &str, line: &str) -> String {
+    line.replace("the bite", &format!("the {wound}"))
+}
+
 /// `all`: also what gives away more than anyone in the story knows.
 pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
     let s = Say { f, e };
@@ -233,6 +247,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "bite_clean" if !all => format!("{a} is bitten by {}{}.", s.biter(), s.at()),
         "bite_clean" => format!("{a} is bitten by {}{}. It carries nothing.", s.biter(), s.at()),
         "scratched" => format!("{a} is scratched on the {} by {}.", s.s("part"), s.biter()),
+        "turned" if s.n("put_down_by").is_some_and(|w| w >= 0) => format!("{a} dies{}.", s.at()),
         "turned" => format!("{a} dies{} and gets back up.", s.at()),
         // (killed before: their death has a line of its own)
         "rose" => format!("{a} gets back up{}.", s.at()),
@@ -342,6 +357,21 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
         "radio_help" => format!("{a} calls for help on the radio from {}.", bld()),
         "fetch_child" => format!("{a} sets out to fetch {}.", s.p("child")),
         "found_child" => format!("{a} finds {b}."),
+        "word_of" | "no_sign" | "stays_waiting" => {
+            let young: Vec<i64> = std::iter::once(s.n("b")?).chain(s.all("also")).collect();
+            let kids = s.names(&young);
+            let (is, has) = if young.len() == 1 { ("is", "has") } else { ("are", "have") };
+            match (e.kind.as_str(), s.s("how")) {
+                ("no_sign", _) => format!("{a} finds no sign of {kids} at {}.", bld()),
+                ("stays_waiting", _) => {
+                    let waits = if young.len() == 1 { "waits" } else { "wait" };
+                    format!("{a} goes on, and {kids} {waits} at {} for their own people.", bld())
+                }
+                (_, "phone") => format!("{a} hears over the phone that {kids} {is} at {}.", s.b("to")),
+                _ if e.says["out"] == true => format!("{a} hears that {kids} {has} been taken out of the county."),
+                _ => format!("{a} hears at {} that {kids} {has} gone on to {}.", bld(), s.b("to")),
+            }
+        }
         "waits_for_carer" | "child_waiting" => return None,
         "comes_along" => format!("{a} goes along with {}.", s.p("by")),
 
@@ -379,6 +409,9 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
             (Some(o), "grown") => format!("{a} takes charge in place of {}.", s.person(o)),
             _ => format!("{a} takes charge."),
         },
+        "group_leave" if s.s("why") == "went for their child" => {
+            format!("{a} leaves the group to look for a child of the family.")
+        }
         "group_leave" => format!("{a} leaves the group."),
         "rations" => format!("{a} puts everyone at {} on rations.", bld()),
         "stole_food" => format!("{a} takes food from the stores at {}.", bld()),
@@ -388,6 +421,14 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
             format!("{b} throws {who} out of {}.", bld())
         }
         "split" => format!("{a} breaks with {b} and leaves with others."),
+        "parted" => match (s.n("left"), s.all("people")) {
+            (Some(_), own) if own.is_empty() => format!("{a} leaves the group at {}.", bld()),
+            (Some(_), own) => format!("{a} leaves the group at {} with {}.", bld(), s.names(&own)),
+            _ => {
+                let groups = 1 + s.all("also").len();
+                format!("The {} people with {a} break up into {groups} survivor groups{}.", s.n("n")?, s.at())
+            }
+        },
         "challenge" => format!("{a} challenges {b} for the lead."),
         "succession" => format!("{a} takes over from {}.", s.p("old")),
         "vote" => format!("The group at {} votes.", bld()),
@@ -472,8 +513,8 @@ fn choice(pick: &str) -> Option<&'static str> {
         "join" => "join others",
         "offroad" => "leave the road",
         "abandon_car" => "leave the car",
-        "conceal" => "hide the bite",
-        "confess" => "tell of the bite",
+        "conceal" => "hide the wound",
+        "confess" => "tell of the wound",
         "isolate" => "shut themselves away",
         "leave_group" => "go their own way",
         "raid" => "raid others",
@@ -506,9 +547,9 @@ pub fn doing(action: &str) -> &'static str {
         "offroad" => "Driving across the fields",
         "abandon_car" => "Leaving the car",
         "wait_car" => "Waiting in the car",
-        "isolate" => "Shut away, bitten",
-        "conceal" => "Hiding a bite",
-        "confess" => "Telling of a bite",
+        "isolate" => "Shut away from the others",
+        "conceal" => "Hiding a wound",
+        "confess" => "Telling of a wound",
         "follow" => "Following others",
         "leave_group" => "Going their own way",
         "raid" => "Out on a raid",

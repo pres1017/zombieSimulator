@@ -115,7 +115,7 @@ impl Lens {
 impl Census {
     pub fn to_json(&self) -> Value {
         json!({"tick": self.tick, "healthy": self.healthy, "infected": self.infected, "dead": self.dead,
-               "gone": self.gone, "undead": self.undead, "aware": self.aware, "on_foot": self.on_foot,
+               "gone": self.gone, "undead": self.undead, "risen": self.risen, "aware": self.aware, "on_foot": self.on_foot,
                "driving": self.driving})
     }
 }

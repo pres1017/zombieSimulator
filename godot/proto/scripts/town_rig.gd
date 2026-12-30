@@ -22,6 +22,16 @@ var within := 0.0
 ## How far it was turned by hand, radians: everything has a far side.
 var turned := 0.0
 var _turn_to := 0.0
+## A key held down turns it so fast, rad/s, and a pixel of a drag so far.
+const SPIN := 1.9
+const PER_PIXEL := 0.0055
+## A finger that rests so long, s, turns the view from there on. Two fingers do once they have turned so far, rad.
+const RESTS := 0.35
+const TWISTS := 0.12
+## The finger on the picture has rested: what it does now turns the view.
+var turning := false
+var _rested := 0.0
+var _twist := 0.0
 ## A finger is put on the picture, or the wheel turned: the camera is the player's.
 signal touched
 ## This finger has taken the camera back: it may go on and drag, but it does not also touch what is there.
@@ -36,6 +46,17 @@ func turn(by := 1, at_once := false) -> void:
 	_turn_to += by * PI / 2
 	if at_once:
 		turned = _turn_to
+
+
+## Turned by so much, by hand: what is at `pivot` on the screen stays there.
+func spin(by: float, pivot := Vector2.INF) -> void:
+	if leant() < 0.05:
+		return # (the map of the county has north up)
+	var off := pivot - get_viewport_rect().size / 2 if pivot.is_finite() else Vector2.ZERO
+	var was := ground(off)
+	turned += by
+	_turn_to = turned
+	position += was - ground(off)
 
 
 ## This way round, at once.
@@ -130,10 +151,51 @@ func _unhandled_input(e: InputEvent) -> void:
 		if _fingers.is_empty():
 			taken = false
 		touched.emit()
-	super(e)
+	if e is InputEventScreenTouch:
+		turning = false
+		_rested = 0.0
+		_twist = 0.0
+	if e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION and e.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+		spin(-e.relative.x * PER_PIXEL)
+	elif e is InputEventScreenDrag and turning and _fingers.size() == 1:
+		# (the near side goes with the finger, and it is no touch of what is there)
+		_moved = INF
+		_fingers[e.index] = e.position
+		spin(-e.relative.x * PER_PIXEL)
+	elif e is InputEventScreenDrag and _fingers.size() == 2 and _fingers.has(e.index):
+		var from: Vector2 = _fingers[e.index]
+		super(e)
+		for k: int in _fingers:
+			if k != e.index:
+				var other: Vector2 = _fingers[k]
+				var by := (from - other).angle_to(e.position - other)
+				_twist += by
+				if absf(_twist) > TWISTS:
+					_twist = signf(_twist) * TAU # (from now on, whichever way)
+					spin(by, Vector2.INF if follow.is_valid() else (e.position + other) / 2)
+	else:
+		super(e)
+
+
+## Q and E held down, and a finger that rests.
+func _by_hand(delta: float) -> void:
+	if not get_viewport().gui_get_focus_owner() is LineEdit:
+		var by := float(Input.is_physical_key_pressed(KEY_Q)) - float(Input.is_physical_key_pressed(KEY_E))
+		if by != 0.0:
+			spin(by * SPIN * delta)
+	if _fingers.size() == 1 and not turning and _moved <= STILL and not taken and leant() >= 0.05:
+		_rested += delta
+		if _rested >= RESTS:
+			turning = true
+
+
+func let_go() -> void:
+	turning = false
+	super()
 
 
 func step(delta: float) -> bool:
+	_by_hand(minf(delta, 0.1))
 	if absf(_goal / zoom.x - 1.0) > 0.001:
 		_zoom_to(zoom.x * pow(_goal / zoom.x, 1.0 - exp(-delta * (0.55 if _slow else 9.0))))
 	elif zoom.x != _goal:

@@ -59,7 +59,7 @@ const V_OFFROAD: i8 = 3;
 const V_ABANDONED: i8 = 4;
 const V_PICKUP: i8 = 1;
 const V_SEMI: i8 = 2;
-const J_DEPUTY: i8 = 5;
+pub(super) const J_DEPUTY: i8 = 5;
 
 // actions
 pub const A_STAY: i8 = 1;
@@ -95,6 +95,10 @@ pub const A_ERRAND: i8 = 31;
 pub const A_APPROACH: i8 = 32;
 
 const ON_THE_WAY: [i8; 7] = [A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL, A_JOIN, A_RESCUE, A_ERRAND];
+/// How much a parent wants to go for a young child of theirs when they have an idea where the child is.
+const FETCH: f64 = 9.0;
+/// Setting out weighs so much less where the children of others wait and would have to come along.
+const MINDING: f64 = 0.35;
 const OUTDOOR_MOVES: [i8; 9] =
     [A_REUNITE, A_EVACUATE, A_SCAVENGE, A_SEEK_MEDICAL, A_SEEK_SAFE, A_GO_RURAL, A_JOIN, A_RESCUE, A_GUARD];
 /// going to a place that another could do for
@@ -296,6 +300,8 @@ struct Ctx {
     gbase: i64,
     family_apart: bool,
     child_apart: bool,
+    /// ...and there is a place where they would look for the child.
+    child_lead: bool,
     home: i32,
     at_home: bool,
     days: f64,
@@ -789,6 +795,11 @@ fn keep_parties_together(r: &mut Run, w: &World, t: &mut Tally) {
     }
 }
 
+/// [`decide`] for the leader of a new group ([`super::parting`]).
+pub(super) fn think(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally) -> Result<()> {
+    decide(r, w, g, i, t)
+}
+
 /// `AI.decide` for one resident.
 fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally) -> Result<()> {
     let tick = r.snap.sim.tick;
@@ -862,6 +873,23 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
             leave_group(r, w, i, false, "went home")?;
         }
     }
+    if super::apart::stays_put(r, w, i) {
+        let h = &mut r.snap.sim.H;
+        h.decide_now.data[i] = false;
+        h.next_decide.data[i] = (tick + 12) as i32;
+        return Ok(());
+    }
+    // a parent among other people goes for a child of theirs who is somewhere else
+    super::apart::think(r, i);
+    let lead = super::apart::has_a_lead(r, i);
+    if lead && r.snap.sim.threat.data[i] < 0.5 && r.snap.sim.H.mode.data[i] == M_INSIDE {
+        let hh = &r.snap.sim.H.hh.data;
+        if group_of(r, w, i).is_some_and(|gr| {
+            gr.kind != "raid" && gr.leader >= 0 && gr.leader != i as i64 && hh[gr.leader as usize] != hh[i]
+        }) {
+            leave_group(r, w, i, false, "went for their child")?;
+        }
+    }
     // a follower with nothing threatening them just keeps following
     {
         let s = &r.snap.sim;
@@ -883,7 +911,7 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
             return Ok(());
         }
     }
-    if quiet(r, w, g, i)? {
+    if !lead && quiet(r, w, g, i)? {
         let calm = r.cfg.i("humans.decide_interval_calm_ticks")?;
         let j = g.integers(0, 12)?;
         r.snap.sim.H.next_decide.data[i] = (tick + 2 * calm + j) as i32;
@@ -892,7 +920,7 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
         return Ok(());
     }
     let bucket = bucket(r, i);
-    if sticky(r, g, i, bucket)? {
+    if !lead && sticky(r, g, i, bucket)? {
         let j = g.integers(0, 6)?;
         r.snap.sim.H.next_decide.data[i] = (tick + if bucket >= 2 { 12 } else { 24 } + j) as i32;
         t.sticky += 1;
@@ -913,6 +941,13 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     let c = context(r, w, i);
     let mut opts = options(r, w, &c, i)?;
     ease_off(r, &c, i, &mut opts);
+    if c.inside && c.danger < 1.0 && !c.child_apart && opts.iter().any(|o| OUTDOOR_MOVES.contains(&o.a)) {
+        // whoever is the last to stay with children who wait for their own people stays as long as they can
+        let party = followers_here(r, w, i);
+        if party.iter().any(|&k| super::apart::expects_own(r, i, c.b, k)) {
+            opts.iter_mut().filter(|o| OUTDOOR_MOVES.contains(&o.a)).for_each(|o| o.s *= MINDING);
+        }
+    }
     if w.found.has(&r.snap.sim.H, i) {
         no_hiding(r, i, &mut opts);
     }
@@ -1020,7 +1055,7 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     if changed {
         t.changed += 1;
     }
-    let fright = fright(&r.snap.sim, i, a, c.close > 0 && dropped.iter().any(|o| o.a == A_FLEE));
+    let fright = fright(r, w, i, a, c.close > 0 && dropped.iter().any(|o| o.a == A_FLEE));
     if fright > 0 || r.snap.sim.fright.is_some() {
         let n = r.snap.sim.H.n as usize;
         let of = r.snap.sim.fright.get_or_insert_with(|| crate::state::codec::Nd { shape: [n], data: vec![0; n] });
@@ -1028,7 +1063,9 @@ fn decide(r: &mut Run, w: &mut World, g: &mut Generator, i: usize, t: &mut Tally
     }
     log_decision(r, w, &c, i, a, tgt, odd, &avail, &dropped, changed)?;
     let h = &r.snap.sim.H;
-    if a == cur
+    if fright == HELD && h.mode.data[i] == M_WALK && h.b.data[i] < 0 {
+        stand(r, i, a);
+    } else if a == cur
         && tgt == cur_t
         && tgt >= 0
         && ON_THE_WAY.contains(&a)
@@ -1099,19 +1136,62 @@ pub const HELD: i8 = 1;
 const GOES_ON: i8 = 2;
 
 /// Whether fear keeps `i` from running when they choose `a`: they freeze, or they stay with one of the undead by them
-/// although to run was the better thing to do (`flee`), for want of nerve. In the street that stops nobody who is on
-/// the way or led by somebody, and whoever chooses to stay there makes for the nearest shelter.
-fn fright(s: &Sim, i: usize, a: i8, flee: bool) -> i8 {
-    let h = &s.H;
+/// although to run was the better thing to do (`flee`), for want of nerve. In the street they stand where they are,
+/// unless they are on their way in a car or somebody has them by the hand ([`by_the_hand`]).
+fn fright(r: &mut Run, w: &World, i: usize, a: i8, flee: bool) -> i8 {
+    let h = &r.snap.sim.H;
     if a != A_FREEZE && !(a == A_STAY && flee && h.fear.data[i] > 6.0) {
         return 0;
     }
-    let goes = h.mode.data[i] == M_WALK && (a == A_STAY || h.moving.data[i] || s.actions.tow.data[i] >= 0);
-    if goes {
+    if h.mode.data[i] == M_WALK && (h.rode.data[i] >= 0 || by_the_hand(r, w, i)) {
         GOES_ON
     } else {
         HELD
     }
+}
+
+/// Whether somebody pulls `i` along who is too frightened to run: a small child is taken by whoever leads them, and
+/// anybody by a grown-up of their own who walks with them.
+fn by_the_hand(r: &mut Run, w: &World, i: usize) -> bool {
+    super::perceive::kin_ready(r);
+    let s = &r.snap.sim;
+    let h = &s.H;
+    let l = s.actions.tow.data[i];
+    let top = if l >= 0 { l as usize } else { i };
+    if !h.moving.data[top] {
+        return false;
+    }
+    if l >= 0 && (h.dependent.data[i] || h.age.data[i] < 13) {
+        return true;
+    }
+    let theirs = |q: usize| h.hh.data[q] == h.hh.data[i] || s.ties.is_some() && super::perceive::is_kin(r, i, q);
+    let mut with = towed_by(r, w, top);
+    with.push(top);
+    with.into_iter().any(|q| q != i && h.age.data[q] >= 16 && h.mobile.data[q] && !h.dependent.data[q] && theirs(q))
+}
+
+/// How long ago fear last held `i` in the street, ticks.
+fn since_held(s: &Sim, i: usize, tick: i64) -> i64 {
+    let held = s.fright.as_ref().is_some_and(|f| f.data[i] == HELD) && s.H.mode.data[i] == M_WALK;
+    if held {
+        tick - i64::from(s.H.action_tick.data[i])
+    } else {
+        i64::MAX
+    }
+}
+
+/// Too frightened to run, in the street: `i` stands there. Whoever led them goes on, and whoever they led stays with
+/// them until somebody of their own takes them away.
+fn stand(r: &mut Run, i: usize, a: i8) {
+    let tick = r.snap.sim.tick;
+    let s = &mut r.snap.sim;
+    s.H.action_tick.data[i] = tick as i32;
+    s.H.action.data[i] = a;
+    s.H.target_b.data[i] = -1;
+    s.H.moving.data[i] = false;
+    s.actions.commute.data[i] = false;
+    s.actions.tow.data[i] = -1;
+    s.H.path.0.retain(|(q, _)| *q != i as i64);
 }
 
 /// `_weighted_pick`: one `rng.random()` draw against the cumulative weights, as `rng.choice`.
@@ -1276,6 +1356,7 @@ fn context(r: &Run, w: &World, i: usize) -> Ctx {
         people_here,
         family_apart,
         child_apart,
+        child_lead: child_apart && super::apart::has_a_lead(r, i),
         home,
         at_home: b == home,
         days: days_elapsed(r),
@@ -1300,11 +1381,13 @@ pub(super) fn family_apart(r: &Run, i: usize) -> (bool, bool) {
             || seen_with(r, i, m)
             // (out for the day, at work or at school: they'll be back)
             || (h.aware.data[m] && recovery::life(&r.snap.sim, m) == recovery::ORDINARY)
+            // (they have heard that the child is out of the county: there is nobody to look for here)
+            || super::apart::is_out(r, i, m)
         {
             continue;
         }
         apart = true;
-        if h.dependent.data[m] || h.age.data[m] < 16 {
+        if h.dependent.data[m] || h.age.data[m] < super::apart::YOUNG {
             child = child || h.age.data[i] >= 18;
         }
     }
@@ -1312,7 +1395,7 @@ pub(super) fn family_apart(r: &Run, i: usize) -> (bool, bool) {
 }
 
 /// `m` is with `i`, as `i` can see: the same building, the same car, the same group.
-fn seen_with(r: &Run, i: usize, m: usize) -> bool {
+pub(super) fn seen_with(r: &Run, i: usize, m: usize) -> bool {
     let h = &r.snap.sim.H;
     let (b, v) = (h.b.data[i], h.veh.data[i]);
     (b >= 0 && h.b.data[m] == b)
@@ -1322,14 +1405,15 @@ fn seen_with(r: &Run, i: usize, m: usize) -> bool {
 
 /// Where `i` expects to find `m` now: where the weekly plans put them (school, work, a carer's),
 /// or home when the plans have them on the road or the run has none; and not where `i` is
-/// standing, since `m` is plainly not there (then home, or nowhere if that is here too).
+/// standing, since `m` is plainly not there (then home, or nowhere if that is here too). A young
+/// child of theirs once the outbreak is known: see `apart::place`.
 pub(super) fn expected_at(r: &Run, i: usize, m: usize) -> i32 {
     let s = &r.snap.sim;
     let home = s.H.home.data[m];
-    let want = match r.plans.as_deref().map(|p| p.want(m, s.tick).0) {
+    let want = super::apart::place(r, i, m).unwrap_or_else(|| match r.plans.as_deref().map(|p| p.want(m, s.tick).0) {
         Some(super::routine::Loc::In(b)) => b,
         _ => home,
-    };
+    });
     let here = s.H.b.data[i];
     if want >= 0 && want != here {
         want
@@ -1684,6 +1768,9 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
     stuck = stuck || cornered;
     let bolt_near = r.cfg.get("humans.cornered_bolt_near").and_then(serde_json::Value::as_i64).unwrap_or(i64::MAX);
     let bolt = stuck && c.pressure == 0 && (c.near <= 4 || (cornered && c.near <= bolt_near));
+    // (nobody stands rooted to the street for long: the next thought of whoever did is to get away)
+    let rooted = !c.inside && c.close > 0 && since_held(s, i, tick) <= 1;
+    let (stuck, bolt) = (stuck || rooted, bolt || rooted);
     let winning = h.recent_kills.data[i] > 2.0 && h.ammo.data[i] > 20;
     let bravado =
         if (winning || c.pressure > 0) && nerve >= 7.0 { (1.0 - 0.14 * (nerve - 6.0).max(0.0)).max(0.12) } else { 1.0 };
@@ -1852,7 +1939,7 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
             * if stuck && !bolt { 1.5 } else { 1.0 }
             * k_fear;
         add(A_HIDE, hide, if stuck { 0.0 } else { 1.0 }, Tgt::None);
-        if ne < 2.5 {
+        if ne < 2.5 && !rooted {
             let after = r.cfg.i("mind.freeze_after_ticks")?;
             let moving_on = w.mind_on && [A_HIDE, A_FLEE, A_FIGHT].contains(&act) && since < after;
             let seasoned_k = r.cfg.get("humans.freeze_seasoned").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
@@ -1913,7 +2000,8 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
         sc *= if c.at_home { 1.35 } else { 1.0 };
         sc *= if c.in_enclave && (i64::from(c.b) == c.gbase || !w.rule_on) { 1.5 } else { 1.0 };
         sc *= bravado;
-        if c.at_home && c.family_apart && c.days < 3.0 {
+        // (who might come home is waited for there, but not a child who has to be fetched)
+        if c.at_home && c.family_apart && !c.child_lead && c.days < 3.0 {
             sc *= 1.6;
         }
         if c.danger >= 3.0 {
@@ -1972,7 +2060,13 @@ fn options(r: &mut Run, w: &mut World, c: &Ctx, i: usize) -> Result<Vec<Opt>> {
     }
     // family: a spouse apart is looked for in the first days; a young child apart, for as long as it takes
     if c.child_apart || (c.family_apart && c.days < 6.0) {
-        let mut wt = if c.child_apart { 7.0 } else { 4.5 * (-(c.days - 1.0).max(0.0) / 2.0).exp() };
+        let mut wt = if c.child_lead {
+            FETCH
+        } else if c.child_apart {
+            7.0
+        } else {
+            4.5 * (-(c.days - 1.0).max(0.0) / 2.0).exp()
+        };
         if c.danger >= 3.0 {
             wt *= 0.5;
         }
@@ -2714,9 +2808,14 @@ pub(super) fn travel_x(
     }
     // whom someone leads out here stays with them: a child always, anyone while they run from the
     // dead (a party that scattered at every scare would never be whole again)
+    // (from a leader who stands there frozen, whoever can run does)
     let h = &r.snap.sim.H;
-    if mode == M_WALK && r.snap.sim.actions.tow.data[i] >= 0 && (h.dependent.data[i] || h.action.data[i] == A_FLEE) {
-        return Ok(());
+    let led = r.snap.sim.actions.tow.data[i];
+    if mode == M_WALK && led >= 0 {
+        let held = !h.moving.data[led as usize];
+        if h.dependent.data[i] || h.action.data[i] == A_FLEE && !(held && h.age.data[i] >= 13) {
+            return Ok(());
+        }
     }
     let (tx, ty, dest_b) = {
         let s = &r.snap.sim;
@@ -2761,7 +2860,6 @@ pub(super) fn travel_x(
     }
     let s = &r.snap.sim;
     let h = &s.H;
-    let wb = &s.world.b;
     let dist = (tx - ftf(h.x.data[i])).hypot(ty - ftf(h.y.data[i]));
     // the party: those they lead out of here, and those already on the way with them
     let mut party = if alone { vec![] } else { followers_here(r, w, i) };
@@ -2772,7 +2870,28 @@ pub(super) fn travel_x(
             }
         }
     }
+    // (and they take the small ones of their own along who would stand there with the one who froze)
+    if mode == M_WALK && led >= 0 && !r.snap.sim.H.moving.data[led as usize] && r.snap.sim.H.age.data[i] >= 16 {
+        let hh = &r.snap.sim.H.hh.data;
+        let small = |f: usize| r.snap.sim.H.dependent.data[f] || r.snap.sim.H.age.data[f] < 13;
+        let own = towed_by(r, w, led as usize).into_iter().filter(|&f| f != i && hh[f] == hh[i] && small(f));
+        let own: Vec<usize> = own.filter(|f| !party.contains(f)).collect();
+        party.extend(own);
+    }
+    // a crowd doesn't walk behind one leader
+    let mut others = vec![];
+    let mut leaves = false;
+    if !alone && !party.is_empty() {
+        match super::parting::way(r, w, i, &party)? {
+            Some(super::parting::Way::Errand(own)) => party = own,
+            Some(super::parting::Way::Leaves(own)) => (party, leaves) = (own, true),
+            Some(super::parting::Way::Parts(own, rest)) => (party, others) = (own, rest),
+            None => {}
+        }
+    }
     let no_engines = group_of(r, w, i).is_some_and(|gr| gr.no_engines);
+    let (s, h) = (&r.snap.sim, &r.snap.sim.H);
+    let wb = &s.world.b;
     let island = (dest_b >= 0 && wb.island.data[dest_b as usize]) || (b0 >= 0 && wb.island.data[b0 as usize]);
     let recent_jam = tick - i64::from(s.actions.abandon_tick.data[i]) < s.ticks_per_day / 2;
     let mut car = None;
@@ -2798,6 +2917,9 @@ pub(super) fn travel_x(
         h.moving.data[i] = false;
         t.party_cannot_walk += 1;
         return Ok(());
+    }
+    if leaves {
+        super::parting::leaves(r, w, i, &party)?;
     }
     // the dead inside or at the doors: getting out is a fight (`Actions.exit_building`), for
     // the one leading and then each of the party still inside with them. Python lets drivers
@@ -2832,6 +2954,10 @@ pub(super) fn travel_x(
         }
     };
     let rode = car.map_or(-1, |v| v as i32);
+    if !alone {
+        super::apart::leave_waiting(r, w, i, &party)?;
+    }
+    super::apart::leave_word(r, w, i, &party, dest_b, matches!(dest, Dest::Exit(_)));
     set_out(r, i, &party, dest_b, tx, ty, speed, rode);
     for &f in &party {
         w.towed.entry(i).or_default().push(f);
@@ -2846,7 +2972,10 @@ pub(super) fn travel_x(
         };
         r.log(ev.i("n", 1 + party.len() as i64));
     }
-    Ok(())
+    if others.is_empty() {
+        return Ok(());
+    }
+    super::parting::part(r, w, g, i, &party, others, t)
 }
 
 /// The way out of `b0` past the dead (`Actions.exit_building`): `i` first; if they make it,
@@ -3073,7 +3202,7 @@ fn evac_exit(r: &Run, i: usize) -> usize {
     .unwrap_or(e)
 }
 
-/// `Sim.family_meeting_point`: a young child of theirs not with them first, where they expect
+/// `Sim.family_meeting_point`: a child of theirs under 16 not with them first, where they expect
 /// the child to be; else where the children are with them; else home. Never anyone's actual
 /// whereabouts unseen.
 fn family_meeting_point(r: &Run, i: usize) -> i32 {
@@ -3084,7 +3213,7 @@ fn family_meeting_point(r: &Run, i: usize) -> i32 {
         if m == i
             || !h.alive.data[m]
             || h.mode.data[m] == M_ESCAPED
-            || !(h.dependent.data[m] || h.age.data[m] < 14)
+            || !(h.dependent.data[m] || h.age.data[m] < super::apart::YOUNG)
             || !super::perceive::is_kin(r, i, m)
         {
             continue;
@@ -3093,6 +3222,9 @@ fn family_meeting_point(r: &Run, i: usize) -> i32 {
             if h.b.data[i] >= 0 {
                 near = h.b.data[i];
             }
+            continue;
+        }
+        if !super::apart::is_missed(r, i, m) {
             continue;
         }
         let b = expected_at(r, i, m);
@@ -3515,7 +3647,9 @@ fn next_time(r: &mut Run, g: &mut Generator, c: &Ctx, i: usize, a: i8) -> Result
         r.cfg.i("humans.decide_interval_calm_ticks")?
     };
     let j = g.integers(0, 3)?;
-    r.snap.sim.H.next_decide.data[i] = (r.snap.sim.tick + nxt + j) as i32;
+    // (fear roots nobody to the street for more than five minutes)
+    let wait = if since_held(&r.snap.sim, i, r.snap.sim.tick) == 0 { 1 } else { nxt + j };
+    r.snap.sim.H.next_decide.data[i] = (r.snap.sim.tick + wait) as i32;
     Ok(())
 }
 
@@ -4136,6 +4270,9 @@ fn followers_here(r: &Run, w: &World, i: usize) -> Vec<usize> {
             out.extend(super::routine::in_care_of(r, &staying, i));
         }
     }
+    // (the children of others wait where their own people would come for them)
+    let wait = super::apart::waiting(r, w, i, h.b.data[i], &out);
+    out.retain(|k| !wait.contains(k));
     out
 }
 

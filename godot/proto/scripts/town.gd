@@ -84,6 +84,10 @@ var _finer := false
 var _plain := false
 var _network: MeshInstance3D
 var _behind: MultiMeshInstance3D
+## The light about those the player wants to make out, also through walls.
+var _glows: MultiMesh
+var glowing := 0
+static var made_out: Array = []
 ## Whoever is followed, and how far what stands before them is opened.
 var watched := Vector2.INF
 ## The building whose roof is off (-1: none), the floor that is seen, how many it has.
@@ -272,6 +276,15 @@ func _ready() -> void:
 	_behind.multimesh = _figures
 	_behind.material_override = behind
 	_root.add_child(_behind)
+	_mat("glow").set_shader_parameter("shades", shades)
+	_glows = _movers_of(_upright(), _mats.glow, null)
+	_mat("glow_behind").set_shader_parameter("shades", shades)
+	var through := MultiMeshInstance3D.new()
+	through.multimesh = _glows
+	through.material_override = _mats.glow_behind
+	_root.add_child(through)
+	for n: String in ["glow", "glow_behind"]:
+		_mats[n].render_priority = 2
 	for n: String in ["earth", "solid", "rooms", "plant", "network"]:
 		_mats[n].render_priority = -2
 	behind.render_priority = -1
@@ -316,7 +329,7 @@ func _warm_up() -> void:
 			n.material_override = _mats[m]
 			_warming.append(n)
 			_root.add_child(n)
-	many.call(_upright(), ["figure", "figure_shadow", "behind", "plant", "plant_shadow", "puff"])
+	many.call(_upright(), ["figure", "figure_shadow", "behind", "glow", "glow_behind", "plant", "plant_shadow", "puff"])
 	many.call(PlaneMesh.new(), ["mark", "contacts"])
 	many.call(body, ["car", "shadow"])
 	for m: Material in [_mats.solid, _mats.rooms, _mats.shadow, _mats.contact, _wire]:
@@ -651,12 +664,14 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	t.append(Time.get_ticks_usec())
 
 	var r := rig.view().grow(26.0)
+	sim.stage_make_out("undead" in made_out, "special" in made_out, "living" in made_out)
 	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars, _contacts)
+	glowing = sim.stage_glows(_glows)
 	t.append(Time.get_ticks_usec())
 	marked = sim.stage_marks(_decals, _weeds, _puffs, _things)
 	t.append(Time.get_ticks_usec())
 	if empty:
-		for m: MultiMesh in [_figures, _decals, _weeds, _contacts, _puffs] + _cars + _things:
+		for m: MultiMesh in [_figures, _glows, _decals, _weeds, _contacts, _puffs] + _cars + _things:
 			m.visible_instance_count = 0
 	for part in 4:
 		spent[part] = t[part + 1] - t[part]

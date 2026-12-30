@@ -29,6 +29,8 @@ func run() -> void:
 		await play_to(at)
 	get_window().content_scale_factor = float(Main.arg("scale", "2.625"))
 	main.hud.visible = Main.arg("hud", "1") == "1"
+	if Main.arg("switches") != "": # (the ones for the lights about people, open)
+		(main.hud as TownHud)._lights.visible = true
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
 	(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "D"))))
 	Town.smaller = Main.arg("smaller") != ""
@@ -117,7 +119,7 @@ func run() -> void:
 			id = await moving(int(p[0]), int(p[1]))
 		main.show_one(int(p[0]), id)
 		main.rig.go(main._where(int(p[0]), id), float(p[2]), true)
-		main.set_speed(int(Main.arg("pace", "1")))
+		main.set_speed(int(Main.arg("pace", "2")))
 		if Main.arg("sheet") != "":
 			await sheet()
 			main.quit()
@@ -217,6 +219,14 @@ func page() -> void:
 	elif Main.arg("page") == "playback": # (--at=0.1/0.5/1: how far into the run)
 		await playback()
 		return
+	elif Main.arg("page") == "unfolding": # (what the eye opens; with --with=ID on the sheet)
+		main.menu.visible = false
+		var h := main.hud as TownHud
+		if Main.arg("with") != "":
+			h.wanted.emit(0, int(Main.arg("with")))
+			await until(func() -> bool: return not (h.card as TownCard).story.is_empty(), 60.0)
+		h.show_unfolding()
+		await until(func() -> bool: return h.unfolding.heard.size() > 0 and h.unfolding._asked < 0, 60.0)
 	elif Main.arg("page") == "6": # (as the app opens)
 		main.menu.in_play = false
 		main.menu.first()
@@ -368,7 +378,7 @@ func staged() -> void:
 
 ## The nth in view who is on the way somewhere on foot, once somebody is: the run plays for that.
 func moving(kind: int, nth: int) -> int:
-	main.set_speed(int(Main.arg("pace", "1")))
+	main.set_speed(int(Main.arg("pace", "2")))
 	main.set_playing(true)
 	var was := {}
 	for n in 60:

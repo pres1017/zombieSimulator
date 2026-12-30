@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 28 December 2026 · Current focus · Phase 4, narrative and observation · Merged · [4C, beginnings and endings](https://github.com/pres1017/zombieSimulator/pull/46) · In review · [4D, narrative coherence and observation](#4d--narrative-coherence-and-observation) ([report](phase-4d.md)). [Phase 3](phase-3-retrospective.md) is closed.
+Updated 29 December 2026 · Current focus · The [last repairs of Phase 4](phase-4-repairs.md) and its [last assignment](phase-4-final.md) (accuracy, Watch, discovery), before Phase 5 · Merged · [4D, narrative coherence and observation](https://github.com/pres1017/zombieSimulator/pull/47) ([report](phase-4d.md), [Phase 4 looked back on](phase-4-retrospective.md)). [Phase 3](phase-3-retrospective.md) is closed.
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
@@ -118,7 +118,7 @@ Expand Phase 4 setup with named presets that players can save, export and import
 
 - **Infection and behavior.** Explore incubation and reanimation windows, immunity, reanimation after any death, movement, senses, decay and delayed variant emergence.
 - **Starting conditions.** Vary the number, location and regional spread of initial cases, their infection stage, start time and public awareness.
-- **Societal response.** Let players vary preparedness, emergency response, military intervention and infrastructure resilience independently of infection rules.
+- **Societal response.** Let players vary preparedness, emergency response, military intervention and infrastructure resilience independently of infection rules. Police and sheriff's deputies answer calls in the first hours of an outbreak (decided by Preston on December 28, 2026, as part of this phase); today the few on shift man roadblocks and help only survivors who reach them by radio. Measure severity before and after.
 - **Observation.** Let players save who to follow, update frequency and camera behavior separately from simulation settings.
 
 Compare one shared seed under two response policies with identical infection settings. Check that changing observation preferences alone leaves outcomes unchanged.

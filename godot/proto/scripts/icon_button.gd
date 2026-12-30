@@ -67,6 +67,13 @@ func _draw() -> void:
 					line.append(m + Vector2(x, up * 6.0 * (1.0 - x * x / 100.0)))
 				draw_polyline(line, c, 1.8, true)
 			draw_circle(m, 2.8, c)
+		"glow", "glowing": # somebody with a light about them
+			var lit := Color(1.0, 0.84, 0.16) if icon_name == "glowing" else c
+			draw_circle(m + Vector2(0, -3.5), 2.6, lit)
+			draw_colored_polygon(PackedVector2Array([m + Vector2(-3.6, 7), m + Vector2(-2.6, 0.5), m + Vector2(2.6, 0.5), m + Vector2(3.6, 7)]), lit)
+			for k in 7:
+				var on := Vector2.from_angle(PI + k * PI / 6.0)
+				draw_line(m + Vector2(0, -1) + on * 8.0, m + Vector2(0, -1) + on * 11.0, lit, 1.6, true)
 		"mark", "marked": # a ribbon
 			var c_ := PackedVector2Array([m + Vector2(-5, -8), m + Vector2(5, -8), m + Vector2(5, 8), m + Vector2(0, 3.5), m + Vector2(-5, 8)])
 			if icon_name == "marked":

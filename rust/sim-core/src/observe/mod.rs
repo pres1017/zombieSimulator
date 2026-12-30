@@ -91,6 +91,8 @@ pub struct Census {
     pub gone: i64,
     pub dead: i64,
     pub undead: i64,
+    /// Of the dead, those who are among the undead now: the others lie still.
+    pub risen: i64,
     /// Of the living in the county: who knows that something is wrong, is outdoors on foot, is in
     /// a vehicle.
     pub aware: i64,
@@ -282,6 +284,7 @@ impl Told {
             let up = !f.is(state::DEAD);
             if up {
                 c.undead += 1;
+                c.risen += i64::from(w.was(z) >= 0);
                 enter(&f, 1);
             }
             (f, up && theirs(w.was(z)) && near(f.x, f.y))
