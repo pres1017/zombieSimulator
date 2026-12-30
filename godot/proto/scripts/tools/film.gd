@@ -147,10 +147,10 @@ const FILMS := {
 			acts = [[6.0, "view story"], [13.0, "view watch"], [15.0, "view people"], [22.0, "view map"], [29.0, "view log"], [36.0, "view watch"], [38.0, "view quiet"]]},
 	"96-on-her-own": {county = "small", of = ["severe", 46], more = ["run.origin=closed_doors"], at = 779, look = "t0", ppm = 14.0, pace = 4, lasts = 74, watch = 8088, found = true, portrait = true},
 	# (fights in the look of Phase 5, and somebody's last moments and what he gets up as; sim-host/examples/fights.rs)
-	"97-last-moments": {county = "small", of = ["severe", 19], at = 264, look = "t0", ppm = 66.0, faces = 2, pace = 2, lasts = 90, paces = [[50.0, 5], [58.4, 2]], follow = 0, who = 1883, portrait = true, soon = true},
-	"98-five-against-one": {of = INDOORS, at = 220, look = "t0", ppm = 58.0, pace = 2, lasts = 50, follow = 0, who = 1132, portrait = true, soon = true},
-	"99-out-of-rounds": {of = INDOORS, at = 255, look = "t0", ppm = 60.0, pace = 2, lasts = 34, follow = 0, who = 1526, portrait = true, soon = true},
-	"92-three-in-a-room": {of = INDOORS, at = 53, look = "t0", ppm = 60.0, pace = 2, lasts = 50, follow = 0, who = 1400, portrait = true, soon = true},
+	"97-last-moments": {of = INDOORS, at = 222, look = "t0", ppm = 60.0, faces = 2, pace = 2, lasts = 34, follow = 0, who = 6477, portrait = true, soon = true},
+	"98-one-against-four": {of = INDOORS, at = 243, look = "t0", ppm = 58.0, pace = 2, lasts = 34, follow = 0, who = 2295, portrait = true, soon = true},
+	"99-the-door-is-down": {of = INDOORS, at = 270, look = "t0", ppm = 56.0, pace = 2, lasts = 62, follow = 0, who = 533, portrait = true, soon = true},
+	"92-six-in-a-house": {of = INDOORS, at = 285, look = "t0", ppm = 60.0, pace = 2, lasts = 34, follow = 0, who = 1707, portrait = true, soon = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 

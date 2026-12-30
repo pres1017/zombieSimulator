@@ -9,7 +9,7 @@ uniform sampler2D cloth : filter_nearest_mipmap, repeat_disable;
 uniform sampler2D palette : filter_nearest, repeat_disable;
 uniform sampler2D surfaces_flat : filter_nearest_mipmap, repeat_enable;
 uniform float larger = 1.0;
-const float POSES = 106.0;
+const float POSES = 138.0;
 const float TALL[8] = { 1.77, 1.79, 1.73, 1.66, 1.63, 1.65, 1.24, 1.24 };
 varying flat vec4 who; // figure, blood, chosen, what they are and how much there is not of them
 varying flat vec3 tint;

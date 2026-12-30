@@ -215,7 +215,12 @@ fn what_cannot_be_opened_says_why_and_a_damaged_save_is_passed_over() {
 #[test]
 fn a_bite_shows_only_once_they_know_of_it() {
     let d = Dir::new("hidden");
-    let mut h = Host::start(new_run(&d, "r"));
+    // (by a rule that a scratch can carry it: of a bite everybody knows)
+    let mut new = new_run(&d, "r");
+    if let Setup::New { sets, .. } = &mut new {
+        sets.extend(["infection.scratch_carries=1".into(), "encounter.bite_share=0.2".into()]);
+    }
+    let mut h = Host::start(new);
     started(&h);
     let map = h.map().unwrap();
     let (mut hidden, mut open) = (0, 0);
@@ -241,7 +246,8 @@ fn a_bite_shows_only_once_they_know_of_it() {
             open += 1;
             h.dev(false);
             let c = ask(&mut h, json!({"do": "person", "id": p}));
-            assert!(c["lines"][0][1].as_str().unwrap().contains("bitten, and knows"), "{c}");
+            let said = c["lines"][0][1].as_str().unwrap();
+            assert!(said.contains("bitten, and knows") || said.contains("scratched, and knows"), "{said}");
         }
     }
     assert!(open > 0 && hidden > 0, "nothing was tested: {open} know, {hidden} do not");

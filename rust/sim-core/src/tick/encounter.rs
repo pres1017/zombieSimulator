@@ -81,6 +81,8 @@ const AROUND: usize = 4;
 const JOINS: f64 = 2.0;
 /// with so many people, one after the other, one of the undead can fight in a tick
 const IN_A_TICK: u8 = 3;
+/// How often somebody who has gone down, and is fed on for one more round, does not live through it.
+const EATEN: f64 = 0.5;
 
 pub(crate) fn kind_name(k: i8) -> Option<&'static str> {
     match k {
@@ -1405,6 +1407,8 @@ struct Side {
     out: bool,
     /// bitten or scratched in this fight
     hurt: bool,
+    /// out from the pain, on the ground, and alive
+    down: bool,
     /// one of the undead came for them in the round before
     pressed: bool,
     /// how likely they get loose from a single pair of hands in one round
@@ -1465,6 +1469,7 @@ impl Side {
             pull: 0.0,
             out: false,
             hurt: false,
+            down: false,
             pressed: false,
             loose: 0.0,
             kills: 0,
@@ -1871,7 +1876,7 @@ fn fight(
             break;
         }
         for s in sides.iter_mut() {
-            if !s.out && holds.values().any(|p| *p == s.i) {
+            if !s.out && !s.down && holds.values().any(|p| *p == s.i) {
                 struggle(r, g, c, page, round, s, &mut holds, &mut tg, &kind, &mut undone)?;
             }
         }
@@ -2041,7 +2046,9 @@ fn fight(
             for &z in theirs.iter().filter(|z| !teeth.contains(z)) {
                 sides[ks].pressed = true;
                 let mut p = sides[ks].p_lunge * GRABS;
-                if !teeth.is_empty() {
+                if sides[ks].down {
+                    p = 0.9; // (there is nothing to keep it off)
+                } else if !teeth.is_empty() {
                     p *= 1.5; // they can't ward off another
                 }
                 if r.snap.sim.Z.crawl.data[z] || crippled.contains(&z) {
@@ -2070,6 +2077,26 @@ fn fight(
                 }
             }
             let Some(&biter) = teeth.first() else { continue };
+            if sides[ks].down {
+                // ---- they feed. Whoever is dragged off in time lives, with what the bite gave them
+                if last || g.random() < EATEN {
+                    outcome::kill_by(r, g, &mut c.w, si, biter as i64, Wound::Bitten)?;
+                    r.blow(page, act(round, Deed::Feed, Came::Killed, Arm::Hands, biter, si));
+                    killed.push(si);
+                    bitten.retain(|&p| p != si);
+                    holds.retain(|_, p| *p != si);
+                    sides[ks].out = true;
+                    sides[ks].how = "killed";
+                    c.t.killed += 1;
+                    if let Some((_, rc)) = r.snap.sim.specials.rec.0.iter_mut().find(|(k, _)| *k == biter as i64) {
+                        rc.kills += 1;
+                    }
+                } else {
+                    outcome::hurt(r, g, si, 1.0, None, 0.2)?;
+                    r.blow(page, act(round, Deed::Feed, Came::Torn, Arm::Hands, biter, si));
+                }
+                continue;
+            }
             got_hold.insert(biter, si);
             r.snap.sim.Z.kills.data[biter] += 1;
             let n_on = theirs.len();
@@ -2101,9 +2128,12 @@ fn fight(
                     - 0.03 * (f64::from(h.melee.data[si]) - 5.0)
             };
             let mut was_killed = false;
-            if g.random() < p_dead {
-                let how = if kind[&biter] == BRUTE { Wound::Crushed } else { teeth_or_nails(g, p_bite) };
-                outcome::kill_by(r, g, &mut c.w, si, biter as i64, how)?;
+            // (only a brute kills somebody who is still on their feet. With the others it is the pain that puts them
+            // out, and then they are fed on)
+            let done_for = g.random() < p_dead;
+            let felled = done_for && kind[&biter] != BRUTE;
+            if done_for && !felled {
+                outcome::kill_by(r, g, &mut c.w, si, biter as i64, Wound::Crushed)?;
                 killed.push(si);
                 bitten.retain(|&p| p != si);
                 scratched.retain(|&p| p != si);
@@ -2113,7 +2143,7 @@ fn fight(
                 sides[ks].how = "killed";
                 c.t.killed += 1;
             } else {
-                let scratch = teeth_or_nails(g, p_bite) == Wound::Scratched;
+                let scratch = !felled && teeth_or_nails(g, p_bite) == Wound::Scratched;
                 if !was_bitten {
                     bite(r, g, si, biter as i64, scratch)?;
                     let h = &r.snap.sim.H;
@@ -2145,11 +2175,27 @@ fn fight(
             }
             let came = match sides[ks].how {
                 "killed" => Came::Killed,
+                _ if felled => Came::Felled,
                 _ if was_bitten => Came::Torn,
                 "scratched" => Came::Scratched,
                 _ => Came::Bitten,
             };
             r.blow(page, act(round, Deed::Bite, came, Arm::Hands, biter, si));
+            if felled {
+                sides[ks].down = true;
+                if last {
+                    // (nobody is left who could still get it off them)
+                    outcome::kill_by(r, g, &mut c.w, si, biter as i64, Wound::Bitten)?;
+                    r.blow(page, act(round, Deed::Feed, Came::Killed, Arm::Hands, biter, si));
+                    was_killed = true;
+                    killed.push(si);
+                    bitten.retain(|&p| p != si);
+                    holds.retain(|_, p| *p != si);
+                    sides[ks].out = true;
+                    sides[ks].how = "killed";
+                    c.t.killed += 1;
+                }
+            }
             if matches!(kind[&biter], BRUTE | HOWLER) {
                 // `Specials.struck`
                 if let Some((_, rc)) = r.snap.sim.specials.rec.0.iter_mut().find(|(k, _)| *k == biter as i64) {
@@ -2163,6 +2209,30 @@ fn fight(
         }
     }
     // ---- what's left
+    // (whoever still lies there is dragged off by those who stand, or left to the undead)
+    for ks in (0..sides.len()).filter(|&k| sides[k].down && !sides[k].out).collect::<Vec<_>>() {
+        let si = sides[ks].i;
+        let over = zs.iter().copied().find(|z| !gone.contains(z) && meets(*z, si));
+        let (x, y) = xy(r, si);
+        match over.filter(|_| !sides.iter().any(|o| o.able())) {
+            Some(z) => {
+                outcome::kill_by(r, g, &mut c.w, si, z as i64, Wound::Bitten)?;
+                r.blow(page, act(ROUNDS, Deed::Feed, Came::Killed, Arm::Hands, z, si));
+                killed.push(si);
+                bitten.retain(|&p| p != si);
+                (sides[ks].out, sides[ks].how) = (true, "killed");
+                c.t.killed += 1;
+            }
+            None => {
+                let b = i64::from(r.snap.sim.H.b.data[si]);
+                let ev = Ev::new("went_down").i("a", si as i64);
+                let ev = if b >= 0 { ev.i("bld", b) } else { ev };
+                r.log(ev.i("x", rd(x)).i("y", rd(y)));
+                r.seen(si, &[]);
+                counter_add(r, "went_down", 1);
+            }
+        }
+    }
     for &z in &zs {
         let e = r.fought.entry(z).or_default();
         *e = (e.0.saturating_add(1), got_hold.get(&z).copied());

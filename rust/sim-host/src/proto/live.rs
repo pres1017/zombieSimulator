@@ -92,28 +92,87 @@ struct Turn {
 
 /// Rows of the figures' picture (`godot/proto/art/figures.py`).
 mod pose {
-    /// Where the round of six that a pose belongs to begins, or the pose itself.
-    pub fn gait(p: f32) -> f32 {
-        let p = p.floor();
-        for from in [1.0, 14.0, 20.0, 26.0, 32.0, 59.0, 65.0] {
-            if (from..from + 6.0).contains(&p) {
-                return from;
-            }
-        }
-        if p == CRAWL + 1.0 {
-            return CRAWL;
-        }
-        p
+    /// The poses that belong together: from which on, how many, and whether they go round.
+    const GROUPS: [(f32, f32, bool); 24] = [
+        (WALK, 6.0, true),
+        (RUN, 6.0, true),
+        (20.0, 6.0, true),
+        (26.0, 6.0, true),
+        (32.0, 6.0, true),
+        (LURCH, 6.0, true),
+        (REEL, 6.0, true),
+        (CRAWL, 2.0, true),
+        (SWING, 4.0, false),
+        (STAB, 3.0, false),
+        (FALL, 2.0, false),
+        (JOLT, 2.0, false),
+        (DROP, 2.0, false),
+        (SHOVE, 2.0, false),
+        (FEND, 2.0, false),
+        (PRESS, 4.0, true),
+        (SEIZE, 4.0, true),
+        (FEED, 4.0, true),
+        (GRIP, 4.0, true),
+        (WRITHE, 4.0, true),
+        (BUCKLE, 3.0, false),
+        (ROCK, 4.0, false),
+        (SPRAWL, 2.0, false),
+        (SUPINE, 2.0, false),
+    ];
+
+    fn group(p: f32) -> Option<(f32, f32, bool)> {
+        GROUPS.into_iter().find(|g| (g.0..g.0 + g.1).contains(&p))
     }
 
-    /// A pose, and the one that comes after it where it goes round.
+    /// Where the group that a pose belongs to begins, or the pose itself.
+    pub fn gait(p: f32) -> f32 {
+        let p = p.floor();
+        group(p).map_or(p, |g| g.0)
+    }
+
+    /// A pose, and the one that comes after it in its group.
     pub fn next(p: f32) -> (f32, f32) {
-        let (now, from) = (p.floor(), gait(p));
-        let round = if from == CRAWL { 2.0 } else { 6.0 };
-        if from == now && !(from == CRAWL || [1.0, 14.0, 20.0, 26.0, 32.0, 59.0, 65.0].contains(&from)) {
-            return (now, now);
+        let now = p.floor();
+        let after = match group(now) {
+            Some((from, n, true)) => from + (now - from + 1.0) % n,
+            Some((from, n, false)) => (now + 1.0).min(from + n - 1.0),
+            None => now,
+        };
+        (now, after)
+    }
+
+    /// The nearest pose there is a picture of, for those who are no bodies, and whether it is to be turned round.
+    pub fn plain(p: f32) -> (f32, bool) {
+        let k = p - gait(p);
+        match gait(p) {
+            PRESS => (LURCH + [0.0, 1.0, 4.0, 1.0][k as usize], false),
+            SEIZE => (GRAB + k % 2.0, false),
+            FEED => (DROP, false),
+            GRIP => (HELD + k % 2.0, false),
+            WRITHE | SUPINE => (CORPSE[1], true),
+            LIMP => (CORPSE[1], false),
+            BUCKLE => (FALL + (k / 2.0).floor(), false),
+            ROCK => (JOLT + (k / 2.0).floor(), false),
+            SPRAWL => (DROP + k, false),
+            _ => (p, false),
         }
-        (now, from + (now - from + 1.0) % round)
+    }
+
+    /// Whether they lie on the ground in it, or in a bed.
+    pub fn lies(p: f32) -> bool {
+        (54.0..59.0).contains(&p) || p == LIE || p == LIMP || [WRITHE, SUPINE].contains(&gait(p))
+    }
+
+    /// On their back, and as it is when they fell over backwards: the same with the head where the back was.
+    pub const BACK: [f32; 2] = [57.0, LIMP];
+
+    /// How somebody dead lies there: people on their back; the undead whom somebody put down however they fell.
+    pub fn corpse(undead: bool, who: u32) -> f32 {
+        if undead {
+            super::pick(&CORPSE, who, 43)
+        } else {
+            super::pick(&BACK, who, 43)
+        }
     }
 
     pub const STAND: [f32; 4] = [0.0, 11.0, 12.0, 13.0];
@@ -134,7 +193,6 @@ mod pose {
     /// After somebody: falling forward, arms out.
     pub const LURCH: f32 = 59.0;
     pub const REEL: f32 = 65.0;
-    pub const FIGHT: f32 = 71.0;
     pub const COWER: f32 = 73.0;
     /// In a fight: with a long gun, and with one in both hands, each with its kick; loading; something
     /// held up between them; a blow in four steps, a thrust in three; pulling one of them off.
@@ -159,7 +217,20 @@ mod pose {
     pub const LOW: f32 = 103.0;
     pub const LOW_PISTOL: f32 = 104.0;
     pub const WINCE: f32 = 105.0;
-    pub const ALL: f32 = 106.0;
+    /// How many there are pictures of; those that follow are only of bodies (art/figures.py `MORE`): upon somebody and
+    /// going for them, the arms around them and the teeth in the neck, on its knees over them; held, on the back
+    /// with it over them, the legs going; thrown back; over forwards; and how they lie then.
+    pub const PICTURES: f32 = 106.0;
+    pub const PRESS: f32 = 106.0;
+    pub const SEIZE: f32 = 110.0;
+    pub const FEED: f32 = 114.0;
+    pub const GRIP: f32 = 118.0;
+    pub const WRITHE: f32 = 122.0;
+    pub const BUCKLE: f32 = 126.0;
+    pub const ROCK: f32 = 129.0;
+    pub const SPRAWL: f32 = 133.0;
+    pub const LIMP: f32 = 135.0;
+    pub const SUPINE: f32 = 136.0;
 }
 
 /// What is looked at: the ground in view, m, and from where.
@@ -1392,7 +1463,7 @@ impl Live {
                         && !self.scars.as_ref().is_some_and(|s| s.taken(now, undead, id, at, upto))
                     {
                         self.shown.bodies += 1;
-                        let p = pick(&pose::CORPSE, who, 43);
+                        let p = pose::corpse(undead, who);
                         self.figure(kind, now, id, at, dice(who, 44) * TAU, p, 0.0, e);
                     }
                 }
@@ -1599,7 +1670,8 @@ impl Live {
                 continue;
             }
             let k = m.id as usize;
-            let corpse = dice(Live::who(now, undead, m.id), 44) * TAU;
+            let who = Live::who(now, undead, m.id);
+            let corpse = (dice(who, 44) * TAU, falls_back(undead, who));
             self.fights.go(m, (undead, m.id), undead && crawls(f.s[k]), corpse, b, dt, walls);
             // (those who chase somebody hear nothing else, and those at a wall stay there: so the engine has it)
             let looks = if undead { matches!(f.act[k], 0 | 1 | 3) } else { !m.moving };
@@ -1711,7 +1783,7 @@ impl Live {
         for g in &mut inside.guests {
             let undead = g.kind == Kind::Undead;
             let lies = undead && crawls(now.undead.s[g.m.id as usize]);
-            let corpse = dice(g.m.id, 44) * TAU;
+            let corpse = (dice(g.m.id, 44) * TAU, falls_back(undead, Live::who(now, undead, g.m.id)));
             let who = (undead, g.m.id);
             self.fights.go(&mut g.m, who, lies, corpse, self.beat, dt, walls);
             if !undead && g.how == How::Up && !self.fights.busy(who) {
@@ -1741,7 +1813,7 @@ impl Live {
                     2 if !undead && !g.m.moving => pose::WORK,
                     a => posture(&g.m, undead, f.s[k], a, self.beat),
                 },
-                _ => pick(&pose::CORPSE, who, 43),
+                _ => pose::corpse(undead, who),
             };
             let high = v.high + if v.dead { 0.02 } else { 0.0 };
             // (whoever lies is drawn in the middle of a picture whose foot is on the spot)
@@ -1985,7 +2057,9 @@ impl Live {
             let level = level.map_or(0.0, |o| o.level(self.inside.floor));
             if let Cue::Blood(last) = m.cue {
                 // (out of the wound, away from what made it)
-                puffs.push(([to.0, to.1, level + 1.05], 4.0, ago / 0.4, if last { 1.15 } else { 0.75 }));
+                let lies = self.fights.doing(m.of).is_some_and(|d| matches!(d.0, Doing::Writhe | Doing::Down));
+                let high = if lies { 0.3 } else { 1.05 };
+                puffs.push(([to.0, to.1, level + high], 4.0, ago / 0.4, if last { 1.15 } else { 0.75 }));
                 continue;
             }
             if m.cue == Cue::Dust {
@@ -2179,7 +2253,7 @@ impl Live {
             let cell = if e.ppm < FIGURES_FROM {
                 -1.0
             } else {
-                f32::from(folk.body) * pose::ALL * 8.0 + (dice(who, 73) * 8.0).floor()
+                f32::from(folk.body) * pose::PICTURES * 8.0 + (dice(who, 73) * 8.0).floor()
             };
             self.glow(at, high, folk.size, cell, which, 0.0);
         }
@@ -2246,14 +2320,17 @@ impl Live {
             self.map.folk.get(id as usize).copied().unwrap_or_else(|| Folk::stranger(id))
         };
         // the side they show to the camera: 0 is towards it, and on round by eighths
-        let toward = heading - e.yaw + std::f32::consts::FRAC_PI_2;
-        let side = (-toward / std::f32::consts::FRAC_PI_4).round().rem_euclid(8.0);
         let deep = self.era && self.land.refined && e.ppm > BODIES_FROM;
+        let (plain, round) = if deep { (p, false) } else { pose::plain(p.floor()) };
+        let p = if deep { p } else { plain };
+        let toward = if round { heading + std::f32::consts::PI } else { heading } - e.yaw + std::f32::consts::FRAC_PI_2;
+        let side = (-toward / std::f32::consts::FRAC_PI_4).round().rem_euclid(8.0);
         let (p, exact) = (p.floor(), p);
-        let row = f32::from(folk.body) * pose::ALL + p;
+        let row = f32::from(folk.body) * pose::PICTURES + plain;
         let blood = match () {
             _ if undead => 0.45 + 0.55 * dice(id, 52),
-            _ if pose::CORPSE.contains(&p) => 0.9,
+            _ if pose::CORPSE.contains(&p) || p >= pose::WRITHE && pose::lies(p) => 0.9,
+            _ if pose::gait(p) == pose::BUCKLE => 0.7,
             _ if s & state::INFECTED != 0 => 0.35,
             _ => 0.0,
         };
@@ -2266,7 +2343,7 @@ impl Live {
             self.portrait = Some((row * 8.0 + side, size));
         }
         // (dead, or crawling, or in bed)
-        let lies = (54.0..59.0).contains(&p) || p == 9.0;
+        let lies = pose::lies(p);
         if deep {
             if lies {
                 self.under(at, heading, (1.95 * size, 0.95 * size), 0.50 * (1.0 - gone), e);
@@ -2319,13 +2396,21 @@ impl Live {
             return (now, next, p.fract());
         }
         // (a blow or a shot is over in a moment)
-        let takes = if (71.0..=105.0).contains(&now) { 0.09 } else { 0.24 };
+        let takes = match pose::gait(now) {
+            pose::RIFLE.. if [pose::BUCKLE, pose::SUPINE, pose::WRITHE, pose::FEED].contains(&pose::gait(now)) => 0.2,
+            71.0..106.0 => 0.10,
+            106.0.. => 0.14,
+            _ => 0.24,
+        };
         let t = self.turns.entry(who).or_insert(Turn { from: now, to: now, since: time - 9.0, seen: time });
         t.seen = time;
         if pose::gait(t.to) != pose::gait(now) {
-            *t = Turn { from: t.to, to: now, since: time, seen: time };
+            // (who fell over backwards lies the same, and is only drawn from the other end now)
+            let same = pose::gait(t.to) == pose::SUPINE && (pose::BACK.contains(&now));
+            *t = Turn { from: t.to, to: now, since: if same { time - 9.0 } else { time }, seen: time };
         }
-        t.to = now;
+        // (from whichever it is nearer to, when something else comes)
+        t.to = if p.fract() > 0.5 { next } else { now };
         let far = (time - t.since) / takes;
         if (0.0..1.0).contains(&far) {
             return (t.from, now, far);
@@ -2731,7 +2816,8 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
         // (in flight, luring them away, to somebody's rescue)
         5 | 16 | 30 if m.moving => pose::RUN + step(0.34),
         _ if m.moving => pose::WALK + step(0.24),
-        6 => pose::FIGHT + two(0.5 + 0.2 * own),
+        // (between two bouts: hands up, and no blows at nothing)
+        6 => pose::SHOVE,
         7 => pose::CROUCH,
         8 => pose::COWER,
         _ => pick(&pose::STAND, m.id ^ (m.strolls / 2), 57),
@@ -2786,12 +2872,25 @@ fn ends(m: &Mover) -> P {
     way.and_then(|t| t.track.at.last().copied()).unwrap_or(m.at)
 }
 
+/// Whether they fall over backwards who are put down or killed.
+fn falls_back(undead: bool, who: u32) -> bool {
+    pose::BACK.contains(&pose::corpse(undead, who))
+}
+
 /// The picture of what somebody does in a fight.
 fn stance((what, far): (Doing, f32), m: &Mover, undead: bool, who: u32, b: Beat) -> f32 {
     let quick = (b.quick() / 3.5).clamp(0.6, 2.6);
     let two = |every: f32| ((b.time * quick / every + dice(m.id, 51) * 9.0) as i64 % 2) as f32;
     let step = |stride: f32| (m.walked / stride).rem_euclid(6.0).min(5.999);
-    let half = f32::from(u8::from(far > 0.5));
+    // (four that go round, each in so many s, from one to the next with a start and a stop)
+    let ease = |x: f32| x.floor() + x.fract() * x.fract() * (3.0 - 2.0 * x.fract());
+    let round = |every: f32| ease((b.time * quick / every + dice(m.id, 51) * 9.0).rem_euclid(4.0)).min(3.999);
+    // (one after the other: from when until when each is held)
+    let steps = |at: &[(f32, f32)]| {
+        let k = at.iter().rposition(|s| s.0 <= far).unwrap_or(0);
+        let next = at.get(k + 1).map_or(0.0, |n| ((far - at[k].1) / (n.0 - at[k].1).max(1e-3)).clamp(0.0, 0.999));
+        k as f32 + ease(next)
+    };
     let gun = |a: Arm| if a == Arm::Handgun { pose::PISTOL } else { pose::RIFLE };
     match what {
         Doing::Ready => pose::STAND[0],
@@ -2800,34 +2899,42 @@ fn stance((what, far): (Doing, f32), m: &Mover, undead: bool, who: u32, b: Beat)
         Doing::Load => pose::LOAD,
         Doing::Guard => pose::GUARD,
         // (it lands in the middle of it)
-        Doing::Swing => {
-            pose::SWING + [(0.38, 0.0), (0.50, 1.0), (0.72, 2.0)].iter().find(|s| far < s.0).map_or(3.0, |s| s.1)
-        }
-        Doing::Stab => pose::STAB + [(0.42, 0.0), (0.68, 1.0)].iter().find(|s| far < s.0).map_or(2.0, |s| s.1),
+        Doing::Swing => pose::SWING + steps(&[(0.0, 0.36), (0.44, 0.44), (0.51, 0.66), (1.0, 1.0)]),
+        Doing::Stab => pose::STAB + steps(&[(0.0, 0.38), (0.50, 0.62), (1.0, 1.0)]),
         Doing::Pull => pose::PULL,
         Doing::Ward => pose::SHOVE,
         Doing::Shove(a) => {
-            (if a.gun() && a != Arm::Handgun { pose::FEND } else { pose::SHOVE }) + f32::from(u8::from(far > 0.25))
+            (if a.gun() && a != Arm::Handgun { pose::FEND } else { pose::SHOVE }) + steps(&[(0.0, 0.12), (0.34, 1.0)])
         }
         Doing::Back(a) if two(0.22) > 0.0 => gun(a),
         Doing::Back(Arm::Handgun) => pose::LOW_PISTOL,
         Doing::Back(_) => pose::FEND,
-        Doing::Held => pose::HELD + two(0.4),
+        Doing::Held => pose::GRIP + round(0.36),
         Doing::Wince => pose::WINCE,
         Doing::Nurse => pose::NURSE,
         Doing::Lower(Arm::Handgun) => pose::LOW_PISTOL,
         Doing::Lower(_) => pose::LOW,
         Doing::Cower => pose::COWER,
-        Doing::Fall => pose::FALL + half,
+        Doing::Fall => pose::BUCKLE + steps(&[(0.0, 0.1), (0.5, 0.55), (0.95, 1.0)]),
+        // (from the ground up onto their knees)
+        Doing::Rise => pose::CROUCH,
+        Doing::Writhe => pose::WRITHE + round(0.42),
         // (arms out: the hands are on somebody only when it has got hold of them)
         Doing::Lunge => pose::LURCH + step(0.30),
-        // (never still: hands out, and a step from one foot to the other)
-        Doing::Claws => [pose::LURCH, pose::LURCH + 1.0, pose::LURCH + 4.0]
-            [((b.time * quick / 0.45 + dice(m.id, 51) * 9.0) as i64 % 3) as usize],
-        Doing::Grab => pose::GRAB + if far > 0.2 { 1.0 - two(0.35) * half } else { 0.0 },
-        Doing::Jolt => pose::JOLT + half,
-        Doing::Drop => pose::DROP + half,
-        Doing::Down => pick(&pose::CORPSE, who, 43),
+        // (never still: the hands go for them)
+        Doing::Claws if m.moving => pose::LURCH + step(0.22),
+        Doing::Claws => pose::PRESS + round(0.40),
+        Doing::Grab => pose::SEIZE + round(0.34),
+        Doing::Feed if m.moving => pose::LURCH + step(0.19),
+        Doing::Feed => pose::FEED + round(0.50),
+        Doing::Jolt => pose::ROCK + steps(&[(0.0, 0.0), (0.28, 0.40), (0.72, 0.72), (1.0, 1.0)]),
+        // (put down: over backwards, or on its face)
+        Doing::Drop if falls_back(undead, who) => pose::BUCKLE + steps(&[(0.0, 0.05), (0.45, 0.5), (0.95, 1.0)]),
+        Doing::Drop | Doing::Trip => pose::SPRAWL + steps(&[(0.1, 0.35), (0.85, 1.0)]),
+        Doing::Down if falls_back(undead, who) => {
+            pose::SUPINE + f32::from(u8::from(pose::corpse(undead, who) == pose::LIMP))
+        }
+        Doing::Down => pose::corpse(undead, who),
         Doing::Crawl => pose::CRAWL + two(1.2),
         Doing::Goes if undead => pose::LURCH + step(0.19),
         Doing::Goes => pose::RUN + step(0.34),

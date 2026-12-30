@@ -32,10 +32,15 @@ POSES = [("stand", 0)] + [("walk", k) for k in range(6)] + [("sit", 0), ("crouch
     + [("swing", k) for k in range(4)] + [("stab", k) for k in range(3)] + [("pull", 0)] \
     + [(p, k) for p in ("held", "fall", "grab", "jolt", "drop") for k in range(2)] \
     + [(p, k) for p in ("shove", "fend") for k in range(2)] + [("nurse", 0), ("low", 0), ("lowp", 0), ("wince", 0)]
-DEAD = {"drag", "stiff", "stoop", "slack", "aside", "sag", "gape", "beat", "pound", "claw", "lean", "crawl", "corpse", "back", "curl", "lurch", "reel", "grab", "jolt", "drop"}
+# In the look of Phase 5 only (people_pack.py): steps of one movement, or rounds of it. A figure that is a picture
+# shows the nearest of those above (rust proto/live.rs `pose::plain`).
+MORE = [(p, k) for p in ("press", "seize", "feed", "grip", "writhe") for k in range(4)] + [("buckle", k) for k in range(3)] \
+    + [("rock", k) for k in range(4)] + [("sprawl", k) for k in range(2)] + [("limp", 0), ("supine", 0), ("supine", 1)]
+DEAD = {"press", "seize", "feed", "rock", "drag", "stiff", "stoop", "slack", "aside", "sag", "gape", "beat", "pound", "claw", "lean", "crawl", "corpse", "back", "curl", "lurch", "reel", "grab", "jolt", "drop"}
 LAST = {"rifle": 1, "pistol": 1, "swing": 3, "stab": 2, "held": 1, "fall": 1, "grab": 1, "jolt": 1, "drop": 1, "shove": 1, "fend": 1}
 ARMED = ("rifle", "pistol", "load", "guard", "swing", "fend", "low", "lowp")    # (what is in their hands may leave the picture, they do not)
-LAID = ("lie", "corpse", "crawl", "back", "curl")
+LAID = ("lie", "corpse", "crawl", "back", "curl", "writhe", "limp", "supine")
+TURNED = ("writhe", "supine")                               # the head is where the back was: so they come to lie who fall over backwards
 
 
 def rot(v, a, axis):
@@ -248,6 +253,66 @@ def skeleton(body, pose, k):
         lean, look, side = (.22, .78)[k], .65, .12
         la, ra, lk, rk = .55 + .2 * k, .30 + .3 * k, 1.75 + .35 * k, 1.60 + .4 * k
         lsh, rsh, lel, rel, lsp, rsp = .10, .05, .10, .15, .20, .24
+    elif pose == "press":                                # upon somebody and not yet got hold: the hands go for them in turn
+        n = np.pi / 2 * k
+        lean, side, look, turn = .36 + .06 * np.sin(n), .09 * np.cos(n), -.38, .25 * np.cos(n)
+        lsh, rsh = 1.42 + .34 * np.cos(n), 1.42 - .34 * np.cos(n)
+        lel, rel = .30 - .28 * np.cos(n), .30 + .28 * np.cos(n)
+        lsp, rsp = .02, .02
+        la, ra, lk, rk = .42 + .10 * np.cos(n), -.26 - .10 * np.cos(n), .38, .22
+        hip[1] -= .05
+    elif pose == "seize":                                # arms around them, the teeth in the neck, and it tears
+        lean, look = (.30, .46, .40, .50)[k], (-.45, .12, -.02, .16)[k]
+        side, turn = (.02, .13, -.10, .16)[k], (0., .55, -.40, .65)[k]
+        lsh, rsh = (1.34, 1.24, 1.30, 1.20)[k], (1.24, 1.32, 1.18, 1.34)[k]
+        lel, rel = (.45, .85, .70, .90)[k], (.55, .75, .90, .70)[k]
+        lsp, rsp = (.20, -.12, -.06, -.14)[k], (.20, -.06, -.14, -.08)[k]
+        la, ra, lk, rk = .46, -.36, .40, .22
+        hip[1] -= .05
+    elif pose == "feed":                                 # on its knees over them, down with the teeth and up with what it has
+        lean, look = (1.18, 1.30, .92, .62)[k], (.30, .42, .10, -.10)[k]
+        side, turn = (.05, -.10, .12, .04)[k], (.2, -.5, .6, .3)[k]
+        lsh, rsh = (.62, .50, .75, 1.00)[k], (.50, .66, .80, 1.05)[k]
+        lel, rel = (.55, .70, 1.05, 1.75)[k], (.70, .50, 1.20, 1.60)[k]
+        lsp, rsp = .10, .10
+        la, ra, lk, rk = .30, .55, 1.95, 2.15
+        hip[1] = .42 * s
+    elif pose == "grip":                                 # held: they push at its face and chest, and twist to get free
+        lean, look = (-.10, -.24, -.16, -.28)[k], (-.20, -.05, -.25, .05)[k]
+        side, turn = (.08, -.18, .20, -.12)[k], (.5, -.7, .8, -.5)[k]
+        lsh, rsh = (1.55, 1.25, 1.75, 1.10)[k], (1.20, 1.70, 1.05, 1.80)[k]
+        lel, rel = (.95, 1.35, .60, 1.45)[k], (1.40, .70, 1.50, .55)[k]
+        lsp = rsp = -.05
+        la, ra = (.40, .10, -.15, .30)[k], (-.20, .25, .45, -.10)[k]
+        lk, rk = (.45, .30, .55, .40)[k], (.50, .45, .35, .60)[k]
+        hip[1] -= .06
+    elif pose == "writhe":                               # on their back, the knees up, the hands against what is over them
+        la, ra = (.95, .55, .80, .35)[k], (.40, .90, .60, 1.00)[k]
+        lk, rk = (1.50, .80, 1.30, .45)[k], (.60, 1.45, .95, 1.55)[k]
+        side = (.06, -.08, .10, -.05)[k]
+        turn, look = (.6, -.5, .8, -.7)[k], .10
+    elif pose == "buckle":                               # the legs go, they sink against it, and over backwards
+        hip[1] = (.80, .50, .24)[k] * s
+        lean, side, look = (.10, -.18, -.95)[k], (.06, .14, .12)[k], (.45, -.30, -.25)[k]
+        la, ra = (.50, 1.10, 1.45)[k], (.35, .80, 1.20)[k]
+        lk, rk = (.95, 1.95, .90)[k], (.80, 1.90, 1.10)[k]
+        lsh, rsh = (.75, .60, 1.30)[k], (.45, .25, .90)[k]
+        lel, rel, lsp, rsp = .6, .5, (.15, .35, .75)[k], (.20, .45, .85)[k]
+    elif pose == "rock":                                 # struck or thrown off: back on one leg, the arms go up, and it finds its feet
+        lean, side = (-.34, -.52, -.26, .06)[k], (.16, .26, -.10, -.06)[k]
+        look, turn = (-.55, -.35, .30, .35)[k], (.7, .9, .2, -.2)[k]
+        lsh, rsh = (.95, 1.35, .80, .50)[k], (.20, .75, .95, .40)[k]
+        lel, rel, lsp, rsp = .4, .3, (.45, .70, .50, .25)[k], (.55, .80, .45, .25)[k]
+        la, ra = (.35, .72, .10, .15)[k], (-.10, -.42, -.50, -.18)[k]
+        lk, rk = (.30, .85, .20, .20)[k], (.35, .30, .75, .30)[k]
+        hip[1] -= .05
+    elif pose == "limp" or pose == "supine" and k:       # one knee fallen to the side
+        la, lk, ra, rk, turn, side = .55, 1.15, .06, .10, .9, .06
+    elif pose == "sprawl":                               # over forwards, onto the hands
+        hip[1] = (.62, .30)[k] * s
+        lean, look, side = (.70, 1.25)[k], (.05, -.30)[k], .08
+        la, ra, lk, rk = (.75, .35)[k], (.30, .05)[k], (1.35, .75)[k], (1.10, .55)[k]
+        lsh, rsh, lel, rel, lsp, rsp = 1.25, 1.05, .35, .45, .28, .32
     elif pose == "slack":                                # the head on the chest
         lean, look, side = .16 + .03 * k, .95, .03 - .06 * k
         lsh, rsh, lel, rel = .10, .16, .08, .10
@@ -380,14 +445,14 @@ def skeleton(body, pose, k):
     if pose in LAID:                                     # laid down: the same body, tipped over
         def tip(p):
             q = np.array([p[0], p[2], p[1] - .85 * s])   # y (up) becomes along the ground
-            if pose in ("lie", "back"):
+            if pose in ("lie", "back", "writhe", "limp", "supine"):
                 return np.array([q[0], .16 + .7 * q[1], q[2]])
             if pose == "curl":                           # on its side, drawn up
                 return np.array([.35 * q[2] * q[2] - .75 * q[1], .17 + .8 * q[0], q[2] * .82])
             return np.array([q[0], .15 - .6 * q[1], q[2]])
-        if pose == "back":                               # one leg turned out
+        if pose == "back" or pose == "supine" and k == 0:  # one leg turned out
             bend = lambda p: tip(p) + np.array([.16 * np.sin(tip(p)[2] * 4), 0, 0])
-        elif pose in ("lie", "curl"):
+        elif pose in ("lie", "curl", "writhe", "limp", "supine"):
             bend = tip
         elif pose == "crawl":                            # the chest off the ground, the legs behind it
             def bend(p):
@@ -416,9 +481,19 @@ def skeleton(body, pose, k):
             for n, sx in ((0, -1), (1, 1)):
                 u_, f_ = far if (n == 0) == (k == 0) else near
                 reach(n, (sx * u_[0], u_[1], u_[2]), (-sx * f_[0], f_[1], f_[2]))
-        elif pose == "back":                             # one over the head, one beside it
+        elif pose == "limp" or pose == "supine" and k:   # both thrown up beside the head
+            reach(1, (.85, -.10, .45), (.10, -.05, .95))
+            reach(0, (-.95, -.10, -.05), (-.55, -.05, .80))
+        elif pose in ("back", "supine"):                 # one over the head, one beside it
             reach(1, (.90, -.10, .30), (.20, -.10, .95))
             reach(0, (-.80, -.10, -.55), (-.25, -.05, -.95))
+        elif pose == "writhe":                           # up against it, and down again
+            u_ = ((-.35, .85, .15), (-.75, .40, .30), (-.20, .90, -.10), (-.85, .15, -.20))[k]
+            f_ = ((.45, .70, .10), (.30, .85, -.10), (.60, .50, .30), (.20, .60, .60))[k]
+            reach(0, u_, f_)
+            u_ = ((.80, .25, .20), (.30, .90, .05), (.80, .20, -.35), (.25, .90, .20))[k]
+            f_ = ((-.20, .80, .30), (-.50, .60, .20), (-.10, .70, .50), (-.45, .75, -.10))[k]
+            reach(1, u_, f_)
         elif pose == "corpse":                           # under it, and thrown out
             reach(0, (-.90, -.08, .40), (.10, -.05, .95))
             reach(1, (.60, -.08, -.75), (.35, -.05, -.90))

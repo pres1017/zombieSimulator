@@ -66,6 +66,7 @@ fn no_crowd_walks_as_one_and_fear_holds_people() {
     let (mut most, mut leaves, mut breaks) = (0, 0, 0);
     let (mut held, mut taken, mut slips) = (0, 0, 0);
     let mut last: HashMap<usize, i64> = HashMap::new();
+    let mut crowds: HashMap<usize, i64> = HashMap::new();
     for t in 0..1440 {
         let mut twin = (t == 700).then(|| resumed(&mut r, &native));
         let was = r.sim().clone();
@@ -88,8 +89,10 @@ fn no_crowd_walks_as_one_and_fear_holds_people() {
                 || all.len() <= 15 && kind(l) == "band"
                 || raid
                 || one_family(&of, &all);
-            assert!(fine, "{l} walks at the head of {} at {t}, {}", all.len(), kind(l));
-            most = most.max(if raid { 0 } else { all.len() });
+            // (they can come out of a house as one: before they have gone on for five minutes they part)
+            let first = !fine && crowds.insert(l, t).is_none_or(|b| b < t - 1);
+            assert!(fine || first, "{l} walks at the head of {} at {t}, {}", all.len(), kind(l));
+            most = most.max(if raid || first { 0 } else { all.len() });
         }
         let groups = events(&reps, "group_formed");
         for e in events(&reps, "parted") {
@@ -116,13 +119,19 @@ fn no_crowd_walks_as_one_and_fear_holds_people() {
         }
         let decided = events(&reps, "decide");
         let thought = |p: usize| decided.iter().any(|e| e["a"].as_u64() == Some(p as u64));
+        let of_mind = |p: usize| {
+            now.H.action.data[p] != was.H.action.data[p] || now.H.next_decide.data[p] > was.H.next_decide.data[p]
+        };
         for (&p, _) in last.iter().filter(|x| *x.1 == t - 1) {
             let there = was.H.alive.data[p] && was.H.mode.data[p] == M_WALK && was.actions.tow.data[p] < 0;
+            // (others can have a task for them, too, and then they are off)
+            let does = now.H.moving.data[p] || of_mind(p);
             assert!(
-                !there || !was.H.mobile.data[p] || thought(p),
+                !there || !was.H.mobile.data[p] || thought(p) || does,
                 "{p} stands there for more than five minutes at {t}"
             );
         }
+        last.retain(|&p, _| thought(p) || !of_mind(p) && !now.H.moving.data[p]);
         for e in &decided {
             let p = e["a"].as_u64().unwrap() as usize;
             if !e["froze"].is_boolean() {

@@ -51,9 +51,9 @@ def bones(j, kind, pose, k):
     n = 6 if name == "woman" else 5
     hip, chest = caps[0][0], caps[0][1]
     spine = unit(chest - hip)
-    ahead = dict(lie=[0, 1, 0], back=[0, 1, 0], curl=[1, 0, 0], corpse=[0, -1, 0], crawl=[0, -1, 0]).get(pose, [0, 0, 1])
+    ahead = dict(lie=[0, 1, 0], back=[0, 1, 0], curl=[1, 0, 0], writhe=[0, 1, 0], limp=[0, 1, 0], supine=[0, 1, 0], corpse=[0, -1, 0], crawl=[0, -1, 0]).get(pose, [0, 0, 1])
     T = frame(spine, np.array(ahead, float))
-    P = T if laid else frame(unit(spine + np.array([0, 1., 0]) * (0 if pose in ("sit", "crouch", "cower") else 1)), np.array([0, 0, 1.]))
+    P = T if laid else frame(unit(spine + np.array([0, 1., 0]) * (0 if pose in ("sit", "crouch", "cower", "feed", "buckle", "sprawl") else 1)), np.array([0, 0, 1.]))
     H = arc(T[:, 1], unit(caps[2][1] - caps[2][0])) @ T
     R, at = {}, {}
     rest = lambda a, b: j[b] - j[a]
@@ -175,8 +175,10 @@ def figure(k, name):
     f = dict(v=np.concatenate(vs), n=np.concatenate(ns), uv=np.concatenate(us), w=np.concatenate(ws), part=np.concatenate(ps), tri=np.concatenate(ts), pic=pic)
     body = f["w"][:, :len(BONES)].sum(1) > .5
     M = []
-    for pose, step in F.POSES:
+    for pose, step in F.POSES + F.MORE:
         m = bones(j, KIND[k], pose, step)
+        if pose in F.TURNED:
+            m = np.diag([-1., 1, -1]) @ m
         low = posed(f, m)[0][body, 1].min()
         up = (.015 if pose in F.LAID else .05 if pose == "run" and step in (0, 3) else 0) - low
         m[:, 1, 3] += up * (np.abs(m[:, :, :3]).sum((1, 2)) > 0)
@@ -257,13 +259,13 @@ if __name__ == "__main__":
         out.append(dict(name=n, v=f["v"].round(5).ravel().tolist(), n=f["n"].round(4).ravel().tolist(), uv=uv.round(6).ravel().tolist(),
                         bones=np.column_stack([w[:, 0], w[:, 1], a.round(3), f["part"]]).ravel().tolist(), tri=f["tri"][:, ::-1].ravel().tolist(),
                         poses=f["m"].round(5).reshape(-1).tolist()))
-    json.dump(dict(bones=ALL, poses=len(F.POSES), figures=out), open(f"{DIR}/people.json", "w"))
+    json.dump(dict(bones=ALL, poses=len(F.POSES + F.MORE), figures=out), open(f"{DIR}/people.json", "w"))
     print("PEOPLE", [len(f["tri"]) for f in figs])
     if "--look" in sys.argv:
         hexc = lambda h: np.array([h >> 16, h >> 8 & 255, h & 255]) / 255
         tints = [[hexc(c) for c in t] for t in ((0xe4b48c, 0x4a3226, 0x5a7490, 0x44587a), (0x92603f, 0x2a2120, 0x7a8a5c, 0x5a5248), (0xd49c74, 0x2a2120, 0xd8d4c8, 0x34405a),
                                                  (0xf0c8a0, 0x9a6e3e, 0xa84436, 0x44587a), (0xb87e58, 0x4a3226, 0x7c5a78, 0x2e2e34), (0xe4b48c, 0x2a2120, 0xc89a3c, 0x34405a),
                                                  (0xf0c8a0, 0x6e4a30, 0xc89a3c, 0x44587a), (0xd49c74, 0x2a2120, 0xb8705c, 0x7a5a44))]
-        P = {(p, k): i for i, (p, k) in enumerate(F.POSES)}
+        P = {(p, k): i for i, (p, k) in enumerate(F.POSES + F.MORE)}
         rows = [[picture(f, f["m"][0], t, tt) for t in (0.5,)] + [picture(f, f["m"][P[q]], .7, tt) for q in sys.argv[3].split(",") for q in [(q.split(".")[0], int(q.split(".")[1]))]] for f, tt in zip(figs, tints)]
         Image.fromarray(np.concatenate([np.concatenate(r, 1) for r in rows])).save(f"{DIR}/look.png")

@@ -161,7 +161,7 @@ const COUNTY: [&str; 46] = [
     "water_out",
 ];
 
-const LIFE: [&str; 94] = [
+const LIFE: [&str; 95] = [
     "amputation",
     "back_to_school",
     "back_to_work",
@@ -253,6 +253,7 @@ const LIFE: [&str; 94] = [
     "walk_out",
     "walked_out",
     "warned_off",
+    "went_down",
     "went_to_turned",
     "with_partner",
     "word_of",

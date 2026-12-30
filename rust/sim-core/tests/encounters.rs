@@ -12,6 +12,7 @@ use sim_core::pop::sched::{self, SchedProfile};
 use sim_core::pop::{self, NameTables, Profile};
 use sim_core::start;
 use sim_core::state::Snapshot;
+use sim_core::tick::blows::{Came, Deed};
 use sim_core::tick::routine::Plans;
 use sim_core::tick::{Run, StageReport};
 
@@ -397,11 +398,11 @@ fn caught(sets: &[&str], n: usize, kind: i8) -> (Run, StageReport) {
     (r, rep)
 }
 
-/// Whatever the strain, teeth always carry it, and a quarter of scratches do.
+/// Whatever the strain, teeth always carry it, and a scratch never does.
 #[test]
-fn a_bite_always_takes_and_a_scratch_one_time_in_four() {
+fn a_bite_always_takes_and_a_scratch_never() {
     for v in ["strain.virulence=-3", "strain.virulence=3"] {
-        let (r, rep) = caught(&[v], 2, 0);
+        let (r, rep) = caught(&[v, "encounter.bite_share=0.5"], 2, 0);
         let bitten = parse(&rep.events, "bitten");
         assert!(bitten.len() > 50, "{v}: {} bitten", bitten.len());
         assert!(parse(&rep.events, "bite_clean").is_empty(), "{v}: a bite that carries nothing");
@@ -409,10 +410,8 @@ fn a_bite_always_takes_and_a_scratch_one_time_in_four() {
         assert!(bitten.iter().all(|e| h.infected.data[e["a"].as_u64().unwrap() as usize]));
         let scratched: Vec<bool> =
             wounds(&r, &rep).into_iter().filter(|w| !w.teeth && w.lives).map(|w| w.took).collect();
-        let took = scratched.iter().filter(|&&t| t).count();
-        let (n, share) = (scratched.len() as f64, took as f64 / scratched.len() as f64);
-        assert!(n > 40.0, "{v}: {n} scratched");
-        assert!((share - 0.25).abs() < 3.0 * (0.25 * 0.75 / n).sqrt(), "{v}: {took} of {n} scratches took");
+        assert!(scratched.len() > 40, "{v}: {} scratched", scratched.len());
+        assert!(!scratched.contains(&true), "{v}: a scratch that took");
     }
 }
 
@@ -426,8 +425,8 @@ struct Hurt {
 
 /// The wounds of a fight that say something about what a wound carries. Somebody can get several, and
 /// only those not infected yet are told of: so whoever is wounded again was not infected by the one
-/// before. Left out: the last wound before a death (they may have been infected or not), and the death
-/// of somebody wounded before it.
+/// before. Whoever dies was felled by the last of their wounds, and that one counts as the one that killed. Left
+/// out: a death after more than one, or after a scratch.
 fn wounds(r: &Run, rep: &StageReport) -> Vec<Hurt> {
     let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
     let mut of = std::collections::BTreeMap::<i64, Vec<(String, String)>>::new();
@@ -443,7 +442,7 @@ fn wounds(r: &Run, rep: &StageReport) -> Vec<Hurt> {
         for (k, (kind, how)) in had.iter().enumerate() {
             let next = had.get(k + 1).map(|n| n.0.as_str());
             if kind == "death" {
-                if k == 0 {
+                if (k == 0 || k == 1 && had[0].0 != "scratched") && how != "crushed" {
                     out.push(Hurt { teeth: how == "bitten", lives: false, took: up.contains(&p) });
                 }
             } else if next != Some("death") {
@@ -469,52 +468,99 @@ fn took(sets: &[&str], n: usize) -> std::collections::BTreeMap<(bool, bool), (us
 }
 
 /// The odds are settings, and mean what they say under a mild strain and a harsh one, whether the
-/// wound is survived or kills: left alone, every bite and a quarter of scratches; at 0, none; at 1, all.
+/// wound is survived or kills: left alone, every bite and no scratch; at 0, none; at 1, all; and a quarter at a quarter.
 #[test]
 fn how_often_a_wound_takes_is_as_set() {
     for v in ["strain.virulence=-3", "strain.virulence=3"] {
         // (enough of both wounds, survived and not)
         let base = [v, "encounter.bite_share=0.1", "encounter.kill_outright_per_extra=0.3"];
-        for (bite, scratch) in [(None, None), (Some(0), Some(1)), (Some(1), Some(0)), (Some(0), Some(0))] {
-            let set = |k: &str, x: Option<i32>| x.map(|x| format!("infection.{k}={x}"));
+        for (bite, scratch) in [(None, None), (Some(0.0), Some(1.0)), (Some(1.0), Some(0.25)), (Some(0.0), Some(0.0))] {
+            let set = |k: &str, x: Option<f64>| x.map(|x| format!("infection.{k}={x}"));
             let own = [set("bite_infect_prob", bite), set("scratch_carries", scratch)];
             let sets: Vec<&str> = base.into_iter().chain(own.iter().flatten().map(String::as_str)).collect();
             let by = took(&sets, 4);
-            assert!(by.len() == 4 && by.values().all(|n| n.0 >= 30), "{sets:?}: {by:?}");
+            // (nails kill nobody: whoever dies has been bitten)
+            assert!(!by.contains_key(&(false, false)), "{sets:?}: {by:?}");
+            assert!(by.len() == 3 && by.values().all(|n| n.0 >= 30), "{sets:?}: {by:?}");
             for ((teeth, _), (n, took)) in &by {
-                match if *teeth { bite.or(Some(1)) } else { scratch } {
-                    Some(all) => assert_eq!(*took, n * all as usize, "{sets:?}: {by:?}"),
-                    None => {
-                        let (n, share) = (*n as f64, *took as f64 / *n as f64);
-                        assert!((share - 0.25).abs() < 3.0 * (0.25 * 0.75 / n).sqrt(), "{sets:?}: {by:?}");
-                    }
-                }
+                let odds = if *teeth { bite.unwrap_or(1.0) } else { scratch.unwrap_or(0.0) };
+                let (n, share) = (*n as f64, *took as f64 / *n as f64);
+                assert!((share - odds).abs() <= 3.0 * (odds * (1.0 - odds) / n).sqrt(), "{sets:?}: {by:?}");
             }
         }
     }
 }
 
-/// Who the dead kill outright, never bitten before, gets up again by what killed them: always
-/// after teeth, as often as a scratch carries it after nails.
+/// The ordinary dead kill nobody who is on their feet: the pain of a bite puts them out, they are fed on, and so
+/// whoever dies rises, however rarely teeth are used and whatever a scratch carries. A brute does kill outright.
 #[test]
-fn the_killed_rise_by_the_wound_that_killed_them() {
-    let rising = |sets: &[&str], kind: i8| {
-        let (r, rep) = caught(sets, 6, kind);
-        let mut by = std::collections::BTreeMap::<&str, (usize, usize)>::new();
-        for w in wounds(&r, &rep).iter().filter(|w| !w.lives) {
-            let n = by.entry(if w.teeth { "bitten" } else { "scratched" }).or_default();
-            n.0 += 1;
-            n.1 += usize::from(w.took);
+fn the_killed_were_felled_and_fed_on_and_rise() {
+    let sets = ["strain.virulence=-3", "infection.reanimate_prob=0", "encounter.bite_share=0"];
+    let (r, rep) = caught(&sets, 6, 0);
+    let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
+    let deaths = parse(&rep.events, "death");
+    assert!(deaths.len() > 50, "{}", deaths.len());
+    for e in &deaths {
+        assert_eq!(e["how"], "bitten", "{e}");
+        assert!(up.contains(&e["a"].as_i64().unwrap()), "stays down: {e}");
+    }
+    let (mut dead, mut lay) = (0, 0);
+    for c in r.clashes() {
+        for p in c.people.iter().map(|p| p.id) {
+            let had: Vec<_> = c.blows.iter().filter(|b| b.deed.of_the_undead() && b.at == p).collect();
+            let felled = had.iter().position(|b| b.came == Came::Felled);
+            lay += usize::from(felled.is_some());
+            if let Some(k) = had.iter().position(|b| b.came == Came::Killed) {
+                dead += 1;
+                assert_eq!(had[k].deed, Deed::Feed);
+                assert!(felled.is_some_and(|f| f < k), "{p} died on their feet: {had:?}");
+            }
         }
-        by
-    };
-    let mild = ["strain.virulence=-3", "infection.reanimate_prob=0", "encounter.bite_share=0"];
-    let by = rising(&[&mild[..], &["infection.scratch_carries=0"]].concat(), 0);
-    let ((nb, ub), (ns, us)) = (by["bitten"], by["scratched"]);
-    assert!(nb > 50 && ns > 3, "{by:?}");
-    assert_eq!((ub, us), (nb, 0), "{by:?}");
-    let by = rising(&[&mild[..], &["infection.scratch_carries=1"]].concat(), 0);
-    assert!(by.values().all(|n| n.0 == n.1), "{by:?}");
+    }
+    assert!(dead > 50 && lay >= dead, "{dead} of {lay}");
+    let (_, rep) = caught(&sets, 6, 1);
+    assert!(parse(&rep.events, "death").iter().any(|e| e["how"] == "crushed"), "no brute crushed anybody");
+}
+
+/// Somebody who went down and whose people get the undead off them lives, infected.
+#[test]
+fn who_is_dragged_off_in_time_lives_and_is_infected() {
+    let mut lived = 0;
+    for seed in 0..6 {
+        let set = format!("run.seed={seed}");
+        let (snap, native) = start_with(&[
+            "run.start_day_of_week=2",
+            "run.start_hour=14",
+            "encounter.kill_outright_per_extra=0.5",
+            &set,
+        ]);
+        let mut s = snap.clone();
+        let ppl = adults_at_home(&snap, 240);
+        for (k, five) in ppl.chunks(6).enumerate() {
+            for (j, &p) in five.iter().enumerate() {
+                out_on_foot(&mut s, p, 0.0);
+                steady(&mut s, p);
+                let h = &mut s.sim.H;
+                h.melee.data[p] = 9.0;
+                (h.x.data[p], h.y.data[p]) = ((k % 10) as f32 * 300.0 + j as f32, (k / 10) as f32 * 300.0);
+            }
+            // (one of them is in a bad way already, and four undead come from that side)
+            s.sim.H.injury.data[five[0]] = 4.0;
+            for z in 0..4 {
+                spawn(&mut s, (k % 10) as f32 * 300.0 - 2.0 - z as f32, (k / 10) as f32 * 300.0);
+            }
+        }
+        let mut r = attached(s, &native);
+        let rep = r.encounters_alone().unwrap();
+        consistent(&r);
+        eprintln!("{} dead, {} went down", parse(&rep.events, "death").len(), parse(&rep.events, "went_down").len());
+        for e in parse(&rep.events, "went_down") {
+            let p = e["a"].as_u64().unwrap() as usize;
+            assert!(r.sim().H.alive.data[p] && r.sim().H.infected.data[p], "{e}");
+            lived += 1;
+        }
+    }
+    assert!(lived > 0, "nobody was dragged off in time");
 }
 
 /// A brute's crushing carries nothing: whoever it kills rises if they were infected already, by a
@@ -523,8 +569,16 @@ fn the_killed_rise_by_the_wound_that_killed_them() {
 #[test]
 fn the_crushed_rise_only_if_infected_before() {
     // one of the ordinary dead each, first: some are bitten, some scratched, some neither
-    let (mut r, rep) =
-        caught(&["strain.enabled=false", "encounter.bite_share=0.4", "infection.reanimate_prob=1"], 1, 0);
+    let (mut r, rep) = caught(
+        &[
+            "strain.enabled=false",
+            "encounter.bite_share=0.4",
+            "infection.scratch_carries=0.25",
+            "infection.reanimate_prob=1",
+        ],
+        1,
+        0,
+    );
     let who = |kind: &str| -> Vec<usize> {
         parse(&rep.events, kind).iter().map(|e| e["a"].as_u64().unwrap() as usize).collect()
     };
@@ -1089,7 +1143,7 @@ fn a_careful_one_slips_out() {
 }
 
 /// Parents leading a child out, the house full of the dead (six on the ground floor, two dozen
-/// at the walls) and the parent in no shape to fight: the one leading goes first, and if they
+/// at the walls) and every other parent in no shape to fight: the one leading goes first, and if they
 /// fall at the door the child stays inside (nobody walks out behind a body). Whoever does come
 /// through leaves with the child, or the child dies at the door after them.
 #[test]
@@ -1113,10 +1167,13 @@ fn the_party_stays_if_the_leader_falls() {
         .take(16)
         .collect();
     assert!(pairs.len() >= 8, "{} pairs", pairs.len());
-    for &(p, _) in &pairs {
+    for (k, &(p, _)) in pairs.iter().enumerate() {
         steady(&mut s, p);
-        s.sim.H.fitness.data[p] = 0.0;
-        s.sim.H.injury.data[p] = 2.0;
+        // (every other one of them)
+        if k % 2 == 0 {
+            s.sim.H.fitness.data[p] = 0.0;
+            s.sim.H.injury.data[p] = 2.0;
+        }
         s.sim.H.nerve.data[p] = 1.0;
         let b = s.sim.H.b.data[p] as usize;
         let (bx, by) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);

@@ -61,6 +61,8 @@ Living, dead and undead at the end, with seeds 1 to 7 and 6096 for the middle tw
 
 ## After the infection rule (engine 5)
 
+**Since engine 18 (30 December 2026) a scratch gives nobody anything, teeth are eight in ten, and whoever an ordinary one of the undead puts out is fed on before they die: [phase-5a.md](phase-5a.md), with the numbers.** What follows is as it was before.
+
 The table above is engine 4. Preston's rule of 24 December: **a bite in combat always infects, a scratch one time in four, and the ordinary undead fight with teeth and nails.** Before, the strain moved both odds (99% and 50% in the ordinary one), and 75% of those killed outright rose, whatever had killed them, with the strain moving that too.
 
 - **The odds are settings:** `infection.bite_infect_prob` (1.0) and `infection.scratch_carries` (0.25), the same for a wound that is survived and one that kills. No strain moves them; the `infectious` trait is still drawn, so a seed's other traits are as they were, but it does nothing in Rust. A run saved before engine 5 goes on with 1.0 and 0.25, not with what its strain had made of them.

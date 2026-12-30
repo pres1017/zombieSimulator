@@ -42,12 +42,14 @@ pub enum Deed {
     Lunge,
     /// One that has hold of a person bites, scratches or kills them.
     Bite,
+    /// One feeds on somebody who has gone down.
+    Feed,
 }
 
 impl Deed {
     /// Whether it is the undead who do it.
     pub fn of_the_undead(self) -> bool {
-        matches!(self, Deed::Lunge | Deed::Bite)
+        matches!(self, Deed::Lunge | Deed::Bite | Deed::Feed)
     }
 }
 
@@ -71,6 +73,8 @@ pub enum Came {
     Bitten,
     /// Bitten before, and hurt worse.
     Torn,
+    /// Bitten, and out from the pain of it: they lie there, alive.
+    Felled,
     Killed,
 }
 
@@ -116,7 +120,7 @@ pub struct Blow {
     pub deed: Deed,
     pub came: Came,
     pub arm: Arm,
-    /// Who does it: a person, but one of the undead for [`Deed::Lunge`] and [`Deed::Bite`].
+    /// Who does it: a person, but one of the undead for [`Deed::Lunge`], [`Deed::Bite`] and [`Deed::Feed`].
     pub by: u32,
     /// At whom: one of the undead, but a person for those. Nobody: `u32::MAX`.
     pub at: u32,

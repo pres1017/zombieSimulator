@@ -83,8 +83,8 @@ impl<'a> Walls<'a> {
         hit.is_empty()
     }
 
-    /// Where somebody at `a` is after a `share` of the way to `b`, but no more than `most` m of it.
-    pub fn toward(&self, a: P, b: P, share: f32, most: f32) -> P {
+    /// The way from `a` to `b`: straight, if there is nothing between.
+    pub fn route(&self, a: P, b: P) -> Vec<P> {
         let straight = match self.within(a) {
             _ if !self.same_side(a, b) => false,
             Some((o, floor)) => {
@@ -93,16 +93,26 @@ impl<'a> Walls<'a> {
             }
             None => self.apart(a, b, 0.0),
         };
-        let way = if straight { vec![a, b] } else { self.way(a, b) };
-        let long: f32 = way.windows(2).map(|w| dist(w[0], w[1])).sum();
-        let mut left = (long * share).min(most);
-        for w in way.windows(2) {
-            let far = dist(w[0], w[1]);
-            if left < far {
-                return mix(w[0], w[1], left / far);
-            }
-            left -= far;
+        if straight {
+            vec![a, b]
+        } else {
+            self.way(a, b)
         }
-        way[way.len() - 1]
     }
+}
+
+/// Goes a `share` of a way, but no more than `most` m of it: what is left of it, from where that is.
+pub fn along(way: &[P], share: f32, most: f32) -> Vec<P> {
+    let long: f32 = way.windows(2).map(|w| dist(w[0], w[1])).sum();
+    let mut left = (long * share).min(most);
+    for (k, w) in way.windows(2).enumerate() {
+        let far = dist(w[0], w[1]);
+        if left < far {
+            let mut rest = vec![mix(w[0], w[1], left / far)];
+            rest.extend(&way[k + 1..]);
+            return rest;
+        }
+        left -= far;
+    }
+    vec![way[way.len() - 1]]
 }

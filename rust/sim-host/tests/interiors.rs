@@ -19,9 +19,14 @@ use sim_host::proto::staged;
 use sim_host::{Host, Kind, Map, Snap};
 
 mod common;
-use common::{begin, digest, eye, ticks, Dir, TICKS};
+use common::{begin_with, digest, eye, ticks, Dir, TICKS};
 
 const DT: f32 = 1.0 / 30.0;
+
+/// (a run in which people come and go by the door of the busiest house)
+fn begin(d: &Dir, name: &str) -> Host {
+    begin_with(d, name, "configs/small.yaml", &["run.seed=5"])
+}
 
 fn county(d: &Dir, name: &str) -> (Host, Arc<Map>, Arc<Land>) {
     let h = begin(d, name);

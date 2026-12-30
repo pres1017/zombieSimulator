@@ -27,11 +27,43 @@
 
 - **Brutes** were an undead face in purple and a body a third larger. Now nobody could say who they were: sixteen heads of their own (`art/wrecks.py`), swollen to one side, the scalp open to the bone, the cheek torn to the teeth, the jaw askew, one eye out of its socket, gone or grown over. In the street a hump, arms like trunks, no hair, split skin.
 - **Hair of the undead** was as they had combed it. It is torn out in patches, on end, and hangs in matted strands, with dirt and dried blood in it; in the street too.
-- **Fights** are hard to come upon. Films 92 and 97 to 99 are four of real runs; 97 is somebody's last minutes, the death, and what gets up.
+- **Fights** are hard to come upon. Films 92 and 97 to 99 were four of real runs (made anew after his third look, below).
 
 ![Brutes, and the hair of the others](phase-5a/brutes.png)
 
 **Replaying somebody's last moments in the app** is possible: a run opened at a save without keeping what follows (`SimHost.open`, `trial`) plays the same scene again, and one goes back to the present. What is missing: the app keeps its last three saves only (18 hours of the run), a way there from a person's file, and the way back. Proposed for later in Phase 5, after the verdict.
+
+## After his third look (30 December, morning): fights, and who rises
+
+"This look is much stronger", and "the models look great". But fights were rough, indoors above all: one of the undead swings its arms, and somebody noticeably far away just dies. He sent two clips of Project Zomboid for what a fight should be like: they walk in with their arms out, crowd in close, take hold, and the victim goes under them.
+
+**What was wrong.** Measured over all fights of a run (`sim-host/examples/contact.rs`), some blows indoors landed from 5 to 17 m: one of the undead was still stuck in a doorway while the fight went on without it. And everybody had few poses: arms that swing, somebody who falls.
+
+**What is seen now** (`proto/clash.rs`, `walls.rs`, `live.rs`, `art/figures.py`: 32 new poses)
+
+- They come through doors one after another, and a fight waits for them. Whoever they come for steps out from between tables and corners to where there is room.
+- They press in with their arms out, seize, pull and tear; the person wards them off, twists free, buckles, falls back.
+- Whoever goes down has up to ten of them kneeling around, feeding; legs kick from under the pile. Blood is on the ground there, not in the air.
+- Between two bouts of one struggle the undead keep pressing and clawing, where they stood about before.
+- The look of Phase 4 plays the same fights with the figures it has.
+
+**The rule of who dies (engine 18), as he asked for it**
+
+- A scratch or a laceration gives nobody anything (it was one time in four since 24 December). It is still a setting, under "Customize infection"; a run saved before goes on with its own.
+- None of the ordinary undead kills somebody who is on their feet. Pain puts them out, and then they are fed on: from then on they carry it. Whoever is dragged off in time lives, infected. A brute alone kills outright.
+- With scratches at nothing and all else as it was, only half as many rose. So it is teeth eight times in ten when they get hold of somebody, where it was six.
+
+East Navarro, severe, 8 outbreaks of 5 days each, on average (one outbreak differs from the next by far more than most of these rows do):
+
+| | Dead | Risen | Bitten | Killed, and stayed dead | Knocked out, and lived |
+|---|---|---|---|---|---|
+| Engine 17 | 1,079 | 828 | 676 | 19 | – |
+| Scratches nothing, teeth 60% | 573 | 421 | 571 | 3 | 6 |
+| Scratches nothing, teeth 70% | 582 | 436 | 583 | 2 | 8 |
+| **Scratches nothing, teeth 80% (engine 18)** | **1,215** | **945** | **1,213** | **4** | **18** |
+| Scratches 25%, teeth 60% | 1,354 | 1,059 | 1,287 | 6 | 14 |
+
+Films: 92 and 99 indoors, 97 and 98 in the street.
 
 ## After Astra's first review
 

@@ -1256,15 +1256,20 @@ func _page_says(page: LinesPage) -> String:
 ## nobody knows how they got it; a scratch that gave it is told as one.
 func _carriers(hud: TownHud, card: TownCard) -> void:
 	var found := {}
-	for z in 12000:
-		var c: Dictionary = await ask({"do": "undead", "id": z})
-		if c.has("error"):
-			break
-		if c.people.is_empty():
-			continue
-		var t: Dictionary = await ask({"do": "trace", "id": c.people[0].id, "tick": main.seen_tick()})
-		if t.back.size() > 1 and "and killed" in t.back[0].text:
-			found = t
+	for later in 8: # (a while on, if nobody has got up from it yet)
+		if later > 0:
+			await play_to(main.seen_tick() + 12)
+		for z in 12000:
+			var c: Dictionary = await ask({"do": "undead", "id": z})
+			if c.has("error"):
+				break
+			if c.people.is_empty():
+				continue
+			var t: Dictionary = await ask({"do": "trace", "id": c.people[0].id, "tick": main.seen_tick()})
+			if t.back.size() > 1 and "and killed" in t.back[0].text:
+				found = t
+				break
+		if not found.is_empty():
 			break
 	hold("somebody carries it from the bite that killed them", not found.is_empty(), found.get("title"))
 	if not found.is_empty():
