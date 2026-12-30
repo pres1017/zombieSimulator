@@ -105,6 +105,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
     let snaps = ticks(&mut h, 40, TICKS + 60);
     let (mut outdoors, mut indoors, mut shots, mut struck, mut fell, mut far) = (0, 0, 0, 0, 0, [vec![], vec![]]);
     let (mut open, mut within, mut fallen_near) = (vec![], vec![], 0);
+    let mut heard = 0;
     for w in snaps.windows(2) {
         // (of those in which nothing comes of anything a few will do)
         let mut dull = 0;
@@ -208,8 +209,21 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
                 assert!(s.live.fights().doing(who).is_none() && !s.live.fights().undecided(who));
             }
             *(if c.b < 0 { &mut outdoors } else { &mut indoors }) += 1;
+            // (one of the undead who stands in the open building is heard there as one in the street is)
+            let here = (c.people[0].x, c.people[0].y);
+            let sounds = s.live.heard(here, 400.0);
+            let undead: Vec<u32> = sounds.chunks(5).filter(|s| s[0] == 10.0).map(|s| s[4] as u32).collect();
+            let up = |z: &u32| {
+                !s.live.fights().down((true, *z))
+                    && s.live.indoors().iter().any(|v| v.kind == Kind::Undead && v.id == *z && !v.dead && !v.taken)
+                    && s.live.place(Kind::Undead, i64::from(*z)).is_some_and(|p| p.1 >= 0)
+            };
+            let there: Vec<u32> = s.live.seen().filter(|h| h.0 == Kind::Undead).map(|h| h.1).filter(up).collect();
+            assert!(undead.len() == 10 || there.iter().all(|z| undead.contains(z)), "{there:?} {undead:?}");
+            heard += there.len();
         }
     }
+    assert!(heard > 0, "nobody is heard in a building");
     let near = far.each_ref().map(|all| all.iter().filter(|f| **f < 1.9).count());
     println!("{outdoors} out of doors, {indoors} indoors, {shots} shots, {struck} blows seen, {near:?} of {} and {} within reach, {fell} fell", far[0].len(), far[1].len());
     assert!(outdoors > 5 && indoors > 10 && shots > 5 && fell > 5 && fallen_near > 0);

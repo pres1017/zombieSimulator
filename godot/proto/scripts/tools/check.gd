@@ -6,7 +6,7 @@ extends "res://scripts/tools/check.gd"
 ## --check=stories, --check=watch, --check=keep, --check=hand (turning and lights), --check=stride: only what is told of people, the camera that finds its
 ## own way, or what one keeps an eye on.
 func run() -> void:
-	if Main.arg("check") not in ["stories", "watch", "keep", "ends", "hand", "stride"]:
+	if Main.arg("check") not in ["stories", "watch", "keep", "ends", "hand", "stride", "era"]:
 		await super()
 		return
 	await frames(3)
@@ -27,6 +27,14 @@ func run() -> void:
 		"stride": # (as late as in the whole of it, when many are about)
 			await play_to(200)
 			await _mid_stride()
+		"era": # (what only the look of Phase 5 has)
+			get_window().size = Vector2i(1080, 2400)
+			get_window().content_scale_factor = 2.625
+			await frames(3)
+			await _skies()
+			await _in_sight()
+			await _learned()
+			await _other_look()
 		"hand":
 			get_window().size = Vector2i(1280, 720)
 			await frames(3)
@@ -1447,6 +1455,107 @@ func _looks() -> void:
 	await frames(3)
 	hold("and the run has not moved", main.sim.tick() == tick, main.sim.tick())
 	main.hud.back()
+	await _skies()
+	await _in_sight()
+	await _learned()
+	await _other_look()
+
+
+## The sky is behind the town at every closeness, upright and lying: its wall is farther than all that is looked at,
+## and its lid is over the eye, or there is none.
+func _skies() -> void:
+	var t := main.world as Town
+	var rig := main.rig as TownRig
+	var bad: Array = []
+	var shown := 0
+	var was := rig.ppm()
+	for tilt: float in [TownRig.TILTS.x, 0.0, TownRig.TILTS.y]:
+		rig.tilted = tilt
+		for z: float in [3.0, 4.4, 4.6, 4.8, 5.0, 5.5, 6.0, 7.0, 8.0, 9.0, 11.0, 13.0, 16.0, 24.0, 40.0]:
+			rig.go(rig.position, z, true)
+			await frames(2)
+			if not t._sky.visible:
+				continue
+			shown += 1
+			var wall: float = Town.SKY * t._sky.scale.x
+			if wall < rig.eye_away() + TownRig.FARTHEST or Town.SKY_HIGH * t._sky.scale.y < t._cam.position.y:
+				bad.append([z, tilt, wall, rig.eye_away(), t._cam.position.y])
+	hold("the sky is behind the town", bad.is_empty() and shown > 10, [shown, bad])
+	rig.tilted = 0.0
+	rig.go(rig.position, was, true)
+	await frames(2)
+
+
+## Crickets fall silent and music begins only for what is to be seen: not for what is beside the picture or behind a
+## panel, though that can be heard.
+func _in_sight() -> void:
+	var rig := main.rig as TownRig
+	main.hud.back()
+	main.hud.card.close_card()
+	rig.go(main.world.towns[0].at, 21.0, true)
+	await frames(3)
+	var half: Vector2 = main.hud.size / 2
+	var ears := (main as TownMain).ears
+	var at := func(on: Vector2) -> bool: return ears.in_sight(rig.position + rig.ground(on))
+	var clear := rig.lean * -1.0
+	hold("in sight is what the picture shows", at.call(clear) and not at.call(Vector2(half.x + 40.0, clear.y)) and not at.call(Vector2(-half.x - 40.0, clear.y)) and not at.call(Vector2(clear.x, -half.y - 60.0)),
+		[at.call(clear), half, rig.lean])
+	if main.hud.covered().y > 10.0:
+		hold("and nothing behind a panel", not at.call(Vector2(0, half.y - 8.0)), main.hud.covered())
+
+
+## What somebody has been told since is no secret of whoever watches; what they do not know is.
+func _learned() -> void:
+	main.show_one(0, 0)
+	var c := main.hud.card as EraCard
+	await until(func() -> bool: return not c.story.is_empty(), 20.0)
+	var was := c.story
+	c.story = was.duplicate(true)
+	var beat := func(kind: String, head: String, know: String) -> Dictionary: return {"kind": kind, "head": head, "know": know, "tick": 5}
+	c.story.beats = [beat.call("loss", "Ada dies", "Bo does not know"), beat.call("news", "Cy tells Bo: Di is dead", "Bo hears of it 3 hours later")]
+	c._fill()
+	hold("what they were told late is not among what only you know", "Bo does not know" in c._only.text and not "Di is dead" in c._only.text, c._only.text)
+	c.story = was
+	c._fill()
+
+
+## The sheet of whoever it is open for is as high as it will be: the camera makes room for it.
+func _filled() -> void:
+	await until(func() -> bool: return main.hud == null or not main.hud.card.visible or not (main.hud.card as TownCard).story.is_empty(), 20.0)
+	await frames(30)
+
+
+## Settings, the other look: the run is opened anew, and one is where one was, with whom one was.
+func _other_look() -> void:
+	var m := main as TownMain
+	var tick := main.sim.tick()
+	for with: bool in [false, true]:
+		var rig := main.rig as TownRig
+		main.hud.back()
+		main.hud.card.close_card()
+		if with:
+			main.show_one(0, 0)
+			await _filled()
+		rig.face(PI / 2)
+		rig.tilted = -0.1
+		rig.go(m._where(0, 0) if with else Vector2(main.world.towns[0].at), 21.0, true)
+		await frames(3)
+		# (whoever is followed may be some steps on: a run is opened at a tick and not between two; and the camera
+		# comes after them gently)
+		var from := func() -> Vector2: return m._stands().at - (m._where(0, 0) if with else Vector2.ZERO)
+		var was := m._stands()
+		was.at = from.call()
+		for on: bool in [false, true]:
+			m.to_menu()
+			m.other_era(on)
+			var back := await until(func() -> bool: return main.world != null and not main.menu.visible, 60.0)
+			await _filled()
+			var now := m._stands() if back else {}
+			if back:
+				now.at = from.call()
+			var same: bool = back and now.at.distance_to(was.at) < (2.5 if with else 1.0) and absf(now.ppm - was.ppm) < 0.1 and absf(angle_difference(now.turned, was.turned)) < 0.01 and is_equal_approx(now.tilted, was.tilted) and now.follows == was.follows and now.card == was.card
+			hold("the look of Phase %d from the settings: one is where one was%s" % [5 if on else 4, ", with whom one was" if with else ""],
+				same and Town.horror == on and main.sim.tick() == tick, [was, now, main.sim.tick(), tick])
 
 
 ## The pixels an eighth smaller, close by and nowhere else, and as they were when that is off again.

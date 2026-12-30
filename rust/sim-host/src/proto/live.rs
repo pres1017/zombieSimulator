@@ -1932,17 +1932,23 @@ impl Live {
         };
         for kind in [Kind::Undead, Kind::Person, Kind::Car] {
             let Some((what, crowd, most)) = of(kind) else { continue };
-            let about = self.hits.iter().filter(|h| h.kind == kind && !h.down).filter_map(|h| crowd.get(h.id));
-            let mut all: Vec<(f32, &Mover)> = about
-                .filter(|m| kind == Kind::Undead || m.moving)
-                .map(|m| (dist(m.at, ear), m))
-                .filter(|m| m.0 < reach)
+            // (those in the building that is open are its guests and not of the crowd in the street)
+            let guest = |id: u32| self.inside.guests.iter().find(|g| g.kind == kind && g.m.id == id).map(|g| &g.m);
+            let mut all: Vec<(f32, P, u32, f32)> = self
+                .hits
+                .iter()
+                .filter(|h| h.kind == kind && !h.down)
+                .map(|h| {
+                    let m = if h.b >= 0 { guest(h.id) } else { crowd.get(h.id) }.filter(|m| m.moving);
+                    let trip = |m: &Mover| m.trip.as_ref().map_or(1.2, |t| t.track.long() / (t.t1 - t.t0).max(0.1));
+                    let fast = m.map_or(0.0, |m| if kind == Kind::Undead { 1.0 } else { trip(m) });
+                    (dist(h.at, ear), h.at, h.id, fast)
+                })
+                .filter(|h| h.0 < reach && (kind == Kind::Undead || h.3 > 0.0))
                 .collect();
-            all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
-            for (_, m) in all.iter().take(most) {
-                let fast = m.trip.as_ref().map_or(1.2, |t| t.track.long() / (t.t1 - t.t0).max(0.1));
-                let much = if kind == Kind::Undead { f32::from(u8::from(m.moving)) } else { fast };
-                out.extend([what, m.at.0, m.at.1, much, m.id as f32]);
+            all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+            for (_, at, id, fast) in all.into_iter().take(most) {
+                out.extend([what, at.0, at.1, fast, id as f32]);
             }
         }
         out

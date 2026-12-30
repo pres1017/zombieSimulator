@@ -270,9 +270,9 @@ func _ready() -> void:
 	ground.position = Vector3(size.x / 2, 0, -size.y / 2)
 	_root.add_child(ground)
 	var dome := CylinderMesh.new()
-	dome.top_radius = TownRig.FARTHEST + 90.0
+	dome.top_radius = SKY
 	dome.bottom_radius = dome.top_radius
-	dome.height = 260.0
+	dome.height = SKY_HIGH * 2
 	dome.radial_segments = 24
 	dome.rings = 1
 	dome.cap_bottom = false
@@ -818,6 +818,8 @@ static func wetness(minute: float, rain: float) -> float:
 	return maxf(dew, 1.0 - smoothstep(420.0, 1200.0, rain) if rain >= 0.0 else 0.0)
 var _haze := Color(0.1, 0.12, 0.13)
 var _sky := MeshInstance3D.new()
+const SKY := TownRig.FARTHEST + 90.0
+const SKY_HIGH := 130.0
 
 
 static func _keyed(keys: Array, h: float) -> Array:
@@ -836,8 +838,12 @@ func _airs(deep: float, on: bool) -> void:
 	_all("eye", _cam.position)
 	_all("wet", wet * much if horror else 0.0)
 	_all("too_near", deep * 0.42 if on else 0.0)
-	_sky.visible = on
 	_sky.position = Vector3(_cam.position.x, 0, _cam.position.z)
+	# (farther than all that is looked at, or it stands before the town: from higher up the eye is farther off)
+	var wide := (deep + SKY) / SKY
+	_sky.scale = Vector3.ONE * wide
+	# (and from over the clouds there is none: its lid would be between the eye and the town)
+	_sky.visible = on and _cam.position.y < SKY_HIGH * wide * 0.95
 	(_cam.environment as Environment).background_color = _haze if on else Color(0.03, 0.04, 0.05)
 
 

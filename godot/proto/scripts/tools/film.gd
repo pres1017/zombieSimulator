@@ -145,6 +145,7 @@ const FILMS := {
 	"94-the-dead-in-the-street": {county = "small", of = INDOORS, at = 300, spot = Vector2(10752, 12225), look = "t0", ppm = 21.0, pace = 2, lasts = 25, pan = Vector2(0.4, 0.2), portrait = true},
 	"95-four-views": {county = "small", of = INDOORS, at = 300, look = "t0", ppm = 14.0, pace = 2, lasts = 44, follow = 0, who = 4098, portrait = true,
 			acts = [[6.0, "view story"], [13.0, "view watch"], [15.0, "view people"], [22.0, "view map"], [29.0, "view log"], [36.0, "view watch"], [38.0, "view quiet"]]},
+	"96-on-her-own": {county = "small", of = ["severe", 46], more = ["run.origin=closed_doors"], at = 779, look = "t0", ppm = 14.0, pace = 4, lasts = 45, watch = 8088, found = true, portrait = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -360,8 +361,15 @@ func _film(name_: String, f: Dictionary) -> void:
 	# (where in what Godot writes itself, sound and all, this begins: film.sh takes the sound from there)
 	told.sound_from = float(Engine.get_process_frames()) / FPS
 	var began := Time.get_ticks_msec()
+	# (what is to be read under the picture, and when: second of the film, tick of the run)
+	var read: Array = []
+	var at := [0]
+	(main as TownMain).director.said.connect(func(head: String, why: String, _k: String) -> void:
+		if head != "":
+			read.append([snappedf(float(at[0]) / FPS, 0.1), main.seen_tick(), head, why]))
 	var most := 0
 	for n in int(seconds * FPS):
+		at[0] = n
 		var t := n / (seconds * FPS)
 		if f.get("zoom", false):
 			# from the street to the whole county and back
@@ -443,6 +451,7 @@ func _film(name_: String, f: Dictionary) -> void:
 	told.last_tick = main.sim.tick()
 	if f.has("watch"):
 		told.cuts = (main as TownMain).director.log
+		told.read = read
 	if (main.hud as TownHud).playback.visible:
 		told.playback = _label.text.get_slice("   ", 0)
 		told.ticks_per_second = 0.0

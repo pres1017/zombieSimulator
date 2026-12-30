@@ -23,6 +23,8 @@ var _floor := 0
 ## and s until the next step.
 var _staged := {}
 var _scene := 0
+## Where the camera was when the look was changed (`_stands`), until the run is open again.
+var _stood := {}
 var _next := 0.0
 ## Ticks may come faster than people can walk: when that stops, they still walk to where they are, s.
 var _settling := 0.0
@@ -120,7 +122,9 @@ func other_era(on: bool) -> void:
 	Director.keep_setting("era", 5 if on else 4)
 	var dir := run_dir if world != null else ""
 	if dir != "":
+		end_scene()
 		set_playing(false)
+		_stood = _stands()
 		sim.save("")
 		leave()
 	era(on)
@@ -128,6 +132,35 @@ func other_era(on: bool) -> void:
 	menu.first()
 	if dir != "":
 		open(dir)
+
+
+## Where the camera is and with whom, for after the run was opened anew in the other look.
+func _stands() -> Dictionary:
+	var r := rig as TownRig
+	var c := hud.card
+	return {"at": r.position - r.ground(r.lean), "ppm": r.ppm(), "turned": r.turned, "tilted": r.tilted, "floor": _floor,
+		"card": [c.kind, c.id] if c.visible else [], "follows": r.follow.is_valid(),
+		"watch": director.who if director.on else -1, "chosen": director.chosen}
+
+
+func _arrive() -> void:
+	super()
+	if _stood.is_empty():
+		return
+	var was := _stood
+	_stood = {}
+	var r := rig as TownRig
+	if was.watch >= 0:
+		watch_from(was.watch, not was.chosen)
+	elif not was.card.is_empty():
+		_open_card(was.card[0], was.card[1])
+		hud.card.visible = true
+		_floor = was.floor
+		follow(was.follows and was.card[0] <= 1)
+	r.face(was.turned)
+	r.tilted = was.tilted
+	r.lean = hud.covered()
+	r.go(was.at, was.ppm, true)
 
 
 ## The look of Phase 5, or the one before it.

@@ -315,7 +315,8 @@ func _fill() -> void:
 	var seen := {}
 	for k in range(story.beats.size() - 1, -1, -1):
 		var b: Dictionary = story.beats[k]
-		if b.know != "" and not seen.has(b.know) and seen.size() < 3:
+		# (what they have been told since is in their story, and no secret)
+		if b.kind != "news" and b.know != "" and not seen.has(b.know) and seen.size() < 3:
 			seen[b.know] = true
 			t.append("%s\n[color=%s]%s.[/color]" % [linked(b.head), TIME, linked(b.know, KNOW)])
 	_put(_only, "\n".join(t))

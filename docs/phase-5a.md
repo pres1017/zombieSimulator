@@ -23,6 +23,19 @@
 
 "Looks good!", with three wishes for the portraits of the undead, all in: their eyes are dull and off-white, without a pupil; their mouths are open because the jaw hangs, with teeth and tongue behind it, where a dark oval was painted before; and no two hold their heads alike: over to a shoulder, sunk, thrown back, looking another way.
 
+## After Astra's first review
+
+| What she found | What it was, and what is done |
+|---|---|
+| In film 90 the street disappears behind gray shapes | **It was in the app too**, on a phone held upright and zoomed out a little from the street: the farther the camera, the more surely it stood outside the ring of sky, whose wall or lid then lay before the town. The ring now goes with the distance of the eye, and from above the clouds there is none. Looked at from 1 to 30 pixels to the meter, upright and lying, level and tilted; checked at 45 places in `check.gd`. The pictures of this page were taken closer by and did not show it. |
+| Crickets and music gave away what is not in the picture | They now go by the undead who are in the free part of the picture. Steps and moans from just beside it can still be heard, as from behind one's back. The undead inside an open building had been silent; they are heard now. |
+| News somebody has been told stood under "what only you know" | It is in their history only. What they do not know yet stays there. |
+| Settings, the other look: one is over the county again | One is where one was: the place, the closeness, the turn and tilt, and whoever was followed. |
+| The digest of a watched run did not have the new look on | It has, with buildings opened, bodies drawn and all of it listened to; the run is the same. |
+| No film of somebody without a family | Film 96: Jane, on her own, leaves a church and is driven from house to house. |
+
+**Still open from it: the Pixel 7a**, frame times and memory in a crowd, which only Preston's phone can give.
+
 ## Treatments that were tried
 
 - **Pixels:** [fine, medium, coarse](phase-5a/pixels.jpg), in the settings. Medium is set: the textures look old and a person still reads as one. Coarse is nearest to 2001, but in the street people lose their arms and faces.
@@ -63,7 +76,7 @@ At 1080 × 2400, drawn by a desktop's processor. Its times say nothing about a p
 
 ## Films
 
-Rendered offline at true timing, with the app's own sound (`godot/proto/tools/film.sh DIR 90-one-street` and 91, 93, 94, 95). They show movement, not speed.
+Rendered offline at true timing, with the app's own sound (`godot/proto/tools/film.sh DIR 90-one-street` and 91, 93, 94, 95, 96). They show movement, not speed.
 
 ## Open
 

@@ -116,6 +116,15 @@ func _far(at: Vector2) -> float:
 	return Vector2(at.distance_to(main.rig.position), up).length()
 
 
+## Whether a place is in what is left free of the picture. (What is just beside it can be heard, as from behind one's
+## back; but the crickets do not fall silent and no music begins for what is not to be seen.)
+func in_sight(at: Vector2) -> bool:
+	var all: Vector2 = main.hud.size
+	var under: Vector2 = main.hud.covered() * 2.0
+	var free := Rect2(Vector2(maxf(-under.x, 0.0), 0), all - under.abs())
+	return free.has_point((main.rig as TownRig).on_screen(at, 0.9) + all / 2)
+
+
 func _at(name_: String, at: Vector2, much: float, carries: float, pitch := 1.0) -> void:
 	var d := _far(at)
 	var on := (main.rig as TownRig).on_screen(at).x / (main.hud.size.x * 0.5)
@@ -172,7 +181,8 @@ func _listen(t: Town) -> void:
 		match what:
 			10:
 				_undead += 1
-				beside = minf(beside, at.distance_to(main.rig.position))
+				if in_sight(at):
+					beside = minf(beside, at.distance_to(main.rig.position))
 			11:
 				_living += 1
 			12:
