@@ -10,6 +10,7 @@
 //! {"do":"since","from":300,"people":[7],"buildings":[2],"towns":[0],"county":true}
 //!                          what has happened since then to those one keeps an eye on, and to the county
 //! {"do":"discover"}        a few people worth following; with "town" those who live in one
+//! {"do":"unfolding"}       what is going on right now and is not over: who, what, since when
 //! {"do":"anyone","n":5}    a household by lot: someone of it who is alive and in the county
 //! ```
 //!
@@ -34,16 +35,18 @@ use sim_core::save::SaveError;
 
 use crate::proto::folk::{Folk, PALETTE};
 use crate::runs::clock;
-use crate::tell::{person_in, sentence};
+use crate::tell::{has_the_wound, of_a, person_in, sentence};
 
 mod circle;
 pub use circle::circle;
 mod playback;
 mod report;
 mod since;
+mod unfolding;
 pub use playback::{playback, shade};
 pub use report::{report, Town};
 pub use since::{since, Kept};
+pub use unfolding::unfolding;
 
 type Result<T> = std::result::Result<T, SaveError>;
 
@@ -51,6 +54,7 @@ type Result<T> = std::result::Result<T, SaveError>;
 const MOST: usize = 120;
 /// So many ticks apart (three hours) and it is no errand any more.
 const LONG: i64 = 36;
+const HOUR: i64 = 12;
 /// Apart for less than this (a quarter of an hour) nobody would speak of.
 const SHORT: i64 = 3;
 /// The same thing again within this many ticks is told once.
@@ -82,6 +86,8 @@ pub struct Beat {
     pub why: Vec<String>,
     /// Where they came to, of `why`, when it was not where they had meant to go.
     pub came: String,
+    /// Where those who set out came to, as far as it is to be told: with the setting out, or in a line of its own.
+    comes: Vec<Arrival>,
     /// Who has not heard of it.
     pub know: String,
     pub big: bool,
@@ -89,6 +95,23 @@ pub struct Beat {
     pub trace: Option<i64>,
     pub at: Option<Place>,
     pub rests: Vec<Rest>,
+}
+
+/// When, to which building, who, and what says so of each.
+type Came = (i64, i64, Vec<i64>, Vec<Rest>);
+
+/// Some of those who set out together came to a place, in one tick.
+#[derive(Debug, Clone, PartialEq)]
+struct Arrival {
+    t: i64,
+    who: Vec<i64>,
+    /// When the last of them came, if all who had set out came to this place within a few minutes.
+    all: Option<i64>,
+    /// As part of the line on the setting out, of all of them and with no time to it ("They come to a farm instead"),
+    /// and as a line of its own.
+    said: String,
+    head: String,
+    rests: Vec<Rest>,
 }
 
 impl Beat {
@@ -102,6 +125,7 @@ impl Beat {
             head,
             why,
             came: String::new(),
+            comes: vec![],
             know,
             big: false,
             trace: None,
@@ -187,6 +211,8 @@ struct Teller<'a> {
     mates: Vec<i64>,
     /// Those whose days are told side by side, if so.
     lanes: Vec<i64>,
+    /// It is told as it happens: where they came to is news of its own, and not a word on their setting out.
+    live: bool,
 }
 
 fn deed(e: &Event, key: &str) -> Option<i64> {
@@ -293,7 +319,7 @@ const TELLING: [&str; 5] = ["sat_with", "treated", "refused", "gate", "band_safe
 impl<'a> Teller<'a> {
     fn new(v: View<'a>, p: i64, dev: bool) -> Teller<'a> {
         let f = v.facts();
-        Teller { f, v, p, kin: f.close_to(p), dev, named: false, mates: vec![], lanes: vec![] }
+        Teller { f, v, p, kin: f.close_to(p), dev, named: false, mates: vec![], lanes: vec![], live: false }
     }
 
     /// To speak of people with no run at hand but who they are.
@@ -454,7 +480,7 @@ impl<'a> Teller<'a> {
 
     /// A line in the words of [`sentence`], with links and in this story's manner.
     fn line(&self, e: &Event) -> Option<String> {
-        let mut text = sentence(self.f, e, false)?;
+        let mut text = sentence_of(self.v, e, false)?;
         let mut put: BTreeSet<(std::cmp::Reverse<usize>, String, String)> = BTreeSet::new();
         for (k, v) in e.says.as_object()? {
             let ids: Vec<i64> = match role(&e.kind, k) {
@@ -563,14 +589,18 @@ impl<'a> Teller<'a> {
             "reunite" if family >= 1.0 => out.push(format!("{} family is somewhere else", self.whose(a))),
             "seek_medical" => {
                 out.extend((injury >= 2.0).then(|| she("is hurt")));
-                out.extend(bitten.then(|| she("knows of the bite")));
+                let wound = bitten.then(|| carried(&self.v, a, e.t).ok().flatten()).flatten();
+                let scratch = wound.is_some_and(|w| by_nails(&w));
+                out.extend(
+                    bitten.then(|| she(if scratch { "knows what the scratch means" } else { "knows of the bite" })),
+                );
             }
             _ => {}
         }
         // what looked better, and what they had not the nerve for
         if e.says["odd"] == true {
             let best = e.says["opts"][0][0].as_str().filter(|b| *b != pick(e)).and_then(to_do);
-            out.extend(best.map(|b| format!("{} looked the better choice", upper(b.into()))));
+            out.extend(best.map(|b| format!("Although {b} looked the better choice")));
         }
         if matches!(pick(e), "freeze" | "hide" | "stay") {
             let cut = e.says["cut"].as_array().into_iter().flatten().filter_map(Value::as_str);
@@ -598,9 +628,18 @@ impl<'a> Teller<'a> {
         if stay.routine || stay.doing == Some("routine") {
             return Ok(None);
         }
-        let Some(Why { doing, routine, with, said }) = self.v.why(q, t)? else { return Ok(None) };
+        let Some(Why { doing, routine, mut with, said }) = self.v.why(q, t)? else { return Ok(None) };
         if routine || doing == Some("routine") {
             return Ok(None);
+        }
+        // (when a crowd breaks up, those who leave in the same minutes in other groups don't leave with them)
+        let of = |e: &&Event| e.t == t && list(e, "members").contains(&q) && e.says["what"] == "parted";
+        let own = said
+            .iter()
+            .find(|e| e.kind == "parted" && e.t == t && (deed(e, "a") == Some(q) || list(e, "people").contains(&q)));
+        if let Some(e) = said.iter().find(of).or(own) {
+            let those: Vec<i64> = deed(e, "a").into_iter().chain(list(e, "members")).chain(list(e, "people")).collect();
+            with.retain(|m| home.contains(m) || those.contains(m));
         }
         let kin: Vec<i64> = with.iter().copied().filter(|m| home.contains(m)).collect();
         let party: Vec<i64> = std::iter::once(q).chain(kin.iter().copied()).collect();
@@ -613,7 +652,12 @@ impl<'a> Teller<'a> {
             said.iter().rfind(|e| e.kind == "errand" && (deed(e, "a") == Some(q) || list(e, "people").contains(&q)));
         let child = said.iter().rfind(|e| e.kind == "fetch_child" && deed(e, "a") == Some(q));
         let one = party.len() == 1;
-        let subject = if party.len() > 1 && party.len() == home.len() && party.len() > 2 {
+        // (`home` may be some of them only: those whom one of them has lost)
+        let all_go = || {
+            let of = &self.f.members[self.f.hh[q as usize] as usize];
+            of.iter().all(|m| party.contains(m) || !self.there(*m, t).unwrap_or(false))
+        };
+        let subject = if party.len() > 2 && party.len() == home.len() && all_go() {
             "the whole family".to_string()
         } else {
             self.names(&party)
@@ -691,6 +735,15 @@ impl<'a> Teller<'a> {
             }
             _ => String::new(),
         };
+        let set: BTreeSet<i64> = party.iter().chain(&with).copied().collect();
+        let set: Vec<i64> = set.into_iter().collect();
+        let ends = self.ends(&set, t)?;
+        // (as one: those who parted on the way came to places of their own, each at a time of their own)
+        let last = ends.last().map(|x| x.0).filter(|&last| {
+            let here = ends.iter().filter(|x| x.1 == ends[0].1).map(|x| x.2.len()).sum::<usize>();
+            here == set.len() && last - ends[0].0 <= SHORT
+        });
+        let as_one = ends.is_empty() || last.is_some();
         // (where they meant to go is known of who decided to: where they came to is another matter)
         // ("from a house in Drane to another")
         let place_after = |b: i64| {
@@ -701,7 +754,8 @@ impl<'a> Teller<'a> {
             let other = name.strip_prefix("a ").or_else(|| name.strip_prefix("an ")).filter(|_| here);
             other.map_or(self.building(b), |o| format!("<b{b}|another {o}>"))
         };
-        let to = match if kind == "move" { aim.map(|x| Place::Building(x.1)).or(next) } else { next } {
+        let to = match if kind == "move" { aim.map(|x| Place::Building(x.1)).or(next.filter(|_| as_one)) } else { next }
+        {
             Some(Place::Building(b)) if Place::Building(b) != before && kind != "run" => {
                 format!(" for {}", place_after(b))
             }
@@ -714,33 +768,36 @@ impl<'a> Teller<'a> {
             "run" => from,
             _ => String::new(),
         };
-        if kind != "run" && kind != "move" && !to.is_empty() {
-            if let Some(Place::Building(b)) = next {
-                let home = i64::from(self.f.home[q as usize]) == b;
-                why.push(format!(
-                    "{} {} {}",
-                    if one { self.she(q) } else { "they" },
-                    if one { "comes" } else { "come" },
-                    if home { "home".into() } else { format!("to {}", place_after(b)) }
-                ));
+        // where they came to: when all of them did, if it is not what the line has said already
+        let mut comes = vec![];
+        let all_near: Vec<i64> = set.iter().copied().filter(|m| self.near(*m)).collect();
+        for (at, b, who, rests) in ends.iter().filter(|_| kind != "run") {
+            let c = Place::Building(*b);
+            let meant = kind == "move" && aim.map_or(c == next.unwrap_or(c), |x| x.1 == *b);
+            if as_one && (meant || kind != "move" && c == before) {
+                continue;
             }
-        }
-        // where they came to, if it was not there, and whoever meant to go was still with them
-        let mut came = String::new();
-        if let (Some((a, b)), "move", Some(Place::Building(c))) = (aim, kind, next) {
-            let went = |m: i64| -> Result<bool> {
-                let path = self.v.path(m, t - 1)?;
-                let on = path.iter().skip_while(|s| s.from < t).map(|s| s.place);
-                Ok(on.into_iter().find(|p| matches!(p, Place::Building(_))) == next)
+            let of: Vec<i64> = std::iter::once(q).chain(who.iter().copied().filter(|&m| m != q)).collect();
+            let mut near: Vec<i64> = of.iter().copied().filter(|m| who.contains(m) && self.near(*m)).collect();
+            if near.is_empty() {
+                near = who.iter().copied().take(1).collect();
+            }
+            let far: Vec<i64> = who.iter().copied().filter(|m| !near.contains(m)).collect();
+            let along = if far.is_empty() { String::new() } else { format!(" with {}", self.company(&far)) };
+            let to = |of: &[i64]| match () {
+                _ if c == before => format!("back to {}", self.building(*b)),
+                _ if of.iter().all(|&m| i64::from(self.f.home[m as usize]) == *b) => "home".into(),
+                _ => format!("to {}", place_after(*b)),
             };
-            let alone = with.is_empty();
-            let they = if alone { self.she(q) } else { "they" };
-            if b != c && next == Some(before) {
-                came = upper(format!("{they} {} back", if alone { "turns" } else { "turn" }));
-            } else if b != c && (a == q || went(a)?) {
-                came = upper(format!("{they} {} to {} instead", if alone { "comes" } else { "come" }, place_after(c)));
-            }
-            why.extend(Some(came.clone()).filter(|c| !c.is_empty()));
+            let come = |n: usize| if n == 1 { "comes" } else { "come" };
+            let they = if set.len() == 1 { self.she(q) } else { "they" };
+            let said = match () {
+                _ if c == before => format!("{they} {} back", if set.len() == 1 { "turns" } else { "turn" }),
+                _ if kind == "move" => format!("{they} {} to {} instead", come(set.len()), place_after(*b)),
+                _ => format!("{they} {} {}", come(set.len()), to(if all_near.is_empty() { &near } else { &all_near })),
+            };
+            let head = upper(format!("{} {} {}{along}", self.names(&near), come(near.len()), to(&near)));
+            comes.push(Arrival { t: *at, who: who.clone(), all: last, said: upper(said), head, rests: rests.clone() });
         }
         // (one of theirs who is not in `home` did not live through that tick)
         let kin = |m: i64| home.contains(&m) || self.f.hh[m as usize] == self.f.hh[q as usize];
@@ -752,8 +809,67 @@ impl<'a> Teller<'a> {
         }
         let mut b = Beat::new(t, kind, upper(format!("{subject} {what}{place}{along}")));
         b.at = Some(before);
-        b.came = came;
+        b.comes = comes;
         Ok(Some(b.because(why.into_iter().map(upper)).on(rests)))
+    }
+
+    /// Where those who set out in tick `t` came to first, by when: who came there in the same tick.
+    /// Who has come to no building yet, or never did, is not among them.
+    fn ends(&self, who: &[i64], t: i64) -> Result<Vec<Came>> {
+        let mut each = vec![];
+        for &m in who {
+            each.extend(came_to(&self.v, m, t)?.map(|(at, b)| (at, b, m)));
+        }
+        each.sort_unstable();
+        let mut out: Vec<Came> = vec![];
+        for (at, b, m) in each {
+            let one = Rest::Move(m, at);
+            match out.iter_mut().find(|x| x.1 == b && x.0 == at) {
+                Some(x) => {
+                    x.2.push(m);
+                    x.3.push(one);
+                }
+                None => out.push((at, b, vec![m], vec![one])),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether they are one of those told of by name.
+    fn near(&self, q: i64) -> bool {
+        q == self.p || self.lanes.contains(&q) || self.kin.iter().any(|k| k.0 == q)
+    }
+
+    /// Where those who set out came to: a word on the setting out, when all of them did and nothing has come in
+    /// between, else a line of its own at its own time. Only of those whom this is about.
+    fn arrive(&self, all: &mut Vec<Beat>) {
+        let mut own: Vec<Beat> = vec![];
+        // (one that is told at its own time may lie between another and its setting out)
+        while let Some(k) = all.iter().position(|a| {
+            let on_the_way = |last: i64| all.iter().chain(&own).any(|b| b.t > a.t && b.t < last);
+            a.comes.iter().any(|c| self.live || c.all.is_none_or(on_the_way))
+        }) {
+            let big = all[k].big;
+            for c in std::mem::take(&mut all[k].comes) {
+                let of = |m: &i64| if self.lanes.is_empty() { *m == self.p } else { self.lanes.contains(m) };
+                // (what they did there, or whom they met, says that they came)
+                let told = |b: &Beat| b.t == c.t && matches!(b.kind, "door" | "refuge" | "reunited" | "met" | "reach");
+                if !c.who.iter().any(of) || all.iter().chain(&own).any(told) {
+                    continue;
+                }
+                let mut b = Beat::new(c.t, "reach", c.head).on(c.rests);
+                b.at = self.v.then(c.t + 1).standing(c.who[0]).ok().flatten().map(|s| s.place);
+                own.push(b.big(big));
+            }
+        }
+        // (they stay with it: on a page with others something may have come in between all the same, `reach`)
+        for a in all.iter_mut() {
+            if let Some(c) = a.comes.first() {
+                a.came = c.said.clone();
+                a.why.push(c.said.clone());
+            }
+        }
+        all.extend(own);
     }
 
     /// The times `a` and `b` were apart, after they were together: (from, to, how long so far).
@@ -842,7 +958,9 @@ impl<'a> Teller<'a> {
             }
             let me = path.iter().rfind(|s| s.from < t);
             let mine = path.iter().find(|s| s.from == t).is_some_and(|s| s.routine);
-            if apart && far && !path.iter().rfind(|s| s.from < t).is_some_and(|s| s.routine) {
+            // (and as long as they are apart it is told after an hour)
+            let lasts = l.iter().any(|x| x.1 >= LONG || x.2 && x.1 >= HOUR);
+            if apart && lasts && !path.iter().rfind(|s| s.from < t).is_some_and(|s| s.routine) {
                 // (left behind: that has a line of its own)
                 let of: Vec<i64> = std::iter::once(p).chain(who.iter().copied()).collect();
                 let mut behind = None;
@@ -881,6 +999,12 @@ impl<'a> Teller<'a> {
                         b.why.push(self.they(&l.head, &who));
                     }
                     b.why.extend(l.why);
+                    // (one of several who went on: where that one came to is not where they came to)
+                    b.comes = l.comes;
+                    let all: BTreeSet<i64> = b.comes.iter().flat_map(|c| c.who.iter().copied()).collect();
+                    b.comes.retain(|c| {
+                        who.iter().all(|m| c.who.contains(m)) || c.all.is_some() && who.iter().all(|m| all.contains(m))
+                    });
                     b.rests.extend(l.rests);
                 }
                 b
@@ -906,7 +1030,8 @@ impl<'a> Teller<'a> {
         }
         for (&t, l) in &back {
             let long: Vec<i64> = l.iter().filter(|x| t - x.1 >= LONG).map(|x| x.0).collect();
-            // (after an ordinary day at work or at school nobody is found again)
+            // (after an ordinary day at work or at school nobody is found again, unless the outbreak came in between and
+            // they had known of it for a while without the other)
             let mut found = vec![];
             for m in long {
                 let from = l.iter().find(|x| x.0 == m).expect("one of them").1;
@@ -919,7 +1044,10 @@ impl<'a> Teller<'a> {
                         .last()
                         .is_some_and(|s| s.routine || s.doing == Some("routine")))
                 };
-                if !usual(m)? && !usual(p)? && self.there(m, t)? && self.there(p, t)? {
+                let ordinary = usual(m)? || usual(p)?;
+                let missed =
+                    |q: i64| -> Result<bool> { Ok(self.v.aware_since(q)?.is_some_and(|a| a >= from && t - a >= HOUR)) };
+                if (!ordinary || missed(p)? || missed(m)?) && self.there(m, t)? && self.there(p, t)? {
                     found.push((m, from));
                 }
             }
@@ -996,6 +1124,53 @@ impl<'a> Teller<'a> {
         Ok(knew)
     }
 
+    /// Where they are to whom nothing happens, since when and what for: what they decided last, and who of theirs is
+    /// somewhere else. Null: they are on their way.
+    fn stays_for(&self) -> Result<Value> {
+        let (p, now) = (self.p, self.v.tick());
+        let path = self.v.path(p, (now - 3 * self.f.per_day).max(0))?;
+        let Some((stay, b)) =
+            path.last().and_then(|s| if let Place::Building(b) = s.place { Some((s, b)) } else { None })
+        else {
+            return Ok(Value::Null);
+        };
+        let long = now - stay.from;
+        let at_home = i64::from(self.f.home[p as usize]) == b;
+        let place = if at_home { "at home".into() } else { self.place(stay.place) };
+        let mut head = format!("{} is {place}", self.name(p));
+        if long >= HOUR {
+            head = format!("{} has been {place} for {}", self.name(p), lasting(self.f, long));
+        }
+        let own = self.v.about(What::Person, p, stay.from)?;
+        let last = own.iter().rfind(|e| e.kind == "decide" && deed(e, "a") == Some(p));
+        let mut why = vec![];
+        if let Some(e) = last {
+            let what = match pick(e) {
+                "hide" => "In hiding",
+                "fortify" => "Behind barred doors",
+                "freeze" => "Too frightened to move",
+                "stay" if scared(e) => "Too frightened to move",
+                "stay" => "Waiting it out",
+                "help" => "Helping the others there",
+                _ => "",
+            };
+            if !what.is_empty() {
+                why.push(what.to_string());
+            }
+        }
+        let mut away = vec![];
+        for &q in self.home(p).iter().filter(|&&q| q != p) {
+            let here = self.v.standing(q)?.is_some_and(|s| s.alive && !s.gone && s.place != stay.place);
+            if here {
+                away.push(q);
+            }
+        }
+        if !away.is_empty() && self.v.standing(p)?.is_some_and(|s| s.aware) {
+            why.push(format!("{} {} somewhere else", self.company(&away), if away.len() == 1 { "is" } else { "are" }));
+        }
+        Ok(json!({"id": p, "since": stay.from, "head": plain(&upper(head)), "why": plain(&why.join(". "))}))
+    }
+
     /// Who has lost whom: "Nicholas and James each get separated from Janet and Thomas".
     fn apart_now(&self, parts: &[Vec<i64>]) -> String {
         let mut parts: Vec<&Vec<i64>> = parts.iter().collect();
@@ -1046,7 +1221,7 @@ impl<'a> Teller<'a> {
     }
 
     /// The rounds of ordinary days: a day at work or at school is one beat.
-    fn rounds(&self, all: &mut Vec<Beat>) -> Result<()> {
+    fn rounds(&self, own: &[Event], all: &mut Vec<Beat>) -> Result<()> {
         let p = self.p;
         let (home, work) = (i64::from(self.f.home[p as usize]), i64::from(self.f.work[p as usize]));
         let path = self.v.path(p, 0)?;
@@ -1060,17 +1235,48 @@ impl<'a> Teller<'a> {
             if !usual || last == Some(b) {
                 continue;
             }
+            // (whom they bring there: told on the way out, by whom each goes with)
+            let brings = |e: &&Event| {
+                e.kind == "escort"
+                    && deed(e, "by") == Some(p)
+                    && deed(e, "to") == Some(b)
+                    && (0..=HOUR).contains(&(s.from - e.t))
+            };
+            let mut brought: Vec<&Event> = own.iter().filter(brings).collect();
+            brought.retain(|e| path[..k].last().is_none_or(|x| e.t >= x.from - 1));
+            let whom: Vec<i64> = brought.iter().filter_map(|e| deed(e, "a")).collect();
+            // (whoever has set out to fetch a child goes where the child is: that is one errand)
+            let fetch = |x: &&mut Beat| {
+                x.kind == "turn"
+                    && x.rests.iter().any(|r| {
+                        matches!(r, Rest::Line(n) if own.iter().any(|e| {
+                            e.n == *n && e.kind == "fetch_child" && deed(e, "a") == Some(p) && deed(e, "bld") == Some(b)
+                        }))
+                    })
+            };
+            if b != home && b != work {
+                if let Some(x) = all.iter_mut().rev().filter(|x| (0..=HOUR).contains(&(s.from - x.t))).find(fetch) {
+                    x.why.push(format!("At {}", self.building(b)));
+                    x.rests.push(Rest::Move(p, s.from));
+                    continue;
+                }
+            }
             let to = s.to.unwrap_or(self.v.tick());
             let head = match b {
+                b if !whom.is_empty() && b != home && b != work => {
+                    format!("{} takes {} to {}", self.who(p), self.names(&whom), self.building(b))
+                }
                 b if b == work && self.f.job[p as usize] == 2 => {
                     format!("{} is at school at {}", self.who(p), self.building(b))
                 }
                 b if b == work => format!("{} is at work at {}", self.who(p), self.building(b)),
+                b if b == home && !whom.is_empty() => format!("{} brings {} home", self.who(p), self.names(&whom)),
                 b if b == home => format!("{} comes home", self.who(p)),
                 b => format!("{} goes to {}", self.who(p), self.building(b)),
             };
             let mut b = Beat::new(s.from, "day", upper(head)).on([Rest::Move(p, s.from)]);
             b.at = Some(s.place);
+            b.rests.extend(brought.iter().map(|e| Rest::Line(e.n)));
             if s.to.is_some() && b.head.contains(" is at ") {
                 b.why.push(format!("Until {}", hour(self.f, to, s.from)));
             }
@@ -1312,7 +1518,9 @@ impl<'a> Teller<'a> {
             }
         }
         if let Some(u) = up {
-            why.push(if u.t - died.t < 3 {
+            why.push(if let Some(w) = put_down_by(u) {
+                format!("{} does not get back up: {} sees to that", upper(she.into()), self.name(w))
+            } else if u.t - died.t < 3 {
                 format!("{} gets back up{of}", upper(she.into()))
             } else {
                 format!("{} gets back up at {}{of}", upper(she.into()), hour(self.f, u.t, died.t))
@@ -1455,15 +1663,23 @@ impl<'a> Teller<'a> {
             let tie = self.tie(p, q).map_or(String::new(), |t| format!("{t} "));
             let mut b =
                 Beat::new(e.t, "undead", upper(format!("What had been {} {how} {tie}{}", self.name(p), self.name(q))));
-            // (several wounds at once are one)
-            if let Some(l) = all.last_mut().filter(|l| l.kind == "undead" && l.t == e.t && l.head == b.head) {
-                l.rests.push(Rest::Line(e.n));
-                continue;
+            // (several wounds at once are one, and it is a bite if one of them is)
+            let same = |r: &Rest| matches!(r, Rest::Line(n) if hurt.get(n) == Some(&q));
+            if how != "kills" {
+                let one = |l: &&mut Beat| l.kind == "undead" && l.t == e.t && l.rests.iter().any(same);
+                if let Some(l) = all.last_mut().filter(one) {
+                    let first = how == "bites" && l.head != b.head;
+                    l.rests.insert(if first { 0 } else { l.rests.len() }, Rest::Line(e.n));
+                    if first {
+                        l.head = b.head;
+                    }
+                    hurt.insert(e.n, q);
+                    continue;
+                }
             }
             // (and whoever is killed with them is killed)
             if how == "kills" {
-                let hurt = |r: &Rest| matches!(r, Rest::Line(n) if hurt.get(n) == Some(&q));
-                while let Some(l) = all.pop_if(|l| l.kind == "undead" && l.t == e.t && l.rests.iter().any(hurt)) {
+                while let Some(l) = all.pop_if(|l| l.kind == "undead" && l.t == e.t && l.rests.iter().any(same)) {
                     b.rests.extend(l.rests);
                 }
             }
@@ -1533,11 +1749,9 @@ impl<'a> Teller<'a> {
             let place = at.map_or(String::new(), |a| format!(" {}", self.place(a)));
             let whom: BTreeSet<i64> = run.iter().flat_map(|e| list(e, "people")).filter(|q| *q != p).collect();
             let kin: Vec<i64> = whom.iter().copied().filter(|q| self.kin.iter().any(|k| k.0 == *q)).collect();
-            let with = if kin.is_empty() {
-                self.whom(p).to_string()
-            } else {
-                format!("{} and {}", self.whom(p), self.names(&kin))
-            };
+            let with: Vec<String> =
+                std::iter::once(self.whom(p)).chain(kin.iter().map(|&q| self.names(&[q]))).collect();
+            let with = listed(&with);
             let head = upper(format!("{} {reach} {with}{place}", count(most, "of the undead", "of the undead")));
             let mut b = Beat::new(first.t, "fight", head);
             b.until = last.t;
@@ -1567,9 +1781,59 @@ impl<'a> Teller<'a> {
         }
     }
 
+    /// A crowd that breaks up into survivor groups: with whom they go on. Whoever set out has it from the line on the
+    /// parting, and so have those who go with them; everybody else from the one on the group they are in from then on.
+    fn parted(&self, own: &[Event], e: &Event) -> Option<Beat> {
+        let p = self.p;
+        let first = deed(e, "a")?;
+        let mut with: Vec<i64> = vec![first];
+        if e.kind == "parted" {
+            with.extend(list(e, "people"));
+        } else {
+            with = list(e, "members");
+            // (that of whoever set out is told already)
+            let told = |x: &Event| x.kind == "parted" && x.t == e.t && deed(x, "a") == Some(first);
+            if own.iter().any(told) {
+                return None;
+            }
+        }
+        if !with.contains(&p) {
+            return None;
+        }
+        with.retain(|&q| q != p);
+        let she = self.who(p);
+        let (head, why) = match (deed(e, "left"), with.is_empty()) {
+            (Some(n), alone) => {
+                let with = if alone { String::new() } else { format!(" with {}", self.company(&with)) };
+                let stay = if n == 1 { "stays" } else { "stay" };
+                (format!("{she} leaves the group{with}"), format!("{} {stay} behind", count(n, "other", "others")))
+            }
+            (None, true) => (format!("the group breaks up, and {she} goes on alone"), String::new()),
+            (None, false) => {
+                (format!("the group breaks up, and {she} goes on with {}", self.company(&with)), String::new())
+            }
+        };
+        let of_all = own.iter().find(|x| x.kind == "parted" && x.t == e.t).unwrap_or(e);
+        let n = deed(of_all, "n").filter(|_| of_all.says["left"].is_null());
+        let many = n.map(|n| format!("They had been {n}, too many to stay together"));
+        let mut b = Beat::new(e.t, "breaks", upper(head)).because([upper(why), many.unwrap_or_default()]);
+        b.at = self.at(e);
+        Some(b.on([Rest::Line(e.n)]).big(true))
+    }
+
     fn turns(&self, own: &[Event], knew: &HashSet<u64>, all: &mut Vec<Beat>) -> Result<()> {
         let p = self.p;
         let mut first = HashSet::new();
+        let home = i64::from(self.f.home[p as usize]);
+        let hosted = |t: i64| {
+            let let_in = |e: &Event| e.kind == "took_in" && deed(e, "a") == Some(p) && (0..=HOUR).contains(&(t - e.t));
+            own.iter().any(let_in)
+                || self.v.then(t).standing(p).ok().flatten().is_some_and(|s| s.place == Place::Building(home))
+        };
+        // (of several children fetched at once: which line of theirs says so for all)
+        let fetched = |e: &Event| -> Vec<&Event> {
+            own.iter().filter(|x| x.kind == "fetch_child" && x.t == e.t && deed(x, "a") == deed(e, "a")).collect()
+        };
         for e in own {
             let kind = e.kind.as_str();
             // what they came to know, once
@@ -1579,6 +1843,10 @@ impl<'a> Teller<'a> {
                 continue;
             }
             if kind == "understands" && !first.insert("understands") {
+                continue;
+            }
+            if kind == "parted" || kind == "group_formed" && e.says["what"] == "parted" {
+                all.extend(self.parted(own, e));
                 continue;
             }
             if kind == "group_formed" || kind == "group_join" {
@@ -1595,6 +1863,9 @@ impl<'a> Teller<'a> {
                 let head = if a == p {
                     let n = list(e, "members").len() as i64 - 1;
                     format!("{} leads {}", self.who(p), count(n, "other", "others"))
+                } else if hosted(e.t) {
+                    // (who is at home, or has just let them in, goes nowhere)
+                    format!("{} and {} keep together", self.who(p), self.name(a))
                 } else {
                     format!("{} goes with {}", self.who(p), self.name(a))
                 };
@@ -1621,6 +1892,20 @@ impl<'a> Teller<'a> {
                     fever.why.push(format!("{} sits with {}", self.name(a), self.her(p)));
                     fever.rests.push(Rest::Line(e.n));
                 }
+                continue;
+            }
+            // (one errand, however many are fetched)
+            if kind == "fetch_child" && deed(e, "a") == Some(p) {
+                let of = fetched(e);
+                if of[0].n != e.n {
+                    continue;
+                }
+                let kids: Vec<i64> = of.iter().filter_map(|x| deed(x, "child")).collect();
+                let head = format!("{} sets out to fetch {}", self.who(p), self.names(&kids));
+                let mut b = Beat::new(e.t, "turn", upper(head)).on(of.iter().map(|x| Rest::Line(x.n)));
+                b.at = self.at(e);
+                // (from school on an ordinary day it is no event of a life)
+                all.push(b.big(self.v.then(e.t + 1).standing(p)?.is_some_and(|s| s.aware)));
                 continue;
             }
             let Some(text) = self.line(e) else { continue };
@@ -1705,12 +1990,13 @@ impl<'a> Teller<'a> {
         self.stands(&own, &mut all);
         self.rescues(&own, &knew, &mut all);
         self.turns(&own, &knew, &mut all)?;
-        self.rounds(&mut all)?;
+        self.rounds(&own, &mut all)?;
         all.push(self.before());
         let since = self.v.aware_since(p)?;
         if let Some(t) = since {
             all.extend(self.warned(&own, t)?);
         }
+        self.arrive(&mut all);
         in_order(&mut all, |b| (b.t, b.kind, noted(&b.rests)));
         let mut all = gathered(self.f, all);
         if let Some(t) = since {
@@ -1748,7 +2034,7 @@ fn rank(kind: &str) -> u8 {
         "before" => 0,
         "aware" => 0,
         "fight" => 1,
-        "bitten" | "rescue" => 2,
+        "bitten" | "rescue" | "breaks" => 2,
         "freeze" | "hide" | "run" => 3,
         "death" | "loss" | "news" => 5,
         "undead" | "fell" => 6,
@@ -1795,8 +2081,11 @@ fn gathered(f: &Facts, all: Vec<Beat>) -> Vec<Beat> {
                     _ => who(o) == who(&b),
                 }
         };
-        match out.iter_mut().rev().take(12).find(|o| often && same(o)) {
-            Some(o) => {
+        // (where they came to again and again, with nothing in between)
+        let there = |o: &Beat| b.kind == "reach" && o.kind == "reach" && o.head == b.head && b.t - o.until <= AGAIN;
+        let last = out.len().saturating_sub(1);
+        match out.iter_mut().enumerate().rev().take(12).find(|(k, o)| often && same(o) || *k == last && there(o)) {
+            Some((_, o)) => {
                 o.until = b.until.max(o.until);
                 // (each stop on the way of one errand is no new one: only what was set out on counts)
                 let same_way = b.kind == "supplies" && !b.rests.iter().any(|r| matches!(r, Rest::Line(_)));
@@ -1859,6 +2148,76 @@ pub fn moved(v: &View, r: &Rest) -> bool {
         || matches!((v.then(t).standing(q), v.then(t + 1).standing(q)), (Ok(Some(a)), Ok(Some(b))) if a.place != b.place)
 }
 
+/// The first building `q` came to who set out in tick `t` (or came to in that tick), and when; none, if to none yet.
+pub fn came_to(v: &View, q: i64, t: i64) -> Result<Option<(i64, i64)>> {
+    let path = v.path(q, t - 1)?;
+    let mut after = path.iter().skip_while(|s| s.from < t);
+    Ok(after.find_map(|s| if let Place::Building(b) = s.place { Some((s.from, b)) } else { None }))
+}
+
+/// Where a row of a page says that somebody came, for the checks.
+#[derive(Clone, Copy)]
+enum Said {
+    To(i64),
+    Home,
+    /// Only that they turned back.
+    Back,
+}
+
+/// Who a row of a page says came where: everybody whom its first line names, or all it is about.
+fn arrivals_said(row: &Value) -> Vec<(Vec<i64>, Said)> {
+    let text = |k: &str| row[k].as_str().unwrap_or_default().to_string();
+    let (head, all) = (text("head"), format!("{}. {}", text("head"), text("note")));
+    let mut who = named(&head);
+    if who.is_empty() || head.contains("whole family") {
+        who = row["who"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+    }
+    let mut out = vec![];
+    for (k, _) in all.match_indices("come") {
+        let rest = all[k..].trim_start_matches("comes ").trim_start_matches("come ").trim_start_matches("back ");
+        if let Some(b) = rest.strip_prefix("to <b").and_then(|r| r.split_once('|')).and_then(|x| x.0.parse().ok()) {
+            out.push((who.clone(), Said::To(b)));
+        } else if rest.starts_with("home") && matches!(row["kind"].as_str(), Some("reach" | "parted" | "move")) {
+            out.push((who.clone(), Said::Home));
+        }
+    }
+    if ["They turn back", "He turns back", "She turns back"].iter().any(|x| all.contains(x)) {
+        out.push((who, Said::Back));
+    }
+    out
+}
+
+/// For the checks: how many arrivals the rows of one page tell of, and those that are not as the paths have them. A row
+/// about an arrival has the very tick of it, for everybody it names; where it is told with the setting out, all of them
+/// came there, and nothing else on the page lies between the two.
+pub fn arrivals_checked(v: &View, rows: &[Value]) -> Result<(usize, Vec<String>)> {
+    let (mut said, mut wrong) = (0, vec![]);
+    for r in rows {
+        let t = r["tick"].as_i64().unwrap_or_default();
+        for (who, to) in arrivals_said(r) {
+            said += 1;
+            let mut last = t;
+            for &q in &who {
+                let came = came_to(v, q, t)?;
+                let there = came.is_some_and(|c| match to {
+                    Said::To(b) => b == c.1,
+                    Said::Home => who.iter().any(|&m| i64::from(v.facts().home[m as usize]) == c.1),
+                    Said::Back => true,
+                });
+                last = last.max(came.map_or(t, |c| c.0));
+                if !there || r["kind"] == "reach" && came.is_none_or(|c| c.0 != t) {
+                    wrong.push(format!("{q} came to {came:?}, and not as in {r}"));
+                }
+            }
+            let between = |x: &&Value| x["tick"].as_i64().is_some_and(|x| x > t && x < last);
+            if let Some(x) = rows.iter().find(between).filter(|_| r["kind"] != "reach") {
+                wrong.push(format!("{x} lies before they came at {last}, told in {r}"));
+            }
+        }
+    }
+    Ok((said, wrong))
+}
+
 /// Whom somebody had it from, by the line of the wound: what one of the dead had been, or whoever turned
 /// beside them on the road out of the county.
 fn giver(wound: &Event) -> Option<i64> {
@@ -1906,6 +2265,34 @@ fn source_in(all: &[Event], v: &View, q: i64, turned: bool) -> Result<Option<Eve
         .cloned());
     }
     Ok(all.iter().rfind(|e| !turned && hurt(e) && e.kind == "bitten").cloned())
+}
+
+/// The wound that somebody alive who is infected carries, as of tick `t`: none is noted after the one that took.
+fn carried(v: &View, q: i64, t: i64) -> Result<Option<Event>> {
+    let of = v.about(What::Person, q, 0)?;
+    let hurt = |e: &&Event| matches!(e.kind.as_str(), "bitten" | "scratched") && deed(e, "a") == Some(q);
+    Ok(of.into_iter().rfind(|e| hurt(&e) && e.t <= t))
+}
+
+/// What they are called who are infected: "bitten", or "scratched".
+pub(crate) fn wounded(v: &View, q: i64) -> Result<&'static str> {
+    Ok(if carried(v, q, v.tick())?.is_some_and(|e| by_nails(&e)) { "scratched" } else { "bitten" })
+}
+
+/// What is said of those who know what they carry.
+pub(crate) fn knows_of(how: &str) -> &'static str {
+    if how == "scratched" {
+        ", and knows what it means"
+    } else {
+        ", and knows it"
+    }
+}
+
+/// A line of the log in words ([`sentence`]), with the wound it speaks of called what it was.
+pub(crate) fn sentence_of(v: View, e: &Event, all: bool) -> Option<String> {
+    let text = sentence(v.facts(), e, all)?;
+    let scratch = |q: i64| carried(&v, q, e.t).ok().flatten().is_some_and(|w| by_nails(&w));
+    Some(if has_the_wound(e).is_some_and(scratch) { of_a("scratch", &text) } else { text })
 }
 
 /// Everything someone has been through up to the view's moment, the oldest first.
@@ -1957,7 +2344,7 @@ fn fares(t: &Teller, q: i64, s: &Standing, knows: bool) -> Result<(&'static str,
         return Ok(("gone", "left".into()));
     }
     if s.infected && (knows || t.dev) {
-        return Ok(("bitten", "bitten".into()));
+        return Ok(("bitten", wounded(&t.v, q)?.into()));
     }
     if mine || t.v.standing(t.p)?.is_some_and(|m| !m.alive || m.gone) {
         return Ok(("well", String::new()));
@@ -2051,7 +2438,8 @@ fn state(t: &Teller) -> Result<String> {
         return Ok(format!("Out of the county{who}"));
     }
     if s.infected && (s.knows_bitten || t.dev) {
-        return Ok(format!("Bitten{}", if s.knows_bitten { ", and knows it" } else { ", and does not know it" }));
+        let how = wounded(&t.v, p)?;
+        return Ok(upper(format!("{how}{}", if s.knows_bitten { knows_of(how) } else { ", and does not know it" })));
     }
     if let Some(at) = usual(t, p)? {
         return Ok(upper(at.into()));
@@ -2125,6 +2513,11 @@ fn risen(v: &View, q: i64) -> Result<Option<Risen>> {
     }
     let own = v.about(What::Undead, z, up)?;
     Ok(Some(Risen { z, up, variant: own.iter().find(|e| e.kind == "special").and_then(variant) }))
+}
+
+/// Who was ready when somebody turned, so that they were down again before they were up.
+pub(crate) fn put_down_by(turned: &Event) -> Option<i64> {
+    deed(turned, "put_down_by").filter(|w| *w >= 0)
 }
 
 /// "howler", of the line that says what somebody got up as.
@@ -2230,14 +2623,29 @@ const CAST: usize = 8;
 /// The answer to `{"do":"watch"}`: whom a camera that keeps to `p` has to do with (themselves, the
 /// family, those they fell in with), how each of them is, and what has happened to them from tick `from`
 /// on, each thing once: by name, for it is read under the picture and not in anybody's story.
-pub fn watch(v: View, p: i64, from: i64, dev: bool) -> Result<Value> {
+///
+/// Of who knows that they carry it it says since when and from what (`ill`), and of `still`, who is looked at and to whom nothing
+/// happens, where they have been for how long and what for.
+pub fn watch(v: View, p: i64, from: i64, still: Option<i64>, dev: bool) -> Result<Value> {
     let t = whole(v, p, dev)?;
     let mut people = people(&t)?;
     people.truncate(CAST);
     let who: Vec<i64> = people.iter().filter_map(|x| x["id"].as_i64()).collect();
+    for x in people.iter_mut().filter(|x| x["how"] == "bitten") {
+        let q = x["id"].as_i64().unwrap_or(-1);
+        if let Some(wound) = carried(&v, q, v.tick())? {
+            let knows = v.standing(q)?.is_some_and(|s| s.knows_bitten);
+            let (text, fever) = unfolding::ill(v, q, &wound, knows)?;
+            x["ill"] = json!({"since": wound.t, "fever": fever, "text": upper(text)});
+        }
+    }
     let beats = since::as_json(t.f, &since::befallen(v, &who, from, dev)?);
-    Ok(json!({"kind": "watch", "id": p, "tick": v.tick(), "from": from, "people": people, "beats": beats,
-              "state": plain(&state(&t)?), "family": family_name(t.f, t.f.hh[p as usize])}))
+    let mut out = json!({"kind": "watch", "id": p, "tick": v.tick(), "from": from, "people": people, "beats": beats,
+              "state": plain(&state(&t)?), "family": family_name(t.f, t.f.hh[p as usize])});
+    if let Some(q) = still.filter(|q| who.contains(q)) {
+        out["still"] = Teller { named: true, ..whole(v, q, dev)? }.stays_for()?;
+    }
+    Ok(out)
 }
 
 /// Whether they stayed for want of the nerve to run, with the undead right there. The engine says so of a decision,
@@ -2298,6 +2706,8 @@ struct Row {
     /// Of a wound: whether it was a scratch, and which of the undead gave it, on this page or not.
     wound: Option<(bool, i64)>,
     rests: Vec<Rest>,
+    /// Where those it tells of came to who set out in it (`reach`).
+    comes: Vec<Arrival>,
 }
 
 /// Which people to put side by side.
@@ -2406,6 +2816,7 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
         named: true,
         mates: vec![],
         lanes: who.clone(),
+        live: false,
     };
     let t = teller(-1);
     let sides = settled(&v, &who, if family { 6 } else { 12 })?;
@@ -2466,8 +2877,11 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
             if let Some(r) = same {
                 if b.kind == "gone" {
                     r.who.push(m);
-                } else if wound.is_some_and(|w| !w.0) {
+                } else if wound.is_some_and(|w| !w.0) && r.wound.is_some_and(|w| w.0) {
+                    // (told as the bite it is, and when it was one: somebody may have got them loose before that)
                     (r.head, r.wound) = (b.head, wound);
+                    r.rests.splice(0..0, b.rests);
+                    continue;
                 }
                 r.rests.extend(b.rests);
                 continue;
@@ -2477,7 +2891,17 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
                 "fell" => b.why.join(". "),
                 _ => String::new(),
             };
-            rows.push(Row { t: b.t, who: vec![m], kind: b.kind, head: b.head, note, by, wound, rests: b.rests });
+            rows.push(Row {
+                t: b.t,
+                who: vec![m],
+                kind: b.kind,
+                head: b.head,
+                note,
+                by,
+                wound,
+                rests: b.rests,
+                comes: vec![],
+            });
         }
         // someone put beside people who are no family of theirs: the turning points of their own story,
         // or there would be nothing to compare them by
@@ -2502,7 +2926,7 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
                 };
                 let she = format!("{} ", upper(own.she(m).into()));
                 let know = b.know.strip_prefix(&she).map(|rest| format!("{name} {rest}"));
-                let note = if b.kind == "loss" { know.unwrap_or(b.know) } else { b.came };
+                let note = if b.kind == "loss" { know.unwrap_or(b.know) } else { String::new() };
                 rows.push(Row {
                     t: b.t,
                     who: vec![m],
@@ -2512,6 +2936,7 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
                     by: None,
                     wound: None,
                     rests: b.rests,
+                    comes: b.comes,
                 });
             }
         }
@@ -2527,6 +2952,7 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
     } else if family {
         left(&t, &who, &mut rows)?;
     }
+    reach(&who, &mut rows);
     rows.sort_by_key(|r| r.who.clone());
     in_order(&mut rows, |r| (r.t, r.kind, noted(&r.rests)));
     let up_at = |x: i64| -> Vec<i64> {
@@ -2654,6 +3080,45 @@ fn calm(v: &View, who: &[i64], t: i64) -> Result<bool> {
     Ok(true)
 }
 
+/// Where those who set out came to, on a page of several: as [`Teller::arrive`] has it for one.
+fn reach(who: &[i64], rows: &mut Vec<Row>) {
+    // (on a page of strangers several of them tell of one arrival)
+    let mut own: Vec<Row> = vec![];
+    let told = |r: &Row, at: i64, of: &[i64]| {
+        r.t == at
+            && matches!(r.kind, "met" | "door" | "refuge" | "reach")
+            && r.who.iter().chain(&r.by).any(|m| of.contains(m))
+    };
+    for r in std::mem::take(rows) {
+        if r.kind != "reach" || !own.iter().any(|o| told(o, r.t, &r.who)) {
+            own.push(r);
+        }
+    }
+    let mut out: Vec<Row> = vec![];
+    while let Some(k) = own.iter().position(|a| {
+        let on_the_way = |last: i64| own.iter().chain(&out).any(|r| r.t > a.t && r.t < last);
+        a.comes.iter().any(|c| c.all.is_none_or(on_the_way))
+    }) {
+        for c in std::mem::take(&mut own[k].comes) {
+            let of: Vec<i64> = c.who.iter().copied().filter(|m| who.contains(m)).collect();
+            if of.is_empty() || own.iter().chain(&out).any(|r| told(r, c.t, &of)) {
+                continue;
+            }
+            let rests = c.rests;
+            let (note, comes) = (String::new(), vec![]);
+            out.push(Row { t: c.t, who: of, kind: "reach", head: c.head, note, by: None, wound: None, rests, comes });
+        }
+    }
+    for r in &mut own {
+        if let Some(c) = std::mem::take(&mut r.comes).into_iter().next() {
+            let note = [std::mem::take(&mut r.note), c.said];
+            r.note = note.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(". ");
+        }
+    }
+    own.extend(out);
+    *rows = own;
+}
+
 /// Who of a family left one of them behind and who stayed, also where all are still about the same place after
 /// it: that somebody went on and somebody did not is what the hour was about.
 fn left(t: &Teller, who: &[i64], rows: &mut Vec<Row>) -> Result<()> {
@@ -2692,7 +3157,17 @@ fn left(t: &Teller, who: &[i64], rows: &mut Vec<Row>) -> Result<()> {
                 None => (note, format!("{} leaves them behind", upper(t.name(a)))),
                 Some(_) => (says, note),
             };
-            rows.push(Row { t: e.t, who: vec![first], kind, head: says, note, by: None, wound: None, rests: lines });
+            rows.push(Row {
+                t: e.t,
+                who: vec![first],
+                kind,
+                head: says,
+                note,
+                by: None,
+                wound: None,
+                rests: lines,
+                comes: vec![],
+            });
         }
     }
     Ok(())
@@ -2813,27 +3288,16 @@ fn ways(t: &Teller, sides: &[(i64, Vec<Vec<i64>>)], family: bool, rows: &mut Vec
             }
             let left = t.names(&rest.concat());
             let does = if first.len() == 1 { "leaves" } else { "leave" };
+            let mut comes = vec![];
             let (head, note, mut rests) = match told {
                 Some(b) => {
                     let head = b.head.replacen("The whole family", &t.names(first), 1);
                     let head =
                         if first.len() > 1 && b.head.starts_with("The whole family") { of_many(&head) } else { head };
                     let one = if rest.concat().len() == 1 { "is" } else { "are" };
-                    (
-                        head,
-                        [
-                            format!(
-                                "{left} {one} not with {}",
-                                if first.len() == 1 { t.her(first[0]) } else { "them" }
-                            ),
-                            b.came,
-                        ]
-                        .into_iter()
-                        .filter(|x| !x.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(". "),
-                        b.rests,
-                    )
+                    let them = if first.len() == 1 { t.her(first[0]) } else { "them" };
+                    comes = b.comes;
+                    (head, format!("{left} {one} not with {them}"), b.rests)
                 }
                 None if family && t.lost(&parts.concat(), at)? => {
                     let all = parts.concat();
@@ -2876,7 +3340,17 @@ fn ways(t: &Teller, sides: &[(i64, Vec<Vec<i64>>)], family: bool, rows: &mut Vec
                 None => (format!("{} {does} {left}", t.names(first)), String::new(), vec![]),
             };
             rests.extend(first.iter().map(|&m| Rest::Move(m, at)).filter(|r| t.moved(r)));
-            rows.push(Row { t: at, who: first.clone(), kind: "parted", head, note, by: None, wound: None, rests });
+            rows.push(Row {
+                t: at,
+                who: first.clone(),
+                kind: "parted",
+                head,
+                note,
+                by: None,
+                wound: None,
+                rests,
+                comes,
+            });
         }
         // together: of several sides then, of one now
         for g in new {
@@ -2943,6 +3417,7 @@ fn ways(t: &Teller, sides: &[(i64, Vec<Vec<i64>>)], family: bool, rows: &mut Vec
                 by: rest.first().copied(),
                 wound: None,
                 rests,
+                comes: vec![],
             });
         }
     }
@@ -2965,7 +3440,7 @@ struct InCrowd {
 /// The answer to `{"do":"horde"}`: everyone in the crowd `z` is in, by when they came to it.
 pub fn horde(v: View, z: i64) -> Result<Value> {
     let f = v.facts();
-    let t = Teller { f, v, p: -1, kin: vec![], dev: false, named: true, mates: vec![], lanes: vec![] };
+    let t = Teller { f, v, p: -1, kin: vec![], dev: false, named: true, mates: vec![], lanes: vec![], live: false };
     let all = v.pack_of(z)?;
     let Some(frame) = v.frame()? else { return Ok(json!({"error": "nothing was noted then"})) };
     let was = |z: i64| frame.was.get(z as usize).map(|&p| i64::from(p)).filter(|&p| p >= 0);
@@ -3050,7 +3525,7 @@ const REACH: usize = 400;
 /// The answer to `{"do":"trace"}`.
 pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
     let f = v.facts();
-    let t = Teller { f, v, p: -1, kin: vec![], dev, named: true, mates: vec![], lanes: vec![] };
+    let t = Teller { f, v, p: -1, kin: vec![], dev, named: true, mates: vec![], lanes: vec![], live: false };
     let hidden = |q: i64, e: &Event| -> Result<bool> {
         Ok(!dev && matches!(e.kind.as_str(), "bitten" | "bitten_outside") && !t.noticed(q, e)?)
     };

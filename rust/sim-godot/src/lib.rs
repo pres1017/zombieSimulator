@@ -313,13 +313,13 @@ impl SimHost {
     }
 
     /// The living in the county (those who carry it counted in only for a developer's eyes as
-    /// "infected"), the undead, the dead, those who left.
+    /// "infected"), the undead, the dead who lie still, those who left.
     #[func]
     fn census(&self) -> VarDictionary {
         let Some(s) = self.scene.as_ref().and_then(Scene::now) else { return VarDictionary::new() };
         let c = &s.census;
         let mut d = vdict! {
-            "living" => c.healthy + c.infected, "undead" => c.undead, "dead" => c.dead, "gone" => c.gone,
+            "living" => c.healthy + c.infected, "undead" => c.undead, "dead" => c.dead - c.risen, "gone" => c.gone,
             "aware" => c.aware, "on_foot" => c.on_foot, "driving" => c.driving,
         };
         if self.dev {

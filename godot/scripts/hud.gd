@@ -85,7 +85,7 @@ func _ready() -> void:
 	_bottom.add_child(Look.button("News", func() -> void: show_panel(news)))
 	_bottom.add_child(Look.button("Save", func() -> void: save_pressed.emit()))
 
-	for p: Control in [card, news, find, device]:
+	for p: Control in panels():
 		add_child(p)
 	news.linked.connect(_news_link)
 	find.linked.connect(func(m: String) -> void: wanted.emit(0, int(m)))
@@ -121,7 +121,7 @@ func arrange() -> void:
 	var wide := safe.size.x > 640
 	var panel := Rect2(safe.end.x - 340, safe.position.y, 340, safe.size.y - 60) if wide \
 			else Rect2(safe.position.x, safe.position.y + safe.size.y * 0.5, safe.size.x, safe.size.y * 0.5 - 60)
-	for p: Control in [card, news, find, device]:
+	for p: Control in panels():
 		p.position = panel.position
 		p.size = panel.size
 	_top.position = safe.position
@@ -139,8 +139,13 @@ func arrange() -> void:
 	_notice_box.size = Vector2(minf(safe.size.x, 420), 0)
 
 
+## What lies over the map, one of them at a time.
+func panels() -> Array[Control]:
+	return [card, news, find, device]
+
+
 func show_panel(p: Control) -> void:
-	for o: Control in [card, news, find, device]:
+	for o: Control in panels():
 		if o != p and o.visible:
 			if o == card:
 				card.close_card()
@@ -156,7 +161,7 @@ func show_panel(p: Control) -> void:
 
 ## Close whatever is open. False if nothing was.
 func back() -> bool:
-	for o: Control in [card, news, find, device]:
+	for o: Control in panels():
 		if o.visible:
 			show_panel(null)
 			return true
@@ -169,7 +174,7 @@ func said() -> String:
 
 ## How much of the middle a panel takes: to the right, or below.
 func covered() -> Vector2:
-	if not [card, news, find, device].any(func(o: Control) -> bool: return o.visible):
+	if not panels().any(func(o: Control) -> bool: return o.visible):
 		return Vector2.ZERO
 	return Vector2(174, 0) if size.x > 656 else Vector2(0, size.y / 4)
 
@@ -184,7 +189,7 @@ func notice(text: String, seconds := 5.0) -> void:
 
 func _process(_d: float) -> void:
 	# on an upright screen a panel lies where the news go by
-	var open: bool = [card, news, find, device].any(func(o: Control) -> bool: return o.visible)
+	var open: bool = panels().any(func(o: Control) -> bool: return o.visible)
 	_ticker.visible = not (open and size.x <= 656)
 	_ticker.position.y = _foot - _ticker.size.y
 	if _notice_box.visible and Time.get_ticks_msec() > _notice_until:

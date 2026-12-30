@@ -18,7 +18,8 @@ signal hold_back(on: bool)
 signal smaller_wanted(on: bool)
 
 ## The camera is to find its own way, and somebody of those it keeps to is touched.
-signal watch_pressed
+## The camera is to go its own way: with this one, or with whom it finds (-1).
+signal watch_wanted(person: int)
 signal watch_over
 signal cast_pressed(person: int)
 
@@ -42,7 +43,8 @@ const STAYS := 7.0
 var _chip := Button.new()
 var _stats := PanelContainer.new()
 var _more := IconButton.make("menu", "Menu", func() -> void: menu.emit())
-var _watch := IconButton.make("watch", "Watch a story", func() -> void: watch_pressed.emit())
+var _watch := IconButton.make("watch", "What is unfolding now", func() -> void: show_unfolding())
+var unfolding: Unfolding
 ## What is on the screen while the camera goes its own way: the faces of those it keeps to, what is said
 ## under the picture, and the dark between two places.
 var _cast := HBoxContainer.new()
@@ -59,6 +61,10 @@ var _right := HBoxContainer.new()
 var _told := 0.0
 ## The four looks to compare, when asked for in the menu.
 var _looks := HBoxContainer.new()
+## Whom to make out by a light about them, also through walls: the undead, the special ones, the living.
+const LIGHTS := [["undead", "Undead", Color(0.72, 0.05, 0.08)], ["special", "Special undead", Color(1.0, 0.20, 0.12)], ["living", "The living", Color(1.0, 0.84, 0.16)]]
+var _glow: IconButton
+var _lights := PanelContainer.new()
 var _floors := PanelContainer.new()
 var _floor := Look.label("", 16)
 var _higher := Look.button("\u25b2", func() -> void: floor_wanted.emit(1))
@@ -120,6 +126,8 @@ func make_card() -> Card:
 
 func _ready() -> void:
 	page = LinesPage.new(sim)
+	unfolding = Unfolding.new(sim)
+	unfolding.chosen.connect(func(p: int) -> void: watch_wanted.emit(p))
 	super()
 	theme.default_font = load(FONT)
 	theme.default_font_size = 17
@@ -168,7 +176,7 @@ func _ready() -> void:
 	row.move_child(_pace, 2)
 	add_child(_pill)
 	_pace.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pace.custom_minimum_size.x = 62
+	_pace.custom_minimum_size.x = 84
 	_pace.size_flags_vertical = SIZE_SHRINK_CENTER
 	_left.add_child(IconButton.make("find", "Find someone", func() -> void: show_panel(find)))
 	_left.add_child(IconButton.make("news", "News", func() -> void: show_panel(news)))
@@ -194,10 +202,11 @@ func _ready() -> void:
 	_floors.add_child(in_floors)
 	_floors.visible = false
 	add_child(_floors)
+	_make_lights()
 	_make_looks()
 	_make_staged()
 	_make_watch()
-	for p: Control in [card, news, find, device]:
+	for p: Control in panels():
 		move_child(p, -1)
 	_make_page()
 	_make_find()
@@ -205,6 +214,50 @@ func _ready() -> void:
 	_make_kept()
 	_make_over()
 	arrange()
+
+
+func _make_lights() -> void:
+	_glow = IconButton.make("glow", "Highlight the living and the undead", func() -> void:
+		_lights.visible = not _lights.visible
+		arrange())
+	add_child(_glow)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 2)
+	rows.add_child(Look.label("Highlight", 15, Look.PAPER.darkened(0.25)))
+	for l: Array in LIGHTS:
+		var b := CheckButton.new()
+		b.name = l[0]
+		b.text = l[1]
+		b.focus_mode = FOCUS_NONE
+		b.custom_minimum_size = Vector2(196, 44)
+		b.button_pressed = l[0] in Town.made_out
+		for s: String in ["font_color", "font_pressed_color", "font_hover_color", "font_hover_pressed_color"]:
+			b.add_theme_color_override(s, Look.PAPER)
+		var dot := GradientTexture2D.new()
+		dot.width = 16
+		dot.height = 16
+		dot.fill = GradientTexture2D.FILL_RADIAL
+		dot.fill_from = Vector2(0.5, 0.5)
+		dot.fill_to = Vector2(1.0, 0.5)
+		dot.gradient = Gradient.new()
+		dot.gradient.colors = PackedColorArray([l[2], l[2], Color(l[2], 0.0)])
+		dot.gradient.offsets = PackedFloat32Array([0.0, 0.62, 1.0])
+		b.icon = dot
+		b.toggled.connect(func(on: bool) -> void: light_up(l[0], on))
+		rows.add_child(b)
+	_lights.add_theme_stylebox_override("panel", edge(Look.box(TownNames.CHROME, 10, 12)))
+	_lights.add_child(rows)
+	_lights.visible = false
+	add_child(_lights)
+	_glow.sign_of("glow" if Town.made_out.is_empty() else "glowing")
+
+
+func light_up(whom: String, on: bool) -> void:
+	Town.made_out.erase(whom)
+	if on:
+		Town.made_out.append(whom)
+	_glow.sign_of("glow" if Town.made_out.is_empty() else "glowing")
+	Director.keep_setting("highlight", Town.made_out)
 
 
 func _make_over() -> void:
@@ -249,7 +302,7 @@ func playing_back(on: bool) -> void:
 
 ## Nothing over the town, or the controls again.
 func bare(on: bool) -> void:
-	for c: Control in [_chip, _more, _watch, _pill, _left, _right]:
+	for c: Control in [_chip, _more, _watch, _pill, _left, _right, _glow]:
 		c.visible = not on
 	_stats.visible = false
 	_over.visible = false
@@ -318,10 +371,25 @@ func _make_watch() -> void:
 	add_child(_caption)
 
 
+func panels() -> Array[Control]:
+	return super() + ([unfolding] as Array[Control])
+
+
+## What the eye opens; with somebody on the sheet, the camera can also stay with them.
+func show_unfolding() -> void:
+	var c := card as TownCard
+	var whose := c.id if c.kind == 0 else int(c.story.get("id", -1)) if c.kind == 1 else -1
+	var name_: String = c.story.get("title", "them") if whose >= 0 else ""
+	var tick := c._tick
+	show_panel(unfolding)
+	if unfolding.visible:
+		unfolding.begin(tick, whose, name_)
+
+
 ## The controls go, or come back.
 func watching(on: bool) -> void:
 	_alone = on
-	for c: Control in [_more, _watch, _pill, _left, _right]:
+	for c: Control in [_more, _watch, _pill, _left, _right, _glow]:
 		c.visible = not on
 	_chip.mouse_filter = MOUSE_FILTER_IGNORE if on else MOUSE_FILTER_STOP
 	_ticker.self_modulate.a = 0.0 if on else 1.0
@@ -471,7 +539,7 @@ func _make_steps() -> void:
 
 ## The controls make room for what has been, or come back.
 func stepping(on: bool) -> void:
-	for c: Control in [_more, _watch, _pill, _left, _right]:
+	for c: Control in [_more, _watch, _pill, _left, _right, _glow]:
 		c.visible = not on
 	_ticker.self_modulate.a = 0.0 if on else 1.0
 	# (a shade over the town, for it is not of then)
@@ -591,7 +659,7 @@ func show_panel(p: Control) -> void:
 
 
 func take(number: int, json: String) -> bool:
-	if report.take(number, json) or playback.take(number, json) or page.take(number, json) or steps.take(number, json):
+	if report.take(number, json) or playback.take(number, json) or page.take(number, json) or steps.take(number, json) or unfolding.take(number, json):
 		return true
 	if number == _since_asked:
 		_since_asked = -1
@@ -695,7 +763,7 @@ func _make_staged() -> void:
 ## A staged scene is on the screen: nothing of the run's is shown meanwhile. "" for name_: it is over.
 func show_scene(name_: String, text: String, step: int, steps: int) -> void:
 	_staged.visible = name_ != ""
-	for c: Control in [_chip, _more, _watch, _pill, _left, _right]:
+	for c: Control in [_chip, _more, _watch, _pill, _left, _right, _glow]:
 		c.visible = name_ == ""
 	_ticker.self_modulate.a = 1.0 if name_ == "" else 0.0
 	if name_ != "":
@@ -779,13 +847,13 @@ func arrange() -> void:
 	_left.position = Vector2(at.x, end.y - 45)
 	_right.position = Vector2(end.x - 92, end.y - 45)
 	if size.x <= 656:
-		for p: Control in [card, news, find, device]:
+		for p: Control in panels():
 			p.size.y = (card as TownCard).tall(size.y) if p == card else size.y * 0.56
 			p.position.y = end.y - 56 - p.size.y
 		page.position = at
 		page.size = end - at
 	else:
-		for p: Control in [card, news, find, device]:
+		for p: Control in panels():
 			p.position.y = at.y + 50
 			p.size.y = end.y - 56 - p.position.y
 		page.size = Vector2(minf(560.0, end.x - at.x), end.y - 56 - at.y - 50)
@@ -809,6 +877,10 @@ func arrange() -> void:
 	(card as TownCard).wide = size.x > 656
 	_floors.reset_size()
 	_floors.position = Vector2(at.x, size.y * 0.36)
+	_glow.position = Vector2(end.x - 44, size.y * 0.36)
+	_lights.visible = _lights.visible and _glow.visible
+	_lights.reset_size()
+	_lights.position = Vector2(end.x - 52 - _lights.size.x, size.y * 0.36)
 	var wide := minf(end.x - at.x, 440.0)
 	_staged_text.custom_minimum_size.x = wide - 26
 	_staged.reset_size()

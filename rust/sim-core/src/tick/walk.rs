@@ -825,6 +825,8 @@ fn next_waypoint(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, t: &mu
         if tb >= 0 {
             move_in(r, w, g, p, tb, 0)?;
             t.commuted_in += 1;
+            super::apart::gather(r, w, p)?;
+            super::apart::missed(r, w, p)?;
         }
         return Ok(false);
     }
@@ -1186,6 +1188,8 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
             }
         }
     }
+    // their children go with them from here on, whoever has had them meanwhile
+    super::apart::gather(r, w, p)?;
     // join the family group already here, or make one
     if r.snap.sim.H.group.data[p] < 0 {
         let h = &r.snap.sim.H;
@@ -1202,6 +1206,7 @@ pub(super) fn arrive(r: &mut Run, w: &mut World, g: &mut Generator, p: usize, b:
         super::emit::family_group(r, p, super::emit::Src::local(super::perceive::HOW_TOLD));
         w.gix = r.snap.sim.social.groups.0.iter().enumerate().map(|(k, (gg, _))| (*gg, k)).collect();
     }
+    super::apart::look_around(r, p, b);
     // (Python clears the target here even when an errand just sent them on: the runner then
     // only gets home through the errand watcher. Here a runner sent on keeps the new trip.)
     if r.snap.sim.H.mode.data[p] == M_INSIDE {

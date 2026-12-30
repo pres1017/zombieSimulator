@@ -114,7 +114,7 @@ func show_since(said: Dictionary) -> void:
 		return
 	_part("The county")
 	var now := PackedStringArray()
-	for w: Array in [["living", "alive"], ["undead", "undead"], ["dead", "dead"], ["gone", "left"]]:
+	for w: Array in [["living", "alive"], ["undead", "undead"], ["dead", "died"], ["gone", "left"]]:
 		var by := int(c["is"][w[0]]) - int(c.was[w[0]])
 		now.append("%s %s%s" % [Look.number(int(c["is"][w[0]])), w[1], "" if by == 0 else " (%s%s)" % ["+" if by > 0 else "\u2212", Look.number(absi(by))]])
 	_text("     ".join(now), 16)

@@ -122,7 +122,7 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
         if same && !heard && !up && !lost && v.about(What::Person, q, from)?.is_empty() {
             continue;
         }
-        let mine = Teller { named: true, ..whole(v, q, dev)? };
+        let mine = Teller { named: true, live: true, ..whole(v, q, dev)? };
         let mut beats = mine.beats()?;
         beats.retain(|b| b.t >= from && b.kind != "before");
         // (a scratch and a bite by the same one in one tick are one wound, and the bite says it)
@@ -155,13 +155,25 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
             // out to have been)
             let went = matches!(b.kind, "run" | "move" | "evacuate" | "go" | "leave" | "supplies" | "parted");
             let of = |r: &Rest| if let Rest::Move(m, t) = r { (went && *t == b.t).then_some(*m) } else { None };
+            let came = b.rests.iter().filter_map(|r| if let Rest::Move(m, _) = r { Some(*m) } else { None }).min();
             let key = match (b.rests.iter().filter_map(of).min(), line) {
+                _ if b.kind == "reach" => format!("{} came {}", b.t, came.unwrap_or(q)),
                 (Some(m), _) => format!("{} went {m}", b.t),
                 (_, Some(n)) => format!("{} of {n}", kind(&b)),
                 _ => format!("{} {} {q}", b.t, b.kind),
             };
             let said = plain(&b.head);
-            let twin = told.iter_mut().find(|(_, o, _, k)| *k == key || o.t == b.t && plain(&o.head) == said);
+            // (that he is with her again, where it says that she is with him again)
+            let other = named(&b.head);
+            let again = |a: i64, o: &Beat| {
+                o.kind == "reunited"
+                    && b.kind == "reunited"
+                    && o.t == b.t
+                    && other.contains(&a)
+                    && named(&o.head).contains(&q)
+            };
+            let twin =
+                told.iter_mut().find(|(a, o, _, k)| *k == key || o.t == b.t && plain(&o.head) == said || again(*a, o));
             match twin {
                 // (whoever died, before those who lost them)
                 Some(o) if o.1.kind == "loss" && b.kind == "death" => {
@@ -187,6 +199,8 @@ pub(super) fn befallen(v: View, who: &[i64], from: i64, dev: bool) -> Result<Vec
             }
         }
     }
+    // (what one of them did to another as one of the undead the other's own line says)
+    told.retain(|(q, b, ..)| b.kind != "undead" || !named(&b.head).iter().any(|m| m != q && who.contains(m)));
     told.sort_by_key(|x| x.0);
     in_order(&mut told, |(_, b, ..)| (b.t, b.kind, noted(&b.rests)));
     Ok(told)
@@ -254,7 +268,7 @@ pub fn since(v: View, kept: &[Kept], from: i64, county: bool, dev: bool) -> Resu
             if a.map_or(Ok(false), |a| noticed(v, a, e).map(|n| !n))? {
                 continue;
             }
-            let Some(text) = sentence(f, e, dev) else { continue };
+            let Some(text) = sentence_of(v, e, dev) else { continue };
             if said.iter().rev().take(3).any(|l| l["text"] == text.as_str()) {
                 continue;
             }
@@ -273,15 +287,16 @@ pub fn since(v: View, kept: &[Kept], from: i64, county: bool, dev: bool) -> Resu
     out["places"] = json!(places);
     if county {
         let of = |fr: &Frame| {
-            let n = |bit: u8| fr.people.iter().filter(|r| r.s & bit != 0).count();
-            let (dead, gone) = (n(state::DEAD), n(state::GONE));
+            let dead = fr.people.iter().filter(|r| r.s & state::DEAD != 0).count();
+            // (who got out and turned out there is one of the dead)
+            let gone = fr.people.iter().filter(|r| r.s & (state::DEAD | state::GONE) == state::GONE).count();
             let up = fr.undead.iter().filter(|r| r.s & (state::DEAD | state::GONE) == 0).count();
             json!({"living": fr.people.len() - fr.people.iter().filter(|r| r.s & (state::DEAD | state::GONE) != 0).count(),
                    "undead": up, "dead": dead, "gone": gone})
         };
         let mut news: Vec<Value> = vec![];
         for e in v.since(from, |k| weight(k) == Weight::County)? {
-            let Some(text) = sentence(f, &e, dev) else { continue };
+            let Some(text) = sentence_of(v, &e, dev) else { continue };
             if e.t < from || news.iter().rev().take(4).any(|l| l["text"] == text.as_str()) {
                 continue;
             }

@@ -75,15 +75,21 @@ def drawn(run):
 
 
 def test_the_frames_show_what_the_log_tells(run):
-    died, rose = {}, {}
+    died, rose, away = {}, {}, {}
     for e in lines(run):
         if e["k"] == "death":
             died[e["a"]] = e["t"]
+        elif e["k"] == "escaped":
+            away.setdefault(e["a"], []).append([e["t"], TICKS])
+        elif e["k"] == "returned":
+            away[e["a"]][-1][1] = e["t"]
         elif e["k"] == "turned":
             rose[e["z"]] = e
     assert len(died) > 20 and len(rose) > 10
     for t, people, dead in drawn(run):
-        assert not [p for p, at in died.items() if (p in people) != (t < at)], t
+        # (who has left the county is not there to be drawn until they come back)
+        gone = {p for p, all_ in away.items() for a, b in all_ if a <= t < b}
+        assert not [p for p, at in died.items() if (p in people) != (t < at and p not in gone)], t
         for z, e in rose.items():
             # (some are put down as they turn, and never get up)
             assert z not in dead or t >= e["t"] and "put_down_by" not in e, (t, e)

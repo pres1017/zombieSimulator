@@ -69,7 +69,7 @@ func _same() -> void:
 	await begin("small", "hard_won", 3)
 	var k := 0
 	var looked := 0
-	for speed: int in [main.speeds.size() - 1, 2, 3, main.speeds.size() - 1]:
+	for speed: int in [main.speeds.size() - 1, main.speeds.size() - 3, main.speeds.size() - 2, main.speeds.size() - 1]:
 		Engine.max_fps = [12, 60, 30, 0][looked % 4]
 		looked += 1
 		main.set_speed(speed)
@@ -145,7 +145,7 @@ func _by_touch() -> void:
 
 
 func _comings_and_goings() -> void:
-	main.set_speed(3)
+	main.set_speed(main.speeds.size() - 3) # (a few minutes to a second, whichever paces there are)
 	main.set_playing(true)
 	await until(func() -> bool: return main.sim.tick() > TICKS + 5)
 	main.notification(NOTIFICATION_APPLICATION_PAUSED)

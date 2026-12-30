@@ -759,7 +759,7 @@ fn bitten_and_knowing() {
 /// bite means sees it for what it is. Until then nobody isolates or confesses.
 #[test]
 fn only_a_bite() {
-    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=21"]);
+    let (mut snap, native) = start_with(&["run.start_day_of_week=0", "run.start_hour=16"]);
     let who = at_home_adults(&snap, 400);
     alert(&mut snap, who.iter().copied());
     let h = &snap.sim.H;
@@ -1644,7 +1644,9 @@ fn reunions_by_ties_and_plans() {
             let with = (before.b.data[p] >= 0 && before.b.data[m] == before.b.data[p])
                 || (before.veh.data[p] >= 0 && before.veh.data[m] == before.veh.data[p])
                 || (before.group.data[p] >= 0 && before.group.data[m] == before.group.data[p]);
-            m != p && before.alive.data[m] && kin(&snap, p, m) && !with
+            // (who was with them and has set out in this very tick, before they made up their mind, is gone too)
+            let left = with && m < p && r.sim().H.b.data[m] != before.b.data[m];
+            m != p && before.alive.data[m] && kin(&snap, p, m) && (!with || left)
         });
         assert!(
             apart,

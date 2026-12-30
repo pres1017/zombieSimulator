@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use super::build;
 use super::land::{cover, deep, noise, trades, Land, Lot};
+use super::lanes::{End, How};
 use super::mesh::{dice, hex, mode, pick, plain, surface as sf, Frame, Look, Mesh};
 use super::models;
 use super::parking::{Grounds, Paving, ACROSS, LONG};
@@ -70,7 +71,11 @@ pub struct Chunk {
     pub wires: Vec<[f32; 3]>,
     pub plants: Vec<f32>,
     pub lamps: Vec<Lamp>,
+    pub fences: Vec<Fence>,
 }
+
+/// A length of fence, from post to post in the county, and how high it is, m.
+pub type Fence = ((f32, f32), (f32, f32), f32);
 
 /// Every road of the county as a thin quad, for looking from far away: the shader makes each as
 /// wide as can be seen. `nrm` is the way across, `bay` half its width and its kind.
@@ -113,6 +118,7 @@ pub fn make(map: &Map, land: &Land, floors: &[i8], k: Key) -> Chunk {
     let c = Chunk { x: k.i as f32 * size, y: k.j as f32 * size, ..Chunk::default() };
     let mut m = Maker { map, land, floors, k, c, size, paving: RefCell::default(), paved_by: RefCell::default() };
     m.roads();
+    m.lanes();
     m.buildings();
     m.towers();
     m.plants();
@@ -202,8 +208,12 @@ impl Maker<'_> {
         };
         // (uv along the road: its cracks and slabs then lie along it)
         f.flat(&mut self.c.ground, (-h, -w), (h, w), layer::ROAD, look);
-        let caps = [(ends.0, -h), (ends.1, h)];
-        for (_, at) in caps.iter().filter(|e| e.0) {
+        let caps = [(ends.0, -h, false), (ends.1, h, true)];
+        for (_, at, to) in caps.iter().filter(|e| e.0) {
+            if let Some(e) = self.land.lanes.ends.get(&(k, *to)).copied() {
+                self.road_end(&e, w, town, look);
+                continue;
+            }
             let p = f.at(*at, 0.0, 0.0);
             let (px, py) = (p[0] + self.c.x, self.c.y - p[2]);
             self.dot(px, py, w * 1.04, layer::ROAD - 0.001, look);
@@ -261,6 +271,140 @@ impl Maker<'_> {
             }
         }
         self.street(k, x, y, &f, h, w, town, kind);
+    }
+
+    /// A round piece of ground.
+    fn disc(&mut self, (x, y): (f32, f32), r: f32, h: f32, l: Look) {
+        let f = self.frame(x, y, 0.0);
+        let n = 16;
+        let p = |k: i32| {
+            let a = k as f32 * std::f32::consts::TAU / n as f32;
+            (a.cos() * r, a.sin() * r)
+        };
+        // (in strips from one side to the other)
+        for k in 0..n / 2 {
+            f.sheet(&mut self.c.ground, [p(k), p(k + 1), p(n - k - 1), p(n - k)], h, l);
+        }
+    }
+
+    /// What is made of a road where it leads nowhere else.
+    fn road_end(&mut self, e: &End, w: f32, town: bool, look: Look) {
+        let f = self.frame(e.at.0, e.at.1, e.on.1.atan2(e.on.0));
+        match e.how {
+            How::Circle(r) => {
+                self.disc(e.at, r, layer::ROAD - 0.001, look);
+                if town {
+                    self.disc(e.at, r + 0.28, layer::WALK + 0.012, plain(sf::PLAIN, [0.74, 0.72, 0.68]));
+                    self.disc(e.at, r + 2.1, layer::WALK - 0.001, plain(sf::SLABS, CONCRETE));
+                } else {
+                    self.disc(e.at, r + 1.4, layer::WALK - 0.001, plain(sf::DIRT, [0.60, 0.55, 0.42]));
+                }
+            }
+            How::Into(l) => f.flat(&mut self.c.ground, (0.0, -w), (l, w), layer::LOT - 0.001, look),
+            How::Flat => {}
+            How::Barrier if self.near() => {
+                let s = &mut self.c.solid;
+                for y in [-w * 0.62, 0.0, w * 0.62] {
+                    f.block(s, (0.7, y), (0.16, 0.16), 0.0, 1.15, plain(sf::PLAIN, [0.62, 0.62, 0.60]));
+                }
+                let n = 8;
+                for high in [0.42, 0.86] {
+                    for j in 0..n {
+                        let y = (j as f32 + 0.5 - n as f32 / 2.0) * w * 1.7 / n as f32;
+                        let c = if j % 2 == 0 { hex(0xb0402e) } else { [0.88, 0.87, 0.82] };
+                        f.block(s, (0.6, y), (0.08, w * 1.7 / n as f32), high, high + 0.24, plain(sf::PLAIN, c));
+                    }
+                }
+            }
+            How::Gate => {
+                let dirt = plain(sf::DIRT, [0.62, 0.56, 0.45]);
+                self.disc(e.at, w + 3.6, layer::LOT - 0.002, dirt);
+                if !self.near() {
+                    return;
+                }
+                let s = &mut self.c.solid;
+                let x = w + 4.4;
+                let wood = plain(sf::BOARDS, [0.50, 0.41, 0.32]);
+                let steel = plain(sf::PLAIN, [0.58, 0.60, 0.60]);
+                for side in [-1.0, 1.0] {
+                    for j in 0..5 {
+                        let y = side * (2.2 + j as f32 * 2.6);
+                        let big = if j == 0 { 0.24 } else { 0.15 };
+                        f.block(s, (x, y), (big, big), 0.0, if j == 0 { 1.6 } else { 1.25 }, wood);
+                    }
+                    for high in [0.45, 0.8, 1.12] {
+                        f.block(s, (x, side * 7.4), (0.05, 10.4), high, high + 0.07, wood);
+                    }
+                }
+                for high in [0.35, 0.62, 0.89, 1.16] {
+                    f.block(s, (x, 0.0), (0.06, 4.2), high, high + 0.07, steel);
+                }
+                for y in [-2.0, 0.0, 2.0] {
+                    f.block(s, (x, y), (0.07, 0.07), 0.35, 1.23, steel);
+                }
+            }
+            How::Barrier => {}
+        }
+    }
+
+    /// The lanes from those who stand far back.
+    fn lanes(&mut self) {
+        let land = self.land;
+        let mid = (self.c.x + self.size / 2.0, self.c.y + self.size / 2.0);
+        for k in land.lanes.by(mid, self.size / 2.0 + 64.0) {
+            let l = &land.lanes.all[k as usize];
+            let gravel = 0.94 + 0.12 * dice(l.b, 22);
+            let look = if l.paved {
+                plain(sf::ASPHALT, [0.46, 0.45, 0.46])
+            } else {
+                plain(sf::DIRT, [0.62, 0.55, 0.44].map(|v| v * gravel))
+            };
+            // across it at each corner, so that one piece ends where the next begins
+            let across = |j: usize| {
+                let dir = |a: (f32, f32), b: (f32, f32)| {
+                    let l = (b.0 - a.0).hypot(b.1 - a.1).max(1e-3);
+                    ((b.0 - a.0) / l, (b.1 - a.1) / l)
+                };
+                let u = if j > 0 { dir(l.pts[j - 1], l.pts[j]) } else { dir(l.pts[0], l.pts[1]) };
+                let v = if j + 1 < l.pts.len() { dir(l.pts[j], l.pts[j + 1]) } else { u };
+                let (x, y) = (u.0 + v.0, u.1 + v.1);
+                let n = x.hypot(y).max(0.3);
+                // (longer in a bend)
+                let more = (2.0 / n).min(1.6);
+                (-y / n * more, x / n * more)
+            };
+            for j in 0..l.pts.len() - 1 {
+                let (p, q, a, b) = (l.pts[j], l.pts[j + 1], across(j), across(j + 1));
+                let long = (q.0 - p.0).hypot(q.1 - p.1);
+                let n = (long / 40.0).ceil().max(1.0);
+                for i in 0..n as i32 {
+                    let at = |t: f32, side: f32| {
+                        let c = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                        (p.0 + (q.0 - p.0) * t + c.0 * side, p.1 + (q.1 - p.1) * t + c.1 * side)
+                    };
+                    let (t0, t1) = (i as f32 / n, (i as f32 + 1.0) / n);
+                    let m = at((t0 + t1) / 2.0, 0.0);
+                    if !self.holds(m.0, m.1) {
+                        continue;
+                    }
+                    let f = self.frame(m.0, m.1, (q.1 - p.1).atan2(q.0 - p.0));
+                    let (s, c) = (q.1 - p.1).atan2(q.0 - p.0).sin_cos();
+                    let own = |v: (f32, f32)| {
+                        let (x, y) = (v.0 - m.0, v.1 - m.1);
+                        (x * c + y * s, y * c - x * s)
+                    };
+                    let mut strip = |side: f32, wide: f32, h: f32, look: Look| {
+                        let v = [(t0, side - wide), (t1, side - wide), (t1, side + wide), (t0, side + wide)];
+                        f.sheet(&mut self.c.ground, v.map(|v| own(at(v.0, v.1))), h, look);
+                    };
+                    strip(0.0, l.half, layer::LOT - 0.003, look);
+                    // (grass between the wheels, where few drive)
+                    if !l.paved && self.k.grain == Grain::Near && long > 9.0 {
+                        strip(0.0, 0.28, layer::LOT - 0.001, plain(sf::GRASS, [0.50, 0.50, 0.32]));
+                    }
+                }
+            }
+        }
     }
 
     /// How many roads meet at a place.
@@ -385,6 +529,7 @@ impl Maker<'_> {
                 lot,
                 floors,
                 k,
+                Some(land.looks[k as usize]).filter(|j| *j != k).map(|j| (j, map.houses[j as usize].kind)),
                 (self.c.x, self.c.y),
                 near,
                 land.canopy(map, k),
@@ -470,7 +615,7 @@ impl Maker<'_> {
         for t in &g.strips {
             let (look, h) = match t.paving {
                 Paving::Lot => (plain(sf::ASPHALT, [0.46, 0.45, 0.46]), layer::LOT - 0.004),
-                Paving::Mouth => (plain(sf::ASPHALT, [0.46, 0.45, 0.46]), layer::LOT - 0.002),
+                Paving::Mouth | Paving::Field => (plain(sf::ASPHALT, [0.46, 0.45, 0.46]), layer::LOT - 0.002),
                 Paving::Yard => (plain(sf::DIRT, [0.58, 0.55, 0.50]), layer::YARD),
                 Paving::Drive if town && dice(k, 22) < 0.7 => (plain(sf::SLABS, [0.62, 0.60, 0.56]), layer::LOT),
                 Paving::Drive => (plain(sf::DIRT, [0.62, 0.55, 0.44]), layer::LOT),
@@ -478,6 +623,15 @@ impl Maker<'_> {
             };
             let c = [(t.x.0, t.end.0), (t.x.1, t.end.1), (t.x.1, t.y0), (t.x.0, t.y0)];
             f.sheet(&mut self.c.ground, c, h, look);
+        }
+        if self.near() {
+            for s in g.stalls.iter().filter(|s| s.marked) {
+                let (y0, y1) = (s.at.1 - LONG / 2.0, s.at.1 + LONG / 2.0);
+                for x in [s.at.0 - ACROSS / 2.0, s.at.0 + ACROSS / 2.0] {
+                    let g = &mut self.c.ground;
+                    f.flat(g, (x - 0.06, y0), (x + 0.06, y1), layer::LOT + 0.002, plain(sf::PLAIN, WHITE));
+                }
+            }
         }
         match class(h.kind) {
             Class::Home | Class::Farm if h.kind != 23 => {
@@ -506,15 +660,6 @@ impl Maker<'_> {
                     let end = (t.end.0.max(-b - 2.3), t.end.1.max(-b - 2.3));
                     let c = [(t.x.0, end.0), (t.x.1, end.1), (t.x.1, -b), (t.x.0, -b)];
                     f.sheet(&mut self.c.ground, c, layer::LOT, plain(sf::SLABS, CONCRETE));
-                }
-                if self.near() {
-                    for s in g.stalls.iter().filter(|s| s.marked) {
-                        let (y0, y1) = (s.at.1 - LONG / 2.0, s.at.1 + LONG / 2.0);
-                        for x in [s.at.0 - ACROSS / 2.0, s.at.0 + ACROSS / 2.0] {
-                            let g = &mut self.c.ground;
-                            f.flat(g, (x - 0.06, y0), (x + 0.06, y1), layer::LOT + 0.002, plain(sf::PLAIN, WHITE));
-                        }
-                    }
                 }
                 if h.kind == 10 {
                     self.playground(k, &f, a, b);
@@ -612,6 +757,8 @@ impl Maker<'_> {
             return;
         }
         for (u, v) in stand {
+            let [p, q] = [u, v].map(|w| f.at(w.0, w.1, 0.0)).map(|g| (g[0] + self.c.x, self.c.y - g[2]));
+            self.c.fences.push((p, q, high));
             f.wall(&mut self.c.solid, u, v, 0.0, high, (2.0, 1.0), look);
             f.wall(&mut self.c.solid, v, u, 0.0, high, (2.0, 1.0), look);
         }
@@ -755,7 +902,7 @@ impl Maker<'_> {
         let by = self.paved_by.borrow().get(&c).cloned();
         let by = by.unwrap_or_else(|| {
             let mid = ((c.0 as f32 + 0.5) * CELL, (c.1 as f32 + 0.5) * CELL);
-            let all = self.land.stands_by(mid.0, mid.1, 48.0).into_iter().map(|k| (k, self.grounds_of(k)));
+            let all = self.land.grounds_by(mid.0, mid.1, 48.0).into_iter().map(|k| (k, self.grounds_of(k)));
             let reach = |(k, g): &(u32, Rc<Grounds>)| {
                 g.holds(self.land.lots[*k as usize].inward(mid.0, mid.1), CELL * 0.71 + 3.0)
             };
@@ -764,6 +911,7 @@ impl Maker<'_> {
             all
         });
         by.iter().any(|(k, g)| g.holds(self.land.lots[*k as usize].inward(x, y), room * 0.5))
+            || self.land.lanes.holds((x, y), room * 0.5)
     }
 }
 

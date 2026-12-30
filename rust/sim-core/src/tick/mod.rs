@@ -12,6 +12,7 @@
 //! which advances the clock exactly where `Sim.step` does and records which stages the tick ran:
 //! a partial tick is never reported as a complete one ([`Run::partial`]).
 
+mod apart;
 mod arms;
 pub mod blows;
 pub mod cfg;
@@ -37,6 +38,7 @@ mod news;
 mod ongoing;
 pub mod origin;
 mod outcome;
+mod parting;
 mod perceive;
 mod raids;
 pub mod recovery;
@@ -312,6 +314,19 @@ impl Run {
     /// (`save::Store`) is recorded from its start.
     pub fn record(&mut self) {
         self.recorder = Some(Box::new(Recorder::new(&self.snap.sim, &self.snap.meta.events)));
+    }
+
+    /// For tests of what the record is told as: a tick in which nothing happens but what `act` does to the people, and
+    /// `says`, lines of the log without their tick (`"k":"decide","a":1`).
+    #[doc(hidden)]
+    pub fn tick_by_hand(&mut self, act: impl FnOnce(&mut Sim), says: &[String]) {
+        act(&mut self.snap.sim);
+        for l in says {
+            self.snap.meta.events.push(format!("{{\"t\":{},{l}}}", self.snap.sim.tick));
+            self.snap.sim.log.n += 1;
+        }
+        self.snap.sim.tick += 1;
+        self.note();
     }
 
     fn note(&mut self) {

@@ -211,6 +211,62 @@ fn what_is_paved_and_parked_keeps_clear_of_roads_walls_and_cars() {
     }
 }
 
+/// Everybody comes to a road: by a drive, a way in, a walk or a lane, which goes through no house and no
+/// water; a street that leads nowhere ends in something; and hardly any car stands on the grass.
+#[test]
+fn every_building_comes_to_a_road() {
+    let d = Dir::new("joined");
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=3"]);
+    let map = h.map().unwrap();
+    let snap = ticks(&mut h, 1, 2).pop().unwrap();
+    let land = Arc::new(Land::of(&map, true));
+    let lanes = &land.lanes;
+    let mine: std::collections::HashSet<u32> = lanes.all.iter().map(|l| l.b).collect();
+    let (mut all, mut lost) = (0, vec![]);
+    for (k, h) in map.houses.iter().enumerate().filter(|(_, h)| !matches!(h.kind, 19 | 22..=24)) {
+        all += 1;
+        let to_it =
+            |s: &sim_host::proto::parking::Strip| matches!(s.paving, Paving::Drive | Paving::Mouth | Paving::Walk);
+        if !mine.contains(&(k as u32)) && !land.grounds(&map, k as u32).strips.iter().any(to_it) {
+            lost.push((k, h.kind));
+        }
+    }
+    assert!(lost.len() * 50 < all, "{} of {all} without any way: {lost:?}", lost.len());
+    let road = |p: (f32, f32)| {
+        land.road(&map, p.0, p.1, 40.0)
+            .map_or(f32::MAX, |r| r.2 - WIDTH[usize::from(map.roads[r.0 as usize].1.min(4))] / 2.0)
+    };
+    let (mut through, mut hit) = (0, vec![]);
+    for l in &lanes.all {
+        let way = lanes.out(l.b, l.pts[0]).expect("a lane leads somewhere");
+        let end = *way.last().unwrap();
+        assert!(road(end) < 0.5, "the lane of {} ends {} m from a road", l.b, road(end));
+        for w in l.pts.windows(2) {
+            land.between(w[0], w[1], 0.5, &mut hit);
+            through += usize::from(hit.iter().any(|&k| k != l.b));
+        }
+    }
+    assert!(through * 50 < lanes.all.len(), "{through} of {} lanes go through a house", lanes.all.len());
+    assert!(!lanes.ends.is_empty() && lanes.ends.keys().all(|e| (e.0 as usize) < map.roads.len()));
+    let mut live = Live::new(map.clone(), land.clone());
+    live.take(snap.clone());
+    let cars = live.vehicles();
+    let on_grass = cars.iter().enumerate().filter(|(k, (l, on))| {
+        let b = snap.cars.b[*k];
+        let at_home = snap.cars.s[*k] == 0 && b >= 0 && !on;
+        let g = || land.grounds(&map, b as u32).stall_at(land.lots[b as usize].inward(l.x, l.y), 0.3);
+        at_home && !g() && road((l.x, l.y)) > 1.4
+    });
+    let n = on_grass.count();
+    println!(
+        "{all} buildings, {} without a way, {} lanes; {n} of {} cars on the grass",
+        lost.len(),
+        lanes.all.len(),
+        cars.len()
+    );
+    assert!(n * 50 < cars.len(), "{n} of {} cars on the grass", cars.len());
+}
+
 /// Whoever is in view goes all of their way in sight, at every speed the run may have: through no
 /// wall, without a jump, and gone from sight only through a door, into a car or by dying.
 #[test]
@@ -219,7 +275,17 @@ fn nobody_darts_about_vanishes_or_goes_through_walls() {
     let mut h =
         begin_with(&d, "run", "configs/small.yaml", &["run.seed=3", "strain.virulence=2.5", "infection.first_cases=4"]);
     let map = h.map().unwrap();
-    let snaps = ticks(&mut h, 100, TICKS);
+    let mut snaps = ticks(&mut h, 100, TICKS + 100);
+    // (from when somebody walks through the middle of the town: at the slowest one sees no more than two ticks)
+    let t = &map.towns[0];
+    let about = |s: &sim_host::Snap| {
+        let near = |k: &usize| (s.people.x[*k] - t.x).hypot(s.people.y[*k] - t.y) < 300.0;
+        let out = |k: &usize| s.people.at[*k] == -1 && s.people.s[*k] & (state::DEAD | state::GONE) == 0;
+        (0..s.people.at.len()).filter(out).filter(near).count()
+    };
+    let from = snaps.windows(3).position(|w| about(&w[0]) > 0 && about(&w[1]) > 0).expect("nobody goes out");
+    snaps.drain(..from);
+    snaps.truncate(TICKS as usize);
     // (as it is, and in the refined look)
     for refined in [false, true] {
         let land = Arc::new(Land::of(&map, refined));
@@ -288,6 +354,36 @@ fn nobody_darts_about_vanishes_or_goes_through_walls() {
 }
 
 /// Nobody in the run knows of the map's edge, but whoever looks does: no highway ends in a field.
+#[test]
+fn whoever_crosses_a_fence_climbs_over_it() {
+    // Astra saw somebody who fled walk through one, and through the next
+    let d = Dir::new("proto-fences");
+    let h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::of(&map, true));
+    let mut live = Live::new(map.clone(), land.clone());
+    let size = Grain::Near.size();
+    for k in (0..map.houses.len()).step_by(40) {
+        let h = &map.houses[k];
+        let key = Key { i: (h.x / size) as i32, j: (h.y / size) as i32, grain: Grain::Near };
+        live.fences.insert(key, make(&map, &land, &map.floors, key).fences);
+    }
+    let all: Vec<_> = live.fences.values().flatten().copied().collect();
+    assert!(all.len() > 100, "{} lengths of fence", all.len());
+    for (p, q, high) in all {
+        let (u, v) = (q.0 - p.0, q.1 - p.1);
+        let (long, along) = (u.hypot(v), v.atan2(u));
+        let by = |off: f32| ((p.0 + q.0) / 2.0 - v / long * off, (p.1 + q.1) / 2.0 + u / long * off);
+        let across = along + std::f32::consts::FRAC_PI_2;
+        let top = live.over(by(0.0), across);
+        assert!(top > 0.7 * high && top < 1.2, "{top} over {high}");
+        assert!(live.over(by(0.5), across) < top && live.over(by(-0.5), across) > 0.0);
+    }
+    // (on open ground nobody leaves it)
+    live.fences.clear();
+    assert_eq!(live.over((0.0, 0.0), 0.0), 0.0);
+}
+
 #[test]
 fn highways_go_on_to_the_edge_of_the_map() {
     let d = Dir::new("edge");

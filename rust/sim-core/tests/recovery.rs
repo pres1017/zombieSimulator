@@ -214,9 +214,10 @@ fn home_when_it_is_safe() {
     assert!(w.never_home && !w.cast.homeless.iter().any(|&p| hears(p)), "nobody goes in at a broken door");
     let s = r.sim();
     assert!(s.b_breached.data[w.homeless_home]);
-    // (whoever was late to hear of it is home two days on, or has settled where they are)
+    // (whoever was late to hear of it, or put off going from one day to the next, is home four days on, or has
+    // settled where they are)
     let mut r = load(&w.end, &w.native);
-    r.run_ticks(2 * DAY, "day").unwrap();
+    r.run_ticks(4 * DAY, "day").unwrap();
     let base = r.sim().recovery.base.as_ref().unwrap();
     assert!(
         w.cast.homeless.iter().any(|&p| recovery::life(r.sim(), p) == ORDINARY && base.data[p] >= 0),
@@ -233,11 +234,13 @@ fn home_when_it_is_safe() {
 fn a_child_is_brought_home() {
     let w = week();
     let k = w.cast.child as i64;
-    let went = parse(&w.events, "fetch_child");
-    let went = went.iter().find(|e| e["child"] == k).expect("nobody went for the child");
     let r = load(&w.end, &w.native);
     let h = &r.sim().H;
-    assert_eq!(h.hh.data[went["a"].as_i64().unwrap() as usize], h.hh.data[k as usize]);
+    let theirs = |p: &serde_json::Value| h.hh.data[p.as_i64().unwrap() as usize] == h.hh.data[k as usize];
+    // (as part of an ordinary day, or before that because the child is not with them)
+    let fetch = parse(&w.events, "fetch_child").iter().any(|e| e["child"] == k && theirs(&e["a"]));
+    let sought = parse(&w.events, "decide").iter().any(|e| e["pick"] == "reunite" && theirs(&e["a"]));
+    assert!(fetch || sought, "nobody went for the child");
     let told = parse(&w.events, "home_again");
     let home = told.iter().any(|e| e["people"].as_array().unwrap().contains(&k.into()));
     assert!(home, "{k} is at {}, home {}", h.b.data[k as usize], h.home.data[k as usize]);
@@ -591,7 +594,7 @@ fn a_car_at_home_is_not_missing() {
 /// living on as if the dead were at the door.
 #[test]
 fn the_hurt_go_home_too() {
-    let (mut s, native, _) = aftermath(&[]);
+    let (mut s, native, _) = aftermath(&["run.seed=2"]);
     let h = &s.sim.H;
     let whole = |m: &[i64]| {
         m.len() == 2

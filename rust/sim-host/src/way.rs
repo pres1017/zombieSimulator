@@ -26,8 +26,9 @@ pub struct Ways {
     near: HashMap<(i32, i32), Vec<u32>>,
 }
 
+/// A number to sort by.
 #[derive(PartialEq)]
-struct By(f32);
+pub(crate) struct By(pub f32);
 impl Eq for By {}
 impl PartialOrd for By {
     fn partial_cmp(&self, o: &By) -> Option<std::cmp::Ordering> {

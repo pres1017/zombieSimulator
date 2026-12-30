@@ -1,4 +1,4 @@
-//! Tells the story of someone in a kept run, or says who has a name (`story DIR NAME`): `story DIR ID [TICK] [story|family|company|these|circle|trace|horde|bonds|watch [FROM]|since [FROM]] [ID..]`.
+//! Tells the story of someone in a kept run, or says who has a name (`story DIR NAME`): `story DIR ID [TICK] [story|family|company|these|circle|trace|horde|bonds|watch [FROM]|since [FROM]|unfolding|record [FROM]] [ID..]`.
 
 use sim_core::save::Store;
 use sim_host::story;
@@ -49,6 +49,17 @@ fn main() {
                 println!("{} {} {} [{}] {}. {}", x["id"], x["name"], x["age"], x["kind"], x["text"], x["more"]);
             }
         }
+        Some("unfolding") => {
+            let began = std::time::Instant::now();
+            let all = story::unfolding(v).unwrap();
+            println!("== {} {:.1} ms", v.facts().clock(v.tick()), began.elapsed().as_secs_f64() * 1e3);
+            for x in all["all"].as_array().unwrap() {
+                println!(
+                    "{} {} [{} {}] {}. {} ({})",
+                    x["much"], x["id"], x["kind"], x["tone"], x["text"], x["more"], x["clock"]
+                );
+            }
+        }
         // (as a camera would hear it that keeps to them, tick by tick, up to TICK)
         Some("watch") => {
             let from: i64 = a.get(4).and_then(|t| t.parse().ok()).unwrap_or(0);
@@ -56,7 +67,7 @@ fn main() {
             let (mut most, mut all) = (0.0f64, 0.0);
             for t in from + 1..=v.tick() {
                 let began = std::time::Instant::now();
-                let said = story::watch(v.then(t), id, (t - 36).max(from), false).unwrap();
+                let said = story::watch(v.then(t), id, (t - 36).max(from), None, false).unwrap();
                 let took = began.elapsed().as_secs_f64() * 1e3;
                 (most, all) = (most.max(took), all + took);
                 for b in said["beats"].as_array().unwrap() {
@@ -115,6 +126,42 @@ fn main() {
             }
         }
         Some("horde") => println!("{}", story::horde(v, id).unwrap()),
+        // (on the pages of so many families: does everybody named come to where the page says they do, and when?)
+        Some("claims") => {
+            let many: usize = a.get(4).and_then(|n| n.parse().ok()).unwrap_or(300);
+            let f = v.facts();
+            let (mut said, mut wrong) = (0, 0);
+            for p in (0..f.people() as i64).step_by((f.people() / many).max(1)) {
+                let mut own = vec![];
+                for b in story::beats(v, p, false).unwrap() {
+                    let went = b.head.split(" without ").next().unwrap_or_default();
+                    let of_them =
+                        went.split(' ').any(|w| ["She", "He", "she", "he", "him", "her", "him,", "her,"].contains(&w));
+                    let head =
+                        if of_them || b.head.contains("whole family") { format!("{went} <{p}|>") } else { went.into() };
+                    let note = b.why.join(". ");
+                    own.push(serde_json::json!({"tick": b.t, "kind": b.kind, "head": head, "note": note, "who": [p]}));
+                }
+                let mut pages = vec![own];
+                for of in [story::Of::Family(p), story::Of::Company(p)] {
+                    pages.push(story::lines(v, &of, false).unwrap()["rows"].as_array().unwrap().clone());
+                }
+                for page in &pages {
+                    let (n, not) = story::arrivals_checked(&v, page).unwrap();
+                    said += n;
+                    wrong += not.len();
+                    not.iter().for_each(|x| println!("{p}: {x}"));
+                }
+            }
+            println!("{wrong} wrong of {said} arrivals");
+        }
+        // what the record has of them from tick FROM on, as it stands there
+        Some("record") => {
+            let from = a.get(4).and_then(|t| t.parse().ok()).unwrap_or(0);
+            for e in v.about(sim_core::history::What::Person, id, from).unwrap() {
+                println!("{} {} {}", e.t, e.kind, e.says);
+            }
+        }
         Some("trace") => println!("{:#}", story::trace(v, id, false).unwrap()),
         _ => {
             let v = story::story(v, id, false).unwrap();

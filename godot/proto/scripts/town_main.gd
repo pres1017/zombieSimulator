@@ -3,8 +3,9 @@ extends Main
 ## The prototype of Phase 3F (docs/phase-3f-prototype.md): the app of 3E, with another world to look
 ## at, another camera and quieter controls. Runs, saves and the engine are the same.
 
-## Ticks (five minutes) a second.
-const PACES: Array = [[1.0 / 75.0, "4\u00d7"], [0.04, "12\u00d7"], [0.2, "1 min/s"], [1.0, "5 min/s"], [6.0, "30 min/s"], [0.0, "Fastest"]]
+## Ticks (five minutes) a second, and how much of their time goes by in one of ours.
+const PACES: Array = [[1.0 / 300.0, "Real time"], [1.0 / 75.0, "4 s/s"], [1.0 / 30.0, "10 s/s"], [0.1, "30 s/s"],
+		[0.2, "1 min/s"], [1.0, "5 min/s"], [6.0, "30 min/s"], [0.0, "Fastest"]]
 
 
 ## So many ticks gone by in seconds are worth a word on what happened in them.
@@ -37,11 +38,15 @@ var _skip_to := -1
 
 func _ready() -> void:
 	speeds = PACES
-	speed = 2
+	speed = 4
 	closeness = [0.0, 0.2, 0.8, 3.0, 9.0, 24.0]
 	super()
 	director.main = self
 	Director.read_way()
+	var lit: Variant = Director.settings().get("highlight", [])
+	Town.made_out = lit if lit is Array else []
+	if arg("light") != "": # (for films and pictures: undead+special+living)
+		Town.made_out = Array(arg("light").split("+"))
 	Director.way = arg("way", Director.way) # (for films and checks)
 	add_child(director)
 	answered.connect(director.take)
@@ -199,7 +204,7 @@ func make_hud() -> Hud:
 		_stale = true) # (also while it stands still)
 	h.turned.connect(func() -> void: (rig as TownRig).turn())
 	h.slower_pressed.connect(func() -> void: set_speed(maxi(speed - 1, 0)))
-	h.watch_pressed.connect(watch)
+	h.watch_wanted.connect(watch_from)
 	h.watch_over.connect(stop_watching)
 	director.cast.connect(h.show_cast)
 	director.said.connect(h.caption)
@@ -224,20 +229,14 @@ func make_hud() -> Hud:
 	return h
 
 
-## The camera goes its own way from here on: with whoever is on the card and those they belong to, or with
-## a story that it finds.
-func watch() -> void:
+## The camera goes its own way from here on: with `p`, whom the player has chosen, or with a story that it finds (-1).
+func watch_from(p: int, found := false) -> void:
 	end_scene()
-	var c := hud.card
-	watch_from(c.id if c.kind == 0 else (int((c as TownCard).story.get("id", -1)) if c.kind == 1 else -1))
-
-
-func watch_from(p: int) -> void:
 	for k in 4: # (a page, a list over it, the sheet)
 		hud.back()
 	hud.card.close_card()
 	(hud as TownHud).watching(true)
-	director.start(p)
+	director.start(p, found)
 
 
 ## Goes through what has been, one thing after another; the run stands still meanwhile.
@@ -355,7 +354,7 @@ func _by_hours(on: bool) -> void:
 		(hud as TownHud).alarm({"head": "%d hours went by" % hours if hours < 48 else "%d days went by" % (hours / 24), "text": "See what happened meanwhile", "kind": -1, "id": from, "why": "hours"})
 
 
-## A tick is five minutes and at the slowest takes most of a minute to be shown. So to pause is to
+## A tick is five minutes, and in real time it takes as long to be shown. So to pause is to
 ## stand still in the middle of one, and to go on, at whatever pace, goes on from there.
 func set_playing(on: bool) -> void:
 	if on:
@@ -551,6 +550,7 @@ func _tell() -> void:
 		if playing:
 			watching.stays_with(director.who, get_process_delta_time())
 	(hud as TownHud).page.keep_up(seen_tick())
+	(hud as TownHud).unfolding.keep_up(seen_tick(), get_process_delta_time())
 
 
 ## The camera on its own way, that camera going from one to another far off every second and a half, the sheet

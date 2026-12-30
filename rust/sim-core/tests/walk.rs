@@ -989,6 +989,7 @@ fn a_horde_in_the_way() {
         s.sim.H.dest_y.data[p] = y + uy * 2000.0;
         s.sim.H.target_b.data[p] = -1;
         s.sim.H.action.data[p] = 1; // A_STAY: not running for their life
+        s.sim.H.dependent.data[p] = true; // (nor does the sight of them change their mind)
         s.sim.H.path.0.push((
             p as i64,
             std::collections::VecDeque::from(vec![(
@@ -1053,6 +1054,7 @@ fn a_horde_before_the_door() {
     s.sim.H.x.data[p] = x0;
     s.sim.H.y.data[p] = y0;
     s.sim.H.action.data[p] = 9; // A_SCAVENGE: inside, they would loot
+    s.sim.H.dependent.data[p] = true; // (the sight of them does not change their mind)
     let (bx, by) = (s.sim.world.b.x.data[b as usize], s.sim.world.b.y.data[b as usize]);
     // the bend: 100 m off the straight line, halfway
     let (mx, my) = ((x0 + bx) / 2.0, (y0 + by) / 2.0);
