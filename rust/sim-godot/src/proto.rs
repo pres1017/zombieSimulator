@@ -325,6 +325,18 @@ impl SimHost {
         }
     }
 
+    /// People and the undead as bodies, by figure, in the view of the last `stage_draw`.
+    #[func]
+    fn stage_bodies(&mut self, bodies: Array<Gd<MultiMesh>>) -> i32 {
+        let Some(s) = &mut self.stage else { return 0 };
+        let mut n = 0;
+        for (k, mut m) in bodies.iter_shared().enumerate() {
+            n += s.live.bodies[k].len() / FLOATS;
+            fill(&mut m, &mut s.live.bodies[k], FLOATS);
+        }
+        n as i32
+    }
+
     /// The light about them, in the view of the last `stage_draw`. How many have it.
     #[func]
     fn stage_glows(&mut self, mut glows: Gd<MultiMesh>) -> i32 {
@@ -687,7 +699,7 @@ struct Portraits {
 #[godot_api]
 impl Portraits {
     /// Asks for the portrait of `id`, `cells` by `cells`, to be given back under `key`: one for all that is said here. `how`: 0 alive, 1 dead, 2 up again, and from 3 on as a
-    /// brute, howler, lurker or runner.
+    /// brute, howler, lurker or runner; 7 wounded, 8 ill.
     #[func]
     #[allow(clippy::too_many_arguments)]
     fn want(
@@ -714,6 +726,12 @@ impl Portraits {
             how,
         };
         self.faces.want(key.to_string(), who, cells.clamp(4, 64) as usize);
+    }
+
+    /// The heads they are made of from here on, as red green blue alpha; of none, as they were before Phase 5.
+    #[func]
+    fn heads(&mut self, all: PackedByteArray) {
+        self.faces.heads(all.to_vec());
     }
 
     /// Those made since: `[[key, cells, red green blue...], ...]`.

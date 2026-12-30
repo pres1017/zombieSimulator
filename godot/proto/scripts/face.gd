@@ -8,6 +8,8 @@ const SIDE := 46.0
 const HIGH := SIDE + 52
 ## How many cells a portrait has from side to side.
 const CELLS := 18
+## And one of Phase 5, made of heads that were modeled and lit beforehand (sim-host `proto::gallery`).
+const CELLS_ERA := 48
 const NEWS := Color(0.62, 0.76, 0.84)
 const TIE := Color(0.91, 0.85, 0.69)
 enum { WELL, DEAD, UP }
@@ -19,6 +21,7 @@ const VARIANTS: Array[String] = ["brute", "howler", "lurker", "runner"]
 static var _made := {}
 static var _waiting := {}
 static var _maker: RefCounted
+static var _of_era := false
 
 var who := {}
 ## The one that is followed.
@@ -85,6 +88,8 @@ static func paint(on: CanvasItem, at: Rect2, looks: Variant, how := "well", vari
 	var is_ := UP if how == "turned" else DEAD if how == "dead" else WELL
 	if is_ == UP and variant != null:
 		is_ = UP + 1 + VARIANTS.find(variant)
+	if Look.era:
+		is_ = {"hurt": 7, "bitten": 8}.get(how, is_)
 	var key := Face.key_of(looks, is_)
 	var of: Texture2D = _made.get(key)
 	if of == null:
@@ -96,14 +101,18 @@ static func paint(on: CanvasItem, at: Rect2, looks: Variant, how := "well", vari
 
 ## As `Portraits.made` gives them back.
 static func key_of(looks: Array, is_: int) -> String:
-	return "%d %d %d %d %s %s %s" % [int(looks[5]), is_, int(looks[0]), int(looks[4]), looks[1], looks[2], looks[3]]
+	return "%s%d %d %d %d %s %s %s" % ["era " if Look.era else "", int(looks[5]), is_, int(looks[0]), int(looks[4]), looks[1], looks[2], looks[3]]
 
 
 static func _want(on: CanvasItem, key: String, is_: int, looks: Array) -> void:
 	if _maker == null:
 		_maker = ClassDB.instantiate("Portraits")
 		(Engine.get_main_loop() as SceneTree).process_frame.connect(_take)
-	_maker.want(key, int(looks[5]), is_, CELLS, int(looks[0]), int(looks[4]), Color(looks[1]), Color(looks[2]), Color(looks[3]))
+	if _of_era != Look.era:
+		_of_era = Look.era
+		_maker.heads((load("res://proto/faces.png") as Texture2D).get_image().get_data() if Look.era else PackedByteArray())
+	var girl: bool = int(looks[0]) == 2 and looks.size() > 6 and not looks[6]
+	_maker.want(key, int(looks[5]), is_, CELLS_ERA if Look.era else CELLS, 3 if girl and Look.era else int(looks[0]), int(looks[4]), Color(looks[1]), Color(looks[2]), Color(looks[3]))
 	var all: Array = _waiting.get_or_add(key, [])
 	if not all.any(func(w: WeakRef) -> bool: return w.get_ref() == on):
 		all.append(weakref(on))
@@ -117,7 +126,8 @@ static func _take() -> void:
 		var key: String = m[0]
 		var pic := Image.create_from_data(m[1], m[1], false, Image.FORMAT_RGB8, m[2])
 		# (each cell as large as it is on the screen, or its edges would be blurred)
-		pic.resize(m[1] * 6, m[1] * 6, Image.INTERPOLATE_NEAREST)
+		var large := 6 if m[1] <= CELLS else 4
+		pic.resize(m[1] * large, m[1] * large, Image.INTERPOLATE_NEAREST)
 		_made[key] = ImageTexture.create_from_image(pic)
 		for w: WeakRef in _waiting.get(key, []):
 			var on: CanvasItem = w.get_ref()

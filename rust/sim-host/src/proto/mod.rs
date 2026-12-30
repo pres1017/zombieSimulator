@@ -23,6 +23,7 @@ pub mod face;
 pub mod folk;
 pub mod furnish;
 pub mod gait;
+pub mod gallery;
 pub mod indoors;
 pub mod inside;
 pub mod land;

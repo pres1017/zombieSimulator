@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 29 December 2026 · Current focus · The [last repairs of Phase 4](phase-4-repairs.md) and its [last assignment](phase-4-final.md) (accuracy, Watch, discovery), before Phase 5 · Merged · [4D, narrative coherence and observation](https://github.com/pres1017/zombieSimulator/pull/47) ([report](phase-4d.md), [Phase 4 looked back on](phase-4-retrospective.md)). [Phase 3](phase-3-retrospective.md) is closed.
+Updated 30 December 2026 · Current focus · Phase 5, Audiovisual identity and atmosphere: [5A, a vertical slice for Preston to judge](phase-5a.md) · Closed · [Phase 4](phase-4-retrospective.md), with its [repairs](phase-4-repairs.md) and [last assignment](phase-4-final.md) merged on 30 December ([PR 48](https://github.com/pres1017/zombieSimulator/pull/48)), and [Phase 3](phase-3-retrospective.md).
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
@@ -19,7 +19,7 @@ Use [the milestone workflow](../AGENTS.md) for iterative PRs, review handoffs an
 | **3G · Behavioral realism and physical interactions** | Does the encounter still make sense when watched closely? | Trace a pursuit through a bottleneck and a household evacuation. Compare the event sequence, visible motion, cost and resumed result. |
 | **4 · Narrative and observation** | Can I explain what happened to this family and their town? | Start a preset or custom run, then observe with totals and settings hidden. Ask who separated, why, what remains unknown and whether the town is recovering. |
 | **4D · Narrative coherence and observation** | Can I follow a separation and its consequences without opening engine logs? | Compare footage, the household timeline and the event record. Explain who knew what, how they learned it and which choices were visible. |
-| **5 · Audiovisual atmosphere** | Can I sense a change before reading a report? | Compare the same street during ordinary life, danger and partial recovery, by day and night, with sound on and off. |
+| **5 · Audiovisual identity** | Can I sense a change before reading a report? | Compare the same street during ordinary life, danger and partial recovery, by day and night, with sound on and off. |
 | **6 · Customization and replayability** | Do choices create different pressures while leaving room for surprises? | Replay a preset across seeds, then change one setting on a shared seed. Ask what the player expected and what actually happened. |
 | **7 · Scaling and platforms** | What county and session length can each device sustain? | Report sustained speed, heat, battery, memory and save reliability by device and population. |
 | **8 · Alpha and release** | Can new players discover and retell a story without coaching? | Bring external playtest accounts, narrative and balance audits, device failures and a release recommendation. |
@@ -104,13 +104,26 @@ Use the [4B playtest revision](https://github.com/pres1017/zombieSimulator/commi
 
 Bring short timestamped clips with revision and speed, matching event traces and timeline examples. Verify watched versus unwatched outcomes and uninterrupted versus resumed runs. Finish with a Phase 4 retrospective on common defects and easy wins. Flag significant gameplay, pacing or design choices for Preston.
 
-### Phase 5 · Audiovisual atmosphere
+### Phase 5 · Audiovisual identity and atmosphere
 
-Add environmental animation, spatial sound and neighborhood changes driven by local events. Build on 4C’s ordinary day so players can recognize changes in familiar routines. Let quiet returns, missing neighbors and continuing damage coexist. Include reduced gore and readable visual equivalents for important sounds.
+**A lost survival horror game from 2001, powered by a modern simulation.** Contemporary counties, seen through an aging municipal emergency management system. The visual world of Phase 3F is the starting point and no longer the target: earlier presentation decisions may be reconsidered where they stand in the way. Nothing proprietary is copied.
 
-**Before release**, make indoor night encounters legible on a phone. Reproduce the empty selection diamond in ordinary gameplay before treating the offline close-up result as a gameplay defect. Make identity, location, immediate danger and recent changes easy to scan on character cards. Distinguish the observer’s knowledge from the character’s.
+| Milestone | What it settles | Done when |
+|---|---|---|
+| **5A · Vertical slice** ([report](phase-5a.md)) | The direction itself, on one neighborhood: ordinary day, uneasy night, outbreak, abandonment, recovery, someone going in and out, Watch and a dossier in both orientations, first sounds | Preston has judged it. **Nothing below begins before that.** |
+| **5B · Environment** | Regional architecture, clutter, interiors, light and weather for the whole county | The same street reads differently in ordinary life, danger, abandonment and recovery, by day and by night |
+| **5C · Characters** | Models, clothing, motion, injuries and undead across all residents | Who is who, how they are and what they do can be read from the street view without a card |
+| **5D · Interface** | WATCH, PEOPLE, MAP and LOG, portrait first, with every existing function kept | One hand reaches everything; at least three quarters of Watch is the world |
+| **5E · Sound and music** | Spatial sound tied to events, silence, an adaptive score that never tells what is coming | A change is felt before it is read, and everything heard also has something to see |
+| **5F · Integration** | Performance, accessibility, reduced gore, consistency | Phase 7 inherits measurements from the Pixel 7a |
 
-Prioritize visible reactions to threats, hesitation, limping, injuries and distinct struggles, bites and rescues. Smooth abrupt transitions and show protective movement where the simulation supports it. Vary furnishings as time allows. Track smaller [visual issues](https://github.com/pres1017/zombieSimulator/issues/45) separately.
+Standing rules for all six:
+
+- **Atmosphere is local and comes from the state of the place** (normality, unease, panic, collapse, desolation, recovery). There is no global stage. Recovered places keep their evidence.
+- **Looking changes nothing.** Outcomes stay independent of picture, sound and camera; saves stay compatible; no substantial new mechanics without asking Preston.
+- **Portrait is the primary orientation**, landscape is fully supported, and the Pixel 7a is the reference device.
+- **Facts stay legible.** Worn screens and static never hide a fact, a control or a warning. Every sound has a visual equivalent. Less blood stays an option.
+- Visible reactions and family behavior are in [issue 49](https://github.com/pres1017/zombieSimulator/issues/49), minor polish in [issue 45](https://github.com/pres1017/zombieSimulator/issues/45).
 
 ### Phase 6 · Customization and replayability
 

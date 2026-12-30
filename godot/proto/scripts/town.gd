@@ -62,6 +62,9 @@ var _root := Node3D.new()
 var _lamps := SubViewport.new()
 var _lamp_mm: MultiMesh
 var _figures: MultiMesh
+## The figures of art/people_pack.py, as rust proto/folk.rs numbers them.
+const PEOPLE: Array[String] = ["man_a", "man_b", "man_c", "woman_a", "woman_b", "woman_c", "boy", "girl"]
+var _bodies: Array[MultiMesh] = []
 var _cars: Array[MultiMesh] = []
 ## What was left on the ground: lying flat, grown wild, smoke and flames, and things by number.
 var _decals: MultiMesh
@@ -286,6 +289,24 @@ func _ready() -> void:
 	_root.add_child(_network)
 
 	_figures = _movers_of(_upright(), _mats.figure, _mats.figure_shadow)
+	# from close by, people are bodies (Phase 5)
+	var person := _mat("person")
+	var hidden := _mat("person_behind")
+	_mat("person_shadow")
+	var moves := ImageTexture.create_from_image(load("res://proto/people/poses.res") as Image)
+	var worn := _picture("res://proto/people.png")
+	for m: ShaderMaterial in [person, hidden, _mats.person_shadow]:
+		m.set_shader_parameter("poses", moves)
+		m.set_shader_parameter("cloth", worn)
+		m.set_shader_parameter("palette", figure.get_shader_parameter("palette"))
+	hidden.render_priority = -1
+	for n: String in PEOPLE:
+		var body: Mesh = load("res://proto/people/%s.res" % n)
+		_bodies.append(_movers_of(body, person, _mats.person_shadow))
+		var h := MultiMeshInstance3D.new()
+		h.multimesh = _bodies[-1]
+		h.material_override = hidden
+		_root.add_child(h)
 	# whoever stands behind something shows through it faintly: after all that stands, before all that moves
 	_behind = MultiMeshInstance3D.new()
 	_behind.multimesh = _figures
@@ -347,6 +368,7 @@ func _warm_up() -> void:
 	many.call(_upright(), ["figure", "figure_shadow", "behind", "glow", "glow_behind", "plant", "plant_shadow", "puff"])
 	many.call(PlaneMesh.new(), ["mark", "contacts"])
 	many.call(body, ["car", "shadow"])
+	many.call(load("res://proto/people/man_a.res"), ["person", "person_behind", "person_shadow"])
 	for m: Material in [_mats.solid, _mats.rooms, _mats.shadow, _mats.contact, _wire]:
 		var n := MeshInstance3D.new()
 		n.mesh = body
@@ -702,11 +724,12 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	sim.stage_make_out("undead" in made_out, "special" in made_out, "living" in made_out)
 	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars, _contacts)
 	glowing = sim.stage_glows(_glows)
+	sim.stage_bodies(_bodies)
 	t.append(Time.get_ticks_usec())
 	marked = sim.stage_marks(_decals, _weeds, _puffs, _things)
 	t.append(Time.get_ticks_usec())
 	if empty:
-		for m: MultiMesh in [_figures, _glows, _decals, _weeds, _contacts, _puffs] + _cars + _things:
+		for m: MultiMesh in [_figures, _glows, _decals, _weeds, _contacts, _puffs] + _cars + _things + _bodies:
 			m.visible_instance_count = 0
 	for part in 4:
 		spent[part] = t[part + 1] - t[part]
@@ -762,16 +785,16 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 ## The hours of Phase 5: hour, the sun's color, the sky's, that of the air. A pale sun behind thin cloud, nights of
 ## indigo that streetlamps and windows stand out from.
 const AIR: Array = [
-	[0.0, Vector3(0.10, 0.09, 0.17), Vector3(0.205, 0.185, 0.325), Vector3(0.150, 0.118, 0.225)],
-	[4.8, Vector3(0.10, 0.09, 0.17), Vector3(0.205, 0.185, 0.325), Vector3(0.150, 0.118, 0.225)],
+	[0.0, Vector3(0.12, 0.12, 0.20), Vector3(0.245, 0.235, 0.375), Vector3(0.158, 0.134, 0.240)],
+	[4.8, Vector3(0.12, 0.12, 0.20), Vector3(0.245, 0.235, 0.375), Vector3(0.158, 0.134, 0.240)],
 	[6.2, Vector3(0.34, 0.21, 0.17), Vector3(0.34, 0.32, 0.41), Vector3(0.40, 0.33, 0.38)],
 	[7.5, Vector3(0.50, 0.42, 0.31), Vector3(0.44, 0.45, 0.49), Vector3(0.60, 0.58, 0.56)],
 	[10.0, Vector3(0.52, 0.49, 0.41), Vector3(0.47, 0.49, 0.50), Vector3(0.61, 0.63, 0.62)],
 	[16.0, Vector3(0.54, 0.48, 0.36), Vector3(0.46, 0.47, 0.47), Vector3(0.62, 0.61, 0.56)],
 	[18.8, Vector3(0.58, 0.36, 0.22), Vector3(0.40, 0.37, 0.43), Vector3(0.55, 0.42, 0.37)],
 	[20.2, Vector3(0.24, 0.15, 0.17), Vector3(0.29, 0.25, 0.39), Vector3(0.27, 0.19, 0.30)],
-	[21.3, Vector3(0.10, 0.09, 0.17), Vector3(0.205, 0.185, 0.325), Vector3(0.150, 0.118, 0.225)],
-	[24.0, Vector3(0.10, 0.09, 0.17), Vector3(0.205, 0.185, 0.325), Vector3(0.150, 0.118, 0.225)]]
+	[21.3, Vector3(0.12, 0.12, 0.20), Vector3(0.245, 0.235, 0.375), Vector3(0.158, 0.134, 0.240)],
+	[24.0, Vector3(0.12, 0.12, 0.20), Vector3(0.245, 0.235, 0.375), Vector3(0.158, 0.134, 0.240)]]
 ## Whether this is the look of Phase 5 (docs/phase-5a.md), or the one before it to compare with.
 static var horror := true
 ## A pixel of its picture, as COARSE.

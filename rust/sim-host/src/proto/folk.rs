@@ -34,6 +34,8 @@ pub struct Folk {
     pub bottom: u8,
     /// To a grown-up's size.
     pub size: f32,
+    /// Which figure of `godot/proto/art/people_pack.py` they are from close by (Phase 5).
+    pub model: u8,
 }
 
 impl Folk {
@@ -79,7 +81,24 @@ impl Folk {
             13..=15 => 0.92,
             _ => 0.95 + 0.10 * dice(id, 76),
         };
-        Folk { body: if age < 13 { 2 } else { u8::from(!male) }, skin, hair, top, bottom, size }
+        // (a jacket is rather an older man's, a skirt a grown woman's)
+        let own = dice(id, 79);
+        let model = match (age, male) {
+            (..13, true) => 6,
+            (..13, false) => 7,
+            (45.., _) => [1, 4][usize::from(!male)] + if own < 0.6 { 0 } else { 1 - 2 * ((own * 50.0) as u8 % 2) },
+            (_, _) => {
+                3 * u8::from(!male)
+                    + if own < 0.42 {
+                        0
+                    } else if own < 0.62 {
+                        1
+                    } else {
+                        2
+                    }
+            }
+        };
+        Folk { body: if age < 13 { 2 } else { u8::from(!male) }, skin, hair, top, bottom, size, model }
     }
 
     /// Someone the county does not know: one of the undead that walked in from outside.

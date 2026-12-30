@@ -4,6 +4,7 @@
 //!
 //! A picture takes about 20 ms, so [`Faces`] makes them on a thread of their own.
 
+use super::gallery::Gallery;
 use std::collections::HashSet;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -101,16 +102,20 @@ pub enum How {
     Lurker,
     /// Gaunt, the skin gone from the flesh, the teeth bare.
     Runner,
+    /// Wounded, and alive; and of whom it is known that they carry it. Only the gallery of Phase 5 shows these.
+    Hurt,
+    Ill,
 }
 
-pub const HOWS: [How; 7] = [How::Well, How::Dead, How::Up, How::Brute, How::Howler, How::Lurker, How::Runner];
+pub const HOWS: [How; 9] =
+    [How::Well, How::Dead, How::Up, How::Brute, How::Howler, How::Lurker, How::Runner, How::Hurt, How::Ill];
 
 /// Whose face it is: a number of their own, and what is known of their looks.
 #[derive(Clone, Copy)]
 pub struct Who {
     pub id: u32,
     pub age: i16,
-    /// 0 a man, 1 a woman, 2 a child.
+    /// 0 a man, 1 a woman, 2 a child; 3 a girl, where that is known.
     pub body: u8,
     pub skin: V,
     pub hair: V,
@@ -151,7 +156,7 @@ const LIP: u8 = 4;
 impl Head {
     fn new(w: Who) -> Head {
         let d = |k: u32| dice(w.id, 900 + k);
-        let up = !matches!(w.how, How::Well | How::Dead);
+        let up = !matches!(w.how, How::Well | How::Dead | How::Hurt | How::Ill);
         let is = |h: How| w.how == h;
         let up_kind = up && !is(How::Up);
         let child = w.age < 13 && !is(How::Brute);
@@ -649,21 +654,35 @@ pub fn portrait(w: Who, n: usize) -> Vec<[u8; 3]> {
 /// A portrait that is made: what it was asked for by, its cells from side to side, red, green, blue for each.
 pub type Made = (String, usize, Vec<u8>);
 
+enum Asked {
+    Face(String, Who, usize),
+    Heads(Vec<u8>),
+}
+
 /// Portraits made on a thread, each once. Whoever asks says what to know one by: by all that goes into it, for
 /// the same number is somebody else in another run.
 pub struct Faces {
-    ask: Sender<(String, Who, usize)>,
+    ask: Sender<Asked>,
     made: Receiver<Made>,
     asked: HashSet<String>,
 }
 
 impl Default for Faces {
     fn default() -> Faces {
-        let (ask, asked) = channel::<(String, Who, usize)>();
+        let (ask, asked) = channel::<Asked>();
         let (make, made) = channel();
         let work = move || {
-            while let Ok((key, w, n)) = asked.recv() {
-                if make.send((key, n, portrait(w, n).concat())).is_err() {
+            let mut heads = Gallery::default();
+            while let Ok(a) = asked.recv() {
+                let (key, w, n) = match a {
+                    Asked::Heads(all) => {
+                        heads = Gallery::of(all);
+                        continue;
+                    }
+                    Asked::Face(key, w, n) => (key, w, n),
+                };
+                let made = if heads.is_there() { heads.portrait(w, n) } else { portrait(w, n) };
+                if make.send((key, n, made.concat())).is_err() {
                     return;
                 }
             }
@@ -677,8 +696,14 @@ impl Faces {
     /// Asks for one, `n` by `n`; asked for before, it is on its way.
     pub fn want(&mut self, key: String, w: Who, n: usize) {
         if self.asked.insert(key.clone()) {
-            let _ = self.ask.send((key, w, n));
+            let _ = self.ask.send(Asked::Face(key, w, n));
         }
+    }
+
+    /// From here on they are made of these heads ([`super::gallery`]); of none, as before.
+    pub fn heads(&mut self, all: Vec<u8>) {
+        self.asked.clear();
+        let _ = self.ask.send(Asked::Heads(all));
     }
 
     /// Those that have been made since.
@@ -725,7 +750,7 @@ mod tests {
             a.iter().zip(b).map(off).sum::<i32>() / (3 * a.len() as i32)
         };
         for id in 0..8 {
-            let all: Vec<_> = HOWS[2..].iter().map(|&h| portrait(who(id, h), 18)).collect();
+            let all: Vec<_> = HOWS[2..7].iter().map(|&h| portrait(who(id, h), 18)).collect();
             for (k, a) in all.iter().enumerate() {
                 all[..k].iter().for_each(|b| assert!(mean(a, b) >= 20, "{id}, {k}: {}", mean(a, b)));
             }

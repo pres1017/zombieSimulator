@@ -77,8 +77,45 @@ const PATCH: f32 = 16.0;
 /// Ways follow the roads from this close, pixels to the meter: a dot may go straight.
 const ROADS_FROM: f32 = 0.35;
 
+/// From this many pixels to the meter people are bodies and not pictures, in the look of Phase 5: where the camera
+/// begins to have depth (`TownRig.DEEP_FROM`).
+const BODIES_FROM: f32 = 4.5;
+/// The figures of `godot/proto/art/people_pack.py`.
+pub const MODELS: usize = 8;
+/// Somebody on the way from one pose to another.
+struct Turn {
+    from: f32,
+    to: f32,
+    since: f32,
+    seen: f32,
+}
+
 /// Rows of the figures' picture (`godot/proto/art/figures.py`).
 mod pose {
+    /// Where the round of six that a pose belongs to begins, or the pose itself.
+    pub fn gait(p: f32) -> f32 {
+        let p = p.floor();
+        for from in [1.0, 14.0, 20.0, 26.0, 32.0, 59.0, 65.0] {
+            if (from..from + 6.0).contains(&p) {
+                return from;
+            }
+        }
+        if p == CRAWL + 1.0 {
+            return CRAWL;
+        }
+        p
+    }
+
+    /// A pose, and the one that comes after it where it goes round.
+    pub fn next(p: f32) -> (f32, f32) {
+        let (now, from) = (p.floor(), gait(p));
+        let round = if from == CRAWL { 2.0 } else { 6.0 };
+        if from == now && !(from == CRAWL || [1.0, 14.0, 20.0, 26.0, 32.0, 59.0, 65.0].contains(&from)) {
+            return (now, now);
+        }
+        (now, from + (now - from + 1.0) % round)
+    }
+
     pub const STAND: [f32; 4] = [0.0, 11.0, 12.0, 13.0];
     pub const WALK: f32 = 1.0;
     pub const SIT: f32 = 7.0;
@@ -247,6 +284,13 @@ pub struct Live {
     pub chosen: Option<(Kind, i64)>,
     pub dev: bool,
     pub figures: Vec<f32>,
+    /// People and the undead as bodies (Phase 5), for each figure of [`Folk::model`]: like [`Self::figures`], but turned
+    /// as they are, and where a turn about the vertical leaves room in the matrix: which pose, which next, how far
+    /// on the way there, and whether the player wants to make them out (1 + which of the three).
+    pub bodies: [Vec<f32>; MODELS],
+    last_body: Option<(usize, usize)>,
+    /// What each was doing and what they do now, since when: nobody snaps from one pose to another.
+    turns: HashMap<(bool, u32), Turn>,
     /// The light about those the player wants to make out: like [`Self::figures`], and through every wall.
     pub glows: Vec<f32>,
     /// Which of them: the undead, the few special ones, the living.
@@ -337,6 +381,9 @@ impl Live {
             chosen: None,
             dev: false,
             figures: vec![],
+            bodies: Default::default(),
+            last_body: None,
+            turns: HashMap::new(),
             glows: vec![],
             made_out: [false; 3],
             cars: Default::default(),
@@ -945,6 +992,8 @@ impl Live {
     pub fn frame(&mut self, e: Eye) {
         self.hits.clear();
         self.figures.clear();
+        self.bodies.iter_mut().for_each(Vec::clear);
+        self.turns.retain(|_, t| e.time - t.seen < 1.0 && t.seen <= e.time);
         self.glows.clear();
         self.lights.clear();
         self.contacts.clear();
@@ -1602,6 +1651,7 @@ impl Live {
             self.figure(kind, now, id, m.at, m.heading, p, m.gone, e);
             if over > 0.0 {
                 raise(&mut self.figures, 0, over);
+                self.lift(over);
                 raise(&mut self.glows, had, over);
             }
             if m.gone < 0.6 {
@@ -1691,11 +1741,13 @@ impl Live {
             };
             let high = v.high + if v.dead { 0.02 } else { 0.0 };
             // (whoever lies is drawn in the middle of a picture whose foot is on the spot)
-            let down = if v.how == How::InBed && does.is_none() { 0.72 } else { 0.0 };
+            let body = self.era && self.land.refined && e.ppm > BODIES_FROM;
+            let down = if v.how == How::InBed && does.is_none() && !body { 0.72 } else { 0.0 };
             let at = (v.at.0 + e.yaw.sin() * down, v.at.1 - e.yaw.cos() * down);
             let had = self.glows.len();
             self.figure(v.kind, now, v.id, at, v.heading, p, v.gone, e);
             raise(&mut self.figures, 0, high);
+            self.lift(high);
             raise(&mut self.glows, had, high);
             let down = v.dead || self.fights.down((undead, v.id));
             self.hits.push(Hit { kind: v.kind, id: v.id, at: v.at, b, high, down });
@@ -2109,6 +2161,8 @@ impl Live {
         // the side they show to the camera: 0 is towards it, and on round by eighths
         let toward = heading - e.yaw + std::f32::consts::FRAC_PI_2;
         let side = (-toward / std::f32::consts::FRAC_PI_4).round().rem_euclid(8.0);
+        let deep = self.era && self.land.refined && e.ppm > BODIES_FROM;
+        let (p, exact) = (p.floor(), p);
         let row = f32::from(folk.body) * pose::ALL + p;
         let blood = match () {
             _ if undead => 0.45 + 0.55 * dice(id, 52),
@@ -2126,6 +2180,29 @@ impl Live {
         }
         // (dead, or crawling, or in bed)
         let lies = (54.0..59.0).contains(&p) || p == 9.0;
+        if deep {
+            if lies {
+                self.under(at, heading, (1.95 * size, 0.95 * size), 0.50 * (1.0 - gone), e);
+            } else {
+                self.under(at, e.yaw, (0.72 * size, 0.62 * size), 0.62 * (1.0 - gone), e);
+            }
+            let light = light.filter(|_| gone != TRAIL_FAINT).map_or(0.0, |w| 1.0 + w as f32);
+            let (a, b, t) = self.turned((undead, id), exact, gone == TRAIL_FAINT, e.time);
+            let to = &mut self.bodies[usize::from(folk.model)];
+            Live::put(
+                to,
+                at,
+                heading + std::f32::consts::FRAC_PI_2,
+                size,
+                c,
+                [f32::from(folk.model), blood, mark, how],
+            );
+            let n = to.len() - FLOATS;
+            (to[n + 1], to[n + 9], to[n + 4], to[n + 6]) = (a, b, t, light);
+            self.last_body = Some((usize::from(folk.model), n));
+            return;
+        }
+        self.last_body = None;
         if lies {
             // (the picture of one who lies there has its middle half a meter beyond the place)
             let up = 0.50 * size;
@@ -2139,6 +2216,34 @@ impl Live {
             self.glow(at, 0.0, size, row * 8.0 + side, which, gone);
         }
         Live::put(&mut self.figures, at, 0.0, size, c, [row * 8.0 + side, blood, mark, how]);
+    }
+
+    /// The one drawn last, on an upper floor.
+    fn lift(&mut self, high: f32) {
+        if let Some((k, n)) = self.last_body {
+            self.bodies[k][n + 7] = high;
+        }
+    }
+
+    /// Between which two poses somebody is, and how far. `p`: the pose, and within a gait how far to the next.
+    fn turned(&mut self, who: (bool, u32), p: f32, trail: bool, time: f32) -> (f32, f32, f32) {
+        let (now, next) = pose::next(p);
+        if trail {
+            return (now, next, p.fract());
+        }
+        // (a blow or a shot is over in a moment)
+        let takes = if (71.0..=105.0).contains(&now) { 0.09 } else { 0.24 };
+        let t = self.turns.entry(who).or_insert(Turn { from: now, to: now, since: time - 9.0, seen: time });
+        t.seen = time;
+        if pose::gait(t.to) != pose::gait(now) {
+            *t = Turn { from: t.to, to: now, since: time, seen: time };
+        }
+        t.to = now;
+        let far = (time - t.since) / takes;
+        if (0.0..1.0).contains(&far) {
+            return (t.from, now, far);
+        }
+        (now, next, p.fract())
     }
 
     /// The ground is dark under whatever stands on it: `size` m along `angle` and across.
@@ -2517,7 +2622,7 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
     // the legs go as far as the ground does
     let step = |stride: f32| {
         let v = m.trip.as_ref().map_or(1.0, Trip::speed);
-        ((m.walked / stride.max(v / STEPS) + own * 6.0) as i64).rem_euclid(6) as f32
+        (m.walked / stride.max(v / STEPS) + own * 6.0).rem_euclid(6.0).min(5.999)
     };
     if undead {
         return match () {
@@ -2598,7 +2703,7 @@ fn ends(m: &Mover) -> P {
 fn stance((what, far): (Doing, f32), m: &Mover, undead: bool, who: u32, b: Beat) -> f32 {
     let quick = (b.quick() / 3.5).clamp(0.6, 2.6);
     let two = |every: f32| ((b.time * quick / every + dice(m.id, 51) * 9.0) as i64 % 2) as f32;
-    let step = |stride: f32| ((m.walked / stride) as i64).rem_euclid(6) as f32;
+    let step = |stride: f32| (m.walked / stride).rem_euclid(6.0).min(5.999);
     let half = f32::from(u8::from(far > 0.5));
     let gun = |a: Arm| if a == Arm::Handgun { pose::PISTOL } else { pose::RIFLE };
     match what {

@@ -36,8 +36,11 @@ signal past_shown(on: bool)
 ## A place out of somebody's story.
 signal spot_wanted(at: Vector2)
 
-const FONT := "res://proto/fonts/BarlowCondensed-Medium.ttf"
-const BOLD := "res://proto/fonts/BarlowCondensed-SemiBold.ttf"
+## (the letters of Phase 5 are those of an old terminal: see `Look.era`)
+static var FONT: String:
+	get: return "res://proto/fonts/VT323-Larger.ttf" if Look.era else "res://proto/fonts/BarlowCondensed-Medium.ttf"
+static var BOLD: String:
+	get: return Look.BOLD
 const STAYS := 7.0
 
 var _chip := Button.new()

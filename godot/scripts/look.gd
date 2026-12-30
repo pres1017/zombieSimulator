@@ -1,23 +1,34 @@
 class_name Look
 ## Colors and controls that look the same everywhere.
 
+## The controls of Phase 5: the county's own emergency desk, twenty years old (proto/art/panels_era.py).
+static var era := false
 const PAPER := Color(0.93, 0.91, 0.85)
 const FAINT := Color(0.93, 0.91, 0.85, 0.62)
 const LIVING := Color(0.93, 0.90, 0.80)
 const UNDEAD := Color(0.95, 0.45, 0.36)
 const GOOD := Color(0.62, 0.86, 0.62)
 const LINK := "#f2c879"
-const BOLD := "res://proto/fonts/BarlowCondensed-SemiBold.ttf"
+static var BOLD: String:
+	get: return "res://proto/fonts/VT323-Bold.tres" if era else "res://proto/fonts/BarlowCondensed-SemiBold.ttf"
 const BLOOD := Color("a8301f")
 const MOODS: Array[Color] = [PAPER, UNDEAD, GOOD]
 
 
 static func box(color: Color, margin := 10, round := 8) -> StyleBoxFlat:
 	var b := StyleBoxFlat.new()
-	b.bg_color = color
+	b.bg_color = desk(color) if era else color
 	b.set_content_margin_all(margin)
-	b.set_corner_radius_all(round)
+	b.set_corner_radius_all(mini(round, 2) if era else round)
+	b.anti_aliasing = not era
 	return b
+
+
+## A gray of the old controls in the green and navy of the new ones; what has a color of its own keeps it.
+static func desk(c: Color) -> Color:
+	if c.s > 0.42 or c.v > 0.5 or c.a == 0.0:
+		return c
+	return Color(c.v * 0.52, c.v * 0.92, c.v * 0.72, minf(1.0, c.a + 0.06))
 
 
 static func theme() -> Theme:
