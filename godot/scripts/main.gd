@@ -1,7 +1,7 @@
 class_name Main
 extends Node
 ## Holds the run and the screens together, and minds the app's comings and goings.
-## With `-- --tour=DIR`, `--bench=FILE` or `--check` it drives itself (scripts/tools).
+## With `-- --tour=DIR`, `--bench=FILE`, `--both=FILE` or `--check` it drives itself (scripts/tools).
 
 ## An answer nobody on the screen waited for.
 signal answered(number: int, json: String)
@@ -81,7 +81,7 @@ func _ready() -> void:
 		menu.trouble("The maps could not be written: " + bad, "")
 	print("ZOMSIM ready, engine ", sim.engine_rev())
 	for a in OS.get_cmdline_user_args():
-		for t: String in ["tour", "bench", "check", "memory", "story"]:
+		for t: String in ["tour", "bench", "both", "check", "memory", "story"]:
 			if a.trim_prefix("--").get_slice("=", 0) == t:
 				_tool = load(tool_script(t)).new()
 				_tool.main = self
@@ -217,8 +217,8 @@ func _arrive() -> void:
 		hud.card.ask()
 		_census = sim.census()
 		_stale = true)
-	hud.bench_wanted.connect(func() -> void:
-		var b: Node = load(tool_script("bench")).new()
+	hud.bench_wanted.connect(func(both: bool) -> void:
+		var b: Node = load(tool_script("both" if both else "bench")).new()
 		b.main = self
 		add_child(b))
 	hud.device_text = func() -> String: return Device.text(device.report(sim, status))

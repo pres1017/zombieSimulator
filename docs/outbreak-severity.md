@@ -122,6 +122,17 @@ The rows for Little Tallis, Severe were played with a strain of 2.5. Preston cho
 
 Lowest to highest, with the median in brackets. Every Contained and Hard-won run ends with no undead, and no Severe or Catastrophic run ends at all. In two of the 16 Hard-won runs the people of the county win before it takes hold.
 
+### After engine 18
+
+Since 30 December 2026 scratches carry nothing, and whoever the undead put down is fed on and rises ([Phase 5A](phase-5a.md#after-his-third-look-30-december-morning-fights-and-who-rises)). Hard-won again, eight seeds each to day 36, lowest to highest with the median in brackets:
+
+| | Undead at most | Dead | Living | Undead at the end |
+|---|---|---|---|---|
+| East Navarro | 1,063 to 2,705 (1,813) | 1,908 to 5,530 (3,238) | 2,815 to 6,447 (5,120) | 0 in seven; 192 in one, and falling every day |
+| Little Tallis | 27 to 3,689 (2,796) | 184 to 7,132 (4,861) | 1,624 to 8,799 (4,030) | 0 in seven; 3,150 in one |
+
+It is harder than it was, and the last of the undead are gone between days 9 and 36. **One county of the 16 is lost** (Little Tallis, seed 6): infected people who got away carry it to other counties, the state is strained before day 11, and the Guard does not come. With engine 17 that same seed is won on day 23. Contained and Catastrophic were not played again.
+
 **Engine 7** (27 December 2026) keeps people from trying the same errand again with the undead at the door. The dead by day 7 stay within what differs from seed to seed, a little higher in all four pairs measured ([table](phase-4a.md#what-changed-in-the-simulation)). Engine 8 changes only from how far off a group can have seen its leader die (80 m, 100 before); nothing was measured again for it.
 
 ## Correctness and determinism

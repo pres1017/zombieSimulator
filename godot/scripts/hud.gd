@@ -11,7 +11,8 @@ signal overview
 signal wanted(kind: int, id: int)
 signal place_wanted(at: Vector2)
 signal dev_toggled(on: bool)
-signal bench_wanted
+## (`both`: the same moment in the look of now and in the one before it)
+signal bench_wanted(both: bool)
 
 const LINES := 200
 
@@ -95,7 +96,7 @@ func _ready() -> void:
 	dev.focus_mode = FOCUS_NONE
 	dev.toggled.connect(func(on: bool) -> void: dev_toggled.emit(on))
 	device.buttons.add_child(dev)
-	device.buttons.add_child(Look.button("Measure drawing", func() -> void: bench_wanted.emit()))
+	device.buttons.add_child(Look.button("Measure drawing", func() -> void: bench_wanted.emit(false)))
 	device.buttons.add_child(Look.button("Copy report", func() -> void:
 		DisplayServer.clipboard_set(device_text.call() + "\n\n" + device_samples.call())
 		notice("Copied")))

@@ -138,6 +138,7 @@ func _ready() -> void:
 	unfolding = Unfolding.new(sim)
 	unfolding.chosen.connect(func(p: int) -> void: watch_wanted.emit(p))
 	super()
+	device.buttons.add_child(Look.button("Measure both looks", func() -> void: bench_wanted.emit(true)))
 	theme.default_font = load(FONT)
 	theme.default_font_size = 17
 	theme.set_font("bold_font", "RichTextLabel", load(BOLD))

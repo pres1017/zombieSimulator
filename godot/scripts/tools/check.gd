@@ -226,14 +226,14 @@ func _measuring() -> void:
 	load("res://scripts/tools/bench.gd").seconds = 0.4
 	var dir := main.run_dir
 	var was := await _digest()
-	main.hud.bench_wanted.emit()
+	main.hud.bench_wanted.emit(false)
 	await frames(3)
 	hold("it asks before it measures", main.measuring and main.status.get("phase") == "paused")
 	_press("Not now")
 	await frames(3)
 	hold("and does nothing if told not to", not main.measuring and was == await _digest())
 	for stop: bool in [false, true]:
-		main.hud.bench_wanted.emit()
+		main.hud.bench_wanted.emit(false)
 		await frames(3)
 		_press("Measure")
 		var from := main.sim.tick()

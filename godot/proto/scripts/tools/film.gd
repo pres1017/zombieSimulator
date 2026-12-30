@@ -140,12 +140,12 @@ const FILMS := {
 	# Phase 4 drew it beside it; a family that
 	# leaves its house before dawn, by the camera itself; an ordinary morning in the street, lying; the undead in a crowd; and the four views, one after another)
 	"90-one-street": {county = "small", of = INDOORS, at = 20, look = "t0", ppm = 13.0, pace = 4, lasts = 300, staged = [7, 8], portrait = true},
-	"91-they-leave-the-house": {county = "small", of = INDOORS, at = 403, look = "t0", ppm = 14.0, pace = 4, lasts = 50, watch = 3482, found = true, portrait = true},
+	"91-they-leave-the-house": {county = "small", of = INDOORS, at = 401, look = "t0", ppm = 14.0, pace = 4, lasts = 50, watch = 2052, found = true, portrait = true},
 	"93-an-ordinary-morning": {county = "small", of = ["contained", 1], at = 160, spot = Vector2(8760, 6220), look = "t0", ppm = 11.0, pace = 2, lasts = 25, turning = true},
 	"94-the-dead-in-the-street": {county = "small", of = INDOORS, at = 300, spot = Vector2(10752, 12225), look = "t0", ppm = 21.0, pace = 2, lasts = 25, pan = Vector2(0.4, 0.2), portrait = true},
 	"95-four-views": {county = "small", of = INDOORS, at = 300, look = "t0", ppm = 14.0, pace = 2, lasts = 44, follow = 0, who = 4098, portrait = true,
 			acts = [[6.0, "view story"], [13.0, "view watch"], [15.0, "view people"], [22.0, "view map"], [29.0, "view log"], [36.0, "view watch"], [38.0, "view quiet"]]},
-	"96-on-her-own": {county = "small", of = ["severe", 46], more = ["run.origin=closed_doors"], at = 779, look = "t0", ppm = 14.0, pace = 4, lasts = 74, watch = 8088, found = true, portrait = true},
+	"96-on-her-own": {county = "small", of = ["severe", 3], at = 452, look = "t0", ppm = 14.0, pace = 4, lasts = 74, watch = 9925, found = true, portrait = true},
 	# (fights in the look of Phase 5, and somebody's last moments and what he gets up as; sim-host/examples/fights.rs)
 	"97-last-moments": {of = INDOORS, at = 222, look = "t0", ppm = 60.0, faces = 2, pace = 2, lasts = 34, follow = 0, who = 6477, portrait = true, soon = true},
 	"98-one-against-four": {of = INDOORS, at = 243, look = "t0", ppm = 58.0, pace = 2, lasts = 34, follow = 0, who = 2295, portrait = true, soon = true},

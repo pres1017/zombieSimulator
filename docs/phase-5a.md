@@ -66,6 +66,43 @@ East Navarro, severe, 8 outbreaks of 5 days each, on average (one outbreak diffe
 
 Films: 92 and 99 indoors, 97 and 98 in the street.
 
+**The other severities under this rule**, 8 outbreaks each, on average:
+
+| | Dead | Undead | Bitten |
+|---|---|---|---|
+| Little Tallis, Severe, day 5: engine 17 | 2,536 | 1,647 | 1,596 |
+| Little Tallis, Severe, day 5: engine 18 | 2,499 | 1,491 | 2,497 |
+| Little Tallis, Hard-won, day 14: engine 17 | 3,799 | 1,462 | 2,262 |
+| Little Tallis, Hard-won, day 14: engine 18 | 4,096 | 1,953 | 4,069 |
+| East Navarro, Hard-won, day 14: engine 17 | 2,068 | 1,311 | 1,243 |
+| East Navarro, Hard-won, day 14: engine 18 | 2,460 | 1,665 | 2,437 |
+
+Severe stays what it was in Little Tallis. **Hard-won is harder, and still a comeback in 15 of 16 outbreaks** played to day 36 ([table](outbreak-severity.md#after-engine-18)). In one the county is lost: people who carry it get out to other counties, the state is strained by day 7, and so the Guard never comes. That can happen by the rules since Phase 3; more people who are bitten and live makes it likelier. Nothing was tuned.
+
+## His verdict (30 December, midday)
+
+**"I'm satisfied with the Phase 5A artistic direction."** What fights still lack is for the combat checkpoint of 5C in the [roadmap](product-roadmap.md); no more is done to them here. What was left to verify, and what came of it:
+
+| | |
+|---|---|
+| **The same crowd on the phone in both looks** | "Measure both looks" (menu, Developer). It saves, opens this moment in Phase 5, 4, 4 and 5, measures the largest crowd in the street from two distances, standing still and playing the same ticks, and puts the player back where they were. The run is not changed; checked in `check.gd`. |
+| **Sound behind a page that covers the picture** | Nothing is in sight behind the keys, the log, Find, a file or "Unfolding now", upright and lying, so nothing there is heard as if it were. Checked in both looks. |
+| **A drive, beside its lines** | Below. |
+
+**A person who drives is now seen in their car.** Whoever was in one house before a step and in another after it had only their mark going along the road, with no car under it. Looking through the new film of a drive showed it. Whoever is followed is now in the car that takes them there, from door to door, and the camera keeps it in the middle at any pace (at a minute a second it was near the edge). A test follows seven drives of an outbreak frame by frame (`proto.rs`).
+
+**Film 96 against its lines** (Harmony Clark, 90, Little Tallis, severe, seed 3; an outbreak of engine 18, where Jane's is another):
+
+| Clock | In the picture | The line under it |
+|---|---|---|
+| 09:45 to 09:49 | She is bitten outside the care home | – |
+| 09:50 | A car at the farm, about to leave | Harmony is bitten by what had been Francis Batson |
+| 09:51 to 09:55 | She drives back through Ashford | Harmony leaves Trinity Gardens Care Home for a farm 2 km south of Ashford |
+| 09:55 | She is in the hospital | the same |
+| 09:56 | She is in the hospital | Harmony comes to a farm 2 km south of Ashford |
+
+So the lines are up to one step of five minutes late, as in Jane's film; and her way to the farm is not seen, because the camera stays with the fight until it is over. Both are the same question to Watch, which the roadmap has in 5D.
+
 ## After Astra's first review
 
 | What she found | What it was, and what is done |
@@ -75,7 +112,7 @@ Films: 92 and 99 indoors, 97 and 98 in the street.
 | News somebody has been told stood under "what only you know" | It is in their history only. What they do not know yet stays there. |
 | Settings, the other look: one is over the county again | One is where one was: the place, the closeness, the turn and tilt, and whoever was followed. |
 | The digest of a watched run did not have the new look on | It has, with buildings opened, bodies drawn and all of it listened to; the run is the same. |
-| No film of somebody without a family | Film 96: Jane, on her own, leaves a church, crosses the town, looks for shelter in two houses and drives to a school. The manifests of the films say which line stood under the picture, and when. |
+| No film of somebody without a family | Film 96 (as it was then, engine 17): Jane, on her own, leaves a church, crosses the town, looks for shelter in two houses and drives to a school. The manifests of the films say which line stood under the picture, and when. |
 
 **The Pixel 7a** has answered since, see What it costs.
 
@@ -115,7 +152,7 @@ At 1080 × 2400, drawn by a desktop's processor. Its times say nothing about a p
 | The app's own work a frame | 1.1 to 1.3 ms | 1.1 to 1.3 ms |
 | Memory; of it for pictures | 619; 129 MiB | 651; 135 MiB |
 
-**On the Pixel 7a** ("Measure drawing", app 0.3.309, East Navarro, severe, 30 December): 60 frames a second on average in all 18 views and in the buildings, 95 of 100 frames within 18.1 ms everywhere, the slowest single one of the session 147 ms. Fights: 95 of 100 within 17.5 ms. Memory 857 MiB at tick 3,948 and 918 at tick 6,278, at most 962; thermal state 1 of 6. The report did not say which look was on; from now on it does (`phase`). It was not measured in the look of Phase 4 at the same place.
+**On the Pixel 7a** ("Measure drawing", app 0.3.309, East Navarro, severe, 30 December): 60 frames a second on average in all 18 views and in the buildings, 95 of 100 frames within 18.1 ms everywhere, the slowest single one of the session 147 ms. Fights: 95 of 100 within 17.5 ms. Memory 857 MiB at tick 3,948 and 918 at tick 6,278, at most 962; thermal state 1 of 6. The report did not say which look was on; from now on it does (`phase`). It was not measured in the look of Phase 4 at the same place; "Measure both looks" does that.
 
 ## Films
 
@@ -123,7 +160,7 @@ Rendered offline at true timing, with the app's own sound (`godot/proto/tools/fi
 
 ## Open
 
-- **A line under the picture can come a step late.** Since Phase 4 nothing is told before the step of five minutes in which it happened has been seen to its end. On foot that is hardly noticed. Whoever takes a car is there within that step: In film 96 Jane is already in the school when it says that she leaves for it (64 s), and "is at a house" is said of her on the road (50 s). To be told of a departure when it is seen, the camera has to be allowed the events of the step that is being shown. That is a change to Watch, and proposed for after Preston's verdict.
+- **A line under the picture can come a step late.** Since Phase 4 nothing is told before the step of five minutes in which it happened has been seen to its end. On foot that is hardly noticed. Whoever takes a car is there within that step: In film 96 as it was with engine 17, Jane is already in the school when it says that she leaves for it (64 s), and "is at a house" is said of her on the road (50 s). To be told of a departure when it is seen, the camera has to be allowed the events of the step that is being shown. That is a change to Watch, and in the roadmap for 5D. Film 96 of today shows the same ([table](#his-verdict-30-december-midday)).
 - Some shops face their neighbor's wall instead of the street (`land.rs`); it shows more at the new camera. 5B or [issue 45](https://github.com/pres1017/zombieSimulator/issues/45).
 - There is no reduced-gore setting yet, neither before nor now. All blood is drawn in three places (marks on the ground, stains on people, portraits), so one switch can leave it out. 5C.
 - Only the parts that this neighborhood shows were painted: farms, churches, schools and the hospital use the same new surfaces but got no attention of their own. 5B.

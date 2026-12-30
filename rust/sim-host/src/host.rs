@@ -538,7 +538,7 @@ impl<'a> Worker<'a> {
                 }
                 Some(Ask::Trial(n)) => {
                     // (a new save even if there is one of this moment: the newest is what is opened)
-                    self.trial = self.save(None);
+                    self.trial = self.save_new(); // (measured several times from one moment, it is saved once)
                     let done = if self.trial { Ok(()) } else { Err(self.why_not()) };
                     self.answer_save(n, done);
                 }

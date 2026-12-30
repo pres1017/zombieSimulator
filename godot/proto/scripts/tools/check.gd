@@ -35,6 +35,7 @@ func run() -> void:
 			await _in_sight()
 			await _learned()
 			await _other_look()
+			await _both()
 		"hand":
 			get_window().size = Vector2i(1280, 720)
 			await frames(3)
@@ -99,6 +100,7 @@ func _by_touch() -> void:
 	await _in_sight()
 	await _learned()
 	await _other_look()
+	await _both()
 
 
 ## Whoever is out on foot can be touched, and followed: they stay where the eye is.
@@ -1594,6 +1596,24 @@ func _other_look() -> void:
 	main.hud.card.close_card()
 	(main.rig as TownRig).face(0.0)
 	(main.rig as TownRig).tilted = 0.0
+
+
+## The same crowd measured in both looks: the same ticks, and the run and the look are what they were.
+func _both() -> void:
+	load("res://scripts/tools/bench.gd").seconds = 0.4
+	var was := await _digest()
+	var look := Look.era
+	var tick := main.sim.tick()
+	var saves := DirAccess.get_files_at(main.run_dir + "/ck").size()
+	main.hud.bench_wanted.emit(true)
+	await frames(3)
+	_press("Measure")
+	await until(func() -> bool: return not main.measuring, 180.0)
+	hold("measured in both looks, the run is where it was", was == await _digest() and main.sim.tick() == tick and Look.era == look, [tick, main.sim.tick(), look, Look.era])
+	var out: Variant = JSON.parse_string(FileAccess.get_file_as_string("user://both.json"))
+	hold("one after the other, there and back", out is Dictionary and out.looks.map(func(d: Dictionary) -> int: return int(d.phase)) == [5, 4, 4, 5], out)
+	hold("of a crowd", out is Dictionary and out.crowd > 0, out.crowd if out is Dictionary else 0)
+	hold("and it was saved once, if at all", DirAccess.get_files_at(main.run_dir + "/ck").size() <= saves + 1, [saves, DirAccess.get_files_at(main.run_dir + "/ck").size()])
 
 
 ## The pixels an eighth smaller, close by and nowhere else, and as they were when that is off again.

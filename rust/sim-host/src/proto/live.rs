@@ -5,7 +5,7 @@
 //! stay. It is never told as a fact and never goes back to the engine.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -355,6 +355,8 @@ pub struct Live {
     /// And their fences, which people climb over where their way leads across.
     pub fences: HashMap<Key, Vec<Fence>>,
     pub chosen: Option<(Kind, i64)>,
+    /// The car that the chosen one goes in within the tick of this number, and who that is.
+    ride: Option<(i64, i64, Option<u32>)>,
     pub dev: bool,
     pub figures: Vec<f32>,
     /// People and the undead as bodies (Phase 5), for each figure of [`Folk::model`]: like [`Self::figures`], but turned
@@ -453,6 +455,7 @@ impl Live {
             halos: vec![],
             fences: HashMap::new(),
             chosen: None,
+            ride: None,
             dev: false,
             figures: vec![],
             bodies: Default::default(),
@@ -587,6 +590,21 @@ impl Live {
     pub fn trip(&self, kind: Kind, id: u32) -> Option<(f32, f32)> {
         let crowd = if kind == Kind::Undead { &self.undead } else { &self.people };
         crowd.get(id)?.trip.as_ref().filter(|t| !t.stroll).map(|t| (t.t0, t.t1))
+    }
+
+    /// Where most of the undead are together out of doors: the middle of them, and how many within 20 m of it.
+    pub fn crowd(&self) -> Option<(P, usize)> {
+        let u = &self.now()?.undead;
+        let up = (0..u.x.len()).filter(|&k| u.s[k] & (state::DEAD | state::GONE) == 0 && u.at[k] == -1);
+        let up: Vec<P> = up.map(|k| (u.x[k], u.y[k])).collect();
+        let mut squares: BTreeMap<(i32, i32), (P, f32)> = BTreeMap::new();
+        for p in &up {
+            let (all, n) = squares.entry(((p.0 / 30.0).floor() as i32, (p.1 / 30.0).floor() as i32)).or_default();
+            (*all, *n) = ((all.0 + p.0, all.1 + p.1), *n + 1.0);
+        }
+        let (all, n) = squares.values().max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let at = (all.0 / n, all.1 / n);
+        Some((at, up.iter().filter(|p| dist(**p, at) < 20.0).count()))
     }
 
     /// The fights of this tick as they are shown.
@@ -1221,6 +1239,8 @@ impl Live {
             self.drives.clear();
             return;
         }
+        self.board(now);
+        let ride = self.ride.and_then(|r| Some((r.0 as u32, r.2?)));
         let mut worked = 0;
         // (from far away a car is less than a pixel: those on the road alone, and not too many)
         let roads_only = e.ppm < PARKED_FROM;
@@ -1233,7 +1253,8 @@ impl Live {
             if now.cars.s[k] == 6 {
                 continue;
             }
-            let chosen = self.chosen == Some((Kind::Car, id.into()));
+            let rides = ride.filter(|r| r.1 == id).map(|r| r.0);
+            let chosen = self.chosen == Some((Kind::Car, id.into())) || rides.is_some();
             let mut on_way = self.drives.find(id);
             let a = self.berths[0].get(k).copied().unwrap_or(b);
             if on_way.is_none() && !chosen && (roads_only && !a.road && !b.road || keep < 1.0 && dice(id, 32) > keep) {
@@ -1275,6 +1296,11 @@ impl Live {
                 let end = m.trip.as_ref().map(|t| (t.at(e.time).end, e.time > (t.t0 + t.t1) / 2.0));
                 m.go(e.time, dt);
                 (at, angle, going, gone) = (m.at, m.heading, m.moving, m.gone);
+                // (whoever is followed is on the way for as long as their car, and there when it is)
+                let theirs = rides.and_then(|p| self.people.find(p)).and_then(|p| self.people.all[p].trip.as_mut());
+                if let Some(t) = theirs.filter(|t| t.hidden) {
+                    (t.t0, t.t1) = m.trip.as_ref().map_or((e.time - 1.0, e.time), |c| (c.t0, c.t1));
+                }
                 let rest = self.nose(id, b.angle);
                 if let Some((end, true)) = end.filter(|x| x.0 < 6.0) {
                     // in the last meters it comes to stand as it will, nose or tail first
@@ -1365,11 +1391,39 @@ impl Live {
         self.drives.retain(|m| {
             m.left.is_none()
                 && (chosen == Some((Kind::Car, m.id.into()))
+                    || ride.is_some_and(|r| r.1 == m.id)
                     || m.trip.as_ref().map_or(e.sees(m.at.0, m.at.1, 60.0), |t| {
                         let (a, b) = t.covers();
                         crosses(&e, a, b, 60.0)
                     }))
         });
+    }
+
+    /// Which car the chosen one goes in who is in one house before and in another after this tick, or somewhere far
+    /// off: the one that sets out by the first and stops by the second. They are seen in it and it is followed.
+    fn board(&mut self, now: &Snap) {
+        let who = self.chosen.filter(|c| c.0 == Kind::Person).map(|c| c.1);
+        let Some(p) = who else { return self.ride = None };
+        if self.ride.is_some_and(|r| (r.0, r.1) == (p, now.tick)) {
+            return;
+        }
+        let (k, f) = (p as usize, &now.people);
+        let car = self.prev.as_ref().filter(|was| k < was.people.x.len() && k < f.x.len()).and_then(|was| {
+            let (a, b) = ((was.people.x[k], was.people.y[k]), (f.x[k], f.y[k]));
+            if was.people.at[k] < -1 || f.at[k] < -1 || dist(a, b) < 150.0 {
+                return None;
+            }
+            let ends = self.berths[0].iter().zip(&self.berths[1]).enumerate();
+            let near = ends.filter(|(_, (c, d))| dist(c.at, d.at) > 100.0).filter_map(|(id, (c, d))| {
+                let (c, d) = (dist(c.at, a), dist(d.at, b));
+                (c < 120.0 && d < 120.0).then_some((c + d, id as u32))
+            });
+            near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|c| c.1)
+        });
+        // (one that was late is still on its way)
+        let late = self.ride.filter(|r| r.0 == p && car.is_none()).and_then(|r| r.2);
+        let late = late.filter(|&c| self.drives.get(c).is_some_and(|m| m.trip.is_some()));
+        self.ride = Some((p, now.tick, car.or(late)));
     }
 
     fn nose(&self, id: u32, angle: f32) -> f32 {
@@ -1678,11 +1732,15 @@ impl Live {
                 lost.push(m.id);
                 continue;
             }
+            let k = m.id as usize;
             if !m.go(e.time, dt) {
+                // (inside, and not on the way there once more)
+                if f.at[k] >= 0 && m.aim == Some((f.x[k], f.y[k], f.at[k])) {
+                    self.went_in.insert((undead, m.id));
+                }
                 lost.push(m.id);
                 continue;
             }
-            let k = m.id as usize;
             let who = Live::who(now, undead, m.id);
             let corpse = (dice(who, 44) * TAU, falls_back(undead, who));
             self.fights.go(m, (undead, m.id), undead && crawls(f.s[k]), corpse, b, dt, walls);
@@ -2748,6 +2806,12 @@ impl Live {
                 // (or about to set out, still where they come from)
                 let goes = |m: &&Mover| m.moving || m.trip.as_ref().is_some_and(|t| !t.stroll);
                 if let Some(m) = crowd.get(k as u32).filter(|m| at >= -1 && goes(m)) {
+                    // (in a car, that is seen on its way)
+                    let hidden = m.trip.as_ref().is_some_and(|t| t.hidden);
+                    let ride = self.ride.filter(|r| kind == Kind::Person && hidden && r.0 == id).and_then(|r| r.2);
+                    if let Some((c, m)) = ride.and_then(|c| Some((c, self.drives.get(c)?))) {
+                        return Some((m.at, -2 - c as i32));
+                    }
                     return Some((m.at, if m.trip.as_ref().is_some_and(|t| t.hidden) { -2 } else { -1 }));
                 }
                 if at <= -2 {

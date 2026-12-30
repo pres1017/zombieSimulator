@@ -679,6 +679,13 @@ impl SimHost {
         })
     }
 
+    /// Where most of the undead are together out of doors: the middle of them (x, z), and how many within 20 m of it.
+    #[func]
+    fn stage_crowd(&self) -> Vector3 {
+        let most = self.stage.as_ref().and_then(|s| s.live.crowd());
+        most.map_or(Vector3::ZERO, |((x, y), n)| Vector3::new(x, -y, n as f32))
+    }
+
     /// Whether fights are played, from the next tick on.
     #[func]
     fn stage_play_fights(&mut self, on: bool) {

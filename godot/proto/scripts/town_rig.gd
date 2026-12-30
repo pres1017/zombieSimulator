@@ -51,6 +51,11 @@ signal touched
 var taken := false
 ## Where whoever is followed was in the last frame.
 var _seen := Vector2.INF
+## How far they went in the last frame.
+var _went := Vector2.INF
+## How long that frame took, and where the camera was aimed in it.
+var _took := 0.016
+var _aimed := Vector2.INF
 var _slow := false
 
 
@@ -270,12 +275,23 @@ func step(delta: float) -> bool:
 		if p.is_finite():
 			p += ground(lean)
 			# as fast as they go, however fast that is; what is left between closes softly
-			if _seen.is_finite() and p.distance_to(_seen) < 1200.0 * delta:
-				position += p - _seen
+			# (a jump is none, unless the frame before went as far: a car while an hour passes in a minute)
+			var by := p - _seen if _seen.is_finite() else Vector2.INF
+			var goes := by.is_finite() and _went.is_finite() and by.distance_to(_went) < by.length() * 0.5
 			_seen = p
+			_went = by
+			# where they are in this frame is not known yet: as far on as in the one before
+			if goes:
+				p += by * minf(delta / _took, 2.0)
+			_took = maxf(delta, 0.001)
+			if _aimed.is_finite() and (goes or by.length() < 1200.0 * delta):
+				position += p - _aimed
+			_aimed = p
 			position = p if position.distance_to(p) * zoom.x < 0.5 else position.lerp(p, 1.0 - exp(-delta * 8.0))
 	else:
 		_seen = Vector2.INF
+		_went = Vector2.INF
+		_aimed = Vector2.INF
 	position = position.clamp(_county.position, _county.end)
 	var now := [position, zoom.x, turned, within, tilted]
 	var moved := now != _was

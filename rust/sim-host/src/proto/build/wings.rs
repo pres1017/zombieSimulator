@@ -55,7 +55,7 @@ fn apart(w: f32, d: f32, cut: &[P; 4]) -> Parts {
     };
     let lost = |side: usize| {
         let (p, q) = ends(side);
-        p.0 * p.1 + q.0 * q.1 + if side % 2 == 0 { 0.01 } else { 0.0 }
+        p.0 * p.1 + q.0 * q.1 + if side.is_multiple_of(2) { 0.01 } else { 0.0 }
     };
     let side = (0..4).max_by(|&i, &j| lost(i).total_cmp(&lost(j))).unwrap_or(0);
     let (p, q) = ends(side);

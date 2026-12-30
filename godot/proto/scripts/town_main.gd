@@ -70,7 +70,7 @@ func _ready() -> void:
 
 
 func tool_script(name_: String) -> String:
-	return "res://proto/scripts/tools/%s.gd" % name_ if name_ in ["check", "bench"] else super(name_)
+	return "res://proto/scripts/tools/%s.gd" % name_ if name_ in ["check", "bench", "both"] else super(name_)
 
 
 func make_world() -> World:
