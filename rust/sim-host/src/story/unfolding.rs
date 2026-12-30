@@ -66,6 +66,11 @@ pub fn unfolding(v: View) -> Result<Value> {
     let theirs = |p: i64| -> Vec<i64> { home(p).iter().copied().filter(|&q| q != p && live(q)).collect() };
     let near = |p: i64| -> Vec<i64> { theirs(p).into_iter().filter(|&q| with(p, q)).collect() };
     let far = |p: i64| -> Vec<i64> { theirs(p).into_iter().filter(|&q| !with(p, q)).collect() };
+    // (one goes to look for one's own, not for whoever else lives there)
+    let missing = |p: i64| -> Vec<i64> {
+        let own: Vec<i64> = f.close_to(p).into_iter().filter(|x| x.1 != "household").map(|x| x.0).collect();
+        far(p).into_iter().filter(|q| own.contains(q)).collect()
+    };
     let mut all: Vec<Going> = vec![];
     let mut add = |kind: &'static str, more: i64, who: i64, of: Vec<i64>, since: i64, line: Option<Event>| {
         all.push(Going { kind, much: worth(kind) + more.min(9), who, of, since, line });
@@ -153,8 +158,10 @@ pub fn unfolding(v: View) -> Result<Value> {
         let need = matches!(e.says["what"].as_str(), Some("food" | "water" | "meds"));
         let there = deed(e, "patient").is_none_or(live);
         if need && there && e.says["days_left"].as_f64().is_some_and(|d| d < 2.0) {
-            // (medicine is for one of them)
-            let of = deed(e, "patient").map_or_else(|| far(a), |q| vec![q]);
+            // (those it is for as the record has them, medicine for one of them, as far as they are where it began)
+            let (from, whom) = (deed(e, "bld"), deed(e, "patient").map_or_else(|| list(e, "people"), |q| vec![q]));
+            let waits = |q: &i64| *q != a && live(*q) && at(*q) >= 0 && from == Some(at(*q).into());
+            let of: Vec<i64> = whom.into_iter().filter(waits).collect();
             add("supplies", of.len() as i64 + kids(&of), a, of, e.t, Some((*e).clone()));
         }
     }
@@ -192,8 +199,8 @@ pub fn unfolding(v: View) -> Result<Value> {
     let mut asked = 0;
     for (&a, e) in plans {
         match pick(e) {
-            "reunite" if at(a) < 0 && !far(a).is_empty() => {
-                let of = far(a);
+            "reunite" if at(a) < 0 && !missing(a).is_empty() => {
+                let of = missing(a);
                 add("search", 1 + 3 * kids(&of), a, of, e.t, Some((*e).clone()));
             }
             // (they had set out for somebody, and have them)

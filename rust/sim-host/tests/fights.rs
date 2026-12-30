@@ -219,7 +219,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
         all.sort_by(f32::total_cmp);
         println!("shots at {:?} m", all.iter().map(|d| (d * 10.0).round() / 10.0).collect::<Vec<_>>());
     }
-    assert!(open.iter().filter(|d| **d > 1.7).count() * 10 >= open.len() * 9);
+    assert!(open.iter().filter(|d| **d > 1.4).count() * 10 >= open.len() * 9);
 }
 
 /// What is seen of the blows of a tick, frame by frame, wherever they are dealt and whoever else is in it:

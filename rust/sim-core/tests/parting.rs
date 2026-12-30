@@ -53,8 +53,8 @@ fn ids(e: &serde_json::Value, key: &str) -> Vec<usize> {
 }
 
 /// Five days of a severe outbreak. Nobody walks at the head of a crowd: more than twelve are one family, a band that is
-/// led out of danger, or a raid. When a crowd breaks up nobody is left out, families stay together, and every group
-/// has a grown-up to decide for it who can walk. In the street nobody who is too frightened to run moves from the spot,
+/// led out of danger, a raid, or have children with them who are on their own. When a crowd breaks up nobody is left
+/// out, families stay together, and every group has a grown-up to decide for it who can walk. In the street nobody who is too frightened to run moves from the spot,
 /// but for those somebody of their own takes along or who slip out of reach at the last moment; and the next thing they
 /// do is not to stand there again.
 #[test]
@@ -81,7 +81,13 @@ fn no_crowd_walks_as_one_and_fear_holds_people() {
         };
         for (l, all) in parties(&r) {
             let raid = kind(l) == "raid";
-            let fine = all.len() <= 12 || all.len() <= 15 && kind(l) == "band" || raid || one_family(&of, &all);
+            // (children who have nobody of theirs there stay with whoever leads them, however many they are)
+            let age = |q: usize| now.H.age.data[q];
+            let lone = |q: &&usize| age(**q) < 16 && !all.iter().any(|&p| age(p) >= 16 && of[**q].contains(&p));
+            let fine = all.len() - all.iter().filter(lone).count() <= 12
+                || all.len() <= 15 && kind(l) == "band"
+                || raid
+                || one_family(&of, &all);
             assert!(fine, "{l} walks at the head of {} at {t}, {}", all.len(), kind(l));
             most = most.max(if raid { 0 } else { all.len() });
         }

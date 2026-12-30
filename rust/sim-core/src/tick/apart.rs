@@ -18,7 +18,7 @@ use crate::state::codec::Dict;
 use crate::state::generated::Sim;
 
 /// A child of theirs under this age is looked for as a child (as [`decide::family_apart`] has it).
-const YOUNG: i16 = 16;
+pub(super) const YOUNG: i16 = 16;
 /// ...and under this age stays with whoever minds them.
 const MINDED: i16 = 13;
 /// Old enough to answer a phone and say where they are.
@@ -113,13 +113,17 @@ pub(super) fn has_a_lead(r: &Run, i: usize) -> bool {
     h.age.data[i] >= 18
         && !h.dependent.data[i]
         && in_it(r, i)
-        && own_young(r, i).any(|m| {
-            h.mode.data[m] != M_ESCAPED
-                && !decide::seen_with(r, i, m)
-                && !(h.aware.data[m] && recovery::life(&r.snap.sim, m) == recovery::ORDINARY)
-                && !is_out(r, i, m)
-                && place(r, i, m).is_some_and(|b| b >= 0 && b != h.b.data[i])
-        })
+        && own_young(r, i).any(|m| is_missed(r, i, m) && place(r, i, m).is_some_and(|b| b >= 0 && b != h.b.data[i]))
+}
+
+/// Whether `i` would go and look for `m`, one of their own under 16: not with them, not out of the county as far as they
+/// have heard, and not out for an ordinary day.
+pub(super) fn is_missed(r: &Run, i: usize, m: usize) -> bool {
+    let h = &r.snap.sim.H;
+    h.mode.data[m] != M_ESCAPED
+        && !decide::seen_with(r, i, m)
+        && !(h.aware.data[m] && recovery::life(&r.snap.sim, m) == recovery::ORDINARY)
+        && !is_out(r, i, m)
 }
 
 /// `p` is where young children of theirs are who know of the outbreak: they hear of it from them if they had not, and

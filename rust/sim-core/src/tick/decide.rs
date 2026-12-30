@@ -1387,7 +1387,7 @@ pub(super) fn family_apart(r: &Run, i: usize) -> (bool, bool) {
             continue;
         }
         apart = true;
-        if h.dependent.data[m] || h.age.data[m] < 16 {
+        if h.dependent.data[m] || h.age.data[m] < super::apart::YOUNG {
             child = child || h.age.data[i] >= 18;
         }
     }
@@ -3202,7 +3202,7 @@ fn evac_exit(r: &Run, i: usize) -> usize {
     .unwrap_or(e)
 }
 
-/// `Sim.family_meeting_point`: a young child of theirs not with them first, where they expect
+/// `Sim.family_meeting_point`: a child of theirs under 16 not with them first, where they expect
 /// the child to be; else where the children are with them; else home. Never anyone's actual
 /// whereabouts unseen.
 fn family_meeting_point(r: &Run, i: usize) -> i32 {
@@ -3213,7 +3213,7 @@ fn family_meeting_point(r: &Run, i: usize) -> i32 {
         if m == i
             || !h.alive.data[m]
             || h.mode.data[m] == M_ESCAPED
-            || !(h.dependent.data[m] || h.age.data[m] < 14)
+            || !(h.dependent.data[m] || h.age.data[m] < super::apart::YOUNG)
             || !super::perceive::is_kin(r, i, m)
         {
             continue;
@@ -3222,6 +3222,9 @@ fn family_meeting_point(r: &Run, i: usize) -> i32 {
             if h.b.data[i] >= 0 {
                 near = h.b.data[i];
             }
+            continue;
+        }
+        if !super::apart::is_missed(r, i, m) {
             continue;
         }
         let b = expected_at(r, i, m);

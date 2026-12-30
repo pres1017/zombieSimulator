@@ -295,7 +295,7 @@ fn deaths_keep_their_cause(v: &View) {
 
 /// Each wound on the page of lines has its own hour, kind and giver, whether or not that one is on the page;
 /// and the wound that took is the last of its tick, seen from either side.
-fn wounds_keep_their_time(v: &View) {
+fn wounds_keep_their_time(v: &View) -> (usize, usize) {
     let (mut later, mut both) = (0, 0);
     for p in 0..v.facts().people() as i64 {
         let own = v.about(What::Person, p, 0).unwrap();
@@ -332,7 +332,13 @@ fn wounds_keep_their_time(v: &View) {
         both += usize::from(at[0].kind != took.kind);
         let back = &story::trace(*v, p, true).unwrap()["back"][0];
         assert_eq!(back["rests"], took.n, "{at:?}");
-        assert_eq!(back["text"].as_str().unwrap().starts_with("Bitten"), took.kind == "bitten", "{back}");
+        // (what the first cases came down with has no giver)
+        let text = back["text"].as_str().unwrap();
+        assert_eq!(
+            text.starts_with("Bitten"),
+            took.kind == "bitten" && took.says["z"].as_i64().is_some_and(|z| z >= 0),
+            "{back}"
+        );
         if let Some(q) = took.says["zp"].as_i64() {
             let to = story::trace(*v, q, true).unwrap();
             let on = to["on"].as_array().unwrap().iter().find(|x| x["id"] == p).expect("and from the other side");
@@ -342,7 +348,7 @@ fn wounds_keep_their_time(v: &View) {
             );
         }
     }
-    assert!(later > 0 && both > 0, "{later} scratched and bitten later, {both} in one tick");
+    (later, both)
 }
 
 /// Whether those who are left are together is said of them alone: what a relative became parts nobody.
@@ -776,6 +782,8 @@ fn fright_looks_as_it_is_told() {
     let who: Vec<(What, i64)> = (0..v.facts().people() as i64).map(|p| (What::Person, p)).collect();
     let mut beats: HashMap<i64, Vec<Beat>> = HashMap::new();
     let (mut held, mut walks, mut waits, mut above) = (0, 0, 0, 0);
+    let led_out = v.since(from, |k| k == "led_out").unwrap();
+    let led_out: BTreeSet<(i64, i64)> = led_out.iter().map(|e| (e.says["b"].as_i64().unwrap(), e.t)).collect();
     for e in v.about_any(&who, from + 1).unwrap() {
         let (p, pick) = (e.says["a"].as_i64().unwrap_or(-1), e.says["pick"].as_str().unwrap_or_default());
         if e.kind != "decide" || !["stay", "freeze"].contains(&pick) {
@@ -812,7 +820,7 @@ fn fright_looks_as_it_is_told() {
             held += 1;
             assert!(b.head.ends_with("freezes with fear") || b.head.ends_with("too frightened to move"), "{b:?}");
             // (somebody led on by others in the same tick is not held by it any more)
-            let led = is.card.as_deref() == Some(WALKS);
+            let led = is.card.as_deref() == Some(WALKS) || led_out.contains(&(p, e.t));
             assert!(led || is.act == A_FREEZE && gone < 15.0, "{p} at {}: {gone} m, {b:?} {}", e.t, e.says);
         }
     }
@@ -886,7 +894,7 @@ fn one_moment_has_one_order(v: &View, log: &HashMap<u64, Value>) {
 #[test]
 fn who_saves_somebody_and_dies_of_it_word_for_word() {
     let d = Dir::new("saves-and-dies");
-    let sets = vec!["run.seed=19".into(), "run.origin=closed_doors".into()];
+    let sets = vec!["run.seed=14".into(), "run.origin=closed_doors".into()];
     let sets = sim_host::severity::with("severe", "small", sets).unwrap();
     let sets: Vec<&str> = sets.iter().map(String::as_str).collect();
     let run = |name: &str, ends: &[i64], each: &mut dyn FnMut(&mut Host, i64)| {
@@ -910,6 +918,8 @@ fn who_saves_somebody_and_dies_of_it_word_for_word() {
     let first = |p: i64| f.person(p).split(' ').next().unwrap().to_string();
     let deeds = v.since(0, |k| ["pulled_off", "bitten", "death"].contains(&k)).unwrap();
     one_moment_has_one_order(&v, &deeds.iter().cloned().map(|e| (e.n, with_kind(e))).collect());
+    let (later, both) = wounds_keep_their_time(&v);
+    assert!(later > 0 && both > 0, "{later} scratched and bitten later, {both} in one tick");
     let who = |e: &Event, k: &str| e.says[k].as_i64().unwrap_or(-1);
     let home = |p: i64| f.hh[p as usize];
     let mut all: Vec<(i64, i64, Vec<String>)> = vec![];

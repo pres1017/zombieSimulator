@@ -1663,15 +1663,23 @@ impl<'a> Teller<'a> {
             let tie = self.tie(p, q).map_or(String::new(), |t| format!("{t} "));
             let mut b =
                 Beat::new(e.t, "undead", upper(format!("What had been {} {how} {tie}{}", self.name(p), self.name(q))));
-            // (several wounds at once are one)
-            if let Some(l) = all.last_mut().filter(|l| l.kind == "undead" && l.t == e.t && l.head == b.head) {
-                l.rests.push(Rest::Line(e.n));
-                continue;
+            // (several wounds at once are one, and it is a bite if one of them is)
+            let same = |r: &Rest| matches!(r, Rest::Line(n) if hurt.get(n) == Some(&q));
+            if how != "kills" {
+                let one = |l: &&mut Beat| l.kind == "undead" && l.t == e.t && l.rests.iter().any(same);
+                if let Some(l) = all.last_mut().filter(one) {
+                    let first = how == "bites" && l.head != b.head;
+                    l.rests.insert(if first { 0 } else { l.rests.len() }, Rest::Line(e.n));
+                    if first {
+                        l.head = b.head;
+                    }
+                    hurt.insert(e.n, q);
+                    continue;
+                }
             }
             // (and whoever is killed with them is killed)
             if how == "kills" {
-                let hurt = |r: &Rest| matches!(r, Rest::Line(n) if hurt.get(n) == Some(&q));
-                while let Some(l) = all.pop_if(|l| l.kind == "undead" && l.t == e.t && l.rests.iter().any(hurt)) {
+                while let Some(l) = all.pop_if(|l| l.kind == "undead" && l.t == e.t && l.rests.iter().any(same)) {
                     b.rests.extend(l.rests);
                 }
             }
@@ -2869,8 +2877,11 @@ pub fn lines(v: View, of: &Of, dev: bool) -> Result<Value> {
             if let Some(r) = same {
                 if b.kind == "gone" {
                     r.who.push(m);
-                } else if wound.is_some_and(|w| !w.0) {
+                } else if wound.is_some_and(|w| !w.0) && r.wound.is_some_and(|w| w.0) {
+                    // (told as the bite it is, and when it was one: somebody may have got them loose before that)
                     (r.head, r.wound) = (b.head, wound);
+                    r.rests.splice(0..0, b.rests);
+                    continue;
                 }
                 r.rests.extend(b.rests);
                 continue;

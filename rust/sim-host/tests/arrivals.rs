@@ -207,7 +207,8 @@ fn a_quarter_of_an_hour_is_not_nothing() {
 }
 
 /// Of whoever is out because something runs out at home it is said what: food, water, or medicine and for whom. Who is out
-/// to look around or to barter is on no such run, however little there is at home.
+/// to look around or to barter is on no such run, however little there is at home. Only those wait of whom the record has
+/// that it is for them, and only as long as they are where it began.
 #[test]
 fn an_errand_is_for_what_it_is_for() {
     let mut s = Scene::new("errands");
@@ -223,15 +224,28 @@ fn an_errand_is_for_what_it_is_for() {
             houses[0], houses[1]
         );
         s.at(t, |x| outside(x, &[a]), &[line]);
+        s.until(t + 3);
+        // (those it was for have gone to another house since)
+        s.at(t + 4, |x| inside(x, &[b, c], houses[1]), &[]);
         s.until(t + 5);
         let h = s.past();
         let f = h.now().facts();
         let first = |p: usize| f.person(p as i64).split(' ').next().unwrap().to_string();
-        let all = story::unfolding(h.now()).unwrap()["all"].clone();
+        let all = story::unfolding(h.at(t + 2)).unwrap()["all"].clone();
         let of: Vec<&Value> =
             all.as_array().unwrap().iter().filter(|x| x["kind"] == "supplies" || x["kind"] == "food").collect();
+        let moved = || {
+            let mut v = story::unfolding(h.at(t + 5)).unwrap()["all"].as_array().unwrap().clone();
+            v.retain(|x| x["kind"] == "supplies" || x["kind"] == "food");
+            (v.len(), v[0]["with"].clone(), v[0]["more"].clone())
+        };
         match what {
             "food" | "water" => {
+                // (C lives with them and is there, but the record does not have it that it is for C)
+                let waits = format!("{} waits for ", first(b));
+                assert!(of[0]["more"].as_str().unwrap().starts_with(&waits), "{of:?}");
+                assert_eq!(of[0]["with"], serde_json::json!([b]));
+                assert_eq!(moved(), (1, serde_json::json!([]), serde_json::json!("")), "nobody is there any more");
                 let says = format!("{} is out for {what}: there is hardly any left", first(a));
                 assert_eq!((of.len(), of[0]["text"].as_str().unwrap()), (1, says.as_str()), "{of:?}");
             }
@@ -240,13 +254,14 @@ fn an_errand_is_for_what_it_is_for() {
                 let to = format!("{} is out for medicine for {}, ", first(a), first(c));
                 assert!(says.starts_with(&to) && says.ends_with("has hardly any left"), "{says}");
                 assert_eq!(of[0]["with"], serde_json::json!([c]));
+                assert_eq!(moved().1, serde_json::json!([]), "{c} is somewhere else");
             }
             _ => assert!(of.is_empty(), "{what}: {of:?}"),
         }
         assert!(!all.to_string().contains("food") || what == "food", "{what}: {all}");
         seen.push(what);
         let ends = format!("\"k\":\"errand_end\",\"a\":{a},\"id\":{k},\"what\":\"{what}\",\"end\":\"back\"");
-        s.at(t + 8, |x| inside(x, &[a], houses[0]), &[ends]);
+        s.at(t + 8, |x| inside(x, &[a, b, c], houses[0]), &[ends]);
     }
     assert_eq!(seen.len(), 5);
 }

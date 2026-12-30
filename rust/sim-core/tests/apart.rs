@@ -16,11 +16,18 @@ const M_ESCAPED: i8 = 3;
 
 /// (child under 13, its parents and guardians in the house), for the children who are away from home without one.
 fn at_school(s: &Snapshot) -> Vec<(usize, Vec<usize>)> {
+    aged_at_school(s, 0..13)
+}
+
+/// The same for children of these ages.
+fn aged_at_school(s: &Snapshot, ages: std::ops::Range<i16>) -> Vec<(usize, Vec<usize>)> {
     let h = &s.sim.H;
     let (a, b, rel) = s.sim.ties.as_ref().unwrap();
     let of = [Rel::Parent.code(), Rel::Guardian.code()];
     let mut out = vec![];
-    for k in (0..h.n as usize).filter(|&k| h.age.data[k] < 13 && h.b.data[k] >= 0 && h.b.data[k] != h.home.data[k]) {
+    for k in (0..h.n as usize)
+        .filter(|&k| ages.contains(&h.age.data[k]) && h.b.data[k] >= 0 && h.b.data[k] != h.home.data[k])
+    {
         let ps: Vec<usize> = (0..a.data.len())
             .filter(|&x| b.data[x] == k as i32 && of.contains(&rel.data[x]))
             .map(|x| a.data[x] as usize)
@@ -371,5 +378,79 @@ fn what_a_parent_has_heard_holds_until_they_learn_otherwise() {
         }
         println!("phones {phones}: {kept} kept from tick to tick, {gone} not");
         assert!(kept > 1000 && gone > 20, "{kept} {gone}");
+    }
+}
+
+/// One child of the family is at school when everybody learns of it, the rest are at home, and the phones are out. A
+/// parent who sets out for the child goes to the school, be the child 12, 14 or 15, and nobody who means to go stays
+/// sitting at home; in this run and in one carried on from a save.
+#[test]
+fn an_older_child_is_looked_for_where_they_are_too() {
+    for age in [12, 14, 15] {
+        let (mut s, native) = start_with(&[&SCHOOL_DAY[..], &["run.log_decisions=all"]].concat());
+        no_phones(&mut s);
+        let mut all: Vec<(usize, Vec<usize>, i32)> = vec![];
+        let mut homes = BTreeSet::new();
+        for (k, mut ps) in aged_at_school(&s, age..age + 1) {
+            let h = &s.sim.H;
+            let of: Vec<usize> = h.hh_members[h.hh.data[k] as usize].iter().map(|&q| q as usize).collect();
+            let young = of.iter().filter(|&&q| h.age.data[q] < 16 || h.dependent.data[q]).count();
+            ps.sort_unstable();
+            ps.dedup();
+            if young > 1 || ps.iter().all(|&p| h.nerve.data[p] < 4.0) || !homes.insert(h.home.data[k]) {
+                continue;
+            }
+            let (home, school) = (h.home.data[k] as usize, h.b.data[k]);
+            of.into_iter().filter(|&q| q != k).for_each(|q| put_in(&mut s, q, home));
+            // (whoever could walk home would meet them there)
+            s.sim.H.mobile.data[k] = false;
+            all.push((k, ps, school));
+            if all.len() == 8 {
+                break;
+            }
+        }
+        assert!(all.len() > 4, "{} families with a child of {age} at school", all.len());
+        for q in 0..s.sim.H.n as usize {
+            learns(&mut s, q);
+        }
+        let mut r = attached(s, &native);
+        let (mut meant, mut came) = (BTreeSet::new(), BTreeSet::new());
+        for step in 0..60 {
+            let reps = if step == 3 {
+                let mut twin = resumed(&mut r, &native);
+                let reps = r.run_ticks(1, "day").unwrap();
+                twin.run_ticks(1, "day").unwrap();
+                assert!(state(&mut r) == state(&mut twin), "resumed, another run");
+                reps
+            } else {
+                r.run_ticks(1, "day").unwrap()
+            };
+            let went: BTreeSet<i64> = events(&reps, "decide")
+                .iter()
+                .filter(|e| e["pick"] == "reunite")
+                .filter_map(|e| e["a"].as_i64())
+                .collect();
+            let h = &r.sim().H;
+            for (k, ps, school) in &all {
+                for &p in ps {
+                    if came.contains(k) || !h.alive.data[p] {
+                        continue;
+                    }
+                    if went.contains(&(p as i64)) {
+                        meant.insert(*k);
+                        assert!(
+                            h.b.data[p] != h.home.data[p] || h.moving.data[p],
+                            "{p} means to go for {k}, {age}, and stays at home at {step}"
+                        );
+                    }
+                    if h.b.data[p] == *school {
+                        came.insert(*k);
+                    }
+                }
+            }
+        }
+        println!("{age}: a parent set out for {} of {} and came to {}", meant.len(), all.len(), came.len());
+        assert!(meant.len() * 3 > all.len() * 2, "{meant:?} of {all:?}");
+        assert!(came.len() * 4 >= meant.len() * 3, "{came:?} of {meant:?}");
     }
 }

@@ -2,7 +2,7 @@
 
 29 December 2026. A playtest of [PR 48](https://github.com/pres1017/zombieSimulator/pull/48) found shared stories that put people where they never were, and a camera that missed what mattered. **Every arrival is now told of those who came, at its own time. The camera goes to who is bitten before it is too late, tells a wound before the death, and leaves when nothing more comes. The eye button opens "Unfolding now".**
 
-The assignment itself changed nothing in the simulation. Its review then found one fault in the engine, in how parents look for a child ([below](#the-review-three-faults)), so the engine is now at **version 16**. A run has the same outcome watched or not.
+The assignment itself changed nothing in the simulation. Its reviews then found two faults in the engine, both in how parents look for a child ([below](#the-review-three-faults)), so the engine is now at **version 17**. A run has the same outcome watched or not.
 
 ## The reported cases
 
@@ -133,6 +133,30 @@ The list and the captions now read the errand and the wound from the record: "is
 
 - Two test scenarios of the engine hung on what one or two people happened to do. One now gives latecomers two more days to go home, the other plays another seed. A third allows for something it did not know of: the frightened stand still, but one about to be grabbed can still slip 40 m out of reach (`encounter::break_away`). Engine 15 does that too.
 - People who catch up with a leader in the street can make a party 13, one more than the limit. Seen twice in 12 outbreaks with engine 16, not in 12 with engine 15. The rule for setting out holds; the one for catching up does not count.
+
+## The second review: two faults
+
+Astra reviewed `ce3c4da` on 29 December. The three corrections above hold. Two related faults were left.
+
+### A parent looked for a 15-year-old at home (engine 17)
+
+**The cause:** the engine calls a child missing, and a lead a lead, up to the age of 15. Where to go was asked only for children under 14. A parent at home whose only missing child was 14 or 15 decided to go for them, could even leave their group for it, and stayed where they were.
+
+**Now** all of it follows one rule, under 16 (`apart.rs::is_missed`, `decide.rs::family_meeting_point`). A test has eight families for each age, one child at school and everybody else at home, phones down, one tick saved and resumed: with a child of 12 a parent set out in 7 and came to the school in 7, with 14 in 8 and 8, with 15 in 6 and 5. Before, the first parent of a 14-year-old stayed at home.
+
+**What it changes:** the same 48 severe outbreaks with engine 16 and 17. Little Tallis 2,423 → 2,469 dead on average (95% of the difference −275 to +386), East Navarro 1,177 → 1,132 (−201 to +110). Within chance, nothing tuned.
+
+### Who waits for supplies was invented
+
+**The cause:** everybody of the household who was somewhere else was said to wait for whoever is out for food or water, wherever they were. **Now** those wait of whom the record says that the errand is for them, as far as they are, at the time one looks, in the building where it began. If nobody is, nothing is said. The same was true of "is out to find …": it named everybody of the household who was elsewhere, and names only relatives now, whom the engine looks for.
+
+At 335 moments of five outbreaks, 107 of 478 such lines about supplies and 14 of 311 about a search named others than now. Often too few were named: people who shelter together send somebody out for all of them.
+
+### Found by the tests on the way
+
+- **A bite was told before the rescue that had come first.** Somebody is scratched, is got loose, and is then bitten, all in five minutes: that is one line, "is bitten", but it stood where the scratch had been. It now stands where the bite was. In 3 of 40 severe outbreaks the page of a family had such a moment, now in none.
+- **A scratch and a bite of one attack** were two events in the story of the undead one, and are one bite now, as they are in the story of whoever was bitten.
+- **With another outbreak for every seed** some tests did not find what they look for. One plays another seed. Of those who freeze, whoever is led out of the building in the same five minutes is not expected to stand still. A shot counts as fired in time from 1.4 m on, no longer 1.7 m: of 99 shots in the open 3 were nearer. A single grown-up may run with more than eleven small children who have nobody else, as the rule for parting has it (one ran with fifteen).
 
 ## Checked
 
