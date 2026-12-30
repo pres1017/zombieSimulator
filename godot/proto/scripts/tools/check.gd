@@ -1488,21 +1488,50 @@ func _skies() -> void:
 
 
 ## Crickets fall silent and music begins only for what is to be seen: not for what is beside the picture or behind a
-## panel, though that can be heard.
+## panel, though that can be heard. Upright and lying, with each panel that can be open.
 func _in_sight() -> void:
+	var m := main as TownMain
 	var rig := main.rig as TownRig
-	main.hud.back()
-	main.hud.card.close_card()
-	rig.go(main.world.towns[0].at, 21.0, true)
+	var hud := main.hud as EraHud
+	var before := [get_window().size, get_window().content_scale_factor]
+	get_window().content_scale_factor = 2.625
+	for size: Vector2i in [Vector2i(1080, 2400), Vector2i(2400, 1080)]:
+		get_window().size = size
+		var how := "upright" if size.y > size.x else "lying"
+		await frames(3)
+		hud.back()
+		hud.card.close_card()
+		rig.go(main.world.towns[0].at, 21.0, true)
+		await frames(3)
+		var half: Vector2 = hud.size / 2
+		var at := func(on: Vector2) -> bool: return m.ears.in_sight(rig.position + rig.ground(on - half))
+		var clear := half - rig.lean
+		hold("in sight is what the picture shows, " + how, at.call(clear) and not at.call(Vector2(-40.0, clear.y)) and not at.call(Vector2(half.x * 2 + 40.0, clear.y)) and not at.call(Vector2(clear.x, -60.0)), [at.call(clear), half, rig.lean])
+		for what: String in ["keys", "log", "find", "file", "unfolding"]:
+			match what:
+				"log":
+					hud.view("log")
+				"find":
+					hud.show_panel(hud.find)
+				"file":
+					main.show_one(0, 0)
+					hud.view("people")
+					await _filled()
+				"unfolding":
+					hud.show_unfolding()
+			await frames(5)
+			var p: Control = {"keys": hud._keys_back, "log": hud.news, "find": hud.find, "file": hud.card, "unfolding": hud.unfolding}[what]
+			var r := p.get_global_rect().intersection(Rect2(Vector2.ZERO, hud.size))
+			var over := 0
+			for x: float in [0.2, 0.5, 0.8]:
+				for y: float in [0.2, 0.5, 0.8]:
+					over += int(at.call(r.position + r.size * Vector2(x, y)))
+			hold("nothing is in sight behind the %s, %s" % [what, how], p.is_visible_in_tree() and r.get_area() > 1000.0 and over == 0, [p.is_visible_in_tree(), r, over])
+			hud.back()
+			hud.card.close_card()
+	get_window().size = before[0]
+	get_window().content_scale_factor = before[1]
 	await frames(3)
-	var half: Vector2 = main.hud.size / 2
-	var ears := (main as TownMain).ears
-	var at := func(on: Vector2) -> bool: return ears.in_sight(rig.position + rig.ground(on))
-	var clear := rig.lean * -1.0
-	hold("in sight is what the picture shows", at.call(clear) and not at.call(Vector2(half.x + 40.0, clear.y)) and not at.call(Vector2(-half.x - 40.0, clear.y)) and not at.call(Vector2(clear.x, -half.y - 60.0)),
-		[at.call(clear), half, rig.lean])
-	if main.hud.covered().y > 10.0:
-		hold("and nothing behind a panel", not at.call(Vector2(0, half.y - 8.0)), main.hud.covered())
 
 
 ## What somebody has been told since is no secret of whoever watches; what they do not know is.

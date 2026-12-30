@@ -116,13 +116,20 @@ func _far(at: Vector2) -> float:
 	return Vector2(at.distance_to(main.rig.position), up).length()
 
 
-## Whether a place is in what is left free of the picture. (What is just beside it can be heard, as from behind one's
-## back; but the crickets do not fall silent and no music begins for what is not to be seen.)
+## Whether a place is in the picture and no panel lies over it. (What is just beside it or behind a panel can be heard,
+## as from behind one's back; but the crickets do not fall silent and no music begins for what is not to be seen.)
 func in_sight(at: Vector2) -> bool:
-	var all: Vector2 = main.hud.size
-	var under: Vector2 = main.hud.covered() * 2.0
-	var free := Rect2(Vector2(maxf(-under.x, 0.0), 0), all - under.abs())
-	return free.has_point((main.rig as TownRig).on_screen(at, 0.9) + all / 2)
+	return is_free((main.rig as TownRig).on_screen(at, 0.9) + main.hud.size / 2)
+
+
+## Whether the town is to be seen at a place on the screen.
+func is_free(on: Vector2) -> bool:
+	if not Rect2(Vector2.ZERO, main.hud.size).has_point(on):
+		return false
+	for c: Node in main.hud.get_children():
+		if (c is Panel or c is PanelContainer) and c.is_visible_in_tree() and (c as Control).get_global_rect().has_point(on):
+			return false
+	return true
 
 
 func _at(name_: String, at: Vector2, much: float, carries: float, pitch := 1.0) -> void:
@@ -180,11 +187,11 @@ func _listen(t: Town) -> void:
 		var id := int(all[k + 4])
 		match what:
 			10:
-				_undead += 1
 				if in_sight(at):
+					_undead += 1
 					beside = minf(beside, at.distance_to(main.rig.position))
 			11:
-				_living += 1
+				_living += int(in_sight(at))
 			12:
 				car = maxf(car, 1.0 / (1.0 + pow(_far(at) / 16.0, 1.6)))
 		if not near or not slow:
@@ -227,7 +234,7 @@ func _listen(t: Town) -> void:
 	var close := clampf(inverse_lerp(0.3, 9.0, ppm), 0.0, 1.0)
 	var within := 0.35 if t.opened >= 0 else 1.0
 	var lit := t.counts.size() > 4 and int(t.counts[4]) > 0
-	var left := _living == 0 and _undead == 0 and t.counts.size() > 0 and int(t.counts[0]) == 0 and t.marked.size() > 0 and int(t.marked[0]) > 6
+	var left := is_free(main.hud.size / 2 - main.rig.lean) and _living == 0 and _undead == 0 and t.counts.size() > 0 and int(t.counts[0]) == 0 and t.marked.size() > 0 and int(t.marked[0]) > 6
 	_hush = move_toward(_hush, 1.0 if beside < 42.0 and near else 0.0, 0.05)
 	_want.wind = (0.10 + 0.10 * night + (0.16 if left else 0.0)) * lerpf(1.0, 0.6, 1.0 - within) + (1.0 - close) * 0.16
 	_want.crickets = 0.17 * smoothstep(0.5, 0.95, night) * close * within * (1.0 - _hush)

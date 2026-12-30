@@ -28,11 +28,11 @@
 | What she found | What it was, and what is done |
 |---|---|
 | In film 90 the street disappears behind gray shapes | **It was in the app too**, on a phone held upright and zoomed out a little from the street: the farther the camera, the more surely it stood outside the ring of sky, whose wall or lid then lay before the town. The ring now goes with the distance of the eye, and from above the clouds there is none. Looked at from 1 to 30 pixels to the meter, upright and lying, level and tilted; checked at 45 places in `check.gd`. The pictures of this page were taken closer by and did not show it. |
-| Crickets and music gave away what is not in the picture | They now go by the undead who are in the free part of the picture. Steps and moans from just beside it can still be heard, as from behind one's back. The undead inside an open building had been silent; they are heard now. |
+| Crickets and music gave away what is not in the picture | They now go by who is in the picture with no panel over them, upright and lying, whichever panel is open (her second review found that a full page did not count). Steps and moans from just beside it can still be heard, as from behind one's back. The undead inside an open building had been silent; they are heard now. |
 | News somebody has been told stood under "what only you know" | It is in their history only. What they do not know yet stays there. |
 | Settings, the other look: one is over the county again | One is where one was: the place, the closeness, the turn and tilt, and whoever was followed. |
 | The digest of a watched run did not have the new look on | It has, with buildings opened, bodies drawn and all of it listened to; the run is the same. |
-| No film of somebody without a family | Film 96: Jane, on her own, leaves a church, crosses the town and looks for shelter in two houses. The manifests of the films say which line stood under the picture, and when. |
+| No film of somebody without a family | Film 96: Jane, on her own, leaves a church, crosses the town, looks for shelter in two houses and drives to a school. The manifests of the films say which line stood under the picture, and when. |
 
 **Still open from it: the Pixel 7a**, frame times and memory in a crowd, which only Preston's phone can give.
 
@@ -80,7 +80,7 @@ Rendered offline at true timing, with the app's own sound (`godot/proto/tools/fi
 
 ## Open
 
-- **A line under the picture can come a step late.** Since Phase 4 nothing is told before the step of five minutes in which it happened has been seen to its end. On foot that is hardly noticed. Whoever takes a car is there within that step: Jane, a minute after film 96 ends, is already in the school when it says that she leaves for it, and "is at a house" is said of her on the road. To be told of a departure when it is seen, the camera has to be allowed the events of the step that is being shown. That is a change to Watch, and proposed for after Preston's verdict.
+- **A line under the picture can come a step late.** Since Phase 4 nothing is told before the step of five minutes in which it happened has been seen to its end. On foot that is hardly noticed. Whoever takes a car is there within that step: In film 96 Jane is already in the school when it says that she leaves for it (64 s), and "is at a house" is said of her on the road (50 s). To be told of a departure when it is seen, the camera has to be allowed the events of the step that is being shown. That is a change to Watch, and proposed for after Preston's verdict.
 - Some shops face their neighbor's wall instead of the street (`land.rs`); it shows more at the new camera. 5B or [issue 45](https://github.com/pres1017/zombieSimulator/issues/45).
 - There is no reduced-gore setting yet, neither before nor now. All blood is drawn in three places (marks on the ground, stains on people, portraits), so one switch can leave it out. 5C.
 - Only the parts that this neighborhood shows were painted: farms, churches, schools and the hospital use the same new surfaces but got no attention of their own. 5B.
