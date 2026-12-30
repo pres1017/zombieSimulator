@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 30 December 2026 · Current focus · Phase 5, Audiovisual identity and atmosphere: [5A, a vertical slice for Preston to judge](phase-5a.md) · Closed · [Phase 4](phase-4-retrospective.md), with its [repairs](phase-4-repairs.md) and [last assignment](phase-4-final.md) merged on 30 December ([PR 48](https://github.com/pres1017/zombieSimulator/pull/48)), and [Phase 3](phase-3-retrospective.md).
+Updated 30 December 2026 · Current focus · Phase 5, Audiovisual identity and atmosphere: [5A, verifying the neighborhood slice](phase-5a.md) · Closed · [Phase 4](phase-4-retrospective.md), with its [repairs](phase-4-repairs.md) and [last assignment](phase-4-final.md) merged on 30 December ([PR 48](https://github.com/pres1017/zombieSimulator/pull/48)), and [Phase 3](phase-3-retrospective.md).
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
@@ -117,7 +117,18 @@ Bring short timestamped clips with revision and speed, matching event traces and
 | **5E · Sound and music** | Spatial sound tied to events, silence, an adaptive score that never tells what is coming | A change is felt before it is read, and everything heard also has something to see |
 | **5F · Integration** | Performance, accessibility, reduced gore, consistency | Phase 7 inherits measurements from the Pixel 7a |
 
-Standing rules for all six:
+#### What to check in each milestone
+
+A viewer should be able to follow a person through danger, death and reanimation and explain what happened without opening the log. Film numbers below refer to the Phase 5A survival horror footage from [PR #51](https://github.com/pres1017/zombieSimulator/pull/51). Use the same scenes or equivalent saved runs to verify changes.
+
+- **5A · Verify the slice.** Preston likes the direction. Keep medium pixels as the starting point, sodium-lit nights and the dark green portrait console. Check sound behind opaque panels in both orientations and compare Jane’s drive in film 96 with the timing of her captions. Keep any change to Watch timing for Preston’s decision. Compare the same Pixel 7a crowd scene in both looks before closing the [remaining review items](https://github.com/pres1017/zombieSimulator/pull/51#issuecomment-8211755028).
+- **5B · Show how places change.** Give schools, hospitals, churches and farms distinct interiors. In film 91 at 00:37–00:49, compare the crowded school corridor and empty classrooms with actual room assignments. Fix visual overlap within occupied spaces. Ask Preston before changing shelter behavior. Show interrupted routines through abandoned belongings, vehicles and local lighting where supported by events. Compare the same block through flight, abandonment and recovery.
+- **5C · Make action readable.** Use films 92, 98 and 99 to check distance, pauses during indoor fights, facing, overlap and who takes each hit. Preserve simulation timing and outcomes. Distinguish variants by silhouette and gait. Follow Lorena through the transition from body to brute in film 97 around 00:58, including with reduced gore.
+- **5D · Keep Watch consistent with the story.** Compare the selected person, portrait, action, clock and log against the event trace. In film 99 at 00:24–00:33, investigate why Kerry’s displayed death time precedes the visible attack. In film 97, retain Lorena’s death record while identifying the reanimated figure. Give the followed person’s death or turning priority over unrelated news. Preserve urgent warnings and keep county news in Log.
+- **5E · Let sound follow events.** Test directional shots, impacts and distinct undead voices in Watch and replay. Check what remains audible behind covered panels. Give silence room and use original music that responds to known local conditions without revealing unseen threats.
+- **5F · Verify the whole experience.** Replay the school arrival, solo shelter search, group fight and turning on the Pixel 7a. Compare matched scenes and settings across looks. Record frame spikes, peak memory and thermal behavior. Check accessibility, save/resume and identical simulation outcomes with different cameras or sound disabled.
+
+#### Standing rules for all six
 
 - **Atmosphere is local and comes from the state of the place** (normality, unease, panic, collapse, desolation, recovery). There is no global stage. Recovered places keep their evidence.
 - **Looking changes nothing.** Outcomes stay independent of picture, sound and camera; saves stay compatible; no substantial new mechanics without asking Preston.
@@ -141,6 +152,10 @@ Compare one shared seed under two response policies with identical infection set
 Profile longer simulations and larger counties. Adapt rendering detail to device capacity while preserving simulation outcomes. Test memory, battery, thermals, interruptions and large saves. Keep reliable foreground pause and resume as the baseline. Evaluate background play and catch-up separately. Assess desktop controls, larger workloads and Steam feasibility using the same Rust engine.
 
 Investigate Godot cleanup warnings across repeated sessions. Address leaks or instability affecting normal play before release. Track capture-only warnings separately.
+
+#### Before external alpha testing
+
+Run an unplugged endurance test, check memory across repeated sessions and measure report opening time. Triage deferred [family behavior](https://github.com/pres1017/zombieSimulator/issues/49) and [polish](https://github.com/pres1017/zombieSimulator/issues/45). Include strangers, coworkers, responders, groups and lone survivors in narrative testing.
 
 ### Phase 8 · Alpha and release
 
@@ -205,4 +220,4 @@ The Little Tallis audit at [da41a4e](https://github.com/pres1017/zombieSimulator
 | 26 Dec 2026 · 3G, parts 1 and 2 (awaiting review) | Film 41 carried on from the same save: 12 to 21 undead stood idle beside the shooting, now none does. Severe has about the same dead by day 7 and somewhat fewer later, but an outbreak can now go out by itself. A grab now holds: first the hands, then the teeth, and others can pull the undead off. [Rules, before and after, limits](phase-3g.md). | How an outbreak starts. Severities again once the fights are settled. |
 | 26 Dec 2026 · 3G, all parts, after Astra's first review | Nobody is followed or fought through a house. **Preston chose** several cases at the start of an outbreak, and a somewhat slower Severe in Little Tallis: a strain slow enough for the old pace dies out in most runs. [Figures](phase-3g.md#the-severities-with-all-of-it). | The retrospective. "Measure drawing" on the Pixel 7a. |
 | 27 Dec 2026 · 4B, eight people nobody picked | Five of eight households are whole or safe on day 6, two are dead to the last, one is torn apart. Going to work read like a parting on ordinary days; no longer. Pixel 7a, all of Navarro (0.3.192): 60 fps, at most 959 MiB. [What is new](phase-4b.md). | "Measure drawing" with the camera and long histories. The camera slows for new danger and then goes faster, with three other ways in the settings (Preston, 27 December). Going through the past stays as built: today's town with the faces of then (his choice, 27 December). |
-| 30 Dec 2026 · 5A, the vertical slice (awaiting Preston) | Look, people, portraits, the four views and first sounds on one neighborhood, with the look of Phase 4 one setting away. Desktop only: as many draw calls as before, 44% fewer pixels, 33 MiB more. [Before and after, compromises, costs](phase-5a.md). | His verdict on the direction, pixel size and darkness; "Measure drawing" on the Pixel 7a; which sounds he supplies. |
+| 30 Dec 2026 · 5A, the vertical slice (verification in progress) | Preston likes the direction. The Pixel 7a run on app 0.3.309 covered Look D in severe East Navarro, seed 367150, with closest detail held back. Worst sampled p95 was 18.95 ms and peak memory was 962 MiB. [Before and after, compromises, costs](phase-5a.md). | Matched crowd comparison in both looks, panel audio checks and Jane’s caption timing. Confirm pixel size, darkness and sound sources with Preston. |
