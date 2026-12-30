@@ -141,7 +141,7 @@ func _measure() -> String:
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	var seat: Dictionary = main.world.towns.filter(func(t: Dictionary) -> bool: return t.rank == 2)[0]
 	var out := {"device": main.device.report(main.sim, main.status), "stages": []}
-	for playing: bool in [false, true]:
+	for playing: bool in ([true] if brief else [false, true]):
 		if playing:
 			main.sim.play(0.0)
 			main.playing = true
