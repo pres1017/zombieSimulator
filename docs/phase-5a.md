@@ -12,12 +12,16 @@
 |---|---|
 | **The world** | A real lens instead of a drawing board: near things are larger, far ones go into haze. Sodium lamps, cold light from the pharmacy and the grocery, the red of the fire station. Stained walls, patched roofs, cracked roads. Wet ground after the engine's storms and a little dew at night. |
 | **People** | Low-poly people of true proportions (MakeHuman, CC0) in place of the small figures: eight bodies, their own clothes and skin, about 1,050 triangles each. The undead have the same bodies: gray, torn, bloody, and each special kind its own color. |
-| **Portraits** | 48 heads of the same people, painted anew for each resident by sex, age, skin, hair and shirt, and for how they are: well, hurt, ill, dead, undead, and the four special kinds. [All of them](phase-5a/portraits.png). |
+| **Portraits** | 48 heads of the same people, each modeled alive, undead, and undead with the mouth wide open, painted anew for each resident by sex, age, skin, hair and shirt, and for how they are: well, hurt, ill, dead, undead, and the four special kinds. [All of them](phase-5a/portraits.png). |
 | **WATCH, PEOPLE, MAP, LOG** | An aging county emergency system: green panels in worn metal, ivory pixel letters, keys that go down. Everything the app could do is still there. [Views](phase-5a/views.jpg). |
 | **The file of a person** | Who they are, how their body is, what they do now, their people, what happened, **what they know**, and in blue **what only you know**. |
 | **The map** | From county distance the land is the sheet on the wall of a county office. |
 | **Upright and lying** | Upright, everything is at the lower edge, under a thumb; the world has at least three quarters of Watch. Lying, the keys go to the left edge. Turning the phone keeps the selection, the camera and the run. A key hides everything but the subtitles. [Lying](phase-5a/landscape.jpg). |
 | **Sound** | Wind, crickets, birds at dawn, the hum of power, tubes in stores, dripping; steps, blows, shots, breaking doors, wrecks, cars, the undead. Every event sound comes from an event of the run, where it happened: quieter with distance and height, muffled farther off, from its side. Crickets stop when one of the undead is within 42 m. Two short pieces of music, at least 3.5 minutes apart, and only for what is already in the picture. |
+
+## After Preston's first look (29 December, evening)
+
+"Looks good!", with three wishes for the portraits of the undead, all in: their eyes are dull and off-white, without a pupil; their mouths are open because the jaw hangs, with teeth and tongue behind it, where a dark oval was painted before; and no two hold their heads alike: over to a shoulder, sunk, thrown back, looking another way.
 
 ## Treatments that were tried
 

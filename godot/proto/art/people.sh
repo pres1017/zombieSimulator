@@ -8,4 +8,7 @@ blender -b --python-exit-code 1 -P "$here/people_blender.py" -- "$work" man_a ma
 python3 -I "$here/people_pack.py" "$work"
 xvfb-run -a godot --path "$here/../.." --rendering-driver opengl3 --script res://proto/scripts/tools/people.gd -- "$work/people.json"
 rm -r "$work"
-# (the portraits, docs/phase-5a.md: people.py DATA DIR faces, faces_blender.py on DIR, faces_pack.py DIR ../faces.png)
+# The portraits by hand, some five minutes (docs/phase-5a.md): three folders living, undead and howls;
+#   people.py DATA living faces; people.py DATA undead undead; people.py DATA howls howls
+#   blender -b -P faces_blender.py -- FOLDER face_00 ... face_47     for each, in several processes
+#   faces_pack.py living undead howls ../faces.png

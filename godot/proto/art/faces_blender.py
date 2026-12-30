@@ -5,14 +5,19 @@
 Leaves NAME.light.png (every part in gray about its own middle color, lit) and NAME.parts.png (red skin, green hair,
 blue what is worn, white the eyes).
 """
+import json
 import sys
 import bpy
 import numpy as np
-from mathutils import Vector
+from bpy_extras.object_utils import world_to_camera_view
+from mathutils import Matrix, Quaternion, Vector
 
 DIR, *ONLY = sys.argv[sys.argv.index("--") + 1:]
+# (undead and howls lie in folders of that name: their heads loll, each another way)
+DEAD = DIR.rstrip("/").endswith(("undead", "howls"))
+HOWLS = DIR.rstrip("/").endswith("howls")
 SIZE = 224
-PARTS = [(1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 1, 1), (1, 1, 1, 1)]
+PARTS = [(1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 1, 1), (1, 1, 1, 1), (1, 1, 0, 1), (1, 0, 1, 1)]
 
 
 def middle(img):
@@ -36,14 +41,31 @@ def one(name):
     sc.view_settings.view_transform = "Standard"
     z = np.load(f"{DIR}/{name}.npz")
     ways = []
+    neck, crown, skull = z["joint_neck"], z["joint_crown"], z["joint_skull"]
+    turn_ = Matrix()
+    if DEAD:
+        r = np.random.default_rng(int(name[-2:]) * 7 + HOWLS)
+        side = 1 if int(name[-2:]) % 2 else -1
+        # over to a shoulder, down on the chest or thrown back, and looking another way
+        roll = side * r.uniform(12, 38)
+        nod = r.uniform(-30, -8) if HOWLS else r.choice([r.uniform(-20, -6), r.uniform(4, 24)])
+        look = r.uniform(-38, 52) if not HOWLS else r.uniform(-30, 40)
+        turn_ = Matrix.Rotation(np.radians(roll), 4, "Y") @ Matrix.Rotation(np.radians(look), 4, "Z") @ Matrix.Rotation(np.radians(nod), 4, "X")
+    pivot = Vector((neck[0], -neck[2], neck[1]))
+
+    def posed(p, w=1.0):
+        p = Vector((p[0], -p[2], p[1]))
+        return p if w < .01 else pivot + Quaternion().slerp(turn_.to_quaternion(), min(w, 1.0)) @ (p - pivot)
     for k in range(int(z["parts"])):
         kind, part = str(z[f"{k}_kind"]), int(z[f"{k}_part"])
+        part = dict(teeth=5, tongue=6).get(kind, part)
         if kind == "shoes":
             continue
         v, f, uv = z[f"{k}_v"], z[f"{k}_f"], z[f"{k}_uv"]
         tri = [list(q) if q[3] != q[0] and q[3] != q[2] else list(q[:3]) for q in f.tolist()]
         me = bpy.data.meshes.new(kind)
-        me.from_pydata([(p[0], -p[2], p[1]) for p in v], [], tri)
+        hold = z[f"{k}_w"][:, 2] if kind not in ("eyes", "teeth", "tongue", "brow", "hair") else np.ones(len(v))
+        me.from_pydata([posed(p, w) for p, w in zip(v, hold)], [], tri)
         lay = me.uv_layers.new(name="UVMap")
         lay.data.foreach_set("uv", np.concatenate([u[:len(t)] for u, t in zip(uv, tri)]).astype(np.float32).ravel())
         me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
@@ -65,7 +87,7 @@ def one(name):
         g = n.nodes.new("ShaderNodeGamma")
         g.inputs[1].default_value = 2.2
         bs = n.nodes.new("ShaderNodeBsdfPrincipled")
-        bs.inputs["Roughness"].default_value = dict(skin=.52, hair=.62, brow=.7, eyes=.12).get(kind, .85)
+        bs.inputs["Roughness"].default_value = dict(skin=.52, hair=.62, brow=.7, eyes=.9 if DEAD else .12, teeth=.4, tongue=.4).get(kind, .85)
         flat = n.nodes.new("ShaderNodeEmission")
         flat.inputs[0].default_value = PARTS[part]
         clear = n.nodes.new("ShaderNodeBsdfTransparent")
@@ -80,8 +102,9 @@ def one(name):
         n.links.new(mix.outputs[0], out.inputs[0])
         me.materials.append(m)
         ways.append((n, bs, flat, mix))
-    neck, crown, skull = z["joint_neck"], z["joint_crown"], z["joint_skull"]
     face = Vector((0, -skull[2] - .02, (skull[1] + crown[1]) / 2 - .035))
+    # (the camera goes some of the way after the head: it hangs, and is all in the picture)
+    face += (posed((face.x, face.z, -face.y)) - face) * .72
     high = crown[1] - neck[1]
     for at, power, size, c in (((1.3, -1.2, .9), 40, .45, (1, .96, .90)), ((-1.5, -.6, .1), 4, 1.2, (.75, .85, 1)), ((-.6, 1.3, .9), 14, .5, (.8, .9, 1))):
         l = bpy.data.lights.new("l", "AREA")
@@ -96,7 +119,7 @@ def one(name):
     sc.world = w
     cam = bpy.data.cameras.new("c")
     cam.type = "ORTHO"
-    cam.ortho_scale = high * 1.36
+    cam.ortho_scale = high * (1.5 if DEAD else 1.36)
     o = bpy.data.objects.new("c", cam)
     o.location = face + Vector((.62, -1.5, .06))
     o.rotation_euler = (face + Vector((0, 0, -.022)) - o.location).to_track_quat("-Z", "Y").to_euler()
@@ -111,6 +134,9 @@ def one(name):
     sc.world.node_tree.nodes["Background"].inputs[0].default_value = (0, 0, 0, 1)
     sc.render.filepath = f"{DIR}/{name}.parts.png"
     bpy.ops.render.render(write_still=True)
+    if DEAD: # where the eyes, the mouth and the chin are in the picture
+        spots = [world_to_camera_view(sc, o, posed(z[f"joint_{j}"])) for j in ("leye", "reye", "mouth", "chin")]
+        json.dump([(p.x, 1 - p.y) for p in spots], open(f"{DIR}/{name}.spots.json", "w"))
     print("FACE", name)
 
 

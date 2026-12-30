@@ -155,8 +155,42 @@ def plain(path, out, logo=False, even=True):
     return out
 
 
-def figure(name, sex, age, race, muscle, weight, tall, skin, clothes, shoes, hair, logo=False, brow="eyebrow006", eye="brown", top_all=False):
+def hangs(bone):
+    """How much of each vertex goes along with a bone of theirs and with all that hangs on it."""
+    under = {bone}
+    while True:
+        more = {b for b, d in rig["bones"].items() if d.get("parent") in under} - under
+        if not more:
+            break
+        under |= more
+    w = np.zeros(len(base["coord"]))
+    all_ = np.full(len(base["coord"]), 1e-9)
+    for n, pairs in weights.items():
+        for i, k in pairs:
+            all_[int(i)] += k
+            w[int(i)] += k * (n in under)
+    return w / all_
+
+
+def slack(v, open_, lids, r):
+    """The face of somebody who holds nothing in it any more: the jaw hangs, and to one side, the lids are half down."""
+    w = hangs("jaw")[:, None]
+    at = v[rig["joints"][rig["bones"]["jaw"]["head"]]].mean(0)
+    a, b = np.radians(open_), np.radians(r.uniform(-5, 5))
+    p = v - at
+    p = np.stack([p[:, 0], p[:, 1] * np.cos(a) - p[:, 2] * np.sin(a), p[:, 1] * np.sin(a) + p[:, 2] * np.cos(a)], 1)
+    p = np.stack([p[:, 0] * np.cos(b) - p[:, 1] * np.sin(b), p[:, 0] * np.sin(b) + p[:, 1] * np.cos(b), p[:, 2]], 1)
+    v = v * (1 - w) + (p + at) * w
+    for n, k in (("eye-left-closure", lids[0]), ("eye-right-closure", lids[1]), ("mouth-depression", .5), ("eyebrows-left-inner-up", .5)):
+        n = f"targets/expression/units/caucasian/{n}"
+        v[targets[n + ".index"]] += targets[n + ".vector"] * 1e-4 * k
+    return v
+
+
+def figure(name, sex, age, race, muscle, weight, tall, skin, clothes, shoes, hair, logo=False, brow="eyebrow006", eye="brown", top_all=False, dead=None):
     v = body(sex, age, race, muscle, weight, tall)
+    if dead: # (how far the jaw hangs, how far each lid)
+        v = slack(v, dead[0], dead[1:3], np.random.default_rng(int(name[-2:])))
     joints = {}
     for b, d in rig["bones"].items():
         joints[b] = [v[rig["joints"][d[e]]].mean(0) for e in ("head", "tail")]
@@ -194,11 +228,17 @@ def figure(name, sex, age, race, muscle, weight, tall, skin, clothes, shoes, hai
         w.pop("gone")
         w["pic"] = f"{DATA}/eyes/materials/{eye}_eye.png" if kind == "eyes" else plain(w["pic"], f"{OUT}/{name}_{kind}.png")
         parts.append(dict(w, part=part, kind=kind))
+    if dead:
+        for path, kind in ((f"{DATA}/teeth/teeth_base/teeth_base.mhclo", "teeth"), (f"{DATA}/tongue/tongue01/tongue01.mhclo", "tongue")):
+            w = wear(path, v)
+            w.pop("gone")
+            w["pic"] = f"{DATA}/teeth/materials/teeth.png" if kind == "teeth" else f"{DATA}/tongue/tongue01/tongue01_diffuse.png"
+            parts.append(dict(w, part=FIXED, kind=kind))
     lo = min(p["v"][np.unique(p["f"])][:, 1].min() for p in parts if p["kind"] in ("shoes", "skin"))
     hi = v[np.unique(fv)][:, 1].max()
     k = tall / (hi - lo)
     J = lambda b, e=0: (joints[b][e] - [0, lo, 0]) * k
-    where = dict(hip=(J("upperleg01.L") + J("upperleg01.R")) / 2, waist=J("spine04"), neck=J("neck01"), skull=J("head"), crown=np.array([0, tall, J("head")[2]]))
+    where = dict(hip=(J("upperleg01.L") + J("upperleg01.R")) / 2, waist=J("spine04"), neck=J("neck01"), skull=J("head"), mouth=(J("oris05") + J("oris01")) / 2, leye=J("eye.L"), reye=J("eye.R"), chin=J("jaw", 1), crown=np.array([0, tall, J("head")[2]]))
     for s, t in (("l", ".L"), ("r", ".R")):
         where.update({s + "arm": J("upperarm01" + t), s + "elbow": J("lowerarm01" + t), s + "wrist": J("wrist" + t), s + "palm": J("finger3-1" + t),
                       s + "thigh": J("upperleg01" + t), s + "knee": J("lowerleg01" + t), s + "ankle": J("foot" + t), s + "toe": J("foot" + t, 1)})
@@ -255,5 +295,8 @@ def gallery():
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    for n, a in (gallery() if sys.argv[3:] == ["faces"] else FIGURES).items():
-        figure(n, *a)
+    which = sys.argv[3:4]
+    r = np.random.default_rng(11)
+    for n, a in (gallery() if which else FIGURES).items():
+        # (faces: the living; undead: the same people after it, howls: with the mouth as far open as it goes)
+        figure(n, *a, dead=None if which in ([], ["faces"]) else ((r.uniform(9, 19) if which == ["undead"] else r.uniform(27, 35)), *r.uniform(0, .55, 2)))

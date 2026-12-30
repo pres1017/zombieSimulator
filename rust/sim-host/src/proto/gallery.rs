@@ -9,11 +9,16 @@ pub const SIDE: usize = 96;
 const ROW: usize = 8;
 /// Two to each of three origins, of four ages, of two sexes.
 pub const HEADS: usize = 48;
+/// All of them three times: alive, undead, and undead with the mouth wide open. An undead head hangs to one side,
+/// down or back, and each looks another way.
+const ALL: usize = HEADS * 3;
 
 const SKIN: u8 = 255;
 const HAIR: u8 = 204;
 const WORN: u8 = 153;
+const TEETH: u8 = 128;
 const EYE: u8 = 102;
+const TONGUE: u8 = 77;
 
 #[derive(Default)]
 pub struct Gallery(Vec<u8>);
@@ -68,7 +73,7 @@ pub fn head_of(w: &Who) -> usize {
 impl Gallery {
     /// The picture's bytes, red green blue alpha; one of another size is no gallery.
     pub fn of(all: Vec<u8>) -> Gallery {
-        Gallery(if all.len() == HEADS * SIDE * SIDE * 4 { all } else { vec![] })
+        Gallery(if all.len() == ALL * SIDE * SIDE * 4 { all } else { vec![] })
     }
 
     pub fn is_there(&self) -> bool {
@@ -116,12 +121,25 @@ impl Gallery {
 
     /// The picture of somebody, `n` by `n`, row by row from the top.
     pub fn portrait(&self, w: Who, n: usize) -> Vec<[u8; 3]> {
-        let head = head_of(&w);
-        let eyes = self.eyes(head);
-        let (ex, ey) = ((eyes[0].0 + eyes[1].0) / 2.0, (eyes[0].1 + eyes[1].1) / 2.0);
-        let apart = (eyes[1].0 - eyes[0].0).max(0.12);
-        let mouth = (ex - apart * 0.12, ey + apart * 1.18);
         let up = !matches!(w.how, How::Well | How::Dead | How::Hurt | How::Ill);
+        let wide = matches!(w.how, How::Howler | How::Runner);
+        let head = head_of(&w) + if wide { HEADS * 2 } else { HEADS * usize::from(up) };
+        // (half of the undead the other way around)
+        let turned = up && dice(w.id, 963) < 0.5;
+        let across = |x: usize| if turned { SIDE - 1 - x } else { x };
+        let (eyes, mouth, apart);
+        if up {
+            let spot = |k: usize| {
+                let p = self.at(head, k, 0);
+                let u = f32::from(p[0]) / 255.0;
+                (if turned { 1.0 - u } else { u }, f32::from(p[1]) / 255.0)
+            };
+            (eyes, mouth, apart) = ([spot(0), spot(1)], spot(2), 0.15);
+        } else {
+            eyes = self.eyes(head);
+            apart = (eyes[1].0 - eyes[0].0).max(0.12);
+            mouth = ((eyes[0].0 + eyes[1].0) / 2.0 - apart * 0.12, (eyes[0].1 + eyes[1].1) / 2.0 + apart * 1.18);
+        }
         let gray = |c: V| 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
         let is = |h: How| w.how == h;
         let back: V = match w.how {
@@ -156,7 +174,7 @@ impl Gallery {
                 let x = (cx * SIDE / n + j % k).min(SIDE - 1);
                 let y = (cy * SIDE / n + j / k).min(SIDE - 1);
                 let (u, v) = ((x as f32 + 0.5) / SIDE as f32, (y as f32 + 0.5) / SIDE as f32);
-                let p = self.at(head, x, y);
+                let p = self.at(head, across(x), y);
                 let l: V = [0, 1, 2].map(|q| f32::from(p[q]) / 255.0);
                 let lit = |c: V, by: f32| [0, 1, 2].map(|q| c[q] * l[q] * by);
                 let hole =
@@ -185,7 +203,7 @@ impl Gallery {
                             }
                             How::Dead => c = mix(c, [0.12, 0.12, 0.16], hole * 0.8),
                             _ => {
-                                c = mix(c, [0.05, 0.04, 0.04], hole * if is(How::Howler) { 1.7 } else { 1.25 });
+                                c = mix(c, [0.05, 0.04, 0.04], hole * if is(How::Howler) { 1.15 } else { 0.95 });
                                 c = mix(
                                     c,
                                     [0.24, 0.20, 0.13],
@@ -202,20 +220,8 @@ impl Gallery {
                                     c = mix(c, blood, drip * spots * 1.1);
                                     c = mix(c, blood, (blotch(u, v, 7.0, w.id ^ 79) - 0.70) * 4.0);
                                 }
-                                if matches!(w.how, How::Howler | How::Runner) {
-                                    // the mouth stands open
-                                    let gape = near(
-                                        ((u - mouth.0) / 0.8)
-                                            .hypot((v - mouth.1 - 0.035) / if is(How::Howler) { 1.7 } else { 1.0 }),
-                                        apart * 0.5,
-                                    );
-                                    c = mix(c, [0.03, 0.01, 0.01], gape * 5.0);
-                                    let row = ((v - mouth.1 + apart * 0.18).abs() < 0.013)
-                                        && (u - mouth.0).abs() < apart * 0.3;
-                                    if row {
-                                        c = [0.62, 0.58, 0.42];
-                                    }
-                                }
+                                // the lips have shrunk and gone dark, and what is behind them is black
+                                c = mix(c, [0.07, 0.03, 0.03], near(l[1], 0.20) * lips.min(0.4) * 5.0);
                             }
                         }
                         c
@@ -231,14 +237,19 @@ impl Gallery {
                         }
                         c
                     }
+                    TEETH => mix(lit([0.60, 0.54, 0.38], 1.5), blood, 0.25 + 0.5 * spots),
+                    TONGUE => lit([0.24, 0.13, 0.14], 1.2),
                     EYE => {
                         let e = eyes[usize::from((u - eyes[1].0).abs() < (u - eyes[0].0).abs())];
                         let d = ((u - e.0) / 0.9).hypot(v - e.1);
                         match w.how {
-                            How::Lurker => [0.62, 0.68, 0.50].map(|q| q * (0.5 + l[1])),
-                            How::Howler => [0.05, 0.03, 0.03],
-                            _ if up => mix([0.60, 0.62, 0.48], [0.34, 0.36, 0.30], near(d, 0.03) * 2.0)
-                                .map(|q| q * (0.35 + l[1])),
+                            // clouded over: off-white, dull, without a pupil, and only the lid throws a shadow on it. (Not
+                            // by the light on the model: that one has the eyes of the living)
+                            _ if up => {
+                                let c = mix([0.56, 0.55, 0.48], [0.49, 0.50, 0.45], near(d, 0.030) * 1.5);
+                                let lid = 1.0 - 0.35 * near((v - e.1 + 0.022).max(0.0), 0.020);
+                                c.map(|q| q * lid * if is(How::Lurker) { 0.72 } else { 1.0 })
+                            }
                             _ if is(How::Dead) => [0.42, 0.44, 0.44],
                             _ => {
                                 let white = if is(How::Ill) { [0.74, 0.55, 0.48] } else { [0.74, 0.72, 0.68] };
@@ -291,6 +302,6 @@ mod tests {
     #[test]
     fn a_picture_of_another_size_is_no_gallery() {
         assert!(!Gallery::of(vec![0; 12]).is_there());
-        assert!(Gallery::of(vec![51; HEADS * SIDE * SIDE * 4]).is_there());
+        assert!(Gallery::of(vec![51; ALL * SIDE * SIDE * 4]).is_there());
     }
 }
