@@ -32,7 +32,7 @@
 | News somebody has been told stood under "what only you know" | It is in their history only. What they do not know yet stays there. |
 | Settings, the other look: one is over the county again | One is where one was: the place, the closeness, the turn and tilt, and whoever was followed. |
 | The digest of a watched run did not have the new look on | It has, with buildings opened, bodies drawn and all of it listened to; the run is the same. |
-| No film of somebody without a family | Film 96: Jane, on her own, leaves a church and is driven from house to house. |
+| No film of somebody without a family | Film 96: Jane, on her own, leaves a church, crosses the town and looks for shelter in two houses. The manifests of the films say which line stood under the picture, and when. |
 
 **Still open from it: the Pixel 7a**, frame times and memory in a crowd, which only Preston's phone can give.
 
@@ -80,6 +80,7 @@ Rendered offline at true timing, with the app's own sound (`godot/proto/tools/fi
 
 ## Open
 
+- **A line under the picture can come a step late.** Since Phase 4 nothing is told before the step of five minutes in which it happened has been seen to its end. On foot that is hardly noticed. Whoever takes a car is there within that step: Jane, a minute after film 96 ends, is already in the school when it says that she leaves for it, and "is at a house" is said of her on the road. To be told of a departure when it is seen, the camera has to be allowed the events of the step that is being shown. That is a change to Watch, and proposed for after Preston's verdict.
 - Some shops face their neighbor's wall instead of the street (`land.rs`); it shows more at the new camera. 5B or [issue 45](https://github.com/pres1017/zombieSimulator/issues/45).
 - There is no reduced-gore setting yet, neither before nor now. All blood is drawn in three places (marks on the ground, stains on people, portraits), so one switch can leave it out. 5C.
 - Only the parts that this neighborhood shows were painted: farms, churches, schools and the hospital use the same new surfaces but got no attention of their own. 5B.
