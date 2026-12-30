@@ -10,10 +10,12 @@ const ROW: usize = 8;
 /// Two to each of three origins, of four ages, of two sexes.
 pub const HEADS: usize = 48;
 /// All of them three times: alive, undead, and undead with the mouth wide open. An undead head hangs to one side,
-/// down or back, and each looks another way.
-const ALL: usize = HEADS * 3;
+/// down or back, and each looks another way. Then the brutes, of whom nobody could say who they were.
+const BRUTES: usize = 16;
+const ALL: usize = HEADS * 3 + BRUTES;
 
 const SKIN: u8 = 255;
+const FLESH: u8 = 230;
 const HAIR: u8 = 204;
 const WORN: u8 = 153;
 const TEETH: u8 = 128;
@@ -123,7 +125,13 @@ impl Gallery {
     pub fn portrait(&self, w: Who, n: usize) -> Vec<[u8; 3]> {
         let up = !matches!(w.how, How::Well | How::Dead | How::Hurt | How::Ill);
         let wide = matches!(w.how, How::Howler | How::Runner);
-        let head = head_of(&w) + if wide { HEADS * 2 } else { HEADS * usize::from(up) };
+        let head = if w.how == How::Brute {
+            // (the first half of them were men)
+            let woman = w.body % 3 == 1 || w.body == 3;
+            HEADS * 3 + usize::from(woman) * BRUTES / 2 + (dice(w.id, 703) * (BRUTES / 2) as f32) as usize
+        } else {
+            head_of(&w) + if wide { HEADS * 2 } else { HEADS * usize::from(up) }
+        };
         // (half of the undead the other way around)
         let turned = up && dice(w.id, 963) < 0.5;
         let across = |x: usize| if turned { SIDE - 1 - x } else { x };
@@ -157,7 +165,7 @@ impl Gallery {
             How::Ill => mix(w.skin, [0.80, 0.82, 0.66], 0.45),
             How::Dead => mix(w.skin, [0.62, 0.66, 0.68], 0.6),
             How::Up => mix(w.skin, [0.60, 0.66, 0.50], 0.72),
-            How::Brute => mix(w.skin, [0.42, 0.34, 0.44], 0.82),
+            How::Brute => mix(w.skin, [0.50, 0.43, 0.42], 0.80),
             How::Howler => mix(w.skin, [0.92, 0.92, 0.86], 0.88),
             How::Lurker => mix(w.skin, [0.16, 0.19, 0.22], 0.90),
             How::Runner => mix(w.skin, [0.55, 0.30, 0.24], 0.80),
@@ -202,6 +210,13 @@ impl Gallery {
                                 c = mix(c, [0.45, 0.30, 0.20], (spots - 0.55) * 1.4);
                             }
                             How::Dead => c = mix(c, [0.12, 0.12, 0.16], hole * 0.8),
+                            How::Brute => {
+                                // bruised in patches, yellow where it is stretched, and wet with what comes out of it
+                                c = mix(c, [0.44 * l[0], 0.27 * l[1], 0.36 * l[2]], (spots - 0.44) * 3.0);
+                                c = mix(c, [0.50, 0.42, 0.24], (blotch(u, v, 6.0, w.id ^ 80) - 0.62) * 1.6);
+                                c = mix(c, blood, (blotch(u, v, 8.0, w.id ^ 79) - 0.70) * 2.4 + lips * spots * 0.8);
+                                c = mix(c, [0.05, 0.02, 0.02], near(l[1], 0.20) * 1.6);
+                            }
                             _ => {
                                 c = mix(c, [0.05, 0.04, 0.04], hole * if is(How::Howler) { 1.15 } else { 0.95 });
                                 c = mix(
@@ -226,9 +241,16 @@ impl Gallery {
                         }
                         c
                     }
+                    FLESH => mix(lit([0.36, 0.085, 0.075], 1.6), [0.11, 0.02, 0.025], (spots - 0.36) * 2.4),
                     HAIR => {
                         let of = if up { mix(w.hair, [0.16, 0.15, 0.12], 0.6) } else { w.hair };
-                        lit(mix(of, [0.10, 0.08, 0.07], 0.12), 1.75)
+                        let mut c = lit(mix(of, [0.10, 0.08, 0.07], 0.12), 1.75);
+                        if up {
+                            // (stuck together with dirt, and with blood where they lay)
+                            c = mix(c, [0.13 * l[0], 0.11 * l[1], 0.08 * l[2]], (spots - 0.40) * 2.4);
+                            c = mix(c, blood, (blotch(u, v, 8.0, w.id ^ 81) - 0.66) * 2.6);
+                        }
+                        c
                     }
                     WORN => {
                         let mut c = lit(w.top, 1.65);
@@ -245,6 +267,11 @@ impl Gallery {
                         match w.how {
                             // clouded over: off-white, dull, without a pupil, and only the lid throws a shadow on it. (Not
                             // by the light on the model: that one has the eyes of the living)
+                            // (a brute's is out of its socket, a ball in the light, red about the edges)
+                            How::Brute => {
+                                let c = lit(mix([0.50, 0.48, 0.40], [0.30, 0.31, 0.29], near(d, 0.024) * 2.0), 1.5);
+                                mix(c, blood, (blotch(u, v, 40.0, w.id ^ 82) - 0.50) * 2.2 + near(l[1], 0.36) * 1.5)
+                            }
                             _ if up => {
                                 let c = mix([0.56, 0.55, 0.48], [0.49, 0.50, 0.45], near(d, 0.030) * 1.5);
                                 let lid = 1.0 - 0.35 * near((v - e.1 + 0.022).max(0.0), 0.020);

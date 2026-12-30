@@ -23,6 +23,16 @@
 
 "Looks good!", with three wishes for the portraits of the undead, all in: their eyes are dull and off-white, without a pupil; their mouths are open because the jaw hangs, with teeth and tongue behind it, where a dark oval was painted before; and no two hold their heads alike: over to a shoulder, sunk, thrown back, looking another way.
 
+## After his second look (30 December, night)
+
+- **Brutes** were an undead face in purple and a body a third larger. Now nobody could say who they were: sixteen heads of their own (`art/wrecks.py`), swollen to one side, the scalp open to the bone, the cheek torn to the teeth, the jaw askew, one eye out of its socket, gone or grown over. In the street a hump, arms like trunks, no hair, split skin.
+- **Hair of the undead** was as they had combed it. It is torn out in patches, on end, and hangs in matted strands, with dirt and dried blood in it; in the street too.
+- **Fights** are hard to come upon. Films 92 and 97 to 99 are four of real runs; 97 is somebody's last minutes, the death, and what gets up.
+
+![Brutes, and the hair of the others](phase-5a/brutes.png)
+
+**Replaying somebody's last moments in the app** is possible: a run opened at a save without keeping what follows (`SimHost.open`, `trial`) plays the same scene again, and one goes back to the present. What is missing: the app keeps its last three saves only (18 hours of the run), a way there from a person's file, and the way back. Proposed for later in Phase 5, after the verdict.
+
 ## After Astra's first review
 
 | What she found | What it was, and what is done |
@@ -34,7 +44,7 @@
 | The digest of a watched run did not have the new look on | It has, with buildings opened, bodies drawn and all of it listened to; the run is the same. |
 | No film of somebody without a family | Film 96: Jane, on her own, leaves a church, crosses the town, looks for shelter in two houses and drives to a school. The manifests of the films say which line stood under the picture, and when. |
 
-**Still open from it: the Pixel 7a**, frame times and memory in a crowd, which only Preston's phone can give.
+**The Pixel 7a** has answered since, see What it costs.
 
 ## Treatments that were tried
 
@@ -72,7 +82,7 @@ At 1080 × 2400, drawn by a desktop's processor. Its times say nothing about a p
 | The app's own work a frame | 1.1 to 1.3 ms | 1.1 to 1.3 ms |
 | Memory; of it for pictures | 619; 129 MiB | 651; 135 MiB |
 
-**Not measured: the Pixel 7a.** The look there needs one run of "Measure drawing" from Preston. The risk is the haze and light worked out for every pixel; there are 44% fewer pixels to do it for.
+**On the Pixel 7a** ("Measure drawing", app 0.3.309, East Navarro, severe, 30 December): 60 frames a second on average in all 18 views and in the buildings, 95 of 100 frames within 18.1 ms everywhere, the slowest single one of the session 147 ms. Fights: 95 of 100 within 17.5 ms. Memory 857 MiB at tick 3,948 and 918 at tick 6,278, at most 962; thermal state 1 of 6. The report did not say which look was on; from now on it does (`phase`). It was not measured in the look of Phase 4 at the same place.
 
 ## Films
 

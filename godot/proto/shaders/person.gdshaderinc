@@ -16,6 +16,7 @@ varying flat vec3 tint;
 varying flat float part; // 0 skin, 1 hair, 2 above, 3 below, 4 as it is
 varying flat float made_out;
 varying flat float undead;
+varying flat float variant_;
 varying flat float seed;
 varying vec3 rest; // where on the body, 0 to 1 upwards
 varying vec3 at;

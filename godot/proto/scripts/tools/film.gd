@@ -146,6 +146,11 @@ const FILMS := {
 	"95-four-views": {county = "small", of = INDOORS, at = 300, look = "t0", ppm = 14.0, pace = 2, lasts = 44, follow = 0, who = 4098, portrait = true,
 			acts = [[6.0, "view story"], [13.0, "view watch"], [15.0, "view people"], [22.0, "view map"], [29.0, "view log"], [36.0, "view watch"], [38.0, "view quiet"]]},
 	"96-on-her-own": {county = "small", of = ["severe", 46], more = ["run.origin=closed_doors"], at = 779, look = "t0", ppm = 14.0, pace = 4, lasts = 74, watch = 8088, found = true, portrait = true},
+	# (fights in the look of Phase 5, and somebody's last moments and what he gets up as; sim-host/examples/fights.rs)
+	"97-last-moments": {county = "small", of = ["severe", 19], at = 264, look = "t0", ppm = 66.0, faces = 2, pace = 2, lasts = 90, paces = [[50.0, 5], [58.4, 2]], follow = 0, who = 1883, portrait = true, soon = true},
+	"98-five-against-one": {of = INDOORS, at = 220, look = "t0", ppm = 58.0, pace = 2, lasts = 50, follow = 0, who = 1132, portrait = true, soon = true},
+	"99-out-of-rounds": {of = INDOORS, at = 255, look = "t0", ppm = 60.0, pace = 2, lasts = 34, follow = 0, who = 1526, portrait = true, soon = true},
+	"92-three-in-a-room": {of = INDOORS, at = 53, look = "t0", ppm = 60.0, pace = 2, lasts = 50, follow = 0, who = 1400, portrait = true, soon = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -332,7 +337,7 @@ func _film(name_: String, f: Dictionary) -> void:
 		_play()
 	if f.has("among"):
 		_due = maxf(1.0 - 3.0 * _rate, 0.0)
-	elif f.get("looks", false) or f.has("light"):
+	elif f.get("looks", false) or f.has("light") or f.get("soon", false):
 		_due = maxf(1.0 - _rate, 0.0) # (they set out at once)
 	if f.has("watch"):
 		(main as TownMain).watch_from(int(Main.arg("watch", str(f.watch))), Main.arg("found", "1" if f.get("found", false) else "0") == "1") # (found: as one that it found itself)

@@ -3,9 +3,10 @@
     blender -b --python-exit-code 1 -P faces_blender.py -- DIR NAME...
 
 Leaves NAME.light.png (every part in gray about its own middle color, lit) and NAME.parts.png (red skin, green hair,
-blue what is worn, white the eyes).
+blue what is worn, white the eyes, yellow teeth and bone, pink the tongue, light blue raw flesh).
 """
 import json
+import os
 import sys
 import bpy
 import numpy as np
@@ -14,10 +15,14 @@ from mathutils import Matrix, Quaternion, Vector
 
 DIR, *ONLY = sys.argv[sys.argv.index("--") + 1:]
 # (undead and howls lie in folders of that name: their heads loll, each another way)
-DEAD = DIR.rstrip("/").endswith(("undead", "howls"))
+DEAD = DIR.rstrip("/").endswith(("undead", "howls", "brutes"))
+BRUTES = DIR.rstrip("/").endswith("brutes")
+if DEAD:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import wrecks
 HOWLS = DIR.rstrip("/").endswith("howls")
 SIZE = 224
-PARTS = [(1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 1, 1), (1, 1, 1, 1), (1, 1, 0, 1), (1, 0, 1, 1)]
+PARTS = [(1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 1, 1), (1, 1, 1, 1), (1, 1, 0, 1), (1, 0, 1, 1), (0, 1, 1, 1)]
 
 
 def middle(img):
@@ -47,24 +52,39 @@ def one(name):
         r = np.random.default_rng(int(name[-2:]) * 7 + HOWLS)
         side = 1 if int(name[-2:]) % 2 else -1
         # over to a shoulder, down on the chest or thrown back, and looking another way
-        roll = side * r.uniform(12, 38)
+        roll = side * r.uniform(12, 38) * (.6 if BRUTES else 1)
         nod = r.uniform(-30, -8) if HOWLS else r.choice([r.uniform(-20, -6), r.uniform(4, 24)])
         look = r.uniform(-38, 52) if not HOWLS else r.uniform(-30, 40)
+        if BRUTES: # (the worse side to the light and the camera)
+            look = (-1 if int(name[-2:]) % 2 else 1) * r.uniform(8, 30) + 22
         turn_ = Matrix.Rotation(np.radians(roll), 4, "Y") @ Matrix.Rotation(np.radians(look), 4, "Z") @ Matrix.Rotation(np.radians(nod), 4, "X")
     pivot = Vector((neck[0], -neck[2], neck[1]))
 
     def posed(p, w=1.0):
         p = Vector((p[0], -p[2], p[1]))
         return p if w < .01 else pivot + Quaternion().slerp(turn_.to_quaternion(), min(w, 1.0)) @ (p - pivot)
+    todo = []
     for k in range(int(z["parts"])):
         kind, part = str(z[f"{k}_kind"]), int(z[f"{k}_part"])
         part = dict(teeth=5, tongue=6).get(kind, part)
         if kind == "shoes":
             continue
         v, f, uv = z[f"{k}_v"], z[f"{k}_f"], z[f"{k}_uv"]
-        tri = [list(q) if q[3] != q[0] and q[3] != q[2] else list(q[:3]) for q in f.tolist()]
-        me = bpy.data.meshes.new(kind)
         hold = z[f"{k}_w"][:, 2] if kind not in ("eyes", "teeth", "tongue", "brow", "hair") else np.ones(len(v))
+        tri = [list(q) if q[3] != q[0] and q[3] != q[2] else list(q[:3]) for q in f.tolist()]
+        todo.append((kind, part, v, f, tri, uv, hold, str(z[f"{k}_pic"])))
+    if BRUTES:
+        todo = wrecks.all_of(int(name[-2:]), z, todo)
+    elif DEAD:
+        d = turn_.to_quaternion().inverted() @ Vector((0, 0, -1)) # (which way is down for a head that hangs so)
+        for i, (kind, part, v, f, tri, uv, hold, pic) in enumerate(todo):
+            if kind == "hair":
+                (w, t, u), (sv, st) = wrecks.tousled(int(name[-2:]) + 50 * HOWLS, z, v, f.tolist(), uv, np.array([d.x, d.z, -d.y]))
+                todo[i] = (kind, part, w, f, [list(q) if q[3] != q[0] and q[3] != q[2] else list(q[:3]) for q in t], u, np.ones(len(w)), pic)
+                todo.append(("strands", part, sv, None, st, np.zeros((len(st), 3, 2)) + .5, np.ones(len(sv)), todo[0][7]))
+                break
+    for kind, part, v, f, tri, uv, hold, pic in todo:
+        me = bpy.data.meshes.new(kind)
         me.from_pydata([posed(p, w) for p, w in zip(v, hold)], [], tri)
         lay = me.uv_layers.new(name="UVMap")
         lay.data.foreach_set("uv", np.concatenate([u[:len(t)] for u, t in zip(uv, tri)]).astype(np.float32).ravel())
@@ -76,7 +96,7 @@ def one(name):
         n = m.node_tree
         n.nodes.clear()
         tex = n.nodes.new("ShaderNodeTexImage")
-        tex.image = bpy.data.images.load(str(z[f"{k}_pic"]))
+        tex.image = bpy.data.images.load(pic)
         tex.image.alpha_mode = "CHANNEL_PACKED"
         mid = middle(tex.image) if kind != "eyes" else np.array([.5, .5, .5])
         # (half gray is the middle; the picture's own colors are in the screen's scale and stay in it)
@@ -87,7 +107,7 @@ def one(name):
         g = n.nodes.new("ShaderNodeGamma")
         g.inputs[1].default_value = 2.2
         bs = n.nodes.new("ShaderNodeBsdfPrincipled")
-        bs.inputs["Roughness"].default_value = dict(skin=.52, hair=.62, brow=.7, eyes=.9 if DEAD else .12, teeth=.4, tongue=.4).get(kind, .85)
+        bs.inputs["Roughness"].default_value = dict(skin=.52, hair=.62, brow=.7, eyes=.9 if DEAD else .12, teeth=.4, tongue=.4, strands=.4, flesh=.22, bone=.5).get(kind, .85)
         flat = n.nodes.new("ShaderNodeEmission")
         flat.inputs[0].default_value = PARTS[part]
         clear = n.nodes.new("ShaderNodeBsdfTransparent")
@@ -119,7 +139,7 @@ def one(name):
     sc.world = w
     cam = bpy.data.cameras.new("c")
     cam.type = "ORTHO"
-    cam.ortho_scale = high * (1.5 if DEAD else 1.36)
+    cam.ortho_scale = high * (1.5 if BRUTES else 1.5 if DEAD else 1.36)
     o = bpy.data.objects.new("c", cam)
     o.location = face + Vector((.62, -1.5, .06))
     o.rotation_euler = (face + Vector((0, 0, -.022)) - o.location).to_track_quat("-Z", "Y").to_euler()

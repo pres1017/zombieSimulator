@@ -23,7 +23,8 @@ func run() -> void:
 		main.open(Main.arg("run"), int(Main.arg("save", "-1")))
 		ready = await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
 	else:
-		ready = await begin(Main.arg("county", "navarro_east"), Main.arg("severity", "hard_won"), int(Main.arg("seed", "1")))
+		ready = await begin(Main.arg("county", "navarro_east"), Main.arg("severity", "hard_won") if Main.arg("brutes") == "" else
+				{"severity": Main.arg("severity", "hard_won"), "shares": {"brute": float(Main.arg("brutes"))}}, int(Main.arg("seed", "1")))
 	if not ready:
 		printerr("SCENE it did not start: ", main.status)
 		main.quit(1)

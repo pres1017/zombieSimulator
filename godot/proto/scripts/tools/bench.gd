@@ -33,6 +33,7 @@ func _measure() -> String:
 	out.fights = fights
 	out.openings = openings
 	out.look = Town.TREATMENTS[Town.treatment]
+	out.phase = 5 if Look.era else 4
 	out.closest_held_back = TownRig.held_back
 	out.interiors = []
 	var houses := main.sim.stage_buildings(HOUSE)
