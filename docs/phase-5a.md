@@ -42,6 +42,7 @@
 **What is seen now** (`proto/clash.rs`, `walls.rs`, `live.rs`, `art/figures.py`: 32 new poses)
 
 - They come through doors one after another, and a fight waits for them. Whoever they come for steps out from between tables and corners to where there is room.
+- In the open they come up to whomever they are after and stop at arm's length, where some walked past and turned back.
 - They press in with their arms out, seize, pull and tear; the person wards them off, twists free, buckles, falls back.
 - Whoever goes down has up to ten of them kneeling around, feeding; legs kick from under the pile. Blood is on the ground there, not in the air.
 - Between two bouts of one struggle the undead keep pressing and clawing, where they stood about before.

@@ -641,6 +641,14 @@ impl Fights {
         Some(beat.came + to * beat.lasts)
     }
 
+    /// The people that one of the undead has to do with in the first of its fights of this tick, out of doors.
+    pub fn foes(&self, z: u32) -> impl Iterator<Item = u32> + '_ {
+        let b = self.of.get(&(true, z)).filter(|_| !self.over).map(|b| &self.bouts[*b]);
+        let own = b.into_iter().flat_map(|b| b.clashes.iter()).map(|c| &self.clashes[c.0]);
+        let first = own.into_iter().find(move |c| all(c).any(|w| w == (true, z)));
+        first.filter(|c| c.b < 0).into_iter().flat_map(|c| c.people.iter().map(|p| p.id))
+    }
+
     /// Whether somebody is at their fight of this tick by now, or has been.
     pub fn has_come(&self, who: Who, beat: Beat) -> bool {
         self.during.is_some()

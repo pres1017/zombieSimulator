@@ -1562,6 +1562,19 @@ impl Live {
                 w.extend(way.into_iter().skip(1));
                 way = w;
             }
+            // (one that has to do with somebody at the end of it does not walk past them first)
+            let mut spot = spot;
+            if undead && !inside && !hidden {
+                let of = self.fights.foes(id).filter(|&p| now.people.at[p as usize] == -1).filter_map(|p| {
+                    let (x, y) = (now.people.x[p as usize], now.people.y[p as usize]);
+                    let m = self.people.get(p).filter(|m| m.aim == Some((x, y, -1)));
+                    let q = m.map_or_else(|| self.stand(x, y, Live::who(now, false, p), 11, 6.0).0, ends);
+                    short_of(&way, q)
+                });
+                if let Some(w) = of.min_by_key(Vec::len) {
+                    (spot, way) = (w[w.len() - 1], w);
+                }
+            }
             let track = Track::new(way);
             // those who go to the same place in the same tick go together, more or less
             let party = ((spot.0 / 12.0) as u32).wrapping_mul(31) ^ ((spot.1 / 12.0) as u32).wrapping_mul(17);
@@ -2864,6 +2877,30 @@ fn hark(m: &mut Mover, shots: &[(P, f32)], carries: f32, dt: f32) {
     m.rest += dt;
     let to = (at.1 - m.at.1).atan2(at.0 - m.at.0);
     m.heading += turn(m.heading, to).clamp(-3.5 * dt, 3.5 * dt);
+}
+
+/// A way that comes close by `q` and goes on, as far as arm's length before it. Nothing, if it does not.
+fn short_of(way: &[P], q: P) -> Option<Vec<P>> {
+    const STOPS: f32 = 1.5;
+    let end = dist(*way.last()?, q);
+    let mut out = vec![*way.first()?];
+    for w in way.windows(2) {
+        let n = (dist(w[0], w[1]) / 0.25).ceil().max(1.0) as usize;
+        for k in 1..=n {
+            let t = k as f32 / n as f32;
+            let p = (w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t);
+            // (as near as it gets to them, or near enough)
+            let (was, far) = (dist(out[out.len() - 1], q), dist(p, q));
+            if was < 2.0 * STOPS && (was <= STOPS || far > was) {
+                return (end > was + 1.0 && out.len() > 1).then_some(out);
+            }
+            if k < n {
+                out.push(p);
+            }
+        }
+        out.push(w[1]);
+    }
+    None
 }
 
 /// Where somebody will be who is on the way, or is.
