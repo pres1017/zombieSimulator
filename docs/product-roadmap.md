@@ -119,14 +119,27 @@ Bring short timestamped clips with revision and speed, matching event traces and
 
 #### What to check in each milestone
 
-A viewer should be able to follow a person through danger, death and reanimation and explain what happened without opening the log. Film numbers below refer to the Phase 5A survival horror footage from [PR #51](https://github.com/pres1017/zombieSimulator/pull/51). Use the same scenes or equivalent saved runs to verify changes.
+A viewer should be able to follow a person through danger, death and reanimation and explain what happened without opening the log. [PR #51](https://github.com/pres1017/zombieSimulator/pull/51) reused film numbers. The original set features Lorena and Kerry. The [updated fights at dc4c71d](https://github.com/pres1017/zombieSimulator/actions/runs/52809186367) feature Bernie, Dorothy, Laurie and Joan. Use the same scenes or equivalent saved runs to verify changes.
 
 - **5A · Verify the slice.** Preston likes the direction. Keep medium pixels as the starting point, sodium-lit nights and the dark green portrait console. Check sound behind opaque panels in both orientations and compare Jane’s drive in film 96 with the timing of her captions. Keep any change to Watch timing for Preston’s decision. Compare the same Pixel 7a crowd scene in both looks before closing the [remaining review items](https://github.com/pres1017/zombieSimulator/pull/51#issuecomment-8211755028).
 - **5B · Show how places change.** Give schools, hospitals, churches and farms distinct interiors. In film 91 at 00:37–00:49, compare the crowded school corridor and empty classrooms with actual room assignments. Fix visual overlap within occupied spaces. Ask Preston before changing shelter behavior. Show interrupted routines through abandoned belongings, vehicles and local lighting where supported by events. Compare the same block through flight, abandonment and recovery.
-- **5C · Make action readable.** Use films 92, 98 and 99 to check distance, pauses during indoor fights, facing, overlap and who takes each hit. Preserve simulation timing and outcomes. Distinguish variants by silhouette and gait. Follow Lorena through the transition from body to brute in film 97 around 00:58, including with reduced gore.
-- **5D · Keep Watch consistent with the story.** Compare the selected person, portrait, action, clock and log against the event trace. In film 99 at 00:24–00:33, investigate why Kerry’s displayed death time precedes the visible attack. In film 97, retain Lorena’s death record while identifying the reanimated figure. Give the followed person’s death or turning priority over unrelated news. Preserve urgent warnings and keep county news in Log.
+- **5C · Characters.** Start with the dedicated combat animation checkpoint below. Then distinguish variants by silhouette and gait. Follow Lorena through the transition from body to brute in the original film 97 around 00:58, including with reduced gore.
+- **5D · Keep Watch consistent with the story.** Compare the selected person, portrait, action, clock and log against the event trace. In updated film 98, check why Laurie’s card says “Coming to a door” while she is being overwhelmed. Show the current struggle and keep travel intent separate. In original film 99 at 00:24–00:33, investigate why Kerry’s displayed death time precedes the visible attack. In original film 97, retain Lorena’s death record while identifying the reanimated figure. Give the followed person’s death or turning priority over unrelated news. Preserve urgent warnings and keep county news in Log.
 - **5E · Let sound follow events.** Test directional shots, impacts and distinct undead voices in Watch and replay. Check what remains audible behind covered panels. Give silence room and use original music that responds to known local conditions without revealing unseen threats.
 - **5F · Verify the whole experience.** Replay the school arrival, solo shelter search, group fight and turning on the Pixel 7a. Compare matched scenes and settings across looks. Record frame spikes, peak memory and thermal behavior. Check accessibility, save/resume and identical simulation outcomes with different cameras or sound disabled.
+
+#### 5C · Combat animation checkpoint
+
+Keep this work in 5C. Use the updated fights at 10 simulated seconds per second as the baseline. Preserve the event trace, outcomes and save compatibility. A viewer should be able to tell who has hold of whom, who breaks free and why someone falls, even with the status card hidden.
+
+| Scene | What to check in motion |
+|---|---|
+| Joan, film 99, 00:20–00:28 | Keep resistance visible during long holds. Show shifting weight, bracing and pushing between blows. Maintain contact through turns and show the steps or release that explain a change of position. |
+| Dorothy, film 97, 00:16–00:24 | Keep the victim distinguishable as the crowd closes. Give nearby attackers room to grapple and let others reach around them without stacking bodies or striking from a distance. |
+| Laurie, film 98, 00:24–00:28 | Stagger reaching, grabbing, kneeling and feeding within the recorded action. Let each attacker respond to the victim’s fall in their own time. |
+| Bernie, film 92, 00:28–00:32 | Make the rescue and recovery legible. Show the grip breaking, Bernie bracing against the floor and his weight shifting back onto his feet. |
+
+Compare before and after at the same speed and framing. Include a crowded interior and an outdoor struggle on the Pixel 7a. Check the busiest sequence for frame spikes before expanding variant animations.
 
 #### Standing rules for all six
 
