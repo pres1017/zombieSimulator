@@ -567,7 +567,7 @@ fn walk_graph(roads: &Roads) -> Csr {
 ///
 /// The router's inputs are `f32` differences, whose squares are exact in `f64`; their sum is
 /// kept exactly as a pair (two-sum), and one Newton step with a fused multiply-add corrects
-/// the square root of the rounded sum. `tests/phase3` compares this with Python on a million
+/// the square root of the rounded sum. `tests/phase3` holds Python's answers for
 /// map coordinate pairs (`docs/engine-phase3.md`).
 pub fn hypot(x: f64, y: f64) -> f64 {
     let (x, y) = (x.abs(), y.abs());

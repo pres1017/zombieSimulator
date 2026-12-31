@@ -1,7 +1,7 @@
 //! C4c: ordinary routines, sleep and wake, and the start of trips, on the native start with its
 //! weekly plans (the companion). Expected outcomes are the plans' own: who should be where, with
-//! whom, at what time; not the Python engine's generic workday. The CLI checks (companion
-//! resolution, refusals, trace on/off) are in tests/test_phase3_c4c.py.
+//! whom, at what time; not the Python engine's generic workday. The CLI checks
+//! (companion resolution, refusals) are in sim-cli/tests/plans.rs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

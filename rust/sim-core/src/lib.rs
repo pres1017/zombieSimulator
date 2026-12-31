@@ -1,8 +1,9 @@
 //! The zombiesim engine in Rust (Phase 3, Milestone A: the road network and route search).
 //!
 //! No Python and no platform code: this crate is what the phone apps will link.
-//! The Python engine in `zombiesim/` stays the reference; every port here is checked
-//! against fixtures recorded from it (see `docs/engine-phase3.md`).
+//! It grew out of a simulation in Python, which now lives only on the branch `simulation`
+//! (`docs/python-simulation.md`). Comments that name `zombiesim/...py`, `Sim.step` and the like
+//! say where an idea came from; the files are there, not here.
 
 // `chunks_exact(4)` reads as well as `as_chunks`, and is everywhere in the readers
 #![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]

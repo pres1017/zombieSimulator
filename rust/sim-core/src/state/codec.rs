@@ -1,7 +1,7 @@
 //! The tickzero column codec: how a typed value becomes flat arrays and back.
 //!
-//! The layout is in docs/phase3-fixture-format.md ("Schema `tickzero`"); the Python side is
-//! `tools/phase3/tickzero.py`. Every value type implements [`Codec`]: decode `n` items stored under a
+//! The layout is in docs/phase3-fixture-format.md ("Schema `tickzero`"), the
+//! grammar of the types in `tools/phase3/tickzero.py`. Every value type implements [`Codec`]: decode `n` items stored under a
 //! column path, or encode items under it. Containers encode all their items' children together, so a
 //! column holds the values of every item at that position.
 

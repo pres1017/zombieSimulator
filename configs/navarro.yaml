@@ -1,5 +1,5 @@
 # The real Navarro County, Texas, built once from OpenStreetMap:
-#   python -m zombiesim build-map --county "Navarro County" --state Texas --out maps/navarro
+#   python tools/mapbuild build --county "Navarro County" --state Texas --out maps/navarro
 # Map data (c) OpenStreetMap contributors, ODbL.
 county:
   source: map

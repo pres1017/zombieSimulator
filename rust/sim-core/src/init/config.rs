@@ -19,7 +19,7 @@ use crate::bail;
 use crate::error::Result;
 
 /// defaults.yaml as this build was made with: a phone build needs no file next to it.
-pub const BUNDLED_DEFAULTS: &str = include_str!("../../../../zombiesim/defaults.yaml");
+pub const BUNDLED_DEFAULTS: &str = include_str!("../../assets/defaults.yaml");
 
 /// Where this engine's rules are not Python's: laid over defaults.yaml, under the config file and the
 /// overrides. How often a bite and a scratch carry it, whether the wound is survived or kills; no

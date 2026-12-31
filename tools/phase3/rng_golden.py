@@ -407,7 +407,7 @@ def write(path: Path) -> Path:
 
 def whole_index(op: dict, k: int) -> int | None:
     """The draw index within the whole operation of stored output k. An op stored compressed
-    (`digest: {n, keep}`, tools/phase3/rng_continue.py) keeps its first and last `keep` draws and
+    (`digest: {n, keep}`) keeps its first and last `keep` draws and
     then a digest: k past the head maps to the tail, and the digest itself is None (some draw
     between the ends). Mirrors whole_index in rust/sim-core/src/rng/golden.rs."""
     d = op.get("digest")

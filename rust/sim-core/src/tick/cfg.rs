@@ -1,4 +1,4 @@
-//! Reading the run's config (`sim.cfg`, canonical JSON as `tickzero.cfg_to_json` writes it:
+//! Reading the run's config (`sim.cfg`, canonical JSON as `init::py::to_json` writes it:
 //! tuples as `{"$tuple": [..]}`, non-finite floats as `{"$float": ".."}`) the way the engine reads
 //! it: `float(x)`, `int(x)`, truthiness.
 

@@ -2,8 +2,8 @@
 //!
 //! B3a covers the configuration ([`config`], read with the PyYAML-compatible [`yaml`] reader
 //! into [`py::Py`] values), the strain ([`strain`]) and the geography (map loading, derived
-//! indexes, the synthetic county). Each stage is compared with the reference engine by
-//! `tools/phase3/export_stage.py`; see `docs/engine-phase3-b3a.md`.
+//! indexes, the synthetic county). See `docs/engine-phase3-b3a.md`, also for how
+//! each stage was compared with the old Python simulation.
 
 pub mod config;
 pub mod py;

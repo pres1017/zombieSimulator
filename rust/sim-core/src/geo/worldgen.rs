@@ -1919,8 +1919,8 @@ mod tests {
         assert_eq!(np_clip(-1.0, 0.0, 3.0), 0.0);
     }
 
-    /// configs/small.yaml with world seed 1, against values the reference engine gives
-    /// (tools/phase3/export_stage.py export --scenario small --no-derived).
+    /// configs/small.yaml with world seed 1, against values recorded from the
+    /// old Python simulation.
     #[test]
     fn small_county_as_the_reference() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

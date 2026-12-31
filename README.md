@@ -46,7 +46,7 @@ $zsim run runs/a --ticks 288                 # a day more
 $zsim saves runs/a
 $zsim history runs/a person 12               # somebody's life so far, by number or "First Last"
 $zsim history runs/a household 12            # when the family was apart, and what became of them
-$zsim export runs/a runs/a-export            # for the desktop viewer, see below
+$zsim export runs/a runs/a-export            # for the old desktop viewer, see below
 ```
 
 **Counties** (`configs/`)
@@ -61,7 +61,7 @@ $zsim export runs/a runs/a-export            # for the desktop viewer, see below
 
 **How it begins** (`--set run.origin=...`): `emergency_room`, `closed_doors`, `one_shift`, `county_line`, `patient_zero`, or `surprise` for one of them that you are not told. [About the beginnings](docs/phase-4c.md).
 
-Any other setting can be changed the same way, with `--set section.key=value`. They are all in [`zombiesim/defaults.yaml`](zombiesim/defaults.yaml), except for the few that Rust sets differently at the top of [`config.rs`](rust/sim-core/src/init/config.rs).
+Any other setting can be changed the same way, with `--set section.key=value`. They are all in [`defaults.yaml`](rust/sim-core/assets/defaults.yaml), except for the few that Rust sets differently at the top of [`config.rs`](rust/sim-core/src/init/config.rs).
 
 ## How it works
 
@@ -84,7 +84,8 @@ Everything of note goes into a history. The app's stories, a person's file and t
 | `godot/` | The map app, and in `godot/proto/` the county as a place, with the scripts that make its art and sounds |
 | `configs/`, `maps/` | The counties |
 | `docs/` | Reports of each phase, and the plans |
-| `zombiesim/`, `tests/`, `tools/` | The Python prototype, and tests and tools in Python |
+| `tools/mapbuild/` | The map builder, in Python |
+| `tests/`, `tools/phase3/` | The map builder's test, recorded answers that the engine is checked against, and the scripts that make them |
 
 ## Tests
 
@@ -93,18 +94,30 @@ cd rust && cargo test --locked --profile quick    # the engine and the host
 godot/tools/check.sh                              # the app, without a screen (after build.sh lib)
 ```
 
-Many scenes for the engine are checked from Python. They need the release build of `zsim` from above:
+The map builder has a test of its own. It plays the maps it makes with the release build of `zsim` from above:
 
 ```bash
-pip install numpy==2.5.3 scipy==1.18.1 pyyaml pytest pytest-xdist
-ZSIM_REQUIRED=1 OPENBLAS_NUM_THREADS=1 python -m pytest -q -n 4 tests/test_phase3_*.py
+pip install numpy scipy matplotlib pillow pytest
+ZSIM_REQUIRED=1 python -m pytest -q tests
 ```
 
 GitHub runs all of these on every pull request to `simulation-mobile`.
 
+## Build a map of another county
+
+Maps are made once, from OpenStreetMap, by a program in Python. It downloads what it needs.
+
+```bash
+pip install numpy scipy matplotlib pillow
+python tools/mapbuild build --county "Navarro County" --state Texas --seat Corsicana --population 57200 --out maps/navarro
+python tools/mapbuild crop --map maps/navarro --box 48000,16000,76000,44000 --name "East Navarro" --seat Kerens --out maps/navarro_east
+```
+
+A county also needs a file in `configs/` that names its map. Copy `navarro.yaml`. The report in the map's folder says what the builder had to guess.
+
 ## The Python prototype
 
-The simulation began in Python, in `zombiesim/`. The app contains none of that code, only its file of settings. It is still needed for three things: building maps of new counties, the desktop viewer and story miner, which also read exported runs, and the tests above. **[Its guide](docs/python-simulation.md)** also explains many of the ideas behind the simulation at length. The branch `simulation` keeps it as the stable desktop version.
+The simulation began in Python. That version is no longer here. The branch [`simulation`](https://github.com/pres1017/zombieSimulator/tree/simulation) keeps it, with its desktop viewer and story miner, which can also read a run from `zsim export`. **[Its guide](docs/python-simulation.md)** explains many of the ideas behind the simulation at length.
 
 ## Read on
 

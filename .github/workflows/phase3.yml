@@ -1,5 +1,5 @@
-# Phase 3 checks: the Rust engine (format, lints, tests against the Python reference fixtures)
-# and the Python side of the fixtures (they regenerate exactly; Python replays them).
+# Phase 3 checks: the Rust engine (format, lints, tests), and what is still Python: the recorded answers
+# that the engine is checked against, the generator of its state types, and the map builder.
 name: phase3
 on:
   push:
@@ -41,16 +41,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install numpy==2.5.3 scipy==1.18.1 pyyaml pytest
-      - run: OPENBLAS_NUM_THREADS=1 python -m pytest -q tests/test_phase3_routing.py
+      - run: pip install numpy==2.5.3 scipy==1.18.1
       # Milestone B2: NumPy's draws, recorded; the file must be exactly what NumPy 2.5.3 draws
       - run: OPENBLAS_NUM_THREADS=1 python tools/phase3/rng_golden.py check
       # B3a: scipy's cKDTree answers, recorded; the file must be exactly what scipy 1.18.1 answers
       - run: OPENBLAS_NUM_THREADS=1 python tools/phase3/kdtree_golden.py check
-  tickzero:
-    # The tests that drive the built zsim from outside: snapshots in and out, scenes with known answers,
-    # runs saved half way, and the desktop tools on a run it made. Each file says what it is about. The exact
-    # comparisons with the Python engine are left out (tests/parity.py: ZSIM_PARITY=1 runs them).
+      - run: python tools/phase3/gen_rust_state.py --check
+  maps:
+    # The map builder on a small made-up county, and the engine playing what it built.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -58,11 +56,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install numpy==2.5.3 scipy==1.18.1 pyyaml pytest pytest-xdist
+      - run: pip install numpy==2.5.3 scipy==1.18.1 matplotlib pillow pytest
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo build --locked --release
+      - run: cargo build --locked --release -p sim-cli
         working-directory: rust
-      - run: python tools/phase3/gen_rust_state.py --check
-      # (all of them but the routing fixtures, which need no zsim: above)
-      - run: python -m pytest -q -n 4 --dist worksteal --durations=10 --ignore=tests/test_phase3_routing.py tests/test_phase3_*.py
+      - run: python -m pytest -q --durations=5 tests
         env: {OPENBLAS_NUM_THREADS: "1", ZSIM_REQUIRED: "1"}

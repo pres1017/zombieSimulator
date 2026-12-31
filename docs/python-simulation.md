@@ -1,10 +1,10 @@
 # The Python simulation (`zombiesim`)
 
-**This is the guide to the prototype that the Rust engine grew out of.** The simulation that the app plays is in `rust/`: see the [README](../README.md). This was the README until 30 December 2026, and nothing below its heading has been changed since but its links. Run its commands from the top of the repository.
+**This is the guide to the prototype that the Rust engine grew out of.** The simulation that the app plays is in `rust/`: see the [README](../README.md). The Python one is no longer on this branch. It lives on the branch [`simulation`](https://github.com/pres1017/zombieSimulator/tree/simulation): check that out to run any of the commands below. Nothing below its heading has been changed since 30 December 2026 but its links.
 
 What it says of settings, odds and results is true of Python. Rust took over the ideas, not every number, and differs wherever that makes a better simulation ([priorities](rust-migration-priorities.md)).
 
-Still used today from here: the [map builder](#the-county), which has no Rust version, the [desktop viewer](#viewer) and the [story miner](#story-mining), which can also read a run of the Rust engine once it is exported.
+Two things from here are still of use to the Rust engine. The [map builder](#the-county) moved to `tools/mapbuild` on this branch ([how to run it](../README.md#build-a-map-of-another-county)). The [desktop viewer](#viewer) and the [story miner](#story-mining), on the branch `simulation`, can read a run of the Rust engine once `zsim export` has written it out.
 
 A headless simulation of a zombie outbreak in one county, from a single bite,
 over 100 days, that produces stories nobody scripted. Built from the

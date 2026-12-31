@@ -225,7 +225,7 @@ fn mismatch_json(path: &str, opt: &Options, m: &Option<replay::Mismatch>) -> Val
     })
 }
 
-/// The Rust answers in the fixture's own columns, for `export_routing.py compare`.
+/// The Rust answers in the fixture's own columns, to compare two builds by.
 fn write_answers(p: &str, trace: &Trace, answers: &[Option<Answer>], fx: &Fixture) -> sim_core::error::Result<()> {
     let n = trace.op.len();
     let (mut dist, mut off, mut len, mut nodes) = (vec![0f32; n], vec![0i64; n], vec![-1i32; n], Vec::<i32>::new());
@@ -454,8 +454,8 @@ fn cmd_rng_bench(args: &[String]) -> Result<u8, String> {
 }
 
 /// `zsim init [--config FILE] [--set key=value]... [--root DIR] [--no-derived] (--out STAGE.zsfx | --config-only)`:
-/// build the start of a run (B3a stages) and write it as a stage file for
-/// tools/phase3/export_stage.py compare. --config-only prints the configuration and strain
+/// build the start of a run (B3a stages) and write it as a stage file, to
+/// compare two builds by. --config-only prints the configuration and strain
 /// stages as JSON instead and builds no world.
 fn cmd_init(args: &[String]) -> Result<u8, String> {
     use sim_core::init::{config, py, stage, strain};

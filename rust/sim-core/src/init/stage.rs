@@ -1,5 +1,5 @@
 //! A B3 stage file from the Rust engine: the start of a run, stage by stage, written so that
-//! `tools/phase3/export_stage.py compare` can check it against the reference column by column.
+//! two of them can be compared column by column.
 //!
 //! The stages run in Sim.__init__'s order: the configuration (`config_before`), the strain
 //! (`strain`, `config_after`), then the world, from a map (World.load, add_lake_refuge) or
@@ -115,8 +115,8 @@ pub fn run(root: &Path, config: Option<&Path>, overrides: &[String]) -> Result<S
 }
 
 impl Stages {
-    /// The stage file, as export_stage.py writes it (provenance aside); without the
-    /// `derived.*` columns when `with_derived` is false (export_stage.py --no-derived).
+    /// The stage file; without the
+    /// `derived.*` columns when `with_derived` is false.
     pub fn encode(&mut self, with_derived: bool) -> Result<Vec<u8>> {
         let mut out = Out::default();
         let mut fields = Vec::new();

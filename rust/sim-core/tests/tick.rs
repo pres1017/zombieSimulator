@@ -1,8 +1,7 @@
 //! C1: the world stage (clock and world updates up to field emission) on the native start.
 //! Repeatability, exact save/resume, the clock advancing only where `Sim.step` advances it, a
 //! forced utility failure before, at and after its hourly check, the alert and the cordon, a
-//! non-default step, disabled events, and when a change becomes visible to the next stage. The
-//! Python reference comparisons are in tests/test_phase3_c1.py (tools/phase3/c1_scenarios.py).
+//! non-default step, disabled events, and when a change becomes visible to the next stage.
 
 use std::path::{Path, PathBuf};
 
@@ -307,4 +306,61 @@ fn the_alert_changes_the_world_not_what_residents_know() {
     let reach = r.alert_reach();
     assert_eq!(reach["residents"]["awake_indoors_with_power"], 0);
     assert_eq!(reach["world"]["phones_ok"], false, "the phone network follows the grid 6 ticks later");
+}
+
+/// A storm once the county knows: lines come down and are told of, and crews put them up again within the day.
+#[test]
+fn what_a_storm_brings_down_is_put_up_again() {
+    let mut s = snapshot(&FAST_ALERT);
+    s.sim.util.next_storm = 12;
+    let (_, reps) = run(s, 288);
+    assert_eq!(at(&reps, "storm")[0], 12);
+    let (down, up) = (at(&reps, "power_fault"), at(&reps, "power_restored"));
+    assert!(!down.is_empty() && !up.is_empty() && down[0] >= 12 && up[0] > down[0], "{down:?} {up:?}");
+}
+
+/// The water plant is low on diesel and nobody is left to run it: a tanker comes at the first hour, and the state's
+/// own people at the first hour after the alert.
+#[test]
+fn the_state_looks_after_the_water_plant() {
+    let mut s = snapshot(&FAST_ALERT);
+    let u = &mut s.sim.util;
+    (u.plant_fuel, u.last_delivery) = (10.0, -1000);
+    u.op_quit.data.fill(true);
+    let (_, reps) = run(s, 48);
+    assert_eq!((at(&reps, "fuel_delivery"), at(&reps, "outside_staff")), (vec![0], vec![12]));
+}
+
+#[test]
+fn the_radio_station_goes_silent() {
+    let mut s = snapshot(&[]);
+    (s.sim.alert_tick, s.sim.radio_off_tick) = (0, 7);
+    assert_eq!(at(&run(s, 48).1, "radio_station_silent"), vec![7]);
+}
+
+/// The grid fails with no diesel at the plant, and it stops. What is in the towers lasts two hours, no longer.
+#[test]
+fn the_water_towers_run_dry() {
+    let mut s = snapshot(&["outside.mode=collapse"]);
+    (s.sim.power_fail_tick, s.sim.water_fail_tick) = (0, 100_000);
+    (s.sim.util.storage, s.sim.util.plant_fuel) = (2.0, 0.0);
+    let (_, reps) = run(s, 48);
+    assert_eq!([at(&reps, "power_out"), at(&reps, "plant_off"), at(&reps, "water_out")], [vec![0], vec![0], vec![12]]);
+}
+
+/// The world outside is going the same way. Under some strain there are blackouts in the evening and the grid
+/// holds; under all of it, it fails for good.
+#[test]
+fn blackouts_and_then_no_grid() {
+    let outside = [&FAST_ALERT[..], &["outside.loss_for_collapse=0.000001", "outside.follow_days_up=0.05"]].concat();
+    let mut s = snapshot(&outside);
+    s.sim.util.presence = 0.45;
+    let (r, reps) = run(s, 288);
+    assert!(!at(&reps, "blackouts").is_empty() && at(&reps, "power_out").is_empty() && r.sim().util.grid_up);
+    let mut s = snapshot(&[&outside[..], &["outside.grid_fail_hold_days=0.25"]].concat());
+    s.sim.util.presence = 1.0;
+    let (r, reps) = run(s, 2 * 288);
+    // (a quarter of a day over the limit: 72 ticks)
+    assert_eq!((at(&reps, "blackouts")[0], at(&reps, "power_out")), (0, vec![72]));
+    assert!(!r.sim().util.grid_up && !at(&reps, "outside").is_empty());
 }
