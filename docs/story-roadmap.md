@@ -1,5 +1,7 @@
 # Story roadmap: more variety, more events, every thread closed
 
+(Written for the Python simulation. "Guide" is [its guide](python-simulation.md), which was the README then.)
+
 Where the stories are thin or broken today, and what to build next, in order.
 Numbers come from 30-day runs of the small county (`configs/small.yaml`,
 seeds 1 and 2) unless noted; days 30-100 and the full county still need the
@@ -33,7 +35,7 @@ same check.
 - **Story miner**: repeated moments count less (`289a531`).
 - **Brains that empty out**: people keep a plan through running and hiding,
   remember where the undead drove them off and lie low until they move on (`mind:`,
-  README "A plan, and a memory of where the undead were"). East Navarro, 12 seeds,
+  [guide](python-simulation.md) "A plan, and a memory of where the undead were"). East Navarro, 12 seeds,
   12 days: A>B>A flips within an hour 111 -> 52 per 1,000 decisions, person-days
   with 4+ flips 2,903 -> 960, median alive 85.7% -> 86.3% (outbreak strength
   unchanged). What is left is mostly the undead coming back to the door: run, settle,
@@ -41,11 +43,11 @@ same check.
 - **Not knowing what they are**: understanding spreads person to person,
   by phone and by a vague-then-clear broadcast; the confused go up to the
   undead, people go to turned loved ones, and the frail are easier prey (`know:`,
-  README "Not knowing what they are"). East Navarro, 12 seeds, 12 days: day-0
+  [guide](python-simulation.md) "Not knowing what they are"). East Navarro, 12 seeds, 12 days: day-0
   deaths 2,447 -> 2,829, frail share of day-0 deaths 28% (22% of the
   population), median alive 86.3% -> 80.8%. Later days are deadlier too, from the
   bigger horde, so the first two days' share of all deaths is unchanged (28% -> 27%).
-- **Only a bite, and refuges** (README "Only a bite", "Refuges"): the bitten who don't
+- **Only a bite, and refuges** ([guide](python-simulation.md) "Only a bite", "Refuges"): the bitten who don't
   understand go home or to the hospital and lie down with a fever, a loved one at their
   side; the broadcast names a hospital and shelters, crowds gather, and some fall when
   one of them turns. Day-0 deaths 2,829 -> 3,529, day 1 2,989 -> 5,544; days 0-1 now
@@ -83,7 +85,7 @@ clearing parties that learn from how the last one went, and a few of the
 undead come back as brutes, howlers, lurkers or runners (`specials.py`).
 40 seeds: median 3.7% alive, log10 sd 0.72 (was 0.48, all of it from one
 day-1 fizzle); the undead gone in 2 runs, one run down to a single survivor.
-See the README for the table.
+See the [guide](python-simulation.md) for the table.
 
 Three things the calibration turned up:
 
@@ -102,7 +104,7 @@ Three things the calibration turned up:
 
 Still to do: day-1 fizzles (patient zero's chain dying out) count as "the
 undead gone" alongside the late flame-outs; the sweep could report them apart.
-The Navarro check (README) runs a little higher than the small county at
+The Navarro check ([guide](python-simulation.md)) runs a little higher than the small county at
 the same strain, and its worst strain left 451 people, not 1: a wipeout of a
 big county would need a stronger tail or a longer run.
 
@@ -201,7 +203,7 @@ people the undead killed. Also fixed on the way: a crowd of children and the
 bedridden could qualify as an enclave with nobody to lead it (a crash), and
 one crashed seed no longer sinks a sweep.
 
-The outbreak sweep moved (README): median 5.8% alive (was 3.7%), with the
+The outbreak sweep moved ([guide](python-simulation.md)): median 5.8% alive (was 3.7%), with the
 best runs near 80% because a won run stays won. The median is now just
 above the 2-5% target; nudging the typical strain up a little would bring it
 back. Still open: 417 of Navarro's 889 shops were nearly empty by day 40 on
