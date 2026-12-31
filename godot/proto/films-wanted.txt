@@ -55,3 +55,4 @@ A push that changes this file has GitHub make the films (.github/workflows/films
 53. Phase 5B, with sound: one crossing on days 1, 3, 6, 12 and 22 of a county that comes through; a storm over the town; a farm in the morning; and the family in the crowded school, whose classrooms are now shared; only 25 26 27 91
 54. Phase 5C, before any change to motion: the four windows of docs/phase-5c.md with the card hidden; only 21 22 23 24
 55. Phase 5C, still before any change to motion: the rescue in film 92 from two seconds earlier, with the blow that breaks the grip; only 28
+56. Phase 5C, the first pass at motion: the same windows with the card hidden; only 21 22 23 24 28

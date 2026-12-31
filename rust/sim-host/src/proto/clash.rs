@@ -97,6 +97,23 @@ const SHUNS: f32 = 3.5;
 /// Whoever stands so near before another as one looks at them hides most of them, m.
 const HIDES: f32 = 2.2;
 
+/// How much farther off those are who find no room at arm's length, and reach in between the others, m; how far apart
+/// two are who have hold of the same one, and whoever crawls from anybody, m; and how near the head of one that crawls is.
+const RANKS: [f32; 3] = [0.0, 0.14, 0.28];
+const APART: (f32, f32) = (0.46, 0.62);
+const PRONE: f32 = 0.42;
+/// How long the others who came for somebody take to see that they are down, s: at least, and up to so much more.
+const DAWNS: (f32, f32) = (0.35, 1.1);
+/// Whoever gets loose at the end: when they push off, how long that takes, and the steps back, s and m.
+const LOOSE: (f32, f32, f32, f32) = (0.55, 0.4, 0.95, 1.5);
+/// From the back up onto the feet, s.
+const RISES: f32 = 2.6;
+/// How far those who wrestle sway to and fro, m, and what an attempt to get loose moves them, m.
+const SWAYS: f32 = 0.07;
+const HEAVES: f32 = 0.17;
+/// Of every so many s that somebody is held they push for this share.
+const STRAINS: (f32, f32) = (1.5, 0.36);
+
 type Window<'a> = dyn Fn(P, P, &[P]) -> Option<P> + 'a;
 
 /// What is around those who fight: whether one can step from a place straight to another, and the way on
@@ -113,6 +130,8 @@ pub struct Ground<'a> {
     pub window: &'a Window<'a>,
     /// Everybody there, whether in a fight or not, and whether they only stand about.
     pub about: &'a dyn Fn() -> Vec<(Who, P, bool)>,
+    /// Whether one of the undead crawls.
+    pub crawls: &'a dyn Fn(u32) -> bool,
     /// Which way on the ground is towards whoever looks at it.
     pub front: P,
 }
@@ -129,6 +148,7 @@ const OPEN: Ground = Ground {
     comes: &|_| false,
     window: &|_, _, _| None,
     about: &Vec::new,
+    crawls: &|_| false,
     front: (0.0, 1.0),
 };
 
@@ -182,6 +202,10 @@ pub enum Doing {
     Back(Arm),
     /// Held by one of them.
     Held,
+    /// Held, and with all their weight against it.
+    Strain,
+    /// Loose, and backwards out of reach on their own feet.
+    Backs,
     /// Out, on their back, while they are fed on; and up again, if that ended in time.
     Writhe,
     Rise,
@@ -261,6 +285,8 @@ struct Part {
     crawls: Option<f32>,
     /// What they do between one thing and the next.
     rest: Option<Doing>,
+    /// When they threw themselves against whoever holds them, and which way.
+    heaves: Vec<(f32, P)>,
 }
 
 /// A group of fights that belong together, worked out.
@@ -298,6 +324,8 @@ struct Bout {
     paced: (f32, f32),
     /// It could not begin yet, for want of somebody, up to this share of the tick.
     waited: Option<f32>,
+    /// Whether it is known where those stand who are not seen yet from the last tick.
+    met: bool,
     /// What it is like where nobody looks, for when each shot is heard elsewhere.
     unseen: OnceLock<(Vec<Shot>, f32)>,
 }
@@ -325,6 +353,11 @@ pub struct Fights {
     ways: HashMap<Who, (P, Vec<P>)>,
     /// Those who come to a fight on one way with where they were going, and until when.
     on_way: HashMap<Who, f32>,
+    /// How far those who wrestle are drawn from where they stand, m, and turned, rad.
+    sways: HashMap<Who, (P, f32)>,
+    /// Those who were seen to get up again in this tick, since when, and s that it takes: they finish that when the fight
+    /// is over, and stay on their feet until the next tick.
+    risen: HashMap<u32, (f32, f32)>,
     /// Where one saw them fall: there they lie.
     pub fell: HashMap<Who, P>,
 }
@@ -430,6 +463,7 @@ impl Bout {
             reel: None,
             paced: SAME,
             waited: None,
+            met: false,
             unseen: OnceLock::new(),
         }
     }
@@ -509,8 +543,12 @@ impl Fights {
         self.shown.clear();
         self.on_way.clear();
         self.ways.clear();
+        self.risen.clear();
         (self.during, self.over, self.lasts) = (None, false, 0.0);
         self.clashes = if next { now.clashes.clone() } else { Arc::default() };
+        if self.sways.len() > 200 {
+            self.sways.clear();
+        }
         if self.fell.len() > 4_000 {
             self.fell.clear();
         }
@@ -564,6 +602,7 @@ impl Fights {
                     reel: None,
                     paced: SAME,
                     waited: None,
+                    met: false,
                     unseen: OnceLock::new(),
                 },
                 false => Bout::new(&all_, o, lasts),
@@ -697,11 +736,23 @@ impl Fights {
         let share = Fights::share(beat);
         let clashes = self.clashes.clone();
         for (k, b) in self.bouts.iter_mut().enumerate() {
-            if b.reel.is_some() || b.now(share) < -EARLY || b.clashes.is_empty() {
+            if b.reel.is_some() || b.clashes.is_empty() || b.met && b.now(share) < -EARLY {
                 continue;
             }
             if !b.clashes.iter().any(|c| near(&clashes[c.0])) {
                 continue; // (it is asked again)
+            }
+            if !b.met {
+                // (who is at arm's length from the first moment that one looks does not stand about either)
+                b.met = true;
+                for w in b.clashes.iter().flat_map(|c| all(&clashes[c.0])) {
+                    if let (false, Some(p)) = (self.last.contains_key(&w), spot(w)) {
+                        self.last.insert(w, p);
+                    }
+                }
+                if b.now(share) < -EARLY {
+                    continue;
+                }
             }
             let mut at: HashMap<Who, P> = HashMap::new();
             let mut missing = vec![];
@@ -780,6 +831,73 @@ impl Fights {
         walls: Walls,
     ) {
         let was = self.shown.remove(&who);
+        self.moves(m, who, crawler, corpse, beat, dt, walls, was);
+        self.sway(m.at, who, beat, dt, walls);
+    }
+
+    /// How those who have hold of each other shift their weight. Only the picture of them moves: where they stand is as
+    /// it was.
+    fn sway(&mut self, at: P, who: Who, beat: Beat, dt: f32, walls: Walls) {
+        let to = self.wrestles(who, beat).filter(|(q, _)| walls.free(at, (at.0 + q.0, at.1 + q.1)));
+        if to.is_none() && !self.sways.contains_key(&who) {
+            return;
+        }
+        let (to, now) = (to.unwrap_or_default(), self.sways.entry(who).or_default());
+        let share = 1.0 - (-9.0 * dt).exp();
+        *now = (mix(now.0, to.0, share), now.1 + (to.1 - now.1) * share);
+        if to == ((0.0, 0.0), 0.0) && now.0 .0.hypot(now.0 .1) + now.1.abs() < 0.004 {
+            self.sways.remove(&who);
+        }
+    }
+
+    /// Where the weight of somebody who wrestles is now: whoever has hold of a person goes along with them, a little later.
+    fn wrestles(&self, who: Who, beat: Beat) -> Option<(P, f32)> {
+        let what = self.shown.get(&who)?.0;
+        let b = &self.bouts[*self.of.get(&who)?];
+        let t = b.now(Fights::share(beat));
+        let part = |w: &Who| b.reel.as_ref().and_then(|r| r.parts.get(w));
+        let (of, late, share) = match what {
+            Doing::Held | Doing::Strain | Doing::Shove(Arm::Hands) | Doing::Ward => (who, 0.0, 1.0),
+            Doing::Grab => {
+                let has = part(&who)?.acts.iter().rev().find(|a| a.from <= t && a.what == Doing::Grab)?;
+                (has.toward?, 0.12, 0.85)
+            }
+            _ => return None,
+        };
+        let own = beat.time - late;
+        let wave = |every: f32, salt: u32| (TAU * (own / every + dice(of.1, salt))).sin();
+        let mut q = (SWAYS * wave(1.9, 421), SWAYS * wave(1.4, 422));
+        for (at, way) in part(&of).into_iter().flat_map(|p| &p.heaves) {
+            // (against it with a start, and dragged back)
+            let gone = t - late - at;
+            let far = match gone {
+                g if (0.0..0.22).contains(&g) => g / 0.22,
+                g if (0.22..0.85).contains(&g) => 1.0 - (g - 0.22) / 0.63,
+                _ => 0.0,
+            };
+            q = (q.0 + HEAVES * far * way.0, q.1 + HEAVES * far * way.1);
+        }
+        let turns = if who.0 { 0.0 } else { 0.22 * wave(1.6, 423) };
+        Some(((share * q.0, share * q.1), turns))
+    }
+
+    /// How far from where they stand somebody is drawn, m, and turned how far, rad.
+    pub fn swayed(&self, who: Who) -> (P, f32) {
+        self.sways.get(&who).copied().unwrap_or_default()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn moves(
+        &mut self,
+        m: &mut Mover,
+        who: Who,
+        crawler: bool,
+        corpse: (f32, bool),
+        beat: Beat,
+        dt: f32,
+        walls: Walls,
+        was: Option<(Doing, f32)>,
+    ) {
         let Some(&k) = self.of.get(&who).filter(|_| !self.over) else { return };
         let joins = self.bouts[k].reel.as_mut().and_then(|r| r.parts.get_mut(&who)?.joins.take());
         let b = &self.bouts[k];
@@ -879,16 +997,50 @@ impl Fights {
         let of = |a: &Act| a.toward.and_then(|o| self.at.get(&o)).map_or(0.0, |q| dist(*q, m.at));
         let act = act.filter(|a| !matches!(a.what, Doing::Swing | Doing::Stab) || of(a) < 3.0);
         let moving = walks > 0.25 * dt.max(1e-3) || m.trip.is_some();
+        // (what is left of it afterwards is not there before: no hand on a wound that nobody has yet, nor on its knees
+        // over somebody who stands)
+        let had = |of: fn(&Doing) -> bool| p.acts.iter().any(|a| a.from <= t && of(&a.what));
+        let rest = match p.rest {
+            Some(Doing::Nurse) if !had(|d| matches!(d, Doing::Wince | Doing::Nurse | Doing::Writhe)) => {
+                Some(Doing::Ward)
+            }
+            Some(Doing::Feed) if !had(|d| *d == Doing::Feed) => Some(Doing::Claws),
+            rest => rest,
+        };
         let (what, far) = match act {
             _ if down => (Doing::Down, 1.0),
             Some(a) => (a.what, ((t - a.from) / (a.to - a.from).max(1e-3)).clamp(0.0, 1.0)),
             None if moving => (Doing::Goes, 0.0),
-            None if t < 0.0 => (Doing::Ready, 0.0),
-            None => (p.rest.unwrap_or(Doing::Ready), 0.0),
+            None if t < 0.0 => {
+                // (at arm's length already they do not wait for it with their hands down)
+                let foe = p.acts.iter().find_map(|a| a.toward).and_then(|o| self.at.get(&o));
+                let near = foe.is_some_and(|q| dist(*q, m.at) < 1.6);
+                match rest {
+                    Some(rest @ (Doing::Claws | Doing::Aim(_) | Doing::Guard)) if near => (rest, 0.0),
+                    _ if near && !who.0 => (Doing::Ward, 0.0),
+                    _ => (Doing::Ready, 0.0),
+                }
+            }
+            None => (rest.unwrap_or(Doing::Ready), 0.0),
+        };
+        // (nobody who is held only waits for what comes next: they push, give, and push again)
+        let (what, far) = match what {
+            Doing::Held => {
+                let own = (t / STRAINS.0 + dice(who.1, 424)).rem_euclid(1.0) / STRAINS.1;
+                if own < 1.0 {
+                    (Doing::Strain, own)
+                } else {
+                    (what, far)
+                }
+            }
+            _ => (what, far),
         };
         // (and does not get up again to lunge or to reel)
         let lies = crawler || p.crawls.is_some_and(|c| t >= c);
         let what = if lies && !down { Doing::Crawl } else { what };
+        if what == Doing::Rise {
+            self.risen.entry(who.1).or_insert((beat.time, RISES / b.quick(beat.lasts).max(1e-3)));
+        }
         // (while it stands still they do what they did)
         self.shown.insert(who, was.filter(|_| dt <= 0.0).unwrap_or((what, far)));
         // (who falls over backwards has the head behind them: seen from there they lie as they will)
@@ -917,7 +1069,8 @@ impl Fights {
                 let gone = b.ago(act.map_or(t, |a| a.from), Fights::share(beat), beat.lasts);
                 to += 1.1 * (gone * 1.7 + TAU * dice(m.id, 413)).sin();
             }
-            let most = 9.0 * b.quick(beat.lasts).clamp(0.7, 6.0) * dt;
+            // (still on their knees they do not spin round)
+            let most = if what == Doing::Rise { 2.0 } else { 9.0 } * b.quick(beat.lasts).clamp(0.7, 6.0) * dt;
             m.heading += turn(m.heading, to).clamp(-most, most);
         }
     }
@@ -925,6 +1078,13 @@ impl Fights {
     /// What somebody is seen to do, and how far they are with it (0 to 1).
     pub fn doing(&self, who: Who) -> Option<(Doing, f32)> {
         self.shown.get(&who).copied()
+    }
+
+    /// What one of the living does, once the fight is over, who was last seen to get up from under them.
+    pub fn gets_up(&self, p: u32, time: f32) -> Option<(Doing, f32)> {
+        let (since, takes) = self.risen.get(&p).filter(|_| self.over)?;
+        let far = (time - since) / takes;
+        Some(if far < 1.0 { (Doing::Rise, far.max(0.0)) } else { (Doing::Nurse, 0.0) })
     }
 
     /// Whether one has seen them go down.
@@ -1289,6 +1449,8 @@ impl Reel {
         // who lies there and is fed on, by whom, and from where on; and who is dead of it
         let mut felled: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         let mut dead: HashSet<u32> = HashSet::new();
+        // when the last of them was knocked off somebody who lies there
+        let mut loose: BTreeMap<u32, f32> = BTreeMap::new();
         let first: HashMap<u32, P> = people.iter().map(|p| (*p, at[&(false, *p)])).collect();
         for (n, r) in rounds(blows).into_iter().enumerate() {
             let t = next;
@@ -1356,10 +1518,24 @@ impl Reel {
                             self.struck(b.at, b.by, s, b.came);
                         }
                     }
+                    // (knocked off whoever lies there it is no longer over them)
+                    let lay = held.get(&b.at).copied().filter(|p| felled.contains_key(p) && !dead.contains(p));
                     if b.came >= Came::Staggered {
                         self.lets_go(&mut held, b.at, s);
                     }
-                    if let (Came::Staggered, Some(s_)) = (b.came, stands.get_mut(&b.at)) {
+                    if let (Some(p), Came::Staggered) = (lay, b.came) {
+                        felled.entry(p).or_default().retain(|z| *z != b.at);
+                        if !felled[&p].iter().any(|z| held.contains_key(z)) {
+                            loose.insert(p, s);
+                        }
+                        let (own, z) = (at[&(false, p)], stands[&b.at].1);
+                        let far = dist(own, z).max(0.05);
+                        let to = by(own, ((z.0 - own.0) / far, (z.1 - own.1) / far), far.max(1.25), free);
+                        if dist(own, to) > far {
+                            self.goal((true, b.at), s + 0.05, s + 0.6, to);
+                            stands.insert(b.at, (p, to));
+                        }
+                    } else if let (Came::Staggered, Some(s_)) = (b.came, stands.get_mut(&b.at)) {
                         let own = at[&who];
                         // (a step back)
                         let far = dist(own, s_.1).max(0.1);
@@ -1424,6 +1600,7 @@ impl Reel {
                 let off = |d: f32| (own.0 + dir.0 * d, own.1 + dir.1 * d);
                 if b.deed == Deed::Struggle {
                     let off_with = b.came >= Came::Staggered;
+                    self.parts.entry((false, p)).or_default().heaves.push((s - 0.1, (-dir.0, -dir.1)));
                     if off_with {
                         self.lets_go(&mut held, z, s);
                     }
@@ -1475,6 +1652,9 @@ impl Reel {
                     // (their hands are on it before it lets go, and then it reels away from the one it had)
                     let free_at = s + 0.3 * PULLS.0;
                     self.lets_go(&mut held, z, free_at);
+                    if felled.contains_key(&p) && !held.values().any(|h| *h == p) {
+                        loose.insert(p, free_at);
+                    }
                     self.act((true, z), free_at, s + PULLS.0 + 0.2, Doing::Jolt, Some(who));
                     let to = by(own, dir, near + PULLS.1, free);
                     if dist(own, to) > far {
@@ -1502,7 +1682,8 @@ impl Reel {
                         continue;
                     }
                     held.insert(z, p);
-                    self.kneel(z, p, s, end, &mut felled, &mut stands, at, free);
+                    loose.remove(&p);
+                    self.kneel(z, p, s, 0.0, end, &mut felled, &mut stands, at, ground);
                     if b.deed == Deed::Feed {
                         let cue = Cue::Blood(b.came == Came::Killed);
                         self.moments.push(Moment { at: s + 0.2, cue, by: (true, z), of: (false, p), from: None });
@@ -1521,7 +1702,10 @@ impl Reel {
                 }
                 if !held.contains_key(&z) {
                     let rush = if far > 1.6 { RUSH } else { 0.3 };
-                    let to = by(own, dir, near - UPON, free);
+                    let bites = blows
+                        .iter()
+                        .any(|o| o.by == z && o.at == p && o.round >= r && matches!(o.deed, Deed::Bite | Deed::Feed));
+                    let to = grips(z, (p, own), dir, near - UPON, bites, &stands, &down, ground);
                     if far > NEARER + 1.0 {
                         let from = (s - (far / COMES).max(RUSH)).max(free_).min(s - 0.3);
                         self.walk((true, z), (from, s), &(ground.way)(st, to));
@@ -1534,10 +1718,10 @@ impl Reel {
                     }
                 }
                 if b.came == Came::Held {
-                    // it has them, until they get loose, somebody helps or it is over
+                    // it has them, until they get loose, somebody helps or it is over, however long that takes
                     held.insert(z, p);
-                    self.act((true, z), s, end, Doing::Grab, Some((false, p)));
-                    self.act((false, p), s, end, Doing::Held, Some((true, z)));
+                    self.act((true, z), s, f32::MAX, Doing::Grab, Some((false, p)));
+                    self.act((false, p), s, f32::MAX, Doing::Held, Some((true, z)));
                     continue;
                 }
                 if b.came == Came::Nothing {
@@ -1617,31 +1801,72 @@ impl Reel {
                         if all.first() != Some(&z) {
                             all.insert(0, z);
                         }
+                        // (each in its own time, one after the other: but for the one that did it, and whichever has its
+                        // teeth in them next)
+                        let feeds = |o: u32| blows.iter().any(|b| b.round >= r && b.by == o && b.deed == Deed::Feed);
+                        let mut late: Vec<u32> = all.iter().copied().filter(|o| *o != z && !feeds(*o)).collect();
+                        late.sort_by(|a, b| dice(*a ^ p, 426).total_cmp(&dice(*b ^ p, 426)).then(a.cmp(b)));
                         for o in all {
-                            self.kneel(o, p, falls, end, &mut felled, &mut stands, at, free);
+                            let nth = late.iter().position(|l| *l == o);
+                            let share = |n: usize| (n as f32 + 0.7 * dice(o ^ p, 427)) / late.len() as f32;
+                            let dawns = nth.map_or(0.0, |n| DAWNS.0 + DAWNS.1 * share(n));
+                            self.kneel(o, p, falls, dawns, end, &mut felled, &mut stands, at, ground);
                         }
                     }
                     next = next.max(falls + TOPPLES.0 + TOPPLES.2);
                 } else if still {
                     self.act((false, p), s, s + 0.5, Doing::Wince, Some((true, z)));
                 } else {
-                    self.act((false, p), s, s + 0.7, Doing::Held, Some((true, z)));
-                    self.act((false, p), s + 0.7, s + 1.2, Doing::Wince, Some((true, z)));
-                    self.act((false, p), s + 1.2, end.max(s + 2.0), Doing::Nurse, Some((true, z)));
-                    let back = off(-1.5);
-                    if free(own, back) {
-                        self.goal((false, p), s + 0.7, s + 1.1, back);
+                    // (they throw it off, and only then, on their own feet, are they out of its reach)
+                    let (after, push, steps, far) = LOOSE;
+                    let (off_at, clear_at) = (s + after, s + after + push);
+                    self.act((false, p), s, off_at, Doing::Held, Some((true, z)));
+                    self.act((false, p), off_at, clear_at, Doing::Shove(Arm::Hands), Some((true, z)));
+                    self.parts.entry((false, p)).or_default().heaves.push((off_at - 0.1, (-dir.0, -dir.1)));
+                    self.cut((true, z), Doing::Grab, off_at + 0.15);
+                    let near_: Vec<u32> =
+                        stands.iter().filter(|(o, s)| s.0 == p && !down.contains(*o)).map(|o| *o.0).collect();
+                    for o in near_.into_iter().filter(|o| dist(stands[o].1, own) < near) {
+                        let from = off_at + 0.15 + if o == z { 0.0 } else { 0.35 * dice(o, 425) };
+                        self.act((true, o), from, from + 0.5, Doing::Jolt, Some((false, p)));
+                    }
+                    let mut end_ = clear_at;
+                    let around: Vec<P> = stands.iter().filter(|o| !down.contains(o.0)).map(|o| o.1 .1).collect();
+                    let to = [far, 0.6 * far].into_iter().find_map(|far| {
+                        let base = (-dir.1).atan2(-dir.0);
+                        TURNS[..7]
+                            .iter()
+                            .map(|a| (own.0 + far * (base + a).cos(), own.1 + far * (base + a).sin()))
+                            .find(|q| {
+                                let clear = |o: &P| dist(*o, *q) > 0.7 && dist(*o, mix(own, *q, 0.5)) > 0.4;
+                                let alone = |o: &u32| *o == p || dist(at[&(false, *o)], *q) > 0.7;
+                                free(own, *q) && around.iter().all(clear) && people.iter().all(alone)
+                            })
+                    });
+                    if let Some(back) = to {
+                        end_ = clear_at + steps;
+                        self.act((false, p), clear_at, end_, Doing::Backs, Some((true, z)));
+                        self.goal((false, p), clear_at, end_, back);
                         at.insert((false, p), back);
                     }
+                    self.act((false, p), end_, end.max(end_ + 0.8), Doing::Nurse, Some((true, z)));
+                    next = next.max(end_ - 0.2);
                     self.rest((false, p), Doing::Nurse);
                 }
             }
         }
-        // whoever was dragged off in time comes to, and sits up
+        for (&z, &p) in &held {
+            self.cut((true, z), Doing::Grab, next + 0.5);
+            self.cut((false, p), Doing::Held, next + 0.5);
+        }
+        // whoever was dragged off in time comes to, and gets up
         for &p in felled.keys().filter(|p| !dead.contains(p)) {
-            self.cut((false, p), Doing::Writhe, next);
-            self.act((false, p), next, next + 1.2, Doing::Rise, None);
-            self.act((false, p), next + 1.2, f32::MAX, Doing::Nurse, None);
+            // (as soon as it is off them, but not before they have come to lie)
+            let lies = self.parts[&(false, p)].acts.iter().filter(|a| a.what == Doing::Writhe).map(|a| a.from);
+            let from = loose.get(&p).map_or(next, |s| s + 0.5).max(lies.fold(f32::MIN, f32::max) + 0.3);
+            self.cut((false, p), Doing::Writhe, from);
+            self.act((false, p), from, from + RISES, Doing::Rise, None);
+            self.act((false, p), from + RISES, f32::MAX, Doing::Nurse, None);
             self.rest((false, p), Doing::Nurse);
         }
         // nothing is left that comes for them: they let the gun down and look about
@@ -1671,12 +1896,14 @@ impl Reel {
         z: u32,
         p: u32,
         s: f32,
+        dawns: f32,
         end: f32,
         felled: &mut BTreeMap<u32, Vec<u32>>,
         stands: &mut HashMap<u32, (u32, P)>,
         at: &HashMap<Who, P>,
-        free: &dyn Fn(P, P) -> bool,
+        ground: &Ground,
     ) {
+        let free = ground.free;
         let (who, own) = ((true, z), at[&(false, p)]);
         let fed = felled.entry(p).or_default();
         if fed.contains(&z) {
@@ -1686,8 +1913,15 @@ impl Reel {
         let was = stands[&z].1;
         let room = |q: &P| fed.iter().all(|o| dist(stands[o].1, *q) > 0.48) && free(own, *q);
         let places = KNEELS.iter().map(|(a, b)| (own.0 + a * c.0 - b * c.1, own.1 + a * c.1 + b * c.0));
-        let place = places.filter(room).min_by(|a, b| dist(was, *a).total_cmp(&dist(was, *b)));
+        // (rather not before whoever lies there, as one looks at them)
+        let bad = |q: &P| dist(was, *q) + if ground.hides(*q, own) { 0.7 } else { 0.0 };
+        let place = places.filter(room).min_by(|a, b| bad(a).total_cmp(&bad(b)));
         self.cut(who, Doing::Grab, s + 0.3);
+        if dawns > 0.0 {
+            // (there is nobody between its hands any more)
+            self.act(who, s + 0.3, s + 0.3 + dawns, Doing::Claws, Some((false, p)));
+        }
+        let s = s + dawns;
         // (no room: it stands over them, and reaches for them between the others)
         let Some(q) = place else {
             self.act(who, s + 0.3, end.max(s + 2.0), Doing::Claws, Some((false, p)));
@@ -1710,8 +1944,9 @@ impl Reel {
         };
         until((true, z), Doing::Grab);
         until((true, z), Doing::Feed);
+        self.rest((true, z), Doing::Claws);
         if !held.values().any(|h| *h == p) {
-            until((false, p), Doing::Held);
+            self.cut((false, p), Doing::Held, s);
         }
     }
 }
@@ -1754,6 +1989,47 @@ pub fn in_haste(far: f32, lasts: f32) -> f32 {
 /// tick comes.
 pub fn brisk(lasts: f32) -> f32 {
     (500.0 / lasts).clamp(20.0, 700.0)
+}
+
+/// Where one of the undead has hold of somebody: at arm's length if there is room beside the others, and if not reaching in
+/// between them, from where it does not hide whom they have. `bites`: it has to be near enough for its teeth.
+#[allow(clippy::too_many_arguments)]
+fn grips(
+    z: u32,
+    (p, own): (u32, P),
+    dir: P,
+    near: f32,
+    bites: bool,
+    stands: &HashMap<u32, (u32, P)>,
+    down: &HashSet<u32>,
+    ground: &Ground,
+) -> P {
+    let prone = (ground.crawls)(z);
+    let base = dir.1.atan2(dir.0);
+    let others: Vec<(P, bool)> = stands
+        .iter()
+        .filter(|(o, s)| **o != z && s.0 == p && !down.contains(*o))
+        .map(|(o, s)| (s.1, (ground.crawls)(*o)))
+        .collect();
+    let mut best: Option<(f32, P)> = None;
+    for (n, out) in RANKS.into_iter().enumerate() {
+        for a in &TURNS {
+            let far = near + out + if prone { PRONE } else { 0.0 };
+            let q = (own.0 + far * (base + a).cos(), own.1 + far * (base + a).sin());
+            if !(ground.free)(own, q) {
+                continue;
+            }
+            let tight = |o: &(P, bool)| ((if prone || o.1 { APART.1 } else { APART.0 }) - dist(o.0, q)).max(0.0);
+            let cost = 9.0 * others.iter().map(tight).sum::<f32>()
+                + 0.35 * a.abs()
+                + n as f32 * if bites { 1.5 } else { 0.3 }
+                + if ground.hides(q, own) { 0.6 } else { 0.0 };
+            if best.is_none_or(|b| cost < b.0) {
+                best = Some((cost, q));
+            }
+        }
+    }
+    best.map_or(own, |b| b.1)
 }
 
 /// So far from somebody in a direction, or beside it if there is a wall.
@@ -1859,6 +2135,7 @@ mod tests {
             comes: &|_| false,
             window: &|_, _, _| None,
             about: &Vec::new,
+            crawls: &|_| false,
             front: (0.0, -1.0),
         };
         let (own, z) = ((-3.0, 0.0), (0.0, 0.0));
@@ -1898,6 +2175,7 @@ mod tests {
                 comes: &|_| false,
                 window: &|_, _, _| None,
                 about: &Vec::new,
+                crawls: &|_| false,
                 front: (0.0, -1.0),
             };
             let beat = |time: f32| Beat { time, came: 0.0, lasts };
@@ -1922,5 +2200,110 @@ mod tests {
                 assert_eq!(got.last().map(|s| s.2), Some(Came::Down));
             }
         }
+    }
+
+    fn deed(round: u8, deed: Deed, by: u32, at: u32, came: Came) -> Blow {
+        Blow { round, deed, by, at, of: u32::MAX, arm: Arm::Hands, came }
+    }
+
+    /// Person 1 and so many of the undead (from 70 on) in the open, worked out.
+    fn grapple(undead: u32, helper: bool, blows: Vec<Blow>) -> (Reel, HashMap<Who, P>) {
+        let mut people = vec![part(1, 0.0)];
+        people.extend(helper.then(|| part(2, -1.5)));
+        let around = |k: u32| {
+            let a = TAU * 0.7 * k as f32 / undead as f32;
+            Part { id: 70 + k, x: 3.0 * a.cos(), y: 3.0 * a.sin() }
+        };
+        let c = Clash {
+            how: How::Close,
+            b: -1,
+            floor: 0,
+            people,
+            undead: (0..undead).map(around).collect(),
+            more: 0,
+            blows,
+        };
+        let mut at: HashMap<Who, P> = c.people.iter().map(|p| ((false, p.id), (p.x, p.y))).collect();
+        at.extend(c.undead.iter().map(|p| ((true, p.id), (p.x, p.y))));
+        let mut r = Reel::default();
+        r.lay(&c, 0.0, false, &mut at, &OPEN);
+        (r, at)
+    }
+
+    impl Reel {
+        fn when(&self, who: Who, what: Doing) -> Option<(f32, f32)> {
+            let mut own = self.parts[&who].acts.iter().filter(|a| a.what == what && a.to > a.from);
+            own.next_back().map(|a| (a.from, a.to))
+        }
+    }
+
+    #[test]
+    fn whoever_is_held_is_held_until_they_push_off_and_then_goes_back_on_foot() {
+        let mut blows = vec![deed(0, Deed::Lunge, 70, 1, Came::Held)];
+        blows.extend(
+            (1..4).flat_map(|r| {
+                [deed(r, Deed::Struggle, 1, 70, Came::Nothing), deed(r, Deed::Bite, 70, 1, Came::Bitten)]
+            }),
+        );
+        let (r, at) = grapple(1, false, blows);
+        let me = &r.parts[&(false, 1)];
+        let (back, there) = r.when((false, 1), Doing::Backs).expect("steps back");
+        // (at each moment before that it has hold of them)
+        let from = me.acts.iter().find(|a| a.what == Doing::Held).unwrap().from;
+        let mut t = from + 0.01;
+        while t < back - 0.5 {
+            let has = |a: &&Act| a.from <= t && t < a.to && matches!(a.what, Doing::Grab);
+            assert!(r.parts[&(true, 70)].acts.iter().any(|a| has(&a)), "let go of at {t}, back at {back}");
+            t += 0.05;
+        }
+        assert_eq!(me.heaves.len(), 4, "three attempts, and the one that frees them");
+        // they do not move before they are loose, and at the pace of somebody who walks backwards
+        assert!(me.goals.iter().all(|g| g.from >= back - 1e-3), "{:?}", me.goals);
+        assert!(there - back > 0.8 && (1.0..2.0).contains(&dist(at[&(false, 1)], (0.0, 0.0))));
+        assert!(r.when((true, 70), Doing::Jolt).is_some_and(|j| j.0 < back));
+    }
+
+    #[test]
+    fn many_who_have_hold_of_somebody_do_not_stand_in_each_other() {
+        let mut blows: Vec<Blow> = (70..76).map(|z| deed(0, Deed::Lunge, z, 1, Came::Held)).collect();
+        blows.push(deed(1, Deed::Struggle, 1, 70, Came::Nothing));
+        let (_, at) = grapple(6, false, blows);
+        for z in 70..76 {
+            let far = dist(at[&(true, z)], at[&(false, 1)]);
+            assert!((0.4..0.8).contains(&far), "{z} is {far} m from whom it has");
+            for o in 70..z {
+                let far = dist(at[&(true, z)], at[&(true, o)]);
+                assert!(far > 0.4, "{z} and {o}: {far} m");
+            }
+        }
+    }
+
+    #[test]
+    fn each_goes_down_over_somebody_in_its_own_time() {
+        let mut blows: Vec<Blow> = (70..74).map(|z| deed(0, Deed::Lunge, z, 1, Came::Held)).collect();
+        blows.extend([deed(1, Deed::Bite, 70, 1, Came::Felled), deed(2, Deed::Feed, 70, 1, Came::Killed)]);
+        let (r, _) = grapple(4, false, blows);
+        let mut from: Vec<f32> = (70..74).map(|z| r.when((true, z), Doing::Feed).expect("feeds").0).collect();
+        let first = from[0];
+        from.sort_by(f32::total_cmp);
+        assert_eq!(from[0], first, "the one that did it is the first");
+        assert!(from[3] - from[0] > 0.6 && from.windows(2).all(|w| w[1] - w[0] > 0.02), "{from:?}");
+        // (and all of them before it is over)
+        assert!(from[3] < r.parts[&(false, 1)].down.unwrap() + TOPPLES.2, "{from:?}");
+    }
+
+    #[test]
+    fn whoever_is_got_free_on_the_ground_gets_up_after_it_is_off_them() {
+        let mut blows = vec![deed(0, Deed::Lunge, 70, 1, Came::Held), deed(1, Deed::Bite, 70, 1, Came::Felled)];
+        blows.push(deed(2, Deed::Feed, 70, 1, Came::Torn));
+        blows.push(Blow { arm: Arm::Knife, ..deed(3, Deed::Swing, 2, 70, Came::Staggered) });
+        let (r, at) = grapple(1, true, blows);
+        let hit = r.when((true, 70), Doing::Jolt).unwrap().0;
+        let rises = r.when((false, 1), Doing::Rise).expect("gets up");
+        assert!(rises.0 > hit && rises.1 - rises.0 > 2.0);
+        assert!(r.parts[&(true, 70)].acts.iter().all(|a| a.what != Doing::Feed || a.to <= hit));
+        assert_ne!(r.parts[&(true, 70)].rest, Some(Doing::Feed));
+        assert!(dist(at[&(true, 70)], at[&(false, 1)]) > 1.0);
+        assert!(r.parts[&(false, 1)].down.is_none());
     }
 }

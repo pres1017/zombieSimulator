@@ -1783,7 +1783,8 @@ impl Live {
                 self.shown.left_out += 1;
                 continue;
             }
-            let p = match self.fights.doing((undead, id)) {
+            let rises = || self.fights.gets_up(id, b.time).filter(|_| !undead && !m.moving);
+            let p = match self.fights.doing((undead, id)).or_else(rises) {
                 _ if !close => 0.0,
                 Some(d) => stance(d, m, undead, Live::who(now, undead, id), b),
                 None => posture(m, undead, f.s[k], f.act[k], b),
@@ -1795,7 +1796,9 @@ impl Live {
             }
             let over = if close && m.moving && !(undead && crawls(f.s[k])) { self.over(m.at, m.heading) } else { 0.0 };
             let had = self.glows.len();
-            self.figure(kind, now, id, m.at, m.heading, p, m.gone, e);
+            let (off, turned) = self.fights.swayed((undead, id));
+            let at = (m.at.0 + off.0, m.at.1 + off.1);
+            self.figure(kind, now, id, at, m.heading + turned, p, m.gone, e);
             if over > 0.0 {
                 raise(&mut self.figures, 0, over);
                 self.lift(over);
@@ -1874,7 +1877,9 @@ impl Live {
             }
             let who = Live::who(now, undead, v.id);
             let guest = inside.guests.iter().find(|g| !v.dead && g.kind == v.kind && g.m.id == v.id);
-            let does = self.fights.doing((undead, v.id)).filter(|_| !v.dead);
+            let rises =
+                || self.fights.gets_up(v.id, self.beat.time).filter(|_| !undead && guest.is_some_and(|g| !g.m.moving));
+            let does = self.fights.doing((undead, v.id)).or_else(rises).filter(|_| !v.dead);
             let p = match (v.how, guest) {
                 (_, Some(g)) if does.is_some() => stance(does.expect("something"), &g.m, undead, who, self.beat),
                 (How::InBed, _) => pose::LIE,
@@ -1890,9 +1895,10 @@ impl Live {
             // (whoever lies is drawn in the middle of a picture whose foot is on the spot)
             let body = self.era && self.land.refined && e.ppm > BODIES_FROM;
             let down = if v.how == How::InBed && does.is_none() && !body { 0.72 } else { 0.0 };
-            let at = (v.at.0 + e.yaw.sin() * down, v.at.1 - e.yaw.cos() * down);
+            let (off, turned) = if v.dead { Default::default() } else { self.fights.swayed((undead, v.id)) };
+            let at = (v.at.0 + off.0 + e.yaw.sin() * down, v.at.1 + off.1 - e.yaw.cos() * down);
             let had = self.glows.len();
-            self.figure(v.kind, now, v.id, at, v.heading, p, v.gone, e);
+            self.figure(v.kind, now, v.id, at, v.heading + turned, p, v.gone, e);
             raise(&mut self.figures, 0, high);
             self.lift(high);
             raise(&mut self.glows, had, high);
@@ -1975,8 +1981,9 @@ impl Live {
             within.chain(out(&self.people, false)).chain(out(&self.undead, true)).collect()
         };
         let front = (e.yaw.sin(), -e.yaw.cos());
+        let prone = |z: u32| now.undead.s.get(z as usize).is_some_and(|s| crawls(*s));
         let (free, way, near) = (&free, &way, &near);
-        let ground = Ground { free, way, near, comes: &comes, window: &window, about: &about, front };
+        let ground = Ground { free, way, near, comes: &comes, window: &window, about: &about, crawls: &prone, front };
         fights.begin(self.beat, &|c| self.fought_near(c, e), &spot, &ground);
         self.fights = fights;
     }
@@ -3017,6 +3024,8 @@ fn stance((what, far): (Doing, f32), m: &Mover, undead: bool, who: u32, b: Beat)
         let next = at.get(k + 1).map_or(0.0, |n| ((far - at[k].1) / (n.0 - at[k].1).max(1e-3)).clamp(0.0, 0.999));
         k as f32 + ease(next)
     };
+    // (no two of them at the same beat)
+    let own = 0.85 + 0.4 * dice(m.id, 53);
     let gun = |a: Arm| if a == Arm::Handgun { pose::PISTOL } else { pose::RIFLE };
     match what {
         Doing::Ready => pose::STAND[0],
@@ -3028,7 +3037,8 @@ fn stance((what, far): (Doing, f32), m: &Mover, undead: bool, who: u32, b: Beat)
         Doing::Swing => pose::SWING + steps(&[(0.0, 0.36), (0.44, 0.44), (0.51, 0.66), (1.0, 1.0)]),
         Doing::Stab => pose::STAB + steps(&[(0.0, 0.38), (0.50, 0.62), (1.0, 1.0)]),
         Doing::Pull => pose::PULL,
-        Doing::Ward => pose::SHOVE,
+        // (the hands go out, and come back)
+        Doing::Ward => pose::SHOVE + (0.5 + 0.5 * (b.time * quick * 3.1 + dice(m.id, 51) * 9.0).sin()).min(0.999),
         Doing::Shove(a) => {
             (if a.gun() && a != Arm::Handgun { pose::FEND } else { pose::SHOVE }) + steps(&[(0.0, 0.12), (0.34, 1.0)])
         }
@@ -3036,23 +3046,28 @@ fn stance((what, far): (Doing, f32), m: &Mover, undead: bool, who: u32, b: Beat)
         Doing::Back(Arm::Handgun) => pose::LOW_PISTOL,
         Doing::Back(_) => pose::FEND,
         Doing::Held => pose::GRIP + round(0.36),
+        Doing::Strain => pose::SHOVE + steps(&[(0.0, 0.35), (0.6, 1.0)]),
+        // (one foot after the other, the eyes on them)
+        Doing::Backs => pose::WALK + (5.999 - step(0.24)).max(0.0),
         Doing::Wince => pose::WINCE,
         Doing::Nurse => pose::NURSE,
         Doing::Lower(Arm::Handgun) => pose::LOW_PISTOL,
         Doing::Lower(_) => pose::LOW,
         Doing::Cower => pose::COWER,
         Doing::Fall => pose::BUCKLE + steps(&[(0.0, 0.1), (0.5, 0.55), (0.95, 1.0)]),
-        // (from the ground up onto their knees)
-        Doing::Rise => pose::CROUCH,
+        // (up on their arms, onto the knees with a hand on the floor, and the weight over the feet)
+        Doing::Rise if far < 0.3 => pose::BUCKLE + 2.0 - 0.9 * part(far, 0.0, 0.3),
+        Doing::Rise if far < 0.72 => pose::CROUCH,
+        Doing::Rise => pose::BUCKLE + 0.6 * (1.0 - part(far, 0.72, 1.0)),
         Doing::Writhe => pose::WRITHE + round(0.42),
         // (arms out: the hands are on somebody only when it has got hold of them)
         Doing::Lunge => pose::LURCH + step(0.30),
         // (never still: the hands go for them)
         Doing::Claws if m.moving => pose::LURCH + step(0.22),
         Doing::Claws => pose::PRESS + round(0.40),
-        Doing::Grab => pose::SEIZE + round(0.34),
+        Doing::Grab => pose::SEIZE + round(0.34 * own),
         Doing::Feed if m.moving => pose::LURCH + step(0.19),
-        Doing::Feed => pose::FEED + round(0.50),
+        Doing::Feed => pose::FEED + round(0.50 * own),
         Doing::Jolt => pose::ROCK + steps(&[(0.0, 0.0), (0.28, 0.40), (0.72, 0.72), (1.0, 1.0)]),
         // (put down: over backwards, or on its face)
         Doing::Drop if falls_back(undead, who) => pose::BUCKLE + steps(&[(0.0, 0.05), (0.45, 0.5), (0.95, 1.0)]),
