@@ -25,6 +25,8 @@ var _staged := {}
 var _scene := 0
 ## Where the camera was when the look was changed (`_stands`), until the run is open again.
 var _stood := {}
+## The run is being saved before it is opened in the other look.
+var _changing := false
 var _next := 0.0
 ## Ticks may come faster than people can walk: when that stops, they still walk to where they are, s.
 var _settling := 0.0
@@ -119,19 +121,31 @@ func treat(which: int) -> void:
 
 ## The other look, and the run in it as it was.
 func other_era(on: bool) -> void:
-	Director.keep_setting("era", 5 if on else 4)
+	if _changing:
+		return
 	var dir := run_dir if world != null else ""
+	var save := -1
 	if dir != "":
 		end_scene()
 		set_playing(false)
+		_changing = true
+		var why := await saved()
+		_changing = false
+		if world == null or run_dir != dir: # (it failed meanwhile, and that was said; or another run was opened)
+			return
+		if why != "":
+			menu.visible = false
+			hud.notice("The look is as it was: the run could not be saved first. %s" % why.replace(run_dir + "/", ""), 15.0)
+			return
 		_stood = _stands()
-		sim.save("")
+		save = stands_on()
 		leave()
+	Director.keep_setting("era", 5 if on else 4)
 	era(on)
 	(menu as TownMenu).dress()
 	menu.first()
 	if dir != "":
-		open(dir)
+		open(dir, save)
 
 
 ## Where the camera is and with whom, for after the run was opened anew in the other look.

@@ -6,7 +6,7 @@ extends "res://scripts/tools/check.gd"
 ## --check=stories, --check=watch, --check=keep, --check=hand (turning and lights), --check=stride: only what is told of people, the camera that finds its
 ## own way, or what one keeps an eye on.
 func run() -> void:
-	if Main.arg("check") not in ["stories", "watch", "keep", "ends", "hand", "stride", "era"]:
+	if Main.arg("check") not in ["stories", "watch", "keep", "ends", "hand", "stride", "era", "older"]:
 		await super()
 		return
 	await frames(3)
@@ -36,6 +36,9 @@ func run() -> void:
 			await _learned()
 			await _other_look()
 			await _both()
+			await _older()
+		"older":
+			await _older()
 		"hand":
 			get_window().size = Vector2i(1280, 720)
 			await frames(3)
@@ -101,6 +104,7 @@ func _by_touch() -> void:
 	await _learned()
 	await _other_look()
 	await _both()
+	await _older()
 
 
 ## Whoever is out on foot can be touched, and followed: they stay where the eye is.
@@ -1614,6 +1618,61 @@ func _both() -> void:
 	hold("one after the other, there and back", out is Dictionary and out.looks.map(func(d: Dictionary) -> int: return int(d.phase)) == [5, 4, 4, 5], out)
 	hold("of a crowd", out is Dictionary and out.crowd > 0, out.crowd if out is Dictionary else 0)
 	hold("and it was saved once, if at all", DirAccess.get_files_at(main.run_dir + "/ck").size() <= saves + 1, [saves, DirAccess.get_files_at(main.run_dir + "/ck").size()])
+
+
+## An older save is open, and not played on from: the other look and both measurements stay with it, stopped halfway
+## or not, and never show the newest save. If the run can't be saved first, all stays as it is.
+func _older() -> void:
+	load("res://scripts/tools/bench.gd").seconds = 0.2
+	var m := main as TownMain
+	var dir := main.run_dir
+	var look := Look.era
+	hold("the older one is saved", await main.saved() == "")
+	var a := main.stands_on()
+	var was := await _digest()
+	await play_to(main.sim.tick() + 20)
+	hold("and the newer one", await main.saved() == "" and main.stands_on() > a, [a, main.stands_on()])
+	main.open(dir, a)
+	await until(func() -> bool: return main.world != null, 60.0)
+	hold("the older one is opened", was == await _digest() and main.stands_on() == a, [a, main.stands_on()])
+	for on: bool in [not look, look]:
+		m.to_menu()
+		await m.other_era(on)
+		await until(func() -> bool: return main.world != null and not main.menu.visible, 60.0)
+		hold("in the other look it is still the older one", was == await _digest() and Look.era == on, main.sim.tick())
+	var tick := main.sim.tick()
+	for both: bool in [false, true]:
+		for stop: bool in [true, false]:
+			var file := "user://both.json" if both else "user://bench.json"
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
+			main.hud.bench_wanted.emit(both)
+			await frames(3)
+			_press("Measure")
+			if stop:
+				await until(func() -> bool: return main.world != null and main.sim.tick() > tick, 60.0)
+				_press("Stop measuring")
+			await until(func() -> bool: return not main.measuring, 180.0)
+			hold("%s%s, it is still the older one" % ["both looks" if both else "drawing", " stopped" if stop else " measured"],
+				was == await _digest() and Look.era == look, [tick, main.sim.tick()])
+			var out: Variant = JSON.parse_string(FileAccess.get_file_as_string(file)) if FileAccess.file_exists(file) else null
+			hold("and that is what was measured", stop or out is Dictionary and (not both or int(out.tick) == tick), out.get("tick") if out is Dictionary else null)
+	# nowhere to write to
+	await play_to(main.sim.tick() + 2)
+	was = await _digest()
+	var ck := dir.path_join("ck")
+	DirAccess.rename_absolute(ck, ck + "-away")
+	FileAccess.open(ck, FileAccess.WRITE).store_string("in the way")
+	m.to_menu()
+	await m.other_era(not look)
+	hold("if it can't be saved, the look and the run stay", Look.era == look and main.world != null and not main.menu.visible and was == await _digest() and main.hud.said().begins_with("The look is as it was"), main.hud.said())
+	main.hud.bench_wanted.emit(true)
+	await frames(3)
+	_press("Measure")
+	await until(func() -> bool: return not main.measuring, 60.0)
+	hold("and nothing is measured", was == await _digest() and main.hud.said().begins_with("Not measured"), main.hud.said())
+	DirAccess.remove_absolute(ck)
+	DirAccess.rename_absolute(ck + "-away", ck)
+	hold("later it can be saved again", await main.saved() == "")
 
 
 ## The pixels an eighth smaller, close by and nowhere else, and as they were when that is off again.

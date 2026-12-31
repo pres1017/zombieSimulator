@@ -85,7 +85,7 @@ Severe stays what it was in Little Tallis. **Hard-won is harder, and still a com
 
 | | |
 |---|---|
-| **The same crowd on the phone in both looks** | "Measure both looks" (menu, Developer). It saves, opens this moment in Phase 5, 4, 4 and 5, measures the largest crowd in the street from two distances, standing still and playing the same ticks, and puts the player back where they were. The run is not changed; checked in `check.gd`. |
+| **The same crowd on the phone in both looks** | "Measure both looks" (menu, Developer). It saves, opens this moment in Phase 5, 4, 4 and 5, measures the largest crowd in the street from two distances, standing still and playing the same ticks, and puts the player back where they were, also when that is an older save than the newest one ([issue 52](https://github.com/pres1017/zombieSimulator/issues/52)). The run is not changed; checked in `check.gd`. |
 | **Sound behind a page that covers the picture** | Nothing is in sight behind the keys, the log, Find, a file or "Unfolding now", upright and lying, so nothing there is heard as if it were. Checked in both looks. |
 | **A drive, beside its lines** | Below. |
 

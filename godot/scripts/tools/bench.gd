@@ -97,7 +97,7 @@ func _go() -> void:
 	var ppm := main.rig.ppm()
 	var text := await _measure()
 	# (what was played meanwhile was never kept)
-	main.open(dir)
+	main.again()
 	await until(func() -> bool: return main.world != null and main.sim.tick() >= 0 or main.status.get("phase") == "failed" or main.run_dir != dir)
 	if main.world != null and main.run_dir == dir:
 		main.rig.go(at, ppm, true)

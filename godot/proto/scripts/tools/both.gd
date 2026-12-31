@@ -11,6 +11,7 @@ const STREET := 14.0
 const CLOSE := 30.0
 
 var _dir := ""
+var _save := -1
 
 
 func run() -> void:
@@ -89,10 +90,12 @@ func _go() -> void:
 
 ## The run as it was saved, in one of the looks.
 func _in(on: bool) -> bool:
+	if main.world != null:
+		_save = main.stands_on()
 	main.leave()
 	(main as TownMain).era(on)
 	((main as TownMain).menu as TownMenu).dress()
-	main.open(_dir)
+	main.open(_dir, _save)
 	await until(func() -> bool: return main.world != null and main.sim.tick() >= 0 or main.status.get("phase") == "failed")
 	return main.world != null and main.run_dir == _dir
 

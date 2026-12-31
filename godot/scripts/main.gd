@@ -137,11 +137,37 @@ func open(dir: String, save := -1) -> void:
 	menu.wait("Opening")
 
 
+## The run opened anew where it was last saved or opened. (Not always at its newest save: an older one can be opened,
+## and what came after that is not to be seen, or measured, in its place.)
+func again() -> void:
+	open(run_dir, stands_on())
+
+
+func stands_on() -> int:
+	var s: Variant = JSON.parse_string(sim.status())
+	var n: Variant = s.get("save") if s is Dictionary else null
+	return int(n) if n != null else -1
+
+
+## Ask for a save and wait for it. "" once it is on the disk, or why it is not.
+func saved() -> String:
+	var mine := sim.save("")
+	while true:
+		var a: Array = await save_done
+		if a[0] < 0:
+			return "the run was closed"
+		if a[0] == mine:
+			await get_tree().process_frame # (it is said in the middle of a frame, and the run may be left now)
+			return a[1]
+	return ""
+
+
 ## Save the run, let go of it, and clear the screen.
 func leave() -> void:
 	playing = false
 	_saving = -1
 	sim.close()
+	save_done.emit(-1, "closed") # (nobody is to wait for an answer any more)
 	status = {}
 	for n: Node in [world, rig, hud, _names]:
 		if n != null:

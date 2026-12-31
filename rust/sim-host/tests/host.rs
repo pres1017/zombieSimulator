@@ -182,6 +182,48 @@ fn a_run_stopped_and_opened_again_goes_on_as_if_it_had_not_been() {
     assert!(told.iter().any(|e| e["tick"].as_i64().unwrap() < 97 && !e["text"].as_str().unwrap().is_empty()));
 }
 
+/// An older save is opened and not played on from: measuring, and opening the run anew, are of that moment and
+/// not of the newest save (issue 52).
+#[test]
+fn an_older_save_that_was_opened_is_what_the_run_stands_on() {
+    let d = Dir::new("older");
+    let mut h = Host::start(new_run(&d, "r"));
+    started(&h);
+    let dir = d.0.join("r");
+    let mut saves = vec![];
+    for t in [30, 90] {
+        until(&h, t);
+        assert!(h.rest(Duration::from_secs(30)));
+        saves.push((h.status().save.unwrap(), t, digest(&mut h)));
+    }
+    let [(a, at, was), (b, ..)] = &saves[..] else { unreachable!() };
+    assert_ne!(a, b);
+    let open = |save| {
+        let h = Host::start(Setup::Open { dir: dir.clone(), save });
+        started(&h);
+        h
+    };
+    let close = |h: Host| {
+        h.stop(true);
+        wait(&h, Host::ended);
+    };
+    close(h);
+    let mut h = open(Some(*a));
+    assert_eq!((h.status().save, h.status().tick), (Some(*a), *at));
+    // measured: played on, and nothing of it kept
+    let n = h.trial();
+    wait(&h, |h| h.saves().iter().any(|s| s.0 == n && s.1.is_ok()));
+    until(&h, 50);
+    let stands = h.status().save;
+    close(h);
+    h = open(stands);
+    assert_eq!((h.status().tick, digest(&mut h)), (*at, was.clone()));
+    // looking at it cost nothing of what came after
+    close(h);
+    let h = open(None);
+    assert_eq!((h.status().save, h.status().tick), (Some(*b), 90));
+}
+
 #[test]
 fn what_cannot_be_opened_says_why_and_a_damaged_save_is_passed_over() {
     let d = Dir::new("bad");
