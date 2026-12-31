@@ -1,0 +1,82 @@
+name: Test mobile handoff dispatch
+on:
+  pull_request:
+    branches: [simulation]
+    paths:
+      - .github/workflows/opus-mobile.yml
+      - .github/workflows/test-opus-mobile.yml
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise dispatch with mocked GitHub and Claude responses
+        shell: python
+        run: |
+          import io, json, os, tempfile, textwrap
+          from pathlib import Path
+          from unittest.mock import patch
+
+          workflow = Path(".github/workflows/opus-mobile.yml").read_text()
+          source = textwrap.dedent(workflow.split("shell: python\n        run: |\n", 1)[1])
+          sha = "a" * 40
+          owner = dict(id=26262146, login="pres1017")
+          repo = dict(id=1155046367)
+          pr = dict(state="open", merged=False, user=owner,
+                    base=dict(repo=repo, ref="simulation-mobile"),
+                    head=dict(repo=repo, ref="feature", sha=sha))
+          tags = dict(send="ASTRA_CONTINUE", fix="ASTRA_FIX", decision="PRESTON_DECISION_REQUIRED",
+                      review="ASTRA_REVIEW_READY", blocked="BLOCKED", hold="ASTRA_HOLD", final="ASTRA_FINAL")
+
+          def check(history, expected, closed=False):
+              comments = []
+              for i, word in enumerate(history.split(), 1):
+                  tag = tags.get(word, tags["decision"])
+                  body = tag + " " + ("b"*40 if word == "old" else sha) + "\n"
+                  comments.append(dict(id=i, body=body + ("" if word == "empty" else "task"),
+                                       user=dict(id=1) if word == "foreign" else owner,
+                                       created_at=1, updated_at=2 if word == "edited" else 1))
+                  if word in ("send", "fix"):
+                      command = comments[-1]
+              calls = []
+              def respond(req, timeout):
+                  if req.data:
+                      calls.append(json.loads(json.loads(req.data)["text"]))
+                      result = dict(claude_code_session_url="mock")
+                  elif "/pulls/" in req.full_url:
+                      result = dict(pr, state="closed") if closed else pr
+                  elif req.full_url.endswith("page=1"):
+                      result = [dict(id=0, user=dict(id=1))] * 99 + comments[:1]
+                  else:
+                      result = comments[1:]
+                  return io.StringIO(json.dumps(result))
+
+              with tempfile.NamedTemporaryFile("w") as event, patch("urllib.request.build_opener") as mock:
+                  json.dump(dict(issue=dict(number=59), comment=command), event)
+                  event.flush()
+                  mock.return_value.open.side_effect = respond
+                  os.environ.update(GITHUB_EVENT_PATH=event.name, GH_TOKEN="mock",
+                                    ROUTINE_ID="trig_mock", ROUTINE_TOKEN="mock")
+                  try:
+                      exec(source, {})
+                  except SystemExit as status:
+                      if expected:
+                          raise AssertionError(history) from status
+                  payload = dict(pr=59, comment_id=command["id"], head=sha,
+                                 action=command["body"].split()[0])
+                  assert calls == ([payload] if expected else []), (history, calls)
+
+          for history in ("send", "hold send decision send", "send review fix", "send blocked send",
+                          "send decision send blocked send", "send decision send decision fix"):
+              check(history, True)
+          for history in ("send send", "send decision send send", "send foreign send", "send edited send",
+                          "send old send", "send empty send", "send hold send", "send decision send hold",
+                          "send decision send final", "send decision send blocked", "send decision send blocked send send"):
+              check(history, False)
+          check("send decision send", False, closed=True)
+          print("18 dispatch scenarios passed")

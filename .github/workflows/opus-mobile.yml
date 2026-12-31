@@ -60,6 +60,12 @@ jobs:
 
           if not eligible(get(f'pulls/{n}')):
               sys.exit(0)
+          # One dispatch per completed exchange, even if the branch did not move.
+          # Only an explicit new coordinator command can resume work.
+          previous = returned = 0
+          returns = {f'{tag} {sha}' for tag in (
+              'PRESTON_DECISION_REQUIRED', 'BLOCKED', 'ASTRA_REVIEW_READY',
+              'ASTRA_REREVIEW_READY', 'MILESTONE_COMPLETE')}
           found = False
           page = 1
           while True:
@@ -75,15 +81,21 @@ jobs:
                   elif header == f'ASTRA_FINAL {sha}':
                       sys.exit(0)
                   elif item['id'] < cid and body.strip() and header in (f'ASTRA_FIX {sha}', f'ASTRA_CONTINUE {sha}'):
-                      sys.exit(0)
-                  elif item['id'] > cid and header in [f'{tag} {sha}' for tag in
-                          ('BLOCKED','PRESTON_DECISION_REQUIRED','ASTRA_HOLD')]:
+                      previous = max(previous, item['id'])
+                  elif item['id'] < cid and body.strip() and header in returns:
+                      returned = max(returned, item['id'])
+                  elif item['id'] > cid and (header in returns or header == f'ASTRA_HOLD {sha}'):
+                      print(f'Skipped {cid}: superseded by {item["id"]}.')
                       sys.exit(0)
               if len(batch) < 100:
                   break
               page += 1
           if not found or not eligible(get(f'pulls/{n}')):
               sys.exit(0)
+          if previous and previous >= returned:
+              sys.exit(f'Not dispatched: comment {cid} duplicates an outstanding handoff '
+                       f'{previous} on PR #{n} at {sha}.')
+          print(f'Dispatching PR #{n} comment {cid} at {sha} after return {returned}.')
           rid = os.environ['ROUTINE_ID']
           token = os.environ['ROUTINE_TOKEN']
           if not re.fullmatch(r'trig_[a-zA-Z0-9_-]+', rid) or not token:
