@@ -1,17 +1,25 @@
 name: Dispatch mobile implementation
 on:
-  push:
-    branches: [automation/opus-mobile-dispatch]
-    paths: [.github/workflows/opus-mobile.yml]
-permissions: {}
+  issue_comment:
+    types: [created]
+permissions:
+  pull-requests: read
+  issues: read
 jobs:
   dispatch:
-    if: github.repository_id == '1155046367' && github.event.before == 'ff049ad85e6414b3d07be02abec6e02350297c44' && github.run_attempt == 1
+    if: >-
+      github.repository_id == '1155046367' && github.event.issue.pull_request &&
+      github.event.comment.user.id == 26262146 && github.actor == 'pres1017' &&
+      github.run_attempt == 1 &&
+      (startsWith(github.event.comment.body, 'ASTRA_FIX ') ||
+       startsWith(github.event.comment.body, 'ASTRA_CONTINUE '))
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    concurrency: opus-mobile-${{ github.event.issue.number }}
     steps:
-      - name: Check routine connectivity without a valid assignment
+      - name: Validate live handoff and call Claude Code once
         env:
+          GH_TOKEN: ${{ github.token }}
           ROUTINE_ID: ${{ secrets.OPUS_ROUTINE_ID }}
           ROUTINE_TOKEN: ${{ secrets.OPUS_ROUTINE_TOKEN }}
         shell: python
@@ -23,11 +31,64 @@ jobs:
                   return None
 
           http = urllib.request.build_opener(NoRedirect)
+          def get(path):
+              req = urllib.request.Request('https://api.github.com/repos/pres1017/zombieSimulator/' + path,
+                  headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN']})
+              with http.open(req, timeout=15) as response:
+                  return json.load(response)
+
+          with open(os.environ['GITHUB_EVENT_PATH']) as f:
+              event = json.load(f)
+          n = int(event['issue']['number'])
+          c = event['comment']
+          cid = int(c['id'])
+          def split(body):
+              return body.replace('\r\n', '\n').partition('\n')
+          line, _, prompt = split(c['body'])
+          match = re.fullmatch(r'(ASTRA_FIX|ASTRA_CONTINUE) ([0-9a-f]{40})', line)
+          if not match or not prompt.strip():
+              sys.exit(0)
+          action, sha = match.groups()
+          owner = 26262146
+          repo = 1155046367
+          def eligible(p):
+              return (p['state'] == 'open' and not p['merged'] and p['user']['id'] == owner
+                      and p['user']['login'] == 'pres1017'
+                      and p['base']['repo']['id'] == repo and p['base']['ref'] == 'simulation-mobile'
+                      and (p['head']['repo'] or {}).get('id') == repo and p['head']['sha'] == sha
+                      and p['head']['ref'] not in ('simulation', 'simulation-mobile'))
+
+          if not eligible(get(f'pulls/{n}')):
+              sys.exit(0)
+          found = False
+          page = 1
+          while True:
+              batch = get(f'issues/{n}/comments?per_page=100&page={page}')
+              for item in batch:
+                  if item['user']['id'] != owner or item['user']['login'] != 'pres1017':
+                      continue
+                  if item['updated_at'] != item['created_at']:
+                      continue
+                  header, _, body = split(item['body'])
+                  if item['id'] == cid:
+                      found = item['body'] == c['body']
+                  elif header == f'ASTRA_FINAL {sha}':
+                      sys.exit(0)
+                  elif item['id'] < cid and body.strip() and header in (f'ASTRA_FIX {sha}', f'ASTRA_CONTINUE {sha}'):
+                      sys.exit(0)
+                  elif item['id'] > cid and header in [f'{tag} {sha}' for tag in
+                          ('BLOCKED','PRESTON_DECISION_REQUIRED','ASTRA_HOLD')]:
+                      sys.exit(0)
+              if len(batch) < 100:
+                  break
+              page += 1
+          if not found or not eligible(get(f'pulls/{n}')):
+              sys.exit(0)
           rid = os.environ['ROUTINE_ID']
           token = os.environ['ROUTINE_TOKEN']
           if not re.fullmatch(r'trig_[a-zA-Z0-9_-]+', rid) or not token:
               sys.exit('Configure OPUS_ROUTINE_ID and OPUS_ROUTINE_TOKEN in Actions secrets.')
-          payload = dict(pr=55, comment_id=0, head="ff049ad85e6414b3d07be02abec6e02350297c44", action="CONNECTIVITY_TEST_ONLY", note="No assignment. Exit without changes, comments or implementation.")
+          payload = dict(pr=n, comment_id=cid, head=sha, action=action)
           request = urllib.request.Request(
               f'https://api.anthropic.com/v1/claude_code/routines/{rid}/fire',
               data=json.dumps({'text':json.dumps(payload)}).encode(),
@@ -37,8 +98,6 @@ jobs:
               with http.open(request, timeout=30) as response:
                   if not json.load(response).get('claude_code_session_url'):
                       sys.exit('Unknown dispatch result. Check Claude before taking action.')
-          except urllib.error.HTTPError as error:
-              sys.exit('Claude HTTP status ' + str(error.code))
           except Exception:
               sys.exit('Dispatch unconfirmed. Check Claude task history before taking action.')
           print('Claude Code accepted the handoff.')
