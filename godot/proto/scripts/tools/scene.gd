@@ -31,9 +31,7 @@ func run() -> void:
 		return
 	var at := int(Main.arg("at", "0"))
 	if at > 0:
-		# (the run stops by itself when the outbreak is over: on from there)
-		while not await play_to(at, 10.0):
-			main.hud.visible = false
+		await play_to(at)
 	RenderingServer.render_loop_enabled = true
 	get_window().content_scale_factor = float(Main.arg("scale", "2.625"))
 	main.hud.visible = Main.arg("hud", "1") == "1"

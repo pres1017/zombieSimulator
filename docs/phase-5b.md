@@ -18,6 +18,14 @@ Started 31 December 2026, after 5A was merged. The assignment is in the [roadmap
 | **Farms and shops** (`chunk/farmyard.rs`) | Open sheds with hay, windpumps, pens, feed bins, gas tanks, tractors, bales in the meadows, fence posts by country roads. Benches, newspaper boxes, ice chests, dumpsters and pallets at the shops. |
 | **Fronts against a wall** (issue 45) | 48 buildings of 7,253 in Little Tallis and East Navarro had their front against a neighbor's wall, 9 of them no homes. They now face a side with open ground; 4 farms and homes have none (`examples/fronts`). |
 
+![The same store on an ordinary morning, half abandoned and after people came back; farms; a street that families have fled](phase-5b/places.jpg)
+
+## Films
+
+Made by the `films` workflow, with sound: `25` one crossing at the same hour on days 1, 3, 6, 12 and 22 of a county that comes through; `26` a storm over the town; `27` a farm in the morning; `91` the family that flees to the crowded school of film 91, whose classrooms are now shared.
+
 ## Open
 
-Films of one block through ordinary life, flight, abandonment and recovery. Speed and memory on the phone, for all of this too, are measured at the end of Phase 5.
+- Speed and memory on the phone, for all of this too: measured at the end of Phase 5, with both looks (Preston, 30 December).
+- The light is gray from about half the homes empty, not only when all are.
+- What stands about farms and shops is not known to the engine: people may walk through a pen or a shed.

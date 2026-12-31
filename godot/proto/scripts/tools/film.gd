@@ -151,6 +151,11 @@ const FILMS := {
 	"98-one-against-four": {of = INDOORS, at = 243, look = "t0", ppm = 58.0, pace = 2, lasts = 34, follow = 0, who = 2295, portrait = true, soon = true},
 	"99-the-door-is-down": {of = INDOORS, at = 270, look = "t0", ppm = 56.0, pace = 2, lasts = 62, follow = 0, who = 533, portrait = true, soon = true},
 	"92-six-in-a-house": {of = INDOORS, at = 285, look = "t0", ppm = 60.0, pace = 2, lasts = 34, follow = 0, who = 1707, portrait = true, soon = true},
+	# (Phase 5B, docs/phase-5b.md, in the look of Phase 5: one block at the same hour of an ordinary day, as people flee,
+	# empty, taken back and lived in again; a storm over the town; a farm in the morning)
+	"25-one-block-over-weeks": {county = "small", of = ["hard_won", 1], at = 170, spot = Vector2(9950, 12000), look = "t0", ppm = 9.0, pace = 3, lasts = 50, days = [1, 3, 6, 12, 22], portrait = true},
+	"26-the-storm": {county = "small", of = ["hard_won", 1], at = 1091, spot = Vector2(9950, 12000), look = "t0", ppm = 11.0, pace = 4, lasts = 40, portrait = true},
+	"27-a-farm-in-the-morning": {county = "small", of = ["hard_won", 1], at = 122, spot = Vector2(9586, 20186), look = "t0", ppm = 9.0, pace = 5, lasts = 30, portrait = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -185,7 +190,7 @@ func run() -> void:
 	await frames(3)
 	var n := Main.arg("name")
 	# (those before Phase 5 are as they were made then)
-	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") else "4") == "5")
+	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.left(2) in ["25", "26", "27"] else "4") == "5")
 	var of: Array = FILMS[n].get("of", ["catastrophic", 7587])
 	var started: bool
 	if Main.arg("run") != "": # (a moment that was kept: see film.sh)
@@ -422,6 +427,8 @@ func _film(name_: String, f: Dictionary) -> void:
 			await _there()
 			_play()
 			told.cuts = told.get("cuts", []) + [snappedf(float(n) / FPS, 0.1)]
+		if f.has("days"): # (that it is over is not what this one shows)
+			(main.hud as TownHud)._over.visible = false
 		if f.get("drives", false) and _ride():
 			_cut = 2.5
 			told.cuts = told.get("cuts", []) + [snappedf(float(n) / FPS, 0.1)]
