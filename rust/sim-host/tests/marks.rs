@@ -80,7 +80,9 @@ fn drawn(live: &mut Live, p: (f32, f32), ppm: f32) -> [Vec<(f32, f32)>; 3] {
     (0..40).for_each(|_| live.frame(eye(p.0, p.1, ppm, 1.0)));
     let d = &live.scars().drawn;
     let at = |v: &Vec<f32>| v.as_chunks::<20>().0.iter().map(|c| (c[3], -c[11])).collect::<Vec<_>>();
-    let things = d.things.iter().enumerate().filter(|t| t.0 != thing::CHIMNEY).flat_map(|t| at(t.1));
+    // (bins and bicycles stand there in the best of times; they are for the test below)
+    let always = [thing::CHIMNEY, thing::BIN, thing::BIKE];
+    let things = d.things.iter().enumerate().filter(|t| !always.contains(&t.0)).flat_map(|t| at(t.1));
     [at(&d.decals), at(&d.weeds), things.collect()]
 }
 
@@ -164,6 +166,10 @@ fn a_yard_goes_wild_only_when_the_last_of_the_house_is_gone() {
     for last in [What::Perished, What::Left] {
         assert!(wild(&[one[0], one[1], mark(last, of(b)[1])]));
     }
+    // (or they left in a hurry: until somebody comes back)
+    let fled = mark(What::Fled, of(b)[0]);
+    assert!(wild(&[fled]));
+    assert!(!wild(&[fled, mark(What::CameBack, of(b)[0])]));
 }
 
 #[test]
@@ -271,11 +277,13 @@ fn all_that_is_drawn_comes_from_something_that_happened_near() {
         if weeds.is_empty() {
             assert!(marks.iter().all(|p| near(*p) || by_car(*p)), "about building {b}");
         }
-        // a yard goes wild only if nobody of those who lived there is left, and nobody else is in it
+        // a yard goes wild only if nobody of those who lived there is left or they fled, and nobody else is in it
         if live.states()[b * 4] & GIVEN_UP != 0 {
             wild += 1;
             let lived: Vec<_> = (0..map.homes.len()).filter(|&k| map.homes[k] == b as i32).collect();
-            assert!(!lived.is_empty() && lived.iter().all(|&k| gone(k)) && now.houses[b * 4 + 1] == 0, "{b}");
+            let fled = row.iter().any(|m| m.what == What::Fled && m.b == b as i32);
+            let left = lived.iter().all(|&k| gone(k)) || fled;
+            assert!(!lived.is_empty() && left && now.houses[b * 4 + 1] == 0, "{b}");
         }
     }
     assert!(all > 20, "{all}");
@@ -516,4 +524,69 @@ fn a_dense_place_is_made_ready_bit_by_bit_and_within_its_limits() {
         }
     }
     assert!((18..=24).contains(&frames), "{frames}");
+}
+
+/// Homes that were left in a hurry show it: a mark at a home, for somebody who lives there, and no more light than
+/// the grid can feed.
+#[test]
+fn a_home_left_in_a_hurry_is_told_of_once_somebody_who_lives_there_has_gone() {
+    let d = Dir::new("fled");
+    let h = begin(&d, "run");
+    let map = h.map().unwrap();
+    h.until(TICKS);
+    wait(&h, |h| h.snap().is_some_and(|s| s.tick == TICKS));
+    let s = loop {
+        h.until(TICKS + 1);
+        if let Some(s) = h.snap().filter(|s| s.tick == TICKS + 1) {
+            break s;
+        }
+    };
+    let fled: Vec<_> = s.marks.since(0).into_iter().filter(|m| m.what == What::Fled).collect();
+    assert!(fled.len() > 20, "{} homes were left", fled.len());
+    for m in fled {
+        assert_eq!(map.homes[m.who as usize], m.b, "{m:?}");
+        assert!(m.n >= 1);
+    }
+}
+
+/// A street tells whether anybody keeps it: the bins stand or lie, the light follows (`life`), a town that was taken
+/// back carries the marks of those who searched it. And nobody's front is against a neighbor's wall.
+#[test]
+fn a_street_shows_whether_its_homes_are_kept() {
+    let d = Dir::new("kept");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::of(&map, true));
+    let shut = (0..map.houses.len() as u32).filter(|&k| map.houses[k as usize].kind < 22 && land.shut(k)).count();
+    assert!(shut <= 3, "{shut} buildings face a wall");
+
+    let mut real = (*at(&mut h, 3)).clone();
+    let t = &map.towns[0];
+    let homes: Vec<i32> = (0..map.houses.len() as i32)
+        .filter(|&b| map.homes.contains(&b))
+        .filter(|&b| dist((map.houses[b as usize].x, map.houses[b as usize].y), (t.x, t.y)) < 500.0)
+        .collect();
+    let mut look = |empty: bool, row: &[Mark]| {
+        homes.iter().for_each(|&b| real.houses[b as usize * 4 + 1] = u8::from(!empty));
+        let mut live = Live::new(map.clone(), land.clone());
+        live.take(made(&real, 8, row));
+        (0..40).for_each(|_| live.frame(eye(t.x, t.y, 4.0, 1.0)));
+        // (what stands has its up axis upright, what lies has not)
+        let things = &live.scars().drawn.things;
+        let bins = things[thing::BIN].as_chunks::<20>().0;
+        let down = bins.iter().filter(|b| b[5] < 0.5).count();
+        (live.life((t.x, t.y)).unwrap(), bins.len(), down, things[thing::SEARCHED].len() / 20)
+    };
+    let now = 3;
+    let mark = |what, b: i32, x: f32, y: f32| Mark { t: now, what, x, y, b, room: 0, who: -1, n: 1, floor: -1 };
+    let (life, bins, down, searched) = look(false, &[]);
+    assert!(life == 1.0 && bins > 0 && down == 0 && searched == 0, "{life} {bins} {down} {searched}");
+    let house = |b: i32| (map.houses[b as usize].x, map.houses[b as usize].y);
+    let mut row: Vec<Mark> = homes.iter().map(|&b| mark(What::Fled, b, house(b).0, house(b).1)).collect();
+    let (life, _, down, searched) = look(true, &row);
+    assert!(life == 0.0 && down > bins / 2 && searched == 0, "{life} {down} of {bins} {searched}");
+    row.push(mark(What::Cleared, -1, t.x, t.y));
+    row.extend(homes.iter().map(|&b| mark(What::CameBack, b, house(b).0, house(b).1)));
+    let (life, _, down, searched) = look(false, &row);
+    assert!((0.5..0.9).contains(&life) && down == 0 && searched > 0, "{life} {down} {searched}");
 }

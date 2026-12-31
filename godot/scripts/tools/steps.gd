@@ -37,7 +37,13 @@ func begin(county: String, rules: Variant, seed_value: int, more := PackedString
 ## Go on to a tick as fast as it can.
 func play_to(tick: int, seconds := 600.0) -> bool:
 	main.sim.until(tick)
-	var there := await until(func() -> bool: return main.sim.tick() >= tick, seconds)
+	# (it stops by itself where the outbreak is over: on from there)
+	var asked := [Time.get_ticks_msec()]
+	var there := await until(func() -> bool:
+		if main.sim.tick() < tick and Time.get_ticks_msec() - asked[0] > 5000:
+			asked[0] = Time.get_ticks_msec()
+			main.sim.until(tick)
+		return main.sim.tick() >= tick, seconds)
 	# (all of them where that tick has them)
 	main._arrived = main._between
 	await frames(2)

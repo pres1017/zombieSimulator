@@ -2972,6 +2972,12 @@ pub(super) fn travel_x(
         };
         r.log(ev.i("n", 1 + party.len() as i64));
     }
+    // (what they leave behind shows that they went in a hurry: a home, not a place they were passing through)
+    let act = r.snap.sim.H.action.data[i];
+    if mode == M_INSIDE && b0 >= 0 && r.snap.sim.H.home.data[i] == b0 && [4, 5, 11, 12].contains(&act) {
+        let ev = Ev::new("leaves_home").i("a", i as i64).i("bld", i64::from(b0)).i("n", 1 + party.len() as i64);
+        r.log(ev.s("why", action_name(act)).i("car", i64::from(car.is_some())));
+    }
     if others.is_empty() {
         return Ok(());
     }

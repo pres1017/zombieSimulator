@@ -475,3 +475,32 @@ fn what_is_broken_is_where_it_gave() {
     println!("{right:?} of {all:?}");
     assert!(all.iter().sum::<usize>() > 100 && right[1..] == all[1..] && right[0] * 10 >= all[0] * 9);
 }
+
+/// At breakfast a small farm kitchen has more people in it than places kept free: they stand closer, not inside
+/// each other (Phase 5B).
+#[test]
+fn in_a_full_kitchen_nobody_stands_inside_anybody() {
+    let d = Dir::new("kitchen");
+    let (mut h, map, land) = county(&d, "run");
+    let s = ticks(&mut h, 145, 146).pop().unwrap();
+    let mut full = 0;
+    for b in (0..map.houses.len()).filter(|&b| map.houses[b].kind == 2) {
+        if (0..s.people.at.len()).filter(|&k| s.people.at[k] == b as i32 && s.people.floor[k] == 0).count() < 5 {
+            continue;
+        }
+        let mut live = Live::new(map.clone(), land.clone());
+        live.take(s.clone());
+        live.inside.open(&map, &land, Some((b as u32, 0)));
+        let l = &land.lots[b];
+        for f in 1..4 {
+            live.frame(Eye { ppm: 16.0, lasts: 25.0, ..eye(l.x, l.y, 8.0, f as f32 * DT) });
+        }
+        let seen = live.inside.seen();
+        full += 1;
+        for (i, a) in seen.iter().enumerate() {
+            let near = seen[i + 1..].iter().find(|o| dist(a.at, o.at) < 0.28);
+            assert!(near.is_none(), "farm {b}: {:?} {} stands in {:?}", a.kind, a.id, near.map(|o| o.id));
+        }
+    }
+    assert!(full > 20, "only {full} full farmhouses");
+}

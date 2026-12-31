@@ -8,6 +8,7 @@
 # 72 and 73 follow somebody in the sheet of Phase 4A, upright as on a phone (docs/phase-4a.md); 73 across a save.
 # 80 and 81 are the camera that finds its own way (docs/phase-4b.md); 82 is the county played back (docs/phase-4c.md).
 # 90 to 99 are of Phase 5A (docs/phase-5a.md), with sound; 90 has the look of Phase 4 beside it; 92 and 97 to 99 are fights.
+# 25 to 27 are of Phase 5B (docs/phase-5b.md), with sound.
 # SHORT=1 makes a tenth of each; JOBS at once (2). Needs the desktop build, ffmpeg and xvfb.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -29,7 +30,7 @@ one() {
     return
   fi
   local sound=()
-  [ "${1%%-*}" -ge 90 ] && sound=(--write-movie "$OUT/$1.avi")
+  [[ ${1%%-*} -ge 90 || ${1%%-*} = 2[5-7] ]] && sound=(--write-movie "$OUT/$1.avi")
   export XDG_DATA_HOME; XDG_DATA_HOME=$(mktemp -d)
   # (these go on from a moment that was kept, the one before film 41's shot: Phase 3G's benchmark)
   local kept=()

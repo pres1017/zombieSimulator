@@ -55,6 +55,8 @@ pub enum What {
     /// Somebody died with no fight: of hunger, thirst, an illness or a wound gone bad, or of a bite (then
     /// `Turned` comes next).
     Perished,
+    /// `n` of those who live here left it in a hurry, `who` leading them.
+    Fled,
     /// Somebody has left the county for good.
     Left,
     /// The outbreak is over in all the county.
@@ -87,7 +89,7 @@ pub fn room(name: &str) -> u32 {
     name.bytes().fold(0x811c_9dc5, |h: u32, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)).max(1)
 }
 
-const KINDS: [&str; 29] = [
+const KINDS: [&str; 30] = [
     "abandon_car",
     "all_clear",
     "back_to_school",
@@ -102,6 +104,7 @@ const KINDS: [&str; 29] = [
     "guard_in",
     "home_again",
     "horde_siege",
+    "leaves_home",
     "place_opens",
     "place_resumes",
     "put_down_turning",
@@ -192,6 +195,7 @@ pub fn read(e: &Event, place: &dyn Fn(usize) -> Option<(f32, f32)>, out: &mut Ve
         }
         "brute_breach" => put(What::Breached, -1, count("n")),
         "horde_siege" => put(What::Besieged, -1, count("n")),
+        "leaves_home" => put(What::Fled, id("a"), count("n")),
         "abandon_car" => put(What::LeftCar, id("v"), count("n")),
         "crash" => put(What::Crashed, id("v"), 1),
         "shelves_empty" | "raid" => put(What::Emptied, -1, 1),

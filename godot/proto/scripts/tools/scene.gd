@@ -48,6 +48,8 @@ func run() -> void:
 	if Main.arg("wet") != "":
 		(main.world as Town).wet = float(Main.arg("wet"))
 		(main.world as Town).wet_held = true
+	if Main.arg("sky") != "": # (cloud/rain/fog)
+		(main.world as Town).sky_held = Array(Main.arg("sky").split_floats("/"))
 	(main.hud as TownHud).show_looks(Main.arg("looks") == "1")
 	await frames(3)
 	(main.rig as TownRig).face(float(Main.arg("turn", "0")) * PI / 2)
@@ -103,7 +105,7 @@ func run() -> void:
 			await frames(2)
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(_dir.path_join("%s.png" % l.replace(":", "_").replace("/", "_")))
-		print("SCENE ", l, " at ", place, " ", (main.world as Town).counts, " marks ", (main.world as Town).marked, " made ", main.sim.stage_made(), " calls ",
+		print("SCENE ", l, " at ", place, " life ", snappedf((main.world as Town).life, 0.01), " ", (main.world as Town).counts, " marks ", (main.world as Town).marked, " made ", main.sim.stage_made(), " calls ",
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), " tris ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		if Main.arg("cost") != "":
 			await cost(l)
@@ -369,6 +371,8 @@ func opened() -> void:
 		main.show_one(3, b)
 		(main as TownMain)._floor = int(p[1]) if p.size() > 1 else 0
 		var near: float = float(p[3]) if p.size() > 3 else (main as TownMain)._whole(b)
+		if p.size() > 4: # (nothing covers the picture, so its middle is the middle)
+			main.rig.lean = Vector2.ZERO
 		main.rig.go(main._where(3, b), near, true)
 		await frames(3)
 		await until(func() -> bool:

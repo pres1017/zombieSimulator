@@ -44,6 +44,7 @@ fn kind_of(kind: i8, r: &Room) -> Option<Kind> {
     let hub = r.is(HUB);
     Some(match name {
         "emergency room" => (3.8, 4.4, false, &["cubicle"]),
+        // (the corridors of a school, a hospital and a home for the old stay corridors)
         "operating room" => (7.5, 7.0, true, &["theater", "theater", "scrub room"]),
         "patient rooms" => single,
         n if n.starts_with("resident room") => single,
@@ -53,8 +54,8 @@ fn kind_of(kind: i8, r: &Room) -> Option<Kind> {
         "holding cells" => (3.4, 3.6, true, &["cell"]),
         "studio" => (6.0, 5.2, true, &["studio", "file room", "studio", "office"]),
         "nurses' station" | "nurse's office" => (5.0, 4.8, true, CARE),
-        _ if hub && matches!(kind, 8 | 9 | 21) && name != "waiting room" => (5.6, 5.0, true, CARE),
-        _ if hub && matches!(kind, 10 | 12 | 15) && name != "lobby" => (6.0, 5.0, true, DESK_SIDE),
+        _ if hub && kind == 9 && name != "waiting room" => (5.6, 5.0, true, CARE),
+        _ if hub && matches!(kind, 12 | 15) && name != "lobby" => (6.0, 5.0, true, DESK_SIDE),
         "conference room" => (8.0, 6.4, true, &["conference room", "conference room", "office"]),
         "break room" | "restroom" | "vestry" => (6.4, 5.4, true, STAFF),
         n if n.contains("office") => (6.4, 5.6, true, OFFICES),

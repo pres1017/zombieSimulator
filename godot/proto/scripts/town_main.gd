@@ -594,11 +594,38 @@ func _act(delta: float) -> void:
 		t.renew()
 
 
+var _looked_about := 0
+var _lived := 1.0
+
+
 func _tell_time() -> void:
 	super()
 	var t := world as Town
 	if not t.wet_held:
 		t.wet = Town.wetness(minute(), sim.stage_rain())
+	if not Town.horror:
+		return
+	var sky := Town.sky(minute(), sim.stage_rain(), int(menu.about.get("seed", 0)))
+	var now := Time.get_ticks_msec()
+	if now >= _looked_about: # (twice a second is enough to see whether a street is lived in)
+		_looked_about = now + 500
+		var how := sim.stage_life(rig.position)
+		_lived = smoothstep(0.3, 1.0, how) if how >= 0.0 else 0.8
+	var was := [t.life, t.cloud, t.rain, t.fog]
+	# (one comes into another street, and the light changes on the way)
+	t.life = _lived if t.life_new else move_toward(t.life, _lived, get_process_delta_time() * 0.6)
+	t.life_new = false
+	t.cloud = sky[0]
+	t.rain = sky[1]
+	t.fog = sky[2]
+	if t.sky_held.size() == 3:
+		t.cloud = t.sky_held[0]
+		t.rain = t.sky_held[1]
+		t.fog = t.sky_held[2]
+	if was != [t.life, t.cloud, t.rain, t.fog]:
+		t.set_hour(t.hour)
+	else:
+		t._rains()
 
 
 func leave() -> void:

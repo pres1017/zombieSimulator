@@ -22,7 +22,7 @@ pub(super) fn kinds(which: u32, id: u32) -> u32 {
 
 impl Maker<'_> {
     /// Whether something of about `r` m has room at a place in the frame of building `k`.
-    fn vacant(&self, k: u32, f: &Frame, at: P, r: f32, taken: &[(P, f32)]) -> bool {
+    pub(super) fn vacant(&self, k: u32, f: &Frame, at: P, r: f32, taken: &[(P, f32)]) -> bool {
         let p = f.at(at.0, at.1, 0.0);
         let (x, y) = (p[0] + self.c.x, self.c.y - p[2]);
         self.land.house_at(x, y, r + 0.3).is_none()

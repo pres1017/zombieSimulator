@@ -229,7 +229,7 @@ pub fn vehicle(which: usize, fine: bool) -> Mesh {
 }
 
 /// What lies or stands about (`scars::thing`), by number.
-pub const THINGS: usize = 11;
+pub const THINGS: usize = 15;
 
 /// One of them, its foot at the origin.
 pub fn thing(which: usize) -> Mesh {
@@ -326,6 +326,47 @@ pub fn thing(which: usize) -> Mesh {
                     f.block(m, (a, 0.0), (0.58, 0.44), h, h + 0.23, look);
                 }
             }
+        }
+        // a bin on two wheels, its lid to the street
+        11 => {
+            f.block(m, (0.0, 0.0), (0.56, 0.62), 0.10, 0.96, paint(0.95));
+            f.block(m, (0.0, -0.03), (0.64, 0.74), 0.96, 1.05, paint(0.72));
+            f.block(m, (0.0, 0.34), (0.50, 0.06), 0.88, 0.94, of(0x24262a));
+            for a in [-0.27, 0.27] {
+                f.block(m, (a, 0.26), (0.08, 0.24), 0.0, 0.24, plain(sf::PLAIN, RUBBER));
+            }
+        }
+        // a front door that stands open: the dark behind it, and the leaf against the wall. The wall is along x.
+        12 => {
+            f.block(m, (0.0, 0.0), (0.98, 0.10), 0.12, 2.16, of(0x1c1719));
+            f.block(m, (-0.50, -0.46), (0.07, 0.90), 0.14, 2.12, paint(1.0));
+        }
+        // what searchers spray on the wall of a house they have been through: a cross, and what they found beside it
+        13 => {
+            let spray = of(0xe8622c);
+            for turn in [0.0f32, 1.0] {
+                for k in 0..9 {
+                    let a = (k as f32 - 4.0) * 0.125;
+                    let h = 1.35 + if turn > 0.0 { a } else { -a };
+                    f.block(m, (a, 0.0), (0.17, 0.05), h - 0.085, h + 0.085, spray);
+                }
+            }
+            f.block(m, (0.0, 0.0), (0.10, 0.05), 1.72, 1.92, spray);
+            f.block(m, (-0.52, 0.0), (0.14, 0.05), 1.30, 1.38, spray);
+            f.block(m, (0.50, 0.0), (0.08, 0.05), 1.26, 1.44, spray);
+        }
+        // a child's bicycle
+        14 => {
+            for a in [-0.42, 0.42] {
+                for (h, w) in [(0.0, 0.26), (0.10, 0.46), (0.36, 0.46), (0.46, 0.26)] {
+                    f.block(m, (a, 0.0), (w, 0.06), h, h + 0.10, plain(sf::PLAIN, RUBBER));
+                }
+            }
+            f.block(m, (0.0, 0.0), (0.80, 0.07), 0.46, 0.55, paint(1.0));
+            f.block(m, (-0.18, 0.0), (0.07, 0.07), 0.30, 0.74, paint(1.0));
+            f.block(m, (-0.20, 0.0), (0.26, 0.14), 0.74, 0.80, of(0x26241f));
+            f.block(m, (0.36, 0.0), (0.07, 0.07), 0.30, 0.86, paint(1.0));
+            f.block(m, (0.34, 0.0), (0.08, 0.52), 0.86, 0.92, of(0x3a3c40));
         }
         _ => {
             f.block(m, (0.0, 0.0), (0.8, 0.8), 0.0, 1.6, plain(sf::BRICK, hex(0x9a5a44)));

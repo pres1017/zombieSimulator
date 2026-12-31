@@ -57,7 +57,11 @@ pub mod thing {
     pub const CHAIR: usize = 8;
     pub const SANDBAGS: usize = 9;
     pub const CHIMNEY: usize = 10;
-    pub const ALL: usize = 11;
+    pub const BIN: usize = 11;
+    pub const DOORWAY: usize = 12;
+    pub const SEARCHED: usize = 13;
+    pub const BIKE: usize = 14;
+    pub const ALL: usize = 15;
 }
 
 /// Bits that a building's state gets beside the engine's (`Live::states`).
@@ -89,6 +93,9 @@ const DRY: Rgb = [0.37, 0.05, 0.04];
 const OLD: Rgb = [0.27, 0.085, 0.065];
 /// Of the undead: it has not flowed for a while.
 const DEAD: Rgb = [0.17, 0.075, 0.065];
+/// Of the bins at the houses, and of children's bicycles.
+const BINS: [Rgb; 3] = [[0.24, 0.46, 0.30], [0.26, 0.38, 0.58], [0.46, 0.44, 0.41]];
+const BIKES: [Rgb; 4] = [[0.74, 0.22, 0.18], [0.22, 0.42, 0.66], [0.80, 0.62, 0.20], [0.68, 0.36, 0.56]];
 const MUD: Rgb = [0.34, 0.27, 0.19];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +171,8 @@ pub struct Drawn {
     pub left_out: usize,
     /// Marks in view that are yet to be made ready, in the frames that follow.
     pub waiting: usize,
+    /// Of each building with a wild yard: which of its places for weeds are free, one bit each.
+    soil: HashMap<u32, u64>,
 }
 
 pub struct Scars {
@@ -181,6 +190,8 @@ pub struct Scars {
     rooms: HashMap<u32, Vec<(u32, Mark)>>,
     homes: Vec<Home>,
     besieged: HashMap<u32, u32>,
+    /// Those who live there left in a hurry, by which mark and when, and have not come back to stay.
+    fled: HashMap<u32, (u32, i32)>,
     broken: HashMap<u32, u32>,
     /// On fire (1) or burnt down (2).
     burnt: HashMap<u32, u16>,
@@ -230,6 +241,7 @@ impl Scars {
             rooms: HashMap::new(),
             homes,
             besieged: HashMap::new(),
+            fled: HashMap::new(),
             broken: HashMap::new(),
             burnt: HashMap::new(),
             lost: vec![],
@@ -317,12 +329,19 @@ impl Scars {
                     self.besieged.entry(b).or_insert(k);
                 }
                 What::Burnt => _ = self.burnt.insert(b, m.n),
+                // (in and out again within a day: it was packed for once)
+                What::Fled if self.fled.get(&b).is_some_and(|f| m.t - f.1 < DAY as i32) => return,
+                What::Fled => _ = self.fled.insert(b, (k, m.t)),
+                What::CameBack => _ = self.fled.remove(&b),
                 _ => {}
             }
             // (what happened in a room is seen in that room)
-            if matches!(m.what, What::Bitten | What::Died | What::Turned | What::Rose | What::Fought | What::Shots) {
+            if matches!(
+                m.what,
+                What::Bitten | What::Died | What::Turned | What::Rose | What::Fought | What::Shots | What::Fled
+            ) {
                 self.rooms.entry(b).or_default().push((k, m));
-                if !matches!(m.what, What::Rose) {
+                if !matches!(m.what, What::Rose | What::Fled) {
                     return;
                 }
             }
@@ -374,14 +393,132 @@ impl Scars {
         (bits, hurt)
     }
 
-    /// How far the yard has grown over, 0 to 1: only of homes that have lost all who lived there, and
-    /// where nobody else is.
+    /// Whether a light was left on: those who lived there went in a hurry, nobody has come back, and it is one of
+    /// the houses where nobody thought of the switch. (It burns for as long as there is power.)
+    pub fn left_on(&self, b: usize, upto: usize) -> bool {
+        self.fled.get(&(b as u32)).is_some_and(|f| (f.0 as usize) < upto && dice(b as u32, 130) < 0.3)
+    }
+
+    /// How far the yard has grown over, 0 to 1: of homes that have lost all who lived there or that were left in
+    /// a hurry, and where nobody else is.
     fn wild(&self, b: usize, h: &[u8; 4], now: i32) -> f32 {
+        self.empty(b, h, now).map_or(0.0, |days| (days / WILD).clamp(0.0, 1.0))
+    }
+
+    /// For how many days nobody has kept a home: since all who lived there were lost, or left in a hurry and did
+    /// not come back to stay. None if somebody lives there or is in it.
+    fn empty(&self, b: usize, h: &[u8; 4], now: i32) -> Option<f32> {
         let home = &self.homes[b];
-        if home.lived == 0 || home.lost < home.lived || h[1] > 0 {
-            return 0.0;
+        if home.lived == 0 || h[1] > 0 {
+            return None;
         }
-        ((now - home.since) as f32 / DAY / WILD).clamp(0.0, 1.0)
+        let lost = (home.lost >= home.lived).then_some(home.since);
+        let left = self.fled.get(&(b as u32)).map(|f| f.1);
+        let since = lost.into_iter().chain(left).min()?;
+        Some((now - since).max(0) as f32 / DAY)
+    }
+
+    /// How a place fares by its homes, within some 130 m of it (in the country farther): 1 if every one of them is
+    /// lived in, 0 if all stand empty. Of a town that was taken back never quite 1. None where nobody ever lived.
+    pub fn life(&self, now: &Snap, at: P, upto: usize) -> Option<f32> {
+        let count = |r: f32| {
+            let (mut all, mut empty) = (0, 0);
+            for b in self.map.houses_in(at.0 - r, at.1 - r, r * 2.0) {
+                let (b, k) = (b as usize, b as usize * 4);
+                let l = &self.land.lots[b];
+                if self.homes[b].lived > 0 && dist((l.x, l.y), at) < r {
+                    let h: [u8; 4] = now.houses.get(k..k + 4).and_then(|h| h.try_into().ok()).unwrap_or_default();
+                    all += 1;
+                    empty += i32::from(self.empty(b, &h, now.tick as i32).is_some());
+                }
+            }
+            (all, empty)
+        };
+        let (all, empty) = Some(count(130.0)).filter(|n| n.0 > 3).unwrap_or_else(|| count(420.0));
+        if all == 0 {
+            return None;
+        }
+        let life = 1.0 - empty as f32 / all as f32;
+        let back = self.wide.iter().any(|c| (c.of as usize) < upto && dist(c.at, at) < c.r + 60.0);
+        Some(if back { life * 0.7 } else { life })
+    }
+
+    /// What says of a home from the street whether anybody keeps it: a bin and a child's bicycle where they belong,
+    /// or lying there; a front door that nobody shut. And on the walls of a town that was taken back, the mark of
+    /// those who searched it, which stays.
+    fn kept(&self, out: &mut Drawn, b: usize, now: &Snap, h: &[u8; 4], e: Eye, upto: u32) {
+        let (l, id, kind) = (&self.land.lots[b], b as u32, self.map.houses[b].kind);
+        let front = -l.d / 2.0;
+        let door = build::front_door(kind, l.w, id);
+        let whole = self.land.cuts.get(b).is_none_or(|c| {
+            let far = |c: P, x: f32| c.0 <= 0.0 || c.1 <= 0.0 || l.w / 2.0 - x > c.0;
+            far(c[0], -door) && far(c[1], door)
+        });
+        // (searched: once, however long ago, if the building stood in a town when that was taken back)
+        let town = self.wide.iter().any(|c| c.of < upto && dist(c.at, (l.x, l.y)) < c.r);
+        if town && whole && kind != 23 && dice(id, 141) < 0.75 {
+            let side = if door > 0.0 { -1.35 } else { 1.35 };
+            put_thing(out, thing::SEARCHED, l.outward((door + side, front - 0.07)), 0.0, l.angle, [1.0; 3], false);
+        }
+        if kind != 0 || self.homes[b].lived == 0 {
+            return;
+        }
+        let empty = self.empty(b, h, now.tick as i32);
+        let free = |p: P| self.land.house_at(p.0, p.1, 0.4).is_none();
+        if self.land.town(l.x, l.y) && dice(id, 142) < 0.72 {
+            let side = if door > 0.0 { -1.0 } else { 1.0 };
+            let p = l.outward((side * (l.w / 2.0 - 0.7), front - 0.75));
+            let down = empty.is_some_and(|d| d > 0.4 + 5.0 * dice(id, 143));
+            if free(p) {
+                let turn = if down { (dice(id, 144) - 0.5) * 2.6 } else { (dice(id, 144) - 0.5) * 0.2 };
+                put_thing(out, thing::BIN, p, 0.0, l.angle + turn, pick(&BINS, id, 145), down);
+                if down && e.ppm > 3.0 {
+                    // (something has been at it, or the wind)
+                    for j in 0..2 {
+                        let q = l.outward((
+                            side * (l.w / 2.0 - 0.7) + 2.4 * (dice(id, 146 + j) - 0.5),
+                            front - 1.9 - 1.8 * dice(id, 148 + j),
+                        ));
+                        let what = if j == 0 { pic::GROCERIES } else { pic::PAPER };
+                        put_decal(&mut out.decals, what, q, 0.0, dice(id, 150 + j) * TAU, 2.2, [1.0; 3], 1.0, 0.0);
+                    }
+                }
+            }
+        }
+        if dice(id, 152) < 0.2 && l.far > 8.0 {
+            let p = l.outward((door + 2.6 * if door > 0.0 { -1.0 } else { 1.0 }, front - 3.0 - 1.5 * dice(id, 153)));
+            if free(p) {
+                let down = empty.is_some();
+                put_thing(out, thing::BIKE, p, 0.0, dice(id, 154) * TAU, pick(&BIKES, id, 155), down);
+            }
+        }
+        let fled = self.fled.get(&id).is_some_and(|f| f.0 < upto);
+        if fled && empty.is_some() && whole && dice(id, 156) < 0.4 {
+            let p = l.outward((door, front - 0.06));
+            put_thing(out, thing::DOORWAY, p, 0.0, l.angle, [0.62, 0.52, 0.42], false);
+        }
+        if empty.is_some_and(|d| d > 0.5) && l.far < 24.0 && e.ppm > 2.0 {
+            // and what blows about in a street that nobody sweeps
+            let away = (l.road.0 - l.x, l.road.1 - l.y);
+            for j in 0..3 {
+                let (a, b) = (0.72 + 0.4 * dice(id, 170 + j), (dice(id, 173 + j) - 0.5) * 16.0 / l.far.max(1.0));
+                let p = (l.x + away.0 * a - away.1 * b, l.y + away.1 * a + away.0 * b);
+                if free(p) {
+                    let what = if j == 0 { pic::GROCERIES } else { pic::PAPER };
+                    put_decal(&mut out.decals, what, p, 0.0, dice(id, 176 + j) * TAU, 2.0, [1.0; 3], 1.0, 0.0);
+                }
+            }
+        }
+        if let Some(days) = empty.filter(|d| *d > 1.0 && e.ppm > 2.0) {
+            // leaves that nobody rakes, on the walk and before the steps
+            for j in 0..3 {
+                let p = l.outward((door + 5.0 * (dice(id, 157 + j) - 0.5), front - 1.6 - 5.0 * dice(id, 160 + j)));
+                let there = (days / 6.0).min(1.0) * 0.9;
+                if free(p) {
+                    put_decal(&mut out.decals, pic::LEAVES, p, 0.0, dice(id, 163 + j) * TAU, 3.0, [1.0; 3], there, 0.0);
+                }
+            }
+        }
     }
 
     // --- what a mark looks like -------------------------------------------------------------------
@@ -587,6 +724,38 @@ impl Scars {
                     scar(Kind::Scorch, pic::ASH, p, round(j), 5.0);
                 }
             }
+            What::Fled => {
+                // what did not go in, or fell on the way to the car: by the front, and no more than they carried
+                let Some(l) = lot else { return };
+                let front = -l.d / 2.0;
+                let mut put = |what: usize, s: u32, far: f32, col: Rgb| {
+                    let p = l.outward(((dice(id, s) - 0.5) * l.w.min(7.0), front - 1.4 - far * dice(id, s + 1)));
+                    if self.land.house_at(p.0, p.1, 0.3).is_none() {
+                        c.props.push(Prop { of: k, t: m.t, what, at: p, angle: round(s + 2), col, post: false });
+                    }
+                };
+                let bags = (n * 0.6 * dice(id, 100)).round() as u32;
+                for j in 0..bags.min(3) {
+                    put(thing::SUITCASE, 101 + j * 4, 5.0, pick(&LUGGAGE, id, 113 + j));
+                }
+                if dice(id, 117) < 0.45 {
+                    put(thing::BOX, 118, 4.0, [0.90, 0.80, 0.62]);
+                }
+                if dice(id, 122) < 0.4 {
+                    let p = l.outward(((dice(id, 123) - 0.5) * 5.0, front - 1.6 - 3.0 * dice(id, 124)));
+                    let what = if dice(id, 125) < 0.5 { pic::GROCERIES } else { pic::PAPER };
+                    c.scars.push(Scar {
+                        of: k,
+                        t: m.t,
+                        kind: Kind::Litter,
+                        pic: what,
+                        at: p,
+                        angle: round(126),
+                        size: 1.9,
+                        left: -1,
+                    });
+                }
+            }
             What::Storm | What::Cleared | What::Perished | What::Left | What::AllClear => {}
         }
     }
@@ -656,7 +825,7 @@ impl Scars {
             self.scar(&mut out, s, t, e, upto);
         }
         for v in self.map.houses_in(e.x0 - 20.0, e.y0 - 20.0, (e.x1 - e.x0).max(e.y1 - e.y0) + 40.0) {
-            self.about_house(&mut out, v as usize, now, e, live.inside.building() == Some(v));
+            self.about_house(&mut out, v as usize, now, e, live.inside.building() == Some(v), upto);
         }
         self.drawn = out;
     }
@@ -692,32 +861,42 @@ impl Scars {
     }
 
     /// Weeds, smoke and flames.
-    fn about_house(&self, out: &mut Drawn, b: usize, now: &Snap, e: Eye, open: bool) {
+    fn about_house(&self, out: &mut Drawn, b: usize, now: &Snap, e: Eye, open: bool, upto: u32) {
         let l = &self.land.lots[b];
         if !e.sees(l.x, l.y, 24.0) {
             return;
         }
         let id = b as u32;
         let h: [u8; 4] = now.houses[b * 4..b * 4 + 4].try_into().unwrap_or_default();
+        if e.ppm > 1.6 {
+            self.kept(out, b, now, &h, e, upto);
+        }
         let wild = self.wild(b, &h, now.tick as i32);
         if wild > 0.08 && e.ppm > 1.6 {
             let round = 2.0 * (l.w + l.d);
-            for j in 0..((round / 1.5 * wild) as u32).min(44) {
-                if out.weeds.len() / FLOATS >= MOST_WEEDS {
-                    break;
-                }
+            let place = |j: u32| {
                 let (u, v) = (dice(id, 500 + j) - 0.5, dice(id, 540 + j));
                 let away = 0.4 + 5.5 * v * v;
-                let p = match j % 4 {
+                l.outward(match j % 4 {
                     0 | 2 => (u * l.w, -l.d / 2.0 - away),
                     1 => (l.w / 2.0 + away, u * l.d),
                     _ => (u * l.w, l.d / 2.0 + away),
+                })
+            };
+            let soil = *out.soil.entry(id).or_insert_with(|| {
+                let free = |p: P| {
+                    let half = |k: u32| WIDTH[usize::from(self.map.roads[k as usize].1.min(4))] / 2.0;
+                    self.land.house_at(p.0, p.1, 0.3).is_none()
+                        && self.land.road(&self.map, p.0, p.1, 10.0).is_none_or(|r| r.2 > half(r.0) + 2.8)
                 };
-                let p = l.outward(p);
-                let small = j % 7 == 3;
-                if self.land.house_at(p.0, p.1, 0.3).is_some() {
-                    continue;
+                (0..44).filter(|&j| free(place(j))).fold(0, |a, j| a | 1 << j)
+            });
+            for j in (0..((round / 1.5 * wild) as u32).min(44)).filter(|j| soil & 1 << j != 0) {
+                if out.weeds.len() / FLOATS >= MOST_WEEDS {
+                    break;
                 }
+                let p = place(j);
+                let small = j % 7 == 3;
                 // (now and then a bush that sowed itself, all else grass)
                 let which = if small {
                     pick(&[8.0, 9.0], id, 580 + j)
@@ -895,6 +1074,12 @@ impl Scars {
                 continue;
             }
             let named = s.rooms.iter().position(|r| marks::room(&r.name) == m.room);
+            if m.what == What::Fled {
+                if floor == 0 {
+                    self.packed(out, p, s, m, high, upto);
+                }
+                continue;
+            }
             let was = || {
                 let r = usize::try_from(m.who).ok().and_then(|w| now.people.room.get(w)).copied().unwrap_or(-1);
                 usize::try_from(r).ok().filter(|r| *r < s.rooms.len())
@@ -946,6 +1131,37 @@ impl Scars {
             if m.what == What::Died && !tidied && n > 3 && dice(id, 90) < 0.6 {
                 let q = p.lot.outward(r.spots[((dice(id, 91) * n as f32) as usize).min(n - 1)]);
                 put_thing(out, thing::CHAIR, q, high, dice(id, 92) * TAU, [1.0; 3], true);
+            }
+        }
+    }
+
+    /// A home somebody left in a hurry: a bag that was not taken, things on the floor, a chair knocked over.
+    fn packed(&self, out: &mut Drawn, p: &Plan, s: &Storey, m: &Mark, high: f32, upto: usize) {
+        let id = salt(m);
+        if self.tidied((p.lot.x, p.lot.y), upto as u32).is_some_and(|c| c > m.t) {
+            return;
+        }
+        for (r, room) in s.rooms.iter().enumerate().filter(|r| r.1.spots.len() > 3) {
+            let own = id ^ (r as u32 + 1).wrapping_mul(7919);
+            let spot = |k: u32| {
+                let n = room.spots.len();
+                p.lot.outward(room.spots[((dice(own, k) * n as f32) as usize).min(n - 1)])
+            };
+            if dice(own, 131) < 0.45 {
+                let what = if room.name == "kitchen" { pic::GROCERIES } else { pic::PAPER };
+                let angle = dice(own, 132) * TAU;
+                put_decal(&mut out.decals, what, spot(133), high, angle, 1.4, [1.0; 3], 0.9, 0.0);
+            }
+            match dice(own, 134) {
+                q if q < 0.35 => {
+                    let col = pick(&LUGGAGE, own, 135);
+                    put_thing(out, thing::SUITCASE, spot(136), high, dice(own, 137) * TAU, col, dice(own, 138) < 0.5);
+                }
+                q if q < 0.50 => {
+                    put_thing(out, thing::BOX, spot(136), high, dice(own, 137) * TAU, [0.90, 0.80, 0.62], false);
+                }
+                q if q < 0.68 => put_thing(out, thing::CHAIR, spot(136), high, dice(own, 137) * TAU, [1.0; 3], true),
+                _ => {}
             }
         }
     }

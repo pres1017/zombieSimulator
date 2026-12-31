@@ -29,6 +29,8 @@ const SHOULDER: f32 = 1.4;
 const APART: f32 = 0.12;
 /// No building is cut to less than this, m.
 const LEAST: f32 = 5.0;
+/// A front has at least this much ground before it, m.
+const OPEN: f32 = 3.0;
 /// Within this many m a building is found from the squares it stands in.
 const ABOUT: f32 = 4.0;
 
@@ -247,7 +249,16 @@ impl Land {
         };
         l.lots = (0..map.houses.len()).map(|k| l.lot(map, &it(k))).collect();
         l.settle(map);
+        for (k, lot) in l.lots.iter().enumerate() {
+            let (rx, ry) = (lot.reach((1.0, 0.0)) + ABOUT, lot.reach((0.0, 1.0)) + ABOUT);
+            for i in ((lot.x - rx) / ROADS).floor() as i32..=((lot.x + rx) / ROADS).floor() as i32 {
+                for j in ((lot.y - ry) / ROADS).floor() as i32..=((lot.y + ry) / ROADS).floor() as i32 {
+                    l.stand.entry((i, j)).or_default().push(k as u32);
+                }
+            }
+        }
         if refined {
+            l.open_up(map);
             let cut = |(k, lot): (usize, &Lot)| {
                 let Some(o) = map.outlines[k] else { return [(0.0, 0.0); 4] };
                 // (whoever was turned to the road has other corners at the front)
@@ -258,14 +269,6 @@ impl Land {
                 })
             };
             l.cuts = l.lots.iter().enumerate().map(cut).collect();
-        }
-        for (k, lot) in l.lots.iter().enumerate() {
-            let (rx, ry) = (lot.reach((1.0, 0.0)) + ABOUT, lot.reach((0.0, 1.0)) + ABOUT);
-            for i in ((lot.x - rx) / ROADS).floor() as i32..=((lot.x + rx) / ROADS).floor() as i32 {
-                for j in ((lot.y - ry) / ROADS).floor() as i32..=((lot.y + ry) / ROADS).floor() as i32 {
-                    l.stand.entry((i, j)).or_default().push(k as u32);
-                }
-            }
         }
         l.towers = map.towns.iter().filter(|t| t.rank > 0).filter_map(|t| l.tower(map, t.x, t.y)).collect();
         if refined {
@@ -378,6 +381,54 @@ impl Land {
             }
         }
         self.lots = lots;
+    }
+
+    /// The nearest road is not always before the side it can be reached from: a building whose front is against
+    /// a neighbor's wall is entered from another side, best from one with nothing between it and a road.
+    fn open_up(&mut self, map: &Map) {
+        for k in 0..self.lots.len() as u32 {
+            if matches!(map.houses[k as usize].kind, 22..=24) || !self.shut(k) {
+                continue;
+            }
+            let was = self.lots[k as usize];
+            let mut best: Option<(f32, Lot)> = None;
+            let mut met = vec![];
+            for q in 1..4u8 {
+                let mut l = was;
+                l.turn = (was.turn + q) % 4;
+                l.angle += f32::from(q) * std::f32::consts::FRAC_PI_2;
+                if q % 2 == 1 {
+                    (l.w, l.d) = (was.d, was.w);
+                }
+                self.lots[k as usize] = l;
+                if self.shut(k) {
+                    continue;
+                }
+                let door = l.outward((0.0, -l.d / 2.0));
+                let ahead = l.outward((0.0, -l.d / 2.0 - 12.0));
+                let Some((r, at, _)) = self.road(map, ahead.0, ahead.1, 200.0) else { continue };
+                self.between(door, at, 0.0, &mut met);
+                let clear = l.inward(at.0, at.1).1 < -l.d / 2.0 && met.iter().all(|&o| o == k);
+                let far = (at.0 - door.0).hypot(at.1 - door.1) + if clear { 0.0 } else { 1000.0 };
+                if best.is_none_or(|b| far < b.0) {
+                    (l.road, l.far) = (at, (at.0 - l.x).hypot(at.1 - l.y));
+                    l.road_kind = map.roads[r as usize].1;
+                    best = Some((far, l));
+                }
+            }
+            self.lots[k as usize] = best.map_or(was, |b| b.1);
+        }
+    }
+
+    /// Whether a building has its front against a neighbor's wall.
+    pub fn shut(&self, k: u32) -> bool {
+        let l = &self.lots[k as usize];
+        let mut met = vec![];
+        let mut blocked = |f: &f32| {
+            self.between(l.outward((l.w * f, -l.d / 2.0)), l.outward((l.w * f, -l.d / 2.0 - OPEN)), 0.0, &mut met);
+            met.iter().any(|&o| o != k)
+        };
+        [-0.3, 0.0, 0.3].iter().filter(|f| blocked(f)).count() >= 2
     }
 
     /// Takes a building off the roads by it. Whether it had to give.
