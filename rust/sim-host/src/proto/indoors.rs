@@ -635,17 +635,20 @@ impl Indoors {
         };
         let all = || (0..n).map(|j| r.spots[(skip + j) % n]).filter(|q| free(*q) && unseen(*q));
         let q = all().find(|q| roomy(*q)).or_else(|| all().next());
-        // (a kitchen with a table in it holds few: whoever comes late stands closer, or just outside)
+        // (a kitchen with a table in it holds few: whoever comes late stands closer, or just outside; as near as can
+        // be to whom they have to do with, or to where they are)
+        let foe = self.guests.iter().find(|g| g.kind != kind && g.room == room && !g.leaves);
+        let by = foe.filter(|_| z || face.is_some()).or(own).map_or(r.r.mid(), |g| g.spot);
         let q = q.or_else(|| {
             let (w, d) = ((r.r.w() / CLOSER) as i32, (r.r.d() / CLOSER) as i32);
             let at = |i: i32| (r.r.a0 + (i / d.max(1)) as f32 * CLOSER, r.r.b0 + (i % d.max(1)) as f32 * CLOSER);
             let ok = |q: &P| r.r.grown(-0.3).holds(*q) && s.walkable(&p.lot, *q) && free(*q);
             let within = (0..w * d).map(at).filter(ok);
-            within.min_by(|a, b| dist(*a, r.r.mid()).total_cmp(&dist(*b, r.r.mid())))
+            within.min_by(|a, b| dist(*a, by).total_cmp(&dist(*b, by)))
         });
         let q = q.or_else(|| {
             let others = s.rooms.iter().flat_map(|o| o.spots.iter().copied()).filter(|q| free(*q));
-            others.min_by(|a, b| dist(*a, r.r.mid()).total_cmp(&dist(*b, r.r.mid())))
+            others.min_by(|a, b| dist(*a, by).total_cmp(&dist(*b, by)))
         });
         (How::Up, q.unwrap_or_else(|| r.spots[(dice(id, 275) * n as f32) as usize % n]), face)
     }
@@ -701,7 +704,7 @@ impl Indoors {
     }
 
     /// The rooms with a light on: where somebody is up who does not hide.
-    pub fn lit(&self, now: &Snap) -> Vec<Lit> {
+    pub fn lit(&self, now: &Snap, left_on: bool) -> Vec<Lit> {
         let Some(p) = &self.plan else { return vec![] };
         let bits = now.houses.get(p.b as usize * 4).copied().unwrap_or(0);
         let home = matches!(p.kind, 0..=3 | 22..=24);
@@ -720,7 +723,7 @@ impl Indoors {
         }
         // (a business with somebody in it is lit throughout, and leaves one on where one comes in)
         let hub = s.rooms.iter().position(|r| r.is(HUB)).unwrap_or(0);
-        on[hub] |= !home && !dark;
+        on[hub] |= !home && !dark || left_on;
         let all = !home && !dark && now.houses[p.b as usize * 4 + 1] > 0;
         let awake = |g: &&Guest| g.kind == Kind::Person && up(g.m.id as usize);
         let about: Vec<P> = self.guests.iter().filter(awake).map(|g| p.lot.inward(g.m.at.0, g.m.at.1)).collect();

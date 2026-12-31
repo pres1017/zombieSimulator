@@ -2554,7 +2554,7 @@ impl Live {
             Ok(b) => now.houses.get(b * 4).is_some_and(|h| h & (house::POWER) != 0),
             Err(_) => false,
         };
-        for r in self.inside.lit(now) {
+        for r in self.inside.lit(now, self.inside.plan.as_ref().is_some_and(|p| self.left_on(now, p.b as usize))) {
             // (a room is lit to its walls: `lamp.gdshader` knows it by the last number)
             let angle = self.inside.plan.as_ref().map_or(0.0, |p| p.lot.angle);
             let (s, c) = angle.sin_cos();
@@ -2607,7 +2607,7 @@ impl Live {
             if dice(b, 34) > keep {
                 continue;
             }
-            let how = glow(now, b as usize, self.map.houses[b as usize].kind);
+            let how = self.shines(now, b as usize);
             if how == 0.0 {
                 continue;
             }
@@ -2628,13 +2628,32 @@ impl Live {
         }
     }
 
+    /// How much of a building is lit, the light that somebody left on included.
+    fn shines(&self, now: &Snap, b: usize) -> f32 {
+        let how = glow(now, b, self.map.houses[b].kind);
+        if how == 0.0 && self.left_on(now, b) {
+            0.35
+        } else {
+            how
+        }
+    }
+
+    /// Whether a light burns in a home that was left in a hurry, with nobody in it, living or dead or hiding.
+    fn left_on(&self, now: &Snap, b: usize) -> bool {
+        let Some(h) = now.houses.get(b * 4..b * 4 + 4) else { return false };
+        h[0] & (house::POWER | house::GENERATOR) != 0
+            && h[0] & DARK == 0
+            && h[1] == 0
+            && self.scars().left_on(b, now.marks.len())
+    }
+
     /// Four bytes a building for the shader: how it is, how much of it is lit, how badly it was
     /// hurt, and how far it is boarded up.
     pub fn states(&self) -> Vec<u8> {
         let Some(now) = &self.now else { return vec![] };
         let mut out = Vec::with_capacity(now.houses.len());
         for (b, h) in now.houses.as_chunks::<4>().0.iter().enumerate() {
-            let how = glow(now, b, self.map.houses[b].kind);
+            let how = self.shines(now, b);
             let (worn, hurt) = self.scars().wear(b, h, now.tick as i32);
             let bits = h[0] & (house::POWER | house::BREACHED | house::GENERATOR)
                 | worn

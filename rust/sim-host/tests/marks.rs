@@ -517,3 +517,26 @@ fn a_dense_place_is_made_ready_bit_by_bit_and_within_its_limits() {
     }
     assert!((18..=24).contains(&frames), "{frames}");
 }
+
+/// Homes that were left in a hurry show it: a mark at a home, for somebody who lives there, and no more light than
+/// the grid can feed.
+#[test]
+fn a_home_left_in_a_hurry_is_told_of_once_somebody_who_lives_there_has_gone() {
+    let d = Dir::new("fled");
+    let h = begin(&d, "run");
+    let map = h.map().unwrap();
+    h.until(TICKS);
+    wait(&h, |h| h.snap().is_some_and(|s| s.tick == TICKS));
+    let s = loop {
+        h.until(TICKS + 1);
+        if let Some(s) = h.snap().filter(|s| s.tick == TICKS + 1) {
+            break s;
+        }
+    };
+    let fled: Vec<_> = s.marks.since(0).into_iter().filter(|m| m.what == What::Fled).collect();
+    assert!(fled.len() > 20, "{} homes were left", fled.len());
+    for m in fled {
+        assert_eq!(map.homes[m.who as usize], m.b, "{m:?}");
+        assert!(m.n >= 1);
+    }
+}

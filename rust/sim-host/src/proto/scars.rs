@@ -181,6 +181,8 @@ pub struct Scars {
     rooms: HashMap<u32, Vec<(u32, Mark)>>,
     homes: Vec<Home>,
     besieged: HashMap<u32, u32>,
+    /// Those who live there left in a hurry, by which mark and when, and have not come back to stay.
+    fled: HashMap<u32, (u32, i32)>,
     broken: HashMap<u32, u32>,
     /// On fire (1) or burnt down (2).
     burnt: HashMap<u32, u16>,
@@ -230,6 +232,7 @@ impl Scars {
             rooms: HashMap::new(),
             homes,
             besieged: HashMap::new(),
+            fled: HashMap::new(),
             broken: HashMap::new(),
             burnt: HashMap::new(),
             lost: vec![],
@@ -317,12 +320,19 @@ impl Scars {
                     self.besieged.entry(b).or_insert(k);
                 }
                 What::Burnt => _ = self.burnt.insert(b, m.n),
+                // (in and out again within a day: it was packed for once)
+                What::Fled if self.fled.get(&b).is_some_and(|f| m.t - f.1 < DAY as i32) => return,
+                What::Fled => _ = self.fled.insert(b, (k, m.t)),
+                What::CameBack => _ = self.fled.remove(&b),
                 _ => {}
             }
             // (what happened in a room is seen in that room)
-            if matches!(m.what, What::Bitten | What::Died | What::Turned | What::Rose | What::Fought | What::Shots) {
+            if matches!(
+                m.what,
+                What::Bitten | What::Died | What::Turned | What::Rose | What::Fought | What::Shots | What::Fled
+            ) {
                 self.rooms.entry(b).or_default().push((k, m));
-                if !matches!(m.what, What::Rose) {
+                if !matches!(m.what, What::Rose | What::Fled) {
                     return;
                 }
             }
@@ -372,6 +382,12 @@ impl Scars {
             _ => 0,
         };
         (bits, hurt)
+    }
+
+    /// Whether a light was left on: those who lived there went in a hurry, nobody has come back, and it is one of
+    /// the houses where nobody thought of the switch. (It burns for as long as there is power.)
+    pub fn left_on(&self, b: usize, upto: usize) -> bool {
+        self.fled.get(&(b as u32)).is_some_and(|f| (f.0 as usize) < upto && dice(b as u32, 130) < 0.3)
     }
 
     /// How far the yard has grown over, 0 to 1: only of homes that have lost all who lived there, and
@@ -585,6 +601,38 @@ impl Scars {
                     let a = j as f32 / 12.0 * TAU;
                     let p = l.outward((a.cos() * (l.w / 2.0 + 1.4), a.sin() * (l.d / 2.0 + 1.4)));
                     scar(Kind::Scorch, pic::ASH, p, round(j), 5.0);
+                }
+            }
+            What::Fled => {
+                // what did not go in, or fell on the way to the car: by the front, and no more than they carried
+                let Some(l) = lot else { return };
+                let front = -l.d / 2.0;
+                let mut put = |what: usize, s: u32, far: f32, col: Rgb| {
+                    let p = l.outward(((dice(id, s) - 0.5) * l.w.min(7.0), front - 1.4 - far * dice(id, s + 1)));
+                    if self.land.house_at(p.0, p.1, 0.3).is_none() {
+                        c.props.push(Prop { of: k, t: m.t, what, at: p, angle: round(s + 2), col, post: false });
+                    }
+                };
+                let bags = (n * 0.6 * dice(id, 100)).round() as u32;
+                for j in 0..bags.min(3) {
+                    put(thing::SUITCASE, 101 + j * 4, 5.0, pick(&LUGGAGE, id, 113 + j));
+                }
+                if dice(id, 117) < 0.45 {
+                    put(thing::BOX, 118, 4.0, [0.90, 0.80, 0.62]);
+                }
+                if dice(id, 122) < 0.4 {
+                    let p = l.outward(((dice(id, 123) - 0.5) * 5.0, front - 1.6 - 3.0 * dice(id, 124)));
+                    let what = if dice(id, 125) < 0.5 { pic::GROCERIES } else { pic::PAPER };
+                    c.scars.push(Scar {
+                        of: k,
+                        t: m.t,
+                        kind: Kind::Litter,
+                        pic: what,
+                        at: p,
+                        angle: round(126),
+                        size: 1.9,
+                        left: -1,
+                    });
                 }
             }
             What::Storm | What::Cleared | What::Perished | What::Left | What::AllClear => {}
@@ -895,6 +943,12 @@ impl Scars {
                 continue;
             }
             let named = s.rooms.iter().position(|r| marks::room(&r.name) == m.room);
+            if m.what == What::Fled {
+                if floor == 0 {
+                    self.packed(out, p, s, m, high, upto);
+                }
+                continue;
+            }
             let was = || {
                 let r = usize::try_from(m.who).ok().and_then(|w| now.people.room.get(w)).copied().unwrap_or(-1);
                 usize::try_from(r).ok().filter(|r| *r < s.rooms.len())
@@ -946,6 +1000,37 @@ impl Scars {
             if m.what == What::Died && !tidied && n > 3 && dice(id, 90) < 0.6 {
                 let q = p.lot.outward(r.spots[((dice(id, 91) * n as f32) as usize).min(n - 1)]);
                 put_thing(out, thing::CHAIR, q, high, dice(id, 92) * TAU, [1.0; 3], true);
+            }
+        }
+    }
+
+    /// A home somebody left in a hurry: a bag that was not taken, things on the floor, a chair knocked over.
+    fn packed(&self, out: &mut Drawn, p: &Plan, s: &Storey, m: &Mark, high: f32, upto: usize) {
+        let id = salt(m);
+        if self.tidied((p.lot.x, p.lot.y), upto as u32).is_some_and(|c| c > m.t) {
+            return;
+        }
+        for (r, room) in s.rooms.iter().enumerate().filter(|r| r.1.spots.len() > 3) {
+            let own = id ^ (r as u32 + 1).wrapping_mul(7919);
+            let spot = |k: u32| {
+                let n = room.spots.len();
+                p.lot.outward(room.spots[((dice(own, k) * n as f32) as usize).min(n - 1)])
+            };
+            if dice(own, 131) < 0.45 {
+                let what = if room.name == "kitchen" { pic::GROCERIES } else { pic::PAPER };
+                let angle = dice(own, 132) * TAU;
+                put_decal(&mut out.decals, what, spot(133), high, angle, 1.4, [1.0; 3], 0.9, 0.0);
+            }
+            match dice(own, 134) {
+                q if q < 0.35 => {
+                    let col = pick(&LUGGAGE, own, 135);
+                    put_thing(out, thing::SUITCASE, spot(136), high, dice(own, 137) * TAU, col, dice(own, 138) < 0.5);
+                }
+                q if q < 0.50 => {
+                    put_thing(out, thing::BOX, spot(136), high, dice(own, 137) * TAU, [0.90, 0.80, 0.62], false);
+                }
+                q if q < 0.68 => put_thing(out, thing::CHAIR, spot(136), high, dice(own, 137) * TAU, [1.0; 3], true),
+                _ => {}
             }
         }
     }
