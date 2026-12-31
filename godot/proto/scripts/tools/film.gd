@@ -164,6 +164,8 @@ const FILMS := {
 	"24-bernie-motion": {of = INDOORS, at = 285, look = "t0", ppm = 60.0, pace = 2, from = 28, lasts = 32, follow = 0, who = 1707, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
 	# (the blow that breaks the grip is before that window)
 	"28-bernie-rescue": {of = INDOORS, at = 285, look = "t0", ppm = 60.0, pace = 2, from = 26, lasts = 32, follow = 0, who = 1707, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	# (a knife frees somebody in the round after she went down, before anything was fed on)
+	"29-knife-rescue": {of = INDOORS, at = 434, look = "t0", ppm = 60.0, pace = 2, from = 19, lasts = 33, follow = 0, who = 253, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -198,7 +200,7 @@ func run() -> void:
 	await frames(3)
 	var n := Main.arg("name")
 	# (those before Phase 5 are as they were made then)
-	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.left(2) in ["21", "22", "23", "24", "25", "26", "27", "28"] else "4") == "5")
+	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.left(2) in ["21", "22", "23", "24", "25", "26", "27", "28", "29"] else "4") == "5")
 	var of: Array = FILMS[n].get("of", ["catastrophic", 7587])
 	var started: bool
 	if Main.arg("run") != "": # (a moment that was kept: see film.sh)

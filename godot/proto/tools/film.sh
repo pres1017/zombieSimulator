@@ -9,6 +9,7 @@
 # 80 and 81 are the camera that finds its own way (docs/phase-4b.md); 82 is the county played back (docs/phase-4c.md).
 # 90 to 99 are of Phase 5A (docs/phase-5a.md), with sound; 90 has the look of Phase 4 beside it; 92 and 97 to 99 are fights.
 # 21 to 24 are windows of 99, 97, 98 and 92 for comparing motion (docs/phase-5c.md), the card hidden and without sound; 28 is 24 from two seconds earlier.
+# 29 is a rescue of the same run for the same purpose.
 # 25 to 27 are of Phase 5B (docs/phase-5b.md), with sound.
 # SHORT=1 makes a tenth of each; JOBS at once (2). Needs the desktop build, ffmpeg and xvfb.
 set -euo pipefail
