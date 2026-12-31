@@ -44,6 +44,12 @@ The baseline films are of `331de2b` and `827ac5e` (28). Those commits differ fro
 | Indoors, tick 270, building 3937: 7 people, 13 undead | 0.32 / 0.46 / 6.1–6.4 ms | 0.33 / 0.46 / 6.1–6.2 ms |
 | Outdoors, tick 296, at 15640, 21986: 15 people, 18 undead | 0.32 / 0.39 / 2.7 ms | 0.33 / 0.40 / 2.7 ms |
 
+### Correction after Astra's first review
+
+If the blow that frees somebody came in the round right after they went down, with nothing fed on in between, the picture had already forgotten who had hold of them. The attacker reeled, went back to feeding, and they got up beside it. Now whoever goes down stays held until the recorded blow. That ends the feeding for good and knocks the attacker aside, and they get up only once the last grip is broken. Those who only knelt beside it stop then, too.
+
+Film `29-knife-rescue` shows one from the same run (tick 435, person 253, 00:19–00:33, not staged). The film before is of `1fc4212`, which differs from the reviewed `07d1b15` only in the film tool.
+
 ### Still to do on the Pixel 7a
 
 **Pending: no device was available.** For both the build of `403cf20` and this one:
@@ -57,4 +63,5 @@ The baseline films are of `331de2b` and `827ac5e` (28). Those commits differ fro
 
 - Joan and the person held beside her have similar hair and clothing and stand close together. The marker is still the surest way to tell them apart.
 - Bernie is partly hidden by somebody in front of him, before and after.
+- Where somebody goes down in the last round and the engine records no blow that frees them, but they live, whoever knelt over them still feeds as they get up. There is no recorded release to show.
 - Feet do not step when somebody who is held shifts their weight. That needs new poses.

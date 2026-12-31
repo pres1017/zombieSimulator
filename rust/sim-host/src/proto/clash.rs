@@ -1525,7 +1525,8 @@ impl Reel {
                     }
                     if let (Some(p), Came::Staggered) = (lay, b.came) {
                         felled.entry(p).or_default().retain(|z| *z != b.at);
-                        if !felled[&p].iter().any(|z| held.contains_key(z)) {
+                        // (also those who have hold of them and do not kneel)
+                        if !held.values().any(|h| *h == p) {
                             loose.insert(p, s);
                         }
                         let (own, z) = (at[&(false, p)], stands[&b.at].1);
@@ -1765,7 +1766,8 @@ impl Reel {
                             || o.deed == Deed::Pull && o.of == p)
                 };
                 let still = b.came != Came::Killed && blows.iter().any(|o| on(&o));
-                if !still {
+                // (whoever goes down is not let go of by that: whatever knocks the last of them off is on record)
+                if !still && b.came != Came::Felled {
                     let all: Vec<u32> = held.iter().filter(|h| *h.1 == p).map(|h| *h.0).collect();
                     all.into_iter().for_each(|z| self.lets_go(&mut held, z, s));
                 }
@@ -1864,6 +1866,13 @@ impl Reel {
             // (as soon as it is off them, but not before they have come to lie)
             let lies = self.parts[&(false, p)].acts.iter().filter(|a| a.what == Doing::Writhe).map(|a| a.from);
             let from = loose.get(&p).map_or(next, |s| s + 0.5).max(lies.fold(f32::MIN, f32::max) + 0.3);
+            // (nor does any of those who only knelt beside the last that had them go on without them)
+            if !held.values().any(|h| *h == p) {
+                for z in felled[&p].iter().filter(|z| !down.contains(z)) {
+                    self.cut((true, *z), Doing::Feed, loose.get(&p).copied().unwrap_or(from));
+                    self.rest((true, *z), Doing::Claws);
+                }
+            }
             self.cut((false, p), Doing::Writhe, from);
             self.act((false, p), from, from + RISES, Doing::Rise, None);
             self.act((false, p), from + RISES, f32::MAX, Doing::Nurse, None);
@@ -2305,5 +2314,71 @@ mod tests {
         assert_ne!(r.parts[&(true, 70)].rest, Some(Doing::Feed));
         assert!(dist(at[&(true, 70)], at[&(false, 1)]) > 1.0);
         assert!(r.parts[&(false, 1)].down.is_none());
+    }
+
+    /// Nobody feeds on person 1 once the last grip is broken at `free`, nor does 1 begin to get up before that.
+    fn rises_alone(r: &Reel, undead: std::ops::Range<u32>, free: f32) {
+        let rises = r.when((false, 1), Doing::Rise).expect("gets up");
+        assert!(rises.0 > free && rises.1 - rises.0 > 2.0, "free at {free}, up at {rises:?}");
+        for z in undead {
+            let z = &r.parts[&(true, z)];
+            let fed = z.acts.iter().filter(|a| a.what == Doing::Feed).map(|a| a.to).fold(f32::MIN, f32::max);
+            assert!(fed <= free + 1e-3, "still feeds at {fed}, free at {free}");
+            assert_ne!(z.rest, Some(Doing::Feed));
+        }
+        assert!(r.parts[&(false, 1)].down.is_none());
+    }
+
+    /// The help can come in the very next round, before anything is fed on (`encounter::help`).
+    #[test]
+    fn a_blow_right_after_the_fall_ends_the_feeding_for_good() {
+        let axe = |came| Blow { arm: Arm::Axe, ..deed(2, Deed::Swing, 2, 70, came) };
+        let felled = [deed(0, Deed::Lunge, 70, 1, Came::Held), deed(1, Deed::Bite, 70, 1, Came::Felled)];
+        for came in [Came::Staggered, Came::Crippled, Came::Down] {
+            let (r, at) = grapple(1, true, [&felled[..], &[axe(came)]].concat());
+            let z = &r.parts[&(true, 70)];
+            let what = |a: &&Act| matches!(a.what, Doing::Jolt | Doing::Trip | Doing::Drop);
+            let hit = z.acts.iter().find(what).expect("is hit").from;
+            // (it has begun to by then)
+            assert!(z.acts.iter().any(|a| a.what == Doing::Feed && a.from < hit), "{came:?}");
+            rises_alone(&r, 70..71, hit);
+            if came == Came::Staggered {
+                assert!(dist(at[&(true, 70)], at[&(false, 1)]) > 1.0);
+            }
+        }
+        // (and one that nothing came of leaves it at it)
+        let (r, _) = grapple(1, true, [&felled[..], &[axe(Came::Hit)]].concat());
+        assert_eq!(r.parts[&(true, 70)].rest, Some(Doing::Feed));
+    }
+
+    /// Two have hold of them, and are knocked off one after the other; a third never had.
+    #[test]
+    fn nobody_gets_up_while_another_still_has_them() {
+        let knife = |round, z| Blow { arm: Arm::Knife, ..deed(round, Deed::Swing, 2, z, Came::Staggered) };
+        let blows = vec![
+            deed(0, Deed::Lunge, 70, 1, Came::Held),
+            deed(0, Deed::Lunge, 71, 1, Came::Held),
+            deed(0, Deed::Lunge, 72, 1, Came::Nothing),
+            deed(1, Deed::Bite, 70, 1, Came::Felled),
+            knife(2, 70),
+            knife(3, 71),
+        ];
+        let (r, _) = grapple(3, true, blows);
+        let hit = |z| r.when((true, z), Doing::Jolt).expect("is hit").0;
+        let fed = |z| r.when((true, z), Doing::Feed).expect("feeds").1;
+        assert!(hit(71) > hit(70) + 1.0);
+        assert!(fed(70) <= hit(70) && fed(71) > hit(70), "{} {}", fed(70), fed(71));
+        rises_alone(&r, 70..73, hit(71));
+        // (nor while one has them that does not kneel, as it goes for somebody else later)
+        let blows = vec![
+            deed(0, Deed::Lunge, 70, 1, Came::Held),
+            deed(0, Deed::Lunge, 71, 1, Came::Held),
+            deed(1, Deed::Bite, 70, 1, Came::Felled),
+            knife(2, 70),
+            Blow { came: Came::Crippled, ..knife(3, 71) },
+            deed(4, Deed::Lunge, 71, 2, Came::Nothing),
+        ];
+        let (r, _) = grapple(2, true, blows);
+        rises_alone(&r, 70..72, r.when((true, 71), Doing::Trip).expect("is hit").0);
     }
 }
