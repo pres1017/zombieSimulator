@@ -4,7 +4,7 @@
 //! order, and need not be strings: `on:` reads as `True`), lists, str, int, float, bool and
 //! None. [`Py`] keeps exactly those distinctions, so `100` stays an int and `100.0` a float,
 //! because the engine's arithmetic and the snapshot types follow them (B1). [`to_json`] writes
-//! the canonical text `tools/phase3/tickzero.py::cfg_to_json` writes, byte for byte.
+//! the canonical text that a state file keeps.
 
 use std::fmt::Write as _;
 
@@ -268,7 +268,7 @@ fn enc(p: &Py, out: &mut String) {
     }
 }
 
-/// `tickzero.cfg_to_json`: canonical JSON (no spaces, keys in order, non-str keys as
+/// Canonical JSON (no spaces, keys in order, non-str keys as
 /// `{"$pairs": [...]}`, non-finite floats as `{"$float": "inf"}`).
 pub fn to_json(p: &Py) -> String {
     let mut s = String::new();

@@ -862,7 +862,7 @@ mod tests {
         assert!(w.b_names.0.iter().all(|(_, v)| !v.contains(" (inferred)")));
         let keys: Vec<&str> = w.foot.as_ref().unwrap().0.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["fw", "fd", "fang", "area", "src_inferred", "poly_ptr", "poly_xy"]);
-        // the reference engine's answer (export_stage.py header lake_refuge)
+        // the reference engine's answer (recorded from the old Python simulation)
         assert_eq!(add_lake_refuge(&mut w).unwrap(), Some(6315));
         assert_eq!(w.n_b, 6316);
         assert_eq!(w.pois.0.last().unwrap(), &("island_cabin".to_string(), 6315));

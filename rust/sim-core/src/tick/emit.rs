@@ -613,7 +613,6 @@ fn dogs(r: &mut Run, g: &mut Generator, inside: &[bool]) -> Result<()> {
 /// ([`Run::told`]) still takes their own direct warning, once; the group is formed once and keeps
 /// its leader and followers. Someone only told by the family keeps the awareness time of the
 /// telling and no direct effects: the `group_formed` event is the record of how they learned.
-/// The Python reference harness (tools/phase3/c1_python.py) applies the same rule.
 pub(crate) fn make_aware(r: &mut Run, i: usize, how: &str) -> Result<()> {
     make_aware_src(r, i, Src::local(perceive::how_code(how)), None)
 }

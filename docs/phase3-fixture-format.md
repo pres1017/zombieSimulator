@@ -1,5 +1,7 @@
 # Phase 3 reference fixtures: file format (version 1)
 
+*The Python tools named below (`export_routing.py`, `export_state.py` and the like) went with the old Python simulation on 31 December 2026. The format and the recorded files in `tests/phase3` are still in use. The tools are in the repository's history up to 240028c.*
+
 Python (the reference) writes these; Rust and Python both read them. One file
 per fixture, extension `.zsfx`. Everything is little-endian.
 

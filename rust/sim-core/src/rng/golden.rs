@@ -438,7 +438,7 @@ fn draw(name: &str, op: &Value, n: Option<usize>, g: &mut Generator) -> Result<V
     })
 }
 
-/// FNV-1a over 64-bit words: one xor and one multiply per word (tools/phase3/rng_continue.py).
+/// FNV-1a over 64-bit words: one xor and one multiply per word.
 pub fn fnv(words: &[u64]) -> u64 {
     words.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &w| (h ^ w).wrapping_mul(0x0100_0000_01b3))
 }

@@ -28,8 +28,13 @@ pub fn start_with(sets: &[&str]) -> (Snapshot, Vec<u8>) {
 
 /// The small county's native start as configured, with its patient zero, and its companion.
 pub fn start_as(sets: &[&str]) -> (Snapshot, Vec<u8>) {
+    start_of("configs/small.yaml", sets)
+}
+
+/// The same of any county.
+pub fn start_of(config: &str, sets: &[&str]) -> (Snapshot, Vec<u8>) {
     let sets: Vec<String> = sets.iter().map(|s| s.to_string()).collect();
-    let st = stage::run(&root(), Some(Path::new("configs/small.yaml")), &sets).unwrap();
+    let st = stage::run(&root(), Some(Path::new(config)), &sets).unwrap();
     let cfg = &st.config_after;
     let n = stage::int_of(cfg.path("county.population"), "county.population").unwrap();
     let pop =
@@ -139,6 +144,170 @@ pub fn led_in_a_circle(s: &sim_core::state::generated::Sim, p: usize) -> bool {
         }
     }
     false
+}
+
+/// The state written to a file and read back.
+pub fn reread(s: &Snapshot) -> Snapshot {
+    Snapshot::from_fixture(&sim_core::fixture::Fixture::parse(s.encode("t").unwrap()).unwrap()).unwrap()
+}
+
+/// `n` ticks through `stage`, one after the other, and the run is the same, to the byte, as one saved and opened
+/// again after each of `at` ticks. (For stages that need no weekly plans.)
+pub fn played(s: Snapshot, n: i64, stage: &str, at: &[i64]) -> (Run, Vec<StageReport>) {
+    let mut whole = Run::new(s.clone()).unwrap();
+    let reps = whole.run_ticks(n, stage).unwrap();
+    let want = state(&mut whole);
+    for &k in at {
+        let mut first = Run::new(s.clone()).unwrap();
+        first.run_ticks(k, stage).unwrap();
+        let mut rest = Run::new(reread(first.snapshot())).unwrap();
+        rest.run_ticks(n - k, stage).unwrap();
+        assert!(state(&mut rest) == want, "saved after {k} ticks of {n}, it is another run");
+    }
+    (whole, reps)
+}
+
+/// The ticks an event of this kind is logged in.
+pub fn when(reps: &[StageReport], kind: &str) -> Vec<i64> {
+    events(reps, kind).iter().map(|e| e["t"].as_i64().unwrap()).collect()
+}
+
+/// `n` places within `r` m of (x, y), spread evenly.
+pub fn around(x: f32, y: f32, n: usize, r: f32) -> Vec<(f32, f32)> {
+    (0..n)
+        .map(|k| {
+            let (a, d) = (k as f32 * 2.399_963, r * (0.05 + 0.95 * (k as f32 + 0.5) / n as f32).sqrt());
+            (x + d * a.cos(), y + d * a.sin())
+        })
+        .collect()
+}
+
+pub fn middle(s: &Snapshot, b: usize) -> (f32, f32) {
+    (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b])
+}
+
+/// Is building `b` at least `m` m from the edge of the map?
+pub fn inland(s: &Snapshot, b: usize, m: f32) -> bool {
+    let ((x, y), w) = (middle(s, b), &s.sim.world);
+    x > m && y > m && x < w.width as f32 - m && y < w.height as f32 - m
+}
+
+pub fn inside_of(s: &Snapshot, b: usize) -> Vec<usize> {
+    let h = &s.sim.H;
+    (0..h.n as usize).filter(|&p| h.alive.data[p] && h.mode.data[p] == M_INSIDE && h.b.data[p] == b as i32).collect()
+}
+
+pub fn no_dogs(s: &mut Snapshot) {
+    s.sim.world.b.dogs.data.fill(0);
+}
+
+/// Everyone asleep, and no dogs: nothing to be heard or seen of the living.
+pub fn still(s: &mut Snapshot) {
+    no_dogs(s);
+    s.sim.H.asleep.data.fill(true);
+}
+
+/// The grid down from the first tick; the water stays.
+pub fn dark_town(s: &mut Snapshot) {
+    (s.sim.power_fail_tick, s.sim.water_fail_tick) = (0, 100_000);
+}
+
+/// One of the dead at the walls of `b` (or inside it), at (x, y).
+pub fn at_the_walls(s: &mut Snapshot, b: usize, (x, y): (f32, f32)) -> usize {
+    let z = spawn(s, x, y);
+    (s.sim.Z.state.data[z], s.sim.Z.tb.data[z]) = (4, b as i32);
+    (s.sim.Z.tx.data[z], s.sim.Z.ty.data[z]) = (x, y);
+    z
+}
+
+pub fn dead_inside(s: &mut Snapshot, b: usize, floor: i8) -> usize {
+    let (x, y) = middle(s, b);
+    let z = spawn(s, x, y);
+    (s.sim.Z.state.data[z], s.sim.Z.b.data[z], s.sim.Z.floor.data[z]) = (5, b as i32, floor);
+    z
+}
+
+/// (ties up to here are of kin; then come housemates, and somebody one is named after)
+pub const STEP_SIBLING: i8 = 6;
+pub const GUARDIAN: i8 = 2;
+pub const HOUSEMATE: i8 = 7;
+
+/// No official word can reach anybody: no grid (so no television), no phones, no battery radios. Nor do dogs bark.
+pub fn cut_off(s: &mut Snapshot) {
+    let u = &mut s.sim.util;
+    (u.grid_up, u.grid_down_tick) = (false, Some(-100));
+    u.b_power.data.fill(false);
+    s.sim.H.radio.data.fill(0);
+    no_dogs(s);
+}
+
+/// Awake, on this floor of `b`.
+pub fn awake_in(s: &mut Snapshot, p: usize, b: usize, floor: i8) {
+    put_in(s, p, b);
+    (s.sim.H.floor.data[p], s.sim.H.asleep.data[p]) = (floor, false);
+}
+
+/// Grown-ups at home by themselves, on the ground floor.
+pub fn alone(s: &Snapshot) -> Vec<usize> {
+    let h = &s.sim.H;
+    let ok = |&p: &usize| {
+        let b = h.b.data[p];
+        h.alive.data[p]
+            && h.mode.data[p] == M_INSIDE
+            && b >= 0
+            && b == h.home.data[p]
+            && !h.dependent.data[p]
+            && h.floor.data[p] == 0
+            && s.sim.b_occ.data[b as usize] == 1
+            && inland(s, b as usize, 1500.0)
+    };
+    (0..h.n as usize).filter(ok).collect()
+}
+
+/// Of those, the ones more than 600 m from `p`.
+pub fn alone_far_from(s: &Snapshot, p: usize) -> Vec<usize> {
+    let h = &s.sim.H;
+    let far = |&u: &usize| (h.x.data[u] - h.x.data[p]).hypot(h.y.data[u] - h.y.data[p]) > 600.0;
+    alone(s).into_iter().filter(far).collect()
+}
+
+/// Grown-ups who live and are somewhere else than `p`.
+pub fn others(s: &Snapshot, p: usize) -> Vec<usize> {
+    let h = &s.sim.H;
+    let ok = |&q: &usize| {
+        h.alive.data[q] && !h.dependent.data[q] && h.b.data[q] != h.b.data[p] && h.hh.data[q] != h.hh.data[p]
+    };
+    (0..h.n as usize).filter(ok).collect()
+}
+
+pub fn empty(s: &Snapshot, n: usize) -> Vec<usize> {
+    (0..s.sim.world.n_b as usize).filter(|&b| s.sim.b_occ.data[b] == 0 && inland(s, b, 1500.0)).take(n).collect()
+}
+
+pub fn ties(s: &Snapshot, kind: i8) -> Vec<(usize, usize)> {
+    let (a, b, k) = s.sim.ties.as_ref().unwrap();
+    let of = |i: usize| (a.data[i] as usize, b.data[i] as usize);
+    (0..k.data.len()).filter(|&i| k.data[i] == kind).map(of).collect()
+}
+
+pub fn are_kin(s: &Snapshot, p: usize, q: usize) -> bool {
+    (0..=STEP_SIBLING).any(|k| ties(s, k).iter().any(|&t| t == (p, q) || t == (q, p)))
+}
+
+/// Somebody grown up and the child in their care.
+pub fn guardian(s: &Snapshot) -> (usize, usize) {
+    let h = &s.sim.H;
+    let ok = |&(g, c): &(usize, usize)| h.alive.data[g] && h.alive.data[c] && !h.dependent.data[g];
+    ties(s, GUARDIAN).into_iter().find(ok).unwrap()
+}
+
+/// Two who share a home and are no relation.
+pub fn housemates(s: &Snapshot) -> (usize, usize) {
+    let h = &s.sim.H;
+    let ok = |&(u, v): &(usize, usize)| {
+        h.alive.data[u] && h.alive.data[v] && !h.dependent.data[u] && h.hh.data[u] == h.hh.data[v] && !are_kin(s, u, v)
+    };
+    ties(s, HOUSEMATE).into_iter().find(ok).unwrap()
 }
 
 pub fn resumed(r: &mut Run, native: &[u8]) -> Run {

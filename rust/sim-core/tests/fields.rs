@@ -1,8 +1,7 @@
 //! C2: the sound, light and moan fields (`Sim.step` from `_emit` up to `zombies.step`).
 //! Field rules (ties, carryover, short ranges, map edges), the stage order, day and night,
 //! silence, generators in a power failure, moans every third tick, the dog warning and its
-//! saved throttle, and exact save/resume across dusk. The Python comparisons are in
-//! tests/test_phase3_c2.py (tools/phase3/c2_scenarios.py).
+//! saved throttle, and exact save/resume across dusk.
 
 use std::path::{Path, PathBuf};
 
@@ -479,4 +478,25 @@ fn an_audible_warning_is_logged_without_quiet() {
         }
     }
     assert!(loud > 0 && quiet > 0, "{loud} audible, {quiet} quiet");
+}
+
+/// With next to nothing in their tanks some generators run dry, and are silent and dark from then on.
+#[test]
+fn a_generator_runs_dry() {
+    let mut s = snapshot(&["outside.mode=collapse"]);
+    (s.sim.power_fail_tick, s.sim.water_fail_tick) = (0, 100_000);
+    s.sim.world.b.gen_fuel.data.fill(0.05);
+    let (r, reps) = run(s, 24);
+    let dry = events_of(reps.iter().flat_map(|r| &r.events), "generator_dry");
+    assert!(!dry.is_empty());
+    assert!(!dry.iter().any(|e| r.sim().b_gen_on.data[e["bld"].as_u64().unwrap() as usize]));
+}
+
+/// The lights go out at dawn: at 06:30, tick 6.
+#[test]
+fn dawn_puts_the_lights_out() {
+    let (r, _) = run(snapshot(&["run.start_hour=6"]), 6);
+    assert!(lit(&r.sim().light) > 0);
+    let (r, _) = run(snapshot(&["run.start_hour=6"]), 7);
+    assert_eq!(lit(&r.sim().light), 0);
 }

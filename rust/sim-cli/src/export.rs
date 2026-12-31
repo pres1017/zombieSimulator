@@ -1,5 +1,6 @@
-//! A run as the desktop tools read one: the folder `python -m zombiesim run` leaves behind, for
-//! its viewer (`view`), its story miner (`mine`, `direct`) and its map (`map`).
+//! A run as the desktop tools read one: the folder a run of the old Python simulation
+//! leaves behind, for its viewer (`view`), its story miner (`mine`, `direct`) and its map (`map`).
+//! They live on the branch `simulation` (docs/python-simulation.md).
 //!
 //! It is one more onlooker (sim-core `observe`): it writes down the updates it is given, and need
 //! not know whether they are of a run in play or of one played back. The formats are the Python

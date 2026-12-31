@@ -1,7 +1,7 @@
 //! What the engine derives from a World before the first tick, as `derived.*` columns of a
-//! B3 stage file (tools/phase3/export_stage.py `derived`): the rebuilt indexes (edge_of,
+//! B3 stage file (init/stage.rs): the rebuilt indexes (edge_of,
 //! out_edges_sorted, out_ptr), the water distance grid, `b_near_water`, and the answers of
-//! node_tree, b_tree and the nearest-road index to export_stage.py's fixed query script.
+//! node_tree, b_tree and the nearest-road index to a fixed query script.
 
 use std::collections::HashMap;
 
@@ -12,9 +12,9 @@ use super::World;
 use crate::error::Result;
 use crate::state::codec::Out;
 
-/// export_stage.py GRID: the query grid is GRID x GRID cell centres over the county.
+/// The query grid is GRID x GRID cell centres over the county.
 const GRID: usize = 48;
-/// export_stage.py BALL_R: the single-point query_ball_point radii.
+/// The single-point query_ball_point radii.
 const BALL_R: [f64; 2] = [300.0, 1500.0];
 
 /// `{(int(u), int(v)): i for i, (u, v) in enumerate(zip(e_u, e_v))}` as (keys, values) in the
@@ -84,7 +84,7 @@ fn ragged(lists: &[Vec<usize>]) -> (Vec<i64>, Vec<i64>) {
     (o, v)
 }
 
-/// Append every `derived.*` column, named and typed as export_stage.py writes them.
+/// Append every `derived.*` column.
 pub fn columns(w: &World, o: &mut Out) -> Result<()> {
     let (keys, vals) = edge_of(&w.e_u.data, &w.e_v.data);
     o.put("derived.edge_of_u".into(), keys.iter().map(|k| k.0).collect::<Vec<i64>>());
@@ -114,7 +114,7 @@ pub fn columns(w: &World, o: &mut Out) -> Result<()> {
     index_answers(w, o)
 }
 
-/// export_stage.py `index_answers`: the spatial indexes' answers to the fixed query script.
+/// The spatial indexes' answers to the fixed query script.
 fn index_answers(w: &World, o: &mut Out) -> Result<()> {
     let step = w.width / GRID as f64;
     let gx: Vec<f64> = (0..GRID).map(|i| (i as f64 + 0.5) * step).collect();
