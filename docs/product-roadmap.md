@@ -1,6 +1,6 @@
 # zomSim · Product roadmap
 
-Updated 29 December 2026 · Current focus · The [last repairs of Phase 4](phase-4-repairs.md) and its [last assignment](phase-4-final.md) (accuracy, Watch, discovery), before Phase 5 · Merged · [4D, narrative coherence and observation](https://github.com/pres1017/zombieSimulator/pull/47) ([report](phase-4d.md), [Phase 4 looked back on](phase-4-retrospective.md)). [Phase 3](phase-3-retrospective.md) is closed.
+Updated 30 December 2026 · Current focus · Phase 5, Audiovisual identity and atmosphere: [5A, verifying the neighborhood slice](phase-5a.md) · Closed · [Phase 4](phase-4-retrospective.md), with its [repairs](phase-4-repairs.md) and [last assignment](phase-4-final.md) merged on 30 December ([PR 48](https://github.com/pres1017/zombieSimulator/pull/48)), and [Phase 3](phase-3-retrospective.md).
 
 **A player should be able to follow one family through an outbreak and explain what happened to their town.** A contained emergency, a community living with permanent losses and a struggle for survival are all worthwhile outcomes. Sometimes the most compelling ending to a zombie apocalypse is that the community survived it, and now has to live with what happened.
 
@@ -19,7 +19,7 @@ Use [the milestone workflow](../AGENTS.md) for iterative PRs, review handoffs an
 | **3G · Behavioral realism and physical interactions** | Does the encounter still make sense when watched closely? | Trace a pursuit through a bottleneck and a household evacuation. Compare the event sequence, visible motion, cost and resumed result. |
 | **4 · Narrative and observation** | Can I explain what happened to this family and their town? | Start a preset or custom run, then observe with totals and settings hidden. Ask who separated, why, what remains unknown and whether the town is recovering. |
 | **4D · Narrative coherence and observation** | Can I follow a separation and its consequences without opening engine logs? | Compare footage, the household timeline and the event record. Explain who knew what, how they learned it and which choices were visible. |
-| **5 · Audiovisual atmosphere** | Can I sense a change before reading a report? | Compare the same street during ordinary life, danger and partial recovery, by day and night, with sound on and off. |
+| **5 · Audiovisual identity** | Can I sense a change before reading a report? | Compare the same street during ordinary life, danger and partial recovery, by day and night, with sound on and off. |
 | **6 · Customization and replayability** | Do choices create different pressures while leaving room for surprises? | Replay a preset across seeds, then change one setting on a shared seed. Ask what the player expected and what actually happened. |
 | **7 · Scaling and platforms** | What county and session length can each device sustain? | Report sustained speed, heat, battery, memory and save reliability by device and population. |
 | **8 · Alpha and release** | Can new players discover and retell a story without coaching? | Bring external playtest accounts, narrative and balance audits, device failures and a release recommendation. |
@@ -64,7 +64,7 @@ Give short fights a readable beginning and end. In a longer fight, let the playe
 - **Physical consequences.** Connect doors, windows, barricades, vehicles, collisions and blocked exits to actual routes and evacuation choices. Trace infection, collapse and reanimation in order. Prioritize interactions that change a decision or outcome.
 - **Timing.** Test short, ordered actions during combat and emergencies within the current coarse simulation steps. Keep quiet actors cheap to update. Compare cost and believable action sequences before changing the global tick rate. Preserve deterministic ordering, save/resume and identical outcomes off camera.
 
-**Configurable outbreak rules.** Build on the transmission settings requested in [PR #39](https://github.com/pres1017/zombieSimulator/pull/39). Default to 100% for bites and 25% for scratches. Apply the configured chances to both survivable and fatal wounds. Crushing only reanimates someone already infected. Never reroll a prior scratch. Test 0% and 100% overrides across strains.
+**Configurable outbreak rules.** Build on the transmission settings requested in [PR #39](https://github.com/pres1017/zombieSimulator/pull/39). Default to 100% for bites and 0% for scratches (25% until 30 December 2026). Apply the configured chances to both survivable and fatal wounds. Crushing only reanimates someone already infected. Never reroll a prior scratch. Test 0% and 100% overrides across strains.
 
 Resolve presets, strain variation and explicit player choices before the first tick. Player overrides win. Keep durability, variant availability and per-variant frequencies configurable independently of transmission, societal response and graphics. Save the seed, engine version and complete resolved settings with a schema version. Verify that loading a save preserves the rules even if preset defaults change.
 
@@ -104,13 +104,50 @@ Use the [4B playtest revision](https://github.com/pres1017/zombieSimulator/commi
 
 Bring short timestamped clips with revision and speed, matching event traces and timeline examples. Verify watched versus unwatched outcomes and uninterrupted versus resumed runs. Finish with a Phase 4 retrospective on common defects and easy wins. Flag significant gameplay, pacing or design choices for Preston.
 
-### Phase 5 · Audiovisual atmosphere
+### Phase 5 · Audiovisual identity and atmosphere
 
-Add environmental animation, spatial sound and neighborhood changes driven by local events. Build on 4C’s ordinary day so players can recognize changes in familiar routines. Let quiet returns, missing neighbors and continuing damage coexist. Include reduced gore and readable visual equivalents for important sounds.
+**A lost survival horror game from 2001, powered by a modern simulation.** Contemporary counties, seen through an aging municipal emergency management system. The visual world of Phase 3F is the starting point and no longer the target: earlier presentation decisions may be reconsidered where they stand in the way. Nothing proprietary is copied.
 
-**Before release**, make indoor night encounters legible on a phone. Reproduce the empty selection diamond in ordinary gameplay before treating the offline close-up result as a gameplay defect. Make identity, location, immediate danger and recent changes easy to scan on character cards. Distinguish the observer’s knowledge from the character’s.
+| Milestone | What it settles | Done when |
+|---|---|---|
+| **5A · Vertical slice** ([report](phase-5a.md)) | The direction itself, on one neighborhood: ordinary day, uneasy night, outbreak, abandonment, recovery, someone going in and out, Watch and a dossier in both orientations, first sounds | Preston has judged it. **Nothing below begins before that.** |
+| **5B · Environment** | Regional architecture, clutter, interiors, light and weather for the whole county | The same street reads differently in ordinary life, danger, abandonment and recovery, by day and by night |
+| **5C · Characters** | Models, clothing, motion, injuries and undead across all residents | Who is who, how they are and what they do can be read from the street view without a card |
+| **5D · Interface** | WATCH, PEOPLE, MAP and LOG, portrait first, with every existing function kept | One hand reaches everything; at least three quarters of Watch is the world |
+| **5E · Sound and music** | Spatial sound tied to events, silence, an adaptive score that never tells what is coming | A change is felt before it is read, and everything heard also has something to see |
+| **5F · Integration** | Performance, accessibility, reduced gore, consistency | Phase 7 inherits measurements from the Pixel 7a |
 
-Prioritize visible reactions to threats, hesitation, limping, injuries and distinct struggles, bites and rescues. Smooth abrupt transitions and show protective movement where the simulation supports it. Vary furnishings as time allows. Track smaller [visual issues](https://github.com/pres1017/zombieSimulator/issues/45) separately.
+#### What to check in each milestone
+
+A viewer should be able to follow a person through danger, death and reanimation and explain what happened without opening the log. [PR #51](https://github.com/pres1017/zombieSimulator/pull/51) reused film numbers. The original set features Lorena and Kerry. The [updated fights at dc4c71d](https://github.com/pres1017/zombieSimulator/actions/runs/52809186367) feature Bernie, Dorothy, Laurie and Joan. Use the same scenes or equivalent saved runs to verify changes.
+
+- **5A · Verify the slice.** Preston likes the direction. Keep medium pixels as the starting point, sodium-lit nights and the dark green portrait console. Check sound behind opaque panels in both orientations and compare Jane’s drive in film 96 with the timing of her captions. Keep any change to Watch timing for Preston’s decision. Compare the same Pixel 7a crowd scene in both looks before closing the [remaining review items](https://github.com/pres1017/zombieSimulator/pull/51#issuecomment-8211755028).
+- **5B · Show how places change.** Give schools, hospitals, churches and farms distinct interiors. In film 91 at 00:37–00:49, compare the crowded school corridor and empty classrooms with actual room assignments. Fix visual overlap within occupied spaces. Ask Preston before changing shelter behavior. Show interrupted routines through abandoned belongings, vehicles and local lighting where supported by events. Compare the same block through flight, abandonment and recovery.
+- **5C · Characters.** Start with the dedicated combat animation checkpoint below. Then distinguish variants by silhouette and gait. Follow Lorena through the transition from body to brute in the original film 97 around 00:58, including with reduced gore.
+- **5D · Keep Watch consistent with the story.** Compare the selected person, portrait, action, clock and log against the event trace. In updated film 98, check why Laurie’s card says “Coming to a door” while she is being overwhelmed. Show the current struggle and keep travel intent separate. In original film 99 at 00:24–00:33, investigate why Kerry’s displayed death time precedes the visible attack. In original film 97, retain Lorena’s death record while identifying the reanimated figure. Give the followed person’s death or turning priority over unrelated news. Preserve urgent warnings and keep county news in Log.
+- **5E · Let sound follow events.** Test directional shots, impacts and distinct undead voices in Watch and replay. Check what remains audible behind covered panels. Give silence room and use original music that responds to known local conditions without revealing unseen threats.
+- **5F · Verify the whole experience.** Replay the school arrival, solo shelter search, group fight and turning on the Pixel 7a. Compare matched scenes and settings across looks. Record frame spikes, peak memory and thermal behavior. Check accessibility, save/resume and identical simulation outcomes with different cameras or sound disabled.
+
+#### 5C · Combat animation checkpoint
+
+Keep this work in 5C. Use the updated fights at 10 simulated seconds per second as the baseline. Preserve the event trace, outcomes and save compatibility. A viewer should be able to tell who has hold of whom, who breaks free and why someone falls, even with the status card hidden.
+
+| Scene | What to check in motion |
+|---|---|
+| Joan, film 99, 00:20–00:28 | Keep resistance visible during long holds. Show shifting weight, bracing and pushing between blows. Maintain contact through turns and show the steps or release that explain a change of position. |
+| Dorothy, film 97, 00:16–00:24 | Keep the victim distinguishable as the crowd closes. Give nearby attackers room to grapple and let others reach around them without stacking bodies or striking from a distance. |
+| Laurie, film 98, 00:24–00:28 | Stagger reaching, grabbing, kneeling and feeding within the recorded action. Let each attacker respond to the victim’s fall in their own time. |
+| Bernie, film 92, 00:28–00:32 | Make the rescue and recovery legible. Show the grip breaking, Bernie bracing against the floor and his weight shifting back onto his feet. |
+
+Compare before and after at the same speed and framing. Include a crowded interior and an outdoor struggle on the Pixel 7a. Check the busiest sequence for frame spikes before expanding variant animations.
+
+#### Standing rules for all six
+
+- **Atmosphere is local and comes from the state of the place** (normality, unease, panic, collapse, desolation, recovery). There is no global stage. Recovered places keep their evidence.
+- **Looking changes nothing.** Outcomes stay independent of picture, sound and camera; saves stay compatible; no substantial new mechanics without asking Preston.
+- **Portrait is the primary orientation**, landscape is fully supported, and the Pixel 7a is the reference device.
+- **Facts stay legible.** Worn screens and static never hide a fact, a control or a warning. Every sound has a visual equivalent. Less blood stays an option.
+- Visible reactions and family behavior are in [issue 49](https://github.com/pres1017/zombieSimulator/issues/49), minor polish in [issue 45](https://github.com/pres1017/zombieSimulator/issues/45).
 
 ### Phase 6 · Customization and replayability
 
@@ -128,6 +165,10 @@ Compare one shared seed under two response policies with identical infection set
 Profile longer simulations and larger counties. Adapt rendering detail to device capacity while preserving simulation outcomes. Test memory, battery, thermals, interruptions and large saves. Keep reliable foreground pause and resume as the baseline. Evaluate background play and catch-up separately. Assess desktop controls, larger workloads and Steam feasibility using the same Rust engine.
 
 Investigate Godot cleanup warnings across repeated sessions. Address leaks or instability affecting normal play before release. Track capture-only warnings separately.
+
+#### Before external alpha testing
+
+Run an unplugged endurance test, check memory across repeated sessions and measure report opening time. Triage deferred [family behavior](https://github.com/pres1017/zombieSimulator/issues/49) and [polish](https://github.com/pres1017/zombieSimulator/issues/45). Include strangers, coworkers, responders, groups and lone survivors in narrative testing.
 
 ### Phase 8 · Alpha and release
 
@@ -192,3 +233,4 @@ The Little Tallis audit at [da41a4e](https://github.com/pres1017/zombieSimulator
 | 26 Dec 2026 · 3G, parts 1 and 2 (awaiting review) | Film 41 carried on from the same save: 12 to 21 undead stood idle beside the shooting, now none does. Severe has about the same dead by day 7 and somewhat fewer later, but an outbreak can now go out by itself. A grab now holds: first the hands, then the teeth, and others can pull the undead off. [Rules, before and after, limits](phase-3g.md). | How an outbreak starts. Severities again once the fights are settled. |
 | 26 Dec 2026 · 3G, all parts, after Astra's first review | Nobody is followed or fought through a house. **Preston chose** several cases at the start of an outbreak, and a somewhat slower Severe in Little Tallis: a strain slow enough for the old pace dies out in most runs. [Figures](phase-3g.md#the-severities-with-all-of-it). | The retrospective. "Measure drawing" on the Pixel 7a. |
 | 27 Dec 2026 · 4B, eight people nobody picked | Five of eight households are whole or safe on day 6, two are dead to the last, one is torn apart. Going to work read like a parting on ordinary days; no longer. Pixel 7a, all of Navarro (0.3.192): 60 fps, at most 959 MiB. [What is new](phase-4b.md). | "Measure drawing" with the camera and long histories. The camera slows for new danger and then goes faster, with three other ways in the settings (Preston, 27 December). Going through the past stays as built: today's town with the faces of then (his choice, 27 December). |
+| 30 Dec 2026 · 5A, the vertical slice (verification in progress) | Preston likes the direction. The Pixel 7a run on app 0.3.309 covered Look D in severe East Navarro, seed 367150, with closest detail held back. Worst sampled p95 was 18.95 ms and peak memory was 962 MiB. [Before and after, compromises, costs](phase-5a.md). | Matched crowd comparison in both looks, panel audio checks and Jane’s caption timing. Confirm pixel size, darkness and sound sources with Preston. |

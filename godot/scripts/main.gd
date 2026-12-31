@@ -1,7 +1,7 @@
 class_name Main
 extends Node
 ## Holds the run and the screens together, and minds the app's comings and goings.
-## With `-- --tour=DIR`, `--bench=FILE` or `--check` it drives itself (scripts/tools).
+## With `-- --tour=DIR`, `--bench=FILE`, `--both=FILE` or `--check` it drives itself (scripts/tools).
 
 ## An answer nobody on the screen waited for.
 signal answered(number: int, json: String)
@@ -81,7 +81,7 @@ func _ready() -> void:
 		menu.trouble("The maps could not be written: " + bad, "")
 	print("ZOMSIM ready, engine ", sim.engine_rev())
 	for a in OS.get_cmdline_user_args():
-		for t: String in ["tour", "bench", "check", "memory", "story"]:
+		for t: String in ["tour", "bench", "both", "check", "memory", "story"]:
 			if a.trim_prefix("--").get_slice("=", 0) == t:
 				_tool = load(tool_script(t)).new()
 				_tool.main = self
@@ -137,11 +137,37 @@ func open(dir: String, save := -1) -> void:
 	menu.wait("Opening")
 
 
+## The run opened anew where it was last saved or opened. (Not always at its newest save: an older one can be opened,
+## and what came after that is not to be seen, or measured, in its place.)
+func again() -> void:
+	open(run_dir, stands_on())
+
+
+func stands_on() -> int:
+	var s: Variant = JSON.parse_string(sim.status())
+	var n: Variant = s.get("save") if s is Dictionary else null
+	return int(n) if n != null else -1
+
+
+## Ask for a save and wait for it. "" once it is on the disk, or why it is not.
+func saved() -> String:
+	var mine := sim.save("")
+	while true:
+		var a: Array = await save_done
+		if a[0] < 0:
+			return "the run was closed"
+		if a[0] == mine:
+			await get_tree().process_frame # (it is said in the middle of a frame, and the run may be left now)
+			return a[1]
+	return ""
+
+
 ## Save the run, let go of it, and clear the screen.
 func leave() -> void:
 	playing = false
 	_saving = -1
 	sim.close()
+	save_done.emit(-1, "closed") # (nobody is to wait for an answer any more)
 	status = {}
 	for n: Node in [world, rig, hud, _names]:
 		if n != null:
@@ -217,8 +243,8 @@ func _arrive() -> void:
 		hud.card.ask()
 		_census = sim.census()
 		_stale = true)
-	hud.bench_wanted.connect(func() -> void:
-		var b: Node = load(tool_script("bench")).new()
+	hud.bench_wanted.connect(func(both: bool) -> void:
+		var b: Node = load(tool_script("both" if both else "bench")).new()
 		b.main = self
 		add_child(b))
 	hud.device_text = func() -> String: return Device.text(device.report(sim, status))

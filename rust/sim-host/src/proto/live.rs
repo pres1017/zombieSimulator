@@ -5,7 +5,7 @@
 //! stay. It is never told as a fact and never goes back to the engine.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -48,6 +48,8 @@ const WALK: f32 = 700.0;
 /// Pixels to the meter from which cars at rest are drawn, and how many cars at once at most.
 const PARKED_FROM: f32 = 0.5;
 const MOST_CARS: usize = 2500;
+/// From this many pixels to the meter lamps have a glow of their own about them.
+const HALOS_FROM: f32 = 3.0;
 /// Street lamps drawn at once at most: beyond that they are a glow, and fewer and brighter make the same.
 const MOST_LAMPS: usize = 2000;
 const MOST: usize = 6000;
@@ -75,8 +77,104 @@ const PATCH: f32 = 16.0;
 /// Ways follow the roads from this close, pixels to the meter: a dot may go straight.
 const ROADS_FROM: f32 = 0.35;
 
+/// From this many pixels to the meter people are bodies and not pictures, in the look of Phase 5: where the camera
+/// begins to have depth (`TownRig.DEEP_FROM`).
+const BODIES_FROM: f32 = 4.5;
+/// The figures of `godot/proto/art/people_pack.py`.
+pub const MODELS: usize = 8;
+/// Somebody on the way from one pose to another.
+struct Turn {
+    from: f32,
+    to: f32,
+    since: f32,
+    seen: f32,
+}
+
 /// Rows of the figures' picture (`godot/proto/art/figures.py`).
 mod pose {
+    /// The poses that belong together: from which on, how many, and whether they go round.
+    const GROUPS: [(f32, f32, bool); 24] = [
+        (WALK, 6.0, true),
+        (RUN, 6.0, true),
+        (20.0, 6.0, true),
+        (26.0, 6.0, true),
+        (32.0, 6.0, true),
+        (LURCH, 6.0, true),
+        (REEL, 6.0, true),
+        (CRAWL, 2.0, true),
+        (SWING, 4.0, false),
+        (STAB, 3.0, false),
+        (FALL, 2.0, false),
+        (JOLT, 2.0, false),
+        (DROP, 2.0, false),
+        (SHOVE, 2.0, false),
+        (FEND, 2.0, false),
+        (PRESS, 4.0, true),
+        (SEIZE, 4.0, true),
+        (FEED, 4.0, true),
+        (GRIP, 4.0, true),
+        (WRITHE, 4.0, true),
+        (BUCKLE, 3.0, false),
+        (ROCK, 4.0, false),
+        (SPRAWL, 2.0, false),
+        (SUPINE, 2.0, false),
+    ];
+
+    fn group(p: f32) -> Option<(f32, f32, bool)> {
+        GROUPS.into_iter().find(|g| (g.0..g.0 + g.1).contains(&p))
+    }
+
+    /// Where the group that a pose belongs to begins, or the pose itself.
+    pub fn gait(p: f32) -> f32 {
+        let p = p.floor();
+        group(p).map_or(p, |g| g.0)
+    }
+
+    /// A pose, and the one that comes after it in its group.
+    pub fn next(p: f32) -> (f32, f32) {
+        let now = p.floor();
+        let after = match group(now) {
+            Some((from, n, true)) => from + (now - from + 1.0) % n,
+            Some((from, n, false)) => (now + 1.0).min(from + n - 1.0),
+            None => now,
+        };
+        (now, after)
+    }
+
+    /// The nearest pose there is a picture of, for those who are no bodies, and whether it is to be turned round.
+    pub fn plain(p: f32) -> (f32, bool) {
+        let k = p - gait(p);
+        match gait(p) {
+            PRESS => (LURCH + [0.0, 1.0, 4.0, 1.0][k as usize], false),
+            SEIZE => (GRAB + k % 2.0, false),
+            FEED => (DROP, false),
+            GRIP => (HELD + k % 2.0, false),
+            WRITHE | SUPINE => (CORPSE[1], true),
+            LIMP => (CORPSE[1], false),
+            BUCKLE => (FALL + (k / 2.0).floor(), false),
+            ROCK => (JOLT + (k / 2.0).floor(), false),
+            SPRAWL => (DROP + k, false),
+            _ => (p, false),
+        }
+    }
+
+    /// Whether they lie on the ground in it, or in a bed.
+    pub fn lies(p: f32) -> bool {
+        (54.0..59.0).contains(&p) || p == LIE || p == LIMP || [WRITHE, SUPINE].contains(&gait(p))
+    }
+
+    /// On their back, and as it is when they fell over backwards: the same with the head where the back was.
+    pub const BACK: [f32; 2] = [57.0, LIMP];
+
+    /// How somebody dead lies there: people on their back; the undead whom somebody put down however they fell.
+    pub fn corpse(undead: bool, who: u32) -> f32 {
+        if undead {
+            super::pick(&CORPSE, who, 43)
+        } else {
+            super::pick(&BACK, who, 43)
+        }
+    }
+
     pub const STAND: [f32; 4] = [0.0, 11.0, 12.0, 13.0];
     pub const WALK: f32 = 1.0;
     pub const SIT: f32 = 7.0;
@@ -95,7 +193,6 @@ mod pose {
     /// After somebody: falling forward, arms out.
     pub const LURCH: f32 = 59.0;
     pub const REEL: f32 = 65.0;
-    pub const FIGHT: f32 = 71.0;
     pub const COWER: f32 = 73.0;
     /// In a fight: with a long gun, and with one in both hands, each with its kick; loading; something
     /// held up between them; a blow in four steps, a thrust in three; pulling one of them off.
@@ -120,7 +217,20 @@ mod pose {
     pub const LOW: f32 = 103.0;
     pub const LOW_PISTOL: f32 = 104.0;
     pub const WINCE: f32 = 105.0;
-    pub const ALL: f32 = 106.0;
+    /// How many there are pictures of; those that follow are only of bodies (art/figures.py `MORE`): upon somebody and
+    /// going for them, the arms around them and the teeth in the neck, on its knees over them; held, on the back
+    /// with it over them, the legs going; thrown back; over forwards; and how they lie then.
+    pub const PICTURES: f32 = 106.0;
+    pub const PRESS: f32 = 106.0;
+    pub const SEIZE: f32 = 110.0;
+    pub const FEED: f32 = 114.0;
+    pub const GRIP: f32 = 118.0;
+    pub const WRITHE: f32 = 122.0;
+    pub const BUCKLE: f32 = 126.0;
+    pub const ROCK: f32 = 129.0;
+    pub const SPRAWL: f32 = 133.0;
+    pub const LIMP: f32 = 135.0;
+    pub const SUPINE: f32 = 136.0;
 }
 
 /// What is looked at: the ground in view, m, and from where.
@@ -213,6 +323,8 @@ pub struct Live {
     fights: Fights,
     /// To measure what they cost: fights are not played, and what came of them is there at once.
     pub unseen: bool,
+    /// Up to when, and to which mark, the picture has been listened to.
+    ears: (f32, usize),
     /// When the last shot lit up what is around it.
     lit: f32,
     /// Cars that came in the other way round than they usually stand.
@@ -236,11 +348,24 @@ pub struct Live {
     heard: usize,
     /// The lamps of the squares that are there.
     pub lamps: HashMap<Key, Vec<Lamp>>,
+    /// The look of Phase 5 (docs/phase-5a.md): streets in sodium light, shops under cold tubes.
+    pub era: bool,
+    /// And the glow about each lamp that is lit: like [`Self::figures`], for `puff.gdshader`.
+    pub halos: Vec<f32>,
     /// And their fences, which people climb over where their way leads across.
     pub fences: HashMap<Key, Vec<Fence>>,
     pub chosen: Option<(Kind, i64)>,
+    /// The car that the chosen one goes in within the tick of this number, and who that is.
+    ride: Option<(i64, i64, Option<u32>)>,
     pub dev: bool,
     pub figures: Vec<f32>,
+    /// People and the undead as bodies (Phase 5), for each figure of [`Folk::model`]: like [`Self::figures`], but turned
+    /// as they are, and where a turn about the vertical leaves room in the matrix: which pose, which next, how far
+    /// on the way there, and whether the player wants to make them out (1 + which of the three).
+    pub bodies: [Vec<f32>; MODELS],
+    last_body: Option<(usize, usize)>,
+    /// What each was doing and what they do now, since when: nobody snaps from one pose to another.
+    turns: HashMap<(bool, u32), Turn>,
     /// The light about those the player wants to make out: like [`Self::figures`], and through every wall.
     pub glows: Vec<f32>,
     /// Which of them: the undead, the few special ones, the living.
@@ -313,6 +438,7 @@ impl Live {
             elsewhere: vec![],
             fights: Fights::default(),
             unseen: false,
+            ears: (0.0, usize::MAX),
             lit: f32::MIN,
             backed: HashSet::new(),
             empty: vec![],
@@ -325,10 +451,16 @@ impl Live {
             inside: Indoors::default(),
             heard: 0,
             lamps: HashMap::new(),
+            era: false,
+            halos: vec![],
             fences: HashMap::new(),
             chosen: None,
+            ride: None,
             dev: false,
             figures: vec![],
+            bodies: Default::default(),
+            last_body: None,
+            turns: HashMap::new(),
             glows: vec![],
             made_out: [false; 3],
             cars: Default::default(),
@@ -458,6 +590,21 @@ impl Live {
     pub fn trip(&self, kind: Kind, id: u32) -> Option<(f32, f32)> {
         let crowd = if kind == Kind::Undead { &self.undead } else { &self.people };
         crowd.get(id)?.trip.as_ref().filter(|t| !t.stroll).map(|t| (t.t0, t.t1))
+    }
+
+    /// Where most of the undead are together out of doors: the middle of them, and how many within 20 m of it.
+    pub fn crowd(&self) -> Option<(P, usize)> {
+        let u = &self.now()?.undead;
+        let up = (0..u.x.len()).filter(|&k| u.s[k] & (state::DEAD | state::GONE) == 0 && u.at[k] == -1);
+        let up: Vec<P> = up.map(|k| (u.x[k], u.y[k])).collect();
+        let mut squares: BTreeMap<(i32, i32), (P, f32)> = BTreeMap::new();
+        for p in &up {
+            let (all, n) = squares.entry(((p.0 / 30.0).floor() as i32, (p.1 / 30.0).floor() as i32)).or_default();
+            (*all, *n) = ((all.0 + p.0, all.1 + p.1), *n + 1.0);
+        }
+        let (all, n) = squares.values().max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let at = (all.0 / n, all.1 / n);
+        Some((at, up.iter().filter(|p| dist(**p, at) < 20.0).count()))
     }
 
     /// The fights of this tick as they are shown.
@@ -937,6 +1084,9 @@ impl Live {
     pub fn frame(&mut self, e: Eye) {
         self.hits.clear();
         self.figures.clear();
+        self.bodies.iter_mut().for_each(Vec::clear);
+        self.last_body = None;
+        self.turns.retain(|_, t| e.time - t.seen < 1.0 && t.seen <= e.time);
         self.glows.clear();
         self.lights.clear();
         self.contacts.clear();
@@ -1089,6 +1239,8 @@ impl Live {
             self.drives.clear();
             return;
         }
+        self.board(now);
+        let ride = self.ride.and_then(|r| Some((r.0 as u32, r.2?)));
         let mut worked = 0;
         // (from far away a car is less than a pixel: those on the road alone, and not too many)
         let roads_only = e.ppm < PARKED_FROM;
@@ -1101,7 +1253,8 @@ impl Live {
             if now.cars.s[k] == 6 {
                 continue;
             }
-            let chosen = self.chosen == Some((Kind::Car, id.into()));
+            let rides = ride.filter(|r| r.1 == id).map(|r| r.0);
+            let chosen = self.chosen == Some((Kind::Car, id.into())) || rides.is_some();
             let mut on_way = self.drives.find(id);
             let a = self.berths[0].get(k).copied().unwrap_or(b);
             if on_way.is_none() && !chosen && (roads_only && !a.road && !b.road || keep < 1.0 && dice(id, 32) > keep) {
@@ -1143,6 +1296,11 @@ impl Live {
                 let end = m.trip.as_ref().map(|t| (t.at(e.time).end, e.time > (t.t0 + t.t1) / 2.0));
                 m.go(e.time, dt);
                 (at, angle, going, gone) = (m.at, m.heading, m.moving, m.gone);
+                // (whoever is followed is on the way for as long as their car, and there when it is)
+                let theirs = rides.and_then(|p| self.people.find(p)).and_then(|p| self.people.all[p].trip.as_mut());
+                if let Some(t) = theirs.filter(|t| t.hidden) {
+                    (t.t0, t.t1) = m.trip.as_ref().map_or((e.time - 1.0, e.time), |c| (c.t0, c.t1));
+                }
                 let rest = self.nose(id, b.angle);
                 if let Some((end, true)) = end.filter(|x| x.0 < 6.0) {
                     // in the last meters it comes to stand as it will, nose or tail first
@@ -1233,11 +1391,39 @@ impl Live {
         self.drives.retain(|m| {
             m.left.is_none()
                 && (chosen == Some((Kind::Car, m.id.into()))
+                    || ride.is_some_and(|r| r.1 == m.id)
                     || m.trip.as_ref().map_or(e.sees(m.at.0, m.at.1, 60.0), |t| {
                         let (a, b) = t.covers();
                         crosses(&e, a, b, 60.0)
                     }))
         });
+    }
+
+    /// Which car the chosen one goes in who is in one house before and in another after this tick, or somewhere far
+    /// off: the one that sets out by the first and stops by the second. They are seen in it and it is followed.
+    fn board(&mut self, now: &Snap) {
+        let who = self.chosen.filter(|c| c.0 == Kind::Person).map(|c| c.1);
+        let Some(p) = who else { return self.ride = None };
+        if self.ride.is_some_and(|r| (r.0, r.1) == (p, now.tick)) {
+            return;
+        }
+        let (k, f) = (p as usize, &now.people);
+        let car = self.prev.as_ref().filter(|was| k < was.people.x.len() && k < f.x.len()).and_then(|was| {
+            let (a, b) = ((was.people.x[k], was.people.y[k]), (f.x[k], f.y[k]));
+            if was.people.at[k] < -1 || f.at[k] < -1 || dist(a, b) < 150.0 {
+                return None;
+            }
+            let ends = self.berths[0].iter().zip(&self.berths[1]).enumerate();
+            let near = ends.filter(|(_, (c, d))| dist(c.at, d.at) > 100.0).filter_map(|(id, (c, d))| {
+                let (c, d) = (dist(c.at, a), dist(d.at, b));
+                (c < 120.0 && d < 120.0).then_some((c + d, id as u32))
+            });
+            near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|c| c.1)
+        });
+        // (one that was late is still on its way)
+        let late = self.ride.filter(|r| r.0 == p && car.is_none()).and_then(|r| r.2);
+        let late = late.filter(|&c| self.drives.get(c).is_some_and(|m| m.trip.is_some()));
+        self.ride = Some((p, now.tick, car.or(late)));
     }
 
     fn nose(&self, id: u32, angle: f32) -> f32 {
@@ -1331,7 +1517,7 @@ impl Live {
                         && !self.scars.as_ref().is_some_and(|s| s.taken(now, undead, id, at, upto))
                     {
                         self.shown.bodies += 1;
-                        let p = pick(&pose::CORPSE, who, 43);
+                        let p = pose::corpse(undead, who);
                         self.figure(kind, now, id, at, dice(who, 44) * TAU, p, 0.0, e);
                     }
                 }
@@ -1429,6 +1615,19 @@ impl Live {
             if let Some(mut w) = out {
                 w.extend(way.into_iter().skip(1));
                 way = w;
+            }
+            // (one that has to do with somebody at the end of it does not walk past them first)
+            let mut spot = spot;
+            if undead && !inside && !hidden {
+                let of = self.fights.foes(id).filter(|&p| now.people.at[p as usize] == -1).filter_map(|p| {
+                    let (x, y) = (now.people.x[p as usize], now.people.y[p as usize]);
+                    let m = self.people.get(p).filter(|m| m.aim == Some((x, y, -1)));
+                    let q = m.map_or_else(|| self.stand(x, y, Live::who(now, false, p), 11, 6.0).0, ends);
+                    short_of(&way, q)
+                });
+                if let Some(w) = of.min_by_key(Vec::len) {
+                    (spot, way) = (w[w.len() - 1], w);
+                }
             }
             let track = Track::new(way);
             // those who go to the same place in the same tick go together, more or less
@@ -1533,12 +1732,17 @@ impl Live {
                 lost.push(m.id);
                 continue;
             }
+            let k = m.id as usize;
             if !m.go(e.time, dt) {
+                // (inside, and not on the way there once more)
+                if f.at[k] >= 0 && m.aim == Some((f.x[k], f.y[k], f.at[k])) {
+                    self.went_in.insert((undead, m.id));
+                }
                 lost.push(m.id);
                 continue;
             }
-            let k = m.id as usize;
-            let corpse = dice(Live::who(now, undead, m.id), 44) * TAU;
+            let who = Live::who(now, undead, m.id);
+            let corpse = (dice(who, 44) * TAU, falls_back(undead, who));
             self.fights.go(m, (undead, m.id), undead && crawls(f.s[k]), corpse, b, dt, walls);
             // (those who chase somebody hear nothing else, and those at a wall stay there: so the engine has it)
             let looks = if undead { matches!(f.act[k], 0 | 1 | 3) } else { !m.moving };
@@ -1594,6 +1798,7 @@ impl Live {
             self.figure(kind, now, id, m.at, m.heading, p, m.gone, e);
             if over > 0.0 {
                 raise(&mut self.figures, 0, over);
+                self.lift(over);
                 raise(&mut self.glows, had, over);
             }
             if m.gone < 0.6 {
@@ -1649,7 +1854,7 @@ impl Live {
         for g in &mut inside.guests {
             let undead = g.kind == Kind::Undead;
             let lies = undead && crawls(now.undead.s[g.m.id as usize]);
-            let corpse = dice(g.m.id, 44) * TAU;
+            let corpse = (dice(g.m.id, 44) * TAU, falls_back(undead, Live::who(now, undead, g.m.id)));
             let who = (undead, g.m.id);
             self.fights.go(&mut g.m, who, lies, corpse, self.beat, dt, walls);
             if !undead && g.how == How::Up && !self.fights.busy(who) {
@@ -1679,15 +1884,17 @@ impl Live {
                     2 if !undead && !g.m.moving => pose::WORK,
                     a => posture(&g.m, undead, f.s[k], a, self.beat),
                 },
-                _ => pick(&pose::CORPSE, who, 43),
+                _ => pose::corpse(undead, who),
             };
             let high = v.high + if v.dead { 0.02 } else { 0.0 };
             // (whoever lies is drawn in the middle of a picture whose foot is on the spot)
-            let down = if v.how == How::InBed && does.is_none() { 0.72 } else { 0.0 };
+            let body = self.era && self.land.refined && e.ppm > BODIES_FROM;
+            let down = if v.how == How::InBed && does.is_none() && !body { 0.72 } else { 0.0 };
             let at = (v.at.0 + e.yaw.sin() * down, v.at.1 - e.yaw.cos() * down);
             let had = self.glows.len();
             self.figure(v.kind, now, v.id, at, v.heading, p, v.gone, e);
             raise(&mut self.figures, 0, high);
+            self.lift(high);
             raise(&mut self.glows, had, high);
             let down = v.dead || self.fights.down((undead, v.id));
             self.hits.push(Hit { kind: v.kind, id: v.id, at: v.at, b, high, down });
@@ -1815,6 +2022,89 @@ impl Live {
         m.heading += turn(m.heading, to).clamp(-4.5 * dt, 4.5 * dt);
     }
 
+    /// What can be heard within `reach` m of a place since the picture was last listened to: five numbers each, what,
+    /// where it is (x, y), how much of it there is, and of whom. First what happened in the meantime, each once: a
+    /// shot (1), of a long gun (2), a blow at one of the undead (3) or at somebody living (4), a building that was
+    /// broken into (5), a wreck (6). Then who is about now: the undead (10; 1 while they walk), people on foot (11; how
+    /// fast), cars on their way (12; how fast). It only reads what is there to be seen.
+    pub fn heard(&mut self, ear: P, reach: f32) -> Vec<f32> {
+        let mut out = vec![];
+        let since = (self.beat.time - self.ears.0).clamp(0.0, 1.0);
+        self.ears.0 = self.beat.time;
+        let near = |p: P| dist(p, ear) < reach;
+        for (m, _) in self.fights.moments(self.beat, since) {
+            let house = m.from.map(|(b, _)| (self.land.lots[b as usize].x, self.land.lots[b as usize].y));
+            let what = match m.cue {
+                Cue::Flash(Arm::Handgun) => 1.0,
+                Cue::Flash(_) => 2.0,
+                Cue::Blow(deed, _) if deed != sim_core::tick::blows::Deed::Shot => {
+                    if m.of.0 {
+                        3.0
+                    } else {
+                        4.0
+                    }
+                }
+                _ => continue,
+            };
+            let at = if what < 3.0 { house.or_else(|| self.fights.seen(m.by)) } else { self.fights.seen(m.of) };
+            if let Some(p) = at.filter(|p| near(*p)) {
+                out.extend([what, p.0, p.1, 1.0, m.by.1 as f32]);
+            }
+        }
+        if let Some(now) = self.now.clone() {
+            let upto = self.known(&now);
+            // (whoever begins to listen has not heard what was before)
+            let from = if self.ears.1 == usize::MAX || self.ears.1 > upto { upto } else { self.ears.1 };
+            for m in now.marks.since(from).into_iter().take(upto - from) {
+                let what = match m.what {
+                    What::Breached => 5.0,
+                    What::Crashed => 6.0,
+                    _ => continue,
+                };
+                if near((m.x, m.y)) {
+                    out.extend([what, m.x, m.y, f32::from(m.n), m.b as f32]);
+                }
+            }
+            self.ears.1 = upto;
+        }
+        let of = |kind: Kind| match kind {
+            Kind::Undead => Some((10.0, &self.undead, 10)),
+            Kind::Person => Some((11.0, &self.people, 6)),
+            Kind::Car => Some((12.0, &self.drives, 3)),
+            _ => None,
+        };
+        for kind in [Kind::Undead, Kind::Person, Kind::Car] {
+            let Some((what, crowd, most)) = of(kind) else { continue };
+            // (those in the building that is open are its guests and not of the crowd in the street)
+            let guest = |id: u32| self.inside.guests.iter().find(|g| g.kind == kind && g.m.id == id).map(|g| &g.m);
+            let mut all: Vec<(f32, P, u32, f32)> = self
+                .hits
+                .iter()
+                .filter(|h| h.kind == kind && !h.down)
+                .map(|h| {
+                    let m = if h.b >= 0 { guest(h.id) } else { crowd.get(h.id) }.filter(|m| m.moving);
+                    let trip = |m: &Mover| m.trip.as_ref().map_or(1.2, |t| t.track.long() / (t.t1 - t.t0).max(0.1));
+                    let fast = m.map_or(0.0, |m| if kind == Kind::Undead { 1.0 } else { trip(m) });
+                    (dist(h.at, ear), h.at, h.id, fast)
+                })
+                .filter(|h| h.0 < reach && (kind == Kind::Undead || h.3 > 0.0))
+                .collect();
+            all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+            for (_, at, id, fast) in all.into_iter().take(most) {
+                out.extend([what, at.0, at.1, fast, id as f32]);
+            }
+        }
+        out
+    }
+
+    /// Minutes since rain fell on the county, as far as one has seen; none if it has not.
+    pub fn rain(&self) -> Option<f32> {
+        let now = self.now.as_ref()?;
+        let upto = self.known(now) as u32;
+        let last = self.scars.as_ref()?.storm(upto)?;
+        Some((now.tick as f32 - last as f32) * 5.0)
+    }
+
     /// Where somebody has just fired, and how long ago, s.
     fn shots(&self) -> Vec<(P, f32)> {
         let all = self.fights.moments(self.beat, 1.6).filter(|(m, _)| matches!(m.cue, Cue::Flash(_)));
@@ -1838,7 +2128,9 @@ impl Live {
             let level = level.map_or(0.0, |o| o.level(self.inside.floor));
             if let Cue::Blood(last) = m.cue {
                 // (out of the wound, away from what made it)
-                puffs.push(([to.0, to.1, level + 1.05], 4.0, ago / 0.4, if last { 1.15 } else { 0.75 }));
+                let lies = self.fights.doing(m.of).is_some_and(|d| matches!(d.0, Doing::Writhe | Doing::Down));
+                let high = if lies { 0.3 } else { 1.05 };
+                puffs.push(([to.0, to.1, level + high], 4.0, ago / 0.4, if last { 1.15 } else { 0.75 }));
                 continue;
             }
             if m.cue == Cue::Dust {
@@ -2032,7 +2324,7 @@ impl Live {
             let cell = if e.ppm < FIGURES_FROM {
                 -1.0
             } else {
-                f32::from(folk.body) * pose::ALL * 8.0 + (dice(who, 73) * 8.0).floor()
+                f32::from(folk.body) * pose::PICTURES * 8.0 + (dice(who, 73) * 8.0).floor()
             };
             self.glow(at, high, folk.size, cell, which, 0.0);
         }
@@ -2099,12 +2391,17 @@ impl Live {
             self.map.folk.get(id as usize).copied().unwrap_or_else(|| Folk::stranger(id))
         };
         // the side they show to the camera: 0 is towards it, and on round by eighths
-        let toward = heading - e.yaw + std::f32::consts::FRAC_PI_2;
+        let deep = self.era && self.land.refined && e.ppm > BODIES_FROM;
+        let (plain, round) = if deep { (p, false) } else { pose::plain(p.floor()) };
+        let p = if deep { p } else { plain };
+        let toward = if round { heading + std::f32::consts::PI } else { heading } - e.yaw + std::f32::consts::FRAC_PI_2;
         let side = (-toward / std::f32::consts::FRAC_PI_4).round().rem_euclid(8.0);
-        let row = f32::from(folk.body) * pose::ALL + p;
+        let (p, exact) = (p.floor(), p);
+        let row = f32::from(folk.body) * pose::PICTURES + plain;
         let blood = match () {
             _ if undead => 0.45 + 0.55 * dice(id, 52),
-            _ if pose::CORPSE.contains(&p) => 0.9,
+            _ if pose::CORPSE.contains(&p) || p >= pose::WRITHE && pose::lies(p) => 0.9,
+            _ if pose::gait(p) == pose::BUCKLE => 0.7,
             _ if s & state::INFECTED != 0 => 0.35,
             _ => 0.0,
         };
@@ -2117,7 +2414,30 @@ impl Live {
             self.portrait = Some((row * 8.0 + side, size));
         }
         // (dead, or crawling, or in bed)
-        let lies = (54.0..59.0).contains(&p) || p == 9.0;
+        let lies = pose::lies(p);
+        if deep {
+            if lies {
+                self.under(at, heading, (1.95 * size, 0.95 * size), 0.50 * (1.0 - gone), e);
+            } else {
+                self.under(at, e.yaw, (0.72 * size, 0.62 * size), 0.62 * (1.0 - gone), e);
+            }
+            let light = light.filter(|_| gone != TRAIL_FAINT).map_or(0.0, |w| 1.0 + w as f32);
+            let (a, b, t) = self.turned((undead, id), exact, gone == TRAIL_FAINT, e.time);
+            let to = &mut self.bodies[usize::from(folk.model)];
+            Live::put(
+                to,
+                at,
+                heading + std::f32::consts::FRAC_PI_2,
+                size,
+                c,
+                [f32::from(folk.model), blood, mark, how],
+            );
+            let n = to.len() - FLOATS;
+            (to[n + 1], to[n + 9], to[n + 4], to[n + 6]) = (a, b, t, light);
+            self.last_body = Some((usize::from(folk.model), n));
+            return;
+        }
+        self.last_body = None;
         if lies {
             // (the picture of one who lies there has its middle half a meter beyond the place)
             let up = 0.50 * size;
@@ -2131,6 +2451,42 @@ impl Live {
             self.glow(at, 0.0, size, row * 8.0 + side, which, gone);
         }
         Live::put(&mut self.figures, at, 0.0, size, c, [row * 8.0 + side, blood, mark, how]);
+    }
+
+    /// The one drawn last, on an upper floor.
+    fn lift(&mut self, high: f32) {
+        if let Some((k, n)) = self.last_body {
+            self.bodies[k][n + 7] = high;
+        }
+    }
+
+    /// Between which two poses somebody is, and how far. `p`: the pose, and within a gait how far to the next.
+    fn turned(&mut self, who: (bool, u32), p: f32, trail: bool, time: f32) -> (f32, f32, f32) {
+        let (now, next) = pose::next(p);
+        if trail {
+            return (now, next, p.fract());
+        }
+        // (a blow or a shot is over in a moment)
+        let takes = match pose::gait(now) {
+            pose::RIFLE.. if [pose::BUCKLE, pose::SUPINE, pose::WRITHE, pose::FEED].contains(&pose::gait(now)) => 0.2,
+            71.0..106.0 => 0.10,
+            106.0.. => 0.14,
+            _ => 0.24,
+        };
+        let t = self.turns.entry(who).or_insert(Turn { from: now, to: now, since: time - 9.0, seen: time });
+        t.seen = time;
+        if pose::gait(t.to) != pose::gait(now) {
+            // (who fell over backwards lies the same, and is only drawn from the other end now)
+            let same = pose::gait(t.to) == pose::SUPINE && (pose::BACK.contains(&now));
+            *t = Turn { from: t.to, to: now, since: if same { time - 9.0 } else { time }, seen: time };
+        }
+        // (from whichever it is nearer to, when something else comes)
+        t.to = if p.fract() > 0.5 { next } else { now };
+        let far = (time - t.since) / takes;
+        if (0.0..1.0).contains(&far) {
+            return (t.from, now, far);
+        }
+        (now, next, p.fract())
     }
 
     /// The ground is dark under whatever stands on it: `size` m along `angle` and across.
@@ -2218,6 +2574,7 @@ impl Live {
                 if self.land.refined { 0.25 } else { 0.5 },
             ]);
         }
+        self.halos.clear();
         let mut lit = vec![];
         let mut seen: std::collections::HashSet<(i32, i32)> = Default::default();
         for l in self.lamps.values().flatten() {
@@ -2231,6 +2588,14 @@ impl Live {
             if keep == 1.0 || dice((at.0 * 8.0) as u32 ^ ((at.1 * 8.0) as u32).rotate_left(16), 33) < keep {
                 // (refined: each in a pool of its own, with dark between them)
                 let (r, how) = if self.land.refined { (10.0, 0.98) } else { (12.5, 0.80) };
+                if self.era {
+                    self.light(at, 12.5 / keep.sqrt(), [1.0, 0.60, 0.24], 1.05 * e.night);
+                    if e.ppm > HALOS_FROM {
+                        super::scars::put_puff(&mut self.halos, at, 0.0, 8.0, 0.0, e.night, 5.9);
+                        super::scars::put_puff(&mut self.halos, at, 5.85, 7.0, 0.0, e.night, 4.6);
+                    }
+                    continue;
+                }
                 self.light(at, r / keep.sqrt(), [1.0, 0.74, 0.40], how * e.night);
             }
         }
@@ -2253,6 +2618,12 @@ impl Live {
             let (s, c) = lot.angle.sin_cos();
             let v = -lot.d / 2.0 - 2.0;
             let r = lot.w.max(lot.d) * 0.62 + 3.5;
+            if self.era && matches!(self.map.houses[b as usize].kind, 4..=9 | 17 | 18) {
+                // (tubes behind a wide window: cold, and strongest right before it)
+                let at = (lot.x - v * s, lot.y + v * c);
+                self.light(at, r.min(15.0), [0.60, 1.0, 0.80], (0.38 + 0.45 * how) * e.night);
+                continue;
+            }
             self.light((lot.x - v * s, lot.y + v * c), r.min(17.0), [1.0, 0.68, 0.34], (0.30 + 0.4 * how) * e.night);
         }
     }
@@ -2435,6 +2806,12 @@ impl Live {
                 // (or about to set out, still where they come from)
                 let goes = |m: &&Mover| m.moving || m.trip.as_ref().is_some_and(|t| !t.stroll);
                 if let Some(m) = crowd.get(k as u32).filter(|m| at >= -1 && goes(m)) {
+                    // (in a car, that is seen on its way)
+                    let hidden = m.trip.as_ref().is_some_and(|t| t.hidden);
+                    let ride = self.ride.filter(|r| kind == Kind::Person && hidden && r.0 == id).and_then(|r| r.2);
+                    if let Some((c, m)) = ride.and_then(|c| Some((c, self.drives.get(c)?))) {
+                        return Some((m.at, -2 - c as i32));
+                    }
                     return Some((m.at, if m.trip.as_ref().is_some_and(|t| t.hidden) { -2 } else { -1 }));
                 }
                 if at <= -2 {
@@ -2494,7 +2871,7 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
     // the legs go as far as the ground does
     let step = |stride: f32| {
         let v = m.trip.as_ref().map_or(1.0, Trip::speed);
-        ((m.walked / stride.max(v / STEPS) + own * 6.0) as i64).rem_euclid(6) as f32
+        (m.walked / stride.max(v / STEPS) + own * 6.0).rem_euclid(6.0).min(5.999)
     };
     if undead {
         return match () {
@@ -2516,7 +2893,8 @@ fn posture(m: &Mover, undead: bool, s: u8, act: i8, b: Beat) -> f32 {
         // (in flight, luring them away, to somebody's rescue)
         5 | 16 | 30 if m.moving => pose::RUN + step(0.34),
         _ if m.moving => pose::WALK + step(0.24),
-        6 => pose::FIGHT + two(0.5 + 0.2 * own),
+        // (between two bouts: hands up, and no blows at nothing)
+        6 => pose::SHOVE,
         7 => pose::CROUCH,
         8 => pose::COWER,
         _ => pick(&pose::STAND, m.id ^ (m.strolls / 2), 57),
@@ -2565,18 +2943,55 @@ fn hark(m: &mut Mover, shots: &[(P, f32)], carries: f32, dt: f32) {
     m.heading += turn(m.heading, to).clamp(-3.5 * dt, 3.5 * dt);
 }
 
+/// A way that comes close by `q` and goes on, as far as arm's length before it. Nothing, if it does not.
+fn short_of(way: &[P], q: P) -> Option<Vec<P>> {
+    const STOPS: f32 = 1.5;
+    let end = dist(*way.last()?, q);
+    let mut out = vec![*way.first()?];
+    for w in way.windows(2) {
+        let n = (dist(w[0], w[1]) / 0.25).ceil().max(1.0) as usize;
+        for k in 1..=n {
+            let t = k as f32 / n as f32;
+            let p = (w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t);
+            // (as near as it gets to them, or near enough)
+            let (was, far) = (dist(out[out.len() - 1], q), dist(p, q));
+            if was < 2.0 * STOPS && (was <= STOPS || far > was) {
+                return (end > was + 1.0 && out.len() > 1).then_some(out);
+            }
+            if k < n {
+                out.push(p);
+            }
+        }
+        out.push(w[1]);
+    }
+    None
+}
+
 /// Where somebody will be who is on the way, or is.
 fn ends(m: &Mover) -> P {
     let way = m.trip.as_ref().filter(|t| !t.stroll);
     way.and_then(|t| t.track.at.last().copied()).unwrap_or(m.at)
 }
 
+/// Whether they fall over backwards who are put down or killed.
+fn falls_back(undead: bool, who: u32) -> bool {
+    pose::BACK.contains(&pose::corpse(undead, who))
+}
+
 /// The picture of what somebody does in a fight.
 fn stance((what, far): (Doing, f32), m: &Mover, undead: bool, who: u32, b: Beat) -> f32 {
     let quick = (b.quick() / 3.5).clamp(0.6, 2.6);
     let two = |every: f32| ((b.time * quick / every + dice(m.id, 51) * 9.0) as i64 % 2) as f32;
-    let step = |stride: f32| ((m.walked / stride) as i64).rem_euclid(6) as f32;
-    let half = f32::from(u8::from(far > 0.5));
+    let step = |stride: f32| (m.walked / stride).rem_euclid(6.0).min(5.999);
+    // (four that go round, each in so many s, from one to the next with a start and a stop)
+    let ease = |x: f32| x.floor() + x.fract() * x.fract() * (3.0 - 2.0 * x.fract());
+    let round = |every: f32| ease((b.time * quick / every + dice(m.id, 51) * 9.0).rem_euclid(4.0)).min(3.999);
+    // (one after the other: from when until when each is held)
+    let steps = |at: &[(f32, f32)]| {
+        let k = at.iter().rposition(|s| s.0 <= far).unwrap_or(0);
+        let next = at.get(k + 1).map_or(0.0, |n| ((far - at[k].1) / (n.0 - at[k].1).max(1e-3)).clamp(0.0, 0.999));
+        k as f32 + ease(next)
+    };
     let gun = |a: Arm| if a == Arm::Handgun { pose::PISTOL } else { pose::RIFLE };
     match what {
         Doing::Ready => pose::STAND[0],
@@ -2585,34 +3000,42 @@ fn stance((what, far): (Doing, f32), m: &Mover, undead: bool, who: u32, b: Beat)
         Doing::Load => pose::LOAD,
         Doing::Guard => pose::GUARD,
         // (it lands in the middle of it)
-        Doing::Swing => {
-            pose::SWING + [(0.38, 0.0), (0.50, 1.0), (0.72, 2.0)].iter().find(|s| far < s.0).map_or(3.0, |s| s.1)
-        }
-        Doing::Stab => pose::STAB + [(0.42, 0.0), (0.68, 1.0)].iter().find(|s| far < s.0).map_or(2.0, |s| s.1),
+        Doing::Swing => pose::SWING + steps(&[(0.0, 0.36), (0.44, 0.44), (0.51, 0.66), (1.0, 1.0)]),
+        Doing::Stab => pose::STAB + steps(&[(0.0, 0.38), (0.50, 0.62), (1.0, 1.0)]),
         Doing::Pull => pose::PULL,
         Doing::Ward => pose::SHOVE,
         Doing::Shove(a) => {
-            (if a.gun() && a != Arm::Handgun { pose::FEND } else { pose::SHOVE }) + f32::from(u8::from(far > 0.25))
+            (if a.gun() && a != Arm::Handgun { pose::FEND } else { pose::SHOVE }) + steps(&[(0.0, 0.12), (0.34, 1.0)])
         }
         Doing::Back(a) if two(0.22) > 0.0 => gun(a),
         Doing::Back(Arm::Handgun) => pose::LOW_PISTOL,
         Doing::Back(_) => pose::FEND,
-        Doing::Held => pose::HELD + two(0.4),
+        Doing::Held => pose::GRIP + round(0.36),
         Doing::Wince => pose::WINCE,
         Doing::Nurse => pose::NURSE,
         Doing::Lower(Arm::Handgun) => pose::LOW_PISTOL,
         Doing::Lower(_) => pose::LOW,
         Doing::Cower => pose::COWER,
-        Doing::Fall => pose::FALL + half,
+        Doing::Fall => pose::BUCKLE + steps(&[(0.0, 0.1), (0.5, 0.55), (0.95, 1.0)]),
+        // (from the ground up onto their knees)
+        Doing::Rise => pose::CROUCH,
+        Doing::Writhe => pose::WRITHE + round(0.42),
         // (arms out: the hands are on somebody only when it has got hold of them)
         Doing::Lunge => pose::LURCH + step(0.30),
-        // (never still: hands out, and a step from one foot to the other)
-        Doing::Claws => [pose::LURCH, pose::LURCH + 1.0, pose::LURCH + 4.0]
-            [((b.time * quick / 0.45 + dice(m.id, 51) * 9.0) as i64 % 3) as usize],
-        Doing::Grab => pose::GRAB + if far > 0.2 { 1.0 - two(0.35) * half } else { 0.0 },
-        Doing::Jolt => pose::JOLT + half,
-        Doing::Drop => pose::DROP + half,
-        Doing::Down => pick(&pose::CORPSE, who, 43),
+        // (never still: the hands go for them)
+        Doing::Claws if m.moving => pose::LURCH + step(0.22),
+        Doing::Claws => pose::PRESS + round(0.40),
+        Doing::Grab => pose::SEIZE + round(0.34),
+        Doing::Feed if m.moving => pose::LURCH + step(0.19),
+        Doing::Feed => pose::FEED + round(0.50),
+        Doing::Jolt => pose::ROCK + steps(&[(0.0, 0.0), (0.28, 0.40), (0.72, 0.72), (1.0, 1.0)]),
+        // (put down: over backwards, or on its face)
+        Doing::Drop if falls_back(undead, who) => pose::BUCKLE + steps(&[(0.0, 0.05), (0.45, 0.5), (0.95, 1.0)]),
+        Doing::Drop | Doing::Trip => pose::SPRAWL + steps(&[(0.1, 0.35), (0.85, 1.0)]),
+        Doing::Down if falls_back(undead, who) => {
+            pose::SUPINE + f32::from(u8::from(pose::corpse(undead, who) == pose::LIMP))
+        }
+        Doing::Down => pose::corpse(undead, who),
         Doing::Crawl => pose::CRAWL + two(1.2),
         Doing::Goes if undead => pose::LURCH + step(0.19),
         Doing::Goes => pose::RUN + step(0.34),

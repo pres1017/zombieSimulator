@@ -84,6 +84,76 @@ vec3 worn(vec3 c, int kind, vec2 on) {
 	return c;
 }
 
+// What is paved after rain: darker, with the sky and the lamps in it, drawn out towards the eye. The lamps are
+// looked up where they would be seen in it.
+vec3 soaked(vec3 c) {
+	vec3 to = normalize(at - eye);
+	float broad = cloud(at.xz * 0.21) * 0.6 + cloud(at.xz * 0.83 + 7.0) * 0.4;
+	float close = texture(surfaces, vec3(at.xz * 0.21, 11.0)).g - 0.8;
+	float pool = smoothstep(0.50, 0.66, broad - close * 0.5);
+	float glance = 1.0 - abs(to.y);
+	float how = wet * (0.30 + 0.70 * pool) * (0.18 + 0.82 * glance * glance);
+	vec2 off = to.xz / max(-to.y, 0.05) + (vec2(cloud(at.xz * 2.3), cloud(at.zx * 2.3 + 3.0)) - 0.5) * 0.30 * (1.0 - 0.7 * pool);
+	vec3 seen = vec3(0.0);
+	for (int k = 0; k < 4; k++) {
+		float high = 3.2 + 2.3 * float(k);
+		vec3 l = texture(lamps, (at.xz + off * high - lamps_rect.xy) * lamps_rect.zw).rgb;
+		seen += l * l * (1.0 - 0.18 * float(k));
+	}
+	return c * (1.0 - 0.42 * wet) + how * (haze.rgb * 0.42 + seen * 0.85);
+}
+
+// What is behind a shop's window: a room as wide as the shop, its shelves in rows, tubes along its ceiling. There
+// is none: it is looked up along the line of sight. lit: whether the tubes are on; hurt: how much was taken.
+vec3 shop_inside(vec3 to, float lit, float hurt) {
+	vec2 side = vec2(facing.z, -facing.x);
+	float u = dot(at.xz, side);
+	vec3 d = vec3(dot(to.xz, side), to.y, max(-dot(to, facing), 0.02)); // along the front, up, inwards
+	const float DEEP = 6.5;
+	const float HIGH = 3.15;
+	const float APART = 2.7;
+	float t = DEEP / d.z;
+	int hit = 0;
+	float level = d.y < 0.0 ? 0.05 : HIGH;
+	float tv = (level - at.y) / (abs(d.y) < 1e-4 ? -1e-4 : d.y);
+	if (tv > 0.0 && tv < t) {
+		t = tv;
+		hit = d.y < 0.0 ? 1 : 2;
+	}
+	float first = d.x > 0.0 ? ceil(u / APART) : floor(u / APART);
+	for (float k = 0.0; k < 3.0; k++) {
+		float ts = ((first + sign(d.x) * k) * APART - u) / (abs(d.x) < 1e-4 ? 1e-4 : d.x);
+		float in_ = ts * d.z;
+		if (ts > 0.0 && ts < t && in_ > 1.3 && in_ < 5.2 && at.y + d.y * ts < 1.75) {
+			t = ts;
+			hit = 3;
+			break;
+		}
+	}
+	vec3 p = vec3(u, at.y, 0.0) + d * t;
+	vec3 c;
+	if (hit == 1) {
+		c = texture(surfaces, vec3(p.xz * 0.25, 20.0)).rgb * vec3(0.60, 0.62, 0.56);
+		c *= 0.55 + 0.45 * smoothstep(0.0, 0.7, abs(fract(p.x / APART + 0.5) - 0.5) * APART);
+	} else if (hit == 2) {
+		c = vec3(0.50, 0.52, 0.48);
+		float tube = step(abs(fract(p.x / APART) - 0.5), 0.05) * step(fract(p.z * 0.5), 0.8);
+		c = mix(c, vec3(2.2), tube * lit);
+	} else {
+		vec2 on = hit == 3 ? p.zy : p.xy;
+		c = texture(surfaces, vec3(on.x * 0.25, -on.y * 0.25, 27.0)).rgb;
+		c = mix(c, vec3(dot(c, vec3(0.333))), 0.45) * 0.95;
+		// (what was carried off left its place empty)
+		c = mix(c, vec3(0.13, 0.14, 0.13), step(hash(floor(vec2(on.x * 2.2, on.y * 1.9)) + what.z), hurt * 0.95));
+		if (hit == 0 && p.y > 2.1) {
+			c = vec3(0.52, 0.55, 0.50);
+		}
+	}
+	float far_ = 1.0 - 0.45 * clamp(p.z / DEEP, 0.0, 1.0);
+	vec3 by_day = (ambient + sun_color * 0.35) * mix(0.85, 0.16, clamp(p.z / 4.0, 0.0, 1.0));
+	return c * (by_day + lit * vec3(0.74, 1.02, 0.86) * far_ * mix(0.55, 1.0, night));
+}
+
 void fragment() {
 	if (vehicles && COLOR.a < grille(FRAGCOORD.xy)) {
 		discard;
@@ -98,7 +168,7 @@ void fragment() {
 	if (rooms && opened.z < grille(FRAGCOORD.xy)) {
 		discard;
 	}
-	if (!vehicles && !rooms && !own && unveiled(at) < grille(FRAGCOORD.xy)) {
+	if (!vehicles && !rooms && !own && unveiled(at, VIEW_MATRIX, PROJECTION_MATRIX[3][3] < 0.5) < grille(FRAGCOORD.xy)) {
 		discard;
 	}
 	int mode = int(what.w + 0.5);
@@ -154,6 +224,13 @@ void fragment() {
 				shine = power ? o.rgb * pane * (0.35 + 0.75 * night) : vec3(0.0); // the green cross
 			} else if (sign_) {
 				shine = power ? o.rgb * vec3(0.92, 0.80, 0.62) * smoothstep(0.05, 0.6, night) * 0.85 : vec3(0.0);
+			} else if (pane > 0.4 && era > 0.5 && what.y > 3.5 && what.y < 5.5) {
+				vec3 to = PROJECTION_MATRIX[3][3] < 0.5 ? normalize(at - eye) : -INV_VIEW_MATRIX[2].xyz;
+				vec3 seen = shop_inside(to, power && state.g > 0.0 ? 1.0 : 0.0, state.b);
+				// (the pane has the sky in it by day, and is never clean)
+				seen += haze.rgb * 0.16 * (1.0 - night) + there * 0.10;
+				shine = seen * (0.94 + 0.06 * cloud(at.xy * 3.0 + at.zz));
+				c = vec3(0.0);
 			} else if (pane > 0.4) {
 				float who = hash(one + 7.3);
 				if (who < state.g) {
@@ -230,5 +307,9 @@ void fragment() {
 		float on = vehicles ? mod(paint.a, 2.0) * step(0.5, red ? blink : 1.0 - blink) : 0.0;
 		done = mix(done, COLOR.rgb * 1.15, on);
 	}
-	ALBEDO = out_of_screen(max(done, shine));
+	if (wet > 0.0 && !vehicles && !rooms && facing.y > 0.9 && (int(what.x + 0.5) == 11 || int(what.x + 0.5) == 12 || (int(what.x + 0.5) == 22 && at.y < 0.3))) {
+		done = soaked(done);
+	}
+	// (a light in the haze carries farther than what it falls on)
+	ALBEDO = through_air(max(done, shine), -VERTEX.z * (1.0 - 0.35 * step(0.25, dot(shine, vec3(0.333)))), at.y);
 }

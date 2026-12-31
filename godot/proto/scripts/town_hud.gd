@@ -36,10 +36,15 @@ signal past_shown(on: bool)
 ## A place out of somebody's story.
 signal spot_wanted(at: Vector2)
 
-const FONT := "res://proto/fonts/BarlowCondensed-Medium.ttf"
-const BOLD := "res://proto/fonts/BarlowCondensed-SemiBold.ttf"
+## (the letters of Phase 5 are those of an old terminal: see `Look.era`)
+static var FONT: String:
+	get: return "res://proto/fonts/VT323-Larger.ttf" if Look.era else "res://proto/fonts/BarlowCondensed-Medium.ttf"
+static var BOLD: String:
+	get: return Look.BOLD
 const STAYS := 7.0
 
+## What the county is called.
+var place := ""
 var _chip := Button.new()
 var _stats := PanelContainer.new()
 var _more := IconButton.make("menu", "Menu", func() -> void: menu.emit())
@@ -108,6 +113,10 @@ var _found_in := ScrollContainer.new()
 
 
 static func edge(b: StyleBoxFlat) -> StyleBoxFlat:
+	if Look.era: # (a rim of metal)
+		b.set_border_width_all(2)
+		b.border_color = Color(0.36, 0.38, 0.34)
+		return b
 	b.set_border_width_all(1)
 	b.border_color = Color(0.93, 0.91, 0.85, 0.13)
 	return b
@@ -129,12 +138,14 @@ func _ready() -> void:
 	unfolding = Unfolding.new(sim)
 	unfolding.chosen.connect(func(p: int) -> void: watch_wanted.emit(p))
 	super()
+	device.buttons.add_child(Look.button("Measure both looks", func() -> void: bench_wanted.emit(true)))
 	theme.default_font = load(FONT)
 	theme.default_font_size = 17
 	theme.set_font("bold_font", "RichTextLabel", load(BOLD))
 	theme.set_font_size("normal_font_size", "RichTextLabel", 17)
 	theme.set_font_size("bold_font_size", "RichTextLabel", 17)
-	theme.set_stylebox("panel", "PanelContainer", edge(Look.box(TownNames.CHROME.lerp(Color(0.055, 0.065, 0.075, 1.0), 0.5), 12, 10)))
+	if not Look.era:
+		theme.set_stylebox("panel", "PanelContainer", edge(Look.box(TownNames.CHROME.lerp(Color(0.055, 0.065, 0.075, 1.0), 0.5), 12, 10)))
 	for s: String in ["scroll", "grabber", "grabber_highlight", "grabber_pressed"]:
 		var thin := Look.box(Color(1, 1, 1, 0.03 if s == "scroll" else 0.22), 0, 2)
 		thin.content_margin_left = 2.5

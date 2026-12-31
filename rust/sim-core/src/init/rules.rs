@@ -34,7 +34,7 @@ pub const BEGINNINGS: [(&str, &str, &str); 6] = [
 const MORNING: [&str; 2] = ["run.start_hour=6", "run.outbreak_after_min=840"];
 
 const BITE: f64 = 1.0;
-const SCRATCH: f64 = 0.25;
+const SCRATCH: f64 = 0.0;
 
 const TOUGH: &str = "encounter.zombie_toughness";
 /// How durable the undead can be made: 1 is what the ordinary strain has.

@@ -23,10 +23,15 @@ var _floor := 0
 ## and s until the next step.
 var _staged := {}
 var _scene := 0
+## Where the camera was when the look was changed (`_stands`), until the run is open again.
+var _stood := {}
+## The run is being saved before it is opened in the other look.
+var _changing := false
 var _next := 0.0
 ## Ticks may come faster than people can walk: when that stops, they still walk to where they are, s.
 var _settling := 0.0
 ## The camera that finds its own way, when asked for.
+var ears := Ears.new()
 var director := Director.new()
 ## Whom and what one keeps an eye on.
 var watching := Watching.new()
@@ -37,6 +42,9 @@ var _skip_to := -1
 
 
 func _ready() -> void:
+	var kept := Director.settings()
+	era(int(kept.get("era", 5)) == 5)
+	Town.PIXEL.assign(Town.PIXELS[clampi(int(kept.get("pixels", 1)), 0, 2)][1])
 	speeds = PACES
 	speed = 4
 	closeness = [0.0, 0.2, 0.8, 3.0, 9.0, 24.0]
@@ -49,6 +57,8 @@ func _ready() -> void:
 		Town.made_out = Array(arg("light").split("+"))
 	Director.way = arg("way", Director.way) # (for films and checks)
 	add_child(director)
+	ears.main = self
+	add_child(ears)
 	answered.connect(director.take)
 	watching.main = self
 	add_child(watching)
@@ -62,7 +72,7 @@ func _ready() -> void:
 
 
 func tool_script(name_: String) -> String:
-	return "res://proto/scripts/tools/%s.gd" % name_ if name_ in ["check", "bench"] else super(name_)
+	return "res://proto/scripts/tools/%s.gd" % name_ if name_ in ["check", "bench", "both"] else super(name_)
 
 
 func make_world() -> World:
@@ -109,6 +119,75 @@ func treat(which: int) -> void:
 	_stale = true
 
 
+## The other look, and the run in it as it was.
+func other_era(on: bool) -> void:
+	if _changing:
+		return
+	var dir := run_dir if world != null else ""
+	var save := -1
+	if dir != "":
+		end_scene()
+		set_playing(false)
+		_changing = true
+		var why := await saved()
+		_changing = false
+		if world == null or run_dir != dir: # (it failed meanwhile, and that was said; or another run was opened)
+			return
+		if why != "":
+			menu.visible = false
+			hud.notice("The look is as it was: the run could not be saved first. %s" % why.replace(run_dir + "/", ""), 15.0)
+			return
+		_stood = _stands()
+		save = stands_on()
+		leave()
+	Director.keep_setting("era", 5 if on else 4)
+	era(on)
+	(menu as TownMenu).dress()
+	menu.first()
+	if dir != "":
+		open(dir, save)
+
+
+## Where the camera is and with whom, for after the run was opened anew in the other look.
+func _stands() -> Dictionary:
+	var r := rig as TownRig
+	var c := hud.card
+	return {"at": r.position - r.ground(r.lean), "ppm": r.ppm(), "turned": r.turned, "tilted": r.tilted, "floor": _floor,
+		"card": [c.kind, c.id] if c.visible else [], "follows": r.follow.is_valid(),
+		"watch": director.who if director.on else -1, "chosen": director.chosen}
+
+
+func _arrive() -> void:
+	super()
+	if _stood.is_empty():
+		return
+	var was := _stood
+	_stood = {}
+	var r := rig as TownRig
+	if was.watch >= 0:
+		watch_from(was.watch, not was.chosen)
+	elif not was.card.is_empty():
+		_open_card(was.card[0], was.card[1])
+		hud.card.visible = true
+		_floor = was.floor
+		follow(was.follows and was.card[0] <= 1)
+	r.face(was.turned)
+	r.tilted = was.tilted
+	r.lean = hud.covered()
+	r.go(was.at, was.ppm, true)
+
+
+## The look of Phase 5, or the one before it.
+func era(on: bool) -> void:
+	Town.horror = on
+	Look.era = on
+	TownRig.deep = on
+	if world != null:
+		(world as Town).skin()
+		(world as Town).set_hour((world as Town).hour)
+	_stale = true
+
+
 func make_rig() -> Rig:
 	var r := TownRig.new()
 	(world as Town).rig = r
@@ -136,6 +215,7 @@ func make_menu() -> Menu:
 		hud.back()
 		rig.follow = Callable()
 		rig.go(at, 9.0))
+	m.era.connect(other_era)
 	m.report.connect(func() -> void:
 		menu.visible = false
 		open_report())
@@ -149,7 +229,8 @@ func make_menu() -> Menu:
 
 
 func make_hud() -> Hud:
-	var h := TownHud.new(sim)
+	var h: TownHud = EraHud.new(sim) if Look.era else TownHud.new(sim)
+	h.place = menu.about.get("where", "")
 	watching.open(run_dir, int(status.get("tick", 0)))
 	h.watching_ = watching
 	(h.card as TownCard).marked = watching.has
@@ -169,6 +250,9 @@ func make_hud() -> Hud:
 	h.report_wanted.connect(open_report)
 	h.report_shown.connect(to_crossing)
 	h.playback.rig = rig as TownRig
+	if h is EraHud:
+		(h as EraHud).rig_ = rig
+		(h as EraHud).ears = ears
 	_maps.add_child(h.playback.ground)
 	_maps.move_child(h.playback.ground, 0)
 	h.tree_exited.connect(h.playback.ground.queue_free)
@@ -508,6 +592,13 @@ func _act(delta: float) -> void:
 		_next = _staged.holds
 		_show_staged()
 		t.renew()
+
+
+func _tell_time() -> void:
+	super()
+	var t := world as Town
+	if not t.wet_held:
+		t.wet = Town.wetness(minute(), sim.stage_rain())
 
 
 func leave() -> void:

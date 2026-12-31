@@ -62,6 +62,9 @@ var _root := Node3D.new()
 var _lamps := SubViewport.new()
 var _lamp_mm: MultiMesh
 var _figures: MultiMesh
+## The figures of art/people_pack.py, as rust proto/folk.rs numbers them.
+const PEOPLE: Array[String] = ["man_a", "man_b", "man_c", "woman_a", "woman_b", "woman_c", "boy", "girl"]
+var _bodies: Array[MultiMesh] = []
 var _cars: Array[MultiMesh] = []
 ## What was left on the ground: lying flat, grown wild, smoke and flames, and things by number.
 var _decals: MultiMesh
@@ -121,8 +124,9 @@ static func _array(path: String) -> Texture2DArray:
 		img.decompress()
 	img.convert(Image.FORMAT_RGBA8)
 	var all: Array[Image] = []
-	for y in range(0, img.get_height(), 64):
-		var one := img.get_region(Rect2i(0, y, 64, 64))
+	var side := img.get_width()
+	for y in range(0, img.get_height(), side):
+		var one := img.get_region(Rect2i(0, y, side, side))
 		one.generate_mipmaps()
 		all.append(one)
 	var t := Texture2DArray.new()
@@ -150,6 +154,13 @@ func _mat(name_: String, shader := "") -> ShaderMaterial:
 func _all(name_: String, value: Variant) -> void:
 	for m: ShaderMaterial in _mats.values():
 		m.set_shader_parameter(name_, value)
+
+
+## What everything is made of: as Phase 5 has it, or as before.
+func skin() -> void:
+	sim.stage_era(horror)
+	for n: String in ["surfaces", "openings", "glass"]:
+		_all(n, _array("res://proto/%s%s.png" % [n, "_era" if horror else ""]))
 
 
 func _ready() -> void:
@@ -204,7 +215,6 @@ func _ready() -> void:
 	li.material = lm
 	_lamps.add_child(li)
 
-	var surfaces := _array("res://proto/surfaces.png")
 	var earth := _mat("earth")
 	var cover := sim.stage_cover()
 	earth.set_shader_parameter("cover", ImageTexture.create_from_image(
@@ -213,8 +223,6 @@ func _ready() -> void:
 	var solid := _mat("solid")
 	var car := _mat("car", "solid")
 	car.set_shader_parameter("vehicles", true)
-	var openings := _array("res://proto/openings.png")
-	var glass := _array("res://proto/glass.png")
 	_state_rows = maxi(1, ceili(c.buildings / 256.0))
 	_states = ImageTexture.create_from_image(Image.create_empty(256, _state_rows, false, Image.FORMAT_RGBA8))
 	var fine := "_fine" if refined() else ""
@@ -250,9 +258,7 @@ func _ready() -> void:
 	_all("refined", 1.0 if refined() else 0.0)
 	for n: String in ["plant", "plant_shadow"]:
 		_mats[n].set_shader_parameter("rows", 8.0 if refined() else 5.0)
-	_all("surfaces", surfaces)
-	_all("openings", openings)
-	_all("glass", glass)
+	skin()
 	_all("states", _states)
 	_all("lamps", _lamps.get_texture())
 
@@ -263,6 +269,18 @@ func _ready() -> void:
 	ground.material_override = earth
 	ground.position = Vector3(size.x / 2, 0, -size.y / 2)
 	_root.add_child(ground)
+	var dome := CylinderMesh.new()
+	dome.top_radius = SKY
+	dome.bottom_radius = dome.top_radius
+	dome.height = SKY_HIGH * 2
+	dome.radial_segments = 24
+	dome.rings = 1
+	dome.cap_bottom = false
+	_sky.mesh = dome
+	_sky.material_override = _mat("sky")
+	_sky.custom_aabb = AABB(Vector3(-1e5, -1e5, -1e5), Vector3(2e5, 2e5, 2e5))
+	_sky.visible = false
+	_root.add_child(_sky)
 	_wire.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_wire.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_network = MeshInstance3D.new()
@@ -271,6 +289,24 @@ func _ready() -> void:
 	_root.add_child(_network)
 
 	_figures = _movers_of(_upright(), _mats.figure, _mats.figure_shadow)
+	# from close by, people are bodies (Phase 5)
+	var person := _mat("person")
+	var hidden := _mat("person_behind")
+	_mat("person_shadow")
+	var moves := ImageTexture.create_from_image(load("res://proto/people/poses.res") as Image)
+	var worn := _picture("res://proto/people.png")
+	for m: ShaderMaterial in [person, hidden, _mats.person_shadow]:
+		m.set_shader_parameter("poses", moves)
+		m.set_shader_parameter("cloth", worn)
+		m.set_shader_parameter("palette", figure.get_shader_parameter("palette"))
+	hidden.render_priority = -1
+	for n: String in PEOPLE:
+		var body: Mesh = load("res://proto/people/%s.res" % n)
+		_bodies.append(_movers_of(body, person, _mats.person_shadow))
+		var h := MultiMeshInstance3D.new()
+		h.multimesh = _bodies[-1]
+		h.material_override = hidden
+		_root.add_child(h)
 	# whoever stands behind something shows through it faintly: after all that stands, before all that moves
 	_behind = MultiMeshInstance3D.new()
 	_behind.multimesh = _figures
@@ -285,7 +321,7 @@ func _ready() -> void:
 	_root.add_child(through)
 	for n: String in ["glow", "glow_behind"]:
 		_mats[n].render_priority = 2
-	for n: String in ["earth", "solid", "rooms", "plant", "network"]:
+	for n: String in ["earth", "solid", "rooms", "plant", "network", "sky"]:
 		_mats[n].render_priority = -2
 	behind.render_priority = -1
 	_plain_cars = sim.stage_vehicles(false)
@@ -332,6 +368,7 @@ func _warm_up() -> void:
 	many.call(_upright(), ["figure", "figure_shadow", "behind", "glow", "glow_behind", "plant", "plant_shadow", "puff"])
 	many.call(PlaneMesh.new(), ["mark", "contacts"])
 	many.call(body, ["car", "shadow"])
+	many.call(load("res://proto/people/man_a.res"), ["person", "person_behind", "person_shadow"])
 	for m: Material in [_mats.solid, _mats.rooms, _mats.shadow, _mats.contact, _wire]:
 		var n := MeshInstance3D.new()
 		n.mesh = body
@@ -356,7 +393,7 @@ func _warm_up() -> void:
 	for n: Node in _warming:
 		n.visible = false
 	# (the ground and the roads are drawn from the start)
-	cold = _mats.keys().filter(func(m: String) -> bool: return m not in ["earth", "network"] and _mats[m] not in drawn)
+	cold = _mats.keys().filter(func(m: String) -> bool: return m not in ["earth", "network", "sky"] and _mats[m] not in drawn)
 	if not _made_ready.is_empty():
 		_warming.map(func(n: Node) -> void: n.queue_free())
 		_warming.clear()
@@ -435,6 +472,13 @@ func _wanted(near: bool, margin: float) -> Array[Vector2i]:
 				continue
 			var d := mid - rig.position
 			var k := rig.zoom.x
+			if rig.bend() > 0.0:
+				# (what is in view is no rectangle: from the eye on it widens)
+				var a := d.dot(rig.away())
+				var eye := rig.eye_away() * cos(rig.pitch())
+				if a + eye > -half and a < TownRig.FARTHEST + half and absf(d.dot(rig.right())) < maxf(a + eye, 0.0) * rig.bend() * s.x * 1.12 + half:
+					out.append(Vector2i(i, j))
+				continue
 			if absf(d.dot(rig.right())) * k < s.x + half * k and absf(d.dot(rig.away())) * k * sin(rig.pitch()) < s.y + half * k:
 				out.append(Vector2i(i, j))
 	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
@@ -610,6 +654,8 @@ static func refined() -> bool:
 ## back only some way after it was taken: resting near one, the picture does not change to and fro.
 func _coarseness(k: float, z: float) -> float:
 	var usual := maxi(1, roundi(COARSE[quality] * maxf(k, 1.6)))
+	if horror:
+		return maxi(1, roundi(PIXEL[quality] * maxf(k, 1.6)))
 	if not pixelated():
 		return usual
 	var near := smoothstep(log(LARGER_FROM), log(TownRig.NEAREST), log(maxf(z, 0.001)))
@@ -649,6 +695,12 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	if pixelated() and z > LARGER_FROM and rig.follow.is_valid():
 		off = Vector2.ZERO # (whoever is followed stands still, and the ground goes by whole pixels)
 	_screen.size = Vector2(px * coarse) / k
+	var g := rig.bend()
+	if _screen.size.y * g < 0.0185: # (less than a degree: as good as none)
+		g = 0.0
+	if g > 0.0: # (with depth in it no picture can be moved by whole pixels)
+		mid = rig.position
+		off = Vector2.ZERO
 	_screen.position = ((win / k - _screen.size) / 2 + off)
 	(_screen.material as ShaderMaterial).set_shader_parameter("parts", 0.0 if is_equal_approx(coarse, roundf(coarse)) else coarse)
 	var deep := px.y / ppm * 1.4 + 120.0
@@ -656,7 +708,14 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_cam.far = deep * 2.2
 	_cam.near = 1.0
 	_cam.rotation = Vector3(-pitch, yaw, 0)
+	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL if g <= 0.0 else Camera3D.PROJECTION_PERSPECTIVE
+	if g > 0.0:
+		deep = rig.eye_away()
+		_cam.fov = rad_to_deg(2.0 * atan(_screen.size.y / 2 * g))
+		_cam.near = maxf(0.5, deep * 0.12)
+		_cam.far = deep + TownRig.FARTHEST + 160.0
 	_cam.position = Vector3(mid.x, 0, mid.y) + _cam.basis.z * deep
+	_airs(deep, g > 0.0)
 	var t := PackedInt64Array([Time.get_ticks_usec()])
 	_squares()
 	t.append(Time.get_ticks_usec())
@@ -667,11 +726,12 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	sim.stage_make_out("undead" in made_out, "special" in made_out, "living" in made_out)
 	counts = sim.stage_draw(r, Vector4(z, yaw, time, smoothstep(0.08, 0.62, _night)), hour, lasts, _figures, _lamp_mm, _cars, _contacts)
 	glowing = sim.stage_glows(_glows)
+	sim.stage_bodies(_bodies)
 	t.append(Time.get_ticks_usec())
 	marked = sim.stage_marks(_decals, _weeds, _puffs, _things)
 	t.append(Time.get_ticks_usec())
 	if empty:
-		for m: MultiMesh in [_figures, _glows, _decals, _weeds, _contacts, _puffs] + _cars + _things:
+		for m: MultiMesh in [_figures, _glows, _decals, _weeds, _contacts, _puffs] + _cars + _things + _bodies:
 			m.visible_instance_count = 0
 	for part in 4:
 		spent[part] = t[part + 1] - t[part]
@@ -683,14 +743,13 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 			_cars[n].mesh = (_plain_cars if plain else _fine_cars)[n]
 	var stretch := 1.0 / maxf(cos(pitch), 0.2)
 	_all("ppm", ppm)
+	_all("chart", 1.0 - smoothstep(0.14, 0.34, z) if horror else 0.0)
 	_all("pixel", 1.0 / ppm)
 	_all("across", right)
 	_all("stretch", stretch)
 	_all("rise", sin(pitch))
 	# (their feet on whole pixels: with large ones a walker would shimmer)
 	_all("whole", 1.0 if pixelated() and z > LARGER_FROM else 0.0)
-	_all("behind", away)
-	_all("slope", Vector2(cos(pitch), sin(pitch)))
 	# what stands before whoever is followed, or before an open building, is thinned out
 	var about := watched
 	var wide := clampf(110.0 / z, 3.2, 9.0)
@@ -724,6 +783,68 @@ func show_view(_view_: Rect2, _ppm: float, _share: float) -> void:
 	_wire.albedo_color = Color(0.10, 0.10, 0.12, 0.55 * smoothstep(6.0, 16.0, z))
 	get_tree().set_group("wire", "visible", z > 6.5)
 	_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## The hours of Phase 5: hour, the sun's color, the sky's, that of the air. A pale sun behind thin cloud, nights of
+## indigo that streetlamps and windows stand out from.
+const AIR: Array = [
+	[0.0, Vector3(0.12, 0.12, 0.20), Vector3(0.285, 0.275, 0.415), Vector3(0.158, 0.134, 0.240)],
+	[4.8, Vector3(0.12, 0.12, 0.20), Vector3(0.285, 0.275, 0.415), Vector3(0.158, 0.134, 0.240)],
+	[6.2, Vector3(0.34, 0.21, 0.17), Vector3(0.34, 0.32, 0.41), Vector3(0.40, 0.33, 0.38)],
+	[7.5, Vector3(0.50, 0.42, 0.31), Vector3(0.44, 0.45, 0.49), Vector3(0.60, 0.58, 0.56)],
+	[10.0, Vector3(0.52, 0.49, 0.41), Vector3(0.47, 0.49, 0.50), Vector3(0.61, 0.63, 0.62)],
+	[16.0, Vector3(0.54, 0.48, 0.36), Vector3(0.46, 0.47, 0.47), Vector3(0.62, 0.61, 0.56)],
+	[18.8, Vector3(0.58, 0.36, 0.22), Vector3(0.40, 0.37, 0.43), Vector3(0.55, 0.42, 0.37)],
+	[20.2, Vector3(0.24, 0.15, 0.17), Vector3(0.29, 0.25, 0.39), Vector3(0.27, 0.19, 0.30)],
+	[21.3, Vector3(0.12, 0.12, 0.20), Vector3(0.285, 0.275, 0.415), Vector3(0.158, 0.134, 0.240)],
+	[24.0, Vector3(0.12, 0.12, 0.20), Vector3(0.285, 0.275, 0.415), Vector3(0.158, 0.134, 0.240)]]
+## Whether this is the look of Phase 5 (docs/phase-5a.md), or the one before it to compare with.
+static var horror := true
+## A pixel of its picture, as COARSE.
+static var PIXEL: Array[float] = [1.9, 1.5, 1.15]
+## The sizes to compare: what they are called, and PIXEL.
+const PIXELS: Array = [["Fine", [1.45, 1.1, 1.0]], ["Medium", [1.9, 1.5, 1.15]], ["Coarse", [2.6, 2.1, 1.6]]]
+## How wet what is paved is, 0 to 1. Seen only: nobody slips on it.
+var wet := 0.0
+## (a tool has said how wet it is)
+var wet_held := false
+
+
+## How wet it is at a minute of a run: after rain that fell in the run (`rain`: minutes ago, or less than 0), drying over
+## most of a day, and with the dew of any clear night, less.
+static func wetness(minute: float, rain: float) -> float:
+	var h := fmod(minute, 1440.0) / 60.0
+	var dew := 0.42 * maxf(smoothstep(20.5, 24.0, h), 1.0 - smoothstep(6.0, 9.0, h))
+	return maxf(dew, 1.0 - smoothstep(420.0, 1200.0, rain) if rain >= 0.0 else 0.0)
+var _haze := Color(0.1, 0.12, 0.13)
+var _sky := MeshInstance3D.new()
+const SKY := TownRig.FARTHEST + 90.0
+const SKY_HIGH := 130.0
+
+
+static func _keyed(keys: Array, h: float) -> Array:
+	for k in keys.size() - 1:
+		if h <= keys[k + 1][0]:
+			var t := clampf((h - keys[k][0]) / (keys[k + 1][0] - keys[k][0]), 0.0, 1.0)
+			return range(keys[k].size()).map(func(n: int) -> Variant: return lerp(keys[k][n], keys[k + 1][n], t))
+	return keys[-1]
+
+
+## What is in the air (Phase 5): how thick, its color, from where on. `deep`: m from the eye to the middle.
+func _airs(deep: float, on: bool) -> void:
+	var much := rig.depth() if on else 0.0
+	_all("haze", Color(_haze.r, _haze.g, _haze.b, much))
+	_all("haze_from", Vector3(deep + lerpf(16.0, 5.0, _night), lerpf(170.0, 74.0, _night), 46.0))
+	_all("eye", _cam.position)
+	_all("wet", wet * much if horror else 0.0)
+	_all("too_near", deep * 0.42 if on else 0.0)
+	_sky.position = Vector3(_cam.position.x, 0, _cam.position.z)
+	# (farther than all that is looked at, or it stands before the town: from higher up the eye is farther off)
+	var wide := (deep + SKY) / SKY
+	_sky.scale = Vector3.ONE * wide
+	# (and from over the clouds there is none: its lid would be between the eye and the town)
+	_sky.visible = on and _cam.position.y < SKY_HIGH * wide * 0.95
+	(_cam.environment as Environment).background_color = _haze if on else Color(0.03, 0.04, 0.05)
 
 
 ## By the clock: colors keyed to the hour, a low sun morning and evening, blue nights.
@@ -764,6 +885,14 @@ func set_hour(h: float) -> void:
 	_all("sun_color", a[1].lerp(b[1], t))
 	_all("ambient", a[2].lerp(b[2], t))
 	_all("night", _night)
+	_haze = Color(0.10, 0.12, 0.13)
+	if horror:
+		var w: Array = _keyed(AIR, h)
+		_all("sun_color", w[1])
+		_all("ambient", w[2])
+		var v: Vector3 = w[3]
+		_haze = Color(v.x, v.y, v.z)
+	_all("era", 1.0 if horror else 0.0)
 	_all("fall", _fall)
 	var deep := 0.44 * _sun_up
 	if refined() and _sun_up <= 0.05:

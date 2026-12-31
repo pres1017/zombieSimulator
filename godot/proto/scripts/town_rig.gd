@@ -9,6 +9,19 @@ const PITCH := deg_to_rad(38.0)
 const PITCH_IN := deg_to_rad(53.0)
 const YAW := deg_to_rad(-34.0)
 const NEAREST := 46.0
+## The look of Phase 5: from close by there is depth in the picture, one may go nearer, and the camera sinks
+## towards the street. So far away the eye is, in heights of the screen upright and sideways.
+const NEAREST_DEEP := 96.0
+const AWAY := Vector2(1.15, 1.5)
+const DEEP_FROM := 4.5
+const DEEP_TO := 15.0
+const PITCH_LOW := deg_to_rad(25.0)
+## No ground is looked at that is farther than this, m: the haze has it.
+const FARTHEST := 230.0
+static var deep := true
+## How far the player has tilted it, rad: down to the street, or up over the roofs.
+var tilted := 0.0
+const TILTS := Vector2(-0.38, 0.75)
 ## Not quite so near, as goes with the look that was chosen (docs/phase-3f-close-look.md).
 const HELD_BACK := 0.85
 static var held_back := true
@@ -38,6 +51,11 @@ signal touched
 var taken := false
 ## Where whoever is followed was in the last frame.
 var _seen := Vector2.INF
+## How far they went in the last frame.
+var _went := Vector2.INF
+## How long that frame took, and where the camera was aimed in it.
+var _took := 0.016
+var _aimed := Vector2.INF
 var _slow := false
 
 
@@ -71,7 +89,32 @@ func leant(z := zoom.x) -> float:
 
 
 func pitch(z := zoom.x) -> float:
-	return lerpf(PI / 2, lerpf(PITCH, PITCH_IN, within), leant(z))
+	if not deep:
+		return lerpf(PI / 2, lerpf(PITCH, PITCH_IN, within), leant(z))
+	var low := lerpf(PITCH, PITCH_LOW, smoothstep(log(DEEP_TO), log(58.0), log(z)))
+	var by := clampf(low + tilted * depth(z), 0.10, 1.25)
+	return lerpf(PI / 2, lerpf(by, maxf(by, PITCH_IN * 0.92), within), leant(z))
+
+
+## How much of depth there is: 0 none, all is as large however far, to 1.
+func depth(z := zoom.x) -> float:
+	return smoothstep(log(DEEP_FROM), log(DEEP_TO), log(z)) if deep else 0.0
+
+
+## One over how far away the eye is, in pixels of the screen; 0 if it is without end.
+func bend(z := zoom.x) -> float:
+	var s := get_viewport_rect().size
+	return depth(z) / (s.y * (AWAY.x if s.y > s.x else AWAY.y))
+
+
+## How far the eye is from the middle of the picture, m (only with depth).
+func eye_away(z := zoom.x) -> float:
+	return 1.0 / maxf(bend(z), 1e-6) / z
+
+
+## Tilted by hand.
+func tilt(by: float) -> void:
+	tilted = clampf(tilted + by, TILTS.x, TILTS.y)
 
 
 ## Counterclockwise from north.
@@ -90,13 +133,30 @@ func away(z := zoom.x) -> Vector2:
 
 ## The ground at so many pixels from the middle of the screen.
 func ground(off: Vector2, z := zoom.x) -> Vector2:
-	return (right(z) * off.x - away(z) * off.y / sin(pitch(z))) / z
+	var p := pitch(z)
+	var g := bend(z)
+	if g <= 0.0:
+		return (right(z) * off.x - away(z) * off.y / sin(p)) / z
+	# (above the horizon there is none: then as far as one looks)
+	var den := maxf(sin(p) + off.y * g * cos(p), maxf(-off.y / z / FARTHEST, 1e-4))
+	return (right(z) * off.x * sin(p) - away(z) * off.y) / den / z
 
 
 ## Where on the screen a place is, `high` m up; from the middle.
 func on_screen(place: Vector2, high := 0.0) -> Vector2:
 	var d := place - position
-	return Vector2(d.dot(right()), -d.dot(away()) * sin(pitch()) - high * cos(pitch())) * zoom.x
+	var p := pitch()
+	var a := d.dot(away())
+	return Vector2(d.dot(right()), -a * sin(p) - high * cos(p)) * zoom.x * nearness(place, high)
+
+
+## How much larger something is drawn at a place than in the middle of the picture.
+func nearness(place: Vector2, high := 0.0) -> float:
+	var g := bend()
+	if g <= 0.0:
+		return 1.0
+	var p := pitch()
+	return 1.0 / maxf(1.0 + ((place - position).dot(away()) * cos(p) - high * sin(p)) * zoom.x * g, 0.05)
 
 
 func at_pixel(p: Vector2) -> Vector2:
@@ -104,8 +164,12 @@ func at_pixel(p: Vector2) -> Vector2:
 
 
 ## How the ground under a finger moves for each meter one goes up along the line of sight.
-func up() -> Vector2:
-	return -away() / tan(pitch())
+func up(place := position) -> Vector2:
+	var p := pitch()
+	if bend() <= 0.0:
+		return -away() / tan(p)
+	var far := eye_away()
+	return (position - away() * far * cos(p) - place) / (far * sin(p))
 
 
 ## All the ground in view, north up.
@@ -118,6 +182,8 @@ func view() -> Rect2:
 
 
 func closest() -> float:
+	if deep:
+		return NEAREST_DEEP
 	return NEAREST * (HELD_BACK if held_back else 1.0)
 
 
@@ -157,11 +223,13 @@ func _unhandled_input(e: InputEvent) -> void:
 		_twist = 0.0
 	if e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION and e.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 		spin(-e.relative.x * PER_PIXEL)
+		tilt(e.relative.y * 0.003)
 	elif e is InputEventScreenDrag and turning and _fingers.size() == 1:
 		# (the near side goes with the finger, and it is no touch of what is there)
 		_moved = INF
 		_fingers[e.index] = e.position
 		spin(-e.relative.x * PER_PIXEL)
+		tilt(e.relative.y * 0.003)
 	elif e is InputEventScreenDrag and _fingers.size() == 2 and _fingers.has(e.index):
 		var from: Vector2 = _fingers[e.index]
 		super(e)
@@ -207,14 +275,25 @@ func step(delta: float) -> bool:
 		if p.is_finite():
 			p += ground(lean)
 			# as fast as they go, however fast that is; what is left between closes softly
-			if _seen.is_finite() and p.distance_to(_seen) < 1200.0 * delta:
-				position += p - _seen
+			# (a jump is none, unless the frame before went as far: a car while an hour passes in a minute)
+			var by := p - _seen if _seen.is_finite() else Vector2.INF
+			var goes := by.is_finite() and _went.is_finite() and by.distance_to(_went) < by.length() * 0.5
 			_seen = p
+			_went = by
+			# where they are in this frame is not known yet: as far on as in the one before
+			if goes:
+				p += by * minf(delta / _took, 2.0)
+			_took = maxf(delta, 0.001)
+			if _aimed.is_finite() and (goes or by.length() < 1200.0 * delta):
+				position += p - _aimed
+			_aimed = p
 			position = p if position.distance_to(p) * zoom.x < 0.5 else position.lerp(p, 1.0 - exp(-delta * 8.0))
 	else:
 		_seen = Vector2.INF
+		_went = Vector2.INF
+		_aimed = Vector2.INF
 	position = position.clamp(_county.position, _county.end)
-	var now := [position, zoom.x, turned, within]
+	var now := [position, zoom.x, turned, within, tilted]
 	var moved := now != _was
 	_was = now
 	return moved
@@ -228,8 +307,13 @@ func _zoom_to(z: float) -> void:
 	zoom = Vector2.ONE * z
 
 
-func _pan(by: Vector2) -> void:
-	position -= ground(by)
+func _pan(by: Vector2, at := Vector2.INF) -> void:
+	if bend() > 0.0 and at.is_finite():
+		# (with depth in the picture a finger near its top moves more ground than one at its foot)
+		var off := at - get_viewport_rect().size / 2
+		position += (ground(off - by) - ground(off)).limit_length(by.length() / zoom.x * 5.0)
+	else:
+		position -= ground(by)
 	if follow.is_valid() and _moved > STILL:
 		follow = Callable()
 		held.emit()

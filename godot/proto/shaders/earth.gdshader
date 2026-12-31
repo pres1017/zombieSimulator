@@ -58,6 +58,9 @@ void fragment() {
 		c = mix(c, c * vec3(0.80, 0.95, 0.80), smoothstep(0.78, 0.90, grain(p / 7.0 + 0.7, 9.0)) * 0.6 * f);
 		c = mix(c, vec3(0.42, 0.34, 0.24) * (0.7 + 0.5 * clump), smoothstep(0.845, 0.93, grain(p.yx / 23.0 + 0.1, 9.0) * 0.6 + clump * 0.4) * 0.55 * f);
 	}
+	if (era > 0.5) { // (a dry year: olive and straw)
+		c = mix(vec3(dot(c, vec3(0.30, 0.55, 0.15))) * vec3(1.05, 1.0, 0.80), c, 0.58) * 0.95;
+	}
 	// broad light and dark over the land
 	c *= 0.90 + 0.28 * (grain(p / 2600.0, 2.0) - 0.45);
 	// beyond the county's line the map goes dark
@@ -69,5 +72,16 @@ void fragment() {
 	if (abs(past) < 1.1 / ppm && ppm < 0.3) {
 		c = vec3(0.86, 0.80, 0.60);
 	}
-	ALBEDO = out_of_screen(in_air(c, vec3(at.x, 0.0, at.z), vec3(0.0, 1.0, 0.0)));
+	ALBEDO = through_air(in_air(c, vec3(at.x, 0.0, at.z), vec3(0.0, 1.0, 0.0)), -VERTEX.z, 0.0);
+	if (chart > 0.0) {
+		vec3 ink = k == 2 ? vec3(0.105, 0.205, 0.140) : (k >= 6 ? vec3(0.115, 0.215, 0.300) : (k >= 4 ? vec3(0.068, 0.125, 0.100) : vec3(0.050, 0.098, 0.084)));
+		ink *= 0.88 + 0.22 * g;
+		if (!inside) {
+			ink = vec3(0.026, 0.045, 0.048);
+		}
+		if (abs(past) < 1.1 / ppm) {
+			ink = vec3(0.62, 0.62, 0.50);
+		}
+		ALBEDO = mix(ALBEDO, ink, chart);
+	}
 }

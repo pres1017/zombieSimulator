@@ -73,8 +73,12 @@ fn watched(refined: bool) {
 
     let mut h = begin(&d, "seen");
     let map = h.map().unwrap();
-    let mut live = Live::new(map.clone(), Arc::new(Land::of(&map, refined)));
-    let (mut frame, mut people, mut undead, mut touched) = (0usize, 0, 0, 0);
+    let land = Arc::new(Land::of(&map, refined));
+    let mut live = Live::new(map.clone(), land.clone());
+    let (mut within, mut bodies) = (0, 0);
+    // (the look of Phase 5 is made of the refined one: bodies and portraits of its own, which are drawn here too)
+    live.era = refined;
+    let (mut frame, mut people, mut undead, mut touched, mut heard) = (0usize, 0, 0, 0, 0);
     h.play(60.0);
     while h.status().tick < TICKS - 5 {
         if let Some(s) = h.snap() {
@@ -86,10 +90,35 @@ fn watched(refined: bool) {
         let at = |k: usize| (now.people.x[k], now.people.y[k]);
         let out =
             (0..now.people.x.len()).filter(|&k| now.people.at[k] == -1 && now.people.s[k] == 0).nth(frame / 96 % 7);
-        let p = out.map_or((map.towns[0].x, map.towns[0].y), at);
+        let mut p = out.map_or((map.towns[0].x, map.towns[0].y), at);
+        // (and every other time in the building where somebody is)
+        let inside = |k: &usize| now.people.at[*k] >= 0 && now.people.s[*k] == 0;
+        let open = (0..now.people.x.len())
+            .filter(inside)
+            .nth(frame / 96 * 37 % 400)
+            .map(|k| now.people.at[k] as u32)
+            .filter(|_| refined && frame / 96 % 2 == 1);
+        if let Some(b) = open {
+            p = (map.houses[b as usize].x, map.houses[b as usize].y);
+        }
+        live.inside.open(&map, &land, open.map(|b| (b, 0)));
         live.frame(eye(p.0, p.1, [0.03, 0.3, 4.0, 20.0][frame / 24 % 4], frame as f32 * 0.03));
         assert!(live.figures.iter().chain(&live.lights).all(|v| v.is_finite()));
         (people, undead) = (people + live.shown.people, undead + live.shown.undead);
+        // what is heard there is there, and as near as was asked for
+        let sounds = live.heard(p, 90.0);
+        for s in sounds.chunks(5) {
+            assert!((1.0..=12.0).contains(&s[0]) && (s[1] - p.0).hypot(s[2] - p.1) < 90.0, "{s:?} {p:?}");
+            // (and who is heard is who is drawn, where they are drawn, in the street or in the open building)
+            if s[0] >= 10.0 {
+                let kind = [Kind::Undead, Kind::Person, Kind::Car][s[0] as usize - 10];
+                assert!(live.seen().any(|h| h.0 == kind && h.1 == s[4] as u32 && h.2 == (s[1], s[2])), "{s:?}");
+            }
+        }
+        heard += sounds.len();
+        within += live.inside.guests.len();
+        bodies += live.bodies.iter().map(Vec::len).sum::<usize>();
+        live.rain();
         if frame / 24 % 4 >= 2 && live.shown.people > 0 {
             // whoever is touched is where they are said to be
             let found = (0..now.people.x.len() as i64).find_map(|id| {
@@ -109,7 +138,8 @@ fn watched(refined: bool) {
         assert_eq!(live.states().len(), map.houses.len() * 4);
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(people > 0 && undead > 0 && touched > 0, "{people} {undead} {touched}");
+    assert!(people > 0 && undead > 0 && touched > 0 && heard > 0, "{people} {undead} {touched} {heard}");
+    assert!(!refined || within > 0 && bodies > 0, "{within} seen indoors, {bodies} bodies");
     assert_eq!(digest(&mut h), alone);
 }
 
@@ -599,4 +629,63 @@ fn another_look_goes_on_in_the_middle_of_a_stride() {
         }
     }
     assert!(strides > 5 && indoors > 0 && early > 0, "{strides} strides, {indoors} indoors, {early} before the marks");
+}
+
+/// Whoever is followed and is in one house before a tick and in another far off after it went there by car: that car
+/// is seen on its way, with them, until it stands before the other house.
+#[test]
+fn whoever_is_followed_on_a_drive_is_seen_in_their_car() {
+    let d = Dir::new("drive");
+    let mut h = begin(&d, "run");
+    let map = h.map().unwrap();
+    let land = Arc::new(Land::of(&map, true));
+    let near = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).hypot(p.1 - q.1);
+    let lasts = 10.0;
+    let (mut drives, mut parted) = (0, 0);
+    for w in ticks(&mut h, 60, TICKS).windows(2) {
+        let (a, b) = (&w[0].people, &w[1].people);
+        let gone = state::DEAD | state::GONE;
+        let ends = |k: usize| ((a.x[k], a.y[k]), (b.x[k], b.y[k]));
+        let far = |k: &usize| {
+            (a.s[*k] | b.s[*k]) & gone == 0 && a.at[*k] >= 0 && b.at[*k] >= 0 && near(ends(*k).0, ends(*k).1) > 400.0
+        };
+        let Some(k) = (0..a.x.len()).find(far) else { continue };
+        let (from, to) = ends(k);
+        let mut live = Live::new(map.clone(), land.clone());
+        live.chosen = Some((Kind::Person, k as i64));
+        let (mut time, mut at, mut seen, mut last, mut bare) = (0.0, from, vec![], None, 0);
+        for s in w {
+            live.take(s.clone());
+            for _ in 0..if s.tick == w[0].tick { 30 } else { 420 } {
+                time += 1.0 / 30.0;
+                live.frame(Eye { lasts, ppm: 14.0, ..eye(at.0, at.1, 14.0, time) });
+                let p = live.place(Kind::Person, k as i64).unwrap();
+                at = p.0;
+                bare += usize::from(p.1 == -2);
+                if p.1 < -2 {
+                    let car = i64::from(-2 - p.1);
+                    let theirs = live.place(Kind::Car, car).expect("their car is in the picture").0;
+                    assert!(near(theirs, at) < 0.1, "{k} is {} m from car {car}", near(theirs, at));
+                    seen.push(at);
+                    last = Some(car);
+                }
+            }
+        }
+        // (somebody may also have been let out by a car that went on to somewhere else)
+        let Some(car) = last else {
+            parted += 1;
+            continue;
+        };
+        drives += 1;
+        println!("{k}, tick {}: {} frames in car {car}, {bare} without", w[1].tick, seen.len());
+        assert!(bare < 10, "{k} goes {bare} frames without the car");
+        assert!(near(seen[0], from) < 150.0, "{k} is first seen {} m from the house", near(seen[0], from));
+        assert!(near(*seen.last().unwrap(), to) < 150.0, "{k} is last seen {} m off", near(*seen.last().unwrap(), to));
+        assert!(near(at, to) < 60.0, "{k}, by car {car}, ends {} m from where they are", near(at, to));
+        if drives >= 12 {
+            break;
+        }
+    }
+    println!("{drives} drives, {parted} without a car");
+    assert!(drives >= 5 && parted <= drives, "{drives} drives, {parted} without a car");
 }

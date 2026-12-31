@@ -14,12 +14,17 @@ func run() -> void:
 	_dir = Main.arg("scene")
 	DirAccess.make_dir_recursive_absolute(_dir)
 	await frames(3)
+	if Main.arg("era") != "": # (5, or 4: the look before it)
+		(main as TownMain).era(Main.arg("era") == "5")
+	# (nothing is drawn until it has come as far: on a machine without a graphics card that takes most of the time)
+	RenderingServer.render_loop_enabled = false
 	var ready := false
 	if Main.arg("run") != "": # (a run there is, as it was last saved, or as its nth save has it)
 		main.open(Main.arg("run"), int(Main.arg("save", "-1")))
 		ready = await until(func() -> bool: return main.world != null and main.sim.tick() >= 0)
 	else:
-		ready = await begin(Main.arg("county", "navarro_east"), Main.arg("severity", "hard_won"), int(Main.arg("seed", "1")))
+		ready = await begin(Main.arg("county", "navarro_east"), Main.arg("severity", "hard_won") if Main.arg("brutes") == "" else
+				{"severity": Main.arg("severity", "hard_won"), "shares": {"brute": float(Main.arg("brutes"))}}, int(Main.arg("seed", "1")))
 	if not ready:
 		printerr("SCENE it did not start: ", main.status)
 		main.quit(1)
@@ -27,6 +32,7 @@ func run() -> void:
 	var at := int(Main.arg("at", "0"))
 	if at > 0:
 		await play_to(at)
+	RenderingServer.render_loop_enabled = true
 	get_window().content_scale_factor = float(Main.arg("scale", "2.625"))
 	main.hud.visible = Main.arg("hud", "1") == "1"
 	if Main.arg("switches") != "": # (the ones for the lights about people, open)
@@ -34,9 +40,17 @@ func run() -> void:
 	(main.world as Town).quality = int(Main.arg("quality", "1"))
 	(main as TownMain).treat(maxi(0, Town.TREATMENTS.find(Main.arg("treat", "D"))))
 	Town.smaller = Main.arg("smaller") != ""
+	if main.world is Town:
+		(main.world as Town).skin()
+	if Main.arg("pixel") != "":
+		Town.PIXEL[1] = float(Main.arg("pixel"))
+	(main.rig as TownRig).tilted = deg_to_rad(float(Main.arg("tilt", "0")))
+	if Main.arg("wet") != "":
+		(main.world as Town).wet = float(Main.arg("wet"))
+		(main.world as Town).wet_held = true
 	(main.hud as TownHud).show_looks(Main.arg("looks") == "1")
 	await frames(3)
-	(main.rig as TownRig).turn(int(Main.arg("turn", "0")), true)
+	(main.rig as TownRig).face(float(Main.arg("turn", "0")) * PI / 2)
 	if Main.arg("page") != "":
 		await page()
 		main.quit()
@@ -61,6 +75,11 @@ func run() -> void:
 		elif p[0].begins_with("m"): # (where most has happened)
 			var all := main.sim.stage_worst(20)
 			place = all[mini(int(p[0].substr(1)), all.size() - 1)][0] if not all.is_empty() else place
+		elif p[0].begins_with("f"): # (before a building's front, looking at it)
+			var all := main.sim.stage_buildings(int(p[0].substr(1)))
+			var f := main.sim.stage_front(all[mini(int(p[0].get_slice(".", 1)) if "." in p[0] else 0, all.size() - 1)])
+			place = Vector2(f.x, f.y) + Vector2(f.z, f.w) * 5.0
+			(main.rig as TownRig).face(atan2(f.z, f.w) - TownRig.YAW + deg_to_rad(-24.0) + float(Main.arg("turn", "0")) * PI / 2)
 		elif p[0] != "county":
 			var b := sim_building(int(p[0]), int(p[0].get_slice(".", 1)) if "." in p[0] else 0)
 			place = Vector2(b.x, b.z)
@@ -153,6 +172,24 @@ func sheet() -> void:
 				if ":" in l: # (from this line of it on)
 					await frames(3)
 					c._text.scroll_to_line(int(l.get_slice(":", 1)))
+			"map", "log", "watch", "people", "quiet":
+				var e := h as EraHud
+				if l == "quiet":
+					e.quiet(not e._quiet)
+				else:
+					e.view(l)
+				await frames(60)
+			"place":
+				main.show_one(3, int(c.story.home))
+				await frames(90)
+			"eye":
+				h.show_unfolding()
+				await frames(60)
+			"alone":
+				h.watch_wanted.emit(int(c.story.get("id", -1)))
+				main.set_playing(true)
+				await get_tree().create_timer(6.0).timeout
+				main.set_playing(false)
 			"find":
 				h.show_panel(h.find)
 				await until(func() -> bool: return h._found.get_child_count() > 0, 20.0)

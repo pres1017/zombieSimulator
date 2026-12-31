@@ -55,11 +55,15 @@ func _warn() -> void:
 	_ui.theme = Look.theme()
 	main.hud.add_child(_ui)
 	_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var text := Look.label("This takes about %d seconds. The run is saved, then played at full speed to see how the phone keeps up. What happens in that time is thrown away: afterwards you are back at this moment." % lasts())
+	var text := Look.label(_asks())
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.custom_minimum_size.x = minf(420.0, main.hud.size.x - 60.0)
 	_box([Look.label("Measure drawing?", 20), text,
 			Look.button("Measure", _go), Look.button("Not now", _end)], Control.PRESET_CENTER)
+
+
+func _asks() -> String:
+	return "This takes about %d seconds. The run is saved, then played at full speed to see how the phone keeps up. What happens in that time is thrown away: afterwards you are back at this moment." % lasts()
 
 
 ## About how many seconds it takes.
@@ -93,7 +97,7 @@ func _go() -> void:
 	var ppm := main.rig.ppm()
 	var text := await _measure()
 	# (what was played meanwhile was never kept)
-	main.open(dir)
+	main.again()
 	await until(func() -> bool: return main.world != null and main.sim.tick() >= 0 or main.status.get("phase") == "failed" or main.run_dir != dir)
 	if main.world != null and main.run_dir == dir:
 		main.rig.go(at, ppm, true)

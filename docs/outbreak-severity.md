@@ -61,6 +61,8 @@ Living, dead and undead at the end, with seeds 1 to 7 and 6096 for the middle tw
 
 ## After the infection rule (engine 5)
 
+**Since engine 18 (30 December 2026) a scratch gives nobody anything, teeth are eight in ten, and whoever an ordinary one of the undead puts out is fed on before they die: [phase-5a.md](phase-5a.md), with the numbers.** What follows is as it was before.
+
 The table above is engine 4. Preston's rule of 24 December: **a bite in combat always infects, a scratch one time in four, and the ordinary undead fight with teeth and nails.** Before, the strain moved both odds (99% and 50% in the ordinary one), and 75% of those killed outright rose, whatever had killed them, with the strain moving that too.
 
 - **The odds are settings:** `infection.bite_infect_prob` (1.0) and `infection.scratch_carries` (0.25), the same for a wound that is survived and one that kills. No strain moves them; the `infectious` trait is still drawn, so a seed's other traits are as they were, but it does nothing in Rust. A run saved before engine 5 goes on with 1.0 and 0.25, not with what its strain had made of them.
@@ -119,6 +121,17 @@ People who are found by the undead now fight or run instead of hiding on, which 
 The rows for Little Tallis, Severe were played with a strain of 2.5. Preston chose the slower 2.25 on 26 December: 3,115 dead by day 7 instead of about 4,000, and 6,289 to 7,522 by day 55 (four seeds), none ending ([figures](phase-3g.md#the-severities-with-all-of-it)). Contained and Hard-won were checked again after Astra's first review and still end as they should.
 
 Lowest to highest, with the median in brackets. Every Contained and Hard-won run ends with no undead, and no Severe or Catastrophic run ends at all. In two of the 16 Hard-won runs the people of the county win before it takes hold.
+
+### After engine 18
+
+Since 30 December 2026 scratches carry nothing, and whoever the undead put down is fed on and rises ([Phase 5A](phase-5a.md#after-his-third-look-30-december-morning-fights-and-who-rises)). Hard-won again, eight seeds each to day 36, lowest to highest with the median in brackets:
+
+| | Undead at most | Dead | Living | Undead at the end |
+|---|---|---|---|---|
+| East Navarro | 1,063 to 2,705 (1,813) | 1,908 to 5,530 (3,238) | 2,815 to 6,447 (5,120) | 0 in seven; 192 in one, and falling every day |
+| Little Tallis | 27 to 3,689 (2,796) | 184 to 7,132 (4,861) | 1,624 to 8,799 (4,030) | 0 in seven; 3,150 in one |
+
+It is harder than it was, and the last of the undead are gone between days 9 and 36. **One county of the 16 is lost** (Little Tallis, seed 6): infected people who got away carry it to other counties, the state is strained before day 11, and the Guard does not come. With engine 17 that same seed is won on day 23. Contained and Catastrophic were not played again.
 
 **Engine 7** (27 December 2026) keeps people from trying the same errand again with the undead at the door. The dead by day 7 stay within what differs from seed to seed, a little higher in all four pairs measured ([table](phase-4a.md#what-changed-in-the-simulation)). Engine 8 changes only from how far off a group can have seen its leader die (80 m, 100 before); nothing was measured again for it.
 

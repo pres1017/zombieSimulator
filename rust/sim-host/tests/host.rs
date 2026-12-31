@@ -182,6 +182,48 @@ fn a_run_stopped_and_opened_again_goes_on_as_if_it_had_not_been() {
     assert!(told.iter().any(|e| e["tick"].as_i64().unwrap() < 97 && !e["text"].as_str().unwrap().is_empty()));
 }
 
+/// An older save is opened and not played on from: measuring, and opening the run anew, are of that moment and
+/// not of the newest save (issue 52).
+#[test]
+fn an_older_save_that_was_opened_is_what_the_run_stands_on() {
+    let d = Dir::new("older");
+    let mut h = Host::start(new_run(&d, "r"));
+    started(&h);
+    let dir = d.0.join("r");
+    let mut saves = vec![];
+    for t in [30, 90] {
+        until(&h, t);
+        assert!(h.rest(Duration::from_secs(30)));
+        saves.push((h.status().save.unwrap(), t, digest(&mut h)));
+    }
+    let [(a, at, was), (b, ..)] = &saves[..] else { unreachable!() };
+    assert_ne!(a, b);
+    let open = |save| {
+        let h = Host::start(Setup::Open { dir: dir.clone(), save });
+        started(&h);
+        h
+    };
+    let close = |h: Host| {
+        h.stop(true);
+        wait(&h, Host::ended);
+    };
+    close(h);
+    let mut h = open(Some(*a));
+    assert_eq!((h.status().save, h.status().tick), (Some(*a), *at));
+    // measured: played on, and nothing of it kept
+    let n = h.trial();
+    wait(&h, |h| h.saves().iter().any(|s| s.0 == n && s.1.is_ok()));
+    until(&h, 50);
+    let stands = h.status().save;
+    close(h);
+    h = open(stands);
+    assert_eq!((h.status().tick, digest(&mut h)), (*at, was.clone()));
+    // looking at it cost nothing of what came after
+    close(h);
+    let h = open(None);
+    assert_eq!((h.status().save, h.status().tick), (Some(*b), 90));
+}
+
 #[test]
 fn what_cannot_be_opened_says_why_and_a_damaged_save_is_passed_over() {
     let d = Dir::new("bad");
@@ -215,7 +257,12 @@ fn what_cannot_be_opened_says_why_and_a_damaged_save_is_passed_over() {
 #[test]
 fn a_bite_shows_only_once_they_know_of_it() {
     let d = Dir::new("hidden");
-    let mut h = Host::start(new_run(&d, "r"));
+    // (by a rule that a scratch can carry it: of a bite everybody knows)
+    let mut new = new_run(&d, "r");
+    if let Setup::New { sets, .. } = &mut new {
+        sets.extend(["infection.scratch_carries=1".into(), "encounter.bite_share=0.2".into()]);
+    }
+    let mut h = Host::start(new);
     started(&h);
     let map = h.map().unwrap();
     let (mut hidden, mut open) = (0, 0);
@@ -241,7 +288,8 @@ fn a_bite_shows_only_once_they_know_of_it() {
             open += 1;
             h.dev(false);
             let c = ask(&mut h, json!({"do": "person", "id": p}));
-            assert!(c["lines"][0][1].as_str().unwrap().contains("bitten, and knows"), "{c}");
+            let said = c["lines"][0][1].as_str().unwrap();
+            assert!(said.contains("bitten, and knows") || said.contains("scratched, and knows"), "{said}");
         }
     }
     assert!(open > 0 && hidden > 0, "nothing was tested: {open} know, {hidden} do not");

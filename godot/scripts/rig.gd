@@ -91,7 +91,7 @@ func _zoom_to(z: float) -> void:
 	zoom = Vector2.ONE * z
 
 
-func _pan(by: Vector2) -> void:
+func _pan(by: Vector2, _at := Vector2.INF) -> void:
 	position -= by / zoom.x
 	if follow.is_valid() and _moved > STILL:
 		follow = Callable()
@@ -112,7 +112,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			_press(e.position, e.pressed)
 	elif e is InputEventMouseMotion and _down_at.is_finite() and e.button_mask & MOUSE_BUTTON_MASK_LEFT:
 		_moved += e.relative.length()
-		_pan(e.relative)
+		_pan(e.relative, e.position)
 	elif e is InputEventScreenTouch:
 		if e.pressed:
 			_fingers[e.index] = e.position
@@ -127,7 +127,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventScreenDrag and _fingers.has(e.index):
 		if _fingers.size() == 1:
 			_moved += e.relative.length()
-			_pan(e.relative)
+			_pan(e.relative, e.position)
 		elif _fingers.size() == 2:
 			var other: Vector2
 			for k in _fingers:
@@ -138,7 +138,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			_pivot = (e.position + other) / 2
 			_goal = clampf(zoom.x * by, widest() * 0.8, closest())
 			_zoom_to(_goal)
-			_pan(e.relative / 2)
+			_pan(e.relative / 2, _pivot)
 		_fingers[e.index] = e.position
 
 

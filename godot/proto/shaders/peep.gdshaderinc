@@ -1,20 +1,19 @@
 // A window in walls, roofs and crowns before whoever is followed: thinned out by a pattern that keeps
 // still on the screen, soft at its edge, so nothing flickers as they or the camera move.
 uniform vec4 peep = vec4(0.0); // where they stand (x, z), how wide it is (m), how open (0 to 1)
-uniform vec2 behind = vec2(0.0, -1.0); // away from the camera along the ground
-uniform vec2 slope = vec2(0.0, 1.0); // cosine and sine of how steeply it looks down
+// what is nearer to the eye than this (m) is not in its way
+uniform float too_near = 0.0;
 
 // how much of what is drawn at a place is to be left, from 0 to 1
-float unveiled(vec3 at) {
+float unveiled(vec3 at, mat4 view, bool deep) {
+	vec3 p = (view * vec4(at, 1.0)).xyz;
+	float left = too_near > 0.0 ? smoothstep(too_near * 0.75, too_near * 1.25, -p.z) : 1.0;
 	if (peep.w <= 0.0 || at.y < 0.35) {
-		return 1.0;
+		return at.y < 0.35 ? 1.0 : left;
 	}
 	// (as seen on the screen, from their waist)
-	vec2 d = at.xz - peep.xy;
-	float far = dot(d, behind);
-	float v = far * slope.y + (at.y - 0.9) * slope.x;
-	float u = dot(d, vec2(-behind.y, behind.x));
-	float nearer = (at.y - 0.9) * slope.y - far * slope.x;
-	float inside = 1.0 - smoothstep(0.55, 1.0, length(vec2(u, v)) / peep.z);
-	return 1.0 - 0.88 * inside * peep.w * smoothstep(0.3, 1.0, nearer);
+	vec3 q = (view * vec4(peep.x, 0.9, peep.y, 1.0)).xyz;
+	vec2 on = p.xy * (deep ? q.z / min(p.z, -0.1) : 1.0) - q.xy;
+	float inside = 1.0 - smoothstep(0.55, 1.0, length(on) / peep.z);
+	return min(left, 1.0 - 0.88 * inside * peep.w * smoothstep(0.3, 1.0, p.z - q.z));
 }

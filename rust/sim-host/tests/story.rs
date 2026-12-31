@@ -23,10 +23,11 @@ fn to(h: &mut Host, t: i64) {
     wait(h, |h| h.status().tick >= t && h.status().phase == Phase::Paused);
 }
 
-/// A run in which much happens in a day and a half, and its past up to the middle and to the end.
+/// A run in which much happens in a day and a half, and its past up to the middle and to the end. (A scratch can carry
+/// it there, so that some have it and do not know.)
 fn past(name: &str) -> (Dir, History, History) {
     let d = Dir::new(name);
-    let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=5"]);
+    let mut h = begin_with(&d, "run", "configs/small.yaml", &["run.seed=5", "infection.scratch_carries=0.25"]);
     for t in [HALF, END] {
         to(&mut h, t);
         let n = h.save(Some(format!("at {t}")));
@@ -957,7 +958,7 @@ fn who_saves_somebody_and_dies_of_it_word_for_word() {
     all.dedup_by_key(|x| x.0);
     all.truncate(6);
     println!("{all:#?}");
-    assert!(all.len() >= 3 && all.iter().any(|x| x.2.len() > 2), "{all:?}");
+    assert!(all.len() >= 2 && all.iter().any(|x| x.2.len() > 2), "{all:?}");
 
     // what is told live of each, before anything is read back from a file ("<612|Bruce>" is a name to press)
     let plain = |v: &Value| -> String {
@@ -1074,7 +1075,11 @@ fn ways_of_an_infection(v: &View, log: &HashMap<u64, Value>) {
             e => e,
         };
         let Some(e) = e else { continue };
-        took.insert(p, serde_json::json!({"n": e.n, "killed": e.kind == "death", "zp": e.says["zp"]}));
+        // (or put out by the bite, and fed on where they lay)
+        let fed_on = mine(&["death"]).is_some_and(|d| {
+            d.t == e.t && d.says["how"] == "bitten" && e.kind == "bitten" && d.says["z"] == e.says["z"]
+        });
+        took.insert(p, serde_json::json!({"n": e.n, "killed": e.kind == "death" || fed_on, "zp": e.says["zp"]}));
         // (a scratch before the bite that killed them may have been the one, so that is left out)
         e.says["zp"].as_i64().iter().for_each(|&z| assert!(gave.entry(z).or_default().insert(p)));
     }

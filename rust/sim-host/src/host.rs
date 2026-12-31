@@ -76,6 +76,9 @@ pub struct Status {
     pub notices: Vec<String>,
     /// The tick of the last save, how long it took (ms), and how many were made since opening.
     pub saved: Option<(i64, f64, u64)>,
+    /// The save the run stands on, by its number: the last one made, or the one it was opened at. Not always the
+    /// newest in its folder: an older one can be opened.
+    pub save: Option<u64>,
     /// The last save failed: why. The run goes on, and the save before it stands.
     pub save_error: Option<String>,
     /// ms: the ticks' mean over the last few, and the longest since the run was opened.
@@ -211,7 +214,7 @@ impl Host {
     }
 
     /// Save, then go on without keeping anything: no save is made any more, whoever asks. For
-    /// measuring. Opened again, the run is where it was at this moment. If that first save fails
+    /// measuring. Opened again at the save it then stands on ([`Status::save`]), the run is where it was at this moment. If that first save fails
     /// ([`Host::saves`] says so) the run stays as it is, with its saves.
     pub fn trial(&mut self) -> u64 {
         self.asked += 1;
@@ -365,6 +368,7 @@ impl<'a> Worker<'a> {
             eyes.recall(past, &run).map_err(|e| e.to_string())?;
         }
         *hold(&shared.map) = Some(map);
+        hold(&shared.status).save = store.head().map(|h| h.seq);
         let w = Worker { shared, saved: (run.sim().tick, Instant::now()), store, run, eyes, asker, trial: false };
         w.show();
         // (what it took to get here is far more than what is kept of it)
@@ -479,6 +483,7 @@ impl<'a> Worker<'a> {
         match &done {
             Ok(()) => {
                 st.saved = Some((self.run.sim().tick, ms(t), st.saved.map_or(0, |s| s.2) + 1));
+                st.save = self.store.head().map(|h| h.seq);
                 st.save_error = None;
             }
             Err(e) => st.save_error = Some(e.to_string()),
@@ -537,8 +542,7 @@ impl<'a> Worker<'a> {
                     self.answer_save(n, done);
                 }
                 Some(Ask::Trial(n)) => {
-                    // (a new save even if there is one of this moment: the newest is what is opened)
-                    self.trial = self.save(None);
+                    self.trial = self.save_new(); // (measured several times from one moment, it is saved once)
                     let done = if self.trial { Ok(()) } else { Err(self.why_not()) };
                     self.answer_save(n, done);
                 }
@@ -610,7 +614,7 @@ impl Status {
         json!({
             "phase": phase, "tick": self.tick, "begins": self.begins, "outcome": self.outcome, "speed": self.speed, "error": self.error, "notices": self.notices,
             "saved_tick": self.saved.map(|s| s.0), "save_ms": self.saved.map(|s| s.1),
-            "saves": self.saved.map_or(0, |s| s.2), "save_error": self.save_error,
+            "save": self.save, "saves": self.saved.map_or(0, |s| s.2), "save_error": self.save_error,
             "tick_ms": self.tick_ms, "tick_ms_max": self.tick_ms_max, "look_ms": self.look_ms, "copy_ms": self.copy_ms,
             "snaps": self.snaps, "unseen": self.unseen, "start_ms": self.start_ms,
         })

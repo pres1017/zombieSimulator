@@ -9,12 +9,20 @@ signal spot(at: Vector2)
 signal compare(on: bool)
 ## What has come of it all so far.
 signal report
+## Phase 5 is being tried out: its look, or the one before it, to compare them.
+signal era(on: bool)
 
 var comparing := false
 
 
 func _ready() -> void:
 	super()
+	dress()
+
+
+## In the letters and colors of the look there is.
+func dress() -> void:
+	theme = Look.theme()
 	theme.default_font = load(TownHud.FONT)
 	theme.default_font_size = 17
 
@@ -54,6 +62,37 @@ func settings() -> void:
 		b.pressed.connect(func() -> void: Director.choose_way(w))
 		_box.add_child(b)
 		_say(Director.WAYS[w][1])
+	_say("Sound", 17, Look.PAPER)
+	_say("All that is heard is also to be seen: the flash of a shot, the light about the undead, the line under the picture.")
+	var how := HFlowContainer.new()
+	for v: Array in [["Off", 0.0], ["Low", 0.4], ["Full", 0.8]]:
+		var b := Look.button(v[0], func() -> void:
+			Ears.loud = v[1]
+			Director.keep_setting("sound", v[1])
+			settings())
+		if Look.era and is_equal_approx(Ears.loud, v[1]):
+			Look.keyed(b, 9, true)
+		how.add_child(b)
+	how.add_child(Look.button("Music: on" if Ears.music else "Music: off", func() -> void:
+		Ears.music = not Ears.music
+		Director.keep_setting("music", Ears.music)
+		settings()))
+	_box.add_child(how)
+	_say("The look (Phase 5 is being tried out)", 17, Look.PAPER)
+	_say("The same run, place and moment as Phase 4 showed them, or as Phase 5 does. Your run is saved and opened again; nothing in it changes.")
+	_box.add_child(Look.button("Show it as Phase 4 did" if Town.horror else "Show it as Phase 5 does", func() -> void: era.emit(not Town.horror)))
+	if Town.horror:
+		_say("Pixels. Medium is what is proposed; the others are there to compare.")
+		var row := HFlowContainer.new()
+		for k in Town.PIXELS.size():
+			var b := Look.button(Town.PIXELS[k][0], func() -> void:
+				Town.PIXEL.assign(Town.PIXELS[k][1])
+				Director.keep_setting("pixels", k)
+				settings())
+			if Look.era and Town.PIXEL[1] == Town.PIXELS[k][1][1]:
+				Look.keyed(b, 9, true)
+			row.add_child(b)
+		_box.add_child(row)
 	_box.add_child(Look.button("Back", first))
 
 

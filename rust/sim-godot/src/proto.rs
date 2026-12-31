@@ -325,6 +325,18 @@ impl SimHost {
         }
     }
 
+    /// People and the undead as bodies, by figure, in the view of the last `stage_draw`.
+    #[func]
+    fn stage_bodies(&mut self, bodies: Array<Gd<MultiMesh>>) -> i32 {
+        let Some(s) = &mut self.stage else { return 0 };
+        let mut n = 0;
+        for (k, mut m) in bodies.iter_shared().enumerate() {
+            n += s.live.bodies[k].len() / FLOATS;
+            fill(&mut m, &mut s.live.bodies[k], FLOATS);
+        }
+        n as i32
+    }
+
     /// The light about them, in the view of the last `stage_draw`. How many have it.
     #[func]
     fn stage_glows(&mut self, mut glows: Gd<MultiMesh>) -> i32 {
@@ -351,7 +363,9 @@ impl SimHost {
         things: Array<Gd<MultiMesh>>,
     ) -> PackedInt32Array {
         let Some(s) = &mut self.stage else { return PackedInt32Array::new() };
+        let halos = std::mem::take(&mut s.live.halos);
         let d = &mut s.live.scars_mut().drawn;
+        d.puffs.extend(halos);
         let mut n = [&d.decals, &d.weeds, &d.puffs].map(|v| (v.len() / FLOATS) as i32).to_vec();
         n.push(d.things.iter().map(|v| (v.len() / FLOATS) as i32).sum());
         n.extend([d.left_out as i32, d.waiting as i32]);
@@ -448,6 +462,37 @@ impl SimHost {
         };
         d.set("mesh", &mesh(&m).to_variant());
         d
+    }
+
+    /// What can be heard around a place since the last call (`Live::heard`), y down as on the screen's ground.
+    #[func]
+    fn stage_heard(&mut self, x: f64, z: f64, reach: f64) -> PackedFloat32Array {
+        let Some(s) = &mut self.stage else { return PackedFloat32Array::new() };
+        PackedFloat32Array::from(s.live.heard((x as f32, -z as f32), reach as f32).as_slice())
+    }
+
+    /// Minutes since it rained, or -1 (`Live::rain`).
+    #[func]
+    fn stage_rain(&self) -> f64 {
+        self.stage.as_ref().and_then(|s| s.live.rain()).map_or(-1.0, f64::from)
+    }
+
+    /// The look of Phase 5, or the one before it (`Live::era`).
+    #[func]
+    fn stage_era(&mut self, on: bool) {
+        if let Some(s) = &mut self.stage {
+            s.live.era = on;
+        }
+    }
+
+    /// The middle of a building's front, and which way it looks.
+    #[func]
+    fn stage_front(&self, building: i64) -> Vector4 {
+        let lot = self.stage.as_ref().zip(usize::try_from(building).ok()).and_then(|(s, b)| s.land.lots.get(b));
+        lot.map_or(Vector4::ZERO, |l| {
+            let (s, c) = l.angle.sin_cos();
+            Vector4::new(l.x + s * l.d / 2.0, -(l.y - c * l.d / 2.0), s, c)
+        })
     }
 
     /// Along a building's front, and to its back, m.
@@ -634,6 +679,13 @@ impl SimHost {
         })
     }
 
+    /// Where most of the undead are together out of doors: the middle of them (x, z), and how many within 20 m of it.
+    #[func]
+    fn stage_crowd(&self) -> Vector3 {
+        let most = self.stage.as_ref().and_then(|s| s.live.crowd());
+        most.map_or(Vector3::ZERO, |((x, y), n)| Vector3::new(x, -y, n as f32))
+    }
+
     /// Whether fights are played, from the next tick on.
     #[func]
     fn stage_play_fights(&mut self, on: bool) {
@@ -667,7 +719,7 @@ struct Portraits {
 #[godot_api]
 impl Portraits {
     /// Asks for the portrait of `id`, `cells` by `cells`, to be given back under `key`: one for all that is said here. `how`: 0 alive, 1 dead, 2 up again, and from 3 on as a
-    /// brute, howler, lurker or runner.
+    /// brute, howler, lurker or runner; 7 wounded, 8 ill.
     #[func]
     #[allow(clippy::too_many_arguments)]
     fn want(
@@ -694,6 +746,12 @@ impl Portraits {
             how,
         };
         self.faces.want(key.to_string(), who, cells.clamp(4, 64) as usize);
+    }
+
+    /// The heads they are made of from here on, as red green blue alpha; of none, as they were before Phase 5.
+    #[func]
+    fn heads(&mut self, all: PackedByteArray) {
+        self.faces.heads(all.to_vec());
     }
 
     /// Those made since: `[[key, cells, red green blue...], ...]`.

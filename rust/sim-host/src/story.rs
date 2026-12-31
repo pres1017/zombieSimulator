@@ -2490,12 +2490,13 @@ fn state(t: &Teller) -> Result<String> {
 }
 
 /// How their face is drawn, so that it is that of their figure: the body (0 a man, 1 a woman, 2 a
-/// child), the colors of skin, hair and what they wear, their age, and a number of their own.
+/// child), the colors of skin, hair and what they wear, their age, a number of their own, and
+/// whether they are male.
 pub fn looks(f: &Facts, q: i64) -> Value {
     let k = q as usize;
     let l = Folk::from(q as u32, f.age[k], f.male[k], f.job[k], f.hh[k] as u32);
     let c = |n: u8| format!("{:06x}", PALETTE[n as usize]);
-    json!([l.body, c(l.skin), c(l.hair), c(l.top), f.age[k], q])
+    json!([l.body, c(l.skin), c(l.hair), c(l.top), f.age[k], q, f.male[k]])
 }
 
 /// Of somebody who got up again and is still about: as which of the undead, since when, and as what kind
@@ -3550,7 +3551,12 @@ pub fn trace(v: View, p: i64, dev: bool) -> Result<Value> {
             Some(e) => {
                 let by = if tie.is_empty() { String::new() } else { format!(" by what had been {tie}") };
                 let how = if by_nails(e) { "Scratched" } else { "Bitten" };
-                let killed = if e.kind == "death" { " and killed" } else { "" };
+                // (put out by the bite, and fed on where they lay: the bite and the death are two lines of one fight)
+                let fed_on = !by_nails(e)
+                    && t.end_of(q)?.is_some_and(|(d, _)| {
+                        d.kind == "death" && d.t == e.t && d.says["how"] == "bitten" && deed(&d, "z") == deed(e, "z")
+                    });
+                let killed = if e.kind == "death" || fed_on { " and killed" } else { "" };
                 format!("{how}{killed}{by}, {}", plain(&t.where_(e)))
             }
             None if report::brought_in(&report::beginning(&v)?) == Some(q) => "One of the first cases".into(),

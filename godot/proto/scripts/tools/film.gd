@@ -136,6 +136,21 @@ const FILMS := {
 	"87-a-father-is-bitten": {of = ["severe", 19], at = 486, look = "t0", ppm = 14.0, pace = 4, lasts = 185, watch = 6600, found = true, portrait = true},
 	"88-nothing-comes-of-it": {of = ["severe", 19], at = 490, look = "t0", ppm = 14.0, pace = 4, lasts = 85, watch = 1581, found = true, portrait = true},
 	"89-taken-in": {county = "small", of = ["severe", 52], more = ["run.origin=closed_doors"], at = 330, look = "t0", ppm = 14.0, pace = 4, lasts = 90, watch = 5331, found = true, portrait = true},
+	# (Phase 5A, docs/phase-5a.md: with sound. One street from an ordinary evening to weeks later, lost and held, as
+	# Phase 4 drew it beside it; a family that
+	# leaves its house before dawn, by the camera itself; an ordinary morning in the street, lying; the undead in a crowd; and the four views, one after another)
+	"90-one-street": {county = "small", of = INDOORS, at = 20, look = "t0", ppm = 13.0, pace = 4, lasts = 300, staged = [7, 8], portrait = true},
+	"91-they-leave-the-house": {county = "small", of = INDOORS, at = 401, look = "t0", ppm = 14.0, pace = 4, lasts = 50, watch = 2052, found = true, portrait = true},
+	"93-an-ordinary-morning": {county = "small", of = ["contained", 1], at = 160, spot = Vector2(8760, 6220), look = "t0", ppm = 11.0, pace = 2, lasts = 25, turning = true},
+	"94-the-dead-in-the-street": {county = "small", of = INDOORS, at = 300, spot = Vector2(10752, 12225), look = "t0", ppm = 21.0, pace = 2, lasts = 25, pan = Vector2(0.4, 0.2), portrait = true},
+	"95-four-views": {county = "small", of = INDOORS, at = 300, look = "t0", ppm = 14.0, pace = 2, lasts = 44, follow = 0, who = 4098, portrait = true,
+			acts = [[6.0, "view story"], [13.0, "view watch"], [15.0, "view people"], [22.0, "view map"], [29.0, "view log"], [36.0, "view watch"], [38.0, "view quiet"]]},
+	"96-on-her-own": {county = "small", of = ["severe", 3], at = 452, look = "t0", ppm = 14.0, pace = 4, lasts = 74, watch = 9925, found = true, portrait = true},
+	# (fights in the look of Phase 5, and somebody's last moments and what he gets up as; sim-host/examples/fights.rs)
+	"97-last-moments": {of = INDOORS, at = 222, look = "t0", ppm = 60.0, faces = 2, pace = 2, lasts = 34, follow = 0, who = 6477, portrait = true, soon = true},
+	"98-one-against-four": {of = INDOORS, at = 243, look = "t0", ppm = 58.0, pace = 2, lasts = 34, follow = 0, who = 2295, portrait = true, soon = true},
+	"99-the-door-is-down": {of = INDOORS, at = 270, look = "t0", ppm = 56.0, pace = 2, lasts = 62, follow = 0, who = 533, portrait = true, soon = true},
+	"92-six-in-a-house": {of = INDOORS, at = 285, look = "t0", ppm = 60.0, pace = 2, lasts = 34, follow = 0, who = 1707, portrait = true, soon = true},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -169,6 +184,8 @@ func run() -> void:
 	process_priority = -10 # (before the app: it finds the tick there when its time has come)
 	await frames(3)
 	var n := Main.arg("name")
+	# (those before Phase 5 are as they were made then)
+	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") else "4") == "5")
 	var of: Array = FILMS[n].get("of", ["catastrophic", 7587])
 	var started: bool
 	if Main.arg("run") != "": # (a moment that was kept: see film.sh)
@@ -224,11 +241,12 @@ func _say() -> void:
 		_label.text = ("" if upright else _label.text + "   ") + "CUT: " + _cut_to
 	if not main.hud.visible:
 		_label.text = "%s   %s" % [Town.TREATMENTS[Town.treatment], Hud.clock(main.minute())]
+	_label.visible = not (main.hud is EraHud and (main.hud as EraHud).seen() != "watch") # (it would lie on what is read)
 	_label.reset_size()
 	var wide := get_viewport().get_visible_rect().size.x
-	_label.position = Vector2((wide - _label.size.x) / 2, 8 if wide > 656 or not main.hud.visible else 62)
+	_label.position = Vector2((wide - _label.size.x) / 2, 8 if wide > 656 and not Look.era or not main.hud.visible else 62)
 	if (main as TownMain).director.on:
-		_label.position = Vector2(wide - _label.size.x - 10, 14)
+		_label.position = Vector2(wide - _label.size.x - 10, 62 if Look.era and wide < 656 else 14)
 
 
 func _film(name_: String, f: Dictionary) -> void:
@@ -319,7 +337,7 @@ func _film(name_: String, f: Dictionary) -> void:
 		_play()
 	if f.has("among"):
 		_due = maxf(1.0 - 3.0 * _rate, 0.0)
-	elif f.get("looks", false) or f.has("light"):
+	elif f.get("looks", false) or f.has("light") or f.get("soon", false):
 		_due = maxf(1.0 - _rate, 0.0) # (they set out at once)
 	if f.has("watch"):
 		(main as TownMain).watch_from(int(Main.arg("watch", str(f.watch))), Main.arg("found", "1" if f.get("found", false) else "0") == "1") # (found: as one that it found itself)
@@ -345,9 +363,18 @@ func _film(name_: String, f: Dictionary) -> void:
 	told.seed = of[1]
 	if f.has("staged"):
 		told.staged = "Made-up scenes in buildings of this county; nothing in them happened in the run."
+	# (where in what Godot writes itself, sound and all, this begins: film.sh takes the sound from there)
+	told.sound_from = float(Engine.get_process_frames()) / FPS
 	var began := Time.get_ticks_msec()
+	# (what is to be read under the picture, and when: second of the film, tick of the run)
+	var read: Array = []
+	var at := [0]
+	(main as TownMain).director.said.connect(func(head: String, why: String, _k: String) -> void:
+		if head != "":
+			read.append([snappedf(float(at[0]) / FPS, 0.1), main.seen_tick(), head, why]))
 	var most := 0
 	for n in int(seconds * FPS):
+		at[0] = n
 		var t := n / (seconds * FPS)
 		if f.get("zoom", false):
 			# from the street to the whole county and back
@@ -429,6 +456,7 @@ func _film(name_: String, f: Dictionary) -> void:
 	told.last_tick = main.sim.tick()
 	if f.has("watch"):
 		told.cuts = (main as TownMain).director.log
+		told.read = read
 	if (main.hud as TownHud).playback.visible:
 		told.playback = _label.text.get_slice("   ", 0)
 		told.ticks_per_second = 0.0
@@ -449,6 +477,13 @@ func _act(what: String) -> void:
 		main.set_playing(false)
 	elif what == "story":
 		c.pull(1)
+	elif what.begins_with("view ") and h is EraHud:
+		if what == "view story":
+			c.pull(2)
+		elif what == "view quiet":
+			(h as EraHud).quiet(true)
+		else:
+			(h as EraHud).view(what.trim_prefix("view "))
 	elif what == "again":
 		await _again()
 	elif what == "report":

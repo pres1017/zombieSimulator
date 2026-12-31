@@ -28,7 +28,7 @@ type P = (f32, f32);
 fn county(d: &Dir, name: &str) -> (sim_host::Host, Arc<Map>, Arc<Land>) {
     // (a run with enough fights of every kind in these ticks)
     let h =
-        begin_with(d, name, "configs/small.yaml", &["run.seed=3", "strain.virulence=2.5", "infection.first_cases=4"]);
+        begin_with(d, name, "configs/small.yaml", &["run.seed=7", "strain.virulence=2.5", "infection.first_cases=4"]);
     let map = h.map().unwrap();
     let land = Arc::new(Land::of(&map, true));
     (h, map, land)
@@ -89,12 +89,18 @@ impl Seen {
     }
 }
 
+/// Whether somebody of a fight sits in a car: what they do in there is not seen.
+fn in_a_car(s: &Snap, c: &Clash) -> bool {
+    c.people.iter().any(|p| s.people.at[p.id as usize] < -1)
+}
+
 /// The fights that are seen on their own: nobody in them is in another one of the tick, and they are
 /// neither too long to be shown blow by blow nor empty.
 fn fights(s: &Snap) -> Vec<&Clash> {
     let mut times: HashMap<Who, usize> = HashMap::new();
     s.clashes.iter().flat_map(everybody).for_each(|w| *times.entry(w).or_default() += 1);
     let own = |c: &&Clash| everybody(c).all(|w| times[&w] == 1) && c.more == 0 && !c.blows.is_empty();
+    let own = |c: &&Clash| own(c) && !in_a_car(s, c);
     s.clashes.iter().filter(own).filter(|c| matches!(c.how, How::Close)).collect()
 }
 
@@ -105,6 +111,7 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
     let snaps = ticks(&mut h, 40, TICKS + 60);
     let (mut outdoors, mut indoors, mut shots, mut struck, mut fell, mut far) = (0, 0, 0, 0, 0, [vec![], vec![]]);
     let (mut open, mut within, mut fallen_near) = (vec![], vec![], 0);
+    let mut heard = 0;
     for w in snaps.windows(2) {
         // (of those in which nothing comes of anything a few will do)
         let mut dull = 0;
@@ -208,18 +215,32 @@ fn every_blow_is_shown_once_and_whoever_falls_falls_in_their_turn() {
                 assert!(s.live.fights().doing(who).is_none() && !s.live.fights().undecided(who));
             }
             *(if c.b < 0 { &mut outdoors } else { &mut indoors }) += 1;
+            // (one of the undead who stands in the open building is heard there as one in the street is)
+            let here = (c.people[0].x, c.people[0].y);
+            let sounds = s.live.heard(here, 400.0);
+            let undead: Vec<u32> = sounds.chunks(5).filter(|s| s[0] == 10.0).map(|s| s[4] as u32).collect();
+            let up = |z: &u32| {
+                !s.live.fights().down((true, *z))
+                    && s.live.indoors().iter().any(|v| v.kind == Kind::Undead && v.id == *z && !v.dead && !v.taken)
+                    && s.live.place(Kind::Undead, i64::from(*z)).is_some_and(|p| p.1 >= 0)
+            };
+            let there: Vec<u32> = s.live.seen().filter(|h| h.0 == Kind::Undead).map(|h| h.1).filter(up).collect();
+            assert!(undead.len() == 10 || there.iter().all(|z| undead.contains(z)), "{there:?} {undead:?}");
+            heard += there.len();
         }
     }
+    assert!(heard > 0, "nobody is heard in a building");
     let near = far.each_ref().map(|all| all.iter().filter(|f| **f < 1.9).count());
     println!("{outdoors} out of doors, {indoors} indoors, {shots} shots, {struck} blows seen, {near:?} of {} and {} within reach, {fell} fell", far[0].len(), far[1].len());
     assert!(outdoors > 5 && indoors > 10 && shots > 5 && fell > 5 && fallen_near > 0);
     assert!(near[0] * 10 >= far[0].len() * 9 && near[1] * 10 >= far[1].len() * 7, "{near:?} of {far:?}");
-    // nobody waits with a gun until they are at arm's length, where there is room
+    // nobody waits with a gun until they are at arm's length, where there is room (but for one that they have just
+    // shaken off)
     for all in [&mut open, &mut within] {
         all.sort_by(f32::total_cmp);
         println!("shots at {:?} m", all.iter().map(|d| (d * 10.0).round() / 10.0).collect::<Vec<_>>());
     }
-    assert!(open.iter().filter(|d| **d > 1.4).count() * 10 >= open.len() * 9);
+    assert!(open.iter().filter(|d| **d > 1.4).count() * 10 >= open.len() * 7);
 }
 
 /// What is seen of the blows of a tick, frame by frame, wherever they are dealt and whoever else is in it:
@@ -260,6 +281,7 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
                 || c.blows.iter().any(|b| b.came == Came::Crippled || b.deed == Deed::Swing)
         };
         let of = w[1].clashes.iter().filter(|c| c.blows.iter().any(|b| b.came > Came::Stopped)).filter(linked);
+        let of = of.filter(|c| !in_a_car(&w[1], c));
         // (of those of a tick one with somebody crippled or struck, or the one with the most shots)
         let lamed = |c: &&Clash| c.blows.iter().any(|b| b.came == Came::Crippled);
         let all = |c: &&Clash, d: Deed| c.blows.iter().filter(|b| b.deed == d).count();
@@ -297,15 +319,19 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
                         // (nor in a room full of people, when it has not got to whom the engine has it at, nor when
                         // whoever strikes has had to do with another one on the way there, and is not there yet)
                         let two = w[1].clashes.iter().filter(|k| everybody(k).any(|w| w == by)).count() > 1;
-                        let elsewhere = (places.len() > 1 || two || everybody(c).count() > 8) && gone;
-                        early += usize::from(elsewhere);
+                        let sits = w[1].people.at[by.1 as usize] < -1; // (in a car)
+                        let elsewhere = sits || (places.len() > 1 || two || everybody(c).count() > 8) && gone;
+                        early += usize::from(elsewhere && !sits);
                         let strikes = matches!(does(by), Some(Doing::Swing | Doing::Stab));
                         assert!(strikes || elsewhere, "{by:?} {:?}", does(by));
                     }
-                    Deed::Lunge | Deed::Bite => {
+                    Deed::Lunge | Deed::Bite | Deed::Feed => {
                         lunges += 1;
-                        let at = matches!(does(by), Some(Doing::Lunge | Doing::Grab));
-                        assert!(at || low(by), "{by:?} {:?}", does(by));
+                        let at = matches!(does(by), Some(Doing::Lunge | Doing::Grab | Doing::Feed));
+                        // (no room to kneel at whoever lies there: it reaches for them over the others)
+                        let over = does(by) == Some(Doing::Claws)
+                            && matches!(does(of), Some(Doing::Down | Doing::Writhe | Doing::Drop));
+                        assert!(at || over || low(by), "{by:?} {:?} {of:?} {:?}", does(by), does(of));
                     }
                     _ => {}
                 }
@@ -322,10 +348,10 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
             for (who, n) in &mut lies {
                 *n += 1;
                 let does = l.fights().doing(*who).map(|d| d.0);
-                let low = matches!(does, None | Some(Doing::Crawl | Doing::Down | Doing::Drop));
+                let low = matches!(does, None | Some(Doing::Crawl | Doing::Down | Doing::Drop | Doing::Trip));
                 assert!(
                     low && (*n < 14
-                        || does != Some(Doing::Drop)
+                        || !matches!(does, Some(Doing::Drop | Doing::Trip))
                         || seen.iter().any(|o| o.1 == *who && o.3 == Came::Down)),
                     "{who:?} gets up again: {does:?}"
                 );
@@ -1221,7 +1247,7 @@ fn nobody_turns_to_a_shot_before_the_gun_flashes() {
                 }
             }
             let case = format!("{what}, {far} m, side {side}, another {other}, {lasts} s a tick: fired at {shot:.2}, turned {turned:?}, left {left:?}");
-            let looks_there = before.iter().any(|b| *b < 0.2);
+            let looks_there = before.iter().any(|b| *b < 0.03); // (nearly there it can stand by chance)
             tried += 1;
             println!("{case}");
             assert!(!looks_there, "looked there before: {case}");

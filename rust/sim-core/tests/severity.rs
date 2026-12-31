@@ -44,8 +44,7 @@ fn names_are_known_and_can_be_overruled() {
 }
 
 /// No strain moves how often a bite or a scratch infects: not the draw, nor the severity, nor a trait
-/// pinned by hand. What is asked for stands; without that, a bite always does and a scratch one time
-/// in four.
+/// pinned by hand. What is asked for stands; without that, a bite always does and a scratch never.
 #[test]
 fn a_strain_leaves_the_odds_of_infection_alone() {
     let odds = |sets: Vec<String>| {
@@ -54,10 +53,10 @@ fn a_strain_leaves_the_odds_of_infection_alone() {
     };
     for s in &SEVERITIES {
         for own in [vec![], vec!["run.seed=5".to_string(), "strain.fix.infectious=-4".into()]] {
-            assert_eq!(odds(with(s.key, "small", own.clone()).unwrap()), [1.0, 0.25], "{}", s.key);
-            let asked = ["infection.bite_infect_prob=0.6".into(), "infection.scratch_carries=0".into()];
+            assert_eq!(odds(with(s.key, "small", own.clone()).unwrap()), [1.0, 0.0], "{}", s.key);
+            let asked = ["infection.bite_infect_prob=0.6".into(), "infection.scratch_carries=0.4".into()];
             let own = own.into_iter().chain(asked).collect();
-            assert_eq!(odds(with(s.key, "small", own).unwrap()), [0.6, 0.0], "{}", s.key);
+            assert_eq!(odds(with(s.key, "small", own).unwrap()), [0.6, 0.4], "{}", s.key);
         }
     }
 }

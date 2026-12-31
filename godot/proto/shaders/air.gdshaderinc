@@ -24,9 +24,34 @@ vec3 in_air(vec3 c, vec3 at, vec3 n) {
 	return c * ((sky + sun_color * s) * lift + lamp_light(at, n) * 1.35);
 }
 
+// Phase 5: the air has something in it. What color it is, and how much of it there can be between the eye
+// and what is seen; from how far on, over what depth (m), and how high it lies (m).
+uniform vec4 haze = vec4(0.0);
+uniform vec3 haze_from = vec3(30.0, 80.0, 40.0);
+// where the eye is, and how wet all that is paved is (0 to 1)
+uniform vec3 eye = vec3(0.0, 100.0, 0.0);
+uniform float wet = 0.0;
+// the look of Phase 5 (docs/phase-5a.md): 0 or 1
+uniform float era = 0.0;
+// from far away the land is the sheet on the wall of a county office: 0 to 1
+uniform float chart = 0.0;
+
 // (the picture is shown as it is written: nothing converts it on the way)
 vec3 out_of_screen(vec3 c) {
 	return clamp(c, 0.0, 1.0);
+}
+
+float hazed(float depth, float high) {
+	float d = max(depth - haze_from.x, 0.0) / haze_from.y;
+	return haze.a * (1.0 - exp(-d * d - d * 0.5)) * (1.0 - 0.5 * smoothstep(0.0, haze_from.z, high));
+}
+
+// What is left of a color after so much air. `depth`: m before the eye.
+vec3 through_air(vec3 c, float depth, float high) {
+	if (haze.a <= 0.0) {
+		return clamp(c, 0.0, 1.0);
+	}
+	return clamp(mix(c, haze.rgb, hazed(depth, high)), 0.0, 1.0);
 }
 
 float hash(vec2 p) {

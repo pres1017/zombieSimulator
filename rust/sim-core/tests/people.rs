@@ -129,7 +129,8 @@ fn nobody_is_mauled_for_ever() {
     let dead = ppl.iter().filter(|&&p| !h.alive.data[p]).count();
     let there = ppl.iter().filter(|&&p| h.alive.data[p] && with(p)).count();
     println!("{dead} dead, {there} still there");
-    assert!(dead >= 5 && there <= 3, "{dead} dead, {there} of 27 still there with it");
+    // (nine of the undead: the others of each house get away from it)
+    assert!(dead >= 3 && there <= 3, "{dead} dead, {there} of 27 still there with it");
 }
 
 /// Most of those who were too weak to walk in life walk when they rise; the others crawl.

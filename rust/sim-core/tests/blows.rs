@@ -35,13 +35,31 @@ fn told(c: &Clash, line: &Value) {
         assert!(landed >= number(&p[3]), "hits of {id}: {line}");
         assert_eq!(of(id, &|_, c| c == Came::Down), number(&p[4]), "put down by {id}: {line}");
         let hurt: Vec<Came> = (c.blows.iter())
-            .filter(|b| b.deed == Deed::Bite && b.at == id && b.came != Came::Nothing)
+            .filter(|b| matches!(b.deed, Deed::Bite | Deed::Feed) && b.at == id && b.came != Came::Nothing)
             .map(|b| b.came)
             .collect();
         // (somebody can be wounded more than once: the line says the worst of it, and nobody is hurt once
         // they are dead)
         let dead = hurt.iter().position(|&c| c == Came::Killed);
         assert!(dead.is_none_or(|k| k + 1 == hurt.len()), "hurt after they died, {id}: {hurt:?}");
+        // (only a brute kills somebody on their feet; and what puts them out is a bite, their first or one more)
+        let felled = hurt.iter().position(|&c| c == Came::Felled);
+        assert!(
+            felled.is_none_or(|k| hurt[k + 1..].iter().all(|c| matches!(c, Came::Torn | Came::Killed))),
+            "{hurt:?}"
+        );
+        let first = !hurt.iter().take(felled.unwrap_or(0)).any(|c| matches!(c, Came::Bitten | Came::Torn));
+        let hurt: Vec<Came> = (hurt.into_iter())
+            .map(|c| {
+                if c != Came::Felled {
+                    c
+                } else if first && p[5] != "torn" {
+                    Came::Bitten
+                } else {
+                    Came::Torn
+                }
+            })
+            .collect();
         let worst = [Came::Killed, Came::Bitten, Came::Scratched, Came::Torn].into_iter().find(|c| hurt.contains(c));
         let how = match p[5].as_str() {
             Some("killed") => Some(Came::Killed),

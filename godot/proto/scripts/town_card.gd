@@ -171,7 +171,7 @@ func _fresh() -> void:
 
 
 func ask() -> void:
-	if kind > 1 or _details:
+	if kind > 1 or _details or Look.era:
 		super()
 	if kind <= 1 and kind >= 0:
 		_story_from = Time.get_ticks_msec()
@@ -186,6 +186,8 @@ func ask() -> void:
 func renew() -> void:
 	if kind > 1 or _details:
 		ask()
+	elif Look.era:
+		super.ask() # (how they are now)
 
 
 func keep_up(tick: int, going: int, on_floor := -1) -> void:

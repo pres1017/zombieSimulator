@@ -21,11 +21,14 @@ void fragment() {
 		discard;
 	}
 	vec3 c = m.rgb * COLOR.rgb;
+	if (era > 0.5 && c.r > c.g * 1.8) { // (blood dries dark)
+		c = mix(vec3(c.r * 0.45), c, 0.88) * 0.88;
+	}
 	vec3 up = vec3(0.0, 1.0, 0.0);
 	vec3 l = in_air(c, vec3(at.x, 0.1, at.z), up);
 	// what is still wet has the sky in it, and by night the nearest lamp
-	float wet = what.y * step(1.05, m.r * 1.12) * 0.5;
-	l += wet * (ambient * 0.35 + sun_color * 0.25 + lamp_light(vec3(at.x, 0.1, at.z), up) * 0.5);
-	ALBEDO = out_of_screen(l);
+	float damp = what.y * step(1.05, m.r * 1.12) * 0.5;
+	l += damp * (ambient * 0.35 + sun_color * 0.25 + lamp_light(vec3(at.x, 0.1, at.z), up) * 0.5);
+	ALBEDO = through_air(l, -VERTEX.z, 0.0);
 	ALPHA = there;
 }

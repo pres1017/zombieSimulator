@@ -585,7 +585,7 @@ fn doors(r: &mut Run, w: &mut Option<World>, g: &mut Generator, t: &mut Tally) -
                 let how = if r.snap.sim.Z.kind.data[zz] == BRUTE {
                     Wound::Crushed
                 } else {
-                    encounter::teeth_or_nails(g, r.cfg.f_opt("encounter.bite_share", 0.6)?)
+                    Wound::Bitten // (they fed on them)
                 };
                 outcome::kill_by(r, g, w, pu, zz as i64, how)?;
                 "died"

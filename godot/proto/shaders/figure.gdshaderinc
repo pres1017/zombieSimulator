@@ -21,6 +21,7 @@ vec3 dye(float k) {
 	return texelFetch(palette, ivec2(int(k + 0.5), 0), 0).rgb;
 }
 
+varying float ahead; // m before the eye
 void vertex() {
 	who = INSTANCE_CUSTOM;
 	// (two numbers in one: whether undead, and how much there is not of them)
@@ -88,6 +89,7 @@ void vertex() {
 	}
 	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
 	VERTEX.z += 0.7; // (nearer, which without perspective is the same place: no arm sticks in a wall)
+	ahead = -VERTEX.z;
 	POSITION = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 	if (whole > 0.5 && who.x >= 0.0) {
 		vec4 at = PROJECTION_MATRIX * VIEW_MATRIX * vec4(foot, 1.0);
@@ -133,6 +135,6 @@ void fragment() {
 			l = mix(l, l * (0.92 + 0.5 * blood) + vec3(0.22, 0.28, 0.38) * smoothstep(0.55, 0.92, s.r), unlit);
 			c = mix(c, vec3(dot(c, vec3(0.333))), unlit * 0.42 * (1.0 - blood));
 		}
-		ALBEDO = out_of_screen(c * l);
+		ALBEDO = through_air(c * l, ahead, 1.0);
 	}
 }

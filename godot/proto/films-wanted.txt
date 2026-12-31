@@ -44,3 +44,11 @@ A push that changes this file has GitHub make the films (.github/workflows/films
 42. The last repairs of Phase 4, engine 15: a crowd breaks up into survivor groups, seen from above; one who leaves another with five of them; and a man who stands frozen in the street; only 83 84 85
 43. The last assignment of Phase 4: the camera by itself goes to a bitten girl before she dies, stays with the children of a bitten father, leaves a store where nothing happens, and keeps to a bitten woman whom a stranger takes in; only 86 87 88 89
 44. The same, with who somebody is told before what befalls them; only 87
+45. Phase 5A, with sound: one street from an ordinary evening to weeks later, beside the look of Phase 4; a family that leaves its house before dawn; the undead in a crowd; an ordinary morning, lying; the four views; only 90 91 93 94 95
+46. After Astra's first review of Phase 5A: the sky no longer stands before the street, and somebody on her own; only 90 91 93 94 95 96
+47. The same six; the one on her own goes on until it is told why she drives off; only 90 91 93 94 95 96
+48. The same six; the one on her own ends in the second house (what comes after is told a step late: docs/phase-5a.md, Open); only 90 91 93 94 95 96
+49. After Astra's second review of Phase 5A: the one on her own through her drive, with the lines that come a step late; only 96
+50. After Preston's second look at Phase 5A: fights in the new look, and somebody's last moments and the brute that gets up; only 92 97 98 99
+51. After Preston's third look at Phase 5A: fights that close in, take hold and drag down, on engine 18; only 92 97 98 99
+52. For the final review of Phase 5A: a family that flees by car to a besieged school, the undead in a crowd, and a woman who is bitten, drives to a farm and to the hospital, in her car all the way; only 91 93 96

@@ -23,4 +23,6 @@ void fragment() {
 	}
 	vec3 c = kind < 0.5 ? vec3(0.66, 0.60, 0.54) : (kind < 1.5 ? vec3(0.58, 0.55, 0.52) : (kind < 2.5 ? vec3(0.62, 0.57, 0.46) : vec3(0.46, 0.45, 0.46)));
 	ALBEDO = out_of_screen(in_air(c, vec3(at.x, 0.0, at.z), vec3(0.0, 1.0, 0.0)));
+	vec3 ink = kind < 0.5 ? vec3(0.74, 0.76, 0.62) : (kind < 1.5 ? vec3(0.50, 0.57, 0.46) : (kind < 2.5 ? vec3(0.27, 0.35, 0.29) : vec3(0.40, 0.42, 0.40)));
+	ALBEDO = mix(ALBEDO, ink, chart);
 }

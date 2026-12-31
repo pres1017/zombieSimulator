@@ -347,6 +347,7 @@ pub fn sentence(f: &Facts, e: &Event, all: bool) -> Option<String> {
                 _ => format!("{a} pulls {off} off {b}."),
             }
         }
+        "went_down" => format!("{a} is knocked out{}, and lives.", s.at()),
         "waited_for" => format!("{a} waits for {b}, who can't keep up."),
         "help" => format!("{a} gathers {} and leads them out of {}.", s.names(&s.all("people")), bld()),
         "led_out" => format!("{a} leads {b} out."),

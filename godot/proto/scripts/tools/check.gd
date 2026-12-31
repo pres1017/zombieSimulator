@@ -6,7 +6,7 @@ extends "res://scripts/tools/check.gd"
 ## --check=stories, --check=watch, --check=keep, --check=hand (turning and lights), --check=stride: only what is told of people, the camera that finds its
 ## own way, or what one keeps an eye on.
 func run() -> void:
-	if Main.arg("check") not in ["stories", "watch", "keep", "ends", "hand", "stride"]:
+	if Main.arg("check") not in ["stories", "watch", "keep", "ends", "hand", "stride", "era", "older"]:
 		await super()
 		return
 	await frames(3)
@@ -27,6 +27,18 @@ func run() -> void:
 		"stride": # (as late as in the whole of it, when many are about)
 			await play_to(200)
 			await _mid_stride()
+		"era": # (what only the look of Phase 5 has)
+			get_window().size = Vector2i(1080, 2400)
+			get_window().content_scale_factor = 2.625
+			await frames(3)
+			await _skies()
+			await _in_sight()
+			await _learned()
+			await _other_look()
+			await _both()
+			await _older()
+		"older":
+			await _older()
 		"hand":
 			get_window().size = Vector2i(1280, 720)
 			await frames(3)
@@ -86,6 +98,13 @@ func _by_touch() -> void:
 	await _looks()
 	await _mid_stride()
 	await _keeping()
+	# (last: they open the run anew)
+	await _skies()
+	await _in_sight()
+	await _learned()
+	await _other_look()
+	await _both()
+	await _older()
 
 
 ## Whoever is out on foot can be touched, and followed: they stay where the eye is.
@@ -156,6 +175,7 @@ func _watched() -> void:
 	var hud := main.hud as TownHud
 	var rig := main.rig as TownRig
 	var d := m.director
+	hud.card.close_card()
 	var mid := get_viewport().get_visible_rect().size / 2
 	var early := [0]
 	var spy := func(number: int, json: String) -> void:
@@ -666,6 +686,8 @@ func _turned() -> void:
 	rig.face(0.0)
 	rig.go(town.at, 8.0, true)
 	await frames(3)
+	# (what lies over the edge of the picture moves the middle of it)
+	var stood := rig.position
 	var key := func(code: Key, down: bool) -> void:
 		var e := InputEventKey.new()
 		e.physical_keycode = code
@@ -681,7 +703,7 @@ func _turned() -> void:
 		await frames(3)
 		by[code] = rig.turned - was
 	hold("Q and E turn the view, each its own way", by[KEY_Q] > 0.15 and by[KEY_E] < -0.15, by)
-	hold("about the middle of the screen", rig.position.distance_to(town.at) < 0.1, rig.position.distance_to(town.at))
+	hold("about the middle of the screen", rig.position.distance_to(stood) < 0.1, rig.position.distance_to(stood))
 	var before := rig.turned
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_RIGHT
@@ -697,23 +719,24 @@ func _turned() -> void:
 	up.pressed = false
 	Input.parse_input_event(up)
 	await frames(3)
-	hold("so does the right button of the mouse", absf(rig.turned - before) > 0.3 and rig.position.distance_to(town.at) < 0.1, rig.turned - before)
+	hold("so does the right button of the mouse", absf(rig.turned - before) > 0.3 and rig.position.distance_to(stood) < 0.1, rig.turned - before)
 	# a finger that moves at once drags, one that rests first turns, and neither opens anything
 	before = rig.turned
 	_finger(0, mid, true)
 	_slide(0, mid, mid + Vector2(80, 0))
 	_finger(0, mid + Vector2(80, 0), false)
 	await frames(3)
-	hold("a finger that moves at once drags the ground", rig.turned == before and rig.position.distance_to(town.at) > 5.0, rig.position.distance_to(town.at))
+	hold("a finger that moves at once drags the ground", rig.turned == before and rig.position.distance_to(stood) > 5.0, rig.position.distance_to(stood))
 	rig.go(town.at, 8.0, true)
 	await frames(3)
+	stood = rig.position
 	_finger(0, mid, true)
 	await until(func() -> bool: return rig.turning, 3.0)
 	_slide(0, mid, mid + Vector2(80, 0))
 	await frames(2)
 	_finger(0, mid + Vector2(80, 0), false)
 	await frames(3)
-	hold("one that rests first turns the view", absf(rig.turned - before) > 0.3 and rig.position.distance_to(town.at) < 0.1, [rig.turned - before, rig.position.distance_to(town.at)])
+	hold("one that rests first turns the view", absf(rig.turned - before) > 0.3 and rig.position.distance_to(stood) < 0.1, [rig.turned - before, rig.position.distance_to(stood)])
 	hold("and touches nothing there", not main.hud.card.visible and not rig.turning)
 	# two fingers, one going around the other
 	before = rig.turned
@@ -1208,8 +1231,13 @@ func _stories() -> void:
 		main.show_one(0, gone)
 		await until(func() -> bool: return card.kind == 0 and int(card.story.get("id", -1)) == gone, 30.0)
 		await frames(5)
+		var under: Control = card._strip
+		if Look.era: # (in the file, that is at the top of it)
+			card.pull(2)
+			await frames(5)
+			under = card._went
 		hold("after a death the sheet has room for whom to go on with", card._went.get_child_count() > 0
-				and card._strip.get_global_rect().end.y <= card.get_global_rect().end.y, [card._strip.get_global_rect(), card.get_global_rect()])
+				and under.is_visible_in_tree() and under.get_global_rect().end.y <= card.get_global_rect().end.y, [under.get_global_rect(), card.get_global_rect()])
 	hold("one of the dead has a story", gone >= 0, gone)
 	if gone >= 0:
 		hud.show_panel(hud.find)
@@ -1234,15 +1262,20 @@ func _page_says(page: LinesPage) -> String:
 ## nobody knows how they got it; a scratch that gave it is told as one.
 func _carriers(hud: TownHud, card: TownCard) -> void:
 	var found := {}
-	for z in 12000:
-		var c: Dictionary = await ask({"do": "undead", "id": z})
-		if c.has("error"):
-			break
-		if c.people.is_empty():
-			continue
-		var t: Dictionary = await ask({"do": "trace", "id": c.people[0].id, "tick": main.seen_tick()})
-		if t.back.size() > 1 and "and killed" in t.back[0].text:
-			found = t
+	for later in 8: # (a while on, if nobody has got up from it yet)
+		if later > 0:
+			await play_to(main.seen_tick() + 12)
+		for z in 12000:
+			var c: Dictionary = await ask({"do": "undead", "id": z})
+			if c.has("error"):
+				break
+			if c.people.is_empty():
+				continue
+			var t: Dictionary = await ask({"do": "trace", "id": c.people[0].id, "tick": main.seen_tick()})
+			if t.back.size() > 1 and "and killed" in t.back[0].text:
+				found = t
+				break
+		if not found.is_empty():
 			break
 	hold("somebody carries it from the bite that killed them", not found.is_empty(), found.get("title"))
 	if not found.is_empty():
@@ -1424,6 +1457,8 @@ func _looks() -> void:
 	m.treat(Town.CHOSEN)
 	await frames(3)
 	var rig := main.rig as TownRig
+	# (what Phase 3F left to compare belongs to its own look)
+	m.era(false)
 	rig.hold(false)
 	rig.go(rig.position, 1000.0, true)
 	var near := rig.ppm()
@@ -1431,8 +1466,213 @@ func _looks() -> void:
 	await until(func() -> bool: return absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, 5.0)
 	hold("the closest can be held back", absf(rig.ppm() / near - TownRig.HELD_BACK) < 0.01, rig.ppm() / near)
 	await _smaller()
+	m.era(true)
+	rig.go(rig.position, 1000.0, true)
+	await frames(3)
 	hold("and the run has not moved", main.sim.tick() == tick, main.sim.tick())
 	main.hud.back()
+
+
+## The sky is behind the town at every closeness, upright and lying: its wall is farther than all that is looked at,
+## and its lid is over the eye, or there is none.
+func _skies() -> void:
+	var t := main.world as Town
+	var rig := main.rig as TownRig
+	var bad: Array = []
+	var shown := 0
+	var was := rig.ppm()
+	for tilt: float in [TownRig.TILTS.x, 0.0, TownRig.TILTS.y]:
+		rig.tilted = tilt
+		for z: float in [3.0, 4.4, 4.6, 4.8, 5.0, 5.5, 6.0, 7.0, 8.0, 9.0, 11.0, 13.0, 16.0, 24.0, 40.0]:
+			rig.go(rig.position, z, true)
+			await frames(2)
+			if not t._sky.visible:
+				continue
+			shown += 1
+			var wall: float = Town.SKY * t._sky.scale.x
+			if wall < rig.eye_away() + TownRig.FARTHEST or Town.SKY_HIGH * t._sky.scale.y < t._cam.position.y:
+				bad.append([z, tilt, wall, rig.eye_away(), t._cam.position.y])
+	hold("the sky is behind the town", bad.is_empty() and shown > 10, [shown, bad])
+	rig.tilted = 0.0
+	rig.go(rig.position, was, true)
+	await frames(2)
+
+
+## Crickets fall silent and music begins only for what is to be seen: not for what is beside the picture or behind a
+## panel, though that can be heard. Upright and lying, with each panel that can be open.
+func _in_sight() -> void:
+	var m := main as TownMain
+	var rig := main.rig as TownRig
+	var hud := main.hud as EraHud
+	var before := [get_window().size, get_window().content_scale_factor]
+	get_window().content_scale_factor = 2.625
+	for size: Vector2i in [Vector2i(1080, 2400), Vector2i(2400, 1080)]:
+		get_window().size = size
+		var how := "upright" if size.y > size.x else "lying"
+		await frames(3)
+		hud.back()
+		hud.card.close_card()
+		rig.go(main.world.towns[0].at, 21.0, true)
+		await frames(3)
+		var half: Vector2 = hud.size / 2
+		var at := func(on: Vector2) -> bool: return m.ears.in_sight(rig.position + rig.ground(on - half))
+		var clear := half - rig.lean
+		hold("in sight is what the picture shows, " + how, at.call(clear) and not at.call(Vector2(-40.0, clear.y)) and not at.call(Vector2(half.x * 2 + 40.0, clear.y)) and not at.call(Vector2(clear.x, -60.0)), [at.call(clear), half, rig.lean])
+		for what: String in ["keys", "log", "find", "file", "unfolding"]:
+			match what:
+				"log":
+					hud.view("log")
+				"find":
+					hud.show_panel(hud.find)
+				"file":
+					main.show_one(0, 0)
+					hud.view("people")
+					await _filled()
+				"unfolding":
+					hud.show_unfolding()
+			await frames(5)
+			var p: Control = {"keys": hud._keys_back, "log": hud.news, "find": hud.find, "file": hud.card, "unfolding": hud.unfolding}[what]
+			var r := p.get_global_rect().intersection(Rect2(Vector2.ZERO, hud.size))
+			var over := 0
+			for x: float in [0.2, 0.5, 0.8]:
+				for y: float in [0.2, 0.5, 0.8]:
+					over += int(at.call(r.position + r.size * Vector2(x, y)))
+			hold("nothing is in sight behind the %s, %s" % [what, how], p.is_visible_in_tree() and r.get_area() > 1000.0 and over == 0, [p.is_visible_in_tree(), r, over])
+			hud.back()
+			hud.card.close_card()
+	get_window().size = before[0]
+	get_window().content_scale_factor = before[1]
+	await frames(3)
+
+
+## What somebody has been told since is no secret of whoever watches; what they do not know is.
+func _learned() -> void:
+	main.show_one(0, 0)
+	var c := main.hud.card as EraCard
+	await until(func() -> bool: return not c.story.is_empty(), 20.0)
+	var was := c.story
+	c.story = was.duplicate(true)
+	var beat := func(kind: String, head: String, know: String) -> Dictionary: return {"kind": kind, "head": head, "know": know, "tick": 5}
+	c.story.beats = [beat.call("loss", "Ada dies", "Bo does not know"), beat.call("news", "Cy tells Bo: Di is dead", "Bo hears of it 3 hours later")]
+	c._fill()
+	hold("what they were told late is not among what only you know", "Bo does not know" in c._only.text and not "Di is dead" in c._only.text, c._only.text)
+	c.story = was
+	c._fill()
+
+
+## The sheet of whoever it is open for is as high as it will be: the camera makes room for it.
+func _filled() -> void:
+	await until(func() -> bool: return main.hud == null or not main.hud.card.visible or not (main.hud.card as TownCard).story.is_empty(), 20.0)
+	await frames(30)
+
+
+## Settings, the other look: the run is opened anew, and one is where one was, with whom one was.
+func _other_look() -> void:
+	var m := main as TownMain
+	var tick := main.sim.tick()
+	for with: bool in [false, true]:
+		var rig := main.rig as TownRig
+		main.hud.back()
+		main.hud.card.close_card()
+		if with:
+			main.show_one(0, 0)
+			await _filled()
+		rig.face(PI / 2)
+		rig.tilted = -0.1
+		rig.go(m._where(0, 0) if with else Vector2(main.world.towns[0].at), 21.0, true)
+		await frames(3)
+		# (whoever is followed may be some steps on: a run is opened at a tick and not between two; and the camera
+		# comes after them gently)
+		var from := func() -> Vector2: return m._stands().at - (m._where(0, 0) if with else Vector2.ZERO)
+		var was := m._stands()
+		was.at = from.call()
+		for on: bool in [false, true]:
+			m.to_menu()
+			m.other_era(on)
+			var back := await until(func() -> bool: return main.world != null and not main.menu.visible, 60.0)
+			await _filled()
+			var now := m._stands() if back else {}
+			if back:
+				now.at = from.call()
+			var same: bool = back and now.at.distance_to(was.at) < (2.5 if with else 1.0) and absf(now.ppm - was.ppm) < 0.1 and absf(angle_difference(now.turned, was.turned)) < 0.01 and is_equal_approx(now.tilted, was.tilted) and now.follows == was.follows and now.card == was.card
+			hold("the look of Phase %d from the settings: one is where one was%s" % [5 if on else 4, ", with whom one was" if with else ""],
+				same and Town.horror == on and main.sim.tick() == tick, [was, now, main.sim.tick(), tick])
+	main.hud.card.close_card()
+	(main.rig as TownRig).face(0.0)
+	(main.rig as TownRig).tilted = 0.0
+
+
+## The same crowd measured in both looks: the same ticks, and the run and the look are what they were.
+func _both() -> void:
+	load("res://scripts/tools/bench.gd").seconds = 0.4
+	var was := await _digest()
+	var look := Look.era
+	var tick := main.sim.tick()
+	var saves := DirAccess.get_files_at(main.run_dir + "/ck").size()
+	main.hud.bench_wanted.emit(true)
+	await frames(3)
+	_press("Measure")
+	await until(func() -> bool: return not main.measuring, 180.0)
+	hold("measured in both looks, the run is where it was", was == await _digest() and main.sim.tick() == tick and Look.era == look, [tick, main.sim.tick(), look, Look.era])
+	var out: Variant = JSON.parse_string(FileAccess.get_file_as_string("user://both.json"))
+	hold("one after the other, there and back", out is Dictionary and out.looks.map(func(d: Dictionary) -> int: return int(d.phase)) == [5, 4, 4, 5], out)
+	hold("of a crowd", out is Dictionary and out.crowd > 0, out.crowd if out is Dictionary else 0)
+	hold("and it was saved once, if at all", DirAccess.get_files_at(main.run_dir + "/ck").size() <= saves + 1, [saves, DirAccess.get_files_at(main.run_dir + "/ck").size()])
+
+
+## An older save is open, and not played on from: the other look and both measurements stay with it, stopped halfway
+## or not, and never show the newest save. If the run can't be saved first, all stays as it is.
+func _older() -> void:
+	load("res://scripts/tools/bench.gd").seconds = 0.2
+	var m := main as TownMain
+	var dir := main.run_dir
+	var look := Look.era
+	hold("the older one is saved", await main.saved() == "")
+	var a := main.stands_on()
+	var was := await _digest()
+	await play_to(main.sim.tick() + 20)
+	hold("and the newer one", await main.saved() == "" and main.stands_on() > a, [a, main.stands_on()])
+	main.open(dir, a)
+	await until(func() -> bool: return main.world != null, 60.0)
+	hold("the older one is opened", was == await _digest() and main.stands_on() == a, [a, main.stands_on()])
+	for on: bool in [not look, look]:
+		m.to_menu()
+		await m.other_era(on)
+		await until(func() -> bool: return main.world != null and not main.menu.visible, 60.0)
+		hold("in the other look it is still the older one", was == await _digest() and Look.era == on, main.sim.tick())
+	var tick := main.sim.tick()
+	for both: bool in [false, true]:
+		for stop: bool in [true, false]:
+			var file := "user://both.json" if both else "user://bench.json"
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
+			main.hud.bench_wanted.emit(both)
+			await frames(3)
+			_press("Measure")
+			if stop:
+				await until(func() -> bool: return main.world != null and main.sim.tick() > tick, 60.0)
+				_press("Stop measuring")
+			await until(func() -> bool: return not main.measuring, 180.0)
+			hold("%s%s, it is still the older one" % ["both looks" if both else "drawing", " stopped" if stop else " measured"],
+				was == await _digest() and Look.era == look, [tick, main.sim.tick()])
+			var out: Variant = JSON.parse_string(FileAccess.get_file_as_string(file)) if FileAccess.file_exists(file) else null
+			hold("and that is what was measured", stop or out is Dictionary and (not both or int(out.tick) == tick), out.get("tick") if out is Dictionary else null)
+	# nowhere to write to
+	await play_to(main.sim.tick() + 2)
+	was = await _digest()
+	var ck := dir.path_join("ck")
+	DirAccess.rename_absolute(ck, ck + "-away")
+	FileAccess.open(ck, FileAccess.WRITE).store_string("in the way")
+	m.to_menu()
+	await m.other_era(not look)
+	hold("if it can't be saved, the look and the run stay", Look.era == look and main.world != null and not main.menu.visible and was == await _digest() and main.hud.said().begins_with("The look is as it was"), main.hud.said())
+	main.hud.bench_wanted.emit(true)
+	await frames(3)
+	_press("Measure")
+	await until(func() -> bool: return not main.measuring, 60.0)
+	hold("and nothing is measured", was == await _digest() and main.hud.said().begins_with("Not measured"), main.hud.said())
+	DirAccess.remove_absolute(ck)
+	DirAccess.rename_absolute(ck + "-away", ck)
+	hold("later it can be saved again", await main.saved() == "")
 
 
 ## The pixels an eighth smaller, close by and nowhere else, and as they were when that is off again.
