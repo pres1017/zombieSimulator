@@ -2105,6 +2105,12 @@ impl Live {
         Some((now.tick as f32 - last as f32) * 5.0)
     }
 
+    /// How a place fares by its homes (`Scars::life`).
+    pub fn life(&self, at: P) -> Option<f32> {
+        let now = self.now.as_ref()?;
+        self.scars.as_ref()?.life(now, at, self.known(now))
+    }
+
     /// Where somebody has just fired, and how long ago, s.
     fn shots(&self) -> Vec<(P, f32)> {
         let all = self.fights.moments(self.beat, 1.6).filter(|(m, _)| matches!(m.cue, Cue::Flash(_)));

@@ -31,7 +31,9 @@ func run() -> void:
 		return
 	var at := int(Main.arg("at", "0"))
 	if at > 0:
-		await play_to(at)
+		# (the run stops by itself when the outbreak is over: on from there)
+		while not await play_to(at, 10.0):
+			main.hud.visible = false
 	RenderingServer.render_loop_enabled = true
 	get_window().content_scale_factor = float(Main.arg("scale", "2.625"))
 	main.hud.visible = Main.arg("hud", "1") == "1"
@@ -48,6 +50,8 @@ func run() -> void:
 	if Main.arg("wet") != "":
 		(main.world as Town).wet = float(Main.arg("wet"))
 		(main.world as Town).wet_held = true
+	if Main.arg("sky") != "": # (cloud/rain/fog)
+		(main.world as Town).sky_held = Array(Main.arg("sky").split_floats("/"))
 	(main.hud as TownHud).show_looks(Main.arg("looks") == "1")
 	await frames(3)
 	(main.rig as TownRig).face(float(Main.arg("turn", "0")) * PI / 2)
@@ -103,7 +107,7 @@ func run() -> void:
 			await frames(2)
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png(_dir.path_join("%s.png" % l.replace(":", "_").replace("/", "_")))
-		print("SCENE ", l, " at ", place, " ", (main.world as Town).counts, " marks ", (main.world as Town).marked, " made ", main.sim.stage_made(), " calls ",
+		print("SCENE ", l, " at ", place, " life ", snappedf((main.world as Town).life, 0.01), " ", (main.world as Town).counts, " marks ", (main.world as Town).marked, " made ", main.sim.stage_made(), " calls ",
 				Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), " tris ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		if Main.arg("cost") != "":
 			await cost(l)

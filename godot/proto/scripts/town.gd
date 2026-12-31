@@ -808,6 +808,40 @@ const PIXELS: Array = [["Fine", [1.45, 1.1, 1.0]], ["Medium", [1.9, 1.5, 1.15]],
 var wet := 0.0
 ## (a tool has said how wet it is)
 var wet_held := false
+## How the place one looks at fares, by its homes: 1 lived in, 0 all of them empty (sim-host `Scars::life`). Its light
+## follows: warm where people live, gray and cold where nobody does.
+var life := 1.0
+## How overcast it is, how hard it rains and how thick the morning's fog is, 0 to 1. Seen only: the run knows its
+## storms, and that is when it rains; cloud and fog are made up, the same for the same run and day.
+var cloud := 0.0
+var rain := 0.0
+var fog := 0.0
+## (before the first look about; and what a tool wants the sky to be)
+var life_new := true
+var sky_held: Array = []
+
+
+static func _chance(seed_: int, n: int, what: int) -> float:
+	return float(hash([seed_, n, what]) % 10007) / 10007.0
+
+
+## The sky at a minute of a run, [cloud, rain, fog]; `fell`: minutes since a storm came, or less than 0.
+static func sky(minute: float, fell: float, seed_: int) -> Array[float]:
+	# (it changes twice a day; more days are clear than not)
+	var at := minute / 720.0
+	var n := floori(at)
+	var over := lerpf(_chance(seed_, n, 1), _chance(seed_, n + 1, 1), smoothstep(0.0, 1.0, at - n))
+	# (what is lost began on a fair day)
+	over = smoothstep(0.45, 0.95, over) * 0.85 * smoothstep(1.0, 3.5, at)
+	var pours := 0.0
+	if fell >= 0.0:
+		over = maxf(over, smoothstep(0.0, 8.0, fell) * (1.0 - smoothstep(180.0, 420.0, fell)))
+		pours = smoothstep(2.0, 12.0, fell) * (1.0 - smoothstep(45.0, 110.0, fell))
+	var h := fmod(minute, 1440.0) / 60.0
+	var mist := smoothstep(0.55, 0.9, _chance(seed_, floori(minute / 1440.0), 2)) * smoothstep(3.5, 5.5, h) * (1.0 - smoothstep(7.5, 10.0, h))
+	return [over, pours, mist]
+
+
 
 
 ## How wet it is at a minute of a run: after rain that fell in the run (`rain`: minutes ago, or less than 0), drying over
@@ -834,7 +868,8 @@ static func _keyed(keys: Array, h: float) -> Array:
 func _airs(deep: float, on: bool) -> void:
 	var much := rig.depth() if on else 0.0
 	_all("haze", Color(_haze.r, _haze.g, _haze.b, much))
-	_all("haze_from", Vector3(deep + lerpf(16.0, 5.0, _night), lerpf(170.0, 74.0, _night), 46.0))
+	var clear := (1.0 - 0.55 * maxf(rain, fog)) * lerpf(0.82, 1.0, life) if horror else 1.0
+	_all("haze_from", Vector3(deep + lerpf(16.0, 5.0, _night), lerpf(170.0, 74.0, _night) * clear, 46.0))
 	_all("eye", _cam.position)
 	_all("wet", wet * much if horror else 0.0)
 	_all("too_near", deep * 0.42 if on else 0.0)
@@ -888,13 +923,17 @@ func set_hour(h: float) -> void:
 	_haze = Color(0.10, 0.12, 0.13)
 	if horror:
 		var w: Array = _keyed(AIR, h)
-		_all("sun_color", w[1])
-		_all("ambient", w[2])
+		var by_day := 1.0 - _night
+		var sun: Vector3 = w[1] * Vector3(0.72, 0.82, 0.98).lerp(Vector3(1.46, 1.36, 1.15), life)
+		var all_round: Vector3 = w[2] * Vector3.ONE.lerp(Vector3(0.93, 0.97, 1.03).lerp(Vector3(1.20, 1.17, 1.07), life), by_day)
+		_all("sun_color", sun * (1.0 - 0.62 * cloud))
+		_all("ambient", all_round.lerp(Vector3.ONE * all_round.length() / sqrt(3.0), 0.5 * cloud * by_day) * (1.0 + 0.10 * cloud * by_day - 0.14 * rain))
 		var v: Vector3 = w[3]
+		v = v.lerp(Vector3.ONE * v.length() / sqrt(3.0) * 0.94, 0.7 * maxf(cloud, (1.0 - life) * 0.7) * by_day)
 		_haze = Color(v.x, v.y, v.z)
 	_all("era", 1.0 if horror else 0.0)
 	_all("fall", _fall)
-	var deep := 0.44 * _sun_up
+	var deep := 0.44 * _sun_up * (1.0 - 0.72 * cloud if horror else 1.0)
 	if refined() and _sun_up <= 0.05:
 		# the moon: long faint shadows, so that whatever moves in the dark moves twice
 		_fall = Vector2(0.95, 0.42)
@@ -902,3 +941,13 @@ func set_hour(h: float) -> void:
 		_all("fall", _fall)
 	_all("shade", Color(0.03, 0.04, 0.09, deep))
 	(_screen.material as ShaderMaterial).set_shader_parameter("night", _night)
+	(_screen.material as ShaderMaterial).set_shader_parameter("color", lerpf(lerpf(0.62, 1.10, life), 1.0, _night) if horror else 1.0)
+	_rains()
+
+
+## Rain is on the glass, not in the town: as long as it is to be made out from up here, and less with a roof off.
+func _rains() -> void:
+	var m := _screen.material as ShaderMaterial
+	var near := smoothstep(1.2, 5.0, rig.zoom.x) if rig != null else 0.0
+	m.set_shader_parameter("rain", rain * near * (0.35 if opened >= 0 else 1.0) if horror else 0.0)
+	m.set_shader_parameter("falls", fmod(time, 64.0))

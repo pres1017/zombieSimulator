@@ -477,6 +477,12 @@ impl SimHost {
         self.stage.as_ref().and_then(|s| s.live.rain()).map_or(-1.0, f64::from)
     }
 
+    /// How the place fares by its homes, 1 to 0, or -1 where nobody ever lived (`Live::life`).
+    #[func]
+    fn stage_life(&self, at: Vector2) -> f64 {
+        self.stage.as_ref().and_then(|s| s.live.life((at.x, -at.y))).map_or(-1.0, f64::from)
+    }
+
     /// The look of Phase 5, or the one before it (`Live::era`).
     #[func]
     fn stage_era(&mut self, on: bool) {

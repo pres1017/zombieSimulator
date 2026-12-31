@@ -7,7 +7,7 @@ extends Node
 ##
 ## Insects fall silent where the undead walk, and where nobody is left there is only the wind.
 
-const BEDS: Array[String] = ["wind", "crickets", "birds", "hum", "tubes", "nothing", "drips", "engine"]
+const BEDS: Array[String] = ["wind", "crickets", "birds", "hum", "tubes", "nothing", "drips", "engine", "rain"]
 ## From this close on what one does is heard, pixels to the meter; from farther off only the place is.
 const NEAR := 5.0
 ## A tick has to last so long, s, for one to hear what happens in it: at the quicker paces it would be a din.
@@ -243,6 +243,7 @@ func _listen(t: Town) -> void:
 	_want.tubes = 0.07 if t.opened >= 0 and lit else 0.0
 	_want.nothing = 0.22 * close if left else 0.10 * _hush * night
 	_want.drips = 0.20 * smoothstep(0.55, 1.0, t.wet) * close * within
+	_want.rain = 0.42 * t.rain * lerpf(0.4, 1.0, close) * (0.5 if t.opened >= 0 else 1.0)
 	_want.engine = 0.34 * car if near and slow else 0.0
 	_play_on(near and mine, left, beside, night)
 

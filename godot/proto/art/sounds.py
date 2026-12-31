@@ -336,3 +336,17 @@ for k in range(2):
     save(f"cry{k}", cry(k), .8)
     save(f"blow{k}", blow(k == 0), .8)
     save(f"shot{k}", shot(k == 1), .95)
+# (Phase 5B; its own numbers, so that the files before it stay as they are)
+R = np.random.default_rng(2005)
+
+
+def rain(s=11):
+    """Rain on roofs, leaves and the road: a wide hiss, and drops of all sizes in it."""
+    x = band(noise(s), 500, 9000) * .5 * slow(s, 2.5, .8, 1) + band(noise(s), 120, 600) * .5
+    hits = np.zeros(int(s * SR))
+    k = R.integers(0, len(hits), 5200)
+    hits[k] += R.random(len(k)) ** 5 * 26
+    return round_(x + band(hits, 700, 5200))
+
+
+save("rain", rain(), .6)

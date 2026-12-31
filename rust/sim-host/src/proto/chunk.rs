@@ -121,6 +121,7 @@ pub fn make(map: &Map, land: &Land, floors: &[i8], k: Key) -> Chunk {
     m.lanes();
     m.buildings();
     m.towers();
+    m.roadside();
     m.plants();
     m.c
 }
@@ -139,6 +140,7 @@ const CONCRETE: [f32; 3] = [0.66, 0.64, 0.60];
 const YELLOW: [f32; 3] = [0.78, 0.62, 0.26];
 const WHITE: [f32; 3] = [0.80, 0.79, 0.74];
 
+mod farmyard;
 mod yards;
 
 impl Maker<'_> {
@@ -653,6 +655,9 @@ impl Maker<'_> {
                 self.yard(k, &f, a, b, town);
                 if self.land.refined {
                     self.lived_in(k, &f, a, b, town, gap);
+                    if h.kind == 2 && !town {
+                        self.farmyard(k, &f, a, b);
+                    }
                 }
             }
             _ if trades(h.kind) => {
@@ -663,6 +668,9 @@ impl Maker<'_> {
                 }
                 if h.kind == 10 {
                     self.playground(k, &f, a, b);
+                }
+                if self.near() && self.land.refined {
+                    self.shopyard(k, &f, h.kind, a, b);
                 }
                 for &(which, at, turn) in &g.standing {
                     self.standing(&f, which, at.0, at.1, turn);
@@ -839,6 +847,19 @@ impl Maker<'_> {
     fn grow(&mut self, x: f32, y: f32, id: u32) {
         let c = self.land.at(x, y);
         let roll = dice(id, 3);
+        // (hay lies where a meadow was cut, until somebody comes for it)
+        if self.near()
+            && self.land.refined
+            && matches!(c, cover::PASTURE | cover::DRY)
+            && (0.21..0.232).contains(&roll)
+            && noise(x, y, 520.0, 33) > 0.66
+            && self.land.house_at(x, y, 3.0).is_none()
+            && !self.paved(x, y, 4.0)
+            && self.land.road(self.map, x, y, 14.0).is_none()
+        {
+            let f = self.frame(x, y, dice(id, 6) * std::f32::consts::TAU);
+            return self.bale(id, &f, (0.0, 0.0), 0.0);
+        }
         let even = (id.wrapping_mul(2_654_435_761) >> 30) == 0;
         // (what a place in the grid may hold: big things only on every other, so both grains agree)
         let (which, high, room): (u32, f32, f32) = match c {
