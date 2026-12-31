@@ -369,6 +369,8 @@ func opened() -> void:
 		main.show_one(3, b)
 		(main as TownMain)._floor = int(p[1]) if p.size() > 1 else 0
 		var near: float = float(p[3]) if p.size() > 3 else (main as TownMain)._whole(b)
+		if p.size() > 4: # (nothing covers the picture, so its middle is the middle)
+			main.rig.lean = Vector2.ZERO
 		main.rig.go(main._where(3, b), near, true)
 		await frames(3)
 		await until(func() -> bool:

@@ -52,17 +52,43 @@ pub enum What {
     Rug,
     /// The lines on the floor of a gym, and its hoops.
     Court,
+    /// A row of steel doors along a corridor.
+    Lockers,
+    /// Cups and photographs behind glass.
+    Trophies,
+    /// A map or a poster on a wall.
+    Poster,
+    Flag,
+    /// A long table with stools fixed to it.
+    Mess,
+    /// Benches in steps, to look on from.
+    Stand,
+    /// Hangs from a rail by a bed.
+    Drape,
+    Gurney,
+    Wheelchair,
+    Pulpit,
+    Piano,
+    Cross,
+    /// A strip of carpet.
+    Runner,
+    /// The lines on the floor of a hospital that one follows to a department.
+    Lines,
+    WoodStove,
+    Freezer,
+    Sacks,
+    Boots,
 }
 
 impl What {
     /// Can be stepped on.
     pub fn flat(self) -> bool {
-        matches!(self, What::Rug | What::Court)
+        matches!(self, What::Rug | What::Court | What::Runner | What::Lines)
     }
 
     /// May be left out if it stands in the way.
     pub fn moves(self) -> bool {
-        !matches!(self, What::Rug | What::Court | What::Stairs)
+        !self.flat() && self != What::Stairs
     }
 }
 
@@ -257,6 +283,70 @@ impl Fit<'_> {
         }
     }
 
+    /// Benches on both sides of an aisle that leads to the back, with a carpet on it.
+    fn pews(&mut self, most: usize) {
+        let r = self.room.r;
+        let (wide, deep, aisle) = (3.2, 0.7, 1.9);
+        let side = (r.w() - aisle) / 2.0 - 0.9;
+        let n = ((side + 0.8) / (wide + 0.8)).floor() as i32;
+        if n < 1 {
+            return self.rows(What::Pew, wide, deep, 0.75, 1.5, 2, most);
+        }
+        let rows = ((r.d() - 5.4) / 1.45).floor().max(0.0) as i32;
+        let every = (rows as f32 * n as f32 * 2.0 / most.max(1) as f32).ceil().max(1.0) as usize;
+        for j in (0..rows).step_by(every) {
+            for i in 0..n {
+                for s in [-1.0, 1.0] {
+                    let a = r.mid().0 + s * (aisle / 2.0 + wide / 2.0 + i as f32 * (wide + 0.8));
+                    let t = Thing { what: What::Pew, at: (a, r.b0 + 1.9 + j as f32 * 1.45), wide, deep, side: 2 };
+                    if self.fits(&t, 0.02) {
+                        self.room.things.push(t);
+                    }
+                }
+            }
+        }
+        let (what, at) = (What::Runner, (r.mid().0, r.mid().1 - 0.6));
+        self.room.things.insert(0, Thing { what, at, wide: 1.5, deep: r.d() - 1.8, side: 2 });
+    }
+
+    /// Along the walls as far as there is room, `n` at most.
+    fn line(&mut self, what: What, wide: f32, deep: f32, n: usize) {
+        for _ in 0..n {
+            if self.any(what, wide, deep).is_none() {
+                return;
+            }
+        }
+    }
+
+    /// The curtains of a bay, in two of its corners.
+    fn drapes(&mut self) {
+        for side in [1, 3] {
+            if self.dice() < 0.75 {
+                self.wall(What::Drape, 1.5, 0.16, &[side]);
+            }
+        }
+    }
+
+    /// What tells a farmhouse from another.
+    fn farmed(&mut self, name: &str) {
+        match name {
+            "kitchen" => {
+                self.any(What::WoodStove, 0.9, 0.8);
+                self.any(What::Freezer, 1.5, 0.75);
+            }
+            "living room" => {
+                self.any(What::WoodStove, 0.9, 0.8);
+                self.any(What::Guns, 1.2, 0.35);
+            }
+            "mudroom" => {
+                self.any(What::Boots, 1.4, 0.45);
+                self.any(What::Sacks, 1.0, 0.7);
+                self.any(What::Sacks, 1.0, 0.7);
+            }
+            _ => {}
+        }
+    }
+
     fn living(&mut self) {
         let area = self.room.r.area();
         let tv = self.amid(What::Tv, 1.4, 0.5, &[0, 1, 2, 3]);
@@ -442,6 +532,11 @@ impl Fit<'_> {
     }
 }
 
+const FARM: i8 = 2;
+const HOSPITAL: i8 = 8;
+pub const SCHOOL: i8 = 10;
+const CARE_HOME: i8 = 21;
+
 /// A shelf or a machine in a hall: the larger the hall, the longer, up to three times.
 fn long(area: f32, wide: f32) -> f32 {
     wide * (area / 1500.0).sqrt().clamp(1.0, 3.0)
@@ -476,9 +571,17 @@ pub fn furnish(
     let full = |least: usize, each: f32| (least as f32).max(area / each).min(700.0) as usize;
     match name.as_str() {
         _ if bare => {}
-        "living room" => f.living(),
+        "living room" => {
+            f.living();
+            if kind == FARM {
+                f.farmed(&name);
+            }
+        }
         "kitchen" => {
             f.kitchen();
+            if kind == FARM {
+                f.farmed(&name);
+            }
             if !home && area > 40.0 {
                 let from = f.room.things.len();
                 f.rows(Counter, 2.4, 0.8, 1.3, 1.2, f.longer(), many(4, 12.0));
@@ -565,6 +668,7 @@ pub fn furnish(
             }
         }
         "mudroom" => {
+            f.farmed(&name);
             f.any(Wardrobe, 1.1, 0.5);
             f.any(Counter, 1.4, 0.6);
         }
@@ -584,11 +688,13 @@ pub fn furnish(
             f.any(Medicine, 1.2, 0.45);
         }
         "cubicle" => {
+            f.drapes();
             f.amid(WardBed, 1.0, 2.1, &[0, 1, 2, 3]);
             f.any(Medicine, 0.9, 0.45);
             f.any(Basin, 0.6, 0.45);
         }
         "ward bay" => {
+            f.drapes();
             f.beds(WardBed, 1.0, 2.1, ((area / 8.0) as usize).clamp(2, 5));
             f.any(Medicine, 1.2, 0.45);
             f.any(Armchair, 0.8, 0.8);
@@ -669,7 +775,23 @@ pub fn furnish(
             }
             f.stores(Shelves);
         }
-        "dining room" | "cafeteria" | "break room" | "fellowship hall" => {
+        "cafeteria" => {
+            // (where the food is handed out, and long tables)
+            for _ in 0..3 {
+                f.wall(Counter, 2.4, 0.8, &[2]);
+            }
+            f.any(Fridge, 0.8, 0.75);
+            f.line(Poster, 1.4, 0.06, 3);
+            f.rows(Mess, 3.4, 1.7, 1.3, 1.3, f.longer(), many(12, 14.0));
+        }
+        "fellowship hall" => {
+            f.any(Counter, 2.4, 0.65);
+            f.any(Fridge, 0.8, 0.75);
+            f.any(Piano, 1.5, 0.7);
+            f.any(Poster, 1.4, 0.06);
+            f.rows(Mess, 3.4, 1.7, 1.3, 1.3, f.longer(), many(8, 15.0));
+        }
+        "dining room" | "break room" => {
             f.any(Counter, 2.4, 0.65);
             f.any(Fridge, 0.8, 0.75);
             let side = f.longer();
@@ -678,10 +800,15 @@ pub fn furnish(
         "gym" => {
             // (benches along the walls, a court in the middle)
             let r = f.room.r;
-            for _ in 0..(((r.w() + r.d()) / 3.2) as usize).clamp(6, 40) {
-                f.any(Seats, 2.4, 0.65);
+            let along = [f.longer(), f.longer() + 2];
+            for _ in 0..((r.w().max(r.d()) / 4.2) as usize).clamp(2, 24) {
+                f.wall(Stand, 4.0, 1.5, &along[..1]);
             }
-            let (l, w) = (r.w().max(r.d()) - 3.0, r.w().min(r.d()) - 3.0);
+            for _ in 0..((r.w().max(r.d()) / 5.0) as usize).clamp(2, 12) {
+                f.wall(Seats, 2.4, 0.65, &along[1..]);
+            }
+            f.any(Flag, 0.4, 0.4);
+            let (l, w) = (r.w().max(r.d()) - 3.0, r.w().min(r.d()) - 3.6);
             let k = (l / 28.0).min(w / 15.0).min(1.0);
             if k > 0.3 {
                 let n = ((w / (17.0 * k)) as i32).clamp(1, 4);
@@ -697,13 +824,20 @@ pub fn furnish(
         n if n.starts_with("classroom") => {
             // (a bay of a large one too)
             f.wall(Board, 3.0f32.min(f.room.r.w().min(f.room.r.d()) - 0.6), 0.1, &[1]);
+            f.wall(Flag, 0.4, 0.4, &[1]);
+            f.line(Poster, 1.4, 0.06, 3);
             f.any(Desk, 1.4, 1.3);
             f.rows(Pupil, 0.7, 1.1, 0.75, 0.7, 1, (30.0 / sparse.powi(2)) as usize);
             f.any(Books, 1.2, 0.35);
         }
         "nave" => {
-            f.wall(Altar, 2.2, 1.0, &[2]);
-            f.rows(Pew, 3.2, 0.7, 0.75, 1.5, 2, many(40, 8.0));
+            f.amid(Cross, 1.3, 0.12, &[2]);
+            let r = f.room.r;
+            f.by(Altar, 2.2, 1.0, 2, (r.mid().0, r.b1 - 1.3), 0.02);
+            f.by(Pulpit, 0.8, 0.7, 2, (r.mid().0 - 2.6, r.b1 - 1.8), 0.1);
+            f.by(Piano, 1.5, 0.7, 1, (r.mid().0 + 4.0, r.b1 - 1.6), 0.1);
+            f.wall(Flag, 0.4, 0.4, &[2]);
+            f.pews(many(40, 8.0));
         }
         "choir loft" => f.rows(Pew, 3.2, 0.7, 0.9, 1.5, 2, many(10, 9.0)),
         "holding cells" => {
@@ -782,6 +916,30 @@ pub fn furnish(
         _ if home => {
             f.any(Plant, 0.45, 0.45);
         }
+        // the corridors of a school
+        _ if kind == SCHOOL && area > 14.0 => {
+            for _ in 0..((area / 90.0) as usize).clamp(1, 4) {
+                f.any(Trophies, 2.0, 0.45);
+            }
+            f.line(Poster, 1.4, 0.06, 2);
+            f.line(Lockers, 2.7, 0.42, ((area / 7.0) as usize).clamp(3, 60));
+            f.any(Seats, 2.4, 0.65);
+        }
+        // and of a hospital, or a home for the old
+        _ if matches!(kind, HOSPITAL | CARE_HOME) && area > 14.0 => {
+            let r = f.room.r;
+            for _ in 0..((area / 32.0) as usize).clamp(1, 12) {
+                f.any(if kind == HOSPITAL { Gurney } else { Wheelchair }, 0.8, 2.0);
+                f.any(Wheelchair, 0.7, 0.9);
+                f.any(Seats, 2.4, 0.65);
+            }
+            // (what one follows to a department; a home for the old has none)
+            if kind == HOSPITAL {
+                let side = 1 - f.longer();
+                let deep = r.w().max(r.d()) - 0.8;
+                f.room.things.insert(0, Thing { what: Lines, at: r.mid(), wide: 0.8, deep, side });
+            }
+        }
         // halls, landings, corridors
         _ if area > 14.0 => {
             for _ in 0..((area / 50.0) as usize).clamp(1, 16) {
@@ -819,6 +977,13 @@ pub fn furnish(
                 let n = (w / 0.6).floor().max(1.0);
                 seats.extend((0..n as i32).map(|k| (t.at((k as f32 + 0.5) / n * w - w / 2.0, 0.38), out)));
             }
+            Mess => seats.extend(
+                [-1.2, -0.4, 0.4, 1.2]
+                    .iter()
+                    .flat_map(|&x| [(t.at(x, d / 2.0 + 0.66), into), (t.at(x, d / 2.0 - 0.66), out)]),
+            ),
+            Stand => seats.extend([-1.5, -0.5, 0.5, 1.5].map(|x| (t.at(x, 1.1), out))),
+            Wheelchair => {}
             Pew => seats.extend([-1.1, 0.0, 1.1].map(|x| (t.at(x, d / 2.0 + 0.04), into))),
             Pupil => seats.push((t.at(0.0, d / 2.0 + 0.26), into)),
             _ => {}

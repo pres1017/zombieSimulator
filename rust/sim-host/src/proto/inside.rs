@@ -1,7 +1,7 @@
 //! One floor of a building with its roof off: floors, walls, doors, windows and what stands about,
 //! as a mesh. Walls that would hide the rooms are cut low; those behind stand as high as they are.
 
-use sim_core::tick::rooms::{BED, HUB};
+use sim_core::tick::rooms::{BED, BIG, HUB};
 
 use super::build::opening as op;
 use super::furnish::{Thing, What};
@@ -52,8 +52,13 @@ fn floor_of(kind: i8, r: &Room, b: u32) -> Look {
         },
         _ if matches!(kind, 8..=10 | 21) => match name {
             "gym" => plain(sf::FLOORBOARDS, hex(0xd0a468)),
+            "hallway" | "cafeteria" if kind == 10 => plain(sf::CHECKS, shade(colors(b).1, 1.25)),
+            _ if kind == 21 && r.flags & (BED | HUB | BIG) != 0 => {
+                plain(sf::CARPET, hex(pick(&[0xb8a090, 0x9caca2, 0xb4a486], b, 264)))
+            }
             _ => plain(sf::VINYL, hex(if kind == 10 { 0xcfc3a4 } else { 0xc4d0cc })),
         },
+        _ if kind == 11 && name == "fellowship hall" => plain(sf::VINYL, hex(0xcbbf9e)),
         _ if kind == 11 => plain(sf::FLOORBOARDS, hex(0xa9764a)),
         _ if matches!(kind, 13 | 14 | 16 | 22) || matches!(name, "stockroom" | "storage" | "loading dock") => {
             plain(sf::SLABS, hex(0x9c9a94))
@@ -78,6 +83,31 @@ fn wall_of(kind: i8, r: &Room, b: u32, k: usize) -> Look {
         _ => pick(&[0xd8d0bc, 0xcdd0c6, 0xd2c4b0], b, 257),
     };
     plain(if matches!(kind, 23 | 24) { sf::BOARDS } else { sf::PLASTER }, hex(c))
+}
+
+/// The two colors of a school: of its lockers and doors, and the lighter one with it.
+fn colors(b: u32) -> (Rgb, Rgb) {
+    let (a, c) = pick(
+        &[(0xa63c3c, 0xc8b48c), (0x3f68a4, 0xb8bcc0), (0x468a60, 0xc6bc94), (0x7a54a0, 0xc0b8b4), (0xc88034, 0xb8b0a0)],
+        b,
+        259,
+    );
+    (hex(a), hex(c))
+}
+
+/// How the lower part of a wall is painted where it is not as the rest: up to what height, m, and in what.
+fn dado(kind: i8, r: &Room, b: u32) -> Option<(f32, Look)> {
+    if matches!(r.name.as_str(), "bathroom" | "half bath" | "restroom") {
+        return None;
+    }
+    Some(match kind {
+        10 => (0.72, plain(sf::PLASTER, colors(b).0)),
+        8 | 9 => (0.62, plain(sf::PLASTER, hex(pick(&[0x6fa09a, 0x7c9cb0, 0x8fae92], b, 262)))),
+        21 => (0.62, plain(sf::BOARDS, hex(0xa88a68))),
+        11 => (0.86, plain(sf::BOARDS, hex(0x7c5636))),
+        2 if !r.is(BED) => (0.74, plain(sf::BOARDS, hex(pick(&[0xd2ccb8, 0x9fae98, 0xb08c64], b, 263)))),
+        _ => return None,
+    })
 }
 
 struct Maker<'a> {
@@ -141,7 +171,9 @@ impl Maker<'_> {
                 self.flat(r.r, 0.0, l);
             }
             // shade along the walls, and under what stands there
-            for t in r.things.iter().filter(|t| !t.what.flat() && t.what != What::Bars && t.what != What::Board) {
+            for t in r.things.iter().filter(|t| {
+                !t.what.flat() && !matches!(t.what, What::Bars | What::Board | What::Poster | What::Drape | What::Cross)
+            }) {
                 let g = t.ground().grown(0.10);
                 let g = Rect { a0: g.a0.max(r.r.a0), b0: g.b0.max(r.r.b0), a1: g.a1.min(r.r.a1), b1: g.b1.min(r.r.b1) };
                 self.flat(g, 0.008, Look { col: shade(l.col, 0.62), ..l });
@@ -205,6 +237,29 @@ impl Maker<'_> {
         self.f.sheet(&mut self.m, [a, b, c, d], h1, cap);
     }
 
+    /// A wall whose lower part may be painted otherwise on either side.
+    fn painted(&mut self, p: P, q: P, h: f32, right: (Look, usize), left: (Look, usize), rooms: &[Room]) {
+        self.slab(p, q, 0.0, h, right.0, left.0);
+        let l = dist(p, q);
+        if l < 0.02 {
+            return;
+        }
+        for (k, right) in [(right.1, true), (left.1, false)] {
+            let Some((high, look)) = dado(self.p.kind, &rooms[k], self.p.b) else { continue };
+            let out = if right { WALL + 0.012 } else { -WALL - 0.012 };
+            let (x, y) = ((q.1 - p.1) / l * out, (p.0 - q.0) / l * out);
+            let (a, b) = ((p.0 + x, p.1 + y), (q.0 + x, q.1 + y));
+            let (a, b) = if right { (a, b) } else { (b, a) };
+            self.dado(a, b, high.min(h - 0.05), look);
+        }
+    }
+
+    fn dado(&mut self, a: P, b: P, high: f32, look: Look) {
+        self.f.wall(&mut self.m, a, b, self.y, self.y + high, (1.0, 1.0), look);
+        let rail = plain(sf::PLAIN, shade(look.col, 0.6));
+        self.f.wall(&mut self.m, a, b, self.y + high, self.y + high + 0.05, (1.0, 1.0), rail);
+    }
+
     fn partitions(&mut self, floor: usize) {
         let s = &self.p.storeys[floor];
         let paint: Vec<Look> = s.rooms.iter().enumerate().map(|(k, r)| wall_of(self.p.kind, r, self.p.b, k)).collect();
@@ -215,13 +270,13 @@ impl Maker<'_> {
             let upright = p.0 == q.0;
             let (ri, rj) = (s.rooms[i].r.mid(), s.rooms[j].r.mid());
             let i_right = if upright { ri.0 > rj.0 } else { ri.1 < rj.1 };
-            let (right, left) = if i_right { (paint[i], paint[j]) } else { (paint[j], paint[i]) };
+            let (right, left) = if i_right { ((paint[i], i), (paint[j], j)) } else { ((paint[j], j), (paint[i], i)) };
             let mut at = 0.0;
             // (within a room there are many such walls)
             let on_it = |d: &Door| i != j || dist(p, d.at) + dist(d.at, q) < l + 0.01;
             for d in s.doors.iter().filter(|d| (d.from, d.to) == (i, j) && on_it(d)) {
                 let t = dist(p, d.at);
-                self.slab(on(at), on(t - d.wide / 2.0), 0.0, LOW, right, left);
+                self.painted(on(at), on(t - d.wide / 2.0), LOW, right, left, &s.rooms);
                 at = t + d.wide / 2.0;
                 if !d.open {
                     let (shut, barred) = [i, j].iter().fold((false, false), |a, &k| {
@@ -238,7 +293,7 @@ impl Maker<'_> {
                     }
                 }
             }
-            self.slab(on(at), q, 0.0, LOW, right, left);
+            self.painted(on(at), q, LOW, right, left, &s.rooms);
         }
     }
 
@@ -303,6 +358,18 @@ impl Maker<'_> {
                 // the wall seen from the room
                 let (a, b) = if turned { (line(t1), line(t0)) } else { (line(t0), line(t1)) };
                 self.f.wall(&mut self.m, a, b, self.y, self.y + h, (1.0, 1.0), l);
+                if let Some((high, look)) = dado(self.p.kind, r, self.p.b) {
+                    // (just before the wall)
+                    let e = 0.012;
+                    let on = |p: P| match side {
+                        0 => (p.0, p.1 + e),
+                        1 => (p.0 - e, p.1),
+                        2 => (p.0, p.1 - e),
+                        _ => (p.0 + e, p.1),
+                    };
+                    self.dado(on(a), on(b), high.min(h - 0.05), look);
+                    continue;
+                }
                 let skirting = plain(sf::PLAIN, shade(l.col, 1.18));
                 self.f.wall(&mut self.m, a, b, self.y, self.y + 0.12, (1.0, 1.0), skirting);
             }
@@ -642,6 +709,17 @@ impl Maker<'_> {
                     _ => plain(sf::PLAIN, [0.55, 0.52, 0.47]),
                 };
                 b(m, (0.0, 0.0), (w, d), 0.0, h, frame);
+                if matches!(self.p.kind, 8 | 9 | 21) && t.what != Books {
+                    // boxes and bottles, all of them pale
+                    for k in 0..if full { 9 } else { 2 } {
+                        let own = own ^ (k * 977);
+                        let (x, h) = (((k % 3) as f32 + 0.5) / 3.0 * w - w / 2.0, 0.2 + 0.55 * (k / 3) as f32);
+                        let c = hex(pick(&[0xe4e6e0, 0xc8d8dc, 0xd8c8a4, 0x8cb4bc, 0xc88478], own, 641));
+                        let size = (w * (0.14 + 0.14 * dice(own, 642)), 0.05);
+                        b(m, (x, -d / 2.0), size, h, h + 0.2 + 0.2 * dice(own, 643), plain(sf::PLAIN, c));
+                    }
+                    return;
+                }
                 let tint = if t.what == Medicine { [1.15, 1.25, 1.25] } else { [1.0; 3] };
                 self.goods(
                     &g,
@@ -659,6 +737,17 @@ impl Maker<'_> {
                 for (k, s) in [-1.0f32, 1.0].into_iter().enumerate() {
                     let full = dice(own, 606 + k as u32) < left;
                     let e = s * (d * 0.25 + 0.015);
+                    if matches!(self.p.kind, 8 | 9 | 21) {
+                        for j in 0..if full { 8 } else { 2 } {
+                            let own = own ^ (j * 977 + k as u32 * 131);
+                            let (x, h) = (((j % 4) as f32 + 0.5) / 4.0 * w - w / 2.0, 0.24 + 0.56 * (j / 4) as f32);
+                            let c = hex(pick(&[0xe4e6e0, 0xc8d8dc, 0xd8c8a4, 0x8cb4bc, 0xd8d0c0], own, 641));
+                            let size = (w * (0.12 + 0.1 * dice(own, 642)), 0.3);
+                            let l = plain(sf::PLAIN, c);
+                            g.block(&mut self.m, (x, e), size, y + h, y + h + 0.2 + 0.2 * dice(own, 643), l);
+                        }
+                        continue;
+                    }
                     let (p, q) = ((s * w / 2.0, e), (-s * w / 2.0, e));
                     self.goods(&g, (p, q), y + 0.18, y + h - 0.03, full, [1.0; 3]);
                     if full {
@@ -849,6 +938,176 @@ impl Maker<'_> {
                 for (x, z) in [(-1.0, -0.32), (1.0, -0.32), (-1.0, 0.30), (1.0, 0.30)] {
                     b(m, (x * w * 0.42, z * d), (0.4, 1.0), 0.0, 1.0, dark);
                 }
+            }
+            Lockers => {
+                let c = colors(self.p.b).0;
+                let n = (w / 0.45) as i32;
+                b(m, (0.0, 0.0), (w, d), 0.0, 1.8, plain(sf::PLAIN, shade(c, 0.55)));
+                for k in 0..n {
+                    let x = (k as f32 + 0.5) * w / n as f32 - w / 2.0;
+                    // (one or the other was left open in a hurry)
+                    let ajar = self.st.breached && dice(own ^ k as u32, 625) < 0.25;
+                    let tone = 0.9 + 0.25 * dice(own ^ k as u32, 626);
+                    let door = plain(sf::PLAIN, shade(c, tone));
+                    if ajar {
+                        b(m, (x - 0.19, -d / 2.0 - 0.18), (0.03, 0.36), 0.12, 1.74, door);
+                    } else {
+                        b(m, (x, -d / 2.0), (w / n as f32 - 0.04, 0.03), 0.12, 1.74, door);
+                    }
+                    b(m, (x + 0.12, -d / 2.0 - 0.02), (0.05, 0.03), 0.9, 1.0, metal);
+                }
+            }
+            Trophies => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.6, wood);
+                b(m, (0.0, d / 2.0 - 0.04), (w, 0.08), 0.6, 1.8, Look { col: shade(wood.col, 0.6), ..wood });
+                for k in 0..6 {
+                    let x = (k as f32 + 0.5) / 6.0 * w - w / 2.0;
+                    let h = 0.18 + 0.3 * dice(own ^ k, 627);
+                    let c = plain(sf::PLAIN, hex(pick(&[0xd8b04c, 0xc0c0c4, 0xb87c44], own ^ k, 628)));
+                    b(m, (x, 0.0), (0.12, 0.12), 0.6, 0.6 + h, c);
+                    b(m, (x, 0.0), (0.2, 0.2), 0.6 + h, 0.68 + h, c);
+                }
+                b(m, (0.0, 0.0), (w, d), 1.8, 1.86, wood);
+            }
+            Poster => {
+                let c = [0x5c86a8, 0xb8563c, 0xd8b85c, 0x6c9a64, 0xd8d0b8];
+                b(m, (0.0, 0.0), (w, d), 1.0, 1.9, plain(sf::PLAIN, hex(0xd9d2bd)));
+                // (land and sea, or what the children made)
+                for k in 0..4 {
+                    let x = (k as f32 + 0.5) / 4.0 * w - w / 2.0;
+                    let h = 1.08 + 0.3 * dice(own ^ k, 629);
+                    let size = (w * 0.2, 0.03);
+                    b(m, (x, -d / 2.0), size, h, h + 0.36, plain(sf::PLAIN, hex(pick(&c, own ^ k, 630))));
+                }
+            }
+            Flag => {
+                b(m, (0.0, 0.0), (0.34, 0.34), 0.0, 0.06, metal);
+                b(m, (0.0, 0.0), (0.05, 0.05), 0.06, 2.3, plain(sf::PLAIN, hex(0xc8a050)));
+                for k in 0..5 {
+                    let c = if k % 2 == 0 { hex(0xa8322e) } else { [0.88, 0.86, 0.80] };
+                    b(m, (0.17, 0.0), (0.3, 0.07), 1.2 + 0.2 * k as f32, 1.4 + 0.2 * k as f32, plain(sf::CLOTH, c));
+                }
+                b(m, (0.12, 0.0), (0.21, 0.08), 1.75, 2.2, plain(sf::CLOTH, hex(0x2c3c6c)));
+            }
+            Mess => {
+                let top = plain(sf::PLAIN, hex(pick(&[0xc8bfa8, 0xa8b4b0, 0xc0ae8c], self.p.b, 631)));
+                b(m, (0.0, 0.0), (w, 0.76), 0.68, 0.74, top);
+                for x in [-w * 0.3, w * 0.3] {
+                    b(m, (x, 0.0), (0.08, 0.6), 0.0, 0.68, metal);
+                }
+                let c = plain(sf::PLAIN, if self.p.kind == 10 { colors(self.p.b).0 } else { hex(0x6c5a48) });
+                for k in 0..4 {
+                    for s in [-1.0, 1.0] {
+                        let x = (k as f32 - 1.5) * 0.8;
+                        b(m, (x, s * 0.66), (0.34, 0.34), 0.40, 0.46, c);
+                        b(m, (x, s * 0.62), (0.07, 0.07), 0.0, 0.40, metal);
+                    }
+                }
+                if dice(own, 632) < 0.7 {
+                    let x = (dice(own, 633) - 0.5) * w * 0.7;
+                    b(m, (x, 0.12), (0.4, 0.28), 0.74, 0.765, plain(sf::PLAIN, hex(0xb8683c)));
+                }
+            }
+            Stand => {
+                for k in 0..3 {
+                    let (z, h) = (-d / 2.0 + (k as f32 + 0.5) * d / 3.0, 0.42 * (k + 1) as f32);
+                    b(m, (0.0, z), (w, d / 3.0), 0.0, h - 0.06, metal);
+                    b(m, (0.0, z - 0.04), (w, 0.34), h - 0.06, h, plain(sf::BOARDS, hex(0xc09458)));
+                }
+            }
+            Drape => {
+                let c = pick(&[0x8fb8b0, 0x9cb0c4, 0xb8c09c], self.p.b, 634);
+                b(m, (0.0, 0.0), (w, 0.04), 1.98, 2.03, metal);
+                let shut = 0.45 + 0.5 * dice(own, 636);
+                let n = 4;
+                for k in 0..n {
+                    let x = -w / 2.0 + (k as f32 + 0.5) * w * shut / n as f32;
+                    let z = if k % 2 == 0 { 0.03 } else { -0.03 };
+                    b(
+                        m,
+                        (x, z),
+                        (w * shut / n as f32, 0.05),
+                        0.3,
+                        1.98,
+                        plain(sf::CLOTH, shade(hex(c), 0.92 + 0.1 * (k % 2) as f32)),
+                    );
+                }
+            }
+            Gurney => {
+                b(m, (0.0, 0.0), (w * 0.8, d - 0.1), 0.62, 0.68, metal);
+                b(m, (0.0, 0.0), (w * 0.76, d - 0.16), 0.68, 0.78, plain(sf::PLAIN, hex(0x39444c)));
+                b(m, (0.0, -0.1), (w * 0.8, d * 0.5), 0.76, 0.81, white);
+                for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    b(m, (x * w * 0.34, z * d * 0.4), (0.06, 0.06), 0.0, 0.62, metal);
+                }
+            }
+            Wheelchair => {
+                b(m, (0.0, -0.05), (0.46, 0.44), 0.44, 0.52, dark);
+                b(m, (0.0, 0.2), (0.46, 0.06), 0.52, 0.98, dark);
+                for x in [-0.29, 0.29] {
+                    b(m, (x, 0.08), (0.05, 0.56), 0.0, 0.56, metal);
+                    b(m, (x, -0.05), (0.06, 0.4), 0.66, 0.72, dark);
+                }
+                b(m, (0.0, -0.38), (0.4, 0.16), 0.1, 0.14, metal);
+            }
+            Pulpit => {
+                b(m, (0.0, 0.0), (w * 0.8, d * 0.7), 0.0, 1.1, wood);
+                b(m, (0.0, 0.0), (w, d), 1.1, 1.18, Look { col: shade(wood.col, 1.2), ..wood });
+                b(m, (0.0, 0.05), (0.42, 0.3), 1.18, 1.22, white);
+            }
+            Piano => {
+                let c = plain(sf::BOARDS, shade(WOOD, 0.55));
+                b(m, (0.0, d / 2.0 - 0.18), (w, 0.36), 0.0, 1.25, c);
+                b(m, (0.0, -0.08), (w, 0.4), 0.6, 0.74, c);
+                b(m, (0.0, -0.16), (w * 0.9, 0.18), 0.74, 0.76, white);
+                b(m, (0.0, -d / 2.0 - 0.3), (0.8, 0.32), 0.38, 0.46, c);
+            }
+            Cross => {
+                b(m, (0.0, 0.0), (0.16, d), 0.95, 2.6, wood);
+                b(m, (0.0, 0.0), (w * 0.8, d), 1.95, 2.1, wood);
+            }
+            Runner => {
+                let c = hex(pick(&[0x7c2428, 0x6c2a34, 0x2c4468], self.p.b, 637));
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.012, plain(sf::CARPET, c));
+                for x in [-1.0, 1.0] {
+                    b(m, (x * (w / 2.0 - 0.1), 0.0), (0.07, d), 0.0, 0.016, plain(sf::CARPET, hex(0xb89450)));
+                }
+            }
+            Lines => {
+                for (k, c) in [0xb8483c, 0x3c78a0, 0xd0a840].into_iter().enumerate() {
+                    b(m, ((k as f32 - 1.0) * 0.24, 0.0), (0.12, d), 0.0, 0.012, plain(sf::PLAIN, hex(c)));
+                }
+            }
+            WoodStove => {
+                b(m, (0.0, 0.0), (w + 0.2, d), 0.0, 0.05, plain(sf::STONE, [0.50, 0.46, 0.42]));
+                b(m, (0.0, 0.0), (w * 0.7, d * 0.66), 0.18, 0.80, dark);
+                b(m, (0.0, -d * 0.33), (w * 0.34, 0.03), 0.36, 0.6, plain(sf::PLAIN, hex(0x8c3c18)));
+                b(m, (0.0, d * 0.16), (0.16, 0.16), 0.80, 2.4, dark);
+            }
+            Freezer => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.84, white);
+                b(m, (0.0, 0.0), (w + 0.02, d + 0.02), 0.84, 0.92, plain(sf::PLAIN, [0.80, 0.80, 0.76]));
+                b(m, (0.0, -d / 2.0 - 0.02), (0.2, 0.04), 0.74, 0.8, metal);
+            }
+            Sacks => {
+                for k in 0..3 {
+                    let c = hex(pick(&[0xc4a878, 0xb89a68, 0xd0c4a4], own ^ k, 638));
+                    let (x, h) = ((k % 2) as f32 * 0.12 - 0.06, k as f32 * 0.2);
+                    b(m, (x, 0.0), (w * 0.86, d * 0.8), h, h + 0.19, plain(sf::CLOTH, c));
+                }
+                b(m, (0.0, -d * 0.4), (w * 0.4, 0.02), 0.24, 0.36, plain(sf::PLAIN, hex(0x9c3c2c)));
+            }
+            Boots => {
+                b(m, (0.0, 0.0), (w, d), 0.0, 0.05, dark);
+                for k in 0..4 {
+                    let x = (k as f32 + 0.5) / 4.0 * w - w / 2.0;
+                    let c = plain(sf::PLAIN, hex(pick(&[0x5c4630, 0x3c4a38, 0x6c5a40], own ^ k, 640)));
+                    b(m, (x, 0.0), (0.2, 0.28), 0.05, 0.14, c);
+                    b(m, (x, 0.08), (0.18, 0.13), 0.14, 0.4, c);
+                }
+                b(m, (0.0, d / 2.0 - 0.03), (w, 0.05), 1.5, 1.6, wood);
+                b(m, (-w * 0.2, d / 2.0 - 0.1), (0.4, 0.14), 0.75, 1.52, plain(sf::CLOTH, hex(0x7c6444)));
+                b(m, (w * 0.22, d / 2.0 - 0.1), (0.36, 0.14), 0.85, 1.52, plain(sf::CLOTH, hex(0x4c5a70)));
             }
             Stairs => {
                 let n = 8;

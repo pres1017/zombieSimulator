@@ -416,6 +416,18 @@ fn pick(rs: &[Room], flag: u8, salt: usize) -> Option<usize> {
     (!ks.is_empty()).then(|| ks[salt % ks.len()])
 }
 
+/// Where a family stays that shelters in a school: one of the rooms that don't lock, the larger the more of them,
+/// and not the corridor. The same one by day and by night (engine 19; before, all of an upper floor stood in its
+/// corridor beside empty classrooms, and all of the ground floor slept in the nurse's office).
+fn camp(rs: &[Room], family: usize) -> Option<usize> {
+    let ks = || (0..rs.len()).filter(|&k| rs[k].flags & (LOCK | HUB) == 0);
+    let mut at = (family % 4096) as f64 / 4096.0 * ks().map(|k| rs[k].area()).sum::<f64>();
+    ks().find(|&k| {
+        at -= rs[k].area();
+        at < 0.0
+    })
+}
+
 /// The smallest room that locks.
 fn smallest_lock(rs: &[Room]) -> Option<usize> {
     (0..rs.len()).filter(|&k| rs[k].flags & LOCK != 0).min_by(|&a, &b| rs[a].area().total_cmp(&rs[b].area()))
@@ -545,7 +557,11 @@ fn place(r: &Run, p: usize, rs: &[Room], dead: Option<usize>, hour: i64, refuge:
     if ill == ISOLATED || act == A_ISOLATE {
         return smallest_lock(rs).unwrap_or(0);
     }
-    let bed = || bedroom(r, p, b as usize, rs);
+    let camp = || {
+        let school = refuge && s.world.b.r#type.data[b as usize] == SCHOOL;
+        school.then(|| camp(rs, hash([i64::from(h.hh.data[p]), i64::from(b)]))).flatten()
+    };
+    let bed = || bedroom(r, p, b as usize, rs).or_else(camp);
     if ill == FEVER {
         return bed().unwrap_or(0);
     }
@@ -566,10 +582,10 @@ fn place(r: &Run, p: usize, rs: &[Room], dead: Option<usize>, hour: i64, refuge:
         return smallest_lock(rs).unwrap_or(0);
     }
     if h.asleep.data[p] {
-        return bed().unwrap_or(0);
+        return camp().or_else(bed).unwrap_or(0);
     }
     if refuge {
-        return pick(rs, BIG, 0).unwrap_or(0);
+        return camp().or_else(|| pick(rs, BIG, 0)).unwrap_or(0);
     }
     if h.home.data[p] == b {
         let family = hash([i64::from(h.hh.data[p]), i64::from(b)]);
@@ -589,6 +605,8 @@ fn place(r: &Run, p: usize, rs: &[Room], dead: Option<usize>, hour: i64, refuge:
     };
     table.or_else(|| pick(rs, BIG, own)).or_else(open).unwrap_or(0)
 }
+
+const SCHOOL: i8 = 10;
 
 const FEVER: i64 = 1;
 const CARER: i64 = 2;
@@ -741,6 +759,24 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn families_in_a_school_share_its_rooms() {
+        for (floor, want) in [(0, 4), (1, 6)] {
+            let l = layout(10, 2, 400, 0);
+            let rs = &l[floor];
+            let mut n = vec![0; rs.len()];
+            for hh in 0..600 {
+                n[camp(rs, hash([hh, 56])).unwrap()] += 1;
+            }
+            assert_eq!(n[0], 0, "nobody camps in the corridor");
+            let used: Vec<f64> = (0..rs.len()).filter(|&k| n[k] > 0).map(|k| f64::from(n[k]) / rs[k].area()).collect();
+            assert_eq!(used.len(), want, "{n:?}");
+            // (about as crowded one as the other)
+            let most = used.iter().copied().fold(0.0, f64::max);
+            assert!(used.iter().all(|&u| u > most * 0.5), "{used:?}");
         }
     }
 

@@ -57,6 +57,9 @@ pub struct Guest {
     pub(super) leaves: bool,
 }
 
+/// m between the places that are tried when a room is full.
+const CLOSER: f32 = 0.3;
+
 /// Somebody to be drawn.
 #[derive(Debug, Clone, Copy)]
 pub struct Seen {
@@ -632,6 +635,18 @@ impl Indoors {
         };
         let all = || (0..n).map(|j| r.spots[(skip + j) % n]).filter(|q| free(*q) && unseen(*q));
         let q = all().find(|q| roomy(*q)).or_else(|| all().next());
+        // (a kitchen with a table in it holds few: whoever comes late stands closer, or just outside)
+        let q = q.or_else(|| {
+            let (w, d) = ((r.r.w() / CLOSER) as i32, (r.r.d() / CLOSER) as i32);
+            let at = |i: i32| (r.r.a0 + (i / d.max(1)) as f32 * CLOSER, r.r.b0 + (i % d.max(1)) as f32 * CLOSER);
+            let ok = |q: &P| r.r.grown(-0.3).holds(*q) && s.walkable(&p.lot, *q) && free(*q);
+            let within = (0..w * d).map(at).filter(ok);
+            within.min_by(|a, b| dist(*a, r.r.mid()).total_cmp(&dist(*b, r.r.mid())))
+        });
+        let q = q.or_else(|| {
+            let others = s.rooms.iter().flat_map(|o| o.spots.iter().copied()).filter(|q| free(*q));
+            others.min_by(|a, b| dist(*a, r.r.mid()).total_cmp(&dist(*b, r.r.mid())))
+        });
         (How::Up, q.unwrap_or_else(|| r.spots[(dice(id, 275) * n as f32) as usize % n]), face)
     }
 
