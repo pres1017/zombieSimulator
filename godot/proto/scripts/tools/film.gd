@@ -156,6 +156,12 @@ const FILMS := {
 	"25-one-block-over-weeks": {county = "small", of = ["hard_won", 1], at = 170, spot = Vector2(9950, 12000), look = "t0", ppm = 9.0, pace = 3, lasts = 50, days = [1, 3, 6, 12, 22], portrait = true},
 	"26-the-storm": {county = "small", of = ["hard_won", 1], at = 1091, spot = Vector2(9950, 12000), look = "t0", ppm = 11.0, pace = 4, lasts = 40, portrait = true},
 	"27-a-farm-in-the-morning": {county = "small", of = ["hard_won", 1], at = 122, spot = Vector2(9586, 20186), look = "t0", ppm = 9.0, pace = 5, lasts = 30, portrait = true},
+	# (four windows of the fights 92 and 97 to 99 for comparing motion, docs/phase-5c.md: the same frames, with the card
+	# hidden; `from`: what is before that second is played and not filmed)
+	"21-joan-motion": {of = INDOORS, at = 270, look = "t0", ppm = 56.0, pace = 2, from = 20, lasts = 28, follow = 0, who = 533, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"22-dorothy-motion": {of = INDOORS, at = 222, look = "t0", ppm = 60.0, faces = 2, pace = 2, from = 16, lasts = 24, follow = 0, who = 6477, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"23-laurie-motion": {of = INDOORS, at = 243, look = "t0", ppm = 58.0, pace = 2, from = 24, lasts = 28, follow = 0, who = 2295, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"24-bernie-motion": {of = INDOORS, at = 285, look = "t0", ppm = 60.0, pace = 2, from = 28, lasts = 32, follow = 0, who = 1707, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -190,7 +196,7 @@ func run() -> void:
 	await frames(3)
 	var n := Main.arg("name")
 	# (those before Phase 5 are as they were made then)
-	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.left(2) in ["25", "26", "27"] else "4") == "5")
+	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.left(2) in ["21", "22", "23", "24", "25", "26", "27"] else "4") == "5")
 	var of: Array = FILMS[n].get("of", ["catastrophic", 7587])
 	var started: bool
 	if Main.arg("run") != "": # (a moment that was kept: see film.sh)
@@ -366,6 +372,8 @@ func _film(name_: String, f: Dictionary) -> void:
 	var of: Array = f.get("of", ["catastrophic", 7587])
 	told.scenario = of[0]
 	told.seed = of[1]
+	if f.has("from"):
+		told.filmed_from = f.from
 	if f.has("staged"):
 		told.staged = "Made-up scenes in buildings of this county; nothing in them happened in the run."
 	# (where in what Godot writes itself, sound and all, this begins: film.sh takes the sound from there)
@@ -440,8 +448,9 @@ func _film(name_: String, f: Dictionary) -> void:
 			break
 		if f.get("turning", false) and n % (int(seconds * FPS) / 8) == 12:
 			rig.turn()
-		RenderingServer.render_loop_enabled = n % every == 0
-		if n % every != 0:
+		var filmed: bool = n % every == 0 and n >= int(f.get("from", 0) * FPS)
+		RenderingServer.render_loop_enabled = filmed
+		if not filmed:
 			await get_tree().process_frame
 			continue
 		await RenderingServer.frame_post_draw
