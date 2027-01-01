@@ -498,7 +498,8 @@ fn boards_go_up_no_faster_than_people_work() {
                 // (also who has just come or gone)
                 let at = |s: &sim_host::Snap| s.people.at.iter().filter(|&&at| at == b as i32).count();
                 let hands = at(&w[0]) + at(&w[1]);
-                assert!(hands > 0 && usize::from(is - was) <= 12 * hands + 1, "{b}: {was} to {is} by {hands}");
+                // (the handiest get 4.7 of the least that anything is built to done: 27 of 255)
+                assert!(hands > 0 && usize::from(is - was) <= 14 * hands + 1, "{b}: {was} to {is} by {hands}");
                 done += 1;
             }
         }

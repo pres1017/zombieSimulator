@@ -16,7 +16,7 @@ use super::Run;
 pub enum How {
     /// The undead come across open ground, and whoever has a gun fires at them.
     Approach,
-    /// Hand to hand, or at arm's length: four rounds.
+    /// Hand to hand, or at arm's length: four rounds, and more while somebody is held.
     Close,
     /// Fire from a window at those before the house and in the street.
     Window,
@@ -115,7 +115,8 @@ impl Arm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Blow {
-    /// 0 to 4 in a close fight (4: only those still held, and who helps them); else 0.
+    /// 0 to 3 in a close fight, and from 4 on (to 15 at most) only for those still held and whoever helps
+    /// them, until nobody is; else 0.
     pub round: u8,
     pub deed: Deed,
     pub came: Came,
@@ -149,11 +150,31 @@ pub struct Clash {
     pub more: u32,
 }
 
-/// So many blows of a fight are kept that nothing came of; those that something came of always are.
+/// Once there are so many blows of a fight, those that nothing came of are left out, but for the ones that are needed to
+/// see why things went as they did ([`Clash::note`]); those that something came of always are kept.
 const EMPTY: usize = 160;
 /// So many fights of a tick are kept, and so many blows of all of them.
 const CLASHES: usize = 2_000;
 const BLOWS: usize = 40_000;
+
+impl Clash {
+    /// Writes a blow down, if it is to be kept. However many there are: somebody held who struggles in vain (at most once
+    /// in a round), and the first shot of whoever fires (some turn towards it).
+    pub fn note(&mut self, b: Blow) -> bool {
+        let needed = || match b.deed {
+            Deed::Struggle => true,
+            Deed::Shot => !self.blows.iter().any(|o| o.deed == Deed::Shot && o.by == b.by),
+            _ => false,
+        };
+        let keep = b.came != Came::Nothing || self.blows.len() < EMPTY || needed();
+        if keep {
+            self.blows.push(b);
+        } else {
+            self.more += 1;
+        }
+        keep
+    }
+}
 
 /// The fights of one tick.
 #[derive(Debug, Default)]
@@ -200,12 +221,9 @@ impl Run {
 
     pub(crate) fn blow(&mut self, page: Page, b: Blow) {
         let Some(c) = page.and_then(|p| self.book.clashes.get_mut(p)) else { return };
-        if b.came == Came::Nothing && c.blows.len() >= EMPTY {
-            c.more += 1;
-            return;
+        if c.note(b) {
+            self.book.blows += 1;
         }
-        c.blows.push(b);
-        self.book.blows += 1;
     }
 }
 

@@ -156,6 +156,29 @@ const FILMS := {
 	"25-one-block-over-weeks": {county = "small", of = ["hard_won", 1], at = 170, spot = Vector2(9950, 12000), look = "t0", ppm = 9.0, pace = 3, lasts = 50, days = [1, 3, 6, 12, 22], portrait = true},
 	"26-the-storm": {county = "small", of = ["hard_won", 1], at = 1091, spot = Vector2(9950, 12000), look = "t0", ppm = 11.0, pace = 4, lasts = 40, portrait = true},
 	"27-a-farm-in-the-morning": {county = "small", of = ["hard_won", 1], at = 122, spot = Vector2(9586, 20186), look = "t0", ppm = 9.0, pace = 5, lasts = 30, portrait = true},
+	# (four windows of the fights 92 and 97 to 99 for comparing motion, docs/phase-5c.md: the same frames, with the card
+	# hidden; `from`: what is before that second is played and not filmed)
+	"21-joan-motion": {of = INDOORS, at = 270, look = "t0", ppm = 56.0, pace = 2, from = 20, lasts = 28, follow = 0, who = 533, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"22-dorothy-motion": {of = INDOORS, at = 222, look = "t0", ppm = 60.0, faces = 2, pace = 2, from = 16, lasts = 24, follow = 0, who = 6477, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"23-laurie-motion": {of = INDOORS, at = 243, look = "t0", ppm = 58.0, pace = 2, from = 24, lasts = 28, follow = 0, who = 2295, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"24-bernie-motion": {of = INDOORS, at = 285, look = "t0", ppm = 60.0, pace = 2, from = 28, lasts = 32, follow = 0, who = 1707, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	# (the blow that breaks the grip is before that window)
+	"28-bernie-rescue": {of = INDOORS, at = 285, look = "t0", ppm = 60.0, pace = 2, from = 26, lasts = 32, follow = 0, who = 1707, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	# (a knife frees somebody in the round after she went down, before anything was fed on)
+	"29-knife-rescue": {of = INDOORS, at = 434, look = "t0", ppm = 60.0, pace = 2, from = 19, lasts = 33, follow = 0, who = 253, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	# (three moments that the engine kept before every grip was settled in its fight, so that both engines and both
+	# pictures go on from the same one: 534 and Joan the tick before film 99 and in it, and Dorothy in film 97)
+	"74-grips-269-shooter": {of = INDOORS, at = 269, look = "t0", ppm = 56.0, pace = 2, from = 14, lasts = 29, follow = 0, who = 534, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"75-grips-270-joan": {of = INDOORS, at = 270, look = "t0", ppm = 56.0, pace = 2, from = 14, lasts = 29, follow = 0, who = 533, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"76-grips-221-dorothy": {of = INDOORS, at = 221, look = "t0", ppm = 60.0, faces = 2, pace = 2, from = 14, lasts = 57, follow = 0, who = 6477, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	# (two things that the picture left out until Astra's second review: somebody held who struggles in vain late in a
+	# crowded fight, and the first shot of a fight that misses one of the undead that comes late to it. Since the third
+	# from 8 s earlier and to the end of the tick, to see how the undead come; and 79, where nothing is in their way)
+	"77-crowd-struggle": {of = INDOORS, at = 303, look = "t0", ppm = 56.0, faces = 2, pace = 2, from = 12, lasts = 30, follow = 0, who = 7160, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"78-late-first-miss": {of = ["severe", 22], at = 404, look = "t0", ppm = 56.0, faces = 3, pace = 2, from = 10, lasts = 29, follow = 0, who = 4496, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"79-clear-approach": {of = INDOORS, at = 179, look = "t0", ppm = 56.0, pace = 2, from = 10, lasts = 29, follow = 0, who = 7197, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	# (and the same kind of fight in the open: a family of five, one of them with a gun, and four of the undead)
+	"30-shoved-off-outdoors": {of = INDOORS, at = 206, look = "t0", ppm = 56.0, pace = 2, from = 10, lasts = 29, follow = 0, who = 1590, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -190,7 +213,7 @@ func run() -> void:
 	await frames(3)
 	var n := Main.arg("name")
 	# (those before Phase 5 are as they were made then)
-	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.left(2) in ["25", "26", "27"] else "4") == "5")
+	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.contains("-grips-") or n.left(2) in ["21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "77", "78", "79"] else "4") == "5")
 	var of: Array = FILMS[n].get("of", ["catastrophic", 7587])
 	var started: bool
 	if Main.arg("run") != "": # (a moment that was kept: see film.sh)
@@ -366,6 +389,8 @@ func _film(name_: String, f: Dictionary) -> void:
 	var of: Array = f.get("of", ["catastrophic", 7587])
 	told.scenario = of[0]
 	told.seed = of[1]
+	if f.has("from"):
+		told.filmed_from = f.from
 	if f.has("staged"):
 		told.staged = "Made-up scenes in buildings of this county; nothing in them happened in the run."
 	# (where in what Godot writes itself, sound and all, this begins: film.sh takes the sound from there)
@@ -440,8 +465,9 @@ func _film(name_: String, f: Dictionary) -> void:
 			break
 		if f.get("turning", false) and n % (int(seconds * FPS) / 8) == 12:
 			rig.turn()
-		RenderingServer.render_loop_enabled = n % every == 0
-		if n % every != 0:
+		var filmed: bool = n % every == 0 and n >= int(f.get("from", 0) * FPS)
+		RenderingServer.render_loop_enabled = filmed
+		if not filmed:
 			await get_tree().process_frame
 			continue
 		await RenderingServer.frame_post_draw

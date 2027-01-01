@@ -374,16 +374,26 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
         // each of those in view: what is done to them comes in the engine's order, and nothing that matters is missing
         // (what goes on in a house that is not open is not seen)
         let seen_from_here = |o: &&Clash| o.b < 0 || o.b == c.b || o.how != How::Close;
-        let all: Vec<Told> =
-            w[1].clashes.iter().filter(seen_from_here).flat_map(|c| c.blows.iter()).map(as_told).collect();
+        let all = w[1].clashes.iter().enumerate().filter(|c| seen_from_here(&c.1));
+        let all: Vec<(Told, (usize, u8))> =
+            all.flat_map(|(k, c)| c.blows.iter().map(move |b| (as_told(b), (k, b.round)))).collect();
         for who in everybody(c) {
             let told: Vec<_> =
-                all.iter().filter(|b| b.1 == who && !matches!(b.2, Deed::Break | Deed::Reload)).collect();
+                all.iter().filter(|b| b.0 .1 == who && !matches!(b.0 .2, Deed::Break | Deed::Reload)).collect();
             let got: Vec<_> = seen.iter().filter(|b| b.1 == who).collect();
-            let mut rest = told.iter();
-            assert!(got.iter().all(|g| rest.any(|t| t == g)), "{who:?}, tick {}: {got:?} of {told:?}", w[1].tick);
-            let counts = |b: &&&Told| b.3 > Came::Stopped;
-            let (n, m) = (got.iter().filter(counts).count(), told.iter().filter(counts).count());
+            // (one of the undead that comes from another fight is later at them than the others: it is seen after what
+            // those do in the same round, but before the next)
+            let late = told.iter().any(|b| b.0 .0 .0 && times.get(&b.0 .0).is_some_and(|n| *n > 1));
+            let (mut left, mut round) = (told.clone(), (0, 0));
+            let mut next = |g: &Told| {
+                let k = left.iter().position(|t| t.0 == *g && t.1 >= round)?;
+                round = left[k].1;
+                _ = if late { vec![left.remove(k)] } else { left.drain(..=k).collect() };
+                Some(())
+            };
+            assert!(got.iter().all(|g| next(g).is_some()), "{who:?}, tick {}: {got:?} of {told:?}", w[1].tick);
+            let counts = |b: &Told| b.3 > Came::Stopped;
+            let (n, m) = (got.iter().filter(|b| counts(b)).count(), told.iter().filter(|b| counts(&b.0)).count());
             assert_eq!(n, m, "{who:?}, tick {}: {got:?} of {told:?}", w[1].tick);
         }
     }
@@ -1648,4 +1658,141 @@ fn marks_of_the_outbreak_do_not_pop_as_one_goes_farther_off() {
     println!("at most {all:?}, from one picture to the next at most {most:?}");
     assert!(all[1] > 5.0 && all[4] > 5.0, "{all:?}");
     assert!((0..5).all(|k| most[k] <= (0.2 * all[k]).max(2.0)), "{most:?} of {all:?}");
+}
+
+/// Whoever of the undead is in a house with somebody it is after goes for them, and not to somebody else or to a door
+/// first; and if it has only just come in it is late, and does not get there in one leap.
+#[test]
+fn the_undead_in_a_house_go_for_whom_they_are_after_and_never_leap() {
+    const LASTS: f32 = 25.0;
+    let d = Dir::new("fights-pursuit");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    let (mut extra, mut leaps, mut steps) = (vec![], vec![], 0);
+    for w in snaps.windows(2).step_by(4) {
+        for c in fights(&w[1]).into_iter().filter(|c| c.b >= 0) {
+            let plan = Plan::new(&map, &land, c.b as u32);
+            let floor = plan.floor(c.floor);
+            let within = |p: P| plan.lot.holds(p.0, p.1, 0.0);
+            let way = |a: P, b: P| -> f32 {
+                let way = plan.storeys[floor].way(&plan.lot, plan.lot.inward(a.0, a.1), plan.lot.inward(b.0, b.1));
+                way.windows(2).map(|w| dist(w[0], w[1])).sum()
+            };
+            let mut paths: HashMap<Who, Vec<P>> = HashMap::new();
+            let mut ends: HashMap<u32, (usize, P)> = HashMap::new();
+            let mut s = Seen::new(&map, &land, w, c, LASTS);
+            s.frames(ENDS * LASTS - 0.1, &mut |l, _| {
+                for (k, id, at) in l.seen().filter(|x| x.0 != Kind::Car && within(x.2)) {
+                    paths.entry((k == Kind::Undead, id)).or_default().push(at);
+                }
+                for (m, _) in l.fights().moments(l.beat(), 1.0 / FPS) {
+                    if let (Cue::Blow(Deed::Lunge, _), Some(p)) = (m.cue, l.fights().seen(m.of)) {
+                        ends.entry(m.by.1).or_insert((paths.get(&m.by).map_or(0, Vec::len), p));
+                    }
+                }
+            });
+            for (z, (n, prey)) in ends {
+                let path = &paths.get(&(true, z)).map_or(&[][..], |p| p)[..n];
+                let Some(&from) = path.first() else { continue };
+                let walked: f32 = path.windows(2).map(|w| dist(w[0], w[1])).sum();
+                extra.push((walked - way(from, prey), w[1].tick, z));
+                steps += path.len();
+                let most = path.windows(2).map(|w| FPS * dist(w[0], w[1])).fold(0.0, f32::max);
+                leaps.extend((most > 24.0).then_some((most, w[1].tick, z)));
+            }
+        }
+    }
+    extra.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (n, of) = (extra.len(), |k: f32| extra[((extra.len() - 1) as f32 * k) as usize].0);
+    println!(
+        "{n} of them, {steps} steps: half go {:.1} m farther than they have to, 90% {:.1}, {:?}",
+        of(0.5),
+        of(0.9),
+        extra.last()
+    );
+    println!("leaps: {leaps:?}");
+    assert!(n > 30 && steps > 1000);
+    assert!(of(0.5) < 1.0 && of(0.9) < 4.0, "{extra:?}");
+    assert!(leaps.is_empty(), "{leaps:?}");
+}
+
+/// What is seen after each lunge that came to nothing, and how near to each other the undead in a house are, at ten
+/// simulated seconds a second: whoever was kept off reels and comes on again on the side where it was. It does not shoot
+/// back, nor to some other side of them.
+#[test]
+fn after_a_miss_the_undead_neither_spring_back_nor_change_sides() {
+    const LASTS: f32 = 30.0;
+    let d = Dir::new("fights-recovery");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    // (each miss: the fastest step after it, m/s, how far around them it got, rad, and when that was)
+    let mut all: Vec<(f32, f32, i64, u32)> = vec![];
+    // (in houses, and in the open)
+    let (mut close, mut pairs, mut within) = ([0, 0], [0, 0], 0);
+    for w in snaps.windows(2).step_by(8) {
+        for c in fights(&w[1]) {
+            let lunges = |z: u32| c.blows.iter().filter(move |b| b.by == z && b.deed == Deed::Lunge);
+            // (those that go for one person all the time, in vain)
+            let same = |z: u32| lunges(z).all(|b| b.came == Came::Nothing && b.at == lunges(z).next().unwrap().at);
+            let own: HashSet<u32> =
+                c.undead.iter().map(|z| z.id).filter(|z| lunges(*z).next().is_some() && same(*z)).collect();
+            if own.is_empty() {
+                continue;
+            }
+            let mut s = Seen::new(&map, &land, w, c, LASTS);
+            s.fps = 30.0;
+            // (since when, at whom, and what of it has been seen so far)
+            let mut after: HashMap<u32, (f32, Who, f32, Option<f32>, f32)> = HashMap::new();
+            let mut last: HashMap<Who, P> = HashMap::new();
+            s.frames(ENDS * LASTS - 0.1, &mut |l, _| {
+                let seen = l.seen().filter(|x| x.0 != Kind::Car);
+                let now: HashMap<Who, P> = seen.map(|x| ((x.0 == Kind::Undead, x.1), x.2)).collect();
+                let time = l.beat().time;
+                after.retain(|z, (at, of, fast, side, swept)| {
+                    let me = (true, *z);
+                    let (Some(p), Some(was), Some(q)) = (now.get(&me), last.get(&me), now.get(of)) else {
+                        return false;
+                    };
+                    // (nobody can help where the one goes that it is after)
+                    if last.get(of).is_none_or(|o| dist(*o, *q) > 0.02) {
+                        return false;
+                    }
+                    *fast = fast.max(30.0 * dist(*p, *was));
+                    let to = (p.1 - q.1).atan2(p.0 - q.0);
+                    *swept = swept.max(turn(*side.get_or_insert(to), to).abs());
+                    let over = time > *at + 0.6;
+                    if over {
+                        all.push((*fast, *swept, w[1].tick, *z));
+                    }
+                    !over
+                });
+                for (m, _) in l.fights().moments(l.beat(), 1.0 / 30.0) {
+                    if matches!(m.cue, Cue::Blow(Deed::Lunge, _)) && m.by.0 && own.contains(&m.by.1) {
+                        after.insert(m.by.1, (time, m.of, 0.0, None, 0.0));
+                    }
+                }
+                within += usize::from(c.b >= 0);
+                let up = c.undead.iter().map(|z| (true, z.id)).filter(|z| !l.fights().down(*z));
+                let up: Vec<P> = up.filter_map(|z| now.get(&z).copied()).collect();
+                let place = usize::from(c.b < 0);
+                for (k, a) in up.iter().enumerate() {
+                    pairs[place] += k;
+                    close[place] += up[..k].iter().filter(|b| dist(*a, **b) < 0.3).count();
+                }
+                last = now;
+            });
+        }
+    }
+    let of = |around: bool| {
+        let mut v: Vec<(f32, i64, u32)> = all.iter().map(|a| (if around { a.1 } else { a.0 }, a.2, a.3)).collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        [0.5, 0.95, 1.0].map(|k| v[((v.len() - 1) as f32 * k) as usize])
+    };
+    let (fast, side) = (of(false), of(true));
+    println!("{} misses: fastest step m/s {fast:?}, around them rad {side:?}", all.len());
+    println!("{close:?} of {pairs:?} pairs in one another, {within} pictures in houses");
+    assert!(all.len() > 100 && pairs[0] > 1000);
+    assert!(fast[2].0 < 5.5, "{fast:?}");
+    assert!(side[1].0 < 0.6 && side[2].0 < 1.0, "{side:?}");
+    assert!((close[0] as f32) < 0.013 * pairs[0] as f32, "{close:?} of {pairs:?}");
 }

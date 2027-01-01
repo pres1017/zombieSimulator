@@ -9,7 +9,8 @@
 //! (`approach`). Each tick of contact is four rounds: the living strike (the dice in arms.rs),
 //! then every one of the dead still standing and not staggered lunges, and a lunge that lands
 //! is a grab: someone free may pull it off, otherwise it bites or scratches, or with enough of
-//! them on one person, kills. See docs/engine-phase3-c5.md.
+//! them on one person, kills. Whoever is held after that fights on until they are loose or dead
+//! (`HELD_ROUNDS`). See docs/engine-phase3-c5.md.
 
 use crate::tick::hash::HashMap;
 use std::collections::BTreeMap;
@@ -57,6 +58,12 @@ const RUNNER: i8 = 4;
 const BESIDE_M: f32 = 15.0;
 /// rounds of a fight in one tick of contact
 const ROUNDS: usize = 4;
+/// So many more there are at most for whoever is still held after those (`encounter.held_rounds`). They go on
+/// struggling, whoever is free helps them, the undead bite, and nothing else happens, until every grip is broken or
+/// they are dead: no fight ends with somebody held, as nothing remembers that afterwards. Each of these rounds hurts,
+/// so that it seldom takes more than a few. If it comes to the very last one all the same, whoever has not got loose
+/// when the undead have their turn in it is overpowered.
+const HELD_ROUNDS: f64 = 12.0;
 /// From this injury on (0 to 10) each wound may be the last: so much likelier for every point more.
 const TORN_FROM: f64 = 3.0;
 const TORN: f64 = 0.1;
@@ -1776,9 +1783,10 @@ fn help(
     Ok(())
 }
 
-/// `combat.fight`: the people against the dead on them, four rounds. (Phase 3G: a lunge that lands takes
-/// hold. The teeth follow a round later, unless they get loose or are helped.) `lines`: in the open, who has
-/// whom before them. Whatever one does to another there, they can see each other and are near enough.
+/// `combat.fight`: the people against the dead on them, four rounds, and more for whoever is held then. (Phase
+/// 3G: a lunge that lands takes hold. The teeth follow a round later, unless they get loose or are helped.)
+/// `lines`: in the open, who has whom before them. Whatever one does to another there, they can see each other
+/// and are near enough.
 fn fight(
     r: &mut Run,
     g: &mut Generator,
@@ -1868,13 +1876,19 @@ fn fight(
     // who has hold of whom: what lands is a grab first, and the teeth come in the round after, unless
     // they get loose or somebody gets it off them
     let mut holds: BTreeMap<usize, usize> = BTreeMap::new();
-    // (those still held after the last round have one more, in which nothing else happens)
-    for round in 0..=ROUNDS {
-        let last = round == ROUNDS;
+    // (those still held after the four rounds have more, in which nothing else happens: see `HELD_ROUNDS`)
+    let last_round = ROUNDS - 1 + r.cfg.f_opt("encounter.held_rounds", HELD_ROUNDS)?.clamp(1.0, 100.0) as usize;
+    // (how much worse another bite makes it in those, of what it does before: as much, unless somebody tries it out)
+    let held_hurt = r.cfg.f_opt("encounter.held_hurt", 1.0)?.clamp(0.0, 1.0);
+    let mut till = 0;
+    for round in 0..=last_round {
+        let (only_held, last) = (round >= ROUNDS, round == last_round);
         let standing: Vec<usize> = zs.iter().copied().filter(|z| !gone.contains(z)).collect();
-        if standing.is_empty() || last && holds.is_empty() {
+        if standing.is_empty() || only_held && holds.is_empty() {
             break;
         }
+        till = round;
+        let worse = if only_held { held_hurt } else { 1.0 };
         for s in sides.iter_mut() {
             if !s.out && !s.down && holds.values().any(|p| *p == s.i) {
                 struggle(r, g, c, page, round, s, &mut holds, &mut tg, &kind, &mut undone)?;
@@ -1889,7 +1903,7 @@ fn fight(
         // help each other
         let mut swing_at: HashMap<usize, usize> = HashMap::default();
         for s in &sides {
-            if s.able() && !s.gun && !last && !busy.contains(&s.i) {
+            if s.able() && !s.gun && !only_held && !busy.contains(&s.i) {
                 let before: Vec<usize> = standing.iter().copied().filter(|&z| meets(z, s.i)).collect();
                 if !before.is_empty() {
                     swing_at.insert(s.i, pick(g, s, &before)?);
@@ -1915,13 +1929,13 @@ fn fight(
                 by.min_by_key(|z| (kind[z] == BRUTE, *z)).map(|z| (p, z))
             };
             let next: Vec<(usize, usize)> = caught.iter().copied().filter(|p| *p != me).filter_map(holder).collect();
-            if !next.is_empty() && (last || g.random() < if sides[k].gun { 0.5 } else { 0.85 }) {
+            if !next.is_empty() && (only_held || g.random() < if sides[k].gun { 0.5 } else { 0.85 }) {
                 let of = next[k % next.len()];
                 help(r, g, c, page, round, &mut sides[k], of, &mut holds, &mut tg, &kind, &mut undone)?;
                 undone.settle(&mut gone, &mut staggered, &mut crippled, &mut hit_by);
                 continue;
             }
-            if last {
+            if only_held {
                 continue;
             }
             if sides[k].gun && sides[k].reloading > 0 {
@@ -2021,7 +2035,7 @@ fn fight(
             }
         }
         sides.iter_mut().for_each(|s| s.pressed = false);
-        for (k, &z) in standing.iter().filter(|z| !last && !holds.contains_key(z)).enumerate() {
+        for (k, &z) in standing.iter().filter(|z| !only_held && !holds.contains_key(z)).enumerate() {
             let who = if indoors {
                 Some(ids[k % ids.len()])
             } else {
@@ -2092,7 +2106,7 @@ fn fight(
                         rc.kills += 1;
                     }
                 } else {
-                    outcome::hurt(r, g, si, 1.0, None, 0.2)?;
+                    outcome::hurt(r, g, si, worse, None, 0.2)?;
                     r.blow(page, act(round, Deed::Feed, Came::Torn, Arm::Hands, biter, si));
                 }
                 continue;
@@ -2130,7 +2144,8 @@ fn fight(
             let mut was_killed = false;
             // (only a brute kills somebody who is still on their feet. With the others it is the pain that puts them
             // out, and then they are fed on)
-            let done_for = g.random() < p_dead;
+            // (in the very last round they are overpowered, whatever the dice say)
+            let done_for = g.random() < p_dead || last;
             let felled = done_for && kind[&biter] != BRUTE;
             if done_for && !felled {
                 outcome::kill_by(r, g, &mut c.w, si, biter as i64, Wound::Crushed)?;
@@ -2170,7 +2185,7 @@ fn fight(
                         sides[ks].how = "torn";
                     }
                     // bitten already: torn up worse
-                    outcome::hurt(r, g, si, if scratch { 0.8 } else { 2.0 }, None, 0.2)?;
+                    outcome::hurt(r, g, si, worse * if scratch { 0.8 } else { 2.0 }, None, 0.2)?;
                 }
             }
             let came = match sides[ks].how {
@@ -2208,6 +2223,7 @@ fn fight(
             }
         }
     }
+    debug_assert!(holds.is_empty(), "a fight is over and somebody is held: {holds:?}");
     // ---- what's left
     // (whoever still lies there is dragged off by those who stand, or left to the undead)
     for ks in (0..sides.len()).filter(|&k| sides[k].down && !sides[k].out).collect::<Vec<_>>() {
@@ -2217,7 +2233,7 @@ fn fight(
         match over.filter(|_| !sides.iter().any(|o| o.able())) {
             Some(z) => {
                 outcome::kill_by(r, g, &mut c.w, si, z as i64, Wound::Bitten)?;
-                r.blow(page, act(ROUNDS, Deed::Feed, Came::Killed, Arm::Hands, z, si));
+                r.blow(page, act(till, Deed::Feed, Came::Killed, Arm::Hands, z, si));
                 killed.push(si);
                 bitten.retain(|&p| p != si);
                 (sides[ks].out, sides[ks].how) = (true, "killed");
