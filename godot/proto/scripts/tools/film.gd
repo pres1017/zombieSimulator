@@ -171,6 +171,10 @@ const FILMS := {
 	"74-grips-269-shooter": {of = INDOORS, at = 269, look = "t0", ppm = 56.0, pace = 2, from = 14, lasts = 29, follow = 0, who = 534, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
 	"75-grips-270-joan": {of = INDOORS, at = 270, look = "t0", ppm = 56.0, pace = 2, from = 14, lasts = 29, follow = 0, who = 533, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
 	"76-grips-221-dorothy": {of = INDOORS, at = 221, look = "t0", ppm = 60.0, faces = 2, pace = 2, from = 14, lasts = 57, follow = 0, who = 6477, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	# (two things that the picture left out until Astra's second review: somebody held who struggles in vain late in a
+	# crowded fight, and the first shot of a fight that misses one of the undead that comes late to it)
+	"77-crowd-struggle": {of = INDOORS, at = 303, look = "t0", ppm = 56.0, faces = 2, pace = 2, from = 20, lasts = 29, follow = 0, who = 7160, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"78-late-first-miss": {of = ["severe", 22], at = 404, look = "t0", ppm = 56.0, faces = 3, pace = 2, from = 18, lasts = 26, follow = 0, who = 4496, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
@@ -205,7 +209,7 @@ func run() -> void:
 	await frames(3)
 	var n := Main.arg("name")
 	# (those before Phase 5 are as they were made then)
-	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.contains("-grips-") or n.left(2) in ["21", "22", "23", "24", "25", "26", "27", "28", "29"] else "4") == "5")
+	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.contains("-grips-") or n.left(2) in ["21", "22", "23", "24", "25", "26", "27", "28", "29", "77", "78"] else "4") == "5")
 	var of: Array = FILMS[n].get("of", ["catastrophic", 7587])
 	var started: bool
 	if Main.arg("run") != "": # (a moment that was kept: see film.sh)

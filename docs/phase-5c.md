@@ -116,17 +116,39 @@ Working out a frame offline (not the phone, nothing drawn, 900 frames of a 30 s 
 
 **A crowd is heavy, before and after.** In the new run of seed 1 there are 36 people and 70 undead in one fight in building 3744 at tick 304; until now the largest of that day had 15 and 18. From the same moment a frame takes 15–28 ms offline with the old picture and with the new one (slowest 60–116 ms, and as much apart from one run to the next). So it is not this change that makes it slow, but it has to be looked at on the phone.
 
+### The two cues on film
+
+Both are of real runs, East Navarro, severe, 10 simulated seconds per second, the card hidden. The times are those of the MP4. In both it is the marked person.
+
+| Film | Run | What to look for |
+| --- | --- | --- |
+| `77-crowd-struggle` | Seed 1, tick 304, building 3744, person 7160 (light blue), 36 people and 70 undead in the fight | 00:04.2 caught. **00:05.5 struggles in vain**, 00:06.0 bitten. 00:07.1 struggles in vain again, and somebody else pulls the attacker off |
+| `78-late-first-miss` | Seed 22, tick 405, building 1192, person 4496 | The small one of the undead at the lower left comes from a fight outside and is there at 00:04.2. **00:04.4 the first shot misses it**: a flash, and nothing happens to it. 00:05.3 the second hits it |
+
+Before the last correction neither struggle in 77 and not the first flash in 78 would have been seen. That was checked with a copy of the app that writes down what it plays and what was left out before. The camera is as close as in the other films and only turned by quarters.
+
 ### Still to do on the Pixel 7a
 
-**Pending: no device was available.** The engine goes another way now, so the scenes of the two builds are no longer the same. Take the busiest of each. East Navarro, severe, seed 1, in the `zomsim-look` APK of each commit's godot run:
+**Pending: no device was available.** Two builds of the `zomsim-look` APK: 0.3.348 (`403cf20`, before) and the one of this branch's head (after). In each a new run: East Navarro, severe, seed 1.
 
-| | `403cf20` | This one |
+Android does not take an older build over a newer one. So measure 0.3.348 first. If a newer one is installed already it has to be removed for that, **and its saved runs go with it**.
+
+| | Before | After |
 | --- | --- | --- |
-| Indoors | Day 1, 18:25: open Joan Metcalf's house | Day 1, 21:05: open building 3744, at 15643, 21981 (person 97) |
-| Outdoors | Day 1, 20:35, close by 15640, 21986 (person 1303) | Day 1, 19:10, close by 15605, 22021 (person 5992) |
+| Indoors | Stop while the clock says Day 1, 18:21 to 18:24. Find Joan Metcalf: her house opens | Stop at Day 1, 21:01 to 21:04. Find Ana Mejia: the church (building 3744) opens |
+| Outdoors | Stop at Day 1, 20:31 to 20:34, no building open | Stop at Day 1, 19:06 to 19:09, no building open |
 
-1. Stop there and run Measure drawing. It plays ten ticks of fights first.
-2. Compare the 95% and the slowest frame of `fights` in the two reports. Indoors the crowd of the new build is several times as large: a slower frame there is a finding about crowds, and only outdoors one about this change.
+Then Menu, Developer, Measure drawing. The report is on the clipboard afterwards, and the run is back where it was. Needed of it, under `fights`: `most_in_one`, `played.frame_ms.p95` and `.max`, and `worst`. Its `played` is every other one of ten ticks.
+
+Measure drawing goes to the busiest fight of each tick by itself, wherever that is. The same steps, tried out on a computer, lead to these (people and undead together):
+
+| | Before | After |
+| --- | --- | --- |
+| Indoors, each tick | 20, 10, 17 in Joan's house (270 to 272); then 3, 15, 9, 12, 11, 2, 3 elsewhere | 69, 97, 106, 119, 130, 133, 134, 135, 135, 135, all in building 3744 (302 to 311) |
+| Outdoors, each tick | 33, 27, 17, 6, 6, 5, 5, 4, 3, 3 (296 to 305; whether those after 298 are in closed buildings was not looked up) | 40, 13, 26, 26, 2, 2, 33, 3, 2, 2 (279 to 288; 283 and 286 to 288 are in closed buildings) |
+
+- **Indoors it is not the same load**: a slower frame there is a finding about crowds, not about this change. Only outdoors are the largest fights of a like size (33 and 40).
+- `worst` names the tick of each slow frame, so it can be looked up above how many were there.
 
 ### Known limits
 
