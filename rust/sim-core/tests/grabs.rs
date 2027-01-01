@@ -181,3 +181,127 @@ fn a_gun_at_arms_length() {
     assert!(free.0 > 100 && pressed.0 > 40);
     assert!(rate(pressed) < 0.85 * rate(free));
 }
+
+/// How a fight ended for whoever was held in it.
+#[derive(Default, Debug)]
+struct Ends {
+    loose: usize,
+    helped: usize,
+    dead: usize,
+    /// Still held after the fourth round, and by more than one.
+    longer: usize,
+    many: usize,
+    /// Somebody still on their feet had struggled in vain in the fourth round.
+    in_vain: usize,
+    /// It came to the very last round for somebody.
+    capped: usize,
+    /// The last round of all.
+    round: u8,
+}
+
+/// Follows every grip from blow to blow: each is broken by something that is on record, or whom it had is dead. After
+/// the fourth round there are only struggles, help and teeth. `last`: the very last round there can be.
+fn every_grip_ends(all: &[Clash], last: u8) -> Ends {
+    let mut e = Ends::default();
+    for c in all.iter().filter(|c| c.more == 0) {
+        let mut holds: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut counted = false;
+        for b in &c.blows {
+            if b.round >= 4 {
+                if !counted {
+                    counted = true;
+                    assert!(!holds.is_empty(), "it goes on and nobody is held: {c:?}");
+                    let of = |p: u32| holds.values().filter(|h| **h == p).count();
+                    e.longer += 1;
+                    e.many += usize::from(holds.values().any(|p| of(*p) > 1));
+                    let vain =
+                        |b: &&Blow| b.round == 3 && b.deed == Deed::Struggle && holds.values().any(|p| *p == b.by);
+                    e.in_vain += usize::from(c.blows.iter().any(|b| vain(&b)));
+                }
+                let of = match b.deed {
+                    Deed::Struggle => b.by,
+                    Deed::Pull => b.of,
+                    Deed::Bite | Deed::Feed => b.at,
+                    // (a blade at one that has somebody else, or a pistol against the one that has them)
+                    Deed::Swing | Deed::Shot => *holds.get(&b.at).expect("fires or strikes at one that holds nobody"),
+                    d => panic!("{d:?} after the fourth round: {c:?}"),
+                };
+                assert!(b.deed != Deed::Shot || of == b.by && b.arm == Arm::Handgun, "takes aim: {c:?}");
+                // (or whoever lies there is left to one that did not have hold of them)
+                let left = b.deed == Deed::Feed && b.came == Came::Killed && holds.is_empty();
+                assert!(left || holds.values().any(|p| *p == of), "{b:?}: {c:?}");
+            }
+            match (b.deed, b.came) {
+                (Deed::Lunge, Came::Held) => _ = holds.insert(b.by, b.at),
+                (Deed::Struggle | Deed::Shot | Deed::Pull | Deed::Swing, came) if came >= Came::Staggered => {
+                    if holds.remove(&b.at).is_some() {
+                        *(if matches!(b.deed, Deed::Struggle) { &mut e.loose } else { &mut e.helped }) += 1;
+                    }
+                }
+                (Deed::Bite | Deed::Feed, Came::Killed) => {
+                    holds.retain(|_, p| *p != b.at);
+                    e.dead += 1;
+                    e.capped += usize::from(b.round == last);
+                }
+                _ => {}
+            }
+        }
+        assert!(holds.is_empty(), "somebody is held and it is over: {holds:?} {c:?}");
+        e.round = e.round.max(c.blows.iter().map(|b| b.round).max().unwrap_or(0));
+    }
+    assert!(e.round <= last, "{e:?}");
+    e
+}
+
+/// No fight ends with somebody held: whoever struggled in vain in the fourth round goes on, against one or several, with
+/// help or without it.
+#[test]
+fn nobody_is_held_when_it_is_over() {
+    let weak = |s: &mut Snapshot, p: usize, _: usize| s.sim.H.melee.data[p] = 0.0;
+    let alone = every_grip_ends(&fights(OFTEN, 1, 1, 3, weak), 15);
+    let several = every_grip_ends(&fights(OFTEN, 1, 3, 3, weak), 15);
+    let helped = every_grip_ends(&fights(OFTEN, 3, 3, 3, weak), 15);
+    println!("alone {alone:?}\nseveral {several:?}\nhelped {helped:?}");
+    assert!(alone.in_vain > 5 && alone.loose > 5 && alone.dead > 5 && alone.many == 0);
+    assert!(several.many > 5 && several.longer > 10);
+    assert!(helped.helped > 10 && helped.longer > 5);
+}
+
+/// If they are at it for as long as there is, whoever is still held then is overpowered, and that is on record: they are
+/// not let go of without a word.
+#[test]
+fn whoever_is_held_in_the_very_last_round_does_not_get_away() {
+    let weak = |s: &mut Snapshot, p: usize, _: usize| s.sim.H.melee.data[p] = 0.0;
+    // (one more round, so that many come to it; the strongest grip and the weakest of teeth)
+    let mut all = vec![];
+    for seed in 0..3 {
+        let seed = format!("run.seed={}", 11 + seed);
+        let sets = [AFTERNOON[0], AFTERNOON[1], &seed, OFTEN, "encounter.held_rounds=1"];
+        let (mut s, native) = start_with(&sets);
+        let (x, y) = field(&s, 460.0);
+        for (g, p) in strangers(&s, 0, 49).into_iter().enumerate() {
+            let (cx, cy) = (x + 90.0 * (g % 7) as f32 - 270.0, y + 90.0 * (g / 7) as f32 - 270.0);
+            plain(&mut s, p);
+            put_out(&mut s, p, cx, cy);
+            s.sim.H.action.data[p] = A_FIGHT;
+            weak(&mut s, p, 0);
+            (0..2).for_each(|j| _ = spawn(&mut s, cx + 1.0 + j as f32, cy + 3.0));
+        }
+        let mut r: Run = attached(s, &native);
+        r.encounters_alone().unwrap();
+        // (whoever the last round leaves alive has got loose in it; the others are dead in the run, too)
+        for b in r.clashes().iter().flat_map(|c| &c.blows).filter(|b| b.round == 4 && b.came == Came::Killed) {
+            assert!(!r.snap.sim.H.alive.data[b.at as usize]);
+        }
+        all.extend(r.clashes().iter().cloned());
+    }
+    let e = every_grip_ends(&all, 4);
+    println!("{e:?}");
+    assert!(e.capped > 10 && e.loose > 0 && e.round == 4);
+    // (a bite in it is always followed by the end)
+    for c in &all {
+        for b in c.blows.iter().filter(|b| b.round == 4 && b.deed == Deed::Bite && b.came != Came::Killed) {
+            assert!(c.blows.iter().any(|o| o.round == 4 && o.at == b.at && o.came == Came::Killed), "{c:?}");
+        }
+    }
+}

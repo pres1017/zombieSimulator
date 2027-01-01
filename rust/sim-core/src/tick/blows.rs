@@ -16,7 +16,7 @@ use super::Run;
 pub enum How {
     /// The undead come across open ground, and whoever has a gun fires at them.
     Approach,
-    /// Hand to hand, or at arm's length: four rounds.
+    /// Hand to hand, or at arm's length: four rounds, and more while somebody is held.
     Close,
     /// Fire from a window at those before the house and in the street.
     Window,
@@ -115,7 +115,8 @@ impl Arm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Blow {
-    /// 0 to 4 in a close fight (4: only those still held, and who helps them); else 0.
+    /// 0 to 3 in a close fight, and from 4 on (to 15 at most) only for those still held and whoever helps
+    /// them, until nobody is; else 0.
     pub round: u8,
     pub deed: Deed,
     pub came: Came,

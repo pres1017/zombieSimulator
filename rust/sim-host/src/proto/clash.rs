@@ -32,6 +32,9 @@ const MOST: f32 = 0.42;
 const SHORT: f32 = 0.3;
 /// s of a close round: as it is, and in brief.
 const ROUND: [f32; 2] = [2.2, 1.4];
+/// From this round on there are only those still held, and whoever helps them: so much of the time is enough for that.
+const HELD_FROM: u8 = 4;
+const HELD_TAKES: f32 = 0.68;
 /// s until they are upon each other.
 const LEAD: f32 = 1.3;
 /// So long before it, s, whoever comes from farther off can be on the way.
@@ -104,8 +107,8 @@ const APART: (f32, f32) = (0.46, 0.62);
 const PRONE: f32 = 0.42;
 /// How long the others who came for somebody take to see that they are down, s: at least, and up to so much more.
 const DAWNS: (f32, f32) = (0.35, 1.1);
-/// Whoever gets loose at the end: when they push off, how long that takes, and the steps back, s and m.
-const LOOSE: (f32, f32, f32, f32) = (0.55, 0.4, 0.95, 1.5);
+/// The steps back of whoever is hurt and has got loose for good, s and m.
+const LOOSE: (f32, f32) = (0.95, 1.5);
 /// From the back up onto the feet, s.
 const RISES: f32 = 2.6;
 /// How far those who wrestle sway to and fro, m, and what an attempt to get loose moves them, m.
@@ -362,16 +365,20 @@ pub struct Fights {
     pub fell: HashMap<Who, P>,
 }
 
-/// The blows that are shown: all, or those that something came of and the first of whoever else did
-/// anything.
+/// The blows that are shown: all, or those that something came of, what somebody held tries in vain, the first shot of
+/// whoever fires (there are those who heard it), and the first of whoever else did anything.
 fn told(c: &Clash, brief: bool) -> Vec<Blow> {
     if !brief {
         return c.blows.clone();
     }
-    let counts = |b: &Blow| b.came > Came::Stopped || b.came == Came::Held || b.deed == Deed::Break;
+    let counts =
+        |b: &Blow| b.came > Came::Stopped || b.came == Came::Held || matches!(b.deed, Deed::Break | Deed::Struggle);
     let mut did: HashSet<(bool, u32)> =
         c.blows.iter().filter(|b| counts(b)).map(|b| (b.deed.of_the_undead(), b.by)).collect();
-    c.blows.iter().filter(|b| counts(b) || did.insert((b.deed.of_the_undead(), b.by))).copied().collect()
+    let mut fired: HashSet<u32> = HashSet::new();
+    let mut first = |b: &Blow| b.deed == Deed::Shot && fired.insert(b.by);
+    let own = c.blows.iter().filter(|b| first(b) | counts(b) || did.insert((b.deed.of_the_undead(), b.by)));
+    own.copied().collect()
 }
 
 /// The rounds in which something is shown, in order.
@@ -380,6 +387,11 @@ fn rounds(blows: &[Blow]) -> Vec<u8> {
     r.sort_unstable();
     r.dedup();
     r
+}
+
+/// s that a round takes.
+fn takes(round: u8, brief: bool) -> f32 {
+    ROUND[usize::from(brief)] * if round < HELD_FROM { 1.0 } else { HELD_TAKES }
 }
 
 /// Of whoever fires most, how many times.
@@ -399,7 +411,7 @@ fn long(c: &Clash, brief: bool) -> f32 {
     let b = told(c, brief);
     let n = volley(&b);
     match c.how {
-        How::Close => LEAD + rounds(&b).len().max(1) as f32 * ROUND[usize::from(brief)] + 0.5,
+        How::Close => LEAD + rounds(&b).into_iter().map(|r| takes(r, brief)).sum::<f32>().max(takes(0, brief)) + 0.5,
         _ if n == 0 => 0.0,
         _ => 1.1 + n as f32 * gap(n),
     }
@@ -410,9 +422,49 @@ fn from_window(c: &Clash) -> bool {
     matches!(c.how, How::Window | How::Watch)
 }
 
+/// Whether anything comes of what one of the undead does, or is done to it.
+fn lands(c: &Clash, z: u32) -> bool {
+    let of = |b: &&Blow| if b.deed.of_the_undead() { b.by == z } else { b.at == z };
+    c.blows.iter().filter(of).any(|b| b.came != Came::Nothing)
+}
+
+/// Everybody who has to do with a blow.
+fn parties(b: &Blow) -> impl Iterator<Item = Who> {
+    let undead = b.deed.of_the_undead();
+    [(undead, b.by), (!undead, b.at), (false, b.of)].into_iter().filter(|w| w.1 != u32::MAX)
+}
+
 /// Everybody in a fight.
 fn all(c: &Clash) -> impl Iterator<Item = Who> + '_ {
     c.people.iter().map(|p| (false, p.id)).chain(c.undead.iter().map(|p| (true, p.id)))
+}
+
+/// Until when those of the fights before are busy with them, s.
+#[derive(Default)]
+struct Busy {
+    all: HashMap<Who, f32>,
+    by_hand: HashMap<Who, f32>,
+}
+
+impl Busy {
+    /// When a fight can begin: whoever was in one before has to be done with it. But hand to hand the people do not wait
+    /// for one of the undead that is still at somebody else: it joins them when it can ([`Reel::close`]). What comes
+    /// from windows is all at once, but for those who were fought hand to hand before.
+    fn until(&self, c: &Clash) -> f32 {
+        let before = if from_window(c) { &self.by_hand } else { &self.all };
+        let own = all(c).filter(|w| !w.0 || c.how != How::Close);
+        own.filter_map(|w| before.get(&w)).copied().fold(0.0, f32::max)
+    }
+
+    fn with(&mut self, c: &Clash, end: f32) {
+        for w in all(c) {
+            let f = self.all.entry(w).or_default();
+            *f = f.max(end);
+            if !from_window(c) {
+                self.by_hand.insert(w, *f);
+            }
+        }
+    }
 }
 
 /// (see [`Bout::paced`]) Always as fast as now.
@@ -421,27 +473,19 @@ const SAME: (f32, f32) = (f32::MIN, 1.0);
 impl Bout {
     fn new(clashes: &[Clash], own: &[usize], lasts: f32) -> Bout {
         let lay = |brief: bool| {
-            // whoever was in one before has to be done with it; what comes from windows is all at once, but
-            // for those who were fought hand to hand before
-            let mut free: HashMap<Who, f32> = HashMap::new();
-            let mut by_hand: HashMap<Who, f32> = HashMap::new();
+            let mut busy = Busy::default();
             let mut end: f32 = 0.0;
             let mut out = vec![];
             for &k in own {
                 let c = &clashes[k];
-                let before = if from_window(c) { &by_hand } else { &free };
-                let t = all(c).filter_map(|w| before.get(&w)).copied().fold(0.0, f32::max);
-                let l = long(c, brief);
+                let (t, l) = (busy.until(c), long(c, brief));
                 out.push((k, t, l));
                 if l > 0.0 {
-                    all(c).for_each(|w| {
-                        let f = free.entry(w).or_default();
-                        *f = f.max(t + l);
-                        if !from_window(c) {
-                            by_hand.insert(w, *f);
-                        }
-                    });
-                    end = end.max(t + l);
+                    // (those who come to it later are about as long at it from then on)
+                    let late = c.undead.iter().filter(|z| c.how == How::Close && lands(c, z.id));
+                    let late = late.filter_map(|z| busy.all.get(&(true, z.id))).copied().fold(t, f32::max);
+                    busy.with(c, late + l);
+                    end = end.max(late + l);
                 }
             }
             (out, end)
@@ -472,15 +516,15 @@ impl Bout {
     fn lay(&self, clashes: &[Clash], at: &mut HashMap<Who, P>, ground: &Ground) -> (Reel, Vec<(usize, f32, f32)>, f32) {
         let (mut r, mut own, mut long) = (Reel::default(), self.clashes.clone(), self.long);
         // (where many go for the same one it takes longer than was thought, and what follows comes later)
-        let mut later = 0.0;
+        let mut busy = Busy::default();
         for (k, from, lasts) in &mut own {
             let c = &clashes[*k];
-            if !from_window(c) || *from > 0.0 {
-                *from += later;
-            }
+            *from = busy.until(c);
             r.of = *k;
             let end = r.lay(c, *from, self.brief, at, ground).max(*from + *lasts);
-            later += end - *from - *lasts;
+            if *lasts > 0.0 {
+                busy.with(c, end);
+            }
             *lasts = end - *from;
             long = long.max(end);
         }
@@ -1005,18 +1049,22 @@ impl Fights {
                 Some(Doing::Ward)
             }
             Some(Doing::Feed) if !had(|d| *d == Doing::Feed) => Some(Doing::Claws),
+            // (nor do they take aim before their own fight begins)
+            Some(Doing::Aim(_)) if !had(|d| matches!(d, Doing::Aim(_) | Doing::Fire(_))) => None,
             rest => rest,
         };
+        // (it can be one of several that go on one after the other)
+        let begins = p.acts.first().filter(|_| !who.0).map_or(0.0, |a| a.from.max(0.0));
         let (what, far) = match act {
             _ if down => (Doing::Down, 1.0),
             Some(a) => (a.what, ((t - a.from) / (a.to - a.from).max(1e-3)).clamp(0.0, 1.0)),
             None if moving => (Doing::Goes, 0.0),
-            None if t < 0.0 => {
-                // (at arm's length already they do not wait for it with their hands down)
-                let foe = p.acts.iter().find_map(|a| a.toward).and_then(|o| self.at.get(&o));
-                let near = foe.is_some_and(|q| dist(*q, m.at) < 1.6);
+            None if t < begins || t < 0.0 => {
+                // (at arm's length already, whichever of them it is, they do not wait for it with their hands down)
+                let foe = |w: &Who| w.0 != who.0 && self.of.get(w) == Some(&k);
+                let near = self.at.iter().any(|(w, q)| dist(*q, m.at) < 1.6 && foe(w));
                 match rest {
-                    Some(rest @ (Doing::Claws | Doing::Aim(_) | Doing::Guard)) if near => (rest, 0.0),
+                    Some(rest @ (Doing::Claws | Doing::Guard)) if near => (rest, 0.0),
                     _ if near && !who.0 => (Doing::Ward, 0.0),
                     _ => (Doing::Ready, 0.0),
                 }
@@ -1303,34 +1351,49 @@ impl Reel {
         ground: &Ground,
     ) -> f32 {
         let free = ground.free;
-        let round = ROUND[usize::from(brief)];
         let people: Vec<u32> = c.people.iter().map(|p| p.id).filter(|&p| at.contains_key(&(false, p))).collect();
         if people.is_empty() {
             return from;
         }
-        // (whoever comes from another fight is first done with that, and then needs the time to get here)
-        let after_that = |r: &Reel, who: Who, far: f32| {
-            let free = r.parts.contains_key(&who).then(|| r.done(who, from))?;
-            Some((free, free.max(from) - from + (far / COMES).min(EARLY + LEAD)))
-        };
-        let lead = c.undead.iter().filter_map(|z| {
-            let own = *at.get(&(true, z.id))?;
+        // whichever of the undead comes from another fight is first done with that, and then needs the time to get here.
+        // Nobody waits for it: it joins them when it is there (but if there is no other, it all begins with it)
+        let mut late: HashMap<u32, (f32, f32)> = HashMap::new();
+        let mut first = f32::MAX;
+        for z in c.undead.iter().map(|z| z.id) {
+            let Some(&own) = at.get(&(true, z)) else { continue };
             let near = people.iter().map(|p| dist(at[&(false, *p)], own)).fold(f32::MAX, f32::min);
-            Some(after_that(self, (true, z.id), near)?.1)
-        });
-        let lead = lead.fold(LEAD, f32::max);
+            let free = self.parts.contains_key(&(true, z)).then(|| self.quits(z));
+            let there = free.map_or(from + LEAD, |f| f.max(from) + (near / COMES).clamp(0.3, EARLY + LEAD));
+            if let Some(f) = free.filter(|_| there > from + LEAD) {
+                late.insert(z, (f, there));
+            }
+            first = first.min(there);
+        }
+        let from = if first < f32::MAX { from.max(first - LEAD) } else { from };
+        late.retain(|_, l| l.1 > from + LEAD + 1e-3);
+        let lead = LEAD;
+        for &p in &people {
+            // (what was left of an earlier fight is over)
+            [Doing::Ward, Doing::Nurse].into_iter().for_each(|d| self.cut((false, p), d, from));
+        }
+        // (those with a gun are not waited for at arm's length)
+        let gun = |p: u32| blows.iter().find(|b| b.by == p && b.deed == Deed::Shot).map(|b| b.arm);
         // whoever they go for gets up from the table and out from between the furniture, to where there is room
         for &p in people.iter().filter(|p| blows.iter().any(|b| b.deed == Deed::Lunge && b.at == **p)) {
             let (who, own) = ((false, p), at[&(false, p)]);
             let taken = |q: P| people.iter().any(|o| *o != p && dist(at[&(false, *o)], q) < 0.8);
+            // (not away from one that is upon them already)
+            if gun(p).is_some()
+                && c.undead.iter().any(|z| at.get(&(true, z.id)).is_some_and(|q| dist(*q, own) < NEARER))
+            {
+                continue;
+            }
             let Some(q) = roomier(own, free, &taken) else { continue };
             self.join(who, (from, from + (0.7 * lead).min(1.6)), (ground.way)(own, q));
             at.insert(who, q);
         }
         // each of the undead goes to the one it is after, or who is after it, or the nearest
         let mut stands: HashMap<u32, (u32, P)> = HashMap::new();
-        // (those with a gun are not waited for at arm's length)
-        let gun = |p: u32| blows.iter().find(|b| b.by == p && b.deed == Deed::Shot).map(|b| b.arm);
         let mut round_: HashMap<u32, usize> = HashMap::new();
         let mut others: Vec<(Who, P, bool)> = (ground.about)();
         others.retain(|o| !at.contains_key(&o.0) && !self.parts.contains_key(&o.0));
@@ -1350,7 +1413,13 @@ impl Reel {
             let base = if dist(to, spot) > 0.4 { (spot.1 - to.1).atan2(spot.0 - to.0) } else { TAU * dice(z, 405) };
             let r = (ground.near)((false, p));
             let mut best = mix(to, spot, (0.6 * r / dist(to, spot).max(0.6 * r)).min(1.0));
-            let off = OFF.iter().copied().filter(|o| gun(p).is_some() && r < 1.5 && *o <= dist(to, spot).max(OFF[2]));
+            let armed = gun(p).is_some() && r < 1.5;
+            let clear = |q: P| free(to, q) && stands.values().all(|s| dist(s.1, q) > 0.5);
+            // (nobody makes room for a shot: one that is close to them already stays as near as it is)
+            let near = dist(to, spot).max(UPON);
+            let r = if armed { r.min(near) } else { r };
+            let stays = armed && near < OFF[2] && clear(spot);
+            let off = OFF.iter().copied().filter(|o| armed && *o <= near);
             let places: Vec<P> = off
                 .chain([r])
                 .flat_map(|r| (0..12).map(move |k| (r, k)))
@@ -1358,7 +1427,7 @@ impl Reel {
                     let a = base + TURNS[(*n + k) % TURNS.len()];
                     (to.0 + r * a.cos(), to.1 + r * a.sin())
                 })
-                .filter(|q| free(to, *q) && stands.values().all(|s| dist(s.1, *q) > 0.5))
+                .filter(|q| clear(*q))
                 .collect();
             // (where one sees it best, and nobody is in the way; as far off as there is room)
             let mut others = about.clone();
@@ -1366,7 +1435,10 @@ impl Reel {
             if let Some(q) = places.iter().min_by_key(|q| ground.crowded(to, **q, &others)) {
                 best = *q;
             }
-            if places.is_empty() && !free(to, best) {
+            if stays {
+                best = spot;
+            }
+            if !stays && places.is_empty() && !free(to, best) {
                 // (no room but close to them, on their side of the wall)
                 let near = TURNS.iter().map(|a| (to.0 + 0.6 * r * (base + a).cos(), to.1 + 0.6 * r * (base + a).sin()));
                 best = near.into_iter().find(|q| free(to, *q)).unwrap_or(to);
@@ -1377,11 +1449,18 @@ impl Reel {
             let far: f32 = way.windows(2).map(|w| dist(w[0], w[1])).sum();
             // (across open ground while they are fired at)
             let takes = (far / COMES).clamp(LEAD - 0.3 * dice(z, 406), EARLY + LEAD);
-            let takes =
-                after_that(self, (true, z), far).map_or(takes, |f| takes.min(from + lead - f.0.max(from)).max(0.2));
-            self.join((true, z), (from + lead - takes, from + lead), way);
+            let (takes, there) = match late.get_mut(&z) {
+                Some((free, there)) => {
+                    *there = there.max(*free + (far / COMES).clamp(0.3, EARLY + LEAD));
+                    ((*there - *free).min(takes), *there)
+                }
+                None => (takes.min(from + lead - self.quits(z)).max(0.2), from + lead),
+            };
+            // (it lets go of whoever it was at)
+            [Doing::Feed, Doing::Grab, Doing::Claws].into_iter().for_each(|d| self.cut((true, z), d, there - takes));
+            self.join((true, z), (there - takes, there), way);
             self.rest((true, z), Doing::Claws);
-            self.act((true, z), from + lead - 0.01, from + lead, Doing::Lunge, Some((false, p)));
+            self.act((true, z), there - 0.01, there, Doing::Lunge, Some((false, p)));
         }
         self.give_way(from, &mut others, &stands, at, ground);
         // whoever strikes at one of them goes there first
@@ -1451,20 +1530,38 @@ impl Reel {
         let mut dead: HashSet<u32> = HashSet::new();
         // when the last of them was knocked off somebody who lies there
         let mut loose: BTreeMap<u32, f32> = BTreeMap::new();
+        // when the last grip on somebody on their feet was broken, by which of them, and whether they were pulled away
+        let mut freed: BTreeMap<u32, (f32, u32, bool)> = BTreeMap::new();
+        // from when on those can go on who have waited for a late one, and whoever has to do with them; and the end of all
+        let mut after_it: HashMap<Who, f32> = late.iter().map(|(z, l)| ((true, *z), l.1)).collect();
+        let mut fin = next;
         let first: HashMap<u32, P> = people.iter().map(|p| (*p, at[&(false, *p)])).collect();
         for (n, r) in rounds(blows).into_iter().enumerate() {
-            let t = next;
+            let round = takes(r, brief);
+            let t0 = next;
             next += round;
-            let of: Vec<&Blow> = blows.iter().filter(|b| b.round == r).collect();
+            let waits = after_it.clone();
+            let since = |w: Who| waits.get(&w).copied().unwrap_or(t0);
+            let from_when = |b: &Blow| parties(b).map(since).fold(t0, f32::max);
+            // (what came of nothing before a late one was there is left out: nobody strikes at the air)
+            let there = |b: &&Blow| {
+                let Some(l) = late.get(&if b.deed.of_the_undead() { b.by } else { b.at }) else { return true };
+                let person = (false, if b.deed.of_the_undead() { b.at } else { b.by });
+                b.came != Came::Nothing || l.1 < since(person).max(t0) + 0.5 * round
+            };
+            let mut of: Vec<&Blow> = blows.iter().filter(|b| b.round == r).filter(there).collect();
+            // (whoever does not wait goes on)
+            of.sort_by_key(|b| from_when(b) > t0);
             let mut did: HashMap<u32, usize> = HashMap::new();
             // (those who come for a gun are never still)
-            for (&z, s) in stands.iter_mut().filter(|(z, _)| !down.contains(*z)) {
+            let comes = |z: &u32| late.get(z).is_some_and(|l| l.1 > t0);
+            for (&z, s) in stands.iter_mut().filter(|(z, _)| !down.contains(*z) && !comes(z)) {
                 let own = at[&(false, s.0)];
                 let far = dist(own, s.1);
                 if gun(s.0).is_some() && far > NEARER {
                     let q = mix(own, s.1, NEARER / far);
                     if free(own, q) {
-                        self.goal((true, z), t, t + 0.55 * round, q);
+                        self.goal((true, z), t0, t0 + 0.55 * round, q);
                         s.1 = q;
                     }
                 }
@@ -1472,6 +1569,22 @@ impl Reel {
             // (each in turn as the engine has them)
             let mut backed: HashSet<u32> = HashSet::new();
             for &b in &of {
+                let t = from_when(b);
+                // (only those who have to do with it wait until it is over)
+                macro_rules! until {
+                    ($t:expr) => {{
+                        let over: f32 = $t;
+                        fin = fin.max(over);
+                        if t > t0 {
+                            for w in parties(b) {
+                                let a = after_it.entry(w).or_insert(over);
+                                *a = a.max(over);
+                            }
+                        } else {
+                            next = next.max(over);
+                        }
+                    }};
+                }
                 // ---- the living
                 if matches!(b.deed, Deed::Shot | Deed::Swing | Deed::Reload) {
                     let who = (false, b.by);
@@ -1487,11 +1600,11 @@ impl Reel {
                     let free_ = if far > 3.0 { self.done(who, end) } else { f32::MIN };
                     let s = if far > 3.0 { s.max(free_ + (far / ACROSS).min(WAITS) + 0.3) } else { s };
                     let s = if b.deed == Deed::Reload { s } else { self.turn(who, (true, b.at), s, 0.3) };
-                    next = next.max(s + 0.5 * round);
+                    until!(s + 0.5 * round);
                     if b.came == Came::Down {
                         // (one has the time to see it)
                         down.insert(b.at);
-                        next = next.max(s + self.falls + 0.35);
+                        until!(s + self.falls + 0.35);
                     }
                     match b.deed {
                         Deed::Reload => self.act(who, t, t + 0.5 * round, Doing::Load, None),
@@ -1521,7 +1634,9 @@ impl Reel {
                     // (knocked off whoever lies there it is no longer over them)
                     let lay = held.get(&b.at).copied().filter(|p| felled.contains_key(p) && !dead.contains(p));
                     if b.came >= Came::Staggered {
-                        self.lets_go(&mut held, b.at, s);
+                        if let Some(p) = self.lets_go(&mut held, b.at, s) {
+                            freed.insert(p, (s, b.at, false));
+                        }
                     }
                     if let (Some(p), Came::Staggered) = (lay, b.came) {
                         felled.entry(p).or_default().retain(|z| *z != b.at);
@@ -1593,7 +1708,7 @@ impl Reel {
                         self.turn(who, (true, z), s, 0.3)
                     }
                 };
-                next = next.max(s + 0.4 * round);
+                until!(s + 0.4 * round);
                 self.blow(b, s);
                 let far = dist(own, st).max(0.05);
                 let near = (ground.near)((false, p));
@@ -1602,8 +1717,8 @@ impl Reel {
                 if b.deed == Deed::Struggle {
                     let off_with = b.came >= Came::Staggered;
                     self.parts.entry((false, p)).or_default().heaves.push((s - 0.1, (-dir.0, -dir.1)));
-                    if off_with {
-                        self.lets_go(&mut held, z, s);
+                    if off_with && self.lets_go(&mut held, z, s).is_some() {
+                        freed.insert(p, (s, z, false));
                     }
                     self.act((false, p), s - 0.1, s + 0.45, Doing::Shove(Arm::Hands), Some((true, z)));
                     if off_with {
@@ -1652,7 +1767,9 @@ impl Reel {
                     }
                     // (their hands are on it before it lets go, and then it reels away from the one it had)
                     let free_at = s + 0.3 * PULLS.0;
-                    self.lets_go(&mut held, z, free_at);
+                    if self.lets_go(&mut held, z, free_at).is_some() {
+                        freed.insert(p, (free_at, z, true));
+                    }
                     if felled.contains_key(&p) && !held.values().any(|h| *h == p) {
                         loose.insert(p, free_at);
                     }
@@ -1674,7 +1791,7 @@ impl Reel {
                         self.did.insert(w, s + PULLS.0 - 0.3);
                     }
                     self.had.insert((true, z), s + PULLS.0);
-                    next = next.max(s + PULLS.0 + 0.2);
+                    until!(s + PULLS.0 + 0.2);
                     continue;
                 }
                 // ---- on the ground: nobody holds them up any more, and those who have them kneel over them
@@ -1684,7 +1801,9 @@ impl Reel {
                     }
                     held.insert(z, p);
                     loose.remove(&p);
-                    self.kneel(z, p, s, 0.0, end, &mut felled, &mut stands, at, ground);
+                    // (one that comes from farther off has been on its way for it)
+                    let comes = (far > NEARER + 1.0).then_some(free_);
+                    self.kneel(z, p, s, (0.0, comes), end, &mut felled, &mut stands, at, ground);
                     if b.deed == Deed::Feed {
                         let cue = Cue::Blood(b.came == Came::Killed);
                         self.moments.push(Moment { at: s + 0.2, cue, by: (true, z), of: (false, p), from: None });
@@ -1697,7 +1816,7 @@ impl Reel {
                         self.cut((false, p), Doing::Writhe, over);
                         self.parts.entry((false, p)).or_default().down = Some(over);
                         dead.insert(p);
-                        next = next.max(over + TOPPLES.2);
+                        until!(over + TOPPLES.2);
                     }
                     continue;
                 }
@@ -1721,6 +1840,7 @@ impl Reel {
                 if b.came == Came::Held {
                     // it has them, until they get loose, somebody helps or it is over, however long that takes
                     held.insert(z, p);
+                    freed.remove(&p);
                     self.act((true, z), s, f32::MAX, Doing::Grab, Some((false, p)));
                     self.act((false, p), s, f32::MAX, Doing::Held, Some((true, z)));
                     continue;
@@ -1757,20 +1877,6 @@ impl Reel {
                     }
                     continue;
                 }
-                // (is it still on them in a later round?)
-                let on = |o: &&Blow| {
-                    o.round > r
-                        && (o.deed == Deed::Bite && o.at == p
-                            || o.deed == Deed::Feed && o.at == p
-                            || o.deed == Deed::Struggle && o.by == p
-                            || o.deed == Deed::Pull && o.of == p)
-                };
-                let still = b.came != Came::Killed && blows.iter().any(|o| on(&o));
-                // (whoever goes down is not let go of by that: whatever knocks the last of them off is on record)
-                if !still && b.came != Came::Felled {
-                    let all: Vec<u32> = held.iter().filter(|h| *h.1 == p).map(|h| *h.0).collect();
-                    all.into_iter().for_each(|z| self.lets_go(&mut held, z, s));
-                }
                 let till = (t + round).max(s + 0.8);
                 self.act((true, z), s, till, Doing::Grab, Some((false, p)));
                 let cue = Cue::Blood(b.came == Came::Killed);
@@ -1796,8 +1902,9 @@ impl Reel {
                         felled.insert(p, vec![]);
                         // (and whoever else came for them comes down upon them, too, unless it goes for somebody else)
                         let goes = |z: &u32| blows.iter().any(|o| o.round > r && o.by == *z && o.deed == Deed::Lunge);
+                        let here = |z: &u32| late.get(z).is_none_or(|l| l.1 <= falls);
                         let mut all: Vec<u32> =
-                            stands.iter().filter(|(z, s)| s.0 == p && !goes(z)).map(|x| *x.0).collect();
+                            stands.iter().filter(|(z, s)| s.0 == p && !goes(z) && here(z)).map(|x| *x.0).collect();
                         all.retain(|z| !down.contains(z));
                         all.sort_by_key(|o| (*o != z, *o));
                         if all.first() != Some(&z) {
@@ -1812,49 +1919,20 @@ impl Reel {
                             let nth = late.iter().position(|l| *l == o);
                             let share = |n: usize| (n as f32 + 0.7 * dice(o ^ p, 427)) / late.len() as f32;
                             let dawns = nth.map_or(0.0, |n| DAWNS.0 + DAWNS.1 * share(n));
-                            self.kneel(o, p, falls, dawns, end, &mut felled, &mut stands, at, ground);
+                            self.kneel(o, p, falls, (dawns, None), end, &mut felled, &mut stands, at, ground);
                         }
                     }
-                    next = next.max(falls + TOPPLES.0 + TOPPLES.2);
-                } else if still {
-                    self.act((false, p), s, s + 0.5, Doing::Wince, Some((true, z)));
+                    until!(falls + TOPPLES.0 + TOPPLES.2);
                 } else {
-                    // (they throw it off, and only then, on their own feet, are they out of its reach)
-                    let (after, push, steps, far) = LOOSE;
-                    let (off_at, clear_at) = (s + after, s + after + push);
-                    self.act((false, p), s, off_at, Doing::Held, Some((true, z)));
-                    self.act((false, p), off_at, clear_at, Doing::Shove(Arm::Hands), Some((true, z)));
-                    self.parts.entry((false, p)).or_default().heaves.push((off_at - 0.1, (-dir.0, -dir.1)));
-                    self.cut((true, z), Doing::Grab, off_at + 0.15);
-                    let near_: Vec<u32> =
-                        stands.iter().filter(|(o, s)| s.0 == p && !down.contains(*o)).map(|o| *o.0).collect();
-                    for o in near_.into_iter().filter(|o| dist(stands[o].1, own) < near) {
-                        let from = off_at + 0.15 + if o == z { 0.0 } else { 0.35 * dice(o, 425) };
-                        self.act((true, o), from, from + 0.5, Doing::Jolt, Some((false, p)));
-                    }
-                    let mut end_ = clear_at;
-                    let around: Vec<P> = stands.iter().filter(|o| !down.contains(o.0)).map(|o| o.1 .1).collect();
-                    let to = [far, 0.6 * far].into_iter().find_map(|far| {
-                        let base = (-dir.1).atan2(-dir.0);
-                        TURNS[..7]
-                            .iter()
-                            .map(|a| (own.0 + far * (base + a).cos(), own.1 + far * (base + a).sin()))
-                            .find(|q| {
-                                let clear = |o: &P| dist(*o, *q) > 0.7 && dist(*o, mix(own, *q, 0.5)) > 0.4;
-                                let alone = |o: &u32| *o == p || dist(at[&(false, *o)], *q) > 0.7;
-                                free(own, *q) && around.iter().all(clear) && people.iter().all(alone)
-                            })
-                    });
-                    if let Some(back) = to {
-                        end_ = clear_at + steps;
-                        self.act((false, p), clear_at, end_, Doing::Backs, Some((true, z)));
-                        self.goal((false, p), clear_at, end_, back);
-                        at.insert((false, p), back);
-                    }
-                    self.act((false, p), end_, end.max(end_ + 0.8), Doing::Nurse, Some((true, z)));
-                    next = next.max(end_ - 0.2);
-                    self.rest((false, p), Doing::Nurse);
+                    // (it keeps its hold: only what is on record breaks that)
+                    self.act((false, p), s, s + 0.5, Doing::Wince, Some((true, z)));
                 }
+            }
+        }
+        next = next.max(fin);
+        for (&p, &(s, z, pulled)) in freed.iter().filter(|f| hurt.contains(f.0) && !felled.contains_key(f.0)) {
+            if !dead.contains(&p) {
+                self.clears_off(p, z, s, pulled, &people, &stands, &down, at, free);
             }
         }
         for (&z, &p) in &held {
@@ -1898,14 +1976,15 @@ impl Reel {
         acts.filter(|a| a.what == what && a.to > t).for_each(|a| a.to = t.max(a.from));
     }
 
-    /// One of the undead goes down over somebody who lies there, at `s`, beside those who already are.
+    /// One of the undead goes down over somebody who lies there, at `s`, beside those who already are: so much later, when
+    /// it sees that they are down; or, if it comes from farther off, from when it can be on its way, to be there by then.
     #[allow(clippy::too_many_arguments)]
     fn kneel(
         &mut self,
         z: u32,
         p: u32,
         s: f32,
-        dawns: f32,
+        (dawns, comes): (f32, Option<f32>),
         end: f32,
         felled: &mut BTreeMap<u32, Vec<u32>>,
         stands: &mut HashMap<u32, (u32, P)>,
@@ -1937,16 +2016,24 @@ impl Reel {
             return;
         };
         fed.push(z);
-        let there = s + 0.3 + (dist(was, q) / COMES).max(0.6);
-        self.goal(who, s + 0.3, there, q);
+        let there = if let Some(free) = comes {
+            let from = (s - dist(was, q) / COMES).max(free).min(s - 0.3);
+            self.walk(who, (from, s), &(ground.way)(was, q));
+            s
+        } else {
+            let there = s + 0.3 + (dist(was, q) / COMES).max(0.6);
+            self.goal(who, s + 0.3, there, q);
+            there
+        };
         self.act(who, there - 0.25, f32::MAX, Doing::Feed, Some((false, p)));
         self.rest(who, Doing::Feed);
         stands.insert(z, (p, q));
     }
 
     /// One of the undead has hold of somebody no more, at `s`; nor are they held, if it was the only one.
-    fn lets_go(&mut self, held: &mut BTreeMap<u32, u32>, z: u32, s: f32) {
-        let Some(p) = held.remove(&z) else { return };
+    /// Gives back who that is, then.
+    fn lets_go(&mut self, held: &mut BTreeMap<u32, u32>, z: u32, s: f32) -> Option<u32> {
+        let p = held.remove(&z)?;
         let mut until = |who: Who, what: Doing| {
             let acts = self.parts.get_mut(&who).into_iter().flat_map(|p| p.acts.iter_mut());
             acts.filter(|a| a.what == what && a.to > s).for_each(|a| a.to = s.max(a.from));
@@ -1954,9 +2041,61 @@ impl Reel {
         until((true, z), Doing::Grab);
         until((true, z), Doing::Feed);
         self.rest((true, z), Doing::Claws);
-        if !held.values().any(|h| *h == p) {
-            self.cut((false, p), Doing::Held, s);
+        if held.values().any(|h| *h == p) {
+            return None;
         }
+        self.cut((false, p), Doing::Held, s);
+        if self.parts.get(&(false, p)).is_some_and(|p| p.acts.iter().any(|a| a.what == Doing::Wince && a.from < s)) {
+            // (whoever is hurt has done with fighting: no more taking aim)
+            self.act((false, p), s, f32::MAX, Doing::Ward, None);
+        }
+        Some(p)
+    }
+
+    /// Whoever was hurt and has got loose for good, at `s`, from `z` as the last of them: on their own feet out of its
+    /// reach, if somebody has not pulled it away from them.
+    #[allow(clippy::too_many_arguments)]
+    fn clears_off(
+        &mut self,
+        p: u32,
+        z: u32,
+        s: f32,
+        pulled: bool,
+        people: &[u32],
+        stands: &HashMap<u32, (u32, P)>,
+        down: &HashSet<u32>,
+        at: &mut HashMap<Who, P>,
+        free: &dyn Fn(P, P) -> bool,
+    ) {
+        let (who, own, o) = ((false, p), at[&(false, p)], stands[&z].1);
+        // (when all that is done to them is over)
+        let had = self.had.get(&who).map_or(s, |h| h + 0.3);
+        let from = (s + 0.45).max(had).max(self.done(who, f32::MAX));
+        let mut end = from;
+        if !pulled {
+            let base = (own.1 - o.1).atan2(own.0 - o.0);
+            let around: Vec<P> = stands.iter().filter(|o| !down.contains(o.0)).map(|o| o.1 .1).collect();
+            let to = [LOOSE.1, 0.6 * LOOSE.1].into_iter().find_map(|far| {
+                TURNS[..7].iter().map(|a| (own.0 + far * (base + a).cos(), own.1 + far * (base + a).sin())).find(|q| {
+                    let clear = |o: &P| dist(*o, *q) > 0.7 && dist(*o, mix(own, *q, 0.5)) > 0.4;
+                    let alone = |o: &u32| *o == p || dist(at[&(false, *o)], *q) > 0.7;
+                    free(own, *q) && around.iter().all(clear) && people.iter().all(alone)
+                })
+            });
+            if let Some(back) = to {
+                end = from + LOOSE.0;
+                self.act(who, from, end, Doing::Backs, Some((true, z)));
+                self.goal(who, from, end, back);
+                at.insert(who, back);
+            }
+        }
+        self.act(who, end, f32::MAX, Doing::Nurse, Some((true, z)));
+    }
+
+    /// When one of the undead is done with whomever it was at in the fights before.
+    fn quits(&self, z: u32) -> f32 {
+        let who = (true, z);
+        self.done(who, f32::MAX).max(self.did.get(&who).map_or(f32::MIN, |d| d + 0.6))
     }
 }
 
@@ -2246,30 +2385,139 @@ mod tests {
         }
     }
 
-    #[test]
-    fn whoever_is_held_is_held_until_they_push_off_and_then_goes_back_on_foot() {
-        let mut blows = vec![deed(0, Deed::Lunge, 70, 1, Came::Held)];
-        blows.extend(
-            (1..4).flat_map(|r| {
-                [deed(r, Deed::Struggle, 1, 70, Came::Nothing), deed(r, Deed::Bite, 70, 1, Came::Bitten)]
-            }),
-        );
-        let (r, at) = grapple(1, false, blows);
-        let me = &r.parts[&(false, 1)];
-        let (back, there) = r.when((false, 1), Doing::Backs).expect("steps back");
-        // (at each moment before that it has hold of them)
-        let from = me.acts.iter().find(|a| a.what == Doing::Held).unwrap().from;
+    /// Held from the first round on, and bitten in three more, in which they struggle in vain.
+    fn in_vain() -> Vec<Blow> {
+        let more = |r| [deed(r, Deed::Struggle, 1, 70, Came::Nothing), deed(r, Deed::Bite, 70, 1, Came::Bitten)];
+        [deed(0, Deed::Lunge, 70, 1, Came::Held)].into_iter().chain((1..4).flat_map(more)).collect()
+    }
+
+    /// At each moment between the two 70 has hold of person 1.
+    fn has_hold(r: &Reel, from: f32, to: f32) {
         let mut t = from + 0.01;
-        while t < back - 0.5 {
-            let has = |a: &&Act| a.from <= t && t < a.to && matches!(a.what, Doing::Grab);
-            assert!(r.parts[&(true, 70)].acts.iter().any(|a| has(&a)), "let go of at {t}, back at {back}");
+        while t < to {
+            let has = |a: &Act| a.from <= t && t < a.to && a.what == Doing::Grab;
+            assert!(r.parts[&(true, 70)].acts.iter().any(has), "let go of at {t}, not at {to}");
             t += 0.05;
         }
+    }
+
+    #[test]
+    fn whoever_is_held_is_held_until_they_get_loose_and_then_goes_back_on_foot() {
+        let (r, at) = grapple(1, false, [in_vain(), vec![deed(4, Deed::Struggle, 1, 70, Came::Staggered)]].concat());
+        let me = &r.parts[&(false, 1)];
+        let (back, there) = r.when((false, 1), Doing::Backs).expect("steps back");
+        let from = me.acts.iter().find(|a| a.what == Doing::Held).unwrap().from;
+        let loose = r.moments.iter().find(|m| m.cue == Cue::Blow(Deed::Struggle, Came::Staggered)).unwrap().at;
+        has_hold(&r, from, loose - 0.01);
         assert_eq!(me.heaves.len(), 4, "three attempts, and the one that frees them");
         // they do not move before they are loose, and at the pace of somebody who walks backwards
-        assert!(me.goals.iter().all(|g| g.from >= back - 1e-3), "{:?}", me.goals);
+        assert!(back > loose && me.goals.iter().all(|g| g.from >= back - 1e-3), "{:?}", me.goals);
         assert!(there - back > 0.8 && (1.0..2.0).contains(&dist(at[&(false, 1)], (0.0, 0.0))));
         assert!(r.when((true, 70), Doing::Jolt).is_some_and(|j| j.0 < back));
+    }
+
+    /// Where no release is on record none is shown, whatever follows or does not.
+    #[test]
+    fn nobody_gets_loose_whom_nothing_has_freed() {
+        let (r, at) = grapple(1, false, in_vain());
+        let me = &r.parts[&(false, 1)];
+        assert_eq!(me.heaves.len(), 3, "only the attempts that were made");
+        assert!(me.goals.is_empty() && at[&(false, 1)] == (0.0, 0.0), "{:?}", me.goals);
+        assert!(me.acts.iter().all(|a| !matches!(a.what, Doing::Backs | Doing::Nurse)));
+        assert!(r.parts[&(true, 70)].acts.iter().all(|a| a.what != Doing::Jolt));
+        let last = r.moments.iter().map(|m| m.at).fold(0.0, f32::max);
+        has_hold(&r, me.acts.iter().find(|a| a.what == Doing::Held).unwrap().from, last);
+        // (of two that have them one lets go: the other does not)
+        let mut blows = in_vain();
+        blows.insert(1, deed(0, Deed::Lunge, 71, 1, Came::Held));
+        blows.push(deed(4, Deed::Struggle, 1, 71, Came::Staggered));
+        blows.push(deed(4, Deed::Bite, 70, 1, Came::Torn));
+        let (r, _) = grapple(2, false, blows);
+        assert!(r.when((false, 1), Doing::Backs).is_none() && r.when((true, 71), Doing::Jolt).is_some());
+        has_hold(&r, r.when((false, 1), Doing::Held).unwrap().0 + 0.1, r.moments.last().unwrap().at);
+    }
+
+    #[test]
+    fn in_brief_too_one_sees_whoever_is_held_struggle_in_vain() {
+        let mut blows = in_vain();
+        blows.push(deed(4, Deed::Struggle, 1, 70, Came::Staggered));
+        blows.extend([deed(5, Deed::Lunge, 71, 1, Came::Nothing), deed(6, Deed::Lunge, 71, 1, Came::Nothing)]);
+        let c = Clash { how: How::Close, b: -1, floor: 0, people: vec![], undead: vec![], more: 0, blows };
+        let n = |of: Deed, brief| told(&c, brief).iter().filter(|b| b.deed == of).count();
+        assert_eq!((n(Deed::Struggle, true), n(Deed::Struggle, false)), (4, 4));
+        // (one that comes to nothing again and again is seen once)
+        assert_eq!((n(Deed::Lunge, true), n(Deed::Lunge, false)), (2, 3));
+    }
+
+    /// 70 is at somebody in one fight and then goes for person 1 in the next, where 71 is from the start.
+    #[test]
+    fn nobody_waits_for_one_that_is_still_at_somebody_else() {
+        let clash = |people: &[(u32, f32)], undead: &[(u32, f32)], blows| Clash {
+            how: How::Close,
+            b: -1,
+            floor: 0,
+            people: people.iter().map(|p| part(p.0, p.1)).collect(),
+            undead: undead.iter().map(|p| part(p.0, p.1)).collect(),
+            more: 0,
+            blows,
+        };
+        let swing = |r, by, at, came| Blow { arm: Arm::Rifle, ..deed(r, Deed::Shot, by, at, came) };
+        let mut first = vec![deed(0, Deed::Lunge, 70, 9, Came::Held)];
+        first.extend((1..5).map(|r| deed(r, Deed::Bite, 70, 9, if r < 4 { Came::Torn } else { Came::Killed })));
+        let second = vec![
+            swing(0, 2, 72, Came::Staggered),
+            deed(0, Deed::Lunge, 70, 1, Came::Held),
+            deed(0, Deed::Lunge, 71, 2, Came::Nothing),
+            swing(1, 2, 72, Came::Down),
+            deed(1, Deed::Struggle, 1, 70, Came::Staggered),
+            swing(2, 2, 71, Came::Down),
+        ];
+        let clashes = vec![
+            clash(&[(9, 20.0)], &[(70, 21.0)], first),
+            clash(&[(1, 0.0), (2, -3.0)], &[(70, 21.0), (71, -5.0), (72, -6.0)], second),
+        ];
+        let b = Bout::new(&clashes, &[0, 1], 300.0);
+        let mut at: HashMap<Who, P> = HashMap::new();
+        for c in &clashes {
+            at.extend(c.people.iter().map(|p| ((false, p.id), (p.x, p.y))));
+            at.extend(c.undead.iter().map(|p| ((true, p.id), (p.x, p.y))));
+        }
+        let (r, own, _) = b.lay(&clashes, &mut at, &OPEN);
+        let when = |by: Who, of: Who| {
+            let m = r.moments.iter().filter(|m| matches!(m.cue, Cue::Blow(..)) && m.by == by && m.of == of);
+            m.map(|m| m.at).collect::<Vec<f32>>()
+        };
+        assert_eq!(own[1].1, 0.0, "the second fight begins at once");
+        let killed = when((true, 70), (false, 9))[4];
+        let shots: Vec<f32> = [72, 71].iter().flat_map(|z| when((false, 2), (true, *z))).collect();
+        assert!(shots.len() == 3 && shots.iter().all(|t| *t < killed), "{shots:?}, killed at {killed}");
+        // (the one that is late does nothing in it before it is done with the other, and what follows from it is later)
+        let (grab, loose) = (when((true, 70), (false, 1))[0], when((false, 1), (true, 70))[0]);
+        assert!(killed < grab && grab < loose, "{killed} {grab} {loose}");
+        assert!(r.parts[&(true, 70)].goals.iter().all(|g| g.from <= killed || g.from >= killed + 0.5));
+    }
+
+    /// One that is close to somebody with a gun already is fired at where it is.
+    #[test]
+    fn nobody_makes_room_for_a_shot() {
+        for (far, most) in [(0.8, 0.0), (1.8, 0.0), (6.0, 6.0)] {
+            let blows = vec![Blow { at: 70, ..shot(1, 70, Came::Down) }];
+            let c = Clash {
+                how: How::Close,
+                b: -1,
+                floor: 0,
+                people: vec![part(1, 0.0)],
+                undead: vec![part(70, far)],
+                more: 0,
+                blows,
+            };
+            let mut at: HashMap<Who, P> = HashMap::from([((false, 1), (0.0, 0.0)), ((true, 70), (far, 0.0))]);
+            let mut r = Reel::default();
+            r.lay(&c, 0.0, false, &mut at, &OPEN);
+            let goals = &r.parts[&(true, 70)].goals;
+            assert!(goals.iter().all(|g| dist(g.at, (far, 0.0)) <= most + 1e-3), "{far}: {goals:?}");
+            assert!(goals.iter().all(|g| dist(g.at, (0.0, 0.0)) <= far + 1e-3), "{far}: {goals:?}");
+        }
     }
 
     #[test]

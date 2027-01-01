@@ -374,16 +374,26 @@ fn linked_and_distant_fights_keep_the_order_of_the_engine_and_what_came_of_each_
         // each of those in view: what is done to them comes in the engine's order, and nothing that matters is missing
         // (what goes on in a house that is not open is not seen)
         let seen_from_here = |o: &&Clash| o.b < 0 || o.b == c.b || o.how != How::Close;
-        let all: Vec<Told> =
-            w[1].clashes.iter().filter(seen_from_here).flat_map(|c| c.blows.iter()).map(as_told).collect();
+        let all = w[1].clashes.iter().enumerate().filter(|c| seen_from_here(&c.1));
+        let all: Vec<(Told, (usize, u8))> =
+            all.flat_map(|(k, c)| c.blows.iter().map(move |b| (as_told(b), (k, b.round)))).collect();
         for who in everybody(c) {
             let told: Vec<_> =
-                all.iter().filter(|b| b.1 == who && !matches!(b.2, Deed::Break | Deed::Reload)).collect();
+                all.iter().filter(|b| b.0 .1 == who && !matches!(b.0 .2, Deed::Break | Deed::Reload)).collect();
             let got: Vec<_> = seen.iter().filter(|b| b.1 == who).collect();
-            let mut rest = told.iter();
-            assert!(got.iter().all(|g| rest.any(|t| t == g)), "{who:?}, tick {}: {got:?} of {told:?}", w[1].tick);
-            let counts = |b: &&&Told| b.3 > Came::Stopped;
-            let (n, m) = (got.iter().filter(counts).count(), told.iter().filter(counts).count());
+            // (one of the undead that comes from another fight is later at them than the others: it is seen after what
+            // those do in the same round, but before the next)
+            let late = told.iter().any(|b| b.0 .0 .0 && times.get(&b.0 .0).is_some_and(|n| *n > 1));
+            let (mut left, mut round) = (told.clone(), (0, 0));
+            let mut next = |g: &Told| {
+                let k = left.iter().position(|t| t.0 == *g && t.1 >= round)?;
+                round = left[k].1;
+                _ = if late { vec![left.remove(k)] } else { left.drain(..=k).collect() };
+                Some(())
+            };
+            assert!(got.iter().all(|g| next(g).is_some()), "{who:?}, tick {}: {got:?} of {told:?}", w[1].tick);
+            let counts = |b: &Told| b.3 > Came::Stopped;
+            let (n, m) = (got.iter().filter(|b| counts(b)).count(), told.iter().filter(|b| counts(&b.0)).count());
             assert_eq!(n, m, "{who:?}, tick {}: {got:?} of {told:?}", w[1].tick);
         }
     }

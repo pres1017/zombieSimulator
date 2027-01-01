@@ -426,7 +426,8 @@ struct Hurt {
 /// The wounds of a fight that say something about what a wound carries. Somebody can get several, and
 /// only those not infected yet are told of: so whoever is wounded again was not infected by the one
 /// before. Whoever dies was felled by the last of their wounds, and that one counts as the one that killed. Left
-/// out: a death after more than one, or after a scratch.
+/// out: a death after more than one, or after a scratch. (That scratch counts, as one they lived through: with no
+/// wound told of since, as of somebody infected none is, it is the one that took.)
 fn wounds(r: &Run, rep: &StageReport) -> Vec<Hurt> {
     let up: Vec<i64> = r.sim().reanimate.iter().map(|x| x.1).collect();
     let mut of = std::collections::BTreeMap::<i64, Vec<(String, String)>>::new();
@@ -445,8 +446,8 @@ fn wounds(r: &Run, rep: &StageReport) -> Vec<Hurt> {
                 if (k == 0 || k == 1 && had[0].0 != "scratched") && how != "crushed" {
                     out.push(Hurt { teeth: how == "bitten", lives: false, took: up.contains(&p) });
                 }
-            } else if next != Some("death") {
-                let took = next.is_none() && r.sim().H.infected.data[p as usize];
+            } else if next != Some("death") || kind == "scratched" {
+                let took = matches!(next, None | Some("death")) && r.sim().H.infected.data[p as usize];
                 out.push(Hurt { teeth: kind != "scratched", lives: true, took });
             }
         }
@@ -471,14 +472,14 @@ fn took(sets: &[&str], n: usize) -> std::collections::BTreeMap<(bool, bool), (us
 /// wound is survived or kills: left alone, every bite and no scratch; at 0, none; at 1, all; and a quarter at a quarter.
 #[test]
 fn how_often_a_wound_takes_is_as_set() {
-    for v in ["strain.virulence=-3", "strain.virulence=3"] {
-        // (enough of both wounds, survived and not)
-        let base = [v, "encounter.bite_share=0.1", "encounter.kill_outright_per_extra=0.3"];
+    // (enough of both wounds, survived and not: of those that four of a harsh strain go for hardly anybody lives)
+    for (v, n) in [("strain.virulence=-3", 4), ("strain.virulence=3", 3)] {
+        let base = [v, "encounter.bite_share=0.3", "encounter.kill_outright_per_extra=0.3"];
         for (bite, scratch) in [(None, None), (Some(0.0), Some(1.0)), (Some(1.0), Some(0.25)), (Some(0.0), Some(0.0))] {
             let set = |k: &str, x: Option<f64>| x.map(|x| format!("infection.{k}={x}"));
             let own = [set("bite_infect_prob", bite), set("scratch_carries", scratch)];
             let sets: Vec<&str> = base.into_iter().chain(own.iter().flatten().map(String::as_str)).collect();
-            let by = took(&sets, 4);
+            let by = took(&sets, n);
             // (nails kill nobody: whoever dies has been bitten)
             assert!(!by.contains_key(&(false, false)), "{sets:?}: {by:?}");
             assert!(by.len() == 3 && by.values().all(|n| n.0 >= 30), "{sets:?}: {by:?}");
@@ -1142,8 +1143,8 @@ fn a_careful_one_slips_out() {
     assert_eq!((sl, fo), (0, 30), "careless");
 }
 
-/// Parents leading a child out, the house full of the dead (six on the ground floor, two dozen
-/// at the walls) and every other parent in no shape to fight: the one leading goes first, and if they
+/// Parents leading a child out, every other of them in no shape to fight and with the house full of the dead (four on
+/// the ground floor, four at the walls), the rest with one in the house and one outside: the one leading goes first, and if they
 /// fall at the door the child stays inside (nobody walks out behind a body). Whoever does come
 /// through leaves with the child, or the child dies at the door after them.
 #[test]
@@ -1177,13 +1178,15 @@ fn the_party_stays_if_the_leader_falls() {
         s.sim.H.nerve.data[p] = 1.0;
         let b = s.sim.H.b.data[p] as usize;
         let (bx, by) = (s.sim.world.b.x.data[b], s.sim.world.b.y.data[b]);
-        for _ in 0..4 {
+        // (nobody who is caught by several alone gets through)
+        let n = if k % 2 == 0 { 4 } else { 1 };
+        for _ in 0..n {
             let z = spawn(&mut s, bx, by);
             s.sim.Z.b.data[z] = b as i32;
             s.sim.Z.state.data[z] = 5;
         }
-        s.sim.z_in_b.data[b] = 4;
-        press_at(&mut s, b, 4);
+        s.sim.z_in_b.data[b] = n;
+        press_at(&mut s, b, n as usize);
     }
     let mut r = attached(s, &native);
     let (mut fell, mut out_together) = (0, 0);

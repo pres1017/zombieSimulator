@@ -26,7 +26,7 @@ Only the picture of a fight changed: `rust/sim-host/src/proto/clash.rs` (who sta
 
 Two things apply to every fight: nobody holds a wound that they do not have yet, and a hold lasts until the fight itself lets go.
 
-**The release at the end is made up**, as it was before. The engine records no release when somebody is still held in the last round and lives. It does record that the fight is over.
+**The release at the end was made up**, as it was before. It is gone since [the second pass](#every-grip-is-settled-in-its-fight).
 
 ### Films
 
@@ -50,18 +50,63 @@ If the blow that frees somebody came in the round right after they went down, wi
 
 Film `29-knife-rescue` shows one from the same run (tick 435, person 253, 00:19–00:33, not staged). The film before is of `1fc4212`, which differs from the reviewed `07d1b15` only in the film tool.
 
+## Every grip is settled in its fight
+
+Preston's decision after the hold and release audit: [option A and all four animation fixes](https://github.com/pres1017/zombieSimulator/pull/59#issuecomment-8267780401).
+
+### The engine
+
+A fight has four rounds, as before. Whoever is still held then goes on: they struggle, whoever is free helps them, the undead bite, and nothing else happens. That ends when every grip is broken or they are dead. So nobody is held when a fight is over, nobody walks away from a grip, and nobody takes aim in the next fight with one unsettled. A pistol against the body of the one that holds them is still possible. Nothing new is saved.
+
+**The limit:** at most twelve such rounds (`encounter.held_rounds`). In the last of them they can still struggle and be helped. Whoever is held after that is overpowered: felled and killed, or crushed by a brute, and it is on record like any other death. Nobody is let go of without a word.
+
+### What it does to the outbreak
+
+East Navarro, up to tick 304 (about a day), the same seeds before and after:
+
+| | Seeds | Dead | Undead | Killed in fights | Held when it was over | Came to the limit |
+| --- | --- | --- | --- | --- | --- | --- |
+| Contained | 8 | 312 → 336 | 95 → 147 | 140 → 237 | 192 → 0 | 1 of 883 fights |
+| Hard-won | 8 | 955 → 950 | 557 → 608 | 577 → 763 | 673 → 0 | 6 of 2,236 |
+| Severe | 40 | 5,358 → 6,255 (**+17%**) | 3,361 → 4,614 (+37%) | 3,350 → 5,202 (**+55%**) | 3,458 → 0 | 21 of 12,472 |
+| Catastrophic | 8 | 3,089 → 3,623 (+17%) | 2,630 → 3,236 (+23%) | 2,451 → 3,300 (+35%) | 1,616 → 0 | 13 of 5,044 |
+
+- Severe: more dead in 27 of 40 seeds, fewer in 12. On average 22 more in each, give or take 12 (standard error).
+- Severe up to tick 720 (two and a half days, 8 seeds): 4,131 → 4,118 dead. Single seeds differ by far more than that.
+- **Whoever cannot struggle and has no help dies of a grip.** That is small children, and those who cannot move. Of those killed in severe seeds 1 to 8 by tick 304, 205 of 917 never struggled; it was 141 of 627.
+- Nothing was tuned to make up for it. That is for Preston to decide.
+
+### The picture
+
+| It was | It is |
+| --- | --- |
+| Somebody still held in the last round shoved, and backed away | Only a struggle, help or a blow that is on record breaks a grip. Whoever is hurt and has got loose for good steps back then |
+| A whole room waited for one of the undead that was still in another fight, and took aim meanwhile | The others begin. That one joins when it is done and has come over. Who has to do with it waits for it, nobody else. Nobody takes aim before their own fight |
+| One of the undead at 0.8 m went back to 2.5 m to be shot at | It is shot where it is |
+| In brief, most attempts to get loose were left out | All are there. So is the first shot of whoever fires, as there are undead that turn to it |
+
+The rounds after the fourth take two thirds of the time of the others. Where one of the undead comes late, what it did in vain before it was there is left out. In 534's scene the aim before the first shot takes 1.5 s of film instead of 9.1 s.
+
+[The same moments blow by blow](phase-5c/traces.md). Films `74-grips-269-shooter`, `75-grips-270-joan` and `76-grips-221-dorothy` go on from the same saves, before and after.
+
+Working out a frame offline (not the phone, nothing drawn, 900 frames of a 30 s tick, three runs each) costs about the same: in Joan's house 0.33–0.56 ms on average before and 0.30–0.32 ms after, slowest 10.0–10.4 and 6.8–8.3 ms; by Dorothy 0.26–0.28 and 0.26–0.46 ms, slowest 1.5–2.2 and 1.5–2.3 ms.
+
+**A crowd is heavy, before and after.** In the new run of seed 1 there are 36 people and 70 undead in one fight in building 3744 at tick 304; until now the largest of that day had 15 and 18. From the same moment a frame takes 15–28 ms offline with the old picture and with the new one (slowest 60–116 ms, and as much apart from one run to the next). So it is not this change that makes it slow, but it has to be looked at on the phone.
+
 ### Still to do on the Pixel 7a
 
-**Pending: no device was available.** For both the build of `403cf20` and this one:
+**Pending: no device was available.** The engine goes another way now, so the scenes of the two builds are no longer the same. Take the busiest of each. East Navarro, severe, seed 1, in the `zomsim-look` APK of each commit's godot run:
 
-1. Install the `zomsim-look` APK of that commit's godot run. Start East Navarro, severe, seed 1.
-2. Indoors: stop at day 1, 18:25, find Joan Metcalf, and open her house. Run Measure drawing there. It plays ten ticks of fights first.
-3. Outdoors: the same at day 1, 20:35, close by the fight at 15640, 21986 (person 1303).
-4. Compare the 95% and the slowest frame of `fights` in the two reports. A spike that only the new build has is a defect.
+| | `403cf20` | This one |
+| --- | --- | --- |
+| Indoors | Day 1, 18:25: open Joan Metcalf's house | Day 1, 21:05: open building 3744, at 15643, 21981 (person 97) |
+| Outdoors | Day 1, 20:35, close by 15640, 21986 (person 1303) | Day 1, 19:10, close by 15605, 22021 (person 5992) |
+
+1. Stop there and run Measure drawing. It plays ten ticks of fights first.
+2. Compare the 95% and the slowest frame of `fights` in the two reports. Indoors the crowd of the new build is several times as large: a slower frame there is a finding about crowds, and only outdoors one about this change.
 
 ### Known limits
 
 - Joan and the person held beside her have similar hair and clothing and stand close together. The marker is still the surest way to tell them apart.
 - Bernie is partly hidden by somebody in front of him, before and after.
-- Where somebody goes down in the last round and the engine records no blow that frees them, but they live, whoever knelt over them still feeds as they get up. There is no recorded release to show.
 - Feet do not step when somebody who is held shifts their weight. That needs new poses.

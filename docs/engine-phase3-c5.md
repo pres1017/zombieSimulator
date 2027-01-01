@@ -192,7 +192,7 @@ stage follows it. `Run::encounters_alone` runs it on a prepared state for tests;
     them;
   - indoors: every floor with the dead on it and people (`people_in`), everyone on the floor
     against all the dead there;
-  - `fight`: four rounds; `_Side` per person (who fights, with what, how likely a lunge lands:
+  - `fight`: four rounds (and since Phase 5C up to twelve more for whoever is still held: [phase-5c.md](phase-5c.md#every-grip-is-settled-in-its-fight)); `_Side` per person (who fights, with what, how likely a lunge lands:
     asleep, unaware, in a car, fleeing, fighting, frail, seasoned); the sight of a brute breaks
     the faint-hearted; the living strike first (guns with magazines and reloads, a dry gun
     becomes a club; melee picks a target first so people can gang up on a brute), then every
