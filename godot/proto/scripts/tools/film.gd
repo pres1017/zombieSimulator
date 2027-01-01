@@ -213,7 +213,7 @@ func run() -> void:
 	await frames(3)
 	var n := Main.arg("name")
 	# (those before Phase 5 are as they were made then)
-	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.contains("-grips-") or n.left(2) in ["21", "22", "23", "24", "25", "26", "27", "28", "29", "77", "78", "79"] else "4") == "5")
+	(main as TownMain).era(Main.arg("era", "5" if n.begins_with("9") or n.contains("-grips-") or n.left(2) in ["21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "77", "78", "79"] else "4") == "5")
 	var of: Array = FILMS[n].get("of", ["catastrophic", 7587])
 	var started: bool
 	if Main.arg("run") != "": # (a moment that was kept: see film.sh)
