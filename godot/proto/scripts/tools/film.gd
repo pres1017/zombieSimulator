@@ -178,7 +178,7 @@ const FILMS := {
 	"78-late-first-miss": {of = ["severe", 22], at = 404, look = "t0", ppm = 56.0, faces = 3, pace = 2, from = 10, lasts = 29, follow = 0, who = 4496, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
 	"79-clear-approach": {of = INDOORS, at = 179, look = "t0", ppm = 56.0, pace = 2, from = 10, lasts = 29, follow = 0, who = 7197, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
 	# (and the same kind of fight in the open: a family of five, one of them with a gun, and four of the undead)
-	"30-kept-off-outdoors": {of = INDOORS, at = 206, look = "t0", ppm = 56.0, pace = 2, from = 10, lasts = 29, follow = 0, who = 1590, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
+	"30-shoved-off-outdoors": {of = INDOORS, at = 206, look = "t0", ppm = 56.0, pace = 2, from = 10, lasts = 29, follow = 0, who = 1590, portrait = true, soon = true, acts = [[0.0, "view quiet"]]},
 	"65-run-for-it-slowly": {of = INDOORS, at = 235, look = "t0", ppm = 24.0, pace = 1, lasts = 220, follow = 0, who = 1130, looks = true, faces = 2},
 }
 
