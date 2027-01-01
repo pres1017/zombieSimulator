@@ -12,6 +12,7 @@
 # 29 is a rescue of the same run for the same purpose. The *-grips-* go on from moments of it that were kept.
 # 77 and 78 are two cues of a fight for Phase 5C: a struggle in vain in a crowd, and a first shot that misses one that comes late.
 # 79 is how the undead come at somebody across a hall with nothing in the way.
+# 30 is a fight in the open, to see that what changes indoors does it no harm.
 # 25 to 27 are of Phase 5B (docs/phase-5b.md), with sound.
 # SHORT=1 makes a tenth of each; JOBS at once (2). Needs the desktop build, ffmpeg and xvfb.
 set -euo pipefail

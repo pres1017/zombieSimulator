@@ -1,6 +1,8 @@
 //! How those in the fights of one building come to each other, step by step (Phase 5C):
 //!
-//!   cargo run --release -p sim-host --example approach -- SEVERITY SEED TICK BUILDING [--turns=N] [--lasts=S] [--all]
+//!   cargo run --release -p sim-host --example approach -- SEVERITY SEED TICK BUILDING [--turns=N] [--lasts=S] [--fine] [--all]
+//!
+//! With pN instead of BUILDING it is the fight in the open that person N takes part in.
 //!
 //! East Navarro as the app begins it, and that tick of it played as the app does, with the building open, at S seconds
 //! to the tick (30: ten simulated seconds a second) and the camera turned by N quarters. One line a tenth of a second
@@ -8,7 +10,7 @@
 //! do; and of each blow when it is seen, by whom, at whom and what came of it. Then for each of the undead one line: how far it went up to its first contact, how far that was in a straight
 //! line, the most it strayed from that line, the most it was going away from whom it came for, its fastest half second,
 //! and how long it stood still on the way. What working out a frame takes
-//! goes to the other output. With --all one line for each fight of that tick in any building, so that a
+//! goes to the other output. With --fine there is a line for every frame, 30 a second. With --all one line for each fight of that tick in any building, so that a
 //! change can be looked at in many.
 
 use std::collections::BTreeMap;
@@ -38,27 +40,57 @@ fn snap(h: &Host, t: i64) -> Arc<Snap> {
 /// What is seen of somebody: when, s of the tick, where, and what they do.
 type Path = Vec<(f32, P, Option<Doing>)>;
 
+/// A building and the floor, or the open: who takes part there, and where.
+#[derive(Clone, Copy)]
+enum Place {
+    House(u32, i8),
+    Open(u32, P),
+}
+
+impl Place {
+    fn has(&self, c: &Clash) -> bool {
+        match self {
+            Place::House(b, _) => c.b == *b as i32,
+            Place::Open(p, _) => c.b < 0 && c.people.iter().any(|q| q.id == *p),
+        }
+    }
+}
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Place::House(b, _) => write!(f, "b{b}"),
+            Place::Open(p, _) => write!(f, "in the open, p{p}"),
+        }
+    }
+}
+
 fn play(
     h: &Host,
     land: &Arc<Land>,
     two: [&Arc<Snap>; 2],
-    (b, floor): (u32, i8),
+    place: Place,
     yaw: f32,
     told: bool,
     lasts: f32,
 ) -> BTreeMap<Who, Path> {
     let map = h.map().unwrap();
     let mut live = Live::new(map.clone(), land.clone());
-    live.inside.open(&map, land, Some((b, floor)));
-    let at = land.lots[b as usize];
-    let (x0, y0, x1, y1) = (at.x - 10.0, at.y - 17.0, at.x + 10.0, at.y + 17.0);
+    let (x, y) = match place {
+        Place::House(b, floor) => {
+            live.inside.open(&map, land, Some((b, floor)));
+            (land.lots[b as usize].x, land.lots[b as usize].y)
+        }
+        Place::Open(_, at) => at,
+    };
+    let (x0, y0, x1, y1) = (x - 10.0, y - 17.0, x + 10.0, y + 17.0);
     let eye = Eye { x0, y0, x1, y1, ppm: 56.0, yaw, time: 0.0, lasts, night: 0.5, hour: 20.0 };
     live.take(two[0].clone());
     (1..=FPS).for_each(|n| live.frame(Eye { time: n as f32 / FPS as f32, ..eye }));
     live.take(two[1].clone());
     let mut all: BTreeMap<Who, Path> = BTreeMap::new();
     let mut took = vec![];
-    let own = two[1].clashes.iter().filter(|c| c.b == b as i32);
+    let own = two[1].clashes.iter().filter(|c| place.has(c));
     for w in own.flat_map(|c| c.people.iter().map(|p| (false, p.id)).chain(c.undead.iter().map(|z| (true, z.id)))) {
         all.entry(w).or_default();
     }
@@ -83,7 +115,7 @@ fn play(
     took.sort_by(f32::total_cmp);
     let of = |k: f32| took[((took.len() - 1) as f32 * k) as usize];
     let mean = took.iter().sum::<f32>() / took.len() as f32;
-    eprintln!("b{b}: a frame takes {mean:.2} ms, 99% of them {:.2}, all {:.2}", of(0.99), of(1.0));
+    eprintln!("{place}: a frame takes {mean:.2} ms, 99% of them {:.2}, all {:.2}", of(0.99), of(1.0));
     all
 }
 
@@ -93,6 +125,7 @@ fn main() {
     let (turns, lasts) = (of("--turns=", 0.0), of("--lasts=", 30.0));
     let (how, seed, tick) = (a[0].as_str(), a[1].as_str(), a[2].parse::<i64>().unwrap());
     let all = a.iter().any(|x| x == "--all");
+    let step = if a.iter().any(|x| x == "--fine") { 1 } else { 3 };
     let yaw = (-34.0 + 90.0 * turns).to_radians();
     let root = std::env::temp_dir().join(format!("zsim-approach-{}", std::process::id()));
     sim_host::runs::lay_out(&root).unwrap();
@@ -105,23 +138,26 @@ fn main() {
     });
     let (was, now) = (snap(&h, tick - 1), snap(&h, tick));
     let land = Arc::new(Land::of(&h.map().unwrap(), true));
-    let mut floors: BTreeMap<u32, i8> = BTreeMap::new();
-    for c in now.clashes.iter().filter(|c| c.b >= 0 && !c.blows.is_empty()) {
-        if all || a[3].parse() == Ok(c.b) {
-            floors.entry(c.b as u32).or_insert(c.floor);
+    let mut places: BTreeMap<u32, Place> = BTreeMap::new();
+    let outside = a.get(3).and_then(|x| x.strip_prefix('p')).and_then(|x| x.parse::<u32>().ok());
+    for c in now.clashes.iter().filter(|c| !c.blows.is_empty()) {
+        if let (Some(p), true) = (outside.and_then(|p| c.people.iter().find(|q| q.id == p)), c.b < 0) {
+            places.insert(p.id, Place::Open(p.id, (p.x, p.y)));
+        } else if c.b >= 0 && outside.is_none() && (all || a[3].parse() == Ok(c.b)) {
+            places.entry(c.b as u32).or_insert(Place::House(c.b as u32, c.floor));
         }
     }
-    for (b, floor) in floors {
-        let paths = play(&h, &land, [&was, &now], (b, floor), yaw, !all, lasts);
+    for place in places.into_values() {
+        let paths = play(&h, &land, [&was, &now], place, yaw, !all, lasts);
         if !all {
             for (w, path) in &paths {
-                for (t, p, does) in path.iter().step_by(3) {
+                for (t, p, does) in path.iter().step_by(step) {
                     println!("{t:.2}\t{}{}\t{:.2}\t{:.2}\t{does:?}", if w.0 { 'z' } else { 'p' }, w.1, p.0, p.1);
                 }
             }
         }
         for (w, path) in paths.iter().filter(|(w, _)| w.0) {
-            summary(b, *w, path, &paths, &now.clashes);
+            summary(place, *w, path, &paths, &now.clashes);
         }
     }
     drop(h);
@@ -129,10 +165,10 @@ fn main() {
 }
 
 /// The way of one of the undead up to its first contact.
-fn summary(b: u32, who: Who, path: &Path, all: &BTreeMap<Who, Path>, clashes: &[Clash]) {
+fn summary(place: Place, who: Who, path: &Path, all: &BTreeMap<Who, Path>, clashes: &[Clash]) {
     let touches = |d: &Option<Doing>| matches!(d, Some(Doing::Grab | Doing::Feed | Doing::Lunge));
     // whom it comes for, as the engine has it: the first it lunges at, or else who strikes at it first
-    let blows = || clashes.iter().filter(|c| c.b == b as i32).flat_map(|c| &c.blows);
+    let blows = || clashes.iter().filter(|c| place.has(c)).flat_map(|c| &c.blows);
     let lunges = blows().find(|b| b.deed == Deed::Lunge && b.by == who.1).map(|b| b.at);
     let Some(prey) = lunges.or_else(|| blows().find(|b| !b.deed.of_the_undead() && b.at == who.1).map(|b| b.by)) else {
         return;
@@ -163,7 +199,7 @@ fn summary(b: u32, who: Who, path: &Path, all: &BTreeMap<Who, Path>, clashes: &[
     let sets_out = path.iter().position(|s| dist(s.1, from) > 0.05).unwrap_or(0);
     let still = path[sets_out..=end].windows(2).filter(|w| dist(w[0].1, w[1].1) < 0.005).count() as f32 / FPS as f32;
     println!(
-        "b{b} z{} for p{prey}: from {:.1} s to {t:.1} s, went {walked:.1} m, straight {straight:.1} m, aside {:.1} m, away {away:.1} m, fastest {fast:.1} m/s, still {still:.1} s, {last:.1} m off then",
+        "{place} z{} for p{prey}: from {:.1} s to {t:.1} s, went {walked:.1} m, straight {straight:.1} m, aside {:.1} m, away {away:.1} m, fastest {fast:.1} m/s, still {still:.1} s, {last:.1} m off then",
         who.1, path[sets_out].0, aside.fold(0.0, f32::max)
     );
 }
