@@ -11,6 +11,7 @@
 # 21 to 24 are windows of 99, 97, 98 and 92 for comparing motion (docs/phase-5c.md), the card hidden and without sound; 28 is 24 from two seconds earlier.
 # 29 is a rescue of the same run for the same purpose. The *-grips-* go on from moments of it that were kept.
 # 77 and 78 are two cues of a fight for Phase 5C: a struggle in vain in a crowd, and a first shot that misses one that comes late.
+# 79 is how the undead come at somebody across a hall with nothing in the way.
 # 25 to 27 are of Phase 5B (docs/phase-5b.md), with sound.
 # SHORT=1 makes a tenth of each; JOBS at once (2). Needs the desktop build, ffmpeg and xvfb.
 set -euo pipefail
