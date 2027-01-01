@@ -12,6 +12,7 @@ use sim_core::history::record::{house, state};
 use sim_core::tick::decide::{A_BUNKER, A_FLEE, A_HIDE, A_ISOLATE, A_LURE, A_STAY};
 use sim_core::tick::rooms::{HUB, LOCK, WORK};
 
+use super::clash::hastens;
 use super::gait::{dist, plan as schedule, Beat, Mover, Pace, Track, Trip, P};
 use super::inside::{broken_way, State};
 use super::land::Land;
@@ -105,6 +106,10 @@ pub struct Indoors {
     pub was: Option<(Within, bool)>,
     /// By when those have to be where they are going who fight there in this tick.
     pub due: HashMap<(bool, u32), f32>,
+    /// Whom each of the undead goes for in the first of its fights here.
+    pub after: HashMap<u32, u32>,
+    /// Those of them whose fight has been worked out: they are on their way in it.
+    pub engaged: HashSet<u32>,
     /// Somebody is still on the way to the door.
     waits: bool,
     /// A window of a building that is the one broken there, whatever [`broken_way`] says (staged scenes).
@@ -188,6 +193,11 @@ impl Indoors {
     /// Whether somebody is drawn in here.
     pub fn has(&self, kind: Kind, id: u32) -> bool {
         self.guests.iter().any(|g| g.kind == kind && g.m.id == id)
+    }
+
+    /// Whether it is still to be settled who stands where, as it has just opened or somebody is on the way in.
+    pub fn unsettled(&self) -> bool {
+        self.new || self.waits
     }
 
     pub fn building(&self) -> Option<u32> {
@@ -401,6 +411,10 @@ impl Indoors {
             let f = both(now, kind);
             for &(k, room) in all {
                 let id = k as u32;
+                // (somebody else who comes in does not send them elsewhere)
+                if z && self.engaged.contains(&id) && self.has(kind, id) {
+                    continue;
+                }
                 let (how, spot, face) = self.spot(p, s, now, z, k, room, &taken);
                 let at = self.guests.iter().position(|g| g.kind == kind && g.m.id == id);
                 if let Some(i) = at {
@@ -550,6 +564,19 @@ impl Indoors {
             (b.1 - a.1).atan2(b.0 - a.0)
         };
         if z {
+            // whoever it goes for in this tick, and not first to somebody else or to a door
+            let foe =
+                self.after.get(&id).and_then(|a| self.guests.iter().find(|g| g.kind == Kind::Person && g.m.id == *a));
+            if let Some(g) = foe.filter(|g| !g.leaves) {
+                let of = s.room_at(g.spot).map_or(&r.spots, |k| &s.rooms[k].spots);
+                let from = own.map_or(g.spot, |o| p.lot.inward(o.m.at.0, o.m.at.1));
+                // (on the side from which it comes)
+                let c = of.iter().filter(|t| (free(**t) || mine(**t)) && dist(**t, g.spot) >= 0.55);
+                let far = |t: &P| 2.0 * dist(*t, g.spot) + dist(*t, from);
+                if let Some(q) = c.min_by(|a, b| far(a).total_cmp(&far(b))).copied() {
+                    return (How::At, q, Some(toward(q, g.spot)));
+                }
+            }
             if self.state.shut.get(room) == Some(&true) && now.undead.act[k] != CONTAINED {
                 // somebody holds that door: it is before it
                 let doors =
@@ -663,8 +690,17 @@ impl Indoors {
         let pace = Pace { usual: pace, late: 0.5 * dice(id, 91), least };
         let (mut t0, mut t1) = schedule(track.long(), pace, beat, self.resumes);
         if let Some(due) = self.due.get(&(g.kind == Kind::Undead, id)) {
-            t1 = t1.min(due.max(beat.time + 0.05));
-            t0 = t0.min(t1 - 0.3);
+            if g.kind == Kind::Undead && self.after.contains_key(&id) {
+                // (it gets there when it begins, and does not stand before them until then; a longer way takes it longer,
+                // but no more than it would at half its pace)
+                // (one that has only just come in is late, and does not race there)
+                let takes = (t1 - t0).max(0.3);
+                t1 = due.max(beat.time + (track.long() / hastens(beat.lasts)).max(0.05));
+                t0 = (t1 - 2.0 * takes).max(beat.time).min(t1 - 0.05);
+            } else {
+                t1 = t1.min(due.max(beat.time + 0.05));
+                t0 = t0.min(t1 - 0.3);
+            }
         }
         g.m.home = p.lot.outward(to);
         g.m.trip = Some(Trip {

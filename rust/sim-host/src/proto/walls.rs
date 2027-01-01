@@ -8,6 +8,8 @@ use super::plan::Plan;
 /// How near to a wall somebody steps, m, and how near somebody may go on who already is there.
 const OFF: f32 = 0.3;
 const AT: f32 = 0.05;
+/// So far, m, somebody gets past the corner of a table without going around it.
+const STEP: f32 = 1.2;
 
 #[derive(Clone, Copy)]
 pub struct Walls<'a> {
@@ -62,6 +64,9 @@ impl<'a> Walls<'a> {
         }
         if let Some((o, floor)) = self.within(a) {
             let (p, q) = (o.lot.inward(a.0, a.1), o.lot.inward(b.0, b.1));
+            if o.storeys[floor].clear(&o.lot, p, q) {
+                return vec![a, b];
+            }
             let way = o.storeys[floor].reach(&o.lot, p, q);
             return way.map_or(vec![a], |w| w.into_iter().map(|p| o.lot.outward(p)).collect());
         }
@@ -83,13 +88,14 @@ impl<'a> Walls<'a> {
         hit.is_empty()
     }
 
-    /// The way from `a` to `b`: straight, if there is nothing between.
+    /// The way from `a` to `b`: straight, if there is nothing between, or only the edge of what stands in a room, for a
+    /// step or two.
     pub fn route(&self, a: P, b: P) -> Vec<P> {
         let straight = match self.within(a) {
             _ if !self.same_side(a, b) => false,
             Some((o, floor)) => {
                 let (s, p, q) = (&o.storeys[floor], o.lot.inward(a.0, a.1), o.lot.inward(b.0, b.1));
-                Walls::open_between(o, floor, p, q) || s.clear(&o.lot, p, q)
+                s.clear(&o.lot, p, q) || dist(p, q) < STEP && Walls::open_between(o, floor, p, q)
             }
             None => self.apart(a, b, 0.0),
         };

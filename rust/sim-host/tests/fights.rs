@@ -1659,3 +1659,59 @@ fn marks_of_the_outbreak_do_not_pop_as_one_goes_farther_off() {
     assert!(all[1] > 5.0 && all[4] > 5.0, "{all:?}");
     assert!((0..5).all(|k| most[k] <= (0.2 * all[k]).max(2.0)), "{most:?} of {all:?}");
 }
+
+/// Whoever of the undead is in a house with somebody it is after goes for them, and not to somebody else or to a door
+/// first; and if it has only just come in it is late, and does not get there in one leap.
+#[test]
+fn the_undead_in_a_house_go_for_whom_they_are_after_and_never_leap() {
+    const LASTS: f32 = 25.0;
+    let d = Dir::new("fights-pursuit");
+    let (mut h, map, land) = county(&d, "run");
+    let snaps = ticks(&mut h, 40, TICKS + 120);
+    let (mut extra, mut leaps, mut steps) = (vec![], vec![], 0);
+    for w in snaps.windows(2).step_by(4) {
+        for c in fights(&w[1]).into_iter().filter(|c| c.b >= 0) {
+            let plan = Plan::new(&map, &land, c.b as u32);
+            let floor = plan.floor(c.floor);
+            let within = |p: P| plan.lot.holds(p.0, p.1, 0.0);
+            let way = |a: P, b: P| -> f32 {
+                let way = plan.storeys[floor].way(&plan.lot, plan.lot.inward(a.0, a.1), plan.lot.inward(b.0, b.1));
+                way.windows(2).map(|w| dist(w[0], w[1])).sum()
+            };
+            let mut paths: HashMap<Who, Vec<P>> = HashMap::new();
+            let mut ends: HashMap<u32, (usize, P)> = HashMap::new();
+            let mut s = Seen::new(&map, &land, w, c, LASTS);
+            s.frames(ENDS * LASTS - 0.1, &mut |l, _| {
+                for (k, id, at) in l.seen().filter(|x| x.0 != Kind::Car && within(x.2)) {
+                    paths.entry((k == Kind::Undead, id)).or_default().push(at);
+                }
+                for (m, _) in l.fights().moments(l.beat(), 1.0 / FPS) {
+                    if let (Cue::Blow(Deed::Lunge, _), Some(p)) = (m.cue, l.fights().seen(m.of)) {
+                        ends.entry(m.by.1).or_insert((paths.get(&m.by).map_or(0, Vec::len), p));
+                    }
+                }
+            });
+            for (z, (n, prey)) in ends {
+                let path = &paths.get(&(true, z)).map_or(&[][..], |p| p)[..n];
+                let Some(&from) = path.first() else { continue };
+                let walked: f32 = path.windows(2).map(|w| dist(w[0], w[1])).sum();
+                extra.push((walked - way(from, prey), w[1].tick, z));
+                steps += path.len();
+                let most = path.windows(2).map(|w| FPS * dist(w[0], w[1])).fold(0.0, f32::max);
+                leaps.extend((most > 24.0).then_some((most, w[1].tick, z)));
+            }
+        }
+    }
+    extra.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (n, of) = (extra.len(), |k: f32| extra[((extra.len() - 1) as f32 * k) as usize].0);
+    println!(
+        "{n} of them, {steps} steps: half go {:.1} m farther than they have to, 90% {:.1}, {:?}",
+        of(0.5),
+        of(0.9),
+        extra.last()
+    );
+    println!("leaps: {leaps:?}");
+    assert!(n > 30 && steps > 1000);
+    assert!(of(0.5) < 1.0 && of(0.9) < 4.0, "{extra:?}");
+    assert!(leaps.is_empty(), "{leaps:?}");
+}

@@ -127,6 +127,45 @@ Both are of real runs, East Navarro, severe, 10 simulated seconds per second, th
 
 Before the last correction neither struggle in 77 and not the first flash in 78 would have been seen. That was checked with a copy of the app that writes down what it plays and what was left out before. The camera is as close as in the other films and only turned by quarters.
 
+### How the undead come at somebody indoors
+
+Preston saw the undead in film 78 veer to the edges of the room and then close in all at once. Nothing in the engine does that: it was the picture, and it had five causes.
+
+| Cause | Now |
+| --- | --- |
+| **Where each stood was chosen by what the camera sees.** Around somebody with a gun there were twelve sides at up to five distances, and the one with the clearest view won, also if it was at a right angle to their way. The nth to come was also turned by the nth angle | Straight on the way that it comes. Where others stand already it goes beside them or behind them, whichever is the shorter. What the camera sees only decides between places less than 0.1 m apart in length of way |
+| They waited there for the next round, and then all lunged within a few tenths of a second | They come on slowly until it is their turn, and the turns are spread over the round |
+| In a house each first went to somebody picked at random (in the church often at the other end of it), or to a door, and turned round when the fight began | It goes for whom the engine has it go for, or to where that person is about to help somebody, and is there when the fight begins |
+| One that came in at the door just as it began had its whole way through the house put into 0.05 s | It is late, at a walk, as one from another fight is. Nobody waits for it but whoever has to do with it. What it did in vain before it was there is left out |
+| Whoever keeps one off with a gun stepped back at the first lunge, and the others ran past where they still stood | They step back after the last lunge of the round |
+
+Engine, saves, damage, framing and the record of each fight are untouched. Only `clash.rs`, `indoors.rs`, `walls.rs` and a few lines of `live.rs` changed.
+
+![The ways of the six late ones in film 78](phase-5c/approach-78.png)
+
+Measured with `sim-host/examples/approach.rs`, which writes down every step, on the same runs:
+
+| | Before | After |
+| --- | --- | --- |
+| All fights in buildings of 8 ticks (seeds 1, 3 and 22): the fastest half second of each on the way to its first contact with whom it is after, half of them / 90% | 22.5 / 35.0 m/s | 4.1 / 13.2 m/s |
+| The same: metres gone beyond the straight line, on average | 17.5 | 8.3 |
+| Film 77, tenths of a second at over 10 m/s, all 70 undead | 424 | 57 |
+| Film 77 and 78, pairs of undead less than 0.3 m apart, each tenth of a second | 595 and 172 | 569 and 91 |
+| A frame of film 77 worked out offline (not the phone): average / 99%, several runs | 11.0–12.4 / 21–34 ms | 8.1–8.4 / 16–31 ms |
+| The same for film 78 | 0.18 / 0.22 ms | 0.19 / 0.23 ms |
+
+87 of the undead reached whom they were after in the first two rows before, and 73 do now: those that are late and did nothing that counted are not there in time.
+
+In a test run of another county single steps at over 24 m/s went from 153 to none in 703 pursuits.
+
+| Film | What to look for (time in the MP4; for the clips before this, take off 8 s) |
+| --- | --- |
+| `78-late-first-miss` | 00:11.3–00:13.3 the six come in at the lower right. Before: along the crates to both sides, then all at once. After: around the crate to him. First shot, a miss: 00:12.4 before, 00:12.5 after. The second hits: 00:13.3, 00:13.5 |
+| `77-crowd-struggle` | 00:04–00:05 they cross the church (before: in a dash). Caught 00:12.2, 00:12.0; struggles in vain 00:13.5, **00:13.0**; bitten 00:14.0, 00:13.5; again in vain 00:15.2 in both |
+| `79-clear-approach` | Seed 1, tick 180, building 2426, person 7197, nothing between: two come for her across some 11 m, before in a dash from 00:05.6 on, after at a walk from the start |
+
+**Still so:** in the densest crowd they still overlap at times, most of all outside of the fight itself. In film 78 the eight lunges of a round are spread over 0.5 s and not 0.4: each has its turn, but it is still a press. People who go to help somebody still run far in large rooms.
+
 ### Still to do on the Pixel 7a
 
 **Pending: no device was available.** Two builds of the `zomsim-look` APK: 0.3.348 (`403cf20`, before) and the one of this branch's head (after). In each a new run: East Navarro, severe, seed 1.

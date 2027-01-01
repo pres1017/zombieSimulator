@@ -1849,6 +1849,10 @@ impl Live {
             self.scars.as_ref().is_some_and(|s| s.taken(now, kind == Kind::Undead, id, home, usize::MAX))
         };
         inside.due = self.fights.due_in(b, self.beat);
+        if fresh || inside.unsettled() {
+            inside.after = self.fights.after_in(b);
+            inside.engaged = inside.after.keys().copied().filter(|z| self.fights.busy((true, *z))).collect();
+        }
         inside.frame(now, prev, fresh, self.beat, dt, &coming, &taken);
         let within = |p: P| inside.plan.as_ref().is_some_and(|o| o.lot.holds(p.0, p.1, 0.3));
         let shots: Vec<_> = self.shots().into_iter().filter(|s| within(s.0)).collect();
@@ -1937,7 +1941,9 @@ impl Live {
             // (whoever fights outside is not where they were in the house a moment ago)
             if self.inside.building().is_some_and(|b| f.at[k] == b as i32) {
                 let g = self.inside.guests.iter().find(|g| g.kind == kind && g.m.id == id && !g.leaves);
-                return g.map(|g| ends(&g.m));
+                // (the undead go for whom they have to do with from where they are, and not from where they were going)
+                return g
+                    .map(|g| if undead && g.m.trip.as_ref().is_none_or(|t| !t.hidden) { g.m.at } else { ends(&g.m) });
             }
             if f.at[k] < -1 {
                 return self.berths[1].get((-2 - f.at[k]) as usize).map(|b| b.at);
