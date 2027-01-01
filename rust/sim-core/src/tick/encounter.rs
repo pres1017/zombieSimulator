@@ -1878,6 +1878,8 @@ fn fight(
     let mut holds: BTreeMap<usize, usize> = BTreeMap::new();
     // (those still held after the four rounds have more, in which nothing else happens: see `HELD_ROUNDS`)
     let last_round = ROUNDS - 1 + r.cfg.f_opt("encounter.held_rounds", HELD_ROUNDS)?.clamp(1.0, 100.0) as usize;
+    // (how much worse another bite makes it in those, of what it does before: as much, unless somebody tries it out)
+    let held_hurt = r.cfg.f_opt("encounter.held_hurt", 1.0)?.clamp(0.0, 1.0);
     let mut till = 0;
     for round in 0..=last_round {
         let (only_held, last) = (round >= ROUNDS, round == last_round);
@@ -1886,6 +1888,7 @@ fn fight(
             break;
         }
         till = round;
+        let worse = if only_held { held_hurt } else { 1.0 };
         for s in sides.iter_mut() {
             if !s.out && !s.down && holds.values().any(|p| *p == s.i) {
                 struggle(r, g, c, page, round, s, &mut holds, &mut tg, &kind, &mut undone)?;
@@ -2103,7 +2106,7 @@ fn fight(
                         rc.kills += 1;
                     }
                 } else {
-                    outcome::hurt(r, g, si, 1.0, None, 0.2)?;
+                    outcome::hurt(r, g, si, worse, None, 0.2)?;
                     r.blow(page, act(round, Deed::Feed, Came::Torn, Arm::Hands, biter, si));
                 }
                 continue;
@@ -2182,7 +2185,7 @@ fn fight(
                         sides[ks].how = "torn";
                     }
                     // bitten already: torn up worse
-                    outcome::hurt(r, g, si, if scratch { 0.8 } else { 2.0 }, None, 0.2)?;
+                    outcome::hurt(r, g, si, worse * if scratch { 0.8 } else { 2.0 }, None, 0.2)?;
                 }
             }
             let came = match sides[ks].how {

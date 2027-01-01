@@ -1536,6 +1536,10 @@ impl Reel {
         let mut after_it: HashMap<Who, f32> = late.iter().map(|(z, l)| ((true, *z), l.1)).collect();
         let mut fin = next;
         let first: HashMap<u32, P> = people.iter().map(|p| (*p, at[&(false, *p)])).collect();
+        // (the first shot of each, by its place among the blows)
+        let mut opened: HashSet<u32> = HashSet::new();
+        let opens: HashSet<usize> =
+            (0..blows.len()).filter(|&k| blows[k].deed == Deed::Shot && opened.insert(blows[k].by)).collect();
         for (n, r) in rounds(blows).into_iter().enumerate() {
             let round = takes(r, brief);
             let t0 = next;
@@ -1543,13 +1547,15 @@ impl Reel {
             let waits = after_it.clone();
             let since = |w: Who| waits.get(&w).copied().unwrap_or(t0);
             let from_when = |b: &Blow| parties(b).map(since).fold(t0, f32::max);
-            // (what came of nothing before a late one was there is left out: nobody strikes at the air)
-            let there = |b: &&Blow| {
+            // (what came of nothing before a late one was there is left out: nobody strikes at the air. But the first
+            // shot of somebody is always seen, as there are those who turn to it: like one that hits, once it is there)
+            let there = |(k, b): &(usize, &Blow)| {
                 let Some(l) = late.get(&if b.deed.of_the_undead() { b.by } else { b.at }) else { return true };
                 let person = (false, if b.deed.of_the_undead() { b.at } else { b.by });
-                b.came != Came::Nothing || l.1 < since(person).max(t0) + 0.5 * round
+                b.came != Came::Nothing || opens.contains(k) || l.1 < since(person).max(t0) + 0.5 * round
             };
-            let mut of: Vec<&Blow> = blows.iter().filter(|b| b.round == r).filter(there).collect();
+            let mut of: Vec<&Blow> =
+                blows.iter().enumerate().filter(|b| b.1.round == r).filter(there).map(|b| b.1).collect();
             // (whoever does not wait goes on)
             of.sort_by_key(|b| from_when(b) > t0);
             let mut did: HashMap<u32, usize> = HashMap::new();
@@ -2495,6 +2501,113 @@ mod tests {
         let (grab, loose) = (when((true, 70), (false, 1))[0], when((false, 1), (true, 70))[0]);
         assert!(killed < grab && grab < loose, "{killed} {grab} {loose}");
         assert!(r.parts[&(true, 70)].goals.iter().all(|g| g.from <= killed || g.from >= killed + 0.5));
+    }
+
+    /// In a crowd there are more blows that come to nothing than are kept. Whoever is held is seen to struggle in vain all
+    /// the same, in every round, from the record of the fight to the picture of it; and so is the first shot of another.
+    #[test]
+    fn in_a_crowd_too_one_sees_whoever_is_held_struggle_in_vain() {
+        let crowd = 60;
+        let around = |k: u32| {
+            let a = TAU * k as f32 / crowd as f32;
+            Part { id: 70 + k, x: 4.0 * a.cos(), y: 4.0 * a.sin() }
+        };
+        let mut c = Clash {
+            how: How::Close,
+            b: -1,
+            floor: 0,
+            people: vec![part(1, 0.0), part(2, 2.0)],
+            undead: (0..crowd).map(around).collect(),
+            more: 0,
+            blows: vec![],
+        };
+        let missed = |r, z| Blow { round: r, ..shot(2, z, Came::Nothing) };
+        c.note(deed(0, Deed::Lunge, 70, 1, Came::Held));
+        for r in 0..4 {
+            if r > 0 {
+                c.note(deed(r, Deed::Struggle, 1, 70, Came::Nothing));
+            }
+            if r == 3 {
+                (80..83).for_each(|z| _ = c.note(missed(3, z)));
+            }
+            (71..70 + crowd).for_each(|z| _ = c.note(deed(r, Deed::Lunge, z, 2, Came::Nothing)));
+            if r > 0 {
+                c.note(deed(r, Deed::Bite, 70, 1, Came::Torn));
+            }
+        }
+        for r in 4..9 {
+            c.note(deed(r, Deed::Struggle, 1, 70, Came::Nothing));
+            c.note(deed(r, Deed::Bite, 70, 1, Came::Torn));
+        }
+        c.note(deed(9, Deed::Struggle, 1, 70, Came::Staggered));
+        assert!(c.more > 50 && c.blows.len() > 160, "{} left out of {}", c.more, c.blows.len());
+        for brief in [true, false] {
+            let mut at: HashMap<Who, P> = c.people.iter().map(|p| ((false, p.id), (p.x, p.y))).collect();
+            at.extend(c.undead.iter().map(|p| ((true, p.id), (p.x, p.y))));
+            let mut r = Reel::default();
+            r.lay(&c, 0.0, brief, &mut at, &OPEN);
+            let of = |by: u32, what: Deed| {
+                let own = r.moments.iter().filter(move |m| m.by == (false, by));
+                own.filter(|m| matches!(m.cue, Cue::Blow(d, _) if d == what)).count()
+            };
+            assert_eq!((of(1, Deed::Struggle), of(2, Deed::Shot)), (9, 1), "brief: {brief}");
+            // (each of them a heave of its own, and the hold lasts from one to the next)
+            let heaves: Vec<f32> = r.parts[&(false, 1)].heaves.iter().map(|h| h.0).collect();
+            assert!(heaves.len() == 9 && heaves.windows(2).all(|w| w[0] < w[1]), "{heaves:?}");
+            has_hold(&r, heaves[0], heaves[8]);
+        }
+    }
+
+    /// 70 is still at somebody else when person 2 fires at it for the first time, and misses. That is seen when it is
+    /// there, once, and nobody waits for it who has nothing to do with it.
+    #[test]
+    fn the_first_shot_at_one_that_comes_later_is_seen_though_it_misses() {
+        let clash = |people: &[(u32, f32)], undead: &[(u32, f32)], blows| Clash {
+            how: How::Close,
+            b: -1,
+            floor: 0,
+            people: people.iter().map(|p| part(p.0, p.1)).collect(),
+            undead: undead.iter().map(|p| part(p.0, p.1)).collect(),
+            more: 0,
+            blows,
+        };
+        let mut first = vec![deed(0, Deed::Lunge, 70, 9, Came::Held)];
+        first.extend((1..5).map(|r| deed(r, Deed::Bite, 70, 9, if r < 4 { Came::Torn } else { Came::Killed })));
+        let second = vec![
+            shot(2, 70, Came::Nothing),
+            shot(3, 72, Came::Staggered),
+            deed(0, Deed::Lunge, 70, 2, Came::Nothing),
+            Blow { round: 1, ..shot(3, 72, Came::Down) },
+        ];
+        let clashes = vec![
+            clash(&[(9, 20.0)], &[(70, 21.0)], first),
+            clash(&[(2, 0.0), (3, -3.0)], &[(70, 21.0), (72, -6.0)], second),
+        ];
+        for brief in [true, false] {
+            let mut b = Bout::new(&clashes, &[0, 1], 300.0);
+            b.brief = brief;
+            let mut at: HashMap<Who, P> = HashMap::new();
+            for c in &clashes {
+                at.extend(c.people.iter().map(|p| ((false, p.id), (p.x, p.y))));
+                at.extend(c.undead.iter().map(|p| ((true, p.id), (p.x, p.y))));
+            }
+            let (r, _, _) = b.lay(&clashes, &mut at, &OPEN);
+            let when = |by: Who, of: Who, what: fn(&Cue) -> bool| {
+                let m = r.moments.iter().filter(|m| what(&m.cue) && m.by == by && m.of == of);
+                m.map(|m| m.at).collect::<Vec<f32>>()
+            };
+            let blow = |c: &Cue| matches!(c, Cue::Blow(..));
+            let missed = when((false, 2), (true, 70), blow);
+            assert_eq!(missed.len(), 1, "brief: {brief}");
+            let flash = when((false, 2), (true, 70), |c| matches!(c, Cue::Flash(_)));
+            assert_eq!(flash, missed, "the flash of it");
+            // (the undead hear it when it is seen)
+            assert!(r.shots.iter().any(|s| (s.0, s.1, s.2) == (1, 2, missed[0])));
+            let killed = *when((true, 70), (false, 9), blow).last().unwrap();
+            let others = when((false, 3), (true, 72), blow);
+            assert!(others.len() == 2 && others.iter().all(|t| *t < killed), "{others:?}, killed at {killed}");
+            assert!(missed[0] > killed, "fires at {missed:?} at one that is at it until {killed}");
+        }
     }
 
     /// One that is close to somebody with a gun already is fired at where it is.

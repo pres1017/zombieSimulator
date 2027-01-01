@@ -4,7 +4,9 @@
 //!
 //! East Navarro as the app begins it. For each seed one line: how many are dead and how many undead there are at the
 //! end; how often somebody was caught; how each grip ended; how many were still held when their fight was over; how
-//! many rounds the fights had after the fourth; how often it came to the very last one, and who was held then.
+//! many rounds the fights had after the fourth; how many people others got free who were alive when it was over; how
+//! many fights came to the very last round there can be, and, which is not the same, who died in it.
+//! --set=KEY=VALUE, as often as wanted, tries something out (`encounter.held_hurt=0.5`).
 //! With --blows also every blow, as a trace to compare. It only reads what the engine has written down.
 //!
 //!   ... --example grips -- --run=DIR TICKS [--blows]
@@ -29,6 +31,12 @@ struct Sum {
     held: usize,
     many: usize,
     more: BTreeMap<u8, usize>,
+    /// People whose last grip somebody else broke and who lived through the fight.
+    rescued: usize,
+    /// Killed after the fourth round.
+    late: usize,
+    /// Fights with something in the very last round, whether anybody died in it or not.
+    reached: usize,
     capped: Vec<String>,
 }
 
@@ -40,12 +48,20 @@ fn follow(c: &Clash, t: i64, s: &mut Sum) {
             *s.by.entry(how).or_default() += 1;
         }
     };
+    // who was got free by somebody else, and not caught again or killed since
+    let mut saved: HashSet<u32> = HashSet::new();
     for b in &c.blows {
+        if b.came == Came::Killed {
+            s.late += usize::from(b.round >= 4);
+            saved.remove(&b.at);
+        }
         if b.round == LAST && b.came == Came::Killed {
             s.capped.push(format!("{} (tick {t}, by {})", b.at, b.by));
         }
+        let had = holds.get(&b.at).copied().filter(|_| !b.deed.of_the_undead());
         match (b.deed, b.came) {
             (Deed::Lunge, Came::Held) => {
+                saved.remove(&b.at);
                 holds.insert(b.by, b.at);
                 s.caught += 1;
             }
@@ -60,11 +76,16 @@ fn follow(c: &Clash, t: i64, s: &mut Sum) {
             }
             _ => {}
         }
+        if let Some(p) = had.filter(|p| *p != b.by && !holds.values().any(|h| h == p)) {
+            saved.insert(p);
+        }
     }
+    s.rescued += saved.len();
     let left: HashSet<u32> = holds.values().copied().collect();
     s.held += left.len();
     s.many += left.iter().filter(|p| holds.values().filter(|h| h == p).count() > 1).count();
     let last = c.blows.iter().map(|b| b.round).max().unwrap_or(0);
+    s.reached += usize::from(last == LAST);
     if last >= 4 {
         *s.more.entry(last - 3).or_default() += 1;
     }
@@ -88,7 +109,9 @@ fn main() {
     let blows = a.iter().any(|x| x == "--blows");
     let of = |a: &[String], what: &str| a.iter().find_map(|x| x.strip_prefix(what)).map(PathBuf::from);
     let (kept, keep) = (of(&a, "--run="), of(&a, "--keep="));
+    let tried: Vec<String> = a.iter().filter_map(|x| x.strip_prefix("--set=")).map(String::from).collect();
     a.retain(|x| !x.starts_with("--"));
+    assert!(kept.is_none() || tried.is_empty(), "a run that is kept goes on as it was begun");
     if kept.is_some() {
         a = vec![String::new(), a[0].clone(), "of the run that was kept".into()];
     }
@@ -96,7 +119,8 @@ fn main() {
     for seed in &a[2..] {
         let root = std::env::temp_dir().join(format!("zsim-grips-{}-{seed}", std::process::id()));
         sim_host::runs::lay_out(&root).unwrap();
-        let sets = vec![format!("run.seed={seed}"), "run.routing_cache_trees=150".into()];
+        let mut sets = vec![format!("run.seed={seed}"), "run.routing_cache_trees=150".into()];
+        sets.extend(tried.iter().cloned());
         let dir = root.join("run");
         let mut h = Host::start(match &kept {
             Some(k) => {
@@ -157,8 +181,8 @@ fn main() {
             }
         }
         println!(
-            "seed {seed}\tdead {}\tundead {}\tkilled in fights {killed}\tclose fights {}\tcaught {}\tended {:?}\tstill held {} ({} by several)\tfights with more rounds {:?}\tvery last round {}: {:?}",
-            end.0, end.1, s.fights, s.caught, s.by, s.held, s.many, s.more, s.capped.len(), s.capped
+            "seed {seed}\tdead {}\tundead {}\tkilled in fights {killed}\tclose fights {}\tcaught {}\tended {:?}\tstill held {} ({} by several)\tfights with more rounds {:?}\tkilled after the fourth {}\trescued {}\tfights that came to the last round {}\tkilled in it {}: {:?}",
+            end.0, end.1, s.fights, s.caught, s.by, s.held, s.many, s.more, s.late, s.rescued, s.reached, s.capped.len(), s.capped
         );
         if let Some(k) = &keep {
             h.save(None);

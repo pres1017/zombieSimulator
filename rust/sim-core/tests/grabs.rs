@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use common::*;
 use sim_core::state::Snapshot;
@@ -304,4 +304,87 @@ fn whoever_is_held_in_the_very_last_round_does_not_get_away() {
             assert!(c.blows.iter().any(|o| o.round == 4 && o.at == b.at && o.came == Came::Killed), "{c:?}");
         }
     }
+}
+
+/// Many against many: more comes to nothing than is kept of a fight, but every attempt of whoever is held to get loose is
+/// on record, for whoever draws it, and so is the first shot of each.
+#[test]
+fn in_a_crowd_every_struggle_is_on_record() {
+    let (mut vain, mut left_out) = (0, 0);
+    for seed in 0..3 {
+        let seed = format!("run.seed={}", 11 + seed);
+        let (mut s, native) = start_with(&[AFTERNOON[0], AFTERNOON[1], &seed]);
+        let (x, y) = field(&s, 460.0);
+        for (j, p) in strangers(&s, 0, 30).into_iter().enumerate() {
+            plain(&mut s, p);
+            put_out(&mut s, p, x + (j % 6) as f32, y + (j / 6) as f32);
+            s.sim.H.action.data[p] = A_FIGHT;
+            s.sim.H.melee.data[p] = 0.0;
+        }
+        for j in 0..70 {
+            spawn(&mut s, x - 2.0 + (j % 10) as f32, y + 6.0 + (j / 10) as f32);
+        }
+        let mut r: Run = attached(s, &native);
+        r.encounters_alone().unwrap();
+        for c in r.clashes().iter().filter(|c| c.more > 0) {
+            left_out += c.more;
+            let after = |b: &&Blow| b.deed == Deed::Struggle && b.came == Came::Nothing;
+            vain += c.blows.iter().skip(160).filter(after).count();
+            // (who has hold of whom when a round begins; those who have struggled once can, until they go down)
+            let (mut holds, mut can): (BTreeMap<u32, u32>, BTreeSet<u32>) = Default::default();
+            for round in 0..=c.blows.iter().map(|b| b.round).max().unwrap() {
+                let own = || c.blows.iter().filter(|b| b.round == round);
+                for p in holds.values().filter(|p| can.contains(p)) {
+                    let tries = own().filter(|b| b.deed == Deed::Struggle && b.by == *p).count();
+                    assert_eq!(tries, 1, "{p} in round {round}: {c:?}");
+                }
+                for b in own() {
+                    match (b.deed, b.came) {
+                        (Deed::Struggle, _) => _ = can.insert(b.by),
+                        (_, Came::Felled | Came::Killed) => _ = can.remove(&b.at),
+                        _ => {}
+                    }
+                    match (b.deed, b.came) {
+                        (Deed::Lunge, Came::Held) => _ = holds.insert(b.by, b.at),
+                        (_, Came::Killed) => holds.retain(|_, p| *p != b.at),
+                        (d, came) if !d.of_the_undead() && came >= Came::Staggered => _ = holds.remove(&b.at),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    println!("{left_out} left out, {vain} in vain after the first 160");
+    assert!(left_out > 0 && vain > 10, "{left_out} left out, {vain} in vain");
+}
+
+/// What another bite does in the rounds after the fourth can be made less for a trial (`encounter.held_hurt`). As it
+/// comes it is as bad as ever; and the four rounds, who is caught and the very last round stay as they are.
+#[test]
+fn the_later_rounds_hurt_less_only_if_it_is_asked_for() {
+    let run = |more: &[&str]| {
+        let sets = [&[AFTERNOON[0], AFTERNOON[1], "run.seed=11", OFTEN], more].concat();
+        let (mut s, native) = start_with(&sets);
+        let (x, y) = field(&s, 460.0);
+        for (g, p) in strangers(&s, 0, 49).into_iter().enumerate() {
+            let (cx, cy) = (x + 90.0 * (g % 7) as f32 - 270.0, y + 90.0 * (g / 7) as f32 - 270.0);
+            plain(&mut s, p);
+            put_out(&mut s, p, cx, cy);
+            s.sim.H.action.data[p] = A_FIGHT;
+            s.sim.H.melee.data[p] = 0.0;
+            (0..2).for_each(|j| _ = spawn(&mut s, cx + 1.0 + j as f32, cy + 3.0));
+        }
+        let mut r: Run = attached(s, &native);
+        r.encounters_alone().unwrap();
+        r.clashes().to_vec()
+    };
+    let (own, same, less) = (run(&[]), run(&["encounter.held_hurt=1"]), run(&["encounter.held_hurt=0.5"]));
+    assert_eq!(own, same);
+    assert_ne!(own, less);
+    // (up to the first fight that goes on for longer, and the first rounds of that, nothing is different)
+    let k = own.iter().position(|c| c.blows.iter().any(|b| b.round >= 4)).expect("a longer one");
+    assert_eq!(own[..k], less[..k]);
+    let early = |c: &Clash| c.blows.iter().copied().filter(|b| b.round < 4).collect::<Vec<Blow>>();
+    assert_eq!(early(&own[k]), early(&less[k]));
+    every_grip_ends(&less, 15);
 }

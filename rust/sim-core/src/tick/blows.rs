@@ -150,11 +150,31 @@ pub struct Clash {
     pub more: u32,
 }
 
-/// So many blows of a fight are kept that nothing came of; those that something came of always are.
+/// Once there are so many blows of a fight, those that nothing came of are left out, but for the ones that are needed to
+/// see why things went as they did ([`Clash::note`]); those that something came of always are kept.
 const EMPTY: usize = 160;
 /// So many fights of a tick are kept, and so many blows of all of them.
 const CLASHES: usize = 2_000;
 const BLOWS: usize = 40_000;
+
+impl Clash {
+    /// Writes a blow down, if it is to be kept. However many there are: somebody held who struggles in vain (at most once
+    /// in a round), and the first shot of whoever fires (some turn towards it).
+    pub fn note(&mut self, b: Blow) -> bool {
+        let needed = || match b.deed {
+            Deed::Struggle => true,
+            Deed::Shot => !self.blows.iter().any(|o| o.deed == Deed::Shot && o.by == b.by),
+            _ => false,
+        };
+        let keep = b.came != Came::Nothing || self.blows.len() < EMPTY || needed();
+        if keep {
+            self.blows.push(b);
+        } else {
+            self.more += 1;
+        }
+        keep
+    }
+}
 
 /// The fights of one tick.
 #[derive(Debug, Default)]
@@ -201,12 +221,9 @@ impl Run {
 
     pub(crate) fn blow(&mut self, page: Page, b: Blow) {
         let Some(c) = page.and_then(|p| self.book.clashes.get_mut(p)) else { return };
-        if b.came == Came::Nothing && c.blows.len() >= EMPTY {
-            c.more += 1;
-            return;
+        if c.note(b) {
+            self.book.blows += 1;
         }
-        c.blows.push(b);
-        self.book.blows += 1;
     }
 }
 

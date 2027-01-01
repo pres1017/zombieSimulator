@@ -68,13 +68,34 @@ East Navarro, up to tick 304 (about a day), the same seeds before and after:
 | --- | --- | --- | --- | --- | --- | --- |
 | Contained | 8 | 312 → 336 | 95 → 147 | 140 → 237 | 192 → 0 | 1 of 883 fights |
 | Hard-won | 8 | 955 → 950 | 557 → 608 | 577 → 763 | 673 → 0 | 6 of 2,236 |
-| Severe | 40 | 5,358 → 6,255 (**+17%**) | 3,361 → 4,614 (+37%) | 3,350 → 5,202 (**+55%**) | 3,458 → 0 | 21 of 12,472 |
+| Severe | 40 | 5,358 → 6,255 (**+17%**) | 3,361 → 4,614 (+37%) | 3,350 → 5,202 (**+55%**) | 3,458 → 0 | 22 of 12,472 (21 people died in that round) |
 | Catastrophic | 8 | 3,089 → 3,623 (+17%) | 2,630 → 3,236 (+23%) | 2,451 → 3,300 (+35%) | 1,616 → 0 | 13 of 5,044 |
 
 - Severe: more dead in 27 of 40 seeds, fewer in 12. On average 22 more in each, give or take 12 (standard error).
 - Severe up to tick 720 (two and a half days, 8 seeds): 4,131 → 4,118 dead. Single seeds differ by far more than that.
 - **Whoever cannot struggle and has no help dies of a grip.** That is small children, and those who cannot move. Of those killed in severe seeds 1 to 8 by tick 304, 205 of 917 never struggled; it was 141 of 627.
 - Nothing was tuned to make up for it. That is for Preston to decide.
+
+#### A trial: less harm in those rounds
+
+Preston accepted the higher toll for severe runs and asked for one modest reduction as an experiment. `encounter.held_hurt=0.5` halves what each further wound adds in the rounds after the fourth, and nothing else. **It is not the default** (1: as before). [What exactly changes, and every seed](phase-5c/held-hurt.md).
+
+East Navarro, severe, the same seeds, now → trial. ± is the standard error of the mean difference per seed.
+
+| | To tick 304, 40 seeds | Per seed | To tick 720, 8 seeds | Per seed |
+| --- | --- | --- | --- | --- |
+| Dead | 6,255 → 5,467 (-13%) | -20 ± 13 | 4,118 → 4,571 (+11%) | +57 ± 132 |
+| Killed in fights | 5,202 → 4,364 (-16%) | -21 ± 12 | 3,636 → 3,943 (+8%) | +38 ± 123 |
+| Undead | 4,614 → 3,828 (-17%) | -20 ± 11 | 3,034 → 3,503 (+15%) | +59 ± 111 |
+| Rescued by others, and lived through that fight | 997 → 882 | -3 ± 3 | 972 → 860 | -14 ± 56 |
+| **Fights that came to the limit** | 22 → 51 | +0.7 ± 0.2 | 20 → 34 | +1.8 ± 1.1 |
+| Killed in the last round | 21 → 51 | +0.8 ± 0.2 | 20 → 34 | +1.8 ± 1.1 |
+| Of those held after the fourth round, died in that fight | 67.4% → 63.3% | | 65.7% → 63.4% | |
+
+- On the first day fewer die in 27 of 40 seeds and more in 12. By tick 720 it is more in 5 of 8. Single seeds go either way by hundreds, so eight of them show no lasting effect.
+- What it does to a grip itself is small: about 4 in 100 more get out of it alive on the first day. It does not lead to more rescues.
+- More than twice as many fights last until the limit, where whoever is held is overpowered whatever the dice say.
+- **Recommendation: keep the full harm.**
 
 ### The picture
 
@@ -88,6 +109,8 @@ East Navarro, up to tick 304 (about a day), the same seeds before and after:
 The rounds after the fourth take two thirds of the time of the others. Where one of the undead comes late, what it did in vain before it was there is left out. In 534's scene the aim before the first shot takes 1.5 s of film instead of 9.1 s.
 
 [The same moments blow by blow](phase-5c/traces.md). Films `74-grips-269-shooter`, `75-grips-270-joan` and `76-grips-221-dorothy` go on from the same saves, before and after.
+
+**Two gaps closed after Astra's review.** The record of a fight left out what came to nothing once it had 160 blows, attempts to get loose among them: now each of those is kept, and the first shot of whoever fires. And a first shot that missed one of the undead that was still in another fight was not seen: now it is, once that one is there, as if it had hit. Only whoever fired waits for it. In the 40 severe seeds the traces are the same line for line but for 96 more failed struggles, and so is every number of the table above.
 
 Working out a frame offline (not the phone, nothing drawn, 900 frames of a 30 s tick, three runs each) costs about the same: in Joan's house 0.33–0.56 ms on average before and 0.30–0.32 ms after, slowest 10.0–10.4 and 6.8–8.3 ms; by Dorothy 0.26–0.28 and 0.26–0.46 ms, slowest 1.5–2.2 and 1.5–2.3 ms.
 
