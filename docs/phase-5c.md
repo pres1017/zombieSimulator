@@ -166,6 +166,36 @@ In a test run of another county single steps at over 24 m/s went from 153 to non
 
 **Still so:** in the densest crowd they still overlap at times, most of all outside of the fight itself. In film 78 the eight lunges of a round are spread over 0.5 s and not 0.4: each has its turn, but it is still a press. People who go to help somebody still run far in large rooms.
 
+### What comes after a miss
+
+Astra's review of the above: in film 78 the pack still bunched up and sprang apart, one went around the shooter in a few pictures, in film 79 two walked as one, and somebody with a gun no longer stepped back from a single attacker. All of it was the picture again.
+
+| Cause | Now |
+| --- | --- |
+| Whoever was kept off got a newly chosen place 1.9 m or more away, on any side with room, and was there in 0.32 s whatever the distance. Undead 60 in film 78 went through the shooter to the other side of him | It lunges along its own line and is shoved back along it: 0.7 m farther than arm's length from a gun held across, 0.35 m from bare hands, at 2 m/s of the fight's own time. If others stand there, beside or a little behind them on the same side |
+| All lunged within half a second, and then all waited | They are spread over 0.7 of the round, and press on slowly in between |
+| In film 78 three stood before the shooter for 5.5 s, because his first shot is at one that is still in another fight | Their lunges, which are on record for that round, are spread over that time |
+| Two whose ways come together walked in one another (films 77 and 79) | In the open building they make room for each other by up to 0.7 m, at 0.8 m/s, whoever is behind the most; where there is no room beside, that one stays behind. Only where they are seen changes, not when they get anywhere, and the camera has no part in it |
+| The count of lunges, by which somebody with a gun waits for the last one before they step back, left out a single one | Every lunge counts. They do not step back to within 1.25 m of another of the undead |
+
+![Film 78 and 79, before and after](phase-5c/recovery-78-79.png)
+
+The same runs, before (`fc0bdbd`) and after, at 30 pictures a second:
+
+| | Before | After |
+| --- | --- | --- |
+| A test county, some 380 misses in houses and in the open: the fastest step in the 0.6 s after each, half of them / 95% / all | 3.8 / 9.9 / 17.3 m/s | 2.8 / 4.3 / 4.5 m/s |
+| The same: how far around whom they are after that took them, 95% / all | 84° / 179° | 25° / 49° |
+| The same: pairs of undead less than 0.3 m apart, in houses / in the open | 1.9% / 0.29% | 0.8% / 0.28% |
+| Film 78: dashes at over 6 m/s | 46 | 7, all on the way from one fight to the next |
+| Film 79: the two at the partition, nearest | 0.10 m | 0.55 m |
+
+Shots in film 78 come within 0.2 s of where they were. `sim-core` is untouched. `approach.rs` now also takes a fight in the open (`pN`) and every picture (`--fine`).
+
+Film `30-shoved-off-outdoors` (seed 1, tick 206, person 1590) is a fight in the open, as the two share all but the making of room.
+
+**Still so:** in film 77 some cross the church from one person to the next at up to 10 m/s, as the record has them go for somebody else each round. Those who crawl still overlap at times in the open.
+
 ### Still to do on the Pixel 7a
 
 **Pending: no device was available.** Two builds of the `zomsim-look` APK: 0.3.348 (`403cf20`, before) and the one of this branch's head (after). In each a new run: East Navarro, severe, seed 1.

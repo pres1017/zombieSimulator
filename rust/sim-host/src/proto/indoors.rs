@@ -12,7 +12,7 @@ use sim_core::history::record::{house, state};
 use sim_core::tick::decide::{A_BUNKER, A_FLEE, A_HIDE, A_ISOLATE, A_LURE, A_STAY};
 use sim_core::tick::rooms::{HUB, LOCK, WORK};
 
-use super::clash::hastens;
+use super::clash::{hastens, Doing};
 use super::gait::{dist, plan as schedule, Beat, Mover, Pace, Track, Trip, P};
 use super::inside::{broken_way, State};
 use super::land::Land;
@@ -56,6 +56,10 @@ pub struct Guest {
     spot: P,
     /// Goes out of this floor by the stairs.
     pub(super) leaves: bool,
+    /// How far beside their way they are seen, so as not to be in one another, m.
+    pub aside: P,
+    /// Where they were seen last.
+    seen: P,
 }
 
 /// m between the places that are tried when a room is full.
@@ -128,11 +132,20 @@ const APART: f32 = 9.0;
 /// Those who stand in a room keep so far from each other, and from whoever lies there, m.
 const CLEAR: (f32, f32) = (0.8, 1.0);
 
+/// How far apart the undead are seen to walk, and to stand before somebody, m; how fast they make room for each other, m/s;
+/// and how far from their own way at most, m.
+const ROOM: (f32, f32) = (0.62, 0.46);
+const DRIFTS: f32 = 0.8;
+const ASIDE: f32 = 0.7;
+
 /// So many plans are kept: whoever goes to and fro between two houses.
 const KEPT: usize = 6;
 
 /// Something that is so of one of them or not.
 type Of<'a> = dyn Fn(Kind, u32) -> bool + 'a;
+
+/// Something that is so of two places or not.
+type Step<'a> = &'a dyn Fn(P, P) -> bool;
 
 fn both(s: &Snap, kind: Kind) -> &Figures {
     if kind == Kind::Undead {
@@ -465,7 +478,7 @@ impl Indoors {
                         let w = p.lot.outward(start);
                         let mut m = Mover::new(id, w, face.unwrap_or(dice(id, 45) * std::f32::consts::TAU));
                         m.wall = face;
-                        let mut g = Guest { kind, m, room, how, spot, leaves: false };
+                        let mut g = Guest { kind, m, room, how, spot, leaves: false, aside: (0.0, 0.0), seen: w };
                         if from.is_some() {
                             self.walk(p, &mut g, spot, beat, pace);
                         }
@@ -716,6 +729,100 @@ impl Indoors {
         });
     }
 
+    /// The undead do not walk in one another. Two whose ways come together drift apart by a step, whoever is behind the
+    /// most, and that one stays back where there is no room beside. Those who have somebody, or lunge, stand where they are
+    /// to be. Only where they are seen changes, never when they get anywhere. `does`: what one of them does in a fight; `free`: whether one can stand
+    /// at the second place when one belongs at the first; `passes`: whether no wall is between two.
+    pub fn keep_apart(
+        &mut self,
+        does: &dyn Fn(u32) -> Option<Doing>,
+        (free, passes): (Step, Step),
+        beat: Beat,
+        dt: f32,
+    ) {
+        struct One {
+            guest: usize,
+            at: P,
+            ahead: P,
+            fixed: bool,
+            walks: bool,
+            push: P,
+        }
+        let all = self.guests.iter().enumerate().filter(|(_, g)| g.kind == Kind::Undead && g.m.gone < 0.5);
+        let mut all: Vec<One> = all
+            .map(|(guest, g)| {
+                let what = does(g.m.id);
+                let fixed = matches!(
+                    what,
+                    Some(Doing::Grab | Doing::Feed | Doing::Lunge | Doing::Drop | Doing::Trip | Doing::Down)
+                );
+                One {
+                    guest,
+                    at: (g.m.at.0 + g.aside.0, g.m.at.1 + g.aside.1),
+                    ahead: (g.m.heading.cos(), g.m.heading.sin()),
+                    fixed,
+                    walks: matches!(what, None | Some(Doing::Goes)),
+                    push: (0.0, 0.0),
+                }
+            })
+            .collect();
+        for i in 0..all.len() {
+            for j in i + 1..all.len() {
+                let (a, b) = (&all[i], &all[j]);
+                let d = (b.at.0 - a.at.0, b.at.1 - a.at.1);
+                let least = if a.walks && b.walks { ROOM.0 } else { ROOM.1 };
+                if d.0.abs() > least || d.1.abs() > least || a.fixed && b.fixed {
+                    continue;
+                }
+                let far = d.0.hypot(d.1);
+                if far >= least {
+                    continue;
+                }
+                let d = if far > 0.01 { (d.0 / far, d.1 / far) } else { (-a.ahead.1, a.ahead.0) };
+                // (how much of it is for the first of them)
+                let share = match (a.fixed, b.fixed) {
+                    (true, _) => 0.0,
+                    (_, true) => 1.0,
+                    _ if d.0 * (a.ahead.0 + b.ahead.0) + d.1 * (a.ahead.1 + b.ahead.1) > 0.0 => 0.7,
+                    _ => 0.3,
+                };
+                let (one, other) = ((least - far) * share, (least - far) * (1.0 - share));
+                all[i].push = (all[i].push.0 - d.0 * one, all[i].push.1 - d.1 * one);
+                all[j].push = (all[j].push.0 + d.0 * other, all[j].push.1 + d.1 * other);
+            }
+        }
+        let quick = (30.0 / beat.lasts.max(1e-3)).clamp(1.0, 8.0);
+        for o in all {
+            let g = &mut self.guests[o.guest];
+            let off = g.aside;
+            let was = std::mem::replace(&mut g.seen, g.m.at);
+            if off == (0.0, 0.0) && o.push == (0.0, 0.0) {
+                continue;
+            }
+            // (and back to their own way when there is room again)
+            let back = if o.fixed { 3.0 } else { 0.5 };
+            let by = (8.0 * o.push.0 - back * off.0, 8.0 * o.push.1 - back * off.1);
+            let long = by.0.hypot(by.1);
+            let step = quick * dt * (DRIFTS / long.max(DRIFTS));
+            let to = (off.0 + step * by.0, off.1 + step * by.1);
+            let behind = (off.0 - DRIFTS * quick * dt * o.ahead.0, off.1 - DRIFTS * quick * dt * o.ahead.1);
+            // (nor through the corner of a wall where their own way goes around it)
+            let fits = |q: &P| {
+                let at = (g.m.at.0 + q.0, g.m.at.1 + q.1);
+                q.0.hypot(q.1) < ASIDE && free(g.m.at, at) && passes(was, at)
+            };
+            let pushed = o.push != (0.0, 0.0);
+            let less = (1.0 - (DRIFTS * quick * dt / off.0.hypot(off.1).max(1e-3)).min(1.0)).max(0.0);
+            let nearer = [less, 0.5, 0.25, 0.0].map(|k| (off.0 * k, off.1 * k));
+            let all = [to].into_iter().chain(pushed.then_some(behind)).chain(nearer);
+            g.aside = all.into_iter().find(fits).unwrap_or_default();
+            if !pushed && g.aside.0.hypot(g.aside.1) < 0.004 {
+                g.aside = (0.0, 0.0);
+            }
+            g.seen = (g.m.at.0 + g.aside.0, g.m.at.1 + g.aside.1);
+        }
+    }
+
     /// Everyone on the open floor as they are now.
     pub fn seen(&self) -> Vec<Seen> {
         let Some(p) = &self.plan else { return vec![] };
@@ -727,7 +834,7 @@ impl Indoors {
             Seen {
                 kind: g.kind,
                 id: g.m.id,
-                at: g.m.at,
+                at: (g.m.at.0 + g.aside.0, g.m.at.1 + g.aside.1),
                 high: y + if how == How::InBed { 0.62 } else { 0.0 },
                 heading: if how == How::InBed { g.m.wall.unwrap_or(g.m.heading) } else { g.m.heading },
                 gone: g.m.gone,
@@ -784,5 +891,71 @@ impl Indoors {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two of the undead walk the same way for 6 s at 0.9 m/s, the second `behind` m after the first and `beside` it: how
+    /// far apart they are seen at each of 30 pictures a second, and where the second is seen.
+    fn walk(behind: f32, beside: f32, free: &dyn Fn(P, P) -> bool) -> Vec<(f32, [P; 2])> {
+        let mut all = Indoors::default();
+        for (id, at) in [(1, (0.0, 0.0)), (2, (-behind, beside))] {
+            let (kind, m) = (Kind::Undead, Mover::new(id, at, 0.0));
+            all.guests.push(Guest {
+                kind,
+                m,
+                room: 0,
+                how: How::Up,
+                spot: at,
+                leaves: false,
+                aside: (0.0, 0.0),
+                seen: at,
+            });
+        }
+        let (dt, beat) = (1.0 / 30.0, Beat { time: 0.0, came: 0.0, lasts: 30.0 });
+        let mut seen = vec![];
+        for _ in 0..180 {
+            all.guests.iter_mut().for_each(|g| g.m.at.0 += 0.9 * dt);
+            all.keep_apart(&|_| None, (free, free), beat, dt);
+            let at = [0, 1].map(|k| {
+                let g = &all.guests[k];
+                (g.m.at.0 + g.aside.0, g.m.at.1 + g.aside.1)
+            });
+            seen.push((dist(at[0], at[1]), at));
+        }
+        seen
+    }
+
+    #[test]
+    fn two_on_the_same_way_do_not_walk_in_one_another() {
+        for (behind, beside) in [(0.1, 0.0), (0.0, 0.0), (0.2, 0.1), (0.0, 0.15)] {
+            let seen = walk(behind, beside, &|_, _| true);
+            assert!(seen[45..].iter().all(|s| s.0 > 0.5), "{behind} {beside}: {:?}", seen[179]);
+            // (no leap, nor a way of its own)
+            for k in [0, 1] {
+                let most = seen.windows(2).map(|w| 30.0 * dist(w[0].1[k], w[1].1[k])).fold(0.0, f32::max);
+                assert!(most < 0.9 + DRIFTS + 0.01, "{behind} {beside}: {most} m/s");
+                assert!(seen.iter().all(|s| s.1[k].1.abs() < ASIDE + 0.2));
+            }
+        }
+        // (and with enough room between them each keeps to its own way)
+        let seen = walk(0.0, 0.8, &|_, _| true);
+        assert!(seen.iter().all(|s| s.1[0].1 == 0.0 && s.1[1].1 == 0.8));
+    }
+
+    #[test]
+    fn where_there_is_no_room_beside_the_second_stays_behind() {
+        let free = |_: P, q: P| q.1.abs() < 0.1;
+        for beside in [0.0, 0.05] {
+            let seen = walk(0.1, beside, &free);
+            assert!(seen.iter().all(|s| s.1.iter().all(|q| q.1.abs() < 0.1)), "through the wall");
+            let (far, [first, second]) = seen[179];
+            assert!(far > 0.45 && first.0 - second.0 > 0.45, "{beside}: {far} m, {first:?} {second:?}");
+            let back = seen.windows(2).map(|w| w[0].1[1].0 - w[1].1[1].0).fold(0.0, f32::max);
+            assert!(back < 1e-3, "{beside}: it goes {back} m backwards");
+        }
     }
 }

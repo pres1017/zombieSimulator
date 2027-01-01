@@ -1868,6 +1868,8 @@ impl Live {
                 hark(&mut g.m, &shots, LOOKS, dt);
             }
         }
+        let (free, passes) = (|a: P, b: P| walls.free(a, b), |a: P, b: P| walls.passes(a, b));
+        inside.keep_apart(&|z| self.fights.doing((true, z)).map(|d| d.0), (&free, &passes), self.beat, dt);
         for v in inside.seen() {
             if v.taken {
                 continue;

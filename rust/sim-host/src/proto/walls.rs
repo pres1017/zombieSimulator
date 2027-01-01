@@ -45,6 +45,14 @@ impl<'a> Walls<'a> {
         s.walkable(&o.lot, q) && Walls::open_between(o, floor, p, q)
     }
 
+    /// Whether no wall is between two places, but for its doors.
+    pub fn passes(&self, a: P, b: P) -> bool {
+        match self.within(a).filter(|_| self.same_side(a, b)) {
+            Some((o, floor)) => o.storeys[floor].sees(&o.lot, o.lot.inward(a.0, a.1), o.lot.inward(b.0, b.1)),
+            None => self.free(a, b),
+        }
+    }
+
     /// The way on foot, around the walls and through the doors between rooms, and in or out by the way that there is.
     /// If there is none they stay.
     pub fn way(&self, a: P, b: P) -> Vec<P> {
