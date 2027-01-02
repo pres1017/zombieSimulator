@@ -274,7 +274,10 @@ func _write() -> void:
 func _fill() -> void:
 	if story.is_empty() or _foot.get_parent() == null:
 		return
+	var previous: String = _how[2]
 	_how = _condition()
+	if previous != _how[2]:
+		_pulse.queue_redraw()
 	var first: String = story.people[0].first
 	_small_name.text = str(story.title).to_upper()
 	_name.text = _small_name.text
@@ -329,9 +332,8 @@ func _put(of: RichTextLabel, text: String) -> void:
 
 
 func _process(d: float) -> void:
-	if not visible or not _roll.visible:
+	if not visible or not _roll.visible or _how[2] in ["dead", "turned"]:
 		return
-	# (as fast as the heart goes: it stands still for the dead)
 	var was := int(_beat * 14.0)
 	_beat += d * {FINE: 0.8, CARE: 1.35, BAD: 1.9}.get(_how[1], 0.8)
 	if int(_beat * 14.0) != was:
@@ -342,15 +344,15 @@ func _draw_pulse() -> void:
 	var c: Color = _how[1]
 	var n := 34
 	var mid := _pulse.size.y / 2 + 2
+	if _how[2] in ["dead", "turned"]:
+		_pulse.draw_line(Vector2(0, mid), Vector2(n * 2, mid), c, 2.0)
+		return
 	var head := int(_beat * 14.0) % n
-	var flat: bool = _how[2] == "dead"
 	var last := Vector2(0, mid)
 	for k in n:
 		var x := k * 2.0 + 2.0
 		var at := k % 17
-		var up: float = 0.0 if flat else {5: -3.0, 7: 3.0, 8: -13.0, 9: 9.0, 10: -2.0, 13: -4.0}.get(at, 0.0)
-		if _how[2] == "turned": # (something goes on there that is no heart)
-			up = 0.0 if at != 8 else 5.0
+		var up: float = {5: -3.0, 7: 3.0, 8: -13.0, 9: 9.0, 10: -2.0, 13: -4.0}.get(at, 0.0)
 		var p := Vector2(x, mid + up)
 		var old := float((head - k + n) % n) / n
 		_pulse.draw_line(last, p, Color(c, 1.0 - 0.75 * old), 2.0)
